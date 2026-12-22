@@ -406,9 +406,8 @@ def test_compositor_end_ends_the_debugger_and_saves(xserver, dbx_stub, xwpe, slo
         xserver.compositor.end()
         code = _wait_exit(xwpe, SLOW_EXIT_DEADLINE_S if slow else EXIT_DEADLINE_S)
         assert code == 1, "exit code %r, wanted 1" % code
-        owner_api.holds_within(lambda: _gone(pid), "dbx to be gone", GONE_S,
-                               poll=0.1)
-        assert _gone(pid), "dbx (pid %d) was left running" % pid
+        assert owner_api.holds_within(lambda: _gone(pid), "dbx to be gone", GONE_S,
+                                      poll=0.1), "dbx (pid %d) was left running" % pid
         with open(os.path.join(home, DBX_STUB_LOG)) as fh:
             log = fh.read()
         cores = [s for s in CORE_SIGNALS if ("SIGNAL " + s) in log]

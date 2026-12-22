@@ -24,7 +24,7 @@ import test_legacy_debuggers as legacy
 from build_config import requires
 from test_ai_tool_line_asked import (
     AGENT_KEY, TURN_POLL_S, _command, _screen)
-from wpe_driver import ALT, WpeSession, wait_until
+from wpe_driver import ALT, WpeSession, expect_until, wait_until
 
 TRACE = "ui.trace"
 STUB_PID_FILE = "stub.pid"
@@ -150,9 +150,9 @@ def _looping_program_under_the_approval_box(tmp_path):
     w.key(AGENT_KEY, delay=0.6)
     w.key("go")
     w.key("\r", delay=1.0)
-    wait_until(w, lambda: "APPROVE?" in _screen(w)
-               or APPROVAL_SETTLED in _trace(tmp_path, "ai.trace"),
-               TURN_POLL_S, what="the question")
+    expect_until(w, lambda: "APPROVE?" in _screen(w)
+                 or APPROVAL_SETTLED in _trace(tmp_path, "ai.trace"),
+                 TURN_POLL_S, "the question")
     return w, pids[0]
 
 
@@ -194,9 +194,9 @@ def _stub_under_the_approval_box(w, tmp_path):
     w.key(AGENT_KEY, delay=0.6)
     w.key("go")
     w.key("\r", delay=1.0)
-    wait_until(w, lambda: "APPROVE?" in _screen(w)
-               or APPROVAL_SETTLED in _trace(tmp_path, "ai.trace"),
-               TURN_POLL_S, what="the question")
+    expect_until(w, lambda: "APPROVE?" in _screen(w)
+                 or APPROVAL_SETTLED in _trace(tmp_path, "ai.trace"),
+                 TURN_POLL_S, "the question")
     assert BOX_TITLE in _screen(w), _screen(w)
 
 
@@ -369,9 +369,9 @@ def _gdb_stop_held_then_box_opened(tmp_path, fault=None):
     w.key(AGENT_KEY, delay=0.6)
     w.key("go")
     w.key("\r", delay=1.0)
-    wait_until(w, lambda: "APPROVE?" in _screen(w)
-               or APPROVAL_SETTLED in _trace(tmp_path, "ai.trace"),
-               TURN_POLL_S, what="the question")
+    expect_until(w, lambda: "APPROVE?" in _screen(w)
+                 or APPROVAL_SETTLED in _trace(tmp_path, "ai.trace"),
+                 TURN_POLL_S, "the question")
     return w
 
 

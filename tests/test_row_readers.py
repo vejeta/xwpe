@@ -30,7 +30,7 @@ import os
 
 import pytest
 
-from wpe_driver import WpeSession, wait_until
+from wpe_driver import WpeSession, wait_settled, wait_until
 
 CTRL_O = "\x0f"
 ENTER = "\r"
@@ -112,14 +112,14 @@ def _saved_after(session):
     A sanitizer report ends the editor a moment after a key, so the row waits
     for the editor to end or for the state each key leaves behind: the
     Beautify box closed, then the file written by the save."""
-    wait_until(session, lambda: _beautify_over(session), BEAUTIFY_RUN_S,
-               what="the Beautify box to close or the editor to end")
+    wait_settled(session, lambda: _beautify_over(session), BEAUTIFY_RUN_S,
+                 what="the Beautify box to close or the editor to end")
     if not session.alive():
         return None
     before = _written_at(session)
     session.save()
-    wait_until(session, lambda: _save_written(session, before), BEAUTIFY_RUN_S,
-               what="the save to write the file or the editor to end")
+    wait_settled(session, lambda: _save_written(session, before), BEAUTIFY_RUN_S,
+                 what="the save to write the file or the editor to end")
     if not session.alive():
         return None
     return session.disk().decode()
@@ -211,8 +211,8 @@ def test_syntax_rule_with_a_continue_column_past_the_rows(tmp_path, column):
         # Wait for the state the row asserts, not for a delay of its own: a
         # sanitizer report ends the editor a moment after it paints the file,
         # so the wait ends on the editor's end or on the opened row.
-        wait_until(s, lambda: not s.alive() or "A=1" in _screen(s),
-                   BEAUTIFY_RUN_S, what="the file to open or the editor to end")
+        wait_settled(s, lambda: not s.alive() or "A=1" in _screen(s),
+                     BEAUTIFY_RUN_S, what="the file to open or the editor to end")
         shown = _screen(s)
         assert not _sanitizer_reports(workdir), \
             "continue column %d: the sanitizer reported a read outside " \

@@ -21,7 +21,7 @@ import subprocess
 import pytest
 from build_config import requires
 
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_settled, wait_until
 
 SEED = "int main(void){return 0;}\n"
 # A task over the 4096 bytes the first write of the user turn used to have.
@@ -84,8 +84,8 @@ def _wait_for_request(s, capture, timeout=20):
     says so with the text it did get."""
     if wait_until(s, lambda: _request_is_saved(capture), timeout,
                   what="the request the stub saved"):
-        wait_until(s, lambda: _request_is_saved(capture), 1,
-                   what="the stub to finish saving the request")
+        wait_settled(s, lambda: _request_is_saved(capture), 1,
+                     what="the stub to finish saving the request")    # one more turn, by design
     return _read_saved_request(capture)
 
 

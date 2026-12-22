@@ -89,7 +89,7 @@ def run_f9_with_pattern(tmp_path, pattern_line, output=(COMPILER_ROW,),
         if builds > 1:
             assert wait_build_end(w, build_row_number(builds), count_wait)
         elif count_wait:
-            wait_screen(w, COUNT_WORD, tmo=count_wait)
+            assert wait_screen(w, COUNT_WORD, tmo=count_wait), "\n".join(w.display())
         screen = "\n".join(w.display())
     logs = [p for p in tmp_path.iterdir() if p.name.startswith("asan.log")]
     return "".join(p.read_text() for p in logs), screen

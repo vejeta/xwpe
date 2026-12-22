@@ -313,7 +313,8 @@ def _flood_menu_before_end(s, trace):
         return (MENU_ROW in "\n".join(s.display(drain=0))
                 or FLOOD_DONE in _after_flood_approval(trace))
 
-    wait_until(s, menu_or_end, FLOOD_S + 3, "the menu while a command floods")
+    assert wait_until(s, menu_or_end, FLOOD_S + 3, "the menu while a command floods"), \
+        "neither the menu nor the end of the flood:\n" + "\n".join(s.display(drain=0))
     return (FLOOD_DONE not in _after_flood_approval(trace)
             and MENU_ROW in "\n".join(s.display(drain=0)))
 

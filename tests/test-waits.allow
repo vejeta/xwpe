@@ -278,29 +278,5 @@ tests/x11/test_write_owner.py WS=1
 # that goes on whichever way the wait ends says wait_settled /
 # wait_settled_screen (which return nothing).  A new site is a new count and
 # the check refuses it.
-tests/test_ai_formatted_requests.py WU=1
-tests/test_ai_runtime.py WU=13
-tests/test_ai_tool_children.py WU=1
-tests/test_ai_tool_line.py WU=3
-tests/test_ai_tool_line_asked.py WU=9
-tests/test_debugger_watchdog.py WU=1
-tests/test_error_patterns.py WU=1
-tests/test_file_manager_copy.py WU=1
-tests/test_macos_platform.py WU=1
-tests/test_menu_console_mouse.py WU=1
-tests/test_pipe_window.py WU=1
-tests/test_procinfo.py WU=1
-tests/test_project_hold.py WU=7
-tests/test_project_windows.py WU=1
-tests/test_read_refused.py WU=1
-tests/test_row_readers.py WU=3
-tests/test_run_folder.py WU=4
-tests/test_screen_owner_modal.py WU=3
-tests/test_window_life_position.py WU=2
-tests/test_window_no_file.py WU=1
-tests/wayland/test_display_lost.py WU=1
-tests/x11/test_debugger_ends.py WU=1
-tests/x11/test_display_lost.py WU=1
-tests/x11/test_font_query.py WU=1
 # Rule WG, measured on the tree: no row names a start line.
 # Rule WL, measured on the tree: no loop left.

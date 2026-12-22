@@ -20,7 +20,7 @@ import gui_owner
 import host_tools
 import wpe_driver
 from host_tools import needs
-from wpe_driver import WpeSession, wait_until
+from wpe_driver import WpeSession, expect_until, wait_settled, wait_until
 
 TRACE_NAME = "ui.trace"
 # How long the editor is given to make its folder and say so (before the
@@ -57,7 +57,7 @@ def trace_text(path):
 
 def wait_for_run_folder(w):
     """The folder the editor says it made, waited for."""
-    wait_until(w, w.run_folder, FOLDER_DEADLINE_S, what="the editor's run folder")
+    expect_until(w, w.run_folder, FOLDER_DEADLINE_S, "the editor's run folder")
     return w.run_folder()
 
 
@@ -175,7 +175,7 @@ def wait_for_end(w, seconds):
     """The exit code, or None when the editor still runs after @seconds.
     The screen is read meanwhile, so the editor's last output never fills
     the pty and holds it up."""
-    wait_until(w, lambda: w.proc.poll() is not None, seconds, what="the editor to end")
+    wait_settled(w, lambda: w.proc.poll() is not None, seconds, what="the editor to end")
     return w.proc.poll()
 
 
@@ -347,9 +347,9 @@ def test_a_trace_shared_with_other_editors_does_not_name_another_editors_folder(
     first_dir = tmp_path_factory.mktemp("first")
     second_dir = tmp_path_factory.mktemp("second")
     with WpeSession(str(first_dir), SEED, filename="t.c") as first:
-        wait_until(first, first.run_folder, FOLDER_DEADLINE_S, what="the first editor's run folder")
+        expect_until(first, first.run_folder, FOLDER_DEADLINE_S, "the first editor's run folder")
         with WpeSession(str(second_dir), SEED, filename="t.c") as second:
-            wait_until(second, second.run_folder, FOLDER_DEADLINE_S, what="the second editor's run folder")
+            expect_until(second, second.run_folder, FOLDER_DEADLINE_S, "the second editor's run folder")
             assert os.path.realpath(os.path.dirname(first.run_folder())) \
                 == os.path.realpath(first.owned.env["TMPDIR"]), first.run_folder()
             assert os.path.realpath(os.path.dirname(second.run_folder())) \

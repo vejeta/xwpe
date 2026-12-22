@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 import deep_folder
 from build_config import requires
-from wpe_driver import WpeSession, ALT,wait_until, incoherence
+from wpe_driver import WpeSession, ALT, expect_until, wait_until, incoherence
 
 SEED = "int main(void){return 0;}\n"
 TURN_POLL_S = 20          # seconds on an idle machine; the driver stretches it
@@ -58,7 +58,7 @@ def _run(tmp_path, reply, mode, end, task="go", size=None, **more):
         s.key(mode, delay=0.6)
         s.key(task)
         s.key("\r", delay=1.0)
-        wait_until(s, lambda: end in _trace(tmp_path), TURN_POLL_S, what=end)
+        expect_until(s, lambda: end in _trace(tmp_path), TURN_POLL_S, end)
         s._drain(SETTLE_S)
         screen = "\n".join(s.display())
     (tmp_path / "screen-at-end.txt").write_text(screen)
@@ -327,8 +327,8 @@ def test_D5_a_long_command_record_line_is_whole_or_marked(tmp_path):
         s.key(AGENT_KEY, delay=0.6)
         s.key("go")
         s.key("\r", delay=1.0)
-        wait_until(s, lambda: "agent tool=run_command" in _trace(tmp_path), TURN_POLL_S,
-                   what="agent tool=run_command")
+        expect_until(s, lambda: "agent tool=run_command" in _trace(tmp_path), TURN_POLL_S,
+                     "agent tool=run_command")
         s._drain(SETTLE_S)
         screen = "\n".join(s.display(drain=0))
     assert "[agent]" in screen, "the record line is not on the screen:\n" + screen
@@ -459,8 +459,8 @@ def test_A3_a_hosted_ask_shows_the_whole_command_or_is_refused(tmp_path):
         s.key(AGENT_KEY, delay=0.5)
         s.key("go")
         s.key("\r", delay=0.8)
-        wait_until(s, lambda: "y = allow" in "\n".join(s.display(drain=0)), TURN_POLL_S,
-                   what="y = allow")
+        expect_until(s, lambda: "y = allow" in "\n".join(s.display(drain=0)), TURN_POLL_S,
+                     "y = allow")
         screen = "\n".join(s.display(drain=0))
     compact = _compact(screen)
     assert "HEADWORD" in compact and "ZQXTAIL" in compact, \

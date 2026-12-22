@@ -16,7 +16,7 @@ import subprocess
 import pytest
 from build_config import requires
 
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_until
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_settled, wait_until
 
 SEED = "int t;\n"
 TITLE = "AI agent task  [Esc = done, then Y sends, N cancels]"
@@ -84,7 +84,7 @@ def _wait_said(w, *needles):
     editor paints its box later than that delay, and the row reads a screen
     that is not there yet.  So a row waits for the state it wants and asserts
     on the screen the wait ended on."""
-    wait_until(w, lambda: _said(w, *needles), STATE_WAIT_S)
+    wait_settled(w, lambda: _said(w, *needles), STATE_WAIT_S)
     return _screen(w)
 
 

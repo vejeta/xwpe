@@ -22,7 +22,7 @@ import time
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_settled, wait_until
 
 SEED = "int main(void){return 0;}\n"
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock"}
@@ -64,7 +64,7 @@ def _wait_for(s, needle, limit, gone=False):
     """The screen once `needle` is there (or, with gone, once it is not), or the
     last screen seen when the limit passes.  `limit` is the time on an idle
     machine; the owner stretches it by the wait scale."""
-    wait_until(s, lambda: _needle_state(s, needle, gone), limit)
+    wait_settled(s, lambda: _needle_state(s, needle, gone), limit)
     return _screen(s)
 
 

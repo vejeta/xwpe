@@ -19,7 +19,7 @@ import pytest
 
 pytest.importorskip("pyte")
 
-from wpe_driver import ALT, WpeSession, wait_until  # noqa: E402
+from wpe_driver import ALT, WpeSession, wait_settled, wait_until  # noqa: E402
 
 SEED = "alpha\nbeta\n"
 F2 = "\033OQ"
@@ -44,7 +44,7 @@ def _screen(w, drain=0.6):
 
 def _wait_said(w, needle):
     """The screen once it shows @needle, or the last one when the wait ends."""
-    wait_until(w, lambda: needle in _screen(w, drain=0), STATE_WAIT_S)
+    wait_settled(w, lambda: needle in _screen(w, drain=0), STATE_WAIT_S)
     return _screen(w)
 
 

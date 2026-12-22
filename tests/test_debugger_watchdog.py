@@ -164,10 +164,9 @@ def test_sigterm_to_the_editor_ends_a_running_build(tmp_path):
             os.kill(w.proc.pid, signal.SIGTERM)
             assert _wait_for_the_editor_to_end(w) and w.proc.poll() is not None, \
                 "SIGTERM should end the editor"
-            gui_owner.holds_within(lambda: not _live_fakes(tmp_path),
-                                   "the build the editor started to be gone",
-                                   QUIT_TIMEOUT_S, poll=0.2)
-            assert not _live_fakes(tmp_path), \
+            assert gui_owner.holds_within(lambda: not _live_fakes(tmp_path),
+                                          "the build the editor started to be gone",
+                                          QUIT_TIMEOUT_S, poll=0.2), \
                 "the build the editor started outlived its SIGTERM"
     finally:
         _end_fakes(tmp_path)

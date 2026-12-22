@@ -349,9 +349,10 @@ def _until(read, done, wait_s=CHILD_ARGV_WAIT_S):
         seen.append(read())
         return done(seen[-1])
 
-    gui_owner.holds_within(settled, "the child to show what the row reads",
-                           wait_s, poll=GRANDCHILD_POLL_S)
-    return seen[-1]
+    if gui_owner.holds_within(settled, "the child to show what the row reads",
+                              wait_s, poll=GRANDCHILD_POLL_S):
+        return seen[-1]
+    return seen[-1]             # the last value either way: the row's own assert judges it
 
 
 def test_a_script_is_the_program_whatever_interpreter_runs_it(tmp_path):

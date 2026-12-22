@@ -20,7 +20,7 @@ import procinfo
 from gui_owner import trace_line
 from build_config import requires
 from host_tools import needs
-from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE, expect_screen, expect_trace,
                         pane_text_with_history, wait_screen, wait_trace,
                         wait_until, open_the_waiting_question)
 
@@ -245,7 +245,7 @@ def test_ollama_refused_names_the_endpoint_and_editor_stays_usable(tmp_path):
            "XWPE_AI_ENDPOINT": REFUSED_ENDPOINT, "XWPE_AI_MODEL": "m"}
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         open_chat_and_send(s, "hi")
-        wait_screen(s, "not reachable", 6)
+        expect_screen(s, "not reachable", 6)
         disp = screen(s)
         s.key("\033", delay=0.5)
         s.key(ALT.AI, delay=0.8)
@@ -312,7 +312,7 @@ def test_chat_http_401_shows_the_server_reason(tmp_path):
     try:
         with WpeSession(str(tmp_path), SEED, env_extra=openai_env(srv.endpoint)) as s:
             open_chat_and_send(s, "hi")
-            wait_screen(s, "Incorrect API key", 8)
+            expect_screen(s, "Incorrect API key", 8)
             disp = screen(s)
     finally:
         srv.stop()
@@ -327,7 +327,7 @@ def test_chat_http_500_shows_the_server_reason(tmp_path):
     try:
         with WpeSession(str(tmp_path), SEED, env_extra=openai_env(srv.endpoint)) as s:
             open_chat_and_send(s, "hi")
-            wait_screen(s, "upstream exploded", 8)
+            expect_screen(s, "upstream exploded", 8)
             disp = screen(s)
     finally:
         srv.stop()
@@ -350,7 +350,7 @@ def test_xdg_dirs_hold_config_and_state_and_empty_falls_back_to_home(tmp_path):
         env = dict(base, XDG_CONFIG_HOME=xdg_config, XDG_STATE_HOME=xdg_statedir)
         with WpeSession(str(work), SEED, env_extra=env) as s:
             open_chat_and_send(s, "hi")
-            wait_screen(s, "AI: noted", 6)
+            expect_screen(s, "AI: noted", 6)
             return screen(s)
 
     with_xdg = run(str(xdg_cfg), str(xdg_state))
@@ -380,7 +380,7 @@ def test_api_key_never_in_pane_trace_or_session(tmp_path):
                          XWPE_AI_TRACE=str(trace))
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
             open_chat_and_send(s, "hi")
-            wait_screen(s, OpenAIServer.REPLY, 8)
+            expect_screen(s, OpenAIServer.REPLY, 8)
             disp = screen(s)
     finally:
         srv.stop()
@@ -419,7 +419,7 @@ def test_session_resumes_in_its_workspace_and_not_in_another(tmp_path):
     def chat(workdir, prompt):
         with WpeSession(str(workdir), SEED, env_extra=env) as s:
             open_chat_and_send(s, prompt)
-            wait_screen(s, OpenAIServer.REPLY, 8)
+            expect_screen(s, OpenAIServer.REPLY, 8)
         return srv.requests[-1]["body"]
 
     try:
@@ -464,7 +464,7 @@ def test_waiting_line_counts_seconds_and_is_replaced(tmp_path):
         first = WAIT_SECONDS.search(screen(s, 0.1))
         s._drain(1.2)
         second = WAIT_SECONDS.search(screen(s, 0.1))
-        wait_screen(s, "AI: DONEREPLY", 8)
+        expect_screen(s, "AI: DONEREPLY", 8)
         done = screen(s)
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         open_chat_and_send(s, "hi")
@@ -487,7 +487,7 @@ def test_build_and_fix_checks_a_lone_c_file_with_the_compiler(tmp_path):
            "XWPE_AI_MOCK_REPLY": "DONE nothing to fix", "XWPE_AI_TRACE": str(trace)}
     with WpeSession(str(tmp_path), SEED, filename="lone.c", env_extra=env) as s:
         s.key(ALT.AI, delay=0.5); s.key("b", delay=1.0)
-        wait_screen(s, "build command", 5)
+        expect_screen(s, "build command", 5)
         # The run's first lines come after the containment line the first
         # run says, so the build line may sit above the pane's view: page
         # back to it, as a user would.
@@ -511,7 +511,7 @@ def test_listing_on_silent_endpoint_says_it_waits_and_ends_at_its_deadline(tmp_p
             t0 = time.time()
             painted = first_paint_after(s, "\033m")
             waiting = screen(s, 0.2)
-            wait_trace(s, trace, "MODELS", LISTING_DEADLINE_S + 4)
+            expect_trace(s, trace, "MODELS", LISTING_DEADLINE_S + 4)
             ended = trace_line(trace, "MODELS")
             elapsed = time.time() - t0
     finally:
@@ -702,7 +702,7 @@ def test_error_event_after_text_ends_the_turn_visibly(tmp_path):
         env = openai_env("http://127.0.0.1:%d/v1" % srv.server_address[1], HOME=str(home))
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
             open_chat_and_send(s, "hi")
-            wait_screen(s, "overloaded", 6)
+            expect_screen(s, "overloaded", 6)
             disp = screen(s, 1.0)
     finally:
         srv.shutdown()
@@ -900,7 +900,7 @@ def test_cut_current_file_is_marked_in_prompt_and_said_in_pane(tmp_path):
         with WpeSession(str(tmp_path), "\n".join(lines) + "\n",
                         env_extra=openai_env(srv.endpoint)) as s:
             open_chat_and_send(s, "hi")
-            wait_screen(s, OpenAIServer.REPLY, 8)
+            expect_screen(s, OpenAIServer.REPLY, 8)
             disp = screen(s)
     finally:
         srv.stop()
@@ -924,7 +924,7 @@ def test_stale_model_of_another_backend_is_named(tmp_path):
         env = {"XWPE_AI_ENABLE": "1", "HOME": str(home), "ANTHROPIC_API_KEY": "x"}
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
             open_chat_and_send(s, "hi")
-            wait_screen(s, "REPLYSEEN", 8)
+            expect_screen(s, "REPLYSEEN", 8)
             disp = screen(s)
     finally:
         srv.stop()
@@ -941,7 +941,7 @@ def test_build_and_fix_with_no_build_command_runs_nothing(tmp_path):
            "XWPE_AI_MOCK_REPLY": "DONE nothing", "XWPE_AI_TRACE": str(trace)}
     with WpeSession(str(tmp_path), "print('x')\n", filename="x.py", env_extra=env) as s:
         s.key(ALT.AI, delay=0.5); s.key("b", delay=1.0)
-        wait_screen(s, "fix-build", 5)
+        expect_screen(s, "fix-build", 5)
         s._drain(1.5)
         disp = screen(s)
     log = trace.read_text() if trace.exists() else ""

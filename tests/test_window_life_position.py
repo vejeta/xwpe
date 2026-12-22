@@ -40,7 +40,7 @@ import os
 
 import build_config
 from wpe_driver import (ALT, WpeSession, active_window_title, box_text,
-                        title_row, wait_until)
+                        title_row, wait_settled, wait_until)
 
 TYPED_KEY = "z"        # a letter that goes into the window on top
 F10 = "\033[21~"       # the menu bar
@@ -113,13 +113,13 @@ def _said(session, *needles):
 
 def _wait_said(session, *needles):
     """The screen once it holds every one of @needles, or the last one seen."""
-    wait_until(session, lambda: _said(session, *needles), STATE_WAIT_S)
+    wait_settled(session, lambda: _said(session, *needles), STATE_WAIT_S)
     return _screen(session)
 
 
 def _wait_for(session, ready):
     """The screen once @ready() holds, or the last one seen when it never does."""
-    wait_until(session, ready, STATE_WAIT_S)
+    wait_settled(session, ready, STATE_WAIT_S)
     return _screen(session)
 
 

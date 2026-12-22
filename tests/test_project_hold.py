@@ -13,7 +13,8 @@ import os
 import stat
 
 from mode_premise import file_mode_is_obeyed
-from wpe_driver import WpeSession, pane_frame_drawn, wait_screen, wait_until
+from wpe_driver import (WpeSession, expect_until, pane_frame_drawn, wait_screen,
+                        wait_settled, wait_settled_screen, wait_until)
 
 NO_BIRTH = {"XWPE_TEST_FAULT": "seen-no-birth:1"}
 
@@ -86,7 +87,7 @@ def _screen_with(s, needle, tmo=BOX_S):
     row's verdict: a state that does not arrive leaves the row's own assert to
     fail, with its own message and the screen as it really was.
     """
-    wait_screen(s, needle, tmo=tmo)
+    wait_settled_screen(s, needle, tmo=tmo)
     return _screen(s)
 
 
@@ -96,8 +97,8 @@ def _screen_without(s, needle, tmo=BOX_S):
     A row goes on only when the editor has taken the box down, so its next key
     reaches the window underneath and not the box that was over it.
     """
-    wait_until(s, lambda: needle not in _screen(s), tmo,
-               what="%r to be off the screen" % needle)
+    wait_settled(s, lambda: needle not in _screen(s), tmo,
+                 what="%r to be off the screen" % needle)
     return _screen(s)
 
 
@@ -178,8 +179,8 @@ def _wait_member_written(s, path, member):
     the editor with a signal: a save still in flight when the row leaves would
     be read as a file that was never written.
     """
-    wait_until(s, lambda: member in _field(_project_text(path), "FILES"), DISK_S,
-               what="%s to list %s" % (path.name, member))
+    expect_until(s, lambda: member in _field(_project_text(path), "FILES"), DISK_S,
+                 "%s to list %s" % (path.name, member))
 
 
 # @scenario SC-read-owner-H1
@@ -279,8 +280,8 @@ def test_h4_an_own_save_that_makes_the_file_again_is_not_another_file(tmp_path):
         _open_project(s)
         os.remove(tmp_path / "p.prj")
         _add_member(s)
-        wait_until(s, lambda: (tmp_path / "p.prj").exists(), DISK_S,
-                   what="the save to make the project file again")
+        expect_until(s, lambda: (tmp_path / "p.prj").exists(), DISK_S,
+                     "the save to make the project file again")
         assert (tmp_path / "p.prj").exists(), "the save did not make the project again"
         s.key(KEY_OPTIONS)
         shown = _screen_with(s, OPTIONS_BOX)
@@ -500,12 +501,11 @@ def test_h6_the_conversation_follows_the_file_the_editor_read(tmp_path):
         _screen_without(s, PROJECT_WINDOW)
         _swap_by_link(work)
         s.key("\033a", "a")
-        wait_until(s, lambda: pane_frame_drawn(s.display(drain=0)), BOX_S,
-                   what="the assistant's pane to be drawn")
+        expect_until(s, lambda: pane_frame_drawn(s.display(drain=0)), BOX_S,
+                     "the assistant's pane to be drawn")
         s.key("hello")
         s.key(KEY_ENTER)
-        wait_until(s, lambda: _saved_lines(trace), DISK_S,
-                   what="the conversation to be saved")
+        expect_until(s, lambda: _saved_lines(trace), DISK_S, "the conversation to be saved")
     saved = _saved_lines(trace)
     assert saved, "no conversation was saved:\n" + trace.read_text()
     kept = os.path.basename(saved[-1].split(" ", 2)[2].rsplit(" cli=", 1)[0])
@@ -530,7 +530,7 @@ def test_h7_save_as_to_another_project_name_asks_nothing(tmp_path):
         shown = _screen_without(s, NAME_BOX)
         assert WRITE_OTHER not in shown and READ_OTHER not in shown, \
             "the old project's hold asked about the new name:\n" + shown
-        wait_until(s, lambda: _field(_project_text(tmp_path / "q.prj"), "EXENAME") == "p",
-                   DISK_S, what="q.prj to hold this project's program")
+        expect_until(s, lambda: _field(_project_text(tmp_path / "q.prj"), "EXENAME") == "p",
+                     DISK_S, "q.prj to hold this project's program")
     assert _field((tmp_path / "q.prj").read_text(), "EXENAME") == "p", \
         "Save As did not write this project into q.prj"

@@ -10,7 +10,7 @@ mock backend and read the screen the way a user does.
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT,wait_until
+from wpe_driver import WpeSession, ALT, expect_until, wait_until
 
 SEED = "int main(void){return 0;}\n"
 TURN_POLL_S = 20
@@ -87,8 +87,8 @@ def _asked(tmp_path, s, cmd):
     s.key(AGENT_KEY, delay=0.6)
     s.key("go")
     s.key("\r", delay=1.0)
-    wait_until(s, lambda: "APPROVE?" in _screen(s) or BOX_SETTLED in _trace(tmp_path),
-               TURN_POLL_S, what="the question")
+    expect_until(s, lambda: "APPROVE?" in _screen(s) or BOX_SETTLED in _trace(tmp_path),
+                 TURN_POLL_S, "the question")
 
 
 def _session(tmp_path, cmd, size, **more):
@@ -98,7 +98,7 @@ def _session(tmp_path, cmd, size, **more):
 
 
 def _finish(tmp_path, s):
-    wait_until(s, lambda: "agent done" in _trace(tmp_path), TURN_POLL_S, what="agent done")
+    expect_until(s, lambda: "agent done" in _trace(tmp_path), TURN_POLL_S, "agent done")
     s._drain(SETTLE_S)
 
 
@@ -129,7 +129,7 @@ def test_A2_y_before_the_last_page_runs_nothing_and_y_after_it_runs_all(tmp_path
     cmd = _command(tmp_path, 3000)
     with _session(tmp_path, cmd, SMALL_SCREEN) as s:
         _asked(tmp_path, s, cmd)
-        wait_until(s, lambda: BOX_SETTLED in _trace(tmp_path), TURN_POLL_S, what=BOX_SETTLED)
+        expect_until(s, lambda: BOX_SETTLED in _trace(tmp_path), TURN_POLL_S, BOX_SETTLED)
         first = _screen(s)
         assert "Allow this command? (%d bytes)" % len(cmd) in first, \
             "the box title lacks the byte count:\n" + first
@@ -157,7 +157,7 @@ def test_A2_a_held_pgdn_leaves_the_box_whole_when_the_gate_opens(tmp_path):
     cmd = _command(tmp_path, 3000)
     with _session(tmp_path, cmd, SMALL_SCREEN) as s:
         _asked(tmp_path, s, cmd)
-        wait_until(s, lambda: BOX_SETTLED in _trace(tmp_path), TURN_POLL_S, what=BOX_SETTLED)
+        expect_until(s, lambda: BOX_SETTLED in _trace(tmp_path), TURN_POLL_S, BOX_SETTLED)
         s.burst(PGDN * HELD_PGDN, delay=SETTLE_S)
         before_y = _screen(s)
         ran_before_y = (tmp_path / TAIL).exists()
@@ -178,7 +178,7 @@ def test_A2_n_and_esc_deny_at_any_page(tmp_path, answer, pages):
     cmd = _command(tmp_path, 3000)
     with _session(tmp_path, cmd, SMALL_SCREEN) as s:
         _asked(tmp_path, s, cmd)
-        wait_until(s, lambda: BOX_SETTLED in _trace(tmp_path), TURN_POLL_S, what=BOX_SETTLED)
+        expect_until(s, lambda: BOX_SETTLED in _trace(tmp_path), TURN_POLL_S, BOX_SETTLED)
         if pages:
             assert _page_to_tail(s) < MAX_PAGES
         s.key(answer, delay=0.8)
@@ -191,7 +191,7 @@ def test_A2_a_resize_keeps_what_was_seen_and_y_waits_for_the_rest(tmp_path):
     cmd = _command(tmp_path, 3000)
     with _session(tmp_path, cmd, SMALL_SCREEN) as s:
         _asked(tmp_path, s, cmd)
-        wait_until(s, lambda: BOX_SETTLED in _trace(tmp_path), TURN_POLL_S, what=BOX_SETTLED)
+        expect_until(s, lambda: BOX_SETTLED in _trace(tmp_path), TURN_POLL_S, BOX_SETTLED)
         s.resize(SMALL_SCREEN[0] - 6, SMALL_SCREEN[1])
         s.key("y", delay=0.8)
         assert not (tmp_path / TAIL).exists(), "y after a resize ran a command whose end was never shown"
@@ -220,7 +220,7 @@ def test_A6_the_box_draws_the_characters_above_ascii_the_command_holds(tmp_path)
     cmd = "printf A > %s/%s; echo café 中文 end; %s" % (tmp_path, HEAD, "true; " * 500)
     with _session(tmp_path, cmd, SMALL_SCREEN) as s:
         _asked(tmp_path, s, cmd)
-        wait_until(s, lambda: BOX_SETTLED in _trace(tmp_path), TURN_POLL_S, what=BOX_SETTLED)
+        expect_until(s, lambda: BOX_SETTLED in _trace(tmp_path), TURN_POLL_S, BOX_SETTLED)
         screen = _screen(s)
         s.key("n", delay=0.8)
         _finish(tmp_path, s)
@@ -246,13 +246,13 @@ def test_A3_a_hosted_engine_command_is_read_to_its_end_before_y_allows_it(tmp_pa
         s._drain(0.5)
         s.key("use the tool")
         s.key("\r", delay=0.8)
-        wait_until(s, lambda: BOX_SETTLED in _trace(tmp_path), TURN_POLL_S, what=BOX_SETTLED)
+        expect_until(s, lambda: BOX_SETTLED in _trace(tmp_path), TURN_POLL_S, BOX_SETTLED)
         first = _screen(s)
         s.key("y" * Y_BURST, delay=0.8)
         assert not (tmp_path / "perm_resp.txt").exists(), "y answered before the end of the command was shown"
         assert _page_to_tail(s) < MAX_PAGES, "PgDn never reached the end of the command:\n" + _screen(s)
         s.key("y", delay=1.0)
-        wait_until(s, lambda: (tmp_path / "perm_resp.txt").exists(), TURN_POLL_S, what="the engine's answer")
+        expect_until(s, lambda: (tmp_path / "perm_resp.txt").exists(), TURN_POLL_S, "the engine's answer")
     assert "Allow this request?" in first, first
     resp = (tmp_path / "perm_resp.txt").read_text().replace(" ", "")
     assert '"behavior":"allow"' in resp, resp

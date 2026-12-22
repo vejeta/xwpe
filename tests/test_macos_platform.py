@@ -143,9 +143,7 @@ def test_write_to_a_server_that_closed_its_input_does_not_kill_the_editor(tmp_pa
         w.key("\033q", delay=0.4)
         w.key("e", delay=2.0)               # Alt-Q E: start the server
         w.key("\033x", delay=0.5)           # Alt-X: quit, which tells the server
-        _wait_for(w, lambda: w.proc.poll() is not None, QUIT_WAIT_S)
-        code = w.proc.poll()
-        assert code is not None, "the editor did not end on Quit:\n" + _screen_text(w)
+        code = w.ended_within(QUIT_WAIT_S, what="the editor to end on Quit")
         assert code != -SIGPIPE_NUMBER, \
             "the editor was killed by SIGPIPE writing to the dead server"
 

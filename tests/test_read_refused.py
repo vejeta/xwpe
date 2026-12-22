@@ -23,7 +23,7 @@ import pytest
 pytest.importorskip("pyte")
 
 from mode_premise import file_mode_is_obeyed, folder_mode_is_obeyed   # noqa: E402
-from wpe_driver import WpeSession, wait_screen, wait_until            # noqa: E402
+from wpe_driver import WpeSession, wait_screen, wait_settled, wait_until   # noqa: E402
 
 F3 = "\033OR"
 F2 = "\033OQ"
@@ -97,7 +97,7 @@ def _wait_said(w, *needles):
     editor paints its box later than that delay, and the row reads a screen
     that is not there yet.  So a row waits for the state it wants and asserts
     on the screen the wait ended on."""
-    wait_until(w, lambda: _said(w, *needles), STATE_WAIT_S)
+    wait_settled(w, lambda: _said(w, *needles), STATE_WAIT_S)
     return _squash(w)
 
 
