@@ -15,8 +15,8 @@ import time
 import pytest
 from host_tools import needs
 
-from conftest import changed_pixels
-from gui_owner import wait_for
+from conftest import changed_pixels, launch_client
+from gui_owner import current, wait_for
 from test_selection_keys import (SAME_FIELD_PIXELS, close_dialog,
                                  copy_two_lines, field_image, open_find)
 
@@ -235,44 +235,34 @@ OFFER_WAIT_S = 10.0
 GIVE_UP_SAVE_S = 10.0
 
 
-def _clipboard_is_offered(env):
-    """True once another client owns CLIPBOARD."""
-    done = subprocess.run(["wl-paste", "--list-types"], env=env,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          timeout=10)
-    return done.returncode == 0 and bool(done.stdout.strip())
-
-
-def _start_silent_owner(env):
+def _start_silent_owner(xwpe, request, workdir):
     """A client that owns CLIPBOARD and, stopped, never answers a request for
     its text.  wl-copy --foreground serves the selection itself, so the row
-    holds the pid of the owner and stops it: the paste then waits for an owner
+    holds the owned process and stops it: the paste then waits for an owner
     that is alive and says nothing, which is the case a headless row could
     not reach before."""
-    peer = subprocess.Popen(["wl-copy", "--foreground", SILENT_TEXT], env=env,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    wait_for(lambda: _clipboard_is_offered(env),
+    peer = launch_client(current(), workdir, request,
+                         ["wl-copy", "--foreground", SILENT_TEXT])
+    wait_for(lambda: _wl_paste(xwpe.env) == SILENT_TEXT,
              "the peer to own the selection", OFFER_WAIT_S)
     os.kill(peer.pid, signal.SIGSTOP)
     return peer
 
 
 def _let_go(peer):
-    """Run the stopped peer again and end it."""
-    if peer.poll() is None:
-        os.kill(peer.pid, signal.SIGCONT)
-        peer.kill()
-    peer.wait(timeout=10)
+    """Run the stopped peer again; the row's end ends it."""
+    os.kill(peer.pid, signal.SIGCONT)
 
 
 # @scenario SC-display-02
-def test_paste_from_a_silent_owner_gives_up_and_the_editor_goes_on(xwpe):
+def test_paste_from_a_silent_owner_gives_up_and_the_editor_goes_on(
+        xwpe, request, tmp_path):
     """An owner that never answers ends the paste at the wait's own bound:
     nothing is inserted, the editor lives, and the key typed while it waited
     reaches the buffer.  The X11 twin is
     tests/x11/test_clipboard_slow_owner.py, whose owner is a client the row
     builds; here the owner is a stopped wl-copy."""
-    peer = _start_silent_owner(xwpe.env)
+    peer = _start_silent_owner(xwpe, request, tmp_path)
     try:
         xwpe.key_now("ctrl+v")
         xwpe.key_now("z")             # served once the paste has given up
