@@ -210,3 +210,212 @@ def test_a_file_written_by_an_older_editor_is_read_and_kept_as_before(tmp_path):
     saved = persist.read_xwperc(home)
     assert ("Arguments : " + value + "\n") in saved, repr(saved)
     assert _lines(saved, "AIContain") == ["AIContain : strict"], saved
+
+
+def _section_of(text, key):
+    """The [Section] a key's line stands under, None when it is absent."""
+    section = None
+    for ln in text.splitlines():
+        if ln.startswith("["):
+            section = ln.strip("[]")
+        elif ln.startswith(key + " :"):
+            return section
+    return None
+
+
+def _folder_session(tmp_path, folder_rc, own_lines):
+    """Start in a folder whose xwperc is @folder_rc, with the user's own file
+    @own_lines; Options > AI > Ok saves, so the keys a folder may not set go
+    to the user's file.  Returns (folder text, own text)."""
+    work = tmp_path / "proj"
+    work.mkdir()
+    (work / "xwperc").write_text(folder_rc)
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, own_lines[1], general=own_lines[0])
+    env = {"HOME": home, "XDG_CONFIG_HOME": "", "XWPE_AI_ENABLE": "1"}
+    with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
+        persist.open_dialog(s)
+        persist.press_ok(s)
+    return (work / "xwperc").read_text(), persist.read_xwperc(home)
+
+
+# @scenario SC-optline-12
+def test_a_folder_cannot_move_the_info_folders_or_the_debug_adapter(tmp_path):
+    folder, own = _folder_session(
+        tmp_path,
+        "[General]\nInfoDir : /evil/info\n[Programming]\nDAPAdapter : 2\n",
+        (["InfoDir : /own/info"], ["AIContain : strict", "DAPAdapter : 1"]))
+    assert "InfoDir" not in folder and "DAPAdapter" not in folder, folder
+    assert _section_of(own, "InfoDir") == "General", own
+    assert persist.xwperc_value(own, "InfoDir") == "/own/info", own
+    assert persist.xwperc_value(own, "DAPAdapter") == "1", own
+
+
+# @scenario SC-optline-14
+def test_the_same_refusal_is_said_once_in_a_session(tmp_path):
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, ["AIBackend : 1", "AIEndpoint : http://127.0.0.1:1/v1",
+                                "AIPolicy : ask", "AIContain : strict",
+                                "AIProvider : keep|http://k/v1|km|"])
+    said = []
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", XWPE_AI_MODEL="m|x") as s:
+        persist.open_dialog(s)
+        _save_provider_as(s, "odd")
+        for _ in range(2):
+            s.key("\033o", delay=0.8)
+            shown = "\n".join(s.display(drain=0.4))
+            said.append(SENTENCE_START in shown)
+            if said[-1]:
+                s.key("\r", delay=0.6)
+            if _ == 0:
+                persist.open_dialog(s)
+    assert said == [True, False], said
+
+
+# @scenario SC-optline-15
+def test_a_long_provider_line_is_read_whole_and_saved_whole(tmp_path):
+    home = str(tmp_path / "home")
+    line = "AIProvider : big|http://127.0.0.1:1/v1|m|/ca/" + "d" * 1500 + ".pem"
+    persist.write_xwperc(home, ["AIBackend : 1", "AIEndpoint : http://127.0.0.1:1/v1",
+                                "AIPolicy : ask", "AIContain : strict", line])
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+        persist.open_dialog(s)
+        persist.press_ok(s)
+    assert persist.provider_lines(persist.read_xwperc(home)) == [line]
+
+
+PROJECT_HEAD = ("#\n# xwpe - project-file: p.prj\n#\n\n")
+
+
+def _project_text(settings, line_end="\n"):
+    """A project file of @settings (key, value) pairs, one file in its list."""
+    text = PROJECT_HEAD
+    for key, value in settings:
+        text += "%s=\t%s\n" % (key, value)
+    text += "CMPSWTCH=\tgnu\nCMPMESSAGE=\t'x'\n\nFILES=\t\n"
+    return text.replace("\n", line_end)
+
+
+def _save_project_twice(work, home):
+    """Open p.prj, add main.c, then add it again: two writes of the file."""
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": ""}
+    shown = ""
+    with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
+        s.key("\033p", "p", delay=0.8)
+        s.key("\r", "\r", delay=0.8)
+        s.key("\033", delay=0.6)
+        for _ in range(2):
+            s.key(ALT.PROJECT, delay=0.6)
+            s.key("a", delay=0.8)
+            s.key("\r", delay=0.8)
+            s.key("\r", delay=1.0)
+            shown += "\n".join(s.display(drain=0.3))
+    assert PROJECT_SENTENCE not in shown, "a setting of the project was left out:\n" + shown
+    return (work / "p.prj").read_text()
+
+
+# @scenario SC-optline-17
+def test_a_project_with_crlf_line_ends_keeps_its_settings(tmp_path):
+    work = tmp_path / "w"
+    work.mkdir()
+    (work / "main.c").write_text("int x;\n")
+    (work / "p.prj").write_bytes(_project_text(
+        [("CMP", "gcc"), ("CMPFLAGS", "-g -O2"), ("LDFLAGS", "-lm"), ("EXENAME", "prog")],
+        "\r\n").encode())
+    home = tmp_path / "home"
+    home.mkdir()
+    text = _save_project_twice(work, home)
+    lines = text.splitlines()
+    assert "CMPFLAGS=\t-g -O2" in lines, text
+    assert "LDFLAGS=\t-lm" in lines, text
+    assert "EXENAME=\tprog" in lines, text
+    assert "CMP=\tgcc" in lines, text
+
+
+# @scenario SC-optline-18
+def test_an_xwperc_with_crlf_line_ends_keeps_its_containment(tmp_path):
+    home = str(tmp_path / "home")
+    path = persist.xwperc_path(home)
+    with open(path, "wb") as fh:
+        fh.write(b"[Programming]\r\nAIBackend : 1\r\nAIPolicy : ask\r\nAIContain : strict\r\n")
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+        disp = persist.open_dialog(s)
+        assert persist.radio_marked(disp, "Strict"), "\n".join(disp)
+        persist.press_ok(s)
+    assert _lines(persist.read_xwperc(home), "AIContain") == ["AIContain : strict"]
+
+
+# @scenario SC-optline-19
+def test_the_users_last_good_provider_stays_when_the_options_came_from_a_folder(tmp_path):
+    work = tmp_path / "proj"
+    work.mkdir()
+    (work / "xwperc").write_text("[General]\nTab : 4\n")
+    home = str(tmp_path / "home")
+    good = "AIProvider : odd|http://good/v1|goodmodel|"
+    persist.write_xwperc(home, ["AIBackend : 1", "AIEndpoint : http://127.0.0.1:1/v1",
+                                "AIPolicy : ask", "AIContain : strict", good])
+    env = {"HOME": home, "XDG_CONFIG_HOME": "", "XWPE_AI_ENABLE": "1", "XWPE_AI_MODEL": "m|x"}
+    with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
+        persist.open_dialog(s)
+        _save_provider_as(s, "odd")
+        s.key("\033o", delay=0.8)
+        if SENTENCE_START in "\n".join(s.display(drain=0.4)):
+            s.key("\r", delay=0.6)
+    own = persist.read_xwperc(home)
+    assert persist.provider_lines(own) == [good], own
+    assert _lines(own, "AIContain") == ["AIContain : strict"], own
+
+
+# @scenario SC-optline-20
+def test_a_write_that_fails_leaves_the_options_as_they_were(tmp_path, monkeypatch):
+    from test_option_save import _limited_editor, _text
+    folder = tmp_path / "home" / ".config" / "xwpe"
+    folder.mkdir(parents=True)
+    rc = folder / "xwperc"
+    before = ("[General]\nTab : 4\n[Programming]\nAIContain : strict\nAIPolicy : ask\n"
+              + "Arguments : " + "a" * 1500 + "\n")
+    rc.write_text(before)
+    env = _limited_editor(tmp_path, monkeypatch, 1)       # one block: the new file cannot be written
+    env["HOME"] = str(tmp_path / "home")
+    env["XDG_CONFIG_HOME"] = ""
+    with WpeSession(str(tmp_path / "home"), "int x;\n", filename="t.c", wait=2.0,
+                    env_extra=env, cols=100, rows=30) as w:
+        w.key("\033o", delay=1.0)
+        w.key("s", delay=1.5)
+        w.key("\r", delay=1.5)
+        text = _text(w)
+        assert w.alive(), text
+    assert rc.read_text() == before, rc.read_text()
+    assert "Cannot write" in text and "The options were not saved." in text, text
+    assert "may be cut short" not in text, text
+    assert [p.name for p in folder.iterdir()] == ["xwperc"], list(folder.iterdir())
+
+
+# @scenario SC-optline-21
+def test_a_containment_word_that_is_no_mode_is_said_and_standard_holds(tmp_path):
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, ["AIBackend : 1", "AIPolicy : ask", "AIContain : stirct"])
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+        shown = "\n".join(s.display(drain=0.6))
+        assert "Can't read Option-File, line" in shown, shown
+        s.key("\r", delay=0.6)
+        disp = persist.open_dialog(s)
+        assert persist.radio_marked(disp, "Standard"), "\n".join(disp)
+        persist.press_cancel(s)
+    assert "stirct" in persist.read_xwperc(home), "the unreadable line was written over"
+
+
+# @scenario SC-optline-23
+def test_a_listed_name_with_a_nul_is_not_offered(tmp_path):
+    srv, port = _models_server(["good\u0000evil", MODEL_PICKED])
+    home = str(tmp_path / "home")
+    try:
+        _seed(home, port)
+        with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+            persist.open_dialog(s)
+            s.key("\033m", delay=1.3)
+            pick = "\n".join(s.display())
+    finally:
+        srv.shutdown()
+    assert MODEL_PICKED in pick, pick
+    assert "good" not in pick, pick

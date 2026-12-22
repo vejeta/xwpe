@@ -245,7 +245,27 @@ Bugs fixed in 1.6.x:
   with a "|" in a field is treated the same way, because the reader would have
   split it into other values.  The project file takes the same care: an entry
   or a name with a line break is left out, with a sentence, and no longer
-  starts a line of its own.
+  starts a line of its own.  When a project setting cannot be written, the
+  file keeps the line it had, so a compiler flag is not lost to a bad edit.
+  The same sentence is said once for the same setting in a session.  A
+  provider line longer than a thousand bytes is read and saved whole.  The
+  list of git entries the sandbox set aside writes a name with a line break
+  or a tab as one record.
+* An option file or a project file saved with CR LF line ends is read with the
+  CR taken off each line.  Before, the project lost its flags at the first
+  save and `AIContain : strict` was read as standard and dropped, so the
+  sandbox got weaker.  A word after AIContain that is no mode is reported like
+  any line xwpe cannot read.
+* The options are written whole beside the file and replace it only when all
+  of it is on the disk.  A disk that filled up used to leave a cut file with
+  no `AIContain : strict`.  When the options come from a project folder, your
+  own file and the folder's change together or not at all, and a setting that
+  could not be saved keeps its value in your own file.  A project value that
+  ends in a backslash is left out of the project file, because the reader
+  would join the next line to it.  A model name with a NUL byte is not
+  offered.
+* A project folder's xwperc can no longer move the info folders (InfoDir) or
+  choose the debug adapter (DAPAdapter): both stay in your own file.
 * A model server that answers with no models says which server was asked and
   what to do: `Ollama at http://localhost:11434 has no models.  Install one
   with: ollama pull <name>`, or `http://host:port/v1 lists no models` for an

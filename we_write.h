@@ -366,6 +366,27 @@ WPE_WRITE_RESULT int wpe_write_fd(int fd, const char *text, WpeWriteOutcome *o);
 WPE_WRITE_RESULT int wpe_write_bytes_fd(int fd, const void *bytes, size_t len, WpeWriteOutcome *o);
 WPE_WRITE_RESULT int wpe_write_text(const char *path, const char *text, WpeWriteOutcome *o);
 
+/* A text written whole beside its file and put in the file's place only when
+   it is all on the disk.  The user gets that a disk that fills up, or a quota,
+   never leaves a cut file: the old one is as it was and the outcome says why.
+   make writes @text under a name beside @path (a link at @path is refused
+   when @flags holds WPE_WRITE_NOFOLLOW) and gives it the old file's permission
+   bits; commit renames it over @path, or, where the file is a link, has
+   another name or is another user's, writes @text into it as a Save does
+   (the room is proven by then); drop removes an uncommitted file.  Several
+   files are made first and committed together by a caller that must keep
+   them agreeing. */
+typedef struct {
+ char path[WPE_PATH_SIZE];
+ char aside[WPE_PATH_SIZE];
+ int made;
+ int in_place;
+} WpeWriteAside;
+WPE_WRITE_RESULT int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags,
+                                          const char *text, WpeWriteOutcome *o);
+WPE_WRITE_RESULT int wpe_write_aside_commit(WpeWriteAside *a, const char *text, WpeWriteOutcome *o);
+void wpe_write_aside_drop(WpeWriteAside *a);
+
 /* The editor's own folders and the files it keeps in them: the conversation,
    the before images and the recorded modes of a run, the lists git reads.
    A folder of the editor's own is one of four (the state folder, this

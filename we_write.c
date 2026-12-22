@@ -26,6 +26,7 @@
 #include "edit.h"
 #include "we_ai_ownnames.h"
 #include "we_buffer.h"
+#include "we_fmt.h"
 #include "we_lineend.h"
 #include "we_path.h"
 #include "we_places.h"
@@ -4895,6 +4896,140 @@ int wpe_write_text(const char *path, const char *text, WpeWriteOutcome *o)
  write_named_copy_aim(&aim);
  write_run(&s, path, 0, &aim, o);
  return(o->status == WPE_WRITE_WRITTEN ? 0 : -1);
+}
+
+/** The mark of a file written aside, with the process that made it. */
+#define WRITE_ASIDE_FMT "%s.xwpe-new.%ld"
+/** The permission bits an aside file takes from the file it will replace. */
+#define WRITE_ASIDE_MODE_BITS 0777
+
+/**
+ * write_aside_failed - Turn the failure of the aside file into the failure of the target.
+ * @a: the aside file; @path: the target; @o: the outcome of the write of the aside file.
+ *
+ * The target was never touched, so the sentence the user reads names the
+ * target and the reason, and says nothing about a file cut short.
+ */
+static void write_aside_failed(WpeWriteAside *a, const char *path, WpeWriteOutcome *o)
+{
+ int err = o->err;
+
+ (void)unlink(a->aside);
+ a->made = 0;
+ o->status = WPE_WRITE_FAILED;
+ o->err = err ? err : EIO;
+ o->restore_err = 0;
+ o->bak_path[0] = '\0';
+ o->held_no_copy = 0;
+ write_set_path(o, path);
+}
+
+/** wpe_write_aside_make - See we_write.h. */
+int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags, const char *text,
+                         WpeWriteOutcome *o)
+{
+ struct stat old;
+ int have = lstat(path, &old) == 0;
+
+ memset(a, 0, sizeof *a);
+ if (wpe_fmt_whole(a->path, sizeof a->path, "%s", path) != WPE_FMT_OK ||
+     wpe_fmt_whole(a->aside, sizeof a->aside, WRITE_ASIDE_FMT, path, (long)getpid()) != WPE_FMT_OK)
+ {
+  memset(o, 0, sizeof *o);
+  o->status = WPE_WRITE_FAILED;
+  o->err = ENAMETOOLONG;
+  write_set_path(o, path);
+  return(-1);
+ }
+ if (have && S_ISLNK(old.st_mode) && (flags & WPE_WRITE_NOFOLLOW))
+ {
+  memset(o, 0, sizeof *o);
+  o->status = WPE_WRITE_FAILED;
+  o->err = ELOOP;
+  o->replaced_by_link = 1;
+  write_set_path(o, path);
+  return(-1);
+ }
+ if (have && access(path, W_OK) != 0)
+ {
+  memset(o, 0, sizeof *o);
+  o->status = WPE_WRITE_FAILED;
+  o->err = errno;
+  write_set_path(o, path);
+  return(-1);
+ }
+ if (wpe_write_text(a->aside, text, o) != 0)
+ {
+  int err = o->err;
+
+  write_aside_failed(a, path, o);
+  /* A folder that takes no new file but a file that takes writes: the file
+     is written in place, as before the aside file existed. */
+  if (have && (err == EACCES || err == EPERM || err == EROFS))
+  {
+   if (wpe_write_text(path, text, o) != 0)
+    return(-1);
+   a->in_place = 1;
+   return(0);
+  }
+  return(-1);
+ }
+ a->made = 1;
+ if (have && S_ISREG(old.st_mode))
+  (void)chmod(a->aside, old.st_mode & WRITE_ASIDE_MODE_BITS);
+ return(0);
+}
+
+/**
+ * write_aside_replaces_by_name - May the aside file take the old one's name?
+ * @path: the target.
+ * Return: 1 when there is no file, or a regular file of this user with one
+ * name; a link, a file with another name too, or another user's file is
+ * written in place, as a Save treats them.
+ */
+static int write_aside_replaces_by_name(const char *path)
+{
+ struct stat old;
+
+ if (lstat(path, &old) != 0)
+  return(errno == ENOENT);
+ return(S_ISREG(old.st_mode) && old.st_nlink == 1 && old.st_uid == geteuid());
+}
+
+/** wpe_write_aside_commit - See we_write.h. */
+int wpe_write_aside_commit(WpeWriteAside *a, const char *text, WpeWriteOutcome *o)
+{
+ int ok;
+
+ if (a->in_place)
+  return(0);
+ if (!a->made)
+  return(-1);
+ if (write_aside_replaces_by_name(a->path))
+ {
+  if (rename(a->aside, a->path) == 0)
+  {
+   a->made = 0;
+   return(0);
+  }
+  memset(o, 0, sizeof *o);
+  o->status = WPE_WRITE_FAILED;
+  o->err = errno;
+  write_set_path(o, a->path);
+  wpe_write_aside_drop(a);
+  return(-1);
+ }
+ ok = wpe_write_text(a->path, text, o) == 0;
+ wpe_write_aside_drop(a);
+ return(ok ? 0 : -1);
+}
+
+/** wpe_write_aside_drop - See we_write.h. */
+void wpe_write_aside_drop(WpeWriteAside *a)
+{
+ if (a->made)
+  (void)unlink(a->aside);
+ a->made = 0;
 }
 
 /**

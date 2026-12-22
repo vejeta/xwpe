@@ -1949,7 +1949,8 @@ reads, where its requests go, the dial or the web switch: `AIBackend`,
 `AIEndpoint`, `AIProvider`, `AIProviderName`, `AICAFile`, `AISearchURL`,
 `AIEditHook`, `AIHostCommand`, `AIHostAdapter`, `AIAgentEngine`, `AIReadRoots`,
 `AIPolicy`, `AIWeb`, `AIContain`, `AIContainEnv`, `AIContainPathAllow`,
-`AIContainRead`, `AIHostEnv`, `AIHostRead`, `AIHostWrite` and `AIEgressHosts`. Those come
+`AIContainRead`, `AIHostEnv`, `AIHostRead`, `AIHostWrite`, `AIEgressHosts`,
+`DAPAdapter` and `InfoDir`. Those come
 from your own `~/.config/xwpe/xwperc` and
 the `XWPE_AI_*` variables, in every folder. When the folder's file names one,
 the status line says so at start:

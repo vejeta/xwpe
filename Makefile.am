@@ -2714,6 +2714,7 @@ EXTRA_DIST = \
   tests/test_optline.c \
   tests/test_optline.py \
   tests/check-optline.sh \
+  tests/optline-scan.awk \
   tests/test_option_codec.py \
   tests/x11/test_option_codec.py \
   tests/wayland/test_option_codec.py \

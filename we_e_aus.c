@@ -649,6 +649,24 @@ static void e_field_show_text(unsigned char *tmp, int x, int y, int ja,
 }
 
 /**
+ * e_field_give_back - Hand the edited text of a field back to its caller.
+ * @s: the caller's field, @max + 1 bytes; @tmp: the edited copy; @max: the
+ * field's room, as e_schreib_leiste_lines was given it.
+ *
+ * What the user gets: the text lands in the field whole, and never past its
+ * end, whatever the copy holds.
+ */
+static void e_field_give_back(char *s, const unsigned char *tmp, int max)
+{
+ size_t n = strlen((const char *)tmp);
+
+ if (n > (size_t)max)
+  n = (size_t)max;
+ memcpy(s, tmp, n);
+ s[n] = '\0';
+}
+
+/**
  * e_schreib_leiste_lines - Edit a one-line text field.
  * @lines_key: the key to return when a terminal paste brought line breaks,
  *     0 to drop them as a one-line field always did.
@@ -719,7 +737,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
   }
   if (c == WPE_PASTE_END && pasted_lines)
   {
-   strcpy(s, tmp);       /* the paste had lines: hand the whole text over */
+   e_field_give_back(s, tmp, max);   /* the paste had lines: hand the whole text over */
    FREE(tmp);
    fk_cursor(0);
    return(lines_key);
@@ -735,7 +753,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
    continue;             /* a single-line field drops pasted line breaks/tabs */
   if (c == WPE_RESIZE)
   {
-   strcpy(s, tmp);
+   e_field_give_back(s, tmp, max);
    FREE(tmp);
    fk_cursor(0);
    return WPE_RESIZE;
@@ -772,7 +790,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
    }
    else
    {
-    if (c > -4) strcpy(s, tmp);
+    if (c > -4) e_field_give_back(s, tmp, max);
     FREE(tmp);
     fk_cursor(0);
     return(c);
@@ -870,7 +888,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
   }
   else if (c > 0)	
   { 
-   if (c != WPE_ESC) strcpy(s, tmp);
+   if (c != WPE_ESC) e_field_give_back(s, tmp, max);
    FREE(tmp);fk_cursor(0);
    if (c == CtrlP) c = CUP;
    else if (c == CtrlN) c = CDO;

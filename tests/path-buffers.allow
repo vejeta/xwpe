@@ -120,7 +120,6 @@ COPY|we_debug.c|e_d_plan_shown|2|sized|the text is allocated at the plan's words
 COPY|we_debug.c|e_d_own_tty_name|1|text|a fixed text into the 80 byte terminal name
 COPY|we_debug.c|e_d_bsp_command_text|1|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_d_start_end|1|checked|cut at the label's size minus one, a label
-COPY|we_e_aus.c|e_schreib_leiste_lines|4|sized|copies back into the field's buffer from a copy of the field's own size plus one, which wpe_field_take filled whole or refused
 COPY|we_edit.c|WpeFilenameToPathFile|3|sized|the destination is allocated at its sources' length just before
 COPY|we_fl_fkt.c|e_new_qual|4|sized|the caller allocates the name, a dot and the ending
 COPY|we_fl_fkt.c|e_bakfilename|2|sized|the destination is allocated at its sources' length just before

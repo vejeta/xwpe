@@ -21,8 +21,8 @@
 
    Values joined by '|' on one line (a provider's name, endpoint, model and
    certificate file) are refused when a field holds a '|' or when the whole
-   line is longer than the reader's buffer, because the reader would split
-   or cut them into other values.
+   line is longer than WPE_OPTLINE_JOIN_MAX, because the reader would split
+   them into other values.
 
    Plain C: libc only, so a unit test links it alone. */
 #ifndef WE_OPTLINE_H
@@ -37,8 +37,9 @@
 #define WPE_OPTLINE_SECTION_MAX 128
 /** The room the writer keeps for the names of the settings it refused. */
 #define WPE_OPTLINE_REFUSED_MAX 512
-/** The most bytes of a joined value the reader takes whole. */
-#define WPE_OPTLINE_JOIN_MAX 1023
+/** The most bytes of a joined value the editor writes: far below the 1 MiB
+    an option file may hold, so one profile never crowds out the others. */
+#define WPE_OPTLINE_JOIN_MAX 8191
 
 /** One save of a settings file: the file as it was, and what was refused. */
 typedef struct {
@@ -105,12 +106,32 @@ int wpe_optline_put_joined(WpeOptLineW *w, FILE *fp, const char *key,
 int wpe_optline_put_value(WpeOptLineW *w, FILE *fp, const char *key, const char *sep,
                           const char *text, int tab_ok);
 
+/** Write one whole line of the project file made of a list entry: @lead (or
+    NULL), @text and the line end.  A text with a control byte, or one that
+    ends in a backslash (the reader would join the next line to it), writes
+    nothing and is noted under @key.
+    Return: 0 when written, -1 when refused. */
+int wpe_optline_put_entry(WpeOptLineW *w, FILE *fp, const char *key, const char *lead,
+                          const char *text, int tab_ok);
+
+/** Write one "KEY=<tab>value" line of the project file: @lead is what the
+    line starts with, @text the value.  A text with a control byte writes the
+    line the file had for @key, when it had one, and notes the refusal.
+    Return: 0 when the value was written, -1 when it was refused. */
+int wpe_optline_put_assign(WpeOptLineW *w, FILE *fp, const char *key, const char *lead,
+                           const char *text, int tab_ok);
+
 /** Write the "[@name]" line that opens a section, and make it the open one.
     A name with a control byte or a ']' cannot be read back as that section,
     so nothing is written and the refusal is noted as "a section name".
     Return: 0 when written, -1 when refused (the caller leaves the section's
     lines out). */
 int wpe_optline_put_header(WpeOptLineW *w, FILE *fp, const char *name);
+
+/** Write the quoted text of a project file ("KEY=<tab>'text'"): a line
+    break, a carriage return, a backslash and the quotes are escaped, so the
+    text comes back as it was and never ends or continues the line. */
+void wpe_optline_put_quoted(WpeOptLineW *w, FILE *fp, const char *key, const char *text);
 
 /** The keys refused so far, "AIModel, Project", or "" when none. */
 const char *wpe_optline_refused(const WpeOptLineW *w);

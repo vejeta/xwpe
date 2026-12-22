@@ -36,6 +36,7 @@ ESC = "\033"
 OPTIONS2_AI_ENABLE = 0x0200          # the Enable box's bit in [General] Options2
 IN_MODIFY = 0x00000002               # inotify: content changed (truncate, write)
 IN_CLOSE_WRITE = 0x00000008          # inotify: a file opened for writing was closed
+IN_MOVED_TO = 0x00000080             # inotify: a file was renamed onto this name
 IN_OPEN = 0x00000020                 # inotify: the file was opened
 
 
@@ -187,12 +188,12 @@ def count_close_writes(watch_dir, name, action):
     if fd < 0:
         pytest.skip("inotify unavailable on this kernel")
     try:
-        mask = IN_OPEN | IN_MODIFY | IN_CLOSE_WRITE
+        mask = IN_OPEN | IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO
         if libc.inotify_add_watch(fd, watch_dir.encode(), mask) < 0:
             pytest.skip("inotify watch refused for " + watch_dir)
         action()
         return sum(1 for ev_name, ev_mask in inotify_events(fd)
-                   if ev_name == name and ev_mask & IN_CLOSE_WRITE)
+                   if ev_name == name and ev_mask & (IN_CLOSE_WRITE | IN_MOVED_TO))
     finally:
         os.close(fd)
 

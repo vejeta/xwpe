@@ -14,6 +14,16 @@
 /** The section of the options file that holds the programming keys. */
 #define OPT_SECTION_PROGRAMMING "Programming"
 
+/** The section of the options file that holds the general keys. */
+#define OPT_SECTION_GENERAL "General"
+
+/** e_opt_user_only_section - The section a user-only key lives in.
+    @option: the key's name (any case).
+    Return: OPT_SECTION_PROGRAMMING or OPT_SECTION_GENERAL, or NULL when the
+    key is none of the user-only keys.  The saver files each key back under
+    its own section. */
+const char *e_opt_user_only_section(const char *option);
+
 /** e_opt_key_is_user_only - Is this a key only the user's own config may set?
     @section: the section the key is in; @option: the key's name (any case).
     Return: 1 when a start folder's xwperc must not set it. */

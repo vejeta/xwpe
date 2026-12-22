@@ -8950,6 +8950,24 @@ static void e_prj_skip_comment_rest(FILE *fp, char *str)
 }
 
 /**
+ * e_prj_take_cr - Take the carriage return off the end of a line read.
+ * @str: the part of the line read, its line end (if any) still on.
+ *
+ * What the user gets: a project file saved with CR LF line ends keeps its
+ * settings: the CR is part of the line end, never of the value, once.
+ */
+static void e_prj_take_cr(char *str)
+{
+ size_t n = strlen(str);
+
+ if (n >= 2 && str[n - 1] == '\n' && str[n - 2] == '\r')
+ {
+  str[n - 2] = '\n';
+  str[n - 1] = '\0';
+ }
+}
+
+/**
  * e_prj_value_wants_more - Does a project value go on in the next read?
  * @value: the value read so far, its newline (if any) still on.
  *
@@ -9035,6 +9053,7 @@ static int e_prj_parse_vars(FENSTER *f, FILE *fp)
  {  e_error(e_msg[ERR_LOWMEM], 0, f->fb);  return(E_PRJ_READ_LOWMEM);  }
  while (fgets(str, 256, fp))
  {
+  e_prj_take_cr(str);
   for (i = 0; isspace(str[i]); i++);
   if (!str[i]) continue;
   else if (str[i] == '#')
@@ -9065,6 +9084,7 @@ static int e_prj_parse_vars(FENSTER *f, FILE *fp)
   {
    e_prj_value_drop_continuation(p_v[p_v_n-1]->string);
    if (!fgets(str, 256, fp)) break;
+   e_prj_take_cr(str);
    if (!(p_v[p_v_n-1]->string = REALLOC(stmp = p_v[p_v_n-1]->string,
 		(strlen(p_v[p_v_n-1]->string)+strlen(str)+1) * sizeof(char))))
    {
@@ -11021,6 +11041,79 @@ static WpeOptLineW e_prj_w;
  "another control character. The rest of the project was saved."
 #define E_PRJ_REFUSED_TEXT_MAX (WPE_OPTLINE_REFUSED_MAX + 200)
 
+/* The lines the project file held before the save in progress, and the text
+   they were cut from. */
+static struct {
+ char *text;
+ const char **line;
+ int n;
+} e_prj_old;
+
+/* The refusal the user was last told of, so one session says it once. */
+static char e_prj_told[WPE_OPTLINE_REFUSED_MAX];
+
+/**
+ * e_prj_old_free - Let go of the old lines.
+ */
+static void e_prj_old_free(void)
+{
+ free(e_prj_old.text);
+ free((void *)e_prj_old.line);
+ memset(&e_prj_old, 0, sizeof e_prj_old);
+}
+
+/**
+ * e_prj_old_load - Keep the project file as it is, line by line.
+ * @path: the file.
+ *
+ * What the user gets: a setting whose new text cannot be one line keeps the
+ * value the file had, so his compiler flags are not lost to a bad edit.
+ * A file that cannot be read whole leaves no old lines.
+ */
+static void e_prj_old_load(const char *path)
+{
+ WpeReadAsk ask = WPE_READ_ASK_PROJECT("project file");
+ WpeReadOutcome why;
+ size_t len, i, nl = 0;
+ char *text;
+
+ e_prj_old_free();
+ text = wpe_read_text(path, &ask, &len, &why);
+ if (text == NULL)
+  return;
+ for (i = 0; i < len; i++)
+  if (text[i] == '\n') nl++;
+ e_prj_old.line = calloc(nl + 1, sizeof *e_prj_old.line);
+ if (e_prj_old.line == NULL)
+ {
+  free(text);
+  return;
+ }
+ e_prj_old.text = text;
+ for (i = 0; i < len; i++)
+ {
+  if (i == 0 || text[i - 1] == '\0')
+   e_prj_old.line[e_prj_old.n++] = text + i;
+  if (text[i] == '\n')
+  {
+   if (i > 0 && text[i - 1] == '\r') text[i - 1] = '\0';
+   text[i] = '\0';
+  }
+ }
+}
+
+/**
+ * e_prj_put_setting - Print one "KEY=<tab>value" setting of the project file.
+ * @fp: the file; @key: the setting; @value: its text.
+ */
+static void e_prj_put_setting(FILE *fp, const char *key, const char *value)
+{
+ char lead[WPE_OPTLINE_SECTION_MAX];
+
+ if (WPE_FMT_WHOLE(lead, "%s=\t", key) != WPE_FMT_OK) return;
+ (void)wpe_optline_put_assign(&e_prj_w, fp, key, lead, value, E_PRJ_TAB_OK);
+}
+
 /**
  * e_prj_put_line - Print one line of the project file made of a setting.
  * @fp: the file; @key: the setting, for the sentence; @lead: what the line
@@ -11031,8 +11124,7 @@ static WpeOptLineW e_prj_w;
  */
 static void e_prj_put_line(FILE *fp, const char *key, const char *lead, const char *value)
 {
- if (wpe_optline_put_value(&e_prj_w, fp, key, lead, value, E_PRJ_TAB_OK) == 0)
-  fputc('\n', fp);
+ (void)wpe_optline_put_entry(&e_prj_w, fp, key, lead, value, E_PRJ_TAB_OK);
 }
 
 /**
@@ -11093,7 +11185,9 @@ static void e_prj_say_refused(FENSTER *f)
  char text[E_PRJ_REFUSED_TEXT_MAX];
 
  if (e_prj_w.nrefused == 0) return;
- if (WPE_FMT_SHOWN(text, E_PRJ_REFUSED_FMT, wpe_optline_refused(&e_prj_w)) < 0) return;
+ if (strcmp(e_prj_told, wpe_optline_refused(&e_prj_w)) == 0) return;
+ if (WPE_FMT_WHOLE(e_prj_told, "%s", wpe_optline_refused(&e_prj_w)) != WPE_FMT_OK) return;
+ if (WPE_FMT_SHOWN(text, E_PRJ_REFUSED_FMT, e_prj_told) < 0) return;
  e_message(0, text, f);
 }
 
@@ -11105,36 +11199,23 @@ static void e_prj_print_list(FILE *fp)
 {
  int i, len;
 
- wpe_optline_begin(&e_prj_w, NULL, 0);
+ wpe_optline_begin(&e_prj_w, e_prj_old.line, e_prj_old.n);
  fputs("#\n# xwpe - project-file: ", fp);
  (void)wpe_optline_put_comment(fp, e_prog.project);
- fputc('\n', fp);
- fprintf(fp, "# created by xwpe version %s\n#\n", VERSION);
+ fputs("\n# created by xwpe version ", fp);
+ (void)wpe_optline_put_comment(fp, VERSION);
+ fputs("\n#\n", fp);
  for (i = 0; i < wpe_listsel_count(e_p_df[1], 1); i++)
   e_prj_put_line(fp, "variables", NULL, wpe_listsel_entry(e_p_df[1], i, 1));
- e_prj_put_line(fp, "CMP", "\nCMP=\t", e_s_prog.compiler);
- e_prj_put_line(fp, "CMPFLAGS", "CMPFLAGS=\t", e_s_prog.comp_str);
- e_prj_put_line(fp, "LDFLAGS", "LDFLAGS=\t", e_s_prog.libraries);
- e_prj_put_line(fp, "EXENAME", "EXENAME=\t", e_s_prog.exe_name);
+ fputc('\n', fp);
+ e_prj_put_setting(fp, "CMP", e_s_prog.compiler);
+ e_prj_put_setting(fp, "CMPFLAGS", e_s_prog.comp_str);
+ e_prj_put_setting(fp, "LDFLAGS", e_s_prog.libraries);
+ e_prj_put_setting(fp, "EXENAME", e_s_prog.exe_name);
  if (e_prj_library()[0])
-  e_prj_put_line(fp, "LIBNAME", "LIBNAME=\t", e_prj_library());
- e_prj_put_line(fp, "CMPSWTCH", "CMPSWTCH=\t", e_prj_switch_word());
- fprintf(fp, "CMPMESSAGE=\t\'");
- for (i = 0; e_s_prog.intstr[i]; i++)
- {
-  if (e_s_prog.intstr[i] == '\n')
-   fprintf(fp, "\\n");
-  else if (e_s_prog.intstr[i] == '\r')
-   fprintf(fp, "\\r");
-  else if (e_s_prog.intstr[i] == '\\' || e_s_prog.intstr[i] == '\'' ||
-    e_s_prog.intstr[i] == '\"' )
-  {
-   fputc('\\', fp);
-   fputc(e_s_prog.intstr[i], fp);
-  }
-  else fputc(e_s_prog.intstr[i], fp);
- }
- fprintf(fp, "\'\n");
+  e_prj_put_setting(fp, "LIBNAME", e_prj_library());
+ e_prj_put_setting(fp, "CMPSWTCH", e_prj_switch_word());
+ wpe_optline_put_quoted(&e_prj_w, fp, "CMPMESSAGE", e_s_prog.intstr);
  fputs("\nFILES=\t", fp);
  for (i = 0, len = 8; i < wpe_listsel_count(e_p_df[0], 1); i++)
  {
@@ -11180,15 +11261,18 @@ static int e_prj_write(FENSTER *f, PrjAsk *ask)
   e_error(e_msg[ERR_LOWMEM], 0, f->fb);
   return(-1);
  }
+ e_prj_old_load(path);
  fp = e_prj_write_open(f, path, ask, &o);
  if (fp == NULL)
  {
+  e_prj_old_free();
   if (o.status != WPE_WRITE_DECLINED)
    e_prj_say_write_refused(f, &o);
   FREE(path);
   return(-1);
  }
  e_prj_print_list(fp);
+ e_prj_old_free();
  if (wpe_write_stream_close(fp, &o) != 0)
  {
   wpe_write_say(f, &o, WPE_WRITE_THEN_PROJECT_KEPT);

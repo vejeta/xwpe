@@ -7656,6 +7656,44 @@ static void test_the_journal_is_written_whole_and_its_editor_is_known_by_pid_sta
 	jfix_drop(&fx);
 }
 
+/* @scenario SC-optline-11 */
+static void test_a_name_with_a_line_break_forges_no_record_in_the_held_ledger(void)
+{
+	JFix fx;
+	char path[PATH_MAX], ledger[PATH_MAX];
+	static char text[16384];
+	int held = 0, lines = 0;
+	const char *p;
+
+	if (jfix_make(&fx))
+		return;
+	chk("a journal for the ledger", jfix_save(&fx), 0);
+	jfile_set(fx.journal, "pid", "2147483646");
+	jfix_plant(&fx);
+	snprintf(path, sizeof path, "%s/ws/.git/logs/odd\nforged\tf\tx", fx.base);
+	if (symlink("/etc/hostname", path) != 0)
+		printf("FAIL: symlink: %s\n", strerror(errno));
+	chk("the check ran", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
+	ledger[0] = '\0';
+	{
+		DIR *d = opendir(fx.held);
+		struct dirent *e;
+
+		while (d && (e = readdir(d)) != NULL)
+			if (e->d_name[0] != '.')
+				snprintf(ledger, sizeof ledger, "%s/%s/ledger", fx.held, e->d_name);
+		if (d)
+			closedir(d);
+	}
+	chk_true("the ledger was written", jfile_read(ledger, text, sizeof text) > 0);
+	for (p = text; *p; p++)
+		if (*p == '\n')
+			lines++;
+	chk("one line for each thing held", lines, held);
+	chk_true("no line of it is made from a name", strstr(text, "\nforged") == NULL);
+	jfix_drop(&fx);
+}
+
 /* @scenario SC-ai-contain-r5-g38k */
 static void test_a_journal_that_is_not_whole_is_said_and_nothing_moves(void)
 {
@@ -11019,6 +11057,7 @@ int main(int argc, char **argv)
 	test_a_tool_start_made_during_the_look_before_a_command_is_refused();
 	test_a_tool_start_made_after_the_clearing_git_ended_and_before_its_output_ended_is_refused();
 	test_the_journal_is_written_whole_and_its_editor_is_known_by_pid_start_and_boot();
+	test_a_name_with_a_line_break_forges_no_record_in_the_held_ledger();
 	test_a_watch_record_with_a_prefixed_start_is_replayed_by_the_watch();
 	test_a_journal_that_is_not_whole_is_said_and_nothing_moves();
 	test_the_temporary_journal_of_an_editor_that_is_gone_is_removed_and_one_that_runs_is_left();

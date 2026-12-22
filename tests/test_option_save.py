@@ -116,11 +116,10 @@ def _limited_editor(tmp_path, monkeypatch, kib):
 # @scenario SC-unsaved-text-75
 def test_save_options_that_stops_after_the_open_says_the_file_may_be_cut_short(
         tmp_path, monkeypatch):
-    """The file opens (and is emptied) but no byte fits under the size limit:
-    the box says the file may be cut short, not only that the options were not
-    saved.  The save also stops there: nothing after it (the move of the
-    user's own keys out of a project's xwperc) runs on a file that was not
-    written."""
+    """No byte fits under the size limit: the options are written whole beside
+    the file and never put in its place, so the file is as it was and the box
+    says the options were not saved (it no longer says the file may be cut
+    short: it is not).  The name of the row is the one it had."""
     folder = tmp_path / "home" / ".config" / "xwpe"
     folder.mkdir(parents=True)
     rc = folder / "xwperc"
@@ -134,6 +133,6 @@ def test_save_options_that_stops_after_the_open_says_the_file_may_be_cut_short(
         text = _text(w)
         assert w.alive(), text
     assert "Cannot write" in text and "File too large" in text, text
-    assert "may be cut short" in text, text
+    assert "may be cut short" not in text, text
     assert "The options were not saved." in text, text
-    assert rc.stat().st_size == 0
+    assert rc.read_text() == "[General]\n[Programming]\n", "the old options were cut"

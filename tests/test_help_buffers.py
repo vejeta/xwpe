@@ -69,9 +69,14 @@ def _write_xwperc(workdir, maxcol=None, infodir=None):
     lines = ["[General]"]
     if maxcol is not None:
         lines.append("MaxColumn : %d" % maxcol)
-    if infodir is not None:
-        lines.append("InfoDir : %s" % infodir)
     _write(os.path.join(workdir, "xwperc"), "\n".join(lines) + "\n")
+    if infodir is not None:
+        # The info folders are the user's own setting: a start folder's xwperc
+        # may not set them, so they stand in his own file (the session's HOME
+        # is the workspace).
+        own = os.path.join(workdir, ".config", "xwpe")
+        os.makedirs(own, exist_ok=True)
+        _write(os.path.join(own, "xwperc"), "[General]\nInfoDir : %s\n" % infodir)
 
 
 def _help_session(workdir, help_text, maxcol=None):

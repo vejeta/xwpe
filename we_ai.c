@@ -3247,16 +3247,17 @@ struct wpe_ai_listing {
 
 /**
  * ai_listed_name_copy - Keep a model name a server listed, if it is a name.
- * @name: what the server sent.
+ * @name: what the server sent; @len: the length the JSON gave it, so a name
+ * with a NUL byte in it (which reads as a shorter one) is no name.
  * Return: a malloc'd copy, or NULL when it is not a name.
  *
  * What the user gets: a name with a line break or another control byte is
  * never offered, so it can never be picked and saved as a line of the option
  * file that then reads as other settings.  The reason is in the trace.
  */
-static char *ai_listed_name_copy(const char *name)
+static char *ai_listed_name_copy(const char *name, size_t len)
 {
- if (!wpe_optline_name_ok(name)) {
+ if (strlen(name) != len || !wpe_optline_name_ok(name)) {
   wpe_ai_trace("model listing: a name with a control byte or no name was left out");
   return NULL;
  }
@@ -3303,7 +3304,8 @@ static int ai_listing_names(int backend, const char *body, char ***names,
    it = json_object_array_get_idx(arr, i);
    if (json_object_object_get_ex(it, field, &nm) &&
        json_object_get_type(nm) == json_type_string)
-    list[cnt] = ai_listed_name_copy(json_object_get_string(nm));
+    list[cnt] = ai_listed_name_copy(json_object_get_string(nm),
+                                    (size_t)json_object_get_string_len(nm));
    if (list[cnt]) cnt++;
   }
  }

@@ -2,6 +2,7 @@
    settings file.  See we_optline.h for what the user gets. */
 
 #include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -15,6 +16,8 @@
 #define OPTLINE_HEADER_WORD   "a section name"
 #define OPTLINE_REFUSED_MORE  WPE_FMT_CUT_MARK
 #define OPTLINE_REFUSED_JOIN  ", "
+
+static int optline_continues(const char *text);
 
 /**
  * optline_byte_ok - May this byte stand inside a settings line?
@@ -262,6 +265,31 @@ static int optline_joined_ok(const char *const *f, int n)
  return total <= WPE_OPTLINE_JOIN_MAX;
 }
 
+/**
+ * optline_join - The fields joined by "|" as a line would hold them.
+ * @f/@n: the fields.
+ * Return: the malloc'd text, or NULL out of memory (the caller then compares nothing).
+ */
+static char *optline_join(const char *const *f, int n)
+{
+ size_t total = 1, used = 0, len;
+ char *text;
+ int i;
+
+ for (i = 0; i < n; i++) total += (f[i] ? strlen(f[i]) : 0) + 1;
+ text = malloc(total);
+ if (!text) return NULL;
+ for (i = 0; i < n; i++)
+ {
+  if (i) text[used++] = WPE_OPTLINE_JOIN_CHAR;
+  len = f[i] ? strlen(f[i]) : 0;
+  if (len) memcpy(text + used, f[i], len);
+  used += len;
+ }
+ text[used] = '\0';
+ return text;
+}
+
 /** wpe_optline_put_joined - See we_optline.h. */
 int wpe_optline_put_joined(WpeOptLineW *w, FILE *fp, const char *key, const char *const *f, int n)
 {
@@ -269,7 +297,10 @@ int wpe_optline_put_joined(WpeOptLineW *w, FILE *fp, const char *key, const char
 
  if (!optline_joined_ok(f, n) && first_ok)
  {
-  optline_keep_old(w, fp, key, f[0], NULL);
+  char *joined = optline_join(f, n);
+
+  optline_keep_old(w, fp, key, f[0], joined);
+  free(joined);
   return -1;
  }
  if (!optline_joined_ok(f, n))
@@ -289,7 +320,7 @@ int wpe_optline_put_value(WpeOptLineW *w, FILE *fp, const char *key, const char 
                           const char *text, int tab_ok)
 {
  if (!text) text = "";
- if (!wpe_optline_text_ok(text, tab_ok))
+ if (!wpe_optline_text_ok(text, tab_ok) || optline_continues(text))
  {
   optline_refuse(w, key);
   return -1;
@@ -297,6 +328,81 @@ int wpe_optline_put_value(WpeOptLineW *w, FILE *fp, const char *key, const char 
  if (sep) fputs(sep, fp);
  fputs(text, fp);
  return 0;
+}
+
+/**
+ * optline_continues - Would a project line made of this text go on in the next?
+ * @text: the value.
+ * Return: 1 when it ends in a backslash: the reader joins the next line to it.
+ */
+static int optline_continues(const char *text)
+{
+ size_t n = strlen(text);
+
+ return n > 0 && text[n - 1] == '\\';
+}
+
+/** wpe_optline_put_entry - See we_optline.h. */
+int wpe_optline_put_entry(WpeOptLineW *w, FILE *fp, const char *key, const char *lead,
+                          const char *text, int tab_ok)
+{
+ if (!text) text = "";
+ if (!wpe_optline_text_ok(text, tab_ok) || optline_continues(text))
+ {
+  optline_refuse(w, key);
+  return -1;
+ }
+ if (lead) fputs(lead, fp);
+ fputs(text, fp);
+ fputc('\n', fp);
+ return 0;
+}
+
+/**
+ * optline_old_assign - The line a project file had for a "KEY=" setting.
+ * @w: the save; @key: the setting.
+ * Return: the last such line that does not go on to the next one, or NULL.
+ */
+static const char *optline_old_assign(const WpeOptLineW *w, const char *key)
+{
+ const char *found = NULL;
+ size_t klen = strlen(key), n;
+ int i;
+
+ for (i = 0; i < w->nold; i++)
+ {
+  const char *text = w->old[i];
+
+  while (isspace((unsigned char)*text)) text++;
+  if (strncmp(text, key, klen) != 0) continue;
+  text += klen;
+  while (*text == ' ' || *text == '\t') text++;
+  if (*text != '=') continue;
+  n = strlen(w->old[i]);
+  if (n > 0 && w->old[i][n - 1] == '\\') continue;
+  found = w->old[i];
+ }
+ return found;
+}
+
+/** wpe_optline_put_assign - See we_optline.h. */
+int wpe_optline_put_assign(WpeOptLineW *w, FILE *fp, const char *key, const char *lead,
+                           const char *text, int tab_ok)
+{
+ const char *old;
+
+ if (!text) text = "";
+ if (wpe_optline_text_ok(text, tab_ok) && !optline_continues(text))
+ {
+  fputs(lead, fp);
+  fputs(text, fp);
+  fputc('\n', fp);
+  return 0;
+ }
+ old = optline_old_assign(w, key);
+ if (old) fprintf(fp, "%s\n", old);
+ optline_refuse(w, key);
+ return -1;
 }
 
 /** wpe_optline_put_header - See we_optline.h. */
@@ -316,6 +422,28 @@ int wpe_optline_put_header(WpeOptLineW *w, FILE *fp, const char *name)
 const char *wpe_optline_refused(const WpeOptLineW *w)
 {
  return w->refused;
+}
+
+/** wpe_optline_put_quoted - See we_optline.h. */
+void wpe_optline_put_quoted(WpeOptLineW *w, FILE *fp, const char *key, const char *text)
+{
+ (void)w;
+ fprintf(fp, "%s=\t'", key);
+ for (; text && *text; text++)
+ {
+  if (*text == '\n')
+   fputs("\\n", fp);
+  else if (*text == '\r')
+   fputs("\\r", fp);
+  else if (*text == '\\' || *text == '\'' || *text == '"')
+  {
+   fputc('\\', fp);
+   fputc(*text, fp);
+  }
+  else
+   fputc(*text, fp);
+ }
+ fputs("'\n", fp);
 }
 
 /** wpe_optline_put_comment - See we_optline.h. */

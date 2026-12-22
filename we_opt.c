@@ -100,7 +100,6 @@ extern int e_dap_adapter;
 extern FARBE *u_fb, *x_fb;
 
 #define OPTION_SECTIONS 4
-#define OPT_SECTION_GENERAL     "General"
 #define OPT_SECTION_COLOR       "Color"
 #define OPT_SECTION_LANGUAGE    "Language"
 
@@ -1910,9 +1909,11 @@ int WpeWriteColor(ECNT *cn, char *section, FILE *opt_file)
  * optional) and register the profile.  Splits a private copy on '|'. */
 static void e_ai_read_provider(const char *value)
 {
- char buf[1024], *f[4], *p;
+ char *buf = WpeStrdup(value ? value : ""), *f[4], *p;
  int nf = 0;
- snprintf(buf, sizeof buf, "%s", value ? value : "");
+
+ if (buf == NULL)
+  return;
  for (p = buf; nf < 4; ) {
   f[nf++] = p;
   p = strchr(p, '|');
@@ -1921,6 +1922,7 @@ static void e_ai_read_provider(const char *value)
  }
  if (nf >= 2 && f[0][0])
   wpe_ai_provider_set(f[0], f[1], nf >= 3 ? f[2] : "", nf >= 4 ? f[3] : "");
+ free(buf);
 }
 
 /**
@@ -2365,7 +2367,7 @@ int WpeWriteLanguage(ECNT *cn, char *section, FILE *opt_file)
  return 0;
 }
 
-static void e_opt_move_user_only_keys(ECNT *cn);
+static int e_opt_store_saved(FENSTER *f, ECNT *cn, const char *text, WpeWriteOutcome *o);
 static void e_opt_save_begin(const char *path);
 static void e_opt_save_end(void);
 static void e_opt_say_refused(FENSTER *f);
@@ -2444,7 +2446,8 @@ int e_save_opt(FENSTER *f)
  ECNT *cn = f->ed;
  FILE *fp;
  int i;
- char *str_line;
+ char *str_line, *text = NULL;
+ size_t text_len = 0;
  WpeWriteOutcome o;
 
  if (e_opt_say_file_missing(cn, E_OPT_NOT_SAVED))
@@ -2456,11 +2459,11 @@ int e_save_opt(FENSTER *f)
  if (access(str_line, 0)) mkdir(str_line, 0700);
  FREE(str_line);
  e_opt_save_begin(cn->optfile);
- fp = wpe_write_stream_open_flags(cn->optfile, e_opt_write_flags(cn->optfile), &o);
+ fp = open_memstream(&text, &text_len);
  if (fp == NULL)
  {
   e_opt_save_end();
-  e_opt_say_not_saved(f, &o);
+  e_error(e_msg[ERR_LOWMEM], 0, f->fb);
   return(-1);
  }
  str_line = OPT_SECTION_GENERAL;
@@ -2485,16 +2488,24 @@ int e_save_opt(FENSTER *f)
  (void)wpe_optline_put_header(&e_opt_w, fp, str_line);
  WpeWriteProgramming(cn, str_line, fp);
  e_opt_save_languages(cn, fp);
- if (wpe_write_stream_close(fp, &o) != 0)
+ if (fclose(fp) != 0 || text == NULL)
  {
-  /* The file was emptied by the open: the sentence says it may be cut
-     short, and the user-only keys are not moved out of a file that did
-     not get written. */
+  free(text);
   e_opt_save_end();
-  wpe_write_say(f, &o, WPE_WRITE_THEN_NO_OPTIONS);
+  e_error(e_msg[ERR_LOWMEM], 0, f->fb);
   return(-1);
  }
- e_opt_move_user_only_keys(cn);
+ /* The files are written whole beside the old ones and take their place only
+    when all of them are on the disk: a disk that fills up never leaves the
+    options cut, the old file is as it was and the user is told why. */
+ if (e_opt_store_saved(f, cn, text, &o) != 0)
+ {
+  free(text);
+  e_opt_save_end();
+  e_opt_say_not_saved(f, &o);
+  return(-1);
+ }
+ free(text);
  e_opt_bad_forgive();
  e_opt_say_refused(f);
  e_opt_save_end();
@@ -3409,7 +3420,12 @@ static char *e_opt_read_line(FILE *fp, int *has_nul)
   return NULL;
  }
  if (got > 0 && buf[got - 1] == '\n')
+ {
   buf[--got] = '\0';
+  /* A file saved with CR LF line ends: the CR belongs to the line end, once. */
+  if (got > 0 && buf[got - 1] == '\r')
+   buf[--got] = '\0';
+ }
  if (has_nul)
   *has_nul = memchr(buf, '\0', (size_t)got) != NULL;
  return buf;
@@ -3564,10 +3580,39 @@ static e_opt_lines e_opt_old_file;
 
 /** The sentence that says which settings a save could not take. */
 #define E_OPT_REFUSED_FMT \
- "Not saved: %s. The text of a setting cannot hold a line break or another " \
- "control character, so the file keeps what it had for it. Everything else was saved."
+ "Not saved: %s. Its text cannot be one line of the file (a line break or another " \
+ "control character, or a \"|\" in a provider), so the file keeps what it had for it. " \
+ "Everything else was saved."
+/* The refusal the user was last told of: the same one is said once a session. */
+static char e_opt_told[WPE_OPTLINE_REFUSED_MAX];
 /** The room of that sentence: the names it lists, and the words. */
 #define E_OPT_REFUSED_TEXT_MAX (WPE_OPTLINE_REFUSED_MAX + 200)
+
+/**
+ * e_opt_old_user_lines - Put the user's own file first among the old lines.
+ * @path: the file this save writes.
+ *
+ * What the user gets: when the options come from a project folder's xwperc,
+ * the keys only his own file may hold (his endpoint, hook, containment) are
+ * not in that file, so a refused one keeps the line in his file, and his
+ * last good value is never lost to a bad one.  The folder's own lines come
+ * after, so for any other key the file being written wins.
+ */
+static void e_opt_old_user_lines(const char *path)
+{
+ e_opt_lines own = {NULL, 0};
+ int i;
+
+ if (!e_opt_user_file || e_opt_same_file(e_opt_user_file, path)) return;
+ if (e_opt_lines_load(e_opt_user_file, &own) != 0)
+ {
+  e_opt_lines_free(&own);
+  return;
+ }
+ for (i = 0; i < own.n; i++)
+  if (e_opt_lines_add_copy(&e_opt_old_file, own.line[i]) != 0) break;
+ e_opt_lines_free(&own);
+}
 
 /**
  * e_opt_save_begin - Start a save: remember the file as it is.
@@ -3578,9 +3623,16 @@ static e_opt_lines e_opt_old_file;
  */
 static void e_opt_save_begin(const char *path)
 {
+ e_opt_lines folder = {NULL, 0};
+ int i;
+
  e_opt_lines_free(&e_opt_old_file);
- if (e_opt_lines_load(path, &e_opt_old_file) != 0)
-  e_opt_lines_free(&e_opt_old_file);
+ e_opt_old_user_lines(path);
+ if (e_opt_lines_load(path, &folder) != 0)
+  e_opt_lines_free(&folder);
+ for (i = 0; i < folder.n; i++)
+  if (e_opt_lines_add_copy(&e_opt_old_file, folder.line[i]) != 0) break;
+ e_opt_lines_free(&folder);
  wpe_optline_begin(&e_opt_w, (const char *const *)e_opt_old_file.line, e_opt_old_file.n);
 }
 
@@ -3605,7 +3657,9 @@ static void e_opt_say_refused(FENSTER *f)
  char text[E_OPT_REFUSED_TEXT_MAX];
 
  if (e_opt_w.nrefused == 0 || !f) return;
- if (WPE_FMT_SHOWN(text, E_OPT_REFUSED_FMT, wpe_optline_refused(&e_opt_w)) < 0) return;
+ if (strcmp(e_opt_told, wpe_optline_refused(&e_opt_w)) == 0) return;
+ if (WPE_FMT_WHOLE(e_opt_told, "%s", wpe_optline_refused(&e_opt_w)) != WPE_FMT_OK) return;
+ if (WPE_FMT_SHOWN(text, E_OPT_REFUSED_FMT, e_opt_told) < 0) return;
  e_message(0, text, f);
 }
 
@@ -3642,8 +3696,78 @@ static int e_opt_line_is_user_only(const char *text, const char *section)
  return e_opt_key_is_user_only(section, key);
 }
 
-/* The section the user-only keys are written in. */
-#define E_OPT_USER_ONLY_SECTION OPT_SECTION_PROGRAMMING
+/* The sections the user-only keys live in: each key goes back under its own. */
+#define E_OPT_USER_ONLY_SECTIONS 2
+static const char *const e_opt_user_only_sections[E_OPT_USER_ONLY_SECTIONS] =
+ {OPT_SECTION_PROGRAMMING, OPT_SECTION_GENERAL};
+
+/**
+ * e_opt_user_only_section_index - Which of the user-only sections a name is.
+ * @section: a section's name.
+ * Return: its index in e_opt_user_only_sections, or -1.
+ */
+static int e_opt_user_only_section_index(const char *section)
+{
+ int s;
+
+ for (s = 0; s < E_OPT_USER_ONLY_SECTIONS; s++)
+  if (strcmp(section, e_opt_user_only_sections[s]) == 0) return s;
+ return -1;
+}
+
+/**
+ * e_opt_mine_line_section - The section a saved user-only line belongs in.
+ * @text: the "key : value" line.
+ * Return: the section's name, or NULL when the line names no user-only key.
+ */
+static const char *e_opt_mine_line_section(const char *text)
+{
+ char key[E_OPT_IGNORED_MAX];
+ const char *colon, *end;
+
+ while (isspace((unsigned char)*text)) text++;
+ colon = strchr(text, ':');
+ if (!colon || colon == text) return NULL;
+ for (end = colon; end > text && isspace((unsigned char)end[-1]); end--)
+  ;
+ snprintf(key, sizeof key, "%.*s", (int)(end - text), text);
+ return e_opt_user_only_section(key);
+}
+
+/**
+ * e_opt_mine_has - Does the list hold a user-only line of a section?
+ * @mine: the lines; @section: the section.
+ */
+static int e_opt_mine_has(const e_opt_lines *mine, const char *section)
+{
+ const char *own;
+ int j;
+
+ for (j = 0; j < mine->n; j++)
+ {
+  own = e_opt_mine_line_section(mine->line[j]);
+  if (own && strcmp(own, section) == 0) return 1;
+ }
+ return 0;
+}
+
+/**
+ * e_opt_add_mine_of - Add the user-only lines of one section.
+ * @out: receives them; @mine: all the lines; @section: the section.
+ * Return: 0, or -1 out of memory.
+ */
+static int e_opt_add_mine_of(e_opt_lines *out, const e_opt_lines *mine, const char *section)
+{
+ const char *own;
+ int j, rc = 0;
+
+ for (j = 0; j < mine->n && rc == 0; j++)
+ {
+  own = e_opt_mine_line_section(mine->line[j]);
+  if (own && strcmp(own, section) == 0) rc = e_opt_lines_add_copy(out, mine->line[j]);
+ }
+ return rc;
+}
 
 /**
  * e_opt_split_saved - Part a saved file into the folder's keys and the user's own.
@@ -3680,21 +3804,27 @@ static int e_opt_split_saved(const e_opt_lines *saved, e_opt_lines *kept, e_opt_
 static int e_opt_merge_user_only(const e_opt_lines *own, const e_opt_lines *mine, e_opt_lines *out)
 {
  char section[E_OPT_IGNORED_MAX] = "", header[E_OPT_IGNORED_MAX];
- int i, j, placed = 0, rc = 0;
+ int placed[E_OPT_USER_ONLY_SECTIONS] = {0, 0};
+ int i, s, rc = 0;
  for (i = 0; i < own->n && rc == 0; i++)
  {
   const char *text = own->line[i];
   int opens = e_opt_line_section(text, section, sizeof section);
   if (!opens && e_opt_line_is_user_only(text, section)) continue;
   rc = e_opt_lines_add_copy(out, text);
-  if (!opens || placed || strcmp(section, E_OPT_USER_ONLY_SECTION) != 0) continue;
-  for (j = 0; j < mine->n && rc == 0; j++) rc = e_opt_lines_add_copy(out, mine->line[j]);
-  placed = 1;
+  if (!opens) continue;
+  s = e_opt_user_only_section_index(section);
+  if (s < 0 || placed[s]) continue;
+  rc = e_opt_add_mine_of(out, mine, e_opt_user_only_sections[s]);
+  placed[s] = 1;
  }
- if (placed || rc != 0 || mine->n == 0) return rc;
- snprintf(header, sizeof header, "[%s]", E_OPT_USER_ONLY_SECTION);
- rc = e_opt_lines_add_copy(out, header);
- for (j = 0; j < mine->n && rc == 0; j++) rc = e_opt_lines_add_copy(out, mine->line[j]);
+ for (s = 0; s < E_OPT_USER_ONLY_SECTIONS && rc == 0; s++)
+ {
+  if (placed[s] || !e_opt_mine_has(mine, e_opt_user_only_sections[s])) continue;
+  snprintf(header, sizeof header, "[%s]", e_opt_user_only_sections[s]);
+  rc = e_opt_lines_add_copy(out, header);
+  if (rc == 0) rc = e_opt_add_mine_of(out, mine, e_opt_user_only_sections[s]);
+ }
  return rc;
 }
 
@@ -3719,23 +3849,10 @@ static void e_opt_say_move_failed(ECNT *cn)
 }
 
 /**
- * e_opt_say_keys_stay - Say that the project's xwperc could not be rewritten
- * without the user's own keys.
- * @cn: the editor; @o: the outcome of the rewrite (the file and the reason).
- *
- * The save the user asked for has just put keys he may push into that file,
- * and the rewrite that would take them out was refused.  A box, not the
- * status row: the file is on disk that way, and he must act on it.
- */
-static void e_opt_say_keys_stay(ECNT *cn, const WpeWriteOutcome *o)
-{
- if (!cn || !cn->f[cn->mxedt]) return;
- wpe_write_say(cn->f[cn->mxedt], o, WPE_WRITE_THEN_USER_KEYS_STAY);
-}
-
-/**
- * e_opt_move_user_only_keys - After a save into a start-folder xwperc, put the user-only keys in the user's own file.
+ * e_opt_folder_mode - Is this save into a start-folder xwperc, with the user-only keys to move out?
  * @cn: the editor.
+ * Return: 1 when the options came from a project folder's xwperc and a save
+ * writes it.
  *
  * Saving the options (Options > Save, Ok in Options > AI, Alt-A y) writes
  * every key to the file the options came from.  When that is a project's
@@ -3743,34 +3860,149 @@ static void e_opt_say_keys_stay(ECNT *cn, const WpeWriteOutcome *o)
  * in a file he may commit and push, and would not apply there anyway.  So
  * they are taken out of it and written into the user's own file, where the
  * next start in any folder reads them; the rest of his file is kept.  They
- * leave the project's file even when his own cannot be written, so they
- * never reach a file he may push; the status line then says they were not
- * saved.  A Save As to any other file writes every key, as asked.
+ * leave the project's file even when his own cannot be taken in at all, so
+ * they never reach a file he may push; the status line then says they were
+ * not saved.  A Save As to any other file writes every key, as asked.
  */
-static void e_opt_move_user_only_keys(ECNT *cn)
+static int e_opt_folder_mode(ECNT *cn)
+{
+ return e_opt_user_file && e_opt_folder_file && e_opt_same_file(e_opt_folder_file, cn->optfile);
+}
+
+/**
+ * e_opt_lines_of_text - Cut a text into its lines.
+ * @text: the text; @l: receives the lines, without their line ends.
+ * Return: 0, or -1 out of memory.
+ */
+static int e_opt_lines_of_text(const char *text, e_opt_lines *l)
+{
+ const char *eol;
+
+ while (*text)
+ {
+  char *copy;
+  size_t n;
+
+  eol = strchr(text, '\n');
+  n = eol ? (size_t)(eol - text) : strlen(text);
+  copy = malloc(n + 1);
+  if (!copy) return -1;
+  memcpy(copy, text, n);
+  copy[n] = '\0';
+  if (e_opt_lines_add(l, copy) < 0) return -1;
+  text += n;
+  if (*text == '\n') text++;
+ }
+ return 0;
+}
+
+/**
+ * e_opt_text_of_lines - Join lines into the text of a file, each with its line end.
+ * @l: the lines.
+ * Return: the malloc'd text, or NULL out of memory.
+ */
+static char *e_opt_text_of_lines(const e_opt_lines *l)
+{
+ size_t total = 1, used = 0;
+ char *text;
+ int i;
+
+ for (i = 0; i < l->n; i++) total += strlen(l->line[i]) + 1;
+ text = malloc(total);
+ if (!text) return NULL;
+ for (i = 0; i < l->n; i++)
+ {
+  size_t n = strlen(l->line[i]);
+
+  memcpy(text + used, l->line[i], n);
+  used += n;
+  text[used++] = '\n';
+ }
+ text[used] = '\0';
+ return text;
+}
+
+/**
+ * e_opt_store_one - Write one file whole beside the old one and put it in place.
+ * @path: the file; @text: its text; @o: receives the outcome.
+ * Return: 0, or -1 with the old file as it was.
+ */
+static int e_opt_store_one(const char *path, const char *text, WpeWriteOutcome *o)
+{
+ WpeWriteAside a;
+ int rc = wpe_write_aside_make(&a, path, e_opt_write_flags(path), text, o);
+
+ if (rc != 0) return -1;
+ rc = wpe_write_aside_commit(&a, text, o);
+ wpe_write_aside_drop(&a);
+ return rc;
+}
+
+/**
+ * e_opt_store_pair - Write the folder's xwperc and the user's own file together.
+ * @cn: the editor; @text: what e_save_opt wrote, every key; @o: the outcome.
+ * Return: 0, or -1 when either could not be written whole (neither is touched).
+ *
+ * What the user gets: the keys only his own file may hold go there and the
+ * rest stays in the folder's file, and both files change only when both are
+ * on the disk.  When his own file cannot be taken in at all, the keys still
+ * leave the folder's file and the status line says they were not saved.
+ */
+static int e_opt_store_pair(ECNT *cn, const char *text, WpeWriteOutcome *o)
 {
  e_opt_lines saved = {NULL, 0}, kept = {NULL, 0}, mine = {NULL, 0};
  e_opt_lines own = {NULL, 0}, merged = {NULL, 0};
- WpeWriteOutcome o_user, o_folder;
- int stored;
- if (!e_opt_user_file || !e_opt_folder_file) return;
- if (!e_opt_same_file(e_opt_folder_file, cn->optfile)) return;
- if (e_opt_lines_load(cn->optfile, &saved) == 0 &&
-     e_opt_split_saved(&saved, &kept, &mine) == 0)
+ WpeWriteAside user, folder;
+ char *kept_text = NULL, *user_text = NULL;
+ int rc = -1, user_made = 0;
+
+ if (e_opt_lines_of_text(text, &saved) != 0 || e_opt_split_saved(&saved, &kept, &mine) != 0)
+  goto done;
+ kept_text = e_opt_text_of_lines(&kept);
+ if (kept_text == NULL) goto done;
+ if (e_opt_lines_load(e_opt_user_file, &own) == 0 &&
+     e_opt_merge_user_only(&own, &mine, &merged) == 0)
+  user_text = e_opt_text_of_lines(&merged);
+ if (user_text != NULL)
  {
-  stored = e_opt_lines_load(e_opt_user_file, &own) == 0 &&
-           e_opt_merge_user_only(&own, &mine, &merged) == 0 &&
-           e_opt_lines_store(e_opt_user_file, &merged, &o_user) == 0;
-  if (e_opt_lines_store(cn->optfile, &kept, &o_folder) != 0)
-   e_opt_say_keys_stay(cn, &o_folder);
-  if (!stored && mine.n > 0)
-   e_opt_say_move_failed(cn);
+  if (wpe_write_aside_make(&user, e_opt_user_file, 0, user_text, o) != 0) goto done;
+  user_made = 1;
  }
+ if (wpe_write_aside_make(&folder, cn->optfile, e_opt_write_flags(cn->optfile), kept_text, o) != 0)
+  goto done;
+ if (user_made && wpe_write_aside_commit(&user, user_text, o) != 0)
+ {
+  wpe_write_aside_drop(&folder);
+  goto done;
+ }
+ rc = wpe_write_aside_commit(&folder, kept_text, o);
+ wpe_write_aside_drop(&folder);
+ if (rc == 0 && !user_made && mine.n > 0)
+  e_opt_say_move_failed(cn);
+done:
+ if (user_made) wpe_write_aside_drop(&user);
+ free(kept_text);
+ free(user_text);
  e_opt_lines_free(&own);
  e_opt_lines_free(&saved);
  e_opt_lines_free(&kept);
  e_opt_lines_free(&mine);
  e_opt_lines_free(&merged);
+ return rc;
+}
+
+/**
+ * e_opt_store_saved - Put the text of a save on the disk, whole or not at all.
+ * @f: a window of the desktop; @cn: the editor; @text: every key;
+ * @o: receives the outcome.
+ * Return: 0, or -1 with the files as they were and the reason in @o.
+ */
+static int e_opt_store_saved(FENSTER *f, ECNT *cn, const char *text, WpeWriteOutcome *o)
+{
+ (void)f;
+ if (e_opt_folder_mode(cn))
+  return e_opt_store_pair(cn, text, o);
+ return e_opt_store_one(cn->optfile, text, o);
 }
 
 /* How the option files of this run were read: the first line that could not
@@ -3998,6 +4230,18 @@ static int e_opt_reader_section_index(const char *section)
 }
 
 /**
+ * e_opt_containment_word_unknown - Is this the containment key with a word that is no mode?
+ * @option/@value: the key and its value.
+ * Return: 1 for AIContain with anything but strict, standard or off.
+ */
+static int e_opt_containment_word_unknown(const char *option, const char *value)
+{
+ if (WpeStrccmp("AIContain", option) != 0) return 0;
+ return strcasecmp(value, "strict") != 0 && strcasecmp(value, "standard") != 0 &&
+        strcasecmp(value, "off") != 0;
+}
+
+/**
  * e_opt_reader_apply - Hand one "key : value" to the open section's reader.
  * @rd: the reader; @option/@value: the key and its value.
  */
@@ -4009,6 +4253,13 @@ static void e_opt_reader_apply(e_opt_reader *rd, char *option, char *value)
   /* A section the editor does not know: its lines are not placed either. */
   e_opt_reader_close_section(rd);
   rd->skipping = 1;
+  e_opt_reader_reject(rd);
+  return;
+ }
+ if (e_opt_containment_word_unknown(option, value))
+ {
+  /* The dial is never guessed: a mode that is no mode leaves the standard
+     containment in force, and the box says which line it was. */
   e_opt_reader_reject(rd);
   return;
  }

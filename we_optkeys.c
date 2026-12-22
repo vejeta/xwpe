@@ -40,8 +40,26 @@ static const e_opt_user_only e_opt_user_only_keys[] = {
  {OPT_SECTION_PROGRAMMING, "AIEgressHosts"},
  {OPT_SECTION_PROGRAMMING, "AIContainPathAllow"},
  {OPT_SECTION_PROGRAMMING, "AIContainRead"},
+ /* The debug adapter is a program the folder would start, as the debugger
+    kind is (which the folder is asked about); the info folders are read by
+    Help, so a project must not point them at another place. */
+ {OPT_SECTION_PROGRAMMING, "DAPAdapter"},
+ {OPT_SECTION_GENERAL, "InfoDir"},
  {NULL, NULL}
 };
+
+/** e_opt_user_only_section - See we_optkeys.h. */
+const char *e_opt_user_only_section(const char *option)
+{
+ int i;
+
+ if (!option)
+  return NULL;
+ for (i = 0; e_opt_user_only_keys[i].key; i++)
+  if (strcasecmp(e_opt_user_only_keys[i].key, option) == 0)
+   return e_opt_user_only_keys[i].section;
+ return NULL;
+}
 
 /** e_opt_key_is_user_only - See we_optkeys.h. */
 int e_opt_key_is_user_only(const char *section, const char *option)

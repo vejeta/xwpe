@@ -541,15 +541,23 @@ static int gw_held_open(WpeGitWatch *w)
 /** gw_ledger - Record where a held thing came from, and what it was. */
 static void gw_ledger(WpeGitWatch *w, const char *held, char type, const char *abs, const char *extra)
 {
- char line[GW_LINE_MAX + WPE_PATH_SIZE];
+ char line[GW_LINE_MAX + 3 * WPE_PATH_SIZE], where[3 * WPE_PATH_SIZE], why[3 * WPE_PATH_SIZE];
+ char name[3 * WPE_PATH_SIZE];
+ const char *what = extra ? extra : "";
  int fd;
 
+ /* A path or a reason with a line break or a tab would forge a record in a
+    log the user reads: both go through the journal's word escape. */
+ if (wpe_journal_word_put(where, sizeof where, abs, strlen(abs)) == 0 ||
+     wpe_journal_word_put(why, sizeof why, what, strlen(what)) == 0 ||
+     wpe_journal_word_put(name, sizeof name, held, strlen(held)) == 0)
+  return;
  if (gw_held_open(w) != 0)
   return;
  fd = openat(w->heldfd, "ledger", O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0600);
  if (fd < 0)
   return;
- if (WPE_FMT_WHOLE(line, "%s\t%c\t%s\t%s\n", held, type, abs, extra ? extra : "") == WPE_FMT_OK)
+ if (WPE_FMT_WHOLE(line, "%s\t%c\t%s\t%s\n", name, type, where, why) == WPE_FMT_OK)
   if (write(fd, line, strlen(line)) < 0)
    gw_tell(w, "[AI] the ledger of held git entries could not be written");
  close(fd);

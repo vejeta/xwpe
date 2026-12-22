@@ -15,6 +15,9 @@
  *
  * @scenario SC-optline-08
  * @scenario SC-optline-09
+ * @scenario SC-optline-16
+ * @scenario SC-optline-22
+ * @scenario SC-optline-24
  *
  * KEYS below is the list of text keys of the option file's writer
  * (we_opt.c); tests/check-optline.sh fails when the writer names a key this
@@ -219,7 +222,7 @@ static void provider_fields(void)
  free(m.buf);
 }
 
-/* A profile longer than the reader's buffer would be cut: refused. */
+/* A profile longer than the bound is refused. */
 static void provider_over_the_reader_buffer(void)
 {
  char big[WPE_OPTLINE_JOIN_MAX + 10];
@@ -286,8 +289,71 @@ static void project_values_and_headers(void)
  free(m.buf);
 }
 
+/* A project setting that cannot be one line keeps the file's earlier line. */
+static void a_refused_project_setting_keeps_the_old_line(void)
+{
+ const char *old[] = {"#", "CMP=\tgcc", "CMPFLAGS=\t-O2 -Wall", "LDFLAGS=\t-lm \\", "\t-lz"};
+ WpeOptLineW w;
+ Mem m;
+
+ wpe_optline_begin(&w, old, 5);
+ mem_open(&m);
+ chk_int("a good value is written", wpe_optline_put_assign(&w, m.fp, "CMP", "CMP=\t", "cc", 1), 0);
+ chk_int("a bad value is refused", wpe_optline_put_assign(&w, m.fp, "CMPFLAGS", "CMPFLAGS=\t", "-g\nCMP=evil", 1), -1);
+ chk_int("a bad value with a continued old line", wpe_optline_put_assign(&w, m.fp, "LDFLAGS", "LDFLAGS=\t", "a\rb", 1), -1);
+ mem_close(&m);
+ chk_str("old flags stay, the continued one is not cut", m.buf, "CMP=\tcc\nCMPFLAGS=\t-O2 -Wall\n");
+ chk_str("refused", wpe_optline_refused(&w), "CMPFLAGS, LDFLAGS");
+ free(m.buf);
+}
+
+/* A project text that ends in a backslash would join the next line: refused,
+   and an entry or a quoted text comes back as it was. */
+static void a_trailing_backslash_never_joins_the_next_line(void)
+{
+ const char *old[] = {"CMPFLAGS=\t-O2"};
+ WpeOptLineW w;
+ Mem m;
+
+ wpe_optline_begin(&w, old, 1);
+ mem_open(&m);
+ chk_int("a setting ending in a backslash is refused",
+         wpe_optline_put_assign(&w, m.fp, "CMPFLAGS", "CMPFLAGS=\t", "-DX=\\", 1), -1);
+ chk_int("an entry ending in a backslash is refused",
+         wpe_optline_put_entry(&w, m.fp, "install", "\t", "cp a b\\", 1), -1);
+ chk_int("an entry is written", wpe_optline_put_entry(&w, m.fp, "install", "\t", "cp a b", 1), 0);
+ chk_int("a list value ending in a backslash is refused",
+         wpe_optline_put_value(&w, m.fp, "WATCHES", NULL, "x\\", 1), -1);
+ wpe_optline_put_quoted(&w, m.fp, "CMPMESSAGE", "a\nb\\'\"");
+ mem_close(&m);
+ chk_str("old flags kept, the rest as written", m.buf,
+         "CMPFLAGS=\t-O2\n\tcp a b\nCMPMESSAGE=\t'a\\nb\\\\\\'\\\"'\n");
+ free(m.buf);
+}
+
+/* A joined line the file already holds is not said to be lost. */
+static void an_unchanged_joined_line_is_not_reported(void)
+{
+ const char *old[] = {"[Programming]", "AIProvider : p|http://x|m\x01|"};
+ const char *f[4] = {"p", "http://x", "m\x01", ""};
+ WpeOptLineW w;
+ Mem m;
+
+ wpe_optline_begin(&w, old, 2);
+ wpe_optline_section(&w, SECTION);
+ mem_open(&m);
+ chk_int("refused", wpe_optline_put_joined(&w, m.fp, "AIProvider", f, 4), -1);
+ mem_close(&m);
+ chk_str("the old line stays", m.buf, "AIProvider : p|http://x|m\x01|\n");
+ chk_str("and nothing is said", wpe_optline_refused(&w), "");
+ free(m.buf);
+}
+
 int main(void)
 {
+ a_trailing_backslash_never_joins_the_next_line();
+ an_unchanged_joined_line_is_not_reported();
+ a_refused_project_setting_keeps_the_old_line();
  every_key_refuses_a_line_break();
  a_refused_text_keeps_the_old_value();
  an_unchanged_old_value_is_not_reported();

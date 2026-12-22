@@ -59,6 +59,20 @@ character is not offered in the model list.  The project file is treated
 alike: an entry or a name with a line break is left out of it, with a
 sentence.
 
+@cindex xwperc, CR LF line ends
+@cindex xwperc, a save that fails
+A file saved with CR LF line ends (by an editor on another system) is read
+with the CR taken off the end of each line, in the option file and in a
+project file; xwpe writes the file back with plain line ends.  The options
+are written whole beside the file and take its place only when all of them
+are on the disk, so a disk that fills up or a quota never leaves a cut file:
+the old one stays as it was and the box says why the options were not saved.
+When the options came from a project folder's @file{xwperc}, your own file
+and the folder's are both written aside first and both change or neither.
+A @code{AIContain} word that is none of @samp{strict}, @samp{standard} or
+@samp{off} is said like any line xwpe cannot read, and the standard mode
+holds until it is fixed.
+
 @cindex xwperc, a number outside its range
 @cindex Tab, xwperc key
 A number key (@code{MaxColumn}, @code{Tab}, @code{MaxChanges},
@@ -100,7 +114,8 @@ trusts, or set the permission dial and the web switch:
 @code{AIAgentEngine}, @code{AIReadRoots}, @code{AIPolicy}, @code{AIWeb},
 @code{AIContain}, @code{AIContainEnv}, @code{AIContainPathAllow},
 @code{AIContainRead}, @code{AIHostEnv}, @code{AIHostRead},
-@code{AIHostWrite}, @code{AIEgressHosts}.
+@code{AIHostWrite}, @code{AIEgressHosts}, @code{DAPAdapter} (the debug
+adapter is a program) and @code{InfoDir} (the folders Help reads).
 
 These keys are read from your own file (@file{~/.config/xwpe/xwperc})
 and from the @env{XWPE_AI_*} environment variables, in every folder.
