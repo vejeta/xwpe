@@ -3466,6 +3466,7 @@ static int e_end_release_filemanager(FENSTER *f)
 {
  FLBFFR *b = e_window_release_files(f);
 
+ e_fl_say_forget(b->fw);              /* the marked row's name goes with the window */
  FREE(f->dirct);
  FREE(b->rdfile);
  freedf(b->df);  freedf(b->fw->df);

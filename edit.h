@@ -844,6 +844,7 @@ struct dirfile *WpeCreateWorkingDirTree(int sw, ECNT *cn);
 char *WpeAssemblePath(char *pth, struct dirfile *cd, struct dirfile *dd, int n, 
                       FENSTER *f);
 struct dirfile *WpeGraphicalFileList(struct dirfile *df, const WpeFileLooks *looks, int sw, ECNT *cn);
+void e_fl_say_forget(FLWND *fw);
 void WpeFileListFill(struct dirfile **names, FLWND *fw, char *pattern, int fmode, int sw, ECNT *cn);
 struct dirfile *WpeGraphicalDirTree(struct dirfile *cd, struct dirfile *dd,
                                     ECNT *cn);

@@ -134,7 +134,8 @@ def test_the_name_column_is_as_wide_as_the_longest_name_up_to_a_limit(tmp_path):
         "not every name is listed: %r\n%s" % (found, "\n".join(text))
     assert len(set(found.values())) == 1, \
         "the size is not in one column: %r\n%s" % (found, "\n".join(text))
-    shown = "\n".join(_row_text(cells[y]) for y in range(ROWS))
+    # Not the status row: it says the whole name of the marked (cut) row.
+    shown = "\n".join(_row_text(cells[y]) for y in range(ROWS - 1))
     assert "longer_than_13.txt" in shown, "the long name is cut:\n" + shown
     assert "c" * 50 not in shown and "c" * 10 + "..." in shown \
         and "cc.txt" in shown, \
@@ -169,6 +170,41 @@ def test_the_status_row_never_keeps_the_name_of_a_row_no_longer_marked(tmp_path)
     assert MOVED_NAMES[0] in said, "the long name is not said when marked: %r" % said
     assert MOVED_NAMES[0] not in moved and KEY_HINTS in moved, \
         "the status row keeps a name that is no longer marked: %r" % moved
+
+
+# @scenario SC-fm-names-10
+def test_the_name_leaves_the_status_row_when_a_filter_lists_nothing(tmp_path):
+    """The long name said for the marked row is gone when the name field's
+    pattern lists no file: the key hints are back, and no name of a row that
+    is not there."""
+    _populate(str(tmp_path), MOVED_NAMES, bad=False)
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
+        w.key(F3, delay=1.5)
+        w.key("\t", delay=0.5)                      # to the Files list
+        said = w.display()[-1]
+        w.key("\033n", delay=0.5)                   # to the name field
+        w.key("*.nothing\r", delay=1.0)             # a pattern that lists no file
+        after = w.display()[-1]
+        w.key(ESC, delay=0.5)
+    assert MOVED_NAMES[0] in said, "the long name is not said when marked: %r" % said
+    assert MOVED_NAMES[0] not in after, \
+        "the status row keeps the name of a row that is not listed: %r" % after
+
+
+# @scenario SC-fm-names-11
+def test_the_name_leaves_the_status_row_when_the_file_manager_closes(tmp_path):
+    """Esc closes the File Manager and the name said for its marked row does
+    not stay on the row of the window under it: the key hints are there."""
+    _populate(str(tmp_path), MOVED_NAMES, bad=False)
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
+        w.key(F3, delay=1.5)
+        w.key("\t", delay=0.5)
+        said = w.display()[-1]
+        w.key(ESC, delay=0.8)
+        after = w.display()[-1]
+    assert MOVED_NAMES[0] in said, "the long name is not said when marked: %r" % said
+    assert MOVED_NAMES[0] not in after and KEY_HINTS in after, \
+        "the name stays on the status row after the File Manager closed: %r" % after
 
 
 YEAR_NAMES = ["report_of_the_year_2025.txt", "report_of_the_year_2026.txt"]

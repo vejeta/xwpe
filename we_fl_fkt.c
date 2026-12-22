@@ -420,6 +420,34 @@ static void e_pr_list_row(FLWND *fw, int i, int from, int col)
 /* The most cells of the status row a name is fitted to. */
 #define E_FL_SAID_CELLS_WIDEST 300
 
+/* The name the status row says for the marked row of the file list, "" when
+   it says none: the one line this owner keeps on the row. */
+static char e_fl_said[WPE_PATH_SIZE];
+
+/**
+ * e_fl_say_drop - Take the marked row's name off the status row.
+ * @f: the File Manager's window.
+ *
+ * The name belongs to the marked row of the list that is shown: a list that
+ * shows no row, and a window that closes, give the row back to the key hints.
+ */
+static void e_fl_say_drop(FENSTER *f)
+{
+ if(e_fl_said[0] != '\0' && e_status_drop_held_line(e_fl_said) && f && f->fb)
+  e_pr_uul(f->fb);                  /* the screen's own repaint refreshes it */
+ e_fl_said[0] = '\0';
+}
+
+/**
+ * e_fl_say_forget - The File Manager's list goes: its name goes from the
+ * status row with it.
+ * @fw: the file list of the window being closed.
+ */
+void e_fl_say_forget(FLWND *fw)
+{
+ e_fl_say_drop(fw->f);
+}
+
 /**
  * e_fl_say_marked - Say the whole name of the marked row when its row cut it,
  * and give the key hints back when it does not.
@@ -427,11 +455,11 @@ static void e_pr_list_row(FLWND *fw, int i, int from, int col)
  *
  * What the user gets: a long name is drawn cut in its middle to keep the
  * columns, and two names that differ behind the cut would read the same; the
- * status row has the name as the file has it, each time the mark moves.
+ * status row has the name as the file has it, each time the mark moves, and
+ * never the name of a row that is gone: an empty list says nothing.
  */
 static void e_fl_say_marked(FLWND *fw)
 {
- static char said[WPE_PATH_SIZE];
  const char *name = NULL;
  char fitted[WPE_FIT_SIZE(E_FL_SAID_CELLS_WIDEST)];
  int room = e_status_room();
@@ -444,15 +472,13 @@ static void e_fl_say_marked(FLWND *fw)
   if(room > E_FL_SAID_CELLS_WIDEST)
    room = E_FL_SAID_CELLS_WIDEST;
   wpe_fit_path(fitted, sizeof fitted, name, room, 1);
-  WPE_FMT_SHOWN(said, "%s", fitted);
-  e_status_say_until_key(fw->f, said);
+  WPE_FMT_SHOWN(e_fl_said, "%s", fitted);
+  e_status_say_until_key(fw->f, e_fl_said);
   return;
  }
  /* Nothing marked, or a name the row shows whole: a name said before is no
     longer true, and the key hints come back. */
- if(said[0] != '\0' && e_status_drop_held_line(said) && fw->f && fw->f->fb)
-  e_pr_uul(fw->f->fb);              /* the list's own repaint refreshes the screen */
- said[0] = '\0';
+ e_fl_say_drop(fw->f);
 }
 
 int e_pr_file_window(FLWND *fw, int c, int sw, int ft, int fz, int fs)
@@ -496,7 +522,7 @@ int e_pr_file_window(FLWND *fw, int c, int sw, int ft, int fz, int fs)
  }
  for (; i-fw->ia < fw->ye-fw->ya; i++)
   e_blk(fw->xe-fw->xa, fw->xa, fw->ya+i-fw->ia, ft);
- if (c)
+ if (fw->names != NULL)               /* a list of files: the others have no names to say */
   e_fl_say_marked(fw);
 #ifdef NEWSTYLE
  e_make_xrect(fw->xa, fw->ya, fw->xe-1, fw->ye-1, 1);

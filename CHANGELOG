@@ -273,6 +273,8 @@ Bugs fixed in 1.6.x:
   cut in its middle with "...", keeping its end, and the status row says
   its whole name when the row is marked), so a long name no longer pushes
   only its own size.  Typing in a list finds a file by its real name.  The
+  name leaves the status row when a filter lists nothing and when the File
+  Manager closes.  The
   directory tree draws the branch of each folder as text (├── └── └┬─, or
   +-- without Unicode), where it had shown the codes ^I^J^G on one display
   and nothing on another.
