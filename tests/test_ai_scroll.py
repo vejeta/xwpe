@@ -51,7 +51,7 @@ def test_pgup_reveals_scrolled_off_history(tmp_path):
         # page up until the oldest message is on screen
         seen = False
         for _ in range(4):
-            s.key(PGUP); s._drain(0.2)
+            s.key(PGUP, delay=0.65)
             if "You: m0" in "\n".join(s.display()):
                 seen = True
                 break

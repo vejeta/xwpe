@@ -56,7 +56,7 @@ def test_agent_nudges_to_host_engine(tmp_path):
         for _ in range(PGUP_PAGES):
             if TIP_TEXT in disp:
                 break
-            s.key(PGUP); s._drain(0.3)
+            s.key(PGUP, delay=0.75)
             disp = "\n".join(s.display())
 
     assert TIP_TEXT in disp, \

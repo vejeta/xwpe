@@ -547,8 +547,7 @@ def test_a_ga68_file_in_a_folder_with_an_xwperc_is_not_said_to_be_the_folders_ch
         for _ in range(2):
             if not _asked(s):
                 break
-            s.key(RUN_IT, delay=3.0)
-            s._drain(2.0)
+            s.key(RUN_IT, delay=5.0)
         pn._until(s, lambda: "Return-Code" in pn._text(s), 30)
         shown = pn._text(s)
         pn._intact(s, "a ga68 file in a folder with an xwperc")

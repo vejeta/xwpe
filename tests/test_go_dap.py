@@ -128,8 +128,7 @@ def test_go_dap_watch_before_run_uses_dap(tmp_path):
         time.sleep(1.5)
         w._drain(1.5)
         for _ in range(4):                    # step into main so fact is in scope
-            w.key(F8, delay=1.0)
-            w._drain(0.5)
+            w.key(F8, delay=1.5)
         text = _text(w)
         assert w.alive(), "wpe died starting the Go DAP session"
         # The gdb fallback would show these; the DAP path must not.
@@ -154,8 +153,7 @@ def test_go_dap_step_past_end_exits_cleanly(tmp_path):
         w._drain(1.5)
         exited = False
         for _ in range(20):
-            w.key(F8, delay=1.0)
-            w._drain(0.6)
+            w.key(F8, delay=1.6)
             scr = _text(w)
             # We must never be shown the Go runtime source.
             assert "proc.go" not in scr and "/runtime/" not in scr, \

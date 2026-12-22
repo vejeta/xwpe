@@ -265,13 +265,9 @@ tests/x11/test_write_owner.py WS=1
 # Rule WR, measured on the tree: none.  The stand-ins of tests/test_gui_owner.py
 # block on a named pipe, and the waits of tests/wayland/ and tests/x11/ moved
 # onto the owner's (wait_for, holds_within, ended_within).
-# Rule WT, measured on the tree.  A loop of the row's own that reads by hand
-# (the private copies of _wait_trace, _seen_within and _wait_for) moves onto
-# the owner's waits; what is left is counted here.
-tests/test_ai_host_nudge.py WT=1
-tests/test_ai_scroll.py WT=1
-tests/test_go_dap.py WT=1
-tests/test_run_kind.py WT=1
+# Rule WT, measured on the tree: none.  A loop of the row's own that reads by
+# hand moved onto the owner's waits; the key that a page-up loop sends reads
+# for its own delay.
 # Rule WU, measured on the tree.  Each site calls an owner wait that returns
 # False when its time runs out (wait_until, wait_screen, wait_trace,
 # holds_within), or a row's own function that returns one, and drops the
