@@ -122,7 +122,6 @@ typedef struct {
   "[fix-build] no build command for %s: no makefile here, and only C and C++ have a syntax check"
 #define AI_LISTING_BOX_ROWS    3        /* the waiting box: frame, one line, frame          */
 #define AI_LISTING_BOX_FRAME   2        /* the waiting box's left and right frame columns   */
-#define AI_LISTING_BOX_MARGIN  6        /* columns the message box keeps around its text    */
 
 /* What the painter has made of this turn's reply so far. */
 enum ai_reply_kind {
@@ -13333,6 +13332,67 @@ static void ai_launch_complete(FENSTER *f, const char *goal)
 
 /* ======================= model picker =================================== */
 
+/* ---- a picker a field of the AI settings dialog opens --------------------
+ * A list a field opens drops down from that field, as a history or a combo
+ * list does: below it, its text at the field's value column, above it when the
+ * rows below cannot hold the list, and never over the field itself.  The cell
+ * to drop from is read off the dialog the picker already floats over, so a
+ * resize that moves the dialog moves the picker with it, and the waiting box,
+ * the list and the reason box of one picker share one anchor: the box does not
+ * jump when the server's answer comes. */
+
+/* A picker no dialog field opened: it keeps the placement rule it always had. */
+#define AI_PICKER_NO_FIELD 0
+
+/* The open AI settings dialog, shared with e_ai_options below so a picker can
+   anchor at the field of the dialog it floats over. */
+static W_OPTSTR *g_ai_opt_dlg;
+
+/**
+ * ai_picker_field_cell - The screen cell of the dialog field a picker opens from.
+ * @key: the key that opens the picker from that field's button.
+ * @x: @y: receive the cell.
+ *
+ * What the user gains: the list belongs to the field it came from, so the eye
+ * stays on the field instead of hunting a box that landed over the dialog's
+ * title.
+ *
+ * Return: 1 when the settings dialog is open and has a button for @key; 0 when
+ * the picker came from somewhere else.
+ */
+static int ai_picker_field_cell(int key, int *x, int *y)
+{
+ W_OPTSTR *o = g_ai_opt_dlg;
+ int i;
+
+ if (!o || key == AI_PICKER_NO_FIELD) return 0;
+ for (i = 0; i < o->bn; i++)
+  if (o->bstr[i]->sw == key) {
+   *x = o->xa + o->bstr[i]->x;
+   *y = o->ya + o->bstr[i]->y;
+   return 1;
+  }
+ return 0;
+}
+
+/**
+ * ai_picker_anchor_at_field - Give a picker's box the rule that drops it from its field.
+ * @box: the picker's box; @key: the dialog key that opened it.
+ *
+ * Return: 1 when the box is anchored at a field, 0 when the caller keeps the
+ * rule it has for a picker no field opened.
+ */
+static int ai_picker_anchor_at_field(WpeBox *box, int key)
+{
+ int x, y;
+
+ if (!ai_picker_field_cell(key, &x, &y)) return 0;
+ box->place.anchor = WPE_BOX_AT_TEXT;
+ box->place.x_hint = x;
+ box->place.y_hint = y;
+ return 1;
+}
+
 /* e_ai_pick - a SCROLLABLE single-choice list in a boxed overlay.  Up/Down move
  * the selection, PgUp/PgDn page, Enter confirms, Esc cancels; the selected row is
  * highlighted.  Unlike a fixed radio group it has no length cap, so a backend
@@ -13352,15 +13412,18 @@ typedef struct {
  const char        *title;
  const char *const *labels;
  int                n, sel, top, vis, maxw;
+ int                field_key;   /* the settings dialog key it was opened from */
  WpeBox             box;
 } ai_pick_box;
 
 /**
- * ai_pick_refresh - Say what size the list picker asks for on this screen.
+ * ai_pick_refresh - Say what size and rule the list picker asks for on this screen.
  * @box: the picker's box.
  *
- * The rows shown follow the screen's height and the width its longest
- * label, so after a resize the owner centres the same list at its new size.
+ * The rows shown follow the screen's height and the width its longest label,
+ * so after a resize the owner lays the same list out again at its new size.
+ * A picker a field of the settings dialog opened drops down from that field;
+ * one a menu opened keeps its place at the top of the screen.
  */
 static void ai_pick_refresh(WpeBox *box)
 {
@@ -13370,10 +13433,11 @@ static void ai_pick_refresh(WpeBox *box)
  s->vis = s->n;
  if (s->vis > MAXSLNS - AI_PICK_MARGIN_ROWS) s->vis = MAXSLNS - AI_PICK_MARGIN_ROWS;
  if (s->vis < 1) s->vis = 1;
- box->place.anchor = WPE_BOX_TOP_CENTRED;
- box->place.y_hint = AI_PICK_TOP_ROW;
  box->place.w = boxw + 1;
  box->place.h = s->vis + AI_PICK_FRAME_ROWS;
+ if (ai_picker_anchor_at_field(box, s->field_key)) return;
+ box->place.anchor = WPE_BOX_TOP_CENTRED;
+ box->place.y_hint = AI_PICK_TOP_ROW;
 }
 
 /**
@@ -13451,8 +13515,19 @@ static WpeBoxDrawn ai_pick_move(ai_pick_box *s, int c)
  return wpe_box_redraw(&s->box);
 }
 
-static int e_ai_pick(FENSTER *f, const char *title, const char *const *labels,
-                     int n, int cur)
+/**
+ * e_ai_pick_of - Run the scrollable list picker, dropping it from a field when it has one.
+ * @f: the window whose colours the box takes; @title: the frame's caption;
+ * @labels, @n: the rows; @cur: the row to mark first; @field_key: the settings
+ * dialog key whose field opened the picker, or AI_PICKER_NO_FIELD.
+ *
+ * What the user gains: a list a dialog field opened reads as that field's own
+ * list, beside it, instead of a box somewhere else on the screen.
+ *
+ * Return: the chosen index in labels[0..n), or -1 when it was cancelled.
+ */
+static int e_ai_pick_of(FENSTER *f, const char *title, const char *const *labels,
+                        int n, int cur, int field_key)
 {
  ai_pick_box s;
  int ret = -1;
@@ -13460,6 +13535,7 @@ static int e_ai_pick(FENSTER *f, const char *title, const char *const *labels,
  if (n <= 0) return -1;
  memset(&s, 0, sizeof s);
  s.f = f; s.title = title; s.labels = labels; s.n = n;
+ s.field_key = field_key;
  s.sel = (cur >= 0 && cur < n) ? cur : 0;
  s.maxw = ai_pick_widest(&s);
  s.box.what = "the list picker";   /* the box owns the screen until it closes */
@@ -13483,6 +13559,21 @@ static int e_ai_pick(FENSTER *f, const char *title, const char *const *labels,
  fk_cursor(1);
  e_cursor(f, 0);
  return ret;
+}
+
+/**
+ * e_ai_pick - Run the scrollable list picker for a caller that is not a dialog field.
+ * @f: @title: @labels: @n: @cur: as e_ai_pick_of.
+ *
+ * A menu entry's list has no field to drop down from, so it keeps its place at
+ * the top of the screen.
+ *
+ * Return: the chosen index in labels[0..n), or -1 when it was cancelled.
+ */
+static int e_ai_pick(FENSTER *f, const char *title, const char *const *labels,
+                     int n, int cur)
+{
+ return e_ai_pick_of(f, title, labels, n, cur, AI_PICKER_NO_FIELD);
 }
 
 /* Choose a model for the current backend from the scrollable picker.  When
@@ -13537,6 +13628,22 @@ static void ai_listing_report(FENSTER *f, const char *why)
  e_message(0, msg, f);
 }
 
+/**
+ * ai_listing_say - Put the reason a listing gave no model into the AI pane.
+ * @f: the window the pane belongs to; @why: the reason; @surface: raise the pane.
+ *
+ * What the user gains: the reason box closes on any key and is gone, while the
+ * pane keeps the line, so the server that was asked and the step that follows
+ * can still be read once the settings dialog is closed again.  A session with
+ * no pane open gets nothing written and no pane raised.
+ */
+static void ai_listing_say(FENSTER *f, const char *why, int surface)
+{
+ char line[AI_LISTING_LINE_MAX];
+ WPE_FMT_SHOWN(line, "[AI] %s", why);
+ ai_pane(f, line, AI_ROLE_ERROR, surface);
+}
+
 /* ---- the Model picker: the list fills in while the user waits in it -------
  * The picker opens at once with the listing's waiting line in its box, and
  * reads its keys from the editor's own key loop, which serves the listing's
@@ -13551,6 +13658,23 @@ enum { AI_MP_LISTING = 0, AI_MP_LISTED, AI_MP_FAILED };
 /* What the picker's loop does with the key it read. */
 enum { AI_MP_GO_ON = 0, AI_MP_CHOSEN, AI_MP_CLOSED, AI_MP_CANCELLED };
 
+/* The reason box: the cells one of its text rows may use, the most rows it
+   shows, the blank cells it keeps at each side of the text, and the column its
+   text starts in (the frame's own, then one blank).  The width is the box's
+   own and not the screen's, so the rows a reason is broken into do not change
+   when the terminal is resized. */
+#define AI_MP_FAILED_COLS      48
+#define AI_MP_FAILED_ROWS_MAX  10
+#define AI_MP_FAILED_SIDE       2
+#define AI_MP_FAILED_TEXT_COL   2
+
+/* A reason broken into the rows the box shows. */
+typedef struct {
+ char reason_row[AI_MP_FAILED_ROWS_MAX][AI_MP_FAILED_COLS + 1];
+ int  rows;
+ int  cols;                    /* the longest row: the box is as wide as it */
+} ai_mp_reason;
+
 typedef struct {
  FENSTER        *f;
  wpe_ai_listing *listing;                 /* out while state is AI_MP_LISTING */
@@ -13563,6 +13687,7 @@ typedef struct {
  int             enter_early;             /* Enter came before the list        */
  char            title[AI_LISTING_LINE_MAX];
  char            why[AI_LISTING_LINE_MAX];
+ ai_mp_reason    reason;                  /* why, broken into the box's rows   */
  WpeBox          box;                     /* the box the layout owner places   */
 } ai_model_picker;
 
@@ -13608,31 +13733,94 @@ static WpeBoxDrawn ai_mp_waiting_draw(ai_model_picker *p)
 }
 
 /**
- * ai_mp_failed_line - The reason line, cut to what the screen can show.
- * @p: the picker; @line: @size: receives the line.
+ * ai_mp_word_len - How many cells the next word of a reason takes.
+ * @p: the rest of a reason.
+ *
+ * Return: the cells up to the next blank or to the end.
  */
-static void ai_mp_failed_line(const ai_model_picker *p, char *line, size_t size)
+static int ai_mp_word_len(const char *p)
 {
- snprintf(line, size, " %.*s ", MAXSCOL - AI_LISTING_BOX_MARGIN, p->why);
+ int n = 0;
+ while (p[n] != '\0' && p[n] != ' ') n++;
+ return n;
+}
+
+/**
+ * ai_mp_reason_wrap - Break the reason into the rows the reason box shows.
+ * @out: the rows; @why: the reason.
+ *
+ * What the user gains: the whole reason is read, at whatever length it comes.
+ * Cut at the box's edge it lost the step it ends with, which is the one part
+ * of it that says what to do next.
+ */
+static void ai_mp_reason_wrap(ai_mp_reason *out, const char *why)
+{
+ const char *p = why ? why : "";
+ int rows = 0, cols = 0;
+
+ while (*p != '\0' && rows < AI_MP_FAILED_ROWS_MAX) {
+  char *row = out->reason_row[rows];
+  int len = 0;
+  while (*p != '\0') {
+   int wlen, room;
+   while (*p == ' ') p++;
+   if (*p == '\0') break;
+   wlen = ai_mp_word_len(p);
+   if (len > 0 && len + 1 + wlen > AI_MP_FAILED_COLS) break;
+   room = AI_MP_FAILED_COLS - len;
+   if (len > 0) room--;                  /* the blank between two words */
+   if (wlen > room) wlen = room;         /* a word longer than the row: cut */
+   if (wlen < 1) break;
+   if (len > 0) row[len++] = ' ';
+   memcpy(row + len, p, (size_t)wlen);
+   len += wlen;
+   p += wlen;
+  }
+  row[len] = '\0';
+  if (len > cols) cols = len;
+  rows++;
+ }
+ out->rows = rows;
+ out->cols = cols;
+}
+
+/**
+ * ai_mp_reason_box_width - How wide the reason box is.
+ * @p: a picker whose listing gave no model.
+ *
+ * As wide as its longest row, and never narrower than the key row it carries
+ * on its bottom border.
+ */
+static int ai_mp_reason_box_width(const ai_model_picker *p)
+{
+ int cols = p->reason.cols;
+ int least = (int)strlen(AI_MP_CLOSE_HINT) - AI_MP_FAILED_SIDE;
+ if (cols < least) cols = least;
+ return cols + AI_MP_FAILED_SIDE + AI_LISTING_BOX_FRAME;
 }
 
 /**
  * ai_mp_failed_draw - Draw the box when the listing gave no model: why.
  * @p: the picker, placed by the owner.
  * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
+ *
+ * The reason is shown over as many rows as it needs, so the step it ends with
+ * is read whole; a screen that left the box less room shows the rows that fit.
  */
 static WpeBoxDrawn ai_mp_failed_draw(ai_model_picker *p)
 {
- char line[AI_LISTING_LINE_MAX];
  WpeBox *box = &p->box;
  int w = box->at.bx_right - box->at.bx_left + 1;
  int hl = (int)strlen(AI_MP_CLOSE_HINT);
- ai_mp_failed_line(p, line, sizeof line);
+ int room = box->at.bx_bottom - box->at.bx_top - 1;
+ int i;
+
  if (wpe_box_frame(box, "Model", p->f->fb->nr.fb, p->f->fb->nt.fb,
                    p->f->fb->ne.fb) != 0)
   return WPE_BOX_NO_MEMORY;
- e_pr_str(box->at.bx_left + 1, box->at.bx_top + 1, line, p->f->fb->nt.fb,
-          0, 0, 0, 0);
+ for (i = 0; i < p->reason.rows && i < room; i++)
+  e_pr_str(box->at.bx_left + AI_MP_FAILED_TEXT_COL, box->at.bx_top + 1 + i,
+           p->reason.reason_row[i], p->f->fb->nt.fb, 0, 0, 0, 0);
  e_pr_str(box->at.bx_left + (w - hl) / 2, box->at.bx_bottom, AI_MP_CLOSE_HINT,
           p->f->fb->nr.fb, 0, 0, 0, 0);
  return WPE_BOX_DRAWN;
@@ -13729,31 +13917,37 @@ static WpeBoxDrawn ai_mp_draw(WpeBox *box)
  * ai_mp_refresh - Say what size and rule the picker's state asks for.
  * @box: the picker's box.
  *
- * The waiting line and the reason are centred on the screen; the list sits
- * at the top.  The owner calls this before every placement, so the same
- * rule serves a change of state and a change of screen.
+ * All three states of one picker share the Model field's anchor, so the box
+ * does not jump when the server's answer comes: it waits, lists and says why
+ * in the same place.  A picker no settings dialog field opened keeps the rule
+ * it has always had.  The owner calls this before every placement, so the
+ * same rule serves a change of state and a change of screen.
  */
 static void ai_mp_refresh(WpeBox *box)
 {
  ai_model_picker *p = box->self;
  char line[AI_LISTING_LINE_MAX];
- int w;
- box->place.anchor = WPE_BOX_CENTRED_SCREEN;
- box->place.h = AI_LISTING_BOX_ROWS;
+
  if (p->state == AI_MP_LISTING) {
   ai_listing_wait_line(line, sizeof line);
-  w = (int)strlen(line) + AI_LISTING_BOX_FRAME;
+  box->place.w = (int)strlen(line) + AI_LISTING_BOX_FRAME;
+  box->place.h = AI_LISTING_BOX_ROWS;
  } else if (p->state == AI_MP_FAILED) {
-  ai_mp_failed_line(p, line, sizeof line);
-  w = (int)strlen(line) + AI_LISTING_BOX_FRAME;
+  ai_mp_reason_wrap(&p->reason, p->why);
+  box->place.w = ai_mp_reason_box_width(p);
+  box->place.h = p->reason.rows + AI_MP_LIST_FRAME_ROWS;
  } else {
   ai_mp_rows_shown(p);
+  box->place.w = ai_mp_box_width(p) + 1;
+  box->place.h = p->vis + AI_MP_LIST_FRAME_ROWS;
+ }
+ if (ai_picker_anchor_at_field(box, AltM)) return;
+ if (p->state == AI_MP_LISTED) {
   box->place.anchor = WPE_BOX_TOP_CENTRED;
   box->place.y_hint = AI_MP_TOP_ROW;
-  box->place.h = p->vis + AI_MP_LIST_FRAME_ROWS;
-  w = ai_mp_box_width(p) + 1;
+  return;
  }
- box->place.w = w;
+ box->place.anchor = WPE_BOX_CENTRED_SCREEN;
 }
 
 /**
@@ -13817,6 +14011,32 @@ static void ai_mp_take_names(ai_model_picker *p, char **names, int n)
 }
 
 /**
+ * ai_mp_keep_reason - Keep why the listing gave no model.
+ * @p: the picker; @why: the listing's own reason, NULL or "" when the server
+ * answered with an empty list.
+ *
+ * What the user gains: a refusal or an unreachable server keeps its own words,
+ * so "HTTP 401 from host:port" is never turned into "no models" and the user
+ * is not sent to install a model instead of fixing the key.  An answer that
+ * simply listed nothing names the server that was asked and, for a local
+ * Ollama, the command that puts a model on it.
+ */
+static void ai_mp_keep_reason(ai_model_picker *p, const char *why)
+{
+ const char *at = (e_ai_endpoint && *e_ai_endpoint) ? e_ai_endpoint : "?";
+
+ if (why && why[0])
+  WPE_FMT_SHOWN(p->why, "%s", why);
+ else if (e_ai_backend == WPE_AI_OLLAMA)
+  WPE_FMT_SHOWN(p->why, "Ollama at %s has no models.  Install one with: "
+                        "ollama pull <name>", at);
+ else if (e_ai_backend == WPE_AI_OPENAI)
+  WPE_FMT_SHOWN(p->why, "%s lists no models", at);
+ else
+  WPE_FMT_SHOWN(p->why, "no models found");
+}
+
+/**
  * ai_mp_listed - The listing answered while the picker waits in its loop.
  * @n, @names, @why: the answer; @ud: the picker.
  */
@@ -13827,7 +14047,7 @@ static void ai_mp_listed(int n, char **names, const char *why, void *ud)
  if (n > 0)
   ai_mp_take_names(p, names, n);
  else {
-  snprintf(p->why, sizeof p->why, "%s", (why && why[0]) ? why : "no models found");
+  ai_mp_keep_reason(p, why);
   p->state = AI_MP_FAILED;
  }
  ai_mp_paint(p);
@@ -13990,6 +14210,8 @@ static int e_ai_pick_model_apply(FENSTER *f, int announce)
  how = ai_mp_run(&p);
  if (how == AI_MP_CHOSEN)
   ai_mp_apply(f, p.names[p.sel], announce);
+ if (p.state == AI_MP_FAILED)
+  ai_listing_say(f, p.why, announce);
  ai_mp_free(&p);
  if (how == AI_MP_CANCELLED)
   ai_listing_report(f, "listing cancelled");
@@ -13997,12 +14219,11 @@ static int e_ai_pick_model_apply(FENSTER *f, int announce)
 }
 
 /* The Model button's caption (fixed width so an in-place refresh always
-   overwrites the previous, possibly longer, name) and the open settings dialog,
-   shared with the button's action so the picker can float OVER the dialog and
-   update the caption without tearing the dialog down. */
+   overwrites the previous, possibly longer, name), shared with the button's
+   action so the picker can float OVER the dialog and update the caption
+   without tearing the dialog down. */
 #define AI_OPT_MLABELW 24
 static char       g_ai_opt_mlabel[AI_OPT_MLABELW + 1];
-static W_OPTSTR  *g_ai_opt_dlg;
 /* Backend order of the settings dialog's Backend radio (index -> backend id),
    shared with the Model button's action so it can list the models of the
    backend currently SELECTED in the radio, before Ok has applied it. */
@@ -14339,7 +14560,7 @@ static int e_ai_opt_pick_provider(FENSTER *f)
   n++;
  }
  labels[n++] = "[ + Save current as... ]";
- sel = e_ai_pick(f, "AI providers", labels, n, 0);
+ sel = e_ai_pick_of(f, "AI providers", labels, n, 0, AltV);
  if (sel < 0) { fk_cursor(0); return -1; }
  key_typed = ai_opt_commit_connection_fields(g_ai_opt_dlg);
  if (sel < np)

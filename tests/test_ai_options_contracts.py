@@ -136,11 +136,13 @@ def marked_count(disp, labels):
     return sum(1 for lb in labels if radio_marked(disp, lb))
 
 
-def text_bg(s, needle):
-    """(row, background) of the first cell of `needle` on screen; the row index
-    is -1 when the text is absent."""
+def text_bg(s, needle, below=-1):
+    """(row, background) of the first cell of `needle` on screen under row
+    `below`; the row index is -1 when the text is absent."""
     rows = s.display(drain=0)
     for y, ln in enumerate(rows):
+        if y <= below:
+            continue
         x = ln.find(needle)
         if x >= 0:
             return y, s.cell_bg(y, x)
@@ -245,8 +247,13 @@ def test_picker_hint_and_in_use_model_highlighted(tmp_path):
         open_dialog(s)
         s.key(alt("m"), delay=0.8)
         pick = s.display()
-        cur_row, cur_bg = text_bg(s, "opus")
-        other_row, other_bg = text_bg(s, "sonnet")
+        # The picker drops down from the Model field, and that field's own
+        # caption shows the model in use, so the picker's rows are the ones
+        # under its title row and not the first ones on the screen.
+        box = next((y for y, ln in enumerate(pick) if "available)" in ln), -1)
+        assert box >= 0, "the picker has no title row:\n" + "\n".join(pick)
+        cur_row, cur_bg = text_bg(s, "opus", box)
+        other_row, other_bg = text_bg(s, "sonnet", box)
         s.key(ESC, delay=0.4)
         press_cancel(s)
     joined = "\n".join(pick)

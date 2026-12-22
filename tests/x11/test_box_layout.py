@@ -509,6 +509,48 @@ def test_a_moved_dialog_keeps_its_place_across_a_picker_and_a_resize(xwpe):
         "the row cannot tell keeping from centring" % (fresh,)
 
 
+# The AI settings dialog's Model field: the row its button sits on and the
+# column its caption starts in, both relative to the dialog's own top left
+# corner (e_ai_options in we_ai_ui.c).
+AI_MODEL_FIELD_ROW = 9
+AI_MODEL_FIELD_COL = 20
+
+
+# @scenario SC-box-04
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
+def test_the_model_picker_is_placed_at_the_field_that_opened_it(xwpe):
+    """The list the Model field opens drops down from that field: the owner
+    places the picker one row under the field, with its text at the field's own
+    column, so the dialog's title row and its Enable row stay whole above it
+    instead of being covered by a box centred at the top of the screen."""
+    _let_the_window_be_sized(xwpe)
+    try:
+        _size(xwpe, FULL_W, FULL_H)
+        xwpe.key("alt+o", "i", delay=0.8)
+        wait_for(lambda: _trace_count(xwpe, "layout placed a dialog at") > 0,
+                 "the AI settings dialog to be placed", TRACE_WAIT_S)
+        xwpe.key("alt+m", delay=1.0)
+        wait_for(lambda: _trace_count(xwpe, "layout placed the model picker at") > 0,
+                 "the model picker to be placed", TRACE_WAIT_S)
+        assert xwpe.proc.poll() is None, "xwpe died opening the model picker"
+        xwpe.key("Escape", delay=0.8)
+    finally:
+        _size(xwpe, START_W, START_H)
+    dialog = _placements(xwpe, "a dialog")
+    picker = _placements(xwpe, "the model picker")
+    assert dialog, "the owner placed no dialog"
+    assert picker, "the owner placed no model picker"
+    dleft, dtop = dialog[0][2], dialog[0][3]
+    pleft, ptop = picker[-1][2], picker[-1][3]
+    assert ptop == dtop + AI_MODEL_FIELD_ROW + 1, \
+        "the picker is on row %d, not the row below the Model field (%d): the dialog opened at %r" \
+        % (ptop, dtop + AI_MODEL_FIELD_ROW + 1, dialog[0])
+    assert pleft + 1 == dleft + AI_MODEL_FIELD_COL, \
+        "the picker's text starts at column %d, not the Model field's column %d" \
+        % (pleft + 1, dleft + AI_MODEL_FIELD_COL)
+
+
 # @scenario SC-box-05
 def test_the_menu_bar_highlight_survives_a_resize(xwpe):
     """The selected File entry is part of the menu bar beneath its dropdown.

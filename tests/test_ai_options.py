@@ -6,10 +6,13 @@ value in use -- plus an Enable checkbox.  Ok applies the choices to the session
 (Save Options persists).  Uses claudecli so the model list is deterministic.
 """
 import os
+import re
 import subprocess
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT
+from wpe_driver import (WpeSession, ALT, wait_screen, title_row,
+                        pane_rows_drawn, pane_logical_lines,
+                        FRAME_TOP_LEFT, FRAME_TOP_RIGHT)
 
 
 def _have_openssl():
@@ -736,3 +739,298 @@ def test_bracketed_paste_into_key_field(tmp_path):
     kf = os.path.join(cfg, "openai-api-key")
     assert os.path.exists(kf) and open(kf).read().strip() == "gsk_PastedKey42", \
         "the pasted key was not inserted cleanly / not saved"
+
+
+# --- a picker opens at the field that opened it ---------------------------
+#
+# A list opened from a field of the AI settings dialog drops down from that
+# field, as a history or combo list does, instead of centring at the top of
+# the screen over the dialog's own title and Enable row.  These rows read the
+# box's frame corners off the screen and compare them with the field's own
+# row and column, so they say where the box is rather than what a placement
+# rule in the source asks for.
+
+MODEL_FIELD_LABEL = "Model (Alt-M)"
+PROVIDER_FIELD_LABEL = "Provider (Alt-V)"
+NO_PROVIDER_CAPTION = "(none - pick/save)"
+DEFAULT_MODEL_CAPTION = "(backend default)"
+
+
+def _fake_ollama_server(names):
+    """A throwaway local Ollama server: GET /api/tags lists ``names``.  An
+    empty list is what a fresh Ollama answers.  Returns (server, port); call
+    server.shutdown() when done."""
+    import threading, json
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    tags = json.dumps({"models": [{"name": n} for n in names]}).encode()
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(tags)))
+            self.end_headers()
+            self.wfile.write(tags)
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, srv.server_address[1]
+
+
+def _ollama_env(endpoint, model):
+    """The environment of a row that points the assistant at a local Ollama."""
+    return {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "ollama",
+            "XWPE_AI_ENDPOINT": endpoint, "XWPE_AI_MODEL": model,
+            "OPENAI_API_KEY": ""}
+
+
+def _field_cell(disp, label, caption):
+    """(row, column) of a settings dialog field: the screen row its label is
+    on and the column the caption answering it starts in.  Both are read off
+    the screen, so a row that asserts against them asserts against where the
+    field really is."""
+    row = next((y for y, r in enumerate(disp) if label in r), -1)
+    assert row >= 0, "no %r row on the screen:\n%s" % (label, "\n".join(disp))
+    assert caption in disp[row], \
+        "the %r row carries no %r caption:\n%s" % (label, caption, disp[row])
+    return row, disp[row].index(caption)
+
+
+LIST_HINT = "Esc cancel"          # on the bottom border of every list box
+CLOSE_HINT = "any key closes"     # on the bottom border of the reason box
+
+
+def _box_frame(disp, title, bottom_hint):
+    """(top, bottom, left, right) screen cells of the framed box titled
+    ``title``: the corners off its title row, and its bottom border as the row
+    carrying ``bottom_hint``, which such a box draws there.  The hint can
+    overdraw the bottom corners, so the bottom is found by its words and not
+    by a corner glyph."""
+    top = title_row(disp, title)
+    assert top >= 0, "no box titled %r on the screen:\n%s" % (title, "\n".join(disp))
+    at = disp[top].index(" %s " % title)
+    left = disp[top].rfind(FRAME_TOP_LEFT, 0, at)
+    assert left >= 0, "the box titled %r has no left corner:\n%s" % (title, disp[top])
+    right = disp[top].index(FRAME_TOP_RIGHT, at)
+    bottom = next((y for y in range(top + 1, len(disp)) if bottom_hint in disp[y]), -1)
+    assert bottom >= 0, \
+        "the box titled %r has no bottom row carrying %r:\n%s" \
+        % (title, bottom_hint, "\n".join(disp))
+    return top, bottom, left, right
+
+
+def _box_body(disp, frame):
+    """The box's body rows joined with single spaces, so a phrase the box
+    wrapped over two rows is found whole wherever the wrap fell."""
+    top, bottom, left, right = frame
+    return " ".join(" ".join(r[left + 1:right].split())
+                    for r in disp[top + 1:bottom])
+
+
+def _says(text, phrase):
+    """Whether ``text`` holds ``phrase`` once all whitespace is gone from
+    both: the box wraps a long reason at its own width, so the phrase a user
+    reads may straddle two rows."""
+    return re.sub(r"\s+", "", phrase) in re.sub(r"\s+", "", text)
+
+
+# @scenario SC-ai-options-19
+def test_model_picker_list_drops_from_the_model_field(tmp_path):
+    # The reported placement: with a server that lists models, Alt-M opened the
+    # list centred at the top of the screen, over the dialog's title row and its
+    # "[X] Enable AI assistant" row, while the Model field it belongs to sat ten
+    # rows lower.  A list a field opens drops down from that field.
+    names = ["aa-model", "bb-model", "cc-model"]
+    srv, port = _fake_ollama_server(names)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_ollama_env(endpoint, "bb-model")) as s:
+            s.key("\033o", delay=0.5)
+            s.key("i", delay=0.6)
+            assert wait_screen(s, MODEL_FIELD_LABEL), \
+                "the AI settings dialog did not open"
+            opened = s.display(drain=0)
+            assert any("(*) Ollama" in r for r in opened), \
+                "the dialog did not open on the Ollama backend:\n" + "\n".join(opened)
+            s.key("\033m", delay=0.5)
+            assert wait_screen(s, "PgUp/PgDn"), "the model list did not open"
+            listed = s.display(drain=0)
+            s.key("\033", delay=0.4)
+    finally:
+        srv.shutdown()
+    field_row, field_col = _field_cell(opened, MODEL_FIELD_LABEL, "bb-model")
+    top, bottom, left, right = _box_frame(listed, "Model (%d)" % len(names),
+                                          LIST_HINT)
+    assert top == field_row + 1, \
+        "the list's top frame is on row %d, not the row below the Model field (%d):\n%s" \
+        % (top, field_row + 1, "\n".join(listed))
+    assert left + 1 == field_col, \
+        "the list's left frame is at column %d, not the Model field's value column %d:\n%s" \
+        % (left + 1, field_col, "\n".join(listed))
+    assert bottom > top and right > left, "the list box has no body:\n" + "\n".join(listed)
+    for name in names:
+        assert any(name in r for r in listed[top + 1:bottom]), \
+            "the list does not offer %r:\n%s" % (name, "\n".join(listed))
+    # the dialog's own rows above the field survive the picker: the title row
+    # and the Enable row are byte for byte what they were before Alt-M.
+    for label in ("AI settings", "Enable AI assistant"):
+        y = next((i for i, r in enumerate(opened) if label in r), -1)
+        assert y >= 0, "the dialog has no %r row:\n%s" % (label, "\n".join(opened))
+        assert y < top, \
+            "the %r row (%d) is not above the list (%d), so this row proves nothing" \
+            % (label, y, top)
+        assert listed[y] == opened[y], \
+            "the list covered the dialog's %r row:\nwas %r\nnow %r" \
+            % (label, opened[y], listed[y])
+
+
+# @scenario SC-ai-options-19
+def test_model_picker_list_goes_above_the_field_on_a_short_screen(tmp_path):
+    # The same list on a screen too short to hold it below the field goes above
+    # it, and still never over the field itself.
+    names = ["aa-model", "bb-model", "cc-model"]
+    srv, port = _fake_ollama_server(names)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_ollama_env(endpoint, "bb-model")) as s:
+            s.key("\033o", delay=0.5)
+            s.key("i", delay=0.6)
+            assert wait_screen(s, MODEL_FIELD_LABEL), \
+                "the AI settings dialog did not open"
+            s.key("\033m", delay=0.5)
+            assert wait_screen(s, "PgUp/PgDn"), "the model list did not open"
+            s.resize(80, 16)
+            assert wait_screen(s, "PgUp/PgDn"), \
+                "the model list went away when the screen grew short"
+            short = s.display(drain=0)
+            s.key("\033", delay=0.4)
+    finally:
+        srv.shutdown()
+    field_row, field_col = _field_cell(short, MODEL_FIELD_LABEL, "bb-model")
+    top, bottom, left, right = _box_frame(short, "Model (%d)" % len(names),
+                                          LIST_HINT)
+    assert bottom == field_row - 1, \
+        "on a 16-row screen the list's bottom frame is on row %d, not the row above the Model field (%d):\n%s" \
+        % (bottom, field_row - 1, "\n".join(short))
+    assert top < bottom, "the list has no body on the short screen:\n" + "\n".join(short)
+    assert left + 1 == field_col, \
+        "on the short screen the list's left frame is at column %d, not the Model field's value column %d:\n%s" \
+        % (left + 1, field_col, "\n".join(short))
+    assert any("bb-model" in r for r in short[top + 1:bottom]), \
+        "the list on the short screen offers no model:\n" + "\n".join(short)
+
+
+# @scenario SC-ai-options-21
+def test_empty_model_list_names_the_server_and_the_next_step(tmp_path):
+    # The second half of the report: a fresh Ollama answers an empty list, and
+    # the box said "no models found" centred on the screen, over the Endpoint
+    # field.  It must sit at the Model field and say which server was asked and
+    # how to get a model.
+    srv, port = _fake_ollama_server([])
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_ollama_env(endpoint, "")) as s:
+            s.key("\033o", delay=0.5)
+            s.key("i", delay=0.6)
+            assert wait_screen(s, MODEL_FIELD_LABEL), \
+                "the AI settings dialog did not open"
+            opened = s.display(drain=0)
+            s.key("\033m", delay=0.5)
+            assert wait_screen(s, "any key closes"), \
+                "the reason box did not open"
+            failed = s.display(drain=0)
+            s.key(" ", delay=0.4)
+    finally:
+        srv.shutdown()
+    field_row, field_col = _field_cell(opened, MODEL_FIELD_LABEL,
+                                       DEFAULT_MODEL_CAPTION)
+    frame = _box_frame(failed, "Model", CLOSE_HINT)
+    body = _box_body(failed, frame)
+    assert frame[0] == field_row + 1, \
+        "the reason box's top frame is on row %d, not the row below the Model field (%d):\n%s" \
+        % (frame[0], field_row + 1, "\n".join(failed))
+    assert frame[2] + 1 <= field_col, \
+        "the reason box starts at column %d, right of the Model field's column %d:\n%s" \
+        % (frame[2] + 1, field_col, "\n".join(failed))
+    assert _says(body, "Ollama at %s has no models" % endpoint), \
+        "the reason box does not name the server that answered empty:\n%r\n%s" \
+        % (body, "\n".join(failed))
+    assert _says(body, "ollama pull"), \
+        "the reason box does not say how to get a model:\n%r\n%s" \
+        % (body, "\n".join(failed))
+
+
+# @scenario SC-ai-options-35
+def test_provider_picker_list_drops_from_the_provider_field(tmp_path):
+    # The same rule for the dialog's other field picker: Alt-V lists the saved
+    # provider profiles, and that list drops down from the Provider field.
+    home = str(tmp_path / "home")
+    cfg = os.path.join(home, ".config", "xwpe")
+    os.makedirs(cfg)
+    with open(os.path.join(cfg, "xwperc"), "w") as fh:
+        fh.write("[Programming]\nAIBackend : 1\nAIEndpoint : http://localhost:11434\n"
+                 "AIProvider : groq|https://api.groq.com/openai/v1|openai/gpt-oss-120b|\n"
+                 "AIProvider : local8080|http://localhost:8080/v1||\n"
+                 "AIPolicy : ask\n")
+    env = {"XWPE_AI_ENABLE": "1", "HOME": home, "OPENAI_API_KEY": ""}
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                    env_extra=env) as s:
+        s.key("\033o", delay=0.5)
+        s.key("i", delay=0.6)
+        assert wait_screen(s, PROVIDER_FIELD_LABEL), \
+            "the AI settings dialog did not open"
+        opened = s.display(drain=0)
+        s.key("\033v", delay=0.5)
+        assert wait_screen(s, "AI providers"), "the provider list did not open"
+        listed = s.display(drain=0)
+        s.key("\033", delay=0.4)
+    field_row, field_col = _field_cell(opened, PROVIDER_FIELD_LABEL,
+                                       NO_PROVIDER_CAPTION)
+    top, bottom, left, right = _box_frame(listed, "AI providers", LIST_HINT)
+    assert top == field_row + 1, \
+        "the provider list's top frame is on row %d, not the row below the Provider field (%d):\n%s" \
+        % (top, field_row + 1, "\n".join(listed))
+    assert left + 1 == field_col, \
+        "the provider list's left frame is at column %d, not the Provider field's value column %d:\n%s" \
+        % (left + 1, field_col, "\n".join(listed))
+    for want in ("groq", "local8080", "Save current"):
+        assert any(want in r for r in listed[top + 1:bottom]), \
+            "the provider list does not offer %r:\n%s" % (want, "\n".join(listed))
+
+
+# @scenario SC-ai-options-21
+def test_empty_model_list_also_reaches_the_pane(tmp_path):
+    # The reason box closes on any key and is gone.  The AI pane keeps the same
+    # line, so a user who closed the box can still read which server was asked
+    # and what to do about it once the settings dialog is closed again.
+    srv, port = _fake_ollama_server([])
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_ollama_env(endpoint, "")) as s:
+            s.key(ALT.AI, delay=0.6)
+            s.key("a", delay=0.8)            # the assistant pane, no turn sent
+            pane_rows_drawn(s)               # the pane is open and drawn whole
+            s.key("\033o", delay=0.5)
+            s.key("i", delay=0.6)
+            assert wait_screen(s, MODEL_FIELD_LABEL), \
+                "the AI settings dialog did not open over the pane"
+            s.key("\033m", delay=0.5)
+            assert wait_screen(s, "any key closes"), "the reason box did not open"
+            s.key(" ", delay=0.5)            # any key closes it
+            s.key("\033", delay=0.6)         # leave the settings dialog
+            rows = pane_rows_drawn(s)
+    finally:
+        srv.shutdown()
+    said = "\n".join(pane_logical_lines(rows))
+    assert _says(said, "Ollama at %s has no models" % endpoint), \
+        "the pane does not name the server that answered empty:\n%s" % said
+    assert _says(said, "ollama pull"), \
+        "the pane does not say how to get a model:\n%s" % said

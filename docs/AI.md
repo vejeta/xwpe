@@ -513,7 +513,14 @@ is not accepted.
 
 The model list is queried live where possible (Ollama `/api/tags`, OpenAI
 `/v1/models`) and shown in the picker; the Claude CLI offers its aliases
-(default/sonnet/opus/haiku).
+(default/sonnet/opus/haiku). A server that answers with no models at all says
+which server was asked and what to do next: `Ollama at http://localhost:11434
+has no models.  Install one with: ollama pull <name>` for Ollama, and
+`http://host:port/v1 lists no models` for an OpenAI-compatible server. The
+reason box shows the whole reason over as many rows as it needs, so the step it
+ends with is not cut, and the same line goes to the AI pane. A server that
+refuses the listing or cannot be reached keeps its own reason; neither is told
+as an empty list.
 
 **Waiting for a server.** The editor never waits for a server: everything the
 assistant asks of one runs on the editor's loop, so the editor takes keys and
@@ -590,7 +597,14 @@ key that sets the wait. The model
 list (Alt-M) has its own 5 s deadline; the picker opens at once and says
 `listing models from host:port ... (Esc cancels)` until the list fills it,
 Up/Down/PgUp/PgDn typed meanwhile move the selection once it is there, and
-Esc abandons it with `listing cancelled`. Host names are looked up before the deadline starts: a
+Esc abandons it with `listing cancelled`. A list that a field of Options > AI
+opens drops down from that field, as a history list does: the model list under
+the Model field, the provider list (Alt-V) under the Provider field, each with
+its text at the field's own column, and above the field when the rows below it
+cannot hold the list. The waiting box, the list and the reason box of one
+picker sit in that one place, so the box does not move when the server answers,
+and a resized terminal puts it back at the field. Host names are looked up
+before the deadline starts: a
 numeric address or `localhost` resolves at once, other names are bounded by
 the system resolver.
 

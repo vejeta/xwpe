@@ -93,8 +93,6 @@ FMT|we_ai_ui.c|ai_input_put_row|1|move
 FMT|we_ai_ui.c|ai_listing_report|1|move
 FMT|we_ai_ui.c|ai_listing_wait_line|2|move
 FMT|we_ai_ui.c|ai_mp_apply|1|move
-FMT|we_ai_ui.c|ai_mp_listed|1|move
-FMT|we_ai_ui.c|ai_mp_failed_line|1|move
 FMT|we_ai_ui.c|ai_mp_list_draw|1|move
 FMT|we_ai_ui.c|ai_mp_start|1|move
 FMT|we_ai_ui.c|ai_mp_take_names|2|move
