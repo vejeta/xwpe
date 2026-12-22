@@ -610,7 +610,9 @@ SILENT_DEBUGGER_LOG = "debugger-stdin.log"
 LONG_START_TIMEOUT_S = 600   # far past any test: only Esc may end the start
 # Long enough to see the waiting line first, also on a slow machine.
 SHORT_START_BASE_S = 4    # unscaled: _drain scales the wait that rides on it
-SHORT_START_TIMEOUT_S = int(SHORT_START_BASE_S * WAIT_SCALE)
+# The seconds the editor is told (what its messages say), stretched by the owner.
+SHORT_START_TIMEOUT_S = int(gui_owner.product_duration(
+    "XWPE_DEBUG_START_TIMEOUT", SHORT_START_BASE_S))
 
 
 def _silent_gdb_env(tmp_path, timeout_s):
@@ -623,7 +625,7 @@ def _silent_gdb_env(tmp_path, timeout_s):
                     % (tmp_path / SILENT_DEBUGGER_LOG))
     fake.chmod(0o755)
     return {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
-            "XWPE_DEBUG_START_TIMEOUT": str(timeout_s)}
+            **gui_owner.product_env("XWPE_DEBUG_START_TIMEOUT", timeout_s)}
 
 
 def _start_silent_session(w):
@@ -691,7 +693,7 @@ def test_a_debugger_that_never_answers_ends_at_the_deadline(tmp_path):
     """Left alone, a start that gets no answer ends at the deadline with a
     line that names the debugger and the time; the editor takes keys."""
     _need("gcc")
-    env = _silent_gdb_env(tmp_path, SHORT_START_TIMEOUT_S)
+    env = _silent_gdb_env(tmp_path, SHORT_START_BASE_S)
     with _c_session(tmp_path, env_extra=env) as w:
         pid = _start_silent_session(w)
         expected = "gdb did not answer within %d s" % SHORT_START_TIMEOUT_S
@@ -758,7 +760,7 @@ def _silent_adapter_env(tmp_path, adapter, timeout_s):
                   % (tmp_path / SILENT_DEBUGGER_LOG))
     _write_script(bindir / "rustc", FAKE_RUSTC)
     return {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
-            "XWPE_DEBUG_START_TIMEOUT": str(timeout_s)}
+            **gui_owner.product_env("XWPE_DEBUG_START_TIMEOUT", timeout_s)}
 
 
 def _dap_session(tmp_path, transport, timeout_s):
@@ -828,7 +830,7 @@ def test_a_debug_adapter_that_never_answers_ends_at_the_deadline(tmp_path,
     """Left alone, an adapter start that gets no answer ends at the deadline
     with a line that names the adapter and the time; the editor takes keys."""
     adapter = SILENT_ADAPTERS[transport]["adapter"]
-    with _dap_session(tmp_path, transport, SHORT_START_TIMEOUT_S) as w:
+    with _dap_session(tmp_path, transport, SHORT_START_BASE_S) as w:
         pid = _start_silent_adapter(w, transport)
         expected = "%s did not answer within %d s" % (adapter,
                                                       SHORT_START_TIMEOUT_S)
@@ -899,7 +901,7 @@ def _answering_dlv_env(tmp_path, mode, timeout_s):
         "python": sys.executable, "mode": mode, "error": DLV_BUILD_ERROR,
         "pidfile": str(tmp_path / DLV_PIDFILE)})
     return {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
-            "XWPE_DEBUG_START_TIMEOUT": str(timeout_s)}
+            **gui_owner.product_env("XWPE_DEBUG_START_TIMEOUT", timeout_s)}
 
 
 def _answering_dlv_session(tmp_path, mode, timeout_s):
@@ -935,7 +937,7 @@ def test_dlv_that_answered_is_not_ended_at_the_deadline(tmp_path):
     the start deadline, the waiting line says it is building, and Esc still
     ends it."""
     with _answering_dlv_session(tmp_path, "silent",
-                                SHORT_START_TIMEOUT_S) as w:
+                                SHORT_START_BASE_S) as w:
         _run_go(w)
         assert _wait_for(w, lambda: "dlv building" in _screen(w),
                          START_TIMEOUT_S), \
@@ -6369,7 +6371,7 @@ def test_a_start_that_timed_out_prints_no_end_line(tmp_path):
     """A start that passed its deadline: only the deadline line is printed,
     never "End of Debugging", because the start never became a session."""
     _need("gcc")
-    env = _silent_gdb_env(tmp_path, SHORT_START_TIMEOUT_S)
+    env = _silent_gdb_env(tmp_path, SHORT_START_BASE_S)
     with _c_session(tmp_path, env_extra=env) as w:
         _start_silent_session(w)
         expected = "gdb did not answer within %d s" % SHORT_START_TIMEOUT_S
@@ -8154,7 +8156,8 @@ def _fake_jdk_env(tmp_path, java_script):
                   FAKE_JDB % shutil.which("jdb"))
     _write_script(bindir / "java", java_script)
     return {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", "")),
-            "XWPE_DEBUG_START_TIMEOUT": str(LONG_START_TIMEOUT_S)}
+            **gui_owner.product_env("XWPE_DEBUG_START_TIMEOUT",
+                                    LONG_START_TIMEOUT_S)}
 
 
 def _quit_while_the_vm_starts(w, gate, key):
@@ -8253,7 +8256,8 @@ def _stand_in_jdb_env(tmp_path, body):
     bindir.mkdir()
     _write_script(bindir / "jdb", "#!/bin/sh\n" + body)
     return {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", "")),
-            "XWPE_DEBUG_START_TIMEOUT": str(LONG_START_TIMEOUT_S)}
+            **gui_owner.product_env("XWPE_DEBUG_START_TIMEOUT",
+                                    LONG_START_TIMEOUT_S)}
 
 
 def _stand_in_jdb_that_says(gate, say):
@@ -12793,9 +12797,8 @@ ANSWER_ENDS = {
     "esc": {"key": ESC, "env": None, "says": GDB_DID_NOT_ANSWER},
     "ctrl_c": {"key": CTRL_C, "env": None, "says": GDB_DID_NOT_ANSWER},
     "deadline": {"key": None,
-                 "env": {"XWPE_DEBUG_ANSWER_TIMEOUT":
-                         gui_owner.product_duration(
-                             "XWPE_DEBUG_ANSWER_TIMEOUT", GDB_ANSWER_TIMEOUT_S)},
+                 "env": gui_owner.product_env("XWPE_DEBUG_ANSWER_TIMEOUT",
+                                              GDB_ANSWER_TIMEOUT_S),
                  "says": GDB_DID_NOT_ANSWER + " within"},
 }
 
@@ -13498,9 +13501,8 @@ PDB_ANSWER_ENDS = {
     "esc": {"key": ESC, "env": None, "says": PDB_DID_NOT_ANSWER_WATCH},
     "ctrl_c": {"key": CTRL_C, "env": None, "says": PDB_DID_NOT_ANSWER_WATCH},
     "deadline": {"key": None,
-                 "env": {"XWPE_DEBUG_ANSWER_TIMEOUT":
-                         gui_owner.product_duration(
-                             "XWPE_DEBUG_ANSWER_TIMEOUT", PDB_ANSWER_TIMEOUT_S)},
+                 "env": gui_owner.product_env("XWPE_DEBUG_ANSWER_TIMEOUT",
+                                              PDB_ANSWER_TIMEOUT_S),
                  "says": PDB_DID_NOT_ANSWER_WATCH + " within"},
 }
 
@@ -14122,9 +14124,8 @@ JDB_ANSWER_ENDS = {
     "esc": {"key": ESC, "env": None, "says": JDB_DID_NOT_ANSWER_WATCH},
     "ctrl_c": {"key": CTRL_C, "env": None, "says": JDB_DID_NOT_ANSWER_WATCH},
     "deadline": {"key": None,
-                 "env": {"XWPE_DEBUG_ANSWER_TIMEOUT":
-                         gui_owner.product_duration(
-                             "XWPE_DEBUG_ANSWER_TIMEOUT", JDB_ANSWER_TIMEOUT_S)},
+                 "env": gui_owner.product_env("XWPE_DEBUG_ANSWER_TIMEOUT",
+                                              JDB_ANSWER_TIMEOUT_S),
                  "says": JDB_DID_NOT_ANSWER_WATCH + " within"},
 }
 
@@ -14752,9 +14753,8 @@ A68G_ANSWER_ENDS = {
     "esc": {"key": ESC, "env": None, "says": A68G_DID_NOT_ANSWER_WATCH},
     "ctrl_c": {"key": CTRL_C, "env": None, "says": A68G_DID_NOT_ANSWER_WATCH},
     "deadline": {"key": None,
-                 "env": {"XWPE_DEBUG_ANSWER_TIMEOUT":
-                         gui_owner.product_duration(
-                             "XWPE_DEBUG_ANSWER_TIMEOUT", A68G_ANSWER_TIMEOUT_S)},
+                 "env": gui_owner.product_env("XWPE_DEBUG_ANSWER_TIMEOUT",
+                                              A68G_ANSWER_TIMEOUT_S),
                  "says": A68G_DID_NOT_ANSWER_WATCH + " within"},
 }
 
