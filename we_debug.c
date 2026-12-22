@@ -19134,6 +19134,7 @@ static int e_d_say_no_command(FENSTER *f, int flag)
  if (flag == E_D_GOTO_FINISH)
   command = E_D_FINISH_NAME;
  WPE_FMT_SHOWN(line, E_D_NO_COMMAND_FMT, e_deb_type_name(e_deb_type), command);
+ wpe_ui_trace("debugger said %s", line);
  e_status_say_until_key(f, line);
  return(0);
 }
@@ -20340,14 +20341,17 @@ static void e_d_say_source_refused(FENSTER *f, const char *file, const WpeReadOu
  * e_d_stop_shown_trace - Say in $XWPE_UI_TRACE that a stop is on the screen.
  * @line: the source line of the stop; @asked: who asked for the source.
  *
- * Writes "stop shown line N" only for a stop of the program, not for a
- * source the user picked, so a test waits for the stop to be drawn instead
- * of sleeping a fixed time.
+ * Writes "stop shown line N" for a stop of the program and "source shown
+ * line N" for a source the user picked (a frame in the Stack window), so a
+ * test waits for either to be drawn instead of sleeping a fixed time.
  */
 static void e_d_stop_shown_trace(int line, int asked)
 {
  if (asked != E_D_SOURCE_STOP)
+ {
+  wpe_ui_trace("source shown line %d", line);
   return;
+ }
  wpe_ui_trace("stop shown line %d", line);
 }
 

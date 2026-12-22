@@ -42,6 +42,8 @@ SOURCE = (
     "}\n")
 BREAK_LINE = 8
 DBX_TYPE = 2               # the options file's number for dbx
+DEBUGGER_TYPE = {"sdb": 1, "dbx": 2, "xdb": 3}
+BACKENDS = tuple(DEBUGGER_TYPE)
 RUN_WAIT_S = 40            # a build, the debugger's start and its first lines
 SETTLE_S = 1.5
 
@@ -49,10 +51,11 @@ SETTLE_S = 1.5
 def _install_stub():
     with open(STUB) as fh:
         body = fh.read().split("\n", 1)[1]
-    path = os.path.join(STUB_DIR, "dbx")
-    with open(path, "w") as fh:
-        fh.write("#!%s\n%s" % (sys.executable, body))
-    os.chmod(path, 0o755)
+    for name in BACKENDS:
+        path = os.path.join(STUB_DIR, name)
+        with open(path, "w") as fh:
+            fh.write("#!%s\n%s" % (sys.executable, body))
+        os.chmod(path, 0o755)
 
 
 _install_stub()
@@ -116,3 +119,119 @@ def test_dbx_is_run_after_a_breakpoint_too_long_to_send(dbx_chosen, xwpe):
     assert not any(c.startswith("stop at ") for c in _commands()), \
         "the command that does not fit was sent: %r" % (_commands(),)
     assert xwpe.proc.poll() is None, "xwpe died on the refusal"
+
+
+# ---- the Stack window and Finish function under sdb, dbx and xdb
+#
+# The name fits the 255-byte command of dbx, so the breakpoint is sent and
+# the program stops, and it is wider than the Stack window, so the frame's
+# row wraps.
+WRAPPING_NAME = "d" * 238 + ".c"
+TRACE = "ui.trace"
+STACK_ASKED = {"sdb": "t", "dbx": "where", "xdb": "t"}
+STOP_WAIT_S = 20
+
+
+def _backend_env(backend):
+    """The editor's environment for a session under @backend's stand-in."""
+    return {
+        "XWPE_TEST_FILE": WRAPPING_NAME,
+        "XWPE_TEST_SOURCE": SOURCE,
+        "PATH": STUB_DIR + ":" + os.environ.get("PATH", ""),
+        "XWPE_STUB_LOG": os.path.join(STUB_DIR, backend + ".log"),
+        "XWPE_STUB_RELEASE": os.path.join(STUB_DIR, backend + ".release"),
+        "XWPE_STUB_SOURCE": WRAPPING_NAME,
+        "XWPE_UI_TRACE": TRACE,
+    }
+
+
+BACKEND_SESSIONS = [(backend, _backend_env(backend)) for backend in BACKENDS]
+
+
+@pytest.fixture
+def chosen(request, tmp_path):
+    """The options file that makes the parameter's backend the debugger,
+    written before the editor starts."""
+    backend = request.node.callspec.params["backend"]
+    cfg = tmp_path / ".config" / "xwpe"
+    cfg.mkdir(parents=True)
+    (cfg / "xwperc").write_text(
+        "[Programming]\nDebugger : %d\n" % DEBUGGER_TYPE[backend])
+    try:
+        os.remove(os.path.join(STUB_DIR, backend + ".log"))
+    except OSError:
+        pass
+
+
+def _sent(backend):
+    """The commands the stand-in of @backend was sent, redirect stripped."""
+    try:
+        with open(os.path.join(STUB_DIR, backend + ".log")) as fh:
+            return [l[4:].split(" > ")[0].strip() for l in fh
+                    if l.startswith("CMD ")]
+    except OSError:
+        return []
+
+
+def _traced(xwpe):
+    """The lines of the editor's UI trace, in order."""
+    path = os.path.join(os.path.dirname(xwpe.srcfile), TRACE)
+    try:
+        with open(path) as fh:
+            return [line.rstrip("\n") for line in fh]
+    except OSError:
+        return []
+
+
+def _stopped_on_the_break_line(backend, xwpe):
+    """Breakpoint on BREAK_LINE, Ctrl-G R, and wait for the stop's trace."""
+    _sleep(SETTLE_S)
+    for _ in range(BREAK_LINE - 1):
+        xwpe.key("Down", delay=0.1)
+    xwpe.key("ctrl+g", "b", delay=0.4)
+    xwpe.key("ctrl+g", "r", delay=0.6)
+    stop = "stop shown line %d" % BREAK_LINE
+    assert _wait(lambda: stop in _traced(xwpe), STOP_WAIT_S), \
+        "%s never stopped on line %d; it was sent %r, trace %r" \
+        % (backend, BREAK_LINE, _sent(backend), _traced(xwpe))
+
+
+FOLLOWED = "source shown line %d" % BREAK_LINE
+NO_FINISH_WORDS = "debugger said %s has no Finish function command"
+
+
+# @scenario SC-debug-33
+@needs("gcc")
+@pytest.mark.parametrize("backend,xwpe", BACKEND_SESSIONS, indirect=["xwpe"],
+                         ids=BACKENDS)
+def test_enter_follows_a_frame_whose_path_wraps_over_several_lines(
+        backend, chosen, xwpe):
+    """Ctrl-G K lists the frame, whose file name is wider than the Stack
+    window, and Enter on it shows the frame's line in its file."""
+    _stopped_on_the_break_line(backend, xwpe)
+    xwpe.key("ctrl+g", "k", delay=0.8)
+    assert _wait(lambda: STACK_ASKED[backend] in _sent(backend)[-1:],
+                 STOP_WAIT_S), \
+        "%s should be asked for the stack; it was sent %r" \
+        % (backend, _sent(backend))
+    xwpe.key("Return", delay=0.8)
+    assert _wait(lambda: FOLLOWED in _traced(xwpe), STOP_WAIT_S), \
+        "Enter should show line %d of the frame's file: %r" \
+        % (BREAK_LINE, [t for t in _traced(xwpe) if "shown" in t])
+
+
+# @scenario SC-debug-13
+@needs("gcc")
+@pytest.mark.parametrize("backend,xwpe", BACKEND_SESSIONS, indirect=["xwpe"],
+                         ids=BACKENDS)
+def test_finish_says_the_debugger_has_no_such_command(backend, chosen, xwpe):
+    """Finish function (Ctrl-G F) under sdb, dbx and xdb says that the
+    debugger has no such command, and nothing is sent to it."""
+    _stopped_on_the_break_line(backend, xwpe)
+    before = len(_sent(backend))
+    xwpe.key("ctrl+g", "f", delay=0.8)
+    words = NO_FINISH_WORDS % backend
+    assert _wait(lambda: words in _traced(xwpe), STOP_WAIT_S), \
+        "the editor should say %r; it said %r" \
+        % (words, [t for t in _traced(xwpe) if "said" in t])
+    assert len(_sent(backend)) == before, _sent(backend)[before:]
