@@ -1731,8 +1731,25 @@ static void e_notices_print_kept(void)
   fprintf(stderr, "%s\n", text);
 }
 
+static int e_exit_forced = 0;
+
+/**
+ * e_exit_status_force - After a serious error the editor leaves with its status.
+ * @n: the status the error asked for.
+ *
+ * The save question the error offers may end the editor by itself with 0
+ * (Yes or No); what the user answered is still done, but a script that ran the
+ * editor learns that an error ended it.
+ */
+void e_exit_status_force(int n)
+{
+ e_exit_forced = n;
+}
+
 void e_exit(int n)
 {
+ if (n == 0 && e_exit_forced != 0)
+  n = e_exit_forced;
  e_exit_session(n != 0);
  if (n != 0)
  {

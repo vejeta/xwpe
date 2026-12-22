@@ -1356,6 +1356,7 @@ int e_tast_sim(int c);
 void e_err_save(void);
 int e_emergency_save_running(void);
 void e_exit_reason_set(const char *text);
+void e_exit_status_force(int n);
 void e_notices_show(void);
 int wpe_end_requested(void);
 void wpe_end_serve(void);

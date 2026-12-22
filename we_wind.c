@@ -815,7 +815,11 @@ static int e_error_run(char *text, int sw, FARBE *f)
  box.pic = NULL;
  wpe_box_close(&box);
  fk_cursor(1);
- if (sw == 1) e_quit(WpeEditor->f[WpeEditor->mxedt]);
+ if (sw == 1)
+ {
+  e_exit_status_force(sw);   /* the save question's answer is done, the status stays the error's */
+  e_quit(WpeEditor->f[WpeEditor->mxedt]);
+ }
  if (sw > 0) WpeExit(sw);
  return(sw);
 }

@@ -635,7 +635,8 @@ Bugs fixed in 1.6.x:
   is kept and shown as the same box between two keys, in the window you are in
   (the File Manager, a list or the empty desk too), once you have stopped
   typing for a moment.  Quitting with Alt-X shows what is still kept before
-  it asks to save.  A serious error still ends the editor at once, and if one
+  it asks to save.  A serious error still ends the editor at once, with exit
+  status 1 whatever you answer to the save question, and if one
   ends it while another is still asked about, the editor saves your windows
   and leaves with the reason on the terminal.
 * Under the debugger, what a program prints before it first stops, or when it

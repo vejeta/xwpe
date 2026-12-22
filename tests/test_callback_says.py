@@ -128,9 +128,11 @@ def test_an_error_said_by_a_paint_replay_opens_at_the_turn(tmp_path):
         s.key(RETURN)
 
 
-def test_a_serious_error_in_a_callback_still_ends_the_editor(tmp_path):
+@pytest.mark.parametrize("answer", ["y", "n", ESC])
+def test_a_serious_error_in_a_callback_still_ends_the_editor(tmp_path, answer):
     """T-err-5: "Serious Error" opens at once, the save question of an edited
-    window is asked, and the editor exits with code 1."""
+    window is asked, and the editor exits with code 1 whatever is answered
+    (Yes, No or Cancel); what was answered is still done."""
     s, desk = editor(tmp_path, "callback-says:4@1")
     with s:
         s.key("x")
@@ -138,8 +140,10 @@ def test_a_serious_error_in_a_callback_still_ends_the_editor(tmp_path):
         assert wait_screen(s, "Serious"), shown(s)
         s.key(RETURN)
         assert wait_screen(s, SAVE_QUESTION), "no save question:\n%s" % shown(s)
-        s.key(ESC)                     # Cancel: the editor still ends, with code 1
+        s.key(answer)
         assert s.ended_within(END_S) == 1, shown(s)
+        saved = (tmp_path / "t.c").read_text().startswith("x")
+        assert saved == (answer == "y"), "the answer was not done"
 
 
 def test_a_kept_notice_is_printed_when_a_signal_ends_the_editor(tmp_path):
