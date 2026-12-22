@@ -159,13 +159,33 @@ void wpe_ai_wait_scope_enter(WpeAiWaitScope *s, const WpeAiWaitWords *words, int
 
 static void ai_wait_box_close_owned(void);
 
+static int ai_wait_leave_asked;   /* the user typed Alt-X or closed the window while a box was up: the quit is owed when the last level ends */
+
+/**
+ * ai_wait_leave_deliver - The last level of waits is over: put the user's wish to leave to the quit's own question.
+ *
+ * What the user gets: the quit asks what it always asks (unsaved files, the review).  No leaves the editor open
+ * with the work stopped.
+ */
+static void ai_wait_leave_deliver(void)
+{
+ if (!ai_wait_leave_asked || ai_level_top || ai_wait_top) return;
+ ai_wait_leave_asked = 0;
+ wpe_ai_trace("wait leave asked");
+ e_quit(WpeEditor->f[WpeEditor->mxedt]);
+}
+
 int wpe_ai_wait_scope_leave(WpeAiWaitScope *s)
 {
+ int outcome;
+
  if (ai_wait_box_owner == s) ai_wait_box_close_owned();
  if (ai_wait_box_refused == s) ai_wait_box_refused = NULL;
  if (ai_level_top == s) ai_level_top = s->under;
  s->under = NULL;
- return s->outcome;
+ outcome = s->outcome;
+ ai_wait_leave_deliver();
+ return outcome;
 }
 
 int wpe_ai_wait_scope_over(void)
@@ -309,6 +329,8 @@ static void ai_wait_open(WpeAiWaitScope *owner)
  ai_wait_laid_cols = MAXSCOL;
  ai_wait_laid_rows = MAXSLNS;
  wpe_paint_keys_hold(w->hold);
+ if ((owner->flags & WPE_AI_WAIT_VOICE_NOW) && e_u_test_window_close && wpe_test_fault_count(WPE_TEST_FAULT_WAIT_CLOSE_QUEUED) != 0)
+  (*e_u_test_window_close)();   /* the test seam wait-close-queued: the close the harness cannot send, asked now that the box holds the keys */
  wpe_ai_trace("%s wait open after=%ld", w->trace, ai_wait_now_ms() - owner->start_ms);   /* a key sent after this line is the box's; after= is the ms since the level began */
 }
 
@@ -399,9 +421,26 @@ static void ai_wait_paint(void)
 }
 
 /**
+ * ai_wait_leave_wish - The user asked to leave (Alt-X, or the window's close button) while the box was up.
+ *
+ * What the user gets: Alt-X and the close button are never swallowed.  The box stops what it waits for as Esc
+ * does, and the quit goes on when the last level of waits is left (its box is closed and the keys are given
+ * back), through its ordinary question (unsaved files, the review of the assistant's changes).  Answering No
+ * there leaves the editor open with the work stopped.
+ */
+static void ai_wait_leave_wish(void)
+{
+ if (ai_wait_leave_asked) return;
+ ai_wait_leave_asked = 1;
+ wpe_ai_trace("leave wished in the %s box", ai_wait_words_in_use()->trace);
+}
+
+/**
  * ai_wait_keys - Take what was typed.
  * @r: the run; @resized: set to 1 when a resize was among the keys; @taken: the keys taken.
- * Return: 1 when Esc was among the keys and no level holds it off.  Every other key and every click is ignored and counted.
+ * Return: 1 when Esc or the wish to leave was among the keys and no level holds Esc off.  Every other key and
+ * every click is ignored and counted.  Where a level holds Esc off the wish is kept for the quit's turn and the
+ * work goes on to its end.
  */
 static int ai_wait_keys(WpeAiWaitRun *r, int *resized, int *taken)
 {
@@ -418,6 +457,10 @@ static int ai_wait_keys(WpeAiWaitRun *r, int *resized, int *taken)
   if (k == 0) break;
   (*taken)++;
   if (k == WPE_ESC && !held) return 1;
+  if (k == WPE_RESULT_QUIT) {
+   ai_wait_leave_wish();
+   if (!held) return 1;
+  }
   if (k == WPE_RESIZE) *resized = 1;
   else ai_wait_box_ignored++;
  }

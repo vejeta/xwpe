@@ -173,3 +173,84 @@ def test_h_a_window_covered_during_the_hooks_is_drawn_again(xwpe, request, tmp_p
     assert conftest.changed_pixels(reference, xwpe.screenshot().crop(corner)) < 200, "the window was not drawn again"
     xwpe.key("Escape", delay=1.0)
     wait_for(lambda: "changeset hooks stopped" in _trace(folder), "the hooks stopped", 30)
+
+
+LEAVE_END_S = 30      # the most the editor takes to stop the hooks and end
+CLOSE_SEAM_ENV = dict(ENV, XWPE_TEST_FAULT="wait-close-queued:1")   # Wayland: the close no harness can send, asked as the box opens
+
+
+def _hooks_are_stopped_and_the_editor_ended(xwpe, folder, head):
+    """The box took the wish to leave and stopped the hooks, the editor ended on its own with nothing unsaved to ask,
+    and nothing was committed."""
+    wait_for(lambda: "leave wished in the changeset hooks box" in _trace(folder), "the box to hear the wish to leave", LEAVE_END_S)
+    wait_for(lambda: xwpe.proc.poll() is not None, "the editor to end", LEAVE_END_S)
+    assert _git(folder, "rev-parse", "HEAD").strip() == head
+
+
+# @scenario SC-ai-wait-leave-key-x11
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_h_alt_x_in_the_hooks_box_stops_them_and_leaves_under_x11(xwpe):
+    """Alt-X typed while the box says the hooks are running is a wish to leave: the box stops the hooks as Esc
+    does and the quit goes on, instead of the key being dropped."""
+    folder = _repo_with_hook(xwpe, HANG)
+    head = _git(folder, "rev-parse", "HEAD").strip()
+    _start_commit(xwpe, folder)
+    xwpe.key("alt+x", delay=1.0)
+    _hooks_are_stopped_and_the_editor_ended(xwpe, folder, head)
+
+
+def _send_close_request(display, window):
+    """Send the window the message a window manager sends when the user clicks its close button."""
+    import ctypes
+    import ctypes.util
+
+    class Message(ctypes.Structure):
+        _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
+                    ("display", ctypes.c_void_p), ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
+                    ("format", ctypes.c_int), ("data", ctypes.c_long * 5)]
+
+    class Event(ctypes.Union):
+        _fields_ = [("client", Message), ("pad", ctypes.c_long * 24)]
+
+    name = ctypes.util.find_library("X11")
+    if not name:
+        pytest.skip("libX11 not found")
+    xlib = ctypes.CDLL(name)
+    xlib.XOpenDisplay.restype = ctypes.c_void_p
+    xlib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    xlib.XInternAtom.restype = ctypes.c_ulong
+    xlib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    xlib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
+    xlib.XFlush.argtypes = [ctypes.c_void_p]
+    xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    dpy = xlib.XOpenDisplay(display.encode())
+    assert dpy, "cannot open the display %s" % display
+    try:
+        event = Event()
+        event.client.type = 33                     # X.h: ClientMessage
+        event.client.display = dpy
+        event.client.window = window
+        event.client.message_type = xlib.XInternAtom(dpy, b"WM_PROTOCOLS", 0)
+        event.client.format = 32
+        event.client.data[0] = xlib.XInternAtom(dpy, b"WM_DELETE_WINDOW", 0)
+        xlib.XSendEvent(dpy, window, 0, 0, ctypes.byref(event))
+        xlib.XFlush(dpy)
+    finally:
+        xlib.XCloseDisplay(dpy)
+
+
+# @scenario SC-ai-wait-leave-close-x11
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [CLOSE_SEAM_ENV], indirect=True)
+def test_h_the_close_button_in_the_hooks_box_stops_them_and_leaves_under_x11(xwpe):
+    """The window's close button pressed while the box says the hooks are running is a wish to leave, as Alt-X
+    is.  Under Wayland the compositor's close is asked by the editor's test seam as the box opens, because no
+    harness can send it; under X11 the window manager's message is sent here."""
+    import conftest
+    folder = _repo_with_hook(xwpe, HANG)
+    head = _git(folder, "rev-parse", "HEAD").strip()
+    _start_commit(xwpe, folder)
+    if hasattr(xwpe, "win"):
+        _send_close_request(conftest.display_name(), int(xwpe.win))
+    _hooks_are_stopped_and_the_editor_ended(xwpe, folder, head)

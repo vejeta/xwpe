@@ -3419,6 +3419,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_d185_commit_fixes.py \
   tests/test_ai_contain_d185_commit_reads.py \
   tests/test_ai_contain_d185_hooks_more.py \
+  tests/test_ai_wait_leave.py \
   tests/test_ai_contain_d185_hooks.py \
   tests/test_ai_contain_d185_hooks_trust2.py \
   tests/test_ai_contain_d185_hooks_trust3.py \

@@ -2408,6 +2408,16 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* The key that quits (Alt-X, and Ctrl-Q in the modern style) and the
+  window's close button are no longer thrown away while the box "your hooks
+  are running" is up (and the same box of git, of a command or of the
+  review), also when typed just before the box opened.  The box takes them
+  as a wish to leave: it stops what it waits for as Esc does, then the quit
+  asks what it always asks (unsaved files).  Cancel there leaves the editor
+  open with the hooks stopped, and the pane says so.  Rows:
+  tests/test_ai_wait_leave.py and, for X11 and Wayland,
+  tests/x11/test_ai_contain_d185_hooks.py.
+
 * A commit from the review that dies half way no longer leaves your index
   staged.  The commit makes the new index beside yours and takes git's own
   index.lock, as git commit does, and puts the new index in place only once the

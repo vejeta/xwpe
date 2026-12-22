@@ -1150,7 +1150,10 @@ After it a box opens with the seconds. Esc stops the whole step, not one git
 command of it. A git that does not answer is stopped at the tool limit
 (`AIToolTimeout`), the same way as Esc, with the sentence of the step. What you
 type before the box opens is kept and reaches the editor after the box closes, in
-the order typed. What you type while the box is up is ignored, except Esc.
+the order typed. What you type while the box is up is ignored, except Esc and
+the wish to leave: Alt-X and the window's close button stop the step as Esc does,
+then the quit asks what it always asks (unsaved files). Cancel there keeps the
+editor open with the step stopped, and the pane says so.
 
 | Box | What Esc (or the limit) does |
 |---|---|

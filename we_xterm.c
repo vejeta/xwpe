@@ -2390,6 +2390,18 @@ static void e_x_close_now(void)
  e_paint_after_close_box();
 }
 
+/**
+ * e_x_is_close_request - Is @report the window manager's request to close the window?
+ */
+static int e_x_is_close_request(const XEvent *report)
+{
+ if (report->type != ClientMessage || report->xclient.message_type != WpeXInfo.protocol_atom)
+  return 0;
+ return (report->xclient.format == 8 && report->xclient.data.b[0] == WpeXInfo.delete_atom) ||
+        (report->xclient.format == 16 && report->xclient.data.s[0] == WpeXInfo.delete_atom) ||
+        (report->xclient.format == 32 && report->xclient.data.l[0] == (long)WpeXInfo.delete_atom);
+}
+
 int e_x_getch()
 {
  XEvent report;
@@ -2504,26 +2516,18 @@ int e_x_getch()
     }
     break;
    case ClientMessage:
-    if (report.xclient.message_type == WpeXInfo.protocol_atom)
+    if (e_x_is_close_request(&report))
     {
-     if ((report.xclient.format == 8 &&
-        report.xclient.data.b[0] == WpeXInfo.delete_atom) ||
-      (report.xclient.format == 16 &&
-        report.xclient.data.s[0] == WpeXInfo.delete_atom) ||
-      (report.xclient.format == 32 &&
-        report.xclient.data.l[0] == WpeXInfo.delete_atom))
+     /* A box is open: the question it is, or any other box.  The question
+        is answered where it stands; another box is waited for, and the
+        close asks when the editor's own loop has the screen again. */
+     if (wpe_paint_modal_depth() > 0)
      {
-      /* A box is open: the question it is, or any other box.  The question
-         is answered where it stands; another box is waited for, and the
-         close asks when the editor's own loop has the screen again. */
-      if (wpe_paint_modal_depth() > 0)
-      {
-       if (!wpe_endwork_asking())
-        e_x_close_pending = 1;
-      }
-      else
-       e_x_close_now();
+      if (!wpe_endwork_asking())
+       e_x_close_pending = 1;
      }
+     else
+      e_x_close_now();
     }
     break;
    case KeyPress:
@@ -2647,9 +2651,32 @@ static void e_x_type_ahead_settle(void)
  e_x_settle_output();
 }
 
+/**
+ * e_x_take_close_request - Take the window manager's close request off the queue, without waiting.
+ *
+ * What the user gets: the close button is heard by a box that waits (the hooks' box), as Alt-X is.
+ * Return: 1 when a close request was taken.
+ */
+static int e_x_take_close_request(void)
+{
+ XEvent report;
+
+ while (XCheckTypedEvent(WpeXInfo.display, ClientMessage, &report) == True)
+ {
+  if (e_x_is_close_request(&report))
+   return 1;
+ }
+ return 0;
+}
+
 /** e_x_typed_take - X11's part of a waiting box: see e_u_typed_take. */
 static int e_x_typed_take(int *key)
 {
+ if (e_x_conn_usable("the event queue") && e_x_take_close_request())
+ {
+  *key = WPE_RESULT_QUIT;
+  return(WPE_TYPED_KEY);
+ }
  return(e_x_take_press(key));
 }
 

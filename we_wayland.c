@@ -2552,6 +2552,12 @@ static void e_w_type_ahead_settle(void)
  e_w_settle_output();
 }
 
+/** e_w_test_window_close - A test's stand-in for the compositor's close of the toplevel: see e_u_test_window_close. */
+static void e_w_test_window_close(void)
+{
+ xdg_toplevel_close(NULL, NULL);
+}
+
 /**
  * e_w_typed_take - Wayland's part of a waiting box: see e_u_typed_take.
  * @key: receives the key, or a click as a negative code.
@@ -2567,6 +2573,12 @@ static int e_w_typed_take(int *key)
  if (!WpeWl.display)
   return WPE_TYPED_NONE;
  wl_pump_once(0);
+ if (!WpeWl.running)              /* xdg_toplevel.close: the close button is heard by the box as Alt-X is */
+ {
+  WpeWl.running = 1;
+  *key = WPE_RESULT_QUIT;
+  return WPE_TYPED_KEY;
+ }
  return e_w_take_next(key);
 }
 
