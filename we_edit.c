@@ -2402,12 +2402,12 @@ static unsigned long e_paint_top_count(void)
  *
  * The screen's owner calls this between two keys, with no callback running and
  * nothing over the screen, which is where the box of what a background task
- * reported belongs: e_error keeps the notice of an error a callback, a replay
- * or a paint told, and so does the test's desk-work seam.
+ * reported belongs: e_error keeps the notice of an error a callback or a paint
+ * replay told, and so does the test's desk-work seam.
  */
 static void e_paint_show_notice(const char *text, int kind)
 {
- e_error((char *)text, kind, WpeEditor->fb);
+ e_error_notice((char *)text, kind, WpeEditor->fb);
 }
 
 /**
@@ -2562,17 +2562,21 @@ static void e_write_work_end(void)
    window in front first; the again row starts with the editor. */
 #define E_TEST_SAYS_HOLD      "callback-says"
 #define E_TEST_SAYS_TEXT      "said by a callback"
+#define E_TEST_SAYS_AGAIN_TEXT "said again by a callback"
+static const char *e_test_says_text = E_TEST_SAYS_TEXT;
 #define E_TEST_SAYS_POLL_MS   20
 #define E_TEST_SAYS_ERROR     1
 #define E_TEST_SAYS_MESSAGE   2
 #define E_TEST_SAYS_QUESTION  3
 #define E_TEST_SAYS_SERIOUS   4
 #define E_TEST_SAYS_REPLAY    5
+#define E_TEST_SAYS_HOSTILE   6
+#define E_TEST_SAYS_HOSTILE_TEXT "\033]0;OWNED\007\033[31mred"
 
 /** e_test_says_error - e_error(text, 0): the notice, and what it answered. */
 static void e_test_says_error(void)
 {
- int answer = e_error(E_TEST_SAYS_TEXT, 0, WpeEditor->fb);
+ int answer = e_error((char *)e_test_says_text, 0, WpeEditor->fb);
 
  wpe_ui_trace("test callback says kind=%d answer=%d", E_TEST_SAYS_ERROR, answer);
 }
@@ -2580,7 +2584,7 @@ static void e_test_says_error(void)
 /** e_test_says_message - e_message(0, text): the Ok box, and what it answered. */
 static void e_test_says_message(void)
 {
- int answer = e_message(0, E_TEST_SAYS_TEXT, WpeEditor->f[WpeEditor->mxedt]);
+ int answer = e_message(0, (char *)e_test_says_text, WpeEditor->f[WpeEditor->mxedt]);
 
  wpe_ui_trace("test callback says kind=%d answer=%d", E_TEST_SAYS_MESSAGE, answer);
 }
@@ -2588,7 +2592,7 @@ static void e_test_says_message(void)
 /** e_test_says_question - e_message(1, text): a question, and its answer. */
 static void e_test_says_question(void)
 {
- int answer = e_message(1, E_TEST_SAYS_TEXT, WpeEditor->f[WpeEditor->mxedt]);
+ int answer = e_message(1, (char *)e_test_says_text, WpeEditor->f[WpeEditor->mxedt]);
 
  wpe_ui_trace("test callback says kind=%d answer=%d", E_TEST_SAYS_QUESTION, answer);
 }
@@ -2597,7 +2601,7 @@ static void e_test_says_question(void)
 static void e_test_says_serious(void)
 {
  wpe_ui_trace("test callback says kind=%d", E_TEST_SAYS_SERIOUS);
- e_error(E_TEST_SAYS_TEXT, 1, WpeEditor->fb);
+ e_error((char *)e_test_says_text, 1, WpeEditor->fb);
 }
 
 /** e_test_says_from_replay - The error said from a paint replay. */
@@ -2619,7 +2623,7 @@ static void e_test_says_replay(void)
  */
 static void e_test_says_piece(int kind)
 {
- if (kind == E_TEST_SAYS_ERROR)
+ if (kind == E_TEST_SAYS_ERROR || kind == E_TEST_SAYS_HOSTILE)
   e_test_says_error();
  else if (kind == E_TEST_SAYS_MESSAGE)
   e_test_says_message();
@@ -2632,6 +2636,20 @@ static void e_test_says_piece(int kind)
 }
 
 static void e_test_says_poll(void *data);
+
+/**
+ * e_test_says_pick_text - The words the fault says: its own, the again row's,
+ * or, for kind 6, a text with an OSC title and a colour sequence in it.
+ */
+static void e_test_says_pick_text(WpeTestFault fault)
+{
+ if (fault == WPE_TEST_FAULT_CALLBACK_SAYS_AGAIN)
+  e_test_says_text = E_TEST_SAYS_AGAIN_TEXT;
+ else if (wpe_test_fault_count(fault) == E_TEST_SAYS_HOSTILE)
+  e_test_says_text = E_TEST_SAYS_HOSTILE_TEXT;
+ else
+  e_test_says_text = E_TEST_SAYS_TEXT;
+}
 
 /** e_test_says_arm - Look again after a short poll of the loop. */
 static void e_test_says_arm(WpeTestFault fault)
@@ -2655,6 +2673,7 @@ static void e_test_says_poll(void *data)
   e_test_says_arm(fault);
   return;
  }
+ e_test_says_pick_text(fault);
  e_test_says_piece(wpe_test_fault_count(fault));
 }
 

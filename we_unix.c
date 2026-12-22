@@ -65,6 +65,7 @@ void wpe_render_cairo_start_threads(void);
 #include "we_fit.h"
 #include "we_crash_say.h"
 #include "we_paint.h"
+#include "we_shown.h"
 #include "we_testseam.h"
 
 #ifdef NOSYMLINKS
@@ -1696,24 +1697,70 @@ static void e_exit_session(int keep_work)
  wpe_run_folder_end();    /* last: the teardown above still writes below it */
 }
 
-/* Why the editor ended on a second serious error, for the line after
-   "Error-Exit!": the box of the first still asks, so nobody has read this. */
-#define E_EXIT_REASON_MAX 256
-static char e_exit_reason[E_EXIT_REASON_MAX];
+/* Why the editor ended on a serious error: the first one told, which is the
+   cause, and the second that ended it while the first still asked, for the
+   lines after "Error-Exit!".  Nobody has read them: the first box was still
+   up.  More than two are not kept: the first two say what began it. */
+#define E_EXIT_REASON_MAX   256
+#define E_EXIT_REASONS      2
+static char e_exit_reason[E_EXIT_REASONS][E_EXIT_REASON_MAX];
+static int  e_exit_reasons = 0;
 
 /**
- * e_exit_reason_set - Keep the words of the error that ends the editor.
+ * e_print_shown - Write a text that is not ours to a terminal, unit by unit.
+ * @out: the stream; @text: what it says.
+ *
+ * An error's text can come from a language server, a build server or a file's
+ * name, and a control byte in it would act on the user's terminal (rename its
+ * window, recolour it).  Each unit goes through the shared rule, so the
+ * terminal gets the same safe text the box shows.
+ */
+static void e_print_shown(FILE *out, const char *text)
+{
+ const unsigned char *s = (const unsigned char *)text;
+ WpeShownUnit u;
+
+ while (*s)
+ {
+  u = wpe_shown_unit(s, (int)strlen((const char *)s));
+  if (u.kind == WPE_SHOWN_ESCAPE)
+   fwrite(u.text, 1, (size_t)u.len, out);
+  else if (u.kind == WPE_SHOWN_TAB)
+   fputc(' ', out);
+  else
+   fwrite(s, 1, (size_t)u.bytes, out);
+  if (u.bytes < 1)
+   u.bytes = 1;
+  s += u.bytes;
+ }
+ fputc('\n', out);
+}
+
+/**
+ * e_exit_reason_set - Keep the words of a serious error that ends the editor.
  * @text: what went wrong.
  *
  * Printed after the terminal is restored, beside the .ESV files that were
- * written, so a second serious error told while the first one asks is not
- * lost.
+ * written, the first one first, so the cause is said and a second serious
+ * error told while the first one asks is not lost.
  */
 void e_exit_reason_set(const char *text)
 {
- if (text == NULL)
+ if (text == NULL || e_exit_reasons >= E_EXIT_REASONS)
   return;
- WPE_FMT_SHOWN(e_exit_reason, "%s", text);
+ WPE_FMT_SHOWN(e_exit_reason[e_exit_reasons], "%s", text);
+ e_exit_reasons++;
+}
+
+/**
+ * e_exit_reason_print - Say why the editor ended, on the terminal it gave back.
+ */
+static void e_exit_reason_print(void)
+{
+ int i;
+
+ for (i = 0; i < e_exit_reasons; i++)
+  e_print_shown(stdout, e_exit_reason[i]);
 }
 
 /**
@@ -1721,14 +1768,14 @@ void e_exit_reason_set(const char *text)
  *
  * What a background task reported and the key loop's turn never showed (the
  * editor ended first, by a signal or a lost display) is on the terminal the
- * user returns to, as the .ESV lines are.
+ * user returns to, as the .ESV lines are, with no control byte of its own.
  */
 static void e_notices_print_kept(void)
 {
  char text[WPE_PAINT_NOTICE_TEXT];
 
  while (wpe_paint_notice_take(text, sizeof text, NULL))
-  fprintf(stderr, "%s\n", text);
+  e_print_shown(stderr, text);
 }
 
 static int e_exit_forced = 0;
@@ -1754,8 +1801,7 @@ void e_exit(int n)
  if (n != 0)
  {
   printf("\nError-Exit!   Code: %d!\n", n);
-  if (e_exit_reason[0] != '\0')
-   printf("%s\n", e_exit_reason);
+  e_exit_reason_print();
   e_err_save_report();
  }
  exit(n);
@@ -1792,6 +1838,7 @@ static void wpe_end_by_default(int sig)
 static void wpe_end_run(int sig)
 {
  e_exit_session(1);
+ e_exit_reason_print();
  if (sig == WPE_END_DISPLAY_LOST)
  {
   e_display_lost_line();

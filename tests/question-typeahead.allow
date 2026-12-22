@@ -30,6 +30,7 @@ keeps|e_frb_t_menue|a colour picker
 keeps|e_opt_sec_box|a submenu list: letters and arrows
 keeps|e_size_move|Size/Move of a window frame: arrows
 keeps|e_opt_move|the keyboard mover of a dialog box: arrows
+keeps|e_error_read_notice|the box of a kept notice nobody asked for: what is typed is kept for the editor, never its answer
 keeps|e_opt_wait_esc_or_resize|a dialog the screen cannot show: every key is swallowed until Esc or a resize
 keeps|e_prefix_read_letter|the letter after Ctrl-K, Ctrl-O or Ctrl-Q, typed with the prefix
 keeps|e_vt_wait_for_key|the User Screen: any key returns, asked for with Alt-F5

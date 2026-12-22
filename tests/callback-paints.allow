@@ -190,10 +190,10 @@ site|we_wind.c|e_change_pic|e_close_view|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_change_pic|e_open_view|2|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_ed_kst|e_ed_rahmen|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_ed_zoom|e_schirm|1|M5|reached from e_prj_ob_svas
-site|we_wind.c|e_end_raise|e_switch_window|1|M5|reached from e_layout_say_no_memory
-site|we_wind.c|e_end_repaint_top|e_ed_rahmen|1|M5|reached from e_layout_say_no_memory
-site|we_wind.c|e_end_repaint_top|e_refresh|1|M5|reached from e_layout_say_no_memory
-site|we_wind.c|e_end_unshow|e_close_view|1|M5|reached from e_layout_say_no_memory
+site|we_wind.c|e_end_raise|e_switch_window|1|M5|reached from e_d_act_run_next and e_d_start_deliver_held, through a window's close
+site|we_wind.c|e_end_repaint_top|e_ed_rahmen|1|M5|reached from e_d_act_run_next and e_d_start_deliver_held, through a window's close
+site|we_wind.c|e_end_repaint_top|e_refresh|1|M5|reached from e_d_act_run_next and e_d_start_deliver_held, through a window's close
+site|we_wind.c|e_end_unshow|e_close_view|1|M5|reached from e_d_act_run_next and e_d_start_deliver_held, through a window's close
 site|we_wind.c|e_repaint_desk_nopic|e_ed_rahmen|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_repaint_desk_nopic|e_refresh|2|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_repaint_desk_nopic|e_schirm|1|M5|reached from e_prj_ob_svas
@@ -252,11 +252,11 @@ reader|we_ai_wait.c|ai_wait_keys|wpe_paint_keys_wait_key|1|37|M4|the capture wai
 # The program's run after a build.
 reader|we_prog.c|e_run_serve_key|wpe_paint_loop_user_key|1|1|M5|the Run loop's key, started by the build's end
 reader|we_prog.c|e_run_text_serve_key|wpe_paint_loop_user_key|1|1|M5|the text Run loop's key, started by the build's end
-# The error box and the dialog engine behind it: roots counted by the owner of that class.
-reader|we_opt.c|e_opt_getch|wpe_paint_box_key|1|*|M5|a dialog's key, reached through e_error
-reader|we_e_aus.c|e_schreib_leiste_lines|wpe_paint_panel_getch|1|*|M5|the input line, reached through e_error
-reader|we_e_aus.c|e_schreib_leiste_lines|wpe_paint_letter_getch|1|*|M5|the input line's prefix letter, reached through e_error
-reader|we_e_aus.c|e_schreib_zif|wpe_paint_modal_getch|1|*|M5|a number field, reached through e_error
+# The dialog engine and the message box in front of it: roots counted by the owner of that class.
+reader|we_opt.c|e_opt_getch|wpe_paint_box_key|1|*|M5|a dialog's key, reached through the dialog engine and the message box
+reader|we_e_aus.c|e_schreib_leiste_lines|wpe_paint_panel_getch|1|*|M5|the input line, reached through the dialog engine
+reader|we_e_aus.c|e_schreib_leiste_lines|wpe_paint_letter_getch|1|*|M5|the input line's prefix letter, reached through the dialog engine
+reader|we_e_aus.c|e_schreib_zif|wpe_paint_modal_getch|1|*|M5|a number field, reached through the dialog engine
 reader|we_fl_fkt.c|e_file_window_key|wpe_paint_modal_getch|1|*|M5|a list window's key, reached through the dialog engine
 reader|we_fl_fkt.c|e_file_window_key|wpe_paint_window_getch|1|*|M5|a list window's key, reached through the dialog engine
 reader|we_fl_fkt.c|e_file_window_key|wpe_paint_panel_getch|1|*|M5|a File Manager panel's key, reached through the dialog engine
@@ -264,10 +264,10 @@ reader|we_wind.c|e_size_move|wpe_paint_modal_getch|1|*|M5|the move/size loop, re
 
 # ---- K2: a function a paint replay reaches calls a key reader ---------------------------
 # replay|file|function|reader|count|roots|pass|reason   (roots: distinct replay roots)
-replay|we_opt.c|e_opt_getch|wpe_paint_box_key|1|*|M5|a dialog's key, reached through e_error
-replay|we_e_aus.c|e_schreib_leiste_lines|wpe_paint_panel_getch|1|*|M5|the input line, reached through e_error
-replay|we_e_aus.c|e_schreib_leiste_lines|wpe_paint_letter_getch|1|*|M5|the input line's prefix letter, reached through e_error
-replay|we_e_aus.c|e_schreib_zif|wpe_paint_modal_getch|1|*|M5|a number field, reached through e_error
+replay|we_opt.c|e_opt_getch|wpe_paint_box_key|1|*|M5|a dialog's key, reached through the dialog engine and the message box
+replay|we_e_aus.c|e_schreib_leiste_lines|wpe_paint_panel_getch|1|*|M5|the input line, reached through the dialog engine
+replay|we_e_aus.c|e_schreib_leiste_lines|wpe_paint_letter_getch|1|*|M5|the input line's prefix letter, reached through the dialog engine
+replay|we_e_aus.c|e_schreib_zif|wpe_paint_modal_getch|1|*|M5|a number field, reached through the dialog engine
 replay|we_fl_fkt.c|e_file_window_key|wpe_paint_modal_getch|1|*|M5|a list window's key, reached through the dialog engine
 replay|we_fl_fkt.c|e_file_window_key|wpe_paint_window_getch|1|*|M5|a list window's key, reached through the dialog engine
 replay|we_fl_fkt.c|e_file_window_key|wpe_paint_panel_getch|1|*|M5|a File Manager panel's key, reached through the dialog engine

@@ -1355,6 +1355,7 @@ int WpeZeroFunction();
 int e_tast_sim(int c);
 void e_err_save(void);
 int e_emergency_save_running(void);
+int e_error_notice(char *text, int sw, FARBE *f);
 void e_exit_reason_set(const char *text);
 void e_exit_status_force(int n);
 void e_notices_show(void);

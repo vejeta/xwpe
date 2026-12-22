@@ -92,12 +92,14 @@ def bar_row(s):
                                    "empty-desk", "text"])
 def test_a_notice_opens_in_the_window_in_front(tmp_path, where):
     """With no key pressed, the notice's box opens over whatever is in front,
-    Return closes it, and that window is in front again, whole."""
+    Esc closes it (Return would not: it was the last key typed before the box
+    when the window was brought in front), and that window is in front again,
+    whole."""
     with editor(tmp_path, KEEPS) as (s, desk):
         title = put_in_front(s, where)
         desk.ask()
         assert wait_screen(s, NOTICE), "no box opened:\n%s" % shown(s)
-        s.key(RETURN)
+        s.key(ESC)
         disp = shown(s)
         assert NOTICE not in disp, disp
         if title:

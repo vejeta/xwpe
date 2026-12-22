@@ -12,6 +12,7 @@
 #include "we_rowread.h"
 #include "we_testdump.h"
 #include "we_paint.h"
+#include "progr.h"
 #include "we_pmsg.h"
 #include "we_layout.h"
 #include "we_testseam.h"
@@ -660,7 +661,12 @@ typedef struct
  char *header;
  int sw;          /* -1 message, 0 error, 1 serious, 2 fatal */
  FARBE *f;
+ int unasked;     /* a kept notice shown at the turn: the user did not ask for it */
 } E_ERROR_BOX;
+
+/* What a box nobody asked for says closes it, one row under its button. */
+#define E_ERROR_UNASKED_HINT "Any key closes this"
+#define E_ERROR_HINT_ROW     5
 
 /**
  * e_error_frame - Draw the frame of an error box and keep what it covers.
@@ -713,6 +719,10 @@ static WpeBoxDrawn e_error_box_draw(WpeBox *box)
             e->f->nt.fb);
   e_pr_str((xe + xa - 4)/2, ya + 4, " OK ", e->f->nz.fb, 1, -1,
     e->f->ns.fb, e->f->nt.fb);
+  if (e->unasked)
+   e_pr_text((xe + xa - wpe_fit_cells(E_ERROR_UNASKED_HINT))/2,
+             ya + E_ERROR_HINT_ROW, E_ERROR_UNASKED_HINT, e->f->nt.fb, 0,
+             E_ERROR_NO_HOT, e->f->nt.fb);
  }
  else
  {
@@ -742,6 +752,24 @@ static void e_error_box_init(WpeBox *box, E_ERROR_BOX *e, int len)
  box->place.centre_h = E_ERROR_CENTRE_ROWS;
 }
 
+#if  MOUSE
+/**
+ * e_error_click_answer - What a click on an error box answers.
+ * @box: the open box.
+ * Return: WPE_CR for OK, WPE_ESC for the close box, else 0.
+ */
+static int e_error_click_answer(WpeBox *box)
+{
+ extern struct mouse e_mouse;
+ int xa = box->at.bx_left, xe = box->at.bx_right, ya = box->at.bx_top;
+ int i = e_er_mouse(xa+3, ya,(xe+xa-4)/2, ya+4);
+
+ if (i == 0 && e_mouse.y == ya && e_mouse.x == xe-2)
+  i = WPE_ESC;   /* clicked the title-bar [X] close box -> dismiss */
+ return(i);
+}
+#endif
+
 /**
  * e_error_read_answer - Read the key that answers an error box.
  * @box: the open box; @ask: the question the box asks, whose answer is the
@@ -758,29 +786,152 @@ static int e_error_read_answer(WpeBox *box, WpeAsk *ask)
 
 #if  MOUSE
  if ((i = e_toupper(wpe_paint_ask_key(ask))) == -1)
- {
-  extern struct mouse e_mouse;
-  int xa = box->at.bx_left, xe = box->at.bx_right, ya = box->at.bx_top;
-
-  i = e_er_mouse(xa+3, ya,(xe+xa-4)/2, ya+4);
-  if (i == 0 && e_mouse.y == ya && e_mouse.x == xe-2)
-   i = WPE_ESC;   /* clicked the title-bar [X] close box -> dismiss */
- }
+  i = e_error_click_answer(box);
 #else
  i = e_toupper(wpe_paint_ask_key(ask));
 #endif
  return(i);
 }
 
-/*
-      Print error message        */
-static int e_error_run(char *text, int sw, FARBE *f)
+/**
+ * e_error_notice_click - What a click does to the box nobody asked for.
+ * @box: the open box.
+ * Return: WPE_CR or WPE_ESC for a click on OK or the close box, WPE_NOTICE_ASIDE
+ * for a click off the box (given back whole, with its place, to the text), 0
+ * for a click on the box that is no answer.
+ */
+#if  MOUSE
+static int e_error_notice_click(WpeBox *box)
+{
+ extern struct mouse e_mouse;
+ WpeTypedKey k;
+ int i = e_error_click_answer(box);
+
+ if (i != 0)
+  return(i);
+ if (e_mouse.x >= box->at.bx_left && e_mouse.x <= box->at.bx_right &&
+     e_mouse.y >= box->at.bx_top && e_mouse.y <= box->at.bx_bottom)
+  return(0);
+ memset(&k, 0, sizeof k);
+ k.key = -1;
+ k.mouse_x = e_mouse.x;
+ k.mouse_y = e_mouse.y;
+ k.mouse_k = e_mouse.k;
+ wpe_paint_notice_give_back(&k);
+ return(WPE_NOTICE_ASIDE);
+}
+#endif
+
+/**
+ * e_error_read_notice - Read the key of a box nobody asked for.
+ * @box: the open box.
+ *
+ * Esc, Enter and a click on OK or the close box close it and are used up.
+ * Any other key, and a click off the box, closes it and is given back whole,
+ * so it does what it would have done without the box (the owner's rule,
+ * wpe_paint_notice_answer).
+ * Return: what closes it, WPE_RESIZE for a new size, else 0.
+ */
+static int e_error_read_notice(WpeBox *box)
+{
+ int c = wpe_paint_modal_getch();
+
+#if  MOUSE
+ if (c == -1)
+  return(e_error_notice_click(box));
+#endif
+ return(wpe_paint_notice_answer(c));
+}
+
+/* What the status row says when a box closed before it was read: the text,
+   which Messages now holds, and how many more went there with it. */
+#define E_NOTICE_ASIDE_MORE " (and %d more, in Messages)"
+
+/**
+ * e_notice_record - Keep the text of a box that closed unread in Messages.
+ * @text: what the box said.
+ * @more: how many further notices went the same way.
+ *
+ * The line goes to the Messages window's record without raising it, and the
+ * status row says it until the next message, so an error that a key closed
+ * before it was read is still there to read.
+ */
+static void e_notice_record(const char *text, int more)
+{
+ FENSTER *f = WpeEditor->f[WpeEditor->mxedt];
+ char line[WPE_PAINT_NOTICE_TEXT + 40];
+
+ e_d_p_message_behind(text, f);
+ if (more > 0)
+  WPE_FMT_SHOWN(line, "%s" E_NOTICE_ASIDE_MORE, text, more);
+ else
+  WPE_FMT_SHOWN(line, "%s", text);
+ e_status_say_until_key(f, line);
+}
+
+/**
+ * e_notice_record_rest - A key closed a box unread: the other notices go to Messages.
+ * @text: what the box said.
+ *
+ * Several notices at once would be a box each in the middle of what the user
+ * is doing, so after a key closed one, the rest are recorded, not shown, and
+ * the status row counts them.  The next box opens when the user pauses again.
+ */
+static void e_notice_record_rest(const char *text)
+{
+ char more[WPE_PAINT_NOTICE_TEXT];
+ int kind, n = 0;
+
+ while (wpe_paint_notice_take(more, sizeof more, &kind))
+ {
+  e_d_p_message_behind(more, WpeEditor->f[WpeEditor->mxedt]);
+  n++;
+ }
+ e_notice_record(text, n);
+}
+
+/**
+ * e_error_wait_asked - Wait for the answer to an error box a key asked for.
+ * @box: the open box.
+ *
+ * The box is a question: a key typed before it was shown is not its answer.
+ */
+static void e_error_wait_asked(WpeBox *box)
 {
  WpeAsk ask = WPE_ASK("error box");
+ int i;
+
+ do
+  i = e_error_read_answer(box, &ask);
+ while (i != WPE_ESC && i != WPE_CR && i != 'O');
+}
+
+/**
+ * e_error_wait_notice - Wait for the close of a box nobody asked for.
+ * @box: the open box.
+ *
+ * A key that is not Esc or Enter closes it and is given back whole.
+ * Return: 1 when a key other than Esc and Enter closed it, so its text was
+ * not read and goes to Messages once the box is gone.
+ */
+static int e_error_wait_notice(WpeBox *box)
+{
+ int i;
+
+ do
+  i = e_error_read_notice(box);
+ while (i != WPE_ESC && i != WPE_CR && i != WPE_NOTICE_ASIDE);
+ return(i == WPE_NOTICE_ASIDE);
+}
+
+/*
+      Print error message        */
+static int e_error_run(char *text, int sw, FARBE *f, int unasked)
+{
  WpeBox box;
  E_ERROR_BOX e;
  char shown[WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX)];
- int len, i, room = MAXSCOL - E_ERROR_FRAME_COLS - E_ERROR_SIDE_COLS;
+ int len, i, aside = 0, room = MAXSCOL - E_ERROR_FRAME_COLS - E_ERROR_SIDE_COLS;
 
  fk_cursor(0);
  WpeMouseChangeShape(WpeErrorShape);
@@ -799,6 +950,7 @@ static int e_error_run(char *text, int sw, FARBE *f)
  e.sw = sw;
  e.f = f;
  e.header = NULL;
+ e.unasked = unasked;
  if (sw == -1) e.header = "Message";
  else if (sw == 0) e.header = "Error";
  else if (sw == 1) e.header = "Serious Error";
@@ -806,15 +958,18 @@ static int e_error_run(char *text, int sw, FARBE *f)
 
  e_error_box_init(&box, &e, len);
  wpe_box_open(&box);
- do
-  i = e_error_read_answer(&box, &ask);
- while (i != WPE_ESC && i != WPE_CR && i != 'O');
+ if (unasked)
+  aside = e_error_wait_notice(&box);
+ else
+  e_error_wait_asked(&box);
  WpeMouseRestoreShape();
  if (box.pic != NULL) e_close_view(box.pic, 1);
  else e_cls(0, ' ');
  box.pic = NULL;
  wpe_box_close(&box);
  fk_cursor(1);
+ if (aside)
+  e_notice_record_rest(text);
  if (sw == 1)
  {
   e_exit_status_force(sw);   /* the save question's answer is done, the status stays the error's */
@@ -861,6 +1016,7 @@ typedef struct
  char  *text;
  int    sw;
  FARBE *f;
+ int    unasked;   /* a kept notice shown at the turn, not asked for by a key */
 } EErrorSay;
 
 /**
@@ -875,7 +1031,7 @@ static void e_error_box_work(void *data)
  EErrorSay *say = (EErrorSay *)data;
 
  wpe_test_ctx_enter(WPE_TEST_CTX_MESSAGE, NULL);
- e_error_run(say->text, say->sw, say->f);
+ e_error_run(say->text, say->sw, say->f, say->unasked);
  wpe_test_ctx_leave();
 }
 
@@ -889,25 +1045,26 @@ static void e_error_box_work(void *data)
  */
 static void e_error_end(EErrorSay *say)
 {
+ e_exit_reason_set(say->text);      /* the first one told is the cause */
  if (wpe_paint_end_work(e_error_box_work, say, E_ERROR_END_WHAT))
   return;
- e_exit_reason_set(say->text);
  WpeExit(say->sw);
 }
 
-/* e_error - public entry to the message box (errors and plain "Message" notes,
+/* e_error_told - e_error and e_error_notice: public entry to the message box (errors and plain "Message" notes,
    e.g. an LSP action's "No references found", shown right after the action while
    the server may still be streaming).  The box runs its own getch loop over a
    box that pushes no window, so it opens only from the user's own key or at
-   the key loop's turn (the screen's key gate).  Told by a callback, a replay or
-   a paint, the text is kept and shown at the turn, as the same box, between two
-   keys: the caller gets what it always got, its own @sw, whether the user has
+   the key loop's turn (the screen's key gate).  Told by a callback or by a
+   paint replay, the text is kept and shown at the turn, as the same box,
+   between two keys (a paint the user's own key made is at the key, and its
+   box opens at once): the caller gets what it always got, its own @sw, whether the user has
    answered or not, and none reads the user's answer.  A serious or fatal error
    (sw >= 1) never waits for a turn: it ends the editor now, from wherever it is
    told.  The box is opened through the layout owner (wpe_box_open), which lays
    it out again when the screen changes size, and reads its key through the
    screen owner's question reader, so a key typed before it does not dismiss it. */
-int e_error(char *text, int sw, FARBE *f)
+static int e_error_told(char *text, int sw, FARBE *f, int unasked)
 {
  EErrorSay say;
 
@@ -920,12 +1077,32 @@ int e_error(char *text, int sw, FARBE *f)
  say.text = text;
  say.sw = sw;
  say.f = f;
+ say.unasked = unasked;
  if (sw >= E_ERROR_ENDS)
   e_error_end(&say);
  else if (wpe_paint_key_work(e_error_box_work, &say, E_ERROR_WHAT) ==
           WPE_KEY_WORK_REFUSED)
   wpe_paint_notice_keep(text, sw);
  return(sw);
+}
+
+/** e_error - an error the user's own key or a caller says (the box above). */
+int e_error(char *text, int sw, FARBE *f)
+{
+ return(e_error_told(text, sw, f, 0));
+}
+
+/**
+ * e_error_notice - A kept notice shown at the key loop's turn.
+ * @text, @sw, @f: as e_error.
+ *
+ * The user did not ask for this box, and was typing when it opened: only Esc,
+ * a click on OK and a first Enter close it, and every other key is kept for
+ * the editor after it.  The box says what closes it.
+ */
+int e_error_notice(char *text, int sw, FARBE *f)
+{
+ return(e_error_told(text, sw, f, 1));
 }
 
 /**
@@ -940,12 +1117,18 @@ int e_error(char *text, int sw, FARBE *f)
 void e_notices_show(void)
 {
  char text[WPE_PAINT_NOTICE_TEXT];
- int kind;
+ int kind, left;
 
  if (wpe_paint_ending() || !wpe_paint_key_work_may())
   return;
- while (wpe_paint_notice_take(text, sizeof text, &kind))
+ /* Those kept when the user asked to leave, and the count line after them;
+    what a stream of errors keeps adding meanwhile is printed at the end. */
+ for (left = wpe_paint_notices_kept() + 1; left > 0; left--)
+ {
+  if (!wpe_paint_notice_take(text, sizeof text, &kind))
+   break;
   e_error(text, kind, WpeEditor->fb);
+ }
 }
 
 /* The rows of a question box that are not text (its frame, the blanks and

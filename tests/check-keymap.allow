@@ -206,6 +206,12 @@ we_ai_ui.c:wpe_ai_question_key:WPE_ESC 1 the cancel key has its own owner
 we_wind.c:e_error_read_answer:* 1 dialog field editing
 we_wind.c:e_error_run:* 2 dialog field editing
 we_paint.c:paint_key_can_answer:WPE_CR 1 dialog field editing
+we_wind.c:e_error_click_answer:* 1 dialog field editing
+we_wind.c:e_error_wait_asked:* 2 dialog field editing
+we_wind.c:e_error_wait_notice:* 2 dialog field editing
+we_paint.c:wpe_paint_notice_answer:WPE_CR 1 dialog field editing
+we_paint.c:wpe_paint_notice_answer:WPE_ESC 1 the cancel key has its own owner
+we_paint.c:wpe_paint_notice_answer:WPE_RESIZE 1 the screen owner reads for a loop
 we_wind.c:e_message:* 2 dialog field editing
 # e_say_path_refused names no key.  The scan reads the tables of the message
 # boxes' buttons (Ok, Yes/No/Cancel, the quit boxes: their Alt letters and the

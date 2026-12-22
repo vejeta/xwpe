@@ -659,6 +659,49 @@ void wpe_paint_key_read(int c)
 static void paint_kept_add(const WpeTypedKey *k);
 
 /**
+ * wpe_paint_notice_give_back - A box nobody asked for steps aside for a key.
+ * @k: what the user did: a key, or a click with its place.
+ *
+ * The key is kept whole, as the display gave it, in front of whatever else is
+ * kept, and the editor's next reader takes it first, so it does what it would
+ * have done without the box: a letter goes into the text, F2 saves, Alt-X
+ * quits, an arrow moves.
+ */
+void wpe_paint_notice_give_back(const WpeTypedKey *k)
+{
+ paint_kept_add(k);
+ wpe_paint_trace("notice box stepped aside for a key");
+}
+
+/**
+ * wpe_paint_notice_answer - What a key does to the box nobody asked for.
+ * @c: what the box's reader returned.
+ *
+ * What the user gets: Esc and Enter close the box and are used up.  Any other
+ * key closes it and is given back whole (wpe_paint_notice_give_back), so
+ * typing that was going on while the box opened is never lost and never its
+ * answer.  A paste is given back from its first key.
+ * Return: WPE_ESC or WPE_CR when they close it, WPE_NOTICE_ASIDE when another
+ * key did, @c for a new size, 0 for nothing.
+ */
+int wpe_paint_notice_answer(int c)
+{
+ WpeTypedKey k;
+
+ if (c == WPE_ESC || c == WPE_CR || c == WPE_RESIZE || c == 0)
+  return c;
+ if (c < 0)
+  return 0;                    /* a click: the box's reader places it */
+ memset(&k, 0, sizeof k);
+ k.key = c;
+ if (paint_desk_known && paint_desk.paste_streaming &&
+     paint_desk.paste_streaming())
+  k.pasted = 1;
+ wpe_paint_notice_give_back(&k);
+ return WPE_NOTICE_ASIDE;
+}
+
+/**
  * paint_notice_quiet_over - Has nothing been typed for the quiet wait?
  */
 static int paint_notice_quiet_over(void)

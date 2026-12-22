@@ -352,6 +352,13 @@ int wpe_paint_held_key(int c);
 /* Does a box opening now open in the turn of the key loop that took the key
    just read?  Then it answers his own key and is not held back. */
 int wpe_paint_opens_in_key_turn(void);
+/* A box nobody asked for (a kept notice shown at the turn) steps aside for
+   the user's keys: Esc and Enter close it and are used up; any other key
+   closes it and is given back whole, so it does what it would have done
+   without the box.  The answer is WPE_NOTICE_ASIDE for such a key. */
+#define WPE_NOTICE_ASIDE 0x7ffffff0
+int  wpe_paint_notice_answer(int c);
+void wpe_paint_notice_give_back(const WpeTypedKey *k);
 /* A paste ended with no key for the reader: ask the loop round once when
    work is kept.  Returns WPE_TOP_CHANGED or 0. */
 int  wpe_paint_paste_ended(void);

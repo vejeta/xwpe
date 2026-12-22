@@ -8378,6 +8378,24 @@ int e_d_p_message(char *str, FENSTER *f, int sw)
  return(0);
 }
 
+/**
+ * e_d_p_message_behind - Add a line to Messages now, and stay where the user is.
+ * @str: the line; @f: the window the user is in.
+ *
+ * What the user gets: a line they could not read in time (a box closed by
+ * their next key) is in Messages, and Messages does not take the window or the
+ * keys they are using: if writing it opened Messages on top, @f goes back on
+ * top.  It is written at once, not kept for a later box, so it is there when
+ * the key that closed the box is read.
+ */
+void e_d_p_message_behind(const char *str, FENSTER *f)
+{
+ ECNT *cn = f->ed;
+
+ e_p_message_now((char *)str, f, 0);
+ e_build_return_to_source(cn);   /* a no-op repaint when Messages is not on top */
+}
+
 static int e_p_message_now(char *str, FENSTER *f, int sw)
 {
  ECNT *cn = f->ed;

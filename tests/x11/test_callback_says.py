@@ -83,3 +83,19 @@ def test_an_error_said_under_a_dialog_waits_for_it_to_close(xwpe, request):
     assert UNDER_CALLBACK not in rig.text(), rig.state()
     xwpe.key("Return", delay=1.0)
     assert xwpe.proc.poll() is None, rig.state()
+
+
+# @scenario SC-callback-says-x11-03
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [_param("callback-says:1@1")], indirect=True)
+def test_a_key_under_the_box_closes_it_and_is_given_back(xwpe, request):
+    """A letter typed while the box is up closes it and goes on to the
+    window: the trace says the box stepped aside, and the editor is alive."""
+    rig = _rig_of(request)
+    rig.ask()
+    wait_for(lambda: ERROR_BOX in rig.text(), "the error box to open", WAIT_S,
+             state_fn=rig.state)
+    xwpe.key("z", delay=1.0)
+    wait_for(lambda: "notice box stepped aside for a key" in rig.text(),
+             "the box to step aside", WAIT_S, state_fn=rig.state)
+    assert xwpe.proc.poll() is None, rig.state()

@@ -559,12 +559,26 @@ An error that a background job reports (a language server, a build, the
 debugger) does not open its box on top of what you are typing or reading.
 xwpe keeps the text and shows the same error box between two keys, over
 whatever window you are in, the File Manager, a list and the empty desk
-included, once you have not typed for a quarter of a second.  Your keys
-are never taken for the box.  If you quit with @kbd{Alt-X} first, the
-kept errors are shown before xwpe asks to save.  A serious error still
-ends the editor at once, wherever it was told: xwpe offers to save, does
-what you answer, and leaves with status 1 whatever the answer was; a second serious error told meanwhile saves your windows and leaves with
-the reason printed on the terminal.
+included, once you have not typed for a quarter of a second.  The box
+steps aside for your keys: any key other than @kbd{Esc} and @kbd{Enter}
+closes it and does what it would have done without the box (a letter goes
+into the text, @kbd{F2} saves, @kbd{Alt-X} quits, an arrow moves), and so
+does a click off the box.  @kbd{Esc}, @kbd{Enter} and a click on OK close
+it and are used up; the one key that can be missed is an @kbd{Enter} meant
+for the text.  A box a key closed unread is not lost: its text is added to
+Messages, without bringing that window forward, and the status row says it
+until the next message.  If several errors come at once, the ones a key
+closed are listed there and the status row counts them, with no further
+box until you pause again.  The box waits while a dialog, a menu or a
+program started with @kbd{Ctrl-F9} has the keys, and past eight kept
+errors only a count is shown.  If you quit with @kbd{Alt-X}, the errors
+kept at that moment are shown before xwpe asks to save, and what comes
+later is printed at the end.  A serious error still ends the editor at
+once, wherever it was told: xwpe offers to save, does what you answer, and
+leaves with status 1 whatever the answer was.  A second serious error told
+meanwhile saves your windows and leaves; both causes, the first first, and
+the kept errors are printed on the terminal, with any control byte of
+their text written out.
 
 @cindex run, what waits for it
 The program you start with @kbd{Ctrl-F9} keeps the screen too, while it

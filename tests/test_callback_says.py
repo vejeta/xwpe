@@ -15,16 +15,19 @@ loop, 3 under a dialog (the box and its key read).
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_callback_says.py
 """
 import os
+import re
 import signal
 
 import pytest
 
 from desk_work_rig import Desk
-from wpe_driver import ALT, WpeSession, wait_screen, wait_trace
+from wpe_driver import (ALT, WpeSession, typed_bytes, wait_screen, wait_trace,
+                        wait_until)
 from test_desk_work import put_in_front, shown, TAB
 
 SEED = "int main(void) { return 0; }\n"
 SAID = "said by a callback"
+SAID_AGAIN = "said again by a callback"
 ESV_SAVED = "ESV saved!"
 KEPT = "notice kept for the turn"
 TURN_NOTICE = "paint turn notice"
@@ -44,17 +47,20 @@ END_S = 30
 class Says(Desk):
     """The fifo and the trace of a callback-says row."""
 
-    def env(self, fault):
-        return {"XWPE_UI_TRACE": self.trace,
-                "XWPE_UI_HOLD": "callback-says-quiet=%s" % self.fifo,
-                "XWPE_TEST_FAULT": fault}
+    def env(self, fault, text=None):
+        env = {"XWPE_UI_TRACE": self.trace,
+               "XWPE_UI_HOLD": "callback-says-quiet=%s" % self.fifo,
+               "XWPE_TEST_FAULT": fault}
+        if text is not None:
+            env["XWPE_UI_SAYS_TEXT"] = text
+        return env
 
 
-def editor(tmp_path, fault):
+def editor(tmp_path, fault, text=None):
     (tmp_path / "main.c").write_text("int main(void){return 0;}\n")
     (tmp_path / "demo.prj").write_text("CMP=\tgcc\nEXENAME=\tdemo\nFILES=\tmain.c\n")
     desk = Says(tmp_path)
-    return WpeSession(str(tmp_path), SEED, env_extra=desk.env(fault)), desk
+    return WpeSession(str(tmp_path), SEED, env_extra=desk.env(fault, text)), desk
 
 
 def in_order(text, *needles):
@@ -132,18 +138,33 @@ def test_an_error_said_by_a_paint_replay_opens_at_the_turn(tmp_path):
 def test_a_serious_error_in_a_callback_still_ends_the_editor(tmp_path, answer):
     """T-err-5: "Serious Error" opens at once, the save question of an edited
     window is asked, and the editor exits with code 1 whatever is answered
-    (Yes, No or Cancel); what was answered is still done."""
-    s, desk = editor(tmp_path, "callback-says:4@1")
+    (Yes, No or Cancel); what was answered is still done.  It is told under
+    a dialog (4@3), where an error sent through the gate would stay kept: the
+    box must open at once."""
+    s, desk = editor(tmp_path, "callback-says:4@3")
     with s:
         s.key("x")
+        s.key(F4)
+        assert wait_screen(s, "Find"), shown(s)
         desk.ask()
         assert wait_screen(s, "Serious"), shown(s)
+        assert "an error box" in desk.text() and KEPT not in desk.text(), desk.text()
         s.key(RETURN)
         assert wait_screen(s, SAVE_QUESTION), "no save question:\n%s" % shown(s)
         s.key(answer)
         assert s.ended_within(END_S) == 1, shown(s)
         saved = (tmp_path / "t.c").read_text().startswith("x")
         assert saved == (answer == "y"), "the answer was not done"
+
+
+def test_a_serious_error_with_nothing_unsaved_still_exits_with_1(tmp_path):
+    """Nothing changed: no save question, and the editor still leaves with 1."""
+    s, desk = editor(tmp_path, "callback-says:4@1")
+    with s:
+        desk.ask()
+        assert wait_screen(s, "Serious"), shown(s)
+        s.key(RETURN)
+        assert s.ended_within(END_S) == 1, shown(s)
 
 
 def test_a_kept_notice_is_printed_when_a_signal_ends_the_editor(tmp_path):
@@ -177,15 +198,49 @@ def test_quitting_shows_a_kept_notice_before_the_save_question(tmp_path):
 
 def test_a_second_serious_error_ends_without_a_second_box(tmp_path):
     """T-err-7: one "Serious Error" box; a second one told while it is up
-    exits with the reason and the .ESV line, and opens no second box."""
+    exits with both causes, the first first, the .ESV file on the disk, and
+    opens no second box.  The two errors have different words, and the row
+    reads what the terminal was given after the editor left."""
     s, desk = editor(tmp_path, "callback-says:4@1,callback-says-again:4@3")
     with s:
         s.key("x")
         desk.ask()
         assert s.ended_within(END_S) == 1, desk.text()
         assert desk.text().count(BOX) == 1, desk.text()
-        assert SAID in shown(s), shown(s)
-        assert ESV_SAVED in shown(s), shown(s)
+        out = printed_after_exit(s)
+        assert SAID in out and SAID_AGAIN in out, out
+        assert out.index(SAID) < out.index(SAID_AGAIN), out
+        assert (tmp_path / "t.c.ESV").exists(), "the window was not saved"
+
+
+def test_sigterm_under_a_serious_error_prints_its_reason(tmp_path):
+    """The serious box is up and SIGTERM ends the editor: the reason is on the
+    terminal, and the window was saved."""
+    s, desk = editor(tmp_path, "callback-says:4@1")
+    with s:
+        s.key("x")
+        desk.ask()
+        assert wait_screen(s, "Serious"), shown(s)
+        os.kill(s.proc.pid, signal.SIGTERM)
+        s.ended_within(SIGTERM_END_S)
+        assert SAID in printed_after_exit(s), shown(s)
+        assert (tmp_path / "t.c.ESV").exists(), "the window was not saved"
+
+
+def test_a_kept_text_with_control_bytes_reaches_the_terminal_as_escapes(tmp_path):
+    """An error's text holds an OSC title and a colour sequence; it is printed
+    when SIGTERM ends the editor: the terminal's title and colour are not
+    touched, and the text is shown with the bytes written out."""
+    s, desk = editor(tmp_path, "callback-says:6@3")
+    with s:
+        s.key(F4)
+        assert wait_screen(s, "Find"), shown(s)
+        desk.ask()
+        assert wait_trace(s, desk.trace, KEPT), desk.text()
+        os.kill(s.proc.pid, signal.SIGTERM)
+        s.ended_within(SIGTERM_END_S)
+        assert "OWNED" not in (s.screen.title or ""), s.screen.title
+        assert "^[" in shown(s), shown(s)
 
 
 @pytest.mark.parametrize("where", ["file-manager", "project-list", "empty-desk"])
@@ -200,4 +255,152 @@ def test_a_notice_opens_with_a_panel_in_front(tmp_path, where):
         put_in_front(s, where)
         desk.ask()
         assert wait_screen(s, SAID), "no box opened:\n%s\n%s" % (shown(s), desk.text())
+        s.key(ESC)
+
+
+KEY_GAP_S = 0.4                 # one letter every 400 ms: longer than the pause
+HINT = "Any key closes this"
+F2 = "\033OQ"                   # save
+CTRL_K = "\x0b"                 # a prefix key: its letter comes next
+RIGHT = "\033[C"
+
+
+def type_slowly(s, text, desk=None, ask_after=None):
+    """One letter every KEY_GAP_S, whatever the wait scale; the notice is told
+    after the letter number @ask_after."""
+    for i, ch in enumerate(text):
+        os.write(s.input_fd, typed_bytes(ch, s.typing_codec))
+        s._read_for(KEY_GAP_S, KEY_GAP_S * 10)
+        if desk is not None and i + 1 == ask_after:
+            desk.ask()
+
+
+def row_text(s, needle):
+    """The first screen row that holds @needle, or None."""
+    for line in s.display(drain=0):
+        if needle in line:
+            return line
+    return None
+
+
+def test_slow_typing_through_a_notice_keeps_every_letter(tmp_path):
+    """Typing at one letter every 400 ms with an error told after the third:
+    the box opens in a pause, the next letter closes it and goes into the
+    text, and the window holds every letter in order.  The error is still
+    readable: Messages has its line."""
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        type_slowly(s, "go now", desk, ask_after=3)
+        assert wait_screen(s, "go now"), "letters were lost:\n%s\n%s" % (shown(s), desk.text())
+        assert "notice box stepped aside for a key" in desk.text(), desk.text()
+        assert SAID in shown(s), "the error is not readable:\n%s" % shown(s)
+
+
+def test_the_box_says_what_closes_it(tmp_path):
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        desk.ask()
+        assert wait_screen(s, HINT), shown(s)
+        s.key(ESC)
+
+
+@pytest.mark.parametrize("key", ["o", "Z"])
+def test_a_letter_closes_the_box_and_is_typed(tmp_path, key):
+    """A letter that comes after the box opened (a held key) closes it and
+    goes into the text, whatever the letter is; the error is in Messages."""
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        desk.ask()
+        assert wait_screen(s, SAID), shown(s)
+        s.key(key)
+        assert wait_screen(s, key + "int main"), shown(s)
+        assert "notice box stepped aside for a key" in desk.text(), desk.text()
+
+
+def test_a_held_return_closes_the_box_and_is_used_up(tmp_path):
+    """Return closes the box and is not given to the text."""
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        desk.ask()
+        assert wait_screen(s, SAID), shown(s)
         s.key(RETURN)
+        assert row_text(s, "int main") is not None and SAID not in "\n".join(
+            line for line in s.display(drain=0.5)[:5]), shown(s)
+        assert "stepped aside" not in desk.text(), desk.text()
+
+
+def test_f2_under_the_box_saves(tmp_path):
+    """F2 closes the box and does what it does without the box: the file is
+    saved."""
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        s.key("x")
+        desk.ask()
+        assert wait_screen(s, SAID), shown(s)
+        assert not on_disk(tmp_path / "t.c", "x"), "saved before F2"
+        s.key(F2)
+        assert wait_until(s, lambda: on_disk(tmp_path / "t.c", "x"),
+                          what="F2 to save the file"), "F2 did not save"
+
+
+def test_alt_x_under_the_box_asks_to_save(tmp_path):
+    """Alt-X closes the box and quits: the editor asks to save, and the error
+    is not lost."""
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        s.key("x")
+        desk.ask()
+        assert wait_screen(s, SAID), shown(s)
+        s.key(ALT_X)
+        assert wait_screen(s, SAVE_QUESTION), shown(s)
+        s.key(ESC)
+
+
+def test_a_prefix_under_the_box_is_a_prefix(tmp_path):
+    """Ctrl-K closes the box and starts its prefix: the letter after it is
+    the prefix's, not typed into the text."""
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        desk.ask()
+        assert wait_screen(s, SAID), shown(s)
+        s.key(CTRL_K)
+        s.key("b")
+        assert row_text(s, "int main") is not None, shown(s)
+        assert row_text(s, "bint main") is None, shown(s)
+
+
+def test_an_arrow_under_the_box_moves_the_cursor(tmp_path):
+    """An arrow closes the box and moves the cursor as it would have."""
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        before = cursor_column(s)
+        desk.ask()
+        assert wait_screen(s, SAID), shown(s)
+        s.key(RIGHT)
+        assert cursor_column(s) == before + 1, (before, shown(s))
+
+
+def cursor_column(s):
+    """The column the status row of the window shows, as an int."""
+    for line in s.display(drain=0.3):
+        found = re.search(r"\b\d+:(\d+)\b", line)
+        if found:
+            return int(found.group(1))
+    return -1
+
+
+def on_disk(path, text):
+    """Does the file start with @text now?"""
+    try:
+        return path.read_text().startswith(text)
+    except OSError:
+        return False
+
+
+def printed_after_exit(s):
+    """What the editor wrote to the terminal after it gave the screen back:
+    the rows below the last window frame, never the box left on the screen."""
+    lines = s.display(drain=0)
+    frames = [i for i, line in enumerate(lines) if "mqq" in line]
+    start = frames[-1] + 1 if frames else 0
+    return " ".join(" ".join(lines[start:]).split())

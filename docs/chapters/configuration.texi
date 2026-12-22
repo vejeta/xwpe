@@ -1172,8 +1172,9 @@ before the editor started, and the lines that tell which @file{.ESV}
 files were written, stay on the screen.  On a terminal without an
 alternate screen, the editor's last picture stays above the prompt.  The
 graphical editor sends no control sequence to the terminal it was started
-from; the lines about @file{.ESV} files are the only thing it prints
-there, with one more line when its display went away
+from; it prints there the lines about @file{.ESV} files, the causes of a
+serious error, the errors it had kept and not yet shown (each written
+without any control byte), and one more line when its display went away
 (@samp{xwpe: connection to the Wayland compositor lost: @dots{}} or
 @samp{@dots{} the X server lost: @dots{}}).  The editor then exits with
 code 1.  On Wayland the line ends with @samp{; N typed keys were not
