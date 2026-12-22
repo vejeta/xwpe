@@ -119,6 +119,7 @@ void        wpe_box_hide(WpeBox *box);
    pressed after it was shown) or is a place to type or move
    (wpe_paint_modal_getch, keeping what was typed ahead). */
 int         wpe_box_depth(void);
+unsigned long wpe_box_closed_count(void);
 /* A box the user moved keeps its new place across a resize, moved in only as
    far as it must be to sit whole on the screen; a box never moved is placed
    by its rule again. */

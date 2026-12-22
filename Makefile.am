@@ -104,6 +104,7 @@ we_SOURCES = \
   we_bindings.c \
   we_bars.c \
   we_mouse.c \
+  we_click.c \
   we_hold.c \
   we_opt.c \
   we_startcmd.c \
@@ -367,6 +368,7 @@ noinst_HEADERS = \
   we_chrome.h \
   we_fdloop.h \
   we_sessend.h \
+  we_click.h \
   we_hold.h \
   we_paint.h \
   we_layout.h \

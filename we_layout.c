@@ -20,6 +20,7 @@ static WpeLayoutDesk layout_desk;
 static int           layout_desk_known;
 static WpeBox       *layout_stack[WPE_LAYOUT_STACK_MAX];
 static int           layout_open;       /* boxes in the stack */
+static unsigned long layout_closed;     /* boxes closed since the editor started */
 static unsigned      layout_generation = 1;
 static int           layout_pending;
 static int           layout_old_scol, layout_old_slns;
@@ -420,7 +421,19 @@ void wpe_box_close(WpeBox *box)
   layout_open--;
  }
  box->open = WPE_BOX_CLOSED;
+ layout_closed++;
  wpe_paint_modal_leave();
+}
+
+/**
+ * wpe_box_closed_count - How many boxes have been closed so far.
+ *
+ * What the click owner reads: a count that went up while a click was handled
+ * says the click closed a popup (a menu, a list, a message, a dialog).
+ */
+unsigned long wpe_box_closed_count(void)
+{
+ return layout_closed;
 }
 
 /**

@@ -615,7 +615,9 @@ list (Alt-M) has its own 5 s deadline; the picker opens at once and says
 Up/Down/PgUp/PgDn typed meanwhile move the selection once it is there, and
 Esc abandons it with `listing cancelled`. The model list and the provider list
 take the mouse as the menus do: a click on a row chooses it, the wheel moves
-the selection three rows, and a click off the list closes it. Both show every
+the selection three rows, and a click off the list closes it. The second click
+of a double click that closed a list is dropped, so it never lands on the
+setting under the list. Both show every
 entry there is (a server's whole reply, every saved provider); they used to
 stop at 32. A list that a field of Options > AI
 opens drops down from that field, as a history list does: the model list under

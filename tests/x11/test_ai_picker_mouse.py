@@ -87,15 +87,33 @@ def _picker_place(xwpe):
     return tuple(int(v) for v in found[-1])
 
 
-def _open_the_list(xwpe):
-    """Options > AI > Alt-M, until the list (not only the waiting box) is
-    placed; returns where the picker is."""
+def _open_the_dialog(xwpe):
+    """Options > AI, until the dialog is placed."""
+    xwpe.key_now("alt+o")
+    xwpe.key_now("i")
+    wait_for(lambda: _count(xwpe, UI_TRACE, DIALOG_PLACED) > 0,
+             "the AI settings dialog to be placed", WAIT_S)
+
+
+def _settled(xwpe, box):
+    """The pixels of `box` once two screenshots in a row agree."""
+    last = [xwpe.screenshot().crop(box)]
+
+    def same():
+        now = xwpe.screenshot().crop(box)
+        agreed = changed_pixels(last[0], now) == 0
+        last[0] = now
+        return now if agreed else None
+    return wait_for(same, "the dialog to be drawn", WAIT_S)
+
+
+def _open_the_list(xwpe, dialog_open=False):
+    """Options > AI > Alt-M (the dialog is open already when `dialog_open`),
+    until the list (not only the waiting box) is placed; returns where the
+    picker is."""
     before = _count(xwpe, UI_TRACE, PICKER_PLACED)
-    if before == 0:
-        xwpe.key_now("alt+o")
-        xwpe.key_now("i")
-        wait_for(lambda: _count(xwpe, UI_TRACE, DIALOG_PLACED) > 0,
-                 "the AI settings dialog to be placed", WAIT_S)
+    if not dialog_open and before == 0:
+        _open_the_dialog(xwpe)
     xwpe.key_now("alt+m")
     wait_for(lambda: _count(xwpe, UI_TRACE, PICKER_PLACED) >= before + 2,
              "the waiting box and then the model list to be placed", WAIT_S)
@@ -136,6 +154,80 @@ def test_a_long_model_list_stays_off_the_model_field(xwpe):
     assert top > dialog_top or bottom < dialog_top, \
         "the list covers the dialog's title row (%d): it is on rows %d to %d" \
         % (dialog_top, top, bottom)
+
+
+AI_CONTAINMENT_ROW = 16          # from the dialog's top (we_ai_ui.c)
+AI_OFF_MARK_COL = 47             # inside the "( ) Off" mark, from the dialog's left
+AI_OK_BUTTON_COL = 27            # on the Ok button, on the row above the bottom frame
+
+
+# @scenario SC-ai-options-19
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_two_separate_clicks_both_act(xwpe):
+    """A click that chooses a row, then a click on the dialog: both do what
+    they say, the second is no double click."""
+    _open_the_dialog(xwpe)
+    dleft, dtop, dwidth, _ = _dialog_place(xwpe)
+    row, col = dtop + AI_CONTAINMENT_ROW, dleft + AI_OFF_MARK_COL
+    kept = (dleft * CELL_W, row * CELL_H, (dleft + dwidth) * CELL_W, (row + 1) * CELL_H)
+    before = _settled(xwpe, kept)
+    place = _open_the_list(xwpe, dialog_open=True)
+    xwpe.click(*_row_pixel(place, 2))
+    _chosen(xwpe, "model-02")
+    xwpe.click(col * CELL_W + CELL_W // 2, row * CELL_H + CELL_H // 2)
+    wait_for(lambda: changed_pixels(before, xwpe.screenshot().crop(kept)) > 0,
+             "the click on the Off mark to change it", WAIT_S)
+
+
+def _double_click(xwpe, px, py):
+    """Both clicks of a double click: the pointer goes there and the button
+    is pressed twice with nothing between, as a hand does it."""
+    window = getattr(xwpe, "win", None) or xwpe.wid
+    xwpe.door.pointer(px, py, window=window)
+    xwpe.door.pointer(px + 1, py, window=window)
+    xwpe.door.click(1)
+    xwpe.door.click(1)
+
+
+def _dialog_place(xwpe):
+    """(left, top, width, height) of the AI settings dialog as placed."""
+    with open(_file(xwpe, UI_TRACE)) as fh:
+        found = DIALOG_AT.findall(fh.read())
+    assert found, "the owner placed no dialog"
+    return tuple(int(v) for v in found[0])
+
+
+# @scenario SC-ai-options-19
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+@pytest.mark.parametrize("over", ["containment", "ok"])
+def test_a_double_click_on_a_list_row_leaves_what_lies_under_it(xwpe, over):
+    """The first click chooses the row and closes the list, the second lands
+    on what the list covered: over the Containment marks it changed the
+    setting, over Ok it closed the dialog."""
+    _open_the_dialog(xwpe)
+    dleft, dtop, dwidth, dheight = _dialog_place(xwpe)
+    if over == "containment":
+        row, col = dtop + AI_CONTAINMENT_ROW, dleft + AI_OFF_MARK_COL
+        kept = (dleft * CELL_W, row * CELL_H, (dleft + dwidth) * CELL_W, (row + 1) * CELL_H)
+    else:
+        row, col = dtop + dheight - 2, dleft + AI_OK_BUTTON_COL
+        kept = (dleft * CELL_W, dtop * CELL_H, (dleft + dwidth) * CELL_W,
+                (dtop + AI_MODEL_FIELD_ROW) * CELL_H)
+    shown = _settled(xwpe, kept)
+    left, top, width, height = _open_the_list(xwpe, dialog_open=True)
+    assert top < row < top + height and left < col < left + width, \
+        "the list does not lie over the %s row" % over
+    frame = (left * CELL_W, top * CELL_H, (left + width) * CELL_W, (top + 1) * CELL_H)
+    frame_open = _settled(xwpe, frame)
+    _double_click(xwpe, col * CELL_W + CELL_W // 2, row * CELL_H + CELL_H // 2)
+    wait_for(lambda: _count(xwpe, AI_TRACE, "model set") > 0,
+             "a model to be chosen by the first click", WAIT_S)
+    wait_for(lambda: changed_pixels(frame_open, xwpe.screenshot().crop(frame)) > 0,
+             "the list to leave the screen", WAIT_S)
+    assert changed_pixels(shown, xwpe.screenshot().crop(kept)) == 0, \
+        "the second click changed what lay under the list (%s)" % over
 
 
 # @scenario SC-ai-options-19

@@ -11,6 +11,7 @@
 #include "WeExpArr.h"
 #include "we_ai.h"       /* AI assistant entry point (guarded by WPE_AI) */
 #include "we_buffer.h"
+#include "we_click.h"
 #include "we_errpat.h"
 #include "we_lineend.h"
 #include "we_progname.h"
@@ -7938,27 +7939,12 @@ int e_d_p_named(char *winname, char *str, FENSTER *f, int sw)
 }
 
 #if MOUSE
-/* Two presses on the same Messages row closer together than this are one
-   double click, the usual desktop interval. */
-#define E_MSG_DCLICK_MS 500L
-
 /* The last press on a Messages row: which window, which row, and when. */
 static struct {
  FENSTER *f;
  int row;
  long ms;
 } g_msg_press;
-
-/**
- * e_msg_now_ms - A monotonic clock in milliseconds, for the double click.
- */
-static long e_msg_now_ms(void)
-{
- struct timespec ts;
-
- clock_gettime(CLOCK_MONOTONIC, &ts);
- return((long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L);
-}
 
 /**
  * e_msg_row_at_mouse - The Messages row under the pointer.
@@ -7988,9 +7974,9 @@ static int e_msg_row_at_mouse(FENSTER *f)
  */
 static int e_msg_press(FENSTER *f, int row)
 {
- long now = e_msg_now_ms();
+ long now = e_click_now_ms();
  int second = (g_msg_press.f == f && g_msg_press.row == row &&
-               now - g_msg_press.ms <= E_MSG_DCLICK_MS);
+               now - g_msg_press.ms <= E_DCLICK_MS);
 
  g_msg_press.f = f;
  g_msg_press.row = row;

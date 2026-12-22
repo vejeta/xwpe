@@ -10,6 +10,7 @@
 #include "we_rowread.h"
 #include "makro.h"
 #include "we_fdloop.h"
+#include "we_click.h"
 #include "we_buffer.h"
 #include "we_thumb.h"    /* where a scrollbar's thumb is, from the view */
 #include "we_page.h"     /* where the view goes on PgUp and PgDn */
@@ -1610,10 +1611,14 @@ static int e_key_wait(void)
 {
  int c;
 
- if (e_key_given_back(&c))
-  return(c);
- c = e_getch();
- wpe_paint_key_read(c);   /* a kept notice waits for a pause after this key */
+ do
+ {
+  if (!e_key_given_back(&c))
+  {
+   c = e_getch();
+   wpe_paint_key_read(c);   /* a kept notice waits for a pause after this key */
+  }
+ } while (e_click_drop(c));   /* the second click of one that closed a popup */
  return(c);
 }
 

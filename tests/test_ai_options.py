@@ -1682,3 +1682,72 @@ def test_a_list_that_is_not_an_array_is_an_answer_without_a_list(tmp_path, body,
     assert _says(reason, said), "the reason box says %r, not %r" % (reason, said)
     assert MODEL_FIELD_LABEL in "\n".join(alive), \
         "the editor did not survive the reply:\n" + "\n".join(alive)
+
+
+def _same_but_the_model(opened, after):
+    """The rows of the dialog that differ between two screens, the Model
+    field's own row left out: the model is the one thing a click on the list
+    changes."""
+    return [(a.rstrip(), b.rstrip()) for a, b in zip(opened, after)
+            if a != b and MODEL_FIELD_LABEL not in a]
+
+
+def _double_click(s, x, y):
+    """Both clicks of a double click in one read, on the 0-based cell (x, y)."""
+    one = SGR_PRESS % (0, x + 1, y + 1) + SGR_RELEASE % (x + 1, y + 1)
+    s.key(one + one, delay=0.8)
+
+
+# @scenario SC-ai-options-19
+@pytest.mark.parametrize("what", ["Containment:", "Ok"])
+def test_double_click_on_a_list_row_leaves_what_lies_under_it(tmp_path, what):
+    # The first click chooses the row and closes the list; the second lands on
+    # what the list covered.  Over the Containment marks it changed the safety
+    # setting, over the Ok/Cancel row it closed the dialog.
+    names = ["model-%02d" % i for i in range(30)]
+    srv, port = _fake_ollama_server(names)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n", rows=40,
+                        env_extra=_traced_env(tmp_path, endpoint, names[0])) as s:
+            opened, listed = _open_model_box(s, "PgUp/PgDn")
+            top, bottom, left, right = _box_frame(listed, "Model (30)", LIST_HINT)
+            y = next(i for i, r in enumerate(opened)
+                     if what in r and MODEL_FIELD_LABEL not in r and i > top)
+            x = opened[y].rindex(what) if what == "Ok" else opened[y].index(") Off") - 1
+            assert top < y < bottom and left < x < right, \
+                "the list does not lie over the %s row:\n%s" % (what, "\n".join(listed))
+            _double_click(s, x, y)
+            after = s.display(drain=0.6)
+    finally:
+        srv.shutdown()
+    assert _models_set(tmp_path), "the first click did not choose a row"
+    assert MODEL_FIELD_LABEL in "\n".join(after), \
+        "the dialog is gone after the double click:\n" + "\n".join(after)
+    assert not _same_but_the_model(opened, after), \
+        "the second click changed the dialog under the list: %r" \
+        % _same_but_the_model(opened, after)
+
+
+# @scenario SC-ai-options-19
+def test_two_separate_clicks_still_do_what_they_say(tmp_path):
+    # A click that chooses a row, then a click on another row of the dialog
+    # at once: the second is a deliberate click and acts.
+    names = ["model-%02d" % i for i in range(30)]
+    srv, port = _fake_ollama_server(names)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n", rows=40,
+                        env_extra=_traced_env(tmp_path, endpoint, names[0])) as s:
+            opened, listed = _open_model_box(s, "PgUp/PgDn")
+            top, _, left, _ = _box_frame(listed, "Model (30)", LIST_HINT)
+            y = next(i for i, r in enumerate(opened) if "Containment:" in r)
+            x = opened[y].index(") Off") - 1
+            _click_cell(s, left + 4, top + 3)        # a row, one up from the others
+            assert wait_until(s, lambda: not _list_is_open(s)), "the list stayed open"
+            _click_cell(s, x, y)
+            assert wait_until(s, lambda: "(*) Off" in "".join(s.display(drain=0))), \
+                "the click on the Off mark did nothing:\n" + "\n".join(s.display(drain=0))
+    finally:
+        srv.shutdown()
+    assert _models_set(tmp_path), "the first click did not choose a row"
