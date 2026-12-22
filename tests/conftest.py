@@ -12,6 +12,7 @@ test_keys_session.py).
 import faulthandler
 import json
 import os
+import re
 import signal
 import sys
 
@@ -284,6 +285,36 @@ def end_row_processes(process_owner):
     before = process_owner.ledger.pids()
     yield
     process_owner.end_since(before)
+
+
+# The assistant's row files whose boxes open from a reply, a tool's page or the
+# end of a run: the steps that run at the key loop's turn.  Their rows may not
+# open a box inside a callback or a paint replay.
+AI_STEP_ROW_FILES = re.compile(
+    r"test_ai_(edit|complete|agent|plan|multifile|steps)[a-z0-9_]*\.py$")
+AI_MODAL_STRAYS = ("modal under a callback", "modal under a paint replay")
+AI_STRAY_TRACE = "ai-modal-stray.trace"
+
+
+@pytest.fixture(autouse=True)
+def ai_modal_stray_guard(request, tmp_path):
+    """Every row of the assistant's step files gives its editors a UI trace
+    (tmp_path/ai-modal-stray.trace) and, when the row ends, fails when the
+    editor opened a box under a callback or a paint replay.  A row that names
+    its own UI trace is judged by its own rules."""
+    if not AI_STEP_ROW_FILES.search(os.path.basename(str(request.fspath))):
+        yield
+        return
+    trace = tmp_path / AI_STRAY_TRACE
+    gui_owner.current().row_env(request)["XWPE_UI_TRACE"] = str(trace)
+    yield
+    try:
+        log = trace.read_text()
+    except OSError:
+        return
+    for line in AI_MODAL_STRAYS:
+        assert line not in log, \
+            "a box opened under a callback or a replay (%r):\n%s" % (line, log)
 
 
 @pytest.fixture(autouse=True)

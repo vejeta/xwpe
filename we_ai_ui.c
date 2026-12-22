@@ -9643,6 +9643,18 @@ static void ai_ml_add_diagnostics(struct ai_mlist *m)
  * the driver keeps taking turns until process() says stop. */
 typedef struct ai_async_op ai_async_op;
 
+/* The done path a kept reply goes to at the turn: a kind, never a function
+   pointer, so the paths are called by name from ai_op_deliver_held and are no
+   callback roots. */
+enum ai_done_path {
+ AI_REPLY_NONE,
+ AI_REPLY_READY,      /* the check before a task: go on or say why   */
+ AI_REPLY_EDIT,       /* Edit: review and apply                      */
+ AI_REPLY_CONV,       /* Agent, Plan, chat turn: process the reply   */
+ AI_REPLY_COMPLETE,   /* Complete: review and insert                 */
+ AI_REPLY_FINISH      /* a run that ended in its callback: wrap up   */
+};
+
 /* A "yes" to the question about a file with several names, kept for the rest
    of the run.  It belongs to the file and the number of names it had when the
    user answered, not to a path: a name that is added afterwards, or the same
@@ -9689,9 +9701,10 @@ struct ai_async_op {
                                 allowed this run to write (ai_agent_names_need_asking) */
  int      linked_yes_n;
  int      paused;            /* skip the spinner while a modal (approval) is up */
- int      ready;             /* the reply is complete but a dialog was open when
-                                it landed: it waits for the editor's key loop   */
- void   (*deliver)(ai_async_op *op);  /* the done path to run once it is idle    */
+ int      ready;             /* the reply is complete and kept: it is delivered at the
+                                key loop's turn, never inside the callback that
+                                saw it end                                      */
+ int      reply_kind;        /* which done path delivers it (enum ai_done_path)  */
  int    (*process)(ai_async_op *op, char *reply);  /* 0=continue 1=done -1=abort */
  void   (*finish)(ai_async_op *op);                /* finalize (apply, save)     */
  void    *ud;               /* op-specific payload (proposals, scope, ...)      */
@@ -10515,96 +10528,138 @@ static void ai_op_drop_stale(ai_async_op *op, const char *prefix)
  ai_op_free(op);
 }
 
-/* ---- a reply that lands behind a dialog waits for the editor ----------------
+/* ---- a reply is delivered at the key loop's turn ----------------------------
  * The fd-loop that completes a reply is pumped from inside the key read of
- * every dialog, prompt, picker and the file manager, not only from the
- * editor's own key loop.  Running the review or the apply from there stacked
- * the hunk box over the open dialog and read the next key the user typed into
- * that dialog as a review key (an "a" meant for a task description applied
- * the whole edit unseen).  So a finished reply is handed over only when the
- * editor is idle; otherwise it is held, stream closed, and the editor's key
- * loop delivers it before it waits for the next key. */
+ * every dialog, prompt, picker and the file manager, and a done path opens
+ * the review, the approval or the diff box, which read keys.  Run from the
+ * callback that saw the reply end, such a box would stack over an open dialog
+ * and read the next key the user typed into that dialog as its answer (an
+ * "a" meant for a task description applied the whole edit unseen), or take
+ * the screen from a replay.  So a finished reply is never delivered where it
+ * landed: it is kept, stream closed, and the key loop's turn delivers it
+ * between two keys, after every key already typed has been handled. */
 
 /**
- * ai_op_hold_reply - Keep a finished reply until the editor is idle again.
- * @op: the task whose reply is complete; @deliver: its done path.
+ * ai_op_hold_reply - Keep a finished reply for the key loop's turn.
+ * @op: the task whose reply is complete; @kind: its done path;
+ * @idle: whether the editor was idle when the reply landed.
  *
- * The user sees the spinner line change to "reply ready" and keeps using the
- * dialog undisturbed; the review opens by itself once the dialog closes.  The
- * stream is closed here, so the done path later finds nothing left to read,
- * and Esc-cancel or closing the target window meanwhile drops the reply the
- * usual way, since the task stays the running one until it is delivered.
+ * When a dialog is open the user sees the spinner line change to "reply
+ * ready" and keeps using the dialog undisturbed; the review opens by itself
+ * once the dialog closes.  When the editor is idle nothing is said: the box
+ * opens at the next turn.  The stream is closed here, so the done path later
+ * finds nothing left to read, and Esc-cancel or closing the target window
+ * meanwhile drops the reply the usual way, since the task stays the running
+ * one until it is delivered.
  */
-static void ai_op_hold_reply(ai_async_op *op, void (*deliver)(ai_async_op *op))
+static void ai_op_hold_reply(ai_async_op *op, enum ai_done_path kind, int idle)
 {
  FENSTER *wf = ai_pane_existing(op->cn);   /* never open the pane under a dialog */
  char line[120];
- const char *kind = op->kind ? op->kind : "task";
+ const char *what = op->kind ? op->kind : "task";
  ai_op_stream_close(op);
  op->ready = 1;
- op->deliver = deliver;
+ op->reply_kind = kind;
  op->paused = 1;                        /* no spinner: the wait is not the model's */
- snprintf(line, sizeof line, "[AI %s] reply ready - shown when the dialog closes", kind);
+ if (idle || kind == AI_REPLY_FINISH) {   /* a run's end already said its line */
+  wpe_ai_trace("%s reply kept for the turn", what);
+  return;
+ }
+ snprintf(line, sizeof line, "[AI %s] reply ready - shown when the dialog closes", what);
  if (wf)
   ai_pane_set_last_as(wf, line, AI_ROLE_MACHINERY);
  /* This text has taken the waiting line's row, so the row is no longer the
     task's to remove when it ends: the transcript keeps the note that the
     reply waited for the user's dialog, as it keeps every other line. */
  op->spin.open = 0;
- wpe_ai_trace("%s reply held (dialog open)", kind);
+ wpe_ai_trace("%s reply held (dialog open)", what);
 }
 
+static void ai_ready_deliver(ai_async_op *op);
+static void ai_edit_deliver(ai_async_op *op);
+static void ai_conv_on_reply(ai_async_op *op);
+static void ai_complete_deliver(ai_async_op *op);
+static void ai_conv_finish(ai_async_op *op);
+
 /**
- * ai_op_deliver_held - Run the done path of a reply that was held.
- * @op: a task with a held reply, now that the editor is idle.
+ * ai_op_deliver_held - Run the done path of a kept reply, once.
+ * @op: a task with a kept reply, at the key loop's turn.
  *
  * From here on the task behaves exactly as if its reply had just landed: the
  * review box opens (Edit, Multi-file, Complete), the next agent turn runs.
+ * The reply is marked taken before the path runs, so it is never delivered
+ * twice.
  */
 static void ai_op_deliver_held(ai_async_op *op)
 {
- void (*deliver)(ai_async_op *op) = op->deliver;
+ int kind = op->reply_kind;
  op->ready = 0;
- op->deliver = NULL;
+ op->reply_kind = AI_REPLY_NONE;
  wpe_ai_trace("%s reply delivered", op->kind ? op->kind : "task");
- deliver(op);
+ if (kind == AI_REPLY_READY)
+  ai_ready_deliver(op);
+ else if (kind == AI_REPLY_EDIT)
+  ai_edit_deliver(op);
+ else if (kind == AI_REPLY_CONV)
+  ai_conv_on_reply(op);
+ else if (kind == AI_REPLY_COMPLETE)
+  ai_complete_deliver(op);
+ else if (kind == AI_REPLY_FINISH)
+  ai_conv_finish(op);
 }
 
 /**
- * ai_deliver_held_reply - Deliver a held reply now that the editor is idle.
- * @data: unused; the reply is the running task's, if it still has one.
+ * ai_reply_turn - Deliver a kept reply at the key loop's turn.
+ * @data: the generation of the task whose reply it is, not its address.
  *
- * The screen's owner runs this once the editor is back in its key loop,
- * the one point that is certainly outside every dialog's own key loop.  A
- * reply held behind a dialog opens its review here, before the user's next
- * keystroke, so that keystroke can never be mistaken for a review key.  A
- * reply dropped meanwhile (Esc, the window closed) is not there any more.
+ * The screen's owner runs this between two keys, after every key already
+ * typed was handled, so a key typed in the gap is never the review's answer.
+ * A reply whose task was cancelled (Esc) or whose window was closed meanwhile
+ * is not there any more, even when a later task has the same address.
  */
-static void ai_deliver_held_reply(void *data)
+static void ai_reply_turn(void *data)
 {
- ai_async_op *op = g_ai_op;
- (void)data;
+ ai_async_op *op = ai_op_of_gen((unsigned long)(uintptr_t)data);
  if (!op || !op->ready)
   return;
  ai_op_deliver_held(op);
 }
 
 /**
- * ai_op_reply_complete - A task's reply is complete: finish now or hold it.
- * @op: the task; @deliver: its done path (review, apply, next turn).
+ * ai_turn_refused - A step could not be kept for the turn: end the task, saying so.
+ * @op: the running task.
  *
- * Called from the stream callback the moment the backend is done.  With the
- * editor idle this is the ordinary immediate finish; with a dialog open the
- * reply is held and shown by the screen's owner when the dialog closes.
+ * The queue of the turn is full.  The task ends with a line on its pane, so
+ * the user is never left waiting for a step that nothing will run.
  */
-static void ai_op_reply_complete(ai_async_op *op, void (*deliver)(ai_async_op *op))
+static void ai_turn_refused(ai_async_op *op)
 {
- if (wpe_paint_idle()) {
-  deliver(op);
+ wpe_ai_trace("step refused by the turn");
+ if (e_window_is_open(op->cn, op->f))
+  ai_pane(op->f, "[AI] the next step could not be shown: the editor is busy", AI_ROLE_ERROR, 0);
+ wpe_ai_cancel();
+}
+
+/**
+ * ai_op_reply_complete - A task's reply is complete: keep it for the turn.
+ * @op: the task; @kind: its done path (review, apply, next turn).
+ *
+ * Called from the stream callback the moment the backend is done.  Nothing of
+ * the task runs here: the reply is kept, and the key loop's turn delivers it,
+ * so the box it opens never starts inside a callback.  A reply that cannot be
+ * kept for the turn ends the task with a line saying so, as a reply the user
+ * would have lost without a word.
+ */
+static void ai_op_reply_complete(ai_async_op *op, enum ai_done_path kind)
+{
+ void *gen = (void *)(uintptr_t)op->gen;
+ if (op->ready) {
+  wpe_ai_trace("reply already kept");
   return;
  }
- ai_op_hold_reply(op, deliver);
- wpe_paint_request(ai_deliver_held_reply, NULL, "the assistant's reply");
+ ai_op_hold_reply(op, kind, wpe_paint_idle());
+ if (wpe_paint_at_turn(ai_reply_turn, gen, "the assistant's reply") == WPE_PAINT_REFUSED)
+  ai_turn_refused(op);
 }
 
 /* ---- request queue (stack depth 1) ------------------------------------------
@@ -10981,7 +11036,7 @@ static void ai_ready_profiled(int window, const char *why, void *ud)
  w->profile = NULL;
  if (!w->profile_fallback && ai_ready_fallback_step(op) == AI_READY_STEP_WAITS)
   return;                           /* the fallback model's window is being read */
- ai_op_reply_complete(op, ai_ready_deliver);
+ ai_op_reply_complete(op, AI_REPLY_READY);
 }
 
 /**
@@ -11021,7 +11076,7 @@ static void ai_ready_listed(int n, char **names, const char *why, void *ud)
  wpe_ai_trace("model chosen=%d %s", w->ready, w->ready ? e_ai_model : w->why);
  if (w->ready && ai_ready_profile_step(op) == AI_READY_STEP_WAITS)
   return;                           /* the model's window is being read */
- ai_op_reply_complete(op, ai_ready_deliver);
+ ai_op_reply_complete(op, AI_REPLY_READY);
 }
 
 /**
@@ -11065,12 +11120,12 @@ static void ai_ready_reached(int ok, const char *why, void *ud)
  if (!ok) {
   w->unreachable = 1;
   snprintf(w->why, sizeof w->why, "%s", why ? why : "");
-  ai_op_reply_complete(op, ai_ready_deliver);
+  ai_op_reply_complete(op, AI_REPLY_READY);
   return;
  }
  if (ai_ready_model_step(op) == AI_READY_STEP_WAITS)
   return;                           /* the listing goes on; the line now says so */
- ai_op_reply_complete(op, ai_ready_deliver);
+ ai_op_reply_complete(op, AI_REPLY_READY);
 }
 
 /**
@@ -11665,7 +11720,7 @@ static void ai_edit_fd_cb(int fd, void *data)
  if (done) {
   ai_op_capture_failure(op);                /* before the stream goes */
   ai_op_capture_usage(op);
-  ai_op_reply_complete(op, ai_edit_deliver);
+  ai_op_reply_complete(op, AI_REPLY_EDIT);
   return;
  }
  ai_stream_watch(op->fd, op->st, ai_edit_fd_cb, op);
@@ -12626,7 +12681,7 @@ static void ai_conv_fd_cb(int fd, void *data)
  if (done) {
   ai_op_capture_failure(op);        /* before stream_close */
   ai_op_capture_usage(op);
-  ai_op_reply_complete(op, ai_conv_on_reply);
+  ai_op_reply_complete(op, AI_REPLY_CONV);
   return;
  }
  ai_stream_watch(op->fd, op->st, ai_conv_fd_cb, op);
@@ -13158,7 +13213,7 @@ static void ai_complete_fd_cb(int fd, void *data)
  if (done) {
   ai_op_capture_failure(op);
   ai_op_capture_usage(op);
-  ai_op_reply_complete(op, ai_complete_deliver);
+  ai_op_reply_complete(op, AI_REPLY_COMPLETE);
   return;
  }
  ai_stream_watch(op->fd, op->st, ai_complete_fd_cb, op);
