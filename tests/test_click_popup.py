@@ -130,6 +130,52 @@ def _list_and_containment(tmp_path, clicks_on):
         srv.shutdown()
 
 
+def _tap(s, x, y):
+    """A tap: the press and the release in one read."""
+    s.key((SGR_PRESS % (0, x + 1, y + 1)) + ("\033[<0;%d;%dm" % (x + 1, y + 1)), delay=SETTLE)
+
+
+def _slow_click(s, x, y):
+    """The same click as two reads, the press held a moment."""
+    _click(s, x, y, gap=SETTLE)
+
+
+def _after_row_click(tmp_path, tag, opener, pattern, click):
+    folder = tmp_path / tag
+    folder.mkdir()
+    with WpeSession(str(folder), SEED, rows=ROWS, cols=COLS, env_extra=ENV) as s:
+        before = s.display(drain=0.3)
+        s.key(opener, delay=0.6)
+        shown = s.display(drain=0.3)
+        for y in range(2, len(shown)):
+            hit = re.search(pattern, shown[y])
+            if hit and shown[y] != before[y]:
+                click(s, hit.start() + 1, y)
+                return _shown(s, tag)
+    raise AssertionError("no row %r in the menu" % pattern)
+
+
+# What each shape of dropdown has: the bar's own menus, and the dropdown that
+# hangs from a prefix key (the assistant's Alt-A menu) and has no bar entry.
+TAP_ROWS = [
+    ("\033f", r"Save As"),          # a bar dropdown, a row that opens a dialog
+    ("\033o", r"AI "),              # a bar dropdown, a row below the first
+    ("\033w", r"Tile"),             # a bar dropdown, a row that acts at once
+    ("\033a", r"Permissions"),      # the prefix dropdown
+]
+
+
+# @scenario SC-box-04
+@pytest.mark.parametrize("opener,pattern", TAP_ROWS)
+def test_a_tap_on_a_dropdown_row_runs_the_row_pressed(tmp_path, opener, pattern):
+    # Press and release in one read left no step of the held button to name
+    # the row, and the first row of the menu ran instead.
+    tapped = _after_row_click(tmp_path, "tapped", opener, pattern, _tap)
+    slow = _after_row_click(tmp_path, "slowly", opener, pattern, _slow_click)
+    assert not _differences(tapped, slow), \
+        "a tap ran another row than a slow click: %r" % _differences(tapped, slow)[:4]
+
+
 # @scenario SC-box-04
 def test_the_third_click_over_containment_goes_with_the_second(tmp_path):
     row = _list_and_containment(tmp_path, lambda s, x, y, fr: _clicks(s, x, y, 3))

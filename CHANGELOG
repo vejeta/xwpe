@@ -71,6 +71,9 @@ Bugs fixed in 1.6.x:
   and its Enable row.  A list the rows below the field cannot hold opens above
   it, a long list is cut to the room beside the field and scrolls, and a
   terminal that has taken a new size puts the list back at the field.
+* A quick tap on a row of a dropdown menu on the terminal, the press and the
+  release in one read, ran the first row of the menu (Save As opened the File
+  Manager).  The row that was pressed is the one that runs.
 * The second click of a double click that closed a menu, a list, a message or
   a dialog no longer lands on what that popup covered: over the Containment
   marks it changed a safety setting, over Ok or Cancel it closed the dialog.

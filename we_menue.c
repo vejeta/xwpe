@@ -716,7 +716,13 @@ static int WpeSubmenuReleasePlace(WpeSubmenuTrack *t)
   {
     /* no bar menu has a divider today; a dropdown that gains one keeps it open */
     if(WpeSubmenuRowSelectable(t->fopt, e_mouse.y - t->ya - 1))
+    {
+      /* a tap lets go in the read that pressed: no step of the hold named
+         the row, so the row let go on is the one that runs, not the one
+         highlighted when the dropdown opened */
+      WpeSubmenuTrackRow(t);
       return(WPE_FOLLOW_ACCEPT);
+    }
     return(WPE_FOLLOW_STAY);
   }
   if(e_mouse.y == 0)
