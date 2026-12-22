@@ -851,6 +851,10 @@ static int ai_pane_unit_cols(const char *s, int avail, int col, int *cols)
 
  if ((unsigned char)*s < ' ' || avail < 1)
   return ai_pane_glyph_cols(s, col, cols);
+ if ((unsigned char)*s < WPE_SHOWN_DEL && (avail < 2 || (unsigned char)s[1] < 0x80)) {
+  *cols = 1;                             /* a plain ASCII letter: no mark can follow it */
+  return 1;
+ }
  shown = wpe_shown_unit((const unsigned char *)s, avail);
  if (shown.kind == WPE_SHOWN_ESCAPE) {      /* a byte that is no character: its \xnn */
   *cols = shown.cells;
