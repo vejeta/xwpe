@@ -118,9 +118,13 @@ group_pgid() {
 # group_running PGID - the processes of the group PGID that are still running,
 # PID and command name only.  A zombie has ended: only its parent's reaping
 # is left, and a member that outlived its parent is reaped by whoever
-# inherits it.
+# inherits it.  One -o for each keyword: BSD ps reads "-o a=,b=" as the one
+# keyword "a=,b=".  A ps that answers nothing at all (it always lists itself)
+# did not look, so the status is 2 and the group is not "gone".
 group_running() {
-	ps -A -o pid=,pgid=,state=,comm= 2>/dev/null |
+	all_ps=$(ps -A -o pid= -o pgid= -o state= -o comm= 2>/dev/null)
+	[ -n "$all_ps" ] || return 2
+	printf '%s\n' "$all_ps" |
 		awk -v g="$1" '$2 == g && $3 !~ /^Z/ { print $1, $4 }'
 }
 
@@ -129,7 +133,9 @@ group_running() {
 tree_left() {
 	[ -s "$flag/pgid" ] || return 1
 	read -r left_pgid < "$flag/pgid"
-	[ -n "$(group_running "$left_pgid")" ]
+	left_now=$(group_running "$left_pgid")
+	[ $? -eq 2 ] && return 0
+	[ -n "$left_now" ]
 }
 
 # group_probe STARTER... - a child that STARTER runs leads a process group of

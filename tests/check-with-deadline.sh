@@ -153,8 +153,9 @@ command_gone() {
 child_running() {
 	kill -0 "$1" 2>/dev/null || return 1
 	state=$(ps -p "$1" -o state= 2>/dev/null | awk 'NR == 1 { print $1 }')
+	# kill -0 found it: an empty answer of ps is not "gone".
 	case $state in
-	"" | Z*) return 1 ;;
+	Z*) return 1 ;;
 	esac
 	return 0
 }
@@ -304,8 +305,8 @@ case $OUT in
 		fail "row 6 (group mode, child ignores TERM): the child (pid $CHILD) outlived the pause after its leader ended"
 		# What the wrapper's own listing says about the group, whole, so
 		# a system whose ps refuses a keyword or an option shows it here.
-		echo "ps -p: $(ps -p "$CHILD" -o pid=,pgid=,state=,comm= 2>&1 | tr '\n' '|')"
-		echo "ps -A: $(ps -A -o pid=,pgid=,state=,comm= 2>&1 | awk -v c="$CHILD" 'NR <= 3 || $1 == c' | tr '\n' '|')"
+		echo "ps -p: $(ps -p "$CHILD" -o pid= -o pgid= -o state= -o comm= 2>&1 | tr '\n' '|')"
+		echo "ps -A: $(ps -A -o pid= -o pgid= -o state= -o comm= 2>&1 | awk -v c="$CHILD" 'NR <= 3 || $1 == c' | tr '\n' '|')"
 		kill -KILL "$CHILD" 2>/dev/null
 	fi
 	;;
@@ -361,6 +362,46 @@ else
 		fail "row 8 (group mode, signals): the command started with a signal ignored: $OUT" ;;
 	esac
 fi
+
+# Row 9.  A ps that answers nothing is not "gone".  The wrapper must not read
+# an empty listing as a group with no member: the child that ignores TERM
+# still gets KILL after the pause, and the command still ends 124.
+mkdir "$DIR/bin9"
+for tool in sh awk mktemp dirname sleep rm cat kill setsid; do
+	[ -n "$(command -v "$tool")" ] && ln -s "$(command -v "$tool")" "$DIR/bin9/$tool"
+done
+REAL_PS=$(command -v ps)
+printf '#!/bin/sh\ncase " $* " in *" -A "*) exit 0 ;; esac\nexec %s "$@"\n' "$REAL_PS" > "$DIR/bin9/ps"
+chmod +x "$DIR/bin9/ps"
+GCPID9=$DIR/gcpid9
+INNER9=$DIR/inner9
+cat > "$INNER9" <<EOF
+trap '' TERM  # workdir: a test child that must ignore TERM
+echo \$\$ > '$GCPID9'
+exec sleep 30
+EOF
+# The output goes to a file: a child that outlives the pause would hold a
+# pipe and keep $(...) waiting until it ended by itself.
+PATH=$DIR/bin9 WITH_DEADLINE_GROUP=1 WITH_DEADLINE_GRACE=1 \
+	/bin/sh "$SCRIPT" 1 /bin/sh -c "/bin/sh '$INNER9' & exec sleep 30" > "$DIR/out9" 2>&1
+RC=$?
+OUT=$(cat "$DIR/out9")
+CHILD=$(cat "$GCPID9" 2>/dev/null)
+case $OUT in
+*"NO PROCESS GROUP"*)
+	echo "SKIP: row 9 (ps answers nothing): no process group here"
+	[ -n "$CHILD" ] && kill -KILL "$CHILD" 2>/dev/null
+	;;
+*)
+	[ "$RC" -eq 124 ] || fail "row 9 (ps answers nothing): exit status $RC, wanted 124: $OUT"
+	if [ -z "$CHILD" ]; then
+		fail "row 9 (ps answers nothing): the child never started"
+	elif child_running "$CHILD"; then
+		fail "row 9 (ps answers nothing): the child (pid $CHILD) outlived the pause after its leader ended"
+		kill -KILL "$CHILD" 2>/dev/null
+	fi
+	;;
+esac
 
 if [ "$BAD" -eq 0 ]; then
 	echo "PASS: with-deadline.sh ends a hung command (124, TIMEOUT line, gone) at the deadline, waits the pause only for a command that ignores TERM, keeps a normal status, $GROUP_ROW"
