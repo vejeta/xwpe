@@ -89,11 +89,16 @@ static int g_ptr_btn;             /* currently-held xwpe button mask      */
    keeps its ButtonPress events in the order the server sent them.  A code is
    -bit for a press or WPE_SCROLL_UP / WPE_SCROLL_DOWN for a wheel step; the
    cell and the modifiers are those of the moment it was heard, so a click
-   and a wheel step in one dispatch each act where they were made.  When the
-   queue is full the newest event is dropped (and traced): the oldest were
-   made first and the user's earlier gestures are the ones he is waiting
-   on. */
-#define WL_PTR_FIFO_MAX 16
+   and a wheel step in one dispatch each act where they were made.  The queue
+   grows from WL_PTR_FIFO_START events by doubling, up to WL_PTR_FIFO_MAX, as
+   the key queue does (we_wlkeys.c) and Xlib's own queue does: a wheel rolled
+   or a mouse clicked faster than the editor reads keeps every gesture, and
+   the view a burst scrolls is the view the same gestures one after the other
+   scroll.  At the ceiling, or when the system gives no block, the newest
+   event is dropped (and traced): the oldest were made first and the user's
+   earlier gestures are the ones he is waiting on. */
+#define WL_PTR_FIFO_START 16
+#define WL_PTR_FIFO_MAX 1024
 typedef struct WlPtrEvent
 {
  int code;
@@ -102,9 +107,18 @@ typedef struct WlPtrEvent
  long keys_ahead;                 /* keys accepted before it: it is read once
                                      that many have left the key queue */
 } WlPtrEvent;
-static WlPtrEvent g_ptr_fifo[WL_PTR_FIFO_MAX];
+static WlPtrEvent *g_ptr_fifo;    /* the waiting events, oldest at the head  */
+static int g_ptr_fifo_capacity;   /* events the block g_ptr_fifo is holds    */
 static int g_ptr_fifo_head;       /* index of the oldest event */
 static int g_ptr_fifo_count;      /* events waiting */
+
+/**
+ * wl_ptr_fifo_slot - The block index of the event @at places from the oldest.
+ */
+static int wl_ptr_fifo_slot(int at)
+{
+ return (g_ptr_fifo_head + at) % g_ptr_fifo_capacity;
+}
 
 /**
  * wl_ptr_fifo_clear - Forget every click and wheel step not yet taken.
@@ -119,21 +133,59 @@ static void wl_ptr_fifo_clear(void)
 }
 
 /**
+ * wl_ptr_fifo_next_capacity - The size the queue grows to from its present
+ * one.
+ */
+static int wl_ptr_fifo_next_capacity(void)
+{
+ if (g_ptr_fifo_capacity == 0)
+  return WL_PTR_FIFO_START;
+ return g_ptr_fifo_capacity * 2;
+}
+
+/**
+ * wl_ptr_fifo_grow - Make room for one more click or wheel step.
+ *
+ * Copies the waiting events, oldest first, to the front of a bigger block.
+ * Return: 1 when there is room now, 0 at the ceiling or when the system
+ * refused the block (the queue is then as it was).
+ */
+static int wl_ptr_fifo_grow(void)
+{
+ WlPtrEvent *bigger;
+ int want = wl_ptr_fifo_next_capacity();
+ int i;
+
+ if (want > WL_PTR_FIFO_MAX)
+  return 0;
+ bigger = malloc((size_t)want * sizeof *bigger);
+ if (bigger == NULL)
+  return 0;
+ for (i = 0; i < g_ptr_fifo_count; i++)
+  bigger[i] = g_ptr_fifo[wl_ptr_fifo_slot(i)];
+ free(g_ptr_fifo);
+ g_ptr_fifo = bigger;
+ g_ptr_fifo_capacity = want;
+ g_ptr_fifo_head = 0;
+ return 1;
+}
+
+/**
  * wl_ptr_fifo_push - Keep a click or wheel step behind those already heard.
  * @ev: the event, with the cell and modifiers it was made with.
  *
- * What the user gets: two gestures that reach the editor in one dispatch (a
- * click and a wheel step, two wheel steps) are both acted on, in order.
- * When WL_PTR_FIFO_MAX events are waiting the new one is dropped.
+ * What the user gets: the gestures that reach the editor in one dispatch (a
+ * click and a wheel step, a wheel rolled flat out) are all acted on, in
+ * order.  Past WL_PTR_FIFO_MAX waiting events the new one is dropped.
  */
 static void wl_ptr_fifo_push(const WlPtrEvent *ev)
 {
- if (g_ptr_fifo_count >= WL_PTR_FIFO_MAX)
+ if (g_ptr_fifo_count == g_ptr_fifo_capacity && !wl_ptr_fifo_grow())
  {
   WPE_TRACE("wayland", "pointer queue full: dropped code=%d\n", ev->code);
   return;
  }
- g_ptr_fifo[(g_ptr_fifo_head + g_ptr_fifo_count) % WL_PTR_FIFO_MAX] = *ev;
+ g_ptr_fifo[wl_ptr_fifo_slot(g_ptr_fifo_count)] = *ev;
  g_ptr_fifo_count++;
 }
 
@@ -147,8 +199,8 @@ static int wl_ptr_fifo_pop(WlPtrEvent *ev)
 {
  if (g_ptr_fifo_count == 0)
   return 0;
- *ev = g_ptr_fifo[g_ptr_fifo_head];
- g_ptr_fifo_head = (g_ptr_fifo_head + 1) % WL_PTR_FIFO_MAX;
+ *ev = g_ptr_fifo[wl_ptr_fifo_slot(0)];
+ g_ptr_fifo_head = wl_ptr_fifo_slot(1);
  g_ptr_fifo_count--;
  e_mouse.x = ev->x;
  e_mouse.y = ev->y;
@@ -166,9 +218,21 @@ static int wl_ptr_fifo_presses(void)
  int i, n = 0;
 
  for (i = 0; i < g_ptr_fifo_count; i++)
-  if (g_ptr_fifo[(g_ptr_fifo_head + i) % WL_PTR_FIFO_MAX].code < 0)
+  if (g_ptr_fifo[wl_ptr_fifo_slot(i)].code < 0)
    n++;
  return n;
+}
+
+/**
+ * wl_ptr_fifo_end - Give the queue's block back, at the display's end.
+ */
+static void wl_ptr_fifo_end(void)
+{
+ free(g_ptr_fifo);
+ g_ptr_fifo = NULL;
+ g_ptr_fifo_capacity = 0;
+ g_ptr_fifo_head = 0;
+ g_ptr_fifo_count = 0;
 }
 
 /**
@@ -203,7 +267,7 @@ static int wl_ptr_fifo_due(void)
  if (g_ptr_fifo_count == 0)
   return 0;
  wpe_wlkeys_counts(&added, &taken, &refused, &dropped);
- return taken + dropped >= g_ptr_fifo[g_ptr_fifo_head].keys_ahead;
+ return taken + dropped >= g_ptr_fifo[wl_ptr_fifo_slot(0)].keys_ahead;
 }
 static unsigned long g_ptr_events; /* pointer events heard so far: a held
                                       button's wait compares it before and
@@ -2020,6 +2084,7 @@ static void wl_teardown(void)
  if (WpeWl.display)       wl_display_disconnect(WpeWl.display);
  g_wl_conn_armed = 0;
  wpe_wlkeys_end();
+ wl_ptr_fifo_end();
  memset(&WpeWl, 0, sizeof WpeWl);
  wpe_wlframe_forget_buffer();
 }

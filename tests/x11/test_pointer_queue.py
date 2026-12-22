@@ -29,6 +29,9 @@ GATHER_KEY = "Left"               # harmless at the first column: it only
                                   # tells the row the events are queued
 MARK = "zq"
 SETTLE_S = 20
+BURST_STEPS = 20                  # a wheel rolled flat out while the editor
+                                  # reads nothing: more gestures than a queue
+                                  # of a fixed small size keeps
 
 
 def _first_text_row(image):
@@ -54,6 +57,19 @@ def _wait_first_row(xwpe, reference, what):
 def _wait_first_row_moved(xwpe, reference, what):
     """Wait until the view's first text row is not the one in @reference."""
     wait_for(lambda: not _same(_first_row_now(xwpe), reference), what, SETTLE_S)
+
+
+def _scroll_steps_one_at_a_time(xwpe, direction, steps):
+    """Scroll @steps wheel steps towards @direction, each one waited for, and
+    give the first text row the view ends on.  One step at a time is what a
+    user's slowest roll is, so the row the burst is measured against is the
+    view those very steps give, whatever a display keeps of a faster roll."""
+    for _ in range(steps):
+        before = _first_row_now(xwpe)
+        xwpe.wheel(direction, count=1, px=WHEEL_AT[0], py=WHEEL_AT[1], delay=0.2)
+        _wait_first_row_moved(xwpe, before,
+                              "one wheel step to scroll the view %s" % direction)
+    return _first_row_now(xwpe)
 
 
 def _mark_line(xwpe):
@@ -96,6 +112,25 @@ def test_two_wheel_steps_in_one_dispatch_scroll_twice(xwpe):
                                  delay=0.2))
     _wait_first_row(xwpe, two_steps,
                     "two wheel steps heard together to scroll two steps")
+
+
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_every_wheel_step_of_a_long_burst_in_one_dispatch_scrolls(xwpe):
+    """A wheel rolled flat out while the editor read nothing: every one of the
+    steps scrolls, as the same steps one after the other do.  Red when the
+    display keeps only a fixed small number of the gestures of one dispatch
+    and forgets the rest: the view stays short of the one the slow roll gave,
+    and the cursor the editor drags back into that view lands on another
+    line."""
+    top = _first_row_now(xwpe)
+    rolled = _scroll_steps_one_at_a_time(xwpe, "down", BURST_STEPS)
+    _scroll_steps_one_at_a_time(xwpe, "up", BURST_STEPS)
+    _wait_first_row(xwpe, top, "the view to be back at the top")
+    _held_with_a_gathering_key(
+        xwpe, lambda: xwpe.wheel("down", count=BURST_STEPS, px=WHEEL_AT[0],
+                                 py=WHEEL_AT[1], delay=0.2))
+    _wait_first_row(xwpe, rolled,
+                    "every wheel step of the burst to scroll the view")
 
 
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)

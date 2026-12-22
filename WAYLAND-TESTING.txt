@@ -253,6 +253,14 @@ things the emulated pipeline does not cover:
       counting of a refusal is asserted at the C level by tests/test_wlkeys.c,
       and a burst that is kept whole by tests/x11/test_key_burst.py and its
       Wayland twin.
+  [ ] Gestures past the pointer queue's ceiling: stop the editor (kill -STOP)
+      and roll the wheel more than 1024 notches, then continue it.  The first
+      1024 steps scroll in order and the rest are dropped, traced as "pointer
+      queue full" under XWPE_TRACE.  A burst the queue keeps whole scrolls
+      the view as far as the same steps one after the other: 20 of them are
+      asserted by tests/x11/test_pointer_queue.py and its Wayland twin.  Not
+      automated past the ceiling: no fault variable refuses a growth of this
+      queue yet, so no row can force a refusal.
   - A language server's answer kept for the key loop's turn while the window
     is resized (tests/x11/test_lsp_turn_gap.py, the resize row): under the
     X11 suite's window manager the window keeps its size, so the row only

@@ -1904,6 +1904,15 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* Native Wayland keeps a wheel rolled, or a mouse clicked, faster than the
+  editor reads.  The clicks and wheel steps that reach the editor together
+  wait in a queue that grows as they come, up to 1024 of them, the way the
+  queue of typed keys grows; before, the 17th gesture of one burst was
+  dropped, so a wheel rolled flat out while the editor was busy scrolled the
+  view less far than the same roll step by step, and the cursor the editor
+  then brings back into that view landed on another line.  Rows:
+  tests/x11/test_pointer_queue.py and its Wayland twin.
+
 * A mistyped assistant answer timeout no longer changes how long the editor
   waits for a model.  `AIAnswerTimeout` in xwperc and `XWPE_AI_TIMEOUT` for
   one session are read as whole seconds from 1 to 86400 (a day), the way
@@ -2126,8 +2135,9 @@ Changes
 * Native Wayland keeps every click and wheel step it hears, in order.  Two
   gestures that reached the editor together (two wheel steps, or a click and
   a wheel step) used to leave only the last one; now each is acted on, the
-  click at the cell where it was made, as under X11.  Up to 16 are kept; a
-  17th heard before the editor has taken the earlier ones is dropped.  A
+  click at the cell where it was made, as under X11.  The queue grows as the
+  gestures come, up to 1024 of them; past that a newer gesture is dropped
+  while the earlier ones wait.  A
   press of another button or a wheel step that is waiting when a held button
   is waited on is dropped, as under X11, and a click heard while the screen
   repaints is no longer lost.  A wheel notch is one step however many scroll
