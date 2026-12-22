@@ -29,6 +29,11 @@
   {"id": "SC-session-end-26", "requirement": "A message on its way keeps the session, a lost one ends it and every later message is refused, and its table is failed from the loop, not inside the send", "layer": "c-unit", "test": "test_sessend", "status": "new"},
   {"id": "SC-session-end-27", "requirement": "A nested loop pass inside the drain does not deliver the tell of the end that drain belongs to", "layer": "c-unit", "test": "test_sessend", "status": "new"},
   {"id": "SC-session-end-28", "requirement": "A signal that arrives while the drain runs is noted, not taken: the end of the output the drain met wins, and the cause the end was entered with stays otherwise", "layer": "c-unit", "test": "test_sessend", "status": "new"},
-  {"id": "SC-session-end-29", "requirement": "A close asked inside a continuation of the table's own failure waits for the loop: the session's memory stays, the table is failed once, no host is told, and the loop gives the memory back", "layer": "c-unit", "test": "test_sessend", "status": "new"}
+  {"id": "SC-session-end-29", "requirement": "A close asked inside a continuation of the table's own failure waits for the loop: the session's memory stays, the table is failed once, no host is told, and the loop gives the memory back", "layer": "c-unit", "test": "test_sessend", "status": "new"},
+  {"id": "SC-session-end-30", "requirement": "A loop pass run inside the table's failure does not tell the host while the session's own call is on the stack", "layer": "c-unit", "test": "test_sessend", "status": "new"},
+  {"id": "SC-session-end-31", "requirement": "A message handed over while the drain runs is refused whatever the write answered, and the session reads as over", "layer": "c-unit", "test": "test_sessend", "status": "new"},
+  {"id": "SC-session-end-32", "requirement": "A close asked between enter and leave waits for the loop, which gives the memory back after the leave", "layer": "c-unit", "test": "test_sessend", "status": "new"},
+  {"id": "SC-session-end-33", "requirement": "A close asked inside the failure a lost message owed waits for the loop: the owed failure runs with an owner call on the stack", "layer": "c-unit", "test": "test_sessend", "status": "new"},
+  {"id": "SC-session-end-34", "requirement": "A stop, a release or a close the loop finishes fails the table a lost message still owed, once, with the cause it was owed with", "layer": "c-unit", "test": "test_sessend", "status": "new"}
  ]
 }

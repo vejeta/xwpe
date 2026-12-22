@@ -69,7 +69,7 @@ typedef struct {
     an engine call was on the stack is finished here, from the loop, and not
     inside the call.  NULL for a client that never closes from inside one of
     its own continuations; a client that does must set it, or the session's
-   memory is never given back. */
+    memory is never given back. */
  void (*closed)(void *session);
 } WpeSessEndOps;
 

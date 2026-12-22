@@ -1076,6 +1076,7 @@ static int test_a_close_asked_inside_a_continuation_waits_for_the_loop(void)
    reaps the session in its tell would free it under fail_all.  The tell comes
    from a later pass, with no owner call on the stack.
    Breaks when: sessend_tell_owed serves an end whose depth is above 0. */
+/* @scenario SC-session-end-30 */
 static int test_a_pass_inside_fail_all_does_not_tell_under_the_call(void)
 {
  test_session *s = session_new(&session_ops);
@@ -1124,6 +1125,7 @@ static int test_a_pass_inside_fail_all_does_not_tell_under_the_call(void)
    loop finishes does the same and not what a stop tells.
    Breaks when: wpe_sessend_stop, wpe_sessend_release or
    sessend_close_from_loop leaves an owed failure behind. */
+/* @scenario SC-session-end-34 */
 static int test_a_stop_or_release_fails_the_table_a_lost_message_owed(void)
 {
  test_session *stopped = session_new(&session_ops);
@@ -1143,6 +1145,12 @@ static int test_a_stop_or_release_fails_the_table_a_lost_message_owed(void)
  wpe_sessend_wrote(&stopped->end, WPE_FD_WRITE_CLOSED);
  wpe_sessend_mute(&stopped->end);
  wpe_sessend_stop(&stopped->end);
+ if (fails_seen != 1 || fail_why_seen != E_D_REQ_GONE)
+ {
+  printf("FAIL: S-11: a stop left the table a lost message owed unfailed (%d times, %d)\n",
+         fails_seen, (int)fail_why_seen);
+  rc = 1;
+ }
  wpe_sessend_release(&stopped->end);
  test_loop_passes(ROW_PASSES);
  if (fails_seen != 1 || fail_why_seen != E_D_REQ_GONE)
@@ -1188,6 +1196,7 @@ static int test_a_stop_or_release_fails_the_table_a_lost_message_owed(void)
    a session that is ending.
    Breaks when: wpe_sessend_over answers no during the drain, or
    wpe_sessend_wrote answers 0 for a message sent inside it. */
+/* @scenario SC-session-end-31 */
 static int test_the_drain_takes_no_new_message(void)
 {
  test_session *s = session_new(&session_ops);
@@ -1227,6 +1236,7 @@ static int test_the_drain_takes_no_new_message(void)
    and the loop gives the memory back after the leave.
    Breaks when: wpe_sessend_enter does not raise the depth, or
    wpe_sessend_leave does not owe the deferred close. */
+/* @scenario SC-session-end-32 */
 static int test_a_close_asked_between_enter_and_leave_waits_for_the_loop(void)
 {
  test_session *s = session_new(&session_ops);
@@ -1270,6 +1280,7 @@ static int test_a_close_asked_between_enter_and_leave_waits_for_the_loop(void)
    continuation that asks to close the session there waits too: fail_all runs
    with an owner call on the stack, the close is finished once from the loop.
    Breaks when: sessend_fail_now does not raise the depth around fail_all. */
+/* @scenario SC-session-end-33 */
 static int test_a_close_asked_in_the_owed_failure_waits_for_the_loop(void)
 {
  test_session *s = session_new(&session_ops);
