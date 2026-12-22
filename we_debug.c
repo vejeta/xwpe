@@ -1606,6 +1606,7 @@ static void e_d_dap_on_breakpoints(const char *file, const int *line,
                                    const char *const *message, int n,
                                    void *ud);      /* the adapter's word */
 static void e_d_cursor_brk_clear(void);           /* Go to cursor's (below) */
+static int e_d_gdb_says_signal(const char *line); /* a signal's report (below) */
 static void e_d_dap_add_start_cursor(void);       /* Go to cursor's (below) */
 static void e_d_cursor_brk_reset(void);           /* Go to cursor's (below) */
 /* The debug adapters' answers on the fd loop (below, after the line
@@ -2086,8 +2087,7 @@ static int e_d_gdb_follow_up_after_finish(void)
   if (e_d_line_says_program_exited(e_d_sp[i]) ||
       !strncmp(e_d_sp[i], e_d_msg[ERR_BREAKPOINT],
                strlen(e_d_msg[ERR_BREAKPOINT])) ||
-      !strncmp(e_d_sp[i], e_d_msg[ERR_PROGSIGNAL],
-               strlen(e_d_msg[ERR_PROGSIGNAL])))
+      e_d_gdb_says_signal(e_d_sp[i]))
    return(0);
   if (!strncmp(e_d_sp[i], E_D_GDB_ADDRESS_LEAD,
                sizeof E_D_GDB_ADDRESS_LEAD - 1))
@@ -4095,12 +4095,11 @@ static int e_d_line_room(E_D_LINE *ln, int len)
  */
 static int e_d_gdb_interrupt_stop(int taken)
 {
- size_t lead = strlen(e_d_msg[ERR_PROGSIGNAL]);
  int i;
 
  (void)taken;
  for (i = 0; i < SVLINES; i++)
-  if (!strncmp(e_d_sp[i], e_d_msg[ERR_PROGSIGNAL], lead) &&
+  if (e_d_gdb_says_signal(e_d_sp[i]) &&
       strstr(e_d_sp[i], E_D_SIGINT_NAME))
    return(1);
  return(0);
@@ -14698,9 +14697,9 @@ static int e_d_exe_origin(const char *exe)
 static char e_d_source_path[WPE_PATH_SIZE];
 
 /** e_d_source_path_keep - Remember the source the debugger was started on. */
-static void e_d_source_path_keep(const char *path)
+static void e_d_source_path_keep(const char *dir, const char *name)
 {
- if (wpe_path_copy(e_d_source_path, sizeof e_d_source_path, path))
+ if (wpe_path_join(e_d_source_path, sizeof e_d_source_path, dir, name))
   e_d_source_path[0] = '\0';
 }
 
@@ -14739,7 +14738,7 @@ static int e_d_pick_start_arg(ECNT *cn, FENSTER *f, char *estr, size_t n)
   int ret = e_d_debuggee_path(estr, n, cn->f[_fi]->dirct, cn->f[_fi]->datnam);
 
   if (ret == 0)
-   e_d_source_path_keep(estr);
+   e_d_source_path_keep(cn->f[_fi]->dirct, cn->f[_fi]->datnam);
   return(ret);
  }
  return(e_d_copy_arg(estr, n, e_d_file));

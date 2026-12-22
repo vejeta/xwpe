@@ -4177,6 +4177,90 @@ def test_a_stop_with_no_window_open_is_shown_under_the_line_debuggers(
             "%s should still run the session" % debugger
 
 
+# @scenario SC-debug-18
+def test_the_source_a68g_opens_again_is_the_one_the_user_opens(tmp_path):
+    """The window of a68g's source is closed and the stop opens it again;
+    opening the same file from the File Manager then finds that window, so
+    the file is open once (the stop named it dir//p.a68, another path)."""
+    spec = NOWIN_PROGRAMS["a68g"]
+    _need(*spec["need"])
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(spec["text"],
+                                                     spec["lang"]),
+                    filename=spec["file"], wait=1.5) as w:
+        _go_to_line(w, spec["first"])
+        w.key(CTRL_G, "b", delay=0.4)
+        _go_to_line(w, spec["after"])
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == spec["first"],
+                         spec["start_s"]), _screen(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert gate.arrived(w, 1), "the program never reached its gate"
+        _close_every_window(w)
+        gate.open(1)
+        assert _wait_for(w, lambda: _mark_line(w) == spec["after"],
+                         STEP_TIMEOUT_S * 2), _screen(w)
+        _open_source_file(w, spec["file"])
+        titles = re.findall(r"q %s q" % re.escape(spec["file"]), _screen(w))
+        assert len(titles) == 1, \
+            "the source is open once, not %d times:\n%s" \
+            % (len(titles), _screen(w))
+
+
+# A threaded program that runs: a second thread, and a loop in main.
+THREAD_GATE_PROG = (
+    "#include <pthread.h>\n"
+    "#include <unistd.h>\n"
+    "volatile int n;\n"
+    "static void *run(void *a)\n"
+    "{\n"
+    "  for (;;)\n"
+    "    usleep(1000);\n"
+    "  return a;\n"
+    "}\n"
+    "int main(void)\n"
+    "{\n"
+    "  pthread_t t;\n"
+    "  pthread_create(&t, 0, run, 0);\n"
+    "  for (;;)\n"
+    "  {\n"
+    "    n++;\n"
+    "    usleep(1000);\n"
+    "  }\n"
+    "  return 0;\n"
+    "}\n"
+)
+THREAD_GATE_FIRST = 13      # pthread_create(...)
+THREAD_GATE_AFTER = 16      # n++;
+
+
+# @scenario SC-debug-10
+def test_a_breakpoint_set_while_a_threaded_program_runs_is_no_signal(tmp_path):
+    """Threads make gdb name the interrupt the editor sends to apply a
+    breakpoint: Thread 1 "p" received signal SIGINT.  That is the editor's
+    own stop, not a signal of the program: no box, and the program then
+    stops on the breakpoint."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), THREAD_GATE_PROG, filename="p.c",
+                    wait=1.5) as w:
+        _go_to_line(w, THREAD_GATE_FIRST)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == THREAD_GATE_FIRST,
+                         START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.5)
+        _go_to_line(w, THREAD_GATE_AFTER)
+        w.key(CTRL_G, "b", delay=0.6)
+        assert not _wait_for(w, lambda: "SIGINT" in _screen(w), GATED_QUIET_S), \
+            "the editor's own interrupt is no signal of the program:\n%s" \
+            % _screen(w)
+        assert _wait_for(w, lambda: _mark_line(w) == THREAD_GATE_AFTER,
+                         START_TIMEOUT_S), \
+            "the program should stop on the new breakpoint (mark on %s):\n%s" \
+            % (_mark_line(w), _screen(w))
+
+
 ABORT_PROG = (
     "#include <stdlib.h>\n"
     "int main(void)\n"
