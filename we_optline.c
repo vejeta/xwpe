@@ -13,6 +13,8 @@
 #define OPTLINE_FIRST_PRINT   0x20
 #define OPTLINE_TAB           '\t'
 #define OPTLINE_KEY_MAX       64
+#define OPTLINE_SIG_PRIME     16777619UL
+#define OPTLINE_SIG_SEP       0x1f
 #define OPTLINE_HEADER_WORD   "a section name"
 #define OPTLINE_REFUSED_MORE  WPE_FMT_CUT_MARK
 #define OPTLINE_REFUSED_JOIN  ", "
@@ -68,6 +70,22 @@ void wpe_optline_section(WpeOptLineW *w, const char *name)
  if (n >= sizeof w->section) n = sizeof w->section - 1;
  if (n) memcpy(w->section, name, n);
  w->section[n] = '\0';
+}
+
+/**
+ * optline_sign - Mix a refused key and value into the signature of the save.
+ * @w: the save; @key, @value: what was refused (@value may be NULL).
+ *
+ * The sentence is said once for the same keys with the same values: another
+ * value that is lost under the same key is news again.
+ */
+static void optline_sign(WpeOptLineW *w, const char *key, const char *value)
+{
+ const char *p;
+
+ for (p = key; *p; p++) w->sig = (w->sig ^ (unsigned char)*p) * OPTLINE_SIG_PRIME;
+ w->sig = (w->sig ^ OPTLINE_SIG_SEP) * OPTLINE_SIG_PRIME;
+ for (p = value ? value : ""; *p; p++) w->sig = (w->sig ^ (unsigned char)*p) * OPTLINE_SIG_PRIME;
 }
 
 /**
@@ -205,6 +223,7 @@ static void optline_keep_old(WpeOptLineW *w, FILE *fp, const char *key, const ch
 
  if (old) fprintf(fp, "%s\n", old);
  if (old && value && strcmp(optline_old_value(old, key), value) == 0) return;
+ optline_sign(w, key, value);
  optline_refuse(w, key);
 }
 
@@ -227,6 +246,7 @@ int wpe_optline_put_extra(WpeOptLineW *w, FILE *fp, const char *key, const char 
  if (!value) value = "";
  if (!wpe_optline_text_ok(value, tab_ok))
  {
+  optline_sign(w, key, value);
   optline_refuse(w, key);
   return -1;
  }
@@ -305,6 +325,7 @@ int wpe_optline_put_joined(WpeOptLineW *w, FILE *fp, const char *key, const char
  }
  if (!optline_joined_ok(f, n))
  {
+  optline_sign(w, key, f[0]);
   optline_refuse(w, key);
   return -1;
  }
@@ -322,6 +343,7 @@ int wpe_optline_put_value(WpeOptLineW *w, FILE *fp, const char *key, const char 
  if (!text) text = "";
  if (!wpe_optline_text_ok(text, tab_ok) || optline_continues(text))
  {
+  optline_sign(w, key, text);
   optline_refuse(w, key);
   return -1;
  }
@@ -349,6 +371,7 @@ int wpe_optline_put_entry(WpeOptLineW *w, FILE *fp, const char *key, const char 
  if (!text) text = "";
  if (!wpe_optline_text_ok(text, tab_ok) || optline_continues(text))
  {
+  optline_sign(w, key, text);
   optline_refuse(w, key);
   return -1;
  }
@@ -401,6 +424,7 @@ int wpe_optline_put_assign(WpeOptLineW *w, FILE *fp, const char *key, const char
  }
  old = optline_old_assign(w, key);
  if (old) fprintf(fp, "%s\n", old);
+ optline_sign(w, key, text);
  optline_refuse(w, key);
  return -1;
 }
@@ -444,6 +468,12 @@ void wpe_optline_put_quoted(WpeOptLineW *w, FILE *fp, const char *key, const cha
    fputc(*text, fp);
  }
  fputs("'\n", fp);
+}
+
+/** wpe_optline_put_built - See we_optline.h. */
+void wpe_optline_put_built(FILE *fp, const char *text)
+{
+ fputs(text, fp);
 }
 
 /** wpe_optline_put_comment - See we_optline.h. */

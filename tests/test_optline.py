@@ -10,6 +10,7 @@ the sandbox is what matters.  Only a stand-in HOME is used.
 """
 import json
 import os
+import stat
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -419,3 +420,188 @@ def test_a_listed_name_with_a_nul_is_not_offered(tmp_path):
         srv.shutdown()
     assert MODEL_PICKED in pick, pick
     assert "good" not in pick, pick
+
+
+RC = ["AIBackend : 1", "AIEndpoint : http://127.0.0.1:1/v1", "AIPolicy : ask",
+      "AIContain : strict"]
+
+
+def _screen(s, drain=0.4):
+    return "\n".join(r.rstrip() for r in s.display(drain=drain) if r.strip())
+
+
+def _save_ok(s):
+    """Options > AI > Ok; the screen after it; a box, if one came, closed."""
+    persist.open_dialog(s)
+    s.key("\033o", delay=0.9)
+    shown = _screen(s)
+    s.key("\r", delay=0.4)
+    return shown
+
+
+# @scenario SC-optline-25
+def test_a_side_file_name_that_stands_as_a_link_is_never_written_through(tmp_path):
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC)
+    p = persist.xwperc_path(home)
+    victim = tmp_path / "victim"
+    victim.write_text("precious\n")
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+        for k in range(3):
+            os.symlink(str(victim), "%s.xwpe-new.%d.%d" % (p, s.proc.pid, k))
+        _save_ok(s)
+    assert victim.read_text() == "precious\n"
+    assert not os.path.islink(p)
+    assert b"[General]" in open(p, "rb").read()
+
+
+# @scenario SC-optline-26
+def test_a_link_to_the_options_lives_and_its_target_is_replaced(tmp_path):
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC)
+    p = persist.xwperc_path(home)
+    real = str(tmp_path / "dot-xwperc")
+    os.rename(p, real)
+    os.symlink(real, p)
+    os.chmod(real, 0o600)
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+        _save_ok(s)
+    assert os.path.islink(p)
+    assert b"[General]" in open(real, "rb").read()
+    assert sorted(os.listdir(os.path.dirname(p))) == ["xwperc"]
+    assert sorted(f for f in os.listdir(str(tmp_path)) if "xwpe-new" in f) == []
+
+
+# @scenario SC-optline-27
+def test_a_hard_link_to_the_options_stays_one_file(tmp_path):
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC)
+    p = persist.xwperc_path(home)
+    other = str(tmp_path / "other")
+    os.link(p, other)
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+        _save_ok(s)
+    assert os.stat(p).st_ino == os.stat(other).st_ino
+    assert b"[General]" in open(other, "rb").read()
+
+
+# @scenario SC-optline-28
+@pytest.mark.parametrize("mode", [0o600, 0o640, 0o664])
+def test_the_mode_of_the_options_file_is_kept(tmp_path, mode):
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC)
+    p = persist.xwperc_path(home)
+    os.chmod(p, mode)
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+        _save_ok(s)
+    assert b"[General]" in open(p, "rb").read()
+    assert stat.S_IMODE(os.stat(p).st_mode) == mode
+
+
+# @scenario SC-optline-29
+def test_the_users_keys_stay_out_of_a_folder_file_that_went_away(tmp_path):
+    work = tmp_path / "proj"
+    work.mkdir()
+    (work / "xwperc").write_text("[General]\nTab : 4\n")
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC + ["AIEditHook : /home/me/hook"])
+    env = {"HOME": home, "XDG_CONFIG_HOME": "", "XWPE_AI_ENABLE": "1"}
+    with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
+        os.unlink(work / "xwperc")
+        _save_ok(s)
+    folder = (work / "xwperc").read_text() if (work / "xwperc").exists() else ""
+    assert "AIEditHook" not in folder and "AIEndpoint" not in folder, folder
+    assert "AIEditHook : /home/me/hook" in persist.read_xwperc(home)
+
+
+# @scenario SC-optline-30
+def test_a_second_provider_that_is_lost_is_said_again(tmp_path):
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC + ["AIProvider : keep|http://k/v1|km|"])
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", XWPE_AI_MODEL="m|x") as s:
+        persist.open_dialog(s)
+        _save_provider_as(s, "odd")
+        s.key("\033o", delay=0.8)
+        first = _screen(s)
+        s.key("\r", delay=0.5)
+        persist.open_dialog(s)
+        s.key("\033v", delay=1.0)
+        s.key("\033[B", delay=0.3)
+        s.key("\033[B", delay=0.3)
+        s.key("\r", delay=0.7)
+        persist.type_text(s, "other")
+        s.key("\r", delay=0.8)
+        s.key("\033o", delay=0.8)
+        second = _screen(s)
+    assert SENTENCE_START in first and SENTENCE_START in second, (first, second)
+
+
+# @scenario SC-optline-31
+@pytest.mark.parametrize("data", [
+    b"[Programming]\r\nAIPolicy : ask\r\nAIContain : strict",
+    b"[Programming]\r\nAIPolicy : ask\r\nAIContain : strict\r",
+    b"[Programming]\nAIPolicy : ask\nAIContain : strict \n",
+    b"[Programming]\nAIPolicy : ask\nAIContain : strict\t\n",
+    b"[Programming]\nAIPolicy : ask\nAIContain : STRICT\n",
+], ids=["crlf-no-end", "cr-at-end", "blank", "tab", "upper"])
+def test_strict_is_strict_whatever_ends_the_word(tmp_path, data):
+    home = str(tmp_path / "home")
+    with open(persist.xwperc_path(home), "wb") as fh:
+        fh.write(data)
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+        assert "Can't read" not in _screen(s)
+        disp = persist.open_dialog(s)
+        assert persist.radio_marked(disp, "Strict"), "\n".join(disp)
+        persist.press_ok(s)
+    assert _lines(persist.read_xwperc(home), "AIContain") == ["AIContain : strict"]
+
+
+BASE_PRJ = ("#\n# xwpe - project-file: p.prj\n# created by xwpe version 1.5.30a\n#\n"
+            "SRC=\tsrc dir\n\nCMP=\tgcc\nCMPFLAGS=\t-g -O2 \\\n -Wall\nLDFLAGS=\t-lm\nEXENAME=\tprog\n"
+            "CMPSWTCH=\tother\nCMPMESSAGE=\t'${FILE}:${LINE}:*\\n\\\\x'\n\nFILES=\tc.c \\\n\tb.c \n"
+            "\ninstall:\n\tcp prog /opt/x\n\tcp a \\\n\t b\n\tchmod 755 /opt/x\n")
+
+
+def _project_saved(tmp_path, data):
+    work = tmp_path / "w"
+    work.mkdir()
+    (work / "b.c").write_text("int b;\n")
+    (work / "main.c").write_text("int x;\n")
+    (work / "p.prj").write_bytes(data)
+    home = tmp_path / "home"
+    home.mkdir()
+    return _save_project_twice(work, home)
+
+
+# @scenario SC-optline-32
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+def test_an_old_project_keeps_its_meaning_and_its_install_lines(tmp_path, eol):
+    text = _project_saved(tmp_path, BASE_PRJ.replace("\n", eol).encode())
+    lines = text.splitlines()
+    for want in ("CMP=\tgcc", "LDFLAGS=\t-lm", "EXENAME=\tprog", "CMPSWTCH=\tother",
+                 "\tcp prog /opt/x", "\tchmod 755 /opt/x"):
+        assert want in lines, (want, text)
+    assert "cp a" in text, text
+
+
+# @scenario SC-optline-33
+@pytest.mark.parametrize("pad", [0, 1, 2])
+def test_a_cr_that_ends_one_read_is_still_a_line_end(tmp_path, pad):
+    head = "CMPFLAGS=\t"
+    flags = "-g " + "-D" + "A" * (255 - pad - len(head) - 3 - 2 - 1)
+    data = ("#\n#\n\nCMP=\tgcc\n" + head + flags + "\nLDFLAGS=\t-lm\nEXENAME=\tprog\n"
+            "CMPSWTCH=\tgnu\nCMPMESSAGE=\t'x'\n\nFILES=\t\n").replace("\n", "\r\n")
+    text = _project_saved(tmp_path, data.encode())
+    assert (head + flags) in text.splitlines(), text
+
+
+# @scenario SC-optline-34
+def test_a_project_with_nul_bytes_is_saved_and_the_line_is_said(tmp_path):
+    work = tmp_path / "w"
+    work.mkdir()
+    (work / "main.c").write_text("int x;\n")
+    (work / "p.prj").write_bytes(BASE_PRJ.encode() + b"\0" * 200000 + b"\n")
+    home = tmp_path / "home"
+    home.mkdir()
+    text = _save_project_twice(work, home)
+    assert "CMP=\tgcc" in text.splitlines(), text

@@ -264,6 +264,13 @@ Bugs fixed in 1.6.x:
   ends in a backslash is left out of the project file, because the reader
   would join the next line to it.  A model name with a NUL byte is not
   offered.
+* The side file a save writes is a new file of your own alone from its first
+  byte, takes another name when one stands, keeps the old file's mode and
+  group, and for a link goes beside the link's target, so the link lives.
+  Where no such file can be made the save says so and leaves the options as
+  they were.  A project's install lines survive CR LF line ends, a project
+  with NUL bytes is saved (the line with them is left out and said), and a
+  containment word with a blank at its end is the word.
 * A project folder's xwperc can no longer move the info folders (InfoDir) or
   choose the debug adapter (DAPAdapter): both stay in your own file.
 * A model server that answers with no models says which server was asked and

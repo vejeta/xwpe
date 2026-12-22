@@ -2446,8 +2446,8 @@ int e_save_opt(FENSTER *f)
  ECNT *cn = f->ed;
  FILE *fp;
  int i;
- char *str_line, *text = NULL;
- size_t text_len = 0;
+ char *str_line, *saved_text = NULL;
+ size_t saved_len = 0;
  WpeWriteOutcome o;
 
  if (e_opt_say_file_missing(cn, E_OPT_NOT_SAVED))
@@ -2459,7 +2459,7 @@ int e_save_opt(FENSTER *f)
  if (access(str_line, 0)) mkdir(str_line, 0700);
  FREE(str_line);
  e_opt_save_begin(cn->optfile);
- fp = open_memstream(&text, &text_len);
+ fp = open_memstream(&saved_text, &saved_len);
  if (fp == NULL)
  {
   e_opt_save_end();
@@ -2488,9 +2488,9 @@ int e_save_opt(FENSTER *f)
  (void)wpe_optline_put_header(&e_opt_w, fp, str_line);
  WpeWriteProgramming(cn, str_line, fp);
  e_opt_save_languages(cn, fp);
- if (fclose(fp) != 0 || text == NULL)
+ if (fclose(fp) != 0 || saved_text == NULL)
  {
-  free(text);
+  free(saved_text);
   e_opt_save_end();
   e_error(e_msg[ERR_LOWMEM], 0, f->fb);
   return(-1);
@@ -2498,18 +2498,87 @@ int e_save_opt(FENSTER *f)
  /* The files are written whole beside the old ones and take their place only
     when all of them are on the disk: a disk that fills up never leaves the
     options cut, the old file is as it was and the user is told why. */
- if (e_opt_store_saved(f, cn, text, &o) != 0)
+ if (e_opt_store_saved(f, cn, saved_text, &o) != 0)
  {
-  free(text);
+  free(saved_text);
   e_opt_save_end();
   e_opt_say_not_saved(f, &o);
   return(-1);
  }
- free(text);
+ free(saved_text);
  e_opt_bad_forgive();
  e_opt_say_refused(f);
  e_opt_save_end();
  return 0;
+}
+
+/* The values the start folder's xwperc gave InfoDir and DAPAdapter, kept to
+   be compared with the ones in force once the user's own file is read. */
+static struct {
+ int info_seen;
+ char info[WPE_PATH_SIZE];
+ int dap_seen;
+ int dap;
+} e_opt_folder_gave;
+
+/**
+ * e_opt_remember_folder_value - Keep what a start folder set for a key it may not.
+ * @option/@value: the key and its value.
+ */
+static void e_opt_remember_folder_value(const char *option, const char *value)
+{
+ if (WpeStrccmp("InfoDir", option) == 0)
+ {
+  e_opt_folder_gave.info_seen = WPE_FMT_WHOLE(e_opt_folder_gave.info, "%s", value) == WPE_FMT_OK;
+ }
+ else if (WpeStrccmp("DAPAdapter", option) == 0)
+ {
+  e_opt_folder_gave.dap_seen = 1;
+  e_opt_folder_gave.dap = atoi(value);
+ }
+}
+
+/**
+ * e_opt_unsay_key - Take a key name off the list of keys the folder may not set.
+ * @option: the key.
+ */
+static void e_opt_unsay_key(const char *option)
+{
+ char rest[E_OPT_IGNORED_MAX], word[E_OPT_IGNORED_MAX];
+ const char *p = e_opt_ignored_keys;
+ size_t n;
+
+ rest[0] = '\0';
+ while (*p)
+ {
+  while (*p == ' ') p++;
+  n = strcspn(p, " ");
+  if (n == 0) break;
+  if (n >= sizeof word) n = sizeof word - 1;
+  memcpy(word, p, n);
+  word[n] = '\0';
+  p += strcspn(p, " ");
+  if (WpeStrccmp(word, option) == 0) continue;
+  if (rest[0]) strcat(rest, " ");
+  strcat(rest, word);
+ }
+ memcpy(e_opt_ignored_keys, rest, strlen(rest) + 1);
+}
+
+/**
+ * e_opt_drop_equal_folder_keys - Say nothing of a folder value the user already has.
+ *
+ * What the user gets: an xwperc an older editor saved in a folder holds
+ * InfoDir and DAPAdapter with the user's own values; only a value that
+ * differs from the one in force is said not to apply.
+ */
+static void e_opt_drop_equal_folder_keys(void)
+{
+ if (e_opt_folder_gave.info_seen && info_file && strcmp(info_file, e_opt_folder_gave.info) == 0)
+  e_opt_unsay_key("InfoDir");
+ if (e_opt_folder_gave.dap_seen && e_opt_folder_gave.dap == e_dap_adapter)
+  e_opt_unsay_key("DAPAdapter");
+ memset(&e_opt_folder_gave, 0, sizeof e_opt_folder_gave);
 }
 
 /**
@@ -3556,25 +3625,6 @@ static int e_opt_lines_load(const char *path, e_opt_lines *l)
  return 0;
 }
 
-/**
- * e_opt_lines_store - Write lines to a file, each with its newline.
- * @path: the file; @l: the lines; @o: receives the outcome (path and the
- * system's reason when the write failed).
- * Return: 0, or -1 when the file could not be written.
- *
- * The start folder's xwperc is opened as e_save_opt opens it, so a link
- * there is refused (e_opt_write_flags).
- */
-static WPE_WRITE_RESULT int e_opt_lines_store(const char *path, const e_opt_lines *l,
-                                              WpeWriteOutcome *o)
-{
- FILE *fp = wpe_write_stream_open_flags(path, e_opt_write_flags(path), o);
- int i;
- if (!fp) return -1;
- for (i = 0; i < l->n; i++) fprintf(fp, "%s\n", l->line[i]);
- return wpe_write_stream_close(fp, o);
-}
-
 /* The lines the option file held before the save in progress. */
 static e_opt_lines e_opt_old_file;
 
@@ -3585,6 +3635,7 @@ static e_opt_lines e_opt_old_file;
  "Everything else was saved."
 /* The refusal the user was last told of: the same one is said once a session. */
 static char e_opt_told[WPE_OPTLINE_REFUSED_MAX];
+static unsigned long e_opt_told_sig;
 /** The room of that sentence: the names it lists, and the words. */
 #define E_OPT_REFUSED_TEXT_MAX (WPE_OPTLINE_REFUSED_MAX + 200)
 
@@ -3656,9 +3707,17 @@ static void e_opt_say_refused(FENSTER *f)
 {
  char text[E_OPT_REFUSED_TEXT_MAX];
 
- if (e_opt_w.nrefused == 0 || !f) return;
- if (strcmp(e_opt_told, wpe_optline_refused(&e_opt_w)) == 0) return;
+ if (e_opt_w.nrefused == 0)
+ {
+  /* A save with nothing refused: the next loss is news again. */
+  e_opt_told[0] = '\0';
+  e_opt_told_sig = 0;
+  return;
+ }
+ if (!f) return;
+ if (e_opt_w.sig == e_opt_told_sig && strcmp(e_opt_told, wpe_optline_refused(&e_opt_w)) == 0) return;
  if (WPE_FMT_WHOLE(e_opt_told, "%s", wpe_optline_refused(&e_opt_w)) != WPE_FMT_OK) return;
+ e_opt_told_sig = e_opt_w.sig;
  if (WPE_FMT_SHOWN(text, E_OPT_REFUSED_FMT, e_opt_told) < 0) return;
  e_message(0, text, f);
 }
@@ -3720,17 +3779,19 @@ static int e_opt_user_only_section_index(const char *section)
  * @text: the "key : value" line.
  * Return: the section's name, or NULL when the line names no user-only key.
  */
-static const char *e_opt_mine_line_section(const char *text)
+static const char *e_opt_mine_line_section(const char *line)
 {
  char key[E_OPT_IGNORED_MAX];
  const char *colon, *end;
 
- while (isspace((unsigned char)*text)) text++;
- colon = strchr(text, ':');
- if (!colon || colon == text) return NULL;
- for (end = colon; end > text && isspace((unsigned char)end[-1]); end--)
+ while (isspace((unsigned char)*line)) line++;
+ colon = strchr(line, ':');
+ if (!colon || colon == line) return NULL;
+ for (end = colon; end > line && isspace((unsigned char)end[-1]); end--)
   ;
- snprintf(key, sizeof key, "%.*s", (int)(end - text), text);
+ if ((size_t)(end - line) >= sizeof key) return NULL;
+ memcpy(key, line, (size_t)(end - line));
+ key[end - line] = '\0';
  return e_opt_user_only_section(key);
 }
 
@@ -3866,32 +3927,36 @@ static void e_opt_say_move_failed(ECNT *cn)
  */
 static int e_opt_folder_mode(ECNT *cn)
 {
- return e_opt_user_file && e_opt_folder_file && e_opt_same_file(e_opt_folder_file, cn->optfile);
+ if (!e_opt_user_file || !e_opt_folder_file || !cn->optfile) return 0;
+ /* Decided from the names: the folder's file may have gone while the editor
+    ran (a branch switch removes it), and the user's own keys must still not
+    land in a file of the folder. */
+ return strcmp(e_opt_folder_file, cn->optfile) == 0 || e_opt_same_file(e_opt_folder_file, cn->optfile);
 }
 
 /**
  * e_opt_lines_of_text - Cut a text into its lines.
- * @text: the text; @l: receives the lines, without their line ends.
+ * @body: the text; @l: receives the lines, without their line ends.
  * Return: 0, or -1 out of memory.
  */
-static int e_opt_lines_of_text(const char *text, e_opt_lines *l)
+static int e_opt_lines_of_text(const char *body, e_opt_lines *l)
 {
  const char *eol;
 
- while (*text)
+ while (*body)
  {
   char *copy;
   size_t n;
 
-  eol = strchr(text, '\n');
-  n = eol ? (size_t)(eol - text) : strlen(text);
+  eol = strchr(body, '\n');
+  n = eol ? (size_t)(eol - body) : strlen(body);
   copy = malloc(n + 1);
   if (!copy) return -1;
-  memcpy(copy, text, n);
+  memcpy(copy, body, n);
   copy[n] = '\0';
   if (e_opt_lines_add(l, copy) < 0) return -1;
-  text += n;
-  if (*text == '\n') text++;
+  body += n;
+  if (*body == '\n') body++;
  }
  return 0;
 }
@@ -3904,22 +3969,22 @@ static int e_opt_lines_of_text(const char *text, e_opt_lines *l)
 static char *e_opt_text_of_lines(const e_opt_lines *l)
 {
  size_t total = 1, used = 0;
- char *text;
+ char *body;
  int i;
 
  for (i = 0; i < l->n; i++) total += strlen(l->line[i]) + 1;
- text = malloc(total);
- if (!text) return NULL;
+ body = malloc(total);
+ if (!body) return NULL;
  for (i = 0; i < l->n; i++)
  {
   size_t n = strlen(l->line[i]);
 
-  memcpy(text + used, l->line[i], n);
+  memcpy(body + used, l->line[i], n);
   used += n;
-  text[used++] = '\n';
+  body[used++] = '\n';
  }
- text[used] = '\0';
- return text;
+ body[used] = '\0';
+ return body;
 }
 
 /**
@@ -4230,6 +4295,23 @@ static int e_opt_reader_section_index(const char *section)
 }
 
 /**
+ * e_opt_trim_mode_word - Take the blanks off the end of a containment word.
+ * @option: the key; @value: its value, changed in place.
+ *
+ * What the user gets: "strict " with a blank (or a tab, or a CR) at its end
+ * is strict, as he wrote it; a containment word never falls to a weaker mode
+ * by a blank.
+ */
+static void e_opt_trim_mode_word(const char *option, char *value)
+{
+ size_t n;
+
+ if (WpeStrccmp("AIContain", option) != 0) return;
+ n = strlen(value);
+ while (n > 0 && isspace((unsigned char)value[n - 1])) value[--n] = '\0';
+}
+
+/**
  * e_opt_containment_word_unknown - Is this the containment key with a word that is no mode?
  * @option/@value: the key and its value.
  * Return: 1 for AIContain with anything but strict, standard or off.
@@ -4256,6 +4338,9 @@ static void e_opt_reader_apply(e_opt_reader *rd, char *option, char *value)
   e_opt_reader_reject(rd);
   return;
  }
+ e_opt_trim_mode_word(option, value);
+ if (rd->mode == E_OPT_READ_SHARED)
+  e_opt_remember_folder_value(option, value);
  if (e_opt_containment_word_unknown(option, value))
  {
   /* The dial is never guessed: a mode that is no mode leaves the standard
@@ -4503,7 +4588,10 @@ int e_opt_read(ECNT *cn)
   e_opt_read_user_only(cn);
  e_opt_lang_finish();
  if (e_opt_user_file)
+ {
   e_opt_note_own_values();
+  e_opt_drop_equal_folder_keys();
+ }
  return e_opt_bad.count > 0 ? ERR_READ_OPF : 0;
 }
 

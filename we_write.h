@@ -369,18 +369,24 @@ WPE_WRITE_RESULT int wpe_write_text(const char *path, const char *text, WpeWrite
 /* A text written whole beside its file and put in the file's place only when
    it is all on the disk.  The user gets that a disk that fills up, or a quota,
    never leaves a cut file: the old one is as it was and the outcome says why.
-   make writes @text under a name beside @path (a link at @path is refused
-   when @flags holds WPE_WRITE_NOFOLLOW) and gives it the old file's permission
-   bits; commit renames it over @path, or, where the file is a link, has
-   another name or is another user's, writes @text into it as a Save does
-   (the room is proven by then); drop removes an uncommitted file.  Several
-   files are made first and committed together by a caller that must keep
-   them agreeing. */
+   make writes @text into a new file (O_EXCL, O_NOFOLLOW, mode 0600 from its
+   first byte, another name when one stands) beside @path, or beside the
+   target of a link at @path (a link is refused when @flags holds
+   WPE_WRITE_NOFOLLOW), flushes it and gives it the old file's mode and group;
+   where no such file can be made (a read-only folder) nothing is written and
+   the outcome says why.  commit renames it over the file, so a link lives; a
+   file with another name too, or another user's, is written in place and put
+   back from its old bytes if that fails.  drop removes an uncommitted file.
+   Several files are made first and committed together by a caller that must
+   keep them agreeing. */
 typedef struct {
- char path[WPE_PATH_SIZE];
+ char path[WPE_PATH_SIZE];     /* the file the user named */
+ char target[WPE_PATH_SIZE];   /* the file replaced: the link's target when it is a link */
  char aside[WPE_PATH_SIZE];
  int made;
- int in_place;
+ int in_place;                 /* a file with another name too, or another user's */
+ char *old;                    /* its old bytes, put back if the write fails */
+ size_t old_len;
 } WpeWriteAside;
 WPE_WRITE_RESULT int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags,
                                           const char *text, WpeWriteOutcome *o);

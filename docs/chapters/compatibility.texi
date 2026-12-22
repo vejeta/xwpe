@@ -2151,6 +2151,22 @@ UTF-8, a key that gives the byte 0xFF (@samp{ÿ} in Latin-1) now types that
 letter, as every other Latin-1 letter did.  The reason: a malformed spelling
 must not run a command, and a letter must not be lost or half typed.
 
+@item The info folders and the debug adapter of a project folder
+Before 1.7 a project folder's @file{xwperc} could set @code{InfoDir} (where
+Help looks for its Info files) and @code{DAPAdapter} (which debug adapter
+starts).  They now come from your own file, as the keys that start a program
+or choose where the assistant's requests go do; a project that needs another
+adapter says so with @env{XWPE_DAP_ADAPTER} in the environment it is started
+from.  The reason: a project you cloned must not decide which program the
+debugger starts or which files Help reads.
+
+@item The options are saved whole or not at all
+A save wrote straight into the option file, so a disk that filled up left it
+cut.  It is now written whole beside the file and renamed over it: a full
+disk leaves the old file as it was, a link to the file stays a link, and a
+file read with CR LF line ends is read the same and saved with plain line
+ends.
+
 @item A letter typed in a number field
 A letter in a number field (Tabstops, Max. Columns, Go to Line) used to end
 the field when its number was a key's; it is now dropped like every other

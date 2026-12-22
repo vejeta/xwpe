@@ -126,8 +126,13 @@ and the key has no effect.  When the options are saved in such a folder
 (@samp{Save Options}, @samp{Ok} in @samp{Options}, @samp{AI}, or
 @kbd{Alt-A y}), these keys go to your own file and the rest to the
 folder's file, so your hook or engine command never lands in a project
-you may share.  They leave the folder's file even when your own file
-cannot be written; the status line then says they were not saved.
+you may share.  Your file and the folder's are written whole beside the
+old ones and replace them together: when either cannot be written (a full
+disk, a folder that takes no new file), neither changes and a box says why.
+When your own file cannot be read, the keys still never go into the
+folder's file, and the status line says they were not saved.  The project
+file (@file{.prj}) is checked for room the same way before it is written,
+but a folder that takes no new file still saves it in place.
 @samp{Save Options} into any other file you name writes every key there.
 When the start folder's @file{xwperc} is a link, a pipe, a device, or larger
 than 1 MiB, xwpe does not read it: a box at start says so, for example

@@ -59,7 +59,7 @@ QUIET="fclose fgets fgetc getc ungetc rewind fseek ftell feof ferror fflush wpe_
 OPENERS="wpe_write_stream_open wpe_write_stream_open_flags wpe_write_stream_open_own e_prj_write_open open_memstream wpe_read_stream_open e_opt_open_file e_opt_open_installed e_opt_open_options fdopen fopen"
 # The functions that copy the lines a file already had, or write a script that
 # is no settings file.
-ALLOWED_FUNCS="e_opt_lines_store e_opt_lines_load e_print_arg e_number_write"
+ALLOWED_FUNCS="e_opt_lines_load e_print_arg e_number_write"
 # The sources that open a stream for writing through the write owner.
 OPENER_SOURCES="we_opt.c we_prog.c we_write.c we_ai_ui.c"
 
@@ -175,9 +175,31 @@ int plant_other_name(FILE *fp)
  fprintf(fp, "x : %s\n", e_prog.arguments);
  return 0;
 }
-static WPE_WRITE_RESULT int e_opt_lines_store(const char *path, FILE *fp)
+static int e_opt_lines_load(const char *path, FILE *fp)
 {
  fprintf(fp, "%s\n", "an old line");
+ return 0;
+}
+int plant_round_the_stream(FILE *opt_file)
+{
+ e_opt_put_text(opt_file, "Arguments", "x");
+ dprintf(2, "Arguments : %s\n", e_prog.arguments);
+ return 0;
+}
+int plant_stream_by_another_function(const char *path)
+{
+ FILE *fp;
+
+ fp = open_it_somehow(path);
+ fprintf(fp, "x : %d\n", 1);
+ return 0;
+}
+int plant_alias(FILE *opt_file)
+{
+ FILE *g = opt_file;
+
+ fprintf(g, "x : %s\n", e_prog.arguments);
+ fputs("[x]\n", opt_file);
  return 0;
 }
 int fine_numbers_and_literals(FILE *opt_file)
@@ -196,13 +218,14 @@ EOF
 seen=$(scan_r1 "$WORK" | grep '^we_opt.c')
 for fn in plant_format_next_line plant_format_in_macro plant_second_string plant_precision \
           plant_vfprintf plant_dprintf plant_write plant_fputc_loop plant_helper \
-          plant_fputs_variable plant_other_name; do
+          plant_fputs_variable plant_other_name plant_round_the_stream \
+          plant_stream_by_another_function plant_alias; do
   case $seen in
     *"in $fn:"*) ;;
     *) echo "check-optline.sh: blind: the planted $fn was not named"; BAD=1 ;;
   esac
 done
-for fn in e_opt_lines_store fine_numbers_and_literals; do
+for fn in e_opt_lines_load fine_numbers_and_literals; do
   case $seen in
     *"in $fn:"*) echo "check-optline.sh: the allowed code $fn was named"; BAD=1 ;;
   esac

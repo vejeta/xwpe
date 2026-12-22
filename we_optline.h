@@ -48,6 +48,7 @@ typedef struct {
  char section[WPE_OPTLINE_SECTION_MAX];   /* the section being written */
  char refused[WPE_OPTLINE_REFUSED_MAX];   /* the keys refused, comma separated */
  int nrefused;
+ unsigned long sig;                       /* the refused keys and values, mixed */
 } WpeOptLineW;
 
 /** Is @v a text a settings line can carry whole?  The user gains that a
@@ -132,6 +133,10 @@ int wpe_optline_put_header(WpeOptLineW *w, FILE *fp, const char *name);
     break, a carriage return, a backslash and the quotes are escaped, so the
     text comes back as it was and never ends or continues the line. */
 void wpe_optline_put_quoted(WpeOptLineW *w, FILE *fp, const char *key, const char *text);
+
+/** Put into @fp a text the owner's functions already made line by line (the
+    project file is made in memory first, so the disk's room can be proven). */
+void wpe_optline_put_built(FILE *fp, const char *text);
 
 /** The keys refused so far, "AIModel, Project", or "" when none. */
 const char *wpe_optline_refused(const WpeOptLineW *w);

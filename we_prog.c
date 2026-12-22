@@ -44,6 +44,8 @@
 int e_run_sh(FENSTER *f);
 char *e_prj_dir(void);
 static void e_prj_anchor_path(void);
+static void e_prj_forget_told(void);
+static char *e_prj_fgets(char *buf, int size, FILE *fp);
 int e_make_library(char *library, char *ofile, FENSTER *f,
                    e_build_cont done, void *data);
 int e_p_exec(FENSTER *f, PIC *pic, e_build_cont done, void *data);
@@ -7688,6 +7690,7 @@ int e_select_project(ECNT *cn, char *path)
   return(0);
  if (e_prj_release_old(cn, whole) != 0)
   return(WPE_ESC);
+ e_prj_forget_told();
  e_prog.project = REALLOC(e_prog.project, strlen(whole) + 1);
  strcpy(e_prog.project, whole);
  return(e_open_project_file(cn));
@@ -8944,26 +8947,64 @@ static void e_prj_skip_comment_rest(FILE *fp, char *str)
 {
  while (str[0] && str[strlen(str) - 1] != '\n')
  {
-  if (fgets(str, 256, fp) == NULL)
+  if (e_prj_fgets(str, 256, fp) == NULL)
    return;
  }
 }
 
-/**
- * e_prj_take_cr - Take the carriage return off the end of a line read.
- * @str: the part of the line read, its line end (if any) still on.
- *
- * What the user gets: a project file saved with CR LF line ends keeps its
- * settings: the CR is part of the line end, never of the value, once.
- */
-static void e_prj_take_cr(char *str)
-{
- size_t n = strlen(str);
+/* How many lines with a NUL byte the project reads left out since the last
+   report: the line is cut by length, so a NUL ends nothing early and
+   overflows nothing, and the user is told once the project is read. */
+static int e_prj_nul_lines;
 
- if (n >= 2 && str[n - 1] == '\n' && str[n - 2] == '\r')
+/**
+ * e_prj_fgets - Read one line of a project file, or the first @size - 1 bytes of it.
+ * @buf: the room; @size: its size; @fp: the file.
+ * Return: @buf, or NULL at the end of the file.
+ *
+ * The one reader of every loop that reads a project file.  What the user
+ * gets: a file saved with CR LF line ends keeps its settings, because the CR
+ * is taken off at the end of the LINE (whether the pair falls inside one read
+ * or across two), never inside a value; and a line that holds a NUL byte is
+ * left out whole and counted (e_prj_nul_lines), because a NUL would end the
+ * text early in every function that reads it as a string.
+ */
+static char *e_prj_fgets(char *buf, int size, FILE *fp)
+{
+ int n, c, nul;
+
+ for (;;)
  {
-  str[n - 2] = '\n';
-  str[n - 1] = '\0';
+  n = 0;
+  nul = 0;
+  while (n < size - 1 && (c = getc(fp)) != EOF)
+  {
+   if (c == '\0') nul = 1;
+   buf[n++] = (char)c;
+   if (c == '\n') break;
+  }
+  if (n == 0) return(NULL);
+  buf[n] = '\0';
+  if (nul)
+  {
+   e_prj_nul_lines++;
+   if (buf[n - 1] != '\n')
+    while ((c = getc(fp)) != EOF && c != '\n')
+     ;
+   continue;
+  }
+  if (buf[n - 1] == '\r' && n < size)
+  {
+   c = getc(fp);
+   if (c == '\n') buf[n - 1] = '\n';
+   else if (c != EOF) ungetc(c, fp);
+  }
+  else if (n >= 2 && buf[n - 1] == '\n' && buf[n - 2] == '\r')
+  {
+   buf[n - 2] = '\n';
+   buf[n - 1] = '\0';
+  }
+  return(buf);
  }
 }
 
@@ -9051,9 +9092,9 @@ static int e_prj_parse_vars(FENSTER *f, FILE *fp)
  p_v_n = 0;
  if (!(p_v = MALLOC(sizeof(struct proj_var *))))
  {  e_error(e_msg[ERR_LOWMEM], 0, f->fb);  return(E_PRJ_READ_LOWMEM);  }
- while (fgets(str, 256, fp))
+ e_prj_nul_lines = 0;
+ while (e_prj_fgets(str, 256, fp))
  {
-  e_prj_take_cr(str);
   for (i = 0; isspace(str[i]); i++);
   if (!str[i]) continue;
   else if (str[i] == '#')
@@ -9083,8 +9124,7 @@ static int e_prj_parse_vars(FENSTER *f, FILE *fp)
   while (e_prj_value_wants_more(p_v[p_v_n-1]->string))
   {
    e_prj_value_drop_continuation(p_v[p_v_n-1]->string);
-   if (!fgets(str, 256, fp)) break;
-   e_prj_take_cr(str);
+   if (!e_prj_fgets(str, 256, fp)) break;
    if (!(p_v[p_v_n-1]->string = REALLOC(stmp = p_v[p_v_n-1]->string,
 		(strlen(p_v[p_v_n-1]->string)+strlen(str)+1) * sizeof(char))))
    {
@@ -9098,6 +9138,11 @@ static int e_prj_parse_vars(FENSTER *f, FILE *fp)
    if (p_v[p_v_n-1]->string[i] == '\t') p_v[p_v_n-1]->string[i] = ' ';
   p_v[p_v_n-1]->raw = WpeStrdup(p_v[p_v_n-1]->string);
   p_v[p_v_n-1]->string = e_expand_var(p_v[p_v_n-1]->string, f);
+ }
+ if (e_prj_nul_lines > 0)
+ {
+  e_message(0, "The project file holds a line with a NUL byte. The line was left out.", f);
+  e_prj_nul_lines = 0;
  }
  return(0);
 }
@@ -9332,7 +9377,7 @@ static int e_install_run(FENSTER *f)
   e_prj_say_not_opened(f, e_prog.project, &why);
   return(WPE_ESC);
  }
- while ((tp = fgets(text, 256, fp)))
+ while ((tp = e_prj_fgets(text, 256, fp)))
  {
   if (text[0] == '\t') continue;
   for (i = 0; isspace(text[i]); i++)
@@ -9340,7 +9385,7 @@ static int e_install_run(FENSTER *f)
   if (!strncmp(text+i, "install:", 8))
   {
    while (tp && (text[j = strlen(text)-1] != '\n' || text[j-1] == '\\'))
-    tp = fgets(text, 256, fp);
+    tp = e_prj_fgets(text, 256, fp);
    break;
   }
  }
@@ -9349,7 +9394,7 @@ static int e_install_run(FENSTER *f)
   fclose(fp);
   return(1);
  }
- while (tp && (tp = fgets(text, 256, fp)))
+ while (tp && (tp = e_prj_fgets(text, 256, fp)))
  {
   for (i = 0; isspace(text[i]); i++)
    ;
@@ -9357,7 +9402,7 @@ static int e_install_run(FENSTER *f)
   if (sp[0] == '#')
   {
    while (tp && (text[j = strlen(text)-1] != '\n' || text[j-1] == '\\'))
-    tp = fgets(text, 256, fp);
+    tp = e_prj_fgets(text, 256, fp);
    continue;
   }
   if (text[0] != '\t')
@@ -9376,7 +9421,7 @@ static int e_install_run(FENSTER *f)
   strcpy(string, sp);
   while (tp && (text[j = strlen(text)-1] != '\n' || text[j-1] == '\\'))
   {
-   tp = fgets(text, 256, fp);
+   tp = e_prj_fgets(text, 256, fp);
    if (tp)
    {
     if (!(string = REALLOC(tmp = string, strlen(string) + strlen(text) + 1)))
@@ -10860,26 +10905,26 @@ static struct dirfile **e_make_prj_opt_read(FENSTER *f, WpeReadOutcome *why, Prj
  if (!e_s_prog.intstr)
   e_s_prog.intstr = WpeStrdup(cc_intstr);
  rewind(fp);
- while ((tp = fgets(text, 256, fp)))
+ while ((tp = e_prj_fgets(text, 256, fp)))
  {
   if (text[0] == '\t') continue;
   for (i = 0; isspace(text[i]); i++);
   if (!strncmp(text+i, "install:", 8))
   {
    while(tp && (text[j = strlen(text)-1] != '\n' || text[j-1] == '\\'))
-    tp = fgets(text, 256, fp);
+    tp = e_prj_fgets(text, 256, fp);
    break;
   }
  }
  if (!tp) {  fclose(fp);  return(e_make_prj_opt_finish(save_df));  }
- while(tp && (tp = fgets(text, 256, fp)))
+ while(tp && (tp = e_prj_fgets(text, 256, fp)))
  {
   for (i = 0; isspace(text[i]); i++);
   sp = text+i;
   if (sp[0] == '#')
   {
    while(tp && (text[j = strlen(text)-1] != '\n' || text[j-1] == '\\'))
-    tp = fgets(text, 256, fp);
+    tp = e_prj_fgets(text, 256, fp);
    continue;
   }
   if (text[0] != '\t') break;
@@ -10894,7 +10939,7 @@ static struct dirfile **e_make_prj_opt_read(FENSTER *f, WpeReadOutcome *why, Prj
   strcpy(e_p_df[2]->name[e_p_df[2]->anz-1], sp);
   while(tp && (text[j = strlen(text)-1] != '\n' || text[j-1] == '\\'))
   {
-   tp = fgets(text, 256, fp);
+   tp = e_prj_fgets(text, 256, fp);
    if (tp)
    {
     j = strlen(e_p_df[2]->name[e_p_df[2]->anz-1]);
@@ -11051,6 +11096,22 @@ static struct {
 
 /* The refusal the user was last told of, so one session says it once. */
 static char e_prj_told[WPE_OPTLINE_REFUSED_MAX];
+static unsigned long e_prj_told_sig;
+
+/** The largest project file whose old lines are kept: as a project may be. */
+#define E_PRJ_OLD_MAX ((size_t)1024 * 1024)
+
+/**
+ * e_prj_forget_told - Forget what the user was told was left out.
+ *
+ * Called when another project is opened: what its first save leaves out is
+ * news, whatever the last project's was.
+ */
+static void e_prj_forget_told(void)
+{
+ e_prj_told[0] = '\0';
+ e_prj_told_sig = 0;
+}
 
 /**
  * e_prj_old_free - Let go of the old lines.
@@ -11072,9 +11133,10 @@ static void e_prj_old_free(void)
  */
 static void e_prj_old_load(const char *path)
 {
- WpeReadAsk ask = WPE_READ_ASK_PROJECT("project file");
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_BOUNDED("project file", E_PRJ_OLD_MAX);
  WpeReadOutcome why;
  size_t len, i, nl = 0;
+ int start = 1;
  char *text;
 
  e_prj_old_free();
@@ -11092,12 +11154,15 @@ static void e_prj_old_load(const char *path)
  e_prj_old.text = text;
  for (i = 0; i < len; i++)
  {
-  if (i == 0 || text[i - 1] == '\0')
+  /* Lines are cut at line ends only: a NUL byte starts nothing. */
+  if (start)
    e_prj_old.line[e_prj_old.n++] = text + i;
+  start = 0;
   if (text[i] == '\n')
   {
    if (i > 0 && text[i - 1] == '\r') text[i - 1] = '\0';
    text[i] = '\0';
+   start = 1;
   }
  }
 }
@@ -11184,9 +11249,15 @@ static void e_prj_say_refused(FENSTER *f)
 {
  char text[E_PRJ_REFUSED_TEXT_MAX];
 
- if (e_prj_w.nrefused == 0) return;
- if (strcmp(e_prj_told, wpe_optline_refused(&e_prj_w)) == 0) return;
+ if (e_prj_w.nrefused == 0)
+ {
+  e_prj_told[0] = '\0';
+  e_prj_told_sig = 0;
+  return;
+ }
+ if (e_prj_w.sig == e_prj_told_sig && strcmp(e_prj_told, wpe_optline_refused(&e_prj_w)) == 0) return;
  if (WPE_FMT_WHOLE(e_prj_told, "%s", wpe_optline_refused(&e_prj_w)) != WPE_FMT_OK) return;
+ e_prj_told_sig = e_prj_w.sig;
  if (WPE_FMT_SHOWN(text, E_PRJ_REFUSED_FMT, e_prj_told) < 0) return;
  e_message(0, text, f);
 }
@@ -11238,6 +11309,50 @@ static void e_prj_print_list(FILE *fp)
 }
 
 /**
+ * e_prj_render - Make the text of the open project's file in memory.
+ * Return: the malloc'd text, or NULL out of memory.
+ */
+static char *e_prj_render(void)
+{
+ char *body = NULL;
+ size_t len = 0;
+ FILE *ms = open_memstream(&body, &len);
+
+ if (ms == NULL)
+  return(NULL);
+ e_prj_print_list(ms);
+ if (fclose(ms) != 0)
+ {
+  free(body);
+  return(NULL);
+ }
+ return(body);
+}
+
+/**
+ * e_prj_room_missing - Would the disk take the whole project text?
+ * @path: the project's file; @body: its text; @o: receives the reason.
+ * Return: 1 when the disk has no room for it (nothing was touched), else 0.
+ *
+ * What the user gets: a full disk or a quota never leaves a .prj cut short.
+ * The whole text is written into a new file beside it first, through the
+ * write owner, and that file is taken away at once, so the room it held is
+ * free for the write itself; only an answer of "no room" stops the save, so a
+ * folder that takes no new file still saves as before.
+ */
+static int e_prj_room_missing(const char *path, const char *body, WpeWriteOutcome *o)
+{
+ WpeWriteAside a;
+
+ if (wpe_write_aside_make(&a, path, e_prj_write_flags(), body, o) == 0)
+ {
+  wpe_write_aside_drop(&a);
+  return(0);
+ }
+ return(o->err == ENOSPC || o->err == EDQUOT || o->err == EFBIG);
+}
+
+/**
  * e_prj_write - Write the open project's list and settings to its .prj.
  * @f: a window of the desktop; @ask: how a question about another file is
  * shaped and where its answer goes, or NULL.
@@ -11251,7 +11366,7 @@ static void e_prj_print_list(FILE *fp)
 static int e_prj_write(FENSTER *f, PrjAsk *ask)
 {
  FILE *fp;
- char *path;
+ char *path, *body;
  WpeWriteOutcome o;
  int ret = 0;
 
@@ -11262,17 +11377,33 @@ static int e_prj_write(FENSTER *f, PrjAsk *ask)
   return(-1);
  }
  e_prj_old_load(path);
+ body = e_prj_render();
+ if (body == NULL)
+ {
+  e_prj_old_free();
+  e_error(e_msg[ERR_LOWMEM], 0, f->fb);
+  FREE(path);
+  return(-1);
+ }
+ e_prj_old_free();
+ if (e_prj_room_missing(path, body, &o))
+ {
+  free(body);
+  e_prj_say_write_refused(f, &o);
+  FREE(path);
+  return(-1);
+ }
  fp = e_prj_write_open(f, path, ask, &o);
  if (fp == NULL)
  {
-  e_prj_old_free();
+  free(body);
   if (o.status != WPE_WRITE_DECLINED)
    e_prj_say_write_refused(f, &o);
   FREE(path);
   return(-1);
  }
- e_prj_print_list(fp);
- e_prj_old_free();
+ wpe_optline_put_built(fp, body);
+ free(body);
  if (wpe_write_stream_close(fp, &o) != 0)
  {
   wpe_write_say(f, &o, WPE_WRITE_THEN_PROJECT_KEPT);
