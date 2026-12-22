@@ -199,10 +199,13 @@ def test_agent_failed_command_says_its_status_whatever_the_model_answers(tmp_pat
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, reply, "auto")) as s:
         s.key(ALT.AI); s.key("g")
         s.key("run it"); s.key("\r", delay=1.6)
-        said = _pane_seen_within(s, head, TURN_POLL_S)
+        # The run's end is the event; the failure line may have scrolled above
+        # the visible rows by then (the review opens Messages and halves the
+        # pane), so it is read with the history the pane keeps.
+        ended = _run_ended_within(s, tmp_path)
         pane = "\n".join(pane_text_with_history(s, [head]))
     lines = [l for l in pane.splitlines() if head in l]
-    assert said and lines, "the pane does not say the command failed:\n" + pane
+    assert ended and lines, "the pane does not say the command failed:\n" + pane
     assert words in lines[0], "the failure line does not carry the command's words:\n" + pane
     assert "agent done" in _trace(tmp_path), _trace(tmp_path)
 
