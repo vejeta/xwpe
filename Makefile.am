@@ -3446,6 +3446,7 @@ EXTRA_DIST = \
   tests/test_startcmd.py \
   tests/test_startplan_debug.py \
   tests/test_startplan_gdb_apart.py \
+  tests/test_startplan_gdb_dap.py \
   tests/test_startplan_pdb_jdb_apart.py \
   tests/test_startplan.py \
   tests/test_startplan_run.py \
