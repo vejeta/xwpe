@@ -53,6 +53,7 @@ void wpe_render_cairo_start_threads(void);
 #include "we_fdloop.h"
 #ifdef WPE_AI
 #include "we_contain.h"
+#include "we_ai.h"
 #endif
 #include "we_dap.h"
 #include "we_startplan.h"
@@ -1469,6 +1470,7 @@ static void e_exit_teardown(void)
   wpe_contain_end_sessions();
   wpe_contain_finish_runs();
   wpe_contain_rooms_drop_all();      /* every start is over: the private copies go before the run's folder does */
+  wpe_ai_checkpoint_end();           /* the checkpoint's copies go with a review that was answered */
  }
 #endif
  (*WpeDisplayEnd)();

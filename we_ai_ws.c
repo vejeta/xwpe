@@ -21,6 +21,7 @@
 #include "we_ai_path.h"
 #include "we_ai_box.h"
 #include "we_ai_ckrec.h"
+#include "we_ai_ckfolder.h"
 #include "we_ai_ownnames.h"
 #include "we_contain.h"
 #include "we_contain_face.h"    /* WPE_FACE_EXIT_REFUSED */
@@ -679,6 +680,64 @@ static void ws_hash_record_then(void);
    are still there when a `c` that made no commit shows the review again. */
 #define WS_COMMIT_MSG_DEFAULT "AI-assisted change"
 static char ws_commit_msg[256] = WS_COMMIT_MSG_DEFAULT;
+
+/* The checkpoint's folder below the state folder has a record of its own (we_ai_ckfolder.c): which
+   editor made it and whether anything waits for the user.  ck_claimed: the record was written for
+   ck_leaf; ck_settled: the review was answered (or found nothing) and no write came after it. */
+static int ck_claimed, ck_settled;
+
+/**
+ * ws_ck_claim - Write the record of the checkpoint's folder, as unreviewed, once the folder is made.
+ *
+ * What the user gets: the folder says which editor owns it, so no other editor removes the copies of a run
+ * that is still going on, and a later start can tell a finished review from one nobody answered.  A record
+ * that cannot be written leaves the folder without one, and a folder without one is never removed.
+ */
+static void ws_ck_claim(void)
+{
+ ck_settled = 0;
+ ck_claimed = wpe_ckf_mark(ck_leaf, WPE_CKF_UNREVIEWED) == 0;
+}
+
+/** ws_ck_set_state - Rewrite the record of the checkpoint's folder when its state is not already @settled. */
+static void ws_ck_set_state(int settled)
+{
+ if (!ck_claimed || ck_settled == settled) return;
+ if (wpe_ckf_mark(ck_leaf, settled ? WPE_CKF_SETTLED : WPE_CKF_UNREVIEWED) == 0) ck_settled = settled;
+}
+
+/** ws_ck_settle - The review was answered, or found nothing to answer: the copies serve nothing more. */
+static void ws_ck_settle(void) { ws_ck_set_state(1); }
+
+/** ws_ck_unsettle - Something was written after the review: the folder waits for the user again. */
+static void ws_ck_unsettle(void) { ws_ck_set_state(0); }
+
+/**
+ * wpe_ai_checkpoint_end - Finish the checkpoint's folder: remove it when nothing waits for the user.
+ *
+ * What the user gets: the copies of their files do not pile up.  A checkpoint whose review was answered
+ * leaves no folder behind; one with changes nobody reviewed stays, and the next start names it.  Called when
+ * a new checkpoint begins and when the editor ends.
+ */
+void wpe_ai_checkpoint_end(void)
+{
+ if (ck_claimed && ck_settled) (void)wpe_ckf_drop(ck_leaf);
+ ck_claimed = 0;
+ ck_settled = 0;
+}
+
+/** ws_ck_abandon - A checkpoint that was not taken, or was stopped before the run: its folder holds nothing to review. */
+static void ws_ck_abandon(void)
+{
+ ws_ck_settle();
+ wpe_ai_checkpoint_end();
+}
+
+/** wpe_ai_checkpoint_folders_sweep - See we_ai.h. */
+void wpe_ai_checkpoint_folders_sweep(void)
+{
+ wpe_ckf_sweep(time(NULL));
+}
 
 static void ck_clear(void)
 {
@@ -2249,6 +2308,7 @@ static int ws_checkpoint_snapshot(FENSTER *f, char **scope, int nscope)
  /* without the folder no copy can exist, and the folder's own failure has
     just been reported: the loop stays out rather than repeat it per file */
  have_dir = ws_state_folder_make(f, ck_leaf, ck_snapdir, sizeof ck_snapdir) == 0;
+ if (have_dir) ws_ck_claim();
  if (!have_dir) failed = nscope;
  for (i = 0; have_dir && i < nscope; i++) {
   int how = ws_take_before_image(f, scope[i], &told, NULL, WS_IMAGE_AT_CHECKPOINT, NULL, NULL);
@@ -2281,7 +2341,9 @@ static int ws_image_store_ready(FENSTER *f)
 {
  if (ck_leaf[0] && ck_snapdir[0]) return 0;      /* ck_leaf is cleared with the checkpoint, so a stale ck_snapdir is never trusted */
  if (!ck_leaf[0]) ws_checkpoint_sub(ck_leaf, sizeof ck_leaf, WS_CK_MODES_ONLY);
- return ws_state_folder_make(f, ck_leaf, ck_snapdir, sizeof ck_snapdir);
+ if (ws_state_folder_make(f, ck_leaf, ck_snapdir, sizeof ck_snapdir) != 0) return -1;
+ ws_ck_claim();
+ return 0;
 }
 
 /** What the door knows of a file when it is about to be written, or was just written. */
@@ -2450,6 +2512,7 @@ WpeAiCover wpe_ai_checkpoint_before_write(FENSTER *f, const char *real, WpeAiWri
  memset(d, 0, sizeof *d);
  d->cover = WPE_AI_COVER_NONE;
  if (!ck_mode || !ck_rec) return d->cover;
+ ws_ck_unsettle();
  ws_door_facts(real, &x);
  d->cover = ws_door_cover(f, real, &x);
  ws_door_old_text(real, &x, d);
@@ -2517,6 +2580,7 @@ static void ws_declare_changed(FENSTER *f, const char *path, WpeAiWriter who)
 void wpe_ai_checkpoint_wrote(FENSTER *f, const char *path, WpeAiWriter who, const char *sha)
 {
  if (!ck_mode || !ck_rec) return;
+ ws_ck_unsettle();
  ws_note_file_as_written(path, sha);
  ws_declare_changed(f, path, who);
 }
@@ -2541,6 +2605,7 @@ int wpe_ai_checkpoint_changed(FENSTER *f, const char *path, WpeAiWriter who)
  ws_door_facts(path, &x);
  if (x.then == WPE_CK_THEN_LISTED && wpe_seen_known(&x.now) &&
      wpe_seen_judge_untouched(&x.seen, &x.now) == WPE_SEEN_SAME) return 0;
+ ws_ck_unsettle();
  ws_declare_changed(f, path, who);
  return 1;
 }
@@ -2635,12 +2700,15 @@ int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
  long began = ws_now_ms();
  int built, how;
 
+ wpe_ai_checkpoint_end();                      /* the run before is over: its folder goes unless changes wait in it */
  ck_clear();
  wpe_ai_wait_scope_enter(&wait, &ws_words_checkpoint, 0);
  built = ws_checkpoint_build(f, scope, nscope);
  how = wpe_ai_wait_scope_leave(&wait);
+ if (how == WPE_AI_WAIT_WHOLE && built != 0) ws_ck_abandon();   /* nothing was taken, so nothing waits in its folder */
  if (how == WPE_AI_WAIT_WHOLE) return built == 0 ? WPE_AI_CK_TAKEN : WPE_AI_CK_NOT_TAKEN;
- ck_clear();                                   /* whatever was built before the stop: a half checkpoint is none */
+ ws_ck_abandon();
+ ck_clear();                               /* whatever was built before the stop: a half checkpoint is none */
  return ws_checkpoint_stopped(how, began);
 }
 
@@ -11393,7 +11461,7 @@ static int ws_read_kept_file_key(FENSTER *f)
  * @f: any window of the editor; @c/@n: the rows; @unseen: the places not seen.
  * Return: how many files were kept or never asked about.
  */
-static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen)
+static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int *never_asked)
 {
  char **seen = NULL, line[1400];
  int ns = 0, sc = 0, bad = 0, nk = 0, left = 0, kept = 0, i;
@@ -11432,6 +11500,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen)
  if (bad > 0 || nk > 0) ws_say_last_line(f, bad, nk, unseen);
  e_d_p_message("[AI] file-by-file review done", f, 0);
  wpe_ai_trace("changeset file-by-file failed=%d", bad);
+ *never_asked = left;
  return kept + left;
 }
 
@@ -11478,18 +11547,24 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
    *kept = n;
    e_d_p_message("[AI] changes kept", f, 0);
    wpe_ai_trace("changeset keep all");
+   ws_ck_settle();
    return WS_REVIEW_DONE;
   }
   if (k == 'R') {
    if (ws_revert_all(f, c, n, unseen) > 0) return WS_REVIEW_AGAIN;    /* stopped: the review is read and shown again */
+   ws_ck_settle();
    return WS_REVIEW_DONE;
   }
   if (k == 'F') {
-   *kept += ws_ask_file_by_file(f, c, n, unseen);
+   int never_asked = 0;
+
+   *kept += ws_ask_file_by_file(f, c, n, unseen, &never_asked);
+   if (never_asked == 0) ws_ck_settle();
    return WS_REVIEW_DONE;
   }
   if (k == 'C' && ck_mode == WS_CK_GIT) {
    if (ws_review_commit(f, c, n) == WS_REVIEW_AGAIN) return WS_REVIEW_AGAIN;
+   ws_ck_settle();
    *kept = n;
    return WS_REVIEW_DONE;
   }
@@ -11624,6 +11699,7 @@ int wpe_ai_changeset_review(FENSTER *f)
 
   if (round > 0) e_d_p_message("[AI] the review, again:", f, 0);
   if (ws_review_build_and_show(f, &c, &n, &unseen) == 0) {
+   if (unseen == 0) ws_ck_settle();      /* nothing to answer; a place not seen is not "nothing" */
    ws_free_changes(c, n);
    return 0;
   }

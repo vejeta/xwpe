@@ -927,6 +927,16 @@ says @samp{[agent] the checkpoint was not taken: git did not answer in time}.
 What you type in the first second is kept and reaches the editor after the box
 closes; what you type while the box is up is ignored.
 
+The checkpoint's copies of your files live in @file{checkpoints/<time>-<pid>}
+below the editor's state folder (@file{~/.local/state/xwpe}), each with a small
+record of the editor that made it.  When you answer the review of a run, or it
+finds nothing, the folder is removed as the editor ends.  A run whose review
+you never answered keeps its folder: the next start says so once in the
+assistant's pane, with the folder, and removes it after 30 days.  At a start,
+the folders of editors that are gone and have nothing unreviewed are removed;
+the folder of an editor that still runs is never touched, and a folder the
+editor cannot judge stays.
+
 When the editor cannot tell which folder is the workspace (none, or a path
 too long for the system), nothing counts as inside it: each write is asked
 about, and the guards of the editor's own folders stay on.

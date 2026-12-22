@@ -2303,6 +2303,16 @@ Changes
   you can write yourself, commands get no network and the pane says why.  The
   system's own links (systemd-resolved, resolvconf, NetworkManager, WSL) keep
   the network and the names.
+
+* The copies the assistant's checkpoint keeps of your files no longer pile up
+  under ~/.local/state/xwpe/checkpoints. When you answer the review of a run
+  (or it finds nothing), its folder is removed when the editor ends. A run
+  whose review you never answered keeps its folder, and the next start tells
+  you where it is, once, in the assistant's pane. Such a folder is removed
+  after 30 days. At a start, the folders of editors that are gone and have
+  nothing unreviewed are removed; the folder of an editor that still runs is
+  never touched.
+
 * When the assistant cannot tell which folder is the workspace (none, or a
   path the system cannot hold), a write now asks instead of being taken as
   inside it. Before, such a write skipped the guards of the editor's own

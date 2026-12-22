@@ -545,6 +545,9 @@ int main(int argc, char **argv)
   return 1;
  }
  wpe_run_folders_sweep();
+#ifdef WPE_AI
+ wpe_ai_checkpoint_folders_sweep();   /* the copies an earlier editor left: removed when nothing waits for the user */
+#endif
 
  for (i = 1; i < argc; i++)
  {

@@ -18,6 +18,7 @@
 #include "we_lineend.h"
 #include "we_ai.h"
 #include "we_ai_path.h"
+#include "we_ai_ckfolder.h"
 #include "we_ai_box.h"
 #include "we_fit.h"
 #include "we_read.h"
@@ -4060,6 +4061,27 @@ static void ai_announce_dropped_model(FENSTER *wf)
 }
 
 /**
+ * ai_announce_unreviewed_runs - Say once that an earlier editor left changes nobody reviewed.
+ * @wf: the pane window.
+ *
+ * What the user gets: copies of files an earlier run changed, kept because its review was never answered,
+ * are named with their folder, so they can be looked at or taken away.  The editor removes such a folder
+ * itself after 30 days.
+ */
+static void ai_announce_unreviewed_runs(FENSTER *wf)
+{
+ char line[AI_CHAT_NOTE_MAX], folder[WPE_PATH_SIZE];
+ int more = 0;
+
+ while (wpe_ckf_left_take(folder, sizeof folder, &more)) {
+  if (WPE_FMT_SHOWN(line, "[AI] an earlier run changed files and its review was not answered; the copies "
+                          "from before are in %s (removed after %d days)", folder, WPE_CKF_KEEP_DAYS) != WPE_FMT_OK)
+   continue;
+  ai_pane(wf, line, AI_ROLE_MACHINERY, 0);
+ }
+}
+
+/**
  * ai_chat_emit_header_if_due - Write a header line when the setup changed.
  * @wf: the pane window.
  *
@@ -4070,6 +4092,7 @@ static void ai_chat_emit_header_if_due(FENSTER *wf)
 {
  char st[AI_HEADER_MAX];
  ai_announce_dropped_model(wf);
+ ai_announce_unreviewed_runs(wf);
  if (!ai_chat_header_due())
   return;
  if (e_ai_backend == WPE_AI_CLAUDECLI)      /* the one chat backend that starts a program */

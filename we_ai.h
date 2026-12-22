@@ -931,6 +931,12 @@ int   wpe_ai_hosted_write_allowed(struct FNST *f, const char *real, char *words,
 #define WPE_AI_CK_LATE      (-3)
 int   wpe_ai_checkpoint_create(struct FNST *f, char **scope, int nscope);
 int   wpe_ai_checkpoint_active(void);
+/* Finish the checkpoint's folder below the state folder: removed when its review was answered or found
+ * nothing, kept when changes wait in it (the next start names it).  The editor's end calls it. */
+void  wpe_ai_checkpoint_end(void);
+/* At a start: the folders of editors that are gone and have nothing unreviewed are removed; the
+ * pane names the ones that stay, once (wpe_ai_checkpoint_left_say). */
+void  wpe_ai_checkpoint_folders_sweep(void);
 /* A task of the user's begins (an agent run, a Multi-file change, a hosted session), whatever the dial and
  * whether or not it takes a checkpoint: a question to git about writes that an earlier task's Esc or limit
  * ended is asked again. */
