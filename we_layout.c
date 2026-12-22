@@ -182,6 +182,7 @@ static void wpe_box_place_at_text(const WpeBoxPlace *p, int scol, int slns,
  if (ye > slns - 2 || (p->has_within && ya >= p->within.bx_bottom))
  {
   ye = cy - 1;
+  if (ye > slns - 2) ye = slns - 2;   /* a cell below the screen: the rows end above the status row */
   ya = ye - (p->h - 1);
  }
  if (ya < WPE_BOX_FIRST_ROW)

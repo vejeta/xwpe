@@ -518,7 +518,8 @@ which server was asked and what to do next: `Ollama at http://localhost:11434
 has no models.  Install one with: ollama pull <name>` for Ollama, and
 `http://host:port/v1 lists no models` for an OpenAI-compatible server. The
 reason box shows the whole reason over as many rows as it needs, so the step it
-ends with is not cut, and the same line goes to the AI pane. A server that
+ends with is not cut, and the same line goes to the AI pane when it is open
+(a closed pane is not opened for it). A server that
 refuses the listing or cannot be reached keeps its own reason; neither is told
 as an empty list.
 
@@ -601,7 +602,8 @@ Esc abandons it with `listing cancelled`. A list that a field of Options > AI
 opens drops down from that field, as a history list does: the model list under
 the Model field, the provider list (Alt-V) under the Provider field, each with
 its text at the field's own column, and above the field when the rows below it
-cannot hold the list. The waiting box, the list and the reason box of one
+cannot hold the list; a long list is cut to the room beside the field and
+scrolls. The waiting box, the list and the reason box of one
 picker sit in that one place, so the box does not move when the server answers,
 and a resized terminal puts it back at the field. Host names are looked up
 before the deadline starts: a

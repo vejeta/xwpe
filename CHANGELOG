@@ -40,14 +40,16 @@ Bugs fixed in 1.6.x:
   Alt-V opens, now drop down from the field they belong to, as a history list
   does, instead of centring at the top of the screen over the dialog's title
   and its Enable row.  A list the rows below the field cannot hold opens above
-  it, and a terminal that has taken a new size puts the list back at the field.
+  it, a long list is cut to the room beside the field and scrolls, and a
+  terminal that has taken a new size puts the list back at the field.
 * A model server that answers with no models says which server was asked and
   what to do: `Ollama at http://localhost:11434 has no models.  Install one
   with: ollama pull <name>`, or `http://host:port/v1 lists no models` for an
   OpenAI-compatible server.  It said `no models found` in a box centred over
   the Endpoint field, naming no server and no next step.  The box now shows the
   whole reason over as many rows as it needs, so the step it ends with is not
-  cut, and the same line goes to the AI pane.  A server that refuses the
+  cut, and the same line goes to the AI pane when it is open.  A server that
+  refuses the
   listing or cannot be reached keeps its own reason.
 * Under the debugger, what a program prints before it first stops, or when it
   never stops at all, now shows in Messages.  It was dropped with gdb and

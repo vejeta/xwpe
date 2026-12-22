@@ -1034,3 +1034,226 @@ def test_empty_model_list_also_reaches_the_pane(tmp_path):
         "the pane does not name the server that answered empty:\n%s" % said
     assert _says(said, "ollama pull"), \
         "the pane does not say how to get a model:\n%s" % said
+
+
+def _fake_listing_server(status, body, gate=None):
+    """A throwaway local server answering every GET with ``status`` and the
+    JSON ``body``.  With ``gate`` (a threading.Event) it holds its answer until
+    the row sets it, so the waiting box can be read for as long as it is up.
+    Returns (server, port); the row sets the gate, then calls shutdown()."""
+    import threading, json
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    raw = json.dumps(body).encode()
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if gate is not None:
+                gate.wait()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, srv.server_address[1]
+
+
+def _openai_home(tmp_path, endpoint):
+    """A HOME whose saved settings point the assistant at an OpenAI-compatible
+    server, and the environment that uses it."""
+    home = str(tmp_path / "home")
+    cfg = os.path.join(home, ".config", "xwpe")
+    os.makedirs(cfg)
+    with open(os.path.join(cfg, "xwperc"), "w") as fh:
+        fh.write("[Programming]\nAIBackend : 1\nAIEndpoint : %s\n"
+                 "AIPolicy : ask\n" % endpoint)
+    return {"XWPE_AI_ENABLE": "1", "HOME": home, "OPENAI_API_KEY": ""}
+
+
+def _open_model_box(s, shown):
+    """Options > AI, then Alt-M; returns the screen before and with ``shown``
+    on it once the box is up."""
+    s.key("\033o", delay=0.5)
+    s.key("i", delay=0.6)
+    assert wait_screen(s, MODEL_FIELD_LABEL), "the AI settings dialog did not open"
+    opened = s.display(drain=0)
+    s.key("\033m", delay=0.5)
+    assert wait_screen(s, shown), "the box with %r did not open:\n%s" \
+        % (shown, "\n".join(s.display(drain=0)))
+    return opened, s.display(drain=0)
+
+
+# @scenario SC-ai-options-19
+@pytest.mark.parametrize("rows", [30, 24])
+def test_long_model_list_never_covers_the_field(tmp_path, rows):
+    # More models than the room beside the field: the list is cut to the larger
+    # of the rows below and above the field and scrolls inside them.  It used to
+    # take the screen's height less a margin and, when neither side held it,
+    # start at the top, over the dialog's title and the Model field.
+    names = ["model-%02d" % i for i in range(30)]
+    srv, port = _fake_ollama_server(names)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n", rows=rows,
+                        env_extra=_ollama_env(endpoint, names[-1])) as s:
+            opened, listed = _open_model_box(s, "PgUp/PgDn")
+            s.key("\033", delay=0.4)
+    finally:
+        srv.shutdown()
+    field_row, field_col = _field_cell(opened, MODEL_FIELD_LABEL, names[-1])
+    top, bottom, left, right = _box_frame(listed, "Model (%d)" % len(names), LIST_HINT)
+    assert top == field_row + 1 or bottom == field_row - 1, \
+        "the list (rows %d to %d) is not beside the Model field (row %d):\n%s" \
+        % (top, bottom, field_row, "\n".join(listed))
+    assert bottom <= rows - 2, \
+        "the list reaches the status row:\n" + "\n".join(listed)
+    for y in range(0, field_row + 1):
+        if top <= y <= bottom:
+            continue
+        assert listed[y] == opened[y], \
+            "the list covered the dialog's row %d:\nwas %r\nnow %r" % (y, opened[y], listed[y])
+    assert any(names[-1] in r for r in listed[top + 1:bottom]), \
+        "the model in use is not scrolled into the list:\n" + "\n".join(listed)
+
+
+# @scenario SC-ai-options-21
+def test_empty_model_list_opens_no_assistant_window(tmp_path):
+    # With no assistant window open, a listing that gave no model must not open
+    # one under the dialog or take the focus: typing after the dialog closes
+    # still goes into the file.
+    srv, port = _fake_ollama_server([])
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_ollama_env(endpoint, "")) as s:
+            _open_model_box(s, "any key closes")
+            s.key(" ", delay=0.4)            # any key closes the reason box
+            s.key("\033", delay=0.6)         # leave the settings dialog
+            s.key("zz", delay=0.5)
+            saved = s.saved_text()
+    finally:
+        srv.shutdown()
+    assert saved.startswith("zz"), \
+        "typing after the dialog did not reach the file:\n%r" % saved[:60]
+
+
+# @scenario SC-ai-options-21
+def test_waiting_box_sits_at_the_model_field(tmp_path):
+    # The box that says the list is being fetched is in the place the list and
+    # the reason box take, so it does not jump when the server answers.
+    import threading
+    gate = threading.Event()
+    srv, port = _fake_listing_server(200, {"models": []}, gate)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_ollama_env(endpoint, "")) as s:
+            opened, waiting = _open_model_box(s, "listing models from")
+            gate.set()
+            s.key("\033", delay=0.4)
+    finally:
+        gate.set()
+        srv.shutdown()
+    field_row, field_col = _field_cell(opened, MODEL_FIELD_LABEL, DEFAULT_MODEL_CAPTION)
+    top = title_row(waiting, "Model")
+    assert top == field_row + 1, \
+        "the waiting box's top frame is on row %d, not under the Model field (%d):\n%s" \
+        % (top, field_row + 1, "\n".join(waiting))
+    left = waiting[top].rfind(FRAME_TOP_LEFT, 0, waiting[top].index(" Model "))
+    assert left + 1 == field_col, \
+        "the waiting box starts at column %d, not the field's %d:\n%s" \
+        % (left + 1, field_col, "\n".join(waiting))
+
+
+# @scenario SC-ai-options-21
+def test_empty_openai_compatible_list_names_the_server(tmp_path):
+    srv, port = _fake_listing_server(200, {"data": []})
+    endpoint = "http://127.0.0.1:%d/v1" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_openai_home(tmp_path, endpoint)) as s:
+            _, failed = _open_model_box(s, "any key closes")
+            s.key(" ", delay=0.4)
+    finally:
+        srv.shutdown()
+    body = _box_body(failed, _box_frame(failed, "Model", CLOSE_HINT))
+    assert _says(body, "%s lists no models" % endpoint), \
+        "the reason box does not name the server that listed nothing:\n%r" % body
+
+
+# @scenario SC-ai-options-21
+@pytest.mark.parametrize("lead", ["", "a", "ab", "abc"])
+def test_non_ascii_reason_is_wrapped_on_whole_characters(tmp_path, lead):
+    # A refusal whose message has no blanks (Chinese) is broken between
+    # characters, never inside one, and loses none.  The leading ASCII moves
+    # the row's edge across every byte of a three-byte character.
+    message = "密钥无效请检查您的密钥是否正确填写并且尚未过期请重新生成后再试一次"
+    shown = lead + message
+    srv, port = _fake_listing_server(401, {"error": {"message": shown}})
+    endpoint = "http://127.0.0.1:%d/v1" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_openai_home(tmp_path, endpoint)) as s:
+            _, failed = _open_model_box(s, "any key closes")
+            s.key(" ", delay=0.4)
+    finally:
+        srv.shutdown()
+    top, bottom, _, _ = _box_frame(failed, "Model", CLOSE_HINT)
+    seen = "".join(re.findall("[\u4e00-\u9fff]", "\n".join(failed[top:bottom + 1])))
+    assert seen == message, \
+        "the reason lost or broke characters:\n%r\n%s" % (seen, "\n".join(failed))
+    assert "\ufffd" not in "\n".join(failed), "a broken character on the screen"
+
+
+# @scenario SC-ai-options-21
+def test_reason_is_not_cut_on_a_narrow_screen(tmp_path):
+    # On 40 columns the reason box is no wider than the screen leaves it and
+    # every word of the reason is still there, over more rows.
+    srv, port = _fake_ollama_server([])
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_ollama_env(endpoint, "")) as s:
+            _open_model_box(s, "any key closes")
+            s.resize(40, 24)                 # the dialog itself needs more room
+            assert wait_screen(s, CLOSE_HINT), "the reason went away on 40 columns"
+            failed = s.display(drain=0)
+            s.key(" ", delay=0.4)
+    finally:
+        srv.shutdown()
+    frame = _box_frame(failed, "Model", CLOSE_HINT)
+    assert frame[3] <= 39, "the box runs past the screen:\n" + "\n".join(failed)
+    body = _box_body(failed, frame)
+    for phrase in ("Ollama at %s has no models" % endpoint, "Install one with", "ollama pull"):
+        assert _says(body, phrase), \
+            "the reason box lost %r on 40 columns:\n%r\n%s" % (phrase, body, "\n".join(failed))
+
+
+# @scenario SC-ai-options-19
+def test_list_on_a_screen_shorter_than_the_dialog_stays_off_the_status_row(tmp_path):
+    # The screen is made shorter than the dialog after the list is open: the
+    # field is then off the screen, and the list must still end above the
+    # status row.
+    names = ["aa-model", "bb-model", "cc-model"]
+    srv, port = _fake_ollama_server(names)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_ollama_env(endpoint, "bb-model")) as s:
+            _open_model_box(s, "PgUp/PgDn")
+            s.resize(80, 8)
+            assert wait_screen(s, "PgUp/PgDn"), "the list went away on a short screen"
+            short = s.display(drain=0)
+            s.key("\033", delay=0.4)
+    finally:
+        srv.shutdown()
+    top, bottom, _, _ = _box_frame(short, "Model (3)", LIST_HINT)
+    assert bottom <= len(short) - 2, \
+        "the list reaches the status row:\n" + "\n".join(short)
+    assert top >= 1, "the list covers the menu bar:\n" + "\n".join(short)

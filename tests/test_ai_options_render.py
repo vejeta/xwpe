@@ -257,7 +257,11 @@ def test_picker_fits_short_terminal(tmp_path):
             open_dialog(s)
             s.key(ALT_M, delay=1.5)      # Alt-M -> picker from the local server
             pick = s.display()
-            cur_row = find_row(pick, current)
+            # the Model field's own caption shows the model in use, above the
+            # box, so the row is searched under the box's title
+            box_top = find_row(pick, "Model (%d) at" % len(models))
+            cur_row = next((i for i in range(box_top + 1, len(pick))
+                            if current in pick[i]), -1)
             cur_bg = row_bg(s, cur_row, current) if cur_row >= 0 else None
             # the row above holds the neighbouring (unselected) model
             other_bg = row_bg(s, cur_row - 1, "model-") if cur_row > 0 else None

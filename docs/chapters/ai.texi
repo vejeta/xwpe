@@ -266,8 +266,8 @@ A list that a field of @samp{Options}, @samp{AI} opens drops down from that
 field, as a history list does: the model list under the @samp{Model} field
 (@key{Alt-M}) and the provider list under the @samp{Provider} field
 (@key{Alt-V}), each with its text at the field's own column, and above the
-field when the rows below it cannot hold the list.  It never covers the field
-it came from.  The waiting box, the list and the reason box of one picker all
+field when the rows below it cannot hold the list.  A long list is cut to the
+room beside the field and scrolls, so it never covers the field it came from.  The waiting box, the list and the reason box of one picker all
 sit in that one place, so the box does not move when the server answers, and a
 terminal that has taken a new size puts the box back at the field.
 
@@ -436,8 +436,8 @@ server was asked and what to do next: @samp{Ollama at @var{url} has no models.
 Install one with: ollama pull @var{name}} for Ollama, and @samp{@var{url}
 lists no models} for an OpenAI-compatible server.  The reason box shows the
 whole reason over as many rows as it needs, so the step it ends with is not
-cut, and the same line goes to the AI pane.  A server that refuses the listing
-or cannot be reached keeps its own reason; neither is told as an empty list.
+cut, and the same line goes to the AI pane when it is open (a closed pane is
+not opened for it).  A server that refuses the listing or cannot be reached keeps its own reason; neither is told as an empty list.
 @item An error the server sends after part of a reply leaves the text already
 shown and follows it with @samp{AI: error: @var{reason}} in the error colour.
 The session keeps the partial text with a note that an error cut it, never as

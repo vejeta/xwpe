@@ -13393,6 +13393,36 @@ static int ai_picker_anchor_at_field(WpeBox *box, int key)
  return 1;
 }
 
+/* Rows a list no field opened keeps clear of the screen's top and bottom. */
+#define AI_PICK_MARGIN_ROWS 8
+
+/**
+ * ai_picker_list_rows - How many list rows fit beside the field a picker opens from.
+ * @key: the dialog key of the field, or AI_PICKER_NO_FIELD.
+ * @n: the rows the list holds; @frame_rows: the box's frame rows.
+ *
+ * What the user gains: a long list is cut to the room below the field, or
+ * above it when that is larger, and scrolls inside it, so it never covers the
+ * field it came from or the dialog's title.  A list no field opened keeps the
+ * screen's height less a margin.
+ *
+ * Return: the rows to show, at least 1.
+ */
+static int ai_picker_list_rows(int key, int n, int frame_rows)
+{
+ int x, y, below, above, room, rows = n;
+
+ if (ai_picker_field_cell(key, &x, &y)) {
+  below = MAXSLNS - WPE_BOX_STATUS_ROWS - 1 - y;
+  above = y - WPE_BOX_FIRST_ROW;
+  room = (below > above ? below : above) - frame_rows;
+ } else
+  room = MAXSLNS - AI_PICK_MARGIN_ROWS;
+ if (rows > room) rows = room;
+ if (rows < 1) rows = 1;
+ return rows;
+}
+
 /* e_ai_pick - a SCROLLABLE single-choice list in a boxed overlay.  Up/Down move
  * the selection, PgUp/PgDn page, Enter confirms, Esc cancels; the selected row is
  * highlighted.  Unlike a fixed radio group it has no length cap, so a backend
@@ -13402,7 +13432,6 @@ static int ai_picker_anchor_at_field(WpeBox *box, int key)
 #define AI_PICK_MAXW 44
 #define AI_PICK_HINT " Up/Dn move  PgUp/PgDn page  Enter ok  Esc cancel "
 #define AI_PICK_SIDE_COLS 4
-#define AI_PICK_MARGIN_ROWS 8
 #define AI_PICK_TOP_ROW 2
 #define AI_PICK_FRAME_ROWS 2
 
@@ -13430,9 +13459,7 @@ static void ai_pick_refresh(WpeBox *box)
  ai_pick_box *s = box->self;
  int boxw = s->maxw + AI_PICK_SIDE_COLS;
  if (boxw > MAXSCOL - AI_PICK_SIDE_COLS) boxw = MAXSCOL - AI_PICK_SIDE_COLS;
- s->vis = s->n;
- if (s->vis > MAXSLNS - AI_PICK_MARGIN_ROWS) s->vis = MAXSLNS - AI_PICK_MARGIN_ROWS;
- if (s->vis < 1) s->vis = 1;
+ s->vis = ai_picker_list_rows(s->field_key, s->n, AI_PICK_FRAME_ROWS);
  box->place.w = boxw + 1;
  box->place.h = s->vis + AI_PICK_FRAME_ROWS;
  if (ai_picker_anchor_at_field(box, s->field_key)) return;
@@ -13516,7 +13543,7 @@ static WpeBoxDrawn ai_pick_move(ai_pick_box *s, int c)
 }
 
 /**
- * e_ai_pick_of - Run the scrollable list picker, dropping it from a field when it has one.
+ * e_ai_pick - Run the scrollable list picker, dropping it from a field when it has one.
  * @f: the window whose colours the box takes; @title: the frame's caption;
  * @labels, @n: the rows; @cur: the row to mark first; @field_key: the settings
  * dialog key whose field opened the picker, or AI_PICKER_NO_FIELD.
@@ -13526,8 +13553,8 @@ static WpeBoxDrawn ai_pick_move(ai_pick_box *s, int c)
  *
  * Return: the chosen index in labels[0..n), or -1 when it was cancelled.
  */
-static int e_ai_pick_of(FENSTER *f, const char *title, const char *const *labels,
-                        int n, int cur, int field_key)
+static int e_ai_pick(FENSTER *f, const char *title, const char *const *labels,
+                     int n, int cur, int field_key)
 {
  ai_pick_box s;
  int ret = -1;
@@ -13559,21 +13586,6 @@ static int e_ai_pick_of(FENSTER *f, const char *title, const char *const *labels
  fk_cursor(1);
  e_cursor(f, 0);
  return ret;
-}
-
-/**
- * e_ai_pick - Run the scrollable list picker for a caller that is not a dialog field.
- * @f: @title: @labels: @n: @cur: as e_ai_pick_of.
- *
- * A menu entry's list has no field to drop down from, so it keeps its place at
- * the top of the screen.
- *
- * Return: the chosen index in labels[0..n), or -1 when it was cancelled.
- */
-static int e_ai_pick(FENSTER *f, const char *title, const char *const *labels,
-                     int n, int cur)
-{
- return e_ai_pick_of(f, title, labels, n, cur, AI_PICKER_NO_FIELD);
 }
 
 /* Choose a model for the current backend from the scrollable picker.  When
@@ -13630,18 +13642,21 @@ static void ai_listing_report(FENSTER *f, const char *why)
 
 /**
  * ai_listing_say - Put the reason a listing gave no model into the AI pane.
- * @f: the window the pane belongs to; @why: the reason; @surface: raise the pane.
+ * @f: the window the pane belongs to; @why: the reason.
  *
  * What the user gains: the reason box closes on any key and is gone, while the
  * pane keeps the line, so the server that was asked and the step that follows
  * can still be read once the settings dialog is closed again.  A session with
- * no pane open gets nothing written and no pane raised.
+ * no pane open gets nothing written, no pane opened and no focus taken: the
+ * pane is never opened under a dialog.
  */
-static void ai_listing_say(FENSTER *f, const char *why, int surface)
+static void ai_listing_say(FENSTER *f, const char *why)
 {
  char line[AI_LISTING_LINE_MAX];
+
+ if (!ai_pane_existing(f->ed)) return;
  WPE_FMT_SHOWN(line, "[AI] %s", why);
- ai_pane(f, line, AI_ROLE_ERROR, surface);
+ ai_pane(f, line, AI_ROLE_ERROR, 0);
 }
 
 /* ---- the Model picker: the list fills in while the user waits in it -------
@@ -13663,14 +13678,15 @@ enum { AI_MP_GO_ON = 0, AI_MP_CHOSEN, AI_MP_CLOSED, AI_MP_CANCELLED };
    text starts in (the frame's own, then one blank).  The width is the box's
    own and not the screen's, so the rows a reason is broken into do not change
    when the terminal is resized. */
-#define AI_MP_FAILED_COLS      48
+#define AI_MP_FAILED_COLS      60
 #define AI_MP_FAILED_ROWS_MAX  10
 #define AI_MP_FAILED_SIDE       2
 #define AI_MP_FAILED_TEXT_COL   2
+#define AI_MP_FAILED_ROW_BYTES (AI_MP_FAILED_COLS * E_UTF8_MAX_BYTES + 1)
 
 /* A reason broken into the rows the box shows. */
 typedef struct {
- char reason_row[AI_MP_FAILED_ROWS_MAX][AI_MP_FAILED_COLS + 1];
+ char reason_row[AI_MP_FAILED_ROWS_MAX][AI_MP_FAILED_ROW_BYTES];
  int  rows;
  int  cols;                    /* the longest row: the box is as wide as it */
 } ai_mp_reason;
@@ -13694,9 +13710,6 @@ typedef struct {
 #define AI_MP_HINT       " Up/Dn move  PgUp/PgDn page  Enter ok  Esc cancel "
 #define AI_MP_EARLY_LINE " the list has not come yet (Esc cancels) "
 #define AI_MP_CLOSE_HINT " any key closes "
-/* Rows the picker keeps clear of the screen's top and bottom. */
-#define AI_MP_SCREEN_MARGIN_ROWS 8
-#define AI_MP_TOP_ROW            2
 #define AI_MP_LIST_FRAME_ROWS    2   /* the list box's top and bottom frame rows */
 #define AI_MP_SIDE_COLS          4
 
@@ -13733,51 +13746,45 @@ static WpeBoxDrawn ai_mp_waiting_draw(ai_model_picker *p)
 }
 
 /**
- * ai_mp_word_len - How many cells the next word of a reason takes.
- * @p: the rest of a reason.
- *
- * Return: the cells up to the next blank or to the end.
+ * ai_mp_row_cols - The screen columns a reason row takes.
+ * @row: the row's text.
  */
-static int ai_mp_word_len(const char *p)
+static int ai_mp_row_cols(const char *row)
 {
- int n = 0;
- while (p[n] != '\0' && p[n] != ' ') n++;
- return n;
+ int col = 0, i = 0, cols;
+
+ while (row[i]) {
+  i += ai_pane_glyph_cols(row + i, col, &cols);
+  col += cols;
+ }
+ return col;
 }
 
 /**
  * ai_mp_reason_wrap - Break the reason into the rows the reason box shows.
  * @out: the rows; @why: the reason.
  *
- * What the user gains: the whole reason is read, at whatever length it comes.
- * Cut at the box's edge it lost the step it ends with, which is the one part
- * of it that says what to do next.
+ * What the user gains: the whole reason is read, at whatever length it comes
+ * and whatever its script, and on a narrow screen too: the rows are broken by
+ * screen columns on whole characters, as the pane breaks its own lines, and the
+ * box is no wider than the screen leaves it.
  */
 static void ai_mp_reason_wrap(ai_mp_reason *out, const char *why)
 {
  const char *p = why ? why : "";
+ int width = MAXSCOL - AI_MP_FAILED_SIDE - AI_LISTING_BOX_FRAME;
  int rows = 0, cols = 0;
 
+ if (width > AI_MP_FAILED_COLS) width = AI_MP_FAILED_COLS;
  while (*p != '\0' && rows < AI_MP_FAILED_ROWS_MAX) {
-  char *row = out->reason_row[rows];
-  int len = 0;
-  while (*p != '\0') {
-   int wlen, room;
-   while (*p == ' ') p++;
-   if (*p == '\0') break;
-   wlen = ai_mp_word_len(p);
-   if (len > 0 && len + 1 + wlen > AI_MP_FAILED_COLS) break;
-   room = AI_MP_FAILED_COLS - len;
-   if (len > 0) room--;                  /* the blank between two words */
-   if (wlen > room) wlen = room;         /* a word longer than the row: cut */
-   if (wlen < 1) break;
-   if (len > 0) row[len++] = ' ';
-   memcpy(row + len, p, (size_t)wlen);
-   len += wlen;
-   p += wlen;
-  }
-  row[len] = '\0';
-  if (len > cols) cols = len;
+  int cut, len, row_cols;
+  ai_wrap_cut(p, width, AI_MP_FAILED_ROW_BYTES - 1, &cut);
+  len = cut;
+  while (len > 0 && p[len - 1] == ' ') len--;      /* the break space is not shown */
+  WPE_FMT_SHOWN(out->reason_row[rows], "%.*s", len, p);
+  row_cols = ai_mp_row_cols(out->reason_row[rows]);
+  if (row_cols > cols) cols = row_cols;
+  p += cut;
   rows++;
  }
  out->rows = rows;
@@ -13864,10 +13871,7 @@ static void ai_mp_keep_selection_shown(ai_model_picker *p)
  */
 static void ai_mp_rows_shown(ai_model_picker *p)
 {
- p->vis = p->n;
- if (p->vis > MAXSLNS - AI_MP_SCREEN_MARGIN_ROWS)
-  p->vis = MAXSLNS - AI_MP_SCREEN_MARGIN_ROWS;
- if (p->vis < 1) p->vis = 1;
+ p->vis = ai_picker_list_rows(AltM, p->n, AI_MP_LIST_FRAME_ROWS);
 }
 
 /**
@@ -13941,13 +13945,8 @@ static void ai_mp_refresh(WpeBox *box)
   box->place.w = ai_mp_box_width(p) + 1;
   box->place.h = p->vis + AI_MP_LIST_FRAME_ROWS;
  }
- if (ai_picker_anchor_at_field(box, AltM)) return;
- if (p->state == AI_MP_LISTED) {
-  box->place.anchor = WPE_BOX_TOP_CENTRED;
-  box->place.y_hint = AI_MP_TOP_ROW;
-  return;
- }
- box->place.anchor = WPE_BOX_CENTRED_SCREEN;
+ if (!ai_picker_anchor_at_field(box, AltM))
+  box->place.anchor = WPE_BOX_CENTRED_SCREEN;
 }
 
 /**
@@ -13993,9 +13992,7 @@ static void ai_mp_take_names(ai_model_picker *p, char **names, int n)
  p->sel = 0;
  for (i = 0; i < p->n; i++)                       /* pre-mark the model in use */
   if (e_ai_model && !strcmp(e_ai_model, p->names[i])) { p->sel = i; break; }
- p->vis = p->n;
- if (p->vis > MAXSLNS - AI_MP_SCREEN_MARGIN_ROWS) p->vis = MAXSLNS - AI_MP_SCREEN_MARGIN_ROWS;
- if (p->vis < 1) p->vis = 1;
+ ai_mp_rows_shown(p);
  p->sel += p->moves + p->pages * p->vis;
  ai_mp_clamp(p);
  /* Name the source for the HTTP backends: both read the single AIEndpoint, so
@@ -14211,7 +14208,7 @@ static int e_ai_pick_model_apply(FENSTER *f, int announce)
  if (how == AI_MP_CHOSEN)
   ai_mp_apply(f, p.names[p.sel], announce);
  if (p.state == AI_MP_FAILED)
-  ai_listing_say(f, p.why, announce);
+  ai_listing_say(f, p.why);
  ai_mp_free(&p);
  if (how == AI_MP_CANCELLED)
   ai_listing_report(f, "listing cancelled");
@@ -14560,7 +14557,7 @@ static int e_ai_opt_pick_provider(FENSTER *f)
   n++;
  }
  labels[n++] = "[ + Save current as... ]";
- sel = e_ai_pick_of(f, "AI providers", labels, n, 0, AltV);
+ sel = e_ai_pick(f, "AI providers", labels, n, 0, AltV);
  if (sel < 0) { fk_cursor(0); return -1; }
  key_typed = ai_opt_commit_connection_fields(g_ai_opt_dlg);
  if (sel < np)
@@ -23018,7 +23015,7 @@ static int e_ai_menu_read_folders(FENSTER *f)
   snprintf(label[i], sizeof label[i], "%s", wpe_ai_scope_grant_at(i));
   labels[i] = label[i];
  }
- sel = e_ai_pick(f, AI_GRANT_PICK_TITLE, labels, n, 0);
+ sel = e_ai_pick(f, AI_GRANT_PICK_TITLE, labels, n, 0, AI_PICKER_NO_FIELD);
  if (sel < 0) return 0;
  wpe_ai_trace("agent read folder withdrawn %s", label[sel]);
  wpe_ai_scope_grant_withdraw(sel);

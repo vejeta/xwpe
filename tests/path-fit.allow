@@ -19,8 +19,6 @@ F2|we_ai_ui.c|p->names[row]|1|site 4
 F2|we_ai_ui.c|g_ai_opt_mlabel|1|site 5
 F2|we_ai_ui.c|g_ai_opt_plabel|1|site 5
 
-# Site 6: the reason a model listing failed.
-
 # Site 12: completion, outline and symbol rows.
 F1|we_debug.c|"%.*s...", maxw - 3, src|1|site 12
 F4|we_debug.c|"%.*s...", maxw - 3, src|1|site 12

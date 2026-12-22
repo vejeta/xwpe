@@ -312,11 +312,14 @@ AI_ENV = {"XWPE_UI_TRACE": TRACE_NAME, "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND":
 MOVE_LEFT_BY = 4
 
 
+NO_RESIZE_YET = (0, 0)     # the grid of a place made before any resize: not known
+
+
 def _placements(xwpe, what):
     """Every place the owner gave the box named `what`, in order, each with
     the grid the window had then: [(cols, rows, left, top, width, height)]."""
     trace = os.path.join(os.path.dirname(xwpe.srcfile), TRACE_NAME)
-    grid_now = None
+    grid_now = NO_RESIZE_YET
     found = []
     with open(trace) as fh:
         for line in fh:
@@ -516,6 +519,27 @@ AI_MODEL_FIELD_ROW = 9
 AI_MODEL_FIELD_COL = 20
 
 
+def _open_the_model_list(xwpe, places):
+    """Options > AI, then Alt-M; waits until the owner has placed the picker
+    `places` times (the waiting box and then the list), closes it and returns
+    every place the owner gave the dialog and the picker.  Every step waits
+    on the owner's trace, not on a pause."""
+    xwpe.key_now("alt+o")
+    xwpe.key_now("i")
+    wait_for(lambda: _trace_count(xwpe, "layout placed a dialog at") > 0,
+             "the AI settings dialog to be placed", TRACE_WAIT_S)
+    xwpe.key_now("alt+m")
+    wait_for(lambda: _trace_count(xwpe, "layout placed the model picker at") >= places,
+             "the model picker to be placed", TRACE_WAIT_S)
+    assert xwpe.proc.poll() is None, "xwpe died opening the model picker"
+    xwpe.key_now("Escape")
+    dialog = _placements(xwpe, "a dialog")
+    picker = _placements(xwpe, "the model picker")
+    assert dialog, "the owner placed no dialog"
+    assert picker, "the owner placed no model picker"
+    return dialog, picker
+
+
 # @scenario SC-box-04
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
@@ -524,23 +548,7 @@ def test_the_model_picker_is_placed_at_the_field_that_opened_it(xwpe):
     places the picker one row under the field, with its text at the field's own
     column, so the dialog's title row and its Enable row stay whole above it
     instead of being covered by a box centred at the top of the screen."""
-    _let_the_window_be_sized(xwpe)
-    try:
-        _size(xwpe, FULL_W, FULL_H)
-        xwpe.key("alt+o", "i", delay=0.8)
-        wait_for(lambda: _trace_count(xwpe, "layout placed a dialog at") > 0,
-                 "the AI settings dialog to be placed", TRACE_WAIT_S)
-        xwpe.key("alt+m", delay=1.0)
-        wait_for(lambda: _trace_count(xwpe, "layout placed the model picker at") > 0,
-                 "the model picker to be placed", TRACE_WAIT_S)
-        assert xwpe.proc.poll() is None, "xwpe died opening the model picker"
-        xwpe.key("Escape", delay=0.8)
-    finally:
-        _size(xwpe, START_W, START_H)
-    dialog = _placements(xwpe, "a dialog")
-    picker = _placements(xwpe, "the model picker")
-    assert dialog, "the owner placed no dialog"
-    assert picker, "the owner placed no model picker"
+    dialog, picker = _open_the_model_list(xwpe, 1)
     dleft, dtop = dialog[0][2], dialog[0][3]
     pleft, ptop = picker[-1][2], picker[-1][3]
     assert ptop == dtop + AI_MODEL_FIELD_ROW + 1, \
@@ -549,6 +557,56 @@ def test_the_model_picker_is_placed_at_the_field_that_opened_it(xwpe):
     assert pleft + 1 == dleft + AI_MODEL_FIELD_COL, \
         "the picker's text starts at column %d, not the Model field's column %d" \
         % (pleft + 1, dleft + AI_MODEL_FIELD_COL)
+
+
+def _serve_models(count):
+    """A local Ollama-style server that lists `count` models; returns its
+    endpoint.  The thread is a daemon: it ends with the test run."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    tags = json.dumps({"models": [{"name": "model-%02d" % i}
+                                  for i in range(count)]}).encode()
+
+    class Tags(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(tags)))
+            self.end_headers()
+            self.wfile.write(tags)
+
+    srv = HTTPServer(("127.0.0.1", 0), Tags)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return "http://127.0.0.1:%d" % srv.server_address[1]
+
+
+MANY_MODELS = 60
+LONG_LIST_ENV = dict(AI_ENV, XWPE_AI_BACKEND="ollama", XWPE_AI_MODEL="model-00",
+                     XWPE_AI_ENDPOINT=_serve_models(MANY_MODELS))
+
+
+# @scenario SC-box-04
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [LONG_LIST_ENV], indirect=True)
+def test_a_long_model_list_stays_off_the_model_field(xwpe):
+    """More models than the window has rows: the list is cut to the room
+    beside the Model field and scrolls, so it never covers the field or the
+    dialog's title row."""
+    dialog, picker = _open_the_model_list(xwpe, 2)
+    dialog = dialog[0]
+    picker = picker[-1]
+    field_row = dialog[3] + AI_MODEL_FIELD_ROW
+    top, bottom = picker[3], picker[3] + picker[5] - 1
+    assert top > field_row or bottom < field_row, \
+        "the list covers the Model field (row %d): it is on rows %d to %d, the dialog %r" \
+        % (field_row, top, bottom, dialog)
+    assert top > dialog[3] or bottom < dialog[3], \
+        "the list covers the dialog's title row (%d): it is on rows %d to %d" \
+        % (dialog[3], top, bottom)
 
 
 # @scenario SC-box-05

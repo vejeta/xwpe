@@ -118,6 +118,13 @@ static void test_known_places(void)
 	wpe_box_place(&p, 80, 24, &at, &fits);
 	chk_rect("popup one row too tall below", &at, 9, 11, 28, 16);
 
+	/* A cell below the screen (a dialog the screen has left behind): the
+	   popup ends on the last usable row and never reaches the status row. */
+	p = rule(WPE_BOX_AT_TEXT, 20, 6, 10, 30);
+	wpe_box_place(&p, 80, 24, &at, &fits);
+	chk_rect("popup for a cell below the screen", &at, 9, 17, 28, 22);
+	chk("popup for a cell below the screen fits", fits, 1);
+
 	/* A dialog whose corner rule applies: a frame left too narrow or too
 	   short by the cut at the edge goes back to the corner. */
 	p = rule(WPE_BOX_CENTRED_WINDOW, 4, 10, 0, 0);
