@@ -12161,7 +12161,7 @@ static ContainRoomRec *contain_room_rec_new(const char *path)
  */
 static int contain_room_remove_path(const char *path, dev_t dev, ino_t ino, char *lost, size_t lostn)
 {
- return wpe_tree_drop(path, dev, ino, CONTAIN_ROOM_DIR_MODE, contain_drop_bound, lost, lostn);
+ return wpe_tree_drop(path, dev, ino, CONTAIN_ROOM_DIR_MODE, contain_drop_bound, lost, lostn, NULL);
 }
 
 /**
@@ -12427,7 +12427,7 @@ int wpe_contain_room_seal(WpeContainRoom *r)
  fd = open(layers, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
  if (fd < 0)
   return -1;
- rc = wpe_tree_drop_below(fd, rec->dev, contain_drop_bound, lost, sizeof lost);
+ rc = wpe_tree_drop_below(fd, rec->dev, contain_drop_bound, lost, sizeof lost, NULL);
  close(fd);
  if (rc != 0) {
   contain_room_say_lost(lost);

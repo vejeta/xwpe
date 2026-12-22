@@ -25,10 +25,12 @@
  * @path: the folder; @dev, @ino: its identity as it was made; @mode: the permission bits it was made with.
  * @bound: the most entries to remove (WPE_TREE_DROP_MAX when 0 or less).
  * @lost: receives the name that stopped the removal (empty when none).
+ * @removed: receives how many entries of the bound were used (NULL when the caller does not count), so a
+ * caller with several folders can hand what is left of its bound on to the next.
  * Return: WPE_TREE_DROPPED when it is gone, WPE_TREE_NOT_THERE when the name leads to nothing, a link or a
  * folder that is not the one that was made (nothing is touched), -1 when something stayed.
  */
-int wpe_tree_drop(const char *path, dev_t dev, ino_t ino, mode_t mode, long bound, char *lost, size_t lostn);
+int wpe_tree_drop(const char *path, dev_t dev, ino_t ino, mode_t mode, long bound, char *lost, size_t lostn, long *removed);
 
 /**
  * wpe_tree_identity - The identity of a folder just made, to give wpe_tree_drop later.
@@ -40,9 +42,9 @@ int wpe_tree_identity(const char *path, dev_t *dev, ino_t *ino);
 /**
  * wpe_tree_drop_below - Remove everything below the open folder @rootfd and keep the folder itself.
  * @rootfd: the folder (not closed here); @dev: its device, which the walk never leaves.
- * @bound, @lost: as for wpe_tree_drop.
+ * @bound, @lost, @removed: as for wpe_tree_drop.
  * Return: 0 when the folder is empty, -1 when something stayed.
  */
-int wpe_tree_drop_below(int rootfd, dev_t dev, long bound, char *lost, size_t lostn);
+int wpe_tree_drop_below(int rootfd, dev_t dev, long bound, char *lost, size_t lostn, long *removed);
 
 #endif

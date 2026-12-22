@@ -320,7 +320,7 @@ void wpe_run_folder_end(void)
   return;
  lost[0] = '\0';
  if (wpe_tree_drop(run_path_made, run_dev_made, run_ino_made, RUN_FOLDER_MODE,
-                   WPE_TREE_DROP_MAX, lost, sizeof lost) < 0)
+                   WPE_TREE_DROP_MAX, lost, sizeof lost, NULL) < 0)
  {
   wpe_ui_trace(RUN_TRACE_LOST_FMT, lost);
   fprintf(stderr, RUN_STAY_FMT, lost);
@@ -452,6 +452,10 @@ static int run_folder_may_be_ours(const struct stat *st)
  return S_ISDIR(st->st_mode) && st->st_uid == getuid() && (st->st_mode & RUN_FOLDER_MODE_BITS) == RUN_FOLDER_MODE;
 }
 
+/* What is left of this start's bound of entries to remove, for all the folders it finds. */
+static long run_sweep_left;
+#define RUN_SWEEP_SPENT "this start has removed its share, the next goes on"
+
 /**
  * run_folder_reclaim - Remove the folder of an editor that is gone, once it is certain.
  * @path: the folder; @dev, @ino: its identity from the record.
@@ -466,6 +470,7 @@ static int run_folder_reclaim(const char *path, dev_t dev, ino_t ino)
 {
  char lost[WPE_PATH_SIZE];
  struct stat st;
+ long used = 0;
  int fd = run_folder_open(path), rc;
 
  if (fd < 0)
@@ -479,9 +484,15 @@ static int run_folder_reclaim(const char *path, dev_t dev, ino_t ino)
   close(fd);
   return WPE_JOURNAL_KEEP;
  }
+ if (run_sweep_left <= 0) {
+  wpe_ui_trace(RUN_TRACE_KEPT_FMT, path, RUN_SWEEP_SPENT);
+  close(fd);
+  return WPE_JOURNAL_KEEP;
+ }
  lost[0] = '\0';
- rc = wpe_tree_drop(path, dev, ino, RUN_FOLDER_MODE, WPE_RUN_SWEEP_DROP_MAX, lost, sizeof lost);
+ rc = wpe_tree_drop(path, dev, ino, RUN_FOLDER_MODE, run_sweep_left, lost, sizeof lost, &used);
  close(fd);
+ run_sweep_left -= used;
  if (rc < 0) {
   wpe_ui_trace(RUN_TRACE_LOST_FMT, lost);
   return WPE_JOURNAL_KEEP;
@@ -547,6 +558,7 @@ void wpe_run_folders_sweep(void)
 
  if (wpe_own_dir(WPE_OWN_STATE, RUN_RECORD_SUB, WPE_OWN_LOOK, &d, &o) != 0)
   return;
+ run_sweep_left = WPE_RUN_SWEEP_DROP_MAX;
  wpe_journal_kind(RUN_RECORD_KIND, run_folder_replay);
  wpe_journal_replay_all(d.path, run_sweep_say, NULL);
 }

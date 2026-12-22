@@ -136,7 +136,7 @@ static int make_tree(const char *name, char *path, size_t n, struct stat *st)
 /* Drop the tree made by make_tree with the identity it was made with. */
 static int drop(const char *path, const struct stat *st, long bound, char *lost, size_t n)
 {
-	return wpe_tree_drop(path, st->st_dev, st->st_ino, TREE_MODE, bound, lost, n);
+	return wpe_tree_drop(path, st->st_dev, st->st_ino, TREE_MODE, bound, lost, n, NULL);
 }
 
 /* Whether the system keeps a user out of a 0000 folder and a 0400 file, as the rows below assume. */
@@ -350,9 +350,9 @@ static void test_another_folder_at_the_name_is_left_alone(void)
 	join(keep, sizeof keep, tree, "keep");
 	if (test_put_mode(tree, "keep", "x\n", TREE_MODE) != 0)
 		return;
-	chk("another inode: not there", wpe_tree_drop(tree, st.st_dev, st.st_ino + 1, TREE_MODE, 0, lost, sizeof lost),
+	chk("another inode: not there", wpe_tree_drop(tree, st.st_dev, st.st_ino + 1, TREE_MODE, 0, lost, sizeof lost, NULL),
 	    WPE_TREE_NOT_THERE);
-	chk("another mode: not there", wpe_tree_drop(tree, st.st_dev, st.st_ino, READ_ONLY_DIR, 0, lost, sizeof lost),
+	chk("another mode: not there", wpe_tree_drop(tree, st.st_dev, st.st_ino, READ_ONLY_DIR, 0, lost, sizeof lost, NULL),
 	    WPE_TREE_NOT_THERE);
 	chk_true("another folder: nothing was touched", exists(keep));
 	unlink(keep);
@@ -365,7 +365,7 @@ static void test_a_name_that_leads_to_nothing_is_not_there(void)
 	char path[WPE_PATH_SIZE], lost[WPE_PATH_SIZE];
 
 	join(path, sizeof path, root, "never-made");
-	chk("a missing name: not there", wpe_tree_drop(path, 0, 0, TREE_MODE, 0, lost, sizeof lost), WPE_TREE_NOT_THERE);
+	chk("a missing name: not there", wpe_tree_drop(path, 0, 0, TREE_MODE, 0, lost, sizeof lost, NULL), WPE_TREE_NOT_THERE);
 }
 
 /* The entry bound stops the walk, names what stayed and keeps the folder. */
@@ -373,6 +373,7 @@ static void test_the_bound_stops_the_walk_and_names_what_stayed(void)
 {
 	char tree[WPE_PATH_SIZE], name[16], lost[WPE_PATH_SIZE];
 	struct stat st;
+	long removed = -1;
 	int i;
 
 	if (make_tree("bounded", tree, sizeof tree, &st) != 0)
@@ -382,10 +383,12 @@ static void test_the_bound_stops_the_walk_and_names_what_stayed(void)
 		if (test_put_mode(tree, name, "x\n", TREE_MODE) != 0)
 			return;
 	}
-	chk("the bound: something stayed", drop(tree, &st, BOUND_ALLOWED, lost, sizeof lost), -1);
+	chk("the bound: something stayed", wpe_tree_drop(tree, st.st_dev, st.st_ino, TREE_MODE, BOUND_ALLOWED, lost, sizeof lost, &removed), -1);
+	chk("the bound: the entries it used are told", removed, BOUND_ALLOWED);
 	chk_true("the bound: the stop is named", lost[0] != '\0');
 	chk_true("the bound: the folder is still there", exists(tree));
-	chk("the bound lifted: dropped", drop(tree, &st, 0, lost, sizeof lost), WPE_TREE_DROPPED);
+	chk("the bound lifted: dropped", wpe_tree_drop(tree, st.st_dev, st.st_ino, TREE_MODE, 0, lost, sizeof lost, &removed), WPE_TREE_DROPPED);
+	chk("the rest it used is told", removed, BOUND_ENTRIES - BOUND_ALLOWED);
 }
 
 /* The made folder moved away and a link to it put at its name: the identity matches through the

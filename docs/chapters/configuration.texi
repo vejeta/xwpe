@@ -1131,7 +1131,7 @@ folder and the record alone, and so does a record of another version of the
 editor.  A container that shares your home folder but has a @env{TMPDIR}
 of its own cannot see the folders of the editors outside it and takes their
 records away, so the folder of such an editor that is then killed stays: remove
-it yourself.  A removal is at most 10000 entries a start; a larger folder stays
+it yourself.  A start removes at most 10000 entries in all; what is beyond stays
 with its record and the next start goes on.  A record that cannot be opened
 stays, and one that is read and is not a record of the editor goes.
 When in doubt the folder stays.  A folder

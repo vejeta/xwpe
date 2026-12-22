@@ -49,8 +49,8 @@ void wpe_run_folder_end_from_handler(void);
    not be done goes to the UI trace. */
 void wpe_run_folders_sweep(void);
 
-/* The most entries one start removes from a leftover folder.  A folder with more stays with its record
-   and the next start goes on, so a start never waits long before the first paint. */
+/* The most entries one start removes, counted over all the leftover folders it finds.  What is beyond
+   stays with its record and the next start goes on, so a start never waits long before the first paint. */
 #define WPE_RUN_SWEEP_DROP_MAX 10000
 
 /* The process that made the folder, or 0 when none was made. */

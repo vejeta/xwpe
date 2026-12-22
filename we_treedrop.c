@@ -165,13 +165,15 @@ static int tree_has_entries(DIR *d)
  * what is removed lies below the folder whatever its folders held.  Each folder of the user's own
  * is given the user's bits before it is read (tree_step_into).
  */
-int wpe_tree_drop_below(int rootfd, dev_t dev, long bound, char *lost, size_t lostn)
+int wpe_tree_drop_below(int rootfd, dev_t dev, long bound, char *lost, size_t lostn, long *removed)
 {
  TreeDropFrame frames[WPE_TREE_DROP_DEPTH];
  struct dirent *e;
- long budget = bound > 0 ? bound : WPE_TREE_DROP_MAX;
+ long budget = bound > 0 ? bound : WPE_TREE_DROP_MAX, first = budget;
  int depth = 0, rc = 0, dupfd = dup(rootfd);
 
+ if (removed)
+  *removed = 0;
  if (dupfd < 0 || tree_frame_push(frames, &depth, dupfd, "") != 0)
   return -1;
  while (depth > 0 && rc == 0) {
@@ -191,6 +193,8 @@ int wpe_tree_drop_below(int rootfd, dev_t dev, long bound, char *lost, size_t lo
  }
  while (depth > 0)
   closedir(frames[--depth].d);
+ if (removed)
+  *removed = first - (budget < 0 ? 0 : budget);
  return rc;
 }
 
@@ -256,12 +260,14 @@ static int tree_head_not_there(const char *path, int err)
  * What the user gets: a folder is removed only when the name still leads to the folder the editor
  * made: a link put there, a folder of another owner or another folder at that name is left alone.
  */
-int wpe_tree_drop(const char *path, dev_t dev, ino_t ino, mode_t mode, long bound, char *lost, size_t lostn)
+int wpe_tree_drop(const char *path, dev_t dev, ino_t ino, mode_t mode, long bound, char *lost, size_t lostn, long *removed)
 {
  struct stat st;
  int fd, rc;
 
  lost[0] = '\0';
+ if (removed)
+  *removed = 0;
  fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
  if (fd < 0 && tree_head_not_there(path, errno))
   return WPE_TREE_NOT_THERE;
@@ -272,7 +278,7 @@ int wpe_tree_drop(const char *path, dev_t dev, ino_t ino, mode_t mode, long boun
   close(fd);
   return WPE_TREE_NOT_THERE;                 /* not the folder that was made: not ours to remove */
  }
- rc = wpe_tree_drop_below(fd, dev, bound, lost, lostn);
+ rc = wpe_tree_drop_below(fd, dev, bound, lost, lostn, removed);
  close(fd);
  if (rc != 0 || tree_unlink_name(path, lost, lostn) != 0)
   return -1;

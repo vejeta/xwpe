@@ -828,7 +828,9 @@ static void test_a_safe_tmpdir_too_deep_for_the_folder_falls_back_and_says_so(vo
 #define HOST_SIZE        256
 #define OTHER_HOST       "another-machine.invalid"
 #define SETGID_FOLDER    02700
-#define MORE_THAN_ONE_START 500            /* entries past the bound a start removes */
+#define SHARED_FOLDERS   3
+#define SHARED_FILES     4000              /* three folders of this many pass the bound of a start together */
+#define MORE_THAN_ONE_START 500           /* entries past the bound a start removes */
 #define DEAD_PID         2147483646       /* a pid no process has */
 #define WRONG_START      "1"              /* a start time no process of this boot has */
 #define MANY_FILES       5000
@@ -891,9 +893,8 @@ static void record_first(char *text, size_t n)
 	closedir(d);
 }
 
-/** record_plant - Write a record of the run kind by hand, as a dead or a wrong editor could leave one.
- * @number: the number in its file name; @owner: the owner line; @folder_line: the third line;
- * @whole: the END line too. */
+/** record_put - Write @text as the record numbered @number, as a dead or a wrong editor could leave one.
+ * @mode: the mode to give the file, or RECORD_MODE_KEEP. */
 static void record_put(int number, const char *text, mode_t mode)
 {
 	char path[WPE_PATH_SIZE], leaf[48];
@@ -910,6 +911,9 @@ static void record_put(int number, const char *text, mode_t mode)
 		chk("and given its mode", chmod(path, mode), 0);
 }
 
+/** record_plant - A record of the run kind, version 1.
+ * @number: the number in its file name; @owner: the owner line; @folder_line: the third line;
+ * @whole: the END line too. */
 static void record_plant(int number, const char *owner, const char *folder_line, int whole)
 {
 	char text[RECORD_TEXT_SIZE];
@@ -938,7 +942,8 @@ static void owner_of_nobody(char *out, size_t n, const char *pid, const char *st
 	snprintf(out, n, "owner %s %s %s", pid, start, boot);
 }
 
-/** folder_line_as - The line a record keeps for a folder: @spelled as its path, the device and inode of @real. */
+/** folder_line_on - The line a record keeps for a folder: @spelled as its path, the device and inode of @real,
+ * and @host as the machine that wrote it (NULL for this one). */
 static void folder_line_on(char *out, size_t n, const char *spelled, const char *real, const char *host)
 {
 	char word[WPE_PATH_SIZE * 3], host_word[HOST_SIZE * 3], mine[HOST_SIZE];
@@ -958,6 +963,7 @@ static void folder_line_on(char *out, size_t n, const char *spelled, const char 
 	snprintf(out, n, "folder %s %llu %llu %s", word, (unsigned long long)st.st_dev, (unsigned long long)st.st_ino, host_word);
 }
 
+/** folder_line_as - The line a record keeps for a folder written on this machine: @spelled as its path, the device and inode of @real. */
 static void folder_line_as(char *out, size_t n, const char *spelled, const char *real)
 {
 	folder_line_on(out, n, spelled, real, NULL);
@@ -1428,6 +1434,34 @@ static void test_a_folder_too_large_for_one_start_stays_with_its_record_for_the_
 	end_below_root("sw-bound");
 }
 
+/* @scenario SC-run-folder-61 */
+static void test_the_bound_of_a_start_is_shared_by_the_folders_it_finds(void)
+{
+	char tmp[TEST_DIR_PATH_SIZE], leaf[32];
+	RowEditor e[SHARED_FOLDERS];
+	int i, f, started = 0, standing = 0;
+
+	if (tmp_for_row("sw-share", tmp, sizeof tmp) != 0)
+		return;
+	for (f = 0; f < SHARED_FOLDERS && editor_start(&e[f], tmp, 0, 0) == 0; f++) {
+		started++;
+		for (i = 0; i < SHARED_FILES; i++) {
+			snprintf(leaf, sizeof leaf, "f%d", i);
+			put_in_folder(e[f].run, leaf, 0);
+		}
+	}
+	for (f = 0; f < started; f++)
+		editor_end(&e[f]);
+	wpe_run_folders_sweep();
+	for (f = 0; f < started; f++)
+		standing += folder_exists(e[f].run);
+	chk("of three folders that together pass the bound two go and one stands", standing, 1);
+	chk("and the one that stands keeps its record", records_count(), 1);
+	wpe_run_folders_sweep();
+	chk("the next start finishes it", records_count(), 0);
+	end_below_root("sw-share");
+}
+
 /** keeper_start - In the editor of a row: start a program that reads @fd and outlives the editor. */
 static void keeper_start(int fd)
 {
@@ -1608,6 +1642,7 @@ int main(void)
 	test_a_record_of_another_version_is_left_as_it_is();
 	test_a_record_of_another_machine_or_of_one_that_cannot_be_named_is_left_as_it_is();
 	test_a_folder_too_large_for_one_start_stays_with_its_record_for_the_next();
+	test_the_bound_of_a_start_is_shared_by_the_folders_it_finds();
 	test_a_program_the_editor_started_does_not_keep_its_folder();
 	test_a_record_with_a_wrong_end_or_cut_short_names_a_folder_that_stays();
 	test_a_folder_that_cannot_be_opened_keeps_its_record();

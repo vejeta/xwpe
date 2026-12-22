@@ -1173,8 +1173,8 @@ Bugs fixed in 1.6.x:
   A record of another machine that shares your home folder is left alone,
   and a container that shares your home but not its temporary folder takes
   the records of the editors outside it away, so their folders stay if
-  those editors are killed.  A start removes at most 10000 entries; a larger
-  folder stays and the next start goes on.  A folder made by an older editor
+  those editors are killed.  A start removes at most 10000 entries in all;
+  what is beyond stays and the next start goes on.  A folder made by an older editor
   has no record and stays.
 * A debugger that ends while a question box is open (the assistant's
   approval, say) no longer clears the screen under it: the session ends at
