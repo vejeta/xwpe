@@ -391,6 +391,14 @@ _rule("undo_marks_span", SOURCE_CODE, "we_buffer.c replay of 'a' and 'r' records
       "e_buffer_text_removed in we_buffer.c); a run among equal bytes is "
       "the one at the cursor the key acted at; else the marks from before.",
       (F_MARKS,))
+_rule("replay_cursor_from_records", SOURCE_CODE,
+      "we_buffer.c buffer_change_view_back, replay of each record of a step",
+      "After Ctrl-U or Ctrl-R of a step of change records the cursor stands "
+      "where the last record replayed puts it: at the start of its change when it "
+      "was typed or written over, behind the text it brought back when it was "
+      "deleted or replaced (the replay's own place stays, as decided for "
+      "undo_cursor_behind_text).",
+      (F_CURSOR,))
 _rule("redo_line_record_block", SOURCE_CODE,
       "we_buffer.c buffer_splice_commit, buffer_replay_view_back",
       "A line record that a replay pushes keeps the block the window had when "
@@ -585,7 +593,7 @@ class Step:
         #                         soft rows it leaves are the editor's to say
         self.redo_cursor = None  # where Redo leaves the cursor, when the action says
         self.marks_at_undo = None  # the block the window had when Ctrl-U took the step back
-        self.pieces = None      # the records the editor says the action made, as
+        self.pieces = None     # the records the editor says the action made, as
         #                         [(kind, numbers)] (oracle.Window.recs_ud), once it did
         self.redo_keeps_cursor = False  # Redo puts the rows and the block back and
         #                         leaves the cursor where Undo left it (a line moved or copied)
@@ -2412,6 +2420,39 @@ CHAR_RECORD_KINDS = "arsp"
 CHANGE_CODES = tuple(ord(c) for c in CHAR_RECORD_KINDS)
 
 
+INVERSE_CHANGE = {"a": "r", "r": "a", "s": "s", "p": "p"}
+# The line commands keep a cursor of their own for each side of the step
+# (the record is flagged E_UNDO_CURSOR_VIEW): the replay's place does not stand.
+CURSOR_VIEW_STEPS = ("comment_toggle", "comment_add", "comment_remove", "move_line_up",
+                     "move_line_down", "duplicate_line", "duplicate_line_up", "unindent")
+
+
+def _replay_cursor(step, redo=False):
+    """Where the cursor stands after the Ctrl-U or Ctrl-R of a step of several
+    change records, from the pieces the editor says it made: each record, as it
+    replays, puts the cursor at the start of its change (typed or written
+    over) or behind the text it brought back (deleted or replaced), and the
+    last record replayed has the last word.  An Undo replays the newest record
+    first, so the oldest ends it; a Redo the other way round, with each record
+    the inverse of the one before (the places the change left).  None when the
+    editor was not asked, or a record is no change record (a line record of
+    its own has the cursor of the moment it was made)."""
+    pieces = step.pieces
+    if not pieces or step.action.name in CURSOR_VIEW_STEPS:
+        return None
+    for kind, nums in pieces:
+        if kind != "R" or len(nums) < 12 or nums[3] not in CHANGE_CODES:
+            return None
+    nums = pieces[0][1] if redo else pieces[-1][1]
+    change = chr(nums[3])
+    if redo:
+        change = INVERSE_CHANGE[change]
+        start, end = nums[8:10], nums[10:12]
+    else:
+        start, end = nums[4:6], nums[6:8]
+    return start if change in "ap" else end
+
+
 def _is_plain_line_record(step):
     """Did the action make one line record that is no character change (the
     editor says so with change 0), whose replay gives back the block and the
@@ -2548,6 +2589,9 @@ def _undo(st):
     st.save_known = False
     if step.undo_cursor is not None:
         st.y, st.x = step.undo_cursor
+    elif _replay_cursor(step) is not None:
+        st.fired.append("replay_cursor_from_records")
+        st.y, st.x = _replay_cursor(step)
     elif step.action.name in ("block_indent", "block_unindent"):
         # the shift took blanks out of every row of the block, the first row
         # last: the cursor stands where the block began
@@ -2619,6 +2663,9 @@ def _redo(st):
         _keep_cursor(st, where)
     if step.redo_cursor is not None:
         st.y, st.x = step.redo_cursor
+    elif _replay_cursor(step, redo=True) is not None:
+        st.fired.append("replay_cursor_from_records")
+        st.y, st.x = _replay_cursor(step, redo=True)
     elif _is_overwrite_step(step):
         st.y, st.x = step.before.cursor      # the byte goes back over where the cursor was
         st.x = utf8_glyph_floor(st.rows[st.y].data, st.x) if 0 <= st.y < len(st.rows) else 0
