@@ -31,6 +31,9 @@ const char *wpe_ai_taint_source(void);
 /* Must a request for @host with this @arg (a URL or a query) ask?  1 after something was read, when the user did
    not type @arg in this run and @host is not allowed yet (or the allowed list is full). */
 int wpe_ai_taint_asks(const char *arg, const char *host);
+/* Must a command that can reach the outside ask?  1 when something was read in this run and the user did not
+   write @arg himself.  There is no host to remember: it asks every time. */
+int wpe_ai_taint_asks_command(const char *arg);
 /* The user said yes: @host is covered for the rest of the run. */
 void wpe_ai_taint_allow(const char *host);
 

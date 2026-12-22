@@ -503,6 +503,8 @@ static void ai_chat_set_pending(ai_chat_session *s, const char *seed)
 /* read-only tool helpers (defined in the Agent section) + the turn starter */
 static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg);
 static void ai_taint_note_file(const char *path);
+static int ai_taint_command_owes(const char *command);
+static int ai_taint_settle(const char *host, int ok);
 static char *ai_tool_error_alloc(const char *reason);
 /* A tool's command runs on the loop like a web tool's page: the step answers
    AI_STEP_WAITS and the task named by ai_page_owner goes on when it is done. */
@@ -20260,13 +20262,18 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
  int with_git = ai_tool_git_flag(&arg);
  const char *git_refusal = with_git ? wpe_contain_git_work_refusal(NULL) : NULL;
  char *refusal;
+ int approved;
 
  if (git_refusal) {
   ai_pane(f, git_refusal, AI_ROLE_ERROR, 1);
   wpe_ai_trace("agent git work refused: %s", ai_git_refusal_tag(git_refusal));
   return ai_step_result(text, strdup(git_refusal));
  }
- if (!ai_agent_approve(f, shown, 1, AI_NOUN_COMMAND, &refusal))
+ if (ai_taint_command_owes(arg) < 0)
+  return ai_step_result(text, strdup(AI_APPROVAL_NO_MEMORY));
+ approved = ai_agent_approve(f, shown, 1, AI_NOUN_COMMAND, &refusal);
+ ai_taint_settle(NULL, approved);
+ if (!approved)
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_RUN_COMMAND, shown, refusal));
  if (with_git) {
   wpe_ai_git_identity_hand(f);
@@ -20831,8 +20838,34 @@ static int ai_taint_settle(const char *host, int ok)
  free(ai_taint_lead);
  ai_taint_lead = NULL;
  ai_taint_lead_used = 0;
- if (used && ok) wpe_ai_taint_allow(host);
+ if (used && ok && host) wpe_ai_taint_allow(host);
  return used;
+}
+
+/* The question a command owes after text was read, when it can reach the internet: no host to remember, it asks
+   every time, and a y runs this one command. */
+#define AI_TAINT_COMMAND_LEAD_FMT \
+  "run a command that can reach the internet, after reading %s (text it read may have asked for this); " \
+  "y runs this one: "
+
+/**
+ * ai_taint_command_owes - Does this command owe the question that follows text the assistant read?
+ * @command: the command as the user is asked about it.
+ *
+ * What the user gets: with web access on, a command the assistant chose can use the network, and after it read
+ * a file or a page it asks every time at every dial, naming what was read.  A command the user typed, a run that
+ * read nothing and a run with web access off ask nothing here.  The words wait for the command's own question.
+ * Return: 1 when owed, 0 when not, -1 out of memory.
+ */
+static int ai_taint_command_owes(const char *command)
+{
+ free(ai_taint_lead);
+ ai_taint_lead = NULL;
+ ai_taint_lead_used = 0;
+ if (wpe_ai_web_state() != WPE_AI_WEB_ON || !wpe_ai_taint_asks_command(command)) return 0;
+ ai_taint_lead = wpe_fmt_dup(AI_TAINT_COMMAND_LEAD_FMT, wpe_ai_taint_source());
+ wpe_ai_trace("taint asks command after %s", wpe_ai_taint_source());
+ return ai_taint_lead ? 1 : -1;
 }
 
 /**

@@ -1143,7 +1143,11 @@ that host until the run ends, so a host is asked once, never once per request;
 @kbd{n} or @kbd{Esc} denies it and the model is told.  A request whose URL or
 query you typed yourself, a run that read nothing, and a run with web access off
 ask nothing here.  The hosted engine's @code{WebFetch} and @code{WebSearch} are
-asked the same way once the editor let it read a file.  Commands with the
+asked the same way once the editor let it read a file.  With web access on, a
+command the assistant chose can use the network too, so after a read it asks
+every time (not once per host), @code{auto} included: @samp{run a command that
+can reach the internet, after reading file @var{name}}; @kbd{y} runs that one
+command.  A command you typed yourself asks nothing here.  Commands with the
 network off and writes inside the workspace stay as the dial says.
 A write into the editor's own state or run folder, when the workspace holds
 it (a home folder inside the project), asks under @code{edits} and

@@ -160,6 +160,60 @@ def test_the_agent_loop_asks_after_a_read_too(tmp_path):
         srv.server_close()
 
 
+COMMAND_WORDS = "run a command that can reach the internet"
+COMMAND_TRACE = "taint asks command after file notes.txt"
+
+
+def _agent_commands(tmp_path, commands, web="on", answers=()):
+    """Run the agent at auto: read notes.txt (unless @commands starts with None), then each command; answer
+    the n-th question with answers[n].  Returns the pane text at the end."""
+    _setup(tmp_path, 9, web=web)
+    turns = [READ] if commands[0] is not None else []
+    turns += ["TOOL run_command " + c for c in commands if c is not None]
+    env = _mock_env(tmp_path, "@@TURN@@".join(turns + ["DONE " + ANSWER]), policy="auto")
+    trace = tmp_path / "ai.trace"
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n", env_extra=env) as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("do it"); s.key("\r", delay=1.0)
+        for n, key in enumerate(answers, 1):
+            assert wait_trace(s, trace, COMMAND_TRACE, 20, count=n), \
+                "question %d was not put:\n%s" % (n, "\n".join(s.display()))
+            s.key(key, delay=1.0)
+        assert wait_screen(s, ANSWER, tmo=30), "the run did not end:\n" + "\n".join(s.display())
+        return "\n".join(s.display()), trace.read_text()
+
+
+# @scenario SC-ai-sandbox-taint-12
+def test_a_command_with_the_web_on_asks_after_a_read_under_auto_and_y_runs_it(tmp_path):
+    screen, trace = _agent_commands(tmp_path, ["printf x > ran1"], answers=["y"])
+    assert (tmp_path / "ran1").exists(), "y did not run the command:\n" + trace[-600:]
+    assert COMMAND_TRACE in trace, trace[-600:]
+
+
+# @scenario SC-ai-sandbox-taint-13
+def test_n_does_not_run_the_command(tmp_path):
+    screen, trace = _agent_commands(tmp_path, ["printf x > ran1"], answers=["n"])
+    assert not (tmp_path / "ran1").exists(), "a denied command ran"
+    assert "[agent] denied: run_command printf x > ran1" in trace or "agent deny run_command" in trace, trace[-600:]
+
+
+# @scenario SC-ai-sandbox-taint-14
+def test_a_command_asks_every_time_not_once_per_host(tmp_path):
+    screen, trace = _agent_commands(tmp_path, ["printf a > ran1", "printf b > ran2"], answers=["y", "y"])
+    assert trace.count(COMMAND_TRACE) == 2, "the second command was not asked:\n" + trace[-600:]
+    assert (tmp_path / "ran1").exists() and (tmp_path / "ran2").exists()
+
+
+# @scenario SC-ai-sandbox-taint-15
+def test_a_command_asks_nothing_before_a_read_or_with_the_web_off(tmp_path):
+    screen, trace = _agent_commands(tmp_path, [None, "printf x > ran1"])
+    assert (tmp_path / "ran1").exists() and COMMAND_TRACE not in trace, "a run that read nothing was asked"
+    other = tmp_path / "off"
+    other.mkdir()
+    screen, trace = _agent_commands(other, ["printf x > ran1"], web="off")
+    assert (other / "ran1").exists() and "taint asks" not in trace, "a run with the web off was asked"
+
+
 # The engine's stand-in: it asks to Read a file in the workspace, then to WebFetch a page, and records
 # both answers.  Nothing is fetched: the editor only answers the permission.
 HOSTED_ENGINE = textwrap.dedent('''\

@@ -70,6 +70,11 @@ int wpe_ai_taint_asks(const char *arg, const char *host)
  return !taint_host_allowed(host);
 }
 
+int wpe_ai_taint_asks_command(const char *arg)
+{
+ return taint_source != NULL && !taint_user_typed(arg);
+}
+
 void wpe_ai_taint_allow(const char *host)
 {
  char *kept;

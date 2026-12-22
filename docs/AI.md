@@ -454,7 +454,11 @@ per host, even at *auto*: `contact <host> after reading file <name> (text it
 read may have asked for this); y allows this host for the rest of the run`. `y`
 covers that host until the run ends, `n` / Esc denies it, and a URL or query you
 typed yourself, a run that read nothing, or the web switched off asks nothing
-(the hosted engine's `WebFetch` and `WebSearch` are asked the same way). The chat can ask
+(the hosted engine's `WebFetch` and `WebSearch` are asked the same way). With
+web access on, a **command** the assistant chose can reach the internet too, so
+after a read it asks every time, at every dial (`run a command that can reach
+the internet, after reading file <name> ...; y runs this one`); a command you
+typed yourself asks nothing here. The chat can ask
 its notice because a question is waiting for an answer; an agent task runs on
 its own, so there an unanswered switch counts as off rather than prompting
 mid-task. A backend that browses for itself is reached two ways, because the

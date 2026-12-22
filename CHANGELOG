@@ -2444,6 +2444,8 @@ Changes
   and not once per request.  It applies to the chat, the agent, the plan and
   the hosted engine's WebFetch and WebSearch.  A URL or query you typed
   yourself, a run that read nothing and a run with web access off ask nothing.
+  With web access on, a command the assistant chose that can reach the internet
+  asks the same way after a read, every time, at every dial.
 
 * New `install.sh` at the top of the source tree: `sh install.sh` finds your
   package manager (apt, dnf, zypper, pacman, Homebrew, pkg, pkg_add or pkgin),
