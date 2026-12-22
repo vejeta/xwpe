@@ -23,7 +23,7 @@ import deep_folder
 import procinfo
 from deep_folder import folder_of_length
 from host_tools import needs
-from mode_premise import folder_mode_is_obeyed
+from mode_premise import folder_mode_is_obeyed, parents_are_owned_by_known_users
 from wpe_driver import WpeSession
 
 CTRL_F9 = "\033[20;5~"      # Run
@@ -431,6 +431,7 @@ def test_manual_page_opens_below_a_long_TMPDIR(tmp_path):
     of it is the user's alone (a machine whose umask lets the group write
     would otherwise send the editor to /tmp), and the row asserts the
     editor's folder lies below it, so a fall back to /tmp fails the row."""
+    parents_are_owned_by_known_users(tmp_path)
     top = tmp_path / "tmp"
     tmpdir = folder_of_length(top, LONG_TMPDIR)
     _make_private(top, tmpdir)

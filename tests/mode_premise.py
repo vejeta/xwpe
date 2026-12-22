@@ -72,6 +72,34 @@ def special_bits_settable(path, bits):
     pytest.skip(why)
 
 
+# The uid the kernel shows for an owner it has no name for (its default overflowuid, which the editor
+# reads the same way: WPE_PIN_OVERFLOW_UID).
+OVERFLOW_UID = 65534
+
+
+def parents_are_owned_by_known_users(path):
+    """Skip by name when a folder from @path up to / is owned by no user this
+    run can name; fail in an unprivileged run, where it must hold.
+
+    Inside a user namespace the system's folders show as the overflow user,
+    and the editor refuses a temporary folder below parents owned by one it
+    does not know (we_places.c wpe_tmp_base), as it should: the row would
+    then test the fall back to /tmp and not what it says.
+    """
+    unknown = OVERFLOW_UID
+    here = os.path.realpath(path)
+    while True:
+        if os.stat(here).st_uid == unknown:
+            why = "the folder %s is owned by no user this run knows (a user namespace), so the editor refuses it as a base" % here
+            if os.environ.get(UNPRIVILEGED_ENV) == "1":
+                pytest.fail("the run is unprivileged, so this must hold: " + why)
+            pytest.skip(why)
+        parent = os.path.dirname(here)
+        if parent == here:
+            return
+        here = parent
+
+
 def _premise_unmet(why):
     """Skip by name; fail in a run that says it is unprivileged."""
     if os.environ.get(UNPRIVILEGED_ENV) == "1":
