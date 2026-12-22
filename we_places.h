@@ -70,6 +70,15 @@ int wpe_state_dir(char *buf, size_t n);
    <home>/.config/xwpe.  Not made here.  0, or -1 when there is no place. */
 int wpe_config_dir(char *buf, size_t n);
 
+/* The one hash that names a file below one of the editor's own folders by
+   the place it belongs to: djb2 (h * 33 + c) over @text, a folder's or a
+   project file's path.  The name is a decimal number, so it is a leaf the
+   write owner accepts, and a conversation and a note of the same place are
+   found by the same name.  A hash can collide: whoever reads such a file
+   keeps the place it was written for inside it and compares, so two places
+   whose names hash alike never read each other's file.  5381 for no text. */
+unsigned long wpe_place_hash(const char *text);
+
 /* One of the four XDG base folders (config, data, state, cache) of @home, from
    its variable first when @use_env and absolute.  0, or -1 when none. */
 #define WPE_XDG_CONFIG 0

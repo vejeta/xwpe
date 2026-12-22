@@ -180,6 +180,25 @@ int wpe_config_dir(char *buf, size_t n)
  return places_below_base(PLACES_XDG_CONFIG_ENV, PLACES_CONFIG_BELOW_HOME, buf, n);
 }
 
+/**
+ * wpe_place_hash - The hash that names a file below one of the editor's own folders.
+ * @text: the place the file belongs to (a folder's or a project file's path).
+ * Return: the hash; 5381 for no text.
+ *
+ * djb2 (h * 33 + c), the hash the assistant's conversation files have always
+ * been named by, so moving it here changes no name on disk.  One function,
+ * so a conversation and a note of the same place are found by the same name
+ * and no second copy of the rule can drift from the first.
+ */
+unsigned long wpe_place_hash(const char *text)
+{
+ unsigned long h = 5381;
+
+ while (text && *text)
+  h = h * 33 + (unsigned char)*text++;
+ return h;
+}
+
 /* The four XDG base folders: the variable that moves each, and where it is below a home when unset. */
 static const struct { const char *env; const char *below; } places_xdg_bases[WPE_XDG_BASES] = {
  { PLACES_XDG_CONFIG_ENV, PLACES_CONFIG_BELOW_HOME }, { "XDG_DATA_HOME", ".local/share" },

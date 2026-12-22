@@ -111,6 +111,7 @@ we_SOURCES = \
   we_startplan.c \
   we_path.c \
   we_places.c \
+  we_endwork.c \
   we_rundir.c \
   we_treedrop.c \
   we_journal.c \
@@ -346,6 +347,7 @@ noinst_HEADERS = \
   we_startplan.h \
   we_path.h \
   we_places.h \
+  we_endwork.h \
   we_rundir.h \
   we_treedrop.h \
   we_ai_session.h \
@@ -788,6 +790,16 @@ test_write_owner_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_fileop_SOURCES = tests/test_fileop.c tests/seam_arm.h we_testseam.c we_fileop.c we_write.c we_path.c we_places.c we_read.c we_seen.c we_fmt.c we_winkind.c we_runhash.c
 test_fileop_CFLAGS = $(TEST_CFLAGS)
 test_fileop_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
+
+# The owner of the work that is pending when the editor ends (we_endwork.c):
+# the registry and its order, the one question's lines, buttons and default,
+# what the answer settles and keeps, and the note of an end nobody was asked
+# about (private, replaced whole, never written through a link, judged before
+# it is shown).  The box, the voice and the trace are the owner's hooks, so
+# this row links no screen.
+check_PROGRAMS += test_endwork
+test_endwork_SOURCES = tests/test_endwork.c tests/testdir.h tests/seam_arm.h we_testseam.c we_endwork.c we_endwork.h we_write.c we_places.c we_path.c we_seen.c we_fmt.c we_winkind.c we_runhash.c we_read.c we_fit.c
+test_endwork_CFLAGS = $(TEST_CFLAGS)
 
 # The one place a C test makes its folder and states what it assumes about
 # the user running it (tests/testdir.h): the folder is in a group of the
@@ -1393,6 +1405,11 @@ TESTS += test_seen
 # (we_read.c, tested by test_read_owner): no open waits, the object is the
 # kind asked for, the bytes are bounded, and a refusal says which.
 TESTS += test_read_owner
+
+# The owner of the work that is pending when the editor ends (we_endwork.c,
+# tested by test_endwork): the one question, what its answer settles, and the
+# note an end nobody was asked about leaves for the next start.
+TESTS += test_endwork
 
 # One owner of what the editor decides about a program it starts: the
 # start plan (we_startplan.c).  Every line of the start sites that builds a
@@ -2687,6 +2704,7 @@ EXTRA_DIST = \
   tests/wayland/test_help_paint.py \
   tests/write-owner.allow \
   tests/test_write_owner.c \
+  tests/test_endwork.c \
   tests/test_ai_session.c \
   tests/test_fileop.c \
   tests/check-debug-command.sh \

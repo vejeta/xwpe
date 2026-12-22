@@ -862,6 +862,125 @@ c9_scan() {
     "$WORK/c9.allow" "$facts"
 }
 
+# C10, the kinds of work that are pending when the editor ends.  c10_scan DIR
+# prints one line per offender:
+#  (a) every initializer of a WpeEndworkKind in the product sources names its
+#      fields and holds what its fate needs: an id, a count and a sentence
+#      always; ended_by for a kind that cannot outlive the editor; settle for
+#      a kind the answer saves or that is a question of its own; and no keep
+#      for a SAVED kind, whose settle is its only write, so "Quit without
+#      saving" writes nothing of it.  One kind is one initializer with named
+#      fields: a table of them, or a kind built field by field, is refused,
+#      because this scan reads names and a positional initializer would hide
+#      a missing field from it;
+#  (d) wpe_endwork_register is named in neither we_fl_fkt.c nor we_endwork.c:
+#      a kind is registered by the owner of its work, in the function where
+#      that owner sets itself up, so the end's owner keeps no list of the
+#      editor's kinds and the quit fills none.
+# Clauses (b) and (c), the ended_by names against the teardown and the box,
+# land with the passes that add what they read.
+C10_KIND_AWK='
+BEGIN { blank_incom = 0; depth = 0; held = ""; at = 0 }
+
+function c10_count_char(t, ch,   n) { n = gsub(ch, "", t); return n }
+
+# 1 when TEXT names the field NAME (".name =").
+function c10_names_field(text, name) {
+  return (text ~ ("\\.[ \t]*" name "[ \t]*="))
+}
+
+# The value of one named field: what follows ".name =" up to the next comma
+# of its own depth, or the end of the initializer.
+function c10_field_value(text, name,   rest, out, ch, n, i, d) {
+  if (!match(text, "\\.[ \t]*" name "[ \t]*=[ \t]*")) return ""
+  rest = substr(text, RSTART + RLENGTH)
+  out = ""; d = 0
+  n = split(rest, ch, "")
+  for (i = 1; i <= n; i++) {
+    if (ch[i] == "(" || ch[i] == "{") d++
+    else if (ch[i] == ")" || ch[i] == "}") { if (d == 0) break; d-- }
+    else if (ch[i] == "," && d == 0) break
+    out = out ch[i]
+  }
+  sub(/[ \t]+$/, "", out)
+  return out
+}
+
+# What one initializer of a kind lacks, or "" when it promises what its fate
+# needs.
+function c10_kind_offence(text,   fate) {
+  if (index(text, "{") == 0)
+    return "is not an initializer: a kind built field by field hides what it lacks from this scan"
+  if (index(substr(text, index(text, "{") + 1), "{") > 0)
+    return "holds more than one kind: one kind is one initializer"
+  if (!c10_names_field(text, "id"))
+    return "names no id: a kind is written with named fields, which is what this scan reads"
+  if (!c10_names_field(text, "count"))
+    return "has no count: the question cannot tell whether the kind has work"
+  if (!c10_names_field(text, "say"))
+    return "has no sentence: the question would show a kind with nothing to say"
+  fate = c10_field_value(text, "fate")
+  if (fate == "")
+    return "names no fate: the question cannot tell what an answer does with it"
+  if (fate ~ /WPE_ENDWORK_ENDED/ && !c10_names_field(text, "ended_by"))
+    return "is ENDED and names no ended_by: a reader of the note cannot find what ends it"
+  if (fate ~ /WPE_ENDWORK_SAVED|WPE_ENDWORK_CHOICE/ && !c10_names_field(text, "settle"))
+    return "is " fate " and has no settle: an answer would do nothing with its work"
+  if (fate ~ /WPE_ENDWORK_SAVED/ && c10_names_field(text, "keep"))
+    return "is SAVED and keeps: its settle is its only write, so a keep would write what the user refused"
+  return ""
+}
+
+{
+  line = blank_c($0, 0)
+  if (depth == 0) {
+    if (line !~ /WpeEndworkKind/ || line !~ /=/ || index(line, "{") == 0) next
+    at = FNR
+    held = line
+    depth = c10_count_char(line, "\\{") - c10_count_char(line, "\\}")
+    if (depth > 0) next
+  } else {
+    held = held " " line
+    depth += c10_count_char(line, "\\{") - c10_count_char(line, "\\}")
+    if (depth > 0) next
+  }
+  bad = c10_kind_offence(held)
+  if (bad != "") printf "C10: %s:%d: a kind of pending work %s\n", base_name, at, bad
+  held = ""; depth = 0
+}
+'
+
+c10_kind_scan() {
+  dir=$1
+  for path in "$dir"/*.c "$dir"/*.h; do
+    [ -f "$path" ] || continue
+    awk -v base_name="$(basename "$path")" "$BLANK_C$C10_KIND_AWK" "$path"
+  done
+}
+
+# The (d) half: a call of the register in the quit or in the owner.  The
+# owner's own definition of it is not a call.
+C10_REGISTER_AWK='
+BEGIN { blank_incom = 0 }
+/^int wpe_endwork_register\(/ { next }
+/(^|[^A-Za-z0-9_])wpe_endwork_register([^A-Za-z0-9_]|$)/ {
+  printf "C10: %s:%d: wpe_endwork_register is named here: a kind is registered by the owner of its work, where that owner sets itself up\n", base_name, FNR
+}
+'
+
+c10_register_scan() {
+  dir=$1
+  for file in we_fl_fkt.c we_endwork.c; do
+    [ -f "$dir/$file" ] || { echo "C10: $file not found under $dir (the scan is blind)"; continue; }
+    awk -v base_name="$file" "$BLANK_C$C10_REGISTER_AWK" "$dir/$file"
+  done
+}
+
+c10_scan() {
+  c10_kind_scan "$1"
+  c10_register_scan "$1"
+}
+
 # The allow file: lines read by C9 (C9|file|count|reason|revisit); a line of
 # another clause, or one that is not whole, is refused.
 check_allow() {

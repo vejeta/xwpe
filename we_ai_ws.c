@@ -32,6 +32,7 @@
 #include "we_gitwatch.h"
 #include "we_journal.h"
 #include "we_read.h"
+#include "we_places.h"
 #include "we_fdloop.h"
 #include "we_paint.h"
 #include "we_fmt.h"
@@ -11946,13 +11947,6 @@ int wpe_ai_session_tool_turn_opened(void) { return sess.tool_turn_opened; }
 /** wpe_ai_session_mark_tool_turn - Record that a chat turn answered with a tool line. */
 void wpe_ai_session_mark_tool_turn(void) { sess.tool_turn_opened = 1; }
 
-static unsigned long ws_hash(const char *s)
-{
- unsigned long h = 5381;
- while (s && *s) h = h * 33 + (unsigned char)*s++;
- return h;
-}
-
 /** The folder below the state folder that holds the conversations, and the
     start of a project conversation's file name. */
 #define WS_SESSION_SUB            "ai"
@@ -11996,11 +11990,11 @@ static int ws_session_place(FENSTER *f, char *leaf, size_t lsz, char *place, siz
 {
  if (e_project_is_open()) {
   if (ws_session_project_file(place, psz) != 0) return -1;
-  snprintf(leaf, lsz, WS_SESSION_PROJECT_PREFIX "%lu.session", ws_hash(place));
+  snprintf(leaf, lsz, WS_SESSION_PROJECT_PREFIX "%lu.session", wpe_place_hash(place));
   return 0;
  }
  if (wpe_path_copy(place, psz, f->dirct ? f->dirct : ".") != 0) return -1;
- snprintf(leaf, lsz, "%lu.session", ws_hash(place));
+ snprintf(leaf, lsz, "%lu.session", wpe_place_hash(place));
  return 0;
 }
 
