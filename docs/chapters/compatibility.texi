@@ -838,7 +838,7 @@ be one it can use, and what you wrote in your file is yours.
 @item Overwrite over a character outside ASCII
 @cindex overwrite, multibyte characters
 The original wrote a character typed in overwrite mode over one byte, so
-typed over an @samp{é} or a @samp{€} it left the rest of that character
+typed over an @samp{é} or a euro sign it left the rest of that character
 behind as bytes that are no text.  It now replaces the whole character
 under the cursor, and @kbd{Ctrl-U} gives that character back whole.
 
