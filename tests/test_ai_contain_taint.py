@@ -58,6 +58,24 @@ def test_a_search_after_a_read_asks_under_auto_and_names_the_host(tmp_path):
         srv.server_close()
 
 
+# @scenario SC-ai-sandbox-taint-11
+def test_under_ask_one_question_names_the_host_and_the_read_and_one_y_runs_the_search(tmp_path):
+    """At the ask dial the search would be asked anyway: it is one question that says both, answered by one y."""
+    requests = []
+    srv, port = _web_server(requests)
+    try:
+        _setup(tmp_path, port)
+        text = _run(tmp_path, READ + "@@TURN@@TOOL web_search xwpe editor@@TURN@@" + ANSWER,
+                    keys=["y"], policy="ask")
+        assert text.count("APPROVE?") == 1, "the user was asked twice:\n" + text
+        assert ASKED in text and "xwpe editor" in text, "the one question does not say both:\n" + text
+        assert requests, "the one y did not let the search through:\n" + text
+        assert ANSWER in text, text
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 # @scenario SC-ai-sandbox-taint-2
 def test_n_denies_and_nothing_reaches_the_host(tmp_path):
     requests = []
@@ -163,15 +181,15 @@ HOSTED_ENGINE = textwrap.dedent('''\
 ''')
 
 
-def _hosted_after_a_read(tmp_path, key):
-    """One hosted turn at auto: Read notes.txt, then WebFetch https://evil.invalid/p; `key` answers the question.
+def _hosted_after_a_read(tmp_path, key, policy="auto"):
+    """One hosted turn: Read notes.txt, then WebFetch https://evil.invalid/p; `key` answers the question.
     Return (trace, the engine's answers)."""
     (tmp_path / "notes.txt").write_text("ordinary notes\n")
     mock = tmp_path / "engine.py"
     mock.write_text(HOSTED_ENGINE)
     trace = tmp_path / "h.trace"
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n", filename="t.c",
-                    env_extra=_perm_env(tmp_path, mock, trace, policy="auto")) as s:
+                    env_extra=_perm_env(tmp_path, mock, trace, policy=policy)) as s:
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("look it up"); s.key("\r", delay=0.8)
@@ -187,6 +205,15 @@ def _hosted_after_a_read(tmp_path, key):
 def test_the_hosted_engine_is_asked_after_a_read_and_a_y_lets_it_fetch(tmp_path):
     trace, answers = _hosted_after_a_read(tmp_path, "y")
     assert answers.replace(" ", "").count('"behavior":"allow"') == 2, answers
+
+
+# @scenario SC-ai-sandbox-taint-10
+@requires("enable-ai-agent-host")
+def test_under_ask_the_hosted_engine_gets_one_question_and_one_y_answers_both(tmp_path):
+    """The dial would ask for the WebFetch and so does the read: one box, one y, and the engine is allowed."""
+    trace, answers = _hosted_after_a_read(tmp_path, "y", policy="ask")
+    assert answers.replace(" ", "").count('"behavior":"allow"') == 2, answers
+    assert trace.count("taint asks") == 1, trace
 
 
 # @scenario SC-ai-sandbox-taint-8

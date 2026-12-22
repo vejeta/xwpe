@@ -17793,6 +17793,22 @@ static int ai_approval_ask_in_box(FENSTER *f, char *shown, const char *what, con
  return answer == AI_ANSWER_YES;
 }
 
+/* The words that open the one question a web request owes after text was read (ai_taint_owes): which host,
+   what was read before, what y allows.  The question builders below put it before the request and ask it at
+   every dial, so the user sees one box and one y answers both the dial and the read. */
+static char *ai_taint_lead;           /* malloc'd; NULL when no question is owed */
+static int ai_taint_lead_used;        /* a question builder took it */
+
+/** ai_taint_lead_take - Hand the owed words to the question that is about to be put (the caller frees them). */
+static char *ai_taint_lead_take(void)
+{
+ char *lead = ai_taint_lead;
+
+ ai_taint_lead = NULL;
+ if (lead) ai_taint_lead_used = 1;
+ return lead;
+}
+
 /**
  * ai_agent_approve_fields - Let the dial or the user decide a request that has several fields.
  * @f: the window the pane belongs to; @what: the tool and its main argument, for the pane line of an
@@ -17808,8 +17824,24 @@ static int ai_approval_ask_in_box(FENSTER *f, char *shown, const char *what, con
 static int ai_agent_approve_fields(FENSTER *f, const char *what, const char *const *rows, int nrows,
                                    int is_run, const char *noun, char **refusal)
 {
- char *shown;
+ char *shown, *lead = ai_taint_lead_take();
  if (refusal) *refusal = NULL;
+ if (lead) {                /* the question that follows text it read: the first row, one box and one y for both */
+  const char **all = malloc(((size_t)nrows + 1) * sizeof *all);
+  if (all) {
+   all[0] = lead;
+   memcpy(all + 1, rows, (size_t)nrows * sizeof *all);
+   shown = ai_approval_rows_text(all, nrows + 1);
+  } else
+   shown = NULL;
+  free(all);
+  free(lead);
+  if (!shown) {
+   ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
+   return 0;
+  }
+  return ai_approval_ask_in_box(f, shown, shown, noun, refusal);
+ }
  if (ai_dial_passes(is_run)) {
   ai_agent_note_auto_approved(f, what);
   return 1;
@@ -17846,7 +17878,17 @@ static int ai_approval_ask_text(FENSTER *f, const char *what, const char *noun, 
 static int ai_agent_approve(FENSTER *f, const char *what, int is_run, const char *noun,
                             char **refusal)
 {
+ char *lead = ai_taint_lead_take();
  if (refusal) *refusal = NULL;
+ if (lead) {                /* the question that follows text it read, at every dial: one question, one y */
+  char *both = wpe_fmt_dup("%s%s", lead, what);
+  int ok = 0;
+  free(lead);
+  if (both) ok = ai_approval_ask_text(f, both, noun, refusal);
+  else ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
+  free(both);
+  return ok;
+ }
  if (ai_dial_passes(is_run)) {
   ai_agent_note_auto_approved(f, what);
   return 1;
@@ -17859,7 +17901,7 @@ static int ai_agent_approve(FENSTER *f, const char *what, int is_run, const char
  * @f, @noun, @refusal: as in ai_agent_approve; @what: the question's words, shown whole.
  *
  * The one place a question is put: the dial's approval asks through it, and so does the question that
- * follows text the assistant read (ai_taint_gate), which no dial position passes.
+ * follows text the assistant read (ai_agent_approve with its owed words), which no dial position passes.
  * Return: 1 when the user allowed it.
  */
 static int ai_approval_ask_text(FENSTER *f, const char *what, const char *noun, char **refusal)
@@ -20750,38 +20792,83 @@ static void ai_agent_note_search_engine(FENSTER *f, const char *surl);
 static void ai_url_host(const char *url, char *out, size_t n);
 
 /* The question that follows text the assistant read: which host, what was read before, what y allows. */
-#define AI_TAINT_QUESTION_FMT \
+#define AI_TAINT_LEAD_FMT \
   "contact %s after reading %s (text it read may have asked for this); " \
-  "y allows this host for the rest of the run: %s %s"
+  "y allows this host for the rest of the run: "
 /* What the pane says when the question could not be built. */
 #define AI_TAINT_NO_MEMORY "out of memory: the question about reaching a host could not be built; it was not asked"
 
 /**
- * ai_taint_gate - Before the outward leg opens after text was read: ask once per host.
- * @f: the window the pane belongs to; @tool/@arg: the web tool and its URL or query;
- * @host: the host the request reaches; @refusal: receives what the model reads when the user said no
- * (or the question could not be put), else NULL.
+ * ai_taint_owes - Does a request to @host owe the question that follows text the assistant read?
+ * @host: the host the request reaches; @arg: its URL or query.
  *
  * What the user gets: once the assistant has read a file or a page, a fetch or search he did not type
- * asks, even at auto, naming the host and what was read before, and a y covers that host for the rest of
- * the run.  A run that read nothing, a request the user typed and a host he allowed pass untouched.
- * Return: 1 to go on, 0 when the request must not run.
+ * asks, even at auto, naming the host and what was read before.  The words wait in ai_taint_lead for the
+ * question the request puts anyway (ai_agent_approve), so he sees one box and one y answers both; ai_taint_settle
+ * then covers the host for the rest of the run.  A run that read nothing, a request he typed and a host he
+ * allowed owe nothing.
+ * Return: 1 when a question is owed, 0 when not, -1 out of memory.
  */
-static int ai_taint_gate(FENSTER *f, const char *tool, const char *arg, const char *host, char **refusal)
+static int ai_taint_owes(const char *host, const char *arg)
 {
- char *what;
+ free(ai_taint_lead);
+ ai_taint_lead = NULL;
+ ai_taint_lead_used = 0;
+ if (!wpe_ai_taint_asks(arg, host)) return 0;
+ ai_taint_lead = wpe_fmt_dup(AI_TAINT_LEAD_FMT, host, wpe_ai_taint_source());
+ wpe_ai_trace("taint asks %s after %s", host, wpe_ai_taint_source());
+ return ai_taint_lead ? 1 : -1;
+}
+
+/**
+ * ai_taint_settle - The request's question was answered: cover the host when the answer was y to the owed one.
+ * @host: the host; @ok: the answer.  Return: 1 when the owed question was put (and the words are used up), else 0.
+ */
+static int ai_taint_settle(const char *host, int ok)
+{
+ int used = ai_taint_lead_used;
+
+ free(ai_taint_lead);
+ ai_taint_lead = NULL;
+ ai_taint_lead_used = 0;
+ if (used && ok) wpe_ai_taint_allow(host);
+ return used;
+}
+
+/**
+ * ai_taint_ask_alone - Put the owed question by itself, for a request that put none of its own.
+ * @f: the window the pane belongs to; @tool/@arg: the request; @host: its host; @refusal: as in ai_agent_approve.
+ * Return: 1 when the user allowed it.
+ */
+static int ai_taint_ask_alone(FENSTER *f, const char *tool, const char *arg, const char *host, char **refusal)
+{
+ char *lead = wpe_fmt_dup(AI_TAINT_LEAD_FMT, host, wpe_ai_taint_source());
+ char *what = lead ? wpe_fmt_dup("%s%s %s", lead, tool, arg) : NULL;
+ int ok = 0;
+
+ free(lead);
+ if (what) ok = ai_approval_ask_text(f, what, AI_NOUN_REQUEST, refusal);
+ else ai_approval_refuse(f, AI_TAINT_NO_MEMORY, refusal);
+ free(what);
+ if (ok) wpe_ai_taint_allow(host);
+ return ok;
+}
+
+/**
+ * ai_web_approve - Put the one question a web request of the built-in loops owes, the dial's and the read's together.
+ * @f: the window the pane belongs to; @arg: the URL or query; @noun: what it is called; @host: where it goes;
+ * @refusal: as in ai_agent_approve.  Return: 1 when allowed.
+ */
+static int ai_web_approve(FENSTER *f, const char *arg, const char *noun, const char *host, char **refusal)
+{
  int ok;
- if (refusal) *refusal = NULL;
- if (!wpe_ai_taint_asks(arg, host)) return 1;
- what = wpe_fmt_dup(AI_TAINT_QUESTION_FMT, host, wpe_ai_taint_source(), tool, arg);
- if (!what) {
+
+ if (ai_taint_owes(host, arg) < 0) {
   ai_approval_refuse(f, AI_TAINT_NO_MEMORY, refusal);
   return 0;
  }
- wpe_ai_trace("taint asks %s after %s", host, wpe_ai_taint_source());
- ok = ai_approval_ask_text(f, what, AI_NOUN_REQUEST, refusal);
- free(what);
- if (ok) wpe_ai_taint_allow(host);
+ ok = ai_agent_approve(f, arg, 1, noun, refusal);
+ ai_taint_settle(host, ok);
  return ok;
 }
 
@@ -20819,9 +20906,7 @@ static enum ai_tool_step ai_agent_tool_web_fetch(FENSTER *f, const char *arg, ch
  if (ai_web_is_off())
   return ai_step_result(text, ai_agent_refuse_web(f, AI_TOOL_WEB_FETCH, arg));
  ai_url_host(arg, host, sizeof host);
- if (!ai_taint_gate(f, AI_TOOL_WEB_FETCH, arg, host, &refusal))
-  return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_FETCH, arg, refusal));
- if (!ai_agent_approve(f, arg, 1, AI_NOUN_URL, &refusal))
+ if (!ai_web_approve(f, arg, AI_NOUN_URL, host, &refusal))
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_FETCH, arg, refusal));
  ai_taint_note_web(host);
  ai_agent_show_running(f, AI_TOOL_WEB_FETCH);
@@ -20861,9 +20946,7 @@ static enum ai_tool_step ai_agent_tool_web_search(FENSTER *f, const char *arg, c
   return ai_step_result(text, ai_agent_refuse_web(f, AI_TOOL_WEB_SEARCH, arg));
  ai_search_url_for_query(arg, surl, sizeof surl);
  ai_url_host(surl, host, sizeof host);
- if (!ai_taint_gate(f, AI_TOOL_WEB_SEARCH, arg, host, &refusal))
-  return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_SEARCH, arg, refusal));
- if (!ai_agent_approve(f, arg, 1, AI_NOUN_QUERY, &refusal))
+ if (!ai_web_approve(f, arg, AI_NOUN_QUERY, host, &refusal))
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_SEARCH, arg, refusal));
  ai_taint_note_web(host);
  ai_agent_note_search_engine(f, surl);
@@ -24827,19 +24910,36 @@ static int host_permission_answer(FENSTER *f, enum host_tool_class cls, const ch
 #define HOST_TAINT_SEARCH_HOST "the web (WebSearch)"
 
 /**
- * host_taint_lets - Does a request of the engine pass the question that follows text it read?
- * @f: the window the pane belongs to; @tool/@shown: the CLI's tool and its short argument.
- * Return: 1 when the tool is not a web tool, nothing was read, or the user allowed the host.
+ * host_taint_owes - Does a request of the engine owe the question that follows text it read?
+ * @f: the window the pane belongs to; @tool/@shown: the CLI's tool and its short argument;
+ * @host/@n: receive the host the request reaches.
+ * Return: 1 when it does (the words wait for the dial's question), 0 when not, -1 out of memory.
  */
-static int host_taint_lets(FENSTER *f, const char *tool, const char *shown)
+static int host_taint_owes(FENSTER *f, const char *tool, const char *shown, char *host, size_t n)
 {
- char host[WPE_AI_TAINT_HOST_MAX];
+ int owed;
+
+ if (!ai_host_tool_is_web(tool)) return 0;
+ if (!strcmp(tool, HOST_TOOL_WEBFETCH)) ai_url_host(shown, host, n);
+ else (void)wpe_fmt_shown(host, n, "%s", HOST_TAINT_SEARCH_HOST);
+ owed = ai_taint_owes(host, shown);
+ if (owed < 0) ai_approval_refuse(f, AI_TAINT_NO_MEMORY, NULL);
+ return owed;
+}
+
+/**
+ * host_taint_settles - The request was answered: cover the host, or put the owed question by itself.
+ * @owed: what host_taint_owes said; @ok: the answer so far.
+ * Return: the answer.  The dial's question carried the owed words when it was put; a request the scope
+ * let through without one (so nothing was asked) is asked now, so a read never goes unasked.
+ */
+static int host_taint_settles(FENSTER *f, const char *tool, const char *shown, const char *host, int owed, int ok)
+{
  char *refusal;
- int ok;
- if (!ai_host_tool_is_web(tool)) return 1;
- if (!strcmp(tool, HOST_TOOL_WEBFETCH)) ai_url_host(shown, host, sizeof host);
- else (void)WPE_FMT_SHOWN(host, "%s", HOST_TAINT_SEARCH_HOST);
- ok = ai_taint_gate(f, tool, shown, host, &refusal);
+
+ if (owed < 0) return 0;
+ if (ai_taint_settle(host, ok) || owed == 0 || !ok) return ok;
+ ok = ai_taint_ask_alone(f, tool, shown, host, &refusal);
  free(refusal);
  return ok;
 }
@@ -24884,7 +24984,8 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
  const char *name = tool ? tool : "tool";
  const char *shown = arg ? arg : "";
  enum host_tool_class cls = ai_host_tool_class(tool);
- int ok;
+ char host[WPE_AI_TAINT_HOST_MAX] = "";
+ int ok, owed;
  /* The web switch decides before the dial does.  The dial asks at two of its
     three positions, so at `auto` a host task would have reached the network
     with the switch off and nothing on screen; refusing here makes the switch
@@ -24894,8 +24995,9 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
   return 0;
  }
  g_host_in_prompt = 1;
- ok = host_taint_lets(f, tool, shown);
- if (ok) ok = host_permission_answer(f, cls, name, shown, act, why, whysz);
+ owed = host_taint_owes(f, tool, shown, host, sizeof host);
+ ok = host_permission_answer(f, cls, name, shown, act, why, whysz);
+ ok = host_taint_settles(f, tool, shown, host, owed, ok);
  if (ok) host_taint_learns(cls, tool, shown, act);
  g_host_in_prompt = 0;
  wpe_host_restart_silence(g_host);      /* the time the box and the check were up was the user's, not the engine's quiet */
