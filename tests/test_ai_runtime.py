@@ -649,7 +649,12 @@ def test_listing_http_401_shows_the_reason_over_the_dialog(tmp_path):
         during, after = listing_with_dialog_open(tmp_path, "http://%s/v1" % host)
     finally:
         srv.stop()
-    assert "HTTP 401 from %s: Incorrect API key provided" % host in during, \
+    # the reason box breaks the sentence over its rows where it must, so the
+    # row reads the box's joined body, and demands every word of it
+    from test_ai_options import _box_frame, _box_body, _says, CLOSE_HINT
+    shown = during.split("\n")
+    body = _box_body(shown, _box_frame(shown, "Model", CLOSE_HINT))
+    assert _says(body, "HTTP 401 from %s: Incorrect API key provided" % host), \
         "the listing's 401 reason is not shown over the dialog:\n" + during
     assert "AI settings" in during, "the dialog is gone under the message:\n" + during
     assert "Incorrect API key" not in after, "Esc did not close the message:\n" + after

@@ -1156,11 +1156,17 @@ def test_waiting_box_sits_at_the_model_field(tmp_path):
                         env_extra=_ollama_env(endpoint, "")) as s:
             opened, waiting = _open_model_box(s, "listing models from")
             gate.set()
-            s.key("\033", delay=0.4)
+            assert wait_screen(s, CLOSE_HINT), "the reason box did not open"
+            answered = s.display(drain=0)
+            s.key(" ", delay=0.4)
     finally:
         gate.set()
         srv.shutdown()
     field_row, field_col = _field_cell(opened, MODEL_FIELD_LABEL, DEFAULT_MODEL_CAPTION)
+    reason = _box_frame(answered, "Model", CLOSE_HINT)
+    assert reason[2] + 1 == field_col, \
+        "the reason box starts at column %d, not where the waiting box did (%d):\n%s" \
+        % (reason[2] + 1, field_col, "\n".join(answered))
     top = title_row(waiting, "Model")
     assert top == field_row + 1, \
         "the waiting box's top frame is on row %d, not under the Model field (%d):\n%s" \

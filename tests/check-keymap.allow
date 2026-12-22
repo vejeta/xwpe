@@ -58,6 +58,7 @@ we_ai_ui.c:e_ai_opt_pick_model:* 1 dialog field editing
 we_ai_ui.c:e_ai_pick:* 5 dialog field editing
 we_ai_ui.c:ai_mp_refresh:AltM 1 dialog field editing
 we_ai_ui.c:ai_mp_rows_shown:AltM 1 dialog field editing
+we_ai_ui.c:ai_mp_reason_wrap:AltM 1 dialog field editing
 we_ai_ui.c:e_ai_opt_pick_provider:AltV 1 dialog field editing
 we_ai_ui.c:ai_mp_key:* 1 dialog field editing
 we_ai_ui.c:ai_pick_move:* 4 dialog field editing

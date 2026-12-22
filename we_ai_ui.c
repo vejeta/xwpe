@@ -13675,9 +13675,9 @@ enum { AI_MP_GO_ON = 0, AI_MP_CHOSEN, AI_MP_CLOSED, AI_MP_CANCELLED };
 
 /* The reason box: the cells one of its text rows may use, the most rows it
    shows, the blank cells it keeps at each side of the text, and the column its
-   text starts in (the frame's own, then one blank).  The width is the box's
-   own and not the screen's, so the rows a reason is broken into do not change
-   when the terminal is resized. */
+   text starts in (the frame's own, then one blank).  The rows are no wider
+   than the columns right of the field, so the box starts where the waiting box
+   did; a resize breaks the reason again for the new screen. */
 #define AI_MP_FAILED_COLS      60
 #define AI_MP_FAILED_ROWS_MAX  10
 #define AI_MP_FAILED_SIDE       2
@@ -13773,9 +13773,12 @@ static void ai_mp_reason_wrap(ai_mp_reason *out, const char *why)
 {
  const char *p = why ? why : "";
  int width = MAXSCOL - AI_MP_FAILED_SIDE - AI_LISTING_BOX_FRAME;
- int rows = 0, cols = 0;
+ int rows = 0, cols = 0, field_x, field_y;
 
+ if (ai_picker_field_cell(AltM, &field_x, &field_y))
+  width = MAXSCOL - field_x - AI_MP_FAILED_SIDE - AI_LISTING_BOX_FRAME + 1;
  if (width > AI_MP_FAILED_COLS) width = AI_MP_FAILED_COLS;
+ if (width < 1) width = 1;
  while (*p != '\0' && rows < AI_MP_FAILED_ROWS_MAX) {
   int cut, len, row_cols;
   ai_wrap_cut(p, width, AI_MP_FAILED_ROW_BYTES - 1, &cut);
@@ -13923,8 +13926,7 @@ static WpeBoxDrawn ai_mp_draw(WpeBox *box)
  *
  * All three states of one picker share the Model field's anchor, so the box
  * does not jump when the server's answer comes: it waits, lists and says why
- * in the same place.  A picker no settings dialog field opened keeps the rule
- * it has always had.  The owner calls this before every placement, so the
+ * in the same place.  The owner calls this before every placement, so the
  * same rule serves a change of state and a change of screen.
  */
 static void ai_mp_refresh(WpeBox *box)
