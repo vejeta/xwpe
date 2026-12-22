@@ -148,13 +148,23 @@ group you are not in, a mount point) is written in place, after the whole
 new text is in a side file and the room in the file is taken, and is cut to
 length at the end.  When even that fails, the whole new text stays in
 @file{@var{name}.xwpe-kept.@var{pid}.@var{n}}, the box names it, and the
-editor never removes it; the next start says it is there.  A link whose target
-does not exist yet saves into the target, which is made.  A project folder's
-@file{xwperc} can say no where you say yes (clear the assistant's bit in
-@code{Options2}, set @code{AIProjectInstructions} to @samp{off}) but never undo
-your no: those two come from your own file, and a line of the folder that would
-turn them on is set aside, with the same status row that names the keys a folder
-may not set.
+editor never removes it; the next start says it is there.  The side file has
+that name already before the first old byte is written over, and is removed
+when the write is whole, so the whole new text never lies under a name the
+clean-up may take.  When the room cannot be taken, the file is cut back to its
+old size.  A link whose target
+does not exist yet saves into the target, which is made, also when the link is
+relative to its own folder (as GNU stow makes it).  Your own file decides the
+switches that let the assistant act or read (the assistant's bit in
+@code{Options2} and @code{AIProjectInstructions}); a folder can only say no to
+them, for the time you are in it, and nothing of a folder is ever written into
+your file or taken for your word.  A line of the folder that would turn them
+on is set aside, with the same status row that names the keys a folder may not
+set, and a number is read the same way in both places (@samp{+664} and
+@samp{-1} are numbers).  @code{AIProjectInstructions} counts only under
+@samp{[Programming]}, where it is read.  When you switch the assistant on or off
+yourself (the @samp{Enable} box of @samp{Options}, @samp{AI}) in a folder, the
+switch goes into your own file whatever the folder's file says.
 A provider that could not be saved is never saved as the active one.  A model
 server whose names all hold control characters is said to have names that
 cannot be used.

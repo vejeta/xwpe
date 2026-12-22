@@ -290,7 +290,12 @@ Bugs fixed in 1.6.x:
 * A project folder's xwperc can say no where you say yes but never undo your
   no: the assistant's bit and AIProjectInstructions come from your own file,
   and a folder line that would turn them on is set aside, said on the status
-  row once.
+  row once.  Your own click on Enable in a folder goes into your own file; a
+  number such as +664 or -1 is read the same by the editor and by this check,
+  and a folder's AIProjectInstructions counts only under [Programming].
+* An options file that is a relative link (as GNU stow makes) is saved into its
+  target again, and a write in place keeps the whole new text under a kept name
+  until it is done and cuts the file back when the room cannot be taken.
 * A project folder's xwperc can no longer move the info folders (InfoDir) or
   choose the debug adapter (DAPAdapter): both stay in your own file.
 * A model server that answers with no models says which server was asked and

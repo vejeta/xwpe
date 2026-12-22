@@ -2713,6 +2713,14 @@ EXTRA_DIST = \
   tests/test_optval.c \
   tests/test_optline.c \
   tests/test_optline.py \
+  tests/test_settings_save.py \
+  tests/test_settings_files.py \
+  tests/test_settings_project.py \
+  tests/test_settings_folder.py \
+  tests/run-settings-rows.sh \
+  tests/shims/stop-write-1.c \
+  tests/shims/stop-write-2.c \
+  tests/shims/stop-write-3.c \
   tests/check-optline.sh \
   tests/optline-scan.awk \
   tests/test_option_codec.py \

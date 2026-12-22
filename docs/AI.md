@@ -1958,7 +1958,12 @@ the status line says so at start:
 options in such a folder (Options > AI Ok, `Alt-A y`, Save Options) writes
 these keys to your own file and the rest to the folder's file, so your hook or
 engine command never lands in a project you may share; they leave the folder's
-file even when your own cannot be written, and the status line says so. The
+file even when your own cannot be written, and the status line says so. Your
+own file decides the switches that let the assistant act or read (the
+assistant's bit in `Options2` and `AIProjectInstructions`); a folder can only
+say no to them, for the time you are in it, and nothing of a folder is ever
+written into your file or taken for your word. Ticking or clearing Enable in
+Options > AI inside a folder writes your own file, whatever the folder's says. The
 print command, compilers and debugger that file sets (and a `.prj`'s compiler
 line and install lines, and a Scala project's `.bsp` build server) still run,
 but the first time one differs from yours the editor shows it and asks Run it
