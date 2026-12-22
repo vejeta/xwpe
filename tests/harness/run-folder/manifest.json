@@ -37,6 +37,19 @@
   {"id": "SC-run-folder-38", "requirement": "The name e_tmp_dir and a literal that starts with /tmp/ appear outside the places owner of the temporary folder nowhere (fitness, with planted offences)", "layer": "c-unit", "test": "tests/check-write-owner.sh", "status": "new"},
   {"id": "SC-run-folder-39", "requirement": "A group-writable TMPDIR whose group has another account as a member is refused (the user's group is private only with nobody else in it)", "layer": "c-unit", "test": "test_rundir", "status": "new"},
   {"id": "SC-run-folder-40", "requirement": "A group-writable TMPDIR whose group is another account's primary group is refused", "layer": "c-unit", "test": "test_rundir", "status": "new"},
-  {"id": "SC-run-folder-41", "requirement": "A group-writable TMPDIR of a group that is not the user's effective group is refused even when that group looks private", "layer": "c-unit", "test": "test_rundir", "status": "new"}
+  {"id": "SC-run-folder-41", "requirement": "A group-writable TMPDIR of a group that is not the user's effective group is refused even when that group looks private", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-05", "requirement": "An editor killed with SIGKILL leaves its folder and the next editor started in the same home removes it, with what was in it, and its record", "layer": "ncurses", "test": "tests/test_run_folder.py::test_a_killed_editor_is_cleaned_at_the_next_start", "status": "new", "needs": ["python3"]},
+  {"id": "SC-run-folder-06", "requirement": "An editor that runs keeps its folder and its record when a second editor starts in the same home", "layer": "ncurses", "test": "tests/test_run_folder.py::test_a_running_editor_is_left_alone", "status": "new", "needs": ["python3"]},
+  {"id": "SC-run-folder-07", "requirement": "A dead editor's folder swapped for a link is not followed: the target is untouched and the record goes", "layer": "ncurses", "test": "tests/test_run_folder.py::test_a_folder_swapped_for_a_link_is_not_followed", "status": "new", "needs": ["python3"]},
+  {"id": "SC-run-folder-42", "requirement": "A start writes a record of its run folder and the end takes it away", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-43", "requirement": "The next start removes the folder of an editor that ended without its end, with a locked folder and many files in it", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-44", "requirement": "A running editor's folder is left, also when its record names a pid that means nothing here (another pid namespace)", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-45", "requirement": "A pid taken by another program does not keep a dead editor's folder", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-46", "requirement": "A record that is cut, forged, names a link, a folder with another name, a path with a .. part or a relative path removes nothing", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-47", "requirement": "A folder swapped for a link or for another folder between the record and the sweep is not followed or touched", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-48", "requirement": "A folder with thousands of files is removed by the sweep", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-49", "requirement": "A TMPDIR changed between the two runs does not hide the dead editor's folder", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-50", "requirement": "Editors that start together do not remove each other's folders or records", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-51", "requirement": "A state folder that cannot be written costs the record, not the start, and the end still removes the folder", "layer": "c-unit", "test": "test_rundir", "status": "new"}
  ]
 }

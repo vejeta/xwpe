@@ -230,6 +230,97 @@ def test_a_crash_leaves_no_empty_folder(tmp_path):
         remove_by_exact_path(folder)
 
 
+STATE_RUN = os.path.join(".local", "state", "xwpe", "run")
+SWEEP_DEADLINE_S = 20
+
+
+def records_of(tmp_path):
+    """The records of run folders the editors of this row's home left, by name."""
+    try:
+        return sorted(os.listdir(str(tmp_path / STATE_RUN)))
+    except OSError:
+        return []
+
+
+def kill_editor(w):
+    """End the editor by SIGKILL, so that nothing of its own end runs."""
+    os.kill(w.proc.pid, signal.SIGKILL)
+    wait_for_end(w, SIGNAL_END_DEADLINE_S)
+
+
+def killed_editors_folder(tmp_path, planted=None):
+    """Start an editor, wait for its folder, SIGKILL it, and return the folder.
+    The folder and its record are asserted to stand: a row that goes on from here
+    is not helped by anything that removed them first."""
+    trace = str(tmp_path / TRACE_NAME)
+    extra = {"XWPE_UI_TRACE": trace}
+    with WpeSession(str(tmp_path), SEED, filename="t.c", env_extra=extra,
+                    expect_crash=signal.SIGKILL) as w:
+        folder = wait_for_run_folder(w)
+        assert folder and os.path.isdir(folder), "no run folder to begin with"
+        if planted:
+            with open(os.path.join(folder, planted), "w") as fh:
+                fh.write("left by a command\n")
+        assert records_of(tmp_path), "the editor kept no record of its folder"
+        kill_editor(w)
+    assert os.path.isdir(folder) or os.path.islink(folder), "the kill left no folder to sweep"
+    return folder
+
+
+def start_next_editor(tmp_path, until, what):
+    """Start an editor in the same home and wait until @until() is true."""
+    extra = {"XWPE_UI_TRACE": str(tmp_path / ("next-" + TRACE_NAME))}
+    with WpeSession(str(tmp_path), SEED, filename="t.c", env_extra=extra) as w:
+        assert wait_until(w, until, SWEEP_DEADLINE_S, what=what), "timed out waiting for " + what
+        assert PAINTED in "\n".join(w.display()), "the next editor did not paint"
+        quit_editor(w)
+
+
+# @scenario SC-run-folder-05
+def test_a_killed_editor_is_cleaned_at_the_next_start(tmp_path):
+    folder = killed_editors_folder(tmp_path, planted="we_sys")
+    try:
+        start_next_editor(tmp_path, lambda: not os.path.exists(folder),
+                          "the next editor to remove the killed one's folder")
+        assert not records_of(tmp_path), "the record of the killed editor stands: %r" % records_of(tmp_path)
+    finally:
+        remove_by_exact_path(folder)
+
+
+# @scenario SC-run-folder-06
+def test_a_running_editor_is_left_alone(tmp_path):
+    extra = {"XWPE_UI_TRACE": str(tmp_path / TRACE_NAME)}
+    with WpeSession(str(tmp_path), SEED, filename="t.c", env_extra=extra) as first:
+        folder = wait_for_run_folder(first)
+        before = records_of(tmp_path)
+        assert folder and len(before) == 1, "the first editor kept %r" % before
+        start_next_editor(tmp_path, lambda: len(records_of(tmp_path)) == 2,
+                          "the second editor to make its own record")
+        assert os.path.isdir(folder), "the second editor removed the running one's folder"
+        assert set(before) <= set(records_of(tmp_path)), "the running editor's record went"
+        quit_editor(first)
+    assert not os.path.exists(folder)
+
+
+# @scenario SC-run-folder-07
+def test_a_folder_swapped_for_a_link_is_not_followed(tmp_path):
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "precious").write_text("keep\n")
+    folder = killed_editors_folder(tmp_path)
+    dead = set(records_of(tmp_path))
+    try:
+        os.rmdir(folder)
+        os.symlink(str(victim), folder)
+        start_next_editor(tmp_path, lambda: not (dead & set(records_of(tmp_path))),
+                          "the next editor to drop the record")
+        assert (victim / "precious").read_text() == "keep\n", "the sweep followed the link"
+        assert os.path.islink(folder), "the sweep removed the link it was not asked to"
+    finally:
+        if os.path.islink(folder):
+            os.unlink(folder)
+
+
 # @scenario SC-run-folder-00
 def test_a_trace_shared_with_other_editors_does_not_name_another_editors_folder(
         tmp_path, tmp_path_factory, monkeypatch):

@@ -1112,9 +1112,21 @@ signal that arrives while the first is still being handled (these can only
 take away an empty folder, so one with files in it stays).  It is removed
 last, after the debugger, the language server and the assistant's commands
 have been ended.  A @command{kill -9}, a power loss or the system's
-out-of-memory killer leaves the folder, and nothing in the editor removes it
-afterwards.  If something in the folder cannot be removed, the editor says so
-on the terminal as it ends.
+out-of-memory killer leaves the folder, and the next editor you start
+removes it, saying nothing.  For that the editor keeps a small record of
+its folder in its state folder (@file{run}, below
+@file{$XDG_STATE_HOME/xwpe} or @file{~/.local/state/xwpe}) and holds the
+folder locked while it runs.  The next start removes a folder only when
+the record names it, the editor that made it is gone, and it is still the
+very folder that editor made, yours and not a link; it never goes outside
+the folder the record names, and it leaves the folder of an editor that
+still runs, also one that runs in another container or whose process number
+was reused after a restart.  When in doubt the folder stays.  A folder
+made by an editor older than this one has no record and stays: remove it
+yourself.  With no home folder there is no record, and a @command{kill -9} then
+leaves the folder for good.  If something in the folder cannot be removed, the
+editor says so on the terminal as it ends, or leaves the record so that
+the next start tries again.
 
 Inside a sandbox where @file{/} or the system's folders belong to a user
 the sandbox does not know (bubblewrap, Flatpak, @command{unshare -r}), the

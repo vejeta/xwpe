@@ -1356,7 +1356,9 @@ run a script from.  The original removed the folder only when you quit
 by the menu or the key; it is now removed as well when a signal or a lost
 display ends the editor, and after the debugger and the other helpers have
 been ended.  The reason: a closed terminal window or a @command{kill} left
-a folder in @file{/tmp} every time.
+a folder in @file{/tmp} every time.  What a @command{kill -9} or a power
+loss leaves is removed by the next editor you start, from a record the
+editor keeps in its state folder; the original left it for good.
 @end table
 
 @section Project lists

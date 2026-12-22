@@ -522,6 +522,7 @@ int main(int argc, char **argv)
   perror("Xwpe: ");
   return 1;
  }
+ wpe_run_folders_sweep();
 
  for (i = 1; i < argc; i++)
  {
