@@ -13,6 +13,7 @@ terminal reports a button still down.  The X11 and Wayland rows are in
 tests/x11/.
 """
 import os
+import re
 import signal
 
 import pytest
@@ -31,6 +32,7 @@ STATUS_ROW = 30                   # 1-based
 FILES = 60
 LONG_END = "END"
 LONG_NAME = "zz" + "0123456789" * 6 + LONG_END
+FILE_TIME = re.compile(r"\d\d\.\d\d ")   # the time a file's row ends with, whole
 V_BAR_COL, V_THUMB_ROW = 68, 12   # 1-based: the Files panel's vertical bar and its thumb
 V_DRAG_ROW = 15                   # the thumb dragged here
 H_BAR_ROW = 21                    # 1-based: the Files panel's horizontal bar
@@ -142,20 +144,26 @@ def test_a_vertical_list_thumb_dragged_puts_the_list_where_it_was_let_go(tmp_pat
 
 # @scenario SC-hold-ends-04
 def test_a_horizontal_list_thumb_dragged_scrolls_the_names_sideways(tmp_path):
-    """The Files panel's horizontal thumb dragged right: the selected long
-    name shows its tail and the short names have scrolled out."""
+    """The Files panel's horizontal thumb dragged right: the names have
+    scrolled out, the time of each file, which was cut before, is in the
+    panel, and the status row still says the selected long name whole."""
     _make_files(str(tmp_path), long_name=True)
     with WpeSession(str(tmp_path), "int x;\n") as w:
         _open_files_panel(w)
         w.key("zz", delay=SETTLE_S)                  # type-ahead selects the long name
+        before = "".join(_panel_rows(w))
+        assert "zz" in before and "f5" in before and not FILE_TIME.search(before), \
+            "the panel does not start at the names:\n" + _screen(w)
         bar = w.display()[H_BAR_ROW - 1]
         col = bar.rindex("▮") + 1
         w.key(_sgr(0, col, H_BAR_ROW), delay=SETTLE_S)
         w.key(_sgr(32, col + H_DRAG_BY, H_BAR_ROW), delay=SETTLE_S)
         w.key(_sgr(0, col + H_DRAG_BY, H_BAR_ROW, press=False), delay=SETTLE_S)
         rows = "".join(_panel_rows(w))
-        assert LONG_END in rows and "f5" not in rows, \
+        assert "zz" not in rows and "f5" not in rows and FILE_TIME.search(rows), \
             "the names did not scroll sideways:\n" + _screen(w)
+        assert LONG_END in w.display()[-1], \
+            "the status row does not say the long name whole:\n" + _screen(w)
 
 
 # @scenario SC-hold-ends-05
