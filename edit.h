@@ -1143,8 +1143,7 @@ int e_opt_field_take(W_OPTSTR *o, int k, char *dst, size_t size) WPE_FIELD_TAKE_
 /* What a text field leaves the dialog with: the value it was opened with when
    that was too long for the field and the user left it alone, else the text. */
 const char *e_opt_field_result(const W_OPTSTR *o, int k, const char *opened);
-W_O_TXTSTR **e_add_txtstr(int x, int y, char *txt, W_OPTSTR *o);
-W_O_WRSTR **e_add_wrstr(int xt, int yt, int xw, int yw, int nw, int wmx,
+W_O_TXTSTR **e_add_txtstr(int x, int y, char *txt, W_OPTSTR *o);W_O_WRSTR **e_add_wrstr(int xt, int yt, int xw, int yw, int nw, int wmx,
   int nc, int sw, const char *header, char *txt, struct dirfile **df, W_OPTSTR *o);
 W_O_NUMSTR **e_add_numstr(int xt, int yt, int xw, int yw, const WpeNumberType *type,
   int nc, int sw, char *header, int num, W_OPTSTR *o);
@@ -1435,6 +1434,12 @@ extern int (*e_u_typed_take)(int *key);
    never given up as an Esc because the look was early.  Every display
    assigns it; where there is nothing to leave, it is the typed take. */
 extern int (*e_u_typed_look)(int *key);
+/* The window displays' answer to "is this key still the one the user holds?":
+   0 when it is not held down (let go, or another key), else the number of the
+   press that began the hold, so a repeat of a held key has the same number and
+   a new press a new one.  The terminal has none: it tells a held key by its
+   series (e_paint_wait_input). */
+extern unsigned long (*e_u_key_hold)(int key);
 /* The console's part of a kept paste, called by the giving-back door only:
    WPE_PASTE_BACK_* says which state the readers of the paste flag see for
    the key now given back, or that the paste's end is reached (the hook runs,

@@ -67,6 +67,7 @@ static int e_x_type_ahead_drop(int *pasted);
 static void e_x_type_ahead_settle(void);
 static int e_x_typed_take(int *key);
 static int e_x_take_press(int *key);
+static unsigned long e_x_key_hold(int key);
 static void e_x_settle_output(void);
 
 #include <X11/Xlib.h>
@@ -187,6 +188,7 @@ int WpeDllInit(int *argc, char **argv)
  e_u_type_ahead_settle = e_x_type_ahead_settle;
  e_u_typed_take = e_x_typed_take;
  e_u_typed_look = e_x_typed_take;
+ e_u_key_hold = e_x_key_hold;
  e_u_palette_rgb = e_x_palette_rgb;
  e_u_key_facts = e_x_key_facts;
  e_u_serve_display = e_x_serve_display;
@@ -1764,6 +1766,13 @@ static void e_x_key_facts(WpeKeyFacts *facts)
                 (unsigned long)e_x_key_noted_keysym, e_x_key_noted_state);
 }
 
+/* The key the user holds down: its keycode, the editor's code it gave, the
+   number of the press that began the hold, and whether it is still down. */
+static unsigned int  e_x_hold_keycode = 0;
+static int           e_x_hold_key = 0;
+static unsigned long e_x_hold_id = 0;
+static int           e_x_hold_down = 0;
+
 /**
  * e_x_note_key_release - Follow a key let go, for the Alt keys held.
  * @ev: the KeyRelease event.
@@ -1775,7 +1784,49 @@ static void e_x_key_facts(WpeKeyFacts *facts)
  */
 static void e_x_note_key_release(XKeyEvent *ev)
 {
+ XEvent next;
+
  e_x_im_note_modifier(XLookupKeysym(ev, 0), 0);
+ if (!e_x_hold_down || ev->keycode != e_x_hold_keycode)
+  return;
+ /* Where the server does not mark its auto-repeat, a repeat is a release and
+    a press of the same key at the same time: the hold goes on. */
+ if (XEventsQueued(WpeXInfo.display, QueuedAlready) > 0 &&
+     XPeekEvent(WpeXInfo.display, &next) != 0 && next.type == KeyPress &&
+     next.xkey.keycode == ev->keycode && next.xkey.time == ev->time)
+  return;
+ e_x_hold_down = 0;
+}
+
+/**
+ * e_x_key_hold - Is this key the one the user holds down now?
+ * @key: the editor's code of a key.
+ * Return: 0 when it is not held (let go, another key, focus lost), else the
+ * number of the press that began the hold: a repeat of the held key has the
+ * same number, a new press a new one.
+ */
+static unsigned long e_x_key_hold(int key)
+{
+ return (e_x_hold_down && key == e_x_hold_key) ? e_x_hold_id : 0;
+}
+
+/**
+ * e_x_note_key_press - Follow a key press for e_x_key_hold.
+ * @ev: the KeyPress event; @c: the code it gave, 0 for none.
+ *
+ * A press of the key that is down already is a repeat; any other press, or
+ * a press after the release, begins a new hold.
+ */
+static void e_x_note_key_press(const XKeyEvent *ev, int c)
+{
+ if (c == 0)
+  return;
+ if (e_x_hold_down && ev->keycode == e_x_hold_keycode)
+  return;
+ e_x_hold_down = 1;
+ e_x_hold_keycode = ev->keycode;
+ e_x_hold_key = c;
+ e_x_hold_id++;
 }
 
 /**
@@ -1814,7 +1865,17 @@ static void e_x_option_hint_say(KeySym keysym)
  * Return: the code, or 0 when the press gives none (a dead key waiting for
  * its letter, a modifier alone).
  */
+static int e_x_key_press_decode(XKeyEvent *ev);
+
 static int e_x_key_press_code(XKeyEvent *ev)
+{
+ int c = e_x_key_press_decode(ev);
+
+ e_x_note_key_press(ev, c);
+ return(c);
+}
+
+static int e_x_key_press_decode(XKeyEvent *ev)
 {
  KeySym keysym;
  int charcount;
@@ -2459,6 +2520,8 @@ int e_x_getch()
     break;
    case FocusIn:
    case FocusOut:
+    if (report.type == FocusOut)
+     e_x_hold_down = 0;       /* focus lost: no key is held here any more */
     e_x_im_focus_event(&report.xfocus);
     break;
    default:

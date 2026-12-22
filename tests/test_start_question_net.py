@@ -213,6 +213,45 @@ def test_a_question_opened_in_the_turn_of_his_own_key_answers_at_once(tmp_path):
 
 # @scenario SC-debug-115
 @needs_gdb
+@pytest.mark.parametrize("move", ["\t", "\033[B"], ids=["tab", "arrow"])
+def test_a_tab_or_an_arrow_before_the_second_has_passed_starts_it_again(tmp_path, move):
+    """Nothing typed but a Tab or an arrow, 0.7 s after the box opened: the
+    Enter that comes 0.5 s later is only 0.5 s after that press, so it is
+    dropped and costs the wait; it would be 1.2 s after the opening."""
+    folder = Folder(tmp_path)
+    with _session(folder, tmp_path) as s:
+        _start(s, "borland")
+        assert _asked(s, folder), folder.traced()
+        s._drain(0.7)
+        s.key(move, delay=0.0)
+        s._drain(0.5)
+        s.key("\r", delay=0.3)
+        screen = _screen(s)
+        answered = _answers(folder)
+        s.key(ESC, delay=0.6)
+    assert answered == [], "an Enter 0.5 s after a Tab or an arrow answered: %s" % answered
+    assert WAIT_WORDS in screen, screen
+
+
+# @scenario SC-debug-115
+@needs_gdb
+def test_a_tab_after_the_second_has_passed_does_not_cost_another(tmp_path):
+    """He waited and read, then Tab and a quick Enter: the Tab is his answer in
+    progress, so the Enter answers at once."""
+    folder = Folder(tmp_path)
+    with _session(folder, tmp_path) as s:
+        _start(s, "borland")
+        assert _asked(s, folder), folder.traced()
+        s._drain(SILENCE_S)
+        s.key("\t", delay=0.0)
+        s._drain(0.2)
+        s.key("\r", delay=0.5)
+        answered = _wait(s, lambda: _answers(folder) != [], BOX_WAIT)
+    assert answered, "the Enter after a Tab that came after the second did not answer"
+
+
+# @scenario SC-debug-115
+@needs_gdb
 @pytest.mark.parametrize("size", [(80, 24), (80, 16), (60, 15), (40, 12)])
 def test_the_wait_line_has_a_row_of_its_own_on_a_short_screen(tmp_path, size):
     """On a screen as small as 40x12 the box keeps its Folder row and says how
@@ -228,4 +267,4 @@ def test_the_wait_line_has_a_row_of_its_own_on_a_short_screen(tmp_path, size):
         screen = _screen(s)
         s.key(ESC, delay=0.6)
     assert "Folder:" in screen, screen
-    assert WAIT_WORDS[:20] in screen, screen
+    assert "Wait a second, " in screen, screen      # whole, or the short form of a narrow box

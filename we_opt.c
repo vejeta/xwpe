@@ -6020,7 +6020,8 @@ static int e_opt_key_answers_at_once(int c)
 static void e_opt_say(W_OPTSTR *o, const char *words)
 {
  char row[MAXSCOL + 1];
- int inner = o->xe - o->xa - 1;          /* the cells between the frames */
+ int inner = o->xe - o->xa - 3;   /* the cells between the frames, less the blank
+                                     e_pr_text clears on each side of its text */
  int len = (int)strlen(words);
  int x;
 
@@ -6037,7 +6038,7 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
  memset(row, ' ', (size_t)inner);
  memcpy(row + x, words, (size_t)len);
  row[inner] = '\0';
- e_pr_text(o->xa + 1, o->ya + o->guard_row, row, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
+ e_pr_text(o->xa + 2, o->ya + o->guard_row, row, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
  e_refresh();
 }
 

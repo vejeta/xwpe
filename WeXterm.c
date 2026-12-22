@@ -1846,6 +1846,14 @@ void WpeXInit(int *argc, char **argv)
     XDisplayName(display_name));
   exit(-1);
  }
+ /* A held key gives presses with no releases between them, so a repeat is
+    told from a new press by the release; where the server refuses, the
+    release and press of one repeat carry the same time (e_x_note_key_release). */
+ {
+  Bool detectable;
+
+  XkbSetDetectableAutoRepeat(WpeXInfo.display, True, &detectable);
+ }
  XSetIOErrorHandler(e_x_io_error);
 #ifdef HAVE_XSETIOERROREXITHANDLER
  XSetIOErrorExitHandler(WpeXInfo.display, e_x_io_exit, NULL);

@@ -990,6 +990,12 @@ static uint32_t g_repeat_key = 0;   /* the evdev key repeating, whose release en
 static int g_repeat_rate  = 25;     /* keys/second (0 = repeat disabled)         */
 static int g_repeat_delay = 600;    /* ms before the first repeat                */
 static int g_repeat_due   = 0;      /* the timer expired since the last read     */
+/* The key the user holds down: its evdev key (0 once let go or the focus is
+   lost), the editor's code it gave, and the number of the press that began
+   the hold; the repeats the editor makes are not new presses. */
+static uint32_t g_wl_hold_code = 0;
+static int g_wl_hold_key = 0;
+static unsigned long g_wl_hold_id = 0;
 
 static void wl_repeat_disarm(void)
 {
@@ -1038,6 +1044,20 @@ static void wl_repeat_key_released(uint32_t key)
 {
  if (key == g_repeat_key)
   wl_repeat_disarm();
+ if (key == g_wl_hold_code)
+  g_wl_hold_code = 0;
+}
+
+/**
+ * e_w_key_hold - Is this key the one the user holds down now?
+ * @key: the editor's code of a key.
+ * Return: 0 when it is not held (let go, another key, focus lost), else the
+ * number of the press that began the hold: the repeats the editor makes of a
+ * held key carry the same number, a new press a new one.
+ */
+static unsigned long e_w_key_hold(int key)
+{
+ return (g_wl_hold_code != 0 && key == g_wl_hold_key) ? g_wl_hold_id : 0;
 }
 
 /**
@@ -1129,7 +1149,8 @@ static void kbd_leave(void *data, struct wl_keyboard *kbd, uint32_t serial,
 {
  (void)data; (void)kbd; (void)serial; (void)surface;
  WpeWl.kbd_focus = 0;
- wl_repeat_disarm();          /* focus lost: no key is held here any more */
+ g_wl_hold_code = 0;          /* focus lost: no key is held here any more */
+ wl_repeat_disarm();
  wpe_wl_im_focus_out();       /* and no accent is half typed here any more */
 }
 
@@ -1231,7 +1252,9 @@ static void kbd_key(void *data, struct wl_keyboard *kbd, uint32_t serial,
  }
  if (!WpeWl.xkb_state)
   return;
- wl_key_press(code);
+ g_wl_hold_key = wl_key_press(code);
+ g_wl_hold_code = key;
+ g_wl_hold_id++;
  /* Hold-to-repeat: arm for keys xkb marks repeatable (arrows, letters, dead
     keys), whatever the press decoded to, never for modifiers/locks.  A new
     repeatable key replaces the previous. */
@@ -3141,6 +3164,7 @@ int WpeWaylandInit(int *argc, char **argv)
  e_u_type_ahead_settle = e_w_type_ahead_settle;
  e_u_typed_take = e_w_typed_take;
  e_u_typed_look = e_w_typed_take;
+ e_u_key_hold = e_w_key_hold;
  e_u_palette_rgb   = wpe_render_wayland_palette_rgb;
  e_u_key_facts     = e_w_key_facts;
  e_u_serve_display = e_w_serve_display;

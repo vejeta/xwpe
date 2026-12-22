@@ -61,6 +61,25 @@ def test_text_typed_while_the_reply_comes_answers_nothing(tmp_path):
         assert wait_trace(s, tmp_path / "e.trace", "edit reply declined", 12)
 
 
+def test_the_wait_line_fits_a_message_box_on_a_40_column_screen(tmp_path):
+    """40x12: the box is no wider than the screen with both frames, and the
+    line that says how to go on is drawn between them."""
+    with WpeSession(str(tmp_path), ORIG3, env_extra=_env(tmp_path), filename="t.c",
+                    cols=40, rows=12) as s:
+        _start_edit(s)
+        s.key("y", delay=0.1)
+        assert wait_screen(s, QUESTION), "\n".join(s.display())
+        s.key("y")
+        s.key("\r")
+        rows = s.display()
+        line = next((r for r in rows if "Wait a second" in r), None)
+        assert line is not None, "no wait line at 40 columns:\n" + "\n".join(rows)
+        frame_right = line.rstrip()[-2]      # the box's frame, then the window's scroll bar
+        assert line.startswith("x") and frame_right == "x", \
+            "the line wrote over the frame:\n" + "\n".join(rows)
+        s.key("\033", delay=0.8)
+
+
 def test_a_user_who_waits_answers_the_late_question_with_his_first_key(tmp_path):
     with WpeSession(str(tmp_path), ORIG3, env_extra=_env(tmp_path), filename="t.c") as s:
         _start_edit(s)

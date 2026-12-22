@@ -17,11 +17,17 @@ import pytest
 pytest.importorskip("pyte")
 
 from edit_model.oracle import ENTER, F2, EditSession, alt  # noqa: E402
+from gui_owner import wait_for  # noqa: E402
 from test_question_typeahead import (CONFIRM_ASK, CTRL_W, OLD_TEXT, OVERWRITE_ASK,  # noqa: E402
                                      SEED_TEXT, WAIT_S, _blob, _next_dump)
 
 HELD_WORDS = "Let go of the key first"
 TAB = "\t"
+
+
+def _read(path):
+    with open(path) as fh:
+        return fh.read()
 
 
 def test_a_row_of_confirmations_answered_with_pauses_is_all_taken(tmp_path):
@@ -52,8 +58,8 @@ def test_enter_on_the_overwrite_question_answers_it(tmp_path):
                    "the overwrite question", WAIT_S)
         os.write(s.master_fd, ENTER.encode())
         _next_dump(s, lambda d: d.ctx != "message", "the Enter to answer the question")
-        with open(target) as fh:
-            assert fh.read() == OLD_TEXT, "Enter on the default No wrote the file"
+        wait_for(lambda: _read(target) == SEED_TEXT or None,
+                 "the file written by the Enter that answered Yes", WAIT_S)
 
 
 def test_enter_dismisses_the_not_found_box(tmp_path):

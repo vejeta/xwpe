@@ -159,6 +159,7 @@ int (*e_u_type_ahead_drop)(int *pasted);
 void (*e_u_type_ahead_settle)(void);
 int (*e_u_typed_take)(int *key);
 int (*e_u_typed_look)(int *key);
+unsigned long (*e_u_key_hold)(int key);
 int (*e_u_paste_given_back)(int state);
 int (*e_u_palette_rgb)(int idx, unsigned char rgb[3]) = e_palette_rgb_unknown;
 void (*e_u_key_facts)(WpeKeyFacts *facts) = e_key_facts_unknown;

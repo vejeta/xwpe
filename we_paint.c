@@ -1728,6 +1728,9 @@ static void wpe_paint_ask_trace_drop(const WpeAsk *ask)
 static int paint_box_opener = 0;
 static int paint_box_first = 0;
 static int paint_held_on = 0;
+/* The hold of the key that asked: 0 when it was let go, WPE_PAINT_NO_HOLD
+   when the display follows no release. */
+static unsigned long paint_opener_hold = WPE_PAINT_NO_HOLD;
 
 /**
  * paint_next_key_equals - Does the next key to come equal @c, within the held-key pause?
@@ -1758,15 +1761,24 @@ static int paint_next_key_equals(int c)
  * @c: the key a question the user opened read.
  *
  * What the user gets: a new press of any key answers his own question at
- * once; only the key that asked it, still held, does not: a held key on a
- * terminal arrives as a series of equal keys, so the first key in the box,
- * the same as the one that opened it and followed within a moment by another
- * equal one, starts a series that is dropped until it stops.  A single press
- * of that key answers.
+ * once; only the key that asked it, still held, does not.  A window display
+ * tells a held key by its release: the key that asked is remembered with its
+ * hold, its release ends it, and a press while it lasts is a repeat.  A
+ * terminal gives no release: a held key arrives as a series of equal keys, so
+ * the first key in the box, the same as the one that opened it and followed
+ * within a moment by another equal one, starts a series that is dropped until
+ * it stops.  A single press of that key answers.
  * Return: 1 when the key is dropped.
  */
 int wpe_paint_held_key(int c)
 {
+ if (paint_opener_hold != WPE_PAINT_NO_HOLD)
+ {
+  /* A window display tells it by the release: the key that asked, still the
+     same hold (no release, no new press) is a repeat of it. */
+  return paint_opener_hold != 0 && c == paint_box_opener &&
+         paint_desk.key_hold(c) == paint_opener_hold;
+ }
  if (paint_held_on)
  {
   paint_held_on = paint_next_key_equals(c);
@@ -1791,6 +1803,8 @@ int wpe_paint_ask_settle(WpeAsk *ask)
  paint_box_opener = paint_last_key;
  paint_box_first = 1;
  paint_held_on = 0;
+ paint_opener_hold = (paint_desk_known && paint_desk.key_hold) ?
+                     paint_desk.key_hold(paint_box_opener) : WPE_PAINT_NO_HOLD;
  if (ask->series)
   return 0;
  paint_drop_text = 0;

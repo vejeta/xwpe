@@ -2023,6 +2023,14 @@ static int e_paint_wait_input(int ms)
  return(poll(&p, 1, ms) > 0 && (p.revents & POLLIN));
 }
 
+/** e_paint_key_hold - The window display's answer to "is this key still held?": see e_u_key_hold. */
+static unsigned long e_paint_key_hold(int key)
+{
+ if (!e_u_key_hold)
+  return(WPE_PAINT_NO_HOLD);
+ return((*e_u_key_hold)(key));
+}
+
 /** e_paint_paste_back - The owner gives a kept paste back: see e_u_paste_given_back. */
 static int e_paint_paste_back(int state)
 {
@@ -2285,7 +2293,8 @@ void e_paint_desk_ready(void)
   e_paint_read_window_key, e_paint_settle_typed, e_paint_typed_take,
   e_paint_paste_back, e_paint_say_keys_lost, e_fold_box_key,
   e_paint_show_notice, e_paint_top_window, e_paint_layout_serial,
-  e_paint_typed_look, e_paint_key_to_window, e_paint_wait_input
+  e_paint_typed_look, e_paint_key_to_window, e_paint_wait_input,
+  e_paint_key_hold
  };
 
  wpe_paint_desk_set(&desk);

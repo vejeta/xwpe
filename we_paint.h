@@ -168,7 +168,15 @@ typedef struct
     descriptor, never sleeps.  NULL where the display tells a held key by its
     release; then a held key is not told here. */
  int (*wait_input)(int ms);
+ /* Is @key the key the user holds down now?  0 when not (let go, another key,
+    focus lost), else the number of the press that began the hold: a repeat of
+    the held key has the same number, a new press a new one.  NULL on the
+    terminal, which gives no release; there a held key is told by its series. */
+ unsigned long (*key_hold)(int key);
 } WpePaintDesk;
+/* What key_hold answers for a display that follows no release (the terminal):
+   the owner then tells a held key by its series. */
+#define WPE_PAINT_NO_HOLD ((unsigned long)-1)
 
 /* How a loop that owns the screen without a box reads. */
 typedef enum
