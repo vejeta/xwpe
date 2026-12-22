@@ -96,6 +96,13 @@ def test_a_project_file_cannot_turn_lookups_off(tmp_path, monkeypatch):
     assert probe_lines(outs[0]).get("lookup") == host.answer, "a project file turned lookups off: " + outs[0]
 
 
+# @scenario SC-ai-contain-lookups-project-on
+def test_a_project_file_cannot_turn_lookups_on_against_the_users_off(tmp_path, monkeypatch):
+    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, COMMANDS, probe=True, config=OFF_IN_FILE,
+                                        project=["AIContainLookups : on"])
+    assert_addresses_only(outs)
+
+
 def open_options(s):
     """Options > AI; the dialog's rows."""
     s.key(ALT.OPTIONS, delay=0.5)

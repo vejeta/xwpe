@@ -700,6 +700,8 @@ int wpe_contain_test_dns_decide(WpeContainDns *n, const char *resolv, const char
                                 int can_forward);
 int wpe_contain_test_dns_target(const char *resolv, char *out, size_t n);   /* 0 bind, 1 nothing, -1 cannot */
 int wpe_contain_test_dns_ensure(const WpeContainDns *n);
+int wpe_contain_test_dns_own_folder(char *out, size_t n);   /* 1 and the folder of this process for the resolver file */
+void wpe_contain_test_dns_own_drop(void);
 int wpe_contain_test_masked(const WpeContainView *v, const char *path);
 int wpe_contain_test_check_dns(const WpeContainView *v);   /* -1 when a name laid after our file would cover it */
 const char *wpe_contain_test_dns_word(const WpeContainDns *n, char *out, size_t size);

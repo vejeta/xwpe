@@ -4143,6 +4143,35 @@ static void test_a_name_laid_after_the_resolver_file_over_it_refuses_the_view_an
 	wpe_contain_view_free(&v);
 }
 
+/* @scenario SC-ai-contain-names-own-folder */
+static void test_only_the_process_that_made_the_lanes_folder_takes_it_away(void)
+{
+	char folder[PATH_MAX];
+	struct stat st;
+	int status;
+	pid_t pid;
+
+	chk("the folder is made", wpe_contain_test_dns_own_folder(folder, sizeof folder), 1);
+	chk("and is there", stat(folder, &st), 0);
+	fflush(stdout);
+	pid = fork();
+	if (pid == 0)
+		exit(0);                       /* a child that ends by exit(): the handlers it inherited run */
+	waitpid(pid, &status, 0);
+	chk("a forked child that ends by exit() leaves the folder", stat(folder, &st), 0);
+	fflush(stdout);
+	pid = fork();
+	if (pid == 0) {
+		raise(SIGTERM);                /* a child ended by SIGTERM between the fork and an exec */
+		_exit(0);
+	}
+	waitpid(pid, &status, 0);
+	chk_true("it was ended by the signal", WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
+	chk("and leaves the folder too", stat(folder, &st), 0);
+	wpe_contain_test_dns_own_drop();
+	chk_true("the process that made it takes it away", stat(folder, &st) != 0 && errno == ENOENT);
+}
+
 /* @scenario SC-ai-contain-names-values */
 static void test_the_setting_reads_blanks_off_and_says_a_word_it_does_not_know_once(void)
 {
@@ -10822,6 +10851,7 @@ int main(int argc, char **argv)
 	test_the_resolver_file_is_written_once_per_content();
 	test_a_second_path_of_a_hidden_place_is_masked_beside_the_resolver_file();
 	test_a_name_laid_after_the_resolver_file_over_it_refuses_the_view_and_takes_no_network_away();
+	test_only_the_process_that_made_the_lanes_folder_takes_it_away();
 	test_the_setting_reads_blanks_off_and_says_a_word_it_does_not_know_once();
 #if WPE_HAS_NETLINK_ROUTES
 	test_the_machine_is_read_whole_or_not_at_all();

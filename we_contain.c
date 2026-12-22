@@ -9770,6 +9770,7 @@ static int contain_dns_target(const char *resolv, char *out, size_t n)
 /* The folder of this process the resolver file is kept in when the editor has no state folder (a lane, the
    face of xwpe-contain): made below the temporary folder on first use, taken away at the end. */
 static char contain_dns_own[WPE_PATH_SIZE];
+static pid_t contain_dns_own_maker;      /* the process that made it: only that one takes it away */
 
 /* The three paths the end of the process takes away, kept as text so a signal's end can do it too: the two
    files of the resolver file and the folder that holds them. */
@@ -9830,8 +9831,9 @@ static int contain_dns_own_folder(char *out, size_t n)
   if (wpe_tmp_base(base, sizeof base) < 0 || wpe_path_join(tpl, sizeof tpl, base, CONTAIN_DNS_OWN_TEMPLATE) != 0 ||
       !mkdtemp(tpl) || wpe_path_copy(contain_dns_own, sizeof contain_dns_own, tpl) != 0)
    return 0;
+  contain_dns_own_maker = getpid();
   contain_dns_own_name_paths();
-  contain_dns_own_register();     /* whoever makes the folder sees to its end, with a tracked run or without */
+  contain_dns_own_register();    /* whoever makes the folder sees to its end, with a tracked run or without */
  }
  return wpe_path_copy(out, n, contain_dns_own) == 0;
 }
@@ -9844,8 +9846,8 @@ static void contain_dns_own_drop(void)
 {
  int i;
 
- if (!contain_dns_own[0])
-  return;
+ if (!contain_dns_own[0] || getpid() != contain_dns_own_maker)
+  return;     /* a child of the process that made the folder inherits this handler and must leave the folder to its parent */
  for (i = 0; i < CONTAIN_DNS_OWN_PATHS - 1; i++)
   if (contain_dns_own_paths[i][0])
    unlink(contain_dns_own_paths[i]);
@@ -10067,7 +10069,19 @@ int wpe_contain_test_dns_target(const char *resolv, char *out, size_t n)
  return contain_dns_target(resolv, out, n);
 }
 
-/** wpe_contain_test_dns_ensure - contain_dns_file_ensure for the unit tests. */
+/** wpe_contain_test_dns_own_folder - contain_dns_own_folder for the unit tests. */
+int wpe_contain_test_dns_own_folder(char *out, size_t n)
+{
+ return contain_dns_own_folder(out, n);
+}
+
+/** wpe_contain_test_dns_own_drop - contain_dns_own_drop for the unit tests (the end of the process that made it). */
+void wpe_contain_test_dns_own_drop(void)
+{
+ contain_dns_own_drop();
+}
+
+/** wpe_contain_test_dns_ensure -contain_dns_file_ensure for the unit tests. */
 int wpe_contain_test_dns_ensure(const WpeContainDns *n)
 {
  return contain_dns_file_ensure(n);
