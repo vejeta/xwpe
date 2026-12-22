@@ -10128,6 +10128,32 @@ def test_a_refused_breakpoint_stays_hollow_and_says_why_under_a68g(tmp_path):
                                       "cannot set breakpoint in that line")
 
 
+DLV_NO_STATEMENT_TEXT = "var q int"
+DLV_NO_STATEMENT_LINE = 3
+DLV_REFUSED_WORDS = "please use a line with a statement"
+
+
+# @scenario SC-debug-07
+def test_a_refused_breakpoint_stays_hollow_and_says_why_under_dlv(tmp_path):
+    """dlv takes no breakpoint on a declaration: the line stays drawn hollow
+    and the status row gives dlv's words, not a box."""
+    _need("dlv", "go")
+    (tmp_path / "q.go").write_text(
+        "package main\n\n" + DLV_NO_STATEMENT_TEXT + "\n")
+    case = BRK_LIVE_CASES["dlv"]
+    with _live_session(tmp_path, case) as w:
+        _stop_on_a_breakpoint_at(w, case["break"], case["start_s"])
+        _open_a_second_file(w, "q.go")
+        _go_to_line(w, DLV_NO_STATEMENT_LINE)
+        w.key(CTRL_G, "b", delay=1.0)
+        _assert_says_why_it_is_hollow(w, DLV_NO_STATEMENT_TEXT,
+                                      DLV_REFUSED_WORDS)
+        assert ERROR_BOX_TITLE not in _screen(w), \
+            "the refusal is said on the status row, not in a box:\n%s" \
+            % _screen(w)
+        _quit_and_see_the_session_gone(w)
+
+
 PDB_COMMENT_TEXT = "# only a comment"
 PDB_COMMENT_PROG = "x = 1\n" + PDB_COMMENT_TEXT + "\ny = 2\nprint(x + y)\n"
 PDB_COMMENT_LINE = 2
@@ -11444,7 +11470,7 @@ WATCH_REMOVE_ALL_KEYS = (CTRL_G, "a")
 WATCH_ADAPTER_CASE = "lldb-dap"
 # Edit and Delete on a line debugger and two adapters of different makers;
 # Remove All on gdb, pdb (its own interrupt) and an adapter.
-WATCH_EDIT_CASES = ("gdb", WATCH_ADAPTER_CASE, "dlv", "jdb", "a68g")
+WATCH_EDIT_CASES = ("gdb", WATCH_ADAPTER_CASE, "dlv", "jdb", "a68g", "pdb")
 WATCH_REMOVE_ALL_CASES = ("gdb", "pdb", WATCH_ADAPTER_CASE, "jdb", "a68g")
 
 
