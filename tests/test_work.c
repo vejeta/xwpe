@@ -1,0 +1,254 @@
+/* test_work.c -- the owner of a work that holds the key loop (we_cancel.c),
+   with the keys, the clock and the end request scripted.
+
+   What it proves, by counting and never by timing: the keys are looked at
+   once per WORK_LOOK_MS however many times the work asks; an Esc that was
+   typed before the work, or is found before one look has found none, never
+   stops it; a level that is WHOLE or finished answers 0 even inside a stopped
+   work; the last ask is final; the editor's end closes every work. */
+#include <stdio.h>
+#include <string.h>
+
+#include "linebuf.h"
+#include "../edit.h"
+#include "../we_cancel.h"
+
+static int fails;
+
+static void chk(const char *what, long got, long want)
+{
+	if (got != want) {
+		printf("FAIL: %s: got %ld want %ld\n", what, got, want);
+		fails++;
+	}
+}
+
+/* ---- what the owner calls ---- */
+
+static long now_ms = 100000;
+static int ahead_esc;          /* what the take at begin finds */
+static int look_script[16];    /* per look: 1 when an Esc is among the keys */
+static int look_at, looks, last_esc_stops, hand_backs, end_asked, trace_lines;
+
+int64_t wpe_clock_ms(void) { return now_ms; }
+int wpe_end_requested(void) { return end_asked; }
+int wpe_paint_keys_take_ahead(void) { return ahead_esc; }
+int wpe_paint_keys_look(int esc_stops, int *dropped)
+{
+	(void)dropped;
+	looks++;
+	last_esc_stops = esc_stops;
+	return look_at < 16 ? look_script[look_at++] : 0;
+}
+void wpe_paint_keys_hand_back(void) { hand_backs++; }
+int wpe_paint_test_hold_named(const char *what) { (void)what; return 0; }
+void wpe_paint_test_hold_again(const char *what) { (void)what; }
+void wpe_ui_trace(const char *fmt, ...) { (void)fmt; trace_lines++; }
+struct CNT *WpeEditor;
+void e_status_paint(FARBE *fb, const char *text) { (void)fb; (void)text; }
+int e_pr_uul(FARBE *fb) { (void)fb; return 0; }
+int (*e_u_refresh)(void);
+int wpe_paint_flush(void) { return 0; }
+
+/* The claims of the table are not under test: nothing is running. */
+int e_build_busy(void) { return 0; }
+int e_build_ending(void) { return 0; }
+int e_messages_window_on_top(const FENSTER *top) { (void)top; return 0; }
+int e_build_result_held(void) { return 0; }
+void e_build_cancel(void) { }
+int e_d_start_busy(void) { return 0; }
+int e_d_start_ending(void) { return 0; }
+int e_d_start_result_held(void) { return 0; }
+void e_d_start_cancel(void) { }
+int e_scala_setup_busy_any(void) { return 0; }
+void e_scala_setup_cancel(void) { }
+int e_d_bsp_busy(void) { return 0; }
+void e_d_bsp_cancel(void) { }
+int e_lsp_answer_busy(void) { return 0; }
+void e_lsp_answer_cancel(void) { }
+int e_d_compile_busy(void) { return 0; }
+void e_d_compile_cancel(void) { }
+int e_d_answer_busy(void) { return 0; }
+void e_d_answer_cancel(void) { }
+void wpe_ai_cancel(void) { }
+void wpe_ai_host_interrupt(void) { }
+int wpe_ai_cancellable(void) { return 0; }
+int wpe_ai_task_in_front(const struct FNST *top) { (void)top; return 0; }
+int wpe_ai_host_turn_active(void) { return 0; }
+int wpe_ai_host_interrupt_pending(void) { return 0; }
+int wpe_ai_chat_pane_in_front(const struct FNST *top) { (void)top; return 0; }
+int wpe_ai_chat_pane_open(void) { return 0; }
+void wpe_ai_chat_pane_close(struct FNST *top) { (void)top; }
+
+#define LOOK_MS 20     /* the owner's interval: asks closer than this never look */
+
+static void reset(void)
+{
+	memset(look_script, 0, sizeof look_script);
+	look_at = looks = hand_backs = trace_lines = 0;
+	ahead_esc = end_asked = 0;
+	last_esc_stops = -1;
+}
+
+/* ask @n times with the clock standing still, then move it @ms */
+static int ask_many(int n)
+{
+	int i, r = 0;
+
+	for (i = 0; i < n; i++)
+		r = e_work_stop();
+	return r;
+}
+
+static void test_the_keys_are_looked_at_once_per_interval(void)
+{
+	WpeWork w;
+
+	reset();
+	e_work_begin(&w, "Undo", 0);
+	ask_many(1000);
+	chk("a thousand asks with no time between: one look", looks, 1);
+	now_ms += LOOK_MS - 1;
+	ask_many(1000);
+	chk("just under the interval: still one", looks, 1);
+	now_ms += 1;
+	ask_many(1000);
+	chk("at the interval: the second", looks, 2);
+	e_work_end(&w);
+	chk("nothing is looked at with no work open", (e_work_stop(), looks), 2);
+}
+
+static void test_an_esc_ahead_of_the_work_never_stops_it(void)
+{
+	WpeWork w;
+
+	reset();
+	ahead_esc = 1;
+	look_script[0] = 1;      /* an Esc again at the first look: still ahead */
+	look_script[1] = 0;      /* a look that finds none arms the work */
+	look_script[2] = 1;      /* the Esc now is the user's */
+	e_work_begin(&w, "Undo", 0);
+	chk("first look, unarmed: no stop", e_work_stop(), 0);
+	chk("the look did not let the Esc stop", last_esc_stops, 0);
+	now_ms += LOOK_MS;
+	chk("second look finds none", e_work_stop(), 0);
+	now_ms += LOOK_MS;
+	chk("the Esc after it stops the work", e_work_stop(), 1);
+	chk("the look was armed", last_esc_stops, 1);
+	chk("and the work stays stopped", e_work_stop(), 1);
+	chk("the end says so", e_work_end(&w), 1);
+	chk("and uses up the other Esc", hand_backs, 1);
+}
+
+static void test_a_work_nothing_precedes_stops_at_its_first_esc(void)
+{
+	WpeWork w;
+
+	reset();
+	look_script[0] = 1;
+	e_work_begin(&w, "Undo", 0);
+	chk("the first look stops it", e_work_stop(), 1);
+	e_work_end(&w);
+	chk("a stopped work ended once: the next work is not stopped", (e_work_begin(&w, "Undo", 0), e_work_stop()), 0);
+	e_work_end(&w);
+}
+
+static void test_finish_is_the_last_ask(void)
+{
+	WpeWork w;
+
+	reset();
+	look_script[0] = 0;
+	look_script[1] = 1;      /* an Esc typed just before the commit */
+	e_work_begin(&w, "Undo", 0);
+	chk("the work goes on", e_work_stop(), 0);
+	chk("the Esc found by finish stops it", e_work_finish(), 1);
+	chk("ended stopped", e_work_end(&w), 1);
+
+	reset();
+	look_script[1] = 1;
+	e_work_begin(&w, "Undo", 0);
+	chk("nothing in the way", e_work_finish(), 0);
+	chk("after finish every ask is 0", (look_script[2] = 1, now_ms += LOOK_MS, e_work_stop()), 0);
+	chk("and the end says it was made whole", e_work_end(&w), 0);
+}
+
+static void test_a_whole_level_inside_a_stopped_work_is_never_cut(void)
+{
+	WpeWork outer, save;
+
+	reset();
+	look_script[0] = 1;
+	e_work_begin(&outer, "Change All", 0);
+	chk("the outer work is stopped", e_work_stop(), 1);
+	e_work_begin(&save, "Save", WPE_WORK_WHOLE);
+	chk("a Save inside it is never cut", e_work_stop(), 0);
+	chk("nor at its last ask", e_work_finish(), 0);
+	chk("its end says whole", e_work_end(&save), 0);
+	chk("back in the outer work the stop is still there", e_work_stop(), 1);
+	chk("and ends as stopped", e_work_end(&outer), 1);
+
+	reset();
+	e_work_begin(&outer, "Change All", 0);
+	e_work_begin(&save, "Rescue copy", 0);
+	chk("a finished inner level", e_work_finish(), 0);
+	chk("holds until its own end", e_work_stop(), 0);
+	e_work_end(&save);
+	look_script[look_at] = 1;
+	now_ms += LOOK_MS;
+	chk("the outer level can still be stopped", e_work_stop(), 1);
+	e_work_end(&outer);
+}
+
+static void test_the_end_request_stops_a_work(void)
+{
+	WpeWork w;
+
+	reset();
+	e_work_begin(&w, "Undo", 0);
+	end_asked = 1;
+	chk("the editor must end: give up", e_work_stop(), 1);
+	chk("ended stopped", e_work_end(&w), 1);
+
+	reset();
+	e_work_begin(&w, "Save", WPE_WORK_WHOLE);
+	end_asked = 1;
+	chk("a Save is not cut by it", e_work_stop(), 0);
+	e_work_end(&w);
+	end_asked = 0;
+}
+
+static void test_the_editors_end_closes_every_work(void)
+{
+	WpeWork a, b;
+
+	reset();
+	e_work_begin(&a, "Grep", 0);
+	e_work_begin(&b, "Find", 0);
+	chk("two works are open", e_work_open(), 1);
+	e_work_close_all();
+	chk("none is open once the end began", e_work_open(), 0);
+	end_asked = 1;
+	chk("nothing asks, not even for the end", e_work_stop(), 0);
+	e_work_begin(&a, "Late", 0);
+	chk("a work begun after the end is inert", e_work_open(), 0);
+	chk("and ends quietly", e_work_end(&a), 0);
+	end_asked = 0;
+}
+
+int main(void)
+{
+	test_the_keys_are_looked_at_once_per_interval();
+	test_an_esc_ahead_of_the_work_never_stops_it();
+	test_a_work_nothing_precedes_stops_at_its_first_esc();
+	test_finish_is_the_last_ask();
+	test_a_whole_level_inside_a_stopped_work_is_never_cut();
+	test_the_end_request_stops_a_work();
+	test_the_editors_end_closes_every_work();
+	if (fails) {
+		printf("test_work: %d failure(s)\n", fails);
+		return 1;
+	}
+	printf("test_work: all passed\n");
+	return 0;
+}
