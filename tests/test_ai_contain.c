@@ -8866,10 +8866,11 @@ static void test_the_stage_of_a_held_room_is_written_below_folder_descriptors(vo
 	chk("so is an empty component", wpe_contain_room_in_dir(&held, "tree//x", &other), -1);
 	chk("and a trailing slash", wpe_contain_room_in_dir(&held, "tree/x/", &other), -1);
 	snprintf(path, sizeof path, "%s/evil", in);
-	if (symlink("/var/tmp", path) != 0)
-		printf("FAIL: symlink: %s\n", strerror(errno));
+	snprintf(target, sizeof target, "%s/beyond", root);
+	chk("the folder a planted link leads to", mkdir(target, 0755), 0);
+	chk("a link is planted on the way", symlink(target, path), 0);
 	chk("a link planted on the way is refused, never followed", wpe_contain_room_in_dir(&held, "evil/x", &other), -1);
-	chk_true("and nothing is made beyond it", access("/var/tmp/x", F_OK) != 0);
+	chk("and nothing is made beyond it", rmdir(target), 0);
 	chk("the root of in/ is a folder to open", wpe_contain_room_in_dir(&held, "", &other), 0);
 	close(other);
 	wpe_contain_room_drop(&held);
