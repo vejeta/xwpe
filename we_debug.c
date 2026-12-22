@@ -3685,15 +3685,6 @@ char *e_d_msg[] = {  "Ctrl C pressed\nQuit Debugger ?",
 			"no process"
 		  };
 
-/* e_d_msg[ERR_CANTFILE] is formatted at run time with the file's name, which the compiler cannot
-   check through the table.  The same words are checked here, as a call with a char pointer that
-   nothing makes: a macro that asks for another conversion is a -Wformat warning.  The macro is the
-   table's entry, so the two cannot differ. */
-static inline int e_d_cantfile_format_checked(char *buf, const char *file)
-{
- return wpe_fmt_shown(buf, 1, E_D_CANTFILE_FMT, file);
-}
-
 extern char *e_p_msg[];
 
 /**
@@ -20407,7 +20398,7 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
       and continue, skipping all libc frames. */
    if (e_deb_type == DEB_GDB)
     return(e_d_ga_leave_unknown_source(cn));
-   WPE_FMT_SHOWN(str, e_d_msg[ERR_CANTFILE], file);
+   WPE_FMT_SHOWN(str, E_D_CANTFILE_FMT, file);     /* the table's entry, which the compiler checks here */
    return(e_error(str, 0, f->fb));
   }
   if (e_edit_outcome(cn, file, &open_why))

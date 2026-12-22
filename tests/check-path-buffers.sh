@@ -1603,30 +1603,17 @@ probe_attribute() {
   return 0
 }
 
-# probe_cantfile_format - e_d_msg[ERR_CANTFILE] is formatted through the table
-# with the file's name, so the compiler sees no format.  we_debug.c holds the
-# table's words as the macro E_D_CANTFILE_FMT (messages.h) and checks them as a
-# call with a char pointer; this proves the macro is the table's entry and the
-# check is in place, that the real words compile under -Werror=format and that
-# the same call with a format that wants an int does not (the probe is live).
+# probe_cantfile_format - the compiler checks the call that says ERR_CANTFILE
+# because the call names the words as a literal (the macro E_D_CANTFILE_FMT).
+# What the compiler cannot see is that the table's entry is that same macro, and
+# that the call did not go back to the table (a run time format).  This reads both.
 probe_cantfile_format() {
-  if ! grep -q 'E_D_CANTFILE_FMT,' "$SRCDIR/we_debug.c" ||
-     ! grep -q 'wpe_fmt_shown(buf, 1, E_D_CANTFILE_FMT, file)' "$SRCDIR/we_debug.c"; then
-    echo "canary R11c: we_debug.c no longer takes the words of ERR_CANTFILE from E_D_CANTFILE_FMT or no longer checks them with the compiler"
+  if ! grep -q '^[ 	]*E_D_CANTFILE_FMT,' "$SRCDIR/we_debug.c" ||
+     ! grep -q 'WPE_FMT_SHOWN([a-z]*, E_D_CANTFILE_FMT,' "$SRCDIR/we_debug.c" ||
+     grep -q 'WPE_FMT_SHOWN([a-z]*, e_d_msg\[ERR_CANTFILE\]' "$SRCDIR/we_debug.c"; then
+    echo "canary R11c: we_debug.c must keep the table entry of ERR_CANTFILE as E_D_CANTFILE_FMT and format it by that macro, never through the table"
     return 1
   fi
-  call='static inline int checked(char *buf, const char *file) { return wpe_fmt_shown(buf, 1, E_D_CANTFILE_FMT, file); }'
-  printf '#include "we_fmt.h"\n#include "messages.h"\n%s\n' "$call" > "$WORK/probe_fmt_good.c"
-  printf '#include "we_fmt.h"\n#include "messages.h"\n#undef E_D_CANTFILE_FMT\n#define E_D_CANTFILE_FMT "Cannot find %%d"\n%s\n' "$call" > "$WORK/probe_fmt_bad.c"
-  if ! test_cc -I"$SRCDIR" -Wformat -Werror=format -c -o /dev/null "$WORK/probe_fmt_bad.c" 2>/dev/null; then
-    if ! test_cc -I"$SRCDIR" -Wformat -Werror=format -c -o /dev/null "$WORK/probe_fmt_good.c" 2>"$WORK/probe_fmt.err"; then
-      echo "canary R11c: the words of ERR_CANTFILE do not compile as a call with a char pointer:"
-      head -n 3 "$WORK/probe_fmt.err"
-      return 1
-    fi
-    return 0
-  fi
-  echo "SKIP: format probe: $CC does not check the format of snprintf here"
   return 0
 }
 
