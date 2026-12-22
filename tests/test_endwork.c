@@ -101,7 +101,18 @@ static int stub_settle_calls[STUB_SLOTS];
 static int stub_settle_answer[STUB_SLOTS];
 static int stub_keep_calls[STUB_SLOTS];
 
+/* The records of a stand-in kind's note: how many, and each one's words and
+   file. */
+static int stub_recs[STUB_SLOTS];
+static char stub_rec_words[STUB_SLOTS][WPE_ENDWORK_RECS_MAX][WPE_ENDWORK_NOTE_WORDS * 2];
+static char stub_rec_path[STUB_SLOTS][WPE_ENDWORK_RECS_MAX][WPE_PATH_SIZE];
+
 #define STUB_KIND(N)                                                          \
+static int stub_note_##N(int i, WpeEndworkNoteRec *rec)                       \
+{ if (i >= stub_recs[N]) return 0;                                            \
+  snprintf(rec->words, sizeof rec->words, "%s", stub_rec_words[N][i]);        \
+  snprintf(rec->path, sizeof rec->path, "%s", stub_rec_path[N][i]);           \
+  return 1; }                                                                 \
 static int stub_count_##N(void)                                               \
 { stub_count_calls[N]++; return stub_count[N]; }                              \
 static void stub_say_##N(char *out, size_t n, int count)                      \
@@ -122,17 +133,19 @@ static const struct {
  void (*say)(char *out, size_t n, int count);
  int (*settle)(int answer);
  void (*keep)(void);
+ int (*note)(int i, WpeEndworkNoteRec *rec);
 } stub_fns[STUB_SLOTS] = {
- { stub_count_0, stub_say_0, stub_settle_0, stub_keep_0 },
- { stub_count_1, stub_say_1, stub_settle_1, stub_keep_1 },
- { stub_count_2, stub_say_2, stub_settle_2, stub_keep_2 },
- { stub_count_3, stub_say_3, stub_settle_3, stub_keep_3 }
+ { stub_count_0, stub_say_0, stub_settle_0, stub_keep_0, stub_note_0 },
+ { stub_count_1, stub_say_1, stub_settle_1, stub_keep_1, stub_note_1 },
+ { stub_count_2, stub_say_2, stub_settle_2, stub_keep_2, stub_note_2 },
+ { stub_count_3, stub_say_3, stub_settle_3, stub_keep_3, stub_note_3 }
 };
 
 /* Which optional parts a stand-in kind has. */
 #define STUB_SETTLE   1
 #define STUB_KEEP     2
 #define STUB_ENDED_BY 4
+#define STUB_NOTE     8
 
 /* ---- the stand-in box, voice and trace ---- */
 
@@ -156,6 +169,11 @@ static int box_choices[BOX_ANSWERS];
    does under the box.  A negative slot changes nothing. */
 static int box_change_slot, box_change_to;
 
+/* The same for a sentence: on the first call this slot's sentence becomes
+   this one (the same count, another file), when the slot is not negative. */
+static int box_say_slot;
+static char box_say_to[WPE_ENDWORK_LINE_MAX];
+
 static void box_reset(void)
 {
  int i;
@@ -173,6 +191,8 @@ static void box_reset(void)
  }
  box_change_slot = -1;
  box_change_to = 0;
+ box_say_slot = -1;
+ box_say_to[0] = '\0';
 }
 
 static WpeEndworkAnswer stub_box(WpeEndworkQuestion *q)
@@ -191,6 +211,8 @@ static WpeEndworkAnswer stub_box(WpeEndworkQuestion *q)
  }
  if (call == 0 && box_change_slot >= 0)
   stub_count[box_change_slot] = box_change_to;
+ if (call == 0 && box_say_slot >= 0)
+  snprintf(stub_says[box_say_slot], sizeof stub_says[0], "%s", box_say_to);
  q->choice = box_choices[at];
  return box_answers[at];
 }
@@ -250,10 +272,23 @@ static void stub_reset(void)
   stub_settle_calls[i] = 0;
   stub_settle_answer[i] = -1;
   stub_keep_calls[i] = 0;
+  stub_recs[i] = 0;
  }
  box_reset();
  voice_reset();
  trace_reset();
+}
+
+/**
+ * stub_rec - Give a stand-in kind one more record of its note.
+ * @slot: the stand-in; @words: what happened; @path: the file it is about, or "".
+ */
+static void stub_rec(int slot, const char *words, const char *path)
+{
+ int i = stub_recs[slot]++;
+
+ snprintf(stub_rec_words[slot][i], sizeof stub_rec_words[slot][i], "%s", words);
+ snprintf(stub_rec_path[slot][i], sizeof stub_rec_path[slot][i], "%s", path);
 }
 
 /**
@@ -277,6 +312,8 @@ static int stub_register(int slot, const char *id, WpeEndworkFate fate, int has)
   kind.keep = stub_fns[slot].keep;
  if (has & STUB_ENDED_BY)
   kind.ended_by = "e_stub_end_at_exit";
+ if (has & STUB_NOTE)
+  kind.note = stub_fns[slot].note;
  return wpe_endwork_register(&kind);
 }
 
@@ -351,18 +388,29 @@ static int notes_dir(char *out, size_t n)
  return(wpe_path_copy(out, n, d.path));
 }
 
-/** note_place_of - The path of the note of the row's folder, or "". */
-static void note_place_of(char *out, size_t n)
+/**
+ * note_place_for - The path of the note of @folder written by @pid, or "".
+ * @folder: the folder the note is of; @pid: the editor that wrote it.
+ */
+static void note_place_for(const char *folder, long pid, char *out, size_t n)
 {
- char full[TEST_DIR_PATH_SIZE], notes[TEST_DIR_PATH_SIZE], leaf[TEST_DIR_PATH_SIZE];
+ char notes[TEST_DIR_PATH_SIZE], leaf[TEST_DIR_PATH_SIZE];
 
  out[0] = '\0';
- path_of(full, sizeof full, "folder");
- if (wpe_endwork_note_leaf(full, leaf, sizeof leaf) != 0
+ if (wpe_endwork_note_leaf(folder, pid, leaf, sizeof leaf) != 0
      || notes_dir(notes, sizeof notes) != 0)
   return;
  if (wpe_path_join(out, n, notes, leaf) != 0)
   out[0] = '\0';
+}
+
+/** note_place_of - The path of this process's note of the row's folder, or "". */
+static void note_place_of(char *out, size_t n)
+{
+ char full[TEST_DIR_PATH_SIZE];
+
+ path_of(full, sizeof full, "folder");
+ note_place_for(full, (long)getpid(), out, n);
 }
 
 /** note_text - What the note of the row's folder holds, "" when there is none. */
@@ -444,8 +492,11 @@ static int plant_note(const char *text, mode_t mode)
 
 /* A note of the row's folder, as the owner writes one, for a row that plants
    it by hand. */
-#define NOTE_OF_FOLDER_FMT "xwpe end note 1\ndate 2026-12-22 14:03\n" \
- "why sigterm\nfolder %s\nkind build 1 A build is running\n"
+#define NOTE_OF_FOLDER_FMT "xwpe end note 2\ndate 2026-12-22 14:03\n" \
+ "why sigterm\nfolder %s\nkind build 1\nrec A build was stopped.\n"
+
+/* The head of a note, to plant a part of one. */
+#define NOTE_HEAD "xwpe end note 2\ndate 2026-12-22 14:03\nwhy sigterm\n"
 
 /* ---- W-1 and W-2: the set the question is built from ---- */
 
@@ -476,8 +527,10 @@ static void test_the_kinds_are_asked_in_registration_order(void)
  chk_int("a sentence got its own kind's count", stub_say_count[0], 2);
  chk_int("and another its own", stub_say_count[1], 1);
  chk_has("the trace names the kinds in order", trace_lines,
-         "endwork pending=unsaved,build,ai-turn");
+         "endwork ask kinds=unsaved,build,ai-turn");
  chk_has("and the answer", trace_lines, "endwork answer=drop");
+ chk_has("and that the answer was settled", trace_lines, "endwork settled");
+ chk_has("and that the editor may end", trace_lines, "endwork answer=go");
  chk_int("the saved kind settled", stub_settle_calls[0], 1);
  chk_int("with the answer the box gave", stub_settle_answer[0], 0);
  chk_int("an ended kind has no settle", stub_settle_calls[1], 0);
@@ -585,6 +638,17 @@ static void test_the_buttons_and_the_default_follow_what_is_pending(void)
          WPE_ENDWORK_GO);
  chk_int("no box was shown", box_calls, 0);
  row_end();
+
+ /* Nothing pending still runs the keeps: the options with autosave on have no
+    line and rely on it. */
+ row_start("folder");
+ stub_register(0, "options", WPE_ENDWORK_KEPT, STUB_KEEP);
+ wpe_endwork_box_set(stub_box);
+ chk_int("nothing is pending", wpe_endwork_pending(), 0);
+ chk_int("the editor ends", wpe_endwork_ask(), WPE_ENDWORK_GO);
+ chk_int("no box was shown", box_calls, 0);
+ chk_int("the keep ran", stub_keep_calls[0], 1);
+ row_end();
 }
 
 /* @scenario SC-editor-end-77 */
@@ -601,7 +665,7 @@ static void test_one_unsaved_file_keeps_the_box_it_has_always_had(void)
 
  /* The same count of another kind is the list, and so are two files. */
  row_start("folder");
- stub_register(0, "ai-review", WPE_ENDWORK_SAVED, STUB_SETTLE);
+ stub_register(0, "project", WPE_ENDWORK_SAVED, STUB_SETTLE);
  stub_count[0] = 1;
  wpe_endwork_box_set(stub_box);
  chk_int("the question is asked", wpe_endwork_ask(), WPE_ENDWORK_GO);
@@ -654,7 +718,8 @@ static void test_the_answer_settles_each_kind_as_its_fate_says(void)
  chk_int("the choice kept the state the user ticked", stub_settle_answer[1], 1);
  row_end();
 
- /* Cancel: nothing is settled, the keeps run, and the editor stays. */
+ /* Cancel: nothing is settled, nothing is written (no keep runs: the editor is
+    exactly as it was), and the editor stays. */
  row_start("folder");
  stub_register(0, "unsaved", WPE_ENDWORK_SAVED, STUB_SETTLE);
  stub_register(1, "debug", WPE_ENDWORK_KEPT, STUB_KEEP);
@@ -663,33 +728,39 @@ static void test_the_answer_settles_each_kind_as_its_fate_says(void)
  wpe_endwork_box_set(stub_box);
  chk_int("the answer keeps the editor", wpe_endwork_ask(), WPE_ENDWORK_STAY);
  chk_int("nothing was settled", stub_settle_calls[0], 0);
- chk_int("the keep ran, so an interrupted ask is offered again",
-         stub_keep_calls[1], 1);
+ chk_int("and nothing was written", stub_keep_calls[1], 0);
  chk_has("the trace says the answer", trace_lines, "endwork answer=stay");
+ chk_lacks("and not that anything was settled", trace_lines, "endwork settled");
  row_end();
 
- /* A settle that fails has said why itself: the quit is off, and the kinds
-    after it are not settled. */
+ /* A settle that fails has said why itself: the quit is off, the kinds after
+    it are not settled and nothing is written. */
  row_start("folder");
  stub_register(0, "unsaved", WPE_ENDWORK_SAVED, STUB_SETTLE);
  stub_register(1, "wastebasket", WPE_ENDWORK_CHOICE, STUB_SETTLE);
- stub_count[0] = stub_count[1] = 1;
+ stub_register(2, "debug", WPE_ENDWORK_KEPT, STUB_KEEP);
+ stub_count[0] = stub_count[1] = stub_count[2] = 1;
  stub_settle_rc[0] = -1;
  box_answers[0] = WPE_ENDWORK_ANSWER_SAVE;
  wpe_endwork_box_set(stub_box);
  chk_int("a failed save keeps the editor", wpe_endwork_ask(),
          WPE_ENDWORK_STAY);
  chk_int("the kind after it was not settled", stub_settle_calls[1], 0);
+ chk_int("and nothing was written", stub_keep_calls[2], 0);
+ chk_lacks("the trace does not say it was settled", trace_lines,
+           "endwork settled");
  row_end();
 
- /* With no box there is no way to ask: nothing is ended and it is said. */
+ /* With no box there is no way to ask: nothing is ended or written, and it is
+    said. */
  row_start("folder");
- stub_register(0, "build", WPE_ENDWORK_ENDED, STUB_ENDED_BY);
+ stub_register(0, "build", WPE_ENDWORK_ENDED, STUB_ENDED_BY | STUB_KEEP);
  stub_count[0] = 1;
  wpe_endwork_voice_set(stub_voice);
  chk_int("with no box the editor stays", wpe_endwork_ask(), WPE_ENDWORK_STAY);
  chk_int("it is said once", voice_calls, 1);
  chk_has("and the line says what happened", voice_lines[0], "cannot ask");
+ chk_int("and nothing was written", stub_keep_calls[0], 0);
  row_end();
 }
 
@@ -794,26 +865,34 @@ static void test_the_note_is_private_replaced_whole_and_never_through_a_link(voi
 
  row_start("folder");
  path_of(full, sizeof full, "folder");
- stub_register(0, "unsaved", WPE_ENDWORK_SAVED, STUB_SETTLE);
- stub_register(1, "build", WPE_ENDWORK_ENDED, STUB_ENDED_BY);
+ stub_register(0, "unsaved", WPE_ENDWORK_SAVED, STUB_SETTLE | STUB_NOTE);
+ stub_register(1, "build", WPE_ENDWORK_ENDED, STUB_ENDED_BY | STUB_NOTE);
  stub_count[0] = 2;
  stub_count[1] = 1;
  snprintf(stub_says[0], sizeof stub_says[0],
           "2 files have unsaved changes: a.c, b.c");
  snprintf(stub_says[1], sizeof stub_says[1], "A build is running");
+ stub_rec(0, "Unsaved changes were kept beside the file.", "/p/a.c.ESV");
+ stub_rec(0, "Unsaved changes were kept beside the file.", "/p/b.c.ESV");
+ stub_rec(1, "A build was stopped.", "");
  wpe_endwork_note_write(WPE_ENDWORK_WHY_SIGHUP);
  note_text(text, sizeof text);
  chk_int("the note is there", note_exists(), 1);
  chk_int("and no other user can read it", note_mode(), 0600);
- chk_has("it says what it is", text, "xwpe end note 1");
+ chk_has("it says what it is", text, "xwpe end note 2");
  chk_has("the reason", text, "why sighup");
  chk_has("the folder it is of", text, "folder ");
  chk_has("with its whole path", text, full);
  chk_has("the date", text, "date 20");
- chk_has("one record per kind", text,
-         "kind unsaved 2 2 files have unsaved changes: a.c, b.c");
- chk_has("and one for the other", text, "kind build 1 A build is running");
- chk_has("the trace says it was written", trace_lines, "endwork note=wrote");
+ chk_has("one record per kind", text, "kind unsaved 2\n");
+ chk_has("with the words of what happened", text,
+         "rec Unsaved changes were kept beside the file.\npath /p/a.c.ESV\n");
+ chk_has("and one record per file", text,
+         "rec Unsaved changes were kept beside the file.\npath /p/b.c.ESV\n");
+ chk_has("and one for the other kind", text, "kind build 1\nrec A build was stopped.\n");
+ chk_lacks("the sentence of the box is never stored", text, "is running");
+ chk_has("the trace says it was written", trace_lines,
+         "endwork note written why=sighup");
  chk_str("the reason of a closed terminal, in the user's words",
          wpe_endwork_why_words(WPE_ENDWORK_WHY_SIGHUP),
          "the terminal was closed");
@@ -831,8 +910,12 @@ static void test_the_note_is_private_replaced_whole_and_never_through_a_link(voi
          WPE_ENDWORK_NOTE_SHOWN);
  chk_has("the lines say why the session ended", out,
          "the editor was asked to end");
- chk_has("and what was pending", out, "2 files have unsaved changes: a.c, b.c");
+ chk_has("and what happened to each file", out,
+         "Unsaved changes were kept beside the file. (/p/a.c.ESV)");
+ chk_has("and to the other", out,
+         "Unsaved changes were kept beside the file. (/p/b.c.ESV)");
  chk_int("the note is gone", note_exists(), 0);
+ chk_has("the trace says it was shown", trace_lines, "endwork note shown");
  chk_int("with no note there is nothing to show",
          wpe_endwork_note_take(out, sizeof out), WPE_ENDWORK_NOTE_NONE);
 
@@ -864,15 +947,22 @@ static void test_a_note_holds_no_name_as_it_came_from_outside(void)
  char text[WPE_ENDWORK_NOTE_MAX + 1];
 
  row_start("folder");
- stub_register(0, "ai-command", WPE_ENDWORK_ENDED, STUB_ENDED_BY);
+ stub_register(0, "ai-command", WPE_ENDWORK_ENDED, STUB_ENDED_BY | STUB_NOTE);
  stub_count[0] = 1;
- /* A command the assistant chose, with a bell in it, a character that
-    reorders a line and a byte that is no character. */
+ /* A command the assistant chose is in the sentence of the box and never in
+    the note: the note holds what happened. */
  snprintf(stub_says[0], sizeof stub_says[0],
-          "A command is running: rm -rf /tmp/x\007 \342\200\256 \200");
+          "A command is running (rm -rf /tmp/x): it will be stopped.");
+ /* A file name from outside, with a bell in it, a character that reorders a
+    line and a byte that is no character. */
+ stub_rec(0, "A command of the assistant was stopped.",
+          "/tmp/x\007 \342\200\256 \200");
  wpe_endwork_note_write(WPE_ENDWORK_WHY_SIGTERM);
  note_text(text, sizeof text);
- chk_has("the note holds the command's name", text, "rm -rf /tmp/x");
+ chk_lacks("the note holds no command line", text, "rm -rf");
+ chk_lacks("nor the sentence of the box", text, "will be stopped");
+ chk_has("it holds what happened", text, "rec A command of the assistant was stopped.");
+ chk_has("and the file's name", text, "path /tmp/x");
  chk_lacks("but not the bell byte", text, "\007");
  chk_has("which is spelled", text, "^G");
  chk_lacks("nor the character that reorders a line", text, "\342\200\256");
@@ -897,27 +987,63 @@ static void test_a_note_that_does_not_parse_is_removed_and_reported(void)
          wpe_endwork_note_take(out, sizeof out), WPE_ENDWORK_NOTE_UNREADABLE);
  chk_has("and the line says it could not be read", out, "could not be read");
  chk_int("the note is removed", note_exists(), 0);
- chk_has("the trace says what happened", trace_lines, "endwork note=unreadable");
+ chk_has("the trace says what happened", trace_lines, "endwork note unreadable");
 
- /* The same for a note whose records stop half way. */
- if (plant_note("xwpe end note 1\ndate 2026-12-22 14:03\nnonsense 1 x\n",
+ /* The same for a note with a record that is none of the six. */
+ if (plant_note("xwpe end note 2\ndate 2026-12-22 14:03\nnonsense 1 x\n",
                 0600) != 0) {
   row_end();
   return;
  }
- chk_int("a record that is none of the four is no note",
+ chk_int("a record that is none of the six is no note",
          wpe_endwork_note_take(out, sizeof out), WPE_ENDWORK_NOTE_UNREADABLE);
  chk_int("and it is removed too", note_exists(), 0);
+ row_end();
+}
 
- /* And for one that holds no kind: there would be nothing to show. */
- if (plant_note("xwpe end note 1\ndate 2026-12-22 14:03\nwhy sigterm\n",
-                0600) != 0) {
-  row_end();
+/** One planted text that is no note, taken, and what became of it. */
+static void bad_note(const char *what, const char *text)
+{
+ char out[WPE_ENDWORK_LINE_MAX * 2];
+
+ if (plant_note(text, 0600) != 0)
   return;
- }
- chk_int("a note with no kind in it is no note",
-         wpe_endwork_note_take(out, sizeof out), WPE_ENDWORK_NOTE_UNREADABLE);
+ chk_int(what, wpe_endwork_note_take(out, sizeof out),
+         WPE_ENDWORK_NOTE_UNREADABLE);
  chk_int("and it is removed", note_exists(), 0);
+}
+
+/* @scenario SC-editor-end-89 */
+static void test_a_note_missing_what_a_note_has_is_no_note(void)
+{
+ char text[1024], full[TEST_DIR_PATH_SIZE], id[96];
+
+ row_start("folder");
+ path_of(full, sizeof full, "folder");
+ snprintf(text, sizeof text, NOTE_HEAD "folder %s\n", full);
+ bad_note("a note with no kind in it is no note", text);
+ snprintf(text, sizeof text, "xwpe end note 2\nwhy sigterm\nfolder %s\n"
+          "kind build 1\n", full);
+ bad_note("a note with no date is no note", text);
+ snprintf(text, sizeof text, "xwpe end note 2\ndate 2026-12-22 14:03\n"
+          "folder %s\nkind build 1\n", full);
+ bad_note("a note with no reason is no note", text);
+ snprintf(text, sizeof text, NOTE_HEAD "kind build 1\n");
+ bad_note("a note with no folder is no note", text);
+ snprintf(text, sizeof text, NOTE_HEAD "folder %s\nkind build 1 now\n", full);
+ bad_note("junk after a count is no note", text);
+ snprintf(text, sizeof text, NOTE_HEAD "folder %s\nkind build\n", full);
+ bad_note("a kind with no count is no note", text);
+ snprintf(text, sizeof text, NOTE_HEAD "folder %s\nrec A build was stopped.\n",
+          full);
+ bad_note("a record before any kind is no note", text);
+ snprintf(text, sizeof text, NOTE_HEAD "folder %s\nkind build 1\npath /a\n",
+          full);
+ bad_note("a path before any record is no note", text);
+ memset(id, 'k', sizeof id - 1);
+ id[sizeof id - 1] = '\0';
+ snprintf(text, sizeof text, NOTE_HEAD "folder %s\nkind %s 1\n", full, id);
+ bad_note("an id past its bound is no note", text);
  row_end();
 }
 
@@ -945,6 +1071,18 @@ static void test_a_note_of_another_folder_or_another_hand_is_left_alone(void)
  chk_int("another folder's note is not shown",
          wpe_endwork_note_take(out, sizeof out), WPE_ENDWORK_NOTE_NONE);
  chk_int("and it is left where it is", note_exists(), 1);
+
+ /* A folder whose name is as long as this one's, and only that: the folder
+    line is compared as a whole, not by its length. */
+ path_of(other, sizeof other, "folde2");
+ snprintf(text, sizeof text, NOTE_OF_FOLDER_FMT, other);
+ if (plant_note(text, 0600) != 0) {
+  row_end();
+  return;
+ }
+ chk_int("a note of a folder of the same length is not shown",
+         wpe_endwork_note_take(out, sizeof out), WPE_ENDWORK_NOTE_NONE);
+ chk_int("and it is left where it is too", note_exists(), 1);
 
  /* A note of this folder that another user can read: not ours to show. */
  snprintf(text, sizeof text, NOTE_OF_FOLDER_FMT, full);
@@ -1012,7 +1150,7 @@ static void test_a_note_of_another_folder_or_another_hand_is_left_alone(void)
  } else {
   size_t i;
 
-  fputs("xwpe end note 1\ndate 2026-12-22 14:03\nwhy sigterm\n", fp);
+  fputs(NOTE_HEAD, fp);
   for (i = 0; i < (size_t)WPE_ENDWORK_NOTE_MAX; i++)
    fputc('x', fp);
   (void)fclose(fp);
@@ -1068,6 +1206,112 @@ static void test_a_clean_end_writes_no_note_and_a_homeless_one_says_it_once(void
  row_end();
 }
 
+/* @scenario SC-editor-end-90 */
+static void test_a_record_that_is_too_long_is_cut_and_marked_not_dropped(void)
+{
+ char out[WPE_ENDWORK_NOTE_MAX + 1], words[WPE_ENDWORK_NOTE_WORDS];
+
+ row_start("folder");
+ stub_register(0, "ai-command", WPE_ENDWORK_ENDED, STUB_ENDED_BY | STUB_NOTE);
+ stub_count[0] = 1;
+ /* Control bytes are spelled with two cells each, so this passes the room of
+    a line once it is in its shown form. */
+ memset(words, '\007', sizeof words - 1);
+ words[sizeof words - 1] = '\0';
+ stub_rec(0, words, "");
+ wpe_endwork_note_write(WPE_ENDWORK_WHY_SIGTERM);
+ chk_int("the note is taken", wpe_endwork_note_take(out, sizeof out),
+         WPE_ENDWORK_NOTE_SHOWN);
+ chk_has("the record is there, cut and marked", out, "...");
+ chk_has("and it is the spelled form", out, "^G^G");
+ row_end();
+}
+
+/* @scenario SC-editor-end-91 */
+static void test_a_deep_folder_is_kept_and_one_too_deep_is_said(void)
+{
+ char folder[3300], out[WPE_ENDWORK_NOTE_MAX + 1], path[WPE_PATH_SIZE];
+ size_t at = 0;
+
+ row_start("folder");
+ stub_register(0, "build", WPE_ENDWORK_ENDED, STUB_ENDED_BY | STUB_NOTE);
+ stub_count[0] = 1;
+ stub_rec(0, "A build was stopped.", "");
+ /* A folder of 1000 bytes: more than the room of a sentence. */
+ while (at < 1000) {
+  at += (size_t)snprintf(folder + at, sizeof folder - at, "/%.*s", 249,
+                         "dddddddddddddddddddddddddddddddddddddddddddddddddd"
+                         "dddddddddddddddddddddddddddddddddddddddddddddddddd"
+                         "dddddddddddddddddddddddddddddddddddddddddddddddddd"
+                         "dddddddddddddddddddddddddddddddddddddddddddddddddd"
+                         "dddddddddddddddddddddddddddddddddddddddddddddddddd");
+ }
+ wpe_endwork_folder_set(folder);
+ wpe_endwork_voice_set(stub_voice);
+ wpe_endwork_note_write(WPE_ENDWORK_WHY_SIGHUP);
+ note_place_for(folder, (long)getpid(), path, sizeof path);
+ chk_int("a folder of a thousand bytes has its note", path[0] != '\0'
+         && access(path, F_OK) == 0, 1);
+ chk_int("and nothing was said", voice_calls, 0);
+ chk_int("the next start shows it", wpe_endwork_note_take(out, sizeof out),
+         WPE_ENDWORK_NOTE_SHOWN);
+ chk_has("with what happened", out, "A build was stopped.");
+
+ /* A folder whose name cannot be in a note is said, never silently left. */
+ memset(folder, 'e', sizeof folder - 1);
+ folder[0] = '/';
+ folder[sizeof folder - 1] = '\0';
+ wpe_endwork_folder_set(folder);
+ wpe_endwork_note_write(WPE_ENDWORK_WHY_SIGHUP);
+ chk_int("a folder too long for a note is said", voice_calls, 1);
+ chk_has("with the reason", voice_lines[0], "too long");
+ note_place_for(folder, (long)getpid(), path, sizeof path);
+ chk_int("and no note was written", path[0] != '\0' && access(path, F_OK) == 0, 0);
+ row_end();
+}
+
+/* @scenario SC-editor-end-92 */
+static void test_two_editors_ended_in_one_folder_are_both_told(void)
+{
+ char out[WPE_ENDWORK_NOTE_MAX + 1], first[TEST_DIR_PATH_SIZE];
+ char second[TEST_DIR_PATH_SIZE], full[TEST_DIR_PATH_SIZE];
+ char text[1024];
+ FILE *fp;
+
+ row_start("folder");
+ path_of(full, sizeof full, "folder");
+ stub_register(0, "build", WPE_ENDWORK_ENDED, STUB_ENDED_BY | STUB_NOTE);
+ stub_count[0] = 1;
+ stub_rec(0, "A build was stopped.", "");
+ wpe_endwork_note_write(WPE_ENDWORK_WHY_SIGHUP);
+ /* The other editor of the logout, with a process number of its own. */
+ note_place_for(full, (long)getpid() + 1, second, sizeof second);
+ snprintf(text, sizeof text, "xwpe end note 2\ndate 2026-12-22 14:03\n"
+          "why sighup\nfolder %s\nkind ai-command 1\n"
+          "rec A command of the assistant was stopped.\n", full);
+ fp = fopen(second, "w");
+ if (fp == NULL) {
+  printf("FAIL: the other editor's note: %s\n", strerror(errno));
+  fails++;
+  row_end();
+  return;
+ }
+ fputs(text, fp);
+ (void)fclose(fp);
+ chmod(second, 0600);
+ note_place_of(first, sizeof first);
+ chk_int("this editor's note is there", access(first, F_OK), 0);
+ chk_int("and so is the other's", access(second, F_OK), 0);
+ chk_int("the next start shows", wpe_endwork_note_take(out, sizeof out),
+         WPE_ENDWORK_NOTE_SHOWN);
+ chk_has("what the first editor stopped", out, "A build was stopped.");
+ chk_has("and what the second did", out,
+         "A command of the assistant was stopped.");
+ chk_int("this editor's note is gone", access(first, F_OK), -1);
+ chk_int("and so is the other's", access(second, F_OK), -1);
+ row_end();
+}
+
 /* ---- W-9: a set that changes while the box is open ---- */
 
 /* @scenario SC-editor-end-88 */
@@ -1090,17 +1334,48 @@ static void test_a_grown_set_is_asked_again_and_a_shrunk_one_is_not(void)
          stub_settle_calls[0], 1);
  row_end();
 
- /* A kind whose work ended under the box is simply not asked about again. */
+ /* A kind whose work ended under the box: the set is not the one the user
+    answered, so it is asked again, and the kind that went to zero is never
+    settled. */
  row_start("folder");
  stub_register(0, "unsaved", WPE_ENDWORK_SAVED, STUB_SETTLE);
- stub_register(1, "build", WPE_ENDWORK_ENDED, STUB_ENDED_BY);
+ stub_register(1, "wastebasket", WPE_ENDWORK_CHOICE, STUB_SETTLE);
  stub_count[0] = 1;
  stub_count[1] = 1;
  box_change_slot = 1;
  box_change_to = 0;
  wpe_endwork_box_set(stub_box);
  chk_int("the answer ends the editor", wpe_endwork_ask(), WPE_ENDWORK_GO);
- chk_int("a set that shrank is not asked again", box_calls, 1);
+ chk_int("a set that shrank is asked again", box_calls, 2);
+ chk_int("and the second question holds the one kind left", box_count, 1);
+ chk_int("the kind that went to zero was not settled", stub_settle_calls[1], 0);
+ chk_int("the one that is left was settled once", stub_settle_calls[0], 1);
+ row_end();
+
+ /* The same count of another file: the name changed under the box, so the
+    answer the user gave was about a file they did not see. */
+ row_start("folder");
+ stub_register(0, "unsaved", WPE_ENDWORK_SAVED, STUB_SETTLE);
+ stub_count[0] = 1;
+ snprintf(stub_says[0], sizeof stub_says[0], "File a.c has unsaved changes");
+ box_say_slot = 0;
+ snprintf(box_say_to, sizeof box_say_to, "File b.c has unsaved changes");
+ wpe_endwork_box_set(stub_box);
+ chk_int("the answer ends the editor", wpe_endwork_ask(), WPE_ENDWORK_GO);
+ chk_int("a changed name is asked again", box_calls, 2);
+ chk_str("with the new name", box_lines[0], "File b.c has unsaved changes");
+ chk_int("and settled once, after the second answer", stub_settle_calls[0], 1);
+ row_end();
+
+ /* A set that went to nothing under the box ends without a second question. */
+ row_start("folder");
+ stub_register(0, "build", WPE_ENDWORK_ENDED, STUB_ENDED_BY);
+ stub_count[0] = 1;
+ box_change_slot = 0;
+ box_change_to = 0;
+ wpe_endwork_box_set(stub_box);
+ chk_int("the editor ends", wpe_endwork_ask(), WPE_ENDWORK_GO);
+ chk_int("with one question", box_calls, 1);
  row_end();
 
  /* A kind that had no line and gets work under the box is asked about. */
@@ -1135,6 +1410,10 @@ int main(void)
  test_the_note_is_private_replaced_whole_and_never_through_a_link();
  test_a_note_holds_no_name_as_it_came_from_outside();
  test_a_note_that_does_not_parse_is_removed_and_reported();
+ test_a_note_missing_what_a_note_has_is_no_note();
+ test_a_record_that_is_too_long_is_cut_and_marked_not_dropped();
+ test_a_deep_folder_is_kept_and_one_too_deep_is_said();
+ test_two_editors_ended_in_one_folder_are_both_told();
  test_a_note_of_another_folder_or_another_hand_is_left_alone();
  test_a_clean_end_writes_no_note_and_a_homeless_one_says_it_once();
  test_a_grown_set_is_asked_again_and_a_shrunk_one_is_not();

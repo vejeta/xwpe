@@ -880,7 +880,7 @@ c9_scan() {
 # Clauses (b) and (c), the ended_by names against the teardown and the box,
 # land with the passes that add what they read.
 C10_KIND_AWK='
-BEGIN { blank_incom = 0; depth = 0; held = ""; at = 0 }
+BEGIN { blank_incom = 0; depth = 0; held = ""; at = 0; collecting = 0 }
 
 function c10_count_char(t, ch,   n) { n = gsub(ch, "", t); return n }
 
@@ -906,6 +906,14 @@ function c10_field_value(text, name,   rest, out, ch, n, i, d) {
   return out
 }
 
+# 1 when TEXT names the field NAME with a value: not NULL, not 0, not an empty
+# string.  `.ended_by = NULL` names the field and gives a kind nothing.
+function c10_has_field(text, name,   v) {
+  if (!c10_names_field(text, name)) return 0
+  v = c10_field_value(text, name)
+  return (v != "" && v !~ /^(NULL|0|\(\(void ?\*\)0\)|"")$/)
+}
+
 # What one initializer of a kind lacks, or "" when it promises what its fate
 # needs.
 function c10_kind_offence(text,   fate) {
@@ -913,40 +921,47 @@ function c10_kind_offence(text,   fate) {
     return "is not an initializer: a kind built field by field hides what it lacks from this scan"
   if (index(substr(text, index(text, "{") + 1), "{") > 0)
     return "holds more than one kind: one kind is one initializer"
-  if (!c10_names_field(text, "id"))
+  if (!c10_has_field(text, "id"))
     return "names no id: a kind is written with named fields, which is what this scan reads"
-  if (!c10_names_field(text, "count"))
+  if (!c10_has_field(text, "count"))
     return "has no count: the question cannot tell whether the kind has work"
-  if (!c10_names_field(text, "say"))
+  if (!c10_has_field(text, "say"))
     return "has no sentence: the question would show a kind with nothing to say"
   fate = c10_field_value(text, "fate")
   if (fate == "")
     return "names no fate: the question cannot tell what an answer does with it"
-  if (fate ~ /WPE_ENDWORK_ENDED/ && !c10_names_field(text, "ended_by"))
+  if (fate ~ /WPE_ENDWORK_ENDED/ && !c10_has_field(text, "ended_by"))
     return "is ENDED and names no ended_by: a reader of the note cannot find what ends it"
-  if (fate ~ /WPE_ENDWORK_SAVED|WPE_ENDWORK_CHOICE/ && !c10_names_field(text, "settle"))
+  if (fate ~ /WPE_ENDWORK_SAVED|WPE_ENDWORK_CHOICE/ && !c10_has_field(text, "settle"))
     return "is " fate " and has no settle: an answer would do nothing with its work"
-  if (fate ~ /WPE_ENDWORK_SAVED/ && c10_names_field(text, "keep"))
+  if (fate ~ /WPE_ENDWORK_SAVED/ && c10_has_field(text, "keep"))
     return "is SAVED and keeps: its settle is its only write, so a keep would write what the user refused"
   return ""
 }
 
+# One initializer is read from the line that names the type and an equals sign
+# (its brace may be on a later line) to the brace that closes it.  A line that
+# ends in a semicolon before any brace is a copy or a pointer, not an
+# initializer.
 {
-  line = blank_c($0, 0)
-  if (depth == 0) {
-    if (line !~ /WpeEndworkKind/ || line !~ /=/ || index(line, "{") == 0) next
+  line = blank_c($0, 1)
+  if (!collecting) {
+    if (line !~ /WpeEndworkKind/ || index(line, "=") == 0) next
     at = FNR
     held = line
-    depth = c10_count_char(line, "\\{") - c10_count_char(line, "\\}")
-    if (depth > 0) next
+    collecting = 1
   } else {
     held = held " " line
-    depth += c10_count_char(line, "\\{") - c10_count_char(line, "\\}")
-    if (depth > 0) next
   }
+  if (index(held, "{") == 0) {
+    if (index(held, ";") > 0) { collecting = 0; held = "" }
+    next
+  }
+  depth = c10_count_char(held, "\\{") - c10_count_char(held, "\\}")
+  if (depth > 0) next
   bad = c10_kind_offence(held)
   if (bad != "") printf "C10: %s:%d: a kind of pending work %s\n", base_name, at, bad
-  held = ""; depth = 0
+  held = ""; collecting = 0
 }
 '
 
@@ -962,9 +977,11 @@ c10_kind_scan() {
 # owner's own definition of it is not a call.
 C10_REGISTER_AWK='
 BEGIN { blank_incom = 0 }
-/^int wpe_endwork_register\(/ { next }
-/(^|[^A-Za-z0-9_])wpe_endwork_register([^A-Za-z0-9_]|$)/ {
-  printf "C10: %s:%d: wpe_endwork_register is named here: a kind is registered by the owner of its work, where that owner sets itself up\n", base_name, FNR
+{
+  line = blank_c($0, 0)
+  if (line ~ /^int wpe_endwork_register\(/) next
+  if (line ~ /(^|[^A-Za-z0-9_])wpe_endwork_register([^A-Za-z0-9_]|$)/)
+    printf "C10: %s:%d: wpe_endwork_register is named here: a kind is registered by the owner of its work, where that owner sets itself up\n", base_name, FNR
 }
 '
 
@@ -1557,6 +1574,7 @@ selftest() {
   selftest_c8_source
   selftest_c8_objects
   selftest_c9
+  selftest_c10
 }
 
 # ---- the fixtures of C1 ----------------------------------------------------
@@ -1916,6 +1934,88 @@ selftest_c9() {
     problem "canary C9 file-missing: not named (the clause is blind)"
 }
 
+# The C10 fixtures: a file of kinds that holds every shape the clause must
+# let through, a quit that names the register only in a comment, and the
+# owner with the definition of the register.  A marker comment is replaced by
+# an offender.
+emit_c10_kinds() {
+  cat <<'EOF'
+#include "we_endwork.h"
+
+/* wpe_endwork_register( is named in this comment only */
+static const WpeEndworkKind build_kind = {
+ .id = "build", .fate = WPE_ENDWORK_ENDED, .count = a, .say = b,
+ .keep = c, .ended_by = "e_build_end_at_exit"
+};
+static const WpeEndworkKind files_kind =
+{
+ .id = "unsaved", .fate = WPE_ENDWORK_SAVED, .count = a, .say = b,
+ .settle = s, .keep = NULL
+};
+static const WpeEndworkKind choice_kind = {
+ .id = "wastebasket", .fate = WPE_ENDWORK_CHOICE, .count = a, .say = b,
+ .settle = s
+};
+static const WpeEndworkKind *picked = &build_kind;
+/*PLANT:kind*/
+EOF
+}
+
+c10_fixture_tree() {
+  mkdir -p "$1"
+  emit_c10_kinds > "$1/we_kinds.c"
+  printf '%s\n' '/* wpe_endwork_register( is named in this comment only */' \
+    'void e_quit(void)' '{' '/*PLANT:quit*/' '}' > "$1/we_fl_fkt.c"
+  printf '%s\n' 'int wpe_endwork_register(const WpeEndworkKind *kind)' '{' \
+    ' return 0;' '}' '/*PLANT:owner*/' > "$1/we_endwork.c"
+}
+
+# c10_canary NAME MARKER TEXT WORD - the clean C10 tree with the marker
+# replaced by TEXT must be named with WORD.
+c10_canary() {
+  name=$1; marker=$2; text=$3; word=$4
+  canaries_run=$((canaries_run + 1))
+  c10_fixture_tree "$WORK/fx10-case"
+  for path in "$WORK/fx10-case"/*.c; do
+    awk -v m="/*PLANT:$marker*/" -v t="$text" 'index($0, m) { print t; next } { print }' "$path" > "$path.new"
+    mv "$path.new" "$path"
+  done
+  c10_scan "$WORK/fx10-case" > "$WORK/fx10-case.out"
+  grep -q -F "$word" "$WORK/fx10-case.out" ||
+    problem "canary C10 $name: not named with \"$word\" (the clause is blind)"
+}
+
+selftest_c10() {
+  CLAUSE=C10
+  c10_fixture_tree "$WORK/fx10-clean"
+  c10_scan "$WORK/fx10-clean" > "$WORK/fx10-clean.out"
+  if [ -s "$WORK/fx10-clean.out" ]; then
+    problem "selftest: the clean C10 fixtures are named (the clause is noisy):"
+    cat "$WORK/fx10-clean.out" >> "$WORK/problems"
+  fi
+  c10_canary no-id kind 'static const WpeEndworkKind k = { .fate = WPE_ENDWORK_KEPT, .count = a, .say = b };' "names no id"
+  c10_canary no-count kind 'static const WpeEndworkKind k = { .id = "x", .fate = WPE_ENDWORK_KEPT, .say = b };' "has no count"
+  c10_canary no-sentence kind 'static const WpeEndworkKind k = { .id = "x", .fate = WPE_ENDWORK_KEPT, .count = a };' "has no sentence"
+  c10_canary ended-without-ended-by kind 'static const WpeEndworkKind k = { .id = "x", .fate = WPE_ENDWORK_ENDED, .count = a, .say = b };' "names no ended_by"
+  c10_canary ended-by-null kind 'static const WpeEndworkKind k = { .id = "x", .fate = WPE_ENDWORK_ENDED, .count = a, .say = b, .ended_by = NULL };' "names no ended_by"
+  c10_canary ended-by-empty kind 'static const WpeEndworkKind k = { .id = "x", .fate = WPE_ENDWORK_ENDED, .count = a, .say = b, .ended_by = "" };' "names no ended_by"
+  c10_canary saved-without-settle kind 'static const WpeEndworkKind k = { .id = "x", .fate = WPE_ENDWORK_SAVED, .count = a, .say = b };' "has no settle"
+  c10_canary saved-settle-null kind 'static const WpeEndworkKind k = { .id = "x", .fate = WPE_ENDWORK_SAVED, .count = a, .say = b, .settle = NULL };' "has no settle"
+  c10_canary choice-without-settle kind 'static const WpeEndworkKind k = { .id = "x", .fate = WPE_ENDWORK_CHOICE, .count = a, .say = b };' "has no settle"
+  c10_canary saved-with-keep kind 'static const WpeEndworkKind k = { .id = "x", .fate = WPE_ENDWORK_SAVED, .count = a, .say = b, .settle = s, .keep = c };' "is SAVED and keeps"
+  c10_canary brace-on-the-next-line kind 'static const WpeEndworkKind k =\n{ .id = "x", .fate = WPE_ENDWORK_ENDED, .count = a, .say = b };' "names no ended_by"
+  c10_canary two-kinds-in-one kind 'static const WpeEndworkKind k[] = { { .id = "a" }, { .id = "b" } };' "more than one kind"
+  c10_canary register-in-the-quit quit ' wpe_endwork_register(&k);' "wpe_endwork_register is named here"
+  c10_canary register-in-the-owner owner ' wpe_endwork_register(&kinds[0]);' "wpe_endwork_register is named here"
+  # A scan that cannot find what it checks must fail, not pass.
+  canaries_run=$((canaries_run + 1))
+  c10_fixture_tree "$WORK/fx10-blind"
+  rm "$WORK/fx10-blind/we_fl_fkt.c"
+  c10_scan "$WORK/fx10-blind" > "$WORK/fx10-case.out"
+  grep -q -F "we_fl_fkt.c not found" "$WORK/fx10-case.out" ||
+    problem "canary C10 file-missing: not named (the clause is blind)"
+}
+
 # What this run could not do: said at the end with status 77, never passed.
 SKIPPED=
 
@@ -1933,7 +2033,7 @@ real_objects() {
 check_allow
 
 if [ -z "$SELFTEST_ONLY" ]; then
-  { c1_scan "$SRCDIR"; c5_scan "$SRCDIR"; c6_scan "$SRCDIR"; c8_source_scan "$SRCDIR"; c9_scan "$SRCDIR"; real_objects; } > "$WORK/real.out"
+  { c1_scan "$SRCDIR"; c5_scan "$SRCDIR"; c6_scan "$SRCDIR"; c8_source_scan "$SRCDIR"; c9_scan "$SRCDIR"; c10_scan "$SRCDIR"; real_objects; } > "$WORK/real.out"
   cat "$WORK/real.out" >> "$WORK/problems"
 fi
 selftest
@@ -1947,5 +2047,5 @@ if [ -n "$SKIPPED" ]; then
   echo "check-session-end: SKIP,$SKIPPED the source halves and their canaries passed"
   exit $SKIP
 fi
-echo "check-session-end: ok (C1, C5, C6, C8, C9, $canaries_run canaries)"
+echo "check-session-end: ok (C1, C5, C6, C8, C9, C10, $canaries_run canaries)"
 exit 0
