@@ -26,9 +26,7 @@
  *                    refused before any memory is asked for
  *   ceiling          a window wider than the grid's ceiling carries the
  *                    ceiling's grid, and the rest is remainder
- *   lone event       a read that brings only a frame-queue event returns at
- *                    once (a real libwayland connection over a socket pair)
- *   frame trace      a trace file past the session's size limit costs the
+ *   frame trace     a trace file past the session's size limit costs the
  *                    line, never the editor
  */
 #include <stdio.h>
@@ -37,14 +35,13 @@
 #include <signal.h>
 #include <unistd.h>
 #include <sys/resource.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 
 #include "../we_wayland.h"
 #include "../we_render.h"
 #include "../we_wlframe.h"
 #include "../we_grid.h"
-#include "test_watchdog.h"
+#include "linebuf.h"
 
 #define CELL_W 9
 #define CELL_H 18
@@ -549,87 +546,6 @@ static void test_a_buffer_wider_than_the_ceiling_carries_the_ceiling(void)
 	    CEILING_BUFFER_H);
 }
 
-/* ---- the pump: a configure that comes alone ---- */
-
-#define PUMP_DEADLINE_S 5
-#define REGISTRY_ID 2          /* the first object a client makes */
-#define GLOBAL_EVENT_BYTES 24  /* header, name, "x" padded to 8, version */
-
-static int registry_globals;
-
-static void on_global(void *data, struct wl_registry *reg, uint32_t name,
-                      const char *iface, uint32_t version)
-{
-	(void)data; (void)reg; (void)name; (void)iface; (void)version;
-	registry_globals++;
-}
-
-static void on_global_remove(void *data, struct wl_registry *reg, uint32_t name)
-{
-	(void)data; (void)reg; (void)name;
-}
-
-static const struct wl_registry_listener registry_listener = {
-	on_global, on_global_remove
-};
-
-
-/* The compositor sends one event for an object the owner's queue holds and
-   nothing else: the shape of a configure that comes alone. */
-static void send_lone_event(int fd)
-{
-	uint32_t msg[GLOBAL_EVENT_BYTES / 4];
-
-	msg[0] = REGISTRY_ID;
-	msg[1] = ((uint32_t)GLOBAL_EVENT_BYTES << 16) | 0u;   /* opcode 0: global */
-	msg[2] = 1;                                            /* name */
-	msg[3] = 2;                                            /* "x" and its NUL */
-	memcpy(&msg[4], "x\0\0\0", 4);
-	msg[5] = 1;                                            /* version */
-	if (write(fd, msg, sizeof msg) != (ssize_t)sizeof msg)
-		fails++;
-}
-
-/* A read that brings only an event of the frame owner's queue returns at
-   once and leaves the event queued; the owner delivers it when it chooses.
-   With libwayland's dispatch loop in its place the read polls for an event
-   of the default queue that never comes: the editor then never answers the
-   configure and never serves its end request.  The alarm turns that wait
-   into a failure. */
-static void test_lone_frame_event_is_read_without_blocking(void)
-{
-	int sv[2];
-	struct wl_display *d;
-	struct wl_registry *reg;
-
-	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) {
-		printf("FAIL: socketpair\n");
-		fails++;
-		return;
-	}
-	fresh();
-	d = wl_display_connect_to_fd(sv[0]);
-	WpeWl.display = d;
-	reg = wl_display_get_registry(d);
-	wpe_wlframe_claim_proxy(reg);
-	wl_registry_add_listener(reg, &registry_listener, NULL);
-	send_lone_event(sv[1]);
-	registry_globals = 0;
-	test_watchdog_arm("the pump (it blocked inside libwayland waiting for "
-	                  "an event of the default queue)", PUMP_DEADLINE_S);
-	wpe_wlframe_read_events();
-	wl_display_dispatch_pending(d);
-	test_watchdog_disarm();
-	chk("the read left the frame event queued", registry_globals, 0);
-	wpe_wlframe_dispatch_frame_events();
-	chk("the frame event is delivered when the owner chooses", registry_globals, 1);
-	wl_registry_destroy(reg);
-	wpe_wlframe_teardown_queue();
-	wl_display_disconnect(d);
-	close(sv[1]);
-	WpeWl.display = NULL;
-}
-
 /* ---- the frame trace under a file size limit ---- */
 
 #define FRAME_TRACE_FILE "test_wlframe.trace"
@@ -718,7 +634,6 @@ int main(void)
 	test_below_the_floor();
 	test_a_buffer_the_protocol_cannot_carry_is_refused();
 	test_a_buffer_wider_than_the_ceiling_carries_the_ceiling();
-	test_lone_frame_event_is_read_without_blocking();
 	test_a_frame_trace_past_a_size_limit_costs_the_line();
 	if (fails)
 		printf("%d failure(s)\n", fails);

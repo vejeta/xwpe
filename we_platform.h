@@ -619,6 +619,22 @@ static inline int wpe_platform_die_with_parent(int sig)
 }
 
 /**
+ * wpe_platform_name_thread - Name the calling thread, so a process listing
+ * shows what it is.
+ * @name: at most 15 characters.
+ *
+ * Linux (prctl) has the call; elsewhere the thread keeps the process's name.
+ */
+static inline void wpe_platform_name_thread(const char *name)
+{
+#if HAVE_DECL_PR_SET_NAME
+ prctl(PR_SET_NAME, name, 0, 0, 0);
+#else
+ (void) name;
+#endif
+}
+
+/**
  * wpe_platform_not_dumpable - Close this process to ptrace and to reading its
  * memory through /proc by other processes of the same user.
  *

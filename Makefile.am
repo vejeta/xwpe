@@ -174,7 +174,7 @@ X11_SOURCES     = we_xterm.c WeXterm.c we_xbackbuf.c we_xim.c
 CAIRO_SOURCES   = we_render_cairo.c we_chrome.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
-WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c we_wlaxis.c we_wlim.c
+WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlsock.c we_wlkeys.c we_wlaxis.c we_wlim.c
 AI_SOURCES      = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_netroutes.c we_gitscan.c we_gitwatch.c we_gitfacts.c we_runmark.c
 AI_HOST_SOURCES = we_ai_host.c
 AI_TESTS        = test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_contain_pin_fuzz test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote
@@ -366,6 +366,7 @@ noinst_HEADERS = \
   we_manpat.h \
   we_wayland.h \
   we_wlframe.h \
+  we_wlsock.h \
   we_wlkeys.h \
   we_wlim.h \
   we_wlaxis.h \
@@ -1879,6 +1880,16 @@ test_wlframe_SOURCES = tests/test_wlframe.c we_wlframe.c we_path.c we_fmt.c \
 test_wlframe_CFLAGS = $(TEST_CFLAGS) $(WAYLAND_CFLAGS)
 test_wlframe_LDADD = $(WAYLAND_LIBS)
 
+# test_wlsock runs the owner of reading the Wayland socket (we_wlsock.c)
+# against a fake compositor on a socket pair: the read order with two
+# readers, the end of the connection told after every event before it, the
+# reader thread's bound, mask and stop.  Always runs where Wayland is built.
+check_PROGRAMS += test_wlsock
+TESTS += test_wlsock
+test_wlsock_SOURCES = tests/test_wlsock.c we_wlsock.c we_fdloop.c
+test_wlsock_CFLAGS = $(TEST_CFLAGS) $(WAYLAND_CFLAGS) -DWPE_WLSOCK_TEST_ENTRY
+test_wlsock_LDADD = $(WAYLAND_LIBS) $(PTHREAD_LIBS)
+
 # test_wlim runs the owner of the Wayland input method (we_wlim.c) on a real
 # libxkbcommon with a keymap and a Compose file of its own (no compositor, no
 # xkb-data): a dead key then a letter gives the accented letter, a sequence
@@ -2751,6 +2762,7 @@ EXTRA_DIST = \
   tests/x11-backbuf.allow \
   tests/build-config-row.sh \
   tests/test_wlframe.c \
+  tests/test_wlsock.c \
   tests/wayland/test_grid.py \
   tests/wayland/test_surface_bound.py \
   tests/wayland/test_display_lost.py \

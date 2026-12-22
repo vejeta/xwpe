@@ -877,6 +877,12 @@ AC_CHECK_DECLS([PR_SET_PDEATHSIG], [], [],
   [[#ifdef HAVE_SYS_PRCTL_H
 #include <sys/prctl.h>
 #endif]])
+# The reader thread of the Wayland socket names itself with prctl(PR_SET_NAME)
+# where the system has it, so a process listing shows what it is.
+AC_CHECK_DECLS([PR_SET_NAME], [], [],
+  [[#ifdef HAVE_SYS_PRCTL_H
+#include <sys/prctl.h>
+#endif]])
 AC_CHECK_DECLS([PROC_PDEATHSIG_CTL], [], [],
   [[#include <sys/types.h>
 #ifdef HAVE_SYS_PROCCTL_H

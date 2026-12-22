@@ -1005,7 +1005,7 @@ the frame owner's own `wl_event_queue`, and only `wpe_wlframe_apply` (the top of
 the key loop, the bring-up) and `wpe_wlframe_serve` (the editor waiting for a
 command run in a window of its own) dispatch it. `xdg_wm_base` ping and pong stay
 on the default queue. The pump reads the connection through
-`wpe_wlframe_read_events` (one `prepare_read` and `read_events`), never through
+`wpe_wlsock_read` (we_wlsock.c: prepare, poll, look, one `read_events`), never through
 libwayland's dispatch loop: that loop polls again until an event for the default
 queue arrives, so a configure that comes alone would leave the editor blocked in
 it, with the window unanswered and the end request unserved. A present that still finds a configure waiting is withheld

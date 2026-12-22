@@ -554,31 +554,6 @@ void wpe_wlframe_claim_proxy(void *proxy)
 }
 
 /**
- * wpe_wlframe_read_events - Read the connection once, never waiting for a
- * particular event.
- *
- * What the user gets: the editor answers the compositor's resize even when
- * nothing else arrives with it, and still serves its end request.  Called
- * when the connection is known to be readable.  libwayland's own dispatch
- * call is not used on purpose: when a read brings only events for the frame
- * queue (a configure that comes alone) it polls again until an event for the
- * default queue arrives, and the editor would sit in it with its window
- * unanswered and its end request never served.  If the default queue already
- * holds events nothing is read: the caller dispatches them first and the data
- * waits in the socket for the next pump.  The events read are queued; the
- * caller dispatches its own queue.
- * Return: 0 when the read worked or had nothing to do, -1 when the
- * connection is broken (the compositor is gone); the caller then takes the
- * lost-display way out.
- */
-int wpe_wlframe_read_events(void)
-{
- if (wl_display_prepare_read(WpeWl.display) == 0)
-  return wl_display_read_events(WpeWl.display) < 0 ? -1 : 0;
- return 0;
-}
-
-/**
  * wpe_wlframe_dispatch_frame_events - Deliver what waits on the frame queue.
  *
  * Only the top-level points (apply, serve) do this in the editor; exposed so

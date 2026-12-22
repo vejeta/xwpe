@@ -43,6 +43,7 @@
 #include "we_render.h"
 #include "we_wayland.h"
 #include "we_wlframe.h"     /* the one owner of the surface's size and commits */
+#include "we_wlsock.h"      /* the one owner of reading the socket */
 #include "we_fdloop.h"
 #include "we_layout.h"
 #include "we_clip.h"        /* e_clip_os_set / e_clip_os_get function pointers */
@@ -345,24 +346,30 @@ static void wl_drop_unapplied_input(void)
  * wl_conn_read_deliver - Deliver, read the connection once, deliver again.
  *
  * What the user gets: every event the compositor has sent reaches the editor
- * (keys, pointer, resize), and a broken connection is reported.  The first
- * delivery matters because wpe_wlframe_read_events reads nothing while the
- * default queue still holds events; the second one hands over what the read
- * brought, even when the read found the connection broken, so the keys among
- * those events are counted if the loss follows.  The one place that reads
- * the connection, for the serving loop and for a failed flush alike.  A
- * held key's repeat that came due is given last, after the read, so a
- * release that was already sent ends the repeat first.
+ * (keys, pointer, resize), and a broken connection is reported.  The read
+ * (we_wlsock.c) reads nothing while the default queue holds events: those
+ * are delivered first and the read asked again.  The last delivery hands
+ * over what the read brought, even when the read found the connection
+ * broken, so the keys among those events are counted if the loss follows.
+ * The one place that reads the connection, for the serving loop and for a
+ * failed flush alike.  A held key's repeat that came due is given last,
+ * after the read, so a release that was already sent ends the repeat first.
  * Return: -1 when the connection is broken, else 0.
  */
 static int wl_conn_read_deliver(void)
 {
  int broken = 0;
+ int read_rc;
 
- if (wl_display_dispatch_pending(WpeWl.display) < 0)
-  broken = -1;
- if (wpe_fd_readable_now(wl_display_get_fd(WpeWl.display)) == WPE_FD_READABLE
-   && wpe_wlframe_read_events() < 0)
+ do
+ {
+  if (wl_display_dispatch_pending(WpeWl.display) < 0)
+   broken = -1;
+  read_rc = WPE_WLSOCK_READ_OK;
+  if (!broken)
+   read_rc = wpe_wlsock_read(WpeWl.display);
+ } while (read_rc == WPE_WLSOCK_READ_DELIVER);
+ if (read_rc == WPE_WLSOCK_READ_BROKEN)
   broken = -1;
  if (wl_display_dispatch_pending(WpeWl.display) < 0)
   broken = -1;
@@ -413,8 +420,10 @@ static void wl_conn_lost(void)
  *
  * What the user gets: a frame or a request reaches the compositor at once.
  * A full socket is not an error (the next flush sends the rest); a broken
- * one ends the editor through wl_conn_lost.  Does nothing once the
- * connection is lost.
+ * one ends the editor through wl_conn_lost, after every event the
+ * compositor sent before the end is read and delivered (one read takes at
+ * most 4096 bytes, so a single read would leave typed keys uncounted).  Does
+ * nothing once the connection is lost.
  */
 void wpe_wl_conn_flush(void)
 {
@@ -422,7 +431,8 @@ void wpe_wl_conn_flush(void)
   return;
  if (wl_display_flush(WpeWl.display) < 0 && errno != EAGAIN)
  {
-  (void)wl_conn_read_deliver();   /* the loss follows whatever it found */
+  while (wl_conn_read_deliver() == 0)
+   ;                              /* every key before the end is counted */
   wl_conn_lost();
  }
 }
@@ -1869,7 +1879,7 @@ static void clip_drain_serve(void)
 static char *clip_pipe_drain(int read_fd, int *len)
 {
  ClipDrain d;
- int       wl_fd = wl_display_get_fd(WpeWl.display);
+ int       wl_fd = wpe_wlsock_wait_fd(WpeWl.display);
 
  memset(&d, 0, sizeof d);
  wl_conn_flush();
@@ -2520,7 +2530,7 @@ static int e_w_typed_take(int *key)
  */
 static void wl_watch_display(void)
 {
- g_wl_keyboard_watched = (e_fd_watch(wl_display_get_fd(WpeWl.display), POLLIN, NULL, NULL,
+ g_wl_keyboard_watched = (e_fd_watch(wpe_wlsock_wait_fd(WpeWl.display), POLLIN, NULL, NULL,
                                      "the keyboard") == 0);
 }
 

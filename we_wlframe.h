@@ -68,7 +68,6 @@ void wpe_wlframe_set_cell(int cell_w, int cell_h);
 void wpe_wlframe_set_repaint(void (*repaint)(void));
 void wpe_wlframe_use_ops(const WpeWlFrameOps *ops);
 void wpe_wlframe_claim_proxy(void *proxy);
-int  wpe_wlframe_read_events(void);
 void wpe_wlframe_dispatch_frame_events(void);
 void wpe_wlframe_announce_floor(void);
 void wpe_wlframe_request_configure(void);

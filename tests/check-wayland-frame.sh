@@ -17,10 +17,9 @@
 #     xdg_surface_ack_configure, xdg_surface_set_window_geometry and the
 #     owner's queue functions (wl_proxy_set_queue, wl_display_create_queue,
 #     wl_event_queue_destroy, wl_display_dispatch_queue,
-#     wl_display_dispatch_queue_pending, wl_display_roundtrip_queue,
-#     wl_display_prepare_read_queue, wl_display_prepare_read,
-#     wl_display_read_events, wl_display_cancel_read).  The cursor's
-#     own surface, which has no xdg role, is a line of the allow file.
+#     wl_display_dispatch_queue_pending, wl_display_roundtrip_queue).  The
+#     cursor's own surface, which has no xdg role, is a line of the allow
+#     file.
 #  2. wl_proxy_marshal and its family (wl_proxy_marshal_flags, ...) occur
 #     nowhere outside the generated protocol files: nobody bypasses the
 #     inline request wrappers.
@@ -45,6 +44,18 @@
 #     nothing but wpe_wlframe_note_configure and wpe_wlframe_note_toplevel.
 #  7. Token pasting that builds a wl_ or xdg_ name (a macro that would hide a
 #     banned identifier from rules 1 to 3).
+#  8. The socket has one reader: wl_display_prepare_read,
+#     wl_display_prepare_read_queue, wl_display_read_events,
+#     wl_display_cancel_read and wl_display_get_fd occur only in we_wlsock.c
+#     and we_wlsock.h, and FIONREAD and SO_ERROR occur in no other file of the
+#     Wayland unit (we_wayland.c, we_render_wayland.c, we_wl*.c).  The reader
+#     also makes and destroys the queue its own prepare uses
+#     (wl_display_create_queue, wl_event_queue_destroy).
+#  9. The reader's life has one door each: wpe_wlsock_start is called only in
+#     WpeWaylandInit, wpe_wlsock_stop only in wl_teardown, and
+#     wpe_wlframe_claim_proxy only in wl_create_window (an object moved to the
+#     frame queue after the reader started could receive an event on the wrong
+#     queue), each at most once.
 #
 # Identifiers are matched as whole words, not as calls: a function pointer
 # (= wl_surface_commit;) is as much an offender as the call.  Comments and the
@@ -167,10 +178,25 @@ scan() {
       if (k <= 0) return 0
       return (base == "we_wayland.c" && (fn[k] in conn_ok))
     }
+    # The reader makes and destroys the queue its own prepare uses.
+    function sock_queue(id) {
+      return (sock && (id == "wl_display_create_queue" || id == "wl_event_queue_destroy"))
+    }
+    function door_function(id, at,   k) {
+      k = funcat(at)
+      if (k <= 0) return 0
+      return (base == "we_wayland.c" && fn[k] == r9[id])
+    }
     function check(id, at, after) {
+      if (id in r8 && !sock) report(at, "r8", id)
+      if ((id == "FIONREAD" || id == "SO_ERROR") && !sock && wl_unit) report(at, "r8", id)
+      if (id in r9 && !owner && !sock) {
+        if (!door_function(id, at)) report(at, "r9", id)
+        else if (id != "wpe_wlframe_claim_proxy" && ++doors[id] > 1) report(at, "r9", id)
+      }
       if (id in r4 && !conn_function(at)) report(at, "r4", id)
       if (id in r5) report(at, "r5", id)
-      if (!owner && banned1(id)) report(at, "r1", id)
+      if (!owner && banned1(id) && !sock_queue(id)) report(at, "r1", id)
       if (id ~ /^wl_proxy_marshal/) report(at, "r2", id)
       if (!owner && banned3(id)) report(at, "r3", id)
       if (!owner && id == "WpeWl") {
@@ -188,7 +214,7 @@ scan() {
     }
     # watched(id) - an identifier some rule has an opinion on.
     function watched(id) {
-      return (id in r1 || id in r3 || id in r4 || id in r5 || id ~ /^wl_proxy_marshal/ || id == "WpeWlInfo" || id == "WpeWl")
+      return (id in r1 || id in r3 || id in r4 || id in r5 || id in r8 || id in r9 || id == "FIONREAD" || id == "SO_ERROR" || id ~ /^wl_proxy_marshal/ || id == "WpeWlInfo" || id == "WpeWl")
     }
     function finish(   i, j, n, c, depth, head, segstart, id, k, seen_s, seen_t) {
       if (!mentioned && base != "we_wayland.c") return
@@ -227,8 +253,13 @@ scan() {
       }
     }
     BEGIN {
-      split("wl_surface_attach wl_surface_damage wl_surface_damage_buffer wl_surface_commit xdg_surface_ack_configure xdg_surface_set_window_geometry wl_proxy_set_queue wl_display_create_queue wl_event_queue_destroy wl_display_dispatch_queue wl_display_dispatch_queue_pending wl_display_roundtrip_queue wl_display_prepare_read_queue wl_display_prepare_read wl_display_read_events wl_display_cancel_read", l1, " ")
+      split("wl_surface_attach wl_surface_damage wl_surface_damage_buffer wl_surface_commit xdg_surface_ack_configure xdg_surface_set_window_geometry wl_proxy_set_queue wl_display_create_queue wl_event_queue_destroy wl_display_dispatch_queue wl_display_dispatch_queue_pending wl_display_roundtrip_queue", l1, " ")
       for (k in l1) r1[l1[k]] = 1
+      split("wl_display_prepare_read_queue wl_display_prepare_read wl_display_read_events wl_display_cancel_read wl_display_get_fd", l8, " ")
+      for (k in l8) r8[l8[k]] = 1
+      r9["wpe_wlsock_start"] = "WpeWaylandInit"
+      r9["wpe_wlsock_stop"] = "wl_teardown"
+      r9["wpe_wlframe_claim_proxy"] = "wl_create_window"
       split("wl_shm_create_pool wl_shm_pool_create_buffer wl_buffer_destroy", l3, " ")
       for (k in l3) r3[l3[k]] = 1
       split("wl_display_dispatch wl_display_dispatch_pending wl_display_roundtrip wl_display_flush", l4, " ")
@@ -247,12 +278,15 @@ scan() {
     # not walked.  (Plain index(): a regular expression held in a variable
     # is compiled again at every line by some awks.)
     function may_mention(line) {
-      return (index(line, "wl_") || index(line, "xdg_") || index(line, "WpeWl") || index(line, "XSetIOErrorHandler") || index(line, "e_display_lost"))
+      return (index(line, "wl_") || index(line, "xdg_") || index(line, "WpeWl") || index(line, "XSetIOErrorHandler") || index(line, "e_display_lost") || index(line, "wpe_wl") || index(line, "FIONREAD") || index(line, "SO_ERROR"))
     }
     FNR == 1 {
       if (file != "") finish()
       file = FILENAME; base = file; sub(/^.*\//, "", base)
       owner = (base == "we_wlframe.c" || base == "we_wlframe.h")
+      sock = (base == "we_wlsock.c" || base == "we_wlsock.h")
+      wl_unit = (base ~ /^we_(wl|wayland|render_wayland)/)
+      delete doors
       delete seg; alln = 0; nl = 0; blank_incom = 0; inmacro = 0; nf = 0; mentioned = 0
     }
     {
@@ -279,7 +313,9 @@ scan() {
         pos = pos + RSTART - 1 + RLENGTH
         if (id in r4) say_macro(line, "r4", id)
         if (id in r5) say_macro(line, "r5", id)
-        if (!owner && banned1(id)) say_macro(line, "r1", id)
+        if (id in r8 && !sock) say_macro(line, "r8", id)
+        if (id in r9 && !owner && !sock) say_macro(line, "r9", id)
+        if (!owner && banned1(id) && !sock_queue(id)) say_macro(line, "r1", id)
         if (id ~ /^wl_proxy_marshal/) say_macro(line, "r2", id)
         if (!owner && banned3(id)) say_macro(line, "r3", id)
       }
@@ -297,6 +333,8 @@ judge() {
     function explain(s) {
       if (s ~ / r4 /) return "libwayland connection I/O outside the wl_conn functions"
       if (s ~ / r5 /) return "lost-display handler or caller not on the allow file"
+      if (s ~ / r8 /) return "the socket is read outside the reader (we_wlsock.c)"
+      if (s ~ / r9 /) return "the reader or the frame queue is started, stopped or claimed outside its one door"
       return "outside the frame owner"
     }
     function rulefunc(s,   t) { t = s; sub(/^[^ ]*: /, "", t); split(t, p, " "); return p[1] ":" p[2] }
@@ -362,7 +400,31 @@ canary r1-pointer c.c 'void (*g)(struct wl_surface *) = wl_surface_commit; void 
 canary r1-ack c.c 'void f(void) { xdg_surface_ack_configure(x, 1); }' ' r1 f xdg_surface_ack_configure' || blind=1
 canary r1-damage c.c 'void f(void) { wl_surface_damage_buffer(s, 0, 0, 1, 1); wl_surface_damage(s, 0, 0, 1, 1); }' ' r1 f wl_surface_damage_buffer' || blind=1
 canary r1-queue c.c 'void f(void) { wl_proxy_set_queue(p, q); wl_display_dispatch_queue_pending(d, q); }' ' r1 f wl_display_dispatch_queue_pending' || blind=1
-canary r1-read c.c 'void f(void) { if (wl_display_prepare_read(d) == 0) wl_display_read_events(d); }' ' r1 f wl_display_read_events' || blind=1
+# rule 8: the one reader of the socket, on one line, split, in the connection
+# section, and the look and the pending error outside the reader
+canary r8-read c.c 'void f(void) { if (wl_display_prepare_read(d) == 0) wl_display_read_events(d); }' ' r8 f wl_display_read_events' || blind=1
+canary r8-prepare c.c 'void f(void) { wl_display_prepare_read_queue(d, q); }' ' r8 f wl_display_prepare_read_queue' || blind=1
+canary r8-cancel we_wayland.c 'static void other(void) { wl_display_cancel_read
+   (d); }' ' r8 other wl_display_cancel_read' || blind=1
+canary r8-fd we_wayland.c 'static void other(void) { int fd = wl_display_get_fd(d); }' ' r8 other wl_display_get_fd' || blind=1
+canary r8-pointer c.c 'int (*g)(struct wl_display *) = wl_display_get_fd; void f(void) { }' ' r8 - wl_display_get_fd' || blind=1
+canary r8-look we_wayland.c 'static void other(void) { ioctl(fd, FIONREAD, &n); }' ' r8 other FIONREAD' || blind=1
+canary r8-error we_wlkeys.c 'void f(void) { getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &l); }' ' r8 f SO_ERROR' || blind=1
+canary clean-sock we_wlsock.c 'int f(void) { int n; if (wl_display_prepare_read(d) == 0) wl_display_read_events(d); wl_display_cancel_read(d); wl_display_prepare_read_queue(d, q); ioctl(wl_display_get_fd(d), FIONREAD, &n); getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &l); }' none || blind=1
+canary clean-sock-queue we_wlsock.c 'void f(void) { q = wl_display_create_queue(d); wl_event_queue_destroy(q); }' none || blind=1
+canary r1-in-sock we_wlsock.c 'void f(void) { wl_surface_commit(s); wl_proxy_set_queue(p, q); }' ' r1 f wl_surface_commit' || blind=1
+canary clean-look-elsewhere we_term.c 'void f(void) { ioctl(0, FIONREAD, &n); getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &l); }' none || blind=1
+# rule 9: the reader's one start, one stop, and the one place frame objects move
+canary r9-start we_wayland.c 'static void other(void) { wpe_wlsock_start(d); }' ' r9 other wpe_wlsock_start' || blind=1
+canary r9-stop c.c 'void f(void) { wpe_wlsock_stop(); }' ' r9 f wpe_wlsock_stop' || blind=1
+canary r9-claim we_wayland.c 'static void other(void) { wpe_wlframe_claim_proxy
+   (p); }' ' r9 other wpe_wlframe_claim_proxy' || blind=1
+canary r9-twice we_wayland.c 'int WpeWaylandInit(int *a, char **b) { wpe_wlsock_start(d); wpe_wlsock_start(d); return 0; }' ' r9 WpeWaylandInit wpe_wlsock_start' || blind=1
+canary clean-doors we_wayland.c 'int WpeWaylandInit(int *a, char **b) { wpe_wlsock_start(d); return 0; }
+static void wl_teardown(void) { wpe_wlsock_stop(); }
+static void wl_create_window(void) { wpe_wlframe_claim_proxy(s); wpe_wlframe_claim_proxy(t); }
+static void xdg_surface_configure(void *d, struct xdg_surface *x, unsigned s) { wpe_wlframe_note_configure(s); }
+static void xdg_toplevel_configure(void *d, void *t, int w, int h, struct wl_array *st) { wpe_wlframe_note_toplevel(w, h, st); }' none || blind=1
 canary r1-geometry c.c 'void f(void) { xdg_surface_set_window_geometry(x, 0, 0, 1, 1); }' ' r1 f xdg_surface_set_window_geometry' || blind=1
 # rule 2, also in the owner's own file
 canary r2-marshal c.c 'void f(void) { wl_proxy_marshal(p, 1); }' ' r2 f wl_proxy_marshal' || blind=1
@@ -403,7 +465,7 @@ static void wl_conn_roundtrip(void) { wl_display_roundtrip(d); }
 static void wl_conn_dispatch(int b) { wl_display_dispatch_pending(d); wl_display_dispatch(d); }
 static void xdg_surface_configure(void *d, struct xdg_surface *x, unsigned s) { wpe_wlframe_note_configure(s); }
 static void xdg_toplevel_configure(void *d, void *t, int w, int h, struct wl_array *st) { wpe_wlframe_note_toplevel(w, h, st); }' none || blind=1
-got=$(planted clean-conn-name c.c 'void f(void) { wl_display_get_fd(d); wl_display_disconnect(d); e_display_lost_exit(); XSetIOErrorExitHandler(d, h, 0); }')
+got=$(planted clean-conn-name c.c 'void f(void) { wl_display_get_fd_x(d); wl_display_disconnect(d); e_display_lost_exit(); XSetIOErrorExitHandler(d, h, 0); }')
 [ -z "$got" ] || { echo "canary clean-conn-name: a neighbouring name was taken for a connection call or a handler: $got"; blind=1; }
 canary clean-listener we_wayland.c 'static void xdg_surface_configure(void *d, struct xdg_surface *x, unsigned s) { (void)d; (void)x; wpe_wlframe_note_configure(s); }
 static void xdg_toplevel_configure(void *d, void *t, int w, int h, struct wl_array *st) { (void)d; (void)t; wpe_wlframe_note_toplevel(w, h, st); }' none || blind=1
