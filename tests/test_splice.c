@@ -1908,6 +1908,118 @@ static void case_the_view_with_the_shortcut_answers_as_the_full_walk(void)
  chk("31 the seeds made items", items > VIEW_SEEDS, 1);
 }
 
+/* The text each row of @b reads in the view of @t, one row each. */
+static int view_texts_of(WpeBufferTxn *t, BUFFER *b, char texts[][WIDTH + 2], int n)
+{
+ const STRING *l;
+ int y, row;
+
+ for (y = 0; y < n; y++) {
+  if (e_buffer_txn_line(t, b, y, &l, &row) != E_BUFFER_OK)
+   return(y);
+  snprintf(texts[y], WIDTH + 2, "%s", line_text(l));
+ }
+ return(n);
+}
+
+/* Does the view's text of @b, @n rows, equal the rows of @b once the
+   change is made? */
+static int view_text_is_buffer(BUFFER *b, char texts[][WIDTH + 2], int n)
+{
+ int y;
+
+ if (n != b->mxlines)
+  return(0);
+ for (y = 0; y < n; y++)
+  if (strcmp(texts[y], line_text(&b->bf[y])) != 0)
+   return(0);
+ return(1);
+}
+
+/* Lines "a0".."a<n-1>" of @b, a fresh array (NULL for none). */
+static STRING *named_lines(BUFFER *b, const char *prefix, int n)
+{
+ STRING *lines;
+ char name[16];
+ int i;
+
+ if (n <= 0)
+  return(NULL);
+ lines = malloc((size_t) n * sizeof(STRING));
+ if (lines == NULL)
+  exit(2);
+ for (i = 0; i < n; i++) {
+  snprintf(name, sizeof name, "%s%d", prefix, i);
+  lines[i] = line_of(b, name);
+ }
+ return(lines);
+}
+
+#define VIEW2_ROWS  24
+
+/* Items of two buffers interleaved in one step: each buffer's view walks its
+   own items only, so what the view says of both is what the commit makes. */
+/* @scenario SC-buffer-06 */
+static void case_the_view_of_two_buffers_in_one_step_reads_each_its_own_items(void)
+{
+ char ta[VIEW2_ROWS][WIDTH + 2], tb[VIEW2_ROWS][WIDTH + 2];
+ BUFFER *nb;
+ STRING *seed_rows;
+ WpeBufferTxn t;
+ int na, nn;
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ nb = e_buffer_shell_new(&buf, WIDTH);
+ seed_rows = named_lines(nb, "M", 6);
+ e_buffer_splice(nb, 0, nb->mxlines, seed_rows, 6, NULL, 0, E_BUFFER_STEP_COVERED);
+ free(seed_rows);
+ e_buffer_txn_begin(&t);
+ e_buffer_txn_splice(&t, &buf, 6, 1, named_lines(&buf, "a", 2), 2, E_BUFFER_STEP_COVERED);
+ e_buffer_txn_splice(&t, nb, 0, 0, named_lines(nb, "b", 2), 2, E_BUFFER_STEP_COVERED);
+ e_buffer_txn_splice(&t, &buf, 1, 2, named_lines(&buf, "c", 1), 1, E_BUFFER_STEP_COVERED);
+ e_buffer_txn_splice(&t, nb, 4, 1, named_lines(nb, "d", 1), 1, E_BUFFER_STEP_COVERED);
+ e_buffer_txn_splice(&t, &buf, 0, 0, named_lines(&buf, "e", 1), 1, E_BUFFER_STEP_COVERED);
+ na = view_texts_of(&t, &buf, ta, VIEW2_ROWS);
+ nn = view_texts_of(&t, nb, tb, VIEW2_ROWS);
+ chk("31 the view of the first buffer has its rows", na, 8 + 1 - 2 + 1 + 1);
+ chk("31 the view of the second buffer has its rows", nn, 6 + 2);
+ chk("31 the change is made", e_buffer_txn_commit(&t), E_BUFFER_OK);
+ chk("31 the first buffer is as its view said", view_text_is_buffer(&buf, ta, na), 1);
+ chk("31 the second buffer is as its view said", view_text_is_buffer(nb, tb, nn), 1);
+ e_buffer_shell_free(nb);
+ fixture_free();
+}
+
+/* A move refused after its first half was prepared gives that half back:
+   the view of the items left reads as if the move was never tried. */
+/* @scenario SC-buffer-06 */
+static void case_the_view_after_a_refused_move_reads_the_items_before_it(void)
+{
+ char want[16], got[16];
+ const STRING *l;
+ WpeBufferTxn t;
+ int y, row, bad = 0;
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ e_buffer_txn_begin(&t);
+ e_buffer_txn_splice(&t, &buf, 2, 1, one_line("x"), 1, E_BUFFER_STEP_COVERED);
+ chk("31 a move to a row past the text is refused",
+     e_buffer_txn_move_lines(&t, &buf, 1, 1, &buf, 99) != 1, 1);
+ for (y = 0; y < 8; y++) {
+  if (e_buffer_txn_line(&t, &buf, y, &l, &row) != E_BUFFER_OK) {
+   bad++;
+   continue;
+  }
+  snprintf(got, sizeof got, "%s", line_text(l));
+  snprintf(want, sizeof want, y == 2 ? "x" : "L%d", y);
+  if (strcmp(got, want) != 0)
+   bad++;
+ }
+ chk("31 the rows read as the one item before it leaves them", bad, 0);
+ e_buffer_txn_abort(&t);
+ fixture_free();
+}
+
 /* Splices held in a transaction itself, and the ones past them that take
    memory: one each for the first growth, then one each item. */
 #define GROW_ITEMS        (E_BUFFER_TXN_SPLICES + 8)
@@ -4372,6 +4484,8 @@ int main(void)
  case_the_view_of_many_rows_in_order_is_linear();
  case_an_undo_and_redo_of_many_rows_cost_a_few_steps_a_row();
  case_the_view_with_the_shortcut_answers_as_the_full_walk();
+ case_the_view_of_two_buffers_in_one_step_reads_each_its_own_items();
+ case_the_view_after_a_refused_move_reads_the_items_before_it();
  case_a_transaction_grows_past_its_inline_slots();
  case_a_shell_is_an_owner_allocation();
  case_a_shell_counts_its_refusals();
