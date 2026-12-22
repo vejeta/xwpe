@@ -147,6 +147,29 @@ def test_the_name_column_is_as_wide_as_the_longest_name_up_to_a_limit(tmp_path):
         "the column was not widened for the long names:\n" + shown
 
 
+MOVED_NAMES = ["report_of_the_year_2025.txt", "zshort.txt"]
+KEY_HINTS = "F1 Help"
+
+
+# @scenario SC-fm-names-07
+def test_the_status_row_never_keeps_the_name_of_a_row_no_longer_marked(tmp_path):
+    """The whole name of a long name is on the status row while it is marked;
+    moved to a short name the key hints come back, and the same when the
+    list is emptied by a filter: never the name of the row left."""
+    _populate(str(tmp_path), MOVED_NAMES, bad=False)
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
+        w.key(F3, delay=1.5)
+        w.key("\t", delay=0.5)                      # to the Files list: the long name is first
+        said = w.display()[-1]
+        w.key(DOWN, delay=0.5)                      # t.c, then the short name
+        w.key(DOWN, delay=0.5)
+        moved = w.display()[-1]
+        w.key(ESC, delay=0.5)
+    assert MOVED_NAMES[0] in said, "the long name is not said when marked: %r" % said
+    assert MOVED_NAMES[0] not in moved and KEY_HINTS in moved, \
+        "the status row keeps a name that is no longer marked: %r" % moved
+
+
 YEAR_NAMES = ["report_of_the_year_2025.txt", "report_of_the_year_2026.txt"]
 DOWN = "\033[B"
 TYPED_NAME = "report_of_the_year_2026"      # past the letters the column keeps

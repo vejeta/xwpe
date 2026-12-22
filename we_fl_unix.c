@@ -348,8 +348,7 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
   if((sfile = wpe_path_join_dup(f->dirct, b->rdfile)) == NULL)
     e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
   /* setup the drawing in the file list window */
-  b->fw->df = WpeFileListRows(&b->df, sfile, i, f->ed->flopt >> 9, cn);
-  b->fw->names = b->df;
+  WpeFileListFill(&b->df, b->fw, sfile, i, f->ed->flopt >> 9, cn);
 
   FREE(sfile);
 
@@ -1259,7 +1258,7 @@ int WpeHandleFileManager(ECNT * cn)
           freedf(b->df);
           freedf(b->fw->df);
           /* find files according to the new pattern and set up the drawing */
-          b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn); b->fw->names = b->df;
+          WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, f->ed->flopt >> 9, cn);
           b->fw->ia = b->fw->nf = 0;
           b->fw->ja = b->fw->srcha;
           /* jump to file list window */
@@ -1485,7 +1484,7 @@ int WpeHandleFileManager(ECNT * cn)
         b->dw->ia = b->dw->ja = 0;
 
         /* finds all files matching the pattern and sets up the drawing */
-        b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn); b->fw->names = b->df;
+        WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, f->ed->flopt >> 9, cn);
         b->fw->nf = b->fw->ia = 0;
         b->fw->ja = 12;
 
@@ -1539,7 +1538,7 @@ int WpeHandleFileManager(ECNT * cn)
             freedf(b->fw->df);
 
             /* generate the new file list and set up the drawing of it */
-            b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn); b->fw->names = b->df;
+            WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, f->ed->flopt >> 9, cn);
             b->fw->ia = b->fw->nf = 0;
             b->fw->ja = b->fw->srcha;
           }
@@ -1624,7 +1623,7 @@ int WpeHandleFileManager(ECNT * cn)
             freedf(b->fw->df);
 
             /* find files according to the pattern and set up the drawing */
-            b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn); b->fw->names = b->df;
+            WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, f->ed->flopt >> 9, cn);
             b->fw->ia = b->fw->nf = 0;
             b->fw->ja = b->fw->srcha;
           }
@@ -1937,7 +1936,7 @@ int WpeHandleFileManager(ECNT * cn)
             freedf(b->fw->df);
 
             /* create new file list and set up the drawing */
-            b->fw->df = WpeFileListRows(&b->df, b->rdfile, fmode, f->ed->flopt >> 9, cn); b->fw->names = b->df;
+            WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, f->ed->flopt >> 9, cn);
           }
           else if(cold == AltT && (subdir = e_fm_tree_subdir(b)) != NULL) /* coming from dir tree */
           {
@@ -2554,25 +2553,28 @@ struct dirfile *WpeCreateWorkingDirTree(int sw, ECNT *cn)
 }
 
 /**
- * WpeFileListRows - List the files of a pattern and the rows that show them.
- * @names: receives the matching names; @pattern: the folder and pattern as
- * the user typed them; @fmode: the hidden-files bit; @sw: the sort and
+ * WpeFileListFill - List the files of a pattern and give the list window the
+ * rows that show them and the names the files have.
+ * @names: receives the matching names; @fw: the file list window, which gets
+ * its rows (df) and the same names (names); @pattern: the folder and pattern
+ * as the user typed them; @fmode: the hidden-files bit; @sw: the sort and
  * display mode of the rows; @cn: the editor.
  *
- * The sizes and dates beside each name are looked at in the folder the names
- * were read from, so a typed "sub/*.c" shows the numbers of the files in
- * "sub", not those of a file of the same name in the working folder.
- * Return: the rows to draw.
+ * The one place a file list is built, so the rows and the names they stand
+ * for are never set apart: a command, a type-ahead and the status row read
+ * the names, and a list built by another path left them pointing at a freed
+ * list.  The sizes and dates beside each name are looked at in the folder the
+ * names were read from, so a typed "sub/*.c" shows the numbers of the files
+ * in "sub", not those of a file of the same name in the working folder.
  */
-struct dirfile *WpeFileListRows(struct dirfile **names, char *pattern, int fmode, int sw, ECNT *cn)
+void WpeFileListFill(struct dirfile **names, FLWND *fw, char *pattern, int fmode, int sw, ECNT *cn)
 {
  WpeFileLooks    looks;
- struct dirfile *rows;
 
  *names = e_find_files(pattern, fmode, &looks);
- rows = WpeGraphicalFileList(*names, &looks, sw, cn);
+ fw->df = WpeGraphicalFileList(*names, &looks, sw, cn);
+ fw->names = *names;
  wpe_file_looks_free(&looks);
- return(rows);
 }
 
 /**

@@ -40,7 +40,7 @@
 #  n. stat, lstat, fstatat, access or faccessat (their 64 spellings too) by
 #     name in a File Manager listing function: e_find_files, e_find_dir,
 #     e_find_open_folder, e_find_entry_is_*, e_find_look_row(s), e_file_info*,
-#     fm_folder_has_entries, WpeGraphicalFileList, WpeFileListRows.  An entry
+#     fm_folder_has_entries, WpeGraphicalFileList, WpeFileListFill.  An entry
 #     is looked at through the folder that was read, never by a joined path.
 #  h. WPE_READ_KIND_PIPE, anywhere outside we_read.c and we_read.h: the ask
 #     for a pipe is built inside the owner by wpe_read_load_open and nowhere
@@ -497,7 +497,7 @@ scan() {
       if (file != "we_fileop.c") count_call(m, "fdopendir", "r22c")
       count_call(m, "json_object_from_file|json_object_from_fd|gzopen|gzopen64|XrmGetFileDatabase", "r22e")
       count_call(m, "getline|getdelim", "r22f")
-      if (fn ~ /^(e_find_(files|dir|open_folder|entry_is_[a-z]+|look_rows?)|e_file_info[a-z_]*|fm_folder_has_entries|WpeGraphicalFileList|WpeFileListRows)$/)
+      if (fn ~ /^(e_find_(files|dir|open_folder|entry_is_[a-z]+|look_rows?)|e_file_info[a-z_]*|fm_folder_has_entries|WpeGraphicalFileList|WpeFileListFill)$/)
         count_call(m, "stat|lstat|fstatat|access|faccessat|eaccess|stat64|lstat64|fstatat64", "r22n")
       count_word(m, "WPE_READ_KIND_PIPE", "r22h")
       note_loaders(m)

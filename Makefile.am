@@ -2016,6 +2016,8 @@ test_grid_CFLAGS = $(TEST_CFLAGS)
 # tests/cluster.allow, which only shrinks.
 check_PROGRAMS += test_utf8_cluster
 TESTS += test_utf8_cluster tests/check-cluster.sh
+# A File Manager file list's rows and names are built together, in one function.
+TESTS += tests/check-file-list-owner.sh
 test_utf8_cluster_SOURCES = tests/test_utf8_cluster.c
 test_utf8_cluster_CFLAGS = $(TEST_CFLAGS)
 
@@ -2722,6 +2724,7 @@ EXTRA_DIST = \
   tests/test_buffer_cols.c \
   tests/test_glyph_ink.c \
   tests/check-cluster.sh \
+  tests/check-file-list-owner.sh \
   tests/cluster.allow \
   tests/test_grid_ncurses.py \
   tests/x11/test_grid.py \

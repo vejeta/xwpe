@@ -417,8 +417,12 @@ static void e_pr_list_row(FLWND *fw, int i, int from, int col)
                (char *)row + at, col, col, cut);
 }
 
+/* The most cells of the status row a name is fitted to. */
+#define E_FL_SAID_CELLS_WIDEST 300
+
 /**
- * e_fl_say_marked - Say the whole name of the marked row when its row cut it.
+ * e_fl_say_marked - Say the whole name of the marked row when its row cut it,
+ * and give the key hints back when it does not.
  * @fw: the list.
  *
  * What the user gets: a long name is drawn cut in its middle to keep the
@@ -427,13 +431,28 @@ static void e_pr_list_row(FLWND *fw, int i, int from, int col)
  */
 static void e_fl_say_marked(FLWND *fw)
 {
- const char *name;
+ static char said[WPE_PATH_SIZE];
+ const char *name = NULL;
+ char fitted[WPE_FIT_SIZE(E_FL_SAID_CELLS_WIDEST)];
+ int room = e_status_room();
 
- if(fw->names == NULL || fw->nf < 0 || fw->nf >= fw->names->anz)
+ if(fw->names != NULL && fw->nf >= 0 && fw->nf < fw->names->anz)
+  name = fw->names->name[fw->nf];
+ if(name != NULL && wpe_fit_cells(name) > E_FILE_INFO_WIDEST_CELLS)
+ {
+  /* A name wider than the row is cut in its middle, as the list cuts it. */
+  if(room > E_FL_SAID_CELLS_WIDEST)
+   room = E_FL_SAID_CELLS_WIDEST;
+  wpe_fit_path(fitted, sizeof fitted, name, room, 1);
+  WPE_FMT_SHOWN(said, "%s", fitted);
+  e_status_say_until_key(fw->f, said);
   return;
- name = fw->names->name[fw->nf];
- if(wpe_fit_cells(name) > E_FILE_INFO_WIDEST_CELLS)
-  e_status_say_until_key(fw->f, name);
+ }
+ /* Nothing marked, or a name the row shows whole: a name said before is no
+    longer true, and the key hints come back. */
+ if(said[0] != '\0' && e_status_drop_held_line(said) && fw->f && fw->f->fb)
+  e_pr_uul(fw->f->fb);              /* the list's own repaint refreshes the screen */
+ said[0] = '\0';
 }
 
 int e_pr_file_window(FLWND *fw, int c, int sw, int ft, int fz, int fs)
@@ -477,7 +496,7 @@ int e_pr_file_window(FLWND *fw, int c, int sw, int ft, int fz, int fs)
  }
  for (; i-fw->ia < fw->ye-fw->ya; i++)
   e_blk(fw->xe-fw->xa, fw->xa, fw->ya+i-fw->ia, ft);
- if (c && fw->df != NULL)
+ if (c)
   e_fl_say_marked(fw);
 #ifdef NEWSTYLE
  e_make_xrect(fw->xa, fw->ya, fw->xe-1, fw->ye-1, 1);
