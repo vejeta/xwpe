@@ -30,7 +30,7 @@
 int  wpe_wlsock_start(struct wl_display *d);
 void wpe_wlsock_stop(void);
 int  wpe_wlsock_wait_fd(struct wl_display *d);
-void wpe_wlsock_take(void);
+long wpe_wlsock_take(void);
 int  wpe_wlsock_read(struct wl_display *d);
 long wpe_wlsock_total(void);
 

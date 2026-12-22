@@ -288,6 +288,31 @@ def cpu_ticks(pid):
         return None
 
 
+def thread_blocked_mask(pid, name):
+    """The signals blocked in the thread of pid called @name, as the number
+    whose bit n - 1 is signal n, or None when the process has no such thread
+    (or the system shows no thread masks: Linux only)."""
+    if not has_procfs():
+        return None
+    base = os.path.join(PROC_ROOT, str(pid), "task")
+    try:
+        tids = os.listdir(base)
+    except OSError:
+        return None
+    for tid in tids:
+        try:
+            with open(os.path.join(base, tid, "comm")) as f:
+                if f.read().strip() != name:
+                    continue
+            with open(os.path.join(base, tid, "status")) as f:
+                for line in f:
+                    if line.startswith("SigBlk:"):
+                        return int(line.split(":", 1)[1].strip(), 16)
+        except OSError:
+            continue
+    return None
+
+
 def command_line(pid):
     """The command line of pid, its words joined by blanks, or None once it
     is gone.

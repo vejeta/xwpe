@@ -390,22 +390,27 @@ int wpe_wlsock_wait_fd(struct wl_display *d)
  * the bound go on.  Called BEFORE the delivery: an event read after it writes
  * the pipe again, so the worst case is one empty turn, never a sleep over a
  * waiting event.  A reader parked at the end stays parked.
+ * Return: the wire bytes the reader held since the last take (a floor), 0
+ * when no reader runs.
  */
-void wpe_wlsock_take(void)
+long wpe_wlsock_take(void)
 {
  int released;
+ long held;
 
  if (!S.running)
-  return;
+  return 0;
  pthread_mutex_lock(&g_lock);
  wlsock_empty(S.wake[WLSOCK_PIPE_READ]);
  S.wake_waiting = 0;
+ held = S.held;
  S.held = 0;
  released = S.parked_bound;
  S.parked_bound = 0;
  pthread_mutex_unlock(&g_lock);
  if (released)
   wlsock_nudge(S.nudge[WLSOCK_PIPE_WRITE]);
+ return held;
 }
 
 /**

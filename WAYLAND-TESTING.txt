@@ -55,6 +55,17 @@ t.c.ESV.  A second row does the same at a stop under the stand-in dbx, which
 must be told to quit and go.  The rows declare the loss and the exit
 (expect_display_loss, expect_exit(code=1)).
 
+The compositor's socket is read by one owner (we_wlsock.c): a reader thread
+beside the editor's own, and the editor's own read.  tests/test_wlsock.c (make
+check, and under the address, undefined and thread sanitizers in the --asan
+tier) runs it against a fake compositor on a socket pair.
+tests/wayland/test_socket_reader.py holds the editor where it opens a file
+(XWPE_UI_HOLD=file-open=<fifo>, with a trace on, the fifo made after the
+editor starts) and moves the pointer, types, or ends the compositor
+meanwhile; tests/x11/test_socket_reader.py is its X11 twin.  The BSDs were not
+measured: whether a descriptor sent with the bytes (the keymap) arrives
+through the reader is row W5 of test_wlsock, to be run there.
+
 Run it:
 
     tests/run-tests.sh --wayland

@@ -2160,6 +2160,18 @@ Changes
   by name, time or size, backwards or not, and files with equal times or
   sizes stay in the order of their names.
 
+* Under native Wayland xwpe no longer closes by itself while it opens a
+  large file or folder and the mouse moves.  The compositor's events
+  (pointer moves, keys, resizes) waited in a small buffer that nobody
+  emptied during the work, and a compositor whose buffer stays full ends the
+  connection.  A thread now takes them out of that buffer and the editor
+  applies them when the work is done, in order, as in the terminal.  Keys
+  you type meanwhile are kept and applied after it.  When the compositor
+  itself ends the connection, every key it had sent before is now counted
+  in the line that says how many typed keys were not applied; some were lost
+  without a word before.  Rows: tests/test_wlsock.c,
+  tests/wayland/test_socket_reader.py.
+
 * New `install.sh` at the top of the source tree: `sh install.sh` finds your
   package manager (apt, dnf, zypper, pacman, Homebrew, pkg, pkg_add or pkgin),
   prints every command it will run and which of them need sudo, asks, then

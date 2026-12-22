@@ -237,6 +237,23 @@ asan_run_unit() {
   ASAN_OPTIONS=detect_leaks=1 "$asan_src/$unit-asan"
 }
 
+# tsan_run_unit NAME CFLAGS LIBS SOURCES... - build one C unit with
+# ThreadSanitizer and run it: a data race between two threads of the editor
+# comes with a later change, not with the one that adds the thread.  Skipped
+# by name where the compiler has no ThreadSanitizer.
+tsan_run_unit() {
+  unit=$1; flags=$2; libs=$3; shift 3
+  if ! echo 'int main(void) { return 0; }' |
+       ${CC:-cc} -fsanitize=thread -x c - -o "$asan_src/tsan-probe" 2>/dev/null; then
+    echo "SKIP: $unit under ThreadSanitizer (this compiler has none)"
+    return 0
+  fi
+  # shellcheck disable=SC2086
+  ${CC:-cc} -std=gnu17 -g -O1 -fsanitize=thread -fno-omit-frame-pointer \
+     -include config.h -I. $flags "$@" -o "$asan_src/$unit-tsan" $libs &&
+  "$asan_src/$unit-tsan"
+}
+
 # asan_units - the units of the owner of a formatted text, of the assistant's
 # HTTP header and of the read owner, under the sanitizers.
 asan_units() {
@@ -262,6 +279,13 @@ asan_units() {
   if grep -q '^#define HAVE_WAYLAND 1' config.h; then
     asan_run_unit test_wlim "-D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600" \
        "-lxkbcommon -lncursesw -ltinfo" tests/test_wlim.c we_wlim.c we_keymap.c
+    # The owner of reading the Wayland socket runs a thread beside the
+    # editor's: under the address and undefined sanitizers, and under the
+    # thread sanitizer for the races a plain run cannot see.
+    asan_run_unit test_wlsock "-DWPE_WLSOCK_TEST_ENTRY" "-lwayland-client -pthread" \
+       tests/test_wlsock.c we_wlsock.c we_fdloop.c
+    tsan_run_unit test_wlsock "-DWPE_WLSOCK_TEST_ENTRY" "-lwayland-client -pthread" \
+       tests/test_wlsock.c we_wlsock.c we_fdloop.c
   fi
   if grep -q '^#define WPE_BUILT_X11 1' config.h; then
     asan_run_unit test_xim "-D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600 $(pkg-config --cflags xft x11)" \

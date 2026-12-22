@@ -291,6 +291,19 @@ as the ones that type Chinese, Japanese or Korean, is not used there yet: the
 compositor hands the keys to the server and xwpe does not ask for its
 text.  Start xwpe with @env{XWPE_BACKEND=x11} (it then runs under XWayland,
 where the server works as for any X program) to type with one.
+
+@item Several minutes of work with the mouse moving, under native Wayland
+@cindex Wayland, busy editor
+@cindex compositor ends the connection
+While xwpe works on one thing for a long time, such as opening a very large
+file or folder, a thread takes the compositor's events (the mouse, keys and
+resizes) out of the connection and keeps them for xwpe, which applies them
+when the work is done, in the order they came.  The thread keeps at most
+about four megabytes of them (several minutes of a mouse that moves
+constantly, using up to a few hundred megabytes of memory); past that the
+compositor's own buffer fills and it may end the connection.  xwpe then
+saves your text as it does whenever the compositor goes away.  Esc does not
+stop such work, on any display.
 @end table
 
 @section What the assistant's containment does not hold

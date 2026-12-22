@@ -572,6 +572,21 @@ static void e_edit_drop_fresh_line(FENSTER *f)
 }
 
 /**
+ * e_edit_hold_before_read - Let a test stop the editor just before it reads
+ * the text of a file it opens, the place where a large file or folder keeps
+ * the editor busy and the compositor's events wait in the socket.
+ *
+ * The hold is named "file-open" (XWPE_UI_HOLD=file-open=<fifo>, with a trace
+ * on); a user never sets it.
+ */
+static void e_paint_test_hold(const char *what);
+#define E_EDIT_FILE_OPEN_HOLD "file-open"
+static void e_edit_hold_before_read(void)
+{
+ e_paint_test_hold(E_EDIT_FILE_OPEN_HOLD);
+}
+
+/**
  * e_edit_open_refused - Did the read owner refuse the file of a window being
  * opened, so that the window must not open?
  * @reads: the window takes its text from a file (e_edit_reads_text);
@@ -1136,6 +1151,8 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
   e_use_editor_bar(f, f->blst);
  if (spec->is_view && !reads)
   e_buffer_mark_view(e_window_text(f));       /* a view the editor writes itself */
+ if (reads)
+  e_edit_hold_before_read();
  if (reads)
   fp = wpe_read_stream_open(complete_fname, &read_ask, &read_why);
  if (e_edit_open_refused(reads, &read_why))
@@ -1821,6 +1838,8 @@ static void e_paint_test_hold(const char *what)
 
  if (held || !e_paint_hold_matches(what, &fifo))
   return;
+ if (access(fifo, F_OK) != 0)
+  return;                    /* a test that makes its fifo later holds a later question */
  held = 1;
  wpe_ui_trace("hold %s", what);
  (void) wpe_test_hold_on_fifo(fifo, wpe_end_wake_fd(), wpe_end_requested);

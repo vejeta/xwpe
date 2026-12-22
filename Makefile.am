@@ -2763,6 +2763,8 @@ EXTRA_DIST = \
   tests/build-config-row.sh \
   tests/test_wlframe.c \
   tests/test_wlsock.c \
+  tests/wayland/test_socket_reader.py \
+  tests/x11/test_socket_reader.py \
   tests/wayland/test_grid.py \
   tests/wayland/test_surface_bound.py \
   tests/wayland/test_display_lost.py \

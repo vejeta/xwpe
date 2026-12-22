@@ -316,6 +316,10 @@ static int wl_key_press(xkb_keycode_t code);
 /* Does the shared loop watch the compositor connection (keys, pointer)? */
 static int g_wl_keyboard_watched = 0;
 
+/* The descriptor the loop was last told to watch for the compositor: the
+   reader's wake pipe, or the socket when no reader runs. */
+static int g_wl_watched_fd = -1;
+
 /* Set once the backend is published.  Before that a failed call keeps the
    old way out (the caller falls back to X11); after it a broken connection
    ends the editor through the lost-display owner. */
@@ -352,7 +356,9 @@ static void wl_drop_unapplied_input(void)
  * over what the read brought, even when the read found the connection
  * broken, so the keys among those events are counted if the loss follows.
  * The one place that reads the connection, for the serving loop and for a
- * failed flush alike.  A held key's repeat that came due is given last,
+ * failed flush alike.  It first tells the reader thread that it delivers now
+ * (before the delivery, so an event read meanwhile still wakes the next wait).
+ * A held key's repeat that came due is given last,
  * after the read, so a release that was already sent ends the repeat first.
  * Return: -1 when the connection is broken, else 0.
  */
@@ -360,7 +366,10 @@ static int wl_conn_read_deliver(void)
 {
  int broken = 0;
  int read_rc;
+ long held = wpe_wlsock_take();
 
+ if (held > 0)
+  wpe_ui_trace("wl reader held %ld bytes", held);
  do
  {
   if (wl_display_dispatch_pending(WpeWl.display) < 0)
@@ -2067,7 +2076,9 @@ static void wl_create_window(void)
 
 static void wl_teardown(void)
 {
- if (WpeWl.xkb_state)  xkb_state_unref(WpeWl.xkb_state);
+ wpe_wlsock_stop();            /* before the display is disconnected */
+ g_wl_watched_fd = -1;
+ if (WpeWl.xkb_state) xkb_state_unref(WpeWl.xkb_state);
  if (WpeWl.xkb_keymap) xkb_keymap_unref(WpeWl.xkb_keymap);
  wpe_wl_im_close();            /* its Compose table holds the context */
  if (WpeWl.xkb_ctx)    xkb_context_unref(WpeWl.xkb_ctx);
@@ -2530,8 +2541,15 @@ static int e_w_typed_take(int *key)
  */
 static void wl_watch_display(void)
 {
- g_wl_keyboard_watched = (e_fd_watch(wpe_wlsock_wait_fd(WpeWl.display), POLLIN, NULL, NULL,
-                                     "the keyboard") == 0);
+ int fd = wpe_wlsock_wait_fd(WpeWl.display);
+
+ if (g_wl_watched_fd >= 0 && g_wl_watched_fd != fd)
+ {
+  wpe_fd_del(g_wl_watched_fd);   /* the reader ended by itself: its pipe is no more */
+  wpe_ui_trace("wl reader ended, watching the socket");
+ }
+ g_wl_watched_fd = fd;
+ g_wl_keyboard_watched = (e_fd_watch(fd, POLLIN, NULL, NULL, "the keyboard") == 0);
 }
 
 /**
@@ -3137,6 +3155,8 @@ int WpeWaylandInit(int *argc, char **argv)
  WpeDisplayEnd     = e_w_display_end;
  WpeDisplayReleaseFromHandler = WpeNullFunction;   /* no terminal of the editor's to give back */
  g_wl_conn_armed = 1;   /* from here a broken connection ends the editor, saving first */
+ if (wpe_wlsock_start(WpeWl.display) != 0)
+  wpe_ui_trace("wl reader none");   /* the main thread is then the only reader */
  e_u_switch_screen = WpeZeroFunction;
  e_u_d_switch_out  = (int (*)(int))WpeZeroFunction;
  e_u_deb_out       = e_t_deb_out;

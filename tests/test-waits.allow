@@ -190,6 +190,7 @@ tests/wayland/conftest.py WS=15
 tests/wayland/test_ai_resize.py WS=3
 tests/wayland/test_clipboard.py WS=13
 tests/wayland/test_display_lost.py WD=1 WS=6
+tests/wayland/test_socket_reader.py WS=2
 tests/wayland/test_resize.py WS=4
 tests/wayland/test_resize_mouse.py WS=2
 tests/wayland/test_surface_bound.py WE=1 WS=6
