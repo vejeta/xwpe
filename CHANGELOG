@@ -58,11 +58,13 @@ Bugs fixed in 1.6.x:
 * Ctrl-K I with Tabstops 1 shifts no column, and now leaves the cursor where
   it was; it used to move the cursor to the start of the block's last line.
   Rows: tests/test_edit_model_followups.py.
-* Deleting or moving a block that starts at the first column of a wrapped row
-  left that line cut in two: its first rows stayed marked as going on, with an
-  empty row after them.  What is left of the line is now wrapped again as the
-  file reader would, so it is one row when it fits.  The file written was the
-  same.  Rows: tests/test_edit_model_followups.py.
+* Deleting a block that starts at the first column of a wrapped row left that
+  line cut in two: its first rows stayed marked as going on, with an empty row
+  after them.  What is left of the line is now wrapped again as the file
+  reader would, so it is one row when it fits.  The file written was the same.
+  Rows: tests/test_edit_model_followups.py, and
+  tests/test_edit_model_letters_kept.py, which checks that a move, a copy and
+  a delete keep every letter of the text.
 * Tab with auto-indent now lines up with the nearest line above that has text,
   as the manual says, in screen columns.  It used to compare a byte count with
   a column, so after a tab in the indent it put in blanks where a tab belongs,

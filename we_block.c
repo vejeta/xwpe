@@ -24,6 +24,9 @@ typedef struct
 
 /* What a block move or copy does to the lines, which decides where the
    block is marked afterwards. */
+/* A flag of the @kind of a block move: no undo record is reserved, and what
+   a cut leaves of a wrapped line is wrapped again (the user's own delete). */
+#define E_BLK_KIND_REWRAP        0x4000
 #define E_BLK_SHAPE_LINES        0   /* a block of several lines lands at the cursor */
 #define E_BLK_SHAPE_CHARS        1   /* a block inside one line lands at the cursor */
 #define E_BLK_SHAPE_REORDER      2   /* ... at another place of its own line */
@@ -61,6 +64,7 @@ typedef struct
  int step;              /* how its splices count for Ctrl-U: E_BUFFER_STEP_COVERED, the
                            record of a block copy or move replays them; E_BUFFER_STEP_NEW,
                            a paste over a selection, Undo gives the deleted text back */
+ int rewrap;            /* 1: a user's delete: the rest of a wrapped line wraps again */
  int replacing;         /* 1: a copy over a selection, from (y, x) to (sel_y, sel_x) */
  int sel_y, sel_x;      /* the end of the selection the copy replaces */
 } WpeBlockOp;
@@ -195,10 +199,13 @@ static BUFFER *e_blk_shell_new(BUFFER *b)
  * One Ctrl-U moves the lines back, with their breakpoints, and marks them
  * as the block again.  The record and the shell are taken before anything
  * moves, so a delete that could not be undone is not made.
+ * @rewrap: 1 for the user's own delete: what is left of a wrapped line is
+ * wrapped again.  The Undo of a block copy deletes the copy the same way and
+ * keeps the rows it is to give back as they are.
  * Return: E_BLOCK_MOVED, E_BLOCK_NOT_MOVED, or E_BLOCK_NOMEM with the text
  * as it was.
  */
-static int e_blk_delete_into_shell_now(FENSTER *f)
+static int e_blk_delete_into_shell_now(FENSTER *f, int rewrap)
 {
  BUFFER *b = e_window_text(f);
  BUFFER *bn;
@@ -214,7 +221,7 @@ static int e_blk_delete_into_shell_now(FENSTER *f)
  }
  rec->b = e_window_screen(f)->mark_begin;
  rec->u.pt = bn;
- r = e_move_block_covered(0, 0, b, bn, f, 0, NULL);
+ r = e_move_block_covered(0, 0, b, bn, f, rewrap ? E_BLK_KIND_REWRAP : 0, NULL);
  if (r != E_BLOCK_MOVED)
  {
   e_buffer_record_free(rec);
@@ -229,12 +236,12 @@ static int e_blk_delete_into_shell_now(FENSTER *f)
  * of memory: its record, its shell and its move all count.
  * Return: as e_blk_delete_into_shell_now.
  */
-static int e_blk_delete_into_shell(FENSTER *f)
+static int e_blk_delete_into_shell(FENSTER *f, int rewrap)
 {
  int r, fault;
 
  fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_MOVE);
- r = e_blk_delete_into_shell_now(f);
+ r = e_blk_delete_into_shell_now(f, rewrap);
  e_buffer_test_fault_leave(fault);
  return(r);
 }
@@ -331,7 +338,19 @@ static int e_blk_delete_in_line(BUFFER *b, SCHIRM *s)
  * Return: E_BLOCK_MOVED, E_BLOCK_NOT_MOVED (no block) or E_BLOCK_NOMEM;
  * it says nothing itself.
  */
+static int e_blk_delete_marked(FENSTER *f, int rewrap);
+
 int e_block_delete_marked(FENSTER *f)
+{
+ return(e_blk_delete_marked(f, 0));
+}
+
+/**
+ * e_blk_delete_marked - e_block_delete_marked, with @rewrap 1 for the user's
+ * own delete (Block > Delete, Cut): what is left of a wrapped line is wrapped
+ * again.  The Undo of a block copy passes 0.
+ */
+static int e_blk_delete_marked(FENSTER *f, int rewrap)
 {
  BUFFER *b = e_window_text(f);
  SCHIRM *s = e_window_screen(f);
@@ -343,7 +362,7 @@ int e_block_delete_marked(FENSTER *f)
  if (in_line)
   r = e_blk_delete_in_line(b, s);
  else
-  r = e_blk_delete_into_shell(f);
+  r = e_blk_delete_into_shell(f, rewrap);
  if (r == E_BLOCK_MOVED && !in_line)
   f->save = b->cn->maxchg + 1;
  sc_txt_1(f);
@@ -358,7 +377,7 @@ int e_blck_del(FENSTER *f)
  f = e_edit_window(f, wpe_action_name(WPE_ACT_BLOCK_DELETE));
  if (f == NULL || e_blk_refuse_unmarked(f))
   return(0);
- if (e_block_delete_marked(f) == E_BLOCK_NOMEM)
+ if (e_blk_delete_marked(f, 1) == E_BLOCK_NOMEM)
   wpe_buffer_say_nomem(e_window_text(f), "the block deletion");
  return(0);
 }
@@ -846,6 +865,8 @@ static void e_blk_op_begin(WpeBlockOp *op, SCHIRM *s, BUFFER *bv, BUFFER *bz, in
 {
  memset(op, 0, sizeof(*op));
  op->step = E_BUFFER_STEP_COVERED;
+ op->rewrap = (kind & E_BLK_KIND_REWRAP) != 0;
+ kind &= ~E_BLK_KIND_REWRAP;
  e_buffer_txn_begin(&op->t);
  e_blk_of(s, &op->k);
  if (!e_blk_marks_on_glyphs(bv, &op->k))
@@ -1136,17 +1157,18 @@ static int e_blk_move_whole(WpeBlockOp *op, int row_from, int n, int row_to)
 
 /**
  * e_blk_soft_rows_above - How many soft-wrapped rows above the first row of
- * the block of @op go on into it, at most WPE_BLK_SOFT_ABOVE_MAX; none when
- * the block is dropped in its own buffer at or above its last row.
+ * the block of @op go on into it, at most WPE_BLK_SOFT_ABOVE_MAX; none
+ * unless the block is the user's own delete.  A move or a copy to a place of
+ * the text, a paste and every replay (the Undo of a copy deletes the copy
+ * the same way) keep the splices they always had, since a replay gives rows
+ * back as they were and a drop lands in rows the rewrite would take.
  */
 static int e_blk_soft_rows_above(const WpeBlockOp *op)
 {
  BUFFER *b = op->bv;
  int n = 0, r = op->k.kay;
 
- /* a block dropped in its own buffer above itself lands in rows the
-    rewrite would take: those rows stay as they are */
- if (op->bz == op->bv && op->y <= op->k.key)
+ if (!op->rewrap)
   return(0);
  while (n < WPE_BLK_SOFT_ABOVE_MAX && r > 0 && wpe_row_has(b, r) &&
         wpe_row_byte(b, r - 1, wpe_row_len(b, r - 1)) == '\0')
