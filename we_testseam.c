@@ -547,6 +547,29 @@ const char *wpe_test_fault_name(WpeTestFault id)
 }
 
 /**
+ * wpe_test_hold_open - Open the fifo of a hold the way POSIX defines: once for
+ * reading, then once for writing.
+ * @path: the fifo; @keeper: receives the writing descriptor, -1 when it could
+ * not be opened.
+ *
+ * POSIX leaves a fifo opened for reading and writing in one open undefined.
+ * Opened twice, the editor is a writer itself (the reading one never reads as
+ * hung up) by two defined opens: the reading open without blocking, then the
+ * writing open without blocking, which succeeds because a reader exists.
+ * Return: the reading descriptor, or -1 when it cannot be opened.
+ */
+int wpe_test_hold_open(const char *path, int *keeper)
+{
+ int fd = open(path, O_RDONLY | O_NONBLOCK);
+
+ *keeper = -1;
+ if (fd < 0)
+  return -1;
+ *keeper = open(path, O_WRONLY | O_NONBLOCK);
+ return fd;
+}
+
+/**
  * wpe_test_hold_on_fifo - Stop the editor until a test writes into a fifo,
  * or until the editor is asked to end.
  * @path: the fifo a test named in its own environment.
@@ -555,7 +578,8 @@ const char *wpe_test_fault_name(WpeTestFault id)
  * NULL.
  *
  * The one hold on a fifo, for the assistant's test backend and for the
- * editor's questions.  The fifo is opened for reading and writing, so the
+ * editor's questions.  The fifo is opened for reading and for writing
+ * (wpe_test_hold_open), so the
  * editor is itself a writer: poll() then never reports its hang-up, which a
  * fifo opened for reading alone does on a system that reports one no writer
  * has opened yet (POSIX poll sets POLLHUP when the last writer has closed
@@ -570,9 +594,9 @@ int wpe_test_hold_on_fifo(const char *path, int wake_fd, int (*end_requested)(vo
 {
  struct pollfd p[2];
  nfds_t n = 1;
- int fd, rc;
+ int fd, keeper, rc;
 
- fd = open(path, O_RDWR | O_NONBLOCK);
+ fd = wpe_test_hold_open(path, &keeper);
  if (fd < 0)
   return -1;
  p[0].fd = fd;
@@ -588,6 +612,8 @@ int wpe_test_hold_on_fifo(const char *path, int wake_fd, int (*end_requested)(vo
   rc = poll(p, n, -1);
  } while (rc < 0 && errno == EINTR);
  close(fd);
+ if (keeper >= 0)
+  close(keeper);
  return 0;
 }
 

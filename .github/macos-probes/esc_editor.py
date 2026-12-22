@@ -8,6 +8,7 @@ the file.  Prints facts and always exits 0.
 
 Run with the suite's interpreter, WPE_BIN set, from any folder.
 """
+import itertools
 import os
 import sys
 import tempfile
@@ -15,8 +16,9 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests"))
 
-GAPS_S = (0.0, 0.005, 0.015, 0.025, 0.035, 0.045)
-REPEATS = 8
+GAPS_S = (0.0, 0.015, 0.025, 0.045)     # a smaller sweep: it must end within the runner's limit
+REPEATS = 4
+RUN_NUMBER = itertools.count()
 MENU_WORD = "Adjust Colors"
 TYPED_WORD = "oline one"
 
@@ -33,13 +35,15 @@ def read_trace(path):
 def one_run(folder, gap_s):
     """(what the screen showed, the editor's key trace) for one pair."""
     from wpe_driver import WpeSession
-    with WpeSession(folder, "line one\nline two\n", filename="t.c") as w:
+    trace_path = os.path.join(folder, "ui-%d.trace" % next(RUN_NUMBER))
+    with WpeSession(folder, "line one\nline two\n", filename="t.c",
+                    env_extra={"XWPE_UI_TRACE": trace_path}) as w:
         os.write(w.master_fd, b"\x1b")
         time.sleep(gap_s)              # the gap under test, not a wait
         os.write(w.master_fd, b"o")
         w._drain(1.0)
         text = "\n".join(w.display(drain=0))
-        trace = read_trace(w.ui_trace)
+        trace = read_trace(trace_path)
     if MENU_WORD in text:
         return "menu", trace
     if TYPED_WORD in text:

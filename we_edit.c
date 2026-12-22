@@ -1722,6 +1722,7 @@ static int e_paint_hold_matches(const char *what, const char **fifo)
 #define E_PAINT_HOLD_WATCH_SUFFIX "-quiet"
 #define E_PAINT_HOLD_DRAIN        16   /* bytes a test writes to release it; read and thrown away */
 static void (*e_paint_hold_released)(void);
+static int e_paint_hold_keeper = -1;   /* the watched hold's writing end, kept open */
 
 /**
  * e_paint_hold_watch_matches - Does the test hold name this question with the watched suffix?
@@ -1758,6 +1759,9 @@ static void e_paint_hold_watch_on_fifo(int fd, void *data)
   drain[0] = 0;
  wpe_fd_del(fd);
  close(fd);
+ if (e_paint_hold_keeper >= 0)
+  close(e_paint_hold_keeper);
+ e_paint_hold_keeper = -1;
  e_paint_hold_released = NULL;
  if (released)
   (*released)();
@@ -1780,14 +1784,17 @@ int wpe_paint_hold_watch(const char *what, void (*released)(void))
 
  if (!e_paint_hold_watch_matches(what, &fifo))
   return(0);
- /* Read and write, as the one hold on a fifo (we_testseam.c) opens it: the
-    editor is then a writer itself and the fifo never reads as hung up. */
- fd = open(fifo, O_RDWR | O_NONBLOCK);
+ /* Opened as the one hold on a fifo (we_testseam.c) opens it, for reading and
+    then for writing: the editor is a writer itself and the fifo never reads
+    as hung up. */
+ fd = wpe_test_hold_open(fifo, &e_paint_hold_keeper);
  if (fd < 0)
   return(0);
  if (wpe_fd_add(fd, POLLIN, e_paint_hold_watch_on_fifo, NULL) != 0)
  {
   close(fd);
+  if (e_paint_hold_keeper >= 0)
+   close(e_paint_hold_keeper);
   return(0);
  }
  e_paint_hold_released = released;

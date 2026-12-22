@@ -217,6 +217,11 @@ char *wpe_test_seams_reason_line(char *buf, size_t size, const char *program,
     opened.  See we_testseam.c. */
 int  wpe_test_hold_on_fifo(const char *path, int wake_fd, int (*end_requested)(void));
 
+/** Open a hold's fifo twice, as POSIX defines: for reading, then for writing
+    (@keeper), so the editor is a writer and the reading descriptor, the return
+    value, never reads as hung up.  -1 when the fifo cannot be opened. */
+int  wpe_test_hold_open(const char *path, int *keeper);
+
 /** The lines a trace should carry for this run: the n-th line (from 0), or
     NULL after the last.  With the guard off they name each seam variable
     that was present and ignored; with it on they say the fault and the
