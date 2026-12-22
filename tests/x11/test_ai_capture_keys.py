@@ -16,7 +16,6 @@ without a screenshot search, so the click row asserts that the click was acted o
 went to the text although the pointer ended on the menu bar), not the cell.  Self-skips if the graphical
 harness or --enable-ai is missing.
 """
-import errno
 import os
 import pathlib
 import subprocess
@@ -26,6 +25,7 @@ from build_config import requires_gui
 from conftest import wait_for
 import gui_owner
 import host_git
+from wpe_driver import release_fifo_hold
 from test_ai_contain_d185_hooks import SLOW
 
 TRACE_NAME = "../capk-ai.trace"
@@ -109,15 +109,7 @@ def _start_commit_held(xwpe, row):
 
 def _let_go(row):
     """Open the hold's fifo for writing: the held editor reads it and goes on."""
-    def open_writer():
-        try:
-            return os.open(row.fifo, os.O_WRONLY | os.O_NONBLOCK)
-        except OSError as e:
-            if e.errno == errno.ENXIO:
-                return None
-            raise
-    fd = wait_for(open_writer, "the held editor to read its fifo", WAIT_S, state_fn=row.state)
-    os.close(fd)
+    release_fifo_hold(row.fifo, WAIT_S, state_fn=row.state)
     wait_for(lambda: gui_owner.box_open_line(gui_owner.HOOKS_BOX) in row.ai(), "the hooks' box", WAIT_S,
              state_fn=row.state)
 

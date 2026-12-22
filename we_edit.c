@@ -11,6 +11,7 @@
 #include "makro.h"
 #include "we_fdloop.h"
 #include "we_click.h"
+#include "we_testseam.h"   /* the one hold on a fifo */
 #include "we_buffer.h"
 #include "we_thumb.h"    /* where a scrollbar's thumb is, from the view */
 #include "we_page.h"     /* where the view goes on PgUp and PgDn */
@@ -1698,7 +1699,6 @@ static void e_paint_box_opens(void)
 #define E_PAINT_HOLD_ENV   "XWPE_UI_HOLD"
 #define E_PAINT_HOLD_TRACE_ENV "XWPE_UI_TRACE"
 #define E_PAINT_HOLD_SEP   '='
-#define E_PAINT_HOLD_WATCHED 2   /* the fifo and the end-request pipe */
 
 /**
  * e_paint_hold_matches - Does the test hold name this question?
@@ -1780,7 +1780,9 @@ int wpe_paint_hold_watch(const char *what, void (*released)(void))
 
  if (!e_paint_hold_watch_matches(what, &fifo))
   return(0);
- fd = open(fifo, O_RDONLY | O_NONBLOCK);
+ /* Read and write, as the one hold on a fifo (we_testseam.c) opens it: the
+    editor is then a writer itself and the fifo never reads as hung up. */
+ fd = open(fifo, O_RDWR | O_NONBLOCK);
  if (fd < 0)
   return(0);
  if (wpe_fd_add(fd, POLLIN, e_paint_hold_watch_on_fifo, NULL) != 0)
@@ -1793,60 +1795,26 @@ int wpe_paint_hold_watch(const char *what, void (*released)(void))
 }
 
 /**
- * e_paint_hold_wait - Wait for the test's writer on a fifo, or for the end.
- * @fd: the fifo, open for reading without blocking.
- *
- * A held editor still ends on SIGTERM or SIGHUP: the end-request pipe is
- * watched beside the fifo, and nothing waits for a time.
- */
-static void e_paint_hold_wait(int fd)
-{
- struct pollfd p[E_PAINT_HOLD_WATCHED];
- nfds_t n = 1;
- int rc;
-
- p[0].fd = fd;
- p[0].events = POLLIN;
- if (wpe_end_wake_fd() >= 0)
- {
-  p[1].fd = wpe_end_wake_fd();
-  p[1].events = POLLIN;
-  n = E_PAINT_HOLD_WATCHED;
- }
- do
- {
-  if (wpe_end_requested())
-   return;
-  rc = poll(p, n, -1);
- }
- while (rc < 0 && errno == EINTR);
-}
-
-/**
  * e_paint_test_hold - Let a test stop the editor just before a question's
  * first read, so it can type ahead of the box by order of events.
  * @what: the question's name.
  *
  * Under X11 and Wayland the key that opens a box and the key that would
  * answer it are two events with nothing between them and the box's first
- * read; this stops the editor there, once, until the test opens the fifo.
+ * read; this stops the editor there, once, until the test writes a byte into
+ * the fifo (wpe_test_hold_on_fifo).
  * The trace says "hold <what>" first.  A user never sets the variables.
  */
 static void e_paint_test_hold(const char *what)
 {
  static int held;
  const char *fifo;
- int fd;
 
  if (held || !e_paint_hold_matches(what, &fifo))
   return;
  held = 1;
  wpe_ui_trace("hold %s", what);
- fd = open(fifo, O_RDONLY | O_NONBLOCK);
- if (fd < 0)
-  return;
- e_paint_hold_wait(fd);
- close(fd);
+ (void) wpe_test_hold_on_fifo(fifo, wpe_end_wake_fd(), wpe_end_requested);
 }
 
 /**

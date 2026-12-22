@@ -33,6 +33,7 @@
 #include "we_ai_http.h"
 #include "we_ai_wait.h"  /* the one wait of the assistant for a command it ran for itself */
 #include "we_fmt.h"
+#include "we_testseam.h"     /* the one hold on a fifo for the test backend */
 #include "we_traceline.h"    /* the assistant's trace lines: the one trace writer */
 #include "we_ai_path.h"     /* a kept result is read back through the read owner */
 #include "we_ai_toolread.h"  /* the size of one window of lines */
@@ -4459,43 +4460,6 @@ static int ai_mock_delay_ms(void)
 }
 
 /**
- * ai_mock_hold_wait - Wait for the test's writer on the hold's fifo, unless
- * the editor is asked to end.
- * @fd: the fifo, opened for reading and writing.
- *
- * A held editor still ends on SIGTERM or SIGHUP: the wait watches the
- * end-request pipe beside the fifo, so the signal wakes it at once and the fd
- * loop then saves and ends.  A signal that interrupts the poll (a resize) is
- * no end and the wait goes on.  A byte the test writes is what releases the
- * hold; nothing here waits for a time.  The fifo is held open for writing by
- * the editor itself, so it has a writer from the start and poll never reports
- * its hang-up: a fifo opened for reading alone reads as "hung up" at once on
- * a system that reports the hang-up of a fifo no writer has opened yet
- * (POSIX poll: POLLHUP is set when the last writer has closed, and says
- * nothing of a fifo that never had one), which would end the hold before it
- * began.
- */
-static void ai_mock_hold_wait(int fd)
-{
- struct pollfd p[2];
- nfds_t n = 1;
- int rc;
-
- p[0].fd = fd;
- p[0].events = POLLIN;
- if (wpe_end_wake_fd() >= 0) {
-  p[1].fd = wpe_end_wake_fd();
-  p[1].events = POLLIN;
-  n = 2;
- }
- do {
-  if (wpe_end_requested())
-   return;
-  rc = poll(p, n, -1);
- } while (rc < 0 && errno == EINTR);
-}
-
-/**
  * wpe_ai_mock_hold - Let a test hold the editor at a named point.
  * @point: where the editor is ("review", "approve", "write"), a string
  * literal: it is kept to hold each point once.
@@ -4513,7 +4477,7 @@ void wpe_ai_mock_hold(const char *point)
  static const char *done[3];                 /* the callers' literals */
  const char *spec = getenv("XWPE_AI_MOCK_HOLD");
  size_t plen = point ? strlen(point) : 0;
- int fd, slot;
+ int slot;
 
  if (e_ai_backend != WPE_AI_MOCK || !spec || !plen)
   return;
@@ -4526,11 +4490,7 @@ void wpe_ai_mock_hold(const char *point)
  if (slot < 3)
   done[slot] = point;
  wpe_ai_trace("mock hold %s", point);
- fd = open(spec + plen + 1, O_RDWR | O_NONBLOCK);
- if (fd < 0)
-  return;
- ai_mock_hold_wait(fd);
- close(fd);
+ (void) wpe_test_hold_on_fifo(spec + plen + 1, wpe_end_wake_fd(), wpe_end_requested);
 }
 
 /**

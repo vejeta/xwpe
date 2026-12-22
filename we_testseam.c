@@ -6,6 +6,9 @@
  * run on a value it cannot read.
  */
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -541,6 +544,51 @@ const char *wpe_test_fault_name(WpeTestFault id)
  if ((int)id < 0 || (int)id >= WPE_TEST_FAULT_COUNT)
   return "none";
  return seam_names[id];
+}
+
+/**
+ * wpe_test_hold_on_fifo - Stop the editor until a test writes into a fifo,
+ * or until the editor is asked to end.
+ * @path: the fifo a test named in its own environment.
+ * @wake_fd: the descriptor that becomes readable when the editor is asked to
+ * end (SIGTERM, SIGHUP), or -1; @end_requested: says whether it was asked, or
+ * NULL.
+ *
+ * The one hold on a fifo, for the assistant's test backend and for the
+ * editor's questions.  The fifo is opened for reading and writing, so the
+ * editor is itself a writer: poll() then never reports its hang-up, which a
+ * fifo opened for reading alone does on a system that reports one no writer
+ * has opened yet (POSIX poll sets POLLHUP when the last writer has closed
+ * and says nothing of a fifo that never had one), and the hold would end
+ * before it began.  A byte the test writes is what lets the editor go on.
+ * A signal that interrupts the wait (a resize) is no end.  Nothing waits for
+ * a time.
+ * Return: 0 when released or asked to end, -1 when the fifo cannot be opened
+ * (nothing held).
+ */
+int wpe_test_hold_on_fifo(const char *path, int wake_fd, int (*end_requested)(void))
+{
+ struct pollfd p[2];
+ nfds_t n = 1;
+ int fd, rc;
+
+ fd = open(path, O_RDWR | O_NONBLOCK);
+ if (fd < 0)
+  return -1;
+ p[0].fd = fd;
+ p[0].events = POLLIN;
+ if (wake_fd >= 0) {
+  p[1].fd = wake_fd;
+  p[1].events = POLLIN;
+  n = 2;
+ }
+ do {
+  if (end_requested && end_requested())
+   break;
+  rc = poll(p, n, -1);
+ } while (rc < 0 && errno == EINTR);
+ close(fd);
+ return 0;
 }
 
 /**

@@ -33,7 +33,6 @@ drop takes that slot first).  The poll runs only inside a click or drag loop,
 and every hold stops the editor inside the agent's run, where none is active.
 Run: tests/.venv/bin/python -m pytest -q tests/test_question_typeahead.py
 """
-import errno
 import fcntl
 import os
 import struct
@@ -51,7 +50,7 @@ from edit_model.oracle import ENTER, F2, EditSession, alt, ctrl  # noqa: E402
 from gui_owner import wait_for  # noqa: E402
 import host_git  # noqa: E402
 from host_tools import needs  # noqa: E402
-from wpe_driver import WPE_BIN  # noqa: E402
+from wpe_driver import WPE_BIN, release_fifo_hold  # noqa: E402
 
 ORIG = "int main(void){return 0;}\n"
 RUN_REPLY = "TOOL write_file made.txt\nnew\n@@END@@TURN@@DONE made it"
@@ -67,7 +66,6 @@ PASTE_BEGIN, PASTE_END = "\033[200~", "\033[201~"
 IGNORED_KEYS = ("[AI] keys typed before this", "question were ignored")
 IGNORED_PASTE = ("[AI] pasted text ignored:", "answer the question first")
 KEYS_FIRST_ROW = "answer the review first:"
-RELEASE_BYTE = b"r"      # what lets the held editor go on
 STATE_TAIL_BYTES = 1500  # how much of each trace a timeout shows
 
 
@@ -191,16 +189,7 @@ class Held:
         self.wait(lambda: text in self.screen(), "the screen to show %r" % text)
 
     def release(self):
-        def open_writer():
-            try:
-                return os.open(self.fifo, os.O_WRONLY | os.O_NONBLOCK)
-            except OSError as e:
-                if e.errno == errno.ENXIO:
-                    return None
-                raise
-        fd = wait_for(open_writer, "the held editor to read its fifo", WAIT_S)
-        os.write(fd, RELEASE_BYTE)
-        os.close(fd)
+        release_fifo_hold(self.fifo, WAIT_S, state_fn=self.state)
 
     def question(self, what):
         """Wait for the dump that says a question of that name waits."""

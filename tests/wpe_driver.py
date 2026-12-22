@@ -734,6 +734,33 @@ def _rest_of_turn(session, started, turn_s=TURN_S):
         time.sleep(left)
 
 
+RELEASE_BYTE = b"r"        # what lets a held editor go on
+HOLD_READ_WAIT_S = 20
+
+
+def release_fifo_hold(fifo, tmo=HOLD_READ_WAIT_S, state_fn=None):
+    """Let an editor held on @fifo (XWPE_AI_MOCK_HOLD, XWPE_UI_HOLD) go on.
+
+    The editor opens the fifo for reading and writing and waits for a byte
+    (we_testseam.c, wpe_test_hold_on_fifo), so the one way to release it is
+    here: wait for it to have the fifo open (a writer's open fails with ENXIO
+    until a reader has it), write a byte, close.  Every row that holds an
+    editor on a fifo releases it by this."""
+    def open_writer():
+        try:
+            return os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as err:
+            if err.errno == errno.ENXIO:
+                return None
+            raise
+    fd = gui_owner.wait_for(open_writer, "the held editor to read its fifo", tmo,
+                            state_fn=state_fn)
+    try:
+        os.write(fd, RELEASE_BYTE)
+    finally:
+        os.close(fd)
+
+
 def wait_until(session, ready, tmo=12, what="the awaited state",
                turn_s=TURN_S):
     """Drain the editor, one turn at a time (0.4 s unless @turn_s is
@@ -1920,9 +1947,22 @@ class WpeSession(procinfo.ChildAsker):
         written to the pty as given: no keyboard layer lies between the
         harness and the editor, on any system."""
         for k in keys:
-            os.write(self.input_fd, typed_bytes(k, self.typing_codec))
+            self._write_key(k)
             self._drain(delay)
         return self
+
+    def _write_key(self, key):
+        """Write one key's bytes to the editor's terminal.  A key longer than
+        a chunk (a path typed past a field) goes as a paste, written as the
+        editor's terminal takes it with its output read meanwhile: one blocking
+        write of more than the terminal's input queue holds (macOS keeps about
+        1 KB, Linux about 20) waits for an editor that waits for its own output
+        to be read, and the row hangs past its budget."""
+        data = typed_bytes(key, self.typing_codec)
+        if len(data) <= PASTE_CHUNK:
+            os.write(self.input_fd, data)
+            return
+        self.paste(key, lambda: None)
 
     def burst(self, *keys, delay=0.45):
         """Send every key in ONE write, with no drain between them, then

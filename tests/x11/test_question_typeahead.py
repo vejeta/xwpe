@@ -26,13 +26,13 @@ graphical harness cannot read without a screenshot search.
 Self-skips if the graphical harness is missing; the assistant rows also need
 --enable-ai.
 """
-import errno
 import os
 import re
 
 import pytest
 from build_config import requires_gui
 from conftest import wait_for
+from wpe_driver import release_fifo_hold
 
 WAIT_S = 20.0
 AI_TRACE = "ai.trace"            # relative: the editor runs in the row's folder
@@ -97,15 +97,7 @@ class Held:
                  "the editor to stop at the %s hold" % point, WAIT_S)
 
     def release(self):
-        def open_writer():
-            try:
-                return os.open(self.fifo, os.O_WRONLY | os.O_NONBLOCK)
-            except OSError as e:
-                if e.errno == errno.ENXIO:
-                    return None
-                raise
-        fd = wait_for(open_writer, "the held editor to read its fifo", WAIT_S)
-        os.close(fd)
+        release_fifo_hold(self.fifo, WAIT_S)
 
     def dropped(self, what):
         """How many presses the question @what ignored, once it settled."""

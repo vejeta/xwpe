@@ -211,6 +211,12 @@ char *wpe_test_seams_reason_line(char *buf, size_t size, const char *program,
                                  const char *variable, const char *text,
                                  WpeTestFaultParse reason);
 
+/** Stop the editor until a test writes into the fifo at @path, or the editor
+    is asked to end (@wake_fd readable, or @end_requested true): the one hold
+    on a fifo.  0 when it was held and let go, -1 when the fifo cannot be
+    opened.  See we_testseam.c. */
+int  wpe_test_hold_on_fifo(const char *path, int wake_fd, int (*end_requested)(void));
+
 /** The lines a trace should carry for this run: the n-th line (from 0), or
     NULL after the last.  With the guard off they name each seam variable
     that was present and ignored; with it on they say the fault and the
