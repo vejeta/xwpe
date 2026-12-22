@@ -1,6 +1,5 @@
 """Probe rows for the write in place and the folder's say."""
 import os
-import time
 
 import pytest
 
@@ -57,7 +56,7 @@ def test_in_place_stopped(tmp_path, at):
           {n: len(read(os.path.join(d, n))) for n in os.listdir(d)}, "whole", _whole(d))
     print(_box(shown))
     for n in os.listdir(d):                 # the next start is tomorrow
-        os.utime(os.path.join(d, n), (time.time() - 90000,) * 2)
+        os.utime(os.path.join(d, n), (0, 0))
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
         print("START", screen(s, 0.6))
     print("after the next start", sorted(os.listdir(d)), "whole", _whole(d))

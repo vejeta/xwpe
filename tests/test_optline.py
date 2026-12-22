@@ -12,7 +12,6 @@ import json
 import os
 import stat
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -638,8 +637,8 @@ def test_a_side_file_of_a_dead_editor_is_removed_and_no_other_name_is(tmp_path):
     for name in (dead, alive, decoy, other, young):
         with open(name, "w") as fh:
             fh.write("[General]\nTab : 99\n")
-    _age(dead, 7200)
-    _age(alive, 7200)
+    _age(dead)
+    _age(alive)
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
         _save_ok(s)
     left = sorted(os.listdir(cfg))
@@ -649,11 +648,10 @@ def test_a_side_file_of_a_dead_editor_is_removed_and_no_other_name_is(tmp_path):
     assert "Tab : 99" not in persist.read_xwperc(home)
 
 
-def _age(path, seconds):
-    """Make a file look @seconds old: a side file of the last minutes may be
+def _age(path):
+    """Make a file look old (dated 1970): a side file of the last minutes may be
     an editor's in a container, and the sweep leaves it."""
-    then = time.time() - seconds
-    os.utime(path, (then, then))
+    os.utime(path, (0, 0))
 
 
 # @scenario SC-optline-49
@@ -664,7 +662,7 @@ def test_a_kept_copy_is_never_swept_and_the_start_says_it(tmp_path):
     kept = os.path.join(cfg, "xwperc.xwpe-kept.2147483000.0")
     with open(kept, "w") as fh:
         fh.write("[General]\nTab : 77\n")
-    _age(kept, 7200)
+    _age(kept)
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
         start = _screen(s, drain=0.6)
         s.key("\r", delay=0.5)
@@ -685,7 +683,7 @@ def test_a_side_file_beside_the_target_of_a_link_goes(tmp_path):
     old = real + ".xwpe-new.2147483000.0"
     with open(old, "w") as fh:
         fh.write("x\n")
-    _age(old, 7200)
+    _age(old)
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
         _save_ok(s)
     assert not os.path.exists(old), os.listdir(os.path.dirname(real))

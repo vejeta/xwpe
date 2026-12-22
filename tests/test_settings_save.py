@@ -153,28 +153,6 @@ def test_mode_kept(tmp_path, mode):
     assert stat.S_IMODE(os.stat(p).st_mode) == mode
 
 
-def test_private_from_its_first_byte(tmp_path):
-    """The side file of a private options file is never readable by others."""
-    home = str(tmp_path / "home")
-    persist.write_xwperc(home, RC)
-    p = persist.xwperc_path(home)
-    os.chmod(p, 0o600)
-    log = tmp_path / "st"
-    import subprocess
-    import time
-    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
-        tr = subprocess.Popen(["strace", "-f", "-o", str(log), "-e",
-                               "trace=openat,open,fchmod,chmod,fchmodat,write,rename,renameat,fsync,unlink",
-                               "-p", str(s.proc.pid)], stderr=subprocess.DEVNULL)
-        time.sleep(1.0)
-        save(s)
-        tr.terminate()
-        tr.wait()
-    for ln in log.read_text().splitlines():
-        if "xwperc" in ln or "sync" in ln or "chmod" in ln:
-            print(ln[:200])
-
-
 def test_leftover_side_file_that_is_a_link(tmp_path):
     """A name the save uses for its side file is already there, as a link."""
     home = str(tmp_path / "home")
