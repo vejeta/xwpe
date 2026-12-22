@@ -481,9 +481,12 @@ thirteenth fails for another reason), so the separate layer that once kept
 them out of the gate is gone.
 
 `tests/.venv/bin/python tests/harness/harness.py check` is the drift guard. It
-reports a manifest id whose test no longer collects
-and a `tests/**/test_ai_*.py` file that is in no manifest
-and not listed in `tests/harness/UNMAPPED.txt`. Run it with the interpreter the
+reports a manifest id whose test no longer collects,
+a `tests/**/test_ai_*.py` file that is in no manifest
+and not listed in `tests/harness/UNMAPPED.txt`, and a scenario tag of a row
+file (a Python row, a C unit or a shell checker) that no manifest claims and
+whose file is not counted in `tests/harness/UNCLAIMED.txt`, where a count may
+only fall. Run it with the interpreter the
 suite uses, because a `python3` without pyte collects nothing and every row then
 reads as drift.
 
