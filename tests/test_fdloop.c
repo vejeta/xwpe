@@ -1375,6 +1375,102 @@ static int test_close_when_written_sends_every_byte_then_end_of_file(void)
  return 0;
 }
 
+#define SLOW_START_MS 20000L   /* a child that reads nothing for longer than the clipboard allows */
+#define BOUND_IDLE_MS 15000L
+
+/* Bring the bound of a queue handed over with one to its end, as if its
+ * reader had been silent that long: the loop's next poll then acts on it,
+ * without the test sleeping. */
+static void bound_due_now(int fd)
+{
+ wpe_fd_writer *w = wpe_fd_writer_find(fd);
+
+ if (w)
+  w->abandon_due_ms = wpe_clock_ms();
+}
+
+/* A child that starts slowly (a JVM, an engine on a loaded machine) reads
+ * nothing for longer than the clipboard's bound and still gets everything
+ * and then the end of file, when its queue was handed over without a bound.
+ * Red when the loop drops every handed-over queue after a silence. */
+static int test_a_slow_child_handed_over_without_a_bound_gets_all_its_input(void)
+{
+ int p[2];
+ long fill = full_pipe(p);
+ char got[64];
+ int r;
+
+ if (fill <= 0) return 1;
+ if (wpe_fd_write(p[1], "last\n", 5, WRITE_WHAT, WRITE_ENDS) != WPE_FD_WRITE_QUEUED)
+ { printf("FAIL: not queued\n"); return 1; }
+ r = wpe_fd_close_when_written(p[1]);
+ if (r != 1) { printf("FAIL: not handed to the loop (%d)\n", r); return 1; }
+ wpe_fd_writer_find(p[1])->stall_due_ms = wpe_clock_ms() - SLOW_START_MS;
+ bound_due_now(p[1]);
+ wpe_fd_poll(0);
+ if (fcntl(p[1], F_GETFD) < 0)
+ { printf("FAIL: the input of a child that had not started reading was dropped\n"); return 1; }
+ if (drain_bytes(p[0], fill) != 0) return 1;
+ wpe_fd_poll(0);
+ read_now(p[0], got, sizeof got);
+ if (strcmp(got, "last\n"))
+ { printf("FAIL: the slow child read \"%s\", not the last bytes\n", got); return 1; }
+ if (!writer_closed(p[0]))
+ { printf("FAIL: no end of file after the last byte\n"); close(p[1]); close(p[0]); return 1; }
+ close(p[0]);
+ return 0;
+}
+
+/* A queue handed over with a bound is dropped and its descriptor closed once
+ * the reader has taken no byte for that long, and not before. */
+static int test_a_queue_handed_over_with_a_bound_is_dropped_when_its_reader_is_silent(void)
+{
+ int p[2];
+ long fill = full_pipe(p);
+ int number;
+
+ if (fill <= 0) return 1;
+ if (wpe_fd_write(p[1], "last\n", 5, WRITE_WHAT, WRITE_ENDS) != WPE_FD_WRITE_QUEUED)
+ { printf("FAIL: not queued\n"); return 1; }
+ number = p[1];
+ if (wpe_fd_close_when_written_within(number, BOUND_IDLE_MS) != 1)
+ { printf("FAIL: not handed to the loop\n"); return 1; }
+ wpe_fd_poll(0);
+ if (fcntl(number, F_GETFD) < 0)
+ { printf("FAIL: dropped before its bound\n"); return 1; }
+ bound_due_now(number);
+ wpe_fd_poll(0);
+ if (fcntl(number, F_GETFD) >= 0 || wpe_fd_write_pending(number) != 0)
+ { printf("FAIL: a reader silent past its bound kept the pipe and the queue\n"); close(number); return 1; }
+ close(p[0]);
+ return 0;
+}
+
+/* A reader that takes bytes is never dropped, however long the whole takes:
+ * each byte it takes starts the bound again. */
+static int test_a_reader_that_takes_bytes_is_not_dropped_by_its_bound(void)
+{
+ int p[2];
+ long fill = full_pipe(p);
+ char got[64];
+
+ if (fill <= 0) return 1;
+ if (wpe_fd_write(p[1], "last\n", 5, WRITE_WHAT, WRITE_ENDS) != WPE_FD_WRITE_QUEUED)
+ { printf("FAIL: not queued\n"); return 1; }
+ if (wpe_fd_close_when_written_within(p[1], BOUND_IDLE_MS) != 1)
+ { printf("FAIL: not handed to the loop\n"); return 1; }
+ bound_due_now(p[1]);
+ if (drain_bytes(p[0], fill) != 0) return 1;     /* the reader wakes just in time */
+ wpe_fd_poll(0);
+ read_now(p[0], got, sizeof got);
+ if (strcmp(got, "last\n"))
+ { printf("FAIL: the reader read \"%s\", not the last bytes\n", got); return 1; }
+ if (!writer_closed(p[0]))
+ { printf("FAIL: no end of file after the last byte\n"); close(p[1]); close(p[0]); return 1; }
+ close(p[0]);
+ return 0;
+}
+
 /* ==== a queue the loop drops is told to its owner (rows F-1 .. F-8c) ====
  *
  * Each row is red on the loop before the owner existed or under the named
@@ -2804,6 +2900,9 @@ int main(void)
  rc |= test_epipe_drops_the_queue_and_reports_closed();
  rc |= test_del_keeps_the_queue_and_close_forgets_it();
  rc |= test_close_when_written_sends_every_byte_then_end_of_file();
+ rc |= test_a_slow_child_handed_over_without_a_bound_gets_all_its_input();
+ rc |= test_a_queue_handed_over_with_a_bound_is_dropped_when_its_reader_is_silent();
+ rc |= test_a_reader_that_takes_bytes_is_not_dropped_by_its_bound();
  test_watchdog_case("test_fdloop: a queue the loop drops is told", FAIL_ROWS_GUARD_S);
  rc |= test_failed_queue_is_told_to_its_owner_once();
  rc |= test_an_owner_told_once_is_not_told_for_its_number_again();

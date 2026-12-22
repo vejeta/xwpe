@@ -74,6 +74,12 @@ Bugs fixed in 1.6.x:
   was open, no longer say "No project open".  With the project's window open
   they go on and the next save makes the file again; with no window they say
   that the project file was not found and name it.
+* On native Wayland, a paste could end the editor when the other
+  application's primary selection went away while its clipboard was being
+  read, and an application that stopped reading the text copied in the
+  editor kept a pipe and a queue for the whole session.  The editor now
+  checks the selection when it reads it, and drops a pipe that has taken no
+  byte for fifteen seconds.
 * Under a68g, a breakpoint removed while the program ran was not told to a68g
   when the program was in a source line wider than a68g's display: a68g shows
   such a line in two rows, the editor did not read that as a stop and the

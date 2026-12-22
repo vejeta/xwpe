@@ -20,6 +20,7 @@ nothing at all is automated in test_clipboard.py, as a stopped
 `wl-copy --foreground`; the paste rows there guard that the loop-driven read
 still pastes.
 """
+import os
 import subprocess
 
 import pytest
@@ -113,3 +114,45 @@ def test_copy_served_to_a_late_reader_arrives_whole(xwpe):
     got = out.decode("utf-8", "replace")
     assert got == BIG_SOURCE.rstrip("\n") or got == BIG_SOURCE, \
         "the late reader got %d bytes of %d" % (len(got), len(BIG_SOURCE))
+
+
+ABANDON_HOLD_S = 20.0   # past the 15 s the loop waits for a reader to take a byte
+
+
+def _pipe_fds(pid):
+    """The pipes the process holds open, as the numbers of its descriptors."""
+    found = []
+    for name in os.listdir("/proc/%d/fd" % pid):
+        try:
+            if os.readlink("/proc/%d/fd/%s" % (pid, name)).startswith("pipe:"):
+                found.append(int(name))
+        except OSError:
+            pass                      # closed between the listing and the look
+    return sorted(found)
+
+
+# @scenario SC-display-02
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": BIG_SOURCE}],
+                         indirect=True)
+def test_a_reader_that_never_reads_does_not_hold_the_editor_pipe_for_ever(xwpe):
+    """The pipe the editor writes the copied text into is given up after the
+    reader has taken nothing for a long while, so a pasting application that
+    stopped does not keep a writer slot and a descriptor for the whole
+    session.  Red while the pipe is still open twenty seconds after the
+    reader stopped."""
+    _mark_whole_and_copy(xwpe)
+    before = _pipe_fds(xwpe.proc.pid)
+    reader = _start_stalled_reader(xwpe.env)
+    try:
+        _hold(STALL_SETTLE_S, "the reader to stop reading")
+        during = _pipe_fds(xwpe.proc.pid)
+        assert len(during) > len(before), \
+            "the editor holds no pipe for the reader: the row proves nothing"
+        _hold(ABANDON_HOLD_S, "the editor to give the pipe up")
+        after = _pipe_fds(xwpe.proc.pid)
+        assert xwpe.proc.poll() is None, "xwpe died while a reader stalled"
+        assert len(after) <= len(before), \
+            "the pipe of a reader that never reads is still held: %r then %r" % (before, after)
+    finally:
+        reader.kill()
+        reader.wait()

@@ -152,6 +152,8 @@ typedef struct {
  const char *what;       /* "gdb": names the child in the stall line          */
  const char *ends;       /* what ends it, or NULL                             */
  int64_t stall_due_ms;   /* no byte taken by then: the stall line             */
+ long abandon_idle_ms;   /* handed over with a bound: no byte for this long drops it; 0 none */
+ int64_t abandon_due_ms; /* when that bound runs out without a byte                  */
  int stalled;            /* the stall line was said, no byte taken since      */
  int close_when_empty;   /* the loop closes fd once the last byte is out      */
 } wpe_fd_writer;
@@ -653,6 +655,24 @@ static int wpe_fd_writer_may_stall(const wpe_fd_writer *w)
  return w->used && !w->stalled && wpe_fd_writer_waiting(w) > 0;
 }
 
+static void wpe_fd_writer_finish(wpe_fd_writer *w);
+
+/**
+ * wpe_fd_writer_may_abandon - Is @w a queue its owner handed to the loop
+ * with a bound (wpe_fd_close_when_written_within), and bytes waiting?
+ *
+ * Nobody holds such a descriptor but the loop, so a reader that never reads
+ * (a pasting application that stopped) would keep its slot and its pipe for
+ * as long as the editor runs.  A queue handed over without a bound waits
+ * for its child as long as the child takes: a program that starts slowly
+ * (a JVM, an engine on a loaded machine) still gets all of its input.
+ */
+static int wpe_fd_writer_may_abandon(const wpe_fd_writer *w)
+{
+ return w->used && w->close_when_empty && w->abandon_idle_ms > 0 &&
+        wpe_fd_writer_waiting(w) > 0;
+}
+
 /**
  * wpe_fd_writers_ms_to_stall - How long until a child with bytes waiting
  * has taken none for WPE_FD_WRITE_STALL_MS.
@@ -671,6 +691,11 @@ static int wpe_fd_writers_ms_to_stall(void)
  {
   const wpe_fd_writer *w = &writer_table[i];
 
+  if (wpe_fd_writer_may_abandon(w) && (!any || w->abandon_due_ms < due))
+  {
+   due = w->abandon_due_ms;
+   any = 1;
+  }
   if (!wpe_fd_writer_may_stall(w))
    continue;
   if (!any || w->stall_due_ms < due)
@@ -700,6 +725,13 @@ static int wpe_fd_writers_say_due(void)
  {
   wpe_fd_writer *w = &writer_table[i];
 
+  if (wpe_fd_writer_may_abandon(w) && w->abandon_due_ms <= now)
+  {
+   wpe_fd_writer_finish(w);           /* the reader is gone: slot and pipe go back */
+   wpe_loop_work++;
+   said++;
+   continue;
+  }
   if (!wpe_fd_writer_may_stall(w) || w->stall_due_ms > now)
    continue;
   w->stalled = 1;
@@ -717,6 +749,7 @@ static int wpe_fd_writers_say_due(void)
 static void wpe_fd_writer_progress(wpe_fd_writer *w)
 {
  w->stall_due_ms = wpe_clock_ms() + WPE_FD_WRITE_STALL_MS;
+ w->abandon_due_ms = wpe_clock_ms() + w->abandon_idle_ms;
  if (!w->stalled)
   return;
  w->stalled = 0;
@@ -1221,6 +1254,36 @@ int wpe_fd_close_when_written(int fd)
  }
  w->close_when_empty = 1;
  return 1;
+}
+
+/**
+ * wpe_fd_close_when_written_within - As wpe_fd_close_when_written, and the
+ * loop drops the queue and closes @fd when its reader takes no byte for
+ * @idle_ms.
+ * @fd: the descriptor; @idle_ms: how long without a byte the reader may be
+ * silent, 1 or more.
+ *
+ * For an owner whose reader is a stranger that may stop for good (the
+ * application pasting the editor's copied text): the slot and the pipe come
+ * back instead of staying for the whole session.  A reader that is a child
+ * the editor started uses wpe_fd_close_when_written, which waits as long as
+ * the child takes to start reading.
+ * Return: as wpe_fd_close_when_written.
+ */
+int wpe_fd_close_when_written_within(int fd, long idle_ms)
+{
+ wpe_fd_writer *w;
+ int handed = wpe_fd_close_when_written(fd);
+
+ if (handed != 1 || idle_ms < 1)
+  return handed;
+ w = wpe_fd_writer_find(fd);
+ if (w)
+ {
+  w->abandon_idle_ms = idle_ms;
+  w->abandon_due_ms = wpe_clock_ms() + idle_ms;
+ }
+ return handed;
 }
 
 /**

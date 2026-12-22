@@ -1601,6 +1601,11 @@ static struct wl_data_offer  *g_clip_offer;   /* current selection offer (any ow
 /* What a stalled paste reader is called on the status row. */
 #define CLIP_READER_WHAT "the application pasting from the editor"
 
+/* How long a pasting application may take no byte of the copied text before
+   the editor gives its pipe up: a stranger that stopped must not keep a
+   descriptor and a queue for the whole session. */
+#define CLIP_READER_IDLE_MS 15000L
+
 /**
  * clip_fd_nonblocking - Make a clipboard pipe's reads and writes return at
  * once.
@@ -1632,7 +1637,7 @@ static void clip_send_bytes(int fd)
  clip_fd_nonblocking(fd);
  how = wpe_fd_write(fd, g_clip_text, g_clip_len, CLIP_READER_WHAT, NULL);
  if (how == WPE_FD_WRITE_SENT || how == WPE_FD_WRITE_QUEUED)
-  wpe_fd_close_when_written(fd);   /* the loop writes the rest and closes */
+  wpe_fd_close_when_written_within(fd, CLIP_READER_IDLE_MS);   /* the loop writes the rest and closes */
  else
   wpe_fd_close(fd);
 }
@@ -1958,6 +1963,8 @@ static char *e_clip_w_read_clipboard(int *len)
  int   fds[2];
  char *res;
 
+ if (!g_clip_offer)              /* the owner let go while PRIMARY was read */
+  return NULL;
  if (pipe(fds) != 0)
   return NULL;
  wl_data_offer_receive(g_clip_offer, WL_CLIP_MIME, fds[1]);
@@ -1975,6 +1982,8 @@ static char *e_clip_w_read_primary(int *len)
  int   fds[2];
  char *res;
 
+ if (!g_pclip_offer)             /* the owner let go while CLIPBOARD was read */
+  return NULL;
  if (pipe(fds) != 0)
   return NULL;
  zwp_primary_selection_offer_v1_receive(g_pclip_offer, WL_CLIP_MIME, fds[1]);
