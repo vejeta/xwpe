@@ -4143,6 +4143,8 @@ static void test_a_name_laid_after_the_resolver_file_over_it_refuses_the_view_an
 	wpe_contain_view_free(&v);
 }
 
+#define OWN_FOLDER_CHILD_MS 20000	/* a child that only ends */
+
 /* @scenario SC-ai-contain-names-own-folder */
 static void test_only_the_process_that_made_the_lanes_folder_takes_it_away(void)
 {
@@ -4157,7 +4159,7 @@ static void test_only_the_process_that_made_the_lanes_folder_takes_it_away(void)
 	pid = fork();
 	if (pid == 0)
 		exit(0);                       /* a child that ends by exit(): the handlers it inherited run */
-	waitpid(pid, &status, 0);
+	chk_true("the child ended", test_wait_child(pid, OWN_FOLDER_CHILD_MS) >= 0);
 	chk("a forked child that ends by exit() leaves the folder", stat(folder, &st), 0);
 	fflush(stdout);
 	pid = fork();
@@ -4165,8 +4167,8 @@ static void test_only_the_process_that_made_the_lanes_folder_takes_it_away(void)
 		raise(SIGTERM);                /* a child ended by SIGTERM between the fork and an exec */
 		_exit(0);
 	}
-	waitpid(pid, &status, 0);
-	chk_true("it was ended by the signal", WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
+	status = test_wait_child(pid, OWN_FOLDER_CHILD_MS);
+	chk_true("it was ended by the signal", status >= 0 && WIFSIGNALED(status) &&WTERMSIG(status) == SIGTERM);
 	chk("and leaves the folder too", stat(folder, &st), 0);
 	wpe_contain_test_dns_own_drop();
 	chk_true("the process that made it takes it away", stat(folder, &st) != 0 && errno == ENOENT);
