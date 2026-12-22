@@ -20356,6 +20356,25 @@ static void e_d_stop_shown_trace(int line, int asked)
 }
 
 /**
+ * e_d_source_is_users - Is @file a source of the user's own folder, by the
+ * whole path gdb gave: absolute, below the editor's folder?
+ *
+ * A library's source that is not here is skipped (the program runs on to
+ * the next frame of the user's code); a source of the user's that has gone
+ * from the disk is said, as under every other debugger.
+ */
+static int e_d_source_is_users(const char *file)
+{
+ char here[WPE_PATH_SIZE];
+ size_t n;
+
+ if (file[0] != DIRC || !getcwd(here, sizeof here))
+  return(0);
+ n = strlen(here);
+ return(!strncmp(file, here, n) && file[n] == DIRC);
+}
+
+/**
  * e_d_show_source - Show a source line of the program: the window of the
  * file on top, the cursor and the debugger's mark on the line.
  * @file, @line: the place; @f: the window the command came from;
@@ -20396,7 +20415,7 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
    /* Source file not found -- stepped into system/library code.
       Set a temporary breakpoint at the next user function (main)
       and continue, skipping all libc frames. */
-   if (e_deb_type == DEB_GDB)
+   if (e_deb_type == DEB_GDB && !e_d_source_is_users(file))
     return(e_d_ga_leave_unknown_source(cn));
    WPE_FMT_SHOWN(str, E_D_CANTFILE_FMT, file);     /* the table's entry, which the compiler checks here */
    return(e_error(str, 0, f->fb));

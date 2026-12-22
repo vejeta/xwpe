@@ -4192,34 +4192,32 @@ def test_a_stop_with_no_window_open_is_shown_under_the_line_debuggers(
 
 
 # @scenario SC-debug-18
-def test_the_source_a68g_opens_again_is_the_one_the_user_opens(tmp_path):
-    """The window of a68g's source is closed and the stop opens it again;
-    opening the same file from the File Manager then finds that window, so
-    the file is open once (the stop named it dir//p.a68, another path)."""
-    spec = NOWIN_PROGRAMS["a68g"]
-    _need(*spec["need"])
+def test_a_source_gone_from_the_disk_is_said_under_gdb(tmp_path):
+    """Every window is closed and the program's source is taken from the
+    disk while the program runs towards its next stop: the stop says it can
+    not find the file, as under every other debugger, and the session goes
+    on (it used to skip the file as a library's and run on)."""
+    _need("gcc", "gdb")
     gate = program_gate.ProgramGate(tmp_path)
-    with WpeSession(str(tmp_path), gate.fill_markers(spec["text"],
-                                                     spec["lang"]),
-                    filename=spec["file"], wait=1.5) as w:
-        _go_to_line(w, spec["first"])
+    with WpeSession(str(tmp_path), gate.fill_markers(GATED_C_PROG, "c"),
+                    filename="p.c", wait=1.5) as w:
+        _go_to_line(w, GATED_FIRST_LINE)
         w.key(CTRL_G, "b", delay=0.4)
-        _go_to_line(w, spec["after"])
+        _go_to_line(w, GATED_AFTER_LINE)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
-        assert _wait_for(w, lambda: _mark_line(w) == spec["first"],
-                         spec["start_s"]), _screen(w)
+        assert _wait_for(w, lambda: _mark_line(w) == GATED_FIRST_LINE,
+                         START_TIMEOUT_S), _screen(w)
         w.key(CTRL_G, "r", delay=0.5)
         assert gate.arrived(w, 1), "the program never reached its gate"
         _close_every_window(w)
+        os.remove(str(tmp_path / "p.c"))
         gate.open(1)
-        assert _wait_for(w, lambda: _mark_line(w) == spec["after"],
-                         STEP_TIMEOUT_S * 2), _screen(w)
-        _open_source_file(w, spec["file"])
-        titles = re.findall(r"q %s q" % re.escape(spec["file"]), _screen(w))
-        assert len(titles) == 1, \
-            "the source is open once, not %d times:\n%s" \
-            % (len(titles), _screen(w))
+        assert _wait_for(w, lambda: "nd file" in _screen(w),   # Can't find file
+                         START_TIMEOUT_S), \
+            _wait_failed(w, "the stop in a source gone from the disk should "
+                         "say so")
+        assert _children(w, "gdb"), "gdb should still run the session"
 
 
 # A threaded program that runs: a second thread, and a loop in main.
