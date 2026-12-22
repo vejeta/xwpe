@@ -81,7 +81,7 @@ scan() {
           print "3|" base ":" NR "|" out
         if (base != "we_lineend.c" && base != "we_lineend.h" && base != "we_write.c" &&
             base != "we_contain_face_hooks.c" &&
-            out ~ /e_eol_write[ \t]*\(/ && out !~ /,[ \t]*0[ \t]*\)/)
+            out ~ /e_eol_write(_summed)?[ \t]*\(/ && out !~ /,[ \t]*0[ \t]*\)/)
           print "4|" base ":" NR "|" out
         if (base != "we_buffer.c" &&
             out ~ /block_open[ \t]*(=[^=]|\+\+|--|\+=|-=|\|=|&=)/ &&
@@ -98,7 +98,7 @@ scan() {
           print "2|" base "|E_BUFFER_FAULT_REPLACE named " named + 0 " times, want once"
       }' "$f"
   done
-  if ! grep -q 'e_eol_write(fp, b, ya, xa, ye, xe, write_keeps_file_ending(' "$dir/we_write.c"; then
+  if ! grep -q 'e_eol_write_summed(fp, b, ya, xa, ye, xe, write_keeps_file_ending(' "$dir/we_write.c"; then
     echo "4|we_write.c|write_source_fill does not give e_eol_write write_keeps_file_ending"
   fi
 }

@@ -11,12 +11,9 @@ The Wayland twin runs the body of this module (tests/wayland/test_field_resize.p
 
 Run: XWPE_BIN=$PWD/xwpe tests/.venv/bin/python -m pytest -q tests/x11/test_field_resize.py
 """
-import time
-
 from conftest import wait_for
 
 BIGGER = (1000, 700)
-SETTLE_S = 1.2
 FIRST_BYTE_OF_THE_MATCH = 3
 
 
@@ -38,8 +35,7 @@ def test_find_keeps_ab_across_a_resize(xwpe):
     xwpe.key("Home")
     xwpe.menu("s", "f")
     xwpe.type("ab")
-    _resize(xwpe, *BIGGER)
-    time.sleep(SETTLE_S)
+    _resize(xwpe, *BIGGER)       # the editor takes it in order, before the keys typed next
     wait_for(lambda: xwpe.proc.poll() is None, "the editor to be alive", 3.0)
     xwpe.type("cd")
     xwpe.key("Return", delay=1.0)

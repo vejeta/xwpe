@@ -11,7 +11,6 @@
 # a permanent exception and the reason says why the text is not the user's.
 
 # the next passes of the owner
-we_prog.c|r4:e_chk_save_if_open|1|P3|a build save
 
 # not the user's text
 we_testseam.c|r2:wpe_test_hold_open|1|keep|the one hold on a fifo a test named in its own environment, opened for reading and then for writing so it is never at end of file; nothing is written to it and no text of the user's
