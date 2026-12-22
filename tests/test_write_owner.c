@@ -890,6 +890,52 @@ static void test_restore_keeps_a_hard_link(void)
  }
 }
 
+/* The state of the swap hook defined further down, which the rows below arm. */
+static void name_swap_arm(const char *from, const char *to);
+
+/* The name taken over by another file while the write fails is not a name
+   to rename the .bak over: the other file's text stays, and the old text goes
+   back into the file the write went to. */
+static void test_restore_leaves_a_name_another_file_took(void)
+{
+ WpeWriteOutcome o;
+ FENSTER *f = make_window();
+ char *old = big(1024, 'o'), buf[8192], from[512], to[512];
+ struct stat st;
+
+ make_dir();
+ put_file("t.c", old, 0644);
+ put_file("other.c", "another file\n", 0644);
+ path_of(from, sizeof from, "other.c");
+ path_of(to, sizeof to, "t.c");
+ chk_int("t.c is there", stat(to, &st), 0);
+ name_swap_arm(from, to);
+ write_past_limit(f, "t.c", &o, 2048, 4096);
+ name_swap_arm("", "");
+ chk_int("restored", o.restore_err, 0);
+ chk_int("the name is the other file's", strcmp(get_file("t.c", buf, sizeof buf), "another file\n"), 0);
+}
+
+/* A file others can write is put back through the file itself: the .bak
+   renamed over it would give the name a new inode, and a group that could
+   write it would lose the file it had open. */
+static void test_restore_keeps_the_inode_of_a_shared_file(void)
+{
+ WpeWriteOutcome o;
+ FENSTER *f = make_window();
+ char *old = big(1024, 'o'), buf[8192], p[512];
+ struct stat before, after;
+
+ make_dir();
+ put_file("t.c", old, 0666);
+ path_of(p, sizeof p, "t.c");
+ chk_int("t.c is shared", stat(p, &before) == 0 && (before.st_mode & 022) != 0, 1);
+ write_past_limit(f, "t.c", &o, 2048, 4096);
+ chk_int("restored", o.restore_err, 0);
+ chk_int("t.c as it was", strcmp(get_file("t.c", buf, sizeof buf), old), 0);
+ chk_int("the name still leads to the same inode", stat(p, &after) == 0 && after.st_ino == before.st_ino, 1);
+}
+
 static void test_a_restore_that_fails_is_said(void)
 {
  WpeWriteOutcome o;
@@ -958,6 +1004,9 @@ static int watch_writes;          /* look at the mode of each file written */
 static int write_shared_bits;     /* group/other bits seen on such a file */
 static char plant_at[512];        /* after this name is unlinked ... */
 static char plant_from[512];      /* ... a hard link to this file takes it */
+static char name_swap_from[512];  /* at the next write(2) into a regular file (the backup copy), */
+static char name_swap_to[512];    /* this file is renamed over this name, as another process would */
+static int name_swap_armed;
 
 /* Which special bits each file had when text was written into it, by inode. */
 #define WATCHED_FILES 8
@@ -993,6 +1042,16 @@ static int special_bits_seen(ino_t ino)
  return(-1);
 }
 
+/* Arm (or, with an empty @from, disarm) the swap: the next write(2) into a
+   regular file (the backup copy, made before the text) renames @from over @to
+   first, so the name changes hands while the save goes on. */
+static void name_swap_arm(const char *from, const char *to)
+{
+ snprintf(name_swap_from, sizeof name_swap_from, "%s", from);
+ snprintf(name_swap_to, sizeof name_swap_to, "%s", to);
+ name_swap_armed = from[0] != '\0';
+}
+
 static write_fn real_write(void)
 {
  static write_fn fn;
@@ -1020,6 +1079,12 @@ ssize_t write(int fd, const void *buf, size_t n)
  {
   write_shared_bits |= (int)(st.st_mode & 077);
   watch_special_bits(&st);
+ }
+ if (name_swap_armed && fstat(fd, &st) == 0 && S_ISREG(st.st_mode))
+ {
+  name_swap_armed = 0;
+  if (rename(name_swap_from, name_swap_to) != 0)
+   perror("name swap");
  }
  return(real_write()(fd, buf, n));
 }
@@ -7903,6 +7968,8 @@ int main(void)
  test_restore_by_rename();
  test_restore_through_a_symlink();
  test_restore_keeps_a_hard_link();
+ test_restore_leaves_a_name_another_file_took();
+ test_restore_keeps_the_inode_of_a_shared_file();
  test_a_restore_that_fails_is_said();
  test_a_backup_that_stops_refuses_the_save();
  test_a_read_only_window_is_failed_and_untouched();
