@@ -3341,7 +3341,9 @@ static void test_a_user_owned_non_regular_file_under_the_name_is_refused(void)
  master = posix_openpt(O_RDWR | O_NOCTTY);
  if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0 || (slave_name = ptsname(master)) == NULL)
  {
-  printf("SKIP: a user-owned non-regular file is refused: no pty here\n");
+  /* Said by name, and a failure in a run that says it is unprivileged: a builder without a pty
+     would otherwise leave the type guard unproved with a green run. */
+  (void)test_premise(0, "a user-owned non-regular file is refused", "no pty here");
   if (master >= 0)
    close(master);
   return;
