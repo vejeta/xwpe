@@ -264,7 +264,10 @@ without that part of the list, which now costs a line in the box and
 never a script run unseen.  Whether lldb-dap runs @file{./.lldbinit}, and
 the debuggers other than gdb, pdb and jdb in general, still start in the
 folder and depend on their own settings; the box says so and asks either way.  The
-debugger is found on your @env{PATH}, as your shell finds it.
+debugger is found on your @env{PATH}, as your shell finds it.  A folder whose
+name is not valid UTF-8 is given to gdb and pdb byte for byte.  pdb under
+a UTF-8 locale cannot write such a name when it stops, and ends: the editor
+says so.
 
 @item Run, Make and the language servers run the folder's own code
 Run and Make show and ask about the @code{Arguments} a folder sets, but

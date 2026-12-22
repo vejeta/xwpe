@@ -87,7 +87,7 @@ class GdbFolder(Folder):
         (self.home / ".gdbinit").write_text(HOME_INIT % self.home_ran)
 
     def gdbinit(self):
-        (self.ws / ".gdbinit").write_text("shell %s\n" % self.touch_line())
+        (self.ws / ".gdbinit").write_bytes(os.fsencode("shell %s\n" % self.touch_line()))
         return SEED_C, "Command from ./.gdbinit"
 
     def beside(self):
@@ -571,3 +571,45 @@ def test_gdb_the_reason_run_it_is_missing_is_whole_when_the_box_overflows(tmp_pa
     assert _reason_joined(rows) == REASON_WHOLE, box
     assert not folder.ran.exists(), "gdb ran the script beside the program"
 
+
+# A folder name that is not UTF-8: Latin-1 "cafe" with an acute e.
+LATIN1_NAME = os.fsdecode(b"caf\xe9")
+
+
+def _latin1_folder(tmp_path, interface):
+    """A start folder whose name is not UTF-8, holding a .gdbinit; the real
+    gdb started in it directly must fire its marker (the canary is live, not
+    skipped), and the program is then removed for the editor to build."""
+    folder = GdbFolder(tmp_path, interface)
+    folder.ws = tmp_path / LATIN1_NAME
+    folder.ws.mkdir()
+    folder.ran = folder.ws / "ran"
+    seed, title = folder.gdbinit()
+    _canary(folder, seed)
+    (folder.ws / "t.e").unlink()
+    return folder, seed, title
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("interface", INTERFACES)
+@pytest.mark.parametrize("answer", ["run_it", "use_mine"])
+def test_gdb_a_folder_whose_name_is_not_utf8_is_given_to_gdb_byte_for_byte(
+        tmp_path, interface, answer):
+    """The folder's name holds a byte no UTF-8 text has.  The box is asked
+    and answered, gdb is moved there by its own bytes, Run it loads the
+    folder's file and Use mine does not."""
+    folder, seed, title = _latin1_folder(tmp_path, interface)
+    key = RUN_IT if answer == "run_it" else USE_MINE
+    with folder.session(seed) as s:
+        _answer_box(s, folder, title, key)
+        ran = _wait(s, folder.ran.exists, RAN_WAIT) if answer == "run_it" else False
+        s._drain(SETTLE)
+    sends = _traced_sends(folder)
+    ws = os.path.realpath(os.fsencode(folder.ws)).decode("utf-8", "backslashreplace")
+    moves = [x for x in sends if x.startswith(("cd ", "-environment-cd "))]
+    assert len(moves) == 1 and ws in moves[0], "the move did not name the folder: %s" % sends
+    if answer == "run_it":
+        assert ran, "Run it did not load the folder's file:\n" + folder.traced()
+    else:
+        assert not folder.ran.exists(), "gdb ran the folder's file after Use mine"

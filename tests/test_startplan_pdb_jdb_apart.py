@@ -78,7 +78,7 @@ class PdbFolder(Folder):
         (self.home / ".pdbrc").write_text(_touch_line(self.home_ran))
 
     def folder_rc(self):
-        (self.ws / ".pdbrc").write_text(_touch_line(self.ran))
+        (self.ws / ".pdbrc").write_bytes(os.fsencode(_touch_line(self.ran)))
         return "Command from ./.pdbrc"
 
     def markers(self):
@@ -611,3 +611,64 @@ def test_jdb_a_folder_with_a_blank_has_no_run_it(tmp_path):
         started = _wait(s, lambda: s.mark_line() == JAVA_USER_LINE, STOP_S)
     assert started, folder.traced()
     assert "read " not in " ".join(_traced_sends(folder)), _traced_sends(folder)
+
+
+# A folder name that is not UTF-8: Latin-1 "cafe" with an acute e.
+LATIN1_NAME = os.fsdecode(b"caf\xe9")
+LATIN1_IN_THE_MOVE = "caf\\xe9"     # pdb is given the folder as Python bytes
+# How pdb writes its output: a path with a byte no UTF-8 text has is written
+# through (the editor reads the bytes), or the strict writer of a UTF-8
+# locale cannot write it.
+PDB_OUTPUT_THROUGH = {"PYTHONIOENCODING": "utf-8:surrogateescape", "PYTHONUTF8": "0"}
+PDB_OUTPUT_STRICT = {"PYTHONIOENCODING": "utf-8:strict", "PYTHONUTF8": "0"}
+PDB_ENDED = "pdb ended unexpectedly"
+
+
+def _latin1_pdb_folder(tmp_path):
+    """A start folder whose name is not UTF-8, holding a .pdbrc; the real pdb
+    started in it directly must run it (the canary is live, not skipped)."""
+    folder = PdbFolder(tmp_path)
+    folder.ws = tmp_path / LATIN1_NAME
+    folder.ws.mkdir()
+    folder.ran = folder.ws / "ran"
+    title = folder.folder_rc()
+    _pdb_canary(folder)
+    return folder, title
+
+
+# @scenario SC-debug-117
+@needs_pdb
+@pytest.mark.parametrize("answer", ["run_it", "use_mine"])
+def test_pdb_a_folder_whose_name_is_not_utf8_is_given_to_pdb_as_python_bytes(tmp_path, answer):
+    """The folder's name holds a byte no UTF-8 text has.  The box is asked
+    with the folder's file, pdb is moved there as Python bytes and stops where
+    the user asked, and the folder's file runs under Run it only."""
+    folder, title = _latin1_pdb_folder(tmp_path)
+    key = RUN_IT if answer == "run_it" else USE_MINE
+    with folder.session(extra=PDB_OUTPUT_THROUGH) as s:
+        _start_pdb(s, folder, title, key)
+        ran = _wait(s, folder.ran.exists, RAN_WAIT) if answer == "run_it" else False
+    moves = [x for x in _traced_sends(folder) if "chdir(" in x]
+    assert len(moves) == 1 and LATIN1_IN_THE_MOVE in moves[0], _traced_sends(folder)
+    if answer == "run_it":
+        assert ran, "Run it did not load the folder's .pdbrc:\n" + folder.traced()
+    else:
+        assert not folder.ran.exists(), "pdb ran the folder's .pdbrc after Use mine"
+
+
+# @scenario SC-debug-117
+@needs_pdb
+def test_pdb_that_cannot_write_the_folders_name_is_said_to_have_ended(tmp_path):
+    """Under a UTF-8 locale pdb itself cannot write such a path when it stops
+    and ends: the editor says pdb ended, and shows no session that is not
+    there."""
+    folder, title = _latin1_pdb_folder(tmp_path)
+    with folder.session(extra=PDB_OUTPUT_STRICT) as s:
+        _break_in_the_script(s)
+        _debug_box(s, title)
+        s.key(USE_MINE, delay=0.8)
+        said = wait_screen(s, PDB_ENDED, tmo=STOP_S)
+        screen = _screen(s)
+        marked = _stopped(s)
+    assert said, "the editor did not say pdb ended:\n" + screen
+    assert not marked, "a stop was shown for a pdb that ended"

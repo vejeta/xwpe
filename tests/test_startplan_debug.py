@@ -67,7 +67,7 @@ class Folder:
 
     def traced(self):
         try:
-            return self.trace.read_text()
+            return self.trace.read_text(errors="backslashreplace")
         except OSError:
             return ""
 
