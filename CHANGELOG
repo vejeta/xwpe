@@ -23,6 +23,10 @@ Bugs fixed in 1.6.x:
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.
+* Add Item and Window > Project, on a project whose file was removed while it
+  was open, no longer say "No project open".  With the project's window open
+  they go on and the next save makes the file again; with no window they say
+  that the project file was not found and name it.
 * Under a68g, a breakpoint removed while the program ran was not told to a68g
   when the program was in a source line wider than a68g's display: a68g shows
   such a line in two rows, the editor did not read that as a stop and the

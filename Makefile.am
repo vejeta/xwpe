@@ -3513,6 +3513,7 @@ EXTRA_DIST = \
   tests/test_legacy_debuggers.py \
   tests/test_line_commands.py \
   tests/test_line_endings.py \
+  tests/test_project_gone.py \
   tests/test_lsp_doctor_icons.py \
   tests/test_lsp_doctor_paint.py \
   tests/test_lsp_late_answer.py \

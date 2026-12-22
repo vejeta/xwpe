@@ -7742,6 +7742,25 @@ int e_new_project(FENSTER *f)
  return(0);
 }
 
+/**
+ * e_prj_say_not_open - Tell the user why a project action cannot go on.
+ * @f: a window of the desktop.
+ *
+ * What the user gets: with no project at all, "No project open"; with a
+ * project whose file went away or cannot be read (a checkout or a delete
+ * while it was open), the reason and the file's name, so he is never told
+ * that no project is open when he has one.
+ */
+static void e_prj_say_not_open(FENSTER *f)
+{
+ WpeReadOutcome why;
+
+ if (e_prog.project[0] != '\0' && e_project_open_error(&why) != 0)
+  e_prj_say_not_opened(f, e_prog.project, &why);
+ else
+  e_error("No project open", 0, f->fb);
+}
+
 int e_show_project(FENSTER *f)
 {
  ECNT *cn = f->ed;
@@ -7749,9 +7768,9 @@ int e_show_project(FENSTER *f)
 
  /* Window->Project only makes sense with a project open; without one,
     do not synthesise an empty project window. */
- if (!e_project_is_open())
+ if (!e_project_is_open() && e_find_project_window(cn) <= 0)
  {
-  e_error("No project open", 0, f->fb);
+  e_prj_say_not_open(f);
   return(0);
  }
  i = e_find_project_window(cn);
@@ -7787,9 +7806,11 @@ int e_p_add_item(FENSTER *f)
  ECNT *cn = f->ed;
  int i;
 
- if (!e_project_is_open())
+ /* A project whose window is open is open even when its file went away: the
+    list is in the window and the next save makes the file again. */
+ if (!e_project_is_open() && e_find_project_window(cn) <= 0)
  {
-  e_error("No project open", 0, f->fb);
+  e_prj_say_not_open(f);
   return(0);
  }
  i = e_find_project_window(cn);
