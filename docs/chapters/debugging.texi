@@ -957,13 +957,23 @@ a file an absolute name to keep it.  A file whose path holds a colon, a
 is not offered to @samp{Run it}; the box says so.  A path of any length the
 system allows is given to gdb whole, in one command.
 
+@cindex gdb, what a start runs
+Every start of gdb (the console, MI and the debug adapter) runs of the
+folder only what the box showed and you chose @samp{Run it} for.  The editor
+pins gdb's auto-load trust to gdb's own default (the places of the system
+stay) and then admits each file the box listed by its resolved path, so a
+file that was not shown does not run, whatever its name, wherever gdb looks
+for it and whenever it appeared; the safe-path your own @file{~/.gdbinit}
+sets does not apply.  A file the box showed and that changed while the
+question was open is not run: the start is refused and says which file.
+With nothing listed there is no question and nothing of the folder runs.
+
 @cindex gdb, as a debug adapter
 gdb as a debug adapter (the DAP client, for @file{.rs}) still starts in the
 program's folder.  The box lists what gdb would load there: the folder's
 @file{.gdbinit}, the scripts beside the program and the ones inside it, when
 those files exist (rustc names a script in every program it makes, and a
-program whose scripts are all absent asks nothing).  A file changed while the
-box is open is not run: the start is refused.  When there is something to list, the box offers @samp{Use mine}, which starts gdb with none of the folder's
+program whose scripts are all absent asks nothing).  When there is something to list, the box offers @samp{Use mine}, which starts gdb with none of the folder's
 files: the @file{.gdbinit}, the scripts beside the program and the ones
 inside it, or that its language names.  gdb is told so after your own
 @file{~/.gdbinit} has run and before the folder's file would, so your own

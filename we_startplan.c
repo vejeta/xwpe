@@ -254,6 +254,9 @@ void wpe_startplan_free(WpeStartPlan *p)
   free(p->path[i].content);
   for (a = 0; a < p->path[i].nadmit; a++)
    free(p->path[i].admit[a]);
+  for (a = 0; a < p->path[i].nadmit; a++)
+   free(p->path[i].admit_stamp[a]);
+  free(p->path[i].admit_stamp);
   free(p->path[i].admit);
  }
  for (i = 0; i < p->ninput; i++)
@@ -1820,6 +1823,23 @@ const char *wpe_startplan_env_at(const WpeStartPlan *p, int index)
 
 static const char *startplan_apart_breach(const WpeStartPlan *p);
 static const char *startplan_reads_changed(const WpeStartPlan *run);
+static char *startplan_stamp(const char *path);
+
+#define STARTPLAN_REFUSAL_MAX 1100
+#define STARTPLAN_CHANGED_FMT "%s changed while the question was open, so the start was not made."
+/* What the last refused start said, for the box the site shows. */
+static char startplan_last_refusal[STARTPLAN_REFUSAL_MAX];
+
+/**
+ * wpe_startplan_last_refusal - The sentence that says why the last start the
+ * plan refused did not start, with the file's name.
+ * Return: the sentence, or "" when the last start was not refused for a
+ * reason the user can act on.
+ */
+const char *wpe_startplan_last_refusal(void)
+{
+ return startplan_last_refusal;
+}
 
 /**
  * startplan_refuse - Say why a step of a planned action did not start.
@@ -1874,12 +1894,16 @@ int wpe_startplan_start(WpeStartPlan *p, char *const argv[], const WpeStartIo *i
   return -1;
  if (!(run = startplan_running(p)))
   return startplan_refuse(p, WPE_STARTPLAN_REFUSE_JUDGE, NULL);
+ startplan_last_refusal[0] = '\0';
  if (startplan_apart_breach(run))
   return startplan_refuse(p, startplan_apart_breach(run), NULL);
  if (!wpe_startplan_covers(run, argv, &bad))
   return startplan_refuse(p, WPE_STARTPLAN_REFUSE_WORD, bad);
  if ((bad = startplan_reads_changed(run)) != NULL)
+ {
+  WPE_FMT_SHOWN(startplan_last_refusal, STARTPLAN_CHANGED_FMT, bad);
   return startplan_refuse(p, WPE_STARTPLAN_REFUSE_CHANGED, bad);
+ }
  for (n = 0; argv[n]; n++)
   ;
  if (!(words = calloc((size_t)n + 1, sizeof *words)))
@@ -2585,25 +2609,35 @@ static void startplan_read_startup(WpeStartPath *s, const char *full)
  * differently now?
  * @run: the plan that runs.
  *
- * An adapter that starts in the program's folder reads the folder's files
- * itself, when it starts, so a file edited while the box was open would run
- * in its new form, unseen.  The console's start loads the text the box
- * showed and cannot be caught this way.  Only a file shown whole is
- * compared.
+ * gdb is given the path of a file the box showed (an admit of its path
+ * and, for a .gdbinit, its own reading of it), never the text, so a file
+ * edited while the box was open would run in its new form, unseen.  Every
+ * start passes here: a file shown whole is compared by its text, and each
+ * script a program carries inside itself by what it was when the box
+ * showed it.
  * Return: the file's path, or NULL when every one is as it was shown.
  */
 static const char *startplan_reads_changed(const WpeStartPlan *run)
 {
  WpeStartPath now;
  const WpeStartPath *s;
- int i, changed;
+ char *stamp;
+ int i, a, changed;
 
- if (run->kind != WPE_START_DEBUG_ADAPTER)
-  return NULL;
  for (i = 0; i < run->npath; i++)
  {
   s = &run->path[i];
-  if (s->role != WPE_PATH_READS || s->embedded || s->too_long || s->refused || !s->content)
+  if (s->role != WPE_PATH_READS)
+   continue;
+  for (a = 0; s->embedded && a < s->nadmit; a++)
+  {
+   stamp = startplan_stamp(s->admit[a]);
+   changed = !stamp || strcmp(stamp, s->admit_stamp[a]) != 0;
+   free(stamp);
+   if (changed)
+    return s->admit[a];
+  }
+  if (s->embedded || s->too_long || s->refused || !s->content)
    continue;
   memset(&now, 0, sizeof now);
   startplan_read_startup(&now, s->resolved);
@@ -3103,6 +3137,40 @@ static void startplan_embedded_put_reason(WpeStartPath *s, int err)
   s->refused = err;
 }
 
+/* Content hashed into a file's stamp when it is no longer than this. */
+#define STARTPLAN_STAMP_HASH_MAX 65536
+#define STARTPLAN_STAMP_LEN      96
+#define STARTPLAN_FNV_OFFSET     2166136261u
+#define STARTPLAN_FNV_PRIME      16777619u
+
+/**
+ * startplan_stamp - What a file is now: its size, its time and, for a small
+ * file, a hash of its text, so a file edited while the box is open reads
+ * differently.
+ * @path: the file.
+ * Return: the stamp (malloc'd), or NULL out of memory.
+ */
+static char *startplan_stamp(const char *path)
+{
+ char text[STARTPLAN_STAMP_LEN], *body;
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(STARTPLAN_STARTUP_WHAT, (size_t)STARTPLAN_STAMP_HASH_MAX);
+ WpeReadOutcome o;
+ unsigned int hash = STARTPLAN_FNV_OFFSET;
+ struct stat st;
+ size_t got = 0, i;
+
+ if (stat(path, &st) != 0)
+  return startplan_dup("absent");
+ body = wpe_read_text(path, &ask, &got, &o);
+ for (i = 0; body && i < got; i++)
+  hash = (hash ^ (unsigned char)body[i]) * STARTPLAN_FNV_PRIME;
+ free(body);
+ if (WPE_FMT_WHOLE(text, "%lld:%lld:%u", (long long)st.st_size, (long long)st.st_mtime,
+                   hash) != WPE_FMT_OK)
+  return NULL;
+ return startplan_dup(text);
+}
+
 /**
  * startplan_admit_add - Note a path gdb will check against its safe-path for
  * the scripts a program carries.
@@ -3113,17 +3181,24 @@ static void startplan_embedded_put_reason(WpeStartPath *s, int err)
  */
 static void startplan_admit_add(WpeStartPath *s, const char *what)
 {
- char **grown;
+ char **grown, **grown_stamp;
  int i;
 
  for (i = 0; i < s->nadmit; i++)
   if (strcmp(s->admit[i], what) == 0)
    return;
- if (!(grown = realloc(s->admit, (size_t)(s->nadmit + 1) * sizeof *grown)))
+ grown = realloc(s->admit, (size_t)(s->nadmit + 1) * sizeof *grown);
+ if (grown)
+  s->admit = grown;
+ grown_stamp = realloc(s->admit_stamp, (size_t)(s->nadmit + 1) * sizeof *grown_stamp);
+ if (grown_stamp)
+  s->admit_stamp = grown_stamp;
+ if (!grown || !grown_stamp || !(s->admit[s->nadmit] = startplan_dup(what)) ||
+     !(s->admit_stamp[s->nadmit] = startplan_stamp(what)))
+ {
+  s->refused = ENOMEM;     /* a script that is there is never taken for absent */
   return;
- s->admit = grown;
- if (!(s->admit[s->nadmit] = startplan_dup(what)))
-  return;
+ }
  s->nadmit++;
 }
 
@@ -3247,8 +3322,12 @@ static void startplan_path_pop(WpeStartPlan *p)
  free(s->source);
  free(s->content);
  for (a = 0; a < s->nadmit; a++)
+ {
   free(s->admit[a]);
+  free(s->admit_stamp[a]);
+ }
  free(s->admit);
+ free(s->admit_stamp);
  p->npath--;
 }
 
@@ -4410,15 +4489,16 @@ static int startplan_names_not_utf8(const WpeStartPlan *p)
  */
 static int startplan_env_add(WpeStartPlan *p, const char *name, const char *value)
 {
- char **grown = realloc(p->env, ((size_t)p->nenv + 1) * sizeof *p->env);
- size_t room = strlen(name) + strlen(value) + 2;
+ char text[WPE_STARTPLAN_PATH_MAX], **grown;
 
+ if (WPE_FMT_WHOLE(text, "%s=%s", name, value) != WPE_FMT_OK)
+  return -1;
+ grown = realloc(p->env, ((size_t)p->nenv + 1) * sizeof *p->env);
  if (!grown)
   return -1;
  p->env = grown;
- if (!(p->env[p->nenv] = malloc(room)))
+ if (!(p->env[p->nenv] = startplan_dup(text)))
   return -1;
- snprintf(p->env[p->nenv], room, "%s=%s", name, value);
  startplan_trace("startplan env %s", p->env[p->nenv]);
  p->nenv++;
  return 0;
@@ -4452,10 +4532,9 @@ static int startplan_env_pdb(WpeStartPlan *p)
  if (split && split[1])
   return 0;
  head = split ? (size_t)(split - set) : strlen(set);
- if (head + sizeof STARTPLAN_PY_HANDLER + 2 > sizeof value)
+ if (WPE_FMT_WHOLE(value, "%.*s%c%s", (int)head, set, STARTPLAN_PY_SPLIT,
+                   STARTPLAN_PY_HANDLER) != WPE_FMT_OK)
   return 0;
- memcpy(value, set, head);
- snprintf(value + head, sizeof value - head, "%c%s", STARTPLAN_PY_SPLIT, STARTPLAN_PY_HANDLER);
  return startplan_env_add(p, STARTPLAN_PY_IOENCODING, value);
 }
 
@@ -4680,6 +4759,76 @@ const char *wpe_startplan_adapter_own(WpeStartPlan *own, const char *tool)
  if (wpe_startplan_word(own, STARTPLAN_GDB_PIN, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
   return NULL;
  return STARTPLAN_GDB_ADAPTER_OWN;
+}
+
+#define STARTPLAN_ADMIT_FMT "add-auto-load-safe-path %s"
+
+/**
+ * startplan_run_admit - Give gdb one file the box showed, by its own path.
+ * @p: the plan; @path: the file's resolved path.
+ * Return: 0, or -1 out of memory or for a path gdb cannot be given safely
+ * (@p->load_refused then says Run it is not offered).
+ */
+static int startplan_run_admit(WpeStartPlan *p, const char *path)
+{
+ char arg[E_D_REQ_CMD_MAX], cmd[E_D_REQ_CMD_MAX];
+
+ if (wpe_startplan_gdb_safe_path_arg(arg, sizeof arg, path) < 0)
+ {
+  p->load_refused = WPE_STARTPLAN_LOAD_REFUSED;
+  return 0;
+ }
+ if (WPE_FMT_WHOLE(cmd, STARTPLAN_ADMIT_FMT, arg) != WPE_FMT_OK)
+ {
+  p->load_refused = WPE_STARTPLAN_LOAD_REFUSED;
+  return 0;
+ }
+ if (wpe_startplan_word(p, STARTPLAN_IEX, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
+  return -1;
+ return wpe_startplan_word(p, cmd, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL);
+}
+
+/**
+ * wpe_startplan_adapter_run - Make every start of gdb over DAP deny what the
+ * box did not show.
+ * @p: the adapter's plan, its start-up files listed; @tool: the adapter's
+ * tool.
+ *
+ * A listing can only guess what gdb would load, so the start denies by
+ * default and admits what was shown: gdb's auto-load trust is pinned to its
+ * own default (the places of the system stay), and each file the box listed
+ * is added by its resolved path.  A file that was not shown does not run,
+ * whatever its name, wherever gdb looks for it and whenever it appeared.
+ * Return: 0, or -1 out of memory.
+ */
+int wpe_startplan_adapter_run(WpeStartPlan *p, const char *tool)
+{
+ const WpeStartPath *s;
+ char real[WPE_STARTPLAN_PATH_MAX];
+ int i, a;
+
+ if (!p || !tool || strcmp(tool, STARTPLAN_GDB_TOOL) != 0)
+  return 0;
+ if (wpe_startplan_word(p, STARTPLAN_IEX, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0 ||
+     wpe_startplan_word(p, STARTPLAN_GDB_PIN, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
+  return -1;
+ for (i = 0; i < p->npath; i++)
+ {
+  s = &p->path[i];
+  if (s->role != WPE_PATH_READS)
+   continue;
+  if (!s->embedded && wpe_startplan_resolve(s->path, startplan_base(p), real, sizeof real) < 0)
+  {
+   p->load_refused = WPE_STARTPLAN_LOAD_REFUSED;
+   continue;
+  }
+  if (!s->embedded && startplan_run_admit(p, real) < 0)
+   return -1;
+  for (a = 0; s->embedded && a < s->nadmit; a++)
+   if (startplan_run_admit(p, s->admit[a]) < 0)
+    return -1;
+ }
+ return 0;
 }
 
 /**

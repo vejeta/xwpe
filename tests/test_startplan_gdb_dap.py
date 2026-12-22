@@ -34,6 +34,7 @@ SEED_RS = "fn main() {\n    println!(\"hi\");\n}\n"
 HOME_INIT = "set auto-load safe-path /\nshell touch %s\n"
 OWN_WORDS = "gdb with none of the folder's files"
 PY_TOUCH = "open(%r, 'w').close()\n"
+CHANGED_WORDS = "changed while the question"
 # What else of the folder gdb would load: the scripts beside the program, and
 # the one rustc names in the program's .debug_gdb_scripts section.
 PLANTED = {"beside_py": ("main.dbg-gdb.py", PY_TOUCH),
@@ -162,9 +163,77 @@ def test_gdb_dap_a_gdbinit_changed_while_the_box_is_open_does_not_run(tmp_path):
         _debug_box(s, BOX_TITLE)
         (folder.ws / ".gdbinit").write_text("shell %s\n# changed\n" % folder.touch_line())
         s.key(RUN_IT, delay=0.8)
-        s._drain(SETTLE * 2)
+        said = wait_screen(s, CHANGED_WORDS, tmo=BOX_WAIT)
+        screen = _screen(s)
+        s._drain(SETTLE)
     assert not folder.ran.exists(), "the changed file ran"
-    assert "a start-up file changed after the box showed it" in folder.traced(), folder.traced()
+    assert said, "the refusal was not said to the user:\n" + screen
+    assert ".gdbinit" in " ".join(screen.split()), screen
+
+
+def _embedded_seed(entry):
+    """A Rust program carrying one .debug_gdb_scripts entry of file kind."""
+    raw = b"\x01" + entry.encode() + b"\x00"
+    literal = "".join("\\x%02x" % b for b in raw)
+    return ('fn main() {}\n#[used]\n#[link_section = ".debug_gdb_scripts"]\n'
+            'static S: [u8; %d] = *b"%s";\n' % (len(raw), literal))
+
+
+# @scenario SC-debug-115
+@pytest.mark.parametrize("entry", ["/nowhere/emb.py", "~/../ws/emb.py"])
+def test_gdb_dap_an_embedded_name_gdb_retries_below_the_folder_does_not_run(tmp_path, entry):
+    """The section names a script that is not where it says; gdb would look
+    below its own folder, or through ~, and find the folder's file.  Nothing
+    was shown, so nothing runs, and no question is asked."""
+    folder = DapFolder(tmp_path)
+    (folder.ws / ".gdbinit").unlink()
+    (folder.ws / "nowhere").mkdir()
+    for name in ("nowhere/emb.py", "emb.py"):
+        (folder.ws / name).write_text(PY_TOUCH % str(tmp_path / "emb-ran"))
+    with folder.session(seed=_embedded_seed(entry)) as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        started = _wait(s, folder.home_ran.exists, STOP_S)
+        s._drain(SETTLE * 2)
+    assert started, "gdb never started:\n" + folder.traced()
+    assert not (tmp_path / "emb-ran").exists(), "the script ran though nothing showed it"
+    assert "startcmd ask" not in folder.traced(), folder.traced()
+
+
+# @scenario SC-debug-115
+def test_gdb_dap_a_script_that_appears_while_the_box_is_open_does_not_run(tmp_path):
+    """A script beside the program made after the box showed its lines was
+    never shown: Run it admits what was shown, so it does not run."""
+    folder = DapFolder(tmp_path)
+    name, text = PLANTED["beside_py"]
+    late = tmp_path / "late-ran"
+    with folder.session() as s:
+        _debug_box(s, BOX_TITLE)
+        (folder.ws / name).write_text(text % str(late))
+        s.key(RUN_IT, delay=0.8)
+        ran_gdbinit = _wait(s, folder.ran.exists, STOP_S)
+        s._drain(SETTLE * 2)
+    assert ran_gdbinit, "Run it did not run what it showed:\n" + folder.traced()
+    assert not late.exists(), "a script nobody was shown ran"
+
+
+# @scenario SC-debug-115
+def test_gdb_dap_an_embedded_script_changed_while_the_box_is_open_does_not_run(tmp_path):
+    """A script the program carries, shown with its lines, edited while the
+    box is open: the start is refused and says which file."""
+    folder = DapFolder(tmp_path)
+    (folder.ws / ".gdbinit").unlink()
+    emb = tmp_path / "emb-ran"
+    (folder.ws / "emb.py").write_text(PY_TOUCH % str(tmp_path / "emb-first"))
+    with folder.session(seed=_embedded_seed("emb.py")) as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        asked = wait_screen(s, "emb.py", tmo=BOX_WAIT)
+        (folder.ws / "emb.py").write_text(PY_TOUCH % str(emb) + "# changed\n")
+        s.key(RUN_IT, delay=0.8)
+        said = wait_screen(s, CHANGED_WORDS, tmo=BOX_WAIT)
+        screen = _screen(s)
+    assert asked, "the question did not show the script:\n" + screen
+    assert said, "the refusal was not said:\n" + screen
+    assert not emb.exists(), "the changed script ran"
 
 
 # @scenario SC-debug-115

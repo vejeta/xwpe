@@ -2055,6 +2055,15 @@ Changes
   they set does not apply to that start.  Rows:
   tests/test_startplan_gdb_dap.py.
 
+* Every start of gdb now runs of the folder only what the question showed.
+  gdb as a debug adapter was not pinned, so a script gdb found by another
+  way (a name it looks for below its folder, one made after the question, one
+  beside a library) could run with no question.  The start pins gdb's
+  auto-load trust and admits each file the box listed; a listed file that
+  changed while the question was open, in any gdb start, is not run, and the
+  box says which file.  Rows: tests/test_startplan_gdb_dap.py and
+  tests/test_startplan_gdb_apart.py.
+
 * The question for gdb as a debug adapter (Rust over DAP) lists every file
   gdb would load: the folder's .gdbinit, the scripts beside the program and
   the ones inside it, as the console's start does, and it asks even when the

@@ -9405,6 +9405,27 @@ static int e_d_debugger_start(WpeStartPlan *plan, const WpeStartIo *io)
 }
 
 /**
+ * e_d_say_start_failed - Say that a debugger did not start, and why when the
+ * plan refused it for a reason the user can act on.
+ * @f: the source window; @fallback: the words for any other failure.
+ *
+ * A start-up file that changed while the question was open is named, in a
+ * box and on the status row, so the row does not go on claiming a session.
+ */
+static void e_d_say_start_failed(FENSTER *f, const char *fallback)
+{
+ const char *why = wpe_startplan_last_refusal();
+
+ if (!why[0])
+ {
+  e_error((char *)fallback, 0, f->fb);
+  return;
+ }
+ e_error((char *)why, 0, f->fb);
+ e_status_say_until_key(f, why);
+}
+
+/**
  * e_d_start_on_pipes - Start the terminal editor's debugger: commands on
  * pipes, the program on the pty beside them.
  * @f: the source window; @argv: the debugger's command.
@@ -9435,7 +9456,7 @@ static int e_d_start_on_pipes(FENSTER *f, WpeStartPlan *plan)
  ret = e_d_debugger_start(plan, &io);
  if (ret != 0)
  {
-  e_error(e_p_msg[ERR_PROCESS], 0, f->fb);
+  e_d_say_start_failed(f, e_p_msg[ERR_PROCESS]);
   return(-1);
  }
  /* The editor's ends never block: a debugger that stops reading gets its
@@ -9604,7 +9625,7 @@ static int e_d_start_in_script(FENSTER *f, WpeStartPlan *plan)
  if (ret != 0)
  {
   remove(file);
-  e_error(e_p_msg[ERR_PROCESS], 0, f->fb);
+  e_d_say_start_failed(f, e_p_msg[ERR_PROCESS]);
   return(-1);
  }
  if (e_d_debugger_keeps_pty_slave())
@@ -11263,7 +11284,10 @@ static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd,
   wpe_startplan_path(p, program, WPE_PATH_INPUT, e_d_prog_origin, E_D_PLAN_SOURCE_PROG,
                      NULL);
  if (!for_own)
+ {
   wpe_startplan_tool_reads_of(p, tool, program);
+  wpe_startplan_adapter_run(p, tool);
+ }
  e_d_dap_plan_file(p);
  p->honest = 1;
  return(p);
@@ -12092,7 +12116,7 @@ static int e_d_dap_start(FENSTER *f)
   return(-1);
  if (!g_dap)
  {
-  e_error(E_D_DAP_START_FAILED_LINE, 0, f->fb);
+  e_d_say_start_failed(f, E_D_DAP_START_FAILED_LINE);
   if (g_bsp)
   {  e_bsp_close(g_bsp);  g_bsp = NULL;  }
   return(-1);

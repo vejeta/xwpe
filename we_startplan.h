@@ -194,6 +194,7 @@ typedef struct {
                                 for these scripts (a file entry's resolved script,
                                 the program for a text entry)                         */
  int nadmit;
+ char **admit_stamp;         /* embedded: what each admitted file was when the box showed it */
 } WpeStartPath;
 
 struct startplan_row;        /* one debugger's containment, in we_startplan.c         */
@@ -351,6 +352,8 @@ const char *wpe_startplan_debugger_of(const WpeStartPlan *p);
 const char *wpe_startplan_program_path(const WpeStartPlan *p);
 int wpe_startplan_row_is_apart(const char *key, const char *program_tool);
 const char *wpe_startplan_adapter_own(WpeStartPlan *own, const char *tool);
+int wpe_startplan_adapter_run(WpeStartPlan *p, const char *tool);
+const char *wpe_startplan_last_refusal(void);
 int wpe_startplan_env_count(const WpeStartPlan *p);
 const char *wpe_startplan_env_at(const WpeStartPlan *p, int index);
 int wpe_startplan_editor_inputs(const WpeStartPlan *p);

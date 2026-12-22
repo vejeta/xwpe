@@ -647,3 +647,26 @@ def test_gdb_a_folder_whose_name_is_not_utf8_is_given_to_gdb_byte_for_byte(
         assert ran, "Run it did not load the folder's file:\n" + folder.traced()
     else:
         assert not folder.ran.exists(), "gdb ran the folder's file after Use mine"
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("interface", INTERFACES)
+@pytest.mark.parametrize("kind", ["gdbinit", "beside"])
+def test_gdb_a_file_changed_while_the_box_is_open_is_not_run(tmp_path, interface, kind):
+    """gdb is given the path of a file the box showed, so a file edited while
+    the question was open would run in its new form, unseen: the start is
+    refused, and the box names the file."""
+    folder, seed, title = _kind_folder(tmp_path, interface, kind)
+    name = ".gdbinit" if kind == "gdbinit" else "t.e-gdb.py"
+    with folder.session(seed) as s:
+        _debug_box(s, title)
+        changed = folder.ws / name
+        changed.write_text(changed.read_text() + "# changed\n")
+        s.key(RUN_IT, delay=0.8)
+        said = wait_screen(s, "changed while the question", tmo=STOP_S)
+        screen = _screen(s)
+        s._drain(SETTLE)
+    assert said, "the refusal was not said:\n" + screen
+    assert name in " ".join(screen.split()), screen
+    assert not folder.ran.exists(), "the changed file ran"
