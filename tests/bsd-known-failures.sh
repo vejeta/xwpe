@@ -81,7 +81,6 @@ test_child|and no descriptor: got |the rows after the late ends find the slots s
 test_child|none left open: got |the rows after the late ends find the slots still taken; known only when a cause row fails too; listed 2026-11-28|BT11|flaky|ended on SIGTERM: got ;by SIGTERM itself
 test_child|the user reads why$|the rows after the late ends find the slots still taken; known only when a cause row fails too; listed 2026-11-28|BT11|flaky|ended on SIGTERM: got ;by SIGTERM itself
 test_child|what it started was never signalled|the pid line came late|BT11
-test_child|test_child (the owner's start|the 30 s watchdog: a child's end never came|BT11
 EOF
       ;;
     netbsd)
