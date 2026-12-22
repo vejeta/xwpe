@@ -55,7 +55,9 @@ says which setting was not saved.  xwpe goes on with the value you chose for
 the rest of the session.  A saved provider is one line of four values joined
 by @samp{|}, so a provider with a @samp{|} in its address, model or
 certificate file is left out the same way.  A model name with a control
-character is not offered in the model list.
+character is not offered in the model list.  The project file is treated
+alike: an entry or a name with a line break is left out of it, with a
+sentence.
 
 @cindex xwperc, a number outside its range
 @cindex Tab, xwperc key

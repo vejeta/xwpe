@@ -243,7 +243,9 @@ Bugs fixed in 1.6.x:
   text cannot be written as one line keeps the value the file had, everything
   else is saved, and one sentence says which setting was not.  A saved provider
   with a "|" in a field is treated the same way, because the reader would have
-  split it into other values.
+  split it into other values.  The project file takes the same care: an entry
+  or a name with a line break is left out, with a sentence, and no longer
+  starts a line of its own.
 * A model server that answers with no models says which server was asked and
   what to do: `Ollama at http://localhost:11434 has no models.  Install one
   with: ollama pull <name>`, or `http://host:port/v1 lists no models` for an

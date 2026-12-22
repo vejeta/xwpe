@@ -1738,6 +1738,11 @@ TESTS += tests/check-help-buffers.sh
 # are counted per function in tests/fmt-writes.allow, which may only shrink.
 TESTS += tests/check-fmt-writes.sh
 
+# One owner of a text value written as a line of a settings file
+# (we_optline.h): tests/check-optline.sh fails on a text value printed into
+# the option file or the project file without going through it.
+TESTS += tests/check-optline.sh
+
 # One owner of a number the user or a file gives the editor (we_number.c):
 # tests/check-number-fields.sh fails on a second parser of an option's
 # digits, a write of the five editor numbers outside the owner, a field
@@ -2708,6 +2713,7 @@ EXTRA_DIST = \
   tests/test_optval.c \
   tests/test_optline.c \
   tests/test_optline.py \
+  tests/check-optline.sh \
   tests/test_option_codec.py \
   tests/x11/test_option_codec.py \
   tests/wayland/test_option_codec.py \

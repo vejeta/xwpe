@@ -23,6 +23,8 @@
 #include "we_progrow.h"
 #include "we_pmsg.h"
 #include "we_layout.h"
+#include "we_optline.h"  /* a text of the project file is written as one line or not at all */
+#include "we_fmt.h"
 
 #ifdef PROG
 
@@ -11005,6 +11007,96 @@ static FILE *e_prj_write_open(FENSTER *f, const char *path, PrjAsk *ask, WpeWrit
  return(wpe_write_stream_open_own(path, e_prj_write_flags(), e_prj_hold_expect_write(path), &asked, o));
 }
 
+/* The project's save in progress: what could not be written as a line of the
+   file (see we_optline.h). */
+static WpeOptLineW e_prj_w;
+
+/** A tab may stand in a project setting (a flag, a command). */
+#define E_PRJ_TAB_OK 1
+/** A file's name holds no tab: the list splits on blanks. */
+#define E_PRJ_TAB_NO 0
+/** The sentence that says which project entries a save left out. */
+#define E_PRJ_REFUSED_FMT \
+ "Left out of the project file: %s. A name or a setting cannot hold a line break or " \
+ "another control character. The rest of the project was saved."
+#define E_PRJ_REFUSED_TEXT_MAX (WPE_OPTLINE_REFUSED_MAX + 200)
+
+/**
+ * e_prj_put_line - Print one line of the project file made of a setting.
+ * @fp: the file; @key: the setting, for the sentence; @lead: what the line
+ * starts with ("CMP=<tab>") or NULL; @value: the setting's text.
+ *
+ * What the user gets: a text with a line break never starts a line of its own
+ * in the project file; the line is left out and the save says so.
+ */
+static void e_prj_put_line(FILE *fp, const char *key, const char *lead, const char *value)
+{
+ if (wpe_optline_put_value(&e_prj_w, fp, key, lead, value, E_PRJ_TAB_OK) == 0)
+  fputc('\n', fp);
+}
+
+/**
+ * e_prj_switch_word - The word the project file names the compiler switch by.
+ */
+static const char *e_prj_switch_word(void)
+{
+ if (e_s_prog.comp_sw)
+  return("other");
+ return("gnu");
+}
+
+/**
+ * e_prj_put_marks - Print the breakpoints and watches of the project.
+ * @fp: the file.
+ *
+ * Each is one entry of a list joined by ";"; an entry whose text cannot be
+ * one line is left out with its ";".
+ */
+static void e_prj_put_marks(FILE *fp)
+{
+ int i, wrote = 0;
+ const char *sep;
+
+ if (e_d_nbrpts > 0)
+ {
+  fputs("\nBREAKPOINTS=\t", fp);
+  for (i = 0; i < e_d_nbrpts; i++)
+  {
+   sep = wrote ? ";" : NULL;
+   if (wpe_optline_put_value(&e_prj_w, fp, "BREAKPOINTS", sep, e_d_sbrpts[i], E_PRJ_TAB_NO) == 0)
+   {
+    fprintf(fp, ":%d", e_d_ybrpts[i]);
+    wrote = 1;
+   }
+  }
+ }
+ wrote = 0;
+ if (e_d_nwtchs > 0)
+ {
+  fputs("\nWATCHES=\t", fp);
+  for (i = 0; i < e_d_nwtchs; i++)
+  {
+   sep = wrote ? ";" : NULL;
+   if (wpe_optline_put_value(&e_prj_w, fp, "WATCHES", sep, e_d_swtchs[i], E_PRJ_TAB_OK) == 0)
+    wrote = 1;
+  }
+ }
+ fputc('\n', fp);
+}
+
+/**
+ * e_prj_say_refused - Say which project entries the save left out.
+ * @f: a window of the desktop.
+ */
+static void e_prj_say_refused(FENSTER *f)
+{
+ char text[E_PRJ_REFUSED_TEXT_MAX];
+
+ if (e_prj_w.nrefused == 0) return;
+ if (WPE_FMT_SHOWN(text, E_PRJ_REFUSED_FMT, wpe_optline_refused(&e_prj_w)) < 0) return;
+ e_message(0, text, f);
+}
+
 /**
  * e_prj_print_list - Print the open project's list and settings into its stream.
  * @fp: the stream of the project's file, open for the write.
@@ -11013,17 +11105,20 @@ static void e_prj_print_list(FILE *fp)
 {
  int i, len;
 
- fprintf(fp, "#\n# xwpe - project-file: %s\n", e_prog.project);
+ wpe_optline_begin(&e_prj_w, NULL, 0);
+ fputs("#\n# xwpe - project-file: ", fp);
+ (void)wpe_optline_put_comment(fp, e_prog.project);
+ fputc('\n', fp);
  fprintf(fp, "# created by xwpe version %s\n#\n", VERSION);
  for (i = 0; i < wpe_listsel_count(e_p_df[1], 1); i++)
-  fprintf(fp, "%s\n", wpe_listsel_entry(e_p_df[1], i, 1));
- fprintf(fp, "\nCMP=\t%s\n", e_s_prog.compiler);
- fprintf(fp, "CMPFLAGS=\t%s\n", e_s_prog.comp_str);
- fprintf(fp, "LDFLAGS=\t%s\n", e_s_prog.libraries);
- fprintf(fp, "EXENAME=\t%s\n", e_s_prog.exe_name);
+  e_prj_put_line(fp, "variables", NULL, wpe_listsel_entry(e_p_df[1], i, 1));
+ e_prj_put_line(fp, "CMP", "\nCMP=\t", e_s_prog.compiler);
+ e_prj_put_line(fp, "CMPFLAGS", "CMPFLAGS=\t", e_s_prog.comp_str);
+ e_prj_put_line(fp, "LDFLAGS", "LDFLAGS=\t", e_s_prog.libraries);
+ e_prj_put_line(fp, "EXENAME", "EXENAME=\t", e_s_prog.exe_name);
  if (e_prj_library()[0])
-  fprintf(fp, "LIBNAME=\t%s\n", e_prj_library());
- fprintf(fp, "CMPSWTCH=\t%s\n", e_s_prog.comp_sw ? "other" : "gnu");
+  e_prj_put_line(fp, "LIBNAME", "LIBNAME=\t", e_prj_library());
+ e_prj_put_line(fp, "CMPSWTCH", "CMPSWTCH=\t", e_prj_switch_word());
  fprintf(fp, "CMPMESSAGE=\t\'");
  for (i = 0; e_s_prog.intstr[i]; i++)
  {
@@ -11040,7 +11135,7 @@ static void e_prj_print_list(FILE *fp)
   else fputc(e_s_prog.intstr[i], fp);
  }
  fprintf(fp, "\'\n");
- fprintf(fp, "\nFILES=\t");
+ fputs("\nFILES=\t", fp);
  for (i = 0, len = 8; i < wpe_listsel_count(e_p_df[0], 1); i++)
  {
   len += strlen(wpe_listsel_entry(e_p_df[0], i, 1));
@@ -11049,38 +11144,16 @@ static void e_prj_print_list(FILE *fp)
    fprintf(fp, " \\\n\t");
    len = 1;
   }
-  fprintf(fp, "%s ", wpe_listsel_entry(e_p_df[0], i, 1));
+  if (wpe_optline_put_value(&e_prj_w, fp, "FILES", NULL, wpe_listsel_entry(e_p_df[0], i, 1), E_PRJ_TAB_NO) == 0)
+   fputc(' ', fp);
  }
- fprintf(fp, "\n");
-   
-/*****************************************/   
-/****  save WATCHES and BREAKPOINTS   ****/
- if (e_d_nbrpts > 0)
- {
-  fprintf(fp, "\nBREAKPOINTS=\t");
-  for (i = 0; i < (e_d_nbrpts-1); i++)
-  {
-   fprintf(fp, "%s:%d;",e_d_sbrpts[i],e_d_ybrpts[i]);
-  }
-  fprintf(fp, "%s:%d",e_d_sbrpts[e_d_nbrpts-1],e_d_ybrpts[e_d_nbrpts-1]);
- }
-
- if (e_d_nwtchs > 0)
- {
-  fprintf(fp, "\nWATCHES=\t");
-  for (i = 0; i < (e_d_nwtchs-1); i++)
-  {
-   fprintf(fp, "%s;",e_d_swtchs[i]);
-  }
-  fprintf(fp, "%s",e_d_swtchs[e_d_nwtchs-1]);
- }   
- fprintf(fp, "\n");
-/*****************************************/   
+ fputc('\n', fp);
+ e_prj_put_marks(fp);
 
  if (wpe_listsel_count(e_p_df[2], 1) > 0)
-  fprintf(fp, "\ninstall:\n");
+  fputs("\ninstall:\n", fp);
  for (i = 0; i < wpe_listsel_count(e_p_df[2], 1); i++)
-  fprintf(fp, "\t%s\n", wpe_listsel_entry(e_p_df[2], i, 1));
+  e_prj_put_line(fp, "install", "\t", wpe_listsel_entry(e_p_df[2], i, 1));
 }
 
 /**
@@ -11121,6 +11194,8 @@ static int e_prj_write(FENSTER *f, PrjAsk *ask)
   wpe_write_say(f, &o, WPE_WRITE_THEN_PROJECT_KEPT);
   ret = -1;
  }
+ else
+  e_prj_say_refused(f);
  e_prj_hold_take(&o.written, path);
  FREE(path);
  return(ret);

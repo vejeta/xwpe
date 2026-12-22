@@ -176,6 +176,29 @@ def test_a_good_provider_is_still_saved_whole(tmp_path):
     assert SENTENCE_START not in shown, shown
 
 
+# @scenario SC-optline-06
+def test_the_project_file_takes_no_line_from_a_name(tmp_path):
+    work = tmp_path / "w\nCMP=evil"
+    work.mkdir()
+    (work / "main.c").write_text("int x;\n")
+    (work / "p.prj").write_text("#\n# xwpe - project-file: p.prj\n#\n\nCMP=\tgcc\n"
+                                "CMPFLAGS=\t-g\nLDFLAGS=\t\nEXENAME=\ta.out\n"
+                                "CMPSWTCH=\tgnu\nCMPMESSAGE=\t'x'\n\nFILES=\t\n")
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": ""}
+    with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
+        _open_the_project(s)
+        s.key(ALT.PROJECT, delay=0.6)
+        s.key("a", delay=0.8)                           # Project > Add Item
+        s.key("\r", delay=0.8)
+        s.key("\r", delay=1.0)
+    text = (work / "p.prj").read_text()
+    assert "FILES=" in text and "main.c" in text, text
+    assert not any(ln.startswith("CMP=evil") for ln in text.splitlines()), text
+    assert [ln for ln in text.splitlines() if ln.startswith("CMP=")] == ["CMP=\tgcc"], text
+
+
 # @scenario SC-optline-07
 def test_a_file_written_by_an_older_editor_is_read_and_kept_as_before(tmp_path):
     home = str(tmp_path / "home")
