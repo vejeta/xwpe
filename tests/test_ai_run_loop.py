@@ -138,8 +138,7 @@ def _host_run(tmp_path, calls):
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("read it again"); s.key("\r", delay=0.8)
         if calls >= 4:
-            assert wait_screen(s, "stopped (loop)", tmo=12), "\n".join(s.display())
-            assert wait_screen(s, "turn interrupted", tmo=8), "\n".join(s.display())
+            assert wait_screen(s, "asked the same thing 4 times", tmo=12), "\n".join(s.display())
         else:
             assert wait_trace(s, trace, "host tool=Read", 12, calls), gui_owner.trace_text(trace)
         words = _words(s)
@@ -151,13 +150,13 @@ needs_host = requires("enable-ai-agent-host")
 
 # @scenario SC-ai-agent-128
 @needs_host
-def test_a_hosted_turn_that_asks_for_the_same_read_is_told_then_stopped(tmp_path):
+def test_a_hosted_turn_that_asks_for_the_same_read_is_told_and_left_to_the_user(tmp_path):
     trace, words = _host_run(tmp_path, 4)
     assert trace.count("host repeat tool=Read") == 3, trace
-    assert "host end reason=loop" in trace, trace
-    assert "host interrupt sent" in trace, trace
-    assert "[AI] the run is repeating Read t.c - stopped (loop)" in words, words
-    assert (tmp_path / "interrupt.txt").exists(), "the engine never received the interrupt"
+    assert trace.count("host loop said") == 1, trace
+    assert "[agent] asked the same thing 4 times; Esc stops it" in words, words
+    assert "host interrupt" not in trace, trace
+    assert not (tmp_path / "interrupt.txt").exists(), "the engine was interrupted"
 
 
 # @scenario SC-ai-agent-128
@@ -165,5 +164,5 @@ def test_a_hosted_turn_that_asks_for_the_same_read_is_told_then_stopped(tmp_path
 def test_a_hosted_turn_with_fewer_repeats_is_left_alone(tmp_path):
     trace, words = _host_run(tmp_path, 3)
     assert trace.count("host repeat tool=Read") == 2, trace
-    assert "host end reason=loop" not in trace, trace
+    assert "host loop said" not in trace, trace
     assert "host interrupt" not in trace, trace

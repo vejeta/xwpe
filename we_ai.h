@@ -824,6 +824,7 @@ int   wpe_ai_window_is_editable_file(struct FNST *w);
 /* Text of a scope file: the in-memory buffer when it is open (so unsaved
  * edits count), else the file on disk.  Malloc'd, or NULL. */
 char *wpe_ai_read_scope_file(struct FNST *f, const char *path);
+char *wpe_ai_read_scope_file_state(struct FNST *f, const char *path, unsigned long *state);
 int   wpe_ai_path_outside_workspace(struct FNST *f, const char *path);
 /* The same question, and where the file really lands when a link on the way
  * leads elsewhere (empty when the path names the place itself). */

@@ -638,8 +638,8 @@ before the deadline starts: a
 numeric address or `localhost` resolves at once, other names are bounded by
 the system resolver.
 
-**A run that goes round in circles.** A read (`read_file`, `grep`, `glob`,
-`list_dir`, `web_fetch`, `web_search`) that repeats one of the last six calls,
+**A run that goes round in circles.** A read of a file or a page
+(`read_file`, `read_files`, `web_fetch`, `web_search`) that repeats one of the last six calls,
 with no file written and no command run since, is not run again: the pane says
 `[agent] skipped a repeated <tool> <argument>` and the model reads `(you
 already ran this exact <tool>; nothing has been written since; take the next
@@ -660,14 +660,21 @@ reaches it ends with `[AI] reached the step limit`.
 The same watch runs in a Multi-file edit's study (its reads are told and
 stopped the same way, with `[Multi-file edit] skipped a repeated ...` and the
 same stop line) and in a hosted engine's turn. The editor does not run the
-engine's tools, so a hosted read cannot be answered from memory: the pane says
-`[agent] asked again: <tool> <argument> (nothing has changed since)`, and the
-fourth call in a row interrupts the turn as Esc would, with the same `[AI] the
-run is repeating ... - stopped (loop)` line; the session stays up. A read is
-only a repeat while the file is as it was: a file you saved or a program wrote
-since the model read it is read again. A file asked for under different ranges
-is a repeat only when the ranges show the same text (`(same output as N turns
-ago)`); reading a long file in parts that differ is never stopped.
+engine's tools, and the engine has rules of its own (it reads a file again after
+it shortened its context and runs helpers side by side), so a hosted turn is
+never interrupted for this: once, at the fourth identical call, the pane says
+`[agent] asked the same thing 4 times; Esc stops it`, and Esc is yours. A hosted
+call is the same call only when the engine's whole input is the same and the
+same helper asked, so another range of a file, another folder for a search or
+another question about a page is another call; a hosted read of a file counts
+only while the file is as it was. A read is only a repeat while the file is as
+it was: a file you saved or a program wrote since the model read it is read
+again. A search or a listing (`grep`, `glob`, `list_dir`) has no state the
+editor can read cheaply, so it is never answered from memory: it runs again, and
+when it prints what it printed before with nothing written or run between, the
+model reads `(same output as N turns ago)`. A file asked for under different
+ranges is a repeat only when the ranges show the same text; reading a long file
+in parts that differ is never stopped.
 
 **A reply cut by the output limit.** When the server says it stopped at the
 limit (`length`; Claude's `max_tokens`), the reply is never acted on and never

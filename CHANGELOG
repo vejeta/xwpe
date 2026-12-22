@@ -1016,13 +1016,15 @@ Bugs fixed in 1.6.x:
 * The same watch now covers a Multi-file edit's study and a hosted engine's
   turn, and it no longer misses two ways of going round.  A plan that asks
   for the same read again is told so and stopped with "[AI] the run is
-  repeating ... - stopped (loop)"; a hosted engine that asks for the same read
-  four times in a row is interrupted with the same line.  A file that changed
-  since the model read it, whether you saved it or a program wrote it, is read
-  again instead of being answered as already read.  A file asked for under
-  other line ranges that show the same text is a repeat too ("(same output as
-  N turns ago)"), while reading a long file in parts that differ is never
-  stopped.
+  repeating ... - stopped (loop)"; a hosted engine that asks for the same
+  thing four times is never interrupted, because it has rules of its own: the
+  pane says once "asked the same thing 4 times; Esc stops it" and Esc is
+  yours.  A file that changed since the model read it, whether you saved it
+  or a program wrote it, is read again instead of being answered as already
+  read.  A search or a listing is always run again and judged by what it
+  prints.  A file asked for under other line ranges that show the same text
+  is a repeat too ("(same output as N turns ago)"), while reading a long file
+  in parts that differ is never stopped.
 * The assistant's own git commands no longer freeze the editor silently while
   you wait for them.  The checkpoint, the review's reading of the changes, a
   revert, the steps of a commit and the check of what a command left now wait

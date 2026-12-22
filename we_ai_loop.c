@@ -23,19 +23,21 @@ static unsigned long lp_hash_byte(unsigned long h, unsigned char c)
  * @tool, @arg: the call; @arg may be NULL.
  *
  * Runs of white space count as one space and the ends are trimmed, so the
- * same request typed with another spacing is the same call; only the first
- * WPE_AI_LOOP_SIG_CHARS characters count, so a long script that differs at
- * its end is still one call.
+ * same request typed with another spacing is the same call.  @limit is how
+ * many characters count (0: all of them): a command counts its first
+ * WPE_AI_LOOP_SIG_CHARS, so a long script that differs at its end is still
+ * one call (its output is compared too); a read counts every character, so a
+ * long path and the range after it are told apart.
  * Return: the hash.
  */
-static unsigned long lp_signature(const char *tool, const char *arg)
+static unsigned long lp_signature(const char *tool, const char *arg, int limit)
 {
  unsigned long h = LP_FNV_BASIS;
  const char *p;
  int chars = 0, gap = 0;
  for (p = tool; *p; p++) h = lp_hash_byte(h, (unsigned char)*p);
  h = lp_hash_byte(h, ' ');
- for (p = arg ? arg : ""; *p && chars < WPE_AI_LOOP_SIG_CHARS; p++) {
+ for (p = arg ? arg : ""; *p && (!limit || chars < limit); p++) {
   if (isspace((unsigned char)*p)) { gap = chars > 0; continue; }
   if (gap) { h = lp_hash_byte(h, ' '); chars++; gap = 0; }
   h = lp_hash_byte(h, (unsigned char)*p);
@@ -130,13 +132,15 @@ enum wpe_ai_loop_verdict wpe_ai_loop_begin_read(struct wpe_ai_loop *l, enum wpe_
                                                 const char *subject, unsigned long stamp)
 {
  struct wpe_ai_loop_call call;
- call.sig = lp_signature(tool, arg);
+ int known = stamp != 0 || kind != WPE_AI_LOOP_LOOK;
+ call.sig = lp_signature(tool, arg, kind == WPE_AI_LOOP_COMMAND ? WPE_AI_LOOP_SIG_CHARS : 0);
  call.stamp = stamp;
  call.subject = lp_subject_hash(subject);
+ if (!call.subject && !known) call.subject = call.sig ? call.sig : 1;
  call.out = 0;
  call.writes = l->writes;
  call.gen = l->gen;
- call.counted = lp_is_pure_read(kind) && lp_repeats_recent(l, call.sig, stamp);
+ call.counted = lp_is_pure_read(kind) && known && lp_repeats_recent(l, call.sig, stamp);
  lp_push(l, &call);
  l->calls++;
  l->look_mask = ((l->look_mask << 1) | (kind == WPE_AI_LOOP_LOOK)) & LP_WINDOW_MASK;

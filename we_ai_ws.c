@@ -17,6 +17,7 @@
 #include "we_lineend.h"
 #include "we_ai.h"
 #include "we_ai_wait.h"
+#include "we_ai_loop.h"
 #include "we_ai_path.h"
 #include "we_ai_box.h"
 #include "we_ai_ckrec.h"
@@ -570,11 +571,39 @@ static const char *ws_absolute_path(const char *path, char *buf, size_t sz);
  */
 char *wpe_ai_read_scope_file(FENSTER *f, const char *path)
 {
+ return wpe_ai_read_scope_file_state(f, path, NULL);
+}
+
+/**
+ * wpe_ai_read_scope_file_state - The same text, and a number that says which state it is.
+ * @f: any window of the editor; @path: the file, as the model named it;
+ * @state: receives the number (never 0), or NULL for none.
+ *
+ * What the user gets: a plan's read is asked about once, taken once, and
+ * known by one number without hashing a big window again: an open window's
+ * number is its count of changes (the text itself is not walked), a file on
+ * the disk is its text's hash (at most 200000 bytes).  Two reads that give
+ * the same number saw the same text.
+ * Return: malloc'd text, or NULL when the file is neither open nor on disk.
+ */
+char *wpe_ai_read_scope_file_state(FENSTER *f, const char *path, unsigned long *state)
+{
  char abs[WPE_PATH_SIZE];
  const char *full = ws_absolute_path(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
- if (w) return ws_window_text(w);
- return ws_read_file(full, 200000);
+ char *text;
+ if (w) {
+  BUFFER *b = e_window_text(w);
+  unsigned long parts[3];
+  parts[0] = (unsigned long)(size_t)w;
+  parts[1] = b->text_serial;
+  parts[2] = (unsigned long)b->mxlines;
+  if (state) *state = wpe_ai_loop_stamp(0, parts, sizeof parts);
+  return ws_window_text(w);
+ }
+ text = ws_read_file(full, 200000);
+ if (state) *state = wpe_ai_loop_stamp(1, text ? text : "", text ? strlen(text) : 0);
+ return text;
 }
 
 /* ===================== checkpoint ======================================== */

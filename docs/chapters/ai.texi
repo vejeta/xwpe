@@ -406,8 +406,8 @@ first byte it waits until the editor has measured how long a prompt of this
 size takes and that time has passed.  Any other value means @code{ask}.
 
 @cindex AI, repeated tool calls
-A run that goes round in circles is told, then stopped.  A read
-(@code{read_file}, @code{grep}, @code{glob}, @code{list_dir}, @code{web_fetch},
+A run that goes round in circles is told, then stopped.  A read of a
+file or a page (@code{read_file}, @code{read_files}, @code{web_fetch},
 @code{web_search}) that repeats one of the last six calls, with no file written
 and no command run since, is not run again: the pane says
 @samp{[agent] skipped a repeated @var{tool} @var{argument}} and the model reads
@@ -425,14 +425,20 @@ also tells the model to make the change or reply DONE, once per fifteen calls.
 
 The same watch runs in the study of a Multi-file edit, where a repeated read
 is answered and stopped the same way, and in a hosted engine's turn.  The
-editor does not run the engine's tools, so it cannot answer a hosted read from
-memory: the pane says @samp{[agent] asked again: @var{tool} @var{argument}
-(nothing has changed since)}, and the fourth call in a row interrupts the turn
-as @key{Esc} would, with the same stop line.  A read is a repeat only while the
-file is as it was: a file you saved, or a program wrote, since the model read it
-is read again.  A file asked for under different line ranges is a repeat only
-when the ranges show the same text; reading a long file in parts that differ is
-never stopped.
+editor does not run the engine's tools and the engine has rules of its own (it
+reads a file again after it shortened its context and runs helpers side by
+side), so a hosted turn is never interrupted for this: once, at the fourth
+identical call, the pane says @samp{[agent] asked the same thing 4 times; Esc
+stops it}, and @key{Esc} is yours.  A hosted call is the same call only when the
+engine's whole input is the same and the same helper asked, and a hosted read of
+a file counts only while the file is as it was.  A read is a repeat only while
+the file is as it was: a file you saved, or a program wrote, since the model
+read it is read again.  A search or a listing has no state the editor can read
+cheaply, so it is never answered from memory: it runs again, and when it prints
+what it printed before with nothing written or run between, the model reads
+@samp{(same output as @var{N} turns ago)}.  A file asked for under different
+line ranges is a repeat only when the ranges show the same text; reading a long
+file in parts that differ is never stopped.
 
 @cindex AI, error lines
 Every failure names where it happened and why:

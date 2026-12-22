@@ -21,9 +21,10 @@ static void check(int cond, const char *what)
  fail++;
 }
 
+/* A read of a file whose state the caller knows (and it has not changed). */
 static enum wpe_ai_loop_verdict look(struct wpe_ai_loop *l, const char *arg)
 {
- return wpe_ai_loop_begin(l, WPE_AI_LOOP_LOOK, "read_file", arg);
+ return wpe_ai_loop_begin_read(l, WPE_AI_LOOP_LOOK, "read_file", arg, NULL, 1);
 }
 
 static int command(struct wpe_ai_loop *l, const char *cmd, const char *out)
@@ -76,7 +77,40 @@ static void test_long_arguments(void)
  memset(b, 'x', sizeof b); b[sizeof b - 1] = 0;
  b[WPE_AI_LOOP_SIG_CHARS + 10] = 'y';
  look(&l, a);
- check(look(&l, b) == WPE_AI_LOOP_SKIP, "only the first 300 characters make the signature");
+ check(look(&l, b) == WPE_AI_LOOP_RUN, "a read's signature holds every character: a long path and its range differ");
+ wpe_ai_loop_init(&l);
+ check(command(&l, a, "same") == 0, "a long command prints something new");
+ check(command(&l, b, "same") == 1, "a command differing past 300 characters is one call: its output is named");
+}
+
+/* A read whose state the caller cannot give runs every time and is judged by what it prints. */
+static void test_unknown_state(void)
+{
+ struct wpe_ai_loop l;
+ int ago;
+ wpe_ai_loop_init(&l);
+ check(wpe_ai_loop_begin_read(&l, WPE_AI_LOOP_LOOK, "grep", "foo", NULL, 0) == WPE_AI_LOOP_RUN, "a search runs");
+ wpe_ai_loop_end(&l, WPE_AI_LOOP_LOOK, "a.c:1: foo", 10, 0);
+ check(wpe_ai_loop_begin_read(&l, WPE_AI_LOOP_LOOK, "grep", "foo", NULL, 0) == WPE_AI_LOOP_RUN,
+       "the same search runs again, never answered from memory");
+ ago = wpe_ai_loop_end(&l, WPE_AI_LOOP_LOOK, "a.c:1: foo", 10, 0);
+ check(ago == 1, "and printing the same is named, one call back");
+ wpe_ai_loop_begin_read(&l, WPE_AI_LOOP_LOOK, "grep", "foo", NULL, 0);
+ check(wpe_ai_loop_end(&l, WPE_AI_LOOP_LOOK, "a.c:1: foo\nb.c:2: foo", 20, 0) == 0,
+       "a search that finds more is new: a file changed");
+ wpe_ai_loop_begin_read(&l, WPE_AI_LOOP_LOOK, "grep", "bar", NULL, 0);
+ check(wpe_ai_loop_end(&l, WPE_AI_LOOP_LOOK, "a.c:1: foo\nb.c:2: foo", 20, 0) == 0,
+       "another search that prints the same text is not a repeat");
+ wpe_ai_loop_init(&l);
+ wpe_ai_loop_begin_read(&l, WPE_AI_LOOP_LOOK, "list_dir", "d", NULL, 0);
+ wpe_ai_loop_end(&l, WPE_AI_LOOP_LOOK, "x", 1, 0);
+ command(&l, "touch d/y", "");
+ wpe_ai_loop_begin_read(&l, WPE_AI_LOOP_LOOK, "list_dir", "d", NULL, 0);
+ check(wpe_ai_loop_end(&l, WPE_AI_LOOP_LOOK, "x", 1, 0) == 0, "after a command the same listing is new");
+ wpe_ai_loop_init(&l);
+ check(wpe_ai_loop_begin(&l, WPE_AI_LOOP_WEB, "web_fetch", "http://h/") == WPE_AI_LOOP_RUN, "a page is fetched");
+ check(wpe_ai_loop_begin(&l, WPE_AI_LOOP_WEB, "web_fetch", "http://h/") == WPE_AI_LOOP_SKIP,
+       "and a repeat of it is still answered from memory");
 }
 
 static void test_commands(void)
@@ -246,6 +280,7 @@ int main(void)
  test_edit_test_cycle();
  test_stuck();
  test_stuck_six_of_ten();
+ test_unknown_state();
  test_changed_file_is_read_again();
  test_same_text_under_another_range();
  test_a_file_read_in_parts_is_not_a_loop();

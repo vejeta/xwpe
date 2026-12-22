@@ -2026,11 +2026,52 @@ static void host_answer_permission(wpe_host *h, const char *request_id,
 
 /* ------------------------------------------------------------------ parse */
 
+/** host_key_order - qsort order of two key names. */
+static int host_key_order(const void *a, const void *b)
+{
+ return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/** The most keys of a tool's input the identity of a call holds. */
+#define HOST_IDENTITY_KEYS_MAX 64
+
+/**
+ * host_call_identity - Name a tool call by its whole input and the sub-agent that asked.
+ * @in: the tool's input object (NULL for none); @parent: the sub-agent's tool_use id, "" for none.
+ *
+ * What the user gets: the editor tells two calls of the engine apart by everything the
+ * engine sent, not by the one field the pane shows (a read at another offset, a search in
+ * another folder, a page with another prompt, a helper that reads what the main agent read).
+ * Return: the malloc'd text (keys sorted), or NULL out of memory.
+ */
+static char *host_call_identity(struct json_object *in, const char *parent)
+{
+ struct json_object *sorted, *v;
+ const char *keys[HOST_IDENTITY_KEYS_MAX];
+ int n = 0, i;
+ char *text = NULL;
+ sorted = json_object_new_object();
+ if (!sorted) return NULL;
+ if (in && json_object_is_type(in, json_type_object)) {
+  json_object_object_foreach(in, key, val) {
+   (void)val;
+   if (n < HOST_IDENTITY_KEYS_MAX) keys[n++] = key;
+  }
+ }
+ qsort(keys, (size_t)n, sizeof keys[0], host_key_order);
+ for (i = 0; i < n; i++)
+  if (json_object_object_get_ex(in, keys[i], &v))
+   json_object_object_add(sorted, keys[i], json_object_get(v));
+ text = wpe_fmt_dup("%s|%s", json_object_to_json_string_ext(sorted, JSON_C_TO_STRING_PLAIN), parent);
+ json_object_put(sorted);
+ return text;
+}
+
 /**
  * host_handle_tool_use - One tool the assistant is about to run: show it, and hold an edit until it is done.
- * @h: the session; @blk: the tool_use block; @ev/@ud: the editor's callbacks.
+ * @h: the session; @blk: the tool_use block; @parent: the sub-agent's id or ""; @ev/@ud: the editor's callbacks.
  */
-static void host_handle_tool_use(wpe_host *h, struct json_object *blk,
+static void host_handle_tool_use(wpe_host *h, struct json_object *blk, const char *parent,
                                  const wpe_host_events *ev, void *ud)
 {
  struct json_object *nm, *in = NULL, *id;
@@ -2040,6 +2081,11 @@ static void host_handle_tool_use(wpe_host *h, struct json_object *blk,
  if (json_object_object_get_ex(blk, "name", &nm)) tool = json_object_get_string(nm);
  json_object_object_get_ex(blk, "input", &in);
  if (ev->on_tool) ev->on_tool(tool, host_tool_arg(tool, in), ud);
+ if (ev->on_call) {
+  char *identity = host_call_identity(in, parent);
+  ev->on_call(tool, identity ? identity : "", host_tool_path(in), ud);
+  free(identity);
+ }
  if (!host_is_edit_tool(tool)) return;
  host_note_edit(h, host_tool_path(in));
  memset(&cx, 0, sizeof cx);
@@ -2051,7 +2097,7 @@ static void host_handle_tool_use(wpe_host *h, struct json_object *blk,
 }
 
 /* Dispatch one assistant message's content blocks. */
-static void host_handle_assistant(wpe_host *h, struct json_object *msg,
+static void host_handle_assistant(wpe_host *h, struct json_object *msg, const char *parent,
                                   const wpe_host_events *ev, void *ud)
 {
  struct json_object *content;
@@ -2075,7 +2121,7 @@ static void host_handle_assistant(wpe_host *h, struct json_object *msg,
     if (ev->on_text) ev->on_text(json_object_get_string(x), ud);
    }
   } else if (!strcmp(bt, "tool_use")) {
-   host_handle_tool_use(h, blk, ev, ud);
+   host_handle_tool_use(h, blk, parent, ev, ud);
   }
  }
 }
@@ -2109,8 +2155,12 @@ static void host_handle_line(wpe_host *h, const char *line,
  type = json_object_object_get_ex(o, "type", &t) ? json_object_get_string(t) : "";
 
  if (!strcmp(type, "assistant")) {
-  struct json_object *m;
-  if (json_object_object_get_ex(o, "message", &m)) host_handle_assistant(h, m, ev, ud);
+  struct json_object *m, *pid;
+  const char *parent = "";
+  if (json_object_object_get_ex(o, "parent_tool_use_id", &pid) &&
+      json_object_is_type(pid, json_type_string))
+   parent = json_object_get_string(pid);
+  if (json_object_object_get_ex(o, "message", &m)) host_handle_assistant(h, m, parent, ev, ud);
  } else if (!strcmp(type, "user")) {
   struct json_object *m;
   if (json_object_object_get_ex(o, "message", &m)) host_handle_user(h, m, ev, ud);

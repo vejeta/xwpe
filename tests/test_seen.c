@@ -361,6 +361,32 @@ static void table_from_stat_has_no_birth(void)
  chk_int("from_stat gives no birth", s.seen_has_birth, 0);
 }
 
+/** The fold of a record is one number that follows the object, the size and both times. */
+static void table_fold(void)
+{
+ WpeSeen a, b;
+ unsigned long base;
+
+ rec_base(&a);
+ rec_base(&b);
+ base = wpe_seen_fold(0, &a);
+ chk_int("a fold is never 0", base != 0, 1);
+ chk_int("the same record folds the same", wpe_seen_fold(0, &b) == base, 1);
+ b.seen_size++;
+ chk_int("a size folds", wpe_seen_fold(0, &b) != base, 1);
+ rec_base(&b);
+ b.seen_mtime.tv_nsec++;
+ chk_int("a change time of the text folds", wpe_seen_fold(0, &b) != base, 1);
+ rec_base(&b);
+ b.seen_ctime.tv_nsec++;
+ chk_int("a status change folds: a rewrite that keeps size and time", wpe_seen_fold(0, &b) != base, 1);
+ rec_base(&b);
+ b.seen_ino++;
+ chk_int("another object folds", wpe_seen_fold(0, &b) != base, 1);
+ wpe_seen_forget(&b);
+ chk_int("a file that is not there folds, and apart", wpe_seen_fold(0, &b) != 0 && wpe_seen_fold(0, &b) != base, 1);
+}
+
 /** A link record built by hand: the target text of the link, as a name look makes it. */
 static void name_make(WpeSeenName *n, ino_t ino, const char *text)
 {
@@ -601,6 +627,7 @@ static void test_the_table(void)
  table_judge_contradicted();
  table_unknown();
  table_from_stat_has_no_birth();
+ table_fold();
  table_names();
  table_same_now();
 }

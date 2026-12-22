@@ -95,6 +95,12 @@ typedef struct {
  /* `sha` is the digest (64 hex digits) of the whole text a Write tool carried, or of the text an
     Edit or MultiEdit the editor allowed will leave (wpe_host_edit_landing), NULL for an edit the
     editor was not asked about: the text the engine's own write left, known without reading the disk. */
+ /* A tool is about to run (called right after on_tool).  `identity` names the call as the engine
+    made it: its whole input, keys in a fixed order, and the id of the sub-agent that asked
+    ("" for the main one), so two calls that differ only in a field on_tool's text leaves out
+    (a range, a folder, a prompt) are two calls.  `path` is the file or folder the tool names, or
+    NULL.  Both end with the call. */
+ void (*on_call)(const char *tool, const char *identity, const char *path, void *ud);
 } wpe_host_events;
 
 /* An Edit or MultiEdit of `path` was allowed, and `text` is the whole file it will leave, as the

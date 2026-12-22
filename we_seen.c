@@ -21,6 +21,52 @@
 
 /* ---- recording a look ---------------------------------------------- */
 
+/* The FNV-1a basis and prime of the fold below. */
+#define SEEN_FOLD_BASIS 14695981039346656037UL
+#define SEEN_FOLD_PRIME 1099511628211UL
+
+/**
+ * seen_fold_long - Fold one number into a fold.
+ * @h: the fold so far; @v: the number.  Return: the new fold.
+ */
+static unsigned long seen_fold_long(unsigned long h, long v)
+{
+ unsigned char b[sizeof v];
+ size_t i;
+
+ memcpy(b, &v, sizeof v);
+ for (i = 0; i < sizeof b; i++)
+  h = (h ^ b[i]) * SEEN_FOLD_PRIME;
+ return(h);
+}
+
+/**
+ * wpe_seen_fold - Fold what a look found (object, size, times) into one number.
+ * @seed: the fold so far, 0 to start; @s: the record.
+ *
+ * What the user gets: a caller that must know "is this file as I saw it" with
+ * one number (the assistant's loop detector) gets it from the owner of the
+ * fields, which no other file reads.  A record that saw nothing folds to the
+ * seed's own mark, so a file that appears or goes is a change.
+ * Return: the new fold, never 0.
+ */
+unsigned long wpe_seen_fold(unsigned long seed, const WpeSeen *s)
+{
+ unsigned long h = seed ? seed : SEEN_FOLD_BASIS;
+
+ h = seen_fold_long(h, s->known);
+ if (s->known) {
+  h = seen_fold_long(h, (long)s->seen_dev);
+  h = seen_fold_long(h, (long)s->seen_ino);
+  h = seen_fold_long(h, (long)s->seen_size);
+  h = seen_fold_long(h, (long)s->seen_mtime.tv_sec);
+  h = seen_fold_long(h, (long)s->seen_mtime.tv_nsec);
+  h = seen_fold_long(h, (long)s->seen_ctime.tv_sec);
+  h = seen_fold_long(h, (long)s->seen_ctime.tv_nsec);
+ }
+ return(h ? h : 1);
+}
+
 /**
  * wpe_seen_forget - Make a record say "nothing was seen".
  *

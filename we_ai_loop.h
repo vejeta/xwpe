@@ -16,8 +16,9 @@
 
 #include <stddef.h>
 
-/* The characters of "tool argument" that make a call's signature; runs of
- * white space count as one space first. */
+/* The characters of a command's argument that make its signature (a read's
+ * signature holds every character); runs of white space count as one space
+ * first. */
 #define WPE_AI_LOOP_SIG_CHARS   300
 /* Calls remembered. */
 #define WPE_AI_LOOP_RING        10
@@ -96,6 +97,10 @@ enum wpe_ai_loop_verdict wpe_ai_loop_begin(struct wpe_ai_loop *l, enum wpe_ai_lo
  * read looks at (their times and sizes, or their text), 0 when unknown.
  * A read repeats an earlier one only when the stamp is the same too, so a
  * file the user or a program changed since is read again.
+ * A file read whose state the caller cannot give (stamp 0: a search, a
+ * listing) is never answered from memory: it runs, and what it prints is
+ * compared with what the same call printed before, as a command's is.  A web
+ * read has no stamp and stays answered from memory.
  */
 enum wpe_ai_loop_verdict wpe_ai_loop_begin_read(struct wpe_ai_loop *l, enum wpe_ai_loop_kind kind,
                                                 const char *tool, const char *arg,
