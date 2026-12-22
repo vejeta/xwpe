@@ -514,10 +514,8 @@ Home  oder  Ctrl A	setzt den Cursor auf den Anfang der Zeile
 
 End   oder  Ctrl E	setzt den Cursor auf das Ende der Zeile
 
-Ctrl Pfeil nach oben
 Page Up			bewegt den Cursor um ein Fenster nach oben
 
-Ctrl Pfeil nach unten
 Page Down			bewegt den Cursor um ein Fenster nach unten
 
 Ctrl Page Up
@@ -652,9 +650,9 @@ Alt-N	Umschalten auf naechstes Fenster
 
 Alt-F3	Schliessen des aktuellen Fensters
 
-Shift F4	Fenster nebeneinander anordnen
-
-Shift F5	Fenster versetzt uebereinander anordnen
+Tile und Cascade (Fenster nebeneinander bzw. versetzt
+uebereinander anordnen) stehen im Window-Menue und haben
+keine Taste.
 .EE
 
 .SH Run-Kommandos:
@@ -703,10 +701,10 @@ Ctrl F2
 Ctrl G Q		beendet die Debug-Sitzung
 
 F7			der naechste Programmschritt wird ausgefuehrt
-Ctrl G S		(mit Sprung in Funktionen)
+Ctrl G T		(mit Sprung in Funktionen)
 
 F8			der naechste Programmschritt wird ausgefuehrt
-Ctrl G N		(ohne Sprung in Funktionen)
+Ctrl G S		(ohne Sprung in Funktionen)
 
 Ctrl F8
 Ctrl G B		Setzen bzw. Loeschen eines Breakpoints
@@ -742,36 +740,33 @@ Ctrl F1		Funktions-Index
 Alt-X		Beenden der WE-Sitzung (siehe weiter unten)
 .EE
 
-.SH Die Common User Access:
+.SH Die modernen Tasten (Modern):
 
-Um eine gewisse Kompatibilitaet zu OSF-Motif bzw. MS-Windows zu
-erreichen wird ein zweite Form der Funktionstastenbelegung angeboten.
-
-Hierbei gelten folgende Ersetzungen:
+Alle oben genannten Tasten gehoeren zum Borland-Stil. Der zweite
+Stil, Modern, verwendet die Tasten heutiger Editoren. Er wird unter
+Options > Editor > Keys eingestellt, mit \fI--keys modern\fP fuer
+einen Aufruf oder durch die Frage beim ersten Start.
+Die wichtigsten Tasten:
 
 .EX
-Fenster:
-F6	  	->  Ctrl F6	Naechstes Fenster
-Alt F3	->  Ctrl F4	Fenster schliessen
-F5  		->  Shift F6	Zoom
-
-Suchen:
-Ctrl F4	->  F3		Nochmaliges Suchen
-F4		->  Alt F3	Suchen
-Alt F4	->  Ctrl F3	Ersetzen
-
-Dateibearbeitung:
-F3		->  F2		Aufruf des Datei-Managers
-F2		->  Alt F2	Speichern
-
-Debugger:
-Ctrl F8	->  F5		Breakpoint setzen
-Ctrl F7	->  Ctrl F5	Watch
-Ctrl F6	->  Ctrl F3	Stack aufrufen
-
-Sitzung beenden:
-Alt X	->  Alt F4	Beenden der Editoren-Sitzung
+Ctrl S		Speichern
+Ctrl Z		Rueckgaengig
+Ctrl Y		Wiederherstellen
+Ctrl F		Suchen
+F3		Nochmaliges Suchen
+Ctrl R		Ersetzen
+Ctrl G		Gehe zu Zeile
+Ctrl O		Aufruf des Datei-Managers
+Ctrl Q		Beenden der Sitzung
+F5		Programm starten bzw. fortsetzen
+F9		Breakpoint setzen bzw. loeschen
+F10		naechster Schritt (ohne Sprung in Funktionen)
+F11		naechster Schritt (mit Sprung in Funktionen)
+Shift F5	beendet die Debug-Sitzung
 .EE
+
+In diesem Stil gibt es die Kommandos mit Ctrl O und Ctrl G nicht:
+das Debug-Menue (Alt-D) enthaelt, was Ctrl G im Borland-Stil bietet.
 
 .SH Beenden der Sitzung:
 
@@ -1581,9 +1576,8 @@ Speichern geloescht.
 Wenn angegeben: Es werden die bekannten xwpe Funktionstasten-
 belegungen verwendet. (Version < 1.2.0; Turbo C aehnlich)
 .IP "\fBAlt-C\fP"
-Wenn angegeben: Es werden 'Common User Access' Tasten-
-interpretationen verwendet. (MS-Windows aehnlich, aber 
-manchmal nicht so handlich).
+Wenn angegeben: Es werden die modernen Tasten verwendet
+(siehe \fIDie modernen Tasten\fP).
 
 .IP "\fBAuto-Indent (Automatisches Einruecken):\fP"
 .IP "\fBAlt-Y\fP"
