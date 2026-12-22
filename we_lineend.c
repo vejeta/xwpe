@@ -758,6 +758,7 @@ typedef struct
  unsigned char *buf;
  size_t n, cap;
  int failed;
+ WpeByteSum *sum;     /* the digest of the bytes that went to the file, or NULL */
 } EolSink;
 
 /**
@@ -776,6 +777,8 @@ static void eol_sink_put(EolSink *k, const unsigned char *p, size_t n)
  {
   if (fwrite(p, sizeof(char), n, k->fp) != n)
    k->failed = 1;
+  else if (k->sum != NULL)
+   wpe_byte_sum_add(k->sum, p, n);
   return;
  }
  if (k->n + n + 1 > k->cap)
@@ -1024,10 +1027,26 @@ int e_eol_signed_text(int bom, const char *text, char **made)
  */
 int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final)
 {
+ return(e_eol_write_summed(fp, b, ya, xa, ye, xe, keep_final, NULL));
+}
+
+/**
+ * e_eol_write_summed - Write rows as e_eol_write does, and take the digest of
+ * the bytes as they go.
+ * @sum: begun by the caller, or NULL.
+ *
+ * What the user gets: the digest a window keeps of a file it saved is of the
+ * bytes this call wrote, so a line another program adds right after the save
+ * is not counted as seen.
+ */
+int e_eol_write_summed(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final,
+                       WpeByteSum *sum)
+{
  EolSink k;
 
  memset(&k, 0, sizeof(k));
  k.fp = fp;
+ k.sum = sum;
  eol_bom_put(&k, b, ya, xa, ye, xe);
  eol_walk(&k, b, ya, xa, ye, xe, b->eol, keep_final);
  return(k.failed ? -1 : 0);

@@ -1359,9 +1359,110 @@ static int write_stem_is_shared(const char *path)
  return(shared);
 }
 
+/** The ending of the copy a Save keeps (never SIMPLE_BACKUP_SUFFIX, which is the
+    assistant's and the hosted engine's whole-name copy). */
+#define WRITE_SAVE_BAK_SUFFIX ".bak"
+/** How many underscores a joined name may be padded with before a Save gives up. */
+#define WRITE_JOINED_PAD_MAX 36
+
+/**
+ * write_name_claims - Would a Save of @entry keep its copy under @want?
+ * @entry: a name in the folder; @want, @want_len: a copy's name without its ending.
+ * Return: 1 when @entry's own Save copy has that name: its stem (t.c keeps
+ * t), or its stem, an underscore and its ending followed by underscores (u.c
+ * keeps u_c).  A copy itself (a name ending in .bak) claims nothing.
+ */
+static int write_name_claims(const char *entry, const char *want, size_t want_len)
+{
+ size_t elen = strlen(entry), stem, ext_len, k;
+ const char *dot = strrchr(entry, '.');
+
+ if (elen >= strlen(WRITE_SAVE_BAK_SUFFIX) &&
+     strcmp(entry + elen - strlen(WRITE_SAVE_BAK_SUFFIX), WRITE_SAVE_BAK_SUFFIX) == 0)
+  return(0);
+ stem = (dot == NULL || dot == entry) ? elen : (size_t)(dot - entry);
+ if (stem == want_len && strncmp(entry, want, stem) == 0)
+  return(1);
+ if (dot == NULL || dot == entry)
+  return(0);
+ ext_len = elen - stem - 1;
+ if (want_len < stem + 1 + ext_len || strncmp(want, entry, stem) != 0 || want[stem] != '_' ||
+     strncmp(want + stem + 1, dot + 1, ext_len) != 0)
+  return(0);
+ for (k = stem + 1 + ext_len; k < want_len; k++)
+  if (want[k] != '_')
+   return(0);
+ return(1);
+}
+
+/**
+ * write_joined_free - Is no other file of the folder the owner of this copy name?
+ * @folder: the folder; @leaf: the file being saved; @want: the copy's name
+ * without its ending.
+ */
+static int write_joined_free(const char *folder, const char *leaf, const char *want)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER("folder");
+ WpeReadOutcome ro;
+ struct dirent *e;
+ DIR *d = wpe_read_folder(folder, &ask, &ro);
+ int free_name = 1;
+
+ if (d == NULL)
+  return(1);
+ while (free_name && (e = readdir(d)) != NULL)
+  if (strcmp(e->d_name, leaf) != 0 && write_name_claims(e->d_name, want, strlen(want)))
+   free_name = 0;
+ closedir(d);
+ return(free_name);
+}
+
+/**
+ * write_backup_name_joined - A Save's name for the copy of a file whose stem
+ * another file of the folder shares: u.c keeps u_c.bak, u.h keeps u_h.bak.
+ * Return: 0, or ENAMETOOLONG (the name does not fit, or all the forms are
+ * taken).
+ *
+ * What the user gets: u.c and u.h each keep their own old text, and a file
+ * that is really called u_c.x keeps its own u_c.bak: when another file claims
+ * the name the next form, with an underscore more, is used, so a copy is
+ * never put over one that is not of this file.  This is the Save's name only:
+ * the whole name with .bak (u.c.bak) is the assistant's and the hosted
+ * engine's (write_backup_name_whole), and the two sets never meet.
+ */
+static int write_backup_name_joined(const char *path, char *out, size_t n)
+{
+ static const char pad[] = "____________________________________";
+ char folder[WPE_PATH_SIZE], want[WPE_NAME_SIZE];
+ const char *leaf = strrchr(path, '/');
+ const char *dot;
+ int k;
+
+ leaf = (leaf != NULL ? leaf + 1 : path);
+ dot = strrchr(leaf, '.');
+ if (dot == NULL || dot == leaf)
+  return(ENAMETOOLONG);
+ if (WPE_FMT_WHOLE(folder, "%.*s", (int)(leaf - path), path) != WPE_FMT_OK)
+  return(ENAMETOOLONG);
+ if (leaf == path && WPE_FMT_WHOLE(folder, ".") != WPE_FMT_OK)
+  return(ENAMETOOLONG);
+ for (k = 0; k <= WRITE_JOINED_PAD_MAX; k++)
+ {
+  if (WPE_FMT_WHOLE(want, "%.*s_%s%.*s", (int)(dot - leaf), leaf, dot + 1, k, pad) != WPE_FMT_OK)
+   return(ENAMETOOLONG);
+  if (!write_joined_free(folder, leaf, want))
+   continue;
+  if (wpe_fmt_whole(out, n, "%.*s%s%s", (int)(leaf - path), path, want,
+                    WRITE_SAVE_BAK_SUFFIX) != WPE_FMT_OK)
+   return(ENAMETOOLONG);
+  return(0);
+ }
+ return(ENAMETOOLONG);
+}
+
 /**
  * write_backup_name_save - A Save's name for the copy (t.c becomes t.bak, and
- * a.c, which shares its stem with a.h, becomes a.c.bak).
+ * u.c, which shares its stem with u.h, becomes u_c.bak).
  * Return: 0, ENOMEM or ENAMETOOLONG.
  */
 static int write_backup_name_save(const char *path, char *out, size_t n)
@@ -1370,7 +1471,7 @@ static int write_backup_name_save(const char *path, char *out, size_t n)
  int err = 0;
 
  if (write_stem_is_shared(path))
-  return(write_backup_name_whole(path, out, n));
+  return(write_backup_name_joined(path, out, n));
  bak = e_bakfilename((char *)path);
  if (bak == NULL)
   return(ENOMEM);
@@ -2107,6 +2208,8 @@ typedef struct {
  size_t      len;     /* the bytes of @text; a before image may hold NUL bytes */
  WpeWriteDigest *wrote; /* receives the digest of the bytes put into the file (a text
                            source only), or NULL when the caller does not ask */
+ WpeByteSum *byte_sum;  /* receives the window's digest of the bytes as they go to the
+                           file (rows and text alike), or NULL.  Never read back. */
 } WriteSource;
 
 /** How the file's name is opened. */
@@ -2200,6 +2303,8 @@ static int write_text_put(const WriteSource *s, FILE *fp)
   if (fwrite(s->text + done, 1, piece, fp) != piece)
    return(1);
   wpe_runhash_stream_add(&sum, s->text + done, piece);
+  if (s->byte_sum != NULL)
+   wpe_byte_sum_add(s->byte_sum, (const unsigned char *)s->text + done, piece);
   done += piece;
  }
  if (s->wrote != NULL)
@@ -2227,7 +2332,8 @@ static int write_source_fill(const WriteSource *s, FILE *fp)
  if (s->text != NULL)
   return(write_text_put(s, fp));
  b = e_window_text(f);
- return(e_eol_write(fp, b, ya, xa, ye, xe, write_keeps_file_ending(f, b, xa, ya, xe, ye)) != 0);
+ return(e_eol_write_summed(fp, b, ya, xa, ye, xe, write_keeps_file_ending(f, b, xa, ya, xe, ye),
+                           s->byte_sum) != 0);
 }
 
 /* What a long write calls itself on the bottom row. */
@@ -2553,8 +2659,6 @@ static unsigned long write_generation_bump(const WpeSeen *s)
 /* The most a file is read to take its digest or to compare it with a window's
    text: a bigger file is taken as changed (the safe answer). */
 #define WRITE_COMPARE_MAX (64UL * 1024 * 1024)
-#define WRITE_HASH_START 5381UL
-#define WRITE_HASH_STEP  33UL
 
 /**
  * write_file_hash - A digest of the bytes now in a file.
@@ -2566,16 +2670,16 @@ static unsigned long write_file_hash(const char *path)
 {
  WpeReadAsk ask = WPE_READ_ASK_NAMED_BOUNDED("file to compare", WRITE_COMPARE_MAX);
  WpeReadOutcome ro;
- size_t len, i;
- unsigned long h = WRITE_HASH_START;
+ size_t len;
+ WpeByteSum sum;
  char *text = wpe_read_text(path, &ask, &len, &ro);
 
  if (text == NULL)
   return(0);
- for (i = 0; i < len; i++)
-  h = h * WRITE_HASH_STEP + (unsigned char)text[i];
+ wpe_byte_sum_begin(&sum);
+ wpe_byte_sum_add(&sum, (const unsigned char *)text, len);
  free(text);
- return(h == 0 ? 1 : h);
+ return(wpe_byte_sum_value(&sum));
 }
 
 /**
@@ -2621,12 +2725,12 @@ void wpe_write_window_read_file(FENSTER *f, const WpeSeen *seen)
  * The write is counted for every other window that knows the file, which
  * none of them has seen: what a save of theirs would replace is this text.
  */
-void wpe_write_window_wrote_file(FENSTER *f, const WpeFileIdentity *written)
+void wpe_write_window_wrote_file(FENSTER *f, const WpeFileIdentity *written, unsigned long digest)
 {
  wpe_write_identity_set(&f->file_id, written);
  f->file_gen = write_generation_bump(written);
  f->write_refused = 0;
- write_window_know_hash(f, written);
+ f->file_hash = digest;       /* of the bytes that went out; never read back from the disk */
 }
 
 /**
@@ -3485,12 +3589,16 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
 {
  struct stat written;
  WpeSeen final;
+ WpeByteSum sum;
+ WriteSource summed = *s;
  int have_written = 0, err, again, again_err, copy_id;
 
+ wpe_byte_sum_begin(&sum);
+ summed.byte_sum = &sum;
  again = fcntl(t->fd, F_DUPFD_CLOEXEC, 0);
  again_err = errno;
  copy_id = (bk->held && bk->fd >= 0 ? fcntl(bk->fd, F_DUPFD_CLOEXEC, 0) : -1);
- err = write_source_put(s, t->fp, &written, &have_written, &final);
+ err = write_source_put(&summed, t->fp, &written, &have_written, &final);
  if (err == 0 && again >= 0)
   err = wpe_write_sync_before_bits(again, t->keep, 0);
  if (err != 0)
@@ -3506,6 +3614,9 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
  write_keep_special_bits(again, again_err, t, &written, have_written, &o->file_kept);
  write_read_back_stays(again, t, &written, have_written, &o->file_stays);
  write_look_after_text(&o->written, again, &final);
+ /* The digest is of the bytes that went out; a file over the compare limit has
+    none, so a changed stamp decides for it. */
+ o->byte_sum = (sum.bytes <= WRITE_COMPARE_MAX ? wpe_byte_sum_value(&sum) : 0);
  if (again >= 0)
   close(again);
  if (bk->held)
@@ -4443,7 +4554,7 @@ static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
  if (o->status == WPE_WRITE_WRITTEN)
  {
   wpe_write_window_state_forget(f);      /* a Save As gave the window a file */
-  wpe_write_window_wrote_file(f, &o->written);
+  wpe_write_window_wrote_file(f, &o->written, o->byte_sum);
   f->save = 0;
   write_final_break_after(f, e_window_text(f));
   e_window_text(f)->nul_dropped = 0;                /* the user knew, and the file is written */

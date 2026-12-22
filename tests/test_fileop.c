@@ -99,6 +99,11 @@ int e_message_default_no(char *s, FENSTER *f) { return(e_message(1, s, f)); }
 void e_eol_nul_sentence(int count, char *buf, size_t size) { (void)count; snprintf(buf, size, "nul"); }
 char *e_mkfilename(char *dr, char *fn) { char *s = malloc(strlen(dr) + strlen(fn) + 2); sprintf(s, "%s/%s", dr, fn); return(s); }
 char *e_bakfilename(char *s) { return(strdup(s)); }
+int e_eol_write_summed(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final, void *sum)
+{
+ (void)fp; (void)b; (void)ya; (void)xa; (void)ye; (void)xe; (void)keep_final; (void)sum;
+ return(0);
+}
 int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final)
 {
  (void)fp; (void)b; (void)ya; (void)xa; (void)ye; (void)xe; (void)keep_final;

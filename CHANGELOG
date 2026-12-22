@@ -2544,8 +2544,14 @@ Changes
 
 * a.c and a.h shared one a.bak, so each save replaced the other's copy of the
   old text.  A file that shares its name up to the last dot with another file
-  of the folder now keeps its old text as a.c.bak.  Rows:
-  tests/test_bak_stem.py.
+  of the folder now keeps its old text as a_c.bak (the stem, an underscore
+  and the ending), never as a.c.bak, which is the assistant's copy of your
+  text and which a save of yours had replaced.  When another file claims
+  the name (a file called a_c.x) the next form, a_c_.bak, is used.  A copy
+  an older xwpe left as a.bak stays where it is.  A window's record of a
+  file it saved is a digest of the bytes it wrote, taken as they were
+  written and never read back, so a line another program adds right after
+  the save is seen as a change.  Rows: tests/test_bak_stem.py.
 
 * A file that was only touched (new times, same bytes) no longer makes a
   window ask "Write anyway?" or leaves it unwritten by Save all and quit: a

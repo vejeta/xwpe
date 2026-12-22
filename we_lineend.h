@@ -88,6 +88,40 @@ int     e_eol_read_bytes_into(const unsigned char *bytes, size_t n, BUFFER *b, i
 size_t  e_eol_text(BUFFER *b, int ya, int xa, int ye, int xe, int eol, int keep_final,
                    char **out);
 int     e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final);
+
+/* A digest of bytes, taken from the pieces as they go to a file and never
+   from the file afterwards.  Shared by the write owner (a window's digest of
+   what it wrote) and the line-ending owner (which writes the rows). */
+typedef struct {
+ unsigned long hash;    /* WPE_BYTE_SUM_START, then h * 33 + byte for every byte */
+ unsigned long bytes;   /* how many bytes went in */
+} WpeByteSum;
+#define WPE_BYTE_SUM_START 5381UL
+#define WPE_BYTE_SUM_STEP  33UL
+
+static inline void wpe_byte_sum_begin(WpeByteSum *s)
+{
+ s->hash = WPE_BYTE_SUM_START;
+ s->bytes = 0;
+}
+
+static inline void wpe_byte_sum_add(WpeByteSum *s, const unsigned char *p, size_t n)
+{
+ size_t i;
+
+ for (i = 0; i < n; i++)
+  s->hash = s->hash * WPE_BYTE_SUM_STEP + p[i];
+ s->bytes += (unsigned long)n;
+}
+
+/* The digest a window keeps: never 0, which says "no digest". */
+static inline unsigned long wpe_byte_sum_value(const WpeByteSum *s)
+{
+ return(s->hash == 0 ? 1 : s->hash);
+}
+
+int     e_eol_write_summed(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final,
+                           WpeByteSum *sum);
 int     e_eol_signed_text(int bom, const char *text, char **made);
 size_t  e_eol_signature_len(const char *text);
 int     e_eol_default(const ECNT *cn);

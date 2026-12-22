@@ -218,6 +218,9 @@ typedef struct {
                                     write may be the run's own last write, which `r` does not) */
  int kept_copy_target;           /* the caller said this name is a copy it kept: nothing was
                                     opened or written */
+ unsigned long byte_sum;         /* the window's digest of the bytes that went to the file, taken
+                                    as they were written and never read back; 0 for a file over
+                                    the compare limit (64 MB) or a write that did not finish */
  WpeWriteDigest wrote;           /* a text written by wpe_write_save_text: the digest of the
                                     bytes that went to the file, known only when WRITTEN */
  char keep_name[WPE_PATH_SIZE];  /* the name the window keeps (Save As), else "" */
@@ -343,7 +346,8 @@ void wpe_write_window_set_unnamed(struct FNST *f);
    and asks, or with wpe_write_many_set(1) leaves the window unwritten and
    marks it (FENSTER.write_refused). */
 void wpe_write_window_read_file(struct FNST *f, const WpeSeen *seen);
-void wpe_write_window_wrote_file(struct FNST *f, const WpeFileIdentity *written);
+void wpe_write_window_wrote_file(struct FNST *f, const WpeFileIdentity *written,
+                                 unsigned long digest);
 unsigned long wpe_write_window_generation(const WpeFileIdentity *id);
 void wpe_write_many_set(int on);
 int  wpe_write_window_has_no_name(const struct FNST *f);

@@ -3169,7 +3169,7 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
  ws_forget_own_copy(real, &plan);
  ws_kept_copy_note(f, real, o, &plan, &door, rc == 0);
  if (rc == 0) ws_note_written(real, o);
- if (rc == 0 && w) wpe_write_window_wrote_file(w, &o->written);
+ if (rc == 0 && w) wpe_write_window_wrote_file(w, &o->written, o->byte_sum);
  free(made);
  return rc;
 }
@@ -5341,7 +5341,7 @@ static int ws_restore_before_image(FENSTER *f, const char *path, const char *tex
   wpe_write_sentence(say, sizeof say, &o, WPE_WRITE_THEN_PUT_BACK);
   return ws_revert_failed(f, "restore", path, say);
  }
- if (w) wpe_write_window_wrote_file(w, &o.written);
+ if (w) wpe_write_window_wrote_file(w, &o.written, o.byte_sum);
  if (wpe_write_sentence(say, sizeof say, &o, WPE_WRITE_THEN_NOTHING_MORE) > 0)
   wpe_ai_pane_error(f, say);
  return 0;
@@ -8405,7 +8405,7 @@ static int ws_apply_write_into(FENSTER *f, const WsApplyItem *it, int dirfd, con
   wpe_write_sentence(say, sizeof say, &o, WPE_WRITE_THEN_PUT_BACK);
   return ws_revert_failed(f, "restore", it->full, say);
  }
- if (w) wpe_write_window_wrote_file(w, &o.written);
+ if (w) wpe_write_window_wrote_file(w, &o.written, o.byte_sum);
  if (wrote) *wrote = o.written;
  if (wpe_write_sentence(say, sizeof say, &o, WPE_WRITE_THEN_NOTHING_MORE) > 0) wpe_ai_pane_error(f, say);
  return 0;

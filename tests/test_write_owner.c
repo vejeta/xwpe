@@ -32,6 +32,7 @@
 #include "../edit.h"
 #include "../we_write.h"
 #include "../we_runhash.h"
+#include "../we_lineend.h"
 #include "testdir.h"
 #include "seen_rows.h"
 #include "seam_arm.h"
@@ -201,15 +202,25 @@ static void set_rows(const char *text)
  rows_text = strdup(text);
 }
 
-int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final)
+int e_eol_write_summed(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final,
+                       WpeByteSum *sum)
 {
  size_t i;
 
  (void)b; (void)ya; (void)xa; (void)ye; (void)xe; (void)keep_final;
  for (i = 0; i < rows_repeat; i++)
+ {
   if (fputs(rows_text, fp) == EOF)
    return(-1);
+  if (sum != NULL)
+   wpe_byte_sum_add(sum, (const unsigned char *)rows_text, strlen(rows_text));
+ }
  return(0);
+}
+
+int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final)
+{
+ return(e_eol_write_summed(fp, b, ya, xa, ye, xe, keep_final, NULL));
 }
 
 /* ---- helpers ---- */
@@ -7175,6 +7186,90 @@ static void test_the_safety_copy_of_a_held_text_has_the_editors_own_name(void)
  chk_int("and the buffer is empty then", name[0], 0);
 }
 
+/* The name of the copy a Save of this file of the test folder keeps, and the
+   whole-name copy the assistant keeps, as leaves. */
+static void save_and_whole_leaf(const char *name, char *save, char *whole, size_t n)
+{
+ char p[512], got[512];
+ const char *slash;
+
+ path_of(p, sizeof p, name);
+ chk_int("the Save's name", wpe_write_backup_name(p, 0, got, sizeof got), 0);
+ slash = strrchr(got, '/');
+ snprintf(save, n, "%s", slash ? slash + 1 : got);
+ chk_int("the whole name", wpe_write_backup_name(p, WPE_WRITE_BACKUP_WHOLE_NAME, got, sizeof got), 0);
+ slash = strrchr(got, '/');
+ snprintf(whole, n, "%s", slash ? slash + 1 : got);
+}
+
+/* @scenario SC-bak-owner-W1d: a file whose stem another file shares keeps its
+   Save copy as stem_ending.bak (u.c is u_c.bak, u.h u_h.bak); the whole name
+   with .bak (u.c.bak) is the assistant's alone, and the two sets never meet,
+   whatever the names: a file really called a_c.x keeps its own a_c.bak and a.c
+   takes the next form. */
+static void test_a_shared_stem_save_copy_never_meets_the_whole_name_copy(void)
+{
+ char save[256], whole[256], other_save[256], other_whole[256];
+
+ make_dir();
+ put_file("u.c", "c\n", 0644);
+ put_file("u.h", "h\n", 0644);
+ save_and_whole_leaf("u.c", save, whole, sizeof save);
+ chk_has("u.c keeps u_c.bak", save, "u_c.bak");
+ chk_has("the assistant keeps u.c.bak", whole, "u.c.bak");
+ save_and_whole_leaf("u.h", other_save, other_whole, sizeof other_save);
+ chk_has("u.h keeps u_h.bak", other_save, "u_h.bak");
+ chk_int("no Save name is a whole name", strcmp(save, other_whole) == 0 || strcmp(other_save, whole) == 0 ||
+         strcmp(save, whole) == 0 || strcmp(other_save, other_whole) == 0, 0);
+ put_file("t.tar.gz", "x\n", 0644);
+ put_file("t.tar.zip", "x\n", 0644);
+ save_and_whole_leaf("t.tar.gz", save, whole, sizeof save);
+ chk_has("the last ending is joined", save, "t.tar_gz.bak");
+ chk_int("and is not the whole name", strcmp(save, whole) == 0, 0);
+ put_file(".profile", "x\n", 0644);
+ put_file(".profile.old", "x\n", 0644);
+ save_and_whole_leaf(".profile", save, whole, sizeof save);
+ chk_int("a dot file's Save name is not its whole name", strcmp(save, whole) == 0, 0);
+ put_file("a.c", "c\n", 0644);
+ put_file("a.h", "h\n", 0644);
+ put_file("a_c.x", "x\n", 0644);
+ save_and_whole_leaf("a.c", save, whole, sizeof save);
+ chk_has("a.c takes the next form, a_c.bak is a_c.x's", save, "a_c_.bak");
+ save_and_whole_leaf("a_c.x", other_save, other_whole, sizeof other_save);
+ chk_has("a_c.x keeps a_c.bak", other_save, "a_c.bak");
+ chk_int("the two never meet", strcmp(save, other_save) == 0, 0);
+}
+
+/* @scenario SC-write-owner-F-20: the digest a window keeps of a file it saved
+   is of the bytes that went to the file, taken as they were written: a file
+   changed by another program between the write and the window taking its
+   record is still seen as changed by the next save. */
+static void test_the_digest_of_a_save_is_of_the_bytes_written(void)
+{
+ WpeWriteOutcome o;
+ WpeByteSum sum;
+ FENSTER *f;
+ char buf[256];
+
+ make_dir();
+ put_file("t.c", "old\n", 0644);
+ f = window_of_file_with_mode(0644);
+ set_rows("text\n");
+ chk_int("saved", save_window(f, "t.c", &o), 0);
+ wpe_byte_sum_begin(&sum);
+ wpe_byte_sum_add(&sum, (const unsigned char *)"text\n", 5);
+ chk_int("the outcome carries the digest of the bytes written", (long)(o.byte_sum == wpe_byte_sum_value(&sum)), 1);
+ put_file("t.c", "text\nadded by another program\n", 0644);
+ wpe_write_window_wrote_file(f, &o.written, o.byte_sum);
+ chk_int("the window's digest is of what it wrote, not of what is on disk now",
+         (long)(f->file_hash == wpe_byte_sum_value(&sum)), 1);
+ question_count = 0;
+ question_answer = 'N';
+ chk_int("the next save sees the change and asks", save_window(f, "t.c", &o), -1);
+ chk_int("one question", question_count, 1);
+ chk_has("the other program's line is still there", get_file("t.c", buf, sizeof buf), "added by another program");
+}
+
 /* @scenario SC-bak-owner-W2: the old bytes are hashed as they are copied.  A
    file that gained a byte after the caller judged it is another text:
    nothing is written and no copy is left. */
@@ -7936,6 +8031,8 @@ int main(void)
  test_a_replaced_file_with_a_special_bit_is_refused();
  test_a_replaced_file_of_another_owner_is_refused();
  test_a_window_that_read_no_file_saves_as_a_copy();
+ test_a_shared_stem_save_copy_never_meets_the_whole_name_copy();
+ test_the_digest_of_a_save_is_of_the_bytes_written();
  test_a_removed_file_is_made_again_and_the_window_takes_it();
  test_save_as_onto_a_replaced_name_is_a_copy();
  test_ctrl_f9_on_a_replaced_script_is_refused();

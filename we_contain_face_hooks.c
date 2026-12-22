@@ -71,6 +71,14 @@ int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_fi
  return 0;
 }
 
+/** e_eol_write_summed - No buffer is written by a lane. */
+int e_eol_write_summed(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final,
+                       void *sum)
+{
+ (void)sum;
+ return(e_eol_write(fp, b, ya, xa, ye, xe, keep_final));
+}
+
 /** e_mkfilename - A folder and a file name joined; malloc'd, NULL when out of memory. */
 char *e_mkfilename(char *dr, char *fn)
 {
