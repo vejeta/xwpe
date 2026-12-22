@@ -319,6 +319,9 @@ def _end_terminal_standin(owner, owned, master, before):
     return None
 
 
+KILL_ITSELF = "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n"
+
+
 def _run_terminal_standin(owner, tmp_path, name, code, expect_crash=None,
                           wait_for_end=True):
     """Start, let it end by itself (unless it is made to run), end it as a
@@ -458,17 +461,34 @@ def test_a_declared_editor_starts_with_no_core_file_allowed(owner, tmp_path):
 
 
 # @scenario SC-harness-owner-88
-def test_a_terminal_editor_may_be_killed_or_lose_its_input(owner, tmp_path):
-    """Ordinary ends of a terminal row, which the crash rule leaves alone:
-    SIGKILL (a row that kills the editor to see its debugger go) and exit
-    code 1 (the editor's way to end when its input is gone)."""
+def test_a_terminal_editor_that_ends_by_itself_badly_fails_the_row_unless_declared(owner, tmp_path):
+    """A terminal editor found ended before its row ended it fails the row
+    for a signal (the error names the signal and the log) or for a failure
+    code, as a graphical editor does; the row that did it on purpose declares
+    it (kill_editor, expect_crash, expect_exit) and passes."""
     killed = _run_terminal_standin(
-        owner, tmp_path, "t-kill",
-        "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n")
-    assert killed is None, killed
+        owner, tmp_path, "t-kill", KILL_ITSELF)
+    assert isinstance(killed, gui_owner.UnexpectedExit), killed
+    assert "SIGKILL" in str(killed) and ".log" in str(killed), killed
+    declared = _run_terminal_standin(
+        owner, tmp_path, "t-kill-declared", KILL_ITSELF,
+        expect_crash=signal.SIGKILL)
+    assert declared is None, declared
     code_one = _run_terminal_standin(owner, tmp_path, "t-one",
                                      "raise SystemExit(1)\n")
-    assert code_one is None, code_one
+    assert isinstance(code_one, gui_owner.UnexpectedExit), code_one
+    assert "code 1" in str(code_one), code_one
+
+
+# @scenario SC-harness-owner-88
+def test_a_terminal_editor_that_leaves_with_a_declared_failure_code_passes(owner, tmp_path):
+    before = owner.ledger.pids()
+    owned, master = _terminal_standin(owner, tmp_path, "t-one-declared",
+                                      "raise SystemExit(1)\n")
+    owned.expect_exit(1)
+    gui_owner.wait_for(lambda: not owned.running(),
+                       "the stand-in to end by itself", READY_S)
+    assert _end_terminal_standin(owner, owned, master, before) is None
 
 
 # @scenario SC-harness-owner-88
