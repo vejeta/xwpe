@@ -3044,6 +3044,7 @@ EXTRA_DIST = \
   tests/harness/session-end/manifest.json \
   tests/harness/term-key-reader/manifest.json \
   tests/harness/terminal-owner/manifest.json \
+  tests/harness/UNCLAIMED.txt \
   tests/harness/UNMAPPED.txt \
   tests/harness/unsaved-text/manifest.json \
   tests/harness/window-closed/manifest.json \

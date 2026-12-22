@@ -189,6 +189,84 @@ def test_an_alternative_is_declared_by_any_of_its_names():
     assert harness.needs_drift(manifests, {"tests/t.py::t": ["pyright-langserver|pylsp"]}) == []
 
 
+TAGGED_ROW = "# @scenario %s: a planted row\n"
+
+
+def planted_row_file(tmp_path, name, *ids):
+    """A row file below tests/ that carries these scenario tags, as the path
+    the check reads it by.  The tag is written through TAGGED_ROW, so this
+    file's own text carries no tag of its own."""
+    path = tmp_path / "tests" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(TAGGED_ROW % one for one in ids))
+    return "tests/" + name
+
+
+def test_a_scenario_tag_no_manifest_claims_is_named(tmp_path):
+    """A row whose tag no manifest holds asserts a behaviour no capability
+    documents: that capability's report is silent about it, a gate that runs
+    the capability never runs it on purpose, and the id is free for a second
+    row to take.  The check names the tag, not only its file."""
+    path = planted_row_file(tmp_path, "t.py", "SC-claimed-01", "SC-unclaimed-02")
+    manifests = {"cap": {"scenarios": [scenario(id="SC-claimed-01")]}}
+    problems = harness.unclaimed_tag_problems(manifests, {}, root=str(tmp_path))
+    assert len(problems) == 1, problems
+    assert path in problems[0] and "SC-unclaimed-02" in problems[0], problems
+    assert "SC-claimed-01" not in problems[0], problems
+
+
+def test_a_c_unit_tag_no_manifest_claims_is_named(tmp_path):
+    """The C units carry tags like any Python row, so the same rule reads
+    them: a case of test_x.c no manifest claims is named."""
+    planted_row_file(tmp_path, "t.c", "SC-c-unit-01")
+    problems = harness.unclaimed_tag_problems({"cap": {"scenarios": []}}, {},
+                                              root=str(tmp_path))
+    assert len(problems) == 1 and "SC-c-unit-01" in problems[0], problems
+
+
+def test_a_count_that_covers_the_unclaimed_tags_is_not_a_problem(tmp_path):
+    planted_row_file(tmp_path, "t.py", "SC-a-01", "SC-a-02")
+    problems = harness.unclaimed_tag_problems({}, {"tests/t.py": 2}, root=str(tmp_path))
+    assert problems == []
+
+
+def test_a_file_past_its_count_of_unclaimed_tags_is_named(tmp_path):
+    """The record counts what a sweep has not claimed yet, so a file that grew
+    a tag past its count is a problem that names the tags it has."""
+    planted_row_file(tmp_path, "t.py", "SC-a-01", "SC-a-02", "SC-a-03")
+    problems = harness.unclaimed_tag_problems({}, {"tests/t.py": 2}, root=str(tmp_path))
+    assert len(problems) == 1, problems
+    assert "SC-a-03" in problems[0] and "allowed 2" in problems[0], problems
+
+
+def test_an_allow_line_the_tree_no_longer_needs_is_named(tmp_path):
+    """A count may only fall: once a manifest claims a file's tags, the line
+    left in the record would read as coverage the tree no longer needs."""
+    planted_row_file(tmp_path, "t.py", "SC-a-01")
+    problems = harness.unclaimed_tag_problems({}, {"tests/t.py": 4}, root=str(tmp_path))
+    assert len(problems) == 1, problems
+    assert "allowed 4" in problems[0] and "has 1" in problems[0], problems
+
+
+def test_the_record_counts_the_tags_of_a_file_and_skips_its_comments(tmp_path):
+    record = tmp_path / "UNCLAIMED.txt"
+    record.write_text("# a comment\n\ntests/t.py SC=3\n")
+    assert harness.read_unclaimed(str(record)) == {"tests/t.py": 3}
+
+
+def test_a_c_unit_id_no_tag_of_its_file_carries_is_named(tmp_path):
+    """A manifest row of the c-unit layer names cases of one C file, which
+    carries the id as a tag: an id the manifest renames and the file does not
+    is a row that file no longer asserts, so the check names it."""
+    (tmp_path / "Makefile.am").write_text("")
+    planted_row_file(tmp_path, "test_x.c", "SC-x-01")
+    manifests = {"cap": {"scenarios": [
+        scenario(id="SC-x-01", layer="c-unit", test="test_x"),
+        scenario(id="SC-x-99", layer="c-unit", test="test_x")]}}
+    problems = harness.c_unit_scenario_tag_problems(manifests, root=str(tmp_path))
+    assert len(problems) == 1 and "SC-x-99" in problems[0], problems
+
+
 def test_a_parametrized_node_is_covered_by_the_row_that_names_its_test():
     assert harness.row_covers("tests/t.py::t", "tests/t.py::t[a-b]")
     assert harness.row_covers("tests/t.py", "tests/t.py::t")

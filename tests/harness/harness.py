@@ -48,9 +48,12 @@ Sub-commands (all stdlib, no third-party imports, so CI can run it bare):
                                      never ran (what a gate still has to run)
     check                            drift guard: every manifest id resolves,
                                      every tests/**/test_ai_*.py is mapped or
-                                     listed in tests/harness/UNMAPPED.txt, and
-                                     the suite still fits in the jobs of the
-                                     CI plan (tests/harness/suite_plan.py fit)
+                                     listed in tests/harness/UNMAPPED.txt,
+                                     every scenario tag a row file carries is
+                                     claimed by a manifest or counted in
+                                     tests/harness/UNCLAIMED.txt, and the suite
+                                     still fits in the jobs of the CI plan
+                                     (tests/harness/suite_plan.py fit)
 
 ``report`` also takes ``--plan PLAN.json`` and ``--status DIR`` (anywhere on
 the line): the plan the jobs of one CI run were made from and the folder that
@@ -666,7 +669,7 @@ def extract_scenario_tags(c_file_path):
     return tags
 
 
-def c_unit_scenario_tag_problems(manifests):
+def c_unit_scenario_tag_problems(manifests, root=TOP):
     """Check that every c-unit scenario id appears as an @scenario tag in its C test file.
 
     For every c-unit entry in a manifest, its id must appear as an @scenario
@@ -691,8 +694,8 @@ def c_unit_scenario_tag_problems(manifests):
         # Skip shell scripts - they don't have @scenario tags in C files
         if test_name.startswith("tests/") or test_name.endswith(".sh"):
             continue
-        source = c_unit_test_source(test_name)
-        scenario_tags = extract_scenario_tags(os.path.join(TOP, source))
+        source = c_unit_test_source(test_name, root)
+        scenario_tags = extract_scenario_tags(os.path.join(root, source))
         for capability, scenario_id in scenarios:
             if scenario_id not in scenario_tags:
                 problems.append(
@@ -702,14 +705,14 @@ def c_unit_scenario_tag_problems(manifests):
     return problems
 
 
-def c_unit_test_source(test_name):
+def c_unit_test_source(test_name, root=TOP):
     """The C file that holds a c-unit test's cases: the first tests/ source
     Makefile.am lists for it, so a program built twice from one file (the
     copy and refuse variants of the row finder, the loop variant of the
     descriptor test) is read where its cases are; tests/<test>.c when
     Makefile.am names none."""
     sources = re.compile(r"^%s_SOURCES\s*=\s*(.*)$" % re.escape(test_name))
-    with open(os.path.join(TOP, "Makefile.am"), encoding="utf-8") as fh:
+    with open(os.path.join(root, "Makefile.am"), encoding="utf-8") as fh:
         for line in fh:
             match = sources.match(line)
             if match:
@@ -717,6 +720,114 @@ def c_unit_test_source(test_name):
                     if word.startswith("tests/") and word.endswith(".c"):
                         return word
     return os.path.join("tests", test_name + ".c")
+
+
+# The record of the scenario tags no manifest claims yet: one line a row file,
+# `file SC=count`, and a count may only fall (the file's own header says why).
+UNCLAIMED_RECORD = os.path.join(HERE, "UNCLAIMED.txt")
+# The rule letter the record counts a tag under.
+UNCLAIMED_RULE = "SC"
+# The kinds of file that carry tags: a row of any Python layer and a C unit.
+TAG_FILE_KINDS = (".py", ".c")
+# The folders below tests/ that hold no row: an interpreter of the suite's own
+# and the caches Python leaves beside it.
+UNTAGGED_FOLDERS = (".venv", "__pycache__")
+# How many tags a problem line names before it says how many are left.
+NAMED_TAGS = 6
+
+
+def tag_files(root=TOP):
+    """Every file below tests/ that may carry a scenario tag, as its path
+    relative to @root."""
+    found = []
+    for folder, dirs, files in os.walk(os.path.join(root, "tests")):
+        dirs[:] = [d for d in dirs if d not in UNTAGGED_FOLDERS]
+        for name in files:
+            if name.endswith(TAG_FILE_KINDS):
+                found.append(os.path.relpath(os.path.join(folder, name), root))
+    return sorted(found)
+
+
+def claimed_ids(manifests):
+    """Every scenario id the manifests claim."""
+    return {scenario["id"] for manifest in manifests.values()
+            for scenario in manifest["scenarios"]}
+
+
+def unclaimed_tags(path, claimed, root=TOP):
+    """The scenario tags of one row file that no manifest claims, sorted."""
+    return sorted(tag for tag in extract_scenario_tags(os.path.join(root, path))
+                  if tag not in claimed)
+
+
+def unclaimed_by_file(manifests, root=TOP):
+    """{row file: [tag, ...]} of the files that carry a tag no manifest
+    claims.  A file whose tags are all claimed is absent, not empty."""
+    claimed = claimed_ids(manifests)
+    found = {}
+    for path in tag_files(root):
+        tags = unclaimed_tags(path, claimed, root)
+        if tags:
+            found[path] = tags
+    return found
+
+
+def read_unclaimed(path=UNCLAIMED_RECORD):
+    """{row file: count} from the record of the tags no manifest claims yet.
+
+    A line is `file SC=count`; a comment and a blank line are nothing, and a
+    pair whose rule is not SC belongs to another record."""
+    allowed = {}
+    if not os.path.exists(path):
+        return allowed
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            words = line.split()
+            if not words or words[0].startswith("#"):
+                continue
+            for pair in words[1:]:
+                rule, _, count = pair.partition("=")
+                if rule == UNCLAIMED_RULE:
+                    allowed[words[0]] = int(count)
+    return allowed
+
+
+def named_tags(tags):
+    """The tags a problem line names: every one of them, or the first few and
+    how many are left."""
+    if len(tags) <= NAMED_TAGS:
+        return ", ".join(tags)
+    return "%s, and %d more" % (", ".join(tags[:NAMED_TAGS]), len(tags) - NAMED_TAGS)
+
+
+def unclaimed_tag_problems(manifests, allowed=None, root=TOP):
+    """The row files whose scenario tags no manifest claims, past their count.
+
+    A tag no manifest names is a behaviour the suite asserts and no capability
+    documents: the report of that capability says nothing about it, a gate
+    that runs the capability never runs it on purpose, and an id nothing holds
+    can be given to a second row without the check seeing it.  The record
+    counts what a sweep has not claimed yet, per file, and a count may only
+    fall, so a file that grew a tag is named with its tags and a line the tree
+    no longer needs is named too."""
+    found = unclaimed_by_file(manifests, root)
+    if allowed is None:
+        allowed = read_unclaimed()
+    problems = []
+    for path, tags in sorted(found.items()):
+        allowance = allowed.get(path, 0)
+        if len(tags) > allowance:
+            problems.append("%s: %d scenario tag(s) no manifest claims (%s), allowed %d; "
+                            "claim them in a manifest or count them in %s"
+                            % (path, len(tags), named_tags(tags), allowance,
+                               os.path.relpath(UNCLAIMED_RECORD, TOP)))
+    for path, count in sorted(allowed.items()):
+        have = len(found.get(path, []))
+        if have < count:
+            problems.append("%s: allowed %d unclaimed scenario tag(s) but the tree has %d; "
+                            "lower the count in %s"
+                            % (path, count, have, os.path.relpath(UNCLAIMED_RECORD, TOP)))
+    return problems
 
 
 def known_problems(manifests):
@@ -882,6 +993,7 @@ def cmd_check():
     problems.extend(needs_stale(manifests, node_needs))
     problems.extend(known_problems(manifests))
     problems.extend(c_unit_scenario_tag_problems(manifests))
+    problems.extend(unclaimed_tag_problems(manifests))
     fit_found, fit_notes = tree_fit_report()
     problems.extend(fit_found)
     allowed = unmapped_allowed()
