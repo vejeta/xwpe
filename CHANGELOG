@@ -1949,6 +1949,10 @@ Changes
   then brings back into that view landed on another line.  Rows:
   tests/x11/test_pointer_queue.py and its Wayland twin.
 
+* A dialog's field now shows a byte that is not valid UTF-8 as `\xe9`, one
+  `\xnn` for each such byte, instead of one replacement mark.  The bytes in
+  the field are kept as they are and read back unchanged.
+
 * A mistyped assistant answer timeout no longer changes how long the editor
   waits for a model.  `AIAnswerTimeout` in xwperc and `XWPE_AI_TIMEOUT` for
   one session are read as whole seconds from 1 to 86400 (a day), the way

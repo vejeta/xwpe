@@ -384,9 +384,9 @@
   },
   {
    "id": "SC-edit-model-49",
-   "requirement": "A dialog field draws one replacement mark for such a glyph",
+   "requirement": "A dialog field draws such a glyph as one \\xnn per byte, and one key step takes all of it",
    "layer": "ncurses",
-   "test": "tests/test_utf8_truncated_lead.py::test_a_dialog_field_draws_one_replacement_for_one_key_step",
+   "test": "tests/test_utf8_truncated_lead.py::test_a_dialog_field_draws_a_bad_sequence_as_hex_for_one_key_step",
    "status": "new"
   },
   {

@@ -32,7 +32,9 @@ def raw_bytes_in_seeds(monkeypatch):
     monkeypatch.setattr(wpe_driver, "open", open_raw, raising=False)
 
 
-REPLACEMENT = "�"     # what the field draws for the lone lead byte
+def shown_form(data):
+    """What a dialog field draws for bytes that are not UTF-8: \\xnn per byte."""
+    return "".join("\\x%02x" % b for b in data)
 
 
 def field_text(row):
@@ -68,12 +70,12 @@ def paste_and_replace(tmp_path, copied, room):
             return field_text(rows[0]), fh.read().split(b"\n")[1]
 
 
-# A lone lead byte that fits is pasted as one byte and drawn as the
-# replacement glyph, with nothing read from beyond the end of the field.
+# A lone lead byte that fits is pasted as one byte and drawn as \xe2 in the
+# field, with nothing read from beyond the end of the field.
 # @scenario SC-utf8-truncated-lead-01
 @pytest.mark.parametrize("copied,room,shown,written", [
-    (LEAD + "x", 2, "a" + REPLACEMENT + "x", b"a" * 126 + b"\xe2x"),
-    (LEAD + "x", 1, "a" + REPLACEMENT, b"a" * 127 + b"\xe2"),
+    (LEAD + "x", 2, "a" + shown_form(b"\xe2") + "x", b"a" * 126 + b"\xe2x"),
+    (LEAD + "x", 1, "a" + shown_form(b"\xe2"), b"a" * 127 + b"\xe2"),
     ("ab" + LEAD, 2, "aab", b"a" * 126 + b"ab"),
     ("ab" + LEAD, 1, "aaa", b"a" * 128),
 ], ids=["lead_and_letter_room2", "lead_and_letter_room1",
@@ -88,8 +90,8 @@ def test_paste_of_a_cut_character_into_a_nearly_full_field(tmp_path, copied,
 
 # @scenario SC-utf8-truncated-lead-02
 @pytest.mark.parametrize("copied,shown,written", [
-    (LEAD + "x", REPLACEMENT + "x", b"\xe2x"),
-    ("ab" + LEAD, "ab" + REPLACEMENT, b"ab\xe2"),
+    (LEAD + "x", shown_form(b"\xe2") + "x", b"\xe2x"),
+    ("ab" + LEAD, "ab" + shown_form(b"\xe2"), b"ab\xe2"),
 ], ids=["lead_and_letter", "trailing_lead"])
 def test_paste_of_a_cut_character_into_an_empty_field(tmp_path, copied,
                                                       shown, written):
@@ -364,8 +366,10 @@ def test_a_click_lands_where_the_keys_would_put_the_cursor(tmp_path, name,
 
 # @scenario SC-edit-model-49
 @pytest.mark.parametrize("name", ONE_GLYPH_INVALID)
-def test_a_dialog_field_draws_one_replacement_for_one_key_step(tmp_path, name):
+def test_a_dialog_field_draws_a_bad_sequence_as_hex_for_one_key_step(tmp_path,
+                                                                     name):
     piece = b"".join(GLYPHS[name])
+    form = shown_form(piece)
     with WpeSession(str(tmp_path), as_seed(b"a" + piece + b"z") + "\nfoo\n") as w:
         w.key(HOME, CTRL_K, "b", END, CTRL_K, "k", delay=0.3)
         w.key(CTRL_C, delay=0.5)
@@ -374,9 +378,27 @@ def test_a_dialog_field_draws_one_replacement_for_one_key_step(tmp_path, name):
         w.key("foo")
         w.key("\033n")
         w.key(CTRL_V, delay=0.5)
-        rows = [r for r in w.display() if "New Text:" in r]
-        assert rows, "\n".join(w.display())
-        assert field_text(rows[0]) == "a" + REPLACEMENT + "z", rows[0]
+        screen = w.display()
+        rows = [r for r in screen if "New Text:" in r]
+        assert rows, "\n".join(screen)
+        row = rows[0]
+        assert field_text(row) == "a" + form + "z", row
+        # The text after the drawn form stands right after it.
+        start = row.index("a" + form + "z")
+        w.key(LEFT, delay=0.3)
+        w.display()
+        assert w.screen.cursor.x == start + 1 + len(form), row
+        # One Left passes the whole sequence, never part of it.
+        w.key(LEFT, delay=0.3)
+        w.display()
+        assert w.screen.cursor.x == start + 1, row
+        w.key("\033p")
+        w.key("\033a")
+        w.key("\r")
+        w.save()
+        with open(tmp_path / "t.c", "rb") as fh:
+            line = fh.read().split(b"\n")[1]
+    assert line == b"a" + piece + b"z", line
 
 
 # Ctrl-Left from the end of "ab<glyphs>cd" stops before the word "cd", never

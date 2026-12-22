@@ -93,6 +93,10 @@ window's title, a dialog's field, a list of names and the screen of a
 program you ran, a letter and the accent typed after it share the one cell
 they are drawn in, and the keys step over the pair.
 
+A dialog's field shows a byte that is not valid UTF-8 as @samp{\xe9}
+(the byte's value in hex), four cells for each byte, and one key step
+takes the whole sequence.  The field keeps the bytes as they are.
+
 A character that reorders the text around it (a right-to-left override or
 embedding, an isolate, a direction mark @samp{U+200E}, @samp{U+200F} or
 @samp{U+061C}, and a byte order mark inside the text) is shown as the replacement
