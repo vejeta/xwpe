@@ -10421,6 +10421,117 @@ static int ws_ask_git_about_write(const char *rroot, const char *rpath)
  return wpe_gitfacts_mark(kept, rpath) != NULL;
 }
 
+/** ws_text_same - Are two optional texts the same (both missing, or equal)? */
+static int ws_text_same(const char *a, const char *b)
+{
+ if (!a || !b)
+  return !a && !b;
+ return strcmp(a, b) == 0;
+}
+
+/**
+ * ws_identity_of_repository - The identity git would commit as in the repository @top.
+ * @rroot: the workspace, whose user files are shown; @top: the repository; @name, @email: receive a copy
+ * or NULL (free them).  Return: 0 when git answered whole, -1 when it could not be asked.
+ */
+static int ws_identity_of_repository(const char *rroot, const char *top, char **name, char **email)
+{
+ WpeGitFacts f;
+ const char *n, *e;
+
+ wpe_gitfacts_init(&f);
+ ws_facts_take_user_files(&f, rroot);
+ ws_facts_take_repository(&f, top, top);
+ wpe_contain_facts_files_set(NULL, 0);
+ if (f.failed) {
+  wpe_gitfacts_free(&f);
+  return -1;
+ }
+ wpe_gitfacts_identity(&f, &n, &e);
+ *name = n ? strdup(n) : NULL;
+ *email = e ? strdup(e) : NULL;
+ wpe_gitfacts_free(&f);
+ return 0;
+}
+
+/**
+ * ws_identity_nested_agree - Does every repository below the workspace give the identity of the workspace's own?
+ * @rroot: the resolved workspace; @name, @email: what the workspace's repository (or the user's files) gave.
+ * Return: 1 when there is no nested repository or every one agrees, else 0 (also when git could not be asked).
+ *
+ * An exported identity beats every config file, so handing the workspace's to a project whose own config
+ * names another address would commit under the wrong one: with disagreement nothing is handed.
+ */
+static int ws_identity_nested_agree(const char *rroot, const char *name, const char *email)
+{
+ WpeGitScan s;
+ WpeAiWaitScope scope;
+ size_t i;
+ int agree = 1, entered = 0, how;
+
+ if (wpe_git_scan(rroot, &s) != 0)
+  return 0;
+ for (i = 0; agree && i < s.n; i++) {
+  char *n = NULL, *e = NULL;
+
+  if (s.v[i].kind == WPE_GIT_LINK || s.v[i].kind == WPE_GIT_BARE || !s.v[i].top[0] || strcmp(s.v[i].top, rroot) == 0)
+   continue;
+  if (!entered) {
+   wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
+   entered = 1;
+  }
+  if (ws_identity_of_repository(rroot, s.v[i].top, &n, &e) != 0 || !ws_text_same(n, name) || !ws_text_same(e, email))
+   agree = 0;
+  free(n);
+  free(e);
+ }
+ if (s.partial)
+  agree = 0;
+ wpe_git_scan_free(&s);
+ if (!entered)
+  return agree;
+ how = wpe_ai_wait_scope_leave(&scope);
+ return agree && how == WPE_AI_WAIT_WHOLE;
+}
+
+/** wpe_ai_git_identity_hand - See we_ai.h. */
+void wpe_ai_git_identity_hand(FENSTER *f)
+{
+ char rroot[WPE_PATH_SIZE];
+ char *root = ws_root(f);
+ const WpeGitFacts *kept;
+ const char *name = NULL, *email = NULL;
+
+ wpe_contain_git_identity_clear();
+ if (!root)
+  return;
+ if (!realpath(root, rroot)) {
+  free(root);
+  return;
+ }
+ free(root);
+ kept = wpe_gitfacts_cache_get(rroot);
+ if (!kept && !ws_facts_is_given_up(rroot))
+  kept = ws_facts_ask_for_write(rroot);
+ if (!kept) {
+  wpe_ai_trace("commit identity not handed: it could not be asked");
+  return;
+ }
+ wpe_gitfacts_identity(kept, &name, &email);
+ if (!name && !email) {
+  wpe_ai_trace("commit identity not handed: none is configured");
+  return;
+ }
+ if (!ws_identity_nested_agree(rroot, name, email)) {
+  wpe_ai_trace("commit identity not handed: repositories below the workspace do not agree, or it could not be asked");
+  return;
+ }
+ if (wpe_contain_git_identity_set(name, email) != 0)
+  wpe_ai_trace("commit identity not handed: out of memory");
+ else
+  wpe_ai_trace("commit identity handed: %d of 2 values", (name != NULL) + (email != NULL));
+}
+
 /**
  * ws_facts_collect - What git says it reads and runs, for every repository the review covers.
  * @facts: initialised; filled, and marked failed when any answer is missing.

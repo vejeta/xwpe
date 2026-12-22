@@ -83,6 +83,7 @@ static char **contain_env_build(const WpeContainProfile *p, char *const *from,
 static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile *p,
                                   const char *workspace, int in_sandbox);
 static void contain_dns_view(WpeContainDns *n, int lookups_on);
+static size_t contain_env_room(const WpeContainProfile *p);
 
 /* ---- the caches of hook managers (RC19) ------------------------------------------------------
    The user's hooks run with an empty home and no network, so a manager that keeps its installed
@@ -116,9 +117,13 @@ static int contain_hook_cache_host(const ContainHookCache *c, char *out, size_t 
  return wpe_fmt_whole(out, sz, "%s/%s", base, c->xdg_leaf) == WPE_FMT_OK;
 }
 
-/* Room an environment keeps for the entries the owner adds itself: PATH, TERM,
-   the sandbox's own TMPDIR and caches, and what git is told. */
-#define CONTAIN_ENV_EXTRA_ROOM 24
+/* The entries the owner adds to an environment that no list holds: PATH and TERM, the two of a git run in
+   a repository above its workspace (GIT_DIR, GIT_WORK_TREE), the four of the identity handed to git work,
+   and the end of the vector.  The lists' own entries are counted from the lists (contain_env_room). */
+#define CONTAIN_ENV_OWN_ENTRIES 2
+#define CONTAIN_ENV_REPO_ENTRIES 2
+#define CONTAIN_ENV_IDENTITY_ENTRIES 4
+#define CONTAIN_ENV_END_ENTRY 1
 
 /* ---- the profiles --------------------------------------------------------- */
 
@@ -955,7 +960,7 @@ static int contain_env_name_skipped(const char *name)
 static char **contain_env_build(const WpeContainProfile *p, char *const *from,
                                 const char *workspace, int in_sandbox)
 {
- char **vec = calloc(contain_env_count(from) + CONTAIN_ENV_EXTRA_ROOM, sizeof *vec);
+ char **vec = calloc(contain_env_count(from) + contain_env_room(p), sizeof *vec);
  char name[CONTAIN_VARNAME_LIMIT];
  size_t i, n = 0;
 
@@ -9281,6 +9286,114 @@ static int contain_plan_endpoint(WpeContainPlan *plan, const WpeContainProfile *
  return contain_plan_egress(plan, p);
 }
 
+/* The identity git work is committed as: handed for the start that follows (wpe_contain_git_identity_set),
+   used by the environment of that start's plan and forgotten there.  Personal data: held here and in the
+   child's vector, nowhere else, and never written to a trace, the pane or a report. */
+static char *contain_identity_name;
+static char *contain_identity_email;
+
+/** contain_identity_forget - Let go of the identity: the start it was handed for has used it. */
+static void contain_identity_forget(void)
+{
+ free(contain_identity_name);
+ free(contain_identity_email);
+ contain_identity_name = NULL;
+ contain_identity_email = NULL;
+}
+
+/** wpe_contain_git_identity_clear - See we_contain.h. */
+void wpe_contain_git_identity_clear(void)
+{
+ contain_identity_forget();
+}
+
+/** wpe_contain_git_identity_set - See we_contain.h. */
+int wpe_contain_git_identity_set(const char *name, const char *email)
+{
+ contain_identity_forget();
+ if (name && *name && !(contain_identity_name = strdup(name)))
+  return -1;
+ if (email && *email && !(contain_identity_email = strdup(email))) {
+  contain_identity_forget();
+  return -1;
+ }
+ return 0;
+}
+
+/**
+ * contain_env_name_empty - Does the vector hold the variable @name with no text, or not at all?
+ * @vec: the vector under construction; @name: "GIT_AUTHOR_NAME".  Return: 1 when it has no usable value.
+ *
+ * An empty value is not a value: git refuses a commit with an empty name whatever else is configured, so
+ * a non-empty one the user exported wins and an empty one is replaced.
+ */
+static int contain_env_name_empty(char *const *vec, const char *name)
+{
+ const char *have = contain_env_value(vec, name);
+
+ return !have || !*have;
+}
+
+/**
+ * contain_env_add_identity_one - Give one of the four identity variables its value unless the user's own is there.
+ * @vec, @n: the vector; @fmt: "GIT_AUTHOR_NAME=%s" and its three kin; @name: the variable; @value: what to hand, or NULL.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_env_add_identity_one(char **vec, size_t *n, const char *fmt, const char *name, const char *value)
+{
+ if (!value || !contain_env_name_empty(vec, name))
+  return 0;
+ return contain_env_append_format(vec, n, fmt, value);
+}
+
+/**
+ * contain_env_add_identity - The identity git would commit as, for git work and nothing else.
+ * @vec, @n: the vector; @p: the profile.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a commit the assistant makes in a repository carries the name and address their own
+ * git uses there, even though the sandbox's home is empty.  A plain command, a hook, an engine and the
+ * editor's own git get nothing.  An exported value that is not empty is kept, each name on its own.
+ */
+static int contain_env_add_identity(char **vec, size_t *n, const WpeContainProfile *p)
+{
+ if (!p->with_git || p->view == WPE_CONTAIN_VIEW_GIT)
+  return 0;
+ return contain_env_add_identity_one(vec, n, "GIT_AUTHOR_NAME=%s", "GIT_AUTHOR_NAME", contain_identity_name) ||
+        contain_env_add_identity_one(vec, n, "GIT_AUTHOR_EMAIL=%s", "GIT_AUTHOR_EMAIL", contain_identity_email) ||
+        contain_env_add_identity_one(vec, n, "GIT_COMMITTER_NAME=%s", "GIT_COMMITTER_NAME", contain_identity_name) ||
+        contain_env_add_identity_one(vec, n, "GIT_COMMITTER_EMAIL=%s", "GIT_COMMITTER_EMAIL", contain_identity_email);
+}
+
+/** contain_list_len - The entries of a NULL-terminated list. */
+static size_t contain_list_len(const char *const *list)
+{
+ size_t i = 0;
+
+ while (list[i])
+  i++;
+ return i;
+}
+
+/**
+ * contain_env_room - The entries the owner adds to the environment of @p, counted from what it adds.
+ * @p: the profile.  Return: the room to keep beside the editor's own entries, with the end of the vector.
+ *
+ * The count is the sum of every list the extras can give (the sandbox's, git work's, the editor's git's
+ * and the facts' lists) and of the owner's own entries, so a list that grows is room that grows with it.
+ */
+static size_t contain_env_room(const WpeContainProfile *p)
+{
+ return CONTAIN_ENV_OWN_ENTRIES + CONTAIN_ENV_REPO_ENTRIES + CONTAIN_ENV_IDENTITY_ENTRIES + CONTAIN_ENV_END_ENTRY +
+        contain_list_len(contain_sandbox_env) + contain_list_len(contain_git_work_env) +
+        contain_list_len(contain_git_facts_env) + contain_list_len(contain_git_view_env(p));
+}
+
+/** wpe_contain_test_env_room - contain_env_room for the unit tests. */
+size_t wpe_contain_test_env_room(const WpeContainProfile *p)
+{
+ return contain_env_room(p);
+}
+
 /**
  * contain_env_add_extras - The entries the owner makes up for a profile.
  * @vec, @n: the vector under construction; @p: the profile; @workspace: where
@@ -9294,6 +9407,8 @@ static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile
   return -1;
  if (in_sandbox && p->with_git && p->view != WPE_CONTAIN_VIEW_GIT &&
      contain_env_append_list(vec, n, contain_git_work_env) != 0)
+  return -1;
+ if (contain_env_add_identity(vec, n, p) != 0)
   return -1;
  if (p->view != WPE_CONTAIN_VIEW_GIT)
   return 0;
@@ -11865,6 +11980,8 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  in_sandbox = contain_in_namespaces(p, &sys);
  private_tmp = in_sandbox && p->view != WPE_CONTAIN_VIEW_HOST;
  plan->vec = contain_env_build(p, environ, workspace, private_tmp);
+ if (p->with_git && p->view != WPE_CONTAIN_VIEW_GIT)
+  contain_identity_forget();     /* handed for this start: the vector holds it now */
  if (!plan->vec) {
   errno = ENOMEM;
   return -1;

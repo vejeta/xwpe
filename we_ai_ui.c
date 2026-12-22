@@ -18995,10 +18995,12 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
  }
  if (!ai_agent_approve(f, shown, 1, AI_NOUN_COMMAND, &refusal))
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_RUN_COMMAND, shown, refusal));
- if (with_git)
+ if (with_git) {
+  wpe_ai_git_identity_hand(f);
   ai_agent_show_git_running(f, arg);
- else
+ } else {
   ai_agent_show_running(f, AI_TOOL_RUN_COMMAND);
+ }
  step = ai_tool_command_start(arg, 1, with_git, text);
  ai_contain_link_once(f);      /* the command's view is made: what it left out of the PATH links */
  return step;

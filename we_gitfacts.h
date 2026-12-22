@@ -36,7 +36,14 @@ typedef struct WpeGitFacts {
  char **files;                  /* the config files git read, as origins named them */
  size_t nfiles, fcap;
  int failed;                    /* an answer was missing, cut or late: the facts are incomplete */
+ char *user_name;               /* the last user.name the listing gave (git's own answer, includes counted), or NULL */
+ char *user_email;              /* ... and the last user.email */
 } WpeGitFacts;
+
+/* The identity git would commit as in the place the facts were asked in: the last user.name and user.email
+   of the listing.  @name, @email receive the text or NULL.  Return: how many were found (0 to 2).  The text
+   lives in the facts and dies with them; it is personal data: no caller prints it. */
+int wpe_gitfacts_identity(const WpeGitFacts *f, const char **name, const char **email);
 
 void wpe_gitfacts_init(WpeGitFacts *f);
 void wpe_gitfacts_free(WpeGitFacts *f);

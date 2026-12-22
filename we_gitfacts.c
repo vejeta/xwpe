@@ -15,6 +15,9 @@
 #define GF_VALUE_MAX  4096
 /* The key whose value is a folder git runs hooks from.  git prints keys lower case. */
 #define GF_HOOKS_KEY  "core.hookspath"
+/* The keys whose last value is the identity git commits as. */
+#define GF_NAME_KEY   "user.name"
+#define GF_EMAIL_KEY  "user.email"
 /* The origin prefix of a file, and the keys whose value is an include, not a program. */
 #define GF_ORIGIN_FILE "file:"
 
@@ -35,7 +38,17 @@ void wpe_gitfacts_free(WpeGitFacts *f)
  for (i = 0; i < f->nfiles; i++)
   free(f->files[i]);
  free(f->files);
+ free(f->user_name);
+ free(f->user_email);
  memset(f, 0, sizeof *f);
+}
+
+/** wpe_gitfacts_identity - See we_gitfacts.h. */
+int wpe_gitfacts_identity(const WpeGitFacts *f, const char **name, const char **email)
+{
+ *name = f->user_name;
+ *email = f->user_email;
+ return (f->user_name != NULL) + (f->user_email != NULL);
 }
 
 void wpe_gitfacts_fail(WpeGitFacts *f)
@@ -337,6 +350,29 @@ static int gf_take_value(WpeGitFacts *f, const char *key, const char *value, con
 }
 
 /**
+ * gf_take_identity - Keep the value of user.name or user.email: the listing is in git's order, so the last wins.
+ * @f: the facts; @key, @value: one entry.  Return: 0, or -1 out of memory.
+ */
+static int gf_take_identity(WpeGitFacts *f, const char *key, const char *value)
+{
+ char **slot;
+ char *copy;
+
+ if (strcmp(key, GF_NAME_KEY) == 0)
+  slot = &f->user_name;
+ else if (strcmp(key, GF_EMAIL_KEY) == 0)
+  slot = &f->user_email;
+ else
+  return 0;
+ copy = strdup(value);
+ if (!copy)
+  return -1;
+ free(*slot);
+ *slot = copy;
+ return 0;
+}
+
+/**
  * gf_take_entry - One "origin NUL key NL value NUL" pair of the -z listing.
  * @f/@dir: as wpe_gitfacts_take_config; @origin: the origin text; @entry: "key\nvalue".
  */
@@ -349,6 +385,8 @@ static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const 
  origin_dir[0] = '\0';
  if (nl)
   *nl = '\0';
+ if (gf_take_identity(f, entry, value) != 0)
+  return -1;
  if (strncmp(origin, GF_ORIGIN_FILE, sizeof GF_ORIGIN_FILE - 1) == 0) {
   const char *named = origin + sizeof GF_ORIGIN_FILE - 1;
   char file[WPE_PATH_SIZE];

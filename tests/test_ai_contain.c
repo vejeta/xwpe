@@ -339,6 +339,93 @@ static void test_a_command_gets_a_built_environment_not_the_editors(void)
 	}
 }
 
+#define ID_NAME  "Plant Ed Namesake"
+#define ID_EMAIL "plant.ed@identity.example"
+
+/** env_text_has - Does any entry of @vec contain @text? */
+static int env_text_has(char **vec, const char *text)
+{
+	int i;
+
+	for (i = 0; vec && vec[i]; i++)
+		if (strstr(vec[i], text))
+			return 1;
+	return 0;
+}
+
+/** env_count - How many entries @vec holds, and how many of them set @name. */
+static int env_count(char **vec, const char *name, int *named)
+{
+	size_t len = strlen(name);
+	int i;
+
+	*named = 0;
+	for (i = 0; vec && vec[i]; i++)
+		if (strncmp(vec[i], name, len) == 0 && vec[i][len] == '=')
+			(*named)++;
+	return i;
+}
+
+/* @scenario SC-ai-contain-identity-env */
+static void test_the_identity_is_in_the_environment_of_git_work_only(void)
+{
+	static char *const from[] = { "PATH=/usr/bin", "GIT_AUTHOR_NAME=", "GIT_COMMITTER_NAME=",
+	                              "GIT_AUTHOR_EMAIL=exported@id.example", NULL };
+	static const WpeContainProfile *const work[] = { &wpe_contain_tool_git, &wpe_contain_tool_web_git, NULL };
+	static const WpeContainProfile *const other[] = {
+		&wpe_contain_tool, &wpe_contain_tool_web, &wpe_contain_hook, &wpe_contain_git, &wpe_contain_git_commit,
+		&wpe_contain_git_hooks, &wpe_contain_git_commit_ssh, &wpe_contain_git_commit_gpg, &wpe_contain_git_facts,
+		&wpe_contain_git_facts_user, &wpe_contain_cli_text, &wpe_contain_cli_text_web, &wpe_contain_host_claude,
+		&wpe_contain_host_claude_web, &wpe_contain_host_command, &wpe_contain_local_model, &wpe_contain_probe, NULL
+	};
+	int i, named, total, from_n;
+	char line[2048];
+
+	clear_settings();
+	chk("the identity is taken", wpe_contain_git_identity_set(ID_NAME, ID_EMAIL), 0);
+	for (from_n = 0; from[from_n]; from_n++)
+		;
+	for (i = 0; work[i]; i++) {
+		char **v = wpe_contain_env_make(work[i], (char *const *)from, "/nonexistent-ws");
+
+		chk_true("a vector is made for git work", v != NULL);
+		if (!v)
+			continue;
+		chk_true("the author's name is the user's, the empty export replaced", has(v, "GIT_AUTHOR_NAME") &&
+		         !strcmp(has(v, "GIT_AUTHOR_NAME"), ID_NAME));
+		chk_true("the committer's name too", has(v, "GIT_COMMITTER_NAME") && !strcmp(has(v, "GIT_COMMITTER_NAME"), ID_NAME));
+		chk_true("an exported address that is not empty is kept", has(v, "GIT_AUTHOR_EMAIL") &&
+		         !strcmp(has(v, "GIT_AUTHOR_EMAIL"), "exported@id.example"));
+		chk_true("the committer's address is the user's", has(v, "GIT_COMMITTER_EMAIL") &&
+		         !strcmp(has(v, "GIT_COMMITTER_EMAIL"), ID_EMAIL));
+		total = env_count(v, "GIT_AUTHOR_NAME", &named);
+		chk("each name is in the vector once", named, 1);
+		chk_true("the room the owner counts holds the vector with its end", (size_t)total + 1 <=
+		         (size_t)from_n + wpe_contain_test_env_room(work[i]));
+		wpe_contain_env_free(v);
+	}
+	for (i = 0; other[i]; i++) {
+		char **v = wpe_contain_env_make(other[i], (char *const *)from, "/nonexistent-ws");
+
+		chk_true("a vector is made", v != NULL);
+		if (!v)
+			continue;
+		chk_true("a command that is not git work gets neither the name nor the address",
+		         !env_text_has(v, ID_NAME) && !env_text_has(v, ID_EMAIL));
+		wpe_contain_env_free(v);
+	}
+	wpe_contain_report_line(&wpe_contain_tool_web_git, line, sizeof line);
+	chk_true("the report does not carry the identity", !strstr(line, ID_NAME) && !strstr(line, ID_EMAIL));
+	chk("an empty name is not handed", wpe_contain_git_identity_set("", ""), 0);
+	{
+		char **v = wpe_contain_env_make(&wpe_contain_tool_git, (char *const *)from, "/nonexistent-ws");
+
+		chk_true("so the exported empty one stays as it is", v && has(v, "GIT_AUTHOR_NAME") && !*has(v, "GIT_AUTHOR_NAME"));
+		wpe_contain_env_free(v);
+	}
+	wpe_contain_git_identity_clear();
+}
+
 /* @scenario SC-ai-contain-02 */
 static void test_an_engine_keeps_its_own_login_and_no_other(void)
 {
@@ -10512,6 +10599,7 @@ int main(int argc, char **argv)
 	}
 
 	test_a_command_gets_a_built_environment_not_the_editors();
+	test_the_identity_is_in_the_environment_of_git_work_only();
 	test_an_engine_keeps_its_own_login_and_no_other();
 	test_the_users_lists_add_names_but_never_a_key_or_a_preload();
 	test_only_a_commit_signed_with_ssh_keeps_the_agent_socket();

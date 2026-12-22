@@ -673,6 +673,15 @@ void wpe_contain_test_swap_arm(int point, const char *place, const char *target)
 /* Lower the most places a view may have (the helper's word numbers 65536), or restore it with 0. */
 void wpe_contain_test_pins_max(size_t most);
 
+/* The identity git work is committed as: the name and address the user's own git uses in the repository,
+   handed for the start that follows (an empty or missing one is not handed).  The environment of the next
+   git-work start (a profile with git, not the editor's own git) carries them as GIT_AUTHOR_* and
+   GIT_COMMITTER_*, each unless the user exported a non-empty value of that name; the start then forgets
+   them.  They are personal data and are written nowhere.  Return: 0, or -1 out of memory. */
+int  wpe_contain_git_identity_set(const char *name, const char *email);
+void wpe_contain_git_identity_clear(void);
+size_t wpe_contain_test_env_room(const WpeContainProfile *p);   /* the room the environment keeps, for the tests */
+
 /* Seams for the unit tests of the names owner (the functions behind them are static). */
 int wpe_contain_test_view_make(WpeContainView *v, const WpeContainProfile *p, const WpeContainSystem *sys,
                                const WpeChildSpec *spec, const WpeContainNamesIn *in);

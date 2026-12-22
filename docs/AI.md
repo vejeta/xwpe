@@ -1287,8 +1287,19 @@ project that leads out counts as outside) and judges where a path really lands:
   on. Even then the config, the hooks, `info`, the submodule and worktree
   folders are read-only, every other name git does not write is read-only
   too, and no folder above a repository's `.git` can be renamed away; change
-  those with the edit tool, which asks you each time. The sandbox protects
-  your system and your `.git`. What the assistant writes in your project you
+  those with the edit tool, which asks you each time. A commit that git work
+  makes is made as you: the sandbox's home is empty, so the editor hands that
+  command the name and address your own git uses in the project
+  (`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`,
+  `GIT_COMMITTER_EMAIL`), read from git with your config files and includes
+  counted. Export one of them, not empty, to choose another. Nothing else gets
+  them (not a plain command, a hook or an engine) and the editor writes them in
+  no trace or report. The first git work in a project, and the first after a
+  config file changed, asks git once; with no answer, no identity configured, or
+  repositories below the project that disagree, nothing is handed. A command's
+  result can show them (`git log` prints the author), and that result goes to
+  the assistant's engine whatever the web switch says; with it on, git work can
+  also send them out. The sandbox protects your system and your `.git`. What the assistant writes in your project you
   review, and the review marks what your tools will run: a hooks folder that
   `core.hooksPath` moves into the workspace, a file git's config names (an
   include, an alias or filter script, a monitor) and the config files git

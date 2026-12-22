@@ -2651,6 +2651,15 @@ Changes
   up, and the pane header says "web(addresses)" while they cannot.  A
   project's xwperc may not set it.
 
+* Commits the assistant makes now carry your git identity.  The sandbox's
+  home is empty, so git there had no name and address of its own and guessed
+  from the account or refused (a machine with no full name for the account).
+  A command marked as git work now gets the name and address your own git
+  uses in the project, read from git with your config files and includes
+  counted; an address you export that is not empty is kept; a project whose
+  repositories below it disagree gets none.  No other command gets them, and
+  no trace or report holds them.
+
 * The review of your hooks' changes no longer lists the editor's own trace
   file (XWPE_AI_TRACE, XWPE_UI_TRACE, XWPE_LSP_TRACE, XWPE_WL_FRAME_TRACE)
   when you point it inside the workspace, so the question stays short and

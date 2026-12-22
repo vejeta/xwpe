@@ -24,6 +24,11 @@
 #     range): no mapping of the machine, no forwarded port.
 #  5. CONTAIN_DNS_ADDR lies inside pasta's own network (the -a and -n of the
 #     flags) and inside no entry of contain_refused_v4.
+#  6. The identity handed to git work (a name and an address, personal data)
+#     is named by no trace, pane or format call: no such call names the
+#     fields that hold it (user_name, user_email, contain_identity_name,
+#     contain_identity_email), and the one function that hands it traces
+#     only a count (a trace line in it has no %s).
 #
 # Canaries: each rule's scan over a planted offender must name it, and over a
 # planted well-formed file must not; a scan that fails either is wrong and
@@ -79,6 +84,26 @@ dns_order() {
     fn == "contain_argv_dns_options" && /CONTAIN_DNS_OPT_(FORWARD|HOST)/ { later = NR }
     fn == "contain_argv_dns_options" && /CONTAIN_DNS_OPT_NONE/ && later {
       printf "%s:%d: --dns none comes after the forward options: %s\n", file, NR, $0
+    }
+  ' "$1"
+}
+
+# identity_said FILE: a trace, pane or format call that names a field holding the identity, or a trace
+# call with a %s inside the function that hands it.
+identity_said() {
+  awk -v file="$1" '
+    /^[[:space:]]*(\/\*|\/\/|\*([[:space:]\/]|$))/ { next }
+    /^}/ { fn = ""; next }
+    match($0, /^[a-z][A-Za-z_0-9 \*]*[ \*][a-z_][a-z_0-9]*\(/) && $0 !~ /;[[:space:]]*$/ {
+      head = substr($0, 1, RLENGTH - 1)
+      n = split(head, parts, /[ \*]/)
+      fn = parts[n]
+    }
+    /(wpe_ai_trace|wpe_child_trace_note|ai_pane[a-z_]*|wpe_ai_pane_[a-z]+|WPE_FMT_SHOWN|wpe_fmt_shown|snprintf)[[:space:]]*\(.*[^A-Za-z_](user_name|user_email|contain_identity_name|contain_identity_email)([^A-Za-z_]|$)/ {
+      printf "%s:%d: a call names the identity: %s\n", file, NR, $0
+    }
+    fn == "wpe_ai_git_identity_hand" && /wpe_ai_trace[[:space:]]*\(.*%s/ {
+      printf "%s:%d: the identity function traces a text: %s\n", file, NR, $0
     }
   ' "$1"
 }
@@ -218,6 +243,22 @@ expect_named 'the gateway mapped in' "$GATEWAY_OPEN" flags_missing
 expect_named 'the host loopback mapped in' "$LOOPBACK_MAPPED" flags_missing
 expect_named 'a forward address inside a refused range' "$IN_LAN" addr_scope
 expect_named 'a forward address outside pasta'"'"'s network' "$OUT_OF_LINK" addr_scope
+IDENTITY_TRACED=$(cat_file c10.c ' wpe_ai_trace("who %s", f->user_email);')
+IDENTITY_PANED=$(cat_file c11.c ' ai_pane(f, contain_identity_name, AI_ROLE_ERROR, 1);')
+IDENTITY_TEXT=$(cat_file c12.c 'void wpe_ai_git_identity_hand(FENSTER *f)
+{
+ wpe_ai_trace("handed %s", who);
+}')
+IDENTITY_OK=$(cat_file ok2.c '/* user_name in a comment */
+void wpe_ai_git_identity_hand(FENSTER *f)
+{
+ wpe_ai_trace("handed: %d of 2 values", count);
+}
+ f->user_name = strdup(value);')
+expect_named 'a trace that names the identity field' "$IDENTITY_TRACED" identity_said
+expect_named 'a pane line that names the identity field' "$IDENTITY_PANED" identity_said
+expect_named 'a trace with text in the identity function' "$IDENTITY_TEXT" identity_said
+expect_quiet 'a count in the identity function' "$IDENTITY_OK" identity_said
 for quiet in resolver_file option_macros option_spelled dns_order flags_missing addr_scope; do
   expect_quiet "$quiet" "$WELL_FORMED" "$quiet"
 done
@@ -230,6 +271,12 @@ fi
 BAD=$(resolver_file "$CONTAIN"; option_macros "$CONTAIN"; option_spelled "$CONTAIN"; dns_order "$CONTAIN")
 if [ -n "$BAD" ]; then
   echo "check-contain-names: the names options or the resolver file are used outside their owner:" >&2
+  echo "$BAD" >&2
+  exit 1
+fi
+BAD=$(for f in we_contain.c we_ai_ws.c we_gitfacts.c we_ai.c we_ai_ui.c; do [ -f "$SRCDIR/$f" ] && identity_said "$SRCDIR/$f"; done)
+if [ -n "$BAD" ]; then
+  echo "check-contain-names: the identity handed to git work is named by a trace, pane or format call:" >&2
   echo "$BAD" >&2
   exit 1
 fi

@@ -814,6 +814,11 @@ void  wpe_ai_free_list(char **list, int n);
 void  wpe_ai_test_swap_at(WpeTestFault step);
 /* The workspace folder the scope uses, malloc'd. */
 char *wpe_ai_workspace_root(struct FNST *f);
+/* Hand the identity git would commit as (the name and address of the user's own git in this workspace's
+   repository) to the next git-work start, and nothing else.  The first git work in a workspace pays one
+   sandboxed question to git (kept while the config files are untouched); a question that fails, a missing
+   identity or nested repositories that disagree hand nothing.  The values reach no trace, pane or report. */
+void  wpe_ai_git_identity_hand(struct FNST *f);
 /* A prompt block naming the files currently open in the editor (working set),
  * the focused one marked.  Writes into buf and returns it ("" if none). */
 char *wpe_ai_open_windows_block(struct FNST *f, char *buf, size_t n);
