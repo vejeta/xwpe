@@ -567,10 +567,8 @@
           End
           Ctrl E              move the cursor to the last column
 
-          Ctrl up arrow
           Page Up             move the cursor one window up
 
-          Ctrl down arrow
           Page Down           move the cursor one window down
 
           Ctrl Page Up
@@ -721,11 +719,9 @@
 
           Ctrl-W    Close this window
 
-          Shift F5  Put all windows one beside the other
-                    (CUA keys only)
-
-          Shift F4  Put all windows like a cascade one
-                    over another (CUA keys only).
+          Tile and Cascade (all windows one beside the other, or
+          like a cascade one over another) are items of the
+          Window-Menu and have no key.
 
 
 
@@ -780,11 +776,11 @@
           Ctrl G Q       Quit the debugger
 
           F7
-          Ctrl G S       Execute next programme line
+          Ctrl G T       Execute next programme line
                          (step into any function)
 
           F8
-          Ctrl G N       Execute next programme line
+          Ctrl G S       Execute next programme line
                          (step over any function)
 
           Ctrl F8
@@ -850,6 +846,18 @@
      in use.  The key tables of the manual list every key in
      both styles, side by side, and what to press where a
      terminal keeps a key (Help / Info).
+
+          Ctrl S    Save                 Ctrl Z    Undo
+          Ctrl Y    Redo                 Ctrl F    Find
+          Ctrl R    Replace              Ctrl G    Goto line
+          Ctrl O    File-manager         Ctrl Q    Quit XWPE
+          Ctrl P    Quick open           Ctrl Shift P   Command palette
+          F5        Run/Continue         F9        Set/remove a breakpoint
+          F10       Step                 F11       Trace
+          Shift F5  Quit the debugger    F3        Search again
+
+     There is no Ctrl O or Ctrl G prefix in this style: the
+     Debug-Menu (Alt-D) has what the Ctrl G letters do.
 
 
 
