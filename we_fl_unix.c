@@ -1147,6 +1147,10 @@ int WpeHandleFileManager(ECNT * cn)
   /* go until quit */
   while(c != WPE_ESC)
   {
+    /* What a background task reported (an error, what follows a build) is
+       shown between two keys here too: this loop has no text window, so the
+       screen's owner serves the work that needs none. */
+    wpe_paint_turn();
     /* draw out dir tree and file list windows */
     e_pr_file_window(b->fw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
     e_pr_file_window(b->dw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
@@ -4596,6 +4600,9 @@ int e_data_eingabe(ECNT * cn)
   }
   while(c != WPE_ESC)
   {
+    /* The list's own turn: what a background task reported is shown
+       between two keys, with no text window needed. */
+    wpe_paint_turn();
     if(f->dtmd != DTMD_DATA)
       return(0);
 #ifdef PROG

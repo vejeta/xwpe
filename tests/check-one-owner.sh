@@ -952,14 +952,15 @@ if obj=$(named_object we_paint.o wpe_paint_modal_getch); then
 fi
 # K3, the key loop's turn.  Work that reads keys starts from the user's own key
 # or from the key loop's turn, which the owner runs in wpe_paint_turn: the
-# top of e_eingabe (we_edit.c) is its one caller, so no other object imports
-# it.  The three displays ask the owner's wait mark whether the loop must go
+# top of every key round is its caller: e_eingabe (we_edit.c), the File
+# Manager and the list window's loop (we_fl_unix.c) and the empty desk's round
+# (we_main.c), so no other object imports it.  The three displays ask the owner's wait mark whether the loop must go
 # round (wpe_paint_wait_notice) and none of them reads the desk's top count
 # itself (e_window_top_count), which is how the rule was written three times.
 # Until the owner defines wpe_paint_turn the older rule stands: the key loop
 # shows what waited behind a box through wpe_paint_replay_if_idle.
 TURN_SYMBOL=wpe_paint_turn
-TURN_CALLER=we_edit.o
+TURN_CALLERS="we_edit.o we_fl_unix.o we_main.o"
 NOTICE_SYMBOL=wpe_paint_wait_notice
 TOP_COUNT_SYMBOL=e_window_top_count
 DISPLAY_OBJECTS="we_term.o we_xterm.o we_wayland.o"
@@ -982,10 +983,14 @@ turn_owner_defined() {
 # nothing, so a known import is looked for first (it runs on every build).
 check_turn_callers() {
   for who in $(importers_of "$TURN_SYMBOL"); do
-    [ "$who" = "$TURN_CALLER" ] ||
-      problem "turn: $who imports $TURN_SYMBOL (only $TURN_CALLER may run the key loop's turn)"
+    case " $TURN_CALLERS " in
+      *" $who "*) ;;
+      *) problem "turn: $who imports $TURN_SYMBOL (only $TURN_CALLERS may run a key loop's turn)" ;;
+    esac
   done
-  canary_import "$TURN_CALLER" "$TURN_SYMBOL" "the key loop does not run the turn some other way"
+  for caller in $TURN_CALLERS; do
+    canary_import "$caller" "$TURN_SYMBOL" "a key loop does not run the turn some other way"
+  done
 }
 # check_display_notice -- every display takes the wait mark from the owner and
 # none compares the desk's top count on its own.
