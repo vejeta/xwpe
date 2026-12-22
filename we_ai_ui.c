@@ -20440,8 +20440,8 @@ static void ai_loop_view_of(ai_async_op *op, const char *tool, const char *arg,
 {
  char file[WPE_PATH_SIZE];
  WpeToolRange range;
- v->subject[0] = '\0';
- v->stamp = 0;
+ static const struct ai_loop_view nothing = { "", 0 };
+ *v = nothing;
  if (!strcmp(tool, AI_TOOL_READ_FILES)) {
   ai_loop_view_files(v, arg);
   return;
@@ -22321,7 +22321,7 @@ static enum wpe_ai_loop_kind host_loop_kind(const char *name)
 static void host_loop_begin_turn(void)
 {
  wpe_ai_loop_init(&g_host_loop);
- g_host_repeated[0] = '\0';
+ (void) WPE_FMT_SHOWN(g_host_repeated, "%s", "");
 }
 
 /**
