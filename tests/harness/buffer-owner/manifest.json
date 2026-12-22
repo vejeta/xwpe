@@ -909,6 +909,20 @@
    "layer": "asan",
    "test": "tests/test_dialog_leaks.py::test_a_file_manager_visit_frees_the_folder_split",
    "status": "new"
+  },
+  {
+   "id": "SC-buffer-12",
+   "requirement": "A plain quit leaves no leak of the folder the editor read at its start",
+   "layer": "asan",
+   "test": "tests/test_dialog_leaks.py::test_a_plain_quit_frees_the_folder_read_at_the_start",
+   "status": "new"
+  },
+  {
+   "id": "SC-buffer-13",
+   "requirement": "A change of folder in the File Manager leaves no leak",
+   "layer": "asan",
+   "test": "tests/test_dialog_leaks.py::test_a_folder_change_in_the_file_manager_frees_the_folder_it_left",
+   "status": "new"
   }
  ]
 }
