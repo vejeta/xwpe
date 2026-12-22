@@ -29,6 +29,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <pwd.h>
 
 #include "../we_startplan.h"
@@ -1384,6 +1385,21 @@ static int macho_read(const void *bytes, size_t len, unsigned char *out, size_t 
  return macho_read_named(ELF_SECTION_NAME, bytes, len, out, max, size);
 }
 
+/* The copies the reader finds in the bytes: how many, or -1 when none was read. */
+static int macho_copies_of(const void *bytes, size_t len, WpeStartplanCopy *copies, int *ncopies)
+{
+ unsigned char out[MACHO_ROOM];
+ char path[PATH_ROOM];
+ size_t size = 0;
+
+ file_in(path, sizeof path, proj, "t.macho");
+ write_bytes(path, (const char *)bytes, len);
+ if (wpe_startplan_program_copies(path, ELF_SECTION_NAME, out, sizeof out, &size, copies,
+                                  ncopies) != WPE_STARTPLAN_SECTION_FOUND)
+  return -1;
+ return *ncopies;
+}
+
 static void case_macho_kinds(void)
 {
  static const int wide[] = { 0, 1, 0, 1 }, big[] = { 0, 0, 1, 1 };
@@ -1724,6 +1740,236 @@ static void case_macho_plan(void)
  wpe_startplan_free(p);
  file_in(py, sizeof py, proj, "t.e");
  unlink(py);
+}
+
+/* What a reader laxer than ours would run must not be taken for "carries
+   none": what the reader does not understand is "could not be read".  Each
+   row lists a script through a real emb.py in the folder, as the debugger
+   would run it. */
+#define MACHO_CPU_X86_64   0x01000007L
+#define MACHO_CPU_ARM64    0x0100000cL
+#define MACHO_LC_REQ_BIT   0x80000000u
+#define MACHO_SPARSE_STEP  4096
+#define MACHO_SECTION_HEADERS_BYTES (80ULL << 20)
+#define MACHO_BIG_SECTION  (64ULL << 20)
+#define MACHO_SLICES_BIG   12
+#define MACHO_FAST_S       2.0
+
+static double macho_now(void)
+{
+ struct timespec t;
+
+ clock_gettime(CLOCK_MONOTONIC, &t);
+ return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
+/* The plan of t.e made of @bytes, said in a word the rows read. */
+static int macho_plan_unread(const void *bytes, size_t len, int *listed)
+{
+ WpeStartPlan *p = macho_plan(bytes, len);
+ int unread = p->npath == 1 && p->path[0].refused == EIO && wpe_startplan_judge(p) == WPE_PLAN_ASK;
+
+ *listed = p->npath;
+ wpe_startplan_free(p);
+ return unread;
+}
+
+/* The plan of t.e made of @bytes lists emb.py and asks. */
+static int macho_plan_lists_script(const void *bytes, size_t len)
+{
+ WpeStartPlan *p = macho_plan(bytes, len);
+ int ok = p->npath == 1 && strstr(p->path[0].content, "emb.py") != NULL &&
+          wpe_startplan_judge(p) == WPE_PLAN_ASK;
+
+ wpe_startplan_free(p);
+ return ok;
+}
+
+static void case_macho_hidden_scripts(void)
+{
+ static const char unended[] = "\001aaa";
+ static const char decoy[] = "\001gone.py";
+ unsigned char fat[MACHO_ROOM], out[MACHO_ROOM];
+ char py[PATH_ROOM], exe[PATH_ROOM];
+ macho_image m, a, b;
+ macho_slice slice[2];
+ WpeStartplanCopy copies[WPE_STARTPLAN_COPIES_MAX];
+ size_t len, size;
+ int listed, ncopies = 0;
+
+ file_in(py, sizeof py, proj, "emb.py");
+ file_in(exe, sizeof exe, proj, "t.e");
+ write_file(py, "open('ran','w').close()\n");
+
+ /* M1: a copy that ends without its NUL must not swallow the next copy's first entry */
+ macho_make(&a, 0, 0, unended, sizeof unended - 1);
+ macho_make(&b, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ slice[0].bytes = a.b;
+ slice[0].len = a.len;
+ slice[1].bytes = b.b;
+ slice[1].len = b.len;
+ len = macho_fat_make(fat, 0, 2, slice);
+ expect_int("M1: a slice whose text does not end in a NUL could not be read",
+            macho_read(fat, len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_UNREAD);
+ expect_int("M1: and the plan says so and asks", macho_plan_unread(fat, len, &listed), 1);
+
+ /* M2: a first section of the name that names nothing must not hide a second */
+ macho_make(&m, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ memcpy(m.b + m.sect_at[0], MACHO_SECTION_NAME, 16);
+ memcpy(m.b + m.sect_at[1] + 16, "__DWARF", 8);
+ memcpy(m.b + m.len, decoy, sizeof decoy);
+ elf_put(m.b + m.sect_at[0] + macho_size_at(&m), 8, 0, sizeof decoy);
+ elf_put(m.b + m.sect_at[0] + macho_off_at(&m), 4, 0, m.len);
+ m.len += sizeof decoy;
+ expect_int("M2: every section of the name is taken, the second too",
+            macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_FOUND);
+ expect_int("M2: both texts' size", (int)size, (int)(sizeof decoy + ELF_PAYLOAD_LEN));
+ expect_int("M2: and the plan lists emb.py and asks", macho_plan_lists_script(m.b, m.len), 1);
+
+ /* M3: the segment command with the bit a loader refuses on, and the 32-bit
+    form in a 64-bit file, are read as gdb reads them */
+ macho_make(&m, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ elf_put(m.b + m.seg_at, 4, 0, 0x19u | MACHO_LC_REQ_BIT);
+ expect_int("M3: LC_SEGMENT_64 with the required bit is read",
+            macho_read(m.b, m.len, out, sizeof out, &size), WPE_STARTPLAN_SECTION_FOUND);
+ expect_int("M3: and the plan lists emb.py", macho_plan_lists_script(m.b, m.len), 1);
+ macho_make(&a, 0, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ memset(&m, 0, sizeof m);
+ memcpy(m.b, a.b, 28);
+ macho_magic(m.b, 1, 0);
+ memcpy(m.b + 32, a.b + 28, a.len - 28);
+ elf_put(m.b + 32 + (a.sect_at[1] - 28) + 40, 4, 0, a.data_at + 4);
+ expect_int("M3: a 32-bit segment command in a 64-bit file is read",
+            macho_read(m.b, a.len + 4, out, sizeof out, &size), WPE_STARTPLAN_SECTION_FOUND);
+ expect_int("M3: and the plan lists emb.py", macho_plan_lists_script(m.b, a.len + 4), 1);
+
+ /* the box says which slice a script is from when the slices differ */
+ macho_make(&a, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ macho_make(&b, 1, 0, "\001other.py", 10);
+ elf_put(a.b + 4, 4, 0, MACHO_CPU_X86_64);
+ elf_put(b.b + 4, 4, 0, MACHO_CPU_ARM64);
+ slice[0].bytes = a.b;
+ slice[0].len = a.len;
+ slice[1].bytes = b.b;
+ slice[1].len = b.len;
+ len = macho_fat_make(fat, 0, 2, slice);
+ {
+  WpeStartPlan *p = macho_plan(fat, len);
+
+  expect_has("slices that differ: the first is named", p->npath ? p->path[0].content : "",
+             "(for x86_64)\nemb.py\n");
+  expect_has("and the second", p->npath ? p->path[0].content : "", "(for arm64)\nother.py\n");
+  wpe_startplan_free(p);
+ }
+ expect_int("copies: two, each with its processor", macho_copies_of(fat, len, copies, &ncopies), 2);
+ expect_int("the first is x86_64", (int)copies[0].cpu, (int)MACHO_CPU_X86_64);
+ expect_int("the second is arm64", (int)copies[1].cpu, (int)MACHO_CPU_ARM64);
+ expect_int("the second starts after the first", (int)copies[1].at, (int)ELF_PAYLOAD_LEN);
+ unlink(py);
+ unlink(exe);
+}
+
+/* M6: a program the system will not let the editor read could not be read,
+   ELF or Mach-O; the plan asks and withholds Run it. */
+static void case_macho_closed_program(void)
+{
+ unsigned char out[MACHO_ROOM];
+ char path[PATH_ROOM];
+ macho_image m;
+ elf_image e;
+ size_t size = 0;
+ int listed;
+
+ if (!test_premise(test_premise_file_0200_is_unreadable(proj),
+                   "a program closed to reading", "this user reads a 0200 file"))
+  return;
+ file_in(path, sizeof path, proj, "t.macho");
+ macho_make(&m, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ write_bytes(path, (const char *)m.b, m.len);
+ chmod(path, 0111);
+ expect_int("M6: a Mach-O program closed to reading could not be read",
+            wpe_startplan_program_section(path, ELF_SECTION_NAME, out, sizeof out, &size),
+            WPE_STARTPLAN_SECTION_UNREAD);
+ chmod(path, 0600);
+ unlink(path);
+ elf_make(&e, 1, 0, ELF_PAYLOAD, ELF_PAYLOAD_LEN);
+ file_in(path, sizeof path, proj, "t.e");
+ write_bytes(path, (const char *)e.b, e.len);
+ chmod(path, 0111);
+ expect_int("M6: an ELF program closed to reading could not be read",
+            wpe_startplan_program_section(path, ELF_SECTION_NAME, out, sizeof out, &size),
+            WPE_STARTPLAN_SECTION_UNREAD);
+ {
+  WpeStartPlan *p = gdb_plan_of("t.e");
+
+  listed = p->npath;
+  expect_int("and the plan lists it, refused, and asks", listed == 1 && p->path[0].refused == EIO &&
+             wpe_startplan_judge(p) == WPE_PLAN_ASK, 1);
+  wpe_startplan_free(p);
+ }
+ chmod(path, 0600);
+ unlink(path);
+}
+
+/* M4: a hostile file costs a bounded amount of work, whatever its sizes
+   claim: past the budget it could not be read, and a copy longer than the
+   room is never read nor compared. */
+static void case_macho_work_is_bounded(void)
+{
+ unsigned char out[MACHO_ROOM], h[8 + MACHO_SLICES_BIG * 20];
+ char path[PATH_ROOM];
+ macho_image m;
+ FILE *f;
+ size_t size = 0;
+ unsigned long long area = MACHO_SECTION_HEADERS_BYTES, at;
+ double t0;
+ int k, rc;
+
+ file_in(path, sizeof path, proj, "t.macho");
+ macho_make(&m, 1, 0, "", 0);
+ elf_put(m.b + 16, 4, 0, 1);
+ elf_put(m.b + 20, 4, 0, area);
+ elf_put(m.b + 32, 4, 0, 0x19);
+ elf_put(m.b + 36, 4, 0, area);
+ memset(m.b + 40, 0, MACHO_ROOM - 40);
+ elf_put(m.b + 32 + 64, 4, 0, (area - 72) / 80);
+ f = fopen(path, "wb");
+ fwrite(m.b, 1, 200, f);
+ fflush(f);
+ if (ftruncate(fileno(f), (off_t)(area + MACHO_SPARSE_STEP)) != 0)
+  printf("no sparse file\n");
+ fclose(f);
+ t0 = macho_now();
+ rc = wpe_startplan_program_section(path, ELF_SECTION_NAME, out, sizeof out, &size);
+ expect_int("M4: a million section headers could not be read", rc, WPE_STARTPLAN_SECTION_UNREAD);
+ expect_int("M4: and it did not take long", macho_now() - t0 < MACHO_FAST_S, 1);
+
+ memset(h, 0, sizeof h);
+ memcpy(h, "\xca\xfe\xba\xbe", 4);
+ elf_put(h + 4, 4, 1, MACHO_SLICES_BIG);
+ f = fopen(path, "wb");
+ for (k = 0; k < MACHO_SLICES_BIG; k++)
+ {
+  at = MACHO_SPARSE_STEP + (unsigned long long)k * (MACHO_BIG_SECTION + MACHO_SPARSE_STEP);
+  elf_put(h + 8 + k * 20 + 8, 4, 1, at);
+  elf_put(h + 8 + k * 20 + 12, 4, 1, MACHO_BIG_SECTION + MACHO_SPARSE_STEP);
+  macho_make(&m, 1, 0, "", 0);
+  elf_put(m.b + m.sect_at[1] + macho_size_at(&m), 8, 0, MACHO_BIG_SECTION);
+  elf_put(m.b + m.sect_at[1] + macho_off_at(&m), 4, 0, MACHO_SPARSE_STEP);
+  fseeko(f, (off_t)at, SEEK_SET);
+  fwrite(m.b, 1, m.len, f);
+  fseeko(f, (off_t)(at + MACHO_SPARSE_STEP + MACHO_BIG_SECTION - 1), SEEK_SET);
+  fputc(k + 1, f);
+ }
+ fseeko(f, 0, SEEK_SET);
+ fwrite(h, 1, sizeof h, f);
+ fclose(f);
+ t0 = macho_now();
+ rc = wpe_startplan_program_section(path, ELF_SECTION_NAME, out, sizeof out, &size);
+ expect_int("M4: slices of 64 MB sections are found", rc, WPE_STARTPLAN_SECTION_FOUND);
+ expect_int("M4: and their size says too long", size > sizeof out, 1);
+ expect_int("M4: without reading or comparing them", macho_now() - t0 < MACHO_FAST_S, 1);
+ unlink(path);
 }
 
 /* A start-up file or a script the system will not let the editor read is
@@ -3817,6 +4063,9 @@ int main(void)
  case_macho_universal();
  case_macho_plan();
  case_macho_every_byte_lies();
+ case_macho_hidden_scripts();
+ case_macho_closed_program();
+ case_macho_work_is_bounded();
  case_startup_refused();
  case_operand_in();
  case_input();

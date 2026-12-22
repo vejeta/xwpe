@@ -331,6 +331,19 @@ int wpe_startplan_tool_reads_known(const char *tool);
 #define WPE_STARTPLAN_SECTION_FOUND  1
 int wpe_startplan_program_section(const char *file, const char *name, unsigned char *out,
                                   size_t max, size_t *size);
+
+/* One copy of the section, as a universal file carries one for each slice that
+   differs: the processor it is for (the header's cputype, 0 when the file does
+   not say), and where its bytes lie in the buffer and how long it is. */
+#define WPE_STARTPLAN_COPIES_MAX 44
+typedef struct {
+ long cpu;
+ size_t at;
+ size_t len;
+} WpeStartplanCopy;
+int wpe_startplan_program_copies(const char *file, const char *name, unsigned char *out,
+                                 size_t max, size_t *size, WpeStartplanCopy *copies,
+                                 int *ncopies);
 int wpe_startplan_input(WpeStartPlan *p, const char *text, int from, const char *source);
 int wpe_startplan_line_ok(const char *value);
 int wpe_startplan_reads_too_long(const WpeStartPlan *p);
