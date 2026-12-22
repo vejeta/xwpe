@@ -17560,7 +17560,7 @@ static void e_d_a68g_recent_kinds(const E_D_A68G_RUN *r, int upto, int *kinds)
   }
   kind = e_ds_a68g_line_kind(rep->buf + start, end - 1 - start);
   end = start;
-  if (kind != E_D_A68G_LINE_QUESTION)   /* the question is not in a stop */
+  if (e_ds_a68g_kind_is_in_a_stop(kind))
    kinds[n++] = kind;
  }
  for (i = n; i < E_D_A68G_STOP_LINES; i++)

@@ -2882,6 +2882,7 @@ EXTRA_DIST = \
   tests/transcripts/jdb-watch-value.txt \
   tests/transcripts/jdb-interleave-8213954.txt \
   tests/transcripts/a68g-stop.txt \
+  tests/transcripts/a68g-stop-wrapped.txt \
   tests/transcripts/a68g-watch-value.txt \
   tests/transcripts/a68g-watch-error.txt \
   tests/transcripts/legacy-stub-rows.txt \

@@ -86,6 +86,7 @@
 #define E_D_A68G_LINE_MARKER   2
 #define E_D_A68G_LINE_THREAD   3
 #define E_D_A68G_LINE_QUESTION 4   /* the terminate question, not a stop */
+#define E_D_A68G_LINE_CONTINUATION 5 /* the ".1" row of a wrapped source line */
 #define E_D_A68G_STOP_LINES    3
 #define E_D_A68G_MAIN_FRAME    "(main program)"
 /* What a68g asks, with no line end, when SIGINT interrupts the program. */
@@ -608,6 +609,18 @@ int e_ds_a68g_parse_line(const char *s);
  * Return: E_D_A68G_LINE_*.
  */
 int e_ds_a68g_line_kind(const char *s, int len);
+
+/**
+ * e_ds_a68g_kind_is_in_a_stop - Does a line of this kind count among the
+ * lines a68g writes at a stop?
+ * @kind: E_D_A68G_LINE_*.
+ *
+ * The terminate question and the second row of a source line a68g wrapped
+ * (".1", between the column marker and the thread line) belong to no stop's
+ * three lines, so a stop in a long line is still read as a stop.
+ * Return: 1 when it counts.
+ */
+int e_ds_a68g_kind_is_in_a_stop(int kind);
 
 /**
  * e_ds_a68g_lines_make_a_stop - Are these kinds, newest first, the lines

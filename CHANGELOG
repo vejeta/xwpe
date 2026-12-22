@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Under a68g, a breakpoint removed while the program ran was not told to a68g
+  when the program was in a source line wider than a68g's display: a68g shows
+  such a line in two rows, the editor did not read that as a stop and the
+  program stayed stopped at a68g's prompt.
 * A breakpoint a debug adapter answers as not set, with no message and no
   reason (the Scala adapter does so for a comment line), stayed hollow with
   nothing said.  The status row now says "not confirmed: the debugger gave

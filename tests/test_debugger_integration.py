@@ -10483,11 +10483,6 @@ A68_SLOW_PROG = (
     "OD\n"
 )
 A68_SLOW_PASS = '" + whole (n + 1, 0) + "'
-A68_REMOVED_XFAIL = (
-    "after the removal made while a68g runs, the program never goes on past "
-    "the gate (no passed-2 file, the editor still shows it running); the "
-    "stop the editor makes to tell a68g falls inside the gate's source line "
-    "of about 450 bytes. Cause inside a68g's stop handling, not confirmed")
 SLOW_LANGUAGE = {"gdb": "c", "pdb": "py", "jdb": "java", "dlv": "go",
                  "lldb-dap": "rust", "gdb-dap": "rust", "a68g": "a68"}
 SLOW_PASS_NAME = {"a68g": A68_SLOW_PASS}
@@ -10506,13 +10501,13 @@ BRK_SLOW_CASES = {
 # @scenario SC-debug-07
 @pytest.mark.parametrize("debugger", sorted(BRK_SLOW_CASES))
 def test_a_breakpoint_removed_while_running_is_not_stopped_at(tmp_path,
-                                                             debugger,
-                                                             request):
+                                                             debugger):
     """A breakpoint taken off the body of a loop while the program sleeps
     in it is gone from the debugger before the next pass: the program runs
-    past the line pass after pass, with no stop there and no Pause first."""
-    if debugger == "a68g":
-        request.applymarker(pytest.mark.xfail(strict=True, reason=A68_REMOVED_XFAIL))
+    past the line pass after pass, with no stop there and no Pause first.
+    Under a68g the gate is one source line of about 450 bytes, which a68g
+    shows in two rows (the second starting ".1"): the stop the editor makes
+    to tell a68g of the removal is still read as a stop."""
     gate = program_gate.ProgramGate(tmp_path)
     case = dict(BRK_SLOW_CASES[debugger])
     case["prog"] = gate.fill(case["prog"], SLOW_LANGUAGE[debugger],

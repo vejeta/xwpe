@@ -1098,6 +1098,27 @@ static int e_ds_a68g_is_source_line(const char *s, int len)
  return(e_ds_a68g_parse_line(line) > 0);
 }
 
+/**
+ * e_ds_a68g_is_continuation - Is this the row a68g writes for the rest of a
+ * source line it had no room for: a dot, a number, a blank and the text?
+ */
+static int e_ds_a68g_is_continuation(const char *s, int len)
+{
+ int k = 1;
+
+ if (len < 3 || s[0] != '.' || !isdigit((unsigned char)s[1]))
+  return(0);
+ while (k < len && isdigit((unsigned char)s[k]))
+  k++;
+ return(k < len && (s[k] == ' ' || s[k] == '\t'));
+}
+
+int e_ds_a68g_kind_is_in_a_stop(int kind)
+{
+ return(kind != E_D_A68G_LINE_QUESTION &&
+        kind != E_D_A68G_LINE_CONTINUATION);
+}
+
 int e_ds_a68g_line_kind(const char *s, int len)
 {
  if (len >= (int)sizeof E_D_A68G_TERMINATE - 1 &&
@@ -1105,6 +1126,8 @@ int e_ds_a68g_line_kind(const char *s, int len)
   return(E_D_A68G_LINE_QUESTION);
  if (e_ds_a68g_is_thread_line(s, len))
   return(E_D_A68G_LINE_THREAD);
+ if (e_ds_a68g_is_continuation(s, len))
+  return(E_D_A68G_LINE_CONTINUATION);
  if (e_ds_a68g_is_column_marker(s, len))
   return(E_D_A68G_LINE_MARKER);
  if (e_ds_a68g_is_source_line(s, len))

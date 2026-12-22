@@ -321,6 +321,29 @@ static void test_a68g_monitor_stop_line(void)
 	chk_int("a68g: stopped", sess.phase, E_DS_STOPPED);
 }
 
+/* a68g shows a source line wider than its display in two rows, the second
+   starting ".1", between the column marker and the thread line.  The stop
+   is still a stop: that row is no more part of it than the question. */
+static void test_a68g_stop_in_a_wrapped_source_line(void)
+{
+	const char *text = transcript("a68g-stop-wrapped.txt", A68G_PROMPT);
+	int kinds[E_D_A68G_STOP_LINES];
+
+	chk_int("a68g wrapped: the second row",
+	        a68g_kind_of_line(text, 3), E_D_A68G_LINE_CONTINUATION);
+	chk_int("a68g wrapped: the stop is read from the lines before it",
+	        a68g_kind_of_line(text, 2), E_D_A68G_LINE_MARKER);
+	chk_int("a68g wrapped: the second row counts for no stop line",
+	        e_ds_a68g_kind_is_in_a_stop(a68g_kind_of_line(text, 3)), 0);
+	chk_int("a68g wrapped: the question counts for no stop line",
+	        e_ds_a68g_kind_is_in_a_stop(a68g_kind_of_line(text, 4)), 0);
+	kinds[0] = a68g_kind_of_line(text, 5);
+	kinds[1] = a68g_kind_of_line(text, 2);
+	kinds[2] = a68g_kind_of_line(text, 1);
+	chk_int("a68g wrapped: thread, marker and source make a stop",
+	        e_ds_a68g_lines_make_a_stop(kinds), 1);
+}
+
 /* 10: JDK-8213954: jdb writes its answer to a breakpoint set while the
    program runs into the middle of its report of a hit.  The stop and the
    set answer are each read for what they are. */
@@ -566,6 +589,7 @@ int main(void)
 	test_cli_where_rows_mark_the_innermost_frame_with_source();
 	test_pdb_stop_place_from_a_transcript();
 	test_a68g_monitor_stop_line();
+	test_a68g_stop_in_a_wrapped_source_line();
 	test_jdb_breakpoint_hit_before_its_set_answer_is_kept_apart();
 	test_gdb_breakpoint_answer_in_each_shape();
 	if (fails) {

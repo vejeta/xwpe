@@ -1,0 +1,6 @@
+
+3     BEGIN FILE gate a; VOID (establish (gate a, "/work/gate" + "/arrived-" + whole (n + 1, 0) + "", stand out channel)); put (gate a, "x"); close (gate a); FILE gate f; WHILE open (gate f, "/work/gate" + "/open-" + whole (n + 1, 0) + "", stand in channel) /= 0 DO
+                                                                                                                                                                                                                                      -
+.1    + 1, 0) + "", stand out channel)); put (gate p, "x"); close (gate p); SKIP END;
+Terminate a68g (yes|no):
+This is the main thread
