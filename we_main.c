@@ -400,14 +400,20 @@ static void e_open_named_arg(ECNT *cn, char *name, int *as_messages)
 }
 
 /**
- * e_test_seams_start - Decide whether this run is a test run, before the
- * screen is taken.
+ * e_test_seams_start - Decide whether this run is a test run, before the run
+ * notes anything about the system it is on.
  * @program: argv[0].
  *
  * A stray test variable in the user's environment changes nothing.  With the
  * test guard, a value that means nothing stops the editor here, on the
  * shell's own terminal, with the reason on stderr.  What the run was asked
  * for goes to the trace file, so a test can read it back.
+ *
+ * This is the first thing main does: an owner that learns a fact of this
+ * system once, at the start, keeps what it learned, and a seam that plays a
+ * system whose facts differ has to be armed before that look.  The read
+ * owner's probe of this system's pipes, in wpe_read_note_start, is the first
+ * such look.
  *
  * Return: 0, or the status the editor leaves with.
  */
@@ -450,6 +456,13 @@ int main(int argc, char **argv)
  const char *bad_keys = NULL;
  int new_profile;
 
+ /* What this run was asked for by a test, before anything looks at the
+    system: the read owner learns this system's pipes from the probe it makes
+    while it notes the descriptors below, and a seam that plays a system whose
+    pipes differ is armed too late once that probe has run. */
+ if (e_test_seams_start(argv[0]) != 0)
+  return WPE_TEST_SEAMS_EXIT;
+
  /* Which descriptors the editor was started with, before anything opens one:
     a name such as /dev/fd/63 is the user's data only if its number is here. */
  wpe_read_note_start();
@@ -482,8 +495,6 @@ int main(int argc, char **argv)
   fprintf(stderr, "%s: unknown key style '%s' (borland or modern)\n", argv[0], bad_keys);
   return 2;
  }
- if (e_test_seams_start(argv[0]) != 0)
-  return WPE_TEST_SEAMS_EXIT;
  new_profile = e_profile_is_new();   /* before anything makes the configuration folder */
  e_fit_home_start();
 

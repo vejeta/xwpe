@@ -42,6 +42,12 @@
 #     joined or split, or the bare token).  A step that fails is a row of
 #     WPE_TEST_FAULTS, asked through wpe_test_fault_count, so a copy of the old
 #     variable in a user's shell changes nothing.
+#  8. In we_main.c the run's seams are begun before the read owner notes the
+#     descriptors of the start.  That owner learns this system's pipes from the
+#     probe it makes there, and a probe made before the seams are read keeps
+#     this system's answer, so a seam that plays a system whose pipes differ
+#     (read-probe-pipe-fails, read-pipe-ends-untold, read-no-pipe-identity)
+#     would be armed too late to be heard.
 #
 # Comments are blanked, and literals are kept, because the rules are about
 # literals.  Functions are found by brace depth, one line at a time.
@@ -266,6 +272,27 @@ rule6() {
   done
 }
 
+# rule8 FILE - "r8 what" when a run notes the descriptors it was started with
+# before it begins the seams, or when one of the two calls is not there.
+# Comments and literal contents are dropped first: the rule is about the calls.
+rule8() {
+  awk "$BLANK_C"'
+    FNR == 1 { blank_incom = 0 }
+    {
+      line = blank_c($0, 0)
+      if (seams == 0 && line !~ /^static[ \t]/ && line ~ /e_test_seams_start[ \t]*\(/)
+        seams = FNR
+      if (note == 0 && line ~ /wpe_read_note_start[ \t]*\(/)
+        note = FNR
+    }
+    END {
+      if (seams == 0 || note == 0)
+        print "r8 a-call-is-missing seams-at-" seams " note-at-" note
+      else if (note < seams)
+        print "r8 start-descriptors-noted-first seams-at-" seams " note-at-" note
+    }' "$1"
+}
+
 # planted NAME CODE - the scan of CODE in a file called NAME.
 planted() {
   mkdir -p "$WORK/plant"
@@ -390,6 +417,31 @@ if [ "$got" != "r6 tests/test_other.py" ]; then
   echo "canary r6: wanted only tests/test_other.py, got: $got"
   blind=1
 fi
+# rule 8: the start descriptors noted first, a run in the right order, and a
+# file that lost one of the two calls
+mkdir -p "$WORK/r8"
+printf '%s\n' 'static int e_test_seams_start(const char *p) { return 0; }' \
+  'int main(void) {' ' wpe_read_note_start();' ' return e_test_seams_start("wpe");' '}' \
+  > "$WORK/r8/we_main.c"
+got=$(rule8 "$WORK/r8/we_main.c")
+if [ "$got" != "r8 start-descriptors-noted-first seams-at-4 note-at-3" ]; then
+  echo "canary r8: wanted the noted-first finding, got: $got"
+  blind=1
+fi
+printf '%s\n' 'static int e_test_seams_start(const char *p) { return 0; }' \
+  'int main(void) {' ' if (e_test_seams_start("wpe") != 0) return 2;' \
+  ' wpe_read_note_start();' ' return 0;' '}' > "$WORK/r8/we_main.c"
+got=$(rule8 "$WORK/r8/we_main.c")
+if [ -n "$got" ]; then
+  echo "canary r8: a run in the right order was named: $got"
+  blind=1
+fi
+printf '%s\n' 'int main(void) { wpe_read_note_start(); return 0; }' > "$WORK/r8/we_main.c"
+got=$(rule8 "$WORK/r8/we_main.c")
+case $got in
+  'r8 a-call-is-missing'*) ;;
+  *) echo "canary r8: wanted the missing-call finding, got: $got"; blind=1 ;;
+esac
 # clean uses: nothing named
 canary we_edit.c 'void f(void) { /* XWPE_TEST_FAULT and XWPE_TEST_CRASH */ }' none || blind=1
 canary we_edit.c 'void f(void) { int xwpe_test_fault = 0; wpe_test_fault_count(1); }' none || blind=1
@@ -461,6 +513,17 @@ found6=$(rule6 $(cat "$WORK/tests.all"))
 if [ -n "$found6" ]; then
   echo "check-test-seams: a row names the guard, which only the harness sets:"
   printf '%s\n' "$found6"
+  status=1
+fi
+# Rule 8 over the start of a run.
+if [ ! -f "$SRCDIR/we_main.c" ]; then
+  echo "check-test-seams: the start of a run, we_main.c, is not under $SRCDIR" >&2
+  exit $BAD
+fi
+found8=$(rule8 "$SRCDIR/we_main.c")
+if [ -n "$found8" ]; then
+  echo "check-test-seams: a run notes its start descriptors before its seams are begun:"
+  printf '%s\n' "$found8"
   status=1
 fi
 if [ $status -eq 0 ]; then

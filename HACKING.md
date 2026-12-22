@@ -444,8 +444,11 @@ terminal editor only.
 the one table of fault names (`WPE_TEST_FAULTS` in `we_testseam.h`).  A seam
 asks it for its count (`wpe_test_fault_count`) and keeps its own counter and
 its own effect.  `tests/check-test-seams.sh` fails when another file names
-these variables, when a fault has no seam or no row, and when the owner
-reads a number without an end pointer.
+these variables, when a fault has no seam or no row, when the owner
+reads a number without an end pointer, and when a run notes the descriptors
+it was started with before it reads what a test asked for (the read owner
+probes this system's pipes while it notes them, and a seam that plays a
+system whose pipes differ has to be armed before that probe).
 
 ## The state channel for tests (`XWPE_TEST_DUMP_FD`)
 
