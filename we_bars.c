@@ -457,7 +457,6 @@ static void e_bar_name_entry(WOPT *bar, int idx, char *label, size_t size,
   if (keep < BAR_NAME_MIN_KEEP)
    keep = BAR_NAME_MIN_KEEP;
   /* a floor that reaches the whole name cuts nothing, so it gets no mark */
-  /* a floor that reaches the whole name cuts nothing, so it gets no mark */
   if (keep < len)
    mark = BAR_NAME_CUT_MARK;
  }
