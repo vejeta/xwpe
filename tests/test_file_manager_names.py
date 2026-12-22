@@ -16,6 +16,8 @@ import os
 import re
 import unicodedata
 
+import pytest
+
 from wpe_driver import WpeSession, wait_until
 
 DROP_WAIT_S = 10
@@ -352,6 +354,37 @@ def test_alt_r_says_which_file_went_to_the_wastebasket(tmp_path):
     assert "victim.txt moved to the wastebasket" in status, \
         "the status row does not say what Remove did: %r" % status
     assert not (tmp_path / "victim.txt").exists(), "the file was not removed"
+
+
+# The File Manager's options: Remove deletes for good and asks first (options.h).
+OPTIONS_REMOVE_ASKS = 0x1000 | 0x80
+REMOVE_QUESTION = "Remove File:"
+
+
+# @scenario SC-fm-remove-02
+@pytest.mark.parametrize("answer,gone", [("n", False), ("y", True)], ids=["no", "yes"])
+def test_alt_r_says_deleted_only_when_the_file_is_gone(tmp_path, answer, gone):
+    """With the option that deletes for good after a question, the answer No
+    leaves the file, and the status row must not say that it was deleted; the
+    answer Yes deletes it and the row says so."""
+    config = tmp_path / ".config" / "xwpe"
+    config.mkdir(parents=True)
+    (config / "xwperc").write_text(
+        "[General]\nOptions1 : %d\nKeysNotice : 1\n" % OPTIONS_REMOVE_ASKS)
+    (tmp_path / "victim.txt").write_text("x\n")
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
+        w.key(F3, delay=1.5)
+        w.key("\t", delay=0.5)                       # to the Files list
+        w.key("victim", delay=0.6)
+        w.key("\033r", delay=1.0)
+        asked = "\n".join(w.display())
+        w.key(answer, delay=1.0)
+        status = w.display()[-1]
+        w.key(ESC, delay=0.5)
+    assert REMOVE_QUESTION in asked, "no question before a removal for good:\n" + asked
+    assert (tmp_path / "victim.txt").exists() is not gone
+    assert ("victim.txt deleted" in status) is gone, \
+        "the status row does not say what happened: %r" % status
 
 
 # @scenario SC-fm-names-02

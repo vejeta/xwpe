@@ -2966,7 +2966,8 @@ int WpeRemove(char *file, FENSTER * f)
   else
     ret = fm_run(f, WPE_FILEOP_REMOVE, file, NULL, f->ed->flopt);
   WpeMouseRestoreShape();
-  if(ret == 0)
+  /* 0 is also the answer No, which leaves the file: only what is gone is said to be. */
+  if(ret == 0 && lstat(file, &lbuf) != 0 && errno == ENOENT)
     fm_say_removed(f, file, into_wb);
   return(ret);
 }
