@@ -9,16 +9,6 @@
 # its lines, so the file ends empty.  Sites 2, 7, 16, 17 and 19 have no line:
 # none holds a construct the script reads (its header says why for each).
 
-# Site 3: the list picker rows.
-F2|we_ai_ui.c|s->labels[row]|1|site 3
-
-# Site 4: the model picker rows.
-F2|we_ai_ui.c|p->names[row]|1|site 4
-
-# Site 5: the model and provider captions on the Options buttons.
-F2|we_ai_ui.c|g_ai_opt_mlabel|1|site 5
-F2|we_ai_ui.c|g_ai_opt_plabel|1|site 5
-
 # Site 12: completion, outline and symbol rows.
 F1|we_debug.c|"%.*s...", maxw - 3, src|1|site 12
 F4|we_debug.c|"%.*s...", maxw - 3, src|1|site 12
