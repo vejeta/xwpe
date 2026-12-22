@@ -199,6 +199,8 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
      kind's owner (e_window_hold_files) and never as a text buffer */
   if((b = MALLOC(sizeof(FLBFFR))) == NULL)
     e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
+  wpe_field_memory_forget(&b->name_mem);
+  wpe_field_memory_forget(&b->dir_mem);
 
   f->fb = cn->fb;
   cn->f[cn->mxedt] = f;        /* store the window structure at appropriate place */
@@ -1202,7 +1204,7 @@ int WpeHandleFileManager(ECNT * cn)
         /* get some answer from the name entry box, 
            result file copied into b->rdfile, max 79 char + '\0' */
         c = e_schr_lst_wsv(b->rdfile, f->a.x + b->xfa, f->a.y + 3, b->xfd + 1, 79,
-                           f->fb->fr.fb, f->fb->fz.fb, &f->ed->fdf, f);
+                               f->fb->fr.fb, f->fb->fz.fb, &f->ed->fdf, f, &b->name_mem);
         if(c == WPE_TOP_CHANGED)
           return(fm_left_behind(cn, f, sw, svmode, svdir));
 
@@ -1307,7 +1309,7 @@ int WpeHandleFileManager(ECNT * cn)
           dirtmp[0] = '\0';
 
         c = e_schr_lst_wsv(dirtmp, f->a.x + b->xda, f->a.y + 3, b->xdd + 1, WPE_PATH_FIELD_MAX,
-                           f->fb->fr.fb, f->fb->fz.fb, &f->ed->ddf, f);
+                               f->fb->fr.fb, f->fb->fz.fb, &f->ed->ddf, f, &b->dir_mem);
         if(c == WPE_TOP_CHANGED)
         {
           WpeFree(dirtmp);

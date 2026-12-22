@@ -5577,7 +5577,7 @@ static void e_schr_lst_pick(char *str, int len, const char *pick)
 }
 
 int e_schr_lst_wsv(char *str, int xa, int ya, int n, int len, int ft,
-  int fz, struct dirfile **df, FENSTER *f)
+  int fz, struct dirfile **df, FENSTER *f, WpeFieldMemory *m)
 {
 #if MOUSE
    extern struct mouse e_mouse;
@@ -5586,9 +5586,9 @@ int e_schr_lst_wsv(char *str, int xa, int ya, int n, int len, int ft,
    do
    {  *df = e_add_df(str, *df);
 #ifndef NEWSTYLE
-      ret = e_schreib_leiste(str, xa, ya, n-4, len, ft, fz);
+      ret = e_schreib_leiste_lines(str, xa, ya, n-4, len, ft, fz, 0, m);
 #else
-      ret = e_schreib_leiste(str, xa, ya, n-3, len, ft, fz);
+      ret = e_schreib_leiste_lines(str, xa, ya, n-3, len, ft, fz, 0, m);
 #endif
 #if MOUSE
       if(ret < 0 && e_mouse.y == ya && e_mouse.x >= xa+n-3

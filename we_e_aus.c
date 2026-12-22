@@ -441,6 +441,30 @@ static int e_field_key_is_dropped_char(int c)
 }
 
 /**
+ * wpe_field_memory_forget - The user moves to the field: it starts fresh.
+ * @m: the field's memory, or NULL.
+ */
+void wpe_field_memory_forget(WpeFieldMemory *m)
+{
+ if (m != NULL)
+  memset(m, 0, sizeof *m);
+}
+
+/**
+ * wpe_field_memory_keep - Remember how an edit stands when a resize ends it.
+ * @m: the field's memory, or NULL; @fresh, @caret, @scroll: the state.
+ */
+static void wpe_field_memory_keep(WpeFieldMemory *m, int fresh, int caret, int scroll)
+{
+ if (m == NULL)
+  return;
+ m->known = 1;
+ m->fresh = fresh;
+ m->caret = caret;
+ m->scroll = scroll;
+}
+
+/**
  * e_schreib_zif - Let the user type the digits of a number field.
  * @text: the field's digits, @max places and a terminator, edited in place.
  * @x, @y: where the field is on screen; @max: its places.
@@ -451,9 +475,11 @@ static int e_field_key_is_dropped_char(int c)
  * when the typed number cannot be used.  Esc returns without a word, and
  * every other key that is not a digit or an editing key returns as the key
  * that left the field.
+ * @m: the field's memory, or NULL: a resize that interrupts the typing leaves
+ * the next digit appended to what was typed, not replacing it.
  * Return: that key.
  */
-int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs)
+int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs, WpeFieldMemory *m)
 {
 #if  MOUSE
  extern struct mouse e_mouse;
@@ -463,19 +489,29 @@ int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs)
  int first = 1;
  char *s = text;
 
- e_pr_char(x - 1, y, ' ', fs);
- e_pr_zstring(s, x, y, max, fs);
- e_pr_char(x + max, y, ' ', fs);
+ if (m != NULL && m->known && m->caret >= 0 && m->caret < max)
+ {
+  first = m->fresh;
+  jc = m->caret;
+ }
+ e_pr_char(x - 1, y, ' ', first ? fs : ft);
+ e_pr_zstring(s, x, y, max, first ? fs : ft);
+ e_pr_char(x + max, y, ' ', first ? fs : ft);
  fk_locate(x+jc, y);
  fk_cursor(1);
  /* `|| g_bracketed_paste` keeps the loop alive on an Esc byte arriving inside
     a terminal paste; the pasted digits are typed, the control bytes dropped. */
  while ((c = wpe_paint_modal_getch()) != WPE_ESC || g_bracketed_paste)
  {
+  if (c == 0)
+   continue;          /* a notice the box threw away: it is no key, "first" stays */
   if (g_bracketed_paste && e_pasted_control_byte(c))
    continue;
   if (c == WPE_RESIZE)
+  {
+   wpe_field_memory_keep(m, first, jc, 0);
    return WPE_RESIZE;
+  }
 #if  MOUSE
   if (c < 0)
   {
@@ -484,7 +520,10 @@ int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs)
     jc = e_mouse.x-x > max-nnum ? e_mouse.x-x : max-nnum;
    }
    else
+   {
+    wpe_field_memory_forget(m);
     return(c);
+   }
   }
 #endif
   if (c == CRI) {  if(jc < max-1) jc++;  }
@@ -534,7 +573,10 @@ int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs)
   else if (e_field_key_is_dropped_char(c))
    continue;           /* leaves the field as it was, "first" included */
   else if (c > 0)
+  {
+   wpe_field_memory_forget(m);
    return(c);
+  }
   if (jc > max -1)
    jc = max-1;
   else if (jc < max - nnum) jc = max-nnum;
@@ -545,6 +587,7 @@ int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs)
   fk_locate(x+jc, y);
   first = 0;
  }
+ wpe_field_memory_forget(m);
  return(c);
 }
 
@@ -552,7 +595,7 @@ int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs)
    write chars in text line */
 int e_schreib_leiste(char *s, int x, int y, int n, int max, int ft, int fs)
 {
- return(e_schreib_leiste_lines(s, x, y, n, max, ft, fs, 0));
+ return(e_schreib_leiste_lines(s, x, y, n, max, ft, fs, 0, NULL));
 }
 
 /**
@@ -679,9 +722,16 @@ static void e_field_give_back(char *s, const unsigned char *tmp, int max)
  * A text already longer than @max is never edited: the call returns WPE_ESC
  * with the text untouched, so a caller that hands over more than its field
  * holds loses nothing and overruns nothing.
+ *
+ * @m is the field's memory, or NULL for a field with none.  What the user gets: a user who resizes the screen while typing in a field
+ * finds the field as it was, the text typed so far, the caret where it was
+ * and the next letter added to the text.  Whether the first letter replaces
+ * the whole text is a fact of the field, set when the user moves to it, and
+ * cleared by the first key that edits or moves in it; drawing the box again
+ * changes nothing.  Any way out of the field other than a resize forgets it.
  */
 int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
-                           int fs, int lines_key)
+                           int fs, int lines_key, WpeFieldMemory *m)
 {
 #if  MOUSE
  extern struct mouse e_mouse;
@@ -690,7 +740,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
  int c, i, ja = 0, jc, l = strlen(s);
  int sond = 0, first = 1, pasted_lines = 0;
  unsigned char *tmp = MALLOC(max+1);
- int vcur;
+ int vcur, left_mark, right_mark;
 
  e_field_limit_said = 0;
  if (wpe_field_take(s, (char *)tmp, (size_t)max + 1))
@@ -704,9 +754,17 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
  jc = l;
  vcur = e_utf8_visual_width(tmp, 0, jc);
  if (vcur > n-3) jc = 0;
- e_schr_nchar(tmp, x, y, 0, n, fs);
- e_pr_char(x, y, ' ', ft);
- e_pr_char(x+n-1, y, ' ', ft);
+ if (m != NULL && m->known && m->caret <= l && m->scroll <= l)
+ {
+  first = m->fresh;              /* the edit a resize interrupted goes on */
+  jc = m->caret;
+  ja = m->scroll;
+ }
+ e_schr_nchar(tmp, x, y, ja, n, first ? fs : ft);
+ left_mark = (ja > 0 ? MCL : ' ');
+ right_mark = (ja > 0 && e_utf8_visual_width(tmp, ja, l) > n-2 ? MCR : ' ');
+ e_pr_char(x, y, left_mark, ft);
+ e_pr_char(x+n-1, y, right_mark, ft);
  vcur = e_utf8_visual_width(tmp, ja, jc);
  fk_locate(x+vcur+1, y);
 #ifdef NEWSTYLE
@@ -731,6 +789,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
   {
    /* The window the field belongs to is no longer in front, and may be
       gone: nothing is written to the caller's text. */
+   wpe_field_memory_forget(m);
    FREE(tmp);
    fk_cursor(0);
    return c;
@@ -738,6 +797,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
   if (c == WPE_PASTE_END && pasted_lines)
   {
    e_field_give_back(s, tmp, max);   /* the paste had lines: hand the whole text over */
+   wpe_field_memory_forget(m);
    FREE(tmp);
    fk_cursor(0);
    return(lines_key);
@@ -754,6 +814,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
   if (c == WPE_RESIZE)
   {
    e_field_give_back(s, tmp, max);
+   wpe_field_memory_keep(m, first, jc, ja);
    FREE(tmp);
    fk_cursor(0);
    return WPE_RESIZE;
@@ -791,6 +852,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
    else
    {
     if (c > -4) e_field_give_back(s, tmp, max);
+    wpe_field_memory_forget(m);
     FREE(tmp);
     fk_cursor(0);
     return(c);
@@ -889,6 +951,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
   else if (c > 0)	
   { 
    if (c != WPE_ESC) e_field_give_back(s, tmp, max);
+   wpe_field_memory_forget(m);
    FREE(tmp);fk_cursor(0);
    if (c == CtrlP) c = CUP;
    else if (c == CtrlN) c = CDO;
@@ -904,6 +967,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
  }
  /* Esc: the field is left as it was and its working copy goes, as on every
     other way out, so a dialog closed with Esc costs no memory. */
+ wpe_field_memory_forget(m);
  FREE(tmp);
  fk_cursor(0);
  return(c);

@@ -474,6 +474,19 @@ typedef struct fl_wnd {
  FENSTER* f;         /* the window itself */
 } FLWND;
 
+/* What a field remembers of being edited, so a redraw or a resize that
+   re-enters it changes nothing: whether its whole text is still "fresh" (the
+   first letter would replace it), the caret and the scroll.  It belongs to the
+   field's own record (a dialog's widget, the File Manager's name), is set
+   when the user moves to the field or the box opens (forget), and is kept
+   only by an edit that a resize interrupted: any other way out forgets it. */
+typedef struct {
+ int known;    /* 0: the user has not been in this field since he moved to it */
+ int fresh;    /* the first letter replaces the text */
+ int caret;    /* byte offset of the caret */
+ int scroll;   /* byte offset of the first column shown */
+} WpeFieldMemory;
+
 typedef struct FLBFF {
  struct dirfile *cd; /* current directory */
  struct dirfile *dd; /* list of directories in the current dir. */
@@ -484,6 +497,8 @@ typedef struct FLBFF {
  char sw;
  char prj_sel;       /* project-picker mode: FM_PRJ_* (0 when not a picker) */
  int xfa, xfd, xda, xdd;
+ WpeFieldMemory name_mem;   /* the name entry and the folder entry remember an edit */
+ WpeFieldMemory dir_mem;    /* a resize interrupted */
 } FLBFFR;
 
 /* FLBFFR.prj_sel values: how the File Manager treats the chosen name. */
@@ -502,12 +517,14 @@ typedef struct {
  char *header;
  char *txt;
  struct dirfile **df;
+ WpeFieldMemory mem;   /* a resize in the middle of an edit leaves the edit as it was */
 } W_O_WRSTR;
 
 typedef struct {
  int xt, yt, xw, yw, nw, nc, num, sw;
  const WpeNumberType *type;   /* its range and its places, set by e_number_field_init */
  char *header;
+ WpeFieldMemory mem;
 } W_O_NUMSTR;
 
 typedef struct {
@@ -806,10 +823,11 @@ int e_pr_zstring(char *s, int x, int y, int n, int fb);
 int e_schr_nchar(char *s, int x, int y, int n, int max, int frb);
 void e_pr_nstr(int x, int y, int n, char *str, int col, int col2);
 void e_pr_nstr_cut(int x, int y, int n, char *str, int col, int col2, int cut);
-int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs);
+void wpe_field_memory_forget(WpeFieldMemory *m);
+int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs, WpeFieldMemory *m);
 int e_schreib_leiste(char *s, int x, int y, int n, int max, int ft, int fs);
 int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft, int fs,
-                           int lines_key);
+                           int lines_key, WpeFieldMemory *m);
 int e_schr_nzif(int num, int x, int y, int max, int col);
 int e_pr_str_wsd(int x, int y, char *str, int col, int b2, int n2, int col2,
   int bg, int nd);
@@ -1294,7 +1312,7 @@ struct dirfile *e_add_df(char *str, struct dirfile *df);
 int e_schr_nchar_wsv(char *str, int x, int y, int n, int max, int col,
   int csw);
 int e_schr_lst_wsv(char *str, int xa, int ya, int n, int strlen, int ft,
-  int fz, struct dirfile **df, FENSTER *f);
+  int fz, struct dirfile **df, FENSTER *f, WpeFieldMemory *m);
 int e_rep_win_tree(ECNT *cn);
 void e_window_show_written(FENSTER *f);
 int e_window_covered(FENSTER *f);

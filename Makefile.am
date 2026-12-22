@@ -2712,6 +2712,8 @@ EXTRA_DIST = \
   tests/test_dialog_focus.py \
   tests/test_editor_end_changed.py \
   tests/test_bak_stem.py \
+  tests/test_field_resize.py \
+  tests/x11/test_field_resize.py \
   tests/test_ai_session.c \
   tests/test_fileop.c \
   tests/check-debug-command.sh \
@@ -3312,6 +3314,7 @@ EXTRA_DIST = \
   tests/harness/selection-mode/manifest.json \
   tests/harness/session-end/manifest.json \
   tests/harness/editor-end/manifest.json \
+  tests/harness/field-resize/manifest.json \
   tests/harness/term-key-reader/manifest.json \
   tests/harness/terminal-owner/manifest.json \
   tests/harness/SPLIT-TEXTS.txt \
@@ -3758,6 +3761,7 @@ EXTRA_DIST = \
   tests/test_xdg.py \
   tests/wayland/test_ai_agent_write.py \
   tests/wayland/test_editor_end.py \
+  tests/wayland/test_field_resize.py \
   tests/wayland/test_ai_host_ask_write.py \
   tests/wayland/test_ai_approval_in_view.py \
   tests/wayland/test_ai_capture_keys.py \

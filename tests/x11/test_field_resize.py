@@ -1,0 +1,50 @@
+"""A field keeps what the user typed across a resize (X11).
+
+The terminal rows (tests/test_field_resize.py) hold what the field shows; this
+row holds that the graphical display's resize reaches the field the same way:
+Find, "ab" typed, the window resized, "cd" typed.  The file holds "cd abcd" and
+the search lands on the match, so the letter typed next goes where the match
+is: past the first three bytes when the field says abcd, at the start when the
+resize made it cd.
+
+The Wayland twin runs the body of this module (tests/wayland/test_field_resize.py).
+
+Run: XWPE_BIN=$PWD/xwpe tests/.venv/bin/python -m pytest -q tests/x11/test_field_resize.py
+"""
+import time
+
+from conftest import wait_for
+
+BIGGER = (1000, 700)
+SETTLE_S = 1.2
+FIRST_BYTE_OF_THE_MATCH = 3
+
+
+def _resize(xwpe, width, height):
+    """The resize request of this backend's own door."""
+    if hasattr(xwpe, "wid"):
+        xwpe.door.resize(xwpe.wid, width, height)
+        return
+    from conftest import display_name
+    from display_state import door_on
+    door_on(display_name()).resize(xwpe.win, width, height, wait=False)
+
+
+# @scenario SC-field-resize-09
+def test_find_keeps_ab_across_a_resize(xwpe):
+    """Search > Find, ab, a resize, cd, Enter: the match is abcd (the next
+    letter lands at or after byte 3), not the cd at the start of the line."""
+    xwpe.type("cd abcd")
+    xwpe.key("Home")
+    xwpe.menu("s", "f")
+    xwpe.type("ab")
+    _resize(xwpe, *BIGGER)
+    time.sleep(SETTLE_S)
+    wait_for(lambda: xwpe.proc.poll() is None, "the editor to be alive", 3.0)
+    xwpe.type("cd")
+    xwpe.key("Return", delay=1.0)
+    xwpe.type("#")
+    xwpe.save()
+    text = xwpe.saved_text()
+    assert "#" in text, text
+    assert text.index("#") >= FIRST_BYTE_OF_THE_MATCH, text

@@ -1,0 +1,14 @@
+{
+ "capability": "field-resize",
+ "scenarios": [
+  {"id": "SC-field-resize-01", "requirement": "A resize between two letters of a text field keeps the letters typed, in every dialog's text field and in the File Manager's entries", "layer": "ncurses", "test": "tests/test_field_resize.py::test_a_resize_between_two_letters_keeps_the_first", "status": "new", "needs": ["python3"], "note": "red on 5e7284bd: the next letters replaced them"},
+  {"id": "SC-field-resize-02", "requirement": "A field the user has not touched stays fresh across a resize", "layer": "ncurses", "test": "tests/test_field_resize.py::test_a_field_not_yet_touched_stays_fresh_across_a_resize", "status": "new", "needs": ["python3"]},
+  {"id": "SC-field-resize-03", "requirement": "The caret of a field stays where it was across a resize", "layer": "ncurses", "test": "tests/test_field_resize.py::test_the_caret_stays_where_it_was", "status": "new", "needs": ["python3"]},
+  {"id": "SC-field-resize-04", "requirement": "A number field keeps its digits across a resize", "layer": "ncurses", "test": "tests/test_field_resize.py::test_a_number_field_keeps_its_digits", "status": "new", "needs": ["python3"]},
+  {"id": "SC-field-resize-05", "requirement": "The File Manager's folder entry keeps its edit across a resize", "layer": "ncurses", "test": "tests/test_field_resize.py::test_the_folder_entry_of_the_file_manager_keeps_its_edit", "status": "new", "needs": ["python3"]},
+  {"id": "SC-field-resize-06", "requirement": "A field is fresh again when the user comes back to it", "layer": "ncurses", "test": "tests/test_field_resize.py::test_a_field_loses_its_memory_when_the_user_leaves_it", "status": "new", "needs": ["python3"]},
+  {"id": "SC-field-resize-07", "requirement": "The assistant's advanced options field keeps its edit across a resize", "layer": "ncurses", "test": "tests/test_field_resize.py::test_the_assistants_advanced_options_field_keeps_its_edit", "status": "new", "needs": ["python3", "enable-ai"]},
+  {"id": "SC-field-resize-09", "requirement": "Find keeps its letters across a resize of the graphical window", "layer": "x11", "test": "tests/x11/test_field_resize.py::test_find_keeps_ab_across_a_resize", "status": "new", "needs": ["Xvfb", "xdotool"], "note": "the X11 window manager keeps the window full-screen, so the resize request does not reach the editor and this row is green on the old build too; the Wayland twin is the one that was red"},
+  {"id": "SC-field-resize-09", "requirement": "Find keeps its letters across a resize of the graphical window", "layer": "wayland", "test": "tests/wayland/test_field_resize.py::test_find_keeps_ab_across_a_resize", "status": "new", "needs": ["weston"], "note": "red on 5e7284bd: the search found the cd at the start of the line"}
+ ]
+}

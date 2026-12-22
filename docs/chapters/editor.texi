@@ -402,7 +402,11 @@ anything.
 @cindex regex
 
 Open the search dialog with @kbd{Alt-S F} (Find) or @kbd{Alt-S R}
-(Replace).  Both dialogs share the same options, accessible via
+(Replace).  In a text field the first letter replaces the whole text it
+held when you came to the field; any editing or movement key ends that.
+Changing the size of the screen while you type does not: the text, the
+caret and whether the first letter would still replace it stay as they
+were.  Both dialogs share the same options, accessible via
 @kbd{Alt-@var{letter}}:
 
 @multitable @columnfractions .15 .25 .60

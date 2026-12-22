@@ -5142,6 +5142,7 @@ W_O_WRSTR **e_add_wrstr(int xt, int yt, int xw, int yw, int nw, int wmx,
  o->wstr[o->wn-1]->sw = sw;
  o->wstr[o->wn-1]->lines_key = 0;
  o->wstr[o->wn-1]->df = df;
+ wpe_field_memory_forget(&o->wstr[o->wn-1]->mem);
  strcpy(o->wstr[o->wn-1]->header, header);
  /* The field holds wmx bytes: a longer value (a deep option file's path, a
     compiler line an xwperc made long) is cut to that, never copied past it. */
@@ -5167,6 +5168,7 @@ W_O_NUMSTR **e_add_numstr(int xt, int yt, int xw, int yw, const WpeNumberType *t
  o->nstr[o->nn-1]->yw = yw;
  o->nstr[o->nn-1]->nc = nc;
  o->nstr[o->nn-1]->sw = sw;
+ wpe_field_memory_forget(&o->nstr[o->nn-1]->mem);
  e_number_field_init(o->nstr[o->nn-1], type, num);
  strcpy(o->nstr[o->nn-1]->header, header);
  return(o->nstr);
@@ -6264,9 +6266,10 @@ static void e_opt_run_text_field(W_OPTSTR *o, struct opt_run *r, int i)
   tmp[0] = '\0';
  if (!w->df)
   c = e_schreib_leiste_lines(tmp, x, y, w->nw, w->wmx, o->fwt, o->fws,
-                             w->lines_key);
+                           w->lines_key, &w->mem);
  else
-  c = e_schr_lst_wsv(tmp, x, y, w->nw, w->wmx, o->fwt, o->fws, w->df, o->f);
+  c = e_schr_lst_wsv(tmp, x, y, w->nw, w->wmx, o->fwt, o->fws, w->df, o->f,
+                         &w->mem);
 #if MOUSE
  if (c < 0)
   c = e_opt_mouse(o, c);
@@ -6315,7 +6318,8 @@ static int e_opt_num_field_edit(W_OPTSTR *o, W_O_NUMSTR *n, char *text)
 
  for (;;)
  {
-  c = e_schreib_zif(text, o->xa + n->xw, o->ya + n->yw, n->nw, o->fwt, o->fws);
+  c = e_schreib_zif(text, o->xa + n->xw, o->ya + n->yw, n->nw, o->fwt, o->fws,
+                        &n->mem);
 #if MOUSE
   if (c < 0)
    c = e_opt_mouse(o, c);   /* the mouse first: Cancel and the close mark are Esc */

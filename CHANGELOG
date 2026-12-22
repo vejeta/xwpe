@@ -2571,6 +2571,16 @@ Changes
   the check boxes of a dialog and of the empty lists of a language's file
   extensions is closed.
 
+* A resize while you type in a field no longer takes what you typed.  The
+  text typed in Find, Replace, Save As, Open, a number field, the File
+  Manager's folder entry or the assistant's options was replaced by the
+  letters typed after the screen changed size, because the field began
+  again as if you had just come to it.  A field now remembers whether its
+  whole text is still waiting to be replaced by the first letter, and its
+  caret and scroll, and keeps them across a resize; leaving the field by
+  Tab, Enter, Esc or the mouse starts it fresh again.  Rows:
+  tests/test_field_resize.py.
+
 * A rescue copy never replaces another.  Two names that lead to one file
   (a.c and d/a.c with d a link to ".") left one a.c.ESV after a signal, and
   a copy left by an earlier session was replaced; each copy is now made as
