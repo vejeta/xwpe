@@ -176,12 +176,24 @@ def test_L9_plan_drops_the_carriage_return_of_the_line(tmp_path):
 
 # ------------------------------------------------------------- finding 10 --
 
+def _status_line_rows(screen):
+    """The pane rows of the `reading` status line: its first row and the rows
+    the pane wrapped it into, up to the reply that follows it."""
+    rows = screen.splitlines()
+    first = next((i for i, r in enumerate(rows) if "reading" in r), None)
+    if first is None:
+        return []
+    reply = next((i for i in range(first, len(rows)) if "ANSWER ok" in rows[i]), None)
+    assert reply is not None, "no reply after the status line:\n" + screen
+    return rows[first:reply]
+
+
 # @scenario SC-ai-tool-line-11
 def test_L11_chat_status_line_marks_a_cut_path(tmp_path):
     rel = _long_relative_path(tmp_path, 700 - len("TOOL read_file "))
     _, screen = _chat(tmp_path, "TOOL read_file %s@@TURN@@ANSWER ok" % rel, size=BIG_SCREEN,
                       XWPE_AI_MOCK_DELAY_MS="1500")
-    rows = [r for r in screen.splitlines() if "reading" in r]
+    rows = _status_line_rows(screen)
     whole = any("deep.txt" in r for r in rows)
     marked = any("..." in r for r in rows)
     assert rows, "no status line on the screen:\n" + screen
