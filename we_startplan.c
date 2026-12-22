@@ -4484,14 +4484,16 @@ int wpe_startplan_history_lines(const WpeStartPlan *p, char *ask, size_t ask_n, 
                                 size_t fix_n)
 {
  const startplan_row *row = p ? p->row : NULL;
+ const char *question;
 
  if (!row || !startplan_row_apart(row) || !p->program_dir)
   return -1;
  if (row->load != STARTPLAN_LOAD_GDB && row->load != STARTPLAN_LOAD_MI)
   return -1;
- if (startplan_copy_text(ask, ask_n,
-                         row->load == STARTPLAN_LOAD_MI ? STARTPLAN_MI_HISTORY_ASK
-                                                        : STARTPLAN_HISTORY_ASK) < 0)
+ question = STARTPLAN_HISTORY_ASK;
+ if (row->load == STARTPLAN_LOAD_MI)
+  question = STARTPLAN_MI_HISTORY_ASK;
+ if (startplan_copy_text(ask, ask_n, question) < 0)
   return -1;
  return startplan_history_fix_line(row, p, fix, fix_n);
 }

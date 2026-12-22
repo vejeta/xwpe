@@ -8856,9 +8856,12 @@ static const char *e_d_own_text(int type, int folder_chose)
 {
  static char text[E_D_OWN_TEXT_MAX];
  const char *name = e_deb_type_name(type);
+ const char *format = E_D_OWN_APART_FMT;
 
+ if (folder_chose)
+  format = E_D_OWN_FOLDER_FMT;
  if (wpe_startplan_row_is_apart(name, e_d_variant_of(type)))
-  snprintf(text, sizeof text, folder_chose ? E_D_OWN_FOLDER_FMT : E_D_OWN_APART_FMT, name);
+  snprintf(text, sizeof text, format, name);
  else
   snprintf(text, sizeof text, "%s", name);
  return(text);
