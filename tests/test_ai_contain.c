@@ -1156,6 +1156,14 @@ static void test_a_let_go_command_that_outlives_the_end_ladder_still_refuses_the
 	free(notes);
 	chk_true("and the trace says the wait ran out with the command still there",
 	         strstr(traced, LET_GO_WAITED) != NULL && strstr(traced, "left=0") != NULL);
+	/* The span belongs to the command let go, not to each start: the next start is refused at once. */
+	reset_notes();
+	spec_sh(&spec, argv, "echo third", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &second.c, on_ended, &second);
+	chk("a start after that is refused as well", rc, -1);
+	chk("with EBUSY again", errno, EBUSY);
+	chk_true("and it did not wait the ladder's span again", strstr(traced, LET_GO_WAITED) == NULL);
+	free(wpe_contain_notes_take());
 	wpe_child_end(&first.c, SIGKILL);
 	wait_for_end(&first, "the command that outlived the ladder's span");
 	read_all(&first, out, sizeof out);

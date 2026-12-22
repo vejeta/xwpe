@@ -11661,6 +11661,7 @@ typedef struct ContainRun {
  int leased;                /* this run holds the one writable view */
  int armed;                 /* started: the group id is known */
  int detached;              /* let go: nobody is called back, the watch is the run's own to finish */
+ int64_t let_go_ms;         /* when it was let go (wpe_clock_ms), for the span a start waits for it */
  int timer;                 /* the loop's timer that looks again at a let-go run whose session is not gone yet */
 } ContainRun;
 
@@ -11782,6 +11783,7 @@ void wpe_contain_run_let_go(pid_t pid)
   if (!run || !run->armed || run->pgid != pid)
    continue;
   run->detached = 1;
+  run->let_go_ms = wpe_clock_ms();
   contain_run_settle(run);       /* the session is gone already: look now; else look again on the loop's timer */
   return;
  }
@@ -12871,6 +12873,29 @@ static int contain_lease_let_go_only(void)
  return held;
 }
 
+/**
+ * contain_lease_let_go_span_left - How much of the end ladder's span the commands let go have left.
+ * Return: the milliseconds until the span of the last one let go that still holds the view runs out, 0
+ * or less when it has passed for all of them.
+ *
+ * What the user gets: the bound belongs to the stopped command and not to each start.  A command the
+ * ladder could not empty is waited for once, for the span the ladder gives it; every start after that
+ * is refused as busy at once instead of waiting the span again.
+ */
+static long contain_lease_let_go_span_left(void)
+{
+ size_t i;
+ int64_t due = 0;
+
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++) {
+  ContainRun *run = contain_runs[i];
+
+  if (run && run->leased && run->detached && run->let_go_ms + CONTAIN_LET_GO_WAIT_MS > due)
+   due = run->let_go_ms + CONTAIN_LET_GO_WAIT_MS;
+ }
+ return (long)(due - wpe_clock_ms());
+}
+
 /** contain_lease_free - Does no run hold the writable view any more? */
 static int contain_lease_free(void)
 {
@@ -12920,13 +12945,16 @@ static int contain_lease_wait_let_go(void)
 {
  int64_t began = wpe_clock_ms();
  ContainGiven held;
+ long span;
  int left;
 
  if (!contain_lease_let_go_only())
   return 0;
+ span = contain_lease_let_go_span_left();
+ if (span <= 0)
+  return 0;                                  /* the ladder's span for it has passed: it was waited for already */
  contain_given_hold(&held);                  /* a start a callback makes meanwhile gives and consumes its own room */
- wpe_fd_wait_serving(contain_lease_wait_over, CONTAIN_LET_GO_WAIT_WHAT, WPE_CHILD_NO_FD, NULL,
-                     CONTAIN_LET_GO_WAIT_MS);
+ wpe_fd_wait_serving(contain_lease_wait_over, CONTAIN_LET_GO_WAIT_WHAT, WPE_CHILD_NO_FD, NULL, span);
  contain_given_back(&held);                  /* before a refusal, which forgets what this start was given */
  left = contain_lease_free();
  contain_lease_wait_trace((long)(wpe_clock_ms() - began), left);
