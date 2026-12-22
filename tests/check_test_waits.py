@@ -372,6 +372,30 @@ CANARIES = {
     "loop_factor.py": ('import time\n'
                        'def f(tmo, W):\n'
                        '    end = time.time() + tmo * W\n', RULE_LOOP),
+    "loop_monotonic.py": ('import time\n'
+                          'def f(seconds):\n'
+                          '    deadline = time.monotonic() + seconds\n',
+                          RULE_LOOP),
+    "loop_perf_counter.py": ('import time\n'
+                             'def f(seconds):\n'
+                             '    end = time.perf_counter() + seconds\n',
+                             RULE_LOOP),
+    "loop_annotated.py": ('import time\n'
+                          'def f(seconds):\n'
+                          '    limit: float = seconds + time.time()\n',
+                          RULE_LOOP),
+    "loop_returned.py": ('import time\n'
+                         'def deadline_of(seconds):\n'
+                         '    return time.monotonic() + seconds\n', RULE_LOOP),
+    "loop_clean_clock.py": ('import time\n'
+                            'import gui_owner\n'
+                            'from wpe_driver import WAIT_SCALE\n'
+                            'def f(seconds, folder):\n'
+                            '    later = time.time() + 3600\n'
+                            '    deadline = time.monotonic() + gui_owner.scaled(seconds)\n'
+                            '    end = time.monotonic() + seconds * WAIT_SCALE\n'
+                            '    took = time.monotonic() - deadline\n',
+                            RULE_CLOCK),
     "double_name.py": ('from wpe_driver import wait_screen, WAIT_SCALE\n'
                        'wait_screen(s, "x", 8 * WAIT_SCALE)\n', RULE_DOUBLE),
     "double_scaled.py": ('import gui_owner\n'
@@ -1276,6 +1300,74 @@ def _is_own_deadline(node):
     return (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
             and _is_time_call(node.left)
             and TIMEOUT_NAME in _names_in(node.right))
+
+
+# The clocks a deadline is made from, the words a deadline's name holds, and the
+# calls that take a deadline from the owner's own scale.
+# CPU time (process_time) is a burn, not a wait, and is not a clock here.
+CLOCK_ATTRIBUTES = ("time", "monotonic", "perf_counter")
+DEADLINE_NAME = re.compile(r"(?:^|_)(?:end|deadline|until|limit|stop|expire\w*|"
+                           r"give_?up|budget|cut_?off)(?:_|$)", re.IGNORECASE)
+OWNER_SCALE_CALLS = ("scaled", "wait_deadline", "wait_scale", "deadline_in")
+
+
+# The canaries that must not be named for rule WB, whatever else they are.
+NOT_DEADLINE_CANARIES = (os.path.join("tests", "loop_clean_clock.py"),)
+
+
+def _is_clock_reading(node):
+    """True for time.time(), time.monotonic(), time.perf_counter() and
+    time.process_time()."""
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr in CLOCK_ATTRIBUTES
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "time")
+
+
+def _is_clock_sum(node):
+    """True for a clock reading plus something the owner does not stretch: a
+    deadline of the row's own clock (time.monotonic() + seconds).  A sum that
+    takes its time from scaled(), wait_deadline() or WAIT_SCALE is stretched
+    by the owner and is not one."""
+    if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)):
+        return False
+    if not (_is_clock_reading(node.left) or _is_clock_reading(node.right)):
+        return False
+    for part in ast.walk(node):
+        if isinstance(part, ast.Call) and _called_name(part) in OWNER_SCALE_CALLS:
+            return False
+        if isinstance(part, ast.Name) and part.id == SCALE_NAME:
+            return False
+    return True
+
+
+def _target_names(node):
+    """The plain names an assignment binds."""
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+        targets = [node.target]
+    else:
+        return []
+    return [t.id for t in targets if isinstance(t, ast.Name)]
+
+
+def _is_named_clock_deadline(node):
+    """True for `end = time.monotonic() + seconds`: an assignment of a clock
+    sum to a name that says it is a deadline, or a function of such a name
+    that returns one.  A clock sum bound to another name (a file's time
+    moved ahead: `later = time.time() + SHIP_AHEAD`) is a timestamp and not a
+    deadline."""
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        value = node.value
+        return (value is not None and _is_clock_sum(value)
+                and any(DEADLINE_NAME.search(n) for n in _target_names(node)))
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        if not DEADLINE_NAME.search(node.name):
+            return False
+        return any(isinstance(n, ast.Return) and n.value is not None
+                   and _is_clock_sum(n.value) for n in ast.walk(node))
+    return False
 
 
 def _is_wait_screen_def(node):
@@ -4354,7 +4446,9 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
             continue
         if not owns_scale and _reads_variable(node):
             found[RULE_READ].append(line)
-        if not owns_wait and (_is_wait_screen_def(node) or _is_own_deadline(node)):
+        if not owns_wait and (_is_wait_screen_def(node) or _is_own_deadline(node)
+                              or (rel not in WL_KEEPS
+                                  and _is_named_clock_deadline(node))):
             found[RULE_LOOP].append(line)
         if _passes_stretched_time(node, stretched, aliases, wait_helpers):
             found[RULE_DOUBLE].append(line)
@@ -5131,7 +5225,12 @@ def selftest():
             # A deadline built on time.time() is also a clock of its own (WS).
             # The helper canaries hold waits that sleep, which are WR sites
             # too; WAIT_READ_CANARIES say what is and is not WR.
-            also = {RULE_CLOCK}
+            also = {RULE_CLOCK, RULE_LOOP}
+            if rel in NOT_DEADLINE_CANARIES and RULE_LOOP in hit:
+                sys.stderr.write("check_test_waits: %s was named for rule %s: a "
+                                 "timestamp or a stretched deadline is not one\n"
+                                 % (rel, RULE_LOOP))
+                ok = False
             if rel in helper_rels:
                 also.add(RULE_WAIT_READS)
             # The loop canaries drain, read and sleep on purpose.
