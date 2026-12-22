@@ -136,7 +136,8 @@
  X(WAIT_KEY_QUEUED, "wait-key-queued", 0, WPE_SEAM_ALWAYS, "the assistant's wait is handed one queued key without a readable descriptor (we_ai_wait.c)") \
  X(LEASE_NO_BOUND, "lease-no-bound", 0, WPE_SEAM_ALWAYS, "a start that waits for a command the editor let go sets no timer for the wait's bound, so the wait ends only when the command has left (we_contain.c)") \
  X(PROCID_START_UNKNOWN, "procid-start-unknown", 0, WPE_SEAM_ALWAYS, "the system's process table refuses every read, so no start time and no state is known (we_procid.c)") \
- X(PROCID_BOOT_UNKNOWN, "procid-boot-unknown", 0, WPE_SEAM_ALWAYS, "the boot id cannot be read this time, so the boot word is empty (we_procid.c)")
+ X(PROCID_BOOT_UNKNOWN, "procid-boot-unknown", 0, WPE_SEAM_ALWAYS, "the boot id cannot be read this time, so the boot word is empty (we_procid.c)") \
+ X(PROCID_MACHINE_UNKNOWN, "procid-machine-unknown", 0, WPE_SEAM_ALWAYS, "the machine id cannot be read, so this machine has no id (we_procid.c)")
 
 /* WPE_TEST_FAULT_<ID>: the fault ids, from 0, in the table's order. */
 #define WPE_TEST_FAULT_ENUM_ROW(id, name, entry, built, what) WPE_TEST_FAULT_##id,

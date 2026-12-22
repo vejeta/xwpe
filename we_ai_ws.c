@@ -685,9 +685,6 @@ static char ws_commit_msg[256] = WS_COMMIT_MSG_DEFAULT;
    editor made it and whether anything waits for the user.  ck_claimed: the record was written for
    ck_leaf; ck_settled: the review was answered (or found nothing) and no write came after it. */
 static int ck_claimed, ck_settled;
-/* The user's files whose copies the folder holds, in the order of their numbers: written to the folder's
-   `index` so a question about dropping the folder can name them. */
-static char **ck_index_paths; static int ck_index_n, ck_index_cap;
 
 /**
  * ws_ck_claim - Write the record of the checkpoint's folder, as unreviewed, once the folder is made.
@@ -712,23 +709,27 @@ static void ws_ck_index_write(void)
 {
  WpeWriteOutcome wo;
  size_t need = 1, at = 0;
- char *text;
- int i;
+ char *text, **names = NULL;
+ int i, n;
 
- if (!ck_leaf[0] || ck_index_n == 0) return;
- for (i = 0; i < ck_index_n; i++) need += strlen(ck_index_paths[i]) + 1;
+ if (!ck_leaf[0] || !ck_rec) return;
+ n = wpe_ckrec_held_names(ck_rec, &names);       /* the record names each file once, whatever its spelling */
+ if (n <= 0) return;
+ for (i = 0; i < n; i++) need += strlen(names[i]) + 1;
  text = malloc(need);
- if (!text) return;
- for (i = 0; i < ck_index_n; i++) {
-  size_t l = strlen(ck_index_paths[i]);
+ if (text) {
+  for (i = 0; i < n; i++) {
+   size_t l = strlen(names[i]);
 
-  memcpy(text + at, ck_index_paths[i], l);
-  at += l;
-  text[at++] = '\n';
+   memcpy(text + at, names[i], l);
+   at += l;
+   text[at++] = '\n';
+  }
+  text[at] = '\0';
+  (void)ws_write_state_file(ck_leaf, WPE_CKF_INDEX, text, &wo);
+  free(text);
  }
- text[at] = '\0';
- (void)ws_write_state_file(ck_leaf, WPE_CKF_INDEX, text, &wo);
- free(text);
+ wpe_ai_free_list(names, n);
 }
 
 /** ws_ck_set_state - Rewrite the record of the checkpoint's folder when its state is not already @settled. */
@@ -789,8 +790,6 @@ static void ck_clear(void)
  wpe_ai_free_list(ck_dirs, ck_dirs_n);
  wpe_ai_free_list(ck_mode_paths, ck_mode_n);
  ck_mode_paths = NULL; ck_mode_n = ck_mode_cap = 0;
- wpe_ai_free_list(ck_index_paths, ck_index_n);
- ck_index_paths = NULL; ck_index_n = ck_index_cap = 0;
  ck_leaf[0] = '\0';
  ck_n = 0;
  ck_dirs = NULL; ck_dirs_n = 0;
@@ -2318,7 +2317,6 @@ static int ws_take_before_image(FENSTER *f, const char *path, int *told, const W
   if (taken) *taken = ro.seen;
   if (taken_text) *taken_text = digest;
   ck_n++;
-  ws_list_push(&ck_index_paths, &ck_index_n, &ck_index_cap, ws_strdup(path));
   if (when == WS_IMAGE_AT_WRITE) ws_ck_index_write();      /* the checkpoint's own copies are listed once, after the loop */
   free(text);
   return WS_IMAGE_SAVED;

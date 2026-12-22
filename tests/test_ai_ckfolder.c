@@ -27,6 +27,7 @@
 #include "../we_ai_ckfolder.h"
 #include "../we_journal.h"
 #include "../we_testseam.h"
+#include "seam_arm.h"
 #include "test_watchdog.h"
 
 /* The editor's side of the write owner (we_write.c), as stubs: a record never reaches a window or a mouse. */
@@ -301,6 +302,35 @@ static void test_another_boot_of_this_machine_is_gone_whatever_the_namespace_say
 	(void)wpe_ckf_drop(WPE_CKF_SUB "/61-61");
 }
 
+static void test_a_machine_with_no_id_removes_its_own_answered_folder_and_asks_about_the_rest(void)
+{
+	WpeCkfSummary s;
+	WpeCkfRun run[4];
+	char leaf[PATH_MAX];
+	int total;
+
+	test_seam_arm("test_ai_ckfolder", "procid-machine-unknown");
+	folder("70-70");
+	snprintf(leaf, sizeof leaf, "%s/70-70", WPE_CKF_SUB);
+	chk_true("a record is written without an id", wpe_ckf_mark(leaf, WPE_CKF_SETTLED) == 0 &&
+		 record_says("70-70", "machine -\n"));
+	chk_true("the editor's own answered folder is removed without an id", wpe_ckf_drop(leaf) == 0 && !exists("70-70"));
+	folder("71-71");
+	dead_record("71-71", "settled");
+	folder("72-72");
+	dead_record("72-72", "unreviewed");
+	age_record("72-72", 5);
+	wpe_ckf_sweep(time(NULL));
+	chk_true("nothing of another is removed", exists("71-71") && exists("72-72"));
+	chk_true("they are counted as not judged, with no id said", wpe_ckf_summary_take(&s) == 1 && s.no_id == 1 &&
+		 s.count == 0 && s.unjudged >= 2);
+	total = wpe_ckf_runs(run, 4);
+	chk_true("they are offered, each as unsure", total >= 2 && run[0].unsure == 1 && run[1].unsure == 1);
+	test_seam_arm("test_ai_ckfolder", NULL);
+	(void)wpe_ckf_drop(WPE_CKF_SUB "/71-71");
+	(void)wpe_ckf_drop(WPE_CKF_SUB "/72-72");
+}
+
 static void test_a_drop_never_follows_a_link(void)
 {
 	char leaf[PATH_MAX], keep[PATH_MAX], link[PATH_MAX];
@@ -398,6 +428,7 @@ int main(void)
 	test_a_settled_folder_goes_and_an_unanswered_one_never_goes_by_a_clock();
 	test_what_this_machine_cannot_tell_stays();
 	test_another_boot_of_this_machine_is_gone_whatever_the_namespace_says();
+	test_a_machine_with_no_id_removes_its_own_answered_folder_and_asks_about_the_rest();
 	test_a_drop_never_follows_a_link();
 	test_a_full_disk_never_leaves_settled_over_newer_copies();
 	test_the_list_is_oldest_first_and_counts_what_it_cannot_hold();

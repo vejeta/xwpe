@@ -9,6 +9,7 @@
 #include "we_fmt.h"
 #include "we_path.h"
 #define WPE_PLATFORM_WANTS_PROCESS_TABLE
+#define WPE_PLATFORM_WANTS_MACHINE_ID
 #include "we_platform.h"
 #include "we_procid.h"
 #include "we_read.h"
@@ -439,8 +440,13 @@ void wpe_procid_machine(char *out, size_t n)
  if (n == 0)
   return;
  out[0] = '\0';
- if (!WPE_PLATFORM_BOOT_FILE)      /* the BSDs and macOS give a host uuid by sysctl; none is read here until it is measured there */
+ if (wpe_test_fault_count(WPE_TEST_FAULT_PROCID_MACHINE_UNKNOWN) != 0)   /* the seam: this machine has no id */
   return;
+ if (!WPE_PLATFORM_BOOT_FILE) {     /* the system's own call: the BSDs' and macOS's host uuid */
+  if (wpe_platform_machine_id(out, n) != 0)
+   out[0] = '\0';
+  return;
+ }
  text = wpe_read_text(PROCID_MACHINE_FILE, &ask, &got, &o);
  if (!text)
   return;

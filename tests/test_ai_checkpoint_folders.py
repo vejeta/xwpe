@@ -127,8 +127,13 @@ def _open_up(tmp_path):
         p.chmod(0o755)
 
 
-def _session(tmp_path, reply="DONE nothing"):
-    return WpeSession(str(tmp_path), ORIG, env_extra=_env(tmp_path, reply))
+NO_MACHINE_ID = {"XWPE_TEST_FAULT": "procid-machine-unknown:1"}
+
+
+def _session(tmp_path, reply="DONE nothing", more=None):
+    env = _env(tmp_path, reply)
+    env.update(more or {})
+    return WpeSession(str(tmp_path), ORIG, env_extra=env)
 
 
 def _box_words(s):
@@ -166,11 +171,11 @@ def _wait_pane(s, needle, tmo=20):
     assert wait_until(s, lambda: needle in _pane_words(s), tmo, what=needle), _pane_words(s)[-1500:]
 
 
-def _run_and_answer(tmp_path, key, done):
+def _run_and_answer(tmp_path, key, done, more=None):
     """Run the assistant, answer the review with @key (None: leave it open), wait for the editor's own line
     @done that the answer was carried out, and end the editor."""
     _git_repo(tmp_path)
-    with _session(tmp_path, _rewrite_reply(tmp_path)) as s:
+    with _session(tmp_path, _rewrite_reply(tmp_path), more) as s:
         s.key(ALT.AI)
         s.key("g")
         s.key("rewrite it")
@@ -428,4 +433,78 @@ def test_runs_goes_on_past_the_eight_it_asks_about_and_remembers_what_was_kept(t
         s.key("n", delay=1.0)
         _wait_pane(s, "0 kept, 2 dropped")
     assert len(_entries(_checkpoints(tmp_path))) == 8
+    _open_up(tmp_path)
+
+
+def test_a_question_with_names_longer_than_any_buffer_is_always_asked(tmp_path):
+    """Three files with names of 300 bytes: the question is still asked, with the names shortened by their
+    middle, and a drop is carried out.
+
+    Red before: a question that did not fit 440 bytes was skipped and said "0 kept, 0 dropped"."""
+    _git_repo(tmp_path)
+    long_names = ["/w/" + ("d%d" % i) * 100 + "/file%d.c" % i for i in range(3)]
+    _dead(tmp_path, "200-2", "unreviewed", files=long_names + ["/w/x.c", "/w/y.c"])
+    with _session(tmp_path) as s:
+        _open_pane(s, "nothing is removed by itself")
+        s.key("/runs", delay=0.3)
+        s.key("\r", delay=1.0)
+        _wait_box(s, "N removes the copies of:")
+        assert "and 2 more" in _box_words(s), _box_words(s)
+        assert long_names[0] not in _box_words(s), "the name was not shortened"
+        s.key("n", delay=1.5)
+        _wait_pane(s, "0 kept, 1 dropped")
+    assert _entries(_checkpoints(tmp_path)) == []
+
+
+def test_after_sixty_four_kept_folders_the_next_ones_still_come(tmp_path):
+    """66 unanswered folders, the first 64 kept eight at a time: the next /runs asks about the other two."""
+    _git_repo(tmp_path)
+    total = 66
+    for i in range(total):
+        folder = _dead(tmp_path, "%d-%d" % (1000 + i, i), "unreviewed")
+        then = (folder / RECORD).stat().st_mtime - (500 - i) * DAY_S
+        os.utime(folder / RECORD, (then, then))
+    with _session(tmp_path) as s:
+        _open_pane(s, "nothing is removed by itself")
+        for _ in range(8):
+            s.key("/runs", delay=0.3)
+            s.key("\r", delay=0.8)
+            for _ in range(8):
+                _wait_box(s, "Y keeps it, N drops it")
+                s.key("y", delay=0.5)
+            _wait_pane(s, "8 kept, 0 dropped")
+        s.key("/runs", delay=0.3)
+        s.key("\r", delay=0.8)
+        _wait_box(s, "1064-64")
+        s.key("n", delay=0.8)
+        _wait_box(s, "1065-65")
+        s.key("n", delay=0.8)
+        _wait_pane(s, "0 kept, 2 dropped")
+    assert len(_entries(_checkpoints(tmp_path))) == 64
+    _open_up(tmp_path)
+
+
+def test_a_machine_with_no_id_removes_what_the_user_answered_and_asks_about_the_rest(tmp_path):
+    """No machine id: the editor's own answered folder is still removed at the end, a folder of an earlier
+    editor is told as one this machine cannot judge (never "another machine"), offered in /runs with a plain
+    question and the default to keep, and removed only when the user says N.
+
+    Red before: without an id the editor wrote no record, so its own folder stayed."""
+    folder = _run_and_answer(tmp_path, "a", KEEP_ALL_DONE, NO_MACHINE_ID)
+    assert _entries(folder) == [], _entries(folder)
+    _dead(tmp_path, "100-1", "settled", machine="0123456789abcdef0123456789abcdef")
+    with _session(tmp_path, more=NO_MACHINE_ID) as s:
+        _open_pane(s, "nothing is removed unless you say so")
+        text = " ".join(pane_text_with_history(s, ["from earlier runs that this machine cannot judge"]))
+        assert "from earlier runs that this machine cannot judge" in text, text
+        assert "another machine" not in text, text
+        s.key("/runs", delay=0.3)
+        s.key("\r", delay=1.0)
+        _wait_box(s, "Cannot tell if its editor still runs: Y keeps it (the default)")
+        s.key("y", delay=1.0)
+        _wait_pane(s, "1 kept, 0 dropped")
+        assert _entries(folder) == ["100-1"]
+        s.key("/runs", delay=0.3)
+        s.key("\r", delay=1.0)
+        _wait_pane(s, "no earlier run waits for your answer")
     _open_up(tmp_path)

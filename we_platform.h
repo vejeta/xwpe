@@ -531,6 +531,101 @@ static inline int wpe_platform_boot_id(char *out, size_t n)
 #endif
 
 /**
+ * WPE_PLATFORM_WANTS_MACHINE_ID - The id of this machine, where the system gives one by a call.
+ *
+ * Linux gives it in /etc/machine-id, which the owner of process identity reads itself.  The others give a
+ * host uuid: macOS by gethostuuid, FreeBSD by the string kern.hostuuid, OpenBSD by hw.uuid (a mib, the
+ * system has no sysctlbyname) and NetBSD by machdep.dmi.system-uuid where the machine has one.  The id is
+ * the hardware's, so two clones of one disk image on one hardware model still have an id of their own, but
+ * two virtual machines cloned from one image may share it: the manual says so.  A system that gives none, or
+ * a call that fails, answers an errno and the machine has no id.  Compile-tested by the platform check on
+ * each of them; run only on the CI of that system.
+ */
+#ifdef WPE_PLATFORM_WANTS_MACHINE_ID
+# include <errno.h>
+# include <stddef.h>
+# include <string.h>
+# include <unistd.h>
+# if defined(__APPLE__)
+#  define WPE_PLATFORM_MACHINE_CALL 1
+#  include <sys/time.h>
+#  define WPE_PLATFORM_UUID_BYTES 16
+/** wpe_platform_machine_id - macOS's hardware uuid as 32 lower-case hex digits into @out: 0, or an errno. */
+static inline int wpe_platform_machine_id(char *out, size_t n)
+{
+ static const char digits[] = "0123456789abcdef";
+ unsigned char raw[WPE_PLATFORM_UUID_BYTES];
+ struct timespec wait = { 1, 0 };
+ size_t i;
+
+ if (n > 0)
+  out[0] = '\0';
+ if (n < 2 * sizeof raw + 1)
+  return ENOMEM;
+ if (gethostuuid(raw, &wait) != 0)
+  return errno ? errno : ENOENT;
+ for (i = 0; i < sizeof raw; i++) {
+  out[2 * i] = digits[raw[i] >> 4];
+  out[2 * i + 1] = digits[raw[i] & 0xf];
+ }
+ out[2 * sizeof raw] = '\0';
+ return 0;
+}
+# elif defined(__FreeBSD__) || defined(__NetBSD__)
+#  define WPE_PLATFORM_MACHINE_CALL 1
+#  include <sys/param.h>
+#  include <sys/sysctl.h>
+#  ifdef __FreeBSD__
+#   define WPE_PLATFORM_MACHINE_NAME "kern.hostuuid"
+#  else
+#   define WPE_PLATFORM_MACHINE_NAME "machdep.dmi.system-uuid"
+#  endif
+/** wpe_platform_machine_id - The host uuid string of FreeBSD or NetBSD into @out: 0, or an errno. */
+static inline int wpe_platform_machine_id(char *out, size_t n)
+{
+ size_t len = n;
+
+ if (n > 0)
+  out[0] = '\0';
+ if (n < 2)
+  return ENOMEM;
+ if (sysctlbyname(WPE_PLATFORM_MACHINE_NAME, out, &len, NULL, 0) != 0)
+  return errno ? errno : ENOENT;
+ out[n - 1] = '\0';
+ return out[0] ? 0 : ENOENT;
+}
+# elif defined(__OpenBSD__)
+#  define WPE_PLATFORM_MACHINE_CALL 1
+#  include <sys/param.h>
+#  include <sys/sysctl.h>
+/** wpe_platform_machine_id - OpenBSD's hw.uuid string into @out: 0, or an errno. */
+static inline int wpe_platform_machine_id(char *out, size_t n)
+{
+ int mib[2] = { CTL_HW, HW_UUID };
+ size_t len = n;
+
+ if (n > 0)
+  out[0] = '\0';
+ if (n < 2)
+  return ENOMEM;
+ if (sysctl(mib, 2, out, &len, NULL, 0) != 0)
+  return errno ? errno : ENOENT;
+ out[n - 1] = '\0';
+ return out[0] ? 0 : ENOENT;
+}
+# else
+#  define WPE_PLATFORM_MACHINE_CALL 0
+/** wpe_platform_machine_id - No call gives this system's machine id (Linux reads its file): ENOENT. */
+static inline int wpe_platform_machine_id(char *out, size_t n)
+{
+ if (n > 0)
+  out[0] = '\0';
+ return ENOENT;
+}
+# endif
+#endif
+
+/**
  * WPE_PLATFORM_MEMORY_STREAM - Which call makes a stream over bytes in memory.
  *
  * The read owner hands a read under a bound back as a stream that owns its

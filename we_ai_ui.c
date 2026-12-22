@@ -4116,19 +4116,27 @@ static void ai_announce_unreviewed_runs(FENSTER *wf)
  }
  if (s.unjudged == 0) return;
  more_than_one = s.unjudged == 1 ? "" : " (the first)";
+ plural = s.unjudged == 1 ? "" : "s";
+ whose = s.unjudged == 1 ? "it is" : "they are";
+ if (s.no_id) {
+  if (WPE_FMT_SHOWN(line, "[AI] %d folder%s from earlier runs that this machine cannot judge, left as %s: %s%s. "
+                          "/runs asks about each; nothing is removed unless you say so.",
+                    s.unjudged, plural, whose, s.unjudged_first, more_than_one) == WPE_FMT_OK)
+   ai_pane(wf, line, AI_ROLE_MACHINERY, 0);
+  return;
+ }
  if (WPE_FMT_SHOWN(line, "[AI] %d folder%s from another machine or without a record, left as %s: %s%s. "
                          "/runs lists them; the editor never drops them.",
-                   s.unjudged, s.unjudged == 1 ? "" : "s", s.unjudged == 1 ? "it is" : "they are",
-                   s.unjudged_first, more_than_one) == WPE_FMT_OK)
+                   s.unjudged, plural, whose, s.unjudged_first, more_than_one) == WPE_FMT_OK)
   ai_pane(wf, line, AI_ROLE_MACHINERY, 0);
 }
 
-/** The most folders /runs reads at once, and the most it remembers as kept in one session. */
-#define AI_RUNS_LIST_MAX 64
-#define AI_RUNS_KEPT_MAX 256
+/** The folders the user kept in this session: a list that grows, so the next /runs goes on to the next ones. */
+static char **ai_runs_kept;
+static int    ai_runs_kept_n, ai_runs_kept_cap;
 
-static char ai_runs_kept[AI_RUNS_KEPT_MAX][WPE_PATH_SIZE];
-static int  ai_runs_kept_n;
+/** The cells a name in a question may take, and the room it needs. */
+#define AI_RUNS_NAME_CELLS 60
 
 /** ai_runs_was_kept - Did the user keep this folder in this session? */
 static int ai_runs_was_kept(const char *leaf)
@@ -4143,37 +4151,83 @@ static int ai_runs_was_kept(const char *leaf)
 /** ai_runs_keep - Remember that the user kept this folder, so the next /runs goes on to the next ones. */
 static void ai_runs_keep(const char *leaf)
 {
- if (ai_runs_kept_n < AI_RUNS_KEPT_MAX && wpe_path_copy(ai_runs_kept[ai_runs_kept_n], WPE_PATH_SIZE, leaf) == 0)
-  ai_runs_kept_n++;
+ char **grown;
+ char *copy;
+
+ if (ai_runs_kept_n == ai_runs_kept_cap) {
+  int cap = ai_runs_kept_cap ? ai_runs_kept_cap * 2 : 64;
+
+  grown = realloc(ai_runs_kept, (size_t)cap * sizeof *grown);
+  if (!grown) return;
+  ai_runs_kept = grown;
+  ai_runs_kept_cap = cap;
+ }
+ copy = strdup(leaf);
+ if (copy) ai_runs_kept[ai_runs_kept_n++] = copy;
+}
+
+/**
+ * ai_runs_fitted - A path shortened by its middle to the cells a question gives a name.
+ * @path: the path.
+ * Return: malloc'd text (the caller frees it), NULL when memory is short.
+ */
+static char *ai_runs_fitted(const char *path)
+{
+ char fitted[WPE_FIT_SIZE(AI_RUNS_NAME_CELLS)];
+
+ (void)wpe_fit_path(fitted, sizeof fitted, path, AI_RUNS_NAME_CELLS, 0);
+ return wpe_fmt_dup("%s", fitted);
+}
+
+/**
+ * ai_runs_names - The first files a drop would take the copies of, and how many more.
+ * @r: the folder.
+ * Return: malloc'd text (the caller frees it), NULL when memory is short.
+ */
+static char *ai_runs_names(const WpeCkfRun *r)
+{
+ char *names = wpe_fmt_dup("%s", r->nfiles == 0 ? "no list of its files" : "");
+ int i, shown = r->nfiles < WPE_CKF_FILES_SHOWN ? r->nfiles : WPE_CKF_FILES_SHOWN;
+
+ for (i = 0; names && i < shown; i++) {
+  char *fitted = ai_runs_fitted(r->files[i]), *next;
+
+  next = fitted ? wpe_fmt_dup("%s%s%s", names, i ? ", " : "", fitted) : NULL;
+  free(fitted);
+  free(names);
+  names = next;
+ }
+ if (names && r->nfiles > shown) {
+  char *next = wpe_fmt_dup("%s and %d more", names, r->nfiles - shown);
+
+  free(names);
+  names = next;
+ }
+ return names;
 }
 
 /**
  * ai_runs_question - The words of the question about one folder.
- * @line/@n: receive them; @r: the folder.
- * Return: 1 when they were made.
+ * @r: the folder.
+ * Return: malloc'd text of the size it needs (the caller frees it); NULL only when memory is short.
  *
  * What the user gets: where the folder is, how old and how big, and which of their files a drop would take
  * the copies of: the first three and how many more.
  */
-static int ai_runs_question(char *line, size_t n, const WpeCkfRun *r)
+static char *ai_runs_question(const WpeCkfRun *r)
 {
- char age[AI_RUNS_WORD_MAX], size[AI_RUNS_WORD_MAX], names[WPE_CKF_FILES_SHOWN * (WPE_CKF_NAME_ROOM + 2) + 32];
- size_t at = 0;
- int i, shown = r->nfiles < WPE_CKF_FILES_SHOWN ? r->nfiles : WPE_CKF_FILES_SHOWN;
+ char age[AI_RUNS_WORD_MAX], size[AI_RUNS_WORD_MAX];
+ char *where = ai_runs_fitted(r->path), *names = ai_runs_names(r), *line = NULL;
+ const char *unsure = r->unsure ? " Cannot tell if its editor still runs: Y keeps it (the default)." : "";
 
- names[0] = '\0';
- for (i = 0; i < shown; i++) {
-  int put = snprintf(names + at, sizeof names - at, "%s%s", i ? ", " : "", r->files[i]);
-
-  if (put < 0 || (size_t)put >= sizeof names - at) break;
-  at += (size_t)put;
- }
- if (r->nfiles > shown) (void)snprintf(names + at, sizeof names - at, " and %d more", r->nfiles - shown);
- if (r->nfiles == 0) (void)snprintf(names, sizeof names, "no list of its files");
  ai_runs_age_words((long)(time(NULL) - r->made), age, sizeof age);
  ai_runs_size_words(r->bytes, size, sizeof size);
- return wpe_fmt_shown(line, n, "%s: changed %s ago, %s. N removes the copies of: %s. Y keeps it, N drops it, Esc stops.",
-                      r->path, age, size, names) == WPE_FMT_OK;
+ if (where && names)
+  line = wpe_fmt_dup("%s: changed %s ago, %s.%s N removes the copies of: %s. Y keeps it, N drops it, Esc stops.",
+                     where, age, size, unsure, names);
+ free(where);
+ free(names);
+ return line;
 }
 
 /** ai_runs_say_unjudged - Name the folders the editor cannot judge and never drops. */
@@ -4203,27 +4257,32 @@ static void ai_runs_say_unjudged(FENSTER *wf)
 static void ai_runs_command(FENSTER *f)
 {
  FENSTER *wf = ai_pane_win(f);
- WpeCkfRun *run = calloc(AI_RUNS_LIST_MAX, sizeof *run);
+ int room = ai_runs_kept_n + WPE_CKF_LEFT_MAX + 1;      /* what was kept comes first in the list: leave room past it */
+ WpeCkfRun *run = calloc((size_t)room, sizeof *run);
  char line[AI_CHAT_NOTE_MAX];
- int total, i, asked = 0, dropped = 0, kept = 0, waiting = 0;
+ int total, listed, i, asked = 0, dropped = 0, kept = 0, waiting = 0;
 
  if (!wf || !run) { free(run); return; }
- total = wpe_ckf_runs(run, AI_RUNS_LIST_MAX);
- if (total > AI_RUNS_LIST_MAX) total = AI_RUNS_LIST_MAX;
- for (i = 0; i < total; i++) {
+ total = wpe_ckf_runs(run, room);
+ listed = total < room ? total : room;
+ for (i = 0; i < listed; i++) {
   int answer;
+  char *question;
 
   if (ai_runs_was_kept(run[i].leaf)) continue;
   if (asked == WPE_CKF_LEFT_MAX) { waiting++; continue; }
   asked++;
-  if (!ai_runs_question(line, sizeof line, &run[i])) continue;
-  answer = e_message(1, line, f);
-  if (answer == WPE_ESC) { waiting += total - i; break; }
+  question = ai_runs_question(&run[i]);
+  if (!question) continue;
+  answer = e_message(1, question, f);
+  free(question);
+  if (answer == WPE_ESC) { waiting += listed - i; break; }
   if (answer != 'N') { ai_runs_keep(run[i].leaf); kept++; continue; }
   if (wpe_ckf_drop(run[i].leaf) == 0) dropped++;
   else ai_pane(wf, "[AI] a folder could not be removed; it stays", AI_ROLE_MACHINERY, 0);
  }
  free(run);
+ if (total > listed) waiting += total - listed;
  if (asked == 0)
   ai_pane(wf, "[AI] no earlier run waits for your answer", AI_ROLE_MACHINERY, 0);
  else if (WPE_FMT_SHOWN(line, "[AI] %d kept, %d dropped%s", kept, dropped,

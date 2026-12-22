@@ -60,6 +60,7 @@ typedef struct {
  char      path[WPE_PATH_SIZE];    /* the full path, to show */
  time_t    made;                   /* when the record was last written */
  long long bytes;                  /* what the copies take */
+ int       unsure;                 /* this machine has no id: nobody can tell if its editor still runs */
  int       nfiles;                 /* how many of the user's files the copies are of (0 when the index is missing) */
  char      files[WPE_CKF_FILES_SHOWN][WPE_CKF_NAME_ROOM];   /* the first of them */
 } WpeCkfRun;
@@ -69,7 +70,8 @@ typedef struct {
  int       count;                  /* folders with unanswered changes of editors that are gone */
  time_t    oldest;                 /* the oldest of them, 0 when none */
  long long bytes;                  /* what they take together */
- int       unjudged;               /* folders this machine cannot judge (another machine, no record, ...) */
+ int       no_id;                  /* this machine gives no id: the folders below are "earlier runs", not "another machine" */
+ int       unjudged;               /* folders this machine cannot judge (another machine, no record, no id here) */
  char      unjudged_first[WPE_PATH_SIZE];   /* the first of them */
 } WpeCkfSummary;
 
@@ -114,7 +116,8 @@ void wpe_ckf_sweep(time_t now);
 int wpe_ckf_summary_take(WpeCkfSummary *s);
 
 /**
- * wpe_ckf_runs - The folders with unanswered changes of editors that are gone, now, oldest first.
+ * wpe_ckf_runs - The folders to ask the user about, now, oldest first: unanswered changes of editors that are
+ * gone, and, on a machine with no id, every whole record (its editor cannot be told to still run).
  * @out/@max: receive up to @max of them.
  * Return: how many there are in all (more than @max when the list was cut).
  *

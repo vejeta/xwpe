@@ -945,8 +945,14 @@ the process is not running.  The folder of an editor that still runs, or of
 another machine, is never touched.  Folders the editor cannot judge (another
 machine, no record, a name it does not give) are counted apart in the start's
 line, with the first one's place, listed by @code{/runs}, and never dropped by
-the editor.  On the BSDs and macOS the machine id is not read yet, so nothing
-is removed there.
+the editor.  The machine's id is @file{/etc/machine-id} on Linux and the host
+uuid on macOS and the BSDs.  A machine with no id still removes its own
+folder when you have answered its review, tells the other folders as ``from
+earlier runs that this machine cannot judge'', and @code{/runs} asks about
+each with the plain question ``cannot tell if its editor still runs'', the
+default being to keep it.  Two clones of one disk image must have ids of their
+own (run @command{systemd-machine-id-setup} after cloning), or the two
+machines will take each other's folders for their own.
 
 When the editor cannot tell which folder is the workspace (none, or a path
 too long for the system), nothing counts as inside it: each write is asked

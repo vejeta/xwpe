@@ -264,6 +264,10 @@ WPE_CK_RESULT int wpe_ckrec_unseen(WpeCkRecord *r);
 int wpe_ckrec_ignored_made(WpeCkRecord *r, const char ***names);
 /* 1 when nothing was left unseen. */
 WPE_CK_RESULT int wpe_ckrec_whole(WpeCkRecord *r);
+
+/* The files the checkpoint holds a before image of, in the order of the images, each once: the list the
+   checkpoint's folder keeps for the question about dropping it.  @names is malloc'd with malloc'd names. */
+int wpe_ckrec_held_names(WpeCkRecord *r, char ***names);
 /* Is this a kind of verdict r leaves alone and says so (moved, linked, replaced ...)? */
 int wpe_ckrec_kind_is_kept(WpeCkVerdictKind kind);
 /* Is the path of a verdict of this kind not there now (so Alt-T has nothing to open)? */

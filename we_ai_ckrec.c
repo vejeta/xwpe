@@ -2365,6 +2365,52 @@ int wpe_ckrec_quiet_changed(WpeCkRecord *r, const char ***names)
  return r->nquiet;
 }
 
+/** ckrec_by_image - qsort order of pointers to entries: the before image's number. */
+static int ckrec_by_image(const void *a, const void *b)
+{
+ const CkEntry *x = *(CkEntry *const *)a, *y = *(CkEntry *const *)b;
+
+ return (x->image > y->image) - (x->image < y->image);
+}
+
+/**
+ * wpe_ckrec_held_names - The files the checkpoint holds a before image of, in the order of the images.
+ * @names: receives the malloc'd list (each name malloc'd too; the caller frees them); NULL when there is none.
+ * Return: how many, 0 for none, -1 when memory is short.
+ *
+ * What the user gets: the one record names each file once, whichever way its name was spelled, so the list
+ * the checkpoint's folder keeps (what a drop of it would take the copies of) never counts a file twice.
+ */
+int wpe_ckrec_held_names(WpeCkRecord *r, char ***names)
+{
+ CkSide *s = &r->side[WPE_CK_THEN];
+ CkEntry **held;
+ char **list;
+ int i, n = 0;
+
+ *names = NULL;
+ held = malloc((size_t)(s->n > 0 ? s->n : 1) * sizeof *held);
+ if (!held) return -1;
+ for (i = 0; i < s->n; i++)
+  if (s->e[i].state == CK_HELD && !s->e[i].hidden && !s->e[i].is_folder && s->e[i].path) held[n++] = &s->e[i];
+ if (n == 0) { free(held); return 0; }
+ qsort(held, (size_t)n, sizeof *held, ckrec_by_image);
+ list = calloc((size_t)n, sizeof *list);
+ if (!list) { free(held); return -1; }
+ for (i = 0; i < n; i++) {
+  list[i] = strdup(held[i]->path);
+  if (!list[i]) {
+   while (i-- > 0) free(list[i]);
+   free(list);
+   free(held);
+   return -1;
+  }
+ }
+ free(held);
+ *names = list;
+ return n;
+}
+
 /**
  * wpe_ckrec_whole - Did the review see everything?
  * Return: 1 only when no place was left unseen: the one condition for saying

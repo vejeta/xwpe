@@ -2317,7 +2317,7 @@ test_ai_ckrec_CFLAGS = $(TEST_CFLAGS)
 # removal, on real folders the test makes below a state folder of its own.
 check_PROGRAMS += test_ai_ckfolder
 TESTS += test_ai_ckfolder
-test_ai_ckfolder_SOURCES = tests/test_ai_ckfolder.c tests/testdir.h we_testseam.c we_ai_ckfolder.c we_journal.c we_procid.c we_treedrop.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_runhash.c
+test_ai_ckfolder_SOURCES = tests/test_ai_ckfolder.c tests/seam_arm.h tests/testdir.h we_testseam.c we_ai_ckfolder.c we_journal.c we_procid.c we_treedrop.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_runhash.c
 test_ai_ckfolder_CFLAGS = $(TEST_CFLAGS)
 test_ai_ckfolder_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_ckfolder_LDADD = $(UTIL_LIBS)
