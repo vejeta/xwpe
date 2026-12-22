@@ -157,7 +157,18 @@ expect_names() {
 
 # expect_status ROW WANT - The status of the run is WANT.
 expect_status() {
-  [ "$RC" = "$2" ] || fail "$1" "status $RC, wanted $2"
+  [ "$RC" = "$2" ] || fail "$1" "status $RC, wanted $2$(expect_status_why "$1")"
+}
+
+# expect_status_why ROW - What the run said on its error output, first lines,
+# so a system where every row fails (a shell that reads the script another
+# way) tells the log why and not only that.
+expect_status_why() {
+  if [ -s "$S/$1/err" ]; then
+    printf ' [error output: %s]' "$(head -n 3 "$S/$1/err" | tr '\n' '|')"
+  else
+    printf ' [no error output]'
+  fi
 }
 
 # expect_log ROW TEXT - A line of the log holds TEXT.
