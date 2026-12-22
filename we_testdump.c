@@ -239,8 +239,10 @@ static void dump_ctx_name(DumpBuf *d, int waiting)
  * the bytes it names) or "R:<span>:<old rows>:<new rows>:<change>" followed
  * by the four places a change record keeps (row and column of where the
  * change starts and ends in the rows a replay gives back, then in the rows
- * the change left; -1 for a plain line record), joined by commas; "-" for
- * an empty list.
+ * the change left; -1 for a plain line record), then what its replay will
+ * restore: the block it found (begin, end), the cursor, its flags, and the
+ * block the change left (begin, end); joined by commas; "-" for an empty
+ * list.
  *
  * The newest step of the Undo list is what the last action recorded, that
  * of the Redo list what the last Undo replayed, and the other way round
@@ -260,9 +262,14 @@ static void dump_step_records(DumpBuf *d, const Undo *u)
   dump_printf(d, first ? "" : ",");
   first = 0;
   if (u->type == E_UNDO_LINES)
+  {
    dump_printf(d, "R:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d", u->span, u->n_old, u->n_new,
                u->change, u->start_back.y, u->start_back.x, u->end_back.y, u->end_back.x,
                u->start_fwd.y, u->start_fwd.x, u->end_fwd.y, u->end_fwd.x);
+   dump_printf(d, ":%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d", u->a.y, u->a.x, u->e.y, u->e.x,
+               u->b.y, u->b.x, u->flags, u->blk_left[0].y, u->blk_left[0].x,
+               u->blk_left[1].y, u->blk_left[1].x);
+  }
   else
    dump_printf(d, "%c:%d:%d:%d", u->type, u->b.y, u->b.x, u->a.x);
   if (!(u->flags & E_UNDO_MORE) || u->next == NULL)

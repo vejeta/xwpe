@@ -331,8 +331,9 @@ def test_the_dump_says_how_the_last_action_was_cut_in_records(tmp_path):
         assert [k for k, _n in w.recs_ud] == ["R"] and w.recs_rd == []
         assert w.recs_ud[0][1][3] == ord("a"), "a typed change"
         numbers = w.recs_ud[0][1]
-        assert len(numbers) == 12 and numbers[4:8] == (0, 0, 0, 0) and numbers[8:12] == (0, 0, 0, 1), \
+        assert len(numbers) == 23 and numbers[4:8] == (0, 0, 0, 0) and numbers[8:12] == (0, 0, 0, 1), \
             "where the change starts and ends, behind and ahead"
+        assert numbers[16:18] == (0, 0), "the cursor the record kept"
         w = s.send(keymap.keys_for(keymap.STYLE_OLD, "undo")).win
         assert w.recs_ud == [] and [k for k, _n in w.recs_rd] == ["R"]
         w = s.send(keymap.keys_for(keymap.STYLE_OLD, "delete")).win
