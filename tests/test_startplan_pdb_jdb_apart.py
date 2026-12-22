@@ -348,6 +348,25 @@ def test_pdb_a_commands_block_runs_under_run_it_with_its_end(tmp_path):
     assert sends[1:] == ["break 2", "commands 1", "silent", "continue", "end"], sends
 
 
+# @scenario SC-debug-138
+@needs_pdb
+def test_pdb_a_pdbrc_with_crlf_line_ends_runs_as_with_lf(tmp_path):
+    """pdb reads its .pdbrc as text, so CR LF ends a line as LF does: the box
+    offers Run it, and the lines are sent without their CR."""
+    folder = PdbFolder(tmp_path)
+    (folder.ws / ".pdbrc").write_bytes(
+        b"break 2\r\ncommands 1\r\nsilent\r\ncontinue\r\nend\r\n")
+    with folder.session() as s:
+        box = _debug_box(s, "Command from ./.pdbrc")
+        assert "Run it is not offered:" not in box, box
+        s.key(RUN_IT, delay=0.8)
+        ended = wait_screen(s, "Program exited", tmo=STOP_S)
+        screen = _screen(s)
+    assert ended, "the block did not run at the breakpoint:\n" + folder.traced() + screen
+    sends = _traced_sends(folder)
+    assert sends[1:] == ["break 2", "commands 1", "silent", "continue", "end"], sends
+
+
 def _remember_the_old_text(folder):
     """Write, into the user's store, the answer Run it that an editor made
     before pdb started apart: the plan's text had no move line."""

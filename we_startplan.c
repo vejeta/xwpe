@@ -4853,6 +4853,29 @@ static int startplan_pdbrc_line(WpeStartPlan *p, const char *line, int *in, cons
 }
 
 /**
+ * startplan_pdbrc_line_end - Where the .pdbrc line at @line ends.
+ * @line: the start of a line; @next: set to where the next line starts, or
+ * NULL at the end of the text.
+ *
+ * pdb reads the file as text with universal newlines, so a line ends at LF,
+ * at CR LF and at a lone CR.  Every check of a line is made on what this
+ * leaves, so a file written with CR LF is judged as the same file with LF.
+ * Return: the length of the line, its line end not counted.
+ */
+static size_t startplan_pdbrc_line_end(const char *line, const char **next)
+{
+ size_t len = strcspn(line, "\r\n");
+
+ if (line[len] == '\0')
+  *next = NULL;
+ else if (line[len] == '\r' && line[len + 1] == '\n')
+  *next = line + len + 2;
+ else
+  *next = line + len + 1;
+ return len;
+}
+
+/**
  * startplan_load_pdb - Send a .pdbrc's lines one by one: pdb has no source.
  * @p: the plan; @s: the listed .pdbrc.
  *
@@ -4865,19 +4888,18 @@ static int startplan_pdbrc_line(WpeStartPlan *p, const char *line, int *in, cons
  */
 static int startplan_load_pdb(WpeStartPlan *p, const WpeStartPath *s, int *in)
 {
- const char *line = s->content, *end, *first;
+ const char *line = s->content, *next, *first;
  char one[E_D_REQ_CMD_MAX];
  size_t len;
 
  while (line && *line)
  {
-  end = strchr(line, '\n');
-  len = end ? (size_t)(end - line) : strlen(line);
+  len = startplan_pdbrc_line_end(line, &next);
   if (len >= sizeof one)
    return -1;
   memcpy(one, line, len);
   one[len] = '\0';
-  line = end ? end + 1 : NULL;
+  line = next;
   first = one + strspn(one, " \t");
   if (first[0] == '\0' || first[0] == STARTPLAN_PDBRC_COMMENT)
    continue;

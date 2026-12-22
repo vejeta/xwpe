@@ -3021,6 +3021,84 @@ static void case_load_pdbrc(void)
  unlink(rcp);
 }
 
+#define CRLF_INPUTS_MAX 8
+
+/* What Run it makes of a .pdbrc holding @text: how it is judged, how many
+   lines it loads (-1: refused), whether it says why, and the lines. */
+struct pdbrc_outcome {
+ int judged;
+ int loaded;
+ int refused;
+ int ninput;
+ char line[CRLF_INPUTS_MAX][E_D_REQ_CMD_MAX];
+};
+
+static void pdbrc_outcome_of(const char *rcp, const char *text, struct pdbrc_outcome *o)
+{
+ WpeStartPlan *p;
+ int i;
+
+ memset(o, 0, sizeof *o);
+ write_file(rcp, text);
+ p = contained_plan(WPE_START_DEBUGGER, "pdb", "pdb", NULL, proj, NULL);
+ wpe_startplan_tool_reads(p, "pdb");
+ o->judged = wpe_startplan_judge(p);
+ o->loaded = wpe_startplan_load_lines(p);
+ o->refused = p->load_refused != NULL;
+ for (i = 0; i < p->ninput && i < CRLF_INPUTS_MAX; i++)
+  snprintf(o->line[i], sizeof o->line[i], "%s", p->input[i].text);
+ o->ninput = p->ninput;
+ end_plan(p);
+}
+
+/* pdb reads the file as text, so a CR LF (and a lone CR) ends a line as an LF
+   does: the plan must hold what it holds for the same file written with LF. */
+static void crlf_same_as_lf(const char *name, const char *rcp, const char *lf,
+                            const char *crlf, int want_loaded)
+{
+ struct pdbrc_outcome a, b;
+ char what[PATH_ROOM];
+ int i;
+
+ pdbrc_outcome_of(rcp, lf, &a);
+ pdbrc_outcome_of(rcp, crlf, &b);
+ snprintf(what, sizeof what, "%s: with LF, lines loaded", name);
+ expect_int(what, a.loaded, want_loaded);
+ snprintf(what, sizeof what, "%s: judged as with LF", name);
+ expect_int(what, b.judged, a.judged);
+ snprintf(what, sizeof what, "%s: lines loaded as with LF", name);
+ expect_int(what, b.loaded, a.loaded);
+ snprintf(what, sizeof what, "%s: refused as with LF", name);
+ expect_int(what, b.refused, a.refused);
+ snprintf(what, sizeof what, "%s: as many lines sent", name);
+ expect_int(what, b.ninput, a.ninput);
+ for (i = 0; i < a.ninput && i < b.ninput && i < CRLF_INPUTS_MAX; i++)
+ {
+  snprintf(what, sizeof what, "%s: line %d sent as with LF", name, i);
+  expect_str(what, b.line[i], a.line[i]);
+ }
+}
+
+/* A .pdbrc with CR LF line ends: a plain command, a command cut at ";;" or an
+   alias, and a line that opens another prompt. */
+static void case_load_pdbrc_crlf(void)
+{
+ char rcp[PATH_ROOM];
+
+ file_in(rcp, sizeof rcp, proj, ".pdbrc");
+ crlf_same_as_lf("a plain command", rcp, "p 1\nbreak 3\n", "p 1\r\nbreak 3\r\n", 2);
+ crlf_same_as_lf("a command cut at ;;", rcp, "p 1;;p 2\n", "p 1;;p 2\r\n", 2);
+ crlf_same_as_lf("an alias", rcp, "alias zz p 1;;p 2\n", "alias zz p 1;;p 2\r\n", 1);
+ crlf_same_as_lf("a line that opens another prompt", rcp, "interact\n", "interact\r\n", 1);
+ crlf_same_as_lf("a commands block", rcp, "break 3\ncommands 1\nsilent\nend\n",
+                 "break 3\r\ncommands 1\r\nsilent\r\nend\r\n", 4);
+ crlf_same_as_lf("a debug line", rcp, "debug 1\n", "debug 1\r\n", 1);
+ crlf_same_as_lf("blank and comment lines", rcp, "p 1\n\n# note\n  \np 2\n",
+                 "p 1\r\n\r\n# note\r\n  \r\np 2\r\n", 2);
+ crlf_same_as_lf("a lone CR", rcp, "p 1\np 2\n", "p 1\rp 2\r", 2);
+ unlink(rcp);
+}
+
 #define PDBRC_WHOLE_BYTES  16000   /* a file under WPE_STARTPLAN_READS_MAX */
 #define PDBRC_TOO_BYTES    17000   /* a file over it */
 
@@ -3242,6 +3320,7 @@ int main(void)
  case_allocation_failures();
  case_load_lines();
  case_load_pdbrc();
+ case_load_pdbrc_crlf();
  case_load_pdbrc_longest_line();
  case_pdb_long_folder();
  case_jdb_lldb_deep_startup();

@@ -1969,6 +1969,12 @@ Changes
   window that becomes closed while Replace is asking stops the Replace
   before its next replacement, with the reason on the status row.  Rows:
   tests/test_window_closed.py.
+* A `.pdbrc` saved with Windows line ends (CR LF) is offered Run it like the
+  same file with Unix line ends.  Before, the CR stayed on every line and
+  Run it was not offered for the file at all.  A line that ends with a lone
+  CR is cut the way pdb cuts it.  Rows: tests/test_startplan.c and
+  tests/test_startplan_pdb_jdb_apart.py.
+
 * Scala on a too-new JDK now judges the java the Scala tools really run.
   They use the one in JAVA_HOME when it is set and the one on PATH only
   when it is not, but the editor looked at the PATH one when JAVA_HOME named
