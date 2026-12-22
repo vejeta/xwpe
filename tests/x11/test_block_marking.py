@@ -19,8 +19,11 @@ WordStar keeps the end, so a block from the new begin to the old end stays
 highlighted (screen clearly differs).
 
 A screen shot of a display whose editor has ended looks exactly like the
-unmarked baseline, so the modern row first reads the editor's own key trace:
-"no stale block" means something only once the editor answered the key.
+unmarked baseline, so the modern row would pass with no editor there at all;
+and a screen that differs from the baseline by a lot is what an editor that
+left halfway looks like, so the WordStar row would pass with one that quit at
+the key it is about.  Both rows therefore first read the editor's own key
+trace: a pixel count says something only once the editor answered the keys.
 """
 import os
 
@@ -102,11 +105,13 @@ def test_modern_rebegin_clears_block(xwpe):
         "from the unmarked screen (stale highlight)" % changed)
 
 
+@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
 def test_wordstar_rebegin_keeps_end(xwpe):
     """WordStar: re-Begin keeps the end marker -> a block stays highlighted,
     visibly different from the modern result."""
     set_wordstar_mode(xwpe)
     baseline, after = mark_then_rebegin_above(xwpe)
+    require_editor_answered(xwpe, BEGIN_MARK, BEGIN_MARKS)
     changed = changed_pixels(baseline, after)
     assert changed > 1500, (
         "WordStar ^K B should keep the end marker and leave a block "
