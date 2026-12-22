@@ -45,9 +45,10 @@
 #     on a CC with a flag, on CC=cc, and by two mutants that must fail.
 # 15. No file built on every platform calls ppoll (macOS has none);
 #     pselect is the POSIX call.  The scan has a canary.
-# 16. A source that uses the place pins (we_pin.h) compiles where there is no
-#     O_PATH, as on OpenBSD and NetBSD: the header's other half has every
-#     function the source calls.  The canary is a call neither half has.
+# 16. A source or a unit test that uses the place pins (we_pin.h) or names
+#     O_PATH compiles where there is none, as on macOS, OpenBSD and NetBSD:
+#     the header's other half has every function it calls.  The canary is a
+#     call neither half has.
 #
 # Exit: 0 clean, 1 a row failed, 2 the script could not run.
 
@@ -708,7 +709,9 @@ compiles_without_o_path() { # source, output file
 		-I"$SRCDIR" -I"$BUILDDIR" $INCFLAGS "$1" > "$2" 2>&1
 }
 printf '#include "we_pin.h"\nint f(void) { return wpe_pin_no_such_call(0); }\n' > "$WORK/pin-canary.c"
-PIN_USERS=$(cd "$SRCDIR" && grep -lE '^#include "we_pin.h"' ./we_*.c)
+# The unit tests are built there too, by make check: one that names the macro
+# or the header's Linux half stops every other test of those systems.
+PIN_USERS=$(cd "$SRCDIR" && grep -lE '^#[[:space:]]*include "(\.\./)?we_pin\.h"|(^|[^A-Z_])O_PATH([^A-Z_]|$)' ./we_*.c tests/*.c)
 if [ -z "$PIN_USERS" ]; then
 	fail "row 16: no source includes we_pin.h: the row is blind"
 elif compiles_without_o_path "$WORK/pin-canary.c" "$WORK/pin.out"; then

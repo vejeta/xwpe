@@ -10096,6 +10096,8 @@ static void test_a_view_with_more_places_than_the_word_can_number_is_refused(voi
 	rm_tree(tree);
 }
 
+#if WPE_PIN_AVAILABLE   /* who owns a folder is asked of a descriptor that only names it: Linux only */
+
 /** folder_is_roots - Does root own the open folder @fd, with no group or other write bit? */
 static int folder_is_roots(int fd)
 {
@@ -10200,6 +10202,24 @@ static void test_the_overflow_owner_is_the_systems_only_outside_the_initial_user
 	chk("another user's folder is the user's, in either namespace",
 	    wpe_pin_owner_is_the_system(111, plain, 1) || wpe_pin_owner_is_the_system(111, plain, 0), 0);
 }
+
+/** run_folder_owner_rows - Every row on whose folder a pinned link stands in. */
+static void run_folder_owner_rows(void)
+{
+	test_a_root_run_editor_follows_the_links_of_the_systems_folders_only();
+	test_a_folder_of_another_unprivileged_user_is_the_users_even_when_this_user_cannot_write_it();
+	test_the_overflow_owner_is_the_systems_only_outside_the_initial_user_namespace();
+}
+
+#else
+
+/** run_folder_owner_rows - Say that the rows need what this system does not have. */
+static void run_folder_owner_rows(void)
+{
+	test_observation(0, "whose folder a pinned link stands in", "this system has no O_PATH, so nothing is pinned");
+}
+
+#endif
 
 int main(int argc, char **argv)
 {
@@ -10449,9 +10469,7 @@ int main(int argc, char **argv)
 	test_a_place_an_overlay_shows_is_pinned_but_not_checked_inside_and_the_plan_agrees();
 	test_every_place_the_helper_checks_is_a_place_the_vector_binds();
 	test_a_view_with_more_places_than_the_word_can_number_is_refused();
-	test_a_root_run_editor_follows_the_links_of_the_systems_folders_only();
-	test_a_folder_of_another_unprivileged_user_is_the_users_even_when_this_user_cannot_write_it();
-	test_the_overflow_owner_is_the_systems_only_outside_the_initial_user_namespace();
+	run_folder_owner_rows();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();
