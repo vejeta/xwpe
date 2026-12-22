@@ -278,26 +278,6 @@ typedef struct WpeRowUnit {
 } WpeRowUnit;
 
 /**
- * wpe_row_glyph_at - The glyph of a row that starts at column @x, by the
- * rule the keys, the cursor and the screen share.
- * @cp: receives the character to draw, 0 when the bytes are none the
- * terminal can show; @cols: receives the columns it takes.
- * The walkers of a row ask it for a UTF-8 lead byte, so a glyph is never
- * read past the end of the row's text.
- * Return: the bytes of the glyph, 1 when @x is not inside the row's text.
- */
-static inline int wpe_row_glyph_at(const BUFFER *b, int y, int x, int *cp, int *cols)
-{
- if (!wpe_row_has(b, y) || x < 0 || x >= b->bf[y].len)
- {
-  *cp = 0;
-  *cols = 1;
-  return 1;
- }
- return e_utf8_glyph_at(b->bf[y].s + x, b->bf[y].len - x, cp, cols);
-}
-
-/**
  * wpe_row_is_latin1_text - Is the text of @b a help page, whose bytes are
  * Latin-1 letters and not stray bytes?
  *
@@ -318,11 +298,11 @@ static inline int wpe_row_is_latin1_text(const BUFFER *b)
  * the text's positions all ask it, so a drawn cell, a cursor column, a
  * clicked cell and a key step count the same cells for the same bytes.  What
  * a tab, a control, a character or a byte that is no character takes comes
- * from here, so no walk does that arithmetic of its own.  A unit is one code
- * point of the row: a letter still takes one cell per accent typed after it,
- * which is what every surface of the editor draws today, and the cluster
- * owner's answer (a letter and its accents in one cell) is what the walk
- * asks once the painters draw it.  A place the row's text does not have is
+ * from here, so no walk does that arithmetic of its own.  A character is the
+ * cluster owner's answer (e_utf8_cluster_at): a letter and the accents typed
+ * after it are one unit in one cell, as the terminal draws them, so a name
+ * a Mac stored as a letter and an accent is not a column wider than it
+ * looks.  A place the row's text does not have is
  * WPE_UNIT_END: one byte, one cell, no character, and no read outside the
  * row.
  * Return: the bytes of the unit, 1 or more.
@@ -330,7 +310,7 @@ static inline int wpe_row_is_latin1_text(const BUFFER *b)
 static inline int wpe_row_unit_at(const BUFFER *b, int y, int x, int col,
                                   int tabn, WpeRowUnit *u)
 {
- int ch, cp, cols;
+ int ch;
 
  u->kind = WPE_UNIT_END;
  u->bytes = 1;
@@ -367,24 +347,31 @@ static inline int wpe_row_unit_at(const BUFFER *b, int y, int x, int col,
    return u->bytes;
   }
  }
- if (!e_utf8_is_lead((unsigned char)ch))
- {
+ if (!e_utf8_is_lead((unsigned char)ch) &&
+     !(ch < WPE_SHOWN_ASCII_END && x + 1 < wpe_row_len(b, y) &&
+       wpe_row_byte(b, y, x + 1) >= WPE_SHOWN_ASCII_END))
+ {                                /* a plain byte: no accent can follow it */
   u->kind = WPE_UNIT_BYTE;
   u->ch = ch;
   return 1;
  }
- u->bytes = wpe_row_glyph_at(b, y, x, &cp, &cols);
- u->cells = cols;
- if (cp == 0)
+ u->bytes = e_utf8_cluster_at(wpe_row_from(b, y, x), wpe_row_len(b, y) - x,
+                              &u->cluster);
+ if (u->cluster.base == 0)
  {
   u->kind = WPE_UNIT_BROKEN;
   u->cells = 1;
+  u->bytes = u->cluster.base_bytes;
   return u->bytes;
  }
+ if (ch < WPE_SHOWN_ASCII_END && u->bytes == 1)
+ {                                /* a plain byte that no accent followed */
+  u->kind = WPE_UNIT_BYTE;
+  u->ch = ch;
+  return 1;
+ }
  u->kind = WPE_UNIT_CLUSTER;
- u->cluster.bytes = u->bytes;
- u->cluster.cols = cols;
- u->cluster.base = cp;
+ u->cells = u->cluster.cols;
  return u->bytes;
 }
 

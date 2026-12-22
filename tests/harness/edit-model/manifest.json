@@ -1109,6 +1109,27 @@
    "layer": "wayland",
    "test": "tests/wayland/test_body_shown_form.py::test_a_byte_that_is_no_character_is_shown_by_its_value",
    "status": "new"
+  },
+  {
+   "id": "SC-body-shown-02",
+   "requirement": "A letter and the accent typed after it take one cell in the text body, as the terminal draws them",
+   "layer": "ncurses",
+   "test": "tests/test_body_shown_form.py::test_a_letter_and_its_accent_take_one_cell",
+   "status": "new"
+  },
+  {
+   "id": "SC-body-shown-02",
+   "requirement": "A letter and the accent typed after it take one cell in the text body, as the terminal draws them",
+   "layer": "x11",
+   "test": "tests/x11/test_body_shown_form.py::test_a_letter_and_its_accent_take_one_cell",
+   "status": "new"
+  },
+  {
+   "id": "SC-body-shown-02",
+   "requirement": "A letter and the accent typed after it take one cell in the text body, as the terminal draws them",
+   "layer": "wayland",
+   "test": "tests/wayland/test_body_shown_form.py::test_a_letter_and_its_accent_take_one_cell",
+   "status": "new"
   }
  ]
 }

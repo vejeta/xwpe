@@ -22,6 +22,7 @@
  * with a real length.  A reader that does not test the row index returns a
  * closer; one that does not test the column returns a frame byte.
  */
+#include <locale.h>
 #include <stdio.h>
 #include "linebuf.h"
 #include <stdlib.h>
@@ -44,9 +45,12 @@ struct frame_row {
 static const char *const texts[] = {
   "abc", "", "x{y", "\xc3\xa9t", "  \t",
   /* a stray 0xff and 0xa9, a lone 0x85, a cut lead byte, and U+202E */
-  "q\xffw\xa9""e\x85r\xc3t\xe2\x80\xae""Z"
+  "q\xffw\xa9""e\x85r\xc3t\xe2\x80\xae""Z",
+  /* a letter and its accent, a letter and two accents, a plain letter */
+  "e\xcc\x81x\xcc\x81\xcc\xa3""a"
 };
 #define BYTES_ROW 5
+#define MARKS_ROW 6
 #define NROWS ((int)(sizeof texts / sizeof texts[0]))
 
 static int fails;
@@ -226,6 +230,31 @@ static void check_escapes(BUFFER *b, int hostile)
          "wpe_row_unit_at on a plain letter between them", hostile, BYTES_ROW, 2);
 }
 
+/* A letter and the accents typed after it are one unit of one cell, the
+ * accents' bytes in it, as the terminal draws them: a name a Mac stored as a
+ * letter and an accent is not a column wider than it looks.  A plain letter
+ * that no accent follows stays a unit of one byte. */
+static void check_marks(BUFFER *b, int hostile)
+{
+  static const struct { int x, bytes, marks; } want[] = {
+    { 0, 3, 1 }, { 3, 5, 2 }
+  };
+  WpeRowUnit u;
+  size_t i;
+
+  for (i = 0; i < sizeof want / sizeof want[0]; i++)
+  {
+    wpe_row_unit_at(b, MARKS_ROW, want[i].x, 0, 8, &u);
+    expect(u.kind == WPE_UNIT_CLUSTER && u.bytes == want[i].bytes &&
+           u.cells == 1 && u.cluster.nmarks == want[i].marks,
+           "wpe_row_unit_at on a letter with its accents", hostile,
+           MARKS_ROW, want[i].x);
+  }
+  wpe_row_unit_at(b, MARKS_ROW, 8, 0, 8, &u);
+  expect(u.kind == WPE_UNIT_BYTE && u.ch == 'a' && u.bytes == 1,
+         "wpe_row_unit_at on a plain letter after them", hostile, MARKS_ROW, 8);
+}
+
 /* The unit reader: a UTF-8 letter is one unit of two bytes and one cell, a
  * tab is one unit of the cells up to its stop, and a column of the line
  * break is no unit of the text. */
@@ -305,6 +334,7 @@ static void run_frame(int hostile)
     check_row(&b, y, hostile);
   check_glyph(&b, hostile);
   check_escapes(&b, hostile);
+  check_marks(&b, hostile);
   check_copy(&b, hostile);
   check_soft_row(&b, hostile);
   release(&b, hostile);
@@ -312,6 +342,11 @@ static void run_frame(int hostile)
 
 int main(void)
 {
+  if (setlocale(LC_CTYPE, "C.UTF-8") == NULL)
+  {
+    printf("FAIL: the C.UTF-8 locale is missing\n");
+    return 1;
+  }
   run_frame(1);
   run_frame(0);
   if (fails)
