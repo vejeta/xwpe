@@ -175,7 +175,16 @@ whatever reason the adapter gives it (lldb-dap says
 @samp{signal SIGSTOP}, dlv may stop inside Go's runtime): the status
 row says @samp{Paused}, the bar goes to the first frame of the stack that
 is in your program, and that frame is the one the Watches are read in.
-Continue goes on as after any stop.  xwpe starts the debugger, and the
+Continue goes on as after any stop.
+A signal that stops the program on its own (@code{abort()} ends in the C
+library) is named in a box, and under gdb the bar goes to the same place as
+after Pause: the innermost frame of your code, the line that called into the
+library, also when a thread other than the first received the signal.
+Closing every window while the program runs does not lose its next stop: it
+is shown at the next turn of the key loop, the source is opened again and the
+line is marked, under every debugger; a stop that comes while the File
+Manager or a list is open still waits for it.
+xwpe starts the debugger, and the
 programs under it, with SIGINT and SIGPIPE as a shell gives them,
 not ignored.  In wpe the debugger and the debug adapters run apart from
 the editor's terminal, so a Ctrl-C typed during a session reaches

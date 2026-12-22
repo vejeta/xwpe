@@ -14693,6 +14693,17 @@ static int e_d_exe_origin(const char *exe)
  return(from);
 }
 
+/* The full path of the source a68g was started on: its stops name no file,
+   so a stop that finds the source's window closed opens this one again. */
+static char e_d_source_path[WPE_PATH_SIZE];
+
+/** e_d_source_path_keep - Remember the source the debugger was started on. */
+static void e_d_source_path_keep(const char *path)
+{
+ if (wpe_path_copy(e_d_source_path, sizeof e_d_source_path, path))
+  e_d_source_path[0] = '\0';
+}
+
 /**
  * e_d_pick_start_arg - Choose the argument the debugger is started on when
  * no project is open: the built program, or for pdb/a68g the source's path.
@@ -14724,7 +14735,13 @@ static int e_d_pick_start_arg(ECNT *cn, FENSTER *f, char *estr, size_t n)
  for (_fi = cn->mxedt; _fi > 0; _fi--)
   if (e_check_c_file_w(cn->f[_fi])) break;
  if (_fi > 0)
-  return(e_d_debuggee_path(estr, n, cn->f[_fi]->dirct, cn->f[_fi]->datnam));
+ {
+  int ret = e_d_debuggee_path(estr, n, cn->f[_fi]->dirct, cn->f[_fi]->datnam);
+
+  if (ret == 0)
+   e_d_source_path_keep(estr);
+  return(ret);
+ }
  return(e_d_copy_arg(estr, n, e_d_file));
 }
 
@@ -17302,7 +17319,15 @@ static void e_d_a68g_goto(FENSTER *f, int line)
  int i = e_d_a68g_window(cn);
 
  if (i <= 0)
- {  e_d_switch_out(0);  return;  }
+ {
+  /* The source's window was closed: open it again, as every other backend's
+     stop does, and mark the line there. */
+  if (e_d_source_path[0])
+   e_d_goto_break(e_d_source_path, line, f);
+  else
+   e_d_switch_out(0);
+  return;
+ }
  if (i != cn->mxedt)
   e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
  f = cn->f[cn->mxedt];
@@ -20522,6 +20547,23 @@ static int e_d_gdb_run_never_started(FENSTER *f)
 #define E_D_GDB_SIGNAL_LEAD   23
 #define E_D_GDB_BREAK_LEAD    10
 #define E_D_GDB_NOSTACK_LEAD  9
+/* A threaded program's report: Thread 2 "name" received signal SIGSEGV */
+#define E_D_GDB_THREAD_LEAD   "Thread "
+#define E_D_GDB_THREAD_SIGNAL " received signal "
+
+/**
+ * e_d_gdb_says_signal - Does a line of gdb's report say a signal stopped
+ * the program?  "Program received signal SIGSEGV" for a program of one
+ * thread, "Thread 2 "name" received signal SIGSEGV" once it has more.
+ * @line: a line of the report.
+ */
+static int e_d_gdb_says_signal(const char *line)
+{
+ if (!strncmp(line, e_d_msg[ERR_PROGSIGNAL], E_D_GDB_SIGNAL_LEAD))
+  return(1);
+ return(!strncmp(line, E_D_GDB_THREAD_LEAD, sizeof(E_D_GDB_THREAD_LEAD) - 1) &&
+        strstr(line, E_D_GDB_THREAD_SIGNAL) != NULL);
+}
 
 typedef struct e_d_ga_ctx E_D_GA_CTX;     /* what a chain's steps learn */
 typedef struct e_d_ga_go E_D_GA_GO;       /* what a start or resume does */
@@ -24230,7 +24272,7 @@ static void e_d_gdb_stop_place(E_D_GA_CTX *st)
 
  for (i = 0; i < SVLINES - 1; i++)
  {
-  if (!strncmp(e_d_sp[i], e_d_msg[ERR_PROGSIGNAL], E_D_GDB_SIGNAL_LEAD))
+  if (e_d_gdb_says_signal(e_d_sp[i]))
   {
    char *said = e_d_pause_signal_line(e_d_sp[i]);
 

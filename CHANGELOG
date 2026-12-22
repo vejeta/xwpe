@@ -96,9 +96,12 @@ Bugs fixed in 1.6.x:
   key loop now shows it at its next turn, opens the source again and marks
   the line, under gdb, pdb, jdb, a68g and the debug adapters.  A stop that
   waits behind the File Manager or a list still waits for it.
-* A signal in library code (abort() ends in the C library) now marks the
-  line of your own code that called it, as a Pause does, instead of leaving
-  the debugger to run on and end the program.
+* Under gdb, a signal in library code (abort() ends in the C library) now
+  marks the line of your own code that called it, as a Pause does, instead
+  of leaving the debugger to run on and end the program.  A signal in a
+  second thread (gdb says Thread 2 "name" received signal ...) is named in
+  a box and marked the same way; the line interface used to take it for no
+  signal and the session ended with "Program exited.".
 * A question the editor could not show you no longer counts as Yes.  A
   message box needs memory for the screen behind it; when there is none the
   box is not drawn, the question is never asked, and that answer used to be

@@ -3691,43 +3691,6 @@ def test_the_stop_is_marked_on_a_terminal_of_eight_colours(tmp_path):
             % (C_BREAK_LINE, rows, _screen(w))
 
 
-ABORT_PROG = (
-    "#include <stdlib.h>\n"
-    "int main(void)\n"
-    "{\n"
-    "  int x = 1;\n"
-    "  abort();\n"
-    "  return x;\n"
-    "}\n"
-)
-ABORT_LINE = 5              # abort();  the stop is inside libc, below it
-
-
-# @scenario SC-debug-01
-def test_a_signal_stop_inside_library_code_names_the_signal_and_keeps_gdb(
-        tmp_path):
-    """The program aborts: SIGABRT stops it in the C library, which has no
-    source.  A box names the signal, and after it the session is still
-    there.  (The mark does not move to the user's line that called abort():
-    no mark is placed for a stop with no source.)"""
-    _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), ABORT_PROG, filename="p.c",
-                    wait=1.5) as w:
-        w.key(CTRL_G, "r", delay=1.0)
-        assert _wait_for(w, lambda: _mark_line(w) == ABORT_LINE - 1,
-                         START_TIMEOUT_S), \
-            "the first Run should stop at the start of main:\n%s" \
-            % _screen(w)
-        w.key(CTRL_G, "r", delay=1.0)
-        assert _wait_for(w, lambda: "SIGABRT" in _screen(w),
-                         START_TIMEOUT_S), \
-            "a box should name the signal that stopped the program:\n%s" \
-            % _screen(w)
-        w.key("\r", delay=0.8)
-        assert w.alive() and _children(w, "gdb"), \
-            "the editor and gdb should still be there:\n%s" % _screen(w)
-
-
 JAVA_CALL_LINE = 7          # int y = sq(x);  in JAVA_PROG
 JAVA_CALLEE_LINE = 3        # return v * v;   in sq
 A68_CALL_LINE = 7           # INT y := sq (x);  in GOTO_A68
@@ -4168,6 +4131,12 @@ NOWIN_PROGRAMS = {
             "}\n", "lang": "java", "file": "P.java", "first": 3,
             "after": 5, "need": ("jdb", "javac"), "child": "jdb",
             "start_s": 25},
+    # a68g names no file in its stops: the source is opened again from the
+    # path it was started on.
+    "a68g": {"text": "INT y := 0;\ny := 1;\n" + program_gate.MARKER +
+             "\ny := 2;\nprint ((y, new line))\n",
+             "lang": "a68", "file": "p.a68", "first": 2, "after": 4,
+             "need": ("a68g",), "child": "a68g", "start_s": START_TIMEOUT_S},
 }
 
 
@@ -4219,6 +4188,56 @@ ABORT_PROG = (
     "}\n"
 )
 ABORT_LINE = 5              # abort();  the stop is inside libc, below it
+
+# A second thread stops the program: gdb's report then reads Thread 2 "p"
+# received signal ..., which the line interface used to take for no signal.
+THREAD_PROG = (
+    "#include <pthread.h>\n"
+    "#include <stdlib.h>\n"
+    "static void *run(void *a)\n"
+    "{\n"
+    "  %s\n"
+    "  return a;\n"
+    "}\n"
+    "int main(void)\n"
+    "{\n"
+    "  pthread_t t;\n"
+    "  pthread_create(&t, NULL, run, NULL);\n"
+    "  pthread_join(t, NULL);\n"
+    "  return 0;\n"
+    "}\n"
+)
+THREAD_SIGNAL_LINE = 5      # the line of the signal, in the thread
+THREAD_MAIN_LINE = 11       # pthread_create(...);  where Run first stops
+THREAD_SIGNALS = {"SIGSEGV": "*(volatile int *)0 = 1;", "SIGABRT": "abort();"}
+
+
+# @scenario SC-debug-01
+@pytest.mark.parametrize("signal_name", sorted(THREAD_SIGNALS))
+def test_a_signal_in_a_second_thread_is_named_and_marked(tmp_path,
+                                                          signal_name):
+    """The program's second thread dies of a signal: a box names it, the
+    session goes on and the mark is on the thread's own line (it said
+    "Program exited." with no box)."""
+    _need("gcc", "gdb")
+    text = THREAD_PROG % THREAD_SIGNALS[signal_name]
+    with WpeSession(str(tmp_path), text, filename="p.c", wait=1.5) as w:
+        _go_to_line(w, THREAD_MAIN_LINE)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == THREAD_MAIN_LINE,
+                         START_TIMEOUT_S), \
+            "Run should stop on line %d:\n%s" % (THREAD_MAIN_LINE, _screen(w))
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: signal_name in _screen(w),
+                         START_TIMEOUT_S), \
+            "a box should name %s:\n%s" % (signal_name, _screen(w))
+        w.key("\r", delay=0.8)
+        assert _wait_for(w, lambda: _mark_line(w) == THREAD_SIGNAL_LINE,
+                         STEP_TIMEOUT_S), \
+            "the mark should be on line %d (mark on %s):\n%s" \
+            % (THREAD_SIGNAL_LINE, _mark_line(w), _screen(w))
+        assert _children(w, "gdb"), "gdb should still run the session"
 
 
 # @scenario SC-debug-01

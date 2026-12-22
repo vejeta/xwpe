@@ -150,3 +150,4 @@ we_write.o fdopen 1 keep the write owner's one stream: the file a write goes to,
 # the owner of writing the user's text (we_write.c) copies and writes files
 # through descriptors; nothing it writes is a child's input.
 we_write.o write 2 keep the backup copy and restore, and the text writers, write the user's files
+we_dap.o wpe_fd_wait_for 1 keep e_dap_learn_adapter_exit, the line that says an adapter died waits on the loop for the child owner's end report, 2 s at most (E_DAP_EXIT_REPORT_MS)

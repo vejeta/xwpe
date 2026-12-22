@@ -111,7 +111,7 @@ SELFTEST=0
 ALLOW=
 ROOTS_OF=
 # The canaries the script plants: a count below it means one was removed.
-CANARIES_WANTED=28
+CANARIES_WANTED=29
 SRCDIR=${srcdir:-.}
 HERE=$(dirname "$0")
 BAD=1
@@ -136,7 +136,7 @@ work_dir callback-paints $BAD
 # The primitives that draw on the screen or flush it.
 PRIMS='e_schirm e_rep_win_tree ini_repaint e_switch_window e_refresh_editor_bars e_repaint_desk e_ed_rahmen e_firstl e_pr_str e_pr_uul e_pr_line e_zlsplt e_std_rahmen e_open_view e_close_view e_edit e_close_window e_pr_char e_pt_col e_refresh e_u_refresh e_pr_text e_put_cluster_cell'
 # The door: the first argument of these is a replay, not a callback.
-DOOR='wpe_paint_request wpe_paint_show'
+DOOR='wpe_paint_request wpe_paint_show e_d_paint_stop'
 # The key doors: the first argument is work that reads keys, which the owner
 # runs at the user's key and at the key loop's turn only (the turn's two
 # requests, the key gate, the editor's end).  It is neither a root nor an
@@ -679,6 +679,9 @@ static void cb(void *d) { wpe_paint_request(replay, 0, "x"); }
 void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
   canary showdoor silent 'static void replay(void *d) { e_schirm(0, 0); }
 static void cb(void *d) { wpe_paint_show(replay, 0, "x"); }
+void start(void) { wpe_timer_add(cb, 0); }'
+  canary stopdoor silent 'static void replay(void *d) { e_schirm(0, 0); }
+static void cb(void *d) { e_d_paint_stop(replay, 0, "x"); }
 void start(void) { wpe_timer_add(cb, 0); }'
   canary prototype silent 'static void planted_painter(void);
 void unrelated(void) { planted_painter(); }'
