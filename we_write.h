@@ -562,14 +562,14 @@ int wpe_write_unlink_at(int dirfd, const char *leaf);
     known digest in expect->old_text the write is refused the same way. */
 #define WPE_WRITE_OLD_TEXT_HELD 2
 
-/** wpe_write_save_text flag: the old text is copied to `<file>.bak` (t.c
-    becomes t.c.bak), or `<file>` and SIMPLE_BACKUP_SUFFIX when that is set,
-    and never to a Save's name (t.bak).  A file already at that name (anything:
-    a file of the user's, a folder, a link) is never removed or replaced: the
-    copy takes the first free `<name>.1`, `<name>.2` ... and o->bak_path names
-    the copy made.  For the copy an assistant's write
-    keeps because nothing else holds the text: no two files share it, and the
-    user's own t.bak is left alone. */
+/** wpe_write_save_text flag: the old text is copied to `<file>.ai-bak` (t.c
+    becomes t.c.ai-bak), always that ending, and never to a Save's name
+    (which always ends in .bak, so the two never meet).  A file already at
+    that name (anything: a file of the user's, a folder, a link) is never
+    removed or replaced: the copy takes the first free `<file>.2.ai-bak`,
+    `<file>.3.ai-bak` ... and o->bak_path names the copy made.  For the copy
+    an assistant's write keeps because nothing else holds the text: no two
+    files share it, and the user's own t.bak is left alone. */
 #define WPE_WRITE_BACKUP_WHOLE_NAME 4
 
 /** wpe_write_save_text flag: the copy is the only file that will hold the old
@@ -621,8 +621,8 @@ WPE_WRITE_RESULT int wpe_write_save_text_ask(const char *path, const char *text,
     holds a text that must not be replaced, and can note the editor's own copy
     so the review never lists it.  Under WPE_WRITE_OLD_TEXT_HELD the name is
     the editor's own (WPE_OWN_FMT_OLD, pid and the file's own name, in the
-    file's folder); under WPE_WRITE_BACKUP_WHOLE_NAME `<file>.bak`, or
-    `<file>` and SIMPLE_BACKUP_SUFFIX; otherwise a Save's `.bak`.  A Save's
+    file's folder); under WPE_WRITE_BACKUP_WHOLE_NAME `<file>.ai-bak`;
+    otherwise a Save's `.bak`.  A Save's
     name can be @path itself (a file called t.bak): that write makes no copy. */
 int wpe_write_backup_name(const char *path, int flags, char *out, size_t n);
 

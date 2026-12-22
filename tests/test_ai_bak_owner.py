@@ -1,8 +1,8 @@
-"""AI assistant -- the .bak an assistant write leaves, decided by where the old text is held.
+"""AI assistant -- the .ai-bak an assistant write leaves, decided by where the old text is held.
 
-An assistant write over a text the checkpoint (or the run's own last write) holds leaves no .bak
-and touches none.  A write over a text nothing else holds keeps it in `<file>.bak` (t.c becomes
-t.c.bak, never the t.bak of F2): the pane says where once, the review row of the file names the
+An assistant write over a text the checkpoint (or the run's own last write) holds leaves no copy
+and touches none.  A write over a text nothing else holds keeps it in `<file>.ai-bak` (t.c becomes
+t.c.ai-bak, never the t.bak of F2, which always ends in .bak): the pane says where once, the review row of the file names the
 copy, `r` and the review leave it alone, the run never writes onto it, and a write that cannot
 keep it is refused.
 
@@ -71,7 +71,7 @@ def _seed(tmp_path, workspace, files):
 @pytest.mark.parametrize("workspace", WORKSPACES)
 def test_a_user_edit_made_during_the_run_is_kept_in_u_c_bak_and_the_users_own_bak_stays(tmp_path, workspace):
     """u.c is edited on disk while the run's command waits, then the run writes it.  The text nobody else holds
-    is in u.c.bak (the name of the file and `.bak`), not in the u.bak of F2: the user's own u.bak is as it was.
+    is in u.c.ai-bak (the name of the file and `.ai-bak`), not in the u.bak of F2: the user's own u.bak is as it was.
     The pane says where the text is, the review row of u.c names the copy, `r` leaves the copy alone and the
     review does not list it.
 
@@ -81,24 +81,24 @@ def test_a_user_edit_made_during_the_run_is_kept_in_u_c_bak_and_the_users_own_ba
     with _auto_run(tmp_path, workspace, reply, prepare=_seed(tmp_path, workspace, {"u.c": ORIG, "u.bak": USERS_OWN_BAK}),
                    during=_edit_during([(u, USER_EDIT)])) as (s, t, trace):
         assert u.read_text() == "TEXT THE ASSISTANT WROTE\n", "the run did not write u.c"
-        kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
+        kept = (tmp_path / "u.c.ai-bak").read_text() if (tmp_path / "u.c.ai-bak").exists() else None
         own = (tmp_path / "u.bak").read_text() if (tmp_path / "u.bak").exists() else None
-        pane = _pane(s, ["u.c.bak"])
+        pane = _pane(s, ["u.c.ai-bak"])
         rows = _messages(s)
         _revert_all(s, trace)
         after = _messages(s)
-    assert kept == USER_EDIT, "the user's edit is in no file: u.c.bak is %r" % kept
+    assert kept == USER_EDIT, "the user's edit is in no file: u.c.ai-bak is %r" % kept
     assert own == USERS_OWN_BAK, "the user's own u.bak was changed: %r" % own
-    assert "u.c.bak" in pane.replace("\n", ""), "the pane does not say where the edit is:\n" + pane
-    assert "(kept: u.c.bak)" in rows, "the review row names no copy:\n" + rows
-    assert (tmp_path / "u.c.bak").read_text() == USER_EDIT, "r changed the kept copy"
-    assert "u.c.bak:" not in after, "the review lists the copy as a file of the run:\n" + after
+    assert "u.c.ai-bak" in pane.replace("\n", ""), "the pane does not say where the edit is:\n" + pane
+    assert "(kept: u.c.ai-bak)" in rows, "the review row names no copy:\n" + rows
+    assert (tmp_path / "u.c.ai-bak").read_text() == USER_EDIT, "r changed the kept copy"
+    assert "u.c.ai-bak:" not in after, "the review lists the copy as a file of the run:\n" + after
 
 
 # @scenario SC-bak-owner-T02
 @pytest.mark.parametrize("workspace", WORKSPACES)
 def test_edit_then_write_then_write_keeps_the_edit(tmp_path, workspace):
-    """The user's edit goes to u.c.bak at the run's first write; the run's second write is over its own text, so
+    """The user's edit goes to u.c.ai-bak at the run's first write; the run's second write is over its own text, so
     it leaves that copy alone and the edit is still in a file.
 
     Red on 796a4514: the second write clears the copy and fills it with the run's own first text."""
@@ -107,17 +107,17 @@ def test_edit_then_write_then_write_keeps_the_edit(tmp_path, workspace):
     with _auto_run(tmp_path, workspace, reply, prepare=_seed(tmp_path, workspace, {"u.c": ORIG}),
                    during=_edit_during([(u, USER_EDIT)])) as (s, t, trace):
         assert u.read_text() == SECOND_TEXT, "the run did not write u.c twice"
-        kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
+        kept = (tmp_path / "u.c.ai-bak").read_text() if (tmp_path / "u.c.ai-bak").exists() else None
         left = _leftovers(tmp_path)
-    assert kept == USER_EDIT, "the user's edit is in no file after the second write: u.c.bak is %r" % kept
-    assert left == ["u.c.bak"], "the second write left another copy: %r" % left
+    assert kept == USER_EDIT, "the user's edit is in no file after the second write: u.c.ai-bak is %r" % kept
+    assert left == ["u.c.ai-bak"], "the second write left another copy: %r" % left
 
 
 # @scenario SC-bak-owner-T03
 @pytest.mark.parametrize("workspace", WORKSPACES)
 def test_two_edited_files_with_one_stem_each_keep_their_own_copy(tmp_path, workspace):
     """u.c and u.h are both edited by the user and both written by the run.  Each edit is in a file of its own
-    (u.c.bak, u.h.bak): the two names do not share a copy and nothing is in u.bak.
+    (u.c.ai-bak, u.h.ai-bak): the two names do not share a copy and nothing is in u.bak.
 
     Red on 796a4514: both copies are u.bak, the second replaced the first."""
     u, h = tmp_path / "u.c", tmp_path / "u.h"
@@ -126,7 +126,7 @@ def test_two_edited_files_with_one_stem_each_keep_their_own_copy(tmp_path, works
                    during=_edit_during([(u, USER_EDIT), (h, USER_EDIT_H)])) as (s, t, trace):
         assert u.read_text() == "TEXT THE ASSISTANT WROTE\n" and h.read_text() == "TEXT THE ASSISTANT WROTE\n"
         found = {n: (tmp_path / n).read_text() for n in _leftovers(tmp_path)}
-    assert found == {"u.c.bak": USER_EDIT, "u.h.bak": USER_EDIT_H}, "the edits are not each in a file: %r" % found
+    assert found == {"u.c.ai-bak": USER_EDIT, "u.h.ai-bak": USER_EDIT_H}, "the edits are not each in a file: %r" % found
 
 
 # @scenario SC-bak-owner-T04
@@ -151,16 +151,16 @@ def test_a_write_the_checkpoint_holds_leaves_the_users_own_bak_as_it_was(tmp_pat
 # @scenario SC-bak-owner-T05
 @pytest.mark.parametrize("workspace", WORKSPACES)
 def test_the_run_never_writes_onto_a_copy_it_kept(tmp_path, workspace):
-    """The run keeps the user's edit in u.c.bak, and the model then writes u.c.bak itself.  The write is refused
+    """The run keeps the user's edit in u.c.ai-bak, and the model then writes u.c.ai-bak itself.  The write is refused
     with a line that says which file's text the copy holds, and the copy is as it was.
 
-    Red on 796a4514: the write goes through (a Save of u.c.bak makes no copy of itself) and the edit is gone."""
+    Red on 796a4514: the write goes through (a Save of u.c.ai-bak makes no copy of itself) and the edit is gone."""
     u = tmp_path / "u.c"
-    reply = _turns(HOLD, _write("u.c"), _write("u.c.bak", "MODEL TEXT OVER THE COPY\n"))
+    reply = _turns(HOLD, _write("u.c"), _write("u.c.ai-bak", "MODEL TEXT OVER THE COPY\n"))
     with _auto_run(tmp_path, workspace, reply, prepare=_seed(tmp_path, workspace, {"u.c": ORIG}),
                    during=_edit_during([(u, USER_EDIT)])) as (s, t, trace):
         pane = _pane(s, ["holds your text of"])
-        kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
+        kept = (tmp_path / "u.c.ai-bak").read_text() if (tmp_path / "u.c.ai-bak").exists() else None
     assert kept == USER_EDIT, "the run wrote over the copy that holds the user's edit: %r" % kept
     assert "holds your text of" in pane.replace("\n", "") and "is not overwritten" in pane.replace("\n", ""), pane
 
@@ -182,7 +182,7 @@ def test_the_run_writing_twice_with_nobody_editing_leaves_no_copy_at_all(tmp_pat
 
 # @scenario SC-bak-owner-T07
 def test_a_file_the_checkpoint_cannot_copy_keeps_its_original_in_a_copy_through_two_writes(tmp_path):
-    """big.txt is over what a before image holds.  The first write keeps the original in big.txt.bak and the pane
+    """big.txt is over what a before image holds.  The first write keeps the original in big.txt.ai-bak and the pane
     says `r` cannot restore it; the second write is over the run's own text, so the copy is still the original.
 
     Red on 796a4514: the second write replaces the copy with the run's own first text."""
@@ -193,11 +193,11 @@ def test_a_file_the_checkpoint_cannot_copy_keeps_its_original_in_a_copy_through_
     with _auto_run(tmp_path, "snapshot", _turns(_write("big.txt", FIRST_TEXT), _write("big.txt", SECOND_TEXT)),
                    prepare=prepare) as (s, t, trace):
         pane = _pane(s, ["r cannot restore this file"])
-        kept = (tmp_path / "big.txt.bak").read_bytes() if (tmp_path / "big.txt.bak").exists() else None
+        kept = (tmp_path / "big.txt.ai-bak").read_bytes() if (tmp_path / "big.txt.ai-bak").exists() else None
         left = _leftovers(tmp_path)
     assert (tmp_path / "big.txt").read_text() == SECOND_TEXT, "the run did not write big.txt twice"
-    assert kept == big, "the original text of big.txt is not in big.txt.bak after two writes"
-    assert left == ["big.txt.bak"], "other copies are left: %r" % left
+    assert kept == big, "the original text of big.txt is not in big.txt.ai-bak after two writes"
+    assert left == ["big.txt.ai-bak"], "other copies are left: %r" % left
     assert "r cannot restore this file" in pane.replace("\n", ""), pane
 
 
@@ -317,24 +317,24 @@ def test_a_folder_at_the_own_copy_name_before_the_write_is_a_row_of_the_review(t
 
 
 NEW_TEXT_WROTE = "TEXT THE ASSISTANT WROTE\n"
-USERS_OWN_WHOLE = "the user's own hand copy, cp u.c u.c.bak\n"
+USERS_OWN_WHOLE = "the user's own hand copy, cp u.c u.c.ai-bak\n"
 
 
 # @scenario SC-bak-owner-T20
 @pytest.mark.parametrize("workspace", WORKSPACES)
-@pytest.mark.parametrize("suffix", [".bak", "~"])
+@pytest.mark.parametrize("suffix", [".ai-bak"])
 def test_the_users_own_whole_name_copy_is_never_replaced_the_edit_goes_to_the_numbered_copy(tmp_path, workspace, suffix):
-    """A file of the user's already stands at `u.c.bak` (or `u.c~` when SIMPLE_BACKUP_SUFFIX is `~`).  The user edits
-    u.c during the run and the run writes it: the edit is kept in the first free number (`u.c.bak.1`), the user's
-    own file is byte for byte as it was, the pane and the review row name the copy that was made, and `r` leaves
-    both alone.
+    """A file of the user's already stands at `u.c.ai-bak`.  The user edits u.c during the run and the run writes
+    it: the edit is kept in the first free number (`u.c.2.ai-bak`), the user's own file is byte for byte as it was,
+    the pane and the review row name the copy that was made, and `r` leaves both alone.  SIMPLE_BACKUP_SUFFIX
+    does not change the ending.
 
     Red on 916c4ed2: the user's file is deleted and the edit takes its name (data loss, in every cell)."""
     u = tmp_path / "u.c"
-    own, numbered = "u.c" + suffix, "u.c" + suffix + ".1"
+    own, numbered = "u.c" + suffix, "u.c.2" + suffix
     with _auto_run(tmp_path, workspace, _turns(HOLD, _write("u.c")),
                    prepare=_seed(tmp_path, workspace, {"u.c": ORIG, own: USERS_OWN_WHOLE}),
-                   env_extra={"SIMPLE_BACKUP_SUFFIX": suffix}, during=_edit_during([(u, USER_EDIT)])) as (s, t, trace):
+                   env_extra={"SIMPLE_BACKUP_SUFFIX": "~"}, during=_edit_during([(u, USER_EDIT)])) as (s, t, trace):
         pane = _pane(s, [numbered])
         rows = _messages(s)
         _revert_all(s, trace)
@@ -388,7 +388,7 @@ def test_a_file_at_the_own_copy_name_is_never_removed_and_the_write_goes_on(tmp_
 @pytest.mark.parametrize("workspace", WORKSPACES)
 def test_write_then_edit_then_write_keeps_the_edit(tmp_path, workspace):
     """The run writes u.c, the user edits it, the run writes it again: the second write is over a text nobody else
-    holds, so the edit is kept in u.c.bak.
+    holds, so the edit is kept in u.c.ai-bak.
 
     Red on 1a04d3bb (the second write replaced the copy with the run's own text)."""
     u = tmp_path / "u.c"
@@ -398,13 +398,13 @@ def test_write_then_edit_then_write_keeps_the_edit(tmp_path, workspace):
         left = {n: (tmp_path / n).read_text() for n in _leftovers(tmp_path)}
         written = u.read_text()
     assert written == SECOND_TEXT
-    assert left == {"u.c.bak": USER_EDIT}, left
+    assert left == {"u.c.ai-bak": USER_EDIT}, left
 
 
 # @scenario SC-bak-owner-T24
 def test_a_git_that_gives_no_text_keeps_a_copy_of_the_text_the_write_replaces(tmp_path):
     """git gives no text for p.txt (NOT_CHECKED): nothing is known to hold the old text, so the write keeps it in
-    p.txt.bak and the pane says the file could not be compared with the checkpoint.
+    p.txt.ai-bak and the pane says the file could not be compared with the checkpoint.
 
     Red under the mutation "NOT_CHECKED keeps no copy" (ws_write_keeps_copy)."""
     def prepare(t):
@@ -412,10 +412,10 @@ def test_a_git_that_gives_no_text_keeps_a_copy_of_the_text_the_write_replaces(tm
         _commit_all(tmp_path, "plain")
     with _auto_run(tmp_path, "git", _turns(_write("p.txt")), prepare=prepare, env_extra=unanswered("show")) as (s, t, trace):
         pane = _pane(s, ["could not be compared"])
-        kept = (tmp_path / "p.txt.bak").read_text() if (tmp_path / "p.txt.bak").exists() else None
+        kept = (tmp_path / "p.txt.ai-bak").read_text() if (tmp_path / "p.txt.ai-bak").exists() else None
         written = (tmp_path / "p.txt").read_text()
     assert written == NEW_TEXT_WROTE
-    assert kept == "one\ntwo\n", "the old text of p.txt is in no file: p.txt.bak is %r" % kept
+    assert kept == "one\ntwo\n", "the old text of p.txt is in no file: p.txt.ai-bak is %r" % kept
     assert "could not be compared with the checkpoint" in pane.replace("\n", ""), pane
 
 
@@ -428,7 +428,7 @@ USER_EDIT_2 = "int main(void){return 7; /* the user's second edit */}\n"
 @pytest.mark.parametrize("workspace", WORKSPACES)
 def test_two_edits_of_the_user_in_one_run_are_in_two_copies_and_the_review_row_names_both(tmp_path, workspace):
     """The user edits u.c, the run writes it, the user edits it again, the run writes it again: two texts that
-    nothing else holds, so two copies (u.c.bak, u.c.bak.1).  The review row names both, `r` leaves both, and the
+    nothing else holds, so two copies (u.c.ai-bak, u.c.2.ai-bak).  The review row names both, `r` leaves both, and the
     review lists neither.
 
     Red before this round: the row named only the first copy."""
@@ -448,7 +448,7 @@ def test_two_edits_of_the_user_in_one_run_are_in_two_copies_and_the_review_row_n
         _revert_all(s, trace)
         after = _messages(s)
         found = {n: (tmp_path / n).read_text() for n in _leftovers(tmp_path)}
-    assert found == {"u.c.bak": USER_EDIT, "u.c.bak.1": USER_EDIT_2}, found
-    # the Messages window is 80 columns wide: the row shows "(kept: u.c.bak, u.c." and the cut hides ".bak.1)"
-    assert "(kept: u.c.bak, u.c." in rows, "the review row does not name both copies:\n" + rows
-    assert "u.c.bak:" not in after and "u.c.bak.1:" not in after, after
+    assert found == {"u.c.ai-bak": USER_EDIT, "u.c.2.ai-bak": USER_EDIT_2}, found
+    # the Messages window is 80 columns wide: the row shows "(kept: u.c.ai-bak, u" and the cut hides the rest
+    assert "(kept: u.c.ai-bak, u" in rows, "the review row does not name both copies:\n" + rows
+    assert "u.c.ai-bak:" not in after and "u.c.2.ai-bak:" not in after, after

@@ -2888,7 +2888,7 @@ typedef struct {
  *
  * What the user gets: a write over a text the checkpoint or the run's own last write holds leaves
  * no `.bak` and touches none; a write over a text nothing else holds is a Save that must keep it
- * in `<file>.bak`, never in the `t.bak` of F2, and is refused when that copy cannot be made.  A
+ * in `<file>.ai-bak`, never in the `t.bak` of F2, and is refused when that copy cannot be made.  A
  * write that names a copy the run kept is refused.  A run with no checkpoint writes as a Save.
  */
 static void ws_write_plan(const char *real, const WpeWriteExpect *x, const WpeAiDoor *d, WsWritePlan *p)
@@ -3107,7 +3107,7 @@ int wpe_ai_signed_write_text(FENSTER *f, const char *real, const WpeWriteExpect 
  * What the user gains: an approved write is a Save, as the editor's own.  When
  * the checkpoint (or the run's own last write) holds the text the write
  * replaces, no .bak is left beside the file and none is touched; when nothing
- * else holds it, it is kept in `<file>.bak` (t.c becomes t.c.bak, never the
+ * else holds it, it is kept in `<file>.ai-bak` (t.c becomes t.c.ai-bak, never the
  * t.bak of F2), the pane says where once, and a write that cannot keep it is
  * refused.  The file keeps its inode, its other
  * names and its setuid, setgid and sticky bits, and a bit the system would not
@@ -3249,7 +3249,7 @@ static int ws_hosted_keep(FENSTER *f, const char *real, const WsWritePlan *plan,
  *
  * What the user gets: the same promise as for the editor's own tools.  A text the checkpoint or
  * the engine's own last write holds leaves no `.bak` and touches none; a text nothing else holds
- * (an edit of yours during the run, a file too large to copy) is kept in `<file>.bak` before the
+ * (an edit of yours during the run, a file too large to copy) is kept in `<file>.ai-bak` before the
  * engine writes, and the pane says where once.  The engine never writes onto a copy the run kept,
  * and when the copy cannot be made, or the user stops the question to git (Esc), it is told no with
  * the reason, not "Denied by the user".  Called inside the permission step, under its guard: git's

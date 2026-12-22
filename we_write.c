@@ -1265,22 +1265,19 @@ typedef enum {
 #define WRITE_COPY_FLAGS (WPE_WRITE_OLD_TEXT_HELD | WPE_WRITE_BACKUP_WHOLE_NAME | \
                           WPE_WRITE_BACKUP_REQUIRED)
 
-/** The suffix a whole-name copy gets when SIMPLE_BACKUP_SUFFIX is not set. */
-#define WRITE_WHOLE_NAME_SUFFIX ".bak"
+/** The ending of the copy the assistant or a hosted engine keeps of the user's
+    text: `t.c` is kept as `t.c.ai-bak`.  A Save's copy always ends in .bak
+    (WRITE_SAVE_BAK_SUFFIX), so no name of one is ever a name of the other,
+    whatever the file is called.  The one place the ending is spelled. */
+#define WRITE_WHOLE_NAME_SUFFIX ".ai-bak"
 
 /**
- * write_backup_suffix - The suffix of a whole-name copy.
- * Return: SIMPLE_BACKUP_SUFFIX when it is set and not empty, else ".bak".
- *
- * What the user gets: `t.c` is kept as `t.c.bak` (or `t.c~` for a user who
- * set the suffix to `~`), never as `t.bak`, which belongs to a Save.
+ * write_backup_suffix - The ending of the assistant's whole-name copy.
+ * Return: ".ai-bak", always: not SIMPLE_BACKUP_SUFFIX, which is the user's
+ * choice for the copy a Save keeps and could make the two meet.
  */
 static const char *write_backup_suffix(void)
 {
- const char *env = getenv("SIMPLE_BACKUP_SUFFIX");
-
- if (env != NULL && env[0] != '\0')
-  return(env);
  return(WRITE_WHOLE_NAME_SUFFIX);
 }
 
@@ -1318,32 +1315,64 @@ static int write_backup_name_own(const char *path, char *out, size_t n)
  return(0);
 }
 
+/** The ending of the copy a Save keeps.  The assistant's and the hosted
+    engine's copy ends in .ai-bak (WRITE_WHOLE_NAME_SUFFIX), so the two never
+    meet. */
+#define WRITE_SAVE_BAK_SUFFIX ".bak"
+
 /**
- * write_stem_is_shared - Does another file of the folder share this one's
- * name up to its last dot (a.c and a.h)?
- * @path: the file.
- * Return: 1 when one does, else 0 (also when the folder cannot be read).
- *
- * a.c and a.h would both keep their old text as a.bak, each replacing the
- * other's, so the copy would be a safety net for neither.
+ * write_stem_len - The length of the name a Save's copy is made from.
+ * @name: a file's name.
+ * Return: the bytes before its last dot, or all of it when it has no dot or
+ * is a dot file (t.c is t, Makefile is Makefile, .profile is .profile).
  */
-static int write_stem_is_shared(const char *path)
+static size_t write_stem_len(const char *name)
+{
+ const char *dot = strrchr(name, '.');
+
+ return((dot == NULL || dot == name) ? strlen(name) : (size_t)(dot - name));
+}
+
+/**
+ * write_is_copy_leaf - Is this name a copy a Save or the assistant keeps?
+ * @name: a name in the folder.
+ */
+static int write_is_copy_leaf(const char *name)
+{
+ size_t len = strlen(name);
+ size_t save = strlen(WRITE_SAVE_BAK_SUFFIX), whole = strlen(WRITE_WHOLE_NAME_SUFFIX);
+
+ return((len >= save && strcmp(name + len - save, WRITE_SAVE_BAK_SUFFIX) == 0) ||
+        (len >= whole && strcmp(name + len - whole, WRITE_WHOLE_NAME_SUFFIX) == 0));
+}
+
+/**
+ * write_save_names_collide - Would a Save of this file keep its copy under a
+ * name another file's Save makes too?
+ * @path: the file.
+ * Return: 1 when it must take the joined name (u_c.bak), else 0 (also when the
+ * folder cannot be read).
+ *
+ * Two files whose names are the same up to their last dot (a.c and a.h, README
+ * and README.md, Makefile and Makefile.in) would both keep their old text as
+ * a.bak, each replacing the other's, so the copy would be a safety net for
+ * neither.  A file with no ending beside files that have one keeps the plain
+ * name (README keeps README.bak) and the others take the joined one.
+ */
+static int write_save_names_collide(const char *path)
 {
  WpeReadAsk ask = WPE_READ_ASK_FOLDER("folder");
  WpeReadOutcome ro;
  char folder[WPE_PATH_SIZE];
  const char *leaf = strrchr(path, '/');
- const char *dot;
  size_t stem;
  struct dirent *e;
  DIR *d;
- int shared = 0;
+ int collide = 0, others_have_endings = 1, has_ending;
 
  leaf = (leaf != NULL ? leaf + 1 : path);
- dot = strrchr(leaf, '.');
- if (dot == NULL || dot == leaf)
-  return(0);
- stem = (size_t)(dot - leaf);
+ stem = write_stem_len(leaf);
+ has_ending = (stem < strlen(leaf));
  if (WPE_FMT_WHOLE(folder, "%.*s", (int)(leaf - path), path) != WPE_FMT_OK)
   return(0);
  if (leaf == path && WPE_FMT_WHOLE(folder, ".") != WPE_FMT_OK)
@@ -1351,17 +1380,19 @@ static int write_stem_is_shared(const char *path)
  d = wpe_read_folder(folder, &ask, &ro);
  if (d == NULL)
   return(0);
- while (!shared && (e = readdir(d)) != NULL)
-  shared = (strncmp(e->d_name, leaf, stem) == 0 && e->d_name[stem] == '.' &&
-            strcmp(e->d_name, leaf) != 0 && strcmp(e->d_name + stem, write_backup_suffix()) != 0 &&
-            strchr(e->d_name + stem + 1, '.') == NULL);   /* a.h, not a.c.bak or a.c.ESV */
+ while ((e = readdir(d)) != NULL)
+ {
+  if (strcmp(e->d_name, leaf) == 0 || write_is_copy_leaf(e->d_name))
+   continue;
+  if (write_stem_len(e->d_name) != stem || strncmp(e->d_name, leaf, stem) != 0)
+   continue;
+  collide = 1;
+  if (write_stem_len(e->d_name) == strlen(e->d_name))
+   others_have_endings = 0;
+ }
  closedir(d);
- return(shared);
+ return(collide && (has_ending || !others_have_endings));
 }
-
-/** The ending of the copy a Save keeps (never SIMPLE_BACKUP_SUFFIX, which is the
-    assistant's and the hosted engine's whole-name copy). */
-#define WRITE_SAVE_BAK_SUFFIX ".bak"
 /** How many underscores a joined name may be padded with before a Save gives up. */
 #define WRITE_JOINED_PAD_MAX 36
 
@@ -1377,8 +1408,7 @@ static int write_name_claims(const char *entry, const char *want, size_t want_le
  size_t elen = strlen(entry), stem, ext_len, k;
  const char *dot = strrchr(entry, '.');
 
- if (elen >= strlen(WRITE_SAVE_BAK_SUFFIX) &&
-     strcmp(entry + elen - strlen(WRITE_SAVE_BAK_SUFFIX), WRITE_SAVE_BAK_SUFFIX) == 0)
+ if (write_is_copy_leaf(entry))
   return(0);
  stem = (dot == NULL || dot == entry) ? elen : (size_t)(dot - entry);
  if (stem == want_len && strncmp(entry, want, stem) == 0)
@@ -1427,8 +1457,9 @@ static int write_joined_free(const char *folder, const char *leaf, const char *w
  * that is really called u_c.x keeps its own u_c.bak: when another file claims
  * the name the next form, with an underscore more, is used, so a copy is
  * never put over one that is not of this file.  This is the Save's name only:
- * the whole name with .bak (u.c.bak) is the assistant's and the hosted
- * engine's (write_backup_name_whole), and the two sets never meet.
+ * the whole name with .ai-bak (u.c.ai-bak) is the assistant's and the hosted
+ * engine's (write_backup_name_whole), and the two sets never meet: a Save's
+ * name ends in .bak, the other in .ai-bak.
  */
 static int write_backup_name_joined(const char *path, char *out, size_t n)
 {
@@ -1467,14 +1498,22 @@ static int write_backup_name_joined(const char *path, char *out, size_t n)
  */
 static int write_backup_name_save(const char *path, char *out, size_t n)
 {
- char *bak;
+ char *bak = e_bakfilename((char *)path);
+ size_t len;
  int err = 0;
 
- if (write_stem_is_shared(path))
-  return(write_backup_name_joined(path, out, n));
- bak = e_bakfilename((char *)path);
  if (bak == NULL)
   return(ENOMEM);
+ len = strlen(bak);
+ /* A user's own SIMPLE_BACKUP_SUFFIX names every copy by adding it to the whole
+    name, so two files cannot meet; the plain .bak name can. */
+ if (len >= strlen(WRITE_SAVE_BAK_SUFFIX) &&
+     strcmp(bak + len - strlen(WRITE_SAVE_BAK_SUFFIX), WRITE_SAVE_BAK_SUFFIX) == 0 &&
+     write_save_names_collide(path))
+ {
+  FREE(bak);
+  return(write_backup_name_joined(path, out, n));
+ }
  if (wpe_fmt_whole(out, n, "%s", bak) != WPE_FMT_OK)
   err = ENAMETOOLONG;
  FREE(bak);
@@ -1668,6 +1707,7 @@ static int write_backup_create_new(const char *name)
 static int write_backup_create_numbered(char *bak, size_t n, WpeWriteOutcome *o)
 {
  char base[WPE_PATH_SIZE];
+ size_t len;
  int i, fd;
 
  if (WPE_FMT_WHOLE(base, "%s", bak) != WPE_FMT_OK)
@@ -1675,9 +1715,14 @@ static int write_backup_create_numbered(char *bak, size_t n, WpeWriteOutcome *o)
   o->backup_err = ENAMETOOLONG;
   return(-1);
  }
+ /* the number goes before the ending: u.c.ai-bak, u.c.2.ai-bak, u.c.3.ai-bak */
+ len = strlen(base);
+ if (len >= strlen(WRITE_WHOLE_NAME_SUFFIX) &&
+     strcmp(base + len - strlen(WRITE_WHOLE_NAME_SUFFIX), WRITE_WHOLE_NAME_SUFFIX) == 0)
+  base[len - strlen(WRITE_WHOLE_NAME_SUFFIX)] = '\0';
  for (i = 0; i < WRITE_NUMBERED_MAX; i++)
  {
-  if (i > 0 && wpe_fmt_whole(bak, n, "%s.%d", base, i) != WPE_FMT_OK)
+  if (i > 0 && wpe_fmt_whole(bak, n, "%s.%d%s", base, i + 1, WRITE_WHOLE_NAME_SUFFIX) != WPE_FMT_OK)
   {
    o->backup_err = ENAMETOOLONG;
    return(-1);

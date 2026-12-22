@@ -1426,7 +1426,7 @@ static CkKept *ck_kept_make(WpeCkRecord *r)
 
 /**
  * wpe_ckrec_kept_row_note_of - The words a review row adds for every copy kept of a file's old text.
- * @r: the record; @path: a file as the review names it; @out/@n: receive " (kept: u.c.bak, u.c.bak.1)".
+ * @r: the record; @path: a file as the review names it; @out/@n: receive " (kept: u.c.ai-bak, u.c.2.ai-bak)".
  * Return: the bytes written, 0 (and @out empty) when no copy was kept of the file.
  *
  * What the user gets: at the moment of pressing `r` the row names EVERY copy of text of that file the

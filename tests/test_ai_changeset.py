@@ -1354,7 +1354,7 @@ def test_an_agent_write_leaves_no_bak_and_the_revert_restores_the_text(tmp_path,
         assert "changeset n=1" in txt, "the review lists more than the one file:\n" + txt
         _revert_all(s, trace)
     assert t.read_text() == ORIG, "r did not restore the old text"
-    assert not (tmp_path / "t.bak").exists() and not (tmp_path / "t.c.bak").exists(), "the revert left a .bak"
+    assert not (tmp_path / "t.bak").exists() and not (tmp_path / "t.c.ai-bak").exists(), "the revert left a copy"
 
 
 # @scenario SC-write-owner-H2a-10

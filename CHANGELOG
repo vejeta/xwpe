@@ -2542,12 +2542,22 @@ Changes
   last text; each now gets its own (Noname.ESV, Noname.2.ESV, Noname.3.ESV)
   and the report names them all.  Rows: tests/test_editor_end_changed.py.
 
+* The copy the assistant or a hosted engine keeps of your text now ends in
+  .ai-bak (t.c.ai-bak, and t.c.2.ai-bak when that name stands), and the copy
+  a save keeps always ends in .bak, so no name of one can be a name of the
+  other, whatever the file is called.  Before, a save of u.c with u.h
+  beside it, of Makefile beside Makefile.in, of config.h beside config.h.in,
+  of README beside README.md, of .profile or of a.c beside a.c.orig could
+  write the very name the assistant had kept your edit in, and the edit was
+  in no file.  SIMPLE_BACKUP_SUFFIX changes the copy of a save only.  Copies
+  an older version left as u.c.bak stay where they are and the review still
+  finds them.
 * a.c and a.h shared one a.bak, so each save replaced the other's copy of the
   old text.  A file that shares its name up to the last dot with another file
-  of the folder now keeps its old text as a_c.bak (the stem, an underscore
-  and the ending), never as a.c.bak, which is the assistant's copy of your
-  text and which a save of yours had replaced.  When another file claims
-  the name (a file called a_c.x) the next form, a_c_.bak, is used.  A copy
+  of the folder (or a file with no ending beside one that has it, or a dot
+  file) now keeps its old text as a_c.bak (the stem, an underscore and the
+  ending); the file with no ending keeps the plain name.  When another file
+  claims the name (a file called a_c.x) the next form, a_c_.bak, is used.  A copy
   an older xwpe left as a.bak stays where it is.  A window's record of a
   file it saved is a digest of the bytes it wrote, taken as they were
   written and never read back, so a line another program adds right after

@@ -41,15 +41,15 @@ def test_a_file_sharing_its_stem_keeps_its_old_text_joined_with_an_underscore(tm
 
 # @scenario SC-editor-end-50
 def test_a_save_never_replaces_the_assistants_copy(tmp_path):
-    """u.c and u.h, and u.c.bak is the copy of the user's text the assistant
-    kept: F2 on u.c keeps its old text in u_c.bak and leaves u.c.bak as it is."""
+    """u.c and u.h, and u.c.ai-bak is the copy of the user's text the assistant
+    kept: F2 on u.c keeps its old text in u_c.bak and leaves u.c.ai-bak as it is."""
     (tmp_path / "u.c").write_text("old c\n")
     (tmp_path / "u.h").write_text("old h\n")
-    (tmp_path / "u.c.bak").write_text("the user's edit the assistant kept\n")
+    (tmp_path / "u.c.ai-bak").write_text("the user's edit the assistant kept\n")
     with WpeSession(str(tmp_path), "old c\n", filename="u.c", wait=1.5, cols=100) as w:
         w.key("X", delay=0.4)
         w.saved_text(F2, lands=True, delay=1.0, path=str(tmp_path / "u.c"))
-    assert _read(tmp_path / "u.c.bak") == "the user's edit the assistant kept\n"
+    assert _read(tmp_path / "u.c.ai-bak") == "the user's edit the assistant kept\n"
     assert _read(tmp_path / "u_c.bak") == "old c\n", sorted(os.listdir(str(tmp_path)))
 
 
@@ -66,6 +66,29 @@ def test_a_name_that_is_another_files_copy_is_not_taken(tmp_path):
         w.saved_text(F2, lands=True, delay=1.0, path=str(tmp_path / "a.c"))
     assert _read(tmp_path / "a_c.bak") == "a_c.x's copy\n"
     assert _read(tmp_path / "a_c_.bak") == "old c\n", sorted(os.listdir(str(tmp_path)))
+
+
+TWO_NAMES = [("Makefile", "Makefile.in"), ("README", "README.md"), (".profile", ".profile.old"),
+             ("a.c", "a.c.orig"), ("config.h", "config.h.in"), ("t.tar.gz", "t.tar.zip")]
+
+
+# @scenario SC-editor-end-52
+@pytest.mark.parametrize("first,second", TWO_NAMES, ids=["-".join(p) for p in TWO_NAMES])
+def test_two_saves_never_share_a_copy_whatever_the_names(tmp_path, first, second):
+    """Two files, each saved once: the old text of each is in a .bak of its own.
+    Makefile and Makefile.in, README and README.md, .profile and .profile.old
+    both made Makefile.bak style names that were the same."""
+    old_first, old_second = "old first\n", "old second\n"
+    (tmp_path / first).write_text(old_first)
+    (tmp_path / second).write_text(old_second)
+    with WpeSession(str(tmp_path), old_first, filename=first, args=(second,), wait=1.5, cols=100) as w:
+        w.key("X", delay=0.4)
+        w.saved_text(F2, lands=True, delay=1.0, path=str(tmp_path / first))
+        w.key("\0331", delay=0.5)
+        w.key("Y", delay=0.4)
+        w.saved_text(F2, lands=True, delay=1.0, path=str(tmp_path / second))
+    copies = sorted(_read(tmp_path / n) for n in os.listdir(str(tmp_path)) if n.endswith(".bak"))
+    assert copies == sorted([old_first, old_second]), (copies, sorted(os.listdir(str(tmp_path))))
 
 
 # @scenario SC-editor-end-49

@@ -7119,7 +7119,7 @@ static void test_a_held_write_leaves_the_users_bak_and_makes_no_copy(void)
  make_dir();
  put_file("t.c", "old\n", 0644);
  put_file("t.bak", "the user's own last Save\n", 0644);
- put_file("t.c.bak", "kept earlier\n", 0644);
+ put_file("t.c.ai-bak", "kept earlier\n", 0644);
  held = held_text("old\n");
  path_of(p, sizeof p, "t.c");
  chk_int("written", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_NOFOLLOW | WPE_WRITE_OLD_TEXT_HELD,
@@ -7128,8 +7128,8 @@ static void test_a_held_write_leaves_the_users_bak_and_makes_no_copy(void)
  chk_has("the new text is on disk", get_file("t.c", buf, sizeof buf), "new\n");
  chk_int("t.bak is the user's, byte for byte",
          strcmp(get_file("t.bak", buf, sizeof buf), "the user's own last Save\n"), 0);
- chk_int("t.c.bak is as it was",
-         strcmp(get_file("t.c.bak", buf, sizeof buf), "kept earlier\n"), 0);
+ chk_int("t.c.ai-bak is as it was",
+         strcmp(get_file("t.c.ai-bak", buf, sizeof buf), "kept earlier\n"), 0);
  chk_int("no safety copy is left", held_copies_in_dir(), 0);
  chk_int("the outcome names no copy", o.bak_path[0], 0);
  chk_int("no refusal", o.old_text_changed, 0);
@@ -7145,14 +7145,14 @@ static void test_a_held_write_with_the_whole_name_flag_still_leaves_both_names(v
 
  make_dir();
  put_file("t.c", "old\n", 0644);
- put_file("t.c.bak", "kept earlier\n", 0644);
+ put_file("t.c.ai-bak", "kept earlier\n", 0644);
  held = held_text("old\n");
  path_of(p, sizeof p, "t.c");
  chk_int("written", wpe_write_save_text(p, "new\n", NULL,
                                         WPE_WRITE_OLD_TEXT_HELD | WPE_WRITE_BACKUP_WHOLE_NAME,
                                         &held, &o), 0);
- chk_int("t.c.bak is as it was",
-         strcmp(get_file("t.c.bak", buf, sizeof buf), "kept earlier\n"), 0);
+ chk_int("t.c.ai-bak is as it was",
+         strcmp(get_file("t.c.ai-bak", buf, sizeof buf), "kept earlier\n"), 0);
  chk_int("t.bak was not made", mode_of("t.bak"), -1);
  chk_int("no safety copy is left", held_copies_in_dir(), 0);
 }
@@ -7174,13 +7174,13 @@ static void test_the_safety_copy_of_a_held_text_has_the_editors_own_name(void)
  path_of(want, sizeof want, "t.bak");
  chk_int("a Save keeps t.bak", strcmp(name, want), 0);
  chk_int("the whole name", wpe_write_backup_name(p, WPE_WRITE_BACKUP_WHOLE_NAME, name, sizeof name), 0);
- path_of(want, sizeof want, "t.c.bak");
- chk_int("t.c becomes t.c.bak", strcmp(name, want), 0);
+ path_of(want, sizeof want, "t.c.ai-bak");
+ chk_int("t.c becomes t.c.ai-bak", strcmp(name, want), 0);
  setenv("SIMPLE_BACKUP_SUFFIX", "~", 1);
  chk_int("the whole name with a suffix", wpe_write_backup_name(p, WPE_WRITE_BACKUP_WHOLE_NAME, name, sizeof name), 0);
  unsetenv("SIMPLE_BACKUP_SUFFIX");
- path_of(want, sizeof want, "t.c~");
- chk_int("SIMPLE_BACKUP_SUFFIX is honoured", strcmp(name, want), 0);
+ path_of(want, sizeof want, "t.c.ai-bak");
+ chk_int("SIMPLE_BACKUP_SUFFIX does not change the assistant's ending", strcmp(name, want), 0);
  chk_int("a name that cannot fit is refused",
          wpe_write_backup_name(p, WPE_WRITE_BACKUP_WHOLE_NAME, name, 8), ENAMETOOLONG);
  chk_int("and the buffer is empty then", name[0], 0);
@@ -7202,11 +7202,45 @@ static void save_and_whole_leaf(const char *name, char *save, char *whole, size_
  snprintf(whole, n, "%s", slash ? slash + 1 : got);
 }
 
+/* The names of a folder's files, each with the Save's copy and the whole-name
+   copy it would keep, put through one check: every Save name ends in .bak,
+   every whole name in .ai-bak, and no name is any other's, whatever the files
+   are called. */
+static void chk_copy_names_of(const char *const *names, int count)
+{
+ char save[16][256], whole[16][256];
+ int i, j;
+ size_t len;
+
+ for (i = 0; i < count; i++)
+ {
+  put_file(names[i], "x\n", 0644);
+ }
+ for (i = 0; i < count; i++)
+  save_and_whole_leaf(names[i], save[i], whole[i], sizeof save[i]);
+ for (i = 0; i < count; i++)
+ {
+  len = strlen(save[i]);
+  chk_int("a Save's copy ends in .bak", len >= 4 && strcmp(save[i] + len - 4, ".bak") == 0, 1);
+  len = strlen(whole[i]);
+  chk_int("the assistant's copy ends in .ai-bak", len >= 7 && strcmp(whole[i] + len - 7, ".ai-bak") == 0, 1);
+  for (j = 0; j < count; j++)
+  {
+   if (i != j)
+   {
+    chk_int("no two Save copies are one", strcmp(save[i], save[j]) == 0, 0);
+    chk_int("no two whole-name copies are one", strcmp(whole[i], whole[j]) == 0, 0);
+   }
+   chk_int("no Save copy is a whole-name copy", strcmp(save[i], whole[j]) == 0, 0);
+  }
+ }
+}
+
 /* @scenario SC-bak-owner-W1d: a file whose stem another file shares keeps its
    Save copy as stem_ending.bak (u.c is u_c.bak, u.h u_h.bak); the whole name
-   with .bak (u.c.bak) is the assistant's alone, and the two sets never meet,
-   whatever the names: a file really called a_c.x keeps its own a_c.bak and a.c
-   takes the next form. */
+   with .ai-bak (u.c.ai-bak) is the assistant's alone, and the two sets never
+   meet, whatever the names: a file really called a_c.x keeps its own a_c.bak
+   and a.c takes the next form. */
 static void test_a_shared_stem_save_copy_never_meets_the_whole_name_copy(void)
 {
  char save[256], whole[256], other_save[256], other_whole[256];
@@ -7216,7 +7250,7 @@ static void test_a_shared_stem_save_copy_never_meets_the_whole_name_copy(void)
  put_file("u.h", "h\n", 0644);
  save_and_whole_leaf("u.c", save, whole, sizeof save);
  chk_has("u.c keeps u_c.bak", save, "u_c.bak");
- chk_has("the assistant keeps u.c.bak", whole, "u.c.bak");
+ chk_has("the assistant keeps u.c.ai-bak", whole, "u.c.ai-bak");
  save_and_whole_leaf("u.h", other_save, other_whole, sizeof other_save);
  chk_has("u.h keeps u_h.bak", other_save, "u_h.bak");
  chk_int("no Save name is a whole name", strcmp(save, other_whole) == 0 || strcmp(other_save, whole) == 0 ||
@@ -7238,6 +7272,14 @@ static void test_a_shared_stem_save_copy_never_meets_the_whole_name_copy(void)
  save_and_whole_leaf("a_c.x", other_save, other_whole, sizeof other_save);
  chk_has("a_c.x keeps a_c.bak", other_save, "a_c.bak");
  chk_int("the two never meet", strcmp(save, other_save) == 0, 0);
+ {
+  static const char *const names[] = { "Makefile", "Makefile.in", "config.h", "config.h.in", ".profile",
+                                       ".profile.old", "a.c", "a.c.orig", "a.h", "README", "README.md",
+                                       "u.c", "u.h", "t.tar.gz", "t.tar.zip" };
+
+  make_dir();
+  chk_copy_names_of(names, (int)(sizeof names / sizeof names[0]));
+ }
 }
 
 /* @scenario SC-write-owner-F-20: the digest a window keeps of a file it saved
@@ -7433,17 +7475,17 @@ static void test_a_whole_name_copy_takes_the_first_free_number(void)
 
  make_dir();
  put_file("t.c", "old\n", 0644);
- put_file("t.c.bak", "the user's own\n", 0644);
+ put_file("t.c.ai-bak", "the user's own\n", 0644);
  path_of(p, sizeof p, "t.c");
  chk_int("written", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
- chk_int("the user's file is as it was", strcmp(get_file("t.c.bak", buf, sizeof buf), "the user's own\n"), 0);
- chk_int("the copy is the first number", strcmp(get_file("t.c.bak.1", buf, sizeof buf), "old\n"), 0);
- path_of(q, sizeof q, "t.c.bak.1");
+ chk_int("the user's file is as it was", strcmp(get_file("t.c.ai-bak", buf, sizeof buf), "the user's own\n"), 0);
+ chk_int("the copy is the first number", strcmp(get_file("t.c.2.ai-bak", buf, sizeof buf), "old\n"), 0);
+ path_of(q, sizeof q, "t.c.2.ai-bak");
  chk_int("the outcome names it", strcmp(o.bak_path, q), 0);
  put_file("t.c", "older\n", 0644);
  chk_int("written again", wpe_write_save_text(p, "newer\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
- chk_int("the first copy is as it was", strcmp(get_file("t.c.bak.1", buf, sizeof buf), "old\n"), 0);
- chk_int("the next copy is the next number", strcmp(get_file("t.c.bak.2", buf, sizeof buf), "older\n"), 0);
+ chk_int("the first copy is as it was", strcmp(get_file("t.c.2.ai-bak", buf, sizeof buf), "old\n"), 0);
+ chk_int("the next copy is the next number", strcmp(get_file("t.c.3.ai-bak", buf, sizeof buf), "older\n"), 0);
 }
 
 /* @scenario SC-bak-owner-W3: a held write that fails halfway leaves the file
@@ -7564,9 +7606,9 @@ static void test_keeping_the_old_text_copies_the_file_and_changes_nothing_else(v
  path_of(p, sizeof p, "t.c");
  chk_int("kept under the whole name", wpe_write_keep_old_text(p, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
  chk_int("status", o.status, WPE_WRITE_WRITTEN);
- chk_has("the copy is named", o.bak_path, "t.c.bak");
- chk_int("t.c.bak holds the file", strcmp(get_file("t.c.bak", buf, sizeof buf), "old\n"), 0);
- chk_int("it has the file's mode", mode_of("t.c.bak"), 0640);
+ chk_has("the copy is named", o.bak_path, "t.c.ai-bak");
+ chk_int("t.c.ai-bak holds the file", strcmp(get_file("t.c.ai-bak", buf, sizeof buf), "old\n"), 0);
+ chk_int("it has the file's mode", mode_of("t.c.ai-bak"), 0640);
  chk_int("t.c is unchanged", strcmp(get_file("t.c", buf, sizeof buf), "old\n"), 0);
  chk_int("t.bak is untouched",
          strcmp(get_file("t.bak", buf, sizeof buf), "the user's own last Save\n"), 0);
@@ -7589,7 +7631,7 @@ static void test_keeping_the_old_text_of_nothing_or_of_another_file(void)
  chk_int("no file: nothing to keep", wpe_write_keep_old_text(p, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
  chk_int("status", o.status, WPE_WRITE_WRITTEN);
  chk_int("no copy named", o.bak_path[0], 0);
- chk_int("no copy made", mode_of("t.c.bak"), -1);
+ chk_int("no copy made", mode_of("t.c.ai-bak"), -1);
  chk_int("and the file was not made", mode_of("t.c"), -1);
  put_file("t.c", "old\n", 0644);
  look = look_at("t.c");
@@ -7600,7 +7642,7 @@ static void test_keeping_the_old_text_of_nothing_or_of_another_file(void)
  chk_int("a file that took the name since the look is refused",
          wpe_write_keep_old_text(p, WPE_WRITE_BACKUP_WHOLE_NAME, &look, &o), -1);
  chk_int("swapped", o.swapped, 1);
- chk_int("no copy of the other file", mode_of("t.c.bak"), -1);
+ chk_int("no copy of the other file", mode_of("t.c.ai-bak"), -1);
  chk_has("it is as it was", get_file("t.c", buf, sizeof buf), "swapped in\n");
 }
 
@@ -7616,8 +7658,8 @@ static void test_a_kept_copy_takes_the_whole_name_and_leaves_the_users_bak(void)
  put_file("t.bak", "the user's own last Save\n", 0644);
  path_of(p, sizeof p, "t.c");
  chk_int("written", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
- chk_int("t.c.bak holds the old text", strcmp(get_file("t.c.bak", buf, sizeof buf), "old\n"), 0);
- chk_int("the outcome names it", strcmp(o.bak_path + strlen(o.bak_path) - 7, "t.c.bak"), 0);
+ chk_int("t.c.ai-bak holds the old text", strcmp(get_file("t.c.ai-bak", buf, sizeof buf), "old\n"), 0);
+ chk_int("the outcome names it", strcmp(o.bak_path + strlen(o.bak_path) - 10, "t.c.ai-bak"), 0);
  chk_int("t.bak is the user's", strcmp(get_file("t.bak", buf, sizeof buf), "the user's own last Save\n"), 0);
  chk_int("the copy stays", held_copies_in_dir(), 0);
 }
@@ -7637,10 +7679,10 @@ static void test_a_file_named_like_a_copy_gets_a_whole_name_copy(void)
  chk_int("no copy", o.bak_path[0], 0);
  put_file("x.bak", "old\n", 0644);
  chk_int("written", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
- chk_int("x.bak.bak holds the old text", strcmp(get_file("x.bak.bak", buf, sizeof buf), "old\n"), 0);
+ chk_int("x.bak.ai-bak holds the old text", strcmp(get_file("x.bak.ai-bak", buf, sizeof buf), "old\n"), 0);
 }
 
-/* @scenario SC-bak-owner-N3: SIMPLE_BACKUP_SUFFIX is honoured by the whole name. */
+/* @scenario SC-bak-owner-N3: SIMPLE_BACKUP_SUFFIX does not change the whole name's ending. */
 static void test_the_whole_name_honours_the_backup_suffix(void)
 {
  WpeWriteOutcome o;
@@ -7652,8 +7694,8 @@ static void test_the_whole_name_honours_the_backup_suffix(void)
  setenv("SIMPLE_BACKUP_SUFFIX", "~", 1);
  chk_int("written", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, NULL, &o), 0);
  unsetenv("SIMPLE_BACKUP_SUFFIX");
- chk_int("t.c~ holds the old text", strcmp(get_file("t.c~", buf, sizeof buf), "old\n"), 0);
- chk_int("there is no t.c.bak", mode_of("t.c.bak"), -1);
+ chk_int("t.c.ai-bak holds the old text", strcmp(get_file("t.c.ai-bak", buf, sizeof buf), "old\n"), 0);
+ chk_int("there is no t.c~", mode_of("t.c~"), -1);
 }
 
 /* @scenario SC-bak-owner-C6: a name the caller's record says holds a copy it
@@ -7665,15 +7707,15 @@ static void test_a_write_to_a_kept_copy_is_refused(void)
  char p[512], buf[256], say[WPE_WRITE_SENTENCE_MAX];
 
  make_dir();
- put_file("t.c.bak", "the user's edit\n", 0644);
- path_of(p, sizeof p, "t.c.bak");
+ put_file("t.c.ai-bak", "the user's edit\n", 0644);
+ path_of(p, sizeof p, "t.c.ai-bak");
  held = held_text("");
  held.target_is_kept_copy = 1;
  chk_int("refused", wpe_write_save_text(p, "model text\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME, &held, &o), -1);
  chk_int("FAILED", o.status, WPE_WRITE_FAILED);
  chk_int("says it is a kept copy", o.kept_copy_target, 1);
- chk_int("the copy is as it was", strcmp(get_file("t.c.bak", buf, sizeof buf), "the user's edit\n"), 0);
- chk_int("no copy of a copy", mode_of("t.c.bak.bak"), -1);
+ chk_int("the copy is as it was", strcmp(get_file("t.c.ai-bak", buf, sizeof buf), "the user's edit\n"), 0);
+ chk_int("no copy of a copy", mode_of("t.c.ai-bak.ai-bak"), -1);
  save_sentence(&o, say, sizeof say);
  chk_has("the sentence says so", say, "is a copy kept of your text and is not overwritten");
  held.target_is_kept_copy = 0;
@@ -7721,7 +7763,7 @@ static void test_a_required_copy_that_can_be_made_is_made(void)
  path_of(p, sizeof p, "t.c");
  chk_int("written", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_BACKUP_WHOLE_NAME | WPE_WRITE_BACKUP_REQUIRED,
                                         NULL, &o), 0);
- chk_int("t.c.bak holds the old text", strcmp(get_file("t.c.bak", buf, sizeof buf), "old\n"), 0);
+ chk_int("t.c.ai-bak holds the old text", strcmp(get_file("t.c.ai-bak", buf, sizeof buf), "old\n"), 0);
  chk_int("nothing was refused", o.copy_required_unmade, 0);
 }
 

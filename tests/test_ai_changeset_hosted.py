@@ -654,7 +654,7 @@ def _engine_was_told(tmp_path):
 @pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
 def test_hosted_a_user_edit_made_during_the_run_is_kept_in_u_c_bak_and_the_users_own_bak_stays(tmp_path, workspace):
     """u.c is edited on disk after the run began, then the engine asks to write it.  The text nobody else holds
-    is in u.c.bak before the yes goes back, and the user's own u.bak is as it was.  The pane says where the text
+    is in u.c.ai-bak before the yes goes back, and the user's own u.bak is as it was.  The pane says where the text
     is, the review row of u.c names the copy, `r` leaves the copy alone and the review does not list it.
 
     Red on 52765fbb: the door's answer is thrown away, so the edit is in no file."""
@@ -663,25 +663,25 @@ def test_hosted_a_user_edit_made_during_the_run_is_kept_in_u_c_bak_and_the_users
     seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG, "u.bak": USERS_OWN_BAK})
     with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed) as (s, trace):
         written = u.read_text()
-        kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
+        kept = (tmp_path / "u.c.ai-bak").read_text() if (tmp_path / "u.c.ai-bak").exists() else None
         own = (tmp_path / "u.bak").read_text() if (tmp_path / "u.bak").exists() else None
-        pane = _pane(s, ["u.c.bak"])
+        pane = _pane(s, ["u.c.ai-bak"])
         rows = _messages(s)
         _revert_all(s, trace)
         after = _messages(s)
     assert written == NEW_TEXT, "the engine's write did not land"
-    assert kept == USER_EDIT, "the user's edit is in no file: u.c.bak is %r" % kept
+    assert kept == USER_EDIT, "the user's edit is in no file: u.c.ai-bak is %r" % kept
     assert own == USERS_OWN_BAK, "the user's own u.bak was changed: %r" % own
-    assert "u.c.bak" in pane.replace("\n", ""), "the pane does not say where the edit is:\n" + pane
-    assert "(kept: u.c.bak)" in rows, "the review row names no copy:\n" + rows
-    assert (tmp_path / "u.c.bak").read_text() == USER_EDIT, "r changed the kept copy"
-    assert "u.c.bak:" not in after, "the review lists the copy as a file of the run:\n" + after
+    assert "u.c.ai-bak" in pane.replace("\n", ""), "the pane does not say where the edit is:\n" + pane
+    assert "(kept: u.c.ai-bak)" in rows, "the review row names no copy:\n" + rows
+    assert (tmp_path / "u.c.ai-bak").read_text() == USER_EDIT, "r changed the kept copy"
+    assert "u.c.ai-bak:" not in after, "the review lists the copy as a file of the run:\n" + after
 
 
 # @scenario SC-bak-owner-H2
 @pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
 def test_hosted_edit_then_write_then_write_keeps_the_edit(tmp_path, workspace):
-    """The user's edit goes to u.c.bak at the engine's first write.  The engine's second write is over the text its
+    """The user's edit goes to u.c.ai-bak at the engine's first write.  The engine's second write is over the text its
     own first write left (the file as its result came back), so it keeps nothing more and the edit stays in a file.
 
     Red on 52765fbb: no copy is made at the first write."""
@@ -690,12 +690,12 @@ def test_hosted_edit_then_write_then_write_keeps_the_edit(tmp_path, workspace):
     seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG})
     with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed) as (s, trace):
         written = u.read_text()
-        kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
+        kept = (tmp_path / "u.c.ai-bak").read_text() if (tmp_path / "u.c.ai-bak").exists() else None
         left = _leftovers(tmp_path)
         olds = _door_olds(trace, "u.c")
     assert written == SECOND_TEXT, "the engine did not write u.c twice"
-    assert kept == USER_EDIT, "the user's edit is in no file after the second write: u.c.bak is %r" % kept
-    assert left == ["u.c.bak"], "the second write left another copy: %r" % left
+    assert kept == USER_EDIT, "the user's edit is in no file after the second write: u.c.ai-bak is %r" % kept
+    assert left == ["u.c.ai-bak"], "the second write left another copy: %r" % left
     assert olds[-1] == OLD_OWN, "the second write was not known as over the engine's own text: %r" % olds
 
 
@@ -763,26 +763,26 @@ def test_hosted_a_write_that_cannot_keep_the_only_copy_of_a_text_is_refused_and_
     assert "checkpoint wrote" not in text, "a refused write was told to the checkpoint as written:\n" + text
 
 
-USERS_OWN_WHOLE = "the user's own hand copy, cp u.c u.c.bak\n"
+USERS_OWN_WHOLE = "the user's own hand copy, cp u.c u.c.ai-bak\n"
 
 
 # @scenario SC-bak-owner-H6
 @pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
 def test_hosted_the_users_own_whole_name_copy_is_never_replaced_the_edit_goes_to_the_numbered_copy(tmp_path, workspace):
-    """A file of the user's stands at `u.c.bak`; they edit u.c after the run began; the engine writes it.  The edit
-    is kept in `u.c.bak.1`, the user's own file is as it was, and the pane names the copy made.
+    """A file of the user's stands at `u.c.ai-bak`; they edit u.c after the run began; the engine writes it.  The edit
+    is kept in `u.c.2.ai-bak`, the user's own file is as it was, and the pane names the copy made.
 
     Red on 916c4ed2: the user's file is deleted and the edit takes its name."""
     u = tmp_path / "u.c"
     edits = [dict(_edit("u.c"), before=USER_EDIT)]
-    seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG, "u.c.bak": USERS_OWN_WHOLE})
+    seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG, "u.c.ai-bak": USERS_OWN_WHOLE})
     with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed) as (s, trace):
-        pane = _pane(s, ["u.c.bak.1"])
+        pane = _pane(s, ["u.c.2.ai-bak"])
         found = {n: (tmp_path / n).read_text() for n in sorted(os.listdir(tmp_path)) if n.startswith("u.c") and n != "u.c"}
         written = u.read_text()
     assert written == NEW_TEXT, "the engine's write did not land"
-    assert found == {"u.c.bak": USERS_OWN_WHOLE, "u.c.bak.1": USER_EDIT}, "the copies are %r" % found
-    assert "u.c.bak.1" in pane.replace("\n", ""), "the pane does not name the copy made:\n" + pane
+    assert found == {"u.c.ai-bak": USERS_OWN_WHOLE, "u.c.2.ai-bak": USER_EDIT}, "the copies are %r" % found
+    assert "u.c.2.ai-bak" in pane.replace("\n", ""), "the pane does not name the copy made:\n" + pane
 
 
 # @scenario SC-bak-owner-H7
@@ -790,7 +790,7 @@ def test_hosted_the_users_own_whole_name_copy_is_never_replaced_the_edit_goes_to
 def test_hosted_write_then_a_users_edit_before_the_result_is_read_then_write_keeps_the_edit(tmp_path, workspace):
     """The engine writes u.c and sends its result; at once the user's edit lands, before the editor has read that
     result; then the engine writes again.  The editor takes what the first write left from the Write request's own
-    text, not from the disk, so the second write sees the user's edit as nobody's and keeps it in u.c.bak.
+    text, not from the disk, so the second write sees the user's edit as nobody's and keeps it in u.c.ai-bak.
 
     Red on 916c4ed2: in git mode the edit is taken for the engine's text and no copy is kept.  Only a Write
     request carries the file's whole text: an Edit's result read late is still taken from the disk."""
@@ -800,7 +800,7 @@ def test_hosted_write_then_a_users_edit_before_the_result_is_read_then_write_kee
         left = {n: (tmp_path / n).read_text() for n in _leftovers(tmp_path)}
         written = u.read_text()
     assert written == SECOND_TEXT
-    assert left == {"u.c.bak": USER_EDIT}, left
+    assert left == {"u.c.ai-bak": USER_EDIT}, left
 
 
 # @scenario SC-bak-owner-H7
@@ -809,7 +809,7 @@ def test_hosted_edit_then_a_users_edit_before_the_result_is_read_then_edit_keeps
     """As the row above, with Edit requests: the engine edits u.c and sends its result; at once the user's
     edit lands, before the editor has read that result; then the engine edits again.  The editor knows
     what the first edit left from the text it computed and allowed, not from the disk, so the second edit
-    sees the user's edit as nobody's and keeps it in u.c.bak.
+    sees the user's edit as nobody's and keeps it in u.c.ai-bak.
 
     Red on e169ad65: an Edit's result read late was taken from the disk, the user's edit was taken for the
     engine's text and no copy was kept."""
@@ -819,7 +819,7 @@ def test_hosted_edit_then_a_users_edit_before_the_result_is_read_then_edit_keeps
         left = {n: (tmp_path / n).read_text() for n in _leftovers(tmp_path)}
         written = u.read_text()
     assert written == SECOND_TEXT
-    assert left == {"u.c.bak": USER_EDIT}, left
+    assert left == {"u.c.ai-bak": USER_EDIT}, left
 
 
 # @scenario SC-bak-owner-H8
@@ -869,14 +869,14 @@ def test_hosted_esc_at_the_door_s_question_to_git_refuses_the_write_and_the_engi
 # @scenario SC-bak-owner-H9
 @pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
 def test_hosted_the_engine_never_writes_onto_a_copy_the_run_kept(tmp_path, workspace):
-    """The user's edit of u.c is kept in u.c.bak at the engine's first write; the engine then writes u.c.bak
+    """The user's edit of u.c is kept in u.c.ai-bak at the engine's first write; the engine then writes u.c.ai-bak
     itself.  That write is refused: the copy is as it was, and the engine reads which file's text it holds, not
     "Denied by the user"."""
-    edits = [dict(_edit("u.c"), before=USER_EDIT), _edit("u.c.bak", text="ENGINE TEXT OVER THE COPY\n")]
+    edits = [dict(_edit("u.c"), before=USER_EDIT), _edit("u.c.ai-bak", text="ENGINE TEXT OVER THE COPY\n")]
     seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG})
     with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed, said=True) as (s, trace):
         pane = _pane(s, ["holds your text of"])
-        kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
+        kept = (tmp_path / "u.c.ai-bak").read_text() if (tmp_path / "u.c.ai-bak").exists() else None
     told = " ".join(_engine_was_told(tmp_path))
     assert kept == USER_EDIT, "the engine wrote over the copy that holds the user's edit: %r" % kept
     assert "holds your text of" in told and "Denied by the user" not in told, "the engine was told: %r" % told
@@ -893,7 +893,7 @@ def _engine_said(path):
 def test_a_refused_edit_reported_done_does_not_take_the_users_bytes_for_the_engines(tmp_path, workspace):
     """The user edits u.c during the run.  The engine's Edit names an old text that is not in the
     file, so the editor refuses it, and the engine reports it as done.  Its next Write is allowed.
-    The bytes on disk are the user's, not the engine's: u.c.bak holds them after that Write.
+    The bytes on disk are the user's, not the engine's: u.c.ai-bak holds them after that Write.
 
     Red before the fix: the refused edit's report noted the file as the engine's own text, so
     the Write kept no copy and the user's text was in no file."""
@@ -903,9 +903,9 @@ def test_a_refused_edit_reported_done_does_not_take_the_users_bytes_for_the_engi
     seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG})
     with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed) as (s, trace):
         written = (tmp_path / "u.c").read_text()
-        kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
+        kept = (tmp_path / "u.c.ai-bak").read_text() if (tmp_path / "u.c.ai-bak").exists() else None
     assert written == SECOND_TEXT, "the engine's Write did not land"
-    assert kept == USER_EDIT, "the user's text is in no file: u.c.bak is %r" % kept
+    assert kept == USER_EDIT, "the user's text is in no file: u.c.ai-bak is %r" % kept
 
 
 REFUSED_DONE = "an edit you refused was reported as done"
@@ -1042,7 +1042,7 @@ def test_a_refused_edit_of_a_file_with_an_allowed_edit_before_it_does_not_mark_t
 def test_a_refused_edit_reported_done_after_an_allowed_one_still_keeps_the_users_bytes(tmp_path, workspace):
     """As the row before, with requests that carry no id, but the second edit is reported done
     after the user changed u.c during the run, and a third edit, a Write, is allowed once both
-    results are read.  The user's bytes are in u.c.bak after that Write.
+    results are read.  The user's bytes are in u.c.ai-bak after that Write.
 
     Red before the fix: the refusal marked the first edit, the second was told as the engine's,
     the bytes on disk were noted as the engine's text and the Write kept no copy."""
@@ -1053,9 +1053,9 @@ def test_a_refused_edit_reported_done_after_an_allowed_one_still_keeps_the_users
     seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG})
     with _hosted_run(tmp_path, workspace, "auto", [first, refused, third], prepare=seed) as (s, trace):
         written = (tmp_path / "u.c").read_text()
-        kept = (tmp_path / "u.c.bak").read_text() if (tmp_path / "u.c.bak").exists() else None
+        kept = (tmp_path / "u.c.ai-bak").read_text() if (tmp_path / "u.c.ai-bak").exists() else None
     assert written == SECOND_TEXT, "the engine's last Write did not land"
-    assert kept == USER_EDIT, "the user's text is in no file: u.c.bak is %r" % kept
+    assert kept == USER_EDIT, "the user's text is in no file: u.c.ai-bak is %r" % kept
 
 
 # @scenario SC-ai-checkpoint-hosted-31

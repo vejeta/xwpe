@@ -900,8 +900,11 @@ A save keeps the old text of a file as @file{NAME.bak}, with the last ending
 replaced (@file{t.c} becomes @file{t.bak}).  When another file of the folder
 has the same name up to its last dot (@file{a.c} and @file{a.h}), the copy is
 @file{a_c.bak} (the stem, an underscore and the ending), so one file's save
-never replaces the other's copy.  The whole name with @file{.bak}
-(@file{a.c.bak}) is the assistant's copy and a save of yours never writes it.
+never replaces the other's copy.  The same holds for a file with no ending
+beside one that has it (@file{README} keeps @file{README.bak}, @file{README.md}
+keeps @file{README_md.bak}), and for dot files.  The copy of the assistant and
+of a hosted engine ends in @file{.ai-bak} (@file{a.c.ai-bak}), the copy of a
+save always in @file{.bak}, so no name of one is ever a name of the other.
 When another file claims the name (a file called @file{a_c.x}), the next form,
 @file{a_c_.bak}, is used.  A copy an older version left as @file{a.bak} stays
 where it is.  What a window keeps of a file it saved is a digest of the bytes

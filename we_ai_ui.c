@@ -25466,7 +25466,7 @@ static int host_cover_paths(const wpe_host_act *act, const char *path, const cha
  *
  * What the user gets: when the answer is yes to a write, the file's old text is kept before the
  * answer goes back to the engine, exactly as for the editor's own tools (wpe_ai_hosted_write_allowed):
- * by the checkpoint or the engine's own last write, or else in `<file>.bak`, so the review shows
+ * by the checkpoint or the engine's own last write, or else in `<file>.ai-bak`, so the review shows
  * the diff, `r` restores the checkpoint's text and the text of yours that nothing else holds is in
  * a file.  A write whose old text cannot be kept is refused: the pane says nothing was written and
  * what to do, and the engine reads the same sentence.  Nothing is granted that the dial would not

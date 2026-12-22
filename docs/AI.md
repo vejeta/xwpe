@@ -971,21 +971,22 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
 
 An agent write is a Save, the same as *File > Save*. When the checkpoint holds the text
 the file had (or the run's own earlier write left it), `r` puts it back and no
-`.bak` is left beside the file; your own `t.bak` is never touched. When nothing
+copy is left beside the file; your own `t.bak` is never touched. When nothing
 else holds that text (you edited the file during the run, the run made the file
 under that name, the checkpoint has no copy of it, or git could not be asked),
-it goes to `<file>.bak` (`t.c` becomes `t.c.bak`, never the `t.bak` of *File > Save*, so
-no two files share a copy), the pane says where once, and the review row of the
-file names it: `u.c:1: [AI] +1 -1 (kept: u.c.bak)`. A file of yours already at
+it goes to `<file>.ai-bak` (`t.c` becomes `t.c.ai-bak`; the copy of *File > Save* always
+ends in `.bak`, so no name of one is ever a name of the other, whatever the
+file is called), the pane says where once, and the review row of the
+file names it: `u.c:1: [AI] +1 -1 (kept: u.c.ai-bak)`. A file of yours already at
 that name is never replaced or removed: the copy takes the first free number
-(`u.c.bak.1`, `u.c.bak.2`, ...), and the pane and the review row name the copy
+(`u.c.2.ai-bak`, `u.c.3.ai-bak`, ...), and the pane and the review row name the copy
 actually made. The run never writes onto a copy it kept, and a write that
 cannot make the copy (no room, a folder that takes no new file) is refused with
 nothing written; the line gives the cause and, where there is a fix (a full disk,
 a taken name, a closed folder, a name too long), what to do. A write over a text
 the checkpoint holds needs no copy, so it goes on in a folder that takes no new
-file, as *File > Save* does. `SIMPLE_BACKUP_SUFFIX`
-replaces `.bak` in that name, as it does for *File > Save*. This covers the assistant's
+file, as *File > Save* does. `SIMPLE_BACKUP_SUFFIX` changes the copy of
+*File > Save* only, never the `.ai-bak` ending. This covers the assistant's
 own file tools and the file edits of the hosted engine: the editor asks the same
 question at the engine's permission step, keeps the copy before it says yes,
 and tells the engine why when it says no. A command the run starts, a hosted
@@ -1043,7 +1044,7 @@ and the run goes on.
 A revert puts the before image back into
 the very same file, with the permission bits the file had before the run's
 first write to it; a file the run only changed by a command keeps the bits it
-has, and a revert makes no `.bak`. A revert never writes or removes through a
+has, and a revert makes no copy. A revert never writes or removes through a
 link, at the file name or at any folder on the way, the workspace folder
 itself included; it names what it refused. The checkpoint keeps the workspace
 folder open, so a folder removed and made again under its name (even one the
