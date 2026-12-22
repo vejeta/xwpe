@@ -2874,6 +2874,28 @@ int e_dap_adapter_gone(e_dap_session *s)
         wpe_child_ended(&s->adapter, &st) != WPE_CHILD_RUNS);
 }
 
+/* The session whose adapter's end e_dap_learn_adapter_exit waits for: the
+   loop's predicate has no argument. */
+static e_dap_session *dap_exit_waited;
+
+/** dap_exit_is_known - The predicate of e_dap_learn_adapter_exit. */
+static int dap_exit_is_known(void)
+{
+ return e_dap_adapter_gone(dap_exit_waited);
+}
+
+void e_dap_learn_adapter_exit(e_dap_session *s)
+{
+ if (!s || e_dap_adapter_pid(s) <= 0 || e_dap_adapter_gone(s))
+  return;
+ dap_exit_waited = s;
+ wpe_child_reap_install();
+ wpe_fd_wait_for(dap_exit_is_known, E_DAP_EXIT_REPORT_MS, "the adapter's end");
+ dap_exit_waited = NULL;
+ if (!e_dap_adapter_gone(s))
+  e_dap_end_adapter(s, SIGTERM);       /* it closed its output and lives on */
+}
+
 /**
  * e_dap_adapter_end_status - How the adapter ended, when that is known.
  * @s: the session; @status: receives its wait status.

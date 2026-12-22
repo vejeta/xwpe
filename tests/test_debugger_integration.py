@@ -3327,6 +3327,13 @@ while True:
             os._exit(0)
         continue
     answer(request)
+    if command == "configurationDone" and MODE.startswith("close"):
+        os.close(1)          # its output closes before the report of its end
+        if MODE == "closeexit":
+            signal.signal(signal.SIGALRM, lambda *args: os._exit(3))
+            signal.setitimer(signal.ITIMER_REAL, 0.3)
+        while True:
+            signal.pause()
     if command == "configurationDone":
         event("process", {"name": "p", "isLocalProcess": False})
         event("output", {"category": "stdout", "output": "FIRSTWORD\n"})
@@ -3381,6 +3388,40 @@ def test_a_normal_end_under_a_stdio_adapter_says_nothing_of_disconnect(
                 % screen
             assert screen.index("LASTWORD") < screen.index("Program exited"), \
                 "the last output comes before the end:\n%s" % screen
+
+
+DIED_WITH_STATUS = "gdb ended unexpectedly (exit status 3)"
+DIED_NO_STATUS = "gdb ended unexpectedly"
+
+
+# @scenario SC-debug-73
+def test_an_adapter_whose_output_closes_before_its_exit_has_its_status_said(
+        tmp_path):
+    """The adapter closes its output and exits 300 ms later with status 3:
+    the line that says it ended unexpectedly waits for the report of its
+    end, so it names the status."""
+    with _fake_gdb_session(tmp_path, "closeexit") as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: DIED_WITH_STATUS in _screen(w),
+                         START_TIMEOUT_S), \
+            "the line should name the status of the adapter's end:\n%s" \
+            % _screen(w)
+
+
+# @scenario SC-debug-73
+def test_an_adapter_that_closes_its_output_and_lives_on_is_ended_and_said(
+        tmp_path):
+    """The adapter closes its output and stays: within the bound the line is
+    said without a status, once, and the adapter is gone."""
+    with _fake_gdb_session(tmp_path, "closehang") as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: DIED_NO_STATUS in _screen(w),
+                         START_TIMEOUT_S), \
+            "the end should be said within the bound:\n%s" % _screen(w)
+        said = [r for r in _messages_whole(w) if DIED_NO_STATUS in r]
+        assert len(said) == 1, "the line is said once:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
+            "the owner should have ended the adapter"
 
 
 # @scenario SC-debug-05

@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* When a debug adapter dies, the line that says so names how it ended
+  ("gdb ended unexpectedly (exit status 137)") every time.  The adapter's
+  output can close a moment before the editor learns of its end, and the line
+  was said then without the status, now and then.  The line waits for that
+  report, two seconds at most; an adapter that closes its output and goes on
+  running is ended and the line says so without a status.
 * A breakpoint in a file of another folder is armed at the start under a
   debug adapter (it was looked for in the folder of the window on top), and
   a file open under two names (a link) keeps every line you marked in it:

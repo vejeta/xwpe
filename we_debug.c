@@ -9941,6 +9941,10 @@ static int e_d_dap_died_line(char *out, size_t n)
 
  if (!e_d_dap_adapter_died())
   return(0);
+ /* Its output can close before the owner reports its end: the line waits on
+    the loop for that report, a named bound, so it names the status. */
+ if (!e_dap_adapter_end_status(g_dap, &status))
+  e_dap_learn_adapter_exit(g_dap);
  if (e_dap_adapter_end_status(g_dap, &status))
   snprintf(out, n, E_D_DIED_FMT, g_dap_adapter_name,
            e_d_exit_status_number(status));

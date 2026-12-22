@@ -517,6 +517,10 @@ static long cpu_ms(void)
 #define FAKE_ENDHANG  "endhang"    /* the program ends; it answers disconnect and never ends */
 #define FAKE_ENDBURST "endburst"   /* a burst of output after the answer, then it leaves */
 #define FAKE_ENDHOLD  "endhold"    /* the same, a process of its own keeps its stdout open */
+#define FAKE_CLOSEEXIT "closeexit" /* closes its output, exits FAKE_CLOSE_STATUS a moment later */
+#define FAKE_CLOSEHANG "closehang" /* closes its output and lives on */
+#define FAKE_CLOSE_STATUS   100
+#define FAKE_CLOSE_EXIT_MS  100
 #define FAKE_BURST_OUTPUTS 400
 #define FAKE_REAP_MS         5000  /* wait for a fake that was killed       */
 #define FAKE_DIE     "die"         /* reads initialize and leaves, status 3 */
@@ -1988,6 +1992,28 @@ static int fake_end_words(const char *mode, e_dap_reader *rd)
   pause();
 }
 
+/* Answers initialize, closes its output, and then exits with a status a
+   moment later (CLOSEEXIT) or lives on (CLOSEHANG): its output closes
+   before the report of its end. */
+static int fake_close_output(const char *mode, e_dap_reader *rd)
+{
+ struct json_object *m = next_request(STDIN_FILENO, rd);
+
+ if (m)
+ {
+  fake_reply(req_seq(m), "initialize");
+  json_object_put(m);
+ }
+ close(STDOUT_FILENO);
+ if (!strcmp(mode, FAKE_CLOSEEXIT))
+ {
+  test_sleep_ms(FAKE_CLOSE_EXIT_MS);
+  _exit(FAKE_CLOSE_STATUS);
+ }
+ for (;;)
+  pause();
+}
+
 static int fake_adapter(const char *mode, const char *marker)
 {
  e_dap_reader rd;
@@ -2010,6 +2036,8 @@ static int fake_adapter(const char *mode, const char *marker)
   e_dap_reader_free(&rd);
   return 1;
  }
+ if (!strcmp(mode, FAKE_CLOSEEXIT) || !strcmp(mode, FAKE_CLOSEHANG))
+  return fake_close_output(mode, &rd);
  if (!strcmp(mode, FAKE_ENDWORDS) || !strcmp(mode, FAKE_ENDHANG) ||
      !strcmp(mode, FAKE_ENDBURST) || !strcmp(mode, FAKE_ENDHOLD))
   return fake_end_words(mode, &rd);
@@ -2126,6 +2154,78 @@ static void test_the_end_follows_a_burst_of_output(void)
 static void test_the_end_is_told_when_a_process_holds_the_output(void)
 {
  run_the_end_after_a_burst(FAKE_ENDHOLD);
+}
+
+#define PUMP_LIMIT 50      /* reads before the closed output must have shown */
+
+/* Read the session until its output has closed. */
+static void read_to_the_end_of_the_output(e_dap_session *s)
+{
+ int i;
+
+ for (i = 0; i < PUMP_LIMIT && e_dap_read_now(s); i++)
+  wait_readable(e_dap_fd(s));
+}
+
+/* An adapter whose output closes before the report of its end: the line
+   that says how it ended waits for the report (on the loop, bounded), so it
+   names the status.  @scenario SC-debug-73 */
+static void test_an_adapter_that_closes_its_output_then_exits_has_its_status(void)
+{
+ e_dap_session *s = fake_session(FAKE_CLOSEEXIT, "-");
+ int status = 0;
+
+ CHECK(s != NULL, "the fake adapter did not answer initialize");
+ if (!s)
+  return;
+ read_to_the_end_of_the_output(s);
+ CHECK(e_dap_ended(s), "the closed output did not end the session");
+ e_dap_learn_adapter_exit(s);
+ CHECK(e_dap_adapter_end_status(s, &status) && WIFEXITED(status) &&
+       WEXITSTATUS(status) == FAKE_CLOSE_STATUS,
+       "the adapter's status was lost to the report coming second");
+ e_dap_close(s);
+}
+
+/* One that closes its output and lives on: the wait ends at its bound, the
+   owner ends the adapter, and no status is told. */
+static void test_an_adapter_that_closes_its_output_and_lives_on_is_ended(void)
+{
+ e_dap_session *s = fake_session(FAKE_CLOSEHANG, "-");
+ long began, took;
+ int status = 0;
+
+ CHECK(s != NULL, "the fake adapter did not answer initialize");
+ if (!s)
+  return;
+ read_to_the_end_of_the_output(s);
+ began = ms_now();
+ e_dap_learn_adapter_exit(s);
+ took = ms_now() - began;
+ CHECK(took >= E_DAP_EXIT_REPORT_MS - QUIT_SLACK_MS &&
+       took <= E_DAP_EXIT_REPORT_MS + QUIT_SLACK_MS,
+       "the wait ends at its bound");
+ CHECK(!e_dap_adapter_end_status(s, &status) ||
+       (WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM),
+       "no exit status of its own is told for an adapter that was ended");
+ e_dap_close(s);
+}
+
+/* An adapter that has gone already is not waited for. */
+static void test_an_adapter_known_gone_is_not_waited_for(void)
+{
+ e_dap_session *s = fake_session(FAKE_CLOSEEXIT, "-");
+ long began;
+
+ CHECK(s != NULL, "the fake adapter did not answer initialize");
+ if (!s)
+  return;
+ read_to_the_end_of_the_output(s);
+ e_dap_learn_adapter_exit(s);
+ began = ms_now();
+ e_dap_learn_adapter_exit(s);
+ CHECK(ms_now() - began < QUIT_SLACK_MS, "a second wait for a known end");
+ e_dap_close(s);
 }
 
 /* An adapter that answers `disconnect` and never ends: the program's end is
@@ -3573,6 +3673,9 @@ int main(int argc, char **argv)
  RUN(test_stdio_end_is_told_within_the_bound);
  RUN(test_the_end_follows_a_burst_of_output);
  RUN(test_the_end_is_told_when_a_process_holds_the_output);
+ RUN(test_an_adapter_that_closes_its_output_then_exits_has_its_status);
+ RUN(test_an_adapter_that_closes_its_output_and_lives_on_is_ended);
+ RUN(test_an_adapter_known_gone_is_not_waited_for);
  RUN(test_start_sends_one_setbreakpoints_per_file);
  RUN(test_start_holds_more_breakpoints_than_any_bound);
  RUN(test_the_last_breakpoint_of_a_file_forgets_its_ids);

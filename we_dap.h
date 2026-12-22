@@ -197,6 +197,14 @@ void e_dap_forward_output(e_dap_session *s);
 pid_t e_dap_adapter_pid(const e_dap_session *s);
 void e_dap_signal(e_dap_session *s, int sig);
 int  e_dap_adapter_gone(e_dap_session *s);
+/* An adapter's end has two facts that come in either order: its output
+ * closed, and the report of its end (the owner's SIGCHLD event).  Called with
+ * the output closed, this waits on the loop for the report, at most
+ * E_DAP_EXIT_REPORT_MS, so the line that says how the adapter ended names its
+ * status.  An adapter that closed its output and lives on is ended through
+ * the child owner at the bound. */
+#define E_DAP_EXIT_REPORT_MS 2000
+void e_dap_learn_adapter_exit(e_dap_session *s);
 /* The adapter is the editor's child through we_child.c: ended without
  * waiting (SIGTERM or WPE_CHILD_NO_SIGNAL, then the owner's ladder), its end
  * told once, from the loop, to @fn (kept across e_dap_host_forget), and how
