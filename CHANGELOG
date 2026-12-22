@@ -112,6 +112,12 @@ Bugs fixed in 1.6.x:
 * Up and Down in the assistant's input keep the column the caret is seen
   in.  On a line with letters such as the euro sign the caret used to land
   inside a letter, and the next key typed broke it.
+* A row the assistant's pane writes in one piece, a tool's status, an error
+  or a line of a report, is wrapped to the pane's width like every other
+  row.  Its width used to be counted in bytes, so a row of tabs, each one
+  drawn to its next stop, ran past the pane's edge and you never saw its
+  end.  The pane also lays its rows out again as soon as the task that
+  wrote them ends, instead of at your next key.
 * A wide character (an emoji, a CJK letter) that falls on the last column of
   a window is no longer drawn over the scroll bar.  That cell stays blank;
   scroll right to read the character.

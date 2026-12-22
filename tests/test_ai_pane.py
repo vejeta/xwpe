@@ -57,3 +57,36 @@ def test_the_pane_wraps_by_cells_with_accents(tmp_path):
     assert shown == CLUSTERS, (
         "the pane draws %d of the %d letters of the reply:\n%s"
         % (shown, CLUSTERS, "\n".join(pane)))
+
+
+TABS = 15
+# A tool status is written into the pane whole, without the wrapper, so the
+# pane measures it in the columns the painter draws: every tab runs to its
+# next stop of eight, and this row is a few bytes and many columns.
+STATUS_TAIL = "tailword"
+ANSWER = "doneword"
+TOOL_REPLY = "TOOL read_file %s%s@@TURN@@ANSWER %s" % ("\t" * TABS, STATUS_TAIL,
+                                                       ANSWER)
+
+
+# @scenario SC-ai-chat-79
+def test_a_status_row_of_tabs_is_wrapped_to_the_pane_width(tmp_path):
+    """A tool status of fifteen tabs and a word is wrapped to the pane's
+    width, so its last word is read on the row below instead of being clipped
+    at the pane's edge: the row holds few bytes and the painter draws it in
+    more columns than the pane has."""
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
+           "XWPE_AI_MOCK_REPLY": TOOL_REPLY}
+    with WpeSession(str(tmp_path), SOURCE, env_extra=env) as s:
+        s.key(ALT.AI)
+        s.key("a", delay=0.6)
+        s.key("hi", delay=0.2)
+        s.key("\r", delay=1.0)
+        assert wait_screen(s, ANSWER, 20), "the answer never reached the pane"
+        rows = s.display(drain=0)
+        assert s.alive(), "wpe died opening the pane:\n%s" % "\n".join(rows)
+    pane = _pane_rows(rows)
+    assert any(STATUS_TAIL in row for row in pane), (
+        "the status row's last word is clipped at the pane's edge: a row the "
+        "pane wrote whole was measured in bytes, not in the columns it is "
+        "drawn in:\n%s" % "\n".join(pane))

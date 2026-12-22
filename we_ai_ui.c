@@ -345,6 +345,8 @@ static void ai_roles_forget(void)
  g_ai_rows_unwrapped = 0;
 }
 
+static int ai_pane_text_cols(const char *text);
+
 /**
  * ai_pane_note_unwrapped - A row was written whole, without the wrapper.
  * @text: the row's text.
@@ -353,11 +355,14 @@ static void ai_roles_forget(void)
  * the lines written straight into the transcript do not pass the wrapper.
  * When such a row is wider than the pane it is noted here, so the next paint
  * with no task rewriting the row wraps it like every other line, and the
- * user reads it whole.
+ * user reads it whole.  The row is measured in the columns the painter draws
+ * (ai_pane_text_cols), never in its bytes: a row of tabs is a few bytes and
+ * runs past the pane's edge, and a row of letters above ASCII is many bytes
+ * and fits it.
  */
 static void ai_pane_note_unwrapped(const char *text)
 {
- if ((int)strlen(text) > g_ai_rows_width)
+ if (ai_pane_text_cols(text) > g_ai_rows_width)
   g_ai_rows_unwrapped = 1;
 }
 
@@ -820,6 +825,31 @@ static int ai_pane_glyph_cols(const char *s, int col, int *cols)
   return 1;
  }
  return e_utf8_glyph_at((const unsigned char *)s, E_UTF8_MAX_BYTES, &codepoint, cols);
+}
+
+/**
+ * ai_pane_text_cols - The columns a pane row takes when it is drawn.
+ * @text: the row's text.
+ *
+ * What the user gets: a row is judged as wide as the pane draws it, so a row
+ * of tabs (each drawn to its next stop) or of control bytes (each drawn as
+ * two characters) is wrapped instead of running past the pane's edge, and a
+ * row of letters above ASCII is not wrapped for bytes nobody sees.  It is the
+ * whole-row form of the measure the wrapper walks a row with
+ * (ai_pane_glyph_cols), so what one counts the other draws.
+ * Return: the columns.
+ */
+static int ai_pane_text_cols(const char *text)
+{
+ int col = 0, cols, bytes;
+
+ while (*text)
+ {
+  bytes = ai_pane_glyph_cols(text, col, &cols);
+  col += cols;
+  text += bytes;
+ }
+ return(col);
 }
 
 /**
@@ -11232,13 +11262,17 @@ static void ai_chat_op_end(ai_chat_session *s)
  * @s: the chat session that finished, failed or could not start.
  *
  * The one end for every outcome but a cancel, so a question queued behind
- * the turn starts by itself whichever way the turn ended.
+ * the turn starts by itself whichever way the turn ended.  The pane is painted
+ * once more: its stream row is no longer live, so the rows a task wrote whole
+ * while it was are laid out at the pane's width now, and what a task said last
+ * is read whole instead of staying clipped until the next key.
  */
 static void ai_chat_turn_over(ai_chat_session *s)
 {
  s->active = 0;
  ai_chat_op_end(s);
  ai_chat_finish(s);
+ ai_pane_paint(s->ref);
  ai_queue_run();
 }
 
