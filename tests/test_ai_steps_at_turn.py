@@ -12,13 +12,13 @@ a task go through the same function).
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_steps_at_turn.py
 """
 import pytest
+import gui_owner
 from build_config import requires
-from wpe_driver import ALT, WpeSession, WAIT_SCALE, wait_screen, wait_trace
+from wpe_driver import ALT, WpeSession, wait_screen, wait_trace
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
 NEW = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 55;\n"
-MOCK_DELAY_BASE_S = 3
-MOCK_DELAY_MS = int(MOCK_DELAY_BASE_S * 1000 * WAIT_SCALE)
+MOCK_DELAY_MS = 3000            # on a machine at scale 1; the owner stretches it
 BOX = "Proposed change"
 PROMPT = "AI agent task"
 ESC = "\033"
@@ -38,7 +38,7 @@ def _env(ai_trace, ui_trace, delay_ms):
         "XWPE_AI_ENABLE": "1",
         "XWPE_AI_BACKEND": "mock",
         "XWPE_AI_MOCK_REPLY": NEW,
-        "XWPE_AI_MOCK_DELAY_MS": str(delay_ms),
+        **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", delay_ms),
         "XWPE_AI_TRACE": str(ai_trace),
         "XWPE_UI_TRACE": str(ui_trace),
     }
