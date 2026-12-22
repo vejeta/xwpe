@@ -11340,9 +11340,9 @@ static char *e_prj_render(void)
  * file leaves the .prj as it was, the project list stays in its window, and
  * the box names Save As, which writes it somewhere that can take it.
  */
-static void e_prj_say_not_made(FENSTER *f, const WpeWriteOutcome *o)
+static void e_prj_say_not_made(FENSTER *f, const WpeWriteOutcome *o, const char *kept)
 {
- char base[WPE_WRITE_SENTENCE_MAX], text[WPE_WRITE_SENTENCE_MAX + 128];
+ char base[WPE_WRITE_SENTENCE_MAX], text[WPE_WRITE_SENTENCE_MAX + WPE_PATH_SIZE + 128];
 
  if (o->replaced_by_link)
  {
@@ -11351,7 +11351,13 @@ static void e_prj_say_not_made(FENSTER *f, const WpeWriteOutcome *o)
  }
  if (wpe_write_sentence(base, sizeof base, o, WPE_WRITE_THEN_PROJECT_KEPT) < 0)
   return;
- if (WPE_FMT_SHOWN(text, "%s Use Save As to write it elsewhere.", base) < 0)
+ if (kept != NULL && kept[0] != '\0')
+ {
+  if (WPE_FMT_SHOWN(text, "%s The whole new project is kept in %s. Use Save As to write it elsewhere.",
+                    base, kept) < 0)
+   return;
+ }
+ else if (WPE_FMT_SHOWN(text, "%s Use Save As to write it elsewhere.", base) < 0)
   return;
  e_message(0, text, f);
 }
@@ -11380,7 +11386,7 @@ static int e_prj_write(FENSTER *f, PrjAsk *ask)
   e_error(e_msg[ERR_LOWMEM], 0, f->fb);
   return(-1);
  }
- wpe_write_aside_sweep(path, wpe_child_process_exists);
+ (void)wpe_write_aside_sweep(path, wpe_child_process_exists, NULL, 0);
  e_prj_old_load(path);
  body = e_prj_render();
  if (body == NULL)
@@ -11404,9 +11410,9 @@ static int e_prj_write(FENSTER *f, PrjAsk *ask)
  if (wpe_write_aside_make(&side, path, e_prj_write_flags(), body, &o) != 0 ||
      wpe_write_aside_commit(&side, body, &o) != 0)
  {
+  e_prj_say_not_made(f, &o, side.kept);
   wpe_write_aside_drop(&side);
   free(body);
-  e_prj_say_not_made(f, &o);
   FREE(path);
   return(-1);
  }

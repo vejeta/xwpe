@@ -137,8 +137,24 @@ first, before anything is written).  A folder that takes no new file does not
 get the project written in place, where a full disk could cut it: the project
 is not saved, the file stays as it was, the list stays in its window and the
 box names @samp{Save As}.  A side file an editor that ended left behind
-(@file{xwperc.xwpe-new.@var{pid}.@var{n}}, with no such editor running) is
-removed at the next save and at the next start; it is never read as options.
+(@file{xwperc.xwpe-new.@var{pid}.@var{n}}, with no such editor running, and
+older than ten minutes, so an editor in a container or on another host is
+left alone) is removed at the next save and at the next start, also when it
+lies beside the target of a link; it is never read as options.  A new file is
+made with the mode any program gives a new file (0666 less your umask); a
+file that was there keeps its mode, and its group where you are in it.  A file
+that cannot be replaced by a rename (another name too, another user's, a
+group you are not in, a mount point) is written in place, after the whole
+new text is in a side file and the room in the file is taken, and is cut to
+length at the end.  When even that fails, the whole new text stays in
+@file{@var{name}.xwpe-kept.@var{pid}.@var{n}}, the box names it, and the
+editor never removes it; the next start says it is there.  A link whose target
+does not exist yet saves into the target, which is made.  A project folder's
+@file{xwperc} can say no where you say yes (clear the assistant's bit in
+@code{Options2}, set @code{AIProjectInstructions} to @samp{off}) but never undo
+your no: those two come from your own file, and a line of the folder that would
+turn them on is set aside, with the same status row that names the keys a folder
+may not set.
 A provider that could not be saved is never saved as the active one.  A model
 server whose names all hold control characters is said to have names that
 cannot be used.

@@ -4904,6 +4904,17 @@ int wpe_write_text(const char *path, const char *text, WpeWriteOutcome *o)
 /** The name of a file written aside: beside its target, the process and a number. */
 #define WRITE_ASIDE_MARK ".xwpe-new."
 #define WRITE_ASIDE_FMT "%s" WRITE_ASIDE_MARK "%ld.%d"
+/** A side file kept because it is the only whole copy of a text the file did
+    not take: its own kind of name, which the sweep never removes. */
+#define WRITE_KEPT_MARK ".xwpe-kept."
+#define WRITE_KEPT_FMT "%s" WRITE_KEPT_MARK "%ld.%d"
+/** A side file younger than this many seconds may belong to an editor in a
+    container or on another host, whose process cannot be asked about. */
+#define WRITE_ASIDE_MIN_AGE 600
+/** What the name parser says for a kept copy: a kind of its own, no process. */
+#define WRITE_ASIDE_KEPT_KIND (-2)
+/** The most links followed to find the file a name leads to. */
+#define WRITE_ASIDE_HOPS 40
 /** The most a process number a side file's name may hold (past it, not ours). */
 #define WRITE_ASIDE_PID_MAX 100000000000LL
 /** The permission bits an aside file takes from the file it will replace. */
@@ -4928,6 +4939,9 @@ static void write_aside_failed(WpeWriteAside *a, int err, WpeWriteOutcome *o)
  if (a->made)
   (void)unlink(a->aside);
  a->made = 0;
+ if (a->fd >= 0)
+  (void)close(a->fd);
+ a->fd = -1;
  free(a->old);
  a->old = NULL;
  memset(o, 0, sizeof *o);
@@ -5001,6 +5015,51 @@ static int write_aside_open(WpeWriteAside *a, const char *text, int *err)
 }
 
 /**
+ * write_aside_chain - Where a name leads, as a write would find it.
+ * @path: the name; @out/@n: receive the place.
+ * Return: 0, or -1 when the links lead round or the place is too long.
+ *
+ * A link is followed as the make does, relative targets from the link's own
+ * folder, to the file at its end; a link whose target does not exist yet
+ * leads to the place the target will be made, so a dotfiles link written
+ * before its target saves into the target.
+ */
+static int write_aside_chain(const char *path, char *out, size_t n)
+{
+ char cur[WPE_PATH_SIZE], link[WPE_PATH_SIZE];
+ struct stat st;
+ int hops;
+
+ if (WPE_FMT_WHOLE(cur, "%s", path) != WPE_FMT_OK)
+  return(-1);
+ for (hops = 0; hops < WRITE_ASIDE_HOPS; hops++)
+ {
+  ssize_t len;
+  const char *slash;
+
+  if (lstat(cur, &st) != 0 || !S_ISLNK(st.st_mode))
+  {
+   if (wpe_fmt_whole(out, n, "%s", cur) != WPE_FMT_OK)
+    return(-1);
+   return(0);
+  }
+  len = readlink(cur, link, sizeof link - 1);
+  if (len <= 0)
+   return(-1);
+  link[len] = '\0';
+  slash = strrchr(cur, '/');
+  if (link[0] == '/' || slash == NULL)
+  {
+   if (WPE_FMT_WHOLE(cur, "%s", link) != WPE_FMT_OK)
+    return(-1);
+  }
+  else if (WPE_FMT_WHOLE(cur, "%.*s/%s", (int)(slash - cur), cur, link) != WPE_FMT_OK)
+   return(-1);
+ }
+ return(-1);
+}
+
+/**
  * write_aside_resolve - Find the file the aside file will replace.
  * @a: holds the path, receives the target; @flags: WPE_WRITE_NOFOLLOW to refuse a link.
  * @o: receives the outcome when the answer is no.
@@ -5013,24 +5072,15 @@ static int write_aside_resolve(WpeWriteAside *a, int flags, WpeWriteOutcome *o)
 {
  struct stat st;
 
- if (lstat(a->path, &st) == 0 && S_ISLNK(st.st_mode))
+ if (lstat(a->path, &st) == 0 && S_ISLNK(st.st_mode) && (flags & WPE_WRITE_NOFOLLOW))
  {
-  if (flags & WPE_WRITE_NOFOLLOW)
-  {
-   write_aside_failed(a, EPERM, o);
-   o->replaced_by_link = 1;
-   return(-1);
-  }
-  if (realpath(a->path, a->target) == NULL)
-  {
-   write_aside_failed(a, errno, o);
-   return(-1);
-  }
-  return(0);
+  write_aside_failed(a, EPERM, o);
+  o->replaced_by_link = 1;
+  return(-1);
  }
- if (WPE_FMT_WHOLE(a->target, "%s", a->path) != WPE_FMT_OK)
+ if (write_aside_chain(a->path, a->target, sizeof a->target) != 0)
  {
-  write_aside_failed(a, ENAMETOOLONG, o);
+  write_aside_failed(a, ELOOP, o);
   return(-1);
  }
  return(0);
@@ -5067,6 +5117,7 @@ int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags, const ch
  int fd, err = 0, have;
 
  memset(a, 0, sizeof *a);
+ a->fd = -1;
  if (WPE_FMT_WHOLE(a->path, "%s", path) != WPE_FMT_OK)
  {
   memset(o, 0, sizeof *o);
@@ -5091,21 +5142,23 @@ int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags, const ch
   write_aside_failed(a, err, o);
   return(-1);
  }
+ a->fd = fd;
+ a->existed = have;
  if (have && S_ISREG(old.st_mode))
  {
-  /* The old file's mode and group, before the rename: a file of mode 0660
-     and group users stays so. */
+  /* The old file's mode and group go to the side file before the rename: a
+     file of mode 0660 and group users stays so.  Where the group cannot be
+     given back, or the file has another name too or is another user's, a
+     rename would change what the file is: it is written in place. */
   memset(&mt, 0, sizeof mt);
   mt.how = WRITE_MODE_BY_FD;
   mt.fd = fd;
   (void)write_mode_set(&mt, old.st_mode & WRITE_ASIDE_MODE_BITS);
-  if (fchown(fd, (uid_t)-1, old.st_gid) != 0 && old.st_gid != getegid())
-   err = EPERM;
-  a->in_place = old.st_nlink > 1 || old.st_uid != geteuid();
-  if (err == 0 && a->in_place)
+  a->in_place = old.st_nlink > 1 || old.st_uid != geteuid() ||
+                (fchown(fd, (uid_t)-1, old.st_gid) != 0 && old.st_gid != getegid());
+  if (a->in_place)
    err = write_aside_keep_old(a, a->target);
  }
- (void)close(fd);
  if (err != 0)
  {
   write_aside_failed(a, err, o);
@@ -5114,30 +5167,144 @@ int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags, const ch
  return(0);
 }
 
+static int write_aside_reserve(int fd, off_t have, size_t want);
+
 /**
- * write_aside_in_place - Put the text into the file itself, and put the old bytes back on failure.
- * @a: the aside file, with the old bytes; @text: the bytes.
+ * write_aside_in_place - Put the text into the file itself, never losing it.
+ * @a: the aside file, whole and synced; @text: the bytes.
  * Return: 0, or the reason.
+ *
+ * The side file already holds the whole new text, so nothing is lost if this
+ * fails.  The room is taken first, the bytes are written over the old ones
+ * without cutting the file, and the file is cut to its length at the end.
+ * A failure puts the old bytes back as far as it can.
  */
 static int write_aside_in_place(WpeWriteAside *a, const char *text)
 {
- int fd, err;
+ size_t len = strlen(text);
+ struct stat st;
+ off_t at;
+ int fd, err = 0;
 
- fd = open(a->target, O_WRONLY | O_TRUNC | O_CLOEXEC);
+ if (a->old == NULL && write_aside_keep_old(a, a->target) != 0)
+  return(EFBIG);
+ fd = open(a->target, O_WRONLY | O_CLOEXEC);
  if (fd < 0)
   return(errno);
- err = write_aside_all(fd, text, strlen(text));
- (void)close(fd);
- if (err == 0)
-  return(0);
- fd = open(a->target, O_WRONLY | O_TRUNC | O_CLOEXEC);
- if (fd >= 0)
+ if (fstat(fd, &st) != 0)
  {
-  if (a->old_len > 0)
-   (void)write_aside_all(fd, a->old, a->old_len);
+  err = errno;
   (void)close(fd);
+  return(err);
  }
+ /* The room first: not one old byte is touched before the file can hold the
+    new text whole. */
+ if ((off_t)len > st.st_size)
+  err = write_aside_reserve(fd, st.st_size, len);
+ if (err != 0)
+ {
+  (void)close(fd);
+  return(err);
+ }
+ for (at = 0; err == 0 && (size_t)at < len; )
+ {
+  ssize_t put = pwrite(fd, text + at, len - (size_t)at, at);
+
+  if (put < 0 && errno != EINTR)
+   err = errno;
+  else if (put > 0)
+   at += put;
+ }
+ if (err == 0 && ftruncate(fd, (off_t)len) != 0)
+  err = errno;
+ if (err == 0 && fsync(fd) != 0)
+  err = errno;
+ if (err != 0 && a->old_len > 0)
+ {
+  /* Best effort: the old bytes back, the side file keeps the new text. */
+  (void)pwrite(fd, a->old, a->old_len, 0);
+  (void)ftruncate(fd, (off_t)a->old_len);
+ }
+ (void)close(fd);
  return(err);
+}
+
+/**
+ * write_aside_reserve - Make room in a file for more bytes than it holds.
+ * @fd: the file; @have: its size; @want: the size the new text needs.
+ * Return: 0, or the system's reason.
+ *
+ * posix_fallocate where the file system has it; where it does not, zeros
+ * are written past the old end, which takes the room all the same and
+ * touches no old byte.
+ */
+static int write_aside_reserve(int fd, off_t have, size_t want)
+{
+ static const char zeros[512];
+ off_t at = have;
+ int err = posix_fallocate(fd, 0, (off_t)want);
+
+ if (err != EOPNOTSUPP && err != EINVAL && err != ENOSYS)
+  return(err);
+ while ((size_t)at < want)
+ {
+  size_t chunk = want - (size_t)at;
+  ssize_t put;
+
+  if (chunk > sizeof zeros)
+   chunk = sizeof zeros;
+  put = pwrite(fd, zeros, chunk, at);
+  if (put < 0 && errno != EINTR)
+   return(errno);
+  if (put > 0)
+   at += put;
+ }
+ return(0);
+}
+
+/**
+ * write_aside_rename_unfit - Does this failure of a rename mean "write in place"?
+ * @err: the reason.
+ */
+static int write_aside_rename_unfit(int err)
+{
+ return(err == EBUSY || err == EXDEV || err == EPERM || err == EACCES || err == ETXTBSY);
+}
+
+/**
+ * write_aside_keep - A commit failed: keep the side file, whole, under a name of its own.
+ * @a: the aside file; @err: the reason; @o: receives the outcome.
+ *
+ * What the user gets: the new text is never lost.  The side file is the only
+ * whole copy, so it is renamed to the kept kind of name, which the sweep never
+ * removes, and a->kept names it for the box.
+ */
+static void write_aside_keep(WpeWriteAside *a, int err, WpeWriteOutcome *o)
+{
+ int k;
+
+ a->kept[0] = '\0';
+ for (k = 0; a->made && k < WRITE_ASIDE_TRIES; k++)
+ {
+  if (WPE_FMT_WHOLE(a->kept, WRITE_KEPT_FMT, a->target, (long)getpid(), k) != WPE_FMT_OK)
+   break;
+  if (access(a->kept, F_OK) != 0 && rename(a->aside, a->kept) == 0)
+   break;
+  a->kept[0] = '\0';
+ }
+ if (a->made && a->kept[0] == '\0')
+  if (WPE_FMT_WHOLE(a->kept, "%s", a->aside) != WPE_FMT_OK)
+   a->kept[0] = '\0';
+ a->made = 0;
+ if (a->fd >= 0)
+  (void)close(a->fd);
+ a->fd = -1;
+ free(a->old);
+ a->old = NULL;
+ memset(o, 0, sizeof *o);
+ o->status = WPE_WRITE_FAILED;
+ o->err = err ? err : EIO;
+ write_set_path(o, a->path);
 }
 
 /** wpe_write_aside_commit - See we_write.h. */
@@ -5145,22 +5312,56 @@ int wpe_write_aside_commit(WpeWriteAside *a, const char *text, WpeWriteOutcome *
 {
  int err = 0;
 
+ WriteModeTarget mt;
+
  if (!a->made)
   return(-1);
  wpe_write_guard_enter();
+ if (!a->in_place)
+ {
+  if (!a->existed && a->fd >= 0)
+  {
+   /* (the mode is set through the descriptor, which is closed before the rename
+      so the close is not seen under the name the file then has) */
+   /* A new file gets 0666 less the umask, as any program's; only a file
+      that existed keeps its mode.  The side file was 0600 until now. */
+   mode_t um = umask(0);
+
+   (void)umask(um);
+   memset(&mt, 0, sizeof mt);
+   mt.how = WRITE_MODE_BY_FD;
+   mt.fd = a->fd;
+   (void)write_mode_set(&mt, WRITE_NEW_FILE_MODE & ~um);
+  }
+  if (a->fd >= 0)
+   (void)close(a->fd);
+  a->fd = -1;
+  if (rename(a->aside, a->target) != 0)
+  {
+   err = errno;
+   /* A mount point, another file system, a file it may not replace: the
+      file is written in place, the side file being the whole copy. */
+   if (a->existed && write_aside_rename_unfit(err))
+   {
+    a->in_place = 1;
+    err = 0;
+   }
+  }
+ }
  if (a->in_place)
   err = write_aside_in_place(a, text);
- else if (rename(a->aside, a->target) != 0)
-  err = errno;
  wpe_write_guard_leave();
  if (err != 0)
  {
-  write_aside_failed(a, err, o);
+  write_aside_keep(a, err, o);
   return(-1);
  }
  if (a->in_place)
   (void)unlink(a->aside);
  a->made = 0;
+ if (a->fd >= 0)
+  (void)close(a->fd);
+ a->fd = -1;
  free(a->old);
  a->old = NULL;
  if (wpe_seen_look_name(a->target, 1, &a->written) != 0)
@@ -5181,9 +5382,19 @@ static long long write_aside_pid_of(const char *leaf, const char *base)
  const char *p;
  long long pid = 0;
 
- if (strncmp(leaf, base, n) != 0 || strncmp(leaf + n, WRITE_ASIDE_MARK, strlen(WRITE_ASIDE_MARK)) != 0)
+ size_t mark = strlen(WRITE_ASIDE_MARK);
+ int kept = 0;
+
+ if (strncmp(leaf, base, n) != 0)
   return(-1);
- p = leaf + n + strlen(WRITE_ASIDE_MARK);
+ if (strncmp(leaf + n, WRITE_KEPT_MARK, strlen(WRITE_KEPT_MARK)) == 0)
+ {
+  kept = 1;
+  mark = strlen(WRITE_KEPT_MARK);
+ }
+ else if (strncmp(leaf + n, WRITE_ASIDE_MARK, mark) != 0)
+  return(-1);
+ p = leaf + n + mark;
  if (!isdigit((unsigned char)*p))
   return(-1);
  while (isdigit((unsigned char)*p) && pid < WRITE_ASIDE_PID_MAX)
@@ -5192,11 +5403,18 @@ static long long write_aside_pid_of(const char *leaf, const char *base)
   return(-1);
  while (isdigit((unsigned char)*p))
   p++;
- return(*p == '\0' ? pid : -1);
+ if (*p != '\0')
+  return(-1);
+ return(kept ? WRITE_ASIDE_KEPT_KIND : pid);
 }
 
-/** wpe_write_aside_sweep - See we_write.h. */
-void wpe_write_aside_sweep(const char *path, int (*alive)(long long pid))
+/**
+ * write_aside_sweep_one - Sweep the side files beside one file.
+ * @path: the file; @alive: asks whether a process is there; @kept/@kn:
+ * receive the first kept copy's path; @found: counts the kept copies.
+ */
+static void write_aside_sweep_one(const char *path, int (*alive)(long long pid),
+                                  char *kept, size_t kn, int *found)
 {
  char dir[WPE_PATH_SIZE], full[WPE_PATH_SIZE];
  const char *slash = strrchr(path, '/'), *base = (slash ? slash + 1 : path);
@@ -5207,6 +5425,7 @@ void wpe_write_aside_sweep(const char *path, int (*alive)(long long pid))
  DIR *d;
  int dlen = (slash == NULL) ? 0 : (int)(slash - path);
  const char *top = (slash == NULL) ? "." : "/";
+ size_t blen = strlen(base);
 
  if (dlen == 0)
  {
@@ -5222,14 +5441,45 @@ void wpe_write_aside_sweep(const char *path, int (*alive)(long long pid))
  {
   long long pid = write_aside_pid_of(e->d_name, base);
 
-  if (pid < 0 || pid == (long long)getpid() || alive(pid))
-   continue;
   if (WPE_FMT_WHOLE(full, "%s/%s", dir, e->d_name) != WPE_FMT_OK)
    continue;
-  if (lstat(full, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid())
-   (void)unlink(full);
+  if (pid == WRITE_ASIDE_KEPT_KIND)
+  {
+   /* The only whole copy of a text the file did not take: never removed,
+      said at the start. */
+   if (*found == 0 && kept != NULL)
+    if (wpe_fmt_whole(kept, kn, "%s", full) != WPE_FMT_OK)
+     kept[0] = '\0';
+   (*found)++;
+   continue;
+  }
+  if (pid < 0 || pid == (long long)getpid() || alive(pid))
+   continue;
+  if (lstat(full, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid())
+   continue;
+  /* A side file of the last minutes may be an editor's in a container or on
+     another host, whose process cannot be asked about. */
+  if (time(NULL) - st.st_mtime < WRITE_ASIDE_MIN_AGE)
+   continue;
+  (void)unlink(full);
  }
+ (void)blen;
  closedir(d);
+}
+
+/** wpe_write_aside_sweep - See we_write.h. */
+int wpe_write_aside_sweep(const char *path, int (*alive)(long long pid), char *kept, size_t kn)
+{
+ char target[WPE_PATH_SIZE];
+ int found = 0;
+
+ if (kept != NULL && kn > 0)
+  kept[0] = '\0';
+ write_aside_sweep_one(path, alive, kept, kn, &found);
+ /* A link: the side file of a save went beside the file it leads to. */
+ if (write_aside_chain(path, target, sizeof target) == 0 && strcmp(target, path) != 0)
+  write_aside_sweep_one(target, alive, kept, kn, &found);
+ return(found);
 }
 
 /** wpe_write_aside_drop - See we_write.h. */
@@ -5238,6 +5488,9 @@ void wpe_write_aside_drop(WpeWriteAside *a)
  if (a->made)
   (void)unlink(a->aside);
  a->made = 0;
+ if (a->fd >= 0)
+  (void)close(a->fd);
+ a->fd = -1;
  free(a->old);
  a->old = NULL;
 }

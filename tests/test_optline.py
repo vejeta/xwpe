@@ -12,6 +12,7 @@ import json
 import os
 import stat
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -633,16 +634,86 @@ def test_a_side_file_of_a_dead_editor_is_removed_and_no_other_name_is(tmp_path):
     alive = os.path.join(cfg, "xwperc.xwpe-new.%d.0" % os.getpid())
     decoy = os.path.join(cfg, "xwperc.xwpe-new.notapid")
     other = os.path.join(cfg, "xwperc.keep")
-    for name in (dead, alive, decoy, other):
+    young = os.path.join(cfg, "xwperc.xwpe-new.2147483000.1")
+    for name in (dead, alive, decoy, other, young):
         with open(name, "w") as fh:
             fh.write("[General]\nTab : 99\n")
+    _age(dead, 7200)
+    _age(alive, 7200)
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
         _save_ok(s)
     left = sorted(os.listdir(cfg))
     assert "xwperc.xwpe-new.2147483000.0" not in left, left
-    for name in (alive, decoy, other):
+    for name in (alive, decoy, other, young):
         assert os.path.basename(name) in left, left
     assert "Tab : 99" not in persist.read_xwperc(home)
+
+
+def _age(path, seconds):
+    """Make a file look @seconds old: a side file of the last minutes may be
+    an editor's in a container, and the sweep leaves it."""
+    then = time.time() - seconds
+    os.utime(path, (then, then))
+
+
+# @scenario SC-optline-49
+def test_a_kept_copy_is_never_swept_and_the_start_says_it(tmp_path):
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC)
+    cfg = persist.cfg_dir(home)
+    kept = os.path.join(cfg, "xwperc.xwpe-kept.2147483000.0")
+    with open(kept, "w") as fh:
+        fh.write("[General]\nTab : 77\n")
+    _age(kept, 7200)
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+        start = _screen(s, drain=0.6)
+        s.key("\r", delay=0.5)
+        _save_ok(s)
+    assert os.path.exists(kept)
+    assert "kept in" in start and "xwpe-kept" in start, start
+
+
+# @scenario SC-optline-50
+def test_a_side_file_beside_the_target_of_a_link_goes(tmp_path):
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC)
+    p = persist.xwperc_path(home)
+    real = str(tmp_path / "dots" / "real")
+    os.makedirs(os.path.dirname(real))
+    os.rename(p, real)
+    os.symlink(real, p)
+    old = real + ".xwpe-new.2147483000.0"
+    with open(old, "w") as fh:
+        fh.write("x\n")
+    _age(old, 7200)
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+        _save_ok(s)
+    assert not os.path.exists(old), os.listdir(os.path.dirname(real))
+
+
+# @scenario SC-optline-51
+def test_a_new_options_file_gets_the_mode_any_program_gives(tmp_path):
+    old_umask = os.umask(0o022)
+    try:
+        home = str(tmp_path / "home")
+        os.makedirs(home)
+        with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+            _save_ok(s)
+        assert stat.S_IMODE(os.stat(persist.xwperc_path(home)).st_mode) == 0o644
+    finally:
+        os.umask(old_umask)
+
+
+# @scenario SC-optline-52
+def test_a_link_to_a_target_not_made_yet_is_saved_into(tmp_path):
+    home = str(tmp_path / "home")
+    p = persist.xwperc_path(home)
+    later = str(tmp_path / "later")
+    os.symlink(later, p)
+    with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
+        _save_ok(s)
+    assert os.path.islink(p)
+    assert b"[General]" in open(later, "rb").read()
 
 
 # @scenario SC-optline-38
@@ -675,6 +746,77 @@ def test_a_provider_that_could_not_be_saved_is_not_the_active_one(tmp_path):
     saved = persist.read_xwperc(home)
     assert persist.xwperc_value(saved, "AIProviderName") == "odd", saved
     assert persist.provider_lines(saved) == ["AIProvider : odd|http://good/v1|goodmodel|"], saved
+
+
+AI_BIT = persist.OPTIONS2_AI_ENABLE
+BASE_OPTIONS2 = 664
+
+
+def _enable_row_in(tmp_path, folder_text, own_options2):
+    """The Enable row of Options > AI started in a folder whose xwperc is
+    @folder_text, the user's own Options2 being @own_options2; and what the
+    start screen said."""
+    work = tmp_path / "proj"
+    work.mkdir()
+    (work / "xwperc").write_text(folder_text)
+    (work / "main.c").write_text("int x;\n")
+    home = tmp_path / "home"
+    persist.write_xwperc(str(home), RC, general=["Options2 : %d" % own_options2])
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": "", "XWPE_AI_ENABLE": None}
+    with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
+        start = _screen(s, drain=0.6)
+        row = persist.enable_row(persist.open_dialog(s))
+    return row, start
+
+
+# @scenario SC-optline-45
+def test_a_folder_cannot_switch_the_assistant_on(tmp_path):
+    row, start = _enable_row_in(tmp_path, "[General]\nOptions2 : %d\n" % (BASE_OPTIONS2 | AI_BIT),
+                                BASE_OPTIONS2 & ~AI_BIT)
+    assert "[X]" not in row and "[x]" not in row, row
+    assert "may not set" in start and "Options2" in start, start
+
+
+# @scenario SC-optline-46
+def test_a_folder_may_still_say_no_where_the_user_says_yes(tmp_path):
+    row, start = _enable_row_in(tmp_path, "[General]\nOptions2 : %d\n" % (BASE_OPTIONS2 & ~AI_BIT),
+                                BASE_OPTIONS2 | AI_BIT)
+    assert "[X]" not in row and "[x]" not in row, row
+    assert "may not set" not in start, start
+
+
+# @scenario SC-optline-47
+def test_a_folder_cannot_turn_the_projects_instructions_up(tmp_path):
+    work = tmp_path / "proj"
+    work.mkdir()
+    (work / "main.c").write_text("int x;\n")
+    (work / "xwperc").write_text("[Programming]\nAIProjectInstructions : all\n")
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC + ["AIProjectInstructions : off"])
+    env = {"HOME": home, "XDG_CONFIG_HOME": "", "XWPE_AI_ENABLE": "1"}
+    with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
+        start = _screen(s, drain=0.6)
+        _save_ok(s)
+    folder = (work / "xwperc").read_text()
+    assert "AIProjectInstructions : all" not in folder, folder
+    assert "AIProjectInstructions : off" in folder, folder
+    assert "may not set" in start and "AIProjectInstructions" in start, start
+
+
+# @scenario SC-optline-48
+def test_a_folder_may_turn_the_projects_instructions_off(tmp_path):
+    work = tmp_path / "proj"
+    work.mkdir()
+    (work / "main.c").write_text("int x;\n")
+    (work / "xwperc").write_text("[Programming]\nAIProjectInstructions : off\n")
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, RC + ["AIProjectInstructions : all"])
+    env = {"HOME": home, "XDG_CONFIG_HOME": "", "XWPE_AI_ENABLE": "1"}
+    with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
+        start = _screen(s, drain=0.6)
+        _save_ok(s)
+    assert "AIProjectInstructions : off" in (work / "xwperc").read_text()
+    assert "may not set" not in start, start
 
 
 # @scenario SC-optline-35

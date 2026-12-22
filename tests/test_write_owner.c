@@ -7624,6 +7624,164 @@ static void test_the_asked_overwrite_path_gives_the_digest_and_honours_the_held_
  chk_int("no safety copy is left", held_copies_in_dir(), 0);
 }
 
+/** put_side - Make a file with this text and set its modified time to now minus @age seconds. */
+static void put_side(const char *name, const char *text, long age)
+{
+ char p[512];
+ struct timeval tv[2];
+
+ test_put_mode(dir, name, text, 0600);
+ path_of(p, sizeof p, name);
+ gettimeofday(&tv[0], NULL);
+ tv[0].tv_sec -= age;
+ tv[1] = tv[0];
+ if (utimes(p, tv) != 0)
+  perror("utimes");
+}
+
+/** dead_process - The sweep's question: no process is there. */
+static int dead_process(long long pid)
+{
+ (void)pid;
+ return(0);
+}
+
+/* @scenario SC-optline-40: a new file gets 0666 less the umask; its side file is private until the rename. */
+static void test_a_new_file_gets_the_modes_any_program_gives(void)
+{
+ WpeWriteAside a;
+ WpeWriteOutcome o;
+ char p[512], buf[64];
+ mode_t um = umask(022);
+
+ make_dir();
+ path_of(p, sizeof p, "fresh");
+ chk_int("made", wpe_write_aside_make(&a, p, 0, "text\n", &o), 0);
+ chk_int("the side file is private before the rename", mode_at(a.aside), 0600);
+ chk_int("committed", wpe_write_aside_commit(&a, "text\n", &o), 0);
+ wpe_write_aside_drop(&a);
+ chk_has("the file reads the text", read_at(p, buf, sizeof buf), "text");
+ chk_int("a new file has 0666 less the umask", mode_at(p), 0644);
+ test_put_mode(dir, "old", "old\n", 0640);
+ path_of(p, sizeof p, "old");
+ chk_int("made over a file", wpe_write_aside_make(&a, p, 0, "new\n", &o), 0);
+ chk_int("committed over a file", wpe_write_aside_commit(&a, "new\n", &o), 0);
+ wpe_write_aside_drop(&a);
+ chk_int("a file that existed keeps its mode", mode_at(p), 0640);
+ umask(um);
+}
+
+/* @scenario SC-optline-41: a hard linked file is written in place, whole, and the side file goes. */
+static void test_a_hard_linked_file_is_written_in_place_and_the_side_file_goes(void)
+{
+ WpeWriteAside a;
+ WpeWriteOutcome o;
+ char p[512], q[512], side[512], buf[64];
+ struct stat s1, s2;
+
+ make_dir();
+ test_put_mode(dir, "hl", "old text that is longer than the new\n", 0644);
+ path_of(p, sizeof p, "hl");
+ path_of(q, sizeof q, "hl2");
+ if (link(p, q) != 0)
+  perror("link");
+ chk_int("made", wpe_write_aside_make(&a, p, 0, "new\n", &o), 0);
+ snprintf(side, sizeof side, "%s", a.aside);
+ chk_int("committed in place", wpe_write_aside_commit(&a, "new\n", &o), 0);
+ wpe_write_aside_drop(&a);
+ chk_has("the other name reads the new text", read_at(q, buf, sizeof buf), "new\n");
+ chk_int("and only it (the file was cut to length)", (int)size_at(q), 4);
+ chk_int("still one file", stat(p, &s1) == 0 && stat(q, &s2) == 0 && s1.st_ino == s2.st_ino, 1);
+ chk_int("the side file is gone", access(side, F_OK) != 0, 1);
+}
+
+/* @scenario SC-optline-42: a write in place that fails keeps the whole new text under a name that is never swept. */
+static void test_a_write_in_place_that_fails_keeps_the_whole_text(void)
+{
+ WpeWriteAside a;
+ WpeWriteOutcome o;
+ char p[512], q[512], buf[64], kept[512];
+
+ make_dir();
+ if (geteuid() == 0)
+ {
+  printf("SKIP: in place failure: the user's file modes do not stop root\n");
+  return;
+ }
+ test_put_mode(dir, "hl", "old\n", 0644);
+ path_of(p, sizeof p, "hl");
+ path_of(q, sizeof q, "hl2");
+ if (link(p, q) != 0)
+  perror("link");
+ chk_int("made", wpe_write_aside_make(&a, p, 0, "new text\n", &o), 0);
+ chmod(p, 0444);                 /* the file stops taking writes: the commit cannot go in place */
+ chk_int("the commit fails", wpe_write_aside_commit(&a, "new text\n", &o), -1);
+ chk_int("outcome failed", o.status, WPE_WRITE_FAILED);
+ chk_has("the whole text is kept", read_at(a.kept, buf, sizeof buf), "new text\n");
+ chk_has("under the kept kind of name", a.kept, ".xwpe-kept.");
+ chk_has("the old text is as it was", read_at(p, buf, sizeof buf), "old\n");
+ snprintf(kept, sizeof kept, "%s", a.kept);
+ wpe_write_aside_drop(&a);
+ chk_int("a sweep finds the kept copy and leaves it", wpe_write_aside_sweep(p, dead_process, buf, sizeof buf), 1);
+ chk_int("it is still there", access(kept, F_OK), 0);
+ chmod(p, 0644);
+}
+
+/* @scenario SC-optline-43: the sweep takes an old side file of a gone process, also beside a link's target, and leaves the rest. */
+static void test_the_sweep_takes_old_side_files_beside_the_file_and_a_links_target(void)
+{
+ char p[512], buf[512];
+ int kept;
+
+ make_dir();
+ path_of(buf, sizeof buf, "real");
+ if (mkdir(buf, 0700) != 0)
+  perror("mkdir");
+ test_put_mode(dir, "real/target", "x\n", 0644);
+ path_of(buf, sizeof buf, "real/target");
+ path_of(p, sizeof p, "link");
+ if (symlink(buf, p) != 0)
+  perror("symlink");
+ put_side("link.xwpe-new.2147483000.0", "old\n", 7200);
+ put_side("real/target.xwpe-new.2147483000.0", "old\n", 7200);
+ put_side("real/target.xwpe-new.2147483000.1", "young\n", 5);
+ put_side("real/target.xwpe-kept.2147483000.0", "whole\n", 7200);
+ put_side("real/target.xwpe-newx", "other\n", 7200);
+ kept = wpe_write_aside_sweep(p, dead_process, buf, sizeof buf);
+ chk_int("one kept copy is counted", kept, 1);
+ path_of(buf, sizeof buf, "link.xwpe-new.2147483000.0");
+ chk_int("an old side file beside the link goes", access(buf, F_OK) != 0, 1);
+ path_of(buf, sizeof buf, "real/target.xwpe-new.2147483000.0");
+ chk_int("an old side file beside the target goes", access(buf, F_OK) != 0, 1);
+ path_of(buf, sizeof buf, "real/target.xwpe-new.2147483000.1");
+ chk_int("a young one stays", access(buf, F_OK), 0);
+ path_of(buf, sizeof buf, "real/target.xwpe-kept.2147483000.0");
+ chk_int("a kept copy stays", access(buf, F_OK), 0);
+ path_of(buf, sizeof buf, "real/target.xwpe-newx");
+ chk_int("another name is not touched", access(buf, F_OK), 0);
+}
+
+/* @scenario SC-optline-44: a link whose target is not made yet creates the target and stays a link. */
+static void test_a_link_to_a_target_not_made_yet_creates_the_target(void)
+{
+ WpeWriteAside a;
+ WpeWriteOutcome o;
+ char p[512], target[512], buf[64], back[512];
+ ssize_t n;
+
+ make_dir();
+ path_of(target, sizeof target, "later");
+ path_of(p, sizeof p, "dot");
+ if (symlink(target, p) != 0)
+  perror("symlink");
+ chk_int("made", wpe_write_aside_make(&a, p, 0, "first\n", &o), 0);
+ chk_int("committed", wpe_write_aside_commit(&a, "first\n", &o), 0);
+ wpe_write_aside_drop(&a);
+ chk_has("the target was made", read_at(target, buf, sizeof buf), "first");
+ n = readlink(p, back, sizeof back - 1);
+ chk_int("the link lives", n > 0, 1);
+}
+
 int main(void)
 {
  if (test_seam_lane_restore(FAULT_PROGRAM) != 0)
@@ -7647,6 +7805,11 @@ int main(void)
  test_a_look_makes_nothing_and_a_bad_name_is_refused();
  test_with_no_home_a_write_says_there_is_no_place();
  test_remove_takes_only_a_regular_file_of_ours();
+ test_a_new_file_gets_the_modes_any_program_gives();
+ test_a_hard_linked_file_is_written_in_place_and_the_side_file_goes();
+ test_a_write_in_place_that_fails_keeps_the_whole_text();
+ test_the_sweep_takes_old_side_files_beside_the_file_and_a_links_target();
+ test_a_link_to_a_target_not_made_yet_creates_the_target();
  WpeMouseRestoreShape = stub_mouse_restore;
  test_a_swapped_backup_is_not_written_back();
  test_a_swapped_backup_is_not_renamed_into_place();

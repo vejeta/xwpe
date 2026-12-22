@@ -2035,6 +2035,10 @@ turn in which it first uses a tool, for the rest of the session; a plain Ask
 does not, because the file exists for work that acts on the repository and on
 the current file it is context spent for nothing, a tenth of a local model's
 window. `all` folds it into every chat turn as well; `off` never folds it.
+A project folder's `xwperc` can only say `off` here, and can only clear the
+assistant's switch in Options > AI: both come from your own file, so a project
+you cloned never turns on what you turned off. A folder line that would is set
+aside, and the status row at start names it once.
 Edit and Complete never carry it: their prompts ask for file text only. The
 pane says so: an agent run shows
 `[agent] project instructions: .xwpe-ai.md (N bytes)` right after its task

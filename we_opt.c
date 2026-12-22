@@ -2393,6 +2393,7 @@ static int e_opt_store_saved(FENSTER *f, ECNT *cn, const char *text, WpeWriteOut
 static void e_opt_save_begin(const char *path);
 static void e_opt_save_end(void);
 static void e_opt_say_refused(FENSTER *f);
+static void e_opt_say_kept_copies(FENSTER *f);
 static int e_opt_write_flags(const char *path);
 static void e_opt_say_not_saved(FENSTER *f, const WpeWriteOutcome *o);
 static void e_opt_bad_forgive(void);
@@ -2525,6 +2526,7 @@ int e_save_opt(FENSTER *f)
   free(saved_text);
   e_opt_save_end();
   e_opt_say_not_saved(f, &o);
+  e_opt_say_kept_copies(f);
   return(-1);
  }
  free(saved_text);
@@ -3558,6 +3560,21 @@ static struct {
  WpeReadOutcome why;
 } e_opt_refused;
 
+/* A copy an earlier save kept, found at the start (said once), and the copy
+   this run's failed save kept (said with the failure). */
+static char e_opt_kept_start[WPE_PATH_SIZE];
+static char e_opt_kept_failed[WPE_PATH_SIZE];
+
+/**
+ * e_opt_keep_name - Remember the name of a kept copy.
+ * @dst/@n: where; @name: the copy's path (too long a path remembers nothing).
+ */
+static void e_opt_keep_name(char *dst, size_t n, const char *name)
+{
+ if (wpe_fmt_whole(dst, n, "%s", name) != WPE_FMT_OK)
+  dst[0] = '\0';
+}
+
 /**
  * e_opt_refused_reset - Forget the refusal of an earlier read.
  */
@@ -3589,6 +3606,17 @@ static void e_opt_note_refused(const char *path, const WpeReadOutcome *why)
  */
 void e_opt_report_refused(ECNT *cn)
 {
+ char text[WPE_PATH_SIZE + 160];
+
+ if (e_opt_kept_start[0] != '\0')
+ {
+  /* The only whole copy of options an earlier save could not put in place:
+     never removed, said once. */
+  if (WPE_FMT_SHOWN(text, "A copy of options that an earlier save could not put in place "
+                    "is kept in %s. Nothing removes it.", e_opt_kept_start) >= 0)
+   e_message(0, text, cn->f[0]);
+  e_opt_kept_start[0] = '\0';
+ }
  if (!e_opt_refused.path) return;
  e_say_read_refused(cn->f[0], "options file", e_opt_refused.path, &e_opt_refused.why);
  e_opt_refused_reset();
@@ -3677,8 +3705,31 @@ static unsigned long e_opt_told_sig;
  */
 static void e_opt_sweep_sides(const char *path)
 {
- if (path && path[0])
-  wpe_write_aside_sweep(path, wpe_child_process_exists);
+ char kept[WPE_PATH_SIZE];
+
+ if (!path || !path[0])
+  return;
+ if (wpe_write_aside_sweep(path, wpe_child_process_exists, kept, sizeof kept) > 0 &&
+     e_opt_kept_start[0] == '\0')
+  e_opt_keep_name(e_opt_kept_start, sizeof e_opt_kept_start, kept);
+}
+
+/**
+ * e_opt_say_kept_copies - Say where the new options stayed whole after a save that failed.
+ * @f: a window of the desktop.
+ *
+ * What the user gets: when a save could not put the options in place, the whole
+ * new text is in a file next to it, named here, and is never removed by the editor.
+ */
+static void e_opt_say_kept_copies(FENSTER *f)
+{
+ char text[WPE_PATH_SIZE + 160];
+
+ if (e_opt_kept_failed[0] == '\0' || !f) return;
+ if (WPE_FMT_SHOWN(text, "The new options are whole in %s. Nothing else was changed.",
+                   e_opt_kept_failed) >= 0)
+  e_message(0, text, f);
+ e_opt_kept_failed[0] = '\0';
 }
 
 /**
@@ -4044,6 +4095,8 @@ static int e_opt_store_one(const char *path, const char *text, WpeWriteOutcome *
 
  if (rc != 0) return -1;
  rc = wpe_write_aside_commit(&a, text, o);
+ if (rc != 0 && a.kept[0])
+  e_opt_keep_name(e_opt_kept_failed, sizeof e_opt_kept_failed, a.kept);
  wpe_write_aside_drop(&a);
  return rc;
 }
@@ -4082,10 +4135,14 @@ static int e_opt_store_pair(ECNT *cn, const char *text, WpeWriteOutcome *o)
   goto done;
  if (user_made && wpe_write_aside_commit(&user, user_text, o) != 0)
  {
+  if (user.kept[0])
+   e_opt_keep_name(e_opt_kept_failed, sizeof e_opt_kept_failed, user.kept);
   wpe_write_aside_drop(&folder);
   goto done;
  }
  rc = wpe_write_aside_commit(&folder, kept_text, o);
+ if (rc != 0 && folder.kept[0])
+  e_opt_keep_name(e_opt_kept_failed, sizeof e_opt_kept_failed, folder.kept);
  wpe_write_aside_drop(&folder);
  if (rc == 0 && !user_made && mine.n > 0)
   e_opt_say_move_failed(cn);
@@ -4340,6 +4397,160 @@ static int e_opt_reader_section_index(const char *section)
 }
 
 /**
+ * e_opt_copy_text - Put a shorter or equal text over a text, in place.
+ * @dst: a text at least as long as @src; @src: the new text.
+ */
+static void e_opt_copy_text(char *dst, const char *src)
+{
+ size_t i, n = strlen(src);
+
+ for (i = 0; i < n; i++)
+  dst[i] = src[i];
+ dst[n] = '\0';
+}
+
+/* What the user's own file says about the two switches a folder may only turn
+   off: the assistant's bit in Options2 (-1: his file does not name it) and
+   whether he has a say in AIProjectInstructions. */
+static struct {
+ int options2;          /* his Options2, -1 when his file has none */
+ int scope;             /* his AIProjectInstructions as a scope, -1 when his file has none */
+ int folder_no_bit;     /* the folder cleared the bit he has set: his yes is not applied */
+ int folder_no_scope;   /* the folder said "off" where he has more: that stays */
+} e_opt_own_say = {-1, -1, 0, 0};
+
+/**
+ * e_opt_value_of_key - The value of a "key : value" line, when it is that key.
+ * @line: the line; @key: the key (any case).
+ * Return: the value, or NULL when the line is another key.
+ */
+static const char *e_opt_value_of_key(const char *line, const char *key)
+{
+ size_t n = strlen(key);
+
+ while (isspace((unsigned char)*line)) line++;
+ if (strncasecmp(line, key, n) != 0) return NULL;
+ line += n;
+ while (isspace((unsigned char)*line)) line++;
+ if (*line != ':') return NULL;
+ for (line++; isspace((unsigned char)*line); line++)
+  ;
+ return line;
+}
+
+/**
+ * e_opt_whole_number - The number a text starts with (digits only, 0 for none).
+ * @text: the text.
+ */
+static int e_opt_whole_number(const char *text)
+{
+ int n = 0;
+
+ while (isspace((unsigned char)*text)) text++;
+ for (; *text >= '0' && *text <= '9'; text++)
+  n = n * 10 + (*text - '0');
+ return n;
+}
+
+/**
+ * e_opt_scan_own_say - Read what the user's own file says about Options2.
+ *
+ * Done before the folder's xwperc is read, so a folder can never undo the
+ * user's own no: the assistant's bit and the project instructions come from
+ * his own file only.
+ */
+static void e_opt_scan_own_say(void)
+{
+ e_opt_lines own = {NULL, 0};
+ char section[E_OPT_IGNORED_MAX] = "";
+ const char *value;
+ int i;
+
+ memset(&e_opt_own_say, 0, sizeof e_opt_own_say);
+ e_opt_own_say.options2 = -1;
+ e_opt_own_say.scope = -1;
+ if (!e_opt_user_file || e_opt_lines_load(e_opt_user_file, &own) != 0)
+ {
+  e_opt_lines_free(&own);
+  return;
+ }
+ for (i = 0; i < own.n; i++)
+ {
+  const char *line = own.line[i];
+
+  if (e_opt_line_section(line, section, sizeof section)) continue;
+  value = e_opt_value_of_key(line, "Options2");
+  if (value && strcmp(section, OPT_SECTION_GENERAL) == 0)
+   e_opt_own_say.options2 = e_opt_whole_number(value);
+#ifdef WPE_AI
+  value = e_opt_value_of_key(line, "AIProjectInstructions");
+  if (value && strncmp(section, OPT_SECTION_PROGRAMMING, strlen(OPT_SECTION_PROGRAMMING)) == 0)
+   e_opt_own_say.scope = wpe_ai_project_scope_from_name(value);
+#endif
+ }
+ e_opt_lines_free(&own);
+}
+
+/**
+ * e_opt_apply_own_say - Take the two switches from the user's own file, unless the folder said no.
+ * @cn: the editor.
+ *
+ * Called once the folder's xwperc is read.  What the user gets: his own file
+ * decides the assistant's bit and the project instructions in every folder; a
+ * folder can only say no (clear the bit, set "off") and never undo his no.
+ */
+static void e_opt_apply_own_say(ECNT *cn)
+{
+ if (e_opt_own_say.options2 >= 0 && !e_opt_own_say.folder_no_bit)
+  cn->edopt = (cn->edopt & ~ED_AI_ENABLE) | (e_opt_own_say.options2 & ED_AI_ENABLE);
+#ifdef WPE_AI
+ if (e_opt_own_say.scope >= 0 && !e_opt_own_say.folder_no_scope)
+  e_ai_project_scope = e_opt_own_say.scope;
+#endif
+}
+
+/**
+ * e_opt_folder_sets_aside - Judge a key of a start folder's xwperc that may only say no.
+ * @option: the key; @value: its value, changed in place when the key stays.
+ * Return: 1 when the line is not applied at all.
+ *
+ * What the user gets: a project folder can never turn the assistant on or its
+ * instructions up where he has them off.  The assistant's bit in Options2 is
+ * taken from the folder only when his own file has it too (a folder may clear
+ * it); AIProjectInstructions from a folder may only be "off".  Whatever is set
+ * aside is noted for the status row, which says it once.
+ */
+static int e_opt_folder_sets_aside(const char *option, char *value)
+{
+ int n, wanted;
+ char digits[WPE_FMT_INT_ROOM + 1];
+
+#ifdef WPE_AI
+ if (WpeStrccmp("AIProjectInstructions", option) == 0)
+ {
+  if (wpe_ai_project_scope_from_name(value) == WPE_AI_PROJECT_OFF)
+  {
+   e_opt_own_say.folder_no_scope = 1;
+   return 0;
+  }
+  e_opt_note_ignored_key(option);
+  return 1;
+ }
+#endif
+ if (WpeStrccmp("Options2", option) != 0) return 0;
+ n = e_opt_whole_number(value);
+ if (!(n & ED_AI_ENABLE) && e_opt_own_say.options2 >= 0 && (e_opt_own_say.options2 & ED_AI_ENABLE))
+  e_opt_own_say.folder_no_bit = 1;
+ if (!(n & ED_AI_ENABLE) || (e_opt_own_say.options2 >= 0 && (e_opt_own_say.options2 & ED_AI_ENABLE)))
+  return 0;
+ wanted = n & ~ED_AI_ENABLE;
+ if (WPE_FMT_WHOLE(digits, "%d", wanted) != WPE_FMT_OK || strlen(digits) > strlen(value)) return 1;
+ e_opt_copy_text(value, digits);
+ e_opt_note_ignored_key(option);
+ return 0;
+}
+
+/**
  * e_opt_trim_mode_word - Take the blanks off the end of a containment word.
  * @option: the key; @value: its value, changed in place.
  *
@@ -4383,6 +4594,8 @@ static void e_opt_reader_apply(e_opt_reader *rd, char *option, char *value)
   e_opt_reader_reject(rd);
   return;
  }
+ if (rd->mode == E_OPT_READ_SHARED && e_opt_folder_sets_aside(option, value))
+  return;
  e_opt_trim_mode_word(option, value);
  if (rd->mode == E_OPT_READ_SHARED)
   e_opt_remember_folder_value(option, value);
@@ -4621,6 +4834,7 @@ int e_opt_read(ECNT *cn)
  if (e_opt_user_file)
  {
   mode = E_OPT_READ_SHARED;
+  e_opt_scan_own_say();
   e_opt_note_folder(cn);
   e_opt_own_from_defaults(cn);
  }
@@ -4636,6 +4850,7 @@ int e_opt_read(ECNT *cn)
  {
   e_opt_note_own_values();
   e_opt_drop_equal_folder_keys();
+  e_opt_apply_own_say(cn);
  }
  e_opt_sweep_sides(cn->optfile);
  if (e_opt_user_file)

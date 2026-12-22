@@ -396,6 +396,9 @@ typedef struct {
  int in_place;                 /* a file with another name too, or another user's */
  char *old;                    /* its old bytes, put back if the write fails */
  size_t old_len;
+ int fd;                       /* the side file, open until the commit */
+ int existed;                  /* the file was there: it keeps its mode */
+ char kept[WPE_PATH_SIZE];     /* after a failed commit: where the whole new text stays */
  WpeSeen written;              /* the file as the commit left it, for a holder of the file */
 } WpeWriteAside;
 WPE_WRITE_RESULT int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags,
@@ -404,9 +407,13 @@ WPE_WRITE_RESULT int wpe_write_aside_commit(WpeWriteAside *a, const char *text, 
 /* A side file an editor that ended left beside @path (its name is the file's,
    the mark, a process number and a counter, nothing else): removed when it is
    a regular file of this user and the process is gone, by @alive, which the
-   caller gives (the journal's own rule).  Never read as options; no other name
-   is touched. */
-void wpe_write_aside_sweep(const char *path, int (*alive)(long long pid));
+   caller gives (the journal's own rule) and it is older than ten minutes.  A
+   link is followed as a write follows it, so a side file beside the target
+   goes too.  A copy kept because a save could not put the text in place
+   (".xwpe-kept.") is the only whole copy of that text and is never removed:
+   the return is how many there are, and the first is named in @kept.  Never
+   read as options; no other name is touched. */
+int wpe_write_aside_sweep(const char *path, int (*alive)(long long pid), char *kept, size_t kn);
 void wpe_write_aside_drop(WpeWriteAside *a);
 
 /* The editor's own folders and the files it keeps in them: the conversation,

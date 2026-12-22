@@ -278,6 +278,19 @@ Bugs fixed in 1.6.x:
   the next save and start.  A provider that could not be saved is not saved
   as the active one, and a server whose model names are all unusable is said
   to have names that cannot be used.
+* A write that has to go in place (a file with another name too, another
+  user's, a group you are not in, a mount point) keeps the whole new text in
+  a side file first, takes the room before touching an old byte, and cuts the
+  file to length at the end; when it fails the text stays in a ".xwpe-kept."
+  file that the editor never removes and says is there.  A new file gets the
+  mode any program gives it, only a file that existed keeps its mode, and a
+  link whose target is not made yet saves into it.  A side file is swept only
+  when its editor is gone and it is ten minutes old, also beside a link's
+  target.
+* A project folder's xwperc can say no where you say yes but never undo your
+  no: the assistant's bit and AIProjectInstructions come from your own file,
+  and a folder line that would turn them on is set aside, said on the status
+  row once.
 * A project folder's xwperc can no longer move the info folders (InfoDir) or
   choose the debug adapter (DAPAdapter): both stay in your own file.
 * A model server that answers with no models says which server was asked and
