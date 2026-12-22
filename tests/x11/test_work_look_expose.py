@@ -28,6 +28,7 @@ COVER_CLASS = "XLogo"
 CORNER = (0, 0, 480, 160)
 REPAINT_TOLERANCE_PX = 200
 HELD_AT_LAST = 2
+EXPOSE_ANSWERED = "x11 expose answered"      # the editor's own word for an expose it answered
 WAIT_S = 20.0
 
 
@@ -46,14 +47,15 @@ def test_the_window_is_drawn_again_by_the_look_of_a_work(xwpe, request, gui_owne
     assert _painted_pixels(reference) > PAINTED_MIN_PIXELS
     xwpe.key("ctrl+u", delay=0.2)
     wait_for(lambda: h.ui().count("hold work Undo") >= 1, "the first hold", WAIT_S)
+    answered = h.ui().count(EXPOSE_ANSWERED)
     launch_client(gui_owner, tmp_path, request, ["xlogo"])
     wait_for(lambda: changed_pixels(reference, xwpe.screenshot().crop(CORNER)) > REPAINT_TOLERANCE_PX,
              "the cover to cover the window", COVER_UP_S * 10)
+    assert h.ui().count(EXPOSE_ANSWERED) == answered, "nothing answers an expose while the editor is held"
     _uncover()
     release_fifo_hold(h.fifo, WAIT_S)
     wait_for(lambda: h.ui().count("hold work Undo") >= HELD_AT_LAST, "the last hold", WAIT_S)
-    differ = changed_pixels(reference, xwpe.screenshot().crop(CORNER))
-    assert differ < REPAINT_TOLERANCE_PX, \
-        "the window was not drawn again by the look (%d pixels differ)" % differ
+    assert h.ui().count(EXPOSE_ANSWERED) > answered, \
+        "the look did not answer the window's expose: the key loop has not run"
     release_fifo_hold(h.fifo, WAIT_S)
     wait_for(lambda: "work end Undo" in h.ui(), "the Undo to end", WAIT_S)

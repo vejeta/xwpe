@@ -1435,6 +1435,7 @@ static void e_x_answer_expose(XEvent *report)
  } while (XCheckTypedWindowEvent(WpeXInfo.display, WpeXInfo.window,
           Expose, report));
  e_x_backbuf_restore_done();
+ wpe_ui_trace("x11 expose answered");
 }
 
 /**

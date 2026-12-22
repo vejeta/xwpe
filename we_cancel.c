@@ -386,12 +386,23 @@ static int e_work_shielded(const WpeWork *w)
 }
 
 /**
+ * e_work_outermost - The work that owns the bottom row, the looks and the stop.
+ * @w: the innermost work.  An inner work only asks.
+ */
+static WpeWork *e_work_outermost(WpeWork *w)
+{
+ while (w->outer != NULL)
+  w = w->outer;
+ return(w);
+}
+
+/**
  * e_work_say - Say on the bottom row that the work runs and for how long.
  * @w: the work; @now: the clock.
  *
  * The user sees a long work is alive, and which key stops it.
  */
-static void e_work_say(WpeWork *w, long now)
+static void e_work_say(WpeWork *w, long now, int shielded)
 {
  char line[160];
  long secs = (now - w->begun_ms) / WORK_MS_PER_S;
@@ -401,7 +412,7 @@ static void e_work_say(WpeWork *w, long now)
  w->said_ms = now;
  w->said = 1;
  WPE_FMT_SHOWN(line, WORK_ROW_FMT, w->what, secs,
-               e_work_shielded(w) ? "" : WORK_ROW_ESC);
+               shielded ? "" : WORK_ROW_ESC);
  e_status_paint(WpeEditor->fb, line);
  e_refresh();
 }
@@ -474,26 +485,27 @@ void e_work_begin(WpeWork *w, const char *what, unsigned flags)
  */
 int e_work_stop(void)
 {
- WpeWork *w = e_work_top;
+ WpeWork *w = e_work_top, *o;
  int shield;
  long now;
 
  if (w == NULL)
   return(0);
  w->asks++;
+ o = e_work_outermost(w);
  shield = e_work_shielded(w);
  if (!shield && wpe_end_requested())
   e_work_stopped = 1;
  now = e_work_clock();
- if (!e_work_stopped && now - w->looked_ms >= WORK_LOOK_MS)
+ if (!e_work_stopped && now - o->looked_ms >= WORK_LOOK_MS)
  {
-  e_work_look(w, now, !shield);
+  e_work_look(o, now, !shield);
   now = e_work_clock();             /* a test's hold may have lasted */
  }
  if (e_work_stopped && !shield)
   return(1);
- if (now - w->begun_ms >= WORK_QUIET_MS && now - w->said_ms >= WORK_SAY_MS)
-  e_work_say(w, now);
+ if (now - o->begun_ms >= WORK_QUIET_MS && now - o->said_ms >= WORK_SAY_MS)
+  e_work_say(o, now, shield);
  return(0);
 }
 
@@ -515,7 +527,7 @@ int e_work_finish(void)
   if (wpe_end_requested())
    e_work_stopped = 1;
   if (!e_work_stopped)
-   e_work_look(w, e_work_clock(), 1);
+   e_work_look(e_work_outermost(w), e_work_clock(), 1);
   if (e_work_stopped)
    return(1);
  }

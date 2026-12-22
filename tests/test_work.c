@@ -45,8 +45,15 @@ int wpe_paint_test_hold_named(const char *what) { (void)what; return 0; }
 void wpe_paint_test_hold_again(const char *what) { (void)what; }
 void wpe_ui_trace(const char *fmt, ...) { (void)fmt; trace_lines++; }
 struct CNT *WpeEditor;
-void e_status_paint(FARBE *fb, const char *text) { (void)fb; (void)text; }
-int e_pr_uul(FARBE *fb) { (void)fb; return 0; }
+static char row_text[160];
+static int row_paints, hints_back;
+void e_status_paint(FARBE *fb, const char *text)
+{
+	(void)fb;
+	row_paints++;
+	snprintf(row_text, sizeof row_text, "%s", text);
+}
+int e_pr_uul(FARBE *fb) { (void)fb; hints_back++; return 0; }
 int (*e_u_refresh)(void);
 int wpe_paint_flush(void) { return 0; }
 
@@ -200,6 +207,38 @@ static void test_a_whole_level_inside_a_stopped_work_is_never_cut(void)
 	e_work_end(&outer);
 }
 
+/* The outermost work owns the row, the looks and the stop; an inner one only
+   asks, and the row goes with the outermost. */
+static void test_a_work_inside_a_work_leaves_the_row_to_the_outer_one(void)
+{
+	static struct CNT editor;
+	static FARBE colours;
+	WpeWork outer, inner;
+	int looks_before;
+
+	reset();
+	row_paints = hints_back = 0;
+	row_text[0] = '\0';
+	editor.fb = &colours;
+	WpeEditor = &editor;
+	e_work_begin(&outer, "Outer", 0);
+	now_ms += 400;                                    /* past the quiet time */
+	e_work_stop();
+	chk("the outer work says itself", strncmp(row_text, "Outer, ", 7), 0);
+	e_work_begin(&inner, "Inner", 0);
+	now_ms += 1200;                                   /* the row is due again */
+	looks_before = looks;
+	e_work_stop();
+	chk("the inner one's ask is the outer one's look", looks - looks_before, 1);
+	chk("the row still names the outer work", strncmp(row_text, "Outer, ", 7), 0);
+	chk("and the key", strstr(row_text, "Esc stops it") != NULL, 1);
+	e_work_end(&inner);
+	chk("the inner end gives no hints back", hints_back, 0);
+	e_work_end(&outer);
+	chk("the outer end does, once", hints_back, 1);
+	WpeEditor = NULL;
+}
+
 static void test_the_end_request_stops_a_work(void)
 {
 	WpeWork w;
@@ -243,6 +282,7 @@ int main(void)
 	test_a_work_nothing_precedes_stops_at_its_first_esc();
 	test_finish_is_the_last_ask();
 	test_a_whole_level_inside_a_stopped_work_is_never_cut();
+	test_a_work_inside_a_work_leaves_the_row_to_the_outer_one();
 	test_the_end_request_stops_a_work();
 	test_the_editors_end_closes_every_work();
 	if (fails) {

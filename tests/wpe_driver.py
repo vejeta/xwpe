@@ -26,6 +26,7 @@ import base64
 import codecs
 import collections
 import ctypes
+import errno
 import functools
 import locale
 import os
