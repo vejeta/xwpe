@@ -271,7 +271,7 @@ def test_review_commit_in_a_git_tree_makes_a_commit(tmp_path):
     host_git.run(["-C", str(tmp_path), "-c", "user.name=p", "-c", "user.email=p@x",
                   "add", "t.c"], check=True)
     host_git.run(["-C", str(tmp_path), "-c", "user.name=p", "-c", "user.email=p@x",
-                  "commit", "-q", "-m", "seed"], check=True)
+                  "-c", "commit.gpgsign=false", "commit", "-q", "-m", "seed"], check=True)
     turns = "TOOL write_file a.txt\nAAA\n@@END@@TURN@@DONE one file"
     env = _env(tmp_path, turns, "auto", GIT_AUTHOR_NAME="p", GIT_AUTHOR_EMAIL="p@x",
                GIT_COMMITTER_NAME="p", GIT_COMMITTER_EMAIL="p@x")

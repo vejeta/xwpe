@@ -49,9 +49,13 @@ or a manifest (tests/harness/*/manifest.json) whose X is not a key of
 DECLARABLE in tests/host_tools.py: the harness supplies that fact or only
 reports it, and a row may not skip for it.
 
-Rule 3 (git identity has one source) of the design belongs to the pass that
-moves those sites (P4); it is added here when that pass lands, with its own
-canary.
+Rule 3: a commit names who makes it.  A tests/**/*.py file with a commit site
+(a host_git word list that holds commit, merge, cherry-pick, rebase, revert,
+stash, pull or am, or the text of a `git commit` command) and no source of
+identity (host_git.IDENTITY, the four GIT_*_NAME/EMAIL names, -c user.name=,
+the git rows' shared helpers) is an offence.  The same words are held at the
+call by host_git.check_row_commit, which refuses a commit whose author,
+committer or signing would come from the machine's own configuration.
 
 The sites that remain are counted per file and rule in
 tests/host-assumptions.allow (`file rule count reason`); a count may only
@@ -78,7 +82,8 @@ RULE_WORKFLOW = "H5"
 RULE_COPY = "1"
 RULE_FACT_ASKED = "4"
 RULE_FACT_DECLARED = "6"
-RULES = (RULE_PROBE, RULE_WORKFLOW, RULE_COPY, RULE_FACT_ASKED, RULE_FACT_DECLARED)
+RULE_IDENTITY = "3"
+RULES = (RULE_PROBE, RULE_WORKFLOW, RULE_COPY, RULE_IDENTITY, RULE_FACT_ASKED, RULE_FACT_DECLARED)
 NAME = "check-host-assumptions"
 
 PROBE_GLOB = os.path.join("tests", "contain*_probe.py")
@@ -263,7 +268,23 @@ FACT_DECLARED_CANARIES = {
                              'def spec(name):\n'
                              '    return needs("fact:" + name)\n', False),
 }
-FACT_MANIFEST_CANARY = ('{"scenarios": [{"id": "SC-x-01", "needs": ["fact:kernel"]}]}\n')
+IDENTITY_FOLDER = os.path.join("tests", "identity")
+IDENTITY_CANARIES = {
+    # a commit that takes its author, its committer and its signing from the machine's git config
+    "commit_bare.py": ('import host_git\n'
+                       'def seed(d):\n'
+                       '    host_git.run(["-C", d, "commit", "-q", "-m", "seed"], check=True)\n', True),
+    "commit_shell.py": ('COMMAND = "git commit -q --allow-empty -m x; echo done"\n', True),
+    "commit_named.py": ('import host_git\n'
+                        'def seed(d):\n'
+                        '    host_git.run([*host_git.IDENTITY, "-C", d, "commit", "-q", "-m", "seed"], check=True)\n', False),
+    "commit_env.py": ('ENV = {"GIT_AUTHOR_NAME": "t"}\n'
+                      'COMMAND = "git commit -q -m x"\n', False),
+    "no_commit.py": ('import host_git\n'
+                     'def look(d):\n'
+                     '    host_git.run(["-C", d, "status", "-s"], check=True)\n', False),
+}
+FACT_MANIFEST_CANARY =('{"scenarios": [{"id": "SC-x-01", "needs": ["fact:kernel"]}]}\n')
 FACT_MANIFEST_FOLDER = os.path.join("tests", "harness", "planted")
 
 
@@ -511,6 +532,35 @@ def manifest_fact_offences(text, declarable):
     return sorted(set(found))
 
 
+# Rule 3: a file that makes a commit names who makes it.  A commit site is a git command word that
+# writes a commit, as a string of the row (a host_git word list) or as the text of a command the row
+# runs (`git commit`); a source of identity is the owner's IDENTITY, the four GIT_*_NAME/EMAIL names,
+# a -c user.name=, or the git rows' shared helpers that put one on every call.
+IDENTITY_COMMIT_WORDS = r"commit|merge|cherry-pick|rebase|revert|stash|pull|am"
+IDENTITY_GIT_CALL = re.compile(r"\b(?:host_git\.\w+|_?git\w*|_host|g)\(")
+IDENTITY_SITE = re.compile(r"""(?:["'](?:%s)["']\s*[,)\]])|(?:\bgit\s+(?:-\S+\s+)*(?:%s)\b)""" %
+                           (IDENTITY_COMMIT_WORDS, IDENTITY_COMMIT_WORDS))
+IDENTITY_SOURCES = ("host_git.IDENTITY", "GIT_IDENTITY_ENV", "GIT_AUTHOR_NAME", "user.name=",
+                    "test_ai_contain_git_escapes", "git_identity", "[user]")
+IDENTITY_EXEMPT = (os.path.join("tests", "host_git.py"), os.path.join("tests", "check_host_assumptions.py"),
+                   os.path.join("tests", "test_host_git.py"), OWNER_PATH, OWNER_ROWS_PATH)
+
+
+def identity_offences(text):
+    """Line numbers of the commit sites of a file that names no source of identity anywhere."""
+    if any(source in text for source in IDENTITY_SOURCES):
+        return []
+    sites = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        shell = re.search(r"\bgit\s+(?:-\S+\s+)*(?:%s)\b" % IDENTITY_COMMIT_WORDS, line)
+        word = IDENTITY_SITE.search(line) and IDENTITY_GIT_CALL.search(line)
+        if shell or word:
+            sites.append(n)
+    return sites
+
+
 def _read(path):
     with open(path, encoding="utf-8", errors="replace") as fh:
         return fh.read()
@@ -538,6 +588,10 @@ def scan(root):
         lines = copy_offences(_read(path))
         if lines:
             found[(rel, RULE_COPY)] = lines
+        if rel.endswith(".py") and rel not in IDENTITY_EXEMPT:
+            lines = identity_offences(_read(path))
+            if lines:
+                found[(rel, RULE_IDENTITY)] = lines
     found.update(scan_facts(root))
     return found
 
@@ -618,6 +672,7 @@ def selftest():
         _plant(root, os.path.join(".github", "workflows"), WORKFLOW_CANARIES)
         _plant(root, os.path.join("tests", "copies"), COPY_CANARIES)
         _plant(root, "tests", {"host_tools.py": (COPY_EXEMPT_CANARY, False)})
+        _plant(root, IDENTITY_FOLDER, IDENTITY_CANARIES)
         _plant(root, FACT_FOLDER, dict(FACT_ASKED_CANARIES, **FACT_DECLARED_CANARIES))
         _plant(root, FACT_MANIFEST_FOLDER, {"manifest.json": (FACT_MANIFEST_CANARY, True)})
         found = scan(root)
@@ -630,6 +685,7 @@ def selftest():
     plan = ((os.path.join("tests"), PROBE_CANARIES, RULE_PROBE),
             (os.path.join(".github", "workflows"), WORKFLOW_CANARIES, RULE_WORKFLOW),
             (os.path.join("tests", "copies"), COPY_CANARIES, RULE_COPY),
+            (IDENTITY_FOLDER, IDENTITY_CANARIES, RULE_IDENTITY),
             (FACT_FOLDER, FACT_ASKED_CANARIES, RULE_FACT_ASKED),
             (FACT_FOLDER, FACT_DECLARED_CANARIES, RULE_FACT_DECLARED))
     for folder, canaries, rule in plan:

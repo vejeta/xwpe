@@ -215,3 +215,90 @@ def test_a_repository_made_by_the_shared_helper_leaves_no_process_behind(tmp_pat
     assert (folder / ".git").is_dir(), "the shared helper made no repository"
     left = _new_children(before)
     assert not left, "the shared helper's repository left children of pytest: %s" % sorted(left)
+
+
+MACHINE_HOME = os.environ.get("HOME", "")
+IDENTITY_WORDS = [*host_git.IDENTITY, "commit", "-q", "-m", "x"]
+BARE_WORDS = ["commit", "-q", "-m", "x"]
+FOUR_NAMES = {"GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@a",
+              "GIT_COMMITTER_NAME": "c", "GIT_COMMITTER_EMAIL": "c@c"}
+
+
+def _refused(words, **how):
+    """The sentence host_git gives for a commit that leans on the machine, or "" when it lets it pass."""
+    try:
+        host_git.check_row_commit(words, how)
+    except host_git.MachineIdentity as refusal:
+        return str(refusal)
+    return ""
+
+
+# @scenario SC-harness-owner-111
+@pytest.mark.parametrize("command", ["commit", "merge", "cherry-pick", "rebase", "revert", "stash", "am", "pull"])
+def test_a_commit_that_names_no_identity_is_refused_whatever_the_machine_has(tmp_path, command):
+    """Whether a row's commit works on a machine with an account name, a host name and a global config is
+    not the row's to rely on: the runner has none of them.  The owner refuses the call, with the sentence
+    that names the missing part, before git runs."""
+    said = _refused([command, "-q"], env={"HOME": str(tmp_path), "PATH": "/usr/bin"})
+    assert "author or committer" in said, said
+
+
+# @scenario SC-harness-owner-111
+def test_a_commit_whose_signing_is_left_to_the_machine_is_refused(tmp_path):
+    """The identity is the row's, but with the whole environment of the machine (no env of its own) a
+    global commit.gpgsign still decides whether it signs."""
+    assert "signing" in _refused(IDENTITY_WORDS), "the inherited environment was let through"
+    assert "signing" in _refused(IDENTITY_WORDS, env={"HOME": MACHINE_HOME, "PATH": "/usr/bin"}), \
+        "the machine's own home was let through"
+
+
+# @scenario SC-harness-owner-111
+@pytest.mark.parametrize("how", [
+    {"env": {"HOME": "/row/home", "PATH": "/usr/bin"}},
+    {"env": {"GIT_CONFIG_GLOBAL": "/dev/null", "PATH": "/usr/bin"}},
+])
+def test_a_commit_with_its_identity_and_an_env_of_its_own_passes(how):
+    assert _refused(IDENTITY_WORDS, **how) == ""
+    assert _refused(BARE_WORDS, env=dict(FOUR_NAMES, HOME="/row/home")) == "", "the four names are an identity"
+
+
+# @scenario SC-harness-owner-111
+def test_the_signing_decision_on_the_command_line_is_the_rows_own():
+    assert _refused([*IDENTITY_WORDS[:4], "-c", "commit.gpgsign=false", "commit", "-q"]) == ""
+
+
+# @scenario SC-harness-owner-111
+def test_the_repositorys_own_user_is_an_identity_of_the_row(tmp_path):
+    folder = tmp_path / "r"
+    (folder / ".git").mkdir(parents=True)
+    (folder / ".git" / "config").write_text("[core]\n\tbare = false\n[user]\n\tname = r\n\temail = r@r\n")
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin"}
+    assert _refused(["commit", "-q"], cwd=str(folder), env=env) == ""
+    assert _refused(["-C", str(folder), "commit", "-q"], env=env) == ""
+    assert "author or committer" in _refused(["-C", str(tmp_path), "commit", "-q"], env=env)
+
+
+# @scenario SC-harness-owner-111
+def test_a_command_that_writes_no_commit_is_not_asked_for_one():
+    for words in (["status", "-s"], ["log", "-1"], ["-C", "/x", "-c", "a=b", "diff"], ["cat-file", "commit", "HEAD"],
+                  ["config", "--get", "user.name"], ["commit-tree", "HEAD^{tree}"]):
+        assert _refused(words, env={"HOME": "/row/home"}) == "", words
+
+
+# @scenario SC-harness-owner-111
+def test_a_commit_made_in_a_home_with_no_identity_and_no_guessing_works_when_the_row_names_its_own(tmp_path):
+    """The runner's account has no name, so git cannot guess one (user.useConfigOnly stands for that
+    here): the row that names its identity and its signing commits, and the commit carries them."""
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.useConfigOnly",
+           "GIT_CONFIG_VALUE_0": "true"}
+    folder = _repo(tmp_path, env)
+    host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"],
+                 cwd=folder, env=env, check=True)
+    shown = host_git.run(["log", "-1", "--format=%an|%ae|%cn|%ce"], cwd=folder, env=env, check=True,
+                         capture_output=True, text=True)
+    assert shown.stdout.strip() == "t|t@t|t|t@t", shown.stdout
+    guessed = host_git.run(["-C", str(folder), "var", "GIT_COMMITTER_IDENT"], env=env, capture_output=True, text=True)
+    assert guessed.returncode != 0, "git guessed an identity here, so this row cannot stand for the runner"

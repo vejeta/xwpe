@@ -993,6 +993,13 @@
    "test": "tests/test_host_git.py::test_a_repository_made_by_the_shared_helper_leaves_no_process_behind",
    "status": "new",
    "needs": ["git"]
-  }
+  },
+  {"id": "SC-harness-owner-111", "requirement": "A row's commit names its author, committer and signing itself, never the machine's configuration", "layer": "ncurses", "test": "tests/test_host_git.py::test_a_commit_that_names_no_identity_is_refused_whatever_the_machine_has", "status": "new", "needs": ["git"]},
+  {"id": "SC-harness-owner-111", "requirement": "A row's commit names its author, committer and signing itself, never the machine's configuration", "layer": "ncurses", "test": "tests/test_host_git.py::test_a_commit_whose_signing_is_left_to_the_machine_is_refused", "status": "new", "needs": ["git"]},
+  {"id": "SC-harness-owner-111", "requirement": "A row's commit names its author, committer and signing itself, never the machine's configuration", "layer": "ncurses", "test": "tests/test_host_git.py::test_a_commit_with_its_identity_and_an_env_of_its_own_passes", "status": "new", "needs": ["git"]},
+  {"id": "SC-harness-owner-111", "requirement": "A row's commit names its author, committer and signing itself, never the machine's configuration", "layer": "ncurses", "test": "tests/test_host_git.py::test_the_signing_decision_on_the_command_line_is_the_rows_own", "status": "new", "needs": ["git"]},
+  {"id": "SC-harness-owner-111", "requirement": "A row's commit names its author, committer and signing itself, never the machine's configuration", "layer": "ncurses", "test": "tests/test_host_git.py::test_the_repositorys_own_user_is_an_identity_of_the_row", "status": "new", "needs": ["git"]},
+  {"id": "SC-harness-owner-111", "requirement": "A row's commit names its author, committer and signing itself, never the machine's configuration", "layer": "ncurses", "test": "tests/test_host_git.py::test_a_command_that_writes_no_commit_is_not_asked_for_one", "status": "new", "needs": ["git"]},
+  {"id": "SC-harness-owner-111", "requirement": "A row's commit names its author, committer and signing itself, never the machine's configuration", "layer": "ncurses", "test": "tests/test_host_git.py::test_a_commit_made_in_a_home_with_no_identity_and_no_guessing_works_when_the_row_names_its_own", "status": "new", "needs": ["git"]}
  ]
 }

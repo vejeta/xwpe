@@ -30,6 +30,7 @@ row that must list the whole config uses a scoped form or `real_path()`.
 
 Standard library only, so a tool that runs without pytest can import it.
 """
+import os
 import shutil
 import subprocess
 
@@ -56,10 +57,109 @@ def argv(words):
     return [PROGRAM] + _settings() + list(words)
 
 
+# The git commands that write a commit, and so need an author, a committer and a decision about signing.
+MAKES_COMMITS = ("commit", "merge", "cherry-pick", "revert", "rebase", "am", "pull", "stash")
+# The words of the command line that take a value of their own before the command's name.
+_VALUE_OPTIONS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path")
+IDENTITY_NAMES = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL")
+HOME_VARIABLE = "HOME"
+CONFIG_GLOBAL = "GIT_CONFIG_GLOBAL"
+SIGNING_KEY = "commit.gpgsign="
+
+
+class MachineIdentity(AssertionError):
+    """A row's commit would take its author, its committer or its signing from the machine it runs on."""
+
+
+def _command_of(words):
+    """The git command @words run: the first word that is not an option or an option's value, or None."""
+    i = 0
+    while i < len(words):
+        word = str(words[i])
+        if word in _VALUE_OPTIONS:
+            i += 2
+        elif word.startswith("-"):
+            i += 1
+        else:
+            return word
+    return None
+
+
+def _line_settings(words):
+    """The `key=value` words the row put on the command line with -c."""
+    return [str(words[i + 1]) for i in range(len(words) - 1) if str(words[i]) == "-c"]
+
+
+def _folder_of(words, how):
+    """The folder the command runs in: the last -C, else the row's cwd, else None."""
+    folder = how.get("cwd")
+    for i in range(len(words) - 1):
+        if str(words[i]) == "-C":
+            folder = str(words[i + 1])
+    return folder
+
+
+def _repository_names_user(folder):
+    """Does the repository at @folder carry its own [user] name and email (the row's own config)?"""
+    if not folder:
+        return False
+    try:
+        with open(str(folder) + "/.git/config", encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    block = text.partition("[user]")[2].partition("[")[0]
+    return "name" in block and "email" in block
+
+
+def _identity_is_the_rows(words, how):
+    """The author and the committer come from the command line, the row's environment or its repository."""
+    keys = _line_settings(words)
+    if any(k.startswith("user.name=") for k in keys) and any(k.startswith("user.email=") for k in keys):
+        return True
+    env = how.get("env")
+    if env is not None and all(env.get(name) for name in IDENTITY_NAMES):
+        return True
+    return _repository_names_user(_folder_of(words, how))
+
+
+def _signing_is_the_rows(words, how):
+    """Whether to sign is said on the command line, or the row's environment reads no global file of the machine."""
+    if any(k.startswith(SIGNING_KEY) for k in _line_settings(words)):
+        return True
+    env = how.get("env")
+    if env is None:
+        return False                       # the whole environment of the machine, its global file included
+    if env.get(CONFIG_GLOBAL):
+        return True
+    return bool(env.get(HOME_VARIABLE)) and env.get(HOME_VARIABLE) != os.environ.get(HOME_VARIABLE, "")
+
+
+def check_row_commit(words, how):
+    """Refuse a commit whose author, committer or signing would come from the machine's own configuration.
+
+    A machine with an account name, a host name and a signing key in its global git config makes a row's
+    commit work and sign; the runner has none of them, and the same row fails there.  A row names all of
+    it: `-c user.name=... -c user.email=...` (IDENTITY), the four GIT_AUTHOR_* and GIT_COMMITTER_* names in
+    its env, or a [user] in its repository's own config; and `-c commit.gpgsign=false`, or an env of its
+    own (a home that is not the machine's, or GIT_CONFIG_GLOBAL)."""
+    command = _command_of(words)
+    if command not in MAKES_COMMITS:
+        return
+    if not _identity_is_the_rows(words, how):
+        raise MachineIdentity("git %s: no author or committer of the row's own (host_git.IDENTITY, the four "
+                              "GIT_*_NAME/EMAIL names, or the repository's [user])" % command)
+    if not _signing_is_the_rows(words, how):
+        raise MachineIdentity("git %s: signing is left to the machine's config (add -c commit.gpgsign=false "
+                              "or give the row an env with its own home)" % command)
+
+
 def run(words, **how):
     """subprocess.run of argv(words); how is passed on unchanged (env, cwd,
     check, stdout, timeout), so a row keeps its own environment and gets back
-    the CompletedProcess it always got."""
+    the CompletedProcess it always got.  A command that writes a commit must
+    name its identity and its signing itself (check_row_commit)."""
+    check_row_commit(words, how)
     return subprocess.run(argv(words), **how)
 
 
