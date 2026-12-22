@@ -3638,6 +3638,7 @@ EXTRA_DIST = \
   tests/wayland/test_signal_threads.py \
   tests/wayland/test_stack_bottom_row.py \
   tests/wayland/test_startcmd.py \
+  tests/wayland/test_startplan_boxes.py \
   tests/wayland/test_startplan_debug.py \
   tests/wayland/test_startplan.py \
   tests/wayland/test_startplan_run.py \
@@ -3769,6 +3770,7 @@ EXTRA_DIST = \
   tests/x11/test_signal_threads.py \
   tests/x11/test_stack_bottom_row.py \
   tests/x11/test_startcmd.py \
+  tests/x11/test_startplan_boxes.py \
   tests/x11/test_startplan_debug.py \
   tests/x11/test_startplan.py \
   tests/x11/test_startplan_run.py \
