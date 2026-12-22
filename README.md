@@ -13,8 +13,11 @@
 Xwpe is a programming editor and IDE for UNIX terminals and X11,
 inspired by the Borland C and Pascal family. It provides syntax
 highlighting, integrated compiler and debugger interface, project
-management, and a function-key driven menu system. Emacs cursor keys
-(Ctrl-P/N/F/B/A/E) are built in.
+management, and a function-key driven menu system. It has two key styles:
+Borland (function keys, and Emacs cursor keys Ctrl-P/N/F/B/A/E) and Modern
+(the keys of VS Code: Ctrl-S saves, Ctrl-Z undoes, Ctrl-F finds). A new
+profile is asked which one it wants; `xwpe --keys borland` or `--keys modern`
+chooses for one run. The manual's Reference chapter lists every key of both.
 
 The **1.6.x series** brought xwpe from its 1993 origins to 2026:
 UTF-8 terminal support, working compilers and debuggers for 12 languages,
@@ -87,7 +90,7 @@ on a plain console, or in any terminal emulator.
 
 - **Editor** &mdash; syntax highlighting, project management, function-key menus,
   Emacs cursor keys, UTF-8 throughout, anti-aliased Xft/Cairo text under X11.
-- **Compilers** &mdash; F9 build + error navigation for 12 languages (see the
+- **Compilers** &mdash; Make (`Alt-M`) + error navigation for 12 languages (see the
   table below); any `file:line:col:` diagnostics work.
 - **Debuggers** &mdash; source-level stepping and live watches via gdb, jdb, pdb,
   a68g, and a **DAP client** (Go/Rust/Scala) (see the table below).
@@ -121,7 +124,7 @@ see the [CHANGELOG](CHANGELOG).
 
 ## Compiler support
 
-| Compiler | Language | F9 | Error nav | Extensions |
+| Compiler | Language | Make | Error nav | Extensions |
 |----------|----------|:--:|:---------:|------------|
 | gcc      | C        | ok | ok | `.c` |
 | g++      | C++      | ok | ok | `.cpp` `.cc` `.C` `.cxx` |
@@ -141,6 +144,9 @@ go build, dmd, ghc, nim, ...) works with the default GNU pattern. Custom formats
 are configurable via Options -> Programming.
 
 ## Debugger support
+
+The keys in the table are the Borland keys. In the Modern keys `Ctrl-G` is Go
+to line: run is `F5`, step is `F10`, and the Debug menu (`Alt-D`) has the rest.
 
 | Debugger | Language | Start | Step | Output | Auto-select |
 |----------|----------|:-----:|:----:|:------:|-------------|

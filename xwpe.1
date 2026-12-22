@@ -654,10 +654,8 @@ Ctrl A              move the cursor to column 1
 End
 Ctrl E              move the cursor to the last column
 
-Ctrl up arrow
 Page Up             move the cursor one window up
 
-Ctrl down arrow
 Page Down           move the cursor one window down
 
 Ctrl Page Up
@@ -812,11 +810,9 @@ Alt-N     Switch to the next window
 
 Ctrl-W    Close this window
 
-Shift F5  Put all windows one beside the other
-          (CUA keys only)
-
-Shift F4  Put all windows like a cascade one
-          over another (CUA keys only).
+Tile and Cascade (put all windows one beside the other,
+or like a cascade one over another) are items of the
+Window-Menu and have no key.
 
 .EE
 
@@ -877,11 +873,11 @@ Ctrl F2
 Ctrl G Q       Quit the debugger
 
 F7
-Ctrl G S       Execute next programme line
+Ctrl G T       Execute next programme line
                (step into any function)
 
 F8
-Ctrl G N       Execute next programme line
+Ctrl G S       Execute next programme line
                (step over any function)
 
 Ctrl F8
@@ -924,38 +920,27 @@ Alt-X          Quit from XWPE
 
 .EE
 
-.SH Changing the Control-character sequences
-.SH (\fICommon User Access\fP):
+.SH The Modern keys
 
-Some function-keys may be used in a second form which is
-compatible to OSF-Motif and MS-Windows.
-
-These are the changes:
+Everything above is the Borland style, the keys of the Borland editors.
+The second style, set in Options > Editor > Keys, with \fI--keys modern\fP
+for one run, or by the question a new profile is asked, uses the keys of
+today's editors.  The more important differences:
 
 .EX
-Window management:
-F6        ->  Ctrl F6    Select next window
-Alt F3    ->  Ctrl F4    Close window
-F5        ->  Shift F6   Zoom
-
-Search and Replace:
-Ctrl F4   ->  F3         Search again
-F4        ->  Alt F3     Search
-Alt F4    ->  Shift F3   Replace
-
-File operations:
-F3        ->  F2         Start the file-manager
-F2        ->  Alt F2     Save
-
-Debugger:
-Ctrl F8   ->  F5         Set a breakpoint
-Ctrl F7   ->  Ctrl F5    Watch
-Ctrl F6   ->  Ctrl F3    Call stack
-
-Quit from XWPE:
-Alt X     ->  Alt F4
-
+Ctrl S    Save                  Ctrl Z    Undo
+Ctrl Y    Redo                  Ctrl F    Find
+Ctrl R    Replace               Ctrl G    Goto line
+Ctrl O    Start the file-manager Ctrl Q   Quit from XWPE
+Ctrl P    Quick open            Ctrl Shift P   Command palette
+F5        Run/Continue          F9        Set/remove a breakpoint
+F10       Step                  F11       Trace
+Shift F5  Quit the debugger     F3        Search again
 .EE
+
+It has no Ctrl O or Ctrl G prefix: the Debug-Menu (Alt-D) has what
+Ctrl G letters do in the Borland style.  The manual lists every key of both
+styles, and the 1.6 keys that now do something else.
 
 .SH Quitting XWPE:
 

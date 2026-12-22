@@ -2,7 +2,7 @@
 
 Once the editor builds (see [BUILDING.md](../BUILDING.md) and the
 [install guides](install/)), this is the optional layer that turns xwpe into an
-IDE: the compilers it builds with (F9), the debuggers it drives, and the
+IDE: the compilers it builds with (`Alt-M`), the debuggers it drives, and the
 language servers behind the `Alt-Q` LSP features. The feature guide for the
 `Alt-Q` actions themselves is [docs/LSP.md](LSP.md).
 
@@ -15,7 +15,7 @@ use. (`JAVA_HOME` for Metals is covered in the **Environment** section below.)
 ### Debian / Ubuntu
 
 ```sh
-# compilers (F9 build + error navigation)
+# compilers (Alt-M build + error navigation)
 sudo apt install gcc g++ gfortran      # C/C++/Fortran
 sudo apt install fpc                   # Free Pascal
 sudo apt install default-jdk           # Java (javac + jdb)

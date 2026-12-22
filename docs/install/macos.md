@@ -170,19 +170,21 @@ German layout. To swap them, or to make both Alt, set `xwpe*altSide: right`,
 `both` or `none` in your X resources (`~/.Xdefaults`); the default is `left`.
 
 **Function keys (F8/F9...) are grabbed by macOS.** By default the top-row keys
-are Mission Control / brightness / volume, so xwpe never sees `F9` (build) or
-`F8` (step). Either tick *System Settings -> Keyboard -> "Use F1, F2, etc. keys
+are Mission Control / brightness / volume, so xwpe never sees `F9` (build in the
+Borland keys, a breakpoint in the Modern keys) or `F8` (step). Either tick *System Settings -> Keyboard -> "Use F1, F2, etc. keys
 as standard function keys"* (then press the **fn** key for the media actions),
 or just use the equivalents that do not rely on the top row. Every function-key
 action has one (the Borland heritage), so the top row is never required:
 
-- **Build/debug:** `Alt-M` (Make = F9), `Alt-C` (Compile), and the
-  `Ctrl-G` debug prefix -- `Ctrl-G S` steps (= F8), `Ctrl-G T` traces (= F7),
-  `Ctrl-G R` runs/continues, `Ctrl-G P` shows program output.
-- **Menus / windows / help:** `Alt-Space` or `Esc` opens the menu bar (= F10)
+- **Build/debug:** `Alt-M` (Make), `Alt-C` (Compile), and in the Borland
+  keys the `Ctrl-G` debug prefix -- `Ctrl-G S` steps (= F8), `Ctrl-G T` traces
+  (= F7), `Ctrl-G R` runs/continues, `Ctrl-G P` shows program output. The
+  Modern keys have no `Ctrl-G` prefix: use `Alt-D` and the letter of the
+  Debug menu item (`Alt-D S`, `Alt-D T`, `Alt-D R`, `Alt-D P`).
+- **Menus / windows / help:** `Alt-Space` opens the menu bar (= F10)
   and `Alt-`*letter* jumps to any menu directly; `Alt-N` cycles windows
-  (= F6) and `Alt-1`...`Alt-9` jump straight to a window by index; `Alt-Z`
-  zooms (= F5); `Alt-H` opens Help (= F1). So even with the whole top row
+  (= F6) and `Alt-1`...`Alt-9` jump straight to a window by index; `Alt-W Z`
+  zooms the window (Borland keys: `Alt-Z`, = F5); `Alt-H` opens the Help menu (`F1` opens Help itself). So even with the whole top row
   eaten by macOS, xwpe stays fully keyboard-drivable.
 
 Verify a key reaches the terminal the same way: `cat -v`, press `F9`, it should
