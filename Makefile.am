@@ -175,9 +175,9 @@ CAIRO_SOURCES   = we_render_cairo.c we_chrome.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlsock.c we_wlkeys.c we_wlaxis.c we_wlim.c
-AI_SOURCES      = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_netroutes.c we_gitscan.c we_gitwatch.c we_gitfacts.c we_runmark.c
+AI_SOURCES     = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_usage.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_netroutes.c we_gitscan.c we_gitwatch.c we_gitfacts.c we_runmark.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_contain_pin_fuzz test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote
+AI_TESTS        = test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_contain_pin_fuzz test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_usage test_ai_loop test_ai_live test_ai_shell_quote
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -413,6 +413,7 @@ noinst_HEADERS = \
   we_ai_ownnames.h \
   we_ai_step.h \
   we_ai_budget.h \
+  we_ai_usage.h \
   we_ai_loop.h \
   we_ai_live.h \
   we_ai_toolcall.h \
@@ -2383,6 +2384,11 @@ test_ai_toolcall_low_CFLAGS = $(TEST_CFLAGS) -DWPE_TOOL_LINE_MAX=64
 # does, and the ledger's size.
 test_ai_budget_SOURCES = tests/test_ai_budget.c we_ai_budget.c we_ai_toolcall.c we_fmt.c
 test_ai_budget_CFLAGS = $(TEST_CFLAGS)
+# What a server says about a reply (we_ai_usage.c): the whole prompt in tokens
+# for each backend's style of counting, with and without a cache read.
+test_ai_usage_SOURCES = tests/test_ai_usage.c we_ai_usage.c we_fmt.c
+test_ai_usage_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
+test_ai_usage_LDADD = $(JSONC_LIBS)
 # The loop detector (we_ai_loop.c): a repeated read is skipped, a command is
 # not, a write or a command makes a read new again, when a run is stuck, and
 # the reading nudge.

@@ -153,22 +153,11 @@ static void test_per_model(void)
  wpe_ai_cpt_reset();
 }
 
-static void test_learn_turn(void)
-{
- wpe_ai_cpt_reset();
- wpe_ai_cpt_learn_turn(1, 800, 1000000);
- check(wpe_ai_cpt_milli() == WPE_AI_CPT_START_MILLI, "a turn answered from the cache teaches nothing");
- wpe_ai_cpt_learn_turn(1, 0, 1000000);
- check(wpe_ai_cpt_milli() > WPE_AI_CPT_START_MILLI, "a turn with nothing cached teaches");
- wpe_ai_cpt_reset();
-}
-
 int main(void)
 {
  test_estimate();
  test_learn();
  test_per_model();
- test_learn_turn();
  test_plan();
  test_context_exceeded();
  test_ledger();

@@ -2814,146 +2814,9 @@ static char *ai_build_body(int backend, const wpe_ai_req *req)
  return out;
 }
 
-/**
- * ai_json_long - A JSON number field as a long.
- * @o: the object; @key: the field.  Return: its value, or -1 when it is absent.
- */
-static long ai_json_long(struct json_object *o, const char *key)
-{
- struct json_object *v;
- if (!json_object_object_get_ex(o, key, &v))
-  return -1;
- return (long)json_object_get_int64(v);
-}
-
-/* Nanoseconds in a millisecond, for the durations a server gives in nanoseconds. */
-#define AI_JSON_NS_PER_MS 1000000LL
-
-/**
- * ai_json_ns_as_ms - A duration the server gave in nanoseconds, in milliseconds.
- * @o: the object; @key: the field.  Return: the milliseconds, or -1 when it is absent.
- *
- * Read as 64 bits and cut down here: a long is 32 bits on some machines, where
- * a prompt read for three seconds would already wrap if kept in nanoseconds.
- * A figure past what a long holds (or past a day) is returned as one more than
- * the longest time a turn may teach, so the owner of the figures refuses it as
- * the wrong figure it is.
- */
-static long ai_json_ns_as_ms(struct json_object *o, const char *key)
-{
- struct json_object *v;
- long long ms;
- if (!json_object_object_get_ex(o, key, &v))
-  return -1;
- ms = (long long)json_object_get_int64(v) / AI_JSON_NS_PER_MS;
- if (ms < 0)
-  return -1;
- if (ms > WPE_AI_LIVE_LEARN_MAX_MS)
-  return WPE_AI_LIVE_LEARN_MAX_MS + 1;
- return (long)ms;
-}
-
 /* The stop reason a reply the output limit cut carries, in the one vocabulary
-   ai_usage_set_reason writes. */
-#define AI_REASON_CUT "length"
-
-/**
- * ai_usage_set_reason - Keep why the server stopped, in one vocabulary.
- * @u: the usage; @why: the server's word ("stop", "length", "end_turn",
- * "max_tokens", ...).
- *
- * The three backends say it three ways; the trace and the cut handling read
- * "stop" for a finished reply and "length" for one the output limit cut.
- */
-static void ai_usage_set_reason(wpe_ai_usage *u, const char *why)
-{
- if (!why || !*why)
-  return;
- if (!strcmp(why, "max_tokens"))
-  why = "length";
- else if (!strcmp(why, "end_turn") || !strcmp(why, "stop_sequence"))
-  why = "stop";
- WPE_FMT_SHOWN(u->reason, "%s", why);
- u->have = 1;
-}
-
-/**
- * ai_usage_set_long - Store a figure the server gave, when it gave one.
- * @slot: where it goes; @v: the figure, -1 when absent.
- */
-static void ai_usage_set_long(wpe_ai_usage *u, long *slot, long v)
-{
- if (v < 0)
-  return;
- *slot = v;
- u->have = 1;
-}
-
-/**
- * ai_usage_read_ollama - Take the final line's counts: Ollama gives them flat.
- * @o: a streamed line; @u: the usage to fill.
- */
-static void ai_usage_read_ollama(struct json_object *o, wpe_ai_usage *u)
-{
- struct json_object *r;
- ai_usage_set_long(u, &u->in, ai_json_long(o, "prompt_eval_count"));
- ai_usage_set_long(u, &u->out, ai_json_long(o, "eval_count"));
- ai_usage_set_long(u, &u->cached, ai_json_long(o, "prompt_eval_cached_count"));
- ai_usage_set_long(u, &u->eval_ns, ai_json_long(o, "eval_duration"));
- ai_usage_set_long(u, &u->prompt_ms, ai_json_ns_as_ms(o, "prompt_eval_duration"));
- ai_usage_set_long(u, &u->load_ms, ai_json_ns_as_ms(o, "load_duration"));
- if (json_object_object_get_ex(o, "done_reason", &r))
-  ai_usage_set_reason(u, json_object_get_string(r));
-}
-
-/**
- * ai_usage_read_openai - Take the counts of an OpenAI-shaped line.
- * @o: a streamed line; @c0: its first choice or NULL; @u: the usage to fill.
- *
- * The reason sits on the last choice and the counts on the extra chunk
- * stream_options asks for, so both are read wherever they come.
- */
-static void ai_usage_read_openai(struct json_object *o, struct json_object *c0,
-                                 wpe_ai_usage *u)
-{
- struct json_object *fin, *use, *det;
- if (c0 && json_object_object_get_ex(c0, "finish_reason", &fin) &&
-     json_object_get_type(fin) == json_type_string)
-  ai_usage_set_reason(u, json_object_get_string(fin));
- if (!json_object_object_get_ex(o, "usage", &use) ||
-     json_object_get_type(use) != json_type_object)
-  return;
- ai_usage_set_long(u, &u->in, ai_json_long(use, "prompt_tokens"));
- ai_usage_set_long(u, &u->out, ai_json_long(use, "completion_tokens"));
- if (json_object_object_get_ex(use, "prompt_tokens_details", &det))
-  ai_usage_set_long(u, &u->cached, ai_json_long(det, "cached_tokens"));
-}
-
-/**
- * ai_usage_read_claude - Take the counts of a Claude event.
- * @o: the event; @type: its type; @u: the usage to fill.
- *
- * message_start carries the prompt's tokens, message_delta the answer's and
- * the stop reason ("max_tokens" is a reply the output limit cut).
- */
-static void ai_usage_read_claude(struct json_object *o, const char *type,
-                                 wpe_ai_usage *u)
-{
- struct json_object *msg, *use, *d, *sr;
- if (type && !strcmp(type, "message_start") &&
-     json_object_object_get_ex(o, "message", &msg) &&
-     json_object_object_get_ex(msg, "usage", &use)) {
-  ai_usage_set_long(u, &u->in, ai_json_long(use, "input_tokens"));
-  ai_usage_set_long(u, &u->cached, ai_json_long(use, "cache_read_input_tokens"));
- }
- if (type && !strcmp(type, "message_delta")) {
-  if (json_object_object_get_ex(o, "usage", &use))
-   ai_usage_set_long(u, &u->out, ai_json_long(use, "output_tokens"));
-  if (json_object_object_get_ex(o, "delta", &d) &&
-      json_object_object_get_ex(d, "stop_reason", &sr))
-   ai_usage_set_reason(u, json_object_get_string(sr));
- }
-}
+   the usage readers write. */
+#define AI_REASON_CUT WPE_AI_REASON_CUT
 
 /* Parse one streamed body line.  On assistant text, *delta = malloc'd copy
  * (caller frees).  Sets *done when the stream signals completion; whatever
@@ -2986,7 +2849,7 @@ static void ai_parse_line(int backend, const char *line, size_t len,
    if (think && json_object_object_get_ex(tmp, "thinking", &c))
     *think = ai_strdup(json_object_get_string(c));
   }
-  ai_usage_read_ollama(o, usage);
+  wpe_ai_usage_read_ollama(o, usage);
   if (json_object_object_get_ex(o, "done", &tmp) && json_object_get_boolean(tmp))
    *done = 1;
  } else if (backend == WPE_AI_OPENAI) {
@@ -3010,12 +2873,12 @@ static void ai_parse_line(int backend, const char *line, size_t len,
      if (s && *s) *think = ai_strdup(s);
     }
    }
-   ai_usage_read_openai(o, c0, usage);
+   wpe_ai_usage_read_openai(o, c0, usage);
    /* The finish reason alone does not end the turn: the counts ride a chunk
       after it (stream_options), so the turn ends at that chunk, at [DONE] or
       at the end of the body, whichever comes first. */
   } else {
-   ai_usage_read_openai(o, NULL, usage);
+   wpe_ai_usage_read_openai(o, NULL, usage);
    if (usage->reason[0] && (usage->in > 0 || usage->out > 0))
     *done = 1;                              /* the counts chunk: nothing follows but [DONE] */
   }
@@ -3023,7 +2886,7 @@ static void ai_parse_line(int backend, const char *line, size_t len,
   struct json_object *ty;
   if (json_object_object_get_ex(o, "type", &ty)) {
    const char *t = json_object_get_string(ty);
-   ai_usage_read_claude(o, t, usage);
+   wpe_ai_usage_read_claude(o, t, usage);
    if (t && !strcmp(t, "content_block_delta")) {
     struct json_object *d, *txt;
     if (json_object_object_get_ex(o, "delta", &d) &&
@@ -3815,7 +3678,7 @@ static void ai_placement_got(const wpe_http_got *got, void *ud)
    if (json_object_object_get_ex(it, "name", &nm) &&
        json_object_get_type(nm) == json_type_string &&
        !strcmp(json_object_get_string(nm), a->model)) {
-    long size = ai_json_long(it, "size"), vram = ai_json_long(it, "size_vram");
+    long size = wpe_ai_json_long(it, "size"), vram = wpe_ai_json_long(it, "size_vram");
     wpe_ai_trace("placement model=%s size=%ld size_vram=%ld", a->model, size, vram);
     if (size >= 0 && vram >= 0)
      a->done(size, vram, a->ud);

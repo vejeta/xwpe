@@ -41,9 +41,11 @@ Bugs fixed in 1.6.x:
 * The editor's estimate of how many bytes make a token is now kept for each
   model.  After you changed model, or a task moved to the fallback model, the
   context gauge and the moment a task is folded still used the figure learned
-  from the other model.  A reply the server answered partly from its cache is
-  no longer used to learn that figure, because its token count leaves out the
-  cached part.
+  from the other model.  The servers count a prompt in different ways (Claude
+  leaves out what it read from or wrote to its cache, Ollama and OpenAI count
+  it whole), so the editor now works out the whole prompt for each and uses
+  that one number for the figure it learns, for the context gauge (which read
+  too low for Claude) and for when a task is folded.
 * A task that does not fit the model's window no longer says "set
   AIModelFallback" when you have set it.  The line now says what is true: no
   fallback is set, the one set has no larger window, the server did not tell

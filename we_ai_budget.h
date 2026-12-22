@@ -49,7 +49,7 @@
 
 /** The learned bytes per token, in thousandths. */
 int  wpe_ai_cpt_milli(void);
-/** Learn from a turn: the server counted @prompt_tokens for @bytes sent. */
+/** Learn from a turn: the server counted @prompt_tokens, the whole prompt (cached part included), for @bytes sent. */
 void wpe_ai_cpt_learn(long prompt_tokens, size_t bytes);
 /** Forget everything that was learned, for every model (a test). */
 void wpe_ai_cpt_reset(void);
@@ -60,12 +60,6 @@ void wpe_ai_cpt_reset(void);
  * NULL is the unnamed model.
  */
 void wpe_ai_cpt_use_model(const char *model);
-/**
- * Learn from a finished turn like wpe_ai_cpt_learn, but a turn the server
- * answered partly from its cache (@cached > 0) teaches nothing: its count
- * leaves out the cached part and would push the ratio too high.
- */
-void wpe_ai_cpt_learn_turn(long prompt_tokens, long cached, size_t bytes);
 /** The tokens @bytes are estimated to be, rounded up. */
 long wpe_ai_tokens_for_bytes(size_t bytes);
 /** The bytes @tokens are estimated to be (0 for a figure that is not positive). */

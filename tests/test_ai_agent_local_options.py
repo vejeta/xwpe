@@ -335,6 +335,53 @@ def test_openai_body_asks_for_counts_and_the_counts_are_read(tmp_path):
 
 
 # @scenario SC-ai-runtime-32
+def test_claude_prompt_is_the_input_and_both_cache_parts(tmp_path):
+    """Claude's input_tokens leave out what it read from and wrote to its cache.  The prompt, the
+    ratio and the gauge's context figure all read the three together; the cost counts keep the
+    server's own input."""
+    events = [
+        'event: message_start\ndata: {"type":"message_start","message":{"usage":'
+        '{"input_tokens":30,"cache_read_input_tokens":900,"cache_creation_input_tokens":70,'
+        '"output_tokens":1}}}\n\n',
+        'event: content_block_delta\ndata: {"type":"content_block_delta","delta":'
+        '{"type":"text_delta","text":"DONE fine"}}\n\n',
+        'event: message_delta\ndata: {"type":"message_delta","delta":'
+        '{"stop_reason":"end_turn"},"usage":{"output_tokens":77}}\n\n',
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ]
+    srv = _Server(events, content_type="text/event-stream")
+    srv.start()
+    try:
+        env = _ollama_env(tmp_path, srv, XWPE_AI_BACKEND="claude",
+                          ANTHROPIC_API_KEY="test-only", XWPE_AI_MAX_OUTPUT_TOKENS="2000")
+        with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+            _agent(s, "look around")
+            assert _wait_trace(s, tmp_path, "agent end reason="), _trace(tmp_path)
+    finally:
+        srv.stop()
+    trace = _trace(tmp_path)
+    assert "agent turn=1 tokens_in=30 tokens_out=77" in trace, trace
+    assert re.search(r"agent turn=1 .* cached=900 cpt=\d+ prompt=1000 ctx_used=1077", trace), trace
+
+
+# @scenario SC-ai-runtime-32
+def test_ollama_prompt_includes_what_it_had_cached(tmp_path):
+    usage = {"prompt_eval_count": 701, "eval_count": 23, "prompt_eval_cached_count": 600}
+    show = {"model_info": {"qwen3.context_length": 32768}}
+    srv = _Server([_text("DONE all good"), _final(usage)], show=show)
+    srv.start()
+    try:
+        env = _ollama_env(tmp_path, srv, XWPE_AI_CONTEXT_TOKENS="8192")
+        with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+            _agent(s, "look around")
+            assert _wait_trace(s, tmp_path, "agent end reason="), _trace(tmp_path)
+    finally:
+        srv.stop()
+    trace = _trace(tmp_path)
+    assert re.search(r"agent turn=1 .* cached=600 cpt=\d+ prompt=701 ctx_used=724", trace), trace
+
+
+# @scenario SC-ai-runtime-32
 def test_claude_body_keeps_every_system_message_and_the_counts_are_read(tmp_path):
     events = [
         'event: message_start\ndata: {"type":"message_start","message":{"usage":'

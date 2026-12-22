@@ -204,8 +204,7 @@ class _Stub(threading.Thread):
     (1 based, 0 never), is answered 400 "input length exceeds context length".
     """
 
-    def __init__(self, replies, windows=None, exceed_over=0, exceed_from=0, special=None,
-                 cached=0):
+    def __init__(self, replies, windows=None, exceed_over=0, exceed_from=0, special=None):
         super().__init__(daemon=True)
         special = special or {}
         self.models = []
@@ -266,8 +265,7 @@ class _Stub(threading.Thread):
                                      "done": False}),
                          json.dumps({"done": True,
                                      "done_reason": "length" if kind == "cut" else "stop",
-                                     "prompt_eval_count": 10, "eval_count": 10,
-                                     "prompt_eval_cached_count": cached})]
+                                     "prompt_eval_count": 10, "eval_count": 10})]
                 if kind == "prose_error":
                     lines.insert(1, json.dumps({"error": ""}))
                 self._send(("\n".join(lines) + "\n").encode())
@@ -298,10 +296,10 @@ def _seed_xwperc(tmp_path, lines):
     (cfg / "xwperc").write_text("[Programming]\n" + "".join(l + "\n" for l in lines))
 
 
-def _stub_run(tmp_path, fallback, windows=None, cached=0):
+def _stub_run(tmp_path, fallback, windows=None):
     """A 4k-window model asked to read 6 KB: its second turn cannot fit."""
     _data_file(tmp_path)
-    srv = _Stub(["TOOL read_file data.txt:1-200", "DONE read it"], windows=windows, cached=cached)
+    srv = _Stub(["TOOL read_file data.txt:1-200", "DONE read it"], windows=windows)
     srv.start()
     if fallback:
         _seed_xwperc(tmp_path, ["AIModelFallback : big"])
@@ -370,15 +368,6 @@ def test_the_learned_bytes_per_token_belong_to_one_model(tmp_path):
     ratios = _turn_ratios(_trace(tmp_path))
     assert len(ratios) == 2, _trace(tmp_path)
     assert ratios[0] == ratios[1] > 3000, ratios
-
-
-# @scenario SC-ai-agent-126
-def test_a_turn_the_server_answered_from_its_cache_does_not_move_the_ratio(tmp_path):
-    models, screen = _stub_run(tmp_path, fallback=True, windows={"small": 4096, "big": 16384},
-                               cached=600)
-    ratios = _turn_ratios(_trace(tmp_path))
-    assert len(ratios) == 2, _trace(tmp_path)
-    assert ratios == [3000, 3000], ratios
 
 
 # @scenario SC-ai-agent-126

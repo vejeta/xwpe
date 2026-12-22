@@ -129,13 +129,6 @@ void wpe_ai_cpt_learn(long prompt_tokens, size_t bytes)
  g_cpt_milli += (int)step;
 }
 
-void wpe_ai_cpt_learn_turn(long prompt_tokens, long cached, size_t bytes)
-{
- if (cached > 0)
-  return;         /* the count leaves out what the server had cached: a ratio from it is too high */
- wpe_ai_cpt_learn(prompt_tokens, bytes);
-}
-
 long wpe_ai_tokens_for_bytes(size_t bytes)
 {
  long long per = g_cpt_milli;

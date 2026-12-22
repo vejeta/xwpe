@@ -10678,18 +10678,20 @@ static void ai_op_note_turn(ai_async_op *op)
   out = u->out;
   op->tokens_in += in;
   op->tokens_out += out;
-  op->ctx_last = in + out;
-  wpe_ai_cpt_learn_turn(in, u->cached, ai_ml_bytes(&op->ml));   /* the ratio of this model */
+  op->ctx_last = (u->prompt > 0 ? u->prompt : in) + out;      /* the cached part is in the window too */
+  if (u->prompt > 0)                                           /* a prompt of unknown size teaches nothing */
+   wpe_ai_cpt_learn(u->prompt, ai_ml_bytes(&op->ml));          /* the ratio of this model */
  }
  if (op->had_error)
   reason = "error";
  else if (u->reason[0])
   reason = u->reason;
  wpe_ai_trace("agent turn=%d tokens_in=%ld tokens_out=%ld ctx=%d est_before=%zu "
-              "reason=%s ms=%ld fold=%d cached=%ld cpt=%d",
+              "reason=%s ms=%ld fold=%d cached=%ld cpt=%d prompt=%ld ctx_used=%ld",
               op->turns, in, out, wpe_ai_window_tokens(),
               ai_ml_bytes(&op->ml) / WPE_AI_BYTES_PER_TOKEN, reason,
-              ai_now_ms() - op->turn_start_ms, op->folds, u->cached, wpe_ai_cpt_milli());
+              ai_now_ms() - op->turn_start_ms, op->folds, u->cached, wpe_ai_cpt_milli(),
+              u->prompt, op->ctx_last);
 }
 
 /**

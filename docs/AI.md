@@ -699,8 +699,9 @@ longer than its window and does not say so. When the window is known (an
 Ollama model, or any backend with `AIContextTokens` set), an agent or plan run
 weighs its conversation before every turn against the window less the answer
 room (`AIMaxOutputTokens`) and a margin of 1024 tokens, counting with the
-bytes per token the server itself reported for that model (kept per model;
-a reply answered partly from the server's cache is not used to learn it). At 80 percent of that room the
+bytes per token the server itself reported for that model (kept per model,
+from the whole prompt: for Claude the input plus what it read from and wrote to
+its cache). At 80 percent of that room the
 oldest steps are folded: two thirds of the exchanges between the start of the
 task and the newest four go into one message that says, for each, what was
 asked and how big the answer was (a command's last line, the files written,

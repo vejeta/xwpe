@@ -13,6 +13,7 @@
 #include <stddef.h>   /* size_t */
 #include "we_path.h"  /* WPE_PATH_SIZE: the room a quoted path is sized from */
 #include "we_ai_http.h"
+#include "we_ai_usage.h"
 #include "we_ai_live.h"      /* the phases and verdicts of a wait */
 #include "we_ai_session.h"   /* wpe_ai_turn_role, wpe_ai_session_id_valid */
 #include "we_write.h" /* WpeWriteExpect, WpeWriteOutcome: what an assistant write is held to */
@@ -222,17 +223,7 @@ int   wpe_ai_window_known(void);
 /* "32k" for a window of 32768 tokens, into @buf. */
 void  wpe_ai_tokens_short(int tokens, char *buf, size_t n);
 
-/* What the server told about one reply: the tokens the prompt and the answer
- * took, how many of the prompt it already had cached, and why it stopped
- * ("stop", "length", ... or "" when it did not say). */
-typedef struct {
- int  have;                 /* the server gave a figure at all                */
- long in, out, cached;
- long eval_ns;              /* the time the server spent producing the answer */
- long prompt_ms;            /* the time it spent reading the prompt (0 = not said) */
- long load_ms;              /* the time it spent loading the model (0 = not said)  */
- char reason[24];
-} wpe_ai_usage;
+/* wpe_ai_usage, what a server said about one reply, is in we_ai_usage.h. */
 
 /* How long a task waits for the server to tell the model's window before it
  * starts without it.  A server answers in a few milliseconds; one that does
