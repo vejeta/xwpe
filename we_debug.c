@@ -190,6 +190,47 @@ static void e_d_stop_forget(int kind)
  (void)e_d_stop_take(kind, &cn);
 }
 
+/**
+ * e_d_desk_has_text_window - Is a text window open on the desk, however far
+ * down the stack?
+ *
+ * With one, a stop kept behind a box or the File Manager is replayed when
+ * the user is back in it (the stop waits for what he is doing); with none,
+ * nothing will ever bring him back to one.
+ */
+static int e_d_desk_has_text_window(void)
+{
+ int i;
+
+ if (!WpeEditor)
+  return(0);
+ for (i = 1; i <= WpeEditor->mxedt; i++)
+  if (WpeEditor->f[i] && e_window_is_text(WpeEditor->f[i]))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_paint_stop - Ask the screen's owner to show a stop: now when a text
+ * window is in front and no box is open, else at the key loop's turn.
+ * @fn: the show (it takes the kept stop, so it shows it once, whichever of
+ * the two comes first); @what: names it.
+ *
+ * A stop is desk work: with the editor's windows all closed, or a menu bar
+ * highlighted over an empty desk, no text window ever comes to replay it, so
+ * the turn serves it, opens the source again and marks the line.
+ * Return: the owner's verdict for the first request.
+ */
+static WpePaintVerdict e_d_paint_stop(WpePaintReplay fn, void *data,
+                                      const char *what)
+{
+ WpePaintVerdict verdict = wpe_paint_request(fn, data, what);
+
+ if (verdict == WPE_PAINT_DEFERRED && !e_d_desk_has_text_window())
+  wpe_paint_at_every_turn(fn, data, what);
+ return(verdict);
+}
+
 /* Set while the program runs under the run controller (e_d_run_begin) and
    cleared at its stop or at the end of the session.  The key router, the
    cursor hooks of the terminal and X11 backends and the refusal of debugger
@@ -3149,7 +3190,7 @@ static void e_d_run_hold_stop(void)
  wpe_fd_del(e_d_run.ops->answer_fd());
  e_d_run.stop_held = 1;
  e_d_run_stop_serial = e_d_session_serial;
- wpe_paint_request(e_d_run_deliver_held_stop, NULL, "the program's stop");
+ e_d_paint_stop(e_d_run_deliver_held_stop, NULL, "the program's stop");
 }
 
 /**
@@ -20105,6 +20146,25 @@ static int e_d_stop_file_line(char *line)
 
 static int e_d_where_frame;   /* number of the last "#N" row of the walk */
 
+/* A signal stopped the program (gdb said so, over the line interface or MI):
+   set while that stop is read, cleared when the next stop is taken up. */
+static int e_d_stop_signalled;
+
+/**
+ * e_d_stop_marks_user_frame - Is the stop one where the mark goes to the
+ * innermost frame whose source is here, and not to the library's?
+ *
+ * After Pause, and when a signal stopped the program (abort() ends in the
+ * C library, which has debug information but no source here): the user sees
+ * his own line, the one that called into the library, and the watches read
+ * its locals.  A step or a breakpoint in library code is left as it was.
+ * Return: 1 for those stops.
+ */
+static int e_d_stop_marks_user_frame(void)
+{
+ return(e_d_run.pause != E_D_PAUSE_NONE || e_d_stop_signalled);
+}
+
 /**
  * e_d_where_row_line - The source line a row of the stack listing names,
  * for the frame to mark.
@@ -20125,7 +20185,7 @@ static int e_d_where_row_line(char *row, char *file)
  e_ds_take_where_row(&e_d_session, e_deb_type, row);
  if (frame != E_DS_NOT_FOUND)
   e_d_where_frame = frame;               /* the frame this row belongs to */
- if (line < 0 || e_d_run.pause == E_D_PAUSE_NONE)
+ if (line < 0 || !e_d_stop_marks_user_frame())
   return(line);
  if (access(file, R_OK) != 0)
   return(-1);
@@ -22251,7 +22311,7 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  }
  e_d_stop_keep(E_D_STOP_KEPT_DAP, cn);
- if (wpe_paint_request(e_d_dc_stop_show, NULL, E_D_STOP_WHAT)
+ if (e_d_paint_stop(e_d_dc_stop_show, NULL, E_D_STOP_WHAT)
      != WPE_PAINT_REFUSED)
   return;
  /* Too many paints wait: the stop is not drawn, and the keys kept for
@@ -23415,7 +23475,7 @@ static int e_d_gs_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  }
  if (st->no_stack)
   return(E_D_STEP_STOP);
- if (st->line >= 0 && e_d_run.pause != E_D_PAUSE_NONE && e_d_where_frame > 0)
+ if (st->line >= 0 && e_d_stop_marks_user_frame() && e_d_where_frame > 0)
   st->pause_frame = e_d_where_frame;
  return(E_D_STEP_NEXT);
 }
@@ -24176,6 +24236,7 @@ static void e_d_gdb_stop_place(E_D_GA_CTX *st)
 
    if (said[0])
     e_d_error(said);
+   e_d_stop_signalled = 1;
    st->need_where = 1;
    return;
   }
@@ -24342,7 +24403,7 @@ static void e_d_gs_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  }
  e_d_stop_keep(E_D_STOP_KEPT_GDB, st->cn);
- if (wpe_paint_request(e_d_gs_stop_show, NULL, E_D_STOP_WHAT)
+ if (e_d_paint_stop(e_d_gs_stop_show, NULL, E_D_STOP_WHAT)
      == WPE_PAINT_REFUSED)
   e_d_gs_stop_refused(E_D_STOP_KEPT_GDB);
 }
@@ -24360,6 +24421,7 @@ static void e_d_gdb_stopped(FENSTER *f)
 {
  E_D_GA_CTX *st = &e_d_gs;
 
+ e_d_stop_signalled = 0;
  if (e_d_gdb_run_never_started(f))
   return;
  if (e_d_gdb_follow_up_after_finish())
@@ -24779,7 +24841,7 @@ static void e_d_gs_follow_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  }
  e_d_stop_keep(E_D_STOP_KEPT_FOLLOW, st->cn);
- if (wpe_paint_request(e_d_gs_follow_show, NULL, E_D_STOP_WHAT)
+ if (e_d_paint_stop(e_d_gs_follow_show, NULL, E_D_STOP_WHAT)
      == WPE_PAINT_REFUSED)
   e_d_gs_stop_refused(E_D_STOP_KEPT_FOLLOW);
 }
@@ -25970,7 +26032,7 @@ static void e_d_gp_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  }
  e_d_stop_keep(E_D_STOP_KEPT_PDB, st->cn);
- if (wpe_paint_request(e_d_gp_stop_show, NULL, E_D_STOP_WHAT)
+ if (e_d_paint_stop(e_d_gp_stop_show, NULL, E_D_STOP_WHAT)
      == WPE_PAINT_REFUSED)
   e_d_gs_stop_refused(E_D_STOP_KEPT_PDB);
 }
@@ -27370,7 +27432,7 @@ static void e_d_gj_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  }
  e_d_stop_keep(E_D_STOP_KEPT_JDB, st->cn);
- if (wpe_paint_request(e_d_gj_stop_show, NULL, E_D_STOP_WHAT)
+ if (e_d_paint_stop(e_d_gj_stop_show, NULL, E_D_STOP_WHAT)
      == WPE_PAINT_REFUSED)
   e_d_gs_stop_refused(E_D_STOP_KEPT_JDB);
 }
@@ -27664,7 +27726,7 @@ static void e_d_gj_pause_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  }
  e_d_stop_keep(E_D_STOP_KEPT_JDB_PAUSE, cn);
- if (wpe_paint_request(e_d_gj_pause_show, NULL, E_D_STOP_WHAT)
+ if (e_d_paint_stop(e_d_gj_pause_show, NULL, E_D_STOP_WHAT)
      == WPE_PAINT_REFUSED)
   e_d_gs_stop_refused(E_D_STOP_KEPT_JDB_PAUSE);
 }
@@ -28052,7 +28114,7 @@ static void e_d_ga68_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  }
  e_d_stop_keep(E_D_STOP_KEPT_A68G, st->cn);
- if (wpe_paint_request(e_d_ga68_stop_show, NULL, E_D_STOP_WHAT)
+ if (e_d_paint_stop(e_d_ga68_stop_show, NULL, E_D_STOP_WHAT)
      == WPE_PAINT_REFUSED)
   e_d_gs_stop_refused(E_D_STOP_KEPT_A68G);
 }
@@ -30316,7 +30378,7 @@ static void e_d_gm_mark_from_session(E_D_GA_CTX *st)
  st->line = fr->line;
  e_d_gm_window_file(st->cn, fr->file, st->file, sizeof st->file);
  e_d_where_frame = m;
- if (m > 0 && e_d_run.pause != E_D_PAUSE_NONE)
+ if (m > 0 && e_d_stop_marks_user_frame())
   st->pause_frame = m;
 }
 
@@ -30805,6 +30867,7 @@ static void e_d_gm_say_signal(void)
  }
  if (e_d_session.stop_reason != E_DS_STOP_SIGNAL)
   return;
+ e_d_stop_signalled = 1;
  snprintf(line, sizeof line, E_D_GDBMI_SIGNAL_FMT, e_d_session.signal,
           e_d_gm.meaning);
  e_d_error(line);
@@ -30837,6 +30900,7 @@ static void e_d_gdbmi_stopped(FENSTER *f)
 {
  E_D_GA_CTX *st = &e_d_gs;
 
+ e_d_stop_signalled = 0;
  if (e_d_gdb_run_never_started(f))
   return;
  if (e_d_gm_follow_up_after_finish())

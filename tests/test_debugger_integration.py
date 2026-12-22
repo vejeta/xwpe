@@ -3932,6 +3932,50 @@ def test_closing_the_window_while_the_program_runs_keeps_the_editor(
         assert _children(w, "gdb"), "gdb should still run the session"
 
 
+def _close_every_window(w):
+    """Ctrl-W until the desk is empty (only the menu bar is left)."""
+    for _ in range(4):
+        w.key(CTRL_W, delay=0.5)
+
+
+# @scenario SC-debug-18
+@pytest.mark.parametrize("keys_between", ["none", "esc", "menu"])
+def test_a_stop_with_no_window_open_is_shown_under_dlv(tmp_path,
+                                                       keys_between):
+    """Every window is closed while dlv's program runs towards its second
+    breakpoint.  The stop is desk work: it is shown on its own, whatever
+    the user did meanwhile (nothing, Esc, the Debug menu opened), the source
+    window opens again and the line is marked."""
+    run = DapRun(tmp_path, "dlv", how="hold", trace=True)
+    with run.session as w:
+        run.stop_on_ready(w, also_done=True)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert run.gate.arrived(w, 1), \
+            "the program should wait at its gate:\n%s" % _screen(w)
+        _close_every_window(w)
+        if keys_between == "esc":
+            w.key(ESC, delay=0.4)
+        elif keys_between == "menu":
+            w.key(ALT.DEBUG, delay=0.4)
+        run.gate.open(1)
+        if keys_between == "menu":
+            # An open menu keeps the stop until it is closed.
+            w._drain(DAP_QUIET_S)
+            w.key(ESC, delay=0.4)
+            w.key(ESC, delay=0.4)
+        assert _wait_for(w, lambda: _mark_line(w) == run.done,
+                         run.case["start_s"]), \
+            _wait_failed(w, "the stop on line %d should be shown with no "
+                         "window open (mark on %s)"
+                         % (run.done, _mark_line(w)))
+        w._drain(DAP_QUIET_S)
+        shown = [l for l in gui_owner.read_trace(run.trace).splitlines()
+                 if l == "stop shown line %d" % run.done]
+        assert len(shown) == 1, \
+            "the stop is shown once, not %d times" % len(shown)
+        assert _children(w, "dlv"), "dlv should still run the session"
+
+
 # A program that prints a line every tenth of a second, on its way to the
 # next breakpoint, until the row lets it go (one ticker line, on a gate).
 TICKING_C_PROG = (
@@ -4103,6 +4147,126 @@ def _run_on_towards_the_second_stop(w, gate):
         "gdb should stop on line %d:\n%s" % (GATED_FIRST_LINE, _screen(w))
     w.key(CTRL_G, "r", delay=0.5)
     assert gate.arrived(w, 1), "the program never reached its gate"
+
+
+# The same program for the three line debuggers: a gate between two lines.
+NOWIN_PROGRAMS = {
+    "gdb": {"text": GATED_C_PROG, "lang": "c", "file": "p.c", "first": 5,
+            "after": 7, "need": ("gcc", "gdb"), "child": "gdb",
+            "start_s": START_TIMEOUT_S},
+    "pdb": {"text": "import os, time\nx = 3\ndef hold():\n"
+            + program_gate.MARKER + "\nhold()\nx = x + 1\nprint(x)\n",
+            "lang": "py", "file": "p.py", "first": 2,
+            "after": 6, "need": ("python3",), "child": "python3",
+            "start_s": START_TIMEOUT_S},
+    "jdb": {"text": "public class P {\n"
+            "    public static void main(String[] a) throws Exception {\n"
+            "        int x = 3;\n"
+            "        " + program_gate.MARKER + "\n"
+            "        x = x + 1;\n"
+            "    }\n"
+            "}\n", "lang": "java", "file": "P.java", "first": 3,
+            "after": 5, "need": ("jdb", "javac"), "child": "jdb",
+            "start_s": 25},
+}
+
+
+# @scenario SC-debug-18
+@pytest.mark.parametrize("debugger", sorted(NOWIN_PROGRAMS))
+def test_a_stop_with_no_window_open_is_shown_under_the_line_debuggers(
+        tmp_path, debugger):
+    """Every window is closed while the program runs towards its second
+    breakpoint: the stop is shown on its own, the source window opens again
+    and the line is marked, with no key typed."""
+    spec = NOWIN_PROGRAMS[debugger]
+    _need(*spec["need"])
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(spec["text"],
+                                                     spec["lang"]),
+                    filename=spec["file"], wait=1.5,
+                    env_extra={"XWPE_UI_TRACE": str(tmp_path / "ui.trace")}
+                    ) as w:
+        _go_to_line(w, spec["first"])
+        w.key(CTRL_G, "b", delay=0.4)
+        _go_to_line(w, spec["after"])
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == spec["first"],
+                         spec["start_s"]), \
+            "%s should stop on line %d:\n%s" \
+            % (debugger, spec["first"], _screen(w))
+        w.key(CTRL_G, "r", delay=0.5)
+        assert gate.arrived(w, 1), "the program never reached its gate"
+        _close_every_window(w)
+        gate.open(1)
+        assert gate.passed(w, 1), "the program never passed its gate"
+        assert _wait_for(w, lambda: _mark_line(w) == spec["after"],
+                         STEP_TIMEOUT_S * 2), \
+            _wait_failed(w, "the stop on line %d should be shown with no "
+                         "window open (mark on %s)"
+                         % (spec["after"], _mark_line(w)))
+        assert _children(w, spec["child"]), \
+            "%s should still run the session" % debugger
+
+
+ABORT_PROG = (
+    "#include <stdlib.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  int x = 1;\n"
+    "  abort();\n"
+    "  return x;\n"
+    "}\n"
+)
+ABORT_LINE = 5              # abort();  the stop is inside libc, below it
+
+
+# @scenario SC-debug-01
+def test_a_signal_stop_inside_library_code_marks_the_line_that_called_it(
+        tmp_path):
+    """The program aborts: SIGABRT stops it in the C library, which has no
+    source.  A box names the signal; once it is closed the mark is on the
+    user's own line, the one that called abort()."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), ABORT_PROG, filename="p.c", wait=1.5,
+                    env_extra={"XWPE_UI_TRACE": str(tmp_path / "ui.trace")}
+                    ) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == ABORT_LINE - 1,
+                         START_TIMEOUT_S), \
+            "the first Run should stop at the start of main:\n%s" % _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "SIGABRT" in _screen(w),
+                         START_TIMEOUT_S), \
+            "a box should name the signal that stopped the program:\n%s" \
+            % _screen(w)
+        w.key("\r", delay=0.8)
+        assert _wait_for(w, lambda: _mark_line(w) == ABORT_LINE,
+                         STEP_TIMEOUT_S), \
+            "the mark should be on line %d, the caller's (mark on %s):\n%s" \
+            % (ABORT_LINE, _mark_line(w), _screen(w))
+
+
+# @scenario SC-debug-18
+def test_the_end_of_the_program_with_no_window_open_ends_the_session(tmp_path):
+    """Every window is closed while gdb's program runs on to its end: the
+    session ends on its own (gdb is gone) and the editor still takes keys."""
+    _need("gcc", "gdb")
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(GATED_C_PROG, "c"),
+                    filename="p.c", wait=1.5) as w:
+        _move_down(w, GATED_FIRST_LINE - 1)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == GATED_FIRST_LINE,
+                         START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert gate.arrived(w, 1), "the program never reached its gate"
+        _close_every_window(w)
+        gate.open(1)
+        assert _wait_for(w, lambda: not _children(w, "gdb"), START_TIMEOUT_S), \
+            _wait_failed(w, "the session should end with the program")
+        assert w.alive(), "the editor should still run"
 
 
 def _let_the_program_stop(w, gate):
@@ -6485,6 +6649,42 @@ def test_f4_runs_to_the_cursor_under_a_rust_adapter(tmp_path, adapter, binary):
                     env_extra={"XWPE_DAP_ADAPTER": adapter}) as w:
         _go_to_cursor_and_run_on(w, 6, 2, lambda: not _children(w, binary),
                                  RUST_START_TIMEOUT_S)
+
+
+def _f7_into_the_callee(w, call_line, callee_text, start_s):
+    """Stop on @call_line, F7: the stop is inside the called function (the
+    marked row carries @callee_text)."""
+    _go_to_line(w, call_line)
+    w.key(CTRL_G, "b", delay=0.5)
+    w.key(CTRL_G, "r", delay=1.0)
+    assert _wait_for(w, lambda: _mark_line(w) is not None, start_s), \
+        "Ctrl-G R should stop on line %d:\n%s" % (call_line, _screen(w))
+    w.key(F7, delay=0.5)
+    assert _wait_for(w, lambda: callee_text in (_marked_text(w) or ""),
+                     GOTO_TIMEOUT_S), \
+        "F7 should stop inside the called function (mark on %r):\n%s" \
+        % (_marked_text(w), _screen(w))
+
+
+# @scenario SC-debug-01
+def test_f7_steps_into_a_called_function_under_dlv(tmp_path):
+    """F7 on a call stops inside the called function under dlv."""
+    _need("dlv", "go")
+    (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), GOTO_GO, filename="main.go", wait=2.0) as w:
+        # dlv enters the function at its declaration line.
+        _f7_into_the_callee(w, 12, "func sq(v int) int {", GOTO_TIMEOUT_S)
+
+
+# @scenario SC-debug-01
+@pytest.mark.parametrize("adapter,binary", [("gdb", "gdb"), ("lldb", "lldb-dap")])
+def test_f7_steps_into_a_called_function_under_a_rust_adapter(
+        tmp_path, adapter, binary):
+    """F7 on a call stops inside the called function under a Rust adapter."""
+    _need("rustc", binary)
+    with WpeSession(str(tmp_path), GOTO_RUST, filename="main.rs", wait=2.0,
+                    env_extra={"XWPE_DAP_ADAPTER": adapter}) as w:
+        _f7_into_the_callee(w, 7, "let r = v * v;", RUST_START_TIMEOUT_S)
 
 
 # @scenario SC-debug-06
@@ -11119,8 +11319,8 @@ WATCH_REMOVE_ALL_KEYS = (CTRL_G, "a")
 WATCH_ADAPTER_CASE = "lldb-dap"
 # Edit and Delete on a line debugger and two adapters of different makers;
 # Remove All on gdb, pdb (its own interrupt) and an adapter.
-WATCH_EDIT_CASES = ("gdb", WATCH_ADAPTER_CASE, "dlv")
-WATCH_REMOVE_ALL_CASES = ("gdb", "pdb", WATCH_ADAPTER_CASE)
+WATCH_EDIT_CASES = ("gdb", WATCH_ADAPTER_CASE, "dlv", "jdb", "a68g")
+WATCH_REMOVE_ALL_CASES = ("gdb", "pdb", WATCH_ADAPTER_CASE, "jdb", "a68g")
 
 
 def _watch_waits_for_the_stop(w, expr):
