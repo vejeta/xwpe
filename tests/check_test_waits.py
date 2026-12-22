@@ -1204,6 +1204,11 @@ WAIT_VALUE_CANARIES = {
                            '    assert ok, "never"\n', None),
     "nowu_argument.py": ('def f(s):\n'
                          '    check(wait_screen(s, "x"))\n', None),
+    # The settling waits return nothing, so no value is dropped: the row says
+    # that it goes on whichever way the wait ended.
+    "nowu_settled.py": ('def f(s):\n'
+                        '    wait_settled(s, lambda: True, 5)\n'
+                        '    wait_settled_screen(s, "x")\n', None),
     "nowu_raising.py": ('import gui_owner\n'
                         'def f(e):\n'
                         '    gui_owner.wait_for(lambda: 1, "event", 5)\n'

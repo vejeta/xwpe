@@ -844,6 +844,52 @@ def watch_for(session, seconds, look, turn_s=TURN_S):
         _rest_of_turn(session, started, turn_s)
 
 
+def expect_until(session, ready, tmo=12, what="the awaited state"):
+    """wait_until for a row that needs the event: when ``tmo`` seconds
+    (stretched by the wait scale) run out it fails, naming what it waited for
+    and showing the screen, and returns nothing, so the row cannot go on as
+    if the event had happened."""
+    if not wait_until(session, ready, tmo, what):
+        raise AssertionError("%s never came; the screen:\n%s"
+                             % (what, "\n".join(session.display(drain=0))))
+
+
+def expect_screen(session, needle, tmo=12):
+    """expect_until for a needle on the screen."""
+    expect_until(session, lambda: needle in "\n".join(session.display(drain=0)), tmo,
+                 what="%r on the screen" % needle)
+
+
+def expect_trace(session, path, needle, tmo=12, count=1):
+    """expect_until for a trace line: ``needle`` ``count`` times in the trace at
+    ``path``; the failure shows the end of the trace and the screen."""
+    if not wait_trace(session, path, needle, tmo, count):
+        raise AssertionError("%r never came in the trace; its end:\n%s\nthe screen:\n%s"
+                             % (needle, gui_owner.trace_text(path)[-1500:],
+                                "\n".join(session.display(drain=0))))
+
+
+def wait_settled(session, ready, tmo=12, what="the screen to settle"):
+    """Let the editor settle until ``ready()`` or ``tmo`` seconds (stretched by
+    the wait scale), and return nothing: the row goes on either way and reads
+    what is there.
+
+    For a row whose subject is what the editor does with the screen as it is
+    when a time has passed (a question that may or may not have been asked
+    whole, a screen read for what it shows), so a wait that runs out is no
+    failure of the row.  It reads the editor as wait_until does.  The value is
+    not returned, so no row can drop one by mistake; a row that needs the
+    event asserts wait_until / wait_screen / wait_trace instead."""
+    if wait_until(session, ready, tmo, what):
+        return
+
+
+def wait_settled_screen(session, needle, tmo=12):
+    """wait_settled for a needle on the screen; returns nothing."""
+    wait_settled(session, lambda: needle in "\n".join(session.display(drain=0)), tmo,
+                 what="%r on the screen" % needle)
+
+
 def wait_trace(session, path, needle, tmo=12, count=1):
     """True once the editor's trace at @path holds @needle @count times,
     False when @tmo seconds (stretched by the wait scale) run out.
