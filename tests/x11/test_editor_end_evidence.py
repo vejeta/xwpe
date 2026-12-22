@@ -104,6 +104,27 @@ def test_the_close_button_with_the_quit_question_open_leaves_it_alone(xserver, x
         "file on disk unchanged=%s" % (ended, moved, on_disk == before_text))
 
 
+# @scenario SC-editor-end-91
+def test_a_second_close_leaves_the_question_the_one_that_takes_the_key(xserver, xwpe):
+    """The question is open and the window manager closes the window again: the
+    question stays on the screen and is what the next key goes to.  Esc then
+    gives it up and the screen is the one from before; a typed n does not end
+    the editor behind a screen that shows no question."""
+    xwpe.type(TYPED)
+    plain = xwpe.screenshot()
+    _close_as_the_window_manager(xserver, int(xwpe.win))
+    wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) > QUESTION_PIXELS,
+             "the question to be on screen", ANSWER_S)
+    asked = xwpe.screenshot()
+    _close_as_the_window_manager(xserver, int(xwpe.win))
+    wait_for(lambda: changed_pixels(asked, xwpe.screenshot()) <= SAME_PIXELS,
+             "the screen to still show the question", ANSWER_S)
+    xwpe.key("Escape")
+    wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) <= SAME_PIXELS,
+             "the screen to be as it was before the question", ANSWER_S)
+    assert xwpe.proc.poll() is None
+
+
 # @scenario SC-editor-end-90
 def test_esc_after_the_close_button_paints_the_whole_screen_again(xserver, xwpe):
     """The window manager's close with an unsaved file opens the question; Esc

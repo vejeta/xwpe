@@ -5175,6 +5175,15 @@ void e_paint_after_close_box(void)
 {
  FENSTER *top;
 
+ /* A close request that arrives while a box is open (the quit's own question,
+    Find, a file dialog, an approval) is answered at once or asks over that box;
+    either way the box is what is on the screen and what takes the next key, so
+    nothing is painted over it: it is only shown again. */
+ if (wpe_paint_modal_depth() > 0)
+ {
+  e_refresh();
+  return;
+ }
  if (WpeEditor == NULL || WpeEditor->mxedt < 1)
   return;
  top = WpeEditor->f[WpeEditor->mxedt];
