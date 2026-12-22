@@ -3565,6 +3565,7 @@ EXTRA_DIST = \
   tests/wayland/test_ai_menu.py \
   tests/wayland/test_ai_options.py \
   tests/wayland/test_ai_pane.py \
+  tests/wayland/test_ai_model_list_fit.py \
   tests/wayland/test_ai_picker.py \
   tests/wayland/test_ai_picker_mouse.py \
   tests/wayland/test_click_popup_gui.py \
@@ -3688,6 +3689,7 @@ EXTRA_DIST = \
   tests/x11/test_ai_menu.py \
   tests/x11/test_ai_options.py \
   tests/x11/test_ai_pane.py \
+  tests/x11/test_ai_model_list_fit.py \
   tests/x11/test_ai_picker.py \
   tests/x11/test_ai_picker_mouse.py \
   tests/x11/test_click_popup_gui.py \

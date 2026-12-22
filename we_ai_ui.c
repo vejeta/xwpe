@@ -14125,10 +14125,10 @@ static int ai_mp_box_width(const ai_model_picker *p)
 {
  int i, maxw = 0;
  for (i = 0; i < p->n; i++)
-  if ((int)strlen(p->names[i]) > maxw) maxw = (int)strlen(p->names[i]);
+  if (wpe_fit_cells(p->names[i]) > maxw) maxw = wpe_fit_cells(p->names[i]);
  if (maxw > AI_PICK_MAXW) maxw = AI_PICK_MAXW;
- if (maxw < (int)strlen(p->title)) maxw = (int)strlen(p->title);
- if (maxw < (int)strlen(AI_MP_HINT)) maxw = (int)strlen(AI_MP_HINT);
+ if (maxw < wpe_fit_cells(p->title)) maxw = wpe_fit_cells(p->title);
+ if (maxw < wpe_fit_cells(AI_MP_HINT)) maxw = wpe_fit_cells(AI_MP_HINT);
  if (maxw + AI_MP_SIDE_COLS > MAXSCOL - AI_MP_SIDE_COLS)
   return MAXSCOL - AI_MP_SIDE_COLS;
  return maxw + AI_MP_SIDE_COLS;
@@ -14167,16 +14167,18 @@ static WpeBoxDrawn ai_mp_list_draw(ai_model_picker *p)
 {
  WpeBox *box = &p->box;
  int boxw = box->at.bx_right - box->at.bx_left, j, hl, hx;
- char line[600];
  ai_mp_keep_selection_shown(p);
  if (wpe_box_frame(box, p->title, p->f->fb->nr.fb, p->f->fb->nt.fb,
                    p->f->fb->ne.fb) != 0)
   return WPE_BOX_NO_MEMORY;
  for (j = 0; j < p->vis && p->top + j < p->n; j++) {
   int row = p->top + j, attr = p->f->fb->nt.fb;
+  char *line;
   if (row == p->sel) attr = p->f->fb->fz.fb;          /* highlight the choice */
-  snprintf(line, sizeof line, " %-*.*s", boxw - 3, boxw - 3, p->names[row]);
+  line = ai_row_dup(p->names[row], boxw - 3, 0, 1);
+  if (!line) return WPE_BOX_NO_MEMORY;
   e_pr_str(box->at.bx_left + 1, box->at.bx_top + 1 + j, line, attr, 0, 0, 0, 0);
+  free(line);
  }
  hl = (int)strlen(AI_MP_HINT);
  hx = box->at.bx_left + (boxw - hl) / 2;
@@ -14536,7 +14538,32 @@ static int e_ai_pick_model_apply(FENSTER *f, int announce)
    action so the picker can float OVER the dialog and update the caption
    without tearing the dialog down. */
 #define AI_OPT_MLABELW 24
-static char       g_ai_opt_mlabel[AI_OPT_MLABELW + 1];
+/* A caption of AI_OPT_MLABELW cells, each of which can be a letter with its
+   marks, and its blank fill. */
+#define AI_OPT_LABEL_ROOM (WPE_FIT_SIZE(AI_OPT_MLABELW) + AI_OPT_MLABELW)
+static char       g_ai_opt_mlabel[AI_OPT_LABEL_ROOM];
+
+/**
+ * ai_opt_fit_caption - Write @text as a button caption of exactly
+ * AI_OPT_MLABELW cells.
+ * @out: AI_OPT_LABEL_ROOM bytes; @text: the model's or the provider's name.
+ *
+ * What the user gets: a name in accented or wide letters shows all the cells
+ * the caption has and not fewer, and one that is too long is cut between
+ * letters and ends in "...", where a cut by bytes took a letter in two.
+ */
+static void ai_opt_fit_caption(char *out, const char *text)
+{
+ WpeFit fit = wpe_fit_start(out, WPE_FIT_SIZE(AI_OPT_MLABELW), text,
+                            AI_OPT_MLABELW);
+ size_t at = strlen(out);
+
+ while (fit.cells < AI_OPT_MLABELW) {
+  out[at++] = ' ';
+  fit.cells++;
+ }
+ out[at] = '\0';
+}
 /* Backend order of the settings dialog's Backend radio (index -> backend id),
    shared with the Model button's action so it can list the models of the
    backend currently SELECTED in the radio, before Ok has applied it. */
@@ -14582,18 +14609,16 @@ static int ai_opt_backend_from_radio(int row)
 
 static void ai_opt_mlabel(void)
 {
- snprintf(g_ai_opt_mlabel, sizeof g_ai_opt_mlabel, "%-*.*s",
-          AI_OPT_MLABELW, AI_OPT_MLABELW,
-          (e_ai_model && *e_ai_model) ? e_ai_model : "(backend default)");
+ ai_opt_fit_caption(g_ai_opt_mlabel,
+                    (e_ai_model && *e_ai_model) ? e_ai_model : "(backend default)");
 }
 
 /* The Provider button's caption: the active profile name, or a hint to pick one. */
-static char g_ai_opt_plabel[AI_OPT_MLABELW + 1];
+static char g_ai_opt_plabel[AI_OPT_LABEL_ROOM];
 static void ai_opt_plabel(void)
 {
- snprintf(g_ai_opt_plabel, sizeof g_ai_opt_plabel, "%-*.*s",
-          AI_OPT_MLABELW, AI_OPT_MLABELW,
-          (e_ai_provider && *e_ai_provider) ? e_ai_provider : "(none - pick/save)");
+ ai_opt_fit_caption(g_ai_opt_plabel,
+                    (e_ai_provider && *e_ai_provider) ? e_ai_provider : "(none - pick/save)");
 }
 
 /* Apply an endpoint URL typed in the settings dialog's Endpoint field (trimmed);
@@ -14717,7 +14742,7 @@ static int e_ai_opt_pick_model(FENSTER *f)
  if (g_ai_opt_dlg)
   for (i = 0; i < g_ai_opt_dlg->bn; i++)
    if (g_ai_opt_dlg->bstr[i]->sw == AltM) {
-    strcpy(g_ai_opt_dlg->bstr[i]->header, g_ai_opt_mlabel);   /* same width, fits */
+    e_opt_set_button_header(g_ai_opt_dlg->bstr[i], g_ai_opt_mlabel);
     break;
    }
  fk_cursor(0);                                   /* keep the dialog's caret hidden */
@@ -14753,9 +14778,9 @@ static void ai_opt_sync_widgets(void)
  ai_opt_plabel();
  for (i = 0; i < g_ai_opt_dlg->bn; i++) {
   if (g_ai_opt_dlg->bstr[i]->sw == AltM)
-   strcpy(g_ai_opt_dlg->bstr[i]->header, g_ai_opt_mlabel);
+   e_opt_set_button_header(g_ai_opt_dlg->bstr[i], g_ai_opt_mlabel);
   else if (g_ai_opt_dlg->bstr[i]->sw == AltV)
-   strcpy(g_ai_opt_dlg->bstr[i]->header, g_ai_opt_plabel);
+   e_opt_set_button_header(g_ai_opt_dlg->bstr[i], g_ai_opt_plabel);
  }
 }
 

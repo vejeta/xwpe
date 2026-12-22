@@ -4397,6 +4397,27 @@ W_O_BTTSTR **e_add_bttstr(int x, int y, int nc, int sw, char *header,
  return(o->bstr);
 }
 
+/**
+ * e_opt_set_button_header - Give a button of a dialog a new caption.
+ * @b: the button; @text: its caption.
+ *
+ * The caption's room is made to the length it is given, so a caption that is
+ * longer in bytes than the one the button was made with (a name in two-byte
+ * letters in place of an ASCII one of the same cells) is never written past
+ * the old room.
+ * Return: 0, or -1 when memory is short and the old caption is kept.
+ */
+int e_opt_set_button_header(W_O_BTTSTR *b, const char *text)
+{
+ char *room = REALLOC(b->header, (strlen(text) + 1) * sizeof(char));
+
+ if (!room)
+  return(-1);
+ b->header = room;
+ strcpy(room, text);
+ return(0);
+}
+
 int freeostr(W_OPTSTR *o)
 {
  int i, j;

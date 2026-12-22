@@ -3283,14 +3283,14 @@ static int ai_json_error_reason(const char *body, char *out, size_t sz)
  if (json_object_object_get_ex(o, "error", &err)) {
   if (json_object_get_type(err) == json_type_object &&
       json_object_object_get_ex(err, "message", &msg)) {
-   snprintf(out, sz, "%s", json_object_get_string(msg));
+   (void) wpe_fmt_shown(out, sz, "%s", json_object_get_string(msg));
    found = 1;
   } else if (json_object_get_type(err) == json_type_string) {
-   snprintf(out, sz, "%s", json_object_get_string(err));
+   (void) wpe_fmt_shown(out, sz, "%s", json_object_get_string(err));
    found = 1;
   }
  } else if (json_object_object_get_ex(o, "message", &msg)) {
-  snprintf(out, sz, "%s", json_object_get_string(msg));
+  (void) wpe_fmt_shown(out, sz, "%s", json_object_get_string(msg));
   found = 1;
  }
  json_object_put(o);
@@ -3334,7 +3334,7 @@ static void ai_listing_http_error(int status, const char *body, const char *phra
   else
    snprintf(reason, sizeof reason, "no reason given");
  }
- snprintf(errbuf, errsz, "HTTP %d from %s: %s", status, where, reason);
+ (void) wpe_fmt_shown(errbuf, errsz, "HTTP %d from %s: %s", status, where, reason);
 }
 
 int wpe_ai_list_models_now(int backend, char **names, int max)

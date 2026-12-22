@@ -274,7 +274,10 @@ field, as a history list does: the model list under the @samp{Model} field
 field when the rows below it cannot hold the list.  A long list is cut to the
 room beside the field and scrolls, so it never covers the field it came from.  The waiting box, the list and the reason box of one picker all
 sit in that one place, so the box does not move when the server answers, and a
-terminal that has taken a new size puts the box back at the field.
+terminal that has taken a new size puts the box back at the field.  A name
+wider than the list is cut between letters and ends in @samp{...}, and the
+list is as wide as the widest name in the cells it takes, not in bytes.  A
+reason the server gives that is too long to keep is cut the same way.
 
 @cindex AI, window gauge
 @cindex AI, token counts

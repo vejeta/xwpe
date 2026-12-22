@@ -661,6 +661,69 @@
    "layer": "ncurses",
    "test": "tests/test_ai_options_web.py::test_the_dialog_still_fits_a_24_line_terminal",
    "status": "new"
+  },
+  {
+   "id": "SC-ai-options-58",
+   "requirement": "A model name wider than the list is cut between letters and ends in the mark",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options.py::test_model_picker_row_is_cut_between_letters",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-58",
+   "requirement": "A model name wider than the list is cut between letters and ends in the mark",
+   "layer": "x11",
+   "test": "tests/x11/test_ai_model_list_fit.py::test_model_list_row_is_cut_between_letters",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-58",
+   "requirement": "A model name wider than the list is cut between letters and ends in the mark",
+   "layer": "wayland",
+   "test": "tests/wayland/test_ai_model_list_fit.py::test_model_list_row_is_cut_between_letters",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-59",
+   "requirement": "The model list is as wide as its widest name in cells",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options.py::test_model_picker_counts_a_name_in_the_cells_it_takes",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-60",
+   "requirement": "A provider name wider than the list is cut between letters and ends in the mark",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options.py::test_provider_picker_row_is_cut_between_letters",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-61",
+   "requirement": "A refusal of the model listing too long to keep is cut between letters and ends in the mark",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options.py::test_listing_reason_is_marked_when_cut",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-62",
+   "requirement": "The Model button shows a name of two-byte letters in all the cells it takes",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options.py::test_model_button_draws_a_two_byte_name_in_all_its_cells",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-63",
+   "requirement": "A model name wider than the Model button is cut between letters and ends in the mark",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options.py::test_model_button_cuts_a_long_name_between_letters",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-64",
+   "requirement": "A model picked in wide letters is the whole caption of a button made for a short name",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options.py::test_a_model_picked_in_wide_letters_is_the_whole_caption",
+   "status": "new"
   }
  ]
 }

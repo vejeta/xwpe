@@ -1142,6 +1142,7 @@ W_O_SPSWSTR **e_add_spswstr(int n, int x, int y, int nc, int sw,
   char *header, W_OPTSTR *o);
 W_O_PSWSTR **e_add_pswstr(int n, int x, int y, int nc, int sw, int num,
   char *header, W_OPTSTR *o);
+int e_opt_set_button_header(W_O_BTTSTR *b, const char *text);
 W_O_BTTSTR **e_add_bttstr(int x, int y, int nc, int sw, char *header,
   int (*fkt)(FENSTER *f), W_OPTSTR *o);
 int freeostr(W_OPTSTR *o);

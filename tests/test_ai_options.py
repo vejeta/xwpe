@@ -1772,3 +1772,162 @@ def test_two_separate_clicks_still_do_what_they_say(tmp_path):
     finally:
         srv.shutdown()
     assert _models_set(tmp_path), "the first click did not choose a row"
+
+
+TWO_BYTE = "\u00e9"                    # a letter of two bytes and one cell
+CUT_MARK = "..."
+
+
+def _model_list_rows(tmp_path, names):
+    """The rows of the model list the stand-in server offers ``names`` in,
+    read with the list open."""
+    srv, port = _fake_ollama_server(names)
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_ollama_env(endpoint, names[0])) as s:
+            s.key("\033o", delay=0.5)
+            s.key("i", delay=0.6)
+            assert wait_screen(s, MODEL_FIELD_LABEL), "the AI settings dialog did not open"
+            s.key("\033m", delay=0.5)
+            assert wait_screen(s, "PgUp/PgDn"), "the model list did not open"
+            listed = s.display(drain=0)
+            s.key("\033", delay=0.4)
+    finally:
+        srv.shutdown()
+    top, bottom, left, right = _box_frame(listed, "Model (%d)" % len(names), LIST_HINT)
+    return [r[left + 1:right] for r in listed[top + 1:bottom]], listed
+
+
+# @scenario SC-ai-options-58
+def test_model_picker_row_is_cut_between_letters(tmp_path):
+    """A model name of sixty two-byte letters, wider than the box, is cut
+    where a letter ends and the cut is marked: no half letter, no escape."""
+    rows, listed = _model_list_rows(tmp_path, ["aa-model", TWO_BYTE * 60])
+    wide = [r for r in rows if TWO_BYTE in r]
+    assert wide, "the wide name is not listed:\n" + "\n".join(listed)
+    assert "\\x" not in "".join(rows) and "\ufffd" not in "".join(rows), \
+        "a letter was cut in two:\n" + "\n".join(listed)
+    assert wide[0].rstrip().endswith(CUT_MARK), \
+        "the cut row does not end in the mark:\n" + "\n".join(listed)
+
+
+def _model_caption_row(tmp_path, model):
+    """The row of the settings dialog that carries the Model button, with
+    the session's model set to ``model``."""
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                    env_extra=_ollama_env("http://127.0.0.1:1", model)) as s:
+        s.key("\033o", delay=0.5)
+        s.key("i", delay=0.6)
+        assert wait_screen(s, MODEL_FIELD_LABEL), "the AI settings dialog did not open"
+        shown = s.display(drain=0)
+        s.key("\033", delay=0.4)
+    row = next((r for r in shown if MODEL_FIELD_LABEL in r), None)
+    assert row is not None, "no Model row:\n" + "\n".join(shown)
+    return row, shown
+
+
+# @scenario SC-ai-options-62
+def test_model_button_draws_a_two_byte_name_in_all_its_cells(tmp_path):
+    """A model of twenty two-byte letters is twenty cells of the button's
+    twenty-four: all of them are on the button, none is cut for its bytes."""
+    name = TWO_BYTE * 20
+    row, shown = _model_caption_row(tmp_path, name)
+    assert name in row, "the caption lost letters of the name:\n" + "\n".join(shown)
+
+
+# @scenario SC-ai-options-63
+def test_model_button_cuts_a_long_name_between_letters(tmp_path):
+    """A model name wider than the button is cut where a letter ends and ends
+    in the mark; no half letter is shown."""
+    row, shown = _model_caption_row(tmp_path, "a" + TWO_BYTE * 40)
+    assert "\\x" not in row and "\ufffd" not in row, \
+        "a letter was cut in two:\n" + "\n".join(shown)
+    assert CUT_MARK in row, "the cut is not marked:\n" + "\n".join(shown)
+
+
+# @scenario SC-ai-options-64
+def test_a_model_picked_in_wide_letters_is_the_whole_caption(tmp_path):
+    """The Model button, made for a short ASCII name, takes a name of twenty
+    two-byte letters picked from the list, whole."""
+    name = TWO_BYTE * 20
+    srv, port = _fake_ollama_server(["aa-model", name])
+    endpoint = "http://127.0.0.1:%d" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_ollama_env(endpoint, "aa-model")) as s:
+            s.key("\033o", delay=0.5)
+            s.key("i", delay=0.6)
+            assert wait_screen(s, MODEL_FIELD_LABEL), "the AI settings dialog did not open"
+            s.key("\033m", delay=0.5)
+            assert wait_screen(s, "PgUp/PgDn"), "the model list did not open"
+            s.key("\033[B", delay=0.3)
+            s.key("\r", delay=0.8)
+            back = s.display(drain=0)
+            alive = s.alive()
+            s.key("\033", delay=0.4)
+    finally:
+        srv.shutdown()
+    assert alive, "the editor did not survive the pick"
+    assert any(name in r for r in back), \
+        "the button does not carry the picked name:\n" + "\n".join(back)
+
+
+LONG_WORDS = " ".join("w%03d" % n for n in range(1, 140))
+LONG_LETTERS = TWO_BYTE * 500
+
+
+# @scenario SC-ai-options-61
+@pytest.mark.parametrize("message", [LONG_WORDS, LONG_LETTERS],
+                         ids=["words", "two-byte-letters"])
+def test_listing_reason_is_marked_when_cut(tmp_path, message):
+    """A refusal longer than the editor keeps of it is cut where a character
+    ends and ends in the mark, so the reader knows it goes on and never sees
+    half a letter."""
+    srv, port = _fake_listing_server(401, {"error": {"message": message}})
+    endpoint = "http://127.0.0.1:%d/v1" % port
+    try:
+        with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                        env_extra=_openai_home(tmp_path, endpoint)) as s:
+            _, failed = _open_model_box(s, CLOSE_HINT)
+            s.key(" ", delay=0.4)
+    finally:
+        srv.shutdown()
+    frame = _box_frame(failed, "Model", CLOSE_HINT)
+    body = _box_body(failed, frame)
+    assert "\\x" not in body and "\ufffd" not in body, \
+        "a letter of the reason was cut in two:\n" + "\n".join(failed)
+    assert body.rstrip().endswith(CUT_MARK), \
+        "the cut reason does not end in the mark:\n" + "\n".join(failed)
+
+
+# @scenario SC-ai-options-60
+def test_provider_picker_row_is_cut_between_letters(tmp_path):
+    """A provider named with sixty two-byte letters is cut where a letter
+    ends and the cut is marked, as a model name is."""
+    env = _provider_dialog(tmp_path, 1)
+    cfg = os.path.join(env["HOME"], ".config", "xwpe", "xwperc")
+    with open(cfg, "a") as fh:
+        fh.write("AIProvider : %s|http://localhost:9000/v1||\n" % (TWO_BYTE * 60))
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                    env_extra=env) as s:
+        listed = _open_provider_list(s)
+        s.key("\033", delay=0.4)
+    top, bottom, left, right = _box_frame(listed, "AI providers", "Esc cancel")
+    rows = [r[left + 1:right] for r in listed[top + 1:bottom]]
+    wide = [r for r in rows if TWO_BYTE in r]
+    assert wide, "the wide provider is not listed:\n" + "\n".join(listed)
+    assert "\\x" not in "".join(rows) and "\ufffd" not in "".join(rows), \
+        "a letter was cut in two:\n" + "\n".join(listed)
+    assert wide[0].rstrip().endswith(CUT_MARK), \
+        "the cut row does not end in the mark:\n" + "\n".join(listed)
+
+
+# @scenario SC-ai-options-59
+def test_model_picker_counts_a_name_in_the_cells_it_takes(tmp_path):
+    """A name of thirty two-byte letters is thirty cells: the box is as wide
+    as it needs and the whole name is read."""
+    name = TWO_BYTE * 30
+    rows, listed = _model_list_rows(tmp_path, ["aa-model", name])
+    assert any(name in r for r in rows), \
+        "the name is cut although it fits the screen:\n" + "\n".join(listed)
