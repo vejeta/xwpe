@@ -1492,6 +1492,10 @@ class WpeSession(procinfo.ChildAsker):
     # editor may still have something to say (see _release_slave); None once
     # let go, and for a session that never had one.
     slave_fd = None
+    # What the terminal master's number named when the session took it
+    # (_note_master_identity); reads compare it with what the number names
+    # now, as the owner's waited sources do.
+    _master_identity = None
 
     @staticmethod
     def _refuse_account_login(login_home):
@@ -1570,6 +1574,7 @@ class WpeSession(procinfo.ChildAsker):
                                                 # (pyte swallows OSC 52, so the
                                                 # clipboard test scans this)
         self.master_fd, slave_fd = pty.openpty()
+        self._note_master_identity()
         # The claude CLI backend reads its credentials from $HOME/.claude/ +
         # $HOME/.claude.json, so under HOME=workdir a real login is invisible
         # and a turn against the real CLI comes back "Not logged in".  Only a
@@ -1688,6 +1693,21 @@ class WpeSession(procinfo.ChildAsker):
         # window stretches with the same factor as every other wait.
         self._read_for(timeout * WAIT_SCALE, SETTLE_S * WAIT_SCALE)
 
+    def _note_master_identity(self):
+        """Remember what the terminal master's number names now, so a read
+        can tell the editor's terminal from another descriptor that later
+        takes the number (see gui_owner.descriptor_identity).  The session
+        notes it once, when it takes the terminal."""
+        self._master_identity = gui_owner.descriptor_identity(self.master_fd)
+
+    def _master_is_the_editors_terminal(self):
+        """True while the master's number still names the terminal this
+        session took.  A row that closes the master itself leaves the number
+        free, and the next descriptor the row opens may take it; reading the
+        number alone would paint that descriptor's bytes onto the editor's
+        screen."""
+        return gui_owner.descriptor_identity(self.master_fd) == self._master_identity
+
     def _read_for(self, seconds, settle):
         """Read what the editor writes for @seconds, as they are (no scale),
         returning early once output has arrived and @settle seconds of quiet
@@ -1713,7 +1733,8 @@ class WpeSession(procinfo.ChildAsker):
                 if quiet_left <= 0:
                     return
                 poll = min(poll, quiet_left)
-            if self.master_closed:
+            if self.master_closed or not self._master_is_the_editors_terminal():
+                self.master_closed = True
                 return          # the terminal is gone: nothing to read
             r, _, _ = select.select([self.master_fd], [], [], poll)
             if r:
@@ -2121,10 +2142,13 @@ class WpeSession(procinfo.ChildAsker):
     def _close_terminal_fds(self):
         """Close the terminal's master side and the keys' pipe, once: a
         second close() must not close a number the process has since been
-        given for something else."""
+        given for something else.  A session that let its terminal go reads
+        nothing more (master_closed), so a later descriptor that takes the
+        number is never read as the editor."""
         if self._fds_closed:
             return
         self._fds_closed = True
+        self.master_closed = True
         for fd in {self.master_fd, self.input_fd}:
             try:
                 os.close(fd)

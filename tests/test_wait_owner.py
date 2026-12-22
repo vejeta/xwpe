@@ -325,6 +325,32 @@ def test_a_number_the_row_reused_after_closing_the_terminal_is_not_read(
     assert owned.drain_sources == []
 
 
+# @scenario SC-harness-trace-wait-D2
+def test_a_number_the_row_reused_is_not_read_by_the_drivers_own_read(request):
+    """The driver's own read (WpeSession._read_for) keeps the terminal by
+    number too: a row that closes the editor's terminal itself and then opens
+    another descriptor that takes the number must not have it read as the
+    editor.  The bytes written to the other descriptor never reach the
+    session's screen, and the session says its terminal is gone.  Red when
+    the driver's read selects on the number alone (the owner's waited
+    sources are guarded, the row above)."""
+    session, slave, _ = _session_with_a_pty(request)
+    number = session.master_fd
+    os.close(number)
+    os.close(slave)
+    other, writer = os.pipe()
+    request.addfinalizer(lambda: _close_quietly(writer))
+    if other != number:                 # else the pipe already has the number
+        os.dup2(other, number)          # the number is another pipe's now
+        os.close(other)
+    os.write(writer, STAND_IN_WORDS)
+    session._read_for(REUSED_NUMBER_WAIT_S, 0)
+    assert STAND_IN_WORDS not in bytes(session.raw), \
+        "the driver read another descriptor as the editor's terminal: %r" % bytes(session.raw)
+    assert session.master_closed, \
+        "the session went on believing a number it no longer owns is its terminal"
+
+
 def _session_with_a_pty(request):
     """A WpeSession with a terminal and no editor behind it: what the
     session reads is the row's, so a row can say what arrives and when.
@@ -334,6 +360,7 @@ def _session_with_a_pty(request):
     session._make_screen(80, 30)
     session.raw = bytearray()
     session.master_fd, slave = _pty_for(request)
+    session._note_master_identity()   # as the driver's start notes it
     answers, session.input_fd = os.pipe()
     request.addfinalizer(lambda: _close_quietly(answers))
     request.addfinalizer(lambda: _close_quietly(session.input_fd))
