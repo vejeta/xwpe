@@ -2375,7 +2375,8 @@ static void e_shift_right_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  {
   for (j = 0; j < wpe_row_len(b, i) && isspace(wpe_row_byte(b, i, j)); j++)
    ;                              /* a row of blanks stops at its end, before its line break */
-  e_ins_nchar(b, s, (unsigned char *)sh->blanks, j, i, sh->n);
+  if (sh->n > 0)                 /* Tabstops 1 shifts no column: no change, no cursor move */
+   e_ins_nchar(b, s, (unsigned char *)sh->blanks, j, i, sh->n);
   if (i == s->mark_begin.y)
    e_buffer_mark_set(b, E_BUFFER_MARK_BEGIN, i, 0);
  }

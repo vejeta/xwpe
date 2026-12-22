@@ -93,6 +93,26 @@ def test_a_bookmark_stays_put_when_a_selection_is_replaced(tmp_path):
     assert model._dump_marker(got.pt[3]) == (0, 2), "the editor"
 
 
+# @scenario SC-edit-model-26
+def test_a_block_shift_of_no_columns_leaves_the_cursor_where_it_is(tmp_path):
+    """Compatibility chapter, Ctrl-K I: the block moves Tabstops / 2 columns
+    to the right.  With Tabstops 1 that is no column: the text stays and so
+    does the cursor.  Keys: Tabstops 1; Ctrl-K B, Down, Right, Ctrl-K K,
+    Ctrl-K I over "ab" and "cd"."""
+    from edit_model.oracle import DOWN
+    rc = "[General]\nTab : 1\n"
+    with EditSession(str(tmp_path), "ab\ncd\n", filename="t.txt", xwperc=rc) as s:
+        s.send([ctrl("k"), "b", DOWN, RIGHT, ctrl("k"), "k"])
+        w = s.last.win
+        st = model.state_from_window(w, model.Options.from_xwperc(rc))
+        st.view = w.view
+        want = model.apply(st, model.Action("block_indent"))
+        got = s.send([ctrl("k"), "i"]).win
+    assert (want.y, want.x) == (1, 1), "the model"
+    assert got.cursor == (1, 1), "the editor"
+    assert list(got.lines) == want.lines() == w.lines
+
+
 WRAPPED = " ".join("w%03d" % i for i in range(30))
 WRAP_WIDTH = "[General]\nMaxColumn : 60\n"
 
