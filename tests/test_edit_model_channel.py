@@ -344,6 +344,63 @@ def test_a_second_refusal_in_a_row_is_not_reported_as_silent():
 
 
 # @scenario SC-edit-model-28
+def test_a_refusal_is_told_by_the_lines_the_editor_said_not_by_the_row():
+    """Check 2's "says so" counts the status lines the editor said for the
+    key (the dump's says field).  A second refusal in a row says its words
+    again over the same row: one line said, not silent.  A refusal that said
+    nothing is seen whatever the row shows, the first one or the second."""
+    locked = _window(ROWS, ro=1)
+    same = _window(ROWS, ro=1)
+    # the first refusal: the row reads what it read, said one line
+    assert selfcheck.check_says_so("type_ascii", locked, same, STATUS_IDLE,
+                                   STATUS_SAID, STATUS_IDLE, says=1) == []
+    # the second refusal in a row: the row is unchanged, one line said
+    assert selfcheck.check_says_so("type_ascii", locked, same, STATUS_SAID,
+                                   STATUS_SAID, STATUS_IDLE, says=1) == []
+    # a refusal lost, first or second: nothing said
+    assert selfcheck.check_says_so("type_ascii", locked, same, STATUS_IDLE,
+                                   STATUS_IDLE, STATUS_IDLE, says=0)[0][0] == "says-so"
+    assert selfcheck.check_says_so("type_ascii", locked, same, STATUS_SAID,
+                                   STATUS_SAID, STATUS_IDLE, says=0)[0][0] == "says-so"
+
+
+# @scenario SC-edit-model-28
+def test_a_block_copy_in_a_locked_window_is_a_clipboard_copy_not_a_refusal():
+    """Ctrl-K C with a block marked in a locked window copies it to the
+    clipboard (the key says nothing and changes no row); it is not one of
+    the keys that must say the text is unchanged."""
+    assert "ctrl_k_c" not in selfcheck.TEXT_CHANGING_KINDS
+    locked = _window(ROWS, ro=1)
+    assert selfcheck.check_says_so("ctrl_k_c", locked, _window(ROWS, ro=1), STATUS_IDLE,
+                                   STATUS_IDLE, STATUS_IDLE, says=0) == []
+
+
+# @scenario SC-edit-model-28
+def test_two_refusals_in_a_row_in_a_real_locked_window_are_not_silent(tmp_path):
+    """The editor's own answer: in a read-only window each of two typed keys
+    in a row says one status line, and a block copy says none; the check
+    reports none of the three."""
+    with _session(tmp_path, SEED, file_mode=selfcheck.READONLY_MODE) as s:
+        idle = selfcheck.status_row(s.display())
+        before = s.last.win
+        for kind in ("type_ascii", "type_ascii"):
+            said_before = selfcheck.status_row(s.display())
+            d = s.send(selfcheck.KEYS[kind])
+            assert d.says == 1, "%s said %d lines" % (kind, d.says)
+            assert selfcheck.check_says_so(kind, before, d.win, said_before,
+                                           selfcheck.status_row(s.display()), idle,
+                                           says=d.says) == []
+        s.send(selfcheck.KEYS["ctrl_k_b"])
+        s.send(selfcheck.KEYS["down"])
+        s.send(selfcheck.KEYS["ctrl_k_k"])
+        said_before = selfcheck.status_row(s.display())
+        d = s.send(selfcheck.KEYS["ctrl_k_c"])
+        assert selfcheck.check_says_so("ctrl_k_c", before, d.win, said_before,
+                                       selfcheck.status_row(s.display()), idle,
+                                       says=d.says) == []
+
+
+# @scenario SC-edit-model-28
 def test_the_undo_probe_compares_the_marks_by_the_kind_of_record():
     """Check 1 with marks (R3): an undo of a deletion marks the text it
     brings back, a copy's undo leaves both marks where the copy began, every

@@ -238,11 +238,13 @@ def check_lock(kind, before, after):
 
 
 # Kinds that change text: in a locked window each must be refused, and the
-# refusal must say so on the status row.
+# refusal must say so on the status row.  Ctrl-K C is not one: with a block
+# marked a locked window turns it into a clipboard copy (e_blck_copy), which
+# changes no row and says nothing.
 TEXT_CHANGING_KINDS = (
     "type_ascii", "type_space", "type_utf8", "enter", "tab", "backspace",
     "delete", "ctrl_t_delete_word", "ctrl_z_delete_to_eol",
-    "ctrl_y_delete_line", "ctrl_k_c", "ctrl_k_v", "ctrl_k_y", "ctrl_k_i",
+    "ctrl_y_delete_line", "ctrl_k_v", "ctrl_k_y", "ctrl_k_i",
     "ctrl_k_u", "ctrl_o_y", "ctrl_o_t", "ctrl_o_e", "ctrl_o_u", "ctrl_o_m",
     "ctrl_o_h", "cut", "paste", "ctrl_del_delete", "undo", "redo")
 
@@ -253,19 +255,28 @@ def status_row(disp):
     return disp[-1].rstrip() if disp else ""
 
 
-def check_says_so(kind, before, after, status_before, status_after, idle=None):
+def check_says_so(kind, before, after, status_before, status_after, idle=None,
+                  says=None):
     """Check 2's second half: a change the editor refused in a locked window
     is named on the status row, so the key does not vanish in silence.  A
     refusal is a text-changing key after which the rows are as they were.
-    @idle is the status row of a session that has refused nothing yet: a
-    row that already differs from it when the key comes, and is still there
-    after it, is the first refusal's words still showing, so a second
-    refusal in a row is not silent."""
+    @says is the number of status lines the editor said for the key (the
+    dump's own count): none is a silent key, one is a refusal told, whatever
+    the row held before, so a second refusal in a row, which says its words
+    over the same row, is not mistaken for a silent one and a lost refusal
+    is seen the first time and the second.  Without @says the row decides:
+    @idle is the row of a session that has refused nothing yet, and a row
+    that differs from it and is still there after the key is the first
+    refusal's words still showing."""
     if not before.ro or kind not in TEXT_CHANGING_KINDS:
         return []
     if _rows(before) != _rows(after):
         return []
-    if status_after == status_before and (idle is None or status_after == idle):
+    if says is not None:
+        silent = says == 0
+    else:
+        silent = status_after == status_before and (idle is None or status_after == idle)
+    if silent:
         return [("says-so", "%s refused in a locked window and the status row "
                  "still reads %r" % (kind, status_after[:40]))]
     return []
@@ -566,7 +577,7 @@ class Walk:
         self.last_kinds = record_kinds(trace)
         found = check_lock(kind, before, after)
         found += check_says_so(kind, before, after, self.status_before, status_row(disp),
-                               self.idle_status)
+                               self.idle_status, says=s.last.says)
         found += check_utf8_stays_valid(_rows(before), _rows(after))
         if kind == "save":
             found += check_disk(kind, s.disk(), after)
