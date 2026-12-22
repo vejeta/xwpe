@@ -15782,7 +15782,13 @@ int e_ai_options(FENSTER *f)
 
  /* Ok read: apply EVERY field, then save once.  (A Model pick happens in place:
     the Model button floats the picker over the dialog and never returns here.) */
- f->ed->edopt = (f->ed->edopt & ~ED_AI_ENABLE) | (o->sstr[0]->num ? ED_AI_ENABLE : 0);
+ {
+  int was_on = (f->ed->edopt & ED_AI_ENABLE) != 0;
+
+  f->ed->edopt = (f->ed->edopt & ~ED_AI_ENABLE) | (o->sstr[0]->num ? ED_AI_ENABLE : 0);
+  if (was_on != (o->sstr[0]->num != 0))
+   e_opt_ai_bit_clicked(f->ed);     /* his own click: it goes into his own file */
+ }
  /* Ticking the box turns the web on and answers the switch for good.  Clearing
     it turns the web off only when it was on: a user who opens the dialog and
     presses Ok without touching an unanswered box has not refused the web, so

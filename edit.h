@@ -1044,6 +1044,9 @@ void e_opt_report_refused(ECNT *cn);
 int e_opt_autosave_allowed(void);
 /* The one door for saves the user did not ask for (quit, start, first run, assistant switches). */
 int e_opt_save_unasked(FENSTER *f);
+/* The user ticked or cleared the assistant's switch himself: the next save
+   writes the switch into his own file, whatever a project folder's says. */
+void e_opt_ai_bit_clicked(ECNT *cn);
 /* The user's own config (malloc'd, taken), read for the keys a start-folder
    xwperc may not set; NULL when the options come from the user's own file. */
 void e_opt_use_user_file(char *path);

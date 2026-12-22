@@ -11,7 +11,7 @@
 # ones.
 
 # --- the option file reader: the editor numbers are on the owner, the other keys move in P4 ---
-R1|we_opt.c|(file)|17|P4|the option file's other integer keys, moved in P4 (CompilerSwitch is read twice: the language entry and the user's own copy); the five editor numbers are read through the owner
+R1|we_opt.c|(file)|16|P4|the option file's other integer keys, moved in P4 (CompilerSwitch is read twice: the language entry and the user's own copy); the five editor numbers are read through the owner
 
 # --- a buffer built without an editor ---
 R4|we_buffer.c|buffer_tab_width|2|keep|the buffer owner is pure and unit tested without an editor: it falls back to its own default for a tab width of 0 or less

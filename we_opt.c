@@ -38,6 +38,35 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file);
 int WpeReadLanguage(ECNT *cn, char *section, char *option, char *value);
 int WpeWriteLanguage(ECNT *cn, char *section, FILE *opt_file);
 
+/* THE RULE of the two switches that let the assistant act or read: the
+   assistant's bit in Options2 and AIProjectInstructions.  The user's own file
+   decides them, in every folder.  A project folder's xwperc can only say no to
+   them, for the time he is in that folder, and nothing of a folder is ever
+   written into his file or taken for his word: a folder's line that would turn
+   either on is set aside (and named once on the status row), a folder's "no"
+   is in force there and is not saved into his own file, and a switch he
+   changes himself (the Enable box of Options > AI) goes into his own file.
+   Every judgement below is this rule and nothing else. */
+static struct {
+ int options2;          /* his Options2, -1 when his file has none */
+ int scope;             /* his AIProjectInstructions as a scope, -1 when his file has none */
+ int folder_no_bit;     /* the folder cleared the bit he has set: his yes is not applied */
+ int folder_no_scope;   /* the folder said "off" where he has more: that stays */
+ int folder_on_bit;     /* the folder wanted the bit on, he has it off: set aside */
+ int clicked;           /* he changed the bit himself in this session */
+ int click_bit;         /* ... to this */
+} e_opt_own_say = {-1, -1, 0, 0, 0, 0, 0};
+
+static int e_opt_option_number(const char *text);
+static const char *e_opt_value_of_key(const char *line, const char *key);
+
+/** e_opt_ai_bit_clicked - See edit.h. */
+void e_opt_ai_bit_clicked(ECNT *cn)
+{
+ e_opt_own_say.clicked = 1;
+ e_opt_own_say.click_bit = (cn->edopt & ED_AI_ENABLE) != 0;
+}
+
 /* The save in progress: the file as it was and the settings it could not
    take (see we_optline.h).  Every text value of the option file is written
    through e_opt_put_text, e_opt_put_name or e_opt_put_extra. */
@@ -1665,7 +1694,7 @@ int WpeReadGeneral(ECNT *cn, char *section, char *option, char *value)
  else if (WpeStrccmp("Options1", option) == 0)
   cn->flopt = atoi(value);
  else if (WpeStrccmp("Options2", option) == 0)
-  cn->edopt = atoi(value);
+  cn->edopt = e_opt_option_number(value);
  else if (WpeStrccmp("KeysNotice", option) == 0)
   e_keys_notice_seen = atoi(value) != 0;
  else if (WpeStrccmp("InfoDir", option) == 0)
@@ -4101,6 +4130,67 @@ static int e_opt_store_one(const char *path, const char *text, WpeWriteOutcome *
  return rc;
 }
 
+/** The Options2 an own file gets when it had none: what the editor starts with. */
+#define E_OPT_DEFAULT_EDOPT (ED_SOURCE_AUTO_INDENT | ED_ERRORS_STOP_AT | ED_SYNTAX_HIGHLIGHT)
+
+/**
+ * e_opt_put_own_bit - Write the assistant's switch, as the user set it, into the lines of his own file.
+ * @l: the lines of his own file, after the user-only keys were merged in;
+ * @bit: 1 for on, 0 for off.
+ * Return: 0, or -1 out of memory.
+ *
+ * Only that one bit of his own Options2 changes; a file that has no Options2
+ * gets the editor's own starting value with the bit, never a number from a
+ * folder.
+ */
+static int e_opt_put_own_bit(e_opt_lines *l, int bit)
+{
+ char section[E_OPT_IGNORED_MAX] = "";
+ e_opt_lines out = {NULL, 0};
+ const char *value;
+ char *line;
+ int i, at = -1, header = -1, n = E_OPT_DEFAULT_EDOPT;
+
+ for (i = 0; i < l->n; i++)
+ {
+  if (e_opt_line_section(l->line[i], section, sizeof section))
+  {
+   if (strcmp(section, OPT_SECTION_GENERAL) == 0 && header < 0) header = i;
+   continue;
+  }
+  value = e_opt_value_of_key(l->line[i], "Options2");
+  if (value && strcmp(section, OPT_SECTION_GENERAL) == 0)
+  {
+   at = i;
+   n = e_opt_option_number(value);
+  }
+ }
+ n = bit ? (n | ED_AI_ENABLE) : (n & ~ED_AI_ENABLE);
+ line = wpe_fmt_dup("Options2 : %d", n);
+ if (line == NULL) return -1;
+ if (at >= 0)
+ {
+  free(l->line[at]);
+  l->line[at] = line;
+  return 0;
+ }
+ for (i = 0; i < l->n; i++)
+ {
+  if (e_opt_lines_add_copy(&out, l->line[i]) != 0) goto fail;
+  if (i == header && e_opt_lines_add_copy(&out, line) != 0) goto fail;
+ }
+ if (header < 0 && (e_opt_lines_add_copy(&out, "[General]") != 0 || e_opt_lines_add_copy(&out, line) != 0))
+  goto fail;
+ free(line);
+ e_opt_lines_free(l);
+ *l = out;
+ return 0;
+fail:
+ free(line);
+ e_opt_lines_free(&out);
+ return -1;
+}
+
 /**
  * e_opt_store_pair - Write the folder's xwperc and the user's own file together.
  * @cn: the editor; @text: what e_save_opt wrote, every key; @o: the outcome.
@@ -4124,7 +4214,8 @@ static int e_opt_store_pair(ECNT *cn, const char *text, WpeWriteOutcome *o)
  kept_text = e_opt_text_of_lines(&kept);
  if (kept_text == NULL) goto done;
  if (e_opt_lines_load(e_opt_user_file, &own) == 0 &&
-     e_opt_merge_user_only(&own, &mine, &merged) == 0)
+     e_opt_merge_user_only(&own, &mine, &merged) == 0 &&
+     (!e_opt_own_say.clicked || e_opt_put_own_bit(&merged, e_opt_own_say.click_bit) == 0))
   user_text = e_opt_text_of_lines(&merged);
  if (user_text != NULL)
  {
@@ -4140,6 +4231,7 @@ static int e_opt_store_pair(ECNT *cn, const char *text, WpeWriteOutcome *o)
   wpe_write_aside_drop(&folder);
   goto done;
  }
+ if (user_made) e_opt_own_say.clicked = 0;
  rc = wpe_write_aside_commit(&folder, kept_text, o);
  if (rc != 0 && folder.kept[0])
   e_opt_keep_name(e_opt_kept_failed, sizeof e_opt_kept_failed, folder.kept);
@@ -4396,28 +4488,6 @@ static int e_opt_reader_section_index(const char *section)
  return i;
 }
 
-/**
- * e_opt_copy_text - Put a shorter or equal text over a text, in place.
- * @dst: a text at least as long as @src; @src: the new text.
- */
-static void e_opt_copy_text(char *dst, const char *src)
-{
- size_t i, n = strlen(src);
-
- for (i = 0; i < n; i++)
-  dst[i] = src[i];
- dst[n] = '\0';
-}
-
-/* What the user's own file says about the two switches a folder may only turn
-   off: the assistant's bit in Options2 (-1: his file does not name it) and
-   whether he has a say in AIProjectInstructions. */
-static struct {
- int options2;          /* his Options2, -1 when his file has none */
- int scope;             /* his AIProjectInstructions as a scope, -1 when his file has none */
- int folder_no_bit;     /* the folder cleared the bit he has set: his yes is not applied */
- int folder_no_scope;   /* the folder said "off" where he has more: that stays */
-} e_opt_own_say = {-1, -1, 0, 0};
 
 /**
  * e_opt_value_of_key - The value of a "key : value" line, when it is that key.
@@ -4439,17 +4509,25 @@ static const char *e_opt_value_of_key(const char *line, const char *key)
 }
 
 /**
- * e_opt_whole_number - The number a text starts with (digits only, 0 for none).
- * @text: the text.
+ * e_opt_option_number - The number the option reader makes of an Options value.
+ * @text: the value.
+ * Return: what atoi gives: blanks, a sign, digits; the wrap of an int.
+ *
+ * The one reader of these numbers: the option file's reader and the judgement
+ * of a folder's line both use it, so "+664" or "-1" cannot pass one and not
+ * the other.
  */
-static int e_opt_whole_number(const char *text)
+static int e_opt_option_number(const char *text)
 {
- int n = 0;
+ unsigned long long n = 0;
+ int negative = 0;
 
  while (isspace((unsigned char)*text)) text++;
+ if (*text == '+' || *text == '-')
+  negative = (*text++ == '-');
  for (; *text >= '0' && *text <= '9'; text++)
-  n = n * 10 + (*text - '0');
- return n;
+  n = n * 10 + (unsigned long long)(*text - '0');
+ return negative ? (int)(-(long long)n) : (int)n;
 }
 
 /**
@@ -4481,7 +4559,7 @@ static void e_opt_scan_own_say(void)
   if (e_opt_line_section(line, section, sizeof section)) continue;
   value = e_opt_value_of_key(line, "Options2");
   if (value && strcmp(section, OPT_SECTION_GENERAL) == 0)
-   e_opt_own_say.options2 = e_opt_whole_number(value);
+   e_opt_own_say.options2 = e_opt_option_number(value);
 #ifdef WPE_AI
   value = e_opt_value_of_key(line, "AIProjectInstructions");
   if (value && strncmp(section, OPT_SECTION_PROGRAMMING, strlen(OPT_SECTION_PROGRAMMING)) == 0)
@@ -4503,6 +4581,8 @@ static void e_opt_apply_own_say(ECNT *cn)
 {
  if (e_opt_own_say.options2 >= 0 && !e_opt_own_say.folder_no_bit)
   cn->edopt = (cn->edopt & ~ED_AI_ENABLE) | (e_opt_own_say.options2 & ED_AI_ENABLE);
+ else if (e_opt_own_say.folder_on_bit && !(e_opt_own_say.options2 >= 0 && (e_opt_own_say.options2 & ED_AI_ENABLE)))
+  cn->edopt &= ~ED_AI_ENABLE;
 #ifdef WPE_AI
  if (e_opt_own_say.scope >= 0 && !e_opt_own_say.folder_no_scope)
   e_ai_project_scope = e_opt_own_say.scope;
@@ -4511,7 +4591,7 @@ static void e_opt_apply_own_say(ECNT *cn)
 
 /**
  * e_opt_folder_sets_aside - Judge a key of a start folder's xwperc that may only say no.
- * @option: the key; @value: its value, changed in place when the key stays.
+ * @section/@option/@value: the key of the line.
  * Return: 1 when the line is not applied at all.
  *
  * What the user gets: a project folder can never turn the assistant on or its
@@ -4520,13 +4600,15 @@ static void e_opt_apply_own_say(ECNT *cn)
  * it); AIProjectInstructions from a folder may only be "off".  Whatever is set
  * aside is noted for the status row, which says it once.
  */
-static int e_opt_folder_sets_aside(const char *option, char *value)
+static int e_opt_folder_sets_aside(const char *section, const char *option, const char *value)
 {
- int n, wanted;
- char digits[WPE_FMT_INT_ROOM + 1];
+ int n, own_has_bit = e_opt_own_say.options2 >= 0 && (e_opt_own_say.options2 & ED_AI_ENABLE);
 
 #ifdef WPE_AI
- if (WpeStrccmp("AIProjectInstructions", option) == 0)
+ /* Judged only where the reader takes the key: the same key in another
+    section is read by nobody, so it can neither say yes nor no. */
+ if (WpeStrccmp("AIProjectInstructions", option) == 0 &&
+     strncmp(section, OPT_SECTION_PROGRAMMING, strlen(OPT_SECTION_PROGRAMMING)) == 0)
  {
   if (wpe_ai_project_scope_from_name(value) == WPE_AI_PROJECT_OFF)
   {
@@ -4537,16 +4619,15 @@ static int e_opt_folder_sets_aside(const char *option, char *value)
   return 1;
  }
 #endif
- if (WpeStrccmp("Options2", option) != 0) return 0;
- n = e_opt_whole_number(value);
- if (!(n & ED_AI_ENABLE) && e_opt_own_say.options2 >= 0 && (e_opt_own_say.options2 & ED_AI_ENABLE))
+ if (WpeStrccmp("Options2", option) != 0 || strcmp(section, OPT_SECTION_GENERAL) != 0) return 0;
+ n = e_opt_option_number(value);
+ if (!(n & ED_AI_ENABLE) && own_has_bit)
   e_opt_own_say.folder_no_bit = 1;
- if (!(n & ED_AI_ENABLE) || (e_opt_own_say.options2 >= 0 && (e_opt_own_say.options2 & ED_AI_ENABLE)))
-  return 0;
- wanted = n & ~ED_AI_ENABLE;
- if (WPE_FMT_WHOLE(digits, "%d", wanted) != WPE_FMT_OK || strlen(digits) > strlen(value)) return 1;
- e_opt_copy_text(value, digits);
- e_opt_note_ignored_key(option);
+ if ((n & ED_AI_ENABLE) && !own_has_bit)
+ {
+  e_opt_own_say.folder_on_bit = 1;
+  e_opt_note_ignored_key(option);
+ }
  return 0;
 }
 
@@ -4594,7 +4675,7 @@ static void e_opt_reader_apply(e_opt_reader *rd, char *option, char *value)
   e_opt_reader_reject(rd);
   return;
  }
- if (rd->mode == E_OPT_READ_SHARED && e_opt_folder_sets_aside(option, value))
+ if (rd->mode == E_OPT_READ_SHARED && e_opt_folder_sets_aside(rd->section, option, value))
   return;
  e_opt_trim_mode_word(option, value);
  if (rd->mode == E_OPT_READ_SHARED)
