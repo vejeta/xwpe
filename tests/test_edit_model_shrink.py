@@ -137,6 +137,28 @@ def test_a_spent_bound_leaves_the_shortest_list_that_still_shows_the_failure():
 
 
 # @scenario SC-edit-model-74
+def test_a_long_list_gets_sessions_in_proportion_to_its_steps(monkeypatch):
+    """A walk of 90 steps shrunk with 80 sessions never converged (most
+    candidates do not show the failure, so ddmin tries many parts).  With no
+    bound named, the room grows with the list; a bound named is kept."""
+    monkeypatch.delenv(shrink.SHRINK_RUNS_ENV, raising=False)
+    steps = [("down", None)] * 90
+    runs = shrink.Runs(shrink.DEFAULT_SHRINK_RUNS)
+    shrink.bound_for_steps(runs, steps)
+    assert runs.bound == 90 * shrink.SHRINK_RUNS_PER_STEP
+    short = shrink.Runs(shrink.DEFAULT_SHRINK_RUNS)
+    shrink.bound_for_steps(short, steps[:5])
+    assert short.bound == shrink.DEFAULT_SHRINK_RUNS
+    named = shrink.Runs(40)
+    shrink.bound_for_steps(named, steps, wanted=40)
+    assert named.bound == 40
+    monkeypatch.setenv(shrink.SHRINK_RUNS_ENV, "55")
+    from_env = shrink.Runs(55)
+    shrink.bound_for_steps(from_env, steps)
+    assert from_env.bound == 55
+
+
+# @scenario SC-edit-model-74
 def test_a_state_file_carries_the_step_list_the_target_and_the_record():
     """What a run leaves behind is what the next one continues from: the step
     list with the bytes an action typed and the tuple it took, the

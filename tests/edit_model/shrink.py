@@ -11,7 +11,8 @@ Every candidate is a fresh session, so nothing is carried over from the run
 before it and what is left is the shortest key sequence a user could type to
 see the same thing: that is what becomes a row of the suite (rows.py).
 
-The sessions are counted and bounded (``EDIT_MODEL_SHRINK_RUNS``, 80).  A
+The sessions are counted and bounded (``EDIT_MODEL_SHRINK_RUNS``, 80, or 8 for
+each step of a longer list, so a long walk converges).  A
 shrink that spends its bound writes its state in the run's own folder and
 the next one continues from there; a candidate that does not reproduce is
 counted and never tried again, so a disagreement that comes only now and
@@ -42,6 +43,7 @@ from edit_model import covering, keymap, lockstep, option_row, walk  # noqa: E40
 
 SHRINK_RUNS_ENV = "EDIT_MODEL_SHRINK_RUNS"
 DEFAULT_SHRINK_RUNS = 80
+SHRINK_RUNS_PER_STEP = 8
 # The names the run's own folder holds: what a later run continues from, and
 # what rows.py reads to write the row.
 STATE_NAME = "shrink-state.json"
@@ -71,6 +73,17 @@ def runs_bound(wanted=None):
     if text:
         return int(text)
     return DEFAULT_SHRINK_RUNS
+
+
+def bound_for_steps(runs, steps, wanted=None):
+    """Give @runs the room a list of @steps needs when nobody named a bound:
+    ddmin on a list of n steps starts about SHRINK_RUNS_PER_STEP * n
+    sessions when most candidates do not show the disagreement (a step that
+    goes changes the text the next ones act on), so a walk of 90 steps that
+    got 80 sessions never converged.  A bound given with --runs or in
+    EDIT_MODEL_SHRINK_RUNS is kept as it is."""
+    if wanted is None and not os.environ.get(SHRINK_RUNS_ENV):
+        runs.bound = max(runs.bound, SHRINK_RUNS_PER_STEP * len(steps))
 
 
 def refuse_tree_path(path):
@@ -699,8 +712,10 @@ def resumed(state, tmp, bound, args):
     origin = dict(state.get("origin") or {})
     origin["runs_before"] = origin.get("runs_before", 0) + spent_before
     runs = Runs(bound, 0, state.get("runs", {}).get("cache"))
+    steps = steps_from_json(state["steps"])
+    bound_for_steps(runs, steps, args.runs)
     return shrink_from(target, state["seed"], state["levels"],
-                       steps_from_json(state["steps"]), tmp, runs,
+                       steps, tmp, runs,
                        found=state.get("found"), phase=state.get("phase", "steps"),
                        origin=origin, binary=args.binary)
 
@@ -728,6 +743,7 @@ def started(args, tmp, bound, state_path):
         sys.stderr.write("the walk of %s seed %d has no step %d\n"
                          % (args.row, args.seed, args.step))
         return None
+    bound_for_steps(runs, steps, args.runs)
     print("the walk shows %d disagreement(s) at step %d; %d step(s) drawn before it"
           % (len(here), args.step, len(steps)))
     if walked.lost:
