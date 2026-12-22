@@ -15,6 +15,18 @@
 # callers onto the owner; each is added to the table below, with its own
 # canaries):
 #
+#  C1 owner state.  The state of a session's end is we_sessend.c's: every
+#     member of the WpeSessEnd struct of we_sessend.h carries the private
+#     prefix se_, and that prefix appears in no other product source.  A
+#     client reads the state through wpe_sessend_over, wpe_sessend_cause and
+#     wpe_sessend_busy and changes it through the owner's signals, so no
+#     client can keep an end flag of its own beside the owner's, and no
+#     pointer copy of the struct (WpeSessEnd *e = &s->end;) reaches what a
+#     member access would not.  The scan is blind without the struct.
+#     The tripwire over the flags the engines keep today (input_lost, dead,
+#     eof as a struct member of we_lsp.c, we_dap.c and we_bsp.c) lands with
+#     the pass that moves each engine onto the owner.
+#
 #  C6 loop.  In we_fdloop.c the way a failed queue leaves the loop has one
 #     path each:
 #     (a) wpe_fd_writer_flush is called only by wpe_fd_flush_one and
@@ -78,16 +90,17 @@
 # Comments and string literals are blanked first (tests/blank-c.awk).
 #
 # A #define whose body holds a ";", a brace or a call is refused in every
-# scanned file (we_dap.c, we_bsp.c, we_fdloop.c): the scan reads statements
-# and cannot expand a macro, so a macro with code would hide a forbidden call
-# from every clause.  Continuation lines are followed; sizeof is not a call.
+# scanned file (we_dap.c, we_bsp.c, we_fdloop.c, we_sessend.c): the scan reads
+# statements and cannot expand a macro, so a macro with code would hide a
+# forbidden call from every clause.  Continuation lines are followed; sizeof is
+# not a call.
 #
 # --selftest runs only the canaries: a clean fixture that must pass, and a
 # fixture per bypass that must be named by the clause, so that a scan gone
 # blind fails.  Without it the script scans the sources and then runs the
-# canaries.  --allow names the allow file (tests/session-end.allow: one
-# line per excused function, Cn|file|function|reason|revisit; no clause of
-# this pass reads one yet, so a line in it is refused until a clause does).
+# canaries.  --allow names the allow file (tests/session-end.allow: C9 reads
+# its lines, C9|file|count|reason|revisit, one per counted way out of the
+# editor; a line no clause reads is refused).
 # --nm names the nm the clauses that read object files use (default: $NM,
 # set by make check, else nm).  The objects to read are the arguments, or
 # $ONE_OWNER_OBJECTS (the editor's objects, set by make check).
@@ -611,6 +624,80 @@ c6_scan() {
   fi
   awk -v base_name=we_fdloop.c "$BLANK_C$AWK_COMMON$C6_AWK" "$dir/we_fdloop.c"
 }
+
+# The C1 scan of we_sessend.h: the members of the WpeSessEnd struct, one fact
+# per line for the shell to judge.  "struct" is the header's line, "member
+# NAME" one member with its line, and "other TEXT" a brace or a declaration
+# inside the struct that names no member the scan can read.
+C1_AWK='
+BEGIN { blank_incom = 0; inside = 0; depth = 0; found = 0 }
+{
+  line = blank_c($0, 0)
+  if (!inside) {
+    if (line ~ /struct[ \t]+WpeSessEnd[ \t]*\{/) {
+      inside = 1
+      found = 1
+      print "struct " FNR
+      depth = count_char(line, "\\{") - count_char(line, "\\}")
+    }
+    next
+  }
+  depth += count_char(line, "\\{") - count_char(line, "\\}")
+  if (depth <= 0) { inside = 0; next }
+  if (line ~ /;[ \t]*$/) {
+    decl = line
+    sub(/;.*/, "", decl)
+    sub(/\[[^]]*\][ \t]*$/, "", decl)
+    gsub(/^[ \t]+|[ \t]+$/, "", decl)
+    n = split(decl, words, /[^A-Za-z0-9_]+/)
+    if (n > 0 && words[n] != "")
+      print "member " words[n] " " FNR
+    else
+      print "other " FNR " " decl
+  }
+}
+END { if (!found) print "nostruct" }
+'
+
+# c1_scan DIR - the C1 offences of the product sources under DIR, one per
+# line: a member of the owner's struct without the private prefix, a member
+# the scan cannot read, and the prefix named by any other product source.
+c1_scan() {
+  dir=$1
+  if [ ! -f "$dir/we_sessend.h" ]; then
+    echo "C1: we_sessend.h not found under $dir (the scan is blind)"
+    return
+  fi
+  awk "$BLANK_C$AWK_COMMON$C1_AWK" "$dir/we_sessend.h" > "$WORK/c1.facts"
+  grep -qx nostruct "$WORK/c1.facts" &&
+    echo "C1: the WpeSessEnd struct is not in we_sessend.h (the scan is blind)"
+  awk '$1 == "member" && $2 !~ /^se_/ {
+         print "C1: we_sessend.h:" $3 ": the member " $2 " of WpeSessEnd has no se_ prefix: a client could keep its own end flag beside it"
+       }
+       $1 == "other" {
+         print "C1: we_sessend.h:" $2 ": a declaration inside WpeSessEnd names no member the scan can read"
+       }' "$WORK/c1.facts"
+  [ "$(grep -c '^member ' "$WORK/c1.facts")" -ge "$C1_MEMBERS_MIN" ] ||
+    echo "C1: we_sessend.h has $(grep -c '^member ' "$WORK/c1.facts") readable members of WpeSessEnd, fewer than $C1_MEMBERS_MIN (the scan is blind)"
+  for path in "$dir"/*.c "$dir"/*.h; do
+    [ -f "$path" ] || continue
+    file=$(basename "$path")
+    case $file in
+      we_sessend.c|we_sessend.h) continue ;;
+    esac
+    awk -v base_name="$file" "$BLANK_C"'
+      BEGIN { blank_incom = 0 }
+      {
+        line = blank_c($0, 0)
+        if (line ~ /(^|[^A-Za-z0-9_])se_[A-Za-z0-9_]/)
+          printf "C1: %s:%d: the state of a session'"'"'s end is read or written outside we_sessend.[ch]: use wpe_sessend_over, wpe_sessend_cause, wpe_sessend_busy and the signals\n", base_name, FNR
+      }' "$path"
+  done
+}
+
+# The members WpeSessEnd had when C1 landed: fewer readable members means the
+# scan stopped finding the struct's body.  A fixture tree sets its own.
+C1_MEMBERS_MIN=${C1_MEMBERS_MIN:-16}
 
 # The C8 source half: the words of the owed hook in a product source that is
 # not its owner or its one user.  c8_source_scan DIR prints one line per hit.
@@ -1346,10 +1433,91 @@ selftest() {
   cp "$WORK/fx/we_dap.c" "$WORK/fx-nofile/we_dap.c"
   canary_tree file-missing "$WORK/fx-nofile" "we_bsp.c not found"
 
+  selftest_c1
   selftest_c6
   selftest_c8_source
   selftest_c8_objects
   selftest_c9
+}
+
+# ---- the fixtures of C1 ----------------------------------------------------
+
+# A we_sessend.h whose struct carries only prefixed members.  The marker line
+# takes an offender: a member without the prefix, or a declaration the scan
+# cannot read.
+emit_sessend_header_clean() {
+  cat <<'EOF'
+typedef struct WpeSessEnd {
+ WpeSessEndCause se_cause;
+ int se_muted;
+ /*PLANT:member*/
+ const WpeSessEndOps *se_ops;
+ struct WpeSessEnd *se_next;
+} WpeSessEnd;
+EOF
+}
+
+# A client of the owner: it reads the state through the accessors and changes
+# it through the signals, and never names a member.
+emit_engine_clean() {
+  cat <<'EOF'
+static int lsp_write_all(e_lsp_session *s, const char *buf, size_t n)
+{
+ /*PLANT:engine*/
+ if (wpe_sessend_over(&s->end))
+  return -1;
+ return wpe_sessend_wrote(&s->end, wpe_fd_write(s->in_fd, buf, n, LSP_SERVER_WHAT, 0));
+}
+EOF
+}
+
+# A header with no struct for the scan to read: the scan must say so.
+emit_sessend_header_nostruct() {
+  cat <<'EOF'
+typedef struct WpeSessEnd WpeSessEnd;
+int wpe_sessend_over(const WpeSessEnd *e);
+EOF
+}
+
+# The C1 canaries: the clean fixtures pass; each bypass is named.
+selftest_c1() {
+  CLAUSE=C1
+  SCAN=c1_scan
+  C1_MEMBERS_MIN=4
+  emit_sessend_header_clean > "$WORK/fx/we_sessend.h"
+  emit_engine_clean > "$WORK/fx/we_lsp.c"
+  c1_scan "$WORK/fx" > "$WORK/fx-clean1.out"
+  if [ -s "$WORK/fx-clean1.out" ]; then
+    problem "selftest: the clean C1 fixtures are named (the clause is noisy):"
+    cat "$WORK/fx-clean1.out" >> "$WORK/problems"
+  fi
+
+  # A member of the owner's struct without the prefix, however it is named.
+  canary member-without-prefix member ' int cause;' "has no se_ prefix"
+  canary member-renamed member ' int lost;' "has no se_ prefix"
+  canary member-spelled-wide member ' int se_cause, taking;' "has no se_ prefix"
+  # A declaration inside the struct the scan cannot read as a member.
+  canary member-in-a-macro member ' SESSEND_PRIVATE_MEMBERS;' "has no se_ prefix"
+  canary member-unreadable member ' ;' "names no member the scan can read"
+  # A client that reads or writes the owner's state, directly or through a
+  # copy that gives the struct another name.
+  canary engine-writes-the-cause engine ' s->end.se_cause = WPE_SESSEND_LIVE;' "outside we_sessend"
+  canary engine-reads-through-a-copy engine ' WpeSessEnd *e = &s->end; e->se_muted = 1;' "outside we_sessend"
+  canary engine-names-the-prefix engine ' int se_taking = 0;' "outside we_sessend"
+
+  # A scan that cannot find what it checks must fail, not pass.
+  mkdir -p "$WORK/fx1-nofile"
+  cp "$WORK/fx/we_lsp.c" "$WORK/fx1-nofile/we_lsp.c"
+  canary_tree file-missing "$WORK/fx1-nofile" "we_sessend.h not found"
+  mkdir -p "$WORK/fx1-nostruct"
+  emit_sessend_header_nostruct > "$WORK/fx1-nostruct/we_sessend.h"
+  cp "$WORK/fx/we_lsp.c" "$WORK/fx1-nostruct/we_lsp.c"
+  canary_tree struct-missing "$WORK/fx1-nostruct" "the WpeSessEnd struct is not in we_sessend.h"
+  mkdir -p "$WORK/fx1-blind"
+  awk '/se_cause/ { next } { print }' "$WORK/fx/we_sessend.h" > "$WORK/fx1-blind/we_sessend.h"
+  cp "$WORK/fx/we_lsp.c" "$WORK/fx1-blind/we_lsp.c"
+  canary_tree members-lost "$WORK/fx1-blind" "fewer than 4"
+  C1_MEMBERS_MIN=15
 }
 
 # The C6 canaries: the clean loop passes; each bypass is named.
@@ -1646,7 +1814,7 @@ real_objects() {
 check_allow
 
 if [ -z "$SELFTEST_ONLY" ]; then
-  { c5_scan "$SRCDIR"; c6_scan "$SRCDIR"; c8_source_scan "$SRCDIR"; c9_scan "$SRCDIR"; real_objects; } > "$WORK/real.out"
+  { c1_scan "$SRCDIR"; c5_scan "$SRCDIR"; c6_scan "$SRCDIR"; c8_source_scan "$SRCDIR"; c9_scan "$SRCDIR"; real_objects; } > "$WORK/real.out"
   cat "$WORK/real.out" >> "$WORK/problems"
 fi
 selftest
@@ -1660,5 +1828,5 @@ if [ -n "$SKIPPED" ]; then
   echo "check-session-end: SKIP,$SKIPPED the source halves and their canaries passed"
   exit $SKIP
 fi
-echo "check-session-end: ok (C5, C6, C8, C9, $canaries_run canaries)"
+echo "check-session-end: ok (C1, C5, C6, C8, C9, $canaries_run canaries)"
 exit 0

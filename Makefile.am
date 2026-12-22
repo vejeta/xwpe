@@ -143,6 +143,7 @@ we_SOURCES = \
   we_term.c \
   we_render.c \
   we_fdloop.c \
+  we_sessend.c \
   we_paint.c \
   we_layout.c \
   we_layout_desk.c \
@@ -364,6 +365,7 @@ noinst_HEADERS = \
   we_wlaxis.h \
   we_chrome.h \
   we_fdloop.h \
+  we_sessend.h \
   we_hold.h \
   we_paint.h \
   we_layout.h \
@@ -1015,6 +1017,18 @@ test_child_state_CFLAGS = $(TEST_CFLAGS)
 test_fdloop_SOURCES = tests/test_fdloop.c tests/test_loop_until.h
 test_fdloop_CFLAGS = $(TEST_CFLAGS)
 
+# One owner of how a session ends (we_sessend.[ch]): the five ways a language
+# server, a debug adapter or the build server can end are signals to it, the
+# first one wins, and its end fails the client's request table once and tells
+# the client's host once, from the loop.  Its rows are the owner's contract
+# (a signal is never answered inside the call that made it, a drain hands over
+# what the child already wrote, a close asked inside a continuation waits for
+# the loop), and they link the loop, which the owner owes its tell to.
+check_PROGRAMS += test_sessend
+test_sessend_SOURCES = tests/test_sessend.c we_sessend.c we_sessend.h we_fdloop.c \
+  tests/test_loop_until.h tests/test_watchdog.h
+test_sessend_CFLAGS = $(TEST_CFLAGS)
+
 # Debugger start path unit test: we_debpath.c only, no editor, always runs.
 # A source path too long to hand to a debugger is refused whole, never cut;
 # no file system lets the editor be driven into that case, so it is checked
@@ -1544,9 +1558,15 @@ TESTS += tests/check-chain-outcome.sh
 # or hands the slot to another function (tests/session-end.allow holds the
 # functions each clause excuses, none for this one).  It also fails when a
 # failed queue leaves the fd loop by any way but its one path, when an owner
-# is told inside the walk of the writers, or when the owed hook is named
-# outside its owner and its one user (read with $(NM) from the objects).
+# is told inside the walk of the writers, when the state of a session's end is
+# read outside its owner, or when the owed hook is named outside its owner and
+# its one user (read with $(NM) from the objects).
 TESTS += tests/check-session-end.sh
+
+# The owner of how a session ends, driven: its five signals, the drain that
+# hands over what the child already wrote, the table failed once, the host
+# told once from the loop, and a close asked inside one of its own calls.
+TESTS += test_sessend
 
 # One owner of the key that ends a running activity (we_cancel.c): a build, a
 # starting debugger, a language server's answer, an assistant's task or turn
