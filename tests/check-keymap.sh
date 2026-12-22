@@ -83,6 +83,7 @@ KEYLOOPS='e_eingabe|e_tst_cur|WpeHandleFileManager|e_data_eingabe|WpeHandleMainm
 
 . "$(dirname "$0")/workdir.sh"
 work_dir keymap $BAD
+BLANK_C=$(cat "$HERE/blank-c.awk")
 
 # The key constants, read from the headers.
 for h in keys.h unixkeys.h; do
@@ -99,36 +100,31 @@ NAMES=$(awk 'NR > 1 { printf "|" } { printf "%s", $0 }' "$WORK/names")
 # Comments are dropped; a character or string literal is not code, but a
 # string is kept apart for the key-name rule.
 scan() {
-  awk -v NAMES="$NAMES" '
-  function strip(line,    out, lits, i, c, d, n) {
-    out = ""; lits = ""; n = length(line); i = 1
-    while (i <= n) {
-      c = substr(line, i, 1); d = substr(line, i, 2)
-      if (incomment) {
-        if (d == "*/") { incomment = 0; i += 2; out = out " " } else i++
-      } else if (d == "/*") { incomment = 1; i += 2 }
-      else if (d == "//") { break }
-      else if (c == "\"") {
-        i++; lits = lits "\001"
-        while (i <= n && substr(line, i, 1) != "\"") {
-          if (substr(line, i, 1) == "\\") { lits = lits substr(line, i, 2); i += 2 }
-          else { lits = lits substr(line, i, 1); i++ }
-        }
-        i++; out = out "\"\""
-      } else if (c == "\047") {
+  awk -v NAMES="$NAMES" "$BLANK_C"'
+  # The text of the string literals of a line whose comments are blanked and whose literals are
+  # kept (blank_c mode 1), one \001 for each literal, a character constant skipped whole.
+  function lits_of(kept,    out, i, n, c, instr) {
+    out = ""; instr = 0; n = length(kept)
+    for (i = 1; i <= n; i++) {
+      c = substr(kept, i, 1)
+      if (instr) {
+        if (c == "\\") { out = out substr(kept, i, 2); i++ }
+        else if (c == "\"") instr = 0
+        else out = out c
+      } else if (c == "\"") { instr = 1; out = out "\001" }
+      else if (c == "\047") {
         i++
-        while (i <= n && substr(line, i, 1) != "\047") {
-          if (substr(line, i, 1) == "\\") i += 2; else i++
-        }
-        i++; out = out "0"
-      } else { out = out c; i++ }
+        while (i <= n && substr(kept, i, 1) != "\047") { if (substr(kept, i, 1) == "\\") i++; i++ }
+      }
     }
-    CODE = out; LITS = lits
+    return out
   }
-  FNR == 1 { fn = "-"; incomment = 0 }
+  FNR == 1 { fn = "-"; blank_incom = 0 }
   {
-    strip($0)
-    code = CODE
+    in_comment = blank_incom      # the same line is blanked twice, from the same state
+    code = blank_c($0, 0)
+    blank_incom = in_comment
+    LITS = lits_of(blank_c($0, 1))
     if (code ~ /^[A-Za-z_][A-Za-z0-9_ \t\*]*[ \t\*][A-Za-z_][A-Za-z0-9_]*[ \t]*\(/ && code !~ /;[ \t]*$/ \
         && code !~ /^(static[ \t]+)?(struct|typedef|union|enum)[ \t]/ && code !~ /^(else|return|if|while|for|switch|case|do|goto)[ \t(]/) {
       s = code; sub(/\(.*/, "", s); n = split(s, a, /[ \t\*]+/); fn = a[n]

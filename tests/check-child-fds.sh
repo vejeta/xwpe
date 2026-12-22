@@ -54,11 +54,12 @@ fi
 
 . "$(dirname "$0")/workdir.sh"
 work_dir child-fds $BAD
+BLANK_C=$(cat "$(dirname "$0")/blank-c.awk")
 
 # scan FILE... - one tab separated record per call that matters, "base
 # function line call", and one "base - 0 file" per file read.
 scan() {
-  awk '
+  awk "$BLANK_C"'
     function base(p) { sub(/^.*\//, "", p); return p }
     function record(piece,   name) {
       name = piece
@@ -66,25 +67,11 @@ scan() {
       sub(/[ \t]*\($/, "", name)
       printf "%s\t%s\t%d\t%s\n", base(file), fn, FNR, name
     }
-    FNR == 1 { file = FILENAME; fn = "(file scope)"; incom = 0
+    FNR == 1 { file = FILENAME; fn = "(file scope)"; blank_incom = 0
                printf "%s\t-\t0\tfile\n", base(file) }
     {
-      line = $0; out = ""; n = length(line); i = 1; instr = 0
-      while (i <= n) {
-        c = substr(line, i, 1); d = substr(line, i, 2)
-        if (incom) { if (d == "*/") { incom = 0; i += 2 } else i++; continue }
-        if (instr) {
-          # A call is never inside a string: blank its text, keep the quotes.
-          if (c == "\\") { out = out "  "; i += 2; continue }
-          if (c == "\"") { out = out c; instr = 0 }
-          else out = out " "
-          i++; continue
-        }
-        if (d == "/*") { incom = 1; i += 2; continue }
-        if (d == "//") break
-        if (c == "\"") instr = 1
-        out = out c; i++
-      }
+      # A call is never inside a string: its text is dropped, the quotes stay.
+      out = blank_c($0, 0)
       if (out ~ /^[A-Za-z_]/ && out ~ /[(]/ && out !~ /;[ \t]*$/ &&
           out !~ /[{]/ && out !~ /^typedef/) {
         name = out; sub(/[ \t]*[(].*/, "", name); sub(/.*[^A-Za-z0-9_]/, "", name)

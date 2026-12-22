@@ -44,6 +44,7 @@ done
 
 . "$(dirname "$0")/workdir.sh"
 work_dir menus $BAD
+BLANK_C=$(cat "$HERE/blank-c.awk")
 
 # scan DIR - "rule|file:line|text" for every offence in the sources of DIR.
 # One awk pass over the files: comments are blanked, then each rule is a
@@ -52,16 +53,10 @@ scan() {
   dir=$1
   for f in "$dir"/*.c "$dir"/*.h; do
     [ -f "$f" ] || continue
-    awk -v base="$(basename "$f")" '
-      BEGIN { incom = 0 }
+    awk -v base="$(basename "$f")" "$BLANK_C"'
+      BEGIN { blank_incom = 0 }
       {
-        line = $0; out = ""; n = length(line); i = 1
-        while (i <= n) {
-          d = substr(line, i, 2)
-          if (incom) { if (d == "*/") { incom = 0; i += 2 } else i++; continue }
-          if (d == "/*") { incom = 1; i += 2; continue }
-          out = out substr(line, i, 1); i++
-        }
+        out = blank_c($0, 1)
         if (base != "we_menus.c" && out ~ /WpeFill(Submenu|Bound)Item(Sep)?[ \t]*\(/)
           print "1|" base ":" NR "|" out
         if (base == "we_menue.c" &&

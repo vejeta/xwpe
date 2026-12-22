@@ -71,6 +71,7 @@ fi
 . "$HERE/build-config.sh"
 
 . "$(dirname "$0")/workdir.sh"
+BLANK_C=$(cat "$HERE/blank-c.awk")
 work_dir one-owner $BAD
 
 # Who may import what.  "symbol-regex  objects allowed to import it".
@@ -316,25 +317,9 @@ normalise() {
 
 # blank C comments and string literals, so a word in prose is not a call.
 strip_c() {
-  awk -v sq="'" '
-    BEGIN { incom = 0; instr = 0 }
-    {
-      line = $0; out = ""; n = length(line); i = 1; instr = 0
-      while (i <= n) {
-        c = substr(line, i, 1); d = substr(line, i, 2)
-        if (incom) { if (d == "*/") { incom = 0; i += 2 } else i++; continue }
-        if (instr) {
-          if (c == "\\") i += 2
-          else { if (c == q) instr = 0; i++ }
-          continue
-        }
-        if (d == "/*") { incom = 1; out = out " "; i += 2; continue }
-        if (d == "//") break
-        if (c == "\"" || c == sq) { instr = 1; q = c; out = out " "; i++; continue }
-        out = out c; i++
-      }
-      print out
-    }' "$1"
+  awk "$BLANK_C"'
+    BEGIN { blank_incom = 0 }
+    { print blank_c($0, 2) }' "$1"
 }
 
 # count the places a word is used: symbol-regex, stripped source.
@@ -463,26 +448,9 @@ count_term_output() {
 # strings kept; the pattern is for grep, which keeps the backslashes whole.
 DISPLAY_KEY_LITERAL='\\033[[O]|\\x1[bB][[O]|case[[:space:]]+(Ctrl|Alt)[A-Za-z0-9]*[[:space:]]*:'
 strip_comments() {
-  awk -v sq="'" '
-    BEGIN { incom = 0 }
-    {
-      line = $0; out = ""; n = length(line); i = 1; instr = 0
-      while (i <= n) {
-        c = substr(line, i, 1); d = substr(line, i, 2)
-        if (incom) { if (d == "*/") { incom = 0; i += 2 } else i++; continue }
-        if (instr) {
-          out = out c
-          if (c == "\\") { out = out substr(line, i + 1, 1); i += 2 }
-          else { if (c == q) instr = 0; i++ }
-          continue
-        }
-        if (d == "/*") { incom = 1; out = out " "; i += 2; continue }
-        if (d == "//") break
-        if (c == "\"" || c == sq) { instr = 1; q = c; out = out c; i++; continue }
-        out = out c; i++
-      }
-      print out
-    }' "$1"
+  awk "$BLANK_C"'
+    BEGIN { blank_incom = 0 }
+    { print blank_c($0, 1) }' "$1"
 }
 count_display_literals() {
   grep -Eo "$DISPLAY_KEY_LITERAL" "$1" | wc -l | tr -d ' '

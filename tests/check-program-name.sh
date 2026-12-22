@@ -109,6 +109,7 @@ WE_PROG_RE="$ALL_RE|$TIME_RE|$STAT_RE"
 
 . "$(dirname "$0")/workdir.sh"
 work_dir program-name $BAD
+BLANK_C=$(cat "$HERE/blank-c.awk")
 : > "$WORK/problems"
 
 problem() { echo "$*" >> "$WORK/problems"; }
@@ -122,31 +123,10 @@ problem() { echo "$*" >> "$WORK/problems"; }
 # prototype starts in column 0, a call does not), and what matches OK is cut
 # out of a line before it is counted (the call the owner allows).
 count_by_function() {
-  awk -v file="$1" -v re="$3" -v skip="$4" -v okre="$5" '
-    BEGIN { incom = 0; fn = "(file scope)" }
+  awk -v file="$1" -v re="$3" -v skip="$4" -v okre="$5" "$BLANK_C"'
+    BEGIN { blank_incom = 0; fn = "(file scope)" }
     {
-      line = $0; out = ""; n = length(line); i = 1; instr = 0; inchr = 0
-      while (i <= n) {
-        c = substr(line, i, 1); d = substr(line, i, 2)
-        if (incom) { if (d == "*/") { incom = 0; i += 2 } else i++; continue }
-        if (instr) {
-          out = out c
-          if (c == "\\") { out = out substr(line, i + 1, 1); i += 2; continue }
-          if (c == "\"") instr = 0
-          i++; continue
-        }
-        if (inchr) {
-          out = out c
-          if (c == "\\") { out = out substr(line, i + 1, 1); i += 2; continue }
-          if (c == "\047") inchr = 0
-          i++; continue
-        }
-        if (d == "/*") { incom = 1; i += 2; continue }
-        if (d == "//") break
-        if (c == "\"") instr = 1
-        if (c == "\047") inchr = 1
-        out = out c; i++
-      }
+      out = blank_c($0, 1)
       here = fn
       if (out ~ /^[ \t]*#[ \t]*define[ \t]+[A-Za-z_]/) {
         nm = out; sub(/^[ \t]*#[ \t]*define[ \t]+/, "", nm); sub(/[^A-Za-z0-9_].*$/, "", nm)

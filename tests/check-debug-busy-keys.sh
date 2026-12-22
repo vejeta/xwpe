@@ -104,28 +104,11 @@ problem() { echo "$*" >> "$WORK/problems"; }
 
 # strip_code FILE - the file's lines with comments, string literals and
 # character literals blanked, one output line per input line.
+BLANK_C=$(cat "$(dirname "$0")/blank-c.awk")
 strip_code() {
-  awk '
-    BEGIN { incom = 0 }
-    {
-      line = $0; out = ""; n = length(line); i = 1
-      while (i <= n) {
-        c = substr(line, i, 1); d = substr(line, i, 2)
-        if (incom) { if (d == "*/") { incom = 0; i += 2 } else i++; continue }
-        if (d == "/*") { incom = 1; i += 2; continue }
-        if (d == "//") break
-        if (c == "\"" || c == "\047") {
-          q = c; i++
-          while (i <= n && substr(line, i, 1) != q) {
-            if (substr(line, i, 1) == "\\") i++
-            i++
-          }
-          i++; out = out q q; continue
-        }
-        out = out c; i++
-      }
-      print out
-    }' "$1"
+  awk "$BLANK_C"'
+    BEGIN { blank_incom = 0 }
+    { print blank_c($0, 0) }' "$1"
 }
 
 # writers FILE - "rule|function|line" for each write of a list found in a

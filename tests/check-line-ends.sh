@@ -61,6 +61,7 @@ done
 
 . "$(dirname "$0")/workdir.sh"
 work_dir line-ends $BAD
+BLANK_C=$(cat "$HERE/blank-c.awk")
 : > "$WORK/problems"
 problem() { echo "$*" >> "$WORK/problems"; }
 
@@ -69,33 +70,13 @@ problem() { echo "$*" >> "$WORK/problems"; }
 # string literals kept.  A function starts at a line in column 0 that names
 # an identifier followed by "(" and does not end with ";" (a prototype).
 serialisers() {
-  awk -v file="$(basename "$1")" '
+  awk -v file="$(basename "$1")" "$BLANK_C"'
     function flush() {
       if (fn != "" && has_bf && stores > 0) print file, fn, stores
     }
-    BEGIN { incom = 0; fn = ""; has_bf = 0; stores = 0 }
+    BEGIN { blank_incom = 0; fn = ""; has_bf = 0; stores = 0 }
     {
-      line = $0; out = ""; n = length(line); i = 1; instr = 0
-      while (i <= n) {
-        c = substr(line, i, 1); d = substr(line, i, 2)
-        if (incom) { if (d == "*/") { incom = 0; i += 2 } else i++; continue }
-        if (instr) {
-          out = out c
-          if (c == "\\") { out = out substr(line, i + 1, 1); i += 2; continue }
-          if (c == "\"" || c == "\047") instr = 0
-          i++; continue
-        }
-        if (d == "/*") { incom = 1; i += 2; continue }
-        if (d == "//") break
-        if (c == "\047") {
-          # a character constant: copy it whole, its quote is no string
-          j = index(substr(line, i + 1), "\047")
-          if (substr(line, i + 1, 1) == "\\") j = index(substr(line, i + 3), "\047") + 2
-          out = out substr(line, i, j + 1); i += j + 1; continue
-        }
-        if (c == "\"") instr = 1
-        out = out c; i++
-      }
+      out = blank_c($0, 1)      # comments blanked, string and character literals kept
       if (out ~ /^[A-Za-z_]/ && out ~ /[(]/ && out !~ /;[ \t]*$/ && out !~ /^(typedef|struct[^(]*[{])/) {
         name = out; sub(/[ \t]*[(].*/, "", name); sub(/.*[^A-Za-z0-9_]/, "", name)
         # a function handed the rows as a list of lines reads them as well

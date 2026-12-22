@@ -111,6 +111,7 @@ REMOVE_PATTERN='(^|[^A-Za-z0-9_])(unlink|remove)[ \t]*[(]'
 
 . "$(dirname "$0")/workdir.sh"
 work_dir start-plan $BAD
+BLANK_C=$(cat "$HERE/blank-c.awk")
 : > "$WORK/found"
 : > "$WORK/problems"
 
@@ -128,24 +129,10 @@ problem() { echo "$*" >> "$WORK/problems"; }
 # "<function>/fixed", DEBUG_ADAPTER under "<function>/adapter", and a first
 # argument that is not a literal kind prints "#var file function".
 count_by_function() {
-  awk -v file="$1" -v re="${3:-$PATTERN}" -v mode="$4" '
-    BEGIN { incom = 0; fn = "(file scope)"; pend = 0 }
+  awk -v file="$1" -v re="${3:-$PATTERN}" -v mode="$4" "$BLANK_C"'
+    BEGIN { blank_incom = 0; fn = "(file scope)"; pend = 0 }
     {
-      line = $0; out = ""; n = length(line); i = 1; instr = 0
-      while (i <= n) {
-        c = substr(line, i, 1); d = substr(line, i, 2)
-        if (incom) { if (d == "*/") { incom = 0; i += 2 } else i++; continue }
-        if (instr) {
-          out = out c
-          if (c == "\\") { out = out substr(line, i + 1, 1); i += 2; continue }
-          if (c == "\"") instr = 0
-          i++; continue
-        }
-        if (d == "/*") { incom = 1; i += 2; continue }
-        if (d == "//") break
-        if (c == "\"") instr = 1
-        out = out c; i++
-      }
+      out = blank_c($0, 1)
       if (out ~ /^[A-Za-z_]/ && out ~ /[(]/ && out !~ /;[ \t]*$/ && out !~ /^(typedef|struct[^(]*[{])/) {
         name = out; sub(/[ \t]*[(].*/, "", name); sub(/.*[^A-Za-z0-9_]/, "", name)
         if (name != "") { fn = name; seen[fn] = 1 }

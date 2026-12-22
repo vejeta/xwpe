@@ -91,27 +91,11 @@ strip_path() {
   fi
 }
 
+BLANK_C=$(cat "$(dirname "$0")/blank-c.awk")
 strip_comments_read() {
-  awk '
-    BEGIN { incom = 0 }
-    {
-      line = $0; out = ""; n = length(line); i = 1; instr = 0
-      while (i <= n) {
-        c = substr(line, i, 1); d = substr(line, i, 2)
-        if (incom) { if (d == "*/") { incom = 0; i += 2 } else i++; continue }
-        if (instr) {
-          out = out c
-          if (c == "\\") { out = out substr(line, i + 1, 1); i += 2; continue }
-          if (c == "\"") instr = 0
-          i++; continue
-        }
-        if (d == "/*") { incom = 1; i += 2; continue }
-        if (d == "//") break
-        if (c == "\"") instr = 1
-        out = out c; i++
-      }
-      print out
-    }' "$1"
+  awk "$BLANK_C"'
+    BEGIN { blank_incom = 0 }
+    { print blank_c($0, 1) }' "$1"
 }
 
 # struct_arrays FILE NAME - "line|text" of each array declarator inside the

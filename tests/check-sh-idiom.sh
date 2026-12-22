@@ -22,6 +22,9 @@
 #     every step of a scan.
 #  c. length( inside the condition of a for or while: the length is taken
 #     again at every step.  Take it once, before the loop.
+#  d. a test of the characters of a comment start ("/*" after == or in an
+#     index( call): a comment blanker of the script's own.  The blanker is
+#     blank_c of tests/blank-c.awk; a script reads it into BLANK_C.
 # A line that carries `# linear:` and a reason (the string is one line, or
 # one statement, and short) is not named.
 #
@@ -151,6 +154,8 @@ scan() {
         }
         if ($0 ~ /(while|for)[ \t]*\(.*length\(/)
           print file ":" FNR ": c. length( in a loop condition: " text
+        if ($0 ~ /(==|index\([^)]*,)[ \t]*"\/\*"/)
+          print file ":" FNR ": d. a comment blanker of its own, use blank_c of tests/blank-c.awk: " text
       }' "$f" "$f"
   done
 }
@@ -896,6 +901,9 @@ canary once-ok    '      n = length(all); for (i = 1; i <= n; i++) { c = ch[i] }
 canary slice-ok   '      after = substr(all, pos, 160)' none || blind=1
 canary line-ok    '      c = substr(line, i, 1)' none || blind=1
 canary comment-ok '      # for (i = 1; i <= length(all); i++) c = substr(all, i, 1)' none || blind=1
+canary blanker-walk  '        if (d == "/*") { incom = 1; i += 2; continue }' d || blind=1
+canary blanker-index '        a = index(line, "/*"); b = index(line, "//")' d || blind=1
+canary blanker-ok    '      out = blank_c($0, 1)' none || blind=1
 # Rule 3: a pattern character in a strip expansion.
 canary_portable bar-long    "x=\${p${PC}${BAR}*}" 3 || blind=1
 canary_portable bar-short   "y=\${p${HS}*${BAR}}" 3 || blind=1

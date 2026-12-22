@@ -55,6 +55,7 @@ done
 
 . "$(dirname "$0")/workdir.sh"
 work_dir selection-mode $BAD
+BLANK_C=$(cat "$(dirname "$0")/blank-c.awk")
 
 # scan DIR - "rule|file:line|text" for every offence in the sources of DIR.
 # One awk pass over the files: comments are blanked, then each rule is a
@@ -63,16 +64,10 @@ scan() {
   dir=$1
   for f in "$dir"/*.c "$dir"/*.h; do
     [ -f "$f" ] || continue
-    awk -v base="$(basename "$f")" '
-      BEGIN { incom = 0 }
+    awk -v base="$(basename "$f")" "$BLANK_C"'
+      BEGIN { blank_incom = 0 }
       {
-        line = $0; out = ""; n = length(line); i = 1
-        while (i <= n) {
-          d = substr(line, i, 2)
-          if (incom) { if (d == "*/") { incom = 0; i += 2 } else i++; continue }
-          if (d == "/*") { incom = 1; i += 2; continue }
-          out = out substr(line, i, 1); i++
-        }
+        out = blank_c($0, 1)
         if (base != "we_buffer.c" &&
             out ~ /(->|\.)ai(\.[xy])?[ \t]*(=[^=]|\+\+|--|\+=|-=)/)
           print "1|" base ":" NR "|" out

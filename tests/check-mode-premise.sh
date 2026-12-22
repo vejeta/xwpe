@@ -80,35 +80,13 @@ done
 [ -n "$TESTSDIR" ] || TESTSDIR=$SRCDIR/tests
 
 . "$(dirname "$0")/workdir.sh"
+BLANK_C=$(cat "$(dirname "$0")/blank-c.awk")
 work_dir mode-premise 1
 
 # The scanner.  kind is c or py; the output is one line per offence,
 # "file:line: what".  Comments and strings are blanked first, so a mode that
 # only a sentence names is not a mode that is set.
 SCAN_AWK='
-function blank_c(s,   out, i, n, c, d, q) {
-  out = ""; n = length(s); i = 1
-  while (i <= n) {
-    c = substr(s, i, 1); d = substr(s, i, 2)
-    if (in_cmt) {
-      if (d == "*/") { in_cmt = 0; i += 2; out = out "  " } else { i++; out = out " " }
-      continue
-    }
-    if (d == "/*") { in_cmt = 1; i += 2; out = out "  "; continue }
-    if (d == "//") break
-    if (c == "\"" || c == "\047") {
-      q = c; out = out q; i++
-      while (i <= n && substr(s, i, 1) != q) {
-        if (substr(s, i, 1) == "\\") { i++; out = out " " }
-        i++; out = out " "
-      }
-      out = out q; i++
-      continue
-    }
-    out = out c; i++
-  }
-  return out
-}
 function blank_py(s,   out, i, n, c, d, q) {
   out = ""; n = length(s); i = 1
   while (i <= n) {
@@ -262,7 +240,7 @@ BEGIN {
   raw = $0
   if (kind == "c") {
     if (raw ~ /^[ \t]*#[ \t]*include[ \t]*"testdir[.]h"/) has_include = 1
-    line = blank_c(raw)
+    line = blank_c(raw, 0)
   } else {
     line = blank_py(raw)
   }
@@ -326,13 +304,13 @@ scan_dir() {
   for f in "$1"/*.c; do
     [ -f "$f" ] || continue
     n=$((n + 1))
-    awk -v kind=c -v file="${f#"$1"/}" "$SCAN_AWK" "$f"
+    awk -v kind=c -v file="${f#"$1"/}" "$BLANK_C$SCAN_AWK" "$f"
   done
   for f in "$1"/*.py "$1"/x11/*.py "$1"/wayland/*.py; do
     [ -f "$f" ] || continue
     case $f in */mode_premise.py) continue ;; esac
     n=$((n + 1))
-    awk -v kind=py -v file="${f#"$1"/}" "$SCAN_AWK" "$f"
+    awk -v kind=py -v file="${f#"$1"/}" "$BLANK_C$SCAN_AWK" "$f"
   done
   echo "$n" > "$WORK/count"
 }

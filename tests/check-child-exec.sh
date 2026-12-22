@@ -117,6 +117,7 @@ done
 # The object reader: the table of section kinds and the spelling table that
 # the closure below judges every relocation by.
 HERE=$(dirname "$0")
+BLANK_C=$(cat "$HERE/blank-c.awk")
 . "$HERE/objsyms.sh"
 
 if [ -z "${MAINT_CC:-}" ]; then
@@ -476,33 +477,9 @@ check_object() {
 # branch holding only the call of wpe_child_exec.  Comments and the text of
 # strings are blanked.  With ATFORK set it only looks for pthread_atfork.
 child_branch_problems() {
-  awk -v file="$1" -v atfork="${2:-0}" '
-    function blank(line,   out, n, i, c, d, instr, q) {
-      q = "\047"; out = ""; n = length(line); i = 1; instr = 0
-      while (i <= n) {
-        c = substr(line, i, 1); d = substr(line, i, 2)
-        if (incom) { if (d == "*/") { incom = 0; i += 2 } else i++; continue }
-        if (instr) {
-          if (c == "\\") { out = out "  "; i += 2; continue }
-          if (c == "\"") { out = out c; instr = 0 } else out = out " "
-          i++; continue
-        }
-        if (d == "/*") { incom = 1; i += 2; continue }
-        if (d == "//") break
-        if (c == q) {
-          out = out c; i++
-          while (i <= n && substr(line, i, 1) != q) {
-            if (substr(line, i, 1) == "\\") { out = out " "; i++ }
-            out = out " "; i++
-          }
-          out = out q; i++; continue
-        }
-        if (c == "\"") instr = 1
-        out = out c; i++
-      }
-      return out
-    }
-    { all = all " " blank($0) }
+  awk -v file="$1" -v atfork="${2:-0}" "$BLANK_C"'
+    FNR == 1 { blank_incom = 0 }
+    { all = all " " blank_c($0, 0) }
     END {
       if (atfork + 0 != 0) {
         if (all ~ /pthread_atfork/)

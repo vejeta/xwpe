@@ -318,24 +318,11 @@ ROWS=$((ROWS + 1))
 #    and in TESTS.
 # The C comments are taken out of the sources first, so a comment that tells
 # why a fact is gone does not stand for reading it.
-strip_comments() { # file: C comments replaced by nothing (strings are not parsed)
-	awk '
-		{
-			line = $0; out = ""
-			while (length(line) > 0) {	# linear: one source line, cut down piece by piece
-				if (incom) {
-					i = index(line, "*/")
-					if (i == 0) { line = ""; break }
-					line = substr(line, i + 2); incom = 0
-				} else {
-					a = index(line, "/*"); b = index(line, "//")
-					if (b > 0 && (a == 0 || b < a)) { out = out substr(line, 1, b - 1); line = ""; break }
-					if (a == 0) { out = out line; line = ""; break }
-					out = out substr(line, 1, a - 1); line = substr(line, a + 2); incom = 1
-				}
-			}
-			print out
-		}' "$1"
+BLANK_C=$(cat "$HERE/blank-c.awk")
+strip_comments() { # file: C comments blanked, string literals kept (blank_strings takes their text out)
+	awk "$BLANK_C"'
+		BEGIN { blank_incom = 0 }
+		{ print blank_c($0, 1) }' "$1"
 }
 blank_strings() { # file: the text of each "string literal" taken out, so a message that names a fact is no read of it
 	awk '{ gsub(/"([^"\\]|\\.)*"/, "\"\""); print }' "$1"
