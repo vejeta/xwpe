@@ -3126,7 +3126,7 @@ def test_keys_during_the_editors_end_neither_cut_its_wait_nor_spin(tmp_path):
             os.kill(pid, signal.SIGSTOP)
             os.kill(w.proc.pid, signal.SIGTERM)
             took, used = _type_until_the_editor_ends(w)
-            assert w.proc.poll() is not None, "the editor did not end"
+            w.ended_within(STEP_TIMEOUT_S, "the editor to have ended")
             assert took >= DAP_END_WAITED_S, \
                 "a key ended the wait for the adapter early (%.2f s)" % took
             assert used < IDLE_CPU_TICKS * took * WAIT_SCALE, \
@@ -6430,8 +6430,7 @@ def test_breakpoints_survive_an_editor_restart_through_the_project(tmp_path):
         assert C_BREAK_LINE in _breakpoint_lines(w), \
             "the breakpoint should be in the margin:\n%s" % _screen(w)
         w.key("\033x", delay=1.0)    # Alt-X: quit, writing the project
-        assert _wait_for(w, lambda: not w.alive(), STEP_TIMEOUT_S), \
-            "Alt-X should end the editor:\n%s" % _screen(w)
+        w.ended_within(STEP_TIMEOUT_S, "Alt-X to end the editor")
     saved = (tmp_path / "p.prj").read_text()
     assert "BREAKPOINTS" in saved, \
         "the project file should hold the breakpoint:\n%s" % saved
