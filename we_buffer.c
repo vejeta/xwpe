@@ -7449,6 +7449,8 @@ int e_buffer_action_commit(WpeBufferAction *a)
  e_buffer_step_end(shell);
  if (shell->refusals > 0)
   return(buffer_action_refused(a, E_BUFFER_NOMEM));
+ if (wpe_buffer_work_finish())
+  return(buffer_action_refused(a, E_BUFFER_STOPPED));
  n_ins = shell->mxlines - a->g_top - a->g_bot;
  if (buffer_shell_rows(shell, a->g_top, n_ins, 0, &rows, &nrows) != E_BUFFER_OK)
   return(buffer_action_refused(a, E_BUFFER_NOMEM));

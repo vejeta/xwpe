@@ -10,6 +10,7 @@
 #include "we_rowread.h"
 #include "we_clip.h"
 #include "we_buffer.h"
+#include "we_cancel.h"
 #include "we_lineend.h"
 #include "we_numtext.h"
 #include "we_rowfind.h"
@@ -3042,6 +3043,8 @@ static void e_rep_search_on_after(BUFFER *b, SCHIRM *s, int backwards, int y, in
 #define E_REPLACE_SCROLL_ROW 11
 /* Change All, in the words of the status row when it was not made. */
 #define E_CHANGE_ALL_WHAT "Change All"
+/* What the bottom row says when the user stopped it: nothing was replaced. */
+#define E_CHANGE_ALL_STOPPED E_CHANGE_ALL_WHAT " stopped: the text is unchanged"
 
 /* The room for the sentence a search says when it refuses a row (the search
    owner's own are under 70 columns; its error buffer is 160 bytes). */
@@ -3257,7 +3260,7 @@ static void e_change_all_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
    p->replaced++;
    e_rep_search_on_after(b, s, fd->sw & E_FIND_BACKWARDS, y, hit_x);
   }
- } while (!e_change_all_starved(b) && e_find_next(b, s, fd));
+ } while (!e_change_all_starved(b) && !e_work_stop() && e_find_next(b, s, fd));
  e_search_note_refusal(p->refusal, sizeof p->refusal);
 }
 
@@ -3278,6 +3281,7 @@ static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r)
  SCHIRM *s = e_window_screen(f);
  WpeFindView before;
  EReplacePlan p;
+ WpeWork work;
  int y0, y1, made;
 
  e_buffer_find_view_keep(b, &before);
@@ -3289,14 +3293,18 @@ static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r)
  p.replaced = 0;
  p.refusal[0] = '\0';
  p.last_y = b->b.y;
+ e_work_begin(&work, E_CHANGE_ALL_WHAT, 0);
  made = e_edit_action_run(b, y0, y1, E_BUFFER_FAULT_CHANGE_ALL, E_CHANGE_ALL_WHAT,
                           e_change_all_pieces, &p);
+ e_work_end(&work);
  if (made != E_BUFFER_OK)
  {
   e_buffer_find_view_back(b, &before);
   r->not_made = 1;
   if (made == E_BUFFER_NOMEM)
    e_status_keep_nomem(E_CHANGE_ALL_WHAT);
+  if (made == E_BUFFER_STOPPED)
+   e_status_say_until_key(f, E_CHANGE_ALL_STOPPED);
   return;
  }
  r->found = p.found;
