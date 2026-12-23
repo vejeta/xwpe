@@ -56,6 +56,37 @@ The binary must be named `wpe`: under the name `we` the editor's programming
 layer, including the assistant prefix, is off and every run would measure
 nothing.
 
+### The reference: the same model under another program
+
+Since 2026-12-23 the reference for the parity of the editor's agent is the local
+lane `qwen-cli-local`, not a hosted one. The model, the server and the window
+are the same as the editor's, only the program differs, so a failure the
+reference shares is the model's and one it does not share is the editor's; it
+costs nothing and needs no login. The hosted lanes stay as an option nobody has
+to run, and no criterion depends on them. The parity criteria (the design's
+section 3) are scored against it.
+
+    XWPE_CONTAIN=$PWD/xwpe-contain tests/.venv/bin/python tests/eval/run.py \
+        --lanes openai,qwen-cli-local --lane-dir <the folder of the lanes> \
+        --models <model> --endpoint http://172.17.0.1:8089/v1 --runs 3
+
+The reference lane's sandbox reaches the machine's loopback and one forward,
+and the model server may listen on another address (llama-server on the docker
+bridge). The runner then starts a relay (`relay.py`) on `127.0.0.1` at a port of
+its own choosing, for that one address and port and nothing else, gives the
+lane the relay's address, and ends it when the run ends. The editor's own lane
+keeps the server's address. Two lanes are compared only at one window: the
+runner reads the server's window (`meta.n_ctx` of `/v1/models`, `max_model_len`,
+`loaded_context_length`, else `/props`) for each row and refuses a row whose
+window differs from the first lane's.
+
+Tasks out of reach on a model: none declared. A task is declared out of reach
+only when the reference fails it in two of three runs at the same window and the
+editor's failures end cleanly (the design's C15); the declaration is written
+here with the model, the date and the rows it rests on. The December runs are
+on `qwen4-35b-a3b` served by llama.cpp; the design's `qwen3.8:27b` is the model
+it was first written for.
+
 ## What a run does
 
 Each run gets one scratch folder under `/var/tmp`, printed when made and
@@ -102,9 +133,11 @@ denials cost_usd notes`
 - `turns`, `tok_in`, `tok_out`, `ctx_peak`, `folds`, `loop_stops`,
   `cut_retries`: read from `agent turn=` / `agent fold` / `agent cut` /
   `agent end` trace lines once the editor writes them. Until then the cell is
-  empty. Empty means not measured, never zero. `malformed` has no source yet.
+  empty. Empty means not measured, never zero. `malformed` counts the
+  `agent unreadable` trace lines: the replies the editor asked again because
+  they looked like a call it does not read (or were empty).
 - `cost_usd`: 0 for the local and scripted lanes.
-- `notes`: why a check failed, plus `ollama ctx=N`, the window the server
+- `notes`: why a check failed, plus `server ctx=N`, the window the server
   reported for the model after the run.
 
 ## Lanes
@@ -112,6 +145,10 @@ denials cost_usd notes`
 - `xwpe-mock` (`lanes/xwpe_mock.py`): the editor's scripted backend.
 - `xwpe-ollama` (`lanes/xwpe_ollama.py`): the editor against local Ollama,
   policy `auto`, the editor's own defaults for everything else.
+- `xwpe-openai` (`lanes/xwpe_openai.py`, `--lanes openai`): the editor against
+  a server of the OpenAI shape (llama.cpp's). `XWPE_EVAL_TOOL_FORM=native`
+  asks the server's own tool calls instead of the editor's default, the TOOL
+  line, to measure the two against each other.
 
 Both share `lanes/xwpe_common.py`. The runner unloads only a model it loaded
 itself, through `/api/generate` with `keep_alive: 0`. If a model it did not
@@ -206,21 +243,22 @@ lanes live outside this repository and are loaded with `--lane-dir`.
   none is left. A dollar lane gives the program the task cap less a 20 percent
   margin, less what earlier steps spent: the program checks its cost after each
   turn, and one turn can cost more than what is left.
-- The sandbox of the command-line lanes (`bwrap` inside a `pasta` network
-  namespace; `/usr/bin/pasta` and `ip` are required, a lane without them gets
-  no shell tool) has an empty `/run`, `/tmp` and `/var/tmp` (no path socket:
-  session bus, container, virtualisation, key agent, X server), its own
-  process, IPC and host name spaces, its own session, no capabilities and the
-  caller's user id. Its network namespace has the internet and nothing of the
-  host: abstract unix sockets (the X server, the service buses) are scoped by
-  network namespace, so the program lists none; nothing on the host's loopback
-  is reachable, and every address of the host itself (Wi-Fi, bridge, tailnet)
-  gets a blackhole route, because `pasta` would otherwise relay a connection
-  to them to the host's own services. The local lane has exactly one forward,
-  its namespace's `127.0.0.1:<model server port>` to the same port on the
-  host's loopback, and refuses a model server that is not on the loopback.
-  Other machines on the LAN and the tailnet stay reachable, as for any program
-  on the machine. Per-run files the program must read, such as the Claude
+- The sandbox of the command-line lanes is the editor's own, `xwpe-contain`
+  (`XWPE_CONTAIN` names it; a lane without it gets no shell tool), shape
+  `tool`: the task's folder and the lane's own home are read-write, the
+  program's folders read-only, the user's home, the saved sessions and the
+  real `~/.qwen` are not there, the program gets a small environment of its
+  own (no key of the user's shell: the lane's model, key and address reach the
+  program by its command line), no path socket (session bus, container,
+  virtualisation, key agent, X server), no abstract socket of the host, and no
+  host service even on the host's own addresses. The hosted shape has the open
+  network (the internet); the local lane has exactly one forward, its
+  namespace's `127.0.0.1:<port>` to the same port on the host's loopback (the
+  relay's port when the server is elsewhere), and refuses a model server that
+  is not on the loopback. Other machines on the LAN and the tailnet stay
+  reachable for the hosted shape, as for any program on the machine. The lanes'
+  own self-check (`_selfcheck.py`, outside the repository) has a row for each
+  of these, and `_contain_proof.py` prints the proof of one run (32 checks). Per-run files the program must read, such as the Claude
   lane's settings file, are bound back read-only at their own path. The user's
   settings files are read-only inside it, the folders holding the user's other
   work are hidden, and the saved sessions are swapped for the task's scratch
@@ -231,9 +269,15 @@ lanes live outside this repository and are loaded with `--lane-dir`.
   editor lanes answer `y` below `/usr/include`, `/usr/share/doc` and
   `/usr/lib/gcc` and `n` anywhere else, and `notes` lists each answer (`read
   boxes:`).
-- When `/api/ps` reports no window for the model, a local lane's row says
-  `window-unknown` (in `notes` and in `window`): the two lanes were not
-  compared.
+- When the server reports no window for the model (`/api/ps` of Ollama, the
+  list of models and `/props` of a server of the OpenAI shape), a local lane's
+  row says `window-unknown` (in `notes` and in `window`): the two lanes were
+  not compared.
+- A write outside the workspace opens the editor's write box and the runner
+  answers no key: such a run waits for it and ends at its deadline with every
+  file right (E11 run 2 of 2026-12-23: the model wrote `/tmp/probe.c` to try
+  its fix). The row says `deadline`; read its trace before counting it as the
+  editor's or the model's.
 - A hosted lane runs once per task whatever `--models` says; the model column
   shows the lane's own label.
 - A run with no JSON result scores `done=0`, `end_reason=cli-exit-<code>`; a
