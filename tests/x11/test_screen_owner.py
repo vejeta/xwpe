@@ -137,7 +137,7 @@ FIRST_STOP_LINE = 7
 SECOND_STOP_LINE = 11
 DEFERRED_STOP = "paint deferred the program's stop"
 REPLAYED_STOP = "paint replay the program's stop"
-FIRST_STOP_S = 5              # gdb's answer at the first breakpoint
+FIRST_STOP_S = 30             # the most gdb takes to answer at the first breakpoint (waited for, not slept)
 STOP_DEFERRED_S = 12          # the sleep, and gdb's answer after it
 
 
@@ -160,7 +160,9 @@ def test_stop_under_the_user_screen_waits_for_the_key(xwpe):
         xwpe.key("Down", delay=0.1)
     xwpe.key("ctrl+g", "b")
     xwpe.key("ctrl+g", "r", delay=1.0)
-    _sleep(FIRST_STOP_S)
+    first_stop = "stop shown line %d" % FIRST_STOP_LINE
+    assert _wait(lambda: first_stop in _trace(xwpe), FIRST_STOP_S, "the first stop shown"), \
+        "gdb should stop on its first breakpoint:\n%s" % _trace(xwpe)
     xwpe.key("ctrl+g", "r", delay=0.3)
     assert _wait(lambda: os.path.exists(_in_dir(xwpe, "printed.txt")),
                  RUN_TIMEOUT_S), "the program should run past its first line"
