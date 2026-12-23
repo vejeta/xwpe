@@ -7307,6 +7307,8 @@ static int buffer_paste_joins(const BUFFER *b, const Undo *rec)
   return(0);
  if ((p->flags | rec->flags) & (E_UNDO_REDO_VIEW | E_UNDO_CURSOR_VIEW))
   return(0);
+ if (p->nmk > 0 || rec->nmk > 0)      /* the markers a record notes are counted from its own span */
+  return(0);
  return(rec->span >= p->span && rec->span <= p->span + p->n_new);
 }
 
