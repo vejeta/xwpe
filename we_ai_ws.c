@@ -12579,27 +12579,23 @@ static void conv_load(WpeConv *c)
 
 /* The places let go to make room, newest last: a conversation that comes back from one of them is told so. */
 #define WS_LET_GO_MAX 16
-static char ws_let_go[WS_LET_GO_MAX][WPE_PATH_SIZE];
-static int  ws_let_go_n;
+static char ws_let_go[WS_LET_GO_MAX][WPE_PATH_SIZE];     /* a ring: the oldest note is written over */
+static int  ws_let_go_at;
 
 /** conv_note_let_go - Remember that the conversation of @place was let go. */
 static void conv_note_let_go(const char *place)
 {
- if (ws_let_go_n == WS_LET_GO_MAX) {
-  memmove(ws_let_go[0], ws_let_go[1], (size_t)(WS_LET_GO_MAX - 1) * sizeof ws_let_go[0]);
-  ws_let_go_n--;
- }
- (void)WPE_FMT_SHOWN(ws_let_go[ws_let_go_n++], "%s", place);
+ (void)WPE_FMT_SHOWN(ws_let_go[ws_let_go_at], "%s", place);
+ ws_let_go_at = (ws_let_go_at + 1) % WS_LET_GO_MAX;
 }
 
 /** conv_take_let_go - Was the conversation of @place let go before?  Forgets it: it is told once.  Return: 1 if so. */
 static int conv_take_let_go(const char *place)
 {
  int i;
- for (i = 0; i < ws_let_go_n; i++)
-  if (!strcmp(ws_let_go[i], place)) {
-   memmove(ws_let_go[i], ws_let_go[i + 1], (size_t)(ws_let_go_n - i - 1) * sizeof ws_let_go[0]);
-   ws_let_go_n--;
+ for (i = 0; i < WS_LET_GO_MAX; i++)
+  if (ws_let_go[i][0] && !strcmp(ws_let_go[i], place)) {
+   (void)WPE_FMT_SHOWN(ws_let_go[i], "%s", "");
    return 1;
   }
  return 0;
