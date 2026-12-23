@@ -823,11 +823,37 @@ int e_block_move_marked(FENSTER *f)
  BUFFER *b = e_window_text(f);
  POINT ka = e_blk_move_undo_point(b, e_window_screen(f));
  Undo *rec = NULL;
- int r, left_row;
+ int r, left_row, tail_row = e_blk_tail_goes_on_row(b, e_window_screen(f));
+ int *slot = NULL, took = 0;
 
+ if (tail_row >= 0)
+ {
+  /* the rest of the block's last line goes on the wrapped rows above the
+     block: its breakpoint leaves the margin, kept for Ctrl-U in a slot taken
+     before anything moves */
+  if ((slot = malloc(sizeof(int))) == NULL)
+   return(E_BLOCK_NOMEM);
+  took = e_buffer_breakpoint_take(b, tail_row);
+  if (!took)
+  {
+   free(slot);
+   slot = NULL;
+  }
+ }
  r = e_blk_move_covered(b->b.x, b->b.y, b, b, f, 'v', &rec, &left_row);
- if (r != E_BLOCK_MOVED)
+ if (r != E_BLOCK_MOVED || rec == NULL)
+ {
+  if (took)
+   e_buffer_breakpoint_put(b, tail_row);
+  free(slot);
   return(r);
+ }
+ if (took)
+ {
+  slot[0] = tail_row;            /* the row as the text stands before the move: Ctrl-U brings it back */
+  rec->brk = slot;
+  rec->nbrk = 1;
+ }
  if (left_row != E_BLK_NO_ROW)
   ka.y = left_row;               /* rows the move added or wrapped above it count */
  e_block_record_keep(rec, b, ka.x, ka.y);

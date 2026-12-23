@@ -6621,9 +6621,15 @@ static int e_rudo_block_move_again(BUFFER *b, SCHIRM *s, Undo *rec)
 {
  WpeReplayView v = e_rudo_view_keep(b, s);
 
+ int moved, r;
+
  e_buffer_cursor_set(b, rec->b.y, rec->b.x);
  e_buffer_block_set(b, &rec->a, &rec->e);
- return(e_rudo_block_replayed(e_block_move_marked(b->f), b, s, rec, &v));
+ moved = e_block_move_marked(b->f);
+ r = e_rudo_block_replayed(moved, b, s, rec, &v);
+ if (moved == E_BLOCK_MOVED && rec->nbrk > 0)
+  e_buffer_breakpoint_put(b, rec->brk[0]);   /* the line whose rest went on a wrapped row */
+ return(r);
 }
 
 /**
