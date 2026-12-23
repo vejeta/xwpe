@@ -199,6 +199,19 @@ for another project) is not resumed. With no home folder known the editor has
 no state folder, says once that the conversation is not kept, and the
 assistant works as usual.
 
+**Each folder has its own conversation.** The editor keeps up to six in memory
+at once and lets go of the oldest one at rest when a seventh opens (its file is
+read again when you come back to it; what it had read and the `a` and `y`
+answers you gave it go with it). A chat pane, an agent run or a plan keeps the
+conversation of the folder it began in until it ends, so asking something in
+another folder's window while a run goes on does not touch the run's talk, its
+goal, what it had read, the folders you opened for reading ("Yes for this
+folder") or the long command results it kept for `read_result`: all of these
+belong to one folder's conversation, and a question typed in another folder
+waits for the run and goes on in its own. *Clear conversation* clears the
+conversation of the window you are in and leaves the others as they are. A run
+you stop with Esc or by quitting keeps its goal and what it had said.
+
 The `Alt-A` menu groups the **actions** above and, below a divider, the quick
 **settings**: *Permissions* (shows and cycles ask/edits/auto), *Clear
 conversation* (refused while a reply streams or a task runs: the bar says to

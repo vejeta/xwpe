@@ -36,7 +36,10 @@ Bugs fixed in 1.6.x:
   rest. A run stopped with Esc keeps its goal and what it had said. A question
   typed in one folder while a run goes on in another waits for it and goes on in
   its own folder's talk. Clear conversation clears the conversation of its own
-  window's folder.
+  window's folder. The folders you opened for reading, the long command results
+  kept for read_result and what the assistant had read (with your a and y
+  answers) belong to one folder's conversation too: a folder opened in one is
+  not open in another, and a Clear in one takes nothing from the others.
 * Options > AI and the Containment info row of the Alt-A menu open at once.
   They used to wait for the editor to ask the system what the sandbox can do
   (bubblewrap, pasta and a dozen smaller programs, one after the other), which

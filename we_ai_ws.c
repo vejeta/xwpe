@@ -22,6 +22,7 @@
 #include "we_ai_box.h"
 #include "we_ai_ckrec.h"
 #include "we_ai_ckfolder.h"
+#include "we_ai_taint.h"
 #include "we_ai_ownnames.h"
 #include "we_contain.h"
 #include "we_contain_face.h"    /* WPE_FACE_EXIT_REFUSED */
@@ -4278,23 +4279,76 @@ static const char *ws_absolute_unfolded(const char *path, char *buf, size_t sz)
  * for in this session.  Only the last kind is kept here; it ends with the
  * session. */
 #define WS_GRANT_MAX WPE_AI_GRANTS_MAX
-static char *ws_session_grants[WS_GRANT_MAX];
-static int   ws_session_ngrants;
+
+/* How many folders' conversations the editor keeps in memory at once.  A conversation a run or the chat holds is never let go. */
+#define WS_CONV_MAX 6
+
+/* One folder's (or project's) conversation, and everything that lasts as long as it does. */
+struct WpeConv {
+ char   place[WPE_PATH_SIZE]; /* the project file or folder this conversation is kept for, "" for a free slot */
+ char   leaf[WS_LEAF_MAX];   /* the name of its file in the state folder */
+ int    held;                /* holders that began in it: a chat pane, a run, a plan; one that is held is never let go */
+ unsigned long used;         /* when it was last opened: the oldest one at rest is the one let go */
+ int    in_use;              /* the slot holds a conversation */
+ char  *cli;                 /* claudecli session id (an id: see we_ai_session.h) */
+ wpe_ai_turn_role *role;     /* who spoke each turn: only the two the editor writes */
+ char **content;
+ int    n;
+ int    unkept_told;         /* the pane said there is no folder to keep the
+                                conversation in; said once per conversation    */
+ int    project_announced;   /* the pane has said which project instructions
+                                this session folds in; cleared with the session */
+ int    tool_turn_opened;    /* a chat turn of this session answered with a tool
+                                line: the chat now acts on the repository       */
+ int    dropped;             /* messages dropped from the front of the store
+                                since the session was cleared or loaded         */
+ char  *read;                /* what the chat had read ("file notes.txt"), kept with it, or NULL */
+ char  *grants[WS_GRANT_MAX]; /* the folders the user opened for reading in this conversation ("Yes for this folder") */
+ int    ngrants;
+ long   spill_count;         /* the long results kept for the model to read back, numbered from 1 for this conversation */
+ int    spill_id;            /* names the folder they are kept in, one for each conversation that had any */
+ WpeAiTaint *taint;          /* what it read, the a and the y's of the user: the state that is its own */
+};
+
+static WpeConv ws_convs[WS_CONV_MAX];
+static unsigned long ws_conv_clock;
+/* The conversation the tools that run now speak for: its grants and its long results.  The holder that runs a step
+   of its own sets it (wpe_conv_use) before the step; there is no other owner of "the current one". */
+static WpeConv *ws_use_conv;
 
 /**
- * ws_grants_clear - Forget every folder granted in this session.
+ * wpe_conv_use - The tools that run from here speak for this conversation.
+ * @c: the conversation (NULL for none: nothing is granted, nothing is kept).
+ * Return: the one that was in use, to put back.
+ */
+WpeConv *wpe_conv_use(WpeConv *c)
+{
+ WpeConv *was = ws_use_conv;
+ ws_use_conv = c;
+ return was;
+}
+
+/** wpe_conv_in_use - See we_ai.h. */
+WpeConv *wpe_conv_in_use(void)
+{
+ return ws_use_conv;
+}
+
+/**
+ * ws_grants_clear - Forget every folder granted in this conversation.
+ * @c: the conversation.
  *
  * A new conversation starts with only the workspace, the project's include
  * directories and the roots the user wrote down.
  */
-static void ws_grants_clear(void)
+static void ws_grants_clear(WpeConv *c)
 {
  int i;
- for (i = 0; i < ws_session_ngrants; i++) {
-  free(ws_session_grants[i]);
-  ws_session_grants[i] = NULL;
+ for (i = 0; i < c->ngrants; i++) {
+  free(c->grants[i]);
+  c->grants[i] = NULL;
  }
- ws_session_ngrants = 0;
+ c->ngrants = 0;
 }
 
 /**
@@ -4328,23 +4382,25 @@ int wpe_ai_scope_grant(const char *dir)
 {
  char real[WPE_PATH_RESOLVED_MAX];
  int i;
+ WpeConv *c = ws_use_conv;
+ if (!c) return -1;
  if (!wpe_ai_scope_can_grant(dir)) return -1;
  if (wpe_path_resolve(dir, real, sizeof real) != WPE_PATH_RESOLVED) return -1;
- for (i = 0; i < ws_session_ngrants; i++)
-  if (!strcmp(ws_session_grants[i], real)) return 0;
- if (ws_session_ngrants >= WS_GRANT_MAX) return -1;
- ws_session_grants[ws_session_ngrants] = ws_strdup(real);
- if (!ws_session_grants[ws_session_ngrants]) return -1;
- ws_session_ngrants++;
+ for (i = 0; i < c->ngrants; i++)
+  if (!strcmp(c->grants[i], real)) return 0;
+ if (c->ngrants >= WS_GRANT_MAX) return -1;
+ c->grants[c->ngrants] = ws_strdup(real);
+ if (!c->grants[c->ngrants]) return -1;
+ c->ngrants++;
  return 0;
 }
 
-int wpe_ai_scope_grant_count(void) { return ws_session_ngrants; }
+int wpe_ai_scope_grant_count(void) { return ws_use_conv ? ws_use_conv->ngrants : 0; }
 
 const char *wpe_ai_scope_grant_at(int i)
 {
- if (i < 0 || i >= ws_session_ngrants) return NULL;
- return ws_session_grants[i];
+ if (!ws_use_conv || i < 0 || i >= ws_use_conv->ngrants) return NULL;
+ return ws_use_conv->grants[i];
 }
 
 /**
@@ -4355,12 +4411,12 @@ const char *wpe_ai_scope_grant_at(int i)
  */
 void wpe_ai_scope_grant_withdraw(int i)
 {
- if (i < 0 || i >= ws_session_ngrants) return;
- free(ws_session_grants[i]);
- memmove(ws_session_grants + i, ws_session_grants + i + 1,
-         (size_t)(ws_session_ngrants - i - 1) * sizeof *ws_session_grants);
- ws_session_ngrants--;
- ws_session_grants[ws_session_ngrants] = NULL;
+ WpeConv *c = ws_use_conv;
+ if (!c || i < 0 || i >= c->ngrants) return;
+ free(c->grants[i]);
+ memmove(c->grants + i, c->grants + i + 1, (size_t)(c->ngrants - i - 1) * sizeof *c->grants);
+ c->ngrants--;
+ c->grants[c->ngrants] = NULL;
 }
 
 /**
@@ -4402,8 +4458,8 @@ static void ws_collect_read_grants(char ***l, int *n)
  *l = NULL; *n = 0;
  ws_push_path_list(l, n, &cap, e_opt_own_value(E_OPT_INCLUDE_PATH_KEY));
  ws_push_path_list(l, n, &cap, e_ai_read_roots);
- for (i = 0; i < ws_session_ngrants; i++)
-  ws_list_push(l, n, &cap, ws_strdup(ws_session_grants[i]));
+ for (i = 0; ws_use_conv && i < ws_use_conv->ngrants; i++)
+  ws_list_push(l, n, &cap, ws_strdup(ws_use_conv->grants[i]));
 }
 
 /**
@@ -12135,34 +12191,9 @@ int wpe_ai_changeset_review(FENSTER *f)
 
 /* ===================== sessions ========================================== */
 
-/* How many folders' conversations the editor keeps in memory at once.  A conversation a run or the chat holds is never let go. */
-#define WS_CONV_MAX 6
-
-struct WpeConv {
- char   place[WPE_PATH_SIZE]; /* the project file or folder this conversation is kept for, "" for a free slot */
- char   leaf[WS_LEAF_MAX];   /* the name of its file in the state folder */
- int    held;                /* holders that began in it: a chat pane, a run, a plan; one that is held is never let go */
- unsigned long used;         /* when it was last opened: the oldest one at rest is the one let go */
- int    in_use;              /* the slot holds a conversation */
- char  *cli;                 /* claudecli session id (an id: see we_ai_session.h) */
- wpe_ai_turn_role *role;     /* who spoke each turn: only the two the editor writes */
- char **content;
- int    n;
- int    unkept_told;         /* the pane said there is no folder to keep the
-                                conversation in; said once per conversation    */
- int    project_announced;   /* the pane has said which project instructions
-                                this session folds in; cleared with the session */
- int    tool_turn_opened;    /* a chat turn of this session answered with a tool
-                                line: the chat now acts on the repository       */
- int    dropped;             /* messages dropped from the front of the store
-                                since the session was cleared or loaded         */
- char  *read;                /* what the chat had read ("file notes.txt"), kept with it, or NULL */
-};
-
 /* One conversation for each folder or project: what a read, an a and a y are tied to, so another folder's
-   conversation never inherits them, and a run's save never writes another folder's talk. */
-static WpeConv ws_convs[WS_CONV_MAX];
-static unsigned long ws_conv_clock;
+   conversation never inherits them, and a run's save never writes another folder's talk.  The conversations
+   themselves are declared with the read grants, which they own. */
 
 /** wpe_conv_place - See we_ai.h. */
 const char *wpe_conv_place(const WpeConv *c)
@@ -12188,10 +12219,29 @@ void wpe_conv_set_read(WpeConv *c, const char *source)
    bounded by bytes (wpe_ai_session_window), not by this count. */
 #define WS_SESS_MAX 200
 
-/** conv_empty - Forget the turns, the resume word and the flags of a conversation; its place and holders stay. */
+/**
+ * wpe_conv_spill_of_use - Where the long results of the conversation in use are numbered.
+ * @id: receives the number of the folder they are kept in.
+ * Return: the counter, or NULL when no conversation is in use (nothing is then kept).
+ */
+long *wpe_conv_spill_of_use(int *id)
+{
+ static int ids;
+ if (!ws_use_conv) return NULL;
+ if (!ws_use_conv->spill_id) ws_use_conv->spill_id = ++ids;
+ *id = ws_use_conv->spill_id;
+ return &ws_use_conv->spill_count;
+}
+
+/** conv_empty - Forget the turns, the resume word, the flags, the grants, the long results and the state of a
+ *  conversation; its place and holders stay. */
 static void conv_empty(WpeConv *c)
 {
  int i;
+ ws_grants_clear(c);
+ if (c->spill_id) wpe_ai_spill_forget(&c->spill_count, c->spill_id);
+ if (c->taint) wpe_ai_taint_free(c->taint);
+ c->taint = NULL;
  free(c->cli); c->cli = NULL;
  for (i = 0; i < c->n; i++) free(c->content[i]);
  free(c->role); free(c->content);
@@ -12580,6 +12630,18 @@ WpeConv *wpe_conv_open(FENSTER *f)
  return c;
 }
 
+/**
+ * wpe_conv_taint - What this conversation read, the a and the y's of the user: the state that is its own.
+ * @c: the conversation.
+ * Return: the state, made when it had none; NULL out of memory or for no conversation.
+ */
+WpeAiTaint *wpe_conv_taint(WpeConv *c)
+{
+ if (!c) return NULL;
+ if (!c->taint) c->taint = wpe_ai_taint_new();
+ return c->taint;
+}
+
 /** wpe_conv_hold - One more holder for a conversation already held. */
 void wpe_conv_hold(WpeConv *c)
 {
@@ -12667,9 +12729,7 @@ void wpe_conv_save(WpeConv *c, FENSTER *f)
 void wpe_conv_reset(WpeConv *c)
 {
  if (!c) return;
- conv_empty(c);
- wpe_ai_spill_clear();                   /* the long results the model could read back go with the conversation */
- ws_grants_clear();                      /* a granted folder lasts as long as the conversation */
+ conv_empty(c);                         /* the long results the model could read back and the folders granted go with it */
  if (ws_cli_owner == c) wpe_conv_arm_cli(c);
  wpe_write_own_remove(WPE_OWN_STATE, WS_SESSION_SUB, c->leaf);
  wpe_ai_trace("session reset");

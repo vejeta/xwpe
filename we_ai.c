@@ -360,6 +360,7 @@ struct wpe_ai_capture {
  int    timer;             /* the deadline on the loop, or WPE_TIMER_NONE       */
  int    tail;              /* keep the LAST bytes (a ring), not the first       */
  int    keep_all;          /* a tool's run: keep its head, its tail and a spill */
+ WpeConv *conv;            /* keep_all: the conversation that started it; its long output is kept for that one */
  char  *all;               /* keep_all: the first bytes, up to the spill bound  */
  size_t all_len;           /* bytes in all                                      */
  size_t all_cap;           /* bytes all has room for                            */
@@ -448,36 +449,34 @@ static void ai_capture_store_tail(struct wpe_ai_capture *c, const char *buf, siz
 #define AI_SPILL_WINDOW_LINES WPE_AI_READ_LINES
 /* Where the kept results live below the state folder: one folder per editor
  * run, one numbered file per cut result. */
-#define AI_SPILL_SUB_FMT  "ai-tool-results/s%ld"
+#define AI_SPILL_SUB_FMT  "ai-tool-results/s%ld-%d"
 #define AI_SPILL_LEAF_FMT "%ld.txt"
 
-/** The numbers handed out to this run's kept results; the last one is the count. */
-static long ai_spill_count;
-
 /**
- * ai_spill_names - The folder that holds this run's kept results and the file name of one of them.
- * @n: the result's number (0 when only the folder is wanted);
+ * ai_spill_names - The folder that holds a conversation's kept results and the file name of one of them.
+ * @id: the conversation's number for it; @n: the result's number (0 when only the folder is wanted);
  * @sub/@subsz: receive the folder's name below the state folder (one per
- * editor run, so two editors never share a number);
+ * editor run and conversation, so two editors never share a number and one
+ * folder's results are not another's);
  * @leaf/@leafsz: receive the file's name.
  * Return: 0, or -1 when a name did not fit (nothing is then kept or read).
  */
-static int ai_spill_names(long n, char *sub, size_t subsz, char *leaf, size_t leafsz)
+static int ai_spill_names(int id, long n, char *sub, size_t subsz, char *leaf, size_t leafsz)
 {
- if (wpe_fmt_whole(sub, subsz, AI_SPILL_SUB_FMT, (long)getpid()) != WPE_FMT_OK) return -1;
+ if (wpe_fmt_whole(sub, subsz, AI_SPILL_SUB_FMT, (long)getpid(), id) != WPE_FMT_OK) return -1;
  if (wpe_fmt_whole(leaf, leafsz, AI_SPILL_LEAF_FMT, n) != WPE_FMT_OK) return -1;
  return 0;
 }
 
 /**
- * ai_spill_remove - Take kept result number @n away.
- * @n: its number.
+ * ai_spill_remove - Take kept result number @n of a conversation away.
+ * @id: the conversation's number for its results; @n: the result's number.
  */
-static void ai_spill_remove(long n)
+static void ai_spill_remove(int id, long n)
 {
  char sub[WPE_NAME_MAX], leaf[WPE_NAME_MAX];
  if (n < 1) return;
- if (ai_spill_names(n, sub, sizeof sub, leaf, sizeof leaf) != 0) return;
+ if (ai_spill_names(id, n, sub, sizeof sub, leaf, sizeof leaf) != 0) return;
  wpe_write_own_remove(WPE_OWN_STATE, sub, leaf);
 }
 
@@ -496,11 +495,15 @@ static long ai_spill_write(const char *bytes, size_t len)
 {
  char sub[WPE_NAME_MAX], leaf[WPE_NAME_MAX];
  WpeWriteOutcome o;
- long n = ai_spill_count + 1;
- if (ai_spill_names(n, sub, sizeof sub, leaf, sizeof leaf) != 0) return 0;
+ int id;
+ long *count = wpe_conv_spill_of_use(&id);
+ long n;
+ if (!count) return 0;                      /* no conversation speaks for this step: nothing is kept */
+ n = *count + 1;
+ if (ai_spill_names(id, n, sub, sizeof sub, leaf, sizeof leaf) != 0) return 0;
  if (wpe_write_own_bytes(WPE_OWN_STATE, sub, leaf, bytes, len, &o) != 0) return 0;
- ai_spill_count = n;
- ai_spill_remove(n - WPE_AI_SPILL_MAX_FILES);
+ *count = n;
+ ai_spill_remove(id, n - WPE_AI_SPILL_MAX_FILES);
  return n;
 }
 
@@ -510,8 +513,11 @@ char *wpe_ai_spill_read(long n, size_t *len)
  WpeOwnDir d;
  WpeWriteOutcome wo;
  WpeReadOutcome ro;
- if (n < 1 || n > ai_spill_count || n <= ai_spill_count - WPE_AI_SPILL_MAX_FILES) return NULL;
- if (ai_spill_names(n, sub, sizeof sub, leaf, sizeof leaf) != 0) return NULL;
+ int id;
+ long *count = wpe_conv_spill_of_use(&id);
+ if (!count) return NULL;
+ if (n < 1 || n > *count || n <= *count - WPE_AI_SPILL_MAX_FILES) return NULL;
+ if (ai_spill_names(id, n, sub, sizeof sub, leaf, sizeof leaf) != 0) return NULL;
  if (wpe_own_dir(WPE_OWN_STATE, sub, WPE_OWN_LOOK, &d, &wo) != 0) return NULL;
  if (wpe_path_join(path, sizeof path, d.path, leaf) != 0) return NULL;
  return wpe_path_read_judged(path, WPE_AI_SPILL_BYTES_MAX, WPE_READ_CUT, len, &ro);
@@ -519,17 +525,20 @@ char *wpe_ai_spill_read(long n, size_t *len)
 
 long wpe_ai_spill_count(void)
 {
- return ai_spill_count;
+ int id;
+ long *count = wpe_conv_spill_of_use(&id);
+ return count ? *count : 0;
 }
 
-void wpe_ai_spill_clear(void)
+/** wpe_ai_spill_forget - Take away every long result a conversation kept and start its numbering again. */
+void wpe_ai_spill_forget(long *count, int id)
 {
  char sub[WPE_NAME_MAX], leaf[WPE_NAME_MAX];
  long n;
- for (n = ai_spill_count - WPE_AI_SPILL_MAX_FILES + 1; n <= ai_spill_count; n++)
-  ai_spill_remove(n);
- ai_spill_count = 0;
- if (ai_spill_names(0, sub, sizeof sub, leaf, sizeof leaf) != 0) return;
+ for (n = *count - WPE_AI_SPILL_MAX_FILES + 1; n <= *count; n++)
+  ai_spill_remove(id, n);
+ *count = 0;
+ if (ai_spill_names(id, 0, sub, sizeof sub, leaf, sizeof leaf) != 0) return;
  wpe_write_own_remove_dir(WPE_OWN_STATE, sub);
 }
 
@@ -645,9 +654,12 @@ static char *ai_keep_result(struct wpe_ai_capture *c)
  char note[AI_SPILL_NOTE_ROOM], *out;
  size_t nl, at = 0;
  long spill;
+ WpeConv *was;
  if (c->total <= WPE_AI_TOOL_OUT_MAX) return wpe_fmt_dup_bytes(c->all, c->all_len);   /* a command that printed nothing has no buffer */
  if (c->all_len < AI_KEEP_HEAD || c->ring_len < AI_KEEP_TAIL) return NULL;
+ was = wpe_conv_use(c->conv);                /* the long output belongs to the conversation that ran the command */
  spill = ai_spill_write(c->all, c->all_len);
+ (void)wpe_conv_use(was);
  ai_keep_note(c, spill, note);
  nl = strlen(note);
  out = malloc(AI_KEEP_HEAD + nl + c->ring_len + 1);
@@ -965,6 +977,7 @@ static struct wpe_ai_capture *ai_capture_new_keeping(int timeout_s)
   return NULL;
  }
  c->keep_all = 1;
+ c->conv = wpe_conv_in_use();
  return c;
 }
 

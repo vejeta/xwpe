@@ -324,13 +324,11 @@ char *wpe_ai_tool_result_mark_cut(char *result, size_t len);
  * WPE_AI_SPILL_MAX_FILES are kept; Clear conversation takes them all away. */
 #define WPE_AI_SPILL_BYTES_MAX (4 * 1024 * 1024)
 #define WPE_AI_SPILL_MAX_FILES 200
-/* The kept result number @n of this run (malloc'd, @len bytes), NULL when there is none
- * by that number: a model can only read what this run kept, never a path. */
+/* The kept result number @n of the conversation in use (malloc'd, @len bytes), NULL when there is none
+ * by that number: a model can only read what its own folder's conversation kept, never a path. */
 char *wpe_ai_spill_read(long n, size_t *len);
-/* How many results this run has kept (the number of the last one). */
+/* How many results the conversation in use has kept (the number of the last one). */
 long  wpe_ai_spill_count(void);
-/* Take this run's kept results away (Clear conversation). */
-void  wpe_ai_spill_clear(void);
 /* Single-quote one argument for /bin/sh -c, so a path with a space or a
  * quote in it reaches a command as the one argument it is. */
 void  wpe_ai_shell_quote(char *dst, size_t sz, const char *src);
@@ -1049,6 +1047,17 @@ typedef struct WpeConv WpeConv;
 /* The conversation of this window's folder or project, loaded from its file when it was not in memory, and held for
    the caller.  NULL when its place does not fit or every one of the six slots is held. */
 WpeConv *wpe_conv_open(struct FNST *f);
+/* The tools that run from here speak for this conversation: the folders granted for reading and the long results kept for
+   the model are its own, so another folder's run or chat never reads them.  Returns the one that was in use, to put back. */
+WpeConv *wpe_conv_use(WpeConv *c);
+/* The conversation in use now (NULL when none). */
+WpeConv *wpe_conv_in_use(void);
+/* What the conversation read, the a and the y's of the user: the state that is its own (made when it had none). */
+struct WpeAiTaint *wpe_conv_taint(WpeConv *c);
+/* Where the long results of the conversation in use are numbered (NULL: none in use, nothing is kept) and the number of
+   their folder; and the clearing of one conversation's. */
+long *wpe_conv_spill_of_use(int *id);
+void  wpe_ai_spill_forget(long *count, int id);
 /* One more holder for a conversation already held (a queued question keeps its folder's talk until it starts). */
 void  wpe_conv_hold(WpeConv *c);
 /* The holder is done; the conversation stays in memory until its slot is needed (the oldest at rest goes first). */

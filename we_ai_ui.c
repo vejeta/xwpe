@@ -517,18 +517,29 @@ static WpeAiTaint *g_taint_chat, *g_taint_task, *g_taint_host;
    started with, whatever the web switch says afterwards, so its Bash asks until the session ends. */
 static int g_host_net_open;
 
-/** ai_taint_use_chat - The chat's conversation speaks from here on. */
+/* The conversation the chat pane holds: opened for the window the chat was asked from.  A chat opened in another
+   folder's window while a run goes on holds its own, never the run's. */
+static WpeConv *g_chat_conv;
+
+/** ai_taint_use_chat - The chat's conversation speaks from here on: its state, its granted folders, its long results. */
 static void ai_taint_use_chat(void)
 {
+ if (!g_taint_chat) g_taint_chat = wpe_conv_taint(g_chat_conv);
  if (!g_taint_chat) g_taint_chat = wpe_ai_taint_new();
  wpe_ai_taint_use(g_taint_chat);
+ (void)wpe_conv_use(g_chat_conv);
 }
 
-/* One state for each folder's conversation (wpe_conv_place): what it read, the a and the y's of the user are that
-   conversation's, so another folder's starts its own and a run in one folder keeps its state while the chat of another
-   is opened (the run holds its own pointer to it). */
-#define AI_TAINT_PLACES 6
-static struct { char place[WPE_PATH_SIZE]; WpeAiTaint *state; } g_taint_places[AI_TAINT_PLACES];
+/** ai_taint_use_host - The hosted engine's own conversation speaks: it has no folder's granted folders or kept results. */
+static void ai_taint_use_host(void)
+{
+ wpe_ai_taint_use(g_taint_host);
+ (void)wpe_conv_use(NULL);
+}
+
+/* The state of each folder's conversation is the conversation's own (wpe_conv_taint): what it read, the a and the y's
+   of the user are that conversation's, so another folder's starts its own and a run in one folder keeps its state
+   while the chat of another is opened (the run holds its own pointer to it, and its conversation). */
 /* The task state is the chat's when the run is the session's conversation (the agent: it is sent the session's
    turns), and its own when it is a plan.  Only an own state is freed with the task. */
 static int g_taint_task_own;
@@ -543,36 +554,11 @@ static void ai_taint_drop_task(void)
 
 /** ai_taint_follow_session - The conversation just loaded is the one the chat's state is about: another folder's is not.
  *  Call right after wpe_conv_open; the chat's state then speaks. */
-static void ai_taint_follow_session(const WpeConv *c)
+static void ai_taint_follow_session(WpeConv *c)
 {
- const char *place = wpe_conv_place(c);
- int i, slot = -1;
-
- for (i = 0; i < AI_TAINT_PLACES && slot < 0; i++)
-  if (g_taint_places[i].state && !strcmp(g_taint_places[i].place, place)) slot = i;
- for (i = 0; i < AI_TAINT_PLACES && slot < 0; i++)
-  if (!g_taint_places[i].state) slot = i;
- for (i = 0; i < AI_TAINT_PLACES && slot < 0; i++)      /* all kept: let one go that no run holds */
-  if (g_taint_places[i].state != g_taint_task && g_taint_places[i].state != g_taint_chat) slot = i;
- if (slot < 0) slot = 0;
- if (!g_taint_places[slot].state || strcmp(g_taint_places[slot].place, place) != 0) {
-  if (g_taint_places[slot].state != g_taint_task) wpe_ai_taint_free(g_taint_places[slot].state);
-  g_taint_places[slot].state = wpe_ai_taint_new();   /* nothing of another conversation: not its read, its a, its y's */
-  (void)WPE_FMT_SHOWN(g_taint_places[slot].place, "%s", place);
- }
- g_taint_chat = g_taint_places[slot].state;
+ g_taint_chat = wpe_conv_taint(c);        /* the conversation's own: nothing of another one's read, a or y's */
  ai_taint_use_chat();
  wpe_ai_taint_read(wpe_conv_read(c));     /* and what this one had read, saved with it */
-}
-
-/** ai_taint_state_for - The state kept for a folder's conversation, or NULL when none is kept. */
-static WpeAiTaint *ai_taint_state_for(const char *place)
-{
- int i;
-
- for (i = 0; i < AI_TAINT_PLACES; i++)
-  if (g_taint_places[i].state && !strcmp(g_taint_places[i].place, place)) return g_taint_places[i].state;
- return NULL;
 }
 
 /** ai_taint_new_task - A plan begins: it has read nothing, being sent no history; @goal is what the user typed for it. */
@@ -592,7 +578,7 @@ static void ai_taint_new_task(const char *goal)
  * The mark follows the text, and the run is sent the session's last turns, so it is the same conversation as the chat:
  * the same state, with what was read, the a and every y, which last for the conversation and not for a task.
  */
-static void ai_taint_agent_begins(const WpeConv *c, const char *goal)
+static void ai_taint_agent_begins(WpeConv *c, const char *goal)
 {
  ai_taint_drop_task();
  ai_taint_follow_session(c);
@@ -612,7 +598,7 @@ static void ai_taint_task_ends_into_session(WpeConv *c)
 {
  char source[WPE_AI_TAINT_SOURCE_MAX];
  const char *known;
- WpeAiTaint *kept = ai_taint_state_for(wpe_conv_place(c));   /* the state of the folder the run began in, never the chat's now */
+ WpeAiTaint *kept = wpe_conv_taint(c);   /* the state of the folder the run began in, never the chat's now */
 
  memset(source, 0, sizeof source);
  if (g_taint_task && g_taint_task_own) {
@@ -627,10 +613,6 @@ static void ai_taint_task_ends_into_session(WpeConv *c)
  }
  ai_taint_use_chat();
 }
-
-/* The conversation the chat pane holds: opened for the window the chat was asked from, given back when the pane closes.
-   A chat opened in another folder's window while a run goes on holds its own, never the run's. */
-static WpeConv *g_chat_conv;
 
 /** ai_chat_hold_conversation - The chat is asked from @f: it holds that folder's conversation, and the chat's state is its. */
 static void ai_chat_hold_conversation(FENSTER *f)
@@ -3977,6 +3959,16 @@ static int ai_status_commands_open(void)
         (wpe_ai_host_active() && wpe_ai_taint_all_commands_of(g_taint_host));
 }
 
+/** ai_chat_grant_count - How many folders the chat's conversation has opened for reading (what the header and the menu say). */
+static int ai_chat_grant_count(void)
+{
+ WpeConv *was = wpe_conv_use(g_chat_conv);
+ int n = wpe_ai_scope_grant_count();
+
+ (void)wpe_conv_use(was);
+ return n;
+}
+
 static void ai_status_text(char *buf, size_t n)
 {
  const char *be = wpe_ai_backend_name(e_ai_backend);
@@ -3984,7 +3976,7 @@ static void ai_status_text(char *buf, size_t n)
  const char *model = (e_ai_model && *e_ai_model) ? e_ai_model : "(default)";
  const char *word = wpe_contain_word(ai_engine_in_use());
  char reads[AI_STATUS_READS_MAX], ctx[AI_STATUS_CTX_MAX];
- int grants = wpe_ai_scope_grant_count();
+ int grants = ai_chat_grant_count();
  reads[0] = '\0';
  ai_status_ctx_text(ctx, sizeof ctx);
  if (grants > 0)
@@ -11515,7 +11507,9 @@ static void ai_op_free(ai_async_op *op)
  ai_live_cancel_probe(op);
  if (op->free_ud && op->ud) op->free_ud(op->ud);
  if (op->conv && !op->conv_saved && e_window_is_open(op->cn, op->f))
-  wpe_conv_save(op->conv, op->f);                /* a run that ended without its wrap-up still keeps its goal and what it said */
+  wpe_conv_save(op->conv, op->f);
+ if (op->conv && g_taint_task && !g_taint_task_own && g_taint_task == wpe_conv_taint(op->conv))
+  g_taint_task = NULL;                           /* the run's alias of its conversation's state: the conversation may be let go now */                /* a run that ended without its wrap-up still keeps its goal and what it said */
  wpe_conv_close(op->conv);
  ai_ml_free(&op->ml);
  wpe_ai_ledger_free(&op->ledger);
@@ -22079,6 +22073,7 @@ static enum ai_tool_step ai_agent_run_tool(ai_async_op *op, const char *tool, co
 {
  FENSTER *f = op->f;
  wpe_ai_taint_use(g_taint_task);   /* what a tool of this task reads or asks is about this task's conversation */
+ (void)wpe_conv_use(op->conv);     /* and its granted folders and long results are the run's folder's */
  if (ai_tool_is_shell_readonly(tool)) return ai_tool_run_readonly(f, AI_LEAD_AGENT, tool, arg, text);
  if (ai_tool_is_read(tool)) return ai_step_result(text, ai_tool_run_read(f, tool, arg));
  if (!strcmp(tool, AI_TOOL_RUN_COMMAND)) return ai_agent_tool_run_command(f, arg, text);
@@ -24319,7 +24314,7 @@ static void ai_taint_new_host_session(void)
 {
  wpe_ai_taint_free(g_taint_host);
  g_taint_host = wpe_ai_taint_new();
- wpe_ai_taint_use(g_taint_host);
+ ai_taint_use_host();
  host_calls_forget();
 }
 
@@ -24331,7 +24326,7 @@ static void host_call_remember(const char *id, const char *command)
  for (i = 0; i < g_host_ncalls; i++)
   if (!strcmp(g_host_calls[i].id, id)) return;
  if (g_host_ncalls >= HOST_CALLS_MAX || !(g_host_calls[g_host_ncalls].command = strdup(command))) {
-  wpe_ai_taint_use(g_taint_host);           /* no room to wait for its result: its output counts as read at once */
+  ai_taint_use_host();           /* no room to wait for its result: its output counts as read at once */
   ai_taint_note_command(command);
   return;
  }
@@ -24354,7 +24349,7 @@ static void host_ev_tool_result(const char *id, void *ud)
  (void)ud;
  for (i = 0; i < g_host_ncalls; i++) {
   if (strcmp(g_host_calls[i].id, id)) continue;
-  wpe_ai_taint_use(g_taint_host);
+  ai_taint_use_host();
   ai_taint_note_command(g_host_calls[i].command);
   free(g_host_calls[i].command);
   g_host_calls[i] = g_host_calls[--g_host_ncalls];
@@ -24370,7 +24365,7 @@ static void host_ev_text(const char *text, void *ud)
 static void host_ev_tool(const char *tool, const char *arg, void *ud)
 {
  char l[720];
- wpe_ai_taint_use(g_taint_host);
+ ai_taint_use_host();
  if (!strcmp(tool, HOST_TOOL_BASH) && g_host_cur_id[0])       /* its output is not a read before its result */
   host_call_remember(g_host_cur_id, arg ? arg : "");
  else
@@ -25787,7 +25782,7 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
 
  if (tool && !strcmp(tool, HOST_TOOL_BASH) && act && act->tool_use_id)
   host_call_remember(act->tool_use_id, shown);   /* asked without a report: its output is a read at its result */
- wpe_ai_taint_use(g_taint_host);      /* the engine's own conversation speaks here, whatever the chat read */
+ ai_taint_use_host();      /* the engine's own conversation speaks here, whatever the chat read */
  /* The web switch decides before the dial does.  The dial asks at two of its
     three positions, so at `auto` a host task would have reached the network
     with the switch off and nothing on screen; refusing here makes the switch
@@ -25848,7 +25843,7 @@ static void host_ev_written(const char *path, const char *sha, void *ud)
  FENSTER *f = ud;
  char place[WPE_PATH_RESOLVED_MAX];
  wpe_ai_loop_note_write(&g_host_loop);
- wpe_ai_taint_use(g_taint_host);
+ ai_taint_use_host();
  if (!host_write_place(f, HOST_TOOL_WRITE, path, place, sizeof place)) {
   host_say_unplaced_edit(f, path);
   return;
@@ -26239,7 +26234,7 @@ int e_ai_host(FENSTER *f)
   wpe_ai_trace("host start policy=%s adapter=%d", wpe_ai_policy_name(e_ai_policy), e_ai_host_adapter);
  }
  host_echo_task(f, task);
- wpe_ai_taint_use(g_taint_host);
+ ai_taint_use_host();
  wpe_ai_taint_typed_add(task);      /* the engine's session is one conversation: what it read stays read until it ends */
  if (wpe_host_send(g_host, task) != 0) {
   host_end_after_exit("[agent] send failed - session ended");
@@ -26341,16 +26336,22 @@ static int e_ai_menu_divider(FENSTER *f) { (void)f; return 0; }
 static int e_ai_menu_read_folders(FENSTER *f)
 {
  const char *labels[WPE_AI_GRANTS_MAX];
+ WpeConv *conv = g_chat_conv, *was = wpe_conv_use(conv);   /* the folders of the conversation the menu speaks for */
  int n = wpe_ai_scope_grant_count(), i, sel;
  if (n > WPE_AI_GRANTS_MAX) n = WPE_AI_GRANTS_MAX;
- if (n <= 0) return 0;
+ if (n <= 0) {
+  (void)wpe_conv_use(was);
+  return 0;
+ }
  for (i = 0; i < n; i++)
   labels[i] = wpe_ai_scope_grant_at(i);       /* the folder itself, at its own length */
  sel = e_ai_pick(f, AI_GRANT_PICK_TITLE, labels, n, 0, AI_PICKER_NO_FIELD, 1);
- if (sel < 0) return 0;
- wpe_ai_trace("agent read folder withdrawn %s", labels[sel]);
- wpe_ai_scope_grant_withdraw(sel);
- wpe_ai_flash(f, AI_GRANT_WITHDRAWN_FLASH);
+ if (sel >= 0) {
+  wpe_ai_trace("agent read folder withdrawn %s", labels[sel]);
+  wpe_ai_scope_grant_withdraw(sel);
+  wpe_ai_flash(f, AI_GRANT_WITHDRAWN_FLASH);
+ }
+ (void)wpe_conv_use(was);
  return 0;
 }
 
@@ -26469,7 +26470,7 @@ static int ai_menu_row_key(const struct ai_menu_row *r)
  */
 static int ai_menu_row_shown(const struct ai_menu_row *r)
 {
- if (r->fkt == e_ai_menu_read_folders) return wpe_ai_scope_grant_count() > 0;
+ if (r->fkt == e_ai_menu_read_folders) return ai_chat_grant_count() > 0;
  if (r->fkt == e_ai_menu_keep_waiting) return ai_live_keep_offered();
  if (r->fkt == e_ai_menu_retry_shorter) return ai_live_retry_offered();
  if (r->fkt == e_ai_menu_open_question) return ai_question_waits();
@@ -26537,7 +26538,7 @@ static int e_ai_menu_items(OPTK *it)
 
  snprintf(perm_row, sizeof perm_row, "Permissions: %s",
           wpe_ai_policy_name(e_ai_policy));
- snprintf(grants_row, sizeof grants_row, "Read folders: %d", wpe_ai_scope_grant_count());
+ snprintf(grants_row, sizeof grants_row, "Read folders: %d", ai_chat_grant_count());
  for (i = 0; i < AI_MENU_NROWS; i++) {
   const char *name = ai_menu_rows[i].name;
   char code[12];

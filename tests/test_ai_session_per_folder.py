@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_trace, wait_until
+from wpe_driver import WpeSession, ALT, wait_trace, wait_until, wait_screen
 
 pytestmark = requires("enable-ai")
 
@@ -236,6 +236,102 @@ def test_esc_while_the_run_waits_behind_another_still_keeps_the_goal(tmp_path):
     kept = _sessions(tmp_path)
     in_a = [text for place, text in kept.items() if str(a) in place]
     assert in_a and GOAL_A in in_a[0], "a cancelled run lost its goal: %r" % kept
+
+
+def _outside(tmp_path):
+    """A folder beside the workspaces with two files in it, for reads that go outside them."""
+    out = tmp_path / "outside"
+    out.mkdir()
+    (out / "x.txt").write_text("the first outside file\n")
+    (out / "y.txt").write_text("the second outside file\n")
+    return out
+
+
+# @scenario SC-ai-session-6
+def test_a_folder_opened_for_reading_in_one_folder_is_not_open_in_another(tmp_path):
+    """A run in A reads outside its workspace and the user opens that folder ("f this folder").  The chat of folder B
+    reads a file of the same outside folder: it asks, because the folder was opened for A's conversation only."""
+    a, b = _two_folders(tmp_path)
+    out = _outside(tmp_path)
+    srv = Stand([text_turn("TOOL read_file %s" % (out / "x.txt")), Held([_chunk({"content": "working\n"})]),
+                 text_turn("TOOL read_file %s" % (out / "y.txt")), text_turn(ANSWER_B)])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            _agent(s, GOAL_A)
+            assert wait_screen(s, "f this folder", POLL_S), "no read box in A:\n" + "\n".join(s.display())
+            s.key("f", delay=0.8)
+            assert wait_until(s, lambda: len(srv.bodies) >= 2, POLL_S), "the run never went on"
+            _chat_in_other_folder(s, ASK_B)
+            srv.release.set()
+            assert wait_screen(s, "f this folder", POLL_S), \
+                "B read the folder A opened without being asked:\n" + "\n".join(s.display())
+            s.key("n", delay=0.5)
+    finally:
+        srv.stop()
+    assert any("the second outside file" in json.dumps(body) for body in srv.bodies) is False, \
+        "the second file was read for B without a question"
+
+
+# @scenario SC-ai-session-7
+def test_the_long_result_of_one_folders_command_is_not_readable_from_another(tmp_path):
+    a, b = _two_folders(tmp_path)
+    srv = Stand([text_turn("TOOL run_command seq 1 40000"), Held([_chunk({"content": "working\n"})]),
+                 text_turn("TOOL read_result 1:5-6"), text_turn(ANSWER_B)])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            _agent(s, GOAL_A)
+            assert wait_until(s, lambda: len(srv.bodies) >= 2, POLL_S), "the run never went on"
+            _chat_in_other_folder(s, ASK_B)
+            srv.release.set()
+            assert wait_until(s, lambda: len(srv.bodies) >= 4, POLL_S), "B's chat never read its result"
+    finally:
+        srv.stop()
+    last = json.dumps(srv.bodies[-1])
+    assert "has no kept result number 1" in last, last[-400:]
+
+
+# @scenario SC-ai-session-8
+def test_a_plan_in_one_folder_keeps_its_own_folders_talk(tmp_path):
+    a, b = _two_folders(tmp_path)
+    srv = Stand([Held([_chunk({"content": "working\n"})]), text_turn(ANSWER_B)])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            s.key(ALT.AI)
+            s.key("f")
+            s._drain(0.5)
+            s.key(GOAL_A)
+            s.key("\r", delay=1.0)
+            assert wait_until(s, srv.seen.is_set, POLL_S), "the plan never asked the server"
+            _chat_in_other_folder(s, ASK_B)
+            srv.release.set()
+            assert wait_until(s, _kept(tmp_path, b, ANSWER_B), POLL_S), "B's talk was never kept"
+    finally:
+        srv.stop()
+    kept = _sessions(tmp_path)
+    in_a = [text for place, text in kept.items() if str(a) in place]
+    assert in_a and GOAL_A in in_a[0] and ASK_B not in in_a[0], kept
+
+
+# @scenario SC-ai-session-9
+def test_quitting_in_the_middle_of_a_run_keeps_its_goal_in_its_own_folder(tmp_path):
+    a, b = _two_folders(tmp_path)
+    srv = Stand([Held([_chunk({"content": "working\n"})])])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            _agent(s, GOAL_A)
+            assert wait_until(s, srv.seen.is_set, POLL_S), "the run never asked the server"
+            s.key("\033x", delay=1.0)             # Alt-X: quit the editor in the middle of the run
+            s.ended_within(POLL_S)
+    finally:
+        srv.stop()
+    kept = _sessions(tmp_path)
+    in_a = [text for place, text in kept.items() if str(a) in place]
+    assert in_a and GOAL_A in in_a[0], "quitting in the middle lost the run's goal: %r" % kept
+    assert not [p for p in kept if str(b) in p and GOAL_A in kept[p]], kept
 
 
 # @scenario SC-ai-session-5
