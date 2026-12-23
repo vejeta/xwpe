@@ -200,6 +200,14 @@ static int taint_join_dir(const char *dir, const char *rel, char *out, size_t n)
 
 static void taint_read_line(const char *text, TaintLine *line);
 
+/** taint_is_c_option - Is @word the option that gives a shell its line: -c, or a bundle that ends in it (-lc, -ec, -xc)? */
+static int taint_is_c_option(const char *word)
+{
+ size_t len = strlen(word);
+
+ return len >= 2 && word[0] == '-' && word[1] != '-' && word[len - 1] == 'c';
+}
+
 /** taint_read_inner - Read the line a shell was given with -c as more words of @line (a line that does not fit is not read whole). */
 static void taint_read_inner(const char *inner, TaintLine *line)
 {
@@ -236,11 +244,12 @@ static void taint_read_inner(const char *inner, TaintLine *line)
 static void taint_read_line(const char *text, TaintLine *line)
 {
  const char *p = text;
- char dir[TAINT_PATH_MAX];
- int out_next = 0, tee = 0, cd_next = 0, dir_unknown = 0;
+ char dir[TAINT_PATH_MAX], outer_dir[TAINT_PATH_MAX];
+ int out_next = 0, tee = 0, cd_next = 0, dir_unknown = 0, outer_unknown = 0, inside = 0;
 
  memset(line, 0, sizeof *line);
  memset(dir, 0, sizeof dir);
+ memset(outer_dir, 0, sizeof outer_dir);
  while (p && *p && line->n < TAINT_WORDS_MAX) {
   TaintWord *w = &line->w[line->n];
   char buf[TAINT_PATH_MAX], next[TAINT_PATH_MAX];
@@ -261,6 +270,15 @@ static void taint_read_line(const char *text, TaintLine *line)
    continue;
   }
   if (strchr(TAINT_SHELL_OPERATORS, *p)) {          /* a new command begins: tee and cd no longer apply */
+   if (*p == '(') {                                 /* a cd inside the brackets ends with them */
+    (void)WPE_FMT_SHOWN(outer_dir, "%s", dir);
+    outer_unknown = dir_unknown;
+    inside++;
+   } else if (*p == ')' && inside > 0) {
+    (void)WPE_FMT_SHOWN(dir, "%s", outer_dir);
+    dir_unknown = outer_unknown;
+    inside--;
+   }
    tee = 0;
    cd_next = 0;
    p++;
@@ -271,7 +289,7 @@ static void taint_read_line(const char *text, TaintLine *line)
    continue;
   }
   if (!buf[0]) continue;
-  if (line->n > 0 && !strcmp(line->w[line->n - 1].text, "-c") && strpbrk(buf, " \t;|&<>$`")) {
+  if (line->n > 0 && taint_is_c_option(line->w[line->n - 1].text) && strpbrk(buf, " \t;|&<>$`")) {
    taint_read_inner(buf, line);               /* sh -c 'LINE': the words of LINE are the command's words */
    continue;
   }
@@ -741,7 +759,7 @@ static int taint_download_typed(const char *command)
  TaintLine *line = malloc(sizeof *line);
  const char *const *flags, *const *values;
  const char *url = NULL;
- int i, ok = 0, is_curl;
+ int i, ok = 0, is_curl, outputs = 0;
 
  if (!line) return 0;
  taint_read_line(command, line);
@@ -752,19 +770,39 @@ static int taint_download_typed(const char *command)
  if (!is_curl && strcmp(line->w[0].text, "wget")) goto done;
  flags = is_curl ? taint_curl_flags : taint_wget_flags;
  values = is_curl ? taint_curl_values : taint_wget_values;
- for (i = 1; i < line->n; i++) {
+ /* Read left to right, one shape: flags from the list, one address, and at most one output name (-o NAME), where the
+    name is not empty and does not look like an option.  An option's value is taken by stepping over it, so a value
+    that looks like an option (-o -o E) is no way to hide a second address. */
+ for (i = 1; i < line->n;) {
   const char *w = line->w[i].text;
 
-  if (i > 1 && (taint_listed(values, line->w[i - 1].text))) continue;      /* the value of -o or -m */
-  if (line->w[i].output) continue;
-  if (!strcmp(w, "-X") && i + 1 < line->n && !strcmp(line->w[i + 1].text, "GET")) { i++; continue; }
-  if (taint_listed(values, w)) continue;
+  if (taint_listed(values, w)) {
+   const char *value = i + 1 < line->n ? line->w[i + 1].text : "";
+
+   if (!value[0] || value[0] == '-') goto done;
+   if (!strcmp(w, "-o") || !strcmp(w, "--output") || !strcmp(w, "-O") || !strcmp(w, "--output-document")) {
+    if (outputs++) goto done;                                                 /* at most one output name */
+   }
+   i += 2;
+   continue;
+  }
+  if (!strcmp(w, "-X")) {
+   if (i + 1 >= line->n || strcmp(line->w[i + 1].text, "GET") != 0) goto done;
+   i += 2;
+   continue;
+  }
+  if (line->w[i].output) {                                                    /* a redirect's target */
+   i++;
+   continue;
+  }
   if (w[0] == '-') {
    if (!taint_listed(flags, w)) goto done;                                    /* it may send something: ask */
+   i++;
    continue;
   }
   if (url) goto done;                                                         /* one address only */
   url = w;
+  i++;
  }
  ok = url && strstr(url, TAINT_SCHEME_SEP) && wpe_ai_taint_typed(url);
 done:
