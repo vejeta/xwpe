@@ -121,7 +121,9 @@ Bugs fixed in 1.6.x:
   bytes ready and at least every tenth of a second, and the same paste takes
   about 4. One Ctrl-U takes the whole paste back (it took one letter a key),
   and Ctrl-R puts it again. The text, its line breaks and the cursor are the
-  same. Rows: tests/test_paste_crlf.py.
+  same. Text pasted into a program file goes in as it is: its lines are no
+  longer indented a second time on top of their own indent, and its Tabs stay
+  Tabs. Rows: tests/test_paste_crlf.py.
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.

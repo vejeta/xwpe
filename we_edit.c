@@ -2093,13 +2093,27 @@ static void e_paint_say_keys_lost(int count)
 /**
  * e_paint_paste_streaming - Is a terminal paste still arriving?
  *
- * Only the terminal says so; X11 and Wayland deliver a paste as keys.
+ * Only the terminal says so, in the bytes between its paste marks.  X11 and
+ * Wayland put the clipboard into the window at once (Ctrl-V), so nothing
+ * streams there and each paste is one step already.
  */
 static int e_paint_paste_streaming(void)
 {
  extern int g_bracketed_paste;
 
  return(g_bracketed_paste);
+}
+
+/**
+ * e_paste_text_streams - Is the key being handled a byte of a terminal paste?
+ *
+ * Both states count: the readers' flag, and the decoder's own, which a key a
+ * waiting box kept and gave back does not carry.
+ * Return: non-zero while the paste's bytes come.
+ */
+static int e_paste_text_streams(void)
+{
+ return(e_paint_paste_streaming() || e_t_paste_decoding());
 }
 
 /* The window a streaming paste owes one repaint, and the desk it is on. */
@@ -2197,7 +2211,7 @@ static void e_paste_step_open(ECNT *e, FENSTER *f)
 {
  BUFFER *b = e_window_text(f);
 
- if (!(e_paint_paste_streaming() || e_t_paste_decoding()) || e_paste_open_window == f)
+ if (!e_paste_text_streams() || e_paste_open_window == f)
   return;
  e_paste_step_close();
  if (e_paste_token_buffer != b || !e_buffer_step_resume(b, &e_paste_token))
@@ -2215,6 +2229,11 @@ static void e_paste_step_open(ECNT *e, FENSTER *f)
  */
 static void e_paste_ended(void)
 {
+ if (wpe_paint_keys_kept() > 0)
+ {
+  e_paste_end_hook = e_paste_ended;   /* keys of this paste are still to be read: its step goes on */
+  return;
+ }
  e_paste_step_close();
  e_paste_token_buffer = NULL;
  wpe_paint_at_turn(e_paste_paint_owed, NULL, "the paint a paste owes");
@@ -2224,10 +2243,11 @@ static void e_paste_ended(void)
  * e_paste_defers_paint - Is a pasted key's repaint put off to the paste's end?
  * @e, @f: the desk and the window the key went into.
  *
- * What the user gets: a paste of a whole file shows up at its end in one
- * paint, instead of the window being drawn again after every character, which
- * took seconds a thousand lines.  Only the terminal streams a paste; X11 and
- * Wayland deliver it as keys and paint as each one is read.
+ * What the user gets: a paste of a whole file is drawn when the terminal has
+ * no more bytes ready and at least every tenth of a second, instead of the
+ * window being drawn again after every character, which took seconds a
+ * thousand lines.  Only the terminal streams a paste: X11 and Wayland put the
+ * clipboard in at once.
  * Return: 1 when the paint is owed to the paste's end, 0 to paint now.
  */
 static int e_paste_defers_paint(ECNT *e, FENSTER *f)
@@ -2718,7 +2738,7 @@ int e_eingabe(ECNT *e)
      in front leaves the loop where it was. */
   e_paste_pace_paint();           /* a paste's text, shown as it comes */
   e_paste_step_close();            /* the key before this one is done with its step */
-  if (!e_t_paste_decoding())
+  if (!e_paste_text_streams())
    e_paste_token_buffer = NULL;   /* no paste streams: the next one is a new step */
   wpe_paint_turn();
   wpe_test_deaf_wait();           /* test seam: a loop that never polls the end request */
@@ -2890,7 +2910,11 @@ int e_eingabe(ECNT *e)
   else if (c == WPE_TAB)
   {
    if (e_window_full(f, E_TAB_KEY_BYTES)) continue;
-   if (!e_selection_tab(f))
+   if (e_selection_tab(f))
+    ;
+   else if (e_paste_text_streams())
+    e_ins_nchar(b, s, (unsigned char *)"\t", b->b.x, b->b.y, 1);   /* pasted text goes in as it is */
+   else
     e_tab_a_ind(b, s);
    e_schirm(f, 1);
   }
@@ -4898,7 +4922,7 @@ int e_car_ret(BUFFER *b, SCHIRM *s)
 
  plan.indent = 0;
  plan.trim_row = -1;
- if (e_window_auto_indents(b->f) && b->b.y < b->mxlines)
+ if (e_window_auto_indents(b->f) && !e_paste_text_streams() && b->b.y < b->mxlines)
   plan.indent = e_car_a_ind_width(b, b->b.y, e_car_ret_head_len(b));
  if (e_auto_indent_pending_row(b) == b->b.y)
   plan.trim_row = b->b.y;

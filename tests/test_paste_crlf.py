@@ -15,10 +15,11 @@ ESC = "\033"
 PASTE_BEG = ESC + "[200~"
 PASTE_END = ESC + "[201~"
 
-# A big paste is drawn once at its end, not again after every character: the
-# editor may write this many bytes to the terminal per pasted byte.  Drawing
-# the window after each character wrote about 75, and took ten seconds of
-# processor time for 60 kB.
+# A big paste is drawn as it comes (when the terminal has no more bytes ready
+# and every tenth of a second), not after every character: the editor may
+# write this many bytes to the terminal per pasted byte.  Drawing the window
+# after each character wrote about 75, and took ten seconds of processor time
+# for 60 kB.
 PASTE_LINES = 600
 PASTE_PAINT_BYTES_PER_BYTE = 16
 
@@ -33,10 +34,10 @@ def test_pasted_crlf_is_one_line_break(tmp_path):
         "a pasted CR LF did not give one line break -- disk=%r" % disk
 
 
-def test_a_big_paste_is_drawn_once_at_its_end(tmp_path):
-    """A paste of many lines costs the terminal one picture of the window,
+def test_a_big_paste_is_not_drawn_after_every_character(tmp_path):
+    """A paste of many lines costs the terminal a few pictures of the window,
     not one per character: what the editor writes while it streams in is a
-    few bytes per pasted byte, the last line is on the screen when it ends,
+    few bytes per pasted byte, the status row shows the cursor at its end,
     and every byte is in the file."""
     text = "".join("line %05d abcdefghijklmnopqrstuvwxyz\n" % i for i in range(PASTE_LINES))
     position = " %d:1 " % (PASTE_LINES + 1)
@@ -57,9 +58,9 @@ CTRL_U = "\x15"
 CTRL_R = "\x12"
 
 # The shapes of text a paste brings, each saved as the editor saved it before
-# the paste was drawn once and made one Undo: the pasted bytes with CR LF as
-# one line break, no auto-indent added to a pasted line, and the final line
-# break the file gets.
+# the paste was drawn as it comes and made one Undo: the pasted bytes with
+# CR LF as one line break, no auto-indent added to a pasted line (in a C file
+# too, see PASTE_C_SHAPES), and the final line break the file gets.
 PASTE_SHAPES = [
     "alpha beta\ngamma delta\nepsilon\n",
     "one\r\ntwo\r\n\r\nthree\r\n",
@@ -121,6 +122,65 @@ def test_a_paste_goes_in_as_before_over_a_selection_and_in_overwrite_mode(tmp_pa
             s.save()
             saved.append(s.text())
     assert saved == [want for (_s, _k, _t, want) in PASTE_PLACES]
+
+
+# A C file indents a new line by itself and a Tab aligns it; text pasted into
+# it goes in as it is, with no second indent on top of its own.
+PASTE_C_SHAPES = [
+    "int f(void)\n{\n    a;\n    b;\n}\n",
+    "int f(void)\n{\n\ta;\n\t\tb;\n}\n",
+    "if (x) {\n        y();\n}\n",
+]
+
+
+def test_a_paste_into_a_c_file_is_not_indented_on_top_of_its_own(tmp_path):
+    saved = []
+    for i, text in enumerate(PASTE_C_SHAPES):
+        folder = tmp_path / ("c%d" % i)
+        folder.mkdir()
+        with WpeSession(str(folder), "", filename="t.c") as s:
+            s.key(PASTE_BEG + text + PASTE_END, delay=1.0)
+            s.save()
+            saved.append(s.text())
+    assert saved == [t + "\n" for t in PASTE_C_SHAPES]
+
+
+FIRST_PASTE = "one two\nthree\n"
+SECOND_PASTE = "four five\nsix\n"
+
+
+def test_two_pastes_that_come_together_are_two_steps(tmp_path):
+    """Both pastes in one write: one Ctrl-U takes the second back and the
+    next the first, whole, as when they come in two writes."""
+    both = PASTE_BEG + FIRST_PASTE + PASTE_END + PASTE_BEG + SECOND_PASTE + PASTE_END
+    with WpeSession(str(tmp_path), "", filename="t.txt") as s:
+        s.key(both, delay=1.0)
+        s.key(CTRL_U, delay=0.8)
+        s.save()
+        after_one = s.text()
+        s.key(CTRL_U, delay=0.8)
+        s.save()
+        after_two = s.text()
+    assert after_one == FIRST_PASTE + "\n", "one Ctrl-U left %r" % after_one
+    assert after_two.strip() == "", "two Ctrl-U left %r" % after_two
+
+
+def test_two_pastes_cut_at_any_byte_are_two_steps(tmp_path):
+    both = PASTE_BEG + FIRST_PASTE + PASTE_END + PASTE_BEG + SECOND_PASTE + PASTE_END
+    for i, cut in enumerate((3, 9, len(PASTE_BEG) + len(FIRST_PASTE) + 2, len(both) - 4)):
+        folder = tmp_path / ("cut%d" % i)
+        folder.mkdir()
+        with WpeSession(str(folder), "", filename="t.txt") as s:
+            s.key(both[:cut], delay=0.01)   # a terminal's reads come a few ms apart
+            s.key(both[cut:], delay=1.0)
+            s.key(CTRL_U, delay=0.8)
+            s.save()
+            after_one = s.text()
+            s.key(CTRL_U, delay=0.8)
+            s.save()
+            after_two = s.text()
+        assert after_one == FIRST_PASTE + "\n", "cut %d: one Ctrl-U left %r" % (cut, after_one)
+        assert after_two.strip() == "", "cut %d: two Ctrl-U left %r" % (cut, after_two)
 
 
 def test_one_ctrl_u_takes_a_whole_paste_back_and_ctrl_r_puts_it_again(tmp_path):
