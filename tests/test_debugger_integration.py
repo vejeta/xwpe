@@ -7374,6 +7374,45 @@ def test_show_stack_under_scala(tmp_path):
                          SCALA_START_TIMEOUT_S)
 
 
+# pdb stands on the script's first statement when it starts.  A breakpoint
+# there, or a step as the first key, makes that statement the stop (gdb, jdb
+# and dlv stop at the start of the program for a step); "continue" from there
+# used to run the script to its end.  A "#!" line first moves the statement
+# to line 2.
+PDB_FIRST_SOURCES = [
+    ("plain", "x = 3\ny = 4\nprint(x + y)\n", 1),
+    ("shebang", "#!/usr/bin/env python3\nx = 3\ny = 4\nprint(x + y)\n", 2),
+]
+PDB_FIRST_KEYS = [
+    ("breakpoint", None),
+    ("f7", F7),
+    ("f8", F8),
+]
+
+
+# @scenario SC-debug-30
+@pytest.mark.parametrize("key", [k for _, k in PDB_FIRST_KEYS],
+                         ids=[n for n, _ in PDB_FIRST_KEYS])
+@pytest.mark.parametrize("source,first", [(s, f) for _, s, f in PDB_FIRST_SOURCES],
+                         ids=[n for n, _, _ in PDB_FIRST_SOURCES])
+def test_pdb_stops_on_the_first_statement(tmp_path, source, first, key):
+    """A breakpoint on the script's first statement stops there, and so does
+    a step as the first key; the script is not run to its end."""
+    _need("python3")
+    with WpeSession(str(tmp_path), source, filename="p.py", wait=1.5) as w:
+        if key is None:
+            _go_to_line(w, first)
+            w.key(CTRL_G, "b", delay=0.4)
+            w.key(CTRL_G, "r", delay=1.0)
+        else:
+            w.key(key, delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == first, START_TIMEOUT_S), \
+            _wait_failed(w, "pdb should stop on line %d (mark on %s)"
+                         % (first, _mark_line(w)))
+        assert _alive(w, "python3")(), \
+            "the session should still run:\n%s" % _screen(w)
+
+
 # @scenario SC-debug-34
 def test_finish_function_under_pdb(tmp_path):
     """pdb's "return" stops at the end of sq; the caller's line is marked."""

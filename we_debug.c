@@ -397,6 +397,9 @@ static int  e_d_ga_follow_frame(ECNT *cn, int frame, const char *file,
 static int  e_d_ga_finish_from_frame(ECNT *cn, int below, int sw);
 static int  e_d_ga_leave_unknown_source(ECNT *cn);
 static int  e_d_gdb_finish_out_of_pause(FENSTER *f, int sw);
+static int  e_d_pdb_stop_parse(const char *p, char *file, size_t n, int *line);
+static void e_d_pdb_note_first_place(const char *line);
+static void e_d_pdb_first_place_forget(void);
 /* gdb's start and every resume, asked on the fd loop too (below).  How the
    run is handed over once gdb has answered what is asked first: */
 #define E_D_GO_START     1   /* the first run, which says "Starting program" */
@@ -14177,6 +14180,8 @@ static void e_d_start_on_output(int fd, void *data)
    e_d_start_answered();
    return;
   }
+  if (e_deb_type == DEB_PDB)
+   e_d_pdb_note_first_place((const char *)buf);
  }
  /* An adapter that is gone and no longer reported by the reader (its end
     already read) ends the start here, so the hang-up cannot wake this
@@ -14516,6 +14521,7 @@ int e_d_start_cancel(void)
 static void e_d_start_begin(FENSTER *f, int dap)
 {
  e_d_start_prompt_reset();
+ e_d_pdb_first_place_forget();
  e_d_start.prompt_name = NULL;
  e_d_start.active = 1;
  e_d_start.dap = dap;
@@ -15601,6 +15607,62 @@ static int e_d_pdb_is_file(const char *file, void *ctx)
 
  (void)ctx;
  return(stat(file, &st) == 0 && S_ISREG(st.st_mode));
+}
+
+/* The place pdb named when it started: it stands on the script's first
+   statement, and its first Run is a Continue that would leave it. */
+static struct
+{
+ char file[WPE_PATH_SIZE];
+ int line;                   /* 0 until pdb named one */
+} e_d_pdb_first;
+
+/**
+ * e_d_pdb_first_place_forget - A pdb start begins: it has named no place yet.
+ */
+static void e_d_pdb_first_place_forget(void)
+{
+ e_d_pdb_first.line = 0;
+}
+
+/**
+ * e_d_pdb_note_first_place - Keep the place pdb's banner names.
+ * @line: one line of what pdb wrote while it started.
+ */
+static void e_d_pdb_note_first_place(const char *line)
+{
+ if (e_d_pdb_first.line > 0 || strncmp(line, "> ", 2))
+  return;
+ if (!e_d_pdb_stop_parse(line, e_d_pdb_first.file, sizeof e_d_pdb_first.file,
+                         &e_d_pdb_first.line))
+  e_d_pdb_first.line = 0;
+}
+
+/**
+ * e_d_pdb_first_place_is_the_stop - Is the statement pdb stands on at its
+ * start the stop the first Run shows, instead of a Continue past it?
+ * @by_step: the first key was a step.
+ *
+ * It is when a step asked (gdb, jdb and dlv stop at the start of the
+ * program for one) or when the user has a breakpoint on that statement,
+ * which "continue" would run past.
+ * Return: 1 when it is.
+ */
+static int e_d_pdb_first_place_is_the_stop(int by_step)
+{
+ const char *base;
+ int i;
+
+ if (e_d_pdb_first.line <= 0)
+  return(0);
+ if (by_step)
+  return(1);
+ base = e_ds_file_last_name(e_d_pdb_first.file);
+ for (i = 0; i < e_d_nbrpts; i++)
+  if (e_d_ybrpts[i] == e_d_pdb_first.line &&
+      !strcmp(e_ds_file_last_name(e_d_sbrpts[i]), base))
+   return(1);
+ return(0);
 }
 
 /**
@@ -19174,6 +19236,11 @@ static int e_d_jdb_step_go(FENSTER *f, int sw)
  return(e_d_ga_go_step(f, E_D_JDB_STEP, NULL));
 }
 
+/* Set while a step key that starts the session sends its first run: pdb
+   stands on the script's first statement already, and that is the stop the
+   key asks for (see e_d_gp_first_stay). */
+static int e_d_first_key_is_step;
+
 int e_d_step_next(FENSTER *f, int sw)
 {
  int ret, main_brk = 0;
@@ -19212,7 +19279,9 @@ int e_d_step_next(FENSTER *f, int sw)
    if ((main_brk = e_mk_brk_main(f, 0)) < -1) return(main_brk);
    jdb_trace("e_d_step_next: e_mk_brk_main returned main_brk=%d\n", main_brk);
   }
+  e_d_first_key_is_step = 1;
   ret = e_deb_run(f);
+  e_d_first_key_is_step = 0;
   jdb_trace("e_d_step_next: e_deb_run returned ret=%d\n", ret);
   if (e_d_nbrpts <= 0 && e_deb_type != DEB_A68G)
    e_mk_brk_main(f, main_brk);
@@ -25314,6 +25383,7 @@ struct e_d_ga_go
                                 at the stop, or 0 */
  int goto_line;              /* Go to cursor's line, after the start's stop */
  int caller_missing;         /* Finish: gdb listed no frame above the selected one */
+ int first_step;             /* pdb's first run was asked by a step key */
  const char *follow;         /* the step that follows a finish out of a Pause */
  e_d_resume_fn pressed;      /* the set-up: the key that started the session */
  int pressed_arg;
@@ -25732,6 +25802,21 @@ static const E_D_STEP e_d_gdb_go_steps[] =
  { NULL, NULL }
 };
 
+/* pdb's own words for "show where you stand" (its stack, the stop's line
+   marked), which is also what the first run says when the script stands on
+   its first statement and that is the stop. */
+#define E_D_GP_WHERE_CMD "where"
+
+/**
+ * e_d_gg_is_first_run_of_pdb - Is this the first run of a pdb session, which
+ * stands on the script's first statement before anything is sent?
+ * @go: the context.
+ */
+static int e_d_gg_is_first_run_of_pdb(const E_D_GA_GO *go)
+{
+ return(go->how == E_D_GO_CONTINUE && e_deb_type == DEB_PDB && e_d_swtch < 3);
+}
+
 /**
  * e_d_gg_asks_first - Is there anything to ask gdb before the resume
  * command goes out?
@@ -25858,6 +25943,8 @@ static int e_d_gg_go_on_now(E_D_GA_GO *go)
  */
 static int e_d_gg_hand_over(E_D_GA_GO *go)
 {
+ if (e_d_gg_is_first_run_of_pdb(go) && e_d_pdb_first_place_is_the_stop(go->first_step))
+  snprintf(go->cmd, sizeof go->cmd, "%s\n", E_D_GP_WHERE_CMD);
  if (go->how == E_D_GO_ON)
   return(e_d_gg_go_on_now(go));
  if (go->how == E_D_GO_STEP)
@@ -26013,6 +26100,7 @@ static int e_d_ga_go(FENSTER *f, int how, const char *cmd, int start_brk)
  go->how = how;
  snprintf(go->cmd, sizeof go->cmd, "%s", cmd);
  go->start_brk = start_brk;
+ go->first_step = e_d_first_key_is_step;
  return(e_d_gg_launch(go));
 }
 
@@ -26115,7 +26203,7 @@ static void e_d_gdb_remove_all(ECNT *cn)
 #define E_D_PDB_SETTLE_MARK  "xwpe-interrupts-settled"
 #define E_D_PDB_SETTLE_CMD   "p '" E_D_PDB_SETTLE_MARK "'"
 #define E_D_PDB_SETTLE_FMT   "p '%s'"   /* the same, for a numbered marker */
-#define E_D_GP_WHERE         "where"
+#define E_D_GP_WHERE         E_D_GP_WHERE_CMD
 #define E_D_GP_UP_FMT        "up %d"
 #define E_D_GP_BREAK_FMT     "b %s"          /* the place is e_d_cmd_place's */
 #define E_D_GP_CLEAR_FMT     "clear %s"      /* every breakpoint on a line */
