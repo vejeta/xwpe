@@ -2875,6 +2875,17 @@ What a notice nobody answers does: @code{ask} (the default), @code{wait},
 @code{retry} or @code{cancel}; any other value means @code{ask}.  Also
 @env{XWPE_AI_STALL_POLICY}.  Written to @file{xwperc} only when it is not
 @code{ask}.
+@item AIToolForm
+How the agent asks a model for its calls: @code{auto} (the default) sends the
+tools to a server of the OpenAI shape (llama-server, vLLM, LM Studio and
+alike) and reads the calls the server returns, which is the form a model is
+trained to make them in; @code{text} always asks for the @code{TOOL} line.
+Any other value means @code{auto}.  A server that refuses the tools, or takes
+them and ignores them, or sends calls that cannot be read twice in a row, costs
+one turn sent again in the text form and a line in the pane; the run goes on
+in that form.  A llama-server needs @option{--jinja} to take tools.  Also
+@env{XWPE_AI_TOOL_FORM}.  Written to @file{xwperc} only when it is not
+@code{auto}.
 @item AIAgentMaxSteps
 The number of tool calls an agent run may make before it ends with
 @samp{[AI] reached the step limit}; 1 to 1000, default 40, a plan run gets four

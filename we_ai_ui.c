@@ -6074,6 +6074,7 @@ static void ai_chat_next_turn(ai_chat_session *s)
  req.msgs = msgs; req.nmsgs = 1 + np;
  req.mode = WPE_AI_REQ_CHAT;
  req.max_output = 0;
+ req.parts = NULL; req.tools = 0;
  err[0] = '\0';
  s->st = wpe_ai_stream_start(&req, err, sizeof err);
  free(sys);
@@ -10627,24 +10628,63 @@ static void ai_hb_release(void)
 }
 
 /* growable conversation (message list) -- shared by the multi-turn ops */
-struct ai_mlist { char **role; char **content; int n, cap; };
+/* What a message carries besides its text when the run uses native tool
+   calls: the call the server sent (id, name, arguments as sent), or the id of
+   the call a result answers.  All NULL for a plain message. */
+struct ai_part { char *call_id, *call_name, *call_args, *result_id; };
+/* extra: the bytes a request carries that are in no message (the tools array). */
+struct ai_mlist { char **role; char **content; struct ai_part *part; int n, cap; size_t extra; };
+static void ai_part_free(struct ai_part *p)
+{
+ free(p->call_id); free(p->call_name); free(p->call_args); free(p->result_id);
+ memset(p, 0, sizeof *p);
+}
 static void ai_ml_add(struct ai_mlist *m, const char *role, const char *content)
 {
  if (m->n == m->cap) {
   m->cap = m->cap ? m->cap * 2 : 8;
   m->role = realloc(m->role, m->cap * sizeof *m->role);
   m->content = realloc(m->content, m->cap * sizeof *m->content);
+  m->part = realloc(m->part, m->cap * sizeof *m->part);
  }
  m->role[m->n] = strdup(role);
  m->content[m->n] = strdup(content ? content : "");
+ memset(&m->part[m->n], 0, sizeof m->part[m->n]);
  m->n++;
 }
 static void ai_ml_free(struct ai_mlist *m)
 {
  int i;
- for (i = 0; i < m->n; i++) { free(m->role[i]); free(m->content[i]); }
- free(m->role); free(m->content);
- m->role = NULL; m->content = NULL; m->n = m->cap = 0;
+ for (i = 0; i < m->n; i++) { free(m->role[i]); free(m->content[i]); ai_part_free(&m->part[i]); }
+ free(m->role); free(m->content); free(m->part);
+ m->role = NULL; m->content = NULL; m->part = NULL; m->n = m->cap = 0; m->extra = 0;
+}
+/**
+ * ai_ml_add_call - Add an assistant message that holds a native call.
+ * @m: the conversation; @content: the call as the text form writes it (the
+ * ledger and the fold read that); @call: the call as the server sent it.
+ *
+ * The text stays the message's text so a run that changes to text form sends
+ * the same history; a request that sends the tools writes the call from the
+ * parts instead.
+ */
+static void ai_ml_add_call(struct ai_mlist *m, const char *content, const WpeNativeCall *call)
+{
+ struct ai_part *p;
+ ai_ml_add(m, "assistant", content);
+ p = &m->part[m->n - 1];
+ p->call_id = strdup(call->sent_id ? call->sent_id : "");
+ p->call_name = strdup(call->sent_name ? call->sent_name : "");
+ p->call_args = strdup(call->sent_args ? call->sent_args : "{}");
+}
+/**
+ * ai_ml_add_result - Add the message that answers a native call.
+ * @m: the conversation; @content: the result text; @id: the call's id.
+ */
+static void ai_ml_add_result(struct ai_mlist *m, const char *content, const char *id)
+{
+ ai_ml_add(m, "user", content);
+ m->part[m->n - 1].result_id = strdup(id);
 }
 
 /**
@@ -10801,6 +10841,15 @@ struct ai_async_op {
  int      sel_y0, sel_y1;     /* Edit scope: selected line range, or -1 = whole file */
  /* multi-turn state (unused by single-turn Edit) */
  struct ai_mlist ml;         /* the running conversation                        */
+ int      native;            /* the run sends the tools and reads the server's calls;
+                                0: the TOOL line (the run's form, kept in the run)  */
+ int      native_seen;       /* a call the server sent has been read in this run       */
+ int      native_bad;        /* calls the server sent that could not be read, in a row */
+ int      turns_sent;        /* requests this run has started                          */
+ WpeNativeCall ncall;        /* the call the last answer held, taken at its end         */
+ char    *call_id;           /* the id of the call being run, until its result is fed   */
+ int      call_extra;        /* calls beyond the first that the answer held             */
+ int      http_status;       /* the HTTP status of the last answer that failed          */
  const char *label;          /* spinner label, e.g. "[agent] working"          */
  int      iter, max_iter;
  int      checkpointed;      /* this run took its checkpoint: at launch, or before
@@ -11399,6 +11448,7 @@ static void ai_op_stream_close(ai_async_op *op)
 static void ai_op_capture_failure(ai_async_op *op)
 {
  op->had_error = wpe_ai_stream_had_error(op->st);
+ op->http_status = wpe_ai_stream_http_status(op->st);
  free(op->err_msg);
  op->err_msg = wpe_ai_stream_error_message(op->st);
 }
@@ -11466,12 +11516,30 @@ static void ai_op_capture_usage(ai_async_op *op)
 }
 
 /**
+ * ai_op_capture_call - Keep the tool call the finished turn held.
+ * @op: the task whose stream just completed.
+ *
+ * The call is read out of the stream while the stream is there, as the usage
+ * is: the run acts on it only when the turn ended whole.  A run in text form
+ * has none.
+ */
+static void ai_op_capture_call(ai_async_op *op)
+{
+ wpe_native_call_free(&op->ncall);
+ if (!op->native) {
+  op->ncall.how = WPE_NATIVE_NO_CALL;
+  return;
+ }
+ wpe_ai_stream_native_call(op->st, &op->ncall);
+}
+
+/**
  * ai_ml_bytes - The bytes of a conversation: what the next request weighs.
  * @m: the messages.  Return: the sum of their sizes.
  */
 static size_t ai_ml_bytes(const struct ai_mlist *m)
 {
- size_t total = 0;
+ size_t total = m->extra;
  int i;
  for (i = 0; i < m->n; i++)
   total += strlen(m->content[i]);
@@ -11668,6 +11736,8 @@ static void ai_op_free(ai_async_op *op)
  wpe_conv_close(op->conv);
  ai_ml_free(&op->ml);
  wpe_ai_ledger_free(&op->ledger);
+ wpe_native_call_free(&op->ncall);
+ free(op->call_id);
  free(op->model);
  free(op->acc);
  free(op->thought);
@@ -13536,9 +13606,10 @@ static char *ai_plan_state_text(void);
 static void ai_ml_drop_range(struct ai_mlist *m, int from, int to)
 {
  int i;
- for (i = from; i < to; i++) { free(m->role[i]); free(m->content[i]); }
+ for (i = from; i < to; i++) { free(m->role[i]); free(m->content[i]); ai_part_free(&m->part[i]); }
  memmove(m->role + from, m->role + to, (size_t)(m->n - to) * sizeof *m->role);
  memmove(m->content + from, m->content + to, (size_t)(m->n - to) * sizeof *m->content);
+ memmove(m->part + from, m->part + to, (size_t)(m->n - to) * sizeof *m->part);
  m->n -= to - from;
 }
 
@@ -13549,13 +13620,17 @@ static void ai_ml_drop_range(struct ai_mlist *m, int from, int to)
 static void ai_ml_insert(struct ai_mlist *m, int at, const char *role, const char *content)
 {
  char *r, *c;
+ struct ai_part p;
  ai_ml_add(m, role, content);                    /* appended, then moved into place */
  r = m->role[m->n - 1];
  c = m->content[m->n - 1];
+ p = m->part[m->n - 1];
  memmove(m->role + at + 1, m->role + at, (size_t)(m->n - 1 - at) * sizeof *m->role);
  memmove(m->content + at + 1, m->content + at, (size_t)(m->n - 1 - at) * sizeof *m->content);
+ memmove(m->part + at + 1, m->part + at, (size_t)(m->n - 1 - at) * sizeof *m->part);
  m->role[at] = r;
  m->content[at] = c;
+ m->part[at] = p;
 }
 
 /**
@@ -13885,9 +13960,34 @@ static int ai_op_request_mode(const ai_async_op *op)
  return WPE_AI_REQ_TOOL;
 }
 
+/**
+ * ai_conv_parts - What each message of the run carries besides its text.
+ * @op: the run; @n: the number of messages.
+ *
+ * Only a run in native form has any: the call the server sent, and the id a
+ * result answers.  The strings stay the conversation's own.
+ * Return: the array (free it), NULL for a run in text form or out of memory.
+ */
+static wpe_ai_part *ai_conv_parts(const ai_async_op *op, int n)
+{
+ wpe_ai_part *parts;
+ int i;
+ if (!op->native) return NULL;
+ parts = calloc((size_t)(n ? n : 1), sizeof *parts);
+ if (!parts) return NULL;
+ for (i = 0; i < n; i++) {
+  parts[i].call_id = op->ml.part[i].call_id;
+  parts[i].call_name = op->ml.part[i].call_name;
+  parts[i].call_args = op->ml.part[i].call_args;
+  parts[i].result_id = op->ml.part[i].result_id;
+ }
+ return parts;
+}
+
 static void ai_conv_next_turn(ai_async_op *op)
 {
  wpe_ai_msg *msgs;
+ wpe_ai_part *parts;
  wpe_ai_req req;
  char err[320];
  int i, n;
@@ -13898,9 +13998,12 @@ static void ai_conv_next_turn(ai_async_op *op)
  msgs = malloc((n ? n : 1) * sizeof *msgs);
  if (!msgs) { ai_conv_end(op); return; }
  for (i = 0; i < n; i++) { msgs[i].role = op->ml.role[i]; msgs[i].content = op->ml.content[i]; }
+ parts = ai_conv_parts(op, n);
  req.model = op->model; req.msgs = msgs; req.nmsgs = n;
  req.mode = ai_op_request_mode(op);
  req.max_output = op->max_output;
+ req.parts = parts; req.tools = op->native;
+ op->turns_sent++;
  err[0] = '\0';
  if (!op->run_start)
   op->run_start = time(NULL);
@@ -13914,6 +14017,7 @@ static void ai_conv_next_turn(ai_async_op *op)
  op->spin = ai_spin_begin(op->f, op->label);
  op->st = wpe_ai_stream_start(&req, err, sizeof err);
  free(msgs);
+ free(parts);
  if (!op->st) {
   ai_spin_end(&op->spin, op->cn);   /* the error line takes the waiting line's place */
   if (e_window_is_open(op->cn, op->f)) {
@@ -14433,6 +14537,10 @@ static void ai_conv_show_thought(ai_async_op *op)
  wpe_ai_trace("thought only (%zu bytes): nothing taken from it", op->thought_len);
 }
 
+static int  ai_conv_native_refused(ai_async_op *op);
+static int  ai_conv_native_ignored(ai_async_op *op);
+static void ai_conv_add_assistant(ai_async_op *op);
+
 /* A turn's reply is complete: hand it to process(), then continue or finish. */
 static void ai_conv_on_reply(ai_async_op *op)
 {
@@ -14450,6 +14558,8 @@ static void ai_conv_on_reply(ai_async_op *op)
   ai_conv_on_exceeded(op);
   return;
  }
+ if (op->had_error && ai_conv_native_refused(op))
+  return;                           /* sent again as text */
  if (op->had_error) {
   ai_conv_report_backend_error(op);
   wpe_ai_trace("conv error (stopped)");
@@ -14464,7 +14574,9 @@ static void ai_conv_on_reply(ai_async_op *op)
   return;
  }
  op->cut_turn = 0;                  /* a whole reply: the next turn may ask again */
- ai_ml_add(&op->ml, "assistant", op->acc ? op->acc : "");
+ if (ai_conv_native_ignored(op))
+  return;                           /* sent again as text */
+ ai_conv_add_assistant(op);
  r = op->process ? op->process(op, op->acc ? op->acc : "") : 1;
  if (r == AI_PROCESS_WAITS)
   return;                           /* a tool's page comes later, from the loop */
@@ -14552,6 +14664,7 @@ static void ai_conv_fd_cb(int fd, void *data)
  if (done) {
   ai_op_capture_failure(op);        /* before stream_close */
   ai_op_capture_usage(op);
+  ai_op_capture_call(op);
   ai_op_settle_answer(op);          /* a conversation's reply is judged whole; a file's text never is */
   ai_op_reply_complete(op, AI_REPLY_CONV);
   return;
@@ -14657,6 +14770,7 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
  req.model = NULL; req.msgs = msgs; req.nmsgs = 2;
  req.mode = WPE_AI_REQ_EDIT;
  req.max_output = 0;
+ req.parts = NULL; req.tools = 0;
 
  wpe_ai_trace("edit instr=%s", instr);
  err[0] = '\0';
@@ -15223,6 +15337,7 @@ static int e_ai_complete(FENSTER *f)
  req.model = NULL; req.msgs = msgs; req.nmsgs = 2;
  req.mode = WPE_AI_REQ_COMPLETE;
  req.max_output = 0;
+ req.parts = NULL; req.tools = 0;
 
  for (wi = 1; wi <= cn->mxedt; wi++) if (cn->f[wi] == f) { save_id = cn->edt[wi]; break; }
 
@@ -17826,13 +17941,18 @@ static int ai_dial_passes(int is_run)
  * Names the dial position, so a user who sees a command run without a
  * question knows which setting allowed it.
  */
+static char *ai_approval_text(const char *what);
+
 static void ai_agent_note_auto_approved(FENSTER *f, const char *what)
 {
  char line[AI_AGENT_PANE_LINE_MAX];
+ char *shown = ai_approval_text(what);       /* a command of two lines forges no line of the pane or the trace */
+ const char *text = shown ? shown : "";
  snprintf(line, sizeof line, "[agent] auto-approved (%s): %s",
-          wpe_ai_policy_name(e_ai_policy), what);
+          wpe_ai_policy_name(e_ai_policy), text);
  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
- wpe_ai_trace("agent auto-approve %s", what);
+ wpe_ai_trace("agent auto-approve %s", text);
+ free(shown);
 }
 
 /* What a refused request is called in the sentence that says why. */
@@ -22187,9 +22307,12 @@ static void ai_agent_show_preamble(FENSTER *f, const char *reply, const char *ac
 static void ai_agent_show_tool(FENSTER *f, const char *tool, const char *arg)
 {
  char line[AI_AGENT_PANE_LINE_MAX];
- snprintf(line, sizeof line, "[agent] %s %s", tool, arg);
+ char *shown = ai_approval_text(arg);        /* a command of two lines forges no line of the pane or the trace */
+ const char *text = shown ? shown : "";
+ snprintf(line, sizeof line, "[agent] %s %s", tool, text);
  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
- wpe_ai_trace("agent tool=%s arg=%s", tool, arg);
+ wpe_ai_trace("agent tool=%s arg=%s", tool, text);
+ free(shown);
 }
 
 /**
@@ -22312,6 +22435,41 @@ static enum ai_tool_step ai_agent_run_tool(ai_async_op *op, const char *tool, co
  return ai_step_result(text, strdup(AI_TOOL_UNKNOWN_RESULT));
 }
 
+/* The sentence that ends the result of a call when the answer held more than
+   one: only the first runs. */
+#define AI_NATIVE_EXTRA_FMT "%d more call%s not run: one call per turn, send it again."
+#define AI_NATIVE_NOTE_MAX  160
+static char *ai_agent_append_note(char *result, const char *note);
+
+/**
+ * ai_agent_note_extra_calls - Say, at the end of the first call's result, that
+ * the others of the same answer were not run.
+ * @op: the run; @result: the malloc'd result, taken over (NULL allowed).
+ *
+ * What the user gets: a model that wrote two calls in one turn is told, in
+ * the result it reads, that the second was dropped, and no call stays
+ * unanswered in the history.
+ * Return: the result, with the note after it when there was one.
+ */
+static char *ai_agent_note_extra_calls(ai_async_op *op, char *result)
+{
+ char note[AI_NATIVE_NOTE_MAX];
+ if (op->call_extra <= 0) return result;
+ (void) WPE_FMT_SHOWN(note, AI_NATIVE_EXTRA_FMT, op->call_extra, op->call_extra == 1 ? " was" : "s were");
+ return ai_agent_append_note(result, note);
+}
+
+/**
+ * ai_agent_add_result - Add a result to the conversation, answering the call
+ * the run is on when it has one.
+ * @op: the run; @text: the result as the model reads it.
+ */
+static void ai_agent_add_result(ai_async_op *op, const char *text)
+{
+ if (op->call_id) ai_ml_add_result(&op->ml, text, op->call_id);
+ else ai_ml_add(&op->ml, "user", text);
+}
+
 /**
  * ai_agent_feed_result - Hand a tool's result to the model as the next turn's input.
  * @op: the running agent task; @result: the malloc'd result, taken over (NULL
@@ -22326,10 +22484,14 @@ static void ai_agent_feed_result(ai_async_op *op, char *result)
 {
  char *tr;
  result = ai_tool_result_nonempty(result);
+ result = ai_agent_note_extra_calls(op, result);
  tr = ai_step_turn_text(AI_TOOL_RESULT_HEAD, result);
- if (tr) ai_ml_add(&op->ml, "user", tr);
+ if (tr) ai_agent_add_result(op, tr);
  free(tr);
  free(result);
+ free(op->call_id);                    /* the call is answered: its id is spent */
+ op->call_id = NULL;
+ op->call_extra = 0;
 }
 
 /* How many replies in a row that look like a call and cannot be read end the run:
@@ -22486,6 +22648,10 @@ static void ai_run_page_done(ai_async_op *op, char *result,
 static int ai_agent_refuse_line(ai_async_op *op, const char *act, const WpeToolLine *tl,
                                 enum wpe_tool_take how);
 static int ai_agent_run_line(ai_async_op *op, WpeToolLine *tl);
+static int ai_agent_run_call(ai_async_op *op, WpeToolCall *call);
+static int ai_agent_process_native(ai_async_op *op, char *reply);
+static int ai_agent_refuse_stray_line(ai_async_op *op, const char *reply);
+static const char *ai_agent_text_prompt(void);
 
 static int ai_agent_process(ai_async_op *op, char *reply)
 {
@@ -22497,7 +22663,9 @@ static int ai_agent_process(ai_async_op *op, char *reply)
  enum wpe_tool_take how;
 
  if (!e_window_is_open(op->cn, f)) return 1;
+ if (op->ncall.how != WPE_NATIVE_NO_CALL) return ai_agent_process_native(op, reply);
  act = ai_agent_find_marker(reply, &kind);
+ if (kind == AI_MARK_TOOL && op->native && op->native_seen) return ai_agent_refuse_stray_line(op, reply);
  if (kind != AI_MARK_TOOL) {                 /* a call we can read is the reply: nothing before it or in it judges it */
   form = wpe_reply_form(reply, ai_tool_name_is_ours, AI_DONE_MARKER);
   if (form != WPE_REPLY_PROSE)
@@ -22510,6 +22678,200 @@ static int ai_agent_process(ai_async_op *op, char *reply)
  if (how != WPE_TOOL_TAKE_WHOLE)
   return ai_agent_refuse_line(op, act, &tl, how);
  return ai_agent_run_line(op, &tl);
+}
+
+/* How many calls the server sent that could not be read, one after the
+   other, before the run goes to the text form: a template the server got
+   wrong is not for the user to find. */
+#define AI_NATIVE_BAD_LIMIT 2
+#define AI_NATIVE_UNREAD_LINE "[AI] the server's tool calls could not be read; the text form is used"
+#define AI_NATIVE_REFUSED_LINE "[AI] this server takes no tool definitions; the text form is used"
+#define AI_NATIVE_IGNORED_LINE "[AI] this server ignored the tool definitions; the text form is used"
+#define AI_NATIVE_NO_MEMORY_RESULT "TOOL ERROR: the editor had no memory for this call. Nothing was run."
+#define AI_NATIVE_STRAY_RESULT \
+ "TOOL ERROR: a line that starts with TOOL is not a call here. Call the tool through the tools you " \
+ "were given. If your reply was the final answer, send it again after a line DONE. Nothing was run."
+
+/**
+ * ai_agent_change_to_text - Go on in the text form: the TOOL line.
+ * @op: the run; @line: the pane's one line that says why.
+ *
+ * What the user gets: a server that refuses the tools, ignores them or sends
+ * calls nobody can read costs one line, not the run.  The system prompt is
+ * the text one again and no tools are sent; the form is the run's own and is
+ * remembered for nothing else.
+ */
+static void ai_agent_change_to_text(ai_async_op *op, const char *line)
+{
+ op->native = 0;
+ op->native_bad = 0;
+ op->ml.extra = 0;
+ if (op->ml.n > 0 && !strcmp(op->ml.role[0], "system")) {
+  free(op->ml.content[0]);
+  op->ml.content[0] = strdup(ai_agent_text_prompt());
+ }
+ if (e_window_is_open(op->cn, op->f))
+  ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
+ wpe_ai_trace("agent tool form=text: %s", line);
+}
+
+/**
+ * ai_agent_refuse_native - A call the server sent that could not be read: say
+ * so, run nothing, answer it, go on.
+ * @op: the run, whose last answer held the call.
+ *
+ * The model reads what was wrong (which field, why), the pane says the same,
+ * and the call is answered with its id so the history stays whole.  The
+ * second one in a row changes the run to the text form.
+ * Return: 0, the loop's "keep going".
+ */
+static int ai_agent_refuse_native(ai_async_op *op)
+{
+ char line[AI_AGENT_PANE_LINE_MAX];
+ const char *why = op->ncall.why[0] ? op->ncall.why : AI_NATIVE_NO_MEMORY_RESULT;
+ op->call_id = strdup(op->ncall.sent_id ? op->ncall.sent_id : "");
+ (void) WPE_FMT_SHOWN(line, "[agent] %s", why);
+ ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
+ wpe_ai_trace("agent native call unreadable: %s", why);
+ ai_agent_feed_result(op, strdup(why));
+ if (++op->native_bad >= AI_NATIVE_BAD_LIMIT)
+  ai_agent_change_to_text(op, AI_NATIVE_UNREAD_LINE);
+ return 0;
+}
+
+/* The statuses an answer to a request with tools has that say nothing about
+   tools: the credentials, the time, the load, the gateway.  They keep their
+   own error; any other failure of the first request is read as a server that
+   does not take tool definitions. */
+static int ai_status_says_nothing_of_tools(int status)
+{
+ return status == 401 || status == 403 || status == 408 || status == 429 ||
+        status == 502 || status == 503 || status == 504;
+}
+
+/**
+ * ai_conv_native_refused - Did the server refuse the tools on the run's first request?
+ * @op: the run, whose last answer was an error.
+ *
+ * What the user gets: a server without tool support (llama-server without
+ * --jinja, an old Ollama bridge) costs one request, and the same turn is
+ * sent again in the text form; every other error keeps its own words.
+ * Return: 1 when the run changed to text and sent the turn again.
+ */
+static int ai_conv_native_refused(ai_async_op *op)
+{
+ if (!op->native || op->native_seen || op->turns_sent != 1) return 0;
+ if (ai_status_says_nothing_of_tools(op->http_status)) return 0;
+ ai_agent_change_to_text(op, AI_NATIVE_REFUSED_LINE);
+ ai_conv_next_turn(op);
+ return 1;
+}
+
+/**
+ * ai_conv_native_ignored - Did the server take the tools and ignore them?
+ * @op: the run, whose last answer is complete and held no call.
+ *
+ * Until the run has seen one native call, a first answer with no call and no
+ * DONE line is the answer of a server that dropped the tools (the prompt
+ * lists none, so the model replies in prose and the run would end).  It is
+ * sent again once, in the text form; an answer that is a TOOL line is the
+ * call of a model that knows that form: the run changes to text and the line
+ * runs.
+ * Return: 1 when the run changed to text and sent the turn again.
+ */
+static int ai_conv_native_ignored(ai_async_op *op)
+{
+ enum ai_agent_marker kind;
+ if (!op->native || op->native_seen || op->ncall.how != WPE_NATIVE_NO_CALL) return 0;
+ if (!op->acc || !op->acc[0]) return 0;       /* an empty answer or a thought is not prose: it has its own handling */
+ (void) ai_agent_find_marker(op->acc, &kind);
+ if (kind == AI_MARK_DONE) return 0;
+ ai_agent_change_to_text(op, AI_NATIVE_IGNORED_LINE);
+ if (kind == AI_MARK_TOOL) return 0;       /* the model already wrote its call as a TOOL line: it runs as one */
+ ai_conv_next_turn(op);
+ return 1;
+}
+
+/**
+ * ai_native_content - The text form of a native call, for the history.
+ * @words: what the model wrote beside the call; @n: the call.
+ *
+ * The ledger and the fold read a message's TOOL line, and a run that changes
+ * to the text form sends these words, so the call is written in the form the
+ * model would have used.
+ * Return: the text (free it), NULL out of memory.
+ */
+static char *ai_native_content(const char *words, const WpeNativeCall *n)
+{
+ WpeFmtText t;
+ wpe_fmt_begin_heap(&t);
+ if (words && words[0]) wpe_fmt_add(&t, "%s\n", words);
+ if (n->how == WPE_NATIVE_READ) {
+  wpe_fmt_add(&t, "TOOL %s %s", n->call.tool, n->call.arg);
+  if (n->call.body) wpe_fmt_add(&t, "\n%s\n@@END", n->call.body);
+ } else
+  wpe_fmt_add(&t, "TOOL (a call that could not be read)");
+ return wpe_fmt_end_heap(&t, NULL);
+}
+
+/**
+ * ai_conv_add_assistant - Put the turn's reply into the conversation.
+ * @op: the run whose turn is complete.
+ *
+ * A reply with a native call joins as the call, with the parts a request
+ * needs to write it again; any other reply is its text.
+ */
+static void ai_conv_add_assistant(ai_async_op *op)
+{
+ char *text;
+ if (op->ncall.how == WPE_NATIVE_NO_CALL) {
+  ai_ml_add(&op->ml, "assistant", op->acc ? op->acc : "");
+  return;
+ }
+ text = ai_native_content(op->acc, &op->ncall);
+ ai_ml_add_call(&op->ml, text ? text : "", &op->ncall);
+ free(text);
+}
+
+/**
+ * ai_agent_refuse_stray_line - A TOOL line in the text of a run that uses the
+ * tools: it is no call.
+ * @op: the run; @reply: the reply.
+ *
+ * What the user gets: a line the model typed that looks like the old form is
+ * never run in a run whose calls come through the server; the model is told
+ * to use the tools it has, and nothing is run.
+ * Return: 0, the loop's "keep going".
+ */
+static int ai_agent_refuse_stray_line(ai_async_op *op, const char *reply)
+{
+ ai_agent_show_preamble(op->f, reply, reply + strlen(reply));
+ ai_pane(op->f, "[agent] a TOOL line is no call in this run; asked again", AI_ROLE_MACHINERY, 0);
+ ai_agent_feed_result(op, strdup(AI_NATIVE_STRAY_RESULT));
+ return 0;
+}
+
+/**
+ * ai_agent_process_native - One agent turn whose call came through the server.
+ * @op: the run; @reply: the words the model wrote beside the call.
+ *
+ * The words are shown as the agent's own, then the call goes through the one
+ * path every call takes (dial, box, sandbox, loop detector) as if its text
+ * form had been written, and its result answers the call's id.
+ * Return: 1 when the agent is done, 0 to keep going, AI_PROCESS_WAITS.
+ */
+static int ai_agent_process_native(ai_async_op *op, char *reply)
+{
+ WpeToolCall call;
+ if (reply[0]) ai_agent_show_preamble(op->f, reply, reply + strlen(reply));
+ if (op->ncall.how != WPE_NATIVE_READ) return ai_agent_refuse_native(op);
+ call = op->ncall.call;                       /* the run's now: the capture lets go of it */
+ memset(&op->ncall.call, 0, sizeof op->ncall.call);
+ op->call_id = strdup(op->ncall.sent_id);
+ op->call_extra = op->ncall.extra;
+ op->native_seen = 1;
+ op->native_bad = 0;
+ return ai_agent_run_call(op, &call);
 }
 
 /**
@@ -22779,40 +23141,67 @@ static int ai_run_call_repeats(ai_async_op *op, enum wpe_ai_loop_kind kind,
 }
 
 /**
- * ai_agent_run_line - Record, run and answer a tool line taken whole.
+ * ai_agent_run_call - Record, run and answer a call, whatever form it came in.
+ * @op: the agent task; @call: the call, freed here.
+ *
+ * The one path every call takes: shown, checked for a repeat, run under the
+ * dial, the box and the sandbox, noted for the loop detector, and answered.
+ * What the text form's line and the server's call differ in has been taken
+ * away before: the call has a name, an argument and a body of its own.
+ * Return: AI_PROCESS_WAITS while the tool's page is read on the loop, else 0.
+ */
+static int ai_agent_run_call(ai_async_op *op, WpeToolCall *call)
+{
+ char *result;
+ enum ai_tool_step step;
+ enum wpe_ai_loop_kind kind = ai_run_loop_kind(call->tool);
+ int stop;
+ ai_agent_show_tool(op->f, call->tool, call->arg);
+ if (ai_run_call_repeats(op, kind, call->tool, call->arg)) {
+  stop = ai_run_answer_repeat(op, call->tool, call->arg);
+  wpe_toolcall_free(call);
+  return stop;
+ }
+ if (!ai_page_owner(op, ai_run_page_done, call->tool, call->arg)) {
+  wpe_toolcall_free(call);
+  ai_agent_feed_result(op, ai_page_no_memory());
+  return 0;                                     /* nothing ran: the model may resend */
+ }
+ step = ai_agent_run_tool(op, call->tool, call->arg, call->body, &result);
+ if (step == AI_STEP_WAITS) {
+  wpe_toolcall_free(call);
+  return AI_PROCESS_WAITS;                      /* the page goes on from the loop */
+ }
+ ai_page_forget();                              /* the step answered: no task waits */
+ result = ai_run_loop_note(op, kind, call->tool, call->arg, result);
+ stop = ai_run_stop_if_looping(op, call->tool, call->arg);
+ wpe_toolcall_free(call);
+ ai_agent_feed_result(op, result);
+ return stop;                                   /* 1 ends a run that goes round, 0 keeps going */
+}
+
+/**
+ * ai_agent_run_line - Make a call of a TOOL line taken whole, and run it.
  * @op: the agent task; @tl: the line, freed here.
+ *
+ * The text form's body is cut at its @@END line here, once; the call that
+ * goes on has the tool, the argument and the body, and no memory of the line.
  * Return: AI_PROCESS_WAITS while the tool's page is read on the loop, else 0.
  */
 static int ai_agent_run_line(ai_async_op *op, WpeToolLine *tl)
 {
- char *result, *body;
- enum ai_tool_step step;
- enum wpe_ai_loop_kind kind = ai_run_loop_kind(tl->tool);
- int stop;
- ai_agent_show_tool(op->f, tl->tool, tl->arg);
- if (ai_run_call_repeats(op, kind, tl->tool, tl->arg)) {
-  stop = ai_run_answer_repeat(op, tl->tool, tl->arg);
-  wpe_tool_line_free(tl);
-  return stop;
- }
- if (!ai_page_owner(op, ai_run_page_done, tl->tool, tl->arg)) {
-  wpe_tool_line_free(tl);
-  ai_agent_feed_result(op, ai_page_no_memory());
-  return 0;                                     /* nothing ran: the model may resend */
- }
- body = tl->end ? ai_tool_body_content(tl->end) : NULL;   /* the text form's body, cut at its @@END line */
- step = ai_agent_run_tool(op, tl->tool, tl->arg, body, &result);
- free(body);
- if (step == AI_STEP_WAITS) {
-  wpe_tool_line_free(tl);
-  return AI_PROCESS_WAITS;                      /* the page goes on from the loop */
- }
- ai_page_forget();                              /* the step answered: no task waits */
- result = ai_run_loop_note(op, kind, tl->tool, tl->arg, result);
- stop = ai_run_stop_if_looping(op, tl->tool, tl->arg);
+ WpeToolCall call;
+ memset(&call, 0, sizeof call);
+ call.tool = strdup(tl->tool);
+ call.arg = strdup(tl->arg);
+ call.body = tl->end ? ai_tool_body_content(tl->end) : NULL;
  wpe_tool_line_free(tl);
- ai_agent_feed_result(op, result);
- return stop;                                   /* 1 ends a run that goes round, 0 keeps going */
+ if (!call.tool || !call.arg) {
+  wpe_toolcall_free(&call);
+  ai_agent_feed_result(op, ai_page_no_memory());
+  return 0;
+ }
+ return ai_agent_run_call(op, &call);
 }
 
 /**
@@ -22921,6 +23310,51 @@ static const char ai_agent_system_prompt[] =
    "short summary of what you changed. Output nothing else; wait for each tool "
    "result before continuing.";
 
+/* The same instructions for a run whose server takes tool definitions: the
+   tools come in the request, so no TOOL line is taught, and a patch is sent
+   in the patch field.  The rules of reading and of finishing stay. */
+static const char ai_agent_system_prompt_native[] =
+   "You are an autonomous coding agent working in the current directory of the "
+   "xwpe editor. Do the task by calling the tools you were given, one call per "
+   "turn.\n"
+   AI_READ_TOOLS_RULES
+   "PREFER apply_patch to change an EXISTING file (write_file is for a new file "
+   "or a full rewrite).  The patch field of apply_patch holds one or more "
+   "blocks:\n"
+   "<<<<<<< SEARCH\n"
+   "<exact lines from the file to replace>\n"
+   "=======\n"
+   "<the new lines>\n"
+   ">>>>>>> REPLACE\n"
+   "The SEARCH text must match the file verbatim; include enough surrounding "
+   "lines to be unique.\n"
+   "When the task is complete, reply with a line beginning DONE; then, on the "
+   "following lines, give the user your answer (if they asked a question) or a "
+   "short summary of what you changed. Wait for each tool result before "
+   "continuing.";
+
+/**
+ * ai_agent_text_prompt - The agent's instructions in the text form.
+ * Return: the prompt that teaches the TOOL line.
+ */
+static const char *ai_agent_text_prompt(void)
+{
+ return ai_agent_system_prompt;
+}
+
+/**
+ * ai_agent_wants_native - Does this run ask the server for its calls?
+ *
+ * What the user gets: a server of the OpenAI shape is sent the tools and the
+ * model answers in the form it was trained on; AIToolForm text keeps the
+ * TOOL line, and every other backend keeps it too.
+ * Return: 1 when the run starts in native form.
+ */
+static int ai_agent_wants_native(void)
+{
+ return e_ai_backend == WPE_AI_OPENAI && e_ai_tool_form == WPE_AI_TOOL_FORM_AUTO;
+}
+
 /* Room for the pane's task line. */
 #define AI_AGENT_TASK_LINE_MAX 1100
 /* The pane line when no model is set and the check gave no words. */
@@ -22983,6 +23417,7 @@ static ai_async_op *ai_agent_op_new(FENSTER *f)
  op->kind = AI_KIND_AGENT;
  op->max_iter = e_ai_agent_max_steps;
  wpe_ai_loop_init(&op->loop);
+ op->ncall.how = WPE_NATIVE_NO_CALL;
  op->process = ai_agent_process;
  op->finish = ai_agent_finish;
  return op;
@@ -23021,7 +23456,12 @@ static void ai_agent_add_prior_turns(struct ai_mlist *m, const WpeConv *c, FENST
  */
 static int ai_agent_compose(ai_async_op *op, const char *goal, const char *extra)
 {
- ai_ml_add(&op->ml, "system", ai_agent_system_prompt);
+ op->native = ai_agent_wants_native();
+ if (op->native) {
+  ai_ml_add(&op->ml, "system", ai_agent_system_prompt_native);
+  op->ml.extra = wpe_toolwire_tools_bytes();
+ } else
+  ai_ml_add(&op->ml, "system", ai_agent_system_prompt);
  ai_ml_add_identity(&op->ml);
  ai_ml_add_open_files(&op->ml, op->f);
  ai_ml_add_project_memory(&op->ml, op->f);

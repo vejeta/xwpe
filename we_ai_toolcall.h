@@ -68,6 +68,37 @@ typedef struct {
 /** wpe_toolcall_free - Give back what a call holds (safe on a zeroed one). */
 void wpe_toolcall_free(WpeToolCall *c);
 
+/* What a model's answer held of native calls: none, a call that was read, a
+   call that could not be read, or memory that ran out.  The numbers are those
+   of enum wpe_toolwire_read, which reads the arguments. */
+#define WPE_NATIVE_NO_CALL   (-1)
+#define WPE_NATIVE_READ      0
+#define WPE_NATIVE_BAD       1
+#define WPE_NATIVE_NO_MEMORY 2
+
+/* The first call of one answer, taken out of its stream, with what the
+   history needs of it as the server sent it. */
+#define WPE_NATIVE_WHY_MAX 480
+typedef struct {
+  int         how;       /* WPE_NATIVE_*                                        */
+  WpeToolCall call;      /* the call, when how is WPE_NATIVE_READ               */
+  int         extra;     /* calls the answer held beyond the first              */
+  char        why[WPE_NATIVE_WHY_MAX];   /* what is wrong, when how is BAD       */
+  char       *sent_id;   /* the call's id as sent (a made one when it sent none) */
+  char       *sent_name; /* its name as sent                                    */
+  char       *sent_args; /* its arguments as sent, "{}" when they were not JSON */
+} WpeNativeCall;
+
+/** wpe_native_call_free - Give back what a taken call holds. */
+void wpe_native_call_free(WpeNativeCall *n);
+
+/**
+ * wpe_toolwire_tools_bytes - The bytes the tools array adds to every request
+ * of a run that sends it (written by the one reader of the wire,
+ * we_ai_toolwire.c), for the budget that keeps a request inside the window.
+ */
+size_t wpe_toolwire_tools_bytes(void);
+
 /**
  * wpe_tool_line_at - Does a tool line start at @at?
  * The loops find the line with this one test, so "TOOL " is judged in one

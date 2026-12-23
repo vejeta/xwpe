@@ -37,6 +37,7 @@
 #include "we_traceline.h"    /* the assistant's trace lines: the one trace writer */
 #include "we_ai_path.h"     /* a kept result is read back through the read owner */
 #include "we_ai_toolread.h"  /* the size of one window of lines */
+#include "we_ai_toolwire.h"  /* the tools array, and the calls of an answer */
 #include "we_read.h"
 #include "we_optval.h"   /* one line of a trace is an escaped value */
 #include "we_optline.h"  /* a model name a server lists must be a name */
@@ -69,6 +70,7 @@ int   e_ai_stall_limit = WPE_AI_STALL_DEFAULT;  /* seconds a begun reply may go
 int   e_ai_stall_notice = WPE_AI_STALL_NOTICE_DEFAULT;  /* seconds of silence before the
                                          user is told; 0 = the built-in pair */
 int   e_ai_stall_policy = WPE_AI_LIVE_POLICY_ASK;  /* what a notice nobody answers does */
+int   e_ai_tool_form = WPE_AI_TOOL_FORM_AUTO;      /* how the agent asks for its calls */
 int   e_ai_agent_max_steps = WPE_AI_STEPS_DEFAULT;  /* tool calls an agent run may make */
 int   e_ai_tool_timeout = WPE_AI_TOOL_TIMEOUT_DEFAULT;  /* seconds a tool command
                                           may run before the editor ends it         */
@@ -1522,6 +1524,7 @@ static const struct ai_cfg_binding g_ai_cfg_bind[WPE_AI_CFG_KEYS] = {
  { &e_ai_think,        NULL },              /* WPE_AI_CFG_THINK       */
  { &e_ai_stall_notice, NULL },              /* WPE_AI_CFG_STALL_NOTICE */
  { &e_ai_stall_policy, NULL },              /* WPE_AI_CFG_STALL_POLICY */
+ { &e_ai_tool_form,    NULL },              /* WPE_AI_CFG_TOOL_FORM    */
 };
 
 /**
@@ -1665,6 +1668,10 @@ static void ai_config_apply_env(void)
  if ((e = getenv("XWPE_AI_STALL_POLICY"))) {
   e_ai_stall_policy = wpe_ai_stall_policy_from_name(e);
   ai_file_shadow(WPE_AI_CFG_STALL_POLICY);
+ }
+ if ((e = getenv("XWPE_AI_TOOL_FORM"))) {
+  e_ai_tool_form = wpe_ai_tool_form_from_name(e);
+  ai_file_shadow(WPE_AI_CFG_TOOL_FORM);
  }
  if ((e = getenv("XWPE_AI_AGENT_MAX_STEPS"))) {
   e_ai_agent_max_steps = wpe_ai_agent_max_steps_from_text(e);
@@ -1921,6 +1928,30 @@ const char *wpe_ai_stall_policy_name(int policy)
   case WPE_AI_LIVE_POLICY_CANCEL: return "cancel";
   default:                        return "ask";
  }
+}
+
+/**
+ * wpe_ai_tool_form_from_name - The AIToolForm a value names.
+ * @name: the value from xwperc or XWPE_AI_TOOL_FORM (NULL allowed).
+ *
+ * "text" keeps the TOOL line; anything else, a typing slip included, is
+ * "auto", so a mistyped value never turns the model's own calls off.
+ * Return: WPE_AI_TOOL_FORM_*.
+ */
+int wpe_ai_tool_form_from_name(const char *name)
+{
+ if (name && !strcasecmp(name, "text")) return WPE_AI_TOOL_FORM_TEXT;
+ return WPE_AI_TOOL_FORM_AUTO;
+}
+
+/**
+ * wpe_ai_tool_form_name - The word Save Options writes for an AIToolForm.
+ * @form: WPE_AI_TOOL_FORM_*.
+ */
+const char *wpe_ai_tool_form_name(int form)
+{
+ if (form == WPE_AI_TOOL_FORM_TEXT) return "text";
+ return "auto";
 }
 
 /**
@@ -2849,6 +2880,26 @@ static char *ai_claude_system_text(const wpe_ai_req *req)
  return text;
 }
 
+/**
+ * ai_request_message - The JSON of message @i of a request for the OpenAI shape.
+ * @req: the request; @i: the message.
+ *
+ * A message that holds the call the server sent is written as that call, and
+ * one that answers it as a result with the call's id, when the request sends
+ * the tools; otherwise every message is its text, so a run that changed to
+ * text form sends the same history as one that never left it.
+ * Return: the new JSON object.
+ */
+static struct json_object *ai_request_message(const wpe_ai_req *req, int i)
+{
+ const wpe_ai_part *p = req->parts ? &req->parts[i] : NULL;
+ if (req->tools && p && p->call_id)
+  return wpe_toolwire_assistant_json("", p->call_id, p->call_name, p->call_args);
+ if (req->tools && p && p->result_id)
+  return wpe_toolwire_result_json(p->result_id, req->msgs[i].content);
+ return ai_message_json(req->msgs[i].role, req->msgs[i].content);
+}
+
 static char *ai_build_body(int backend, const wpe_ai_req *req)
 {
  struct json_object *root = json_object_new_object();
@@ -2874,12 +2925,14 @@ static char *ai_build_body(int backend, const wpe_ai_req *req)
   json_object_object_add(root, "messages", arr);
  } else {
   for (i = 0; i < req->nmsgs; i++)
-   json_object_array_add(arr, ai_message_json(req->msgs[i].role, req->msgs[i].content));
+   json_object_array_add(arr, ai_request_message(req, i));
   json_object_object_add(root, "messages", arr);
   if (backend == WPE_AI_OLLAMA)
    ai_body_ollama_options(root, req, model);
   else
    ai_body_openai_options(root, req);
+  if (backend == WPE_AI_OPENAI && req->tools)
+   json_object_object_add(root, "tools", wpe_toolwire_tools_array());
  }
  out = ai_strdup(json_object_to_json_string_ext(root, JSON_C_TO_STRING_PLAIN));
  json_object_put(root);
@@ -2895,7 +2948,7 @@ static char *ai_build_body(int backend, const wpe_ai_req *req)
  * the line says about tokens and the stop reason goes into *usage. */
 static void ai_parse_line(int backend, const char *line, size_t len,
                           char **delta, char **think, int *done,
-                          wpe_ai_usage *usage)
+                          wpe_ai_usage *usage, WpeToolStream *calls)
 {
  const char *p = line;
  struct json_object *o, *tmp;
@@ -2940,6 +2993,7 @@ static void ai_parse_line(int backend, const char *line, size_t len,
        many deltas before any content -- and a reply can be reasoning-only.  Keep
        it as the fallback (same as Ollama's "thinking") so such a turn shows the
        reasoning rather than nothing ("(no answer)"). */
+    if (calls) wpe_toolwire_stream_delta(calls, d);
     /* llama-server names the same stream reasoning_content (its default reasoning format). */
     if (think && (json_object_object_get_ex(d, "reasoning", &rsn) ||
                   json_object_object_get_ex(d, "reasoning_content", &rsn))) {
@@ -4330,6 +4384,7 @@ struct wpe_ai_stream {
     "thought but did not answer" turn is never shown as blank. */
  char           *think;
  size_t          think_len, think_cap;
+ WpeToolStream   calls;        /* the tool calls of the answer, by their pieces  */
  int             got_content;  /* the turn emitted at least one content delta   */
  int             think_used;   /* the thinking fallback was already handed over  */
  /* Some servers send the thought inside the content, in a leading <think>
@@ -5858,6 +5913,7 @@ static void ai_stream_hand_over_thinking(struct wpe_ai_stream *st,
                                          void (*cb)(const char *delta, void *ud), void *ud)
 {
  if (st->got_content || st->think_used) return;
+ if (wpe_toolwire_stream_any(&st->calls)) return;   /* a call is content: the thought stays a thought beside it */
  if (!st->think || !st->think_len) return;
  st->think_used = 1;                /* before the sink reads it: it asks the stream what this is */
  if (cb) cb(st->think, ud);
@@ -6130,7 +6186,7 @@ int wpe_ai_stream_pump(wpe_ai_stream *st,
  while (wpe_http_stream_next_line(&st->hs, &line, &llen)) {
   char *delta = NULL, *think = NULL;
   int d = 0;
-  ai_parse_line(st->backend, line, llen, &delta, &think, &d, &st->usage);
+  ai_parse_line(st->backend, line, llen, &delta, &think, &d, &st->usage, &st->calls);
   if (!st->err_msg) {                          /* an in-stream error event (HTTP 200) */
    char *em = ai_line_error_message(st->backend, line);
    if (em) { st->err_msg = em; st->had_error = 1; }
@@ -6155,6 +6211,14 @@ int wpe_ai_stream_pump(wpe_ai_stream *st,
  }
  *done = complete;
  return 0;
+}
+
+void wpe_ai_stream_native_call(const wpe_ai_stream *st, WpeNativeCall *out)
+{
+ memset(out, 0, sizeof *out);
+ out->how = WPE_NATIVE_NO_CALL;
+ if (st)
+  wpe_toolwire_stream_result(&st->calls, out);
 }
 
 void wpe_ai_stream_usage(const wpe_ai_stream *st, wpe_ai_usage *u)
@@ -6232,6 +6296,7 @@ void wpe_ai_stream_free(wpe_ai_stream *st)
  free(st->transport_err);
  free(st->think);
  free(st->tag_held);
+ wpe_toolwire_stream_free(&st->calls);
  free(st->err_msg);
  free(st->model);
  free(st->endpoint);

@@ -17,6 +17,7 @@
 #include "we_ai_live.h"      /* the phases and verdicts of a wait */
 #include "we_ai_session.h"   /* wpe_ai_turn_role, wpe_ai_session_id_valid */
 #include "we_write.h" /* WpeWriteExpect, WpeWriteOutcome: what an assistant write is held to */
+#include "we_ai_toolcall.h" /* WpeNativeCall: the call a model made through the server */
 #include "we_ai_ckrec.h" /* WpeCkOld, WpeCkText: where the text a write replaces is held */
 #include "we_testseam.h" /* WpeTestFault: the step a test makes a swap at */
 
@@ -142,6 +143,16 @@ int   wpe_ai_stall_notice_seconds(void);
 extern int e_ai_stall_policy;
 int         wpe_ai_stall_policy_from_name(const char *name);
 const char *wpe_ai_stall_policy_name(int policy);
+/* AIToolForm (xwperc) / XWPE_AI_TOOL_FORM: how the agent asks a model for its
+ * calls.  auto (the default) sends the tools to a server of the OpenAI shape
+ * and reads the calls it returns, and falls back to the TOOL line when the
+ * server refuses or ignores them; text always uses the TOOL line.  Anything
+ * else is auto, so a mistyped value never turns the tools off. */
+#define WPE_AI_TOOL_FORM_AUTO 0
+#define WPE_AI_TOOL_FORM_TEXT 1
+extern int e_ai_tool_form;
+int         wpe_ai_tool_form_from_name(const char *name);
+const char *wpe_ai_tool_form_name(int form);
 /* How many times a run may send a held turn again with less context, at the
  * user's key or by AIStallPolicy.  Its own counter: a retry for a stall never
  * spends one for a cut reply. */
@@ -482,6 +493,7 @@ enum wpe_ai_cfg_key {
   WPE_AI_CFG_THINK,           /* AIThink <- XWPE_AI_THINK (int: WPE_AI_THINK_*) */
   WPE_AI_CFG_STALL_NOTICE,    /* AIStallNotice <- XWPE_AI_STALL_NOTICE (int)    */
   WPE_AI_CFG_STALL_POLICY,    /* AIStallPolicy <- XWPE_AI_STALL_POLICY (int: WPE_AI_LIVE_POLICY_*) */
+  WPE_AI_CFG_TOOL_FORM,       /* AIToolForm <- XWPE_AI_TOOL_FORM (int: WPE_AI_TOOL_FORM_*) */
   WPE_AI_CFG_KEYS
 };
 /* The value Save Options writes for a key (int keys / string keys; a string
@@ -508,6 +520,16 @@ void wpe_ai_trace(const char *fmt, ...) WPE_FMT_PRINTF(1, 2);
 
 /* ----- chat request model ------------------------------------------------ */
 typedef struct { const char *role; const char *content; } wpe_ai_msg;
+/* What a message carries besides its text when the run uses native tool calls:
+ * an assistant message the call the server sent (its id, name and arguments,
+ * as sent), a message that answers a call the id of that call.  NULL fields
+ * mean a plain message.  One entry per message of a request. */
+typedef struct {
+ const char *call_id;
+ const char *call_name;
+ const char *call_args;
+ const char *result_id;
+} wpe_ai_part;
 /* What a request is for: it picks the sampling temperature (a chat may wander,
  * a tool turn or an edit must not) and the room the answer is given (an Edit
  * returns the whole file). */
@@ -520,6 +542,8 @@ typedef struct {
  int               mode;       /* WPE_AI_REQ_*                                 */
  int               max_output; /* tokens the reply may run to; 0 = AIMaxOutputTokens
                                   (a run that asked again after a cut raises it) */
+ const wpe_ai_part *parts;     /* one per message, or NULL: no native calls      */
+ int               tools;      /* 1: send the tools array (OpenAI shape only)     */
 } wpe_ai_req;
 
 /* ----- reachability / models (zero-config plug-and-play) ----------------- */
@@ -660,6 +684,11 @@ int   wpe_ai_stream_thought_only(const wpe_ai_stream *st);
 /* Did the turn's reply open with a think block (already taken out of what the sink was given)?  Then a
  * closing think tag later in it is text, not the end of a thought whose opening tag a server ate. */
 int   wpe_ai_stream_had_block(const wpe_ai_stream *st);
+/* The first tool call the server sent in the turn, read strictly (see
+ * we_ai_toolwire.h), or how = WPE_NATIVE_NO_CALL when it sent none.  *out is
+ * cleared first; free it with wpe_native_call_free.  Valid once the turn is
+ * complete, before the stream is closed. */
+void  wpe_ai_stream_native_call(const wpe_ai_stream *st, WpeNativeCall *out);
 int   wpe_ai_stream_http_status(wpe_ai_stream *st);
 /* What the finished stream's server said about the reply (the three backends
  * differ in where it sits).  *u is cleared first; u->have is 0 when the server

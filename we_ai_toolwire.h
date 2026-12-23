@@ -114,12 +114,24 @@ int wpe_toolwire_stream_delta(WpeToolStream *ws, struct json_object *delta);
  * Return: WPE_TOOLWIRE_READ_OK, _BAD for a call that cannot be read, or the
  * count of calls is zero (-1).
  */
-#define WPE_TOOLWIRE_NO_CALL (-1)
+#define WPE_TOOLWIRE_NO_CALL WPE_NATIVE_NO_CALL
 int wpe_toolwire_stream_take(const WpeToolStream *ws, WpeToolCall *call, int *extra,
                              char *why, size_t whyn);
 
 /** wpe_toolwire_stream_any - Did the answer carry a call at all? */
 int wpe_toolwire_stream_any(const WpeToolStream *ws);
+
+/**
+ * wpe_toolwire_stream_result - Take the first call of the answer out of its
+ * stream.
+ * @ws: the answer's calls; @out: receives the call, what is wrong with it,
+ * and the id, name and arguments as sent for the history.
+ *
+ * A call that cannot be read still has its id, so the history can answer it;
+ * its arguments go into the history as sent when they are a JSON object and
+ * as {} when they are not, which a strict server would refuse.
+ */
+void wpe_toolwire_stream_result(const WpeToolStream *ws, WpeNativeCall *out);
 
 /**
  * wpe_toolwire_assistant_json - The message that holds a call, as the history

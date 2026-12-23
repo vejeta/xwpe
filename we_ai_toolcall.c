@@ -455,6 +455,15 @@ void wpe_toolcall_free(WpeToolCall *c)
  memset(c, 0, sizeof *c);
 }
 
+void wpe_native_call_free(WpeNativeCall *n)
+{
+ wpe_toolcall_free(&n->call);
+ free(n->sent_id);
+ free(n->sent_name);
+ free(n->sent_args);
+ memset(n, 0, sizeof *n);
+}
+
 char *wpe_tool_refusal_result(enum wpe_tool_take how, const WpeToolRefusal *r,
                               size_t bytes)
 {

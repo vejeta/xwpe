@@ -2139,6 +2139,8 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
   e_ai_stall_notice = wpe_ai_stall_notice_from_text(value);
  } else if (WpeStrccmp("AIStallPolicy", option) == 0) {
   e_ai_stall_policy = wpe_ai_stall_policy_from_name(value);
+ } else if (WpeStrccmp("AIToolForm", option) == 0) {
+  e_ai_tool_form = wpe_ai_tool_form_from_name(value);
  } else if (WpeStrccmp("AIAgentMaxSteps", option) == 0) {
   e_ai_agent_max_steps = wpe_ai_agent_max_steps_from_text(value);
  } else if (WpeStrccmp("AIThink", option) == 0) {
@@ -2230,6 +2232,9 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_POLICY) != WPE_AI_LIVE_POLICY_ASK)
   e_opt_put_text(opt_file, "AIStallPolicy",
                  wpe_ai_stall_policy_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_POLICY)));
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_TOOL_FORM) != WPE_AI_TOOL_FORM_AUTO)
+  e_opt_put_text(opt_file, "AIToolForm",
+                 wpe_ai_tool_form_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_TOOL_FORM)));
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_AGENT_MAX_STEPS) != WPE_AI_STEPS_DEFAULT)
   fprintf(opt_file, "AIAgentMaxSteps : %d\n",
           wpe_ai_cfg_int_to_save(WPE_AI_CFG_AGENT_MAX_STEPS));

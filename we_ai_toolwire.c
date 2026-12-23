@@ -13,6 +13,8 @@
 #include "we_ai_toolwire.h"
 
 #define TW_MIN_PIECE 64
+#define TW_NO_ID   "call_0"
+#define TW_NO_NAME "unknown"
 #define TW_NAME_SHOWN 40
 
 /* The tools of the agent: the words and the fields the model reads, and what
@@ -124,6 +126,16 @@ struct json_object *wpe_toolwire_tools_array(void)
  for (i = 0; i < n; i++)
   json_object_array_add(arr, tw_function(t + i));
  return arr;
+}
+
+size_t wpe_toolwire_tools_bytes(void)
+{
+ struct json_object *arr = wpe_toolwire_tools_array();
+ size_t n = 0;
+ if (!arr) return 0;
+ n = strlen(json_object_to_json_string_ext(arr, JSON_C_TO_STRING_PLAIN));
+ json_object_put(arr);
+ return n;
 }
 
 /**
@@ -453,14 +465,38 @@ int wpe_toolwire_stream_take(const WpeToolStream *ws, WpeToolCall *call, int *ex
   return WPE_TOOLWIRE_READ_BAD;
  }
  how = wpe_toolwire_read_call(ws->name[0], ws->args[0] ? ws->args[0] : "", call, why, whyn);
- if (how == WPE_TOOLWIRE_READ_OK && ws->id[0]) {
-  call->id = strdup(ws->id[0]);
+ if (how == WPE_TOOLWIRE_READ_OK) {
+  call->id = strdup(ws->id[0] ? ws->id[0] : TW_NO_ID);
   if (!call->id) {
    wpe_toolcall_free(call);
    return WPE_TOOLWIRE_READ_NO_MEMORY;
   }
  }
  return (int)how;
+}
+
+/**
+ * tw_args_as_sent - The arguments for the history: as sent when they are one
+ * JSON object, else "{}".
+ * @args: what the server sent (may be NULL).
+ * Return: a copy in memory of its own, NULL out of memory.
+ */
+static char *tw_args_as_sent(const char *args)
+{
+ struct json_object *o = args ? tw_parse(args) : NULL;
+ char *copy = strdup(o ? args : "{}");
+ json_object_put(o);
+ return copy;
+}
+
+void wpe_toolwire_stream_result(const WpeToolStream *ws, WpeNativeCall *out)
+{
+ memset(out, 0, sizeof *out);
+ out->how = wpe_toolwire_stream_take(ws, &out->call, &out->extra, out->why, sizeof out->why);
+ if (out->how == WPE_TOOLWIRE_NO_CALL) return;
+ out->sent_id = strdup(ws->id[0] ? ws->id[0] : TW_NO_ID);   /* a server that sent none: the history needs one */
+ out->sent_name = strdup(ws->name[0] ? ws->name[0] : TW_NO_NAME);
+ out->sent_args = tw_args_as_sent(ws->args[0]);
 }
 
 /* ---- the history of a request ---- */

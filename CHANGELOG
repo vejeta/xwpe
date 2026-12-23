@@ -181,6 +181,18 @@ Bugs fixed in 1.6.x:
   indented code are never read as calls, so an answer that shows a tag is an
   answer. Every reply asked again is shown whole on the pane, and the last
   one stays there and in the saved conversation.
+* The agent now asks a server of the OpenAI shape for its calls the way the
+  model was trained to make them: the editor sends the tools with the request
+  and reads the server's own tool call, strictly (the whole arguments, one
+  object, the fields of the tool, nothing after them) or not at all, so a file
+  written by the agent keeps a line `@@END` and a patch can hold one. On a
+  local llama-server the agent got 3 of 15 tasks right with the `TOOL`
+  line, because the model wrote its calls in its own tags. A server that
+  refuses the tools, takes them and ignores them, or sends two calls in a row
+  that cannot be read, costs one turn sent again in the text form and a line in
+  the pane. `AIToolForm text` (or `XWPE_AI_TOOL_FORM=text`) keeps the `TOOL`
+  line. A multi-line command is now shown with its line breaks written out in
+  the pane and the trace.
 * A reply that is only the model's thought (its reasoning, with no answer
   after it) is shown and nothing more: a `TOOL` line, a plan, a new file or
   a suggestion written inside a thought is never run, applied or offered. In
