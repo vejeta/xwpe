@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <wchar.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 
 #include "we_lsp.h"
 #include "we_fmt.h"

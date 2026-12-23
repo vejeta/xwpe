@@ -1476,6 +1476,9 @@ TESTS += tests/check-contain-floor.sh
 # address is taken and fails when one reaches a drawing primitive that
 # tests/callback-paints.allow does not count; the counts may only fall.
 TESTS += tests/check-callback-paints.sh
+# A file that waits for a child or selects includes the header for it: on Linux
+# another header brings it, on the BSDs the build ends (tests/check-own-headers.sh).
+TESTS += tests/check-own-headers.sh
 # tests/check-ai-question-net.sh names an opener of an assistant's question
 # that does not go through the net (wpe_ai_question_opens, wpe_ai_question_key).
 TESTS += tests/check-ai-question-net.sh
@@ -2564,6 +2567,7 @@ EXTRA_DIST = \
   tests/check-question-typeahead.sh \
   tests/question-typeahead.allow \
   tests/check-callback-paints.sh \
+  tests/check-own-headers.sh \
   tests/check-ai-question-net.sh \
   tests/ai-question-net.allow \
   tests/callback-paints.allow \
