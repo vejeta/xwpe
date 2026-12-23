@@ -825,37 +825,29 @@ static void test_w9_stop(void)
 
 /* ---- W10: no thread ---- */
 
-static int highest_fd(void)
+/* first_free_fd - the number the next descriptor gets.  A limit set to it leaves
+   none to open, however many free numbers lie between the open ones: a CI host
+   hands its programs descriptors far apart. */
+static int first_free_fd(void)
 {
-	DIR *dir = opendir("/proc/self/fd");
-	struct dirent *e;
-	int top = 0;
+	int fd = open("/dev/null", O_RDONLY);
 
-	if (!dir)
-		return -1;
-	while ((e = readdir(dir)) != NULL)
-		if (e->d_name[0] != '.' && atoi(e->d_name) > top)
-			top = atoi(e->d_name);
-	closedir(dir);
-	return top;
+	if (fd >= 0)
+		close(fd);
+	return fd;
 }
 
 static void test_w10_no_thread(void)
 {
 	struct rlimit lim, saved;
-	int top, rc, spare, fill[64], nfill = 0;
+	int rc, spare;
 
 	fresh();
-	top = highest_fd();
 	getrlimit(RLIMIT_NOFILE, &saved);
 	lim = saved;
-	lim.rlim_cur = (rlim_t)top + 1;
+	lim.rlim_cur = (rlim_t)first_free_fd();
 	setrlimit(RLIMIT_NOFILE, &lim);
-	while (nfill < 64 && (fill[nfill] = open("/dev/null", O_RDONLY)) >= 0)
-		nfill++;
 	rc = wpe_wlsock_start(d);
-	while (nfill > 0)
-		close(fill[--nfill]);
 	setrlimit(RLIMIT_NOFILE, &saved);
 	chk(rc == -1, "W10 a start that cannot make its pipes is refused");
 	chk(wpe_wlsock_wait_fd(d) == cli, "W10 the wait descriptor is the socket's");
