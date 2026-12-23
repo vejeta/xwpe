@@ -223,6 +223,73 @@ def test_a_reasoning_server_shows_its_reasoning_when_it_says_nothing_else(tmp_pa
     assert "(no answer)" not in pane, pane
 
 
+def _meta_entry(window):
+    """The server's own entry with another window."""
+    entry = dict(LLAMA_ENTRY)
+    entry["meta"] = dict(LLAMA_ENTRY["meta"], n_ctx=window)
+    return entry
+
+
+def _ends(tmp_path):
+    return _trace(tmp_path).count("agent end reason=")
+
+
+# @scenario SC-ai-agent-150
+def test_a_server_restarted_with_another_window_is_asked_again_at_the_next_task(tmp_path, server):
+    """The window of a server is its start-up setting: the next task is sized for the one it has now."""
+    srv = server(replies=["DONE one", "DONE two"])
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, srv)) as s:
+        s.key(ALT.AI); s.key("g", delay=0.5)
+        s.key("first task"); s.key("\r", delay=0.8)
+        assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S), _trace(tmp_path)
+        srv.entry = _meta_entry(16384)
+        s.key(ALT.AI); s.key("g", delay=0.5)
+        s.key("second task"); s.key("\r", delay=0.8)
+        for _ in range(POLL_S * 5):
+            if _ends(tmp_path) >= 2:
+                break
+            s._drain(0.2)
+    assert _windows(_trace(tmp_path)) == [WINDOW, 16384], _trace(tmp_path)
+
+
+# @scenario SC-ai-agent-150
+def test_the_props_question_goes_with_the_key_the_list_question_went_with(tmp_path, server):
+    srv = server(entry={"id": MODEL, "object": "model"}, props=LLAMA_PROPS)
+    trace, _ = _run_agent(tmp_path, srv, OPENAI_API_KEY="k-listing")
+    assert "/props" in srv.paths, srv.paths
+    keyed = [a for p, a in zip(srv.paths, srv.authorization) if p in ("/props", "/v1/models")]
+    assert keyed == ["Bearer k-listing"] * len(keyed) and len(keyed) == 2, (srv.paths, srv.authorization)
+
+
+# @scenario SC-ai-agent-150
+def test_a_server_window_the_agent_cannot_work_in_is_used_as_the_base_used_it(tmp_path, server):
+    """A server started with -c 4096: the task is sent, with less room for the answer, as before; not refused."""
+    srv = server(entry=_meta_entry(4096))
+    trace, pane = _run_agent(tmp_path, srv)
+    assert "agent refuse" not in trace and "agent end reason=done" in trace, trace
+    assert _windows(trace) == [4096], trace
+    assert json.loads(srv.bodies[0])["max_tokens"] < 4096 - 1024, srv.bodies[0][:200]
+
+
+# @scenario SC-ai-agent-150
+def test_a_task_that_cannot_fit_names_the_servers_own_setting(tmp_path, server):
+    (tmp_path / ".xwpe-ai.md").write_text("Keep the house style in every file you touch.\n" * 1200)
+    srv = server(entry=_meta_entry(4096))
+    trace, pane = _run_agent(tmp_path, srv)
+    assert "agent end reason=window" in trace, trace
+    assert "llama-server -c" in pane and "AIContextTokens" not in pane, pane
+
+
+# @scenario SC-ai-agent-150
+@pytest.mark.parametrize("value", [1, True, 65536.5, 1000, "7", None, [65536]],
+                         ids=["one", "true", "fraction", "under-1024", "digit-string", "null", "array"])
+def test_a_figure_that_is_no_window_is_no_window(tmp_path, server, value):
+    srv = server(entry=_meta_entry(value))
+    trace, _ = _run_agent(tmp_path, srv)
+    assert "says no window" in trace and "agent end reason=done" in trace, trace
+    assert "agent refuse" not in trace, trace
+
+
 # @scenario SC-ai-agent-150
 def test_a_prompt_past_the_window_is_folded_and_sent_again_as_ollamas_is(tmp_path, server):
     """The server's words ("exceeds the available context size") are met as Ollama's are."""

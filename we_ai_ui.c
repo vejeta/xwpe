@@ -13532,9 +13532,11 @@ static int ai_budget_room(const ai_async_op *op)
  */
 static size_t ai_budget_bytes_for(int room, const char *model)
 {
+ int window;
  if (!wpe_ai_window_known())
   return 0;
- return wpe_ai_bytes_for_tokens(wpe_ai_input_tokens(wpe_ai_window_of_model(model), room));
+ window = wpe_ai_window_of_model(model);
+ return wpe_ai_bytes_for_tokens(wpe_ai_input_tokens(window, wpe_ai_answer_room(window, room)));
 }
 
 /**
@@ -13748,16 +13750,20 @@ static void ai_refuse_advice(const ai_async_op *op, char *out, size_t size)
 static void ai_budget_refuse(ai_async_op *op, size_t need, size_t have)
 {
  char line[AI_REFUSE_LINE_MAX], win[16], advice[AI_REFUSE_ADVICE_MAX];
+ const char *raise = "Raise AIContextTokens";
+ const char *model = op->model ? op->model : (e_ai_model ? e_ai_model : "");
+ if (e_ai_backend == WPE_AI_OPENAI && wpe_ai_window_measured(model))
+  raise = "Start the server with a larger window (llama-server -c)";   /* its figure caps AIContextTokens */
  wpe_ai_tokens_short(wpe_ai_window_of_model(op->model), win, sizeof win);
  wpe_ai_trace("agent refuse reason=window need=%ld have=%ld", wpe_ai_tokens_for_bytes(need),
               wpe_ai_tokens_for_bytes(have));
  if (e_window_is_open(op->cn, op->f)) {
   ai_refuse_advice(op, advice, sizeof advice);
   WPE_FMT_SHOWN(line, "[AI] this task does not fit the model's window (ctx %s): the next "
-                "request needs about %ldk tokens and %ldk are free. Raise AIContextTokens, "
+                "request needs about %ldk tokens and %ldk are free. %s, "
                 "shorten the task or the project instructions; %s", win,
                 wpe_ai_tokens_for_bytes(need) / AI_TOKENS_PER_K,
-                wpe_ai_tokens_for_bytes(have) / AI_TOKENS_PER_K, advice);
+                wpe_ai_tokens_for_bytes(have) / AI_TOKENS_PER_K, raise, advice);
   ai_pane(op->f, line, AI_ROLE_ERROR, 0);
  }
  if (!op->run_start)
