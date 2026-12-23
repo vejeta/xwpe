@@ -22596,6 +22596,15 @@ static void ai_agent_feed_result(ai_async_op *op, char *result)
   "Send one line that starts with the word TOOL, for example:\n" \
   "TOOL read_file notes.txt\n" \
   "or, if you are finished, a line DONE and your answer."
+/* The same two errors for a run that asks for calls through the tools of the request. */
+#define AI_UNREADABLE_CALL_NATIVE_RESULT \
+  "TOOL ERROR: your last reply looks like a tool call, but not one the editor can read, " \
+  "so nothing was run.\n" \
+  "Make the call again through the tools you were given. " \
+  "If your reply was the final answer, send it again after a line DONE."
+#define AI_UNREADABLE_EMPTY_NATIVE_RESULT \
+  "TOOL ERROR: your last reply was empty, so nothing was done.\n" \
+  "Call one of the tools you were given, or, if you are finished, send a line DONE and your answer."
 
 /**
  * ai_ml_replace_last - Put @text in place of the last message of the conversation.
@@ -22692,10 +22701,31 @@ static int ai_tool_name_is_ours(const char *name, size_t len)
  * example and what to do.  The third in a row ends the run.
  * Return: 1 when the run ended, 0 to keep going.
  */
+/* How many calls the server sent that could not be read, one after the
+   other, before the run goes to the text form: a template the server got
+   wrong is not for the user to find. */
+#define AI_NATIVE_BAD_LIMIT 2
+#define AI_NATIVE_UNREAD_LINE "[AI] the server's tool calls could not be read; the text form is used"
+static void ai_agent_change_to_text(ai_async_op *op, const char *line);
+
+/**
+ * ai_unreadable_result - The words that ask again for a call that was not read.
+ * @empty: the reply was empty; @native: the run asks for calls through the request's tools.
+ *
+ * What the user gets: the model is told the way to call that its run uses, so a model on native
+ * calls is not told to write a line the editor refuses.
+ */
+static const char *ai_unreadable_result(int empty, int native)
+{
+ if (native) return empty ? AI_UNREADABLE_EMPTY_NATIVE_RESULT : AI_UNREADABLE_CALL_NATIVE_RESULT;
+ return empty ? AI_UNREADABLE_EMPTY_RESULT : AI_UNREADABLE_CALL_RESULT;
+}
+
 static int ai_agent_ask_again(ai_async_op *op, const char *reply, enum wpe_reply_form form)
 {
  char line[AI_UNREADABLE_LINE_MAX];
  int empty = form == WPE_REPLY_EMPTY;
+ int to_text = op->native && ++op->native_bad >= AI_NATIVE_BAD_LIMIT;
  op->unreadable++;
  op->unreadable_all++;
  if (empty) op->unreadable_empties++;
@@ -22713,7 +22743,9 @@ static int ai_agent_ask_again(ai_async_op *op, const char *reply, enum wpe_reply
   (void) WPE_FMT_SHOWN(line, "[agent] the model's call could not be read; asked again (%d of %d)",
                        op->unreadable, AI_UNREADABLE_MAX - 1);
  ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
- ai_agent_feed_result(op, strdup(empty ? AI_UNREADABLE_EMPTY_RESULT : AI_UNREADABLE_CALL_RESULT));
+ ai_agent_feed_result(op, strdup(ai_unreadable_result(empty, op->native && !to_text)));
+ if (to_text)                                        /* a second odd reply: the form the model does write */
+  ai_agent_change_to_text(op, AI_NATIVE_UNREAD_LINE);
  return 0;
 }
 
@@ -22765,11 +22797,6 @@ static int ai_agent_process(ai_async_op *op, char *reply)
  return ai_agent_run_line(op, &tl);
 }
 
-/* How many calls the server sent that could not be read, one after the
-   other, before the run goes to the text form: a template the server got
-   wrong is not for the user to find. */
-#define AI_NATIVE_BAD_LIMIT 2
-#define AI_NATIVE_UNREAD_LINE "[AI] the server's tool calls could not be read; the text form is used"
 #define AI_NATIVE_REFUSED_LINE "[AI] this server takes no tool definitions; the text form is used"
 #define AI_NATIVE_IGNORED_LINE "[AI] this server ignored the tool definitions; the text form is used"
 #define AI_NATIVE_NO_MEMORY_RESULT "TOOL ERROR: the editor had no memory for this call. Nothing was run."
@@ -22958,6 +22985,7 @@ static int ai_agent_process_native(ai_async_op *op, char *reply)
  op->call_extra = op->ncall.extra;
  op->native_seen = 1;
  op->native_bad = 0;
+ op->unreadable = op->unreadable_calls = op->unreadable_empties = 0;   /* a call that is read starts the count again, in both forms */
  return ai_agent_run_call(op, &call);
 }
 

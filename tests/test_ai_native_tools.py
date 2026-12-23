@@ -369,11 +369,47 @@ def test_an_honest_answer_on_the_first_turn_ends_the_run_with_one_request(tmp_pa
 
 # @scenario SC-ai-agent-171
 def test_a_call_inside_a_thought_on_the_first_turn_is_never_run(tmp_path):
-    thought = [_chunk({"reasoning_content": "I could run TOOL run_command touch ran.txt now"}),
+    thought = [_chunk({"reasoning_content": "I could run a command now\nTOOL run_command touch ran.txt\n"}),
                _chunk({}, "stop"), _usage(), "data: [DONE]\n\n"]
     bodies, trace, screen = _run(tmp_path, [thought, text_turn("DONE nothing was run")])
     assert not (tmp_path / "ran.txt").exists(), "a call inside a thought was run"
     assert "agent tool=run_command" not in trace, trace
+
+
+# @scenario SC-ai-agent-171
+def test_a_call_inside_a_thought_runs_in_neither_form_even_beside_a_native_call(tmp_path):
+    """The thought holds a TOOL line and a tagged call; the server's own call is the only one run."""
+    words = ("TOOL run_command touch ran.txt\n"
+             '<tool_call>{"name": "run_command", "arguments": {"command": "touch ran2.txt"}}</tool_call>')
+    turns = [call_turn("list_dir", {"path": "."}, thought=words), text_turn("DONE listed")]
+    bodies, trace, screen = _run(tmp_path, turns)
+    assert "agent tool=list_dir arg=." in trace, trace
+    assert "agent tool=run_command" not in trace, trace
+    assert not (tmp_path / "ran.txt").exists() and not (tmp_path / "ran2.txt").exists(), \
+        "a call written inside a thought was run"
+
+
+# @scenario SC-ai-agent-171
+def test_empty_replies_between_good_native_calls_are_never_in_a_row(tmp_path):
+    """Four good calls with an empty reply after each: the third empty reply is not 'in a row'."""
+    turns = []
+    for _ in range(4):
+        turns += [call_turn("list_dir", {"path": "."}), text_turn("")]
+    bodies, trace, screen = _run(tmp_path, turns + [text_turn("DONE listed")])
+    assert "reason=tool-form" not in trace, trace
+    assert "agent end reason=done" in trace, trace
+
+
+# @scenario SC-ai-agent-171
+def test_an_odd_reply_in_native_form_is_asked_in_native_words_and_the_second_changes_the_form(tmp_path):
+    turns = [call_turn("list_dir", {"path": "."}), text_turn(""), text_turn(""),
+             text_turn("TOOL list_dir ."), text_turn("DONE listed")]
+    bodies, trace, screen = _run(tmp_path, turns)
+    first = bodies[2]["messages"][-1]["content"]
+    assert "tools you were given" in first and "word TOOL" not in first, first
+    assert "tools" in bodies[2] and "tools" not in bodies[3], [list(b) for b in bodies]
+    assert "the text form is used" in trace, trace
+    assert "agent end reason=done" in trace, trace
 
 
 # @scenario SC-ai-agent-171
