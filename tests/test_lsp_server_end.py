@@ -101,6 +101,97 @@ def test_a_server_killed_under_a_box_is_told_after_the_box(tmp_path, stub_cleanu
             "the line did not come when the box closed:\n%s" % _screen(w)
 
 
+STUB_REQ = '    note("REQ %s" % method)\n'
+CHATTY_AFTER_CLOSING_INPUT = (
+    '    if method == "textDocument/hover":\n'
+    '        import time\n'
+    '        os.close(0)\n'
+    '        for _ in range(200):\n'
+    '            time.sleep(0.1)\n'
+    '            send({"jsonrpc": "2.0", "method": "window/logMessage",\n'
+    '                  "params": {"type": 4, "message": "still here"}})\n'
+    '        os._exit(0)\n')
+
+
+# @scenario SC-debug-90
+def test_a_server_that_stops_reading_but_keeps_writing_does_not_crash_the_editor(
+        tmp_path, stub_cleanup):
+    """The stand-in closes its input at a hover and goes on writing: the
+    editor tells that the server stopped and stays up, whatever the user
+    types and asks next."""
+    env = _server_env(tmp_path, [])
+    stub = tmp_path / "bin" / "clangd"
+    text = stub.read_text()
+    assert STUB_REQ in text
+    stub.write_text(text.replace(STUB_REQ, STUB_REQ + CHATTY_AFTER_CLOSING_INPUT, 1))
+    with WpeSession(str(tmp_path), SEED, filename="a.c", wait=1.5, env_extra=env) as w:
+        assert _started(w, tmp_path), _screen(w)
+        assert _ask(w, tmp_path, "h", HOVER), _screen(w)
+        w.key("Z", delay=0.3)
+        w.key(ALT_Q, delay=0.3)
+        w.key("h", delay=0.1)
+        w._drain(SETTLE_S * 2)
+        assert w.alive(), "the editor died:\n" + _screen(w)
+        assert _wait_for(w, lambda: "Language server stopped" in _screen(w), SAID_S), \
+            _screen(w)
+
+
+CLOSES_ITS_OUTPUT_AND_LIVES = (
+    '    if method == "textDocument/hover":\n'
+    '        import time\n'
+    '        os.close(1)\n'
+    '        time.sleep(60)\n'
+    '        os._exit(0)\n')
+ALIVE_S = 4.0
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return os.path.exists("/proc/%d/stat" % pid) and \
+        " Z " not in open("/proc/%d/stat" % pid).read()
+
+
+# @scenario SC-debug-90
+def test_a_server_that_closes_only_its_output_is_not_said_to_have_exited(
+        tmp_path, stub_cleanup):
+    env = _server_env(tmp_path, [])
+    stub = tmp_path / "bin" / "clangd"
+    text = stub.read_text()
+    assert STUB_REQ in text
+    stub.write_text(text.replace(STUB_REQ, STUB_REQ + CLOSES_ITS_OUTPUT_AND_LIVES, 1))
+    with WpeSession(str(tmp_path), SEED, filename="a.c", wait=1.5, env_extra=env) as w:
+        assert _started(w, tmp_path), _screen(w)
+        pid = _stub_pid(tmp_path)
+        assert _ask(w, tmp_path, "h", HOVER), _screen(w)
+        assert _wait_for(w, lambda: "Language server stopped" in _screen(w), SAID_S), \
+            _screen(w)
+        assert "it exited" not in _screen(w), _screen(w)
+        assert "stopped answering" in _screen(w), _screen(w)
+        assert _wait_for(w, lambda: not _alive(pid), ALIVE_S), \
+            "the server that stopped answering was left running"
+
+
+# @scenario SC-debug-90
+def test_a_server_outlives_its_closed_window_and_ends_with_the_editor(
+        tmp_path, stub_cleanup):
+    """The server runs for the file after its window closed (its news is not
+    drawn there), says nothing of an end, and is gone when the editor quits."""
+    with WpeSession(str(tmp_path), SEED, filename="a.c", wait=1.5,
+                    env_extra=_server_env(tmp_path, [])) as w:
+        assert _started(w, tmp_path), _screen(w)
+        pid = _stub_pid(tmp_path)
+        w.key(CTRL_W, delay=0.5)
+        w._drain(SETTLE_S)
+        assert "Language server stopped" not in _screen(w), _screen(w)
+        assert _alive(pid), "closing the window ended the server"
+        w.key("\033x", delay=0.5)                 # Alt-X
+        assert _wait_for(w, lambda: not _alive(pid), ALIVE_S), \
+            "the server was left running after the editor was quit"
+
+
 # @scenario SC-debug-90
 def test_a_restarted_server_that_is_killed_again_is_told_again(tmp_path, stub_cleanup):
     with WpeSession(str(tmp_path), SEED, filename="a.c", wait=1.5,

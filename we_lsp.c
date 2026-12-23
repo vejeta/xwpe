@@ -1862,10 +1862,16 @@ static void lsp_learn_exit(e_lsp_session *s)
   return;
  if (wpe_child_ended(&s->server, &st) == WPE_CHILD_RUNS)
  {
+  e_lsp_session *outer = lsp_exit_waited;
+
+  /* The loop runs inside this wait: a close asked by what it serves waits
+     for it to return, so the session is not freed under the predicate. */
+  wpe_sessend_enter(&s->end);
   lsp_exit_waited = s;
   wpe_child_reap_install();
   wpe_fd_wait_for(lsp_exit_is_known, LSP_EXIT_REPORT_MS, "the language server's end");
-  lsp_exit_waited = NULL;
+  lsp_exit_waited = outer;
+  wpe_sessend_leave(&s->end);
  }
  if (wpe_child_ended(&s->server, &st) == WPE_CHILD_ENDED)
  {

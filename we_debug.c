@@ -33541,7 +33541,7 @@ static void e_lsp_ask_deliver(void);          /* fwd */
    input loop at 100% CPU), close it, drop the overlays, and tell the user.  A
    later Alt-Q (or opening the file again) starts a fresh one. */
 #define E_LSP_EXITED_FMT "Language server stopped (%s). Alt-Q restarts it."
-#define E_LSP_EXITED_HOW "it exited"      /* when the owner of the process did not say how */
+#define E_LSP_EXITED_HOW "it stopped answering and was ended"   /* its output closed and its process did not report an end */
 #define E_LSP_HOW_MAX    64
 #define E_LSP_INPUT_LOST_LINE \
  "Language server stopped reading its input; ended. Alt-Q restarts it."
@@ -33581,7 +33581,11 @@ static void e_lsp_reap_if_dead(FENSTER *f)
  if (!g_lsp || !e_lsp_dead(g_lsp))
   return;
  input_lost = e_lsp_input_lost(g_lsp);
- (void)e_lsp_end_how(g_lsp, how, sizeof how);
+ /* Its output is no longer watched while the wait for how it ended runs the
+    loop, and a server that stopped reading its input is told without it. */
+ e_lsp_fd_unregister();
+ if (!input_lost)
+  (void)e_lsp_end_how(g_lsp, how, sizeof how);
  e_lsp_ui_shutdown();                     /* unregister fd + close + clear state */
  g_lsp_file[0] = '\0';                    /* so the next Alt-Q starts a new session */
  if (!f)
