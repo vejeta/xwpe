@@ -160,6 +160,10 @@ typedef struct
     its window's repaint and resize events first, and leaves a half arrived
     key with its decoder.  NULL: typed_take serves. */
  int  (*typed_look)(struct WpeTypedKey *out);
+ /* A key was given to a window's loop to act on (a panel, a list, the data
+    window): the line kept until a key is read gives way.  The text window's
+    loop does the same itself; a box's key is not one of these. */
+ void (*key_to_window)(void);
 } WpePaintDesk;
 
 /* How a loop that owns the screen without a box reads. */

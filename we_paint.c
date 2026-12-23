@@ -921,6 +921,24 @@ int wpe_paint_modal_depth(void)
 static int paint_modal_read(int (*desk_key)(void), int panel);
 
 /**
+ * paint_key_to_window - A key came for a window's loop to act on: the line
+ * kept for the user to read gives way, as it does for the text window.
+ * @c: what the wait returned.
+ *
+ * Every panel's read (the File Manager, the project list, the window list,
+ * the data window) comes through paint_modal_read, so this is the one place
+ * for them.  A notice and a thrown-away read are no key; a box's key never
+ * comes here, because a box's read is not a panel's.
+ */
+static void paint_key_to_window(int c)
+{
+ if (c == 0 || wpe_key_is_notice(c))
+  return;
+ if (paint_desk_known && paint_desk.key_to_window)
+  paint_desk.key_to_window();
+}
+
+/**
  * wpe_paint_modal_getch - Read one key for a box that is on the screen.
  *
  * The one way a box reads a key: while the key is awaited, output, replies
@@ -1085,8 +1103,14 @@ static int paint_modal_read(int (*desk_key)(void), int panel)
  int c;
 
  if (panel && paint_panel_told())
-  return paint_panel_read(desk_key);
+ {
+  c = paint_panel_read(desk_key);
+  paint_key_to_window(c);
+  return c;
+ }
  c = paint_read_slot(desk_key, 0);
+ if (panel)
+  paint_key_to_window(c);
  if (c == WPE_TOP_CHANGED)
  {
   wpe_paint_trace("a box threw away the top-window notice");

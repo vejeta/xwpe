@@ -67,6 +67,28 @@ def test_keys_typed_ahead_of_a_short_copy_are_handed_back(tmp_path):
         assert "werenotused" not in _squash(s), "nothing was dropped, so nothing is said"
 
 
+def test_the_line_of_dropped_keys_goes_when_the_file_manager_reads_a_key(tmp_path):
+    """The File Manager's loop is not the text window's: a key it is given must take the line
+    that a copy kept on the row away, or the line stays for ever and hides the next row."""
+    wd = str(tmp_path)
+    fifo, trace, env = _held(tmp_path)
+    _seed(wd, DEFAULT, {"src.txt": BIG})
+    with WpeSession(wd, "int main;\n", env_extra=env) as s:
+        _open_files_panel(s)
+        _typed(s, "src.txt")
+        _op_to(s, ALT_O, "out.txt")
+        assert wait_trace(s, trace, HELD), gui_owner.trace_text(trace)
+        s.key("", delay=0.6)                        # the work is older than its quiet time
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, HELD, count=2), gui_owner.trace_text(trace)
+        s.key("xy")                                 # typed while the row is shown
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "work end Copy stopped=0"), gui_owner.trace_text(trace)
+        assert "2 keys not used." in "\n".join(s.display()), "\n".join(s.display())
+        s.key("\033[B")                             # a key the File Manager is given to act on
+        assert "keys not used" not in "\n".join(s.display()), "the line stays: " + "\n".join(s.display())
+
+
 def test_a_copy_of_a_big_file_asks_between_its_blocks(tmp_path):
     wd = str(tmp_path)
     fifo, trace, env = _held(tmp_path)

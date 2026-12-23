@@ -1969,6 +1969,21 @@ static int e_paint_typed_take(WpeTypedKey *out)
 }
 
 /**
+ * e_paint_key_to_window - A key was given to the loop of a window that is not
+ * a text window (the File Manager's panels, a list, the data window): the line
+ * kept until a key is read gives way and the key hints come back, as they do
+ * in the text window's loop.
+ */
+static void e_paint_key_to_window(void)
+{
+ FENSTER *f = NULL;
+
+ if (WpeEditor != NULL && WpeEditor->mxedt >= 0)
+  f = WpeEditor->f[WpeEditor->mxedt];
+ e_status_key_pressed(f);
+}
+
+/**
  * e_paint_typed_look - The display's take for a look at the keys of a running
  * work: its window's repaint and resize events are answered first, so an
  * uncovered window is drawn during the work.
@@ -2248,7 +2263,7 @@ void e_paint_desk_ready(void)
   e_paint_read_window_key, e_paint_settle_typed, e_paint_typed_take,
   e_paint_paste_back, e_paint_say_keys_lost, e_fold_box_key,
   e_paint_show_notice, e_paint_top_window, e_paint_layout_serial,
-  e_paint_typed_look
+  e_paint_typed_look, e_paint_key_to_window
  };
 
  wpe_paint_desk_set(&desk);
