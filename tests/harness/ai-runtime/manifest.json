@@ -168,6 +168,7 @@
   {"id": "SC-ai-session-23", "requirement": "A queued question waits for a line half typed in the chat", "layer": "ncurses", "test": "tests/test_ai_session_per_folder.py::test_a_queued_question_waits_for_a_line_half_typed_in_the_chat", "status": "new"},
   {"id": "SC-ai-session-24", "requirement": "A line typed after the chat's window was saved elsewhere goes to the folder the chat named", "layer": "ncurses", "test": "tests/test_ai_session_per_folder.py::test_a_line_typed_after_the_chats_window_was_saved_elsewhere_goes_to_the_folder_the_chat_named", "status": "new"},
   {"id": "SC-ai-session-25", "requirement": "A line typed after the chat's window was closed goes to the folder the chat named", "layer": "ncurses", "test": "tests/test_ai_session_per_folder.py::test_a_line_typed_after_the_chats_window_was_closed_goes_to_the_folder_the_chat_named", "status": "new"},
+  {"id": "SC-ai-session-27", "requirement": "Closing the pane says a waiting question was dropped", "layer": "ncurses", "test": "tests/test_ai_session_per_folder.py::test_closing_the_pane_says_a_waiting_question_was_dropped", "status": "new"},
   {"id": "SC-ai-session-26", "requirement": "A queued question starts when the line it waited for is erased or the chat is left", "layer": "ncurses", "test": "tests/test_ai_session_per_folder.py::test_a_queued_question_starts_when_the_waited_for_line_is_erased_or_the_chat_left", "status": "new"}
  ]
 }

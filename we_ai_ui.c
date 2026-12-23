@@ -7418,6 +7418,7 @@ static void ai_chat_send_input(FENSTER *wf)
  g_ai_row_sending = 0;
  e_ai_chat_send(wf, sb);
  free(sb);
+ ai_queue_run_when_row_is_free();     /* a line that starts no turn (/runs) frees the row without a turn's end */
 }
 
 /**
@@ -27677,12 +27678,14 @@ static void ai_op_drop_for_window(FENSTER *closing)
  * A request queued behind the running task would launch on that window when
  * the task ends; with the window gone there is nothing to launch it on.
  */
+#define AI_QUEUE_DROPPED_SAY "[AI] the queued question was dropped: its window was closed"
 static void ai_queue_drop_for_window(FENSTER *closing)
 {
  if (!g_ai_queue.pending || g_ai_queue.f != closing)
   return;
  wpe_ai_trace("queued request dropped (window closed)");
  ai_queue_clear();
+ e_status_say_when_free(AI_QUEUE_DROPPED_SAY);
 }
 
 /**
@@ -27721,6 +27724,7 @@ static void ai_chat_input_drop_for_window(FENSTER *closing)
  g_ai_chat_pane = NULL;
  g_ai_input_rows = 0;
  ai_chat_forget_header();            /* the next pane shows the header and hints again */
+ ai_queue_run_when_row_is_free();    /* the row is gone with the pane: a question that waited for it starts */
 }
 
 #ifdef WPE_AI_AGENT_HOST
