@@ -48,6 +48,15 @@ struct dirfile *e_make_win_list(FENSTER * f);
 #define FM_TRANSFER_COPY 1
 #define FM_TRANSFER_LINK 2
 
+/* What the bottom row calls the reading of a folder for the File Manager's
+   list while it runs, the label the list carries, and the label when the user
+   stopped the reading and the list holds the names read so far. */
+#define FM_LIST_WHAT      "Folder"
+#define FM_FILES_LABEL    "Files:"
+#define FM_FILES_STOPPED  "Files (stopped):"
+#define FM_LIST_STOPPED   "Stopped: the list holds only the names read so far."
+#define FM_LIST_STOPPED_ROOM E_SAY_STOPPED_ROOM
+
 /* The file operations below, in the order they are used (the owner of names
    is we_fileop.c; this file is its File Manager side). */
 static WpeFileOpKind fm_kind_of_transfer(int sw);
@@ -414,6 +423,7 @@ int WpeDrawFileManager(FENSTER * f)
   FLBFFR         *b = e_window_files(f);
   int             i, j;
   int             bx1 = 1, bx2 = 1, bx3 = 1, by = 4;
+  const char     *files_label;
 
   for(j = f->a.y + 1; j < f->e.y; j++)
     for(i = f->a.x + 1; i < f->e.x; i++)
@@ -504,7 +514,10 @@ int WpeDrawFileManager(FENSTER * f)
 /*    e_schr_nchar(b->rdfile, f->a.x+b->xfa, f->a.y+3, 0, b->xfd+1, f->fb->fr.fb);   */
   e_schr_nchar_wsv(b->rdfile, f->a.x + b->xfa, f->a.y + 3, 0, b->xfd + 1,
                    f->fb->fr.fb, f->fb->fz.fb);
-  e_pr_str((f->a.x + b->xfa), f->a.y + 5, "Files:", f->fb->nt.fb, 0, 1,
+  files_label = FM_FILES_LABEL;
+  if(b->fw->stopped)
+    files_label = FM_FILES_STOPPED;
+  e_pr_str((f->a.x + b->xfa), f->a.y + 5, files_label, f->fb->nt.fb, 0, 1,
            f->fb->nsnt.fb, f->fb->nt.fb);
 
   e_pr_str((f->a.x + b->xda), f->a.y + 2, "Directory:", f->fb->nt.fb, 0, 1,
@@ -2568,6 +2581,24 @@ struct dirfile *WpeCreateWorkingDirTree(int sw, ECNT *cn)
 }
 
 /**
+ * fm_say_list_stopped - Say on the bottom row that the list is not whole, and
+ * how many keys were dropped while it was read.
+ * @cn: the editor; the line is said over the window on top.
+ *
+ * The label of the list says it for as long as the list is shown; this line
+ * is the sentence, kept until a key is read.
+ */
+static void fm_say_list_stopped(ECNT *cn)
+{
+ char text[FM_LIST_STOPPED_ROOM];
+
+ if (cn->mxedt < 1 || e_emergency_save_running())
+  return;
+ e_work_stopped_line(text, sizeof text, FM_LIST_STOPPED);
+ e_status_say_until_key(cn->f[cn->mxedt], text);
+}
+
+/**
  * WpeFileListFill - List the files of a pattern and give the list window the
  * rows that show them and the names the files have.
  * @names: receives the matching names; @fw: the file list window, which gets
@@ -2585,11 +2616,16 @@ struct dirfile *WpeCreateWorkingDirTree(int sw, ECNT *cn)
 void WpeFileListFill(struct dirfile **names, FLWND *fw, char *pattern, int fmode, int sw, ECNT *cn)
 {
  WpeFileLooks    looks;
+ WpeWork         work;
 
+ e_work_begin(&work, FM_LIST_WHAT, WPE_WORK_DROPS_KEYS);
  *names = e_find_files(pattern, fmode, &looks);
  fw->df = WpeGraphicalFileList(*names, &looks, sw, cn);
  fw->names = *names;
  wpe_file_looks_free(&looks);
+ fw->stopped = e_work_end(&work);
+ if (fw->stopped)
+  fm_say_list_stopped(cn);
 }
 
 /**

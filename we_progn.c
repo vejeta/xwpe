@@ -1013,6 +1013,8 @@ static int e_find_def_in(E_DEF_SEARCH *sr, char *startfile, int mode,
 {
    E_DEF_SRC src;
    int i, ret;
+   if(e_work_stop())     /* a stopped search reads no more files: it finds nothing */
+      return(1);
    if(*sr->df)
    {  for(i = 0; i < (*sr->df)->anz; i++)
       if(!strcmp((*sr->df)->name[i], startfile)) return(-2);
@@ -1127,7 +1129,18 @@ static void e_show_nm_land(FENSTER *f, int num, int end, const char *name)
  e_schirm(f, 1);
 }
 
-int e_show_nm_f(char *name, FENSTER *f, int oldn, char **oldname)
+/* What e_show_nm_run gives back when the user stopped the search: nothing was
+   found and nothing is said but that it was stopped. */
+#define E_SHOW_NM_STOPPED (-2)
+
+/**
+ * e_show_nm_run - Look for the definition of @name and show it.
+ * @name: the name; @f: the window the search began from; @oldn, @oldname: the
+ * place a next-definition search goes on from (@oldn < 0 for the first one).
+ * Return: the row shown, -1 when nothing was shown, E_SHOW_NM_STOPPED when the
+ * user stopped the search.
+ */
+static int e_show_nm_run(char *name, FENSTER *f, int oldn, char **oldname)
 {
  int i, j, ret, num, x, first = oldn < 0 ? 1 : 0, skipped = 0;
  char str[WPE_PATH_SIZE], file[WPE_PATH_SIZE];
@@ -1150,7 +1163,7 @@ int e_show_nm_f(char *name, FENSTER *f, int oldn, char **oldname)
    WpeMouseRestoreShape();
    return(-1);
   }
-  for (i = 0, ret = 1; i < df->anz && ret; i++)
+  for (i = 0, ret = 1; i < df->anz && ret && !e_work_stop(); i++)
   {
    /* A FILES entry the system could not open is skipped, and said once. */
    if (wpe_path_copy(str, sizeof str, df->name[i]) != 0)
@@ -1176,6 +1189,11 @@ int e_show_nm_f(char *name, FENSTER *f, int oldn, char **oldname)
     *oldname, &fdf, &first);
  }
  freedf(fdf);
+ if (ret && e_work_stop())
+ {
+  WpeMouseRestoreShape();         /* stopped: it is not "not found" */
+  return(E_SHOW_NM_STOPPED);
+ }
  if (ret)
  {
   e_show_nm_not_found(f, name);
@@ -1204,6 +1222,36 @@ int e_show_nm_f(char *name, FENSTER *f, int oldn, char **oldname)
  e_show_nm_land(f->ed->f[f->ed->mxedt], num, x, name);
  WpeMouseRestoreShape();
  return(num);
+}
+
+/* The words of the search on the bottom row and in the trace, and what the row
+   says when the user stopped it. */
+#define E_SHOW_NM_WHAT    "Definition"
+#define E_SHOW_NM_SAID    "Definition search stopped: nothing was opened."
+
+/**
+ * e_show_nm_f - Show the definition of @name, as a work the user can stop.
+ * @name, @f, @oldn, @oldname: as e_show_nm_run.
+ *
+ * What the user gets: Esc ends a search through the files of a project or
+ * their headers, no window opens, the row says the search was stopped (and
+ * never "not found"), and the keys typed meanwhile are dropped and counted.
+ * Return: the row shown, or -1 when nothing was shown.
+ */
+int e_show_nm_f(char *name, FENSTER *f, int oldn, char **oldname)
+{
+ WpeWork work;
+ char said[E_SAY_STOPPED_ROOM];
+ int num;
+
+ e_work_begin(&work, E_SHOW_NM_WHAT, WPE_WORK_DROPS_KEYS);
+ num = e_show_nm_run(name, f, oldn, oldname);
+ (void)e_work_end(&work);
+ if (num != E_SHOW_NM_STOPPED)
+  return(num);
+ e_work_stopped_line(said, sizeof said, E_SHOW_NM_SAID);
+ e_status_say_until_key(f, said);
+ return(-1);
 }
 
 struct {

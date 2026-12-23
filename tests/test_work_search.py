@@ -21,6 +21,8 @@ from wpe_driver import ALT, WpeSession, release_fifo_hold, wait_trace, wait_unti
 
 ESC = "\033"
 ENTER = "\r"
+F3 = "\033OR"                    # File > Open: the File Manager
+CTRL_O = "\x0f"
 BOX_GONE_S = 5.0                 # before XWPE_TEST_WAIT_SCALE
 NEEDLE = "needle"
 FILES = ("a.c", "b.c", "c.c")
@@ -83,6 +85,48 @@ def test_a_search_stopped_lists_what_it_had_and_says_so(tmp_path, name):
         assert "Stopped:" in screen, screen
         assert "a.c" not in screen and "b.c" not in screen, \
             "the stop came at the first look, before any file was read:\n" + screen
+        assert s.alive()
+
+
+def test_a_file_manager_list_stopped_says_so_in_the_files_label(tmp_path):
+    """F3 reads the folder as a work: Esc ends the reading, the list holds the
+    names read so far, and its label says "Files (stopped):" for as long as the
+    File Manager is shown."""
+    wd = str(tmp_path)
+    fifo, trace, env = _held(tmp_path, "Folder")
+    _tree(wd)
+    with WpeSession(wd, "int main;\n", filename="t.c", env_extra=env) as s:
+        s.key(F3)
+        _stop_held_work(s, fifo, trace, "Folder")
+        wait_until(s, lambda: "Files (stopped):" in _screen(s), BOX_GONE_S,
+                   what="the Files label titled stopped")
+        screen = _screen(s)
+        assert "Stopped: the list holds only the names read so far." in screen, screen
+        assert s.alive()
+
+
+def test_a_file_manager_list_not_stopped_has_its_plain_label(tmp_path):
+    wd = str(tmp_path)
+    _tree(wd)
+    with WpeSession(wd, "int main;\n", filename="t.c") as s:
+        s.key(F3)
+        wait_until(s, lambda: "Files:" in _screen(s), BOX_GONE_S, what="the File Manager")
+        assert "stopped" not in _screen(s), _screen(s)
+
+
+def test_a_definition_search_stopped_opens_nothing_and_is_not_not_found(tmp_path):
+    wd = str(tmp_path)
+    fifo, trace, env = _held(tmp_path, "Definition")
+    with WpeSession(wd, "int run(int a)\n{\n return a;\n}\n", filename="t.c", env_extra=env) as s:
+        s.key(CTRL_O, delay=0.6)
+        s.key("s", delay=1.2)
+        s.key("nothing_like_it", delay=0.6)    # a name the file does not define: the search runs to its end
+        s.key(ENTER, delay=0.2)
+        _stop_held_work(s, fifo, trace, "Definition")
+        wait_until(s, lambda: "Definition search stopped" in _screen(s), BOX_GONE_S,
+                   what="the row that says the search was stopped")
+        screen = _screen(s)
+        assert "not found" not in screen, screen
         assert s.alive()
 
 

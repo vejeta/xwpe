@@ -478,6 +478,7 @@ typedef struct fl_wnd {
                            may be cut to the column), or NULL: what a command, a
                            type-ahead and the status row read */
  FENSTER* f;         /* the window itself */
+ int stopped;        /* a file list the user stopped: it holds the names read so far */
 } FLWND;
 
 /* What a field remembers of being edited, so a redraw or a resize that

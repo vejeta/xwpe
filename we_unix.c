@@ -2151,9 +2151,9 @@ static void e_find_look_rows(DIR *dirp, const struct dirfile *df, WpeFileLooks *
  looks->row = MALLOC(df->anz * sizeof(WpeFileLook));
  if (looks->row == NULL)
   return;
- for (i = 0; i < df->anz; i++)
+ for (i = 0; i < df->anz && !e_work_stop(); i++)
   e_find_look_row(dirp, df->name[i], looks->row + i);
- looks->n = df->anz;
+ looks->n = i;            /* a stopped list shows no numbers beside the names left unlooked */
 }
 
 /* The names of a folder while they are collected, before they are ordered. */
