@@ -1,0 +1,236 @@
+"""The ten markers and Undo: a marker follows its text through a change, comes
+back with the text an Undo or Redo brings back, and a marker the user set
+since is not moved by it."""
+import pytest
+from test_editing_commands import (CTRL_K, CTRL_O, CTRL_U, CTRL_Y, CTRL_R, DOWN, UP, HOME,
+                                   RIGHT, ENTER, BACKSPACE, F2, SHIFT_RIGHT)
+from wpe_driver import WpeSession
+
+SEED = "".join("%s%s%s\n" % (c * 3, "-", chr(ord(c) - 32) * 3) for c in "abcdefgh")
+# aaa-AAA / bbb-BBB / ...
+DELETE = "\033[3~"
+
+
+def goto(s, y, x):
+    s.key(CTRL_K, "9", delay=0.1)
+    for _ in range(9):
+        s.key(UP, delay=0.04)
+    s.key(HOME, delay=0.05)
+    for _ in range(y):
+        s.key(DOWN, delay=0.04)
+    for _ in range(x):
+        s.key(RIGHT, delay=0.04)
+
+
+def mark(s, n, y, x):
+    goto(s, y, x)
+    s.key(CTRL_K, str(n), delay=0.1)
+
+
+def where(s, n, base):
+    """The offset in the text @base where marker n stands (Z typed there, then undone)."""
+    s.key(CTRL_O, str(n), delay=0.3)
+    s.key("Z", delay=0.3)
+    t = s.saved_text(F2)
+    s.key(CTRL_U, delay=0.4)
+    assert t.replace("Z", "", 1) == base, (t, base)
+    return t.index("Z")
+
+
+def off(text, y, x):
+    return sum(len(r) for r in text.splitlines(True)[:y]) + x
+
+
+def block(s, y1, x1, y2, x2):
+    goto(s, y1, x1)
+    s.key(CTRL_K, "b", delay=0.1)
+    goto(s, y2, x2)
+    s.key(CTRL_K, "k", delay=0.1)
+
+
+@pytest.mark.parametrize("name,blk,m", [
+    ("in-row", (2, 1, 2, 6), (2, 4)),
+    ("first-row-of-partial", (1, 2, 3, 2), (1, 5)),
+    ("middle-row", (1, 2, 3, 2), (2, 4)),
+    ("last-row-of-partial", (1, 2, 3, 2), (3, 1)),
+    ("tail-kept", (1, 2, 3, 2), (3, 5)),
+    ("whole-rows", (1, 0, 3, 0), (2, 4)),
+])
+def test_block_delete_undo_puts_a_marker_back_on_its_character(tmp_path, name, blk, m):
+    with WpeSession(str(tmp_path), SEED) as s:
+        mark(s, 1, *m)
+        block(s, *blk)
+        s.key(CTRL_K, "y", delay=0.4)
+        cut = SEED[:off(SEED, *blk[:2])] + SEED[off(SEED, *blk[2:]):]
+        assert s.saved_text(F2) == cut
+        s.key(CTRL_U, delay=0.5)
+        assert s.saved_text(F2) == SEED
+        got = where(s, 1, SEED)
+        want = off(SEED, *m)
+        assert got == want, "after Undo %d, wanted %d" % (got, want)
+
+
+@pytest.mark.parametrize("name,blk,m", [
+    ("first-row-of-partial", (1, 2, 3, 2), (1, 5)),
+    ("middle-row", (1, 2, 3, 2), (2, 4)),
+    ("whole-rows", (1, 0, 3, 0), (2, 4)),
+])
+def test_block_delete_undo_redo_undo_keeps_the_marker(tmp_path, name, blk, m):
+    with WpeSession(str(tmp_path), SEED) as s:
+        mark(s, 1, *m)
+        block(s, *blk)
+        s.key(CTRL_K, "y", delay=0.4)
+        s.key(CTRL_U, delay=0.4)
+        s.key(CTRL_R, delay=0.4)
+        s.key(CTRL_U, delay=0.4)
+        assert s.saved_text(F2) == SEED
+        got = where(s, 1, SEED)
+        assert got == off(SEED, *m), (got, off(SEED, *m))
+
+
+def test_a_marker_set_anew_after_the_delete_is_not_taken_back(tmp_path):
+    with WpeSession(str(tmp_path), SEED) as s:
+        mark(s, 1, 4, 2)
+        goto(s, 4, 0)
+        s.key(CTRL_Y, delay=0.3)
+        mark(s, 1, 0, 3)
+        s.key(CTRL_U, delay=0.4)
+        assert s.saved_text(F2) == SEED
+        got = where(s, 1, SEED)
+        assert got == off(SEED, 0, 3), (got, "old place is", off(SEED, 4, 2))
+
+
+def test_a_marker_set_anew_after_a_deletion_in_a_row_is_not_taken_back(tmp_path):
+    with WpeSession(str(tmp_path), SEED, filename="t.txt") as s:
+        mark(s, 1, 2, 3)
+        goto(s, 2, 1)
+        for _ in range(4):
+            s.key(DELETE, delay=0.15)
+        mark(s, 1, 0, 2)
+        for _ in range(4):
+            if s.saved_text(F2) == SEED:
+                break
+            s.key(CTRL_U, delay=0.4)
+        assert s.saved_text(F2) == SEED
+        got = where(s, 1, SEED)
+        assert got == off(SEED, 0, 2), (got, "old place is", off(SEED, 2, 3))
+
+
+def test_row_with_a_marker_among_equal_rows_deleted_above(tmp_path):
+    text = "x\nx\nx\nx\ny\nx\n"
+    with WpeSession(str(tmp_path), text) as s:
+        mark(s, 1, 3, 1)
+        goto(s, 1, 0)
+        s.key(CTRL_Y, delay=0.3)
+        after = "x\nx\nx\ny\nx\n"
+        assert where(s, 1, after) == off(after, 2, 1)
+
+
+def test_backspaced_character_comes_back_under_its_marker(tmp_path):
+    with WpeSession(str(tmp_path), SEED) as s:
+        mark(s, 1, 2, 2)
+        goto(s, 2, 5)
+        s.key(BACKSPACE, BACKSPACE, BACKSPACE, BACKSPACE, delay=0.2)
+        for _ in range(4):
+            s.key(CTRL_U, delay=0.4)
+            if s.saved_text(F2) == SEED:
+                break
+        assert s.saved_text(F2) == SEED
+        got = where(s, 1, SEED)
+        assert got == off(SEED, 2, 2), (got, off(SEED, 2, 2))
+
+
+def test_a_word_deleted_with_a_marker_in_it_and_undone(tmp_path):
+    with WpeSession(str(tmp_path), SEED, filename="t.txt") as s:
+        mark(s, 1, 2, 3)
+        goto(s, 2, 1)
+        for _ in range(4):
+            s.key(DELETE, delay=0.15)
+        for _ in range(4):
+            if s.saved_text(F2) == SEED:
+                break
+            s.key(CTRL_U, delay=0.4)
+        assert s.saved_text(F2) == SEED
+        got = where(s, 1, SEED)
+        assert got == off(SEED, 2, 3), got - off(SEED, 2, 3)
+
+
+@pytest.mark.parametrize("key", ["k", "\t", "zz"])
+def test_replaced_selection_undone_puts_the_marker_back(tmp_path, key):
+    with WpeSession(str(tmp_path), SEED, filename="t.txt") as s:
+        mark(s, 1, 2, 2)
+        goto(s, 2, 2)
+        s.key(SHIFT_RIGHT, SHIFT_RIGHT, delay=0.1)
+        s.key(key, delay=0.3)
+        s.key(CTRL_U, delay=0.4)
+        for _ in range(3):
+            if s.saved_text(F2) == SEED:
+                break
+            s.key(CTRL_U, delay=0.4)
+        assert s.saved_text(F2) == SEED
+        got = where(s, 1, SEED)
+        assert got == off(SEED, 2, 2), ("after undo", got - off(SEED, 2, 2))
+
+
+def test_enter_on_the_empty_last_row_leaves_a_marker_at_the_end_above(tmp_path):
+    text = "one\nx{\n"
+    with WpeSession(str(tmp_path), text, filename="t.txt") as s:
+        mark(s, 1, 1, 2)
+        goto(s, 2, 0)
+        s.key(ENTER, delay=0.3)
+        after = s.saved_text(F2)
+        got = where(s, 1, after)
+        assert got == off(text, 1, 2), (after, got)
+
+
+def test_enter_on_an_empty_middle_row_leaves_a_marker_at_the_end_above(tmp_path):
+    text = "one\nx{\n\nlast\n"
+    with WpeSession(str(tmp_path), text, filename="t.txt") as s:
+        mark(s, 1, 1, 2)
+        goto(s, 2, 0)
+        s.key(ENTER, delay=0.3)
+        after = s.saved_text(F2)
+        got = where(s, 1, after)
+        assert got == off(text, 1, 2), (after, got)
+
+
+@pytest.mark.parametrize("key", ["k", "\t"], ids=["k", "tab"])
+@pytest.mark.parametrize("row,count", [("xy", 1), ("xyz", 2), ("x\u00e9", 1), ("x\u00e9w", 1)],
+                         ids=["ascii-end", "two-end", "wide-end", "wide-mid"])
+def test_a_selection_typed_over_keeps_the_marker_on_its_first_byte(tmp_path, row, count, key):
+    seed = "one\n%s\nlast\n" % row
+    with WpeSession(str(tmp_path), seed, filename="t.txt") as s:
+        mark(s, 1, 1, 1)
+        goto(s, 1, 1)
+        for _ in range(count):
+            s.key(SHIFT_RIGHT, delay=0.1)
+        s.key(key, delay=0.3)
+        text = s.saved_text(F2)
+        s.key(CTRL_O, "1", delay=0.3)
+        s.key("Z", delay=0.3)
+        t = s.saved_text(F2)
+        assert t.index("Z") - off(text, 1, 1) == 0, (text, t)
+
+
+@pytest.mark.parametrize("over", [0, 1], ids=["insert", "overwrite"])
+@pytest.mark.parametrize("key", ["k", "\t"], ids=["k", "tab"])
+@pytest.mark.parametrize("row", ["xy", "x\u00e9"], ids=["ascii", "wide"])
+def test_a_selection_typed_over_in_each_mode_keeps_the_marker(tmp_path, row, key, over):
+    config = tmp_path / ".config" / "xwpe"
+    config.mkdir(parents=True)
+    (config / "xwperc").write_text("[General]\nKeyStyle : modern\n")
+    seed = "one\n%s\nlast\n" % row
+    with WpeSession(str(tmp_path), seed, filename="t.txt") as s:
+        mark(s, 1, 1, 1)
+        goto(s, 1, 1)
+        s.key(SHIFT_RIGHT, delay=0.1)
+        if over:
+            s.key("\033[2~", delay=0.2)
+        s.key(key, delay=0.3)
+        text = s.saved_text(F2)
+        if over:
+            s.key("\033[2~", delay=0.2)
+        s.key(CTRL_O, "1", delay=0.3)
+        s.key("Z", delay=0.3)
+        t = s.saved_text(F2)
+        assert t.index("Z") - off(text, 1, 1) == 0, (text, t)
