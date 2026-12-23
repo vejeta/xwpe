@@ -13133,7 +13133,7 @@ static int e_d_scala_setup_first(FENSTER *f, const char *dir)
 #define E_D_START_OTHER_PROMPT 6 /* the banner ended at another prompt of the debugger's */
 #define E_D_START_BUSY      7   /* a Scala adapter said nothing for too long */
 #define E_D_START_SCALA_SILENT_LINE \
- "The Scala debug server does not answer; another session may be using the build server."
+ "The Scala debug server does not answer; another session may be using it."
 /* Heartbeats the banner must stand still at such a prompt before it is one:
    two of them are the start's grain of E_D_REQ_PROMPT_MS. */
 #define E_D_START_PROMPT_TICKS 2
@@ -32975,7 +32975,7 @@ static char *const E_LSP_ARGV_GOPLS[]   = { "gopls", NULL };
 static char *const E_LSP_ARGV_RUSTA[]   = { "rust-analyzer", NULL };
 
 #define E_LSP_PY_MISSING \
- "No Python language server in PATH (pip install pyright, or apt install python3-pylsp)."
+ "No Python language server (pip install pyright or python3-pylsp)."
 
 static const e_lsp_server e_lsp_servers[] = {
  { "scala",  E_LSP_ARGV_METALS,  "Metals", "Metals not in PATH (cs install metals).",
@@ -32985,10 +32985,10 @@ static const e_lsp_server e_lsp_servers[] = {
  { "python", E_LSP_ARGV_PYRIGHT, "pyright", E_LSP_PY_MISSING },   /* preferred */
  { "python", E_LSP_ARGV_PYLSP,   "pylsp",   E_LSP_PY_MISSING },   /* fallback  */
  { "go",     E_LSP_ARGV_GOPLS,   "gopls",
-   "gopls not in PATH (apt install gopls, or go install golang.org/x/tools/gopls@latest)." },
+   "gopls not in PATH (apt install gopls; the manual has go install)." },
  { "rust",   E_LSP_ARGV_RUSTA,   "rust",   /* bar label kept short: "rust-analyzer"
                                               would not fit the 80-col button row */
-   "rust-analyzer not in PATH (apt install rust-analyzer, or rustup component add rust-analyzer).",
+   "rust-analyzer not in PATH (apt install rust-analyzer or use rustup).",
    0, E_LSP_RUNS_CARGO },
 };
 
@@ -33532,7 +33532,7 @@ static void e_lsp_ask_deliver(void);          /* fwd */
    later Alt-Q (or opening the file again) starts a fresh one. */
 #define E_LSP_EXITED_LINE "Language server stopped (it exited). Alt-Q restarts it."
 #define E_LSP_INPUT_LOST_LINE \
- "Language server stopped reading its input; it was ended. Alt-Q restarts it."
+ "Language server stopped reading its input; ended. Alt-Q restarts it."
 
 /** Where e_lsp_tell_end says it: a line in Messages, or a box. */
 #define E_LSP_TELL_MESSAGE 0

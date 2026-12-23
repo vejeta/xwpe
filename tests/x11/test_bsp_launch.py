@@ -44,34 +44,25 @@ def _wait(predicate, event):
     return holds_within(predicate, event, LAUNCH_WAIT_S, poll=0.2)
 
 
-def _server(tmp_path, monkeypatch, launch_from):
-    """The stand-in build server, answering every request but the debug
-    launch before its start number @launch_from; the editor's environment is
-    the process's, so the stand-in's PATH and the short wait are set here."""
-    env = term._project(tmp_path, answers=1, launch_from=launch_from,
-                        launch_s=term.LAUNCH_S)
-    for name, value in env.items():
-        monkeypatch.setenv(name, value)
+def _server(launch_from):
+    """The editor's environment with the stand-in build server, answering
+    every request but the debug launch before its start number
+    @launch_from, and the short wait; the launcher of the fixture gives it
+    to the editor it starts."""
+    def env_for(tmp_path):
+        return term._project(tmp_path, answers=1, launch_from=launch_from,
+                             launch_s=term.LAUNCH_S)
+    return dict(SESSION, XWPE_TEST_ENV_FOR=env_for)
 
 
-@pytest.fixture
-def silent_server(tmp_path, monkeypatch):
-    """The stand-in that never answers the debug launch.  A fixture, so it is
-    in place before the editor starts: the editor reads its wait from the
-    environment it is started with."""
-    _server(tmp_path, monkeypatch, launch_from=99)
-
-
-@pytest.fixture
-def second_ask_server(tmp_path, monkeypatch):
-    """The stand-in that answers the debug launch from its second start on."""
-    _server(tmp_path, monkeypatch, launch_from=2)
+SILENT = _server(launch_from=99)
+ANSWERS_SECOND = _server(launch_from=2)
 
 
 # @scenario SC-debug-93
-@pytest.mark.parametrize("xwpe", [SESSION], indirect=True)
+@pytest.mark.parametrize("xwpe", [SILENT], indirect=True)
 def test_a_silent_build_server_is_asked_once_more_and_then_named(
-        tmp_path, silent_server, xwpe):
+        tmp_path, xwpe):
     """No answer to the debug launch twice: the editor says it asks once
     more, then ends the start with the busy sentence, and started the
     launcher no third time."""
@@ -87,9 +78,9 @@ def test_a_silent_build_server_is_asked_once_more_and_then_named(
 
 
 # @scenario SC-debug-93
-@pytest.mark.parametrize("xwpe", [SESSION], indirect=True)
+@pytest.mark.parametrize("xwpe", [ANSWERS_SECOND], indirect=True)
 def test_a_build_server_that_answers_the_second_ask_is_not_called_busy(
-        tmp_path, second_ask_server, xwpe):
+        tmp_path, xwpe):
     """The ask on the fresh launcher is answered: the editor said it asked
     once more and never ended the start with the busy sentence."""
     xwpe.key("ctrl+g", "r", delay=0.8)
