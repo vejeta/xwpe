@@ -20,10 +20,10 @@ nothing at all is automated in test_clipboard.py, as a stopped
 `wl-copy --foreground`; the paste rows there guard that the loop-driven read
 still pastes.
 """
-import os
 import subprocess
 
 import pytest
+import procinfo
 from host_tools import needs
 
 from gui_owner import OwnerTimeout, wait_for
@@ -120,15 +120,10 @@ ABANDON_HOLD_S = 20.0   # past the 15 s the loop waits for a reader to take a by
 
 
 def _pipe_fds(pid):
-    """The pipes the process holds open, as the numbers of its descriptors."""
-    found = []
-    for name in os.listdir("/proc/%d/fd" % pid):
-        try:
-            if os.readlink("/proc/%d/fd/%s" % (pid, name)).startswith("pipe:"):
-                found.append(int(name))
-        except OSError:
-            pass                      # closed between the listing and the look
-    return sorted(found)
+    """The pipes the process holds open, as what they are named ("pipe:[N]"),
+    read by the owner of /proc reads."""
+    targets = procinfo.descriptor_targets(pid) or []
+    return sorted(t for t in targets if t.startswith("pipe:"))
 
 
 # @scenario SC-display-02
