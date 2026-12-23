@@ -1194,12 +1194,12 @@ static void dap_disconnect_answered(e_dap_session *s)
   dap_program_end_finish(s);
 }
 
+static void dap_exit_query_answered(e_dap_session *s, struct json_object *m);
+
 /**
  * dap_answer_routed - Hand a response to the owner its kind names.
  * @s: the session; @kind: DAP_REQ_*; @m: the response.
  */
-static void dap_exit_query_answered(e_dap_session *s, struct json_object *m);
-
 static void dap_answer_routed(e_dap_session *s, int kind, struct json_object *m)
 {
  switch (kind)
@@ -1406,12 +1406,9 @@ static int dap_end_waits_for_output(const e_dap_session *s)
 }
 
 /**
- * dap_program_end_event - The adapter said the program ended.
- * @s: the session; @ev: "exited" or "terminated"; @body: the event's body.
- *
- * The session goes on taking the adapter's messages: the end is told to the
- * host when the answer to the `disconnect` the engine sends here comes, or
- * the transport ends, so the program's last words reach the host first.
+ * dap_end_go_on - The end of the program is to be told: through the
+ * disconnect when the program's last words wait for it, else at once.
+ * @s: the session.
  */
 static void dap_end_go_on(e_dap_session *s)
 {
@@ -1473,6 +1470,16 @@ static int dap_ask_exit_signal(e_dap_session *s)
  return 1;
 }
 
+/**
+ * dap_program_end_event - The adapter said the program ended.
+ * @s: the session; @ev: "exited" or "terminated"; @body: the event's body.
+ *
+ * The session goes on taking the adapter's messages: the end is told to the
+ * host when the answer to the `disconnect` the engine sends here comes, or
+ * the transport ends, so the program's last words reach the host first.
+ * A code 0 from an adapter that says it for a signal's end is asked about
+ * first (dap_ask_exit_signal).
+ */
 static void dap_program_end_event(e_dap_session *s, const char *ev,
                                   struct json_object *body)
 {
