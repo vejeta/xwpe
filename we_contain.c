@@ -4965,6 +4965,23 @@ static int contain_path_links_add(WpeContainView *v, const char *real)
 }
 
 /**
+ * contain_spelling_in_kernel_place - Is @name below a folder the system makes by itself (/proc, /sys, /dev)?
+ *
+ * No link is laid there: the sandbox mounts those folders itself, and a name below one (a PATH entry like
+ * /proc/self/root/usr/bin) is no spelling of a folder the user keeps.
+ */
+static int contain_spelling_in_kernel_place(const char *name)
+{
+ static const char *const places[] = { "/proc/", "/sys/", "/dev/" };
+ size_t i;
+
+ for (i = 0; i < sizeof places / sizeof places[0]; i++)
+  if (strncmp(name, places[i], strlen(places[i])) == 0)
+   return 1;
+ return 0;
+}
+
+/**
  * contain_path_spelling_add - Make a PATH folder's name, as the user wrote it, reach the folder shown at its real path.
  * @v: the view, @folder's real folder already shown; @folder: the entry as written; @real: its real path.
  *
@@ -4979,6 +4996,8 @@ static int contain_path_spelling_add(WpeContainView *v, const char *folder, cons
  char parent[WPE_PATH_SIZE], *slash;
 
  if (strcmp(folder, real) == 0)
+  return 0;
+ if (contain_spelling_in_kernel_place(folder))
   return 0;
  contain_path_set(parent, sizeof parent, folder);
  slash = strrchr(parent, '/');
