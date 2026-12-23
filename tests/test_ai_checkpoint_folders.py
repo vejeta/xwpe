@@ -160,7 +160,10 @@ def _box_words(s):
 
 def _pane_words(s):
     """The assistant pane's words in reading order, whatever the width wrapped them over."""
-    return " ".join(pane_logical_lines(pane_rows(s.display(drain=0), "AI")))
+    try:
+        return " ".join(pane_logical_lines(pane_rows(s.display(drain=0), "AI")))
+    except AssertionError:          # a box is over the pane's frame: its words are not readable now
+        return ""
 
 
 def _wait_box(s, needle, tmo=20):
