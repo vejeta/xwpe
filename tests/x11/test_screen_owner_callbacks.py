@@ -16,8 +16,15 @@ import os
 import pytest
 
 import program_gate
-from conftest import changed_pixels, _sleep
+from conftest import changed_pixels
+import gui_owner
 from gui_owner import holds_within
+
+
+def _quiet(seconds):
+    """Hold the row for a window in which the screen is looked at to stay as
+    it is (or to settle): real time, stretched by the scale, the owner's."""
+    gui_owner.hold_for(seconds, "the window to stay as it is")
 
 SOURCE = "int main(void)\n{\n    return 0;\n}\n"
 BUILD_BODY = "echo BUILDLINE$i"
@@ -60,7 +67,7 @@ def _trace(xwpe):
 def _screen_moves(xwpe):
     """True when the window changes within a moment: output is drawn."""
     first = xwpe.screenshot()
-    _sleep(SETTLE_S)
+    _quiet(SETTLE_S)
     return changed_pixels(first, xwpe.screenshot()) > 0
 
 
@@ -79,9 +86,9 @@ def test_a_build_streaming_under_a_dialog_paints_nothing_under_it_and_shows_when
     assert _wait(lambda: _screen_moves(xwpe), SHOW_TIMEOUT_S), \
         "the build's output should be drawn in Messages"
     xwpe.menu("s", "f", delay=0.8)
-    _sleep(SETTLE_S)
+    _quiet(SETTLE_S)
     before = xwpe.screenshot()
-    _sleep(HOLD_S)
+    _quiet(HOLD_S)
     after = xwpe.screenshot()
     assert changed_pixels(before, after) == 0, \
         "%d pixels changed while the dialog was up" % changed_pixels(before, after)

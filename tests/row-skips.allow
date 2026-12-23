@@ -21,9 +21,6 @@ tests/mode_premise.py WQ=3
 tests/procinfo.py WQ=1
 tests/seen_reuse.py WQ=3
 tests/test_ai_changeset.py WQ=1
-# The machine's own id (/etc/machine-id): no host fact names it, and the editor
-# says nothing of it before it writes a record.
-tests/test_ai_checkpoint_folders.py WQ=1
 tests/test_ai_changeset_long_workspace.py WQ=2
 tests/test_ai_claudecli_live.py WQ=1
 tests/test_ai_contain_d185_apply_fixes.py WQ=2

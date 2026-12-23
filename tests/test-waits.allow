@@ -243,9 +243,6 @@ tests/x11/test_program_name.py WS=1
 tests/x11/test_resize.py WS=6
 tests/x11/test_run_in_xterm.py WS=2
 tests/x11/test_run_typing.py WS=2
-tests/x11/test_screen_owner.py WS=7
-tests/x11/test_screen_owner_boxes.py WS=13
-tests/x11/test_screen_owner_callbacks.py WS=5
 tests/x11/test_session_owner.py WS=1
 tests/x11/test_short_command_cancel.py WE=1 WS=5
 tests/x11/test_short_command_repaint.py WS=3

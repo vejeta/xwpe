@@ -15,8 +15,15 @@ import pytest
 from host_tools import needs
 
 from build_config import requires_gui
-from conftest import changed_pixels, _sleep
+from conftest import changed_pixels
+import gui_owner
 from gui_owner import holds_within
+
+
+def _quiet(seconds):
+    """Hold the row for a window in which the screen is looked at to stay as
+    it is (or to settle): real time, stretched by the scale, the owner's."""
+    gui_owner.hold_for(seconds, "the window to stay as it is")
 
 # A program that prints all the time.  The printing is done by a ticker
 # (tests/program_gate.py): the program waits at the gate, so its own clock
@@ -75,7 +82,7 @@ def _trace(xwpe):
 def _screen_moves(xwpe):
     """True when the window changes within a moment: output is drawn."""
     first = xwpe.screenshot()
-    _sleep(SETTLE_S)
+    _quiet(SETTLE_S)
     return changed_pixels(first, xwpe.screenshot()) > 0
 
 
@@ -97,9 +104,9 @@ def test_program_output_under_a_dialog_paints_nothing_under_it_and_shows_when_it
     assert _wait(lambda: _screen_moves(xwpe), SHOW_TIMEOUT_S), \
         "the program's output should be drawn in Messages"
     xwpe.menu("s", "f", delay=0.8)
-    _sleep(SETTLE_S)
+    _quiet(SETTLE_S)
     before = xwpe.screenshot()
-    _sleep(HOLD_S)
+    _quiet(HOLD_S)
     after = xwpe.screenshot()
     assert changed_pixels(before, after) == 0, \
         "%d pixels changed while the dialog was up" % changed_pixels(before, after)
@@ -167,13 +174,13 @@ def test_stop_under_the_user_screen_waits_for_the_key(xwpe):
     assert _wait(lambda: os.path.exists(_in_dir(xwpe, "printed.txt")),
                  RUN_TIMEOUT_S), "the program should run past its first line"
     xwpe.key("alt+F5", delay=0.3)
-    _sleep(SETTLE_S)
+    _quiet(SETTLE_S)
     before = xwpe.screenshot()
     xwpe.gate.open(1)            # the program goes on to its second stop
     assert _wait(lambda: DEFERRED_STOP in _trace(xwpe), STOP_DEFERRED_S), \
         "the stop that came under the User Screen should wait for its " \
         "key:\n%s" % _trace(xwpe)
-    _sleep(SETTLE_S)
+    _quiet(SETTLE_S)
     after = xwpe.screenshot()
     assert changed_pixels(before, after) == 0, \
         "%d pixels changed while the User Screen was up" \

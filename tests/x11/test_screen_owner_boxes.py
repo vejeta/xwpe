@@ -12,7 +12,14 @@ body.
 """
 import os
 
-from conftest import changed_pixels, _sleep
+from conftest import changed_pixels
+import gui_owner
+
+
+def _quiet(seconds):
+    """Hold the row for a window in which the screen is looked at to stay as
+    it is (or to settle): real time, stretched by the scale, the owner's."""
+    gui_owner.hold_for(seconds, "the window to stay as it is")
 
 # Two sizes below every size a row starts at (the harness's screen, or the
 # size the compositor's output kept from an earlier row); the smaller one
@@ -44,7 +51,7 @@ def _window(xwpe):
 
 def _size(xwpe, w, h):
     _door(xwpe).resize(_window(xwpe), w, h)
-    _sleep(SETTLE_S)
+    _quiet(SETTLE_S)
 
 
 def _let_the_window_be_sized(xwpe):
@@ -59,7 +66,7 @@ def _let_the_window_be_sized(xwpe):
     door.tool("set_window", "--overrideredirect", "1", xwpe.win)
     door.tool("windowunmap", "--sync", xwpe.win)
     door.tool("windowmap", "--sync", xwpe.win)
-    _sleep(SETTLE_S)
+    _quiet(SETTLE_S)
     xwpe.focus()
 
 
@@ -110,7 +117,7 @@ def _box_pixels_differ(under, reopened, closed, region, thresh=40):
 
 def _open(xwpe, keys):
     xwpe.key(*keys, delay=0.6)
-    _sleep(SETTLE_S)
+    _quiet(SETTLE_S)
 
 
 # @scenario SC-screen-04
@@ -145,7 +152,7 @@ def _resize_under(xwpe, box):
     assert xwpe.proc.poll() is None, "xwpe died on the resize under %s" % box
     under = xwpe.screenshot()
     xwpe.key("Escape", delay=CLOSE_S)
-    _sleep(SETTLE_S)
+    _quiet(SETTLE_S)
     closed = xwpe.screenshot()
     assert changed_pixels(under, closed) > 0, \
         "%s was not on the window after the resize" % box
