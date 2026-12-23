@@ -54,7 +54,13 @@ void wpe_buffer_say_nomem(BUFFER *b, const char *what)
 
 void wpe_buffer_say_shape(BUFFER *b, const char *what) { (void) b; (void) what; }
 void wpe_buffer_say_undo(BUFFER *b, int why) { (void) b; (void) why; }
-int wpe_buffer_work_stop(void) { return 0; }
+/* The asks of a long work, counted; the user stops it at the ask numbered stop_at. */
+static int work_asks, work_stop_at;
+int wpe_buffer_work_stop(void)
+{
+ work_asks++;
+ return(work_stop_at > 0 && work_asks >= work_stop_at);
+}
 int wpe_buffer_work_finish(void) { return 0; }
 void wpe_buffer_say_partial(BUFFER *b) { (void) b; }
 void wpe_buffer_say_read_only(BUFFER *b) { (void) b; }
@@ -327,6 +333,38 @@ static void test_a_long_line_is_cut_before_its_break(void)
  chk_bytes("a carriage return at a wrap stays text", out, i, bytes, n);
  free(out);
  free_buffer(b);
+}
+
+/* One line of several blocks and no line break is asked about between its
+   blocks, and a stop there leaves the buffer as it was. */
+#define LONG_LINE_BYTES (5 * 65536)
+static void test_one_very_long_line_can_be_stopped(void)
+{
+ unsigned char *bytes = malloc(LONG_LINE_BYTES);
+ WpeEolInfo info;
+ POINT end;
+ BUFFER *b = calloc(1, sizeof(BUFFER));
+
+ memset(bytes, 'a', LONG_LINE_BYTES);
+ e_buffer_init(b, NULL, NULL, WIDTH, E_BUFFER_NO_HISTORY);
+ work_asks = 0;
+ work_stop_at = 0;
+ chk("the line is read", e_eol_read_bytes_into(bytes, LONG_LINE_BYTES, b, 0, 0, 0, &info, &end),
+     E_BUFFER_OK);
+ chk("it was asked about between its blocks, once for the last look too", work_asks >= 5, 1);
+ free_buffer(b);
+
+ b = calloc(1, sizeof(BUFFER));
+ e_buffer_init(b, NULL, NULL, WIDTH, E_BUFFER_NO_HISTORY);
+ work_asks = 0;
+ work_stop_at = 2;
+ chk("a stop inside the line", e_eol_read_bytes_into(bytes, LONG_LINE_BYTES, b, 0, 0, 0, &info, &end),
+     E_BUFFER_STOPPED);
+ chk("leaves the buffer as it was", b->mxlines, 1);
+ chk("and no text", b->bf[0].len, 0);
+ work_stop_at = 0;
+ free_buffer(b);
+ free(bytes);
 }
 
 /* Rows the buffer made, as text, read back by E_EOL_ROWS: the same rows. */
@@ -842,6 +880,7 @@ int main(void)
  test_zero_values_are_lf_with_no_break();
  test_a_nul_byte_loses_nothing_but_itself();
  test_a_long_line_is_cut_before_its_break();
+ test_one_very_long_line_can_be_stopped();
  test_text_the_buffer_made_goes_back_as_it_was();
  test_the_rows_policy_splits_on_lf_only();
  test_the_buffer_remembers_the_nul_bytes_the_reader_left_out();

@@ -313,9 +313,16 @@ static int eol_read_bytes(EolSrc *src, EolRows *rl, int crlf, int manpage, WpeEo
 {
  int n = 1, hb = E_READ_BOLD_NONE, r = E_BUFFER_OK;
  signed char cc = 0, c = 0;
+ size_t since_ask = 0;
 
  for (;;)
  {
+  if (++since_ask >= E_EOL_READ_CHUNK)
+  {
+   since_ask = 0;                 /* one very long line is asked about as often as many short ones */
+   if (wpe_buffer_work_stop())
+    return(E_BUFFER_STOPPED);
+  }
   if (hb != E_READ_BOLD_PEEKED)
    n = eol_src_get(src, &c);
   else
