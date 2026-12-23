@@ -530,6 +530,7 @@ static long cpu_ms(void)
 #define FAKE_STALL_CLOSE "stall-close" /* answers initialize, reads nothing a while, closes its input, stays */
 #define FAKE_EXIT_HOLD   "exit-hold"   /* answers initialize, exits at the next request, a child holds stdout */
 #define FAKE_STALL_MS        1000      /* how long it reads nothing before it closes its input */
+#define FAKE_ANSWER_CLOSE "answer-close" /* answers the first request after initialize, then closes its input at once */
 #define FAKE_HOLDER_LIFETIME_S 5   /* the holder's own end                  */
 #define FAKE_SLOWREAD "slowread"   /* answers initialize, reads late, answers evaluate */
 #define FAKE_SLOW_READ_MS    600   /* how long it does not read             */
@@ -2085,6 +2086,27 @@ static int fake_stall_close(e_dap_reader *rd)
   pause();
 }
 
+/* Answers initialize, then the first request after it, and closes its input
+   at once.  What it did not read (a request bigger than a pipe) never will be. */
+static int fake_answer_close(e_dap_reader *rd)
+{
+ struct json_object *m;
+ int answered = 0;
+
+ while ((m = next_request(STDIN_FILENO, rd)) != NULL)
+ {
+  const char *cmd = str_field(m, "command");
+
+  fake_reply(req_seq(m), cmd);
+  json_object_put(m);
+  if (++answered == 2)
+   break;
+ }
+ close(STDIN_FILENO);
+ for (;;)
+  pause();
+}
+
 /* Answers initialize and leaves at the next request, with a process left
    behind that keeps its stdout open: no end of file ever comes. */
 static int fake_exit_hold(e_dap_reader *rd)
@@ -2137,6 +2159,8 @@ static int fake_adapter(const char *mode, const char *marker)
   return fake_leave(mode, &rd);
  if (!strcmp(mode, FAKE_STALL_CLOSE))
   return fake_stall_close(&rd);
+ if (!strcmp(mode, FAKE_ANSWER_CLOSE))
+  return fake_answer_close(&rd);
  if (!strcmp(mode, FAKE_EXIT_HOLD))
   return fake_exit_hold(&rd);
  if (!strcmp(mode, FAKE_SLOWREAD))
@@ -3293,6 +3317,7 @@ static void test_a_write_that_fails_tells_the_request_out(void)
  loop_for_ms(FAKE_STALL_MS * 2);
  CHECK(e_dap_request(s, "threads", NULL, told_answered, &b) == E_D_SEND_GONE,
        "the second is refused: the adapter closed its input");
+ loop_for_ms(100);       /* the requests out are told from the loop, not under the sender */
  CHECK(a.calls == 1 && a.how == E_D_REQ_GONE, "the request already out is told the adapter is gone");
  CHECK(!e_dap_requests_pending(s), "nothing is left out");
  e_dap_close(s);
@@ -3327,6 +3352,108 @@ static void test_a_queued_write_that_fails_tells_the_requests(void)
  CHECK(b.calls == 1 && b.how == E_D_REQ_GONE, "so is the one that was queued");
  CHECK(!e_dap_requests_pending(s), "nothing is left out");
  e_dap_close(s);
+}
+
+/* The adapter answers the request out and closes its input while a bigger
+   request waits in the queue: the queue fails before the answer is read, and
+   the answer is read before the input is called lost, so it is an answer. */
+static void test_a_right_answer_in_the_pipe_is_not_lost_with_the_queue(void)
+{
+ e_dap_session *s = fake_session(FAKE_ANSWER_CLOSE, "/nonexistent");
+ struct told a, b;
+ struct json_object *args;
+ char *big;
+ int second;
+
+ memset(&a, 0, sizeof a);
+ memset(&b, 0, sizeof b);
+ CHECK(s != NULL, "the fake adapter did not answer initialize");
+ if (!s)
+  return;
+ CHECK(e_dap_request(s, "evaluate", NULL, told_answered, &a) == E_D_SEND_OK,
+       "the first request goes out");
+ big = malloc(BIG_REQUEST_BYTES + 1);
+ memset(big, 'a', BIG_REQUEST_BYTES);
+ big[BIG_REQUEST_BYTES] = '\0';
+ args = json_object_new_object();
+ json_object_object_add(args, "expression", json_object_new_string(big));
+ free(big);
+ second =e_dap_request(s, "evaluate", args, told_answered, &b);
+ loop_for_ms(FAKE_STALL_MS * 3);
+ CHECK(a.calls == 1 && a.how == E_D_REQ_DONE,
+       "the answer already in the pipe is an answer, not gone");
+ /* Refused at the call when the adapter had closed its input already, and told
+    gone from the loop when it closed it after: never both, never neither. */
+ CHECK(second == E_D_SEND_GONE ? b.calls == 0 : (b.calls == 1 && b.how == E_D_REQ_GONE),
+       "the second request is refused, or told gone, once");
+ e_dap_close(s);
+}
+
+/* What a request sent from the callback of one told gone meets: the session
+   takes no request after its adapter ended, so it is refused and nothing is
+   left to wait for its deadline. */
+static e_dap_session *g_callback_session;
+static int g_callback_rc = -1;
+
+static int told_then_asks(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ struct told *t = ctx;
+
+ (void)ans;
+ t->calls++;
+ t->how = how;
+ g_callback_rc = e_dap_request(g_callback_session, "threads", NULL, told_answered, t);
+ return E_D_STEP_STOP;
+}
+
+static void test_a_request_sent_from_the_callback_after_the_end_is_refused(void)
+{
+ e_dap_session *s = fake_session(FAKE_EXIT_HOLD, "/nonexistent");
+ struct told a;
+
+ memset(&a, 0, sizeof a);
+ CHECK(s != NULL, "the fake adapter did not answer initialize");
+ if (!s)
+  return;
+ g_callback_session = s;
+ g_callback_rc = -1;
+ CHECK(e_dap_request(s, "evaluate", NULL, told_then_asks, &a) == E_D_SEND_OK,
+       "the request goes out");
+ loop_for_ms(2500);
+ CHECK(a.calls == 1 && a.how == E_D_REQ_GONE, "the request out is told the adapter is gone");
+ CHECK(g_callback_rc == E_D_SEND_GONE, "the request sent from that callback is refused");
+ CHECK(!e_dap_requests_pending(s), "nothing is left to wait for its deadline");
+ e_dap_close(s);
+}
+
+/* A callback told gone closes the session itself: the close waits for the
+   loop, and nothing of the session is read after it is freed (the sanitizer
+   build names a use after free). */
+static int told_then_closes(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ struct told *t = ctx;
+
+ (void)ans;
+ t->calls++;
+ t->how = how;
+ e_dap_close(g_callback_session);
+ return E_D_STEP_STOP;
+}
+
+static void test_a_callback_that_closes_the_session_does_not_free_it_under_the_end(void)
+{
+ e_dap_session *s = fake_session(FAKE_EXIT_HOLD, "/nonexistent");
+ struct told a;
+
+ memset(&a, 0, sizeof a);
+ CHECK(s != NULL, "the fake adapter did not answer initialize");
+ if (!s)
+  return;
+ g_callback_session = s;
+ CHECK(e_dap_request(s, "evaluate", NULL, told_then_closes, &a) == E_D_SEND_OK,
+       "the request goes out");
+ loop_for_ms(2500);
+ CHECK(a.calls == 1 && a.how == E_D_REQ_GONE, "the request out is told the adapter is gone");
 }
 
 /* The adapter exits and a process it left behind keeps its output open: no
@@ -3845,6 +3972,9 @@ int main(int argc, char **argv)
  RUN(test_open_fails_within_the_budget_when_the_adapter_never_answers);
  RUN(test_open_fails_at_once_when_the_adapter_dies_before_answering);
  RUN(test_open_fails_at_once_when_a_process_keeps_the_dead_adapters_pipe);
+ RUN(test_a_right_answer_in_the_pipe_is_not_lost_with_the_queue);
+ RUN(test_a_request_sent_from_the_callback_after_the_end_is_refused);
+ RUN(test_a_callback_that_closes_the_session_does_not_free_it_under_the_end);
  RUN(test_a_write_that_fails_tells_the_request_out);
  RUN(test_a_queued_write_that_fails_tells_the_requests);
  RUN(test_an_adapter_that_exits_tells_the_request_out);

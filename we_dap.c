@@ -18,9 +18,11 @@
 #include "we_dap.h"
 #include "we_dap_proto.h"
 #include "we_fdloop.h"
+#include "we_sessend.h"    /* how the adapter's session ends, and what its end tells */
 
 #define DAP_GROW_FIRST 8        /* entries a grown list starts with         */
 #define DAP_READ_CHUNK 4096
+#define DAP_DRAIN_READS 64         /* the most chunks the end of a session reads for its last answers */
 #define DAP_NO_REASON_WORDS "the debugger gave no reason"
 #define DAP_NO_FD    (-1)
 #define DAP_NO_SEQ   (-1)
@@ -185,6 +187,8 @@ struct e_dap_session {
  int           bp_start_n;    /* lists in bp_start                          */
  int           bp_start_cap;  /* lists the array holds                      */
  int           bp_start_next; /* the list whose setBreakpoints is out       */
+ WpeSessEnd    end;           /* how the session ended (we_sessend.c): the one
+                                 owner of the first cause and of the end   */
  int           eof;           /* the transport reached its end              */
  int           input_lost;    /* a request could not be handed to the adapter:
                                  it stopped reading, or closed its input   */
@@ -269,15 +273,11 @@ static int dap_write_all(e_dap_session *s, const char *buf, size_t n)
 {
  int r;
 
- if (s->input_lost)
+ if (wpe_sessend_over(&s->end))
   return -1;
+ (void)wpe_sessend_watch_input(&s->end, dap_wfd(s));
  r = wpe_fd_write(dap_wfd(s), buf, n, dap_input_name(s), DAP_INPUT_ENDS);
- if (r == WPE_FD_WRITE_SENT || r == WPE_FD_WRITE_QUEUED)
-  return 0;
- s->input_lost = 1;
- if (dap_start_status(s) == E_DAP_START_WAITING)
-  dap_start_fail(s);
- return -1;
+ return wpe_sessend_wrote(&s->end, r);
 }
 
 /**
@@ -1684,11 +1684,61 @@ void e_dap_requests_cancel(e_dap_session *s, E_D_REQ_END why)
  */
 static void dap_transport_ended(e_dap_session *s)
 {
- s->eof = 1;
- dap_program_end_finish(s);
- s->ended = 1;
- e_dap_requests_cancel(s, E_D_REQ_GONE);
+ wpe_sessend_output_ended(&s->end);
 }
+
+/**
+ * dap_end_drain - Hand over what the adapter already wrote.
+ * @session: the session.
+ *
+ * The owner's drain, before the requests out are told the adapter is gone: an
+ * answer already in the pipe reaches its owner as an answer.  Bounded, never
+ * blocks, and a read that meets the end of the output tells the owner so.
+ */
+static void dap_end_drain(void *session)
+{
+ e_dap_session *s = session;
+ int i;
+
+ for (i = 0; i < DAP_DRAIN_READS && dap_transport_readable_now(s); i++)
+  if (!dap_read_once(s))
+   break;
+ dap_drain_queue(s);
+}
+
+/**
+ * dap_end_fail_all - The session ended: mark it, and end the requests out.
+ * @session: the session; @why: what each request out is told.
+ *
+ * The one place the table is failed for an end, and the only one that marks
+ * the session over: an adapter whose transport ended, whose process exited
+ * or whose input was lost takes no request after this, and a start that
+ * still waits for it fails.  A stop (the host's close) marks nothing.
+ */
+static void dap_end_fail_all(void *session, E_D_REQ_END why)
+{
+ e_dap_session *s = session;
+ WpeSessEndCause cause = wpe_sessend_cause(&s->end);
+
+ if (cause == WPE_SESSEND_INPUT_LOST)
+  s->input_lost = 1;
+ if (cause == WPE_SESSEND_OUTPUT_ENDED || cause == WPE_SESSEND_EXITED)
+ {
+  s->eof = 1;
+  dap_program_end_finish(s);
+  s->ended = 1;
+ }
+ if (cause != WPE_SESSEND_STOPPED && dap_start_status(s) == E_DAP_START_WAITING)
+  dap_start_fail(s);
+ e_dap_requests_cancel(s, why);
+}
+
+/** dap_end_closed - The loop finishes a close that was asked inside a call. */
+static void dap_end_closed(void *session);
+
+static const WpeSessEndOps dap_end_ops = {
+ "the debug adapter", E_D_REQ_GONE, dap_end_drain, dap_end_fail_all, NULL, dap_end_closed
+};
 
 void e_dap_requests_init(e_dap_session *s, const E_D_REQ_IO *io,
                          const char *timeout_text)
@@ -2179,11 +2229,19 @@ static void dap_adapter_ended(WpeChild *c, int status, int how, void *data)
 {
  e_dap_session *s = data;
 
+ e_dap_adapter_end_fn fn = s->end_fn;
+ void *fn_data = s->end_data;
+
  (void)c;
  s->adapter_end = how;
  s->adapter_status = status;
- if (s->end_fn)
-  s->end_fn(s, s->end_data);
+ /* What the adapter wrote last reaches its owners first, then the requests
+    out are told it is gone, though a process it left behind may hold its
+    output open and no end of file will ever say so.  Told to the host last: it
+    may free the session from there, and nothing of the session is read after. */
+ wpe_sessend_child_ended(&s->end);
+ if (fn)
+  fn(s, fn_data);
 }
 
 /* Asked before an adapter process starts (e_dap_set_planner). */
@@ -2952,6 +3010,13 @@ static e_dap_session *dap_session_new(const char *program, const char *entry_fun
  s->goal = DAP_STEP_READY;
  s->await_seq = DAP_NO_SEQ;
  s->run = DAP_RUN_STARTING;
+ if (wpe_sessend_init(&s->end, &dap_end_ops, s) != 0)
+ {
+  free(s->program);
+  free(s->entry_func);
+  free(s);
+  return NULL;
+ }
  return s;
 }
 
@@ -3478,11 +3543,13 @@ static void dap_close_fds(e_dap_session *s)
  s->listen_fd = s->sock = s->in_fd = s->out_fd = s->pty_master = DAP_NO_FD;
 }
 
-void e_dap_free(e_dap_session *s)
+/**
+ * dap_free_now - Give the session's memory back: nothing of it is read after.
+ * @s: the session, whose end is finished (e_dap_free, or the loop's close).
+ */
+static void dap_free_now(e_dap_session *s)
 {
- if (!s)
-  return;
- e_dap_requests_cancel(s, E_D_REQ_GONE);
+ wpe_sessend_release(&s->end);
  dap_close_fds(s);
  /* The owner keeps a pointer to the adapter's record, which goes with the
     session: no end is reported to it after this.  The host ends the
@@ -3498,4 +3565,23 @@ void e_dap_free(e_dap_session *s)
  free(s->program);
  free(s->entry_func);
  free(s);
+}
+
+/** dap_end_closed - The loop finishes a close that was asked inside a call. */
+static void dap_end_closed(void *session)
+{
+ dap_free_now(session);
+}
+
+void e_dap_free(e_dap_session *s)
+{
+ if (!s)
+  return;
+ /* The requests out are told the adapter is gone, as a close always did.  A
+    close asked from a continuation told GONE, inside the owner's call, waits
+    for the loop: the frame that runs still reads the session. */
+ wpe_sessend_stop(&s->end);
+ if (wpe_sessend_busy(&s->end))
+  return;
+ dap_free_now(s);
 }
