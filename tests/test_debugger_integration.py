@@ -7320,6 +7320,29 @@ def _alive(w, name):
     return lambda: bool(_children(w, name))
 
 
+# gdb's own word for a breakpoint set at a stop ("Breakpoint 2 at 0x...:
+# file main.rs, line 7.") is the adapter's, never the program's output: it is
+# not written to Messages, which stays closed as it was.
+RUST_MARK_LINE = 7
+GDB_MARK_WORDS = "Breakpoint 2 at"
+
+
+# @scenario SC-debug-33
+def test_a_breakpoint_set_at_a_stop_under_gdb_adds_no_program_output(tmp_path):
+    _need("rustc", "gdb")
+    with _rust_session(tmp_path, "gdb") as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == RUST_MAIN_FIRST_LINE,
+                         RUST_START_TIMEOUT_S), \
+            _wait_failed(w, "gdb should stop at the start of main")
+        _go_to_line(w, RUST_MARK_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+        w._drain(NOTHING_MORE_S)
+        # with the adapter's word: we_dap.c dap_output_event
+        assert GDB_MARK_WORDS not in _screen(w), \
+            "gdb's word for the mark is not program output:\n%s" % _screen(w)
+
+
 # Run or a step with no breakpoint stops at the start of the user's code
 # under C, Java, Go and pdb; Rust ran away to the program's end instead.
 RUST_MAIN_FIRST_LINE = 6    # let x = 3;

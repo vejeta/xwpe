@@ -66,6 +66,9 @@ Bugs fixed in 1.6.x:
   and dlv.
 * Rust (gdb and lldb) with no breakpoint ran away on Run and F8; it now stops
   at the start of main, as C, Java and Go do.
+* Rust under gdb: the line gdb says when a breakpoint is set at a stop
+  ("Breakpoint 2 at ...") was written to Messages as the program's output;
+  it is no longer shown.
 * Debug > Quit, Ctrl-G Q and Ctrl-F2 while a debugger is still starting ended
   the start and then said that the debugger "stopped answering"; they now end
   it as Esc does and Messages says the start was cancelled.
