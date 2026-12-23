@@ -4001,7 +4001,16 @@ static void case_pdb_env(void)
  WpeStartPlan *p;
 
  file_in(odd, sizeof odd, base, "caf\xe9");
- make_dir(odd);
+ if (mkdir(odd, 0700) != 0)
+ {
+  if (errno == EILSEQ)           /* APFS and HFS+ refuse a name that is not UTF-8: no folder of the kind exists there */
+  {
+   printf("SKIP a folder that is not UTF-8: this file system refuses the name\n");
+   return;
+  }
+  perror(odd);
+  exit(2);
+ }
  unsetenv("PYTHONIOENCODING");
  p = contained_plan(WPE_START_DEBUGGER, "pdb", "pdb", NULL, proj, NULL);
  expect_int("a UTF-8 folder adds nothing", wpe_startplan_env_count(p), 0);
