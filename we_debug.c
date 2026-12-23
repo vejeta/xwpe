@@ -13229,6 +13229,8 @@ static int e_d_resume_arg = 0;
 static void e_d_resume_drop(void)
 {
  e_d_resume_cmd = NULL;
+ if (!e_d_swtch)
+  e_d_built_forget();           /* the next start takes the sources as they are then */
 }
 static int e_d_build_done = 0;     /* the build for this start has succeeded */
 
