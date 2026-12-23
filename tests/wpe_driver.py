@@ -64,6 +64,10 @@ def ui_trace_tail(path):
         TRACE_TAIL_LINES, path, "\n".join(lines[-TRACE_TAIL_LINES:]))
 
 
+# A row with a gate gets this Max. Columns (the field takes up to 9999): the
+# gate's line holds a folder's path and the gate's code (WpeSession).
+GATE_MAX_COLUMNS = 2000
+
 RUN_FOLDER_TRACE_WORDS = "run folder "
 RUN_FOLDER_PREFIX = "xwpe_"
 
@@ -1935,6 +1939,7 @@ class WpeSession(procinfo.ChildAsker):
             _xd = os.path.join(workdir, ".xwpe")
             os.makedirs(_xd, exist_ok=True)
             shutil.copyfile(_synt, os.path.join(_xd, "syntax_def"))
+        self._widen_rows_for_a_gate(workdir)
         extra_env = session_env_extra(env_extra)
         owner = gui_owner.current()
         if filename.endswith(SERVER_PROGRAM_SUFFIXES) \
@@ -1982,6 +1987,31 @@ class WpeSession(procinfo.ChildAsker):
         if not stdin_is_terminal:
             os.close(stdin_arg)
         self._drain(wait)
+
+    def _widen_rows_for_a_gate(self, workdir):
+        """Give a session that holds a program gate a Max. Columns that fits
+        the gate's line.
+
+        The gate's line (tests/program_gate.py) holds the gate's folder and
+        its code on ONE line of the file, often hundreds of characters.  The
+        editor cuts a line at Max. Columns into rows, and a row is not a
+        line of the file: with the line wrapped, "line N" of a row is not
+        the file's line N, the editor sends row + 1 to the debugger, and a
+        breakpoint on a continuation row goes to its line's first row.  The
+        rows that use a gate are about other things, so their editor is given
+        a row wide enough to hold the line whole, in this one place.  A row
+        that wrote an xwperc of its own keeps it."""
+        import program_gate
+        if not any(os.path.abspath(g.dir).startswith(os.path.abspath(workdir) + os.sep)
+                   for g in program_gate.ProgramGate.live):
+            return
+        folder = os.path.join(workdir, ".config", "xwpe")
+        path = os.path.join(folder, "xwperc")
+        if os.path.exists(path):
+            return
+        os.makedirs(folder, exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write("[General]\nMaxColumn : %d\n" % GATE_MAX_COLUMNS)
 
     def _make_screen(self, cols, rows):
         """Give the session its screen of @cols x @rows and what paints the
