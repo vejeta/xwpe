@@ -1316,7 +1316,7 @@ def test_enter_opens_the_watch_edit_dialog_without_an_edit_refusal(tmp_path):
                          STEP_TIMEOUT_S), _screen(w)
         w.key("\r", delay=0.8)
         _pane_key_did_not_refuse(w)
-        assert _wait_for(w, lambda: "Add Watch" in _screen(w), STEP_TIMEOUT_S), \
+        assert _wait_for(w, lambda: "Edit Watch" in _screen(w), STEP_TIMEOUT_S), \
             "Enter should open the watch edit dialog:\n%s" % _screen(w)
 
 

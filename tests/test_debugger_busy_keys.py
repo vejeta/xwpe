@@ -65,6 +65,7 @@ NOT_APPLIED = "not applied"
 NOT_KEPT = "not kept"
 
 WATCHES_BOX = "Add Watch"
+WATCHES_EDIT_BOX = "Edit Watch"         # the box that changes a watch
 STACK_TITLE = " Stack "
 
 
@@ -227,7 +228,7 @@ def test_e1_edit_watch_typed_while_gdb_answers_opens_its_box(tmp_path):
         _gdb_answers(w, marker)
         w.key("\r", delay=0.6)
         _still_answering(w)
-        assert dbg._wait_for(w, lambda: WATCHES_BOX in dbg._screen(w),
+        assert dbg._wait_for(w, lambda: WATCHES_EDIT_BOX in dbg._screen(w),
                              dbg.STEP_TIMEOUT_S), \
             "Enter on a watch should open its edit box (status row: %r):\n%s" \
             % (dbg._bottom_bar(w), dbg._screen(w))
