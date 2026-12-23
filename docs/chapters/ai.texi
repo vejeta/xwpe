@@ -1824,7 +1824,14 @@ runtime folder is hidden, so the sockets of the session bus, your user's systemd
 are not reachable.  A folder shown that way is the whole folder, read-only, and
 only when it lies strictly below @file{/run}, @file{/tmp} or @file{/var/tmp}: a
 file directly in @file{/tmp} or @file{/var/tmp} is not shown, and neither is
-the folder.  A socket in a folder that is shown stays connectable, read-only
+the folder.  Nothing of your home is shown because a command names it: a
+script of your hosted command kept there (@code{python3 ~/engine.py}) is not
+found, and the line that says the engine could not run names the file, with
+the exit status and what to do (@samp{could not run python3: the sandbox does
+not show ~/engine.py (exit status 2). To let the engine read it, add its folder
+to Host reads (Options > AI > Advanced)}).  A word that is the value of an
+option (@code{--key ~/k.txt}) is never blamed; @code{~}, @code{$HOME} and a
+relative path are read for that sentence only, never to show anything.  A socket in a folder that is shown stays connectable, read-only
 does not stop a connection.  Your runtime folder is never shown, nor a folder
 that holds it or lies in it, whatever the command line names.  A folder is shown once, where it really is.
 A name that reaches it through a link, with a @samp{..}, in quotes with spaces,

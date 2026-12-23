@@ -221,6 +221,11 @@ int  wpe_contain_lookups_file(void);       /* what the file chose, for saving */
 /* The word the header gives the web switch: "web", or "web(addresses)" when the network is open and
    a command cannot look names up (the user turned lookups off, or the system has nothing to forward). */
 const char *wpe_contain_web_word(void);
+/* The first file the command line of the latest host view names that exists on the user's side and is not in the
+   view, written as he wrote it (the home as ~); "" when none, or when it cannot be told (a word that is the value
+   of an option is not blamed).  ~, $HOME and a relative path are read for the sentence only, never for the view.
+   The words of an engine that ended at its start name it. */
+const char *wpe_contain_not_shown(void);
 /* Will a command held as @p have the open network (what the system gives it counted: no pasta, no network)? */
 int wpe_contain_net_open(const WpeContainProfile *p);
 /* Can the editor run a command of its own with the network closed on this system?  0 where nothing holds the

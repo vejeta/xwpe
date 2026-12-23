@@ -2384,6 +2384,13 @@ Changes
   to show its row and what you type with the answer to a question it asks are
   kept, in order, as before. Dropping the others is on purpose: a key
   replayed into a list you have not seen could act on a file.
+* A hosted command of your own whose script is kept in your home (python3
+  ~/engine.py) ends at its start, because nothing of the home is shown to it
+  unless you list the folder.  The line that says so now tells you which file
+  the sandbox did not show, the exit status, and what to do: "could not run
+  python3: the sandbox does not show ~/engine.py (exit status 2). To let the
+  engine read it, add its folder to Host reads (Options > AI > Advanced)".  It
+  fits 40 columns with a long path, which gives way by its start.
 
 * With the network open, the address names are forwarded to is read only from a
   resolver file no command could have written.  When /etc/resolv.conf is a link

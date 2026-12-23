@@ -23981,19 +23981,82 @@ static int  g_host_end_deferred;       /* the session's end waits for the report
 static int  g_host_end_timer = WPE_TIMER_NONE;      /* the bound of that wait */
 static char g_host_end_fallback[HOST_END_FALLBACK_MAX];  /* what is said when the exit is not what explains it */
 
+/* The cells the line that says the engine could not run may take.  The words that say why and what to do never
+   give way; the engine's name has its own room, and the one file the sandbox did not show gives way by its start,
+   so the tail of a long path is what stays. */
+#define HOST_END_CELLS 250
+#define HOST_END_NAME_CELLS 30
+#define HOST_END_LEAD "[agent] could not run "
+#define HOST_END_NOT_SHOWN ": the sandbox does not show "
+#define HOST_END_WHAT_TO_DO ". To let the engine read it, add its folder to Host reads (Options > AI > Advanced)"
+/* Room for the words after the file: the exit status of the engine and what to do. */
+#define HOST_END_AFTER_MAX 320
+#define HOST_END_STATUS_MAX 64
+
+/**
+ * host_end_status - The exit status inside the words of the engine's end ("... (exit status 2); ...").
+ * @why: the words; @out/@n: receive the part between the parentheses, or "" when there is none.
+ */
+static void host_end_status(const char *why, char *out, size_t n)
+{
+ const char *open = strchr(why, '('), *close = open ? strchr(open, ')') : NULL;
+
+ out[0] = '\0';
+ if (!open || !close || (size_t)(close - open) >= n) return;
+ memcpy(out, open + 1, (size_t)(close - open - 1));
+ out[close - open - 1] = '\0';
+}
+
+/**
+ * host_end_line - The line that says the engine could not be run, and why.
+ * @line/@n: receive it; @why: how the engine ended, in the words of its owner.
+ *
+ * What the user gets: when a file of his own command exists on his side and the sandbox did not show it, the
+ * line says so, with the exit status, and what to do ("could not run python3: the sandbox does not show
+ * ~/engine.py (exit status 2). To let the engine read it, add its folder to Host reads (Options > AI >
+ * Advanced)"); else it says how the engine ended.  The reason comes before the path and stays whole at 40 and
+ * 80 columns; a long path is cut at its start, the engine's name as a path.
+ */
+static void host_end_line(char *line, size_t n, const char *why)
+{
+ const char *hidden = wpe_contain_not_shown();
+ char engine[WPE_FIT_SIZE(HOST_END_NAME_CELLS)], after[HOST_END_AFTER_MAX], status[HOST_END_STATUS_MAX];
+ WpeFitPart parts[5];
+
+ (void)wpe_fit_path(engine, sizeof engine, host_engine_name(), HOST_END_NAME_CELLS, 1);
+ parts[0] = (WpeFitPart){ HOST_END_LEAD, WPE_FIT_KEEP, 0 };
+ parts[1] = (WpeFitPart){ engine, WPE_FIT_KEEP, 0 };
+ if (hidden[0]) {
+  host_end_status(why, status, sizeof status);
+  if (status[0])
+   (void)WPE_FMT_SHOWN(after, " (%s)" HOST_END_WHAT_TO_DO, status);
+  else
+   (void)WPE_FMT_SHOWN(after, "" HOST_END_WHAT_TO_DO);
+  parts[2] = (WpeFitPart){ HOST_END_NOT_SHOWN, WPE_FIT_KEEP, 0 };
+  parts[3] = (WpeFitPart){ hidden, WPE_FIT_END, 0 };
+  parts[4] = (WpeFitPart){ after, WPE_FIT_KEEP, 0 };
+ } else {
+  (void)WPE_FMT_SHOWN(after, ": %.160s", why);
+  parts[2] = (WpeFitPart){ after, WPE_FIT_KEEP, 0 };
+  parts[3] = (WpeFitPart){ "", WPE_FIT_KEEP, 0 };
+  parts[4] = (WpeFitPart){ "", WPE_FIT_KEEP, 0 };
+ }
+ (void)wpe_fit_line(line, n, HOST_END_CELLS, parts, 5);
+}
+
 /**
  * host_end_judged - End the session, saying why when the engine's command could not be run.
  * @fallback: the line to say when the engine ended in the ordinary way.
  */
 static void host_end_judged(const char *fallback)
 {
- char why[HOST_END_FALLBACK_MAX], line[360];
+ char why[HOST_END_FALLBACK_MAX], line[WPE_FIT_SIZE(HOST_END_CELLS)];
 
  g_host_end_deferred = 0;
  if (!g_host)
   return;
  if (wpe_host_run_failure(g_host, why, sizeof why)) {
-  WPE_FMT_SHOWN(line, "[agent] could not run %.80s: %.160s", host_engine_name(), why);
+  host_end_line(line, sizeof line, why);
   e_ai_host_end(line);
   return;
  }

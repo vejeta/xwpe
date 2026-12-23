@@ -7512,6 +7512,92 @@ static int contain_view_show_command_word(WpeContainView *v, const char *word)
  return 0;
 }
 
+/* The first file the command line of the latest host view names that exists on the user's side and that the view
+   does not show, written as the user wrote it (the home as ~).  Made anew with each host view; "" when none, or
+   when it cannot be told. */
+static char contain_not_shown[WPE_PATH_SIZE];
+
+/** wpe_contain_not_shown - See we_contain.h. */
+const char *wpe_contain_not_shown(void)
+{
+ return contain_not_shown;
+}
+
+/**
+ * contain_word_path - Read a word of a command line as a path, by the shell's simple rules, for the sentence only.
+ * @v: the view; @word: the word; @out/@n: receive the absolute path, @shown the same as the user wrote it.
+ * Return: 1 when the word reads as a path, 0 when not (an option, a bare word, no home to read ~ from).
+ *
+ * A leading ~/ and $HOME/ (and ${HOME}/) mean the home; a word with a slash that does not start with one is
+ * relative to where the command starts.  Nothing else is expanded, and the result is never given to the view.
+ */
+static int contain_word_path(const WpeContainView *v, const char *word, char *out, size_t n, char *shown, size_t ns)
+{
+ const char *home = v->home[0] ? v->home : getenv("HOME");
+ const char *rest = NULL;
+
+ if (!strncmp(word, "~/", 2)) rest = word + 1;
+ else if (!strncmp(word, "$HOME/", 6)) rest = word + 5;
+ else if (!strncmp(word, "${HOME}/", 8)) rest = word + 7;
+ if (rest) {
+  if (!home || !home[0] || wpe_path_join(out, n, home, rest + 1) != 0) return 0;
+  (void)wpe_fmt_shown(shown, ns, "~%s", rest);
+  return 1;
+ }
+ if (!strchr(word, '/')) return 0;
+ if (word[0] == '/') {
+  (void)wpe_fmt_shown(shown, ns, "%s", word);
+  return strlen(word) < n && wpe_path_join(out, n, "/", word + 1) == 0;
+ }
+ if (!v->chdir[0] || wpe_path_join(out, n, v->chdir, word) != 0) return 0;
+ (void)wpe_fmt_shown(shown, ns, "%s", word);
+ return 1;
+}
+
+/**
+ * contain_note_not_shown - Keep the first file the command line names that the view does not show.
+ * @v: the view, with its folders asked; @argv: the command's arguments (the shell line among them).
+ *
+ * What the user gets: an engine that ended at its start because its script is kept where the sandbox shows
+ * nothing (his home, a place his credentials are in) is told so by name, with what to do.  Only a file that
+ * exists on his side and is not in the view is named, and not a word that is the value of an option (--key X):
+ * the first that is neither, or none when it cannot be told.  Nothing here shows anything: the view is what the
+ * folders he listed make it.
+ */
+static void contain_note_not_shown(const WpeContainView *v, char *const *argv)
+{
+ char word[WPE_PATH_SIZE], path[WPE_PATH_SIZE], real[WPE_PATH_SIZE], shown[WPE_PATH_SIZE];
+ const char *cursor;
+ struct stat st;
+ size_t i;
+ int rc, value;
+
+ contain_not_shown[0] = '\0';
+ for (i = 0; argv && argv[i]; i++) {
+  value = 0;
+  cursor = argv[i];
+  while ((rc = contain_command_word_next(&cursor, word, sizeof word)) != CONTAIN_WORD_END) {
+   if (rc != CONTAIN_WORD_READ) {
+    value = 0;
+    continue;
+   }
+   if (value) {                      /* the value of an option: not a file the command is made of */
+    value = 0;
+    continue;
+   }
+   if (word[0] == '-') {
+    value = 1;
+    continue;
+   }
+   if (!contain_word_path(v, word, path, sizeof path, shown, sizeof shown) ||
+       !realpath(path, real) || stat(real, &st) != 0 || !S_ISREG(st.st_mode) || !contain_view_hides(v, real))
+    continue;
+   (void)WPE_FMT_SHOWN(contain_not_shown, "%s", shown);
+   return;
+  }
+ }
+}
+
 /**
  * contain_view_show_command - Keep the files the user's own command names reachable.
  * @v: the view; @argv: the command's arguments (the shell line of the hosted command among them).
@@ -7529,6 +7615,7 @@ static int contain_view_show_command(WpeContainView *v, char *const *argv)
  size_t i;
  int rc;
 
+ contain_note_not_shown(v, argv);      /* the sentence of an engine that ended at its start; never what the view shows */
  for (i = 0; argv && argv[i]; i++) {
   if (argv[i][0] == '/' && contain_view_show_command_path(v, argv[i], strlen(argv[i])))
    return -1;

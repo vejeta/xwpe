@@ -112,7 +112,8 @@ class Run:
     """One task for the stand-in hosted command, and what came of it."""
 
     def __init__(self, tmp_path, probes=None, command_args="", env_more=None, config=None,
-                 ws_files=None, wait_for_report=True, prefix="", home=None, ws=None, open_as=None, needles=(), turns=1):
+                 ws_files=None, wait_for_report=True, prefix="", home=None, ws=None, open_as=None, needles=(), turns=1,
+                 cols=None):
         self.tmp_path = tmp_path
         self.ws = Path(ws) if ws else tmp_path / "ws"
         self.home = Path(home) if home else tmp_path / "home"
@@ -137,7 +138,8 @@ class Run:
         self.report = None
         self.ran = False
         self.status = ""
-        with WpeSession(str(open_as or self.ws), SEED, env_extra=env) as s:
+        size = {"cols": cols} if cols else {}
+        with WpeSession(str(open_as or self.ws), SEED, env_extra=env, **size) as s:
             s._drain(0.5)
             self.status = "\n".join(s.display())
             s.key(ALT.AI); s.key("g"); s._drain(0.5)

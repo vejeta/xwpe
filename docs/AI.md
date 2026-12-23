@@ -1764,7 +1764,15 @@ project that leads out counts as outside) and judges where a path really lands:
   so the sockets of the session bus, your user's systemd and an X server are
   not reachable. A folder shown that way is the whole folder, read-only, and
   only when it lies strictly below `/run`, `/tmp` or `/var/tmp`: a file
-  directly in `/tmp` or `/var/tmp` is not shown, and neither is the folder. A
+  directly in `/tmp` or `/var/tmp` is not shown, and neither is the folder.
+  Nothing of your home is shown because a command names it: a script of your
+  hosted command kept there (`python3 ~/engine.py`) is not found, and the line
+  that says the engine could not run names the file, with the exit status and
+  what to do (`could not run python3: the sandbox does not show ~/engine.py
+  (exit status 2). To let the engine read it, add its folder to Host reads
+  (Options > AI > Advanced)`). A word that is the value of an option
+  (`--key ~/k.txt`) is never blamed; `~`, `$HOME` and a relative path are read
+  for that sentence only, never to show anything. A
   socket in a folder that is shown stays connectable (read-only does not stop
   a connection). Your runtime folder is never shown, nor a folder that holds
   it or lies in it, whatever the command line names. A folder is shown once,

@@ -2577,6 +2577,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_identity.py \
   tests/test_ai_contain_host_home.py \
   tests/test_ai_contain_host_names.py \
+  tests/test_ai_contain_host_script.py \
   tests/test_ai_contain_host_note.py \
   tests/stub_resolver.py \
   tests/stub_net.py \
