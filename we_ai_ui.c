@@ -510,8 +510,6 @@ static int ai_command_asks(const char *command, int web, int marked);
 static int ai_taint_settle(const char *host, int ok);
 static void ai_taint_note_command(const char *command);
 static void ai_taint_note_search(const char *tool, const char *arg);
-static void host_taint_note_tool(const char *tool, const char *arg);
-static void host_calls_forget(void);
 
 /* The state of what was read, one for each conversation: the chat (kept with its saved session), the task the
    agent or the plan runs now, and the hosted engine's session as long as the engine lives.  Whoever runs a
@@ -619,14 +617,6 @@ static void ai_taint_task_ends_into_session(void)
  wpe_ai_session_set_read(wpe_ai_taint_source());
 }
 
-/** ai_taint_new_host_session - The hosted engine's session starts: its conversation has read nothing. */
-static void ai_taint_new_host_session(void)
-{
- wpe_ai_taint_free(g_taint_host);
- g_taint_host = wpe_ai_taint_new();
- wpe_ai_taint_use(g_taint_host);
- host_calls_forget();
-}
 
 /** ai_chat_session_save - Keep the chat's conversation, and the fact that it read something, for the next start. */
 static void ai_chat_session_save(FENSTER *f)
@@ -3938,8 +3928,6 @@ static void ai_status_ctx_text(char *buf, size_t n)
  */
 /* What the header says once he answered a to a command's question. */
 #define AI_STATUS_COMMANDS_OPEN " | commands: internet open"
-
-int wpe_ai_host_active(void);
 
 /** ai_status_commands_open - Did he allow every command's internet in the conversation that is going (the chat's and
  *  the agent's, which are one, or the live engine's)? */
@@ -23970,13 +23958,13 @@ static char g_host_end_fallback[HOST_END_FALLBACK_MAX];  /* what is said when th
  */
 static void host_end_status(const char *why, char *out, size_t n)
 {
- const char *begin = strchr(why, '('), *end = begin ? strchr(begin, ')') : NULL;
+ const char *left = strchr(why, '('), *right = left ? strchr(left, ')') : NULL;
 
- if (!begin || !end || (size_t)(end - begin) >= n) {
+ if (!left || !right || (size_t)(right - left) >= n) {
   (void)wpe_fmt_shown(out, n, "%s", "");
   return;
  }
- (void)wpe_fmt_shown(out, n, "%.*s", (int)(end - begin - 1), begin + 1);
+ (void)wpe_fmt_shown(out, n, "%.*s", (int)(right - left - 1), left + 1);
 }
 
 /**
@@ -24226,6 +24214,15 @@ static void host_calls_forget(void)
  for (i = 0; i < g_host_ncalls; i++) free(g_host_calls[i].command);
  g_host_ncalls = 0;
  memset(g_host_cur_id, 0, sizeof g_host_cur_id);
+}
+
+/** ai_taint_new_host_session - The hosted engine's session starts: its conversation has read nothing. */
+static void ai_taint_new_host_session(void)
+{
+ wpe_ai_taint_free(g_taint_host);
+ g_taint_host = wpe_ai_taint_new();
+ wpe_ai_taint_use(g_taint_host);
+ host_calls_forget();
 }
 
 /** host_call_remember - A Bash call named @id waits for its result; reported and asked are one call. */
@@ -26161,6 +26158,7 @@ int e_ai_host(FENSTER *f)
 }
 #else  /* no agent host in this build: Esc has no hosted turn to interrupt */
 int  wpe_ai_host_turn_active(void) { return 0; }
+int  wpe_ai_host_active(void) { return 0; }
 int  wpe_ai_host_interrupt_pending(void) { return 0; }
 void wpe_ai_host_interrupt(void) { }
 #endif /* WPE_AI_AGENT_HOST */

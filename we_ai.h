@@ -740,6 +740,8 @@ int  wpe_ai_task_in_front(const struct FNST *top);
  * same key the built-in loop cancels with; all three are 0 / a no-op in a
  * build without the agent host. */
 int  wpe_ai_host_turn_active(void);
+/* Is a hosted agent engine's session alive?  0 in a build without the agent host. */
+int  wpe_ai_host_active(void);
 /* Is an interrupt the user asked for still waiting for the engine to end its
  * turn?  While it is, a second Esc belongs to this turn and ends nothing
  * else.  Asked by the owner of the key (we_cancel.c). */
