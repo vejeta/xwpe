@@ -3,8 +3,8 @@
    The editor starts such a command on its loop and waits for its end in one
    place: this owner.  It serves the display and the loop, says in a box how
    long it has lasted, reads the box's keys (Esc stops the wait, every other
-   key is dropped) and ends the wait by itself when the command is done or
-   the editor must end.  The command's room, its line and what its answers
+   key is kept for the window the user types in) and ends the wait by itself
+   when the command is done or the editor must end.  The command's room, its line and what its answers
    mean stay with the caller.
 
    A family of commands the user waits for as one thing (a review's round, a
@@ -32,6 +32,7 @@ enum {
 #define WPE_AI_WAIT_HOLD_STOP 2   /* Esc is not read while this level is open: the stretch is whole or not made */
 #define WPE_AI_WAIT_LOOK      4   /* entered by the containment layer's waiter: the check of a command's leavings */
 #define WPE_AI_WAIT_SILENT    8   /* opens no box, reads no key of its own and lends its words to no box: the check made while the editor leaves */
+#define WPE_AI_WAIT_ROW       16  /* with SILENT: after the quiet time the words and the seconds are on the status row, since the editor draws nothing he types until it ends */
 
 /** The quiet time: a wait shorter than this says nothing and reads no key. */
 #define WPE_AI_WAIT_QUIET_MS 1000

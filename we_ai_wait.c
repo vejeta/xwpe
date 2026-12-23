@@ -48,7 +48,10 @@ static long ai_wait_box_start_ms;
 static int  ai_wait_laid_cols, ai_wait_laid_rows;
 static int  ai_wait_box_ignored;               /* keys the box took and dropped since it opened */
 static char ai_wait_painted[64];               /* the words the box shows now, so a turn paints only when they change */
-static int  ai_wait_esc_queued;                /* the test seam's one Esc, for the box of a family that opens at once (the hooks) */
+#define AI_WAIT_ROW_MAX 160
+#define AI_WAIT_ROW_FMT "The assistant is %s (%ld s): what you type is kept"
+static char ai_wait_row_line[AI_WAIT_ROW_MAX];   /* what the status row says for a wait with no box, "" when nothing */
+static int  ai_wait_esc_queued;               /* the test seam's one Esc, for the box of a family that opens at once (the hooks) */
 
 /** ai_wait_now_ms - The monotonic clock, in milliseconds. */
 static long ai_wait_now_ms(void)
@@ -158,6 +161,7 @@ void wpe_ai_wait_scope_enter(WpeAiWaitScope *s, const WpeAiWaitWords *words, int
 }
 
 static void ai_wait_box_close_owned(void);
+static void ai_wait_row_over(const WpeAiWaitScope *s);
 
 static int ai_wait_leave_asked;   /* the user typed Alt-X or closed the window while a box was up: the quit is owed when the last level ends */
 static int ai_wait_leave_queued;  /* the quit is on the paint owner's turn already */
@@ -195,6 +199,7 @@ int wpe_ai_wait_scope_leave(WpeAiWaitScope *s)
 {
  int outcome;
 
+ ai_wait_row_over(s);
  if (ai_wait_box_owner == s) ai_wait_box_close_owned();
  if (ai_wait_box_refused == s) ai_wait_box_refused = NULL;
  if (ai_level_top == s) ai_level_top = s->under;
@@ -349,9 +354,9 @@ static void ai_wait_open(WpeAiWaitScope *owner)
 }
 
 /**
- * ai_wait_box_close_owned - Close the box of the level that is being left, and give back what was typed before it.
+ * ai_wait_box_close_owned - Close the box of the level that is being left, and give back what was typed before and under it.
  *
- * What the user gets: what was typed while the box was up never arrives; the box leaves the screen as the family ends.
+ * What the user gets: every letter he typed reaches the window he was in, in order; the box leaves the screen as the family ends.
  */
 static void ai_wait_box_close_owned(void)
 {
@@ -415,6 +420,48 @@ static int ai_wait_box_due(const WpeAiWaitScope *owner)
  return ai_wait_now_ms() - owner->start_ms >= WPE_AI_WAIT_QUIET_MS;
 }
 
+/** ai_level_on_row - The innermost open level that says its words on the status row, or NULL. */
+static WpeAiWaitScope *ai_level_on_row(void)
+{
+ WpeAiWaitScope *s;
+
+ for (s = ai_level_top; s; s = s->under)
+  if (s->flags & WPE_AI_WAIT_ROW) return s;
+ return NULL;
+}
+
+/**
+ * ai_wait_row_say - Say on the status row what a wait with no box waits for.
+ *
+ * What the user gets: a look at the run's end that takes longer than a second
+ * (a slow git) would leave him typing at a screen that does not move.  The row
+ * says what is read, for how long, and that his keys are kept; no box opens
+ * over his file.
+ */
+static void ai_wait_row_say(void)
+{
+ WpeAiWaitScope *s = ai_level_on_row();
+ char line[AI_WAIT_ROW_MAX];
+ long ms;
+
+ if (!s || ai_wait_box_owner) return;
+ ms = ai_wait_now_ms() - s->start_ms;
+ if (ms < WPE_AI_WAIT_QUIET_MS) return;
+ WPE_FMT_SHOWN(line, AI_WAIT_ROW_FMT, s->words->words, ms / 1000);
+ if (strcmp(line, ai_wait_row_line) == 0) return;
+ WPE_FMT_SHOWN(ai_wait_row_line, "%s", line);
+ e_status_say_when_free(ai_wait_row_line);
+ wpe_ai_trace("%s wait on the row %s", s->words->trace, line);
+}
+
+/** ai_wait_row_over - The level that spoke on the status row ends: its line leaves the row. */
+static void ai_wait_row_over(const WpeAiWaitScope *s)
+{
+ if (!(s->flags & WPE_AI_WAIT_ROW) || !ai_wait_row_line[0]) return;
+ e_status_take_back(ai_wait_row_line);
+ ai_wait_row_line[0] = '\0';
+}
+
 /**
  * ai_wait_paint - Say the seconds again, when the words changed.
  *
@@ -452,8 +499,8 @@ static void ai_wait_leave_wish(void)
 /**
  * ai_wait_keys - Take what was typed.
  * @r: the run; @resized: set to 1 when a resize was among the keys; @taken: the keys taken.
- * Return: 1 when Esc or the wish to leave was among the keys and no level holds Esc off.  Every other key and
- * every click is ignored and counted.  Where a level holds Esc off the wish is kept for the quit's turn and the
+ * Return: 1 when Esc or the wish to leave was among the keys and no level holds Esc off.  The paint owner keeps every
+ * other key and click for the window he types in.  Where a level holds Esc off the wish is kept for the quit's turn and the
  * work goes on to its end.
  */
 static int ai_wait_keys(WpeAiWaitRun *r, int *resized, int *taken)
@@ -507,6 +554,8 @@ static long ai_wait_slice(void)
   long left = owner->start_ms + WPE_AI_WAIT_QUIET_MS - now;
 
   if (left < slice) slice = left;
+ } else if (!owner && ai_level_on_row()) {
+  slice = AI_WAIT_TICK_MS - (now - ai_level_on_row()->start_ms) % AI_WAIT_TICK_MS;   /* the row says each second as it comes */
  }
  return slice < 1 ? 1 : slice;
 }
@@ -618,6 +667,7 @@ static int ai_wait_turn(WpeAiWaitRun *r)
 
  ai_wait_quiet_seen();
  if (owner && ai_wait_box_due(owner)) ai_wait_open(owner);
+ ai_wait_row_say();
  if (ai_wait_box_owner && ai_wait_boxed(r, resized)) {   /* the keys belong to the owner whether its box opened or not */
   ai_wait_mark_all(WPE_AI_WAIT_STOPPED);
   return WPE_AI_WAIT_STOPPED;
