@@ -20,6 +20,7 @@
 #include "we_fdloop.h"
 #include "we_fmt.h"
 #include "we_path.h"
+#include "we_shown.h"
 #include "we_testseam.h"
 
 #define FACE_SWAP_SEP       ':'     /* SRC:DST */
@@ -460,7 +461,9 @@ static void face_on_ended(WpeChild *c, int status, int how, void *data)
 /** face_say - A sentence of the owner's or the face's, on the standard error. */
 static void face_say(const char *line)
 {
- fprintf(stderr, "%s%s\n", WPE_FACE_REPORT_HEAD, line);
+ fputs(WPE_FACE_REPORT_HEAD, stderr);
+ wpe_print_shown_units(stderr, line);
+ fputc('\n', stderr);
 }
 
 /**
@@ -703,7 +706,9 @@ static void face_report(const WpeContainLane *lane)
  if (!lane->report)
   return;
  wpe_contain_lane_report(lane, line, sizeof line);
- printf("%s%s\n", WPE_FACE_REPORT_HEAD, line);
+ fputs(WPE_FACE_REPORT_HEAD, stdout);
+ wpe_print_shown_units(stdout, line);
+ fputc('\n', stdout);
  fflush(stdout);
 }
 
@@ -756,7 +761,11 @@ static int face_run(const WpeContainLane *lane, char **argv)
  if (wpe_contain_lane_start(lane, &spec, &c, face_on_ended, &run) != 0) {
   err = errno;
   if (err != EPERM)
-   fprintf(stderr, "%scannot start %s: %s\n", WPE_FACE_REPORT_HEAD, argv[0], strerror(err));
+  {
+   fputs(WPE_FACE_REPORT_HEAD "cannot start ", stderr);
+   wpe_print_shown_units(stderr, argv[0]);
+   fprintf(stderr, ": %s\n", strerror(err));
+  }
   return WPE_FACE_EXIT_REFUSED;
  }
  if (c.out_fd != WPE_CHILD_NO_FD)

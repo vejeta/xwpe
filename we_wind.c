@@ -4742,7 +4742,9 @@ static WpeEndworkAnswer e_endwork_box(WpeEndworkQuestion *q)
 /** Say a start-up failure of the end-work registry on the terminal. */
 static void e_endwork_voice(const char *line)
 {
- fprintf(stderr, "xwpe: %s\n", line);
+ fputs("xwpe: ", stderr);
+ wpe_print_shown_units(stderr, line);
+ fputc('\n', stderr);
 }
 
 /** Put a line of the end-work owner in the editor's trace. */

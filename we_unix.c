@@ -973,10 +973,6 @@ static volatile sig_atomic_t e_exit_started = 0;
 static char e_display_lost_what[E_DISPLAY_LOST_TEXT];
 static char e_display_lost_why[E_DISPLAY_LOST_TEXT];
 
-/* The one writer of a text that is not ours to the terminal the editor ends
-   on; the lines below that name a file or a display use it. */
-static void e_print_shown_units(FILE *out, const char *text);
-
 /**
  * wpe_write_text_from_handler - Write a string to standard error, in a
  * signal handler.
@@ -1282,9 +1278,9 @@ void e_display_lost_unapplied(int keys)
 static void e_display_lost_line(void)
 {
  fputs("xwpe: connection to ", stderr);
- e_print_shown_units(stderr, e_display_lost_what);
+ wpe_print_shown_units(stderr, e_display_lost_what);
  fputs(" lost: ", stderr);
- e_print_shown_units(stderr, e_display_lost_why);
+ wpe_print_shown_units(stderr, e_display_lost_why);
  if (e_display_lost_keys_unapplied > 0)
   fprintf(stderr, "; %d typed keys were not applied",
     e_display_lost_keys_unapplied);
@@ -1583,7 +1579,7 @@ static void e_err_save_report(void)
   if (e_esv_result[i].saved && e_esv_result[i].copy[0] != '\0' && access(e_esv_result[i].copy, F_OK) != 0)
    continue;
   fputs("File ", stdout);
-  e_print_shown_units(stdout, e_esv_result[i].name);
+  wpe_print_shown_units(stdout, e_esv_result[i].name);
   if (e_esv_result[i].saved)
    fputs(" saved!\n", stdout);
   else
@@ -1725,37 +1721,8 @@ static int  e_exit_reasons = 0;
  */
 static void e_print_shown(FILE *out, const char *text)
 {
- e_print_shown_units(out, text);
+ wpe_print_shown_units(out, text);
  fputc('\n', out);
-}
-
-/**
- * e_print_shown_units - Write a text that is not ours to a terminal, with no
- * line end, so a line can hold it between words of our own.
- * @out: the stream; @text: what it says.
- *
- * A name in a line such as "File x saved!" can hold a control byte as well.
- * This is the one place that prints such a text: each unit goes through the
- * shared rule.
- */
-static void e_print_shown_units(FILE *out, const char *text)
-{
- const unsigned char *s = (const unsigned char *)text;
- WpeShownUnit u;
-
- while (*s)
- {
-  u = wpe_shown_unit(s, (int)strlen((const char *)s));
-  if (u.kind == WPE_SHOWN_ESCAPE)
-   fwrite(u.text, 1, (size_t)u.len, out);
-  else if (u.kind == WPE_SHOWN_TAB)
-   fputc(' ', out);
-  else
-   fwrite(s, 1, (size_t)u.bytes, out);
-  if (u.bytes < 1)
-   u.bytes = 1;
-  s += u.bytes;
- }
 }
 
 /**

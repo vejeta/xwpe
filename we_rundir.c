@@ -17,6 +17,7 @@
 #include "we_path.h"
 #include "we_places.h"
 #include "we_rundir.h"
+#include "we_shown.h"
 #include "we_startplan.h"
 #include "we_treedrop.h"
 #include "we_write.h"
@@ -40,7 +41,7 @@ static char run_trouble[WPE_PATH_SIZE * 2];
 static char run_failure[WPE_PATH_SIZE * 2];
 
 /** What the editor tells the user when something of the folder stayed. */
-#define RUN_STAY_FMT           "xwpe: the temporary folder could not be removed: %s\n"
+#define RUN_STAY_HEAD          "xwpe: the temporary folder could not be removed: "
 
 /** The permission bits the folder was made with (mkdtemp). */
 #define RUN_FOLDER_MODE        0700
@@ -393,7 +394,9 @@ void wpe_run_folder_end(void)
                    WPE_TREE_DROP_MAX, lost, sizeof lost, NULL) < 0)
  {
   wpe_ui_trace(RUN_TRACE_LOST_FMT, lost);
-  fprintf(stderr, RUN_STAY_FMT, lost);
+  fputs(RUN_STAY_HEAD, stderr);
+  wpe_print_shown_units(stderr, lost);    /* names a program chose */
+  fputc('\n', stderr);
  }
  else if (run_record_path[0] != '\0')
   wpe_journal_remove(run_record_path);

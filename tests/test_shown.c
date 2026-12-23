@@ -93,8 +93,37 @@ static void test_the_stand_in_is_one_column(void)
  chk_int("the stand-in's columns", cols, 1);
 }
 
+#define PRINTED_MAX 128
+
+/** A name with a title sequence and a colour sequence reaches a terminal as
+ * text: no ESC byte and no BEL, and the sequence is spelled ^[ and ^G. */
+static void test_a_printed_name_holds_no_control_byte(void)
+{
+ static const char name[] = "a \033]0;OWNED\007\033[31m b.c\tz";
+ char got[PRINTED_MAX];
+ FILE *out = tmpfile();
+ size_t n;
+
+ if (out == NULL) {
+  puts("FAIL: no scratch file");
+  fails++;
+  return;
+ }
+ wpe_print_shown_units(out, name);
+ fflush(out);
+ rewind(out);
+ n = fread(got, 1, sizeof got - 1, out);
+ got[n] = '\0';
+ fclose(out);
+ chk_int("no ESC byte is printed", strchr(got, '\033') != NULL, 0);
+ chk_int("no BEL byte is printed", strchr(got, '\007') != NULL, 0);
+ chk_int("no tab is printed", strchr(got, '\t') != NULL, 0);
+ chk_int("the escape is spelled", strstr(got, "^[]0;OWNED^G^[[31m b.c z") != NULL, 1);
+}
+
 int main(void)
 {
+ test_a_printed_name_holds_no_control_byte();
  test_format_chars_become_the_stand_in();
  test_other_characters_stay();
  test_a_cell_handle_stays();

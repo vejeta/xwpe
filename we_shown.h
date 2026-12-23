@@ -15,6 +15,7 @@
 #define WE_SHOWN_H
 
 #include <langinfo.h>
+#include <stdio.h>
 #include <string.h>
 
 /* we_utf8.h is included after the two predicates below, which it asks to
@@ -373,6 +374,38 @@ static inline WpeShownUnit wpe_shown_cluster(const unsigned char *s, int avail)
 
  (void)e_utf8_cluster_at(s, avail, &c);
  return shown_unit_of(s, &c, 1);
+}
+
+/**
+ * wpe_print_shown_units - Write a text that is not ours to a terminal, with
+ * no line end, so a line can hold it between words of our own.
+ * @out: the stream; @text: what it says.
+ *
+ * What the user gets: a file name, a display name or the words of an error
+ * can hold a control byte that would rename or recolour the terminal the
+ * editor ends on.  Each unit goes through wpe_shown_unit, so the terminal
+ * gets the same safe text a box shows (a control byte as ^X, a tab as a
+ * blank).  The one writer of such a text to a terminal, for the editor and
+ * for the sandbox helper alike.
+ */
+static inline void wpe_print_shown_units(FILE *out, const char *text)
+{
+ const unsigned char *s = (const unsigned char *)text;
+ WpeShownUnit u;
+
+ while (*s)
+ {
+  u = wpe_shown_unit(s, (int)strlen((const char *)s));
+  if (u.kind == WPE_SHOWN_ESCAPE)
+   fwrite(u.text, 1, (size_t)u.len, out);
+  else if (u.kind == WPE_SHOWN_TAB)
+   fputc(' ', out);
+  else
+   fwrite(s, 1, (size_t)u.bytes, out);
+  if (u.bytes < 1)
+   u.bytes = 1;
+  s += u.bytes;
+ }
 }
 
 #endif
