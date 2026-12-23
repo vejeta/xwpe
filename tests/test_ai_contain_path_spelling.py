@@ -123,8 +123,6 @@ def test_a_path_entry_below_proc_does_not_stop_every_command(tmp_path, proc):
 def test_a_program_in_dev_shm_is_found_on_the_path_as_in_any_other_folder(tmp_path, through):
     """/dev/shm holds real folders of the user's own (shared memory as files): a PATH entry there, or a link to
     one, is shown, unlike /dev/fd and the device nodes."""
-    if not os.access("/dev/shm", os.W_OK):
-        pytest.skip("this system has no writable /dev/shm")
     folder = tempfile.mkdtemp(prefix="xwpe-path-row-", dir="/dev/shm")
     try:
         prog = os.path.join(folder, TOOL)
