@@ -412,9 +412,12 @@ static void e_work_say(WpeWork *w, long now, int shielded)
  if (!WpeEditor || !WpeEditor->fb)
   return;
  w->said_ms = now;
+ if (e_status_holds() && !e_status_held_is(w->row))
+  return;                            /* a line another part of the editor said stays */
  w->said = 1;
  WPE_FMT_SHOWN(line, WORK_ROW_FMT, w->what, secs,
                shielded ? "" : WORK_ROW_ESC);
+ WPE_FMT_SHOWN(w->row, "%s", line);
  e_status_say_when_free(line);      /* the screen's owner draws it now or when the screen is free */
 }
 
@@ -594,11 +597,8 @@ int e_work_end(WpeWork *w)
               e_work_clock() - w->begun_ms);
  if (w->outer != NULL)
   return(stopped);
- if (w->said)
- {
-  e_status_drop_held();
-  wpe_paint_show(e_work_hints_back, NULL, WORK_HINTS_WHAT);
- }
+ if (w->said && e_status_drop_held_line(w->row))
+  wpe_paint_show(e_work_hints_back, NULL, WORK_HINTS_WHAT);   /* only the work's own line goes */
  if (w->flags & WPE_WORK_DROPS_KEYS)
   wpe_ui_trace("work end %s keys dropped=%d", w->what, wpe_paint_keys_hand_back(1));
  else if (e_work_stopped)

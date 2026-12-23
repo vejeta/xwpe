@@ -129,7 +129,24 @@ def test_an_arrow_key_split_between_two_looks_is_not_an_esc(tmp_path):
         assert s.text() == SEED, "Undo whole, and no letter A typed"
 
 
-QUIET_S = 0.5                                       # more than the work's quiet 300 ms
+def test_an_undo_refused_for_memory_says_why_after_the_work_ends(tmp_path):
+    fifo = str(tmp_path.parent / (tmp_path.name + ".work"))
+    trace = str(tmp_path.parent / (tmp_path.name + ".trace"))
+    os.mkfifo(fifo)
+    env = {"XWPE_UI_TRACE": trace, "XWPE_UI_HOLD": "work Undo=%s" % fifo,
+           "XWPE_TEST_FAULT": "undo:1"}
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        s.key(TYPED)
+        s.key(CTRL_U)
+        at_first_hold(s, trace)
+        s.key("", delay=QUIET_S)                    # the work is older than its quiet time: its row is said
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "work end Undo"), gui_owner.trace_text(trace)
+        shown = "\n".join(s.display())
+        assert "emory" in shown, "the reason the Undo was refused is not drawn over:\n" + shown
+
+
+QUIET_S = 0.5                                      # more than the work's quiet 300 ms
 ROW_WORDS = "Undo, "
 ROW_KEY = "Esc stops it"
 RESIZED = "layout resized"

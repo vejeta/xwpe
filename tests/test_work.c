@@ -48,12 +48,23 @@ void wpe_ui_trace(const char *fmt, ...) { (void)fmt; trace_lines++; }
 struct CNT *WpeEditor;
 static char row_text[160];
 static int row_paints, hints_back;
+/* The one line kept on the bottom row until the next key, as the editor keeps it. */
+static char held_line[160];
 void e_status_say_when_free(const char *text)
 {
 	row_paints++;
 	snprintf(row_text, sizeof row_text, "%s", text);
+	snprintf(held_line, sizeof held_line, "%s", text);
 }
-int e_status_drop_held(void) { return 0; }
+int e_status_holds(void) { return held_line[0] != '\0'; }
+int e_status_held_is(const char *text) { return held_line[0] != '\0' && strcmp(held_line, text) == 0; }
+int e_status_drop_held_line(const char *text)
+{
+	if (!e_status_held_is(text))
+		return 0;
+	held_line[0] = '\0';
+	return 1;
+}
 /* The screen's owner runs what it is given at once: the hints are drawn. */
 WpePaintVerdict wpe_paint_show(WpePaintReplay fn, void *data, const char *what)
 {
@@ -284,6 +295,34 @@ static void test_a_work_that_drops_keys_and_says_its_own_row(void)
 	WpeEditor = NULL;
 }
 
+/* A line another part of the editor said stays: the work neither draws over it
+   nor takes it away, and draws no hints over it. */
+static void test_a_line_someone_else_said_is_left_alone(void)
+{
+	static struct CNT editor;
+	static FARBE colours;
+	WpeWork w;
+
+	reset();
+	row_paints = hints_back = 0;
+	editor.fb = &colours;
+	WpeEditor = &editor;
+	e_work_begin(&w, "Undo", 0);
+	now_ms += 400;
+	e_work_stop();
+	chk("the work said its row", row_paints, 1);
+	e_status_say_when_free("Undo refused: no memory");      /* the owner of the text says why */
+	now_ms += 1200;
+	e_work_stop();
+	chk("the work does not draw over it", row_paints, 2);
+	chk("the line is still the other one's", strcmp(held_line, "Undo refused: no memory"), 0);
+	e_work_end(&w);
+	chk("the end leaves it", strcmp(held_line, "Undo refused: no memory"), 0);
+	chk("and draws no hints over it", hints_back, 0);
+	held_line[0] = '\0';
+	WpeEditor = NULL;
+}
+
 static void test_the_end_request_stops_a_work(void)
 {
 	WpeWork w;
@@ -329,6 +368,7 @@ int main(void)
 	test_a_whole_level_inside_a_stopped_work_is_never_cut();
 	test_a_work_inside_a_work_leaves_the_row_to_the_outer_one();
 	test_a_work_that_drops_keys_and_says_its_own_row();
+	test_a_line_someone_else_said_is_left_alone();
 	test_the_end_request_stops_a_work();
 	test_the_editors_end_closes_every_work();
 	if (fails) {

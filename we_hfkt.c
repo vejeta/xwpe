@@ -292,6 +292,19 @@ int e_status_holds(void)
 }
 
 /**
+ * e_status_held_is - Is the line kept until the next key exactly @text?
+ * @text: a line a caller said itself.
+ *
+ * A painter that repeats its own line asks first, so it never draws over
+ * what another part of the editor said meanwhile.
+ * Return: 1 when it is.
+ */
+int e_status_held_is(const char *text)
+{
+ return(e_status_held_line != NULL && text != NULL && strcmp(e_status_held_line, text) == 0);
+}
+
+/**
  * e_status_drop_held - Forget the status line kept until the next key.
  *
  * A newer status line takes the row, so an older one must not come back

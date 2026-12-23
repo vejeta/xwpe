@@ -101,6 +101,7 @@ typedef struct WpeWork
  int             inert;         /* begun after the editor's end began */
  int             asks;
  char            hold[48];
+ char            row[160];      /* the line this work said on the bottom row */
 } WpeWork;
 
 /* Work starts.  Keys typed before it are kept in order.  A work begun inside
