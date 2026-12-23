@@ -173,10 +173,22 @@ def test_replaced_selection_undone_puts_the_marker_back(tmp_path, key):
 
 
 def test_enter_on_the_empty_last_row_leaves_a_marker_at_the_end_above(tmp_path):
-    text = "one\nx{\n"
+    text = "one\nx{\n\n"
     with WpeSession(str(tmp_path), text, filename="t.txt") as s:
         mark(s, 1, 1, 2)
         goto(s, 2, 0)
+        s.key(ENTER, delay=0.3)
+        after = s.saved_text(F2)
+        got = where(s, 1, after)
+        assert got == off(text, 1, 2), (after, got)
+
+
+def test_enter_over_a_selected_line_break_keeps_the_marker_on_its_first_byte(tmp_path):
+    text = "one\nx{\n\n"
+    with WpeSession(str(tmp_path), text, filename="t.txt") as s:
+        mark(s, 1, 1, 2)
+        goto(s, 1, 2)
+        s.key(SHIFT_RIGHT, delay=0.1)
         s.key(ENTER, delay=0.3)
         after = s.saved_text(F2)
         got = where(s, 1, after)
