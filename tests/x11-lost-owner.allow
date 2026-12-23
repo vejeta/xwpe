@@ -67,7 +67,6 @@ we_xterm.c|e_xft_draw_scrollbar_thumb|1|below|a scrollbar glyph of one cell
 we_xterm.c|e_xft_fallback_font|2|below|the font of a glyph the main font has no character for
 we_xterm.c|e_flush_xrect|2|below|the cached box segments of a guarded refresh
 we_xterm.c|e_print_xrect|6|below|the box segments, counted on the NOXCACHE macro; the function of the same name caches and makes no call
-we_xterm.c|e_x_refresh_cairo_full|0|dead|a full cairo repaint nothing calls; when it gets a caller it takes the guard too
 we_xterm.c|wpe_x_dump_read_colormap|1|below|the colormap of a guarded frame dump
 
 # --- we_render_cairo.c: the drawing primitives behind the guarded renderer ---

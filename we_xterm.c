@@ -887,11 +887,6 @@ static void e_x_refresh_cairo(void)
  wpe_render_chrome();
 }
 
-static void e_x_refresh_cairo_full(void)
-{
- e_x_render_dirty_cells(1, NULL, NULL, NULL, NULL);
- wpe_render_chrome();
-}
 #endif /* HAVE_CAIRO */
 #endif
 

@@ -731,37 +731,6 @@ int fl_wnd_mouse(sw, k, fw)
    else return(MBKEY);
 }
 
-static void e_scroll_invalidate_content(FENSTER *f)
-{
- int row, col;
-
- for (row = f->a.y + 1; row < f->e.y; row++)
-  for (col = f->a.x + 1; col <= f->e.x; col++)
-   memset(&altschirm[row * MAXSCOL + col], 0, sizeof(SCREENCELL));
-}
-
-static void e_scroll_render_lines(FENSTER *f)
-{
- int j;
- int first = e_window_text(f)->b.y;
- int visible = f->e.y - f->a.y - 1;
- int last = first + visible;
-
- e_window_screen(f)->c.y = first;
-
- for (j = first; j < e_window_text(f)->mxlines && j < last; j++)
-  e_pr_line(j, f);
- for (; j < last; j++)
-  e_blk(f->e.x - f->a.x - 2, f->a.x + 1,
-    j - first + f->a.y + 1, f->fb->et.fb);
-}
-
-static void e_scroll_content(FENSTER *f)
-{
- e_scroll_invalidate_content(f);
- e_scroll_render_lines(f);
-}
-
 /* scrollbar fluid-drag helpers: every display, through the hold owner */
 /**
  * e_scroll_pos_for_thumb_place - The least move of the view that puts the

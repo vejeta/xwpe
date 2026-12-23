@@ -3478,11 +3478,6 @@ void e_d_place_cursor_in_messages(void)
   e_d_messages_place_cursor(mf);
 }
 
-static void e_d_activate_messages_window(void)
-{
- _messages_activated = 1;
-}
-
 /**
  * e_d_cursor_at_row_end - Put the screen position of the end of row @y of
  * Messages in @row and @col.

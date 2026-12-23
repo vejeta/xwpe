@@ -127,20 +127,6 @@ static void cr_touch_line(int x1, int y1, int x2, int y2, int width)
 }
 
 /**
- * cr_touch_arrow - Tell the sink that a scrollbar arrow was painted.
- * @cx: the arrow's centre column, in pixels
- * @cy: the arrow's centre row, in pixels
- * @sz: the arrow's half size, in pixels
- *
- * The rectangle is the square every arrow direction fits in, so a scrollbar
- * arrow appears on the window in full the moment its window is repainted.
- */
-static void cr_touch_arrow(int cx, int cy, int sz)
-{
- cr_touch(cx - sz, cy - sz, 2 * sz + 1, 2 * sz + 1);
-}
-
-/**
  * cr_touch_ink - Tell the sink that glyph ink covered a rectangle.
  * @x: left edge, in pixels, possibly fractional
  * @y: top edge, in pixels, possibly fractional

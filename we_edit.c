@@ -313,7 +313,6 @@ static void e_backspace_a_ind(BUFFER *b, SCHIRM *s, POINT at_key);
 int e_help_next();
 int e_codepoint_to_utf8(int cp, unsigned char *out);
 static int e_char_bytes_at(BUFFER *b, int x, int y);
-static int e_char_start_before(BUFFER *b, int x, int y);
 
 /* What e_char_bytes_at gives for ASCII or a byte that starts no character. */
 #define E_CHAR_ONE_BYTE 1
@@ -5825,16 +5824,6 @@ int e_codepoint_to_utf8(int cp, unsigned char *out)
 static int e_char_bytes_at(BUFFER *b, int x, int y)
 {
  return(e_utf8_seq_len(wpe_row_from(b, y, x), wpe_row_len(b, y) - x));
-}
-
-/**
- * e_char_start_before - Where the character before (@x, @y) starts, @x 1
- * or more: Left and Backspace take what Right and Delete take, the glyph
- * the user sees, never a byte more or less.
- */
-static int e_char_start_before(BUFFER *b, int x, int y)
-{
- return(e_utf8_char_before(wpe_row_bytes(b, y, NULL), x, wpe_row_len(b, y)));
 }
 
 /**

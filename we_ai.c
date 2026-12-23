@@ -50,7 +50,6 @@
 
 static char *ai_strdup(const char *s);            /* defined below; used early */
 static char *ai_read_first_line(const char *path); /* defined below; used early */
-static long  ai_now_ms(void);                      /* defined below; used early */
 
 /* ----- configuration globals (defaults chosen so an empty config works) --- */
 int   e_ai_backend  = WPE_AI_OLLAMA;
@@ -1986,13 +1985,6 @@ void wpe_ai_trace(const char *fmt, ...)
 }
 
 /* ===================== backend request/response shaping =================== */
-
-static long ai_now_ms(void)
-{
- struct timespec ts;
- clock_gettime(CLOCK_MONOTONIC, &ts);
- return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 /* The path prefix carried by the configured endpoint URL (e.g. "/v1",
  * "/openai/v1", "/api/v1"), trailing slash removed; empty for a bare host.

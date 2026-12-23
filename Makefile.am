@@ -2013,6 +2013,11 @@ TESTS += tests/check-child-fds.sh
 # tests/child-exec-safe.allow, with its reason.
 TESTS += tests/check-child-exec.sh
 
+# A function nobody calls is said: a merge that loses the only call of one
+# leaves the function and no failure.  tests/check-unused-functions.sh compiles
+# every source at -O0 with -Wunused-function and fails on each warning.
+TESTS += tests/check-unused-functions.sh
+
 # How a program waits for a child: the sync layers and the tests that start
 # children wait on the editor's loop (we_fdloop.c), reap through the owner
 # (we_child.c) and are bounded by the one hang guard (tests/test_watchdog.h),
@@ -2861,6 +2866,7 @@ EXTRA_DIST = \
   tests/check-child-fds.sh \
   tests/child-fds.allow \
   tests/check-child-exec.sh \
+  tests/check-unused-functions.sh \
   tests/child-exec-safe.allow \
   tests/check-child-wait.sh \
   tests/check-child-rest.sh \

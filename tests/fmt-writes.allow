@@ -71,7 +71,6 @@ FMT|we_ai_ui.c|ai_consent_path|1|move
 FMT|we_ai_ui.c|ai_conv_next_turn|1|move
 FMT|we_ai_ui.c|ai_conv_report_backend_error|1|move
 FMT|we_ai_ui.c|ai_diag_block|1|move
-FMT|we_ai_ui.c|ai_diff_fmt|1|move
 FMT|we_ai_ui.c|ai_diff_fmt_n|2|move
 FMT|we_ai_ui.c|ai_diff_hunk_hint|2|move
 FMT|we_ai_ui.c|ai_edit_announce_window|1|move

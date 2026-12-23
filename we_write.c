@@ -456,8 +456,8 @@ static WpeSeenIs write_mode_verdict(const WpeSeen *first, const WpeSeen *now)
  * Return: 1 when something holds the name, 0 when the look fails.
  *
  * The one look every decision of "another file took the name" is made
- * from, in the mode owner and in the write owner (write_name_kind,
- * write_mode_name_changed call it).  What a system's open or chmod answered
+ * from, in the mode owner and in the write owner (write_mode_name_changed
+ * calls it).  What a system's open or chmod answered
  * for such a file (ELOOP, EMLINK, EFTYPE, ENXIO, EOPNOTSUPP) is one system's
  * word for it and is never asked.
  */
@@ -467,24 +467,10 @@ static int write_name_look(const char *path, WpeSeen *now)
 }
 
 /**
- * write_name_kind - What kind of thing holds this name right now.
- * @path: the name.
- * Return: S_IFMT of what write_name_look sees (S_IFLNK for a link), or 0
- * when nothing holds the name.
- */
-static mode_t write_name_kind(const char *path)
-{
- WpeSeen now;
-
- if (!write_name_look(path, &now))
-  return(0);
- return(wpe_seen_kind(&now));
-}
-
-/**
  * write_name_kind_at - What kind of thing holds a name of an open folder right now.
  * @dirfd: the folder, open (or AT_FDCWD, when @leaf is a path); @leaf: the name in it.
- * Return: as write_name_kind.
+ * Return: S_IFMT of what write_name_look sees (S_IFLNK for a link), or 0
+ * when nothing holds the name.
  */
 static mode_t write_name_kind_at(int dirfd, const char *leaf)
 {

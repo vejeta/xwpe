@@ -6825,32 +6825,6 @@ static int ai_in_cols_between(int from, int to)
  return cols;
 }
 
-/**
- * ai_in_caret_on_line - Put the caret at column @col of the line [@bol, @eol].
- *
- * What the user gets: Up and Down keep the column the caret is seen in, and
- * the caret always stands between two characters: a line whose letters take
- * more bytes than the line the caret came from never takes it inside one,
- * where the next key typed would break that letter.  A shorter line takes
- * the caret at its end, as the arrows do in the editor.
- */
-static void ai_in_caret_on_line(int bol, int eol, int col)
-{
- int pos = bol, at = 0;
-
- while (pos < eol)
- {
-  int next = ai_in_next(pos);
-  int cols = ai_in_cols_between(pos, next);
-
-  if (at + cols > col)
-   break;
-  at += cols;
-  pos = next;
- }
- g_ai_input_pos = pos;
-}
-
 /* The column the caret was in when Up or Down began, and where it was left by
    the last of them: the column is kept over rows too short for it, and let go
    of as soon as the caret is anywhere else. */
@@ -8494,18 +8468,10 @@ static char *ai_completion_text(const char *reply)
 /* The bytes the number, gutter and space of a numbered row take, with the end byte and a margin for a big number. */
 #define AI_DIFF_NUM_ROOM 24
 
-/* Format one overlay row: a one-char gutter (' ' context, '-' delete, '+' add)
-   plus the whole line text; the box wraps it, it never cuts it. */
-static char *ai_diff_fmt(char gutter, const char *text)
-{
- size_t n = 2 + (text ? strlen(text) : 0);
- char *s = malloc(n);
- if (s) snprintf(s, n, "%c%s", gutter, text ? text : "");
- return s;
-}
-
-/* Like ai_diff_fmt but prefixed with the new-file line number (blank for a
-   deleted line, which has none), so the reviewer can point at "line 42". */
+/* Format one overlay row: the new-file line number (blank for a deleted line,
+   which has none), a one-char gutter (' ' context, '-' delete, '+' add) and the
+   whole line text; the box wraps it, it never cuts it, and the reviewer can
+   point at "line 42". */
 static char *ai_diff_fmt_n(int lineno, char gutter, const char *text)
 {
  size_t n = AI_DIFF_NUM_ROOM + (text ? strlen(text) : 0);

@@ -5088,18 +5088,6 @@ static WsGitReply ws_git_names_filter(const char *rel)
  return ws_git_ask(WS_GITQ_FILTER, cmd, WS_GIT_KIND_READ);
 }
 
-/**
- * ws_filter_named_or_unknown - Does a restore or a review have to take this file as one a filter works on?
- * @rel: the file, relative to the workspace.
- * Return: 1 when a filter is named for it or git did not say, 0 when git said none is.
- *
- * What the user gets: the side that writes nothing of the run's making, when git cannot be asked.
- */
-static int ws_filter_named_or_unknown(const char *rel)
-{
- return ws_git_names_filter(rel) != WS_GIT_NO;
-}
-
 /* The restore line, in one start with the store read-only (so nothing can change between its steps):
    1. the stored bytes of the file, named by the id the checkpoint's commit gives (`cat-file blob`);
    2. those bytes hashed as they are (`hash-object --no-filters`) and compared with that id: a mismatch is

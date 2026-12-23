@@ -37,7 +37,6 @@ C3 we_buffer.c:e_buffer_find_set  moves: the end of a find mark
 C3 we_buffer.c:e_buffer_pos_step  moves: Left and Right
 C3 we_debug.c:e_lsp_diag_end_col  moves: a problem's end covers the whole cell
 C3 we_edit.c:e_char_bytes_at  moves: Delete and overwrite
-C3 we_edit.c:e_char_start_before  moves: Backspace
 C3 we_edit.c:e_su_lblk  moves: the word steps
 C3 we_edit.c:e_su_rblk  moves: the word steps
 C3 we_fmt.c:fmt_whole_chars_of_prefix  moves: a cut keeps a letter with its marks
