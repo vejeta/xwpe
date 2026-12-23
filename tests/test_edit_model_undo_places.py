@@ -113,6 +113,8 @@ def test_undo_and_redo_of_one_step_give_back_bytes_rows_and_margin(tmp_path, see
         before = _state(s)
         marked = _step(s, rng, rows, name)
         left = (s.last.win.mb, s.last.win.me)
+        assert {k for k, _n in s.last.win.recs_ud} <= {"R"}, \
+            "%s made a record that is not one of rows: %s" % (name, s.last.win.recs_ud)
         after = _state(s)
         if after == before:
             return                  # the step changed nothing: there is nothing to undo
@@ -169,3 +171,35 @@ def test_a_delete_over_a_line_break_only_gives_both_lines_back(tmp_path, act):
         assert _state(s) == before
         _send(s, "redo")
         assert _state(s) == after
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("down", [True, False])
+def test_a_moved_line_takes_its_breakpoint_along_and_undo_gives_the_margin_back(tmp_path, down):
+    """Eight lines, a breakpoint on lines 1 to 5, lines 1 to 3 marked and moved
+    to before line 6 (or, the other way, lines 4 and 5 to before line 1): every
+    moved line keeps its breakpoint at its new place, the lines it passed keep
+    theirs, and Ctrl-U and Ctrl-R give the margins back."""
+    text = "".join("line %d;\n" % n for n in range(8))
+    with EditSession(str(tmp_path), text, filename="t.c") as s:
+        _send(s, "file_start", "down")
+        for _ in range(5):
+            _send(s, "toggle_breakpoint", "down")
+        before = sorted(s.last.win.brp)
+        assert before == [1, 2, 3, 4, 5]
+        if down:                   # lines 1 to 3, dropped before line 6
+            _send(s, "file_start", "down", "block_begin", "down", "down", "down", "block_end")
+            _send(s, "file_start", *(["down"] * 6))
+            want = [1, 2, 3, 4, 5]
+        else:                      # lines 4 and 5, dropped before line 1
+            _send(s, "file_start", *(["down"] * 4), "block_begin", "down", "down", "block_end")
+            _send(s, "file_start", "down")
+            want = [1, 2, 3, 4, 5]
+        _send(s, "block_move")
+        moved = s.last.win
+        assert sorted(moved.brp) == want, "the margin after the move: %s" % sorted(moved.brp)
+        assert moved.lines[3 if down else 1][1] == (b"line 1;" if down else b"line 4;")
+        _send(s, "undo")
+        assert sorted(s.last.win.brp) == before
+        _send(s, "redo")
+        assert sorted(s.last.win.brp) == want

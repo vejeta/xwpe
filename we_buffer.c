@@ -4181,6 +4181,8 @@ static void buffer_txn_item_free(WpeBufferTxnSplice *sp)
  if (sp->lines_kept || sp->detach || sp->landed_from != BUFFER_TXN_NOT_LANDED)
   return;
  e_buffer_lines_free(sp->lines, sp->n_ins);
+ free((void *) sp->brk);         /* the breakpoints a copy of lines brought, when it did */
+ sp->brk = NULL;
 }
 
 /* Is a slot one half of a move?  Its lines are known only once the detach
@@ -5540,9 +5542,11 @@ static void buffer_txn_commit_one(WpeBufferTxn *t, WpeBufferTxnSplice *sp)
  }
  if (sp->landed_from == BUFFER_TXN_NOT_LANDED)
  {
-  buffer_splice_commit(sp->b, sp->y, sp->n_del, sp->lines, sp->n_ins, NULL, 0, sp->step, 0,
-                       NULL, NULL, NULL, sp->pocket, BUFFER_ROWS_POSITIONAL, &sp->m);
+  buffer_splice_commit(sp->b, sp->y, sp->n_del, sp->lines, sp->n_ins, sp->brk, sp->nbrk, sp->step,
+                       0, NULL, NULL, NULL, sp->pocket, BUFFER_ROWS_POSITIONAL, &sp->m);
   free(sp->lines);
+  free((void *) sp->brk);        /* the breakpoints of copied lines, when it brought some */
+  sp->brk = NULL;
   return;
  }
  src = &t->sp[sp->landed_from];
