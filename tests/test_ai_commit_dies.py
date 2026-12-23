@@ -16,7 +16,7 @@ import pytest
 import host_git
 from build_config import requires
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace
+from wpe_driver import WpeSession, ALT, pane_text_with_history, wait_box_keys, wait_trace
 from gui_owner import REVIEW_SETTLED
 from test_ai_changeset import ORIG, T_NEW, _git_repo
 
@@ -59,6 +59,7 @@ def _index_and_head(tmp_path):
     return out("rev-parse", "HEAD").strip(), out("diff", "--cached", "--name-status")
 
 
+# @scenario SC-ai-contain-commit-dies
 @pytest.mark.parametrize("step", STEPS, ids=[s[0] for s in STEPS])
 def test_a_git_that_dies_in_the_commit_line_leaves_head_and_the_index_as_they_were(tmp_path, step):
     _name, marker, how = step
@@ -96,6 +97,7 @@ def test_a_git_that_dies_in_the_commit_line_leaves_head_and_the_index_as_they_we
     assert alive, "a commit line that died ended the editor"
 
 
+# @scenario SC-ai-contain-commit-locked
 def test_a_locked_index_is_named_with_the_way_out(tmp_path):
     """An index.lock that a killed commit (or a git still running) left makes the next commit say which file
     it is and that it may be removed when no git runs, as git does; nothing is staged and HEAD stays."""
@@ -119,7 +121,7 @@ def test_a_locked_index_is_named_with_the_way_out(tmp_path):
         s.key("c", delay=0.8)
         s.key("\r", delay=1.0)
         assert wait_trace(s, trace, "changeset not committed", 60), open(str(trace)).read()[-800:]
-        shown = "\n".join(s.display())
-    flat = " ".join(shown.split())
-    assert "index.lock" in flat and "remove that file" in flat, "the lock is not named with the way out:\n" + shown
+        words = ["index.lock", "If no git is running, that lock is a leftover (a git or a commit was killed): remove the file and commit again."]
+        shown = "\n".join(pane_text_with_history(s, words))
+    assert all(w in shown for w in words), "the lock is not named with the way out:\n" + shown
     assert _index_and_head(tmp_path) == (head_before, ""), "a locked index was changed"

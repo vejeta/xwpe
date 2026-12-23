@@ -86,6 +86,7 @@ def _path_with(entry):
     return entry + ":" + os.environ.get("PATH", "")
 
 
+# @scenario SC-ai-contain-path-spelling
 @pytest.mark.parametrize("shape", SHAPES)
 def test_run_command_finds_a_program_on_a_path_folder_reached_through_a_link(tmp_path, shape):
     out = tmp_path / "found.txt"

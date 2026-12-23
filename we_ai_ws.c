@@ -7231,13 +7231,33 @@ static void ws_say_hooks_refused(FENSTER *f, const WsHookRun *r)
  * What the user gets: a locked branch or a missing identity is told as it is, with git's last line in
  * the pane (the first line, as every commit failure shows it) and "not committed" in the trace, instead of a box that claims their hooks refused.
  */
+/**
+ * ws_say_commit_reason - Say in the pane why the commit was not made, with the way out of a leftover index.lock.
+ * @f: any window of the editor; @reason: git's first line.
+ *
+ * What the user gets: a commit refused for an index.lock names the file (git's own line does) and says that
+ * the lock may be removed when no git runs, as git itself says, so the user can act on it.
+ */
+static void ws_say_commit_reason(FENSTER *f, const char *reason)
+{
+ char said[700];
+
+ if (strstr(reason, "index.lock")) {
+  WPE_FMT_SHOWN(said, "%s  If no git is running, that lock is a leftover (a git or a commit was killed): remove the file and commit again.",
+                reason);
+  reason = said;
+ }
+ ws_say_failed(f, "commit", "the changeset", reason);
+}
+
+/** ws_say_commit_failed - ws_say_commit_reason of what the copy's commit printed, and "not committed" in the trace. */
 static void ws_say_commit_failed(FENSTER *f, const WsHookRun *r)
 {
  char reason[600];
 
  wpe_ai_trace("changeset not committed");
  ws_output_reason(r->said, r->commit_failed, reason, sizeof reason);
- ws_say_failed(f, "commit", "the changeset", reason);
+ ws_say_commit_reason(f, reason);
 }
 
 /**
@@ -9773,7 +9793,7 @@ static void ws_commit_say_failure(FENSTER *f, const WsCommitMade *made)
   return;
  }
  ws_say_start_notes(f);
- ws_say_failed(f, "commit", "the changeset", made->reason);
+ ws_say_commit_reason(f, made->reason);
 }
 
 /* The review's first key row: it says the review owns the keys, so the user
