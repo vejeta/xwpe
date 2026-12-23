@@ -1186,6 +1186,7 @@ void e_pr_x_col_kasten(int xa, int ya, int x, int y, FENSTER *f, int sw);
 
 /*   we_wind.c   */
 int e_error(char *text, int sw, FARBE *f);
+int e_error_around(char *text, const char *path, int sw, FARBE *f);
 int e_message(int sw, char *str, FENSTER *f);
 int e_message_default_no(char *str, FENSTER *f);
 int e_message_series(char *str, FENSTER *f);

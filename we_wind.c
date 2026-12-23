@@ -786,6 +786,31 @@ static int e_error_run(char *text, int sw, FARBE *f)
  return(sw);
 }
 
+/**
+ * e_error_around - Show an error box for a sentence that names @path: when
+ * the line is wider than the screen the folders of @path give way and the
+ * words around it stay, so the reason at its end is read.
+ * @text: the sentence; @path: the path as it stands in it; @sw, @f: as
+ * e_error.
+ *
+ * What the user gets: "Can't find /very/long/path/file.c" on a narrow
+ * screen still ends with the file's name.
+ */
+int e_error_around(char *text, const char *path, int sw, FARBE *f)
+{
+ char shown[WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX)];
+ int room = MAXSCOL - E_ERROR_FRAME_COLS - E_ERROR_SIDE_COLS;
+
+ if (room > E_ERROR_SHOWN_CELLS_MAX)
+  room = E_ERROR_SHOWN_CELLS_MAX;
+ if (room >= E_ERROR_MIN_TEXT && wpe_fit_cells(text) > room)
+ {
+  (void)wpe_fit_around(shown, sizeof shown, room, text, path);
+  text = shown;
+ }
+ return(e_error(text, sw, f));
+}
+
 /* e_error - public entry to the message box (errors and plain "Message" notes,
    e.g. an LSP action's "No references found", shown right after the action while
    the server may still be streaming).  It runs its own getch loop over a box that
