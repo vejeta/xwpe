@@ -1401,8 +1401,29 @@ static void buffer_marker_highlight(BUFFER *b)
  e_buffer_pos_step(b, fe, 1);
 }
 
+/* Marker @n is the user's own now, set on purpose: no record of @list brings it
+   back to where a step took it from. */
+static void buffer_markers_notes_drop(Undo *list, int n)
+{
+ Undo *rec;
+ int i, kept;
+
+ for (rec = list; rec != NULL; rec = rec->next)
+ {
+  for (i = 0, kept = 0; i < rec->nmk; i++)
+  {
+   if (rec->mk_n[i] == n)
+    continue;
+   rec->mk_n[kept] = rec->mk_n[i];
+   rec->mk_off[kept] = rec->mk_off[i];
+   rec->mk_to[kept++] = rec->mk_to[i];
+  }
+  rec->nmk = kept;
+ }
+}
+
 /**
- * e_buffer_marker_set - Ctrl-K @n: marker @n is where the cursor is, and its
+ * e_buffer_marker_set -Ctrl-K @n: marker @n is where the cursor is, and its
  * highlight is the glyph under the cursor.
  */
 void e_buffer_marker_set(BUFFER *b, int n)
@@ -1412,6 +1433,8 @@ void e_buffer_marker_set(BUFFER *b, int n)
  if (b->f == NULL || (s = e_window_screen(b->f)) == NULL || n < 0 || n >= BUFFER_MARKER_COUNT)
   return;
  e_buffer_pos_set(b, &s->pt[n], b->b.y, b->b.x);
+ buffer_markers_notes_drop(b->ud, n);
+ buffer_markers_notes_drop(b->rd, n);
  buffer_marker_highlight(b);
 }
 
