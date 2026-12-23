@@ -7996,6 +7996,8 @@ void wpe_contain_test_swap_arm(int point, const char *place, const char *target)
 #define CONTAIN_SWAP_ENV_BEFORE "before"
 #define CONTAIN_SWAP_ENV_AFTER  "after"
 #define CONTAIN_SWAP_SCRATCH    "@scratch"   /* the place word for the start's own scratch folder */
+#define CONTAIN_SWAP_FOLDER     "@folder"    /* the target word for an empty real folder instead of a link */
+#define CONTAIN_SWAP_FOLDER_MODE 0755
 static int contain_swap_env_done;
 
 /**
@@ -8056,6 +8058,19 @@ static int contain_swap_env_take(int point, const char *profile)
 }
 
 /**
+ * contain_swap_put - Put the armed swap's stand-in where the place was: a link to the target, or an empty
+ * folder of the user's own when the target is "@folder" (a place swapped for another real folder, which a
+ * mount accepts and only the sandbox's first process can tell from the one that was judged).
+ * @place: the name, free now.  Return: 1 when it was made.
+ */
+static int contain_swap_put(const char *place)
+{
+ if (strcmp(contain_swap_target, CONTAIN_SWAP_FOLDER) == 0)
+  return mkdir(place, CONTAIN_SWAP_FOLDER_MODE) == 0;
+ return symlink(contain_swap_target, place) == 0;
+}
+
+/**
  * contain_swap_seam - Replace the armed place by a link when the start reaches the armed point.
  * @point: where the start is.
  *
@@ -8077,7 +8092,9 @@ static void contain_swap_seam(int point, const char *profile, const char *scratc
   place = scratch;
  if (!place[0] || WPE_FMT_WHOLE(aside, "%s.aside", place) != WPE_FMT_OK)
   return;
- if (rename(place, aside) == 0 && symlink(contain_swap_target, place) != 0)
+ if (rename(place, aside) != 0)
+  return;
+ if (!contain_swap_put(place))
   rename(aside, place);
 }
 
@@ -12867,6 +12884,27 @@ static void contain_on_unstarted(WpeChild *c)
   return;
  c->outcome_arg = which;
  wpe_child_place_keep(c, changed);
+}
+
+/**
+ * wpe_contain_changed_folder - The folder a start that ended badly found replaced, when it did.
+ * @c: a child whose end was reported (wpe_child_look_at_places_of_failed_end ran); @out, @n: receive the folder.
+ * Return: 1 when a folder was found replaced, 0 when none was.
+ *
+ * What the user gets: an engine of the host's files that ended before it spoke is told as "the folder X was
+ * replaced, nothing was run", whether the sandbox's first process refused or bubblewrap would not bind a link.
+ */
+int wpe_contain_changed_folder(const WpeChild *c, char *out, size_t n)
+{
+ const char *place;
+
+ if (!c->changed_place[0])
+  return 0;
+ place = wpe_pin_entry_path(c->changed_place);
+ if (!place)
+  place = CONTAIN_PLACE_UNNAMED;
+ (void)wpe_fmt_shown(out, n, "%s", place);
+ return 1;
 }
 
 /**

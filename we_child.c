@@ -714,6 +714,23 @@ static void wpe_child_unstarted_places(WpeChild *c)
 }
 
 /**
+ * wpe_child_look_at_places_of_failed_end - A child with no channel ended badly: look at the plan's places once more.
+ * @c: the child; @status: its wait status.
+ *
+ * What the user gets: a hosted engine keeps its own standard input, so no helper channel tells the editor
+ * that a folder was replaced while the sandbox was built; the engine just ends with a failed status
+ * (the first process refused, or bubblewrap would not bind a link).  The owner of the containment looks at
+ * the places then and the folder is named in the child's own field (changed_place), so whoever knows the
+ * engine never spoke can say which folder was replaced.  A child that ended well is never looked at.
+ */
+static void wpe_child_look_at_places_of_failed_end(WpeChild *c, int status)
+{
+ if (status == 0 || !c->places || !wpe_child_unstarted_fn)
+  return;
+ wpe_child_unstarted_fn(c);
+}
+
+/**
  * wpe_child_channel_status - Take the exact wait status the helper wrote.
  * @c: a child whose end was just reported; @status: replaced when the helper
  * wrote one; @by_editor: the editor ended the child.
@@ -734,6 +751,7 @@ static void wpe_child_channel_status(WpeChild *c, int *status, int by_editor)
  wpe_child_hold_forget(c);           /* the loop no longer reads the channel: this read is the end's */
  if (c->ctl_fd == WPE_CHILD_NO_FD)
  {
+  wpe_child_look_at_places_of_failed_end(c, *status);
   wpe_child_places_drop(c);          /* no helper wrote words: the copy of the plan's places is not read, so let it go here */
   return;
  }

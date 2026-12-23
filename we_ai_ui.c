@@ -24068,6 +24068,34 @@ static void host_end_line(char *line, size_t n, const char *why)
  (void)wpe_fit_line(line, n, HOST_END_CELLS, parts, count);
 }
 
+/* The words of an engine that was not started because a folder it was to be shown was replaced. */
+#define HOST_END_REPLACED_NOTHING ": nothing was run, "
+#define HOST_END_REPLACED_THEN \
+  " was replaced while the engine was being started. Start it again once nothing is changing that folder"
+#define HOST_END_REPLACED_PARTS 5
+
+/**
+ * host_end_replaced_line - The line that says a folder was replaced and nothing was run.
+ * @line/@n: receive it; @folder: the folder.
+ *
+ * What the user gets: which folder was replaced, that the engine did not run, and what to do, whole at 40 and
+ * 80 columns; a long folder is cut at its start.  Said whether the sandbox's first process refused or
+ * bubblewrap would not bind the link, so the user never reads "exit 126" or only "session ended".
+ */
+static void host_end_replaced_line(char *line, size_t n, const char *folder)
+{
+ char engine[WPE_FIT_SIZE(HOST_END_NAME_CELLS)];
+ WpeFitPart parts[HOST_END_REPLACED_PARTS];
+
+ (void)wpe_fit_path(engine, sizeof engine, host_engine_name(), HOST_END_NAME_CELLS, 1);
+ parts[0] = (WpeFitPart){ HOST_END_LEAD, WPE_FIT_KEEP, 0 };
+ parts[1] = (WpeFitPart){ engine, WPE_FIT_KEEP, 0 };
+ parts[2] = (WpeFitPart){ HOST_END_REPLACED_NOTHING, WPE_FIT_KEEP, 0 };
+ parts[3] = (WpeFitPart){ folder, WPE_FIT_END, 0 };
+ parts[4] = (WpeFitPart){ HOST_END_REPLACED_THEN, WPE_FIT_KEEP, 0 };
+ (void)wpe_fit_line(line, n, HOST_END_CELLS, parts, HOST_END_REPLACED_PARTS);
+}
+
 /**
  * host_end_judged - End the session, saying why when the engine's command could not be run.
  * @fallback: the line to say when the engine ended in the ordinary way.
@@ -24075,10 +24103,16 @@ static void host_end_line(char *line, size_t n, const char *why)
 static void host_end_judged(const char *fallback)
 {
  char why[HOST_END_FALLBACK_MAX], line[WPE_FIT_SIZE(HOST_END_CELLS)];
+ char folder[WPE_PATH_SIZE];
 
  g_host_end_deferred = 0;
  if (!g_host)
   return;
+ if (wpe_host_replaced_folder(g_host, folder, sizeof folder)) {
+  host_end_replaced_line(line, sizeof line, folder);
+  e_ai_host_end(line);
+  return;
+ }
  if (wpe_host_run_failure(g_host, why, sizeof why)) {
   host_end_line(line, sizeof line, why);
   e_ai_host_end(line);

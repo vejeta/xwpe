@@ -9,11 +9,10 @@ file is compared too, a link at a place is refused, more places than the helper'
 descriptors are all compared, and a folder that changed legitimately between two starts is not refused.
 """
 import os
-import subprocess
-import sys
 
 import pytest
 from build_config import requires
+from gui_owner import run_tool
 
 pytestmark = [requires("enable-ai")]
 
@@ -22,6 +21,9 @@ HELPER = os.environ.get("XWPE_CONTAIN_BIN") or os.path.join(ROOT, "xwpe-contain"
 REFUSED = 126
 SAID = "a place was replaced after it was planned"
 MANY = 300
+RUN_TIMEOUT_S = 60
+# The descriptors above the standard three that the program asks about: each is told "OPEN n" when it is open.
+FD_PROBE = "for n in 3 4 5 6 7 8 9; do ( true <&$n ) 2>/dev/null && echo OPEN $n; done"
 
 
 def _entry(path):
@@ -30,27 +32,25 @@ def _entry(path):
     return "%d:%d:%s" % (st.st_dev, st.st_ino, path)
 
 
-def _run(places, program, stdin=b"", extra=None):
+def _run(places, program, stdin=b""):
     """Run the helper in --exec mode over @places; return the finished process."""
-    if not os.path.exists(HELPER):
-        pytest.skip("xwpe-contain is not built")
+    assert os.path.exists(HELPER), "xwpe-contain is not built (configure --enable-ai)"
     argv = [HELPER, "--stage2", "--exec"]
     for place in places:
         argv += ["--same", place]
     argv += ["--"] + program
-    return subprocess.run(argv, input=stdin, capture_output=True, timeout=60, env=extra)
+    return run_tool(argv, RUN_TIMEOUT_S, input=stdin)
 
 
 def test_the_engine_starts_with_its_own_input_descriptors_and_exit_status(tmp_path):
     folder = tmp_path / "ws"
     folder.mkdir()
     marker = tmp_path / "ran"
-    script = "cat; ls /proc/self/fd; touch %s; exit 7" % marker
+    script = "cat; %s; touch %s; exit 7" % (FD_PROBE, marker)
     got = _run([_entry(str(folder))], ["/bin/sh", "-c", script], stdin=b"FROM-THE-EDITOR\n")
     assert got.returncode == 7, got
     assert b"FROM-THE-EDITOR" in got.stdout, "the engine lost its standard input: %r" % got.stdout
-    listing = got.stdout.split(b"FROM-THE-EDITOR\n", 1)[1].split()
-    assert max(int(n) for n in listing) <= 3, "a descriptor of the helper reached the engine: %r" % listing
+    assert b"OPEN" not in got.stdout, "a descriptor of the helper reached the engine: %r" % got.stdout
     assert marker.exists()
 
 
@@ -87,8 +87,10 @@ def test_a_place_that_is_a_file_is_compared_too(tmp_path):
     judged = _entry(str(victim))
     ok = _run([judged], ["/bin/true"])
     assert ok.returncode == 0, ok
-    victim.unlink()
-    victim.write_text("two")
+    beside = tmp_path / "agent.sock.new"          # made while the old one still lives, so it cannot get the same inode
+    beside.write_text("two")
+    assert os.stat(beside).st_ino != os.stat(victim).st_ino
+    os.rename(beside, victim)
     marker = tmp_path / "ran"
     got = _run([judged], ["/bin/sh", "-c", "touch %s" % marker])
     assert got.returncode == REFUSED and not marker.exists(), got
@@ -113,10 +115,10 @@ def test_more_places_than_the_soft_limit_are_all_compared_and_the_last_one_count
     entries = [_entry(str(f)) for f in folders]
     soft = ["/bin/sh", "-c", "ulimit -S -n 64; exec %s --stage2 --exec %s -- /bin/true" %
             (HELPER, " ".join("--same %s" % e for e in entries))]
-    assert subprocess.run(soft, capture_output=True, timeout=60).returncode == 0
+    assert run_tool(soft, RUN_TIMEOUT_S).returncode == 0
     os.rename(folders[-1], tmp_path / "last.aside")
     folders[-1].mkdir()
-    got = subprocess.run(soft, capture_output=True, timeout=60)
+    got = run_tool(soft, RUN_TIMEOUT_S)
     assert got.returncode == REFUSED, got
     assert str(folders[-1]).encode() in got.stderr
 

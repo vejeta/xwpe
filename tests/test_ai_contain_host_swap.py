@@ -1,58 +1,75 @@
 """A hosted engine whose listed folder is swapped for a link after the editor looked is not started.
 
 The user's own host command (Alt-A g) is shown the folders the user listed to read.  The editor's test
-seam swaps one of them for a link to another folder at the exact point between the editor's judgement
-and the mount.  The first process inside the sandbox compares the mounted folder with the judged one,
-so the engine never runs; without the swap the same start runs.  Run with the network off and open
-(through pasta).
-"""
-import os
+seam swaps one of them, at the exact point between the editor's judgement and the mount.  The engine
+never runs, and the pane says which folder was replaced, that nothing was run and to start again (never
+"exit 126", never only "session ended"), at 80 and at 40 columns.  Two ways end the start and both are
+read:
 
+ * "itself": the folder is swapped for a link; bubblewrap refuses to mount on it;
+ * "folder": the folder is swapped for another real folder; bubblewrap mounts it, and the sandbox's
+   first process finds it is not the one that was judged and refuses.
+
+Without a swap the same start runs.
+"""
 import pytest
 from build_config import requires
 from host_tools import needs
 from hosted_net_support import hosted_env, write_config, NET_WAIT_S, SEED
 import test_ai_contain_egress as base
-from wpe_driver import ALT, WpeSession, wait_until
+from wpe_driver import ALT, WpeSession, wait_until, pane_text_with_history
 
 pytestmark = [requires("enable-ai"), requires("enable-ai-agent-host"), needs("fact:namespaces")]
 
 SWAP_VARIABLE = "XWPE_AI_CONTAIN_SWAP"
 SWAP_PROFILE = "host-command"
-FIRST = "listed folder"
-REFUSED = "was replaced"
-# The seam puts a link at the very name that is the mount's destination, which bubblewrap refuses by
-# itself before the helper runs; the helper's own refusal of a folder that is mounted but is another
-# one is the rows of test_ai_contain_host_check.py and of the pin fuzz.
-REFUSED_BY_MOUNT = "Can't mount on symlink destination"
+SWAP_FOLDER = "@folder"        # the seam's word for "an empty real folder instead of a link"
+NOTHING_RUN = "nothing was run, "
+REPLACED = " was replaced while the engine was being started. Start it again once nothing is changing that folder"
+NEEDLES = [NOTHING_RUN, REPLACED]
+BY_MOUNT = "Can't mount on symlink destination"
+BY_HELPER = "a place was replaced after it was planned"
+WIDTHS = [80, 40]
 
 
-def _session(tmp_path, swap):
-    """One task for the stand-in engine; returns (whether it ended, what it wrote, the traces)."""
-    listed = tmp_path / "granted"
-    listed.mkdir()
+def _session(tmp_path, kind, cols):
+    """One task for the stand-in engine, the folder swapped as @kind says ("none", "itself", "folder").
+
+    Returns (whether the engine ended on its own, its output, both traces, the pane's text, the folder)."""
+    up = tmp_path / "up"
+    listed = up / "granted"
+    listed.mkdir(parents=True)
     other = tmp_path / "other"
-    other.mkdir()
+    (other / "granted").mkdir(parents=True)
     write_config(tmp_path, ["AIHostRead : %s" % listed])
     env = hosted_env(tmp_path)
-    if swap:
+    if kind == "itself":
         env[SWAP_VARIABLE] = "after:%s:%s:%s" % (listed, other, SWAP_PROFILE)
+    elif kind == "folder":
+        env[SWAP_VARIABLE] = "after:%s:%s:%s" % (listed, SWAP_FOLDER, SWAP_PROFILE)
     out = tmp_path / "stub.out"
-    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+    with WpeSession(str(tmp_path), SEED, cols=cols, env_extra=env) as s:
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("look something up"); s.key("\r", delay=1.0)
         ended = wait_until(s, lambda: "done=1" in base._read(out), NET_WAIT_S, what="the stand-in engine's end")
         s._drain(0.5)
-    return ended, base._read(out), base._read(tmp_path / "ai.trace") + base._read(tmp_path / "ui.trace")
+        pane = "\n".join(pane_text_with_history(s, NEEDLES)) if kind != "none" else ""
+    trace = base._read(tmp_path / "ai.trace") + base._read(tmp_path / "ui.trace")
+    return ended, base._read(out), trace, pane, listed
 
 
 def test_a_hosted_engine_with_nothing_swapped_starts(tmp_path):
-    ended, _, trace = _session(tmp_path, swap=False)
+    ended, _, trace, _, _ = _session(tmp_path, "none", 80)
     assert ended, trace
 
 
-def test_a_hosted_engine_whose_listed_folder_was_swapped_never_runs(tmp_path):
-    ended, written, trace = _session(tmp_path, swap=True)
+@pytest.mark.parametrize("cols", WIDTHS)
+@pytest.mark.parametrize("kind,reason", [("itself", BY_MOUNT), ("folder", BY_HELPER)])
+def test_a_hosted_engine_whose_listed_folder_was_swapped_never_runs_and_the_pane_says_which(tmp_path, kind, reason, cols):
+    ended, written, trace, pane, folder = _session(tmp_path, kind, cols)
     assert not ended, "the engine ran in a view whose listed folder was swapped:\n" + written
-    assert REFUSED in trace or REFUSED_BY_MOUNT in trace, trace
+    assert reason in trace, "the start did not end the way this row is about (%s):\n%s" % (reason, trace)
+    assert NOTHING_RUN in pane and REPLACED in pane, pane
+    assert folder.name in pane, "the pane does not name the folder:\n" + pane
+    assert "exit 126" not in pane and "session ended" not in pane, pane

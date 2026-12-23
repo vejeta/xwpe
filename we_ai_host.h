@@ -172,6 +172,11 @@ int         wpe_host_interrupt(wpe_host *h);
    the reason in @why (a phrase that follows "could not run <engine>:"), else 0; never waits. */
 int         wpe_host_run_failure(wpe_host *h, char *why, size_t n);
 
+/* Did the engine end without ever writing because a folder it was to be shown was replaced while its sandbox
+   was built (the first process refused, or bubblewrap would not bind a link)?  Return: 1 with the folder in
+   @folder, else 0; never waits.  Checked before wpe_host_run_failure: 126 can also be the engine's own. */
+int         wpe_host_replaced_folder(wpe_host *h, char *folder, size_t n);
+
 /* Has the engine said nothing so far and its end not been reported yet?  Then a hang-up or a failed send
    cannot tell yet why it ended: the owner asks again when the end is reported (wpe_host_on_end). */
 int         wpe_host_end_awaited(wpe_host *h);

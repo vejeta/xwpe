@@ -2436,6 +2436,14 @@ static void host_say_ended_at_start(char *why, size_t n, const char *how)
                       "know an option the editor gives it", how);
 }
 
+/** wpe_host_replaced_folder - See we_ai_host.h. */
+int wpe_host_replaced_folder(wpe_host *h, char *folder, size_t n)
+{
+ if (!h || h->heard || !h->exit_known)
+  return 0;
+ return wpe_contain_changed_folder(&h->child, folder, n);
+}
+
 /** wpe_host_run_failure - See we_ai_host.h. */
 int wpe_host_run_failure(wpe_host *h, char *why, size_t n)
 {

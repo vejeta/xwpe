@@ -1004,6 +1004,10 @@ int wpe_contain_start_refusal(char *buf, size_t n);
    afresh when no helper answered. */
 int  wpe_contain_outcome_text(const WpeChild *c, const char *prog, char *buf, size_t n);
 
+/* The folder an engine of the host's files that ended badly found replaced (the child's own field, set when
+   its end was read): 1 with @out filled, 0 when none.  The engine's owner says the sentence. */
+int  wpe_contain_changed_folder(const WpeChild *c, char *out, size_t n);
+
 /* ---- a lane's own command line (xwpe-contain, we_contain_face.c) ------------------------------
    The evaluation lanes run a program held by the same code as the editor's own commands.  What a
    lane asks for is a shape (the profile it is held as) and a few places and variables; the
