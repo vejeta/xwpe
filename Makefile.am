@@ -3570,6 +3570,7 @@ EXTRA_DIST = \
   tests/connect_late_shim.c \
   tests/test_ai_scroll.py \
   tests/test_ai_session.py \
+  tests/test_ai_session_per_folder.py \
   tests/test_ai_slash.py \
   tests/test_ai_snapshot_scope.py \
   tests/test_ai_status.py \

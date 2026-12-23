@@ -12135,7 +12135,15 @@ int wpe_ai_changeset_review(FENSTER *f)
 
 /* ===================== sessions ========================================== */
 
-static struct {
+/* How many folders' conversations the editor keeps in memory at once.  A conversation a run or the chat holds is never let go. */
+#define WS_CONV_MAX 6
+
+struct WpeConv {
+ char   place[WPE_PATH_SIZE]; /* the project file or folder this conversation is kept for, "" for a free slot */
+ char   leaf[WS_LEAF_MAX];   /* the name of its file in the state folder */
+ int    held;                /* holders that began in it: a chat pane, a run, a plan; one that is held is never let go */
+ unsigned long used;         /* when it was last opened: the oldest one at rest is the one let go */
+ int    in_use;              /* the slot holds a conversation */
  char  *cli;                 /* claudecli session id (an id: see we_ai_session.h) */
  wpe_ai_turn_role *role;     /* who spoke each turn: only the two the editor writes */
  char **content;
@@ -12149,47 +12157,50 @@ static struct {
  int    dropped;             /* messages dropped from the front of the store
                                 since the session was cleared or loaded         */
  char  *read;                /* what the chat had read ("file notes.txt"), kept with it, or NULL */
-} sess;
+};
 
-/* The project or folder the conversation in memory was loaded for ("" before one was): what a read, an a and a y
-   are tied to, so another folder's conversation never inherits them. */
-static char sess_place[WPE_PATH_SIZE];
+/* One conversation for each folder or project: what a read, an a and a y are tied to, so another folder's
+   conversation never inherits them, and a run's save never writes another folder's talk. */
+static WpeConv ws_convs[WS_CONV_MAX];
+static unsigned long ws_conv_clock;
 
-/** wpe_ai_session_place - See we_ai.h. */
-const char *wpe_ai_session_place(void)
+/** wpe_conv_place - See we_ai.h. */
+const char *wpe_conv_place(const WpeConv *c)
 {
- return sess_place;
+ return c ? c->place : "";
 }
 
-/** wpe_ai_session_read - See we_ai.h. */
-const char *wpe_ai_session_read(void)
+/** wpe_conv_read - See we_ai.h. */
+const char *wpe_conv_read(const WpeConv *c)
 {
- return sess.read;
+ return c ? c->read : NULL;
 }
 
-/** wpe_ai_session_set_read - See we_ai.h. */
-void wpe_ai_session_set_read(const char *source)
+/** wpe_conv_set_read - See we_ai.h. */
+void wpe_conv_set_read(WpeConv *c, const char *source)
 {
- free(sess.read);
- sess.read = source && *source ? ws_strdup(source) : NULL;
+ if (!c) return;
+ free(c->read);
+ c->read = source && *source ? ws_strdup(source) : NULL;
 }
 
 /* How many messages the saved session keeps; what a turn sends of them is
    bounded by bytes (wpe_ai_session_window), not by this count. */
 #define WS_SESS_MAX 200
 
-static void sess_free(void)
+/** conv_empty - Forget the turns, the resume word and the flags of a conversation; its place and holders stay. */
+static void conv_empty(WpeConv *c)
 {
  int i;
- free(sess.cli); sess.cli = NULL;
- for (i = 0; i < sess.n; i++) free(sess.content[i]);
- free(sess.role); free(sess.content);
- sess.role = NULL; sess.content = NULL; sess.n = 0;
- sess.unkept_told = 0;
- sess.dropped = 0;
- sess.project_announced = 0;
- sess.tool_turn_opened = 0;
- free(sess.read); sess.read = NULL;
+ free(c->cli); c->cli = NULL;
+ for (i = 0; i < c->n; i++) free(c->content[i]);
+ free(c->role); free(c->content);
+ c->role = NULL; c->content = NULL; c->n = 0;
+ c->unkept_told = 0;
+ c->dropped = 0;
+ c->project_announced = 0;
+ c->tool_turn_opened = 0;
+ free(c->read); c->read = NULL;
 }
 
 /**
@@ -12202,10 +12213,10 @@ static void sess_free(void)
  * cleared, not when a backend or model changes.
  * Return: 1 once the pane has shown the line for this session.
  */
-int wpe_ai_session_project_announced(void) { return sess.project_announced; }
+int wpe_conv_project_announced(const WpeConv *c) { return c && c->project_announced; }
 
-/** wpe_ai_session_mark_project_announced - Record that the pane showed the line. */
-void wpe_ai_session_mark_project_announced(void) { sess.project_announced = 1; }
+/** wpe_conv_mark_project_announced - Record that the pane showed the line. */
+void wpe_conv_mark_project_announced(WpeConv *c) { if (c) c->project_announced = 1; }
 
 /**
  * wpe_ai_session_tool_turn_opened - Has a chat turn of this session used a tool yet?
@@ -12218,10 +12229,10 @@ void wpe_ai_session_mark_project_announced(void) { sess.project_announced = 1; }
  * again.
  * Return: 1 once a chat turn has answered with a tool line.
  */
-int wpe_ai_session_tool_turn_opened(void) { return sess.tool_turn_opened; }
+int wpe_conv_tool_turn_opened(const WpeConv *c) { return c && c->tool_turn_opened; }
 
-/** wpe_ai_session_mark_tool_turn - Record that a chat turn answered with a tool line. */
-void wpe_ai_session_mark_tool_turn(void) { sess.tool_turn_opened = 1; }
+/** wpe_conv_mark_tool_turn - Record that a chat turn answered with a tool line. */
+void wpe_conv_mark_tool_turn(WpeConv *c) { if (c) c->tool_turn_opened = 1; }
 
 /** The folder below the state folder that holds the conversations, and the
     start of a project conversation's file name. */
@@ -12283,10 +12294,10 @@ static int ws_session_place(FENSTER *f, char *leaf, size_t lsz, char *place, siz
  * and the user is told so instead of finding a folder made under the one the
  * editor was started in.
  */
-static void ws_session_say_unkept(FENSTER *f, const WpeWriteOutcome *o)
+static void ws_session_say_unkept(WpeConv *c, FENSTER *f, const WpeWriteOutcome *o)
 {
- if (!o->no_place || sess.unkept_told) return;
- sess.unkept_told = 1;
+ if (!o->no_place || c->unkept_told) return;
+ c->unkept_told = 1;
  wpe_ai_pane_error(f, "the conversation is not kept: no folder for the editor's state "
                       "(HOME is not set)");
 }
@@ -12320,28 +12331,31 @@ int wpe_ai_old_session_file_due(FENSTER *f)
  return rc == 0;
 }
 
-void wpe_ai_session_append(wpe_ai_turn_role role, const char *content)
+void wpe_conv_append(WpeConv *c, wpe_ai_turn_role role, const char *content)
 {
- if (sess.n == WS_SESS_MAX) {                     /* drop the oldest turn */
-  free(sess.content[0]);
-  memmove(sess.role, sess.role + 1, (size_t)(sess.n - 1) * sizeof *sess.role);
-  memmove(sess.content, sess.content + 1, (size_t)(sess.n - 1) * sizeof *sess.content);
-  sess.n--;
-  sess.dropped++;
+ if (!c) return;
+ if (c->n == WS_SESS_MAX) {                     /* drop the oldest turn */
+  free(c->content[0]);
+  memmove(c->role, c->role + 1, (size_t)(c->n - 1) * sizeof *c->role);
+  memmove(c->content, c->content + 1, (size_t)(c->n - 1) * sizeof *c->content);
+  c->n--;
+  c->dropped++;
  }
- sess.role = realloc(sess.role, (size_t)(sess.n + 1) * sizeof *sess.role);
- sess.content = realloc(sess.content, (size_t)(sess.n + 1) * sizeof *sess.content);
- sess.role[sess.n] = role;
- sess.content[sess.n] = ws_strdup(content);
- sess.n++;
+ c->role = realloc(c->role, (size_t)(c->n + 1) * sizeof *c->role);
+ c->content = realloc(c->content, (size_t)(c->n + 1) * sizeof *c->content);
+ c->role[c->n] = role;
+ c->content[c->n] = ws_strdup(content);
+ c->n++;
 }
 
-int wpe_ai_session_messages(wpe_ai_msg *buf, int max)
+int wpe_conv_messages(const WpeConv *c, wpe_ai_msg *buf, int max)
 {
- int start = sess.n > max ? sess.n - max : 0, i, k = 0;
- for (i = start; i < sess.n; i++) {
-  buf[k].role = wpe_ai_turn_role_name(sess.role[i]);
-  buf[k].content = sess.content[i];
+ int start, i, k = 0;
+ if (!c) return 0;
+ start = c->n > max ? c->n - max : 0;
+ for (i = start; i < c->n; i++) {
+  buf[k].role = wpe_ai_turn_role_name(c->role[i]);
+  buf[k].content = c->content[i];
   k++;
  }
  return k;
@@ -12356,7 +12370,7 @@ int wpe_ai_session_messages(wpe_ai_msg *buf, int max)
  * with the session and when a saved session is loaded.
  * Return: the count.
  */
-int wpe_ai_session_dropped(void) { return sess.dropped; }
+int wpe_conv_dropped(const WpeConv *c) { return c ? c->dropped : 0; }
 
 /**
  * ws_window_takes - Does the next older message join the window?
@@ -12387,21 +12401,21 @@ static int ws_window_takes(int taken, size_t used, size_t len, size_t budget)
  * about unsent messages says.  wpe_ai_session_messages(buf, w->count)
  * then hands out exactly these messages.
  */
-void wpe_ai_session_window(size_t budget, wpe_ai_history_window *w)
+void wpe_conv_window(const WpeConv *c, size_t budget, wpe_ai_history_window *w)
 {
  size_t used = 0, len;
- int i = sess.n;
+ int i = c ? c->n : 0;
  while (i > 0) {
-  len = strlen(sess.content[i - 1]);
-  if (!ws_window_takes(sess.n - i, used, len, budget))
+  len = strlen(c->content[i - 1]);
+  if (!ws_window_takes(c->n - i, used, len, budget))
    break;
   used += len;
   i--;
  }
  w->start = i;
- w->count = sess.n - i;
+ w->count = c ? c->n - i : 0;
  w->over_budget = i;
- w->dropped = sess.dropped;
+ w->dropped = c ? c->dropped : 0;
  w->pin = -1;
 }
 
@@ -12411,12 +12425,13 @@ void wpe_ai_session_window(size_t budget, wpe_ai_history_window *w)
  * they are answers to the model, not questions.
  * Return: its index, -1 when there is none.
  */
-static int ws_latest_question(const char *result_head)
+static int ws_latest_question(const WpeConv *c, const char *result_head)
 {
  size_t head = strlen(result_head);
  int i;
- for (i = sess.n - 1; i >= 0; i--)
-  if (sess.role[i] == WPE_AI_TURN_USER && strncmp(sess.content[i], result_head, head) != 0)
+ if (!c) return -1;
+ for (i = c->n - 1; i >= 0; i--)
+  if (c->role[i] == WPE_AI_TURN_USER && strncmp(c->content[i], result_head, head) != 0)
    return i;
  return -1;
 }
@@ -12430,28 +12445,28 @@ static int ws_latest_question(const char *result_head)
  * the newest messages fill the budget and the question is older than them,
  * the question is pinned (w->pin) and the newest ones take what it leaves.
  */
-void wpe_ai_session_window_pinned(size_t budget, const char *result_head,
-                                  wpe_ai_history_window *w)
+void wpe_conv_window_pinned(const WpeConv *c, size_t budget, const char *result_head,
+                            wpe_ai_history_window *w)
 {
- int q = ws_latest_question(result_head);
+ int q = ws_latest_question(c, result_head);
  size_t len;
- wpe_ai_session_window(budget, w);
+ wpe_conv_window(c, budget, w);
  if (q < 0 || q >= w->start)
   return;
- len = strlen(sess.content[q]);
- wpe_ai_session_window(len < budget ? budget - len : 0, w);
+ len = strlen(c->content[q]);
+ wpe_conv_window(c, len < budget ? budget - len : 0, w);
  if (q < w->start) {
   w->pin = q;
   w->over_budget = w->start - 1;       /* the pinned question is sent */
  }
 }
 
-int wpe_ai_session_message_at(int index, wpe_ai_msg *m)
+int wpe_conv_message_at(const WpeConv *c, int index, wpe_ai_msg *m)
 {
- if (index < 0 || index >= sess.n)
+ if (!c || index < 0 || index >= c->n)
   return 0;
- m->role = wpe_ai_turn_role_name(sess.role[index]);
- m->content = sess.content[index];
+ m->role = wpe_ai_turn_role_name(c->role[index]);
+ m->content = c->content[index];
  return 1;
 }
 
@@ -12461,69 +12476,140 @@ int wpe_ai_session_message_at(int index, wpe_ai_msg *m)
  *
  * The resume word goes through the one setter, so it is an id or nothing.
  */
-static void ws_session_take(const ws_session_in *in)
+static void ws_session_take(WpeConv *c, const ws_session_in *in)
 {
  int i;
 
- wpe_ai_resume_id_take(&e_ai_resume_session, in->id);
- if (e_ai_resume_session) sess.cli = ws_strdup(e_ai_resume_session);
- for (i = 0; i < in->n; i++) wpe_ai_session_append(in->role[i], in->content[i]);
- wpe_ai_session_set_read(in->read);
+ wpe_ai_resume_id_take(&c->cli, in->id);
+ for (i = 0; i < in->n; i++) wpe_conv_append(c, in->role[i], in->content[i]);
+ wpe_conv_set_read(c, in->read);
+}
+
+/* The conversation whose resume word the editor's CLI word globals (e_ai_resume_session, e_ai_last_session_id) speak for
+   now: only that one adopts a session id the CLI answers with. */
+static const WpeConv *ws_cli_owner;
+
+/**
+ * wpe_conv_arm_cli - The next request of the CLI backend resumes this conversation's session.
+ * @c: the conversation the request is for (NULL allowed).
+ *
+ * What the user gets: a question asked in one folder never goes on in the CLI session of another.
+ */
+void wpe_conv_arm_cli(WpeConv *c)
+{
+ wpe_ai_resume_id_take(&e_ai_resume_session, c ? c->cli : NULL);
+ wpe_ai_resume_id_take(&e_ai_last_session_id, NULL);
+ ws_cli_owner = c;
 }
 
 /**
- * wpe_ai_session_load - Resume this window's conversation, if the editor kept one.
- * @f: the window.
- *
- * What the user gets: the talk with the assistant picks up where it stopped,
- * for this project or folder.  Only a file the editor wrote is used: one
- * with a turn of a role the editor never writes, a resume word that is not an
- * id, or another place's name is not read at all, so nobody who can put a
- * file in the state folder can speak to the assistant in the user's name.
+ * conv_load - Read a conversation's file into its slot.
+ * @c: the slot, with its place and leaf set and nothing else in it.
  */
-void wpe_ai_session_load(FENSTER *f)
+static void conv_load(WpeConv *c)
 {
- char path[WPE_PATH_SIZE], leaf[WS_LEAF_MAX], place[WPE_PATH_SIZE], *text;
+ char path[WPE_PATH_SIZE], *text;
  ws_session_verdict v;
  ws_session_in in;
 
- sess_free();
- wpe_ai_resume_id_take(&e_ai_resume_session, NULL);
- memset(sess_place, 0, sizeof sess_place);
- if (ws_session_place(f, leaf, sizeof leaf, place, sizeof place) != 0) return;
- (void)WPE_FMT_SHOWN(sess_place, "%s", place);
- if (ws_state_file_path(WS_SESSION_SUB, leaf, path, sizeof path) != 0) return;
+ if (ws_state_file_path(WS_SESSION_SUB, c->leaf, path, sizeof path) != 0) return;
  text = ws_read_file(path, 2000000);
  if (!text) return;
- v = ws_session_parse(text, place, &in);
+ v = ws_session_parse(text, c->place, &in);
  free(text);
  if (v != WS_SESSION_OK) {
   wpe_ai_trace("session refused %s: %s", path, ws_session_verdict_words(v));
   return;
  }
- ws_session_take(&in);
+ ws_session_take(c, &in);
  ws_session_in_free(&in);
- wpe_ai_trace("session load %s cli=%s n=%d", path, sess.cli ? sess.cli : "-", sess.n);
+ wpe_ai_trace("session load %s cli=%s n=%d", path, c->cli ? c->cli : "-", c->n);
+}
+
+/**
+ * conv_slot_for - The slot a place has, or a free one, or the oldest one at rest.
+ * @place: the project file or folder.
+ * Return: the slot (a conversation of that place when it is in memory, else emptied for it), NULL when every slot is held.
+ */
+static WpeConv *conv_slot_for(const char *place)
+{
+ int i, at = -1;
+
+ for (i = 0; i < WS_CONV_MAX; i++)
+  if (ws_convs[i].in_use && !strcmp(ws_convs[i].place, place)) return &ws_convs[i];
+ for (i = 0; i < WS_CONV_MAX && at < 0; i++)
+  if (!ws_convs[i].in_use) at = i;
+ for (i = 0; i < WS_CONV_MAX && at < 0; i++)          /* all kept: the oldest at rest goes (it was saved when its run ended) */
+  if (ws_convs[i].held == 0 && (at < 0 || ws_convs[i].used < ws_convs[at].used)) at = i;
+ if (at < 0) return NULL;
+ conv_empty(&ws_convs[at]);
+ memset(&ws_convs[at], 0, sizeof ws_convs[at]);
+ return &ws_convs[at];
+}
+
+/**
+ * wpe_conv_open - The conversation of this window's folder or project, held for the caller.
+ * @f: the window.
+ * Return: the conversation, loaded from its file when it was not in memory; NULL when its place does not fit or
+ * every slot is held.  Give it back with wpe_conv_close.
+ *
+ * What the user gets: the talk with the assistant picks up where it stopped, for this project or folder.  Only a
+ * file the editor wrote is used: one with a turn of a role the editor never writes, a resume word that is not an
+ * id, or another place's name is not read at all, so nobody who can put a file in the state folder can speak to the
+ * assistant in the user's name.  A run, a chat or a plan holds the conversation it began in until it ends, so
+ * another folder's chat opened meanwhile never takes it over.
+ */
+WpeConv *wpe_conv_open(FENSTER *f)
+{
+ char leaf[WS_LEAF_MAX], place[WPE_PATH_SIZE];
+ WpeConv *c;
+ int fresh;
+
+ if (ws_session_place(f, leaf, sizeof leaf, place, sizeof place) != 0) return NULL;
+ c = conv_slot_for(place);
+ if (!c) return NULL;
+ fresh = !c->in_use;
+ if (fresh) {
+  (void)WPE_FMT_SHOWN(c->place, "%s", place);
+  (void)WPE_FMT_SHOWN(c->leaf, "%s", leaf);
+  c->in_use = 1;
+  conv_load(c);
+ }
+ c->held++;
+ c->used = ++ws_conv_clock;
+ return c;
+}
+
+/** wpe_conv_hold - One more holder for a conversation already held. */
+void wpe_conv_hold(WpeConv *c)
+{
+ if (c) c->held++;
+}
+
+/** wpe_conv_close - The holder is done with its conversation; it stays in memory, at rest, until its slot is needed. */
+void wpe_conv_close(WpeConv *c)
+{
+ if (c && c->held > 0) c->held--;
 }
 
 /**
  * ws_session_json - The conversation as the file that keeps it.
- * @place: the project file or folder it is kept for.
+ * @c: the conversation; it names the project file or folder it is kept for.
  * Return: the JSON object, to be released with json_object_put.
  */
-static struct json_object *ws_session_json(const char *place)
+static struct json_object *ws_session_json(const WpeConv *c)
 {
  struct json_object *o = json_object_new_object(), *arr = json_object_new_array();
  int i;
 
- json_object_object_add(o, "cli_session", json_object_new_string(sess.cli ? sess.cli : ""));
- json_object_object_add(o, "place", json_object_new_string(place));
+ json_object_object_add(o, "cli_session", json_object_new_string(c->cli ? c->cli : ""));
+ json_object_object_add(o, "place", json_object_new_string(c->place));
  /* Always written: a file with no "read" is an older editor's, and what it read is unknown (counts as read). */
- json_object_object_add(o, "read", json_object_new_string(sess.read ? sess.read : ""));
- for (i = 0; i < sess.n; i++) {
+ json_object_object_add(o, "read", json_object_new_string(c->read ? c->read : ""));
+ for (i = 0; i < c->n; i++) {
   struct json_object *m = json_object_new_object();
-  json_object_object_add(m, "role", json_object_new_string(wpe_ai_turn_role_name(sess.role[i])));
-  json_object_object_add(m, "content", json_object_new_string(sess.content[i]));
+  json_object_object_add(m, "role", json_object_new_string(wpe_ai_turn_role_name(c->role[i])));
+  json_object_object_add(m, "content", json_object_new_string(c->content[i]));
   json_object_array_add(arr, m);
  }
  json_object_object_add(o, "messages", arr);
@@ -12539,48 +12625,53 @@ static struct json_object *ws_session_json(const char *place)
  * of naming a file that is not there.  With no state folder at all the pane
  * says that once.
  */
-static void ws_session_save_failed(FENSTER *f, const WpeWriteOutcome *o)
+static void ws_session_save_failed(WpeConv *c, FENSTER *f, const WpeWriteOutcome *o)
 {
  int err = o->err ? o->err : EIO;
 
- if (o->no_place) ws_session_say_unkept(f, o);
+ if (o->no_place) ws_session_say_unkept(c, f, o);
  else ws_write_failed(f, "save the conversation to", o->path, err);
  wpe_ai_trace("session save failed %s: %s", o->path, o->no_place ? WS_NO_HOME_REASON : strerror(err));
 }
 
-void wpe_ai_session_save(FENSTER *f)
+/**
+ * wpe_conv_save - Keep a conversation, in the file of its own place.
+ * @c: the conversation; @f: the window, for saying that the save failed.
+ *
+ * What the user gets: the file of a folder holds that folder's talk, whatever other folder's chat was opened
+ * while the run went on, and a window that moved to another folder or project during a run does not move it.
+ */
+void wpe_conv_save(WpeConv *c, FENSTER *f)
 {
- char leaf[WS_LEAF_MAX], place[WPE_PATH_SIZE];
  struct json_object *o;
  WpeWriteOutcome wo;
  int rc;
 
- if (e_ai_last_session_id && *e_ai_last_session_id)
-  wpe_ai_resume_id_take(&sess.cli, e_ai_last_session_id);
- if (ws_session_place(f, leaf, sizeof leaf, place, sizeof place) != 0) return;
- o = ws_session_json(place);
- rc = ws_write_state_file(WS_SESSION_SUB, leaf, json_object_to_json_string_ext(o, JSON_C_TO_STRING_PLAIN), &wo);
+ if (!c) return;
+ if (ws_cli_owner == c && e_ai_last_session_id && *e_ai_last_session_id)
+  wpe_ai_resume_id_take(&c->cli, e_ai_last_session_id);
+ o = ws_session_json(c);
+ rc = ws_write_state_file(WS_SESSION_SUB, c->leaf, json_object_to_json_string_ext(o, JSON_C_TO_STRING_PLAIN), &wo);
  json_object_put(o);
  if (rc != 0) {
-  ws_session_save_failed(f, &wo);
+  ws_session_save_failed(c, f, &wo);
   return;
  }
- wpe_ai_trace("session save %s cli=%s n=%d", wo.path, sess.cli ? sess.cli : "-", sess.n);
+ wpe_ai_trace("session save %s cli=%s n=%d", wo.path, c->cli ? c->cli : "-", c->n);
 }
 
-void wpe_ai_session_reset(FENSTER *f)
+/**
+ * wpe_conv_reset - Clear a conversation and take its file away.
+ * @c: the conversation.
+ */
+void wpe_conv_reset(WpeConv *c)
 {
- char leaf[WS_LEAF_MAX], place[WPE_PATH_SIZE];
- sess_free();
+ if (!c) return;
+ conv_empty(c);
  wpe_ai_spill_clear();                   /* the long results the model could read back go with the conversation */
  ws_grants_clear();                      /* a granted folder lasts as long as the conversation */
- wpe_ai_resume_id_take(&e_ai_resume_session, NULL);
- wpe_ai_resume_id_take(&e_ai_last_session_id, NULL);
- memset(sess_place, 0, sizeof sess_place);
- if (ws_session_place(f, leaf, sizeof leaf, place, sizeof place) == 0) {
-  wpe_write_own_remove(WPE_OWN_STATE, WS_SESSION_SUB, leaf);
-  (void)WPE_FMT_SHOWN(sess_place, "%s", place);    /* the conversation in memory is this window's, now empty */
- }
+ if (ws_cli_owner == c) wpe_conv_arm_cli(c);
+ wpe_write_own_remove(WPE_OWN_STATE, WS_SESSION_SUB, c->leaf);
  wpe_ai_trace("session reset");
 }
 

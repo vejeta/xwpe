@@ -1042,16 +1042,30 @@ int   wpe_ai_open_window_put_text(struct FNST *f, const char *path, const char *
  * loop (its window is closed to the user's keys): what Esc can end. */
 int   wpe_ai_cancellable(void);
 /* Sessions tied to the workspace (claudecli session id and/or a transcript). */
-void  wpe_ai_session_load(struct FNST *f);
-void  wpe_ai_session_save(struct FNST *f);
-void  wpe_ai_session_reset(struct FNST *f);
+/* One conversation for each folder or project, kept in memory and in the state folder.  A chat pane, an agent run
+   and a plan each hold the one they began in, from wpe_conv_open to wpe_conv_close, and every turn, read and save goes
+   through it: no function asks for "the current one", so a save never writes another folder's talk. */
+typedef struct WpeConv WpeConv;
+/* The conversation of this window's folder or project, loaded from its file when it was not in memory, and held for
+   the caller.  NULL when its place does not fit or every one of the six slots is held. */
+WpeConv *wpe_conv_open(struct FNST *f);
+/* One more holder for a conversation already held (a queued question keeps its folder's talk until it starts). */
+void  wpe_conv_hold(WpeConv *c);
+/* The holder is done; the conversation stays in memory until its slot is needed (the oldest at rest goes first). */
+void  wpe_conv_close(WpeConv *c);
+/* Keep it in the file of its own place; @f is only for saying the save failed. */
+void  wpe_conv_save(WpeConv *c, struct FNST *f);
+/* Clear it and take its file away. */
+void  wpe_conv_reset(WpeConv *c);
+/* The next request of the CLI backend resumes this conversation's session id, and no other's. */
+void  wpe_conv_arm_cli(WpeConv *c);
 /* Add a turn to the conversation.  The role is one of the two the editor
    writes (we_ai_session.h), so no other role can enter the store. */
-void  wpe_ai_session_append(wpe_ai_turn_role role, const char *content);
+void  wpe_conv_append(WpeConv *c, wpe_ai_turn_role role, const char *content);
 /* 1 once per project when its folder holds the conversation file an older
    editor kept there (asked by name, never opened). */
 int   wpe_ai_old_session_file_due(struct FNST *f);
-int   wpe_ai_session_messages(wpe_ai_msg *buf, int max);
+int   wpe_conv_messages(const WpeConv *c, wpe_ai_msg *buf, int max);
 /* The stored messages a turn sends: the newest that fit a byte budget, whole,
    always at least the newest one, and what was left out and why. */
 typedef struct {
@@ -1062,33 +1076,33 @@ typedef struct {
  int pin;          /* a question older than the window that is sent with it,
                       else -1                                             */
 } wpe_ai_history_window;
-void  wpe_ai_session_window(size_t budget, wpe_ai_history_window *w);
+void  wpe_conv_window(const WpeConv *c, size_t budget, wpe_ai_history_window *w);
 /* The same, keeping the newest question the user typed (not a tool result,
    which opens with @result_head) when the budget would leave it out. */
-void  wpe_ai_session_window_pinned(size_t budget, const char *result_head,
-                                   wpe_ai_history_window *w);
+void  wpe_conv_window_pinned(const WpeConv *c, size_t budget, const char *result_head,
+                             wpe_ai_history_window *w);
 /* Message @index of the store, 0 when there is none. */
-int   wpe_ai_session_message_at(int index, wpe_ai_msg *m);
+int   wpe_conv_message_at(const WpeConv *c, int index, wpe_ai_msg *m);
 /* Messages the store dropped, oldest first, since the session was last
    cleared or loaded. */
-int   wpe_ai_session_dropped(void);
+int   wpe_conv_dropped(const WpeConv *c);
 /* Whether the pane has named this session's project instructions (.xwpe-ai.md,
    else AGENTS.md) yet; the chat says it once per session.  Cleared with the
    session. */
-int   wpe_ai_session_project_announced(void);
+int   wpe_conv_project_announced(const WpeConv *c);
 /* What the chat had read ("file notes.txt"), kept with its saved conversation and given back with it; NULL for
    nothing.  Never an allowed host or command. */
-const char *wpe_ai_session_read(void);
-/* The project file or folder the conversation in memory was loaded for ("" before the first load): what the
-   assistant's state about it (what it read, the a and the y's of the user) is tied to. */
-const char *wpe_ai_session_place(void);
-void  wpe_ai_session_set_read(const char *source);
-void  wpe_ai_session_mark_project_announced(void);
+const char *wpe_conv_read(const WpeConv *c);
+/* The project file or folder the conversation was loaded for: what the assistant's state about it (what it read, the
+   a and the y's of the user) is tied to. */
+const char *wpe_conv_place(const WpeConv *c);
+void  wpe_conv_set_read(WpeConv *c, const char *source);
+void  wpe_conv_mark_project_announced(WpeConv *c);
 /* Whether a chat turn of this session has answered with a tool line yet: from
    that turn on the chat acts on the repository and, under the default scope,
    carries the project instructions.  Cleared with the session. */
-int   wpe_ai_session_tool_turn_opened(void);
-void  wpe_ai_session_mark_tool_turn(void);
+int   wpe_conv_tool_turn_opened(const WpeConv *c);
+void  wpe_conv_mark_tool_turn(WpeConv *c);
 
 #endif /* WPE_AI */
 

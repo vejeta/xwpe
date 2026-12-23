@@ -524,7 +524,7 @@ static void ai_taint_use_chat(void)
  wpe_ai_taint_use(g_taint_chat);
 }
 
-/* One state for each folder's conversation (wpe_ai_session_place): what it read, the a and the y's of the user are that
+/* One state for each folder's conversation (wpe_conv_place): what it read, the a and the y's of the user are that
    conversation's, so another folder's starts its own and a run in one folder keeps its state while the chat of another
    is opened (the run holds its own pointer to it). */
 #define AI_TAINT_PLACES 6
@@ -542,10 +542,10 @@ static void ai_taint_drop_task(void)
 }
 
 /** ai_taint_follow_session - The conversation just loaded is the one the chat's state is about: another folder's is not.
- *  Call right after wpe_ai_session_load; the chat's state then speaks. */
-static void ai_taint_follow_session(void)
+ *  Call right after wpe_conv_open; the chat's state then speaks. */
+static void ai_taint_follow_session(const WpeConv *c)
 {
- const char *place = wpe_ai_session_place();
+ const char *place = wpe_conv_place(c);
  int i, slot = -1;
 
  for (i = 0; i < AI_TAINT_PLACES && slot < 0; i++)
@@ -562,7 +562,17 @@ static void ai_taint_follow_session(void)
  }
  g_taint_chat = g_taint_places[slot].state;
  ai_taint_use_chat();
- wpe_ai_taint_read(wpe_ai_session_read());     /* and what this one had read, saved with it */
+ wpe_ai_taint_read(wpe_conv_read(c));     /* and what this one had read, saved with it */
+}
+
+/** ai_taint_state_for - The state kept for a folder's conversation, or NULL when none is kept. */
+static WpeAiTaint *ai_taint_state_for(const char *place)
+{
+ int i;
+
+ for (i = 0; i < AI_TAINT_PLACES; i++)
+  if (g_taint_places[i].state && !strcmp(g_taint_places[i].place, place)) return g_taint_places[i].state;
+ return NULL;
 }
 
 /** ai_taint_new_task - A plan begins: it has read nothing, being sent no history; @goal is what the user typed for it. */
@@ -582,10 +592,10 @@ static void ai_taint_new_task(const char *goal)
  * The mark follows the text, and the run is sent the session's last turns, so it is the same conversation as the chat:
  * the same state, with what was read, the a and every y, which last for the conversation and not for a task.
  */
-static void ai_taint_agent_begins(const char *goal)
+static void ai_taint_agent_begins(const WpeConv *c, const char *goal)
 {
  ai_taint_drop_task();
- ai_taint_follow_session();
+ ai_taint_follow_session(c);
  g_taint_task = g_taint_chat;                  /* an alias: the tools of the run speak for the conversation */
  wpe_ai_taint_use(g_taint_chat);
  wpe_ai_taint_typed_add(goal);
@@ -598,10 +608,11 @@ static void ai_taint_agent_begins(const char *goal)
  * session's turns go to the model with the next chat message or run, so what the task read is carried with them.
  * An agent run is the conversation's own state already; a plan's own state gives its read to it.
  */
-static void ai_taint_task_ends_into_session(void)
+static void ai_taint_task_ends_into_session(WpeConv *c)
 {
  char source[WPE_AI_TAINT_SOURCE_MAX];
  const char *known;
+ WpeAiTaint *kept = ai_taint_state_for(wpe_conv_place(c));   /* the state of the folder the run began in, never the chat's now */
 
  memset(source, 0, sizeof source);
  if (g_taint_task && g_taint_task_own) {
@@ -609,18 +620,42 @@ static void ai_taint_task_ends_into_session(void)
   known = wpe_ai_taint_source();
   (void)WPE_FMT_SHOWN(source, "%s", known ? known : "");
  }
+ if (kept) {
+  wpe_ai_taint_use(kept);
+  if (source[0]) wpe_ai_taint_read(source);
+  wpe_conv_set_read(c, wpe_ai_taint_source());
+ }
  ai_taint_use_chat();
- if (source[0]) wpe_ai_taint_read(source);
- wpe_ai_session_set_read(wpe_ai_taint_source());
 }
 
+/* The conversation the chat pane holds: opened for the window the chat was asked from, given back when the pane closes.
+   A chat opened in another folder's window while a run goes on holds its own, never the run's. */
+static WpeConv *g_chat_conv;
+
+/** ai_chat_hold_conversation - The chat is asked from @f: it holds that folder's conversation, and the chat's state is its. */
+static void ai_chat_hold_conversation(FENSTER *f)
+{
+ WpeConv *c = wpe_conv_open(f);
+
+ wpe_conv_close(g_chat_conv);
+ g_chat_conv = c;
+ ai_taint_follow_session(c);
+}
+
+/** ai_chat_adopt_conversation - The chat goes on in @c (whose hold it takes over): a queued question starts in its folder. */
+static void ai_chat_adopt_conversation(WpeConv *c)
+{
+ wpe_conv_close(g_chat_conv);
+ g_chat_conv = c;
+ ai_taint_follow_session(c);
+}
 
 /** ai_chat_session_save - Keep the chat's conversation, and the fact that it read something, for the next start. */
 static void ai_chat_session_save(FENSTER *f)
 {
  ai_taint_use_chat();
- wpe_ai_session_set_read(wpe_ai_taint_source());
- wpe_ai_session_save(f);
+ wpe_conv_set_read(g_chat_conv, wpe_ai_taint_source());
+ wpe_conv_save(g_chat_conv, f);
 }
 static const WpeContainProfile *ai_command_profile_with_web(void);
 static char *ai_tool_error_alloc(const char *reason);
@@ -3557,7 +3592,7 @@ static void ai_chat_record_tool_result(const char *tr)
  char *m = ai_step_turn_text(AI_TOOL_RESULT_HEAD, tr);
  if (!m)
   return;
- wpe_ai_session_append(WPE_AI_TURN_USER, m);
+ wpe_conv_append(g_chat_conv, WPE_AI_TURN_USER, m);
  free(m);
 }
 
@@ -3598,12 +3633,12 @@ static int ai_chat_take_tool_turn(ai_chat_session *s)
   step = ai_chat_tool_result(s, s->full, &tr);
  else
   step = ai_step_no_tool(&tr);          /* the turn budget is spent: the reply is the answer */
- wpe_ai_session_append(WPE_AI_TURN_ASSISTANT, s->full);
+ wpe_conv_append(g_chat_conv, WPE_AI_TURN_ASSISTANT, s->full);
  if (step == AI_STEP_NO_TOOL) {
   ai_page_forget();
   return 0;
  }
- wpe_ai_session_mark_tool_turn();
+ wpe_conv_mark_tool_turn(g_chat_conv);
  if (step == AI_STEP_WAITS) {
   ai_chat_stream_put_down(s);           /* the page comes from the loop */
   return 1;
@@ -3739,7 +3774,7 @@ static void ai_chat_save_cut_reply(ai_chat_session *s, const char *emsg)
  if (!kept)
   return;
  snprintf(kept, n, "%s" AI_CHAT_CUT_NOTE_FMT, s->full, emsg);
- wpe_ai_session_append(WPE_AI_TURN_ASSISTANT, kept);
+ wpe_conv_append(g_chat_conv, WPE_AI_TURN_ASSISTANT, kept);
  free(kept);
 }
 
@@ -4882,13 +4917,13 @@ static char *ai_project_block_alloc(const struct ai_project_memory_info *info, c
  *
  * The chat rebuilds its prompt on every turn, and an answer may take several
  * read-only turns, so the line would otherwise repeat under every question.
- * The session remembers that it was shown (see wpe_ai_session_project_announced).
+ * The session remembers that it was shown (see wpe_conv_project_announced).
  */
 static void ai_chat_announce_project_memory(FENSTER *f, const struct ai_project_memory_info *info)
 {
- if (wpe_ai_session_project_announced()) return;
+ if (wpe_conv_project_announced(g_chat_conv)) return;
  ai_project_memory_announce(f, info);
- wpe_ai_session_mark_project_announced();
+ wpe_conv_mark_project_announced(g_chat_conv);
 }
 
 /**
@@ -4901,7 +4936,7 @@ static void ai_chat_announce_project_memory(FENSTER *f, const struct ai_project_
  */
 static int ai_chat_wants_project_memory(void)
 {
- if (ai_project_instructions_wanted(AI_PROMPT_CHAT, wpe_ai_session_tool_turn_opened()))
+ if (ai_project_instructions_wanted(AI_PROMPT_CHAT, wpe_conv_tool_turn_opened(g_chat_conv)))
   return 1;
  wpe_ai_trace("project instructions left out scope=%s mode=chat",
               wpe_ai_project_scope_name(e_ai_project_scope));
@@ -5936,19 +5971,19 @@ static size_t ai_history_budget(int share, size_t fixed)
  * index @lead on (the caller fills the first @lead and frees the array),
  * NULL out of memory.
  */
-static wpe_ai_msg *ai_history_take(FENSTER *f, int lead, int *n, size_t budget)
+static wpe_ai_msg *ai_history_take(const WpeConv *c, FENSTER *f, int lead, int *n, size_t budget)
 {
  wpe_ai_history_window w;
  wpe_ai_msg *msgs;
  int pinned;
- wpe_ai_session_window_pinned(budget, AI_TOOL_RESULT_HEAD, &w);
+ wpe_conv_window_pinned(c, budget, AI_TOOL_RESULT_HEAD, &w);
  pinned = w.pin >= 0 ? 1 : 0;
  msgs = malloc((size_t)(lead + pinned + w.count + 1) * sizeof *msgs);
  if (!msgs)
   return NULL;
  if (pinned)
-  (void)wpe_ai_session_message_at(w.pin, msgs + lead);
- *n = pinned + wpe_ai_session_messages(msgs + lead + pinned, w.count);
+  (void)wpe_conv_message_at(c, w.pin, msgs + lead);
+ *n = pinned + wpe_conv_messages(c, msgs + lead + pinned, w.count);
  ai_say_history_cut(f, &w, budget);
  ai_trace_history_heads(msgs + lead, *n);
  return msgs;
@@ -5966,7 +6001,8 @@ static void ai_chat_next_turn(ai_chat_session *s)
  int np = 0;
 
  sys = ai_build_system(f, ai_chat_home_window(f->ed));
- msgs = ai_history_take(f, 1, &np, ai_history_budget(1, sys ? strlen(sys) : 0));
+ wpe_conv_arm_cli(g_chat_conv);            /* a CLI turn resumes this folder's session, not another's */
+ msgs = ai_history_take(g_chat_conv, f, 1, &np, ai_history_budget(1, sys ? strlen(sys) : 0));
  if (!msgs) {
   free(sys);
   ai_pane(f, "[AI error] out of memory", AI_ROLE_ERROR, 0);
@@ -6527,7 +6563,7 @@ static void ai_chat_launch(FENSTER *f, const char *text)
  ai_chat_refresh_header(f);
  ai_chat_echo_question(f, text);
  ai_say_old_session_file(f);
- wpe_ai_session_append(WPE_AI_TURN_USER, tosend);
+ wpe_conv_append(g_chat_conv, WPE_AI_TURN_USER, tosend);
  ai_taint_use_chat();
  wpe_ai_taint_typed_add(text);      /* the chat is one conversation: what it read stays read until it is cleared */
  free(expanded);
@@ -6550,6 +6586,8 @@ static void ai_chat_launch(FENSTER *f, const char *text)
  * says so, the running turn is not cut, and the question starts by itself
  * when the running one ends.
  */
+static void ai_queue_hold_conv(WpeConv *c);
+
 static void e_ai_chat_send(FENSTER *f, const char *text)
 {
  if (strcmp(text, AI_RUNS_COMMAND) == 0) {      /* the user's own list, no turn of the model */
@@ -6559,6 +6597,7 @@ static void e_ai_chat_send(FENSTER *f, const char *text)
  }
  if (wpe_ai_busy()) {
   ai_enqueue(f, ai_chat_launch, text);
+  ai_queue_hold_conv(g_chat_conv);        /* the question is this folder's, whatever chat is armed when it starts */
   return;
  }
  ai_chat_launch(f, text);
@@ -7051,6 +7090,7 @@ static void e_ai_chat_arm(FENSTER *f)
 {
  FENSTER *wf;
 
+ ai_chat_hold_conversation(f);                   /* resume this folder's talk, and what it had read: another folder's starts its own */
  ai_chat_remember_home(f);
  wf = ai_pane_win(f);
  if (!wf) return;
@@ -7488,8 +7528,6 @@ static int e_ai_chat(FENSTER *f)
   return 0;
 
  e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;
- wpe_ai_session_load(f);                         /* resume this workspace's talk */
- ai_taint_follow_session();                      /* and what it had read; another folder's talk starts its own state */
  /* Open straight into the pane's input row -- no popup.  The pane is now a normal
     window: type and Enter to send, Ctrl-J for a newline, Esc to leave. */
  e_ai_chat_arm(f);
@@ -10644,6 +10682,9 @@ struct ai_async_op {
  wpe_ai_stream *st;
  int      fd;
  FENSTER *f;                 /* target window -- validated before applying     */
+ WpeConv *conv;              /* the conversation of the folder the run began in: every turn it adds and its save go here,
+                                whatever other folder's chat is opened while it goes on (held from the launch to ai_op_free) */
+ int      conv_saved;        /* the run's wrap-up kept it; a run that ends otherwise (Esc, an error) is kept when it is freed */
  ECNT    *cn;
  const char *kind;           /* "edit", "complete", "agent", "plan": names the
                                 task in traces and in the pane when it is dropped */
@@ -11473,6 +11514,9 @@ static void ai_op_free(ai_async_op *op)
  ai_question_forget(op);
  ai_live_cancel_probe(op);
  if (op->free_ud && op->ud) op->free_ud(op->ud);
+ if (op->conv && !op->conv_saved && e_window_is_open(op->cn, op->f))
+  wpe_conv_save(op->conv, op->f);                /* a run that ended without its wrap-up still keeps its goal and what it said */
+ wpe_conv_close(op->conv);
  ai_ml_free(&op->ml);
  wpe_ai_ledger_free(&op->ledger);
  free(op->model);
@@ -12177,13 +12221,33 @@ static struct {
  char     goal[AI_PROMPT_BUF];
  FENSTER *f;
  ECNT    *cn;
+ WpeConv *conv;                  /* a chat question's own conversation, held until it starts: the folder it was typed in */
 } g_ai_queue;
 
 /* Room the queued line adds around the request's text. */
 #define AI_QUEUE_LINE_ROOM 64
 
+/** ai_queue_drop_conv - The queued request is gone or started: its hold on a conversation ends. */
+static void ai_queue_drop_conv(void)
+{
+ wpe_conv_close(g_ai_queue.conv);
+ g_ai_queue.conv = NULL;
+}
+
+/** ai_queue_hold_conv - The queued chat question keeps the conversation it was typed in until it starts. */
+static void ai_queue_hold_conv(WpeConv *c)
+{
+ ai_queue_drop_conv();
+ g_ai_queue.conv = c;
+ wpe_conv_hold(c);
+}
+
 /** ai_queue_clear - Drop any queued request (e.g. on cancel). */
-static void ai_queue_clear(void) { g_ai_queue.pending = 0; }
+static void ai_queue_clear(void)
+{
+ g_ai_queue.pending = 0;
+ ai_queue_drop_conv();
+}
 
 /**
  * ai_pane_open_spinner_line - Give the progress indicator a line of its own.
@@ -12257,6 +12321,7 @@ static void ai_enqueue(FENSTER *f, void (*launch)(FENSTER *, const char *),
  ai_question_acted();               /* queueing a request is his act, as sending one */
  if (g_ai_queue.pending)
   ai_pane(f, "[AI] replaced the queued request", AI_ROLE_MACHINERY, 0);
+ ai_queue_drop_conv();
  g_ai_queue.pending = 1;
  g_ai_queue.launch  = launch;
  g_ai_queue.f       = f;
@@ -12289,6 +12354,10 @@ static void ai_queue_launch(void *data)
  (void)data;
  if (!g_ai_queue.pending) return;
  g_ai_queue.pending = 0;                 /* clear before launching (re-entrancy) */
+ if (g_ai_queue.conv) {                  /* a chat question goes on in the conversation it was typed in */
+  ai_chat_adopt_conversation(g_ai_queue.conv);
+  g_ai_queue.conv = NULL;                /* the chat holds it now */
+ }
  if (launch && e_window_is_open(g_ai_queue.cn, f))
   launch(f, g_ai_queue.goal);
 }
@@ -22421,9 +22490,10 @@ static void ai_agent_offer_follow_up(ai_async_op *op)
 static void ai_agent_finish(ai_async_op *op)
 {
  if (op->ml.n > 0 && !strcmp(op->ml.role[op->ml.n - 1], "assistant"))
-  wpe_ai_session_append(WPE_AI_TURN_ASSISTANT, op->ml.content[op->ml.n - 1]);
- ai_taint_task_ends_into_session();
- wpe_ai_session_save(op->f);
+  wpe_conv_append(op->conv, WPE_AI_TURN_ASSISTANT, op->ml.content[op->ml.n - 1]);
+ ai_taint_task_ends_into_session(op->conv);
+ wpe_conv_save(op->conv, op->f);
+ op->conv_saved = 1;
  /* A run that took a checkpoint is reviewed whatever the dial reads now: the
     dial may have been lowered again after the writes it allowed. */
  if (op->checkpointed && wpe_ai_checkpoint_active()) {
@@ -22549,10 +22619,10 @@ static ai_async_op *ai_agent_op_new(FENSTER *f)
  * within the same byte budget the chat uses, and the pane says so when the
  * start of a long conversation no longer fits.
  */
-static void ai_agent_add_prior_turns(struct ai_mlist *m, FENSTER *f)
+static void ai_agent_add_prior_turns(struct ai_mlist *m, const WpeConv *c, FENSTER *f)
 {
  int np = 0, i;
- wpe_ai_msg *prior = ai_history_take(f, 0, &np, ai_history_budget(WPE_AI_PRIOR_SHARE, 0));
+ wpe_ai_msg *prior = ai_history_take(c, f, 0, &np, ai_history_budget(WPE_AI_PRIOR_SHARE, 0));
  if (!prior)
   return;
  for (i = 0; i < np; i++) ai_ml_add(m, prior[i].role, prior[i].content);
@@ -22580,9 +22650,9 @@ static int ai_agent_compose(ai_async_op *op, const char *goal, const char *extra
  if (!ai_agent_ensure_checkpoint(op, AI_CK_TAIL_LAUNCH)) return 0;
  if (extra && extra[0]) ai_ml_add(&op->ml, "system", extra);
  ai_ml_add_diagnostics(&op->ml);
- ai_agent_add_prior_turns(&op->ml, op->f);
+ ai_agent_add_prior_turns(&op->ml, op->conv, op->f);
  ai_ml_add(&op->ml, "user", goal);
- wpe_ai_session_append(WPE_AI_TURN_USER, goal);
+ wpe_conv_append(op->conv, WPE_AI_TURN_USER, goal);
  return 1;
 }
 
@@ -22615,14 +22685,20 @@ static int ai_agent_launch(FENSTER *f, const char *goal, const char *extra,
                            ai_launch_fn resume)
 {
  ai_async_op *op;
+ WpeConv *conv;
  if (!ai_agent_ready(f, resume, goal)) return 0;
  ai_messages_start_run(f);          /* one run per Messages window, as F9 does */
  ai_agent_announce_task(f, goal);
- wpe_ai_session_load(f);
- ai_taint_agent_begins(goal);           /* the run is sent the session's turns: it goes on with the conversation's state */
+ conv = wpe_conv_open(f);                /* this folder's talk, held until the run is freed */
+ ai_taint_agent_begins(conv, goal);     /* the run is sent the session's turns: it goes on with the conversation's state */
+ wpe_conv_arm_cli(conv);
  e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;
  op = ai_agent_op_new(f);
- if (!op) return 0;
+ if (!op) {
+  wpe_conv_close(conv);
+  return 0;
+ }
+ op->conv = conv;
  if (!ai_agent_compose(op, goal, extra)) {
   ai_agent_launch_stopped(op);
   return 0;
@@ -23463,9 +23539,10 @@ static void ai_plan_finish(ai_async_op *op)
  int i, np = pd->np, mode, applied = 0;
 
  if (op->ml.n > 0 && !strcmp(op->ml.role[op->ml.n - 1], "assistant"))
-  wpe_ai_session_append(WPE_AI_TURN_ASSISTANT, op->ml.content[op->ml.n - 1]);
- ai_taint_task_ends_into_session();
- wpe_ai_session_save(f);
+  wpe_conv_append(op->conv, WPE_AI_TURN_ASSISTANT, op->ml.content[op->ml.n - 1]);
+ ai_taint_task_ends_into_session(op->conv);
+ wpe_conv_save(op->conv, f);
+ op->conv_saved = 1;
 
  if (np == 0) {
   ai_pane(f, AI_MULTIFILE_PREFIX " the model proposed no file changes", AI_ROLE_MACHINERY, 0);
@@ -23565,6 +23642,7 @@ static void ai_plan_launch(FENSTER *f, const char *task)
  ECNT *cn = f->ed;
  ai_async_op *op;
  ai_plan_data *pd;
+ WpeConv *conv;
  int save_id = -1, wi;
  const char *sys =
    "You are a coding agent working on a multi-file workspace inside the xwpe "
@@ -23581,8 +23659,9 @@ static void ai_plan_launch(FENSTER *f, const char *task)
   return;
 
  e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;               /* xwpe owns every edit */
- wpe_ai_session_load(f);
- ai_taint_follow_session();
+ conv = wpe_conv_open(f);                /* this folder's talk, held until the plan is freed */
+ ai_taint_follow_session(conv);
+ wpe_conv_arm_cli(conv);
  /* A plan starts with nothing read, and that holds only because of what it is sent: the open files, the project
     memory and the task, never the session's earlier turns (an agent run carries them, and goes on with the
     conversation's own state: ai_taint_agent_begins).  Its tools are read-only (read_file, grep, list_dir), so
@@ -23601,8 +23680,9 @@ static void ai_plan_launch(FENSTER *f, const char *task)
  for (wi = 1; wi <= cn->mxedt; wi++)
   if (cn->f[wi] == f) { save_id = cn->edt[wi]; break; }
  op = calloc(1, sizeof *op);
- if (!op) { ai_plan_free_data(pd); return; }
+ if (!op) { ai_plan_free_data(pd); wpe_conv_close(conv); return; }
  op->f = f; op->cn = cn; op->save_id = save_id;
+ op->conv = conv;
  op->kind = AI_KIND_PLAN;
  op->max_iter = e_ai_agent_max_steps + AI_PLAN_EXTRA_STEPS;
  wpe_ai_loop_init(&op->loop);
@@ -23620,7 +23700,7 @@ static void ai_plan_launch(FENSTER *f, const char *task)
    free(u);
   }
  }
- wpe_ai_session_append(WPE_AI_TURN_USER, task);
+ wpe_conv_append(op->conv, WPE_AI_TURN_USER, task);
  ai_conv_start(op, AI_MULTIFILE_PREFIX " working");
 }
 
@@ -26224,15 +26304,19 @@ static int ai_turn_running(void)
  * disk or in memory, and the line tells the user Esc cancels the turn first. */
 static int e_ai_menu_new_session(FENSTER *f)
 {
+ WpeConv *conv;
+
  if (ai_turn_running()) {
   wpe_ai_flash(f, AI_CLEAR_REFUSED_LINE);
   return 0;
  }
- wpe_ai_session_reset(f);
+ conv = wpe_conv_open(f);           /* THIS window's folder's talk: another folder's is left as it is */
+ wpe_conv_reset(conv);
  ai_taint_drop_task();              /* the task state of an ended run goes with the conversation */
- ai_taint_follow_session();         /* the state of THIS window's folder, not of the one last used */
+ ai_taint_follow_session(conv);     /* the state of THIS window's folder, not of the one last used */
  wpe_ai_taint_begin(NULL);          /* what the chat read is no longer in the conversation it holds (a live engine keeps its own) */
- wpe_ai_session_set_read(NULL);
+ wpe_conv_set_read(conv, NULL);
+ wpe_conv_close(conv);
  wpe_ai_flash(f, " AI conversation cleared for this workspace");
  return 0;
 }

@@ -130,7 +130,10 @@ bar showing all three levels with the active one highlighted, so you see which
 is selected and what it does; the next keystroke restores the key hints.  The
 choice is remembered automatically across sessions.
 @item Alt-A n
-Clear conversation -- forget the workspace's history.  Also a status-bar flash,
+Clear conversation -- forget the history of the folder (or project) of the window
+you are in; the talk of other folders is left as it is, because each folder keeps
+its own conversation and a run keeps the one it began in, whatever other
+folder's chat you open while it goes on.  Also a status-bar flash,
 not a window.  While a reply streams or a task runs it is refused, and the
 flash says so: press @key{Esc} to cancel the turn first, then clear.
 @item Alt-A i

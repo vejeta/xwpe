@@ -27,6 +27,16 @@ Bugs fixed in 1.6.x:
   Alt-O typed by hand answer a quarter of a second late at most (Alt-O is the
   Options menu).  The reader also looks for bytes already waiting before it
   gives an Esc up, so a busy editor does not cut a key either.
+* A run in one folder no longer writes another folder's talk. The editor kept one
+  conversation in memory for every folder, so a run started in folder A, then a
+  chat opened and asked in folder B, ended by saving B's talk as A's: A's earlier
+  talk, the run's goal and what it had read were gone. Each folder or project now
+  has its own conversation, and a run, a chat or a plan keeps the one it began in
+  until it ends; the editor keeps six in memory and lets go of the oldest one at
+  rest. A run stopped with Esc keeps its goal and what it had said. A question
+  typed in one folder while a run goes on in another waits for it and goes on in
+  its own folder's talk. Clear conversation clears the conversation of its own
+  window's folder.
 * Options > AI and the Containment info row of the Alt-A menu open at once.
   They used to wait for the editor to ask the system what the sandbox can do
   (bubblewrap, pasta and a dozen smaller programs, one after the other), which
