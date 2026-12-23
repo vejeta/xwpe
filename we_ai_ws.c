@@ -5256,6 +5256,36 @@ static int ws_folders_stay_in_tree(const char *path)
  return ws_real_stays_in_tree(path, real);
 }
 
+/* The most folders one revert of a file makes again. */
+#define WS_REVERT_FOLDERS_MAX 16
+
+/**
+ * ws_revert_remake_folders - Make again the folders of a file that goes back, below the workspace.
+ * @rootfd: the workspace, open; @dir: the folders below it ("a/b").
+ * Return: 0 when the way is there, -1 with errno.
+ *
+ * What the user gets: files of a folder the run removed or renamed come back in it, and each folder
+ * made again wears the bits the checkpoint saw on it.
+ */
+static int ws_revert_remake_folders(int rootfd, const char *dir)
+{
+ char made[WS_REVERT_FOLDERS_MAX][WPE_PATH_SIZE], full[WPE_PATH_SIZE];
+ int n_made = 0, i, fd;
+ mode_t bits;
+ WpeModeKept kept;
+
+ if (wpe_write_folders_make(rootfd, dir, made, &n_made, WS_REVERT_FOLDERS_MAX) != 0) return -1;
+ for (i = 0; i < n_made; i++) {
+  if (WPE_FMT_WHOLE(full, "%s/%s", ck_dir, made[i]) != WPE_FMT_OK) continue;
+  if (!wpe_ckrec_then_mode(ck_rec, full, &bits)) continue;
+  fd = wpe_write_folder_open(rootfd, made[i]);
+  if (fd < 0) continue;
+  (void)wpe_write_set_mode_fd(fd, bits, &kept);
+  close(fd);
+ }
+ return 0;
+}
+
 /**
  * ws_revert_folder_open - Open the folder a reviewed file is in, below the workspace, following no link.
  * @f: any window of the editor; @what: "restore" or "remove", for the sentence; @path: the file as the
@@ -5268,14 +5298,21 @@ static int ws_folders_stay_in_tree(const char *path)
  * folder swapped for a link after the review is never followed, whatever the swap's timing.  The workspace
  * itself is the folder resolved at the checkpoint, so one reached through a link keeps working.
  */
-static int ws_revert_folder_open(FENSTER *f, const char *what, const char *path, int *dirfd, char *leaf, size_t n)
+static int ws_revert_folder_open(FENSTER *f, const char *what, const char *path, int *dirfd, char *leaf, size_t n,
+                                 int make_missing)
 {
  const char *rel = ws_workspace_rel(path), *slash;
- char dir[WPE_PATH_SIZE];
+ char dir[WPE_PATH_SIZE], real[WPE_PATH_RESOLVED_MAX];
+ WpeWriteExpect looked;
  size_t dlen;
  int rootfd;
 
  if (!rel) return 0;
+ /* The name as the review lists it must still lead where it did: a link above the workspace that
+    now points elsewhere is a change the user sees, and nothing is touched beyond it.  A name that
+    is not there is not a link (the folder walk below says what is missing). */
+ if (wpe_path_look_name(path, real, sizeof real, &looked) == 0 && !ws_real_stays_in_tree(path, real))
+  return ws_revert_failed(f, what, path, WS_FOLDER_LINK);
  slash = strrchr(rel, '/');
  dlen = slash ? (size_t)(slash - rel) : 0;
  if (WPE_FMT_WHOLE(dir, "%.*s", (int)dlen, rel) != WPE_FMT_OK || wpe_path_copy(leaf, n, slash ? slash + 1 : rel) != 0)
@@ -5283,6 +5320,12 @@ static int ws_revert_folder_open(FENSTER *f, const char *what, const char *path,
  rootfd = open(ck_rdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
  if (rootfd < 0) return ws_revert_failed(f, what, path, strerror(errno));
  *dirfd = wpe_write_folder_open(rootfd, dir);
+ if (*dirfd < 0 && errno == ENOENT && make_missing) {
+  /* The run removed or moved a folder: a revert puts the user's files back, so the folders come
+     back first, one part at a time without following a link, with the bits they had. */
+  if (ws_revert_remake_folders(rootfd, dir) == 0) *dirfd = wpe_write_folder_open(rootfd, dir);
+  else errno = ENOENT;
+ }
  close(rootfd);
  if (*dirfd < 0 && errno == ENOENT) return ws_revert_failed(f, what, path, strerror(errno));
  if (*dirfd < 0) return ws_revert_failed(f, what, path, WS_FOLDER_LINK);
@@ -5313,7 +5356,7 @@ static int ws_restore_before_image(FENSTER *f, const char *path, const char *tex
  WpeWriteOutcome o;
  FENSTER *w;
  int dirfd = -1, opened, rc;
- opened = ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf);
+ opened = ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 1);
  if (opened < 0) return -1;
  if (opened) {
   /* The folders were opened one part at a time without a link, so the file's real name is the workspace's
@@ -5407,7 +5450,7 @@ static int ws_restore_link(FENSTER *f, const char *path, const char *rel)
  memcpy(text, target, len);
  text[len] = '\0';
  free(target);
- opened = ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf);
+ opened = ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 1);
  if (opened < 0) return -1;
  if (!opened) {
   if (ws_remove_name(path) != 0 || symlink(text, path) != 0)
@@ -5753,7 +5796,7 @@ static int ws_take_away_snapshot(FENSTER *f, const char *path)
  char leaf[WPE_PATH_SIZE];
  int dirfd, opened, rc;
 
- opened = ws_revert_folder_open(f, "remove", path, &dirfd, leaf, sizeof leaf);
+ opened = ws_revert_folder_open(f, "remove", path, &dirfd, leaf, sizeof leaf, 0);
  if (opened < 0) return -1;
  if (!opened) {                              /* beyond the workspace: no folder link inside it can lead here */
   if (!wpe_ckrec_may_remove(ck_rec, path, &v)) return ws_revert_failed(f, "remove", path, WS_NOT_RUN_CREATED);

@@ -1554,6 +1554,45 @@ def test_snapshot_removal_goes_to_the_folder_judged_not_to_a_link_swapped_in_aft
         "the file the run made was not taken away in the folder that was judged"
 
 
+def _folder_with_files(tmp_path, workspace):
+    """sub (bits 0750) holding a.c and deep/b.c, in the workspace before the run."""
+    deep = tmp_path / "sub" / "deep"
+    deep.mkdir(parents=True)
+    (tmp_path / "sub" / "a.c").write_text("A OWN\n")
+    (deep / "b.c").write_text("B OWN\n")
+    os.chmod(tmp_path / "sub", 0o750)
+    if workspace == "git":
+        return lambda t: _commit_all(tmp_path, "sub")
+    return None
+
+
+def _assert_folder_back(tmp_path):
+    assert (tmp_path / "sub" / "a.c").read_text() == "A OWN\n", "sub/a.c did not come back"
+    assert (tmp_path / "sub" / "deep" / "b.c").read_text() == "B OWN\n", "sub/deep/b.c did not come back"
+
+
+# @scenario SC-write-owner-H2a-26
+def test_git_revert_all_brings_back_the_files_of_a_removed_folder(tmp_path):
+    """The run removes sub, which holds a file and a nested folder with one.
+    Revert all makes the folders again and puts both files back as git had
+    them.  Red when a folder that is gone ends the revert of the files in it."""
+    with _auto_run(tmp_path, "git", "TOOL run_command rm -rf sub@@TURN@@DONE ok",
+                   prepare=_folder_with_files(tmp_path, "git")) as (s, t, trace):
+        _revert_all(s, trace)
+        s._drain(1.0)
+    _assert_folder_back(tmp_path)
+
+
+# @scenario SC-write-owner-H2a-26
+def test_git_revert_all_brings_back_the_files_of_a_renamed_folder(tmp_path):
+    """The run renames sub to sub2: the files come back under their old names."""
+    with _auto_run(tmp_path, "git", "TOOL run_command mv sub sub2@@TURN@@DONE ok",
+                   prepare=_folder_with_files(tmp_path, "git")) as (s, t, trace):
+        _revert_all(s, trace)
+        s._drain(1.0)
+    _assert_folder_back(tmp_path)
+
+
 # @scenario SC-write-owner-H2a-22
 def test_git_link_restore_goes_to_the_folder_judged_not_to_a_link_swapped_in_after(tmp_path):
     """A tracked link sub/l.c is retargeted by the run; after the revert judged

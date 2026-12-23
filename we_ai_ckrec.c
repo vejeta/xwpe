@@ -2303,6 +2303,24 @@ int wpe_ckrec_may_remove_at(WpeCkRecord *r, const char *path, int dirfd, const c
  return ckrec_may_remove(r, path, v, dirfd, leaf);
 }
 
+/**
+ * wpe_ckrec_then_mode - The permission bits the checkpoint saw on a folder or file.
+ * @path: the name; @mode: receives the bits (the permission and special bits only).
+ *
+ * What the user gets: a folder a revert makes again gets the bits it had.
+ * Return: 1 when the checkpoint saw the name and knew its bits.
+ */
+int wpe_ckrec_then_mode(WpeCkRecord *r, const char *path, mode_t *mode)
+{
+ char p[WPE_PATH_SIZE];
+ CkEntry *t;
+ if (ckrec_spell(path, p, sizeof p) != 0) return 0;
+ t = ck_find(r, WPE_CK_THEN, p);
+ if (!t || !wpe_seen_known(&t->seen)) return 0;
+ *mode = wpe_seen_mode(&t->seen) & 07777;
+ return 1;
+}
+
 /** wpe_ckrec_may_restore - May a revert put a copy back at this name?  Gives the image's number. */
 int wpe_ckrec_may_restore(WpeCkRecord *r, const char *path, int *image)
 {
