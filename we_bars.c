@@ -165,8 +165,8 @@ static const WpeBarSpec mblst_spec[] = {
 /* The Watches bar. */
 static const WpeBarSpec dblst_spec[] = {
  BAR(HELP_EDITOR, "Help", 0), BAR(DEBUG_WATCH, "Make Watch", 9),
- BAR(DEBUG_TRACE, "Trace", 25), BAR(DEBUG_STEP, "Step", 34),
- BAR(DEBUG_RUN, "Run", 43), BAR(CLOSE_WINDOW, "Close", 53),
+ BAR(DEBUG_TRACE, "Trace", 25), BAR2(DEBUG_STEP, "Step", 34, "Step", 35),
+ BAR2(DEBUG_RUN, "Run", 43, "Run", 44), BAR(CLOSE_WINDOW, "Close", 53),
  BAR2(QUIT, "Quit", 67, "Quit", 64)
 };
 

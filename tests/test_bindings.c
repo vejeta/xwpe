@@ -1095,7 +1095,7 @@ static const OldEntry old_dblst_o[] = {
 	ROW("Alt-X Quit", 67, 0, 5, AltX) };
 static const OldEntry old_dblst_u[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("^F7 Make Watch", 9, 0, 3, CF7), ROW("F11 Trace", 25, 0, 3, F11),
-	ROW("F10 Step", 34, 0, 3, F10), ROW("F5 Run", 43, 0, 2, F5), ROW("^W Close", 53, 0, 2, CtrlW),
+	ROW("F10 Step", 35, 0, 3, F10), ROW("F5 Run", 44, 0, 2, F5), ROW("^W Close", 53, 0, 2, CtrlW),
 	ROW("^Q Quit", 64, 0, 2, CtrlQ) };
 /* The Modern style's bar for a source window while a session runs. */
 static const OldEntry modern_dblst_src[] = {
@@ -1314,6 +1314,35 @@ static void test_bar_labels_name_what_the_key_does(void)
 						       bars[b].name, style, i, w->t, w->t[w->s], letter);
 						fails++;
 					}
+				}
+			}
+		}
+	}
+}
+
+/** No entry of a bar starts before the one before it ends and leaves one
+    blank cell, in either style: the bar draws an entry no wider than the
+    room up to the next one less that cell, so an entry that starts too early
+    cuts the last letters of the one before, and the Modern Watches bar read
+    "F11 Trac". */
+static void test_bar_entries_do_not_overlap(void)
+{
+	size_t b;
+	int i, style;
+
+	for (style = 0; style < WPE_STYLE_COUNT; style++) {
+		e_bars_use_style(style);
+		for (b = 0; b < sizeof(bars) / sizeof(bars[0]); b++) {
+			int n = bars[b].n[style];
+
+			for (i = 1; i < n; i++) {
+				const WOPT *before = &bars[b].bar[i - 1];
+				const WOPT *w = &bars[b].bar[i];
+
+				if (w->x < before->x + (int)strlen(before->t) + 1) {
+					printf("FAIL: bar %s style %d: \"%s\" at %d starts too near the end of \"%s\" at %d\n",
+					       bars[b].name, style, w->t, w->x, before->t, before->x);
+					fails++;
 				}
 			}
 		}
@@ -1649,6 +1678,7 @@ int main(void)
 	test_delivery();
 	test_bars();
 	test_bar_labels_name_what_the_key_does();
+	test_bar_entries_do_not_overlap();
 	test_bars_fit();
 	test_short_name_has_no_cut_mark();
 	test_table_rules();
