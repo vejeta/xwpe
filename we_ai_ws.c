@@ -5397,6 +5397,35 @@ static int ws_revert_folder_open(FENSTER *f, const char *what, const char *path,
  return 1;
 }
 
+/* Said when the file to bring back has a folder in its place that holds what is not the run's. */
+#define WS_FOLDER_IN_THE_WAY "a folder took its place and holds files that are not the run's.  It was left as it is."
+
+/**
+ * ws_folder_in_the_way - Is a folder where a file the checkpoint saw is to come back?  Take it away
+ * when it is empty.
+ * @dirfd: the folder the name is in, open; @leaf: the name; @path: the file as the review names it.
+ * Return: 0 when no folder is in the way or an empty one was removed, -1 when it holds something.
+ *
+ * What the user gets: a file the run replaced by a folder comes back with revert all once the files
+ * the run made in the folder were taken away, and a folder that still holds anything else (a file of
+ * the user's) is left as it is and the file is said not to come back.
+ */
+static int ws_folder_in_the_way(int dirfd, const char *leaf, const char *path)
+{
+ struct stat st;
+ char made[1][WPE_PATH_SIZE];
+ const char *rel = ws_workspace_rel(path);
+ int rootfd, gone;
+
+ if (fstatat(dirfd, leaf, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode)) return 0;
+ if (!rel || wpe_path_copy(made[0], sizeof made[0], rel) != 0) return -1;
+ rootfd = open(ck_rdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+ if (rootfd < 0) return -1;
+ gone = wpe_write_folders_remove(rootfd, made, 1);
+ close(rootfd);
+ return gone == 1 ? 0 : -1;
+}
+
 /**
  * ws_restore_before_image - Put a file's before image back, through the write owner.
  * @f: any window of the editor; @path: the file, as the review names it;
@@ -5428,6 +5457,10 @@ static int ws_restore_before_image(FENSTER *f, const char *path, const char *tex
   if (WPE_FMT_WHOLE(real, "%s%s%s", ck_rdir, strcmp(ck_rdir, "/") ? "/" : "", ws_workspace_rel(path)) != WPE_FMT_OK) {
    close(dirfd);
    return ws_revert_failed(f, "restore", path, WS_FOLDER_LINK);
+  }
+  if (ws_folder_in_the_way(dirfd, leaf, path) < 0) {
+   close(dirfd);
+   return ws_revert_failed(f, "restore", path, WS_FOLDER_IN_THE_WAY);
   }
   ws_apply_expect_at(dirfd, leaf, &x);
   w = ws_window_of_file(f, real, &x);

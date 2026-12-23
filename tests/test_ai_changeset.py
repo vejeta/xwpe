@@ -1628,6 +1628,39 @@ def test_git_a_removed_folder_comes_back_with_its_bits_or_the_pane_says_it_is_pr
         "the folder came back %o and the pane says nothing:\n%s" % (bits, pane)
 
 
+# @scenario SC-write-owner-H2a-26
+def test_git_a_file_replaced_by_a_folder_with_the_runs_files_comes_back_as_the_file(tmp_path):
+    """The run replaces the file sub by a folder sub that holds a file of its own.
+    Revert all takes away the run's file, then its folder, and the file sub is
+    back as it was.  Red when the revert refuses the folder the run made."""
+    (tmp_path / "sub").write_text("SUB OWN\n")
+    reply = "TOOL run_command rm sub && mkdir sub && printf 'MADE\\n' > sub/new.c@@TURN@@DONE ok"
+    with _auto_run(tmp_path, "git", reply,
+                   prepare=lambda t: _commit_all(tmp_path, "sub")) as (s, t, trace):
+        _revert_all(s, trace)
+        s._drain(1.0)
+    assert (tmp_path / "sub").is_file(), "sub did not come back as a file"
+    assert (tmp_path / "sub").read_text() == "SUB OWN\n", "sub is not the committed text"
+
+
+# @scenario SC-write-owner-H2a-26
+def test_git_a_file_replaced_by_a_folder_with_a_file_of_the_users_keeps_the_folder(tmp_path):
+    """The folder the run put where the file was holds a file the run made and
+    one the user put there while the review waited.  The folder stays with the
+    user's file, and the revert says it left it (the file does not come back
+    over it)."""
+    (tmp_path / "sub").write_text("SUB OWN\n")
+    reply = "TOOL run_command rm sub && mkdir sub && printf 'MADE\\n' > sub/new.c@@TURN@@DONE ok"
+    with _auto_run(tmp_path, "git", reply,
+                   prepare=lambda t: _commit_all(tmp_path, "sub")) as (s, t, trace):
+        (tmp_path / "sub" / "mine.txt").write_text("MINE\n")
+        _revert_all(s, trace)
+        s._drain(1.0)
+    assert (tmp_path / "sub" / "mine.txt").read_text() == "MINE\n", "the user's file was taken away"
+    assert (tmp_path / "sub").is_dir(), "the folder with the user's file was removed"
+    assert "changeset revert failed" in _trace_text(trace), _trace_text(trace)
+
+
 DEEP_PARTS = 20       # more folders one over the other than a revert once made again
 
 
