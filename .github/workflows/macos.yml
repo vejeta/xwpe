@@ -167,6 +167,8 @@ jobs:
           || { cat test-suite.log; exit 1; }
 
       - name: pyte UI regression suite (keystrokes, menus, editing, rendering)
+        # Runs after a red of make check too, so that one run gives every answer.
+        if: always()
         # The terminal files of this suite, without the assistant's files and
         # the compile and debugger files: those run in the `assistant` job
         # below, with their own time limit, so that neither half can stop the
@@ -543,13 +545,20 @@ jobs:
     # the build had no assistant and rows were dropped by name; now the build
     # has it, and these rows run.  Measure before adding more here: a job
     # stopped by the six-hour limit keeps no logs.
-    name: macOS assistant and compile rows (${{ matrix.runner }})
+    #
+    # The rows took 3 hours in one job (32000 seconds of rows over 3 test
+    # workers), so they are shared out: each job plans the same four shards
+    # from tests/harness/macos-timings.json (tests/harness/suite_plan.py, the
+    # planner of the Linux run) and runs the one its matrix entry names with
+    # tests/ci-shard.sh, which cuts it, writes its junit and its status.
+    name: macOS assistant and compile rows (${{ matrix.runner }}, shard ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-26         # Apple Silicon (arm64)
-          - runner: macos-26-intel   # Intel (x86_64)
+        runner:
+          - macos-26         # Apple Silicon (arm64)
+          - macos-26-intel   # Intel (x86_64)
+        shard: [0, 1, 2, 3]
     runs-on: ${{ matrix.runner }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -569,11 +578,13 @@ jobs:
           make -j"$(sysctl -n hw.ncpu)"
           ./we --version
 
-      - name: pyte UI suite, assistant and compile rows
-        # Its own limit, so a slow half cannot take the other's logs with it.
-        # Without the `tests` input only this job's files run; with it, the
-        # chosen ids run in the job above and this step has nothing to do.
-        timeout-minutes: 300
+      - name: pyte UI suite, assistant and compile rows (this job's shard)
+        # Its own limit, so a slow shard cannot take the other's logs with it.
+        # Without the `tests` input only this job's shard of the files runs;
+        # with it, the chosen ids run in the job above and this step has
+        # nothing to do.  The shard is cut by tests/harness/job_cut.py after
+        # the minutes the plan gives it, well inside the step's limit.
+        timeout-minutes: 130
         env:
           # The tools this job does not exercise: the same list as the job
           # above, printed below.
@@ -591,12 +602,15 @@ jobs:
           fi
           python3 -m venv /tmp/ptenv
           /tmp/ptenv/bin/pip install --quiet pyte==0.8.2 pytest pytest-rerunfailures pytest-xdist
-          export XWPE_LIB="$PWD"
-          export XWPE_UI_TRACE="$RUNNER_TEMP/ui-trace-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log"
+          export PY=/tmp/ptenv/bin/python
           echo "XWPE_TEST_TOOLS_OFF=$XWPE_TEST_TOOLS_OFF"
-          # The live rows (never part of a gate) are the only rows left out by name.
-          WPE_BIN="$PWD/wpe" /tmp/ptenv/bin/python -m pytest -v -n 3 --reruns 1 --reruns-delay 3 -rf \
-            --junitxml="$RUNNER_TEMP/pyte-assistant.xml" \
+          # The rows of this job's files, collected once here and planned the
+          # way every other job of the matrix plans them: the same record and
+          # the same ids give the same shards.  The live rows (never part of a
+          # gate) are the only rows left out by name.
+          mkdir -p plan
+          WPE_BIN="$PWD/wpe" $PY tests/harness/job_cut.py --after 10m --grace 60 -- \
+            $PY -m pytest --collect-only -q -p no:cacheprovider \
             tests/test_ai_*.py \
             tests/test_debugger_integration.py tests/test_compile_and_messages.py \
             tests/test_compile.py tests/test_run_kind.py \
@@ -604,10 +618,27 @@ jobs:
             tests/test_path_debugger.py tests/test_debugger_ends.py \
             tests/test_debugger_watchdog.py tests/test_make_output.py \
             tests/test_user_screen.py \
-            -k "not _live"
+            -k "not _live" > plan/collect.txt
+          # The collection's own status ended the step above if it failed or was cut.  What it printed
+          # is the list of rows; a list that is empty or far shorter than the record's (3352 rows) is
+          # a collection that lost its files, and every shard would then run the wrong rows.
+          grep '::' plan/collect.txt > plan/ids.txt
+          ROWS=$(wc -l < plan/ids.txt)
+          if [ "$ROWS" -lt 3000 ]; then
+            echo "the collection holds $ROWS rows, the record holds 3352: it lost files"
+            tail -20 plan/collect.txt
+            exit 1
+          fi
+          $PY tests/harness/suite_plan.py plan plan/plan.json \
+            --record tests/harness/macos-timings.json --collected plan/ids.txt \
+            --jobs-max 4 --target-min 45 --workers 3 --scale 3
+          mkdir -p shard-out
+          sh tests/ci-shard.sh ${{ matrix.shard }}
 
       - name: macOS smoke
-        if: always()    # its own verdict: run it even if a step above failed
+        # Its own verdict: run it even if a step above failed.  Once for each
+        # architecture: the first shard runs it, the others have nothing to add.
+        if: always() && matrix.shard == 0
         timeout-minutes: 25
         # Same layer as in the console job, run against this job's build; a
         # BLOCKED row or a skipped case does not fail the step.
@@ -623,7 +654,7 @@ jobs:
           tests/harness/run.sh macos-platform macos
 
       - name: Upload macOS smoke results
-        if: always()
+        if: always() && matrix.shard == 0
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-smoke-assistant-${{ matrix.runner }}
@@ -632,15 +663,27 @@ jobs:
             ${{ runner.temp }}/macos-smoke/*.json
           if-no-files-found: warn
 
+      - name: Upload the shard's junit, status and logs
+        # What the shard wrote (its junit, its status and its cut report, the
+        # editor's trace of its keys), for the verdict of the run and for the
+        # next plan: tests/harness/macos-timings.json is made from these
+        # junit files by `suite_plan.py record`.
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: assistant-shard-${{ matrix.runner }}-${{ matrix.shard }}
+          path: |
+            shard-out/
+            plan/plan.json
+          if-no-files-found: ignore
+
       - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: assistant-logs-${{ matrix.runner }}
+          name: assistant-logs-${{ matrix.runner }}-${{ matrix.shard }}
           path: |
             test-suite.log
             *.log
             tests/*.log
-            ${{ runner.temp }}/ui-trace-${{ github.run_id }}-${{ github.run_attempt }}.log
-            ${{ runner.temp }}/pyte-assistant.xml
           if-no-files-found: ignore

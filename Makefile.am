@@ -2896,6 +2896,7 @@ EXTRA_DIST = \
   tests/row-skips.allow \
   tests/pane-reads.allow \
   tests/harness/suite_plan.py \
+  tests/harness/macos-timings.json \
   tests/harness/suite-timings.json \
   tests/test-real-tools.allow \
   tests/engine_guard.py \

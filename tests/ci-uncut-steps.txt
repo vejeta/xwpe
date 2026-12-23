@@ -6,7 +6,6 @@
 # workflow|step name|reason
 linux.yml|X11 resize and uncover rows on the core-font program|three files of the core-font build, well inside their step limit
 macos.yml|pyte UI regression suite (keystrokes, menus, editing, rendering)|macOS job, not yet measured; its step has its own limit
-macos.yml|pyte UI suite, assistant and compile rows|macOS job, not yet measured; its step has its own limit
 bsd.yml|Test on FreeBSD|the suite runs inside the VM script, not measured yet
 bsd.yml|Test on OpenBSD|the suite runs inside the VM script, not measured yet
 bsd.yml|Test on NetBSD|the suite runs inside the VM script, not measured yet
