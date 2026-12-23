@@ -427,6 +427,30 @@ def test_a_dash_with_an_accent_is_not_parted_at_max_columns(tmp_path, style):
         "a row begins with an accent that lost its dash:\n" + "\n".join(rows)
 
 
+# @scenario SC-cluster-steps-23
+@pytest.mark.parametrize("style", STYLES)
+def test_left_and_right_cut_a_chain_of_more_than_32_joined_emoji_alike(tmp_path, style):
+    """Forty emoji joined by joiners: a place holds the first thirty-two, and
+    Right from the start and Left from the end stop between the same two."""
+    chain = MAN + (ZWJ + LAPTOP) * 39
+    first = MAN + (ZWJ + LAPTOP) * 31          # 32 emoji, the first place
+    rest = chain[len(first):]
+    right = first_row(tmp_path, chain + "x", (HOME, RIGHT, "X"), style)
+    assert right == nfd(first + "X" + rest + "x"), right
+    left = first_row(tmp_path, chain + "x", (END, LEFT, LEFT, "X"), style)
+    assert left == nfd(first + "X" + rest + "x"), left
+
+
+# @scenario SC-cluster-steps-23
+@pytest.mark.parametrize("style", STYLES)
+def test_an_accent_on_the_letter_of_a_flag_leaves_it_one_place(tmp_path, style):
+    flag = RI_E + ACUTE + RI_S
+    right = first_row(tmp_path, flag + "x", (HOME, RIGHT, "X"), style)
+    assert right == nfd(flag + "Xx"), right
+    left = first_row(tmp_path, flag + "x", (END, LEFT, LEFT, "X"), style)
+    assert left == nfd("X" + flag + "x"), left
+
+
 # @scenario SC-cluster-steps-22
 def test_a_click_on_the_last_letter_of_the_word_selects_the_word_whole(tmp_path):
     """Two clicks on the last letter select the word under it: the letter

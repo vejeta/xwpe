@@ -699,17 +699,39 @@ static inline int e_utf8_is_regional(int cp)
  return(cp >= E_PLACE_REGIONAL_FIRST && cp <= E_PLACE_REGIONAL_LAST);
 }
 
-/** e_utf8_regionals_before - How many regional letters stand right before
-    @pos, counted over at most E_PLACE_RI_BOUND. */
-static inline int e_utf8_regionals_before(const unsigned char *s, int pos)
+/** e_utf8_is_extend_emoji - A skin tone or a tag character: what an emoji
+    takes after it (UAX #29 Extend). */
+static inline int e_utf8_is_extend_emoji(int cp)
 {
- int n = 0, p = pos - 4;
+ return((cp >= E_PLACE_TONE_FIRST && cp <= E_PLACE_TONE_LAST) ||
+        (cp >= E_PLACE_TAG_FIRST && cp <= E_PLACE_TAG_LAST));
+}
 
- while (p >= 0 && n < E_PLACE_RI_BOUND && s[p] == 0xF0 && s[p + 1] == 0x9F &&
-        s[p + 2] == 0x87 && s[p + 3] >= 0xA6 && s[p + 3] <= 0xBF)
+/** e_utf8_unit_base - The code point a cluster that starts at @p is based on. */
+static inline int e_utf8_unit_base(const unsigned char *s, int len, int p)
+{
+ EUtf8Cluster c;
+
+ if (p >= len)
+  return(0);
+ e_utf8_cluster_at(s + p, len - p, &c);
+ return(c.base);
+}
+
+/** e_utf8_regionals_before - How many clusters based on a regional letter
+    stand right before @pos (a letter may carry an accent), counted over at
+    most E_PLACE_RI_BOUND. */
+static inline int e_utf8_regionals_before(const unsigned char *s, int len, int pos)
+{
+ int n = 0, p = pos, q;
+
+ while (p > 0 && n < E_PLACE_RI_BOUND)
  {
+  q = e_utf8_cluster_floor(s, len, p - 1);
+  if (!e_utf8_is_regional(e_utf8_unit_base(s, len, q)))
+   break;
   n++;
-  p -= 4;
+  p = q;
  }
  return(n);
 }
@@ -742,7 +764,7 @@ static inline int e_utf8_place_end(const unsigned char *s, int pos, int len)
   return(end);
  if (e_utf8_is_regional(base))
  {
-  int before = e_utf8_regionals_before(s, pos);
+  int before = e_utf8_regionals_before(s, len, pos);
 
   /* Pairs run from the run's start; a run longer than the bound is paired
      over its first E_PLACE_RI_BOUND letters and its rest is single letters,
@@ -784,28 +806,48 @@ static inline int e_utf8_place_end(const unsigned char *s, int pos, int len)
  */
 static inline int e_utf8_place_floor(const unsigned char *s, int len, int x)
 {
- int u = e_utf8_cluster_floor(s, len, x), cand = u, best = u, steps = 0, cp = 0;
+ int u = e_utf8_cluster_floor(s, len, x), cand = u, pq, cb, pb, p, n, before;
 
  if (u <= 0 || u >= len)
   return(u);
- e_utf8_scalar_at(s + u, len - u, &cp);
- if (!e_utf8_is_pictographic(cp) && !e_utf8_is_regional(cp) &&
-     !(cp >= E_PLACE_TONE_FIRST && cp <= E_PLACE_TONE_LAST) &&
-     !(cp >= E_PLACE_TAG_FIRST && cp <= E_PLACE_TAG_LAST))
-  return(u);                    /* only an emoji, a letter of a flag, a tone or a tag joins what is before it */
-
- /* The same walk that finds a place's end finds its start: each unit start
-    behind @x is asked where the place that starts there ends, and the
-    farthest one whose place covers @x is the start.  A unit that covers
-    nothing (a skin tone behind its emoji) is walked over, not a stop. */
- while (cand > 0 && steps < E_PLACE_MAX_UNITS)
+ cb = e_utf8_unit_base(s, len, u);
+ if (e_utf8_is_regional(cb))
  {
-  cand = e_utf8_cluster_floor(s, len, cand - 1);
-  if (e_utf8_place_end(s, cand, len) > u)
-   best = cand;
-  steps++;
+  /* the second letter of a flag, when the run's letters before it are odd */
+  before = e_utf8_regionals_before(s, len, u);
+  if (before < E_PLACE_RI_BOUND && before % 2 == 1)
+   return(e_utf8_cluster_floor(s, len, u - 1));
+  return(u);
  }
- return(best);
+ if (!e_utf8_is_pictographic(cb) && !e_utf8_is_extend_emoji(cb))
+  return(u);                    /* only an emoji, a tone or a tag joins what is before it */
+
+ /* The start of the chain of clusters that join: a tone or a tag behind an
+    emoji or behind another of them, an emoji behind a joiner.  The chain is
+    walked back without a bound, a step for each cluster, and then forward
+    from its start by e_utf8_place_end, which takes at most E_PLACE_MAX_UNITS
+    clusters a time: Left and Right cut a long chain in the same places. */
+ while (cand > 0)
+ {
+  pq = e_utf8_cluster_floor(s, len, cand - 1);
+  cb = e_utf8_unit_base(s, len, cand);
+  pb = e_utf8_unit_base(s, len, pq);
+  if (!(e_utf8_is_pictographic(pb) || e_utf8_is_extend_emoji(pb)))
+   break;
+  if (!(e_utf8_is_extend_emoji(cb) ||
+        (e_utf8_ends_in_joiner(s, pq, cand) && e_utf8_is_pictographic(cb))))
+   break;
+  cand = pq;
+ }
+ p = cand;
+ while (p < len)
+ {
+  n = e_utf8_place_end(s, p, len);
+  if (n > u)
+   return(p);
+  p = n;
+ }
+ return(u);
 }
 
 /**

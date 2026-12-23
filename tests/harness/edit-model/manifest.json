@@ -1347,6 +1347,48 @@
    "layer": "ncurses",
    "test": "tests/test_cluster_steps.py::test_the_word_a_click_selects_has_whole_places_at_its_ends",
    "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-20",
+   "requirement": "A click, Up or Down to a column inside an emoji sequence puts the cursor behind the whole sequence",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_a_click_inside_an_emoji_sequence_lands_behind_it",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-20",
+   "requirement": "A click, Up or Down to a column inside an emoji sequence puts the cursor behind the whole sequence",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_down_into_an_emoji_sequence_lands_behind_it",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-21",
+   "requirement": "A line cut at Max. Columns does not part a dash from its accent when the place starts the row",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_a_dash_with_an_accent_is_not_parted_at_max_columns",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-22",
+   "requirement": "Two clicks on the last letter of a word select the word whole, accent included",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_a_click_on_the_last_letter_of_the_word_selects_the_word_whole",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-23",
+   "requirement": "Left and Right cut a chain of more than 32 joined emoji in the same places, and an accent on the letter of a flag leaves it one place",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_left_and_right_cut_a_chain_of_more_than_32_joined_emoji_alike",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-23",
+   "requirement": "Left and Right cut a chain of more than 32 joined emoji in the same places, and an accent on the letter of a flag leaves it one place",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_an_accent_on_the_letter_of_a_flag_leaves_it_one_place",
+   "status": "new"
   }
  ]
 }

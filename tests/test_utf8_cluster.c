@@ -371,6 +371,10 @@ static void test_a_sequence_is_one_place(void)
                "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x92\xBB", 1);
   check_places("a woman with a tone, a joiner and a laptop is one place",
                "\xF0\x9F\x91\xA9\xF0\x9F\x8F\xBD\xE2\x80\x8D\xF0\x9F\x92\xBB", 1);
+  check_places("an accent on a letter of a flag leaves it one place",
+               "\xF0\x9F\x87\xAA\xCC\x81\xF0\x9F\x87\xB8", 1);
+  check_places("four regional letters with accents are two flags",
+               "\xF0\x9F\x87\xAA\xCC\x81\xF0\x9F\x87\xB8\xF0\x9F\x87\xAB\xF0\x9F\x87\xB7\xCC\x81", 2);
   check_places("a family of three is one place",
                "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7", 1);
   check_places("a flag is one place", "\xF0\x9F\x87\xAA\xF0\x9F\x87\xB8", 1);
@@ -390,6 +394,34 @@ static void test_a_sequence_is_one_place(void)
                "a\xE2\x80\x8D\xF0\x9F\x92\xBB", 2);
   check_places("an emoji and a plain emoji are two places",
                "\xF0\x9F\x91\xA8\xF0\x9F\x92\xBB", 2);
+}
+
+/** A chain of joined emoji longer than a place may hold is cut in the same
+ * places forward and backward: the first E_PLACE_MAX_UNITS clusters, then the
+ * rest. */
+static void test_a_long_chain_of_joined_emoji_is_cut_alike_both_ways(void)
+{
+ char row[4 + 7 * 60 + 1];
+ int units, n, i;
+
+ for (units = 30; units <= 70; units += 5)
+ {
+  char what[80];
+
+  n = 0;
+  memcpy(row + n, "\xF0\x9F\x91\xA8", 4);
+  n += 4;
+  for (i = 1; i < units; i++)
+  {
+   memcpy(row + n, "\xE2\x80\x8D\xF0\x9F\x92\xBB", 7);
+   n += 7;
+   if (n > (int) sizeof row - 8)
+    break;
+  }
+  row[n] = '\0';
+  snprintf(what, sizeof what, "a chain of %d joined emoji is cut alike both ways", i);
+  check_places(what, row, i <= E_PLACE_MAX_UNITS ? 1 : (i + E_PLACE_MAX_UNITS - 1) / E_PLACE_MAX_UNITS);
+ }
 }
 
 /** A long run of regional letters is walked over in bounded steps. */
@@ -570,6 +602,7 @@ int main(void)
   test_the_next_place_is_the_one_the_walk_names();
   test_a_sequence_is_one_place();
   test_a_long_run_of_flags_is_bounded();
+  test_a_long_chain_of_joined_emoji_is_cut_alike_both_ways();
   test_last_scalar_steps_into_a_cluster();
   test_a_zero_width_space_is_not_a_mark();
   test_a_joiner_and_a_selector_join();
