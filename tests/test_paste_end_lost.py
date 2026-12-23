@@ -16,6 +16,8 @@ ESC = "\033"
 PASTE_BEG = ESC + "[200~"
 PASTE_END = ESC + "[201~"
 ENTER = "\r"
+CTRL_V = "\x16"
+KEPT = "The clipboard is empty"
 SEED = "a foo b\n"
 DIALOG_TITLE = "Find"
 NOTE = "Paste not finished: Esc ends it"
@@ -119,3 +121,60 @@ def test_a_paste_over_a_question_is_not_its_answer_until_esc_ends_it(tmp_path):
         assert "Cancel" in _screen(s), "a pasted n answered the question:\n" + _screen(s)
         s.key(ESC, delay=0.8)
         assert "Cancel" in _screen(s), "the Esc that ended the paste also cancelled:\n" + _screen(s)
+
+
+# What the pasted text holds around an Esc key, as a list of writes and pauses
+# (seconds of the editor's own time).  The paste is going on on both sides, so
+# the key is text of it, as a terminal that passes such bytes on means it.
+INSIDE = {
+    "arrow": ["AA" + ESC + "[A" + "BB"],
+    "function_key": ["AA" + ESC + "OQ" + "BB"],
+    "alt_x": ["AA" + ESC + "x" + "BB"],
+    "lone_esc": ["AA" + ESC, 0.15, "BB"],
+    "arrow_after_half_a_second": ["AA", 0.5, ESC + "[A" + "BB"],
+}
+
+
+# @scenario SC-term-key-reader-24
+@pytest.mark.parametrize("case", list(INSIDE))
+def test_an_esc_key_inside_the_pasted_text_is_part_of_the_paste(tmp_path, case):
+    with WpeSession(str(tmp_path), SEED, filename="t.c") as s:
+        s.key("Z", delay=0.3)
+        s.key(ESC + "x", delay=0.8)
+        assert "Cancel" in _screen(s), "the save question did not open:\n" + _screen(s)
+        s.key(PASTE_BEG, delay=0)
+        for piece in INSIDE[case]:
+            if isinstance(piece, float):
+                _pause(s, piece)
+            else:
+                s.key(piece, delay=0)
+        s.key("n" + PASTE_END, delay=0.6)
+        assert s.alive(), "the editor ended: the n after the Esc key answered the question"
+        assert "Cancel" in _screen(s), "the n after the Esc key answered the question:\n" + _screen(s)
+
+
+# @scenario SC-term-key-reader-24
+def test_an_esc_key_after_a_second_of_silence_ends_the_paste(tmp_path):
+    with WpeSession(str(tmp_path), SEED, filename="t.c") as s:
+        s.key("Z", delay=0.3)
+        s.key(ESC + "x", delay=0.8)
+        assert "Cancel" in _screen(s), "the save question did not open:\n" + _screen(s)
+        s.key(PASTE_BEG + "AA", delay=0)
+        _pause(s, STALL_S)
+        s.key(ESC + "[A", delay=0.6)
+        assert "Cancel" in _screen(s), "the key that ended the paste also acted:\n" + _screen(s)
+        s.key("n", delay=0)
+        s.ended_within(8, "the n after the end to answer the question")
+
+
+# @scenario SC-term-key-reader-25
+def test_the_note_gives_back_the_status_line_it_took_the_row_from(tmp_path):
+    with WpeSession(str(tmp_path), SEED, filename="t.c") as s:
+        s.key(CTRL_V, delay=0.6)          # an empty clipboard says so on the row
+        assert KEPT in _screen(s), "no kept line to start from:\n" + _screen(s)
+        s.key(PASTE_BEG, delay=0)         # a paste begins and goes silent: no key was pressed
+        _pause(s, STALL_S)
+        assert NOTE in _screen(s) and KEPT not in _screen(s), _screen(s)
+        s.key(PASTE_END, delay=0.6)
+        assert NOTE not in _screen(s), "the note stayed after the end mark:\n" + _screen(s)
+        assert KEPT in _screen(s), "the kept line was lost under the note:\n" + _screen(s)

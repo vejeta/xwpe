@@ -305,6 +305,19 @@ int e_status_held_is(const char *text)
 }
 
 /**
+ * e_status_held_text - The status line kept on the bottom row.
+ *
+ * For a caller that puts a line of its own over it for a while and gives it
+ * back after (a copy is needed: the next hold frees this one).
+ * Return: the line, or "" when none is kept.
+ */
+const char *e_status_held_text(void)
+{
+ if (!e_status_held_line) return("");
+ return(e_status_held_line);
+}
+
+/**
  * e_status_drop_held - Forget the status line kept until the next key.
  *
  * A newer status line takes the row, so an older one must not come back
