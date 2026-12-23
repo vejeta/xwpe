@@ -19,7 +19,7 @@ import shutil
 import pytest
 import gui_owner
 import wpe_driver
-from wpe_driver import WpeSession, wait_until
+from wpe_driver import WpeSession, expect_until, wait_until
 from host_tools import needs
 from build_config import requires
 from test_ai_changeset import _trace_text, ORIG
@@ -403,7 +403,7 @@ def test_v6_a_running_editors_apply_is_left_alone_by_a_second_editor(tmp_path):
         _open_review(a, trace)
         _press_c(a)
         _answer_the_question(a, trace, KEY_APPLY)
-        wait_until(a, lambda: "apply hold 1" in _trace_text(trace), 90, what="A to wait after its first write")
+        expect_until(a, lambda: "apply hold 1" in _trace_text(trace), 90, "A to wait after its first write")
         before = _apply_journals(tmp_path)
         _next_start(tmp_path, ws, _replay_looked(tmp_path), tmo=20)
         assert _apply_journals(tmp_path) == before and before, "a second editor took a running editor's record"

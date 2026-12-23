@@ -11,7 +11,7 @@ import subprocess
 import pytest
 import host_git
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
+from wpe_driver import WpeSession, ALT, expect_until, wait_box_keys, wait_until
 from gui_owner import REVIEW_SETTLED
 from build_config import requires
 from test_ai_changeset import (_messages_rows, _trace_text, ORIG)
@@ -54,8 +54,8 @@ def _review_rows_after_a_contained_write(tmp_path, name, old_text):
         s.key("write it")
         s.key("\r", delay=1.0)
         wait_box_keys(s, trace, REVIEW_SETTLED, RUN_REVIEW_S)
-        wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
-                   what="the Messages window of the review")
+        expect_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
+                     "the Messages window of the review")
         rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])
         s.key("a", delay=0.8)
     return rows

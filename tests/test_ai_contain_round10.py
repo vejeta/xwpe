@@ -13,7 +13,8 @@ import shlex
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
+from wpe_driver import (WpeSession, ALT, expect_trace, expect_until, wait_box_keys,
+                        wait_trace, wait_until)
 from gui_owner import REVIEW_SETTLED, box_settled
 from contain_support import GIT_MARK
 from build_config import requires
@@ -66,16 +67,16 @@ def _commit_after(tmp_path, ws, command, answer=None):
         s.key("g")
         s.key("run it")
         s.key("\r", delay=1.0)
-        wait_trace(s, trace, "changeset n=", 60)
-        wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
-                   what="the Messages window of the review")
+        expect_trace(s, trace, "changeset n=", 60)
+        expect_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
+                     "the Messages window of the review")
         wait_box_keys(s, trace, REVIEW_SETTLED)
         s.key("c", delay=1.2)
         s.key("\r", delay=1.2)
         if answer:
             wait_box_keys(s, trace, box_settled("review-hook-apply"))
             s.key(answer, delay=1.0)
-        wait_trace(s, trace, "changeset commit end", 60)
+        expect_trace(s, trace, "changeset commit end", 60)
         rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])
         s.key("a", delay=0.8)
     return rows, _trace_text(trace)

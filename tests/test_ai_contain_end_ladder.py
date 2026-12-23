@@ -29,7 +29,7 @@ from build_config import requires
 from contain_support import (agent_env, read_text, SEED,
                              wait_until_done)
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_until
+from wpe_driver import WpeSession, ALT, expect_until, wait_until
 
 pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
@@ -64,7 +64,7 @@ def _run_one(tmp_path, command, *, until=None, env_extra=None, after=None):
         s.key(ALT.AI); s.key("g")
         s.key("run it"); s.key("\r", delay=0.4)
         if until:
-            wait_until(s, until, START_TIMEOUT_S, what="the command's own sign")
+            expect_until(s, until, START_TIMEOUT_S, "the command's own sign")
         else:
             wait_until_done(s, trace)
         if after:

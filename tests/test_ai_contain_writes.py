@@ -23,7 +23,7 @@ from contain_support import (agent_env, install_probe, python_command, run_comma
                              read_text, SEED)
 from build_config import requires
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_screen, wait_until
+from wpe_driver import WpeSession, ALT, expect_screen, wait_screen, wait_until
 from test_ai_contain_round11 import KEY_WITHOUT as KEY_WITHOUT_HOOK_CHANGES
 
 pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
@@ -79,7 +79,7 @@ def _commit_through_the_review(workspace, tmp_path, name="a.txt", without_hook_c
                               what="the question about the hooks' changes"), \
                 read_text(tmp_path / "ai.trace")[-400:]
             s.key(KEY_WITHOUT_HOOK_CHANGES, delay=1.0)
-        wait_screen(s, FOLLOWUP_LINE, RUN_TIMEOUT_S)
+        expect_screen(s, FOLLOWUP_LINE, RUN_TIMEOUT_S)
     return read_text(tmp_path / "ai.trace")
 
 

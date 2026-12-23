@@ -15,7 +15,8 @@ import stat
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
+from wpe_driver import (WpeSession, ALT, expect_trace, expect_until, wait_box_keys,
+                        wait_trace, wait_until)
 from gui_owner import REVIEW_SETTLED
 from contain_support import SEED
 from build_config import requires
@@ -63,9 +64,9 @@ def _open_review(s, trace):
     s.key("g")
     s.key("run it")
     s.key("\r", delay=1.0)
-    wait_trace(s, trace, "changeset n=", 60)
-    wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
-               what="the Messages window of the review")
+    expect_trace(s, trace, "changeset n=", 60)
+    expect_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
+                 "the Messages window of the review")
     wait_box_keys(s, trace, REVIEW_SETTLED)
 
 
@@ -143,7 +144,7 @@ def test_c_a_file_changed_while_the_question_waits_is_not_in_the_commit(tmp_path
 
     def sneak_while_asked(s, trace):
         _press_c(s)
-        wait_until(s, lambda: "changeset commit check differs" in _trace_text(trace), 60, what="the question")
+        expect_until(s, lambda: "changeset commit check differs" in _trace_text(trace), 60, "the question")
         s._drain(0.8)
         (ws / "u.c").write_text("int sneaky;\n")
         s.key(KEY_WITHOUT, delay=1.0)

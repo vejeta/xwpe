@@ -206,11 +206,12 @@ def _start_planting(s, plant):
     """Ask the editor to run the command and wait until its link is there."""
     s.key(ALT.AI); s.key("g")
     s.key("run it"); s.key("\r", delay=0.4)
-    wait_until(s, lambda: plant.is_symlink(), 30, what="the command to plant its link")
+    assert wait_until(s, lambda: plant.is_symlink(), 30, what="the command to plant its link"), \
+        "the command never planted its link"
 
 
 def _wait_for_exit(s):
-    wait_until(s, lambda: s.exit_code() is not None, 20, what="the editor to end")
+    s.ended_within(20)
 
 
 # @scenario SC-ai-contain-r5-g38
@@ -246,7 +247,9 @@ def test_a_command_that_was_let_go_is_looked_at_as_soon_as_it_has_ended(tmp_path
     with WpeSession(str(ws), SEED, env_extra=env) as s:
         _start_planting(s, plant)
         s.key("\033", delay=0.2)
-        wait_until(s, lambda: not plant.is_symlink(), 30, what="the plant to be set aside after the let-go")
+        assert wait_until(s, lambda: not plant.is_symlink(), 30,
+                          what="the plant to be set aside after the let-go"), \
+            "the plant was not set aside after the let-go"
         assert s.proc.poll() is None, "the editor ended"
 
 
@@ -279,7 +282,8 @@ def test_a_killed_editor_is_made_up_for_by_the_next_one(tmp_path):
     with WpeSession(str(ws), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("g")
         s.key("run it"); s.key("\r", delay=0.4)
-        wait_until(s, lambda: plant.is_symlink() and commondir.exists(), 30, what="the command to plant")
+        assert wait_until(s, lambda: plant.is_symlink() and commondir.exists(), 30,
+                          what="the command to plant"), "the command never planted"
         assert _journals(tmp_path), "no journal was written before the command started"
         s.kill_editor()
         _wait_for_exit(s)

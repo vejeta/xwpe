@@ -16,7 +16,8 @@ import pytest
 import host_git
 import wpe_driver
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
+from wpe_driver import (WpeSession, ALT, expect_trace, wait_box_keys, wait_trace,
+                        wait_until)
 from gui_owner import box_settled
 from contain_support import SEED
 from build_config import requires
@@ -372,7 +373,7 @@ def test_v10_a_new_ignored_file_is_named_even_when_nothing_else_changed(tmp_path
         s.key("g")
         s.key("run it")
         s.key("\r", delay=1.0)
-        wait_trace(s, trace, "changeset empty", 60)
+        expect_trace(s, trace, "changeset empty", 60)
         s._drain(1.0)
         shown = _screen(s)
     assert "[AI] not listed, ignored by your .gitignore: run.log" in _flat(shown), shown

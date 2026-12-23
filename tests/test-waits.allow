@@ -277,21 +277,6 @@ tests/x11/test_write_owner.py WS=1
 # that goes on whichever way the wait ends says wait_settled /
 # wait_settled_screen (which return nothing).  A new site is a new count and
 # the check refuses it.
-tests/test_ai_contain_d185.py WU=25
-tests/test_ai_contain_d185_apply.py WU=3
-tests/test_ai_contain_d185_apply_fixes.py WU=1
-tests/test_ai_contain_d185_commit.py WU=3
-tests/test_ai_contain_d185_commit_fixes.py WU=1
-tests/test_ai_contain_d185_hooks_more.py WU=1
-tests/test_ai_contain_d186_refused.py WU=4
-tests/test_ai_contain_end_ladder.py WU=1
-tests/test_ai_contain_floor_review.py WU=1
-tests/test_ai_contain_round10.py WU=3
-tests/test_ai_contain_round11.py WU=7
-tests/test_ai_contain_round5.py WU=4
-tests/test_ai_contain_round8.py WU=2
-tests/test_ai_contain_round9.py WU=3
-tests/test_ai_contain_writes.py WU=1
 tests/test_ai_formatted_requests.py WU=1
 tests/test_ai_runtime.py WU=13
 tests/test_ai_tool_children.py WU=1

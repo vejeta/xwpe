@@ -18,7 +18,7 @@ import shlex
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_trace, wait_until
+from wpe_driver import WpeSession, ALT, expect_trace, expect_until, wait_trace, wait_until
 from contain_support import GIT_MARK, run_commands
 from gui_owner import review_opened
 from build_config import requires
@@ -49,9 +49,10 @@ def _wait_review(s, trace, until):
     "changeset" also matches the waiting box's line, written a second into a
     slow git, and the row would then end the editor under the review."""
     if until is not None:
-        return wait_trace(s, trace, until, 60)
-    return wait_until(s, lambda: review_opened(_trace_text(trace)), 60,
-                      what="the review (a list or the empty line)")
+        expect_trace(s, trace, until, 60)
+        return
+    expect_until(s, lambda: review_opened(_trace_text(trace)), 60,
+                 "the review (a list or the empty line)")
 
 
 def _review(tmp_path, ws, commands, env=None, until=None):
@@ -72,8 +73,8 @@ def _review(tmp_path, ws, commands, env=None, until=None):
         s.key("\r", delay=1.0)
         _wait_review(s, trace, until)
         if "changeset n=" in _trace_text(trace):
-            wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
-                       what="the Messages window of the review")
+            expect_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
+                         "the Messages window of the review")
             rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])
         s.key("a", delay=0.8)
     return rows, _trace_text(trace)

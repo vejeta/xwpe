@@ -17,7 +17,7 @@ import signal
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_until
+from wpe_driver import WpeSession, ALT, expect_until, wait_until
 from build_config import requires
 from test_ai_changeset import _trace_text, ORIG
 from git_questions import unanswered
@@ -308,9 +308,9 @@ def _kill_at(tmp_path, ws, point, paths=(b"gen/new/x.c",)):
         _open_review(s, trace)
         _press_c(s)
         _answer_the_question(s, trace, KEY_APPLY)
-        wait_until(s, lambda: ("apply hold %s" % point) in _trace_text(trace), 90, what="the apply to wait at " + point)
+        expect_until(s, lambda: ("apply hold %s" % point) in _trace_text(trace), 90, "the apply to wait at " + point)
         s.kill_editor()
-        wait_until(s, lambda: s.exit_code() is not None, 20, what="the editor to end")
+        expect_until(s, lambda: s.exit_code() is not None, 20, "the editor to end")
     return _trace_text(trace)
 
 
@@ -321,7 +321,7 @@ def _next_start(tmp_path, folder, until, more=None, filename="z.c", tmo=40):
     trace = tmp_path / "trace2.txt"
     with WpeSession(str(folder), ORIG, filename=filename, env_extra=env, cols=160, rows=40) as s:
         s.key(ALT.AI)
-        wait_until(s, until, tmo, what="the next editor to act on the journal")
+        expect_until(s, until, tmo, "the next editor to act on the journal")
         s._drain(0.8)
     return _trace_text(trace)
 

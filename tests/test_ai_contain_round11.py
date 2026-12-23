@@ -13,7 +13,8 @@ A row asserts on the HOST's git afterwards, never on the screen alone.
 """
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
+from wpe_driver import (WpeSession, ALT, expect_trace, expect_until, wait_box_keys,
+                        wait_trace, wait_until)
 from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED, box_settled
 from build_config import requires
 from test_ai_changeset import _messages_rows, _trace_text, ORIG
@@ -80,21 +81,21 @@ def _commit_answering(tmp_path, ws, command, answer, until="changeset commit che
         s.key("g")
         s.key("run it")
         s.key("\r", delay=1.0)
-        wait_trace(s, trace, "changeset n=", 60)
-        wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
-                   what="the Messages window of the review")
+        expect_trace(s, trace, "changeset n=", 60)
+        expect_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
+                     "the Messages window of the review")
         wait_box_keys(s, trace, REVIEW_SETTLED)
         s.key("c", delay=1.2)
         s.key("\r", delay=1.2)
         if output_box:
             wait_box_keys(s, trace, box_settled("review-hook-output"))
             s.key("\033", delay=1.0)
-        wait_trace(s, trace, until, 60)
+        expect_trace(s, trace, until, 60)
         s._drain(0.8)
         asked = [r.rstrip() for r in s.display(drain=0)]       # the whole screen: the question is a box over it
         if answer is not None:
             s.key(answer, delay=1.0)
-        wait_trace(s, trace, "changeset commit end", 60)
+        expect_trace(s, trace, "changeset commit end", 60)
         s._drain(0.8)
         after = _messages_rows([r.rstrip() for r in s.display(drain=0)])
         s.key("a", delay=0.8)
@@ -112,16 +113,16 @@ def _review_then(tmp_path, ws, command, key="a"):
         s.key("g")
         s.key("run it")
         s.key("\r", delay=1.0)
-        wait_until(s, lambda: any(t in _trace_text(trace) for t in REVIEW_OPENED), 60,
-                   what="the review (a list or the empty line)")
-        wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
-                   what="the Messages window of the review")
+        expect_until(s, lambda: any(t in _trace_text(trace) for t in REVIEW_OPENED), 60,
+                     "the review (a list or the empty line)")
+        expect_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
+                     "the Messages window of the review")
         if "changeset n=" in _trace_text(trace):
             wait_box_keys(s, trace, REVIEW_SETTLED)   # an empty review asks nothing, so it has no settle
         rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])
         s.key(key, delay=1.5)
         if key == "r":
-            wait_trace(s, trace, REVERT_ALL_DONE, 30)
+            expect_trace(s, trace, REVERT_ALL_DONE, 30)
         s._drain(1.0)
     return rows, _trace_text(trace)
 

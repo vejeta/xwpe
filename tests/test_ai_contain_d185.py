@@ -24,7 +24,8 @@ import pytest
 import gui_owner
 import program_gate
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
+from wpe_driver import (WpeSession, ALT, expect_trace, expect_until, wait_box_keys,
+                        wait_until)
 from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED
 from build_config import requires
 from test_ai_changeset import _messages_rows, _trace_text, ORIG
@@ -97,9 +98,9 @@ def _open_review(s, trace, prompt, count):
     s.key("g")
     s.key(prompt)
     s.key("\r", delay=1.0)
-    wait_until(s, lambda: _trace_text(trace).count("changeset n=") >= count, 90, what="review %d" % count)
-    wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
-               what="the Messages window of review %d" % count)
+    expect_until(s, lambda: _trace_text(trace).count("changeset n=") >= count, 90, "review %d" % count)
+    expect_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
+                 "the Messages window of review %d" % count)
     wait_box_keys(s, trace, REVIEW_SETTLED, count=count)
 
 
@@ -107,7 +108,7 @@ def _press_c(s, trace, ends):
     """Press c and Enter (the commit message), and wait for the @ends-th end of a commit."""
     s.key("c", delay=1.2)
     s.key("\r", delay=1.2)
-    wait_until(s, lambda: _trace_text(trace).count("changeset commit end") >= ends, 90, what="the commit's end")
+    expect_until(s, lambda: _trace_text(trace).count("changeset commit end") >= ends, 90, "the commit's end")
     s._drain(1.0)
 
 
@@ -149,7 +150,7 @@ def test_v1_a_hook_cannot_forge_what_a_later_r_restores(tmp_path):
         s.key("\033", delay=0.8)
         _open_review(s, trace, "again", 2)
         s.key("r", delay=1.5)
-        wait_trace(s, trace, REVERT_ALL_DONE, 30)
+        expect_trace(s, trace, REVERT_ALL_DONE, 30)
         s._drain(1.0)
     assert (ws / "u.c").read_text() == "int u;\n", \
         "r restored u.c from an object a hook at c planted: %r" % (ws / "u.c").read_text()
@@ -181,7 +182,7 @@ def test_v1_a_damaged_store_refuses_the_restore(tmp_path):
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _open_review(s, trace, "again", 1)
         s.key("r", delay=1.5)
-        wait_trace(s, trace, REVERT_ALL_DONE, 30)
+        expect_trace(s, trace, REVERT_ALL_DONE, 30)
         s._drain(1.0)
     text = _trace_text(trace)
     assert DAMAGED_SENTENCE in text, "r said nothing of a damaged copy:\n" + text[-600:]
@@ -259,15 +260,15 @@ def test_l_nothing_is_left_after_a_quit(tmp_path):
         _open_review(s, trace, "run it", 1)
         s.key("c", delay=1.2)
         s.key("\r", delay=1.2)
-        wait_until(s, lambda: bool(_room_journals(tmp_path)[0]), 60, what="the hooks' room journal")
+        expect_until(s, lambda: bool(_room_journals(tmp_path)[0]), 60, "the hooks' room journal")
         journals, _folder = _room_journals(tmp_path)
         assert journals, "no journal of a room was written before the hooks ran"
         room = _room_path_in(journals[0])
         run_folder = os.path.dirname(os.path.dirname(room))      # <run>/rooms/r.XXXXXX: this editor's own run folder
-        wait_until(s, lambda: _trace_text(trace).count("changeset commit end") >= 1, 90, what="the commit's end")
+        expect_until(s, lambda: _trace_text(trace).count("changeset commit end") >= 1, 90, "the commit's end")
         s.key("\033", delay=0.8)
         s.key(QUIT_KEYS, delay=1.0)
-        wait_until(s, lambda: s.exit_code() is not None, 30, what="the editor to end")
+        expect_until(s, lambda: s.exit_code() is not None, 30, "the editor to end")
     stands = os.path.exists(run_folder)
     if stands:
         _remove_by_exact_path(run_folder)
@@ -293,13 +294,13 @@ def _end_while_a_hook_runs(tmp_path, end):
         _open_review(s, trace, "run it", 1)
         s.key("c", delay=1.2)
         s.key("\r", delay=1.2)
-        wait_until(s, lambda: bool(_room_journals(tmp_path)[0]), 60, what="the hooks' room journal")
+        expect_until(s, lambda: bool(_room_journals(tmp_path)[0]), 60, "the hooks' room journal")
         journals, _folder = _room_journals(tmp_path)
         room = _room_path_in(journals[0])
         assert room and os.path.isdir(room), "the hook's room is not there: %r" % room
         run_folder = os.path.dirname(os.path.dirname(room))
         end(s)
-        wait_until(s, lambda: s.exit_code() is not None, END_DEADLINE_S, what="the editor to end")
+        expect_until(s, lambda: s.exit_code() is not None, END_DEADLINE_S, "the editor to end")
         printed = bytes(s.raw)
     return run_folder, printed
 
@@ -355,13 +356,13 @@ def test_l_a_killed_editor_is_cleaned_at_the_next_start(tmp_path):
         _open_review(s, trace, "run it", 1)
         s.key("c", delay=1.2)
         s.key("\r", delay=1.2)
-        wait_until(s, lambda: bool(_room_journals(tmp_path)[0]), 60, what="the hooks' room journal")
+        expect_until(s, lambda: bool(_room_journals(tmp_path)[0]), 60, "the hooks' room journal")
         journals, _folder = _room_journals(tmp_path)
         assert journals, "no journal of a room was written before the hooks ran"
         room = _room_path_in(journals[0])
         assert room and os.path.isdir(room), "the journal names no room that exists: %r" % room
         s.kill_editor()
-        wait_until(s, lambda: s.exit_code() is not None, 20, what="the editor to end")
+        expect_until(s, lambda: s.exit_code() is not None, 20, "the editor to end")
     mine = [os.path.dirname(os.path.dirname(room))]      # the dead editor's own run folder, by its exact path
     env2, trace2 = _env(tmp_path, [RUN_EDIT])
     try:
@@ -470,7 +471,7 @@ def test_l_a_running_editor_is_left_alone(tmp_path):
             s.key("g")
             s.key("run it")
             s.key("\r", delay=1.0)
-            wait_trace(s, trace, "changeset n=", 60)
+            expect_trace(s, trace, "changeset n=", 60)
         assert room.is_dir() and journal.exists(), "the room of an editor that still runs was dropped"
     finally:
         sleeper.kill()
@@ -594,7 +595,7 @@ def _watch_a_room_until_its_process_ends(s, tmp_path, room_ready, note, ui, rele
     # The editor lets the start go at its bound; a program that ignores the polite signal outlives that
     # (the ladder ends the shell, not a program that ignores it), so the row ends it once the drop was deferred.
     deferred = "%s %s" % (DEFERRED_WORD, seen["room"])
-    wait_until(s, lambda: deferred in _ui_trace_text(ui), 30, what="the drop of the busy room to be deferred")
+    expect_until(s, lambda: deferred in _ui_trace_text(ui), 30, "the drop of the busy room to be deferred")
     seen["standing_when_deferred"] = bool(_alive(seen["procs"])) and os.path.exists(seen["room"]) and \
         seen["room"] in _rooms_of(tmp_path)
     release(seen)
@@ -611,8 +612,8 @@ def _watch_a_room_until_its_process_ends(s, tmp_path, room_ready, note, ui, rele
     def room_and_record_gone():
         _reap_group(seen["pgid"])
         return not os.path.exists(seen["room"]) and seen["room"] not in _rooms_of(tmp_path)
-    wait_until(s, ended, 30, what="the start's processes to end")
-    wait_until(s, room_and_record_gone, 10, what="the room and its record to go")
+    expect_until(s, ended, 30, "the start's processes to end")
+    expect_until(s, room_and_record_gone, 10, "the room and its record to go")
     seen["gone"] = room_and_record_gone()
     return seen
 
@@ -708,13 +709,13 @@ def test_l_a_hooks_start_let_go_keeps_its_room_until_it_ended(tmp_path):
         assert wait_until(s, hook_started, 60, what="the hook to start"), "the hook never started"
         deferred = "%s %s" % (DEFERRED_WORD, seen["room"])
         dropped = "%s %s" % (DROPPED_WORD, seen["room"])
-        wait_until(s, lambda: gui_owner.box_open_line(gui_owner.HOOKS_BOX) in _trace_text(trace), 30, what="the hooks' box")
+        expect_until(s, lambda: gui_owner.box_open_line(gui_owner.HOOKS_BOX) in _trace_text(trace), 30, "the hooks' box")
         s.key("\033", delay=0.3)               # Esc stops the hooks: the run is let go and its room is dropped when it ends
-        wait_until(s, lambda: deferred in _ui_trace_text(ui) or dropped in _ui_trace_text(ui), 30,
-                   what="the drop of the room to be deferred")
+        expect_until(s, lambda: deferred in _ui_trace_text(ui) or dropped in _ui_trace_text(ui), 30,
+                     "the drop of the room to be deferred")
         for pid, start in seen["procs"].items():       # the exact processes seen at the start, if still the same
             _kill_if_same(pid, start)
-        wait_until(s, lambda: dropped in _ui_trace_text(ui), 15, what="the owner to drop the room")
+        expect_until(s, lambda: dropped in _ui_trace_text(ui), 15, "the owner to drop the room")
         screen = "\n".join(s.display(drain=0))
         s.key("\033", delay=0.5)
     ui_text = _ui_trace_text(ui)
@@ -754,8 +755,8 @@ def test_r38_a_timed_out_start_keeps_its_room_until_the_sandbox_ended(tmp_path):
             if not os.path.exists(seen["room"]) and alive:
                 seen["dropped_while_alive"] = True
             return not alive
-        wait_until(s, sandbox_ended, 30, what="the sandbox to end")
-        wait_until(s, lambda: not os.path.exists(seen["room"]), 10, what="the room to go")
+        expect_until(s, sandbox_ended, 30, "the sandbox to end")
+        expect_until(s, lambda: not os.path.exists(seen["room"]), 10, "the room to go")
         seen["gone"] = not os.path.exists(seen["room"])
         text = _trace_text(trace) + "\n".join(s.display(drain=0))
         s.key("\033", delay=0.5)
@@ -801,7 +802,7 @@ def test_rc21_a_read_only_folder_of_a_hook_outlives_the_quit(tmp_path):
         run_folder = os.path.dirname(os.path.dirname(rooms[0])) if rooms else None
         s.key("\033", delay=0.8)
         s.key(QUIT_KEYS, delay=1.0)
-        wait_until(s, lambda: s.exit_code() is not None, 30, what="the editor to end")
+        expect_until(s, lambda: s.exit_code() is not None, 30, "the editor to end")
     stands = bool(run_folder) and os.path.exists(run_folder)
     if stands:
         _remove_by_exact_path(run_folder)
@@ -883,7 +884,7 @@ def test_73_a_running_older_editors_watch_journal_is_left_alone(tmp_path):
             s.key("g")
             s.key("run it")
             s.key("\r", delay=1.0)
-            wait_trace(s, trace, "changeset n=", 60)
+            expect_trace(s, trace, "changeset n=", 60)
         assert journal.exists(), "the watch journal of an editor that still runs was removed"
     finally:
         sleeper.kill()
@@ -904,7 +905,7 @@ def test_l_the_watch_journal_still_replays(tmp_path, head):
         s.key(ALT.AI)
         assert wait_until(s, lambda: not journal.exists(), 30, what="the replay"), "the journal was not taken away"
         said = "the editor ended while an assistant command was running"
-        wait_until(s, lambda: said in _trace_text(trace), 15, what="the line of its check")
+        expect_until(s, lambda: said in _trace_text(trace), 15, "the line of its check")
         text = _trace_text(trace)
     assert said in text, "the replay said nothing of its check (%s head):\n%s" % (head, text[-600:])
     assert "Checking what it left" in text, "the check did not run (%s head):\n%s" % (head, text[-600:])
@@ -926,7 +927,7 @@ def test_v1_a_filter_in_a_read_cannot_forge_a_restore(tmp_path):
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _open_review(s, trace, "again", 1)
         s.key("r", delay=1.5)
-        wait_trace(s, trace, REVERT_ALL_DONE, 30)
+        expect_trace(s, trace, REVERT_ALL_DONE, 30)
         s._drain(1.0)
     assert (ws / "u.c").read_text() == "int u;\n", "r restored u.c from a forged copy: %r" % (ws / "u.c").read_text()
 

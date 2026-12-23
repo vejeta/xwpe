@@ -8,7 +8,7 @@ import signal
 
 import pytest
 from host_tools import needs
-from wpe_driver import ALT, WpeSession, wait_box_keys, wait_until
+from wpe_driver import ALT, WpeSession, expect_until, wait_box_keys, wait_until
 from gui_owner import HOOKS_BOX, TEST_SEAMS_GUARD_VAR, box_open_line, box_settled
 from build_config import requires
 from test_ai_changeset import ORIG, _trace_text
@@ -158,7 +158,7 @@ def test_d186_a_stopped_hook_offers_no_fixes(tmp_path):
 
     def steps(s, trace):
         _press_c(s)
-        wait_until(s, lambda: box_open_line(HOOKS_BOX) in _trace_text(trace), 60, what="the running hook")
+        expect_until(s, lambda: box_open_line(HOOKS_BOX) in _trace_text(trace), 60, "the running hook")
         s.key(ESC, delay=1.0)
         _end_of_commit(s, trace)
         _review_again(s, trace, 2)
@@ -245,9 +245,9 @@ def test_d186_a_kill_after_the_last_write_keeps_the_fixes(tmp_path):
         assert wait_until(s, lambda: REFUSED_SETTLED in _trace_text(trace), 60,
                           what="the refused fixes"), _trace_text(trace)[-600:]
         s.key("a", delay=1.0)
-        wait_until(s, lambda: "apply hold done" in _trace_text(trace), 60, what="the completed writes")
+        expect_until(s, lambda: "apply hold done" in _trace_text(trace), 60, "the completed writes")
         s.kill_editor()
-        wait_until(s, lambda: s.exit_code() is not None, 20, what="the editor to end")
+        expect_until(s, lambda: s.exit_code() is not None, 20, "the editor to end")
     assert (ws / "t.c").read_text() == "int  x ;\n"
     assert _head(ws, tmp_path) == before
     assert _apply_journals(tmp_path), "the completed apply has no journal to finish"
@@ -257,7 +257,7 @@ def test_d186_a_kill_after_the_last_write_keeps_the_fixes(tmp_path):
     trace = tmp_path / "trace2.txt"
     with WpeSession(str(ws), ORIG, filename="z.c", env_extra=env, cols=160, rows=40) as s:
         s.key(ALT.AI)
-        wait_until(s, lambda: not _apply_journals(tmp_path), 40, what="the done journal to be finished")
+        expect_until(s, lambda: not _apply_journals(tmp_path), 40, "the done journal to be finished")
         s._drain(0.8)
     assert (ws / "t.c").read_text() == "int  x ;\n", _trace_text(trace)[-600:]
     assert _head(ws, tmp_path) == before
