@@ -203,8 +203,6 @@ we_ai_ui.c:ai_key_moves:ENDE 1 dialog field editing
 we_ai_ui.c:ai_key_moves:POS1 1 dialog field editing
 we_ai_ui.c:ai_key_moves:WPE_TAB 1 dialog field editing
 we_ai_ui.c:wpe_ai_question_key:WPE_ESC 1 the cancel key has its own owner
-we_wind.c:e_error_read_answer:* 1 dialog field editing
-we_wind.c:e_error_run:* 2 dialog field editing
 we_paint.c:paint_key_can_answer:WPE_CR 1 dialog field editing
 we_wind.c:e_error_click_answer:* 1 dialog field editing
 we_wind.c:e_error_wait_asked:* 2 dialog field editing
