@@ -1964,7 +1964,7 @@ class WpeSession(procinfo.ChildAsker):
             _xd = os.path.join(workdir, ".xwpe")
             os.makedirs(_xd, exist_ok=True)
             shutil.copyfile(_synt, os.path.join(_xd, "syntax_def"))
-        self._widen_rows_for_a_gate(workdir)
+        self._widen_rows_for_a_gate(workdir, env_extra)
         extra_env = session_env_extra(env_extra)
         owner = gui_owner.current()
         if filename.endswith(SERVER_PROGRAM_SUFFIXES) \
@@ -2013,7 +2013,7 @@ class WpeSession(procinfo.ChildAsker):
             os.close(stdin_arg)
         self._drain(wait)
 
-    def _widen_rows_for_a_gate(self, workdir):
+    def _widen_rows_for_a_gate(self, workdir, env_extra=None):
         """Give a session that holds a program gate a Max. Columns that fits
         the gate's line.
 
@@ -2025,18 +2025,38 @@ class WpeSession(procinfo.ChildAsker):
         breakpoint on a continuation row goes to its line's first row.  The
         rows that use a gate are about other things, so their editor is given
         a row wide enough to hold the line whole, in this one place.  A row
-        that wrote an xwperc of its own keeps it."""
+        that wrote an xwperc of its own keeps what it wrote: the width is
+        added to the file unless the row set one."""
         import program_gate
-        if not any(os.path.abspath(g.dir).startswith(os.path.abspath(workdir) + os.sep)
-                   for g in program_gate.ProgramGate.live):
+        here = os.path.abspath(workdir)
+
+        def related(gate_dir):
+            """The gate is in the session's folder, or the session's folder
+            is a folder the row made inside the gate's own (the row's
+            workspace)."""
+            home = os.path.dirname(os.path.abspath(gate_dir))
+            return (home + os.sep).startswith(here + os.sep) \
+                or (here + os.sep).startswith(home + os.sep)
+
+        if not any(related(g.dir) for g in program_gate.ProgramGate.live):
             return
-        folder = os.path.join(workdir, ".config", "xwpe")
+        # The editor reads its options from its HOME: the workdir, or the
+        # HOME the row gave its session.
+        home = (env_extra or {}).get("HOME", workdir)
+        folder = os.path.join(home, ".config", "xwpe")
         path = os.path.join(folder, "xwperc")
-        if os.path.exists(path):
-            return
         os.makedirs(folder, exist_ok=True)
+        wide = "[General]\nMaxColumn : %d\n" % GATE_MAX_COLUMNS
+        if os.path.exists(path):
+            with open(path) as fh:
+                own = fh.read()
+            if "MaxColumn" in own:
+                return                      # the row chose its own width
+            with open(path, "a") as fh:     # the row's own colours stay as written
+                fh.write(("" if own.endswith("\n") or not own else "\n") + wide)
+            return
         with open(path, "w") as fh:
-            fh.write("[General]\nMaxColumn : %d\n" % GATE_MAX_COLUMNS)
+            fh.write(wide)
 
     def _make_screen(self, cols, rows):
         """Give the session its screen of @cols x @rows and what paints the
