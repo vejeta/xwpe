@@ -2408,6 +2408,13 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A commit from the review that dies half way no longer leaves your index
+  staged.  The commit makes the new index beside yours and takes git's own
+  index.lock, as git commit does, and puts the new index in place only once the
+  branch has moved: a git that answers 127, a git or a shell that is killed, or
+  a full disk at any step leaves HEAD and your index as they were (a killed
+  commit leaves index.lock, as git does).  Rows: tests/test_ai_commit_dies.py.
+
 * Esc stops a long Undo, Redo, Change All or the opening of a file. Before,
   Esc did nothing until the action ended. The bottom row names the action
   and the seconds it takes ("Undo, 12 s. Esc stops it"), and a stopped one

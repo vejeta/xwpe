@@ -9605,9 +9605,7 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
    id of the repository's own length is made for a removal from the commit's own id. */
 #define WS_COMMIT_EXIT_NOLIST        90   /* the stage lists nothing */
 #define WS_COMMIT_EXIT_NOTHING       91   /* the tree is the old head's tree: nothing to commit */
-#define WS_COMMIT_EXIT_REF           20   /* the branch moved, or git refused the new commit: the index was put back */
-#define WS_COMMIT_EXIT_INDEX_STAGED  93   /* the listed files were left staged, and nothing was compared */
-#define WS_COMMIT_EXIT_INDEX_KEPT    94   /* another git changed the index: the listed files were left staged */
+#define WS_COMMIT_EXIT_REF           20   /* the branch moved, or git refused the new commit: the index was never touched */
 /* The test seams commit-fail-ref, commit-fail-ref-index and commit-fail-info (we_testseam.h). */
 
 /* Step 2's filter guard: every filter driver the user's configuration gives a non-empty clean or
@@ -9632,7 +9630,6 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "SL=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_LIST_LEAF "\"; SG=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_GONE_LEAF "\"; " \
  "SM=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_MSG_LEAF "\"; " \
  "T=\"$" WS_ROOM_OUT_VAR "/T\"; M=\"$" WS_ROOM_OUT_VAR "/msg\"; INF=\"$" WS_ROOM_OUT_VAR "/info\"; " \
- "XB=\"$" WS_ROOM_OUT_VAR "/index.before\"; XA=\"$" WS_ROOM_OUT_VAR "/index.after\"; " \
  "FD=\"$" WS_ROOM_OUT_VAR "/drivers\"; AO=\"$" WS_ROOM_OUT_VAR "/add.out\"; " \
  "if [ ! -s \"$SL\" ]; then echo 'nothing is listed'; exit 90; fi; " \
  "G=$(" WS_GIT_WORD " rev-parse --absolute-git-dir) || exit 1; " \
@@ -9656,22 +9653,22 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "[ -s \"$M\" ] || { echo 'the message is empty'; exit 15; }; " \
  "if [ -n \"$O\" ]; then PA=\"-p $O\"; else PA=; fi; " \
  "N=$(" WS_GIT_WORD " commit-tree %s \"$TR\" $PA -F \"$M\") || exit 16; " \
- "if [ -e \"$I\" ]; then cp \"$I\" \"$XB\" || exit 17; NOI=; else NOI=1; fi; " \
  "xargs -0 env GIT_INDEX_FILE=\"$T\" " WS_GIT_WORD " --literal-pathspecs ls-files -s -z -- < \"$SL\" > \"$INF\" || exit 18; " \
  "Z=$(printf %%s \"$N\" | tr 0-9a-f 0); " \
  "if [ -s \"$SG\" ]; then xargs -0 -n 1 printf '0 '\"$Z\"'\\t%%s\\0' < \"$SG\" " \
  ">> \"$INF\" || exit 18; fi; " \
- "%s" \
- "( cd \"$W\" && GIT_WORK_TREE=\"$W\" " WS_GIT_WORD " update-index -z --index-info < \"$INF\" ) || exit 19; " \
- "cp \"$I\" \"$XA\" || exit 93; " \
  "IFS= read -r S < \"$M\"; if [ -n \"$O\" ]; then K=commit; else K='commit (initial)'; fi; " \
+ /* The user's index is taken as git takes it (index.lock), the new index is made beside it and only
+    put in its place once the branch has moved, as `git commit` does: a git or a shell that dies
+    at any step before leaves the index as it was, never staged without a commit. */ \
+ "if ! ( set -C; : > \"$I.lock\" ) 2>/dev/null; then echo 'another git is using your index (index.lock)'; exit 94; fi; " \
+ "NX=\"$I.xwpe-new\"; rm -f \"$NX\"; " \
+ "if [ -e \"$I\" ]; then cp \"$I\" \"$NX\" || { echo 'your index could not be copied'; rm -f \"$NX\" \"$I.lock\"; exit 93; }; fi; " \
  "%s" \
- "if ! " WS_GIT_WORD " update-ref -m \"$K: $S\" HEAD \"$N\" \"$O\"; then " \
- "( set -C; : > \"$I.lock\" ) 2>/dev/null || exit 94; " \
- "if [ -z \"$NOI\" ]; then cat \"$XB\" > \"$I.lock\" || { rm -f \"$I.lock\"; exit 94; }; fi; " \
- "if cmp -s \"$I\" \"$XA\"; then " \
- "if [ -n \"$NOI\" ]; then rm -f \"$I\" \"$I.lock\"; else mv \"$I.lock\" \"$I\"; fi; " \
- "else rm -f \"$I.lock\"; exit 94; fi; exit 20; fi; " \
+ "( cd \"$W\" && GIT_INDEX_FILE=\"$NX\" GIT_WORK_TREE=\"$W\" " WS_GIT_WORD " update-index -z --index-info < \"$INF\" ) || { rm -f \"$NX\" \"$I.lock\"; exit 19; }; " \
+ "%s" \
+ "if ! " WS_GIT_WORD " update-ref -m \"$K: $S\" HEAD \"$N\" \"$O\"; then rm -f \"$NX\" \"$I.lock\"; exit 20; fi; " \
+ "mv \"$NX\" \"$I\" || { echo 'the commit was made, but your index could not be replaced'; rm -f \"$NX\" \"$I.lock\"; exit 93; }; rm -f \"$I.lock\"; " \
  "echo tree=$TR; echo commit=$N"
 
 /* What the test seam runs inside the commit line: one more malformed entry for the index, a second
@@ -9775,14 +9772,8 @@ static void ws_commit_say_failure(FENSTER *f, const WsCommitMade *made)
   ws_say_notice(f, "[AI] nothing to commit: the listed files hold what HEAD holds.");
   return;
  }
- if (made->status == WS_COMMIT_EXIT_INDEX_STAGED)
-  ws_say_notice(f, "[AI] not committed. The listed files were left staged.");
- else if (made->status == WS_COMMIT_EXIT_INDEX_KEPT)
-  ws_say_notice(f, "[AI] not committed. Another git changed your index meanwhile, so the listed files were left staged.");
- else {
-  ws_say_start_notes(f);
-  ws_say_failed(f, "commit", "the changeset", made->reason);
- }
+ ws_say_start_notes(f);
+ ws_say_failed(f, "commit", "the changeset", made->reason);
 }
 
 /* The review's first key row: it says the review owns the keys, so the user

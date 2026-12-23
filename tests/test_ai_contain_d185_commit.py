@@ -443,12 +443,20 @@ def test_c_a_branch_moved_during_the_commit_is_refused(tmp_path):
 
 
 # @scenario SC-ai-contain-d185-c-index-other-git
-def test_c_an_index_another_git_changed_is_left(tmp_path):
+def test_c_a_second_git_cannot_write_the_index_while_the_commit_holds_it(tmp_path):
+    """The commit takes the index as git does (index.lock) before it makes the new index: a second git that
+    tries to add an entry meanwhile is refused by git itself, the branch another git moved is refused, and
+    the user's index is what it was."""
     ws = tmp_path / "ws"
     _repo(ws)
+    before = _head(ws, tmp_path)
+    index_before = (ws / ".git" / "index").read_bytes()
     shown, trace = _run_c(tmp_path, ws, RUN_EDIT, more={"XWPE_TEST_FAULT": "commit-fail-ref-index:1"})
-    assert "Another git changed your index meanwhile" in shown, shown
-    assert "other-git.txt" in _out(ws, tmp_path, "ls-files"), "the other git's entry is gone"
+    assert "not committed" in shown, shown
+    assert "other-git.txt" not in _out(ws, tmp_path, "ls-files"), "a second git wrote the index under the commit's hold"
+    assert (ws / ".git" / "index").read_bytes() == index_before, "the index is not the one before c"
+    assert not (ws / ".git" / "index.lock").exists(), "the commit left index.lock behind"
+    assert _head(ws, tmp_path) != before, "the branch the other git moved went back"
 
 
 # @scenario SC-ai-contain-d185-c-info-fails
