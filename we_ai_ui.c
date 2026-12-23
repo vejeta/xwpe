@@ -984,15 +984,15 @@ static int ai_pane_glyph_cols(const char *s, int col, int *cols)
  * What the user gets: a row is never cut between a letter and its accent, as
  * Left, Right and Backspace never step between them, so no row begins with
  * an accent that lost its letter.  The columns are those the painter draws
- * (the letter and each mark in a cell of its own), so the rows counted are
- * the rows shown.  A tab or a control byte is a unit of its own.
+ * (the letter and its marks in the cell or two cells of the letter), so the
+ * rows counted are the rows shown.  A tab or a control byte is a unit of its
+ * own.
  * Return: the bytes of the unit.
  */
 static int ai_pane_unit_cols(const char *s, int avail, int col, int *cols)
 {
  EUtf8Cluster cluster;
  WpeShownUnit shown;
- int at, step, step_cols;
 
  if ((unsigned char)*s < ' ' || avail < 1)
   return ai_pane_glyph_cols(s, col, cols);
@@ -1006,11 +1006,7 @@ static int ai_pane_unit_cols(const char *s, int avail, int col, int *cols)
   return shown.bytes;
  }
  (void)e_utf8_cluster_at((const unsigned char *)s, avail, &cluster);
- *cols = 0;
- for (at = 0; at < cluster.bytes; at += step) {
-  step = ai_pane_glyph_cols(s + at, col + *cols, &step_cols);
-  *cols += step_cols;
- }
+ *cols = cluster.cols;                       /* the letter and its marks share the cells the painter gives it */
  return cluster.bytes;
 }
 

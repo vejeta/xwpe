@@ -13,6 +13,8 @@ cluster in fewer cells than the wrap counted would leave a row short.
 
 Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_pane.py
 """
+import unicodedata
+
 import pytest
 from build_config import requires
 from wpe_driver import WpeSession, ALT, wait_screen
@@ -21,6 +23,7 @@ ACCENT = "\u0301"
 # A letter no frame piece, no bar and no row of the editor's own chrome is
 # drawn with, so every one of them on the screen is the reply's.
 LETTER = "z"
+COMPOSED = unicodedata.normalize("NFC", LETTER + ACCENT)
 CLUSTERS = 60
 REPLY = (LETTER + ACCENT) * CLUSTERS
 SOURCE = "int main(void){return 0;}\n"
@@ -49,11 +52,13 @@ def test_the_pane_wraps_by_cells_with_accents(tmp_path):
         s.key("a", delay=0.6)
         s.key("hi", delay=0.2)
         s.key("\r", delay=1.0)
-        assert wait_screen(s, LETTER, 20), "the reply never reached the pane"
+        # The screen reader composes a letter and its accent, so the cell
+        # holding them reads as one character.
+        assert wait_screen(s, COMPOSED, 20), "the reply never reached the pane"
         rows = s.display(drain=SETTLE_S)
         assert s.alive(), "wpe died opening the pane:\n%s" % "\n".join(rows)
     pane = _pane_rows(rows)
-    shown = sum(row.count(LETTER) for row in pane)
+    shown = sum(unicodedata.normalize("NFC", row).count(COMPOSED) for row in pane)
     assert shown == CLUSTERS, (
         "the pane draws %d of the %d letters of the reply:\n%s"
         % (shown, CLUSTERS, "\n".join(pane)))
