@@ -75,8 +75,8 @@ site|we_ai_ui.c|ai_chat_raise_pane|e_switch_window|1|M4|reached from ai_agent_fi
 site|we_ai_ui.c|ai_conv_start|e_switch_window|1|M4|reached from ai_plan_launch
 site|we_ai_ui.c|ai_edit_launch|e_switch_window|1|M4|reached from ai_edit_launch
 site|we_ai_ui.c|ai_messages_empty_for_run|e_rep_win_tree|1|M4|reached from ai_plan_finish
-site|we_ai_ui.c|ai_mp_close_box|e_close_view|1|M4|reached from ai_mp_listed
-site|we_ai_ui.c|ai_mp_paint|e_refresh|1|M4|reached from ai_mp_listed
+site|we_ai_ui.c|ai_mp_close_box|e_close_view|1|keep|the model picker takes its own box off the screen, from ai_mp_paint inside wpe_paint_owner_draws or from its own loop
+site|we_ai_ui.c|ai_mp_paint|e_refresh|1|keep|the model picker draws itself when the listing answers, inside wpe_paint_owner_draws: the picker is the box on the screen
 site|we_ai_ui.c|ai_plan_back_to_window|e_switch_window|1|M4|reached from ai_plan_finish
 site|we_ai_ui.c|ai_scroll_line_into_view|e_zlsplt|1|M4|reached from ai_ask_box_refresh
 site|we_ai_ui.c|ai_wait_box_body_paint|e_pr_str|1|keep|the waiting box's own body row, written inside wpe_paint_owner_draws by wpe_ai_wait_box_say and by the box's draw

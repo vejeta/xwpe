@@ -16659,10 +16659,14 @@ static void ai_mp_refresh(WpeBox *box)
 static void ai_mp_paint(ai_model_picker *p)
 {
  if (p->box.open == WPE_BOX_CLOSED) return;
+ /* The picker is the box on the screen: what it writes now, from its loop or
+    from the listing's answer, is the box's own drawing. */
+ wpe_paint_owner_draws(1);
  ai_mp_close_box(p);
  if (wpe_box_replace(&p->box) != WPE_BOX_DRAWN)
   wpe_ui_trace("model picker: no memory for its background");
  e_refresh();
+ wpe_paint_owner_draws(0);
 }
 
 /**
