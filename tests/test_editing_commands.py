@@ -17,7 +17,8 @@ import re
 
 import pytest
 
-from wpe_driver import WpeSession, ALT
+from build_config import requires
+from wpe_driver import WpeSession, ALT, wait_screen
 from edit_model.oracle import EditSession
 from edit_model import keymap
 
@@ -360,6 +361,75 @@ def test_a_marker_whose_line_is_deleted_stands_where_the_text_was(tmp_path):
 
 
 SHIFT_RIGHT = "\033[1;2C"
+
+BEAUTIFY_SEED = "int main(){\nint a=1;\nif(a){\nreturn 0;\n}\nreturn 1;\n}\n"
+BEAUTIFIED_LINE = "\t     int a=1;\n"           # what Beautify makes of the second line
+
+
+# @scenario SC-edit-model-28
+def test_a_marker_follows_its_text_through_beautify(tmp_path):
+    """Run > Beautify puts six blanks in front of the second line: marker 1,
+    set on its "a", stays on the "a"."""
+    from test_row_readers import _beautify, _saved_after
+    with WpeSession(str(tmp_path), BEAUTIFY_SEED, filename="t.c") as s:
+        s.key(DOWN, HOME, RIGHT, RIGHT, RIGHT, RIGHT, delay=0.2)    # on the a of "int a=1;"
+        s.key(CTRL_K, "1", delay=0.2)
+        _beautify(s)
+        _saved_after(s)
+        s.key(CTRL_O, "1", delay=0.4)
+        s.key("X", delay=0.4)
+        saved = s.saved_text(F2)
+        assert BEAUTIFIED_LINE.replace("int a", "int Xa") in saved, \
+            "marker 1 did not stay on the a through Beautify: %r" % saved
+
+
+# @scenario SC-edit-model-28
+@requires("enable-ai")
+def test_a_marker_follows_its_text_through_the_assistants_edit(tmp_path):
+    """The assistant's accepted edit puts two lines in above the marker's line:
+    marker 1, set on the c of the third line, stays on that c."""
+    orig = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\n"
+    new = "int x0;\nint x1;\n" + orig
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": new,
+           "XWPE_AI_TRACE": str(tmp_path / "e.trace")}
+    with WpeSession(str(tmp_path), orig, env_extra=env, filename="t.c") as s:
+        s.key(DOWN, DOWN, HOME, RIGHT, RIGHT, RIGHT, RIGHT, delay=0.2)   # on the c of "int c = 3;"
+        s.key(CTRL_K, "1", delay=0.2)
+        s.key(ALT.AI)
+        s.key("e")
+        s._drain(0.5)
+        s.key("put two lines first")
+        s.key("\r", delay=0.8)
+        assert wait_screen(s, "Proposed change 1/1"), "the edit was not shown"
+        s.key("y", delay=0.6)
+        s._drain(0.8)
+        s.key(CTRL_O, "1", delay=0.4)
+        s.key("X", delay=0.4)
+        saved = s.saved_text(F2)
+        assert saved == new.replace("int c", "int Xc", 1), \
+            "marker 1 stayed on its row through the assistant's edit: %r" % saved
+
+
+# @scenario SC-edit-model-28
+def test_a_marker_follows_its_text_when_a_line_wraps_without_a_new_line(tmp_path):
+    """Max. Columns 20: letters typed at the start of a line that has a
+    marker on its last word make the row wrap into two rows of one line.  The
+    marker stays on its character, not on its column of the first row."""
+    config = tmp_path / ".config" / "xwpe"
+    config.mkdir(parents=True)
+    (config / "xwperc").write_text("[General]\nMaxColumn : 20\n")
+    with WpeSession(str(tmp_path), "aaaa bbbb cccc\nsecond\n", filename="t.txt") as s:
+        s.key(HOME, delay=0.2)
+        for _ in range(10):
+            s.key(RIGHT, delay=0.05)                  # on the first c
+        s.key(CTRL_K, "1", delay=0.2)
+        s.key(HOME, delay=0.2)
+        s.key("x" * 13, delay=0.4)                    # 27 bytes: two rows of one line
+        s.key(CTRL_O, "1", delay=0.4)
+        s.key("X", delay=0.4)
+        saved = s.saved_text(F2)
+        assert saved == "xxxxxxxxxxxxxaaaa bbbb Xcccc\nsecond\n", \
+            "marker 1 left its character when the line wrapped: %r" % saved
 
 
 # @scenario SC-edit-model-28
