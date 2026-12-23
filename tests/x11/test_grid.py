@@ -97,9 +97,11 @@ SETTLE_S = 1.5
 @pytest.fixture
 def bare_display(gui_owner, tmp_path, request):
     """An X server with no window manager, for this row only.  The rows after
-    this one ask the suite's display again, not this one."""
+    this one ask the suite's display again, not this one.  It keeps its state
+    when its last client leaves: a server that starts itself again at that
+    moment refuses the editor that is just connecting."""
     display = owner_api.start_x_server(gui_owner, request, str(tmp_path),
-                                       SCREEN)
+                                       SCREEN, noreset=True)
     with serve_display(display):
         yield display
 
