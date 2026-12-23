@@ -3585,6 +3585,7 @@ EXTRA_DIST = \
   tests/test_edit_model_shrink.py \
   tests/test_edit_model_faults.py \
   tests/test_edit_model_move_bytes.py \
+  tests/test_edit_model_vai.py \
   tests/test_edit_model_followups.py \
   tests/test_edit_model_letters_kept.py \
   tests/test_edit_model_tab_indent.py \
