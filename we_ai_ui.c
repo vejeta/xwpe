@@ -24069,13 +24069,13 @@ static void host_end_line(char *line, size_t n, const char *why)
 }
 
 /* The words of an engine that was not started because a folder it was to be shown was replaced. */
-#define HOST_END_REPLACED_NOTHING ": nothing was run, "
+#define HOST_END_REPLACED_NOTHING ": the engine did not run, "
 #define HOST_END_REPLACED_THEN \
   " was replaced while the engine was being started. Start it again once nothing is changing that folder"
 #define HOST_END_REPLACED_PARTS 5
 
 /**
- * host_end_replaced_line - The line that says a folder was replaced and nothing was run.
+ * host_end_replaced_line - The line that says a folder was replaced and the engine did not run.
  * @line/@n: receive it; @folder: the folder.
  *
  * What the user gets: which folder was replaced, that the engine did not run, and what to do, whole at 40 and

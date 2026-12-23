@@ -20,7 +20,9 @@
 #     writev, pwrite, dprintf, vdprintf, fcntl or close or as the target of
 #     dup2 or dup3, and perror, psignal, err, errx, warn, warnx and their v forms.
 #  2. In xwpe-contain.c, execv is called only in helper_run_command, after the
-#     call of helper_command_streams.
+#     call of helper_command_streams, and in helper_become_program, the start of
+#     a hosted engine: that helper makes no streams (the engine keeps the three
+#     it was started with) and only becomes the program.
 #  3. In we_child.c, wpe_child_helper_stream_take( is called only by
 #     wpe_child_helper_stream_trace, and that one only by wpe_child_deliver:
 #     the stream is read at one place, at the end of a child, into the trace.
@@ -76,7 +78,7 @@ outside() {
 # exec_order FILE: an exec call that does not follow the streams' call in
 # helper_run_command, or that is made elsewhere.
 exec_order() {
-  outside "$1" '(^|[^a-z_])execv[a-z]*[[:space:]]*[(]' helper_run_command
+  outside "$1" '(^|[^a-z_])execv[a-z]*[[:space:]]*[(]' 'helper_run_command|helper_become_program'
   awk -v file="$1" '
     /^[[:space:]]*(\/\*|\/\/|\*([[:space:]\/]|$))/ { next }
     /^}/ { fn = ""; next }

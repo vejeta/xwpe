@@ -24,7 +24,7 @@
 we_fdloop.c|fd_line_byte|1|owner||one byte after poll said it will not wait; asked again after EINTR, EAGAIN goes back to poll
 we_read.c|read_all_bounded|1|owner||the files owner: retries, bounded, on a descriptor it opened itself
 we_child.c|wpe_child_hold_on_fd|1|child||a held start reads the helper's words when the loop says the channel is readable, within the start's own deadline, and asks again after EINTR
-we_child.c|wpe_child_hold_on_gate|1|loop|wpe_child_hold_gate|a test's gate fifo, opened non-blocking when the start is held and read when the loop says it is readable; the bytes are thrown away
+we_child.c|wpe_child_hold_on_gate|1|loop|wpe_test_hold_open|a test's gate fifo, opened non-blocking when the start is held and read when the loop says it is readable; the bytes are thrown away
 we_child.c|wpe_child_channel_status|1|child||the children's owner reads its supervision channel and retries on EINTR
 we_child.c|wpe_child_report_serve|1|child||the children's owner reads the helper's report records and retries on EINTR
 we_child.c|wpe_child_helper_stream_take|1|child||the children's owner reads the sandbox programs' stream (made private and non-blocking by wpe_child_keep_end) once the child ended, retries on EINTR, stops on "nothing" and at a fixed bound

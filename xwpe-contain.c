@@ -778,9 +778,9 @@ static int helper_first_changed(HelperPlaces *places)
  *
  * What the user gets: the engine starts as the very process bubblewrap and pasta wait for, with the
  * descriptors, environment and signals it would have had without the check, and no descriptor of a
- * folder.  Does not return.
+ * folder.  Return: only when the program could not be executed, the helper's exit status for that.
  */
-static void helper_become_program(HelperPlaces *places, char **argv)
+static int helper_become_program(HelperPlaces *places, char **argv)
 {
  int err;
 
@@ -789,7 +789,7 @@ static void helper_become_program(HelperPlaces *places, char **argv)
  execv(argv[0], argv);
  err = errno;
  helper_say_no_run(argv[0], err);
- _exit(WPE_CONTAIN_HELPER_EXEC_FAILED);
+ return WPE_CONTAIN_HELPER_EXEC_FAILED;
 }
 
 /**
@@ -953,7 +953,7 @@ int main(int argc, char **argv)
  if (changed >= 0)
   return helper_give_up_changed(&places, changed);
  if (places.exec_only)
-  helper_become_program(&places, argv + first);
+  return helper_become_program(&places, argv + first);
  /* An overlay's lower folder is held by the editor's watch until it says go: nothing is restricted
     and nothing is run before that. */
  if (places.hold && !helper_wait_go()) {

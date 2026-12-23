@@ -2,7 +2,7 @@
 
 The user's own host command (Alt-A g) is shown the folders the user listed to read.  The editor's test
 seam swaps one of them, at the exact point between the editor's judgement and the mount.  The engine
-never runs, and the pane says which folder was replaced, that nothing was run and to start again (never
+never runs, and the pane says which folder was replaced, that the engine did not run and to start again (never
 "exit 126", never only "session ended"), at 80 and at 40 columns.  Two ways end the start and both are
 read:
 
@@ -24,7 +24,7 @@ pytestmark = [requires("enable-ai"), requires("enable-ai-agent-host"), needs("fa
 SWAP_VARIABLE = "XWPE_AI_CONTAIN_SWAP"
 SWAP_PROFILE = "host-command"
 SWAP_FOLDER = "@folder"        # the seam's word for "an empty real folder instead of a link"
-NOTHING_RUN = "nothing was run, "
+NOTHING_RUN = "the engine did not run, "
 REPLACED = " was replaced while the engine was being started. Start it again once nothing is changing that folder"
 NEEDLES = [NOTHING_RUN, REPLACED]
 BY_MOUNT = "Can't mount on symlink destination"
