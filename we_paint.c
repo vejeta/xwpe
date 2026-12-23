@@ -651,7 +651,7 @@ unsigned long wpe_paint_user_events(void)
  */
 void wpe_paint_key_read(int c)
 {
- if (c == 0 || c == WPE_RESIZE || c == WPE_TOP_CHANGED)
+ if (c == 0 || c == WPE_RESIZE || c == WPE_TOP_CHANGED || c == WPE_KEYS_KEPT)
   return;
  paint_key_noted(c, 1);
 }
@@ -2967,8 +2967,7 @@ WpeWaitMark wpe_paint_wait_begin(void)
 }
 
 /**
- * wpe_paint_wait_notice - Did something happen during a display reader's wait
- * that the key loop must go round for?
+ * paint_wait_round - Must the key loop go round for what happened during a wait?
  * @before: the mark wpe_paint_wait_begin gave.
  *
  * What the user gets: the window they were in is back when a build ends, an
@@ -2981,7 +2980,7 @@ WpeWaitMark wpe_paint_wait_begin(void)
  * reader that is told cannot spin on an entry that stays kept.
  * Return: WPE_TOP_CHANGED, or 0.
  */
-int wpe_paint_wait_notice(const WpeWaitMark *before)
+static int paint_wait_round(const WpeWaitMark *before)
 {
  if (paint_depth != 0)
  {
@@ -3004,6 +3003,32 @@ int wpe_paint_wait_notice(const WpeWaitMark *before)
  {
   wpe_paint_trace("wait notice turn");
   return WPE_TOP_CHANGED;
+ }
+ return 0;
+}
+
+/**
+ * wpe_paint_wait_notice - Did something happen during a display reader's wait
+ * that ends it with no key from the display?
+ * @before: the mark wpe_paint_wait_begin gave.
+ *
+ * What the user gets: a key typed while a callback saved a file or changed a
+ * text is acted on at once.  A long work keeps the keys it finds typed, so the
+ * display has none left to report and the wait would go on until the next key.
+ * Any reader is told, a box's too: the key is the one it waits for.
+ * Return: WPE_TOP_CHANGED when the loop goes round (see paint_wait_round),
+ * WPE_KEYS_KEPT when a kept key can be read, or 0.
+ */
+int wpe_paint_wait_notice(const WpeWaitMark *before)
+{
+ int round = paint_wait_round(before);
+
+ if (round)
+  return round;
+ if (paint_hold_depth == 0 && wpe_paint_keys_kept() > 0)
+ {
+  wpe_paint_trace("wait notice kept key");
+  return WPE_KEYS_KEPT;
  }
  return 0;
 }

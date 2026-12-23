@@ -359,7 +359,7 @@ typedef struct
  unsigned long desk;    /* ... the requests that need no text window */
 } WpeWaitMark;
 WpeWaitMark wpe_paint_wait_begin(void);
-int  wpe_paint_wait_notice(const WpeWaitMark *before);   /* 0 or WPE_TOP_CHANGED */
+int  wpe_paint_wait_notice(const WpeWaitMark *before);   /* 0, WPE_TOP_CHANGED or WPE_KEYS_KEPT */
 /* How many boxes took the screen inside a callback, and inside a paint
    replay (the trace names each); a test holds that none did. */
 int  wpe_paint_modal_under_callback_count(void);

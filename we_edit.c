@@ -1679,6 +1679,8 @@ static void e_key_slow_test(void)
  *
  * Every box's read and the editor's key loop come through here, so a key
  * typed before a waiting box is never passed over for one typed after it.
+ * A key a long work kept while the display waited ends that wait
+ * (WPE_KEYS_KEPT) and is taken from the store in the next round.
  */
 static int e_key_wait(void)
 {
@@ -1693,7 +1695,7 @@ static int e_key_wait(void)
    wpe_paint_key_read(c);   /* a kept notice waits for a pause after this key */
    e_key_slow_test();
   }
- } while (e_click_drop(c));   /* the second click of one that closed a popup */
+ } while (c == WPE_KEYS_KEPT || e_click_drop(c));   /* the second click of one that closed a popup */
  return(c);
 }
 

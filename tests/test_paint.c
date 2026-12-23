@@ -1583,6 +1583,7 @@ static void test_u3_turn_work_is_kept_once_and_the_queue_is_bounded(void)
 static void test_u4_a_request_ends_a_wait_once(void)
 {
 	WpeWaitMark mark;
+	WpeTypedKey read;
 
 	reset();
 	trace_begin();
@@ -1601,6 +1602,10 @@ static void test_u4_a_request_ends_a_wait_once(void)
 	wpe_paint_at_turn(paint_letter, (void *)&B, "B at the turn");
 	wpe_paint_turn();
 	chk("a key first: B is still kept", wpe_paint_keys_kept(), 1);
+	mark = wpe_paint_wait_begin();
+	chk("the key kept ends the wait, for its reader",
+	    wpe_paint_wait_notice(&mark), WPE_KEYS_KEPT);
+	chk("the reader takes it", wpe_paint_keys_next(&read), 1);
 	mark = wpe_paint_wait_begin();
 	chk("kept and seen: no notice, nothing can spin on it", wpe_paint_wait_notice(&mark), 0);
 	turn_clean();
@@ -1638,6 +1643,34 @@ static void test_u4_a_request_ends_a_wait_once(void)
 	top_changes++;
 	chk("a new window on top still ends the wait", wpe_paint_wait_notice(&mark), WPE_TOP_CHANGED);
 	trace_end();
+}
+
+/* @scenario SC-lsp-turn-u4 */
+/* A callback that runs during a display's wait begins a long work (it saves a
+   file), and the work keeps the key it finds typed.  The display has no key
+   left to report, so the wait must end for the kept one, under a box too. */
+static void test_a_key_a_work_kept_during_a_wait_ends_it(void)
+{
+	WpeWaitMark mark;
+	WpeTypedKey read;
+
+	reset();
+	mark = wpe_paint_wait_begin();
+	script_add(WPE_TYPED_KEY, 'w', 0);
+	wpe_paint_keys_take_ahead();
+	chk("the wait ends for the kept key", wpe_paint_wait_notice(&mark), WPE_KEYS_KEPT);
+	chk("the reader finds it", wpe_paint_keys_next(&read), 1);
+	chk("it is the key typed", read.key, 'w');
+	mark = wpe_paint_wait_begin();
+	chk("read once, the next wait is not ended", wpe_paint_wait_notice(&mark), 0);
+
+	wpe_paint_modal_enter("a dialog");
+	mark = wpe_paint_wait_begin();
+	script_add(WPE_TYPED_KEY, 'y', 0);
+	wpe_paint_keys_take_ahead();
+	chk("a box's reader is told as well", wpe_paint_wait_notice(&mark), WPE_KEYS_KEPT);
+	chk("and takes the key", wpe_paint_keys_next(&read), 1);
+	wpe_paint_modal_leave();
 }
 
 /* @scenario SC-lsp-turn-u5 */
@@ -2448,7 +2481,7 @@ static void test_u19c_a_key_taken_without_waiting_starts_the_pause_again(void)
    nothing; also red when it notes every code. */
 static void test_u19d_a_key_the_editor_read_starts_the_pause_again(void)
 {
-	static const int not_typing[] = { 0, WPE_RESIZE, WPE_TOP_CHANGED };
+	static const int not_typing[] = { 0, WPE_RESIZE, WPE_TOP_CHANGED, WPE_KEYS_KEPT };
 	char say[LOG_MAX];
 	int i;
 
@@ -3619,6 +3652,7 @@ int main(void)
 	test_u2_paints_and_turn_work_run_in_the_order_asked();
 	test_u3_turn_work_is_kept_once_and_the_queue_is_bounded();
 	test_u4_a_request_ends_a_wait_once();
+	test_a_key_a_work_kept_during_a_wait_ends_it();
 	test_u5_a_box_under_a_callback_or_a_replay_is_counted();
 	test_u6_a_key_typed_before_the_turn_is_read_first();
 	test_u7_no_turn_work_inside_a_callback_or_loop_work();

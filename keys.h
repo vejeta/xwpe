@@ -279,6 +279,10 @@
    -- the same way WPE_RESIZE above is reported from the same waits.  What
    the loop fetched before the wait may no longer hold. */
 #define WPE_TOP_CHANGED WPE_KEY(2008)
+/* What a display's key wait returns when a key typed during it was kept by a
+   long work a callback ran: the one reader of keys (e_key_wait) takes the kept
+   key, so no loop ever sees this code. */
+#define WPE_KEYS_KEPT   WPE_KEY(2009)
 /* Synthetic action code: open the language-server (LSP) action menu.  Carried by
    the "LSP" entry on the editor's bottom shortcut bar (mouse-clickable), handled
    in e_prog_switch.  Not a keyboard key -- the Alt-Q prefix is the keyboard path. */
@@ -297,7 +301,7 @@
    They lie in the key space, so a typed character never has one of their
    numbers. */
 #define WPE_SYNTHETIC_FIRST WPE_SCROLL_UP
-#define WPE_SYNTHETIC_LAST  WPE_TOP_CHANGED
+#define WPE_SYNTHETIC_LAST  WPE_KEYS_KEPT
 
 /**
  * wpe_key_is_synthetic - Is this code one of the editor's own, not a key?
