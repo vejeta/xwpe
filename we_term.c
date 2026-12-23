@@ -2976,7 +2976,13 @@ static int e_t_next_typed_event(WpeKeyDecEvent *ev)
   return(e_t_next_looked_event(ev));
  if (e_t_read_turn(E_T_READ_NO_WAIT, ev))
   return(1);
- wpe_keydec_expire_now(&s_t_keydec);
+ /* A lone Esc typed before a question is dropped with the rest; a longer half
+    key (Esc [ , Esc O, half a letter) stays in the decoder until its own time
+    is up, or its other bytes, a few milliseconds behind, would be cut off. */
+ if (wpe_keydec_is_lone_esc(&s_t_keydec))
+  wpe_keydec_expire_now(&s_t_keydec);
+ else
+  wpe_keydec_expire(&s_t_keydec, e_t_clock());
  return(e_t_read_turn(E_T_READ_NO_WAIT, ev));
 }
 

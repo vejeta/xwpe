@@ -249,6 +249,27 @@ def test_a_key_typed_between_two_pastes_is_a_typed_key(tmp_path):
     assert erased == "ontwo\n", erased
 
 
+def test_a_key_that_comes_in_two_pieces_behind_a_paste_is_one_key(tmp_path):
+    """A Left arrow whose bytes come 5 ms apart right behind a paste's end is
+    one Left, not a "D" in the text; and the start mark of a second paste cut
+    the same way still opens a paste, whose text and line breaks go in as text
+    in one step."""
+    with WpeSession(str(tmp_path), "", filename="t.txt") as s:
+        s.key(PASTE_BEG + "one" + PASTE_END + "\x1b[", delay=0.005)
+        s.key("DX", delay=0.8)
+        s.save()
+        arrow = s.text()
+    (tmp_path / "second").mkdir()
+    with WpeSession(str(tmp_path / "second"), "", filename="t.txt") as s:
+        s.key(PASTE_BEG + "one" + PASTE_END + "\x1b[", delay=0.005)
+        s.key("200~two\nthree" + PASTE_END, delay=1.0)
+        s.key(CTRL_U, delay=0.8)
+        s.save()
+        undone = s.text()
+    assert arrow == "onXe\n", arrow
+    assert undone == "one\n", undone
+
+
 def test_an_end_mark_cut_in_two_still_ends_the_paste(tmp_path):
     """The end mark arrives in two reads a few milliseconds apart: the paste
     ends there, the Esc that begins it is not text, and the next letter typed

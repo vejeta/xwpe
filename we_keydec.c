@@ -945,6 +945,11 @@ int wpe_keydec_is_partial(const WpeKeyDec *d)
  return(d->state != KEYDEC_GROUND || d->lit_at > 0);
 }
 
+int wpe_keydec_is_lone_esc(const WpeKeyDec *d)
+{
+ return(d->state == KEYDEC_ESC);
+}
+
 /** The first bytes of an SGR mouse report (xterm 1006): CSI, then '<'. */
 #define KEYDEC_SGR_MOUSE_PREFIX "\033[<"
 #define KEYDEC_SGR_MOUSE_PREFIX_LEN 3

@@ -182,6 +182,13 @@ void wpe_keydec_put_back(WpeKeyDec *d, const WpeKeyDecEvent *ev);
 int wpe_keydec_is_partial(const WpeKeyDec *d);
 
 /**
+ * wpe_keydec_is_lone_esc - Is the half arrived key only an Esc so far?
+ * @d: the machine.
+ * Return: non-zero for Esc and nothing after it (not Esc [ , Esc O or Esc Esc).
+ */
+int wpe_keydec_is_lone_esc(const WpeKeyDec *d);
+
+/**
  * wpe_keydec_is_sgr_mouse_key - Is a terminal's mouse key capability the SGR one?
  * @capability: the string the terminal description gives for its mouse key.
  *
