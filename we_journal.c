@@ -126,6 +126,8 @@ int wpe_journal_owner_alive(unsigned long long pid, const WpeProcidStart *start,
  wpe_procid_boot(now, sizeof now);
  if (wpe_procid_other_boot(boot, now))
   return 0;
+ if (wpe_procid_other_world(boot, now))
+  return 1;                    /* its pid is a number of another pid namespace's table: it cannot be judged gone */
  if (pid > 0x7fffffffULL || !wpe_child_process_exists((long long)pid))
   return 0;
  wpe_procid_read((long)pid, &running);

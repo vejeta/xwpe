@@ -698,9 +698,33 @@ static void test_an_id_many_machines_share_is_no_id(void)
 	chk_true("32 digits with one that differs are an id", wpe_procid_machine_take("00000000000000000000000000000001", id, sizeof id) == 0);
 }
 
+/** test_a_pid_namespace_other_than_the_first_is_part_of_the_boot_word - Another namespace is a world of its own. */
+static void test_a_pid_namespace_other_than_the_first_is_part_of_the_boot_word(void)
+{
+	char tag[WPE_PROCID_BOOT_MAX];
+
+	wpe_procid_pidns_tag("pid:[4026531836]", tag, sizeof tag);
+	chk_true("the first namespace of the boot has no tag", tag[0] == '\0');
+	wpe_procid_pidns_tag("pid:[4026532001]", tag, sizeof tag);
+	chk_true("another one is its inode", strcmp(tag, "4026532001") == 0);
+	wpe_procid_pidns_tag("", tag, sizeof tag);
+	chk_true("no namespace has none", tag[0] == '\0');
+	wpe_procid_pidns_tag("net:[4026532001]", tag, sizeof tag);
+	chk_true("a name of another kind is none", tag[0] == '\0');
+	wpe_procid_pidns_tag("pid:[40x]", tag, sizeof tag);
+	chk_true("a name with no number is none", tag[0] == '\0');
+	chk("one boot, two worlds: the id is the same", wpe_procid_other_boot("0123/pid:[4026532001]", "0123"), 0);
+	chk("they are two worlds", wpe_procid_other_world("0123/pid:[4026532001]", "0123"), 1);
+	chk("the same world is one", wpe_procid_other_world("0123/pid:[4026532001]", "0123/pid:[4026532001]"), 0);
+	chk("two ids are two boots", wpe_procid_other_boot("0124/pid:[4026532001]", "0123"), 1);
+	chk("and not two worlds", wpe_procid_other_world("0124/pid:[4026532001]", "0123"), 0);
+	chk("a word that is no id is never another world", wpe_procid_other_world("-", "0123/pid:[1]"), 0);
+}
+
 int main(void)
 {
 	test_watchdog_case("test_procid (which process a pid is now): a step never finished", WATCHDOG_S);
+	test_a_pid_namespace_other_than_the_first_is_part_of_the_boot_word();
 	test_an_id_many_machines_share_is_no_id();
 	test_this_process_has_a_start_time();
 	test_a_pid_that_is_gone_has_no_start_time();

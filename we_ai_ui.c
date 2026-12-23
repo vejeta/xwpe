@@ -4158,6 +4158,10 @@ static void ai_contain_credential_once(FENSTER *f)
 {
  char line[AI_CONTAIN_NOTICE_MAX];
 
+ if (wpe_contain_env_refused_note_once(line, sizeof line)) {
+  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+  wpe_ai_trace("agent containment env note said");
+ }
  if (!wpe_contain_credential_note_once(ai_engine_in_use(), line, sizeof line))
   return;
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);

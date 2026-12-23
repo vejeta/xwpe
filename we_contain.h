@@ -474,6 +474,11 @@ int wpe_contain_home_note_once(int engine, char *buf, size_t n);
    Said once per session: 1 with the text in @buf, then 0.  The hosted command's AIHostRead keeps
    refusing such a place, so it has no note. */
 int wpe_contain_credential_note_once(int engine, char *buf, size_t n);
+/* The names the user listed in AIContainEnv or AIHostEnv that are of the class never given to a command
+   (what the loader, a shell or an interpreter reads to load or run code): the line says which, and why.
+   _note: 1 with the line in @buf when there is any; _note_once: the same, once per session, then 0. */
+int wpe_contain_env_refused_note(char *buf, size_t n);
+int wpe_contain_env_refused_note_once(char *buf, size_t n);
 /* The note for a program on the PATH that is a link out of its own folder tree (or into a settings or
    credential folder on the way): the command was not shown where it leads, and the note names that
    folder, the link, and the key to list it under (AIHostRead for the hosted command, AIContainRead

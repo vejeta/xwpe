@@ -402,8 +402,8 @@ static void procid_boot_from_system(char *out, size_t n)
   out[0] = '\0';
 }
 
-/** wpe_procid_boot - See we_procid.h. */
-void wpe_procid_boot(char *out, size_t n)
+/** procid_boot_id - The kernel's id of this boot alone (see wpe_procid_boot for the word a record keeps). */
+static void procid_boot_id(char *out, size_t n)
 {
  WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(PROCID_WHAT, WPE_PROCID_BOOT_MAX - 1);
  WpeReadOutcome o;
@@ -505,6 +505,48 @@ void wpe_procid_machine(char *out, size_t n)
   out[0] = '\0';
 }
 
+/* The kernel names the first pid namespace of a boot by this inode, always (PROC_PID_INIT_INO). */
+#define PROCID_PIDNS_PREFIX     "pid:["
+#define PROCID_PIDNS_INITIAL    4026531836ULL
+#define PROCID_WORLD_SEP        '/'
+
+/** wpe_procid_pidns_tag - See we_procid.h. */
+void wpe_procid_pidns_tag(const char *ns, char *out, size_t n)
+{
+ unsigned long long ino;
+ const char *digits;
+ char *end;
+
+ if (n == 0)
+  return;
+ out[0] = '\0';
+ if (strncmp(ns, PROCID_PIDNS_PREFIX, strlen(PROCID_PIDNS_PREFIX)) != 0)
+  return;
+ digits = ns + strlen(PROCID_PIDNS_PREFIX);
+ ino = strtoull(digits, &end, PROCID_DECIMAL_BASE);
+ if (end == digits || *end != ']' || ino == PROCID_PIDNS_INITIAL)
+  return;
+ (void)wpe_fmt_shown(out, n, "%llu", ino);
+}
+
+/** wpe_procid_boot - See we_procid.h. */
+void wpe_procid_boot(char *out, size_t n)
+{
+ char ns[WPE_PROCID_BOOT_MAX], tag[WPE_PROCID_BOOT_MAX];
+ size_t len;
+
+ procid_boot_id(out, n);
+ len = strlen(out);
+ if (len == 0 || strcmp(out, WPE_PROCID_NO_BOOT) == 0)
+  return;
+ wpe_procid_namespace(ns, sizeof ns);
+ wpe_procid_pidns_tag(ns, tag, sizeof tag);
+ if (tag[0] == '\0' || len + 1 + strlen(ns) >= n)
+  return;
+ out[len] = PROCID_WORLD_SEP;
+ memcpy(out + len + 1, ns, strlen(ns) + 1);
+}
+
 /** wpe_procid_namespace - See we_procid.h. */
 void wpe_procid_namespace(char *out, size_t n)
 {
@@ -528,8 +570,23 @@ static int procid_boot_word_is_id(const char *word)
  return word[0] != '\0' && strcmp(word, WPE_PROCID_NO_BOOT) != 0;
 }
 
+/** procid_id_len - The length of the boot id at the start of a boot word (the rest, after the separator, is the world). */
+static size_t procid_id_len(const char *word)
+{
+ return strcspn(word, "/");
+}
+
 /** wpe_procid_other_boot - See we_procid.h. */
 int wpe_procid_other_boot(const char *recorded, const char *now)
 {
- return procid_boot_word_is_id(recorded) && procid_boot_word_is_id(now) && strcmp(recorded, now) != 0;
+ size_t a = procid_id_len(recorded), b = procid_id_len(now);
+
+ return procid_boot_word_is_id(recorded) && procid_boot_word_is_id(now) && (a != b || strncmp(recorded, now, a) != 0);
+}
+
+/** wpe_procid_other_world - See we_procid.h. */
+int wpe_procid_other_world(const char *recorded, const char *now)
+{
+ return procid_boot_word_is_id(recorded) && procid_boot_word_is_id(now) && !wpe_procid_other_boot(recorded, now) &&
+        strcmp(recorded, now) != 0;
 }

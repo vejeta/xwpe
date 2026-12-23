@@ -40,6 +40,7 @@
 #include "we_platform.h"
 #include "we_seen.h"
 #include "we_startplan.h"
+#include "we_procid.h"
 #include "we_testseam.h"
 #include "we_treedrop.h"
 #include "we_contain.h"
@@ -253,12 +254,26 @@ static const char *const contain_toolchain_names[] = {
    loader, the C library or a shell run code, or open files, that the user did not choose.  It is the class
    glibc itself ignores in a set-user-ID program (its unsafe-variable list), reduced to what loads code or
    files by name: the loader's whole families (LD_*, GLIBC_* such as GLIBC_TUNABLES, DYLD_* on macOS) and the
-   names the library reads for modules, locales and message catalogs; and the shells' start-up files. */
+   names the library reads for modules, locales and message catalogs; the shells' start-up files and the
+   variables a shell expands as code; and the options variables with which an interpreter loads a module,
+   an agent or a start-up file.  Three kinds, one row each:
+     loader and C library: LD_*, GLIBC_*, DYLD_*, GCONV_PATH, LOCPATH, NLSPATH;
+     shells: BASH_ENV, ENV (bash and ksh start-up file), SHELLOPTS (turns tracing on) and PS4 (expanded as
+       code when tracing is on), PROMPT_COMMAND (run before each prompt of a shell on a terminal),
+       ZDOTDIR (the folder of zsh's start-up files), BASH_FUNC_* (functions bash takes from the environment);
+     interpreters: PYTHONSTARTUP, PERL5OPT (-M), RUBYOPT (-r), NODE_OPTIONS (--require),
+       JAVA_TOOL_OPTIONS, _JAVA_OPTIONS and JDK_JAVA_OPTIONS (-javaagent).
+   Passed on purpose, because they name data or folders the sandbox already shows and no code runs by itself:
+   INPUTRC (key bindings only), BASHOPTS (switches of behaviour), and the search paths of the toolchains
+   (PYTHONPATH, PERL5LIB, RUBYLIB, NODE_PATH, CLASSPATH), which only find code inside the folders of the view,
+   as PATH does. */
 static const char *const contain_loader_prefixes[] = {
- "LD_", "GLIBC_", "DYLD_", NULL
+ "LD_", "GLIBC_", "DYLD_", "BASH_FUNC_", NULL
 };
 static const char *const contain_loader_names[] = {
- "GCONV_PATH", "LOCPATH", "NLSPATH", "BASH_ENV", "ENV", NULL
+ "GCONV_PATH", "LOCPATH", "NLSPATH", "BASH_ENV", "ENV", "SHELLOPTS", "PS4", "PROMPT_COMMAND", "ZDOTDIR",
+ "PYTHONSTARTUP", "PERL5OPT", "RUBYOPT", "NODE_OPTIONS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
+ "JDK_JAVA_OPTIONS", NULL
 };
 
 /* The variables that choose which config files the user's git reads: a git
@@ -12280,6 +12295,69 @@ static void contain_credential_note_text(const WpeContainView *v, char *buf, siz
   buf[0] = '\0';
 }
 
+#define CONTAIN_ENV_NOTE_HEAD "[AI] not given to the command: "
+#define CONTAIN_ENV_NOTE_TAIL " (what the loader, a shell or an interpreter reads to load or run code: no list gives it)."
+#define CONTAIN_ENV_NOTE_NAMES 6        /* the names a pane line holds; the rest are counted */
+#define CONTAIN_ENV_NOTE_MORE " and %zu more"
+
+/**
+ * contain_env_refused_add - Add to @t the names of the list @csv that the class refuses.
+ * @csv: a list the user wrote (AIContainEnv or AIHostEnv); @t: the line; @count: the names so far.
+ * LD_LIBRARY_PATH is the one name of the class a list may keep.
+ */
+static void contain_env_refused_add(const char *csv, WpeFmtText *t, size_t *count)
+{
+ const char *c = csv;
+ char tok[CONTAIN_VARNAME_LIMIT];
+ int rc;
+
+ while (c && (rc = contain_word_next(&c, tok, sizeof tok)) != CONTAIN_WORD_END) {
+  if (rc != CONTAIN_WORD_READ || !contain_name_loads_code(tok) || strcmp(tok, CONTAIN_LOADER_PATH) == 0)
+   continue;
+  if (*count < CONTAIN_ENV_NOTE_NAMES)
+   wpe_fmt_add(t, "%s%s", *count ? CONTAIN_PROBE_SEP : "", tok);
+  (*count)++;
+ }
+}
+
+/**
+ * wpe_contain_env_refused_note - The line that says which names of the user's own lists are not given.
+ * @buf, @n: receive it.  Return: 1 when a name the user listed is of the class that is never given, else 0.
+ *
+ * What the user gets: AIContainEnv or AIHostEnv naming GLIBC_TUNABLES, PERL5OPT and the like is not silent:
+ * the pane and the command line of a lane say at the start which names were left out, and why.
+ */
+int wpe_contain_env_refused_note(char *buf, size_t n)
+{
+ WpeFmtText t;
+ size_t count = 0;
+
+ buf[0] = '\0';
+ wpe_fmt_begin_shown(&t, buf, n);
+ wpe_fmt_add(&t, "%s", CONTAIN_ENV_NOTE_HEAD);
+ contain_env_refused_add(contain_names_in_force(WPE_CONTAIN_ENV_KEEP, contain_keep_names), &t, &count);
+ contain_env_refused_add(contain_names_in_force(WPE_CONTAIN_ENV_HOST, contain_host_names), &t, &count);
+ if (count > CONTAIN_ENV_NOTE_NAMES)
+  wpe_fmt_add(&t, CONTAIN_ENV_NOTE_MORE, count - CONTAIN_ENV_NOTE_NAMES);
+ wpe_fmt_add(&t, "%s", CONTAIN_ENV_NOTE_TAIL);
+ if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED || count == 0) {
+  buf[0] = '\0';
+  return 0;
+ }
+ return 1;
+}
+
+static int contain_env_refused_said;   /* the note about listed names left out was said in this session */
+
+/** wpe_contain_env_refused_note_once - See we_contain.h. */
+int wpe_contain_env_refused_note_once(char *buf, size_t n)
+{
+ if (contain_env_refused_said || !wpe_contain_env_refused_note(buf, n))
+  return 0;
+ contain_env_refused_said = 1;
+ return 1;
+}
+
 /** wpe_contain_credential_note_once - See we_contain.h. */
 int wpe_contain_credential_note_once(int engine, char *buf, size_t n)
 {
@@ -13853,13 +13931,20 @@ static int contain_journal_seq;                /* makes each run's journal name 
  */
 int wpe_contain_journal_path(const char *prefix, char *out, size_t n)
 {
- char dir[WPE_PATH_SIZE], name[48];
+ char dir[WPE_PATH_SIZE], name[64], ns[WPE_PROCID_BOOT_MAX], tag[WPE_PROCID_BOOT_MAX], world[WPE_PROCID_BOOT_MAX];
 
  if (!contain_state[0] || wpe_path_join(dir, sizeof dir, contain_state, CONTAIN_WATCH_SUB) != 0)
   return -1;
  if (wpe_write_record_folder(dir) != 0)
   return -1;
- if (WPE_FMT_WHOLE(name, "%s%ld-%d", prefix, (long)getpid(), ++contain_journal_seq) != WPE_FMT_OK)
+ wpe_procid_namespace(ns, sizeof ns);
+ wpe_procid_pidns_tag(ns, tag, sizeof tag);
+ if (tag[0] && WPE_FMT_WHOLE(world, ".%s", tag) != WPE_FMT_OK)
+  return -1;
+ if (!tag[0])
+  world[0] = '\0';
+ /* two editors of two pid namespaces that share this folder can have one pid: the namespace is in the name */
+ if (WPE_FMT_WHOLE(name, "%s%ld%s-%d", prefix, (long)getpid(), world, ++contain_journal_seq) != WPE_FMT_OK)
   return -1;
  return wpe_path_join(out, n, dir, name);
 }

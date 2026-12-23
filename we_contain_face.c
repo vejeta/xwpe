@@ -720,6 +720,8 @@ static void face_credential_note(const WpeContainLane *lane)
 
  if (wpe_contain_lane_credential_note(lane, line, sizeof line))
   face_say(line);
+ if (wpe_contain_env_refused_note(line, sizeof line))
+  face_say(line);                    /* a name of the user's list that is never given is told, by its name */
 }
 
 /**

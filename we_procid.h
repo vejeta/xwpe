@@ -74,8 +74,18 @@ int  wpe_procid_same_start(const WpeProcidStart *recorded, const WpeProcidStart 
 void wpe_procid_boot(char *out, size_t n);
 
 /* Are two boot words the ids of two different boots?  1 only for two real ids that differ;
-   "" and WPE_PROCID_NO_BOOT never say "different". */
+   "" and WPE_PROCID_NO_BOOT never say "different".  A boot word is the id and, in a pid namespace other
+   than the first of the boot, a slash and that namespace's name ("<id>/pid:[4026532001]"): only the id is
+   compared here. */
 int  wpe_procid_other_boot(const char *recorded, const char *now);
+
+/* Are two boot words of one boot but of two pid namespaces?  1 then: the pid in a record of another
+   namespace is a number of another table, so nothing of the table may judge that editor gone. */
+int  wpe_procid_other_world(const char *recorded, const char *now);
+
+/* The inode of a pid namespace's name ("pid:[4026532001]" gives "4026532001") as a tag for a file name; "" for
+   the first namespace of the boot, for no namespace and for a name that is not one.  @out: @n bytes. */
+void wpe_procid_pidns_tag(const char *ns, char *out, size_t n);
 
 /* The id of this machine, the same on every boot of it: /etc/machine-id on Linux.  "" where the system gives
    none or it cannot be read (the machine then "cannot be told", and nothing may be judged gone by it).  Two

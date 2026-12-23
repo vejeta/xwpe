@@ -121,7 +121,13 @@ def test_a_variable_the_sandbox_sets_for_git_cannot_be_given_and_a_plain_one_can
 
 
 LOADS_CODE = ["GLIBC_TUNABLES=glibc.malloc.check=3", "GCONV_PATH=/tmp/x", "LD_DEBUG=all", "LD_BIND_NOW=1",
-              "LOCPATH=/tmp/x", "NLSPATH=/tmp/x", "BASH_ENV=/tmp/x", "ENV=/tmp/x", "DYLD_INSERT_LIBRARIES=/x.dylib"]
+              "LOCPATH=/tmp/x", "NLSPATH=/tmp/x", "BASH_ENV=/tmp/x", "ENV=/tmp/x", "DYLD_INSERT_LIBRARIES=/x.dylib",
+              "SHELLOPTS=xtrace", "PS4=$(id)", "PROMPT_COMMAND=id", "ZDOTDIR=/tmp/x", "BASH_FUNC_f%%=() { id; }",
+              "PYTHONSTARTUP=/tmp/x.py", "PERL5OPT=-Mx", "RUBYOPT=-rx", "NODE_OPTIONS=--require=x",
+              "JAVA_TOOL_OPTIONS=-javaagent:x.jar", "_JAVA_OPTIONS=-javaagent:x.jar",
+              "JDK_JAVA_OPTIONS=-javaagent:x.jar"]
+PASSED_ON_PURPOSE = ["INPUTRC=/tmp/x", "BASHOPTS=extglob", "PYTHONPATH=/tmp/x", "PERL5LIB=/tmp/x", "RUBYLIB=/tmp/x",
+                     "NODE_PATH=/tmp/x", "CLASSPATH=/tmp/x"]
 
 
 # @scenario SC-ai-contain-face-env-loader
@@ -145,6 +151,26 @@ def test_a_lane_may_not_give_a_name_the_loader_or_the_c_library_reads_to_load_co
     assert refused.returncode == EXIT_USAGE, (given, refused.stderr)
     assert "--env " + given.split("=")[0] in refused.stderr and "cannot be given" in refused.stderr, refused.stderr
     assert not ran.exists()
+
+
+# @scenario SC-ai-contain-face-env-loader
+def test_a_listed_name_that_is_never_given_is_told_at_the_start_by_its_name(face, workspace):
+    env = {"XWPE_AI_CONTAIN_ENV": "GOCACHE,GLIBC_TUNABLES,PERL5OPT,LD_LIBRARY_PATH", "GLIBC_TUNABLES": "x"}
+    told = face(["--workspace", str(workspace), "--", "/bin/true"], env=env)
+    assert told.returncode == 0, told.stderr
+    assert "not given to the command: GLIBC_TUNABLES, PERL5OPT" in told.stderr, told.stderr
+    assert "GOCACHE" not in told.stderr and "LD_LIBRARY_PATH" not in told.stderr, told.stderr
+    quiet = face(["--workspace", str(workspace), "--", "/bin/true"], env={"XWPE_AI_CONTAIN_ENV": "GOCACHE"})
+    assert "not given to the command" not in quiet.stderr, quiet.stderr
+
+
+# @scenario SC-ai-contain-face-env-loader
+def test_the_names_that_only_find_code_in_the_shown_folders_pass_on_purpose(face, workspace):
+    """Search paths and switches name data or folders of the view and run nothing by themselves."""
+    for given in PASSED_ON_PURPOSE:
+        name, value = given.split("=", 1)
+        done = face(["--workspace", str(workspace), "--env", given, "--", "/bin/sh", "-c", 'echo "[$%s]"' % name])
+        assert done.returncode == 0 and done.stdout == "[%s]\n" % value, (given, done.stdout, done.stderr)
 
 
 # @scenario SC-ai-contain-face-env

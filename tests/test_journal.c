@@ -218,6 +218,19 @@ static void test_the_owner_is_alive_by_pid_start_and_boot(void)
 	chk("a pid with another start time is not", wpe_journal_owner_alive((unsigned long long)getpid(), &other_start, boot), !PROCID_EXPECT_START);
 	/* Another boot is another process wherever the system gives a boot id; where it gives none, the start decides. */
 	chk("another boot is not", wpe_journal_owner_alive((unsigned long long)getpid(), &start, "another-boot"), !procid_expect_boot_is_id());
+	if (procid_expect_boot_is_id()) {
+		char other_ns[WPE_JOURNAL_BOOT_MAX], other_boot[WPE_JOURNAL_BOOT_MAX], id[WPE_JOURNAL_BOOT_MAX];
+
+		/* A record of another pid namespace of this boot: its pid is a number of another table. */
+		snprintf(id, sizeof id, "%.*s", (int)strcspn(boot, "/"), boot);
+		snprintf(other_ns, sizeof other_ns, "%s/pid:[4026599999]", id);
+		snprintf(other_boot, sizeof other_boot, "another-boot/pid:[4026599999]");
+		chk("a record of another pid namespace of this boot is not judged gone, whatever its pid",
+		    wpe_journal_owner_alive(NO_SUCH_PID, &start, other_ns), 1);
+		chk("it is not another boot", wpe_journal_owner_other_boot(other_ns), 0);
+		chk("another boot's record is gone, whatever its namespace", wpe_journal_owner_alive((unsigned long long)getpid(), &start, other_boot), 0);
+		chk("and it is another boot", wpe_journal_owner_other_boot(other_boot), 1);
+	}
 	wpe_journal_owner_put(line, sizeof line);
 	snprintf(text, sizeof text, "XWPE-JOURNAL room 1\n%s\n", line);
 	chk_true("the owner line is the head's second line", wpe_journal_head(text, kind, sizeof kind, &version, &pid, &st2, b2, sizeof b2));
