@@ -26126,7 +26126,7 @@ static int e_ai_menu_new_session(FENSTER *f)
  }
  wpe_ai_session_reset(f);
  ai_taint_drop_task();              /* the task state of an ended run goes with the conversation */
- ai_taint_use_chat();
+ ai_taint_follow_session();         /* the state of THIS window's folder, not of the one last used */
  wpe_ai_taint_begin(NULL);          /* what the chat read is no longer in the conversation it holds (a live engine keeps its own) */
  wpe_ai_session_set_read(NULL);
  wpe_ai_flash(f, " AI conversation cleared for this workspace");

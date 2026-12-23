@@ -12237,8 +12237,11 @@ void wpe_ai_session_reset(FENSTER *f)
  ws_grants_clear();                      /* a granted folder lasts as long as the conversation */
  wpe_ai_resume_id_take(&e_ai_resume_session, NULL);
  wpe_ai_resume_id_take(&e_ai_last_session_id, NULL);
- if (ws_session_place(f, leaf, sizeof leaf, place, sizeof place) == 0)
+ memset(sess_place, 0, sizeof sess_place);
+ if (ws_session_place(f, leaf, sizeof leaf, place, sizeof place) == 0) {
   wpe_write_own_remove(WPE_OWN_STATE, WS_SESSION_SUB, leaf);
+  (void)WPE_FMT_SHOWN(sess_place, "%s", place);    /* the conversation in memory is this window's, now empty */
+ }
  wpe_ai_trace("session reset");
 }
 

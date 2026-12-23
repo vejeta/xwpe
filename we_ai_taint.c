@@ -200,6 +200,32 @@ static int taint_join_dir(const char *dir, const char *rel, char *out, size_t n)
 
 static void taint_read_line(const char *text, TaintLine *line);
 
+/** The brackets of a command line a cd can be followed through (more is a line not read whole). */
+#define TAINT_NEST 8
+
+/**
+ * taint_command_is_shell - Is the command that starts at word @from of @line a shell?
+ * Only a shell gives its -c a line to read: for any other program (wget -c 'U -O X') the word is just a word.  Words
+ * that only prepare the command (env, exec, NAME=value) are passed over.
+ */
+static int taint_command_is_shell(const TaintLine *line, int from)
+{
+ static const char *const shells[] = { "sh", "bash", "dash", "zsh", "ksh", NULL };
+ int i, k;
+
+ for (i = from; i < line->n; i++) {
+  const char *word = line->w[i].text, *base;
+
+  if (!strcmp(word, "env") || !strcmp(word, "exec") || strchr(word, '=')) continue;
+  base = strrchr(word, '/');
+  base = base ? base + 1 : word;
+  for (k = 0; shells[k]; k++)
+   if (!strcmp(base, shells[k])) return 1;
+  return 0;
+ }
+ return 0;
+}
+
 /** taint_is_c_option - Is @word the option that gives a shell its line: -c, or a bundle that ends in it (-lc, -ec, -xc)? */
 static int taint_is_c_option(const char *word)
 {
@@ -244,8 +270,9 @@ static void taint_read_inner(const char *inner, TaintLine *line)
 static void taint_read_line(const char *text, TaintLine *line)
 {
  const char *p = text;
- char dir[TAINT_PATH_MAX], outer_dir[TAINT_PATH_MAX];
- int out_next = 0, tee = 0, cd_next = 0, dir_unknown = 0, outer_unknown = 0, inside = 0;
+ char dir[TAINT_PATH_MAX], outer_dir[TAINT_NEST][TAINT_PATH_MAX];
+ int out_next = 0, tee = 0, cd_next = 0, dir_unknown = 0, inside = 0, cmd_start = 0;
+ int outer_unknown[TAINT_NEST] = { 0 };
 
  memset(line, 0, sizeof *line);
  memset(dir, 0, sizeof dir);
@@ -253,11 +280,13 @@ static void taint_read_line(const char *text, TaintLine *line)
  while (p && *p && line->n < TAINT_WORDS_MAX) {
   TaintWord *w = &line->w[line->n];
   char buf[TAINT_PATH_MAX], next[TAINT_PATH_MAX];
+  const char *start;
 
   if (*p == '\n') {                                 /* a line break ends a command as a semicolon does */
    line->seq = 1;
    tee = 0;
    cd_next = 0;
+   cmd_start = line->n;
    p++;
    continue;
   }
@@ -270,26 +299,31 @@ static void taint_read_line(const char *text, TaintLine *line)
    continue;
   }
   if (strchr(TAINT_SHELL_OPERATORS, *p)) {          /* a new command begins: tee and cd no longer apply */
-   if (*p == '(') {                                 /* a cd inside the brackets ends with them */
-    (void)WPE_FMT_SHOWN(outer_dir, "%s", dir);
-    outer_unknown = dir_unknown;
-    inside++;
+   if (*p == '(' && inside < TAINT_NEST) {          /* a cd inside the brackets ends with them */
+    (void)WPE_FMT_SHOWN(outer_dir[inside], "%s", dir);
+    outer_unknown[inside++] = dir_unknown;
+   } else if (*p == '(') {
+    line->bad = 1;                                  /* brackets nested deeper than this reading follows */
    } else if (*p == ')' && inside > 0) {
-    (void)WPE_FMT_SHOWN(dir, "%s", outer_dir);
-    dir_unknown = outer_unknown;
     inside--;
+    (void)WPE_FMT_SHOWN(dir, "%s", outer_dir[inside]);
+    dir_unknown = outer_unknown[inside];
    }
    tee = 0;
    cd_next = 0;
+   cmd_start = line->n;
    p++;
    continue;
   }
+  start = p;
   if (!taint_read_word(&p, buf, line)) {            /* a word too long to keep: the line is not read whole */
    line->bad = 1;
    continue;
   }
-  if (!buf[0]) continue;
-  if (line->n > 0 && taint_is_c_option(line->w[line->n - 1].text) && strpbrk(buf, " \t;|&<>$`")) {
+  if (!buf[0] && p == start) continue;
+  if (buf[0] && *p == '>' && strspn(buf, "0123456789") == strlen(buf)) continue;   /* the 2 of 2>/dev/null */
+  if (buf[0] && line->n > 0 && taint_is_c_option(line->w[line->n - 1].text) && strpbrk(buf, " \t;|&<>$`") &&
+      taint_command_is_shell(line, cmd_start)) {
    taint_read_inner(buf, line);               /* sh -c 'LINE': the words of LINE are the command's words */
    continue;
   }
@@ -347,7 +381,7 @@ static int taint_named_files(const char *text, TaintFile *out, int max, int *mor
   unsigned long long hash;
   int seen = 0;
 
-  if (w->output || w->text[0] == '-' || w->dir_unknown) continue;
+  if (w->output || !w->text[0] || w->text[0] == '-' || w->dir_unknown) continue;
   if (!taint_join_dir(w->dir, w->text, path, sizeof path) || !taint_file_hash(path, &hash)) continue;
   for (j = 0; j < n; j++)
    if (!strcmp(out[j].abs, path)) seen = 1;
@@ -776,6 +810,7 @@ static int taint_download_typed(const char *command)
  for (i = 1; i < line->n;) {
   const char *w = line->w[i].text;
 
+  if (strpbrk(w, " \t")) goto done;                       /* a word that holds a blank may hold a second command line's words */
   if (taint_listed(values, w)) {
    const char *value = i + 1 < line->n ? line->w[i + 1].text : "";
 
