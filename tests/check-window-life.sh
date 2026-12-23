@@ -102,7 +102,8 @@ we_wind.c:E_OPT_SEC_BOX.f
 we_prog.c:ERunView.mf
 we_pmsg.c:g_held.window
 we_prog.c:g_msg_press.f
-we_write.c:WriteSource.f'
+we_write.c:WriteSource.f
+we_write.c:WriteEndWatch.f'
 
 ALLOWED_WALKS='we_ai_ui.c:ai_edit_launch
 we_ai_ui.c:ai_plan_back_to_window
@@ -235,7 +236,7 @@ holder_class() {
       printf 'synchronous dialog lifetime\n' ;;
     we_menue.c:WpeMainmenuBox.f|we_menue.c:WpeSubmenuBox.f)
       printf 'synchronous menu lifetime\n' ;;
-    we_write.c:WriteSource.f)
+    we_write.c:WriteSource.f|we_write.c:WriteEndWatch.f)
       printf 'one synchronous write operation\n' ;;
     we_mouse.c:EScrollDrag.f|we_mouse.c:EWinDrag.f|we_mouse.c:ESelectFollow.f|we_prog.c:ERunView.mf)
       printf 'synchronous loop lifetime\n' ;;
