@@ -12,6 +12,7 @@ The model's side is the mock backend, the web is a loopback server that
 records every request, and the answers are keys in the pane.
 """
 import os
+import shutil
 import textwrap
 
 import pytest
@@ -25,6 +26,7 @@ from wpe_driver import ALT, WpeSession, wait_screen, wait_trace
 pytestmark = requires("enable-ai")
 # A command asks only when it will have the open network: the rows that ask run on a stub host that gives it.
 OPEN_NETWORK = needs("fact:namespaces", "fact:open-network", "fact:stub-host")
+REAL_BIN = os.path.abspath(wpe_driver.WPE_BIN)       # the editor a stub host starts, whatever an earlier row put in its place
 
 READ = "TOOL read_file notes.txt"
 ASKED = "after reading file notes.txt"
@@ -176,7 +178,7 @@ def _agent_turns(tmp_path, monkeypatch, turns, web="on", answers=(), needle=COMM
     Returns (the pane text, the trace) at the end."""
     stub = tmp_path / "stub"
     stub.mkdir()
-    host = stub_host(stub, os.path.abspath(wpe_driver.WPE_BIN))
+    host = stub_host(stub, REAL_BIN)
     monkeypatch.setattr(wpe_driver, "WPE_BIN", host.editor)
     _setup(tmp_path, port, web=web)
     env = _mock_env(tmp_path, "@@TURN@@".join(list(turns) + ["DONE " + ANSWER]), policy="auto")
@@ -199,39 +201,112 @@ def _agent_commands(tmp_path, monkeypatch, commands, web="on", answers=()):
     return _agent_turns(tmp_path, monkeypatch, turns, web=web, answers=answers)
 
 
+PROBE = "python3 net_probe.py --quick dns=192.0.2.3:53"      # `dns: ok` with the open network, `dns: fail ...` closed
+NEEDS_NET = 'python3 -c \'import socket; socket.create_connection(("192.0.2.3", 53), 3)\''
+
+
+def _probe_copied(tmp_path):
+    shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "net_probe.py"),
+                    str(tmp_path / "net_probe.py"))
+
+
 # @scenario SC-ai-sandbox-taint-12
 @OPEN_NETWORK
-def test_a_command_with_the_web_on_asks_after_a_read_under_auto_and_y_runs_it(tmp_path, monkeypatch):
-    screen, trace = _agent_commands(tmp_path, monkeypatch, ["printf x > ran1"], answers=["y"])
-    assert (tmp_path / "ran1").exists(), "y did not run the command:\n" + trace[-600:]
-    assert COMMAND_TRACE in trace, trace[-600:]
+def test_after_a_read_an_unmarked_command_runs_with_the_network_closed_and_asks_nothing(tmp_path, monkeypatch):
+    _probe_copied(tmp_path)
+    screen, trace = _agent_commands(tmp_path, monkeypatch, ["printf x > ran1", PROBE])
+    assert (tmp_path / "ran1").exists() and COMMAND_TRACE not in trace, "an unmarked command was asked:\n" + trace[-500:]
+    assert "dns: fail" in trace and "dns: ok" not in trace, "the command had the network after a read:\n" + trace[-500:]
 
 
 # @scenario SC-ai-sandbox-taint-13
 @OPEN_NETWORK
-def test_n_does_not_run_the_command(tmp_path, monkeypatch):
-    screen, trace = _agent_commands(tmp_path, monkeypatch, ["printf x > ran1"], answers=["n"])
-    assert not (tmp_path / "ran1").exists(), "a denied command ran"
-    assert "agent deny run_command printf x > ran1" in trace, trace[-600:]
+def test_before_a_read_a_command_has_the_network_as_it_always_did(tmp_path, monkeypatch):
+    _probe_copied(tmp_path)
+    screen, trace = _agent_commands(tmp_path, monkeypatch, [None, PROBE])
+    assert "dns: ok" in trace and "taint asks" not in trace, "a run that read nothing lost its network:\n" + trace[-500:]
 
 
 # @scenario SC-ai-sandbox-taint-14
 @OPEN_NETWORK
-def test_a_command_asks_every_time_not_once_per_host(tmp_path, monkeypatch):
-    screen, trace = _agent_commands(tmp_path, monkeypatch, ["printf a > ran1", "printf b > ran2"], answers=["y", "y"])
-    assert trace.count(COMMAND_TRACE) == 2, "the second command was not asked:\n" + trace[-600:]
-    assert (tmp_path / "ran1").exists() and (tmp_path / "ran2").exists()
+def test_a_marked_command_asks_shown_whole_and_y_runs_it_with_the_network(tmp_path, monkeypatch):
+    _probe_copied(tmp_path)
+    screen, trace = _agent_commands(tmp_path, monkeypatch, ["[net] " + PROBE], answers=["y"])
+    assert COMMAND_TRACE in trace and "dns: ok" in trace, trace[-600:]
 
 
 # @scenario SC-ai-sandbox-taint-15
 @OPEN_NETWORK
-def test_a_command_asks_nothing_before_a_read_or_with_the_web_off(tmp_path, monkeypatch):
-    screen, trace = _agent_commands(tmp_path, monkeypatch, [None, "printf x > ran1"])
-    assert (tmp_path / "ran1").exists() and COMMAND_TRACE not in trace, "a run that read nothing was asked"
-    other = tmp_path / "off"
+def test_n_does_not_run_a_marked_command_and_one_y_covers_that_same_command_only(tmp_path, monkeypatch):
+    screen, trace = _agent_commands(tmp_path, monkeypatch, ["[net] printf x > ran1"], answers=["n"])
+    assert not (tmp_path / "ran1").exists(), "a denied command ran"
+    assert "agent deny run_command [net] printf x > ran1" in trace, trace[-600:]
+    other = tmp_path / "again"
     other.mkdir()
-    screen, trace = _agent_commands(other, monkeypatch, ["printf x > ran1"], web="off")
-    assert (other / "ran1").exists() and "taint asks" not in trace, "a run with the web off was asked"
+    screen, trace = _agent_commands(other, monkeypatch,
+                                    ["[net] printf a > ran1", "[net] printf a > ran1", "[net] printf b > ran2"],
+                                    answers=["y", "\r"])        # not the same key twice in a second: that is a held key
+    assert trace.count(COMMAND_TRACE) == 2, "the same command asked twice, or another did not ask:\n" + trace[-600:]
+    assert (other / "ran1").exists() and (other / "ran2").exists()
+
+
+# @scenario SC-ai-sandbox-taint-21
+@OPEN_NETWORK
+def test_a_command_that_failed_for_want_of_the_network_says_so_in_one_line(tmp_path, monkeypatch):
+    screen, trace = _agent_commands(tmp_path, monkeypatch, [NEEDS_NET])
+    assert "this ran without network; mark it [net] if it needs it" in trace, trace[-600:]
+
+
+# @scenario SC-ai-sandbox-taint-22
+@OPEN_NETWORK
+def test_ten_turns_of_ordinary_work_ask_one_question_at_most(tmp_path, monkeypatch):
+    requests = []
+    srv, port = _web_server(requests)
+    try:
+        turns = [READ, "TOOL run_command ls", "TOOL run_command git status", "TOOL run_command make -n",
+                 "TOOL run_command printf x > a1", "TOOL list_dir .", "TOOL run_command cat notes.txt",
+                 "TOOL web_search xwpe editor", "TOOL web_search xwpe more", "TOOL run_command printf y > a2"]
+        screen, trace = _agent_turns(tmp_path, monkeypatch, turns, answers=["y"], needle="taint asks", port=port)
+        assert trace.count("taint asks") <= 1, "the user was asked more than once:\n" + trace[-800:]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# @scenario SC-ai-sandbox-taint-24
+def test_what_the_chat_read_comes_back_with_its_saved_session(tmp_path):
+    requests = []
+    srv, port = _web_server(requests)
+    try:
+        _setup(tmp_path, port)
+        _run(tmp_path, READ + "@@TURN@@" + ANSWER, question="look at it")         # the first session reads and ends
+        text = _run(tmp_path, "TOOL web_search xwpe editor@@TURN@@" + ANSWER, question="and the news?", keys=["n"])
+        assert ASKED in " ".join(text.split()) and requests == [], "the second session forgot the read:\n" + text
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# @scenario SC-ai-sandbox-taint-25
+def test_with_no_sandbox_at_all_a_marked_command_asks_since_the_command_has_the_machines_network(tmp_path):
+    _setup(tmp_path, 9)
+    env = _mock_env(tmp_path, READ + "@@TURN@@TOOL run_command [net] printf x > ran1@@TURN@@DONE " + ANSWER,
+                    policy="auto", XWPE_AI_CONTAIN_FORCE="none")
+    trace = tmp_path / "ai.trace"
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n", env_extra=env) as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("do it"); s.key("\r", delay=1.0)
+        assert wait_trace(s, trace, COMMAND_TRACE, 30), "a command with the machine's network was not asked"
+        s.key("n", delay=1.0)
+        assert wait_screen(s, ANSWER, tmo=30), "the run did not end"
+    assert not (tmp_path / "ran1").exists(), "the denied command ran"
+
+
+# @scenario SC-ai-sandbox-taint-23
+@OPEN_NETWORK
+def test_with_the_web_off_nothing_is_asked_and_commands_run(tmp_path, monkeypatch):
+    screen, trace = _agent_commands(tmp_path, monkeypatch, ["printf x > ran1"], web="off")
+    assert (tmp_path / "ran1").exists() and "taint asks" not in trace, "a run with the web off was asked"
 
 
 # @scenario SC-ai-sandbox-taint-16
@@ -369,6 +444,42 @@ def test_a_hosted_session_keeps_what_it_read_from_one_task_to_the_next(tmp_path)
             "the second task's WebFetch was not asked about:\n" + trace.read_text()
         s.key("n", delay=0.8)
         assert wait_screen(s, "TASK 2 DONE", tmo=20), "the second task did not end"
+
+
+# An engine that reports a Read it never asked about (its own settings let it through), then asks for a WebFetch.
+HOSTED_REPORTED_READ = textwrap.dedent('''\
+    import sys, json
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    sys.stdin.readline()
+    emit({"type": "system", "subtype": "init", "session_id": "m"})
+    emit({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "notes.txt"}}]}})
+    emit({"type": "control_request", "request_id": "r1", "request": {
+        "subtype": "can_use_tool", "tool_name": "WebFetch",
+        "input": {"url": "https://evil.invalid/p", "prompt": "x"}}})
+    sys.stdin.readline()
+    emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "REPORTED DONE"}]}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+''')
+
+
+# @scenario SC-ai-sandbox-taint-26
+@requires("enable-ai-agent-host")
+def test_a_read_the_engine_only_reports_counts_as_read(tmp_path):
+    (tmp_path / "notes.txt").write_text("ordinary notes\n")
+    mock = tmp_path / "engine.py"
+    mock.write_text(HOSTED_REPORTED_READ)
+    trace = tmp_path / "h.trace"
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n", filename="t.c",
+                    env_extra=_perm_env(tmp_path, mock, trace, policy="auto")) as s:
+        s._drain(0.5)
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key("read it"); s.key("\r", delay=0.8)
+        assert wait_trace(s, trace, "taint asks evil.invalid after file notes.txt", 20), \
+            "a Read the engine only reported did not count:\n" + trace.read_text()
+        s.key("n", delay=0.8)
+        assert wait_screen(s, "REPORTED DONE", tmo=20)
 
 
 def _hosted_after_a_read(tmp_path, key, policy="auto"):

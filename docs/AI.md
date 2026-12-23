@@ -459,11 +459,15 @@ case, without the web's own port, with or without a closing `/`), a
 conversation that read nothing, or the web switched off asks nothing; another
 page of a typed host is asked (the hosted engine's `WebFetch` and `WebSearch`
 are asked the same way). What a command printed counts as read; a file that is
-not there does not. A **command** the assistant chose that will run with the
-internet open (web access on), the editor's own and the engine's Bash, asks
-every time after a read, at every dial (`run a command that can reach the
-internet, after reading ...; y runs this one`); a command you typed yourself,
-or one with no network, asks nothing here. The chat can ask
+not there does not. **Commands** do not ask one by one: before a read a command
+runs as it did; after a read the editor's own `run_command` runs with the
+network *closed*, without a question, so `make`, `git status` and `ls` never
+ask. A command that needs the network is marked `[net]` by the model (as git
+work is `[git]`): that one asks, shown whole, and one `y` covers that same
+command for the conversation; a command that fails for want of the network
+tells the model so in one line, so `npm install` asks once. The engine's Bash,
+which cannot be closed command by command, asks when its session started with
+the open network, and one `y` covers the same command. The chat can ask
 its notice because a question is waiting for an answer; an agent task runs on
 its own, so there an unanswered switch counts as off rather than prompting
 mid-task. A backend that browses for itself is reached two ways, because the

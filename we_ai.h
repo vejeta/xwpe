@@ -357,7 +357,9 @@ char *wpe_ai_shell_quote_dup(const char *src);
  * could not be started (nothing runs, @done never comes). */
 typedef struct wpe_ai_capture wpe_ai_capture;
 typedef void (*wpe_ai_captured_fn)(char *result, int status, int timed_out, void *ud);
-wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int with_git,
+/* @with_net: the command has the network the web switch gives (the open one with the switch on); 0 closes it, as it
+   is when the switch is off. */
+wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int with_git, int with_net,
                                           wpe_ai_captured_fn done, void *ud);
 /* Esc or the task's end: the command is ended, @done never comes. */
 void  wpe_ai_capture_cancel(wpe_ai_capture *c);
@@ -1063,6 +1065,10 @@ int   wpe_ai_session_dropped(void);
    else AGENTS.md) yet; the chat says it once per session.  Cleared with the
    session. */
 int   wpe_ai_session_project_announced(void);
+/* What the chat had read ("file notes.txt"), kept with its saved conversation and given back with it; NULL for
+   nothing.  Never an allowed host or command. */
+const char *wpe_ai_session_read(void);
+void  wpe_ai_session_set_read(const char *source);
 void  wpe_ai_session_mark_project_announced(void);
 /* Whether a chat turn of this session has answered with a tool line yet: from
    that turn on the chat acts on the repository and, under the default scope,

@@ -1298,11 +1298,11 @@ wpe_ai_capture *wpe_ai_capture_start_hook(const char *cmd, int timeout_s, wpe_ai
  return ai_capture_start(cmd, timeout_s, done, ud, &wpe_contain_hook);
 }
 
-wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int with_git,
+wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int with_git, int with_net,
                                           wpe_ai_captured_fn done, void *ud)
 {
- /* the web switch opens the network of the command, behind the blackholes */
- int web = wpe_ai_web_state() == WPE_AI_WEB_ON;
+ /* the web switch opens the network of the command, behind the blackholes, unless the caller closes it */
+ int web = with_net && wpe_ai_web_state() == WPE_AI_WEB_ON;
 
  if (with_git && web)
   return ai_capture_start(cmd, timeout_s, done, ud, &wpe_contain_tool_web_git);

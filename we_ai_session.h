@@ -37,7 +37,10 @@ typedef struct {
  int               n;                               /* turns */
  wpe_ai_turn_role *role;
  char            **content;
+ char             *read;                            /* what the conversation had read, or NULL */
 } ws_session_in;
+/* The most a saved "read" holds, with its end: a source the editor writes is shorter. */
+#define WPE_AI_SESSION_READ_MAX 200
 
 /* Why a file is not used; WS_SESSION_OK when it is. */
 typedef enum {

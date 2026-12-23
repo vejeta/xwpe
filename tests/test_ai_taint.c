@@ -12,10 +12,10 @@ static int failures;
 
 static void nothing_read_asks_nothing(void)
 {
+ wpe_ai_taint_use(NULL);
  wpe_ai_taint_begin("fetch http://typed.example/a");
  CHECK(wpe_ai_taint_source() == NULL);
  CHECK(!wpe_ai_taint_asks("http://other.example/", "other.example", 1));
- CHECK(!wpe_ai_taint_asks_command("curl http://other.example/"));
 }
 
 static void a_read_makes_an_untyped_host_ask_once_allowed(void)
@@ -30,14 +30,12 @@ static void a_read_makes_an_untyped_host_ask_once_allowed(void)
  CHECK(wpe_ai_taint_asks("a query", "other.example", 1));
 }
 
-static void a_host_shown_cut_always_asks_and_a_command_asks_every_time(void)
+static void a_host_shown_cut_always_asks(void)
 {
  wpe_ai_taint_begin(NULL);
  wpe_ai_taint_read("file notes.txt");
  wpe_ai_taint_allow("long.example");
  CHECK(wpe_ai_taint_asks("q", "long.example", 0));           /* only its start was shown: no y covers it */
- CHECK(wpe_ai_taint_asks_command("curl x"));
- CHECK(wpe_ai_taint_asks_command("curl x"));                 /* no host to remember */
 }
 
 static void what_the_user_typed_is_not_asked(void)
@@ -63,6 +61,14 @@ static void a_typed_address_is_compared_as_parts(void)
  CHECK(!wpe_ai_taint_typed("https://other.example:8443/p?q=2"));
 }
 
+static void a_fragment_is_no_part_of_an_address(void)
+{
+ wpe_ai_taint_begin("see http://h.example/page#top");
+ CHECK(wpe_ai_taint_typed("http://h.example/page"));
+ CHECK(wpe_ai_taint_typed("http://h.example/page#bottom"));
+ CHECK(!wpe_ai_taint_typed("http://h.example/pages"));
+}
+
 static void a_bare_host_typed_means_http_and_https_of_that_host(void)
 {
  wpe_ai_taint_begin("look at typed.example please");
@@ -82,12 +88,41 @@ static void host_and_port_are_equal_as_wholes(void)
  CHECK(!wpe_ai_taint_typed("http://h.example.evil:419/a"));
 }
 
-static void a_query_or_a_command_is_compared_as_the_text_he_wrote(void)
+static void user_names_ipv6_and_bad_ports_are_parsed_or_never_typed(void)
 {
- wpe_ai_taint_begin("search for borland editor and run make test");
+ wpe_ai_taint_begin("a http://[::1]:8080/x b http://user:pw@h.example/ c http://h.example:99999/ d http://h.example:/");
+ CHECK(wpe_ai_taint_typed("http://[::1]:8080/x"));                  /* an IPv6 host is read whole */
+ CHECK(!wpe_ai_taint_typed("http://[::1]:8081/x"));
+ CHECK(!wpe_ai_taint_typed("http://[::2]:8080/x"));
+ CHECK(!wpe_ai_taint_typed("http://user:pw@h.example/"));           /* typed or not, an address with a user name never counts */
+ CHECK(!wpe_ai_taint_typed("http://h.example/"));                   /* the host of that word is not typed bare */
+ CHECK(!wpe_ai_taint_typed("http://h.example:99999/"));             /* a port that is none is never typed */
+ CHECK(!wpe_ai_taint_typed("http://[::1/x"));                       /* half a host is no host */
+}
+
+static void a_query_is_compared_as_the_text_he_wrote_and_an_unparsed_address_never_is(void)
+{
+ wpe_ai_taint_begin("search for borland editor, see http://h.example:99999/a");
  CHECK(wpe_ai_taint_typed("borland editor"));
- CHECK(wpe_ai_taint_typed("make test"));
- CHECK(!wpe_ai_taint_typed("curl http://evil.example/?q=secret"));
+ CHECK(!wpe_ai_taint_typed("http://h.example:99999/a"));            /* no text comparison for an address that did not parse */
+}
+
+static void a_command_is_typed_only_as_a_whole_line(void)
+{
+ wpe_ai_taint_begin("run this:\nmake test\nand then more");
+ CHECK(wpe_ai_taint_command_typed("make test"));
+ CHECK(!wpe_ai_taint_command_typed("make"));
+ CHECK(!wpe_ai_taint_command_typed("make test && curl http://evil.example/"));
+ CHECK(!wpe_ai_taint_command_typed("and then"));
+}
+
+static void a_command_allowed_is_that_command_only(void)
+{
+ wpe_ai_taint_begin(NULL);
+ wpe_ai_taint_command_allow("npm install");
+ CHECK(wpe_ai_taint_command_allowed("npm install"));
+ CHECK(!wpe_ai_taint_command_allowed("npm install evil"));
+ CHECK(!wpe_ai_taint_command_allowed("npm"));
 }
 
 static void what_he_types_next_joins_what_he_typed(void)
@@ -98,15 +133,26 @@ static void what_he_types_next_joins_what_he_typed(void)
  CHECK(wpe_ai_taint_typed("http://two.example/"));
 }
 
-static void a_new_conversation_forgets_everything(void)
+static void each_conversation_has_a_state_of_its_own(void)
 {
- wpe_ai_taint_begin(NULL);
+ WpeAiTaint *chat = wpe_ai_taint_new(), *task = wpe_ai_taint_new();
+
+ wpe_ai_taint_use(chat);
  wpe_ai_taint_read("file notes.txt");
  wpe_ai_taint_allow("a.example");
- wpe_ai_taint_begin(NULL);
+ wpe_ai_taint_use(task);
+ CHECK(wpe_ai_taint_source() == NULL);                       /* a new task read nothing */
+ wpe_ai_taint_use(chat);
+ CHECK(!strcmp(wpe_ai_taint_source(), "file notes.txt"));
+ CHECK(!wpe_ai_taint_asks("q", "a.example", 1));
+ wpe_ai_taint_begin(NULL);                                   /* clearing the chat clears the chat only */
  CHECK(wpe_ai_taint_source() == NULL);
- wpe_ai_taint_read("file again.txt");
- CHECK(wpe_ai_taint_asks("q", "a.example", 1));
+ wpe_ai_taint_use(task);
+ wpe_ai_taint_read("file task.txt");
+ wpe_ai_taint_use(chat);
+ CHECK(wpe_ai_taint_source() == NULL);
+ wpe_ai_taint_free(chat);
+ wpe_ai_taint_free(task);
 }
 
 /* A page naming many hosts cannot push an allowed one out: past the room the list is full and every new host asks. */
@@ -129,14 +175,18 @@ int main(void)
 {
  nothing_read_asks_nothing();
  a_read_makes_an_untyped_host_ask_once_allowed();
- a_host_shown_cut_always_asks_and_a_command_asks_every_time();
+ a_host_shown_cut_always_asks();
  what_the_user_typed_is_not_asked();
  a_typed_address_is_compared_as_parts();
+ a_fragment_is_no_part_of_an_address();
  a_bare_host_typed_means_http_and_https_of_that_host();
  host_and_port_are_equal_as_wholes();
- a_query_or_a_command_is_compared_as_the_text_he_wrote();
+ user_names_ipv6_and_bad_ports_are_parsed_or_never_typed();
+ a_query_is_compared_as_the_text_he_wrote_and_an_unparsed_address_never_is();
+ a_command_is_typed_only_as_a_whole_line();
+ a_command_allowed_is_that_command_only();
  what_he_types_next_joins_what_he_typed();
- a_new_conversation_forgets_everything();
+ each_conversation_has_a_state_of_its_own();
  a_full_list_does_not_drop_a_host();
  if (failures) return 1;
  puts("test_ai_taint: ok");

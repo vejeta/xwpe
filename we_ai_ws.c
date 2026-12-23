@@ -11802,7 +11802,21 @@ static struct {
                                 line: the chat now acts on the repository       */
  int    dropped;             /* messages dropped from the front of the store
                                 since the session was cleared or loaded         */
+ char  *read;                /* what the chat had read ("file notes.txt"), kept with it, or NULL */
 } sess;
+
+/** wpe_ai_session_read - See we_ai.h. */
+const char *wpe_ai_session_read(void)
+{
+ return sess.read;
+}
+
+/** wpe_ai_session_set_read - See we_ai.h. */
+void wpe_ai_session_set_read(const char *source)
+{
+ free(sess.read);
+ sess.read = source && *source ? ws_strdup(source) : NULL;
+}
 
 /* How many messages the saved session keeps; what a turn sends of them is
    bounded by bytes (wpe_ai_session_window), not by this count. */
@@ -11819,6 +11833,7 @@ static void sess_free(void)
  sess.dropped = 0;
  sess.project_announced = 0;
  sess.tool_turn_opened = 0;
+ free(sess.read); sess.read = NULL;
 }
 
 /**
@@ -12104,6 +12119,7 @@ static void ws_session_take(const ws_session_in *in)
  wpe_ai_resume_id_take(&e_ai_resume_session, in->id);
  if (e_ai_resume_session) sess.cli = ws_strdup(e_ai_resume_session);
  for (i = 0; i < in->n; i++) wpe_ai_session_append(in->role[i], in->content[i]);
+ wpe_ai_session_set_read(in->read);
 }
 
 /**
@@ -12151,6 +12167,7 @@ static struct json_object *ws_session_json(const char *place)
 
  json_object_object_add(o, "cli_session", json_object_new_string(sess.cli ? sess.cli : ""));
  json_object_object_add(o, "place", json_object_new_string(place));
+ if (sess.read) json_object_object_add(o, "read", json_object_new_string(sess.read));
  for (i = 0; i < sess.n; i++) {
   struct json_object *m = json_object_new_object();
   json_object_object_add(m, "role", json_object_new_string(wpe_ai_turn_role_name(sess.role[i])));

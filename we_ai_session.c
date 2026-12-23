@@ -106,6 +106,31 @@ static ws_session_verdict session_take_id(struct json_object *top, ws_session_in
 }
 
 /**
+ * session_take_read - Keep what the file says the conversation had read.
+ * @top: the file's object; @out: receives it.
+ * Return: WS_SESSION_OK; a "read" that is no string, or longer than a source the editor writes, is not the
+ * editor's and refuses the file like any other forged field.
+ *
+ * Only the first source is kept, never an allowed host or command: a file nobody but the editor wrote could
+ * otherwise allow a host before the user said so.  A forged one can only make the conversation more careful.
+ */
+static ws_session_verdict session_take_read(struct json_object *top, ws_session_in *out)
+{
+ struct json_object *v;
+ const char *s;
+
+ if (!json_object_object_get_ex(top, "read", &v))
+  return WS_SESSION_OK;
+ if (!json_object_is_type(v, json_type_string))
+  return WS_SESSION_BAD_CONTENT;
+ s = json_object_get_string(v);
+ if (strlen(s) >= WPE_AI_SESSION_READ_MAX)
+  return WS_SESSION_BAD_CONTENT;
+ out->read = strdup(s);
+ return out->read ? WS_SESSION_OK : WS_SESSION_NO_MEMORY;
+}
+
+/**
  * session_check_place - Is the file kept for the place the caller is resuming?
  * @top: the file's object; @place: the caller's project file or folder.
  * Return: WS_SESSION_OK, or WS_SESSION_WRONG_PLACE.
@@ -191,6 +216,7 @@ void ws_session_in_free(ws_session_in *in)
   free(in->content[i]);
  free(in->role);
  free(in->content);
+ free(in->read);
  memset(in, 0, sizeof *in);
 }
 
@@ -219,6 +245,8 @@ ws_session_verdict ws_session_parse(const char *json, const char *place, ws_sess
   return WS_SESSION_NOT_JSON;
  }
  v = session_check_place(top, place);
+ if (v == WS_SESSION_OK)
+  v = session_take_read(top, out);
  if (v == WS_SESSION_OK)
   v = session_take_id(top, out);
  if (v == WS_SESSION_OK)

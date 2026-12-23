@@ -2444,15 +2444,21 @@ Changes
   once per host and not once per request.  It applies to the chat, the agent
   and the hosted engine's WebFetch and WebSearch (the plan has no web tool).
   The chat and a hosted session are one conversation across their tasks until
-  Clear conversation or the session's end.  A URL or query you typed yourself
+  Clear conversation (the chat's, which comes back with its saved session) or
+  the session's end; each task of the agent starts from nothing.  A URL or query you typed yourself
   (an address written another way, such as another case or without the web's
   own port, counts as the same; another page of that host does not), a
   conversation that read nothing and a run with web access off ask nothing.
-  A command the assistant chose that will run with the internet open, the
-  editor's own and the engine's Bash alike, asks the same way after a read,
-  every time and at every dial, since a command has no host to trust.  What a
-  command printed counts as read, and a file that is not there does not.  A
-  host too long to be shown whole is marked as cut and is asked again each time.
+  Commands do not ask one by one: before a read they run as they did; after a
+  read the assistant's own commands run with the network closed and without a
+  question, so make, git status and ls never ask.  A command that needs the
+  network is marked [net] by the model, as git work is [git]: it asks, shown
+  whole, and one y covers that same command for the conversation.  A command
+  that fails for want of the network tells the model so in one line.  The
+  engine's Bash, which cannot be closed command by command, asks when its
+  session started with the open network.  What a command printed counts as
+  read, and a file that is not there does not.  A host too long to be shown
+  whole is marked as cut and is asked again each time.
 
 * New `install.sh` at the top of the source tree: `sh install.sh` finds your
   package manager (apt, dnf, zypper, pacman, Homebrew, pkg, pkg_add or pkgin),

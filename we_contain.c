@@ -10615,6 +10615,8 @@ int wpe_contain_net_open(const WpeContainProfile *p)
  WpeContainSystem sys;
 
  wpe_contain_system(&sys);
+ if (!contain_in_namespaces(p, &sys))        /* no sandbox of its own (forced none, or only the lock): the command has the machine's network */
+  return p->net == WPE_CONTAIN_NET_OPEN;
  return contain_network_in_force(p, &sys, &d) == WPE_CONTAIN_NET_OPEN;
 }
 
