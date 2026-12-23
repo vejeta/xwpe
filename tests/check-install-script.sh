@@ -53,7 +53,10 @@ work_dir install-script 2
 S=$WORK
 FAILS=0
 STUB=$S/stub
-TOOLS="sed dirname getconf cat ln"
+# The programs the run's PATH holds besides the stand-ins.  printf is one: the ksh of OpenBSD has no
+# printf of its own (the log said "printf: not found" in every row), so a PATH without it ends install.sh
+# at its first line of output.
+TOOLS="sed dirname getconf cat ln printf"
 
 # write_stub - The one stand-in program every name links to.  uname and id
 # answer from the environment; the others append "name [arg] [arg]" to
@@ -572,6 +575,20 @@ scan_script() {
 row_static() {
   rs_found=$(scan_script "$INSTALL")
   [ -z "$rs_found" ] || fail static "install.sh holds: $rs_found"
+  rs_missing=$(missing_path_tools "$INSTALL")
+  [ -z "$rs_missing" ] || fail static "install.sh runs $rs_missing, which a shell that does not have it built in finds on no PATH of the rows: add it to TOOLS"
+}
+
+# missing_path_tools FILE - The programs FILE runs by name, as a command word, that some shell has no
+# built-in for (OpenBSD's ksh has no printf) and that are not in TOOLS, so the PATH of a row, which
+# holds nothing else, cannot find them there.  A Linux shell has them all built in and says nothing.
+missing_path_tools() {
+  for mp_name in printf expr tr head tail sort uniq wc cut grep awk mktemp date sleep basename env rm mkdir cp mv chmod; do
+    case " $TOOLS " in (*" $mp_name "*) continue ;; esac
+    if grep -qE "(^|[|;&(\`]|[$]\\()[[:space:]]*$mp_name([[:space:]]|\$)" "$1"; then
+      printf '%s ' "$mp_name"
+    fi
+  done
 }
 
 # canary_scan - The scanner names each planted offence and no clean line.
