@@ -42,7 +42,10 @@ def _command_key(xwpe, modern):
 
 
 def _asked(folder):
-    return _wait(lambda: "startcmd ask debug/gdb" in _trace(folder), ASK_WAIT_S)
+    # "startcmd ask" is written before the box is drawn, and a key that comes
+    # before it is on the screen is dropped; the second line says it is there.
+    return _wait(lambda: "startcmd ask debug/gdb" in _trace(folder)
+                 and "ask Command from" in _trace(folder), ASK_WAIT_S)
 
 
 def _answered(folder, what):

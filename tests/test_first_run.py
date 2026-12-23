@@ -12,9 +12,13 @@ drivers set XWPE_KEYS=borland by default; these rows remove it.
 """
 import os
 
-from wpe_driver import WpeSession
+import pytest
+
+from wpe_driver import WpeSession, wait_screen
 
 BOX = "Which keys do you want?"
+WAIT_WORDS = "Wait a second, then press it again"
+SILENCE_S = 1.4            # a second of no key at all, and a little more
 NO_STYLE = {"XWPE_KEYS": None}
 SAVED = os.path.join(".config", "xwpe", "xwperc")
 ENTER = "\r"
@@ -27,6 +31,27 @@ def _screen(s):
 
 def _run(tmp_path, extra=NO_STYLE, **kw):
     return WpeSession(str(tmp_path), "abc\n", env_extra=extra, new_profile=True, **kw)
+
+
+def _press_after_reading(s, key):
+    """The box opens by itself, so a plain key answers after a second of silence."""
+    assert wait_screen(s, BOX), _screen(s)
+    s._drain(SILENCE_S)
+    s.key(key, delay=0.5)
+
+
+@pytest.mark.parametrize("key", [ENTER, "b"], ids=["enter", "b"])
+def test_a_key_pressed_as_the_box_opens_answers_nothing(tmp_path, key):
+    """Nobody pressed a key before this box: it opens by itself, so a key typed
+    ahead of the editor's start chooses no key style."""
+    s = _run(tmp_path, wait=0.01)
+    try:
+        assert wait_screen(s, BOX), _screen(s)
+        os.write(s.master_fd, key.encode())
+        assert wait_screen(s, WAIT_WORDS), _screen(s)
+        assert BOX in _screen(s), "a key typed as the box opened answered it:\n" + _screen(s)
+    finally:
+        s.close()
 
 
 def _options2(tmp_path):
@@ -42,7 +67,7 @@ def test_a_new_profile_is_asked_and_enter_picks_modern(tmp_path):
     s = _run(tmp_path)
     try:
         assert BOX in _screen(s), _screen(s)
-        s.key(ENTER, delay=0.5)
+        _press_after_reading(s, ENTER)
         assert BOX not in _screen(s), _screen(s)
         assert "Keys: Modern" in _screen(s), _screen(s)
     finally:
@@ -56,7 +81,7 @@ def test_the_status_row_after_modern_names_the_key_of_the_palette(tmp_path):
     file, from the key table."""
     s = _run(tmp_path)
     try:
-        s.key(ENTER, delay=0.5)
+        _press_after_reading(s, ENTER)
         assert "Ctrl-P: commands and files" in _screen(s), _screen(s)
     finally:
         s.close()
@@ -77,7 +102,7 @@ def test_the_question_says_the_menus_are_the_same_in_both(tmp_path):
 def test_the_answer_is_kept_and_not_asked_again(tmp_path):
     s = _run(tmp_path)
     try:
-        s.key(ENTER, delay=0.5)
+        _press_after_reading(s, ENTER)
     finally:
         s.close()
     s = _run(tmp_path)

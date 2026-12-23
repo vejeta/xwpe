@@ -1143,7 +1143,8 @@ int e_opt_field_take(W_OPTSTR *o, int k, char *dst, size_t size) WPE_FIELD_TAKE_
 /* What a text field leaves the dialog with: the value it was opened with when
    that was too long for the field and the user left it alone, else the text. */
 const char *e_opt_field_result(const W_OPTSTR *o, int k, const char *opened);
-W_O_TXTSTR **e_add_txtstr(int x, int y, char *txt, W_OPTSTR *o);W_O_WRSTR **e_add_wrstr(int xt, int yt, int xw, int yw, int nw, int wmx,
+W_O_TXTSTR **e_add_txtstr(int x, int y, char *txt, W_OPTSTR *o);
+W_O_WRSTR **e_add_wrstr(int xt, int yt, int xw, int yw, int nw, int wmx,
   int nc, int sw, const char *header, char *txt, struct dirfile **df, W_OPTSTR *o);
 W_O_NUMSTR **e_add_numstr(int xt, int yt, int xw, int yw, const WpeNumberType *type,
   int nc, int sw, char *header, int num, W_OPTSTR *o);

@@ -144,7 +144,12 @@ static int           paint_key_silent = 0;
    asks to tell his own key from one still held. */
 static int           paint_last_key = 0;
 static unsigned long paint_turns_run = 0;         /* the turns of the key loop that ran */
-static unsigned long paint_turns_at_key = 0;      /* ... when the last key was read */
+#define PAINT_NO_KEY_YET ((unsigned long)-1)      /* no key was read since the start: nothing opens in a key's turn */
+static unsigned long paint_turns_at_key = PAINT_NO_KEY_YET;   /* ... when the last key was read */
+/* The key last handed out of the kept queue and its hold, until a box asks:
+   a reader of the kept keys gets the hold the key had when it was taken. */
+static int           paint_popped_key = 0;
+static unsigned long paint_popped_hold = 0;
 static int           paint_quiet_ticks = 0;
 static int           paint_quiet_need = WPE_PAINT_QUIET_TICKS;   /* ticks that make a second of silence */
 static int           paint_quiet_timer = WPE_TIMER_NONE;
@@ -1079,6 +1084,8 @@ static int paint_read_slot(int (*desk_key)(void), int told)
  int saved_told = paint_told_depth;
  int c = 0;
 
+ paint_popped_key = 0;              /* the hold of an older kept key says nothing of the one read now */
+ paint_popped_hold = 0;
  wpe_paint_loop_check_read();
  wpe_paint_depth_up("a key read by a box", PAINT_SLOT_READ);
  paint_told_depth = told ? paint_depth : -1;
@@ -1271,11 +1278,6 @@ static void paint_kept_add(const WpeTypedKey *k)
 }
 
 /** paint_kept_pop - Take the oldest kept thing; 1 when there was one. */
-/* The key last handed out of the kept queue and its hold, until a box asks:
-   a reader of the kept keys gets the hold the key had when it was taken. */
-static int           paint_popped_key = 0;
-static unsigned long paint_popped_hold = 0;
-
 static int paint_kept_pop(WpeTypedKey *out)
 {
  if (paint_kept_n == 0)
@@ -1719,17 +1721,6 @@ static void wpe_paint_ask_trace_drop(const WpeAsk *ask)
                  ask->dropped, ask->pasted);
 }
 
-/**
- * wpe_paint_ask_settle - Let the display finish, and drop what was typed
- * before the question.
- * @ask: the question, its words already drawn.
- *
- * What the user gets: a key or click typed before the question was shown is
- * never its answer, so typing the next request while a run ends cannot
- * revert the run.  The drop happens once per question; a caller that wants
- * to say what was ignored calls this first, says it, then reads.
- * Return: how many key and button presses were ignored.
- */
 /* The key that asked the question being opened, whether the next key read is
    the first in the box, and whether a held series is being dropped. */
 static int paint_box_opener = 0;
@@ -1805,6 +1796,17 @@ int wpe_paint_held_key(int c)
  return 1;
 }
 
+/**
+ * wpe_paint_ask_settle - Let the display finish, and drop what was typed
+ * before the question.
+ * @ask: the question, its words already drawn.
+ *
+ * What the user gets: a key or click typed before the question was shown is
+ * never its answer, so typing the next request while a run ends cannot
+ * revert the run.  The drop happens once per question; a caller that wants
+ * to say what was ignored calls this first, says it, then reads.
+ * Return: how many key and button presses were ignored.
+ */
 int wpe_paint_ask_settle(WpeAsk *ask)
 {
  int pasted = 0;

@@ -69,7 +69,9 @@ def _answers(folder):
 
 
 def _asked(s, folder):
-    return _wait(s, lambda: ASKED in folder.traced(), BOX_WAIT)
+    # ASKED is written before the box is drawn, and a key that comes before it
+    # is on the screen is dropped; the second line says the box is there.
+    return _wait(s, lambda: ASKED in folder.traced() and "ask Command from" in folder.traced(), BOX_WAIT)
 
 
 # @scenario SC-debug-115
@@ -129,7 +131,7 @@ def test_a_user_who_begins_to_type_as_it_opens_answers_nothing(tmp_path, gap):
             s.key(letter, delay=0.1)
         assert _asked(s, folder), folder.traced()
         if gap:
-            s._drain(gap)
+            s._read_for(gap, gap)      # real time: the wait scale would make half a second a full one, which answers
         for letter in "run":
             s.key(letter, delay=0.05)
         s._drain(0.6)
