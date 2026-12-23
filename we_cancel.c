@@ -653,9 +653,10 @@ int e_work_end(WpeWork *w)
  e_work_last_dropped = e_work_dropped;
  /* The rule: the keys waiting when the work began are the user's and are kept, always.  The
     keys that came while the work's row was shown are dropped and told (a key replayed into a
-    list the user has not seen could remove a file); with no row shown, all are kept.  Stopped
-    or not, nothing but the row decides it. */
- if ((w->flags & WPE_WORK_DROPS_KEYS) && w->said)
+    list the user has not seen could remove a file); with no row shown, all are kept.  A work
+    that drops keys drops them also when it was stopped, row shown or not: the list it leaves
+    is one the user has not seen either, and a key typed just after the Esc would act on it. */
+ if ((w->flags & WPE_WORK_DROPS_KEYS) && (w->said || stopped))
  {
   late = wpe_paint_keys_hand_back(1);
   e_work_last_dropped += late;

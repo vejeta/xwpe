@@ -287,8 +287,9 @@ A search of a big tree is stopped the same way: @kbd{Esc} ends File @result{}
 Grep or File @result{} Find at once, the list opens with the files found so
 far, its title says @samp{Grep (stopped)} or @samp{Find (stopped)} for as long
 as it is shown, and the bottom row says that the list holds only what was
-found.  The keys typed while the search ran are dropped, never applied to a
-list you had not seen.
+found.  The keys typed after you stop it, and those typed while the bottom row
+shows the search, are dropped and counted, never applied to a list you had not
+seen; a short search that you do not stop hands them on.
 
 A Save is never stopped: it would leave half a file.  The bottom row says
 @samp{Save, 3 s} while it writes, and the keys typed meanwhile, @kbd{Esc}
