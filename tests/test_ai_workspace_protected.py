@@ -20,7 +20,7 @@ import subprocess
 
 import pytest
 import host_git
-from wpe_driver import WpeSession, ALT, WPE_BIN, box_text, wait_screen, wait_until
+from wpe_driver import WpeSession, ALT, WPE_BIN, box_says, wait_until
 from build_config import requires
 from test_ai_agent_tool_safety import _env, _trace, _wait_for
 from test_ai_read_scope import Tree as ScopeTree, _host_perm, needs_host
@@ -29,6 +29,7 @@ pytestmark = requires("enable-ai")
 
 IGNORED_LINE = "./xwperc may not set"
 PROTECTED_WORD = "changes how git, the editor or the engine runs code"
+NOT_SAVED = "The options were not saved"
 RUN_DONE = "agent done"
 WAIT_RUN_SECONDS = 20
 SEED = "int main(void){return 0;}\n"
@@ -156,16 +157,19 @@ def test_a_save_leaves_the_users_keys_out_of_the_folders_file_when_his_own_canno
     try:
         with WpeSession(str(ws), SEED, env_extra=env, filename="t.c") as s:
             s.key(ALT.AI); s.key("y", delay=0.8)
-            assert wait_screen(s, "Cannot write", 10), "\n".join(s.display())
-            box = box_text(s.display(), "Message")      # whole, wherever the path made it wrap
+            # The box is read whole, wherever a long path made its words wrap.
+            told = wait_until(s, lambda: box_says(s.display(drain=0), "Message", NOT_SAVED), 10,
+                              what="the box that says the options were not saved")
+            rows = s.display()
     finally:
         own.chmod(0o600)
     folder = (ws / "xwperc").read_text()
     assert "AIEditHook" not in folder and "AIPolicy" not in folder, \
         "the user's own keys stayed in the project's xwperc:\n" + folder
     assert "Tab : 3" in folder, "the folder's own key was lost:\n" + folder
-    assert "The options were not saved" in box, "no box said the options were not saved:\n" + box
-    assert "Permission denied" in box, box
+    assert told, "no box said the options were not saved:\n" + "\n".join(rows)
+    assert box_says(rows, "Message", "Cannot write") and box_says(rows, "Message", "Permission denied"), \
+        "\n".join(rows)
 
 
 # @scenario SC-ai-agent-104
