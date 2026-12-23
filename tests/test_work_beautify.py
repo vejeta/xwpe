@@ -121,6 +121,23 @@ def test_esc_stops_beautify_and_the_text_is_as_it_was(tmp_path):
         assert s.saved_text(lands=False) == SEED, "the text is as it was"
 
 
+EXTRA_CLOSE = "int f()\n{\nint a;\n}\n}\nint g()\n{\nreturn 0;\n}\n"
+EXTRA_CLOSE_DONE = 'int f()\n{\n   int a;\n}\n}\nint g()\n{\nreturn 0;\n}\n'
+
+
+def test_the_early_return_of_a_close_too_many_leaves_the_cursor_where_it_was(tmp_path):
+    """A } too many ends the layout early; what was laid out is the answer, and the cursor
+    and the block are the user's still."""
+    fifo, trace, session = _session(tmp_path, EXTRA_CLOSE)
+    with session as s:
+        s.key(DOWN, DOWN, DOWN)                       # the cursor on row 3
+        _hold_both(s, fifo, trace, esc=False)
+        s.key("Q")
+        want = EXTRA_CLOSE_DONE.split("\n")
+        want[3] = "Q" + want[3]
+        assert s.saved_text() == "\n".join(want), "the text, and the cursor where it was"
+
+
 def test_a_beautify_nobody_stops_asks_at_each_row(tmp_path):
     fifo, trace, session = _session(tmp_path)
     with session as s:
