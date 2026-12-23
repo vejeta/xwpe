@@ -45,11 +45,10 @@ def _seed_timeout(tmp_path):
                                 gui_owner.product_option_line("AIToolTimeout", TOOL_TIMEOUT_S))
 
 
-def _tool_pid(trace_text):
+def _tool_pid(trace_path):
     """The host PID of the process the editor started for the run_command."""
-    at = trace_text.rfind("agent tool=run_command")
-    m = re.search(r"agent tool pid=(\d+)", trace_text[at:]) if at >= 0 else None
-    return int(m.group(1)) if m else None
+    start = gui_owner.first_start_after(trace_path, "agent tool=run_command")
+    return start.pid if start is not None else None
 
 
 def _run_one(tmp_path, command, *, until=None, env_extra=None, after=None):
@@ -109,7 +108,7 @@ def _editor_killed_ends_the_command(tmp_path, env_extra):
     command = "echo started > %s; sleep 300" % started
 
     def kill_editor_and_wait(s):
-        pid = _tool_pid(read_text(tmp_path / "ai.trace"))
+        pid = _tool_pid(tmp_path / "ai.trace")
         s.kill_editor()          # the editor, by its own PID
         gone = pid is not None and wait_until(
             s, lambda: not gui_owner.process_running(pid) and not gui_owner.group_running(pid),

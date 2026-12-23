@@ -122,9 +122,10 @@ def _seed_xwperc(tmp_path, lines):
     (cfg / "xwperc").write_text("[Programming]\n" + "".join(l + "\n" for l in lines))
 
 
-def _traced_tool_pid(txt):
-    m = re.search(r"agent tool pid=(\d+)", txt)
-    return int(m.group(1)) if m else None
+def _traced_tool_pid(trace_path):
+    """The pid of the first command the editor's trace says it started."""
+    starts = gui_owner.tool_starts(trace_path)
+    return next((s.pid for s in starts if s.pid is not None), None)
 
 
 # @scenario SC-ai-agent-40
@@ -138,7 +139,7 @@ def test_agent_slow_command_shows_running_line_and_times_out(tmp_path):
         timed_out = _pane_seen_within(s, TIMEOUT_PANE, TIMEOUT_POLL_S)
         s._drain(1.0)
         txt = _trace(tmp_path)
-        pid = _traced_tool_pid(txt)
+        pid = _traced_tool_pid(tmp_path / "ai.trace")
         command_ended = procinfo.all_ended([pid]) if pid else None
         s.key(ESC, delay=0.8)                 # leave the pane, back to the file
         s.key(TYPED_AFTER, delay=0.4)
@@ -173,7 +174,8 @@ def test_agent_quick_command_shows_running_line_and_completes(tmp_path):
     txt = _trace(tmp_path)
     assert RUNNING_LINE in pane, \
         "the pane never said the command was running:\n" + pane
-    assert "agent tool pid=" in txt, "the trace does not name the tool child:\n" + txt
+    assert any(s.pid is not None for s in gui_owner.tool_starts(tmp_path / "ai.trace")), \
+        "the trace does not name the tool child:\n" + txt
     assert "agent done" in txt, txt
     assert "timed out" not in txt, "the timeout fired on an instant command:\n" + txt
     assert "timed out" not in pane, pane

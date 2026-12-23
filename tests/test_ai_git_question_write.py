@@ -13,6 +13,7 @@ import os
 import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, wait_trace
+import gui_owner
 from gui_owner import REVERT_ALL_DONE
 from build_config import requires
 from test_ai_changeset import _trace_text, ORIG
@@ -196,7 +197,6 @@ def test_an_apply_whose_clean_question_got_no_answer_says_git_did_not_answer(tmp
 
 
 COMMIT_END_LINE = "changeset commit end"
-START_LINE = "agent tool pid="
 
 
 def _refused_lines(trace, question=None):
@@ -205,9 +205,10 @@ def _refused_lines(trace, question=None):
     return [l for l in trace.splitlines() if prefix in l and "reply=refused" in l]
 
 
-def _starts_after_commit_end(trace):
-    """How many starts the trace counts after the end of the commit."""
-    return trace.split(COMMIT_END_LINE, 1)[1].count(START_LINE)
+def _a_start_after_commit_end(tmp_path):
+    """The first start the trace at tmp_path/trace.txt says came after the end
+    of the commit, or None: the owner reads the start lines."""
+    return gui_owner.first_start_after(tmp_path / "trace.txt", COMMIT_END_LINE)
 
 
 def _commit_then_rebuilt_review(tmp_path, more):
@@ -233,7 +234,8 @@ def test_a_refused_commit_start_does_not_refuse_the_reads_that_follow(tmp_path):
     trace = _commit_then_rebuilt_review(tmp_path, sandbox_refused("commit"))
     assert len(_refused_lines(trace, "commit")) == 1, "the commit's start was not refused:\n" + trace[-800:]
     assert not _refused_lines(trace, "where"), trace[-800:]
-    assert _starts_after_commit_end(trace) > 0, "no read was started after the refusal:\n" + trace[-800:]
+    assert _a_start_after_commit_end(tmp_path) is not None, \
+        "no read was started after the refusal:\n" + trace[-800:]
     others = [l for l in _refused_lines(trace) if (QUESTION_LINE + "commit ") not in l]
     assert not others, "a read was refused for the commit's refusal:\n" + "\n".join(others)
 

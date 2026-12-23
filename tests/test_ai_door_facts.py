@@ -27,7 +27,8 @@ from host_tools import needs
 from build_config import requires
 from git_questions import unanswered
 from test_ai_changeset import _auto_run, _revert_all, _trace_text, _commit_all, ORIG
-from test_ai_capture_wait import Standin, _env, _launch, _wait_words, _starts, ESC, GONE_S, LATE_REPLY_MS
+from git_standin import GitStandin
+from test_ai_capture_wait import _env, _launch, _wait_words, ESC, GONE_S, LATE_REPLY_MS
 from test_ai_contain_git_escapes import _repo, _git
 from wpe_driver import WpeSession, wait_until
 
@@ -285,7 +286,7 @@ def _held_door_run(tmp_path, more=None):
     (ws / "p.txt").write_text("one\ntwo\n")
     _git(ws, "add", "p.txt")
     _git(ws, "commit", "-q", "-m", "plain")
-    standin = Standin(tmp_path)
+    standin = GitStandin(tmp_path)
     env, trace = _env(tmp_path, standin, "unused",
                       more={"XWPE_AI_MOCK_REPLY": _turns(_write("p.txt")),
                             **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", LATE_REPLY_MS), **(more or {})})
@@ -296,7 +297,7 @@ def _hold_the_door_question(s, trace, standin):
     """Let the run reach its write with git held on the link question the door asks first."""
     assert wait_until(s, lambda: "stream start backend=mock" in _trace_text(trace), 60,
                       what="the first request, after the checkpoint"), _trace_text(trace)[-400:]
-    standin.hold("ls-tree")
+    standin.hold_family(gui_owner.DOOR_CHECK_BOX, "ls-tree")   # armed at an event: the first request is out
     assert wait_until(s, lambda: "agent tool=write_file" in _trace_text(trace), 60, what="the write"), \
         _trace_text(trace)[-400:]
 
@@ -313,7 +314,7 @@ def test_esc_at_the_door_s_question_to_git_writes_nothing_and_stops_the_run(tmp_
         _launch(s)
         _hold_the_door_question(s, trace, standin)
         _wait_words(s, DOOR_WAIT_WORDS, what="the box of the door's question to git")
-        held_pid = int(_starts(trace)[-1])
+        held_pid = gui_owner.family_started(trace, gui_owner.DOOR_CHECK_BOX, GONE_S * 5)
         s.key(ESC, delay=0.8)
         assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped")
         assert wait_until(s, lambda: "agent step stopped" in _trace_text(trace), 30, what="the run to be stopped"), \

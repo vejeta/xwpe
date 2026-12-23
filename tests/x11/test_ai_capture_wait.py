@@ -27,6 +27,7 @@ from build_config import requires_gui
 from conftest import wait_for
 import gui_owner
 import host_git
+from git_standin import GitStandin
 from test_ai_contain_git_escapes import SEED
 
 _TESTS_DIR = pathlib.Path(__file__).resolve().parent.parent
@@ -37,19 +38,16 @@ _spec.loader.exec_module(terminal)
 IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 WAIT_S = 60
 GONE_S = 6
-COMMIT_FIRST_GIT = "--absolute-git-dir"   # the argument only the first git of the commit line has (`rev-parse --absolute-git-dir`, WS_COMMIT_FMT in we_ai_ws.c): the stage's own gits before it also run rev-parse
 STATE_TAIL = 1500              # the bytes of each trace a timed-out wait prints
 STOP_QUIET_S = 1.5              # how long a key that must change nothing is given to do it
 LATE_MS = 4000                  # the run's last turn comes this late, so git can be held before the review
 RUN_EDIT = terminal.RUN_EDIT
-PID = terminal.PID
 APPROVED = terminal.APPROVED
 ROUND_OPEN = gui_owner.box_open_line(gui_owner.ROUND_BOX)
 ROUND_CLOSED = gui_owner.box_closed_line(gui_owner.ROUND_BOX)
 ROUND_HOLD = gui_owner.box_hold_line(gui_owner.ROUND_BOX)
 FINISH_OPEN = gui_owner.box_open_line(gui_owner.FINISH_BOX)
 FINISH_CLOSED = gui_owner.box_closed_line(gui_owner.FINISH_BOX)
-RUN_END = "agent end reason="               # the run is over: the gits after this line are the review's
 REVIEW_ASKED = "ask review dropped="         # the ui trace: the review's question settled
 DIALOG_PLACED = "layout placed a dialog"     # the ui trace: a dialog is on the screen (the commit message's)
 
@@ -70,9 +68,9 @@ class Rig:
         self.ui_path = None
 
     def __call__(self, tmp_path):
-        self.standin = terminal.Standin(tmp_path)
+        self.standin = GitStandin(tmp_path)
         beside = tmp_path.parent / tmp_path.name
-        self.ai_path = beside.with_name(tmp_path.name + ".ai.trace")
+        self.ai_path = self.standin.trace_path
         self.ui_path = beside.with_name(tmp_path.name + ".ui.trace")
         reply = self.reply or "@@TURN@@".join(["TOOL run_command %s" % RUN_EDIT, "DONE ran it"])
         env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
@@ -100,19 +98,6 @@ class Rig:
     def ui_lines(self, needle):
         text = self.ui_path.read_text() if self.ui_path.exists() else ""
         return [line for line in text.splitlines() if needle in line]
-
-    def starts(self):
-        return [line.split("=", 1)[1].split()[0] for line in self.ai().splitlines() if line.startswith(PID)]
-
-    def round_starts(self):
-        """The gits the editor started after the run ended (its "agent end" line): the review round's.  The
-        trace is an ordered record, so which start is which is read from where it stands against that line,
-        never from how many starts came before."""
-        lines = self.ai().splitlines()
-        ends = [i for i, line in enumerate(lines) if line.startswith(RUN_END)]
-        if not ends:
-            return []
-        return [line.split("=", 1)[1].split()[0] for line in lines[ends[0]:] if line.startswith(PID)]
 
     def dialog_after_review_question(self):
         """True once the editor placed a dialog after the review's question settled: the commit message's."""
@@ -159,17 +144,12 @@ def _launch(xwpe):
 
 
 def _round_held(xwpe, rig):
-    """The run's command is approved and the review round's first git is held; returns that git's pid.
-
-    git is held from the approval on: the checkpoint's gits are over by then (the approval is traced after
-    them) and the command is not a git, so the first git held is the review's, which comes after the run's
-    last turn (LATE_MS later).  The held git is the first start after the "agent end" line."""
+    """The review round's first git is held, armed before the editor starts by its family; returns the pid
+    the editor named for that start."""
     _seed_repo(xwpe)
+    rig.standin.hold_family(gui_owner.ROUND_BOX)
     _launch(xwpe)
-    wait_for(lambda: APPROVED in rig.ai(), "the run's command to start", WAIT_S, state_fn=rig.state)
-    rig.standin.hold()
-    wait_for(lambda: rig.round_starts(), "the round's first git", WAIT_S, state_fn=rig.state)
-    return int(rig.round_starts()[0])
+    return gui_owner.family_started(rig.ai_path, gui_owner.ROUND_BOX, WAIT_S)
 
 
 def _release_and_settle(xwpe, rig):
@@ -211,7 +191,8 @@ def test_esc_in_a_review_rounds_wait_stops_the_round_under_x11(xwpe, request):
     xwpe.key("Escape", delay=0.8)
     wait_for(lambda: gui_owner.process_gone(held_pid), "the held git to be stopped", GONE_S, state_fn=rig.state)
     wait_for(lambda: ROUND_CLOSED in rig.ai(), "the box to close", GONE_S, state_fn=rig.state)
-    assert len(rig.round_starts()) == 1, "git was started after Esc:\n" + rig.ai()[-600:]
+    assert gui_owner.starts_after(rig.ai_path, held_pid) == [], \
+        "git was started after Esc:\n" + rig.ai()[-600:]
     rig.standin.release()
 
 
@@ -256,7 +237,7 @@ def test_esc_does_not_cut_the_end_of_a_commit_under_x11(xwpe, request):
     wait_for(lambda: gui_owner.REVIEW_SETTLED in rig.ai(), "the review, with its question asked", WAIT_S, state_fn=rig.state)
     xwpe.key_now("c")
     wait_for(rig.dialog_after_review_question, "the commit message's dialog", WAIT_S, state_fn=rig.state)
-    rig.standin.hold(COMMIT_FIRST_GIT)
+    rig.standin.hold_family(gui_owner.FINISH_BOX, "commit-tree")   # the commit line itself, by its family and subcommand
     xwpe.type("msg", delay=0.0)
     xwpe.key("Return", delay=0.5)
     wait_for(lambda: FINISH_OPEN in rig.ai(), "the commit's box", WAIT_S, state_fn=rig.state)
@@ -276,13 +257,12 @@ def _ck_param(**kwargs):
 
 
 def _ck_held(xwpe, rig):
-    """The launch's first git is held; returns its pid.  Nothing else of the editor's is started before it, so
-    the first start is the checkpoint's by the order of events."""
+    """The launch's checkpoint git is held, armed before the editor starts by its family; returns the pid
+    the editor named for that start."""
     _seed_repo(xwpe)
-    rig.standin.hold()
+    rig.standin.hold_family(gui_owner.CHECKPOINT_BOX)
     _launch(xwpe)
-    wait_for(lambda: rig.starts(), "the checkpoint's first git", WAIT_S, state_fn=rig.state)
-    return int(rig.starts()[0])
+    return gui_owner.family_started(rig.ai_path, gui_owner.CHECKPOINT_BOX, WAIT_S)
 
 
 # @scenario SC-ai-capture-wait-2-x11
@@ -341,7 +321,8 @@ def test_esc_in_the_checkpoints_box_stops_it_and_the_task_is_not_started_under_x
     wait_for(lambda: terminal.LAUNCH_STOPPED in rig.ai(), "the launch to be stopped", GONE_S, state_fn=rig.state)
     text = rig.ai()
     assert terminal.SENTENCE_ESC_LAUNCH in text, text[-600:]
-    assert len(rig.starts()) == 1, "git was started after Esc:\n" + text[-600:]
+    assert gui_owner.starts_after(rig.ai_path, held_pid) == [], \
+        "git was started after Esc:\n" + text[-600:]
     assert terminal.CK_STOPPED_TRACE in text and "checkpoint snapshot" not in text, text[-600:]
     assert "agent turn=" not in text, "the run started:\n" + text[-600:]
     rig.standin.release()
@@ -394,15 +375,16 @@ def _look_after_held(xwpe, rig):
     """Run the command to the end with the check of what it left held; returns (the check's git pid, the
     number of questions git has been asked about the index)."""
     folder = _seed_sha_repo(xwpe)
+    rig.standin.hold_family(gui_owner.LOOK_AFTER_BOX)   # the look after the command, armed before the editor starts
     _launch(xwpe)
     wait_for(lambda: APPROVED in rig.ai(), "the run's command to start", WAIT_S, state_fn=rig.state)
     writer = _command_reader_ready(folder / "cmd.release")
-    rig.standin.hold()
     asked = rig.ai().count(INDEX_QUESTION)
     terminal._release_command(writer)
     wait_for(lambda: rig.ai().count(INDEX_QUESTION) > asked, "the check's git", WAIT_S, state_fn=rig.state)
     wait_for(lambda: terminal.LOOK_AFTER_OPEN in rig.ai(), "the box of the check after the command", WAIT_S, state_fn=rig.state)
-    return int(rig.starts()[-1]), rig.ai().count(INDEX_QUESTION)
+    held = gui_owner.family_started(rig.ai_path, gui_owner.LOOK_AFTER_BOX, WAIT_S)
+    return held, rig.ai().count(INDEX_QUESTION)
 
 
 # @scenario SC-ai-capture-wait-12-x11
@@ -431,11 +413,11 @@ def test_a_menu_open_while_the_check_after_a_command_is_held_has_no_stray_paint_
     terminal row; a graphical row has no cells to read."""
     rig = _rig_of(request)
     folder = _seed_sha_repo(xwpe)
+    rig.standin.hold_family(gui_owner.LOOK_AFTER_BOX)   # the look after the command, armed before the editor starts
     _launch(xwpe)
     wait_for(lambda: APPROVED in rig.ai(), "the run's command to start", WAIT_S, state_fn=rig.state)
     writer = _command_reader_ready(folder / "cmd.release")
     xwpe.key("alt+f", delay=0.6)
-    rig.standin.hold()
     terminal._release_command(writer)
     wait_for(lambda: terminal.LOOK_AFTER_OPEN in rig.ai(), "the box over the menu", WAIT_S, state_fn=rig.state)
     rig.standin.release()

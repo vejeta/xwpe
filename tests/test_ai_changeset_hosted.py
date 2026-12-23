@@ -828,7 +828,8 @@ def test_hosted_esc_at_the_door_s_question_to_git_refuses_the_write_and_the_engi
     check: the file is untouched and the engine is told the run was stopped, not "Denied by the user".
 
     Red under the mutation "door.stopped ignored in wpe_ai_hosted_write_allowed"."""
-    from test_ai_capture_wait import Standin, ESC, GONE_S
+    from git_standin import GitStandin
+    from test_ai_capture_wait import ESC, GONE_S
     import gui_owner
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -836,14 +837,14 @@ def test_hosted_esc_at_the_door_s_question_to_git_refuses_the_write_and_the_engi
     (ws / "p.txt").write_text("one\ntwo\n")
     _git_in(ws, "add", "p.txt")
     _git_in(ws, "commit", "-q", "-m", "plain")
-    standin = Standin(tmp_path)
+    standin = GitStandin(tmp_path)
     go = ws / "go"
     os.mkfifo(go)
     stub = ws / "engine_stub.py"
     said = ws / "engine.said"
     plan = {"edits": [dict(_edit("p.txt"), wait_for=str(go))], "batch": False, "said": str(said)}
     stub.write_text(STUB % {"plan": json.dumps(plan)})
-    trace = tmp_path / "host.trace"
+    trace = standin.trace_path
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_POLICY": "auto",
            "XWPE_AI_HOST_CMD": "python3 %s" % stub, "XWPE_AI_WEB": "1", "XWPE_AI_TRACE": str(trace),
            "XDG_STATE_HOME": str(tmp_path / "state")}
@@ -851,7 +852,7 @@ def test_hosted_esc_at_the_door_s_question_to_git_refuses_the_write_and_the_engi
     with WpeSession(str(ws), ORIG, env_extra=env, filename="t.c", cols=200, rows=40) as s:
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("edit the files"); s.key("\r", delay=1.0)
-        standin.hold("ls-tree")
+        standin.hold_family(gui_owner.DOOR_CHECK_BOX, "ls-tree")
         letgo = os.open(go, os.O_RDWR)          # the engine's open of the fifo returns: it asks now
         assert wait_screen(s, "checking p.txt against the checkpoint", tmo=20), "\n".join(s.display())
         s.key(ESC, delay=1.0)

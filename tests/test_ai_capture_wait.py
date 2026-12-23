@@ -37,60 +37,10 @@ ESC = "\033"
 HOOKS_RUNNING = "changeset hooks run=1"     # the commit's steps began: written by the editor whether or not a box opens
 RUN_EDIT ="printf 'int x;\\n' > t.c && echo ok"
 RUN_TWO = "printf 'int x;\\n' > t.c && printf 'int u2;\\n' > u.c && echo ok"
-PID = "agent tool pid="
 APPROVED = "agent auto-approve"      # the run's command is about to start; the checkpoint's gits are over
 GONE_S = 6
 END_S = 10
 LATE_REPLY_MS = 4000          # the last turn of the run comes this late, so the row can hold git before the review
-
-
-class Standin:
-    """A git that waits while the row holds it, and otherwise is the real one.
-
-    The script is never rewritten after the editor starts (the editor judges the program it pinned at every
-    start).  It lives in a folder beside the workspace that the sandbox is shown.  The hold is a fifo the row
-    keeps open for writing: a stand-in that starts blocks reading it, and is let go when the row removes the
-    fifo and closes its end.  `match` names one git subcommand to hold on; empty holds every git."""
-
-    SCRIPT = ("#!/bin/sh\n"
-              "if [ -p %(fifo)s ]; then\n"
-              "  m=$(cat %(match)s 2>/dev/null)\n"
-              "  if [ -z \"$m\" ]; then read held < %(fifo)s; else\n"
-              "    for a in \"$@\"; do if [ \"$a\" = \"$m\" ]; then read held < %(fifo)s; break; fi; done\n"
-              "  fi\n"
-              "fi\n"
-              "exec %(real)s \"$@\"\n")
-
-    def __init__(self, tmp_path):
-        self.dir = tmp_path.parent / (tmp_path.name + ".gbin")
-        self.dir.mkdir()
-        self.fifo = self.dir / "hold"
-        self.match = self.dir / "match"
-        self.match.write_text("")
-        prog = self.dir / "git"
-        prog.write_text(self.SCRIPT % {"fifo": self.fifo, "match": self.match, "real": host_git.real_path()})
-        prog.chmod(0o755)
-        self.writer = None
-
-    def env(self):
-        return {"PATH": str(self.dir) + ":" + os.environ.get("PATH", ""), "XWPE_AI_CONTAIN_READ": str(self.dir)}
-
-    def hold(self, match=""):
-        """Hold the gits that come from now (only those of subcommand @match when given)."""
-        self.match.write_text(match)
-        os.mkfifo(self.fifo)
-        self.writer = os.open(self.fifo, os.O_RDWR)
-
-    def release(self):
-        if self.writer is None:
-            return
-        os.unlink(self.fifo)
-        os.close(self.writer)
-        self.writer = None
-
-
-def _starts(trace):
-    return [l.split("=", 1)[1].split()[0] for l in _trace_text(trace).splitlines() if l.startswith(PID)]
 
 
 def _env(tmp_path, standin, command, more=None, late=False):
@@ -1468,7 +1418,7 @@ def test_the_driver_judges_a_trace_that_says_a_wait_had_no_scope_or_a_step_ran_u
                                      trace_starts={"XWPE_AI_TRACE": 0, "XWPE_UI_TRACE": 0})
         return gui_owner.OwnedProcess.trace_fault_error(fake)
 
-    assert judged("agent tool pid=1\n", "keys hold x\n") is None
+    assert judged("agent done\n", "keys hold x\n") is None
     assert isinstance(judged("kept wait outside a scope\n", ""), gui_owner.WaitOutsideScope)
     assert isinstance(judged("task step under a kept wait\n", ""), gui_owner.TaskStepUnderWait)
     assert isinstance(judged("", "keys hold left open\n"), gui_owner.KeysHoldLeftOpen)

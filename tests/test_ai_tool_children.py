@@ -104,10 +104,8 @@ def _tool_pid(path):
     signals or asks about a PID a sandbox wrote would be talking about the
     wrong process.  The editor's trace names the one it started, which leads
     the command's session and ends with it."""
-    text = _trace(path)
-    at = text.rfind("agent tool=run_command")
-    m = re.search(r"agent tool pid=(\d+)", text[at:]) if at >= 0 else None
-    return int(m.group(1)) if m else None
+    start = gui_owner.first_start_after(path, "agent tool=run_command")
+    return start.pid if start is not None else None
 
 
 def _alive(pid):

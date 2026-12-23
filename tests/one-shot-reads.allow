@@ -1,5 +1,8 @@
 # The sites of rule WO (tests/check_test_waits.py) that a sweep has not
 # classified yet, counted per file: `file WO=n`.  A count may only fall.
+# The 61 that remain are negatives (no window, line or box appeared) and
+# claims that a state still stands after a stop; no editor event ends them, so
+# they are counted and not turned into waits.
 #
 #   WO  an assert whose test reads the screen or Messages once
 #       (_messages_hold, _messages_lines, _screen, display) and is not the

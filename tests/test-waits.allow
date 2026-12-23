@@ -301,11 +301,5 @@ tests/wayland/test_display_lost.py WU=1
 tests/x11/test_debugger_ends.py WU=1
 tests/x11/test_display_lost.py WU=1
 tests/x11/test_font_query.py WU=1
-# Rule WG, measured on the tree: the rows not moved onto the start lines yet.
-tests/test_ai_agent_run_visibility.py WG=2
-tests/test_ai_capture_wait.py WG=2
-tests/test_ai_contain_end_ladder.py WG=1
-tests/test_ai_git_question_write.py WG=1
-tests/test_ai_tool_children.py WG=1
-tests/x11/test_ai_capture_wait.py WG=1
+# Rule WG, measured on the tree: no row names a start line.
 # Rule WL, measured on the tree: no loop left.
