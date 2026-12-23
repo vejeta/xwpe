@@ -201,12 +201,10 @@ jobs:
           export ASAN_OPTIONS=detect_leaks=0:abort_on_error=1
           export XWPE_TEST_WAIT_SCALE=2
           export WPE_BIN="$PWD/wpe-asan"
-          # Every file the manifests give to the asan layer runs here, so a
-          # row added to the layer runs by itself; the three files after it
-          # are the ones no manifest names.
-          asan_files=$(python3 tests/harness/harness.py layer-files asan)
+          # The rows of the asan layer run in the jobs of asan-rows below, in
+          # shares; the three files here are the ones no manifest names.
           python3 tests/harness/job_cut.py --after 25m --grace 120 -- \
-            /tmp/asanenv/bin/python -m pytest -q $asan_files \
+            /tmp/asanenv/bin/python -m pytest -q \
             tests/test_fmt_sites.py tests/test_ai_formatted_requests.py \
             tests/test_debugger_command_length.py
 
@@ -299,7 +297,7 @@ jobs:
       - name: Pack the built tree
         # The tests need only the tree (XWPE_LIB is the checkout), unpacked at
         # the same path in every job.
-        run: tar --exclude=.git --exclude=./plan -czf /tmp/tree.tar.gz .
+        run: tar --exclude=.git --exclude=./plan --exclude=./.asan-build --exclude=./.asan-check -czf /tmp/tree.tar.gz .
 
       - name: Upload the built tree
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -426,6 +424,53 @@ jobs:
           path: shard-logs/
           if-no-files-found: ignore
           include-hidden-files: true
+
+  asan-rows:
+    name: asan layer rows, share ${{ matrix.share }}
+    needs: build
+    runs-on: ubuntu-26.04
+    # The rows the manifests give to the asan layer, run on the sanitizer
+    # build (wpe-asan, already in the tree the build job uploads) in four
+    # shares.  The shares are made by `harness.py layer-nodes asan K 4` from
+    # the record of timings, so a row added to the layer lands in one by
+    # itself.  The recorded time of the layer is about an hour of runner time
+    # and the sanitizer's slowdown is no smaller than the wait scale it
+    # replaces, so four shares keep each near a quarter of it; the cut sits
+    # inside the step's limit, inside the job's, as in the suite job.
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [0, 1, 2, 3]
+    env:
+      TERM: "xterm-256color"
+      XWPE_TEST_SETTLE_MS: "400"
+    steps:
+      - name: Download the built tree
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tree
+          path: /tmp/tree
+
+      - name: Unpack the tree
+        run: tar -xzf /tmp/tree/tree.tar.gz -C "$GITHUB_WORKSPACE"
+
+      - name: Install build, tool and GUI-test dependencies
+        run: sh tests/ci-install.sh
+
+      - name: Set up the pytest venv
+        run: sh tests/ci-venv.sh
+
+      - name: The rows of this share under the sanitizer
+        timeout-minutes: 30
+        run: |
+          export ASAN_OPTIONS=detect_leaks=0:abort_on_error=1
+          export XWPE_TEST_WAIT_SCALE=2
+          export WPE_BIN="$PWD/wpe-asan"
+          /tmp/ptenv/bin/python tests/harness/harness.py layer-nodes asan ${{ matrix.share }} 4 > asan-share.txt
+          wc -l asan-share.txt
+          python3 tests/harness/job_cut.py --after 25m --grace 120 -- \
+            /tmp/ptenv/bin/python -m pytest -q -n 4 -p no:cacheprovider @asan-share.txt
 
   gate:
     name: Capability gates

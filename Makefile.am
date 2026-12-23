@@ -3010,6 +3010,7 @@ EXTRA_DIST = \
   tests/stubs/no-grace/timeout \
   tests/inner_job_cut.py \
   tests/test_job_cut.py \
+  tests/test_layer_shares.py \
   tests/harness/job_cut.py \
   tests/harness/evidence_overlay_depth.py \
   tests/harness/skew.py \

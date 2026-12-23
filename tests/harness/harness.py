@@ -49,6 +49,9 @@ Sub-commands (all stdlib, no third-party imports, so CI can run it bare):
     layer-files <layer>              print the test files of a layer over every
                                      capability (what a job that runs a whole
                                      layer takes, not a list of names)
+    layer-nodes <layer> K N          the rows of share K of N of those files,
+                                     balanced by the record of timings (a
+                                     job that runs a layer in shares)
     check                            drift guard: every manifest id resolves,
                                      every tests/**/test_ai_*.py is mapped or
                                      listed in tests/harness/UNMAPPED.txt,
@@ -263,10 +266,64 @@ def cmd_layer_files(layer):
     print("\n".join(layer_test_files(layer)))
 
 
+# What a row weighs in a share when the record of timings has neither it nor a
+# row of its file: one second.
+UNTIMED_ROW_S = 1.0
+TIMINGS_RECORD = os.path.join(HERE, "suite-timings.json")
+
+
+def row_weights(node_ids, rows):
+    """{node id: seconds the record gives it}, a row the record lacks taking the mean of its file's rows
+    (UNTIMED_ROW_S when the file has none)."""
+    seconds = {}
+    for node, entry in rows.items():
+        seconds[node] = float(entry[0]) if isinstance(entry, (list, tuple)) else float(entry)
+    per_file = {}
+    for node, took in seconds.items():
+        per_file.setdefault(node.split("::", 1)[0], []).append(took)
+    weights = {}
+    for node in node_ids:
+        known = per_file.get(node.split("::", 1)[0])
+        fallback = sum(known) / len(known) if known else UNTIMED_ROW_S
+        weights[node] = seconds.get(node, fallback)
+    return weights
+
+
+def shard_of(node_ids, rows, index, count):
+    """The rows of share @index of @count, the heaviest first into the lightest share, so the shares take
+    nearly the same time whatever file a row is in.  The same input gives the same shares on every machine:
+    rows of equal weight keep the order they were collected in.
+
+    @node_ids: the collected rows, in order; @rows: the record's {node id: [seconds, source]}.
+    Return: the share's rows, in collection order."""
+    weights = row_weights(node_ids, rows)
+    order = sorted(range(len(node_ids)), key=lambda i: (-weights[node_ids[i]], i))
+    load = [0.0] * count
+    mine = []
+    for i in order:
+        lightest = min(range(count), key=lambda k: (load[k], k))
+        load[lightest] += weights[node_ids[i]]
+        if lightest == index:
+            mine.append(i)
+    return [node_ids[i] for i in sorted(mine)]
+
+
+def cmd_layer_nodes(layer, index, count):
+    """Print the rows of share @index of @count of every file of @layer, one node id per line."""
+    files = layer_test_files(layer)
+    out = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"] + files,
+                         cwd=TOP, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                         timeout=COLLECT_ONLY_S).stdout
+    node_ids = [line.strip() for line in out.splitlines() if "::" in line]
+    with open(TIMINGS_RECORD, encoding="utf-8") as fh:
+        rows = json.load(fh)["rows"]
+    print("\n".join(shard_of(node_ids, rows, index, count)))
+
+
 # The layer that only a workflow step runs, with the words that step must
 # contain to take its files from the manifests (a layer no step runs is a
 # set of rows nobody sees fail).
-STEP_RUNS_LAYER = {"asan": "harness.py layer-files asan"}
+STEP_RUNS_LAYER = {"asan": "harness.py layer-nodes asan"}
 WORKFLOW_FILE = os.path.join(os.path.dirname(os.path.dirname(HERE)), ".github", "workflows", "linux.yml")
 
 
@@ -1235,6 +1292,8 @@ def main(argv):
     variant, argv = take_option(argv, "--variant")
     if len(argv) >= 3 and argv[0] == "coverage":
         return cmd_coverage(argv[1], argv[2])
+    if len(argv) >= 4 and argv[0] == "layer-nodes":
+        return cmd_layer_nodes(argv[1], int(argv[2]), int(argv[3])) or 0
     if len(argv) >= 2 and argv[0] == "layer-files":
         return cmd_layer_files(argv[1]) or 0
     if len(argv) >= 3 and argv[0] == "files":
