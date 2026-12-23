@@ -17,6 +17,8 @@
 #                with-x=yes xft=no cairo=no pango=no with-wayland=no
 #   x11-core-wl  --without-xft --with-wayland
 #                with-x=yes xft=no cairo=yes pango=yes with-wayland=yes
+#   ai-no-host   --enable-ai --with-wayland
+#                enable-ai=yes enable-ai-agent-host=no
 #
 # The copy is the files git tracks in DIR, with the content they have now, so
 # edits that are not committed yet are what is built.  Untracked files are not
@@ -41,6 +43,7 @@ row_switches() {
   case $1 in
     x11-core)    echo "--without-xft --without-cairo --without-wayland" ;;
     x11-core-wl) echo "--without-xft --with-wayland" ;;
+    ai-no-host)  echo "--enable-ai --with-wayland" ;;
   esac
 }
 
@@ -49,10 +52,11 @@ row_expect() {
   case $1 in
     x11-core)    echo "with-x=yes xft=no cairo=no pango=no with-wayland=no" ;;
     x11-core-wl) echo "with-x=yes xft=no cairo=yes pango=yes with-wayland=yes" ;;
+    ai-no-host)  echo "enable-ai=yes enable-ai-agent-host=no" ;;
   esac
 }
 
-ALL_ROWS="x11-core x11-core-wl"
+ALL_ROWS="x11-core x11-core-wl ai-no-host"
 
 while [ $# -gt 0 ]; do
   case $1 in
