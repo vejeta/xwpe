@@ -427,6 +427,13 @@ Bugs fixed in 1.6.x:
   program a signal killed names the signal.
 * On X11 no stray cursor block stands in the Watches window while the program
   runs: the cursor stays in the window the keys go to.
+* The ten markers (Ctrl-K 0 to 9) follow their text. Lines put in or taken
+  out above a marker, a line split or joined, text typed before it, a paste
+  or a Beautify move it with the character it stands on; it used to stay on
+  its row number and so stood on another line. Ctrl-U and Ctrl-R give it back
+  to its character, also after its own line was deleted, and when the text
+  under it is deleted it stands where the text was. Rows:
+  tests/test_editing_commands.py.
 * A line longer than Max. Columns is several rows, and the numbers that name a
   line now count the lines of the file: Go to Line, the line in the window's
   frame, the jump to a compiler error, the mark of a debugger's stop, the

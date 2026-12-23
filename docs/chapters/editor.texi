@@ -645,10 +645,16 @@ before they replace, and give @samp{aa b}.
 xwpe supports ten position markers, numbered 0--9, as the Borland
 editors have ten bookmarks.  Set a marker with @kbd{Ctrl-K @var{n}} where
 @var{n} is 0--9.  Jump to a marker with @kbd{Ctrl-O @var{n}}.  Each marker
-keeps its own place: setting one never moves another.  A marker's highlight
-covers the whole character under it, and a marker over text that has
-changed goes to the character that stands there now.  (Documented since
-v1.4, as 1--9.)
+has a place of its own: setting one never moves another.  A marker follows
+its text: lines put in or taken out above it, a line split or joined, text
+typed before it in its row, a paste and the changes of Beautify or of the
+assistant move it with the character it stands on, and @kbd{Ctrl-U} and
+@kbd{Ctrl-R} give it back to that character, also after its own line was
+deleted and brought back.  When the text under a marker is deleted it stands
+where that text was.  A marker that was never set stays unset.  A marker's
+highlight covers the whole character under it.  (Documented since v1.4, as
+1--9; until this release a marker kept its row number instead of following
+its text.)
 
 @anchor{Palette}
 @section Command palette and quick open

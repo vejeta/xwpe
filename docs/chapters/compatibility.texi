@@ -934,6 +934,14 @@ search highlight, so it moved whenever another marker was set.  There are
 now ten markers, 0 to 9, each with a place of its own, as the Borland
 editors have ten bookmarks.
 
+@item Markers follow their text
+@cindex markers, following the text
+The original kept a marker on the row number it was set on, so a line put in
+above it left it standing on another line, and a marker over deleted text
+went to whatever was on that row.  A marker now moves with the character it
+stands on, as the bookmarks of the editors people compare this one to do, and
+@kbd{Ctrl-U} and @kbd{Ctrl-R} give it back to that character.
+
 @item Nothing to cut, copy, paste or undo
 @cindex nothing marked
 @cindex empty clipboard
