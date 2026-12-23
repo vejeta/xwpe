@@ -5794,6 +5794,7 @@ int wpe_write_record_is_leftover(const char *name)
 
 /* The mode a folder made for a hook's new file is asked with: the user's umask takes its share. */
 #define WRITE_FOLDER_MODE 0777
+#define WRITE_FOLDER_PRIVATE_MODE 0700
 
 /**
  * write_folder_enter - Open the folder named @comp below an open folder, never through a link.
@@ -5829,9 +5830,10 @@ static int write_folder_path_add(char *path, size_t sz, const char *comp, size_t
  * @made/@n_made/@max: the record of the folders made.
  * Return: the descriptor of the folder, or -1 with errno set.
  */
-static int write_folder_step(int fd, const char *comp, const char *so_far, char made[][WPE_PATH_SIZE], int *n_made, int max)
+static int write_folder_step(int fd, const char *comp, const char *so_far, char made[][WPE_PATH_SIZE], int *n_made, int max,
+                             mode_t mode)
 {
- if (mkdirat(fd, comp, WRITE_FOLDER_MODE) == 0)
+ if (mkdirat(fd, comp, mode) == 0)
  {
   if (*n_made >= max || wpe_path_copy(made[*n_made], WPE_PATH_SIZE, so_far) != 0)
   {
@@ -5856,7 +5858,8 @@ static int write_folder_step(int fd, const char *comp, const char *so_far, char 
  * What the user gets: a file a formatter made in a folder that is not there yet can be applied, and when
  * the apply is undone the folders it made go too (wpe_write_folders_remove), so nothing stays behind.
  */
-int wpe_write_folders_make(int rootfd, const char *rel_dir, char made[][WPE_PATH_SIZE], int *n_made, int max)
+static int write_folders_make_mode(int rootfd, const char *rel_dir, char made[][WPE_PATH_SIZE], int *n_made, int max,
+                                   mode_t mode)
 {
  char comp[WPE_PATH_SIZE], so_far[WPE_PATH_SIZE];
  const char *p = rel_dir, *end;
@@ -5878,7 +5881,7 @@ int wpe_write_folders_make(int rootfd, const char *rel_dir, char made[][WPE_PATH
   }
   memcpy(comp, p, (size_t)(end - p));
   comp[end - p] = '\0';
-  next = write_folder_step(fd, comp, so_far, made, n_made, max);
+  next = write_folder_step(fd, comp, so_far, made, n_made, max, mode);
   close(fd);
   if (next < 0)
    return(-1);
@@ -5887,6 +5890,22 @@ int wpe_write_folders_make(int rootfd, const char *rel_dir, char made[][WPE_PATH
  }
  close(fd);
  return(0);
+}
+
+int wpe_write_folders_make(int rootfd, const char *rel_dir, char made[][WPE_PATH_SIZE], int *n_made, int max)
+{
+ return(write_folders_make_mode(rootfd, rel_dir, made, n_made, max, WRITE_FOLDER_MODE));
+}
+
+/**
+ * wpe_write_folders_make_private - As wpe_write_folders_make, each folder made for the owner alone (0700).
+ *
+ * What the user gets: a folder a revert makes again is never open to others before it wears the bits it
+ * had; where those are not known it stays 0700.
+ */
+int wpe_write_folders_make_private(int rootfd, const char *rel_dir, char made[][WPE_PATH_SIZE], int *n_made, int max)
+{
+ return(write_folders_make_mode(rootfd, rel_dir, made, n_made, max, WRITE_FOLDER_PRIVATE_MODE));
 }
 
 /**

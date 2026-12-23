@@ -560,6 +560,7 @@ int  wpe_write_record_is_leftover(const char *name);
    put in @made (at most @max, @n_made counts them).  0, or -1 with errno.  The second takes the folders
    it made away again, deepest first, and leaves one that is no longer empty; it says how many went. */
 int wpe_write_folders_make(int rootfd, const char *rel_dir, char made[][WPE_PATH_SIZE], int *n_made, int max);
+int wpe_write_folders_make_private(int rootfd, const char *rel_dir, char made[][WPE_PATH_SIZE], int *n_made, int max);
 int wpe_write_folders_remove(int rootfd, char made[][WPE_PATH_SIZE], int n);
 /* The folder @rel_dir below the open folder @rootfd, opened one component at a time without following a
    link ("" gives @rootfd again).  The descriptor, or -1 with errno.  A file is then written into it with

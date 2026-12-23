@@ -5270,12 +5270,14 @@ static int ws_folders_stay_in_tree(const char *path)
 static int ws_revert_remake_folders(int rootfd, const char *dir)
 {
  char made[WS_REVERT_FOLDERS_MAX][WPE_PATH_SIZE], full[WPE_PATH_SIZE];
- int n_made = 0, i, fd;
+ int n_made = 0, i, fd, rc;
  mode_t bits;
  WpeModeKept kept;
 
- if (wpe_write_folders_make(rootfd, dir, made, &n_made, WS_REVERT_FOLDERS_MAX) != 0) return -1;
- for (i = 0; i < n_made; i++) {
+ /* Each folder is made for the owner alone, and wears the bits it had only afterwards, deepest first so a
+    parent that gives no way in is closed last; where the checkpoint does not know them it stays 0700. */
+ rc = wpe_write_folders_make_private(rootfd, dir, made, &n_made, WS_REVERT_FOLDERS_MAX);
+ for (i = n_made - 1; rc == 0 && i >= 0; i--) {
   if (WPE_FMT_WHOLE(full, "%s/%s", ck_dir, made[i]) != WPE_FMT_OK) continue;
   if (!wpe_ckrec_then_mode(ck_rec, full, &bits)) continue;
   fd = wpe_write_folder_open(rootfd, made[i]);
@@ -5283,7 +5285,7 @@ static int ws_revert_remake_folders(int rootfd, const char *dir)
   (void)wpe_write_set_mode_fd(fd, bits, &kept);
   close(fd);
  }
- return 0;
+ return rc;
 }
 
 /**

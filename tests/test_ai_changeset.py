@@ -1594,6 +1594,23 @@ def test_git_revert_all_brings_back_the_files_of_a_renamed_folder(tmp_path):
 
 
 # @scenario SC-write-owner-H2a-26
+def test_git_a_removed_private_folder_does_not_come_back_open_to_others(tmp_path):
+    """The run removes sub, which was 0700.  The folder comes back with its
+    files and is not open to the group or to others: it is made for the owner
+    alone and wears the bits the checkpoint knows, else stays 0700."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.c").write_text("A OWN\n")
+    os.chmod(tmp_path / "sub", 0o700)
+    with _auto_run(tmp_path, "git", "TOOL run_command rm -rf sub@@TURN@@DONE ok",
+                   prepare=lambda t: _commit_all(tmp_path, "sub")) as (s, t, trace):
+        _revert_all(s, trace)
+        s._drain(1.0)
+    assert (tmp_path / "sub" / "a.c").read_text() == "A OWN\n", "sub/a.c did not come back"
+    assert os.stat(tmp_path / "sub").st_mode & 0o077 == 0, \
+        "the folder came back open to others: %o" % (os.stat(tmp_path / "sub").st_mode & 0o7777)
+
+
+# @scenario SC-write-owner-H2a-26
 def test_git_a_folder_replaced_by_a_file_comes_back_as_the_folder(tmp_path):
     """The run replaces sub by a file of its own.  The file the run made is
     taken away first, then the folder and its files come back."""
