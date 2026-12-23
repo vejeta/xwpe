@@ -374,6 +374,8 @@ static const char *e_d_start_label(void);
 static void e_d_show_stop_position(FENSTER *f);  /* line:column after a stop */
 static void e_d_note_output_closed(void);        /* the debugger's pipe ended */
 static void e_d_said_once_forget(void);          /* what was said once */
+static void e_d_built_forget(void);              /* the texts the program was built from */
+static void e_d_built_note(FENSTER *f);          /* a source shown at a stop */
 static void e_d_jdb_pause_forget(void);          /* a Pause still held */
 static void e_d_end_forget(void);               /* how the last debugger ended */
 /* gdb's answers at a stop, read on the fd loop (e_d_ga, below). */
@@ -4406,6 +4408,7 @@ static int e_d_quit_state(FENSTER *f)
  e_d_start_forget();
  e_d_end_forget();
  e_d_said_once_forget();
+ e_d_built_forget();
  e_d_jdb_pause_forget();
  e_d_ga_forget();
  e_d_gm_release();
@@ -19320,6 +19323,102 @@ static int e_d_jdb_step_go(FENSTER *f, int sw)
    key asks for (see e_d_gp_first_stay). */
 static int e_d_first_key_is_step;
 
+/* What the first step after a change of the text says: the program is older
+   than the source, so the mark may be a line off until it is built again. */
+#define E_D_SOURCE_CHANGED_SAY "Source changed since it was built; Run builds it again."
+#define E_D_BUILT_MAX 32
+
+/* The text identity of each source the session showed at a stop, taken when
+   it was first shown: the text the program was built from. */
+static struct {
+ char key[E_D_STOP_PATH_MAX];
+ unsigned serial;
+} e_d_built[E_D_BUILT_MAX];
+static int e_d_nbuilt;
+
+/**
+ * e_d_built_forget - Forget the texts of the last session's sources.
+ */
+static void e_d_built_forget(void)
+{
+ e_d_nbuilt = 0;
+}
+
+/**
+ * e_d_built_key - The name a source window is remembered by.
+ * @f: a file window; @key, @n: receives its folder and name.
+ * Return: 1 when it fits, else 0.
+ */
+static int e_d_built_key(FENSTER *f, char *key, size_t n)
+{
+ if (!f->dirct || !f->datnam)
+  return(0);
+ return(wpe_fmt_whole(key, n, "%s/%s", f->dirct, f->datnam) == WPE_FMT_OK);
+}
+
+/**
+ * e_d_built_find - The place of a source in the list of built texts.
+ * @key: the source's name.  Return: its index, or -1.
+ */
+static int e_d_built_find(const char *key)
+{
+ int i;
+
+ for (i = 0; i < e_d_nbuilt; i++)
+  if (!strcmp(e_d_built[i].key, key))
+   return(i);
+ return(-1);
+}
+
+/**
+ * e_d_built_note - Take the text of a source shown at a stop as the one the
+ * program was built from, the first time the session shows it.
+ * @f: the source window.
+ */
+static void e_d_built_note(FENSTER *f)
+{
+ char key[E_D_STOP_PATH_MAX];
+ struct BFF *b = e_window_text(f);
+
+ if (!b || e_d_nbuilt >= E_D_BUILT_MAX || !e_d_built_key(f, key, sizeof key))
+  return;
+ if (e_d_built_find(key) >= 0)
+  return;
+ if (WPE_FMT_WHOLE(e_d_built[e_d_nbuilt].key, "%s", key) != WPE_FMT_OK)
+  return;
+ e_d_built[e_d_nbuilt++].serial = b->text_serial;
+}
+
+/**
+ * e_d_say_source_changed - At a step, say once per change that a source is
+ * no longer the text the program was built from.
+ * @cn: the editor.
+ *
+ * What the user gets: after a line is put in at a stop, F8 marks a line off
+ * and nothing said why.  The status row says the source changed since it was
+ * built and that Run builds it again, at the first step after each change.
+ */
+static void e_d_say_source_changed(ECNT *cn)
+{
+ int i, at, changed = 0;
+ char key[E_D_STOP_PATH_MAX];
+
+ for (i = 1; i <= cn->mxedt; i++)
+ {
+  struct BFF *b = e_window_text(cn->f[i]);
+
+  if (!b || !e_d_built_key(cn->f[i], key, sizeof key))
+   continue;
+  at = e_d_built_find(key);
+  if (at < 0 || e_d_built[at].serial == b->text_serial)
+   continue;
+  e_d_built[at].serial = b->text_serial;
+  changed = 1;
+ }
+ if (changed)
+  e_status_say_until_key(cn->f[cn->mxedt], E_D_SOURCE_CHANGED_SAY);
+}
+
 int e_d_step_next(FENSTER *f, int sw)
 {
  int ret, main_brk = 0;
@@ -19366,6 +19465,7 @@ int e_d_step_next(FENSTER *f, int sw)
    e_mk_brk_main(f, main_brk);
   return(ret);
  }
+ e_d_say_source_changed(f->ed);
  e_d_delbreak(f);
  e_d_switch_out(1);
  if (e_deb_type == DEB_DAP)
@@ -20766,6 +20866,8 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  f = cn->f[cn->mxedt];
  b = e_window_text(cn->f[cn->mxedt]);
  s = e_window_screen(cn->f[cn->mxedt]);
+ if (asked == E_D_SOURCE_STOP)
+  e_d_built_note(f);
  s->da.y = line - 1;
  s->da.x = 0;
  e_buffer_cursor_set(b, line - 1, 0);

@@ -414,6 +414,32 @@ def test_a_breakpoint_on_an_empty_line_is_drawn(tmp_path, filename, xwperc):
             "the second Ctrl-G B should take the mark off:\n%s" % _screen(w)
 
 
+CHANGED_SINCE_BUILT = "changed since it was built"
+RUN_BUILDS_AGAIN = "Run builds it again"
+
+
+# @scenario SC-debug-03
+def test_a_step_after_an_edit_says_the_source_changed_once_per_change(tmp_path):
+    """A line put in above the stop leaves the program older than the text:
+    F8 marks a line off.  The first step after the change says on the status
+    row that the source changed since it was built and that Run builds it
+    again; a second step with no new change says nothing."""
+    _need("gcc", "gdb")
+    with _c_session(tmp_path) as w:
+        _start_c_session(w)
+        w.key("\r", delay=0.3)               # a line put in above the stop
+        w.key(F8, delay=0.3)
+        assert _status_row_says(w, CHANGED_SINCE_BUILT, STEP_TIMEOUT_S), \
+            "the first step after an edit should say the source changed:\n%s" \
+            % _screen(w)
+        assert RUN_BUILDS_AGAIN in _bottom_bar(w), \
+            "the line should say that Run builds it again:\n%s" % _screen(w)
+        w.key(F8, delay=0.3)
+        w._drain(1.0)
+        assert CHANGED_SINCE_BUILT not in _bottom_bar(w), \
+            "no new change, so no new word:\n%s" % _screen(w)
+
+
 # @scenario SC-debug-05
 def test_ctrl_g_u_runs_to_the_cursor_line(tmp_path):
     """Ctrl-G U (Goto cursor) runs to the line under the cursor; the printf
