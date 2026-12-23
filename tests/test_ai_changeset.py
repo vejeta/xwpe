@@ -1610,6 +1610,23 @@ def test_git_a_removed_private_folder_does_not_come_back_open_to_others(tmp_path
         "the folder came back open to others: %o" % (os.stat(tmp_path / "sub").st_mode & 0o7777)
 
 
+DEEP_PARTS = 20       # more folders one over the other than a revert once made again
+
+
+# @scenario SC-write-owner-H2a-26
+def test_git_a_removed_deep_folder_comes_back_whatever_its_depth(tmp_path):
+    """The run removes d1, which holds %d folders one in the other with a file
+    at the bottom: the file comes back, in all of them.""" % DEEP_PARTS
+    deep = tmp_path.joinpath(*["d%d" % i for i in range(1, DEEP_PARTS + 1)])
+    deep.mkdir(parents=True)
+    (deep / "f.c").write_text("F OWN\n")
+    with _auto_run(tmp_path, "git", "TOOL run_command rm -rf d1@@TURN@@DONE ok",
+                   prepare=lambda t: _commit_all(tmp_path, "deep")) as (s, t, trace):
+        _revert_all(s, trace)
+        s._drain(1.0)
+    assert (deep / "f.c").read_text() == "F OWN\n", "the file at the bottom did not come back"
+
+
 # @scenario SC-write-owner-H2a-26
 def test_git_a_folder_replaced_by_a_file_comes_back_as_the_folder(tmp_path):
     """The run replaces sub by a file of its own.  The file the run made is

@@ -5256,9 +5256,6 @@ static int ws_folders_stay_in_tree(const char *path)
  return ws_real_stays_in_tree(path, real);
 }
 
-/* The most folders one revert of a file makes again. */
-#define WS_REVERT_FOLDERS_MAX 16
-
 /**
  * ws_revert_remake_folders - Make again the folders of a file that goes back, below the workspace.
  * @rootfd: the workspace, open; @dir: the folders below it ("a/b").
@@ -5269,14 +5266,21 @@ static int ws_folders_stay_in_tree(const char *path)
  */
 static int ws_revert_remake_folders(int rootfd, const char *dir)
 {
- char made[WS_REVERT_FOLDERS_MAX][WPE_PATH_SIZE], full[WPE_PATH_SIZE];
- int n_made = 0, i, fd, rc;
+ char (*made)[WPE_PATH_SIZE], full[WPE_PATH_SIZE];
+ int n_made = 0, i, fd, room = 1, rc;
+ const char *slash;
  mode_t bits;
  WpeModeKept kept;
 
+ for (slash = dir; (slash = strchr(slash, '/')) != NULL; slash++) room++;     /* one part more than the slashes */
+ made = malloc((size_t)room * sizeof *made);
+ if (!made) {
+  errno = ENOMEM;
+  return -1;
+ }
  /* Each folder is made for the owner alone, and wears the bits it had only afterwards, deepest first so a
     parent that gives no way in is closed last; where the checkpoint does not know them it stays 0700. */
- rc = wpe_write_folders_make_private(rootfd, dir, made, &n_made, WS_REVERT_FOLDERS_MAX);
+ rc = wpe_write_folders_make_private(rootfd, dir, made, &n_made, room);
  for (i = n_made - 1; rc == 0 && i >= 0; i--) {
   if (WPE_FMT_WHOLE(full, "%s/%s", ck_dir, made[i]) != WPE_FMT_OK) continue;
   if (!wpe_ckrec_then_mode(ck_rec, full, &bits)) continue;
@@ -5285,6 +5289,7 @@ static int ws_revert_remake_folders(int rootfd, const char *dir)
   (void)wpe_write_set_mode_fd(fd, bits, &kept);
   close(fd);
  }
+ free(made);
  return rc;
 }
 
