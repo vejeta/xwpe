@@ -251,7 +251,7 @@ site|we_wind.c|e_sv_window|e_close_view|1|M?|reached from e_prj_ob_svas
 # The language client has no line here: its boxes open at the key loop's turn.
 # The assistant's boxes opened from reply callbacks: base design M4 moves them onto the turn door.
 reader|we_ai_ui.c|wpe_ai_question_key|wpe_paint_ask_key|1|8|M4|every question of the assistant reads its answer here, behind the net that keeps a typed key from answering
-reader|we_ai_wait.c|ai_wait_keys|wpe_paint_keys_wait_key|1|21|M4|the capture wait's key reader (the write door's question to git is one more root; so is the start of any command that waits for the command the user stopped)
+reader|we_ai_wait.c|ai_wait_keys|wpe_paint_keys_wait_key|1|37|M4|the capture wait's key reader (the write door's question to git is one more root; so is the start of any command that waits for the command the user stopped; so are the 15 roots that reach it through the marks hook, which waits only where git must read the index and only when slow)
 # The program's run after a build.
 reader|we_prog.c|e_run_serve_key|wpe_paint_loop_user_key|1|1|M5|the Run loop's key, started by the build's end
 reader|we_prog.c|e_run_text_serve_key|wpe_paint_loop_user_key|1|1|M5|the text Run loop's key, started by the build's end
