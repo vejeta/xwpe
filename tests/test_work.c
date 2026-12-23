@@ -40,7 +40,8 @@ int wpe_paint_keys_look(int esc_stops, int *dropped)
 	last_esc_stops = esc_stops;
 	return look_at < 16 ? look_script[look_at++] : 0;
 }
-void wpe_paint_keys_hand_back(void) { hand_backs++; }
+static int last_drop_all;
+int wpe_paint_keys_hand_back(int drop_all) { hand_backs++; last_drop_all = drop_all; return 0; }
 int wpe_paint_test_hold_named(const char *what) { (void)what; return 0; }
 void wpe_paint_test_hold_again(const char *what) { (void)what; }
 void wpe_ui_trace(const char *fmt, ...) { (void)fmt; trace_lines++; }
@@ -246,6 +247,43 @@ static void test_a_work_inside_a_work_leaves_the_row_to_the_outer_one(void)
 	WpeEditor = NULL;
 }
 
+/* A folder copy drops every key typed meanwhile, stopped or not, and says its
+   own row. */
+static void test_a_work_that_drops_keys_and_says_its_own_row(void)
+{
+	static struct CNT editor;
+	static FARBE colours;
+	WpeWork w;
+
+	reset();
+	row_paints = 0;
+	editor.fb = &colours;
+	WpeEditor = &editor;
+	e_work_begin(&w, "Copy", WPE_WORK_DROPS_KEYS | WPE_WORK_OWN_ROW);
+	now_ms += 2000;
+	e_work_stop();
+	chk("the owner paints no row for a work with its own", row_paints, 0);
+	chk("not stopped", e_work_end(&w), 0);
+	chk("every typed key is dropped all the same", hand_backs * 10 + last_drop_all, 11);
+
+	reset();
+	e_work_begin(&w, "Undo", 0);
+	e_work_end(&w);
+	chk("another work hands nothing back when not stopped", hand_backs, 0);
+
+	reset();
+	ahead_esc = 2;                                    /* a Ctrl-C was typed before the copy began */
+	e_work_begin(&w, "Copy", WPE_WORK_DROPS_KEYS);
+	chk("a folder operation ends at once for it", e_work_stop(), 1);
+	e_work_end(&w);
+	reset();
+	ahead_esc = 2;
+	e_work_begin(&w, "Undo", 0);
+	chk("any other work goes on", e_work_stop(), 0);
+	e_work_end(&w);
+	WpeEditor = NULL;
+}
+
 static void test_the_end_request_stops_a_work(void)
 {
 	WpeWork w;
@@ -290,6 +328,7 @@ int main(void)
 	test_finish_is_the_last_ask();
 	test_a_whole_level_inside_a_stopped_work_is_never_cut();
 	test_a_work_inside_a_work_leaves_the_row_to_the_outer_one();
+	test_a_work_that_drops_keys_and_says_its_own_row();
 	test_the_end_request_stops_a_work();
 	test_the_editors_end_closes_every_work();
 	if (fails) {

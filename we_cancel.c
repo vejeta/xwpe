@@ -441,7 +441,7 @@ static void e_work_hints_back(void *data)
  */
 static void e_work_look(WpeWork *w, long now, int esc_stops)
 {
- int dropped = 0, esc;
+ int dropped = 0, esc, mode;
 
  w->looked_ms = now;
  if (w->held > 0)
@@ -449,7 +449,10 @@ static void e_work_look(WpeWork *w, long now, int esc_stops)
   w->held--;
   wpe_paint_test_hold_again(w->hold);
  }
- esc = wpe_paint_keys_look(esc_stops && w->armed, &dropped);
+ mode = 0;
+ if (esc_stops && w->armed)
+  mode = (w->flags & WPE_WORK_DROPS_KEYS) ? WPE_LOOK_ESC_OR_CTRL_C : WPE_LOOK_ESC_ONLY;
+ esc = wpe_paint_keys_look(mode, &dropped);
  if (!esc)
   w->armed = 1;
  if (esc && esc_stops && w->armed && !e_work_stopped)
@@ -458,6 +461,22 @@ static void e_work_look(WpeWork *w, long now, int esc_stops)
   e_work_dropped = dropped;
   wpe_ui_trace("work stopped %s ms=%ld", w->what, now - w->begun_ms);
  }
+}
+
+/**
+ * e_work_take_ahead - Keep what was typed before the outermost work began.
+ * @w: the work, not yet open.
+ *
+ * An Esc among it never stops the work.  A Ctrl-C that a folder operation
+ * finds there does, as it always did: the copy ends before its first entry.
+ */
+static void e_work_take_ahead(WpeWork *w)
+{
+ int ahead = wpe_paint_keys_take_ahead();
+
+ w->armed = !(ahead & WPE_AHEAD_ESC);
+ if ((ahead & WPE_AHEAD_CTRL_C) && (w->flags & WPE_WORK_DROPS_KEYS))
+  e_work_stopped = 1;
 }
 
 /**
@@ -482,7 +501,10 @@ void e_work_begin(WpeWork *w, const char *what, unsigned flags)
  w->outer = e_work_top;
  w->begun_ms = e_work_clock();
  w->looked_ms = w->begun_ms - WORK_LOOK_MS;   /* the first ask looks */
- w->armed = (w->outer != NULL) ? w->outer->armed : !wpe_paint_keys_take_ahead();
+ if (w->outer != NULL)
+  w->armed = w->outer->armed;
+ else
+  e_work_take_ahead(w);
  WPE_FMT_SHOWN(w->hold, WORK_HOLD_FMT, what);
  w->held = wpe_paint_test_hold_named(w->hold) ? WORK_HOLDS : 0;   /* the first look and the last */
  if (w->held && (flags & WPE_WORK_WHOLE))
@@ -519,7 +541,8 @@ int e_work_stop(void)
  }
  if (e_work_stopped && !shield)
   return(1);
- if (now - o->begun_ms >= WORK_QUIET_MS && now - o->said_ms >= WORK_SAY_MS)
+ if (!(o->flags & WPE_WORK_OWN_ROW) && now - o->begun_ms >= WORK_QUIET_MS &&
+     now - o->said_ms >= WORK_SAY_MS)
   e_work_say(o, now, shield);
  return(0);
 }
@@ -576,8 +599,10 @@ int e_work_end(WpeWork *w)
   e_status_drop_held();
   wpe_paint_show(e_work_hints_back, NULL, WORK_HINTS_WHAT);
  }
- if (e_work_stopped)
-  wpe_paint_keys_hand_back();
+ if (w->flags & WPE_WORK_DROPS_KEYS)
+  wpe_ui_trace("work end %s keys dropped=%d", w->what, wpe_paint_keys_hand_back(1));
+ else if (e_work_stopped)
+  wpe_paint_keys_hand_back(0);
  e_work_stopped = 0;
  e_work_dropped = 0;
  return(stopped);

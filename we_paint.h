@@ -241,9 +241,13 @@ int  wpe_paint_keys_kept(void);
    before the work; @look keeps what is typed during it and, when @esc_stops,
    drops the presses typed before the Esc (counted in *@dropped).
    @hand_back, for a work that was stopped, uses up every Esc still kept. */
+#define WPE_LOOK_ESC_ONLY       1   /* @esc_stops: Esc stops the work */
+#define WPE_LOOK_ESC_OR_CTRL_C  2   /* Ctrl-C stops it too (the File Manager's folder operations) */
+#define WPE_AHEAD_ESC     1   /* wpe_paint_keys_take_ahead: an Esc was among the keys */
+#define WPE_AHEAD_CTRL_C  2   /* and a Ctrl-C */
 int  wpe_paint_keys_take_ahead(void);
 int  wpe_paint_keys_look(int esc_stops, int *dropped);
-void wpe_paint_keys_hand_back(void);
+int  wpe_paint_keys_hand_back(int drop_all);
 void wpe_paint_loop_enter(const WpeLoop *loop);
 void wpe_paint_loop_leave(const WpeLoop *loop);
 int  wpe_paint_loop_resized(const WpeLoop *loop);

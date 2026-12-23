@@ -1,0 +1,74 @@
+"""Esc and Ctrl-C stop a File Manager copy, and it leaves only what it made whole (terminal).
+
+A copy of one big file is stopped between two blocks: the destination is not
+there, no half file or temporary file is left, the source is as it was, and the
+line says what was done and what not.  A folder copy is stopped by Ctrl-C at its
+first entry, and the keys typed meanwhile are dropped, never replayed into the
+list: a letter typed during the copy does nothing afterwards.  The editor holds
+a fifo (XWPE_UI_HOLD="work Copy=<fifo>") at the work's first look and at the
+next, as tests/test_work_look.py does for Undo.
+
+Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_work_filemanager.py
+"""
+import os
+
+import gui_owner
+from test_file_manager_copy import (ALT_O, BIG, CR, DEFAULT, _open_files_panel, _op_to,
+                                    _seed, _squash, _typed)
+from wpe_driver import WpeSession, release_fifo_hold, wait_trace
+
+ESC = "\033"
+CTRL_C = "\x03"
+HELD = "hold work Copy"
+
+
+def _held(tmp_path):
+    fifo = str(tmp_path.parent / (tmp_path.name + ".work"))
+    trace = str(tmp_path.parent / (tmp_path.name + ".trace"))
+    os.mkfifo(fifo)
+    return fifo, trace, {"XWPE_UI_TRACE": trace, "XWPE_UI_HOLD": "work Copy=%s" % fifo}
+
+
+def test_a_copy_stopped_inside_a_big_file_leaves_no_file_of_its_own(tmp_path):
+    wd = str(tmp_path)
+    fifo, trace, env = _held(tmp_path)
+    _seed(wd, DEFAULT, {"src.txt": BIG})
+    with WpeSession(wd, "int main;\n", env_extra=env) as s:
+        before = sorted(os.listdir(wd))
+        _open_files_panel(s)
+        _typed(s, "src.txt")
+        _op_to(s, ALT_O, "out.txt")
+        assert wait_trace(s, trace, HELD), gui_owner.trace_text(trace)
+        s.key(ESC)
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, HELD, count=2), gui_owner.trace_text(trace)
+        s.key("")                                   # the Esc ages past the decoder's deadline
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "work end Copy stopped=1"), gui_owner.trace_text(trace)
+        assert "Stopped:" in _squash(s) or "Stopped:" in "\n".join(s.display()), "\n".join(s.display())
+        assert sorted(os.listdir(wd)) == before, "no destination and no temporary file is left"
+        with open(os.path.join(wd, "src.txt")) as fh:
+            assert fh.read() == BIG, "the source is as it was"
+
+
+def test_ctrl_c_stops_a_folder_copy_and_the_keys_typed_meanwhile_do_nothing(tmp_path):
+    wd = str(tmp_path)
+    fifo, trace, env = _held(tmp_path)
+    os.makedirs(os.path.join(wd, "tree"))
+    for name in ("a.txt", "b.txt", "c.txt"):
+        with open(os.path.join(wd, "tree", name), "w") as fh:
+            fh.write(name + "\n")
+    _seed(wd, DEFAULT)
+    with WpeSession(wd, "int main;\n", env_extra=env) as s:
+        _open_files_panel(s)
+        _typed(s, "tree")
+        _op_to(s, ALT_O, "copy")
+        assert wait_trace(s, trace, HELD), gui_owner.trace_text(trace)
+        s.key("x")
+        s.key(CTRL_C)
+        s.key("y")
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "work end Copy stopped=1"), gui_owner.trace_text(trace)
+        text = gui_owner.trace_text(trace)
+        assert "work end Copy keys dropped=1" in text, "the letter typed after the stop is dropped: " + text
+        assert "Stopped:" in "\n".join(s.display()), "\n".join(s.display())

@@ -84,6 +84,9 @@ int e_cancel_rank(const char *what);
 
    The words that say what was stopped are the command's, said after the end. */
 #define WPE_WORK_WHOLE  1u   /* never stops: a Save, a rescue copy */
+#define WPE_WORK_DROPS_KEYS 2u /* every key typed meanwhile is dropped, stopped or not: a key replayed
+                                  into a list the user has not seen could remove a file */
+#define WPE_WORK_OWN_ROW 4u  /* the command says its own row, the owner paints none */
 
 typedef struct WpeWork
 {

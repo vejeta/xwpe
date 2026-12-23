@@ -1109,7 +1109,13 @@ static int fileop_job_fill_temp(FileJob *j, int sfd, int fd, int durable)
  WpeModeKept dropped;
 
  wpe_write_guard_enter();
- err = wpe_write_copy_fd(sfd, fd, &read_failed);
+ err = wpe_write_copy_fd_stoppable(sfd, fd, &read_failed);
+ if (err == ECANCELED)
+ {
+  close(fd);                /* the caller removes the copy: the destination and the source are as they were */
+  wpe_write_guard_leave();
+  return(fileop_fail(j->o, WPE_FILEOP_STEP_STOPPED, 0));
+ }
  if (err != 0)
  {
   close(fd);
@@ -2890,6 +2896,12 @@ static int fileop_sentence_text(char *out, size_t n, const WpeFileOpOutcome *o)
            fileop_past(o->kind), o->skipped);
  else if (o->status == WPE_FILEOP_DECLINED && o->step == WPE_FILEOP_STEP_EXISTS)
   snprintf(out, n, "%s exists; not overwritten.", o->dst);
+ if (o->status == WPE_FILEOP_FAILED && o->step == WPE_FILEOP_STEP_STOPPED && o->total == 0)
+ {
+  snprintf(out, n, "Stopped: %s was not %s, and nothing of it is left behind.", o->src,
+           fileop_past(o->kind));
+  return((int)strlen(out));
+ }
  if (o->status == WPE_FILEOP_FAILED && o->step == WPE_FILEOP_STEP_STOPPED)
  {
   snprintf(out, n, "Stopped: %ld of %ld entries were %s.", o->done, o->total, fileop_past(o->kind));

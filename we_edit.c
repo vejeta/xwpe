@@ -2241,6 +2241,7 @@ void e_paint_desk_ready(void)
  wpe_paint_desk_set(&desk);
  wpe_write_work_begin = e_write_work_begin;
  wpe_write_work_end = e_write_work_end;
+ wpe_write_work_stop = e_work_stop;
  if (wpe_test_fault_count(WPE_TEST_FAULT_DESK_WORK) != 0)
   wpe_paint_hold_watch(E_TEST_DESK_HOLD, e_paint_test_desk_work);
  /* One voice for every refusal of a command that needs text, so a prefix

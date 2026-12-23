@@ -2729,6 +2729,7 @@ EXTRA_DIST = \
   tests/test_winlife_poison.c \
   tests/test_window_life.py \
   tests/test_window_life_position.py \
+  tests/test_work_filemanager.py \
   tests/test_work_look.py \
   tests/test_work_open.py \
   tests/test_work_record.py \

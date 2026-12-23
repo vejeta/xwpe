@@ -11,6 +11,7 @@
 #include "we_listorder.h"
 #include "we_ai.h"
 #include "we_buffer.h"
+#include "we_cancel.h"
 #include "we_fmt.h"
 #include "we_lineend.h"
 #include "we_rowfind.h"
@@ -2995,33 +2996,30 @@ static int fm_ask(void *ctx, const char *question)
 }
 
 /**
- * fm_progress - Show which entry of a folder operation is next, and take a Ctrl-C.
+ * fm_progress - Show which entry of a folder operation is next, and ask
+ * whether the user stopped it.
  * @ctx: the window; @verb: the operation; @src, @dst: the entry and where
  * it goes (empty for a removal).
- * Return: 1 when the user pressed Ctrl-C or Esc, else 0.
+ * Return: 1 when the user pressed Esc or Ctrl-C, else 0.
  *
- * Called by the owner between the entries of a folder, never inside one.
- * The status row names the entry and nothing waits: the keys typed are
- * taken without blocking, as 1.5.30a polled for them, so a long copy of a
- * folder runs by itself and the user can still stop it.  Other keys typed
- * meanwhile are dropped, not replayed into the editor afterwards.
+ * Called by the owner between the entries of a folder.  The status row names
+ * the entry and nothing waits: the work of the operation (fm_work_begin)
+ * looks at the keys, as 1.5.30a polled for them, so a long copy of a folder
+ * runs by itself and the user can still stop it.  Other keys typed meanwhile
+ * are dropped when the operation ends, never replayed into the editor.
  */
 static int fm_progress(void *ctx, const char *verb, const char *src, const char *dst)
 {
-  static const char hint[] = "  (Ctrl-C stops)";
+  static const char hint[] = "  (Esc or Ctrl-C stops)";
   FENSTER *f = (FENSTER *)ctx;
   char     line[WPE_PATH_SIZE + 2 * WPE_PATH_SIZE + 64];
-  int      key;
 
   if(dst[0] != '\0')
     snprintf(line, sizeof line, "%s %s %s%s", verb, src, dst, hint);
   else
     snprintf(line, sizeof line, "%s %s%s", verb, src, hint);
   e_status_say(f, line);
-  while((key = wpe_paint_take_key(WPE_PAINT_ANY_KEY)) != 0)
-    if(key == CtrlC || key == WPE_ESC)
-      return(1);
-  return(0);
+  return(e_work_stop());
 }
 
 /**
@@ -3095,6 +3093,26 @@ static void fm_say(FENSTER *f, const WpeFileOpOutcome *o)
 }
 
 /**
+ * fm_work_words - What a file operation is called on the bottom row and in
+ * the trace while it runs.
+ * @kind: the operation.
+ */
+static const char *fm_work_words(WpeFileOpKind kind)
+{
+  switch(kind)
+  {
+    case WPE_FILEOP_COPY:
+      return("Copy");
+    case WPE_FILEOP_MOVE:
+      return("Move");
+    case WPE_FILEOP_LINK:
+      return("Link");
+    default:
+      return("Remove");
+  }
+}
+
+/**
  * fm_run - One file operation under a copy of the options, then tell the user.
  * @f: the window; @kind: what to do; @src, @dst: the names (@dst unused by
  * Remove); @opt: the FM_ flags this operation runs under.
@@ -3108,9 +3126,11 @@ static int fm_run(FENSTER *f, WpeFileOpKind kind, const char *src, const char *d
 {
   WpeFileOpPolicy p;
   WpeFileOpOutcome o;
+  WpeWork         work;
   int             rc;
 
   fm_policy(&p, f, opt);
+  e_work_begin(&work, fm_work_words(kind), WPE_WORK_DROPS_KEYS);
   switch(kind)
   {
     case WPE_FILEOP_COPY:
@@ -3126,6 +3146,7 @@ static int fm_run(FENSTER *f, WpeFileOpKind kind, const char *src, const char *d
       rc = wpe_fileop_remove(src, &p, &o);
       break;
   }
+  e_work_end(&work);
   fm_say(f, &o);
   return(rc != 0 && o.status == WPE_FILEOP_FAILED ? 1 : 0);
 }
@@ -3145,9 +3166,11 @@ static int fm_run_tree(FENSTER *f, WpeFileOpKind kind, const char *src, const ch
 {
   WpeFileOpPolicy p;
   WpeFileOpOutcome o;
+  WpeWork         work;
   int             rc;
 
   fm_policy(&p, f, opt);
+  e_work_begin(&work, fm_work_words(kind), WPE_WORK_DROPS_KEYS | WPE_WORK_OWN_ROW);
   switch(kind)
   {
     case WPE_FILEOP_COPY:
@@ -3163,6 +3186,7 @@ static int fm_run_tree(FENSTER *f, WpeFileOpKind kind, const char *src, const ch
       rc = wpe_fileop_remove_tree(src, &p, &o);
       break;
   }
+  e_work_end(&work);
   fm_progress_done(f);
   fm_say(f, &o);
   return(rc != 0 && o.status == WPE_FILEOP_FAILED ? 1 : 0);

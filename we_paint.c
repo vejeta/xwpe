@@ -1479,6 +1479,9 @@ static int paint_keys_drop_released(int *pasted)
  return dropped;
 }
 
+/* A Ctrl-C was among the keys the last take kept: told to the work that began. */
+static int paint_ctrl_c_seen;
+
 /**
  * paint_keys_take_all - Take everything the display has typed, for a long work.
  * @take: the display's take; @esc_stops: the first Esc is the user's stop, so
@@ -1508,7 +1511,8 @@ static int paint_keys_take_all(int (*take)(WpeTypedKey *), int esc_stops, int *d
    paint_kept_add(&k);
    paint_hold_paste_open = 0;
   }
-  else if (kind == WPE_TYPED_KEY && esc_stops && !esc && paint_key_is_esc(&k))
+  else if (kind == WPE_TYPED_KEY && esc_stops && !esc &&
+           (paint_key_is_esc(&k) || (esc_stops == WPE_LOOK_ESC_OR_CTRL_C && !k.pasted && k.key == CtrlC)))
   {
    esc = 1;
    *dropped += paint_keys_drop_released(&pasted);
@@ -1516,6 +1520,8 @@ static int paint_keys_take_all(int (*take)(WpeTypedKey *), int esc_stops, int *d
   else if (kind == WPE_TYPED_KEY || kind == WPE_TYPED_WHEEL)
   {
    esc |= (kind == WPE_TYPED_KEY && paint_key_is_esc(&k));
+   if (kind == WPE_TYPED_KEY && !k.pasted && k.key == CtrlC)
+    paint_ctrl_c_seen = 1;
    paint_kept_add(&k);
    paint_hold_paste_open = k.pasted;
   }
@@ -1531,11 +1537,13 @@ static int paint_keys_take_all(int (*take)(WpeTypedKey *), int esc_stops, int *d
  */
 int wpe_paint_keys_take_ahead(void)
 {
- int dropped = 0;
+ int dropped = 0, esc;
 
  if (!paint_desk_known || !paint_desk.typed_take)
   return 0;
- return paint_keys_take_all(paint_desk.typed_take, 0, &dropped);
+ paint_ctrl_c_seen = 0;
+ esc = paint_keys_take_all(paint_desk.typed_take, 0, &dropped);
+ return esc | (paint_ctrl_c_seen ? WPE_AHEAD_CTRL_C : 0);
 }
 
 /**
@@ -1568,16 +1576,19 @@ int wpe_paint_keys_look(int esc_stops, int *dropped)
  *
  * What the user gets: a nervous second Esc ends nothing else, such as a build
  * that runs beside the work.  The other kept keys wait in order for the next
- * reader.
+ * reader.  @drop_all, for a work whose keys could act on what the user has
+ * not seen (a folder copy), drops every kept key as well.
  */
-void wpe_paint_keys_hand_back(void)
+int wpe_paint_keys_hand_back(int drop_all)
 {
  WpeTypedKey *q;
- int i, kept = 0, dropped = 0;
+ int i, kept = 0, dropped = 0, pasted = 0;
 
  if (!paint_desk_known || !paint_desk.typed_take)
-  return;
+  return 0;
  paint_keys_take_all(paint_desk.typed_take, 0, &dropped);
+ if (drop_all)
+  return paint_keys_drop_released(&pasted);   /* a replayed key could act on a list the user has not seen */
  q = paint_kept + paint_kept_head;
  for (i = 0; i < paint_kept_n; i++)
  {
@@ -1587,6 +1598,7 @@ void wpe_paint_keys_hand_back(void)
  paint_kept_n = kept;
  if (kept == 0)
   paint_kept_head = 0;
+ return 0;
 }
 
 /**

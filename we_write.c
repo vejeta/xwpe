@@ -113,7 +113,8 @@ static int write_error_number(int err)
  * bytes the safety copy holds, never of a second read that could see another
  * text.
  */
-static int write_copy_fd_sum(int from, int to, int *read_failed, WpeRunHashStream *sum)
+static int write_copy_fd_sum(int from, int to, int *read_failed, WpeRunHashStream *sum,
+                             int stoppable)
 {
  char buf[WPE_WRITE_COPY_CHUNK];
  ssize_t got, put;
@@ -123,6 +124,8 @@ static int write_copy_fd_sum(int from, int to, int *read_failed, WpeRunHashStrea
   *read_failed = 0;
  for (;;)
  {
+  if (stoppable && wpe_write_work_stop != NULL && wpe_write_work_stop())
+   return(ECANCELED);
   got = read(from, buf, sizeof buf);
   if (got < 0 && errno == EINTR)
    continue;
@@ -165,7 +168,20 @@ static int write_copy_fd_sum(int from, int to, int *read_failed, WpeRunHashStrea
  */
 int wpe_write_copy_fd(int from, int to, int *read_failed)
 {
- return(write_copy_fd_sum(from, to, read_failed, NULL));
+ return(write_copy_fd_sum(from, to, read_failed, NULL, 0));
+}
+
+/**
+ * wpe_write_copy_fd_stoppable - As wpe_write_copy_fd, for a copy the user may
+ * stop: it asks before each block (we_cancel.c) and answers ECANCELED.
+ * @from, @to, @read_failed: as wpe_write_copy_fd.
+ *
+ * Only the File Manager's copy and move ask; the backup and the restore of a
+ * Save never do, so a stop can never leave half of a safety copy.
+ */
+int wpe_write_copy_fd_stoppable(int from, int to, int *read_failed)
+{
+ return(write_copy_fd_sum(from, to, read_failed, NULL, 1));
 }
 
 /* --- the mode of a file: the one owner of chmod ----------------------------- */
@@ -1794,7 +1810,7 @@ static BackupResult write_backup(const char *path, const struct stat *target,
  if (r != BACKUP_MADE)
   return(write_backup_unmade(plan, r, o));
  wpe_runhash_stream_begin(&sum);
- err = write_copy_fd_sum(src, dst, NULL, &sum);
+ err = write_copy_fd_sum(src, dst, NULL, &sum, 0);
  if (err == 0)
  {
   kept = fcntl(dst, F_DUPFD_CLOEXEC, 0);
@@ -2177,6 +2193,7 @@ static int write_source_fill(const WriteSource *s, FILE *fp)
 #define WRITE_WORK_WORDS "Save"
 void (*wpe_write_work_begin)(const char *what);
 void (*wpe_write_work_end)(void);
+int (*wpe_write_work_stop)(void);
 
 /**
  * write_source_put - Put the source into an open file, judged, and close it.

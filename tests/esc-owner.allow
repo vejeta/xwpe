@@ -35,6 +35,7 @@ K4|loop|ws_hook_words|we_ai_ws.c|WS_HOOK_WAIT_KEYS|1|the waiting box's key row: 
 K4|loop|ws_look_begin|we_ai_ws.c|WS_WAIT_KEYS|1|the key row of the review's families (a round, a revert, the commit's steps, a look): Esc stops the family
 K4|loop|ai_wait_open|we_ai_wait.c|AI_WAIT_KEYS_HELD|1|the waiting box's key row while a stretch holds Esc off: an Esc typed then is dropped, not read
 K4|loop|ws_hook_present|we_ai_ws.c|ws_hook_report_output|1|the output box's key row: Esc closes it
+K5|result|we_paint.c|paint_keys_take_all|1|takes what a long work's keys are, and tells the first Esc (Ctrl-C for a folder operation) that stops it; the presses before it go
 K5|result|we_paint.c|paint_key_is_esc|1|says whether a key a display gave is the key that stops a waiting box, folded as every box's key is; a pasted byte never is
 K5|result|we_paint.c|wpe_paint_keys_wait_key|1|answers, once, at the box's first turn, the key a hold took out of the kept keys because it stops the wait
 K5|result|we_ai_wait.c|ai_wait_keys|1|takes what was typed while the assistant waits for a command (the hooks first) and answers 1 for Esc: the wait's own key, taken with every other key because the terminal gives none by name
@@ -151,7 +152,7 @@ K5|result|we_fl_fkt.c|e_quit|1|reads a window close's result, not a key
 K5|loop|we_fl_unix.c|e_data_eingabe|4|the File Manager's list loop: Esc leaves it
 K5|result|we_fl_unix.c|e_funct_in|1|returns the cancelled result code
 K5|loop|we_fl_unix.c|fm_ask|1|a box of the File Manager reads the key: Esc is no
-K5|loop|we_fl_unix.c|fm_progress|2|the File Manager's own Ctrl-C and Esc reader during a copy
+K4|word|a folder operation|we_fl_unix.c|fm_progress|1|the line of the entry a copy, move or removal is at: the owner of long works stops it on Esc or Ctrl-C
 K5|result|we_fl_unix.c|WpeDirDelOptions|2|a dialog's Cancel button code and its result
 K5|result|we_fl_unix.c|WpeFileDirAttributes|2|a dialog's Cancel button code and its result
 K5|result|we_fl_unix.c|WpeFileManagerOptions|2|a dialog's Cancel button code and its result

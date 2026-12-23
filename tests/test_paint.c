@@ -3527,7 +3527,7 @@ static void test_w4_a_stopped_work_uses_up_every_esc(void)
 	script_add(WPE_TYPED_KEY, 'x', 0);
 	chk("the first Esc stops", wpe_paint_keys_look(1, &dropped), 1);
 	script_add(WPE_TYPED_KEY, ESC_TYPED, 0);       /* typed after the look */
-	wpe_paint_keys_hand_back();
+	wpe_paint_keys_hand_back(0);
 	chk("x is still there", wpe_paint_keys_next(&k) && k.key == 'x', 1);
 	chk("no Esc is left to end a build", wpe_paint_keys_next(&k), 0);
 }
