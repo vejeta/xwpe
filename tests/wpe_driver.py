@@ -645,7 +645,7 @@ def web_word():
     return "web"
 
 
-def wait_deadline(tmo):
+def _wait_deadline(tmo):
     """The clock time a wait of ``tmo`` seconds ends at, stretched by the
     wait scale (XWPE_TEST_WAIT_SCALE).
 
@@ -661,7 +661,7 @@ def wait_screen(session, needle, tmo=12):
     """Poll the screen for ``needle`` until ``tmo`` seconds run out.
 
     ``tmo`` is the time the wait takes on an idle machine; the owner stretches
-    it by the wait scale (wait_deadline), so a caller never passes a time it
+    it by the wait scale (_wait_deadline), so a caller never passes a time it
     has already multiplied.
 
     One turn of this loop costs 0.4 s, because `display(drain=0)` reads the
@@ -820,7 +820,7 @@ def wait_until(session, ready, tmo=12, what="the awaited state",
     passes a smaller @turn_s (never below the owner's poll, never above
     TURN_S, else a ValueError): the grain is never stretched by the scale."""
     turn_s = _checked_turn(turn_s)
-    end = wait_deadline(tmo)
+    end = _wait_deadline(tmo)
     gui_owner.ROW_CLOCK.note_wait(what)
     while time.time() < end:
         gui_owner.ROW_CLOCK.check()
@@ -844,7 +844,7 @@ def watch_for(session, seconds, look, turn_s=TURN_S):
     turn is as wait_until's (@turn_s, 0.4 s at most), and the row's own
     budget is checked on every turn."""
     turn_s = _checked_turn(turn_s)
-    end = wait_deadline(seconds)
+    end = _wait_deadline(seconds)
     gui_owner.ROW_CLOCK.note_wait("a window of %s s to watch" % seconds)
     while time.time() < end:
         gui_owner.ROW_CLOCK.check()
@@ -2545,7 +2545,7 @@ class WpeSession(procinfo.ChildAsker):
         waits for the editor to end by itself declares that it may end with
         a failure code (expect_exit); a signal is never accepted."""
         self.owned.expect_exit()
-        end = wait_deadline(tmo)
+        end = _wait_deadline(tmo)
         while self.proc.poll() is None:
             if time.time() >= end:
                 raise gui_owner.OwnerTimeout(

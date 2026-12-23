@@ -16,9 +16,8 @@ getenv).  Writing it into the environment of a child is not a read.
 
 Rule WB: no file except tests/wpe_driver.py and tests/gui_owner.py runs a
 wait loop of its own: no function named wait_screen or _wait_screen (any
-suffix), and no deadline written as time.time() + tmo (with or without a
-factor).  A file asks wpe_driver.wait_screen, or takes its deadline from
-wpe_driver.wait_deadline.
+suffix).  A file asks wpe_driver.wait_screen or an owner wait; a deadline it
+writes from a clock is rule WS, and a loop that waits is rule WL.
 
 Rule WC: no call of one of the owner's waits (OWNER_WAITS: wait_screen,
 wait_until, wait_for, holds_within, wait_trace, wait_box_keys, trace_order,
@@ -386,25 +385,25 @@ CANARIES = {
                          '    return True\n', RULE_LOOP),
     "loop_deadline.py": ('import time\n'
                          'def f(tmo):\n'
-                         '    end = time.time() + tmo\n', RULE_LOOP),
+                         '    end = time.time() + tmo\n', RULE_CLOCK),
     "loop_factor.py": ('import time\n'
                        'def f(tmo, W):\n'
-                       '    end = time.time() + tmo * W\n', RULE_LOOP),
+                       '    end = time.time() + tmo * W\n', RULE_CLOCK),
     "loop_monotonic.py": ('import time\n'
                           'def f(seconds):\n'
                           '    deadline = time.monotonic() + seconds\n',
-                          RULE_LOOP),
+                          RULE_CLOCK),
     "loop_perf_counter.py": ('import time\n'
                              'def f(seconds):\n'
                              '    end = time.perf_counter() + seconds\n',
-                             RULE_LOOP),
+                             RULE_CLOCK),
     "loop_annotated.py": ('import time\n'
                           'def f(seconds):\n'
                           '    limit: float = seconds + time.time()\n',
-                          RULE_LOOP),
+                          RULE_CLOCK),
     "loop_returned.py": ('import time\n'
                          'def deadline_of(seconds):\n'
-                         '    return time.monotonic() + seconds\n', RULE_LOOP),
+                         '    return time.monotonic() + seconds\n', RULE_CLOCK),
     "skip_row.py": ('import pytest\n'
                     'def test_a():\n'
                     '    pytest.skip("the editor refused")\n', RULE_SKIP),
@@ -1362,13 +1361,6 @@ def _names_in(node):
     return {n.id for n in _walked(node) if isinstance(n, ast.Name)}
 
 
-def _is_own_deadline(node):
-    """True for time.time() + <an expression that names tmo>."""
-    return (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
-            and _is_time_call(node.left)
-            and TIMEOUT_NAME in _names_in(node.right))
-
-
 # The clocks a deadline is made from, the words a deadline's name holds, and the
 # calls that take a deadline from the owner's own scale.
 # CPU time (process_time) is a burn, not a wait, and is not a clock here.
@@ -1417,24 +1409,6 @@ def _target_names(node):
     else:
         return []
     return [t.id for t in targets if isinstance(t, ast.Name)]
-
-
-def _is_named_clock_deadline(node):
-    """True for `end = time.monotonic() + seconds`: an assignment of a clock
-    sum to a name that says it is a deadline, or a function of such a name
-    that returns one.  A clock sum bound to another name (a file's time
-    moved ahead: `later = time.time() + SHIP_AHEAD`) is a timestamp and not a
-    deadline."""
-    if isinstance(node, (ast.Assign, ast.AnnAssign)):
-        value = node.value
-        return (value is not None and _is_clock_sum(value)
-                and any(DEADLINE_NAME.search(n) for n in _target_names(node)))
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        if not DEADLINE_NAME.search(node.name):
-            return False
-        return any(isinstance(n, ast.Return) and n.value is not None
-                   and _is_clock_sum(n.value) for n in ast.walk(node))
-    return False
 
 
 # The files that may skip: they decide a premise of the machine or of the
@@ -4615,9 +4589,7 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
             found[RULE_READ].append(line)
         if _is_row_skip(node, rel, skip_aliases):
             found[RULE_SKIP].append(line)
-        if not owns_wait and (_is_wait_screen_def(node) or _is_own_deadline(node)
-                              or (rel not in WL_KEEPS
-                                  and _is_named_clock_deadline(node))):
+        if not owns_wait and _is_wait_screen_def(node):
             found[RULE_LOOP].append(line)
         if _passes_stretched_time(node, stretched, aliases, wait_helpers):
             found[RULE_DOUBLE].append(line)
@@ -5155,9 +5127,7 @@ def report(found):
 # The rules a sweep moves the sites of; their sites that are left are counted
 # in the allow file and the count may only fall.
 SWEPT_RULES = (RULE_CLOCK, RULE_DURATION, RULE_END, RULE_PROGRAM,
-               RULE_WAIT_READS, RULE_BOX_KEYS, RULE_WAIT_TURN, RULE_WAIT_VALUE,
-               RULE_LOOP_WAIT, RULE_DERIVED, RULE_START_LINE, RULE_OBSERVE,
-               RULE_SKIP)
+               RULE_DERIVED, RULE_OBSERVE, RULE_SKIP)
 
 
 # The allow file each of these swept rules counts its sites in; every other

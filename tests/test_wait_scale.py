@@ -4,7 +4,7 @@ A row delays a mock reply by `5000 * scale` ms and then waits for the screen
 that shows the reply.  If the wait itself is not stretched, it ends before
 the reply comes and the row fails for the time and not for the editor: the
 two assistant rows of the Linux job (the late reply, the edit undone) did,
-at scale 3.  wpe_driver.wait_screen and wait_deadline are the one place a
+at scale 3.  wpe_driver.wait_screen and its private _wait_deadline are the one place a
 wait's seconds become a deadline; these rows pin that with a clock that
 moves only when the driver reads the editor, so they take no real time.
 The scale stretches the ceiling of a wait and never the grain of looking,
@@ -125,7 +125,7 @@ def test_a_state_shorter_than_a_scaled_turn_is_still_seen(monkeypatch):
 
 def test_a_deadline_is_its_seconds_times_the_scale_ahead(monkeypatch, clock):
     at_scale(monkeypatch, 2.5)
-    assert wpe_driver.wait_deadline(4) == pytest.approx(clock.now + 10.0)
+    assert wpe_driver._wait_deadline(4) == pytest.approx(clock.now + 10.0)
 
 
 def test_the_drivers_scale_is_the_owners():
@@ -146,4 +146,4 @@ def test_the_drivers_scale_is_the_owners():
 def test_a_scale_of_zero_is_refused_where_the_driver_reads_it(monkeypatch):
     at_scale(monkeypatch, 0)
     with pytest.raises(ValueError):
-        wpe_driver.wait_deadline(1)
+        wpe_driver._wait_deadline(1)
