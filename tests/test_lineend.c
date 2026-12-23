@@ -38,7 +38,7 @@ static void chk(const char *what, int got, int want)
 void wpe_buffer_syntax_changed(BUFFER *b, int y) { (void) b; (void) y; }
 
 void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
-                            const int *rows_removed, int n_removed,
+                            int line_delta, const int *rows_removed, int n_removed,
                             const int *rows_added, int n_added)
 {
  (void) b; (void) y; (void) n_del; (void) n_ins; (void) rows_removed;

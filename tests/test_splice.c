@@ -69,7 +69,7 @@ void wpe_buffer_syntax_changed(BUFFER *b, int y)
 }
 
 void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
-                            const int *rows_removed, int n_removed,
+                            int line_delta, const int *rows_removed, int n_removed,
                             const int *rows_added, int n_added)
 {
  int i;
