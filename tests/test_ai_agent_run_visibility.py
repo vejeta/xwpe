@@ -32,7 +32,7 @@ import pytest
 from build_config import requires
 import gui_owner
 import procinfo
-from wpe_driver import (WpeSession, ALT, WPE_BIN, title_row, pane_rows,
+from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_rows_if_drawn,
                         pane_logical_lines, pane_text_with_history,
                         wait_screen, wait_until)
 
@@ -106,10 +106,10 @@ def _pane_seen_within(s, needle, timeout):
     may be two rows by the time it is read; the lines are joined back
     first."""
     def pane_holds_needle():
-        disp = s.display(drain=0)
-        if title_row(disp, "AI") < 0:
+        rows = pane_rows_if_drawn(s.display(drain=0))
+        if rows is None:
             return False
-        return needle in "\n".join(pane_logical_lines(pane_rows(disp)))
+        return needle in "\n".join(pane_logical_lines(rows))
     return wait_until(s, pane_holds_needle, timeout,
                       what="%r in the AI pane" % needle)
 

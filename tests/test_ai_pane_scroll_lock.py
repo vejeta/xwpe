@@ -20,7 +20,7 @@ import time
 import pytest
 from build_config import requires
 import gui_owner
-from wpe_driver import (WpeSession, ALT, WPE_BIN, title_row, pane_rows,
+from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_rows_if_drawn,
                         wait_screen)
 
 SEED = "int main(void){return 0;}\n"
@@ -82,10 +82,10 @@ def _seen_within(s, needle, timeout):
 def _top_line(s):
     """The first transcript row of the AI pane, as the user sees it now;
     None while the pane is not open."""
-    disp = s.display(drain=0)
-    if title_row(disp, "AI") < 0:
+    rows = pane_rows_if_drawn(s.display(drain=0))
+    if rows is None:
         return None
-    return pane_rows(disp)[0].rstrip()
+    return rows[0].rstrip()
 
 
 def _line_number(top):

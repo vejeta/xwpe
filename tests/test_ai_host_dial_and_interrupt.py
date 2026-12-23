@@ -19,7 +19,7 @@ import time
 import textwrap
 from build_config import requires
 import gui_owner
-from wpe_driver import (WpeSession, ALT, wait_screen, wait_until, pane_frame_drawn, pane_rows,
+from wpe_driver import (WpeSession, ALT, wait_screen, wait_until, pane_rows_if_drawn,
                         pane_logical_lines, arm_the_open_question)
 
 
@@ -27,8 +27,8 @@ def _pane_says(session, phrase):
     """True when the assistant's pane holds @phrase in one of the lines it wrote, whatever width it
     wrapped them to (the session-ended line carries the engine's whole command, which is as long
     as the folder the row runs in)."""
-    disp = session.display(drain=0)
-    return pane_frame_drawn(disp) and phrase in "\n".join(pane_logical_lines(pane_rows(disp)))
+    rows = pane_rows_if_drawn(session.display(drain=0))
+    return rows is not None and phrase in "\n".join(pane_logical_lines(rows))
 
 
 pytestmark = requires("enable-ai-agent-host")

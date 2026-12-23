@@ -14,7 +14,7 @@ Needs a build with --enable-ai-agent-host; skips otherwise.
 import json
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_screen, pane_rows, pane_logical_lines
+from wpe_driver import WpeSession, ALT, wait_screen, read_pane, pane_logical_lines
 from test_ai_host_dial_and_interrupt import MOCK_PERM, _perm_env
 
 pytestmark = requires("enable-ai-agent-host")
@@ -34,9 +34,8 @@ def _ask(tmp_path, tool, tool_input, policy):
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("use the tool"); s.key("\r", delay=0.8)
         assert wait_screen(s, "PATH", tmo=8), "the engine never read the editor's answer"
-        disp = s.display()
-        screen = "\n".join(disp)
-        pane = "\n".join(pane_logical_lines(pane_rows(disp)))
+        pane = "\n".join(pane_logical_lines(read_pane(s)))
+        screen = "\n".join(s.display())
     resp = (tmp_path / "perm_resp.txt").read_text()
     answer = json.loads(resp)["response"]["response"]
     return trace.read_text(), screen + "\n" + pane, answer

@@ -23,7 +23,7 @@ import time
 import pytest
 from build_config import requires
 from host_tools import needs
-from wpe_driver import (WpeSession, ALT, WPE_BIN, title_row, pane_frame, read_pane,
+from wpe_driver import (WpeSession, ALT, WPE_BIN, title_row, read_pane,
                         pane_rows_with_history, wait_screen)
 
 KEY_F9 = "\033[20~"                 # Make (compile + link): opens Messages
@@ -54,10 +54,10 @@ def _seen_within(s, needle, timeout):
     return wait_screen(s, needle, timeout)
 
 
-def _pane_width(disp):
-    """The columns a pane row may use: the interior minus the border columns."""
-    _, x0, x1 = pane_frame(disp)
-    return x1 - x0 - 1
+def _pane_width(s):
+    """The columns a pane row may use: the interior minus the border columns,
+    read once the pane's frame is drawn whole."""
+    return len(read_pane(s)[0])
 
 
 def _rows_with_words(rows, words):
@@ -99,8 +99,8 @@ def test_reply_written_at_full_width_is_whole_after_messages_opens(tmp_path):
         disp = s.display()
         msg_y = title_row(disp, "Messages")
         ai_y = title_row(disp, "AI")
-        width = _pane_width(disp)
-        after = pane_rows_with_history(s, LONG_WORDS)
+        width = _pane_width(s)
+        after =pane_rows_with_history(s, LONG_WORDS)
     assert msg_y >= 0 and msg_y == ai_y, \
         "Messages did not open beside the pane:\n" + "\n".join(disp)
     assert width < COLS_NORMAL // 2, "the pane did not narrow: %d columns" % width
@@ -124,8 +124,7 @@ def test_resize_rewraps_the_reply_and_the_row_count_follows_the_width(tmp_path):
         for cols, want in steps:
             s.resize(cols, ROWS, delay=0.8)
             s._drain(0.5)
-            disp = s.display()
-            width = _pane_width(disp)
+            width = _pane_width(s)
             rows = pane_rows_with_history(s, RESIZE_WORDS)
             found.append((cols, width, len(_rows_with_words(rows, RESIZE_WORDS)), rows))
     for (cols, want), (_, width, got, rows) in zip(steps, found):

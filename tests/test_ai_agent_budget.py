@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from build_config import requires
-from wpe_driver import (WpeSession, ALT, WPE_BIN, wait_trace, wait_until, pane_rows,
+from wpe_driver import (WpeSession, ALT, WPE_BIN, wait_trace, wait_until, read_pane,
                         pane_logical_lines)
 
 SEED = "int main(void){return 0;}\n"
@@ -316,8 +316,7 @@ def _stub_run(tmp_path, fallback, windows=None, show_delay=None):
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
             _agent(s, "read the data file")
             assert _wait_trace(s, tmp_path, "agent end reason="), _trace(tmp_path)
-            disp = s.display()
-            screen = "\n".join(pane_logical_lines(pane_rows(disp)))     # the pane's own lines, unwrapped
+            screen = "\n".join(pane_logical_lines(read_pane(s)))     # the pane's own lines, unwrapped
         return list(srv.models), screen
     finally:
         srv.stop()

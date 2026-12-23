@@ -1,35 +1,36 @@
-# The sites of rule P6 (tests/check_test_paths.py) that a sweep has not moved
-# yet, counted per file: `file P6=n`.  A count may only fall.
+# The sites of rule P6 (tests/check_test_paths.py) that read a picture on
+# purpose, counted per file: `file P6=n`.  A count may only fall.
 #
 #   P6  a call of pane_rows, pane_frame or box_text outside tests/wpe_driver.py
 #       and the reader's own rows.  They cut rows out of a display the row read
 #       itself, which may be half painted.  A row reads the pane through
-#       read_pane (it waits for the frame to be drawn whole), through
-#       pane_text_with_history, or asks pane_frame_drawn first.
+#       read_pane (it waits for the frame to be drawn whole), a box through
+#       read_box, the pane or a box in the predicate of a wait through
+#       pane_rows_if_drawn and box_text_if_drawn (not drawn yet is "not yet"),
+#       or through pane_text_with_history.
 #
-# The 35 that are left read a picture already taken (a display a helper or a
-# wait predicate was handed, a window other than the AI pane, a box, or a
-# screen kept from an earlier step): read_pane has no session to ask, so they
-# stay counted and the count may only fall.
-tests/edit_model/lockstep.py P6=1
-tests/test_ai_agent_budget.py P6=1
+# What is left reads a picture the row took at one moment and asks it a
+# question later, so a fresh read would answer another moment (the screen
+# before a revert against the screen after it), or the session it came from
+# has ended.  Each file says which.
+#
+# test_ai_agent_gaps.py: _pane_text cuts the pane out of the screens the run
+# kept when it ended (the end of the run and the review's), after the session.
 tests/test_ai_agent_gaps.py P6=1
-tests/test_ai_agent_run_visibility.py P6=1
-tests/test_ai_capture_wait.py P6=2
+# test_ai_changeset.py: the open window and Messages cut out of the screen the
+# run returns after its session ended.
 tests/test_ai_changeset.py P6=2
+# test_ai_changeset_bounds.py: the screens before and after the revert and
+# after Alt-T are compared with each other; a fresh read is not "before".
 tests/test_ai_changeset_bounds.py P6=4
-tests/test_ai_checkpoint_folders.py P6=1
+# test_ai_chat_pane_contracts.py: the screens taken inside the session (armed,
+# after Ctrl-J, closed, wrapped) are read after it ended, with the cursor
+# taken from the same moment.
 tests/test_ai_chat_pane_contracts.py P6=8
-tests/test_ai_host_ask_box.py P6=1
-tests/test_ai_host_ask_p4.py P6=1
-tests/test_ai_host_ask_write.py P6=1
-tests/test_ai_host_dial_and_interrupt.py P6=1
-tests/test_ai_pane_reflow.py P6=1
-tests/test_ai_pane_scroll_lock.py P6=1
-tests/test_ai_picker_fit.py P6=1
-tests/test_ai_plan_approval.py P6=1
-tests/test_ai_read_scope.py P6=1
-tests/test_save_identity.py P6=3
+# test_window_kind.py, test_window_life.py: the rows inside the frame of the
+# window list, cut out of a screen the caller already waited for.
 tests/test_window_kind.py P6=1
 tests/test_window_life.py P6=1
+# test_window_life_position.py: the list's text, cut out of the screen the
+# wait returned (a string, not a session).
 tests/test_window_life_position.py P6=1

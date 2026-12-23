@@ -9,7 +9,7 @@ box's width in cells.
 Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_picker_fit.py
 """
 from build_config import requires
-from wpe_driver import ALT, box_text
+from wpe_driver import ALT, read_box
 
 import test_ai_read_scope as scope
 
@@ -45,7 +45,7 @@ def _two_folders_run(tmp_path, out=None, widen_to=None):
         s.key("r", delay=0.8)                       # Read folders
         if widen_to:
             s.resize(widen_to, 30)
-        state["box"] = box_text(s.display(), scope.PICKER_TITLE)
+        state["box"] = read_box(s, scope.PICKER_TITLE)
         state["screen"] = "\n".join(s.display())
         s.key("\033", delay=0.4)
 

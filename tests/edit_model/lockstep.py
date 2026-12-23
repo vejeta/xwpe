@@ -477,7 +477,7 @@ class Walk:
         status = status_row(s.display())
         opened_ctx, says = d.ctx, getattr(s, "says", 0)
         if d.ctx != "edit" or not self.is_file_window(d.win):
-            box = box_text(s.display())
+            box = box_over_file_text(s.display())
             ctx = d.ctx
             d = self.back_to_text(s)
             if d is None:
@@ -658,7 +658,7 @@ def summary_counts(walks):
     return new, known
 
 
-def box_text(disp):
+def box_over_file_text(disp):
     """The words of the box drawn over the file's window: the rows inside
     the first frame that starts below the window's own top border, joined
     (the terminal draws frames with the line-drawing set, which the screen

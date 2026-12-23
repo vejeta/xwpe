@@ -32,7 +32,7 @@ from pathlib import Path
 import pytest
 import deep_folder
 from build_config import requires
-from wpe_driver import (WpeSession, ALT, WPE_BIN, box_text,
+from wpe_driver import (WpeSession, ALT, WPE_BIN, read_box,
                         wait_screen, wait_until)
 
 # The picker draws each folder in a row as wide as the screen lets its box be,
@@ -251,7 +251,7 @@ def _withdraw_run(tmp_path):
         state["menu"] = _screen(s)
         s.key("r", delay=0.8)                       # Read folders
         state["picker"] = _screen(s)
-        state["picker_box"] = box_text(s.display(), PICKER_TITLE)
+        state["picker_box"] = read_box(s, PICKER_TITLE)
         s.key("\r", delay=0.8)                      # Enter withdraws the folder
         s.key(ALT.AI, delay=0.6)
         state["menu_after"] = _screen(s)

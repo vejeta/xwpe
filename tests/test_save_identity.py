@@ -25,7 +25,7 @@ import pytest
 pytest.importorskip("pyte")
 
 from mode_premise import special_bits_settable, workdir_in_my_group   # noqa: E402
-from wpe_driver import ALT, WpeSession, box_text, wait_until          # noqa: E402
+from wpe_driver import ALT, WpeSession, box_text_if_drawn, read_box, wait_until         # noqa: E402
 
 F2 = "\033OQ"            # kf2 -> Save
 SEED = "alpha\n"
@@ -102,10 +102,10 @@ def test_a_replacement_with_a_special_bit_is_refused_and_save_as_works(tmp_path)
         s.key("X")
         _another_file_takes_the_name(work, THEIRS, 0o2755)
         s.saved_text(F2, lands=False)        # refused: no question, no write
-        assert wait_until(s, lambda: REFUSED_WORDS[0] in box_text(s.display(), BOX_TITLE),
+        assert wait_until(s, lambda: REFUSED_WORDS[0] in box_text_if_drawn(s.display(drain=0), BOX_TITLE),
                           what="the refusal box"), _screen(s)
         shown = _screen(s)
-        boxed = box_text(s.display(), BOX_TITLE)
+        boxed = read_box(s, BOX_TITLE)
         for phrase in REFUSED_WORDS:
             assert phrase in boxed, (phrase, shown)
         assert "Overwrite" not in shown, shown
@@ -132,7 +132,7 @@ def test_a_link_to_the_null_device_under_the_name_is_refused(tmp_path):
         s.key(F2)
         time.sleep(SETTLE_S)
         shown = _screen(s)
-        boxed = box_text(s.display(), BOX_TITLE)
+        boxed = read_box(s, BOX_TITLE)
         for phrase in REFUSED_WORDS:
             assert phrase in boxed, (phrase, shown)
         assert "Overwrite" not in shown, shown

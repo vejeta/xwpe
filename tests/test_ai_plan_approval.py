@@ -5,7 +5,7 @@ import pytest
 from build_config import requires
 import deep_folder
 from mode_premise import file_mode_is_obeyed
-from wpe_driver import WpeSession, ALT, WPE_BIN, box_text, read_pane, \
+from wpe_driver import WpeSession, ALT, WPE_BIN, read_box, read_pane, \
     wait_screen, wait_trace, wait_until
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\n"
@@ -321,10 +321,11 @@ def _compact(text):
     return "".join(text.replace(ROW_GOES_ON, "").split())
 
 
-def _box_words(disp, title):
-    """The text of the box titled @title, compact (_compact), so words the box
-    wrapped in the middle of a long path are found whole."""
-    return _compact(box_text(disp, title))
+def _box_words(s, title):
+    """The text of the box titled @title as the session shows it, compact
+    (_compact), so words the box wrapped in the middle of a long path are
+    found whole."""
+    return _compact(read_box(s, title))
 
 
 # @scenario SC-ai-edit-45
@@ -345,7 +346,7 @@ def test_plan_path_past_the_limit_that_climbs_out_still_says_outside(tmp_path):
     with WpeSession(ws, ORIG, env_extra=_env(tmp_path, plan), filename="t.c") as s:
         _start_plan(s, "climb out")
         assert wait_screen(s, BOX_TITLE), "approval box did not open"
-        box = _box_words(s.display(), BOX_TITLE + " 1 file")
+        box = _box_words(s, BOX_TITLE + " 1 file")
         assert _compact("outside the workspace") in box, "the row does not say it is outside:\n" + box
         assert _compact(TOO_LONG_WORDS) not in box, "the row hides a file beyond the tree:\n" + box
         s.key("a", delay=0.9)

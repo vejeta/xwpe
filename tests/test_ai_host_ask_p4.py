@@ -12,7 +12,7 @@ Needs a build with --enable-ai-agent-host; skips otherwise.
 import pytest
 from build_config import requires
 from gui_owner import box_settled, trace_text
-from wpe_driver import (WpeSession, ALT, wait_box_keys, wait_screen, pane_rows, pane_logical_lines)
+from wpe_driver import (WpeSession, ALT, wait_box_keys, wait_screen, read_pane, pane_logical_lines)
 from test_ai_host_dial_and_interrupt import MOCK_PERM, _perm_env
 from test_ai_host_ask_box import (TEXT, BOX_WAIT_S, VERDICT_WAIT_S, DENIED, _answer_of, _whole, _yes, _no, _sent)
 
@@ -50,9 +50,8 @@ def _ask_fields(tmp_path, tool, tool_input, policy, steps=None, box=APPROVE_BOX,
             seen["first"] = _whole(s)
             steps(s, trace, seen)
         assert wait_screen(s, "PATH", tmo=VERDICT_WAIT_S), "the engine never read the editor's answer"
-        disp = s.display()
-        pane = "\n".join(pane_logical_lines(pane_rows(disp)))
-        seen["screen"] = "\n".join(disp)
+        pane = "\n".join(pane_logical_lines(read_pane(s)))
+        seen["screen"] = "\n".join(s.display())
     return trace_text(trace), _answer_of(ws), pane, seen, ws
 
 

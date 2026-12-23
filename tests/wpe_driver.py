@@ -1294,16 +1294,16 @@ def pane_frame_drawn(disp, name=PANE_NAME):
 PANE_FRAME_WAIT_S = 10
 
 
-def pane_rows_drawn(session, name=PANE_NAME):
-    """The pane's rows as the session shows them, once its frame is drawn
-    whole.  A read that comes between two writes of one repaint finds the
-    title row half drawn; the screen is then read on, as the editor writes
-    the rest, until the frame is whole, and a frame that never becomes whole
-    fails with the screen (PaneFrameNotWhole).  A screen that is whole at
-    once is read without a wait."""
+def screen_with_frame_drawn(session, name=PANE_NAME):
+    """The screen as the session shows it, once the frame of the window or
+    box ``name`` is drawn whole.  A read that comes between two writes of
+    one repaint finds the title row half drawn; the screen is then read on,
+    as the editor writes the rest, until the frame is whole, and a frame
+    that never becomes whole fails with the screen (PaneFrameNotWhole).  A
+    screen that is whole at once is read without a wait."""
     disp = session.display()
     if pane_frame_drawn(disp, name):
-        return pane_rows(disp, name)
+        return disp
     drawn = wait_until(session, lambda: pane_frame_drawn(session.display(drain=0), name),
                        PANE_FRAME_WAIT_S, what="the %s frame drawn whole" % name)
     disp = session.display(drain=0)
@@ -1311,7 +1311,40 @@ def pane_rows_drawn(session, name=PANE_NAME):
         raise PaneFrameNotWhole("the title row of %s has no corner of its own on "
                                 "each side after %s s of reading:\n%s"
                                 % (name, PANE_FRAME_WAIT_S, "\n".join(disp)))
+    return disp
+
+
+def pane_rows_drawn(session, name=PANE_NAME):
+    """The pane's rows as the session shows them, once its frame is drawn
+    whole (see screen_with_frame_drawn)."""
+    return pane_rows(screen_with_frame_drawn(session, name), name)
+
+
+def read_box(session, title):
+    """The text of the box titled ``title`` as the session shows it, once
+    the box's frame is drawn whole (see screen_with_frame_drawn); the reader
+    a row uses instead of cutting a box out of a display it read itself
+    (rule P6).  Fails with the screen when no box has that title."""
+    return box_text(screen_with_frame_drawn(session, title), title)
+
+
+def pane_rows_if_drawn(disp, name=PANE_NAME):
+    """The rows of the window ``name`` on the screen ``disp``, or None while
+    it is not open or its frame is not drawn whole.  For the predicate of a
+    wait: None is "not yet", so the wait goes on until the editor has drawn
+    the frame, and the row never reads half a repaint."""
+    if not pane_frame_drawn(disp, name):
+        return None
     return pane_rows(disp, name)
+
+
+def box_text_if_drawn(disp, title):
+    """The text of the box ``title`` on ``disp`` (see box_text), or "" while
+    the box is not open or its frame is not drawn whole: the predicate of a
+    wait that looks for words in a box."""
+    if not pane_frame_drawn(disp, title):
+        return ""
+    return box_text(disp, title)
 
 
 def read_pane(session, name=PANE_NAME):

@@ -19,7 +19,7 @@ import gui_owner
 from build_config import requires
 from host_tools import needs
 from wpe_driver import (WpeSession, ALT, wait_trace, wait_until, wait_screen, wait_box_keys,
-                        pane_text_with_history, pane_logical_lines, pane_rows)
+                        pane_text_with_history, pane_logical_lines, pane_rows_if_drawn)
 from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED
 from test_ai_changeset import _git_repo, ORIG, REVIEW_KEY_ROW, REVIEW_OPEN_S, _review_missing, _trace_text
 
@@ -166,10 +166,10 @@ def _box_words(s):
 
 def _pane_words(s):
     """The assistant pane's words in reading order, whatever the width wrapped them over."""
-    try:
-        return " ".join(pane_logical_lines(pane_rows(s.display(drain=0), "AI")))
-    except AssertionError:          # a box is over the pane's frame: its words are not readable now
+    rows = pane_rows_if_drawn(s.display(drain=0), "AI")
+    if rows is None:                # no pane, or a box over its frame: its words are not readable now
         return ""
+    return " ".join(pane_logical_lines(rows))
 
 
 def _wait_box(s, needle, tmo=WORDS_UP_S):
