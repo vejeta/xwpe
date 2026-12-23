@@ -10481,8 +10481,108 @@ static void test_an_overlay_start_without_a_watch_is_refused_and_an_overflow_abo
 	wpe_test_seams_begin_from("test_ai_contain", "1", NULL, NULL);
 	rm_tree(root);
 }
+
+/* @scenario SC-ai-contain-bind-swap-p4-watch-edges */
+static void test_the_hold_edges_a_readonly_folder_a_shared_watch_old_events_and_the_oldest_slot(void)
+{
+	char root[PATH_MAX], lower[PATH_MAX], aside[PATH_MAX], top[PATH_MAX], seen[PATH_MAX], why[WPE_HOLD_WHY_MAX];
+	const char *lowers[1];
+	WpeContainHold *a, *b, *held[WPE_HOLD_TEST_SLOTS + 2];
+	int i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_dirs(root, "way/a/lower");
+	hv_path(lower, sizeof lower, root, "way/a/lower");
+	hv_path(aside, sizeof aside, root, "way/a/lower.aside");
+	hv_path(top, sizeof top, root, "way/a");
+	lowers[0] = lower;
+
+	/* A folder of the user's own that is read-only today is one chmod from writable: it is watched. */
+	chk("a folder of the way is made read-only", chmod(top, 0555), 0);
+	a = wpe_hold_open(lowers, 1, why, sizeof why);
+	chk_true("a read-only folder of the user's is watched", a != NULL);
+	chk("its owner makes it writable", chmod(top, 0755), 0);
+	chk("swaps the lower folder aside", rename(lower, aside), 0);
+	chk("and puts a link in its place", symlink(root, lower), 0);
+	chk("and makes the folder read-only again", chmod(top, 0555), 0);
+	if (a) {
+		chk("the swap is seen: abort", wpe_hold_check(a, seen, sizeof seen), 0);
+		wpe_hold_close(a);
+	}
+	chk("the folder is writable again", chmod(top, 0755), 0);
+	unlink(lower);
+	chk("the lower folder is back", rename(aside, lower), 0);
+
+	/* Two holds on one folder share its watch: letting go of one leaves the other's. */
+	a = wpe_hold_open(lowers, 1, why, sizeof why);
+	b = wpe_hold_open(lowers, 1, why, sizeof why);
+	chk_true("two holds on one folder", a != NULL && b != NULL);
+	wpe_hold_close(a);
+	chk("the lower folder is renamed aside", rename(lower, aside), 0);
+	chk("the hold that stayed sees it", b ? wpe_hold_check(b, seen, sizeof seen) : 1, 0);
+	wpe_hold_close(b);
+	chk("the lower folder is back", rename(aside, lower), 0);
+
+	/* An event from before a hold's own watches is not the hold's. */
+	a = wpe_hold_open(lowers, 1, why, sizeof why);
+	chk("the lower folder is renamed aside", rename(lower, aside), 0);
+	chk("and back", rename(aside, lower), 0);
+	b = wpe_hold_open(lowers, 1, why, sizeof why);
+	chk("the older hold saw the change", a ? wpe_hold_check(a, seen, sizeof seen) : 0, 0);
+	chk("the newer one, made after it, goes", b ? wpe_hold_check(b, seen, sizeof seen) : 0, 1);
+	wpe_hold_close(a);
+	wpe_hold_close(b);
+
+	/* When every slot is taken, the oldest start's hold is the one given up, not the first slot's. */
+	for (i = 0; i < WPE_HOLD_TEST_SLOTS; i++)
+		held[i] = wpe_hold_open(lowers, 1, why, sizeof why);
+	wpe_hold_close(held[0]);
+	held[0] = NULL;
+	held[WPE_HOLD_TEST_SLOTS] = wpe_hold_open(lowers, 1, why, sizeof why);       /* takes the free first slot: the newest */
+	held[WPE_HOLD_TEST_SLOTS + 1] = wpe_hold_open(lowers, 1, why, sizeof why);   /* none is free: the oldest goes */
+	chk("the oldest start's hold is the one given up", wpe_hold_check(held[1], seen, sizeof seen), 0);
+	chk("the newest start in the first slot still says go", wpe_hold_check(held[WPE_HOLD_TEST_SLOTS], seen, sizeof seen), 1);
+	for (i = 0; i < WPE_HOLD_TEST_SLOTS + 2; i++)
+		wpe_hold_close(held[i]);
+	rm_tree(root);
+}
+
+/* @scenario SC-ai-contain-bind-swap-p4-lost */
+static void test_events_lost_are_looked_at_not_taken_for_a_replaced_folder(void)
+{
+	char root[PATH_MAX], lower[PATH_MAX], aside[PATH_MAX], seen[PATH_MAX], why[WPE_HOLD_WHY_MAX];
+	const char *lowers[1];
+	WpeContainHold *h;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_dirs(root, "way/a/lower");
+	hv_path(lower, sizeof lower, root, "way/a/lower");
+	hv_path(aside, sizeof aside, root, "way/a/lower.aside");
+	lowers[0] = lower;
+	wpe_test_seams_begin_from("test_ai_contain", "1", "contain-watch-overflow:1", NULL);
+	h = wpe_hold_open(lowers, 1, why, sizeof why);
+	if (h) {
+		chk("lost events never say go", wpe_hold_check(h, seen, sizeof seen), 0);
+		chk_true("and no folder is named when every folder is still the pinned one", seen[0] == '\0');
+		wpe_hold_close(h);
+	}
+	h = wpe_hold_open(lowers, 1, why, sizeof why);
+	chk("the lower folder is replaced by another folder", rename(lower, aside), 0);
+	chk("another folder stands at its name", mkdir(lower, 0755), 0);
+	if (h) {
+		chk("lost events and a replaced folder: abort", wpe_hold_check(h, seen, sizeof seen), 0);
+		chk_true("the replaced folder is named", strcmp(seen, lower) == 0);
+		wpe_hold_close(h);
+	}
+	wpe_test_seams_begin_from("test_ai_contain", "1", NULL, NULL);
+	rm_tree(root);
+}
 #else
 /* An overlay is Linux's: the other systems hold no overlay start, so there is no watch to try. */
+static void test_the_hold_edges_a_readonly_folder_a_shared_watch_old_events_and_the_oldest_slot(void) { }
+static void test_events_lost_are_looked_at_not_taken_for_a_replaced_folder(void) { }
 static void test_each_event_that_changes_the_way_means_abort(void) { }
 static void test_a_hold_goes_when_nothing_on_the_way_changed_and_aborts_when_it_did(void) { }
 static void test_an_overlay_start_without_a_watch_is_refused_and_an_overflow_aborts(void) { }
@@ -11097,6 +11197,8 @@ int main(int argc, char **argv)
 	test_each_event_that_changes_the_way_means_abort();
 	test_a_hold_goes_when_nothing_on_the_way_changed_and_aborts_when_it_did();
 	test_an_overlay_start_without_a_watch_is_refused_and_an_overflow_aborts();
+	test_the_hold_edges_a_readonly_folder_a_shared_watch_old_events_and_the_oldest_slot();
+	test_events_lost_are_looked_at_not_taken_for_a_replaced_folder();
 	make_root();
 	{
 		char ws[PATH_MAX], bin[PATH_MAX], tools[PATH_MAX], prog[PATH_MAX];
