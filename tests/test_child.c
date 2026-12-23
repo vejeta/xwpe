@@ -301,7 +301,7 @@ static int exit_code(int status)
 
 /* 1: sixteen children and four more processes end at the same moment
  * (SIGCHLD held until all twenty have exited): each owner gets its own
- * child's exit code. */
+ * child's exit code.  @scenario SC-debug-58 */
 static void test_twenty_children_ending_at_once_each_report_their_status(void)
 {
 	static Run runs[MANY_WATCHED];

@@ -1285,7 +1285,7 @@ static int pressed_key_does(const char *name, int len, unsigned action, int styl
     names must be a key a user can press that does the action a click sends,
     so a label cannot name a key that does something else.  A fixed entry
     that highlights one letter is a mnemonic: the letter must be the Alt
-    letter its click sends. */
+    letter its click sends.  @scenario SC-debug-150 */
 static void test_bar_labels_name_what_the_key_does(void)
 {
 	size_t b;

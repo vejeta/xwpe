@@ -157,7 +157,8 @@ static void watch_case(const char *what, int backend, const char *answer,
 	watch_case_from(what, backend, answer, 0, want_state, want_text);
 }
 
-/* 7: the value of a watch, and the debugger's reason when it has none. */
+/* 7: the value of a watch, and the debugger's reason when it has none.
+ * @scenario SC-debug-10 */
 static void test_watch_answer_fills_the_value_and_an_error_keeps_waiting_text(void)
 {
 	char buf[ANSWER_MAX], row[ANSWER_MAX];
