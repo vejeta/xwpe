@@ -52,6 +52,22 @@ typedef struct {
   const char *end;    /* the newline that ended it in the reply, or NULL      */
 } WpeToolLine;
 
+/* One call to a tool, whatever form the model made it in: the name, the
+   argument as the tools take it, the body a write, a patch or a plan carries
+   (taken by its own length, so a line "@@END" inside it is text), and the id
+   the server gave the call (NULL for a call written as a TOOL line).  The
+   dial, the approval box, the sandbox and the loop detector all see this and
+   never the form. */
+typedef struct {
+  char *tool;   /* the name                                            */
+  char *arg;    /* the argument, whole                                 */
+  char *body;   /* a file's content, a patch, a checklist; NULL for none */
+  char *id;     /* the server's id of the call; NULL in text form      */
+} WpeToolCall;
+
+/** wpe_toolcall_free - Give back what a call holds (safe on a zeroed one). */
+void wpe_toolcall_free(WpeToolCall *c);
+
 /**
  * wpe_tool_line_at - Does a tool line start at @at?
  * The loops find the line with this one test, so "TOOL " is judged in one

@@ -446,6 +446,15 @@ void wpe_tool_line_free(WpeToolLine *tl)
  tl->arg = NULL;
 }
 
+void wpe_toolcall_free(WpeToolCall *c)
+{
+ free(c->tool);
+ free(c->arg);
+ free(c->body);
+ free(c->id);
+ memset(c, 0, sizeof *c);
+}
+
 char *wpe_tool_refusal_result(enum wpe_tool_take how, const WpeToolRefusal *r,
                               size_t bytes)
 {

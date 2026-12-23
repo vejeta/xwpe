@@ -29,6 +29,8 @@
 #  T6 One reader of the marker.  AI_TOOL_PREFIX, WPE_TOOL_MARKER, or the
 #     literal "TOOL " handed to a comparison, outside the owner, unless the
 #     allow file lists the function (the stream's display decisions).
+#  T7 One reader of the wire.  The keys "tool_calls", "tool_call_id" and
+#     "input_json_delta" stand in we_ai_toolwire.c and in no other source.
 #
 # The allow file, tests/toolcall-owner.allow, has lines
 #   rule|file|function|name|count|kind|why
@@ -294,6 +296,18 @@ gone_words() {
   done
 }
 
+# wire_keys DIR - rule T7: the keys of a tool call on the wire stand in the
+# one reader of the wire, we_ai_toolwire.c, and nowhere else.
+wire_keys() {
+  for wk_f in "$1"/we_*.c; do
+    [ -f "$wk_f" ] || continue
+    case ${wk_f##*/} in we_ai_toolwire.c) continue ;; esac
+    grep -n -E '"(tool_calls|tool_call_id|input_json_delta)"' "$wk_f" | while IFS= read -r wk_hit; do
+      echo "T7: a key of a call on the wire outside we_ai_toolwire.c: ${wk_f#$1/}:$wk_hit"
+    done
+  done
+}
+
 # canary RULE FILE TEXT - the rule must name the offender planted in a copy of
 # FILE (TEXT appended; the name of the function it plants starts "planted").
 canary() {
@@ -335,8 +349,9 @@ else
   [ -s "$WORK/hits" ] || problem "the scan found no store, copy or marker in any source (the scan is blind)"
   aggregate "$WORK/hits" "$WORK/allow.rows" > "$WORK/real.out"
   gone_words > "$WORK/gone.out"
+  wire_keys "$SRCDIR" > "$WORK/wire.out"
   if [ "$SELFTEST" = 0 ]; then
-    cat "$WORK/real.out" "$WORK/gone.out" >> "$WORK/problems"
+    cat "$WORK/real.out" "$WORK/gone.out" "$WORK/wire.out" >> "$WORK/problems"
   fi
   canary T2 we_ai_ui.c 'static void planted_array(const char *s, size_t n)\n{\n char room[64];\n memcpy(room, s, n);\n}'
   canary T2 we_ai_ui.c 'static void planted_element(void)\n{\n char room[64];\n room[0] = 1;\n}'
@@ -353,6 +368,18 @@ else
   SRCDIR=$SAVE_SRC
   grep -q '^T1:' "$WORK/t1.out" ||
     problem "canary T1: a removed word was not named (the rule is blind)"
+  # T7: a key of a call on the wire in a source that is not its reader is named,
+  # and the reader's own is not.
+  mkdir -p "$WORK/t7"
+  printf 'const char *k = "tool_calls";\n' > "$WORK/t7/we_planted.c"
+  wire_keys "$WORK/t7" > "$WORK/t7.out"
+  grep -q '^T7:' "$WORK/t7.out" ||
+    problem "canary T7: a key of a call on the wire outside its reader was not named (the rule is blind)"
+  printf 'const char *k = "tool_calls";\n' > "$WORK/t7/we_ai_toolwire.c"
+  rm "$WORK/t7/we_planted.c"
+  wire_keys "$WORK/t7" > "$WORK/t7.out"
+  [ ! -s "$WORK/t7.out" ] ||
+    problem "canary T7: the reader of the wire was named for its own keys"
   # An allow count above what the function does is named, so the count falls.
   cp "$WORK/allow.rows" "$WORK/allow.stale"
   printf 'T2\twe_ai_ui.c\tno_such_function_anywhere\tx\t1\n' >> "$WORK/allow.stale"
@@ -366,5 +393,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-toolcall-owner: ok (5 rules, 9 canaries)"
+echo "check-toolcall-owner: ok (6 rules, 11 canaries)"
 exit 0
