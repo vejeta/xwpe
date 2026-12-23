@@ -5406,8 +5406,9 @@ static int ws_remove_name(const char *path)
  */
 static int ws_restore_link(FENSTER *f, const char *path, const char *rel)
 {
- char reason[600], *target, text[WPE_PATH_SIZE];
+ char reason[600], *target, text[WPE_PATH_SIZE], leaf[WPE_PATH_SIZE];
  size_t len;
+ int dirfd, opened, rc;
 
  if (ws_git_show_checked(rel, 1, &target, &len, reason, sizeof reason) != 0)
   return ws_revert_failed(f, "restore", path, reason);
@@ -5418,8 +5419,17 @@ static int ws_restore_link(FENSTER *f, const char *path, const char *rel)
  memcpy(text, target, len);
  text[len] = '\0';
  free(target);
- if (ws_remove_name(path) != 0 || symlink(text, path) != 0)
-  return ws_revert_failed(f, "restore", path, strerror(errno));
+ opened = ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf);
+ if (opened < 0) return -1;
+ if (!opened) {
+  if (ws_remove_name(path) != 0 || symlink(text, path) != 0)
+   return ws_revert_failed(f, "restore", path, strerror(errno));
+  return 0;
+ }
+ rc = wpe_write_unlink_at(dirfd, leaf);
+ if (rc == 0) rc = symlinkat(text, dirfd, leaf);
+ close(dirfd);
+ if (rc != 0) return ws_revert_failed(f, "restore", path, strerror(errno));
  return 0;
 }
 

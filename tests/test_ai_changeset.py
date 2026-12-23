@@ -1554,6 +1554,32 @@ def test_snapshot_removal_goes_to_the_folder_judged_not_to_a_link_swapped_in_aft
         "the file the run made was not taken away in the folder that was judged"
 
 
+# @scenario SC-write-owner-H2a-22
+def test_git_link_restore_goes_to_the_folder_judged_not_to_a_link_swapped_in_after(tmp_path):
+    """A tracked link sub/l.c is retargeted by the run; after the revert judged
+    sub, a link to a folder of the user's, which holds its own l.c, takes its
+    name.  The link comes back in the folder that was judged, and the user's l.c
+    stays a file with its bytes.  Red if the restore goes by name again."""
+    out = _outside_folder(tmp_path)
+    (out / "l.c").write_text("USER DATA\n")
+
+    def prepare(t):
+        (tmp_path / "sub").mkdir()
+        os.symlink("t.c", tmp_path / "sub" / "l.c")
+        _commit_all(tmp_path, "link")
+
+    reply = "TOOL run_command ln -sfn other.c sub/l.c@@TURN@@DONE ok"
+    with _auto_run(tmp_path, "git", reply, prepare=prepare,
+                   env_extra=_swap_after_the_check(tmp_path, out)) as (s, t, trace):
+        _revert_all(s, trace)
+        s._drain(1.0)
+    assert (out / "l.c").read_text() == "USER DATA\n" and not os.path.islink(out / "l.c"), \
+        "the restore replaced a file of the folder the swapped-in link leads to"
+    back = tmp_path / "sub.orig" / "l.c"
+    assert os.path.islink(back) and os.readlink(back) == "t.c", \
+        "the link did not come back in the folder that was judged"
+
+
 # @scenario SC-write-owner-H2a-21
 def test_git_parent_link_leaf_link(tmp_path):
     """The folder link leads to a folder where t.c is itself a link to a user's
