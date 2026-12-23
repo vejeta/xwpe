@@ -88,7 +88,8 @@ void e_build_cancel(void) { }
 int e_d_start_busy(void) { return 0; }
 int e_d_start_ending(void) { return 0; }
 int e_d_start_result_held(void) { return 0; }
-void e_d_start_cancel(void) { }
+int e_d_start_cancel(void) { return 0; }
+int e_d_build_starts_session(void) { return 0; }
 int e_scala_setup_busy_any(void) { return 0; }
 void e_scala_setup_cancel(void) { }
 int e_d_bsp_busy(void) { return 0; }
