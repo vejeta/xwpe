@@ -9372,6 +9372,32 @@ def _run_on_with_a_watch(w, break_line, start_s):
     w._drain(PAUSE_SETTLE_S)
 
 
+WATCHES_OWN_BAR_WORD = "Make Watch"
+
+
+# @scenario SC-debug-02
+def test_the_watches_and_stack_bars_name_pause_while_the_program_runs(tmp_path):
+    """While the program runs, Trace, Step and Run are refused: the bar of
+    every debug window names Pause, not the keys that are refused.  The
+    Watches window's own bar names Make Watch, so it must not show while the
+    program runs, in whichever window is on top."""
+    case = BRK_LIVE_CASES["gdb"]
+    with _live_session(tmp_path, case) as w:
+        _run_on_with_a_watch(w, case["break"], case["start_s"])
+        for number in ("1", "2", "3", "4"):
+            w.key("\033" + number, delay=0.5)
+            bar = _bottom_bar(w)
+            assert WATCHES_OWN_BAR_WORD not in bar, \
+                "window %s names a key that is refused while the program " \
+                "runs:\n%s" % (number, _screen(w))
+        _source_window_on_top(w)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert _wait_for(w, lambda: _mark_line(w) is not None, PAUSE_TIMEOUT_S), \
+            _screen(w)
+        _watches_on_top(w)
+        _quit_and_see_the_session_gone(w)
+
+
 def _watches_on_top(w):
     """Bring the Watches window forward: the program's output may have
     opened Messages over it, whichever number each got."""

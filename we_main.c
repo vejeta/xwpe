@@ -928,16 +928,18 @@ static int e_is_messages_window(FENSTER *f)
 }
 
 /**
- * e_use_messages_bar - Pick the bottom bar of the Messages window for a
- * debug session that runs the program.
- * @f: Messages; @running: whether the program runs under the debugger.
+ * e_use_run_bar - Give a debug window the bar that names Pause while the
+ * program runs, and its own bar back when the program stops.
+ * @f: the window; @running: whether the program runs under the debugger;
+ * @own_bar: the window's bar when the program does not run.
  *
  * The program's output makes Messages the window the user types in, so it
  * is the window on top for most of a run under gdb: its bar must name Pause
  * too, or a terminal user whose Ctrl-Break never arrives would have nothing
- * to click.  Once the program stops, Messages has its own bar again.
+ * to click.  The Watches and Stack windows read the same: while the program
+ * runs, Trace, Step and Run are refused and a bar that names them lies.
  */
-static void e_use_messages_bar(FENSTER *f, int running)
+static void e_use_run_bar(FENSTER *f, int running, WOPT *own_bar)
 {
  if (running)
  {
@@ -946,9 +948,19 @@ static void e_use_messages_bar(FENSTER *f, int running)
  }
  else if (f->blst == dblst_run_bar)
  {
-  f->blst = mblst;
-  f->nblst = e_bar_length(mblst_bar);
+  f->blst = own_bar;
+  f->nblst = e_bar_length(own_bar);
  }
+}
+
+/**
+ * e_is_debug_pane - Is @f the Watches or the Stack window?
+ */
+static int e_is_debug_pane(FENSTER *f)
+{
+ int pane = f ? e_window_pane(f) : WPE_PANE_FILE;
+
+ return(pane == WPE_PANE_WATCHES || pane == WPE_PANE_STACK);
 }
 
 /**
@@ -988,7 +1000,12 @@ void e_pick_editor_bars(ECNT *cn)
 
   if (e_is_messages_window(f))
   {
-   e_use_messages_bar(f, e_debug_program_runs(cn));
+   e_use_run_bar(f, e_debug_program_runs(cn), mblst_bar);
+   continue;
+  }
+  if (e_is_debug_pane(f))
+  {
+   e_use_run_bar(f, e_debug_program_runs(cn), dblst_bar);
    continue;
   }
   if (!e_is_editor_bar(f->blst))
