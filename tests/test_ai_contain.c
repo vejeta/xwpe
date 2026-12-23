@@ -7102,6 +7102,10 @@ static void test_a_session_copy_that_went_away_is_not_made_again_from_the_writab
 	char seen[16] = "";
 	int copied;
 
+	/* The helper is read below its folder through the pin (contain_helper_copy_folder, wpe_pin_open), which
+	   is O_PATH and only Linux has: elsewhere the copy is refused whatever the helper is. */
+	if (!pin_rows_here("a session copy of the writable helper"))
+		return;
 	wpe_contain_helper_copy_reset();
 	snprintf(room, sizeof room, "%s/helper-once", root);
 	make_dir(room);
