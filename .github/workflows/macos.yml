@@ -578,6 +578,30 @@ jobs:
           make -j"$(sysctl -n hw.ncpu)"
           ./we --version
 
+      - name: Debugger tools (Delve, lldb-dap, Algol 68 Genie)
+        # The adapter rows of the debugger run here, so the tools they drive
+        # are installed: Delve and a68g from Homebrew, lldb-dap from Xcode's
+        # toolchain (linked into a folder of its own, so the rest of Xcode's
+        # bin does not come before the system's tools on the PATH), Go and
+        # Rust as the runner image has them.  gdb is not installed: it does
+        # not run on Apple Silicon, so its rows stay switched off below.
+        # What was found is printed, so a row that skips is read against it.
+        run: |
+          brew install delve algol68g
+          mkdir -p "$HOME/dbg-bin"
+          if lldb_dap=$(xcrun -f lldb-dap 2>/dev/null); then
+            ln -sf "$lldb_dap" "$HOME/dbg-bin/lldb-dap"
+          fi
+          echo "$HOME/dbg-bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/dbg-bin:$PATH"
+          for tool in dlv go lldb-dap rustc a68g; do
+            if command -v "$tool" >/dev/null 2>&1; then
+              echo "have $tool: $(command -v "$tool")"
+            else
+              echo "no $tool"
+            fi
+          done
+
       - name: pyte UI suite, assistant and compile rows (this job's shard)
         # Its own limit, so a slow shard cannot take the other's logs with it.
         # Without the `tests` input only this job's shard of the files runs;
@@ -586,11 +610,12 @@ jobs:
         # the minutes the plan gives it, well inside the step's limit.
         timeout-minutes: 130
         env:
-          # The tools this job does not exercise: the same list as the job
-          # above, printed below.
+          # The tools this job does not exercise, printed below.  The
+          # debugger's adapters (dlv, lldb-dap, rustc, a68g) are on: the
+          # step above installed them.
           XWPE_TEST_TOOLS_OFF: >-
-            clangd gopls rust-analyzer cargo rustc lldb-dap pyright-langserver
-            pylsp scala-cli scalac scala metals dlv a68g ga68 gdb
+            clangd gopls rust-analyzer cargo pyright-langserver
+            pylsp scala-cli scalac scala metals ga68 gdb
           XWPE_TEST_WAIT_SCALE: "3"
           XWPE_TEST_SETTLE_MS: "400"
           TERM: "xterm-256color"

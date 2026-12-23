@@ -123,6 +123,44 @@ run_xvfb_smoke() {
   fi
 }
 
+# The files whose rows hold the debugger on a BSD: pdb (Python's own, in every
+# package of it), gdb's line interface and its MI where gdb is installed
+# (FreeBSD's package; NetBSD and OpenBSD ship an older one in base), and the
+# stand-ins for sdb, dbx and xdb, which need only the shell.  A row that needs
+# a tool the machine lacks (dlv, rustc, a68g, scala-cli, lldb-dap, a JDK,
+# gcc) skips naming it, through tests/host_tools.py, and the list of what was
+# found is written first, so a skip is read against the machine.
+DEBUGGER_ROW_FILES="tests/test_debugger_chain_outcome.py
+  tests/test_debugger_command_length.py
+  tests/test_startplan_pdb_jdb_apart.py
+  tests/test_startplan_debug.py
+  tests/test_legacy_debuggers.py"
+
+# write_debugger_tools_log: which debugger-side tools this machine has.
+write_debugger_tools_log() {
+  for tool in python3 gdb lldb lldb-dap dlv rustc a68g scala-cli javac jdb gcc cc; do
+    if command -v "$tool" >/dev/null 2>&1; then
+      echo "have $tool: $(command -v "$tool")"
+    else
+      echo "no $tool"
+    fi
+  done > bsd-out/debugger-tools.log 2>&1
+  cat bsd-out/debugger-tools.log
+}
+
+# run_debugger_rows: the debugger's rows of DEBUGGER_ROW_FILES, in their own
+# log.  Returns pytest's status; a row that skips names what is missing.
+run_debugger_rows() {
+  write_debugger_tools_log
+  set -f
+  WPE_BIN="$PWD/wpe" WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 1500 $PY -m pytest -v -rs -p no:cacheprovider \
+    $DEBUGGER_ROW_FILES > bsd-out/debugger.log 2>&1
+  status=$?
+  set +f
+  grep -E '^(FAILED|ERROR)|passed|failed|skipped' bsd-out/debugger.log | tail -40
+  return $status
+}
+
 rc=0
 os_environment "$os"
 [ -n "$PY" ] || { echo "ci-run: no python3 installed by the prepare step"; exit 1; }
@@ -190,5 +228,6 @@ WPE_BIN="$PWD/wpe" WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 600 $PY -m pytes
   tests/test_menu_file.py tests/test_option_file_sections.py tests/test_file_manager_folder.py \
   tests/test_harness_tmp.py > bsd-out/pytest.log 2>&1 \
   || { rc=1; tail -20 bsd-out/pytest.log; }
+run_debugger_rows || rc=1
 cp test-suite.log test_*.log tests/*.log bsd-out/ 2>/dev/null
 exit $rc
