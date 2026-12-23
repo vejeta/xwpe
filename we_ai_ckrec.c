@@ -79,6 +79,12 @@ typedef struct {
  char        reason[WPE_PATH_MSG_MAX];
 } CkKept;
 
+/** The permission bits the checkpoint saw on one folder. */
+typedef struct {
+ char   *path;
+ mode_t  bits;
+} CkFolderBits;
+
 /** A file the user's own Save wrote during the run, with the look taken just after it. */
 typedef struct {
  char    *path;
@@ -116,6 +122,8 @@ struct WpeCkRecord {
  int           nkept, kept_cap;
  CkUserSave   *saves;      /* the files the user's own Save wrote during the run */
  int           nsaves, saves_cap;
+ CkFolderBits *bits;       /* the permission bits the checkpoint saw on folders, whatever lists them */
+ int           nbits, bits_cap;
 };
 
 /* ---- the spelling of a path ---------------------------------------------- */
@@ -747,6 +755,16 @@ static void ck_saves_forget(WpeCkRecord *r)
  r->nsaves = r->saves_cap = 0;
 }
 
+/** ck_bits_forget - Forget the folders' bits (a new checkpoint, or the end of the record). */
+static void ck_bits_forget(WpeCkRecord *r)
+{
+ int i;
+ for (i = 0; i < r->nbits; i++) free(r->bits[i].path);
+ free(r->bits);
+ r->bits = NULL;
+ r->nbits = r->bits_cap = 0;
+}
+
 /** ck_kept_forget - Forget the copies the run's writes kept (a new checkpoint, or the end of the record). */
 static void ck_kept_forget(WpeCkRecord *r)
 {
@@ -770,6 +788,7 @@ void wpe_ckrec_free(WpeCkRecord *r)
  ck_texts_forget(r);
  ck_kept_forget(r);
  ck_saves_forget(r);
+ ck_bits_forget(r);
  ck_side_free(&r->side[WPE_CK_THEN]);
  ck_side_free(&r->side[WPE_CK_NOW]);
  ck_free_notes(r, WPE_CK_THEN);
@@ -1133,6 +1152,7 @@ void wpe_ckrec_then_begin(WpeCkRecord *r)
  ck_texts_forget(r);
  ck_kept_forget(r);
  ck_saves_forget(r);
+ ck_bits_forget(r);
  ck_drop_verdicts(r);
 }
 
@@ -1539,6 +1559,33 @@ const char *wpe_ckrec_kept_file(WpeCkRecord *r, const char *bak)
 int wpe_ckrec_kept_is(WpeCkRecord *r, const char *name)
 {
  return wpe_ckrec_kept_file(r, name) != NULL;
+}
+
+/**
+ * wpe_ckrec_folder_bits - The checkpoint saw this folder with these permission bits.
+ * @r: the record; @path: the folder; @bits: its permission and special bits.
+ *
+ * What the user gets: a folder the run removes comes back with its own bits, whether or not the
+ * checkpoint's list of files (git's) names anything in it.  The bits are kept apart from the
+ * entries, so they say nothing about a folder's being there or gone.
+ */
+void wpe_ckrec_folder_bits(WpeCkRecord *r, const char *path, mode_t bits)
+{
+ char p[WPE_PATH_SIZE];
+ CkFolderBits *b;
+ if (!r || ckrec_spell(path, p, sizeof p) != 0) return;
+ if (r->nbits == r->bits_cap) {
+  int cap = r->bits_cap ? r->bits_cap * 2 : CK_GROW_FIRST;
+  CkFolderBits *nb = realloc(r->bits, (size_t)cap * sizeof *nb);
+  if (!nb) return;
+  r->bits = nb;
+  r->bits_cap = cap;
+ }
+ b = &r->bits[r->nbits];
+ b->path = ckrec_strdup(p);
+ if (!b->path) return;
+ b->bits = bits & 07777;
+ r->nbits++;
 }
 
 /**
@@ -2380,7 +2427,10 @@ int wpe_ckrec_then_mode(WpeCkRecord *r, const char *path, mode_t *mode)
 {
  char p[WPE_PATH_SIZE];
  CkEntry *t;
+ int i;
  if (ckrec_spell(path, p, sizeof p) != 0) return 0;
+ for (i = 0; i < r->nbits; i++)
+  if (strcmp(r->bits[i].path, p) == 0) { *mode = r->bits[i].bits; return 1; }
  t = ck_find(r, WPE_CK_THEN, p);
  if (!t || !wpe_seen_known(&t->seen)) return 0;
  *mode = wpe_seen_mode(&t->seen) & 07777;

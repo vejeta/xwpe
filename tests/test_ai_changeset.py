@@ -1568,6 +1568,8 @@ def _folder_with_files(tmp_path, workspace):
 def _assert_folder_back(tmp_path):
     assert (tmp_path / "sub" / "a.c").read_text() == "A OWN\n", "sub/a.c did not come back"
     assert (tmp_path / "sub" / "deep" / "b.c").read_text() == "B OWN\n", "sub/deep/b.c did not come back"
+    assert os.stat(tmp_path / "sub").st_mode & 0o7777 == 0o750, \
+        "sub came back with %o, not its own 750" % (os.stat(tmp_path / "sub").st_mode & 0o7777)
 
 
 # @scenario SC-write-owner-H2a-26

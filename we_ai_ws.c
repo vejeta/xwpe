@@ -679,6 +679,7 @@ static void ws_sentences_forget(void);
 static void ws_store_drop(void);
 static void ws_hash_forget(void);
 static void ws_hash_record_then(void);
+static void ws_record_folder_bits(void);
 
 /* The commit message `c` asks for.  It lives as long as the checkpoint, so the words a user typed
    are still there when a `c` that made no commit shows the review again. */
@@ -2727,11 +2728,13 @@ static int ws_checkpoint_build(FENSTER *f, char **scope, int nscope)
  }
  if (ws_checkpoint_try_git(f, q, sizeof q)) {
   ws_hash_record_then();
+  ws_record_folder_bits();
   return 0;
  }
  if (wpe_ai_wait_scope_over()) return -1;     /* stopped or out of time: the snapshot is not taken in git's place */
  if (ws_checkpoint_snapshot(f, scope, nscope) != 0) return -1;
  ws_hash_record_then();
+ ws_record_folder_bits();
  return 0;
 }
 
@@ -10951,7 +10954,7 @@ static int ws_walk_is_git_folder(int dirfd, const char *name)
  * Return: 1 when the folder was read whole, 0 when it could not be or the walk's bound stopped it.
  */
 static int ws_walk_one_folder(const char *dir, WsWalkStack *s, WsWalkStack *deps, long *seen,
-                              WsWalkVisit visit, void *data)
+                              WsWalkVisit visit, WsWalkVisit visit_dir, void *data)
 {
  WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(WS_READ_WHAT);
  WpeReadOutcome o;
@@ -10973,6 +10976,7 @@ static int ws_walk_one_folder(const char *dir, WsWalkStack *s, WsWalkStack *deps
   else {
    if (ws_walk_is_git_folder(ask.dirfd, e->d_name))
     continue;
+   if (visit_dir) visit_dir(path, data);
    if (ws_walk_push(ws_walk_name_is_deps(e->d_name) ? deps : s, path) != 0) whole = 0;
   }
  }
@@ -10990,7 +10994,7 @@ static int ws_walk_one_folder(const char *dir, WsWalkStack *s, WsWalkStack *deps
  * walk stops at a count of entries and says it did.
  * Return: 1 when every folder was read whole, 0 when one could not be or the bound stopped the walk.
  */
-static int ws_walk_files(const char *top, WsWalkVisit visit, void *data)
+static int ws_walk_tree(const char *top, WsWalkVisit visit, WsWalkVisit visit_dir, void *data)
 {
  WsWalkStack s = { NULL, 0, 0 }, deps = { NULL, 0, 0 };
  WpeGitScan scan;
@@ -11001,13 +11005,50 @@ static int ws_walk_files(const char *top, WsWalkVisit visit, void *data)
  if (wpe_git_scan(ck_dir, &scan) != 0) whole = 0;
  while (s.n > 0 || deps.n > 0) {
   char *dir = s.n > 0 ? s.v[--s.n] : deps.v[--deps.n];    /* dependency folders only after everything else */
-  if (!ws_walk_one_folder(dir, &s, &deps, &seen, visit, data)) whole = 0;
+  if (!ws_walk_one_folder(dir, &s, &deps, &seen, visit, visit_dir, data)) whole = 0;
   free(dir);
  }
  wpe_git_scan_free(&scan);
  free(s.v);
  free(deps.v);
  return whole;
+}
+
+/** ws_walk_files - ws_walk_tree for a caller that wants the files only. */
+static int ws_walk_files(const char *top, WsWalkVisit visit, void *data)
+{
+ return ws_walk_tree(top, visit, NULL, data);
+}
+
+/** ws_visit_no_file - The walk that records folders has nothing to do for a file. */
+static void ws_visit_no_file(const char *path, void *data)
+{
+ (void)path;
+ (void)data;
+}
+
+/** ws_visit_folder_bits - Put the permission bits of a folder the walk met into the record. */
+static void ws_visit_folder_bits(const char *path, void *data)
+{
+ WpeSeen s;
+
+ (void)data;
+ if (ck_rec && wpe_seen_look_name(path, 0, &s) == 0) wpe_ckrec_folder_bits(ck_rec, path, wpe_seen_mode(&s));
+}
+
+/**
+ * ws_record_folder_bits - Record the permission bits of the workspace's folders at the checkpoint.
+ *
+ * What the user gets: a folder a run removes comes back with its own bits (the walk is bounded as
+ * the hash record's is; a folder it did not reach comes back for its owner only, and the pane says so).
+ */
+static void ws_record_folder_bits(void)
+{
+ WpeSeen s;
+
+ if (!ck_rec) return;
+ if (wpe_seen_look_name(ck_dir, 0, &s) == 0) wpe_ckrec_folder_bits(ck_rec, ck_dir, wpe_seen_mode(&s));
+ (void)ws_walk_tree(ck_dir, ws_visit_no_file, ws_visit_folder_bits, NULL);
 }
 
 /** What the visitors of a record are given. */

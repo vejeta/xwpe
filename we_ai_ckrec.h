@@ -258,6 +258,9 @@ WPE_CK_RESULT int wpe_ckrec_verdict_of(WpeCkRecord *r, const char *path, WpeCkVe
 /* May a revert take this name away?  Only for a CREATED file, judged now and
    still the object the review judged. */
 WPE_CK_RESULT int wpe_ckrec_may_remove(WpeCkRecord *r, const char *path, WpeCkVerdict *v);
+/* The checkpoint saw this folder with these permission bits (kept apart from the entries: a folder is
+   not "there" or "gone" by it). */
+void wpe_ckrec_folder_bits(WpeCkRecord *r, const char *path, mode_t bits);
 /* The permission bits the checkpoint saw on a name, 1 when it knew them. */
 WPE_CK_RESULT int wpe_ckrec_then_mode(WpeCkRecord *r, const char *path, mode_t *mode);
 /* The same, the fresh look made at @leaf in the open folder @dirfd. */
