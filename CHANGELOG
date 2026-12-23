@@ -2415,6 +2415,12 @@ Changes
   a full disk at any step leaves HEAD and your index as they were (a killed
   commit leaves index.lock, as git does).  Rows: tests/test_ai_commit_dies.py.
 
+* A folder on your PATH that you reach through a link (~/bin that is a link,
+  a home that is a link, /tmp or /var on a Mac) finds its programs in the
+  assistant's commands, as it does outside them.  The PATH keeps the entry as
+  you wrote it, and a link never shows a folder that its real name would not.
+  Rows: tests/test_ai_contain_path_links.py.
+
 * Esc stops a long Undo, Redo, Change All or the opening of a file. Before,
   Esc did nothing until the action ended. The bottom row names the action
   and the seconds it takes ("Undo, 12 s. Esc stops it"), and a stopped one

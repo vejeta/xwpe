@@ -4964,6 +4964,32 @@ static int contain_path_links_add(WpeContainView *v, const char *real)
  return rc;
 }
 
+/**
+ * contain_path_spelling_add - Make a PATH folder's name, as the user wrote it, reach the folder shown at its real path.
+ * @v: the view, @folder's real folder already shown; @folder: the entry as written; @real: its real path.
+ *
+ * What the user gets: a PATH entry reached through a link (~/bin to the dotfiles, a home that is a link, /tmp
+ * or /var on a Mac) finds its programs in the sandbox, whose PATH keeps the entry as written (a program looks
+ * at its own path).  The link is laid exactly where the entry's own folder is not shown; where it is, the link
+ * on disk serves.  Only a folder that the real name shows gets a spelling: a link never shows more.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_path_spelling_add(WpeContainView *v, const char *folder, const char *real)
+{
+ char parent[WPE_PATH_SIZE], *slash;
+
+ if (strcmp(folder, real) == 0)
+  return 0;
+ contain_path_set(parent, sizeof parent, folder);
+ slash = strrchr(parent, '/');
+ if (!slash || slash == parent)
+  return 0;
+ *slash = '\0';
+ if (contain_bound_any(v, parent))
+  return 0;
+ return contain_name_lay_link(v, folder, real) < 0 ? -1 : 0;
+}
+
 /** contain_path_folder_add - Show a PATH folder the gate allows, and what its links lead to. */
 static int contain_path_folder_add(WpeContainView *v, const char *folder)
 {
@@ -4972,6 +4998,8 @@ static int contain_path_folder_add(WpeContainView *v, const char *folder)
  if (!realpath(folder, real) || !contain_place_gate(v, real, 1))
   return 0;
  if (contain_list_add_existing(&v->ro, real))
+  return -1;
+ if (contain_path_spelling_add(v, folder, real))
   return -1;
  return contain_path_links_add(v, real);
 }
