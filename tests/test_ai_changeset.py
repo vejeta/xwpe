@@ -1486,21 +1486,20 @@ def _plant_folder_link(out):
 # @scenario SC-write-owner-H2a-20
 def test_git_parent_link_regular(tmp_path):
     """A command replaces the tracked folder sub by a link to a folder outside the
-    workspace, which holds its own t.c.  The revert of sub/t.c must not write
-    there: the outside file keeps its bytes, and the failure is counted and
-    named (git refuses a path beyond a link)."""
+    workspace, which holds its own t.c.  The revert takes the run's link away and
+    brings sub back as a folder with its t.c as it was; the outside file keeps
+    its bytes (nothing was written through the link)."""
     out = _outside_folder(tmp_path)
     (out / "t.c").write_text("USER DATA\n")
     with _auto_run(tmp_path, "git", _plant_folder_link(out),
                    prepare=lambda t: _seed_sub(tmp_path)) as (s, t, trace):
         _revert_all(s, trace)
-        pane = " ".join(pane_text_with_history(s, [FOLDER_LINK_WORDS]))
+        s._drain(1.0)
     assert (out / "t.c").read_text() == "USER DATA\n", \
         "the revert wrote through a link planted in place of a folder"
-    txt = _trace_text(trace)
-    assert "changeset revert failed %s" % (tmp_path / "sub" / "t.c") in txt, \
-        "the refused restore of sub/t.c is not counted:\n" + txt
-    assert FOLDER_LINK_WORDS in pane, "the pane does not name the refusal:\n" + pane
+    assert (tmp_path / "sub").is_dir() and not os.path.islink(tmp_path / "sub"), \
+        "sub did not come back as a folder"
+    assert (tmp_path / "sub" / "t.c").read_text() == ORIG, "sub/t.c is not the committed file"
 
 
 def _swap_after_the_check(tmp_path, out):
@@ -1685,19 +1684,20 @@ def test_git_link_restore_goes_to_the_folder_judged_not_to_a_link_swapped_in_aft
 # @scenario SC-write-owner-H2a-21
 def test_git_parent_link_leaf_link(tmp_path):
     """The folder link leads to a folder where t.c is itself a link to a user's
-    file.  Neither the file nor the link outside is touched."""
+    file.  Neither the file nor the link outside is touched, and sub comes back
+    as a folder with its t.c as it was."""
     out = _outside_folder(tmp_path)
     (out / "victim").write_text("USER DATA\n")
     os.symlink(out / "victim", out / "t.c")
     with _auto_run(tmp_path, "git", _plant_folder_link(out),
                    prepare=lambda t: _seed_sub(tmp_path)) as (s, t, trace):
         _revert_all(s, trace)
-        pane = " ".join(pane_text_with_history(s, [FOLDER_LINK_WORDS]))
+        s._drain(1.0)
     assert (out / "victim").read_text() == "USER DATA\n"
     assert os.path.islink(out / "t.c"), "the revert replaced a file outside the workspace"
-    assert "changeset revert failed %s" % (tmp_path / "sub" / "t.c") in _trace_text(trace), \
-        _trace_text(trace)
-    assert FOLDER_LINK_WORDS in pane, pane
+    assert (tmp_path / "sub").is_dir() and not os.path.islink(tmp_path / "sub"), \
+        "sub did not come back as a folder"
+    assert (tmp_path / "sub" / "t.c").read_text() == ORIG, "sub/t.c is not the committed file"
 
 
 ROOT_LINK_WORDS = "workspace folder was replaced by a link"
