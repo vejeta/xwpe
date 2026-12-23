@@ -2247,13 +2247,21 @@ static int buffer_brp_reserve(BUFFER *b, int extra)
 #ifdef DEBUGGER
  int *tmp;
 
+ SCHIRM *s;
+ int need;
+
  if (extra <= 0 || buffer_brp(b) == NULL)
   return(E_BUFFER_OK);
- tmp = buffer_realloc(e_window_screen(b->f)->brp,
-                      (size_t)(e_window_screen(b->f)->brp[0] + extra + 1) * sizeof(int));
+ s = e_window_screen(b->f);
+ need = s->brp[0] + extra + 1;
+ if (s->brp_room_for == s->brp && s->brp_room >= need)
+  return(E_BUFFER_OK);          /* the room is there: it is never given back */
+ tmp = buffer_realloc(s->brp, (size_t) need * sizeof(int));
  if (tmp == NULL)
   return(E_BUFFER_NOMEM);
- e_window_screen(b->f)->brp = tmp;
+ s->brp = tmp;
+ s->brp_room_for = tmp;
+ s->brp_room = need;
 #endif
  return(E_BUFFER_OK);
 }
@@ -5007,9 +5015,13 @@ int e_buffer_row_became_continuation(BUFFER *b, int y)
  * e_buffer_breakpoint_take - Take the breakpoint of row @y off the margin,
  * for a command that is about to leave that row on a row that goes on the one
  * above it: a breakpoint is on a line.  The debugger is told as for a line
- * that goes, and keeps what it has of the breakpoint (condition, count, the
- * lines it ignores) for e_buffer_breakpoint_put.
- * Return: 1 when the row had one, else 0.
+ * that goes; it keeps nothing of it, so what e_buffer_breakpoint_put gives
+ * back is a plain breakpoint (a condition or a count is not kept).
+ * The room the margin needs to take the row back is kept first, and never
+ * given back, so e_buffer_breakpoint_put asks for no memory: a command that
+ * is refused or undone cannot lose the breakpoint for want of it.
+ * Return: 1 when the row had one (taken), 0 when it had none, -1 when the
+ * room could not be kept (nothing taken).
  */
 int e_buffer_breakpoint_take(BUFFER *b, int y)
 {
@@ -5017,6 +5029,11 @@ int e_buffer_breakpoint_take(BUFFER *b, int y)
 
  if (brp == NULL || y < 0)
   return(0);
+ if (!brp_has(brp, y))
+  return(0);
+ if (buffer_brp_reserve(b, 1) != E_BUFFER_OK)
+  return(-1);
+ brp = buffer_brp(b);          /* the room may have moved the margin */
  for (i = 1; i <= brp[0]; i++)
   if (brp[i] == y)
   {

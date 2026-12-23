@@ -341,6 +341,9 @@ typedef struct SCHRM {
 #ifdef DEBUGGER
  POINT da, de;
  int *brp;
+ int *brp_room_for;   /* the owner's note of the room brp has: the array it is true of ... */
+ int brp_room;        /* ... and how many ints it holds, so a row taken off can come back
+                         without asking for memory (e_buffer_breakpoint_put) */
 #endif
 } SCHIRM;
 

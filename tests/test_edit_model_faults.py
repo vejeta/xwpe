@@ -69,6 +69,57 @@ def _same_state(a, b):
         (list(b.lines), b.cursor, b.mb, b.me, b.ud, b.rd)
 
 
+WRAPPED = "w" * 45 + "\nnext line here\nend\n"
+# a breakpoint on "next line here", the cursor at the start of the wrapped line's last row
+BREAKPOINT_SETUP = [("down", None), ("down", None), ("toggle_breakpoint", None), ("up", None),
+                    ("home", None)]
+BLOCK_ON_TAIL = [("block_begin", None), ("down", None), ("right", None), ("right", None),
+                 ("right", None), ("right", None), ("block_end", None)]
+BREAKPOINT_SWEEPS = [
+    # (the point refused, the command, the keys after it that the fault is on)
+    ("block-move", "block_delete", []),
+    ("undo", "block_delete", [("undo", None)]),
+    ("redo", "block_delete", [("undo", None), ("redo", None)]),
+    ("block-move", "block_move", []),
+]
+
+
+@pytest.mark.parametrize("point,command,after", BREAKPOINT_SWEEPS,
+                         ids=["delete", "undo of a delete", "redo of a delete", "move"])
+def test_a_refused_command_keeps_the_breakpoint_of_a_line_that_goes_on_a_row(
+        tmp_path, point, command, after):
+    """A block delete or move that would take the breakpoint of the line whose
+    rest goes on a wrapped row, refused at every allocation (in the command, in
+    its Undo, in its Redo), leaves the margin as it was before the refused key:
+    the breakpoint is never lost to a refusal."""
+    rc = "[General]\nMaxColumn : 40\nTab : 8\n"
+    refused = 0
+    for n in range(1, SWEEP_BOUND + 1):
+        env = {"XWPE_TEST_FAULT": "%s:%d" % (point, n)}
+        folder = tmp_path / ("n%d" % n)
+        folder.mkdir()
+        with EditSession(str(folder), WRAPPED, filename="t.c", xwperc=rc, env_extra=env) as s:
+            to_the_end = [("file_end", None)] if command == "block_move" else []
+            for name, arg in BREAKPOINT_SETUP + BLOCK_ON_TAIL + to_the_end:
+                _send(s, keymap.STYLE_OLD, name, arg)
+            keys = [(command, None)] + after
+            for k, (name, arg) in enumerate(keys):
+                before = s.last.win
+                got = _send(s, keymap.STYLE_OLD, name, arg)
+                if model.STATUS_NOMEM in "\n".join(s.display()[-2:]):
+                    refused += 1
+                    assert sorted(got.brp) == sorted(before.brp), \
+                        "%s refused at allocation %d changed the margin %s -> %s" % (
+                            point, n, before.brp, got.brp)
+                    assert list(got.lines) == list(before.lines)
+                    break
+            else:
+                break
+    else:
+        pytest.fail("%s was still refused at n=%d" % (point, SWEEP_BOUND))
+    assert refused >= 1, "%s never took an allocation the hook could refuse" % point
+
+
 @pytest.mark.parametrize("point", sorted(POINTS))
 def test_an_action_is_made_whole_or_not_at_all_at_every_allocation(tmp_path, point):
     style, rc, before_keys, (name, arg) = POINTS[point]

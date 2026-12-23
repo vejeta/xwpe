@@ -228,8 +228,7 @@ static int e_blk_delete_into_shell_now(FENSTER *f, int rewrap)
  goes_on = e_blk_tail_goes_on_row(b, e_window_screen(f));
  if (goes_on >= 0 && e_blk_take_tail_breakpoint(b, rec, goes_on) != E_BLOCK_MOVED)
  {
-  e_buffer_shell_free(bn);
-  e_buffer_record_free(rec);
+  e_buffer_record_free(rec);       /* the record holds the shell and frees it */
   return(E_BLOCK_NOMEM);
  }
  r = e_move_block_covered(0, 0, b, bn, f, rewrap ? E_BLK_KIND_REWRAP : 0, NULL);
@@ -275,9 +274,14 @@ static int e_blk_tail_goes_on_row(BUFFER *b, SCHIRM *s)
  */
 static int e_blk_take_tail_breakpoint(BUFFER *b, Undo *rec, int row)
 {
+ int taken;
+
  if (e_buffer_record_brk_room(rec, 1) != E_BUFFER_OK)
   return(E_BLOCK_NOMEM);
- if (e_buffer_breakpoint_take(b, row))
+ taken = e_buffer_breakpoint_take(b, row);
+ if (taken < 0)
+  return(E_BLOCK_NOMEM);
+ if (taken)
   rec->brk[rec->nbrk++] = row - rec->b.y;
  return(E_BLOCK_MOVED);
 }
@@ -834,10 +838,13 @@ int e_block_move_marked(FENSTER *f)
   if ((slot = malloc(sizeof(int))) == NULL)
    return(E_BLOCK_NOMEM);
   took = e_buffer_breakpoint_take(b, tail_row);
-  if (!took)
+  if (took <= 0)
   {
    free(slot);
    slot = NULL;
+   if (took < 0)
+    return(E_BLOCK_NOMEM);
+   took = 0;
   }
  }
  r = e_blk_move_covered(b->b.x, b->b.y, b, b, f, 'v', &rec, &left_row);
