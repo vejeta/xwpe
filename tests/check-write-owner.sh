@@ -633,6 +633,27 @@ scan() {
         if (i < 1 || substr(m, i, 1) != "&" || (i > 1 && substr(m, i - 1, 1) == "&")) note("r26c", 1)
       }
     }
+    # rule 29 (what the editor tells the terminal it ends on), for the code of
+    # one statement, strings blanked.  r29a: printf, or fprintf to stdout or
+    # stderr, that is given a value besides its format is outside the one
+    # writer of a text that is not ours (e_print_shown_units).  A file name, a
+    # display name or the words of an error can hold a control byte that would
+    # rename or recolour the terminal of the user; a number, or a text of
+    # the editor itself, is listed with its reason.
+    function note29(m,   t, p, w, stream, extra) {
+      t = m
+      while (match(t, /(^|[^A-Za-z0-9_.>])(printf|fprintf)[ \t]*[(]/)) {
+        w = substr(t, RSTART, RLENGTH)
+        p = RSTART + RLENGTH - 1
+        if (w ~ /fprintf/) {
+          stream = nth_arg(t, p, 1)
+          extra = nth_arg(t, p, 3)
+          if (stream != "stdout" && stream != "stderr") extra = ""
+        } else extra = nth_arg(t, p, 2)
+        if (extra != "") note("r29a", 1)
+        t = substr(t, p + 1)
+      }
+    }
     # rule 27 (whether a window has a file behind it belongs to the write
     # owner), for the code of one statement, strings blanked, in every file
     # but we_write.c.  r27a: the members that hold it (window_file_state,
@@ -875,6 +896,8 @@ scan() {
       note27(m)
       # rule 28: the safety copy of a held text is named, made and taken away in one place
       note28(m)
+      # rule 29: a text that is not ours reaches the terminal through one function
+      note29(m)
       # rule 24 (clauses a to d, f and g; e scans the tests): the identity of an object is judged in we_seen.c
       note24_inside(m)
       note24_everywhere(m)
@@ -1798,6 +1821,23 @@ void fake_remove(WpeWriteOutcome *o)
  write_held_copy_remove(o->bak_path, 3, o);
 }
 EOF
+  # rule 29: a printf, or an fprintf to stdout or stderr, given a value
+  # besides its format is an offence (a); a plain line, a stream that is not
+  # the terminal and a snprintf are not
+  cat > "$WORK/we_fake_r29.c" <<'EOF'
+void fake_tell(const char *name, int n)
+{
+ printf("File %s saved!\n", name);
+ fprintf(stderr, "xwpe: %s lost: %d", name, n);
+}
+void fake_quiet(FILE *log, const char *name, char *line)
+{
+ printf("A paste was still arriving.\n");
+ fprintf(stderr, "no values\n");
+ fprintf(log, "%s", name);
+ snprintf(line, 64, "%s", name);
+}
+EOF
   mkdir "$WORK/r28b" "$WORK/r28g" || exit $BAD
   cat > "$WORK/r28b/we_write.c" <<'EOF'
 static void write_held_copy_remove(const char *bak, int bak_fd, WpeWriteOutcome *o)
@@ -1825,6 +1865,7 @@ static void write_copy_text_refused(const char *bak)
 }
 EOF
   scan "$WORK/we_fake_r28.c" >> "$WORK/fake.found"
+  scan "$WORK/we_fake_r29.c" >> "$WORK/fake.found"
   scan "$WORK/r28b/we_write.c" >> "$WORK/fake.found"
   scan "$WORK/r28g/we_write.c" > "$WORK/fake.r28good"
   scan "$WORK/we_fake_r25.c" >> "$WORK/fake.found"
@@ -1924,7 +1965,8 @@ EOF
               "r27a we_fake_r27.c (preprocessor) 4" "r27b we_fake_r27.c (preprocessor) 1" \
               "r27b we_fake_r27.c fake_pointer 2" "r27c we_fake_r27.c fake_pointer 1" \
               "r28a we_fake_r28.c fake_name 1" "r28a we_fake_r28.c (preprocessor) 1" \
-              "r28b we_fake_r28.c fake_remove 1" "r28c we_write.c write_held_copy_remove 1"; do
+              "r28b we_fake_r28.c fake_remove 1" "r28c we_write.c write_held_copy_remove 1" \
+              "r29a we_fake_r29.c fake_tell 2"; do
     grep -qx "$want" "$WORK/fake.found" || {
       echo "check-write-owner: FAIL (selftest: the scan does not name \"$want\"; it found:)"
       cat "$WORK/fake.found"
@@ -2236,6 +2278,8 @@ awk -F'|' '
         print "offender: " $1 " " $2 ": wpe_write_window_set_from_pipe or the test seam wpe_write_window_test_from_pipe is named outside a call in e_edit_open (a pointer to it, a macro, a call elsewhere).  The window the text goes into is made in one place, and that place says where the text came from.  No allow line"
       else if (rule == "r27c")
         print "offender: " $1 " " $2 ": wpe_write_window_set_pipe_mark is named outside we_write.c.  No caller outside the owner exists yet; the pass that adds the reader names its one caller here.  No allow line"
+      else if (rule == "r29a")
+        print "offender: " $1 " " $2 ": printf, or fprintf to stdout or stderr, is given a value besides its format.  A file name, a display name or an error'"'"'s words can hold a control byte that renames or recolours the user'"'"'s terminal: print it with e_print_shown_units (we_unix.c), between the words of your own.  A number or a text of the editor'"'"'s own is listed in tests/write-owner.allow with its reason."
       else if (rule == "r28a")
         print "offender: " $1 " " $2 ": WPE_OWN_FMT_OLD (the editor'"'"'s own name for the safety copy of a held text) is spelt outside write_backup_name_own.  One function makes that name, so the review hides exactly the names it makes and no look-alike.  No allow line"
       else if (rule == "r28b")
