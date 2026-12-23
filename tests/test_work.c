@@ -306,8 +306,9 @@ static void test_a_work_that_drops_keys_and_says_its_own_row(void)
 	reset();
 	snprintf(held_line, sizeof held_line, "%s", "Change All stopped: the text is unchanged.");
 	e_work_begin(&w, "Undo", 0);
-	chk("the kept line goes when the next work starts, so its row is seen", held_line[0], 0);
+	chk("a line nobody has read yet is not taken by the next work", held_line[0] != '\0', 1);
 	e_work_end(&w);
+	held_line[0] = '\0';                              /* a key has been read since, in the editor */
 
 	reset();
 	e_work_begin(&w, "Undo", 0);

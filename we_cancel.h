@@ -72,9 +72,15 @@ int e_cancel_rank(const char *what);
    It says so here and asks now and then whether the user pressed Esc:
 
    * an Esc typed before the work began, or held down since, never stops it;
-   * Esc stops the work, the keys typed before it were meant for the text it
-     would have left and go, the keys after it are kept, and every other Esc
-     typed meanwhile is used up with it, so a second Esc ends nothing else;
+   * Esc stops the work, and a stop takes the keys typed before it: the text
+     is not what they were typed for, so they go, counted and told.  The keys
+     after it are kept, and every other Esc typed meanwhile is used up with
+     it, so a second Esc ends nothing else;
+   * the keys waiting when a work starts are the user's and are kept, always
+     (a stop excepted, see above); the keys that come while the work's row is
+     shown are dropped and told when the work is WPE_WORK_DROPS_KEYS; with no
+     row shown, all are kept.  A question inside the work (e_work_pause) is not
+     the work: what is typed with its answer is kept;
    * a half arrived arrow or function key is never an Esc;
    * a Save is WHOLE: it only says it is working and is never cut, not even
      inside a work that was stopped;
@@ -84,8 +90,8 @@ int e_cancel_rank(const char *what);
 
    The words that say what was stopped are the command's, said after the end. */
 #define WPE_WORK_WHOLE  1u   /* never stops: a Save, a rescue copy */
-#define WPE_WORK_DROPS_KEYS 2u /* every key typed meanwhile is dropped, stopped or not: a key replayed
-                                  into a list the user has not seen could remove a file */
+#define WPE_WORK_DROPS_KEYS 2u /* the keys that come while its row is shown are dropped and told: a key
+                                  replayed into a list the user has not seen could remove a file */
 #define WPE_WORK_OWN_ROW 4u  /* the command says its own row, the owner paints none */
 
 typedef struct WpeWork

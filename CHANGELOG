@@ -2330,9 +2330,10 @@ Changes
   and the seconds it takes ("Undo, 12 s. Esc stops it"), and a stopped one
   leaves the text, the cursor, the marks, the breakpoints and the Undo and
   Redo lists as they were, and says so ("Change All stopped: the text is
-  unchanged", "Open stopped: main.c was not opened"). Keys typed before the
-  Esc were meant for the text the action would have left and are counted as
-  not applied; keys typed after it are kept. An Esc typed before the action,
+  unchanged.", "Open stopped: main.c was not opened."). A stop takes the keys
+  typed before the Esc, because the text is not what they were typed for:
+  they are counted and told ("3 keys not used."); keys typed after it are
+  kept, and so are the keys waiting when the action starts. An Esc typed before the action,
   or held down since, does not stop it, and a second Esc ends nothing else.
   A Save says "Save, 3 s" while it writes and is never cut, so Esc cannot
   leave half a file; the keys typed meanwhile are kept, in order.
@@ -2341,9 +2342,10 @@ Changes
   big file. A stopped copy of a file removes only the temporary file it made:
   the destination and the source are as they were, and the line says what was
   done and what was not ("Stopped: 3 of 50 entries were copied."). Keys typed
-  while the operation ran are not used, and the line says how many ("2 keys
-  typed during the copy were not used."); a copy too short to show its row
-  keeps them, in order, as before. Dropping them is on purpose: a key
+  while its row is shown are not used, and the line says how many ("2 keys
+  not used."); the keys waiting when it starts, the keys of a copy too short
+  to show its row and what you type with the answer to a question it asks are
+  kept, in order, as before. Dropping the others is on purpose: a key
   replayed into a list you have not seen could act on a file.
 
 * With the network open, the address names are forwarded to is read only from a

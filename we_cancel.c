@@ -508,10 +508,7 @@ void e_work_begin(WpeWork *w, const char *what, unsigned flags)
  if (w->outer != NULL)
   w->armed = w->outer->armed;
  else
- {
-  e_status_drop_held();              /* what the last command kept on the row is read: its row is seen */
-  e_work_take_ahead(w);
- }
+  e_work_take_ahead(w);             /* a line the last command kept stays until a key is read: the key loop drops it then */
  WPE_FMT_SHOWN(w->hold, WORK_HOLD_FMT, what);
  w->held = wpe_paint_test_hold_named(w->hold) ? WORK_HOLDS : 0;   /* the first look and the last */
  if (w->held && (flags & WPE_WORK_WHOLE))
