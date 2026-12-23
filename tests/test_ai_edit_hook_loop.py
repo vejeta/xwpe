@@ -318,7 +318,9 @@ def test_a_hook_result_that_cannot_be_read_is_said_and_the_accepted_text_stays(t
     the pane says the result was not applied and the window keeps the text the
     accept put there."""
     script = tmp_path / "hook.sh"
-    script.write_text("#!/bin/sh\nrm -f \"$1\"\nexit 0\n")
+    # The system's own rm, by its path: the hook inherits the editor's PATH, and a wrapper
+    # of rm on it (a shell of the user's with a guard) would remove nothing.
+    script.write_text("#!/bin/sh\n/bin/rm -f \"$1\"\nexit 0\n")
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
     with WpeSession(str(tmp_path), EDIT_ORIG, env_extra=_env(tmp_path, EDIT_NEW),
                     filename="t.c") as s:
