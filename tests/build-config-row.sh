@@ -117,7 +117,12 @@ run_row() {
     # shellcheck disable=SC2046
     ./configure $(row_switches "$row") >"$work.configure.log" 2>&1 || { echo "configure failed:"; tail -n 20 "$work.configure.log"; exit 1; }
     make -j"$JOBS" >"$work.make.log" 2>&1 || { echo "make failed:"; grep -E ' error: |Error [0-9]|undefined reference|multiple definition' "$work.make.log" | head -n 20; exit 1; }
-    WPE_EXPECT_BUILT=$(row_expect "$row") make check TESTS=tests/check-build-config.sh >"$work.check.log" 2>&1 ||
+    # `make check` builds every test program first, whatever TESTS names.  The
+    # fortified row wants them, since a user's `make check` builds them with
+    # that compiler; the others need the one check-build-config.sh runs.
+    programs="check_PROGRAMS=test_bindings"
+    [ "$row" = fortified ] && programs="-j$JOBS"
+    WPE_EXPECT_BUILT=$(row_expect "$row") make check "$programs" TESTS=tests/check-build-config.sh >"$work.check.log" 2>&1 ||
       { echo "check-build-config failed:"; tail -n 30 "$work.check.log"; exit 1; }
     grep -E '^(PASS|FAIL|# (PASS|FAIL))' "$work.check.log" | head -n 5
   ) || { echo "build-config-row: $row: FAIL"; return 1; }
