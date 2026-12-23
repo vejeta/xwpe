@@ -507,6 +507,7 @@ int main(int argc, char **argv)
     a name such as /dev/fd/63 is the user's data only if its number is here. */
  wpe_read_note_start();
 
+#ifdef WPE_AI
  /* The editor started again by itself to ask the system what the sandbox can do,
     beside the editor that waits for the answer: no screen, no files. */
  wpe_contain_self_note(argv[0]);
@@ -514,6 +515,7 @@ int main(int argc, char **argv)
   e_ini_probe_mode();
   return wpe_contain_probe_main();
  }
+#endif
 
  /* Non-interactive query flags, answered before any terminal/UI setup so they
     work with no controlling tty -- in scripts, pipes and packaging test suites.

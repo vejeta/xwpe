@@ -462,6 +462,7 @@ static void wpe_start_trace(const char *line)
  wpe_ui_trace("%s", line);
 }
 
+#ifdef WPE_AI
 #define E_CONTAIN_PROBE_WHAT "the sandbox probe"
 
 /**
@@ -474,6 +475,7 @@ static int e_contain_probe_start(char *const argv[], size_t max,
 {
  return wpe_startplan_capture_async(WPE_START_PROBE, E_CONTAIN_PROBE_WHAT, argv, max, done, data);
 }
+#endif
 
 /**
  * e_ini_children - Make the editor ready to start programs and to be told
@@ -486,7 +488,9 @@ static int e_contain_probe_start(char *const argv[], size_t max,
  */
 static void e_ini_children(void)
 {
+#ifdef WPE_AI
  wpe_contain_probe_start_set(e_contain_probe_start);
+#endif
  WpeChildWakeOpen();
  wpe_child_say_set(wpe_child_say_on_status_row);
  wpe_child_say_over_set(e_status_take_back);
