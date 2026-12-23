@@ -2610,6 +2610,15 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A machine with only cc and c++ (FreeBSD and OpenBSD, whose compiler is
+  clang under those names) now builds C and C++ files without a setting.  The
+  default compiler of each is found once per session: gcc if it is on the PATH,
+  else cc; g++, else c++.  Options > Compiler and a new project show the one
+  that was found, and a compiler you or a project named is never replaced.
+  Where neither is installed, the build says "no C compiler found (looked for
+  gcc and cc)" ("no C++ compiler found (looked for g++ and c++)") in a box,
+  not a shell's words in Messages.  Rows: tests/test_default_compiler.py.
+
 * Help > Show Key Codes shows keys only.  A click or a wheel step while it is
   open no longer replaces the last key's lines with "Code: -1" and the bytes
   of the pointer report, and the key after one shows its own bytes alone.

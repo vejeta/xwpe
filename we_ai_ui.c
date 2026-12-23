@@ -23753,9 +23753,9 @@ static int ai_build_command(FENSTER *f, char *out, size_t sz)
   const char *dot = strrchr(f->datnam, '.');
   const char *cc = NULL;
   if (dot) {
-   if (!strcmp(dot, ".c")) cc = "gcc";
+   if (!strcmp(dot, ".c")) cc = e_default_c_compiler();
    else if (!strcmp(dot, ".cc") || !strcmp(dot, ".cpp") ||
-            !strcmp(dot, ".cxx") || !strcmp(dot, ".C")) cc = "g++";
+            !strcmp(dot, ".cxx") || !strcmp(dot, ".C")) cc = e_default_cxx_compiler();
   }
   if (cc && full) {
    char quoted[1200];

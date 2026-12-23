@@ -252,6 +252,11 @@ The compiler is configured via @samp{Options @result{} Compiler}
 Settings per language:
 @itemize @bullet
 @item @strong{Compiler}: path or name of the compiler (e.g.@: @code{gcc}).
+When nothing names one, C gets @command{gcc} if it is installed and
+@command{cc} if not, and C++ gets @command{g++} or else @command{c++}; the
+one found is shown here, and a compiler you or a project name is never
+replaced.  Where neither is installed, the build says ``no C compiler found
+(looked for gcc and cc)''.
 @item @strong{Compiler Options}: flags passed to the compiler
 (e.g.@: @code{-Wall -g}).
 @item @strong{Loader Options}: flags passed to the linker

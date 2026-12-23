@@ -643,6 +643,12 @@
   {"id": "SC-debug-167", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_an_adapter_program_that_ends_at_the_start_ends_at_the_first_step", "status": "new", "needs": []},
   {"id": "SC-debug-167", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_an_adapter_program_that_ends_at_the_start_ends_at_the_first_finish", "status": "new", "needs": []},
   {"id": "SC-debug-168", "requirement": "What a start and a stop say to the user", "layer": "c-unit", "test": "test_buffer_cols", "status": "new", "needs": []},
-  {"id": "SC-debug-169", "requirement": "What a start and a stop say to the user", "layer": "x11", "test": "tests/x11/test_debug_running_cursor.py::test_no_cursor_block_stands_in_the_watches_while_the_program_runs", "status": "new", "needs": ["gdb"]}
+  {"id": "SC-debug-170", "requirement": "The default compiler is the one the machine has", "layer": "ncurses", "test": "tests/test_default_compiler.py::test_a_machine_with_only_cc_builds_a_c_file", "status": "new", "needs": ["gcc"]},
+  {"id": "SC-debug-170", "requirement": "The default compiler is the one the machine has", "layer": "ncurses", "test": "tests/test_default_compiler.py::test_a_machine_with_only_c_plus_plus_builds_a_cpp_file", "status": "new", "needs": ["g++"]},
+  {"id": "SC-debug-170", "requirement": "The default compiler is the one the machine has", "layer": "ncurses", "test": "tests/test_default_compiler.py::test_gcc_is_chosen_when_both_are_there", "status": "new", "needs": ["gcc"]},
+  {"id": "SC-debug-170", "requirement": "The default compiler is the one the machine has", "layer": "ncurses", "test": "tests/test_default_compiler.py::test_a_compiler_the_user_named_is_not_replaced", "status": "new", "needs": ["gcc"]},
+  {"id": "SC-debug-171", "requirement": "The default compiler is the one the machine has", "layer": "ncurses", "test": "tests/test_default_compiler.py::test_a_machine_with_no_c_compiler_says_what_it_looked_for", "status": "new", "needs": []},
+  {"id": "SC-debug-171", "requirement": "The default compiler is the one the machine has", "layer": "ncurses", "test": "tests/test_default_compiler.py::test_a_machine_with_no_cpp_compiler_says_what_it_looked_for", "status": "new", "needs": []},
+  {"id": "SC-debug-169","requirement": "What a start and a stop say to the user", "layer": "x11", "test": "tests/x11/test_debug_running_cursor.py::test_no_cursor_block_stands_in_the_watches_while_the_program_runs", "status": "new", "needs": ["gdb"]}
  ]
 }

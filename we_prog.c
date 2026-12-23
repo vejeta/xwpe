@@ -809,6 +809,7 @@ static int e_p_link_operands_of(FENSTER *f, const char *exe_name, const char *ex
 }
 
 static int e_exec_planned(FENSTER *f, char **argv);
+static int e_no_default_compiler(FENSTER *f, const char *program);
 
 /**
  * e_p_make_link - The link step of F9, once the compile succeeded.
@@ -3350,6 +3351,8 @@ static int e_exec_planned(FENSTER *f, char **argv)
 {
  WpeStartIo io;
 
+ if (argv && e_no_default_compiler(f, argv[0]))
+  return(0);
  e_build_step_prepare(f);
  e_build_io(&io);
  return(e_build_step_started(f, wpe_startplan_start(e_build_plan, argv, &io, &e_build_child,
@@ -6022,6 +6025,94 @@ static int e_cmd_in_path(const char *cmd)
  return wpe_path_search(cmd, found, sizeof found) == 0;
 }
 
+/* The default compilers of C and C++: the GNU name when it is on the PATH,
+   else the system's own (cc and c++, which are all a FreeBSD or an OpenBSD
+   has, and clang under the GNU names on a Mac).  Each is found once per
+   session. */
+#define E_CC_GNU      "gcc"
+#define E_CC_SYSTEM   "cc"
+#define E_CXX_GNU     "g++"
+#define E_CXX_SYSTEM  "c++"
+#define E_NO_CC_FMT   "no %s compiler found (looked for %s and %s)"
+#define E_NO_CC_MAX   128
+
+/**
+ * e_default_compiler - The compiler a language gets when nobody named one.
+ * @gnu, @system: the two names, in the order they are tried;
+ * @cache: where the answer is kept for the session.
+ *
+ * What the user gets: a machine with only cc builds a C file without any
+ * setting.  When neither is on the PATH the GNU name is kept, so the
+ * Options dialog shows a name and the build says what was looked for.
+ * Return: @gnu when it is on the PATH, else @system when that is, else @gnu.
+ */
+static const char *e_default_compiler(const char *gnu, const char *system,
+                                      const char **cache)
+{
+ if (*cache)
+  return(*cache);
+ if (e_cmd_in_path(gnu))
+  *cache = gnu;
+ else if (e_cmd_in_path(system))
+  *cache = system;
+ else
+  *cache = gnu;
+ return(*cache);
+}
+
+/**
+ * e_default_c_compiler - The default C compiler: gcc, else cc.
+ */
+const char *e_default_c_compiler(void)
+{
+ static const char *found;
+
+ return(e_default_compiler(E_CC_GNU, E_CC_SYSTEM, &found));
+}
+
+/**
+ * e_default_cxx_compiler - The default C++ compiler: g++, else c++.
+ */
+const char *e_default_cxx_compiler(void)
+{
+ static const char *found;
+
+ return(e_default_compiler(E_CXX_GNU, E_CXX_SYSTEM, &found));
+}
+
+/**
+ * e_no_default_compiler - Say when a build step's program is a default
+ * compiler that this machine does not have.
+ * @f: the window; @program: the first word of the step's command line.
+ *
+ * What the user gets: "no C compiler found (looked for gcc and cc)" in a
+ * box, instead of a shell's "not found" in Messages.  A compiler the user
+ * or a project named is run as named; only the default's own name is
+ * judged here.
+ * Return: 1 when it was said and the step must not start, else 0.
+ */
+static int e_no_default_compiler(FENSTER *f, const char *program)
+{
+ char text[E_NO_CC_MAX];
+ const char *language = NULL, *gnu = E_CC_GNU, *system = E_CC_SYSTEM;
+
+ if (!program || strchr(program, DIRC))
+  return(0);
+ if (strcmp(program, e_default_c_compiler()) == 0 && !e_cmd_in_path(program))
+  language = "C";
+ else if (strcmp(program, e_default_cxx_compiler()) == 0 && !e_cmd_in_path(program))
+ {
+  language = "C++";
+  gnu = E_CXX_GNU;
+  system = E_CXX_SYSTEM;
+ }
+ if (!language)
+  return(0);
+ WPE_FMT_SHOWN(text, E_NO_CC_FMT, language, gnu, system);
+ e_error(text, 0, f->fb);
+ return(1);
+}
+
 /* ------------------------------------------------------------ Algol 68 ----
    Algol 68 has two live, source-INCOMPATIBLE compilers: ga68 (the GNU GCC
    front-end -> native binary, gdb) and a68g (Algol 68 Genie -> interpreter,
@@ -6429,14 +6520,14 @@ int e_ini_prog(ECNT *cn)
   e_prog.comp = REALLOC(e_prog.comp, e_prog.num * sizeof(struct e_s_prog *));
  for (i = 0; i < e_prog.num; i++)
   e_prog.comp[i] = calloc(1, sizeof(struct e_s_prog));
- e_prog.comp[0]->compiler = WpeStrdup("gcc");
+ e_prog.comp[0]->compiler = WpeStrdup(e_default_c_compiler());
  e_prog.comp[0]->language = WpeStrdup("C");
  e_prog.comp[0]->filepostfix = (char **)WpeExpArrayCreate(1, sizeof(char *), 1);
  e_prog.comp[0]->filepostfix[0] = WpeStrdup(".c");
  e_prog.comp[0]->key = 'C';
  e_prog.comp[0]->x = 0;
  e_prog.comp[0]->intstr = WpeStrdup(cc_intstr);
- e_prog.comp[1]->compiler = WpeStrdup("g++");
+ e_prog.comp[1]->compiler = WpeStrdup(e_default_cxx_compiler());
  e_prog.comp[1]->language = WpeStrdup("C++");
  e_prog.comp[1]->filepostfix = (char **)WpeExpArrayCreate(4, sizeof(char *), 1);
  e_prog.comp[1]->filepostfix[0] = WpeStrdup(".C");
@@ -10958,7 +11049,7 @@ static struct dirfile **e_make_prj_opt_read(FENSTER *f, WpeReadOutcome *why, Prj
  {
   fclose(fp);
   if (e_s_prog.compiler) FREE(e_s_prog.compiler);
-  e_s_prog.compiler = WpeStrdup("gcc");
+  e_s_prog.compiler = WpeStrdup(e_default_c_compiler());
   if (e_s_prog.comp_str) FREE(e_s_prog.comp_str);
   e_s_prog.comp_str = WpeStrdup("-g");
   if (e_s_prog.libraries) FREE(e_s_prog.libraries);
@@ -11035,7 +11126,7 @@ static struct dirfile **e_make_prj_opt_read(FENSTER *f, WpeReadOutcome *why, Prj
   }
  }
  if (!e_s_prog.compiler)
-  e_s_prog.compiler = WpeStrdup("gcc");
+  e_s_prog.compiler = WpeStrdup(e_default_c_compiler());
  if (!e_s_prog.comp_str)
   e_s_prog.comp_str = WpeStrdup("-g");
  if (!e_s_prog.libraries)
