@@ -8,7 +8,53 @@ smaller wl_shm buffer (a crash).  This drives a shrink then a grow of the weston
 output (the surface is fullscreen under kiosk, so it follows the output size)
 and checks xwpe survives and the dumped buffer tracks the window both ways.
 """
+import os
 import time
+
+import pytest
+
+from conftest import wait_for
+
+TRACE = "wpe.trace"          # relative: the editor runs in the row's directory
+CONFIGURE_S = 20
+FIRST_W, FIRST_H = 1000, 700
+NEXT_W, NEXT_H = 880, 620
+
+
+def _trace(xwpe):
+    try:
+        with open(os.path.join(os.path.dirname(xwpe.srcfile), TRACE)) as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def _frame_size(xwpe):
+    """The size of the newest frame the editor dumped, or None."""
+    try:
+        return xwpe.screenshot().size
+    except (OSError, AssertionError, ValueError):
+        return None
+
+
+# @scenario SC-display-04
+@pytest.mark.parametrize("xwpe", [{"XWPE_UI_TRACE": TRACE}], indirect=True)
+def test_an_editor_started_at_a_resized_output_follows_the_next_change(xwpe):
+    """The output is resized once, then once more: the second configure is
+    answered as the first was, with a buffer of its size."""
+    xwpe.door.resize(xwpe.wid, FIRST_W, FIRST_H)
+    wait_for(lambda: "wl configure %dx%d" % (FIRST_W, FIRST_H) in _trace(xwpe),
+             "the first configure", CONFIGURE_S, state_fn=lambda: _trace(xwpe))
+    wait_for(lambda: _frame_size(xwpe) == (FIRST_W, FIRST_H),
+             "a frame of the first size", CONFIGURE_S,
+             state_fn=lambda: _frame_size(xwpe))
+    xwpe.door.resize(xwpe.wid, NEXT_W, NEXT_H)
+    wait_for(lambda: "wl configure %dx%d" % (NEXT_W, NEXT_H) in _trace(xwpe),
+             "the second configure", CONFIGURE_S, state_fn=lambda: _trace(xwpe))
+    wait_for(lambda: _frame_size(xwpe) == (NEXT_W, NEXT_H),
+             "a frame of the second size", CONFIGURE_S,
+             state_fn=lambda: _frame_size(xwpe))
+    assert xwpe.proc.poll() is None, "xwpe died on the second change"
 
 
 def test_resize_refits_grid(xwpe):
