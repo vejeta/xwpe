@@ -104,6 +104,9 @@ jobs:
               libX11 libXft cairo pango libvterm json-c pcre2 texinfo openssl \
               xorg-vfbserver twm xdpyinfo python3 dejavu gdb gcc \
               py312-pytest py312-pyte py312-wcwidth
+            # gcc is installed here and not on OpenBSD, so the debugger rows
+            # run once with gcc on the PATH and once with only cc; the tools
+            # log (bsd-out/debugger-tools.log) says which each host had.
             # FreeBSD's default Python is still 3.12: the py312- flavours are
             # the only ones the FreeBSD:15 quarterly packagesite carries for
             # pytest, pyte and wcwidth (checked 2026-11-19; no py313-pyte).

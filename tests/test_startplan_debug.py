@@ -43,7 +43,7 @@ RAN_WAIT = 12              # a debugger that runs a folder file has run it by th
 SETTLE = 2.0               # whatever an answer leads to has started by then
 
 needs_python = needs("python3")
-needs_gdb = needs("gcc", "gdb")
+needs_gdb = needs("gcc|cc", "gdb")
 needs_jdb = needs("javac", "jdb")
 
 
@@ -634,7 +634,7 @@ def test_startplan_a_program_named_like_an_option_is_a_file_to_gdb(tmp_path):
     assert "startplan judge debug/gdb" in folder.traced(), folder.traced()
 
 
-PROJECT_WATCH = ("CMP=\tgcc\nCMPFLAGS=\t-g\nEXENAME=\tdemo\nFILES=\tmain.c\n"
+PROJECT_WATCH = ("CMP=\tcc\nCMPFLAGS=\t-g\nEXENAME=\tdemo\nFILES=\tmain.c\n"
                  "WATCHES=\tx\\nshell %s\n")
 SEED_WATCHED = "int x = 1;\nint main(void){return x;}\n"
 

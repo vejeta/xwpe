@@ -136,22 +136,6 @@ DEBUGGER_ROW_FILES="tests/test_debugger_chain_outcome.py
   tests/test_startplan_debug.py
   tests/test_legacy_debuggers.py"
 
-# provide_gcc: the editor's default compiler is "gcc" and the debugger rows
-# build with it, so they need a program of that name.  FreeBSD's gcc package
-# installs it as gcc13, gcc14 and so on, and the base system has only clang as
-# cc: where no gcc is found, link the newest gcc[0-9]* the package left into a
-# folder of the job's own, first on the PATH.  Where there is none the rows
-# skip naming gcc, and the tools log says so.
-provide_gcc() {
-  command -v gcc >/dev/null 2>&1 && return 0
-  real=$(ls /usr/local/bin/gcc[0-9]* 2>/dev/null | sort | tail -1)
-  [ -n "$real" ] || return 0
-  mkdir -p "$PWD/bsd-out/bin"
-  ln -sf "$real" "$PWD/bsd-out/bin/gcc"
-  PATH="$PWD/bsd-out/bin:$PATH"
-  export PATH
-}
-
 # write_debugger_tools_log: which debugger-side tools this machine has.
 write_debugger_tools_log() {
   for tool in python3 gdb lldb lldb-dap dlv rustc a68g scala-cli javac jdb gcc cc; do
@@ -167,7 +151,6 @@ write_debugger_tools_log() {
 # run_debugger_rows: the debugger's rows of DEBUGGER_ROW_FILES, in their own
 # log.  Returns pytest's status; a row that skips names what is missing.
 run_debugger_rows() {
-  provide_gcc
   write_debugger_tools_log
   set -f
   WPE_BIN="$PWD/wpe" WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 1500 $PY -m pytest -v -rs -p no:cacheprovider \

@@ -19,6 +19,7 @@ probe, so a failure means the editor's command and not a dead probe.
 """
 import os
 import pathlib
+import shutil
 import subprocess
 
 import pytest
@@ -31,7 +32,7 @@ from test_startplan_pdb_jdb_apart import (DOWN, JAVA_INI_LINE, JdbFolder, _break
                                           _clean_env, _jdb_canary, _run_on, _start_jdb,
                                           _stopped, _traced_sends)
 
-needs_gdb = needs("gcc", "gdb")
+needs_gdb = needs("gcc|cc", "gdb")
 needs_pdb = needs("python3")
 needs_jdb = needs("javac", "jdb")
 
@@ -107,7 +108,7 @@ class LongFolder(Folder):
 def _gdb_canary(folder, seed):
     """The real gdb, started directly in the folder, runs the program there."""
     (folder.ws / "t.c").write_text(seed)
-    subprocess.run(["gcc", "-g", "-o", str(folder.ws / "t.e"), str(folder.ws / "t.c")],
+    subprocess.run([shutil.which("gcc") or "cc", "-g", "-o", str(folder.ws / "t.e"), str(folder.ws / "t.c")],
                    check=True, timeout=CANARY_S)
     env = _clean_env(folder)
     subprocess.run(["gdb", "-q", "-batch", "-ex", "run", str(folder.ws / "t.e")],
@@ -303,7 +304,7 @@ def _program_prints(path):
 
 
 # @scenario SC-debug-130
-@needs("gcc")
+@needs("gcc|cc")
 @pytest.mark.parametrize("stem", STEM_BYTES, ids=["%d-byte-stem" % n for n in STEM_BYTES])
 def test_a_source_with_a_long_name_builds_and_the_program_runs(tmp_path, stem):
     """The link names the program from the source's name without its
