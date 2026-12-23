@@ -3833,6 +3833,7 @@ EXTRA_DIST = \
   tests/wayland/test_file_manager_folder.py \
   tests/wayland/test_file_manager_names.py \
   tests/wayland/test_gdb_long_record.py \
+  tests/wayland/test_finish_outermost.py \
   tests/wayland/test_bsp_launch.py \
   tests/wayland/test_legacy_debuggers.py \
   tests/wayland/test_hold_end.py \
@@ -3975,6 +3976,7 @@ EXTRA_DIST = \
   tests/x11/test_file_manager_names.py \
   tests/x11/test_font_query.py \
   tests/x11/test_gdb_long_record.py \
+  tests/x11/test_finish_outermost.py \
   tests/x11/test_hold_end.py \
   tests/x11/test_hold_end_display.py \
   tests/x11/test_hold_end_key.py \

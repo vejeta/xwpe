@@ -18980,6 +18980,7 @@ static void e_d_say_finish_outermost(FENSTER *f)
 {
  char msg[] = E_D_FINISH_OUTERMOST;
 
+ wpe_ui_trace("finish said %s", msg);
  e_d_p_message(msg, f, 0);
 }
 
@@ -25303,6 +25304,7 @@ struct e_d_ga_go
  int start_brk;              /* the start breakpoint (entry + 1) to take out
                                 at the stop, or 0 */
  int goto_line;              /* Go to cursor's line, after the start's stop */
+ int caller_missing;         /* Finish: gdb listed no frame above the selected one */
  const char *follow;         /* the step that follows a finish out of a Pause */
  e_d_resume_fn pressed;      /* the set-up: the key that started the session */
  int pressed_arg;
@@ -25626,6 +25628,88 @@ static int e_d_gg_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  return(E_D_STEP_NEXT);
 }
 
+/* Finish asks gdb for the frames down to the caller of the selected one
+   first: gdb stops its backtrace at main, so a list that ends at the
+   selected frame is the outermost one and has nowhere to return to. */
+#define E_D_GDB_CALLER_FMT    "bt %d"
+#define E_D_GDBMI_CALLER_FMT  "-stack-list-frames 0 %d"
+#define E_D_GDB_ROW_FMT       "#%d "
+#define E_D_GDBMI_LEVEL_FMT   "level=\"%d\""
+
+/**
+ * e_d_gg_frame_listed - Does gdb's answer to the backtrace hold frame @index?
+ * @text: the answer, a backtrace's rows or a record of frames; @index: the
+ * frame, 0 innermost.
+ * Return: 1 when it does.
+ */
+static int e_d_gg_frame_listed(const char *text, int index)
+{
+ char row[E_D_FRAME_ROW_MAX], level[E_D_FRAME_ROW_MAX];
+ const char *at;
+
+ snprintf(row, sizeof row, E_D_GDB_ROW_FMT, index);
+ snprintf(level, sizeof level, E_D_GDBMI_LEVEL_FMT, index);
+ if (strstr(text, level))
+  return(1);
+ if (!strncmp(text, row, strlen(row)))
+  return(1);
+ for (at = strchr(text, '\n'); at; at = strchr(at + 1, '\n'))
+  if (!strncmp(at + 1, row, strlen(row)))
+   return(1);
+ return(0);
+}
+
+static int e_d_gg_caller_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_GO *go = ctx;
+
+ if (go->how != E_D_GO_FINISH)
+  return(0);
+ snprintf(cmd, n, E_D_GDB_CALLER_FMT, e_d_nstack + 2);
+ return(1);
+}
+
+static int e_d_gm_caller_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_GO *go = ctx;
+
+ if (go->how != E_D_GO_FINISH)
+  return(0);
+ snprintf(cmd, n, E_D_GDBMI_CALLER_FMT, e_d_nstack + 1);
+ return(1);
+}
+
+static int e_d_gg_caller_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_GA_GO *go = ctx;
+
+ (void)how;
+ go->caller_missing = !e_d_gg_frame_listed(ans->text, e_d_nstack + 1);
+ return(E_D_STEP_NEXT);
+}
+
+/**
+ * e_d_gdb_finish_now - gdb listed the frames Finish needs: run to the end of
+ * the function, or say the selected frame is the outermost one.
+ * @go: the context.
+ *
+ * Finish in main used to run the program on into the C library and say
+ * nothing; the user now reads the same line as under every other debugger.
+ * Return: 0, or the end of the session.
+ */
+static int e_d_gdb_finish_now(E_D_GA_GO *go)
+{
+ FENSTER *f = go->cn->f[go->cn->mxedt];
+
+ if (go->caller_missing)
+ {
+  e_d_say_finish_outermost(f);
+  e_d_act_schedule();
+  return(0);
+ }
+ return(e_d_gdb_finish(f));
+}
+
 /* The prompts owed to interrupts first, so none is taken for the stop of
    the command that follows; then the breakpoint changes gdb has not been
    told of, and the start breakpoint before the first run. */
@@ -25635,6 +25719,7 @@ static const E_D_STEP e_d_gdb_go_steps[] =
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gb_add_answered, e_d_gb_add_failed },
  { e_d_gg_start_cmd,  e_d_gg_start_answered },
+ { e_d_gg_caller_cmd, e_d_gg_caller_answered },
  { NULL, NULL }
 };
 
@@ -30908,6 +30993,7 @@ static const E_D_STEP e_d_gdbmi_go_steps[] =
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gb_add_answered, e_d_gb_add_failed },
  { e_d_gg_start_cmd,  e_d_gg_start_answered },
+ { e_d_gm_caller_cmd, e_d_gg_caller_answered },
  { NULL, NULL }
 };
 
@@ -31486,7 +31572,7 @@ static const E_D_GA_BACKEND e_d_ga_gdbmi_backend =
  e_d_gdb_remove_all,
  e_d_gdb_show_stack,
  e_d_gm_pause_instead,
- NULL,
+ e_d_gdb_finish_now,
  e_d_gm_ends_in_prompt,
  e_d_gm_start_brk_cmd,
  NULL,
@@ -31527,7 +31613,7 @@ static const E_D_GA_BACKEND e_d_ga_gdb_backend =
  e_d_gdb_remove_all,
  e_d_gdb_show_stack,
  e_d_gs_pause_instead,
- NULL,
+ e_d_gdb_finish_now,
  e_d_ga_ends_in_prompt,
  e_d_gdb_start_brk_cmd,
  NULL,

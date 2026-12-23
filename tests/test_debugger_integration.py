@@ -7353,6 +7353,17 @@ def test_finish_function_under_pdb(tmp_path):
 
 
 # @scenario SC-debug-34
+def test_finish_function_under_gdb(tmp_path):
+    """gdb (line interface and MI, the file's two parameters): Finish in sq
+    marks the caller's line, and Finish in main, the outermost frame, says
+    so in one line and leaves the session where it was."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), GOTO_C, filename="p.c", wait=1.5) as w:
+        _finishes_to_the_caller(w, C_SQ_LINE, C_RESTART_LINE,
+                                _alive(w, "gdb"), START_TIMEOUT_S)
+
+
+# @scenario SC-debug-34
 def test_finish_function_under_jdb(tmp_path):
     _need("jdb", "javac")
     with WpeSession(str(tmp_path), GOTO_JAVA, filename="P.java", wait=1.5) as w:

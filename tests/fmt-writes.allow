@@ -296,6 +296,8 @@ FMT|we_debug.c|e_d_gdb_run_to_line|1|move
 FMT|we_debug.c|e_d_gdb_start_break|1|move
 FMT|we_debug.c|e_d_gdb_start_brk_cmd|1|move
 FMT|we_debug.c|e_d_gdb_stop_place|1|move
+FMT|we_debug.c|e_d_gg_caller_cmd|1|move
+FMT|we_debug.c|e_d_gg_frame_listed|2|move
 FMT|we_debug.c|e_d_gg_run_not_sent|1|move
 FMT|we_debug.c|e_d_gj_finish_frames_cmd|1|move
 FMT|we_debug.c|e_d_gj_frames_cmd|1|move
@@ -307,6 +309,7 @@ FMT|we_debug.c|e_d_gj_thread_where_cmd|1|move
 FMT|we_debug.c|e_d_gj_up_cmd|1|move
 FMT|we_debug.c|e_d_gm_async_cmd|1|move
 FMT|we_debug.c|e_d_gm_brk_remove_cmd|1|move
+FMT|we_debug.c|e_d_gm_caller_cmd|1|move
 FMT|we_debug.c|e_d_gm_confirm_cmd|1|move
 FMT|we_debug.c|e_d_gm_feature_missing|1|move
 FMT|we_debug.c|e_d_gm_features_cmd|1|move
