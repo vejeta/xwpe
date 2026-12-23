@@ -4,7 +4,29 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
 #include "we_ai_taint.h"
+
+/* A command's y holds while the files its own line names are what they were: each is kept with a hash of its
+   content, so whoever writes one (a tool, another command, a script) is caught and nothing has to report it. */
+#define TAINT_FILES_MAX 8
+#define TAINT_TYPED_FILES_MAX 32
+#define TAINT_PATH_MAX 256
+#define TAINT_HASH_MAX_BYTES (4L * 1024 * 1024)
+#define TAINT_FNV_BASIS 14695981039346656037ULL
+#define TAINT_FNV_PRIME 1099511628211ULL
+#define TAINT_COMMAND_WORD_ENDS " \t\r\n;|&<>()\"'`"
+typedef struct {
+ char path[TAINT_PATH_MAX];                /* as the command writes it */
+ unsigned long long hash;
+} TaintFile;
+typedef struct {
+ char *line;                               /* the command, as the model wrote it */
+ TaintFile files[TAINT_FILES_MAX];
+ int nfiles;
+} TaintCommand;
 
 /* One conversation's facts: what the user typed in it, the first thing read, and what he allowed after the read. */
 struct WpeAiTaint {
@@ -12,16 +34,15 @@ struct WpeAiTaint {
  char *source;                             /* the first thing read, NULL when none */
  char *hosts[WPE_AI_TAINT_HOSTS_MAX];      /* the hosts allowed, letters folded */
  int nhosts;
- char *commands[WPE_AI_TAINT_COMMANDS_MAX]; /* the commands allowed, as the model wrote them */
- unsigned long stamps[WPE_AI_TAINT_COMMANDS_MAX]; /* the act count each y was given at */
+ TaintCommand commands[WPE_AI_TAINT_COMMANDS_MAX]; /* the commands allowed, with the files they name at the y */
  int ncommands;
- unsigned long typed_stamp;                /* the act count the user's own words were typed at */
- int asked_again;                          /* the last command asked held a y or a typed line that acts made stale */
+ TaintFile typed_files[TAINT_TYPED_FILES_MAX];      /* the files the user's own words name, as they were when he typed */
+ int ntyped_files;
+ char *refused[WPE_AI_TAINT_COMMANDS_MAX];  /* the commands he said no to since his last message */
+ int nrefused;
+ int all_commands;                         /* he said a: no more questions for commands in this conversation */
+ char changed_file[TAINT_PATH_MAX];        /* the file that made the last command ask again, or "" */
 };
-
-/* Everything the assistant did that can change a file: one count for all conversations, because a file is one
-   thing whoever changed it.  A y or a typed line holds only while this count is what it was. */
-static unsigned long taint_acts;
 
 static WpeAiTaint taint_none;               /* what is in use before any conversation was named: reads nothing for anyone */
 static WpeAiTaint *taint_cur = &taint_none;
@@ -55,16 +76,14 @@ static void taint_clear(WpeAiTaint *t)
  free(t->user_text);
  free(t->source);
  for (i = 0; i < t->nhosts; i++) free(t->hosts[i]);
- for (i = 0; i < t->ncommands; i++) free(t->commands[i]);
+ for (i = 0; i < t->ncommands; i++) free(t->commands[i].line);
+ for (i = 0; i < t->nrefused; i++) free(t->refused[i]);
  memset(t, 0, sizeof *t);
 }
 
 WpeAiTaint *wpe_ai_taint_new(void)
 {
- WpeAiTaint *t = calloc(1, sizeof(WpeAiTaint));
-
- if (t) t->typed_stamp = taint_acts;
- return t;
+ return calloc(1, sizeof(WpeAiTaint));
 }
 
 void wpe_ai_taint_free(WpeAiTaint *t)
@@ -80,11 +99,112 @@ void wpe_ai_taint_use(WpeAiTaint *t)
  taint_cur = t ? t : &taint_none;
 }
 
+/**
+ * taint_file_hash - Is @path a plain file, and what does it hold?
+ * @hash: receives a hash of its content (and its size past the first TAINT_HASH_MAX_BYTES).
+ * Return: 1 for a plain file that could be read, else 0.
+ */
+static int taint_file_hash(const char *path, unsigned long long *hash)
+{
+ struct stat st;
+ unsigned char buf[4096];
+ unsigned long long h = TAINT_FNV_BASIS;
+ long total = 0;
+ ssize_t got;
+ int fd;
+
+ if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+ fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+ if (fd < 0) return 0;
+ while (total < TAINT_HASH_MAX_BYTES && (got = read(fd, buf, sizeof buf)) > 0) {
+  ssize_t i;
+
+  for (i = 0; i < got; i++) h = (h ^ buf[i]) * TAINT_FNV_PRIME;
+  total += (long)got;
+ }
+ close(fd);
+ *hash = h ^ (unsigned long long)st.st_size;
+ return 1;
+}
+
+/**
+ * taint_named_files - The files a command line names: the words of it that are plain files here.
+ * @line: the command; @out/@max: receive them, each with its hash.  Return: how many.
+ *
+ * A word is read as the shell's simple rules read it: split at spaces and the characters that join or quote
+ * commands, an option (-r) skipped but the word after it taken, so `pip install -r requirements.txt` and
+ * `bash ./s.sh` name their files.  A script that a named script calls is not looked at.
+ */
+static int taint_named_files(const char *line, TaintFile *out, int max)
+{
+ const char *p = line;
+ int n = 0;
+
+ while (p && *p && n < max) {
+  size_t skip = strspn(p, TAINT_COMMAND_WORD_ENDS), len;
+  char word[TAINT_PATH_MAX];
+  int seen = 0, i;
+
+  int redirect = memchr(p, '>', skip) != NULL;   /* `> out.log`: a file the command writes, not one it is made of */
+
+  p += skip;
+  len = strcspn(p, TAINT_COMMAND_WORD_ENDS);
+  if (len == 0) break;
+  if (len < sizeof word && p[0] != '-' && !redirect) {
+   memcpy(word, p, len);
+   word[len] = '\0';
+   for (i = 0; i < n; i++)
+    if (strcmp(out[i].path, word) == 0) seen = 1;
+   if (!seen && taint_file_hash(word, &out[n].hash)) {
+    memcpy(out[n].path, word, len + 1);
+    n++;
+   }
+  }
+  p += len;
+ }
+ return n;
+}
+
+/** taint_snapshot_typed - Keep the files the user's own words name, as they are now: what he typed is judged by them. */
+static void taint_snapshot_typed(const char *text)
+{
+ const char *p = text;
+
+ while (p && *p) {
+  size_t line = strcspn(p, "\n");
+  char one[TAINT_PATH_MAX * 4];
+  TaintFile found[TAINT_FILES_MAX];
+  int n, i, j;
+
+  if (line > 0 && line < sizeof one) {
+   memcpy(one, p, line);
+   one[line] = '\0';
+   n = taint_named_files(one, found, TAINT_FILES_MAX);
+   for (i = 0; i < n; i++) {
+    for (j = 0; j < taint_cur->ntyped_files; j++)
+     if (strcmp(taint_cur->typed_files[j].path, found[i].path) == 0) break;
+    if (j < taint_cur->ntyped_files) taint_cur->typed_files[j] = found[i];
+    else if (j < TAINT_TYPED_FILES_MAX) taint_cur->typed_files[taint_cur->ntyped_files++] = found[i];
+   }
+  }
+  p += line + (p[line] == '\n');
+ }
+}
+
+/** taint_forget_refusals - The user spoke: a command he said no to may be asked again. */
+static void taint_forget_refusals(void)
+{
+ int i;
+
+ for (i = 0; i < taint_cur->nrefused; i++) free(taint_cur->refused[i]);
+ taint_cur->nrefused = 0;
+}
+
 void wpe_ai_taint_begin(const char *user_text)
 {
  taint_clear(taint_cur);
  taint_cur->user_text = user_text ? strdup(user_text) : NULL;
- taint_cur->typed_stamp = taint_acts;
+ taint_snapshot_typed(user_text);
 }
 
 void wpe_ai_taint_typed_add(const char *text)
@@ -95,6 +215,8 @@ void wpe_ai_taint_typed_add(const char *text)
  char *more;
 
  if (add == 0) return;
+ taint_forget_refusals();
+ taint_snapshot_typed(text);
  more = realloc(*mine, have + add + 2);
  if (!more) return;
  *mine = more;
@@ -279,16 +401,38 @@ int wpe_ai_taint_typed(const char *arg)
  return strstr(taint_cur->user_text, arg) != NULL;
 }
 
-void wpe_ai_taint_act(const char *command)
+const char *wpe_ai_taint_changed_file(void)
 {
- /* The command he typed or allowed does not undo its own y by running: only another act does. */
- if (command && (wpe_ai_taint_command_typed(command) || wpe_ai_taint_command_allowed(command))) return;
- taint_acts++;
+ return taint_cur->changed_file[0] ? taint_cur->changed_file : NULL;
 }
 
-int wpe_ai_taint_changed(void)
+/**
+ * taint_files_still - Are the files @command names what they were?
+ * @kept/@nkept: the files and hashes as they were at the y (or when the user typed).
+ * Return: 1 when none changed, appeared or went; else 0, with the first one's name in changed_file.
+ */
+static int taint_files_still(const char *command, const TaintFile *kept, int nkept)
 {
- return taint_cur->asked_again;
+ TaintFile now[TAINT_FILES_MAX];
+ int n = taint_named_files(command, now, TAINT_FILES_MAX), i, j;
+
+ for (i = 0; i < n; i++) {                   /* named now: it was there, as it is? */
+  for (j = 0; j < nkept; j++)
+   if (strcmp(kept[j].path, now[i].path) == 0) break;
+  if (j == nkept || kept[j].hash != now[i].hash) {
+   (void)snprintf(taint_cur->changed_file, sizeof taint_cur->changed_file, "%s", now[i].path);
+   return 0;
+  }
+ }
+ for (j = 0; j < nkept; j++) {               /* was there, and is it still? */
+  for (i = 0; i < n; i++)
+   if (strcmp(kept[j].path, now[i].path) == 0) break;
+  if (i == n) {
+   (void)snprintf(taint_cur->changed_file, sizeof taint_cur->changed_file, "%s", kept[j].path);
+   return 0;
+  }
+ }
+ return 1;
 }
 
 int wpe_ai_taint_command_typed(const char *command)
@@ -296,16 +440,13 @@ int wpe_ai_taint_command_typed(const char *command)
  const char *p = taint_cur->user_text;
  size_t len = command ? strlen(command) : 0;
 
- taint_cur->asked_again = 0;                 /* a new question about a command begins here */
+ taint_cur->changed_file[0] = '\0';
  while (p && *p && len) {
   size_t line = strcspn(p, "\n");
 
   if (line == len && strncmp(p, command, len) == 0) {
-   if (taint_cur->typed_stamp != taint_acts) {   /* something ran or was written since: it may be another script now */
-    taint_cur->asked_again = 1;
-    return 0;
-   }
-   return 1;
+   /* What he typed may name a script the assistant has rewritten since: the same rule as for a y. */
+   return taint_files_still(command, taint_cur->typed_files, taint_cur->ntyped_files);
   }
   p += line + (p[line] == '\n');
  }
@@ -346,28 +487,59 @@ int wpe_ai_taint_command_allowed(const char *command)
  int i;
 
  for (i = 0; i < taint_cur->ncommands; i++)
-  if (strcmp(taint_cur->commands[i], command) == 0) {
-   if (taint_cur->stamps[i] == taint_acts) return 1;
-   taint_cur->asked_again = 1;               /* the y was for the files as they were */
-   return 0;
+  if (strcmp(taint_cur->commands[i].line, command) == 0) {
+   taint_cur->changed_file[0] = '\0';
+   return taint_files_still(command, taint_cur->commands[i].files, taint_cur->commands[i].nfiles);
   }
  return 0;
 }
 
 void wpe_ai_taint_command_allow(const char *command)
 {
- char *kept;
-
+ TaintCommand *c = NULL;
  int i;
 
  for (i = 0; i < taint_cur->ncommands; i++)
-  if (strcmp(taint_cur->commands[i], command) == 0) {   /* asked again, and y again: the new count */
-   taint_cur->stamps[i] = taint_acts;
-   return;
-  }
- if (taint_cur->ncommands >= WPE_AI_TAINT_COMMANDS_MAX) return;
+  if (strcmp(taint_cur->commands[i].line, command) == 0) c = &taint_cur->commands[i];   /* asked again, and y again */
+ if (!c) {
+  if (taint_cur->ncommands >= WPE_AI_TAINT_COMMANDS_MAX) return;
+  c = &taint_cur->commands[taint_cur->ncommands];
+  c->line = strdup(command);
+  if (!c->line) return;
+  taint_cur->ncommands++;
+ }
+ c->nfiles = taint_named_files(command, c->files, TAINT_FILES_MAX);
+}
+
+void wpe_ai_taint_all_commands_allow(void)
+{
+ taint_cur->all_commands = 1;
+}
+
+int wpe_ai_taint_all_commands(void)
+{
+ return taint_cur->all_commands;
+}
+
+int wpe_ai_taint_all_commands_of(const WpeAiTaint *t)
+{
+ return t && t->all_commands;
+}
+
+void wpe_ai_taint_command_refuse(const char *command)
+{
+ char *kept;
+
+ if (wpe_ai_taint_command_refused(command) || taint_cur->nrefused >= WPE_AI_TAINT_COMMANDS_MAX) return;
  kept = strdup(command);
- if (!kept) return;
- taint_cur->stamps[taint_cur->ncommands] = taint_acts;
- taint_cur->commands[taint_cur->ncommands++] = kept;
+ if (kept) taint_cur->refused[taint_cur->nrefused++] = kept;
+}
+
+int wpe_ai_taint_command_refused(const char *command)
+{
+ int i;
+
+ for (i = 0; i < taint_cur->nrefused; i++)
+  if (strcmp(taint_cur->refused[i], command) == 0) return 1;
+ return 0;
 }

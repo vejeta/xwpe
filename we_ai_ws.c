@@ -37,7 +37,6 @@
 #include "we_fmt.h"
 #include "we_seen.h"
 #include "we_testseam.h"
-#include "we_ai_taint.h"
 
 #include <stdlib.h>
 #include <stdarg.h>
@@ -5757,7 +5756,6 @@ static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
  else if (ck_mode == WS_CK_GIT) rc = ws_revert_git(f, path, take_away);
  else if (ck_mode == WS_CK_SNAPSHOT) rc = ws_revert_snapshot(f, path, take_away);
  if (rc != 0) return rc;
- wpe_ai_taint_act(NULL);                     /* a restore changed a file: a y for a command was for the file as it was */
  if (!take_away) ws_reload_window(f, path);
  wpe_ai_trace("changeset revert %s", path);
  return 0;

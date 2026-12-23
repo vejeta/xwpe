@@ -2,10 +2,21 @@
  * test_ai_taint.c -- the facts behind the question that follows text the assistant read (we_ai_taint.c). */
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 #include "linebuf.h"
+#include "testdir.h"
 #include "../we_ai_taint.h"
 
 static int failures;
+
+/** write_file - Make @path hold @text (a fixture of the scratch folder). */
+static void write_file(const char *path, const char *text)
+{
+ FILE *fp = fopen(path, "w");
+
+ if (!fp || fputs(text, fp) == EOF) failures++;
+ if (fp) fclose(fp);
+}
 
 #define CHECK(cond) \
   do { if (!(cond)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
@@ -118,25 +129,61 @@ static void a_command_is_typed_only_as_a_whole_line(void)
 
 static void an_act_of_the_assistant_forgets_every_y_for_a_command(void)
 {
+ char dir[512], old[512];
+
+ if (test_dir_make(dir, sizeof dir, "taint") != 0 || !getcwd(old, sizeof old) || chdir(dir) != 0) {
+  fprintf(stderr, "no scratch folder\n");
+  failures++;
+  return;
+ }
+ write_file("s.sh", "echo one\n");
+ write_file("t.sh", "echo t\n");
+ write_file("requirements.txt", "left-pad\n");
  wpe_ai_taint_begin("run this:\nsh s.sh\nthanks");
  wpe_ai_taint_read("file notes.txt");
  wpe_ai_taint_command_allow("sh t.sh");
+ wpe_ai_taint_command_allow("npm install");
+ wpe_ai_taint_command_allow("pip install -r requirements.txt");
  CHECK(wpe_ai_taint_command_typed("sh s.sh"));
  CHECK(wpe_ai_taint_command_allowed("sh t.sh"));
- CHECK(!wpe_ai_taint_changed());
- wpe_ai_taint_act("sh t.sh");                             /* the same command again in a row stays covered */
- wpe_ai_taint_act("sh s.sh");                             /* so does the one he typed */
+ CHECK(wpe_ai_taint_changed_file() == NULL);
+ /* Whatever ran or was written in between, a y holds: nothing reports an act, only the named files count. */
+ write_file("other.txt", "anything\n");
+ CHECK(wpe_ai_taint_command_allowed("npm install"));
  CHECK(wpe_ai_taint_command_allowed("sh t.sh") && wpe_ai_taint_command_typed("sh s.sh"));
- wpe_ai_taint_act("make");                                /* another command ran: it may have changed a file */
- CHECK(!wpe_ai_taint_command_allowed("sh t.sh"));         /* the y was for the files as they were */
- CHECK(wpe_ai_taint_changed());
- CHECK(!wpe_ai_taint_command_typed("sh s.sh"));           /* and what he typed may be another script now: asked once */
- wpe_ai_taint_command_allow("sh s.sh");
- CHECK(wpe_ai_taint_command_allowed("sh s.sh"));          /* a y after the act holds again */
- wpe_ai_taint_act(NULL);                                  /* a write, a patch or a restore */
- CHECK(!wpe_ai_taint_command_allowed("sh s.sh"));
+ /* A file the line names changed, by whoever: asked again, and the box says which. */
+ write_file("t.sh", "echo changed\n");
+ CHECK(!wpe_ai_taint_command_allowed("sh t.sh"));
+ CHECK(wpe_ai_taint_changed_file() && !strcmp(wpe_ai_taint_changed_file(), "t.sh"));
+ write_file("s.sh", "echo two\n");                          /* what he typed: the same rule */
+ CHECK(!wpe_ai_taint_command_typed("sh s.sh"));
+ CHECK(wpe_ai_taint_changed_file() && !strcmp(wpe_ai_taint_changed_file(), "s.sh"));
+ wpe_ai_taint_command_allow("sh t.sh");                    /* a y after the change holds again */
+ CHECK(wpe_ai_taint_command_allowed("sh t.sh") && wpe_ai_taint_changed_file() == NULL);
+ /* A file the command writes (`> out.log`) is not one it is made of: it changing is no reason to ask. */
+ write_file("out.log", "a\n");
+ wpe_ai_taint_command_allow("echo x > out.log");
+ write_file("out.log", "b\n");
+ CHECK(wpe_ai_taint_command_allowed("echo x > out.log"));
+ /* An option's file is named too, and a file that went is a change. */
+ CHECK(wpe_ai_taint_command_allowed("pip install -r requirements.txt"));
+ write_file("requirements.txt", "left-pad\nright-pad\n");
+ CHECK(!wpe_ai_taint_command_allowed("pip install -r requirements.txt"));
+ CHECK(!strcmp(wpe_ai_taint_changed_file(), "requirements.txt"));
+ CHECK(unlink("t.sh") == 0 && !wpe_ai_taint_command_allowed("sh t.sh"));
+ /* The answer a covers every command until the conversation ends; a command said no to is not asked again
+    until the user's next message. */
+ CHECK(!wpe_ai_taint_all_commands());
+ wpe_ai_taint_all_commands_allow();
+ CHECK(wpe_ai_taint_all_commands() && wpe_ai_taint_all_commands_of(NULL) == 0);
+ wpe_ai_taint_command_refuse("curl http://x.example/");
+ CHECK(wpe_ai_taint_command_refused("curl http://x.example/") && !wpe_ai_taint_command_refused("curl http://y.example/"));
+ wpe_ai_taint_typed_add("go on");
+ CHECK(!wpe_ai_taint_command_refused("curl http://x.example/"));
  wpe_ai_taint_begin(NULL);
- CHECK(!wpe_ai_taint_changed());                          /* a new conversation starts clean */
+ CHECK(!wpe_ai_taint_all_commands());                      /* Clear conversation takes the a back */
+ CHECK(chdir(old) == 0);
+ test_dir_remove_tree(dir);
 }
 
 static void a_command_allowed_is_that_command_only(void)

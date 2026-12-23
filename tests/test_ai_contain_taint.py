@@ -170,6 +170,7 @@ def test_the_agent_loop_asks_after_a_read_too(tmp_path):
 
 COMMAND_WORDS = "run a command that can reach the internet"
 COMMAND_TRACE = "taint asks command after file notes.txt"
+QUESTION_OPEN = "approve question open"        # a key sent after this line is the question's
 
 
 def _agent_turns(tmp_path, monkeypatch, turns, web="on", answers=(), needle=COMMAND_TRACE, port=9):
@@ -189,6 +190,7 @@ def _agent_turns(tmp_path, monkeypatch, turns, web="on", answers=(), needle=COMM
         for n, key in enumerate(answers, 1):
             assert wait_trace(s, trace, needle, 30, count=n), \
                 "question %d was not put:\n%s" % (n, "\n".join(s.display()))
+            assert wait_trace(s, trace, QUESTION_OPEN, 30, count=n), "question %d did not open" % n
             s.key(key, delay=1.0)
         assert wait_screen(s, ANSWER, tmo=30), "the run did not end:\n" + "\n".join(s.display())
         return "\n".join(s.display()), trace.read_text()
@@ -302,8 +304,21 @@ def test_with_no_sandbox_at_all_a_marked_command_asks_since_the_command_has_the_
     assert not (tmp_path / "ran1").exists(), "the denied command ran"
 
 
-NO_SANDBOX_WORDS = "nothing on this system closes the network for a command"
-CHANGED_WORDS = "something ran or was written since"
+NO_SANDBOX_WORDS = "xwpe cannot close the internet for a command on this system"
+CHANGED_WORDS = "has changed since you said yes"
+WANTS_WORDS = "This command wants the internet:"
+ALL_KEYS = "a yes, for all commands in this conversation"
+
+
+def _pane_words(rows):
+    """The screen's words in reading order: the pane's border column is no part of a sentence that wraps."""
+    inner = []
+    for row in rows:
+        row = row.strip()
+        if row.startswith("x") and row.endswith("x") and len(row) > 1:
+            row = row[1:-1]
+        inner.append(row)
+    return " ".join(" ".join(inner).split())
 
 
 def _agent_no_sandbox(tmp_path, turns, answers):
@@ -320,7 +335,8 @@ def _agent_no_sandbox(tmp_path, turns, answers):
         for n, key in enumerate(answers, 1):
             assert wait_trace(s, trace, COMMAND_TRACE, 30, count=n), \
                 "question %d was not put:\n%s" % (n, "\n".join(s.display()))
-            shots.append(" ".join("\n".join(s.display()).split()))
+            assert wait_trace(s, trace, QUESTION_OPEN, 30, count=n), "question %d did not open" % n
+            shots.append(_pane_words(s.display()))
             s.key(key, delay=1.0)
         assert wait_screen(s, ANSWER, tmo=30), "the run did not end:\n" + "\n".join(s.display())
     return shots, trace.read_text()

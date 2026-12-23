@@ -49,24 +49,30 @@ const char *wpe_ai_taint_source(void);
    that host; another page of a typed host is another address, and an address with a user name, a bad port or a
    half IPv6 host is never typed.  Anything that is no address (a query) is compared as the text he wrote. */
 int wpe_ai_taint_typed(const char *arg);
-/* Something of the assistant's ran or wrote (a command of ours, a write or patch, the engine's Bash or write, a
-   restore): what a y covered for a command (sh s.sh) may not be what it covered, so a y holds only while no act
-   has come since, and a command the user typed counts as typed no more after one: each is asked once more.
-   @command is the command that ran, or NULL for a write: the command he typed or allowed does not undo its own y
-   by running, so the same command again in a row stays covered.  One count for all conversations. */
-void wpe_ai_taint_act(const char *command);
-/* Did the last command asked hold a y or a typed line that an act made stale (the words say "asked again")? */
-int wpe_ai_taint_changed(void);
-/* Did the user type @command as a whole line of his own (and no file changed since)?  Only that counts; a part of
-   a line never does. */
+/* The file that made the last command asked about (typed, or allowed) count as new: a file its own line names
+   (./s.sh, bash s.sh, -r requirements.txt) is not what it was at the y or when the user typed it, as the hash of
+   its content says, whoever wrote it.  NULL when the last question had no such file.  A script that a named
+   script calls is not looked at. */
+const char *wpe_ai_taint_changed_file(void);
+/* Did the user type @command as a whole line of his own, and the files it names are as they were when he typed?
+   Only that counts; a part of a line never does. */
 int wpe_ai_taint_command_typed(const char *command);
 /* Must a request for @host with this @arg (a URL or a query) ask?  1 after something was read, when the user did
    not type @arg and @host is not allowed yet.  @whole is 0 for a host the editor could only show cut: it always asks. */
 int wpe_ai_taint_asks(const char *arg, const char *host, int whole);
 /* The user said yes: @host (whole) is covered until the conversation ends. */
 void wpe_ai_taint_allow(const char *host);
-/* The same for a command the model wrote: a y covers that same command, nothing else. */
+/* The same for a command the model wrote: a y covers that same command for the conversation, whatever ran or was
+   written in between, unless a file its line names changed (wpe_ai_taint_changed_file says which). */
 int wpe_ai_taint_command_allowed(const char *command);
 void wpe_ai_taint_command_allow(const char *command);
+/* The answer a: no more questions for commands in this conversation (a web fetch's host is still asked). */
+void wpe_ai_taint_all_commands_allow(void);
+int wpe_ai_taint_all_commands(void);
+/* The same for a conversation named, without making it the one in use (the pane's header reads it). */
+int wpe_ai_taint_all_commands_of(const WpeAiTaint *t);
+/* The answer n: that command is not asked again until the user's next message (wpe_ai_taint_typed_add). */
+void wpe_ai_taint_command_refuse(const char *command);
+int wpe_ai_taint_command_refused(const char *command);
 
 #endif

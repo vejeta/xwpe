@@ -66,6 +66,7 @@ typedef struct {
  const char *content;              /* WRITE: the text; CELL: new_source */
  const char *cell_id, *cell_type, *cell_mode;  /* CELL; NULL when not sent */
  const char *whole;                /* NONE: the input as JSON text; UNREADABLE: the sentence */
+ const char *tool_use_id;          /* the engine's name for this call, as its result will name it; NULL when it sent none */
 } wpe_host_act;
 
 /* Callbacks invoked by wpe_host_pump as stream-json events arrive.  `ud` is
@@ -101,6 +102,10 @@ typedef struct {
     (a range, a folder, a prompt) are two calls.  `path` is the file or folder the tool names, or
     NULL.  Both end with the call. */
  void (*on_call)(const char *tool, const char *identity, const char *path, void *ud);
+ /* The engine reports a call: its id, right before on_tool.  A result that names the same id comes later. */
+ void (*on_tool_id)(const char *id, void *ud);
+ /* A tool's result came back (an error one too): the call that id names has run, and the engine holds its output. */
+ void (*on_tool_result)(const char *id, void *ud);
 } wpe_host_events;
 
 /* An Edit or MultiEdit of `path` was allowed, and `text` is the whole file it will leave, as the

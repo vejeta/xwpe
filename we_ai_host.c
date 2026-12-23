@@ -1755,6 +1755,7 @@ static void host_handle_user(wpe_host *h, struct json_object *msg,
   if (!blk || !json_object_object_get_ex(blk, "type", &t)) continue;
   if (strcmp(json_object_get_string(t), "tool_result")) continue;
   if (!json_object_object_get_ex(blk, "tool_use_id", &id)) continue;
+  if (ev->on_tool_result) ev->on_tool_result(json_object_get_string(id), ud);   /* its output is in the engine's hands */
   host_resolve_edit(h, json_object_get_string(id),
                     json_object_object_get_ex(blk, "is_error", &err) && json_object_get_boolean(err),
                     ev, ud);
@@ -2219,6 +2220,7 @@ static void host_handle_tool_use(wpe_host *h, struct json_object *blk, const cha
  host_act_cx cx;
  if (json_object_object_get_ex(blk, "name", &nm)) tool = json_object_get_string(nm);
  json_object_object_get_ex(blk, "input", &in);
+ if (ev->on_tool_id && json_object_object_get_ex(blk, "id", &id)) ev->on_tool_id(json_object_get_string(id), ud);
  if (ev->on_tool) ev->on_tool(tool, host_tool_arg(tool, in), ud);
  if (ev->on_call) {
   char *identity = host_call_identity(in, parent);
@@ -2350,6 +2352,7 @@ static void host_handle_line(wpe_host *h, const char *line,
    int allow;
    memset(&cx, 0, sizeof cx);
    host_act_read(tool, inp, &cx);
+   cx.act.tool_use_id = useid;
    allow = ev->on_permission
      ? ev->on_permission(tool, host_tool_arg(tool, inp), &cx.act, why, sizeof why, ud) : 0;
    host_act_free(&cx);

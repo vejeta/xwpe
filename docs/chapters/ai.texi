@@ -1157,13 +1157,26 @@ always did, with the network web access gives it.  After a read the editor's
 own @code{run_command} runs with the network @emph{closed}, and without a
 question, also with web access on, so @command{make}, @command{git status} and
 @command{ls} never ask.  A command that needs the network is marked by the
-model, @samp{[net]}, as git work is marked @samp{[git]}; that one asks, shown
-whole (@samp{run this command with the network, after reading @dots{}}), and one
-@kbd{y} covers that same command, nothing else, for the rest of the
-conversation.  A command that fails for want of the network tells the model in
-one line (@samp{this ran without network; mark it [net] if it needs it}), so
-@command{npm install} asks once.  A command you typed yourself, as a whole
-line, is not held.  The engine's @code{Bash} cannot be closed command by
+model, @samp{[net]}, as git work is marked @samp{[git]}; that one asks, the
+command first (@samp{This command wants the internet: @dots{}}), then one
+sentence why, then the keys: @kbd{y} for this command, @kbd{a} for all commands
+in this conversation, @kbd{n} no.  One @kbd{y} covers that same command, nothing
+else, for the rest of the conversation, whatever ran or was written in between,
+so @command{npm install} asks once.  It asks again only when a file the
+command's own line names (@file{./s.sh}, @code{bash s.sh}, @code{-r
+requirements.txt}) is not what it was at the @kbd{y}, and the question says
+which (@samp{s.sh has changed since you said yes}); a script that a named
+script calls is not looked at.  @kbd{a} ends the network questions for commands
+until Clear conversation, and the pane's header says @samp{commands: internet
+open}; a web fetch's host is still asked.  @kbd{n} does not run the command,
+tells the model, and the same command is not asked again until your next
+message.  Where nothing on the system closes the network for a command (no
+sandbox, macOS, the BSDs), every command asks after a read, with
+@samp{xwpe cannot close the internet for a command on this system}, and
+@kbd{a} makes it one question.  A command that fails for want of the network
+tells the model in one line (@samp{this ran without network; mark it [net] if
+it needs it}).  A command you typed yourself, as a whole line, is not held,
+unless a file it names changed since you typed it.  The engine's @code{Bash} cannot be closed command by
 command: when its session started with the open network it asks, and one
 @kbd{y} covers the same command.  The engine keeps the network it started
 with, so turning web access off in a live session does not stop that question.

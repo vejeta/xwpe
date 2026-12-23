@@ -467,20 +467,28 @@ work is `[git]`): that one asks, shown whole, and one `y` covers that same
 command for the conversation; a command that fails for want of the network
 tells the model so in one line, so `npm install` asks once. The engine's Bash,
 which cannot be closed command by command, asks when its session started with
-the open network, and one `y` covers the same command. **Where nothing on the
-system closes the network for a command** (the sandbox is off or forced off,
-macOS, the BSDs) a command has the machine's network whatever the web switch
-says, so after a read every command the assistant wrote asks, marked or not,
-and the box begins "nothing on this system closes the network for a command".
-That is the price of having no sandbox: every new command asks after the first
-read. A command you typed as a whole line is not held, and neither is one you
-allowed with `y`. A `y` for a command holds only while the assistant has done
-nothing since that can change a file: another command of its own that ran, a
-write or patch, a file restored, the engine's Bash or write. The same command
-again in a row stays covered, so `npm install` asks again after a build, and
-the box then says "asked again: something ran or was written since"; a
-command you typed is asked once after such an act. A command's own output counts as read only once the engine
-has it, so the engine's first Bash is not asked about its own output. A chat
+the open network, and one `y` covers the same command. The question reads
+"This command wants the internet: npm install", then one sentence why (what the
+assistant read), then the keys: `y` yes for this command, `a` yes for all
+commands in this conversation, `n` no. **One `y` covers that same command for
+the rest of the conversation**, whatever ran or was written in between, so
+`npm install`, `git fetch` and `pip install` ask once; a `y` for `npm install`
+covers it also if `package.json` changed since. It is asked again in one case:
+a file the command's own line names (`./s.sh`, `bash s.sh`, `-r
+requirements.txt`) is not what it was at the `y`, whoever wrote it, and the
+question says "s.sh has changed since you said yes"; a script that a named
+script calls is not looked at. A command you typed as a whole line follows the
+same rule. **`a`** means no more network questions for commands until Clear
+conversation or a new conversation, and the pane's header then says "commands:
+internet open"; a web fetch's host is still asked. **`n`** does not run the
+command, tells the model you refused it, and the same command is not asked
+again until your next message. **Where nothing on the system closes the
+network for a command** (the sandbox is off or forced off, macOS, the BSDs) a
+command has the machine's network whatever the web switch says, so every
+command the assistant wrote asks after a read, marked or not, with "xwpe cannot
+close the internet for a command on this system"; answer `a` once and it is one
+question there, not one a command. A command's own output counts as read only
+once the engine has it, so the engine's first Bash is not asked about its own output. A chat
 saved by an older editor comes back as having read something, because what it
 read was not kept. The address of a page is sent without its `#fragment`.
 One more thing a command can reach: a unix socket that a program of yours keeps

@@ -511,6 +511,7 @@ static int ai_taint_settle(const char *host, int ok);
 static void ai_taint_note_command(const char *command);
 static void ai_taint_note_search(const char *tool, const char *arg);
 static void host_taint_note_tool(const char *tool, const char *arg);
+static void host_calls_forget(void);
 
 /* The state of what was read, one for each conversation: the chat (kept with its saved session), the task the
    agent or the plan runs now, and the hosted engine's session as long as the engine lives.  Whoever runs a
@@ -537,12 +538,59 @@ static void ai_taint_new_task(const char *goal)
  wpe_ai_taint_typed_add(goal);
 }
 
+/**
+ * ai_taint_task_continues_session - The task is sent the workspace conversation's turns: what that read stays read.
+ *
+ * The mark follows the text: an agent run carries the session's last turns as its history, so a run that follows a
+ * chat that read a file has read it too, and a follow-up after a run that read keeps what it read.  A plan is sent
+ * no history and starts with nothing.  The source is the chat's own when the chat is open, else the one saved with
+ * the session.
+ */
+static void ai_taint_task_continues_session(void)
+{
+ char source[WPE_AI_TAINT_SOURCE_MAX];
+ const char *known;
+ int all;
+
+ ai_taint_use_chat();
+ known = wpe_ai_taint_source();
+ if (!known) known = wpe_ai_session_read();
+ (void)WPE_FMT_SHOWN(source, "%s", known ? known : "");
+ all = wpe_ai_taint_all_commands();           /* the a he said in this conversation goes on with it */
+ wpe_ai_taint_use(g_taint_task);
+ if (source[0]) wpe_ai_taint_read(source);
+ if (all) wpe_ai_taint_all_commands_allow();
+}
+
+/**
+ * ai_taint_task_ends_into_session - What the task read is now in the workspace conversation: it counts as read there.
+ *
+ * The task's answer (an agent's wrap-up, a plan the model wrote from its reading) is kept in the session, and the
+ * session's turns go to the model with the next chat message or run, so what the task read is carried with them.
+ */
+static void ai_taint_task_ends_into_session(void)
+{
+ char source[WPE_AI_TAINT_SOURCE_MAX];
+ const char *known;
+ int all;
+
+ wpe_ai_taint_use(g_taint_task);
+ known = wpe_ai_taint_source();
+ (void)WPE_FMT_SHOWN(source, "%s", known ? known : "");
+ all = wpe_ai_taint_all_commands();
+ ai_taint_use_chat();
+ if (source[0]) wpe_ai_taint_read(source);
+ if (all) wpe_ai_taint_all_commands_allow();     /* the conversation goes on with his a, until Clear conversation */
+ wpe_ai_session_set_read(wpe_ai_taint_source());
+}
+
 /** ai_taint_new_host_session - The hosted engine's session starts: its conversation has read nothing. */
 static void ai_taint_new_host_session(void)
 {
  wpe_ai_taint_free(g_taint_host);
  g_taint_host = wpe_ai_taint_new();
  wpe_ai_taint_use(g_taint_host);
+ host_calls_forget();
 }
 
 /** ai_chat_session_save - Keep the chat's conversation, and the fact that it read something, for the next start. */
@@ -3853,6 +3901,16 @@ static void ai_status_ctx_text(char *buf, size_t n)
  * opening Options (the bottom bar is a fixed 80-column layout with no room for a
  * variable model name).
  */
+/* What the header says once he answered a to a command's question. */
+#define AI_STATUS_COMMANDS_OPEN " | commands: internet open"
+
+/** ai_status_commands_open - Did he allow every command's internet in a conversation that is still going? */
+static int ai_status_commands_open(void)
+{
+ return wpe_ai_taint_all_commands_of(g_taint_chat) || wpe_ai_taint_all_commands_of(g_taint_task) ||
+        wpe_ai_taint_all_commands_of(g_taint_host);
+}
+
 static void ai_status_text(char *buf, size_t n)
 {
  const char *be = wpe_ai_backend_name(e_ai_backend);
@@ -3865,6 +3923,8 @@ static void ai_status_text(char *buf, size_t n)
  ai_status_ctx_text(ctx, sizeof ctx);
  if (grants > 0)
   snprintf(reads, sizeof reads, " | reads: %d folder%s", grants, grants == 1 ? "" : "s");
+ if (ai_status_commands_open())      /* he said a: the header says the internet is open for commands */
+  (void)wpe_fmt_shown(reads + strlen(reads), sizeof reads - strlen(reads), "%s", AI_STATUS_COMMANDS_OPEN);
  if (wpe_ai_web_state() == WPE_AI_WEB_ON) {
   snprintf(buf, n, "[AI: %s | model: %s%s | policy: %s | %s%s | %s]", be, model, ctx, pol,
            wpe_contain_web_word(), reads, word);
@@ -17494,6 +17554,19 @@ static void ai_agent_note_auto_approved(FENSTER *f, const char *what)
 /* The words an approval question is made of. */
 #define AI_APPROVAL_LEAD "APPROVE?  "
 #define AI_APPROVAL_KEYS "y = allow    n / Esc = deny"
+/* The keys of the question a command that wants the internet owes: the third answer covers every command. */
+#define AI_APPROVAL_KEYS_ALL "y yes, for this command   a yes, for all commands in this conversation   n no"
+/* What a command's question owed says when he refused that command already: the answer is n, with no question. */
+#define AI_TAINT_COMMAND_REFUSED 2
+/* The question now put offers the answer a (all commands in this conversation), and a says so. */
+static int g_ai_offer_all;
+static int g_ai_answered_all;
+
+/** ai_approval_keys - The line of keys the question now put shows. */
+static const char *ai_approval_keys(void)
+{
+ return g_ai_offer_all ? AI_APPROVAL_KEYS_ALL : AI_APPROVAL_KEYS;
+}
 
 /* What is said when the question itself could not be built. */
 #define AI_APPROVAL_NO_MEMORY "out of memory: the question could not be built; it was not run"
@@ -17601,8 +17674,13 @@ static int ai_approval_fits_pane(FENSTER *f, const char *shown)
  if (strlen(shown) + strlen(AI_ATTN_MARK AI_APPROVAL_LEAD) >= AI_PANE_ATTN_MAX) return 0;
  question = wpe_fmt_dup(AI_ATTN_MARK AI_APPROVAL_LEAD "%s", shown);
  if (!question) return 0;
- rows = ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), question) +
-        ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), AI_ATTN_MARK AI_APPROVAL_KEYS);
+ {
+  char *keys = wpe_fmt_dup(AI_ATTN_MARK "%s", ai_approval_keys());
+
+  rows = ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), question) +
+         (keys ? ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), keys) : 1);
+  free(keys);
+ }
  free(question);
  room = ai_approval_room(wf);
  wpe_ai_trace("approval fit rows=%d room=%d", rows, room);
@@ -17691,6 +17769,7 @@ static int ai_approval_after_resize(FENSTER *f)
 static int ai_agent_read_yes_no(FENSTER *f, WpeAsk *ask)
 {
  wpe_ai_question_opens(f);
+ wpe_ai_trace("approve question open");      /* a key sent after this line is the question's: the earlier ones were dropped */
  for (;;) {
   int c = wpe_ai_question_key(ask);
   if (c == WPE_RESIZE) {
@@ -17698,10 +17777,12 @@ static int ai_agent_read_yes_no(FENSTER *f, WpeAsk *ask)
    continue;
   }
   if (c == WPE_ESC || e_toupper(c) == 'N') return AI_ANSWER_NO;
-  if (e_toupper(c) == 'Y' || c == WPE_CR || c == WPE_WR) {
+  if (e_toupper(c) == 'Y' || c == WPE_CR || c == WPE_WR || (g_ai_offer_all && e_toupper(c) == 'A')) {
    if (!wpe_ai_question_may_answer(c))
     continue;                      /* inside the second: "Press y again", still armed */
-   return ai_approval_in_view(f) ? AI_ANSWER_YES : AI_ANSWER_LOST;
+   if (!ai_approval_in_view(f)) return AI_ANSWER_LOST;
+   g_ai_answered_all = g_ai_offer_all && e_toupper(c) == 'A';
+   return AI_ANSWER_YES;
   }
   wpe_ai_question_not_mine(c);     /* none of its keys: he is typing */
  }
@@ -17760,7 +17841,7 @@ static int ai_approval_put_question(FENSTER *f, const char *shown)
  g_ai_question_head_next = 1;
  ai_pane_attn(f, line);
  free(line);
- ai_pane_attn(f, AI_APPROVAL_KEYS);
+ ai_pane_attn(f, ai_approval_keys());
  return 1;
 }
 
@@ -17771,6 +17852,9 @@ static int ai_approval_put_question(FENSTER *f, const char *shown)
 #define AI_APPROVAL_BOX_HINT      " y allow  n / Esc deny  PgUp PgDn "
 #define AI_APPROVAL_BOX_FREE_HINT " n / Esc deny  PgUp "
 #define AI_APPROVAL_BOX_KEYS      "YN"
+#define AI_APPROVAL_BOX_KEYS_ALL  "YAN"
+#define AI_APPROVAL_BOX_ALL       'A'      /* the third answer of a command that wants the internet */
+#define AI_APPROVAL_BOX_HINT_ALL  " y yes, this command  a yes, all commands here  n / Esc no  PgUp PgDn "
 #define AI_APPROVAL_BOX_YES       'Y'      /* the one letter that allows; Enter allows too, once open */
 #define AI_APPROVAL_BOX_FREE_KEYS "N"
 #define AI_APPROVAL_BOX_WHAT      "approve"
@@ -17822,6 +17906,10 @@ static int ai_approval_box_ask(FENSTER *f, const char *shown, const char *what, 
 {
  WpeBoxAsk spec = { AI_APPROVAL_BOX_WHAT, AI_APPROVAL_BOX_HINT, AI_APPROVAL_BOX_FREE_HINT,
                     AI_APPROVAL_BOX_KEYS, AI_APPROVAL_BOX_FREE_KEYS, 0, 0, WPE_BOX_ALL, 0 };
+ if (g_ai_offer_all) {                  /* a command that wants the internet: the third answer is offered too */
+  spec.hint = AI_APPROVAL_BOX_HINT_ALL;
+  spec.accept = AI_APPROVAL_BOX_KEYS_ALL;
+ }
  WpeBoxRows *rows = ai_approval_box_rows(shown);
  char *title;
  int key;
@@ -17835,6 +17923,10 @@ static int ai_approval_box_ask(FENSTER *f, const char *shown, const char *what, 
  free(title);
  wpe_box_rows_free(rows);
  if (key == WPE_AI_BOX_NOT_SHOWN) return AI_ANSWER_LOST;
+ if (g_ai_offer_all && key == AI_APPROVAL_BOX_ALL) {
+  g_ai_answered_all = 1;
+  return AI_ANSWER_YES;
+ }
  if (key == AI_APPROVAL_BOX_YES || key == AI_BOX_ENTER) return AI_ANSWER_YES;
  return AI_ANSWER_NO;
 }
@@ -17883,6 +17975,7 @@ static int ai_approval_ask_in_box(FENSTER *f, char *shown, const char *what, con
    what was read before, what y allows.  The question builders below put it before the request and ask it at
    every dial, so the user sees one box and one y answers both the dial and the read. */
 static char *ai_taint_lead;           /* malloc'd; NULL when no question is owed */
+static char *ai_taint_suffix;         /* malloc'd; the sentence that follows a command in its question, or NULL */
 static int ai_taint_lead_used;        /* a question builder took it */
 static int ai_taint_lead_whole;       /* the host in the words is the whole host, so a y may be kept for it */
 
@@ -17894,6 +17987,15 @@ static char *ai_taint_lead_take(void)
  ai_taint_lead = NULL;
  if (lead) ai_taint_lead_used = 1;
  return lead;
+}
+
+/** ai_taint_suffix_take - Hand over the sentence that follows the command in its question (the caller frees it). */
+static char *ai_taint_suffix_take(void)
+{
+ char *suffix = ai_taint_suffix;
+
+ ai_taint_suffix = NULL;
+ return suffix;
 }
 
 /**
@@ -17911,18 +18013,20 @@ static char *ai_taint_lead_take(void)
 static int ai_agent_approve_fields(FENSTER *f, const char *what, const char *const *rows, int nrows,
                                    int is_run, const char *noun, char **refusal)
 {
- char *shown, *lead = ai_taint_lead_take();
+ char *shown, *lead = ai_taint_lead_take(), *suffix = ai_taint_suffix_take();
  if (refusal) *refusal = NULL;
  if (lead) {                /* the question that follows text it read: the first row, one box and one y for both */
-  const char **all = malloc(((size_t)nrows + 1) * sizeof *all);
+  const char **all = malloc(((size_t)nrows + 2) * sizeof *all);
   if (all) {
    all[0] = lead;
    memcpy(all + 1, rows, (size_t)nrows * sizeof *all);
-   shown = ai_approval_rows_text(all, nrows + 1);
+   if (suffix) all[nrows + 1] = suffix;
+   shown = ai_approval_rows_text(all, nrows + 1 + (suffix ? 1 : 0));
   } else
    shown = NULL;
   free(all);
   free(lead);
+  free(suffix);
   if (!shown) {
    ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
    return 0;
@@ -17961,16 +18065,18 @@ static int ai_agent_approve_fields(FENSTER *f, const char *what, const char *con
  * Return: 1 when approved.
  */
 static int ai_approval_ask_text(FENSTER *f, const char *what, const char *noun, char **refusal);
+static int ai_approval_ask_shown(FENSTER *f, char *shown, const char *what, const char *noun, char **refusal);
 
 static int ai_agent_approve(FENSTER *f, const char *what, int is_run, const char *noun,
                             char **refusal)
 {
- char *lead = ai_taint_lead_take();
+ char *lead = ai_taint_lead_take(), *suffix = ai_taint_suffix_take();
  if (refusal) *refusal = NULL;
  if (lead) {                /* the question that follows text it read, at every dial: one question, one y */
-  char *both = wpe_fmt_dup("%s%s", lead, what);
+  char *both = wpe_fmt_dup("%s%s%s", lead, what, suffix ? suffix : "");
   int ok = 0;
   free(lead);
+  free(suffix);
   if (both) ok = ai_approval_ask_text(f, both, noun, refusal);
   else ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
   free(both);
@@ -17993,14 +18099,25 @@ static int ai_agent_approve(FENSTER *f, const char *what, int is_run, const char
  */
 static int ai_approval_ask_text(FENSTER *f, const char *what, const char *noun, char **refusal)
 {
- char *shown;
- enum ai_answer answer;
- WpeAsk ask = WPE_ASK("approve");
- shown = ai_approval_text(what);
+ char *shown = ai_approval_text(what);
+
  if (!shown) {
   ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
   return 0;
  }
+ return ai_approval_ask_shown(f, shown, what, noun, refusal);
+}
+
+/**
+ * ai_approval_ask_shown - Put a question whose text is made already, and wait for the answer.
+ * @shown: the malloc'd text, freed here; @what: the request, whose length the box title counts; the rest as above.
+ * Return: 1 when the user allowed it.
+ */
+static int ai_approval_ask_shown(FENSTER *f, char *shown, const char *what, const char *noun, char **refusal)
+{
+ enum ai_answer answer;
+ WpeAsk ask = WPE_ASK("approve");
+
  if (!ai_approval_fits_pane(f, shown))
   return ai_approval_ask_in_box(f, shown, what, noun, refusal);
  wpe_ai_mock_hold("approve");
@@ -19787,7 +19904,6 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
   return ai_agent_report_write_failed(f, path, sentence);
  }
  ai_linked_yes_refresh(op, &look, &o.written);
- wpe_ai_taint_act(NULL);                  /* a y for a command (sh s.sh) was for the file as it was */
  result = ai_agent_written_result(f, &o);
  if (where == WPE_SCOPE_OUTSIDE) ai_agent_report_outside(f, path);
  *waits = ai_agent_show_written(op, f, path, result);
@@ -20349,7 +20465,7 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
  int with_net = ai_tool_net_flag(&arg);
  const char *git_refusal;
  char *refusal;
- int approved, web, net;
+ int approved, web, net, asks;
 
  if (!with_git) with_git = ai_tool_git_flag(&arg);          /* the two marks in either order */
  git_refusal = with_git ? wpe_contain_git_work_refusal(NULL) : NULL;
@@ -20360,15 +20476,21 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
   return ai_step_result(text, strdup(git_refusal));
  }
  web = ai_command_profile_with_web() != NULL;
- if (ai_command_asks(arg, web, with_net) < 0)
+ asks = ai_command_asks(arg, web, with_net);
+ if (asks < 0)
   return ai_step_result(text, strdup(AI_APPROVAL_NO_MEMORY));
- approved = ai_agent_approve(f, shown, 1, AI_NOUN_COMMAND, &refusal);
- ai_taint_command_settle(arg, approved);
+ if (asks == AI_TAINT_COMMAND_REFUSED)         /* he said no to it, and has not spoken since: the model is told, he is not asked */
+  return ai_step_result(text, ai_agent_deny(f, AI_TOOL_RUN_COMMAND, arg));
+ if (asks == 1) {                              /* the question names the command, never the model's mark */
+  approved = ai_agent_approve(f, arg, 1, AI_NOUN_COMMAND, &refusal);
+  ai_taint_command_settle(arg, approved);
+ } else {
+  approved = ai_agent_approve(f, shown, 1, AI_NOUN_COMMAND, &refusal);
+ }
  if (!approved)
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_RUN_COMMAND, shown, refusal));
  net = ai_command_net(arg, with_net);   /* judged before its own output counts as read */
  ai_taint_note_command(arg);        /* whatever it prints is text read from here on */
- wpe_ai_taint_act(arg);             /* and it may change a file: a y for another command held for the files as they were */
  if (with_git) {
   wpe_ai_git_identity_hand(f);
   ai_agent_show_git_running(f, arg);
@@ -20953,6 +21075,9 @@ static int ai_taint_owes(const char *host, int whole, const char *arg)
 
  free(ai_taint_lead);
  ai_taint_lead = NULL;
+ free(ai_taint_suffix);
+ ai_taint_suffix = NULL;
+ g_ai_offer_all = 0;
  ai_taint_lead_used = 0;
  ai_taint_lead_whole = whole;
  if (!wpe_ai_taint_asks(arg, host, whole)) return 0;
@@ -20972,6 +21097,8 @@ static int ai_taint_settle(const char *host, int ok)
 
  free(ai_taint_lead);
  ai_taint_lead = NULL;
+ free(ai_taint_suffix);
+ ai_taint_suffix = NULL;
  ai_taint_lead_used = 0;
  if (used && ok && host && ai_taint_lead_whole) wpe_ai_taint_allow(host);
  return used;
@@ -20979,23 +21106,23 @@ static int ai_taint_settle(const char *host, int ok)
 
 /* The question a command owes after text was read, when it needs the network: no host to remember, and a y
    covers that same command for the rest of the conversation. */
-#define AI_TAINT_COMMAND_LEAD_FMT \
-  "%s%srun this command with the network, after reading %s (text it read may have asked for this); " \
-  "y allows this same command for the rest of the conversation: "
-/* What the question adds when the system has no sandbox, and when something ran or wrote since a y. */
-#define AI_TAINT_NO_SANDBOX_WORDS "nothing on this system closes the network for a command: "
-#define AI_TAINT_CHANGED_WORDS    "asked again: something ran or was written since: "
+#define AI_TAINT_COMMAND_LEAD "This command wants the internet: "
+/* After the command, the reason in one sentence: what was read, a script that changed, or no sandbox. */
+#define AI_TAINT_COMMAND_READ_FMT    "   The assistant has read %s, and a command with internet could send it out."
+#define AI_TAINT_COMMAND_CHANGED_FMT "   %s has changed since you said yes."
+#define AI_TAINT_COMMAND_NO_SANDBOX  "   xwpe cannot close the internet for a command on this system."
 
 /**
- * ai_taint_command_lead - The words that open a command's question.
+ * ai_taint_command_suffix - The sentence that follows a command in its question.
  * @source: what was read; @no_sandbox: nothing closes the network here.  Return: malloc'd words, NULL out of memory.
  */
-static char *ai_taint_command_lead(const char *source, int no_sandbox)
+static char *ai_taint_command_suffix(const char *source, int no_sandbox)
 {
- const char *again = wpe_ai_taint_changed() ? AI_TAINT_CHANGED_WORDS : "";
- const char *nothing = no_sandbox ? AI_TAINT_NO_SANDBOX_WORDS : "";
+ const char *changed = wpe_ai_taint_changed_file();
 
- return wpe_fmt_dup(AI_TAINT_COMMAND_LEAD_FMT, again, nothing, source);
+ if (changed) return wpe_fmt_dup(AI_TAINT_COMMAND_CHANGED_FMT, changed);
+ if (no_sandbox) return strdup(AI_TAINT_COMMAND_NO_SANDBOX);
+ return wpe_fmt_dup(AI_TAINT_COMMAND_READ_FMT, source);
 }
 
 /**
@@ -21003,30 +21130,55 @@ static char *ai_taint_command_lead(const char *source, int no_sandbox)
  * @command: the command as the model wrote it; @reaches: the network it would have is open;
  * @no_sandbox: nothing on this system could close it.
  *
- * What the user gets: after the assistant read something, a command that needs the network asks, shown whole,
- * and one y covers that same command for the conversation (until a file is written, which asks again, and says
- * so).  A command the user typed as a whole line, one he allowed already, a conversation that read nothing and
- * a command with no network ask nothing here.  Where nothing closes the network (no sandbox), every command asks
- * after a read, marked or not, and the words say why.  They wait for the command's own question.
- * Return: 1 when owed, 0 when not, -1 out of memory.
+ * What the user gets: after the assistant read something, a command that needs the internet asks, the command
+ * first, then one sentence why, then the keys (y for this command, a for all commands in this conversation, n).
+ * One y covers that same command for the conversation, whatever ran in between, until a file its own line names
+ * changes (the words then say which).  A command the user typed as a whole line, one he allowed, any command
+ * after an a, a conversation that read nothing and a command with no network ask nothing here; a command he
+ * said no to is not asked again until his next message.  Where nothing closes the network (no sandbox), every
+ * command asks after a read and the words say why; the a answer makes that one question, not one a command.
+ * The words wait for the command's own question.
+ * Return: 1 when owed, 0 when not, AI_TAINT_COMMAND_REFUSED when he refused it already, -1 out of memory.
  */
 static int ai_taint_command_ask(const char *command, int reaches, int no_sandbox)
 {
  free(ai_taint_lead);
  ai_taint_lead = NULL;
+ free(ai_taint_suffix);
+ ai_taint_suffix = NULL;
+ g_ai_offer_all = 0;
  ai_taint_lead_used = 0;
  ai_taint_lead_whole = 0;
- if (!reaches || !wpe_ai_taint_source()) return 0;
+ if (!reaches || !wpe_ai_taint_source() || wpe_ai_taint_all_commands()) return 0;
+ if (wpe_ai_taint_command_refused(command)) return AI_TAINT_COMMAND_REFUSED;
  if (wpe_ai_taint_command_typed(command) || wpe_ai_taint_command_allowed(command)) return 0;
- ai_taint_lead = ai_taint_command_lead(wpe_ai_taint_source(), no_sandbox);
+ ai_taint_lead = strdup(AI_TAINT_COMMAND_LEAD);
+ ai_taint_suffix = ai_taint_command_suffix(wpe_ai_taint_source(), no_sandbox);
+ g_ai_offer_all = 1;
  wpe_ai_trace("taint asks command after %s", wpe_ai_taint_source());
- return ai_taint_lead ? 1 : -1;
+ return ai_taint_lead && ai_taint_suffix ? 1 : -1;
 }
 
-/** ai_taint_command_settle - The command's question was answered: a y covers that same command from now on. */
+/**
+ * ai_taint_command_answered - The command's question was answered: y covers that command, a every command, n none.
+ * @command: the command; @ok: he allowed it.
+ */
+static void ai_taint_command_answered(const char *command, int ok)
+{
+ if (ok) {
+  wpe_ai_taint_command_allow(command);
+  if (g_ai_answered_all) wpe_ai_taint_all_commands_allow();
+ } else {
+  wpe_ai_taint_command_refuse(command);
+ }
+ g_ai_answered_all = 0;
+ g_ai_offer_all = 0;
+}
+
+/** ai_taint_command_settle - The command's question was answered: record what the answer covers. */
 static void ai_taint_command_settle(const char *command, int ok)
 {
- if (ai_taint_settle(NULL, ok) && ok) wpe_ai_taint_command_allow(command);
+ if (ai_taint_settle(NULL, ok)) ai_taint_command_answered(command, ok);
 }
 
 /**
@@ -21057,7 +21209,7 @@ static int ai_command_asks(const char *command, int web, int marked)
 static int ai_command_net(const char *command, int marked)
 {
  if (!wpe_ai_taint_source() || wpe_ai_taint_command_typed(command)) return 1;
- if (!wpe_contain_net_can_close()) return 1;       /* nothing closes it: the command asked instead */
+ if (wpe_ai_taint_all_commands() || !wpe_contain_net_can_close()) return 1;   /* he said a, or nothing closes it */
  return marked;
 }
 
@@ -21068,8 +21220,11 @@ static int ai_command_net(const char *command, int marked)
  */
 static int ai_taint_ask_alone(FENSTER *f, const char *lead, const char *tool, const char *arg, char **refusal)
 {
- char *what = wpe_fmt_dup("%s%s %s", lead, tool, arg);
+ char *suffix = ai_taint_suffix_take();
+ char *what = tool ? wpe_fmt_dup("%s%s %s", lead, tool, arg) : wpe_fmt_dup("%s%s%s", lead, arg, suffix ? suffix : "");
  int ok = 0;
+
+ free(suffix);
 
  if (what) ok = ai_approval_ask_text(f, what, AI_NOUN_REQUEST, refusal);
  else ai_approval_refuse(f, AI_TAINT_NO_MEMORY, refusal);
@@ -22231,6 +22386,7 @@ static void ai_agent_finish(ai_async_op *op)
 {
  if (op->ml.n > 0 && !strcmp(op->ml.role[op->ml.n - 1], "assistant"))
   wpe_ai_session_append(WPE_AI_TURN_ASSISTANT, op->ml.content[op->ml.n - 1]);
+ ai_taint_task_ends_into_session();
  wpe_ai_session_save(op->f);
  /* A run that took a checkpoint is reviewed whatever the dial reads now: the
     dial may have been lowered again after the writes it allowed. */
@@ -22428,6 +22584,7 @@ static int ai_agent_launch(FENSTER *f, const char *goal, const char *extra,
  ai_taint_new_task(goal);
  ai_agent_announce_task(f, goal);
  wpe_ai_session_load(f);
+ ai_taint_task_continues_session();    /* the run is sent the session's turns, and what they read */
  e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;
  op = ai_agent_op_new(f);
  if (!op) return 0;
@@ -23272,6 +23429,7 @@ static void ai_plan_finish(ai_async_op *op)
 
  if (op->ml.n > 0 && !strcmp(op->ml.role[op->ml.n - 1], "assistant"))
   wpe_ai_session_append(WPE_AI_TURN_ASSISTANT, op->ml.content[op->ml.n - 1]);
+ ai_taint_task_ends_into_session();
  wpe_ai_session_save(f);
 
  if (np == 0) {
@@ -23893,45 +24051,75 @@ static int host_checkpoint_lets_start(FENSTER *f, char *why, size_t sz)
 int  wpe_ai_host_active(void) { return g_host != NULL; }
 void wpe_ai_host_shutdown(void) { if (g_host) e_ai_host_end(NULL); }
 
-/* The engine's Bash that it reported and has not asked about (yet): its output is not there, so it is not a read.
-   It counts when the engine goes on to anything else, which it does only with the command's result in hand. */
-static char *g_host_bash_reported;
+/* The engine's Bash calls that have no result yet, each by the id the engine gave it: the output of a call is a read
+   only when that call's own result arrives, never because the call was reported, asked, or another one ended. */
+#define HOST_CALLS_MAX 16
+#define HOST_CALL_ID_MAX 96
+static struct { char id[HOST_CALL_ID_MAX]; char *command; } g_host_calls[HOST_CALLS_MAX];
+static int g_host_ncalls;
+static char g_host_cur_id[HOST_CALL_ID_MAX];      /* the id of the call now being reported, before its on_tool */
 
-/** host_bash_reported_drop - The reported Bash is the one being asked now (or is gone): it counts as nothing yet. */
-static void host_bash_reported_drop(void)
+/** host_calls_forget - No call waits for a result any more (the turn ended). */
+static void host_calls_forget(void)
 {
- free(g_host_bash_reported);
- g_host_bash_reported = NULL;
+ int i;
+
+ for (i = 0; i < g_host_ncalls; i++) free(g_host_calls[i].command);
+ g_host_ncalls = 0;
+ g_host_cur_id[0] = '\0';
 }
 
-/** host_bash_reported_counts - The engine went on, so the command it reported has its result: that output is a read. */
-static void host_bash_reported_counts(void)
+/** host_call_remember - A Bash call named @id waits for its result; reported and asked are one call. */
+static void host_call_remember(const char *id, const char *command)
 {
- char *command = g_host_bash_reported;
+ int i;
 
- g_host_bash_reported = NULL;
- if (!command) return;
- wpe_ai_taint_use(g_taint_host);
- ai_taint_note_command(command);
- free(command);
+ for (i = 0; i < g_host_ncalls; i++)
+  if (!strcmp(g_host_calls[i].id, id)) return;
+ if (g_host_ncalls >= HOST_CALLS_MAX) return;
+ g_host_calls[g_host_ncalls].command = strdup(command);
+ if (!g_host_calls[g_host_ncalls].command) return;
+ (void)WPE_FMT_SHOWN(g_host_calls[g_host_ncalls].id, "%s", id);
+ g_host_ncalls++;
+}
+
+/** host_ev_tool_id - The id of the call the engine reports next. */
+static void host_ev_tool_id(const char *id, void *ud)
+{
+ (void)ud;
+ (void)WPE_FMT_SHOWN(g_host_cur_id, "%s", id ? id : "");
+}
+
+/** host_ev_tool_result - A call's result came back: when it was a Bash, its output is text the engine read. */
+static void host_ev_tool_result(const char *id, void *ud)
+{
+ int i;
+
+ (void)ud;
+ for (i = 0; i < g_host_ncalls; i++) {
+  if (strcmp(g_host_calls[i].id, id)) continue;
+  wpe_ai_taint_use(g_taint_host);
+  ai_taint_note_command(g_host_calls[i].command);
+  free(g_host_calls[i].command);
+  g_host_calls[i] = g_host_calls[--g_host_ncalls];
+  return;
+ }
 }
 
 static void host_ev_text(const char *text, void *ud)
 {
- host_bash_reported_counts();
  ai_pane_multiline((FENSTER *)ud, text, AI_ROLE_ASSISTANT, 0);
 }
 
 static void host_ev_tool(const char *tool, const char *arg, void *ud)
 {
  char l[720];
- host_bash_reported_counts();
  wpe_ai_taint_use(g_taint_host);
- if (!strcmp(tool, HOST_TOOL_BASH)) {       /* its output is not a read before the engine has it */
-  wpe_ai_taint_act(arg ? arg : "");         /* but it may change a file */
-  g_host_bash_reported = strdup(arg ? arg : "");
- } else
+ if (!strcmp(tool, HOST_TOOL_BASH) && g_host_cur_id[0])       /* its output is not a read before its result */
+  host_call_remember(g_host_cur_id, arg ? arg : "");
+ else
   host_taint_note_tool(tool, arg ? arg : "");   /* a Read it only reports counts as read too */
+ g_host_cur_id[0] = '\0';
  snprintf(l, sizeof l, "[agent] %s %.640s", tool, arg ? arg : "");
  ai_pane((FENSTER *)ud, l, AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("host tool=%s arg=%s", tool, arg ? arg : "");
@@ -23988,7 +24176,7 @@ static void host_turn_finish(void)
 static void host_ev_result(const char *summary, int is_error, void *ud)
 {
  FENSTER *f = ud;
- host_bash_reported_counts();
+ host_calls_forget();                       /* a call with no result by the turn's end ran no more */
  host_turn_end_notice(f, summary, is_error);
  wpe_ai_trace("host result is_error=%d interrupted=%d", is_error, g_host_interrupting);
  host_turn_finish();
@@ -25260,18 +25448,23 @@ static int host_taint_settles(FENSTER *f, const char *tool, const char *shown, c
  if (command) {
   int used = ai_taint_settle(NULL, ok);
 
-  if (used && ok) wpe_ai_taint_command_allow(shown);
-  if (used || owed == 0 || !ok) return ok;
+  if (used) ai_taint_command_answered(shown, ok);
+  if (used || owed != 1 || !ok) return ok;
  } else if (ai_taint_settle(host, ok) || owed == 0 || !ok) {
   return ok;
  }
- if (command) lead = ai_taint_command_lead(wpe_ai_taint_source(), !wpe_contain_net_can_close());
- else lead = wpe_fmt_dup(AI_TAINT_LEAD_FMT, host, "", wpe_ai_taint_source());
+ if (command) {
+  lead = strdup(AI_TAINT_COMMAND_LEAD);
+  ai_taint_suffix = ai_taint_command_suffix(wpe_ai_taint_source(), !wpe_contain_net_can_close());
+  g_ai_offer_all = 1;
+ } else {
+  lead = wpe_fmt_dup(AI_TAINT_LEAD_FMT, host, "", wpe_ai_taint_source());
+ }
  if (!lead) return 0;
- ok = ai_taint_ask_alone(f, lead, tool, shown, &refusal);
+ ok = ai_taint_ask_alone(f, lead, command ? NULL : tool, shown, &refusal);
  free(lead);
  free(refusal);
- if (ok && command) wpe_ai_taint_command_allow(shown);
+ if (command) ai_taint_command_answered(shown, ok);
  if (ok && !command) wpe_ai_taint_allow(host);
  return ok;
 }
@@ -25298,8 +25491,8 @@ static void host_taint_learns(enum host_tool_class cls, const char *tool, const 
 {
  char host[WPE_AI_TAINT_HOST_MAX];
  if (cls == HOST_TOOL_CLASS_READ && act->path) host_taint_note_tool(tool, act->path);
- else host_taint_note_tool(tool, shown);
- if (!strcmp(tool, HOST_TOOL_BASH)) wpe_ai_taint_act(shown);
+ else if (strcmp(tool, HOST_TOOL_BASH) || !act->tool_use_id) host_taint_note_tool(tool, shown);
+ /* An engine's Bash with an id counts as read at its own result (host_ev_tool_result), not when it was allowed. */
  if (!strcmp(tool, HOST_TOOL_WEBFETCH)) {
   ai_url_host(shown, host, sizeof host);
   ai_taint_note_web(host);
@@ -25335,10 +25528,8 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
  char host[WPE_AI_TAINT_HOST_MAX] = "";
  int ok, owed;
 
- if (g_host_bash_reported && !(tool && !strcmp(tool, HOST_TOOL_BASH) && !strcmp(g_host_bash_reported, shown)))
-  host_bash_reported_counts();       /* another call: the reported command ended before it */
- else
-  host_bash_reported_drop();         /* the call reported is the one asked now: it is not a read yet */
+ if (tool && !strcmp(tool, HOST_TOOL_BASH) && act && act->tool_use_id)
+  host_call_remember(act->tool_use_id, shown);   /* asked without a report: its output is a read at its result */
  wpe_ai_taint_use(g_taint_host);      /* the engine's own conversation speaks here, whatever the chat read */
  /* The web switch decides before the dial does.  The dial asks at two of its
     three positions, so at `auto` a host task would have reached the network
@@ -25350,7 +25541,10 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
  }
  g_host_in_prompt = 1;
  owed = host_taint_owes(f, tool, shown, host, sizeof host);
- ok = host_permission_answer(f, cls, name, shown, act, why, whysz);
+ if (owed == AI_TAINT_COMMAND_REFUSED)        /* he said no to this command and has not spoken since: no question */
+  ok = 0;
+ else
+  ok = host_permission_answer(f, cls, name, shown, act, why, whysz);
  ok = host_taint_settles(f, tool, shown, host, owed, ok);
  if (ok) host_taint_learns(cls, tool, shown, act);
  g_host_in_prompt = 0;
@@ -25398,7 +25592,6 @@ static void host_ev_written(const char *path, const char *sha, void *ud)
  char place[WPE_PATH_RESOLVED_MAX];
  wpe_ai_loop_note_write(&g_host_loop);
  wpe_ai_taint_use(g_taint_host);
- wpe_ai_taint_act(NULL);                  /* a y for the engine's command was for the files as they were */
  if (!host_write_place(f, HOST_TOOL_WRITE, path, place, sizeof place)) {
   host_say_unplaced_edit(f, path);
   return;
@@ -25438,7 +25631,8 @@ static void host_ev_denied_written(const char *path, int by_user, void *ud)
 
 static const wpe_host_events g_host_ev = {
  host_ev_text, host_ev_tool, host_ev_file, host_ev_notice, host_ev_result,
- host_ev_permission, host_ev_written, host_ev_denied_written, host_ev_call
+ host_ev_permission, host_ev_written, host_ev_denied_written, host_ev_call,
+ host_ev_tool_id, host_ev_tool_result
 };
 
 /* The files the built-in engine is given as the project's instructions, in order: the editor's own,

@@ -32,6 +32,8 @@ ENGINE = textwrap.dedent('''\
             "subtype": "can_use_tool", "tool_name": tool, "input": given, "tool_use_id": "t%%d" %% n}})
         with open("answers.txt", "a") as fh:
             fh.write(sys.stdin.readline())
+        emit({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t%%d" %% n, "content": "ok"}]}})
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "ENGINE DONE"}]}})
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
     sys.stdin.readline()
@@ -105,3 +107,65 @@ def test_the_engines_bash_is_asked_once_after_a_read(tmp_path, monkeypatch, name
 def test_with_no_sandbox_the_engines_bash_asks_after_a_read(tmp_path, monkeypatch, report):
     asked, answers = _engine_run(tmp_path, monkeypatch, [READ, LS], report, "none")
     assert len(asked) == 1 and answers.count('"behavior":"allow"') == 2, (asked, answers)
+
+
+# An engine that reports and asks in the orders a real one does, with a result only where the steps say so.
+ORDER_ENGINE = textwrap.dedent('''\
+    import sys, json
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    def use(n, c):
+        return {"type": "tool_use", "id": "t%d" % n, "name": "Bash", "input": {"command": c}}
+    def report(*u): emit({"type": "assistant", "message": {"content": list(u)}})
+    def ask(n, c):
+        emit({"type": "control_request", "request_id": "r%d" % n, "request": {"subtype": "can_use_tool",
+              "tool_name": "Bash", "input": {"command": c}, "tool_use_id": "t%d" % n}})
+        sys.stdin.readline()
+    def result(n):
+        emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t%d" % n, "content": "ok"}]}})
+    def text(t): emit({"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}})
+    sys.stdin.readline()
+    emit({"type": "system", "subtype": "init", "session_id": "m"})
+    STEPS
+    text("ENGINE DONE")
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+    sys.stdin.readline()
+''')
+# steps, the questions owed: a command's output is a read when its own result arrives, and not before.
+ORDERS = {
+    "report, ask": ("report(use(1,'ls')); ask(1,'ls'); result(1)", 0),
+    "two reported in one message, then both asked": ("report(use(1,'ls'), use(2,'pwd')); ask(1,'ls'); ask(2,'pwd')", 0),
+    "two reported in two messages, then both asked": ("report(use(1,'ls')); report(use(2,'pwd')); ask(1,'ls'); ask(2,'pwd')", 0),
+    "reported, some text, asked": ("report(use(1,'ls')); text('so'); ask(1,'ls')", 0),
+    "the first's result, then the second asked": ("report(use(1,'ls')); ask(1,'ls'); result(1); report(use(2,'pwd')); ask(2,'pwd')", 1),
+    "two reported, the first's result, then the second asked": (
+        "report(use(1,'ls'), use(2,'pwd')); ask(1,'ls'); result(1); ask(2,'pwd')", 1),
+    "only reported, its result, then another asked": ("report(use(1,'cat notes.txt')); result(1); report(use(2,'curl x')); ask(2,'curl x')", 1),
+    "the same words reported twice, asked once": ("report(use(1,'ls')); result(1); report(use(2,'ls')); ask(2,'ls')", 1),
+}
+
+
+# @scenario SC-ai-sandbox-taint-40
+@pytest.mark.parametrize("name", list(ORDERS))
+def test_an_engines_bash_output_is_read_at_its_own_result(tmp_path, name):
+    (tmp_path / "notes.txt").write_text("x\n")
+    mock = tmp_path / "engine.py"
+    mock.write_text(ORDER_ENGINE.replace("STEPS", ORDERS[name][0]))
+    trace = tmp_path / "h.trace"
+    env = _perm_env(tmp_path, mock, trace, policy="auto")
+    env.update({"XWPE_AI_CONTAIN_FORCE": "none", "XWPE_TEST_SEAMS": "1"})
+    asked, keys = 0, ["y", "Y"] * 3
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n", filename="t.c", env_extra=env) as s:
+        s._drain(0.5)
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key("go"); s.key("\r", delay=0.8)
+        for _ in range(60):
+            s._drain(0.4)
+            t = trace.read_text() if trace.exists() else ""
+            if t.count("taint asks") > asked:
+                asked += 1
+                s.key(keys.pop(0), delay=1.2)
+            elif "ENGINE DONE" in "\n".join(s.display()):
+                break
+        assert wait_screen(s, "ENGINE DONE", tmo=20), "the engine never finished:\n" + "\n".join(s.display())
+    assert asked == ORDERS[name][1], "%s: %d question(s), wanted %d" % (name, asked, ORDERS[name][1])
