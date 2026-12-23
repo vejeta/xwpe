@@ -150,7 +150,6 @@ check() {
 
   for n in $(grep -E '^#define +[A-Za-z_0-9]+ +"[A-Z_][A-Z0-9_]*=' "$f" | sed -E 's/^#define +([A-Za-z_0-9]+) +"([A-Z_][A-Z0-9_]*)=.*/\1:\2/'); do
     def=${n%%:*}; var=${n#*:}
-    case $def in CONTAIN_OLLAMA_BASE_FMT|CONTAIN_OLLAMA_KEY) continue ;; esac
     case $built in *\"$var\"*) continue ;; esac
     ok=0
     for t in $reg; do names "$f" "$t" | grep -qx "$var" && ok=1; done

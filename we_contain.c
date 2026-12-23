@@ -15471,9 +15471,13 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
 /* Variables the owner builds from something other than a fixed entry (PATH is the editor's
    without the hostile folders, HOME is the empty home, TERM is dumb, GIT_DIR and GIT_WORK_TREE
    are made from the workspace: CONTAIN_GIT_DIR_ENTRY, CONTAIN_GIT_TREE_ENTRY).  The variables of
-   the tables below are not listed here: they are read from those tables. */
+   the tables below are not listed here: they are read from those tables.
+   OPENAI_BASE_URL and OPENAI_API_KEY are built for a lane that holds the model endpoint: the base
+   is the editor's filter on 127.0.0.1 at the forwarded port (CONTAIN_OLLAMA_BASE_FMT) and the key is
+   the fixed word "local" (CONTAIN_OLLAMA_KEY), so a lane cannot point the model at another host or
+   give a real key. */
 static const char *const contain_lane_built_names[] = {
- "PATH", "HOME", "TERM", "GIT_DIR", "GIT_WORK_TREE", NULL
+ "PATH", "HOME", "TERM", "GIT_DIR", "GIT_WORK_TREE", "OPENAI_BASE_URL", "OPENAI_API_KEY", NULL
 };
 
 /* Every fixed "NAME=value" table the owner writes into a command's environment.  A table
