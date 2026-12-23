@@ -16,7 +16,7 @@ import gui_owner
 import test_screen_owner as owner
 import build_config
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
-                        wait_until)
+                        open_the_waiting_question, wait_until)
 
 ESC = "\033"
 F10 = "\033[21~"
@@ -348,6 +348,9 @@ def test_a_reply_that_arrives_between_two_keys_of_a_dialog_is_not_drawn_on_it(tm
         assert REVIEW_BOX not in _screen(w), \
             "the review box opened over the dialog:\n%s" % _screen(w)
         w.key(ESC, delay=1.0)
+        # Keys were typed since the request, so the review does not open by itself once the dialog
+        # is gone: the pane says a question waits, and Alt-A O opens it.
+        open_the_waiting_question(w, REVIEW_S)
         assert _wait_for(w, lambda: REVIEW_BOX in _screen(w), REVIEW_S), \
             "once the dialog closes the review should open:\n%s" % _screen(w)
         w.key("n", delay=0.8)

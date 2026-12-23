@@ -17,7 +17,7 @@ import test_screen_owner as owner
 import build_config
 from build_config import requires
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
-                        wait_until)
+                        open_the_waiting_question, wait_until)
 
 ESC = "\033"
 CTRL_F9 = "\033[20;5~"            # Run
@@ -266,8 +266,10 @@ def test_a_reply_that_lands_during_a_run_is_shown_when_the_run_ends(tmp_path):
         assert REVIEW_BOX not in _screen(w), \
             "the review box opened over the running program:\n%s" % _screen(w)
         assert "RUNDONE" not in _screen(w), "the program ended too early"
-        # The program ends now; the held reply may open its review.
+        # The program ends now.  A key (Ctrl-F9) was typed since the request, so the held reply's
+        # review does not open by itself: the pane says a question waits, and Alt-A O opens it.
         gate.open(1)
+        open_the_waiting_question(w, RUN_END_S)
         assert _wait_for(w, lambda: REVIEW_BOX in _screen(w), RUN_END_S), \
             "once the program has ended the review should open:\n%s" \
             % _screen(w)
