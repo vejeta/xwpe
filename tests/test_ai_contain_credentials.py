@@ -351,7 +351,9 @@ def test_the_header_says_uncontained_and_the_line_is_said_once(tmp_path):
     # notice says what is not held.
     env = _agent_env(tmp_path, reply, XWPE_AI_MOCK_DELAY_MS="4000",   # the run is still going
                      XWPE_AI_CONTAIN_FORCE="none")
-    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+    # The folder is no git repository, so the run also says what it cannot
+    # copy: a screen tall enough shows that, the header and the notice at once.
+    with WpeSession(str(tmp_path), SEED, env_extra=env, rows=50) as s:
         _run_agent(s, "first task")
         assert wait_screen(s, "[agent] task: first task", 8), \
             "the run never started:\n" + "\n".join(s.display())
