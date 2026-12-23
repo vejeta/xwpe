@@ -48,7 +48,8 @@ use|we_progn.c|2|the array e_sc_txt filled, and the start state given to the wal
 # a way to the states array except e_sc_txt, which fills the caller's own.
 getter|we_progn.c|1|e_sc_txt: fills and returns the array it is given
 getter|progr.h|1|the declaration of e_sc_txt
-getter|we_buffer.c|1|buffer_brp: the row numbers of the breakpoints
+getter|we_buffer.c|2|buffer_brp and e_buffer_margin_resize: the row numbers of the breakpoints, an int array that is the margin and no syntax state; the second gives the margin room for a command's Undo and is the one place the debugger asks for it
+getter|we_buffer.h|1|the declaration of e_buffer_margin_resize
 getter|we_number.c|1|e_number_slot: the number a field edits
 getter|we_ai_ui.c|1|ai_budget_exchanges: the message indexes where each exchange begins
 # Every line with a ## is listed: a macro that pastes names together can build
