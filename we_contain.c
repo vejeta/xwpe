@@ -5144,9 +5144,25 @@ static int contain_spelling_in_kernel_place(const char *name)
  return 0;
 }
 
-/* A PATH entry the sandbox cannot give a name to: the refusal names the entry. */
+/* A PATH entry whose name leads somewhere else than the entry does: the refusal names the entry. */
 #define CONTAIN_KEY_PATH      "PATH"
-#define CONTAIN_WHY_PATH_NAME "is a name the sandbox cannot show: another name is already laid there"
+#define CONTAIN_WHY_PATH_NAME "leads, by a name already laid in the sandbox, to another folder than it does for you"
+
+/**
+ * contain_link_laid_elsewhere - Is @spot already a laid link that leads somewhere other than @real?
+ * @v: the view; @spot: the name; @real: where the user's entry leads.
+ * Return: 1 for such a link (a real conflict), 0 when nothing is laid there or it leads to @real, or when the
+ * name is inside a link or folder laid for it (the name leads there already).
+ */
+static int contain_link_laid_elsewhere(const WpeContainView *v, const char *spot, const char *real)
+{
+ size_t i;
+
+ for (i = 0; i < v->links.n && i < v->link_targets.n; i++)
+  if (strcmp(v->links.v[i], spot) == 0 && strcmp(v->link_targets.v[i], real) != 0)
+   return 1;
+ return 0;
+}
 
 /** contain_name_has_dotdot - Does the path @name hold a ".." part? */
 static int contain_name_has_dotdot(const char *name)
@@ -5192,9 +5208,9 @@ static int contain_path_spelling_add(WpeContainView *v, const char *folder, cons
  if (contain_bound_any(v, parent))
   return 0;
  rc = contain_name_lay_link(v, spot, real);
- if (rc > 0)                         /* refused: the name is taken by another link or folder */
+ if (rc > 0 && contain_link_laid_elsewhere(v, spot, real))
   contain_host_refuse(v, folder, CONTAIN_WHY_PATH_NAME, CONTAIN_KEY_PATH);
- return rc < 0 ? -1 : 0;
+ return rc < 0 ? -1 : 0;           /* a name already laid for the same place leads there already: go on */
 }
 
 /** contain_path_folder_add - Show a PATH folder the gate allows, and what its links lead to. */

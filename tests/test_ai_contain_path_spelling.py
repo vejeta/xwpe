@@ -11,6 +11,7 @@ program reached by its real name.
 """
 import os
 import shutil
+import subprocess
 import tempfile
 
 import pytest
@@ -135,6 +136,42 @@ def test_a_path_entry_spelt_with_slashes_dots_or_dotdots_is_the_folder_it_names(
         _run_agent(s, "run it")
         assert _wait_text(s, out, "rc="), _read(tmp_path / "ai.trace")[-600:]
     assert ANSWER in _read(out) and "rc=0" in _read(out), _read(out)
+
+
+# @scenario SC-ai-contain-path-spelling-kernel
+@pytest.mark.parametrize("shape", ["pair", "pair-reversed", "same-twice", "link-inside-linked",
+                                   "pair-then-other", "other-then-pair", "dotdot-and-link"])
+def test_path_entries_that_lead_to_one_folder_run_what_the_shell_finds(tmp_path, shape):
+    """A link to a folder and a folder in it, the same entry twice, a link inside a linked folder: the names
+    lead to places the sandbox lays once, nothing is refused, and the program that runs is the one the user's
+    own shell finds on the same PATH."""
+    base = tmp_path.parent / (tmp_path.name + ".tools")
+    for name in ("real", "other"):
+        folder = base / name
+        folder.mkdir(parents=True)
+        prog = folder / TOOL
+        prog.write_text("#!/bin/sh\necho %s-answer\n" % name)
+        prog.chmod(0o755)
+    lk = base / "lk"
+    lk.mkdir()
+    os.symlink(str(base / "real"), str(lk / "bin"))
+    os.symlink(str(lk), str(base / "lk2"))
+    one, two, other = str(base / "lk2"), str(base / "lk2" / "bin"), str(base / "other")
+    entries = {"pair": [one, two], "pair-reversed": [two, one], "same-twice": [two, two],
+               "link-inside-linked": [two], "pair-then-other": [two, one, other],
+               "other-then-pair": [other, one, two],
+               "dotdot-and-link": [str(lk / "bin" / ".." / "real"), str(lk / "bin")]}[shape]
+    path = ":".join(entries)
+    shell = subprocess.run(["sh", "-c", TOOL], capture_output=True, text=True, timeout=30,
+                                    env={"PATH": path + ":/usr/bin:/bin"})
+    out = tmp_path / "ran.txt"
+    env = _agent_env(tmp_path, "TOOL run_command (%s; echo rc=$?) > %s@@TURN@@DONE ran" % (TOOL, out),
+                     PATH=_path_with(path))
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _run_agent(s, "run it")
+        assert _wait_text(s, out, "rc="), _read(tmp_path / "ai.trace")[-600:]
+    assert shell.stdout.strip() and shell.stdout.strip() in _read(out) and "rc=0" in _read(out), \
+        "the shell finds %r, the sandbox ran: %r" % (shell.stdout, _read(out))
 
 
 # @scenario SC-ai-contain-path-spelling-kernel
