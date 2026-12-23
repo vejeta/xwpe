@@ -433,12 +433,21 @@ def test_left_and_right_cut_a_chain_of_more_than_32_joined_emoji_alike(tmp_path,
     """Forty emoji joined by joiners: a place holds the first thirty-two, and
     Right from the start and Left from the end stop between the same two."""
     chain = MAN + (ZWJ + LAPTOP) * 39
-    first = MAN + (ZWJ + LAPTOP) * 31          # 32 emoji, the first place
+    # 32 clusters, the first place: a joiner is a mark of the emoji before it
+    first = MAN + (ZWJ + LAPTOP) * 31 + ZWJ
     rest = chain[len(first):]
-    right = first_row(tmp_path, chain + "x", (HOME, RIGHT, "X"), style)
-    assert right == nfd(first + "X" + rest + "x"), right
-    left = first_row(tmp_path, chain + "x", (END, LEFT, LEFT, "X"), style)
-    assert left == nfd(first + "X" + rest + "x"), left
+    # A row holds Max. Columns bytes (120 by default) and the chain is 277.
+    config = tmp_path / ".config" / "xwpe"
+    config.mkdir(parents=True)
+    (config / "xwperc").write_text("[General]\nMaxColumn : 400\n")
+    env = {"XWPE_KEYS": style, "HOME": str(tmp_path)}
+    for keys, name in (((HOME, RIGHT, "X"), "Right"), ((END, LEFT, LEFT, "X"), "Left")):
+        with WpeSession(str(tmp_path), chain + "x", env_extra=env) as w:
+            w.key(*keys, delay=0.3)
+            w.save()
+        row = _row_of_file(tmp_path)[0]
+        assert row == nfd(first + "X" + rest + "x"), \
+            "%s put the X at byte %d, not at %d" % (name, row.find(b"X"), len(first.encode()))
 
 
 # @scenario SC-cluster-steps-23
