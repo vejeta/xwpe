@@ -3528,6 +3528,7 @@ EXTRA_DIST = \
   tests/test_box_layout.py \
   tests/test_brkmatch_bounds.py \
   tests/test_bsp_start.py \
+  tests/test_lsp_missing_line.py \
   tests/test_buffer_owner.py \
   tests/test_build_long_path.py \
   tests/test_child_end_letgo.py \

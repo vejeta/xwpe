@@ -70,6 +70,8 @@ if count <= %(ends)d:
     sys.stderr.write(%(words)r + "\n")
     sys.stderr.flush()
     sys.exit(1)
+if %(closes)d:                 # a launcher that closes its error stream and lives
+    os.close(2)
 if %(noise)d:                  # more than the error pipe holds, before any answer
     sys.stderr.write("e" * (%(noise)d * 1024))
     sys.stderr.flush()
@@ -160,6 +162,9 @@ def dap_server():
 owed = {"msg": None, "left": 0, "chatter": False}
 
 def say_word():
+    if %(on_stderr)d:                    # a launcher reporting a download
+        os.write(2, b"Downloading scala3-compiler\n")
+        return
     word = json.dumps({"jsonrpc": "2.0", "method": "build/logMessage",
                        "params": {"type": 3, "message": "busy"}}).encode()
     out.write(b"Content-Length: " + str(len(word)).encode()
@@ -276,7 +281,7 @@ def _stub_pid(tmp_path):
 
 def _project(tmp_path, ends=0, words="", answers=0, launch_from=1,
              launch_s=0, chatter=0, dap=0, compile_mode=0, noise=0,
-             instant=False):
+             instant=False, on_stderr=False, closes=False):
     """The stand-ins and the project's `.bsp` file; the editor's PATH.  The
     build server ends at once, saying @words on its error stream, its first
     @ends starts.  With @answers it answers every request, the debug launch
@@ -284,7 +289,9 @@ def _project(tmp_path, ends=0, words="", answers=0, launch_from=1,
     line a second for @chatter seconds after the request and then goes
     silent.  @compile_mode 1: the compile is never answered, 2: it is
     answered after eight seconds of log lines.  @noise: kilobytes the launcher
-    writes on its error stream before anything else."""
+    writes on its error stream before anything else.  @on_stderr: its words
+    are download lines on its error stream, not log lines.  @closes: it
+    closes its error stream and keeps running."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     server = str(bindir / "fake-bsp")
@@ -297,7 +304,9 @@ def _project(tmp_path, ends=0, words="", answers=0, launch_from=1,
                                           "launch_from": launch_from,
                                           "chatter": chatter, "dap": dap,
                                           "compile": compile_mode,
-                                          "noise": noise})
+                                          "noise": noise,
+                                          "on_stderr": int(on_stderr),
+                                          "closes": int(closes)})
     _write_executable(str(bindir / "scala-cli"), FAKE_SCALA_CLI)
     if instant:
         # The launcher is gone before the editor has written its first
@@ -674,17 +683,22 @@ def test_a_scala_adapter_that_goes_quiet_after_initialize_ends_the_start(
 
 
 # @scenario SC-debug-93
+@pytest.mark.parametrize("on_stderr", [False, True],
+                         ids=["log-lines", "launcher-error-stream"])
 def test_a_build_server_that_reports_progress_is_not_taken_for_silent(
-        tmp_path):
+        tmp_path, on_stderr):
     """The build server says a log line each second for CHATTER_S seconds
-    after the debug launch and then goes quiet: the wait is counted from its
-    last word, so the launch is asked once more no sooner than the chatter
-    lasted, though the wait is shorter than that."""
+    after the debug launch and then goes quiet (or its launcher reports a
+    download on its error stream, as the first start of a Scala version
+    does): the wait is counted from the last word, so the launch is asked
+    once more no sooner than the chatter lasted, though the wait is shorter
+    than that."""
     try:
         with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
                         env_extra=_project(tmp_path, answers=1, launch_from=2,
                                            launch_s=LAUNCH_S,
-                                           chatter=CHATTER_S)) as w:
+                                           chatter=CHATTER_S,
+                                           on_stderr=on_stderr)) as w:
             w.key(CTRL_G, "r", delay=0.8)
             assert _wait_for(w, lambda: LAUNCH_REQ in _stub_log(tmp_path),
                              ASKED_S), _stub_log(tmp_path)
@@ -692,6 +706,45 @@ def test_a_build_server_that_reports_progress_is_not_taken_for_silent(
             assert _wait_for(w, lambda: ASKING_SEEN in _screen(w), ASKED_S), \
                 "the launch should be asked once more:\n%s" % _screen(w)
             assert w.alive(), "the editor ended"
+    finally:
+        _end_the_stub(tmp_path)
+
+
+READS_PER_S_MAX = 200     # a waiting editor reads a few times a second
+SPIN_SAMPLE_S = 4
+
+
+def _reads_of(pid):
+    """read(2) calls the process has made, from /proc, or None."""
+    try:
+        with open("/proc/%d/io" % pid) as fh:
+            fields = dict(line.split(": ") for line in fh.read().splitlines())
+        return int(fields["syscr"])
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+# @scenario SC-debug-93
+def test_a_launcher_that_closes_its_error_stream_is_not_read_in_a_loop(
+        tmp_path):
+    """The launcher closes its error stream and keeps running, silent: an
+    ended stream is always readable, and the editor stops watching it, so
+    it does not read it thousands of times a second while it waits."""
+    if _reads_of(os.getpid()) is None:
+        pytest.skip("no /proc/<pid>/io on this system")
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=_project(tmp_path, answers=1, launch_from=99,
+                                           launch_s=SLOW_LAUNCH_S,
+                                           closes=True)) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: LAUNCH_REQ in _stub_log(tmp_path),
+                             ASKED_S), _stub_log(tmp_path)
+            before = _reads_of(w.proc.pid)
+            w._drain(SPIN_SAMPLE_S)
+            after = _reads_of(w.proc.pid)
+            assert after - before < READS_PER_S_MAX * SPIN_SAMPLE_S, \
+                "%d reads in %d s" % (after - before, SPIN_SAMPLE_S)
     finally:
         _end_the_stub(tmp_path)
 
