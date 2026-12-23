@@ -1021,6 +1021,41 @@
    "layer": "ncurses",
    "test": "tests/test_host_git.py::test_a_row_that_gives_no_environment_gets_the_owners_and_no_copy_of_the_machines",
    "status": "new"
+  },
+  {
+   "id": "SC-harness-premise-1",
+   "requirement": "A row asks the editor where its run folder is and reads its refusal",
+   "layer": "ncurses",
+   "test": "tests/test_premise.py",
+   "status": "new"
+  },
+  {
+   "id": "SC-harness-premise-2",
+   "requirement": "A premise the editor decides skips with the editor's own line",
+   "layer": "ncurses",
+   "test": "tests/test_premise.py::test_a_premise_that_holds_skips_nothing_and_one_that_does_not_skips_with_the_editors_line",
+   "status": "new"
+  },
+  {
+   "id": "SC-harness-wait-hold-for",
+   "requirement": "A hold of a stopped process is the owner's, scaled and cut in turns",
+   "layer": "ncurses",
+   "test": "tests/test_wait_owner.py::test_a_hold_lasts_its_seconds_times_the_scale_in_turns_the_budget_can_cut",
+   "status": "new"
+  },
+  {
+   "id": "SC-harness-wait-start-lines-hard",
+   "requirement": "A start line has no allowance in the wait check",
+   "layer": "ncurses",
+   "test": "tests/test_wait_owner.py::test_a_start_line_has_no_allowance_in_the_wait_check",
+   "status": "new"
+  },
+  {
+   "id": "SC-rows-observe-c2-6",
+   "requirement": "A box whose title is half painted is named, with the screen",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_readers.py::test_a_box_whose_title_is_half_painted_says_so_with_the_screen",
+   "status": "new"
   }
  ]
 }
