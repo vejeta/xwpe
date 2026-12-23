@@ -107,7 +107,7 @@ def test_a_program_writing_between_is_asked_about(xwpe):
     plain = xwpe.screenshot()
     with open(xwpe.srcfile, "w") as fh:
         fh.write("outside\n")
-    xwpe.save(wait_write=False)        # the question comes, nothing is written
+    xwpe.save(lands=False)        # the question comes, nothing is written
     wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) > QUESTION_PIXELS,
              "the question about the file another program wrote", ANSWER_S)
     xwpe.key("Escape")
