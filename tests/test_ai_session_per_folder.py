@@ -802,6 +802,35 @@ def test_a_line_typed_after_the_chats_window_was_saved_elsewhere_goes_to_the_fol
     assert ASK_B in asked, "the follow-up did not carry B's talk: " + asked[-400:]
 
 
+@pytest.mark.parametrize("how", ["erased", "esc"])
+# @scenario SC-ai-session-26
+def test_a_queued_question_starts_when_the_waited_for_line_is_erased_or_the_chat_left(tmp_path, how):
+    a, b = _two_folders(tmp_path)
+    srv = Stand([Held([_chunk({"content": "working\n"})]), text_turn(ANSWER_B)])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            _agent(s, GOAL_A)
+            assert wait_until(s, srv.seen.is_set, POLL_S), "the run never asked the server"
+            _chat_in_other_folder(s, ASK_B)              # B's question waits behind the run
+            s.key(F6, delay=0.6)                         # back in A's window
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)                        # the chat is about A
+            s.key("HALF", delay=0.4)                     # half typed
+            srv.release.set()                            # the run ends: B's question would start
+            assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S)
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)                        # the pane again, its line still there
+            if how == "erased":
+                s.key("\x7f\x7f\x7f\x7f", delay=0.6)     # four Backspaces: nothing else
+            else:
+                s.key("\x1b", delay=0.6)                 # Esc: leave the chat
+            assert wait_until(s, _kept(tmp_path, b, ANSWER_B), POLL_S), \
+                "B's question never started:\n" + "\n".join(s.display()) + repr(_sessions(tmp_path))
+    finally:
+        srv.stop()
+
+
 # @scenario SC-ai-session-25
 def test_a_line_typed_after_the_chats_window_was_closed_goes_to_the_folder_the_chat_named(tmp_path):
     """The chat is asked from B's window, which is then closed; C's file is open in another window and may take its

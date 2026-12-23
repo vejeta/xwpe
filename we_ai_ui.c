@@ -2358,12 +2358,18 @@ static void ai_input_layout(FENSTER *wf)
  * @wf: the pane.
  *
  * Every change to the input ends here, so what the user sees is always the
- * text that Enter would send.
+ * text that Enter would send.  An input that became empty (sent, erased, cut)
+ * is also the moment a question that waited for the line may start.
  */
+static void ai_queue_run_when_row_is_free(void);
+static int g_ai_row_sending;           /* the row was emptied by sending its line (ai_chat_send_input) */
+
 static void ai_input_render(FENSTER *wf)
 {
  ai_input_layout(wf);
  ai_pane_paint(wf);
+ if (g_ai_input_len == 0 && !g_ai_row_sending)
+  ai_queue_run_when_row_is_free();
 }
 
 /**
@@ -7078,6 +7084,7 @@ static void e_ai_chat_close(void)
  ai_pane_paint(wf);
  if (g_ai_home_edt >= 0)
   e_switch_window(g_ai_home_edt, wf);
+ ai_queue_run_when_row_is_free();            /* the row is gone: no line is waited for any more */
 }
 
 /**
@@ -7383,7 +7390,9 @@ static void ai_chat_send_input(FENSTER *wf)
  if (!sb)
   return;
  ai_input_clear();
+ g_ai_row_sending = 1;                /* the row is empty because its line goes now: that line starts before a waiting question */
  ai_input_render(wf);
+ g_ai_row_sending = 0;
  e_ai_chat_send(wf, sb);
  free(sb);
 }
@@ -12431,7 +12440,8 @@ static void ai_queue_launch(void *data)
  FENSTER *f = g_ai_queue.f;
  (void)data;
  if (!g_ai_queue.pending) return;
- if (g_ai_queue.conv && g_ai_queue.conv != g_chat_conv && g_ai_input_len > 0 && e_window_is_open(g_ai_queue.cn, f)) {
+ if (g_ai_queue.conv && g_ai_queue.conv != g_chat_conv && g_ai_chat_pane && g_ai_input_len > 0 &&
+     e_window_is_open(g_ai_queue.cn, f)) {
   ai_queue_say_waits(f);                 /* a line begun under another folder: the question waits until it is sent */
   return;
  }
@@ -12461,6 +12471,18 @@ static void ai_queue_run(void)
 {
  if (!g_ai_queue.pending) return;
  wpe_paint_request(ai_queue_launch, NULL, "the queued request");
+}
+
+/**
+ * ai_queue_run_when_row_is_free - A question waited for the chat's input row: start it if nothing runs.
+ *
+ * What the user gets: a queued question that waited for a half typed line starts when the line is sent, erased, cut
+ * or the chat left, not only when some other turn ends.  A task that still runs keeps it waiting as before.
+ */
+static void ai_queue_run_when_row_is_free(void)
+{
+ if (g_ai_queue.pending && !wpe_ai_busy())
+  ai_queue_run();
 }
 
 /* Cancel whatever background op is running (user asked, or a new action starts).*/
