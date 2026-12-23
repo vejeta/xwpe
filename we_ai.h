@@ -68,6 +68,8 @@ extern char *e_ai_last_session_id;     /* session_id from the last CLI reply   *
    session id (wpe_ai_session_id_valid), else the slot is NULL, so no word of
    a file's or a program's choice ever follows --resume.  @s NULL clears. */
 void  wpe_ai_resume_id_take(char **slot, const char *s);
+/* The same for the id the tool last answered with (nothing when it gave none). */
+void  wpe_ai_resume_id_take_last(char **slot);
 
 /* How much of a tool result the model gets: a command's output and a file read
  * with read_file are both cut here, and a cut result ends with a line saying

@@ -12804,8 +12804,8 @@ void wpe_conv_save(WpeConv *c, FENSTER *f)
  int rc;
 
  if (!c) return;
- if (ws_cli_owner == c && e_ai_last_session_id && *e_ai_last_session_id)
-  wpe_ai_resume_id_take(&c->cli, e_ai_last_session_id);
+ if (ws_cli_owner == c)
+  wpe_ai_resume_id_take_last(&c->cli);
  o = ws_session_json(c);
  rc = ws_write_state_file(WS_SESSION_SUB, c->leaf, json_object_to_json_string_ext(o, JSON_C_TO_STRING_PLAIN), &wo);
  json_object_put(o);

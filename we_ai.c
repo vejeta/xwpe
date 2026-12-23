@@ -249,6 +249,19 @@ void wpe_ai_resume_id_take(char **slot, const char *s)
  *slot = ai_strdup(s);
 }
 
+/**
+ * wpe_ai_resume_id_take_last - Keep the session id the command line tool last answered with.
+ * @slot: where it is kept (a conversation's).
+ *
+ * What the user gets: a conversation goes on in the session the tool gave it, through the one setter, so what stands
+ * after --resume is an id or nothing; a turn that gave none leaves the slot as it was.
+ */
+void wpe_ai_resume_id_take_last(char **slot)
+{
+ if (e_ai_last_session_id && *e_ai_last_session_id)
+  wpe_ai_resume_id_take(slot, e_ai_last_session_id);
+}
+
 int wpe_ai_policy_from_name(const char *name)
 {
  if (!name)                        return WPE_AI_POLICY_ASK;
