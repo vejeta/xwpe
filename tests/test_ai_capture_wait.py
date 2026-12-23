@@ -626,7 +626,7 @@ def test_a_command_that_ended_before_its_limit_keeps_its_status_when_its_look_is
 
 
 HOST_STUB = "import sys\nsys.exit(0)\n"          # an engine that is gone as soon as it starts
-HOST_ENDED = "session ended"
+HOST_ENDED = "ended at its start with no word of its own"      # what ends the session of such an engine
 
 
 # @scenario SC-ai-capture-wait-18
@@ -651,7 +651,7 @@ def test_a_hosted_engine_that_exits_while_the_checkpoint_is_held_ends_the_sessio
         gui_owner.family_started(trace, gui_owner.CHECKPOINT_BOX, 60)
         s._drain(2.0)                               # the engine is gone long before git is let go
         standin.release()
-        assert wait_until(s, lambda: HOST_ENDED in " ".join(_screen(s).split()), 60, what="the end notice"), _screen(s)
+        _pane_says(s, HOST_ENDED)
         assert s.alive(), "the editor ended"
 
 
