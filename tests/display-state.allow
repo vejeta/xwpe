@@ -13,7 +13,7 @@ tests/test_display_state.py D1 2 the guard rows press around the door on purpose
 tests/test_display_state.py D2 3 the guard rows press around the door on purpose, and one starts a server to end it
 tests/test_display_state.py D4 1 the guard rows press around the door on purpose, and one starts a server to end it
 tests/test_gui_owner.py D1 2 sends or names the sender itself, to move onto the door
-tests/test_gui_owner.py D4 2 starts a display of its own or the suite's, counted
+tests/test_gui_owner.py D4 5 starts a display of its own or the suite's, counted (three of them with a stand-in Xvfb that answers the display 0 to every server)
 tests/test_harness_verdicts.py D1 1 names the tool in a list of missing tools, sends nothing
 tests/wayland/conftest.py D1 1 REQUIRED_BINS names the tool for the layer gate, sends nothing
 tests/wayland/test_child_end_letgo_display.py D4 2 starts a display of its own or the suite's, counted

@@ -2790,6 +2790,92 @@ def test_the_owner_starts_an_x_server_and_a_compositor_it_registers(
     assert env["DISPLAY"] == display.name
 
 
+# A stand-in for the Xvfb of XQuartz: it writes its words to a log and tells
+# whoever asks with -displayfd that it serves the display 0, whatever it was
+# given and whatever else is running; it then waits to be ended.
+ZERO_XVFB = """#!%(python)s
+import os
+import signal
+import sys
+
+with open(%(log)r, "a") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\\n")
+if "-displayfd" in sys.argv:
+    os.write(int(sys.argv[sys.argv.index("-displayfd") + 1]), b"0\\n")
+signal.pause()
+"""
+
+
+def plant_zero_xvfb(monkeypatch, tmp_path):
+    """Put the stand-in first on PATH; return the file its words go to."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    log = tmp_path / "xvfb-words.log"
+    stand_in = folder / "Xvfb"
+    stand_in.write_text(ZERO_XVFB % {"python": sys.executable, "log": str(log)})
+    stand_in.chmod(0o755)
+    monkeypatch.setenv("PATH", "%s:%s" % (folder, os.environ["PATH"]))
+    return log
+
+
+# @scenario SC-harness-owner-91
+def test_two_servers_that_each_answer_display_zero_get_numbers_of_their_own(
+        current_owner, tmp_path, request, monkeypatch):
+    """XQuartz's Xvfb answers ":0" to -displayfd for every server, and the end
+    of the second removed the socket of the first.  With the owner giving the
+    numbers, each server is started on a number the owner chose and the name
+    it answers is not believed."""
+    log = plant_zero_xvfb(monkeypatch, tmp_path)
+    monkeypatch.setenv(gui_owner.X_NUMBERED_VARIABLE, "1")
+    first = gui_owner.start_x_server(current_owner, request, str(tmp_path), noreset=False)
+    second = gui_owner.start_x_server(current_owner, request, str(tmp_path), noreset=False)
+    assert first.name != ":0" and second.name != ":0"
+    assert first.name != second.name
+    asked = [line.split()[0] for line in log.read_text().splitlines()]
+    assert asked == [first.name, second.name]
+    assert current_owner.x_display(first.name) is first
+    assert current_owner.x_display(second.name) is second
+
+
+# @scenario SC-harness-owner-91
+def test_a_host_whose_xvfb_picks_its_number_is_asked_for_it(
+        current_owner, tmp_path, request, monkeypatch):
+    """Where the numbers are not the owner's (Linux), the server is not given
+    one: it names its own on the pipe, as before."""
+    log = plant_zero_xvfb(monkeypatch, tmp_path)
+    monkeypatch.delenv(gui_owner.X_NUMBERED_VARIABLE, raising=False)
+    monkeypatch.setattr(gui_owner.sys, "platform", "linux")
+    display = gui_owner.start_x_server(current_owner, request, str(tmp_path), noreset=False)
+    assert display.name == ":0"
+    assert log.read_text().split()[0] == "-displayfd"
+
+
+# @scenario SC-harness-owner-91
+def test_macos_gives_the_numbers_whatever_a_row_says(monkeypatch):
+    monkeypatch.delenv(gui_owner.X_NUMBERED_VARIABLE, raising=False)
+    monkeypatch.setattr(gui_owner.sys, "platform", "darwin")
+    assert gui_owner.x_servers_are_numbered()
+    monkeypatch.setattr(gui_owner.sys, "platform", "linux")
+    assert not gui_owner.x_servers_are_numbered()
+    monkeypatch.setenv(gui_owner.X_NUMBERED_VARIABLE, "1")
+    assert gui_owner.x_servers_are_numbered()
+
+
+# @scenario SC-harness-owner-91
+def test_a_number_with_a_socket_a_lock_or_an_owner_is_not_free(monkeypatch, tmp_path):
+    sockets = tmp_path / "sockets"
+    sockets.mkdir()
+    monkeypatch.setattr(gui_owner, "X_SOCKET_DIR", str(sockets))
+    monkeypatch.setattr(gui_owner.os, "getpid", lambda: gui_owner.X_NUMBER_SPAN)
+    first = gui_owner.X_NUMBER_FIRST
+    assert gui_owner.free_display_number([]) == first
+    assert gui_owner.free_display_number([":%d" % first]) == first + 1
+    (sockets / ("X%d" % first)).write_text("")
+    assert gui_owner.free_display_number([]) == first + 1
+    assert gui_owner.free_display_number([], skip=1) == first + 1
+    assert gui_owner.free_display_number([], skip=2) == first + 2
+
+
 # @scenario SC-harness-owner-91
 def test_a_server_that_takes_the_display_zero_is_ready(request):
     """The display handshake reads the display's name, so the display 0 is a

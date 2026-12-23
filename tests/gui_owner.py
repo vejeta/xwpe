@@ -213,6 +213,14 @@ SCREEN = "1024x768x24"
 SERVER_START_S = 20.0
 # The Xvfb option that keeps the server's state when its last client leaves.
 X_SERVER_NORESET = "-noreset"
+# Where the owner gives each X server its number (macOS, or a row that sets the
+# variable to 1): the numbers it tries, how many starts it makes before it
+# gives up, and the folder where a server keeps its socket.
+X_NUMBERED_VARIABLE = "XWPE_TEST_X_NUMBERED"
+X_NUMBER_FIRST = 100
+X_NUMBER_SPAN = 400
+X_NUMBER_TRIES = 8
+X_SOCKET_DIR = "/tmp/.X11-unix"
 COMPOSITOR_START_S = 20.0
 # The longest the keyboard layout may take to compile and load into a server,
 # and the folder (below the owner's tool folder) it is written to.
@@ -2697,6 +2705,10 @@ class Owner:
         if display.runtime_dir in self._runtime_dirs:
             self._runtime_dirs.remove(display.runtime_dir)
             self._group.remove_folder(display.runtime_dir)
+
+    def x_display_names(self):
+        """The names of the X displays this owner started and holds."""
+        return list(self._x_displays)
 
     def x_display(self, display):
         """The XDisplay this owner started for display (object or name).
@@ -5491,26 +5503,107 @@ def start_x_server(owner, request, log_dir, screen=SCREEN, noreset=True):
     every call between two rows costs a reset, and an editor that connects at
     that moment is refused, which a look for its window (a client that comes
     and goes) brings about.  Only a row about such a server passes False."""
-    read_fd, write_fd = os.pipe()
     reset_args = [X_SERVER_NORESET] if noreset else []
+    server, name = start_xvfb(owner, request, log_dir, "Xvfb of the test run",
+                              ["-screen", "0", screen, "-nolisten", "tcp"] + reset_args)
+    if noreset:
+        load_keyboard_layout(owner, name)
+    return owner.register_x_display(name, server, typed_layout=noreset)
+
+
+def x_servers_are_numbered():
+    """Does the owner give each Xvfb its display number, instead of asking it
+    for one?
+
+    On macOS it does: XQuartz's Xvfb answers ":0" to -displayfd whatever other
+    servers hold, so every server of a run took the display 0, and the end of
+    the second one removed the first one's socket (443 of 464 rows of the
+    session of 2026-12-11).  A Linux Xvfb picks a free number itself, so there
+    the owner asks.  A row sets X_NUMBERED_VARIABLE to 1 to run the numbered
+    start on any host."""
+    return sys.platform == "darwin" or os.environ.get(X_NUMBERED_VARIABLE) == "1"
+
+
+def free_display_number(taken, skip=0):
+    """A display number no server holds: no socket and no lock of its own
+    under /tmp, and not in @taken (the names this owner started).
+
+    The search starts at a place that depends on the process, and on @skip,
+    so two runs on one machine rarely ask for the same number at once; when
+    they do, the server that came second ends and the caller asks again."""
+    for step in range(X_NUMBER_SPAN):
+        number = X_NUMBER_FIRST + (os.getpid() + skip + step) % X_NUMBER_SPAN
+        if ":%d" % number in taken:
+            continue
+        if os.path.exists(os.path.join(X_SOCKET_DIR, "X%d" % number)):
+            continue
+        if os.path.exists("/tmp/.X%d-lock" % number):
+            continue
+        return number
+    raise OwnerRefused("no free display number from %d to %d" % (
+        X_NUMBER_FIRST, X_NUMBER_FIRST + X_NUMBER_SPAN - 1))
+
+
+def _numbered_server_ready(server, read_fd, chunks, name):
+    """"ready" once the server has said it listens (any number: the number it
+    names is not believed), "gone" when it ended instead, else None."""
+    if _display_name(read_fd, chunks) is not None:
+        return "ready"
+    if os.path.exists(os.path.join(X_SOCKET_DIR, "X%s" % name[1:])):
+        return "ready"
+    if not server.running():
+        return "gone"
+    return None
+
+
+def start_xvfb(owner, request, log_dir, label, args):
+    """Start one Xvfb with @args after its display argument; return the owned
+    process and the display name it serves.
+
+    Where the owner asks the server for a number (Linux), the server names it
+    on the pipe once it listens.  Where the owner gives the number
+    (x_servers_are_numbered), the server is started on it and the answer is
+    only the signal that it listens, so a server that answers ":0" to every
+    call is never taken for two at one display.  A server that cannot take
+    its number (another run took it first) is replaced by one on the next."""
+    if not x_servers_are_numbered():
+        return _start_xvfb_asked(owner, request, log_dir, label, args, None)
+    for skip in range(X_NUMBER_TRIES):
+        number = free_display_number(owner.x_display_names(), skip)
+        server, name = _start_xvfb_asked(owner, request, log_dir, label, args, number)
+        if name is not None:
+            return server, name
+    raise OwnerRefused("no Xvfb took a display number in %d tries" % X_NUMBER_TRIES)
+
+
+def _start_xvfb_asked(owner, request, log_dir, label, args, number):
+    """One start of Xvfb, on @number or, when it is None, on the number the
+    server picks.  Return (server, name), or (server, None) when a numbered
+    server ended before it listened."""
+    read_fd, write_fd = os.pipe()
+    argv = ["Xvfb"] + ([":%d" % number] if number is not None else []) + \
+           ["-displayfd", str(write_fd)] + args
     try:
-        server = owner.start_service(
-            ["Xvfb", "-displayfd", str(write_fd), "-screen", "0", screen,
-             "-nolisten", "tcp"] + reset_args,
-            "Xvfb of the test run", log_dir, log_dir, kind="server",
-            request=request, pass_fds=(write_fd,))
+        server = owner.start_service(argv, label, log_dir, log_dir, kind="server",
+                                     request=request, pass_fds=(write_fd,))
     finally:
         os.close(write_fd)
     chunks = []
     try:
-        name = wait_for(lambda: _display_name(read_fd, chunks),
-                        "Xvfb to print its display number", SERVER_START_S,
-                        state_fn=server.log_text)
+        if number is None:
+            name = wait_for(lambda: _display_name(read_fd, chunks),
+                            "Xvfb to print its display number", SERVER_START_S,
+                            state_fn=server.log_text)
+            return server, name
+        name = ":%d" % number
+        state = wait_for(lambda: _numbered_server_ready(server, read_fd, chunks, name),
+                         "Xvfb to listen on %s" % name, SERVER_START_S,
+                         state_fn=server.log_text)
     finally:
         os.close(read_fd)
-    if noreset:
-        load_keyboard_layout(owner, name)
-    return owner.register_x_display(name, server, typed_layout=noreset)
+    if state == "gone":
+        return server, None
+    return server, name
 
 
 def keyboard_layout_folder(owner):

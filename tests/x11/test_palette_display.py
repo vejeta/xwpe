@@ -15,7 +15,6 @@ colours the screen happens to show.
 """
 import os
 import re
-import select
 import sys
 import time
 
@@ -84,7 +83,6 @@ GEOMETRY_LINE = re.compile(r"Geometry:\s*(\d+)x(\d+)")
 # them, far below the whole window.
 KEYSTROKE_MAX_BYTES = 64 * 1024
 # Bounds of the waits, before XWPE_TEST_WAIT_SCALE.
-SERVER_START_S = 15.0
 WINDOW_S = 20.0
 FRAME_S = 20.0
 CLIENT_S = 15.0
@@ -92,42 +90,11 @@ CLIENT_S = 15.0
 FRAME_QUIET_S = 1.0
 
 
-def _display_name(fd, chunks):
-    """The display the server named on fd, once its line is whole: ":0" for
-    the display 0.
-
-    The name and not the number, because this is a wait_for event and the
-    number 0 is false: a server that took the display 0 never looked ready
-    and the wait ran to its deadline."""
-    if not select.select([fd], [], [], 0)[0]:
-        return None
-    data = os.read(fd, 64)
-    chunks.append(data)
-    text = b"".join(chunks)
-    if not data or not text.endswith(b"\n"):
-        return None
-    return ":%d" % int(text.strip())
-
-
 def _start_8_bit_display(owner, tmp_path, request):
     """An 8-bit Xvfb of the row's own, on the display number it picks."""
-    read_fd, write_fd = os.pipe()
-    try:
-        server = owner.start_service(
-            ["Xvfb", "-displayfd", str(write_fd), "-screen", "0",
-             SCREEN_8_BIT, "-nolisten", "tcp"],
-            "8-bit Xvfb for %s" % request.node.nodeid, str(tmp_path),
-            str(tmp_path), kind="server", request=request,
-            pass_fds=(write_fd,))
-    finally:
-        os.close(write_fd)
-    chunks = []
-    try:
-        name = wait_for(lambda: _display_name(read_fd, chunks),
-                        "the 8-bit Xvfb to print its display number",
-                        SERVER_START_S, state_fn=server.log_text)
-    finally:
-        os.close(read_fd)
+    server, name = owner_api.start_xvfb(
+        owner, request, str(tmp_path), "8-bit Xvfb for %s" % request.node.nodeid,
+        ["-screen", "0", SCREEN_8_BIT, "-nolisten", "tcp"])
     return owner.register_x_display(name, server)
 
 
