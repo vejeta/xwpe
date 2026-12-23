@@ -518,8 +518,8 @@ also marks a block.
 \fICompiler\fP       C    Change the options for compilers
                     (see also \fICompiler-Options\fP)
 
-\fIDebugger\fP       D    Select the debugger (gdb, sdb, dbx)
-                    and full-screen/normal mode.
+\fIDebugger\fP       D    Select the debugger (gdb, sdb, dbx, xdb,
+                    jdb, pdb, a68g) and full-screen/normal mode.
 
 
 
@@ -2216,11 +2216,13 @@ Some systems (e.g. S400) require to link some parts of the
 .PP
 UTF\-8 terminal support via SCREENCELL buffer model and ncursesw.
 Terminal resize handling (KEY_RESIZE). Modern autotools build system.
-Compiler integration for gcc, g++, gfortran, fpc, and javac with
-error navigation (Alt\-T/Alt\-V). Debugger backends: gdb (C/C++/Fortran/Pascal)
-and jdb (Java) with pty\-based program output capture (Ctrl\-G P).
+Compiler integration for C, C++, Fortran, Pascal, Java, Scala, Go, Rust,
+Python, Perl, COBOL, Algol 68 and LaTeX with
+error navigation (Alt\-T/Alt\-V). Debugger backends: gdb (C/C++/Fortran/Pascal),
+jdb (Java), pdb (Python) and a68g (Algol 68) with pty\-based program output
+capture (Ctrl\-G P), and debug adapters for Go, Rust and Scala.
 Emacs\-compatible cursor keys (Ctrl\-P/N/F/B/A/E).
-12\-chapter Texinfo manual.
+15\-chapter Texinfo manual.
 .SH AUTHORS
 Fred Kruse <fkr@cs.tu\-berlin.de> (original author, 1991\-1997).
 .br

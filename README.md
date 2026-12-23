@@ -26,7 +26,7 @@ a **Language Server Protocol client** and a **Debug Adapter Protocol client**
 (the same protocols VS Code and Neovim use) so modern language servers and
 debuggers plug straight in &mdash; IDE navigation and a real source-level
 debugger in a few-megabyte terminal program &mdash; plus mouse support, X11
-fixes, and a 13-chapter Texinfo manual.
+fixes, and a 15-chapter Texinfo manual.
 
 <p align="center">
   <img src="screenshots/xwpe-screenshot.png" width="720" alt="xwpe 1.6.x: Cairo rendering, Unicode borders, color emoji">
@@ -169,7 +169,7 @@ Code, Neovim and Emacs DAP use). Setup and per-language notes:
 | Level | Access | Content |
 |-------|--------|---------|
 | **In-app help** | F1 | Menus, key bindings, basic usage |
-| **Texinfo manual** | `info xwpe` | 13 chapters: editor, compiling, debugging, language servers, tutorials, reference |
+| **Texinfo manual** | `info xwpe` | 15 chapters: editor, compiling, debugging, language servers, tutorials, reference |
 | **Man pages** | `man xwpe` | Command-line options |
 | **Install guides** | [docs/install/](docs/install/) | Per-platform install + build |
 | **Build from source** | [BUILDING.md](BUILDING.md) | Dependencies, `configure` flags, tests |

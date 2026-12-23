@@ -458,7 +458,7 @@
           Compiler       C    Change the options for compilers
                               (see also Compiler-Options)
           Debugger       D    Select the debugger (gdb, sdb, dbx,
-                              xdb, jdb) and mode.
+                              xdb, jdb, pdb, a68g) and mode.
 
 
 

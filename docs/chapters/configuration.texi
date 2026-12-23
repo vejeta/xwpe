@@ -375,7 +375,9 @@ Compiler path, default flags, message-string format.
 Compiler command, flags, and switches for the current project.
 See @ref{Compiler options dialog} for the full list of fields.
 @item Debugger
-Select debugger backend: gdb, sdb, or dbx.  Choose between
+Select debugger backend: gdb, sdb, dbx, xdb, jdb, pdb or a68g.  Java,
+Python, Algol 68, Go, Rust and Scala files choose theirs by themselves
+(@pxref{Debugging}).  Choose between
 full-screen and normal terminal mode.
 @item Adjust Colors
 Modify the 16-colour scheme used by the interface: the editor, the desktop,
@@ -823,8 +825,8 @@ the cells the letters take, so a folder named with accented or wide letters is
 never cut inside a letter.  The languages read before it stay.
 
 The default @file{syntax_def} shipped with xwpe includes definitions
-for C, C++, Fortran, Pascal, Java, Perl, Python, shell, Makefile,
-Algol 68 (@code{.a68}/@code{.alg}), and, for the languages debugged over
+for C, C++, Fortran, Pascal, Java, Perl, Python, COBOL
+(@code{.cob}/@code{.cbl}), @LaTeX{}, shell, Makefile, Algol 68 (@code{.a68}/@code{.alg}), and, for the languages debugged over
 DAP, Go (@code{.go}), Rust (@code{.rs}) and Scala (@code{.scala}), among
 several others.
 

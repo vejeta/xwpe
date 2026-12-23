@@ -289,7 +289,7 @@ Programming environment options.
 @item C -- Compiler
 Compiler options (path, flags, message format).
 @item D -- Debugger
-Select the debugger (gdb, sdb, or dbx).
+Select the debugger (gdb, sdb, dbx, xdb, jdb, pdb or a68g).
 @end table
 
 @subsection Window menu (@kbd{Alt-W})

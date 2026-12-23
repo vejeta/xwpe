@@ -319,14 +319,13 @@ puts elsewhere is, as before.  @xref{Folder commands}.
 @cindex language support
 
 xwpe selects the compiler automatically based on the file extension.
-The table lists the default entries; Go and Rust have entries too (see
-the note below).
+The table lists the thirteen languages that work with no configuration.
 
 @cindex no compiler entry
 @kbd{Alt-M} on a file whose extension has no entry says, for example,
 @samp{no compiler entry for .xyz; add one in Options > Compiler}.
 
-@subsection Default compilers (v1.6.3)
+@subsection Default compilers
 
 @multitable @columnfractions .12 .14 .22 .22 .30
 @headitem Language @tab Compiler @tab Extensions @tab Error format @tab Notes
@@ -355,6 +354,12 @@ the note below).
   Two source-incompatible toolchains; xwpe picks one per file from its
   dialect (see below).  ga68 (GCC front-end) compiles a native binary;
   a68g (Algol 68 Genie) interprets, with @code{--norun} for the Make check.
+@item Go @tab go @tab .go @tab @code{file:line:} @tab
+  Uses @code{go build}.  Ctrl-F9 starts the program it wrote
+  (@file{./t} for @file{t.go}).
+@item Rust @tab rustc @tab .rs @tab @code{--> file:line:col} @tab
+  Uses @code{-g}.  Cursor jumps to exact column.  Ctrl-F9 starts the
+  program it wrote (@file{./t} for @file{t.rs}).
 @item Scala @tab scalac @tab .scala @tab @code{file:line:} @tab
   Uses @code{-deprecation}.  scalac writes the class files itself, so
   there is no link step; Ctrl-F9 starts the class with @code{scala T},
@@ -370,8 +375,6 @@ configuration.  Known compatible compilers include:
 
 @itemize @bullet
 @item clang, clang++ (LLVM C/C++)
-@item rustc (Rust)
-@item go build (Go)
 @item dmd, ldc2 (D)
 @item valac (Vala)
 @item ghc (Haskell)

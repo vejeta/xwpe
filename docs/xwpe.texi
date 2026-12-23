@@ -53,7 +53,7 @@ xwpe was written by Fred Kruse in 1993, maintained by Dennis Payne from
 * Editor::                Keys, search/replace, blocks, file manager.
 * Configuration::         xwperc, syntax_def, X resources.
 * Compiling::             The F9 cycle and compiler integration.
-* Debugging::             gdb/sdb/dbx backends, breakpoints, watches.
+* Debugging::             gdb, jdb, pdb, a68g and debug adapters (Go, Rust, Scala).
 * Language servers::      LSP for Scala, C/C++, Python, Go, Rust: completion, hover, definition.
 * Projects::              Project files and multi-file builds.
 * AI assistant::          Ollama/Claude in the bottom pane: chat, edit, multi-file plan, agent.

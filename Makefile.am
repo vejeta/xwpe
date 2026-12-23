@@ -2125,6 +2125,11 @@ TESTS += tests/check-keymap.sh tests/check-keymap-docs.sh
 # cannot list in tests/check-key-docs.allow with the reason.
 TESTS += tests/check-key-docs.sh
 
+# Every language the editor compiles with no configuration has its row in the
+# README and the manual, with its extensions, and is named in the introduction
+# and the man page: tests/check-language-docs.sh reads them from we_prog.c.
+TESTS += tests/check-language-docs.sh
+
 # One owner of which numbers are text and which are keys: we_keycode.h.  Every
 # key constant lies in the key space, no key number is spelled by hand, and
 # no reader folds a key variable with a bare number a typed letter can have;
@@ -2911,6 +2916,8 @@ EXTRA_DIST = \
   docs/chapters/menus-generated.texi \
   tests/check-keymap-docs.sh \
   tests/check-key-docs.sh \
+  tests/check-language-docs.sh \
+  tests/check_language_docs.py \
   tests/check-key-docs.allow \
   tests/test_keymap_docs.py \
   docs/chapters/keys-cua-1.6.txt \

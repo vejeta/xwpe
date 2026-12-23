@@ -55,16 +55,21 @@ If you are unsure which to use, start with @command{wpe}.
 Edit multiple files simultaneously in tiled or overlapping windows.
 
 @item
-Syntax highlighting for C, C++, Fortran, Pascal, Java, Perl, Python,
-shell scripts, and other languages (configurable via @file{syntax_def}).
+Syntax highlighting for C, C++, Fortran, Pascal, Java, Scala, Go, Rust,
+Python, Perl, COBOL, Algol 68, @LaTeX{}, shell scripts, and other
+languages (configurable via @file{syntax_def}).
 
 @item
-Compile from within the editor (@kbd{Alt-M}).  Errors are parsed and the
-cursor jumps to the corresponding source line.
+Compile from within the editor (@kbd{Alt-M}), with no configuration for
+C, C++, Fortran, Pascal, Java, Scala, Go, Rust, Python, Perl, COBOL,
+Algol 68 and @LaTeX{}.  Errors are parsed and the cursor jumps to the
+corresponding source line (@pxref{Compiling}).
 
 @item
-Debug with gdb (or sdb/dbx) without leaving the editor.  Set breakpoints,
-inspect variables, step through code, and view the call stack.
+Debug without leaving the editor: C, C++, Fortran and Pascal with gdb,
+Java with jdb, Python with pdb, Algol 68 with a68g, and Go, Rust and
+Scala through their debug adapters.  Set breakpoints, inspect variables,
+step through code, and view the call stack (@pxref{Debugging}).
 
 @item
 IDE features from a real @dfn{language server} (LSP), under the @kbd{Alt-Q}
