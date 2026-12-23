@@ -1238,7 +1238,8 @@ static int wl_key_press(xkb_keycode_t code)
   xwc = keysym_to_xwpe(sym, text, length, ctrl, shift, alt, 0);
  WPE_TRACE("wayland", "kbd_key sym=0x%x u8len=%d ctrl=%d shift=%d alt=%d -> %d\n",
            (unsigned)sym, length, ctrl, shift, alt, xwc);
- wpe_wlkeys_add_held(xwc, g_wl_hold_id);
+ wpe_wlkeys_next_hold(g_wl_hold_id);
+ wpe_wlkeys_add(xwc);
  return xwc;
 }
 

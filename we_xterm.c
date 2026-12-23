@@ -1772,6 +1772,8 @@ static unsigned int  e_x_hold_keycode = 0;
 static int           e_x_hold_key = 0;
 static unsigned long e_x_hold_id = 0;
 static int           e_x_hold_down = 0;
+static int           e_x_release_pending = 0;   /* its release came; a press at the same time cancels it */
+static Time          e_x_release_time = 0;
 
 /**
  * e_x_note_key_release - Follow a key let go, for the Alt keys held.
@@ -1784,18 +1786,15 @@ static int           e_x_hold_down = 0;
  */
 static void e_x_note_key_release(XKeyEvent *ev)
 {
- XEvent next;
-
  e_x_im_note_modifier(XLookupKeysym(ev, 0), 0);
  if (!e_x_hold_down || ev->keycode != e_x_hold_keycode)
   return;
  /* Where the server does not mark its auto-repeat, a repeat is a release and
-    a press of the same key at the same time: the hold goes on. */
- if (XEventsQueued(WpeXInfo.display, QueuedAlready) > 0 &&
-     XPeekEvent(WpeXInfo.display, &next) != 0 && next.type == KeyPress &&
-     next.xkey.keycode == ev->keycode && next.xkey.time == ev->time)
-  return;
- e_x_hold_down = 0;
+    a press of the same key at the same time: the release is kept, unconfirmed,
+    and the press that follows it at the same time cancels it (the hold goes
+    on); any other press, and any other release, confirms it. */
+ e_x_release_pending = 1;
+ e_x_release_time = ev->time;
 }
 
 /**
@@ -1807,6 +1806,8 @@ static void e_x_note_key_release(XKeyEvent *ev)
  */
 static unsigned long e_x_key_hold(int key)
 {
+ /* A release that no press has confirmed or cancelled yet is not taken for
+    a release: its press, when the server repeats that way, comes next. */
  return (e_x_hold_down && key == e_x_hold_key) ? e_x_hold_id : 0;
 }
 
@@ -1821,6 +1822,16 @@ static void e_x_note_key_press(const XKeyEvent *ev, int c)
 {
  if (c == 0)
   return;
+ if (e_x_hold_down && e_x_release_pending)
+ {
+  if (ev->keycode == e_x_hold_keycode && ev->time == e_x_release_time)
+  {
+   e_x_release_pending = 0;      /* a release and a press of one time: one repeat */
+   return;
+  }
+  e_x_hold_down = 0;             /* the release was real */
+  e_x_release_pending = 0;
+ }
  if (e_x_hold_down && ev->keycode == e_x_hold_keycode)
   return;
  e_x_hold_down = 1;

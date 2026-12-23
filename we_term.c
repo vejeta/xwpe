@@ -302,6 +302,7 @@ static int e_t_type_ahead_drop(int *pasted);
 static void e_t_type_ahead_settle(void);
 static int e_t_typed_take(int *key);
 static int e_t_typed_look(int *key);
+static unsigned long e_t_key_hold(int key);
 static int e_t_paste_given_back(int state);
 int e_t_d_switch_out(int sw);
 int e_t_switch_screen(int sw);
@@ -505,6 +506,7 @@ int WpeDllInit(int *argc, char **argv)
  e_u_type_ahead_settle = e_t_type_ahead_settle;
  e_u_typed_take = e_t_typed_take;
  e_u_typed_look = e_t_typed_look;
+ e_u_key_hold = e_t_key_hold;
  e_u_paste_given_back = e_t_paste_given_back;
  e_u_s_sys_end = e_s_sys_end;
  e_u_s_sys_ini = e_s_sys_ini;
@@ -2714,6 +2716,17 @@ static int e_t_typed_kind(int decoded, int held_before, int *key)
   return WPE_TYPED_OTHER;
  *key = decoded;
  return WPE_TYPED_KEY;
+}
+
+/**
+ * e_t_key_hold - The terminal follows no release, so it cannot say what a key's hold is.
+ * @key: the editor's code of a key.
+ * Return: WPE_PAINT_NO_HOLD: the owner tells a held key by its series.
+ */
+static unsigned long e_t_key_hold(int key)
+{
+ (void)key;
+ return WPE_PAINT_NO_HOLD;
 }
 
 /**

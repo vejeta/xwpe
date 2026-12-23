@@ -20,6 +20,7 @@
    so nothing more has to be remembered about it. */
 static int *keys;
 static unsigned long *holds;      /* the hold of each key, as the display knew it when it came */
+static unsigned long next_hold;   /* the hold the next key added comes with */
 static int last_code;             /* the key last taken, and its hold */
 static unsigned long last_hold;
 static int capacity;
@@ -129,13 +130,16 @@ static void wlkeys_refuse(void)
  n_refused++;
 }
 
-void wpe_wlkeys_add(int code)
+void wpe_wlkeys_next_hold(unsigned long hold)
 {
- wpe_wlkeys_add_held(code, 0);
+ next_hold = hold;
 }
 
-void wpe_wlkeys_add_held(int code, unsigned long hold)
+void wpe_wlkeys_add(int code)
 {
+ unsigned long hold = next_hold;
+
+ next_hold = 0;
  if (code == 0)
   return;
  n_added++;

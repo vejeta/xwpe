@@ -20,6 +20,7 @@
 # one poll left in we_ai.c is the test backend's hold (ai_mock_hold_wait): it
 # blocks on the test's fifo and the end-request pipe only, with the mock
 # backend and XWPE_AI_MOCK_HOLD set.
+we_edit.o poll 1 keep e_paint_wait_input, the terminal's look at its descriptor for the next key of a held series: it never sleeps and never waits longer than the held-key pause
 we_testseam.o poll 1 keep the one hold on a fifo (wpe_test_hold_on_fifo) for the test backend and the editor's questions: the test's fifo and the end-request pipe only
 we_wlsock.o poll 1 keep the Wayland reader thread's own wait (wlsock_poll): it waits on the socket and its nudge pipe only, never the editor's loop
 we_wlsock.o write 1 keep the one byte of the reader's own pipes (wlsock_nudge): the wake pipe the loop watches and the nudge pipe the reader polls, not a child
