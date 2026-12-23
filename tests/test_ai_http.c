@@ -598,6 +598,28 @@ static void test_key_goes_clear_only_to_this_machine_or_a_private_network(void)
        && !strcmp(host, "fe80::1"), "an IPv6 host is named without brackets");
 }
 
+/** test_a_server_near_is_judged_by_the_hosts_own_judge - Near by the key's judge, never by the start of the text. */
+static void test_a_server_near_is_judged_by_the_hosts_own_judge(void)
+{
+ static const struct { const char *url; int near; } cases[] = {
+  { "http://localhost:8080/v1", 1 }, { "http://LOCALHOST:8080/v1", 1 }, { "http://127.0.0.1/v1", 1 },
+  { "http://[::1]:11434", 1 }, { "http://[fd00::5]:8080/v1", 1 }, { "http://100.70.1.2:8080/v1", 1 },
+  { "http://10.0.0.7/v1", 1 }, { "http://172.17.0.1:8089/v1", 1 }, { "http://192.168.1.20:8080/v1", 1 },
+  { "http://nas.local:8080/v1", 1 }, { "http://NAS.LOCAL/v1", 1 }, { "http://nas:8080/v1", 1 },
+  { "https://nas/v1", 1 },
+  { "http://10.example.com/v1", 0 }, { "http://api.example.com/v1", 0 }, { "https://api.openai.com/v1", 0 },
+  { "http://8.8.8.8/v1", 0 }, { "http://172.32.0.1/v1", 0 }, { "http://[2001:db8::1]/v1", 0 },
+  { "http://user@localhost/v1", 0 }, { "ftp://localhost/v1", 0 }, { "localhost:8080", 0 }, { NULL, 0 },
+ };
+ size_t i;
+ for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+  char msg[160];
+  snprintf(msg, sizeof msg, "%s is %s", cases[i].url ? cases[i].url : "(null)",
+           cases[i].near ? "near" : "far");
+  check(wpe_http_endpoint_is_near(cases[i].url) == cases[i].near, msg);
+ }
+}
+
 /* The spellings of an IPv4 address the resolver row writes: each octet in
    decimal, zero-padded decimal, octal and hex; then the address as one,
    two and three numbers; each with nothing, a trailing dot, a leading or a
@@ -1001,6 +1023,7 @@ int main(void)
 
  test_the_fragment_is_never_part_of_the_request_path();
  test_header_text_bounds();
+ test_a_server_near_is_judged_by_the_hosts_own_judge();
  test_only_a_refused_connect_is_refused();
 
  /* --- non-chunked NDJSON, pushed in two fragments (reassembly) --- */

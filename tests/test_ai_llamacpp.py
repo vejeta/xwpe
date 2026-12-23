@@ -22,6 +22,7 @@ MODEL = "qwen4-35b-a3b"
 WINDOW = 65536
 SLIDE = 100
 SLIDES = 5
+CUT_MARK = "@@CUT@@"          # a reply that starts with it is sent as cut by the output limit
 
 pytestmark = requires("enable-ai")
 
@@ -102,10 +103,13 @@ class Llama(threading.Thread):
                     return
                 i = len(outer.bodies) - outer.exceeded - 1
                 text = outer.replies[min(i, len(outer.replies) - 1)]
+                reason = "stop"
+                if isinstance(text, str) and text.startswith(CUT_MARK):      # a reply the output limit cut
+                    text, reason = text[len(CUT_MARK):], "length"
                 deltas = text if isinstance(text, list) else [{"content": text}]
                 body = "".join("data: %s\n\n" % json.dumps({"choices": [{"delta": d}]}) for d in deltas)
-                body += 'data: {"choices":[{"delta":{},"finish_reason":"stop"}],' \
-                        '"usage":{"prompt_tokens":120,"completion_tokens":12}}\n\ndata: [DONE]\n\n'
+                body += 'data: {"choices":[{"delta":{},"finish_reason":"%s"}],' \
+                        '"usage":{"prompt_tokens":120,"completion_tokens":12}}\n\ndata: [DONE]\n\n' % reason
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
@@ -315,6 +319,25 @@ def test_a_window_that_leaves_the_task_a_little_room_is_not_refused_before_a_req
     """The full answer room is not kept as soon as one token is left for the input: every larger window works."""
     trace, _ = _run_agent(tmp_path, server(entry=_meta_entry(window)))
     assert "agent refuse" not in trace and "agent end reason=done" in trace, trace
+
+
+# @scenario SC-ai-agent-150
+@pytest.mark.parametrize("window", [8192, 9216])
+def test_a_cut_answer_is_not_asked_again_for_a_room_that_cannot_grow(tmp_path, server, window):
+    """The answer room of a small window is half of what it leaves: asking again "with more room" would give the
+    same room and cut the answer again, so the run says it was cut at once."""
+    srv = server(entry=_meta_entry(window), replies=[CUT_MARK + "part of a long answer", "DONE after"])
+    trace, pane = _run_agent(tmp_path, srv)
+    assert len(srv.bodies) == 1, len(srv.bodies)
+    assert "retry=none" in trace and "agent end reason=cut" in trace, trace
+
+
+# @scenario SC-ai-agent-150
+def test_a_cut_answer_in_a_large_window_is_asked_again_with_more_room(tmp_path, server):
+    """Guard."""
+    srv = server(replies=[CUT_MARK + "part of a long answer", "DONE after"])
+    trace, _ = _run_agent(tmp_path, srv)
+    assert len(srv.bodies) == 2 and "agent end reason=done" in trace, trace
 
 
 # @scenario SC-ai-agent-150

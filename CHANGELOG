@@ -216,8 +216,11 @@ Bugs fixed in 1.6.x:
   folded as before and not refused at once; and when a task cannot fit, the
   line names what holds the window: your own AIContextTokens when that is
   the smaller, llama-server's `-c` for llama.cpp, else the server's context
-  size.  A provider that is not on your machine or network is asked once a
-  session, a server of your own at every task.
+  size.  A provider that is not on your machine or network (a name with no
+  dot, .local, a private or Tailscale address count as near) is asked once a
+  session, and again while it has said nothing; a server of your own at every
+  task.  A cut answer in a small window is not asked again for a room that
+  cannot grow.
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.

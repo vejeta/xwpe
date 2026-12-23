@@ -294,6 +294,21 @@ int wpe_http_endpoint_may_carry_key(const char *url, char *host, size_t hostsz)
  return keynet_name_private(h);
 }
 
+int wpe_http_endpoint_is_near(const char *url)
+{
+ char h[KEYNET_HOST_MAX];
+ unsigned char addr[sizeof(struct in6_addr)];
+ unsigned long quad;
+ int https;
+ if (!url) return 0;
+ https = !strncmp(url, "https://", 8);
+ if (!https && strncmp(url, "http://", 7)) return 0;
+ if (keynet_split_host(url + (https ? 8 : 7), https, h, sizeof h) != 0) return 0;
+ if (keynet_v4_dotted_quad(h, &quad)) return keynet_v4_private(quad);
+ if (inet_pton(AF_INET6, h, addr) == 1) return keynet_v6_private(addr);
+ return keynet_name_private(h) || !strchr(h, '.');       /* a name with no dot is a name of a network of one's own */
+}
+
 static void ai_http_seterr(char *buf, size_t sz, const char *msg)
 {
  if (buf && sz) { strncpy(buf, msg, sz - 1); buf[sz - 1] = '\0'; }

@@ -2359,47 +2359,6 @@ static const char *ai_profile_server(void)
 }
 
 /**
- * ai_host_starts - Does the host that is @n bytes at @h start with @prefix?
- */
-static int ai_host_starts(const char *h, size_t n, const char *prefix)
-{
- size_t pl = strlen(prefix);
- return n >= pl && !strncmp(h, prefix, pl);
-}
-
-/**
- * ai_endpoint_is_local - Is the server at @url on this machine or on a private network?
- * @url: the address as the settings hold it.
- *
- * A server of one's own may be started again with another size, so it is asked at each task; a provider
- * out in the world is asked once a session.  The name is judged as written: loopback, localhost, the
- * private IPv4 ranges (10/8, 172.16/12, 192.168/16) and link-local 169.254/16.
- * Return: 1 when it is.
- */
-static int ai_endpoint_is_local(const char *url)
-{
- const char *h = strstr(url, "://");
- size_t n;
- h = h ? h + 3 : url;
- if (*h == '[') {
-  h++;
-  n = strcspn(h, "]");
- } else {
-  n = strcspn(h, ":/");
- }
- if (n == 9 && !strncmp(h, "localhost", n)) return 1;
- if (n == 3 && !strncmp(h, "::1", n)) return 1;
- if (ai_host_starts(h, n, "127.") || ai_host_starts(h, n, "10.") ||
-     ai_host_starts(h, n, "192.168.") || ai_host_starts(h, n, "169.254."))
-  return 1;
- if (ai_host_starts(h, n, "172.")) {
-  long second = strtol(h + strlen("172."), NULL, 10);
-  return second >= 16 && second <= 31;
- }
- return 0;
-}
-
-/**
  * ai_profile_find_at - The entry of @model on the server at @endpoint, if it was asked about.
  * Return: the entry, or NULL.
  */
@@ -3948,10 +3907,11 @@ wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, wpe_ai_profile_f
  struct json_object *b;
  int nh;
  const struct ai_profile_entry *known = ai_profile_find(model);
- if (known && (!known->openai || !ai_endpoint_is_local(known->endpoint))) {
+ if (known && (!known->openai || (known->window > 0 && !wpe_http_endpoint_is_near(known->endpoint)))) {
   done(known->window, "", ud);            /* already asked about this model */
-  return NULL;                            /* (a server of one's own, of the OpenAI shape, is asked again at
-                                             each task: it may have been started again with another size) */
+  return NULL;                            /* (a server near, of the OpenAI shape, is asked again at each task:
+                                             it may have been started again with another size; one far away
+                                             is asked once a session, and again while it has said nothing) */
  }
  if ((e_ai_backend != WPE_AI_OLLAMA && e_ai_backend != WPE_AI_OPENAI) || !*model) {
   done(0, "", ud);                        /* nothing to ask the server */
@@ -6279,10 +6239,12 @@ int wpe_ai_output_room_after_cut(int current)
 {
  int room = current > 0 ? current : e_ai_max_output;
  int most = WPE_AI_OUTPUT_MAX, next;
- if (wpe_ai_window_known() && wpe_ai_window_tokens() - WPE_AI_CTX_SAFETY < most)
-  most = wpe_ai_window_tokens() - WPE_AI_CTX_SAFETY;   /* never more than the window holds */
+ if (wpe_ai_window_known()) {           /* never more than the window gives an answer (ai_req_num_predict) */
+  most = wpe_ai_answer_room(wpe_ai_window_tokens(), most);
+  room = wpe_ai_answer_room(wpe_ai_window_tokens(), room);
+ }
  if (room >= most)
-  return 0;
+  return 0;                             /* the room cannot grow: asking again would cut it again */
  next = room > most / 2 ? most : room * 2;
  return next;
 }

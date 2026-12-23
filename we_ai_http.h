@@ -83,6 +83,12 @@ void wpe_http_hostport(char *out, size_t sz, const char *host, int port);
  * host as written, for the line that tells the user.  Returns 1 or 0. */
 int wpe_http_endpoint_may_carry_key(const char *url, char *host, size_t hostsz);
 
+/* Is the server at @url on this machine or on a network of the user's own?  The same judge of the written
+ * host as the one above (loopback, private ranges, ULA and link-local, .local, any case), for http or
+ * https, and also a name with no dot (a name of a local network).  A name is judged as written, never by
+ * what it resolves to.  A server near is asked for its window at each task; one far away once. */
+int wpe_http_endpoint_is_near(const char *url);
+
 /* The open in steps, for a caller whose event loop waits: begin starts the
  * connect, step advances it when the socket shows the events
  * wpe_http_open_events names.  Both return WPE_HTTP_OPEN_*; on FAILED errbuf
