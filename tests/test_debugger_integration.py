@@ -1990,6 +1990,7 @@ def _start_blocked_run(w):
     w.key(CTRL_G, "r", delay=0.2)
     assert _wait_for(w, lambda: "READY" in _screen(w), START_TIMEOUT_S), \
         "the program should be running and print READY:\n%s" % _screen(w)
+    _wait_for_the_pause_bar(w)
 
 
 # @scenario SC-debug-18
