@@ -72,6 +72,7 @@ we_gitwatch.o write 3 keep the ledger, a held file's copy and a restored file, i
 we_child.o wpe_fd_wait_serving 1 keep wpe_capture_serve_until, a short command whose answer the editor needs, always within its deadline
 we_contain.o wpe_fd_wait_serving 1 keep contain_lease_wait_let_go, the layer's own wait for a command the editor let go, used only when the assistant gave the layer no wait of its own (the layer's tests), bounded by the end ladder's span counted from the let-go
 we_contain.o wpe_fd_wait_for 1 keep contain_system_probed, the wait of a command for the probe that runs beside the editor (the answer is needed before the command starts): one minute at most, each step of the probe bounded already
+we_lsp.o wpe_fd_wait_for 1 keep lsp_learn_exit, the wait for the end report of a server whose output closed first: two seconds at most, with the session held by the end owner so a close asked by what the loop serves waits for it
 we_dap.o wpe_fd_wait_for 1 keep e_dap_learn_adapter_exit, the wait for the end report of an adapter whose output closed: two seconds at most
 we_ai_wait.o wpe_fd_wait_for 1 keepai_wait_turn, the wait for a command the assistant ran for itself (the user's hooks first): a predicate that ends with the run or the editor's end, a slice of one second at most
 we_ai_wait.o wpe_fd_wait_serving 1 keep ai_wait_turn, the rest of that slice when input wakes the loop and gives no key (an input that ended without a hang-up)

@@ -5278,14 +5278,13 @@ static int ws_revert_folder_open(FENSTER *f, const char *what, const char *path,
  if (!rel) return 0;
  slash = strrchr(rel, '/');
  dlen = slash ? (size_t)(slash - rel) : 0;
- if (dlen >= sizeof dir || wpe_path_copy(leaf, n, slash ? slash + 1 : rel) != 0)
+ if (WPE_FMT_WHOLE(dir, "%.*s", (int)dlen, rel) != WPE_FMT_OK || wpe_path_copy(leaf, n, slash ? slash + 1 : rel) != 0)
   return ws_revert_failed(f, what, path, WS_FOLDER_LINK);
- memcpy(dir, rel, dlen);
- dir[dlen] = '\0';
  rootfd = open(ck_rdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
  if (rootfd < 0) return ws_revert_failed(f, what, path, strerror(errno));
  *dirfd = wpe_write_folder_open(rootfd, dir);
  close(rootfd);
+ if (*dirfd < 0 && errno == ENOENT) return ws_revert_failed(f, what, path, strerror(errno));
  if (*dirfd < 0) return ws_revert_failed(f, what, path, WS_FOLDER_LINK);
  wpe_ai_test_swap_at(WS_TEST_SWAP_AFTER_REVERT_CHECK);
  return 1;

@@ -41,7 +41,7 @@ we_edit.c|e_paint_hold_watch_on_fifo|1|loop|wpe_test_hold_open|the test's releas
 we_ai_http.c|wpe_http_read|1|loop|ai_http_set_nonblocking|a socket made non-blocking when it is connected
 we_ai_egress.c|egress_fill|1|loop|egress_fd_nonblock|a tunnel's two sockets, made non-blocking when accepted and when connected, read when the loop says they are readable and only while their buffer is empty
 we_ai_egress.c|egress_read_request|1|loop|egress_fd_nonblock|the client's socket, made non-blocking when accepted, read when the loop says it is readable, up to the request limit
-we_bsp.c|e_bsp_read_now|1|loop|wpe_child_fd_private|the server's output pipe, as above
+we_bsp.c|bsp_take_output|1|loop|wpe_child_fd_private|the server's output pipe, as above; the one read of it, called by the loop's read and by the end owner's drain
 we_bsp.c|bsp_drain_said|1|loop|wpe_child_fd_private|the launcher's error pipe, the editor's end made non-blocking by the owner of children; read to its end of data, never waited on
 we_child.c|wpe_child_wake_drain|1|loop|wpe_child_fd_private|the wake pipe, both ends private and non-blocking
 we_child.c|wpe_capture_read|1|loop|wpe_child_fd_private|a captured child's output pipe, as above
@@ -55,7 +55,7 @@ we_debug.c|e_d_ga_on_answer|1|loop|e_d_set_nonblock|the debugger's output pipe, 
 we_debug.c|e_d_ga_on_errors|1|loop|e_d_set_nonblock|the debugger's error pipe, as above
 we_debug.c|e_d_ga_errors_waiting|1|loop|e_d_set_nonblock|the debugger's error pipe, as above
 we_debug.c|e_d_gm_read_now|1|loop||sets O_NONBLOCK itself and restores the flags it found
-we_lsp.c|e_lsp_poll|1|loop|wpe_child_fd_private|the server's output pipe, as above
+we_lsp.c|lsp_take_output|1|loop|wpe_child_fd_private|the server's output pipe, as above; the one read of it, called by the loop's read and by the end owner's drain
 we_lsp.c|lsp_discard_on_readable|1|loop|wpe_child_fd_private|the server's output pipe, as above
 we_prog.c|e_run_drain_pty|1|loop|wpe_child_fd_private|the run's pty master, as above
 we_prog.c|e_run_text_drain|1|loop|wpe_child_fd_private|the run's pty master, as above

@@ -11,6 +11,7 @@ tests/wayland/test_dap_adapter_end.py.
 import os
 import signal
 
+import procinfo
 from wpe_driver import ALT, WpeSession, wait_until
 from test_debugger_ends import _messages_above_status_row
 from test_signal_save import (ADAPTER_TURN_S, CTRL_G, DAP_RUST_PROG, DEBUGGER_START_S,
@@ -21,22 +22,11 @@ DIED_WORDS = "gdb ended unexpectedly"
 SAID_S = 10
 
 
-def _children_named(parent, name):
-    """The PIDs of the processes @parent started whose command is @name."""
-    found = []
-    for entry in os.listdir("/proc"):
-        if not entry.isdigit():
-            continue
-        try:
-            with open("/proc/%s/stat" % entry) as fh:
-                stat = fh.read()
-        except OSError:
-            continue
-        comm = stat[stat.find("(") + 1:stat.rfind(")")]
-        fields = stat[stat.rfind(")") + 2:].split()
-        if int(fields[1]) == parent and (comm == name or comm.startswith("python")):
-            found.append(int(entry))
-    return found
+def _children_of(parent):
+    """The PIDs of the processes @parent started and that still run: the
+    stand-in adapter, the only child the editor has here."""
+    return [pid for pid, (ppid, state) in procinfo.process_table().items()
+            if ppid == parent and state != procinfo.ZOMBIE]
 
 
 HOLDER = ("import os, time\n"
@@ -67,7 +57,7 @@ def test_an_adapter_killed_during_the_session_is_told_once(tmp_path):
         assert wait_until(w, lambda: adapter_answered(tmp_path, "configurationDone"),
                           DEBUGGER_START_S, what="the adapter to answer configurationDone",
                           turn_s=ADAPTER_TURN_S), "\n".join(w.display())
-        pids = _children_named(w.proc.pid, ADAPTER_NAME)
+        pids = _children_of(w.proc.pid)
         assert pids, "no adapter child of the editor was found"
         for pid in pids:
             os.kill(pid, signal.SIGKILL)
