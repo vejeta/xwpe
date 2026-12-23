@@ -511,3 +511,67 @@ def test_a_machine_with_no_id_removes_what_the_user_answered_and_asks_about_the_
         s.key("\r", delay=1.0)
         _wait_pane(s, "no earlier run waits for your answer")
     _open_up(tmp_path)
+
+
+def test_a_folder_in_use_is_never_offered_even_without_an_id(tmp_path):
+    """No machine id, a live editor's folder and a dead one's: /runs asks only about the dead one's.
+
+    Red before: without an id every whole record was offered, a running editor's too."""
+    _git_repo(tmp_path)
+    live = subprocess.Popen(["sleep", "600"])
+    try:
+        owner = "owner %d %d %s" % (live.pid, _start_ticks(live.pid), _boot_word())
+        name = "100-%d" % live.pid
+        _folder(tmp_path, name, _record(name, owner, "unreviewed", machine="-"))
+        _dead(tmp_path, "300-3", "unreviewed", machine="-")
+        with _session(tmp_path, more=NO_MACHINE_ID) as s:
+            _open_pane(s, "nothing is removed unless you say so")
+            s.key("/runs", delay=0.3)
+            s.key("\r", delay=1.0)
+            _wait_box(s, "Cannot tell if its editor still runs")
+            assert "300-3" in _box_words(s) and name not in _box_words(s), _box_words(s)
+            s.key("y", delay=1.0)
+            _wait_pane(s, "1 kept, 0 dropped")
+        assert name in _entries(_checkpoints(tmp_path))
+    finally:
+        live.terminate()
+        live.wait()
+        _open_up(tmp_path)
+
+
+def test_an_id_two_machines_share_is_no_id(tmp_path):
+    """The system's id reads as 32 zeros: this machine has no id, so a folder another stand-in machine wrote
+    ("-", the word of a machine with none) is told as one this machine cannot judge, never "another machine".
+
+    Red before: zeros were taken for an id, and the folder was said to be from another machine."""
+    _git_repo(tmp_path)
+    _dead(tmp_path, "100-1", "settled", machine="-")
+    with _session(tmp_path, more={"XWPE_TEST_FAULT": "procid-machine-zeros:1"}) as s:
+        _open_pane(s, "nothing is removed unless you say so")
+        text = " ".join(pane_text_with_history(s, ["from earlier runs that this machine cannot judge"]))
+        assert "from earlier runs that this machine cannot judge" in text, text
+        assert "another machine" not in text, text
+    assert _entries(_checkpoints(tmp_path)) == ["100-1"]
+    _open_up(tmp_path)
+
+
+def test_names_that_differ_only_in_the_middle_and_names_of_thousands_of_bytes_read_whole_enough(tmp_path):
+    """Two files whose paths differ only in a folder in the middle read differently in the question, and a
+    file 3,000 bytes down still shows its own name.
+
+    Red before: the names were cut at 511 bytes and shortened alike."""
+    _git_repo(tmp_path)
+    middle = "p" * 90
+    files = ["/w/" + middle + "/dirA/" + middle + "/f.c", "/w/" + middle + "/dirB/" + middle + "/f.c",
+             "/w/" + "x" * 3000 + "/leaf.c"]
+    _dead(tmp_path, "200-2", "unreviewed", files=files)
+    with _session(tmp_path) as s:
+        _open_pane(s, "nothing is removed by itself")
+        s.key("/runs", delay=0.3)
+        s.key("\r", delay=1.0)
+        _wait_box(s, "N removes the copies of:")
+        words = _box_words(s)
+        assert "dirA" in words and "dirB" in words, words
+        assert "leaf.c" in words, words
+        s.key("y", delay=1.0)
+    _open_up(tmp_path)

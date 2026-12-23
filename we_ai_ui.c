@@ -4171,12 +4171,32 @@ static void ai_runs_keep(const char *leaf)
  * @path: the path.
  * Return: malloc'd text (the caller frees it), NULL when memory is short.
  */
-static char *ai_runs_fitted(const char *path)
+static char *ai_runs_fitted(const char *path, int keep_tail)
 {
  char fitted[WPE_FIT_SIZE(AI_RUNS_NAME_CELLS)];
 
- (void)wpe_fit_path(fitted, sizeof fitted, path, AI_RUNS_NAME_CELLS, 0);
+ (void)wpe_fit_path(fitted, sizeof fitted, path, AI_RUNS_NAME_CELLS, keep_tail);
  return wpe_fmt_dup("%s", fitted);
+}
+
+/**
+ * ai_runs_tail_apart - How many trailing segments tell the shown names from one another.
+ * @r: the folder.
+ * Return: the most of wpe_fit_tail_apart over every two of the names shown, so two paths that differ only in
+ * the middle are not shortened to the same words.
+ */
+static int ai_runs_tail_apart(const WpeCkfRun *r)
+{
+ int shown = r->nfiles < WPE_CKF_FILES_SHOWN ? r->nfiles : WPE_CKF_FILES_SHOWN;
+ int i, j, apart = 0;
+
+ for (i = 0; i < shown; i++)
+  for (j = i + 1; j < shown; j++) {
+   int a = wpe_fit_tail_apart(r->files[i], r->files[j]);
+
+   if (a > apart) apart = a;
+  }
+ return apart;
 }
 
 /**
@@ -4187,10 +4207,10 @@ static char *ai_runs_fitted(const char *path)
 static char *ai_runs_names(const WpeCkfRun *r)
 {
  char *names = wpe_fmt_dup("%s", r->nfiles == 0 ? "no list of its files" : "");
- int i, shown = r->nfiles < WPE_CKF_FILES_SHOWN ? r->nfiles : WPE_CKF_FILES_SHOWN;
+ int i, shown = r->nfiles < WPE_CKF_FILES_SHOWN ? r->nfiles : WPE_CKF_FILES_SHOWN, apart = ai_runs_tail_apart(r);
 
  for (i = 0; names && i < shown; i++) {
-  char *fitted = ai_runs_fitted(r->files[i]), *next;
+  char *fitted = ai_runs_fitted(r->files[i], apart), *next;
 
   next = fitted ? wpe_fmt_dup("%s%s%s", names, i ? ", " : "", fitted) : NULL;
   free(fitted);
@@ -4217,7 +4237,7 @@ static char *ai_runs_names(const WpeCkfRun *r)
 static char *ai_runs_question(const WpeCkfRun *r)
 {
  char age[AI_RUNS_WORD_MAX], size[AI_RUNS_WORD_MAX];
- char *where = ai_runs_fitted(r->path), *names = ai_runs_names(r), *line = NULL;
+ char *where = ai_runs_fitted(r->path, 0), *names = ai_runs_names(r), *line = NULL;
  const char *unsure = r->unsure ? " Cannot tell if its editor still runs: Y keeps it (the default)." : "";
 
  ai_runs_age_words((long)(time(NULL) - r->made), age, sizeof age);
@@ -4266,7 +4286,7 @@ static void ai_runs_command(FENSTER *f)
  total = wpe_ckf_runs(run, room);
  listed = total < room ? total : room;
  for (i = 0; i < listed; i++) {
-  int answer;
+  int answer, in_use = 0;
   char *question;
 
   if (ai_runs_was_kept(run[i].leaf)) continue;
@@ -4278,7 +4298,9 @@ static void ai_runs_command(FENSTER *f)
   free(question);
   if (answer == WPE_ESC) { waiting += listed - i; break; }
   if (answer != 'N') { ai_runs_keep(run[i].leaf); kept++; continue; }
-  if (wpe_ckf_drop(run[i].leaf) == 0) dropped++;
+  if (wpe_ckf_drop_asked(run[i].leaf, &in_use) == 0) dropped++;
+  else if (in_use && WPE_FMT_SHOWN(line, "[AI] not removed, its editor is running now: %s", run[i].path) == WPE_FMT_OK)
+   ai_pane(wf, line, AI_ROLE_MACHINERY, 0);
   else ai_pane(wf, "[AI] a folder could not be removed; it stays", AI_ROLE_MACHINERY, 0);
  }
  free(run);

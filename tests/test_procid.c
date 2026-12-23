@@ -677,9 +677,31 @@ static void test_the_boot_id_has_this_systems_form_and_is_the_same_at_every_read
 	chk("200 reads give one boot word", differ, 0);
 }
 
+/** test_an_id_many_machines_share_is_no_id - What is taken as a machine's id: 32 hex digits that are not all one. */
+static void test_an_id_many_machines_share_is_no_id(void)
+{
+	char id[WPE_PROCID_MACHINE_MAX];
+	static const char *const none[] = {
+		"", "-", "uninitialized", "00000000000000000000000000000000", "ffffffffffffffffffffffff" "ffffffff",
+		"00000000-0000-0000-0000-000000000000", "0123456789abcdef0123456789abcde", "0123456789abcdef0123456789abcdef0",
+		"0123456789abcdef0123456789abcdeg", "\n"
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof none / sizeof none[0]; i++)
+		chk_true(none[i][0] ? none[i] : "(empty)", wpe_procid_machine_take(none[i], id, sizeof id) != 0);
+	chk_true("32 digits are an id", wpe_procid_machine_take("0123456789abcdef0123456789abcdef\n", id, sizeof id) == 0 &&
+		 strcmp(id, "0123456789abcdef0123456789abcdef") == 0);
+	chk_true("a uuid has its dashes taken out and its letters lowered",
+		 wpe_procid_machine_take("01234567-89AB-CDEF-0123-456789ABCDEF", id, sizeof id) == 0 &&
+		 strcmp(id, "0123456789abcdef0123456789abcdef") == 0);
+	chk_true("32 digits with one that differs are an id", wpe_procid_machine_take("00000000000000000000000000000001", id, sizeof id) == 0);
+}
+
 int main(void)
 {
 	test_watchdog_case("test_procid (which process a pid is now): a step never finished", WATCHDOG_S);
+	test_an_id_many_machines_share_is_no_id();
 	test_this_process_has_a_start_time();
 	test_a_pid_that_is_gone_has_no_start_time();
 	test_the_linux_stat_line_is_read_from_its_last_parenthesis();

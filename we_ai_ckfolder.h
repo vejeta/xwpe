@@ -46,7 +46,7 @@
 #define WPE_CKF_LEFT_MAX   8
 /** The files a question names, and the room of one name. */
 #define WPE_CKF_FILES_SHOWN 3
-#define WPE_CKF_NAME_ROOM   512
+#define WPE_CKF_NAME_ROOM   WPE_PATH_SIZE
 
 /** What waits for the user in a checkpoint's folder. */
 typedef enum {
@@ -95,6 +95,16 @@ int wpe_ckf_mark(const char *leaf, WpeCkfState state);
  * name, or a folder that is not the user's own, is left alone.
  */
 int wpe_ckf_drop(const char *leaf);
+
+/**
+ * wpe_ckf_drop_asked - Remove a folder the user said to drop, unless its editor is running now.
+ * @leaf: the folder below the state folder; @in_use: receives 1 when it was kept because its editor runs.
+ * Return: 0 when it is gone, -1 when it stayed (in use, or something stayed).
+ *
+ * What the user gets: an editor that started or was resumed since the question is never robbed of the copies
+ * its review needs: the drop judges again, just before it deletes, and what is alive is kept.
+ */
+int wpe_ckf_drop_asked(const char *leaf, int *in_use);
 
 /**
  * wpe_ckf_sweep - At a start: remove the folders of editors that are gone and have nothing unanswered.

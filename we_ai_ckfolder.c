@@ -145,6 +145,44 @@ int wpe_ckf_drop(const char *leaf)
  return wpe_tree_drop(path, dev, ino, CKF_FOLDER_MODE, CKF_DROP_BOUND, lost, sizeof lost, &used) == WPE_TREE_DROPPED ? 0 : -1;
 }
 
+/**
+ * ckf_in_use - Does the record of a folder name an editor that runs here now?
+ * @folder: the folder's full path.
+ * Return: 1 when its owner is alive (pid, start time and boot), 0 otherwise or when the record cannot be read.
+ */
+static int ckf_in_use(const char *folder)
+{
+ char record[WPE_PATH_SIZE], kind[WPE_JOURNAL_KIND_MAX], boot[WPE_JOURNAL_BOOT_MAX], *text;
+ unsigned long version = 0;
+ unsigned long long pid;
+ WpeProcidStart start;
+ const char *why;
+ size_t len;
+ int alive;
+
+ if (wpe_fmt_whole(record, sizeof record, "%s/%s", folder, WPE_CKF_RECORD) != WPE_FMT_OK) return 0;
+ if (wpe_journal_read(record, &text, &len, &why) != 0) return 0;
+ alive = wpe_journal_head(text, kind, sizeof kind, &version, &pid, &start, boot, sizeof boot) &&
+         wpe_journal_owner_alive(pid, &start, boot);
+ free(text);
+ return alive;
+}
+
+/** wpe_ckf_drop_asked - See we_ai_ckfolder.h. */
+int wpe_ckf_drop_asked(const char *leaf, int *in_use)
+{
+ WpeOwnDir d;
+ WpeWriteOutcome o;
+
+ *in_use = 0;
+ if (wpe_own_dir(WPE_OWN_STATE, leaf, WPE_OWN_LOOK, &d, &o) != 0) return o.err == ENOENT ? 0 : -1;
+ if (ckf_in_use(d.path)) {
+  *in_use = 1;
+  return -1;
+ }
+ return wpe_ckf_drop(leaf);
+}
+
 /** What a folder is: its editor still runs, is certainly gone with a state, or this machine cannot judge. */
 typedef enum { CKF_GONE_SETTLED, CKF_GONE_UNREVIEWED, CKF_RUNNING, CKF_UNJUDGED, CKF_ASKABLE } CkfJudge;
 
@@ -251,6 +289,10 @@ static CkfJudge ckf_judge(const char *folder, const char *name, time_t *made)
      (strcmp(word, CKF_STATE_SETTLED) != 0 && strcmp(word, CKF_STATE_UNREVIEWED) != 0)) {
   free(text);
   return CKF_UNJUDGED;
+ }
+ if (wpe_journal_owner_alive(pid, &start, boot)) {   /* in use here, with an id or without: never asked about */
+  free(text);
+  return CKF_RUNNING;
  }
  if (!ckf_machine_known()) {                   /* a whole record of a machine with no id: the user is asked */
   free(text);

@@ -28,6 +28,7 @@
 #define PROCID_NO_SHAPE       '\0'     /* the Linux tick count, and a system with no reader, have no letter */
 #define PROCID_BOOT_FILE      "/proc/sys/kernel/random/boot_id"
 #define PROCID_MACHINE_FILE   "/etc/machine-id"
+#define PROCID_MACHINE_HEX    32     /* the digits of an id: 128 bits, dashes taken out */
 #define PROCID_NAMESPACE_LINK "/proc/self/ns/pid"
 #define PROCID_STAT_MAX       1023     /* the start time is in the first line; the rest of a longer record is cut */
 #define PROCID_STAT_START_FIELD 22     /* field 22 of /proc/PID/stat, counted from 1 */
@@ -429,32 +430,79 @@ void wpe_procid_boot(char *out, size_t n)
  out[strcspn(out, "\r\n")] = '\0';
 }
 
-/** wpe_procid_machine - See we_procid.h. */
-void wpe_procid_machine(char *out, size_t n)
+/** wpe_procid_machine_take - See we_procid.h. */
+int wpe_procid_machine_take(const char *raw, char *out, size_t n)
+{
+ size_t len = 0, i;
+ int same = 1;
+
+ if (n < PROCID_MACHINE_HEX + 1)
+  return -1;
+ for (i = 0; raw[i] != '\0' && raw[i] != '\n' && raw[i] != '\r'; i++) {
+  char c = raw[i];
+
+  if (c == '-')
+   continue;
+  if (c >= 'A' && c <= 'F')
+   c = (char)(c - 'A' + 'a');
+  if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) || len == PROCID_MACHINE_HEX)
+   return -1;
+  out[len++] = c;
+ }
+ if (len != PROCID_MACHINE_HEX)
+  return -1;
+ for (i = 1; i < len; i++)
+  if (out[i] != out[0])
+   same = 0;
+ if (same)                          /* all zeros, all f: the id of a mould, not of a machine */
+  return -1;
+ out[len] = '\0';
+ return 0;
+}
+
+/**
+ * procid_machine_raw - The id the system gives, as it gives it.
+ * @raw/@n: receive it ("" when none).
+ */
+static void procid_machine_raw(char *raw, size_t n)
 {
  WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(PROCID_WHAT, WPE_PROCID_MACHINE_MAX - 1);
  WpeReadOutcome o;
  size_t got = 0;
  char *text;
 
- if (n == 0)
+ raw[0] = '\0';
+ if (wpe_test_fault_count(WPE_TEST_FAULT_PROCID_MACHINE_ZEROS) != 0) {   /* the seam: an id many machines share */
+  if (wpe_fmt_whole(raw, n, "%032d", 0) != WPE_FMT_OK) raw[0] = '\0';
   return;
- out[0] = '\0';
- if (wpe_test_fault_count(WPE_TEST_FAULT_PROCID_MACHINE_UNKNOWN) != 0)   /* the seam: this machine has no id */
-  return;
+ }
  if (!WPE_PLATFORM_BOOT_FILE) {     /* the system's own call: the BSDs' and macOS's host uuid */
-  if (wpe_platform_machine_id(out, n) != 0)
-   out[0] = '\0';
+  if (wpe_platform_machine_id(raw, n) != 0)
+   raw[0] = '\0';
   return;
  }
  text = wpe_read_text(PROCID_MACHINE_FILE, &ask, &got, &o);
  if (!text)
   return;
  got = strnlen(text, n - 1);
- memcpy(out, text, got);
- out[got] = '\0';
+ memcpy(raw, text, got);
+ raw[got] = '\0';
  free(text);
- out[strcspn(out, "\r\n")] = '\0';
+}
+
+/** wpe_procid_machine - See we_procid.h. */
+void wpe_procid_machine(char *out, size_t n)
+{
+ char raw[WPE_PROCID_MACHINE_MAX];
+
+ if (n == 0)
+  return;
+ out[0] = '\0';
+ if (wpe_test_fault_count(WPE_TEST_FAULT_PROCID_MACHINE_UNKNOWN) != 0)   /* the seam: this machine has no id */
+  return;
+ procid_machine_raw(raw, sizeof raw);
+ if (wpe_procid_machine_take(raw, out, n) != 0)    /* an id many machines share is no id */
+  out[0] = '\0';
 }
 
 /** wpe_procid_namespace - See we_procid.h. */

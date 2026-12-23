@@ -1013,6 +1013,10 @@ another machine, is never touched. Folders that cannot be judged (another
 machine, no record, another version, a name the editor does not give, a record
 that names another folder) are counted apart in the start's line, with the
 first one's place, listed by `/runs`, and never dropped by the editor. A
+machine id counts only when it is 32 hex digits that are not all one digit
+(an id such as 32 zeros, `uninitialized` or `-` is shared by many machines, so
+it is no id). A folder whose editor runs here is never offered, id or not, and
+a drop judges that again just before it deletes. A
 machine with no id still removes its own folder when you have answered its
 review (the editor knows it by its own start). It cannot judge another
 editor's, so it tells them as "from earlier runs that this machine cannot

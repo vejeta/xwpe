@@ -83,6 +83,12 @@ int  wpe_procid_other_boot(const char *recorded, const char *now);
 #define WPE_PROCID_MACHINE_MAX 64
 void wpe_procid_machine(char *out, size_t n);
 
+/* The one judge of what is an id: @raw as the system gives it (a trailing line end is ignored) is taken when it
+   is 32 hex digits, with the dashes of a uuid taken out, that are not all one digit.  @out (at least 33 bytes)
+   receives them in lower case.  0, or -1 for what many machines share ("uninitialized", "-", empty, zeros,
+   fffff...) or what is no id.  Linux, macOS and the BSDs all pass through it. */
+int  wpe_procid_machine_take(const char *raw, char *out, size_t n);
+
 /* The pid namespace this process lives in, as the system names it ("pid:[4026531836]" on Linux); "" where the
    system has none.  Only the same boot's names are comparable: a number repeats across machines and boots. */
 void wpe_procid_namespace(char *out, size_t n);

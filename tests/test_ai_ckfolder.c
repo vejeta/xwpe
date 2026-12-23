@@ -331,6 +331,28 @@ static void test_a_machine_with_no_id_removes_its_own_answered_folder_and_asks_a
 	(void)wpe_ckf_drop(WPE_CKF_SUB "/72-72");
 }
 
+static void test_a_folder_in_use_is_never_dropped_whatever_the_user_said(void)
+{
+	char leaf[PATH_MAX];
+	WpeCkfRun run[4];
+	int in_use = 0, total, i;
+
+	test_seam_arm("test_ai_ckfolder", "procid-machine-unknown");
+	folder("80-80");
+	snprintf(leaf, sizeof leaf, "%s/80-80", WPE_CKF_SUB);
+	chk_true("this editor's own record", wpe_ckf_mark(leaf, WPE_CKF_UNREVIEWED) == 0);
+	total = wpe_ckf_runs(run, 4);
+	for (i = 0; i < total && i < 4; i++)
+		chk_true("the own live folder is never in the list", strstr(run[i].leaf, "80-80") == NULL);
+	chk_true("a drop of what is alive is refused and says so", wpe_ckf_drop_asked(leaf, &in_use) != 0 && in_use == 1 && exists("80-80"));
+	test_seam_arm("test_ai_ckfolder", NULL);
+	chk_true("a drop of what is alive is refused with an id too", wpe_ckf_drop_asked(leaf, &in_use) != 0 && in_use == 1 && exists("80-80"));
+	folder("81-81");
+	dead_record("81-81", "unreviewed");
+	snprintf(leaf, sizeof leaf, "%s/81-81", WPE_CKF_SUB);
+	chk_true("a folder of an editor that is gone is dropped", wpe_ckf_drop_asked(leaf, &in_use) == 0 && in_use == 0 && !exists("81-81"));
+}
+
 static void test_a_drop_never_follows_a_link(void)
 {
 	char leaf[PATH_MAX], keep[PATH_MAX], link[PATH_MAX];
@@ -429,6 +451,7 @@ int main(void)
 	test_what_this_machine_cannot_tell_stays();
 	test_another_boot_of_this_machine_is_gone_whatever_the_namespace_says();
 	test_a_machine_with_no_id_removes_its_own_answered_folder_and_asks_about_the_rest();
+	test_a_folder_in_use_is_never_dropped_whatever_the_user_said();
 	test_a_drop_never_follows_a_link();
 	test_a_full_disk_never_leaves_settled_over_newer_copies();
 	test_the_list_is_oldest_first_and_counts_what_it_cannot_hold();
