@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
 
 pytestmark = requires("enable-ai")
 
@@ -60,7 +60,14 @@ def open_dialog(s):
     """Options menu, then its AI entry: the AI settings dialog."""
     s.key(ALT.OPTIONS, delay=0.5)
     s.key("i", delay=0.6)
+    dialog_is_up(s)
     return s
+
+
+def dialog_is_up(s):
+    """Wait for the dialog: the first one asks what the sandbox can do here,
+    which takes a while on a busy machine."""
+    assert wait_screen(s, TITLE), "the AI settings dialog did not open:\n" + "\n".join(s.display(drain=0))
 
 
 def find_row(rows, text):
@@ -149,6 +156,7 @@ def test_dialog_opens_with_assistant_disabled(tmp_path):
         s.key(ALT.OPTIONS, delay=0.5)
         menu = s.display()
         s.key("i", delay=0.6)
+        dialog_is_up(s)
         dialog = s.display()
         s.key(ESC, delay=0.3)
     assert menu_lists_ai(menu), \

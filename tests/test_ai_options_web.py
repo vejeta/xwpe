@@ -12,7 +12,7 @@ import subprocess
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
 
 SEED = "int main(void){return 0;}\n"
 BOX_ON = "[X] Web access"
@@ -52,10 +52,10 @@ def _rc_web(tmp_path):
 def _open_dialog(s):
     s.key(ALT.OPTIONS)
     s.key("i", delay=1.0)
+    # The first one asks what the sandbox can do here, which takes a while on a busy machine.
+    assert wait_screen(s, "AI settings"), "\n".join(s.display(drain=0))
     s._drain(0.5)
-    screen = "\n".join(s.display(drain=0))
-    assert "AI settings" in screen, screen
-    return screen
+    return "\n".join(s.display(drain=0))
 
 
 def _box_row(s):

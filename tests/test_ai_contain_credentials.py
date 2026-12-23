@@ -27,7 +27,8 @@ import host_git
 from build_config import requires
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen, \
-    pane_text_with_history, pane_frame_drawn, wait_until, wait_box_keys
+    pane_text_with_history, pane_frame_drawn, wait_until, wait_box_keys, \
+    open_the_waiting_question
 from gui_owner import REVIEW_SETTLED
 
 pytestmark = requires("enable-ai")
@@ -384,7 +385,14 @@ def test_the_header_says_uncontained_and_the_line_is_said_once(tmp_path):
         text = "\n".join(pane_text_with_history(
             s, ["containment on this system", "fs=none", "net=uncontrolled",
                 "NOT held", "files you can read"]))
-        s._drain(6.0)                    # the first run ends after the mock's delay
+        # The first run ends after the mock's delay.  Paging the pane back pressed
+        # keys, so its review waits to be opened, empty as it is; the second
+        # request starts when it is over.
+        assert wait_until(s, lambda: "changeset empty" in _read(tmp_path / "ai.trace")
+                          or "question waits for the user" in _read(tmp_path / "ai.trace"), 20,
+                          what="the end of the first run"), _read(tmp_path / "ai.trace")
+        if "changeset empty" not in _read(tmp_path / "ai.trace"):
+            open_the_waiting_question(s)
         _run_agent(s, "second task")
         assert wait_screen(s, "[agent] task: second task", 8), \
             "the second run never started:\n" + "\n".join(s.display())
