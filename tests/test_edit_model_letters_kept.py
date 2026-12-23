@@ -37,6 +37,12 @@ def _letters(data):
     return collections.Counter(data)
 
 
+# One row starts 6 blocks x 8 targets x 3 commands = 144 editors, about 0.05 s
+# each on an idle machine (6 s a row) and 1.5 s each on a busy one: 144 x 1.5 s.
+ROW_BUDGET_S = 216
+
+
+@pytest.mark.wpe_row_budget(ROW_BUDGET_S)
 @pytest.mark.parametrize("width", WIDTHS)
 def test_a_move_a_copy_and_a_delete_keep_the_letters(tmp_path, width):
     rc = "[General]\nMaxColumn : %d\n" % width
