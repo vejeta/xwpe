@@ -101,13 +101,15 @@ def test_run_command_finds_a_program_on_a_path_folder_reached_through_a_link(tmp
 
 
 # @scenario SC-ai-contain-path-spelling-kernel
-def test_a_path_entry_below_proc_does_not_stop_every_command(tmp_path):
-    """/proc/self/root/... names a folder through the kernel's own link: no link is laid below /proc, and the
-    commands still run (the sandbox used to refuse to start for the name)."""
+@pytest.mark.parametrize("proc", ["/proc", "//proc", "/./proc", "/tmp/../proc", "/proc/./self/../self"],
+                         ids=["plain", "double-slash", "dot", "dotdot", "inner-dots"])
+def test_a_path_entry_below_proc_does_not_stop_every_command(tmp_path, proc):
+    """/proc/self/root/... names a folder through the kernel's own link, spelt however the user spelt /proc: no
+    link is laid below /proc, and the commands still run (the sandbox used to refuse to start for the name)."""
     out = tmp_path / "ran.txt"
     real = _real_folder(tmp_path)
     env = _agent_env(tmp_path, "TOOL run_command (echo ran; echo rc=$?) > %s@@TURN@@DONE ran" % out,
-                     PATH=_path_with("/proc/self/root" + str(real)))
+                     PATH=_path_with(proc + ("/self/root" if proc != "/proc/./self/../self" else "/root") + str(real)))
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _run_agent(s, "run it")
         assert _wait_text(s, out, "rc="), _read(tmp_path / "ai.trace")[-600:]

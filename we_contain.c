@@ -4965,6 +4965,48 @@ static int contain_path_links_add(WpeContainView *v, const char *real)
 }
 
 /**
+ * contain_fold_name - Write @name with its empty and "." parts left out and each ".." taken with the part before it.
+ * @out/@size: receive the folded name, always from "/" when @name is absolute; a ".." above "/" is dropped.
+ *
+ * What the user gets: a PATH entry spelt //proc, /./proc or /tmp/../proc is judged as the place it names,
+ * not as the letters it was typed with.
+ */
+static void contain_fold_name(char *out, size_t size, const char *name)
+{
+ char work[WPE_PATH_SIZE], *part, *save = NULL;
+ size_t len = 0;
+ size_t starts[WPE_PATH_SIZE / 2];
+ size_t depth = 0;
+
+ out[0] = '\0';
+ if (WPE_FMT_WHOLE(work, "%s", name) != WPE_FMT_OK)
+  return;
+ for (part = strtok_r(work, "/", &save); part; part = strtok_r(NULL, "/", &save)) {
+  if (strcmp(part, ".") == 0)
+   continue;
+  if (strcmp(part, "..") == 0) {
+   if (depth > 0)
+    len = starts[--depth];
+   out[len] = '\0';
+   continue;
+  }
+  if (len + 1 + strlen(part) + 1 > size || depth >= sizeof starts / sizeof starts[0])
+   return;
+  starts[depth++] = len;
+  out[len++] = '/';
+  memcpy(out + len, part, strlen(part) + 1);
+  len += strlen(part);
+ }
+ if (depth == 0 && name[0] == '/') {
+  out[0] = '/';
+  out[1] = '\0';
+ } else if (depth > 0 && len + 1 < size) {
+  out[len] = '/';
+  out[len + 1] = '\0';
+ }
+}
+
+/**
  * contain_spelling_in_kernel_place - Is @name below a folder the system makes by itself (/proc, /sys, /dev)?
  *
  * No link is laid there: the sandbox mounts those folders itself, and a name below one (a PATH entry like
@@ -4973,10 +5015,12 @@ static int contain_path_links_add(WpeContainView *v, const char *real)
 static int contain_spelling_in_kernel_place(const char *name)
 {
  static const char *const places[] = { "/proc/", "/sys/", "/dev/" };
+ char folded[WPE_PATH_SIZE];
  size_t i;
 
+ contain_fold_name(folded, sizeof folded, name);
  for (i = 0; i < sizeof places / sizeof places[0]; i++)
-  if (strncmp(name, places[i], strlen(places[i])) == 0)
+  if (strncmp(folded, places[i], strlen(places[i])) == 0)
    return 1;
  return 0;
 }
