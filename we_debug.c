@@ -382,6 +382,7 @@ static void e_d_said_once_forget(void);          /* what was said once */
 static void e_d_built_forget(void);              /* the texts the program was built from */
 static void e_d_built_note(FENSTER *f);          /* a source shown at a stop */
 static void e_d_built_note_open(ECNT *cn);       /* every open source, at the start */
+static void e_d_built_snap_drop(void);           /* the texts a build took, unused */
 static void e_d_jdb_pause_forget(void);          /* a Pause still held */
 static void e_d_end_forget(void);               /* how the last debugger ended */
 /* gdb's answers at a stop, read on the fd loop (e_d_ga, below). */
@@ -4983,12 +4984,22 @@ int e_d_quit(FENSTER *f)
  * things happened.  Started from a callback (the gdb restart timer) the
  * start itself waits in the owner's queue behind the end, so the end is
  * drawn by then.
+ *
+ * Every start passes here, so this is where the session takes the texts of
+ * the sources as the program is built from them.  @built_here: xwpe's own
+ * build ran for this start, and the texts it took when it began are the
+ * ones; else (an adapter builds the program itself, from the files just
+ * saved) the texts are those of now, and a letter typed while it builds is a
+ * change the first step tells.
  */
-static void e_d_session_start_begin(void)
+static void e_d_session_start_begin(ECNT *cn, int built_here)
 {
  if (e_d_end_show.kept)
   wpe_paint_show(e_d_session_end_show, NULL, E_D_END_SHOW_WHAT);
  e_d_session_serial++;
+ if (!built_here)
+  e_d_built_snap_drop();
+ e_d_built_note_open(cn);
 }
 
 /* What the status row says when a value with a line break was not sent to
@@ -15421,7 +15432,7 @@ static int e_d_start_dap_session(FENSTER *f)
   e_d_resume_drop();
   return(E_D_NOT_STARTED);
  }
- e_d_session_start_begin();
+ e_d_session_start_begin(f->ed, 0);
  return(e_d_dap_start(f));
 }
 
@@ -15461,7 +15472,7 @@ int e_start_debug(FENSTER *f)
  e_d_build_done = 0;
  /* After the build, which empties Messages: the last session's end line is
     drawn first, then the start's own. */
- e_d_session_start_begin();
+ e_d_session_start_begin(cn, 1);
  /* Full path (e_check_c_file_w), not bare datnam: the dialect sniff must open
     the source so e_s_prog matches what e_p_make just built.  With a bare name
     for a file outside the cwd the sniff fails, e_s_prog falls back to a68g
@@ -19584,6 +19595,15 @@ static void e_d_built_note_open(ECNT *cn)
  for (i = 1; i <= cn->mxedt; i++)
   if (e_window_text(cn->f[i]) && e_window_pane(cn->f[i]) == WPE_PANE_FILE)
    e_d_built_note(cn->f[i]);
+}
+
+/**
+ * e_d_built_snap_drop - Forget the texts an earlier build took: a start that
+ * no build of ours went before takes the texts of now.
+ */
+static void e_d_built_snap_drop(void)
+{
+ e_d_nsnap = 0;
 }
 
 /**

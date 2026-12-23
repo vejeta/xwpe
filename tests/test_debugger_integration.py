@@ -528,6 +528,72 @@ def test_an_edit_made_while_the_build_runs_is_told_at_the_first_step(tmp_path):
             "an edit made during the build should be told:\n%s" % _screen(w)
 
 
+RUST_BUILD_PROG = ("fn main() {\n"
+                   "    let n = 3;\n"
+                   "    println!(\"ready {}\", n);\n"
+                   "}\n")
+RUST_BUILD_LINE = 2                                  # let n = 3;
+GO_BUILD_PROG = ("package main\n\n"
+                 "func main() {\n"
+                 "\tn := 3\n"
+                 "\t_ = n\n"
+                 "}\n")
+GO_BUILD_LINE = 4                                    # n := 3
+# The compiler each adapter's build runs, the program it builds and the line
+# the row stops on.
+ADAPTER_BUILDS = {
+    "lldb-dap": ("rustc", RUST_BUILD_PROG, RUST_BUILD_LINE),
+    "gdb-dap": ("rustc", RUST_BUILD_PROG, RUST_BUILD_LINE),
+    "dlv": ("go", GO_BUILD_PROG, GO_BUILD_LINE),
+}
+
+
+# @scenario SC-debug-03
+@pytest.mark.parametrize("adapter", ["lldb-dap", "gdb-dap", "dlv"])
+def test_an_edit_made_while_an_adapter_builds_is_told_at_the_first_step(tmp_path,
+                                                                        adapter):
+    """The adapter's build reads the source as saved when the session starts,
+    so a letter typed while the compiler runs is a change of the built text.
+    The compiler is held by a pipe the row opens after the edit."""
+    case = DAP_CASES[adapter]
+    _need(*case["need"])
+    compiler, program, stop_line = ADAPTER_BUILDS[adapter]
+    real = shutil.which(compiler)
+    if case["lang"] == "go":
+        (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gate = tmp_path / "go.gate"
+    os.mkfifo(str(gate))
+    held = bindir / compiler
+    held.write_text('#!/bin/sh\nread _go < "%s"\n'
+                    'exec "%s" "$@"\n' % (gate, real))
+    held.chmod(0o755)
+    env = dict(case["env"])
+    env["PATH"] = str(bindir) + ":" + os.environ.get("PATH", "")
+    with WpeSession(str(tmp_path), program, filename=case["file"], wait=2.0,
+                    env_extra=env) as w:
+        _go_to_line(w, stop_line)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _wait_for(w, lambda: (_children(w, case["child"])
+                                     or _children(w, compiler)
+                                     or _children(w, "sh")),
+                         case["start_s"]), \
+            "the build should start (its compiler held at the gate):\n%s" \
+            % _screen(w)
+        _source_window_on_top(w)
+        w.key("z", delay=0.3)                 # an edit while the adapter builds
+        with open(str(gate), "w") as opened:  # the stand-in is reading: this lets it go
+            opened.write("go\ngo\ngo\n")
+            opened.flush()
+            assert _wait_for(w, lambda: _mark_line(w) == stop_line,
+                             case["start_s"]), _screen(w)
+        w.key(F8, delay=0.3)
+        assert _status_row_says(w, CHANGED_SINCE_BUILT, STEP_TIMEOUT_S), \
+            "an edit made during the build should be told:\n%s" % _screen(w)
+
+
 # @scenario SC-debug-05
 def test_ctrl_g_u_runs_to_the_cursor_line(tmp_path):
     """Ctrl-G U (Goto cursor) runs to the line under the cursor; the printf
