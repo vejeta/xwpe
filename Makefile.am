@@ -3636,6 +3636,8 @@ EXTRA_DIST = \
   tests/test_lsp_on_the_loop.py \
   tests/test_lsp_positions.py \
   tests/test_lsp_turn_gap.py \
+  tests/test_lsp_server_end.py \
+  tests/test_dap_adapter_end.py \
   tests/test_macos_platform.py \
   tests/test_menu_console_mouse.py \
   tests/test_menu_nav.py \
@@ -3790,6 +3792,7 @@ EXTRA_DIST = \
   tests/wayland/test_list_entry.py \
   tests/wayland/test_lsp_positions.py \
   tests/wayland/test_lsp_turn_gap.py \
+  tests/wayland/test_lsp_server_end.py \
   tests/wayland/test_menu_debug.py \
   tests/wayland/test_modern_keys.py \
   tests/wayland/test_palette.py \
@@ -3927,6 +3930,7 @@ EXTRA_DIST = \
   tests/x11/test_list_entry.py \
   tests/x11/test_lsp_positions.py \
   tests/x11/test_lsp_turn_gap.py \
+  tests/x11/test_lsp_server_end.py \
   tests/x11/test_macos_resize.py \
   tests/x11/test_menu_nav.py \
   tests/x11/test_modern_keys.py \

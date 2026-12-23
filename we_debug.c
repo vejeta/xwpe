@@ -22938,7 +22938,17 @@ static void e_d_dap_adapter_ended(e_dap_session *s, void *data)
 
  (void)data;
  if (c)
+ {
   e_d_dap_close_done(c);
+  return;
+ }
+ /* An adapter that ends by itself while the program runs: its output may be
+    held open by a process it left behind, so no end of file wakes the run.
+    The engine has ended the session (dap_adapter_ended); the run's own step,
+    which reads it and ends the debugger with the line that names how the
+    adapter ended, is taken now, from the loop, between the user's keys. */
+ if (s == g_dap && e_d_run_going())
+  e_d_run_on_answer(-1, NULL);
 }
 
 /**
@@ -33530,7 +33540,9 @@ static void e_lsp_ask_deliver(void);          /* fwd */
    polling its fd (otherwise the dead fd reports "readable" forever and spins the
    input loop at 100% CPU), close it, drop the overlays, and tell the user.  A
    later Alt-Q (or opening the file again) starts a fresh one. */
-#define E_LSP_EXITED_LINE "Language server stopped (it exited). Alt-Q restarts it."
+#define E_LSP_EXITED_FMT "Language server stopped (%s). Alt-Q restarts it."
+#define E_LSP_EXITED_HOW "it exited"      /* when the owner of the process did not say how */
+#define E_LSP_HOW_MAX    64
 #define E_LSP_INPUT_LOST_LINE \
  "Language server stopped reading its input; ended. Alt-Q restarts it."
 
@@ -33546,30 +33558,63 @@ static void e_lsp_ask_deliver(void);          /* fwd */
  * The Messages line and the box of a refused Alt-Q action say the same
  * sentence, so the user reads one cause wherever it is told.
  */
-static void e_lsp_tell_end(FENSTER *f, int input_lost, int where)
+static void e_lsp_tell_end(FENSTER *f, int input_lost, const char *how, int where)
 {
+ char line[E_LSP_HOW_MAX + sizeof E_LSP_EXITED_FMT];
+
+ snprintf(line, sizeof line, E_LSP_EXITED_FMT, how && how[0] ? how : E_LSP_EXITED_HOW);
  if (where == E_LSP_TELL_BOX && input_lost)
   e_error(E_LSP_INPUT_LOST_LINE, 0, f->fb);
  else if (where == E_LSP_TELL_BOX)
-  e_error(E_LSP_EXITED_LINE, 0, f->fb);
+  e_error(line, 0, f->fb);
  else if (input_lost)
   e_d_p_message(E_LSP_INPUT_LOST_LINE, f, 0);
  else
-  e_d_p_message(E_LSP_EXITED_LINE, f, 0);
+  e_d_p_message(line, f, 0);
 }
 
 static void e_lsp_reap_if_dead(FENSTER *f)
 {
  int input_lost;
+ char how[E_LSP_HOW_MAX] = "";
 
  if (!g_lsp || !e_lsp_dead(g_lsp))
   return;
  input_lost = e_lsp_input_lost(g_lsp);
+ (void)e_lsp_end_how(g_lsp, how, sizeof how);
  e_lsp_ui_shutdown();                     /* unregister fd + close + clear state */
  g_lsp_file[0] = '\0';                    /* so the next Alt-Q starts a new session */
  if (!f)
   return;
- e_lsp_tell_end(f, input_lost, E_LSP_TELL_MESSAGE);
+ e_lsp_tell_end(f, input_lost, how, E_LSP_TELL_MESSAGE);
+}
+
+/**
+ * e_lsp_reap_at_turn - The session ended: tear it down and say how, at the
+ * key loop's turn.
+ * @data: unused.
+ *
+ * Runs through the screen's owner, so the line never lands over a box and the
+ * session is never freed from inside the call that noticed its end.
+ */
+static void e_lsp_reap_at_turn(void *data)
+{
+ (void)data;
+ e_lsp_reap_if_dead(g_lsp_fenster);
+}
+
+/**
+ * e_lsp_on_ended - The engine says the server's session ended.
+ * @ud: unused.
+ *
+ * What the user gets: the language server's end is read once, with how it
+ * ended, also when the server was killed and no key and no readable
+ * descriptor would have said so.
+ */
+static void e_lsp_on_ended(void *ud)
+{
+ (void)ud;
+ (void)wpe_paint_at_turn(e_lsp_reap_at_turn, NULL, "the language server's end");
 }
 
 /* What the screen's owner calls the server's later news in its trace. */
@@ -34319,7 +34364,12 @@ static void e_lsp_ask_say_gone(FENSTER *f)
   e_error(E_LSP_ASK_FAILED_LINE, 0, f->fb);
   return;
  }
- e_lsp_tell_end(f, e_lsp_input_lost(g_lsp), E_LSP_TELL_BOX);
+ {
+  char how[E_LSP_HOW_MAX] = "";
+
+  (void)e_lsp_end_how(g_lsp, how, sizeof how);
+  e_lsp_tell_end(f, e_lsp_input_lost(g_lsp), how, E_LSP_TELL_BOX);
+ }
  e_lsp_reap_if_dead(f);
 }
 
@@ -35275,6 +35325,7 @@ static int e_lsp_ensure(FENSTER *f)
  host.on_status = e_lsp_on_status;
  host.on_inlay_refresh = e_lsp_on_inlay_refresh;
  host.on_semantic_refresh = e_lsp_on_semantic_refresh;
+ host.on_ended = e_lsp_on_ended;
  /* no on_code_lens_refresh: lenses are listed on request (Alt-Q L), never
     kept on screen, so a refresh has nothing to redraw */
  host.ud = NULL;
