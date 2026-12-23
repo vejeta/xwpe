@@ -79,6 +79,20 @@ void wpe_seen_forget(WpeSeen *s)
 }
 
 /**
+ * wpe_seen_make_stale - Keep a record but make it one that no object will match.
+ *
+ * A window whose file could not be shown again (too large, unreadable, gone) still knows it had read a file,
+ * but what it holds is out of date: with no device and number any look finds another object, so the next
+ * Save asks as it does for a change made outside.  An unknown record is left as it is.
+ */
+void wpe_seen_make_stale(WpeSeen *s)
+{
+ if (!s->known) return;
+ s->seen_dev = 0;
+ s->seen_ino = 0;
+}
+
+/**
  * wpe_seen_known - Does this record describe an object?
  *
  * Lets a caller ask whether the window read a file at all, without reading

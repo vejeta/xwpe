@@ -4844,10 +4844,7 @@ int wpe_write_identity_differs(const WpeFileIdentity *id, const WpeSeen *now)
 
 void wpe_write_identity_stale(WpeFileIdentity *id)
 {
- if (!id->known)
-  return;
- id->seen_dev = 0;                  /* no file has this device and number: no look will match it, */
- id->seen_ino = 0;                  /* so the next Save asks as it does for any change made outside */
+ wpe_seen_make_stale(id);           /* no look will match it: the next Save asks, as for any change made outside */
 }
 
 /**
