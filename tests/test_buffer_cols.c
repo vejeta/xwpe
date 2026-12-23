@@ -264,6 +264,15 @@ static void chk_lines_and_rows(void)
  }
  chk("a row the text lacks is read as the last", e_buffer_line_of_row(b, 99), 4);
  chk("a line past the end is the last line's first row", e_buffer_row_of_line(b, 99), 5);
+ {
+  int nrows = 0;
+  int *table = e_buffer_line_table(b, &nrows);
+
+  chk("the table has a row for each row", nrows, 7);
+  for (k = 0; table != NULL && k < nrows; k++)
+   chk("the table is the line of each row", table[k], line_of[k]);
+  free(table);
+ }
  free_rows_buffer(b);
 }
 

@@ -169,6 +169,7 @@ void   e_buffer_pos_from_offset(BUFFER *b, POINT *p, int y, int off);
 void   e_buffer_pos_step(BUFFER *b, POINT *p, int dir);
 int    e_buffer_line_of_row(const BUFFER *b, int row);   /* the file's line of a row */
 int    e_buffer_row_of_line(const BUFFER *b, int line);  /* the first row of a file's line */
+int   *e_buffer_line_table(const BUFFER *b, int *nrows);  /* the line of every row, one walk */
 void   e_buffer_cursor_set(BUFFER *b, int y, int x);
 void   e_buffer_cursor_set_col(BUFFER *b, int y, int col);
 void   e_buffer_cursor_step(BUFFER *b, int dir);
@@ -434,7 +435,7 @@ int    e_buffer_change_refused(BUFFER *b);
    read before the first window exists. */
 void   wpe_buffer_syntax_changed(BUFFER *b, int y);
 void   wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
-                              const int *rows_removed, int n_removed,
+                              int line_delta, const int *rows_removed, int n_removed,
                               const int *rows_added, int n_added);
 void   wpe_buffer_say_nomem(BUFFER *b, const char *what);
 void   wpe_buffer_say_shape(BUFFER *b, const char *what);

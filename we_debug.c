@@ -7724,29 +7724,6 @@ static void e_d_brk_line_moved(int i, int delta, const int *lineof, int nrows)
 }
 
 /**
- * e_d_brk_line_table - The line of the file of every row of @b, made in one
- * walk of the rows.
- * @b: the text; @nrows: receives the number of rows.
- * Return: the table (the caller frees it), or NULL when memory is short.
- */
-static int *e_d_brk_line_table(const BUFFER *b, int *nrows)
-{
- int *table = MALLOC((size_t)(b->mxlines > 0 ? b->mxlines : 1) * sizeof(int));
- int y, line = 1;
-
- if (table == NULL)
-  return(NULL);
- for (y = 0; y < b->mxlines; y++)
- {
-  table[y] = line;
-  if (wpe_row_ends_line(b, y))
-   line++;
- }
- *nrows = b->mxlines;
- return(table);
-}
-
-/**
  * e_d_brk_revive_moved - Give each entry of @file on row @from (0-based) or
  * below that the debugger was not told of yet the breakpoint the debugger
  * still has on that same line.
@@ -7767,29 +7744,38 @@ static void e_d_brk_revive_moved(const char *file, int from)
 }
 
 /**
- * e_d_brk_lines_shifted - Move the entries of @file at or below row @from
- * by @delta lines, telling a running session of each.
- * Return: how many moved.
+ * e_d_brk_lines_shifted - A change at row @y took out @n_del rows and put
+ * @delta more than that in: move the entries of @file below it by @delta rows
+ * and read the line of every entry at or below @y again, telling a running
+ * session of each that changed.  @line_delta is how many more lines of the
+ * file the change ends than it took out: nonzero when no row moved but a
+ * line end did.
+ * Return: how many were looked at.
  */
-static int e_d_brk_lines_shifted(const char *file, int from, int delta)
+static int e_d_brk_lines_shifted(const char *file, int y, int n_del, int delta,
+                                 int line_delta)
 {
- int i, moved = 0, nrows = 0;
+ int i, moved = 0, nrows = 0, shift;
  int *lineof = NULL;
  BUFFER *b;
+ int from = y + n_del;
 
- if (delta == 0)
-  return(0);
- /* One walk of the file for all its entries, made at the first one. */
+ if (delta == 0 && line_delta == 0)
+  return(0);                 /* no row moved and no line end changed */
+ /* One walk of the file for all its entries, made at the first one.  Entries
+    on rows the change kept still have their line read again: a join that
+    leaves the rows as many puts the code on another line of the file. */
  for (i = 0; i < e_d_nbrpts; i++)
-  if (!strcmp(e_d_sbrpts[i], file) && e_d_ybrpts[i] - 1 >= from)
+  if (!strcmp(e_d_sbrpts[i], file) && e_d_ybrpts[i] - 1 >= y)
   {
    if (moved == 0 && (b = e_d_brk_buffer_of(file)) != NULL)
-    lineof = e_d_brk_line_table(b, &nrows);
-   e_d_brk_line_moved(i, delta, lineof, nrows);
+    lineof = e_buffer_line_table(b, &nrows);
+   shift = e_d_ybrpts[i] - 1 >= from ? delta : 0;
+   e_d_brk_line_moved(i, shift, lineof, nrows);
    moved++;
   }
  FREE(lineof);
- if (moved > 0 && e_d_swtch)
+ if (moved > 0 && delta != 0 && e_d_swtch)
   e_d_brk_revive_moved(file, from + delta);
  return(moved);
 }
@@ -8051,7 +8037,8 @@ static int e_d_lines_kept_in_place(int n_del, int n_ins)
  * wpe_buffer_lines_moved - The lines of a window's file moved: keep the
  * breakpoints of that file on their code, in the list and in the debugger.
  * @b: the buffer; @y: the first line of the change; @n_del, @n_ins: lines
- * that went and came; @rows_removed: rows (before) whose breakpoint left
+ * that went and came; @line_delta: how many more ends of a file's line the
+ * rows put in have than the rows taken out; @rows_removed: rows (before) whose breakpoint left
  * with their line; @rows_added: rows (after) that got one back.
  *
  * Entries on removed lines go, entries below move by the difference, and a
@@ -8062,6 +8049,7 @@ static int e_d_lines_kept_in_place(int n_del, int n_ins)
  * file name has no list.
  */
 void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
+                            int line_delta,
                             const int *rows_removed, int n_removed,
                             const int *rows_added, int n_added)
 {
@@ -8077,7 +8065,7 @@ void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
  changed = e_d_lines_kept_in_place(n_del, n_ins);
  touched = e_d_brk_lines_dropped(file, y + changed, y + n_del, rows_removed,
                                  n_removed);
- touched += e_d_brk_lines_shifted(file, y + n_del, n_ins - n_del);
+ touched += e_d_brk_lines_shifted(file, y, n_del, n_ins - n_del, line_delta);
  touched += e_d_brk_lines_added(b, file, rows_added, n_added);
  if (touched == 0 || b->f->ed == NULL)
   return;
@@ -15885,7 +15873,7 @@ static int e_d_pdb_first_place_is_the_stop(int by_step)
   return(1);
  base = e_ds_file_last_name(e_d_pdb_first.file);
  for (i = 0; i < e_d_nbrpts; i++)
-  if (e_d_ybrpts[i] == e_d_pdb_first.line &&
+  if (e_d_lbrpts[i] == e_d_pdb_first.line &&
       !strcmp(e_ds_file_last_name(e_d_sbrpts[i]), base))
    return(1);
  return(0);

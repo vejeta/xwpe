@@ -920,6 +920,33 @@ int e_buffer_row_of_line(const BUFFER *b, int line)
 }
 
 /**
+ * e_buffer_line_table - The line of the file of every row of @b, made in one
+ * walk of the rows.
+ * @b: the text; @nrows: receives the number of rows.
+ *
+ * What the user gets: after an edit, many breakpoints in a long file are put
+ * on their lines with one pass over the text, not one pass each.
+ * Return: the table, row by row, which the caller frees; NULL when memory is
+ * short.
+ */
+int *e_buffer_line_table(const BUFFER *b, int *nrows)
+{
+ int *table = MALLOC((size_t)(b->mxlines > 0 ? b->mxlines : 1) * sizeof(int));
+ int y, line = 1;
+
+ if (table == NULL)
+  return(NULL);
+ for (y = 0; y < b->mxlines; y++)
+ {
+  table[y] = line;
+  if (wpe_row_ends_line(b, y))
+   line++;
+ }
+ *nrows = b->mxlines;
+ return(table);
+}
+
+/**
  * e_buffer_cursor_set - Put the cursor of @b at row @y, column @x.
  *
  * The cursor stands on a glyph of the text after any key, click or replay
@@ -2678,6 +2705,18 @@ static const char *buffer_step_name(WpeBufferStep step)
  return("replay");
 }
 
+/* How many of the @n rows of @b from row @y end a line of the file: what a
+   breakpoint's line moves by when a change swaps rows for rows. */
+static int buffer_line_ends_in(const BUFFER *b, int y, int n)
+{
+ int i, ends = 0;
+
+ for (i = 0; i < n && y + i < b->mxlines; i++)
+  if (wpe_row_ends_line(b, y + i))
+   ends++;
+ return(ends);
+}
+
 /* The second half of a splice, with its memory taken: it cannot fail, so a
    change made of several splices whose memory was all taken first is made
    whole or not at all.  Arguments as buffer_splice; rows: BUFFER_ROWS_*;
@@ -2689,7 +2728,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
                                  int no_changed, STRING *out, int *brk_out, int *nbrk_out,
                                  Undo *pocket, int rows, BufferSpliceMem *m)
 {
- int changed, brp_changed, old_mxlines, i, delta;
+ int changed, brp_changed, old_mxlines, i, delta, ends_taken_out;
 
  if (m->need_canon)
  {
@@ -2720,6 +2759,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
  else
   buffer_brp_move(b, y, n_del, n_ins, brp_changed, lines, brk, nbrk, m, pocket, brk_out,
                   nbrk_out, step == E_BUFFER_STEP_REPLAY);
+ ends_taken_out = buffer_line_ends_in(b, y, n_del);
  for (i = 0; i < n_del; i++)
  {
   if (m->rec != NULL)
@@ -2743,7 +2783,9 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
  if (buffer_keeps_history(b) && rows != BUFFER_ROWS_REWRITE)
   b->f->save += E_BUFFER_SAVE_PER_LINE * (n_del + n_ins);
  if (buffer_keeps_history(b))
-  wpe_buffer_lines_moved(b, y, n_del, n_ins, m->removed, m->nremoved, m->added, m->nadded);
+  wpe_buffer_lines_moved(b, y, n_del, n_ins,
+                         buffer_line_ends_in(b, y, n_ins) - ends_taken_out,
+                         m->removed, m->nremoved, m->added, m->nadded);
  if (m->rec != NULL)
  {
   buffer_record_link(b, m->rec);
@@ -5180,7 +5222,7 @@ int e_buffer_breakpoint_take(BUFFER *b, int y)
    memmove(brp + i, brp + i + 1, (size_t)(brp[0] - i) * sizeof(int));
    brp[0]--;
    if (buffer_keeps_history(b))
-    wpe_buffer_lines_moved(b, y, 1, 1, &y, 1, NULL, 0);
+    wpe_buffer_lines_moved(b, y, 1, 1, 0, &y, 1, NULL, 0);
    return(1);
   }
  return(0);
@@ -5216,7 +5258,7 @@ int e_buffer_breakpoint_put(BUFFER *b, int y)
   return(E_BUFFER_OK);
  brp[++brp[0]] = y;
  if (buffer_keeps_history(b))
-  wpe_buffer_lines_moved(b, y, 1, 1, NULL, 0, &y, 1);
+  wpe_buffer_lines_moved(b, y, 1, 1, 0, NULL, 0, &y, 1);
  return(E_BUFFER_OK);
 }
 
@@ -6683,8 +6725,26 @@ static int buffer_rows_record_close(BUFFER *b, Undo *rec)
 
 /* The outermost bracket ends: count the rows the change left, check the
    guards, and make the record. */
+/* How many lines of the file the rows a change found ended, and how many the
+   rows it left end: a join that leaves as many rows still has one line less,
+   and what the debugger was told of a line below it is another number. */
+static int buffer_change_line_ends_delta(const BUFFER *b, const Undo *rec)
+{
+ int i, delta = 0;
+
+ for (i = 0; i < rec->n_old; i++)
+  if (rec->old[i].s != NULL && rec->old[i].s[rec->old[i].len] == WPE_WR)
+   delta--;
+ for (i = 0; i < rec->n_new && rec->span + i < b->mxlines; i++)
+  if (wpe_row_ends_line(b, rec->span + i))
+   delta++;
+ return(delta);
+}
+
 static int buffer_change_close(BUFFER *b, Undo *rec)
 {
+ int line_delta;
+
  rec->n_new = rec->n_old + (b->mxlines - b->change_lines);
  if (!buffer_change_guards_hold(b, rec))
  {
@@ -6695,6 +6755,9 @@ static int buffer_change_close(BUFFER *b, Undo *rec)
  }
  buffer_change_fwd_note(b, rec);
  buffer_change_block_note(b, rec);
+ line_delta = buffer_change_line_ends_delta(b, rec);
+ if (line_delta != 0 && buffer_keeps_history(b))
+  wpe_buffer_lines_moved(b, rec->span, 0, 0, line_delta, NULL, 0, NULL, 0);
  return(buffer_rows_record_close(b, rec));
 }
 
