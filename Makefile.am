@@ -3388,6 +3388,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_swap.py \
   tests/test_ai_contain_overlay_hold.py \
   tests/test_ai_contain_overlay_hold_async.py \
+  tests/test_ai_contain_hold_helper.py \
   tests/test_ai_contain_watch.py \
   tests/test_ai_contain_wide_root.py \
   tests/test_ai_contain_writes.py \
