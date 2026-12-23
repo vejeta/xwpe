@@ -973,6 +973,10 @@ static volatile sig_atomic_t e_exit_started = 0;
 static char e_display_lost_what[E_DISPLAY_LOST_TEXT];
 static char e_display_lost_why[E_DISPLAY_LOST_TEXT];
 
+/* The one writer of a text that is not ours to the terminal the editor ends
+   on; the lines below that name a file or a display use it. */
+static void e_print_shown_units(FILE *out, const char *text);
+
 /**
  * wpe_write_text_from_handler - Write a string to standard error, in a
  * signal handler.
@@ -1277,8 +1281,10 @@ void e_display_lost_unapplied(int keys)
  */
 static void e_display_lost_line(void)
 {
- fprintf(stderr, "xwpe: connection to %s lost: %s",
-   e_display_lost_what, e_display_lost_why);
+ fputs("xwpe: connection to ", stderr);
+ e_print_shown_units(stderr, e_display_lost_what);
+ fputs(" lost: ", stderr);
+ e_print_shown_units(stderr, e_display_lost_why);
  if (e_display_lost_keys_unapplied > 0)
   fprintf(stderr, "; %d typed keys were not applied",
     e_display_lost_keys_unapplied);
@@ -1576,10 +1582,12 @@ static void e_err_save_report(void)
      not told: the file holds the text. */
   if (e_esv_result[i].saved && e_esv_result[i].copy[0] != '\0' && access(e_esv_result[i].copy, F_OK) != 0)
    continue;
+  fputs("File ", stdout);
+  e_print_shown_units(stdout, e_esv_result[i].name);
   if (e_esv_result[i].saved)
-   printf("File %s saved!\n", e_esv_result[i].name);
+   fputs(" saved!\n", stdout);
   else
-   printf("File %s could not be saved!\n", e_esv_result[i].name);
+   fputs(" could not be saved!\n", stdout);
  }
 }
 
@@ -1717,6 +1725,21 @@ static int  e_exit_reasons = 0;
  */
 static void e_print_shown(FILE *out, const char *text)
 {
+ e_print_shown_units(out, text);
+ fputc('\n', out);
+}
+
+/**
+ * e_print_shown_units - Write a text that is not ours to a terminal, with no
+ * line end, so a line can hold it between words of our own.
+ * @out: the stream; @text: what it says.
+ *
+ * A name in a line such as "File x saved!" can hold a control byte as well.
+ * This is the one place that prints such a text: each unit goes through the
+ * shared rule.
+ */
+static void e_print_shown_units(FILE *out, const char *text)
+{
  const unsigned char *s = (const unsigned char *)text;
  WpeShownUnit u;
 
@@ -1733,7 +1756,6 @@ static void e_print_shown(FILE *out, const char *text)
    u.bytes = 1;
   s += u.bytes;
  }
- fputc('\n', out);
 }
 
 /**

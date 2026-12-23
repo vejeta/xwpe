@@ -251,6 +251,24 @@ def test_a_second_serious_error_ends_without_a_second_box(tmp_path):
         assert (tmp_path / "t.c.ESV").exists(), "the window was not saved"
 
 
+TITLE_SEIZED = "OWNED"
+HOSTILE_NAME = "a \033]0;%s\007\033[31m b.c" % TITLE_SEIZED
+
+
+def test_a_file_name_with_control_bytes_is_told_without_them_when_a_signal_ends_the_editor(tmp_path):
+    """A signal ends the editor with a changed file open: the line that says
+    the file was saved names it, and a name that holds a title-setting
+    sequence must not act on the user's terminal.  The title stays what it
+    was and the escape is shown, not obeyed."""
+    with WpeSession(str(tmp_path), SEED, filename=HOSTILE_NAME) as s:
+        s.key("x")
+        os.kill(s.proc.pid, signal.SIGTERM)
+        s.ended_within(SIGTERM_END_S)
+        assert s.screen.title != TITLE_SEIZED, "the file's name set the terminal's title"
+        out = printed_after_exit(s)
+        assert "saved!" in out and "^[" in out, out
+
+
 def test_sigterm_under_a_serious_error_prints_its_reason(tmp_path):
     """The serious box is up and SIGTERM ends the editor: the reason is on the
     terminal, and the window was saved."""
