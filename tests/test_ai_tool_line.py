@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 import deep_folder
+import program_gate
 from build_config import requires
 from wpe_driver import WpeSession, ALT, expect_until, wait_until, incoherence
 
@@ -319,7 +320,8 @@ def test_D4_a_plain_plan_reply_shows_its_second_line(tmp_path):
 # @scenario SC-ai-tool-line-D5
 @incoherence("P2 (what is shown): the record line of a long command is cut with no mark")
 def test_D5_a_long_command_record_line_is_whole_or_marked(tmp_path):
-    cmd = "printf A > %s/a; %s printf B > %s/ZQXEND; sleep 4" % (tmp_path, "true; " * 100, tmp_path)
+    stay = program_gate.ProgramGate(tmp_path).stay_line("sh")
+    cmd = "printf A > %s/a; %s printf B > %s/ZQXEND; %s" % (tmp_path, "true; " * 100, tmp_path, stay)
     reply = "TOOL run_command %s@@TURN@@DONE ok" % cmd
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, reply), cols=BIG_SCREEN[0],
                     rows=BIG_SCREEN[1]) as s:

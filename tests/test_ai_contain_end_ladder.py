@@ -24,6 +24,7 @@ import signal
 
 import gui_owner
 import procinfo
+import program_gate
 import pytest
 from build_config import requires
 from contain_support import (agent_env, read_text, SEED,
@@ -86,7 +87,7 @@ def test_an_exit_number_is_reported_as_it_is(tmp_path):
 def test_a_command_killed_by_a_signal_is_reported_as_one(tmp_path):
     """The shell that runs the command dies of SIGSEGV: 128+11, a signal's number.
     As the sandbox's first process the shell would ignore it and report 0."""
-    trace, _ = _run_one(tmp_path, "kill -SEGV $$; sleep 1")
+    trace, _ = _run_one(tmp_path, "kill -SEGV $$")
     assert _status_of(trace) == 128 + signal.SIGSEGV, trace
 
 
@@ -105,7 +106,8 @@ def test_a_command_that_catches_sigterm_gets_it_in_the_grace_step(tmp_path):
 
 def _editor_killed_ends_the_command(tmp_path, env_extra):
     started = tmp_path / "started"
-    command = "echo started > %s; sleep 300" % started
+    stay = program_gate.ProgramGate(tmp_path).stay_line("sh")
+    command = "echo started > %s; %s" % (started, stay)
 
     def kill_editor_and_wait(s):
         pid = _tool_pid(tmp_path / "ai.trace")

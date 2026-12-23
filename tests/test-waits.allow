@@ -93,7 +93,7 @@ tests/test_ai_contain_d185_box_fixes.py WF=1
 tests/test_ai_contain_d185_hooks.py WF=3
 tests/test_ai_contain_d185_hooks_more.py WF=2
 tests/test_ai_contain_d185_hooks_trust.py WF=2
-tests/test_ai_contain_end_ladder.py WF=3
+tests/test_ai_contain_end_ladder.py WF=1
 tests/test_ai_edit_contracts.py WE=1
 tests/test_ai_edit_entry_contracts.py WD=1
 tests/test_ai_edit_ollama_stream_end.py WS=2
@@ -119,7 +119,7 @@ tests/test_ai_runtime.py WD=5 WM=1 WS=17
 tests/test_ai_slash.py WS=1
 tests/test_ai_tool_children.py WS=6
 tests/test_ai_tool_feedback.py WS=1
-tests/test_ai_tool_line.py WD=1 WF=1
+tests/test_ai_tool_line.py WD=1
 tests/test_algol68.py WS=1
 tests/test_bsp_start.py WF=1
 tests/test_buffer_owner.py WS=2
