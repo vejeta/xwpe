@@ -691,8 +691,12 @@ fi
 # OpenBSD and NetBSD after the push.  The macro is taken away behind the
 # header that defines it, which is what those systems look like to the source.
 printf '#include "config.h"\n#include <fcntl.h>\n#undef O_PATH\n' > "$WORK/no-o-path.h"
+# The source is compiled as the build compiles it (MAINT_FLAGS: the definitions, the standard and the
+# warning flags of make): a call a system declares only under the build's own flags (fdatasync on macOS)
+# is then declared here too.  Run by hand, with no MAINT_FLAGS, the row keeps its plain line.
 compiles_without_o_path() { # source, output file
-	test_cc -fsyntax-only -Werror=implicit-function-declaration -include "$WORK/no-o-path.h" \
+	# shellcheck disable=SC2086
+	test_cc -fsyntax-only ${MAINT_FLAGS:-} -Werror=implicit-function-declaration -include "$WORK/no-o-path.h" \
 		-I"$SRCDIR" -I"$BUILDDIR" $INCFLAGS "$1" > "$2" 2>&1
 }
 printf '#include "we_pin.h"\nint f(void) { return wpe_pin_no_such_call(0); }\n' > "$WORK/pin-canary.c"
