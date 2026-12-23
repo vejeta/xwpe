@@ -6,11 +6,14 @@ taken first); policy=ask: the prompt appears and 'y' is needed.
 import os
 import subprocess
 import pytest
+import gui_owner
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_question_readable, wait_trace
 
 
 pytestmark = requires("enable-ai")
+
+ASKS_S = 30          # how long a run may take to put its question
 
 REPLY = "TOOL write_file out.txt\nhello agent\n@@END@@TURN@@DONE wrote it"
 
@@ -31,7 +34,10 @@ def _agent(tmp_path, policy, extra_keys):
         s.key("g")                       # aGent
         s.key("write a file")
         s.key("\r", delay=1.2)           # submit -> agent loop (policy from env)
-        for k in extra_keys:
+        for k in extra_keys:             # each answers the question the run ends or stops with
+            assert wait_trace(s, trace, gui_owner.QUESTION_SETTLED, ASKS_S), \
+                "the run never asked:\n" + gui_owner.trace_text(trace)
+            wait_question_readable(s, trace)
             s.key(k, delay=1.2)
         s._drain(1.5)
     return trace.read_text() if trace.exists() else ""
