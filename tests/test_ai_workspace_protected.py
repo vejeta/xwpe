@@ -20,7 +20,7 @@ import subprocess
 
 import pytest
 import host_git
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_until
 from build_config import requires
 from test_ai_agent_tool_safety import _env, _trace, _wait_for
 from test_ai_read_scope import Tree as ScopeTree, _host_perm, needs_host
@@ -142,8 +142,9 @@ def test_a_dial_change_in_a_folder_with_its_own_xwperc_goes_to_the_users_file(tm
 # @scenario SC-ai-agent-104
 def test_a_save_leaves_the_users_keys_out_of_the_folders_file_when_his_own_cannot_be_written(tmp_path):
     """The user's own config cannot be written (read-only).  Alt-A y saves
-    the options: the dial and his hook still leave the project's xwperc,
-    and the status line says they were not saved."""
+    the options: both files change or neither, so the dial and his hook do
+    not land in the project's xwperc, and a box names his file and says the
+    options were not saved."""
     marker = tmp_path / "ownhook"
     ws, home = _project(tmp_path, "[General]\nTab : 3\n")
     _user_config(home, "[Programming]\nAIEditHook : touch %s\n" % marker)
@@ -152,19 +153,19 @@ def test_a_save_leaves_the_users_keys_out_of_the_folders_file_when_his_own_canno
     env = _env(tmp_path, "DONE ok", "ask")
     del env["XWPE_AI_POLICY"]
     env["HOME"] = str(home)
-    env["XWPE_UI_TRACE"] = str(tmp_path / "ui.trace")
     try:
         with WpeSession(str(ws), SEED, env_extra=env, filename="t.c") as s:
             s.key(ALT.AI); s.key("y", delay=0.8)
-            s.key("\033[B", delay=0.6)
+            told = wait_screen(s, "The options were not saved", 10)
+            box = " ".join(" ".join(s.display()).split())
     finally:
         own.chmod(0o600)
     folder = (ws / "xwperc").read_text()
     assert "AIEditHook" not in folder and "AIPolicy" not in folder, \
         "the user's own keys stayed in the project's xwperc:\n" + folder
     assert "Tab : 3" in folder, "the folder's own key was lost:\n" + folder
-    said = (tmp_path / "ui.trace").read_text()
-    assert "could not write your own config" in said, said
+    assert told, "no box said the options were not saved:\n" + box
+    assert "Cannot write" in box and "Permission denied" in box, box
 
 
 # @scenario SC-ai-agent-104
