@@ -23,7 +23,8 @@
 #define SCALA_DAEMON_SUBDIR "/.bloop-daemon"
 #define SCALA_DAEMON_SETUP_S 300  /* a cold coursier cache downloads the build tool */
 #define SCALA_DAEMON_WARM_S  600  /* cold server start plus the first compile */
-#define SCALA_DAEMON_EXIT_S 60   /* asking a running server to leave */
+#define SCALA_DAEMON_START "300s" /* the server's own start; the tool gives it 30 s, too few on a busy machine */
+#define SCALA_DAEMON_EXIT_S 60  /* asking a running server to leave */
 #define SCALA_DAEMON_GONE_MS 10000 /* how long its process may take to end */
 
 /**
@@ -67,7 +68,8 @@ static inline int scala_daemon_warm(const char *dir, char *why, size_t n)
  char cmd[1024];
 
  snprintf(cmd, sizeof(cmd),
-          "scala-cli compile . --bloop-daemon-dir '%s" SCALA_DAEMON_SUBDIR "'",
+          "scala-cli compile . --bloop-startup-timeout " SCALA_DAEMON_START
+          " --bloop-daemon-dir '%s" SCALA_DAEMON_SUBDIR "'",
           dir);
  return tool_say_run(dir, SCALA_DAEMON_WARM_S, cmd, why, n);
 }
