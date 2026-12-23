@@ -48,6 +48,7 @@ we_contain.c|r8:contain_tree_step|2|keep|makes one folder of a held room's stage
 we_contain.c|r8:wpe_contain_room_in_copy|1|keep|takes away the half file of a staged copy that failed, below its folder's descriptor
 we_contain.c|r8:wpe_contain_room_in_put|2|keep|replaces a staged file below its folder's descriptor: takes the old name away, and the half file of a put that failed
 we_contain.c|r8:wpe_contain_room_in_link|1|keep|makes a staged link as a link below its folder's descriptor, never through one
+we_ai_ws.o|r1:wpe_write_set_mode_fd|1|keep|gives a folder the revert made again the bits the checkpoint saw on it, through the descriptor of the folder it made: no text of the user's, only the folder's own bits
 we_contain.o|r1:wpe_write_copy_fd|1|keep|copies the bytes of a listed file into the stage of a held room, below the descriptor of its folder: the stage is the editor's own copy, not a file of the user's
 we_contain.o|r1:wpe_write_create_private|1|keep|makes a new private file of the stage of a held room, below the descriptor of its folder, with a checkout's mode
 we_ai_ws.c|r8:ws_ident_of_link|1|keep|reads where a link points, to identify it; nothing is written
