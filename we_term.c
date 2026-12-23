@@ -3109,7 +3109,7 @@ static int e_t_typed_one(int *key)
  WpeKeyDecEvent ev;
 
  e_t_owed_clicks_drop();
- if (!e_t_next_typed_event(&ev, 0))
+ if (!e_t_next_typed_event(&ev, wpe_paint_take_is_hold()))
   return WPE_TYPED_NONE;
  if (ev.kind == WPE_KEYDEC_PASTE_END || e_t_event_leaves_paste(&ev))
  {

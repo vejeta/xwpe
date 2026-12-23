@@ -258,6 +258,7 @@ int  wpe_paint_keys_wait_key(void);
 int  wpe_paint_keys_release(const char *what);
 int  wpe_paint_keys_next(WpeTypedKey *out);
 int  wpe_paint_keys_kept(void);
+int  wpe_paint_take_is_hold(void);
 /* A long work looks at the keys (we_cancel.c only): what is typed is kept in
    order and an Esc among it is told.  @take_ahead keeps what was typed
    before the work; @look keeps what is typed during it and, when @esc_stops,

@@ -1316,6 +1316,24 @@ static int paint_kept_pop(WpeTypedKey *out)
 #define PAINT_TAKE_ESC_STOPS      0
 #define PAINT_TAKE_ESC_IS_A_KEY   1
 
+/* The take going on is a waiting box's hold: its keys are dropped or stopped
+   by a question that is about to be asked, so the display gives a lone Esc up
+   at once.  A turn's take only keeps them. */
+static int paint_take_for_hold;
+
+/**
+ * wpe_paint_take_is_hold - Is the display's take going on a box's hold?
+ *
+ * Asked by the terminal's take, which gives a lone Esc up at once for a hold
+ * (an Esc typed before a question goes with the other keys) and lets it wait
+ * its own deadline for a turn (its bytes may still be on their way).
+ * Return: non-zero for a hold.
+ */
+int wpe_paint_take_is_hold(void)
+{
+ return(paint_take_for_hold);
+}
+
 /**
  * paint_kept_take_display - Take everything the display has typed into the queue.
  *
@@ -1333,7 +1351,9 @@ static void paint_kept_take_display(int esc_is_a_key)
  for (;;)
  {
   memset(&k, 0, sizeof k);
+  paint_take_for_hold = !esc_is_a_key;
   kind = paint_desk.typed_take(&k);
+  paint_take_for_hold = 0;
   if (kind == WPE_TYPED_NONE)
    return;
   if (kind == WPE_TYPED_RESIZED)
