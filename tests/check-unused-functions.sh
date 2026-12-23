@@ -23,7 +23,7 @@
 #
 # Exit status: 0 clean, 1 an unused function (or a blind check), 77 skipped.
 
-SRCDIR=.
+SRCDIR=${srcdir:-.}
 SELFTEST=0
 while [ $# -gt 0 ]; do
   case "$1" in
