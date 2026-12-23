@@ -276,6 +276,11 @@ typedef struct {
  BUFFER *shell;       /* a rewrite: the shell whose lines it adopts */
  int g_top, g_bot;    /* ... the shell's guard rows above and below the span (0 or 1) */
  BufferSpliceMem m;
+ int above_goes_on;   /* decided with it: the row above its span goes on the one above that,
+                         so the first row it puts in goes on too */
+ int below_goes;      /* decided once, when the item is prepared: the row below its span
+                         stops being a line, so the view and the span it keeps take that
+                         row in */
  WpeBufferTxnSpan before; /* what the items of its buffer before it tell the view */
  int prev;                /* the item of its buffer before it, or -1 */
 } WpeBufferTxnSplice;

@@ -1826,6 +1826,46 @@ static void case_an_undo_and_redo_of_many_rows_cost_a_few_steps_a_row(void)
  fixture_free();
 }
 
+/* A wrapped line of @n rows with a breakpoint on the margin, one step of one
+   change in each row (what Change All makes of a hit in every row), undone
+   and redone: the rule that takes the breakpoint of a row that goes on is
+   decided once for each item, so the walk costs the same few steps a row
+   at 200 rows as at 2,000, not more for each row above. */
+static void view_steps_on_one_wrapped_line(int n)
+{
+ const char *spec[] = {"x"};
+ long undo_steps, redo_steps;
+ int i, row = 0;
+
+ fixture_rows(n);
+ for (i = 0; i < n - 1; i++) {
+  buf.bf[i].s[buf.bf[i].len] = '\0';        /* every row but the last goes on */
+  buf.bf[i].nrc = buf.bf[i].len;
+ }
+ brp_set(1, &row);
+ e_buffer_step_begin(&buf);
+ for (i = 0; i < n; i++)
+  chk("33 a change of one row", make_change(i, 1, 0, 1, 'a', 1, spec, 1), E_BUFFER_CHANGE_KEPT);
+ e_buffer_step_end(&buf);
+ e_buffer_test_view_walked(1);
+ chk("33 the step is undone", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ undo_steps = e_buffer_test_view_walked(1);
+ chk("33 the step is redone", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ redo_steps = e_buffer_test_view_walked(1);
+ chk("33 undo costs a few steps a row", undo_steps <= VIEW_STEPS_PER_ITEM * n, 1);
+ chk("33 redo costs a few steps a row", redo_steps <= VIEW_STEPS_PER_ITEM * n, 1);
+ printf("NOTE 33: view steps for %d rows of one wrapped line: undo %ld, redo %ld\n", n,
+        undo_steps, redo_steps);
+ fixture_free();
+}
+
+/* @scenario SC-buffer-06 */
+static void case_an_undo_and_redo_of_a_wrapped_line_cost_a_few_steps_a_row(void)
+{
+ view_steps_on_one_wrapped_line(200);
+ view_steps_on_one_wrapped_line(2000);
+}
+
 /* The view with the shortcut and the view that looks at every item answer
    alike for every row, for random items that overlap, insert, delete and
    empty the buffer, with breakpoints, after each item. */
@@ -4489,6 +4529,7 @@ int main(void)
  case_the_view_reads_pending_lines();
  case_the_view_of_many_rows_in_order_is_linear();
  case_an_undo_and_redo_of_many_rows_cost_a_few_steps_a_row();
+ case_an_undo_and_redo_of_a_wrapped_line_cost_a_few_steps_a_row();
  case_the_view_with_the_shortcut_answers_as_the_full_walk();
  case_the_view_of_two_buffers_in_one_step_reads_each_its_own_items();
  case_the_view_after_a_refused_move_reads_the_items_before_it();
