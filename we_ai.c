@@ -4167,6 +4167,14 @@ static void ai_stream_arm_deadline(struct wpe_ai_stream *st);
 static void ai_stream_mark_sent(struct wpe_ai_stream *st);
 static int  ai_stream_first_byte_came(const struct wpe_ai_stream *st);
 
+/* Where the leading <think> block of a turn's content stands. */
+enum { AI_TAG_START = 0,   /* the first bytes: an opening tag may be forming   */
+       AI_TAG_INSIDE,      /* in the thought, until the closing tag            */
+       AI_TAG_AFTER,       /* the thought closed: blanks before the answer go  */
+       AI_TAG_PLAIN };     /* the answer: nothing is looked for any more       */
+#define AI_THINK_OPEN  "<think>"
+#define AI_THINK_CLOSE "</think>"
+
 struct wpe_ai_stream {
  int             backend;
  wpe_http_conn   conn;
@@ -4189,6 +4197,11 @@ struct wpe_ai_stream {
  size_t          think_len, think_cap;
  int             got_content;  /* the turn emitted at least one content delta   */
  int             think_used;   /* the thinking fallback was already handed over  */
+ /* Some servers send the thought inside the content, in a leading <think>
+    block.  The stream splits it from the answer here, where the thought
+    fields are read, so a thought is one thing for every reader. */
+ int             tag_state;    /* AI_TAG_*                                        */
+ size_t          tag_len;      /* bytes of the open or close tag matched so far   */
  /* The open runs on the editor's loop: until it is done the request waits
     here, and one deadline covers the connect, the handshake and the first
     byte of the answer. */
@@ -5712,6 +5725,141 @@ static void ai_stream_hand_over_thinking(struct wpe_ai_stream *st,
  if (cb) cb(st->think, ud);
 }
 
+/**
+ * ai_stream_keep_thought - Keep @n bytes of @text as the turn's thought.
+ * @st: the stream; @text, @n: the bytes.
+ */
+static void ai_stream_keep_thought(struct wpe_ai_stream *st, const char *text, size_t n)
+{
+ size_t need = st->think_len + n + 1;
+ if (!n) return;
+ if (need > st->think_cap) {
+  size_t nc = st->think_cap ? st->think_cap : 256;
+  char *np;
+  while (need > nc) nc *= 2;
+  np = realloc(st->think, nc);
+  if (!np) return;
+  st->think = np; st->think_cap = nc;
+ }
+ memcpy(st->think + st->think_len, text, n);
+ st->think_len += n;
+ st->think[st->think_len] = '\0';
+}
+
+/**
+ * ai_tag_is_blank - Is @c a blank, tab or line break?
+ */
+static int ai_tag_is_blank(char c)
+{
+ return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+/**
+ * ai_tag_start_step - One byte at the start of the content: is a thought opening?
+ * @st: the stream; @c: the byte.
+ *
+ * Only a block that opens the reply (after blanks) is a thought; a tag
+ * anywhere later is text.  The bytes held while the tag forms are the
+ * first ones of AI_THINK_OPEN, so only how many are held is kept.
+ * Return: the number of held bytes to give back as the answer's (the
+ * prefix of the tag, then @c itself is the caller's), or -1 while the tag
+ * is still forming or has just opened; 0 for a blank or a byte that is text.
+ */
+static int ai_tag_start_step(struct wpe_ai_stream *st, char c)
+{
+ size_t open = strlen(AI_THINK_OPEN), held = st->tag_len;
+ if (held == 0 && ai_tag_is_blank(c)) return 0;               /* blanks before the tag */
+ if (c == AI_THINK_OPEN[held]) {
+  if (++st->tag_len == open) { st->tag_state = AI_TAG_INSIDE; st->tag_len = 0; }
+  return -1;
+ }
+ st->tag_state = AI_TAG_PLAIN;
+ st->tag_len = 0;
+ return (int)held;
+}
+
+/**
+ * ai_tag_inside_step - One byte of the thought: the closing tag may be forming.
+ * @st: the stream; @c: the byte.
+ */
+static void ai_tag_inside_step(struct wpe_ai_stream *st, char c)
+{
+ size_t close = strlen(AI_THINK_CLOSE);
+ if (c == AI_THINK_CLOSE[st->tag_len]) {
+  if (++st->tag_len == close) { st->tag_state = AI_TAG_AFTER; st->tag_len = 0; }
+  return;
+ }
+ ai_stream_keep_thought(st, AI_THINK_CLOSE, st->tag_len);   /* what was held was the thought's own */
+ st->tag_len = 0;
+ if (c == AI_THINK_CLOSE[0]) { st->tag_len = 1; return; }
+ ai_stream_keep_thought(st, &c, 1);
+}
+
+/**
+ * ai_stream_take_content - Split a content delta into the answer and the thought.
+ * @st: the stream; @delta: the bytes; @cb, @ud: the answer's sink.
+ *
+ * A reply that opens with <think> ... </think> has that block as its
+ * thought, kept where the thought fields are; a tag split over chunks is
+ * held until it is known, and a block never closed is all thought.  The
+ * answer's own tags, and a block anywhere but the start, stay text.
+ */
+static void ai_stream_take_content(struct wpe_ai_stream *st, const char *delta,
+                                   void (*cb)(const char *delta, void *ud), void *ud)
+{
+ size_t dl = strlen(delta), i, on = 0;
+ char *out = malloc(dl + strlen(AI_THINK_OPEN) + 1);
+ if (!out) return;
+ for (i = 0; i < dl; i++) {
+  char c = delta[i];
+  if (st->tag_state == AI_TAG_START) {
+   int back = ai_tag_start_step(st, c);
+   if (back < 0) continue;
+   memcpy(out + on, AI_THINK_OPEN, (size_t)back);          /* the tag's start that was held */
+   on += (size_t)back;
+   out[on++] = c;
+  } else if (st->tag_state == AI_TAG_INSIDE) {
+   ai_tag_inside_step(st, c);
+  } else if (st->tag_state == AI_TAG_AFTER && ai_tag_is_blank(c)) {
+   continue;
+  } else {
+   st->tag_state = AI_TAG_PLAIN;
+   out[on++] = c;
+  }
+ }
+ out[on] = '\0';
+ for (i = 0; i < on; i++)                                   /* blanks alone are no answer */
+  if (!ai_tag_is_blank(out[i])) st->got_content = 1;
+ if (on && cb) cb(out, ud);
+ free(out);
+}
+
+/**
+ * ai_stream_end_content - The turn is complete: settle what was held.
+ * @st: the stream; @cb, @ud: the answer's sink.
+ *
+ * A start that never became a tag was the answer; a thought never closed
+ * stays a thought.
+ */
+static void ai_stream_end_content(struct wpe_ai_stream *st,
+                                  void (*cb)(const char *delta, void *ud), void *ud)
+{
+ if (st->tag_state == AI_TAG_START && st->tag_len) {
+  char *held = malloc(st->tag_len + 1);
+  if (held) {
+   memcpy(held, AI_THINK_OPEN, st->tag_len);
+   held[st->tag_len] = '\0';
+   st->got_content = 1;
+   if (cb) cb(held, ud);
+   free(held);
+  }
+ } else if (st->tag_state == AI_TAG_INSIDE) {
+  ai_stream_keep_thought(st, AI_THINK_CLOSE, st->tag_len);
+ }
+ st->tag_len = 0;
+ st->tag_state = AI_TAG_PLAIN;
+}
+
 int wpe_ai_stream_thought_only(const wpe_ai_stream *st)
 {
  return st && st->think_used && !st->got_content;
@@ -5776,20 +5924,9 @@ int wpe_ai_stream_pump(wpe_ai_stream *st,
    char *em = ai_line_error_message(st->backend, line);
    if (em) { st->err_msg = em; st->had_error = 1; }
   }
-  if (delta) { if (*delta) { st->got_content = 1; if (cb) cb(delta, ud); } free(delta); }
+  if (delta) { if (*delta) ai_stream_take_content(st, delta, cb, ud); free(delta); }
   if (think) {                                /* stash chain-of-thought as a fallback */
-   size_t tl = strlen(think);
-   if (tl) {
-    size_t need = st->think_len + tl + 1;
-    if (need > st->think_cap) {
-     size_t nc = st->think_cap ? st->think_cap : 256;
-     char *np;
-     while (need > nc) nc *= 2;
-     np = realloc(st->think, nc);
-     if (np) { st->think = np; st->think_cap = nc; }
-    }
-    if (st->think_cap >= need) { memcpy(st->think + st->think_len, think, tl + 1); st->think_len += tl; }
-   }
+   ai_stream_keep_thought(st, think, strlen(think));
    free(think);
   }
   if (d) st->done = 1;
@@ -5801,7 +5938,10 @@ int wpe_ai_stream_pump(wpe_ai_stream *st,
   return -1;
  }
  complete = ai_stream_turn_complete(st);
- if (complete) ai_stream_hand_over_thinking(st, cb, ud);
+ if (complete) {
+  ai_stream_end_content(st, cb, ud);
+  ai_stream_hand_over_thinking(st, cb, ud);
+ }
  *done = complete;
  return 0;
 }

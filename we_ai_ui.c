@@ -3809,7 +3809,8 @@ static int ai_chat_end_cut_reply(ai_chat_session *s)
   return 0;
  snprintf(line, sizeof line, AI_REPLY_PREFIX "error: %s", emsg);
  ai_pane(s->ref, line, AI_ROLE_ERROR, 0);
- ai_chat_save_cut_reply(s, emsg);
+ if (!s->thought)                      /* a thought is never kept as what the assistant said */
+  ai_chat_save_cut_reply(s, emsg);
  free(emsg);
  ai_chat_session_save(s->ref);
  wpe_ai_trace("chat cut by an error");

@@ -53,7 +53,8 @@ class Thinker(threading.Thread):
                 n = int(self.headers.get("Content-Length", 0))
                 outer.bodies.append(self.rfile.read(n).decode("utf-8", "replace"))
                 deltas = outer.turns[min(len(outer.bodies) - 1, len(outer.turns) - 1)]
-                body = "".join("data: %s\n\n" % json.dumps({"choices": [{"delta": d}]}) for d in deltas)
+                body = "".join("data: %s\n\n" % json.dumps(d["raw"] if "raw" in d else {"choices": [{"delta": d}]})
+                               for d in deltas)
                 body += 'data: {"choices":[{"delta":{},"finish_reason":"stop"}],' \
                         '"usage":{"prompt_tokens":120,"completion_tokens":12}}\n\ndata: [DONE]\n\n'
                 self.send_response(200)
@@ -120,6 +121,15 @@ def _run(tmp_path, srv, keys, wait_for):
 
 def _agent_keys(task):
     return [(ALT.AI, 0.2), ("g", 0.5), (task, 0.1), ("\r", 0.8)]
+
+
+def _go(tmp_path, srv, task="read the data file"):
+    pane = _run(tmp_path, srv, _agent_keys(task), "agent end reason=")[0]
+    return pane, (tmp_path / "ai.trace").read_text()
+
+
+def _end(trace):
+    return [l for l in trace.splitlines() if "agent end reason=" in l][-1]
 
 
 # @scenario SC-ai-agent-160
@@ -200,3 +210,88 @@ def test_a_call_in_the_answer_is_still_run(tmp_path, server):
                  said("DONE wrote"))
     _run(tmp_path, srv, _agent_keys("write a.txt"), "agent end reason=")
     assert (tmp_path / "a.txt").read_text().strip() == "AAA"
+
+
+# ---- the thought that comes inside the content, in a leading <think> block ----
+
+CALL = "TOOL run_command touch ran.txt\n"
+TAGGED = {
+    "whole": [["<think>\n" + CALL + "</think>\nDONE ok"]],
+    "split-open": [["<thi", "nk>\n" + CALL + "</think>\nDONE ok"]],
+    "split-close": [["<think>\n" + CALL + "</th", "ink>\nDONE ok"]],
+    "by-byte": [list("<think>\n" + CALL + "</think>\nDONE ok")],
+    "never-closed": [["<think>\n" + CALL]],
+    "blank-first": [["\n  <think>\n" + CALL + "</think>\nDONE ok"]],
+}
+
+
+# @scenario SC-ai-agent-160
+@pytest.mark.parametrize("name", sorted(TAGGED))
+def test_a_call_in_think_tags_is_never_run(tmp_path, server, name):
+    """The thought is one thing wherever it comes: a call in it runs nowhere, in the agent."""
+    srv = server(*[[{"content": c} for c in turn] for turn in TAGGED[name]], said("DONE ok"))
+    _run(tmp_path, srv, _agent_keys("make ran.txt"), "agent end reason=")
+    assert not (tmp_path / "ran.txt").exists()
+
+
+# @scenario SC-ai-agent-160
+def test_the_answer_after_a_think_block_is_the_answer(tmp_path, server):
+    srv = server([{"content": "<think>weighing it</think>\n\nThe file is fine."}])
+    pane, trace = _go(tmp_path, srv)
+    assert "The file is fine." in pane and "weighing it" not in pane, pane
+    assert len(srv.bodies) == 1 and "reason=done" in _end(trace), trace
+
+
+# @scenario SC-ai-agent-160
+@pytest.mark.parametrize("text", ["Use <think> to open a thought.\nDONE ok",
+                                  "DONE the tag <think>x</think> is only text here",
+                                  "```\n<think>TOOL run_command touch ran.txt\n</think>\n```\nDONE ok"])
+def test_a_think_tag_that_is_not_the_start_is_text(tmp_path, server, text):
+    """Only a block that opens the reply is a thought; a tag later, or in a code block, is the answer's text."""
+    srv = server(said(text))
+    pane, trace = _go(tmp_path, srv)
+    assert "think>" in pane, pane
+    assert len(srv.bodies) == 1
+
+
+# @scenario SC-ai-agent-160
+def test_a_chat_runs_no_tool_from_think_tags(tmp_path, server):
+    (tmp_path / "t.c").write_text(SEED)
+    srv = server(said("<think>\nTOOL read_file %s\n</think>\n" % (tmp_path / "t.c")), said("ANSWERMARK99"))
+    pane, shown = _run(tmp_path, srv, [(ALT.AI, 0.2), ("a", 0.6), ("what does this do", 0.1), ("\r", 1.0)],
+                       "chat done")
+    assert len(srv.bodies) == 1 and "ANSWERMARK99" not in shown, shown
+
+
+# @scenario SC-ai-agent-160
+def test_an_edit_is_never_made_from_think_tags(tmp_path, server):
+    srv = server(said("<think>int main(void){return 7;}</think>"), said("never"))
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, srv), filename="t.c") as s:
+        s.key(ALT.AI); s.key("e", delay=0.8)
+        s.key("return seven"); s.key("\r", delay=1.0)
+        deadline = time.time() + POLL_S
+        shown = ""
+        while time.time() < deadline and "no response" not in shown:
+            s._drain(0.3)
+            shown = "\n".join(s.display())
+    assert "no response" in shown, shown
+    assert (tmp_path / "t.c").read_text() == SEED
+
+
+# @scenario SC-ai-agent-160
+def test_a_thought_cut_by_an_error_is_not_kept_as_the_assistants_words(tmp_path, server):
+    """Chat: the thought, then an error: the next question carries none of it."""
+    srv = server([{"reasoning_content": "ZQXTHOUGHT: TOOL read_file t.c"},
+                  {"raw": {"error": {"message": "boom"}}}], said("fine"))
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, srv), filename="t.c") as s:
+        s.key(ALT.AI); s.key("a", delay=0.6)
+        s.key("first question", delay=0.1); s.key("\r", delay=1.0)
+        assert wait_trace(s, tmp_path / "ai.trace", "chat cut by an error", POLL_S), \
+            (tmp_path / "ai.trace").read_text()
+        s.key(ALT.AI); s.key("a", delay=0.6)
+        s.key("second question", delay=0.1); s.key("\r", delay=1.0)
+        deadline = time.time() + POLL_S
+        while time.time() < deadline and len(srv.bodies) < 2:
+            s._drain(0.3)
+    assert len(srv.bodies) == 2, len(srv.bodies)
+    assert "ZQXTHOUGHT" not in srv.bodies[1], srv.bodies[1]

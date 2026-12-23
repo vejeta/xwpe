@@ -169,7 +169,10 @@ Bugs fixed in 1.6.x:
 * A reply that is only the model's thought (its reasoning, with no answer
   after it) is shown and nothing more: a `TOOL` line, a plan, a new file or
   a suggestion written inside a thought is never run, applied or offered. In
-  the chat the thought shows as it is, with no tool run from it.
+  the chat the thought shows as it is, with no tool run from it. A thought
+  that a server sends inside the answer, in a leading <think> block, counts
+  the same way, and a thought cut by an error is not saved as the assistant's
+  words.
 * llama.cpp's server (and vLLM and LM Studio) through the OpenAI-compatible
   backend now gives the editor its window as Ollama does: it is read from the
   server's list of models (`meta.n_ctx`, `max_model_len`,
