@@ -315,24 +315,36 @@ scan_tree() {
   rule7 "$1" "$2"
 }
 
+# copy_tree DIR FILE - the two files every rule needs (the engine and the debugger) and the file a canary
+# plants its offender in.  Every rule reads one file at a time, so a copy of the whole tree for each of
+# fifteen canaries (and a scan of all of it, each time) found nothing the three files do not: it took more
+# than ten minutes, in every gate.
 copy_tree() {
   mkdir -p "$1"
-  for f in "$SRCDIR"/*.c "$SRCDIR"/*.h; do [ -f "$f" ] && cp "$f" "$1/"; done
+  for f in "$SRCDIR/$ENGINE" "$SRCDIR/$DEBUG" "$SRCDIR/$2"; do [ -f "$f" ] && cp "$f" "$1/"; done
 }
 
-# canary RULE FILE TEXT - the rule must name the offender planted in a copy.
+# canary RULE FILE TEXT - the rule must name the offender planted in a copy.  Rules 1, 2, 4 and 6 print the
+# file they found it in and are asked for that file, because the small copy lacks the files the allow file
+# lists (rule 1 names those as stale, which is not the planted offender).
 canary() {
-  rule=$1; file=$2; text=$3
+  rule=$1; planted=$2; text=$3          # not "file": calls_in sets that name for itself
+  file=$planted
   rm -rf "$WORK/copy"
-  copy_tree "$WORK/copy"
+  copy_tree "$WORK/copy" "$planted"
   if [ ! -f "$WORK/copy/$file" ]; then
     problem "canary $rule: $file not found under $SRCDIR (the scan is blind)"
     return
   fi
   printf '%b\n' "$text" >> "$WORK/copy/$file"
   scan_tree "$WORK/copy" "$WORK/canary.out" "$WORK/allow.r1" "$WORK/allow.r3"
-  grep -q "^$rule:" "$WORK/canary.out" ||
-    problem "canary $rule: a planted offender in $file was not named (the rule is blind)"
+  case $rule in
+    R1) named="^R1:.* $planted holds " ;;
+    R2|R4|R6) named="^$rule:.*$planted" ;;
+    *) named="^$rule:" ;;
+  esac
+  grep -q "$named" "$WORK/canary.out" ||
+    problem "canary $rule: a planted offender in $planted was not named (the rule is blind)"
 }
 
 # The allow file: R1|file|phrase|count|reason, R3|token|backends|reason.
@@ -365,7 +377,7 @@ else
   cp "$WORK/allow.r1" "$WORK/allow.r1.stale"
   printf 'we_debug.c\tdid not answer, no such sentence\t1\n' >> "$WORK/allow.r1.stale"
   scan_tree "$SRCDIR" "$WORK/stale.out" "$WORK/allow.r1.stale" "$WORK/allow.r3"
-  grep -q '^R1: stale allow line' "$WORK/stale.out" ||
+  grep -q '^R1: stale allow line, delete it: we_debug.c did not answer, no such sentence' "$WORK/stale.out" ||
     problem "canary R1: a stale allow line was not named"
   canary R2 "$DEBUG" 'static const E_D_STEP planted_steps[] =\n{\n { e_d_gb_add_cmd, e_d_gb_add_answered },\n { NULL, NULL }\n};'
   canary R2 "$DEBUG" 'static const E_D_STEP planted_null[] =\n{\n { e_d_cl_cmd, e_d_cl_answered, NULL },\n { NULL, NULL }\n};'
