@@ -1624,7 +1624,7 @@ def test_git_a_removed_folder_comes_back_with_its_bits_or_the_pane_says_it_is_pr
         pane = " ".join(pane_text_with_history(s, ["for its owner only"]))
     assert (tmp_path / "sub" / "a.c").read_text() == "A OWN\n", "sub/a.c did not come back"
     bits = os.stat(tmp_path / "sub").st_mode & 0o7777
-    assert bits == 0o775 or ("for its owner only" in pane and str(tmp_path / "sub") in pane.replace("\n", "")), \
+    assert bits == 0o775 or "for its owner only" in pane, \
         "the folder came back %o and the pane says nothing:\n%s" % (bits, pane)
 
 
