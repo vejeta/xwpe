@@ -381,9 +381,9 @@ def test_a_stop_whose_answers_come_under_the_approval_box_is_shown_when_it_close
         tmp_path):
     """gdb answers a stop while the question box is open: the box stays on
     the screen, the stop is kept, and the stop is marked once the box is
-    answered.  Before, the source window was drawn over the box.  (The
-    waiting line gdb's answer takes off the status row is a separate
-    drawing, so the row does not claim an empty stray trace.)"""
+    answered.  Before, the source window was drawn over the box.  The waiting
+    line gdb's answer takes off the status row waits for the box too, so no
+    stray is traced."""
     integration._need("gcc", "gdb")
     w = _gdb_stop_held_then_box_opened(tmp_path)
     try:
@@ -393,6 +393,7 @@ def test_a_stop_whose_answers_come_under_the_approval_box_is_shown_when_it_close
         assert BOX_TITLE in screen, \
             "the box is gone from the screen:\n" + screen
         assert KEPT_STOP in _trace(tmp_path), _trace(tmp_path)
+        assert STRAY_LINE not in _trace(tmp_path), _trace(tmp_path)
         w.key("n", delay=1.0)
         assert legacy._wait_for(
             w, lambda: legacy._mark_line(w) == GDB_STOP_LINE,
@@ -425,6 +426,7 @@ def test_a_stop_kept_under_a_box_is_not_shown_after_its_session_ended(
         w._drain(2)
         assert BOX_TITLE in _screen(w), \
             "the box is gone from the screen:\n" + _screen(w)
+        assert STRAY_LINE not in _trace(tmp_path), _trace(tmp_path)
         w.key("n", delay=1.0)
         w._drain(2)
         assert GDB_DIED_LINE in legacy._messages(w), \

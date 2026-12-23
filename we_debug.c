@@ -11846,6 +11846,8 @@ typedef struct
 
 /* What the screen's owner calls a waiting line kept for later. */
 #define E_D_WAIT_LINE_WHAT "a waiting line"
+/* What the screen's owner calls the key hints put back after a waiting line. */
+#define E_D_WAIT_HINTS_WHAT "the key hints after a waiting line"
 
 /**
  * e_d_wait_line_keep - Keep a waiting line for later when the screen is
@@ -11997,22 +11999,33 @@ static void e_d_bsp_waiting_show_kept(void *data)
   e_d_bsp_waiting(w->cmd, e_d_wait_line_secs_now(w), NULL);
 }
 
+/**
+ * e_d_bsp_waiting_hints_back - Put the key hints back where the build
+ * server's waiting line was, unless a newer line is on the row or a command
+ * has the terminal.
+ * @data: unused.
+ */
+static void e_d_bsp_waiting_hints_back(void *data)
+{
+ FENSTER *f = e_d_bsp_window();
+
+ (void)data;
+ if (e_d_bsp.waiting_painted || !f || !f->fb || wpe_fd_waiting_for())
+  return;
+ e_pr_uul(f->fb);
+ e_refresh();
+}
+
 /** e_d_bsp_waiting_clear - The wait is over: the key hints come back. */
 static void e_d_bsp_waiting_clear(void)
 {
- FENSTER *f;
-
  e_d_wait_line_forget(&e_d_bsp.kept);
  /* Asked for the window only with a line on screen: the session's end
     also runs when the terminal was refused, before any window exists. */
  if (!e_d_bsp.waiting_painted)
   return;
  e_d_bsp.waiting_painted = 0;
- f = e_d_bsp_window();
- if (!f || !f->fb || wpe_fd_waiting_for())
-  return;
- e_pr_uul(f->fb);
- e_refresh();
+ wpe_paint_show(e_d_bsp_waiting_hints_back, NULL, E_D_WAIT_HINTS_WHAT);
 }
 
 /** e_d_bsp_notice - Why a request was given up, until the next key. */
@@ -21965,6 +21978,23 @@ static void e_d_ga_waiting_show_kept(void *data)
 }
 
 /**
+ * e_d_ga_waiting_hints_back - Put the key hints back where gdb's waiting line was.
+ * @data: unused.
+ *
+ * Not when a newer waiting line is on the row now: it is that one's to take off.
+ */
+static void e_d_ga_waiting_hints_back(void *data)
+{
+ FENSTER *f = e_d_ga_window();
+
+ (void)data;
+ if (e_d_ga.waiting_painted || !f || !f->fb)
+  return;
+ e_pr_uul(f->fb);
+ e_refresh();
+}
+
+/**
  * e_d_ga_waiting_clear - gdb has answered: take the waiting line off the
  * status row, so it does not go on saying the editor waits.  A line kept
  * until the next key (why an answer was given up on, a breakpoint gdb
@@ -21972,17 +22002,13 @@ static void e_d_ga_waiting_show_kept(void *data)
  */
 static void e_d_ga_waiting_clear(void)
 {
- FENSTER *f;
-
  e_d_wait_line_forget(&e_d_ga.kept);
  if (!e_d_ga.waiting_painted)
   return;
  e_d_ga.waiting_painted = 0;
- f = e_d_ga_window();
- if (!f || !f->fb)
-  return;
- e_pr_uul(f->fb);
- e_refresh();
+ /* The key hints go back through the screen's owner: at once from a key,
+    and after the box when the answer came under one. */
+ wpe_paint_show(e_d_ga_waiting_hints_back, NULL, E_D_WAIT_HINTS_WHAT);
 }
 
 /**
@@ -35128,22 +35154,33 @@ static void e_lsp_rq_waiting_show_kept(void *data)
 }
 
 /**
+ * e_lsp_rq_waiting_hints_back - Put the key hints back where the language
+ * server's waiting line was, unless a newer line is on the row or the screen
+ * is not the editor's.
+ * @data: unused.
+ */
+static void e_lsp_rq_waiting_hints_back(void *data)
+{
+ FENSTER *f = e_lsp_rq_window();
+
+ (void)data;
+ if (e_lsp_rq.waiting_painted || !f || !f->fb || !e_lsp_screen_ours())
+  return;
+ e_pr_uul(f->fb);
+ e_refresh();
+}
+
+/**
  * e_lsp_rq_waiting_clear - The wait is over: put the key hints back, unless
  * a line kept until the next key (a deadline's notice) holds the row.
  */
 static void e_lsp_rq_waiting_clear(void)
 {
- FENSTER *f;
-
  e_d_wait_line_forget(&e_lsp_rq.kept);
  if (!e_lsp_rq.waiting_painted)
   return;
  e_lsp_rq.waiting_painted = 0;
- f = e_lsp_rq_window();
- if (!f || !f->fb || !e_lsp_screen_ours())
-  return;
- e_pr_uul(f->fb);
- e_refresh();
+ wpe_paint_show(e_lsp_rq_waiting_hints_back, NULL, E_D_WAIT_HINTS_WHAT);
 }
 
 /**
