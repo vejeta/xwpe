@@ -2544,6 +2544,12 @@ Changes
   fast typist or a paste on a busy machine that took more than five seconds to
   apply no longer ended the editor with no .ESV and no word.
 
+* xwpe-contain now holds --discard FILE (the file takes writes and drops
+  them), --swap SRC:DST (SRC shown read-write at DST) and --net endpoint
+  --forward PORT (that one loopback port of this machine, through the
+  network wrapper), where the sandbox has mounts and the wrapper; elsewhere
+  a line that asks for one is still refused, never dropped.
+
 * With the network open, the address names are forwarded to is read only from a
   resolver file no command could have written.  When /etc/resolv.conf is a link
   that leads to, or through, the workspace, a folder you granted or any place

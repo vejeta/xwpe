@@ -94,6 +94,7 @@ typedef struct WpeContainProfile {
 /* What the one forwarded port of an ENDPOINT network leads to. */
 #define WPE_CONTAIN_ENDPOINT_PROXY  0   /* the egress proxy: the provider's hosts on 443, with the session's credential */
 #define WPE_CONTAIN_ENDPOINT_OLLAMA 1   /* the Ollama filter: the inference requests of the user's local model server, no secret */
+#define WPE_CONTAIN_ENDPOINT_LANE   2   /* a lane's own port (xwpe-contain --forward): whatever listens there, nothing for the editor to serve */
 
 /* The forms of the editor's own git (design 1.11).  In every form but the
    hooks form the work tree is read-only, and no form has a real writable git
@@ -548,6 +549,9 @@ typedef struct WpeContainView {
                                     (bubblewrap before 0.12 may then not start): the plan carries it as a note */
  WpeContainList mask_dirs;       /* folders replaced by an empty one, after everything else */
  WpeContainList mask_files;      /* files replaced by an empty one, after everything else */
+ WpeContainList sinks;           /* a lane's files that take writes and drop them (--discard), after the masks */
+ WpeContainList swap_src;        /* a lane's folders shown where the program keeps its own state (--swap) ... */
+ WpeContainList swap_dst;        /* ... and the places they are shown at, same order, after the masks */
  char home_name[WPE_PATH_SIZE];  /* the home as the process names it, when that is a link to v->home */
  WpeContainList mask_probe;     /* the real paths the masks hide, read once for the place gate */
  int mask_probe_made;
@@ -1026,7 +1030,7 @@ int  wpe_contain_changed_folder(const WpeChild *c, char *out, size_t n);
 
 /* The network a lane asks for. */
 #define WPE_CONTAIN_LANE_NET_OFF      0   /* only loopback, in a network namespace of its own */
-#define WPE_CONTAIN_LANE_NET_ENDPOINT 1   /* one forwarded port of the host (the egress proxy): not in this build */
+#define WPE_CONTAIN_LANE_NET_ENDPOINT 1   /* one forwarded port of the host (--forward PORT, through pasta) */
 #define WPE_CONTAIN_LANE_NET_OPEN     2   /* the outside world through pasta, the host and the LAN blackholed */
 
 /* The options of the command line, spelled once: the face reads them and this file names them in its sentences. */
@@ -1053,8 +1057,8 @@ typedef struct WpeContainLane {
  WpeContainList rw;              /* more places shown read-write */
  WpeContainList ro;              /* more places shown read-only */
  WpeContainList mask;            /* places hidden last */
- WpeContainList discard;         /* asked for, not held by this build: the start is refused */
- WpeContainList swap;            /* "SRC:DST", asked for, not held by this build: the start is refused */
+ WpeContainList discard;         /* files that take writes and drop them: held where the sandbox has mounts, else refused */
+ WpeContainList swap;            /* "SRC:DST": SRC shown read-write at DST: held where the sandbox has mounts, else refused */
  WpeContainList env;             /* "NAME=VALUE", given to the command on top of the owner's list */
  WpeContainSystem reading;       /* what wpe_contain_lane_check read of the system: the report and the start use it */
  int reading_valid;              /* reading is set (by a check that said OK) */

@@ -1569,6 +1569,9 @@ void wpe_contain_view_free(WpeContainView *v)
  wpe_contain_list_free(&v->pins);
  wpe_contain_list_free(&v->mask_dirs);
  wpe_contain_list_free(&v->mask_files);
+ wpe_contain_list_free(&v->sinks);
+ wpe_contain_list_free(&v->swap_src);
+ wpe_contain_list_free(&v->swap_dst);
  wpe_contain_list_free(&v->mask_probe);
  wpe_contain_list_free(&v->gate_homes);
  wpe_contain_list_free(&v->gate_bases);
@@ -1700,6 +1703,7 @@ static const char *const contain_system_folders[] = {
 #define CONTAIN_BW_AS_PID1  "--as-pid-1"
 #define CONTAIN_BW_BIND     "--bind"
 #define CONTAIN_BW_RO       "--ro-bind"
+#define CONTAIN_BW_DEV_BIND "--dev-bind"
 #define CONTAIN_BW_TMPFS    "--tmpfs"
 #define CONTAIN_BW_DIR      "--dir"
 #define CONTAIN_BW_OV_SRC   "--overlay-src"
@@ -1903,7 +1907,14 @@ static int contain_argv_system(ContainVec *a, const WpeContainView *v)
  return contain_vec_add3(a, CONTAIN_BW_SYMLINK, "../run", "/var/run");
 }
 
-/** contain_argv_masks - Hide what the table hides, over everything bound before. */
+/**
+ * contain_argv_masks - Hide what the table hides, over everything bound before, then lay a lane's own sinks and swaps.
+ *
+ * A sink (--discard FILE) is the null device shown at the file: it takes writes and drops them, and reads end at
+ * once; the device bind is the only one that may be opened (a plain bind is mounted nodev).  A swap (--swap
+ * SRC:DST) shows SRC read-write at DST, where the program keeps its own state.  Both come after the masks, so a
+ * mask never hides what the lane asked for by name.
+ */
 static int contain_argv_masks(ContainVec *a, const WpeContainView *v)
 {
  size_t i;
@@ -1913,6 +1924,12 @@ static int contain_argv_masks(ContainVec *a, const WpeContainView *v)
    return -1;
  for (i = 0; i < v->mask_files.n; i++)
   if (contain_vec_add3(a, CONTAIN_BW_RO, CONTAIN_NULL_DEVICE, v->mask_files.v[i]))
+   return -1;
+ for (i = 0; i < v->sinks.n; i++)
+  if (contain_vec_add3(a, CONTAIN_BW_DEV_BIND, CONTAIN_NULL_DEVICE, v->sinks.v[i]))
+   return -1;
+ for (i = 0; i < v->swap_dst.n && i < v->swap_src.n; i++)
+  if (contain_vec_add3(a, CONTAIN_BW_BIND, v->swap_src.v[i], v->swap_dst.v[i]))
    return -1;
  return 0;
 }
@@ -2369,6 +2386,9 @@ static int contain_lock_places_rw(ContainVec *a, const WpeContainView *v)
 {
  if (contain_lock_add_writable(a, v, &v->roots) || contain_lock_add_writable(a, v, &v->rw) ||
      contain_lock_add_each(a, v, WPE_LOCK_OPT_RW, &v->sockets, 0))
+  return -1;
+ if (contain_lock_add_each(a, v, WPE_LOCK_OPT_RW, &v->sinks, 0) ||     /* a lane's sink and swapped folder: written */
+     contain_lock_add_each(a, v, WPE_LOCK_OPT_RW, &v->swap_dst, 0))
   return -1;
  if (contain_lock_add_protected(a, v))
   return -1;
@@ -5881,7 +5901,7 @@ static int contain_endpoint_of(const WpeContainProfile *p)
 {
  const char *seam = getenv(WPE_CONTAIN_ENV_ENDPOINT);
 
- if (p->net != WPE_CONTAIN_NET_ENDPOINT)
+ if (p->net != WPE_CONTAIN_NET_ENDPOINT || p->endpoint == WPE_CONTAIN_ENDPOINT_LANE)
   return p->endpoint;
  if (seam && strcmp(seam, WPE_CONTAIN_ENDPOINT_NAME_OLLAMA) == 0)
   return WPE_CONTAIN_ENDPOINT_OLLAMA;
@@ -5891,6 +5911,8 @@ static int contain_endpoint_of(const WpeContainProfile *p)
 /** contain_endpoint_port - The editor's port the sandbox of @p is forwarded to: the proxy's or the filter's. */
 static int contain_endpoint_port(const WpeContainProfile *p)
 {
+ if (contain_endpoint_of(p) == WPE_CONTAIN_ENDPOINT_LANE)
+  return contain_lane ? (int)contain_lane->forward_port : 0;      /* the port the lane named */
  if (contain_endpoint_of(p) == WPE_CONTAIN_ENDPOINT_OLLAMA)
   return wpe_contain_ollama_port();
  return wpe_contain_egress_port(p);
@@ -10078,6 +10100,8 @@ static int contain_plan_ollama(WpeContainPlan *plan)
  */
 static int contain_plan_endpoint(WpeContainPlan *plan, const WpeContainProfile *p)
 {
+ if (contain_endpoint_of(p) == WPE_CONTAIN_ENDPOINT_LANE)
+  return CONTAIN_EGRESS_READY;           /* the lane's own listener: nothing of the editor's to open, nothing to name */
  if (contain_endpoint_of(p) == WPE_CONTAIN_ENDPOINT_OLLAMA)
   return contain_plan_ollama(plan);
  return contain_plan_egress(plan, p);
@@ -15091,7 +15115,8 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
 #define CONTAIN_LANE_ENV_DYLD_PREFIX  "DYLD_"    /* the same, on macOS */
 #define CONTAIN_LANE_SAY_MISSING      "%s %s: no such place"
 #define CONTAIN_LANE_SAY_NO_FOLDER    "%s %s: not a folder"
-#define CONTAIN_LANE_SAY_NOT_HELD     "%s: not available in this build, so the command is not started"
+#define CONTAIN_LANE_SAY_NOT_HELD     "%s: not held here (this system gives no mounts or no forwarded network for it), so the command is not started"
+#define CONTAIN_LANE_SAY_NEEDS        "%s: needs %s, so the command is not started"
 #define CONTAIN_LANE_SAY_NO_VIEW      "%s: not held here (this shape or system gives no sandbox view of the files and network), so the command is not started"
 #define CONTAIN_LANE_SAY_MASK_WORKSPACE "%s: it would hide the workspace, which is not available, so the command is not started"
 
@@ -15179,6 +15204,61 @@ static int contain_sandbox_owns_name(const char *name)
 }
 
 /**
+ * contain_lane_sink_add - Keep a lane's --discard file: the command writes it and nothing is kept.
+ * @v: the view; @path: the file.  Return: 0, or -1 out of memory.  A file the place gate refuses refuses the start
+ * with the option named, as for every place a lane asks for.
+ */
+static int contain_lane_sink_add(WpeContainView *v, const char *path)
+{
+ char real[WPE_PATH_SIZE];
+ const char *why;
+
+ if (!path[0] || !realpath(path, real))
+  return 0;                                  /* contain_lane_check_places said so before the start */
+ why = contain_place_why_not(v, real, 1);
+ if (why) {
+  contain_host_refuse(v, real, why, WPE_LANE_OPT_DISCARD);
+  return 0;
+ }
+ return wpe_contain_list_add(&v->sinks, real);
+}
+
+/**
+ * contain_lane_swap_add - Keep a lane's --swap "SRC:DST": SRC is shown read-write at DST.
+ * @v: the view; @pair: the option's value.  Return: 0, or -1 out of memory.
+ *
+ * DST may not be there yet (the sandbox makes the place where it is empty); SRC is the folder, as it really is,
+ * and both go through the place gate.
+ */
+static int contain_lane_swap_add(WpeContainView *v, const char *pair)
+{
+ char src[WPE_PATH_SIZE], dst[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ const char *colon = strchr(pair, ':');
+ const char *why;
+
+ if (!colon || (size_t)(colon - pair) >= sizeof src || strlen(colon + 1) >= sizeof dst)
+  return 0;
+ memcpy(src, pair, (size_t)(colon - pair));
+ src[colon - pair] = '\0';
+ (void)WPE_FMT_SHOWN(dst, "%s", colon + 1);
+ if (!realpath(src, real))
+  return 0;
+ why = contain_place_why_not(v, real, 1);
+ if (why) {
+  contain_host_refuse(v, real, why, WPE_LANE_OPT_SWAP);
+  return 0;
+ }
+ if (!realpath(dst, src))
+  (void)WPE_FMT_SHOWN(src, "%s", dst);         /* not there yet: as it was given */
+ why = contain_place_why_not(v, src, 1);
+ if (why) {
+  contain_host_refuse(v, src, why, WPE_LANE_OPT_SWAP);
+  return 0;
+ }
+ return wpe_contain_list_add(&v->swap_src, real) || wpe_contain_list_add(&v->swap_dst, src) ? -1 : 0;
+}
+
+/**
  * contain_lane_places - Show the places a lane named, on top of the profile's own.
  * @v: the view being made.
  * Return: 0, or -1 out of memory.
@@ -15199,6 +15279,12 @@ static int contain_lane_places(WpeContainView *v)
    return -1;
  for (i = 0; i < contain_lane->ro.n; i++)
   if (contain_read_folder_add(v, &v->ro, contain_lane->ro.v[i], WPE_LANE_OPT_RO))
+   return -1;
+ for (i = 0; i < contain_lane->discard.n; i++)
+  if (contain_lane_sink_add(v, contain_lane->discard.v[i]))
+   return -1;
+ for (i = 0; i < contain_lane->swap.n; i++)
+  if (contain_lane_swap_add(v, contain_lane->swap.v[i]))
    return -1;
  return 0;
 }
@@ -15238,6 +15324,17 @@ static const WpeContainProfile contain_cli_lane = {
  .view = WPE_CONTAIN_VIEW_NONE, .net = WPE_CONTAIN_NET_NONE, .signing = WPE_CONTAIN_SIGN_NONE,
  .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
 
+/* The same two shapes with the one forwarded port a lane asked for (--net endpoint --forward PORT): pasta carries that
+   host loopback port in, and nothing else; whatever listens there is the lane's own (no proxy of the editor's). */
+static const WpeContainProfile contain_cli_lane_endpoint = {
+ .name = "cli-text", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_NONE, .net = WPE_CONTAIN_NET_ENDPOINT, .endpoint = WPE_CONTAIN_ENDPOINT_LANE,
+ .signing = WPE_CONTAIN_SIGN_NONE, .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+static const WpeContainProfile contain_tool_lane_endpoint = {
+ .name = "tool", .engine = WPE_CONTAIN_ENGINE_NONE,
+ .view = WPE_CONTAIN_VIEW_TOOL, .net = WPE_CONTAIN_NET_ENDPOINT, .endpoint = WPE_CONTAIN_ENDPOINT_LANE,
+ .signing = WPE_CONTAIN_SIGN_NONE, .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+
 /**
  * wpe_contain_lane_profile - The profile a lane's command is held as.
  * @lane: what the lane asked for.
@@ -15247,8 +15344,12 @@ static const WpeContainProfile contain_cli_lane = {
  */
 const WpeContainProfile *wpe_contain_lane_profile(const WpeContainLane *lane)
 {
+ int endpoint = lane->net == WPE_CONTAIN_LANE_NET_ENDPOINT;
+
  if (lane->shape == WPE_CONTAIN_SHAPE_CLI)
-  return &contain_cli_lane;
+  return endpoint ? &contain_cli_lane_endpoint : &contain_cli_lane;
+ if (endpoint)
+  return &contain_tool_lane_endpoint;
  return lane->net == WPE_CONTAIN_LANE_NET_OPEN ? &wpe_contain_tool_web : &wpe_contain_tool;
 }
 
@@ -15368,7 +15469,23 @@ static int contain_lane_check_view(WpeContainLane *lane, char *why, size_t n)
   named = contain_lane_hides_workspace(lane);
   if (named)
    wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_MASK_WORKSPACE, named);
+  else if (lane->net == WPE_CONTAIN_LANE_NET_ENDPOINT &&
+           contain_net_in_force(wpe_contain_lane_profile(lane), &sys) != WPE_CONTAIN_NET_ENDPOINT) {
+   named = WPE_LANE_OPT_FORWARD;              /* no network wrapper here: the one port cannot be carried */
+   wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_NOT_HELD, named);
+  }
   return named ? WPE_CONTAIN_LANE_UNAVAILABLE : WPE_CONTAIN_LANE_OK;
+ }
+ /* Without the sandbox's mounts a sink, a swapped folder and a forwarded port cannot be held: refused, never dropped. */
+ if (lane->discard.n)
+  named = WPE_LANE_OPT_DISCARD;
+ else if (lane->swap.n)
+  named = WPE_LANE_OPT_SWAP;
+ else if (lane->net == WPE_CONTAIN_LANE_NET_ENDPOINT)
+  named = WPE_LANE_OPT_FORWARD;
+ if (named) {
+  wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_NOT_HELD, named);
+  return WPE_CONTAIN_LANE_UNAVAILABLE;
  }
  helper_alone = contain_in_landlock(wpe_contain_lane_profile(lane), &sys);
  if (lane->rw.n && !helper_alone)
@@ -15385,6 +15502,13 @@ static int contain_lane_check_view(WpeContainLane *lane, char *why, size_t n)
  return WPE_CONTAIN_LANE_UNAVAILABLE;
 }
 
+/** contain_lane_say - Write the sentence of a lane that cannot be held as asked.  Return: WPE_CONTAIN_LANE_UNAVAILABLE. */
+static int contain_lane_say(char *why, size_t n, const char *fmt, const char *first, const char *second)
+{
+ wpe_fmt_shown(why, n, fmt, first, second);
+ return WPE_CONTAIN_LANE_UNAVAILABLE;
+}
+
 /**
  * contain_lane_check_held - Does this build hold everything the lane asks for?
  * @lane: the lane; @why, @n: the sentence.
@@ -15396,18 +15520,10 @@ static int contain_lane_check_view(WpeContainLane *lane, char *why, size_t n)
  */
 static int contain_lane_check_held(WpeContainLane *lane, char *why, size_t n)
 {
- const char *named = NULL;
-
- if (lane->discard.n)
-  named = WPE_LANE_OPT_DISCARD;
- else if (lane->swap.n)
-  named = WPE_LANE_OPT_SWAP;
- else if (lane->net == WPE_CONTAIN_LANE_NET_ENDPOINT || lane->forward_port)
-  named = lane->forward_port ? WPE_LANE_OPT_FORWARD : WPE_LANE_OPT_NET " endpoint";
- if (named) {
-  wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_NOT_HELD, named);
-  return WPE_CONTAIN_LANE_UNAVAILABLE;
- }
+ if (lane->net == WPE_CONTAIN_LANE_NET_ENDPOINT && !lane->forward_port)
+  return contain_lane_say(why, n, CONTAIN_LANE_SAY_NEEDS, WPE_LANE_OPT_NET " endpoint", WPE_LANE_OPT_FORWARD " PORT");
+ if (lane->forward_port && lane->net != WPE_CONTAIN_LANE_NET_ENDPOINT)
+  return contain_lane_say(why, n, CONTAIN_LANE_SAY_NEEDS, WPE_LANE_OPT_FORWARD, WPE_LANE_OPT_NET " endpoint");
  return contain_lane_check_view(lane, why, n);
 }
 

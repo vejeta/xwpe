@@ -1689,9 +1689,14 @@ The exit number is the command's (128 plus @var{n} for signal @var{n}), except
 not hold the command), and 126 and 127 (the program was found and could not
 be run, or was not found), with the sentence @samp{cannot run @var{program}: }
 and the reason on the standard error, as a shell writes it, on a system with a
-sandbox and on one without.  @option{--discard}, @option{--swap}, @samp{--net endpoint} and
-@option{--forward} are read, but this build cannot hold them, so a line that
-asks for one is refused with 69 and nothing runs.
+sandbox and on one without.  @option{--discard @var{file}} shows the file as one
+that takes writes and drops them, @option{--swap @var{src}:@var{dst}} shows the
+folder @var{src}, read-write, at @var{dst} (where the program keeps its own
+state), and @samp{--net endpoint --forward @var{port}} carries that one port of
+this machine's loopback into the command's network and nothing else (the two go
+together).  They need the sandbox's mounts and its network wrapper: on a system
+that gives neither, and for @samp{--shape cli}, a line that asks for one is
+refused with 69 and nothing runs.
 
 A folder the sandbox never shows (@file{/}, or the folder above your home) is
 refused with the option, the folder and the reason, for example

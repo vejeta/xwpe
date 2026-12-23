@@ -1657,9 +1657,14 @@ project that leads out counts as outside) and judges where a path really lands:
   read), 66 (a folder or place it names is not there), 69 (refused: this build
   cannot hold what was asked, Strict, or the sandbox would not hold the
   command), 126 and 127 (the program could not be run, or was not found).
-  `--discard`, `--swap`, `--net endpoint` and `--forward` are read but this
-  build cannot hold them, so a line that asks for one is refused with 69 and
-  nothing runs. A folder the sandbox never shows (`/`, your home's parent) is
+  `--discard FILE` shows the file as one that takes writes and drops them (a
+  program that must write its history somewhere the lane does not keep), `--swap
+  SRC:DST` shows the folder SRC, read-write, at DST (where the program keeps its
+  own state), and `--net endpoint --forward PORT` carries that one port of this
+  machine's loopback into the command's network and nothing else (a local model
+  server; the two options go together). They need the sandbox's mounts and its
+  network wrapper: on a system that gives neither, and for `--shape cli`, a line
+  that asks for one is refused with 69 and nothing runs. A folder the sandbox never shows (`/`, your home's parent) is
   refused with the option, the folder and the reason, for example
   `--ro lists /, which is the whole file system.` `--ro` on your home shows it
   read-only with its credential places hidden. A credential place you name

@@ -191,13 +191,12 @@ def test_a_path_through_a_file_is_not_found_and_a_script_without_its_interpreter
 
 # @scenario SC-ai-contain-face-refused
 @pytest.mark.parametrize("options,word", [
-    (["--discard", "/tmp/x"], "--discard"),
-    (["--swap", "/tmp/a:/tmp/b"], "--swap"),
-    (["--net", "endpoint"], "--net endpoint"),
-    (["--forward", "8080"], "--forward"),
     (["--shape", "cli", "--rw", "/tmp"], "--rw"),
     (["--shape", "cli", "--ro", "/tmp"], "--ro"),
     (["--shape", "cli", "--mask", "/tmp"], "--mask"),
+    (["--shape", "cli", "--net", "endpoint", "--forward", "8080"], "--forward"),
+    (["--net", "endpoint"], "--net endpoint"),
+    (["--forward", "8080"], "--forward"),
 ])
 def test_what_this_build_cannot_hold_is_refused_and_nothing_runs(face, workspace, options, word):
     ran = workspace / "ran"
@@ -205,6 +204,79 @@ def test_what_this_build_cannot_hold_is_refused_and_nothing_runs(face, workspace
     assert done.returncode == EXIT_REFUSED, done.stderr
     assert word in done.stderr and "not" in done.stderr
     assert not ran.exists(), "the command ran with less than the lane asked for"
+
+
+# @scenario SC-ai-contain-face-refused-mounts
+@pytest.mark.parametrize("options,word", [
+    (["--discard", "{ws}/sink"], "--discard"),
+    (["--swap", "{ws}:{ws}/state"], "--swap"),
+    (["--net", "endpoint", "--forward", "8080"], "--forward"),
+])
+def test_what_needs_mounts_is_refused_where_the_system_gives_none(face, workspace, options, word):
+    (workspace / "sink").write_text("kept\n")
+    ran = workspace / "ran"
+    asked = [o.format(ws=workspace) for o in options]
+    done = face(["--workspace", str(workspace)] + asked + ["--", "/usr/bin/touch", str(ran)],
+                env={"XWPE_AI_CONTAIN_FORCE": "none"})
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert word in done.stderr and "not" in done.stderr
+    assert not ran.exists(), "the command ran with less than the lane asked for"
+
+
+# @scenario SC-ai-contain-face-discard
+@needs("fact:namespaces")
+def test_a_discarded_file_takes_the_writes_and_keeps_nothing(face, workspace):
+    sink = workspace / "sink.txt"
+    sink.write_text("kept\n")
+    writes = "echo lost > %s; cat %s" % (sink, sink)
+    held = face(["--workspace", str(workspace), "--discard", str(sink), "--", "/bin/sh", "-c", writes])
+    assert held.returncode == 0, held.stdout + held.stderr
+    assert held.stdout == "", "a discarded file kept what was written: %r" % held.stdout
+    assert sink.read_text() == "kept\n", "the file on the machine changed"
+    control = face(["--workspace", str(workspace), "--", "/bin/sh", "-c", writes])
+    assert control.stdout == "lost\n" and sink.read_text() == "lost\n", "without --discard the write is kept"
+
+
+# @scenario SC-ai-contain-face-swap
+@needs("fact:namespaces")
+def test_a_swapped_folder_is_shown_where_the_program_keeps_its_state(face, workspace, tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "marker").write_text("task state\n")
+    target = workspace / "dotstate"
+    target.mkdir()
+    program = "cat %s/marker; echo written > %s/new" % (target, target)
+    held = face(["--workspace", str(workspace), "--swap", "%s:%s" % (state, target), "--", "/bin/sh", "-c", program])
+    assert held.returncode == 0, held.stdout + held.stderr
+    assert held.stdout == "task state\n", "the folder was not shown at its place: %r" % held.stdout
+    assert (state / "new").read_text() == "written\n", "a write at the place did not reach the folder"
+    assert not (target / "new").exists(), "the write went to the place itself"
+
+
+# @scenario SC-ai-contain-face-forward
+@needs("fact:namespaces", "fact:open-network")
+def test_one_forwarded_port_is_reached_and_no_other(face, workspace, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    listeners = Listeners(outside)
+    other = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    other.bind(("127.0.0.1", 0))
+    other.listen(4)
+    try:
+        port, other_port = listeners.tcp_port, other.getsockname()[1]
+        base = ["--workspace", str(workspace), "--net", "endpoint", "--forward", str(port), "--"]
+        reached = face(base + probe_argv(workspace, "tcp", "127.0.0.1", port))
+        assert reached.returncode == 0, reached.stdout + reached.stderr
+        assert next(iter(probe_lines(reached.stdout).values())).split()[0] == "ok", reached.stdout
+        refused = face(base + probe_argv(workspace, "tcp", "127.0.0.1", other_port))
+        assert next(iter(probe_lines(refused.stdout).values())).split()[0] != "ok", \
+            "a port that was not forwarded was reached: " + refused.stdout
+        none = face(["--workspace", str(workspace), "--"] + probe_argv(workspace, "tcp", "127.0.0.1", port))
+        assert next(iter(probe_lines(none.stdout).values())).split()[0] != "ok", \
+            "the port was reached with no network asked for: " + none.stdout
+    finally:
+        other.close()
+        listeners.close()
 
 
 # @scenario SC-ai-contain-face-no-view
