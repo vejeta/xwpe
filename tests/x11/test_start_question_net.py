@@ -17,7 +17,7 @@ from conftest import _sleep
 from test_startplan_debug import (ASK_WAIT_S, RAN_WAIT_S, SESSION, SETTLE_S, _trace, _wait,
                                   folder_arguments)  # noqa: F401
 
-TYPE_PAUSE_S = 0.05            # between two typed keys: the build is still going
+BURST_KEYS = 20                # keys sent in a row, with no wait between them
 SILENCE_S = 1.4                # a second in which no key was read, and a little more
 # A compiler that takes three seconds, first on the PATH: the question opens late.
 SLOW_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "stubs", "slowbuild")
@@ -59,11 +59,14 @@ def test_typing_on_answers_nothing(folder_arguments, xwpe, typing):
     """The user types through the build and two seconds after the box opens."""
     _sleep(SETTLE_S)
     _command_key(xwpe, _is_modern())
-    i = after = 0
-    while after < 30 and i < 300:
-        xwpe.key(typing[i % len(typing)], delay=TYPE_PAUSE_S)
-        i += 1
-        after += 1 if "startcmd ask debug/gdb" in _trace(folder_arguments) else 0
+    # Keys are sent with no settle wait between them: a loaded host reads two
+    # keys sent "50 ms" apart a second apart, and a second is an answer.  A first
+    # burst goes while the program is built, a second as the box opens.
+    for i in range(BURST_KEYS):
+        xwpe.key_now(typing[i % len(typing)])
+    assert _asked(folder_arguments), _trace(folder_arguments)
+    for i in range(BURST_KEYS):
+        xwpe.key_now(typing[i % len(typing)])
     assert "startcmd ask debug/gdb" in _trace(folder_arguments), _trace(folder_arguments)
     assert not any(_answered(folder_arguments, w) for w in ("run", "use", "cancel")), \
         _trace(folder_arguments)
@@ -83,7 +86,7 @@ def test_alt_answers_at_once_while_he_types(folder_arguments, xwpe):
     _sleep(SETTLE_S)
     _command_key(xwpe, False)
     for letter in "here":
-        xwpe.key(letter, delay=TYPE_PAUSE_S)
+        xwpe.key_now(letter)
     assert _asked(folder_arguments), _trace(folder_arguments)
     xwpe.key("alt+r", delay=0.4)
     assert _wait(lambda: _answered(folder_arguments, "run"), ASK_WAIT_S), \

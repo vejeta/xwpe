@@ -213,23 +213,56 @@ def test_a_question_opened_in_the_turn_of_his_own_key_answers_at_once(tmp_path):
 
 # @scenario SC-debug-115
 @needs_gdb
+@pytest.mark.parametrize("how", ["esc", "click"])
+def test_the_silence_of_one_question_is_not_carried_to_the_next(tmp_path, how):
+    """The first question is read for 1.5 s and refused (Esc, or a click on
+    Cancel); the next one, opened by a build that takes three seconds, is
+    counted from its own opening: an r 0.1 s after it opens is a key typed for
+    the file, and answers nothing.  Started by a function key (F5 of the modern
+    keys), which is no letter and so does not start the count again."""
+    folder = Folder(tmp_path)
+    with _session(folder, tmp_path, "modern") as s:
+        _start(s, "modern")
+        assert _asked(s, folder), folder.traced()
+        s._drain(1.5)
+        if how == "esc":
+            s.key(ESC, delay=0.4)
+        else:
+            rows = s.display()
+            y = max(i for i, row in enumerate(rows) if "Run it" in row and "Cancel" in row)
+            x = rows[y].index("Cancel") + 2
+            for tail in "Mm":
+                s.key("\033[<0;%d;%d%s" % (x, y + 1, tail), delay=0.2)
+        assert _wait(s, lambda: "cancel" in _answers(folder), BOX_WAIT), folder.traced()
+        (folder.ws / "t.e").unlink()          # built again, so the question comes after the build's wait
+        _start(s, "modern")
+        assert _wait(s, lambda: folder.traced().count(ASKED) >= 2, BOX_WAIT), folder.traced()
+        s.key("r", delay=0.5)
+        answers = _answers(folder)
+        screen = _screen(s)
+        s.key(ESC, delay=0.6)
+    assert answers == ["cancel"], "a key typed as the second question opened answered it: %s" % answers
+    assert WAIT_WORDS in screen, screen
+
+
+# @scenario SC-debug-115
+@needs_gdb
 @pytest.mark.parametrize("move", ["\t", "\033[B"], ids=["tab", "arrow"])
 def test_a_tab_or_an_arrow_before_the_second_has_passed_starts_it_again(tmp_path, move):
-    """Nothing typed but a Tab or an arrow, 0.7 s after the box opened: the
-    Enter that comes 0.5 s later is only 0.5 s after that press, so it is
-    dropped and costs the wait; it would be 1.2 s after the opening."""
+    """Nothing typed but a Tab or an arrow, and an Enter behind it in the same
+    write, so the two reach the editor together on any host: the Enter comes
+    right after a press, not after a second of silence, so it is dropped and
+    costs the wait.  (Sent apart, "50 ms" apart, a loaded host reads them a
+    second apart and the Enter answers.)"""
     folder = Folder(tmp_path)
     with _session(folder, tmp_path) as s:
         _start(s, "borland")
         assert _asked(s, folder), folder.traced()
-        s._drain(0.7)
-        s.key(move, delay=0.0)
-        s._drain(0.5)
-        s.key("\r", delay=0.3)
+        s.key(move + "\r", delay=0.3)
         screen = _screen(s)
         answered = _answers(folder)
         s.key(ESC, delay=0.6)
-    assert answered == [], "an Enter 0.5 s after a Tab or an arrow answered: %s" % answered
+    assert answered == [], "an Enter right behind a Tab or an arrow answered: %s" % answered
     assert WAIT_WORDS in screen, screen
 
 
