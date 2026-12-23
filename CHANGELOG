@@ -287,9 +287,10 @@ Bugs fixed in 1.6.x:
   runs: the cursor stays in the window the keys go to.
 * A line longer than Max. Columns is several rows, and the numbers that name a
   line now count the lines of the file: Go to Line, the line in the window's
-  frame, the jump to a compiler error, the mark of a debugger's stop and the
-  line Go to cursor sends. They used to count rows, so with a long line above
-  they were on another line of the file.
+  frame, the jump to a compiler error, the mark of a debugger's stop, the
+  line Go to cursor sends and the line every debugger is told for a
+  breakpoint. They used to count rows, so with a long line above they were on
+  another line of the file. Rows: tests/test_debugger_integration.py.
 * Finish function under sdb, dbx and xdb no longer does nothing and says
   nothing: the status row says that debugger has no such command.  The manual
   said it worked with every debugger.  Rows: tests/test_legacy_debuggers.py.

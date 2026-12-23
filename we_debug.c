@@ -239,6 +239,11 @@ static WpePaintVerdict e_d_paint_stop(WpePaintReplay fn, void *data,
    program's output while the debugger has the program. */
 int e_d_async_pending = 0;
 int e_d_nbrpts = 0, e_d_zwtchs = 0, *e_d_ybrpts, *e_d_nrbrpts;
+/* The line of the FILE each entry names, the number the debugger is told and
+   gives back.  e_d_ybrpts holds the editor's row (+1), which the edit notices
+   keep; a line longer than Max. Columns is several rows, so the two differ
+   once one stands above the entry. */
+static int *e_d_lbrpts;
 
 /* What the debugger said of entry i of the breakpoint list, kept beside the
    list: e_d_brk_state[i] is one of these, e_d_brk_msg[i] the debugger's own
@@ -6934,6 +6939,11 @@ static void e_d_brk_list_free(void)
   FREE(e_d_ybrpts);
   e_d_ybrpts = NULL;
  }
+ if (e_d_lbrpts)
+ {
+  FREE(e_d_lbrpts);
+  e_d_lbrpts = NULL;
+ }
  if (e_d_nrbrpts)
  {
   FREE(e_d_nrbrpts);
@@ -6954,6 +6964,7 @@ static void e_d_brk_list_drop(int i)
  {
   e_d_sbrpts[i] = e_d_sbrpts[i+1];
   e_d_ybrpts[i] = e_d_ybrpts[i+1];
+  e_d_lbrpts[i] = e_d_lbrpts[i+1];
   e_d_nrbrpts[i] = e_d_nrbrpts[i+1];
   e_d_brk_state[i] = e_d_brk_state[i+1];
   memcpy(e_d_brk_msg[i], e_d_brk_msg[i+1], E_D_BRK_MSG_MAX);
@@ -6987,7 +6998,22 @@ static void e_d_brk_forget_start_entries(void)
 }
 
 /**
- * e_d_brk_index_of - Where the list keeps the breakpoint on @line of @file.
+ * e_d_brk_index_of_told - Where the list keeps the breakpoint the debugger
+ * was told on line @line of the file @file.
+ * Return: its index, or -1 when the list has none there.
+ */
+static int e_d_brk_index_of_told(const char *file, int line)
+{
+ int i;
+
+ for (i = 0; i < e_d_nbrpts; i++)
+  if (e_d_lbrpts[i] == line && !strcmp(e_d_sbrpts[i], file))
+   return(i);
+ return(-1);
+}
+
+/**
+ * e_d_brk_index_of - The list entry on editor row @line - 1 of @file.
  * Return: its index, or -1 when the list has none there.
  */
 static int e_d_brk_index_of(const char *file, int line)
@@ -7156,7 +7182,7 @@ static void e_d_brk_gone_add(int i)
  rec = &e_d_brk_gone[e_d_brk_ngone++];
  rec->file = MALLOC(strlen(e_d_sbrpts[i]) + 1);
  strcpy(rec->file, e_d_sbrpts[i]);
- rec->line = e_d_ybrpts[i];
+ rec->line = e_d_lbrpts[i];       /* the line the debugger was told */
  rec->id = e_d_nrbrpts[i];
  rec->state = e_d_brk_state[i];
  snprintf(rec->msg, E_D_BRK_MSG_MAX, "%s", e_d_brk_msg[i]);
@@ -7193,7 +7219,7 @@ static void e_d_brk_gone_revive(int i)
  int n;
 
  for (n = 0; n < e_d_brk_ngone; n++)
-  if (e_d_brk_gone[n].line == e_d_ybrpts[i] &&
+  if (e_d_brk_gone[n].line == e_d_lbrpts[i] &&
       !strcmp(e_d_brk_gone[n].file, e_d_sbrpts[i]) &&
       e_d_brk_gone[n].id != E_D_GB_ID_UNKNOWN &&
       !e_d_gb_removal_told(e_d_brk_gone[n].id))
@@ -7225,10 +7251,10 @@ static void e_d_brk_say_refusal(FENSTER *f, int i)
 
  if (e_d_brk_state[i] == E_D_BRK_REFUSED)
   snprintf(line, sizeof(line), " Breakpoint at line %d not set: %s",
-           e_d_ybrpts[i], e_d_brk_msg[i]);
+           e_d_lbrpts[i], e_d_brk_msg[i]);
  else if (e_d_brk_state[i] == E_D_BRK_PENDING && e_d_brk_msg[i][0])
   snprintf(line, sizeof(line), " Breakpoint at line %d not confirmed: %s",
-           e_d_ybrpts[i], e_d_brk_msg[i]);
+           e_d_lbrpts[i], e_d_brk_msg[i]);
  else
   return;
  e_d_refusal_said = 1;
@@ -7451,12 +7477,14 @@ static void e_d_brk_grow(void)
  {
   e_d_sbrpts = MALLOC(sizeof(char *));
   e_d_ybrpts = MALLOC(sizeof(int));
+  e_d_lbrpts = MALLOC(sizeof(int));
   e_d_nrbrpts = MALLOC(sizeof(int));
  }
  else
  {
   e_d_sbrpts = REALLOC(e_d_sbrpts, e_d_nbrpts * sizeof(char *));
   e_d_ybrpts = REALLOC(e_d_ybrpts, e_d_nbrpts * sizeof(int));
+  e_d_lbrpts = REALLOC(e_d_lbrpts, e_d_nbrpts * sizeof(int));
   e_d_nrbrpts = REALLOC(e_d_nrbrpts, e_d_nbrpts * sizeof(int));
  }
  e_d_brk_state_grow(e_d_nbrpts);
@@ -7497,6 +7525,7 @@ int e_mk_brk_main(FENSTER *f, int sw)
   e_d_sbrpts[e_d_nbrpts - 1] = MALLOC(1);
   e_d_sbrpts[e_d_nbrpts - 1][0] = '\0';   /* no file: the start symbol */
   e_d_ybrpts[e_d_nbrpts - 1] = 0;         /* no line until sdb names one */
+  e_d_lbrpts[e_d_nbrpts - 1] = 0;
   e_d_nrbrpts[e_d_nbrpts - 1] = 0;        /* not set in the debugger yet */
   /* Every pipe debugger is told by the run that follows, on the fd loop
      (e_d_ga_go); pdb, a68g and the adapters need no command for it. */
@@ -7505,7 +7534,39 @@ int e_mk_brk_main(FENSTER *f, int sw)
 }
 
 /**
- * e_d_brk_list_add - Give the list a new entry for @line of @file, not told
+ * e_d_brk_buffer_of - The text of the window that shows @file, or NULL when
+ * none is open.
+ */
+static BUFFER *e_d_brk_buffer_of(const char *file)
+{
+ ECNT *cn = WpeEditor;
+ int g;
+
+ for (g = cn->mxedt; g > 0; g--)
+  if (e_window_title_is(cn->f[g], file))
+   return(e_window_text(cn->f[g]));
+ return(NULL);
+}
+
+/**
+ * e_d_brk_file_line - The line of the file that the editor's row @row_line
+ * (a row, counted from 1) of @file is on.
+ *
+ * What the user gets: a breakpoint set below a line wider than Max. Columns
+ * is told to the debugger on the line of the file, not on the row's number.
+ * A file with no window open keeps the number it has.
+ */
+static int e_d_brk_file_line(const char *file, int row_line)
+{
+ BUFFER *b = e_d_brk_buffer_of(file);
+
+ if (b == NULL || row_line < 1)
+  return(row_line);
+ return(e_buffer_line_of_row(b, row_line - 1));
+}
+
+/**
+ * e_d_brk_list_add -Give the list a new entry for @line of @file, not told
  * to any debugger yet.
  * @file: the window's file name; @line: 1-based.
  *
@@ -7525,6 +7586,7 @@ static int e_d_brk_list_add(const char *file, int line)
  e_d_brk_grow();
  e_d_sbrpts[e_d_nbrpts - 1] = name;
  e_d_ybrpts[e_d_nbrpts - 1] = line;
+ e_d_lbrpts[e_d_nbrpts - 1] = e_d_brk_file_line(file, line);
  e_d_nrbrpts[e_d_nbrpts - 1] = 0;
  return(e_d_nbrpts - 1);
 }
@@ -7642,15 +7704,46 @@ static int e_d_brk_lines_dropped(const char *file, int lo, int hi,
  * of the editor's own start breakpoint stays good.  Without a session only
  * the line changes.
  */
-static void e_d_brk_line_moved(int i, int delta)
+static void e_d_brk_line_moved(int i, int delta, const int *lineof, int nrows)
 {
- if (e_d_swtch)
-  e_d_brk_gone_add(i);
+ int row = e_d_ybrpts[i] - 1 + delta;
+ int line = row + 1;
+
+ if (lineof != NULL && row >= 0 && row < nrows)
+  line = lineof[row];
  e_d_ybrpts[i] += delta;
+ if (line == e_d_lbrpts[i])
+  return;           /* the row moved, the file's line did not: nothing to tell */
+ if (e_d_swtch)
+  e_d_brk_gone_add(i);         /* the line the debugger was told, still in e_d_lbrpts */
+ e_d_lbrpts[i] = line;
  if (!e_d_swtch)
   return;
  e_d_nrbrpts[i] = 0;
  e_d_brk_set_state(i, E_D_BRK_PENDING, NULL);
+}
+
+/**
+ * e_d_brk_line_table - The line of the file of every row of @b, made in one
+ * walk of the rows.
+ * @b: the text; @nrows: receives the number of rows.
+ * Return: the table (the caller frees it), or NULL when memory is short.
+ */
+static int *e_d_brk_line_table(const BUFFER *b, int *nrows)
+{
+ int *table = MALLOC((size_t)(b->mxlines > 0 ? b->mxlines : 1) * sizeof(int));
+ int y, line = 1;
+
+ if (table == NULL)
+  return(NULL);
+ for (y = 0; y < b->mxlines; y++)
+ {
+  table[y] = line;
+  if (wpe_row_ends_line(b, y))
+   line++;
+ }
+ *nrows = b->mxlines;
+ return(table);
 }
 
 /**
@@ -7680,16 +7773,22 @@ static void e_d_brk_revive_moved(const char *file, int from)
  */
 static int e_d_brk_lines_shifted(const char *file, int from, int delta)
 {
- int i, moved = 0;
+ int i, moved = 0, nrows = 0;
+ int *lineof = NULL;
+ BUFFER *b;
 
  if (delta == 0)
   return(0);
+ /* One walk of the file for all its entries, made at the first one. */
  for (i = 0; i < e_d_nbrpts; i++)
   if (!strcmp(e_d_sbrpts[i], file) && e_d_ybrpts[i] - 1 >= from)
   {
-   e_d_brk_line_moved(i, delta);
+   if (moved == 0 && (b = e_d_brk_buffer_of(file)) != NULL)
+    lineof = e_d_brk_line_table(b, &nrows);
+   e_d_brk_line_moved(i, delta, lineof, nrows);
    moved++;
   }
+ FREE(lineof);
  if (moved > 0 && e_d_swtch)
   e_d_brk_revive_moved(file, from + delta);
  return(moved);
@@ -12474,7 +12573,7 @@ static int e_d_dap_start(FENSTER *f)
   char full[WPE_PATH_SIZE];
 
   e_d_brk_path_of(f->ed, e_d_sbrpts[i], full, sizeof full);
-  if (e_dap_add_breakpoint(g_dap, full, e_d_ybrpts[i]) < 0)
+  if (e_dap_add_breakpoint(g_dap, full, e_d_lbrpts[i]) < 0)
    refused++;
  }
  if (refused > 0)
@@ -16485,7 +16584,7 @@ static void e_d_jdb_confirm_deferred(const char *spec)
  line = atoi(colon + 1);
  for (i = 0; i < e_d_nbrpts; i++)
  {
-  if (e_d_brk_is_start_entry(i) || e_d_ybrpts[i] != line)
+  if (e_d_brk_is_start_entry(i) || e_d_lbrpts[i] != line)
    continue;
   e_d_brk_jdb_class(e_d_sbrpts[i], entry, sizeof(entry));
   if (strcmp(entry, cls) || e_d_brk_state[i] == E_D_BRK_VERIFIED)
@@ -16526,7 +16625,7 @@ static void e_d_jdb_take_live_word(const char *spec, int state,
  e_ds_answer_borrow(&a, line, 0);
  for (i = 0; i < e_d_nbrpts; i++)
  {
-  if (e_d_brk_is_start_entry(i) || e_d_ybrpts[i] != num)
+  if (e_d_brk_is_start_entry(i) || e_d_lbrpts[i] != num)
    continue;
   e_d_brk_jdb_class(e_d_sbrpts[i], entry, sizeof(entry));
   if (strcmp(entry, cls))
@@ -16932,7 +17031,7 @@ static int e_d_jdb_marked(const char *cls, int line)
 
  for (i = 0; i < e_d_nbrpts; i++)
  {
-  if (e_d_ybrpts[i] != line)
+  if (e_d_lbrpts[i] != line)
    continue;
   e_d_brk_jdb_class(e_d_sbrpts[i], entry, sizeof(entry));
   if (!strcmp(entry, cls))
@@ -19636,7 +19735,7 @@ static int e_d_user_brk_on(const char *file, int line)
  int i;
 
  for (i = 0; i < e_d_nbrpts; i++)
-  if (e_d_ybrpts[i] == line && !strcmp(e_d_sbrpts[i], file))
+  if (e_d_lbrpts[i] == line && !strcmp(e_d_sbrpts[i], file))
    return(1);
  return(0);
 }
@@ -19787,10 +19886,10 @@ static int e_d_dap_file_lines(ECNT *cn, const char *path, int *out)
    continue;
   seen = 0;
   for (k = 0; k < n; k++)
-   if (out[k] == e_d_ybrpts[i])
+   if (out[k] == e_d_lbrpts[i])
     seen = 1;
   if (!seen)
-   out[n++] = e_d_ybrpts[i];
+   out[n++] = e_d_lbrpts[i];
  }
  return(n);
 }
@@ -19879,7 +19978,7 @@ static void e_d_dap_on_breakpoints(const char *file, const int *line,
  for (k = 0; k < n; k++)
   for (i = 0; i < e_d_nbrpts; i++)
   {
-   if (e_d_ybrpts[i] != line[k] || e_d_brk_is_start_entry(i) ||
+   if (e_d_lbrpts[i] != line[k] || e_d_brk_is_start_entry(i) ||
        !e_d_brk_same_file(cn, e_d_sbrpts[i], file))
     continue;
    if (verified[k])
@@ -19994,7 +20093,7 @@ static void e_d_brk_session_answer(const char *file, int line, int ret,
 
  for (i = 0; i < e_d_nbrpts; i++)
  {
-  if (e_d_ybrpts[i] != line || strcmp(e_d_sbrpts[i], file))
+  if (e_d_lbrpts[i] != line || strcmp(e_d_sbrpts[i], file))
    continue;
   e_d_brk_answer_of(&a, ret, str);
   e_ds_set_brk(&e_d_session, i, file, line);
@@ -20020,7 +20119,7 @@ static int e_d_brk_arm(ECNT *cn, int i)
 
  e_d_nrbrpts[i] = i + 1;
  e_d_brk_path_of(cn, e_d_sbrpts[i], path, sizeof(path));
- if (e_d_brk_line_send(1, e_d_sbrpts[i], path, e_d_ybrpts[i], &ans) == -1)
+ if (e_d_brk_line_send(1, e_d_sbrpts[i], path, e_d_lbrpts[i], &ans) == -1)
   return(-1);
  e_d_brk_take_answer(i, &ans);
  return(0);
@@ -20109,7 +20208,7 @@ static int e_d_jdb_sync_live(ECNT *cn)
  {
   if (!e_d_brk_unsent(i))
    continue;
-  if (!e_d_jdb_send_live(cn, 1, e_d_sbrpts[i], e_d_ybrpts[i]))
+  if (!e_d_jdb_send_live(cn, 1, e_d_sbrpts[i], e_d_lbrpts[i]))
   {
    e_d_jdb_refuse_live(i);
    continue;
@@ -24261,7 +24360,7 @@ static void e_d_gb_take_verdict(int i, int id, int ret, const char *str)
  e_d_nrbrpts[i] = id;
  e_d_brk_numbered_verdict(&v, ret, str);
  e_d_brk_take_answer(i, &v);
- e_d_brk_session_answer(e_d_sbrpts[i], e_d_ybrpts[i], ret, str);
+ e_d_brk_session_answer(e_d_sbrpts[i], e_d_lbrpts[i], ret, str);
 }
 
 /**
@@ -24272,7 +24371,7 @@ static void e_d_gb_take_verdict(int i, int id, int ret, const char *str)
 static void e_d_gb_on_late_error(const E_D_ANSWER *err, void *ctx)
 {
  char words[E_D_BRK_ANSWER_MAX];
- int i = e_d_brk_index_of(e_d_gb_late.file, e_d_gb_late.line);
+ int i = e_d_brk_index_of_told(e_d_gb_late.file, e_d_gb_late.line);
 
  (void)ctx;
  if (i < 0 || e_d_nrbrpts[i] != 0)
@@ -24449,7 +24548,7 @@ static void e_d_gb_note_asked(int i)
 {
  if (WPE_FMT_WHOLE(e_d_gb_late.file, "%s", e_d_sbrpts[i]) != WPE_FMT_OK)
   e_d_gb_late.file[0] = '\0';
- e_d_gb_late.line = e_d_ybrpts[i];
+ e_d_gb_late.line = e_d_lbrpts[i];
  e_d_gb_late.asked = 1;
 }
 
@@ -24479,7 +24578,7 @@ static int e_d_gb_add_cmd(char *cmd, size_t n, void *ctx)
 static int e_d_gdb_brk_add_cmd(int i, char *cmd, size_t n)
 {
  return(e_d_place_verb(E_D_GDB_BREAK_FMT, E_D_SYNTAX_GDB, e_d_sbrpts[i],
-                       e_d_ybrpts[i], cmd, n));
+                       e_d_lbrpts[i], cmd, n));
 }
 
 /**
@@ -24555,7 +24654,7 @@ static int e_d_gb_add_failed(const E_D_STEP_END *end, void *ctx)
   e_d_gb_late.asked = 0;      /* a block swallowed it: it was never set */
  if (!e_d_gb_not_sent_final(end))
   return(E_D_STEP_STOP);
- i = e_d_brk_index_of(e_d_gb_late.file, e_d_gb_late.line);
+ i = e_d_brk_index_of_told(e_d_gb_late.file, e_d_gb_late.line);
  if (i < 0)
   return(E_D_STEP_STOP);
  e_d_gb_refuse_entry(i, end->reason);
@@ -24603,7 +24702,7 @@ static void e_d_gdb_brk_verdict(int i, int id, const E_D_ANSWER *ans)
  */
 static int e_d_gb_add_take(const E_D_ANSWER *ans)
 {
- int i = e_d_brk_index_of(e_d_gb_late.file, e_d_gb_late.line);
+ int i = e_d_brk_index_of_told(e_d_gb_late.file, e_d_gb_late.line);
  int id = e_d_ga.be->brk_set_id(ans);
 
  e_d_gb_late.asked = 0;
@@ -26279,7 +26378,7 @@ static int e_d_gg_hand_over(E_D_GA_GO *go)
 static void e_d_ga_drop_start_entry(int i)
 {
  if (e_d_swtch && e_d_nrbrpts[i] != 0)
-  e_d_gb_gone_keep(e_d_sbrpts[i], e_d_ybrpts[i], e_d_nrbrpts[i]);
+  e_d_gb_gone_keep(e_d_sbrpts[i], e_d_lbrpts[i], e_d_nrbrpts[i]);
  e_d_brk_list_drop(i);
 }
 
@@ -26548,7 +26647,7 @@ static int e_d_pdb_brk_add_cmd(int i, char *cmd, size_t n)
  char path[WPE_PATH_SIZE];
 
  e_d_gp_place_of(e_d_sbrpts[i], path, sizeof path);
- return(e_d_place_verb(E_D_GP_BREAK_FMT, E_D_SYNTAX_PDB, path, e_d_ybrpts[i],
+ return(e_d_place_verb(E_D_GP_BREAK_FMT, E_D_SYNTAX_PDB, path, e_d_lbrpts[i],
                        cmd, n));
 }
 
@@ -27475,7 +27574,7 @@ static int e_d_jdb_brk_add_cmd(int i, char *cmd, size_t n)
 
  e_d_brk_jdb_class(e_d_sbrpts[i], cls, sizeof cls);
  return(e_d_place_verb(E_D_GJ_STOP_AT_FMT, E_D_SYNTAX_JDB, cls,
-                       e_d_ybrpts[i], cmd, n));
+                       e_d_lbrpts[i], cmd, n));
 }
 
 /**
@@ -28653,7 +28752,7 @@ static const E_D_STEP e_d_jdb_go_steps[] =
  */
 static int e_d_a68g_brk_add_cmd(int i, char *cmd, size_t n)
 {
- snprintf(cmd, n, E_D_A68G_BREAK_FMT, e_d_ybrpts[i]);
+ snprintf(cmd, n, E_D_A68G_BREAK_FMT, e_d_lbrpts[i]);
  return(1);
 }
 
@@ -29322,7 +29421,7 @@ static const char *e_d_gsdb_gone_file(const E_D_BRK_GONE *g)
  */
 static int e_d_sdb_brk_add_cmd(int i, char *cmd, size_t n)
 {
- snprintf(cmd, n, E_D_SDB_BREAK_FMT, e_d_ybrpts[i]);
+ snprintf(cmd, n, E_D_SDB_BREAK_FMT, e_d_lbrpts[i]);
  return(1);
 }
 
@@ -29368,7 +29467,7 @@ static int e_d_sdb_cursor_brk_cmd(int set, char *cmd, size_t n)
 static int e_d_dbx_brk_add_cmd(int i, char *cmd, size_t n)
 {
  return(e_d_place_verb(E_D_DBX_BREAK_FMT, E_D_SYNTAX_DBX, e_d_sbrpts[i],
-                       e_d_ybrpts[i], cmd, n));
+                       e_d_lbrpts[i], cmd, n));
 }
 
 /**
@@ -29422,7 +29521,7 @@ static int e_d_dbx_cursor_brk_cmd(int set, char *cmd, size_t n)
 static int e_d_xdb_brk_add_cmd(int i, char *cmd, size_t n)
 {
  return(e_d_place_verb(E_D_XDB_BREAK_FMT, E_D_SYNTAX_XDB, e_d_sbrpts[i],
-                       e_d_ybrpts[i], cmd, n));
+                       e_d_lbrpts[i], cmd, n));
 }
 
 /**
@@ -29703,6 +29802,7 @@ static int e_d_gsdb_start_answered(E_D_REQ_END how, E_D_ANSWER *ans,
  if (i >= 0 && line > 0)
  {
   e_d_ybrpts[i] = line;
+  e_d_lbrpts[i] = line;
   e_d_nrbrpts[i] = E_D_GP_ID_SET;
  }
  if (line <= 0 && ans->error)
@@ -30794,7 +30894,7 @@ static int e_d_gm_refused_words(const E_D_ANSWER *ans, char *words, size_t n)
 static int e_d_gm_brk_add_cmd(int i, char *cmd, size_t n)
 {
  return(e_d_place_verb(E_D_GDBMI_BREAK_FMT, E_D_SYNTAX_GDB_MI, e_d_sbrpts[i],
-                       e_d_ybrpts[i], cmd, n));
+                       e_d_lbrpts[i], cmd, n));
 }
 
 /**
@@ -30838,7 +30938,7 @@ static void e_d_gm_brk_verdict(int i, int id, const E_D_ANSWER *ans)
  E_GDBMI_READ rd = e_d_gm_read_answer(ans, &e_d_gdbmi_rec);
  char words[E_D_GDBMI_SAY_MAX];
 
- e_ds_set_brk(&e_d_session, i, e_d_sbrpts[i], e_d_ybrpts[i]);
+ e_ds_set_brk(&e_d_session, i, e_d_sbrpts[i], e_d_lbrpts[i]);
  if (e_d_gm_lost_something(&rd))
  {
   /* An answer that was lost is no refusal: the breakpoint stays hollow,

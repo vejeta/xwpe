@@ -9796,6 +9796,53 @@ def _wrapped_session(tmp_path):
     return WpeSession(str(tmp_path), WRAPPED_ABOVE_PROG, filename="p.c", wait=1.5)
 
 
+WRAPPED_PY = ("# " + "x" * 100 + "\n"
+              "a = 1\n"
+              "b = 2\n"
+              "c = 3\n")
+WRAPPED_PY_LINE = 3                                  # b = 2, a file's line
+
+
+def _wrapped_py_session(tmp_path):
+    """A Python file whose first line is three rows (Max. Columns 40)."""
+    config = tmp_path / ".config" / "xwpe"
+    config.mkdir(parents=True)
+    (config / "xwperc").write_text(WRAPPED_COLUMNS)
+    return WpeSession(str(tmp_path), WRAPPED_PY, filename="p.py", wait=1.5)
+
+
+# @scenario SC-debug-07
+def test_a_breakpoint_below_a_wrapped_line_stops_on_its_own_line_of_the_file(tmp_path):
+    """The debugger is told the file's line, not the row's number: with a
+    line three rows wide above it, the breakpoint on "return a;" is on line
+    5 of the file and the program stops there."""
+    _need("gcc", "gdb")
+    with _wrapped_session(tmp_path) as w:
+        _go_to_line(w, 5)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) is not None, START_TIMEOUT_S), \
+            "the program should stop on the breakpoint:\n%s" % _screen(w)
+        marked = w.display()[_mark_line(w) + 1]
+        assert "return a;" in marked, \
+            "the stop should be on the breakpoint's line:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-07
+def test_a_pdb_breakpoint_below_a_wrapped_line_stops_on_its_own_line_of_the_file(tmp_path):
+    """The same under pdb, which names a breakpoint by the file's line."""
+    _need("python3")
+    with _wrapped_py_session(tmp_path) as w:
+        _go_to_line(w, WRAPPED_PY_LINE)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) is not None, START_TIMEOUT_S), \
+            "the script should stop on the breakpoint:\n%s" % _screen(w)
+        marked = w.display()[_mark_line(w) + 1]
+        assert "b = 2" in marked, \
+            "the stop should be on the breakpoint's line:\n%s" % _screen(w)
+
+
 # @scenario SC-debug-03
 def test_go_to_line_counts_the_lines_of_the_file_not_its_rows(tmp_path):
     """With a line wrapped over three rows above, Go to Line 4 is the file's
