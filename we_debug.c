@@ -10146,7 +10146,7 @@ typedef struct {
    program: Rust's "p::main" for p.rs, not the C main the runtime calls. */
 #define E_D_DAP_ENTRY_CRATE   "<crate>::main"
 #define E_D_DAP_CRATE_MAIN_FMT "%s::main"
-#define E_D_DAP_CRATE_NAME_MAX 128
+#define E_D_DAP_CRATE_NAME_MAX (WPE_NAME_MAX + 8)   /* a file's stem and "::main" */
 
 static char *const DAP_ARGV_GO[]        = { "dlv", "dap", NULL };
 static char *const DAP_ARGV_RUST_GDB[]  = { "gdb", "--interpreter=dap", NULL };

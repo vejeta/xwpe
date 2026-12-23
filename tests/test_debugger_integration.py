@@ -7669,32 +7669,35 @@ RUST_NEVER_STOPS = (
     "}\n"
 )
 RUST_NEVER_LINE = 2
+RUST_NEVER_START_LINE = 6   # let x = 3;  the start of main
 
 
-def _first_command_ends_the_session(w, letter, binary):
+def _first_command_shows_the_start(w, letter, binary):
     """Breakpoint on a line that never runs, then Ctrl-G @letter as the
-    session's first command: the program ends during the start, and that
-    command ends the session with the end line, no box and no mark left."""
+    session's first command: a Rust program stops at the start of main (as C,
+    Java and Go do), so it does not end during the start; the command shows
+    that stop and the session goes on."""
     _go_to_line(w, RUST_NEVER_LINE)
     w.key(CTRL_G, "b", delay=0.5)
     w.key(CTRL_G, letter, delay=1.0)
-    assert _wait_for(w, lambda: "Program exited with code 0"
-                     in _messages_lines(w), RUST_START_TIMEOUT_S), \
-        "Messages should say the program exited with code 0:\n%s" % _screen(w)
-    assert _no_modal(w), "the end should open no box:\n%s" % _screen(w)
-    assert _wait_for(w, lambda: not _children(w, binary), STEP_TIMEOUT_S), \
-        "the session should end with the program:\n%s" % _screen(w)
-    assert _mark_line(w) is None, "no line should be marked:\n%s" % _screen(w)
-    assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
+    assert _wait_for(w, lambda: _mark_line(w) == RUST_NEVER_START_LINE,
+                     RUST_START_TIMEOUT_S), \
+        _wait_failed(w, "the first command should show the start at line %d "
+                     "(mark on %s)" % (RUST_NEVER_START_LINE, _mark_line(w)))
+    assert _alive(w, binary)(), \
+        "the session should still run:\n%s" % _screen(w)
 
 
+# The two rows below kept their names (the manifest lists them): a Rust
+# program no longer ends during the start, so what they assert is the start's
+# stop and not the end.
 # @scenario SC-debug-13
 def test_an_adapter_program_that_ends_at_the_start_ends_at_the_first_step(
         tmp_path):
     _need("rustc", "lldb-dap")
     with WpeSession(str(tmp_path), RUST_NEVER_STOPS, filename="main.rs",
                     wait=2.0, env_extra={"XWPE_DAP_ADAPTER": "lldb"}) as w:
-        _first_command_ends_the_session(w, "s", "lldb-dap")
+        _first_command_shows_the_start(w, "s", "lldb-dap")
 
 
 # @scenario SC-debug-13
@@ -7703,7 +7706,7 @@ def test_an_adapter_program_that_ends_at_the_start_ends_at_the_first_finish(
     _need("rustc", "lldb-dap")
     with WpeSession(str(tmp_path), RUST_NEVER_STOPS, filename="main.rs",
                     wait=2.0, env_extra={"XWPE_DAP_ADAPTER": "lldb"}) as w:
-        _first_command_ends_the_session(w, "f", "lldb-dap")
+        _first_command_shows_the_start(w, "f", "lldb-dap")
 
 
 # A Java program whose line between two statements waits at a gate

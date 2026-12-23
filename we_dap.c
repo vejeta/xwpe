@@ -1059,7 +1059,8 @@ static void dap_note_stop_reason(e_dap_session *s, const char *why)
  *
  * What the user gets: Rust under gdb stops at the start of main on Run and
  * F8 with no breakpoint, as Go does, and a Run with breakpoints further on
- * goes past it.
+ * goes past it.  A breakpoint of the user's on the same line is also hit
+ * there: that stop is theirs, and is not passed.
  */
 static void dap_note_entry_stop(e_dap_session *s, struct json_object *body)
 {
@@ -1071,11 +1072,10 @@ static void dap_note_entry_stop(e_dap_session *s, struct json_object *body)
   return;
  n = (int)json_object_array_length(ids);
  for (i = 0; i < n; i++)
-  if (json_object_get_int(json_object_array_get_idx(ids, i)) == s->entry_bp_id)
-  {
-   snprintf(s->stop_reason, sizeof(s->stop_reason), "%s", DAP_REASON_FUNCTION);
-   return;
-  }
+  if (json_object_get_int(json_object_array_get_idx(ids, i)) != s->entry_bp_id)
+   return;          /* a mark of the user's is on this line too: it is the stop */
+ if (n > 0)
+  snprintf(s->stop_reason, sizeof(s->stop_reason), "%s", DAP_REASON_FUNCTION);
 }
 
 /**

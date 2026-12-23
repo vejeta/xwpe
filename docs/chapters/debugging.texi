@@ -687,7 +687,11 @@ waits for a key, not even when the editor cannot tell where the
 debugger stopped, and the session ends: the green bar goes and the
 editor takes keys.  A Go, Rust or Scala program that ends before it
 reaches a breakpoint ends the session with its line at the first Run,
-Step or Finish function.  Debug > Quit ends the
+or at the Step or Finish function that follows the stop at the start.
+Run and Step with no breakpoint, and Finish function as the first
+command, show that stop at the start of the program's own code first, as
+under gdb, jdb and dlv; for Rust it is the start of @code{main}, for pdb
+the statement it stands on.  Debug > Quit ends the
 session with @samp{End of Debugging}.  A start that never became a
 session names its reason only, and no end line follows it: a debugger
 that cannot start because it is not installed, one you end with
