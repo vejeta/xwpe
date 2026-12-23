@@ -336,6 +336,46 @@ def test_a_tool_line_in_the_text_is_asked_again_in_native_form(tmp_path):
     assert "not a call here" in result, result
 
 
+# The next four rows are the first turn of a user whose server takes no tools and
+# answers in text, in the editor's default form: what that user meets.
+
+# @scenario SC-ai-agent-171
+def test_a_readable_tool_line_on_the_first_turn_runs_and_the_run_goes_on_in_text(tmp_path):
+    turns = [text_turn("TOOL read_file notes.txt"), text_turn("DONE read it")]
+    bodies, trace, screen = _run(tmp_path, turns, files={"notes.txt": "hello\n"})
+    assert "agent tool=read_file arg=notes.txt" in trace, trace
+    assert len(bodies) == 2 and "tools" not in bodies[1], [list(b) for b in bodies]
+    assert "agent end reason=done" in trace, trace
+
+
+# @scenario SC-ai-agent-171
+def test_an_unread_call_on_the_first_turn_runs_nothing_and_is_asked_again_in_text(tmp_path):
+    tagged = '<tool_call>{"name": "run_command", "arguments": {"command": "touch ran.txt"}}</tool_call>'
+    turns = [text_turn(tagged), text_turn("TOOL read_file notes.txt"), text_turn("DONE read it")]
+    bodies, trace, screen = _run(tmp_path, turns, files={"notes.txt": "hello\n"})
+    assert not (tmp_path / "ran.txt").exists(), "a tagged call was run"
+    assert "agent tool=run_command" not in trace, trace
+    assert "agent tool=read_file arg=notes.txt" in trace, trace
+    assert "agent end reason=done" in trace, trace
+
+
+# @scenario SC-ai-agent-171
+def test_an_honest_answer_on_the_first_turn_ends_the_run_with_one_request(tmp_path):
+    bodies, trace, screen = _run(tmp_path, [text_turn("DONE the folder holds nothing to change")])
+    assert len(bodies) == 1, [list(b) for b in bodies]
+    assert "agent end reason=done" in trace, trace
+    assert "this server ignored the tool definitions" not in screen, screen
+
+
+# @scenario SC-ai-agent-171
+def test_a_call_inside_a_thought_on_the_first_turn_is_never_run(tmp_path):
+    thought = [_chunk({"reasoning_content": "I could run TOOL run_command touch ran.txt now"}),
+               _chunk({}, "stop"), _usage(), "data: [DONE]\n\n"]
+    bodies, trace, screen = _run(tmp_path, [thought, text_turn("DONE nothing was run")])
+    assert not (tmp_path / "ran.txt").exists(), "a call inside a thought was run"
+    assert "agent tool=run_command" not in trace, trace
+
+
 # @scenario SC-ai-agent-171
 def test_aitoolform_text_sends_no_tools(tmp_path):
     turns = [text_turn("TOOL read_file notes.txt"), text_turn("DONE read it")]
@@ -419,6 +459,11 @@ def test_a_fold_never_leaves_a_call_without_its_result(tmp_path):
                     "a call is not followed by its result: %r" % call_id
             if m["role"] == "tool":
                 assert msgs[i - 1].get("tool_calls"), "a result without its call"
+                # The result belongs to the call just above it: it holds the lines that call asked for.
+                args = json.loads(msgs[i - 1]["tool_calls"][0]["function"]["arguments"])
+                first = int(args["path"].split(":")[1].split("-")[0])
+                assert "line %03d of" % (first - 1) in m["content"], \
+                    "a result is not the answer to the call above it: %r" % args
 
 
 # @scenario SC-ai-agent-170

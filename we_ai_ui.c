@@ -8827,6 +8827,32 @@ static void ai_box_closed_row(char *out, size_t n, int unshown, const WpeBoxAsk 
  if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED) out[0] = '\0';
 }
 
+/* A frame wider than any a title is drawn in: the columns left over are the frame's own. */
+#define AI_BOX_FRAME_PROBE_COLS 1000
+
+/**
+ * ai_box_title_chrome - The columns of a box that a title cannot use.
+ *
+ * What the user gets: a title is measured against the room the frame draws it in (the owner of that
+ * room is e_frame_title_room), so the box is made wide enough for a title and a caption fitted for
+ * the box shows whole, never cut by the frame.
+ */
+static int ai_box_title_chrome(void)
+{
+ return AI_BOX_FRAME_PROBE_COLS - e_frame_title_room(0, AI_BOX_FRAME_PROBE_COLS, 0);
+}
+
+/**
+ * ai_box_title_room_widest - The cells of a title in the widest box this screen gives.
+ *
+ * What the user gets: a caption for a box that can be no wider than the screen allows is fitted to
+ * what the frame shows of it.
+ */
+static int ai_box_title_room_widest(void)
+{
+ return wpe_ai_box_wrap_width() - 1 + AI_BOX_BORDER_COLS - ai_box_title_chrome();
+}
+
 /**
  * ai_box_content_width - The widest line the box has to show.
  * @rows: the rows; @title: the caption; @ask: the question (its key rows).
@@ -8839,7 +8865,9 @@ static int ai_box_content_width(const WpeBoxRows *rows, const char *title, const
  int maxw = wpe_box_natural_width(rows), limit = wpe_ai_box_wrap_width() - 1;
  int closed = (int)strlen(AI_BOX_UNSHOWN_FMT) + AI_BOX_UNSHOWN_WIDTH + (ask->free_hint ? (int)strlen(ask->free_hint) : 0);
 
- if (maxw < (int)strlen(title)) maxw = (int)strlen(title);
+ int title_need = (int)strlen(title) + ai_box_title_chrome() - AI_BOX_BORDER_COLS;
+
+ if (maxw < title_need) maxw = title_need;
  if (maxw < (int)strlen(ask->hint) + AI_BOX_NOTE_WIDTH)
   maxw = (int)strlen(ask->hint) + AI_BOX_NOTE_WIDTH;   /* room for the note while Enter waits or a key is held */
  if (maxw < closed + AI_BOX_NOTE_WIDTH)
@@ -10030,9 +10058,10 @@ enum ai_answer { AI_ANSWER_NO = 0, AI_ANSWER_YES = 1, AI_ANSWER_LOST = 2 };
 #define AI_WRITE_BOX_TITLE_PLAIN " Write file ? "
 /* The word the editor's own write puts first in its box's title. */
 #define AI_WRITE_BOX_VERB "Write"
-/* The columns of a write box's title that are not the file: the frame's corners and buttons, the
-   blanks round the caption and its question mark. */
-#define AI_WRITE_TITLE_FRAME_COLS 14
+/* The columns of a write box's caption that are neither the verb nor the file: the blanks round it
+   and the question mark (" Write <file> ? " is the verb and five more).  The frame's own columns
+   are not counted here: ai_box_title_room_widest takes them off. */
+#define AI_WRITE_TITLE_WORDS_COLS 5
 
 /**
  * ai_box_place - The path of a write as its box shows it.
@@ -10071,7 +10100,7 @@ static char *ai_box_place(FENSTER *f, const char *path)
  */
 static char *ai_write_box_title(const char *verb, const char *place)
 {
- int cells = MAXSCOL - (int)strlen(verb) - AI_WRITE_TITLE_FRAME_COLS;
+ int cells = ai_box_title_room_widest() - (int)strlen(verb) - AI_WRITE_TITLE_WORDS_COLS;
  char *fit, *title;
 
  if (cells < 1) cells = 1;

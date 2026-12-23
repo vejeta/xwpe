@@ -23,6 +23,8 @@ pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 # @scenario SC-ai-agent-173
 def test_the_path_link_note_is_said_before_the_running_line(tmp_path):
+    work = tmp_path / "work"          # the link's target and its folder are both outside the workspace
+    work.mkdir()
     real = tmp_path / "elsewhere"
     real.mkdir()
     tool = real / "mytool"
@@ -35,7 +37,7 @@ def test_the_path_link_note_is_said_before_the_running_line(tmp_path):
            "XWPE_AI_MOCK_REPLY": "TOOL run_command echo hi@@TURN@@DONE ok",
            "XWPE_AI_TRACE": str(tmp_path / "ai.trace"),
            "PATH": "%s:%s" % (links, SYSTEM_PATH)}
-    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+    with WpeSession(str(work), SEED, env_extra=env) as s:
         s.key(ALT.AI)
         s.key("g", delay=0.5)
         s.key("run it")
