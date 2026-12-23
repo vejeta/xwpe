@@ -648,6 +648,26 @@ if [ ! -f "$REAL" ]; then
 fi
 
 sh -n "$REAL" || fail syntax "sh -n refuses install.sh"
+
+# probe_first - One plain run, traced (the shell's -x), before anything else.  When it does not end as
+# a plain run of install.sh does, its last lines are printed, so a shell that reads the script another
+# way (the pdksh of OpenBSD, where every row failed with a status and no call) tells the log where.
+probe_first() {
+  pf_sh=$SH_BIN
+  SH_BIN="$SH_BIN -x"
+  INSTALL=$REAL
+  new_row probe 1 apt-get apt-cache sudo make
+  run_row Linux '' --yes --dry-run --prefix "$R/pfx"
+  SH_BIN=$pf_sh
+  if [ "$RC" != 0 ] || ! grep -q "System: Test System probe" "$R/out"; then
+    echo "PROBE: a dry run of install.sh ended with status $RC; its output and the last lines of its trace follow"
+    sed 's/^/PROBE out: /' "$R/out" | head -n 8
+    tail -n 25 "$R/err" | sed 's/^/PROBE trace: /'
+  fi
+}
+if [ "$SELFTEST" = 0 ]; then
+  probe_first
+fi
 canaries
 if [ "$SELFTEST" = 0 ]; then
   run_rows "$REAL" $ROWS
