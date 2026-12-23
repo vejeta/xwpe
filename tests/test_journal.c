@@ -16,6 +16,7 @@
  */
 #include <errno.h>
 #include <ftw.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -641,6 +642,50 @@ static void test_a_name_with_a_pid_namespace_is_written_and_read_by_one_owner(vo
 	remove_record(other);
 }
 
+/** The side folder of a host editor that lives, seen from a pid namespace of its own: what the child of the row does. */
+static void other_table_child(const char *side, pid_t host_pid)
+{
+	char name[64];
+
+	if (unshare(CLONE_NEWUSER | CLONE_NEWPID) != 0)
+		_exit(77);
+	if (fork() != 0) {
+		int st;
+		(void)wait(&st);
+		_exit(WIFEXITED(st) ? WEXITSTATUS(st) : 1);
+	}
+	snprintf(name, sizeof name, "t-%ld-7.d", (long)host_pid);
+	(void)side;
+	wpe_journal_replay_all(base, on_say, NULL);
+	_exit(exists(name) ? 0 : 2);
+}
+
+/* @scenario SC-ai-contain-d185-journal-namespace-name */
+static void test_a_side_folder_of_an_editor_of_the_first_table_is_left_by_an_editor_of_another(void)
+{
+	char name[64], path[PATH_MAX];
+	pid_t kid, host = getpid();
+	int st;
+
+	snprintf(name, sizeof name, "t-%ld-7.d", (long)host);
+	snprintf(path, sizeof path, "%s/%s", base, name);
+	if (mkdir(path, 0700) != 0) {
+		chk("the side folder is made", -1, 0);
+		return;
+	}
+	fflush(NULL);
+	kid = fork();
+	if (kid == 0)
+		other_table_child(name, host);
+	(void)waitpid(kid, &st, 0);
+	if (WIFEXITED(st) && WEXITSTATUS(st) == 77) {
+		printf("SKIP: a pid namespace cannot be made here\n");
+	} else {
+		chk("the side folder of a living editor of the host stays when an editor of another pid table walks", WIFEXITED(st) ? WEXITSTATUS(st) : -1, 0);
+	}
+	rmdir(path);
+}
+
 /** old_record - The text of a watch journal in the head the watch wrote before the records shared one. */
 static void old_record(char *out, size_t n, const char *pid, unsigned long long start, const char *boot)
 {
@@ -840,6 +885,7 @@ int main(void)
 	test_a_folder_is_replayed_by_kind_and_liveness();
 	test_the_temporary_file_of_a_cut_write_is_removed_only_when_its_editor_is_gone();
 	test_a_name_with_a_pid_namespace_is_written_and_read_by_one_owner();
+	test_a_side_folder_of_an_editor_of_the_first_table_is_left_by_an_editor_of_another();
 	test_the_head_the_watch_wrote_before_the_records_shared_one_is_still_read();
 	test_a_replay_that_asks_to_keep_its_record_is_called_again_by_the_next_walk();
 	test_a_side_folder_is_never_read_as_a_record();

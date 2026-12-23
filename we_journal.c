@@ -478,9 +478,7 @@ static int journal_name_judgeable(const char *name)
 
  if (!wpe_journal_name_take(name, &pid, tag, sizeof tag))
   return 0;
- if (tag[0] == '\0')
-  return 1;
- wpe_procid_namespace(ns, sizeof ns);
+ wpe_procid_namespace(ns, sizeof ns);          /* a name with no tag is of the first namespace: judged only from there */
  wpe_procid_pidns_tag(ns, own, sizeof own);
  return strcmp(tag, own) == 0;
 }
