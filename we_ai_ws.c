@@ -2333,6 +2333,25 @@ static int ws_take_before_image(FENSTER *f, const char *path, int *told, const W
  return WS_IMAGE_NOT_SAVED;
 }
 
+/* The folder whose snapshot limit the pane has said, so a folder hears it once. */
+static char ws_snapshot_said_for[WPE_PATH_SIZE];
+
+/**
+ * ws_say_snapshot_once - Say in the pane, once for a folder, what a run without git cannot copy.
+ * @f: any window of the editor.
+ *
+ * What the user gets: one short line in the assistant's own pane when the first run of a folder
+ * starts without git, before a command can change what the checkpoint did not copy; no window opens.
+ */
+static void ws_say_snapshot_once(FENSTER *f)
+{
+ char line[WPE_CK_SENTENCE_MAX];
+
+ if (!strcmp(ws_snapshot_said_for, ck_dir)) return;
+ if (wpe_path_copy(ws_snapshot_said_for, sizeof ws_snapshot_said_for, ck_dir) != 0) return;
+ if (wpe_ckrec_snapshot_line(line, sizeof line) > 0) wpe_ai_pane_note(f, line);
+}
+
 /**
  * ws_checkpoint_snapshot - Take a snapshot checkpoint: copies of the scope files, and the record.
  * @f: any window of the editor; @scope/@nscope: the files the run may touch.
@@ -2371,6 +2390,7 @@ static int ws_checkpoint_snapshot(FENSTER *f, char **scope, int nscope)
  }
  wpe_ai_trace("checkpoint snapshot n=%d failed=%d dir=%s", ck_n, failed, ck_snapdir);
  ck_mode = WS_CK_SNAPSHOT;
+ ws_say_snapshot_once(f);
  return 0;
 }
 

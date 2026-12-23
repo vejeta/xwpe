@@ -1212,6 +1212,18 @@ void wpe_ai_pane_error(FENSTER *f, const char *line)
 }
 
 /**
+ * wpe_ai_pane_note - Say a plain line in the pane, in the machinery's colour.
+ * @f: any window of the editor; @line: the words.
+ *
+ * What the user gets: what the run says of itself (here, what its checkpoint cannot copy) is read in
+ * the assistant's own pane, with no window opened and no change to the layout.
+ */
+void wpe_ai_pane_note(FENSTER *f, const char *line)
+{
+ ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+}
+
+/**
  * ai_rows_text - Rows @y0 to @y1 of a buffer as text, one line break after
  * each line, malloc'd.
  * @b: the buffer; @y0, @y1: the first and last row (an empty range gives "").

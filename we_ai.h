@@ -797,6 +797,9 @@ void wpe_ai_pane_report_save(struct FNST *f);
  * with the pane raised so it is seen, and no dialog in the way.  Code outside
  * the pane's own file reports through it, so every failure reads the same way. */
 void wpe_ai_pane_error(struct FNST *f, const char *line);
+/* A plain line of the pane (the machinery's colour): it opens no window and raises nothing.  What
+ * the run says of itself, once, reaches the user through it. */
+void wpe_ai_pane_note(struct FNST *f, const char *line);
 /* A key the changeset review hands to the pane while it waits for its answer:
  * PgUp, PgDn and the arrows browse the transcript.  Returns 1 when the key
  * was used, 0 when it is the review's own or no pane is open. */

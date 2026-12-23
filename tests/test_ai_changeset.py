@@ -1844,6 +1844,19 @@ def test_snapshot_workspace_link_retargeted(tmp_path):
     assert FOLDER_LINK_WORDS in pane, "the pane does not name the refusal:\n" + pane
 
 
+# @scenario SC-write-owner-H2a-27
+def test_a_workspace_without_git_says_in_the_pane_what_is_not_copied(tmp_path):
+    """A run in a folder with no git says, in the assistant's pane and in one
+    short line, that a file a command changes is not copied: the user does not
+    learn it from the revert, afterwards.  It is said once, in the pane only
+    (not also in Messages)."""
+    with _auto_run(tmp_path, "snapshot", WRITE_REPLY % (tmp_path / "t.c")) as (s, t, trace):
+        pane = " ".join(pane_text_with_history(s, ["No git here", "are not copied"]))
+        shown = "\n".join(s.display(drain=0))
+    assert "No git here: files a command changes are not copied." in pane, pane
+    assert shown.count("No git here") <= 1, "the line is said in two places:\n" + shown
+
+
 # @scenario SC-write-owner-H2a-22
 def test_snapshot_parent_link(tmp_path):
     """The same in a plain folder: the outside file keeps its bytes."""
