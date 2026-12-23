@@ -3153,6 +3153,7 @@ EXTRA_DIST = \
   tests/test_syntax_quotes.py \
   tests/test_debugger_watchdog.py \
   tests/test_macos_smoke.py \
+  tests/wayland/close_proxy.py \
   tests/wayland/conftest.py \
   tests/wayland/test_menu_edit.py \
   tests/wayland/test_menu_by_mode.py \

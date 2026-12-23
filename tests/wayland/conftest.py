@@ -672,6 +672,26 @@ def _wait_dump_stopped(dump):
 
 
 @pytest.fixture
+def window_closer(xserver, gui_owner):
+    """The compositor's close of the editor's window, as a function of the session: close_window(xwpe).
+
+    No compositor of the harness closes a window, so the editor of the row connects to a proxy
+    (close_proxy.py) in front of the suite's compositor, which sends xdg_toplevel.close when asked.
+    A row asks for it before `xwpe`."""
+    import close_proxy
+    served = _served_display()
+    runtime = gui_owner.make_runtime_dir()
+    name = "wlclose"
+    proxy = close_proxy.CloseProxy(os.path.join(runtime, name), served.socket_path())
+    shown = gui_owner.register_wayland(runtime, name, served.compositor, served.x_display)
+    try:
+        with serve_display(shown):
+            yield lambda _xwpe: proxy.close_window()
+    finally:
+        proxy.stop()
+
+
+@pytest.fixture
 def xwpe(xserver, gui_owner, tmp_path, request):
     """Launch a fresh NATIVE-WAYLAND xwpe editing a small C file; tear down after.
 

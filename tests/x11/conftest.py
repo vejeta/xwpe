@@ -769,6 +769,54 @@ def launch_client(owner, workdir, request, argv):
         label=request.node.nodeid, request=request)
 
 
+def send_close_request(display, window):
+    """Send @window the message a window manager sends when the user clicks its close button:
+    WM_PROTOCOLS with WM_DELETE_WINDOW."""
+    import ctypes
+    import ctypes.util
+
+    class Message(ctypes.Structure):
+        _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
+                    ("display", ctypes.c_void_p), ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
+                    ("format", ctypes.c_int), ("data", ctypes.c_long * 5)]
+
+    class Event(ctypes.Union):
+        _fields_ = [("client", Message), ("pad", ctypes.c_long * 24)]
+
+    name = ctypes.util.find_library("X11")
+    if not name:
+        pytest.skip("libX11 not found")
+    xlib = ctypes.CDLL(name)
+    xlib.XOpenDisplay.restype = ctypes.c_void_p
+    xlib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    xlib.XInternAtom.restype = ctypes.c_ulong
+    xlib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    xlib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
+    xlib.XFlush.argtypes = [ctypes.c_void_p]
+    xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    dpy = xlib.XOpenDisplay(display.encode())
+    assert dpy, "cannot open the display %s" % display
+    try:
+        event = Event()
+        event.client.type = 33                     # X.h: ClientMessage
+        event.client.display = dpy
+        event.client.window = window
+        event.client.message_type = xlib.XInternAtom(dpy, b"WM_PROTOCOLS", 0)
+        event.client.format = 32
+        event.client.data[0] = xlib.XInternAtom(dpy, b"WM_DELETE_WINDOW", 0)
+        xlib.XSendEvent(dpy, window, 0, 0, ctypes.byref(event))
+        xlib.XFlush(dpy)
+    finally:
+        xlib.XCloseDisplay(dpy)
+
+
+@pytest.fixture
+def window_closer(xserver):
+    """The window manager's close of the editor's window, as a function of the session: close_window(xwpe)
+    (the same name and shape as the Wayland suite's, so a row is written once)."""
+    return lambda session: send_close_request(display_name(), int(session.win))
+
+
 @pytest.fixture
 def xwpe(xserver, gui_owner, tmp_path, request):
     """Launch a fresh xwpe editing a small C file; tear it down after.
