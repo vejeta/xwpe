@@ -328,6 +328,62 @@
    "layer": "asan",
    "test": "tests/test_screen_owner_boxes.py::test_a_closed_window_gets_no_news_from_its_language_server",
    "status": "new"
+  },
+  {
+   "id": "SC-screen-typed-through",
+   "requirement": "What the user types while the assistant works is in the window he types in, whatever ends meanwhile, and none of it goes to the model",
+   "layer": "ncurses",
+   "test": "tests/test_ai_typed_through.py::test_what_he_types_in_his_file_through_the_end_of_a_run_is_in_his_file",
+   "status": "new"
+  },
+  {
+   "id": "SC-screen-run-end-line",
+   "requirement": "The status row says that a task has ended, with the key, until the user is in the pane",
+   "layer": "ncurses",
+   "test": "tests/test_run_end_keyboard.py::test_the_line_stands_through_his_keys_and_goes_with_each_way_to_the_pane",
+   "status": "new"
+  },
+  {
+   "id": "SC-screen-chat-opens-first",
+   "requirement": "The chat the user asks for is in front before the server answers, and what he typed before the key is in his file",
+   "layer": "ncurses",
+   "test": "tests/test_ai_chat_opens_first.py::test_what_he_types_before_the_key_is_in_his_file_and_an_early_enter_waits_for_the_server",
+   "status": "new"
+  },
+  {
+   "id": "SC-screen-asked-before",
+   "requirement": "A chat asked while the server was down does not let a later run take the keyboard",
+   "layer": "ncurses",
+   "test": "tests/test_ai_asked_not_judging.py::test_a_chat_asked_while_the_server_was_down_does_not_unjudge_a_later_run",
+   "status": "new"
+  },
+  {
+   "id": "SC-screen-run-end-typed-x11",
+   "requirement": "The end of a run leaves the keyboard in the file the user types in, under the X11 editor",
+   "layer": "x11",
+   "test": "tests/x11/test_ai_run_end_keyboard.py::test_code_typed_through_a_runs_end_is_in_the_file_under_x11",
+   "status": "new"
+  },
+  {
+   "id": "SC-screen-run-end-waiting-x11",
+   "requirement": "The end of a run leaves the keyboard in the file of a user who pressed nothing, under the X11 editor",
+   "layer": "x11",
+   "test": "tests/x11/test_ai_run_end_keyboard.py::test_a_run_nobody_typed_during_leaves_the_keyboard_in_the_file_under_x11",
+   "status": "new"
+  },
+  {
+   "id": "SC-screen-run-end-typed-wayland",
+   "requirement": "The end of a run leaves the keyboard in the file the user types in, under the Wayland editor",
+   "layer": "wayland",
+   "test": "tests/wayland/test_ai_run_end_keyboard.py::test_code_typed_through_a_runs_end_is_in_the_file_under_x11",
+   "status": "new"
+  },
+  {
+   "id": "SC-screen-run-end-waiting-wayland",
+   "requirement": "The end of a run leaves the keyboard in the file of a user who pressed nothing, under the Wayland editor",
+   "layer": "wayland",
+   "test": "tests/wayland/test_ai_run_end_keyboard.py::test_a_run_nobody_typed_during_leaves_the_keyboard_in_the_file_under_x11",
+   "status": "new"
   }
  ]
 }

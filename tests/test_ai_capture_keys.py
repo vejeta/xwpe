@@ -43,10 +43,12 @@ def _ui_lines(tmp_path, needle):
     return [l for l in (p.read_text().splitlines() if p.exists() else []) if needle in l]
 
 
-def _run(tmp_path, ws, steps, command=RUN_EDIT, more=None):
+def _run(tmp_path, ws, steps, command=RUN_EDIT, more=None, from_pane=False):
+    """The run, its review and @steps.  A row whose next reader is the composer has @from_pane: he works in the
+    pane, and nothing moves him out of the window he is in."""
     env = {"XWPE_UI_TRACE": _ui(tmp_path)}
     env.update(more or {})
-    return _session(tmp_path, ws, command, steps, more=env)
+    return _session(tmp_path, ws, command, steps, more=env, from_pane=from_pane)
 
 
 def _prompts(trace):
@@ -116,7 +118,7 @@ def test_k2_the_kept_keys_reach_the_next_reader_in_order_and_the_x_never_does(tm
         _commit_with(s, trace, ("abc",), "x")
         s.key("\r", delay=1.2)
 
-    shown, trace = _run(tmp_path, ws, steps)
+    shown, trace = _run(tmp_path, ws, steps, from_pane=True)
     assert any(p.strip() == "chat prompt=abcx" or p.startswith("chat prompt=abcx ") for p in _prompts(trace)), \
         "\n".join(_prompts(trace)) + "\n" + trace[-600:]
     assert not any("xabc" in p for p in _prompts(trace)), _prompts(trace)
@@ -196,7 +198,7 @@ def _paste_before_the_box(tmp_path, steps_after):
         _commit_with(s, trace, (PASTE_BEG + "  one\ntwo" + PASTE_END,))
         steps_after(s, trace)
 
-    return _run(tmp_path, ws, steps)
+    return _run(tmp_path, ws, steps, from_pane=True)
 
 
 # @scenario SC-ai-capture-wait-k5-paste-stays-pasted
@@ -239,6 +241,6 @@ def test_k6_a_click_typed_before_the_box_is_acted_on_where_it_was_made(tmp_path)
         # would (rightly) ask first whether to write over what the window has not read.
         seen["rows"] = s.display()
 
-    shown, trace = _run(tmp_path, ws, steps)
+    shown, trace = _run(tmp_path, ws, steps, from_pane=True)
     first = [r for r in seen["rows"] if "int main" in r]
     assert first and "zzint main" in first[0], seen["rows"]

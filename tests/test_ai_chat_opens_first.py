@@ -12,11 +12,10 @@ The stand-in server lists its models slowly (test_ai_runtime.SlowModelsServer).
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_chat_opens_first.py
 """
 import os
-import time
 
 from build_config import requires
-from test_ai_runtime import (ESC, MODELS_BASE_S, REFUSED_ENDPOINT, SEED, SlowModelsServer,
-                             drain_past_models_delay, ollama_no_model_env, screen)
+from test_ai_runtime import (ESC, REFUSED_ENDPOINT, SEED, SlowModelsServer,
+                             ollama_no_model_env, screen)
 from wpe_driver import ALT, WpeSession, wait_screen, wait_until
 
 pytestmark = requires("enable-ai")
@@ -32,6 +31,11 @@ def ask_for_the_chat(s):
     s.key(TYPED, delay=0.3)
 
 
+def check_over(s):
+    assert wait_until(s, lambda: REACHING not in "\n".join(s.display(drain=0)), 20,
+                      what="the check of the server to end"), screen(s)
+
+
 def file_text(s):
     """His file as it is on disk: Alt-1 goes to its window, F2 saves it."""
     s.key("\0331", delay=0.4)
@@ -45,11 +49,9 @@ def test_what_he_types_before_the_server_answers_is_in_the_chats_input_row(tmp_p
     srv = SlowModelsServer(["m1"])
     try:
         with WpeSession(str(tmp_path), SEED, env_extra=ollama_no_model_env(srv.url), filename="t.c") as s:
-            t0 = time.time()
             ask_for_the_chat(s)
             waiting = screen(s, 0.3)
-            assert wait_until(s, lambda: time.time() - t0 >= MODELS_BASE_S + 1, tmo=MODELS_BASE_S + 6,
-                              what="the model listing to run out")
+            check_over(s)
             s.key("\r", delay=1.0)
             after = screen(s, 0.5)
             text = file_text(s)
@@ -66,10 +68,9 @@ def test_esc_while_the_server_is_checked_gives_the_chat_up_with_the_letters(tmp_
     srv = SlowModelsServer(["m1"])
     try:
         with WpeSession(str(tmp_path), SEED, env_extra=ollama_no_model_env(srv.url), filename="t.c") as s:
-            t0 = time.time()
             ask_for_the_chat(s)
             os.write(s.master_fd, ESC.encode())
-            drain_past_models_delay(s, t0)
+            check_over(s)
             after = screen(s, 0.5)
             text = file_text(s)
     finally:
@@ -77,6 +78,39 @@ def test_esc_while_the_server_is_checked_gives_the_chat_up_with_the_letters(tmp_
     assert "> " + TYPED not in after, "the letters stayed after Esc gave the chat up:\n" + after
     assert TYPED not in text, "the letters went into his file:\n" + text
     assert not srv.chats, "something went out after Esc:\n%r" % srv.chats
+
+
+def test_what_he_types_before_the_key_is_in_his_file_and_an_early_enter_waits_for_the_server(tmp_path):
+    """All in one burst: the letters before Alt-A A are his file's, the ones after it the chat's, and the Enter
+    typed while the server is still asked sends them once, when it has answered."""
+    srv = SlowModelsServer(["m1"])
+    try:
+        with WpeSession(str(tmp_path), SEED, env_extra=ollama_no_model_env(srv.url), filename="t.c") as s:
+            s.burst(*"abc", ALT.AI, "a", *TYPED, "\r", delay=0.5)
+            assert not srv.chats, "the question went out before the server was checked"
+            assert wait_until(s, lambda: any(TYPED in c for c in srv.chats), 20, what="the question"), screen(s)
+            text = file_text(s)
+    finally:
+        srv.stop()
+    assert text.startswith("abcint main"), text
+    assert sum(TYPED in c for c in srv.chats) == 1, srv.chats
+
+
+def test_a_user_who_went_back_to_his_file_stays_there_when_the_server_answers(tmp_path):
+    """Nothing has run: he stays in his file and the status row does not say that a task has finished."""
+    srv = SlowModelsServer(["m1"])
+    try:
+        with WpeSession(str(tmp_path), SEED, env_extra=ollama_no_model_env(srv.url), filename="t.c") as s:
+            ask_for_the_chat(s)
+            s.key("\0331", delay=0.4)
+            check_over(s)
+            s.key("zz", delay=0.6)
+            shown = screen(s, 0.5)
+    finally:
+        srv.stop()
+    assert "zzint main" in shown, "he was taken out of his file:\n" + shown
+    assert "> " + TYPED in shown, "the letters he typed for the chat are gone:\n" + shown
+    assert "The assistant has" not in shown, "nothing has run:\n" + shown
 
 
 def test_a_check_that_fails_is_said_in_the_pane_which_keeps_what_he_typed(tmp_path):

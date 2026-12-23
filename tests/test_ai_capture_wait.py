@@ -1392,7 +1392,8 @@ def test_esc_in_the_box_of_the_check_of_an_earlier_editors_record_keeps_the_reco
     os.mkfifo(fifo)
     standin.hold_family(gui_owner.LOOK_REPLAY_BOX)  # the check of the earlier session's record, armed before the editor starts
     with WpeSession(str(ws), ORIG, env_extra=env2, cols=160, rows=40) as s:
-        _launch(s)
+        s.key(ALT.AI)
+        s.key("g")                                  # no task and no Enter: they would be kept under the box and start a run
         assert wait_until(s, lambda: _index_questions(trace) > asked, 60, what="the check of the record"), _trace_text(trace)[-400:]
         _wait_words(s, LOOK_REPLAY_WORDS, what="the box of the check of an earlier session's record")
         s.key(ESC, delay=0.8)

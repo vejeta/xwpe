@@ -70,6 +70,7 @@ def _agent_then_question(s):
     s.key(ALT.AI); s.key("g")
     s.key("do it"); s.key("\r", delay=1.2)
     s._drain(1.0)
+    s.key(ALT.AI, delay=0.3); s.key("a", delay=0.8)        # to the pane: a run's end leaves him in his file
     s.key("hello"); s.key("\r", delay=1.2)
     s._drain(1.0)
     return s.display()

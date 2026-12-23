@@ -1,95 +1,273 @@
-"""Every letter he types in his file through a run's end is in his file, whatever the run does.
+"""What he types while the assistant works stays in the window he types in, whatever ends meanwhile.
 
-A table of runs: how the run ends (nothing to review, changes to review, a slow git that finds nothing,
-Messages in front when it started), and whether a second task is queued behind it.  Whoever is in front
-when it ends, a switch back to his file is never judged under the assistant's own window, and bringing
-the pane or Messages forward is always judged by what he typed.  The assertion is always the same: the
-whole of what he typed is in his file and none of it went to the model.
+The assistant never changes the window in front: only his key, his click or his command does.  A table
+of what ends or opens while he types (a run with nothing to review, one with changes, a plan, a chat's
+answer, a hosted turn, a queued task whose checkpoint waits on git, his own commit hooks) and of where he
+types (his file, Messages he went to, Messages that a close uncovered).  Each row asserts the same four
+things: nothing he typed went to the model, nothing is lost, the window in front is the one he was in, and
+the status row says what is ready.
+
+He types until the thing has happened and a few lines more, so the row waits on the editor's own trace and
+not on a clock.
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_typed_through.py
 """
 import os
+import textwrap
 
 import pytest
 
+import gui_owner
 from build_config import requires
+from git_standin import GitStandin
+from host_tools import needs
+from test_ai_capture_keys import _commit_with
 from test_ai_changeset import _git_repo
+from test_ai_contain_d185_commit import RUN_EDIT, _session
+from test_ai_contain_d185_hooks import SLOW as SLOW_HOOK
+from test_ai_contain_round13 import _hooks
 from test_ai_queue import SLOW, _start_agent
-from wpe_driver import WpeSession, wait_screen, wait_until
+from wpe_driver import ALT, WpeSession, wait_screen, wait_until
 
 pytestmark = requires("enable-ai")
 
 SEED = "int main(void){return 0;}\n"
-F6 = "\033[17~"
-LINES = ["call_%02d();" % i for i in range(14)]
+F6 = "\033[17~"              # next window
+RUN_KEY = "\033[20~"         # F9: a build, so Messages is on the desk
+SAVE = "\033OQ"              # F2
+CLOSE_WINDOW = "\x17"        # Ctrl-W
+MOCK_DELAY_MS = 6000         # each reply comes this late: he is typing by then
+LINES_AFTER = 3              # lines he types once the thing has happened
+TYPING_S = 60                # and how long he types on, waiting for it
+FINISHED = "The assistant has finished: Alt-A A to go to it"
+ANSWERED = "The assistant has answered: Alt-A A to go to it"
+QUESTION = "a question waits for you - Alt-A O opens it"
+AUTO = {"XWPE_AI_POLICY": "auto"}
 WRITE_THEN_DONE = "TOOL write_file ONE\nhello\n@@END@@TURN@@DONE ok"
 
-# How the run ends: its reply, the dial and what is different about it.
-KINDS = {
-    "nothing-to-review": ("DONE ok", {"XWPE_AI_POLICY": "auto"}),
-    "changes-to-review": (WRITE_THEN_DONE, {"XWPE_AI_POLICY": "auto"}),
-    "slow-git-nothing": ("DONE ok", {"XWPE_AI_POLICY": "auto"}),
-    "messages-in-front": (WRITE_THEN_DONE, {"XWPE_AI_POLICY": "auto"}),
-    "no-review-asked": ("DONE ok", {}),
+# What ends while he types: the menu letter that starts it, the replies, the dial, the editor's trace line that
+# says it has happened, and what the status row then says.
+RUNS = {
+    "nothing-to-review": ("g", "DONE ok", AUTO, "agent end reason=", FINISHED),
+    "changes-to-review": ("g", WRITE_THEN_DONE, AUTO, "question waits for the user", QUESTION),
+    "no-checkpoint": ("g", "DONE ok", {}, "agent end reason=", FINISHED),
+    "plan": ("f", "@@PLAN-DONE nothing to change\n", {}, "plan proposals=0", FINISHED),
+    "chat": ("a", "an answer", {}, "chat finish end", ANSWERED),
 }
+
+HOSTED_TURN = textwrap.dedent('''\
+    import sys, json
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    sys.stdin.readline()                         # the user's turn
+    emit({"type": "system", "subtype": "init", "session_id": "m"})
+    open("engine.go").read()                      # the row lets it end while he types
+    emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "HOSTED ANSWER"}]}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+    sys.stdin.readline()
+''')
+
+
+class Typist:
+    """A user who types numbered lines, one byte at a time, in the window he is in."""
+
+    def __init__(self, session):
+        self.s = session
+        self.lines = []
+
+    def line(self):
+        text = "call_%02d();" % len(self.lines)
+        for ch in text + "\r":
+            os.write(self.s.input_fd, ch.encode())
+            self.s._read_for(0.05, 0.4)
+        self.lines.append(text)
+
+    def until(self, happened, what):
+        """Type on until @happened and LINES_AFTER lines more."""
+        def another_line():
+            self.line()
+            return happened()
+
+        assert wait_until(self.s, another_line, TYPING_S, what=what), shown(self.s)
+        for _ in range(LINES_AFTER):
+            self.line()
+
+
+def shown(s):
+    return "\n".join(s.display())
+
+
+def status_row(s):
+    return s.display()[-1]
 
 
 def front(s):
     """The title row of the window in front (the only one with the close button)."""
-    rows = [r for r in s.display() if "✕" in r]
-    return rows[0] if rows else ""
+    return next((r for r in s.display() if "✕" in r), "")
 
 
-def to_the_file(s):
-    for _ in range(4):
-        if "t.c" in front(s):
+def goto(s, name):
+    for _ in range(6):
+        if name in front(s):
             return
         s.key(F6, delay=0.4)
-    assert "t.c" in front(s), "\n".join(s.display())
+    assert name in front(s), shown(s)
 
 
-def type_one_by_one(s, text):
-    for ch in text:
-        os.write(s.input_fd, ch.encode())
-        s._read_for(0.12, 0.5)
+def reader(path):
+    def read():
+        return open(path).read() if os.path.exists(path) else ""
+    return read
+
+
+def environment(tmp_path, reply, more):
+    ai = str(tmp_path.parent / (tmp_path.name + ".ai"))
+    env = dict(SLOW, XWPE_AI_MOCK_REPLY=reply, XWPE_AI_TRACE=ai,
+               **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", MOCK_DELAY_MS))
+    env.update(more)
+    return env, reader(ai)
+
+
+def sent_of_his(trace):
+    return [l for l in trace.splitlines() if l.startswith(("mock question", "chat prompt=")) and "call_" in l]
+
+
+def start(s, letter):
+    """The task from his file; the chat is asked in the pane and he goes back to his file."""
+    if letter == "g":
+        _start_agent(s, "TASKONE")
+        return
+    s.key(ALT.AI, delay=0.5)
+    s.key(letter, delay=0.6)
+    s.key("TASKONE", delay=0.3)
+    s.key("\r", delay=0.8)
+
+
+def in_his_file(tmp_path, typist):
+    text = (tmp_path / "t.c").read_text()
+    want = "".join(l + "\n" for l in typist.lines)
+    assert want in text, "not every letter he typed is in his file, in order:\n" + text
 
 
 @pytest.mark.parametrize("queued", [0, 1], ids=["alone", "queued"])
-@pytest.mark.parametrize("kind", sorted(KINDS))
+@pytest.mark.parametrize("kind", sorted(RUNS))
 def test_what_he_types_in_his_file_through_the_end_of_a_run_is_in_his_file(tmp_path, kind, queued):
-    reply, more = KINDS[kind]
+    letter, reply, more, over, says = RUNS[kind]
     _git_repo(tmp_path)
-    trace = str(tmp_path.parent / (tmp_path.name + ".trace"))
-    env = dict(SLOW, XWPE_AI_MOCK_REPLY=reply, XWPE_AI_MOCK_DELAY_MS="14000", XWPE_UI_TRACE=trace,
-               XWPE_AI_TRACE=trace + ".ai", **more)
-    if kind == "slow-git-nothing":
-        slow = tmp_path.parent / (tmp_path.name + "_bin")
-        slow.mkdir()
-        (slow / "git").write_text("#!/bin/sh\nsleep 0.6\nexec /usr/bin/git \"$@\"\n")
-        (slow / "git").chmod(0o755)
-        env["PATH"] = "%s:/usr/local/bin:/usr/bin:/bin" % slow
-
-    def ai_trace():
-        return open(trace + ".ai").read() if os.path.exists(trace + ".ai") else ""
-
+    env, trace = environment(tmp_path, reply, more)
     with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
-        if kind == "messages-in-front":
-            s.key("\033[20~", delay=1.0)                    # Run: Messages comes up
-            assert wait_screen(s, "Messages", 30), "\n".join(s.display())
-            s._read_for(2.0, 3.0)
-            to_the_file(s)
-        _start_agent(s, "TASKONE")
-        assert wait_until(s, lambda: "stream start" in ai_trace(), 60, what="the run's stream")
+        start(s, letter)
+        assert wait_until(s, lambda: "mock question" in trace(), 60, what="the request"), shown(s)
+        goto(s, "t.c")
         if queued:
             _start_agent(s, "TASKTWO")
-        to_the_file(s)
-        s._read_for(0.5, 1.0)
-        type_one_by_one(s, "".join(l + "\r" for l in LINES))
-        s._read_for(2.0, 3.0)
-        to_the_file(s)
-        s.key("\033OQ", delay=1.0)                          # F2: save
-    text = (tmp_path / "t.c").read_text()
-    sent = [l for l in ai_trace().splitlines() if l.startswith("mock question") and "call_" in l]
-    assert not sent, "what he typed went to the model:\n" + "\n".join(sent)
-    want = "".join(l + "\n" for l in LINES)
-    assert want in text, "not every letter he typed is in his file:\n" + text
+        he = Typist(s)
+        he.until(lambda: over in trace(), over)
+        assert "t.c" in front(s), "he was taken out of his file:\n" + shown(s)
+        if not queued:
+            assert says in status_row(s), "the status row does not say %r:\n%s" % (says, shown(s))
+        s.key(SAVE, delay=1.0)
+    assert not sent_of_his(trace()), "what he typed went to the model:\n" + "\n".join(sent_of_his(trace()))
+    in_his_file(tmp_path, he)
+
+
+@requires("enable-ai-agent-host")
+def test_what_he_types_through_the_end_of_a_hosted_turn_is_in_his_file(tmp_path):
+    os.mkfifo(tmp_path / "engine.go")
+    (tmp_path / "engine.py").write_text(HOSTED_TURN)
+    env, trace = environment(tmp_path, "unused", {"XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_POLICY": "ask",
+                                                  "XWPE_AI_HOST_CMD": "python3 %s" % (tmp_path / "engine.py")})
+    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        start(s, "g")
+        assert wait_until(s, lambda: "host send" in trace(), 60, what="the turn to be sent"), shown(s)
+        assert "t.c" in front(s), "the start of the session took him out of his file:\n" + shown(s)
+        he = Typist(s)
+        he.line()
+        with open(tmp_path / "engine.go", "w"):
+            pass
+        he.until(lambda: "host result is_error=0" in trace(), "the turn's end")
+        assert "t.c" in front(s), "he was taken out of his file:\n" + shown(s)
+        assert FINISHED in status_row(s), shown(s)
+        s.key(SAVE, delay=1.0)
+    in_his_file(tmp_path, he)
+
+
+@needs("git")
+def test_what_he_types_while_a_queued_task_takes_its_checkpoint_is_in_his_file(tmp_path):
+    """The first run ends, the second one's checkpoint waits on a git the row holds, with its box over his file."""
+    _git_repo(tmp_path)
+    standin = GitStandin(tmp_path)
+    env, _ = environment(tmp_path, "DONE ok", AUTO)
+    env.update(standin.env())
+    trace = reader(str(standin.trace_path))
+    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        _start_agent(s, "TASKONE")
+        assert wait_until(s, lambda: "mock question" in trace(), 60, what="the first request"), shown(s)
+        standin.hold_family(gui_owner.CHECKPOINT_BOX)
+        _start_agent(s, "TASKTWO")
+        he = Typist(s)
+        he.until(lambda: "checkpoint wait open" in trace(), "the second task's box")
+        standin.release()
+        assert wait_until(s, lambda: trace().count("mock question") == 2, 60, what="the second request"), shown(s)
+        he.line()
+        assert "t.c" in front(s), "he was taken out of his file:\n" + shown(s)
+        s.key(SAVE, delay=1.0)
+    assert not sent_of_his(trace()), "\n".join(sent_of_his(trace()))
+    in_his_file(tmp_path, he)
+
+
+@needs("git")
+def test_what_he_types_while_his_hooks_run_is_in_his_file(tmp_path):
+    """His commit's hooks hold a box over his file: what he types before and under it is in the file after it."""
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": SLOW_HOOK})
+    seen = {}
+
+    def steps(s, trace):
+        _commit_with(s, trace, "abc", "xyz")
+        s._read_for(1.0, 2.0)
+        seen["front"], seen["screen"] = front(s), shown(s)
+
+    _, trace = _session(tmp_path, ws, RUN_EDIT, steps)
+    assert "t.c" in seen["front"], "he was taken out of his file:\n" + seen["screen"]
+    assert "abcxyz" in seen["screen"], "not every letter is in his file, in order:\n" + seen["screen"]
+    assert "chat prompt=" not in trace, trace[-600:]
+
+
+def uncover_messages(s):
+    """He goes to main.c, over Messages, and closes it: Messages is the window in front by that close."""
+    for number in "1234":                        # the window list's numbers: main.c is one of them
+        s.key("\033" + number, delay=0.3)
+        if "main.c" in front(s):
+            break
+    assert "main.c" in front(s), shown(s)
+    s.key(CLOSE_WINDOW, delay=0.6)
+    if "File-Manager" in front(s):
+        s.key("\033", delay=0.6)
+
+
+@pytest.mark.parametrize("how", ["f6", "uncovered"])
+def test_he_stays_in_messages_when_a_run_ends(tmp_path, how):
+    (tmp_path / "main.c").write_text("int x;\n")
+    env, trace = environment(tmp_path, "DONE ok", {})
+    env.update(gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 2 * MOCK_DELAY_MS))
+    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        s.key(RUN_KEY, delay=1.0)
+        assert wait_screen(s, "Messages", 30), shown(s)
+        s._read_for(1.0, 2.0)
+        if how == "uncovered":
+            s.key("\033OR")                      # F3: main.c, over the others
+            assert wait_screen(s, "File-Manager", 15), shown(s)
+            s.key("main.c", "\r", delay=0.8)
+        goto(s, " t.c ")
+        _start_agent(s, "TASKONE")
+        assert wait_until(s, lambda: "mock question" in trace(), 60, what="the request"), shown(s)
+        goto(s, "Messages")
+        if how == "uncovered":
+            uncover_messages(s)
+        assert "Messages" in front(s), shown(s)
+        he = Typist(s)
+        he.until(lambda: "agent end reason=" in trace(), "the run's end")
+        assert "Messages" in front(s), "he was taken out of Messages:\n" + shown(s)
+        assert FINISHED in status_row(s), shown(s)
+    assert not sent_of_his(trace()), "what he typed went to the model:\n" + "\n".join(sent_of_his(trace()))

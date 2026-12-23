@@ -74,8 +74,9 @@ class Row:
         return "assistant trace tail:\n%s\nui trace tail:\n%s" % (self.ai()[-STATE_TAIL:], self.ui()[-STATE_TAIL:])
 
 
-def _repo_with_hook(xwpe, hook):
-    """The row's repository with @hook as its pre-commit; the review is opened and settled."""
+def _repo_with_hook(xwpe, hook, from_pane=False):
+    """The row's repository with @hook as its pre-commit; the review is opened and settled.  With @from_pane he
+    asks for the run in the assistant's pane, so that is the window he types in after the review."""
     row = Row(xwpe)
     for path in (row.ai_path, row.ui_path, row.fifo):     # the folder beside the row's is shared by the module's rows
         path.unlink(missing_ok=True)
@@ -88,6 +89,9 @@ def _repo_with_hook(xwpe, hook):
     _git(row.folder, "add", "t.c", ".husky")        # not xwpe.log: the harness writes it while the row runs
     _git(row.folder, "commit", "-q", "--no-verify", "-m", "seed")
     _git(row.folder, "config", "core.hooksPath", ".husky")
+    if from_pane:
+        xwpe.key("alt+a")
+        xwpe.key("a", delay=0.8)
     xwpe.key("alt+a")
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
@@ -141,7 +145,7 @@ def test_k2_an_esc_typed_before_the_hooks_box_stops_the_hooks_and_the_other_keys
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_k2_the_kept_keys_reach_the_next_reader_in_order_and_the_x_never_does_under_x11(xwpe):
     """abc before the box, x while it is up, Enter after the commit: the composer sends "abcx", in order."""
-    row = _repo_with_hook(xwpe, SLOW)
+    row = _repo_with_hook(xwpe, SLOW, from_pane=True)
     _start_commit_held(xwpe, row)
     xwpe.type("abc")
     _let_go(row)
@@ -159,7 +163,7 @@ def test_k2_the_kept_keys_reach_the_next_reader_in_order_and_the_x_never_does_un
 def test_k6_a_click_typed_before_the_hooks_box_is_acted_on_where_it_was_made_under_x11(xwpe):
     """A click on the text window made while the editor is held before the box is acted on after it, where it
     was made, so a key typed then lands in the text.  (What is clicked while the box is up is kept as well.)"""
-    row = _repo_with_hook(xwpe, SLOW)
+    row = _repo_with_hook(xwpe, SLOW, from_pane=True)
     _start_commit_held(xwpe, row)
     xwpe.click(*TEXT_PX, delay=0.4)
     _let_go(row)

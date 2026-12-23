@@ -49,10 +49,12 @@ def test_agent_nudges_to_host_engine(tmp_path):
         disp = "\n".join(s.display())
         # The tip is written before the run; by the run's end the header, the
         # run's lines, the hint lines and the input row have pushed its first
-        # row above the pane, so read it the way a user does: PgUp from the
-        # input row the finished run armed.
+        # row above the pane, so read it the way a user does: Alt-A A to the
+        # pane, which stays behind his file when a run ends, and PgUp from
+        # its input row.
         # The containment line the first run says comes before the tip and
         # pushes it up by a few more rows: page back until it is seen.
+        s.key(ALT.AI, delay=0.3); s.key("a", delay=0.8)
         for _ in range(PGUP_PAGES):
             if TIP_TEXT in disp:
                 break

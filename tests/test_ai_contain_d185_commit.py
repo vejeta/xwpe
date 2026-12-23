@@ -82,10 +82,14 @@ def _screen(s):
     return "\n".join(_messages_rows([r.rstrip() for r in s.display(drain=0)]))
 
 
-def _session(tmp_path, ws, command, steps, more=None, cols=160, rows=40, filename="t.c"):
-    """Run @command, open the review, call @steps(s, trace); (the Messages text, the trace)."""
+def _session(tmp_path, ws, command, steps, more=None, cols=160, rows=40, filename="t.c", from_pane=False):
+    """Run @command, open the review, call @steps(s, trace); (the Messages text, the trace).  With @from_pane he
+    asks for the run in the assistant's pane, so the pane is the window he types in after the review."""
     env, trace = _env(tmp_path, command, more)
     with WpeSession(str(ws), ORIG, filename=filename, env_extra=env, cols=cols, rows=rows) as s:
+        if from_pane:
+            s.key(ALT.AI, delay=0.3)
+            s.key("a", delay=0.8)
         _open_review(s, trace)
         steps(s, trace)
         s._drain(0.8)

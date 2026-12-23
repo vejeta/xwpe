@@ -110,7 +110,9 @@ def test_agent_offers_followup_when_done(tmp_path):
         assert "type a follow-up" in armed, "no follow-up prompt after the agent:\n" + armed
         # a follow-up typed in the pane is sent as a chat turn (proving the input
         # row was armed and consumes keys -- including the FIRST key, which used to
-        # leak into the file because the editor loop passed a stale focused window)
+        # leak into the file because the editor loop passed a stale focused window).
+        # The run's end leaves him in his file; Alt-A A takes him to the pane.
+        s.key(ALT.AI, delay=0.3); s.key("a", delay=0.8)
         s.key("CONTINUEWORK"); s.key("\r", delay=1.0); s._drain(0.8)
         after = "\n".join(s.display())
     txt = trace.read_text() if trace.exists() else ""

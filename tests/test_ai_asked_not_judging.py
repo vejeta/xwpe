@@ -13,11 +13,11 @@ import json
 import os
 import socket
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+import gui_owner
 from build_config import requires
 from test_ai_queue import SLOW, _start_agent
 from wpe_driver import ALT, WpeSession, wait_screen, wait_until
@@ -27,6 +27,8 @@ pytestmark = requires("enable-ai")
 SEED = "int main(void){return 0;}\n"
 F6 = "\033[17~"          # next window
 TYPED_LINES = 6
+CHAT_ANSWER_WAIT_S = 4      # how long the stand-in holds a chat answer back
+MOCK_DELAY_MS = 9000        # a run that ends while he types
 
 
 def front(s):
@@ -47,6 +49,7 @@ class Server:
 
     def __init__(self, port):
         bodies = self.bodies = []
+        stopped = self.stopped = threading.Event()
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -67,7 +70,7 @@ class Server:
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8", "replace")
                 if "/chat" in self.path:
                     bodies.append(body)
-                    time.sleep(4)
+                    stopped.wait(CHAT_ANSWER_WAIT_S)       # the answer comes late; the row's end lets it go
                 self._send((json.dumps({"model": "m", "message": {"role": "assistant", "content": "DONE ok"},
                                         "done": True, "done_reason": "stop"}) + "\n").encode())
 
@@ -75,6 +78,7 @@ class Server:
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
     def stop(self):
+        self.stopped.set()
         self.srv.shutdown()
 
 
@@ -119,7 +123,8 @@ def test_a_user_who_is_in_messages_himself_is_not_taken_to_the_pane(tmp_path, ho
     """He is in Messages, reading or typing to his program, when the run ends: the pane does not take the
     keyboard and none of his lines is sent to the model."""
     trace = str(tmp_path.parent / (tmp_path.name + ".trace"))
-    env = dict(SLOW, XWPE_AI_MOCK_DELAY_MS="9000", XWPE_UI_TRACE=trace, XWPE_AI_TRACE=trace + ".ai")
+    env = dict(SLOW, XWPE_UI_TRACE=trace, XWPE_AI_TRACE=trace + ".ai",
+               **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", MOCK_DELAY_MS))
     seed = ('#include <stdio.h>\nint main(void){char b[99];puts("PROGRAM-HERE");fflush(stdout);'
             'while(fgets(b,99,stdin)){printf("got %s",b);fflush(stdout);}return 0;}\n')
     with WpeSession(str(tmp_path), seed, env_extra=env, filename="t.c") as s:

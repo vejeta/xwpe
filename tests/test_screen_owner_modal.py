@@ -476,6 +476,10 @@ def test_the_bottom_row_while_a_stop_waits_behind_a_box_says_neither(tmp_path):
         kept = _screen(w).splitlines()[-1]
         assert STEP_KEYS not in kept and RUNNING_KEYS not in kept, kept
         w.key("n", delay=1.0)
+        assert legacy._wait_for(w, lambda: "The assistant has finished" in _screen(w).splitlines()[-1],
+                                legacy.START_TIMEOUT_S), \
+            "the end of the task he answered is not on the row:\n" + _screen(w)
+        w.key("\033[C", delay=0.5)               # the news of a task's end holds the row for one key
         assert legacy._wait_for(
             w, lambda: STEP_KEYS in _screen(w).splitlines()[-1],
             legacy.START_TIMEOUT_S), \
