@@ -94,7 +94,8 @@ def _session(tmp_path, ws, command, steps, more=None, cols=160, rows=40, filenam
         steps(s, trace)
         s._drain(0.8)
         shown = _screen(s)
-        s.key("a", delay=0.8)
+        if "The assistant has finished" not in s.display(drain=0)[-1]:
+            s.key("a", delay=0.8)            # a review that is still open is answered; with none it is a letter in his file
     print("MESSAGES:\n" + shown + "\nTRACE:\n" + _trace_text(trace)[-1500:])
     return shown, _trace_text(trace)
 

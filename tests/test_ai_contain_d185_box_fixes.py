@@ -740,8 +740,7 @@ def test_d185d_a_revert_leaves_its_window_saved(tmp_path):
         _press_c(s)
         _answer_the_question(s, trace, KEY_APPLY)
         _end_of_commit(s, trace)
-        shown = _screen(s)
-        s.key("a", delay=0.8)
+        shown = _screen(s)                      # the commit ended the review: a key now would be a letter in t.c
     text = _trace_text(trace)
     assert text.count("changeset commit applied hook changes") == 1, \
         "the second c did not apply the hooks' change:\n" + shown[-800:]
