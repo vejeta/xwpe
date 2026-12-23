@@ -4736,8 +4736,7 @@ static struct {
  char died[E_D_DIED_LINE_MAX];   /* the line of E_D_END_DIED */
  int terminal_owed;   /* the full screen mode still owes the terminal */
  int watches_owed;    /* the watches still wait for a stop that never comes */
- unsigned long serial;/* the session serial after the end */
-} e_d_end_show = { 0, 0, E_D_END_NORMAL, "", 0, 0, 0 };
+} e_d_end_show = { 0, 0, E_D_END_NORMAL, "", 0, 0 };
 
 /**
  * e_d_end_show_take - Start the record of an end that is to be shown.
@@ -4802,7 +4801,6 @@ static void e_d_session_end(FENSTER *f)
  e_d_delbreak_state(f->ed);
  e_d_end_show_take(ran, end, died, terminal, e_d_watches_take_waiting());
  e_d_end_show.kept = 1;
- e_d_end_show.serial = e_d_session_serial;
 }
 
 /**
@@ -4874,29 +4872,28 @@ static void e_d_switch_to_source(ECNT *cn)
  *
  * Run by the screen's owner: at once when a session is ended from a key or a
  * menu, and when the box that was open has closed when it ended under one.
- * The windows are looked up now, not when the session ended.  When a new
- * session has begun since, only the end line is said.
+ * The windows are looked up now, not when the session ended.  No new session
+ * has begun since: a start draws a kept end first (e_d_session_start_begin),
+ * and the one start that comes from a callback, the gdb restart, is kept
+ * behind the end in the owner's order.
  */
 static void e_d_session_end_show(void *data)
 {
  ECNT *cn = WpeEditor;
  FENSTER *top = cn->f[cn->mxedt];
  char died[E_D_DIED_LINE_MAX];
- int say, fresh;
+ int say;
 
  (void)data;
  if (!e_d_end_show.kept)
   return;       /* already drawn, by the start of the next session */
  say = e_d_end_show_words(died, sizeof died);
- fresh = (e_d_end_show.serial == e_d_session_serial);
  e_d_end_show.kept = 0;
  if (e_d_end_show.terminal_owed)
   e_d_quit_terminal_leave();
  e_d_end_show.terminal_owed = 0;
  if (say)
   e_d_say_session_end(died, top);
- if (!fresh)
-  return;
  WpeMouseChangeShape(WpeEditingShape);
  e_d_delbreak(top);
  if (e_d_end_show.watches_owed)
@@ -4954,8 +4951,8 @@ int e_d_quit(FENSTER *f)
  * File Manager), its end line is still waiting.  Started from the user's key,
  * the user then reads it in Messages before "Start Debugger", in the order
  * things happened.  Started from a callback (the gdb restart timer) the
- * screen's owner draws it when it can, as the end line only, and never over
- * a box.
+ * start itself waits in the owner's queue behind the end, so the end is
+ * drawn by then.
  */
 static void e_d_session_start_begin(void)
 {
