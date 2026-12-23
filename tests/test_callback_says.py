@@ -219,18 +219,17 @@ def test_a_kept_notice_is_printed_when_a_signal_ends_the_editor(tmp_path):
         assert SAID in shown(s), shown(s)
 
 
-def test_quitting_shows_a_kept_notice_before_the_save_question(tmp_path):
-    """T-err-6b: Alt-X typed in the same burst as the notice: its box opens
-    first, then the save question."""
+def test_quitting_in_the_burst_of_a_kept_notice_asks_the_save_question_at_once(tmp_path):
+    """T-err-6b: Alt-X typed in the same burst as the notice is the user's
+    key: the box steps aside for it and the save question comes, and the
+    notice is not lost (Messages has its line)."""
     s, desk = editor(tmp_path, "callback-says:1@1")
     with s:
         s.key("x")
         desk.ask()
         s.burst(ALT_X)
-        assert wait_screen(s, SAID), shown(s)
-        assert SAVE_QUESTION not in shown(s), shown(s)
-        s.key(RETURN)
         assert wait_screen(s, SAVE_QUESTION), shown(s)
+        assert "notice box stepped aside for a key" in desk.text(), desk.text()
         s.key(ESC)
 
 
@@ -297,7 +296,7 @@ def test_a_notice_opens_with_a_panel_in_front(tmp_path, where):
 
 
 KEY_GAP_S = 0.4                 # one letter every 400 ms: longer than the pause
-HINT = "Any key closes this"
+HINT = "Esc closes this; Enter, after a second"
 F2 = "\033OQ"                   # save
 CTRL_K = "\x0b"                 # a prefix key: its letter comes next
 RIGHT = "\033[C"
@@ -335,11 +334,15 @@ def test_slow_typing_through_a_notice_keeps_every_letter(tmp_path):
 
 
 def test_the_box_says_what_closes_it(tmp_path):
+    """The words are true from the first moment: Esc closes the box at once and
+    Enter only after its second, which the next row shows."""
     s, desk = editor(tmp_path, "callback-says:1@1")
     with s:
         desk.ask()
         assert wait_screen(s, HINT), shown(s)
+        assert "Any key" not in shown(s), shown(s)
         s.key(ESC)
+        assert wait_until(s, lambda: SAID not in shown(s), 20, what="Esc to close the box"), shown(s)
 
 
 @pytest.mark.parametrize("key", ["o", "Z"])

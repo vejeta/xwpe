@@ -21,6 +21,7 @@ KEPT = "notice kept for the turn"
 TURN_NOTICE = "paint turn notice"
 ERROR_BOX = "modal enter depth=1 an error box"
 UNDER_CALLBACK = "modal under a callback"
+BOX_WORDS = "notice box says: Esc closes this; Enter, after a second"
 STATE_TAIL = 1500
 
 
@@ -62,6 +63,7 @@ def test_an_error_said_by_a_callback_opens_at_the_turn(xwpe, request):
     trace = rig.text()
     assert trace.index(KEPT) < trace.index(TURN_NOTICE) < trace.index(ERROR_BOX), trace
     assert UNDER_CALLBACK not in trace, trace
+    assert BOX_WORDS in trace, "the box does not say what closes it:\n" + trace
     xwpe.key("Return", delay=1.0)
     assert xwpe.proc.poll() is None, rig.state()
 

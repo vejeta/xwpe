@@ -664,8 +664,10 @@ typedef struct
  int unasked;     /* a kept notice shown at the turn: the user did not ask for it */
 } E_ERROR_BOX;
 
-/* What a box nobody asked for says closes it, one row under its button. */
-#define E_ERROR_UNASKED_HINT "Any key closes this"
+/* What a box nobody asked for says closes it, one row under its button.  It is true from the first
+   moment: Esc closes the box at once, Enter only once the box has been up a second with no key (an
+   Enter before that is not taken, and does not reach the text under the box). */
+#define E_ERROR_UNASKED_HINT "Esc closes this; Enter, after a second"
 #define E_ERROR_HINT_ROW     5
 
 /**
@@ -957,6 +959,8 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
   text = shown;
  }
  if ((len = wpe_fit_cells(text)) < E_ERROR_MIN_TEXT) len = E_ERROR_MIN_TEXT;
+ if (unasked && sw < 2 && len < wpe_fit_cells(E_ERROR_UNASKED_HINT))
+  len = wpe_fit_cells(E_ERROR_UNASKED_HINT);       /* the box is as wide as its words */
  e.text = text;
  e.sw = sw;
  e.f = f;
@@ -971,6 +975,7 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
  wpe_box_open(&box);
  if (unasked)
  {
+  wpe_ui_trace("notice box says: %s", E_ERROR_UNASKED_HINT);
   wpe_paint_notice_watch();
   aside = e_error_wait_notice(&box);
   wpe_paint_notice_unwatch();

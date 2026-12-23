@@ -204,6 +204,32 @@ def test_key_is_sent_over_http_to_an_ipv6_loopback_literal(tmp_path):
 
 
 # @scenario SC-ai-chat-76
+def test_a_box_the_user_opened_closes_with_the_first_enter(tmp_path):
+    """The box this key opens (Alt-M in Options > AI) is the user's own
+    doing: the first Enter after it is up closes it, with no second of
+    waiting as the box nobody asked for has."""
+    home = str(tmp_path / "home")
+    cfg = os.path.join(home, ".config", "xwpe")
+    os.makedirs(cfg)
+    with open(os.path.join(cfg, "xwperc"), "w") as fh:
+        fh.write("[Programming]\nAIBackend : 1\nAIEndpoint : http://%s/v1\n"
+                 "AIPolicy : ask\n" % NO_SUCH_HOST)
+    env = {"XWPE_AI_ENABLE": "1", "HOME": home, "OPENAI_API_KEY": ""}
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                    env_extra=env) as s:
+        s.key("\033o", delay=0.5)
+        s.key("i", delay=0.6)                 # Options > AI
+        s.key("\033k", delay=0.5)             # Alt-K -> API key field
+        for ch in KEY:
+            s.key(ch, delay=0.02)
+        s.key("\033m", delay=0.8)             # Alt-M -> list the models
+        assert wait_until(s, lambda: REFUSAL in _screen_text(s), tmo=SEEN_WAIT_S), _screen_text(s)
+        s.key("\r", delay=0.1)
+        assert wait_until(s, lambda: REFUSAL not in _screen_text(s), tmo=SEEN_WAIT_S), \
+            "the first Enter did not close the box the user opened:\n" + _screen_text(s)
+
+
+# @scenario SC-ai-chat-76
 def test_model_list_with_a_key_typed_in_the_dialog_is_refused_over_http(tmp_path):
     """Alt-M in Options > AI lists models with the key just typed (Alt-K)
     before it is saved; to a public http:// host that list is not asked."""
