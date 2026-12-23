@@ -241,7 +241,8 @@ def test_combining_marks_in_a_command_are_written_out_in_the_question(tmp_path):
     assert asked, screen
     assert "\\u0301" in screen, screen
     assert "ZQXTAIL" in screen and "printf A > seen" in screen, screen
-    assert screen.count("F1 Help") == 1, screen
+    # the status row, whole and once: he is in his file, so it says where the question is
+    assert screen.count("The assistant asks: answer in its pane") == 1, screen
     for row in screen.split("\n"):
         assert screen_cells(row) <= 80, "a row runs past the border: " + row
 

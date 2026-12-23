@@ -201,14 +201,17 @@ def _entries(folder):
 
 
 def _open_pane(s, said):
-    """Open the assistant's pane with a first task and wait until the pane has said @said (the line of the
-    start about the folders), so what is typed next goes to the pane's input."""
+    """Open the assistant's pane with a first task, wait until the pane has said @said (the line of the
+    start about the folders) and go to the pane (a task's end leaves the user in his file), so what is typed
+    next goes to the pane's input."""
     s.key(ALT.AI)
     s.key("g")
     s.key("hello", delay=0.3)
     s.key("\r", delay=0.5)
     _wait_pane(s, said)
     s._drain(1.0)
+    s.key(ALT.AI, delay=0.3)
+    s.key("a", delay=0.8)
 
 
 def test_a_review_that_was_answered_leaves_no_folder_after_the_end(tmp_path):

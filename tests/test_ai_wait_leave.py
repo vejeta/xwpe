@@ -140,14 +140,16 @@ def test_ctrl_q_in_the_hooks_box_of_the_modern_style_asks_the_quit(tmp_path):
 
 # @scenario SC-ai-wait-leave-borland-ctrl-q
 def test_ctrl_q_in_the_hooks_box_of_the_borland_style_stays_ignored(tmp_path):
-    """Ctrl-Q is no Quit in the Borland style: the box counts it as an ignored key, and Esc still stops the hooks."""
+    """Ctrl-Q is no Quit in the Borland style: the box keeps it for his window like any other key, asks no quit,
+    and Esc still stops the hooks."""
     ws, env, trace = _commit_with_a_hanging_hook(tmp_path, {"XWPE_KEYS": "borland"}, )
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _hooks_box_up(s, tmp_path, trace, unsaved=False)
         s.key(CTRL_Q, delay=0.8)
         s.key(ESC, delay=1.0)
         assert wait_until(s, lambda: HOOKS_STOPPED in _trace_text(trace), 15, what="the hooks to be stopped")
-        assert "changeset hooks wait ignored=1" in _trace_text(trace), _trace_text(trace)[-600:]
+        assert "changeset hooks wait ignored=0" in _trace_text(trace), _trace_text(trace)[-600:]
+        assert "leave wished" not in _trace_text(trace), "Ctrl-Q was taken for the Quit:\n" + _trace_text(trace)[-600:]
         assert s.alive()
 
 

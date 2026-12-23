@@ -83,10 +83,10 @@ def test_h_esc_stops_a_hanging_hook_under_x11(xwpe):
     folder = _repo_with_hook(xwpe, HANG)
     head = _git(folder, "rev-parse", "HEAD").strip()
     _start_commit(xwpe, folder)
-    xwpe.key("x", delay=0.4)                      # ignored
+    xwpe.key("x", delay=0.4)                      # no answer of the box: kept for his window
     xwpe.key("Escape", delay=1.0)
     wait_for(lambda: "changeset hooks stopped" in _trace(folder), "the hooks stopped", 30)
-    assert "changeset hooks wait ignored=1" in _trace(folder)
+    assert "changeset hooks wait ignored=0" in _trace(folder), "a key typed under the box was dropped"
     assert _git(folder, "rev-parse", "HEAD").strip() == head
 
 
@@ -104,12 +104,13 @@ def test_h_the_box_closes_when_the_hooks_end_under_x11(xwpe):
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_h_a_key_typed_during_the_hooks_is_ignored_under_x11(xwpe):
-    """An x typed in the box is counted and dropped: the buffer never holds it and the hooks end by themselves."""
+    """An x typed in the box is kept for his window, not dropped, and the hooks end by themselves: the commit and
+    the file on disk hold what the review showed."""
     folder = _repo_with_hook(xwpe, "#!/bin/sh\nsleep 6\n")
     _start_commit(xwpe, folder)
     xwpe.key("x", delay=0.4)
     wait_for(lambda: "changeset commit verify same" in _trace(folder), "the commit", 60)
-    assert "changeset hooks wait ignored=1" in _trace(folder), _trace(folder)[-600:]
+    assert "changeset hooks wait ignored=0" in _trace(folder), _trace(folder)[-600:]
     assert _git(folder, "show", "HEAD:t.c") == "int x;\n"
     assert "x" not in (folder / "t.c").read_text().replace("int x;", "")
 
