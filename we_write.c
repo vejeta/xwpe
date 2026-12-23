@@ -6469,6 +6469,46 @@ static int write_aside_rename_unfit(int err)
 }
 
 /**
+ * write_rename_noreplace - Rename @from to @to in one step that fails when @to exists.
+ * @from, @to: the two names.
+ * Return: 0, or -1 with errno; EEXIST when @to is there already.
+ *
+ * Two editors can have the same process number on one folder (two containers), so a name that
+ * was free at a check can be taken before the rename: a plain rename would then put the
+ * other's kept copy, the only whole copy of a text, in the bin.  renameat2 with RENAME_NOREPLACE
+ * refuses to replace; where the file system does not take it, a hard link and an unlink of the
+ * old name refuse the same way.  Only where the file system has no hard links (vfat, some FUSE)
+ * is it an lstat and a rename, which leaves the narrow gap it always had.  The same ladder as
+ * fileop_rename_noreplace_at in we_fileop.c, which sits above this owner and cannot be asked.
+ */
+static int write_rename_noreplace(const char *from, const char *to)
+{
+ struct stat st;
+
+#if defined(HAVE_RENAMEAT2_NOREPLACE)
+ if (renameat2(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE) == 0)
+  return(0);
+ if (errno != EINVAL && errno != ENOSYS && errno != EOPNOTSUPP && errno != ENOTSUP)
+  return(-1);
+#endif
+ if (link(from, to) == 0)
+ {
+  (void)unlink(from);               /* both names hold the file; the old one staying is not a loss */
+  return(0);
+ }
+ if (errno != EPERM && errno != EOPNOTSUPP && errno != ENOTSUP && errno != EMLINK && errno != ENOSYS)
+  return(-1);
+ if (lstat(to, &st) == 0)
+ {
+  errno = EEXIST;
+  return(-1);
+ }
+ if (errno != ENOENT)
+  return(-1);
+ return(rename(from, to));
+}
+
+/**
  * write_aside_name_kept - Give the side file the name of a kept copy.
  * @a: the aside file; its name becomes the kept name.
  * Return: 0, or -1 when no kept name could be made (the name stays).
@@ -6486,8 +6526,8 @@ static int write_aside_name_kept(WpeWriteAside *a)
  {
   if (WPE_FMT_WHOLE(kept, WRITE_KEPT_FMT, a->target, (long)getpid(), k) != WPE_FMT_OK)
    return(-1);
-  if (access(kept, F_OK) == 0 || rename(a->aside, kept) != 0)
-   continue;
+  if (write_rename_noreplace(a->aside, kept) != 0)
+   continue;                           /* the name is taken, or could not be made: the next one */
   if (WPE_FMT_WHOLE(a->aside, "%s", kept) != WPE_FMT_OK)
    return(-1);
   a->is_kept = 1;

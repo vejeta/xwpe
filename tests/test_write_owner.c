@@ -8134,6 +8134,41 @@ static void test_a_write_in_place_that_fails_keeps_the_whole_text(void)
  chmod(p, 0644);
 }
 
+/* A name another editor took after the check is not replaced: the kept copy takes the next name.  The name is a
+   dangling link, which access() calls free and which rename() would replace, standing for a name that appears
+   between the check and the rename. */
+static void test_a_kept_name_taken_between_the_check_and_the_rename_is_not_replaced(void)
+{
+ WpeWriteAside a;
+ WpeWriteOutcome o;
+ char p[512], q[512], taken[544], buf[64];
+ struct stat st;
+
+ make_dir();
+ if (geteuid() == 0)
+ {
+  printf("SKIP: kept name taken: the user's file modes do not stop root\n");
+  return;
+ }
+ test_put_mode(dir, "kt", "old\n", 0644);
+ path_of(p, sizeof p, "kt");
+ path_of(q, sizeof q, "kt2");
+ if (link(p, q) != 0)             /* a second name: the commit has to go in place */
+  perror("link");
+ snprintf(taken, sizeof taken, "%s.xwpe-kept.%ld.0", p, (long)getpid());
+ if (symlink("/nonexistent/other-editors-copy", taken) != 0)
+  perror("symlink");
+ chk_int("made", wpe_write_aside_make(&a, p, 0, "new text\n", &o), 0);
+ chmod(p, 0444);                 /* the commit cannot go in place: the side file is kept */
+ chk_int("the commit fails", wpe_write_aside_commit(&a, "new text\n", &o), -1);
+ chk_has("the whole text is kept", read_at(a.kept, buf, sizeof buf), "new text\n");
+ chk_int("under a name that was free", strcmp(a.kept, taken) != 0, 1);
+ chk_int("the taken name is still the link of the other editor", lstat(taken, &st) == 0 && S_ISLNK(st.st_mode), 1);
+ wpe_write_aside_drop(&a);
+ chmod(p, 0644);
+ unlink(taken);
+}
+
 /* @scenario SC-optline-43: the sweep takes an old side file of a gone process, also beside a link's target, and leaves the rest. */
 static void test_the_sweep_takes_old_side_files_beside_the_file_and_a_links_target(void)
 {
@@ -8410,6 +8445,7 @@ int main(void)
  test_keeping_the_old_text_copies_the_file_and_changes_nothing_else();
  test_keeping_the_old_text_of_nothing_or_of_another_file();
  test_a_kept_copy_takes_the_whole_name_and_leaves_the_users_bak();
+ test_a_kept_name_taken_between_the_check_and_the_rename_is_not_replaced();
  test_a_file_named_like_a_copy_gets_a_whole_name_copy();
  test_the_whole_name_honours_the_backup_suffix();
  test_a_write_to_a_kept_copy_is_refused();
