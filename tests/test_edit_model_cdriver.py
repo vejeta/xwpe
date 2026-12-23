@@ -140,7 +140,14 @@ def test_the_owner_agrees_with_its_model_over_the_first_steps(binary, seed, widt
     assert w.findings == [], w.findings[:3]
 
 
+# A walk needs about 7 s of processor time (9 to 17 s of wall time on a quiet
+# machine); on a loaded one it gets a fraction of a core, so it has 300 s
+# instead of the 60 s floor of an ordinary row.
+LONG_WALK_BUDGET_S = 300
+
+
 # @scenario SC-edit-model-34
+@pytest.mark.wpe_row_budget(LONG_WALK_BUDGET_S)
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_a_long_walk_lists_where_the_owner_and_its_model_part(binary, seed, capsys):
     """The same walk, longer: what differs is listed (the owner and its
