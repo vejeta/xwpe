@@ -583,7 +583,7 @@ row_static() {
 # built-in for (OpenBSD's ksh has no printf) and that are not in TOOLS, so the PATH of a row, which
 # holds nothing else, cannot find them there.  A Linux shell has them all built in and says nothing.
 missing_path_tools() {
-  for mp_name in printf expr tr head tail sort uniq wc cut grep awk mktemp date sleep basename env rm mkdir cp mv chmod; do
+  for mp_name in printf expr tr head tail sort uniq wc cut grep awk date sleep basename env rm mkdir cp mv chmod; do
     case " $TOOLS " in (*" $mp_name "*) continue ;; esac
     if grep -qE "(^|[|;&(\`]|[$]\\()[[:space:]]*$mp_name([[:space:]]|\$)" "$1"; then
       printf '%s ' "$mp_name"
