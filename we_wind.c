@@ -956,6 +956,9 @@ typedef struct {
  int letters_when_cut;   /* the quit boxes only: the user asked for them, so their
                             letters answer when the question is cut; every other
                             question takes Esc alone */
+ int program_asked;      /* a question the program opened for the user: it waits for a
+                            quiet second before a key answers it (the quit question is
+                            the user's own, and his next press answers it) */
 } E_MsgTable;
 
 /* A check box a message box may carry above its buttons: its words, the key
@@ -995,11 +998,13 @@ static const E_MsgButton e_msg_cancel_buttons[] = {
 };
 
 #define E_MSG_TABLE(buttons, fallback) \
- { buttons, (int)(sizeof(buttons) / sizeof((buttons)[0])), fallback, 0 }
+ { buttons, (int)(sizeof(buttons) / sizeof((buttons)[0])), fallback, 0, 0 }
+#define E_MSG_ASKED_TABLE(buttons, fallback) \
+ { buttons, (int)(sizeof(buttons) / sizeof((buttons)[0])), fallback, 0, 1 }
 #define E_MSG_QUIT_TABLE(buttons) \
- { buttons, (int)(sizeof(buttons) / sizeof((buttons)[0])), E_MSG_STAY, 1 }
+ { buttons, (int)(sizeof(buttons) / sizeof((buttons)[0])), E_MSG_STAY, 1, 0 }
 static const E_MsgTable e_msg_ok = E_MSG_TABLE(e_msg_ok_buttons, 'Y');
-static const E_MsgTable e_msg_ask = E_MSG_TABLE(e_msg_ask_buttons, WPE_ESC);
+static const E_MsgTable e_msg_ask = E_MSG_ASKED_TABLE(e_msg_ask_buttons, WPE_ESC);
 static const E_MsgTable e_msg_cancel = E_MSG_TABLE(e_msg_cancel_buttons, WPE_ESC);
 static const E_MsgTable e_msg_quit = E_MSG_QUIT_TABLE(e_msg_quit_buttons);
 static const E_MsgTable e_msg_quit_only = E_MSG_QUIT_TABLE(e_msg_quit_only_buttons);
@@ -1248,7 +1253,7 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
 
  /* Only the Yes/No/Cancel question is one the program opened for the user and so waits for a quiet
     second; the quit question is one the user asked for, and his next press answers it. */
- o->guarded = e_message_box_guarded(t == &e_msg_ask, series);
+ o->guarded = e_message_box_guarded(t->program_asked, series);
  if (e_message_stacked(t))
   below = t->count - 1;               /* the buttons stand one under the other */
  if (check != NULL)
