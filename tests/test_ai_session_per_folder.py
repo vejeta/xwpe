@@ -18,7 +18,7 @@ from build_config import requires
 from gui_owner import REVIEW_SETTLED
 from mode_premise import folder_mode_is_obeyed
 from wpe_driver import (WpeSession, ALT, wait_trace, wait_until, wait_screen, pane_text_with_history,
-                        wait_box_keys)
+                        wait_box_keys, active_window_title)
 
 pytestmark = requires("enable-ai")
 
@@ -800,6 +800,41 @@ def test_a_line_typed_after_the_chats_window_was_saved_elsewhere_goes_to_the_fol
         srv.stop()
     asked = json.dumps(srv.bodies[1])
     assert ASK_B in asked, "the follow-up did not carry B's talk: " + asked[-400:]
+
+
+# @scenario SC-ai-session-25
+def test_a_line_typed_after_the_chats_window_was_closed_goes_to_the_folder_the_chat_named(tmp_path):
+    """The chat is asked from B's window, which is then closed; C's file is open in another window and may take its
+    place in the window numbering.  A line typed in the chat's pane goes to B's folder, the one the pane named."""
+    a, b = _two_folders(tmp_path)
+    c = tmp_path / "C"
+    c.mkdir()
+    (c / "c.c").write_text(SEED)
+    srv = Stand([text_turn(ANSWER_B), text_turn("the follow-up answer")])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"), str(c / "c.c")), env_extra=_env(tmp_path, srv)) as s:
+            s.key(F6, delay=0.6)                         # B's window
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)
+            s.key(ASK_B)
+            s.key("\r", delay=1.0)
+            assert wait_until(s, _kept(tmp_path, b, ANSWER_B), POLL_S), "B's question never ran"
+            s.key(F6, delay=0.6)                         # from the pane to A's window
+            s.key(F6, delay=0.6)                         # B's window
+            s.key("\x17", delay=0.8)                     # Ctrl-W: close it
+            for _ in range(4):                           # round to the chat's pane
+                s.key(F6, delay=0.5)
+                if active_window_title(s.display()).text.startswith("AI"):
+                    break
+            s.key("a line after B was closed")
+            s.key("\r", delay=1.0)
+            assert wait_until(s, lambda: len(srv.bodies) >= 2, POLL_S), \
+                "the line never reached the server:\n" + "\n".join(s.display())
+    finally:
+        srv.stop()
+    asked = json.dumps(srv.bodies[1])
+    assert ASK_B in asked and "a line after B was closed" in asked, "the line did not carry B's talk: " + asked[-400:]
 
 
 # @scenario SC-ai-session-9
