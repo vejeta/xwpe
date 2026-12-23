@@ -50,8 +50,8 @@ def test_a_change_case_dialog_not_drawn_changes_nothing(tmp_path):
         assert wait_screen(s, NO_MEMORY), \
             "the dialog was drawn, or its refusal said nothing:\n" + _blob(s)
         s.key(ENTER)
-        wait_until(s, lambda: NO_MEMORY not in _blob(s), BOX_GONE_S,
-                   what="the refusal's box to go away")
+        assert wait_until(s, lambda: NO_MEMORY not in _blob(s), BOX_GONE_S,
+                          what="the refusal's box to go away"), _blob(s)
         s.key("x")                           # a later key takes effect: the editor is back
         s.save()
         assert s.disk() == ("x" + SEED).encode(), \

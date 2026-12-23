@@ -139,9 +139,9 @@ def test_a_server_that_stops_reading_but_keeps_writing_does_not_crash_the_editor
 
 CLOSES_ITS_OUTPUT_AND_LIVES = (
     '    if method == "textDocument/hover":\n'
-    '        import time\n'
     '        os.close(1)\n'
-    '        time.sleep(60)\n'
+    '        while os.read(0, 4096):\n'
+    '            pass\n'
     '        os._exit(0)\n')
 ALIVE_S = 4.0
 

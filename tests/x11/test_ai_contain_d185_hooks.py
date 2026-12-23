@@ -23,7 +23,7 @@ IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME"
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": TRACE,
        "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && echo ok@@TURN@@DONE ran it"}
 ENV.update(IDENT)
-HANG = "#!/bin/sh\nsleep 300\n"
+HANG = "#!/bin/sh\nexec tail -f /dev/null\n"      # stays until it is stopped, with no clock
 # SLOW must scale with XWPE_TEST_WAIT_SCALE the same way row delays do
 # (base 3 s * scale, at least 3 s) so the hooks box is still up when
 # the row's scaled key delay fires.

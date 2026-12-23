@@ -61,7 +61,6 @@ def test_y_before_the_last_page_runs_nothing_and_y_after_it_runs_all(xwpe):
     h = Held(xwpe)
     h.start_run("run it", "approve")
     h.release()
-    wait_for(lambda: "box approve open" in h.ai(), "the paging box to open", WAIT_S)
     _settled(h)
     for _ in range(Y_BURST):
         xwpe.key("y", delay=0.05)
@@ -83,7 +82,6 @@ def test_n_on_the_first_page_runs_nothing(xwpe):
     h = Held(xwpe)
     h.start_run("run it", "approve")
     h.release()
-    wait_for(lambda: "box approve open" in h.ai(), "the paging box to open", WAIT_S)
     _settled(h)
     xwpe.key("n", delay=0.5)
     wait_for(lambda: "agent done" in h.ai(), "the run to end", WAIT_S)

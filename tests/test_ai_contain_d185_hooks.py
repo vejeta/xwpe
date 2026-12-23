@@ -25,7 +25,7 @@ pytestmark = [
 ]
 
 ESC = "\033"
-HANG = "#!/bin/sh\nsleep 300\n"
+HANG = "#!/bin/sh\nexec tail -f /dev/null\n"      # stays until it is stopped, with no clock
 SLOW = "#!/bin/sh\nsleep 8\n"      # long enough that the key of a row at wait scale 3 still lands inside the run
 BOX_OPEN = box_open_line(HOOKS_BOX)
 

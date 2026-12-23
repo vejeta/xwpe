@@ -88,11 +88,20 @@ tests/test_ai_chat_tool_preamble.py WS=1
 tests/test_ai_chat_turn_contracts.py WD=5 WS=1
 tests/test_ai_complete_preview.py WD=1
 tests/test_ai_contain_credentials.py WD=1
+# The WF sites kept in the hook rows: the case is a hook that runs for a few
+# seconds by itself.  The row proves what the editor does while a hook runs
+# and when it ends on its own (the box stays, keys are dropped, the commit is
+# made, a file listed changes under it).  A hook of the room cannot see a
+# file of the row, and a gate in the hook's own copy would only move the end
+# to the row's clock.  A hook that never ends is `exec tail -f /dev/null`,
+# with no clock.
 tests/test_ai_contain_d185.py WF=1
 tests/test_ai_contain_d185_box_fixes.py WF=1
-tests/test_ai_contain_d185_hooks.py WF=3
+tests/test_ai_contain_d185_hooks.py WF=2
 tests/test_ai_contain_d185_hooks_more.py WF=2
 tests/test_ai_contain_d185_hooks_trust.py WF=2
+# The command that traps SIGTERM and waits on a background sleep: the row
+# proves that `wait` is cut short by the polite signal.
 tests/test_ai_contain_end_ladder.py WF=1
 tests/test_ai_edit_contracts.py WE=1
 tests/test_ai_edit_entry_contracts.py WD=1
@@ -121,11 +130,14 @@ tests/test_ai_tool_children.py WS=6
 tests/test_ai_tool_feedback.py WS=1
 tests/test_ai_tool_line.py WD=1
 tests/test_algol68.py WS=1
+# The launcher that closes its streams and ends late: its late end is the case.
 tests/test_bsp_start.py WF=1
 tests/test_buffer_owner.py WS=2
 tests/test_child_ends.py WE=3 WS=3
 tests/test_clangd_lsp.py WS=20
 tests/test_compile_and_messages.py WS=3
+# The process the adapter left behind keeps its output open for a bounded time
+# after the adapter is killed: that it outlives the adapter is the case.
 tests/test_dap_adapter_end.py WF=1
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1
@@ -151,7 +163,9 @@ tests/test_hold_repeat.py WS=1
 tests/test_keymap_terminal.py WS=3
 tests/test_keys_modified.py WS=11
 tests/test_legacy_debuggers.py WD=2
-tests/test_lsp_server_end.py WF=2
+# The server that writes a log line every tenth of a second after it closed
+# its input: its pace is the case.
+tests/test_lsp_server_end.py WF=1
 tests/test_macos_platform.py WS=4
 tests/test_macos_smoke.py WS=3
 tests/test_menu_debug.py WS=5
@@ -195,7 +209,7 @@ tests/wayland/test_resize.py WS=4
 tests/wayland/test_resize_mouse.py WS=2
 tests/wayland/test_surface_bound.py WE=1 WS=6
 tests/x11/conftest.py WS=19
-tests/x11/test_ai_contain_d185_hooks.py WF=3 WS=4
+tests/x11/test_ai_contain_d185_hooks.py WF=2 WS=4
 tests/x11/test_ai_resize.py WS=3
 tests/x11/test_box_layout.py WS=99
 tests/x11/test_box_layout_gaps.py WS=17

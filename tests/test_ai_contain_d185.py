@@ -76,7 +76,8 @@ exit 0
 # The marker is made in the copy's git folder, not in its work tree: a file the hook makes in the work tree is a
 # change of the hooks, and the question about it would stand in the way of a row about rooms.
 HOOK_SLEEPS = "#!/bin/sh\ntouch \"$(git rev-parse --git-dir)/hook-started\"\nsleep %d\n"
-HANG_HOOK = HOOK_SLEEPS % 60       # stays until its editor is killed
+HANG_HOOK = ("#!/bin/sh\ntouch \"$(git rev-parse --git-dir)/hook-started\"\n"
+             "exec tail -f /dev/null\n")       # stays until its editor is killed, with no clock
 SHORT_HOOK = HOOK_SLEEPS % 3       # long enough for a row to read where its editor's room is
 
 
