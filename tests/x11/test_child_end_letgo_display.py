@@ -32,6 +32,7 @@ EXIT_WAIT_S = 20.0
 GONE_S = 10.0
 COMMAND_TRACE = "agent tool=run_command"
 DONE_TRACE = "agent tool done status=0 timed_out=0"
+REVIEW_TRACE = "changeset review settled"
 JOB_PID_FILE = "members.pid"
 CLIENT_MESSAGE = 33              # X.h: ClientMessage
 NO_EVENT_MASK = 0
@@ -149,9 +150,14 @@ def _close_as_the_window_manager(display_name, window):
 @pytest.mark.parametrize("xwpe", [AGENT_ENV], indirect=True)
 def test_a_window_closed_by_the_window_manager_ends_a_kept_job(xserver, xwpe):
     """The window manager closes the editor's window with a job kept: the
-    editor ends and the job, which ignores SIGTERM, is gone."""
+    editor ends and the job, which ignores SIGTERM, is gone.  The review of
+    what the run made is left first: a close asked under an open box waits
+    for it (tests/x11/test_close_request.py)."""
     job = _start_kept_job(xwpe)
     try:
+        trace = os.path.join(os.path.dirname(xwpe.srcfile), TRACE_NAME)
+        wait_for(lambda: REVIEW_TRACE in _text(trace), "the run's review", STEP_WAIT_S)
+        xwpe.key("Escape", delay=0.6)
         _close_as_the_window_manager(xserver.name, int(xwpe.win))
         xwpe.proc.wait(timeout=EXIT_WAIT_S)
         wait_for(lambda: not owner_api.process_running(job),

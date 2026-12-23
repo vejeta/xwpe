@@ -20,7 +20,7 @@ import subprocess
 
 import pytest
 import host_git
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_until
+from wpe_driver import WpeSession, ALT, WPE_BIN, box_text, wait_screen, wait_until
 from build_config import requires
 from test_ai_agent_tool_safety import _env, _trace, _wait_for
 from test_ai_read_scope import Tree as ScopeTree, _host_perm, needs_host
@@ -156,16 +156,16 @@ def test_a_save_leaves_the_users_keys_out_of_the_folders_file_when_his_own_canno
     try:
         with WpeSession(str(ws), SEED, env_extra=env, filename="t.c") as s:
             s.key(ALT.AI); s.key("y", delay=0.8)
-            told = wait_screen(s, "The options were not saved", 10)
-            box = " ".join(" ".join(s.display()).split())
+            assert wait_screen(s, "Cannot write", 10), "\n".join(s.display())
+            box = box_text(s.display(), "Message")      # whole, wherever the path made it wrap
     finally:
         own.chmod(0o600)
     folder = (ws / "xwperc").read_text()
     assert "AIEditHook" not in folder and "AIPolicy" not in folder, \
         "the user's own keys stayed in the project's xwperc:\n" + folder
     assert "Tab : 3" in folder, "the folder's own key was lost:\n" + folder
-    assert told, "no box said the options were not saved:\n" + box
-    assert "Cannot write" in box and "Permission denied" in box, box
+    assert "The options were not saved" in box, "no box said the options were not saved:\n" + box
+    assert "Permission denied" in box, box
 
 
 # @scenario SC-ai-agent-104

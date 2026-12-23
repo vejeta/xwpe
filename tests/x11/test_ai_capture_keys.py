@@ -37,7 +37,8 @@ ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto
        "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && echo ok@@TURN@@DONE ran it"}
 ENV.update(IDENT)
 WAIT_S = 60
-STATE_TAIL = 1500               # the bytes of each trace a timed-out wait prints
+SAVE_ASKS = "ask Message "      # the trace of a question of the editor's own, open
+STATE_TAIL = 1500              # the bytes of each trace a timed-out wait prints
 MENU_BAR_PX = (10, 6)           # a pixel on the menu bar's first row
 TEXT_PX = (300, 150)            # a pixel inside the text window
 
@@ -166,5 +167,10 @@ def test_k6_a_click_typed_before_the_hooks_box_is_acted_on_where_it_was_made_und
     xwpe.click(*MENU_BAR_PX, delay=0.4)
     _commit_ends(row)
     xwpe.key("z", delay=0.6)
-    xwpe.save()
-    assert "z" in xwpe.saved_text().replace("int x;", ""), xwpe.saved_text()
+    # The run wrote the file since the window read it, so the Save asks first whether to write over it: yes.
+    xwpe.save(lands=False)
+    wait_for(lambda: SAVE_ASKS in row.ui(), "the question before the Save writes over the file", WAIT_S,
+             state_fn=row.state)
+    xwpe.key("y", delay=0.4)
+    wait_for(lambda: "z" in xwpe.saved_text().replace("int x;", ""), "the key typed in the text to be saved",
+             WAIT_S, state_fn=xwpe.saved_text)
