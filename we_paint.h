@@ -179,6 +179,10 @@ typedef struct
  /* Is this key, as a box reads it, the key the style's table binds to Quit?  A
     waiting box takes it for the wish to leave (NULL: no key is). */
  int  (*is_quit_key)(int key);
+ /* How many milliseconds until a key that has only half arrived is a key by
+    itself (an Esc that may begin an arrow)?  0 when none has.  NULL where the
+    display reports whole keys. */
+ int  (*half_key_ms)(void);
 } WpePaintDesk;
 /* What key_hold answers for a display that follows no release (the terminal):
    the owner then tells a held key by its series. */
