@@ -31122,12 +31122,12 @@ static int e_d_gm_stop_ended(FENSTER *f)
   return(0);
  if (e_d_session.signal[0])
  {
-  snprintf(msg, sizeof msg, E_D_EXIT_SIGNAL_FMT, e_d_session.signal);
+  (void)WPE_FMT_SHOWN(msg, E_D_EXIT_SIGNAL_FMT, e_d_session.signal);
   e_error(msg, 0, f->fb);
   e_d_quit(f);
   return(1);
  }
- snprintf(msg, sizeof msg, E_D_EXIT_CODE_FMT, (long)e_d_session.exit_code);
+ (void)WPE_FMT_SHOWN(msg, E_D_EXIT_CODE_FMT, (long)e_d_session.exit_code);
  e_d_say_after_output(msg, f, 0);
  e_d_quit(f);
  return(1);
