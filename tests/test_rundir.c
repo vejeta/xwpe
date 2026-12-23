@@ -741,6 +741,8 @@ static int enter_user_namespace(void)
 }
 
 /* What the child of the namespace row does: judge /var/tmp from inside the namespace and exit with the verdict. */
+static const char *namespace_dir = NAMESPACE_SHARED_DIR;   /* the folder the child offers as TMPDIR */
+
 static void namespace_child(void)
 {
 	char out[WPE_PATH_SIZE];
@@ -748,10 +750,10 @@ static void namespace_child(void)
 
 	if (enter_user_namespace() != 0)
 		_exit(NAMESPACE_UNAVAILABLE);
-	setenv("TMPDIR", NAMESPACE_SHARED_DIR, 1);
+	setenv("TMPDIR", namespace_dir, 1);
 	if (wpe_tmp_base_why(out, sizeof out, &why) == WPE_TMP_BASE_REFUSED)
 		_exit(why != NULL && strcmp(why, WPE_TMP_WHY_OWNER) == 0 ? NAMESPACE_TAKEN_BAD : NAMESPACE_WRONG_WHY);
-	_exit(strcmp(out, NAMESPACE_SHARED_DIR) == 0 ? NAMESPACE_REFUSED_OK : NAMESPACE_WRONG_WHY);
+	_exit(strcmp(out, namespace_dir) == 0 ? NAMESPACE_REFUSED_OK : NAMESPACE_WRONG_WHY);
 }
 
 /* Run namespace_child in a child process.  Its exit code, or -1 when it did not exit. */
@@ -792,6 +794,34 @@ static void test_a_tmpdir_owned_by_nobody_in_a_user_namespace_is_refused(void)
 	chk("inside a user namespace a shared sticky folder of the real root is the system's and is taken", verdict, NAMESPACE_REFUSED_OK);
 #else
 	test_observation(0, "a TMPDIR owned by nobody", "this platform has no user namespaces");
+#endif
+}
+
+/* A folder of the real root that is not one of the system's shared places: every account outside a user
+   namespace shows as nobody there, so its owner cannot be told from another user's. */
+#define NAMESPACE_FOREIGN_DIR "/usr"
+
+/* @scenario SC-run-folder-65 */
+static void test_a_folder_of_an_unknown_owner_that_is_not_a_system_place_is_refused_in_a_user_namespace(void)
+{
+#ifdef HAVE_USER_MOUNT_NAMESPACES
+	struct stat st;
+	int verdict;
+
+	if (!test_observation(stat(NAMESPACE_FOREIGN_DIR, &st) == 0 && S_ISDIR(st.st_mode)
+	                      && st.st_uid != geteuid() && geteuid() != 0, "a TMPDIR of an unknown owner",
+	                      NAMESPACE_FOREIGN_DIR " is not a folder of another user here, or this user is root"))
+		return;
+	namespace_dir = NAMESPACE_FOREIGN_DIR;
+	verdict = run_namespace_child();
+	namespace_dir = NAMESPACE_SHARED_DIR;
+	if (!test_observation(verdict != NAMESPACE_UNAVAILABLE, "a TMPDIR of an unknown owner",
+	                      "a user namespace cannot be made here"))
+		return;
+	chk("inside a user namespace a folder of an unknown owner that is not the system's place is refused for its owner",
+	    verdict, NAMESPACE_TAKEN_BAD);
+#else
+	test_observation(0, "a TMPDIR of an unknown owner", "this platform has no user namespaces");
 #endif
 }
 
@@ -1807,6 +1837,7 @@ int main(void)
 	test_the_handler_form_removes_an_empty_folder_and_leaves_a_full_one();
 	test_a_tmpdir_that_is_a_file_is_refused();
 	test_a_tmpdir_owned_by_nobody_in_a_user_namespace_is_refused();
+	test_a_folder_of_an_unknown_owner_that_is_not_a_system_place_is_refused_in_a_user_namespace();
 	test_a_tmpdir_that_cannot_hold_it_falls_back_and_says_so();
 	test_a_begin_writes_a_record_and_the_end_takes_it_away();
 	test_the_next_start_removes_the_folder_of_a_killed_editor();

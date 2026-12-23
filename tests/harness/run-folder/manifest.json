@@ -63,6 +63,7 @@
   {"id": "SC-run-folder-61", "requirement": "The bound of a start is shared by all the folders it finds: of three dead folders of 4000 files two go, the third keeps its record and goes at the next start", "layer": "c-unit", "test": "test_rundir", "status": "new"},
   {"id": "SC-run-folder-62", "requirement": "A record with no machine name, swept by a machine that cannot name itself, leaves its folder and stays (two unnamed machines are not one)", "layer": "c-unit", "test": "test_rundir", "status": "new"},
   {"id": "SC-run-folder-63", "requirement": "A record with no sign of the editor (zeros, noise) goes at the next start; one cut after its magic word stays", "layer": "c-unit", "test": "test_rundir", "status": "new"},
+  {"id": "SC-run-folder-65", "requirement": "In a user namespace an owner the namespace cannot name is the system's only at the system's own folders", "layer": "c-unit", "test": "test_rundir", "status": "new"},
   {"id": "SC-run-folder-64", "requirement": "The next start removes the folders of editors ended by SIGKILL or SIGTERM and leaves a running editor's folder beside them", "layer": "c-unit", "test": "test_rundir", "status": "new"}
  ]
 }

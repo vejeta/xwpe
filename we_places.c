@@ -3,6 +3,7 @@
    Plain C, no editor header: the unit tests link it with we_path.c. */
 #include <grp.h>
 #include <pwd.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -335,9 +336,42 @@ static int places_owner_is_the_system(uid_t uid)
         !places_uid_is_mapped(overflow);
 }
 
+/* The folders of the system that a user namespace shows as owned by nobody.  Every account outside the
+   namespace shows as the same uid there, so another user's folder cannot be told from the system's by its
+   owner: only these places, by their real path, are taken as the system's. */
+static const char *const places_system_folders[] = {
+ "/", "/tmp", "/var", "/var/tmp", "/home", "/run", "/run/user", NULL
+};
+
+/**
+ * places_path_is_system_folder - Is the real path of @path one of the system's own folders?
+ * @path: the folder; links are resolved before the comparison.
+ */
+static int places_path_is_system_folder(const char *path)
+{
+ char real[PATH_MAX];
+ size_t k;
+
+ if (!realpath(path, real))
+  return 0;
+ for (k = 0; places_system_folders[k]; k++)
+  if (strcmp(real, places_system_folders[k]) == 0)
+   return 1;
+ return 0;
+}
+
+/**
+ * places_owner_is_the_system_at - Is the owner of the folder at @path the system's, by the namespace's overflow uid and the place?
+ */
+static int places_owner_is_the_system_at(uid_t uid, const char *path)
+{
+ return places_path_is_system_folder(path) && places_owner_is_the_system(uid);
+}
+
 /**
  * places_folder_refusal - Why may somebody else rename inside this folder?
- * @st: the folder's status.
+ * @st: the folder's status; @path: where it is (an owner the namespace cannot name is the system's only at
+ * the system's own folders).
  * Return: NULL when nobody but the user (and root) can, else the reason word
  * (WPE_TMP_WHY_*) of the first check that failed.
  *
@@ -348,11 +382,11 @@ static int places_owner_is_the_system(uid_t uid)
  * reason is one fixed word, so the trace tells the user which check refused
  * their $TMPDIR without naming anybody else's folder.
  */
-static const char *places_folder_refusal(const struct stat *st)
+static const char *places_folder_refusal(const struct stat *st, const char *path)
 {
  if (!S_ISDIR(st->st_mode))
   return WPE_TMP_WHY_NOT_FOLDER;
- if (st->st_uid != geteuid() && st->st_uid != 0 && !places_owner_is_the_system(st->st_uid))
+ if (st->st_uid != geteuid() && st->st_uid != 0 && !places_owner_is_the_system_at(st->st_uid, path))
   return WPE_TMP_WHY_OWNER;
  if ((st->st_mode & S_ISVTX) != 0)
   return NULL;
@@ -374,7 +408,7 @@ static const char *places_path_refusal(const char *path)
 
  if (stat(path, &st) != 0)
   return strerror(errno);
- return places_folder_refusal(&st);
+ return places_folder_refusal(&st, path);
 }
 
 /**
