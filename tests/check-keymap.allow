@@ -26,7 +26,6 @@
 # ---- dialogs and boxes -----------------------------------------------------
 we_cmdpal.c:keycodes_does:WPE_DC 1 key-codes view names keys
 we_cmdpal.c:keycodes_key_name:WPE_DC 1 key-codes view names keys
-we_cmdpal.c:keycodes_loop:WPE_RESIZE 1 dialog field editing
 we_cmdpal.c:palette_key:BDO 1 dialog field editing
 we_cmdpal.c:palette_key:BUP 1 dialog field editing
 we_cmdpal.c:palette_key:CDO 1 dialog field editing
