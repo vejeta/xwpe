@@ -146,6 +146,8 @@ void   e_buffer_marks_inside(BUFFER *b);
 #define E_BUFFER_MARK_AUTO_INDENT 6 /* the end of the indent auto-indent put on a
                                        line that nothing has been typed on yet: the
                                        row's start is its begin (Options: Trim) */
+#define E_BUFFER_MARKER_FIRST 10  /* marker n (Ctrl-K n) is E_BUFFER_MARKER_FIRST + n:
+                                     it follows its text like the block's marks */
 
 /* What the cursor and the block were before a block replay set the record's:
    put back when the replay is refused. */

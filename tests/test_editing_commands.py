@@ -272,6 +272,148 @@ def test_each_marker_keeps_its_own_place(tmp_path, marker):
         assert s.alive(), "wpe died"
 
 
+MARKED_LINE = 5          # the line the marker rows set marker 1 on, at MARKER_COLUMN
+CTRL_Y = "\x19"          # delete the line
+BACKSPACE = "\x7f"
+
+
+def _marker_one_on_its_line(s):
+    """Marker 1 on column 2 of line 5; the cursor goes back to the top."""
+    for _ in range(MARKED_LINE):
+        s.key(DOWN, delay=0.1)
+    s.key(HOME, RIGHT, RIGHT, delay=0.2)
+    s.key(CTRL_K, "1", delay=0.2)
+    for _ in range(MARKED_LINE):
+        s.key(UP, delay=0.1)
+    s.key(HOME, delay=0.2)
+
+
+def _x_at_marker_one(s):
+    """Go to marker 1, type X there and give the file the editor writes."""
+    s.key(CTRL_O, "1", delay=0.4)
+    s.key("X", delay=0.4)
+    return s.saved_text(F2)
+
+
+def _marked_line_with_x(prefix=""):
+    """MARKER_SEED with X typed on column 2 of the marked line."""
+    text = "line%d" % MARKED_LINE
+    return MARKER_SEED.replace(text, prefix + text[:MARKER_COLUMN] + "X" + text[MARKER_COLUMN:], 1)
+
+
+# @scenario SC-edit-model-28
+def test_a_marker_follows_its_text_when_lines_are_put_in_above(tmp_path):
+    """Two lines put in above the marked line: Ctrl-O goes to the same
+    character of the same line, not to the row number it had."""
+    with WpeSession(str(tmp_path), MARKER_SEED) as s:
+        _marker_one_on_its_line(s)
+        s.key(ENTER, ENTER, delay=0.3)
+        saved = _x_at_marker_one(s)
+        assert saved == "\n\n" + _marked_line_with_x(), \
+            "marker 1 stayed on its row after two lines went in above: %r" % saved
+
+
+# @scenario SC-edit-model-28
+def test_a_marker_follows_its_text_when_a_line_is_deleted_above(tmp_path):
+    """The first line deleted: the marked line moved up and so did the marker."""
+    with WpeSession(str(tmp_path), MARKER_SEED) as s:
+        _marker_one_on_its_line(s)
+        s.key(CTRL_Y, delay=0.3)
+        saved = _x_at_marker_one(s)
+        assert saved == _marked_line_with_x().replace("line0\n", "", 1), \
+            "marker 1 stayed on its row after a line was deleted above: %r" % saved
+
+
+# @scenario SC-edit-model-28
+def test_a_marker_follows_text_typed_before_it_in_its_row(tmp_path):
+    """Two letters typed at the start of the marked line: the marker stands on
+    the character it stood on, two columns on."""
+    with WpeSession(str(tmp_path), MARKER_SEED) as s:
+        _marker_one_on_its_line(s)
+        for _ in range(MARKED_LINE):
+            s.key(DOWN, delay=0.1)
+        s.key("a", "b", delay=0.2)
+        saved = _x_at_marker_one(s)
+        assert saved == _marked_line_with_x("ab"), \
+            "marker 1 stayed on its column after letters went in before it: %r" % saved
+
+
+# @scenario SC-edit-model-28
+def test_a_marker_whose_line_is_deleted_stands_where_the_text_was(tmp_path):
+    """The marked line deleted: the marker stands at the start of the line that
+    took its place, and Undo brings it back to the character it was on."""
+    with WpeSession(str(tmp_path), MARKER_SEED) as s:
+        _marker_one_on_its_line(s)
+        for _ in range(MARKED_LINE):
+            s.key(DOWN, delay=0.1)
+        s.key(CTRL_Y, delay=0.3)
+        s.key(CTRL_O, "1", delay=0.4)
+        s.key("X", delay=0.4)
+        saved = s.saved_text(F2)
+        assert saved == MARKER_SEED.replace("line5\n", "", 1).replace("line6", "Xline6", 1), \
+            "the marker did not stand where the deleted text was: %r" % saved
+        s.key(CTRL_U, delay=0.6)           # the X
+        s.key(CTRL_U, delay=0.6)           # the deleted line
+        saved = _x_at_marker_one(s)
+        assert saved == _marked_line_with_x(), \
+            "Ctrl-U did not bring the marker back to its character: %r" % saved
+
+
+SHIFT_RIGHT = "\033[1;2C"
+
+
+# @scenario SC-edit-model-28
+def test_a_marker_at_the_place_text_is_typed_goes_behind_the_text(tmp_path):
+    """A letter typed on the marker's own character puts the marker behind it:
+    the marker stays on the character it was on."""
+    with WpeSession(str(tmp_path), MARKER_SEED) as s:
+        _marker_one_on_its_line(s)
+        for _ in range(MARKED_LINE):
+            s.key(DOWN, delay=0.1)
+        s.key(RIGHT, RIGHT, delay=0.1)     # the marker's own column
+        s.key("q", delay=0.2)
+        saved = _x_at_marker_one(s)
+        assert saved == MARKER_SEED.replace("line5", "liqXne5", 1), \
+            "marker 1 did not go behind the letter typed on it: %r" % saved
+
+
+# @scenario SC-edit-model-28
+def test_a_marker_follows_its_text_when_a_paste_goes_in_before_it(tmp_path):
+    """Three letters copied and pasted at the start of the marked line: the
+    marker stands on the character it stood on, three columns on."""
+    with WpeSession(str(tmp_path), MARKER_SEED) as s:
+        _marker_one_on_its_line(s)
+        for _ in range(MARKED_LINE):
+            s.key(DOWN, delay=0.1)
+        s.key(SHIFT_RIGHT, SHIFT_RIGHT, SHIFT_RIGHT, delay=0.1)
+        s.key(CTRL_C, delay=0.3)
+        s.key(HOME, delay=0.2)
+        s.key(CTRL_V, delay=0.4)
+        saved = _x_at_marker_one(s)
+        assert saved == MARKER_SEED.replace("line5", "linliXne5", 1), \
+            "marker 1 stayed on its column after a paste went in before it: %r" % saved
+
+
+# @scenario SC-edit-model-28
+def test_a_marker_follows_its_text_through_a_split_and_a_join(tmp_path):
+    """Enter before the marker's column splits the line: the marker goes down
+    with its character.  Backspace joins the pieces again: it goes back."""
+    with WpeSession(str(tmp_path), MARKER_SEED) as s:
+        _marker_one_on_its_line(s)
+        for _ in range(MARKED_LINE):
+            s.key(DOWN, delay=0.1)
+        s.key(RIGHT, delay=0.1)            # column 1, before the marker's column 2
+        s.key(ENTER, delay=0.3)
+        saved = _x_at_marker_one(s)
+        assert saved == MARKER_SEED.replace("line5", "l\niXne5", 1), \
+            "marker 1 did not go down with its character in a split: %r" % saved
+        s.key(CTRL_U, delay=0.6)           # the X
+        s.key(CTRL_U, delay=0.6)           # the split
+        saved = _x_at_marker_one(s)
+        assert saved == _marked_line_with_x(), \
+            "Ctrl-U of a split did not give the marker back: %r" % saved
+
+
 HELP_SEED = "one\ntwo\nthree\n"
 
 

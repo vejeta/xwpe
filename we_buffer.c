@@ -539,7 +539,8 @@ static int brp_count_in(const int *brp, int lo, int hi)
 
 /* ---- marks ---- */
 
-#define BUFFER_MARKS_MAX 5
+/* The block, the find hit and the pending auto-indent, then the ten markers. */
+#define BUFFER_MARKS_MAX (5 + E_MARKERS)
 
 /* The marks of a window, by their place in what buffer_marks() gives. */
 #define BUFFER_MARK_BEGIN E_BUFFER_MARK_BEGIN
@@ -549,14 +550,15 @@ static int brp_count_in(const int *brp, int lo, int hi)
 /* The block: its begin and its end. */
 #define BUFFER_BLOCK_MARKS WPE_BLOCK_ENDS
 
-/* The marks a splice keeps in step: the block and the last find.  A mark
+/* The marks a splice keeps in step: the block, the last find and the ten
+   markers, which follow their text as the block does.  A mark
    with a negative line is unset.  The debugger's current-line mark is not
    one: its end column means "to the end of the line" and the next stop
    sets it again. */
 static int buffer_marks(BUFFER *b, POINT **m)
 {
  SCHIRM *s;
- int n = 0;
+ int n = 0, i;
 
  if (b->f == NULL || (s = e_window_screen(b->f)) == NULL)
   return(0);
@@ -565,6 +567,8 @@ static int buffer_marks(BUFFER *b, POINT **m)
  m[n++] = &s->fa;
  m[n++] = &s->fe;
  m[n++] = &s->ai;
+ for (i = 0; i < E_MARKERS; i++)
+  m[n++] = &s->pt[i];
  return(n);
 }
 
@@ -1008,6 +1012,8 @@ static POINT *buffer_mark_at(BUFFER *b, int which)
   return(&s->ks);
  if (which == E_BUFFER_MARK_AUTO_INDENT)
   return(&s->ai);
+ if (which >= E_BUFFER_MARKER_FIRST && which < E_BUFFER_MARKER_FIRST + BUFFER_MARKER_COUNT)
+  return(&s->pt[which - E_BUFFER_MARKER_FIRST]);
  return(NULL);
 }
 
@@ -1410,8 +1416,10 @@ void e_buffer_marker_set(BUFFER *b, int n)
  * e_buffer_marker_goto - Ctrl-O @n: the cursor goes to marker @n, on the
  * glyph that stands there now, and the highlight shows it.
  *
- * A marker keeps its own place when the text above it changes; a marker
- * over text that moved lands on the glyph that is there.
+ * A marker follows its text: it moves with the character it stands on when
+ * lines come in or go above it, a line splits or joins, or text goes in
+ * before it in its row.  A marker whose text was deleted stands where the
+ * text was.
  */
 void e_buffer_marker_goto(BUFFER *b, int n)
 {
@@ -1632,6 +1640,9 @@ static int buffer_follow_points(BUFFER *b, POINT **p)
  for (i = 0; i < BUFFER_FOLLOW_COUNT; i++)
   if ((p[n] = buffer_mark_at(b, BUFFER_FOLLOW_MARKS[i])) != NULL)
    n++;
+ for (i = 0; i < BUFFER_MARKER_COUNT; i++)
+  if ((p[n] = buffer_mark_at(b, E_BUFFER_MARKER_FIRST + (int) i)) != NULL)
+   n++;
  return(n);
 }
 
@@ -1661,7 +1672,7 @@ static void buffer_ai_mark_forget_row(BUFFER *b, int y)
  */
 void e_buffer_text_removed(BUFFER *b, int y, int x, int n)
 {
- POINT *p[E_BUFFER_MARK_ANCHOR + 1];
+ POINT *p[BUFFER_MARKS_MAX];
  int i, k = buffer_follow_points(b, p);
 
  for (i = 0; i < k; i++)
@@ -1678,7 +1689,7 @@ void e_buffer_text_removed(BUFFER *b, int y, int x, int n)
  */
 void e_buffer_text_inserted(BUFFER *b, int y, int x, int n)
 {
- POINT *p[E_BUFFER_MARK_ANCHOR + 1];
+ POINT *p[BUFFER_MARKS_MAX];
  int i, k = buffer_follow_points(b, p);
 
  for (i = 0; i < k; i++)
@@ -1694,7 +1705,7 @@ void e_buffer_text_inserted(BUFFER *b, int y, int x, int n)
  */
 void e_buffer_row_cut(BUFFER *b, int y, int c)
 {
- POINT *p[E_BUFFER_MARK_ANCHOR + 1];
+ POINT *p[BUFFER_MARKS_MAX];
  int i, k = buffer_follow_points(b, p);
 
  for (i = 0; i < k; i++)
@@ -1722,7 +1733,7 @@ void e_buffer_row_cut(BUFFER *b, int y, int c)
  */
 void e_buffer_row_head_joined(BUFFER *b, int y, int at, int n)
 {
- POINT *p[E_BUFFER_MARK_ANCHOR + 1];
+ POINT *p[BUFFER_MARKS_MAX];
  int i, k = buffer_follow_points(b, p);
 
  for (i = 0; i < k; i++)
@@ -2717,6 +2728,156 @@ static int buffer_line_ends_in(const BUFFER *b, int y, int n)
  return(ends);
 }
 
+static int buffer_span_offset(const BUFFER *b, int span, const POINT *p);
+static void buffer_span_point(BUFFER *b, int span, int offset, POINT *p);
+
+/* Where the markers on rows a splice rewrites in place stand once the rows
+   are replaced: the row text is not moved by the row arithmetic, so each
+   marker is carried by its byte through the text of the rows replaced. */
+typedef struct
+{
+ unsigned char set[E_MARKERS];
+ POINT to[E_MARKERS];
+} BufferMarkerMap;
+
+/* The bytes of @n rows from @l, a line break after each row that ends its
+   line, in a new block; @starts (n + 1 ints) gets the offset each row starts
+   at.  NULL when memory is short. */
+static unsigned char *buffer_rows_text(const STRING *l, int n, int *starts, int *len)
+{
+ size_t total = 1;
+ unsigned char *text, *at;
+ int i;
+
+ for (i = 0; i < n; i++)
+  total += (size_t) l[i].len + 1;
+ text = buffer_malloc(total);
+ if (text == NULL)
+  return(NULL);
+ at = text;
+ for (i = 0; i < n; i++)
+ {
+  starts[i] = (int)(at - text);
+  memcpy(at, l[i].s, (size_t) l[i].len);
+  at += l[i].len;
+  if (l[i].s[l[i].len] == WPE_WR)
+   *at++ = WPE_WR;
+ }
+ starts[n] = (int)(at - text);
+ *len = (int)(at - text);
+ return(text);
+}
+
+/* The byte @off of the old text goes to in the new one: the longest common
+   end is kept (so text put in at a place pushes a marker standing there on),
+   then the longest common start; a byte between them stands where the text
+   that went was. */
+static int buffer_text_through(const unsigned char *o, int ol, const unsigned char *n,
+                               int nl, int off)
+{
+ int s = 0, p = 0, least = ol < nl ? ol : nl;
+
+ while (s < least && o[ol - 1 - s] == n[nl - 1 - s])
+  s++;
+ while (p < least - s && o[p] == n[p])
+  p++;
+ if (off >= ol - s)
+  return(off + nl - ol);
+ if (off <= p)
+  return(off);
+ return(p);
+}
+
+/* Before rows [y, y + n_del) are replaced by @lines: where each marker on a
+   row the change keeps in place (the first @changed) will stand.  A map with
+   nothing set when memory is short or no marker is there. */
+static void buffer_markers_map(BUFFER *b, int y, int n_del, const STRING *lines, int n_ins,
+                               int changed, BufferMarkerMap *map)
+{
+ SCHIRM *s;
+ unsigned char *old, *new;
+ int *so, *sn, ol, nl, n, r, off, to, row;
+
+ memset(map, 0, sizeof *map);
+ if (changed <= 0 || b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  return;
+ for (n = 0; n < BUFFER_MARKER_COUNT; n++)
+  if (s->pt[n].y >= y && s->pt[n].y < y + changed)
+   break;
+ if (n == BUFFER_MARKER_COUNT)
+  return;
+ so = buffer_malloc(sizeof(int) * (size_t)(n_del + n_ins + 2));
+ if (so == NULL)
+  return;
+ sn = so + n_del + 1;
+ old = buffer_rows_text(b->bf + y, n_del, so, &ol);
+ new = buffer_rows_text(lines, n_ins, sn, &nl);
+ if (old != NULL && new != NULL)
+  for (n = 0; n < BUFFER_MARKER_COUNT; n++)
+  {
+   if (s->pt[n].y < y || s->pt[n].y >= y + changed)
+    continue;
+   r = s->pt[n].y - y;
+   off = s->pt[n].x < b->bf[y + r].len ? s->pt[n].x : b->bf[y + r].len;
+   to = buffer_text_through(old, ol, new, nl, so[r] + off);
+   for (row = n_ins - 1; row > 0 && sn[row] > to; row--)
+    ;
+   map->set[n] = 1;
+   map->to[n].y = y + row;
+   map->to[n].x = to - sn[row] < lines[row].len ? to - sn[row] : lines[row].len;
+  }
+ free(old);
+ free(new);
+ free(so);
+}
+
+/* The rows are replaced and the marks moved: the markers the map names go to
+   the places it holds. */
+static void buffer_markers_apply(BUFFER *b, const BufferMarkerMap *map)
+{
+ SCHIRM *s;
+ int n;
+
+ if (b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  return;
+ for (n = 0; n < BUFFER_MARKER_COUNT; n++)
+  if (map->set[n])
+   s->pt[n] = map->to[n];
+}
+
+/* Before the rows [@lo, @hi) of @b leave: keep on line record @rec the
+   markers that stand on them, by the byte each stands on counted from row
+   @y, so the Undo that brings the rows back brings the markers back to their
+   characters.  A marker on a row the change keeps in place moves with it. */
+static void buffer_rec_markers_take(BUFFER *b, Undo *rec, int y, int lo, int hi)
+{
+ SCHIRM *s;
+ int n;
+
+ rec->nmk = 0;
+ if (b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  return;
+ for (n = 0; n < BUFFER_MARKER_COUNT; n++)
+  if (s->pt[n].y >= lo && s->pt[n].y < hi)
+  {
+   rec->mk_n[rec->nmk] = (unsigned char) n;
+   rec->mk_off[rec->nmk++] = buffer_span_offset(b, y, &s->pt[n]);
+  }
+}
+
+/* After the rows of line record @rec came back at row @y: each marker the
+   record holds goes back to the byte it stood on. */
+static void buffer_rec_markers_put(BUFFER *b, const Undo *rec, int y)
+{
+ SCHIRM *s;
+ int i;
+
+ if (rec->nmk == 0 || b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  return;
+ for (i = 0; i < rec->nmk; i++)
+  buffer_span_point(b, y, rec->mk_off[i], &s->pt[rec->mk_n[i]]);
+}
+
 /* The second half of a splice, with its memory taken: it cannot fail, so a
    change made of several splices whose memory was all taken first is made
    whole or not at all.  Arguments as buffer_splice; rows: BUFFER_ROWS_*;
@@ -2729,6 +2890,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
                                  Undo *pocket, int rows, BufferSpliceMem *m)
 {
  int changed, brp_changed, old_mxlines, i, delta, ends_taken_out;
+ BufferMarkerMap marker_map;
 
  if (m->need_canon)
  {
@@ -2760,6 +2922,9 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
   buffer_brp_move(b, y, n_del, n_ins, brp_changed, lines, brk, nbrk, m, pocket, brk_out,
                   nbrk_out, step == E_BUFFER_STEP_REPLAY);
  ends_taken_out = buffer_line_ends_in(b, y, n_del);
+ buffer_markers_map(b, y, n_del, lines, n_ins, changed, &marker_map);
+ if (m->rec != NULL)
+  buffer_rec_markers_take(b, m->rec, y, y + changed, y + n_del);
  for (i = 0; i < n_del; i++)
  {
   if (m->rec != NULL)
@@ -2780,6 +2945,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
  b->mxlines = old_mxlines + delta;
  buffer_syntax_move(b, y, n_del, n_ins, old_mxlines);
  buffer_marks_move(b, y, n_del, n_ins, changed);
+ buffer_markers_apply(b, &marker_map);
  if (buffer_keeps_history(b) && rows != BUFFER_ROWS_REWRITE)
   b->f->save += E_BUFFER_SAVE_PER_LINE * (n_del + n_ins);
  if (buffer_keeps_history(b))
@@ -4853,10 +5019,11 @@ static void buffer_replay_view_back(BUFFER *b, Undo *rec)
 
 /* ---- the replay of a change record: its marks by their bytes ---- */
 
-/* The marks a change record's replay carries: the block's two ends and the
-   find hit's two, by their place in buffer_marks().  The cursor is not
-   carried: every kind of change names where it ends up. */
-#define BUFFER_CARRY_MAX 4
+/* The marks a change record's replay carries: the block's two ends, the
+   find hit's two and the ten markers, by their place in buffer_marks(); not
+   the pending auto-indent.  The cursor is not carried: every kind of change
+   names where it ends up. */
+#define BUFFER_CARRY_MAX (BUFFER_MARKS_MAX - 1)
 
 typedef struct
 {
@@ -4991,8 +5158,10 @@ static void buffer_carry_take(BUFFER *b, const Undo *rec, BufferCarry *c)
  int i, n = buffer_marks(b, m);
 
  c->n = 0;
- for (i = 0; i < n && i < BUFFER_CARRY_MAX; i++)
+ for (i = 0; i < n && c->n < BUFFER_CARRY_MAX; i++)
  {
+  if (i == BUFFER_MARK_AI)
+   continue;
   if (m[i]->y < rec->span || m[i]->y >= rec->span + rec->n_new)
    continue;
   c->slot[c->n] = i;
@@ -5079,6 +5248,7 @@ static void buffer_txn_commit_replay(WpeBufferTxnSplice *sp)
  free(rec->old);
  rec->old = NULL;
  rec->n_old = 0;
+ buffer_rec_markers_put(b, rec, sp->y);
  if (rec->change == 0)
  {
   buffer_replay_view_back(b, rec);
