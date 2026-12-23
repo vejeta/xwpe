@@ -1988,7 +1988,7 @@ def _start_blocked_run(w):
     _move_down(w, BLOCKED_BREAK_LINE - 1)
     w.key(CTRL_G, "b", delay=0.4)
     w.key(CTRL_G, "r", delay=0.2)
-    assert _wait_for(w, lambda: "READY" in _screen(w), START_TIMEOUT_S), \
+    assert _wait_for(w, lambda: _messages_hold(w, "READY"), START_TIMEOUT_S), \
         "the program should be running and print READY:\n%s" % _screen(w)
     _wait_for_the_pause_bar(w)
 
@@ -2064,7 +2064,7 @@ def test_text_pasted_before_the_program_reads_reaches_it_whole(tmp_path):
         _move_down(w, LATE_READER_RETURN_LINE - 1)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=0.2)
-        assert _wait_for(w, lambda: "READY" in _screen(w), START_TIMEOUT_S), \
+        assert _wait_for(w, lambda: _messages_hold(w, "READY"), START_TIMEOUT_S), \
             "the program should be running and print READY:\n%s" % _screen(w)
         w.paste(paste_text(), go.touch)
         assert end_paste_until(

@@ -427,7 +427,8 @@ def test_jdb_is_not_sent_a_class_a_blank_would_split_while_the_program_runs(
         _move_down(w, JDB_READ_BREAK_LINE - 1)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
-        assert _wait_for(w, lambda: "READY" in _screen(w),
+        assert _wait_for(w, lambda: any(line.startswith("xREADY")
+                                        for line in w.display()),
                          JDB_START_TIMEOUT_S), \
             "the program should run and wait for its input:\n%s" % _screen(w)
         w.key(F3, delay=0.5)
