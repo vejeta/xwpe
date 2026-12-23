@@ -10142,6 +10142,12 @@ typedef struct {
                                the build tool that must be in PATH (scala-cli). */
 } e_d_dap_lang;
 
+/* A language whose entry function is the crate's own main, named by the
+   program: Rust's "p::main" for p.rs, not the C main the runtime calls. */
+#define E_D_DAP_ENTRY_CRATE   "<crate>::main"
+#define E_D_DAP_CRATE_MAIN_FMT "%s::main"
+#define E_D_DAP_CRATE_NAME_MAX 128
+
 static char *const DAP_ARGV_GO[]        = { "dlv", "dap", NULL };
 static char *const DAP_ARGV_RUST_GDB[]  = { "gdb", "--interpreter=dap", NULL };
 static char *const DAP_ARGV_RUST_LLDB[] = { "lldb-dap", NULL };
@@ -10152,7 +10158,7 @@ static const e_d_dap_lang DAP_LANGS[] = {
  /* Rust: gdb and lldb-dap both work over stdio.  Default to gdb (everywhere on
     Linux); fall back to lldb-dap when gdb is absent -- the macOS case, where
     lldb is native.  e_d_dap_choose_argv also honours XWPE_DAP_ADAPTER. */
- { ".rs", DAP_ARGV_RUST_GDB, DAP_ARGV_RUST_LLDB, NULL,      1, 1, 0 },
+ { ".rs", DAP_ARGV_RUST_GDB, DAP_ARGV_RUST_LLDB, E_D_DAP_ENTRY_CRATE, 1, 1, 0 },
  /* Scala/JVM: no standalone DAP server exists; scala-cli (bundling Bloop) hosts
     scala-debug-adapter and hands back a tcp:// DAP endpoint over BSP.  xwpe runs
     the BSP bootstrap (we_bsp.c), then connects the DAP engine to the endpoint.
@@ -11562,6 +11568,34 @@ static WpeStartPlan *e_d_dap_plan(char *const argv[], const char *cwd,
 }
 
 /**
+ * e_d_dap_entry_func - The function the program's start stops in.
+ * @lang: the language; @program: the binary; @out, @n: room for a name made
+ * from it.
+ *
+ * Go has main.main as a name of its own.  Rust's is the crate's main, named
+ * after the program (a crate's name has underscores where a file's has
+ * dashes), so a Run or a step with no breakpoint stops at the start of the
+ * user's code, as it does for C, Java and Go.
+ * Return: the name, or NULL for a language that stops at its first line.
+ */
+static const char *e_d_dap_entry_func(const e_d_dap_lang *lang,
+                                      const char *program, char *out, size_t n)
+{
+ char stem[E_D_DAP_CRATE_NAME_MAX];
+ char *dash;
+
+ if (!lang->entry_func || strcmp(lang->entry_func, E_D_DAP_ENTRY_CRATE))
+  return(lang->entry_func);
+ if (wpe_progname_stem(stem, sizeof stem, program) != 0 || !stem[0])
+  return(NULL);
+ for (dash = strchr(stem, '-'); dash; dash = strchr(dash, '-'))
+  *dash = '_';
+ if (wpe_fmt_whole(out, n, E_D_DAP_CRATE_MAIN_FMT, stem) != WPE_FMT_OK)
+  return(NULL);
+ return(out);
+}
+
+/**
  * e_d_dap_spawn - Start the adapter process of a language whose adapter is
  * the editor's own child (dlv, gdb, lldb-dap), with its end watched.
  * @adapter: its command line; @lang: the language; @program, @dir: what it
@@ -11578,14 +11612,16 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
                                     const char *program, const char *dir)
 {
  e_dap_session *s;
+ char entry[E_D_DAP_CRATE_NAME_MAX];
+ const char *entry_func = e_d_dap_entry_func(lang, program, entry, sizeof entry);
 
  e_d_dap_plan_cancelled = 0;
  wpe_startplan_last_refusal_clear();
  e_dap_set_planner(e_d_dap_plan);
  if (lang->stdio)
-  s = e_dap_start_stdio(adapter, program, lang->entry_func, dir, &g_dap_host);
+  s = e_dap_start_stdio(adapter, program, entry_func, dir, &g_dap_host);
  else
-  s = e_dap_start(adapter, program, lang->entry_func, dir, &g_dap_host);
+  s = e_dap_start(adapter, program, entry_func, dir, &g_dap_host);
  e_dap_on_adapter_end(s, e_d_dap_adapter_ended, NULL);
  return(s);
 }

@@ -64,6 +64,8 @@ Bugs fixed in 1.6.x:
   F8 as the first key ran the script to its end.  pdb stands on that statement
   when it starts, and it is now the stop, as the first step is under gdb, jdb
   and dlv.
+* Rust (gdb and lldb) with no breakpoint ran away on Run and F8; it now stops
+  at the start of main, as C, Java and Go do.
 * Debug > Quit, Ctrl-G Q and Ctrl-F2 while a debugger is still starting ended
   the start and then said that the debugger "stopped answering"; they now end
   it as Esc does and Messages says the start was cancelled.

@@ -7320,6 +7320,29 @@ def _alive(w, name):
     return lambda: bool(_children(w, name))
 
 
+# Run or a step with no breakpoint stops at the start of the user's code
+# under C, Java, Go and pdb; Rust ran away to the program's end instead.
+RUST_MAIN_FIRST_LINE = 6    # let x = 3;
+RUST_START_KEYS = [("run", (CTRL_G, "r")), ("f8", (F8,)), ("f7", (F7,))]
+
+
+# @scenario SC-debug-01
+@pytest.mark.parametrize("keys", [k for _, k in RUST_START_KEYS],
+                         ids=[n for n, _ in RUST_START_KEYS])
+@pytest.mark.parametrize("adapter,binary", [("gdb", "gdb"), ("lldb", "lldb-dap")])
+def test_a_rust_start_with_no_breakpoint_stops_at_the_start_of_main(
+        tmp_path, adapter, binary, keys):
+    _need("rustc", binary)
+    with _rust_session(tmp_path, adapter) as w:
+        w.key(*keys, delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == RUST_MAIN_FIRST_LINE,
+                         RUST_START_TIMEOUT_S), \
+            _wait_failed(w, "the start should stop on line %d of main "
+                         "(mark on %s)" % (RUST_MAIN_FIRST_LINE, _mark_line(w)))
+        assert _alive(w, binary)(), \
+            "the session should still run:\n%s" % _screen(w)
+
+
 # @scenario SC-debug-33
 def test_show_stack_under_pdb(tmp_path):
     _need("python3")

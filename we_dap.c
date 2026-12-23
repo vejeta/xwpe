@@ -33,6 +33,11 @@
    the program is where it was, and the host marks it there again. */
 #define DAP_REASON_REFUSED "refused"
 #define DAP_REASON_PAUSE   "pause"
+/* The reason a stop at the entry function's breakpoint is reported with,
+   whatever the adapter calls it: dlv and lldb-dap say it, gdb says
+   "breakpoint" and names the breakpoint in hitBreakpointIds. */
+#define DAP_REASON_FUNCTION "function breakpoint"
+#define DAP_NO_BP_ID        0
 
 /* Who owns the answer to a request: the dispatcher hands each response to
    the owner its seq was registered with.  A response whose seq has no
@@ -198,6 +203,7 @@ struct e_dap_session {
  int           pause_pending; /* pause sent: the next stop is the pause      */
  int           disconnect_done;/* disconnect answered, nothing left to wait */
  char          stop_reason[DAP_REASON_MAX];
+ int           entry_bp_id;   /* the adapter's id of the entry function's breakpoint */
  dap_pending   pending[DAP_PENDING_MAX];
  dap_bp_id    *bp_ids;       /* adapter breakpoint ids, grown as they come */
  int           bp_ids_n;
@@ -1046,6 +1052,32 @@ static void dap_note_stop_reason(e_dap_session *s, const char *why)
 }
 
 /**
+ * dap_note_entry_stop - A stop that names the entry function's breakpoint is
+ * the program's start, in the words every adapter's start is told in.
+ * @s: the session; @body: the stopped event's body.
+ *
+ * What the user gets: Rust under gdb stops at the start of main on Run and
+ * F8 with no breakpoint, as Go does, and a Run with breakpoints further on
+ * goes past it.
+ */
+static void dap_note_entry_stop(e_dap_session *s, struct json_object *body)
+{
+ struct json_object *ids = NULL;
+ int i, n;
+
+ if (s->entry_bp_id == DAP_NO_BP_ID || s->pause_pending ||
+     !json_object_object_get_ex(body, "hitBreakpointIds", &ids))
+  return;
+ n = (int)json_object_array_length(ids);
+ for (i = 0; i < n; i++)
+  if (json_object_get_int(json_object_array_get_idx(ids, i)) == s->entry_bp_id)
+  {
+   snprintf(s->stop_reason, sizeof(s->stop_reason), "%s", DAP_REASON_FUNCTION);
+   return;
+  }
+}
+
+/**
  * dap_run_after_start - The start is done: the program runs now.
  * @s: the session.
  *
@@ -1075,6 +1107,7 @@ static void dap_stop_event(e_dap_session *s, struct json_object *body)
  if (s->run != DAP_RUN_STARTING && s->run != DAP_RUN_GOING)
   return;
  dap_note_stop_reason(s, obj_str(body, "reason"));
+ dap_note_entry_stop(s, body);
  if (s->run == DAP_RUN_STARTING)
  {
   s->stop_pending = 1;
@@ -2619,7 +2652,17 @@ static void dap_start_refused(e_dap_session *s, struct json_object *m)
 static void dap_start_note_breakpoints(e_dap_session *s, struct json_object *m)
 {
  const dap_start_file *sf;
+ struct json_object *body, *list = NULL;
 
+ if (s->step == DAP_STEP_ENTRY)
+ {
+  body = obj_obj(m, "body");
+  if (body && json_object_object_get_ex(body, "breakpoints", &list) &&
+      json_object_array_length(list) > 0)
+   s->entry_bp_id = obj_int(json_object_array_get_idx(list, 0), "id",
+                            DAP_NO_BP_ID);
+  return;
+ }
  if (s->step != DAP_STEP_BREAKPOINTS)
   return;
  sf = &s->bp_start[s->bp_start_next];
