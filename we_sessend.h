@@ -103,6 +103,11 @@ typedef struct WpeSessEnd {
  * for their deadlines.  A client refuses a start it cannot tell the end of. */
 int  wpe_sessend_init(WpeSessEnd *e, const WpeSessEndOps *ops, void *session);
 
+/** wpe_sessend_renew - The session starts again on a new child: the end of
+ * the first is over (its writer's watch and what the loop owed it go), and
+ * the second begins live. */
+void wpe_sessend_renew(WpeSessEnd *e);
+
 /** wpe_sessend_watch_input - @fd is the writer the loop watches for this
  * session: a queue of @fd's that fails on the loop ends it, drained first.
  * A second call moves the watch.  Return: 0, or -1 when the loop cannot keep

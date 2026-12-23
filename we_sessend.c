@@ -403,6 +403,37 @@ int wpe_sessend_init(WpeSessEnd *e, const WpeSessEndOps *ops, void *session)
 }
 
 /**
+ * wpe_sessend_renew - The session starts again on a new child: the end of the
+ * first is over, and the second begins live.
+ * @e: the end of the session.
+ *
+ * What the user gets: a build server whose launcher is started once more is
+ * not ended by the first launcher's end, nor by a writer of the first: the
+ * writer's watch goes, and whatever the loop still owed the first end goes
+ * with it.  The calls of the owner that are on the stack stay counted, and a
+ * close asked meanwhile is still asked.
+ */
+void wpe_sessend_renew(WpeSessEnd *e)
+{
+ int depth = e->se_depth, closing = e->se_closing, muted = e->se_muted;
+
+ sessend_unwatch_input(e);
+ sessend_unlink(e);
+ e->se_cause = WPE_SESSEND_LIVE;
+ e->se_nested = WPE_SESSEND_LIVE;
+ e->se_taking = 0;
+ e->se_muted = muted;
+ e->se_depth = depth;
+ e->se_closing = closing;
+ e->se_failed = 0;
+ e->se_job_fail = 0;
+ e->se_job_drain = 0;
+ e->se_job_tell = 0;
+ e->se_job_close = 0;
+ e->se_fail_why = E_D_REQ_GONE;
+}
+
+/**
  * wpe_sessend_watch_input - @fd is the writer the loop watches for @e.
  *
  * A queue of @fd that fails on the loop ends the session: the user reads why

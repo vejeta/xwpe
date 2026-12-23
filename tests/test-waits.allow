@@ -121,6 +121,7 @@ tests/test_ai_tool_children.py WS=6
 tests/test_ai_tool_feedback.py WS=1
 tests/test_ai_tool_line.py WD=1 WF=1
 tests/test_algol68.py WS=1
+tests/test_bsp_start.py WF=1
 tests/test_buffer_owner.py WS=2
 tests/test_child_ends.py WE=3 WS=3
 tests/test_clangd_lsp.py WS=20

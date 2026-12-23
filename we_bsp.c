@@ -21,6 +21,7 @@
 #include "we_read.h"             /* the folder's .bsp is read through the read owner */
 #include "we_dap_proto.h"        /* e_dap_reader: shared Content-Length framing */
 #include "we_fdloop.h"           /* wpe_fd_write: the server's input, queued */
+#include "we_sessend.h"          /* how the build server's session ends, and what its end tells */
 
 #define BSP_LAUNCHER_WHAT "the build server"   /* in the owner's lines */
 #define BSP_NO_ID      (-1)
@@ -61,6 +62,7 @@ struct e_bsp_session {
  int          said_fd;        /* its stderr, read without waiting, or -1   */
  e_dap_reader rd;             /* incoming frame reassembly (reused from DAP)*/
  int          id;             /* JSON-RPC id counter                       */
+ WpeSessEnd   end;            /* how the session ended (we_sessend.c)      */
  int          input_lost;     /* a message could not be handed to it       */
  int          eof;            /* its output has ended                      */
  /* The one request out, for the start's chain. */
@@ -113,13 +115,11 @@ static int bsp_write_all(e_bsp_session *b, const char *buf, size_t n)
 {
  int r;
 
- if (b->input_lost)
+ if (wpe_sessend_over(&b->end))
   return -1;
+ (void)wpe_sessend_watch_input(&b->end, b->in_fd);
  r = wpe_fd_write(b->in_fd, buf, n, BSP_LAUNCHER_WHAT, NULL);
- if (r == WPE_FD_WRITE_SENT || r == WPE_FD_WRITE_QUEUED)
-  return 0;
- b->input_lost = 1;
- return -1;
+ return wpe_sessend_wrote(&b->end, r);
 }
 
 /* Send a JSON-RPC message: id < 0 means a notification (no id field).  Takes
@@ -349,7 +349,7 @@ static int bsp_req_request(void *engine, const char *cmd,
   b->staged_args = NULL;
  }
  bsp_stage_clear(b);
- if (b->eof || b->input_lost || b->out_id != BSP_NO_ID)
+ if (b->eof || b->input_lost || wpe_sessend_over(&b->end) || b->out_id != BSP_NO_ID)
  {
   if (args)
    json_object_put(args);
@@ -427,13 +427,15 @@ static void bsp_dispatch(e_bsp_session *b, struct json_object *m)
   bsp_answered(b, m);
 }
 
-int e_bsp_read_now(e_bsp_session *b)
+/**
+ * bsp_take_output - Read what the build server has written, without blocking,
+ * and hand every complete message to its owner.
+ * @b: the session.  Sets b->eof when the output reached its end.
+ */
+static void bsp_take_output(e_bsp_session *b)
 {
  int reads = 0;
 
- if (!b || b->out_fd < 0)
-  return 0;
- bsp_drain_said(b);
  while (!b->eof && reads++ < BSP_READS_MAX)
  {
   char buf[BSP_READ_CHUNK];
@@ -458,8 +460,57 @@ int e_bsp_read_now(e_bsp_session *b)
   bsp_dispatch(b, m);
   json_object_put(m);
  }
+}
+
+/** bsp_end_drain - Hand over what the build server already wrote. */
+static void bsp_end_drain(void *session)
+{
+ e_bsp_session *b = session;
+
+ if (b->out_fd < 0)
+  return;
+ bsp_drain_said(b);
+ bsp_take_output(b);
  if (b->eof)
-  bsp_out_end(b, E_D_REQ_GONE);
+  wpe_sessend_output_ended(&b->end);
+}
+
+/**
+ * bsp_end_fail_all - The session ended: mark it, and end the request out.
+ * @session: the session; @why: what the request out is told.
+ *
+ * The reason the start gives says which end it was; a request that was told
+ * before keeps its own.  A stop (the host's close) marks nothing.
+ */
+static void bsp_end_fail_all(void *session, E_D_REQ_END why)
+{
+ e_bsp_session *b = session;
+ WpeSessEndCause cause = wpe_sessend_cause(&b->end);
+
+ if (cause == WPE_SESSEND_INPUT_LOST)
+  b->input_lost = 1;
+ if (cause == WPE_SESSEND_OUTPUT_ENDED || cause == WPE_SESSEND_EXITED)
+  b->eof = 1;
+ bsp_out_end(b, why);
+}
+
+/** bsp_end_closed - The loop finishes a close that was asked inside a call. */
+static void bsp_end_closed(void *session);
+
+static const WpeSessEndOps bsp_end_ops = {
+ "the build server", E_D_REQ_CANCELLED, bsp_end_drain, bsp_end_fail_all, NULL, bsp_end_closed
+};
+
+int e_bsp_read_now(e_bsp_session *b)
+{
+ if (!b || b->out_fd < 0)
+  return 0;
+ bsp_drain_said(b);
+ if (wpe_sessend_over(&b->end))
+  return !b->eof;
+ bsp_take_output(b);
+ if (b->eof)
+  wpe_sessend_output_ended(&b->end);
  return !b->eof;
 }
 
@@ -699,6 +750,20 @@ void e_bsp_free_argv(char **argv)
  * language server go on using it.
  * Return: 0, or -1 when it could not be started.
  */
+static void bsp_launcher_ended(WpeChild *c, int status, int how, void *data)
+{
+ e_bsp_session *b = data;
+
+ (void)status;
+ (void)how;
+ if (c != &b->launcher)
+  return;                       /* an earlier launcher's end: it is not this session's */
+ /* A process the launcher left behind may hold its output open, so no end of
+    file will say so: the end owner reads what was written last, then ends the
+    request out, so the start does not wait for its deadline. */
+ wpe_sessend_child_ended(&b->end);
+}
+
 static int bsp_spawn(e_bsp_session *b, WpeStartPlan *plan)
 {
  WpeStartIo io;
@@ -713,7 +778,7 @@ static int bsp_spawn(e_bsp_session *b, WpeStartPlan *plan)
  io.tty_fd = WPE_CHILD_NO_FD;
  io.side_pty_slave = WPE_CHILD_NO_FD;
  io.what = BSP_LAUNCHER_WHAT;
- if (wpe_startplan_start_words(plan, &io, &b->launcher, NULL, NULL) != 0)
+ if (wpe_startplan_start_words(plan, &io, &b->launcher, bsp_launcher_ended, b) != 0)
   return -1;
  b->in_fd = b->launcher.in_fd;
  b->out_fd = b->launcher.out_fd;
@@ -1180,6 +1245,7 @@ static int bsp_restart(e_bsp_session *b)
  if (!b->plan)
   return 0;
  bsp_drain_said(b);
+ wpe_sessend_renew(&b->end);    /* the first launcher's end is over: the second begins live */
  if (b->in_fd >= 0)
   wpe_fd_close(b->in_fd);
  if (b->out_fd >= 0)
@@ -1237,6 +1303,12 @@ static e_bsp_session *bsp_session_spawn(const char *rootdir, char *errbuf, size_
  b = calloc(1, sizeof(*b));
  if (!b)
  {  wpe_startplan_free(plan);  return NULL;  }
+ if (wpe_sessend_init(&b->end, &bsp_end_ops, b) != 0)
+ {
+  free(b);
+  wpe_startplan_free(plan);
+  return NULL;
+ }
  e_dap_reader_init(&b->rd);
  b->in_fd = b->out_fd = b->said_fd = -1;
  b->out_id = BSP_NO_ID;
@@ -1336,12 +1408,14 @@ const char *e_bsp_error(const e_bsp_session *b)
  * `disconnect`, before this.  A start still running is given up, and its
  * owner is not told.
  */
-void e_bsp_close(e_bsp_session *b)
+/**
+ * bsp_close_now - Give the session's descriptors, launcher and memory back.
+ * @b: the session, its end finished (e_bsp_close, or the loop's finish of a
+ * close that was asked inside a call).
+ */
+static void bsp_close_now(e_bsp_session *b)
 {
- if (!b)
-  return;
- b->closing = 1;
- bsp_out_end(b, E_D_REQ_CANCELLED);
+ wpe_sessend_release(&b->end);
  bsp_stage_clear(b);
  bsp_disarm_all(b);
  if (b->target)
@@ -1356,4 +1430,21 @@ void e_bsp_close(e_bsp_session *b)
  e_dap_reader_free(&b->rd);
  wpe_startplan_free(b->plan);
  free(b);
+}
+
+/** bsp_end_closed - The loop finishes a close that was asked inside a call. */
+static void bsp_end_closed(void *session)
+{
+ bsp_close_now(session);
+}
+
+void e_bsp_close(e_bsp_session *b)
+{
+ if (!b)
+  return;
+ b->closing = 1;
+ wpe_sessend_stop(&b->end);        /* the request out is told it was cancelled */
+ if (wpe_sessend_busy(&b->end))
+  return;
+ bsp_close_now(b);
 }

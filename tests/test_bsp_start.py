@@ -70,6 +70,13 @@ note("START " + str(count))
 if count <= %(ends)d:
     sys.stderr.write(%(words)r + "\n")
     sys.stderr.flush()
+    if %(late_exit)d:          # its streams close now, its end is reported later
+        import signal, time
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        os.close(1)
+        os.close(2)
+        time.sleep(%(late_exit)d)
+        note("LATE EXIT")
     sys.exit(1)
 if %(closes)d:                 # a launcher that closes its error stream and lives
     os.close(2)
@@ -282,7 +289,7 @@ def _stub_pid(tmp_path):
 
 def _project(tmp_path, ends=0, words="", answers=0, launch_from=1,
              launch_s=0, chatter=0, dap=0, compile_mode=0, noise=0,
-             instant=False, on_stderr=False, closes=False):
+             instant=False, on_stderr=False, closes=False, late_exit=0):
     """The stand-ins and the project's `.bsp` file; the editor's PATH.  The
     build server ends at once, saying @words on its error stream, its first
     @ends starts.  With @answers it answers every request, the debug launch
@@ -307,7 +314,8 @@ def _project(tmp_path, ends=0, words="", answers=0, launch_from=1,
                                           "compile": compile_mode,
                                           "noise": noise,
                                           "on_stderr": int(on_stderr),
-                                          "closes": int(closes)})
+                                          "closes": int(closes),
+                                          "late_exit": late_exit})
     _write_executable(str(bindir / "scala-cli"), FAKE_SCALA_CLI)
     if instant:
         # The launcher is gone before the editor has written its first
@@ -501,6 +509,33 @@ def test_a_launcher_gone_before_it_is_written_to_is_started_once_more(
             assert "BSP send failed" not in _screen(w), _screen(w)
             assert _starts(tmp_path) == 2, _stub_log(tmp_path)
     finally:
+        _end_the_stub(tmp_path)
+
+
+# @scenario SC-debug-93
+def test_the_first_launchers_late_end_does_not_end_the_second_start(tmp_path):
+    """The first launcher closes its streams (the editor sees its output end
+    and starts it once more) and is reported ended only seconds later.  The
+    second start is still waiting for its first answer then: the status row
+    still names the request, and no third launcher was started."""
+    late_s = 1
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=_project(tmp_path, ends=1, words=LAUNCHER_WORDS,
+                                           late_exit=late_s)) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: "REQ build/initialize"
+                             in _stub_log(tmp_path), ASKED_S), _screen(w)
+            assert _starts(tmp_path) == 2, _stub_log(tmp_path)
+            assert _wait_for(w, lambda: "LATE EXIT" in _stub_log(tmp_path),
+                             late_s + SAID_S), _stub_log(tmp_path)
+            w._drain(1.0)                             # its end is reported to the editor
+            assert w.alive(), "the editor ended"
+            assert _wait_for(w, lambda: WAITING in _screen(w), SAID_S), \
+                "the second start was ended by the first launcher's end:\n" + _screen(w)
+            assert _starts(tmp_path) == 2, _stub_log(tmp_path)
+    finally:
+        _release_the_stub(tmp_path)
         _end_the_stub(tmp_path)
 
 
