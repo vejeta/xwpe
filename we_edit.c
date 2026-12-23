@@ -2137,7 +2137,7 @@ static FENSTER *e_paste_window_of(ECNT *e, BUFFER *b)
  if (e == NULL || b == NULL)
   return(NULL);
  for (i = 1; i <= e->mxedt; i++)
-  if (DTMD_ISTEXT(e->f[i]->dtmd) && e_window_text(e->f[i]) == b)
+  if (e_window_text(e->f[i]) == b)
    return(e->f[i]);
  return(NULL);
 }
