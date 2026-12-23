@@ -61,7 +61,7 @@ static const char *const KEYS[] = {
  "AIContainRead", "AIHostEnv", "AIHostRead", "AIHostWrite", "AIEgressHosts",
  "AIHostAdapter", "AICAFile", "AISearchURL", "AIKeepAlive", "AITemperature",
  "AIThink", "AIProjectInstructions", "AIProviderName", "AIPolicy", "AIWeb",
- "AIAgentEngine", "AIStallPolicy", "Compiler", "CompilerOptions", "Libraries",
+ "AIAgentEngine", "AIStallPolicy", "AIToolForm", "Compiler", "CompilerOptions", "Libraries",
  "Executable", "FileExtension", "StartSymbol", "Run", "Key", "Version",
  "MessageString", "AIProvider"
 };
