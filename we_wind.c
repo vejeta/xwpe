@@ -1890,6 +1890,9 @@ typedef struct {
  int command;    /* rows the command may take                                             */
 } e_startcmd_share;
 
+static void e_startcmd_share_with_gap(const e_startcmd_view *v, int nrows, int own_rows,
+                                      int reason_rows, int gap, e_startcmd_share *share);
+
 /**
  * e_startcmd_share_rows - Share the screen's rows among the box's parts.
  * @v: the view; @own_rows, @reason_rows: the rows those parts would take;
@@ -1899,18 +1902,42 @@ typedef struct {
  * buttons always have their rows, then the sentence that says why Run it is
  * missing, then the user's own setting, then the plan's lines (cut with a
  * mark and a count), and the command takes what is left.  The blank rows
- * between the parts go first when the screen is too short for them.  No
- * share is ever negative, so the box is never taller than the screen.
+ * between the parts go first: they are kept only while the sentence that
+ * says why Run it is missing keeps all its rows beside them and the plan's
+ * lines are all shown, so a plan that fits once the blanks are gone keeps
+ * Run it.  No share is ever negative, so the box is never taller than the
+ * screen.
  */
 static void e_startcmd_share_rows(const e_startcmd_view *v, int nrows, int own_rows,
                                   int reason_rows, e_startcmd_share *share)
 {
  int avail = MAXSLNS - E_STARTCMD_SCREEN_ROWS;
  int least = E_STARTCMD_CHROME_ROWS + E_STARTCMD_LEAST_BODY_ROWS;
+
+ if (least + reason_rows + E_STARTCMD_GAP_ROWS <= avail)
+ {
+  e_startcmd_share_with_gap(v, nrows, own_rows, reason_rows, 1, share);
+  if (share->lines >= v->nextra)
+   return;
+ }
+ e_startcmd_share_with_gap(v, nrows, own_rows, reason_rows, 0, share);
+}
+
+/**
+ * e_startcmd_share_with_gap - The shares of e_startcmd_share_rows for one
+ * choice of the blank rows.
+ * @v/@nrows/@own_rows/@reason_rows/@share: as e_startcmd_share_rows;
+ * @gap: 1 to keep the blank rows between the parts, 0 to drop them.
+ */
+static void e_startcmd_share_with_gap(const e_startcmd_view *v, int nrows, int own_rows,
+                                      int reason_rows, int gap, e_startcmd_share *share)
+{
+ int avail = MAXSLNS - E_STARTCMD_SCREEN_ROWS;
+ int least = E_STARTCMD_CHROME_ROWS + E_STARTCMD_LEAST_BODY_ROWS;
  int own_wanted = own_rows < E_STARTCMD_OWN_ROWS_MAX ? own_rows : E_STARTCMD_OWN_ROWS_MAX;
  int spare;
 
- share->gap = least + E_STARTCMD_GAP_ROWS <= avail;
+ share->gap = gap;
  spare = avail - least - E_STARTCMD_GAP_ROWS * share->gap;
  if (spare < 0)
   spare = 0;
