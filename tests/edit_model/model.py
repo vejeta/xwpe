@@ -877,10 +877,13 @@ class Rows:
 
     # -- marks ----------------------------------------------------------------
     def marks(self):
-        return [list(self.st.mb), list(self.st.me)]
+        """The block's two ends, then the ten markers: the places the owner
+        carries through every change of the rows (buffer_marks)."""
+        return [list(self.st.mb), list(self.st.me)] + [list(p) for p in self.st.pt]
 
     def set_marks(self, m):
         self.st.mb, self.st.me = tuple(m[0]), tuple(m[1])
+        self.st.pt = [tuple(p) for p in m[2:]]
 
     def clamp_point(self, p):
         """buffer_point_settle: a set position goes into the text and back
@@ -987,15 +990,18 @@ class Rows:
         t = src[x:x + self.mx + 1]          # a full row's text and its break
         tail[:len(t)] = t
         m = self.marks()
-        moved = [None, None]
+        moved = [None] * len(m)
         for k, p in enumerate(m):
-            if p[0] == y and p[1] > x:
+            # the block's marks behind the column go down with the tail; a
+            # marker standing at the column goes too: the character it stands
+            # on (or the line break at the end of the row) is in the tail now
+            if p[0] == y and (p[1] > x or (k >= 2 and p[1] == x >= 0)):
                 moved[k] = [y + 1, p[1] - x]
         self.bufs[y:y + 1] = [head, tail]
         self.ids[y:y + 1] = [self.ids[y], self.new_ident()]
         self._splice_marks(y, 1, 2, 1)
         m = self.marks()
-        for k in range(2):
+        for k in range(len(m)):
             if moved[k] is not None:
                 m[k] = moved[k]
         self.set_marks(m)
@@ -1048,7 +1054,7 @@ class Rows:
         self.ids[ya:ya + 1] = [self.ids[ya]] + [self.new_ident() for _ in rows[1:]]
         self._splice_marks(ya, 1, len(rows), 1)
         m = self.marks()
-        for k in range(2):
+        for k in range(len(m)):
             if behind[k] is not None:
                 m[k] = self._point_at(ya, behind[k] + len(s))
         self.set_marks(m)
@@ -1441,7 +1447,18 @@ def apply(state, action):
     _ai_keep_or_forget(st)
     _ai_take_off(st, state, action)
     if name not in ("undo", "redo"):
-        removed = _follow_markers(st, state.rows, st.rows)
+        # the keys the owner's primitives modelled above (Rows) carried the
+        # markers with every row change; an action that works on a copy of
+        # the rows (a block command, a line command, a selection replaced)
+        # left them where they were, and they go with their text now.  Either
+        # way the markers that stood on text the key took out are kept with
+        # its step, for Undo.
+        carried = st.pt != state.pt
+        saved_pt = st.pt
+        st.pt = list(state.pt)
+        removed = _follow_markers(st, state.rows, st.rows, apply=not carried)
+        if carried:
+            st.pt = saved_pt
         if removed and len(st.undo) > len(state.undo):
             st.undo[-1].mk_undo = removed
     _after_key(st, name, pre)
@@ -1494,7 +1511,7 @@ def _mark_inside(rows, p):
 VERTICAL_MOVES = ("up", "down", "page_up", "page_down")
 
 
-def _marker_through(a, b, off):
+def _marker_through(a, b, off, stay=False):
     """Where byte @off of text @a stands in text @b, which replaced it by the
     runs of a text diff: a byte of a run both texts share goes with it; a
     byte of text that went stands where that text was; a marker at the place
@@ -1507,15 +1524,19 @@ def _marker_through(a, b, off):
         if tag in ("delete", "replace") and i1 <= off < i2:
             return j1, True
         if tag == "insert" and off == i1:
-            return j2, False
+            # typed text pushes a marker standing there on; a replay of a
+            # character record leaves it (buffer_carry_offset: off <= at)
+            return (j1 if stay else j2), False
     return len(b), False
 
 
-def _follow_markers(st, old_rows, new_rows):
+def _follow_markers(st, old_rows, new_rows, stay=False, apply=True):
     """The markers follow their text from @old_rows to @new_rows (SC-edit-model-28):
     each one that is set goes with the byte it stood on; a marker that was
-    never set stays unset.  Returns {marker: its byte offset in the old text}
-    for the markers that stood on text that went, which an Undo brings back."""
+    never set stays unset.  @stay: the replay of a character record, which
+    leaves a marker standing where text comes back (buffer_carry_offset).
+    Returns {marker: its byte offset in the old text} for the markers that
+    stood on text that went, which an Undo brings back."""
     old_text, old_starts = _text_offsets(old_rows)
     key_old = [(r.ident, r.data, r.end) for r in old_rows]
     key_new = [(r.ident, r.data, r.end) for r in new_rows]
@@ -1529,15 +1550,16 @@ def _follow_markers(st, old_rows, new_rows):
         if py < 0 or py >= len(old_rows):
             moved.append((py, px))
             continue
-        point, gone = _marker_through_rows(blocks, old_rows, new_rows, py, px)
+        point, gone = _marker_through_rows(blocks, old_rows, new_rows, py, px, stay)
         if gone:
             removed[n] = old_starts[py] + min(px, len(old_rows[py].data))
         moved.append(point)
-    st.pt = moved
+    if apply:
+        st.pt = moved
     return removed
 
 
-def _marker_through_rows(blocks, old_rows, new_rows, py, px):
+def _marker_through_rows(blocks, old_rows, new_rows, py, px, stay=False):
     """Where the marker at (@py, @px) of @old_rows stands in @new_rows: the rows
     are matched by their identity and bytes (@blocks, a diff of the two row
     lists), so a row that kept its text takes the marker with it; in the run of
@@ -1555,7 +1577,7 @@ def _marker_through_rows(blocks, old_rows, new_rows, py, px):
             if j1 < len(new_rows):
                 return (j1, 0), True
             return (len(new_rows) - 1, len(new_rows[-1].data)), True
-        to, gone = _marker_through(old_run, new_run, off)
+        to, gone = _marker_through(old_run, new_run, off, stay)
         row, col = _offset_point(new_rows[j1:j2], new_starts, to)
         return (j1 + row, col), gone
     return (py, px), False
@@ -2769,7 +2791,7 @@ def _undo(st):
     live_marks = (st.mb, st.me)
     step.marks_at_undo = live_marks
     _restore(st, step.before)
-    step.mk_redo = _follow_markers(st, live_rows, st.rows)
+    step.mk_redo = _follow_markers(st, live_rows, st.rows, stay=not step.line_record)
     _bring_markers_back(st, step.mk_undo)
     st.save_known = False
     if step.undo_cursor is not None:
@@ -2887,7 +2909,7 @@ def _redo(st):
     live_marks = (st.mb, st.me)
     step.marks_at_redo = live_marks
     _restore(st, step.after)
-    step.mk_undo = _follow_markers(st, live_rows, st.rows)
+    step.mk_undo = _follow_markers(st, live_rows, st.rows, stay=not step.line_record)
     _bring_markers_back(st, step.mk_redo)
     if step.redo_keeps_cursor:
         _keep_cursor(st, where)
