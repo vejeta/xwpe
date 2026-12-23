@@ -4221,7 +4221,7 @@ def test_a_source_gone_from_the_disk_is_said_under_gdb(tmp_path, cols):
                          START_TIMEOUT_S), \
             _wait_failed(w, "the stop in a source gone from the disk should "
                          "say so")
-        assert "p.c" in _screen(w), \
+        assert _wait_for(w, lambda: "p.c" in _screen(w), START_TIMEOUT_S), \
             _wait_failed(w, "the box should end with the file's name")
         assert _children(w, "gdb"), "gdb should still run the session"
 
