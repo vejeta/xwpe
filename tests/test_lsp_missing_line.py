@@ -34,7 +34,6 @@ def _screen(w):
     return "\n".join(w.display())
 
 
-# @scenario SC-lsp-missing
 @pytest.mark.parametrize("cols", [80, 120])
 @pytest.mark.parametrize("name,seed,end", MISSING)
 def test_a_missing_language_server_line_is_whole_at_80_columns(
