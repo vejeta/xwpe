@@ -5187,7 +5187,7 @@ void e_paint_after_close_box(void)
  if (WpeEditor == NULL || WpeEditor->mxedt < 1)
   return;
  top = WpeEditor->f[WpeEditor->mxedt];
- if (top == NULL || !DTMD_ISTEXT(top->dtmd))
+ if (top == NULL || !e_window_is_text(top))
  {
   e_refresh();
   return;
