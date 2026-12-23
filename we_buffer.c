@@ -2302,6 +2302,9 @@ static void buffer_undo_bound_keep(BUFFER *b, const Undo *rec)
 /* Link a record that must be kept: on the list the replay names, MORE
    inside an open step, the redo list cleared by a fresh record, the undo
    list bounded by the user's number of undo steps. */
+static int buffer_paste_joins(const BUFFER *b, const Undo *rec);
+static int buffer_paste_join_rec(BUFFER *b, Undo *p, Undo *r);
+
 static void buffer_record_link(BUFFER *b, Undo *rec)
 {
  b->text_serial++;          /* a token handed out before is stale */
@@ -2401,6 +2404,8 @@ Undo *e_buffer_record_push(BUFFER *b, Undo *rec)
   e_buffer_record_free(rec);
   return(NULL);
  }
+ if (buffer_paste_joins(b, rec) && buffer_paste_join_rec(b, b->ud, rec))
+  return(NULL);
  buffer_record_link(b, rec);
  buffer_record_trace(b, rec);
  return(rec);
@@ -3139,11 +3144,16 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
  {
   /* the rows this record leaves: a replay finds out whether they are still
      there, so it never puts its old rows over other text */
-  m->rec->rows_now = buffer_sum_rows(&b->bf[y], n_ins);
-  m->rec->flags |= E_UNDO_SUMMED;
-  buffer_record_link(b, m->rec);
-  buffer_line_record_trace(b, m->rec);
-  m->rec = NULL;
+  if (buffer_paste_joins(b, m->rec) && buffer_paste_join_rec(b, b->ud, m->rec))
+   m->rec = NULL;
+  else
+  {
+   m->rec->rows_now = buffer_sum_rows(&b->bf[y], n_ins);
+   m->rec->flags |= E_UNDO_SUMMED;
+   buffer_record_link(b, m->rec);
+   buffer_line_record_trace(b, m->rec);
+   m->rec = NULL;
+  }
  }
  else
   b->text_serial++;   /* a change no record names: a token handed out before is stale */
@@ -5965,6 +5975,7 @@ int e_buffer_txn_commit(WpeBufferTxn *t)
  for (i = 0; i < t->nsp; i++)
  {
   WpeBufferTxnSplice *sp = &t->sp[i];
+  Undo *top = sp->b->ud;
   int recorded = (sp->kind == E_BUFFER_ITEM_SPLICE && !sp->detach && sp->m.rec != NULL);
   const int *brp = buffer_brp(sp->b);
   int had_below = (brp != NULL && sp->kind != E_BUFFER_ITEM_REWRITE && brp_has(brp, sp->y + sp->n_del));
@@ -5972,7 +5983,9 @@ int e_buffer_txn_commit(WpeBufferTxn *t)
   Undo *inverse = (sp->kind == E_BUFFER_ITEM_REPLAY) ? sp->m.rec : NULL;   /* a replay names the row in its inverse */
 
   buffer_txn_commit_one(t, sp);
-  sp->linked = recorded ? sp->b->ud : inverse;
+  /* a record that joined a paste's is not a record of its own: the paste's
+     one names no row below this item */
+  sp->linked = recorded ? (sp->b->ud != top ? sp->b->ud : NULL) : inverse;
   brp = buffer_brp(sp->b);
   sp->below_taken = (had_below && brp != NULL && !brp_has(brp, sp->y + (sp->m.need_canon ? 1 : sp->n_ins)));
  }
@@ -7271,11 +7284,132 @@ static int buffer_rows_record_close(BUFFER *b, Undo *rec)
  if (rec->change != 0)                  /* the carry of its replay covers the trimmed rows */
   buffer_change_markers_misplaced(b, rec);
  buffer_change_brk_kept_drop(b, rec);
+ if (buffer_paste_joins(b, rec) && buffer_paste_join_rec(b, b->ud, rec))
+  return(E_BUFFER_CHANGE_KEPT);
  rec->rows_now = buffer_sum_rows(&b->bf[rec->span], rec->n_new);
  rec->flags |= E_UNDO_SUMMED;
  buffer_record_link(b, rec);
  buffer_line_record_trace(b, rec);
  return(E_BUFFER_CHANGE_KEPT);
+}
+
+/* Is the record just made the next key of a paste that already has a record
+   in this step, touching the rows that record left?  Then it grows that one. */
+static int buffer_paste_joins(const BUFFER *b, const Undo *rec)
+{
+ const Undo *p = b->ud;
+
+ if (!b->paste_join || b->shell || b->replaying != E_BUFFER_REPLAY_NONE ||
+     b->step_depth <= 0 || b->step_pushed < 1 || p == NULL)
+  return(0);
+ if (p->type != E_UNDO_LINES || rec->type != E_UNDO_LINES ||
+     (p->change != 'a' && p->change != 0) || (rec->change != 'a' && rec->change != 0))
+  return(0);
+ if ((p->flags | rec->flags) & (E_UNDO_REDO_VIEW | E_UNDO_CURSOR_VIEW))
+  return(0);
+ return(rec->span >= p->span && rec->span <= p->span + p->n_new);
+}
+
+/* Room for the rows and breakpoint rows @r adds to @p. */
+static int buffer_paste_room(Undo *p, int rows, int brks)
+{
+ STRING *old;
+ int *brk;
+
+ if (rows > 0)
+ {
+  if ((old = realloc(p->old, (size_t)(p->n_old + rows) * sizeof(STRING))) == NULL)
+   return(0);
+  p->old = old;
+ }
+ if (brks > 0)
+ {
+  if ((brk = realloc(p->brk, (size_t)(p->nbrk + brks) * sizeof(int))) == NULL)
+   return(0);
+  p->brk = brk;
+ }
+ return(1);
+}
+
+/* Take the record @r of the next pasted key into the paste's record @p: the
+   rows @r found that @p made itself are dropped, the rows below @p's span
+   are kept, the counts grow.  A paste so costs its rows, not a record and a
+   row copy for every letter.  Return: 1 when @r is gone into @p, else 0
+   (nothing changed). */
+static int buffer_paste_join_rec(BUFFER *b, Undo *p, Undo *r)
+{
+ int i, was = r->n_old, inside = p->span + p->n_new - r->span;
+ int kept, tail, add = 0;
+
+ if (inside > was)
+  inside = was;
+ kept = was - inside;
+ for (i = 0; i < r->nbrk; i++)
+  if (r->brk[i] >= inside)
+   add++;
+ if (!buffer_paste_room(p, kept, add))
+  return(0);
+ memcpy(p->old + p->n_old, r->old + inside, (size_t)kept * sizeof(STRING));
+ for (i = 0; i < r->nbrk; i++)
+  if (r->brk[i] >= inside)
+   p->brk[p->nbrk++] = p->n_old + r->brk[i] - inside;
+ p->n_old += kept;
+ r->n_old = inside;
+ tail = p->span + p->n_new - (r->span + was);
+ if (tail < 0)
+  tail = 0;
+ p->n_new = r->span - p->span + r->n_new + tail;
+ if (p->change == 'a' && r->change == 'a')
+ {
+  p->n_in += r->n_in;
+  p->n_out += r->n_out;
+  p->end_fwd = r->end_fwd;
+  memcpy(p->blk_left, r->blk_left, sizeof(p->blk_left));
+ }
+ else
+ {
+  /* a line break among the letters: the record goes back as plain rows,
+     the cursor and block it saw before the paste */
+  p->change = 0;
+  p->flags &= ~E_UNDO_BLOCK_KEPT;
+ }
+ p->flags |= E_UNDO_JOINED;
+ p->flags &= ~E_UNDO_SUMMED;
+ b->text_serial++;
+ e_buffer_record_free(r);
+ return(1);
+}
+
+/* The sum a joined paste record owes, taken once. */
+static void buffer_paste_seal(BUFFER *b)
+{
+ Undo *p = b->ud;
+
+ if (p == NULL || !(p->flags & E_UNDO_JOINED))
+  return;
+ p->flags &= ~E_UNDO_JOINED;
+ if (p->span < 0 || p->n_new < 0 || p->span + p->n_new > b->mxlines)
+  return;
+ p->rows_now = buffer_sum_rows(&b->bf[p->span], p->n_new);
+ p->flags |= E_UNDO_SUMMED;
+}
+
+/**
+ * e_buffer_paste_join - A paste streams into @b (@on), or it is over.
+ * @b: the buffer; @on: 1 while keys of a paste come, 0 at its end.
+ *
+ * While on, the record each pasted key makes in the paste's one step grows the
+ * paste's first record, so one paste of a megabyte keeps its rows once and not
+ * a record for every letter.  Turning it off takes the sum of the rows the
+ * record left, which Ctrl-U checks before it gives them back.
+ */
+void e_buffer_paste_join(BUFFER *b, int on)
+{
+ if (b == NULL)
+  return;
+ if (!on)
+  buffer_paste_seal(b);
+ b->paste_join = on;
 }
 
 /* The outermost bracket ends: count the rows the change left, check the
@@ -8759,8 +8893,9 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
 
  if (*list == NULL)
   return(E_BUFFER_NOTHING);
+ buffer_paste_seal(b);
  b->replay_moved = 0;
- view = ((*list)->flags & E_UNDO_REDO_VIEW) != 0;
+ view =((*list)->flags & E_UNDO_REDO_VIEW) != 0;
  view_at = (*list)->redo_at;
  cursor_view = ((*list)->flags & E_UNDO_CURSOR_VIEW) != 0;
  cursor_before = (*list)->undo_at;

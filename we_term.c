@@ -3485,7 +3485,14 @@ static int e_t_read_turn(int mode, WpeKeyDecEvent *ev)
    fed_waiting = e_t_feed_token(E_T_READ_NO_WAIT);
    s_t_looking = 0;
    if (fed_waiting != E_T_FED_NONE)
+   {
+    if (e_t_paste_pace_asks(mode, E_T_PASTE_PACE_EVERY))
+    {
+     e_t_given_event(ev, WPE_TOP_CHANGED);
+     return(1);
+    }
     continue;
+   }
    wpe_keydec_expire(&s_t_keydec, e_t_clock());
   }
   if (wpe_keydec_take(&s_t_keydec, ev))

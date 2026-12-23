@@ -124,6 +124,36 @@ def test_a_paste_goes_in_as_before_over_a_selection_and_in_overwrite_mode(tmp_pa
     assert saved == [want for (_s, _k, _t, want) in PASTE_PLACES]
 
 
+PASTE_MIDDLE_SEED = "first line\nsecond line\nthird line\n"
+
+
+def test_a_paste_is_undone_and_redone_byte_for_byte_in_each_place_and_shape(tmp_path):
+    """The paste's keys are one record, so Ctrl-U gives the file back as it
+    was and Ctrl-R as the paste left it, whatever the text and wherever it
+    went in: the middle of a text, over a selection, in overwrite mode."""
+    cases = [(PASTE_MIDDLE_SEED, [DOWN, HOME, ESC + "[C"], text) for text in PASTE_SHAPES]
+    cases += [(seed, keys, text) for (seed, keys, text, _want) in PASTE_PLACES]
+    wrong = []
+    for i, (seed, keys, text) in enumerate(cases):
+        folder = tmp_path / ("case%d" % i)
+        folder.mkdir()
+        with WpeSession(str(folder), seed, filename="t.txt") as s:
+            for key in keys:
+                s.key(key, delay=0.3)
+            s.key(PASTE_BEG + text + PASTE_END, delay=1.0)
+            s.save()
+            pasted = s.text()
+            s.key(CTRL_U, delay=0.8)
+            s.save()
+            undone = s.text()
+            s.key(CTRL_R, delay=0.8)
+            s.save()
+            redone = s.text()
+        if undone != seed or redone != pasted:
+            wrong.append((i, undone, redone))
+    assert not wrong, "Ctrl-U or Ctrl-R gave other bytes: %r" % wrong[:2]
+
+
 # A C file indents a new line by itself and a Tab aligns it; text pasted into
 # it goes in as it is, with no second indent on top of its own.
 PASTE_C_SHAPES = [

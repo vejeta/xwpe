@@ -2798,7 +2798,7 @@ def _returning_waits(source):
 # Limits: a needle built at run time; a key typed by another function than the
 # one that waited (a callback handed to a helper); a function of the tree
 # called by a name that another function shares.
-KEY_METHODS = ("burst", "key", "paste")
+KEY_METHODS = ("burst", "key", "paste", "paste_all")
 # A question's name may hold spaces ("error box"), so the names are `.+`.
 OPEN_LINE = re.compile(r"changeset n=|box .+? open\b")
 SETTLE_LINE = re.compile(r"changeset review settled|box .+ settled|ask .+ dropped=")

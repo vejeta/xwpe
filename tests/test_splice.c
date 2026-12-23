@@ -4551,6 +4551,75 @@ static void case_a_change_record_keeps_only_the_rows_that_changed(void)
  fixture_free();
 }
 
+/* The keys of one paste, each its own change in one step, grow the record of
+   the first key instead of keeping a record and a copy of the row for each:
+   one record after forty letters and a line break, Undo and Redo give the
+   rows back as they were and as the paste left them. */
+static void case_the_keys_of_a_paste_grow_one_record(void)
+{
+ const char *seed[] = {"L0", "L1", "L2"};
+ const char *letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN";
+ char row[64], before[4096], pasted[4096];
+ const char *one[1], *two[2] = {"L1abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", "x"};
+ int i;
+
+ fixture_spec(seed, 3);
+ snprintf(before, sizeof before, "%s", rows_of());
+ e_buffer_step_begin(&buf);
+ e_buffer_paste_join(&buf, 1);
+ for (i = 0; i < 40; i++)
+ {
+  snprintf(row, sizeof row, "L1%.*s", i + 1, letters);
+  one[0] = row;
+  chk("33 a pasted letter", make_change(1, 2 + i, 0, 1, 'a', 1, one, 1), E_BUFFER_CHANGE_KEPT);
+ }
+ chk("33 a pasted line break", make_change(1, 42, 0, 1, 'a', 1, two, 2), E_BUFFER_CHANGE_KEPT);
+ one[0] = "xyz";
+ chk("33 letters after it", make_change(2, 1, 0, 1, 'a', 1, one, 1), E_BUFFER_CHANGE_KEPT);
+ e_buffer_step_end(&buf);
+ e_buffer_paste_join(&buf, 0);
+ chk("33 one record for the whole paste", list_len(buf.ud), 1);
+ chk("33 it kept the one row the paste found", buf.ud->n_old, 1);
+ chk("33 and counts the two rows it left", buf.ud->n_new, 2);
+ chk("33 with its sum", (buf.ud->flags & E_UNDO_SUMMED) != 0, 1);
+ snprintf(pasted, sizeof pasted, "%s", rows_of());
+ chk("33 Undo", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk_str("33 gives the rows back as they were", rows_of(), before);
+ chk("33 Redo", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ chk_str("33 gives the paste back", rows_of(), pasted);
+ chk("33 and Undo again", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk_str("33 as it was", rows_of(), before);
+ fixture_free();
+}
+
+/* A pasted letter into a wrapped line moves the letters of the rows below
+   it: those rows are text the paste found, so its record keeps them. */
+static void case_a_paste_into_a_wrapped_line_keeps_the_rows_below(void)
+{
+ const char *seed[] = {"AAAA~", "BBBB~", "CCCC", "L3"};
+ const char *first[] = {"AXAA~"};
+ const char *second[] = {"AXYA~", "AABB~", "BC~"};
+ char before[4096], pasted[4096];
+
+ fixture_spec(seed, 4);
+ snprintf(before, sizeof before, "%s", rows_of());
+ e_buffer_step_begin(&buf);
+ e_buffer_paste_join(&buf, 1);
+ chk("35 a first letter", make_change(0, 1, 0, 1, 'a', 1, first, 1), E_BUFFER_CHANGE_KEPT);
+ chk("35 a second letter that moves the rows below",
+     make_change(0, 2, 0, 1, 'a', 2, second, 3), E_BUFFER_CHANGE_KEPT);
+ e_buffer_step_end(&buf);
+ e_buffer_paste_join(&buf, 0);
+ chk("35 one record", list_len(buf.ud), 1);
+ chk("35 which kept the two rows it found", buf.ud->n_old, 2);
+ snprintf(pasted, sizeof pasted, "%s", rows_of());
+ chk("35 Undo", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk_str("35 gives the rows back as they were", rows_of(), before);
+ chk("35 Redo", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ chk_str("35 gives the paste back", rows_of(), pasted);
+ fixture_free();
+}
+
 /* An Undo that would put old rows over rows its record did not leave gives
    back text that never was: it is refused, the Undo list is cut there (the
    older steps sit on the same moved rows), the Redo list stays. */
@@ -4781,6 +4850,8 @@ int main(void)
  case_a_refused_change_that_opened_a_row_leaves_no_record();
  case_a_change_that_cuts_its_head_keeps_its_places();
  case_a_change_record_keeps_only_the_rows_that_changed();
+ case_the_keys_of_a_paste_grow_one_record();
+ case_a_paste_into_a_wrapped_line_keeps_the_rows_below();
  case_a_replay_on_rows_that_moved_is_refused_and_cuts_the_list();
  case_a_change_record_carries_a_mark_by_its_bytes();
  case_the_inverse_of_a_change_record_swaps_its_bytes_and_keeps_its_sum();

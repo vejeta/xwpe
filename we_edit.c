@@ -2227,6 +2227,24 @@ static BUFFER *e_paste_open_buffer = NULL;
 static ECNT *e_paste_open_cn = NULL;
 static BUFFER *e_paste_token_buffer = NULL;
 static WpeStepToken e_paste_token;
+/* The buffer whose records the paste's keys grow into one, and its desk. */
+static BUFFER *e_paste_join_buffer = NULL;
+static ECNT *e_paste_join_cn = NULL;
+
+/**
+ * e_paste_join_off - The paste is over or was cut: its keys' records stop
+ * growing one, and the record takes its sum.
+ *
+ * Nothing is done when the window was closed meanwhile.
+ */
+static void e_paste_join_off(void)
+{
+ BUFFER *b = e_paste_join_buffer;
+
+ e_paste_join_buffer = NULL;
+ if (e_paste_window_of(e_paste_join_cn, b) != NULL)
+  e_buffer_paste_join(b, 0);
+}
 
 /**
  * e_paste_step_close - Close the step a pasted key opened, and keep its token
@@ -2262,6 +2280,13 @@ static void e_paste_step_open(ECNT *e, FENSTER *f)
   e_buffer_step_begin(b);
  e_paste_open_buffer = b;
  e_paste_open_cn = e;
+ if (e_paste_join_buffer != b)
+ {
+  e_paste_join_off();
+  e_buffer_paste_join(b, 1);
+  e_paste_join_buffer = b;
+  e_paste_join_cn = e;
+ }
 }
 
 /**
@@ -2274,6 +2299,7 @@ static void e_paste_step_open(ECNT *e, FENSTER *f)
 static void e_paste_ended(void)
 {
  e_paste_step_close();
+ e_paste_join_off();
  e_paste_token_buffer = NULL;
  wpe_paint_at_turn(e_paste_paint_owed, NULL, "the paint a paste owes");
 }
@@ -3024,7 +3050,10 @@ int e_eingabe(ECNT *e)
   e_paste_pace_paint();           /* a paste's text, shown as it comes */
   e_paste_step_close();            /* the key before this one is done with its step */
   if (!e_paste_text_streams() && !e_t_paste_decoding())
+  {
+   e_paste_join_off();
    e_paste_token_buffer = NULL;   /* no paste streams: the next one is a new step */
+  }
   wpe_paint_turn();
   wpe_test_deaf_wait();           /* test seam: a loop that never polls the end request */
   if (e->mxedt >= 1)

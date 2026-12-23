@@ -300,6 +300,8 @@ typedef struct BFF {
  int covered;          /* cover depth: splices inside record nothing */
  int step_depth;       /* step depth: records inside are one Ctrl-U */
  int step_pushed;      /* records pushed in the open step */
+ int paste_join;       /* a paste streams into this buffer: each key's record joins the
+                          paste's one (e_buffer_paste_join) */
  int step_refused;     /* the open step's first change was refused for want of memory:
                           every other change of the step is refused too */
  int undo_steps;       /* actions on ud: the bound cuts when one more comes */

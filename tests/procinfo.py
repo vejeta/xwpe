@@ -167,7 +167,18 @@ def run_state(pid):
     return state[:1]
 
 
-START_FIELD = 19        # the start time's index among the fields _proc_stat_fields returns
+def resident_kb(pid):
+    """The resident memory of pid in kB, or None once pid is gone.
+
+    A test needs it to say how much memory the editor holds after a big
+    change: ps(1) gives the same figure the kernel keeps for it."""
+    text = _ps_field(pid, "rss")
+    if not text:
+        return None
+    return int(text)
+
+
+START_FIELD = 19       # the start time's index among the fields _proc_stat_fields returns
 
 
 def start_ticks(pid):

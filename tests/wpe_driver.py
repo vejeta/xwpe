@@ -168,6 +168,8 @@ PASTE_CHUNK = 256
 PASTE_STALL_S = 2.0
 PASTE_TIMEOUT_S = 120
 PASTE_POLL_S = 0.05
+PASTE_ALL_BLOCK = 16384
+PASTE_ALL_TIMEOUT_S = 3000    # a paste of 10 MB takes the editor close to an hour
 # Lines of a paste, and their length with the Enter that ends each.  Twice
 # what a pty buffers on Linux and the BSDs (about 20 KB), so a key the
 # editor drops instead of waiting for the program cannot hide.
@@ -2320,6 +2322,36 @@ class WpeSession(procinfo.ChildAsker):
         if not told:
             when_stalled()
         return done
+
+    def paste_all(self, text):
+        """Type ``text`` as one write as fast as the editor takes it, reading
+        and dropping what it paints meanwhile so it never blocks on its
+        output.  For a paste of megabytes, which ``paste`` (a chunk every
+        poll, the screen kept) would take an hour to write.  The screen the
+        session keeps is not updated: follow it with a key that repaints, or
+        a save."""
+        data = typed_bytes(text, self.typing_codec)
+        done = 0
+        os.set_blocking(self.input_fd, False)
+        deadline = time.time() + PASTE_ALL_TIMEOUT_S * WAIT_SCALE
+        try:
+            while done < len(data) and time.time() < deadline:
+                readable, writable, _ = select.select(
+                    [self.master_fd], [self.input_fd], [], PASTE_POLL_S)
+                if readable:
+                    try:
+                        os.read(self.master_fd, PASTE_ALL_BLOCK)
+                    except BlockingIOError:
+                        pass
+                if writable:
+                    try:
+                        done += os.write(self.input_fd,
+                                         data[done:done + PASTE_ALL_BLOCK])
+                    except BlockingIOError:
+                        pass
+        finally:
+            os.set_blocking(self.input_fd, True)
+        assert done == len(data), "the editor took %d of %d bytes" % (done, len(data))
 
     def resize(self, cols, rows, delay=0.6):
         """Resize the terminal: set the pty window size (the kernel sends

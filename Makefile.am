@@ -3793,6 +3793,7 @@ EXTRA_DIST = \
   tests/test_other_child_signals.py \
   tests/test_overwrite_question.py \
   tests/test_paste_crlf.py \
+  tests/test_paste_memory.py \
   tests/test_path_cuts.py \
   tests/test_path_debugger.py \
   tests/test_path_length.py \

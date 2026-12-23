@@ -64,7 +64,9 @@
 #define E_UNDO_CURSOR_VIEW      16   /* an Undo of this step ends with the cursor at undo_at and a
                                         Redo with it at redo_at; the block comes from the step */
 #define E_UNDO_SUMMED           32   /* rows_now holds the sum of the rows the record left */
-#define E_UNDO_BLOCK_KEPT       64   /* a, e and blk_left hold the block before and after the
+#define E_UNDO_JOINED          128   /* a paste's record that grew key by key: its sum is
+                                        taken when the paste ends or a replay needs it */
+#define E_UNDO_BLOCK_KEPT       64  /* a, e and blk_left hold the block before and after the
                                         change: a replay that finds the block as the change
                                         left it gives back the block as it found it */
 
@@ -414,6 +416,7 @@ typedef struct WpeStepToken {
 } WpeStepToken;
 void   e_buffer_step_token(BUFFER *b, WpeStepToken *t);   /* right after e_buffer_step_end */
 int    e_buffer_step_resume(BUFFER *b, const WpeStepToken *t);
+void   e_buffer_paste_join(BUFFER *b, int on);   /* a paste streams in: its keys' records grow one */
 /* What e_buffer_step_later_begin tells its caller. */
 #define E_BUFFER_STEP_REFUSED  0  /* the text changed since the token: no step is open */
 #define E_BUFFER_STEP_JOINED   1  /* the step is open again: one Ctrl-U takes back both */

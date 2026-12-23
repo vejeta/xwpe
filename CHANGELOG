@@ -210,7 +210,13 @@ Bugs fixed in 1.6.x:
   field and the assistant's prompt cannot hold a control byte: they leave it
   out and the status row says how many bytes were left out. A terminal
   without bracketed paste sends the bytes as typed keys, as before.
-  Rows: tests/test_paste_crlf.py, tests/test_ai_chat_input_paste_limit.py.
+  A big paste no longer fills the memory: it kept a copy of the row for every
+  pasted letter, so a paste of 1 MB held about 400 times that after the
+  paste and twice as much after Ctrl-U. The paste is one step that grows with
+  the text, and the editor now holds about four times the paste's size after
+  the paste, Ctrl-U and Ctrl-R (opening the same text costs five times).
+  Rows: tests/test_paste_crlf.py, tests/test_ai_chat_input_paste_limit.py,
+  tests/test_paste_memory.py.
 * When a model answered the agent in a form of tool call the editor does not
   read (`<tool_call>`, `<function=...>`, `<invoke>` and the like), or with
   nothing at all, the agent took it for the final answer and said done. It
