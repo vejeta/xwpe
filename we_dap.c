@@ -1,6 +1,7 @@
 /* we_dap.c -- DAP debug session engine.  See we_dap.h. */
 
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -204,7 +205,6 @@ struct e_dap_session {
  int           disconnect_done;/* disconnect answered, nothing left to wait */
  char          stop_reason[DAP_REASON_MAX];
  int           entry_bp_id;   /* the adapter's id of the entry function's breakpoint */
- int           marks_set_at_stop; /* a mark was set while stopped: its words are the adapter's */
  dap_pending   pending[DAP_PENDING_MAX];
  dap_bp_id    *bp_ids;       /* adapter breakpoint ids, grown as they come */
  int           bp_ids_n;
@@ -1243,8 +1243,6 @@ static void dap_dispatch_response(e_dap_session *s, struct json_object *m)
  }
  if (kind == DAP_REQ_BREAKPOINTS)
  {
-  if (s->run == DAP_RUN_STOPPED)
-   s->marks_set_at_stop = 1;
   dap_breakpoints_answered(s, p->file, p->lines, p->n, m);
   dap_pending_release(p);
   return;
@@ -1290,6 +1288,29 @@ static int dap_output_is_programs(const char *cat)
  return strcmp(cat, DAP_OUT_STDOUT) == 0 || strcmp(cat, DAP_OUT_STDERR) == 0;
 }
 
+/* The words of gdb's line for a mark it sets: "Breakpoint", its number,
+   " at 0x" and the place. */
+#define DAP_MARK_WORD     "Breakpoint "
+#define DAP_MARK_WORD_AT  " at 0x"
+
+/**
+ * dap_is_mark_word - Is @txt gdb's own line for a mark it just set?
+ * @txt: the text of an output event.
+ * Return: 1 when it is "Breakpoint N at 0x...", else 0.
+ */
+static int dap_is_mark_word(const char *txt)
+{
+ const char *p = txt + strlen(DAP_MARK_WORD);
+
+ if (strncmp(txt, DAP_MARK_WORD, strlen(DAP_MARK_WORD)))
+  return 0;
+ if (!isdigit((unsigned char)*p))
+  return 0;
+ while (isdigit((unsigned char)*p))
+  p++;
+ return strncmp(p, DAP_MARK_WORD_AT, strlen(DAP_MARK_WORD_AT)) == 0;
+}
+
 /**
  * dap_output_event - One "output" event: the program's words to the host.
  * @s: the session; @body: the event's body.
@@ -1300,10 +1321,11 @@ static int dap_output_is_programs(const char *cat)
  * program's own words go on: an adapter says its own under the same
  * categories while it starts (gdb's banner and its word for a mark it has
  * not placed yet, dlv's word for the build it began), and those stop at the
- * event that says the debuggee runs, and so does its word for a mark it sets
- * at a stop ("Breakpoint 2 at 0x...", said just after the answer to the
- * setBreakpoints that caused it, while the program is stopped and prints
- * nothing).  An adapter with a pty for the program
+ * event that says the debuggee runs.  So does its one line for a mark it
+ * sets at a stop ("Breakpoint 2 at 0x...: file p.rs, line 8.", said just
+ * after the answer to the setBreakpoints that caused it): it is told by its
+ * shape while the program is stopped, and the program's own words, late or
+ * not, still go on.  An adapter with a pty for the program
  * (dlv) sends the program's own words there instead, not here.
  */
 static void dap_output_event(e_dap_session *s, struct json_object *body)
@@ -1314,9 +1336,8 @@ static void dap_output_event(e_dap_session *s, struct json_object *body)
   return;
  if (!dap_output_is_programs(obj_str(body, "category")))
   return;
- if (s->marks_set_at_stop)
-  return;      /* gdb's word for the mark it set at this stop, said after its
-                  answer: the program is stopped and prints nothing */
+ if (s->run == DAP_RUN_STOPPED && dap_is_mark_word(txt))
+  return;      /* gdb's word for the mark it set at this stop */
  s->host.on_output(txt, s->host.ud);
 }
 
@@ -3364,7 +3385,6 @@ int e_dap_resume(e_dap_session *s, const char *verb)
   return -1;
  s->run = DAP_RUN_GOING;
  s->stop_reported = 0;
- s->marks_set_at_stop = 0;
  return 0;
 }
 
