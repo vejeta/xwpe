@@ -413,7 +413,7 @@ def test_two_editors_ended_together_lose_no_text_when_every_name_is_taken(tmp_pa
     assert not [n for n in os.listdir(str(tmp_path)) if n.startswith(".xwpe-copy-")]
 
 
-# @scenario SC-editor-end-60
+# @scenario SC-editor-end-94
 def test_a_recovered_copy_a_program_changed_is_not_written_over(tmp_path):
     """a.c.ESV is brought back by wpe -r, then another program rewrites it: the
     window's next end writes its text under a name of its own and leaves the

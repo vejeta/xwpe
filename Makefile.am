@@ -2708,6 +2708,8 @@ EXTRA_DIST = \
   tests/test_editor_end_evidence.py \
   tests/test_editor_end.py \
   tests/x11/test_editor_end_evidence.py \
+  tests/x11/test_close_request.py \
+  tests/wayland/test_close_request.py \
   tests/x11/test_editor_end.py \
   tests/test_dialog_focus.py \
   tests/test_editor_end_changed.py \
