@@ -1231,6 +1231,95 @@ static void test_bars(void)
 	}
 }
 
+/** The Alt-letter codes, A to Z: what a fixed entry's click sends when its
+    highlighted letter is a mnemonic. */
+static const int alt_letter_codes[26] = {
+	AltA, AltB, AltC, AltD, AltE, AltF, AltG, AltH, AltI, AltJ, AltK, AltL, AltM,
+	AltN, AltO, AltP, AltQ, AltR, AltS, AltT, AltU, AltV, AltW, AltX, AltY, AltZ
+};
+
+/** The letter an Alt-letter code is, or 0 for any other code. */
+static int alt_letter_of(int code)
+{
+	int i;
+
+	for (i = 0; i < 26; i++)
+		if (alt_letter_codes[i] == code)
+			return 'A' + i;
+	return 0;
+}
+
+/** The row a bar names and sends for a click of @code in @style, or NULL. */
+static const WpeBinding *bar_row_of(int code, int style)
+{
+	size_t i, n;
+	const WpeBinding *t = wpe_binding_table(&n);
+
+	for (i = 0; i < n; i++)
+		if ((t[i].flags & WPE_ROW_BAR) && t[i].code == code &&
+		    (t[i].styles & WPE_STYLE_BIT(style)))
+			return &t[i];
+	return NULL;
+}
+
+/** Does a key that a user can press, spelled @name on a bar, do @action in @style? */
+static int pressed_key_does(const char *name, int len, unsigned action, int style)
+{
+	size_t i, n;
+	const WpeBinding *t = wpe_binding_table(&n);
+	char buf[64];
+
+	for (i = 0; i < n; i++) {
+		if (t[i].action != action || (t[i].flags & WPE_ROW_HIDDEN) ||
+		    !(t[i].styles & WPE_STYLE_BIT(style)))
+			continue;
+		wpe_binding_row_name(&t[i], WPE_NAME_BAR, buf, sizeof buf);
+		if ((int)strlen(buf) == len && strncmp(buf, name, (size_t)len) == 0)
+			return 1;
+	}
+	return 0;
+}
+
+/** What a bar entry says against what the key does, for every bar in both
+    styles.  An entry made from an action reads "<key> <words>": the key it
+    names must be a key a user can press that does the action a click sends,
+    so a label cannot name a key that does something else.  A fixed entry
+    that highlights one letter is a mnemonic: the letter must be the Alt
+    letter its click sends. */
+static void test_bar_labels_name_what_the_key_does(void)
+{
+	size_t b;
+	int i, style;
+
+	for (style = 0; style < WPE_STYLE_COUNT; style++) {
+		e_bars_use_style(style);
+		for (b = 0; b < sizeof(bars) / sizeof(bars[0]); b++) {
+			int n = bars[b].n[style];
+
+			for (i = 0; i < n; i++) {
+				const WOPT *w = &bars[b].bar[i];
+				const WpeBinding *row;
+				int letter = alt_letter_of(w->as);
+
+				row = bar_row_of(w->as, style);
+				if (row && w->s == 0 && w->n > 0 && w->t[w->n] == ' ') {
+					if (!pressed_key_does(w->t, w->n, row->action, style)) {
+						printf("FAIL: bar %s style %d entry %d \"%s\": the key it names does not do what a click on it does\n",
+						       bars[b].name, style, i, w->t);
+						fails++;
+					}
+				} else if (w->n == 1 && letter) {
+					if (toupper((unsigned char)w->t[w->s]) != letter) {
+						printf("FAIL: bar %s style %d entry %d \"%s\": highlights '%c', a click sends Alt-%c\n",
+						       bars[b].name, style, i, w->t, w->t[w->s], letter);
+						fails++;
+					}
+				}
+			}
+		}
+	}
+}
+
 /* The bars are laid out for the grid in use, which starts at 80 columns. */
 /* The names a language server's bar entry takes: the labels of the editor's
    own server table (e_lsp_servers in we_debug.c), read from the source so a
@@ -1559,6 +1648,7 @@ int main(void)
 	test_modern_table();
 	test_delivery();
 	test_bars();
+	test_bar_labels_name_what_the_key_does();
 	test_bars_fit();
 	test_short_name_has_no_cut_mark();
 	test_table_rules();
