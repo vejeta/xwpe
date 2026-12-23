@@ -695,9 +695,12 @@ printf '#include "config.h"\n#include <fcntl.h>\n#undef O_PATH\n' > "$WORK/no-o-
 # warning flags of make): a call a system declares only under the build's own flags (fdatasync on macOS)
 # is then declared here too.  Run by hand, with no MAINT_FLAGS, the row keeps its plain line.
 compiles_without_o_path() { # source, output file
-	# shellcheck disable=SC2086
-	test_cc -fsyntax-only ${MAINT_FLAGS:-} -Werror=implicit-function-declaration -include "$WORK/no-o-path.h" \
-		-I"$SRCDIR" -I"$BUILDDIR" $INCFLAGS "$1" > "$2" 2>&1
+	cop_src=$1
+	cop_out=$2
+	# The flags carry the quotes make wrote (-DLIBRARY_DIR=\"...\"): the shell reads them once more.
+	eval "set -- ${MAINT_FLAGS:-}"
+	test_cc -fsyntax-only "$@" -Werror=implicit-function-declaration -include "$WORK/no-o-path.h" \
+		-I"$SRCDIR" -I"$BUILDDIR" $INCFLAGS "$cop_src" > "$cop_out" 2>&1
 }
 printf '#include "we_pin.h"\nint f(void) { return wpe_pin_no_such_call(0); }\n' > "$WORK/pin-canary.c"
 # The unit tests are built there too, by make check: one that names the macro
