@@ -1416,6 +1416,23 @@ typedef struct
 } EBeautyPlan;
 
 /**
+ * e_mk_beauty_place - Put the user's block and cursor on the copy, at the end
+ * of the pieces, before the copy is committed.
+ * @b: the copy; @plan: what the user's window held before Beautify began.
+ *
+ * What the user gets: the record of the step carries the block and the cursor
+ * the user had, so Undo and Redo of a Beautify bring back the block that was
+ * marked, and deleting it afterwards takes only the text the user marked.
+ */
+static void e_mk_beauty_place(BUFFER *b, const EBeautyPlan *plan)
+{
+ POINT sa = plan->sa, se = plan->se;
+
+ e_buffer_block_set(b, &sa, &se);
+ e_buffer_cursor_set(b, plan->sb.y, plan->sb.x);
+}
+
+/**
  * e_mk_beauty_pieces - Lay out the lines of the copy @b of the text as
  * Beautify asks (the plan: @sw the scope and the tabs, @ndif the columns of
  * an indent).
@@ -1618,6 +1635,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
      FREE(tstr);  FREE(bstr);  FREE(nvek.indent);
      FREE(ifvekb);  FREE(ifvekr);
      FREE(vkcs);  FREE(vkcb);
+     e_mk_beauty_place(b, plan_);
      return;                    /* what was laid out so far is the answer, as it always was */
     }
     n -= ndif;
@@ -1697,6 +1715,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  FREE(nvek.indent);  FREE(tstr);  FREE(bstr);
  FREE(ifvekb);  FREE(ifvekr);
  FREE(vkcs);  FREE(vkcb);
+ e_mk_beauty_place(b, plan_);
 }
 
 /**

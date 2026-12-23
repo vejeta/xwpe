@@ -121,6 +121,25 @@ def test_esc_stops_beautify_and_the_text_is_as_it_was(tmp_path):
         assert s.saved_text(lands=False) == SEED, "the text is as it was"
 
 
+def test_the_block_is_as_marked_after_undo_and_redo_of_a_beautify(tmp_path):
+    """The block ends inside a row that Beautify indents: after Undo and Redo it still ends
+    where the user marked it, and deleting it takes only what was marked."""
+    fifo, trace, session = _session(tmp_path, PLAIN)
+    with session as s:
+        s.key(DOWN)
+        s.key(CTRL_K, "b", delay=0.3)                 # the block starts at row 1, column 0
+        s.key(DOWN, "\033[C", "\033[C", "\033[C")    # and ends at row 2, column 3
+        s.key(CTRL_K, "k", delay=0.3)
+        s.key("\033[A", "\033[A")                     # the cursor back on row 0
+        _hold_both(s, fifo, trace, esc=False)
+        s.key(CTRL_U, delay=0.8)                      # Undo: the plain text
+        s.key(CTRL_R, delay=0.8)                      # Redo: Beautify again
+        s.key(CTRL_K, "y", delay=0.6)                 # delete the block
+        rows = BEAUTIFIED.split("\n")
+        want = "\n".join([rows[0], rows[2][3:]] + rows[3:])
+        assert s.saved_text() == want, "the block ends where the user marked it"
+
+
 EXTRA_CLOSE = "int f()\n{\nint a;\n}\n}\nint g()\n{\nreturn 0;\n}\n"
 EXTRA_CLOSE_DONE = 'int f()\n{\n   int a;\n}\n}\nint g()\n{\nreturn 0;\n}\n'
 
