@@ -336,6 +336,11 @@ _rule("eol_toggle_marks_modified", SOURCE_MANUAL, EDITOR + " Line breaks",
       "File > Line Breaks gives the file the other style and counts as one "
       "changed line, so the window shows the modified star at once; it is not "
       "an undo step.", (F_EOL, F_SAVE, F_STEPS))
+_rule("eol_fold_break_cr", SOURCE_CODE, "we_lineend.c:1223-1245",
+      "Giving a file CR LF breaks drops the CR a line keeps right before its "
+      "break, so Save writes one CR per break and not two; a CR inside a line, "
+      "or at the end of a row that wraps into the next, is text and stays.",
+      (F_TEXT,))
 _rule("find_mark_at_rest", SOURCE_CODE, "we_block.c e_rep_search_past_hit; we_wind.c:4401",
       "The find hit is marked only while Replace asks about it; after a key "
       "the walk has put the question away and no hit is shown.", (F_FIND,))
@@ -2876,7 +2881,20 @@ def _eol_toggle(st):
         st.eol = EOL_LF
     else:
         st.eol = EOL_CRLF
+        _fold_break_cr(st)
     st.save += SAVE_PER_LINE
+
+
+def _fold_break_cr(st):
+    """Giving a file CR LF breaks: the CR a line keeps right before its break
+    was half of the old CR LF break, and the new break supplies it (we_lineend.c
+    eol_fold_break_cr).  A CR inside a line, or at the end of a row that wraps
+    into the next, is text and stays."""
+    st.fired.append("eol_fold_break_cr")
+    for row in st.rows:
+        if row.end == HARD and row.data.endswith(b"\r"):
+            row.data = row.data[:-1]
+            st.save += 2 * SAVE_PER_LINE      # e_buffer_set_line counts a replaced line as two changes
 
 
 def _toggle_breakpoint(st):

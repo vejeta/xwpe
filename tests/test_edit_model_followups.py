@@ -739,3 +739,22 @@ def test_top_of_file_on_the_first_row_goes_to_the_first_column_in_both_styles(tm
         s.send([END])
         got = s.send([ESC + ctrl("a")]).win
     assert got.cursor == (0, 0), "the editor"
+
+
+# @scenario SC-edit-model-26
+def test_giving_a_file_crlf_breaks_drops_the_cr_its_lines_keep_before_the_break(tmp_path):
+    """Compatibility chapter, Line breaks: a file read as LF that held some CR
+    LF breaks keeps their CR at the line's end; giving it CR LF folds that CR
+    into the new break, so Save writes one CR per break, not two.  A CR inside
+    a line stays.  Keys: Alt-F B over "a", CR LF, "b", CR in the line, "c"."""
+    text = "a\r\nb\r\nx\ry\nc\n"
+    with EditSession(str(tmp_path), text, filename="t.txt") as s:
+        w = s.last.win
+        st = model.state_from_window(w)
+        st.view = w.view
+        want = model.apply(st, model.Action("eol_toggle"))
+        got = s.send(keymap.keys_for(keymap.STYLE_OLD, "eol_toggle")).win
+    assert list(got.lines) == want.lines(), "the model against the editor"
+    assert got.save == want.save, "the modified count: the editor %d, the model %d" % (got.save, want.save)
+    assert want.lines()[0][1] == b"a", "the model folds the CR of the first line"
+    assert want.lines()[2][1] == b"x\ry", "and keeps the CR inside a line"
