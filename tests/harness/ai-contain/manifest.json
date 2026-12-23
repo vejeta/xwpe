@@ -952,5 +952,6 @@
   {"id": "SC-ai-sandbox-prov-4", "requirement": "A web page reaches the model under a head naming its host", "layer": "ncurses", "test": "tests/test_ai_provenance.py::test_a_web_page_is_labelled_with_its_host", "status": "new"},
   {"id": "SC-ai-sandbox-instr-unit", "requirement": "A changed instruction file is told once, by name; the first session in a folder only records", "layer": "c-unit", "test": "test_ai_instr", "status": "new"},
   {"id": "SC-ai-sandbox-instr-1", "requirement": "The pane names a changed instruction file once before the first run of a session", "layer": "ncurses", "test": "tests/test_ai_provenance.py::test_a_changed_instruction_file_is_named_once_before_the_first_run", "status": "new"},
+  {"id": "SC-ai-sandbox-instr-2", "requirement": "An instruction file that went is told as removed, also when no instruction file is left to fold in", "layer": "ncurses", "test": "tests/test_ai_provenance.py::test_an_instruction_file_that_went_is_told_as_removed", "status": "new"},
   {"id": "SC-ai-sandbox-taint-unit", "requirement": "The facts of the rule: first source kept, host letters folded, typed text passes, a new run forgets, a full list drops no host", "layer": "c-unit", "test": "test_ai_taint", "status": "new"} ]
 }

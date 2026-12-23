@@ -91,7 +91,10 @@ static void test_a_change_is_told_once_and_the_first_session_only_records(void)
 	put("CLAUDE.md", "new\n");
 	put("AGENTS.md", NULL);
 	chk("a file that appeared and one that went are both told", wpe_ai_instr_changed(state, work, NAMES, NNAMES, told, sizeof told), 1);
-	chk_true("in list order", strcmp(told, "AGENTS.md, CLAUDE.md") == 0);
+	chk_true("a new one by name, a gone one after it", strcmp(told, "CLAUDE.md; removed: AGENTS.md") == 0);
+	put("CLAUDE.md", NULL);
+	chk("a file that went and nothing else is told", wpe_ai_instr_changed(state, work, NAMES, NNAMES, told, sizeof told), 1);
+	chk_true("as removed", strcmp(told, "removed: CLAUDE.md") == 0);
 	chk("no state folder is a silent -1", wpe_ai_instr_changed("", work, NAMES, NNAMES, told, sizeof told), -1);
 }
 

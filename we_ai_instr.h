@@ -20,7 +20,8 @@
  * wpe_ai_instr_changed - Which of the instruction files differ from the last session in @folder?
  * @state_dir: the editor's state folder, where the record is kept; @folder: the workspace;
  * @names: the file names, looked for in @folder; @n: how many;
- * @out, @outn: receive the changed names, joined by ", ".
+ * @out, @outn: receive the changed names, joined by ", ", and after them "removed: " and the names of the
+ * files that went ("AGENTS.md; removed: CLAUDE.md").
  *
  * The record is replaced by what the files hold now, so a change is told once.  A file that appeared or went
  * away counts as changed.  Nothing is told for a folder with no record yet.

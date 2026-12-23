@@ -5046,12 +5046,14 @@ static void ai_project_say_nul(FENSTER *f, const char *name, size_t at)
  * assistant follows where it acts on the repository, without the user
  * restating them each turn.
  */
+static void ai_project_instructions_changed_say(FENSTER *f);
 static char *ai_project_memory_of(FENSTER *f, struct ai_project_memory_info *info, size_t bound,
                                    const char *const *names, size_t nnames)
 {
  char *out;
  size_t kept;
  info->name = NULL; info->loaded = 0; info->total = 0; info->bound = bound;
+ ai_project_instructions_changed_say(f);        /* also when the file the run used to fold in is gone */
  out = ai_project_memory_read(f, info, bound, names, nnames);
  if (!out) return NULL;
  if (info->total < info->loaded) info->total = info->loaded;
@@ -5135,7 +5137,6 @@ static void ai_project_instructions_changed_say(FENSTER *f)
 static void ai_project_memory_announce(FENSTER *f, const struct ai_project_memory_info *info)
 {
  char line[200];
- ai_project_instructions_changed_say(f);
  if (ai_project_memory_cut(info))
   snprintf(line, sizeof line, AI_PROJECT_ANNOUNCE_CUT_LINE, info->name, info->total,
            (int)info->bound);

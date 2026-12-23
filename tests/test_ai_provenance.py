@@ -129,3 +129,13 @@ def test_a_changed_instruction_file_is_named_once_before_the_first_run(tmp_path)
     (tmp_path / "ai.trace").unlink()
     third = _run(tmp_path, "TOOL no_such_tool x@@TURN@@done")
     assert CHANGED not in third, "a change is told once:\n" + third[-600:]
+
+
+# @scenario SC-ai-sandbox-instr-2
+def test_an_instruction_file_that_went_is_told_as_removed(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("build with make\n")
+    _run(tmp_path, "TOOL no_such_tool x@@TURN@@done")
+    (tmp_path / "ai.trace").unlink()
+    (tmp_path / "AGENTS.md").unlink()
+    second = _run(tmp_path, "TOOL no_such_tool x@@TURN@@done")
+    assert CHANGED + "removed: AGENTS.md" in second, second[-600:]
