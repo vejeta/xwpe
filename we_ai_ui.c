@@ -22904,6 +22904,8 @@ static int ai_agent_refuse_stray_line(ai_async_op *op, const char *reply)
  ai_agent_show_preamble(op->f, reply, reply + strlen(reply));
  ai_pane(op->f, "[agent] a TOOL line is no call in this run; asked again", AI_ROLE_MACHINERY, 0);
  ai_agent_feed_result(op, strdup(AI_NATIVE_STRAY_RESULT));
+ if (++op->native_bad >= AI_NATIVE_BAD_LIMIT)       /* the same count as an unreadable call: a model that goes on */
+  ai_agent_change_to_text(op, AI_NATIVE_UNREAD_LINE);   /* writing TOOL lines is asked in the form it writes */
  return 0;
 }
 

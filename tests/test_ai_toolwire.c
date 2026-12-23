@@ -169,6 +169,44 @@ static void test_arguments_in_pieces_are_joined_by_index(void)
  wpe_toolwire_stream_free(&ws);
 }
 
+/** test_an_index_that_would_overflow_is_ignored - No call is counted for it. */
+static void test_an_index_that_would_overflow_is_ignored(void)
+{
+ WpeToolStream ws;
+ WpeNativeCall n;
+ struct json_object *d = chunk(2147483647, "x", "list_dir", "{}");
+
+ memset(&ws, 0, sizeof ws);
+ wpe_toolwire_stream_delta(&ws, d);
+ json_object_put(d);
+ check(ws.seen == 0, "an index of two billion counts no call", "");
+ check(!wpe_toolwire_stream_any(&ws), "the answer holds no call", "");
+ d = chunk(WPE_TOOLWIRE_CALLS_MAX + 3, "y", "list_dir", "{}");
+ wpe_toolwire_stream_delta(&ws, d);
+ json_object_put(d);
+ wpe_toolwire_stream_result(&ws, &n);
+ check(n.how == WPE_NATIVE_BAD, "an index past the kept calls leaves the first one unread", "");
+ wpe_native_call_free(&n);
+ wpe_toolwire_stream_free(&ws);
+}
+
+/** test_a_call_that_is_not_run_is_sent_back_as_an_empty_object - Whatever it said. */
+static void test_a_call_that_is_not_run_is_sent_back_as_an_empty_object(void)
+{
+ WpeToolStream ws;
+ WpeNativeCall n;
+ struct json_object *d = chunk(0, "c", "no_such_tool", "{\"a\":\"a long text that is valid json\"}");
+
+ memset(&ws, 0, sizeof ws);
+ wpe_toolwire_stream_delta(&ws, d);
+ json_object_put(d);
+ wpe_toolwire_stream_result(&ws, &n);
+ check(n.how == WPE_NATIVE_BAD, "a tool that does not exist", "");
+ check(n.sent_args && !strcmp(n.sent_args, "{}"), "its arguments go back as an empty object", n.sent_args);
+ wpe_native_call_free(&n);
+ wpe_toolwire_stream_free(&ws);
+}
+
 /** test_arguments_are_read_strictly - Half an object, two, a number for a path, ... */
 static void test_arguments_are_read_strictly(void)
 {
@@ -231,6 +269,8 @@ int main(void)
  test_the_text_list_and_the_schema_name_the_same_tools();
  test_arguments_in_pieces_are_joined_by_index();
  test_arguments_are_read_strictly();
+ test_an_index_that_would_overflow_is_ignored();
+ test_a_call_that_is_not_run_is_sent_back_as_an_empty_object();
  test_the_history_holds_the_call_and_its_result();
  if (fail) {
   printf("%d failure(s)\n", fail);

@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_trace
+from wpe_driver import WpeSession, ALT, wait_trace, wait_screen
 
 SEED = "int main(void){return 0;}\n"
 POLL_S = 25
@@ -448,3 +448,125 @@ def test_esc_in_the_middle_of_a_call_runs_nothing(tmp_path):
         srv.stop()
     assert not (tmp_path / "half.txt").exists()
     assert "agent tool=write_file" not in _trace(tmp_path)
+
+
+def _asked_and_answered(tmp_path, turns, needle, answer, **more):
+    """One run under the dial `ask`: wait for the box the run puts up (its text is
+    @needle), answer it, and return (bodies, trace, the box's rows)."""
+    srv = Stand(turns)
+    srv.start()
+    try:
+        with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, srv, XWPE_AI_POLICY="ask", **more)) as s:
+            _agent(s, "do it")
+            assert wait_screen(s, needle, POLL_S), _screen(s)
+            shown = [row for row in s.display() if needle in row]
+            s.key(answer, delay=0.6)
+            assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S), _trace(tmp_path)
+        bodies = list(srv.bodies)
+    finally:
+        srv.stop()
+    return bodies, _trace(tmp_path), shown
+
+
+# @scenario SC-ai-agent-170
+@pytest.mark.parametrize("form, env, ask", FORMS)
+def test_the_box_shows_the_same_command_in_both_forms(tmp_path, form, env, ask):
+    turns = [ask("run_command", "echo hi") if form == "text"
+             else call_turn("run_command", {"command": "echo hi"}), text_turn("DONE ok")]
+    _, trace, shown = _asked_and_answered(tmp_path, turns, "APPROVE?", "n", **env)
+    assert shown and "APPROVE?  echo hi" in shown[0], shown
+    assert "agent deny run_command echo hi" in trace, trace
+
+
+# @scenario SC-ai-agent-170
+@pytest.mark.parametrize("form", ["native", "text"])
+def test_the_dial_and_the_scope_ask_in_both_forms(tmp_path, form):
+    """Under ask a write opens its box and a no leaves the file unwritten; a read
+    outside the workspace asks too, and a no gives the model nothing of the file."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "secret.txt"
+    secret.write_text("OUTSIDE-SECRET\n")
+    work = tmp_path / "work"
+    work.mkdir()
+    env = {} if form == "native" else {"XWPE_AI_TOOL_FORM": "text"}
+    write = (call_turn("write_file", {"path": "w.txt", "content": "hello"}) if form == "native"
+             else text_turn("TOOL write_file w.txt\nhello\n@@END"))
+    _, trace, shown = _asked_and_answered(work, [write, text_turn("DONE ok")], "y allow", "n", **env)
+    assert shown, "no write box under ask"
+    assert not (work / "w.txt").exists(), "a write the user refused was made"
+    assert "agent deny write_file" in trace or "agent deny" in trace, trace
+    read = (call_turn("read_file", {"path": str(secret)}) if form == "native"
+            else text_turn("TOOL read_file %s" % secret))
+    other = tmp_path / "second"
+    other.mkdir()
+    bodies, trace, shown = _asked_and_answered(other, [read, text_turn("DONE ok")], "Allow this read?", "n", **env)
+    assert shown, "no box for a read outside the workspace"
+    assert "OUTSIDE-SECRET" not in json.dumps(bodies[1:]), "the model read a file the user refused"
+
+
+# @scenario SC-ai-agent-170
+def test_the_first_native_write_takes_the_checkpoint(tmp_path):
+    turns = [call_turn("write_file", {"path": "made.txt", "content": "hello\n"}), text_turn("DONE ok")]
+    _, trace, _ = _run(tmp_path, turns, XWPE_AI_POLICY="edits")
+    assert "checkpoint snapshot" in trace, "no checkpoint was taken:\n" + trace
+    assert trace.index("checkpoint snapshot") < trace.index("agent tool=write_file"), trace
+    assert (tmp_path / "made.txt").read_text() == "hello\n"
+
+
+# @scenario SC-ai-agent-170
+def test_the_text_prompts_list_and_the_schema_name_the_same_tools(tmp_path):
+    """The tools the text prompt teaches are the ones the schema holds."""
+    import re
+    bodies, _, _ = _run(tmp_path, [text_turn("DONE ok")], XWPE_AI_TOOL_FORM="text")
+    system = " ".join(m["content"] for m in bodies[0]["messages"] if m["role"] == "system")
+    taught = set(re.findall(r"^\s*TOOL (\w+)", system, re.M))
+    assert taught == set(TOOLS), sorted(taught ^ set(TOOLS))
+    other = tmp_path / "native"
+    other.mkdir()
+    bodies, _, _ = _run(other, [text_turn("DONE ok")])
+    assert [t["function"]["name"] for t in bodies[0]["tools"]] == TOOLS
+
+
+# @scenario SC-ai-agent-171
+def test_a_tool_line_after_a_native_call_is_asked_again_and_then_the_form_changes(tmp_path):
+    """A model that goes on writing TOOL lines after a native call is not asked
+    for ever in the native form: the second one is the unreadable count's second."""
+    turns = [call_turn("list_dir", {"path": "."}), text_turn("TOOL list_dir one"),
+             text_turn("TOOL list_dir two"), text_turn("TOOL list_dir three"), text_turn("DONE ok")]
+    (tmp_path / "three").mkdir()
+    bodies, trace, _ = _run(tmp_path, turns)
+    assert "tools" in bodies[1] and "tools" in bodies[2] and "tools" not in bodies[3], \
+        [list(b) for b in bodies]
+    assert "agent tool form=text" in trace, trace
+    assert "agent tool=list_dir arg=three" in trace, trace
+
+
+# @scenario SC-ai-agent-170
+def test_a_refused_calls_arguments_are_not_sent_back_whole(tmp_path):
+    """A call that cannot run goes into the history as an empty object: its
+    sixty thousand bytes of arguments do not grow every request after it."""
+    huge = json.dumps({"path": "x" * 60000, "extra": "no such field"})
+    bodies, _, _ = _run(tmp_path, [call_turn("read_file", huge, pieces=40), text_turn("DONE ok")])
+    call = [m for m in bodies[1]["messages"] if m.get("tool_calls")][0]
+    assert call["tool_calls"][0]["function"]["arguments"] == "{}", call
+    assert len(json.dumps(bodies[1])) < 20000, len(json.dumps(bodies[1]))
+
+
+# @scenario SC-ai-agent-170
+def test_a_call_index_that_would_overflow_is_ignored(tmp_path):
+    odd = [_chunk({"tool_calls": [{"index": 2147483647, "id": "x", "type": "function",
+                                   "function": {"name": "list_dir", "arguments": "{}"}}]}),
+           _chunk({}, "tool_calls"), _usage(), "data: [DONE]\n\n"]
+    bodies, trace, _ = _run(tmp_path, [odd, text_turn("DONE ok")])
+    assert "agent end reason=" in trace, trace
+
+
+# @scenario SC-ai-agent-170
+def test_the_thought_of_a_server_that_names_it_reasoning_content_is_read_and_kept_apart(tmp_path):
+    turns = [call_turn("list_dir", {"path": "."}, thought="weighing the two ways"), text_turn("DONE ok")]
+    bodies, trace, screen = _run(tmp_path, turns)
+    assistants = [m for m in bodies[1]["messages"] if m["role"] == "assistant"]
+    assert all("weighing" not in (m.get("content") or "") for m in assistants), assistants
+    assert "agent tool=list_dir arg=." in trace, trace
+    assert "thought only" not in trace, "a turn with a call was taken for a thought:\n" + trace

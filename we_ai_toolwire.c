@@ -13,6 +13,10 @@
 #include "we_ai_toolwire.h"
 
 #define TW_MIN_PIECE 64
+/* The highest call index of a stream that is read: far more than a server sends, far below an
+   overflow of the count that follows it. */
+#define TW_INDEX_MAX 65536
+#define TW_NO_ARGS "{}"
 #define TW_NO_ID   "call_0"
 #define TW_NO_NAME "unknown"
 #define TW_NAME_SHOWN 40
@@ -418,7 +422,7 @@ static void tw_take_piece(WpeToolStream *ws, struct json_object *el)
  struct json_object *idx, *id, *fn, *name, *args;
  int at = 0;
  if (json_object_object_get_ex(el, "index", &idx)) at = json_object_get_int(idx);
- if (at < 0) return;
+ if (at < 0 || at >= TW_INDEX_MAX) return;     /* an index no server means: counting it would overflow */
  if (at + 1 > ws->seen) ws->seen = at + 1;
  if (at >= WPE_TOOLWIRE_CALLS_MAX) return;
  if (json_object_object_get_ex(el, "id", &id))
@@ -496,7 +500,10 @@ void wpe_toolwire_stream_result(const WpeToolStream *ws, WpeNativeCall *out)
  if (out->how == WPE_TOOLWIRE_NO_CALL) return;
  out->sent_id = strdup(ws->id[0] ? ws->id[0] : TW_NO_ID);   /* a server that sent none: the history needs one */
  out->sent_name = strdup(ws->name[0] ? ws->name[0] : TW_NO_NAME);
- out->sent_args = tw_args_as_sent(ws->args[0]);
+ /* A call that was not run is sent back as an empty object: what it said is no history worth the
+    bytes, and a refused call of any size must not grow the next request. */
+ if (out->how == WPE_NATIVE_READ) out->sent_args = tw_args_as_sent(ws->args[0]);
+ else out->sent_args = strdup(TW_NO_ARGS);
 }
 
 /* ---- the history of a request ---- */
