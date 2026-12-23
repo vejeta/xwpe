@@ -569,6 +569,25 @@ int wpe_test_hold_open(const char *path, int *keeper)
  return fd;
 }
 
+/** The most bytes of a release a hold takes off its fifo. */
+#define HOLD_RELEASE_BYTES 16
+
+/**
+ * hold_take_release - Read the bytes a test wrote to release a hold.
+ * @fd: the fifo, opened without blocking.
+ *
+ * Left in the fifo, they would release the next hold of the same fifo at
+ * once, and a row that holds a work at its first look and at its last would
+ * find the second hold gone by chance.
+ */
+static void hold_take_release(int fd)
+{
+ char drain[HOLD_RELEASE_BYTES];
+ ssize_t got = read(fd, drain, sizeof drain);
+
+ (void)got;
+}
+
 /**
  * wpe_test_hold_on_fifo - Stop the editor until a test writes into a fifo,
  * or until the editor is asked to end.
@@ -611,6 +630,8 @@ int wpe_test_hold_on_fifo(const char *path, int wake_fd, int (*end_requested)(vo
    break;
   rc = poll(p, n, -1);
  } while (rc < 0 && errno == EINTR);
+ if (rc > 0 && (p[0].revents & POLLIN))
+  hold_take_release(fd);          /* the byte that released this hold must not release the next one */
  close(fd);
  if (keeper >= 0)
   close(keeper);

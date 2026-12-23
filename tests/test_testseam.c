@@ -31,7 +31,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "linebuf.h"
+#include "testdir.h"
 
 #include "../we_testseam.h"
 
@@ -356,8 +361,44 @@ static void case_a_seam_this_build_lacks_is_refused(void)
  }
 }
 
+/** One byte written to a hold's fifo releases that hold only: a second hold
+    of the same fifo waits for a byte of its own, so a work held at its first
+    look and its last cannot find the second gone by chance. */
+static void case_one_release_byte_opens_one_hold(void)
+{
+ char dir[TEST_DIR_PATH_SIZE], path[TEST_DIR_PATH_SIZE + 16];
+ struct pollfd p;
+ int w, r;
+
+ if (test_dir_make(dir, sizeof dir, "ts") != 0)
+ {
+  check(0, "the folder of the hold's fifo is made");
+  return;
+ }
+ snprintf(path, sizeof path, "%s/hold.fifo", dir);
+ if (mkfifo(path, 0600) != 0)
+ {
+  check(0, "the fifo is made");
+  test_dir_remove_tree(dir);
+  return;
+ }
+ r = open(path, O_RDONLY | O_NONBLOCK);
+ w = open(path, O_WRONLY | O_NONBLOCK);
+ check(r >= 0 && w >= 0 && write(w, "x", 1) == 1, "a test writes one release byte");
+ check(wpe_test_hold_on_fifo(path, -1, NULL) == 0, "the hold ends on it");
+ p.fd = r;
+ p.events = POLLIN;
+ check(poll(&p, 1, 0) == 0, "and the byte is gone: it opens no second hold");
+ if (r >= 0)
+  close(r);
+ if (w >= 0)
+  close(w);
+ test_dir_remove_tree(dir);
+}
+
 int main(void)
 {
+ case_one_release_byte_opens_one_hold();
  case_the_names_are_read_whole();
  case_each_reason_is_reached();
  case_the_bounds_are_strict();
