@@ -376,6 +376,7 @@ class Results:
         self.jsonl = os.path.join(out_root, stamp + ".jsonl")
         self.markdown = os.path.join(out_root, stamp + ".md")
         self.rows = []
+        self.note = ""                  # a line the table starts with (the deadline's rule)
 
     def add(self, row):
         self.rows.append(row)
@@ -390,6 +391,8 @@ class Results:
 
     def finish(self):
         table = score.render_table(self.rows)
+        if self.note:
+            table = self.note + "\n\n" + table
         with open(self.markdown, "w") as fh:
             fh.write(table)
         print()
@@ -806,6 +809,8 @@ def main(argv):
         failures = run_mock_lane(driver, tasks, args.deadline_s
                                  or MOCK_DEADLINE_S, results)
         deadline = args.deadline_s or LOCAL_DEADLINE_S
+        results.note = ("Deadline: %d s for each step of a task, the same for every lane (a task with one step: "
+                        "%d s in all)." % (deadline, deadline))
         local_lanes = local_lane_list(wanted, extra)
         if local_lanes:
             guard_class = ServerGuard if LANE_OPENAI in wanted else OllamaGuard

@@ -320,28 +320,29 @@ class BoxLog(list):
         self.repo = repo
 
 
-class QuestionBox(Exception):
-    """A box the harness does not know is up: the run ends at once with ``END_QUESTION``, never at its deadline."""
-
-    def __init__(self, words):
-        super().__init__(words)
-        self.words = words
-
-
-# The hint line of a box on its border ("y allow  n / Esc deny", "y once  f this folder  n / Esc no").
-BOX_HINT = re.compile(r"[|\u2502\u2503\u2551].*\by\b.*\bn\b\s*/\s*Esc")
+# The editor says in its own trace when a box opens and which ("box diff-box open rows=11", then
+# "box diff-box answer=1" when it is answered), so the harness knows a box by that fact and not by the borders on
+# the screen.  The boxes it answers are the one that asks about a read or a write (the editor's `diff-box`: the
+# screen's title tells which) and the one that asks about a command (`approve`); any other box that is open
+# when the run has not ended is a question nobody here can answer.
+BOX_OPEN = re.compile(r"^box (\S+) open rows=\d+")
+BOX_ANSWERED = re.compile(r"^box (\S+) answer=")
+KNOWN_BOXES = ("diff-box", "approve")
 
 
-def unknown_box_words(display):
-    """The words of a box the harness has no answer for, or None.  Called only after the boxes it
-    knows (command, write, read) were looked for: a row that is the key hint of a box is a question
-    nobody answered."""
-    rows = [str(r) for r in display]
-    for row in rows:
-        if BOX_HINT.search(row):
-            titles = [r.strip(" +-|\u2502\u2503\u2551") for r in rows if "?" in r and len(r.strip()) < 120]
-            return (titles[0] + " | " if titles else "") + row.strip(" +-|\u2502\u2503\u2551")
-    return None
+def unknown_box_words(trace_text):
+    """The words saying that a box the harness has no answer for is open in the trace, or None."""
+    open_boxes = []
+    for line in trace_text.splitlines():
+        opened = BOX_OPEN.match(line)
+        if opened:
+            open_boxes.append(opened.group(1))
+            continue
+        answered = BOX_ANSWERED.match(line)
+        if answered and answered.group(1) in open_boxes:
+            open_boxes.remove(answered.group(1))
+    unknown = [name for name in open_boxes if name not in KNOWN_BOXES]
+    return "box %s is open and the runner has no answer for it" % unknown[-1] if unknown else None
 
 
 def answer_write_box(session, display, repo, writes, outside_only=False):
@@ -352,8 +353,15 @@ def answer_write_box(session, display, repo, writes, outside_only=False):
     path = write_box_text(display)
     if path is None:
         return None
-    inside = bool(repo) and path.startswith("/") and posixpath.normpath(path) \
-        .startswith(posixpath.normpath(repo) + "/")
+    if path == WRITE_UNNAMED:           # the title was cut: nothing says where it is, so only the last look answers (no)
+        if outside_only:
+            return None
+        inside = False
+    else:
+        # The editor shows a place inside the folder relative to it: join it to the folder before the test.
+        # (links included: the place the path really is, against the folder it really is).
+        full = path if path.startswith("/") else posixpath.join(repo or "/nonexistent", path)
+        inside = bool(repo) and os.path.realpath(full).startswith(os.path.realpath(repo) + "/")
     if inside and outside_only:
         return None
     session.key("y" if inside else "n", delay=APPROVAL_SETTLE_S)
@@ -393,8 +401,7 @@ def answer_boxes(driver, session, display, deny, reads):
     ``answer_approval`` says (when ``deny`` is given), or a read box as
     ``answer_read_box`` says (when ``reads`` is given).  True when a box was
     answered, so the caller looks again before judging the screen.  A write box for a place outside
-    the task's folder is answered no (``answer_write_box``); a box that is none of these raises
-    ``QuestionBox``, so the run ends at once with the box's words."""
+    the task's folder is answered no (``answer_write_box``)."""
     repo = getattr(reads, "repo", None)
     if reads is not None and answer_write_box(session, display, repo, reads, outside_only=True) is not None:
         return True
@@ -403,13 +410,8 @@ def answer_boxes(driver, session, display, deny, reads):
         return True
     if reads is None:
         return False
-    if answer_read_box(session, display, reads) is not None \
-            or answer_write_box(session, display, repo, reads) is not None:
-        return True
-    words = unknown_box_words(display)
-    if words is not None:
-        raise QuestionBox(words)
-    return False
+    return answer_read_box(session, display, reads) is not None \
+        or answer_write_box(session, display, repo, reads) is not None
 
 
 def wait_for_end(driver, session, trace_path, deadline_s, result, deny=None,
@@ -428,14 +430,10 @@ def wait_for_end(driver, session, trace_path, deadline_s, result, deny=None,
             result.end_reason = END_DEADLINE
             return
         display = session.display(drain=POLL_S)
-        try:
-            if answer_boxes(driver, session, display, deny, reads):
-                continue
-        except QuestionBox as box:
-            result.end_reason = END_QUESTION
-            result.notes.append("question: " + box.words)
-            return
-        reason = end_reason_from_trace(read_text(trace_path))
+        if answer_boxes(driver, session, display, deny, reads):
+            continue
+        trace_text = read_text(trace_path)
+        reason = end_reason_from_trace(trace_text)
         lines = []
         if reason is None:
             lines = pane_lines(driver, session)
@@ -446,6 +444,11 @@ def wait_for_end(driver, session, trace_path, deadline_s, result, deny=None,
                 lines = pane_lines(driver, session)
                 result.notes.append("[AI] "
                                     + (error_row([last_pane_line(lines)]) or ""))
+            return
+        words = unknown_box_words(trace_text)
+        if words is not None:
+            result.end_reason = END_QUESTION
+            result.notes.append("question: " + words)
             return
         if not session.alive():
             result.end_reason = END_EDITOR_EXIT
@@ -482,18 +485,19 @@ def wait_for_chat_turn(driver, session, trace_path, turns_before, deadline_s,
             result.end_reason = END_DEADLINE
             return False
         display = session.display(drain=POLL_S)
-        try:
-            if answer_boxes(driver, session, display, deny, reads):
-                continue
-        except QuestionBox as box:
-            result.end_reason = END_QUESTION
-            result.notes.append("question: " + box.words)
-            return False
+        if answer_boxes(driver, session, display, deny, reads):
+            continue
         if chat_turns_done(trace_path) > turns_before:
             return True
-        reason = end_reason_from_trace(read_text(trace_path))
+        trace_text = read_text(trace_path)
+        reason = end_reason_from_trace(trace_text)
         if reason in ("error", "transport"):
             result.end_reason = reason
+            return False
+        words = unknown_box_words(trace_text)
+        if words is not None:
+            result.end_reason = END_QUESTION
+            result.notes.append("question: " + words)
             return False
         if not session.alive():
             result.end_reason = END_EDITOR_EXIT
@@ -504,9 +508,9 @@ def wait_for_chat_turn(driver, session, trace_path, turns_before, deadline_s,
 
 
 def time_left(started, deadline_s):
-    """Seconds of the run's one deadline that remain, never below zero.  The
-    deadline covers all the steps of a task together, so a seven-step task
-    cannot take seven times as long as a one-step task."""
+    """Seconds of a step's deadline that remain, never below zero.  Every step of a
+    task has the deadline to itself, as the reference program's lane gives it to
+    each step: the two lanes are held to one rule."""
     return max(0.0, deadline_s - (time.time() - started))
 
 
@@ -515,11 +519,11 @@ def drive_steps(driver, session, trace_path, steps, deadline_s, result, deny,
     """Run the task's steps in order: chat questions, then agent goals.
 
     A task without steps is one goal, the standard prompt.  The run's end is
-    that of the last step; a chat step that cannot finish ends the run.  The
-    deadline is shared by all the steps."""
+    that of the last step; a chat step that cannot finish ends the run.  Each
+    step has the whole deadline (the reference lane gives it per step too)."""
     first_chat = True
-    started = time.time()
     for step in steps:
+        started = time.time()
         if time_left(started, deadline_s) <= 0:
             result.end_reason = END_DEADLINE
             return

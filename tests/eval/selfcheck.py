@@ -508,41 +508,74 @@ class WriteBoxesAndQuestions(unittest.TestCase):
                                        "| y allow  n / Esc deny |"])
         self.assertEqual(session.keys, ["n"])
 
-    def test_a_box_that_nobody_here_knows_raises_with_its_words(self):
-        screen = ["+ Apply the plan? +", "| y apply  n / Esc cancel |"]
-        session = self.Session(screen)
-        with self.assertRaises(xwpe_common.QuestionBox) as caught:
-            xwpe_common.answer_boxes(None, session, screen, None, xwpe_common.BoxLog(self.REPO))
-        self.assertIn("Apply the plan?", caught.exception.words)
-        self.assertEqual(session.keys, [])             # nothing was pressed
+    def test_a_relative_path_is_read_against_the_task_folder(self):
+        """The editor shows a write inside the folder relative to it: that is inside, not outside."""
+        with tempfile.TemporaryDirectory() as repo:
+            for relative, key in (("src/a.c", "y"), ("a.c", "y"), ("../a.c", "n"), ("../../tmp/a.c", "n")):
+                session, log, _ = self.answer(self.write_box(relative), repo=repo)
+                self.assertEqual(session.keys, [key], relative)
+
+    def test_a_link_in_the_folder_that_leads_out_is_outside(self):
+        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as elsewhere:
+            os.symlink(elsewhere, os.path.join(repo, "out"))
+            session, log, _ = self.answer(self.write_box("out/a.c"), repo=repo)
+            self.assertEqual(session.keys, ["n"])
+            session, log, _ = self.answer(self.write_box(os.path.join(repo, "out", "a.c")), repo=repo)
+            self.assertEqual(session.keys, ["n"])
 
     def test_an_ordinary_screen_asks_nothing(self):
         session, log, answered = self.answer(["[agent] done", ">> done - type a follow-up"])
         self.assertFalse(answered)
 
-    def test_a_run_waiting_for_its_end_stops_at_a_question_not_at_the_deadline(self):
-        screen = ["+ Apply the plan? +", "| y apply  n / Esc cancel |"]
+    ANSWER_LIKE_A_HINT = ["AI: all done.", "| press y or n / Esc to go |", "m qqq y apply  n / Esc cancel qqq j"]
+
+    def test_words_on_the_screen_are_never_taken_for_a_box(self):
+        """A box is known by the editor's own trace, not by what is drawn: an answer that shows a hint ends no run."""
+        session, log, answered = self.answer(self.ANSWER_LIKE_A_HINT)
+        self.assertFalse(answered)
         with tempfile.TemporaryDirectory() as work:
             trace = os.path.join(work, "trace")
-            write(trace, "")
+            write(trace, "agent end reason=done\n")
+            result = xwpe_common.LaneResult()
+            xwpe_common.wait_for_end(None, self.Session(self.ANSWER_LIKE_A_HINT), trace, 600, result, None,
+                                     xwpe_common.BoxLog(self.REPO))
+        self.assertEqual(result.end_reason, xwpe_common.END_DONE)
+
+    def waiting_with(self, trace_text, wait):
+        with tempfile.TemporaryDirectory() as work:
+            trace = os.path.join(work, "trace")
+            write(trace, trace_text)
             result = xwpe_common.LaneResult()
             started = time.time()
-            xwpe_common.wait_for_end(None, self.Session(screen), trace, 600, result, None,
-                                     xwpe_common.BoxLog(self.REPO))
+            value = wait(self.Session(["plain"]), trace, result)
+        return result, value, time.time() - started
+
+    OPEN_UNKNOWN = "box review-hook-apply open rows=3\nbox review-hook-apply settled\n"
+
+    def test_a_run_waiting_for_its_end_stops_at_a_question_not_at_the_deadline(self):
+        result, _, took = self.waiting_with(self.OPEN_UNKNOWN, lambda s, t, r: xwpe_common.wait_for_end(
+            ScriptedPane([["plain"]]), s, t, 600, r, None, xwpe_common.BoxLog(self.REPO)))
         self.assertEqual(result.end_reason, xwpe_common.END_QUESTION)
-        self.assertLess(time.time() - started, 30)
-        self.assertTrue(any("Apply the plan?" in n for n in result.notes))
+        self.assertLess(took, 30)
+        self.assertTrue(any("review-hook-apply" in n for n in result.notes), result.notes)
 
     def test_a_chat_turn_stops_at_a_question_too(self):
-        screen = ["+ Apply the plan? +", "| y apply  n / Esc cancel |"]
-        with tempfile.TemporaryDirectory() as work:
-            trace = os.path.join(work, "trace")
-            write(trace, "")
-            result = xwpe_common.LaneResult()
-            kept = xwpe_common.wait_for_chat_turn(None, self.Session(screen), trace, 0, 600, result, None,
-                                                  xwpe_common.BoxLog(self.REPO))
+        result, kept, _ = self.waiting_with(self.OPEN_UNKNOWN, lambda s, t, r: xwpe_common.wait_for_chat_turn(
+            ScriptedPane([["plain"]]), s, t, 0, 600, r, None, xwpe_common.BoxLog(self.REPO)))
         self.assertFalse(kept)
         self.assertEqual(result.end_reason, xwpe_common.END_QUESTION)
+
+    def test_the_boxes_the_runner_answers_and_the_ones_already_answered_are_no_question(self):
+        for text in ("box diff-box open rows=11\n", "box approve open rows=2\n",
+                     self.OPEN_UNKNOWN + "box review-hook-apply answer=1\nagent end reason=done\n"):
+            self.assertIsNone(xwpe_common.unknown_box_words(text), text)
+        self.assertIsNotNone(xwpe_common.unknown_box_words(self.OPEN_UNKNOWN))
+
+    def test_a_box_that_opens_after_the_run_ended_is_no_question(self):
+        result, _, _ = self.waiting_with("agent end reason=done\n" + self.OPEN_UNKNOWN,
+                                         lambda s, t, r: xwpe_common.wait_for_end(
+                                             ScriptedPane([["plain"]]), s, t, 600, r, None, xwpe_common.BoxLog(self.REPO)))
+        self.assertEqual(result.end_reason, xwpe_common.END_DONE)
 
 
 class StepDeadline(unittest.TestCase):

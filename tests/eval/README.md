@@ -20,8 +20,11 @@ with `./wpe` built (`--enable-ai`):
 - `--lanes <name>`: a lane loaded from `--lane-dir` (see Lanes). A comma list
   runs several.
 - `--tasks` fixture ids (default all), `--models` (comma list; default
-  `$XWPE_AI_MODEL`), `--runs N` per task and model, `--deadline-s` per run
-  (default 1500 s local, 120 s mock).
+  `$XWPE_AI_MODEL`), `--runs N` per task and model, `--deadline-s` for each
+  step of a task, the same for every lane (default 1500 s local, 120 s mock;
+  the reference lane stops at 600 s whatever it is given, so a comparison
+  gives `--deadline-s 600`). A task with one step has that time in all; the
+  table says the rule on its first line.
 
 ### The baseline on a local model: one command
 
@@ -68,7 +71,7 @@ section 3) are scored against it.
 
     XWPE_CONTAIN=$PWD/xwpe-contain tests/.venv/bin/python tests/eval/run.py \
         --lanes openai,qwen-cli-local --lane-dir <the folder of the lanes> \
-        --models <model> --endpoint http://172.17.0.1:8089/v1 --runs 3
+        --models <model> --endpoint http://172.17.0.1:8089/v1 --runs 3 --deadline-s 600
 
 The reference lane's sandbox reaches the machine's loopback and one forward,
 and the model server may listen on another address (llama-server on the docker
@@ -276,9 +279,11 @@ lanes live outside this repository and are loaded with `--lane-dir`.
 - A write outside the task's folder opens the editor's write box at every
   dial; the editor lanes answer `n` (the model hears the refusal, as a user
   would give it, and the run goes on) and `notes` lists it (`boxes answered: n
-  write /tmp/probe.c`). A box the harness does not know ends the run at once
-  with `end_reason=question` and the box's words in `notes`, never at the
-  deadline. Before this, E11 run 2 of 2026-12-23 waited for an answer to such
+  write /tmp/probe.c`); a path shown relative to the folder is read against it,
+  links included. A box the editor's trace says is open and the harness does
+  not know (`box <name> open` with no `answer=` after it, other than
+  `diff-box` and `approve`) ends the run at once with `end_reason=question`
+  and the box's name in `notes`, never at the deadline. Before this, E11 run 2 of 2026-12-23 waited for an answer to such
   a box until its deadline with every file right (the model had written
   `/tmp/probe.c` to try its fix).
 - A hosted lane runs once per task whatever `--models` says; the model column
