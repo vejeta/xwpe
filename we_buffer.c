@@ -872,6 +872,54 @@ void e_buffer_pos_step(BUFFER *b, POINT *p, int dir)
 }
 
 /**
+ * e_buffer_line_of_row - The line of the file that row @row belongs to.
+ * @b: the buffer; @row: a row, 0-based.
+ *
+ * What the user gets: a line longer than Max. Columns is several rows, and
+ * the line number he reads in the frame, types in Go to Line and gets from a
+ * compiler or a debugger counts the lines of the FILE, so a wrapped line
+ * above a row does not move its number.  A row the text does not have is
+ * read as the last one.
+ * Return: the line, counted from 1.
+ */
+int e_buffer_line_of_row(const BUFFER *b, int row)
+{
+ int y, line = 1;
+
+ if (row > b->mxlines - 1)
+  row = b->mxlines - 1;
+ for (y = 0; y < row; y++)
+  if (wpe_row_ends_line(b, y))
+   line++;
+ return(line);
+}
+
+/**
+ * e_buffer_row_of_line - The first row of line @line of the file.
+ * @b: the buffer; @line: counted from 1, 0 or less is the first.
+ *
+ * The other direction of e_buffer_line_of_row: past the last line it is the
+ * first row of the last line.
+ * Return: the row, 0-based.
+ */
+int e_buffer_row_of_line(const BUFFER *b, int line)
+{
+ int y = 0, at = 1;
+
+ if (line <= 1)
+  return(0);
+ while (at < line && y < b->mxlines - 1)
+ {
+  if (wpe_row_ends_line(b, y))
+   at++;
+  y++;
+ }
+ while (y > 0 && !wpe_row_ends_line(b, y - 1))
+  y--;
+ return(y);
+}
+
+/**
  * e_buffer_cursor_set - Put the cursor of @b at row @y, column @x.
  *
  * The cursor stands on a glyph of the text after any key, click or replay

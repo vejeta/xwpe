@@ -2944,7 +2944,8 @@ int e_find_next(BUFFER *b, SCHIRM *s, FIND *fd)
 
 /**
  * e_goto_place - Put the cursor on a line, and a column, of the window's text.
- * @f: a window; @line: counted from 1, 0 or less is the first;
+ * @f: a window; @line: the file's line, counted from 1, 0 or less is the
+ * first (a line longer than Max. Columns is several rows: the first is it);
  * @col: counted from 1, 0 or less keeps the column the cursor was in.
  *
  * The one move Go to Line and the palette's ':' mode and "file:line:col"
@@ -2959,7 +2960,7 @@ void e_goto_place(FENSTER *f, int line, int col)
  if (f == NULL)
   return;
  b = e_window_text(f);
- e_buffer_cursor_set_col(b, line > 0 ? line - 1 : 0, col > 0 ? col - 1 : b->clsv);
+ e_buffer_cursor_set_col(b, e_buffer_row_of_line(b, line), col > 0 ? col - 1 : b->clsv);
  e_cursor(f, 1);
 }
 
@@ -2973,7 +2974,7 @@ int e_goto_line(FENSTER *f)
  if (f == NULL)
   return(0);
  b = e_window_text(f);
- if ((num = e_num_kst("Goto Line Number", b->b.y+1, WPE_NUM(WPE_NUM_LINE), f, 0, AltG)) >= 0)
+ if ((num = e_num_kst("Goto Line Number", e_buffer_line_of_row(b, b->b.y), WPE_NUM(WPE_NUM_LINE), f, 0, AltG)) >= 0)
   e_goto_place(f, num, 0);
  else
   e_cursor(f, 1);

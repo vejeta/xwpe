@@ -9774,6 +9774,68 @@ def test_the_box_that_edits_a_watch_is_titled_edit_watch(tmp_path):
         _quit_and_see_the_session_gone(w)
 
 
+WRAPPED_ABOVE_PROG = ("// " + "x" * 100 + "\n"
+                      "int main(void)\n"
+                      "{\n"
+                      "  int a = 1;\n"
+                      "  return a;\n"
+                      "}\n")
+WRAPPED_COLUMNS = "[General]\nMaxColumn : 40\n"      # the first line is 3 rows
+FILE_LINE_A = 4                                      # int a = 1;
+FILE_LINE_CLOSE = 6                                  # the closing brace
+ROWS_BEFORE_CLOSE = 8                                # rows above it: 3 + 1 + 1 + 1 + 1 + 1
+
+
+def _wrapped_session(tmp_path):
+    """The editor on a file whose first line is wider than Max. Columns: it
+    is three rows, so a row number is no longer the file's line number."""
+    config = tmp_path / ".config" / "xwpe"
+    config.mkdir(parents=True)
+    (config / "xwperc").write_text(WRAPPED_COLUMNS)
+    return WpeSession(str(tmp_path), WRAPPED_ABOVE_PROG, filename="p.c", wait=1.5)
+
+
+# @scenario SC-debug-03
+def test_go_to_line_counts_the_lines_of_the_file_not_its_rows(tmp_path):
+    """With a line wrapped over three rows above, Go to Line 4 is the file's
+    line 4, "int a = 1;", and not the row the number would name."""
+    with _wrapped_session(tmp_path) as w:
+        _go_to_line(w, FILE_LINE_A)
+        w.key("Q", delay=0.3)
+        w.save()
+        assert "Q  int a = 1;" in w.text(), \
+            "Go to Line %d should land on the file's line %d:\n%s" \
+            % (FILE_LINE_A, FILE_LINE_A, w.text())
+
+
+# @scenario SC-debug-03
+def test_the_frame_number_is_the_file_line_of_the_row(tmp_path):
+    """The line:column in the window's frame counts the file's lines: with
+    the first line over three rows, the closing brace is line 6, not the
+    ninth row."""
+    with _wrapped_session(tmp_path) as w:
+        _move_down(w, ROWS_BEFORE_CLOSE)
+        assert _wait_for(w, lambda: " %d:" % FILE_LINE_CLOSE in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "the frame should read line %d:\n%s" % (FILE_LINE_CLOSE, _screen(w))
+
+
+# @scenario SC-debug-03
+def test_the_mark_of_a_stop_is_on_the_file_line_the_debugger_names(tmp_path):
+    """gdb names lines of the file.  With a wrapped line above, the stop at
+    the start of main marks the row of that line, not the row the line's
+    number would name."""
+    _need("gcc", "gdb")
+    with _wrapped_session(tmp_path) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) is not None, START_TIMEOUT_S), \
+            _screen(w)
+        marked = w.display()[_mark_line(w) + 1]
+        assert "int a = 1;" in marked, \
+            "the stop should mark the row of the file's line %d:\n%s" \
+            % (FILE_LINE_A, _screen(w))
+
+
 KILLED_C_PROG = (
     "#include <signal.h>\n"
     "#include <unistd.h>\n"

@@ -17710,9 +17710,9 @@ static void e_d_a68g_goto(FENSTER *f, int line)
  s = e_window_screen(f);
  if (line >= 1 && line <= b->mxlines)
  {
-  s->da.y = line - 1;
+  s->da.y = e_buffer_row_of_line(b, line);   /* the debugger's line is the file's */
   s->da.x = 0;
-  e_buffer_cursor_set(b, line - 1, 0);
+  e_buffer_cursor_set(b, s->da.y, 0);
   s->de.x = MAXSCOL;
  }
  e_d_swtch = 3;
@@ -20651,13 +20651,24 @@ static int e_d_goto_cursor_line(FENSTER *f, int line)
  * keeps its keys, and Debug > Quit ends the session.
  * Return: 0, or the end of the session.
  */
+/**
+ * e_d_cursor_line - The file's line the cursor of window @f is on: the
+ * number a debugger is told, not the row's.
+ */
+static int e_d_cursor_line(FENSTER *f)
+{
+ BUFFER *b = e_window_text(f);
+
+ return(e_buffer_line_of_row(b, b->b.y));
+}
+
 int e_d_goto_func(FENSTER *f, int flag)
 {
  ECNT *cn = f->ed;
  FENSTER *top = cn->f[cn->mxedt];
 
  if (flag == E_D_GOTO_CURSOR &&
-     e_d_key_typed(E_D_KEY_GOTO, top, e_window_text(top)->b.y + 1))
+     e_d_key_typed(E_D_KEY_GOTO, top, e_d_cursor_line(top)))
   return(0);
  if (flag == E_D_GOTO_FINISH && e_d_key_typed(E_D_KEY_FINISH, top, 0))
   return(0);
@@ -20665,7 +20676,7 @@ int e_d_goto_func(FENSTER *f, int flag)
   return(0);
  if (flag == E_D_GOTO_CURSOR)
   e_d_goto_take_target(top);
- return(e_d_goto_run(f, flag, e_window_text(top)->b.y + 1));
+ return(e_d_goto_run(f, flag, e_d_cursor_line(top)));
 }
 
 int e_d_goto_cursor(FENSTER *f)
@@ -20917,9 +20928,9 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  s = e_window_screen(cn->f[cn->mxedt]);
  if (asked == E_D_SOURCE_STOP)
   e_d_built_note(f);
- s->da.y = line - 1;
+ s->da.y = e_buffer_row_of_line(b, line);     /* the debugger's line is the file's */
  s->da.x = 0;
- e_buffer_cursor_set(b, line - 1, 0);
+ e_buffer_cursor_set(b, s->da.y, 0);
  s->de.x = MAXSCOL;
  e_schirm(f, 1);
  e_cursor(f, 1);

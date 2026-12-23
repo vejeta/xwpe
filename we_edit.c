@@ -6302,7 +6302,8 @@ void e_zlsplt(FENSTER *f)
 
  if (!DTMD_ISTEXT(f->dtmd))
   return;
- if (e_linecol_text(str, sizeof str, e_window_text(f)->b.y + 1, e_window_text(f)->cl + 1) == WPE_FMT_OK)
+ if (e_linecol_text(str, sizeof str, e_buffer_line_of_row(e_window_text(f), e_window_text(f)->b.y),
+                    e_window_text(f)->cl + 1) == WPE_FMT_OK)
   e_puts(str,f->a.x+5,f->e.y,f->fb->er.fb);
  if (f->save)
   e_pr_char(f->a.x+3, f->e.y, '*', f->fb->er.fb);

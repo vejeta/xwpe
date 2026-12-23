@@ -167,6 +167,8 @@ void   e_buffer_pos_set_col(BUFFER *b, POINT *p, int y, int col);
 int    e_buffer_col_of(const BUFFER *b, int y, int x);
 void   e_buffer_pos_from_offset(BUFFER *b, POINT *p, int y, int off);
 void   e_buffer_pos_step(BUFFER *b, POINT *p, int dir);
+int    e_buffer_line_of_row(const BUFFER *b, int row);   /* the file's line of a row */
+int    e_buffer_row_of_line(const BUFFER *b, int line);  /* the first row of a file's line */
 void   e_buffer_cursor_set(BUFFER *b, int y, int x);
 void   e_buffer_cursor_set_col(BUFFER *b, int y, int col);
 void   e_buffer_cursor_step(BUFFER *b, int dir);

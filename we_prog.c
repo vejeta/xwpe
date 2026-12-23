@@ -5214,7 +5214,7 @@ int e_show_error(int n, FENSTER *f)
  }
  b = e_window_text(cn->f[cn->mxedt]);
  /* a line past the end of the file lands on its last row: the owner clamps */
- e_buffer_cursor_set(b, err_li[n].line - 1, 0);
+ e_buffer_cursor_set(b, e_buffer_row_of_line(b, err_li[n].line), 0);
  if (!err_li[n].srch)
  {
   /* the compiler's column is a screen column or a byte, by the compiler:

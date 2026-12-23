@@ -202,6 +202,71 @@ static void chk_outside(const char *what, BUFFER *b, int len, int width)
  chk("the column of a row the text lacks", e_buffer_col_of(b, 4, 0), 0);
 }
 
+/* A buffer of the rows @text[i], each ending its line (@ends[i]) or going on
+   in the next row, as a line longer than Max. Columns is stored. */
+static BUFFER *rows_buffer(const char *const *text, const int *ends, int n)
+{
+ BUFFER *b = calloc(1, sizeof(BUFFER));
+ int i;
+
+ b->bf = calloc((size_t)n, sizeof(STRING));
+ for (i = 0; i < n; i++)
+ {
+  size_t len = strlen(text[i]);
+  unsigned char *s = malloc(len + 2);
+
+  memcpy(s, text[i], len);
+  s[len] = ends[i] ? '\n' : '\0';
+  s[len + 1] = '\0';
+  b->bf[i].s = s;
+  b->bf[i].len = (int)len;
+  b->bf[i].nrc = (int)len + 1;
+ }
+ b->mxlines = n;
+ return(b);
+}
+
+static void free_rows_buffer(BUFFER *b)
+{
+ int i;
+
+ for (i = 0; i < b->mxlines; i++)
+  free(b->bf[i].s);
+ free(b->bf);
+ free(b);
+}
+
+/* Line 1 is three rows, line 2 one, line 3 empty, line 4 two: the file's
+   line of each row, and the first row of each line, both ways, and what
+   lies outside the text.  @scenario SC-debug-03 */
+static void chk_lines_and_rows(void)
+{
+ static const char *const text[] = { "aaaa", "bbbb", "cc", "dd", "", "ee", "ff" };
+ static const int ends[] = { 0, 0, 1, 1, 1, 0, 1 };
+ static const int line_of[] = { 1, 1, 1, 2, 3, 4, 4 };
+ static const int row_of[] = { 0, 0, 3, 4, 5 };    /* lines 0 to 4 */
+ BUFFER *b = rows_buffer(text, ends, 7);
+ int k;
+
+ for (k = 0; k < 7; k++)
+ {
+  char name[64];
+
+  sprintf(name, "the file's line of row %d", k);
+  chk(name, e_buffer_line_of_row(b, k), line_of[k]);
+ }
+ for (k = 0; k < 5; k++)
+ {
+  char name[64];
+
+  sprintf(name, "the first row of line %d", k);
+  chk(name, e_buffer_row_of_line(b, k), row_of[k]);
+ }
+ chk("a row the text lacks is read as the last", e_buffer_line_of_row(b, 99), 4);
+ chk("a line past the end is the last line's first row", e_buffer_row_of_line(b, 99), 5);
+ free_rows_buffer(b);
+}
+
 int main(void)
 {
  BUFFER *plain, *help;
@@ -222,6 +287,8 @@ int main(void)
  chk_columns("a help row", help, help_bytes, help_cols, HELP_UNITS);
  chk_inverse("a help row", help, help_bytes, help_cols, HELP_UNITS);
  free_row_buffer(help);
+
+ chk_lines_and_rows();
 
  if (fails != 0)
  {
