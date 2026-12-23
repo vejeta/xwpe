@@ -1082,6 +1082,9 @@ RATE_BUDGET_S = 2.0
 
 
 # @scenario SC-buffer-06
+@pytest.mark.skipif(
+    "asan" in os.path.basename(WPE_BIN),
+    reason="a budget in seconds has no meaning under the sanitizer's slowdown: the plain layers run this row")
 def test_messages_output_rate_is_unchanged(tmp_path):
     """A build that prints about 10000 lines reaches Messages in the time it
     took before the lines went through the buffer owner."""
