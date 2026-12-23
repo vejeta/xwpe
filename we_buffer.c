@@ -890,6 +890,7 @@ void e_buffer_cursor_set(BUFFER *b, int y, int x)
 void e_buffer_cursor_set_col(BUFFER *b, int y, int col)
 {
  e_buffer_pos_set_col(b, &b->b, y, col);
+ buffer_cursor_round(b);          /* a click or Up/Down inside an emoji sequence lands behind it */
 }
 
 /**
@@ -900,6 +901,7 @@ void e_buffer_cursor_set_col(BUFFER *b, int y, int col)
 void e_buffer_cursor_from_offset(BUFFER *b, int y, int off)
 {
  e_buffer_pos_from_offset(b, &b->b, y, off);
+ buffer_cursor_round(b);
 }
 
 /**
@@ -3097,12 +3099,16 @@ char *e_buffer_to_text(BUFFER *b)
  * Return: that start, or @at when the place begins the piece (a row must
  * hold something).
  */
-static int buffer_wrap_place_floor(const char *str, int len, int at)
+static int buffer_wrap_place_floor(const char *str, int len, int at, int maxc)
 {
- int start;
+ int start, end;
 
  start = e_utf8_place_floor((const unsigned char *) str, len, at);
- return(start > 0 ? start : at);
+ if (start > 0 || start == at)
+  return(start > 0 ? start : at);
+ /* the place starts the row: the cut goes after it when the row holds it */
+ end = e_utf8_place_end((const unsigned char *) str, 0, len);
+ return(end > 0 && end <= maxc ? end : at);
 }
 
 /* Where to break a piece of `len` bytes of str that does not fit in `maxc`
@@ -3116,10 +3122,10 @@ static int buffer_wrap_cut(const char *str, int len, int maxc)
  while (brk > 0 && str[brk - 1] != ' ' && str[brk - 1] != '-')
   brk--;
  if (brk > 0)
-  return(buffer_wrap_place_floor(str, len, brk));
+  return(buffer_wrap_place_floor(str, len, brk, maxc));
  while (cut > 1 && ((unsigned char) str[cut] & 0xC0) == 0x80)
   cut--;
- return(buffer_wrap_place_floor(str, len, cut));
+ return(buffer_wrap_place_floor(str, len, cut, maxc));
 }
 
 /**

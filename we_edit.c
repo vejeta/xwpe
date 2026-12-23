@@ -5889,12 +5889,11 @@ int e_codepoint_to_utf8(int cp, unsigned char *out)
  */
 static int e_char_bytes_at(BUFFER *b, int x, int y)
 {
- const unsigned char *row = wpe_row_from(b, y, 0);
  int len = wpe_row_len(b, y);
 
  if (x >= len)
   return(1);                     /* the row's end: the line break is the one byte there */
- return(e_utf8_place_end(row, x, len) - x);
+ return(e_utf8_place_end(wpe_row_from(b, y, 0), x, len) - x);
 }
 
 /**

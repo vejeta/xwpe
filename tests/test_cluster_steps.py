@@ -278,6 +278,7 @@ SEQUENCES = {
     "family": MAN + ZWJ + GIRL + ZWJ + BOY,
     "flag": RI_E + RI_S,
     "skin_tone": "\U0001F44D\U0001F3FD",
+    "tone_and_joiner": "\U0001F469\U0001F3FD" + ZWJ + LAPTOP,
     "heart_selector": "\u2764\ufe0f",
     "region_flag": "\U0001F3F4" + "".join(chr(0xE0000 + c) for c in
                                         (0x67, 0x62, 0x65, 0x6E, 0x67, 0x7F)),
@@ -367,3 +368,77 @@ def test_a_cut_at_max_columns_never_falls_inside_a_flag(tmp_path, style):
     assert any(r.startswith(RI_E + RI_S) for r in shown), \
         "the flag was cut or does not start its row:\n" + "\n".join(rows)
     assert data == nfd(seed), data
+
+
+def _row_of_file(tmp_path):
+    with open(tmp_path / "t.c", "rb") as fh:
+        return fh.read().split(b"\n")
+
+
+# @scenario SC-cluster-steps-20
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize("name,cell", [("flag", 1), ("skin_tone", 2)])
+def test_a_click_inside_an_emoji_sequence_lands_behind_it(tmp_path, style, name, cell):
+    """The cell of the second piece of a flag or of a thumb with its tone
+    puts the cursor behind the whole sequence, never between its pieces."""
+    seq = SEQUENCES[name]
+    with WpeSession(str(tmp_path), "ab" + seq + "y",
+                    env_extra={"XWPE_KEYS": style, "TERM": "vt220"}) as w:
+        rows = w.display()
+        y, x = _start_of(rows, "ab")
+        w.key(END, delay=0.3)
+        w.key(*_sgr_click(x + 2 + cell, y), delay=0.5)
+        w.key("X", delay=0.3)
+        w.save()
+        row = _row_of_file(tmp_path)[0]
+    assert row == nfd("ab" + seq + "Xy"), row
+
+
+# @scenario SC-cluster-steps-20
+@pytest.mark.parametrize("style", STYLES)
+def test_down_into_an_emoji_sequence_lands_behind_it(tmp_path, style):
+    """Down to a column that falls inside a flag puts the cursor behind it."""
+    seed = "abcd\nab" + RI_E + RI_S + "y\n"
+    row = _row_of_file_after(tmp_path, seed, (HOME, RIGHT, RIGHT, RIGHT, DOWN, "X"), style)
+    assert row[1] == nfd("ab" + RI_E + RI_S + "Xy"), row
+
+
+def _row_of_file_after(tmp_path, seed, keys, style):
+    with WpeSession(str(tmp_path), seed, env_extra={"XWPE_KEYS": style}) as w:
+        w.key(*keys, delay=0.3)
+        w.save()
+    return _row_of_file(tmp_path)
+
+
+# @scenario SC-cluster-steps-21
+@pytest.mark.parametrize("style", STYLES)
+def test_a_dash_with_an_accent_is_not_parted_at_max_columns(tmp_path, style):
+    """A long word that begins with a dash and an accent: the row is cut
+    after the place the dash makes, not between the dash and its accent."""
+    config = tmp_path / ".config" / "xwpe"
+    config.mkdir(parents=True)
+    (config / "xwperc").write_text("[General]\nMaxColumn : 8\n")
+    seed = "-" + ACUTE + "abcdefghij\n"
+    with WpeSession(str(tmp_path), seed,
+                    env_extra={"XWPE_KEYS": style, "HOME": str(tmp_path)}) as w:
+        rows = w.display()
+    shown = [r[1:-1].rstrip() for r in rows]
+    assert not any(r.startswith((" " + ACUTE, ACUTE)) for r in shown), \
+        "a row begins with an accent that lost its dash:\n" + "\n".join(rows)
+
+
+# @scenario SC-cluster-steps-22
+def test_a_click_on_the_last_letter_of_the_word_selects_the_word_whole(tmp_path):
+    """Two clicks on the last letter select the word under it: the letter
+    with its accent at the start, "xyz" behind it; the key that removes the
+    selection takes all of it."""
+    with WpeSession(str(tmp_path), "e" + ACUTE + "xyz",
+                    env_extra={"XWPE_KEYS": "modern", "TERM": "vt220"}) as w:
+        rows = w.display()
+        y, x = _start_of(rows, "\u00e9xyz")
+        w.key(*_sgr_click(x + 3, y), delay=0.5)
+        w.key(*_sgr_click(x + 3, y), delay=0.5)
+        w.key(BACKSPACE, delay=0.3)
+        w.save()
+        row = _row_of_file(tmp_path)[0]
+    assert row == b"", row

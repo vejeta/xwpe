@@ -784,17 +784,28 @@ static inline int e_utf8_place_end(const unsigned char *s, int pos, int len)
  */
 static inline int e_utf8_place_floor(const unsigned char *s, int len, int x)
 {
- int u = e_utf8_cluster_floor(s, len, x), pq, steps = 0;
+ int u = e_utf8_cluster_floor(s, len, x), cand = u, best = u, steps = 0, cp = 0;
 
- while (u > 0 && steps < E_PLACE_MAX_UNITS)
+ if (u <= 0 || u >= len)
+  return(u);
+ e_utf8_scalar_at(s + u, len - u, &cp);
+ if (!e_utf8_is_pictographic(cp) && !e_utf8_is_regional(cp) &&
+     !(cp >= E_PLACE_TONE_FIRST && cp <= E_PLACE_TONE_LAST) &&
+     !(cp >= E_PLACE_TAG_FIRST && cp <= E_PLACE_TAG_LAST))
+  return(u);                    /* only an emoji, a letter of a flag, a tone or a tag joins what is before it */
+
+ /* The same walk that finds a place's end finds its start: each unit start
+    behind @x is asked where the place that starts there ends, and the
+    farthest one whose place covers @x is the start.  A unit that covers
+    nothing (a skin tone behind its emoji) is walked over, not a stop. */
+ while (cand > 0 && steps < E_PLACE_MAX_UNITS)
  {
-  pq = e_utf8_cluster_floor(s, len, u - 1);
-  if (e_utf8_place_end(s, pq, len) <= u)
-   break;
-  u = pq;
+  cand = e_utf8_cluster_floor(s, len, cand - 1);
+  if (e_utf8_place_end(s, cand, len) > u)
+   best = cand;
   steps++;
  }
- return(u);
+ return(best);
 }
 
 /**

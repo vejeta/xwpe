@@ -4045,6 +4045,27 @@ static void case_a_block_may_end_inside_a_place(void)
  places_locale_off();
 }
 
+/* A click, Up or Down to a column inside a flag or a thumb with its tone puts
+   the cursor behind the whole place, never between its pieces. */
+static void case_a_column_inside_an_emoji_sequence_lands_behind_it(void)
+{
+ static const char FLAG_ROW[] = "a" "\xF0\x9F\x87\xAA\xF0\x9F\x87\xB8" "y";
+ static const char TONE_ROW[] = "a" "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD" "y";
+
+ places_locale_on();
+ pos_fixture(FLAG_ROW, (int) sizeof FLAG_ROW - 1);
+ e_buffer_cursor_set_col(&buf, 0, 2);          /* the second letter of the flag */
+ chk("69 a column inside a flag lands behind it", buf.b.x, 9);
+ e_buffer_cursor_set_col(&buf, 0, 1);          /* the first letter: before it */
+ chk("69 the first cell of a flag is before it", buf.b.x, 1);
+ fixture_free();
+ pos_fixture(TONE_ROW, (int) sizeof TONE_ROW - 1);
+ e_buffer_cursor_set_col(&buf, 0, 3);          /* the cell of the tone */
+ chk("69 a column inside a thumb with a tone lands behind it", buf.b.x, 9);
+ fixture_free();
+ places_locale_off();
+}
+
 /* A row cut reads only the bytes of the row: the row is a heap block of
    exactly its length, no NUL after it, so a read past it is an ASan report
    (tests/run-tests.sh --asan-units).  The cut lands before a flag, not
@@ -4070,6 +4091,11 @@ static void case_the_wrap_cut_reads_only_the_row(void)
  row = malloc(4);
  memcpy(row, "abcd", 4);
  chk("68 a plain row of exactly its length", e_buffer_wrap_cut(row, 4, 3), 3);
+ free(row);
+ /* a dash with its accent starts the row: the cut goes after the place */
+ row = malloc(13);
+ memcpy(row, "-\xCC\x81" "abcdefghij", 13);
+ chk("68 a dash and its accent are not parted", e_buffer_wrap_cut(row, 13, 6), 3);
  free(row);
  places_locale_off();
 }
@@ -4742,6 +4768,7 @@ int main(void)
  case_a_find_mark_snaps_outward();
  case_a_find_mark_snaps_outward_to_places();
  case_a_block_may_end_inside_a_place();
+ case_a_column_inside_an_emoji_sequence_lands_behind_it();
  case_the_wrap_cut_reads_only_the_row();
  case_marks_move_with_an_in_row_change();
  case_a_glyph_merge_resnaps_the_cursor();

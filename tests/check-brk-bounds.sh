@@ -104,7 +104,7 @@ ALLOW=
 READERS="wpe_row_has wpe_row_len wpe_row_nrc wpe_row_byte wpe_row_text wpe_row_bytes wpe_row_from wpe_row_cstr wpe_row_find wpe_row_view wpe_rows_exist wpe_row_stored wpe_row_ends_line wpe_row_glyph_at wpe_row_is wpe_row_copy"
 INCLUDES="ctype.h string.h messages.h edit.h we_rowread.h"
 CONSUMERS="ispif ispelse ispendif iscase isstatus strncmp strncpy strstr strcspn atoi WpeStrnccmp strlen strcpy strcat memcpy e_make_line_num2 e_str_nrc e_p_is_context_row e_p_is_note_row e_p_unmatched_row_verdict"
-WALKERS="wpe_syn_walk_begin wpe_syn_row_end wpe_syn_row_continues dump_bytes e_field_paste_fit memcpy e_buffer_rows_push eol_sink_put wpe_help_token wpe_help_token_dup e_su_lblk e_su_rblk e_utf8_char_before e_utf8_seq_len e_utf8_visual_step e_lsp_units_of e_buffer_wrap_cut e_ins_nchar e_buffer_record_text e_str_len wpe_rowfind_row wpe_shown_unit"
+WALKERS="wpe_syn_walk_begin wpe_syn_row_end wpe_syn_row_continues dump_bytes e_field_paste_fit memcpy e_buffer_rows_push eol_sink_put wpe_help_token wpe_help_token_dup e_su_lblk e_su_rblk e_utf8_char_before e_utf8_seq_len e_utf8_visual_step e_lsp_units_of e_buffer_wrap_cut e_ins_nchar e_buffer_record_text e_str_len wpe_rowfind_row wpe_shown_unit e_utf8_cluster_at e_utf8_cluster_floor e_utf8_cluster_before e_utf8_cluster_after e_utf8_place_end e_utf8_place_floor e_utf8_place_before"
 # The consumers that hand a pointer into the row on, so indexing or offsetting
 # what they give back keeps the row's address past the statement.
 POINTERS="strstr strchr strrchr"

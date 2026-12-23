@@ -369,6 +369,8 @@ static void test_a_sequence_is_one_place(void)
 {
   check_places("man joiner laptop is one place",
                "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x92\xBB", 1);
+  check_places("a woman with a tone, a joiner and a laptop is one place",
+               "\xF0\x9F\x91\xA9\xF0\x9F\x8F\xBD\xE2\x80\x8D\xF0\x9F\x92\xBB", 1);
   check_places("a family of three is one place",
                "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7", 1);
   check_places("a flag is one place", "\xF0\x9F\x87\xAA\xF0\x9F\x87\xB8", 1);
