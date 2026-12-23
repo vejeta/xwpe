@@ -1,0 +1,15 @@
+{
+ "capability": "ai-tool-line-shown",
+ "scenarios": [
+  {"id": "SC-ai-tool-line-shown-01", "requirement": "A line of the answer 1500 bytes long is shown whole", "layer": "ncurses", "test": "tests/test_ai_tool_line_shown.py::test_d1_a_long_answer_line_is_shown_whole", "status": "new"},
+  {"id": "SC-ai-tool-line-shown-03", "requirement": "A thought of 1500 bytes before a tool line is shown whole", "layer": "ncurses", "test": "tests/test_ai_tool_line_shown.py::test_d3_a_long_thought_before_a_tool_line_is_shown_whole", "status": "new"},
+  {"id": "SC-ai-tool-line-shown-04", "requirement": "A reply of two plain lines in the multi-file mode shows both", "layer": "ncurses", "test": "tests/test_ai_tool_line_shown.py::test_d4_a_plan_reply_of_two_plain_lines_shows_both", "status": "new"},
+  {"id": "SC-ai-tool-line-shown-05", "requirement": "A command record is whole up to 4096 bytes and longer ones end with the size", "layer": "ncurses", "test": "tests/test_ai_tool_line_shown.py::test_d5_a_long_command_record_is_whole_or_says_its_size", "status": "new"},
+  {"id": "SC-ai-tool-line-shown-06", "requirement": "A long checklist step ends with a mark and is still ticked by its whole text", "layer": "ncurses", "test": "tests/test_ai_tool_line_shown.py::test_d6_a_long_step_is_cut_with_a_mark_and_still_ticked_by_its_whole_text", "status": "new"},
+  {"id": "SC-ai-tool-line-shown-07", "requirement": "A checklist longer than its room says how many steps it does not show", "layer": "ncurses", "test": "tests/test_ai_tool_line_shown.py::test_d6_a_checklist_longer_than_its_room_says_how_many_steps_it_does_not_show", "status": "new"},
+  {"id": "SC-ai-tool-line-shown-08", "requirement": "The long answer line reaches its last word under X11", "layer": "x11", "test": "tests/x11/test_ai_tool_line_shown.py::test_a_long_answer_line_reaches_its_last_word_under_x11", "status": "new"},
+  {"id": "SC-ai-tool-line-shown-09", "requirement": "The long command record says its size under X11", "layer": "x11", "test": "tests/x11/test_ai_tool_line_shown.py::test_a_long_command_record_says_its_size_under_x11", "status": "new"},
+  {"id": "SC-ai-tool-line-shown-10", "requirement": "The long answer line reaches its last word under Wayland", "layer": "wayland", "test": "tests/wayland/test_ai_tool_line_shown.py::test_a_long_answer_line_reaches_its_last_word_under_x11", "status": "new"},
+  {"id": "SC-ai-tool-line-shown-11", "requirement": "The long command record says its size under Wayland", "layer": "wayland", "test": "tests/wayland/test_ai_tool_line_shown.py::test_a_long_command_record_says_its_size_under_x11", "status": "new"}
+ ]
+}

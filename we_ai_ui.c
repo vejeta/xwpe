@@ -171,6 +171,9 @@ enum ai_role {
  AI_ROLE_ERROR           /* "AI: error: ...", transport and backend errors   */
 };
 
+/* What the pane says when memory runs out for a line it was to show whole. */
+#define AI_PANE_NO_MEMORY_LINE "[AI] no memory to show a line of the reply"
+
 /* One byte per pane row: the writer's role in the low bits and, above them,
  * whether the row CONTINUES the previous row's logical line.  The transcript
  * is the list of logical lines; the buffer rows are its rendering at the
@@ -1213,22 +1216,32 @@ static void ai_pane_ask_settle(FENSTER *f, WpeAsk *ask)
 /**
  * ai_pane_multiline - Append a possibly multi-line string as `role`, one pane
  * line per '\n', so a multi-line answer or summary is shown in full instead
- * of only its first line.
+ * of only its first line, and each line to its end: the model's own words are
+ * never cut at a fixed size.
  */
-static void ai_pane_multiline(FENSTER *f, const char *text, int role, int surface)
+static void ai_pane_multiline_n(FENSTER *f, const char *text, size_t n, int role, int surface)
 {
- const char *p = text;
+ const char *p = text, *end = text + n;
  if (!p) return;
- while (*p) {
-  const char *nl = strchr(p, '\n');
-  size_t l = nl ? (size_t)(nl - p) : strlen(p);
-  char buf[1024];
-  if (l >= sizeof buf) l = sizeof buf - 1;
-  memcpy(buf, p, l); buf[l] = '\0';
-  ai_pane(f, buf, role, surface);
+ while (p < end && *p) {
+  const char *nl = memchr(p, '\n', (size_t)(end - p));
+  size_t l = nl ? (size_t)(nl - p) : (size_t)(end - p);
+  char *line = wpe_fmt_dup_bytes(p, l);
+  if (!line) {
+   ai_pane(f, AI_PANE_NO_MEMORY_LINE, AI_ROLE_ERROR, 0);
+   return;
+  }
+  ai_pane(f, line, role, surface);
+  free(line);
   if (!nl) break;
   p = nl + 1;
  }
+}
+
+static void ai_pane_multiline(FENSTER *f, const char *text, int role, int surface)
+{
+ if (text)
+  ai_pane_multiline_n(f, text, strlen(text), role, surface);
 }
 
 /**
@@ -18440,6 +18453,62 @@ static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg)
  return got;
 }
 
+/* The most of a request's argument that a record line of the pane holds whole; a longer one is shown cut where a
+   character ends, with the owner's mark and its size ("... (5000 bytes)"). */
+#define AI_RECORD_WHOLE_MAX 4096
+
+/**
+ * ai_record_text - A request's argument as the pane and the trace record it, in memory of its own (free it).
+ * @arg: the argument, as the model wrote it.
+ *
+ * What the user gets: a command or a path up to AI_RECORD_WHOLE_MAX bytes is read whole in the record; a longer
+ * one ends in "..." and says how many bytes it has, so a line is never cut in silence.  (A question about it,
+ * the approval, is another matter: it shows every byte it asks to allow.)
+ * Return: the text, or NULL when memory is out.
+ */
+static char *ai_record_text(const char *arg)
+{
+ size_t n = arg ? strlen(arg) : 0;
+ int keep;
+ char *head, *text;
+
+ if (n <= AI_RECORD_WHOLE_MAX)
+  return wpe_fmt_dup("%s", arg ? arg : "");
+ keep = wpe_fmt_cut_len(arg, AI_RECORD_WHOLE_MAX - strlen(WPE_FMT_CUT_MARK));
+ head = wpe_fmt_dup_bytes(arg, (size_t)keep);
+ if (!head)
+  return NULL;
+ text = wpe_fmt_dup("%s%s (%zu bytes)", head, WPE_FMT_CUT_MARK, n);
+ free(head);
+ return text;
+}
+
+/**
+ * ai_pane_record - Write a record line to the pane: the editor's own words, then the request's argument.
+ * @f: the window the pane belongs to; @role: the line's role; @arg: the argument, recorded by ai_record_text;
+ * @headfmt: the words before it, a format over the arguments that follow.
+ */
+static void ai_pane_record(FENSTER *f, int role, const char *arg, const char *headfmt, ...)
+    WPE_FMT_PRINTF(4, 5);
+static void ai_pane_record(FENSTER *f, int role, const char *arg, const char *headfmt, ...)
+{
+ va_list ap;
+ char *head, *rec, *line;
+
+ va_start(ap, headfmt);
+ head = wpe_fmt_vdup(headfmt, ap);
+ va_end(ap);
+ rec = ai_record_text(arg);
+ line = head && rec ? wpe_fmt_dup("%s%s", head, rec) : NULL;
+ if (line)
+  ai_pane(f, line, role, 0);
+ else
+  ai_pane(f, AI_PANE_NO_MEMORY_LINE, AI_ROLE_ERROR, 0);
+ free(head);
+ free(rec);
+ free(line);
+}
+
 /* Room for a pane line that names a tool and its argument. */
 #define AI_AGENT_PANE_LINE_MAX 640
 
@@ -18470,12 +18539,9 @@ static char *ai_approval_text(const char *what);
 
 static void ai_agent_note_auto_approved(FENSTER *f, const char *what)
 {
- char line[AI_AGENT_PANE_LINE_MAX];
  char *shown = ai_approval_text(what);       /* a command of two lines forges no line of the pane or the trace */
  const char *text = shown ? shown : "";
- snprintf(line, sizeof line, "[agent] auto-approved (%s): %s",
-          wpe_ai_policy_name(e_ai_policy), text);
- ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ ai_pane_record(f, AI_ROLE_MACHINERY, text, "[agent] auto-approved (%s): ", wpe_ai_policy_name(e_ai_policy));
  wpe_ai_trace("agent auto-approve %s", text);
  free(shown);
 }
@@ -19097,12 +19163,6 @@ static int ai_approval_ask_shown(FENSTER *f, char *shown, const char *what, cons
  return answer == AI_ANSWER_YES;
 }
 
-/* Room for a pane line that quotes a tool argument after its words.  These
-   lines are shown, not acted on; the argument itself is held whole by the
-   tool line's owner (we_ai_toolcall.c). */
-#define AI_AGENT_SHOWN_ARG_MAX 1100
-#define AI_AGENT_ARG_LINE_MAX (AI_AGENT_SHOWN_ARG_MAX + 32)
-
 /**
  * ai_agent_deny - Record a refused tool everywhere it is read: model, pane, trace.
  * @f: the window the pane belongs to; @tool: the tool the user refused;
@@ -19117,9 +19177,7 @@ static int ai_approval_ask_shown(FENSTER *f, char *shown, const char *what, cons
  */
 static char *ai_agent_deny(FENSTER *f, const char *tool, const char *arg)
 {
- char line[AI_AGENT_ARG_LINE_MAX];
- snprintf(line, sizeof line, "[agent] denied: %s %s", tool, arg);
- ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ ai_pane_record(f, AI_ROLE_MACHINERY, arg, "[agent] denied: %s ", tool);
  wpe_ai_trace("agent deny %s %s", tool, arg);
  return strdup(AI_TOOL_DENIED_RESULT);
 }
@@ -19400,11 +19458,10 @@ static char *ai_scope_skipped_note(const char *tool, const char *arg)
  */
 static char *ai_agent_report_write_failed(FENSTER *f, const char *path, const char *sentence)
 {
- char line[AI_AGENT_ARG_LINE_MAX], *result;
+ char *result;
  size_t room = strlen(AI_TOOL_WRITE_FAILED_HEAD) + strlen(sentence) + 8;
- snprintf(line, sizeof line, "[agent] write failed: %s", path);
  if (sentence[0]) ai_pane(f, sentence, AI_ROLE_ERROR, 0);
- ai_pane(f, line, AI_ROLE_ERROR, 0);
+ ai_pane_record(f, AI_ROLE_ERROR, path, "[agent] write failed: ");
  wpe_ai_trace("agent write failed %s", path);
  result = malloc(room);
  if (!result) return NULL;
@@ -19421,10 +19478,10 @@ static char *ai_agent_report_write_failed(FENSTER *f, const char *path, const ch
  */
 static char *ai_agent_report_write_unlooked(FENSTER *f, const char *path, int err)
 {
- char sentence[AI_AGENT_ARG_LINE_MAX + 128];
- snprintf(sentence, sizeof sentence, "Cannot write %s: %s.  Nothing was written.", path,
-          strerror(err));
- return ai_agent_report_write_failed(f, path, sentence);
+ char *sentence = wpe_fmt_dup("Cannot write %s: %s.  Nothing was written.", path, strerror(err));
+ char *result = ai_agent_report_write_failed(f, path, sentence ? sentence : "");
+ free(sentence);
+ return result;
 }
 
 /**
@@ -19488,10 +19545,7 @@ static void ai_agent_show_running(FENSTER *f, const char *tool)
  */
 static void ai_agent_show_git_running(FENSTER *f, const char *cmd)
 {
- char line[AI_AGENT_ARG_LINE_MAX];
-
- WPE_FMT_SHOWN(line, "[agent] running run_command [git] %s", cmd);
- ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ ai_pane_record(f, AI_ROLE_MACHINERY, cmd, "[agent] running run_command [git] ");
  wpe_ai_flash(f, "git writable");
  wpe_ai_trace("agent git writable: %s", cmd);
 }
@@ -19719,9 +19773,9 @@ static void e_ai_cycle_policy(FENSTER *f)
 static char g_ai_plan[AI_PLAN_MAX][AI_PLAN_TASK_MAX];  /* the tasks the agent laid out */
 static int  g_ai_plan_done[AI_PLAN_MAX];              /* per-task: completed?         */
 static int  g_ai_plan_n;
+static int  g_ai_plan_more;                           /* steps past the checklist's room: counted, said, not kept */
 /* Room for a checklist row and for the pane's progress line. */
 #define AI_PLAN_ROW_MAX  260
-#define AI_PLAN_NOTE_MAX 280
 /* e_d_p_message's last argument: repaint every window after the row, or only
    the Messages window.  Neither empties the window; the checklist takes its
    own previous drawing out before it draws again (ai_plan_erase_drawn). */
@@ -19982,6 +20036,10 @@ static void ai_plan_show(FENSTER *f)
   e_d_p_message(line, f, AI_PLAN_APPEND);
  }
  if (g_ai_plan_n == 0) e_d_p_message("  (no steps given)", f, AI_PLAN_APPEND);
+ if (g_ai_plan_more > 0) {
+  WPE_FMT_SHOWN(line, "  (+%d more steps not shown)", g_ai_plan_more);
+  e_d_p_message(line, f, AI_PLAN_APPEND);
+ }
 }
 
 /**
@@ -20024,17 +20082,36 @@ static const char *ai_todo_strip_bullet(const char *p, int *len)
 }
 
 /**
- * ai_todo_add - Append one pending step to the checklist, cut to the step's room.
+ * ai_todo_add - Append one pending step to the checklist; a step over the step's room ends in "...".
  * @p: the task's words; @len: how many bytes of them.
+ *
+ * What the user gets: a long step is read as long as the row holds it and ends in the owner's mark, so a step
+ * that was cut says so; marking it done still finds it by the words before the mark (ai_plan_step_matches).
  */
 static void ai_todo_add(const char *p, int len)
 {
- int k = len;
- if (k > AI_PLAN_TASK_MAX - 1) k = AI_PLAN_TASK_MAX - 1;
- memcpy(g_ai_plan[g_ai_plan_n], p, (size_t)k);
- g_ai_plan[g_ai_plan_n][k] = '\0';
+ WPE_FMT_SHOWN(g_ai_plan[g_ai_plan_n], "%.*s", len, p);
  g_ai_plan_done[g_ai_plan_n] = 0;
  g_ai_plan_n++;
+}
+
+/**
+ * ai_plan_step_matches - Does a step the model reports done name this checklist step?
+ * @step: the step as the checklist holds it (it may end in the owner's mark); @arg: what the model reported.
+ * Return: 1 when one holds the other, comparing only the words before the mark.
+ */
+static int ai_plan_step_matches(const char *step, const char *arg)
+{
+ size_t n = strlen(step), mark = strlen(WPE_FMT_CUT_MARK);
+ char *head;
+ int hit;
+
+ if (n < mark || strcmp(step + n - mark, WPE_FMT_CUT_MARK) != 0)
+  return strstr(step, arg) != NULL || strstr(arg, step) != NULL;
+ head = wpe_fmt_dup_bytes(step, n - mark);
+ hit = head && *head && (strstr(head, arg) != NULL || strstr(arg, head) != NULL);
+ free(head);
+ return hit;
 }
 
 /**
@@ -20061,11 +20138,13 @@ static void ai_todo_load(FENSTER *f, const char *body)
 {
  const char *p = body, *stop = ai_tool_body_end(body);
  g_ai_plan_n = 0;
- while (p && *p && (!stop || p < stop) && g_ai_plan_n < AI_PLAN_MAX) {
+ g_ai_plan_more = 0;
+ while (p && *p && (!stop || p < stop)) {
   const char *nl = strchr(p, '\n');
   int len = ai_todo_line_len(p, nl, stop);
   p = ai_todo_strip_bullet(p, &len);
-  if (len > 0) ai_todo_add(p, len);
+  if (len > 0 && g_ai_plan_n < AI_PLAN_MAX) ai_todo_add(p, len);
+  else if (len > 0) g_ai_plan_more++;
   if (!nl) break;
   p = nl + 1;
  }
@@ -20081,12 +20160,10 @@ static void ai_todo_load(FENSTER *f, const char *body)
  */
 static void ai_plan_progress(FENSTER *f, const char *task)
 {
- char line[AI_PLAN_NOTE_MAX];
  const char *shown = AI_PLAN_STEP_WORD;
  if (task && *task) shown = task;
- snprintf(line, sizeof line, "[plan] %d/%d done  ok: %.200s",
-          ai_plan_done_count(), g_ai_plan_n, shown);
- ai_pane(f, line, AI_ROLE_MACHINERY, 0);            /* visible progress in the pane during the run */
+ ai_pane_record(f, AI_ROLE_MACHINERY, shown, "[plan] %d/%d done  ok: ",   /* visible progress during the run */
+                ai_plan_done_count(), g_ai_plan_n);
 }
 
 /**
@@ -20100,7 +20177,7 @@ static void ai_plan_mark_done(FENSTER *f, const char *arg)
  for (i = 0; i < g_ai_plan_n; i++) {
   if (g_ai_plan_done[i]) continue;
   if (first_pending < 0) first_pending = i;
-  if (arg && *arg && (strstr(g_ai_plan[i], arg) || strstr(arg, g_ai_plan[i]))) {
+  if (arg && *arg && ai_plan_step_matches(g_ai_plan[i], arg)) {
    g_ai_plan_done[i] = 1;
    ai_plan_show(f);                          /* update the Messages-window list */
    ai_plan_progress(f, g_ai_plan[i]);        /* and a compact pane line         */
@@ -20684,10 +20761,11 @@ static int ai_agent_judge_look(FENSTER *f, const char *real, int *where)
  */
 static char *ai_agent_report_write_moved(FENSTER *f, const char *path)
 {
- char sentence[AI_AGENT_ARG_LINE_MAX + 128];
- snprintf(sentence, sizeof sentence, "Cannot write %s: a link was put on its way while it was "
-          "checked.  Nothing was written.", path);
- return ai_agent_report_write_failed(f, path, sentence);
+ char *sentence = wpe_fmt_dup("Cannot write %s: a link was put on its way while it was "
+                              "checked.  Nothing was written.", path);
+ char *result = ai_agent_report_write_failed(f, path, sentence ? sentence : "");
+ free(sentence);
+ return result;
 }
 
 /**
@@ -20697,10 +20775,11 @@ static char *ai_agent_report_write_moved(FENSTER *f, const char *path)
  */
 static char *ai_agent_report_write_changed(FENSTER *f, const char *path)
 {
- char sentence[AI_AGENT_ARG_LINE_MAX + 128];
- snprintf(sentence, sizeof sentence, "Cannot write %s: the file changed while it was checked.  "
-          "Nothing was written.", path);
- return ai_agent_report_write_failed(f, path, sentence);
+ char *sentence = wpe_fmt_dup("Cannot write %s: the file changed while it was checked.  "
+                              "Nothing was written.", path);
+ char *result = ai_agent_report_write_failed(f, path, sentence ? sentence : "");
+ free(sentence);
+ return result;
 }
 
 /* How ai_agent_write_asking ended. */
@@ -22437,9 +22516,7 @@ static int ai_web_is_off(void)
  */
 static char *ai_agent_refuse_web(FENSTER *f, const char *tool, const char *arg)
 {
- char line[AI_AGENT_ARG_LINE_MAX];
- snprintf(line, sizeof line, "[agent] %s refused: %s: %s", tool, AI_CHAT_WHY_WEB_OFF, arg);
- ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ ai_pane_record(f, AI_ROLE_MACHINERY, arg, "[agent] %s refused: %s: ", tool, AI_CHAT_WHY_WEB_OFF);
  wpe_ai_trace("agent web off %s %s", tool, arg);
  return ai_tool_error_alloc(AI_CHAT_WHY_WEB_OFF);
 }
@@ -22719,7 +22796,6 @@ static void ai_chat_show_sources(ai_chat_session *s)
 /* The pane line for a run that ended with nothing to say. */
 #define AI_AGENT_DONE_LINE "[agent] done"
 /* The most of a reasoning preamble the pane shows before a tool line. */
-#define AI_AGENT_PREAMBLE_MAX 1024
 /* Room for the reason a patch could not be applied. */
 #define AI_PATCH_ERR_MAX 300
 /* What the model reads for a patch it cannot make: no such file, no blocks. */
@@ -22792,33 +22868,20 @@ static int ai_agent_end_with_answer(FENSTER *f, const char *reply, enum ai_agent
 }
 
 /**
- * ai_copy_bounded - Copy @len bytes into a buffer, cut to its room, NUL-terminated.
- * @dst/@cap: the buffer and its size; @src/@len: the bytes.
- */
-static void ai_copy_bounded(char *dst, size_t cap, const char *src, size_t len)
-{
- if (len >= cap) len = cap - 1;
- memcpy(dst, src, len);
- dst[len] = '\0';
-}
-
-/**
  * ai_agent_show_preamble - Show the reasoning the model wrote before its tool line.
  * @f: the window the pane belongs to; @reply: the reply; @act: where the
  * tool line starts in it.
  *
  * The thought is shown as the agent's own words, so the user reads why the
  * tool is being called and not only that it is; blank lines before the tool
- * line are not shown, and a thought longer than the room is cut.
+ * line are not shown, and the thought is shown whole.
  */
 static void ai_agent_show_preamble(FENSTER *f, const char *reply, const char *act)
 {
- char pre[AI_AGENT_PREAMBLE_MAX];
  size_t pl = (size_t)(act - reply);
  while (pl && (reply[pl-1] == '\n' || reply[pl-1] == ' ' || reply[pl-1] == '\t')) pl--;
  if (!pl) return;
- ai_copy_bounded(pre, sizeof pre, reply, pl);
- ai_pane_multiline(f, pre, AI_ROLE_ASSISTANT, 0);
+ ai_pane_multiline_n(f, reply, pl, AI_ROLE_ASSISTANT, 0);
 }
 
 /**
@@ -22830,11 +22893,9 @@ static void ai_agent_show_preamble(FENSTER *f, const char *reply, const char *ac
  */
 static void ai_agent_show_tool(FENSTER *f, const char *tool, const char *arg)
 {
- char line[AI_AGENT_PANE_LINE_MAX];
  char *shown = ai_approval_text(arg);        /* a command of two lines forges no line of the pane or the trace */
  const char *text = shown ? shown : "";
- snprintf(line, sizeof line, "[agent] %s %s", tool, text);
- ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ ai_pane_record(f, AI_ROLE_MACHINERY, text, "[agent] %s ", tool);
  wpe_ai_trace("agent tool=%s arg=%s", tool, text);
  free(shown);
 }
@@ -24444,22 +24505,15 @@ static enum ai_tool_step ai_plan_run_tool(ai_async_op *op, const char *tool, con
 }
 
 /**
- * ai_plan_show_first_line - Show the first line of a plan reply that is neither a tool call nor a plan.
+ * ai_plan_show_reply - Show a plan reply that is neither a tool call nor a plan.
  * @f: the window; @reply: the model's reply.
  *
- * The line is shown whole, however long: the user reads what the model said.
+ * What the user gets: the whole reply, every line to its end, as an agent's answer is shown: the user reads
+ * what the model said, not its first line.
  */
-static void ai_plan_show_first_line(FENSTER *f, const char *reply)
+static void ai_plan_show_reply(FENSTER *f, const char *reply)
 {
- const char *nl = strchr(reply, '\n');
- size_t len;
- char *line;
- if (nl) len = (size_t)(nl - reply);
- else len = strlen(reply);
- line = wpe_fmt_dup("%.*s", (int)len, reply);
- if (!line) return;
- ai_pane(f, line, AI_ROLE_ASSISTANT, 0);
- free(line);
+ ai_pane_multiline(f, reply, AI_ROLE_ASSISTANT, 0);
 }
 
 /**
@@ -24490,12 +24544,11 @@ static int ai_plan_refuse_line(ai_async_op *op, const char *reply, const WpeTool
  */
 static int ai_plan_take_tool_turn(ai_async_op *op, WpeToolLine *tl)
 {
- char *result, paneln[640];
+ char *result;
  enum ai_tool_step step;
  enum wpe_ai_loop_kind kind = ai_run_loop_kind(tl->tool);
  int stop, repeat = 0;
- snprintf(paneln, sizeof paneln, AI_MULTIFILE_PREFIX " %s %s", tl->tool, tl->arg);
- ai_pane(op->f, paneln, AI_ROLE_MACHINERY, 0);
+ ai_pane_record(op->f, AI_ROLE_MACHINERY, tl->arg, AI_MULTIFILE_PREFIX " %s ", tl->tool);
  wpe_ai_trace("plan tool=%s arg=%s", tl->tool, tl->arg);
  if (!strcmp(tl->tool, AI_TOOL_READ_FILE)) {
   step = ai_plan_read_file(op, tl->tool, tl->arg, kind, &result, &repeat);
@@ -24534,7 +24587,7 @@ static int ai_plan_process(ai_async_op *op, char *reply)
  if (!e_window_is_open(op->cn, f)) return 1;
  if (wpe_reply_orphan_end(reply, WPE_READER_PLAN)) {         /* a file's end with no opener we read: no proposal, no tool line of the reply */
   if (++pd->strays >= AI_UNREADABLE_MAX) {                  /* as many tries as the agent gives */
-   ai_plan_show_first_line(f, reply);
+   ai_plan_show_reply(f, reply);
    return 1;
   }
   ai_plan_feed_result(op, strdup(AI_STRAY_END_RESULT));     /* and the model is asked again */
@@ -24549,7 +24602,7 @@ static int ai_plan_process(ai_async_op *op, char *reply)
   return ai_plan_take_tool_turn(op, &tl);
  }
  if (!done && pd->np == 0) {
-  ai_plan_show_first_line(f, reply);          /* neither a tool nor a plan: final text */
+  ai_plan_show_reply(f, reply);               /* neither a tool nor a plan: final text */
   return 1;
  }
  return done ? 1 : 0;
@@ -25761,25 +25814,21 @@ static void host_ev_text(const char *text, void *ud)
 
 static void host_ev_tool(const char *tool, const char *arg, void *ud)
 {
- char l[720];
  ai_taint_use_host();
  if (!strcmp(tool, HOST_TOOL_BASH) && g_host_cur_id[0])       /* its output is not a read before its result */
   host_call_remember(g_host_cur_id, arg ? arg : "");
  else
   host_taint_note_tool(tool, arg ? arg : "");   /* a Read it only reports counts as read too */
  memset(g_host_cur_id, 0, sizeof g_host_cur_id);
- snprintf(l, sizeof l, "[agent] %s %.640s", tool, arg ? arg : "");
- ai_pane((FENSTER *)ud, l, AI_ROLE_MACHINERY, 0);
+ ai_pane_record((FENSTER *)ud, AI_ROLE_MACHINERY, arg ? arg : "", "[agent] %s ", tool);
  wpe_ai_trace("host tool=%s arg=%s", tool, arg ? arg : "");
 }
 
 static void host_ev_file(const char *path, void *ud)
 {
  FENSTER *f = ud;
- char l[1200];
  wpe_ai_reload_open_window(f, path);         /* refresh the open buffer, one undo */
- snprintf(l, sizeof l, "[agent] edited %.1100s", path ? path : "");
- ai_pane(f, l, AI_ROLE_MACHINERY, 0);
+ ai_pane_record(f, AI_ROLE_MACHINERY, path ? path : "", "[agent] edited ");
  wpe_ai_trace("host edit=%s", path ? path : "");
 }
 

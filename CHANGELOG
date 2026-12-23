@@ -1840,6 +1840,13 @@ Bugs fixed in 1.6.x:
   open, such as the note that keys typed before the question were ignored, now
   waits and is drawn when the box closes, so it no longer paints over the box
   you are reading.
+* The assistant shows what it did whole.  A long line of an answer, a thought
+  before a tool call and a plain reply in the multi-file mode are no longer cut
+  at a fixed size; a command or a path in the record of a tool call is shown
+  whole up to 4096 bytes and a longer one ends with "... (N bytes)"; a
+  checklist step too long for its row ends with "..." and is still ticked by
+  its full text; and a checklist of more than 32 steps says "(+N more steps
+  not shown)" instead of dropping the rest silently.
 * The assistant acts on a reply only when the server said it was finished.  A
   reply that a filter or a refusal ended, one that the server says it did not
   finish (load, unload, error), and one that lost bytes for want of memory

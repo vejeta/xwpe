@@ -42,18 +42,11 @@ FMT|we_ai_http.c|ai_http_unreachable|1|move
 FMT|we_ai_http.c|wpe_http_describe_stall|1|move
 FMT|we_ai_http.c|wpe_http_describe_timeout|1|move
 FMT|we_ai_path.c|path_gitdir_of_workspace|1|move
-FMT|we_ai_ui.c|ai_agent_deny|1|move
-FMT|we_ai_ui.c|ai_agent_note_auto_approved|1|move
 FMT|we_ai_ui.c|ai_agent_note_search_engine|1|move
-FMT|we_ai_ui.c|ai_agent_refuse_web|1|move
 FMT|we_ai_ui.c|ai_agent_report_timeout|1|move
 FMT|we_ai_ui.c|ai_agent_report_undo_hint|1|move
-FMT|we_ai_ui.c|ai_agent_report_write_changed|1|move
-FMT|we_ai_ui.c|ai_agent_report_write_failed|3|move
-FMT|we_ai_ui.c|ai_agent_report_write_moved|1|move
-FMT|we_ai_ui.c|ai_agent_report_write_unlooked|1|move
+FMT|we_ai_ui.c|ai_agent_report_write_failed|2|move
 FMT|we_ai_ui.c|ai_agent_show_running|1|move
-FMT|we_ai_ui.c|ai_agent_show_tool|1|move
 FMT|we_ai_ui.c|ai_agent_written_result|1|move
 FMT|we_ai_ui.c|ai_announce_dropped_model|2|move
 FMT|we_ai_ui.c|ai_build_command|2|move
@@ -101,8 +94,6 @@ FMT|we_ai_ui.c|ai_opt_refuse_provider_name|1|move
 FMT|we_ai_ui.c|ai_opt_sync_widgets|3|move
 FMT|we_ai_ui.c|ai_pane_attn|1|move
 FMT|we_ai_ui.c|ai_plan_finish|3|move
-FMT|we_ai_ui.c|ai_plan_progress|1|move
-FMT|we_ai_ui.c|ai_plan_take_tool_turn|1|move
 FMT|we_ai_ui.c|ai_plan_register_rows|1|move
 FMT|we_ai_ui.c|ai_plan_show|2|move
 FMT|we_ai_ui.c|ai_policy_bar_words|1|move
@@ -144,8 +135,6 @@ FMT|we_ai_ui.c|e_ai_opt_pick_model|1|move
 FMT|we_ai_ui.c|e_ai_prompt1|1|move
 FMT|we_ai_ui.c|e_ai_prompt|1|move
 FMT|we_ai_ui.c|host_end_session_notice|1|move
-FMT|we_ai_ui.c|host_ev_file|1|move
-FMT|we_ai_ui.c|host_ev_tool|1|move
 FMT|we_ai_ui.c|host_turn_end_notice|3|move
 FMT|we_ai_ws.c|wpe_ai_scope_files|2|move
 FMT|we_ai_ws.c|wpe_ai_scope_judge|1|move

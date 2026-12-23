@@ -358,8 +358,8 @@ def test_the_checklist_stops_at_thirty_two_steps(tmp_path):
 def test_a_step_longer_than_its_room_is_cut(tmp_path):
     """A plan line of 250 bytes.
 
-    The contract says a longer line is cut, and the room for one step is 200 bytes
-    with the last left for the terminator.  Messages wraps a row wider than itself
+    The contract says a longer line is cut and ends with the mark "...", and the
+    room for one step is 200 bytes with the last left for the terminator.  Messages wraps a row wider than itself
     over several screen rows, so the step is read by joining the rows under its
     header back together.  The step has no space of its own, so Messages breaks
     the line at the only one there is, the space after "[ ]", and the screen
@@ -384,10 +384,10 @@ def test_a_step_longer_than_its_room_is_cut(tmp_path):
     shown = got[len(mark):].strip()
     print("the 250-byte step is shown as %d bytes over %d screen row(s)"
           % (len(shown), len([r for r in messages[at + 1:] if r])))
-    assert shown == long[:199], \
-        "the step is shown as %d bytes, the contract's cut leaves 199:\n" \
-        "got  %r\nwant %r\n%s" % (len(shown), shown, long[:199],
-                                  _evidence(messages, pane, txt))
+    assert len(shown) == 199 and shown.endswith("..."), \
+        "the step is shown as %d bytes, the contract's cut leaves 199 ending in the mark:\n" \
+        "got  %r\n%s" % (len(shown), shown, _evidence(messages, pane, txt))
+    assert shown[:-3] == long[:196], "the step's head was changed:\n%r" % shown
     assert alive, "a long step ended the editor"
 
 

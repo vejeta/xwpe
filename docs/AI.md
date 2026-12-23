@@ -850,6 +850,13 @@ reachable only from a smaller `AIMaxOutputTokens`, and with 16384 or more the
 first cut already ends the run. An Edit or a completion whose reply was
 cut changes nothing: `[AI edit] the reply was cut (length) - nothing applied`.
 
+**What the pane shows is whole.** A long line of an answer, a thought before a
+tool call and a plain reply in the multi-file mode are shown whole, wrapped to
+the pane. The record of a tool call shows a command or a path whole up to 4096
+bytes; a longer one ends with `... (N bytes)`. A checklist step too long for its
+row ends with `...` and is still ticked by its full text, and a checklist of
+more than 32 steps ends with `(+N more steps not shown)`.
+
 **A reply the server did not finish.** A reply is acted on only when the server
 said it was finished. The words that say so are `stop`, `end_turn`,
 `stop_sequence`, `tool_calls`, `tool_use`, `function_call`, `eos`, `eos_token`,

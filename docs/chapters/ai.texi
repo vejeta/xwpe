@@ -362,6 +362,14 @@ this window} (@samp{agent end reason=cut}), the review opens for what earlier
 turns wrote, and the remedy is a smaller task or a larger
 @code{AIMaxOutputTokens}.  An Edit or a completion whose reply was cut changes
 nothing and says @samp{[AI edit] the reply was cut (length) - nothing applied}.
+@cindex AI, long lines in the pane
+A long line of an answer, a thought before a tool call and a plain reply in
+the multi-file mode are shown whole, wrapped to the pane.  The record of a
+tool call shows a command or a path whole up to 4096 bytes; a longer one ends
+with @samp{... (N bytes)}.  A checklist step too long for its row ends with
+@samp{...} and is still ticked by its full text, and a checklist of more than
+32 steps ends with @samp{(+N more steps not shown)}.
+
 @cindex AI, reply the server did not finish
 A reply is acted on only when the server said it was finished.  The words that
 say so are @samp{stop}, @samp{end_turn}, @samp{stop_sequence},

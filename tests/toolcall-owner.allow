@@ -71,7 +71,6 @@ T2|we_ai_ui.c|ai_chat_forget_header|g_ai_header_shown|1|open|unclassified
 T2|we_ai_ui.c|ai_chat_type_char|u8|1|open|unclassified
 T3|we_ai_ui.c|ai_compose_trim_end|text|1|open|unclassified
 T2|we_ai_ui.c|ai_conv_next_turn|err|1|open|unclassified
-T3|we_ai_ui.c|ai_copy_bounded|dst|2|open|unclassified
 T3|we_ai_ui.c|ai_diag_block|buf|1|open|unclassified
 T3|we_ai_ui.c|ai_diff_add_row|text|1|open|unclassified
 T2|we_ai_ui.c|ai_edit_launch|err|1|open|unclassified
@@ -86,7 +85,6 @@ T2|we_ai_ui.c|ai_in_insert|g_ai_input|3|open|unclassified
 T2|we_ai_ui.c|ai_input_clear|g_ai_input|1|open|unclassified
 T3|we_ai_ui.c|ai_mp_start|why|1|open|unclassified
 T2|we_ai_ui.c|ai_pane|seg|2|open|unclassified
-T2|we_ai_ui.c|ai_pane_multiline|buf|2|open|unclassified
 T2|we_ai_ui.c|ai_ready_model_step|why|1|open|unclassified
 T2|we_ai_ui.c|ai_say_history_cut|g_ai_history_cut_said|1|open|unclassified
 T3|we_ai_ui.c|ai_scope_ask_read|folder|1|open|unclassified
@@ -95,7 +93,6 @@ T2|we_ai_ui.c|ai_set_typed_key|buf|1|open|unclassified
 T2|we_ai_ui.c|ai_sr_missing|snip|2|open|unclassified
 T2|we_ai_ui.c|ai_status_text|reads|1|open|unclassified
 T3|we_ai_ui.c|ai_strip_blanks|s|2|open|unclassified
-T2|we_ai_ui.c|ai_todo_add|g_ai_plan|1|open|unclassified
 T2|we_ai_ui.c|ai_trace_history_heads|head|2|open|unclassified
 T3|we_ai_ui.c|ai_url_encode|out|5|open|unclassified
 T3|we_ai_ui.c|ai_url_host|out|2|open|unclassified
