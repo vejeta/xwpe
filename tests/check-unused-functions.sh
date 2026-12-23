@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-if [ -z "$MAINT_CC" ] || [ -z "$MAINT_FLAGS" ] || [ -z "$MAINT_SOURCES" ]; then
+if [ -z "${MAINT_CC:-}" ] || [ -z "$MAINT_FLAGS" ] || [ -z "$MAINT_SOURCES" ]; then
   echo "check-unused-functions: MAINT_CC, MAINT_FLAGS and MAINT_SOURCES are not set, so this run cannot use the build's own flags and sources; run it through make: make check TESTS=tests/check-unused-functions.sh"
   exit 77
 fi
