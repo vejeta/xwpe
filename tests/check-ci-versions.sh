@@ -111,12 +111,31 @@ check_record_lines() {
   done
 }
 
+# matrix_runners FILE: "LINE:LABEL" of every runner a matrix names, in each
+# form a workflow may write it: "- runner: X" entries, a "runner:" list with
+# one "- X" a line, and "runner: [X, Y]".
+matrix_runners() {
+  awk '{ sub(/[[:space:]]*#.*$/, "") }
+    /^[[:space:]]*- runner:/ { print NR ":" $3; next }
+    /^[[:space:]]*runner:[[:space:]]*\[/ {
+      sub(/^[^[]*\[/, ""); sub(/\].*$/, ""); gsub(/["[:space:]]/, "")
+      n = split($0, one, ",")
+      for (i = 1; i <= n; i++) print NR ":" one[i]
+      next
+    }
+    /^[[:space:]]*runner:[[:space:]]*$/ { listed = 1; next }
+    listed && /^[[:space:]]*- / { print NR ":" $2; next }
+    listed && NF > 0 { listed = 0 }' "$1"
+}
+
 # check_runner_labels FILE: each runs-on and matrix runner label is the
 # recorded one, never a "-latest" label.
 check_runner_labels() {
-  grep -nE '^[[:space:]]*(runs-on:|- runner:)' "$1" | while IFS= read -r c_line; do
-    c_val=$(printf '%s' "$c_line" \
-      | sed -E 's/^[0-9]+:[[:space:]]*(runs-on:|- runner:)[[:space:]]*//; s/[[:space:]]*#.*$//; s/[[:space:]]+$//')
+  {
+    grep -E '^[[:space:]]*runs-on:' "$1" \
+      | sed -E 's/^[[:space:]]*runs-on:[[:space:]]*//; s/[[:space:]]*#.*$//; s/[[:space:]]+$//'
+    matrix_runners "$1" | sed 's/^[0-9]*://'
+  } | while IFS= read -r c_val; do
     case $c_val in
       *'${{'*) ;;
       *-latest) fail "$1" "runner label $c_val is a -latest label; name the version" ;;
@@ -130,11 +149,11 @@ check_runner_labels() {
 
 # check_macos_lists FILE: every matrix runner list in the file is the same.
 check_macos_lists() {
-  c_n=$(awk '/^[[:space:]]*- runner:/ {
-      if (NR != last + 1) { if (blk != "") print blk; blk = "" }
-      blk = blk $3 ","; last = NR
+  c_n=$(matrix_runners "$1" | awk -F: '{
+      if ($1 > last + 1) { if (blk != "") print blk; blk = "" }
+      blk = blk $2 ","; last = $1
     }
-    END { if (blk != "") print blk }' "$1" | sort -u | wc -l)
+    END { if (blk != "") print blk }' | sort -u | wc -l)
   if [ "$c_n" -gt 1 ]; then
     fail "$1" "the runner lists differ between the jobs"
   fi
@@ -381,6 +400,8 @@ selftest() {
   canary floating-tag $W/linux.yml 's|actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1|actions/checkout@v7|' "not pinned by a commit SHA"
   canary no-comment $W/codeql.yml 's|@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3|@33d7b85da1a04171e211befe2c739303b9a4c066|' "no '# vX.Y.Z' comment"
   canary macos-lists $W/macos.yml '1,/runs-on: \${{ matrix.runner }}/ s/macos-26-intel/macos-15-intel/' "runner lists differ"
+  canary macos-plain-list $W/macos.yml '/^        runner:/,/shard:/ s/macos-26-intel/macos-26/' "runner lists differ"
+  canary macos-plain-label $W/macos.yml '/^        runner:/,/shard:/ s/macos-26-intel/macos-latest/' "is a -latest label"
   canary job-name $W/bsd.yml 's/name: FreeBSD \${{ matrix.release }}/name: FreeBSD 15/' "does not take its version from matrix.release"
   canary release-input $W/bsd.yml 's/^          release: \${{ matrix.release }}/          release: "8.0"/' "release input is hard-coded"
   canary old-release $W/bsd.yml 's/release: \["15.1"\]/release: ["14.3"]/' "is older than the record"
