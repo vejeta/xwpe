@@ -18,7 +18,7 @@ from conftest import changed_pixels
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_menu_debug import BLOCKED_PROG, BREAK_LINE, RUN_TIMEOUT_S, _gdb, _wait  # noqa: E402
 
-needs_tools = needs("gdb", "gcc", "xdotool")
+needs_tools = needs("gdb", "gcc")      # the display tools are the fixture's: tests/x11/conftest.py REQUIRED_BINS
 
 SETTLE_S = 10
 # The Watches window sits in the bottom part of the screen; its first row
