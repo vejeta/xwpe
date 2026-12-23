@@ -450,3 +450,33 @@ def test_a_stop_kept_under_a_box_is_not_shown_after_its_session_ended(
             "the new session does not mark its own stop:\n" + _screen(w)
     finally:
         w.__exit__(None, None, None)
+
+
+STEP_KEYS = "F8 Step"        # the bottom row of a stopped debugger session
+RUNNING_KEYS = "Pause"       # the bottom row of a program that runs
+
+
+# @scenario SC-debug-80
+@requires("enable-ai")
+def test_the_bottom_row_while_a_stop_waits_behind_a_box_says_neither(tmp_path):
+    """Measured: while the stop is kept behind the question box the bottom row
+    holds the editing keys, neither the running ones (the program has
+    stopped) nor the stopped ones (the stop is not shown yet); the stopped
+    keys come with the mark when the box is answered."""
+    integration._need("gcc", "gdb")
+    w = _gdb_stop_held_then_box_opened(tmp_path)
+    try:
+        integration._gdb_stub_release(tmp_path)
+        assert legacy._wait_for(w, lambda: KEPT_STOP in _trace(tmp_path),
+                                legacy.START_TIMEOUT_S), \
+            "the stop was not kept under the box:\n" + _trace(tmp_path)
+        w._drain(1)
+        kept = _screen(w).splitlines()[-1]
+        assert STEP_KEYS not in kept and RUNNING_KEYS not in kept, kept
+        w.key("n", delay=1.0)
+        assert legacy._wait_for(
+            w, lambda: STEP_KEYS in _screen(w).splitlines()[-1],
+            legacy.START_TIMEOUT_S), \
+            "the stopped keys did not come after the box:\n" + _screen(w)
+    finally:
+        w.__exit__(None, None, None)
