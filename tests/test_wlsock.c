@@ -274,13 +274,18 @@ static int socket_empty(void)
 	return ioctl(cli, FIONREAD, &pending) == 0 && pending == 0;
 }
 
-/* With the reader, wait until it has taken everything sent: a close that
-   lands while it reads can cost that one read (libwayland has no call that
-   closes the window), and a row must not depend on the race. */
+/* With the reader, wait until it has taken everything sent and its read is
+   over: a close that lands while it reads can cost that one read (libwayland
+   has no call that closes the window), and a row must not depend on the race.
+   The socket is empty before the read returns, since the read looks once more
+   for bytes.  libwayland holds the display's lock for the whole read, so a
+   call that takes the lock comes back only after it. */
 static void settle(int threaded)
 {
-	if (threaded)
-		WAIT_FOR(socket_empty());
+	if (!threaded)
+		return;
+	WAIT_FOR(socket_empty());
+	wl_display_get_error(d);
 }
 
 /* ---- rows ---- */
