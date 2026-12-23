@@ -80,15 +80,14 @@ work_dir chain-outcome $BAD
 
 problem() { echo "$*" >> "$WORK/problems"; }
 
-# The one blanker of comments and literals (tests/blank-c.awk).
-BLANK_C=$(cat "$HERE/blank-c.awk")
+# The one blanker of comments and literals (tests/blank-c.awk), asked through the cache
+# that makes it once for each file (tests/strip-cache.sh).
+. "$HERE/strip-cache.sh"
 
 # strip_comments FILE - the file's lines with comments blanked, string
 # literals kept, one output line per input line.
 strip_comments() {
-  awk "$BLANK_C"'
-    FNR == 1 { blank_incom = 0 }
-    { print blank_c($0, 1) }' "$1"
+  strip_cached 1 "$1"
 }
 
 # calls_in FILE CALLEE... - "line TAB function TAB callee TAB rest" for each

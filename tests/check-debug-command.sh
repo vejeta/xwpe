@@ -77,11 +77,9 @@ problem() { echo "$*" >> "$WORK/problems"; }
 
 # strip_comments FILE - the file's lines with comments blanked, string
 # literals kept, one output line per input line.
-BLANK_C=$(cat "$(dirname "$0")/blank-c.awk")
+. "$(dirname "$0")/strip-cache.sh"
 strip_comments() {
-  awk "$BLANK_C"'
-    BEGIN { blank_incom = 0 }
-    { print blank_c($0, 1) }' "$1"
+  strip_cached 1 "$1"
 }
 
 # defines_of FILE REL - "rel|line|name|value" for each #define of the

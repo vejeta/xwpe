@@ -455,6 +455,7 @@ endif
 
 clean-local:
 	rm -f wpe$(EXEEXT) xwpe$(EXEEXT) xwe$(EXEEXT)
+	rm -rf tests/.strip-cache
 
 # --- Symlinks: wpe, xwpe, xwe -> we ---
 install-exec-hook:
@@ -2278,7 +2279,12 @@ AM_TESTS_ENVIRONMENT = NM='$(NM)'; export NM; \
   MAINT_SOURCES='$(we_SOURCES)'; export MAINT_SOURCES; \
   WPE_BUILD_BINARY='$(top_builddir)/we$(EXEEXT)'; export WPE_BUILD_BINARY; \
   WPE_FEATURE_SOURCES='with-x:$(X11_SOURCES);cairo:$(CAIRO_SOURCES);with-gpm:$(GPM_SOURCES);libvterm:$(VTERM_SOURCES);with-wayland:$(WAYLAND_SOURCES);enable-ai:$(AI_SOURCES);enable-ai-agent-host:$(AI_HOST_SOURCES)'; export WPE_FEATURE_SOURCES; \
-  WPE_FEATURE_TESTS='enable-ai:$(AI_TESTS);enable-ai-tls:$(AI_TLS_CHECK)'; export WPE_FEATURE_TESTS;
+  WPE_FEATURE_TESTS='enable-ai:$(AI_TESTS);enable-ai-tls:$(AI_TLS_CHECK)'; export WPE_FEATURE_TESTS; \
+  XWPE_STRIP_CACHE='$(abs_builddir)/tests/.strip-cache'; export XWPE_STRIP_CACHE;
+
+# tests/strip-cache.sh blanks each source once for every check of a make check, in this folder;
+# a check run alone keeps its own in its work folder.
+TESTS += tests/check-strip-cache.sh
 
 # --- AI assistant unit tests (only when --enable-ai) ---
 # WPE_AI comes from config.h (the build is configured --enable-ai here).  The
@@ -2825,6 +2831,8 @@ EXTRA_DIST = \
   tests/check-sh-idiom.sh \
   tests/gnu-tool-options.table \
   tests/blank-c.awk \
+  tests/strip-cache.sh \
+  tests/check-strip-cache.sh \
   tests/child-wait.allow \
   tests/program-name.allow \
   tests/check-box-layout.sh \

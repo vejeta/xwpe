@@ -71,31 +71,20 @@ SUMS_BEFORE=$(cksum "$SRCDIR"/*.c "$SRCDIR"/*.h "$SRCDIR"/tests/*.c "$SRCDIR"/te
 
 # strip_comments FILE - the file's lines with comments blanked, string
 # literals kept, one output line per input line.
+. "$(dirname "$0")/strip-cache.sh"
 strip_comments() {
   # The answer depends on the bytes of the file only, so it is made once for
-  # each content: every canary scans a tree that differs in one file, and
-  # reading every file character by character again for each took minutes.
-  strip_path "$1"
-  cat "$SC_PATH"
+  # each content (tests/strip-cache.sh): every canary scans a tree that
+  # differs in one file, and reading every file again for each took minutes.
+  strip_cached 1 "$1"
 }
 
 # strip_path FILE - SC_PATH is the file that holds strip_comments of FILE,
 # SC_KEY the key of its content.
 strip_path() {
-  set -- "$1" $(cksum < "$1")
-  SC_KEY=$2-$3
-  SC_PATH=$WORK/strip/$SC_KEY
-  if [ ! -f "$SC_PATH" ]; then
-    mkdir -p "$WORK/strip"
-    strip_comments_read "$1" > "$SC_PATH.$$" && mv "$SC_PATH.$$" "$SC_PATH"
-  fi
-}
-
-BLANK_C=$(cat "$(dirname "$0")/blank-c.awk")
-strip_comments_read() {
-  awk "$BLANK_C"'
-    BEGIN { blank_incom = 0 }
-    { print blank_c($0, 1) }' "$1"
+  strip_cached_path 1 "$1" || return 1
+  SC_PATH=$STRIP_PATH
+  SC_KEY=$STRIP_KEY
 }
 
 # struct_arrays FILE NAME - "line|text" of each array declarator inside the

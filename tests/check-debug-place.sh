@@ -93,21 +93,9 @@ SUMS_BEFORE=$(cksum "$SRCDIR"/*.c "$SRCDIR"/*.h 2>/dev/null)
 # bytes of the file only, so it is made once for each content: the scans of
 # the canaries read copies of the tree that differ in one file, and reading
 # every file character by character again for each of them took minutes.
+. "$HERE/strip-cache.sh"
 strip_comments() {
-  sc_key=$(cksum < "$1" | awk '{ print $1 "-" $2 }')
-  mkdir -p "$WORK/strip"
-  if [ ! -f "$WORK/strip/$sc_key" ]; then
-    strip_comments_read "$1" > "$WORK/strip/$sc_key.$$" &&
-      mv "$WORK/strip/$sc_key.$$" "$WORK/strip/$sc_key"
-  fi
-  cat "$WORK/strip/$sc_key"
-}
-
-BLANK_C=$(cat "$HERE/blank-c.awk")
-strip_comments_read() {
-  awk "$BLANK_C"'
-    BEGIN { blank_incom = 0 }
-    { print blank_c($0, 1) }' "$1"
+  strip_cached 1 "$1"
 }
 
 # statements FILE - "line|text" for each statement of the stripped file: the

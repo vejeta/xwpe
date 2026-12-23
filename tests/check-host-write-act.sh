@@ -60,14 +60,13 @@ work_dir host-write-act $BAD
 : > "$WORK/problems"
 problem() { echo "$*" >> "$WORK/problems"; }
 
-BLANK_C=$(cat "$HERE/blank-c.awk")
+. "$HERE/strip-cache.sh"
 
 # blank FILE MODE - the file with its comments blanked and its literals handled as blank-c.awk's MODE
-# says (1 keeps their contents, 2 makes each one a blank); the same number of lines.
+# says (1 keeps their contents, 2 makes each one a blank); the same number of lines.  Made once for
+# each file and mode (tests/strip-cache.sh).
 blank() {
-  awk -v mode="$2" "$BLANK_C"'
-    FNR == 1 { blank_incom = 0 }
-    { print blank_c($0, mode) }' "$1"
+  strip_cached "$2" "$1"
 }
 
 # spans FILE - one line per function: "name TAB first line TAB last line", by brace depth.

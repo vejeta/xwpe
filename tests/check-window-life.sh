@@ -28,9 +28,9 @@
 set -u
 
 HERE=$(dirname "$0")
-BLANK_C=$(awk '{ print }' "$HERE/blank-c.awk")
 . "$HERE/workdir.sh"
 work_dir window-life 1
+. "$HERE/strip-cache.sh"
 
 # make check runs this from the build folder with automake's srcdir set: the
 # sources are read there, not in the folder the scan runs from.
@@ -161,10 +161,9 @@ scan_calls() {
   for call_file in "$call_dir"/*.c "$call_dir"/*.h; do
     [ -f "$call_file" ] || continue
     case $call_file:$call_headers in *.h:0) continue ;; esac
-    awk -v wanted="$call_name" -v token="$call_token" -v file="${call_file##*/}" "$BLANK_C"'
-      FNR == 1 { blank_incom = 0 }
+    strip_cached 0 "$call_file" | awk -v wanted="$call_name" -v token="$call_token" -v file="${call_file##*/}" '
       {
-        line = blank_c($0, 0)
+        line = $0
         if (token) pattern = "(^|[^A-Za-z0-9_])" wanted "([^A-Za-z0-9_]|$)"
         else pattern = "(^|[^A-Za-z0-9_])" wanted "[ \\t]*[(]"
         while (match(line, pattern)) {
@@ -172,7 +171,7 @@ scan_calls() {
           line = substr(line, RSTART + RLENGTH)
         }
       }
-    ' "$call_file"
+    '
   done
 }
 
@@ -182,10 +181,10 @@ scan_reaps() {
   for reap_file in "$reap_dir"/*.c; do
     [ -f "$reap_file" ] || continue
     case ${reap_file##*/} in we_winkind.c) continue ;; esac
-    awk -v file="${reap_file##*/}" "$BLANK_C"'
-      FNR == 1 { blank_incom = 0; fn = "" }
+    strip_cached 0 "$reap_file" | awk -v file="${reap_file##*/}" '
+      FNR == 1 { fn = "" }
       {
-        line = blank_c($0, 0)
+        line = $0
         if (line ~ /^[A-Za-z_]/ && line ~ /[(]/ && line !~ /;[ \t]*$/) {
           head = line
           sub(/[(].*/, "", head)
@@ -196,7 +195,7 @@ scan_reaps() {
         if (line ~ /(^|[^A-Za-z0-9_])e_window_reap[ \t]*[(]/)
           print file ":" fn
       }
-    ' "$reap_file"
+    '
   done | sort
 }
 
@@ -338,17 +337,16 @@ $walk
 }
 
 check_f6() {
-  poison_count=$(awk "$BLANK_C"'
-    FNR == 1 { blank_incom = 0 }
+  poison_count=$(strip_cached 0 "$SRCDIR/we_winkind.c" | awk '
     {
-      line = blank_c($0, 0)
+      line = $0
       if (line ~ /^[ \t]*#[ \t]*ifdef[ \t]+WPE_WINDOW_POISON/) guarded = 1
       if (line ~ /ASAN_POISON_MEMORY_REGION[ \t]*\([ \t]*f[ \t]*,[ \t]*sizeof[ \t]*\([ \t]*\*f[ \t]*\)/ && guarded)
         count++
       if (line ~ /^[ \t]*#[ \t]*(else|endif)/) guarded = 0
     }
     END { print count + 0 }
-  ' "$SRCDIR/we_winkind.c")
+  ')
   if [ "$poison_count" -ne 1 ]; then
     problem F6 "expected one guarded ended-window poison call; found $poison_count"
   fi
