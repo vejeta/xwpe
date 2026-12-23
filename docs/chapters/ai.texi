@@ -1177,9 +1177,13 @@ header says @samp{commands: internet open}; a web fetch's host is still asked.
 A command counts as typed by you only when it is your whole message (blank edges
 aside) with two words or more: no reading of prose can tell @samp{run this} from
 @samp{never run this}, so the same words among others, in quotes or in code marks
-ask once, and that @kbd{y} lasts for the conversation.  A @command{curl} or @command{wget}
-that only downloads the one address you typed (an option that sends something, a
-pipe, a second command or a substitution asks as before).  @kbd{n} does not run the command,
+ask once, and that @kbd{y} lasts for the conversation.  A command that is your
+whole message counts for the whole conversation, as a @kbd{y} does.  A
+@command{curl} or @command{wget} counts too when it only downloads the one
+address you typed (an option that sends something, a pipe, a second command or a
+substitution asks as before).  A page you named is downloaded without a question
+even when your message was to forbid it: the address counts as yours, the message
+is not read for what it means.  @kbd{n} does not run the command,
 tells the model, and the same command is not asked again until your next
 message.  Where nothing on the system closes the network for a command (no
 sandbox, macOS, the BSDs), every command asks after a read, with

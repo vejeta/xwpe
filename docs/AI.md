@@ -490,9 +490,12 @@ questions for commands until Clear conversation, and the pane's header then says
 as typed by you, and is not asked, only when it is your whole message (blank edges
 aside) and has two words or more: no reading of prose can tell "run this" from
 "never run this", so the same words among others, in quotes or in code marks ("run
-`npm install`") ask once, and that `y` lasts for the conversation. A `curl` or `wget` counts too when its
+`npm install`") ask once, and that `y` lasts for the conversation. A command
+that is your whole message counts for the whole conversation, as a `y` does. A `curl` or `wget` counts too when its
 only address is one you typed and it only downloads (any option that sends
-something, a pipe, a second command or a substitution asks as before). What
+something, a pipe, a second command or a substitution asks as before). A page
+you named is downloaded without a question even when your message was to forbid
+it: the address counts as yours, the message is not read for what it means. What
 follows `tee`, `>` or `-o` is written to and is no reason to ask again. **`n`** does not run the
 command, tells the model you refused it, and the same command is not asked
 again until your next message. **Where nothing on the system closes the
