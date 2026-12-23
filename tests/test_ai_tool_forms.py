@@ -11,7 +11,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from build_config import requires
-from thought_replies import THOUGHTS, REAL, QUOTES, FIELD, FIELD_THOUGHT
 from wpe_driver import WpeSession, ALT, wait_trace, wait_screen, wait_until, pane_text_with_history
 
 SEED = "int main(void){return 0;}\n"
