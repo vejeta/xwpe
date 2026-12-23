@@ -14,6 +14,7 @@ struct WpeAiTaint {
  int nhosts;
  char *commands[WPE_AI_TAINT_COMMANDS_MAX]; /* the commands allowed, as the model wrote them */
  int ncommands;
+ int files_changed;                        /* the assistant wrote a file since the conversation began */
 };
 
 static WpeAiTaint taint_none;               /* what is in use before any conversation was named: reads nothing for anyone */
@@ -268,11 +269,26 @@ int wpe_ai_taint_typed(const char *arg)
  return strstr(taint_cur->user_text, arg) != NULL;
 }
 
+void wpe_ai_taint_files_changed(void)
+{
+ int i;
+
+ for (i = 0; i < taint_cur->ncommands; i++) free(taint_cur->commands[i]);
+ taint_cur->ncommands = 0;
+ taint_cur->files_changed = 1;
+}
+
+int wpe_ai_taint_changed(void)
+{
+ return taint_cur->files_changed;
+}
+
 int wpe_ai_taint_command_typed(const char *command)
 {
  const char *p = taint_cur->user_text;
  size_t len = command ? strlen(command) : 0;
 
+ if (taint_cur->files_changed) return 0;      /* the script he typed may be another script now */
  while (p && *p && len) {
   size_t line = strcspn(p, "\n");
 

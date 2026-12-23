@@ -972,12 +972,34 @@ static void test_a_connection_to_the_server_carries_keepalive(void)
  srv_stop();
 }
 
+/* The fragment of an address is for the reader of the page: the request's path never holds it. */
+static void test_the_fragment_is_never_part_of_the_request_path(void)
+{
+ static const struct { const char *url, *path; } cases[] = {
+  { "http://h.example/p#secret", "/p" },
+  { "http://h.example/p?q=1#secret", "/p?q=1" },
+  { "https://h.example/#top", "/" },
+  { "http://h.example/a/b#x#y", "/a/b" },
+  { "http://h.example/plain", "/plain" },
+ };
+ char host[128], path[256];
+ int port = 0, https = 0;
+ size_t i;
+
+ for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+  path[0] = '\0';
+  check(wpe_http_parse_url(cases[i].url, host, sizeof host, &port, &https, path, sizeof path) == 0 &&
+        strcmp(path, cases[i].path) == 0, cases[i].url);
+ }
+}
+
 int main(void)
 {
  char *line;
  size_t len;
  int got;
 
+ test_the_fragment_is_never_part_of_the_request_path();
  test_header_text_bounds();
  test_only_a_refused_connect_is_refused();
 

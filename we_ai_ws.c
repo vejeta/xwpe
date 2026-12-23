@@ -12167,7 +12167,8 @@ static struct json_object *ws_session_json(const char *place)
 
  json_object_object_add(o, "cli_session", json_object_new_string(sess.cli ? sess.cli : ""));
  json_object_object_add(o, "place", json_object_new_string(place));
- if (sess.read) json_object_object_add(o, "read", json_object_new_string(sess.read));
+ /* Always written: a file with no "read" is an older editor's, and what it read is unknown (counts as read). */
+ json_object_object_add(o, "read", json_object_new_string(sess.read ? sess.read : ""));
  for (i = 0; i < sess.n; i++) {
   struct json_object *m = json_object_new_object();
   json_object_object_add(m, "role", json_object_new_string(wpe_ai_turn_role_name(sess.role[i])));

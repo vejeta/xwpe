@@ -245,7 +245,7 @@ def test_n_does_not_run_a_marked_command_and_one_y_covers_that_same_command_only
     other.mkdir()
     screen, trace = _agent_commands(other, monkeypatch,
                                     ["[net] printf a > ran1", "[net] printf a > ran1", "[net] printf b > ran2"],
-                                    answers=["y", "\r"])        # not the same key twice in a second: that is a held key
+                                    answers=["y", "Y"])         # not the same key twice in a second: that is a held key
     assert trace.count(COMMAND_TRACE) == 2, "the same command asked twice, or another did not ask:\n" + trace[-600:]
     assert (other / "ran1").exists() and (other / "ran2").exists()
 
@@ -300,6 +300,52 @@ def test_with_no_sandbox_at_all_a_marked_command_asks_since_the_command_has_the_
         s.key("n", delay=1.0)
         assert wait_screen(s, ANSWER, tmo=30), "the run did not end"
     assert not (tmp_path / "ran1").exists(), "the denied command ran"
+
+
+NO_SANDBOX_WORDS = "nothing on this system closes the network for a command"
+CHANGED_WORDS = "files were changed since"
+
+
+def _agent_no_sandbox(tmp_path, turns, answers):
+    """The agent at auto with the sandbox forced off, the mock model giving @turns; the n-th question is answered
+    with answers[n].  Returns the pane at each question, then the trace."""
+    _setup(tmp_path, 9)
+    env = _mock_env(tmp_path, "@@TURN@@".join(list(turns) + ["DONE " + ANSWER]), policy="auto",
+                    XWPE_AI_CONTAIN_FORCE="none")
+    trace = tmp_path / "ai.trace"
+    shots = []
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n", env_extra=env) as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("do it"); s.key("\r", delay=1.0)
+        for n, key in enumerate(answers, 1):
+            assert wait_trace(s, trace, COMMAND_TRACE, 30, count=n), \
+                "question %d was not put:\n%s" % (n, "\n".join(s.display()))
+            shots.append(" ".join("\n".join(s.display()).split()))
+            s.key(key, delay=1.0)
+        assert wait_screen(s, ANSWER, tmo=30), "the run did not end:\n" + "\n".join(s.display())
+    return shots, trace.read_text()
+
+
+# @scenario SC-ai-sandbox-taint-25
+def test_with_no_sandbox_an_unmarked_command_asks_after_a_read_and_says_why(tmp_path):
+    shots, _ = _agent_no_sandbox(tmp_path, [READ, "TOOL run_command printf x > ran2"], ["n"])
+    assert NO_SANDBOX_WORDS in shots[0], "the box did not say why:\n" + shots[0]
+    assert not (tmp_path / "ran2").exists(), "the denied command ran"
+
+
+# @scenario SC-ai-sandbox-taint-25
+def test_with_no_sandbox_a_command_before_any_read_asks_nothing(tmp_path):
+    shots, trace = _agent_no_sandbox(tmp_path, ["TOOL run_command printf x > ran3"], [])
+    assert (tmp_path / "ran3").exists() and COMMAND_TRACE not in trace
+
+
+# @scenario SC-ai-sandbox-taint-27
+def test_a_y_for_a_command_is_forgotten_when_the_assistant_writes_a_file(tmp_path):
+    run = "TOOL run_command [net] sh s.sh"
+    shots, _ = _agent_no_sandbox(
+        tmp_path, [READ, run, "TOOL write_file s.sh\nprintf y > ran4\n@@END", run], ["y", "n"])
+    assert CHANGED_WORDS not in shots[0] and CHANGED_WORDS in shots[1], \
+        "the second question did not say files were changed:\n" + shots[1]
 
 
 # @scenario SC-ai-sandbox-taint-23
@@ -480,6 +526,39 @@ def test_a_read_the_engine_only_reports_counts_as_read(tmp_path):
             "a Read the engine only reported did not count:\n" + trace.read_text()
         s.key("n", delay=0.8)
         assert wait_screen(s, "REPORTED DONE", tmo=20)
+
+
+HOSTED_FIRST_BASH = textwrap.dedent('''\
+    import sys, json
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    sys.stdin.readline()
+    emit({"type": "system", "subtype": "init", "session_id": "m"})
+    emit({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]}})
+    emit({"type": "control_request", "request_id": "r1", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}, "tool_use_id": "t1"}})
+    sys.stdin.readline()
+    emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "FIRST BASH DONE"}]}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+''')
+
+
+# @scenario SC-ai-sandbox-taint-28
+@requires("enable-ai-agent-host")
+def test_the_engines_first_bash_is_not_asked_about_its_own_output(tmp_path):
+    """The engine reports the call before it asks: the call being asked is not a read yet."""
+    mock = tmp_path / "engine.py"
+    mock.write_text(HOSTED_FIRST_BASH)
+    trace = tmp_path / "h.trace"
+    env = _perm_env(tmp_path, mock, trace, policy="auto")
+    env["XWPE_AI_CONTAIN_FORCE"] = "none"
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n", filename="t.c", env_extra=env) as s:
+        s._drain(0.5)
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key("list it"); s.key("\r", delay=0.8)
+        assert wait_screen(s, "FIRST BASH DONE", tmo=20), "the engine's Bash was held:\n" + "\n".join(s.display())
+    assert "taint asks" not in trace.read_text(), "the first Bash was asked about its own output:\n" + trace.read_text()
 
 
 def _hosted_after_a_read(tmp_path, key, policy="auto"):

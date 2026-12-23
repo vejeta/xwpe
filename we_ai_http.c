@@ -103,8 +103,15 @@ int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
  if (wpe_authority_read(p, n, https, host, hostsz, port) != 0)
   return -1;
 
- if (slash) { if (strlen(slash) >= pathsz) return -1; strcpy(path, slash); }
- else if (pathsz) path[0] = '\0';
+ /* The fragment is for the reader of the page, never for the server: it is cut here, where the request's address is
+    made, so no caller sends it (http://h/p#secret asks for /p). */
+ if (slash) {
+  size_t plen = strcspn(slash, "#");
+
+  if (plen >= pathsz) return -1;
+  memcpy(path, slash, plen);
+  path[plen] = '\0';
+ } else if (pathsz) path[0] = '\0';
  return 0;
 }
 

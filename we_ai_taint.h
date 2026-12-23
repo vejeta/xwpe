@@ -49,7 +49,14 @@ const char *wpe_ai_taint_source(void);
    that host; another page of a typed host is another address, and an address with a user name, a bad port or a
    half IPv6 host is never typed.  Anything that is no address (a query) is compared as the text he wrote. */
 int wpe_ai_taint_typed(const char *arg);
-/* Did the user type @command as a whole line of his own?  Only that counts; a part of a line never does. */
+/* The assistant wrote a file: what a y covered for a command (sh s.sh) may not be what it covered, so every y for a
+   command is forgotten, and a command the user typed counts as typed no more: each is asked once, with the words
+   that say files changed.  Only a write by the assistant's tools counts (the simple rule). */
+void wpe_ai_taint_files_changed(void);
+/* Has the assistant written a file in this conversation? */
+int wpe_ai_taint_changed(void);
+/* Did the user type @command as a whole line of his own (and no file changed since)?  Only that counts; a part of
+   a line never does. */
 int wpe_ai_taint_command_typed(const char *command);
 /* Must a request for @host with this @arg (a URL or a query) ask?  1 after something was read, when the user did
    not type @arg and @host is not allowed yet.  @whole is 0 for a host the editor could only show cut: it always asks. */

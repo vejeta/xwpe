@@ -116,6 +116,24 @@ static void a_command_is_typed_only_as_a_whole_line(void)
  CHECK(!wpe_ai_taint_command_typed("and then"));
 }
 
+static void a_file_the_assistant_wrote_forgets_every_y_for_a_command(void)
+{
+ wpe_ai_taint_begin("run this:\nsh s.sh\nthanks");
+ wpe_ai_taint_read("file notes.txt");
+ wpe_ai_taint_command_allow("sh t.sh");
+ CHECK(wpe_ai_taint_command_typed("sh s.sh"));
+ CHECK(wpe_ai_taint_command_allowed("sh t.sh"));
+ CHECK(!wpe_ai_taint_changed());
+ wpe_ai_taint_files_changed();
+ CHECK(wpe_ai_taint_changed());
+ CHECK(!wpe_ai_taint_command_allowed("sh t.sh"));         /* the y was for the file as it was */
+ CHECK(!wpe_ai_taint_command_typed("sh s.sh"));           /* and what he typed may be another script now: asked once */
+ wpe_ai_taint_command_allow("sh s.sh");
+ CHECK(wpe_ai_taint_command_allowed("sh s.sh"));          /* a y after the change holds again */
+ wpe_ai_taint_begin(NULL);
+ CHECK(!wpe_ai_taint_changed());                          /* a new conversation starts clean */
+}
+
 static void a_command_allowed_is_that_command_only(void)
 {
  wpe_ai_taint_begin(NULL);
@@ -184,6 +202,7 @@ int main(void)
  user_names_ipv6_and_bad_ports_are_parsed_or_never_typed();
  a_query_is_compared_as_the_text_he_wrote_and_an_unparsed_address_never_is();
  a_command_is_typed_only_as_a_whole_line();
+ a_file_the_assistant_wrote_forgets_every_y_for_a_command();
  a_command_allowed_is_that_command_only();
  what_he_types_next_joins_what_he_typed();
  each_conversation_has_a_state_of_its_own();

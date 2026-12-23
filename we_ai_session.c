@@ -108,6 +108,8 @@ static ws_session_verdict session_take_id(struct json_object *top, ws_session_in
 /**
  * session_take_read - Keep what the file says the conversation had read.
  * @top: the file's object; @out: receives it.
+ * A file with no "read" gives the unknown source (WPE_AI_SESSION_READ_UNKNOWN), which counts as read; an empty
+ * "read" is a conversation that read nothing.
  * Return: WS_SESSION_OK; a "read" that is no string, or longer than a source the editor writes, is not the
  * editor's and refuses the file like any other forged field.
  *
@@ -119,8 +121,10 @@ static ws_session_verdict session_take_read(struct json_object *top, ws_session_
  struct json_object *v;
  const char *s;
 
- if (!json_object_object_get_ex(top, "read", &v))
-  return WS_SESSION_OK;
+ if (!json_object_object_get_ex(top, "read", &v)) {      /* an older editor's file: what it read was not kept */
+  out->read = strdup(WPE_AI_SESSION_READ_UNKNOWN);
+  return out->read ? WS_SESSION_OK : WS_SESSION_NO_MEMORY;
+ }
  if (!json_object_is_type(v, json_type_string))
   return WS_SESSION_BAD_CONTENT;
  s = json_object_get_string(v);

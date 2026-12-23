@@ -503,9 +503,10 @@ static void ai_chat_set_pending(ai_chat_session *s, const char *seed)
 /* read-only tool helpers (defined in the Agent section) + the turn starter */
 static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg);
 static void ai_taint_note_file(const char *path);
-static int ai_taint_command_ask(const char *command, int reaches);
+static int ai_taint_command_ask(const char *command, int reaches, int no_sandbox);
 static void ai_taint_command_settle(const char *command, int ok);
 static int ai_command_net(const char *command, int marked);
+static int ai_command_asks(const char *command, int web, int marked);
 static int ai_taint_settle(const char *host, int ok);
 static void ai_taint_note_command(const char *command);
 static void ai_taint_note_search(const char *tool, const char *arg);
@@ -19786,6 +19787,7 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
   return ai_agent_report_write_failed(f, path, sentence);
  }
  ai_linked_yes_refresh(op, &look, &o.written);
+ wpe_ai_taint_files_changed();            /* a y for a command (sh s.sh) was for the file as it was */
  result = ai_agent_written_result(f, &o);
  if (where == WPE_SCOPE_OUTSIDE) ai_agent_report_outside(f, path);
  *waits = ai_agent_show_written(op, f, path, result);
@@ -20358,7 +20360,7 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
   return ai_step_result(text, strdup(git_refusal));
  }
  web = ai_command_profile_with_web() != NULL;
- if (ai_taint_command_ask(arg, web && with_net && wpe_contain_net_open(&wpe_contain_tool_web)) < 0)
+ if (ai_command_asks(arg, web, with_net) < 0)
   return ai_step_result(text, strdup(AI_APPROVAL_NO_MEMORY));
  approved = ai_agent_approve(f, shown, 1, AI_NOUN_COMMAND, &refusal);
  ai_taint_command_settle(arg, approved);
@@ -20977,20 +20979,37 @@ static int ai_taint_settle(const char *host, int ok)
 /* The question a command owes after text was read, when it needs the network: no host to remember, and a y
    covers that same command for the rest of the conversation. */
 #define AI_TAINT_COMMAND_LEAD_FMT \
-  "run this command with the network, after reading %s (text it read may have asked for this); " \
+  "%s%srun this command with the network, after reading %s (text it read may have asked for this); " \
   "y allows this same command for the rest of the conversation: "
+/* What the question adds when the system has no sandbox, and when files were changed since a y. */
+#define AI_TAINT_NO_SANDBOX_WORDS "nothing on this system closes the network for a command: "
+#define AI_TAINT_CHANGED_WORDS    "asked again: files were changed since: "
+
+/**
+ * ai_taint_command_lead - The words that open a command's question.
+ * @source: what was read; @no_sandbox: nothing closes the network here.  Return: malloc'd words, NULL out of memory.
+ */
+static char *ai_taint_command_lead(const char *source, int no_sandbox)
+{
+ const char *again = wpe_ai_taint_changed() ? AI_TAINT_CHANGED_WORDS : "";
+ const char *nothing = no_sandbox ? AI_TAINT_NO_SANDBOX_WORDS : "";
+
+ return wpe_fmt_dup(AI_TAINT_COMMAND_LEAD_FMT, again, nothing, source);
+}
 
 /**
  * ai_taint_command_ask - Does this command owe the question that follows text the assistant read?
- * @command: the command as the model wrote it; @reaches: the network it would have is open.
+ * @command: the command as the model wrote it; @reaches: the network it would have is open;
+ * @no_sandbox: nothing on this system could close it.
  *
  * What the user gets: after the assistant read something, a command that needs the network asks, shown whole,
- * and one y covers that same command for the conversation.  A command the user typed as a whole line, one he
- * allowed already, a conversation that read nothing and a command with no network ask nothing here.  The words
- * wait for the command's own question.
+ * and one y covers that same command for the conversation (until a file is written, which asks again, and says
+ * so).  A command the user typed as a whole line, one he allowed already, a conversation that read nothing and
+ * a command with no network ask nothing here.  Where nothing closes the network (no sandbox), every command asks
+ * after a read, marked or not, and the words say why.  They wait for the command's own question.
  * Return: 1 when owed, 0 when not, -1 out of memory.
  */
-static int ai_taint_command_ask(const char *command, int reaches)
+static int ai_taint_command_ask(const char *command, int reaches, int no_sandbox)
 {
  free(ai_taint_lead);
  ai_taint_lead = NULL;
@@ -20998,7 +21017,7 @@ static int ai_taint_command_ask(const char *command, int reaches)
  ai_taint_lead_whole = 0;
  if (!reaches || !wpe_ai_taint_source()) return 0;
  if (wpe_ai_taint_command_typed(command) || wpe_ai_taint_command_allowed(command)) return 0;
- ai_taint_lead = wpe_fmt_dup(AI_TAINT_COMMAND_LEAD_FMT, wpe_ai_taint_source());
+ ai_taint_lead = ai_taint_command_lead(wpe_ai_taint_source(), no_sandbox);
  wpe_ai_trace("taint asks command after %s", wpe_ai_taint_source());
  return ai_taint_lead ? 1 : -1;
 }
@@ -21007,6 +21026,22 @@ static int ai_taint_command_ask(const char *command, int reaches)
 static void ai_taint_command_settle(const char *command, int ok)
 {
  if (ai_taint_settle(NULL, ok) && ok) wpe_ai_taint_command_allow(command);
+}
+
+/**
+ * ai_command_asks - Put the words of the question the editor's own run_command owes, if it owes one.
+ * @command: the command; @web: the web switch is on; @marked: the model marked it [net].
+ * Return: as ai_taint_command_ask.
+ *
+ * With a sandbox that closes the network the question is for a [net] command, with the switch on and the network
+ * open.  Without one, the network is the machine's whatever the switch says and every command asks.
+ */
+static int ai_command_asks(const char *command, int web, int marked)
+{
+ int closes = wpe_contain_net_can_close();
+
+ if (!closes) return ai_taint_command_ask(command, 1, 1);
+ return ai_taint_command_ask(command, web && marked && wpe_contain_net_open(&wpe_contain_tool_web), 0);
 }
 
 /**
@@ -21021,6 +21056,7 @@ static void ai_taint_command_settle(const char *command, int ok)
 static int ai_command_net(const char *command, int marked)
 {
  if (!wpe_ai_taint_source() || wpe_ai_taint_command_typed(command)) return 1;
+ if (!wpe_contain_net_can_close()) return 1;       /* nothing closes it: the command asked instead */
  return marked;
 }
 
@@ -23856,14 +23892,44 @@ static int host_checkpoint_lets_start(FENSTER *f, char *why, size_t sz)
 int  wpe_ai_host_active(void) { return g_host != NULL; }
 void wpe_ai_host_shutdown(void) { if (g_host) e_ai_host_end(NULL); }
 
+/* The engine's Bash that it reported and has not asked about (yet): its output is not there, so it is not a read.
+   It counts when the engine goes on to anything else, which it does only with the command's result in hand. */
+static char *g_host_bash_reported;
+
+/** host_bash_reported_drop - The reported Bash is the one being asked now (or is gone): it counts as nothing yet. */
+static void host_bash_reported_drop(void)
+{
+ free(g_host_bash_reported);
+ g_host_bash_reported = NULL;
+}
+
+/** host_bash_reported_counts - The engine went on, so the command it reported has its result: that output is a read. */
+static void host_bash_reported_counts(void)
+{
+ char *command = g_host_bash_reported;
+
+ g_host_bash_reported = NULL;
+ if (!command) return;
+ wpe_ai_taint_use(g_taint_host);
+ ai_taint_note_command(command);
+ free(command);
+}
+
 static void host_ev_text(const char *text, void *ud)
-{ ai_pane_multiline((FENSTER *)ud, text, AI_ROLE_ASSISTANT, 0); }
+{
+ host_bash_reported_counts();
+ ai_pane_multiline((FENSTER *)ud, text, AI_ROLE_ASSISTANT, 0);
+}
 
 static void host_ev_tool(const char *tool, const char *arg, void *ud)
 {
  char l[720];
+ host_bash_reported_counts();
  wpe_ai_taint_use(g_taint_host);
- host_taint_note_tool(tool, arg ? arg : "");   /* a Read it only reports counts as read too */
+ if (!strcmp(tool, HOST_TOOL_BASH)) {       /* its output is not a read before the engine has it */
+  g_host_bash_reported = strdup(arg ? arg : "");
+ } else
+  host_taint_note_tool(tool, arg ? arg : "");   /* a Read it only reports counts as read too */
  snprintf(l, sizeof l, "[agent] %s %.640s", tool, arg ? arg : "");
  ai_pane((FENSTER *)ud, l, AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("host tool=%s arg=%s", tool, arg ? arg : "");
@@ -23920,6 +23986,7 @@ static void host_turn_finish(void)
 static void host_ev_result(const char *summary, int is_error, void *ud)
 {
  FENSTER *f = ud;
+ host_bash_reported_counts();
  host_turn_end_notice(f, summary, is_error);
  wpe_ai_trace("host result is_error=%d interrupted=%d", is_error, g_host_interrupting);
  host_turn_finish();
@@ -25158,7 +25225,7 @@ static int host_taint_owes(FENSTER *f, const char *tool, const char *shown, char
  int owed;
 
  if (!strcmp(tool, HOST_TOOL_BASH)) {
-  owed = ai_taint_command_ask(shown, g_host_net_open);
+  owed = ai_taint_command_ask(shown, g_host_net_open, !wpe_contain_net_can_close());
  } else if (ai_host_tool_is_web(tool)) {
   int whole = 1;
 
@@ -25196,7 +25263,7 @@ static int host_taint_settles(FENSTER *f, const char *tool, const char *shown, c
  } else if (ai_taint_settle(host, ok) || owed == 0 || !ok) {
   return ok;
  }
- if (command) lead = wpe_fmt_dup(AI_TAINT_COMMAND_LEAD_FMT, wpe_ai_taint_source());
+ if (command) lead = ai_taint_command_lead(wpe_ai_taint_source(), !wpe_contain_net_can_close());
  else lead = wpe_fmt_dup(AI_TAINT_LEAD_FMT, host, "", wpe_ai_taint_source());
  if (!lead) return 0;
  ok = ai_taint_ask_alone(f, lead, tool, shown, &refusal);
@@ -25265,6 +25332,10 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
  char host[WPE_AI_TAINT_HOST_MAX] = "";
  int ok, owed;
 
+ if (g_host_bash_reported && !(tool && !strcmp(tool, HOST_TOOL_BASH) && !strcmp(g_host_bash_reported, shown)))
+  host_bash_reported_counts();       /* another call: the reported command ended before it */
+ else
+  host_bash_reported_drop();         /* the call reported is the one asked now: it is not a read yet */
  wpe_ai_taint_use(g_taint_host);      /* the engine's own conversation speaks here, whatever the chat read */
  /* The web switch decides before the dial does.  The dial asks at two of its
     three positions, so at `auto` a host task would have reached the network
@@ -25323,6 +25394,8 @@ static void host_ev_written(const char *path, const char *sha, void *ud)
  FENSTER *f = ud;
  char place[WPE_PATH_RESOLVED_MAX];
  wpe_ai_loop_note_write(&g_host_loop);
+ wpe_ai_taint_use(g_taint_host);
+ wpe_ai_taint_files_changed();            /* a y for the engine's command was for the files as they were */
  if (!host_write_place(f, HOST_TOOL_WRITE, path, place, sizeof place)) {
   host_say_unplaced_edit(f, path);
   return;

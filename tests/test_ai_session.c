@@ -82,6 +82,23 @@ static void test_a_conversation_the_editor_wrote_is_read(void)
  ws_session_in_free(&in);
 }
 
+/* A chat saved before the editor kept what it read comes back as read; one that says it read nothing, as nothing. */
+static void test_a_file_with_no_read_field_counts_as_read(void)
+{
+ ws_session_in in;
+
+ chk_int("a file with no read field is read", parse("{\"messages\":[]}", &in), WS_SESSION_OK);
+ chk_str("and what it read is unknown, which counts as read", in.read ? in.read : "", WPE_AI_SESSION_READ_UNKNOWN);
+ ws_session_in_free(&in);
+ chk_int("a file that says it read nothing is read", parse("{\"read\":\"\",\"messages\":[]}", &in), WS_SESSION_OK);
+ chk_str("and it read nothing", in.read ? in.read : "", "");
+ ws_session_in_free(&in);
+ chk_int("a file that names what it read is read", parse("{\"read\":\"file notes.txt\",\"messages\":[]}", &in),
+         WS_SESSION_OK);
+ chk_str("and keeps that", in.read ? in.read : "", "file notes.txt");
+ ws_session_in_free(&in);
+}
+
 /* @scenario SC-chosen-names-30: one bad turn refuses the whole file. */
 static void test_one_foreign_turn_refuses_the_whole_file(void)
 {
@@ -131,6 +148,7 @@ int main(void)
 {
  test_only_a_uuid_is_a_resume_id();
  test_a_conversation_the_editor_wrote_is_read();
+ test_a_file_with_no_read_field_counts_as_read();
  test_one_foreign_turn_refuses_the_whole_file();
  test_a_resume_word_that_is_not_an_id_refuses_the_file();
  test_another_place_and_garbage_are_refused();

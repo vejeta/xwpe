@@ -10615,9 +10615,20 @@ int wpe_contain_net_open(const WpeContainProfile *p)
  WpeContainSystem sys;
 
  wpe_contain_system(&sys);
- if (!contain_in_namespaces(p, &sys))        /* no sandbox of its own (forced none, or only the lock): the command has the machine's network */
+ if (contain_in_namespaces(p, &sys))
+  return contain_network_in_force(p, &sys, &d) == WPE_CONTAIN_NET_OPEN;
+ if (contain_in_landlock(p, &sys))           /* the lock alone holds a profile that asks for no network */
   return p->net == WPE_CONTAIN_NET_OPEN;
- return contain_network_in_force(p, &sys, &d) == WPE_CONTAIN_NET_OPEN;
+ return 1;                                   /* nothing holds the network (forced none, off, macOS, a BSD): it is the machine's */
+}
+
+/** wpe_contain_net_can_close - See we_contain.h. */
+int wpe_contain_net_can_close(void)
+{
+ WpeContainSystem sys;
+
+ wpe_contain_system(&sys);
+ return contain_in_namespaces(&wpe_contain_tool, &sys) || contain_in_landlock(&wpe_contain_tool, &sys);
 }
 
 /** contain_report_namespaces - The report of a command held in namespaces. */

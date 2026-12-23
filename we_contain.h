@@ -223,6 +223,10 @@ int  wpe_contain_lookups_file(void);       /* what the file chose, for saving */
 const char *wpe_contain_web_word(void);
 /* Will a command held as @p have the open network (what the system gives it counted: no pasta, no network)? */
 int wpe_contain_net_open(const WpeContainProfile *p);
+/* Can the editor run a command of its own with the network closed on this system?  0 where nothing holds the
+   network (the sandbox is off or forced off, macOS, the BSDs): there a command has the machine's network, the
+   web switch whatever it says. */
+int wpe_contain_net_can_close(void);
 void wpe_contain_keep_names_set(const char *names);   /* AIContainEnv, comma separated, or NULL */
 void wpe_contain_host_names_set(const char *names);   /* AIHostEnv, comma separated, or NULL */
 void wpe_contain_path_allow_set(const char *folders); /* AIContainPathAllow, colon separated, or NULL */

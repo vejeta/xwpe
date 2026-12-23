@@ -41,6 +41,9 @@ typedef struct {
 } ws_session_in;
 /* The most a saved "read" holds, with its end: a source the editor writes is shorter. */
 #define WPE_AI_SESSION_READ_MAX 200
+/* A file with no "read" at all is an older editor's: what the conversation read is unknown, and unknown counts as
+   read, so a chat saved before the editor kept this comes back careful, never trusting. */
+#define WPE_AI_SESSION_READ_UNKNOWN "an earlier session (what it read was not kept)"
 
 /* Why a file is not used; WS_SESSION_OK when it is. */
 typedef enum {

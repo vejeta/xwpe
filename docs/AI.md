@@ -467,7 +467,22 @@ work is `[git]`): that one asks, shown whole, and one `y` covers that same
 command for the conversation; a command that fails for want of the network
 tells the model so in one line, so `npm install` asks once. The engine's Bash,
 which cannot be closed command by command, asks when its session started with
-the open network, and one `y` covers the same command. The chat can ask
+the open network, and one `y` covers the same command. **Where nothing on the
+system closes the network for a command** (the sandbox is off or forced off,
+macOS, the BSDs) a command has the machine's network whatever the web switch
+says, so after a read every command the assistant wrote asks, marked or not,
+and the box begins "nothing on this system closes the network for a command".
+That is the price of having no sandbox: every new command asks after the first
+read. A command you typed as a whole line is not held, and neither is one you
+allowed with `y`. A `y` for a command is forgotten when the assistant writes
+any file afterwards (the script may be another script now), and the box then
+says "asked again: files were changed since"; a command you typed is asked once
+after such a change. A command's own output counts as read only once the engine
+has it, so the engine's first Bash is not asked about its own output. A chat
+saved by an older editor comes back as having read something, because what it
+read was not kept. The address of a page is sent without its `#fragment`.
+One more thing a command can reach: a unix socket that a program of yours keeps
+in the workspace is reachable by a command, as any file there is. The chat can ask
 its notice because a question is waiting for an answer; an agent task runs on
 its own, so there an unanswered switch counts as off rather than prompting
 mid-task. A backend that browses for itself is reached two ways, because the
