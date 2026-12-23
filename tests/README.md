@@ -508,6 +508,20 @@ Run it with the interpreter the
 suite uses, because a `python3` without pyte collects nothing and every row then
 reads as drift.
 
+What gates a run. Every X11 row gates it. A Wayland row gates it only when it is
+of the resize and relayout gates; any other Wayland row is shown: the gate prints
+`SHOWN: <id>: FAIL (the plan shows this row, it does not gate the run on it)` and
+the run stays green, so that a shared runner's timing cannot fail a run for a
+layer that is not the one users depend on. The rule is `gates()` in
+`tests/harness/suite_plan.py`; read the `SHOWN:` lines of a run, a red Wayland
+row there is a real failure that does not turn the run red.
+
+The asan layer (rows whose manifest `layer` is `asan`) runs on `wpe-asan` in the
+four `asan-rows` jobs of `.github/workflows/linux.yml`. Each takes its share from
+`python3 tests/harness/harness.py layer-nodes asan K 4`, which divides the rows of
+the layer's files by the recorded seconds of each row, so a row added to the
+layer runs by itself and the shares stay near the same time.
+
 ## The macos and macos-gui layers
 
 Two layers of `tests/harness/run.sh` belong to the `macos-platform`
