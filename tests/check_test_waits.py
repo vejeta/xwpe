@@ -5199,7 +5199,7 @@ def read_allow(root):
 # The swept rules that reached zero: no allow line is read for them, so a
 # row that names a start line, or a loop of its own, is a site and cannot be
 # counted in again.
-HARD_RULES = (RULE_START_LINE,)
+HARD_RULES = (RULE_START_LINE, RULE_WAIT_VALUE)
 
 
 def over_the_allowance(found, allowed):
