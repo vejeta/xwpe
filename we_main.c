@@ -878,7 +878,7 @@ static WOPT *e_editor_bar_for(FENSTER *f, int style)
  * the bar names the ones of the style in use.
  * Return: 1 when the debugger's bar is the one to show.
  */
-static int e_debug_bar_wanted(ECNT *cn)
+int e_debug_bar_wanted(ECNT *cn)
 {
 #ifndef DEBUGGER
  return(0);
@@ -980,6 +980,7 @@ static int e_is_debug_pane(FENSTER *f)
 void e_refresh_editor_bars(ECNT *cn)
 {
  e_pick_editor_bars(cn);
+ e_status_stand_gives_way();
  e_bottom_bar_repaint(cn);
 }
 

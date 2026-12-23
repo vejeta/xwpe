@@ -604,6 +604,7 @@ void e_refresh_editor_bars(ECNT *cn);
 void e_pick_editor_bars(ECNT *cn);
 void e_bottom_bar_repaint(ECNT *cn);
 int e_give_debug_bar(FENSTER *f);
+int e_debug_bar_wanted(ECNT *cn);
 void e_free_find(FIND *fd);
 
 /*   we_block.c   */
@@ -712,9 +713,11 @@ int e_edit_new_unnamed(ECNT *cn);
 int e_open_messages_file(ECNT *cn, char *name);
 /* The one opener of windows: a file of the user's, or one of the editor's
    own, by the kind asked for (we_winkind.h).  A window found is raised by
-   e_window_open and left where it is by the two below. */
+   e_window_open and left where it is by the ones below.  A pane the user did
+   not ask to go to is opened behind the window he types in. */
 int e_window_open(ECNT *cn, const WpeWindowAsk *ask, WpeReadOutcome *why);
 FENSTER *e_window_pane_open(ECNT *cn, WpePane pane);
+FENSTER *e_window_pane_open_behind(ECNT *cn, WpePane pane);
 /* Bytes of one row of the assistant's pane: a full pane row (80 columns) of
    four-byte characters, and room for its line end. */
 #define E_ASSISTANT_ROW_BYTES 400
@@ -967,7 +970,9 @@ int e_status_room(void);
 int e_status_keep_until_free(const char *text);
 void e_status_say_when_free(const char *text);
 void e_status_stand(const char *text);
+void e_status_stand_while(const char *text, int (*still)(void));
 void e_status_stand_end(void);
+void e_status_stand_gives_way(void);
 int e_status_holds(void);
 void e_status_say_at_start(FENSTER *f, const char *text);
 int e_status_held_is(const char *text);
@@ -1343,6 +1348,7 @@ int e_schr_lst_wsv(char *str, int xa, int ya, int n, int strlen, int ft,
 int e_rep_win_tree(ECNT *cn);
 void e_window_show_written(FENSTER *f);
 int e_window_covered(FENSTER *f);
+int e_window_hidden(FENSTER *f);
 int e_opt_sec_box(int xa, int ya, int num, OPTK *opt, FENSTER *f, int sw);
 int e_close_buffer(BUFFER *b);
 int e_list_all_win(FENSTER *f);

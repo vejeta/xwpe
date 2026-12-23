@@ -135,6 +135,8 @@ POINT e_set_pnt(int x, int y)
 /* A status line that stays on the bottom row until the next key, or NULL. */
 static char *e_status_held_line;
 static char *e_status_stood_line;   /* a line that stays through the user's keys, until ended */
+static int (*e_status_stood_still)(void);   /* is it still true?  NULL: until ended */
+static int e_status_stand_look(void);
 
 /**
  * e_status_room - How many characters of a status line the bottom row shows.
@@ -397,7 +399,8 @@ void e_status_take_back(const char *text)
  */
 void e_status_key_pressed(FENSTER *f)
 {
- int dropped = e_status_drop_held();
+ int ended = e_status_stand_look();
+ int dropped = e_status_drop_held() || ended;
 
  if (e_status_stood_line)
  {
@@ -425,10 +428,25 @@ void e_status_key_pressed(FENSTER *f)
  */
 void e_status_stand(const char *text)
 {
+ e_status_stand_while(text, NULL);
+}
+
+/**
+ * e_status_stand_while - Keep a line on the bottom row for as long as it is true.
+ * @text: the line; @still: answers 0 once it is not (NULL: until it is ended).
+ *
+ * What the user gets: a line that says where to go ("Alt-A A to go to it") is
+ * off the row as soon as he is there, by a key, a click or the close of the
+ * window above, and none of those ways has to know about the line.  The row
+ * asks before it draws the line again.
+ */
+void e_status_stand_while(const char *text, int (*still)(void))
+{
  char *copy = WpeStrdup(text);
 
  if (copy == NULL)
   return;
+ e_status_stood_still = still;
  WpeFree(e_status_stood_line);
  e_status_stood_line = copy;
  e_status_hold(e_status_stood_line);
@@ -447,6 +465,33 @@ void e_status_stand_end(void)
  e_status_drop_held_line(e_status_stood_line);
  WpeFree(e_status_stood_line);
  e_status_stood_line = NULL;
+ e_status_stood_still = NULL;
+}
+
+/**
+ * e_status_stand_gives_way - The bar has new keys to name: a line that only says where to go leaves the row.
+ *
+ * What the user gets: when his program stops in the debugger, the stepping
+ * keys are on the bottom row at once, and not behind the news of a task that
+ * ended before.  A line of a state that waits for him (a question) stays.
+ */
+void e_status_stand_gives_way(void)
+{
+ if (e_status_stood_still != NULL)
+  e_status_stand_end();
+}
+
+/**
+ * e_status_stand_look -End the standing line when it is not true any more.
+ *
+ * Return: 1 when it ended here, and the row is to be drawn again.
+ */
+static int e_status_stand_look(void)
+{
+ if (e_status_stood_line == NULL || e_status_stood_still == NULL || (*e_status_stood_still)())
+  return(0);
+ e_status_stand_end();
+ return(1);
 }
 
 /* Room for "could not watch <what>: too many open streams". */
@@ -646,6 +691,11 @@ void e_status_cursor_moved(FENSTER *top)
 {
  char now[E_STATUS_CURSOR_MAX];
 
+ if (e_status_stand_look() && top && top->fb)
+ {
+  e_pr_uul(top->fb);
+  e_refresh();
+ }
  if (e_status_row_line() || !top || !top->fb)
   return;
  if (!e_status_cursor_text(now, sizeof now))
@@ -665,6 +715,7 @@ int e_pr_uul(FARBE *fb)
  int i, rlim;
  const char *prj;
 
+ e_status_stand_look();
  if (e_status_row_line())
  {
   e_status_paint(fb, e_status_row_line());
