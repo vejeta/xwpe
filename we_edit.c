@@ -2102,6 +2102,145 @@ static int e_paint_paste_streaming(void)
  return(g_bracketed_paste);
 }
 
+/* The window a streaming paste owes one repaint, and the desk it is on. */
+static FENSTER *e_paste_owed_window = NULL;
+static ECNT *e_paste_owed_cn = NULL;
+
+/**
+ * e_paste_paint_owed - The key loop's turn after a paste: paint what its keys
+ * left once.
+ *
+ * The window is drawn at its new place, with its cursor, rule and status row,
+ * as after one key.  Nothing is painted when the window was closed meanwhile.
+ */
+static void e_paste_paint_owed(void *unused)
+{
+ FENSTER *f = e_paste_owed_window;
+
+ (void)unused;
+ e_paste_owed_window = NULL;
+ if (f == NULL || !e_window_is_open(e_paste_owed_cn, f))
+  return;
+ e_cursor(f, 1);
+ e_schirm(f, 1);
+ e_zlsplt(f);
+ e_status_cursor_moved(f);
+}
+
+/* Set when the reader asked, mid-paste, for the owed paint: the key loop
+   makes it where it stands, since the turn does not run while a paste streams. */
+static int e_paste_pace_asked = 0;
+
+/**
+ * e_paste_pace - The reader has no more bytes ready, or a tenth of a second
+ * went by: ask the key loop to paint what the paste owes so far.
+ * Return: 1 when something is owed and the loop is to go round, else 0.
+ */
+static int e_paste_pace(void)
+{
+ if (e_paste_owed_window == NULL)
+  return(0);
+ e_paste_pace_asked = 1;
+ return(1);
+}
+
+/**
+ * e_paste_pace_paint - Paint what the paste owes, when the reader asked.
+ *
+ * Called by the key loop before it reads a key.
+ */
+static void e_paste_pace_paint(void)
+{
+ if (!e_paste_pace_asked)
+  return;
+ e_paste_pace_asked = 0;
+ e_paste_paint_owed(NULL);
+}
+
+/* The Undo step of a streaming paste, kept the way the owner keeps one that is
+   applied in several moments: each pasted key opens the step the key before it
+   closed (resume) and closes it in the same turn of the loop, so nothing stays
+   open across the loop's own check, and one Ctrl-U takes the whole paste back,
+   not one letter of it.  open_*: the window whose step is open now; token_*:
+   the step the last pasted key closed. */
+static FENSTER *e_paste_open_window = NULL;
+static ECNT *e_paste_open_cn = NULL;
+static BUFFER *e_paste_token_buffer = NULL;
+static WpeStepToken e_paste_token;
+
+/**
+ * e_paste_step_close - Close the step a pasted key opened, and keep its token
+ * for the next pasted key.
+ *
+ * Nothing is done when the window was closed meanwhile.
+ */
+static void e_paste_step_close(void)
+{
+ FENSTER *f = e_paste_open_window;
+ BUFFER *b;
+
+ e_paste_open_window = NULL;
+ if (f == NULL || !e_window_is_open(e_paste_open_cn, f))
+  return;
+ b = e_window_text(f);
+ e_buffer_step_end(b);
+ e_buffer_step_token(b, &e_paste_token);
+ e_paste_token_buffer = b;
+}
+
+/**
+ * e_paste_step_open - A pasted key edits the text of @f: open the step the
+ * paste's earlier keys made, or a new one for its first key.
+ * @e, @f: the desk and the window.
+ */
+static void e_paste_step_open(ECNT *e, FENSTER *f)
+{
+ BUFFER *b = e_window_text(f);
+
+ if (!(e_paint_paste_streaming() || e_t_paste_decoding()) || e_paste_open_window == f)
+  return;
+ e_paste_step_close();
+ if (e_paste_token_buffer != b || !e_buffer_step_resume(b, &e_paste_token))
+  e_buffer_step_begin(b);
+ e_paste_open_window = f;
+ e_paste_open_cn = e;
+}
+
+/**
+ * e_paste_ended - The paste's end marker arrived: close its Undo step and
+ * ask for the owed paint.
+ *
+ * Runs from the terminal reader, which then takes the loop round once, so
+ * the paint is made at the turn and no key has to be typed for it.
+ */
+static void e_paste_ended(void)
+{
+ e_paste_step_close();
+ e_paste_token_buffer = NULL;
+ wpe_paint_at_turn(e_paste_paint_owed, NULL, "the paint a paste owes");
+}
+
+/**
+ * e_paste_defers_paint - Is a pasted key's repaint put off to the paste's end?
+ * @e, @f: the desk and the window the key went into.
+ *
+ * What the user gets: a paste of a whole file shows up at its end in one
+ * paint, instead of the window being drawn again after every character, which
+ * took seconds a thousand lines.  Only the terminal streams a paste; X11 and
+ * Wayland deliver it as keys and paint as each one is read.
+ * Return: 1 when the paint is owed to the paste's end, 0 to paint now.
+ */
+static int e_paste_defers_paint(ECNT *e, FENSTER *f)
+{
+ if (!e_paint_paste_streaming())
+  return(0);
+ e_paste_owed_window = f;
+ e_paste_owed_cn = e;
+ e_paste_end_hook = e_paste_ended;
+ e_paste_pace_hook = e_paste_pace;
+ return(1);
+}
+
 /**
  * e_paint_question_begins - The keys read now answer the question @what: a
  * test's dump says so, with the presses and the paste the question ignored.
@@ -2577,6 +2716,10 @@ int e_eingabe(ECNT *e)
      can be the project list.  The screen's owner runs it only while a text
      window is on top and no box owns the screen, so an empty desk or a list
      in front leaves the loop where it was. */
+  e_paste_pace_paint();           /* a paste's text, shown as it comes */
+  e_paste_step_close();            /* the key before this one is done with its step */
+  if (!e_t_paste_decoding())
+   e_paste_token_buffer = NULL;   /* no paste streams: the next one is a new step */
   wpe_paint_turn();
   wpe_test_deaf_wait();           /* test seam: a loop that never polls the end request */
   if (e->mxedt >= 1)
@@ -2682,6 +2825,8 @@ int e_eingabe(ECNT *e)
 #endif
   if (e_key_other_job(f, c)) goto weiter;
   if (e_key_edits_text(c, f) && wpe_window_refuses_edit(f)) continue;
+  if (e_key_edits_text(c, f))
+   e_paste_step_open(e, f);
   /* A typed character is inserted as that character.  The editor's own key
      codes lie above Unicode, so a key falls through to its handler below. */
   if (e_key_inserts_text(f, c))
@@ -2698,7 +2843,8 @@ int e_eingabe(ECNT *e)
    else if (f->ins == 0 || f->ins == 2)
     e_put_char(c, b, s);
    else e_ins_nchar(b, s, &cc, b->b.x, b->b.y, 1);
-   e_schirm(f, 1);
+   if (!e_paste_defers_paint(e, f))
+    e_schirm(f, 1);
   }
   else if (c == WPE_DC)
   {
@@ -2773,8 +2919,11 @@ weiter:
    e_buffer_mark_from(b, E_BUFFER_MARK_ANCHOR, E_BUFFER_POS_CURSOR);
    e_cursor(f, 1);
    if (!e_key_is_vertical_move(c)) b->clsv = b->cl;
-   e_zlsplt(f);
-   e_status_cursor_moved(f);
+   if (!e_paste_defers_paint(e, f))
+   {
+    e_zlsplt(f);
+    e_status_cursor_moved(f);
+   }
   }
  }
  e_auto_indent_key_close(e, &indent_step);

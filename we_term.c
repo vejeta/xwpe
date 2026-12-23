@@ -206,6 +206,7 @@ int g_bracketed_paste = 0;
 /* Run once when a paste ends, then cleared: a reader that put off its repaint
    while the pasted bytes streamed in paints the result here, once. */
 void (*e_paste_end_hook)(void) = NULL;
+int (*e_paste_pace_hook)(void) = NULL;
 /* Set by a reader that must act when the paste ends (a one-line field handing
    a multi-line paste over): the end marker is then returned once as the key
    WPE_PASTE_END instead of being swallowed, and the flag clears. */
@@ -354,6 +355,38 @@ static void e_t_paste_over(void)
  e_t_paste_note_clear();
 }
 
+/* How a streaming paste's owed paint is asked for: when the bytes ready are
+   used up (the reader is about to wait), or while they keep coming, at most
+   this often. */
+#define E_T_PASTE_PACE_IDLE   0
+#define E_T_PASTE_PACE_EVERY  1
+#define E_T_PASTE_PACE_MS     100L
+/* When the owed paint was last asked for, on the loop's clock. */
+static long s_t_paste_pace_ms = 0;
+
+/**
+ * e_t_paste_pace_asks - Does the reader owe the editor a turn to paint?
+ * @mode: the E_T_READ_* mode of the read; @when: E_T_PASTE_PACE_IDLE or _EVERY.
+ *
+ * What the user gets: a long paste shows its text as it comes, a picture when
+ * the terminal has no more bytes ready and at least every tenth of a second
+ * while it has, not only when the paste is over.  Only the editor's own key
+ * loop is sent round (WPE_TOP_CHANGED); a box or a hold is never asked.
+ * Return: 1 when the reader is to answer WPE_TOP_CHANGED.
+ */
+static int e_t_paste_pace_asks(int mode, int when)
+{
+ long now;
+
+ if (mode != E_T_READ_WAIT || !s_t_decoder_paste || e_paste_pace_hook == NULL)
+  return(0);
+ now = (long)wpe_clock_ms();
+ if (when == E_T_PASTE_PACE_EVERY && now < s_t_paste_pace_ms + E_T_PASTE_PACE_MS)
+  return(0);
+ s_t_paste_pace_ms = now;
+ return(e_paste_pace_hook());
+}
+
 /**
  * e_t_paste_end_run - A paste's end is reached: act on it.
  *
@@ -367,6 +400,7 @@ static int e_t_paste_end_run(void)
 
  g_bracketed_paste = 0;
  e_paste_end_hook = NULL;
+ e_paste_pace_hook = NULL;
  if (hook)
   hook();
  if (g_paste_end_wanted)
@@ -3334,7 +3368,19 @@ static int e_t_read_turn(int mode, WpeKeyDecEvent *ev)
   if (wpe_keydec_take(&s_t_keydec, ev))
    return(1);
   if (e_t_feed_token(mode) != E_T_FED_NONE)
+  {
+   if (e_t_paste_pace_asks(mode, E_T_PASTE_PACE_EVERY))
+   {
+    e_t_given_event(ev, WPE_TOP_CHANGED);
+    return(1);
+   }
    continue;
+  }
+  if (e_t_paste_pace_asks(mode, E_T_PASTE_PACE_IDLE))
+  {
+   e_t_given_event(ev, WPE_TOP_CHANGED);
+   return(1);
+  }
   e_t_paste_note_due();
   step = e_t_turn_wait(mode, ev, &slept);
   if (step == E_T_TURN_EVENT)

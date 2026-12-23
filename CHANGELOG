@@ -115,6 +115,13 @@ Bugs fixed in 1.6.x:
   Backspace and Delete take the letter with all its accents; a line cut at
   Max. Columns never leaves an accent alone on the next row.  The file keeps
   its bytes.
+* Pasting a big text into a window in the terminal is much faster. The window
+  was drawn again after every pasted character, so 200 kB took about 40
+  seconds of processor time; it is now drawn when the terminal has no more
+  bytes ready and at least every tenth of a second, and the same paste takes
+  about 4. One Ctrl-U takes the whole paste back (it took one letter a key),
+  and Ctrl-R puts it again. The text, its line breaks and the cursor are the
+  same. Rows: tests/test_paste_crlf.py.
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.

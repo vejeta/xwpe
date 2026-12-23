@@ -845,6 +845,11 @@ int WpeManager(FENSTER *f);
 int WpeSaveAsManager(FENSTER *f);int WpeSaveAsManagerTitled(FENSTER *f, char *title);
 /* we_term.c: the end of a terminal paste (see e_t_paste_ended) */
 extern void (*e_paste_end_hook)(void);
+/* we_term.c: set by a reader that puts its repaint off while a paste streams.
+   The terminal reader calls it when no more bytes are ready, and every
+   E_T_PASTE_PACE_MS while they keep coming; it returns 1 when the key loop is
+   to go round at once to paint what is owed. */
+extern int (*e_paste_pace_hook)(void);
 extern int g_paste_end_wanted;
 /* we_e_aus.c: the one wording of "this input is full" */
 int e_input_limit_words(char *buf, size_t n, int limit);
