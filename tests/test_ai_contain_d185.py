@@ -326,9 +326,6 @@ def test_l_a_signal_end_with_a_hook_running_removes_the_run_folder(tmp_path):
 
 
 # @scenario SC-run-folder-08
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="a known defect: the box that waits for the hooks drops the quit key, so the editor "
-                          "goes on until Esc; nobody read the answer of this wait before")
 def test_l_a_quit_with_a_hook_running_removes_the_run_folder(tmp_path):
     _no_run_folder_after(tmp_path, lambda s: s.key(QUIT_KEYS, delay=1.0))
 
