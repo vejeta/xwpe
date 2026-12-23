@@ -432,11 +432,7 @@ void e_status_stand(const char *text)
  WpeFree(e_status_stood_line);
  e_status_stood_line = copy;
  e_status_hold(e_status_stood_line);
- if (WpeEditor && WpeEditor->fb)
- {
-  e_status_paint(WpeEditor->fb, e_status_stood_line);
-  e_refresh();
- }
+ wpe_paint_show(e_status_show_held, NULL, E_STATUS_KEPT_WHAT);   /* now, or when the screen is free */
 }
 
 /**
