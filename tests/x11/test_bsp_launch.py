@@ -54,14 +54,27 @@ def _server(tmp_path, monkeypatch, launch_from):
         monkeypatch.setenv(name, value)
 
 
+@pytest.fixture
+def silent_server(tmp_path, monkeypatch):
+    """The stand-in that never answers the debug launch.  A fixture, so it is
+    in place before the editor starts: the editor reads its wait from the
+    environment it is started with."""
+    _server(tmp_path, monkeypatch, launch_from=99)
+
+
+@pytest.fixture
+def second_ask_server(tmp_path, monkeypatch):
+    """The stand-in that answers the debug launch from its second start on."""
+    _server(tmp_path, monkeypatch, launch_from=2)
+
+
 # @scenario SC-debug-93
 @pytest.mark.parametrize("xwpe", [SESSION], indirect=True)
 def test_a_silent_build_server_is_asked_once_more_and_then_named(
-        tmp_path, monkeypatch, xwpe):
+        tmp_path, silent_server, xwpe):
     """No answer to the debug launch twice: the editor says it asks once
     more, then ends the start with the busy sentence, and started the
     launcher no third time."""
-    _server(tmp_path, monkeypatch, launch_from=99)
     xwpe.key("ctrl+g", "r", delay=0.8)
     assert _wait(lambda: term.ASKING_AGAIN in _said(xwpe),
                  "the editor to say it asks the build server once more"), \
@@ -76,10 +89,9 @@ def test_a_silent_build_server_is_asked_once_more_and_then_named(
 # @scenario SC-debug-93
 @pytest.mark.parametrize("xwpe", [SESSION], indirect=True)
 def test_a_build_server_that_answers_the_second_ask_is_not_called_busy(
-        tmp_path, monkeypatch, xwpe):
+        tmp_path, second_ask_server, xwpe):
     """The ask on the fresh launcher is answered: the editor said it asked
     once more and never ended the start with the busy sentence."""
-    _server(tmp_path, monkeypatch, launch_from=2)
     xwpe.key("ctrl+g", "r", delay=0.8)
     assert _wait(lambda: term.ASKING_AGAIN in _said(xwpe),
                  "the editor to say it asks the build server once more"), \
