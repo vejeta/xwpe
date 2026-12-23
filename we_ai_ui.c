@@ -23547,6 +23547,12 @@ static void ai_plan_launch(FENSTER *f, const char *task)
 
  e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;               /* xwpe owns every edit */
  wpe_ai_session_load(f);
+ /* A plan starts with nothing read, and that holds only because of what it is sent: the open files, the project
+    memory and the task, never the session's earlier turns (an agent run carries them, and starts with what they
+    read: ai_taint_task_continues_session).  Its tools are read-only (read_file, grep, list_dir), so nothing it
+    could ask about reaches the web or a command.  Whoever gives a plan the session's turns, a web tool or a
+    command must start it from the session's read (ai_taint_task_continues_session) as the agent does, and end
+    it into the session (ai_taint_task_ends_into_session), which ai_plan_finish already does for its answer. */
  ai_taint_new_task(task);
  pd = calloc(1, sizeof *pd);
  if (!pd) return;
