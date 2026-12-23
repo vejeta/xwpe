@@ -9648,6 +9648,11 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "set -- \"$@\" -c \"filter.$D.required=true\"; " \
  "done < \"$FD\"; "
 
+/* The commit line takes the user's index as git takes it (index.lock) and makes the new index in the room's
+   out folder; it puts it in place (written into index.lock itself, the one file git names, then renamed) only
+   once the branch has moved, as `git commit` does: a git or a shell that dies at any step before leaves the
+   index as it was, never staged without a commit.  A git that died after it moved the branch has made the
+   commit: HEAD says so, and the index goes on. */
 #define WS_COMMIT_FMT \
  "cd %s || exit 1; " \
  "SL=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_LIST_LEAF "\"; SG=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_GONE_LEAF "\"; " \
@@ -9681,17 +9686,12 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "if [ -s \"$SG\" ]; then xargs -0 -n 1 printf '0 '\"$Z\"'\\t%%s\\0' < \"$SG\" " \
  ">> \"$INF\" || exit 18; fi; " \
  "IFS= read -r S < \"$M\"; if [ -n \"$O\" ]; then K=commit; else K='commit (initial)'; fi; " \
- /* The user's index is taken as git takes it (index.lock), the new index is made beside it and only
-    put in its place (through index.lock itself, the one file git names) once the branch has moved,
-    as `git commit` does: a git or a shell that dies at any step before leaves the index as it was,
-    never staged without a commit. */ \
  "if ! ( set -C; : > \"$I.lock\" ) 2>/dev/null; then echo \"your index is locked: $I.lock exists. Another git is using it; if no git is running, remove that file and commit again.\"; exit 94; fi; " \
  "NX=\"$" WS_ROOM_OUT_VAR "/index.new\"; rm -f \"$NX\"; " \
  "if [ -e \"$I\" ]; then cp \"$I\" \"$NX\" || { echo 'your index could not be copied'; rm -f \"$I.lock\"; exit 93; }; fi; " \
  "%s" \
  "( cd \"$W\" && GIT_INDEX_FILE=\"$NX\" GIT_WORK_TREE=\"$W\" " WS_GIT_WORD " update-index -z --index-info < \"$INF\" ) || { rm -f \"$I.lock\"; exit 19; }; " \
  "%s" \
- /* A git that died after it moved the branch has made the commit: HEAD says so, and the index goes on. */ \
  "if ! " WS_GIT_WORD " update-ref -m \"$K: $S\" HEAD \"$N\" \"$O\"; then " \
  "H=$(" WS_GIT_WORD " rev-parse -q --verify HEAD); if [ \"$H\" != \"$N\" ]; then rm -f \"$I.lock\"; exit 20; fi; fi; " \
  "if ! { cat \"$NX\" > \"$I.lock\" && mv \"$I.lock\" \"$I\"; }; then echo 'the commit was made, but your index could not be replaced'; rm -f \"$I.lock\"; exit 93; fi; " \
