@@ -12,6 +12,7 @@
 
 /* A command's y holds while the files its own line names are what they were: each is kept with a hash of its
    content, so whoever writes one (a tool, another command, a script) is caught and nothing has to report it. */
+#define TAINT_MESSAGES_MAX 16
 #define TAINT_FILES_MAX 32
 #define TAINT_TYPED_FILES_MAX 64
 #define TAINT_PATH_MAX 256
@@ -49,6 +50,8 @@ typedef struct {
 /* One conversation's facts: what the user typed in it, the first thing read, and what he allowed after the read. */
 struct WpeAiTaint {
  char *user_text;                          /* what the user typed in this conversation */
+ char *messages[TAINT_MESSAGES_MAX];       /* his latest messages, each whole: a command he typed is one of them */
+ int nmessages;
  char *source;                             /* the first thing read, NULL when none */
  char *hosts[WPE_AI_TAINT_HOSTS_MAX];      /* the hosts allowed, letters folded */
  int nhosts;
@@ -93,6 +96,7 @@ static void taint_clear(WpeAiTaint *t)
  int i;
 
  free(t->user_text);
+ for (i = 0; i < t->nmessages; i++) free(t->messages[i]);
  free(t->source);
  for (i = 0; i < t->nhosts; i++) free(t->hosts[i]);
  for (i = 0; i < t->ncommands; i++) free(t->commands[i].line);
@@ -418,32 +422,6 @@ static void taint_snapshot_candidate(const char *words, size_t len)
  }
 }
 
-/**
- * taint_snapshot_typed - Keep the files the commands in the user's words name, as they are now.
- * A command he typed is the whole of a line or all that stands inside one pair of quotes or code marks, so each such
- * piece is read as a command by itself: the prose around it (an apostrophe, a file he only mentioned) is no part of it.
- */
-static void taint_snapshot_typed(const char *text)
-{
- const char *p = text;
-
- while (p && *p) {
-  size_t line = strcspn(p, "\n"), at;
-
-  taint_snapshot_candidate(p, line);
-  for (at = 0; at < line; at++) {
-   size_t end;
-
-   if (!strchr("`\"'", p[at])) continue;
-   for (end = at + 1; end < line && p[end] != p[at]; end++) {}
-   if (end >= line) continue;
-   taint_snapshot_candidate(p + at + 1, end - at - 1);
-   at = end;
-  }
-  p += line + (p[line] == '\n');
- }
-}
-
 /** taint_forget_refusals - The user spoke: a command he said no to may be asked again. */
 static void taint_forget_refusals(void)
 {
@@ -453,11 +431,27 @@ static void taint_forget_refusals(void)
  taint_cur->nrefused = 0;
 }
 
+/** taint_keep_message - Keep @text as one whole message of the user's (the latest TAINT_MESSAGES_MAX are kept). */
+static void taint_keep_message(const char *text)
+{
+ char *kept = text && *text ? strdup(text) : NULL;
+ int i;
+
+ if (!kept) return;
+ if (taint_cur->nmessages == TAINT_MESSAGES_MAX) {
+  free(taint_cur->messages[0]);
+  for (i = 1; i < TAINT_MESSAGES_MAX; i++) taint_cur->messages[i - 1] = taint_cur->messages[i];
+  taint_cur->nmessages--;
+ }
+ taint_cur->messages[taint_cur->nmessages++] = kept;
+ taint_snapshot_candidate(text, strlen(text));      /* what the command names is judged as it is now */
+}
+
 void wpe_ai_taint_begin(const char *user_text)
 {
  taint_clear(taint_cur);
  taint_cur->user_text = user_text ? strdup(user_text) : NULL;
- taint_snapshot_typed(user_text);
+ taint_keep_message(user_text);
 }
 
 void wpe_ai_taint_typed_add(const char *text)
@@ -469,7 +463,7 @@ void wpe_ai_taint_typed_add(const char *text)
 
  if (add == 0) return;
  taint_forget_refusals();
- taint_snapshot_typed(text);
+ taint_keep_message(text);
  more = realloc(*mine, have + add + 2);
  if (!more) return;
  *mine = more;
@@ -738,29 +732,16 @@ static int taint_piece_is(const char *piece, size_t len, const char *command)
 
 /**
  * taint_in_text - Did the user type @command himself, as a command?
- * It is the whole of one line of his message, or all that stands inside one pair of quotes or code marks.  A
- * command that only appears in his prose ("never run git push origin main", "run npm publish --dry-run") is not
- * one he typed: it asks once, the safe side.
+ * Only when it is his WHOLE message, blanks at the edges aside.  No reading of prose can tell "run this" from
+ * "never run this", so a command that appears among other words, in quotes or in code marks, or on a line of a longer
+ * message is not one he typed: it asks once, and its y lasts for the conversation.
  */
-static int taint_in_text(const char *text, const char *command)
+static int taint_in_text(const WpeAiTaint *t, const char *command)
 {
- const char *p = text;
+ int i;
 
- while (p && *p) {
-  size_t line = strcspn(p, "\n"), at;
-
-  if (taint_piece_is(p, line, command)) return 1;
-  for (at = 0; at < line; at++) {
-   size_t end;
-
-   if (!strchr("`\"'", p[at])) continue;
-   for (end = at + 1; end < line && p[end] != p[at]; end++) {}
-   if (end >= line) continue;
-   if (taint_piece_is(p + at + 1, end - at - 1, command)) return 1;
-   at = end;
-  }
-  p += line + (p[line] == '\n');
- }
+ for (i = 0; i < t->nmessages; i++)
+  if (taint_piece_is(t->messages[i], strlen(t->messages[i]), command)) return 1;
  return 0;
 }
 
@@ -889,7 +870,7 @@ int wpe_ai_taint_command_typed(const char *command)
  /* The whole of a line of his message or of what stands in one pair of quotes, with two words or more; or a curl
     or wget that only downloads an address he typed.  Only text he typed counts, never a file, a tool result or the
     model's words. */
- if (!(taint_command_words(command) >= 2 && taint_in_text(taint_cur->user_text, command)) &&
+ if (!(taint_command_words(command) >= 2 && taint_in_text(taint_cur, command)) &&
      !taint_download_typed(command))
   return 0;
  /* What he typed may name a script the assistant has rewritten since: the same rule as for a y, judged by the

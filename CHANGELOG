@@ -2479,10 +2479,9 @@ Changes
   the conversation, from one task to the next, and belong to the folder's own
   conversation.  A changed script is noticed in the shapes a model writes (cd
   sub && sh s.sh, ~/s.sh, a name with a blank).  The question puts the command
-  alone on its row, the reason below and short keys.  A command that is the
-  whole of a line of your own message or stands in one pair of quotes or code
-  marks, and a curl or wget that only downloads an address you typed, are not
-  asked.  A chat
+  alone on its row, the reason below and short keys.  A command that is your
+  whole message, and a curl or wget that only downloads an address you typed,
+  are not asked; the same words among others ask once.  A chat
   saved by an older editor comes back as having read something.  The address
   of a page is sent without its #fragment.
 

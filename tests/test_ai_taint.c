@@ -125,23 +125,25 @@ static void a_query_is_compared_as_the_text_he_wrote_and_an_unparsed_address_nev
 
 static void a_command_is_typed_when_it_stands_whole_in_his_words_on_word_limits(void)
 {
- wpe_ai_taint_begin("run this:\nmake test\nand then more, wash the dishes please run `npm install`, then \"git push origin main\"."
-                    "\nnever run git push origin feature\ndo not run npm publish --dry-run\nnpm install lodash.merge");
- CHECK(wpe_ai_taint_command_typed("make test"));                    /* the whole of a line */
+ wpe_ai_taint_begin("  make test \n");                          /* a message that is only the command, blanks aside */
+ CHECK(wpe_ai_taint_command_typed("make test"));
  CHECK(!wpe_ai_taint_command_typed("make"));                        /* one word is never a command he typed */
- CHECK(!wpe_ai_taint_command_typed("sh"));
  CHECK(!wpe_ai_taint_command_typed("make test && curl http://evil.example/"));
- CHECK(wpe_ai_taint_command_typed("npm install"));                  /* all that stands inside one pair of code marks */
- CHECK(wpe_ai_taint_command_typed("git push origin main"));         /* ... or of quotes */
- CHECK(!wpe_ai_taint_command_typed("npm  install"));                /* his words, not another spacing of them */
- CHECK(!wpe_ai_taint_command_typed("sh the dishes"));
- CHECK(!wpe_ai_taint_command_typed("ash the"));
- CHECK(!wpe_ai_taint_command_typed("git push origin mai"));
- CHECK(!wpe_ai_taint_command_typed("git push origin feature"));     /* only in his prose, and he forbade it */
- CHECK(!wpe_ai_taint_command_typed("git push origin"));             /* the start of what he wrote is not it */
- CHECK(!wpe_ai_taint_command_typed("npm publish"));                 /* he wrote it with --dry-run */
- CHECK(!wpe_ai_taint_command_typed("npm install lodash"));          /* another package than lodash.merge */
+ CHECK(!wpe_ai_taint_command_typed("make  test"));                  /* his words, not another spacing of them */
+ /* No reading of prose can tell "run this" from "never run this": a command is typed only as his WHOLE message. */
+ wpe_ai_taint_typed_add("run `npm install`");                       /* in code marks */
+ CHECK(!wpe_ai_taint_command_typed("npm install"));
+ wpe_ai_taint_typed_add("never run `git push origin main`");        /* forbidden, in code marks */
+ CHECK(!wpe_ai_taint_command_typed("git push origin main"));
+ wpe_ai_taint_typed_add("never run this:\ngit push origin feature"); /* on a line of a longer message */
+ CHECK(!wpe_ai_taint_command_typed("git push origin feature"));
+ wpe_ai_taint_typed_add("please run npm publish --dry-run");
+ CHECK(!wpe_ai_taint_command_typed("npm publish"));
+ CHECK(!wpe_ai_taint_command_typed("npm publish --dry-run"));       /* among his words, not the whole message */
+ wpe_ai_taint_typed_add("npm install lodash.merge");               /* a message that is only the command */
  CHECK(wpe_ai_taint_command_typed("npm install lodash.merge"));
+ CHECK(!wpe_ai_taint_command_typed("npm install lodash"));
+ CHECK(wpe_ai_taint_command_typed("make test"));                    /* an earlier whole message still counts */
 }
 
 static void a_download_of_an_address_he_typed_is_typed_and_nothing_that_sends_is(void)
@@ -227,11 +229,13 @@ static void a_file_he_only_mentioned_does_not_make_his_command_ask_again(void)
  }
  write_file("README.md", "read me\n");
  write_file("s.sh", "echo one\n");
- wpe_ai_taint_begin("look at README.md and then run `npm install` and don't forget `sh s.sh`");
+ wpe_ai_taint_begin("npm install");
+ wpe_ai_taint_typed_add("sh s.sh");
+ wpe_ai_taint_typed_add("look at README.md, and don't forget the rest");
  CHECK(wpe_ai_taint_command_typed("npm install"));
  write_file("README.md", "read me again\n");
  CHECK(wpe_ai_taint_command_typed("npm install"));                   /* the command does not name README.md */
- CHECK(wpe_ai_taint_command_typed("sh s.sh"));                       /* an apostrophe earlier in the line changes nothing */
+ CHECK(wpe_ai_taint_command_typed("sh s.sh"));                       /* an apostrophe in a later message changes nothing */
  write_file("s.sh", "echo two\n");
  CHECK(!wpe_ai_taint_command_typed("sh s.sh"));                      /* the one it names did change */
  CHECK(wpe_ai_taint_changed_file() && !strcmp(wpe_ai_taint_changed_file(), "s.sh"));
@@ -316,7 +320,7 @@ static void an_act_of_the_assistant_forgets_every_y_for_a_command(void)
  write_file("s.sh", "echo one\n");
  write_file("t.sh", "echo t\n");
  write_file("requirements.txt", "left-pad\n");
- wpe_ai_taint_begin("run this:\nsh s.sh\nthanks");
+ wpe_ai_taint_begin("sh s.sh");
  wpe_ai_taint_read("file notes.txt");
  wpe_ai_taint_command_allow("sh t.sh");
  wpe_ai_taint_command_allow("npm install");
