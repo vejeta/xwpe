@@ -38,6 +38,7 @@
 #include "test_watchdog.h"
 #include "test_pathlimit.h"
 #include "testdir.h"
+#include "macho_real.h"
 
 #define MAIN_GUARD_S      120   /* the whole test, with the short commands it runs */
 #define PATH_ROOM         4096
@@ -1897,6 +1898,71 @@ static void case_macho_hidden_scripts(void)
  }
  unlink(py);
  unlink(exe);
+}
+
+/* The universal program of tests/macho_real.h, whole, from its runs of bytes. */
+static int macho_real_digit(char c)
+{
+ return c <= '9' ? c - '0' : c - 'a' + 10;
+}
+
+static void macho_real_load(unsigned char *bytes)
+{
+ size_t r, i;
+ const char *hex;
+
+ memset(bytes, 0, MACHO_REAL_SIZE);
+ for (r = 0; r < MACHO_REAL_RUNS; r++)
+ {
+  hex = macho_real_runs[r].hex;
+  for (i = 0; hex[i] != '\0' && hex[i + 1] != '\0'; i += 2)
+   bytes[macho_real_runs[r].at + i / 2] = (unsigned char)(macho_real_digit(hex[i]) * 16 + macho_real_digit(hex[i + 1]));
+ }
+}
+
+/* A program a linker wrote, not one built here byte by byte: the reader finds
+   the script in the thin x86_64 file, the thin arm64 file and the universal
+   file, the last once and named for both processors. */
+static void case_macho_real_programs(void)
+{
+ static unsigned char real[MACHO_REAL_SIZE];
+ unsigned char out[MACHO_ROOM];
+ WpeStartplanCopy copies[4];
+ WpeStartPlan *p;
+ char py[PATH_ROOM];
+ size_t size = 0;
+ int ncopies = 0;
+
+ macho_real_load(real);
+ expect_int("a thin x86_64 program a linker wrote: found",
+            macho_read(real + MACHO_REAL_X86_AT, MACHO_REAL_X86_LEN, out, sizeof out, &size),
+            WPE_STARTPLAN_SECTION_FOUND);
+ expect_int("its script is the whole section", (int)size, MACHO_REAL_PAYLOAD_LEN);
+ expect_int("and its bytes", memcmp(out, MACHO_REAL_PAYLOAD, MACHO_REAL_PAYLOAD_LEN), 0);
+ expect_int("a thin arm64 program a linker wrote: found",
+            macho_read(real + MACHO_REAL_ARM_AT, MACHO_REAL_ARM_LEN, out, sizeof out, &size),
+            WPE_STARTPLAN_SECTION_FOUND);
+ expect_int("its script is the whole section", (int)size, MACHO_REAL_PAYLOAD_LEN);
+ expect_int("and its bytes", memcmp(out, MACHO_REAL_PAYLOAD, MACHO_REAL_PAYLOAD_LEN), 0);
+ expect_int("a universal program lipo wrote: found",
+            macho_read(real, MACHO_REAL_SIZE, out, sizeof out, &size), WPE_STARTPLAN_SECTION_FOUND);
+ expect_int("once, not once for each slice", (int)size, MACHO_REAL_PAYLOAD_LEN);
+ expect_int("and its bytes", memcmp(out, MACHO_REAL_PAYLOAD, MACHO_REAL_PAYLOAD_LEN), 0);
+ expect_int("one copy, for both processors", macho_copies_of(real, MACHO_REAL_SIZE, copies, &ncopies), 1);
+ expect_int("it is for two processors", copies[0].ncpus, 2);
+ expect_int("the first is x86_64", (int)copies[0].cpus[0], (int)MACHO_CPU_X86_64);
+ expect_int("the second is arm64", (int)copies[0].cpus[1], (int)MACHO_CPU_ARM64);
+ file_in(py, sizeof py, proj, "real_script.py");
+ write_file(py, "print('ran')\n");
+ p = macho_plan(real, MACHO_REAL_SIZE);
+ expect_str("the plan names the script once, with no processor, as both slices carry it",
+            p->npath ? p->path[0].content : "", "real_script.py\nprint('ran')\n");
+ wpe_startplan_free(p);
+ unlink(py);
+ file_in(py, sizeof py, proj, "t.e");
+ unlink(py);
+ macho_cut_everywhere(real + MACHO_REAL_X86_AT, MACHO_REAL_X86_SECT + MACHO_REAL_PAYLOAD_LEN,
+                      "a real thin program cut inside its script could not be read");
 }
 
 /* M6: a program the system will not let the editor read could not be read,
@@ -4100,6 +4166,7 @@ int main(void)
  case_macho_cut_short();
  case_macho_liars();
  case_macho_universal();
+ case_macho_real_programs();
  case_macho_plan();
  case_macho_every_byte_lies();
  case_macho_hidden_scripts();

@@ -719,7 +719,7 @@ test_manpat_CFLAGS = $(TEST_CFLAGS)
 # folder, a removal outside dropped and a write outside asked, the home
 # folder never a root, a plan equal in effect to the user's own, one
 # record per plan, the cover check of a step, and mutants of the rules.
-test_startplan_SOURCES = tests/test_startplan.c we_testseam.c tests/test_pathlimit.h we_places.c we_path.c we_read.c we_seen.c we_startplan.c we_startcmd.c we_child.c we_fdloop.c we_debreq.c we_fmt.c
+test_startplan_SOURCES = tests/test_startplan.c we_testseam.c tests/test_pathlimit.h tests/macho_real.h we_places.c we_path.c we_read.c we_seen.c we_startplan.c we_startcmd.c we_child.c we_fdloop.c we_debreq.c we_fmt.c
 test_startplan_CFLAGS = $(TEST_CFLAGS)
 # The rows that make an allocation fail take over malloc and realloc, which
 # needs a linker with --wrap.  Without one (Apple's ld) the test is built
