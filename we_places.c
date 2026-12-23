@@ -421,6 +421,20 @@ int wpe_tmp_base_why(char *buf, size_t n, const char **why)
 }
 
 /**
+ * wpe_tmp_named - What $TMPDIR says, as the user wrote it.
+ * Return: its words, "" when it is not set.
+ *
+ * What the user gets: the line that says why his TMPDIR was not taken quotes
+ * what he set.  It is never a folder to use: wpe_tmp_base judges that.
+ */
+const char *wpe_tmp_named(void)
+{
+ const char *env = getenv(PLACES_TMPDIR_ENV);
+
+ return env != NULL ? env : "";
+}
+
+/**
  * wpe_tmp_base - The folder the editor makes its temporary folder in.
  * @buf/@n: receive it.
  * Return: WPE_TMP_BASE_TAKEN (0) with $TMPDIR (links resolved) in @buf, or the fallback when

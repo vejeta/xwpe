@@ -32,7 +32,6 @@
 
 /** What the user reads when TMPDIR could not hold the folder (the editor goes on, in the folder named last)
  * and when no folder could be made at all (the editor ends).  Each says the folder, the reason and the way out. */
-#define RUN_TMPDIR_ENV         "TMPDIR"
 #define RUN_TROUBLE_FMT        "TMPDIR %s: %s. Using %s; set TMPDIR to a folder you can write, with room."
 #define RUN_FAILURE_FMT        "xwpe: cannot make its temporary folder in %s: %s. " \
                                "Free some room there, or set TMPDIR to a folder you can write."
@@ -323,7 +322,7 @@ int wpe_run_folder_begin(void)
  if (taken == WPE_TMP_BASE_REFUSED)
  {
   wpe_ui_trace(RUN_TRACE_REFUSED_FMT, why, base);
-  run_trouble_note(getenv(RUN_TMPDIR_ENV), why, base);
+  run_trouble_note(wpe_tmp_named(), why, base);
  }
  if (run_folder_make_in(base, path, sizeof path) != 0)
  {

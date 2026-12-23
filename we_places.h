@@ -100,6 +100,9 @@ int wpe_tmp_base(char *buf, size_t n);
 #define WPE_TMP_WHY_GROUP_WRITE  "a group can write"
 #define WPE_TMP_WHY_NOT_WRITABLE "not writable"
 int wpe_tmp_base_why(char *buf, size_t n, const char **why);
+/* What $TMPDIR says, word for word, "" when it is not set: for the line that tells the user why it was not
+   taken, never a folder to use (wpe_tmp_base answers that). */
+const char *wpe_tmp_named(void);
 /* Can the user of the editor change anything of @path: a file or folder of theirs, or one they may write (the
    deepest part that exists, and every folder from the root down to it, are judged)?  0 when they can, or when
    it cannot be told; 1 when no part of it is theirs to change, as a system's file in a folder only others write. */
