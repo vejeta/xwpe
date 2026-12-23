@@ -60,6 +60,15 @@ int  wpe_journal_write_unflushed(const char *path, const char *text, size_t len)
 /* Read a record whole: a regular file of the user's own that nobody else can write,
    not empty, not larger than WPE_JOURNAL_MAX.  0 with the malloc'd text, or -1 with @why. */
 int  wpe_journal_read(const char *path, char **text, size_t *len, const char **why);
+/* The one writer and the one reader of a record's file name: "<prefix><pid>-<n>", and, in a pid namespace
+   other than the first of the boot, "<prefix><pid>.<ns>-<n>" with the namespace's inode as <ns> (@tag, from
+   wpe_procid_pidns_tag).  The reader takes both forms (files of the first form are on users' disks), gives
+   the pid and the tag ("" for the first form), and leaves a record of another namespace to its own: its pid
+   is a number of another table.  A record of a container that is gone therefore counts as running until
+   the next boot.  put: 0, or -1 when @out is too small.  take: 1 for a name of the shape, else 0. */
+#define WPE_JOURNAL_TAG_MAX 32
+int  wpe_journal_name_put(const char *prefix, long pid, const char *tag, unsigned seq, char *out, size_t n);
+int  wpe_journal_name_take(const char *name, long long *pid, char *tag, size_t n);
 /* The owner line of this editor: "owner <pid> <start> <boot>", no newline.  The start word is
    the bare decimal on Linux and a letter and the decimal elsewhere (wpe_procid_start_put). */
 void wpe_journal_owner_put(char *line, size_t n);

@@ -610,6 +610,37 @@ static void test_the_temporary_file_of_a_cut_write_is_removed_only_when_its_edit
 	chk_true("and the removal is said", strstr(said, "temporary journal") != NULL);
 }
 
+/* @scenario SC-ai-contain-d185-journal-namespace-name */
+static void test_a_name_with_a_pid_namespace_is_written_and_read_by_one_owner(void)
+{
+	char name[64], tag[WPE_JOURNAL_TAG_MAX], dead[256], text[TEXT_MAX], other[64];
+	long long pid = 0;
+
+	chk("the old form is written", wpe_journal_name_put("j-", 4242, "", 7, name, sizeof name), 0);
+	chk_true("as it always was", strcmp(name, "j-4242-7") == 0);
+	chk_true("and read", wpe_journal_name_take(name, &pid, tag, sizeof tag) == 1 && pid == 4242 && tag[0] == '\0');
+	chk("the form with a namespace is written", wpe_journal_name_put("j-", 4242, "4026532001", 7, name, sizeof name), 0);
+	chk_true("it carries the tag after the pid", strcmp(name, "j-4242.4026532001-7") == 0);
+	chk_true("and is read, with the tag", wpe_journal_name_take(name, &pid, tag, sizeof tag) == 1 && pid == 4242
+	         && strcmp(tag, "4026532001") == 0);
+	chk_true("a tag that is not digits is no name", wpe_journal_name_take("j-1.ab-2", &pid, tag, sizeof tag) == 0);
+	chk_true("nor a tag with no number after it", wpe_journal_name_take("j-1.40-", &pid, tag, sizeof tag) == 0);
+	owner_dead(dead, sizeof dead);
+	chk("a kind is registered", wpe_journal_kind("test", on_replay), 0);
+	record(text, sizeof text, "test", dead);
+	chk("the name of a record of the dead is made", wpe_journal_name_put("t-", (long)NO_SUCH_PID, "4026532001", 1, name, sizeof name), 0);
+	put(name, text);
+	run_replay();
+	chk("a record named with a namespace is replayed", replayed, 1);
+	chk_true("and removed", !exists(name));
+	chk("the name of a half written file of another namespace", wpe_journal_name_put("t-", (long)NO_SUCH_PID, "4026532001", 2, other, sizeof other), 0);
+	strncat(other, ".tmp", sizeof other - strlen(other) - 1);
+	put(other, "half");
+	run_replay();
+	chk_true("its pid says nothing here: it is left", exists(other));
+	remove_record(other);
+}
+
 /** old_record - The text of a watch journal in the head the watch wrote before the records shared one. */
 static void old_record(char *out, size_t n, const char *pid, unsigned long long start, const char *boot)
 {
@@ -808,6 +839,7 @@ int main(void)
 	test_a_word_survives_what_a_line_cannot_hold();
 	test_a_folder_is_replayed_by_kind_and_liveness();
 	test_the_temporary_file_of_a_cut_write_is_removed_only_when_its_editor_is_gone();
+	test_a_name_with_a_pid_namespace_is_written_and_read_by_one_owner();
 	test_the_head_the_watch_wrote_before_the_records_shared_one_is_still_read();
 	test_a_replay_that_asks_to_keep_its_record_is_called_again_by_the_next_walk();
 	test_a_side_folder_is_never_read_as_a_record();

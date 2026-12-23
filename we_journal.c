@@ -409,26 +409,80 @@ static WpeJournalReplay journal_kind_find(const char *kind)
  return NULL;
 }
 
-/**
- * journal_name_pid - The pid in a record's name "<word>-<pid>-<n>" (with the leftover suffix or not).
- * @name: a directory entry.  Return: 1 and @pid for a name of that shape, else 0.
- */
-static int journal_name_pid(const char *name, long long *pid)
+/** wpe_journal_name_put - See we_journal.h. */
+int wpe_journal_name_put(const char *prefix, long pid, const char *tag, unsigned seq, char *out, size_t n)
+{
+ if (tag && tag[0])
+  return wpe_fmt_whole(out, n, "%s%ld.%s-%u", prefix, pid, tag, seq) == WPE_FMT_OK ? 0 : -1;
+ return wpe_fmt_whole(out, n, "%s%ld-%u", prefix, pid, seq) == WPE_FMT_OK ? 0 : -1;
+}
+
+/** wpe_journal_name_take - See we_journal.h. */
+int wpe_journal_name_take(const char *name, long long *pid, char *tag, size_t n)
 {
  const char *dash = strchr(name, '-'), *p;
  char *end;
  long long v;
+ size_t k = 0;
 
+ if (tag && n)
+  tag[0] = '\0';
  if (!dash || dash == name)
   return 0;
  for (p = name; p < dash; p++)
   if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9')))
    return 0;
  v = strtoll(dash + 1, &end, 10);
- if (end == dash + 1 || *end != '-' || end[1] < '0' || end[1] > '9')
+ if (end == dash + 1)
+  return 0;
+ if (*end == '.') {                          /* the form with the pid namespace: "<pid>.<digits>-<n>" */
+  for (p = end + 1; *p >= '0' && *p <= '9'; p++)
+   k++;
+  if (k == 0 || *p != '-')
+   return 0;
+  if (tag && (n == 0 || k >= n))
+   return 0;
+  if (tag) {
+   memcpy(tag, end + 1, k);
+   tag[k] = '\0';
+  }
+  end = (char *)p;
+ }
+ if (*end != '-' || end[1] < '0' || end[1] > '9')
   return 0;
  *pid = v;
  return 1;
+}
+
+/**
+ * journal_name_pid - The pid in a record's name "<word>-<pid>[.<ns>]-<n>" (with the leftover suffix or not).
+ * @name: a directory entry.  Return: 1 and @pid for a name of that shape, else 0.
+ */
+static int journal_name_pid(const char *name, long long *pid)
+{
+ char tag[WPE_JOURNAL_TAG_MAX];
+
+ return wpe_journal_name_take(name, pid, tag, sizeof tag);
+}
+
+/**
+ * journal_name_judgeable - Does the pid in a record's name belong to this editor's own pid table?
+ * A name with the tag of another pid namespace holds a number of another table: nothing here can say that
+ * editor is gone, so the walk leaves the record to its own namespace (a record of a container that is gone
+ * counts as running until the next boot).
+ */
+static int journal_name_judgeable(const char *name)
+{
+ long long pid;
+ char tag[WPE_JOURNAL_TAG_MAX], ns[WPE_PROCID_BOOT_MAX], own[WPE_JOURNAL_TAG_MAX];
+
+ if (!wpe_journal_name_take(name, &pid, tag, sizeof tag))
+  return 0;
+ if (tag[0] == '\0')
+  return 1;
+ wpe_procid_namespace(ns, sizeof ns);
+ wpe_procid_pidns_tag(ns, own, sizeof own);
+ return strcmp(tag, own) == 0;
 }
 
 /** wpe_journal_side - See we_journal.h. */
@@ -550,8 +604,8 @@ static void journal_side_take(const char *folder, const char *name, const char *
   return;
  if (lstat(beside, &st) == 0)
   return;
- if (journal_name_pid(record, &pid) && wpe_child_process_exists(pid))
-  return;
+ if (journal_name_pid(record, &pid) && (!journal_name_judgeable(record) || wpe_child_process_exists(pid)))
+  return;                            /* a writer of another pid namespace cannot be judged gone from here */
  journal_side_remove(path, say, data);
 }
 
@@ -647,7 +701,8 @@ static int journal_entry_is_dead_leftover(const char *name)
 {
  long long pid;
 
- return wpe_write_record_is_leftover(name) && journal_name_pid(name, &pid) && !wpe_child_process_exists(pid);
+ return wpe_write_record_is_leftover(name) && journal_name_pid(name, &pid) && journal_name_judgeable(name)
+     && !wpe_child_process_exists(pid);
 }
 
 /** wpe_journal_replay_all - See we_journal.h. */
