@@ -74,18 +74,20 @@ class ScreenEndCheck(unittest.TestCase):
             reason, idle = xwpe_common.judge_screen(display, display, idle)
             self.assertIsNone(reason)
 
-    def test_an_error_row_that_is_the_last_line_ends_the_run(self):
+    def test_a_notice_that_is_the_last_line_is_not_the_end_of_the_run(self):
+        """The editor says a notice about the command it starts ("[AI] not shown
+        to the command: ...") while the command runs: the run's end is the
+        trace's own end line, never the pane's last row."""
         display = ["[agent] start", RUNNING_ROW, OLD_ERROR_ROW, ""]
         idle = 0
-        reason = None
-        for _ in range(xwpe_common.IDLE_LOOKS):
+        for _ in range(xwpe_common.IDLE_LOOKS + 3):
             reason, idle = xwpe_common.judge_screen(display, display, idle)
-        self.assertEqual(reason, xwpe_common.END_ERROR)
+            self.assertIsNone(reason)
 
-    def test_the_working_mark_resets_the_count(self):
-        display = [OLD_ERROR_ROW, "thinking (Esc cancels)"]
-        reason, idle = xwpe_common.judge_screen(display, display, 2)
-        self.assertEqual((reason, idle), (None, 0))
+    def test_the_step_limit_line_is_read_from_the_screen(self):
+        display = ["[AI] reached the step limit - Alt-A g to continue the task"]
+        reason, _ = xwpe_common.judge_screen(display, display, 0)
+        self.assertEqual(reason, xwpe_common.END_STEP_LIMIT)
 
 
 class FinalReplyReader(unittest.TestCase):
@@ -344,6 +346,13 @@ class ApprovalBoxes(unittest.TestCase):
         screen = ["+ Write greet.c ? +", "| y allow  n / Esc deny |"]
         self.assertEqual(xwpe_common.write_box_text(screen), "greet.c")
         self.assertIsNone(xwpe_common.write_box_text(["nothing here"]))
+
+    def test_the_write_box_is_found_by_its_hint_line_when_the_title_is_cut(self):
+        """A path longer than the screen leaves a title with no question
+        mark; the hint line on the box's border still says the box is there."""
+        screen = ["+ Write /var/tmp/xwpe-eval-1234567/repo/deep/folder/gr... +",
+                  "| y allow  n / Esc deny  PgUp/PgDn |"]
+        self.assertEqual(xwpe_common.write_box_text(screen), xwpe_common.WRITE_UNNAMED)
 
     def test_only_a_matching_command_is_denied(self):
         class Keys:

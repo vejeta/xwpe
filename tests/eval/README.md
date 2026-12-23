@@ -69,8 +69,12 @@ The editor is driven through `tests/wpe_driver.WpeSession`: Alt-G, `g`, the
 prompt, Enter. The prompt is the same for every task: "Read TASK.md in this
 folder and do what it says. Reply DONE with a two-line summary when finished."
 The run ends on the trace's end line (DONE, an answer with no protocol line,
-a backend or transport error), the step-limit row, an `[AI]` error row once
-the spinner is gone, the editor exiting, or the deadline.
+a backend or transport error), the step-limit row, the editor exiting, or the
+deadline.  The pane's last row is never the end: the editor says notices (a
+PATH folder left out of a command's view) while a command runs, and a run
+stopped on one was cut off in the middle of its work.  The write box is found
+by its hint line (`y allow  n / Esc deny`), not by its title, which holds only
+the end of a long path.
 
 Results: `out/<stamp>.jsonl` (one row per task, lane, model, run; a rerun is a
 new file) and `out/<stamp>.md` (the table). `out/` is not tracked.

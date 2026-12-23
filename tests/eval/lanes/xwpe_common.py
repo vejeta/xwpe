@@ -51,6 +51,8 @@ APPROVE_MARK = "APPROVE?"
 COMMAND_KEYS_MARK = "y = allow"
 WRITE_TITLE = re.compile(r" Write (.+?) \? ")
 WRITE_KEYS_MARK = "y allow"
+# What a write box is called when its title does not hold the file.
+WRITE_UNNAMED = "file"
 APPROVAL_SETTLE_S = 1.2
 # The read box: a read outside the workspace asks at every dial.  The harness
 # allows reading the system's headers and documentation, which a task may need
@@ -225,19 +227,16 @@ def last_pane_line(lines):
 def judge_screen(display, lines, idle_looks):
     """(end_reason, idle_looks) from one look at the screen, or (None, n).
 
-    ``lines`` are the pane's logical lines.  An error counts only when it is
-    the pane's last line: an old "[AI]" row still in view while a long command
-    runs is not the end of the run."""
+    ``lines`` are the pane's logical lines.  The end of a run is what the
+    trace says (``agent end reason=...``), never the pane's last row: a
+    notice the editor says while a command runs ("[AI] not shown to the
+    command: ...") is a warning, not the run's end, and a run that was
+    stopped on it was cut off in the middle of its work.  Only the step limit
+    is read from the screen."""
     text = "\n".join(display)
     if STEP_LIMIT_MARK in text:
         return END_STEP_LIMIT, idle_looks
-    if WORKING_MARK in text:
-        return None, 0
-    if error_row([last_pane_line(lines)]):
-        idle_looks += 1
-        if idle_looks >= IDLE_LOOKS:
-            return END_ERROR, idle_looks
-    return None, idle_looks
+    return None, 0
 
 
 def command_box_text(lines):
@@ -257,15 +256,21 @@ def command_box_text(lines):
 
 
 def write_box_text(display):
-    """The path a write box is asking about, or None.  The write box is a
-    window over the screen (title `` Write <path> ? ``, hint ``y allow  n /
-    Esc deny``) and is gone once answered."""
+    """The path a write box is asking about, or None when no write box is up.
+
+    The write box is found by its hint line (``y allow  n / Esc deny``), which
+    is on the box's bottom border whatever the path: the title is as wide as
+    the screen and holds only the end of a long path, so it names the file
+    when it can and is never what says that a box is there.  The text is the
+    title's path, else ``WRITE_UNNAMED``; it is gone once the box is answered."""
     rows = [str(r) for r in display]
+    if not any(WRITE_KEYS_MARK in r for r in rows):
+        return None
     for row in rows:
         found = WRITE_TITLE.search(row)
-        if found and any(WRITE_KEYS_MARK in r for r in rows):
+        if found:
             return found.group(1).strip()
-    return None
+    return WRITE_UNNAMED
 
 
 def read_box_path(display):
@@ -370,6 +375,7 @@ def wait_for_end(driver, session, trace_path, deadline_s, result, deny=None,
         if reason is not None:
             result.end_reason = reason
             if reason == END_ERROR:
+                lines = pane_lines(driver, session)
                 result.notes.append("[AI] "
                                     + (error_row([last_pane_line(lines)]) or ""))
             return
