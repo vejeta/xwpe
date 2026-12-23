@@ -743,14 +743,21 @@ static void test_a_full_loop_fails_the_start_with_nothing_left_open(void)
 	}
 }
 
+static pid_t read_pid(int fd);
+
 /* 7: a full table starts nothing and says why. */
 static void test_no_slot_fails_the_start_with_nothing_left_running(void)
 {
 	static Run runs[WPE_CHILD_MAX + 1];
 	int i;
 
-	for (i = 0; i < WPE_CHILD_MAX; i++)
-		chk("start", start_sh(&runs[i], "sleep 30"), 0);
+	/* Each shell says it is running before the end is asked for, and then becomes the sleep (exec): a
+	   shell signalled while it still starts (OpenBSD's does not leave on SIGTERM before it has forked its
+	   command) is a row about the shell's start, and its end waits for the grace's SIGKILL. */
+	for (i = 0; i < WPE_CHILD_MAX; i++) {
+		chk("start", start_sh(&runs[i], "echo $$; exec sleep 30"), 0);
+		chk_true("it is running", read_pid(runs[i].c.out_fd) > 0);
+	}
 	said[0] = '\0';
 	chk("the next start is refused",
 	    start_sh(&runs[WPE_CHILD_MAX], "sleep 30"), -1);
@@ -1525,7 +1532,10 @@ static void test_signals_reach_only_the_leader_when_asked(void)
 	pid_t bg;
 
 	memset(&r, 0, sizeof r);
-	spec_sh(&spec, argv, "sleep 30 & echo $!; wait");
+	/* The shell leaves on SIGTERM through its own trap: OpenBSD's shell, left to its default, signals its
+	   whole group (kill(0, SIGTERM)) as it dies, which would end what it started by the shell's doing and
+	   not the editor's. */
+	spec_sh(&spec, argv, "trap 'exit 143' TERM; sleep 30 & echo $!; wait");
 	spec.signal_leader_only = 1;
 	chk("start", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
 	bg = read_pid(r.c.out_fd);
