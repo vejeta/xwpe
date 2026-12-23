@@ -636,7 +636,8 @@ Bugs fixed in 1.6.x:
   (the File Manager, a list or the empty desk too), once you have stopped
   typing for a moment.  The box steps aside for your keys: any key but Esc
   and Enter closes it and does what it would have done without it, so no
-  letter is lost and none is its answer; the text goes to Messages and the
+  letter is lost and none is its answer; Enter closes it only after a full
+  second with no key, so a held Enter never closes it unread; the text goes to Messages and the
   status row, so a box closed unread is not lost.  Quitting with Alt-X shows
   what was kept at that moment before it asks to save.  A serious error
   still ends the editor at once, with exit status 1 whatever you answer to

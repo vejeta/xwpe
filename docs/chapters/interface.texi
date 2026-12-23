@@ -563,9 +563,11 @@ included, once you have not typed for a quarter of a second.  The box
 steps aside for your keys: any key other than @kbd{Esc} and @kbd{Enter}
 closes it and does what it would have done without the box (a letter goes
 into the text, @kbd{F2} saves, @kbd{Alt-X} quits, an arrow moves), and so
-does a click off the box.  @kbd{Esc}, @kbd{Enter} and a click on OK close
-it and are used up; the one key that can be missed is an @kbd{Enter} meant
-for the text.  A box a key closed unread is not lost: its text is added to
+does a click off the box.  @kbd{Esc} and a click on OK close
+it and are used up.  @kbd{Enter} closes it only after the box has been on
+the screen for a full second with no key at all, so a held @kbd{Enter}, a
+double press or one typed as the box opened never closes it unread; it is
+not given to the text either.  A box a key closed unread is not lost: its text is added to
 Messages, without bringing that window forward, and the status row says it
 until the next message.  If several errors come at once, the ones a key
 closed are listed there and the status row counts them, with no further

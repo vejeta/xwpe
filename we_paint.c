@@ -574,6 +574,7 @@ static void paint_quiet_tick(void *data)
  if (paint_quiet_ticks >= paint_quiet_need)
  {
   paint_quiet_end();           /* nothing left to count: the loop is not woken any more */
+  wpe_paint_trace("a second of silence is over");
   if (paint_quiet_fn)
    paint_quiet_fn();           /* a second of silence is over: say so */
  }
@@ -625,6 +626,25 @@ static void paint_quiet_end(void)
   return;
  wpe_timer_del(paint_quiet_timer);
  paint_quiet_timer = WPE_TIMER_NONE;
+}
+
+/**
+ * wpe_paint_notice_watch - A box nobody asked for is on the screen: its second begins.
+ *
+ * What the user gets: the notice does not take its Enter before it has been
+ * on the screen for a second with no key, the same second a question waits for.
+ */
+void wpe_paint_notice_watch(void)
+{
+ paint_quiet_ticks = 0;
+ paint_key_silent = 0;
+ paint_quiet_begin();
+}
+
+/** wpe_paint_notice_unwatch - The box is gone: the ticks stop. */
+void wpe_paint_notice_unwatch(void)
+{
+ paint_quiet_end();
 }
 
 /**
@@ -687,16 +707,30 @@ void wpe_paint_notice_give_back(const WpeTypedKey *k)
 int wpe_paint_notice_answer(int c)
 {
  WpeTypedKey k;
+ int pasted = paint_desk_known && paint_desk.paste_streaming &&
+              paint_desk.paste_streaming();
 
- if (c == WPE_ESC || c == WPE_CR || c == WPE_RESIZE || c == 0)
+ /* A line break that opens a paste is part of the paste, not the Enter that
+    closes the box: the whole paste is given back. */
+ if (c == WPE_CR && !pasted)
+ {
+  /* The box was not asked for, so an Enter closes it only from a user who had it
+     on the screen for a full second with no key (wpe_paint_key_after_silence): a
+     held Enter, a double press or a key typed as it opened never closes it unread. */
+  if (!paint_key_silent)           /* set as the key was read (paint_key_noted) */
+  {
+   wpe_paint_trace("notice box kept open for an Enter inside its second");
+   return 0;
+  }
+  return c;
+ }
+ if ((c == WPE_ESC && !pasted) || c == WPE_RESIZE || c == 0)
   return c;
  if (c < 0)
   return 0;                    /* a click: the box's reader places it */
  memset(&k, 0, sizeof k);
  k.key = c;
- if (paint_desk_known && paint_desk.paste_streaming &&
-     paint_desk.paste_streaming())
-  k.pasted = 1;
+ k.pasted = (unsigned char)pasted;
  wpe_paint_notice_give_back(&k);
  return WPE_NOTICE_ASIDE;
 }

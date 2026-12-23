@@ -64,6 +64,23 @@ def editor(tmp_path, fault, text=None):
     return WpeSession(str(tmp_path), SEED, env_extra=desk.env(fault, text)), desk
 
 
+QUIET = "a second of silence is over"
+KEPT_SHUT = "notice box kept open for an Enter inside its second"
+
+
+def box_is_quiet(desk):
+    """The box on the screen has had its second with no key: the editor says so."""
+    text = desk.text()
+    at = text.rfind(BOX)
+    return at >= 0 and QUIET in text[at:]
+
+
+def close_box(s, desk):
+    """Return closes a box nobody asked for only after its second: wait for the editor's line, then press."""
+    assert wait_until(s, lambda: box_is_quiet(desk), 20, what="the box's second"), desk.text()
+    s.key(RETURN)
+
+
 def in_order(text, *needles):
     """True when each needle is in the text after the one before it."""
     at = 0
@@ -89,8 +106,8 @@ def test_an_error_said_by_a_callback_opens_at_the_turn(tmp_path):
     with s:
         desk.ask()
         check_opens_at_the_turn(s, desk)
-        s.key(RETURN)
-        assert SAID not in shown(s)
+        close_box(s, desk)
+        assert wait_until(s, lambda: SAID not in shown(s), 10, what="the box to close"), shown(s)
 
 
 def test_an_error_said_under_a_dialog_waits_for_it_to_close(tmp_path):
@@ -108,7 +125,7 @@ def test_an_error_said_under_a_dialog_waits_for_it_to_close(tmp_path):
         s.key(ESC)
         assert wait_screen(s, SAID), "the box did not open after the dialog:\n%s" % shown(s)
         assert UNDER_CALLBACK not in desk.text(), desk.text()
-        s.key(RETURN)
+        close_box(s, desk)
 
 
 def test_text_typed_as_a_notice_arrives_is_kept_whole(tmp_path):
@@ -119,8 +136,28 @@ def test_text_typed_as_a_notice_arrives_is_kept_whole(tmp_path):
         desk.ask()
         s.burst("foo boo")
         assert wait_screen(s, SAID), shown(s)
-        s.key(RETURN)
+        close_box(s, desk)
         assert "foo boo" in shown(s), shown(s)
+
+
+PASTE_START = "\033[200~"
+PASTE_END = "\033[201~"
+
+
+def test_a_paste_that_begins_with_a_line_break_is_given_back_whole(tmp_path):
+    """A paste arriving as the box is up begins with a line break: the break is
+    part of the paste, not the Enter that closes the box.  The box closes and
+    the whole paste goes into the text, so the first row of the file is blank
+    and the pasted word stands on the second."""
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        desk.ask()
+        assert wait_screen(s, SAID), shown(s)
+        s.burst(PASTE_START + "\nabc" + PASTE_END)
+        assert wait_until(s, lambda: "abcint main" in shown(s), 10, what="the pasted word"), shown(s)
+        rows = shown(s).split("\n")
+        title = next(y for y, line in enumerate(rows) if " t.c " in line)
+        assert "abcint main" in rows[title + 2], "the line break of the paste was lost:\n" + "\n".join(rows[:8])
 
 
 def test_an_error_said_by_a_paint_replay_opens_at_the_turn(tmp_path):
@@ -132,7 +169,7 @@ def test_an_error_said_by_a_paint_replay_opens_at_the_turn(tmp_path):
         trace = desk.text()
         assert in_order(trace, KEPT, TURN_NOTICE, BOX), trace
         assert UNDER_REPLAY not in trace and UNDER_CALLBACK not in trace, trace
-        s.key(RETURN)
+        close_box(s, desk)
 
 
 @pytest.mark.parametrize("answer", ["y", "n", ESC])
@@ -318,12 +355,19 @@ def test_a_letter_closes_the_box_and_is_typed(tmp_path, key):
         assert "notice box stepped aside for a key" in desk.text(), desk.text()
 
 
-def test_a_held_return_closes_the_box_and_is_used_up(tmp_path):
-    """Return closes the box and is not given to the text."""
+def test_a_return_inside_the_boxs_second_does_not_close_it_and_one_after_does(tmp_path):
+    """A box nobody asked for does not take an Enter from a user who had it on
+    the screen for less than a second with no key (a held Return, a double press,
+    a key typed as it opened): the box stays and the Enter is not given to the
+    text.  After the second with no key, Return closes it and is used up."""
     s, desk = editor(tmp_path, "callback-says:1@1")
     with s:
         desk.ask()
         assert wait_screen(s, SAID), shown(s)
+        s.key(RETURN)                                   # the box is just up: inside its second
+        assert wait_until(s, lambda: KEPT_SHUT in desk.text(), 20, what="the editor's line"), desk.text()
+        assert SAID in shown(s), "a Return inside the second closed the box:\n" + shown(s)
+        assert wait_until(s, lambda: box_is_quiet(desk), 20, what="the second with no key"), desk.text()
         s.key(RETURN)
         assert row_text(s, "int main") is not None and SAID not in "\n".join(
             line for line in s.display(drain=0.5)[:5]), shown(s)

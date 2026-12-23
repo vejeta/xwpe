@@ -20,7 +20,7 @@ import os
 import pytest
 
 from desk_work_rig import Desk
-from wpe_driver import ALT, WpeSession, typed_bytes, wait_screen, wait_trace
+from wpe_driver import ALT, WpeSession, typed_bytes, wait_screen, wait_trace, wait_until
 
 F3 = "\033OR"                  # the File Manager
 ALT_0 = "\0330"                # the window list
@@ -61,6 +61,21 @@ def editor(tmp_path, work):
 
 def shown(s):
     return "\n".join(s.display(drain=0.3))
+
+
+QUIET = "a second of silence is over"
+ERROR_BOX = "an error box"
+
+
+def close_notice(s, desk):
+    """Return closes a box nobody asked for only after its second with no key:
+    wait for the editor's line that says so, then press it."""
+    def box_is_quiet():
+        text = desk.text()
+        at = text.rfind(ERROR_BOX)
+        return at >= 0 and QUIET in text[at:]
+    assert wait_until(s, box_is_quiet, 20, what="the notice's second"), desk.text()
+    s.key(RETURN)
 
 
 def put_in_front(s, where):
@@ -151,7 +166,7 @@ def test_a_notice_waits_for_a_pause_in_the_typing(tmp_path, where):
         put_in_front(s, where)
         type_slowly(s, typed, desk, ask_after=len(typed) // 2)
         assert wait_screen(s, NOTICE), "the notice never opened:\n%s" % shown(s)
-        s.key(RETURN)
+        close_notice(s, desk)
         disp = shown(s)
         assert typed in disp, "a letter was lost:\n%s" % disp
 
@@ -169,7 +184,7 @@ def test_a_half_typed_name_goes_on_after_a_notice(tmp_path):
         s.key("a", "b", "c")
         desk.ask()
         assert wait_screen(s, NOTICE), shown(s)
-        s.key(RETURN)
+        close_notice(s, desk)
         s.key("d")
         assert field_row(s, "abcd") is not None, shown(s)
 
@@ -179,7 +194,7 @@ def test_a_prefilled_name_is_still_replaced_after_a_notice(tmp_path):
         put_in_front(s, "file-manager")
         desk.ask()
         assert wait_screen(s, NOTICE), shown(s)
-        s.key(RETURN)
+        close_notice(s, desk)
         s.key("d")
         assert field_row(s, "d") is not None
         disp = shown(s)
@@ -236,7 +251,7 @@ def test_a_box_keeps_desk_work_behind_it(tmp_path, kind):
         if kind != "prefix-letter":      # the letter ends that wait by itself
             s.key(ESC)
         assert wait_screen(s, NOTICE), "the notice did not open after the box:\n%s" % shown(s)
-        s.key(RETURN)
+        close_notice(s, desk)
 
 
 def lit_columns(s):
@@ -257,7 +272,7 @@ def test_the_bar_keeps_its_entry(tmp_path):
         assert before, shown(s)
         desk.ask()
         assert wait_screen(s, NOTICE), shown(s)
-        s.key(RETURN)
+        close_notice(s, desk)
         disp = shown(s)
         assert NOTICE not in disp, disp
         assert lit_columns(s) == before, "the bar moved:\n%s" % disp
@@ -343,7 +358,8 @@ def test_a_resize_under_the_notice_keeps_the_field(tmp_path):
         desk.ask()
         assert wait_screen(s, NOTICE), shown(s)
         s.resize(120, 40)
-        s.key(RETURN)
+        close_notice(s, desk)
+        assert wait_until(s, lambda: NOTICE not in shown(s), 10, what="the notice to close"), shown(s)
         col, row = position_of(s, "Name:")
         below = s.display(drain=0)[row + 1][col:col + 12]
         assert "abc" in below, shown(s)
@@ -362,7 +378,7 @@ def test_a_paste_that_stalls_is_not_cut_by_a_notice(tmp_path, where):
         assert NOTICE not in shown(s), shown(s)
         s.key("lo\033[201~", delay=0.3)
         assert wait_screen(s, NOTICE), shown(s)
-        s.key(RETURN)
+        close_notice(s, desk)
         assert "hello" in shown(s), shown(s)
 
 

@@ -70,8 +70,12 @@ def test_a_notice_opens_in_the_window_in_front_under_x11(xwpe, request, where):
     rig = _rig_of(request)
     _in_front(xwpe, where)
     rig.ask()
-    wait_for(lambda: NOTICE_TURN in rig.text() and BOX_READS in rig.text().split(ERROR_BOX)[-1],
-             "the notice's box to open and read keys", WAIT_S, state_fn=rig.state)
+    wait_for(lambda: NOTICE_TURN in rig.text() and ERROR_BOX in rig.text(),
+             "the notice's box to open", WAIT_S, state_fn=rig.state)
+    # A box nobody asked for takes its Enter only after a second with no key.
+    wait_for(lambda: "a second of silence is over" in rig.text().split(ERROR_BOX)[-1],
+             "the box's second with no key", WAIT_S, state_fn=rig.state)
+>>>>>>> 514ae4c0 (Let a kept notice take its Enter only after its second)
     xwpe.key("Return", delay=1.0)
     wait_for(lambda: rig.text().rstrip().endswith("modal leave depth=0")
              or "modal leave depth=0" in rig.text().split(ERROR_BOX)[-1],

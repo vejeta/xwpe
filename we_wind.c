@@ -970,7 +970,11 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
  e_error_box_init(&box, &e, len);
  wpe_box_open(&box);
  if (unasked)
+ {
+  wpe_paint_notice_watch();
   aside = e_error_wait_notice(&box);
+  wpe_paint_notice_unwatch();
+ }
  else
   e_error_wait_asked(&box);
  WpeMouseRestoreShape();
