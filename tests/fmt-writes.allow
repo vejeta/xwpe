@@ -316,7 +316,6 @@ FMT|we_debug.c|e_d_gm_say_signal|1|move
 FMT|we_debug.c|e_d_gm_say_too_old|1|move
 FMT|we_debug.c|e_d_gm_stack_cmd|2|move
 FMT|we_debug.c|e_d_gm_start_brk_cmd|1|move
-FMT|we_debug.c|e_d_gm_stop_ended|1|move
 FMT|we_debug.c|e_d_gm_take_stop|1|move
 FMT|we_debug.c|e_d_gm_tty_cmd|1|move
 FMT|we_debug.c|e_d_gm_version_answered|1|move
