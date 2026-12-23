@@ -72,6 +72,71 @@ class FakePane:
                 self.lag = False
 
 
+class TracedPane(FakePane):
+    """A pane whose session has a UI trace of its own: after each paging key it
+    moves its view and then writes the editor's `pane view top=N bottom=M`
+    line, as the editor does after the paint was asked.  ``says=False``
+    leaves the line out (a pane that never says where its view is);
+    ``displays`` counts the screens the reader asked for."""
+
+    def __init__(self, transcript, trace_path, height=8, says=True):
+        super().__init__(transcript, height=height)
+        self.ui_trace_is_own = True
+        self.ui_trace = str(trace_path)
+        self.says = says
+        self.bottom = self.top
+        self.displays = 0
+        open(self.ui_trace, "w").close()
+
+    def display(self, drain=0.6):
+        self.displays += 1
+        return super().display(drain)
+
+    def key(self, *keys, delay=0.0):
+        for key in keys:
+            if key not in (drv.KEY_PGUP, drv.KEY_PGDN):
+                continue
+            step = self.height - KEEP
+            if key == drv.KEY_PGUP:
+                self.pgups += 1
+                self.top = max(0, self.top - step)
+            else:
+                self.top = min(self.bottom, self.top + step)
+            if self.says:
+                with open(self.ui_trace, "a") as fh:
+                    fh.write("pane view top=%d bottom=%d\n" % (self.top, self.bottom))
+
+
+# @scenario SC-rows-observe-c3-3
+def test_a_pane_that_says_its_view_is_at_the_top_is_paged_once_and_not_read_twice(tmp_path):
+    """The editor says `top=0` after the PgUp that reaches the top: the reader
+    stops there, with the one key it sent, and does not send another to see
+    the same page twice."""
+    transcript = ["line %02d" % i for i in range(11)]
+    fake = TracedPane(transcript, tmp_path / "ui.trace")
+    drv.pane_text_with_history(fake, ["not in the transcript"])
+    assert fake.pgups == 1, fake.pgups
+
+
+# @scenario SC-rows-observe-c3-2
+def test_a_needle_on_an_older_page_is_found_by_the_pane_saying_its_view(tmp_path):
+    transcript = ["line %02d" % i for i in range(30)]
+    transcript[12] = "the needle is here"
+    fake = TracedPane(transcript, tmp_path / "ui.trace")
+    lines = drv.pane_text_with_history(fake, ["the needle is here"])
+    assert any("the needle is here" in line for line in lines)
+
+
+# @scenario SC-rows-observe-c3-4
+def test_a_pane_that_never_says_its_view_is_named_not_guessed(tmp_path, monkeypatch):
+    monkeypatch.setattr(drv, "PANE_VIEW_WAIT_S", 0.3)
+    fake = TracedPane(["line %02d" % i for i in range(30)], tmp_path / "ui.trace",
+                      says=False)
+    with pytest.raises(drv.gui_owner.OwnerTimeout) as raised:
+        drv.pane_text_with_history(fake, ["not in the transcript"])
+    assert "where its view is" in str(raised.value)
+
+
 # @scenario SC-test-paths-01
 def test_a_title_with_a_letter_q_is_read_whole():
     """The old reader took the text between two "q"s: a name with a q in it

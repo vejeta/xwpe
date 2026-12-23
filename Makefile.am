@@ -3657,6 +3657,7 @@ EXTRA_DIST = \
   tests/test_window_no_file.py \
   tests/test_wpe_driver_env.py \
   tests/test_wpe_driver_readers.py \
+  tests/test_pane_view_line.py \
   tests/test_write_owner.py \
   tests/test_xdg.py \
   tests/wayland/test_ai_agent_write.py \

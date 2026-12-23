@@ -1511,12 +1511,36 @@ def pages_share_no_row(page, seen):
     return True
 
 
+PANE_VIEW_LINE = re.compile(r"pane view top=(\d+) bottom=(\d+)")
+PANE_VIEW_WAIT_S = 20     # the pane says where its view is within this of a paging key
+
+
+def pane_views(session):
+    """The (top, bottom) of every `pane view` line the session's own UI trace
+    holds, in order: where the pane said its view was after each paging key
+    (top 0 is the top of the transcript; top at or past bottom pins the
+    input).  Empty for a session whose trace is not its own."""
+    if not getattr(session, "ui_trace_is_own", False) or not session.ui_trace:
+        return []
+    return [(int(m.group(1)), int(m.group(2)))
+            for m in PANE_VIEW_LINE.finditer(gui_owner.trace_text(session.ui_trace))]
+
+
 def pane_page_after(session, key, last_page, name=PANE_NAME):
-    """The pane rows after ``key`` (PgUp or PgDn).  When they are still
+    """The pane rows after ``key`` (PgUp or PgDn).  A session with a trace of
+    its own waits for the pane's next `pane view` line, which the editor writes
+    after the paint was asked, and reads the page then: no guess about a
+    repaint still to come.  Without one, when the rows are still
     ``last_page``, the end of the transcript or a repaint still to come on a
     loaded machine, the screen is read again without another key (which
     would move a second page and lose the one between); the end is believed
     when it still shows the page it showed."""
+    if getattr(session, "ui_trace_is_own", False) and session.ui_trace:
+        said = len(pane_views(session))
+        session.key(key, delay=0.0)
+        gui_owner.wait_for(lambda: len(pane_views(session)) > said,
+                           "the pane to say where its view is", PANE_VIEW_WAIT_S)
+        return pane_rows_drawn(session, name)
     session.key(key, delay=0.4)
     page = pane_rows_drawn(session, name)
     rereads = 1
@@ -1533,8 +1557,9 @@ def pane_to_bottom(session, name=PANE_NAME):
     page = pane_rows_drawn(session, name)
     for _ in range(PANE_HISTORY_CEILING):
         below = pane_page_after(session, KEY_PGDN, page, name)
-        if below == page:
-            return page
+        views = pane_views(session)
+        if below == page or (views and views[-1][0] >= views[-1][1]):
+            return below        # the same page, or the pane said it is pinned to its input
         page = below
     raise PaneHistoryCut("the pane reported no bottom within %d pages"
                          % PANE_HISTORY_CEILING)
@@ -1564,6 +1589,9 @@ def pane_read_up(session, needle_words, rows, name=PANE_NAME):
         last_page = page
         if not needs_older_rows(seen, needle_words):
             return seen
+        views = pane_views(session)
+        if views and views[-1][0] == 0:
+            return seen         # the pane said its view is at the top
     raise PaneHistoryCut(
         "the pane reported no top within %d pages and these needles are "
         "still missing: %s" % (PANE_HISTORY_CEILING,

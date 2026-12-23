@@ -1056,6 +1056,34 @@
    "layer": "ncurses",
    "test": "tests/test_wpe_driver_readers.py::test_a_box_whose_title_is_half_painted_says_so_with_the_screen",
    "status": "new"
+  },
+  {
+   "id": "SC-rows-observe-c3-1",
+   "requirement": "The pane says where its view is after each paging key, and top 0 is the top",
+   "layer": "ncurses",
+   "test": "tests/test_pane_view_line.py",
+   "status": "new"
+  },
+  {
+   "id": "SC-rows-observe-c3-2",
+   "requirement": "A needle on an older page is found by the pane saying its view",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_readers.py::test_a_needle_on_an_older_page_is_found_by_the_pane_saying_its_view",
+   "status": "new"
+  },
+  {
+   "id": "SC-rows-observe-c3-3",
+   "requirement": "A pane that says its view is at the top is paged once",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_readers.py::test_a_pane_that_says_its_view_is_at_the_top_is_paged_once_and_not_read_twice",
+   "status": "new"
+  },
+  {
+   "id": "SC-rows-observe-c3-4",
+   "requirement": "A pane that never says its view is named, not guessed",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_readers.py::test_a_pane_that_never_says_its_view_is_named_not_guessed",
+   "status": "new"
   }
  ]
 }
