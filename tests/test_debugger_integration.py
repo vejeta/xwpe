@@ -750,6 +750,7 @@ def test_quit_during_the_start_says_the_start_was_cancelled(tmp_path, keys):
         assert _wait_for(w, lambda: _process_gone(pid), STEP_TIMEOUT_S), \
             "the silent debugger (pid %d) should be gone" % pid
         w._drain(SETTLE_AFTER_QUIT_S)
+        # with the cancel: we_debug.c e_d_start_cancel
         assert "stopped answering" not in _screen(w), \
             "the user ended the start, gdb did not stop:\n%s" % _screen(w)
 
