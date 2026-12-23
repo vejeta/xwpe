@@ -271,6 +271,25 @@ Bugs fixed in 1.6.x:
   which buttons were down at the press in one place (the same on the terminal,
   the Linux console, X11 and Wayland), apart from the modifiers, which are
   Shift, Ctrl and Alt on all four, and the drag goes to the cell let go on.
+* A breakpoint on an empty line is drawn, and so is the mark of a stop on
+  one: the row's first cell takes the mark. It was there and nothing showed it.
+* After you change the source at a stop, the first step says on the status row
+  that the source changed since it was built and that ending the session and
+  running builds it again; the mark may be a line off until then. The text is
+  taken when the session starts, and a change you took back says nothing.
+* The Watches and Stack windows name Pause on their bar while the program
+  runs, as Messages does, instead of the keys that are refused then. The
+  Modern Watches bar no longer cuts "F11 Trace" to "F11 Trac". The box that
+  edits a watch is titled Edit Watch. A jdb watch on a name out of scope reads
+  "No symbol in current context", as under gdb, and not null. gdb's box for a
+  program a signal killed names the signal.
+* On X11 no stray cursor block stands in the Watches window while the program
+  runs: the cursor stays in the window the keys go to.
+* A line longer than Max. Columns is several rows, and the numbers that name a
+  line now count the lines of the file: Go to Line, the line in the window's
+  frame, the jump to a compiler error, the mark of a debugger's stop and the
+  line Go to cursor sends. They used to count rows, so with a long line above
+  they were on another line of the file.
 * Finish function under sdb, dbx and xdb no longer does nothing and says
   nothing: the status row says that debugger has no such command.  The manual
   said it worked with every debugger.  Rows: tests/test_legacy_debuggers.py.

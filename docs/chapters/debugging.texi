@@ -737,7 +737,16 @@ No or @key{Esc} leaves the session as it was, stopped or running: the
 next stop is marked and the debugger keys go on working.
 
 After every stop, the line:column field of the window shows the line
-the green bar is on.
+the green bar is on.  Line numbers are the file's: a line longer than
+Max.@: Columns is several rows, and it is still one line.  A breakpoint or
+the green bar on an empty line is drawn in the first cell of its row.
+
+If you change the source while a session runs, the program is older than the
+text, and the mark may be a line off.  The first step after each change says
+so on the status row.  Run at a stop continues the program; end the session
+(@kbd{Ctrl-G Q}) and run again to build the new text.  While the program runs,
+the Watches and Stack windows name Pause on their bottom bar, as Messages
+does, because Trace, Step and Run are refused then.
 
 @section Compiling for debugging
 

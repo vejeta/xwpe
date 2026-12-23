@@ -480,6 +480,7 @@ def test_an_edit_made_while_the_debugger_starts_is_told_at_the_first_step(tmp_pa
         w.key(CTRL_G, "r", delay=0.5)
         assert _wait_for(w, lambda: _children(w, "gdb"), START_TIMEOUT_S), \
             "gdb should start (held at its gate):\n%s" % _screen(w)
+        _source_window_on_top(w)
         w.key("z", delay=0.3)                 # an edit before the first stop
         gate.write_text("open")
         assert _wait_for(w, lambda: _mark_line(w) == C_BREAK_LINE, START_TIMEOUT_S), \
