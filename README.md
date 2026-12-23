@@ -20,7 +20,8 @@ profile is asked which one it wants; `xwpe --keys borland` or `--keys modern`
 chooses for one run. The manual's Reference chapter lists every key of both.
 
 The **1.6.x series** brought xwpe from its 1993 origins to 2026:
-UTF-8 terminal support, working compilers and debuggers for 12 languages,
+UTF-8 terminal support, working compilers for 13 languages (C, C++, Java,
+Scala, Go, Rust, Python and more) and debuggers for most of them,
 a **Language Server Protocol client** and a **Debug Adapter Protocol client**
 (the same protocols VS Code and Neovim use) so modern language servers and
 debuggers plug straight in &mdash; IDE navigation and a real source-level
@@ -90,7 +91,7 @@ on a plain console, or in any terminal emulator.
 
 - **Editor** &mdash; syntax highlighting, project management, function-key menus,
   Emacs cursor keys, UTF-8 throughout, anti-aliased Xft/Cairo text under X11.
-- **Compilers** &mdash; Make (`Alt-M`) + error navigation for 12 languages (see the
+- **Compilers** &mdash; Make (`Alt-M`) + error navigation for 13 languages (see the
   table below); any `file:line:col:` diagnostics work.
 - **Debuggers** &mdash; source-level stepping and live watches via gdb, jdb, pdb,
   a68g, and a **DAP client** (Go/Rust/Scala) (see the table below).
@@ -138,6 +139,7 @@ see the [CHANGELOG](CHANGELOG).
 | a68g     | Algol 68 | ok | line | `.a68` `.alg` |
 | go       | Go       | ok | ok | `.go` |
 | rustc    | Rust     | ok | ok | `.rs` |
+| scalac   | Scala    | ok | ok | `.scala` |
 
 Any compiler that emits `file:line:column: message` diagnostics (clang, rustc,
 go build, dmd, ghc, nim, ...) works with the default GNU pattern. Custom formats
@@ -156,8 +158,9 @@ to line: run is `F5`, step is `F10`, and the Debug menu (`Alt-D`) has the rest.
 | a68g     | Algol 68 | Ctrl-G R | F8 | Ctrl-G P | `.a68` `.alg` |
 | DAP (Delve) | Go   | Ctrl-G R | F8/F7 | Messages | `.go` |
 | DAP (gdb)   | Rust | Ctrl-G R | F8/F7 | Messages | `.rs` |
+| DAP (Bloop, via scala-cli) | Scala | Ctrl-G R | F8/F7 | Messages | `.scala` |
 
-The Go and Rust rows use the Debug Adapter Protocol (the same wire protocol VS
+The Go, Rust and Scala rows use the Debug Adapter Protocol (the same wire protocol VS
 Code, Neovim and Emacs DAP use). Setup and per-language notes:
 [docs/ide-setup.md](docs/ide-setup.md).
 

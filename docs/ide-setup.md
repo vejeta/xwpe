@@ -26,6 +26,7 @@ sudo apt install gnucobol              # COBOL (cobc)
 sudo apt install algol68g              # Algol 68 (a68g + its monitor debugger)
 sudo apt install golang-go             # Go (compile)
 sudo apt install rustc                 # Rust (rustc -g)
+cs install scalac scala                # Scala (coursier; get-coursier.io)
 sudo apt install gdb                   # C/C++/Fortran/Pascal/Rust debugger
 
 # language servers (the Alt-Q LSP layer)
@@ -46,7 +47,7 @@ brew install go rust gcc               # Go, Rust, gfortran (in gcc)
 
 # language servers
 brew install llvm gopls rust-analyzer pyright   # clangd lives inside llvm (keg-only)
-brew install coursier openjdk@21 && coursier install metals scala-cli   # Scala/Metals + a JDK
+brew install coursier openjdk@21 && coursier install metals scala-cli scalac scala   # Scala/Metals + a JDK
 
 # DAP debug servers
 go install github.com/go-delve/delve/cmd/dlv@latest         # Go (Delve)
