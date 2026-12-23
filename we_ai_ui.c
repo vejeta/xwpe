@@ -13756,10 +13756,7 @@ static void ai_refuse_advice(const ai_async_op *op, char *out, size_t size)
 static void ai_budget_refuse(ai_async_op *op, size_t need, size_t have)
 {
  char line[AI_REFUSE_LINE_MAX], win[16], advice[AI_REFUSE_ADVICE_MAX];
- const char *raise = "Raise AIContextTokens";
- const char *model = op->model ? op->model : (e_ai_model ? e_ai_model : "");
- if (e_ai_backend == WPE_AI_OPENAI && wpe_ai_window_measured(model))
-  raise = "Start the server with a larger window (llama-server -c)";   /* its figure caps AIContextTokens */
+ const char *raise = wpe_ai_window_raise_words(op->model ? op->model : e_ai_model);
  wpe_ai_tokens_short(wpe_ai_window_of_model(op->model), win, sizeof win);
  wpe_ai_trace("agent refuse reason=window need=%ld have=%ld", wpe_ai_tokens_for_bytes(need),
               wpe_ai_tokens_for_bytes(have));

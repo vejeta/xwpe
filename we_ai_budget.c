@@ -11,6 +11,7 @@
 
 #define BG_THOUSAND 1000LL
 #define BG_PERCENT  100
+#define BG_HALF     2        /* the answer never takes more than this share of what the window leaves */
 #define BG_EMA_OLD  3        /* a new figure weighs 1 part in BG_EMA_OLD + 1 */
 #define BG_LEDGER_INTRO \
   WPE_AI_LEDGER_HEAD ": the editor shortened your earlier steps to keep the task inside the " \
@@ -149,6 +150,17 @@ long wpe_ai_input_tokens(int window, int num_predict)
 {
  long long room = (long long)window - num_predict - WPE_AI_CTX_SAFETY;
  return room > 0 ? (long)room : 0;
+}
+
+int wpe_ai_answer_room(int window, int wanted)
+{
+ long long left = (long long)window - WPE_AI_CTX_SAFETY;
+ long long room = left / BG_HALF;
+ if (left <= 0)
+  return WPE_AI_OUTPUT_FLOOR;
+ if (wanted < room)
+  room = wanted;
+ return room < WPE_AI_OUTPUT_FLOOR ? WPE_AI_OUTPUT_FLOOR : (int)room;
 }
 
 size_t wpe_ai_fold_limit_bytes(long input_tokens)

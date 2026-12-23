@@ -2342,7 +2342,10 @@ struct ai_profile_entry {
  int   num_ctx;
  int   think;     /* /api/show lists the "thinking" capability */
  int   openai;    /* a server of the OpenAI shape: its window is its start-up setting, asked again at each task */
+ int   llamacpp;  /* and its list or /props says it is llama.cpp's, whose own setting is -c */
 };
+/* What kind of server a profile was learnt from. */
+enum { AI_PROFILE_OLLAMA = 0, AI_PROFILE_SERVER, AI_PROFILE_LLAMACPP };
 static struct ai_profile_entry g_profiles[AI_PROFILES_MAX];
 static int g_profiles_used = 0;
 static int g_profiles_next = 0;
@@ -2353,6 +2356,47 @@ static int g_profiles_next = 0;
 static const char *ai_profile_server(void)
 {
  return e_ai_endpoint ? e_ai_endpoint : "";
+}
+
+/**
+ * ai_host_starts - Does the host that is @n bytes at @h start with @prefix?
+ */
+static int ai_host_starts(const char *h, size_t n, const char *prefix)
+{
+ size_t pl = strlen(prefix);
+ return n >= pl && !strncmp(h, prefix, pl);
+}
+
+/**
+ * ai_endpoint_is_local - Is the server at @url on this machine or on a private network?
+ * @url: the address as the settings hold it.
+ *
+ * A server of one's own may be started again with another size, so it is asked at each task; a provider
+ * out in the world is asked once a session.  The name is judged as written: loopback, localhost, the
+ * private IPv4 ranges (10/8, 172.16/12, 192.168/16) and link-local 169.254/16.
+ * Return: 1 when it is.
+ */
+static int ai_endpoint_is_local(const char *url)
+{
+ const char *h = strstr(url, "://");
+ size_t n;
+ h = h ? h + 3 : url;
+ if (*h == '[') {
+  h++;
+  n = strcspn(h, "]");
+ } else {
+  n = strcspn(h, ":/");
+ }
+ if (n == 9 && !strncmp(h, "localhost", n)) return 1;
+ if (n == 3 && !strncmp(h, "::1", n)) return 1;
+ if (ai_host_starts(h, n, "127.") || ai_host_starts(h, n, "10.") ||
+     ai_host_starts(h, n, "192.168.") || ai_host_starts(h, n, "169.254."))
+  return 1;
+ if (ai_host_starts(h, n, "172.")) {
+  long second = strtol(h + strlen("172."), NULL, 10);
+  return second >= 16 && second <= 31;
+ }
+ return 0;
 }
 
 /**
@@ -2381,7 +2425,8 @@ static struct ai_profile_entry *ai_profile_find(const char *model)
  * ai_profile_remember - Record @model's window and Modelfile window.
  * @endpoint: the server it was learnt from; @model: its name; @window: what the server reported
  * (0: nothing); @num_ctx: what its Modelfile sets (0: nothing); @think: 1 when the server lists the
- * "thinking" capability; @openai: 1 for a server of the OpenAI shape.
+ * "thinking" capability; @kind: AI_PROFILE_OLLAMA, AI_PROFILE_SERVER (the OpenAI shape) or
+ * AI_PROFILE_LLAMACPP (the OpenAI shape, and the list or /props says llama.cpp).
  *
  * A model of Ollama already recorded keeps its first entry, so its window cannot differ between two
  * tasks.  A server of the OpenAI shape holds the window it was started with and may be restarted with
@@ -2389,12 +2434,14 @@ static struct ai_profile_entry *ai_profile_find(const char *model)
  * table is full the oldest entry makes room.
  */
 static void ai_profile_remember(const char *endpoint, const char *model, int window, int num_ctx,
-                                int think, int openai)
+                                int think, int kind)
 {
  struct ai_profile_entry *e = ai_profile_find_at(endpoint, model);
  if (e) {
   if (e->openai && window > 0)
    e->window = window;
+  if (e->openai && kind == AI_PROFILE_LLAMACPP)
+   e->llamacpp = 1;
   return;
  }
  if (g_profiles_used < AI_PROFILES_MAX)
@@ -2410,7 +2457,8 @@ static void ai_profile_remember(const char *endpoint, const char *model, int win
  e->window = window;
  e->num_ctx = num_ctx;
  e->think = think;
- e->openai = openai;
+ e->openai = kind != AI_PROFILE_OLLAMA;
+ e->llamacpp = kind == AI_PROFILE_LLAMACPP;
 }
 
 /* One k in a token count is 1024 tokens, as the pane header writes it. */
@@ -2516,9 +2564,22 @@ int wpe_ai_window_known(void)
  return e_ai_backend == WPE_AI_OPENAI && wpe_ai_window_measured(e_ai_model ? e_ai_model : "");
 }
 
+const char *wpe_ai_window_raise_words(const char *model)
+{
+ const struct ai_profile_entry *known = ai_profile_find(model ? model : "");
+ int server_caps = e_ai_backend == WPE_AI_OPENAI && known && known->window > 0;
+ if (server_caps && ai_configured_window_usable() && e_ai_context_tokens <= known->window)
+  return "Raise AIContextTokens";                   /* the user's own figure is the smaller */
+ if (!server_caps)
+  return "Raise AIContextTokens";
+ if (known->llamacpp)
+  return "Start the server with a larger window (llama-server -c)";
+ return "Raise the server's context size";
+}
+
 void wpe_ai_tokens_short(int tokens, char *buf, size_t n)
 {
- wpe_fmt_shown(buf, n, "%dk", (tokens + 512) / 1024);
+ wpe_fmt_shown(buf, n, "%ldk", ((long)tokens + 512) / 1024);
 }
 
 /** Bytes in a request's messages: what its input is estimated from. */
@@ -2530,24 +2591,6 @@ static size_t ai_req_bytes(const wpe_ai_req *req)
   if (req->msgs[i].content)
    total += strlen(req->msgs[i].content);
  return total;
-}
-
-/**
- * wpe_ai_answer_room - The tokens an answer may take in a window of @window tokens.
- * @window: the window the request is sized for; @wanted: the room asked for (AIMaxOutputTokens).
- *
- * The room asked for when it leaves input room; in a window too small for that (a server started with
- * -c 4096 under the default 4096 for the answer) half of what the window leaves, so a task is sent and
- * folds as before, never refused before the first request for a room it could do without.
- * Return: tokens, at least WPE_AI_OUTPUT_FLOOR.
- */
-int wpe_ai_answer_room(int window, int wanted)
-{
- long room;
- if ((long)window - wanted - WPE_AI_CTX_SAFETY > 0)
-  return wanted;
- room = ((long)window - WPE_AI_CTX_SAFETY) / 2;
- return room < WPE_AI_OUTPUT_FLOOR ? WPE_AI_OUTPUT_FLOOR : (int)room;
 }
 
 /**
@@ -3502,6 +3545,7 @@ struct wpe_ai_profile_get {
  char             *model;
  int               openai;     /* 1: a server of the OpenAI shape, asked at /models then at /props */
  int               props;      /* 1: the /props question is the one in flight */
+ int               llamacpp;   /* 1: the list (or /props) says this server is llama.cpp's */
  char             *endpoint;   /* the server this ask was started at, and the headers it was started with:  */
  char             *hdrs[AI_LIST_HEADERS_MAX + 1];   /* the second question goes to the same place, with the same key */
 };
@@ -3523,6 +3567,7 @@ static void ai_profile_ask_free(struct wpe_ai_profile_get *p)
    (meta.n_ctx, the window of one slot; n_ctx_train is the model's own, not the server's), vLLM
    (max_model_len), LM Studio (loaded_context_length). */
 #define AI_OPENAI_META "meta"
+#define AI_LLAMACPP_OWNER "llamacpp"
 #define AI_OPENAI_META_WINDOW "n_ctx"
 #define AI_OPENAI_VLLM_WINDOW "max_model_len"
 #define AI_OPENAI_LMSTUDIO_WINDOW "loaded_context_length"
@@ -3551,6 +3596,8 @@ static int ai_window_from_json(struct json_object *val)
 /* The least a server's own figure may be and still be taken for a window: below it the figure is a
    mistake of the server's list (a 1, a count of something else), and the task would be refused for it. */
 #define AI_SERVER_WINDOW_MIN 1024
+/* And the most: a figure above a billion tokens is a mistake too, and would overflow the sums made with it. */
+#define AI_SERVER_WINDOW_MAX (1L << 30)
 
 /**
  * ai_server_window_from_json - A window a server of the OpenAI shape says, or 0 for unknown.
@@ -3567,7 +3614,7 @@ static int ai_server_window_from_json(struct json_object *val)
   w = json_object_get_int64(val);
  } else if (t == json_type_double) {
   double d = json_object_get_double(val);
-  if (d < 0 || d > INT_MAX || d != (double)(long long)d) return 0;
+  if (d < 0 || d > AI_SERVER_WINDOW_MAX || d != (double)(long long)d) return 0;
   w = (long long)d;
  } else if (t == json_type_string) {
   const char *s = json_object_get_string(val), *e;
@@ -3579,7 +3626,7 @@ static int ai_server_window_from_json(struct json_object *val)
  } else {
   return 0;
  }
- if (w < AI_SERVER_WINDOW_MIN || w > INT_MAX) return 0;
+ if (w < AI_SERVER_WINDOW_MIN || w > AI_SERVER_WINDOW_MAX) return 0;
  return (int)w;
 }
 
@@ -3652,6 +3699,32 @@ static int ai_profile_window_from_list(struct json_object *o, const char *model)
    return ai_window_of_entry(entry);
  }
  return n == 1 ? ai_window_of_entry(json_object_array_get_idx(data, 0)) : 0;
+}
+
+/**
+ * ai_profile_list_is_llamacpp - Does the server's list of models say it is llama.cpp's?
+ * @o: the answer of /models.  Return: 1 when an entry is owned by llamacpp or carries llama.cpp's meta.
+ *
+ * Only such a server is asked /props, and only its own setting (-c) is named when a task cannot fit.
+ */
+static int ai_profile_list_is_llamacpp(struct json_object *o)
+{
+ struct json_object *data, *entry, *owner, *meta;
+ size_t i, n;
+ if (!json_object_object_get_ex(o, "data", &data) || json_object_get_type(data) != json_type_array)
+  return 0;
+ n = json_object_array_length(data);
+ for (i = 0; i < n; i++) {
+  entry = json_object_array_get_idx(data, i);
+  if (json_object_get_type(entry) != json_type_object)
+   continue;
+  if (json_object_object_get_ex(entry, "owned_by", &owner) &&
+      json_object_get_type(owner) == json_type_string && !strcmp(json_object_get_string(owner), AI_LLAMACPP_OWNER))
+   return 1;
+  if (json_object_object_get_ex(entry, AI_OPENAI_META, &meta) && json_object_get_type(meta) == json_type_object)
+   return 1;
+ }
+ return 0;
 }
 
 /**
@@ -3752,7 +3825,7 @@ static void ai_version_ask(void)
 
 /**
  * ai_profile_pin_unknown - The server gave no profile in time: size this model without it.
- * @endpoint: the server asked; @model: the model's name; @openai: 1 for a server of the OpenAI shape.
+ * @endpoint: the server asked; @model: the model's name; @kind: AI_PROFILE_*.
  *
  * An Ollama model then keeps the window AIContextTokens or the default gives for the
  * rest of the session, and the server is not asked again: asking at every task
@@ -3760,9 +3833,9 @@ static void ai_version_ask(void)
  * num_ctx once a slow server caught up, and the server would reload the model
  * each time the window changed.  A server of the OpenAI shape is asked at each task.
  */
-static void ai_profile_pin_unknown(const char *endpoint, const char *model, int openai)
+static void ai_profile_pin_unknown(const char *endpoint, const char *model, int kind)
 {
- ai_profile_remember(endpoint, model, 0, 0, 0, openai);
+ ai_profile_remember(endpoint, model, 0, 0, 0, kind);
 }
 
 static void ai_profile_got(const wpe_http_got *got, void *ud);
@@ -3778,7 +3851,8 @@ static void ai_profile_openai_finish(struct wpe_ai_profile_get *p, int window, c
   wpe_ai_trace("profile model=%s window=%d effective=%d", p->model, window, window);
  else
   wpe_ai_trace("profile model=%s says no window%s%s", p->model, why[0] ? ": " : "", why);
- ai_profile_remember(p->endpoint, p->model, window, 0, 0, 1);
+ ai_profile_remember(p->endpoint, p->model, window, 0, 0,
+                     p->llamacpp ? AI_PROFILE_LLAMACPP : AI_PROFILE_SERVER);
  p->get = NULL;
  p->done(window, why, p->ud);
  ai_profile_ask_free(p);
@@ -3802,11 +3876,15 @@ static void ai_profile_openai_got(const wpe_http_got *got, struct wpe_ai_profile
   o = json_tokener_parse(got->body);
  if (o) {
   window = p->props ? ai_profile_window_from_props(o) : ai_profile_window_from_list(o, p->model);
+  if (!p->props)
+   p->llamacpp = ai_profile_list_is_llamacpp(o);
+  else if (window > 0)
+   p->llamacpp = 1;                                  /* only llama-server answers /props with a window */
   json_object_put(o);
  } else if (got->why && *got->why) {
   WPE_FMT_SHOWN(why, "%s", got->why);
  }
- if (window > 0 || p->props || !o) {
+ if (window > 0 || p->props || !o || !p->llamacpp) {   /* /props is llama-server's own: no other provider is asked it */
   ai_profile_openai_finish(p, window, why);
   return;
  }
@@ -3870,9 +3948,10 @@ wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, wpe_ai_profile_f
  struct json_object *b;
  int nh;
  const struct ai_profile_entry *known = ai_profile_find(model);
- if (known && !known->openai) {
+ if (known && (!known->openai || !ai_endpoint_is_local(known->endpoint))) {
   done(known->window, "", ud);            /* already asked about this model */
-  return NULL;                            /* (a server of the OpenAI shape is asked again at each task) */
+  return NULL;                            /* (a server of one's own, of the OpenAI shape, is asked again at
+                                             each task: it may have been started again with another size) */
  }
  if ((e_ai_backend != WPE_AI_OLLAMA && e_ai_backend != WPE_AI_OPENAI) || !*model) {
   done(0, "", ud);                        /* nothing to ask the server */
@@ -3904,7 +3983,7 @@ wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, wpe_ai_profile_f
  }
  free(body);
  if (!p->get) {
-  ai_profile_pin_unknown(p->endpoint, model, p->openai);
+  ai_profile_pin_unknown(p->endpoint, model, p->openai ? AI_PROFILE_SERVER : AI_PROFILE_OLLAMA);
   wpe_ai_trace("profile model=%s unavailable: %s", model, err);
   done(0, err, ud);
   ai_profile_ask_free(p);

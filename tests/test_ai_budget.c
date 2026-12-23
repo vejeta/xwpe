@@ -10,6 +10,7 @@
 #include <limits.h>
 
 #include "linebuf.h"
+#include "../we_ai.h"
 #include "../we_ai_budget.h"
 
 static int fail;
@@ -154,8 +155,31 @@ static void test_per_model(void)
  wpe_ai_cpt_reset();
 }
 
+/** test_the_answer_room_never_shrinks_the_input_as_the_window_grows - Once a size works every larger one does. */
+static void test_the_answer_room_never_shrinks_the_input_as_the_window_grows(void)
+{
+ int window, wanted;
+ for (wanted = 1024; wanted <= 8192; wanted *= 2) {
+  long before = 0;
+  for (window = 2048; window <= 16384; window += 256) {
+   int room = wpe_ai_answer_room(window, wanted);
+   long input = wpe_ai_input_tokens(window, room);
+   check(room >= WPE_AI_OUTPUT_FLOOR, "the answer keeps its floor");
+   check(room <= wanted || room == WPE_AI_OUTPUT_FLOOR, "the answer never takes more than was asked");
+   check(2L * room <= (long)window - WPE_AI_CTX_SAFETY || room == WPE_AI_OUTPUT_FLOOR,
+         "the answer never takes more than half of what the window leaves");
+   check(input >= before, "a larger window leaves the input at least as much room");
+   before = input;
+  }
+ }
+ check(wpe_ai_answer_room(32768, 4096) == 4096, "a large window gives the room asked for");
+ check(wpe_ai_answer_room(INT_MAX, INT_MAX) > 0, "the extreme window does not overflow");
+ check(wpe_ai_answer_room(4096, 4096) < 4096 - WPE_AI_CTX_SAFETY, "a small window leaves input room");
+}
+
 int main(void)
 {
+ test_the_answer_room_never_shrinks_the_input_as_the_window_grows();
  test_estimate();
  test_learn();
  test_per_model();

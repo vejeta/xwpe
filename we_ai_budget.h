@@ -70,6 +70,15 @@ size_t wpe_ai_bytes_for_tokens(long tokens);
  */
 long wpe_ai_input_tokens(int window, int num_predict);
 
+/**
+ * The tokens an answer may take in a window of @window tokens, when @wanted is asked for
+ * (AIMaxOutputTokens): @wanted, but never more than half of what the window leaves after
+ * WPE_AI_CTX_SAFETY, so every window a little larger leaves the input at least as much room,
+ * and a small window is sent and folded as before, never refused for room the answer need not take.
+ * At least WPE_AI_OUTPUT_FLOOR.
+ */
+int wpe_ai_answer_room(int window, int wanted);
+
 /** The bytes at which a conversation of @input_tokens is folded. */
 size_t wpe_ai_fold_limit_bytes(long input_tokens);
 

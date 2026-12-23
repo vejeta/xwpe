@@ -182,10 +182,19 @@ def test_the_window_is_read_from_the_servers_list_of_models(tmp_path, server, en
 
 # @scenario SC-ai-agent-150
 def test_a_list_with_no_meta_is_followed_by_props(tmp_path, server):
-    srv = server(entry={"id": MODEL, "object": "model"}, props=LLAMA_PROPS)
+    srv = server(entry={"id": MODEL, "object": "model", "owned_by": "llamacpp"}, props=LLAMA_PROPS)
     trace, _ = _run_agent(tmp_path, srv)
     assert _windows(trace) == [WINDOW], trace
     assert "/props" in srv.paths, srv.paths
+
+
+# @scenario SC-ai-agent-150
+def test_props_is_asked_only_of_a_list_that_looks_like_llamacpps(tmp_path, server):
+    """/props is llama-server's own: a provider whose list says nothing of the kind is never asked it."""
+    srv = server(entry={"id": MODEL, "object": "model", "owned_by": "someone"}, props=LLAMA_PROPS)
+    trace, _ = _run_agent(tmp_path, srv)
+    assert "/props" not in srv.paths, srv.paths
+    assert "says no window" in trace, trace
 
 
 # @scenario SC-ai-agent-150
@@ -254,7 +263,7 @@ def test_a_server_restarted_with_another_window_is_asked_again_at_the_next_task(
 
 # @scenario SC-ai-agent-150
 def test_the_props_question_goes_with_the_key_the_list_question_went_with(tmp_path, server):
-    srv = server(entry={"id": MODEL, "object": "model"}, props=LLAMA_PROPS)
+    srv = server(entry={"id": MODEL, "object": "model", "owned_by": "llamacpp"}, props=LLAMA_PROPS)
     trace, _ = _run_agent(tmp_path, srv, OPENAI_API_KEY="k-listing")
     assert "/props" in srv.paths, srv.paths
     keyed = [a for p, a in zip(srv.paths, srv.authorization) if p in ("/props", "/v1/models")]
@@ -278,6 +287,41 @@ def test_a_task_that_cannot_fit_names_the_servers_own_setting(tmp_path, server):
     trace, pane = _run_agent(tmp_path, srv)
     assert "agent end reason=window" in trace, trace
     assert "llama-server -c" in pane and "AIContextTokens" not in pane, pane
+
+
+def _too_big_for(tmp_path, server, entry, **more):
+    (tmp_path / ".xwpe-ai.md").write_text("Keep the house style in every file you touch.\n" * 1200)
+    return _run_agent(tmp_path, server(entry=entry), **more)
+
+
+# @scenario SC-ai-agent-150
+def test_the_advice_names_the_setting_that_caps(tmp_path, server):
+    """What to raise is what holds the window: the user's own figure when it is the smaller, the server's own else."""
+    trace, pane = _too_big_for(tmp_path, server, vllm_entry(4096))
+    assert "agent end reason=window" in trace and "the server's context size" in pane, pane
+    assert "llama-server -c" not in pane and "AIContextTokens" not in pane, pane
+
+
+# @scenario SC-ai-agent-150
+def test_the_advice_names_the_users_own_figure_when_it_is_the_smaller(tmp_path, server):
+    trace, pane = _too_big_for(tmp_path, server, LLAMA_ENTRY, XWPE_AI_CONTEXT_TOKENS="5200")
+    assert "agent end reason=window" in trace and "Raise AIContextTokens" in pane, pane
+    assert "llama-server -c" not in pane, pane
+
+
+# @scenario SC-ai-agent-150
+@pytest.mark.parametrize("window", [5200, 5600, 6000, 8192])
+def test_a_window_that_leaves_the_task_a_little_room_is_not_refused_before_a_request(tmp_path, server, window):
+    """The full answer room is not kept as soon as one token is left for the input: every larger window works."""
+    trace, _ = _run_agent(tmp_path, server(entry=_meta_entry(window)))
+    assert "agent refuse" not in trace and "agent end reason=done" in trace, trace
+
+
+# @scenario SC-ai-agent-150
+@pytest.mark.parametrize("window", [2 ** 31 - 1, 2 ** 30 + 1, 2 ** 40])
+def test_a_window_too_large_to_be_true_is_no_window(tmp_path, server, window):
+    trace, _ = _run_agent(tmp_path, server(entry=_meta_entry(window)))
+    assert "says no window" in trace and "agent end reason=done" in trace, trace
 
 
 # @scenario SC-ai-agent-150

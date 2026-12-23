@@ -195,8 +195,9 @@ int   wpe_ai_tool_timeout_from_text(const char *text);
  * model's own window, or WPE_AI_CTX_DEFAULT". */
 extern int   e_ai_context_tokens;
 extern int   e_ai_max_output;
-int   wpe_ai_answer_room(int window, int wanted);   /* the answer room a window of that size can give */
-/* AIKeepAlive and AITemperature as typed ("30m", "300", "-1", "0.2"); NULL, or
+/* What to raise when a task does not fit the window of @model: the user's own AIContextTokens when that
+ * is the smaller, llama-server's -c when the server's list says llama.cpp, else the server's context size. */
+const char *wpe_ai_window_raise_words(const char *model);/* AIKeepAlive and AITemperature as typed ("30m", "300", "-1", "0.2"); NULL, or
  * a value the server would not accept, means the default (and, for the
  * temperature, the one that suits the kind of request). */
 extern char *e_ai_keep_alive;

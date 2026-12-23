@@ -209,7 +209,10 @@ Bugs fixed in 1.6.x:
   figure that is not a whole number, or is under 1024, is no window; a server
   with a very small window gets a smaller room for the answer, so a task is
   folded as before and not refused at once; and when a task cannot fit, the
-  line names the server's own setting (`llama-server -c`).
+  line names what holds the window: your own AIContextTokens when that is
+  the smaller, llama-server's `-c` for llama.cpp, else the server's context
+  size.  A provider that is not on your machine or network is asked once a
+  session, a server of your own at every task.
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.
