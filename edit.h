@@ -343,7 +343,7 @@ typedef struct SCHRM {
  int *brp;
  int *brp_room_for;   /* the owner's note of the room brp has: the array it is true of ... */
  int brp_room;        /* ... and how many ints it holds, so a row taken off can come back
-                         without asking for memory (e_buffer_breakpoint_put) */
+                         without asking for memory (buffer_brp_reserve) */
 #endif
 } SCHIRM;
 
