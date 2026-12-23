@@ -661,13 +661,16 @@ static void wpe_fd_writer_finish(wpe_fd_writer *w);
 
 /**
  * wpe_fd_pipe_fill - The bytes a pipe holds that its reader has not read.
- * Return: that number, or -1 when the system does not say.
+ * Return: that number, or -1 when the system does not say.  The writing end
+ * answers 0 on FreeBSD, NetBSD and OpenBSD whatever the pipe holds, and it
+ * is asked only about a queue with bytes that did not go in, so the pipe is
+ * not empty: an answer of 0 is no answer.
  */
 static int wpe_fd_pipe_fill(int fd)
 {
  int n = 0;
 
- if (ioctl(fd, FIONREAD, &n) != 0)
+ if (ioctl(fd, FIONREAD, &n) != 0 || n <= 0)
   return -1;
  return n;
 }

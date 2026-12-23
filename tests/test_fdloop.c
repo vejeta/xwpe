@@ -1459,6 +1459,17 @@ static int test_a_slow_reader_that_empties_the_pipe_is_kept_and_a_silent_one_is_
  int number;
 
  if (fill <= 0) return 1;
+ {
+  int held = 0;
+
+  if (ioctl(p[1], FIONREAD, &held) != 0 || held <= 0)
+  {                              /* FreeBSD, NetBSD, OpenBSD answer 0 on the writing end */
+   printf("NOTE: the writing end of a pipe does not say what it holds here: row skipped\n");
+   close(p[0]);
+   close(p[1]);
+   return 0;
+  }
+ }
  if (wpe_fd_write(p[1], "last\n", 5, WRITE_WHAT, WRITE_ENDS) != WPE_FD_WRITE_QUEUED)
  { printf("FAIL: not queued\n"); return 1; }
  number = p[1];
