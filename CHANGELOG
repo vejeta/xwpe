@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Block > Copy, Edit > Paste, Block > Move and Block > Delete through a wrapped
+  line could take the breakpoint off the line below, or off the line that
+  became the first of the file.  A line keeps its breakpoint when it is still
+  a line after the whole command.  A breakpoint you take off afterwards stays
+  off through Ctrl-U and Ctrl-R.
 * Ctrl-U and Ctrl-R after Block > Copy or Edit > Paste into a text with wrapped
   lines could give back other text than was there, when the copy made a line
   wrap anew.  The rows a copy replaced are kept like those of every other key,

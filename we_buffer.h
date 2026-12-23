@@ -299,7 +299,8 @@ typedef struct {
                          row in */
  WpeBufferTxnSpan before; /* what the items of its buffer before it tell the view */
  int prev;                /* the item of its buffer before it, or -1 */
- Undo *linked;            /* the record it left on the Undo list when it was committed, or NULL */} WpeBufferTxnSplice;
+ Undo *linked;            /* the record it left on the Undo list when it was committed, or NULL */
+ int below_taken;         /* its commit took the breakpoint off the row below its span */} WpeBufferTxnSplice;
 
 /* A buffer a transaction changes: its line count as the items so far leave
    it, and the breakpoint and pocket rows they may add. */

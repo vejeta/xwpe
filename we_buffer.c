@@ -5819,9 +5819,10 @@ static void buffer_txn_commit_one(WpeBufferTxn *t, WpeBufferTxnSplice *sp)
 /* The row below item @i's span, which the item's commit took the breakpoint
    off because it stood behind a soft row for the moment, begins a line again
    once the items after it have made their splices: its breakpoint is given
-   back.  The record keeps naming it, so Ctrl-U puts it where it stood (a
-   breakpoint the user takes off between the step and its Ctrl-U comes back
-   with it: the step's margin is not yet part of the record).  Whether a row begins a line is a
+   back, and the record stops naming it: it stands on the margin like any
+   other, so a breakpoint the user takes off afterwards stays off through
+   Ctrl-U and Ctrl-R, and the replay of the record asks the same question
+   at the end of its own step.  Whether a row begins a line is a
    question for the rows the whole change leaves, not for the half of it that
    is made so far, and within a change a splice only moves breakpoints. */
 static void buffer_txn_below_given_back(WpeBufferTxn *t, int i)
@@ -5832,12 +5833,8 @@ static void buffer_txn_below_given_back(WpeBufferTxn *t, int i)
  int *brp = buffer_brp(b);
  int r = sp->y + (sp->m.need_canon ? 1 : sp->n_ins), j, k;
 
- if (rec == NULL || brp == NULL)
-  return;
- for (k = 0; k < rec->nbrk && rec->brk[k] != sp->n_del; k++)
-  ;
- if (k == rec->nbrk)
-  return;                      /* the row below was not named: it kept its breakpoint */
+ if (!sp->below_taken || brp == NULL)
+  return;                      /* the row below kept its breakpoint */
  for (j = i + 1; j < t->nsp; j++)
  {
   later = &t->sp[j];
@@ -5851,7 +5848,14 @@ static void buffer_txn_below_given_back(WpeBufferTxn *t, int i)
  if (r < 0 || r >= b->mxlines || (r > 0 && !buffer_row_ends_line(&b->bf[r - 1])) ||
      brp_has(brp, r))
   return;                      /* row 0 always begins a line */
- brp[++brp[0]] = r;           /* the record keeps naming it: Ctrl-U puts it on the row it stood on */
+ brp[++brp[0]] = r;
+ if (rec != NULL)
+ {
+  for (k = 0; k < rec->nbrk && rec->brk[k] != sp->n_del; k++)
+   ;
+  if (k < rec->nbrk)
+   rec->brk[k] = rec->brk[--rec->nbrk];    /* it stands on the margin: Ctrl-U leaves it as the user has it */
+ }
  if (buffer_keeps_history(b))
   wpe_buffer_lines_moved(b, r, 1, 1, 0, NULL, 0, &r, 1);
 }
@@ -5879,10 +5883,15 @@ int e_buffer_txn_commit(WpeBufferTxn *t)
  }
  for (i = 0; i < t->nsp; i++)
  {
-  int recorded = (t->sp[i].kind == E_BUFFER_ITEM_SPLICE && !t->sp[i].detach && t->sp[i].m.rec != NULL);
+  WpeBufferTxnSplice *sp = &t->sp[i];
+  int recorded = (sp->kind == E_BUFFER_ITEM_SPLICE && !sp->detach && sp->m.rec != NULL);
+  const int *brp = buffer_brp(sp->b);
+  int had_below = (brp != NULL && sp->kind != E_BUFFER_ITEM_REWRITE && brp_has(brp, sp->y + sp->n_del));
 
-  buffer_txn_commit_one(t, &t->sp[i]);
-  t->sp[i].linked = recorded ? t->sp[i].b->ud : NULL;
+  buffer_txn_commit_one(t, sp);
+  sp->linked = recorded ? sp->b->ud : NULL;
+  brp = buffer_brp(sp->b);
+  sp->below_taken = (had_below && brp != NULL && !brp_has(brp, sp->y + (sp->m.need_canon ? 1 : sp->n_ins)));
  }
  for (i = 0; i < t->nsp; i++)
   buffer_txn_below_given_back(t, i);

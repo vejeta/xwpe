@@ -195,6 +195,38 @@ def test_a_copy_through_a_wrapped_line_keeps_the_breakpoint_of_the_line_it_lands
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("again", ["undo", "undo_redo"])
+def test_a_breakpoint_taken_off_after_a_copy_stays_off_through_undo_and_redo(tmp_path, again):
+    """Max. Columns 20, a line of 50 letters, "line b" to "line e", a breakpoint on
+    each line: a block from the wrapped line to the start of "line c" is copied to
+    the start of "line d".  The user takes the breakpoint of "line d" off; Ctrl-U
+    and Ctrl-R leave it off, as every other key does."""
+    rc = "[General]\nMaxColumn : 20\nTab : 8\n"
+    text = "A" * 50 + "\nline b\nline c\nline d\nline e\n"
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc=rc) as s:
+        _send(s, "file_start", "toggle_breakpoint", "down", "down", "down", "toggle_breakpoint")
+        for _ in range(3):
+            _send(s, "down", "toggle_breakpoint")
+        assert sorted(s.last.win.brp) == [0, 3, 4, 5, 6], s.last.win.brp
+        _send(s, "file_start", *(["right"] * 5), "block_begin", "down", "down", "down", "down", "home", "block_end")
+        _send(s, "file_start", "down", "down", "down", "down", "down", "block_copy")
+        rows = s.last.win.lines
+        line_d = [i for i, r in enumerate(rows) if r[1] == b"line d"][0]
+        assert line_d in s.last.win.brp, "the breakpoint of line d after the copy: %s" % sorted(s.last.win.brp)
+        _send(s, "file_start", *(["down"] * line_d), "toggle_breakpoint")
+        assert line_d not in s.last.win.brp
+        _send(s, "undo")
+        rows = s.last.win.lines
+        line_d = [i for i, r in enumerate(rows) if r[1] == b"line d"][0]
+        assert line_d not in s.last.win.brp, "Ctrl-U gave back a breakpoint the user took off: %s" % sorted(s.last.win.brp)
+        if again == "undo_redo":
+            _send(s, "redo")
+            rows = s.last.win.lines
+            line_d = [i for i, r in enumerate(rows) if r[1] == b"line d"][0]
+            assert line_d not in s.last.win.brp, "Ctrl-R gave back a breakpoint the user took off: %s" % sorted(s.last.win.brp)
+
+
+# @scenario SC-edit-model-26
 def test_a_move_of_the_first_line_leaves_the_line_that_becomes_first_its_breakpoint(tmp_path):
     """Max. Columns 10, a line of 15 letters (two rows), "line b", "line c", "tail",
     a breakpoint on each line: the first line is moved to the start of "tail".
