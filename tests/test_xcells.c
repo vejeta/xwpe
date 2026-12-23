@@ -336,7 +336,6 @@ void e_pr_x_col_kasten(int xa, int ya, int x, int y, FENSTER *f, int sw)
 int e_quit(FENSTER *f) { (void)f; return 0; }
 void e_paint_after_close_box(void) { }
 int wpe_endwork_asking(void) { return 0; }
-int wpe_paint_modal_depth(void) { return 0; }
 void e_status_say_until_key(FENSTER *f, const char *text) { (void)f; (void)text; }
 int e_schirm(FENSTER *f, int sw) { (void)f; (void)sw; return 0; }
 void e_screen_say_pending(void) { }
