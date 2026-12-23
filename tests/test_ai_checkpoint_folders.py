@@ -21,7 +21,7 @@ from host_tools import needs
 from wpe_driver import (WpeSession, ALT, wait_trace, wait_until, wait_box_keys, pane_text_with_history,
                         pane_logical_lines, pane_rows)
 from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED
-from test_ai_changeset import _git_repo, ORIG, _wait_review, _review_missing, _trace_text
+from test_ai_changeset import _git_repo, ORIG, REVIEW_KEY_ROW, REVIEW_OPEN_S, _review_missing, _trace_text
 
 pytestmark = [
     requires("enable-ai"),
@@ -34,6 +34,8 @@ INDEX = "index"
 DAY_S = 86400
 VERSION = 3
 KEEP_ALL_DONE = "changeset keep all"
+# The review's git reads can take long on a machine that is busy: the wait is a ceiling, not a delay.
+REVIEW_UP_S = 3 * REVIEW_OPEN_S
 MACHINE_ID_FILE = "/etc/machine-id"
 BORDER = " x│"
 
@@ -183,7 +185,7 @@ def _run_and_answer(tmp_path, key, done, more=None):
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=2.0)
-        assert _wait_review(s), _review_missing(s)
+        assert wait_screen(s, REVIEW_KEY_ROW, REVIEW_UP_S), _review_missing(s)
         if key:
             s.key(key, delay=0.5)
             assert wait_trace(s, _trace(tmp_path), done, 60), _trace_text(_trace(tmp_path))

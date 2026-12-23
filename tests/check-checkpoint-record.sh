@@ -179,7 +179,8 @@ CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_obj
 # offender until it is argued here, in a review of the owner.
 #   ck_rec              the record itself (the one owner)
 #   ck_dirs             the folders the snapshot watches: the walk's input, not a state of a path
-#   ck_mode_paths       the files whose permission bits were recorded: the numbers of the mode files#   ws_sentences        the pane's sentences already said, so one is said once
+#   ck_mode_paths       the files whose permission bits were recorded: the numbers of the mode files
+#   ws_sentences        the pane's sentences already said, so one is said once
 #   ws_session_grants   the commands the user allowed for the session
 #   ws_ids              the review's identity rows (digest and kind of a file), a review of `c`
 #   ck_hash_rows        what the review found changed among ignored files (the hash record's rows)
