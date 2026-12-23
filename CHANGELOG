@@ -29,6 +29,15 @@ Bugs fixed in 1.6.x:
   When no folder can be made at all (a full or read-only /tmp), the editor ends
   with a sentence that names the folder that refused, the system's reason and
   the way out, where it said "Xwpe: : Read-only file system".
+* Ctrl-U after a Block > Move of a block that began on a wrapped line, dropped
+  behind itself on the line it ended in, took one letter too many with it and
+  the saved file lost a letter's place ("next line here" came back as "next
+  ine here").  The block is now taken back whole.
+* A breakpoint could still end up on a row that goes on the row above it, when
+  that row stood just below the lines a change replaced: Ctrl-Y on the last row
+  of a wrapped line with a breakpoint on the line below, a Return at a wrap, a
+  breakpoint set, then Ctrl-U.  The breakpoint now leaves with the change and
+  comes back with Ctrl-U.
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.
