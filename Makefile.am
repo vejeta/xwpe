@@ -2781,6 +2781,7 @@ EXTRA_DIST = \
   tests/test_beautify_soft.py \
   tests/test_work_filemanager.py \
   tests/test_work_look.py \
+  tests/test_work_end.py \
   tests/test_work_open.py \
   tests/test_work_record.py \
   tests/test_work_replace.py \
