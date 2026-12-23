@@ -1446,6 +1446,45 @@ static int test_a_queue_handed_over_with_a_bound_is_dropped_when_its_reader_is_s
  return 0;
 }
 
+/* A reader that reads a few bytes at a time frees no room for the loop to
+ * write into, so no byte of the queue moves, yet the pipe is being emptied:
+ * its bound begins again each time the pipe holds less than before, and it
+ * is given up, and said, only when the pipe has not fallen for the whole
+ * bound.  Red when the bound looks at the queue's own progress only. */
+static int test_a_slow_reader_that_empties_the_pipe_is_kept_and_a_silent_one_is_said(void)
+{
+ int p[2];
+ long fill = full_pipe(p);
+ char got[16];
+ int number;
+
+ if (fill <= 0) return 1;
+ if (wpe_fd_write(p[1], "last\n", 5, WRITE_WHAT, WRITE_ENDS) != WPE_FD_WRITE_QUEUED)
+ { printf("FAIL: not queued\n"); return 1; }
+ number = p[1];
+ write_said_n = 0;
+ wpe_fd_write_say_set(on_write_say);
+ if (wpe_fd_close_when_written_within(number, BOUND_IDLE_MS) != 1)
+ { printf("FAIL: not handed to the loop\n"); return 1; }
+ if (read(p[0], got, sizeof got) <= 0)       /* the reader reads a little, not a page */
+ { printf("FAIL: the pipe gave nothing\n"); return 1; }
+ bound_due_now(number);
+ wpe_fd_poll(0);
+ if (fcntl(number, F_GETFD) < 0)
+ { printf("FAIL: a reader that was reading was given up at its bound\n"); return 1; }
+ if (write_said_n != 0)
+ { printf("FAIL: a line was said for a reader that was reading\n"); return 1; }
+ bound_due_now(number);                       /* silent now: the pipe has not fallen */
+ wpe_fd_poll(0);
+ if (fcntl(number, F_GETFD) >= 0)
+ { printf("FAIL: a silent reader kept the pipe\n"); close(number); return 1; }
+ if (write_said_n != 1 || !strstr(write_said[0], WRITE_WHAT))
+ { printf("FAIL: the give-up was not said (%d lines)\n", write_said_n); return 1; }
+ wpe_fd_write_say_set(NULL);
+ close(p[0]);
+ return 0;
+}
+
 /* A reader that takes bytes is never dropped, however long the whole takes:
  * each byte it takes starts the bound again. */
 static int test_a_reader_that_takes_bytes_is_not_dropped_by_its_bound(void)
@@ -2903,6 +2942,7 @@ int main(void)
  rc |= test_a_slow_child_handed_over_without_a_bound_gets_all_its_input();
  rc |= test_a_queue_handed_over_with_a_bound_is_dropped_when_its_reader_is_silent();
  rc |= test_a_reader_that_takes_bytes_is_not_dropped_by_its_bound();
+ rc |= test_a_slow_reader_that_empties_the_pipe_is_kept_and_a_silent_one_is_said();
  test_watchdog_case("test_fdloop: a queue the loop drops is told", FAIL_ROWS_GUARD_S);
  rc |= test_failed_queue_is_told_to_its_owner_once();
  rc |= test_an_owner_told_once_is_not_told_for_its_number_again();

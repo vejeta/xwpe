@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 #include "we_fdloop.h"
@@ -154,6 +155,7 @@ typedef struct {
  int64_t stall_due_ms;   /* no byte taken by then: the stall line             */
  long abandon_idle_ms;   /* handed over with a bound: no byte for this long drops it; 0 none */
  int64_t abandon_due_ms; /* when that bound runs out without a byte                  */
+ int abandon_fill;       /* the bytes the pipe held when the bound last started; -1 unknown */
  int stalled;            /* the stall line was said, no byte taken since      */
  int close_when_empty;   /* the loop closes fd once the last byte is out      */
 } wpe_fd_writer;
@@ -658,6 +660,54 @@ static int wpe_fd_writer_may_stall(const wpe_fd_writer *w)
 static void wpe_fd_writer_finish(wpe_fd_writer *w);
 
 /**
+ * wpe_fd_pipe_fill - The bytes a pipe holds that its reader has not read.
+ * Return: that number, or -1 when the system does not say.
+ */
+static int wpe_fd_pipe_fill(int fd)
+{
+ int n = 0;
+
+ if (ioctl(fd, FIONREAD, &n) != 0)
+  return -1;
+ return n;
+}
+
+/**
+ * wpe_fd_writer_say_abandoned - Tell the user whose pipe was given up.
+ */
+static void wpe_fd_writer_say_abandoned(const wpe_fd_writer *w)
+{
+ char line[WPE_FD_WRITE_LINE_MAX];
+
+ if (!wpe_fd_write_say_hook)
+  return;
+ snprintf(line, sizeof line, "%s read nothing for %ld s: what was left to send is given up",
+          w->what ? w->what : "a reader", w->abandon_idle_ms / 1000L);
+ wpe_fd_write_say_hook(line);
+}
+
+/**
+ * wpe_fd_writer_alive_at_bound - Has the reader of a bounded queue read since
+ * the bound began?
+ *
+ * A reader that takes a few bytes at a time never frees the room the loop
+ * waits for before it writes again, so no byte of the queue moves for a
+ * long while although the pipe is being emptied.  What the pipe holds
+ * is counted: while it falls, the bound begins again.
+ * Return: 1 when the reader read, and the bound runs on from now.
+ */
+static int wpe_fd_writer_alive_at_bound(wpe_fd_writer *w, int64_t now)
+{
+ int fill = wpe_fd_pipe_fill(w->fd);
+
+ if (fill < 0 || w->abandon_fill < 0 || fill >= w->abandon_fill)
+  return 0;
+ w->abandon_fill = fill;
+ w->abandon_due_ms = now + w->abandon_idle_ms;
+ return 1;
+}
+
+/**
  * wpe_fd_writer_may_abandon - Is @w a queue its owner handed to the loop
  * with a bound (wpe_fd_close_when_written_within), and bytes waiting?
  *
@@ -727,6 +777,9 @@ static int wpe_fd_writers_say_due(void)
 
   if (wpe_fd_writer_may_abandon(w) && w->abandon_due_ms <= now)
   {
+   if (wpe_fd_writer_alive_at_bound(w, now))
+    continue;                          /* it reads, slowly: the bound begins again */
+   wpe_fd_writer_say_abandoned(w);
    wpe_fd_writer_finish(w);           /* the reader is gone: slot and pipe go back */
    wpe_loop_work++;
    said++;
@@ -750,6 +803,7 @@ static void wpe_fd_writer_progress(wpe_fd_writer *w)
 {
  w->stall_due_ms = wpe_clock_ms() + WPE_FD_WRITE_STALL_MS;
  w->abandon_due_ms = wpe_clock_ms() + w->abandon_idle_ms;
+ w->abandon_fill = wpe_fd_pipe_fill(w->fd);
  if (!w->stalled)
   return;
  w->stalled = 0;
@@ -1282,6 +1336,7 @@ int wpe_fd_close_when_written_within(int fd, long idle_ms)
  {
   w->abandon_idle_ms = idle_ms;
   w->abandon_due_ms = wpe_clock_ms() + idle_ms;
+  w->abandon_fill = wpe_fd_pipe_fill(fd);
  }
  return handed;
 }
