@@ -6689,8 +6689,7 @@ int e_brk_schirm(FENSTER *f)
  int n;
 
  SCHIRM *s = e_window_screen(f);
- s->brp= REALLOC(s->brp, sizeof(int));
- s->brp_room_for = NULL;        /* the owner's note of the room is no longer true */
+ e_buffer_margin_resize(s, 1);
  s->brp[0]=0;
  for(i=0;i<e_d_nbrpts;i++)
  {
@@ -6701,8 +6700,7 @@ int e_brk_schirm(FENSTER *f)
    {
     /****  New break, not in schirm  ****/   
     (s->brp[0])++;
-    s->brp = REALLOC(s->brp, (s->brp[0]+1) * sizeof(int));
-    s->brp_room_for = NULL;
+    e_buffer_margin_resize(s, s->brp[0] + 1);
     s->brp[s->brp[0]] = e_d_ybrpts[i]-1;
    }
   }
@@ -7936,8 +7934,7 @@ static int e_d_brk_flip_row(FENSTER *f, SCHIRM *s, int row)
   if (e_d_brk_toggle_on(f, row + 1) == -1)
    return(-1);
   (s->brp[0])++;
-  s->brp = REALLOC(s->brp, (s->brp[0]+1) * sizeof(int));
-  s->brp_room_for = NULL;
+  e_buffer_margin_resize(s, s->brp[0] + 1);
   s->brp[s->brp[0]] = row;
  }
  return(1);

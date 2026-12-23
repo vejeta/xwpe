@@ -5012,6 +5012,26 @@ int e_buffer_row_became_continuation(BUFFER *b, int y)
 }
 
 /**
+ * e_buffer_margin_resize - Give the margin of window screen @s room for @ints
+ * ints (its count and its rows), the one place the debugger's own code asks
+ * for it, so the owner's note of the room is always true of the array.
+ * Return: the margin, or NULL when memory ran out (the margin is as it was).
+ */
+#ifdef DEBUGGER
+int *e_buffer_margin_resize(SCHIRM *s, int ints)
+{
+ int *tmp = realloc(s->brp, (size_t) ints * sizeof(int));
+
+ if (tmp == NULL)
+  return(NULL);
+ s->brp = tmp;
+ s->brp_room_for = tmp;
+ s->brp_room = ints;
+ return(tmp);
+}
+#endif
+
+/**
  * e_buffer_breakpoint_take - Take the breakpoint of row @y off the margin,
  * for a command that is about to leave that row on a row that goes on the one
  * above it: a breakpoint is on a line.  The debugger is told as for a line

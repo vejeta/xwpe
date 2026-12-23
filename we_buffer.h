@@ -209,6 +209,9 @@ void   e_buffer_text_inserted(BUFFER *b, int y, int x, int n);
 void   e_buffer_row_cut(BUFFER *b, int y, int c);
 void   e_buffer_row_head_joined(BUFFER *b, int y, int at, int n);
 int    e_buffer_row_became_continuation(BUFFER *b, int y);
+#ifdef DEBUGGER
+int   *e_buffer_margin_resize(SCHIRM *s, int ints);
+#endif
 int    e_buffer_breakpoint_take(BUFFER *b, int y);
 int    e_buffer_breakpoint_put(BUFFER *b, int y);
 int    e_buffer_record_brk_room(Undo *rec, int n);
