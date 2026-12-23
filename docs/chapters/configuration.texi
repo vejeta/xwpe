@@ -1116,7 +1116,8 @@ While a program the editor started holds the whole terminal (or its own
 @command{xterm}), the save comes when that program ends.  The original
 xwpe saved every window; only the modified ones are saved now.  A second
 @code{SIGTERM} or @code{SIGHUP} while the save is running ends the editor
-at once.  The request is served before the next key is taken, however many
+at once, when it comes at least a second after the first (a logout sends
+both together, and that is one request).  The request is served before the next key is taken, however many
 keys wait (a paste, a key held down, a slow machine): the keys not yet applied
 are dropped and what is in the windows is saved.  If the request comes during a
 File > Save of a big file or onto a slow disk, the Save looks up from its work:

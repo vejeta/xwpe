@@ -2407,6 +2407,12 @@ Changes
   its script is named, and only for the exit statuses 2, 126 and 127.  It
   fits 40 columns with a long path, which gives way by its start.
 
+* A logout, which sends SIGTERM and SIGHUP together, no longer ends the editor
+  with no .ESV and no word.  The second signal ended the editor at once, even
+  when the first had not been served.  A second signal that comes less than a
+  second after the first now changes nothing, and the end's five seconds bound
+  the whole; one that comes later still ends an editor whose save hangs.
+
 * A kill, a closed terminal or a logout during a long File > Save (a big file,
   a slow disk or stick) no longer loses the new text.  The editor ends within
   five seconds, and a Save that needs longer was cut in place: the file was

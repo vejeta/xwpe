@@ -1163,9 +1163,9 @@ static int wpe_editor_is_up(void)
  * Not in a child forked from the editor before it runs its program (the
  * pipe is still open there, and the parent must not end for the child's
  * signal), not without a pipe, not before the editor is up, and not when
- * an end was asked for already: the user or the system that sends a second
- * signal wants the editor gone now, even if the save of the first one
- * hangs.
+ * an end was asked for already: the user who sends a second signal later
+ * wants the editor gone now, even if the save of the first one hangs
+ * (wpe_end_second_is_soon says when it is too soon to mean that).
  * Return: 1 when the loop will end the editor, 0 when the handler must.
  */
 static int wpe_end_can_wait(void)
@@ -1179,6 +1179,41 @@ static int wpe_end_can_wait(void)
  return(wpe_end_signal == WPE_END_NONE);
 }
 
+/* How soon after the first end request a second signal is the same request, not the user asking
+   again.  systemd sends SIGHUP right after SIGTERM to every login session and terminal scope it
+   ends, so a logout is two signals within a few milliseconds. */
+#define WPE_END_SECOND_MS 1000L
+static volatile long wpe_end_first_ms;   /* when the first end request came, by the monotonic clock */
+
+/** wpe_end_clock_ms - The monotonic clock in milliseconds; async-signal-safe. */
+static long wpe_end_clock_ms(void)
+{
+ struct timespec ts;
+
+ if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+  return(0);
+ return((long)ts.tv_sec * 1000L + (long)(ts.tv_nsec / 1000000L));
+}
+
+/**
+ * wpe_end_second_is_soon - In the handler: is this signal the same request as the one before it?
+ *
+ * What the user gets: a logout sends SIGTERM and SIGHUP together, and the editor saves and ends
+ * as for one.  A second signal that comes less than a second after the first, when the loop has
+ * been left to serve it, changes nothing; the end's deadline bounds the whole.  One that comes
+ * later is a user asking again because nothing happened, and ends the editor at once, even in the
+ * middle of a save that hangs.  Not in a child forked from the editor, which must end by its signal.
+ * Return: 1 when the signal is to be ignored.
+ */
+static int wpe_end_second_is_soon(void)
+{
+ if (wpe_main_pid != 0 && getpid() != wpe_main_pid)
+  return(0);
+ if (wpe_end_signal == WPE_END_NONE)
+  return(0);
+ return(wpe_end_clock_ms() - wpe_end_first_ms < WPE_END_SECOND_MS);
+}
+
 void WpeSignalTerm(int sig)
 {
  int saved_errno = errno;
@@ -1190,11 +1225,17 @@ void WpeSignalTerm(int sig)
   errno = saved_errno;
   return;
  }
+ if (wpe_end_second_is_soon())
+ {
+  errno = saved_errno;
+  return;
+ }
  if (!wpe_end_can_wait())
  {
   wpe_end_now(sig);
   return;
  }
+ wpe_end_first_ms = wpe_end_clock_ms();
  wpe_end_signal = sig;
  wpe_end_wake();
  wpe_end_deadline_arm();            /* a loop that never serves the wake must not hold the editor for ever */
@@ -1270,6 +1311,7 @@ void e_display_lost(const char *what, const char *why)
   wpe_run_folder_end_from_handler();
   exit(1);
  }
+ wpe_end_first_ms = wpe_end_clock_ms();
  wpe_end_signal = WPE_END_DISPLAY_LOST;
  wpe_end_wake();
  wpe_end_deadline_arm();            /* as for a signal: bound the wait for the loop */
