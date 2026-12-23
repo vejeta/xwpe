@@ -20,7 +20,7 @@ from build_config import requires
 import gui_owner
 import host_git
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        contain_word, wait_screen, wait_trace,
+                        contain_word, expect_screen, expect_until, wait_screen, wait_trace,
                         open_the_waiting_question)
 
 SEED = "int main(void){return 0;}\n"
@@ -30,6 +30,10 @@ REVIEW_PROMPT = "a = keep all"
 TURN_POLL_S = 20
 REVIEW_POLL_S = 25
 BAR_WORD = "F1 Help"
+# The ceilings, before the wait scale, for the bar to change and for the review to come up on a busy machine;
+# each ends at once when the thing is there.
+BAR_WAIT_S = 30
+REVIEW_WAIT_S = 90
 # Pane lines the dial tests read back.  The end-of-run review opens Messages
 # beside the pane, halving it: these lines then wrap over two rows or scroll
 # above the view, so they are read as the pane's logical lines, paged back.
@@ -196,9 +200,11 @@ def test_altg_y_flashes_persists_to_xwperc_and_shows_in_next_header(tmp_path):
     del env["XWPE_AI_POLICY"]
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("y", delay=0.8)
+        expect_until(s, lambda: "Permissions:" in s.display(drain=0)[-1], BAR_WAIT_S, "the bar flashing the level")
         rows = s.display()
         bar = rows[-1]
         s.key("\033[B", delay=0.6)                 # any key restores the bar
+        expect_until(s, lambda: BAR_WORD in s.display(drain=0)[-1], BAR_WAIT_S, "the bar restored")
         rows2 = s.display()
         rc = _read_xwperc(tmp_path)
         _start_agent(s, "x", delay=1.5)
@@ -279,8 +285,9 @@ def test_review_commit_in_a_git_tree_makes_a_commit(tmp_path):
                GIT_COMMITTER_NAME="p", GIT_COMMITTER_EMAIL="p@x")
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _start_agent(s, "write one", delay=1.0)
-        assert _seen_within(s, REVIEW_PROMPT, 20), _screen(s) + "\n-- trace --\n" + _trace(tmp_path)[-1500:]
+        assert _seen_within(s, REVIEW_PROMPT, REVIEW_WAIT_S), _screen(s) + "\n-- trace --\n" + _trace(tmp_path)[-1500:]
         s.key("c", delay=1.0)
+        expect_screen(s, "Commit message", BAR_WAIT_S)          # the commit's question is the event of the key
         prompt = _screen(s)
         s.key("\r", delay=1.5)
         assert _seen_within(s, FOLLOWUP_LINE, TURN_POLL_S), \

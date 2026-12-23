@@ -8,10 +8,13 @@ way; a .c file where an action needs source to work on.
 """
 import pytest
 from build_config import requires
-from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE, expect_screen, expect_until,
                         wait_screen, pane_text_with_history)
 
 pytestmark = requires("enable-ai")
+
+# The ceiling for a box or a pane line to come up, before the wait scale: it ends at once when it is there.
+DROPDOWN_WAIT_S = 30
 
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "ok"}
 C_SRC = "int main(void){return 0;}\n"
@@ -74,8 +77,7 @@ def _cell(s, y, x):
 
 def _open_dropdown(s, delay=0.6):
     s.key(ALT.AI, delay=delay)
-    assert DROPDOWN_MARK in _screen(s.display()), \
-        "Alt-A did not open the dropdown:\n" + _screen(s.display())
+    expect_screen(s, DROPDOWN_MARK, DROPDOWN_WAIT_S)     # Alt-A opened the dropdown: the row it names is up
 
 
 def _box_geometry(disp):
@@ -343,8 +345,10 @@ def test_pane_focused_alt_g_opens_the_dropdown_and_edit_is_refused(tmp_path):
         _open_dropdown(s, delay=0.5)
         s.key("a", delay=0.8)                       # Ask: the pane is docked and focused
         s.key(ALT.AI, delay=0.7)
+        expect_screen(s, DROPDOWN_MARK, DROPDOWN_WAIT_S)
         opened = _screen(s.display())
         s.key("e", delay=0.9)
+        expect_screen(s, "no file here", DROPDOWN_WAIT_S)     # the refusal line is the event; no popup came with it
         refused = s.display()
         s.key("\033", delay=0.4)
     assert DROPDOWN_MARK in opened, "the dropdown did not open with the pane focused:\n" + opened
@@ -362,13 +366,16 @@ def test_alt_a_in_the_options_ai_dialog_is_the_dialogs_own_advanced_key(tmp_path
     with WpeSession(str(tmp_path), "hello\n", filename="t.txt", env_extra=_env(tmp_path)) as s:
         s.key(ALT.OPTIONS, delay=0.7)
         s.key("i", delay=1.0)
+        expect_screen(s, "AI settings", DROPDOWN_WAIT_S)
         before = _screen(s.display())
         s.key("\033g", delay=0.9)
         after_alt_g = _screen(s.display())
         s.key(ALT.AI, delay=0.9)
+        expect_screen(s, "Advanced AI settings", DROPDOWN_WAIT_S)
         after_alt_a = _screen(s.display())
         s.key("\033", delay=0.6)
         s.key("\033", delay=0.6)
+        expect_until(s, lambda: "AI settings" not in _screen(s.display(drain=0)), DROPDOWN_WAIT_S, "the dialog closed")
         closed = _screen(s.display())
         trace = _trace(tmp_path)
     assert "AI settings" in before, "Options > AI did not open:\n" + before

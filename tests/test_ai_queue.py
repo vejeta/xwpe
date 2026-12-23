@@ -9,10 +9,12 @@ import subprocess
 import pytest
 from build_config import requires
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
+from wpe_driver import WpeSession, ALT, WPE_BIN, expect_screen, wait_screen
 
 # Seconds, on an idle machine, the queued request has to start after the
 # first one ends, and the window a cleared queue is watched for a start.
+# START_WAIT_S is the ceiling for the pane to say a task runs, queued or cancelled.
+START_WAIT_S = 30
 QUEUED_RUN_WAIT_S = 20
 CLEARED_QUEUE_WATCH_S = 10
 
@@ -45,8 +47,9 @@ def test_second_request_queues_and_runs(tmp_path):
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=dict(SLOW), filename="t.c") as s:
         _start_agent(s, "TASKONE")
-        assert any("working" in r for r in s.display()), "task one did not start"
+        expect_screen(s, "working", START_WAIT_S)        # task one is running: the pane says so
         _start_agent(s, "TASKTWO")                       # while busy -> queue
+        expect_screen(s, "queued", START_WAIT_S)         # the pane says it queued: what a cancel would not say
         assert not any("cancelled" in r for r in s.display()), \
             "the second request cancelled the first:\n" + "\n".join(s.display())
         ran = wait_screen(s, "task: TASKTWO", QUEUED_RUN_WAIT_S)
@@ -71,10 +74,12 @@ def test_esc_clears_the_queue(tmp_path):
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env, filename="t.c") as s:
         _start_agent(s, "TASKONE")
-        assert any("working" in r for r in s.display()), "task one did not start"
+        expect_screen(s, "working", START_WAIT_S)        # task one is running: the pane says so
         _start_agent(s, "TASKTWO")                       # queued (task one still busy)
+        expect_screen(s, "queued", START_WAIT_S)
         # cancel (Esc) tears down task one AND clears the queue; task two must
-        # therefore never run.
-        s.key("\033", delay=0.8); s._drain(0.6)
+        # therefore never run.  The cancel is the event that comes first.
+        s.key("\033")
+        expect_screen(s, "cancelled", START_WAIT_S)
         ran = wait_screen(s, "task: TASKTWO", CLEARED_QUEUE_WATCH_S)
     assert not ran, "Esc did not clear the queued request (it still ran)"
