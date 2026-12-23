@@ -37,9 +37,11 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def xdisplay(gui_owner, tmp_path, request):
-    """An X display the owner started, ended when the row ends."""
+    """An X display the owner started, ended when the row ends.  It stays up
+    when the last client leaves: a look for the editor's window is a client
+    too, and a server that starts itself again then refuses the editor."""
     return owner_api.start_x_server(gui_owner, request, str(tmp_path),
-                                    owner_api.SCREEN)
+                                    owner_api.SCREEN, noreset=True)
 
 
 @pytest.fixture
