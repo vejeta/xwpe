@@ -68,6 +68,7 @@ static long dump_keys = 0;              /* keys the test sent, taken by the read
 static long dump_last_seq = DUMP_SEQ_NONE;
 static int dump_autosaved = 0;
 static long dump_says = 0;              /* status lines said since the last dump */
+static long dump_replays = 0;           /* Undos and Redos finished since the start */
 static DumpCtx dump_ctx[DUMP_CTX_MAX];
 static int dump_ctx_depth = 0;
 static int (*dump_real_getch)(void);
@@ -600,7 +601,8 @@ static void dump_state(int waiting)
   top = WpeEditor->mxedt;
  dump_printf(&d, "S %ld ctx=", dump_keys);
  dump_ctx_name(&d, waiting);
- dump_printf(&d, " top=%d autosaved=%d says=%ld", top, dump_autosaved, dump_says);
+ dump_printf(&d, " top=%d autosaved=%d says=%ld replays=%ld", top, dump_autosaved, dump_says,
+             dump_replays);
  dump_ask_counts(&d);
  dump_printf(&d, "\n");
  dump_windows(&d);
@@ -951,6 +953,17 @@ void wpe_test_status_said(void)
 {
  if (dump_fd != DUMP_FD_NONE)
   dump_says++;
+}
+
+/**
+ * wpe_test_replay_done - An Undo or a Redo has replayed its step and drawn
+ * it.  The next dump counts how many did since the editor started, so a test
+ * that sent a Ctrl-U or a Ctrl-R reads, from the editor and not from a
+ * clock, whether the step is over before it reads the text.
+ */
+void wpe_test_replay_done(void)
+{
+ dump_replays++;
 }
 
 /**

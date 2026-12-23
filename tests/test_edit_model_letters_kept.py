@@ -54,7 +54,7 @@ def test_a_move_a_copy_and_a_delete_keep_the_letters(tmp_path, width):
                     if what == "delete":
                         after = _file_bytes(s.send([ctrl("k"), "y"]).win)
                         want = _letters(before) - _letters(block)
-                        back = _file_bytes(s.send([ctrl("u")]).win)
+                        back = _file_bytes(s.send([ctrl("u")], replay="undo").win)
                         if back != before:
                             # the text Ctrl-U left, and whether it is the one the delete
                             # left (a Ctrl-U that never arrived) or a third one

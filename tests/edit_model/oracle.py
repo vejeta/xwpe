@@ -64,6 +64,9 @@ def ctrl(letter):
     return chr(ord(letter.upper()) - ord("@"))
 
 
+CTRL_U_KEY, CTRL_R_KEY = ctrl("u"), ctrl("r")      # Undo and Redo in the old keys
+
+
 def alt(letter):
     """The keys Alt-<letter> sends: Esc, then the letter."""
     return ESC + letter
@@ -114,6 +117,15 @@ class ChannelTimeout(AssertionError):
 
 class ChannelMiscount(AssertionError):
     """The editor counted more keys than were sent: a key was split."""
+
+
+def _check_replay_for_test(session, key, before, dump):
+    """The check a lone Ctrl-U or Ctrl-R gets, for a row that holds it."""
+    return session._check_replay(key, before, dump)
+
+
+class ReplayNotDone(AssertionError):
+    """An Undo or a Redo key was answered before the editor finished its step."""
 
 
 # ---- the dump --------------------------------------------------------------
@@ -235,6 +247,9 @@ class Dump:
         self.top = int(kv["top"])
         self.autosaved = int(kv["autosaved"])
         self.says = int(kv.get("says", 0))    # status lines said since the dump before
+        # Undos and Redos the editor has finished since it started: the editor's
+        # own sign that a step is replayed and drawn (an editor without it says 0)
+        self.replays = int(kv.get("replays", 0))
         # what the question read now ignored before it was shown: the key and
         # button presses, and whether pasted text was among them (an editor
         # that reads no question here says neither)
@@ -538,18 +553,50 @@ class EditSession:
                              % (quiet_s, QUIET_LIMIT_S))
 
     # -- writing -------------------------------------------------------------
-    def send(self, keys, timeout=ANSWER_TIMEOUT_S):
+    def send(self, keys, timeout=ANSWER_TIMEOUT_S, replay=None):
         """Type ``keys`` (a list, one entry per key) and return the dump
-        that answers the last of them."""
+        that answers the last of them.  ``replay`` is "undo" or "redo" when the
+        one key is the user's Undo or Redo: the answer is then held to the
+        editor's own sign that the step is replayed (``_check_replay``)."""
         if isinstance(keys, str):
             keys = [keys]
         start = time.monotonic()
+        replays_before = self.last.replays if self.last is not None else 0
+        # an Undo or a Redo is owed an answer only when the editor reads keys in the
+        # text and has a step to replay: elsewhere (a prefix, a box, nothing to undo)
+        # the key is something else, or says there is nothing
+        owed = replay is not None and self._replay_owed(keys, replay == "undo")
         for seg in segments(keys):
             os.write(self.master_fd, typed_bytes("".join(seg), self.typing_codec))
             self.keys_sent += len(seg)
             self.last = self._wait_for(self.keys_sent, timeout)
         self.answers_ms.append((time.monotonic() - start) * 1000.0)
+        if owed:
+            self._check_replay(keys[0], replays_before, self.last)
         return self.last
+
+    def _replay_owed(self, keys, undo):
+        """Is the lone key, which the row says is an Undo (@undo true) or a Redo,
+        about to be read by the text, which has a step to take back or to put
+        again?  Elsewhere (a prefix, a box, nothing to undo) the editor owes no
+        replay."""
+        last = self.last
+        if len(keys) != 1 or last is None or last.ctx != "edit" or last.win is None:
+            return False
+        return (last.win.ud if undo else last.win.rd) > 0
+
+    def _check_replay(self, key, before, d):
+        """A lone Ctrl-U or Ctrl-R is answered when the editor says the step
+        is replayed: it counts the replays it finished (``replays=`` of the
+        dump), so the text is read after the editor's own sign, never after a
+        time.  A count that did not move without a word on the status row
+        (nothing to undo, a refusal) means the key did not reach the replay
+        (lost, or taken by something else), and it is said as that, not as a
+        wrong text."""
+        if d.ctx == "edit" and d.replays == before and d.says == 0:
+            raise ReplayNotDone("the key %r was answered by a dump with %d replays finished "
+                                "and nothing said: the Undo or Redo was not done when the "
+                                "text was read" % (key, d.replays))
 
     # -- what else there is to read ------------------------------------------
     def display(self):

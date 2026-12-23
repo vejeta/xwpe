@@ -11,6 +11,8 @@ from edit_model import keymap, model  # noqa: E402
 from edit_model.oracle import END, ESC, RIGHT, EditSession, ctrl  # noqa: E402
 
 MODEL_WIDTH = 120            # Max. Columns of a window, the default
+# An Undo or a Redo is answered when the editor says its step is replayed.
+REPLAY_KINDS = {"undo": "undo", "redo": "redo"}
 
 
 def _state(rows, y=0, x=0, flg=0):
@@ -226,7 +228,7 @@ def test_a_breakpoint_of_a_line_that_a_delete_joins_goes_and_comes_back_with_und
         continuation = [i for i in got.brp if i > 0 and got.lines[i - 1][0] == "S"]
         assert continuation == [], "the editor: a breakpoint on a row that goes on"
         assert after.brp_rows() == sorted(got.brp), "the model"
-        back = s.send(keymap.keys_for(keymap.STYLE_OLD, "undo")).win
+        back = s.send(keymap.keys_for(keymap.STYLE_OLD, "undo"), replay="undo").win
         assert sorted(back.brp) == [1, 3]
         again = model.apply(after, model.Action("undo"))
         assert again.brp_rows() == [1, 3]
@@ -334,7 +336,7 @@ def test_the_dump_says_how_the_last_action_was_cut_in_records(tmp_path):
         assert len(numbers) == 23 and numbers[4:8] == (0, 0, 0, 0) and numbers[8:12] == (0, 0, 0, 1), \
             "where the change starts and ends, behind and ahead"
         assert numbers[16:18] == (0, 0), "the cursor the record kept"
-        w = s.send(keymap.keys_for(keymap.STYLE_OLD, "undo")).win
+        w = s.send(keymap.keys_for(keymap.STYLE_OLD, "undo"), replay="undo").win
         assert w.recs_ud == [] and [k for k, _n in w.recs_rd] == ["R"]
         w = s.send(keymap.keys_for(keymap.STYLE_OLD, "delete")).win
         assert w.recs_ud[0][1][3] == ord("r"), "a deleted change"
@@ -445,7 +447,8 @@ def test_a_block_that_began_on_the_last_row_of_a_wrapped_line_leaves_the_cursor_
         for action in ("down", "home", "block_begin", "file_end", "block_end", "block_delete"):
             st.view = s.last.win.view
             st = model.apply(st, model.Action(action))
-            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action)).win
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action),
+                         replay=REPLAY_KINDS.get(action)).win
     assert list(got.lines) == st.lines()
     assert got.cursor == (st.y, st.x) and got.cursor[1] > 0, (got.cursor, (st.y, st.x))
     assert got.mb == got.me == got.cursor
@@ -469,7 +472,8 @@ def test_a_byte_that_is_no_character_is_four_columns_wide_for_the_column_a_move_
         for action in ["file_end", "up", "up", "right", "right", "right", key, "up"]:
             st.view = s.last.win.view
             st = model.apply(st, model.Action(action))
-            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action)).win
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action),
+                         replay=REPLAY_KINDS.get(action)).win
             assert (got.y, got.x) == (st.y, st.x), (action, got.cursor, (st.y, st.x))
 
 
@@ -487,7 +491,8 @@ def test_a_block_command_refused_leaves_the_open_block_open(tmp_path, refused, t
         for action in ("down", "block_begin", "down", refused, then):
             st.view = s.last.win.view
             st = model.apply(st, model.Action(action))
-            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action)).win
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action),
+                         replay=REPLAY_KINDS.get(action)).win
             assert (got.mb, got.me) == (st.mb, st.me), (action, got.mb, got.me, st.mb, st.me)
     assert got.mb == got.me == (1, 0), "the block stays where Ctrl-K B put it"
 
@@ -504,7 +509,8 @@ def _run_with_pieces(tmp_path, text, actions, name="t.txt"):
             st.view = s.last.win.view
             before_undo = len(st.undo)
             st = model.apply(st, model.Action(action))
-            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action)).win
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action),
+                         replay=REPLAY_KINDS.get(action)).win
             if action not in ("undo", "redo") and len(st.undo) > before_undo:
                 st.undo[-1].pieces = list(got.recs_ud)
             if action == "undo" and st.redo:
@@ -525,6 +531,25 @@ def test_the_redo_of_a_deletion_moves_the_block_by_the_bytes_the_record_names(tm
     got = _run_with_pieces(tmp_path, "\n#include <stdio.h>\nint main(void)\n", actions)
     for action, editor, mine, cur_e, cur_m, same_text in got:
         assert same_text and editor == mine and cur_e == cur_m, (action, editor, mine, cur_e, cur_m)
+
+
+# @scenario SC-edit-model-26
+def test_the_dump_counts_the_undos_and_redos_the_editor_finished(tmp_path):
+    """A lone Ctrl-U or Ctrl-R is answered when the editor says the step is
+    replayed (``replays=``), so a text is never read before an Undo is done.
+    An Undo with nothing to undo says so on the status row and does not
+    count, and is no error; a key that is answered without the count moving
+    and without a word is called a replay not done."""
+    from edit_model.oracle import CTRL_R_KEY, CTRL_U_KEY, ReplayNotDone, _check_replay_for_test
+    with EditSession(str(tmp_path), "ab\n", filename="t.txt") as s:
+        assert s.last.replays == 0
+        s.send(keymap.keys_for(keymap.STYLE_OLD, "type", b"x"))
+        assert s.send([CTRL_U_KEY]).replays == 1
+        d = s.send([CTRL_U_KEY], replay="undo")     # nothing left to undo: not owed, not counted
+        assert d.replays == 1
+        assert s.send([CTRL_R_KEY], replay="redo").replays == 2
+        with pytest.raises(ReplayNotDone):
+            _check_replay_for_test(s, CTRL_U_KEY, s.last.replays, s.last)
 
 
 # @scenario SC-edit-model-26
@@ -556,9 +581,10 @@ def test_a_mark_on_the_row_a_return_made_goes_back_to_the_end_of_the_row(tmp_pat
         s.send(keymap.keys_for(keymap.STYLE_OLD, "down"))
         s.send(keymap.keys_for(keymap.STYLE_OLD, "end"))
         for action in ("enter", "block_begin", "block_end"):
-            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action)).win
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action),
+                         replay=REPLAY_KINDS.get(action)).win
         assert (got.mb, got.me) == ((2, 0), (2, 0))
-        got = s.send(keymap.keys_for(keymap.STYLE_OLD, "undo")).win
+        got = s.send(keymap.keys_for(keymap.STYLE_OLD, "undo"), replay="undo").win
     assert [d for _e, d in got.lines] == [b"int a;", b"#}"]
     assert (got.mb, got.me) == ((1, 2), (1, 2)), (got.mb, got.me)
 
@@ -578,7 +604,8 @@ def test_the_block_after_the_undo_of_a_tab_that_took_no_blanks_out_stays_where_i
         for action in ("end", "shift_down", "shift_left", "tab", "shift_file_start", "undo"):
             st.view = s.last.win.view
             st = model.apply(st, model.Action(action))
-            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action)).win
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, action),
+                         replay=REPLAY_KINDS.get(action)).win
     assert list(got.lines) == st.lines()
     assert (got.mb, got.me) == (st.mb, st.me), (got.mb, got.me, st.mb, st.me)
 
@@ -608,7 +635,7 @@ def test_the_block_after_the_undo_of_a_return_follows_the_row_that_goes(
             s.send(keymap.keys_for(keymap.STYLE_OLD, name, arg))
         st.view = s.last.win.view
         st = model.apply(st, model.Action("undo"))
-        got = s.send(keymap.keys_for(keymap.STYLE_OLD, "undo")).win
+        got = s.send(keymap.keys_for(keymap.STYLE_OLD, "undo"), replay="undo").win
     assert list(got.lines) == st.lines()
     assert (got.mb, got.me) == (st.mb, st.me), (got.mb, got.me, st.mb, st.me)
 

@@ -6744,6 +6744,7 @@ int e_make_rudo(FENSTER *f, int sw)
  }
  e_schirm(f, 1);
  e_cursor(f, 1);
+ wpe_test_replay_done();      /* the step is replayed and drawn: a test may read it now */
 #ifdef DEBUGGER
  {
   /* The buffer just changed wholesale (undo or redo).  The per-keystroke LSP

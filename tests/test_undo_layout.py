@@ -231,7 +231,7 @@ def all_failures(workdir, case):
         steps = run_actions(s, case)
         for k in range(len(steps) - 1, -1, -1):
             action, before, _after, cursors = steps[k]
-            dump = s.send([CTRL_U])
+            dump = s.send([CTRL_U], replay="undo")
             got = snapshot(dump)
             what = difference(before, got)
             if what:
@@ -242,7 +242,7 @@ def all_failures(workdir, case):
                 if said:
                     found.append(("cursor", said))
         for k, (action, _before, after, cursors) in enumerate(steps):
-            dump = s.send([CTRL_R])
+            dump = s.send([CTRL_R], replay="redo")
             got = snapshot(dump)
             what = difference(after, got)
             if what:
