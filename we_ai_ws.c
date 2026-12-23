@@ -2333,6 +2333,8 @@ static int ws_take_before_image(FENSTER *f, const char *path, int *told, const W
  return WS_IMAGE_NOT_SAVED;
 }
 
+static void ws_say_notice(FENSTER *f, char *line);   /* (below) */
+
 /**
  * ws_checkpoint_snapshot - Take a snapshot checkpoint: copies of the scope files, and the record.
  * @f: any window of the editor; @scope/@nscope: the files the run may touch.
@@ -2347,6 +2349,7 @@ static int ws_take_before_image(FENSTER *f, const char *path, int *told, const W
  */
 static int ws_checkpoint_snapshot(FENSTER *f, char **scope, int nscope)
 {
+ char line[WPE_CK_SENTENCE_MAX];
  int failed = 0, told = 0, readable = 0, have_dir, i;
  ws_checkpoint_sub(ck_leaf, sizeof ck_leaf, WS_CK_IMAGES);
  ck_snapdir[0] = '\0';
@@ -2371,6 +2374,7 @@ static int ws_checkpoint_snapshot(FENSTER *f, char **scope, int nscope)
  }
  wpe_ai_trace("checkpoint snapshot n=%d failed=%d dir=%s", ck_n, failed, ck_snapdir);
  ck_mode = WS_CK_SNAPSHOT;
+ if (wpe_ckrec_snapshot_line(line, sizeof line) > 0) ws_say_notice(f, line);
  return 0;
 }
 
