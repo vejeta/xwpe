@@ -5469,7 +5469,7 @@ def _display_name(fd, chunks):
     return ":%d" % int(text.strip())
 
 
-def start_x_server(owner, request, log_dir, screen=SCREEN, noreset=False):
+def start_x_server(owner, request, log_dir, screen=SCREEN, noreset=True):
     """Start Xvfb on the display number it picks; return the owner's record
     of that display.
 
@@ -5477,11 +5477,12 @@ def start_x_server(owner, request, log_dir, screen=SCREEN, noreset=False):
     read is the ready event: no fixed number, no lock file looked at or
     removed, and two runs at once never meet on one display.
 
-    With noreset the server keeps the pointer, the buttons and the keys it
-    holds when its last client leaves, as a session server must between two
-    rows (tests/display_state.py): by default Xvfb regenerates itself then,
-    and every call between two rows would cost a reset and undo the pointer
-    the display cycle put at its home place."""
+    The server keeps the pointer, the buttons and the keys it holds when its
+    last client leaves, as a session server must between two rows
+    (tests/display_state.py).  Without noreset Xvfb regenerates itself then:
+    every call between two rows costs a reset, and an editor that connects at
+    that moment is refused, which a look for its window (a client that comes
+    and goes) brings about.  Only a row about such a server passes False."""
     read_fd, write_fd = os.pipe()
     reset_args = [X_SERVER_NORESET] if noreset else []
     try:
