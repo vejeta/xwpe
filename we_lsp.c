@@ -21,6 +21,7 @@
 #include "we_startplan.h"        /* the server starts through its start plan */
 #include "we_dap_proto.h"        /* e_dap_reader: shared Content-Length framing */
 #include "we_fdloop.h"           /* wpe_fd_readable_now */
+#include "we_sessend.h"          /* how the server's session ends, and what its end tells */
 #include "we_shown.h"            /* how a character of a pushed text is shown */
 #include "we_traceline.h"        /* the wire trace: the one trace writer */
 
@@ -62,6 +63,10 @@ typedef struct {
 
 struct e_lsp_session {
  WpeChild     server;            /* the server's process, the owner's to end */
+ WpeSessEnd   end;               /* how the session ended (we_sessend.c): the one owner of the end */
+ int          end_known;         /* the owner of the process reported how it ended */
+ int          end_status;        /* its wait status, when end_known */
+ int          close_asked;       /* a close asked inside a call: the server was asked to end on its pipe */
  int          in_fd;             /* write requests to the server's stdin  */
  int          out_fd;            /* read messages from the server's stdout */
  e_dap_reader rd;
@@ -118,7 +123,8 @@ struct e_lsp_session {
 
 /* ---- transport --------------------------------------------------------- */
 
-static void lsp_server_gone(e_lsp_session *s);
+static const WpeSessEndOps lsp_end_ops;   /* what a session's end does (defined with the reader) */
+static void lsp_server_ended(WpeChild *c, int status, int how, void *data);
 
 /**
  * lsp_write_all - Hand one whole message (header and body) to the server.
@@ -132,23 +138,20 @@ static void lsp_server_gone(e_lsp_session *s);
  * closed its input) would leave it with a view of the files the editor does
  * not share, so the session is given up as a server that ended: the user is
  * told, and Alt-Q starts a fresh one.
- * A lost session is ended by lsp_server_gone, which tells every request out
- * at that moment, so hover and definition never wait for an answer from a
- * server that can no longer be written to.
+ * A lost session is ended by the end owner (we_sessend.c), which tells every
+ * request out from the loop, so hover and definition never wait for an
+ * answer from a server that can no longer be written to.
  * Return: 0 when the message is on its way, -1 when the session was lost.
  */
 static int lsp_write_all(e_lsp_session *s, const char *buf, size_t n)
 {
  int r;
 
- if (s->input_lost)
+ if (wpe_sessend_over(&s->end))
   return -1;
+ (void)wpe_sessend_watch_input(&s->end, s->in_fd);
  r = wpe_fd_write(s->in_fd, buf, n, LSP_SERVER_WHAT, NULL);
- if (r == WPE_FD_WRITE_SENT || r == WPE_FD_WRITE_QUEUED)
-  return 0;
- s->input_lost = 1;
- lsp_server_gone(s);
- return -1;
+ return wpe_sessend_wrote(&s->end, r);
 }
 
 /* Apply a WorkspaceEdit to one file's text (defined far below, with the rest of
@@ -1327,7 +1330,7 @@ static int lsp_request_work(e_lsp_session *s, int kind, const char *method,
  lsp_pending *p;
  int id;
 
- if (!s || s->dead || s->input_lost || s->ending)
+ if (!s || s->dead || s->input_lost || s->ending || wpe_sessend_over(&s->end))
  {
   if (params)
    json_object_put(params);
@@ -1520,7 +1523,7 @@ static int lsp_spawn(e_lsp_session *s, char *const argv[], const char *cwd)
  io.signal_leader_only = s->host.server_shares_daemon;
  io.what = LSP_SERVER_WHAT;
  if (plan && wpe_startplan_running(plan))
-  rc = wpe_startplan_start_words(plan, &io, &s->server, NULL, NULL);
+  rc = wpe_startplan_start_words(plan, &io, &s->server, lsp_server_ended, s);
  wpe_startplan_free(plan);
  if (rc != 0)
   return -1;
@@ -1773,6 +1776,11 @@ static e_lsp_session *lsp_session_new(const char *rootdir, const char *lang,
  for (i = 0; i < LSP_PENDING_MAX; i++)
   lsp_release(&s->pending[i]);
  snprintf(s->root_uri, sizeof(s->root_uri), "file://%s", rootdir);
+ if (wpe_sessend_init(&s->end, &lsp_end_ops, s) != 0)
+ {
+  free(s);
+  return NULL;
+ }
  return s;
 }
 
@@ -1810,7 +1818,10 @@ e_lsp_session *e_lsp_open_async(char *const argv[], const char *root_dir,
 
 int e_lsp_fd(e_lsp_session *s)      {  return s ? s->out_fd : -1;  }
 int e_lsp_started(e_lsp_session *s) {  return s ? s->started : 0;  }
-int e_lsp_dead(e_lsp_session *s) {  return s ? s->dead : 1;  }
+int e_lsp_dead(e_lsp_session *s)
+{
+ return !s || s->dead || wpe_sessend_cause(&s->end) != WPE_SESSEND_LIVE;
+}
 
 /**
  * e_lsp_input_lost - Did the session end because the server could no
@@ -1819,7 +1830,88 @@ int e_lsp_dead(e_lsp_session *s) {  return s ? s->dead : 1;  }
  */
 int e_lsp_input_lost(e_lsp_session *s)
 {
- return s && s->input_lost;
+ return s && (s->input_lost || wpe_sessend_cause(&s->end) == WPE_SESSEND_INPUT_LOST);
+}
+
+/* How long the line that says how the server ended waits for the owner of
+   the process to report its end, when the output closed first. */
+#define LSP_EXIT_REPORT_MS 2000
+
+/* The session whose end lsp_learn_exit waits for: the loop's predicate has no
+   argument. */
+static e_lsp_session *lsp_exit_waited;
+
+/** lsp_exit_is_known - The predicate of lsp_learn_exit. */
+static int lsp_exit_is_known(void)
+{
+ int st = 0;
+
+ return wpe_child_ended(&lsp_exit_waited->server, &st) != WPE_CHILD_RUNS;
+}
+
+/**
+ * lsp_learn_exit - Take how the server's process ended, waiting a bounded
+ * while for its report when the output closed before it.
+ * @s: the session, its server ended or about to.
+ */
+static void lsp_learn_exit(e_lsp_session *s)
+{
+ int st = 0;
+
+ if (s->end_known || s->server.pid <= 0)
+  return;
+ if (wpe_child_ended(&s->server, &st) == WPE_CHILD_RUNS)
+ {
+  lsp_exit_waited = s;
+  wpe_child_reap_install();
+  wpe_fd_wait_for(lsp_exit_is_known, LSP_EXIT_REPORT_MS, "the language server's end");
+  lsp_exit_waited = NULL;
+ }
+ if (wpe_child_ended(&s->server, &st) == WPE_CHILD_ENDED)
+ {
+  s->end_known = 1;
+  s->end_status = st;
+ }
+}
+
+/**
+ * lsp_server_ended - The owner reported the server's process gone, from the loop.
+ * @c: the server; @status, @how: how it ended; @data: the session.
+ *
+ * Its output may be held open by a process it left behind, so no end of file
+ * will ever say so.  The end owner reads what the server wrote last, then tells
+ * the requests still out that the server is gone.
+ */
+static void lsp_server_ended(WpeChild *c, int status, int how, void *data)
+{
+ e_lsp_session *s = data;
+
+ (void)c;
+ s->end_known = (how == WPE_CHILD_ENDED);
+ s->end_status = status;
+ wpe_sessend_child_ended(&s->end);
+}
+
+/**
+ * e_lsp_end_how - How the server's process ended, in words, when it is known.
+ * @s: the session; @out, @n: receive "killed by signal 9" or "exit status 1".
+ * Return: 1 when @out says it, 0 when the owner of the process has not
+ * reported its end (the session ended another way: input lost, end of file).
+ */
+int e_lsp_end_how(e_lsp_session *s, char *out, size_t n)
+{
+ if (!s)
+  return 0;
+ lsp_learn_exit(s);
+ if (!s->end_known)
+  return 0;
+ if (WIFSIGNALED(s->end_status))
+  snprintf(out, n, "killed by signal %d", WTERMSIG(s->end_status));
+ else if (WIFEXITED(s->end_status))
+  snprintf(out, n, "exit status %d", WEXITSTATUS(s->end_status));
+ else
+  return 0;
+ return 1;
 }
 
 /* ---- requests ---------------------------------------------------------- */
@@ -2013,33 +2105,6 @@ int e_lsp_did_save(e_lsp_session *s, const char *path, const char *text)
  return 0;
 }
 
-/**
- * lsp_ended - The server's output closed or its input was lost: nothing
- * more will be answered, so every request out is told the server is gone
- * and no owner waits for it.
- */
-static void lsp_ended(e_lsp_session *s)
-{
- if (s->ending)
-  return;
- e_lsp_requests_cancel(s, E_D_REQ_GONE);
-}
-
-/**
- * lsp_server_gone - The one place a session is marked dead: from now on
- * nothing is sent to it, and every request out is told the server is gone.
- * @s: the session.
- *
- * Used when the server's output ends and when a message cannot be handed
- * to it.  The user sees the answer to a hover or a definition end at once,
- * not when the loop next reads a server that has nothing more to say.
- */
-static void lsp_server_gone(e_lsp_session *s)
-{
- s->dead = 1;
- lsp_ended(s);
-}
-
 /* The notification that says the server's view of a file has changed. */
 #define LSP_NEWS_METHOD "textDocument/publishDiagnostics"
 
@@ -2065,17 +2130,17 @@ static int lsp_is_news(struct json_object *m)
  return !strcmp(meth, LSP_NEWS_METHOD);
 }
 
-int e_lsp_poll(e_lsp_session *s)
+/**
+ * lsp_take_output - Read what the server has written, without blocking, and
+ * hand every complete message to its owner.
+ * @s: the session; @eof: set to 1 when the output reached its end.
+ * Return: how many messages were news (diagnostics).
+ */
+static int lsp_take_output(e_lsp_session *s, int *eof)
 {
- int handled = 0, guard = 0, eof = 0;
+ int handled = 0, guard = 0;
 
- if (!s || s->out_fd < 0)
-  return -1;
- if (s->dead)
- {
-  lsp_ended(s);
-  return -1;
- }
+ *eof = 0;
  /* read whatever is immediately available, without blocking */
  while (guard++ < 64)
  {
@@ -2085,7 +2150,7 @@ int e_lsp_poll(e_lsp_session *s)
    break;
   n = read(s->out_fd, buf, sizeof(buf));
   if (n == 0)                  /* EOF: the server closed its stdout -- it died */
-  {  eof = 1;  break;  }
+  {  *eof = 1;  break;  }
   if (n < 0)                   /* EAGAIN/EINTR: nothing more right now */
    break;
   e_dap_reader_push(&s->rd, buf, (size_t)n);
@@ -2102,14 +2167,77 @@ int e_lsp_poll(e_lsp_session *s)
   lsp_dispatch(s, m);   /* answers, server requests, diagnostics, the handshake */
   json_object_put(m);
  }
+ return handled;
+}
+
+int e_lsp_poll(e_lsp_session *s)
+{
+ int handled, eof;
+
+ if (!s || s->out_fd < 0)
+  return -1;
+ if (wpe_sessend_over(&s->end))
+  return -1;
+ handled = lsp_take_output(s, &eof);
  /* The end is entered after the answers already read have been handed over,
     so a reply that came with the EOF still reaches its owner. */
  if (eof)
-  lsp_server_gone(s);
- else if (s->dead)
-  lsp_ended(s);
+  wpe_sessend_output_ended(&s->end);
  return handled;
 }
+
+/**
+ * lsp_end_drain - Hand over what the server already wrote, before the
+ * requests out are told it is gone: an answer in the pipe is an answer.
+ * @session: the session.
+ */
+static void lsp_end_drain(void *session)
+{
+ e_lsp_session *s = session;
+ int eof;
+
+ if (s->out_fd < 0)
+  return;
+ (void)lsp_take_output(s, &eof);
+ if (eof)
+  wpe_sessend_output_ended(&s->end);
+}
+
+/**
+ * lsp_end_fail_all - The session ended: mark it, and end the requests out.
+ * @session: the session; @why: what each request out is told.
+ *
+ * The one place the table is failed for an end.  A stop (the host's close) marks
+ * nothing; any other end marks the session dead, and input lost says so.
+ */
+static void lsp_end_fail_all(void *session, E_D_REQ_END why)
+{
+ e_lsp_session *s = session;
+
+ if (wpe_sessend_cause(&s->end) != WPE_SESSEND_STOPPED)
+  s->dead = 1;
+ if (wpe_sessend_cause(&s->end) == WPE_SESSEND_INPUT_LOST)
+  s->input_lost = 1;
+ e_lsp_requests_cancel(s, why);
+}
+
+/** lsp_end_told - The host reads, once, from the loop, that the session ended. */
+static void lsp_end_told(void *session, WpeSessEndCause cause)
+{
+ e_lsp_session *s = session;
+
+ (void)cause;
+ if (s->host.on_ended)
+  s->host.on_ended(s->host.ud);
+}
+
+/** lsp_end_closed - The loop finishes a close that was asked inside a call. */
+static void lsp_end_closed(void *session);
+
+static const WpeSessEndOps lsp_end_ops = {
+ "the language server", E_D_REQ_GONE, lsp_end_drain, lsp_end_fail_all, lsp_end_told,
+ lsp_end_closed
+};
 
 /* Strip a leading/trailing ```lang fenced block and collapse to one line. */
 static char *lsp_markdown_to_text(const char *md)
@@ -4077,6 +4205,8 @@ static int lsp_ask_to_end(e_lsp_session *s)
 {
  if (s->in_fd < 0 || s->input_lost || s->dead || !s->started)
   return 0;
+ if (wpe_sessend_cause(&s->end) != WPE_SESSEND_LIVE)
+  return 0;                    /* an end owed to the loop: the server cannot be asked */
  if (lsp_request_kind(s, LSP_PEND_QUIET, "shutdown", NULL, NULL, NULL)
      != E_D_SEND_OK)
   return 0;
@@ -4180,17 +4310,16 @@ static void lsp_output_drain_until_end(int fd)
  d->timer = wpe_timer_add(LSP_DRAIN_MAX_MS, 0, lsp_drain_bound, d);
 }
 
-void e_lsp_close(e_lsp_session *s)
+/**
+ * lsp_close_now - Give the session's descriptors, server and memory back.
+ * @s: the session, its end finished; its close was asked (e_lsp_close, or the
+ * loop's finish of a close asked inside a call).
+ */
+static void lsp_close_now(e_lsp_session *s)
 {
- int asked;
+ int asked = s->close_asked;
 
- if (!s)
-  return;
- /* Whoever waits for an answer is told now, so nothing waits for a server
-    that is going away. */
- e_lsp_requests_cancel(s, E_D_REQ_GONE);
- asked = lsp_ask_to_end(s);
- s->ending = 1;
+ wpe_sessend_release(&s->end);
  lsp_disarm_all(s);
  if (s->in_fd >= 0)
   wpe_fd_close(s->in_fd);          /* what still waits for it goes too */
@@ -4216,6 +4345,31 @@ void e_lsp_close(e_lsp_session *s)
  {  int i;  for (i = 0; i < s->sem_nlegend; i++)  free(s->sem_legend[i]);  }
  e_dap_reader_free(&s->rd);
  free(s);
+}
+
+/** lsp_end_closed - The loop finishes a close that was asked inside a call. */
+static void lsp_end_closed(void *session)
+{
+ lsp_close_now(session);
+}
+
+void e_lsp_close(e_lsp_session *s)
+{
+ if (!s)
+  return;
+ /* A close is the host's own end: it is not told of it.  The server is asked to
+    end on its pipe first, while the session still takes a message; then every
+    request out is told the server is gone, so nothing waits for a server that
+    is going away.  A close asked from a continuation told GONE, inside the end
+    owner's call, waits for the loop: the frame that runs still reads the
+    session. */
+ wpe_sessend_mute(&s->end);
+ s->close_asked = lsp_ask_to_end(s);
+ s->ending = 1;
+ wpe_sessend_stop(&s->end);
+ if (wpe_sessend_busy(&s->end))
+  return;
+ lsp_close_now(s);
 }
 
 /* e_lsp_join_lines - serialize editor lines into the document body sent to the

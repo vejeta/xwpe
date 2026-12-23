@@ -64,6 +64,12 @@ typedef struct {
     May be NULL.  The session also counts every such request, whatever the
     callback, for e_lsp_code_lens_refreshes(). */
  void (*on_code_lens_refresh)(void *ud);
+ /* The session ended: the server exited, was killed, closed its input or
+    closed its output.  Told once, from wherever the end was noticed (a send,
+    a read, the loop), never for a close the host makes.  The host must not
+    free the session from inside it: it asks the screen's owner for the key
+    loop's turn, and says there how it ended (e_lsp_end_how).  May be NULL. */
+ void (*on_ended)(void *ud);
  void *ud;
  /* 1 when the server may start a build server other editors share (Metals
     and Bloop, which stays in the session of whoever started it): ending the
@@ -171,6 +177,9 @@ int e_lsp_started(e_lsp_session *s);
  * stop polling its fd and tear the session down.  Also 1 for a NULL session. */
 int e_lsp_dead(e_lsp_session *s);
 int e_lsp_input_lost(e_lsp_session *s);
+/* How the server's process ended, in words ("killed by signal 9"), when its
+   owner reported it; 0 when it did not (the session ended another way). */
+int e_lsp_end_how(e_lsp_session *s, char *out, size_t n);
 
 /* textDocument/didOpen: hand the server the buffer text so it compiles/indexes.
  * `path` is a filesystem path (turned into a file:// URI internally). */

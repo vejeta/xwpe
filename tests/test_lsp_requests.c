@@ -71,6 +71,7 @@
 #define FAKE_HOLDER      "holder"
 #define FAKE_DIE_HOLD    "die-hold"      /* exits at the first request, a process holds its output */
 #define FAKE_STALL_CLOSE "stall-close"   /* reads nothing after the first request, closes its input */
+#define FAKE_ANSWER_CLOSE "answer-close" /* answers the first request, then closes its input at once */
 #define FAKE_STALL_MS    1000            /* how long it reads nothing before it closes its input */
 #define BIG_TEXT_BYTES   (512 * 1024)    /* more than a pipe holds */
 #define STALL_LOOP_MS    3500
@@ -101,6 +102,7 @@
 #define FAKE_DEF_LINE    41
 #define LOOP_SLICE_MS    20
 #define ANSWER_WAIT_MS   5000
+#define LOOP_TURN_MS     1000   /* the loop's turn that tells the requests out */
 #define CLOSE_RETURNS_MS 100         /* e_lsp_close must not wait           */
 #define FAKE_DEADLINE_S  "5"         /* the deadline the timer test sets    */
 #define DEADLINE_MS      5000
@@ -422,6 +424,13 @@ static int fake_take(const char *mode, struct json_object *m, fake_req *held,
  }
  if (!strcmp(mode, FAKE_DIE) || !strcmp(mode, FAKE_DIE_HOLD))
   return 0;
+ if (!strcmp(mode, FAKE_ANSWER_CLOSE))
+ {
+  fake_answer(id, method);
+  close(STDIN_FILENO);
+  for (;;)
+   pause();
+ }
  if (!strcmp(mode, FAKE_STALL_CLOSE))
  {
   test_sleep_ms(FAKE_STALL_MS);
@@ -475,12 +484,30 @@ static int fake_take(const char *mode, struct json_object *m, fake_req *held,
 static void fake_leave_a_holder(void)
 {
  char pid[32];
- pid_t child = fork();
+ int ready[2];
+ char byte = 'r';
+ pid_t child;
 
- if (child != 0)
+ if (pipe(ready) != 0)
   return;
+ child = fork();
+ if (child != 0)
+ {
+  /* The server goes on only when the holder has left its group: killed with
+     the server before that, it would end the output and the row would pass
+     by the end of file instead of by the server's end. */
+  close(ready[1]);
+  if (read(ready[0], &byte, 1) < 0)
+   byte = 0;
+  close(ready[0]);
+  return;
+ }
+ close(ready[0]);
  setsid();
  close(STDIN_FILENO);
+ if (write(ready[1], &byte, 1) < 0)
+  _exit(1);
+ close(ready[1]);
  snprintf(pid, sizeof pid, "%ld", (long)getpid());
  fake_note("HOLDER", pid);
  test_lifetime_arm(FAKE_HOLDER_LIFETIME_S);
@@ -911,6 +938,14 @@ static void test_a_write_to_a_gone_server_tells_the_request_out(void)
                            told_location, &def);
  check(sent == E_D_SEND_GONE, "the definition is refused: the server is gone");
  check(e_lsp_dead(s), "the failed write ended the session");
+ /* The requests out are told from the loop, not under the sender that lost
+    the input: one turn of it. */
+ {
+  long end = now_ms() + LOOP_TURN_MS;
+
+  while (now_ms() < end && hover.n == 0)
+   wpe_fd_poll(LOOP_SLICE_MS);
+ }
  check(hover.n == 1 && hover.how[0] == E_D_REQ_GONE,
        "at the failed write the hover is told the server is gone");
  check(def.n == 0, "the refused definition is not also told");
@@ -1323,6 +1358,38 @@ static void test_a_queued_write_that_fails_tells_the_request_out(void)
  e_lsp_close(s);
 }
 
+/* The server answers the request out and closes its input while a big text
+   still waits in the queue: the loop flushes the writers before it reads, so
+   the queue fails first; the answer already in the pipe is read before the
+   input is called lost, and the request is DONE, not told the server is gone. */
+static void test_a_right_answer_in_the_pipe_is_not_lost_with_the_queue(void)
+{
+ e_lsp_session *s = open_fake(FAKE_ANSWER_CLOSE);
+ told hover;
+ char *big;
+
+ memset(&hover, 0, sizeof hover);
+ check(s != NULL, "the session starts on the stand-in");
+ if (!s)
+  return;
+ check(e_lsp_hover_async(s, ASKED_FILE, 1, COL(1), told_text, &hover) == E_D_SEND_OK,
+       "the hover goes out");
+ big = malloc(BIG_TEXT_BYTES + 1);
+ memset(big, 'x', BIG_TEXT_BYTES);
+ big[BIG_TEXT_BYTES] = '\0';
+ e_lsp_did_open(s, ASKED_FILE, big);
+ free(big);
+ {
+  long end = now_ms() + LOOP_TURN_MS * 3;
+
+  while (now_ms() < end && hover.n == 0)
+   wpe_fd_poll(LOOP_SLICE_MS);
+ }
+ check(hover.n == 1 && hover.how[0] == E_D_REQ_DONE,
+       "the answer already in the pipe reaches its owner as an answer");
+ e_lsp_close(s);
+}
+
 /* The server exits and a process it left behind keeps its output open: no end
    of file comes, and the request out is told at once all the same. */
 static void test_a_server_that_exits_with_its_output_held_tells_the_request(void)
@@ -1423,6 +1490,7 @@ int main(int argc, char **argv)
  RUN(test_a_server_that_did_not_ask_for_saves_is_sent_none);
  RUN(test_a_path_too_long_to_name_is_not_sent_cut_short);
  RUN(test_a_document_left_behind_is_closed_to_the_server);
+ RUN(test_a_right_answer_in_the_pipe_is_not_lost_with_the_queue);
  RUN(test_a_queued_write_that_fails_tells_the_request_out);
  RUN(test_a_server_that_exits_with_its_output_held_tells_the_request);
  RUN(test_a_closed_output_held_open_is_let_go);
