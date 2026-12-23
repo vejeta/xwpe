@@ -1628,7 +1628,7 @@ int wpe_fileop_rename_noreplace(const char *src, const char *dst, WpeFileOpOutco
    it sits (source or destination) and whenever it appears, is a name:
    copied, moved, linked or removed as a name, never entered and never
    written through.  The paths of a walk are words, for the progress line
-   and the sentence (tests/check-write-owner.sh, rule 11). */
+   and the sentence (tests/check-write-owner.sh keeps them so). */
 
 typedef struct {
  const WpeFileOpPolicy *p;

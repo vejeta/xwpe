@@ -5,7 +5,7 @@
    relative and never the folder the editor was started in, which may belong
    to a repository the user only cloned.  Every other file asks here instead
    of reading HOME, XDG_STATE_HOME or XDG_CONFIG_HOME itself
-   (tests/check-write-owner.sh, rule 25).
+   (tests/check-write-owner.sh keeps it so).
 
    Plain C: <stddef.h> and we_path.h only, so a unit test links it with
    we_path.c and nothing of the editor. */

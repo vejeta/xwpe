@@ -5,7 +5,7 @@
  * the assistant runs in a sandbox must not leave code there for the git the
  * user runs later, so the sandbox has to know every place git would look.
  * This is the one enumerator of them, and the one file that spells git's own
- * names (tests/check-contain-sites.sh, rule 13); the sandbox's owner asks here
+ * names (tests/check-contain-sites.sh keeps it so); the sandbox's owner asks here
  * and never spells them.
  *
  * An entry is what git would take for a repository:

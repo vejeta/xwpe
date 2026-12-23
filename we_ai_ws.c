@@ -6667,7 +6667,7 @@ static void ws_hook_trust_old(WsStage *stage, WsHookRun *r)
  * The letter is kept only to be judged against the disk; no mode, id or flag of the room is kept.  Every
  * other fact (the old side, the mode the commit gives, whether the file may be written) is the editor's
  * own; the room's modes can only make the editor refuse (a link, a changed mode).  No other
- * function reads the answers (check-contain-sites.sh, rule 49).
+ * function reads the answers (check-contain-sites.sh keeps it so).
  */
 static int ws_hook_room_changes(WsHookRun *r)
 {

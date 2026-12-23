@@ -2222,6 +2222,11 @@ TESTS += tests/check-c-test-tmp.sh
 # a row that reads the file (text() / disk()) after a bare save key.
 TESTS += tests/check-saved-text.sh
 
+# A comment of the editor's C sources says what the user gets, in words:
+# tests/check-comment-refs.sh fails on a comment that names a finding number,
+# a design or review file, a workflow document or a fitness script's rule.
+TESTS += tests/check-comment-refs.sh
+
 # The host tools the rows need and where the Linux job gets each:
 # tests/ci-tools.txt is the one record.  tests/check-ci-tools.sh fails when a
 # tool a manifest row declares has no line there, when an installed tool's
@@ -2877,6 +2882,8 @@ EXTRA_DIST = \
   tests/check_test_tmp.py \
   tests/check-saved-text.sh \
   tests/check_saved_text.py \
+  tests/check-comment-refs.sh \
+  tests/check_comment_refs.py \
   tests/check-ci-tools.sh \
   tests/check_ci_tools.py \
   tests/ci-tools.txt \

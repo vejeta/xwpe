@@ -18283,7 +18283,7 @@ static void e_d_pdb_capture_before_interrupt(E_D_PDB_RUN *r)
  * @handler: the index of pdb's SIGINT handler in the stack read.
  *
  * With a breakpoint set, pdb's interrupt stops inside bdb.py, where a
- * continue only ends pdb's own step and leaves the script stopped (F251);
+ * continue only ends pdb's own step and leaves the script stopped;
  * "return" leaves those frames one by one, up to the bound Pause uses.
  * Return: 1 when "return" is to be sent.
  */
@@ -26462,7 +26462,7 @@ static const E_D_STEP e_d_pdb_sync_steps[] =
 /**
  * e_d_gp_sync_leave - The interrupt's stop is still in pdb's own code:
  * "return" out of it, the run going on, and the stop that follows is the
- * interrupt's still (F251).
+ * interrupt's still.
  */
 static void e_d_gp_sync_leave(void)
 {
