@@ -174,6 +174,27 @@ def test_a_delete_over_a_line_break_only_gives_both_lines_back(tmp_path, act):
 
 
 # @scenario SC-edit-model-26
+def test_a_copy_through_a_wrapped_line_keeps_the_breakpoint_of_the_line_it_lands_on(tmp_path):
+    """Max. Columns 10, two empty lines, two lines of two rows each, a breakpoint on
+    each line: the block from the middle of the first wrapped line to the end of
+    the first row of the second is copied to the start of the first empty line.
+    That line is now joined to the end of the copy, and it, the other empty
+    line and the two wrapped lines keep their breakpoints."""
+    rc = "[General]\nMaxColumn : 10\nTab : 8\n"
+    text = "\n\n" + "A" * 20 + "\n" + "B" * 20 + "\n"
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc=rc) as s:
+        _send(s, "file_start", "toggle_breakpoint", "down", "toggle_breakpoint", "down", "toggle_breakpoint")
+        _send(s, "down", "down", "toggle_breakpoint")
+        assert sorted(s.last.win.brp) == [0, 1, 2, 4], s.last.win.brp
+        _send(s, "file_start", "down", "down", *(["right"] * 5), "block_begin", "down", "down",
+              *(["right"] * 4), "block_end")
+        _send(s, "file_start", "block_copy")
+        assert sorted(s.last.win.brp) == [2, 3, 4, 6], "the margin after the copy: %s" % sorted(s.last.win.brp)
+        _send(s, "undo")
+        assert sorted(s.last.win.brp) == [0, 1, 2, 4]
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("act", ["edit_cut", "block_delete"])
 def test_a_cut_through_a_wrapped_line_keeps_the_breakpoints_of_the_lines_below(tmp_path, act):
     """Max. Columns 20, "line b", a line of 50 letters (three rows), "line b",

@@ -5561,6 +5561,43 @@ static void buffer_txn_commit_one(WpeBufferTxn *t, WpeBufferTxnSplice *sp)
  src->brk_out = NULL;
 }
 
+/* The row below item @i's span, which the item's commit took the breakpoint
+   off because it stood behind a soft row for the moment, begins a line again
+   once the items after it have made their splices: its breakpoint is given
+   back, and the record no longer names it.  Whether a row begins a line is a
+   question for the rows the whole change leaves, not for the half of it that
+   is made so far, and within a change a splice only moves breakpoints. */
+static void buffer_txn_below_given_back(WpeBufferTxn *t, int i)
+{
+ WpeBufferTxnSplice *sp = &t->sp[i], *later;
+ BUFFER *b = sp->b;
+ Undo *rec = sp->linked;
+ int *brp = buffer_brp(b);
+ int r = sp->y + (sp->m.need_canon ? 1 : sp->n_ins), j, k;
+
+ if (rec == NULL || brp == NULL)
+  return;
+ for (k = 0; k < rec->nbrk && rec->brk[k] != sp->n_del; k++)
+  ;
+ if (k == rec->nbrk)
+  return;                      /* the row below was not named: it kept its breakpoint */
+ for (j = i + 1; j < t->nsp; j++)
+ {
+  later = &t->sp[j];
+  if (later->b != b)
+   continue;
+  if (r >= later->y + later->n_del)
+   r += (later->m.need_canon ? 1 : later->n_ins) - later->n_del;
+  else if (r >= later->y + (later->n_del < later->n_ins ? later->n_del : later->n_ins))
+   return;                     /* a later item took that row out; one it only changed stays */
+ }
+ if (r <= 0 || r >= b->mxlines || !buffer_row_ends_line(&b->bf[r - 1]) || brp_has(brp, r))
+  return;
+ brp[++brp[0]] = r;           /* the record keeps naming it: Ctrl-U puts it on the row it stood on */
+ if (buffer_keeps_history(b))
+  wpe_buffer_lines_moved(b, r, 1, 1, 0, NULL, 0, &r, 1);
+}
+
 /**
  * e_buffer_txn_commit - Make the change: every item, in order, or none.
  *
@@ -5583,7 +5620,14 @@ int e_buffer_txn_commit(WpeBufferTxn *t)
   return(t->refused);
  }
  for (i = 0; i < t->nsp; i++)
+ {
+  int recorded = (t->sp[i].kind == E_BUFFER_ITEM_SPLICE && !t->sp[i].detach && t->sp[i].m.rec != NULL);
+
   buffer_txn_commit_one(t, &t->sp[i]);
+  t->sp[i].linked = recorded ? t->sp[i].b->ud : NULL;
+ }
+ for (i = 0; i < t->nsp; i++)
+  buffer_txn_below_given_back(t, i);
  buffer_txn_release(t);
  t->rec = NULL;
  return(E_BUFFER_OK);

@@ -300,6 +300,7 @@ typedef struct {
                          row in */
  WpeBufferTxnSpan before; /* what the items of its buffer before it tell the view */
  int prev;                /* the item of its buffer before it, or -1 */
+ Undo *linked;            /* the record it left on the Undo list when it was committed, or NULL */
 } WpeBufferTxnSplice;
 
 /* A buffer a transaction changes: its line count as the items so far leave
