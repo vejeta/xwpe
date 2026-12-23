@@ -47,6 +47,7 @@ import sys
 import tempfile
 
 import engine_guard
+import procinfo
 import host_git
 
 # This module imports neither pytest at its top nor contain_support nor
@@ -765,14 +766,10 @@ def _ask_file_holders():
 
 def _ask_read_count():
     """`yes` when the host keeps a count of the read calls a process makes
-    (Linux /proc/<pid>/io); macOS and the BSDs keep none."""
-    try:
-        with open(os.path.join(PROC_ROOT, "self", "io")) as f:
-            if any(line.startswith("syscr:") for line in f):
-                return YES
-    except OSError:
-        pass
-    return "no count of read calls in %s/self/io" % PROC_ROOT
+    (Linux does); macOS and the BSDs keep none.  The process owner knows."""
+    if procinfo.reads_made(os.getpid()) is not None:
+        return YES
+    return "this host keeps no count of the read calls of a process"
 
 
 MOUNT_PROGRAMS = ("/usr/bin/mount", "/bin/mount")
@@ -1210,7 +1207,7 @@ FACTS = collections.OrderedDict([
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
     ("make-names-its-line", Fact(_ask_make_names_its_line, "make names the makefile's line of a failed recipe")),
     ("file-holders", Fact(_ask_file_holders, "the host can say which processes hold a file open (procfs or lsof)")),
-    ("read-count", Fact(_ask_read_count, "the host counts the read calls a process makes (/proc/<pid>/io)")),
+    ("read-count", Fact(_ask_read_count, "the host counts the read calls a process makes")),
     ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
     ("resolver", Fact(_ask_resolver, "the shape of the resolver file")),
     ("git-guessed-identity", Fact(_ask_git_guessed_identity, "git invents an identity for a bare account")),
