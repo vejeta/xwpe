@@ -355,15 +355,30 @@ def test_a_search_inside_the_workspace_with_no_link_says_nothing_about_links(tmp
 
 # @scenario SC-ai-agent-82
 @pytest.mark.parametrize("tool,arg", [("list_dir", "."), ("grep", "INSIDE-TEXT"), ("glob", "*.txt")])
-def test_a_search_that_starts_above_the_workspace_asks(tmp_path, tool, arg):
+def test_a_search_stays_in_the_workspace_below_the_editors_folder(tmp_path, tool, arg):
     """The editor was started in a parent folder of the file it edits: the
-    workspace is the file's folder, so a search from the working directory
-    would read beyond it."""
+    workspace is the file's folder and a search begins there, so it reads
+    nothing of the parent and has nothing to ask."""
+    tree = Tree(tmp_path)
+    (tree.ws / "sub").mkdir()
+    (tree.ws / "sub" / "deep.txt").write_text("INSIDE-TEXT deep\n")
+    server, boxes, screen, trace, results = _agent_run(
+        tree, ["TOOL %s %s" % (tool, arg)], "auto", [], filename="sub/t.c")
+    assert not boxes, "%s inside the workspace asked:\n%s" % (tool, boxes[0])
+    assert "deep.txt" in results[-1], results
+    assert "in.txt" not in results[-1], "%s read the folder above:\n%s" % (tool, results)
+
+
+# @scenario SC-ai-agent-82
+@pytest.mark.parametrize("call", ["list_dir ..", "grep_in .. INSIDE-TEXT"])
+def test_a_search_that_names_the_folder_above_the_workspace_asks(tmp_path, call):
+    """The same start, and the model names the parent folder: that is beyond
+    the workspace, though the editor itself was started there."""
     tree = Tree(tmp_path)
     (tree.ws / "sub").mkdir()
     server, boxes, screen, trace, results = _agent_run(
-        tree, ["TOOL %s %s" % (tool, arg)], "auto", ["n"], filename="sub/t.c")
-    assert boxes, "%s from a folder above the workspace did not ask:\n%s" % (tool, screen)
+        tree, ["TOOL " + call], "auto", ["n"], filename="sub/t.c")
+    assert boxes, "%s did not ask:\n%s" % (call, screen)
     assert DENIED_RESULT in results[-1], results
 
 
