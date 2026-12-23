@@ -52,6 +52,10 @@ static void test_the_gate_ends_what_widens_and_ignores_what_it_does_not_know(voi
 	chk("the sentence names it", strstr(why, "MCP server (evil)") != NULL, 1);
 	chk("and says what to do", strstr(why, "Remove it from those settings") != NULL, 1);
 	chk("a plug-in is told", judge(INIT_HEAD "\"plugins\":[{\"name\":\"p\",\"path\":\"/x\"}]}", why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("a server does not excuse a looser mode", judge(INIT_HEAD "\"mcp_servers\":[\"s\"],\"permissionMode\":\"acceptEdits\"}", why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("nor a refused tool", judge(INIT_HEAD "\"mcp_servers\":[\"s\"],\"tools\":[\"WebFetch\"]}", why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("a server, a plug-in and a hook are all named", judge(INIT_HEAD "\"mcp_servers\":[\"s\"],\"plugins\":[\"p\"],\"hooks\":[\"h\"]}", why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("the sentence names every kind", strstr(why, "an MCP server, a plug-in and a hook") != NULL, 1);
 	chk("a hook is told", judge(INIT_HEAD "\"hooks\":{\"PreToolUse\":[\"x\"]}}", why, sizeof why), WPE_HOST_INIT_NOTE);
 	chk("a tool the editor refused ends the start", judge(INIT_HEAD "\"tools\":[\"Read\",\"WebFetch\"]}", why, sizeof why), WPE_HOST_INIT_REFUSED);
 	chk("the sentence names the tool", strstr(why, "WebFetch") != NULL, 1);

@@ -107,6 +107,30 @@ static void init_refused_tool(struct json_object *tools, const char *const *refu
 	}
 }
 
+/**
+ * init_own_settings - Tell, in one sentence, which of an MCP server, a plug-in and a hook the engine started with.
+ * The engine reads the user's own settings, so these are the user's own: told, never refused.
+ * Return: WPE_HOST_INIT_NOTE with @why, or WPE_HOST_INIT_OK when there is none.
+ */
+static int init_own_settings(struct json_object *o, char *why, size_t n)
+{
+	char what[96], name[INIT_NAME_SHOWN_MAX + 1];
+	int mcp = init_count(init_get(o, "mcp_servers")) > 0, plug = init_count(init_get(o, "plugins")) > 0;
+	int hook = init_count(init_get(o, "hooks")) > 0;
+
+	if (!mcp && !plug && !hook)
+		return WPE_HOST_INIT_OK;
+	name[0] = '\0';
+	if (mcp)
+		init_first_name(init_get(o, "mcp_servers"), name, sizeof name);
+	else if (plug)
+		init_first_name(init_get(o, "plugins"), name, sizeof name);
+	(void)snprintf(what, sizeof what, "%s%s%s%s%s", mcp ? "an MCP server" : "", mcp && plug ? ", " : "",
+	               plug ? "a plug-in" : "", (mcp || plug) && hook ? " and " : "", hook ? "a hook" : "");
+	init_note(why, n, what, name);
+	return WPE_HOST_INIT_NOTE;
+}
+
 int wpe_host_init_gate(struct json_object *o, const WpeHostInitAsk *ask, char *why, size_t n)
 {
 	struct json_object *type = init_get(o, "type"), *sub = init_get(o, "subtype"), *mode;
@@ -117,22 +141,7 @@ int wpe_host_init_gate(struct json_object *o, const WpeHostInitAsk *ask, char *w
 	if (!type || !sub || !json_object_is_type(type, json_type_string) || !json_object_is_type(sub, json_type_string)
 	    || strcmp(json_object_get_string(type), "system") != 0 || strcmp(json_object_get_string(sub), "init") != 0)
 		return WPE_HOST_INIT_NOT_INIT;
-	/* The engine reads the user's own settings, so a server, plug-in or hook there is the user's own and is told,
-	   not refused; the session ends only for what the editor itself refused (below). */
-	if (init_count(init_get(o, "mcp_servers")) > 0) {
-		init_first_name(init_get(o, "mcp_servers"), name, sizeof name);
-		init_note(why, n, "an MCP server", name);
-		return WPE_HOST_INIT_NOTE;
-	}
-	if (init_count(init_get(o, "plugins")) > 0) {
-		init_first_name(init_get(o, "plugins"), name, sizeof name);
-		init_note(why, n, "a plug-in", name);
-		return WPE_HOST_INIT_NOTE;
-	}
-	if (init_count(init_get(o, "hooks")) > 0) {
-		init_note(why, n, "a hook", "");
-		return WPE_HOST_INIT_NOTE;
-	}
+	/* What the editor refused comes first: a server of the user's own settings does not excuse a looser mode. */
 	init_refused_tool(init_get(o, "tools"), ask ? ask->refused_tools : NULL, name, sizeof name);
 	if (name[0]) {
 		init_say(why, n, "a tool the editor refused", name);
@@ -145,5 +154,5 @@ int wpe_host_init_gate(struct json_object *o, const WpeHostInitAsk *ask, char *w
 		init_say(why, n, "a looser permission mode", name);
 		return WPE_HOST_INIT_REFUSED;
 	}
-	return WPE_HOST_INIT_OK;
+	return init_own_settings(o, why, n);
 }
