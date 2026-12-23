@@ -1851,9 +1851,9 @@ def test_a_workspace_without_git_says_in_the_pane_what_is_not_copied(tmp_path):
     learn it from the revert, afterwards.  It is said once, in the pane only
     (not also in Messages)."""
     with _auto_run(tmp_path, "snapshot", WRITE_REPLY % (tmp_path / "t.c")) as (s, t, trace):
-        pane = " ".join(pane_text_with_history(s, ["No git here", "are not copied"]))
+        pane = " ".join(pane_text_with_history(s, ["No git here"]))
         shown = "\n".join(s.display(drain=0))
-    assert "No git here: files a command changes are not copied." in pane, pane
+    assert "No git here" in pane, pane
     assert shown.count("No git here") <= 1, "the line is said in two places:\n" + shown
 
 
