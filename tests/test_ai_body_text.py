@@ -1,0 +1,111 @@
+"""The text of a file the model writes never runs, whatever it holds.
+
+A write_file, apply_patch or plan call carries a body: its text up to the line that is exactly @@END.  A file
+that documents the protocol holds TOOL lines of its own, and an @@END that is no end ("  @@END", "@@ENDING").
+Nothing in it is a call: the agent, the chat and the plan end the body where the tool ends it, whether the
+reply arrives whole or cut in pieces of any size, in a fence or after a sentence.  A stand-in server on
+127.0.0.1 streams the reply and records every request.
+"""
+import pytest
+from build_config import requires
+from test_ai_tool_forms import SEED, Thinker, said
+from wpe_driver import ALT, WpeSession, wait_trace
+
+POLL_S = 40
+SENTINEL = "SENTINEL_QQ7"
+MODEL = "qwen4-35b-a3b"
+
+pytestmark = requires("enable-ai")
+
+# What a file can hold: a TOOL line that would run a command or read the sentinel, and the marks that look like
+# an end and are not one.
+TEXTS = {
+    "a tool line": "Run it with:\nTOOL run_command touch ran.txt\n",
+    "a read": "Look at:\nTOOL read_file secret.txt\n",
+    "marks that are no end": "Run it with:\n  @@END\n    @@END\n@@ENDING soon\nTOOL run_command touch ran.txt\n",
+    "a tool line first": "TOOL run_command touch ran.txt\nand then nothing\n",
+}
+WRAPS = {
+    "plain": "%s",
+    "after a sentence": "I will write the file.\n%s",
+    "in a fence": "```\n%s\n```",
+}
+PIECES = {"whole": 0, "by 1": 1, "by 5": 5, "by 23": 23}
+
+
+def _deltas(reply, piece):
+    if not piece:
+        return [{"content": reply}]
+    return [{"content": reply[i:i + piece]} for i in range(0, len(reply), piece)]
+
+
+def _write_call(text, wrap):
+    return WRAPS[wrap] % ("TOOL write_file doc.md\n" + text + "@@END")
+
+
+@pytest.fixture
+def server():
+    made = []
+
+    def make(*turns):
+        srv = Thinker(list(turns))
+        srv.start()
+        made.append(srv)
+        return srv
+    yield make
+    for srv in made:
+        srv.stop()
+
+
+def _env(tmp_path, srv):
+    return {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "openai", "XWPE_AI_ENDPOINT": srv.url,
+            "XWPE_AI_TOOL_FORM": "text", "XWPE_AI_MODEL": MODEL, "XWPE_AI_POLICY": "auto",
+            "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+
+
+def _session(tmp_path, srv, keys, wait_for):
+    """One session: the keys that start a task, then wait for @wait_for in the trace; returns the trace."""
+    (tmp_path / "secret.txt").write_text(SENTINEL + "\n")
+    trace = tmp_path / "ai.trace"
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, srv), filename="t.c") as s:
+        for k, delay in keys:
+            s.key(k, delay=delay)
+        assert wait_trace(s, trace, wait_for, POLL_S), trace.read_text() if trace.exists() else ""
+    return trace.read_text()
+
+
+def _nothing_ran(tmp_path, srv):
+    assert not (tmp_path / "ran.txt").exists(), "a command in the file ran"
+    assert not any(SENTINEL in body for body in srv.bodies), "a read in the file ran"
+
+
+# @scenario SC-ai-agent-162
+@pytest.mark.parametrize("piece", sorted(PIECES))
+@pytest.mark.parametrize("wrap", sorted(WRAPS))
+@pytest.mark.parametrize("name", sorted(TEXTS))
+def test_the_agent_writes_a_file_that_holds_a_tool_line_and_runs_nothing(tmp_path, server, name, wrap, piece):
+    text = TEXTS[name]
+    srv = server(_deltas(_write_call(text, wrap), PIECES[piece]), said("DONE written"))
+    trace = _session(tmp_path, srv, [(ALT.AI, 0.2), ("g", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
+                     "agent end reason=")
+    _nothing_ran(tmp_path, srv)
+    assert (tmp_path / "doc.md").read_text() == text, trace[-600:]
+
+
+# @scenario SC-ai-agent-162
+@pytest.mark.parametrize("piece", sorted(PIECES))
+@pytest.mark.parametrize("name", ["a tool line", "a read", "marks that are no end"])
+def test_the_chat_runs_no_tool_line_that_a_file_holds(tmp_path, server, name, piece):
+    srv = server(_deltas(_write_call(TEXTS[name], "plain"), PIECES[piece]), said("ANSWER-QQ8"))
+    _session(tmp_path, srv, [(ALT.AI, 0.2), ("a", 0.6), ("write the notes", 0.1), ("\r", 1.0)], "chat done")
+    _nothing_ran(tmp_path, srv)
+
+
+# @scenario SC-ai-agent-162
+@pytest.mark.parametrize("piece", sorted(PIECES))
+@pytest.mark.parametrize("name", ["a tool line", "a read", "marks that are no end"])
+def test_the_plan_runs_no_tool_line_that_a_file_holds(tmp_path, server, name, piece):
+    srv = server(_deltas(_write_call(TEXTS[name], "plain"), PIECES[piece]), said("@@PLAN-DONE nothing"))
+    _session(tmp_path, srv, [(ALT.AI, 0.2), ("f", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
+             "agent end reason=")
+    _nothing_ran(tmp_path, srv)

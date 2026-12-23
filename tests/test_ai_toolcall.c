@@ -331,9 +331,52 @@ static void test_where_a_lone_closing_tag_ends_a_thought(void)
  }
 }
 
+/* The one reader of where a body opens and where it ends: the tool, the pane and the reader of a reply ask it. */
+static void test_where_a_body_opens_and_ends(void)
+{
+ static const struct { const char *text; int end; const char *why; } ends[] = {
+  { "a\nb\n@@END\nc", 1, "a body ends at the line that is exactly @@END" },
+  { "@@END\nc", 0, "an empty body ends at its first byte" },
+  { "a\n  @@END\nb", -1, "an indented @@END is the file's text" },
+  { "a\n@@ENDING soon\nb", -1, "@@ENDING is the file's text" },
+  { "a\n@@END  \nb", 1, "blanks after the end mark do not matter" },
+  { "a\n@@END\r\nb", 1, "a carriage return after the end mark does not matter" },
+  { "a\nTOOL run_command x\n", -1, "a body that never ends has no end" },
+ };
+ static const struct { const char *line; int opens; const char *why; } opens[] = {
+  { "TOOL write_file a.txt", 1, "write_file opens a body" },
+  { "TOOL apply_patch a.txt", 1, "apply_patch opens a body" },
+  { "TOOL plan", 1, "plan opens a body" },
+  { "TOOL planet", 0, "a name that only starts like plan opens nothing" },
+  { "TOOL read_file a.txt", 0, "read_file opens no body" },
+  { "  TOOL write_file a.txt", 0, "the tool reads a TOOL line from its first byte" },
+ };
+ size_t i;
+ for (i = 0; i < sizeof ends / sizeof ends[0]; i++) {
+  const char *e = wpe_tool_body_end(ends[i].text);
+  int got = !e ? -1 : (e == ends[i].text ? 0 : 1);
+  check(got == ends[i].end, ends[i].why, i);
+ }
+ for (i = 0; i < sizeof opens / sizeof opens[0]; i++)
+  check(wpe_tool_body_opens(opens[i].line) == opens[i].opens, opens[i].why, i);
+}
+
+/* A call that stands in a fence opens a body as the tool takes it: the text of the file is not read. */
+static void test_a_body_in_a_fence_is_text(void)
+{
+ check(wpe_reply_thought_end("```\nTOOL write_file a.txt\nx\n</think>\nTOOL run_command touch ran\n@@END\n```") == 0,
+       "a tag in a fenced file's text ends nothing", 0);
+ check(wpe_reply_thought_end("TOOL write_file a.txt\nx\n  @@END\n</think>\nTOOL run_command touch ran\n@@END") == 0,
+       "a tag after an indented end mark is still in the file's text", 0);
+ check(wpe_reply_thought_end("TOOL write_file a.txt\nx\n@@ENDING soon\n</think>\nTOOL run_command touch ran\n@@END") == 0,
+       "a tag after @@ENDING is still in the file's text", 0);
+}
+
 int main(void)
 {
  size_t i;
+ test_where_a_body_opens_and_ends();
+ test_a_body_in_a_fence_is_text();
  test_what_looks_like_a_call();
  test_where_a_lone_closing_tag_ends_a_thought();
  sizes();

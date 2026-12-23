@@ -5438,10 +5438,6 @@ static const char *ai_scan_tool_line(const char *reply)
 #define AI_TOOL_ERROR_HEAD_LEN (sizeof AI_TOOL_ERROR_HEAD - 1)
 /* What the model reads for a tool name it made up. */
 #define AI_TOOL_UNKNOWN_RESULT "(unknown tool)"
-/* The line that closes a tool body (a write, a patch, a plan), and the same
-   marker at the body's start. */
-#define AI_TOOL_BODY_END_LINE "\n@@END"
-#define AI_TOOL_BODY_END_WORD "@@END"
 
 /**
  * ai_tool_is_shell_readonly - Is this tool one of the read-only shell tools?
@@ -19630,8 +19626,7 @@ static void ai_todo_add(const char *p, int len)
  */
 static const char *ai_tool_body_end(const char *body)
 {
- if (!strncmp(body, AI_TOOL_BODY_END_WORD, strlen(AI_TOOL_BODY_END_WORD))) return body;
- return strstr(body, AI_TOOL_BODY_END_LINE);
+ return wpe_tool_body_end(body);
 }
 
 /**
@@ -20472,13 +20467,10 @@ static char *ai_tool_body_content(const char *firstnl)
  const char *endm;
  size_t len;
  char *content;
- if (!strncmp(body, AI_TOOL_BODY_END_WORD, strlen(AI_TOOL_BODY_END_WORD)))
-  len = 0;
- else {
-  endm = strstr(body, AI_TOOL_BODY_END_LINE);
-  if (endm) len = (size_t)(endm + 1 - body);       /* through the final newline */
-  else len = strlen(body);
- }
+ endm = wpe_tool_body_end(body);
+ if (endm == body) len = 0;
+ else if (endm) len = (size_t)(endm + 1 - body);    /* through the final newline */
+ else len = strlen(body);
  content = malloc(len + 1);
  if (!content) return NULL;
  memcpy(content, body, len);
@@ -23911,8 +23903,7 @@ static int ai_plan_parse(const char *reply, ai_proposal *props, int *np)
   else if (!strncmp(p, "PROPOSE ", 8) && *np < AI_PLAN_MAX) {
    const char *body, *endm;
    body = nl ? nl + 1 : p + l;
-   endm = strstr(body, "\n@@END");
-   if (!endm && !strncmp(body, "@@END", 5)) endm = body;
+   endm = wpe_tool_body_end(body);
    {
     size_t cl = endm ? (size_t)(endm - body) : strlen(body);
     props[*np].path = ai_plan_path_of_line(p, l);

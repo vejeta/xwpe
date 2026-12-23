@@ -108,6 +108,22 @@ size_t wpe_toolwire_tools_bytes(void);
 int wpe_tool_line_at(const char *at);
 
 /**
+ * wpe_tool_body_opens - Does the TOOL line at @at open a body (write_file, apply_patch or plan)?
+ * Return: 1 when it does.
+ */
+int wpe_tool_body_opens(const char *at);
+
+/**
+ * wpe_tool_body_end - Where the text of a tool body ends: its @@END line, and only a line that is exactly that.
+ * @body: the text after the TOOL line.  The one reader of the end: the tool that takes the text, the reader
+ * that judges the reply and the pane that shows it end a body at the same line ("  @@END" and "@@ENDING
+ * soon" are the file's own text).
+ * Return: @body itself when it opens with the line (an empty body), the newline before the line otherwise,
+ * NULL when the body never ends.
+ */
+const char *wpe_tool_body_end(const char *body);
+
+/**
  * wpe_tool_line_take - Take the tool line that starts at @at, whole.
  * The user's command, path, pattern, URL or query then reaches its tool
  * exactly as the model wrote it.  A line over WPE_TOOL_LINE_MAX is not

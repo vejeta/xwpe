@@ -3601,6 +3601,7 @@ EXTRA_DIST = \
   tests/test_ai_tool_children.py \
   tests/test_ai_tool_feedback.py \
   tests/test_ai_tool_forms.py \
+  tests/test_ai_body_text.py \
   tests/test_ai_native_tools.py \
   tests/test_ai_write_box_title.py \
   tests/test_ai_notice_before_running.py \

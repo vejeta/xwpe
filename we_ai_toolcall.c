@@ -69,6 +69,41 @@ int wpe_tool_line_at(const char *at)
  return !strncmp(at, WPE_TOOL_MARKER, WPE_TOOL_MARKER_LEN);
 }
 
+#define TC_END_MARK        "@@END"  /* the line that ends the body of a write_file, apply_patch or plan */
+
+/** tc_names - Does the TOOL line at @at name the tool @word (the whole word)? */
+static int tc_names(const char *at, const char *word)
+{
+ size_t n = strlen(word);
+ const char *name = at + WPE_TOOL_MARKER_LEN;
+ return !strncmp(name, word, n) && (name[n] == ' ' || name[n] == '\t' || name[n] == '\r' || name[n] == '\n' ||
+                                    name[n] == '\0' || name[n] == ':');
+}
+
+int wpe_tool_body_opens(const char *at)
+{
+ return wpe_tool_line_at(at) && (tc_names(at, "write_file") || tc_names(at, "apply_patch") || tc_names(at, "plan"));
+}
+
+/** tc_end_line_at - Is the line at @at exactly the end mark, with at most blanks after it? */
+static int tc_end_line_at(const char *at)
+{
+ size_t n = strlen(TC_END_MARK);
+ if (strncmp(at, TC_END_MARK, n)) return 0;
+ at += n;
+ while (*at == ' ' || *at == '\t' || *at == '\r') at++;
+ return !*at || *at == '\n';
+}
+
+const char *wpe_tool_body_end(const char *body)
+{
+ const char *nl;
+ if (tc_end_line_at(body)) return body;
+ for (nl = strchr(body, '\n'); nl; nl = strchr(nl + 1, '\n'))
+  if (tc_end_line_at(nl + 1)) return nl;
+ return NULL;
+}
+
 /* The tags of the forms a model writes a call in, other than ours (a line opens with one, in any letter
    case).  Used only to ask again, never to run anything. */
 static const char *const tc_call_tags[] = {
@@ -79,7 +114,6 @@ static const char *const tc_call_tags[] = {
 #define TC_FENCE_MIN     3
 #define TC_INDENT_CODE   4        /* a line indented by this many blanks is code */
 #define TC_JSON_SPAN     2000     /* how far into a reply a JSON call is read for its two fields */
-#define TC_END_MARK      "@@END"  /* the line that ends the body of a write_file, apply_patch or plan */
 #define TC_CAPITAL_TOOL  "TOOL"   /* the word that opens a call, in capitals */
 
 /**
@@ -283,24 +317,39 @@ static int tc_line_quoted(struct tc_lines *s, const char *line, const char **tex
 
 /**
  * tc_body_line - Track the body of a call: is this line inside the text of a write_file, apply_patch or plan?
- * @s: the reading; @text: the line's text.  Return: 1 when the line is a part of a body (or opens or ends one).
+ * @s: the reading; @line: the line, from its first byte, as the tool reads it.  Return: 1 when the line is a
+ * part of a body (or opens or ends one).
  *
- * A body is text for the tool, up to the line that is @@END: nothing in it is the reply's own words, so a
- * closing tag there is written into the file whole.
+ * A body is text for the tool, up to the line that is exactly @@END (wpe_tool_body_end's rule): nothing in it is
+ * the reply's own words, so a closing tag or a TOOL line there is written into the file whole.  A call that
+ * stands in a fence opens a body as well, because the tool takes it so.
  */
-static int tc_body_line(struct tc_lines *s, const char *text)
+static int tc_body_line(struct tc_lines *s, const char *line)
 {
  if (s->in_body) {
-  if (!strncmp(text, TC_END_MARK, strlen(TC_END_MARK))) s->in_body = 0;
+  if (tc_end_line_at(line)) s->in_body = 0;
   return 1;
  }
- if (wpe_tool_line_at(text) && (!strncmp(text + WPE_TOOL_MARKER_LEN, "write_file", 10) ||
-                                !strncmp(text + WPE_TOOL_MARKER_LEN, "apply_patch", 11) ||
-                                !strncmp(text + WPE_TOOL_MARKER_LEN, "plan", 4))) {
+ if (wpe_tool_body_opens(line)) {
   s->in_body = 1;
   return 1;
  }
  return 0;
+}
+
+/**
+ * tc_line_unquoted - Judge one line of a reply: 0 when it is the reply's own words, 1 when it is not
+ * (quoted, or a part of a body).  @s learns the line, @text receives where its words start.
+ */
+static int tc_line_unquoted(struct tc_lines *s, const char *line, const char **text)
+{
+ int quoted;
+ if (s->in_body) {                      /* a body's lines are the file's: no fence or quote in them counts */
+  *text = line;
+  return tc_body_line(s, line) == 0;
+ }
+ quoted = tc_line_quoted(s, line, text);
+ return !(tc_body_line(s, line) || quoted);
 }
 
 /** tc_one_line - Is the reply a single line (blanks aside)? */
@@ -324,7 +373,7 @@ enum wpe_reply_form wpe_reply_form(const char *reply, wpe_tool_name_fn is_ours, 
  alone = tc_one_line(reply);
  tc_lines_start(&sc);
  for (line = reply; *line; line = tc_line_end(line)) {
-  if (tc_line_quoted(&sc, line, &text) || tc_body_line(&sc, text)) continue;
+  if (!tc_line_unquoted(&sc, line, &text)) continue;
   if (!strncmp(text, stop_word, stop_len)) break;          /* the answer's own line decides */
   if (wpe_tool_line_at(text)) continue;                    /* a TOOL line the caller reads (or refuses) itself */
   if (tc_line_is_call(text, alone, is_ours)) return WPE_REPLY_CALL_UNREADABLE;
@@ -340,7 +389,7 @@ size_t wpe_reply_thought_end(const char *reply)
  size_t i;
  tc_lines_start(&sc);
  for (line = reply; *line; line = tc_line_end(line)) {
-  if (tc_line_quoted(&sc, line, &text) || tc_body_line(&sc, text)) continue;
+  if (!tc_line_unquoted(&sc, line, &text)) continue;
   for (i = 0; i < sizeof closes / sizeof closes[0]; i++)
    if (tc_starts_ci(text, closes[i]) && tc_blank_text_line(text + strlen(closes[i])))
     return (size_t)(tc_line_end(line) - reply);            /* the first one only: any later is text */
