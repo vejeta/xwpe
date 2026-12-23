@@ -1546,6 +1546,15 @@ def pane_views(session):
             for m in PANE_VIEW_LINE.finditer(gui_owner.trace_text(session.ui_trace))]
 
 
+EDITOR_PAGE_LINE = re.compile(r"binding context=\S.* action=Page (?:up|down)")
+
+
+def pane_pages_by_editor(session):
+    """How many page keys the editor's own table took, by the session's own UI
+    trace: what moves a pane that holds a report and no conversation."""
+    return len(EDITOR_PAGE_LINE.findall(gui_owner.trace_text(session.ui_trace)))
+
+
 def pane_page_after(session, key, last_page, name=PANE_NAME):
     """The pane rows after ``key`` (PgUp or PgDn).  A session with a trace of
     its own waits for the pane's next `pane view` line, which the editor writes
@@ -1554,14 +1563,19 @@ def pane_page_after(session, key, last_page, name=PANE_NAME):
     ``last_page``, the end of the transcript or a repaint still to come on a
     loaded machine, the screen is read again without another key (which
     would move a second page and lose the one between); the end is believed
-    when it still shows the page it showed."""
+    when it still shows the page it showed.  So is a pane that holds a report
+    and no conversation: the editor's own paging moves it, and the trace names
+    that action (`action=Page`) in place of a view."""
     if getattr(session, "ui_trace_is_own", False) and session.ui_trace:
-        said = len(pane_views(session))
+        said, moved = len(pane_views(session)), pane_pages_by_editor(session)
         session.key(key, delay=0.0)
-        gui_owner.wait_for(lambda: len(pane_views(session)) > said,
+        gui_owner.wait_for(lambda: len(pane_views(session)) > said
+                           or pane_pages_by_editor(session) > moved,
                            "the pane to say where its view is", PANE_VIEW_WAIT_S)
-        return pane_rows_drawn(session, name)
-    session.key(key, delay=0.4)
+        if len(pane_views(session)) > said:
+            return pane_rows_drawn(session, name)
+    else:
+        session.key(key, delay=0.4)
     page = pane_rows_drawn(session, name)
     rereads = 1
     while page == last_page and rereads < PANE_TOP_CONFIRMATIONS:
