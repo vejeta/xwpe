@@ -2063,6 +2063,14 @@ static int e_paint_wait_input(int ms)
  return(poll(&p, 1, ms) > 0 && (p.revents & POLLIN));
 }
 
+/** e_paint_half_key_ms - How long a half arrived key may still take: see e_u_half_key_ms. */
+static int e_paint_half_key_ms(void)
+{
+ if (!e_u_half_key_ms)
+  return(0);
+ return((*e_u_half_key_ms)());
+}
+
 /** e_paint_key_hold - The window display's answer to "is this key still held?": see e_u_key_hold. */
 static unsigned long e_paint_key_hold(int key)
 {
@@ -2761,7 +2769,7 @@ void e_paint_desk_ready(void)
   e_paint_paste_back, e_paint_say_keys_lost, e_fold_box_key,
   e_paint_show_notice, e_paint_top_window, e_paint_layout_serial,
   e_paint_typed_look, e_paint_key_to_window, e_paint_wait_input,
-  e_paint_key_hold, e_paint_is_quit_key
+  e_paint_key_hold, e_paint_is_quit_key, e_paint_half_key_ms
  };
 
  wpe_paint_desk_set(&desk);

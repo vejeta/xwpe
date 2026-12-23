@@ -2887,16 +2887,27 @@ static void wpe_paint_replay_if_idle(void)
  * whole, and the box never swallows it.  Everything the display already has
  * typed (an Esc among it, kept as a key here and not as a stop) is taken into
  * the owner's queue of kept keys, which the editor's readers give back before
- * they ask the display.  The turn's work then waits for the next round.
+ * they ask the display.  The turn's work then waits for the next round.  A key
+ * that has only half arrived (an Esc that may begin an arrow) was typed before
+ * the box too: its end is awaited here, or its own short time, or the box
+ * would open and drop the Esc that was to cancel the task.
  * Return: non-zero when keys are kept.
  */
 static int wpe_paint_turn_keys_wait(void)
 {
+ int half_ms;
+
  if (wpe_paint_keys_kept() > 0)
   return 1;
  if (!paint_desk_known || !paint_desk.typed_take)
   return 0;
  paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);
+ while (wpe_paint_keys_kept() == 0 && paint_desk.half_key_ms && paint_desk.wait_input &&
+        (half_ms = paint_desk.half_key_ms()) > 0)
+ {
+  paint_desk.wait_input(half_ms);
+  paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);
+ }
  return wpe_paint_keys_kept() > 0;
 }
 

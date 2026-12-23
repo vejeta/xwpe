@@ -448,6 +448,9 @@ static int e_t_type_ahead_drop(int *pasted);
 static void e_t_type_ahead_settle(void);
 static int e_t_typed_take(int *key);
 static int e_t_typed_look(int *key);
+#ifdef NCURSES
+static int e_t_half_key_ms(void);
+#endif
 static unsigned long e_t_key_hold(int key);
 static int e_t_paste_given_back(int state);
 int e_t_d_switch_out(int sw);
@@ -673,6 +676,9 @@ int WpeDllInit(int *argc, char **argv)
  e_u_type_ahead_settle = e_t_type_ahead_settle;
  e_u_typed_take = e_t_typed_take;
  e_u_typed_look = e_t_typed_look;
+#ifdef NCURSES
+ e_u_half_key_ms = e_t_half_key_ms;
+#endif
  e_u_key_hold = e_t_key_hold;
  e_u_paste_given_back = e_t_paste_given_back;
  e_u_s_sys_end = e_s_sys_end;
@@ -3054,6 +3060,25 @@ static int e_t_typed_one(int *key)
 static int e_t_typed_take(int *key)
 {
  return e_t_typed_one(key);
+}
+
+/**
+ * e_t_half_key_ms - How long the half arrived key may still take: see e_u_half_key_ms.
+ *
+ * At least one millisecond while the decoder keeps one, so the caller asks
+ * once more after the decoder's deadline and gets the key it is by then.
+ */
+static int e_t_half_key_ms(void)
+{
+ long deadline = wpe_keydec_deadline(&s_t_keydec);
+ long left;
+
+ if (deadline < 0)
+  return(0);
+ left = deadline - e_t_clock();
+ if (left < 1)
+  return(1);
+ return((int)left);
 }
 
 /**

@@ -1495,6 +1495,10 @@ extern int (*e_u_typed_take)(int *key);
    never given up as an Esc because the look was early.  Every display
    assigns it; where there is nothing to leave, it is the typed take. */
 extern int (*e_u_typed_look)(int *key);
+/* How many milliseconds until a key that has only half arrived is given up
+   and read as it is (an Esc that may begin an arrow); 0 when none has.
+   Assigned by the terminal only: a window system reports whole keys. */
+extern int (*e_u_half_key_ms)(void);
 /* The window displays' answer to "is this key still the one the user holds?":
    0 when it is not held down (let go, or another key), else the number of the
    press that began the hold, so a repeat of a held key has the same number and
