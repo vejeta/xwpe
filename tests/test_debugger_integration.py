@@ -6490,8 +6490,13 @@ def test_breakpoints_survive_an_editor_restart_through_the_project(tmp_path):
         w.key(CTRL_G, "b", delay=0.5)
         assert C_BREAK_LINE in _breakpoint_lines(w), \
             "the breakpoint should be in the margin:\n%s" % _screen(w)
-        w.key("\033x", delay=1.0)    # Alt-X: quit, writing the project
-        w.ended_within(STEP_TIMEOUT_S, "Alt-X to end the editor")
+        w.key("\033x", delay=1.0)    # Alt-X: the quit asks about the unwritten project list
+        assert _wait_for(w, lambda: "project list has unsaved" in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "Alt-X should ask about the project list the breakpoint changed:\n%s" \
+            % _screen(w)
+        w.key("s", delay=0.4)        # S: Save all and quit, writing the project
+        w.ended_within(STEP_TIMEOUT_S, "the quit to end the editor")
     saved = (tmp_path / "p.prj").read_text()
     assert "BREAKPOINTS" in saved, \
         "the project file should hold the breakpoint:\n%s" % saved
