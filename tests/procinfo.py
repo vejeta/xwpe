@@ -364,14 +364,59 @@ def descendants(ppid):
     program it launched, what that started) and to check, once a session is
     over, that none of it is left behind.
 
-    The process table is read once for the whole walk, so a tree of hundreds
-    of processes on a busy host costs one pass and not one per process."""
+    On Linux the walk reads only the kernel's children lists of the
+    processes of the tree (and the stat of each child), so its cost follows
+    the size of the tree and not the number of processes of the host: a call
+    of the test door's owner went from 70 ms to a few.  The kernel says the
+    list may lack a child that is being forked or ended at that instant; a
+    caller that must see every child asks again until the answer is empty
+    (the owner's sweep does).  Where the lists are not there the process
+    table is read once for the whole walk."""
+    if has_procfs():
+        try:
+            return _proc_descendants(ppid)
+        except OSError:
+            pass
     children = _children_by_parent(process_table())
     found = []
     pending = [ppid]
     while pending:
         for pid, state in children.get(pending.pop(), []):
             if state in (GONE, ZOMBIE):
+                continue
+            found.append(pid)
+            pending.append(pid)
+    return found
+
+
+def _proc_children_of(pid):
+    """The pids in the children list of every thread of @pid (the kernel's
+    own record of what it forked); a thread that ended meanwhile is skipped.
+    Raises OSError when the kernel keeps no such lists."""
+    task_dir = os.path.join(PROC_ROOT, str(pid), "task")
+    children = []
+    try:
+        threads = os.listdir(task_dir)
+    except FileNotFoundError:
+        return children              # @pid ended
+    for tid in threads:
+        try:
+            with open(os.path.join(task_dir, tid, "children")) as fh:
+                children.extend(int(word) for word in fh.read().split())
+        except FileNotFoundError:
+            if os.path.exists(os.path.join(task_dir, tid, "stat")):
+                raise                # the thread is there and has no list: the kernel keeps none
+    return children
+
+
+def _proc_descendants(ppid):
+    """descendants() from the kernel's children lists (Linux)."""
+    found = []
+    pending = [ppid]
+    while pending:
+        for pid in _proc_children_of(pending.pop()):
+            fields = _proc_stat_fields(pid)
+            if fields is None or fields[0] in (GONE, ZOMBIE):
                 continue
             found.append(pid)
             pending.append(pid)

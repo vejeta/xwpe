@@ -3509,6 +3509,7 @@ EXTRA_DIST = \
   tests/test_debug_terminal_name.py \
   tests/test_deep_folder.py \
   tests/test_describe_children.py \
+  tests/test_procinfo_descendants.py \
   tests/test_dialog_field_paste.py \
   tests/test_dialog_field_utf8.py \
   tests/test_dialog_leaks.py \
