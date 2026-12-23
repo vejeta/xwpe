@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* An arrow or function key sent slowly (over ssh, or by a terminal that sends
+  its bytes apart) no longer types a "[" or an "A" in the text: Esc [ and Esc O
+  now wait a quarter of a second, counted from the last byte, for the byte that
+  goes on, where they waited 25 ms.  A lone Esc keeps its short wait.  Alt-[ and
+  Alt-O typed by hand answer a quarter of a second late at most (Alt-O is the
+  Options menu).  The reader also looks for bytes already waiting before it
+  gives an Esc up, so a busy editor does not cut a key either.
 * Options > AI and the Containment info row of the Alt-A menu open at once.
   They used to wait for the editor to ask the system what the sandbox can do
   (bubblewrap, pasta and a dozen smaller programs, one after the other), which

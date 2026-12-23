@@ -162,7 +162,10 @@ static void keydec_ground(WpeKeyDec *d)
 static void keydec_wait_for_more(WpeKeyDec *d, int state)
 {
  d->state = state;
- d->deadline = d->now + WPE_KEYDEC_ESC_MS;
+ if (state == KEYDEC_CSI_ENTRY || state == KEYDEC_SS3_ENTRY)
+  d->deadline = d->now + WPE_KEYDEC_SEQUENCE_MS;
+ else
+  d->deadline = d->now + WPE_KEYDEC_ESC_MS;
 }
 
 /**

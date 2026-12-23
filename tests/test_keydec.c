@@ -436,15 +436,15 @@ static void an_introducer_alone_is_what_it_was(void)
 	wpe_keydec_reset(&d, 1);
 	memset(&seen, 0, sizeof seen);
 	feed_at(&d, "\x1b[", 0, &seen);
-	chk("esc [ has a deadline", wpe_keydec_deadline(&d), WPE_KEYDEC_ESC_MS);
-	wpe_keydec_expire(&d, WPE_KEYDEC_ESC_MS);
+	chk("esc [ has a deadline", wpe_keydec_deadline(&d), WPE_KEYDEC_SEQUENCE_MS);
+	wpe_keydec_expire(&d, WPE_KEYDEC_SEQUENCE_MS);
 	drain(&d, &seen);
 	chk("esc [ alone is no key", seen.n, 0);
 	chk("and nothing half arrived", wpe_keydec_is_partial(&d), 0);
 
 	memset(&seen, 0, sizeof seen);
 	feed_at(&d, "\x1bO", 0, &seen);
-	wpe_keydec_expire(&d, WPE_KEYDEC_ESC_MS);
+	wpe_keydec_expire(&d, WPE_KEYDEC_SEQUENCE_MS);
 	drain(&d, &seen);
 	expect_one("esc O alone", &seen, WPE_KEYDEC_KEY, wpe_alt_key_code('O'));
 
@@ -454,7 +454,7 @@ static void an_introducer_alone_is_what_it_was(void)
 
 	memset(&seen, 0, sizeof seen);
 	feed_at(&d, "\x1b\x1b[", 0, &seen);
-	wpe_keydec_expire(&d, WPE_KEYDEC_ESC_MS);
+	wpe_keydec_expire(&d, WPE_KEYDEC_SEQUENCE_MS);
 	drain(&d, &seen);
 	chk("esc esc [ alone: the Esc and the [", seen.n, 2);
 	chk("the Esc", seen.key[0], ESC);
@@ -728,9 +728,9 @@ static void the_ring_holds_what_one_feed_and_a_put_back_make(void)
 	wpe_keydec_feed(&d, ESC, 0);
 	wpe_keydec_feed(&d, '[', 0);
 	wpe_keydec_feed(&d, 'x', GAP_MS);
-	wpe_keydec_put_back(&d, &ev);
-	wpe_keydec_put_back(&d, &ev);
-	chk("a fifth event fails the machine", wpe_keydec_failed(&d), 1);
+	for (i = 0; i < WPE_KEYDEC_RING; i++)
+		wpe_keydec_put_back(&d, &ev);
+	chk("an event past the ring fails the machine", wpe_keydec_failed(&d), 1);
 }
 
 /* A reader that comes late (a long work looks at the keys between two rows)
@@ -835,8 +835,149 @@ static void text_mode_makes_a_key_of_every_byte_and_ends_at_the_mark(void)
 	chk("... not one made of the bytes", seen.decided[0] != 0 || seen.kind[0] == WPE_KEYDEC_CURSES, 1);
 }
 
+/* Every prefix of the end mark, then a byte that does not go on with it: the
+ * held bytes and that byte all come out, as keys, in order, and the ring never
+ * overflows (a log's "ESC [ 2 0 ; 5 m" colour code is pasted text). */
+static void a_cut_end_mark_followed_by_any_byte_comes_out_whole(void)
+{
+	static const char mark[] = "\x1b[201~";
+	static const char after[] = "x;m0[2~";
+	WpeKeyDec d;
+	Seen seen;
+	int k, a, i;
+
+	for (k = 1; k < 6; k++) {
+		for (a = 0; after[a] != '\0'; a++) {
+			if (after[a] == mark[k])
+				continue;
+			wpe_keydec_reset(&d, 1);
+			wpe_keydec_set_literal(&d, 1);
+			memset(&seen, 0, sizeof seen);
+			for (i = 0; i < k; i++) {
+				wpe_keydec_feed(&d, (unsigned char)mark[i], 0L);
+				drain(&d, &seen);
+			}
+			wpe_keydec_feed(&d, (unsigned char)after[a], 0L);
+			drain(&d, &seen);
+			chk("a cut end mark and a byte: the held bytes and the byte", seen.n, k + 1);
+			chk("... none lost in the ring", wpe_keydec_failed(&d), 0);
+			for (i = 0; i < k && i < seen.n; i++)
+				chk("... the held byte, in order", seen.key[i], (unsigned char)mark[i]);
+			chk("... then the byte that broke it", seen.key[k], (unsigned char)after[a]);
+		}
+	}
+}
+
+/* A slow line (ssh) puts tens or hundreds of milliseconds between the bytes of
+ * one arrow key: Esc [ and Esc O wait WPE_KEYDEC_SEQUENCE_MS for the byte that
+ * goes on, and the Esc alone only WPE_KEYDEC_ESC_MS. */
+static void a_slow_line_makes_one_arrow_key(void)
+{
+	static const long gaps[] = { 40L, 200L, 249L };
+	WpeKeyDec d;
+	Seen seen;
+	size_t i;
+	int key_whole;
+
+	wpe_keydec_reset(&d, 1);
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b[C", 0, &seen);
+	key_whole = seen.key[0];
+
+	for (i = 0; i < sizeof gaps / sizeof gaps[0]; i++) {
+		wpe_keydec_reset(&d, 1);
+		memset(&seen, 0, sizeof seen);
+		wpe_keydec_feed(&d, ESC, 0L);
+		wpe_keydec_expire(&d, 0L + gaps[i] / 10);
+		wpe_keydec_feed(&d, '[', 0L + gaps[i] / 10);
+		wpe_keydec_expire(&d, gaps[i] / 10 + gaps[i]);
+		wpe_keydec_feed(&d, 'C', gaps[i] / 10 + gaps[i]);
+		drain(&d, &seen);
+		chk("Esc, a gap, [, a gap, C is one key", seen.n, 1);
+		chk("the same arrow", seen.key[0], key_whole);
+	}
+	/* Esc [ alone is what it was once the longer wait is over, not before */
+	wpe_keydec_reset(&d, 1);
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b[", 0, &seen);
+	wpe_keydec_expire(&d, WPE_KEYDEC_SEQUENCE_MS - 1);
+	drain(&d, &seen);
+	chk("Esc [ is still waited for before the quarter of a second", wpe_keydec_is_partial(&d), 1);
+	/* an Esc alone is as quick as it was */
+	wpe_keydec_reset(&d, 1);
+	memset(&seen, 0, sizeof seen);
+	feed_at(&d, "\x1b", 0, &seen);
+	chk("a lone Esc keeps its short wait", wpe_keydec_deadline(&d), WPE_KEYDEC_ESC_MS);
+	wpe_keydec_expire(&d, WPE_KEYDEC_ESC_MS);
+	drain(&d, &seen);
+	expect_one("a lone Esc after it", &seen, WPE_KEYDEC_KEY, ESC);
+}
+
+/* The bytes of a paste, whatever they are, come out of text mode one for one:
+ * ten thousand random texts of the bytes that make escape sequences, fed one
+ * byte at a time (cut at every byte), give back exactly the bytes put in, the
+ * end mark being the one event; no key is lost to the ring. */
+#define RANDOM_TEXTS 10000
+#define RANDOM_LEN   40
+
+static unsigned random_next(unsigned *state)
+{
+	*state = *state * 1103515245u + 12345u;
+	return((*state >> 16) & 0x7fff);
+}
+
+static void random_pasted_bytes_come_out_one_for_one(void)
+{
+	static const char alphabet[] = "\x1b\x1b\x1b[[O2012;~~mAxy\x15\x7f\x0b\n 9<M";
+	static const char mark[] = "\x1b[201~";
+	unsigned state = 7u;
+	int t, i, k, n;
+	int want[RANDOM_LEN], got[RANDOM_LEN + 8], g;
+	WpeKeyDec d;
+	WpeKeyDecEvent ev;
+	int bad = 0, failed = 0;
+
+	for (t = 0; t < RANDOM_TEXTS; t++) {
+		wpe_keydec_reset(&d, 1);
+		wpe_keydec_set_literal(&d, 1);
+		n = 0;
+		g = 0;
+		for (i = 0; i < RANDOM_LEN; i++) {
+			int c = (unsigned char)alphabet[random_next(&state) % (sizeof alphabet - 1)];
+
+			want[n++] = c;
+			wpe_keydec_feed(&d, c, 0L);
+			while (wpe_keydec_take(&d, &ev)) {
+				if (ev.kind == WPE_KEYDEC_PASTE_END) {
+					for (k = 0; k < 6; k++)
+						got[g++] = (unsigned char)mark[k];
+					wpe_keydec_set_literal(&d, 1);
+				} else if (ev.kind == WPE_KEYDEC_KEY && g < RANDOM_LEN + 7) {
+					got[g++] = ev.key;
+				}
+			}
+		}
+		wpe_keydec_set_literal(&d, 0);
+		while (wpe_keydec_take(&d, &ev))
+			if (ev.kind == WPE_KEYDEC_KEY && g < RANDOM_LEN + 7)
+				got[g++] = ev.key;
+		if (g != n)
+			bad++;
+		else
+			for (i = 0; i < n; i++)
+				if (got[i] != want[i])
+					bad++;
+		failed += wpe_keydec_failed(&d);
+	}
+	chk("random pasted texts: every byte came out, in order", bad, 0);
+	chk("random pasted texts: the ring never overflowed", failed, 0);
+}
+
 int main(void)
 {
+	random_pasted_bytes_come_out_one_for_one();
+	a_slow_line_makes_one_arrow_key();
+	a_cut_end_mark_followed_by_any_byte_comes_out_whole();
 	a_byte_that_was_waiting_joins_the_half_key();
 	text_mode_makes_a_key_of_every_byte_and_ends_at_the_mark();
 	the_ring_holds_what_one_feed_and_a_put_back_make();

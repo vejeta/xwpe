@@ -29,8 +29,10 @@
 
 #include <stddef.h>
 
-/** The most events the machine holds: three for one feed plus a put-back. */
-#define WPE_KEYDEC_RING 4
+/** The most events the machine holds: seven for one feed (the five bytes held
+    as a possible end mark of a paste, and the byte that proved them text and
+    is one itself) plus a put-back; an ordinary feed makes at most three. */
+#define WPE_KEYDEC_RING 8
 /** The first byte above ASCII, and how many bytes an 8-bit set has there. */
 #define WPE_KEYDEC_HIGH_FIRST 0x80
 #define WPE_KEYDEC_HIGH_BYTES 128
@@ -40,6 +42,11 @@
     lone Esc does not. */
 #define WPE_KEYDEC_ESC_MS 25
 
+/** How long Esc [ and Esc O wait, from their last byte, for the byte that
+    goes on: what has gone past Esc and is a known beginning is a key on its
+    way, and a slow line (ssh) may put a quarter of a second between its
+    bytes.  Alt-[ and Alt-O typed by hand answer after at most this. */
+#define WPE_KEYDEC_SEQUENCE_MS 250
 /** The longest tail of an escape sequence the machine keeps.  The longest key
     report is a kitty one with its shifted and base keys and text, about 40
     bytes; a longer one is not a key and is dropped whole. */
