@@ -246,6 +246,26 @@ def test_a_path_through_a_file_is_not_found_and_a_script_without_its_interpreter
 
 
 # @scenario SC-ai-contain-face-refused
+@pytest.mark.parametrize("env", [{}, {"XWPE_AI_CONTAIN_FORCE": "none"}], ids=["system", "no_sandbox"])
+def test_the_names_in_a_not_run_sentence_hold_no_control_byte(face, workspace, env):
+    """A script whose first line names an interpreter with a title sequence,
+    and a program named with one, are told as text: the terminal that shows
+    the sentence is never sent the sequence."""
+    title = "\033]0;OWNED\007"
+    base = ["--workspace", str(workspace)]
+    script = workspace / "hostile.sh"
+    script.write_text("#!/nonexistent/%s\necho hi\n" % title)
+    script.chmod(stat.S_IRWXU)
+    done = face(base + ["--", str(script)], env=env)
+    assert done.returncode == EXIT_NOT_RUN, (done.returncode, done.stderr)
+    assert "\033" not in done.stderr and "\007" not in done.stderr, repr(done.stderr)
+    assert "bad interpreter /nonexistent/^[]0;OWNED^G" in done.stderr, repr(done.stderr)
+    missing = face(base + ["--", "/nonexistent/%s" % title], env=env)
+    assert "\033" not in missing.stderr and "\007" not in missing.stderr, repr(missing.stderr)
+    assert "cannot run /nonexistent/^[]0;OWNED^G" in missing.stderr, repr(missing.stderr)
+
+
+# @scenario SC-ai-contain-face-refused
 @pytest.mark.parametrize("options,word", [
     (["--shape", "cli", "--rw", "/tmp"], "--rw"),
     (["--shape", "cli", "--ro", "/tmp"], "--ro"),

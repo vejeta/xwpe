@@ -28,6 +28,7 @@
 #include "we_fdloop.h"
 #include "we_fileop.h"
 #include "we_fmt.h"
+#include "we_shown.h"
 #include "we_gitfacts.h"
 #include "we_gitscan.h"
 #include "we_gitwatch.h"
@@ -13518,16 +13519,20 @@ static void contain_say_unstarted(const WpeChild *c, char *buf, size_t n)
  */
 int wpe_contain_outcome_text(const WpeChild *c, const char *prog, char *buf, size_t n)
 {
- char interp[WPE_PATH_SIZE];
+ char interp[WPE_PATH_SIZE], safe_interp[WPE_PATH_SIZE], safe_prog[WPE_PATH_SIZE];
 
  switch (c->outcome) {
  case WPE_CHILD_OUTCOME_NORUN:
   contain_trace_outcome(CONTAIN_TRACE_NORUN, c->outcome_arg);
+  (void)wpe_shown_copy(safe_prog, sizeof safe_prog, prog);   /* the user's own name, still no control byte */
   if (c->outcome_arg == ENOENT && wpe_child_bad_interpreter(prog, interp, sizeof interp))
-   wpe_fmt_shown(buf, n, "%s%s%sbad interpreter %s: %s\n", WPE_CONTAIN_SAY_NO_RUN, prog,
-                 WPE_CONTAIN_SAY_NO_RUN_END, interp, strerror(c->outcome_arg));
+  {
+   (void)wpe_shown_copy(safe_interp, sizeof safe_interp, interp);   /* a script's first line: not ours */
+   wpe_fmt_shown(buf, n, "%s%s%sbad interpreter %s: %s\n", WPE_CONTAIN_SAY_NO_RUN, safe_prog,
+                 WPE_CONTAIN_SAY_NO_RUN_END, safe_interp, strerror(c->outcome_arg));
+  }
   else
-   wpe_fmt_shown(buf, n, "%s%s%s%s\n", WPE_CONTAIN_SAY_NO_RUN, prog, WPE_CONTAIN_SAY_NO_RUN_END,
+   wpe_fmt_shown(buf, n, "%s%s%s%s\n", WPE_CONTAIN_SAY_NO_RUN, safe_prog, WPE_CONTAIN_SAY_NO_RUN_END,
                  strerror(c->outcome_arg));
   return 1;
  case WPE_CHILD_OUTCOME_REFUSED:

@@ -40,6 +40,7 @@
 #include "we_contain_proto.h"
 #include "we_path.h"
 #include "we_read.h"
+#include "we_shown.h"
 #include "we_fmt.h"
 #include "we_utf8.h"
 #include "we_fdloop.h"
@@ -3120,9 +3121,12 @@ static void wpe_child_head_make(WpeChildHead *h, const char *pre,
                                 const char *post, const char *subject)
 {
  size_t pre_len = strlen(pre), post_len = strlen(post), room, n;
+ char shown[sizeof h->text];
 
  if (!subject)
   subject = WPE_CHILD_UNNAMED;
+ (void)wpe_shown_copy(shown, sizeof shown, subject);   /* somebody else's name: no control byte */
+ subject = shown;
  room = sizeof h->text - 1 - pre_len - post_len;
  n = strlen(subject);
  if (n > room)
@@ -3151,12 +3155,13 @@ static void wpe_child_reason_make(WpeChildReason *r, int err)
  */
 static void wpe_child_bad_run_make(WpeChildSaid *s, const char *prog)
 {
- char interp[WPE_PATH_SIZE], post[WPE_CHILD_INTERP_SHOWN + 32];
+ char interp[WPE_PATH_SIZE], safe[WPE_PATH_SIZE], post[WPE_CHILD_INTERP_SHOWN + 32];
 
  s->has_bad_run = wpe_child_bad_interpreter(prog, interp, sizeof interp);
  if (!s->has_bad_run)
   return;
- (void)WPE_FMT_SHOWN(post, ": bad interpreter %.*s: ", WPE_CHILD_INTERP_SHOWN, interp);
+ (void)wpe_shown_copy(safe, sizeof safe, interp);   /* the script's first line: not ours */
+ (void)WPE_FMT_SHOWN(post, ": bad interpreter %.*s: ", WPE_CHILD_INTERP_SHOWN, safe);
  wpe_child_head_make(&s->bad_run, WPE_CHILD_RUN_FAILED_PRE, post, prog);
 }
 

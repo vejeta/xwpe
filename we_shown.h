@@ -377,6 +377,50 @@ static inline WpeShownUnit wpe_shown_cluster(const unsigned char *s, int avail)
 }
 
 /**
+ * wpe_shown_copy - Copy a text that is not ours into @out, safe to show.
+ * @out: receives it, ended by a NUL byte; @n: its size; @text: the text.
+ *
+ * What the user gets: the name of a program, or the interpreter named on the
+ * first line of a script, is somebody else's text, and a control byte in it
+ * would act on the terminal or the window that shows the sentence it is in.
+ * Each unit goes through wpe_shown_unit (a control byte becomes ^X, a tab a
+ * blank); the copy ends before the unit that does not fit, never inside one.
+ * Return: the bytes written, not counting the NUL.
+ */
+static inline size_t wpe_shown_copy(char *out, size_t n, const char *text)
+{
+ const unsigned char *s = (const unsigned char *)text;
+ WpeShownUnit u;
+ size_t at = 0, take;
+
+ if (n == 0)
+  return 0;
+ while (*s)
+ {
+  u = wpe_shown_unit(s, (int)strlen((const char *)s));
+  take = (size_t)u.bytes;
+  if (u.kind == WPE_SHOWN_ESCAPE)
+   take = (size_t)u.len;
+  else if (u.kind == WPE_SHOWN_TAB)
+   take = 1;
+  if (at + take > n - 1)
+   break;
+  if (u.kind == WPE_SHOWN_ESCAPE)
+   memcpy(out + at, u.text, take);
+  else if (u.kind == WPE_SHOWN_TAB)
+   out[at] = ' ';
+  else
+   memcpy(out + at, s, take);
+  at += take;
+  if (u.bytes < 1)
+   u.bytes = 1;
+  s += u.bytes;
+ }
+ out[at] = '\0';
+ return at;
+}
+
+/**
  * wpe_print_shown_units - Write a text that is not ours to a terminal, with
  * no line end, so a line can hold it between words of our own.
  * @out: the stream; @text: what it says.
