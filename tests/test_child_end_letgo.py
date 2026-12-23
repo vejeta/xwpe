@@ -39,6 +39,7 @@ KEPT_WATCH_S = GRACE_S + KILL_GRACE_S + 1   # longer than any ladder: a kept job
 EDITOR_END_BOUND_S = 5 + 3        # the editor's bound for the children it ends, and a margin
 START_S = 15
 GONE_S = 10
+COMMAND_TRACE = "agent tool=run_command"
 DONE_TRACE = "agent tool done status=0 timed_out=0"
 TIMEOUT_TRACE = "agent tool timed out:"
 KEEP_ALL_TRACE = "changeset keep all"
@@ -173,7 +174,8 @@ def _run_tool_step(s, tmp_path, pidf, members):
     every member wrote its pid."""
     _start_task(s)
     assert _wait_pids(s, pidf, members), "the stand-in never started its members"
-    assert wait_until(s, lambda: _trace_has(tmp_path / "ai.trace", DONE_TRACE), START_S,
+    # The checkpoint's git ends with the same line before: only what follows the command's own counts.
+    assert wait_until(s, lambda: DONE_TRACE in _text(tmp_path / "ai.trace").partition(COMMAND_TRACE)[2], START_S,
                       what="the tool step's done line"), \
         "the step never finished:\n" + _text(tmp_path / "ai.trace")
 

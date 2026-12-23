@@ -30,6 +30,7 @@ TRACE_NAME = "ai.trace"
 STEP_WAIT_S = 30.0
 EXIT_WAIT_S = 20.0
 GONE_S = 10.0
+COMMAND_TRACE = "agent tool=run_command"
 DONE_TRACE = "agent tool done status=0 timed_out=0"
 JOB_PID_FILE = "members.pid"
 CLIENT_MESSAGE = 33              # X.h: ClientMessage
@@ -82,9 +83,10 @@ def _start_kept_job(xwpe):
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
-    wait_for(lambda: DONE_TRACE in _text(os.path.join(folder, TRACE_NAME)),
+    # The checkpoint's git ends with the same line before: only what follows the command's own counts.
+    wait_for(lambda: DONE_TRACE in _text(os.path.join(folder, TRACE_NAME)).partition(COMMAND_TRACE)[2],
              "the tool step to be done", STEP_WAIT_S)
-    words = _text(os.path.join(folder, JOB_PID_FILE)).split()
+    words =_text(os.path.join(folder, JOB_PID_FILE)).split()
     assert words and words[0].isdigit(), "the stand-in wrote no job pid"
     job = int(words[0])
     assert owner_api.process_running(job), "the job ended with its command"

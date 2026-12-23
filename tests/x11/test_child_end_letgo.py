@@ -32,6 +32,7 @@ EXIT_WAIT_S = 20.0
 GONE_S = 10.0
 KEPT_WATCH_S = 4.0            # longer than the grace and the kill grace together
 QUIT_BOUND_S = 8.0            # the editor's bound for the children it ends, and a margin
+COMMAND_TRACE = "agent tool=run_command"
 DONE_TRACE = "agent tool done status=0 timed_out=0"
 JOB_PID_FILE = "members.pid"
 RUN_PID_FILE = "job.pid"
@@ -122,9 +123,10 @@ def _run_kept_command(xwpe, folder, template, **extra):
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
-    wait_for(lambda: DONE_TRACE in _text(os.path.join(folder, TRACE_NAME)),
+    # The checkpoint's git ends with the same line before: only what follows the command's own counts.
+    wait_for(lambda: DONE_TRACE in _text(os.path.join(folder, TRACE_NAME)).partition(COMMAND_TRACE)[2],
              "the tool step to be done", STEP_WAIT_S)
-    job = _job_pid(os.path.join(folder, JOB_PID_FILE))
+    job =_job_pid(os.path.join(folder, JOB_PID_FILE))
     assert job > 0, "the stand-in wrote no job pid"
     return job
 
