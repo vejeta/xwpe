@@ -3671,6 +3671,10 @@ EXTRA_DIST = \
   tests/test_debugger_chain_outcome.py \
   tests/test_debugger_command_length.py \
   tests/test_default_compiler.py \
+  tests/test_ai_host_init.py \
+  tests/test_ai_provenance.py \
+  tests/test_markers_undo.py \
+  tests/tool_result.py \
   tests/test_debugger_dies_with_editor.py \
   tests/test_debugger_ends.py \
   tests/test_debugger_integration.py \
