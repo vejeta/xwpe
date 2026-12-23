@@ -71,6 +71,9 @@ Bugs fixed in 1.6.x:
   it is no longer shown.
 * Go, Rust and Scala debugged the file on disk, not the text on the screen;
   Run now saves the window first, as it does for C, Python and Java.
+* A debug session, and the build it waits for, started on the older file on
+  the disk when the user refused to overwrite a file that had changed; the
+  start now ends.
 * Debug > Quit, Ctrl-G Q and Ctrl-F2 while a debugger is still starting ended
   the start and then said that the debugger "stopped answering"; they now end
   it as Esc does and Messages says the start was cancelled.

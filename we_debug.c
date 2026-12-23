@@ -1559,6 +1559,10 @@ static int  e_d_scala_setup_first(FENSTER *f, const char *dir); /* setup-ide */
    setup) is running: the command that asked returns quietly and is run again
    when it has ended. */
 #define E_D_BUILDING (-3)
+/* e_start_debug's answer when the start was given up, with its reason already
+   said (a save the user refused): the command that asked returns quietly and
+   is not run again. */
+#define E_D_NOT_STARTED (-5)
 static void e_scala_setup_end_at_exit(void);    /* setup-ide at the end */
 static void e_d_after_build(FENSTER *f, int result, void *data);  /* (below) */
 static void e_d_resume_drop(void);              /* nothing runs again */
@@ -14832,7 +14836,7 @@ static void e_d_resume_after_start(e_d_resume_fn cmd, int arg)
  */
 static int e_d_deferred(int ret)
 {
- if (ret == E_D_BUILDING)
+ if (ret == E_D_BUILDING || ret == E_D_NOT_STARTED)
   return(1);
  return(ret == E_D_STARTING);
 }
@@ -15244,11 +15248,15 @@ static int e_d_start_planned(ECNT *cn, FENSTER *f, int type)
  * The one place for the three adapters' starts (the adapter's own build,
  * the compiler run first, the build server), so none of them reads the
  * older text on the disk.
+ * Return: 1 when the text is on the disk, 0 when the save did not happen
+ * (the user refused to overwrite a file that changed, or it failed): the
+ * start ends, so the session never debugs the older file.
  */
-static void e_d_save_source_for_session(FENSTER *f)
+static int e_d_save_source_for_session(FENSTER *f)
 {
- if (f->save)
-  e_save(f);
+ if (f->save && !e_build_saved(f))
+  return(0);                    /* refused or failed: the status row says so */
+ return(1);
 }
 
 /**
@@ -15259,7 +15267,11 @@ static void e_d_save_source_for_session(FENSTER *f)
  */
 static int e_d_start_dap_session(FENSTER *f)
 {
- e_d_save_source_for_session(f);
+ if (!e_d_save_source_for_session(f))
+ {
+  e_d_resume_drop();
+  return(E_D_NOT_STARTED);
+ }
  e_d_session_start_begin();
  return(e_d_dap_start(f));
 }

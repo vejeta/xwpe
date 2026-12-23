@@ -7398,6 +7398,43 @@ def test_quit_while_run_builds_the_program_cancels_the_session(tmp_path, keys):
             % (_mark_line(w), _screen(w))
 
 
+# The file was replaced on disk while the window holds new text; Run saves
+# first and the editor asks before it overwrites.  Saying No or Esc leaves
+# the older file on the disk: no session starts on it (it would stop on a
+# line that shows other text).
+REFUSED_SAVE_PROGS = [("rust", "main.rs", GOTO_RUST, 7), ("c", "p.c", GOTO_C, 10)]
+NO_SESSION_WAIT_S = 30      # as long as a Rust start takes (rustc and the adapter)
+
+
+def _replace_on_disk(tmp_path, name, text):
+    """What another program does to the file: a new file under its name."""
+    other = tmp_path / ("replacement-of-" + name)
+    other.write_text(text)
+    other.rename(tmp_path / name)
+
+
+# @scenario SC-debug-33
+@pytest.mark.parametrize("answer", ["n", ESC], ids=["no", "esc"])
+@pytest.mark.parametrize("name,source,line", [(n, s, l) for _, n, s, l in REFUSED_SAVE_PROGS],
+                         ids=[k for k, _, _, _ in REFUSED_SAVE_PROGS])
+def test_a_refused_save_does_not_start_a_session_on_the_old_file(
+        tmp_path, name, source, line, answer):
+    _need("gdb", "rustc", "gcc")
+    trace = str(tmp_path / "ui.trace")
+    with WpeSession(str(tmp_path), source, filename=name, wait=2.0,
+                    env_extra={"XWPE_UI_TRACE": trace}) as w:
+        _go_to_line(w, line)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key("z", delay=0.3)
+        _replace_on_disk(tmp_path, name, source)
+        w.key(CTRL_G, "r", delay=1.5)
+        w.key(answer, delay=1.0)
+        assert not _wait_for(w, lambda: "stop shown" in
+                             (tmp_path / "ui.trace").read_text(),
+                             NO_SESSION_WAIT_S), \
+            "no session may start on the file of the disk:\n%s" % _screen(w)
+
+
 # gdb's own word for a breakpoint set at a stop ("Breakpoint 2 at 0x...:
 # file main.rs, line 7.") is the adapter's, never the program's output: it is
 # not written to Messages, which stays closed as it was.
