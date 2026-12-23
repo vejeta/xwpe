@@ -194,6 +194,11 @@ static void test_watch_answer_fills_the_value_and_an_error_keeps_waiting_text(vo
 	watch_case("jdb value", E_DS_JDB,
 	           joined(transcript("jdb-watch-value.txt", ""), buf, sizeof buf),
 	           E_DS_WATCH_VALUE, "3\n");
+	/* jdb's parser refuses a name that is not in scope and still prints
+	   " v = null": the refusal is the answer, not the null. */
+	watch_case("jdb name out of scope", E_DS_JDB,
+	           joined(transcript("jdb-watch-unknown.txt", ""), buf, sizeof buf),
+	           E_DS_WATCH_ERROR, E_DS_NO_SYMBOL);
 	watch_case("a68g value", E_DS_A68G,
 	           joined(transcript("a68g-watch-value.txt", ""), buf, sizeof buf),
 	           E_DS_WATCH_VALUE, "(INT) +3\n");

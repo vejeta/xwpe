@@ -14745,15 +14745,15 @@ def test_jdb_stop_after_esc_takes_the_answer_to_its_own_print(tmp_path):
 
 JDB_UNKNOWN_WATCH = "nosuch"      # a name P.main does not have
 JDB_UNKNOWN_ASKED = "print nosuch"
-JDB_UNKNOWN_VALUE = "null"        # after "ParseException: Name unknown: nosuch"
+JDB_UNKNOWN_VALUE = "No symbol in current context"   # jdb: "ParseException: Name unknown: nosuch" and a null
 
 
 # @scenario SC-debug-50
 def test_jdb_stop_after_esc_takes_a_refused_print_whole(tmp_path):
     """As above, but jdb refuses the print asked again: its answer is the
     parser's complaint and then " nosuch = null".  Both lines are that
-    answer's, so the watch shows jdb's null, the stop is marked and a
-    debugger key is taken."""
+    answer's, so the watch says the name has no symbol (gdb's words, not
+    jdb's null), the stop is marked and a debugger key is taken."""
     _need("jdb", "javac")
     env = _jdb_stub_env(JDB_UNKNOWN_ASKED, nth=2,
                         extra={"XWPE_STUB_STALL_NEVER": "1",

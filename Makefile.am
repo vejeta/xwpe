@@ -3022,6 +3022,7 @@ EXTRA_DIST = \
   tests/transcripts/pdb-watch-error.txt \
   tests/transcripts/jdb-stop.txt \
   tests/transcripts/jdb-watch-value.txt \
+  tests/transcripts/jdb-watch-unknown.txt \
   tests/transcripts/jdb-interleave-8213954.txt \
   tests/transcripts/a68g-stop.txt \
   tests/transcripts/a68g-stop-wrapped.txt \

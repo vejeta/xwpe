@@ -517,6 +517,10 @@ static int e_ds_watch_answer_state(int backend, const char *text)
  return(E_DS_WATCH_VALUE);
 }
 
+/* jdb's expression parser refuses a name that is not in scope with this
+   line, and still prints " name = null" after it. */
+#define E_DS_JDB_REFUSED_WORDS "ParseException: Name unknown"
+
 int e_ds_watch_value(int backend, const char *answer, const char **text)
 {
  const char *t;
@@ -525,6 +529,11 @@ int e_ds_watch_value(int backend, const char *answer, const char **text)
  if (!answer)
  {
   *text = E_DS_NO_SYMBOL;
+  return(E_DS_WATCH_ERROR);
+ }
+ if (backend == E_DS_JDB && strstr(answer, E_DS_JDB_REFUSED_WORDS))
+ {
+  *text = E_DS_NO_SYMBOL;   /* the refusal is the answer, not its null */
   return(E_DS_WATCH_ERROR);
  }
  if (backend == E_DS_GDB || backend == E_DS_DBX || backend == E_DS_XDB ||
