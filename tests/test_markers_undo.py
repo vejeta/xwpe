@@ -307,6 +307,20 @@ def test_redo_of_enter_pushes_on_the_marker_the_enter_pushed(tmp_path):
         assert where(s, 1, after) == want
 
 
+def test_a_marker_set_at_the_place_a_deletion_left_is_the_users(tmp_path):
+    text = "abcdef\n"
+    with WpeSession(str(tmp_path), text, filename="t.txt") as s:
+        mark(s, 1, 0, 3)
+        goto(s, 0, 1)
+        for _ in range(3):
+            s.key(DELETE, delay=0.15)
+        s.key(CTRL_K, "1", delay=0.2)
+        for _ in range(3):
+            s.key(CTRL_U, delay=0.4)
+        assert s.saved_text(F2) == text
+        assert where(s, 1, text) == 1
+
+
 def test_undo_of_a_deleted_word_before_an_empty_row_keeps_the_marker(tmp_path):
     text = "ab\n\ncd\n"
     with WpeSession(str(tmp_path), text, filename="t.txt") as s:
