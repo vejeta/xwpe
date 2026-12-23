@@ -215,9 +215,10 @@ def test_a_round_the_user_stopped_says_it_was_stopped_and_never_blames_git(tmp_p
 
 # @scenario SC-ai-capture-wait-3w
 def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is_not(tmp_path):
+    # (The name is the old contract's: the key typed while the box is up is kept too, after the others.)
     """abc typed while the round waits in its quiet second are held when the box opens and given back after
-    it: the review's question that comes next drops them as type-ahead and counts exactly three (x, typed
-    while the box was up, never arrives).  The round is not stopped.  The quiet second is held by the test
+    it, and so is the x typed while the box was up, in order: the review's question that comes next counts the
+    four as type-ahead, none of them answers it and none is lost.  The round is not stopped.  The quiet second is held by the test
     (the editor's loop watches a fifo), so the keys are typed in it by the order of events, under any load."""
     with Held(tmp_path, quiet_hold=True) as h:
         h.round_started()
@@ -233,10 +234,10 @@ def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is
         h.s.key("a", delay=0.8)
     holds = _ui(tmp_path, ROUND_HOLD)
     assert holds and "kept=3 refused=0 stop=0" in holds[0], _ui(tmp_path, "keys")
-    # the box's own turn took the x (counted in "ignored" below), so nothing was left for the release to drop
-    assert any("dropped=0 back=3" in l for l in _ui(tmp_path, "keys release round-wait")), _ui(tmp_path, "keys")
-    assert "changeset round wait ignored=1" in _trace_text(h.trace), "x was not counted as ignored"
-    assert any(l.startswith("ask review dropped=3") for l in _ui(tmp_path, "ask review")), _ui(tmp_path, "ask")
+    # the box's own turn kept the x after abc (nothing typed under a box is dropped): four keys come back
+    assert any("dropped=0 back=4" in l for l in _ui(tmp_path, "keys release round-wait")), _ui(tmp_path, "keys")
+    assert "changeset round wait ignored=0" in _trace_text(h.trace), "a key typed under the box was dropped"
+    assert any(l.startswith("ask review dropped=4") for l in _ui(tmp_path, "ask review")), _ui(tmp_path, "ask")
 
 
 # @scenario SC-ai-capture-wait-3w-esc
@@ -847,10 +848,38 @@ def test_a_wait_whose_box_was_refused_says_why_it_has_no_box(tmp_path):
         assert s.alive(), "the editor ended"
 
 
+# @scenario SC-ai-capture-wait-3e
+def test_every_letter_typed_while_the_checkpoints_box_is_up_is_in_his_file_and_none_goes_to_the_model(tmp_path):
+    """The task's checkpoint waits on a git that the test holds (the stand-in waits on a pipe, not on a clock)
+    and its box is up while he types his code; when it lets go, every letter is in his file, in order, and
+    nothing of it was sent to the model."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    standin = GitStandin(tmp_path)
+    env, trace = _ck_session_env(tmp_path, standin, {})
+    standin.hold_family(gui_owner.CHECKPOINT_BOX)   # the launch's own checkpoint, armed before the editor starts
+    typed = "call_one();"
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        _launch(s)
+        _ck_first_git(trace)
+        _wait_words(s, CK_WORDS, what="the checkpoint's box")
+        s.burst(*typed, delay=0.1)                   # typed while the box is up
+        standin.release()
+        assert wait_until(s, lambda: REVIEW_EMPTY in _trace_text(trace), 60, what="the run's end and its empty review"), \
+            _trace_text(trace)[-400:]
+        s.key(ALT_WINDOW_1, delay=0.6)               # the review left the focus in Messages: the keys went to t.c
+        s.save()
+        text = s.text()
+    sent = [l for l in _trace_text(trace).splitlines() if l.startswith("mock question") and "call_" in l]
+    assert not sent, "what he typed went to the model:\n" + "\n".join(sent)
+    assert typed in text, "not every letter typed under the box is in his file, in order: %r" % text
+
+
 # @scenario SC-ai-capture-wait-3c
 def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while_its_box_is_up_is_not(tmp_path):
     """abc typed while the launch's checkpoint waits in its quiet second (held by the test, through a fifo the
-    loop watches) are in the text, in order, after the box closed; a Z typed while the box was up is not."""
+    loop watches) are in the text, in order, after the box closed, and so is a Z typed while the box was up,
+    after them (the name is the old contract's)."""
     ws = tmp_path / "ws"
     _repo(ws)
     standin = GitStandin(tmp_path)
@@ -880,8 +909,8 @@ def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while
     holds = _ui(tmp_path, CK_HOLD_LINE)
     assert holds and "kept=3 refused=0 stop=0" in holds[0], _ui(tmp_path, "keys")
     assert "abc" in text, "the kept keys are not in the text, in order: %r\n%s\n%s" % (text, screen, _ui(tmp_path, ""))
-    assert "Z" not in text, "the key typed while the box was up arrived: %r" % text
-    assert CK + " wait ignored=1" in _trace_text(trace), "Z was not counted as ignored"
+    assert "abcZ" in text, "the key typed while the box was up is not after the kept ones: %r" % text
+    assert CK + " wait ignored=0" in _trace_text(trace), "a key typed under the box was dropped"
 
 
 # @scenario SC-ai-capture-wait-4

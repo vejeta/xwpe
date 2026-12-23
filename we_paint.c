@@ -1304,6 +1304,7 @@ static int paint_key_is_esc(const WpeTypedKey *k)
 }
 
 static int          paint_hold_quit;   /* the Quit key came before the box: its wish to leave is not typed text */
+static int          paint_asking;      /* a question is reading its answer now */
 
 /**
  * paint_key_is_quit - Is a taken key the Quit of the style, the wish to leave a waiting box hears?
@@ -1547,7 +1548,13 @@ int wpe_paint_keys_wait_key(void)
   paint_hold_paste_open = 0;
   if (paint_key_is_quit(&k))
    return WPE_RESULT_QUIT;   /* the style's Quit, as the box hears it: one code for every style */
-  return paint_desk.fold_box_key ? paint_desk.fold_box_key(k.key) : k.key;
+  if (paint_key_is_esc(&k))
+   return paint_desk.fold_box_key ? paint_desk.fold_box_key(k.key) : k.key;
+  /* A waiting box asks nothing: what is typed while it is up is his text, and
+     stays in the queue, after what was kept before it, for the window that had
+     the keyboard.  Nothing is dropped (see wpe_paint_keys_hand_back for a work
+     that was stopped: keys kept in order, an Esc used up). */
+  paint_kept_add(&k);
  }
 }
 
@@ -1572,10 +1579,16 @@ int wpe_paint_keys_release(const char *what)
   paint_hold_depth--;
   return 0;
  }
- /* Still held while the display drops: nothing kept is readable before what
-    was typed while the box was up is gone. */
- if (paint_desk_known && paint_desk.settle_and_drop)
-  dropped = paint_desk.settle_and_drop(wpe_paint_label(what), &pasted);
+ /* Still held while the display gives what was typed while the box was up: it
+    goes into the queue after what was kept before, in order, and reaches the
+    window that had the keyboard when the box is gone.  An Esc or Quit among it
+    is used up: the wait it would have stopped is over. */
+ if (paint_desk_known && paint_desk.settle_typed && paint_desk.typed_take)
+ {
+  paint_desk.settle_typed(wpe_paint_label(what));
+  paint_kept_take_display(PAINT_TAKE_ESC_STOPS);
+ }
+ (void)pasted;
  paint_hold_depth = 0;
  paint_hold_esc = 0;
  paint_hold_quit = 0;
@@ -1608,6 +1621,8 @@ int wpe_paint_keys_kept(void)
  */
 int wpe_paint_keys_next(WpeTypedKey *out)
 {
+ if (paint_asking > 0)
+  return 0;          /* a question reads: what is kept is for the window, not its answer */
  if (paint_hold_depth > 0)
  {
   if (paint_depth > 0 || wpe_fd_waiting_for() != NULL)
@@ -1871,6 +1886,40 @@ int wpe_paint_keys_hand_back(int drop_all)
 }
 
 /**
+ * paint_keys_count_kept - Count what was typed before a question, which is not its answer.
+ * @pasted: set when pasted text was among it.
+ *
+ * What the user gets: a question is answered only by a key pressed after it
+ * was shown, and what he typed before it is not thrown away: it stays in the
+ * queue, in order, and reaches his window when the question has closed.  The
+ * question only learns that it was there (its note, and whether he is typing).
+ * The keys were counted as the user's acts when they were kept.
+ * Return: how many presses were ignored by the question.
+ */
+static int paint_keys_count_kept(int *pasted)
+{
+ const WpeTypedKey *q = paint_kept + paint_kept_head;
+ int i, n = 0;
+
+ if (paint_hold_depth > 0)
+  return 0;
+ for (i = 0; i < paint_kept_n; i++)
+ {
+  if (q[i].paste_end)
+   continue;
+  n++;
+  if (q[i].pasted)
+   *pasted = 1;
+  if (q[i].mouse_k == 0 && paint_key_is_text(q[i].key))
+  {
+   paint_drop_text++;
+   paint_drop_last_text = q[i].key;
+  }
+ }
+ return n;
+}
+
+/**
  * wpe_paint_ask_trace_drop - Write what a question's first read ignored.
  * @ask: the question.
  *
@@ -1996,7 +2045,7 @@ int wpe_paint_ask_settle(WpeAsk *ask)
  if (paint_desk_known && paint_desk.typed_take && paint_hold_depth == 0)
   paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);   /* so each key dropped is known */
  if (paint_desk_known)
-  ask->dropped = paint_keys_drop_released(&pasted);
+  ask->dropped = paint_keys_count_kept(&pasted);
  if (paint_desk_known && paint_desk.settle_and_drop)
  {
   int displays = 0;
@@ -2063,6 +2112,7 @@ int wpe_paint_ask_key(WpeAsk *ask)
   paint_desk.question_begins(wpe_paint_label(ask->what), ask->dropped,
                              ask->pasted);
  paint_quiet_begin();
+ paint_asking++;               /* what is kept for his window waits for the question to close */
  do
  {
   c = wpe_paint_modal_getch();
@@ -2071,6 +2121,7 @@ int wpe_paint_ask_key(WpeAsk *ask)
    ask->pasted = 1;
  }
  while (streaming);
+ paint_asking--;
  paint_quiet_end();
  if (paint_desk_known && paint_desk.question_ends)
   paint_desk.question_ends();
@@ -2936,6 +2987,8 @@ static void wpe_paint_replay_if_idle(void)
  */
 static int wpe_paint_turn_keys_wait(void)
 {
+ if (paint_asking > 0)
+  return 0;          /* what is kept waits for the window: the question's turn work goes on */
  if (wpe_paint_keys_kept() > 0)
   return 1;
  if (!paint_desk_known || !paint_desk.typed_take)

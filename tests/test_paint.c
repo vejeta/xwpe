@@ -1268,21 +1268,21 @@ static void test_k1_a_hold_keeps_what_was_typed_and_gives_it_back_in_order(void)
 	chk("nothing is readable between hold and release", wpe_paint_keys_next(&k), 0);
 	script_clear();
 	script_add(WPE_TYPED_KEY, 'z', 0);
-	chk("the box reads only what came after the hold", wpe_paint_keys_wait_key(), 'z');
+	chk("the box takes no key but Esc: a key typed later is kept", wpe_paint_keys_wait_key(), 0);
+	chk("three keys, the resize and the later key are kept", wpe_paint_keys_kept(), 5);
 	script_add(WPE_TYPED_KEY, 27, 0);
 	chk("the box reads Esc", wpe_paint_keys_wait_key(), 27);
 	chk("and still nothing is readable", wpe_paint_keys_next(&k), 0);
-	probe_readable_in_drop = 1;
-	readable_in_drop = -1;
-	n = wpe_paint_keys_release("hooks-wait");   /* the box is still up here, so a probe is not "left open" */
-	probe_readable_in_drop = 0;
+	script_add(WPE_TYPED_KEY, 'y', 0);      /* typed as the box closes */
+	n = wpe_paint_keys_release("hooks-wait");
 	wpe_paint_modal_leave();
-	chk("the release says what the display dropped", n, DROPPED_BY_THE_DISPLAY);
-	chk("no kept key was readable while the display dropped", readable_in_drop, 0);
+	chk("the release drops nothing", n, 0);
 	chk("the resize comes back first", wpe_paint_keys_next(&k) && k.key == WPE_RESIZE, 1);
 	chk("then a", wpe_paint_keys_next(&k) && k.key == 'a' && !k.pasted, 1);
 	chk("then b, still pasted", wpe_paint_keys_next(&k) && k.key == 'b' && k.pasted, 1);
 	chk("then c", wpe_paint_keys_next(&k) && k.key == 'c', 1);
+	chk("then z, typed while the box was up", wpe_paint_keys_next(&k) && k.key == 'z', 1);
+	chk("then y, typed as it closed", wpe_paint_keys_next(&k) && k.key == 'y', 1);
 	chk("and no more, nothing twice", wpe_paint_keys_next(&k), 0);
 	chk("nothing is kept now", wpe_paint_keys_kept(), 0);
 }
@@ -1434,12 +1434,13 @@ static void test_a_paste_that_streams_into_the_box_stays_whole(void)
 	script_add(WPE_TYPED_KEY, 'b', 1);
 	script_add(WPE_TYPED_PASTE_END, 0, 0);
 	script_add(WPE_TYPED_KEY, 'z', 0);
-	chk("the rest of the paste is not the box's", wpe_paint_keys_wait_key(), 'z');
+	chk("the rest of the paste is not the box's, nor is the key after it", wpe_paint_keys_wait_key(), 0);
 	wpe_paint_modal_leave();
 	wpe_paint_keys_release("paste");
 	chk("a", wpe_paint_keys_next(&k) && k.key == 'a', 1);
 	chk("b joined it", wpe_paint_keys_next(&k) && k.key == 'b' && k.pasted, 1);
 	chk("the end follows", wpe_paint_keys_next(&k) && k.paste_end, 1);
+	chk("then z, typed after the paste", wpe_paint_keys_next(&k) && k.key == 'z', 1);
 	chk("and nothing else", wpe_paint_keys_next(&k), 0);
 }
 
@@ -1468,11 +1469,12 @@ static void test_k4_a_question_drops_released_keys_as_type_ahead(void)
 	dropped = wpe_paint_ask_settle(&ask);
 	chk("the question dropped the display's three and the two kept", dropped, DROPPED_BY_THE_DISPLAY + 2);
 	chk("it saw the paste", wpe_paint_ask_pasted(&ask), 1);
-	chk("the resize stays for the next read", wpe_paint_keys_kept(), 1);
-	chk("and it is first", wpe_paint_keys_next(&k) && k.key == WPE_RESIZE, 1);
-	chk("the paste's end ran and the readers' flag went back to the decoder's",
-	    paste_back_n >= 2 && paste_back_log[paste_back_n - 2] == WPE_PASTE_BACK_END
-	    && paste_back_log[paste_back_n - 1] == WPE_PASTE_BACK_DECODER, 1);
+	chk("nothing the question ignored is thrown away", wpe_paint_keys_kept(), 4);
+	chk("the resize is first", wpe_paint_keys_next(&k) && k.key == WPE_RESIZE, 1);
+	chk("then a, still pasted", wpe_paint_keys_next(&k) && k.key == 'a' && k.pasted, 1);
+	chk("then b", wpe_paint_keys_next(&k) && k.key == 'b', 1);
+	chk("then the end of the paste", wpe_paint_keys_next(&k) && k.paste_end, 1);
+	chk("and no more", wpe_paint_keys_next(&k), 0);
 }
 
 /* ---- work that reads keys runs at the key loop's turn (U1 to U8) ---- */

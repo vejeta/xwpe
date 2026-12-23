@@ -217,9 +217,9 @@ def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is
     _close_review(xwpe, rig)
     holds = rig.ui_lines(ROUND_HOLD)
     assert holds and "kept=3 refused=0 stop=0" in holds[0], rig.ui_lines("keys")
-    assert any("dropped=0 back=3" in line for line in rig.ui_lines("keys release round-wait")), rig.ui_lines("keys")
-    assert "changeset round wait ignored=1" in rig.ai(), "x was not counted as ignored"
-    assert any(line.startswith("ask review dropped=3") for line in rig.ui_lines("ask review")), rig.ui_lines("ask")
+    assert any("dropped=0 back=4" in line for line in rig.ui_lines("keys release round-wait")), rig.ui_lines("keys")
+    assert "changeset round wait ignored=0" in rig.ai(), "a key typed under the box was dropped"
+    assert any(line.startswith("ask review dropped=4") for line in rig.ui_lines("ask review")), rig.ui_lines("ask")
 
 
 # @scenario SC-ai-capture-wait-9-x11
@@ -305,8 +305,8 @@ def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while
     holds = rig.ui_lines(gui_owner.box_hold_line(gui_owner.CHECKPOINT_BOX))
     assert holds and "kept=3 refused=0 stop=0" in holds[0], rig.ui_lines("keys")
     assert "abc" in text, "the kept keys are not in the text, in order: %r" % text
-    assert "z" not in text, "the key typed while the box was up arrived: %r" % text
-    assert terminal.CK + " wait ignored=1" in rig.ai(), "the key typed while the box was up was not counted as ignored"
+    assert "abcz" in text, "the key typed while the box was up is not after the kept ones: %r" % text
+    assert terminal.CK + " wait ignored=0" in rig.ai(), "a key typed under the box was dropped"
 
 
 # @scenario SC-ai-capture-wait-4-x11

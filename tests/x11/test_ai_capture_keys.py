@@ -140,7 +140,7 @@ def test_k2_an_esc_typed_before_the_hooks_box_stops_the_hooks_and_the_other_keys
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_k2_the_kept_keys_reach_the_next_reader_in_order_and_the_x_never_does_under_x11(xwpe):
-    """abc before the box, x while it is up, Enter after the commit: the composer sends exactly "abc"."""
+    """abc before the box, x while it is up, Enter after the commit: the composer sends "abcx", in order."""
     row = _repo_with_hook(xwpe, SLOW)
     _start_commit_held(xwpe, row)
     xwpe.type("abc")
@@ -150,21 +150,19 @@ def test_k2_the_kept_keys_reach_the_next_reader_in_order_and_the_x_never_does_un
     xwpe.key("Return", delay=1.2)
     wait_for(lambda: "chat prompt=" in row.ai(), "the composer's prompt", WAIT_S, state_fn=row.state)
     prompts = [l for l in row.ai().splitlines() if l.startswith("chat prompt=")]
-    assert prompts == ["chat prompt=abc"], prompts
+    assert prompts == ["chat prompt=abcx"], prompts
 
 
 # @scenario SC-ai-capture-wait-k6-click-x11
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_k6_a_click_typed_before_the_hooks_box_is_acted_on_where_it_was_made_under_x11(xwpe):
-    """A click on the text window made while the editor is held before the box, another on the menu bar while the
-    box is up (dropped, but the pointer is there now): after the commit the first click is acted on where it was
-    made, so a key typed then lands in the text, not in the menu the pointer ended on."""
+    """A click on the text window made while the editor is held before the box is acted on after it, where it
+    was made, so a key typed then lands in the text.  (What is clicked while the box is up is kept as well.)"""
     row = _repo_with_hook(xwpe, SLOW)
     _start_commit_held(xwpe, row)
     xwpe.click(*TEXT_PX, delay=0.4)
     _let_go(row)
-    xwpe.click(*MENU_BAR_PX, delay=0.4)
     _commit_ends(row)
     xwpe.key("z", delay=0.6)
     # The run wrote the file since the window read it, so the Save asks first whether to write over it: yes.

@@ -107,7 +107,8 @@ def test_k2_the_early_esc_is_not_passed_on_to_the_next_reader(tmp_path):
 
 # @scenario SC-ai-capture-wait-k2-order
 def test_k2_the_kept_keys_reach_the_next_reader_in_order_and_the_x_never_does(tmp_path):
-    """abc before the box, x while it is up, Enter after the commit: the composer sends exactly "abc"."""
+    """abc before the box, x while it is up, Enter after the commit: the composer sends "abcx", in the order typed
+    (nothing typed under a box is dropped)."""
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": SLOW})
 
@@ -116,9 +117,9 @@ def test_k2_the_kept_keys_reach_the_next_reader_in_order_and_the_x_never_does(tm
         s.key("\r", delay=1.2)
 
     shown, trace = _run(tmp_path, ws, steps)
-    assert any(p.strip() == "chat prompt=abc" or p.startswith("chat prompt=abc ") for p in _prompts(trace)), \
+    assert any(p.strip() == "chat prompt=abcx" or p.startswith("chat prompt=abcx ") for p in _prompts(trace)), \
         "\n".join(_prompts(trace)) + "\n" + trace[-600:]
-    assert not any("abcx" in p or "xabc" in p for p in _prompts(trace)), _prompts(trace)
+    assert not any("xabc" in p for p in _prompts(trace)), _prompts(trace)
 
 
 # @scenario SC-ai-capture-wait-k3-question-drops
@@ -224,15 +225,15 @@ def test_r2_4_the_end_of_a_kept_paste_runs_where_it_is_given_back(tmp_path):
 
 # @scenario SC-ai-capture-wait-k6-click
 def test_k6_a_click_typed_before_the_box_is_acted_on_where_it_was_made(tmp_path):
-    """A click on the text window before the box, another on the menu bar while the box is up (it is dropped, but
-    the pointer is there now): after the commit the first click is acted on where it was made, so the focus is
-    the text window's and a key typed then lands in the text, not in the menu the pointer ended on."""
+    """A click on the text window before the box is acted on after it, where it was made, so the focus is
+    the text window's and a key typed then lands in the text.  (What is clicked or typed while the box is up
+    is kept for his window as well, like every key.)"""
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": SLOW})
     seen = {}
 
     def steps(s, trace):
-        _commit_with(s, trace, CLICK_ON_THE_TEXT, *CLICK_ON_THE_MENU)
+        _commit_with(s, trace, CLICK_ON_THE_TEXT)
         s.key("zz", delay=0.6)
         # The window's own text, read where it is shown: the commit changed the file on disk, so a Save
         # would (rightly) ask first whether to write over what the window has not read.
