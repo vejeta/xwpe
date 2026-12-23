@@ -2751,7 +2751,7 @@ static unsigned char *buffer_rows_text(const STRING *l, int n, int *starts, int 
 
  for (i = 0; i < n; i++)
   total += (size_t) l[i].len + 1;
- text = buffer_malloc(total);
+ text = malloc(total);        /* not the owner's counted memory: the commit takes none */
  if (text == NULL)
   return(NULL);
  at = text;
@@ -2833,7 +2833,7 @@ static void buffer_markers_map(BUFFER *b, int y, int n_del, const STRING *lines,
    break;
  if (n == BUFFER_MARKER_COUNT)
   return;
- so = buffer_malloc(sizeof(int) * (size_t)(n_del + n_ins + 2));
+ so = malloc(sizeof(int) * (size_t)(n_del + n_ins + 2));
  if (so == NULL)
   return;
  sn = so + n_del + 1;
