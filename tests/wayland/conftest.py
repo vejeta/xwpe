@@ -754,6 +754,9 @@ def xwpe(xserver, gui_owner, tmp_path, request):
         os.chmod(src, file_mode)
     if "XWPE_TEST_XWPERC" in param:
         owner_api.write_xwperc(tmp_path, param.pop("XWPE_TEST_XWPERC"))
+    if gate is not None:
+        import program_gate
+        program_gate.widen_options(tmp_path)     # the gate's line is one row
     ui_trace = None
     if param.pop("XWPE_TEST_UI_TRACE", False):
         ui_trace = str(tmp_path / "ui.trace")

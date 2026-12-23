@@ -937,6 +937,9 @@ def xwpe(xserver, gui_owner, tmp_path, request):
         (tmp_path / "help.xwpe").write_text(help_text)
         (tmp_path / "xwperc").write_text(options or "[General]\n")
         param["XWPE_LIB"] = str(tmp_path)
+    if gate is not None:
+        import program_gate
+        program_gate.widen_options(tmp_path)     # the gate's line is one row
     # XWPE_TEST_LONG_CONFIG: the byte length of the configuration folder the
     # row's own folder holds (XDG_CONFIG_HOME), for a row about a path far
     # longer than the screen.  The row skips where the system holds no path

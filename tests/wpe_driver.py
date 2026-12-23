@@ -64,10 +64,6 @@ def ui_trace_tail(path):
         TRACE_TAIL_LINES, path, "\n".join(lines[-TRACE_TAIL_LINES:]))
 
 
-# A row with a gate gets this Max. Columns (the field takes up to 9999): the
-# gate's line holds a folder's path and the gate's code (WpeSession).
-GATE_MAX_COLUMNS = 2000
-
 RUN_FOLDER_TRACE_WORDS = "run folder "
 RUN_FOLDER_PREFIX = "xwpe_"
 
@@ -2042,21 +2038,7 @@ class WpeSession(procinfo.ChildAsker):
             return
         # The editor reads its options from its HOME: the workdir, or the
         # HOME the row gave its session.
-        home = (env_extra or {}).get("HOME", workdir)
-        folder = os.path.join(home, ".config", "xwpe")
-        path = os.path.join(folder, "xwperc")
-        os.makedirs(folder, exist_ok=True)
-        wide = "[General]\nMaxColumn : %d\n" % GATE_MAX_COLUMNS
-        if os.path.exists(path):
-            with open(path) as fh:
-                own = fh.read()
-            if "MaxColumn" in own:
-                return                      # the row chose its own width
-            with open(path, "a") as fh:     # the row's own colours stay as written
-                fh.write(("" if own.endswith("\n") or not own else "\n") + wide)
-            return
-        with open(path, "w") as fh:
-            fh.write(wide)
+        program_gate.widen_options((env_extra or {}).get("HOME", workdir))
 
     def _make_screen(self, cols, rows):
         """Give the session its screen of @cols x @rows and what paints the

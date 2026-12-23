@@ -205,6 +205,38 @@ TICKERS = {"c": _c_ticker, "go": _go_ticker, "rust": _rust_ticker,
            "sh": _sh_ticker}
 
 
+# The gate's line holds the gate's folder and its code on ONE line of the
+# file, often hundreds of characters.  The editor cuts a line at Max. Columns
+# into rows, and a row is not a line of the file: with the line wrapped, "line
+# N" of a row is not the file's line N, the editor sends row + 1 to the
+# debugger, and a breakpoint on a continuation row goes to its line's first
+# row.  The rows that use a gate are about other things, so their editor gets
+# a row wide enough to hold the line whole (the field takes up to 9999).
+GATE_MAX_COLUMNS = 2000
+
+
+def widen_options(home):
+    """Add the gate's Max. Columns to the options file the editor reads from
+    @home ($HOME/.config/xwpe/xwperc): the file is made when the row wrote
+    none, and a file the row wrote keeps what it holds, with the width added
+    unless the row set one.  The one place every kind of session (the
+    terminal's, X11's and Wayland's) gets it."""
+    folder = os.path.join(str(home), ".config", "xwpe")
+    path = os.path.join(folder, "xwperc")
+    os.makedirs(folder, exist_ok=True)
+    wide = "[General]\nMaxColumn : %d\n" % GATE_MAX_COLUMNS
+    if not os.path.exists(path):
+        with open(path, "w") as fh:
+            fh.write(wide)
+        return
+    with open(path) as fh:
+        own = fh.read()
+    if "MaxColumn" in own:
+        return                          # the row chose its own width
+    with open(path, "a") as fh:         # the row's own entries stay as written
+        fh.write(("" if own.endswith("\n") or not own else "\n") + wide)
+
+
 class ProgramGate:
     """The gate files of one row, in a folder of its own.
 
