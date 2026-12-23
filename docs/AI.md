@@ -881,7 +881,10 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   nothing committed), or one git cannot save as it stands (a merge stopped on
   a conflict, the index held by another git process), is checkpointed by
   snapshot instead; there, files beyond the snapshot's bound are never called
-  new. A snapshot copies the files open in windows when the run starts. Any
+  new. A snapshot copies the files open in windows when the run starts. A
+  file a command removes or changes that was not open, and that the assistant
+  did not write, is not copied: `r` says so for that file and cannot bring it
+  back, so a workspace you cannot lose files in belongs under git. Any
   other existing file is copied before the first write the editor knows of:
   the assistant's write_file and apply_patch, and (in a hosted run) an edit
   the engine asks about. The same holds in a git checkpoint for a file git

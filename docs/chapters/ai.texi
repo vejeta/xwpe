@@ -2436,6 +2436,9 @@ a private snapshot of the files under @file{$XDG_STATE_HOME/xwpe/checkpoints/} (
 @file{~/.local/state/xwpe/checkpoints/}); the pane says @samp{[agent]
 checkpoint taken - changes are listed at the end; r restores what it holds a
 copy of}.  The snapshot copies the files open in windows when the run starts.
+A file a command removes or changes that was not open, and that the assistant
+did not write, is not copied: @kbd{r} says so for that file and cannot bring it
+back, so a workspace you cannot lose files in belongs under git.
 When git cannot be asked (the sandbox that holds it could not be started on this
 system, or it did not answer), the pane says which and that only the files open
 in the editor are kept, so the review cannot see changes to other files.
