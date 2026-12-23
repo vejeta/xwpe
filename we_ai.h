@@ -1058,6 +1058,9 @@ struct WpeAiTaint *wpe_conv_taint(WpeConv *c);
    their folder; and the clearing of one conversation's. */
 long *wpe_conv_spill_of_use(int *id);
 void  wpe_ai_spill_forget(long *count, int id);
+/* 1 once after a conversation that was let go for room is opened again: what it had read and the folders opened for
+   reading were not kept, so the questions are asked again and the pane says so. */
+int   wpe_conv_came_back(WpeConv *c);
 /* One more holder for a conversation already held (a queued question keeps its folder's talk until it starts). */
 void  wpe_conv_hold(WpeConv *c);
 /* The holder is done; the conversation stays in memory until its slot is needed (the oldest at rest goes first). */

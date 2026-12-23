@@ -4290,6 +4290,7 @@ struct WpeConv {
  int    held;                /* holders that began in it: a chat pane, a run, a plan; one that is held is never let go */
  unsigned long used;         /* when it was last opened: the oldest one at rest is the one let go */
  int    in_use;              /* the slot holds a conversation */
+ int    came_back;           /* it was let go for room before and read again from its file: said once */
  char  *cli;                 /* claudecli session id (an id: see we_ai_session.h) */
  wpe_ai_turn_role *role;     /* who spoke each turn: only the two the editor writes */
  char **content;
@@ -12576,6 +12577,49 @@ static void conv_load(WpeConv *c)
  wpe_ai_trace("session load %s cli=%s n=%d", path, c->cli ? c->cli : "-", c->n);
 }
 
+/* The places let go to make room, newest last: a conversation that comes back from one of them is told so. */
+#define WS_LET_GO_MAX 16
+static char ws_let_go[WS_LET_GO_MAX][WPE_PATH_SIZE];
+static int  ws_let_go_n;
+
+/** conv_note_let_go - Remember that the conversation of @place was let go. */
+static void conv_note_let_go(const char *place)
+{
+ if (ws_let_go_n == WS_LET_GO_MAX) {
+  memmove(ws_let_go[0], ws_let_go[1], (size_t)(WS_LET_GO_MAX - 1) * sizeof ws_let_go[0]);
+  ws_let_go_n--;
+ }
+ (void)WPE_FMT_SHOWN(ws_let_go[ws_let_go_n++], "%s", place);
+}
+
+/** conv_take_let_go - Was the conversation of @place let go before?  Forgets it: it is told once.  Return: 1 if so. */
+static int conv_take_let_go(const char *place)
+{
+ int i;
+ for (i = 0; i < ws_let_go_n; i++)
+  if (!strcmp(ws_let_go[i], place)) {
+   memmove(ws_let_go[i], ws_let_go[i + 1], (size_t)(ws_let_go_n - i - 1) * sizeof ws_let_go[0]);
+   ws_let_go_n--;
+   return 1;
+  }
+ return 0;
+}
+
+/**
+ * wpe_conv_came_back - Was this conversation let go for room and read again from its file?
+ * @c: the conversation.
+ * Return: 1 once after it came back: what it had read and the folders you opened for reading were not kept, so
+ * the questions are asked again, and the pane says so.
+ */
+int wpe_conv_came_back(WpeConv *c)
+{
+ int was;
+ if (!c) return 0;
+ was = c->came_back;
+ c->came_back = 0;
+ return was;
+}
+
 /**
  * conv_slot_for - The slot a place has, or a free one, or the oldest one at rest.
  * @place: the project file or folder.
@@ -12589,9 +12633,11 @@ static WpeConv *conv_slot_for(const char *place)
   if (ws_convs[i].in_use && !strcmp(ws_convs[i].place, place)) return &ws_convs[i];
  for (i = 0; i < WS_CONV_MAX && at < 0; i++)
   if (!ws_convs[i].in_use) at = i;
- for (i = 0; i < WS_CONV_MAX && at < 0; i++)          /* all kept: the oldest at rest goes (it was saved when its run ended) */
-  if (ws_convs[i].held == 0 && (at < 0 || ws_convs[i].used < ws_convs[at].used)) at = i;
+ if (at < 0)                                          /* all kept: the oldest at rest goes (it was saved when its run ended) */
+  for (i = 0; i < WS_CONV_MAX; i++)
+   if (ws_convs[i].held == 0 && (at < 0 || ws_convs[i].used < ws_convs[at].used)) at = i;
  if (at < 0) return NULL;
+ if (ws_convs[at].in_use) conv_note_let_go(ws_convs[at].place);
  conv_empty(&ws_convs[at]);
  memset(&ws_convs[at], 0, sizeof ws_convs[at]);
  return &ws_convs[at];
@@ -12623,6 +12669,7 @@ WpeConv *wpe_conv_open(FENSTER *f)
   (void)WPE_FMT_SHOWN(c->place, "%s", place);
   (void)WPE_FMT_SHOWN(c->leaf, "%s", leaf);
   c->in_use = 1;
+  c->came_back = conv_take_let_go(place);
   conv_load(c);
  }
  c->held++;

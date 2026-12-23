@@ -512,7 +512,7 @@ static void ai_taint_note_search(const char *tool, const char *arg);
    agent or the plan runs now, and the hosted engine's session as long as the engine lives.  Whoever runs a
    conversation names its state first (wpe_ai_taint_use), so the question about a request is the question about
    what that conversation read. */
-static WpeAiTaint *g_taint_chat, *g_taint_task, *g_taint_host;
+static WpeAiTaint *g_taint_task, *g_taint_host;
 /* The engine's commands have the open network when its session started so: the engine keeps the network it
    started with, whatever the web switch says afterwards, so its Bash asks until the session ends. */
 static int g_host_net_open;
@@ -524,9 +524,14 @@ static WpeConv *g_chat_conv;
 /** ai_taint_use_chat - The chat's conversation speaks from here on: its state, its granted folders, its long results. */
 static void ai_taint_use_chat(void)
 {
- if (!g_taint_chat) g_taint_chat = wpe_conv_taint(g_chat_conv);
- if (!g_taint_chat) g_taint_chat = wpe_ai_taint_new();
- wpe_ai_taint_use(g_taint_chat);
+ static WpeAiTaint *none;                    /* before any chat: a state that reads nothing and is never saved */
+ WpeAiTaint *own = wpe_conv_taint(g_chat_conv);
+
+ if (!own) {
+  if (!none) none = wpe_ai_taint_new();
+  own = none;
+ }
+ wpe_ai_taint_use(own);
  (void)wpe_conv_use(g_chat_conv);
 }
 
@@ -552,12 +557,12 @@ static void ai_taint_drop_task(void)
  g_taint_task_own = 0;
 }
 
-/** ai_taint_follow_session - The conversation just loaded is the one the chat's state is about: another folder's is not.
- *  Call right after wpe_conv_open; the chat's state then speaks. */
+/** ai_taint_follow_session - Make the state of conversation @c speak, with what it had read when it was saved.
+ *  Call right after wpe_conv_open.  Only that conversation's own state is touched: the chat's state is always the one of
+ *  g_chat_conv, so a run, a plan or a Clear in another folder never moves it. */
 static void ai_taint_follow_session(WpeConv *c)
 {
- g_taint_chat = wpe_conv_taint(c);        /* the conversation's own: nothing of another one's read, a or y's */
- ai_taint_use_chat();
+ wpe_ai_taint_use(wpe_conv_taint(c));     /* the conversation's own: nothing of another one's read, a or y's */
  wpe_ai_taint_read(wpe_conv_read(c));     /* and what this one had read, saved with it */
 }
 
@@ -582,8 +587,8 @@ static void ai_taint_agent_begins(WpeConv *c, const char *goal)
 {
  ai_taint_drop_task();
  ai_taint_follow_session(c);
- g_taint_task = g_taint_chat;                  /* an alias: the tools of the run speak for the conversation */
- wpe_ai_taint_use(g_taint_chat);
+ g_taint_task = wpe_conv_taint(c);             /* an alias: the tools of the run speak for the conversation */
+ wpe_ai_taint_use(g_taint_task);
  wpe_ai_taint_typed_add(goal);
 }
 
@@ -615,13 +620,25 @@ static void ai_taint_task_ends_into_session(WpeConv *c)
 }
 
 /** ai_chat_hold_conversation - The chat is asked from @f: it holds that folder's conversation, and the chat's state is its. */
+static void ai_pane(FENSTER *f, const char *line, int role, int surface);
+
+/** ai_say_conv_came_back - Tell the user a conversation let go for room is back: its reads and granted folders ask again. */
+#define AI_CONV_BACK_LINE "[AI] this folder's conversation was let go to make room and read again from its file: what it had " \
+                          "read and the folders you opened for reading are asked about again"
+static void ai_say_conv_came_back(FENSTER *f, WpeConv *c)
+{
+ if (wpe_conv_came_back(c)) ai_pane(f, AI_CONV_BACK_LINE, AI_ROLE_MACHINERY, 0);
+}
+
 static void ai_chat_hold_conversation(FENSTER *f)
 {
  WpeConv *c = wpe_conv_open(f);
 
+ ai_say_conv_came_back(f, c);
  wpe_conv_close(g_chat_conv);
  g_chat_conv = c;
  ai_taint_follow_session(c);
+ ai_taint_use_chat();
 }
 
 /** ai_chat_adopt_conversation - The chat goes on in @c (whose hold it takes over): a queued question starts in its folder. */
@@ -630,6 +647,7 @@ static void ai_chat_adopt_conversation(WpeConv *c)
  wpe_conv_close(g_chat_conv);
  g_chat_conv = c;
  ai_taint_follow_session(c);
+ ai_taint_use_chat();
 }
 
 /** ai_chat_session_save - Keep the chat's conversation, and the fact that it read something, for the next start. */
@@ -3955,7 +3973,7 @@ static void ai_status_ctx_text(char *buf, size_t n)
  *  the agent's, which are one, or the live engine's)? */
 static int ai_status_commands_open(void)
 {
- return wpe_ai_taint_all_commands_of(g_taint_chat) ||
+ return wpe_ai_taint_all_commands_of(wpe_conv_taint(g_chat_conv)) ||
         (wpe_ai_host_active() && wpe_ai_taint_all_commands_of(g_taint_host));
 }
 
@@ -22472,9 +22490,14 @@ static void ai_run_page_done(ai_async_op *op, char *result,
  * line stays "[AI] transport error", so the user reads a failure, never a
  * task that looks done and asks what to do next.
  */
+#define AI_AGENT_DONE_LINE "done"
 static void ai_agent_offer_follow_up(ai_async_op *op)
 {
  if (op->transport_failed) return;
+ if (g_ai_chat_pane && (g_chat_conv != op->conv || g_ai_input_len > 0)) {
+  ai_pane_attn(op->f, AI_AGENT_DONE_LINE);     /* another folder's chat holds the pane, or a line is half typed: leave them */
+  return;
+ }
  ai_pane_attn(op->f, "done - type a follow-up below (Enter sends, Esc leaves)");
  e_ai_chat_arm(op->f);
 }
@@ -22685,6 +22708,7 @@ static int ai_agent_launch(FENSTER *f, const char *goal, const char *extra,
  ai_messages_start_run(f);          /* one run per Messages window, as F9 does */
  ai_agent_announce_task(f, goal);
  conv = wpe_conv_open(f);                /* this folder's talk, held until the run is freed */
+ ai_say_conv_came_back(f, conv);
  ai_taint_agent_begins(conv, goal);     /* the run is sent the session's turns: it goes on with the conversation's state */
  wpe_conv_arm_cli(conv);
  e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;
@@ -23655,6 +23679,7 @@ static void ai_plan_launch(FENSTER *f, const char *task)
 
  e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;               /* xwpe owns every edit */
  conv = wpe_conv_open(f);                /* this folder's talk, held until the plan is freed */
+ ai_say_conv_came_back(f, conv);
  ai_taint_follow_session(conv);
  wpe_conv_arm_cli(conv);
  /* A plan starts with nothing read, and that holds only because of what it is sent: the open files, the project

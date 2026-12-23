@@ -395,6 +395,102 @@ def test_a_save_as_into_another_folder_during_a_run_does_not_move_the_runs_talk(
     assert (b / "moved.c").exists(), "the Save As never happened, so the row proved nothing"
 
 
+# @scenario SC-ai-session-12
+def test_an_open_chat_keeps_what_it_read_whatever_is_cleared_in_another_folder(tmp_path):
+    """B's chat read a file and its pane stays open.  A Clear in folder A must not take what B read away: B's next
+    save still says it read the file, so B's next network request asks."""
+    a, b = _two_folders(tmp_path)
+    (a / "notes.txt").write_text("notes the chat reads\n")       # the editor's own folder: what a relative read is read in
+    srv = Stand([text_turn("TOOL read_file notes.txt"), text_turn("DONE B has read"), text_turn("DONE two")])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            s.key(F6, delay=0.6)                         # B's window
+            s.key(ALT.AI)
+            s.key("a")
+            s.key("read the notes")
+            s.key("\r", delay=1.0)
+            assert wait_until(s, _kept(tmp_path, b, "read=file notes.txt"), POLL_S), \
+                "B's chat read nothing:\n" + "\n".join(s.display()) + "\n" + repr(_sessions(tmp_path))
+            s.key(F6, delay=0.6)                         # A's window, B's chat still armed
+            s.key(ALT.AI)
+            s.key("n", delay=0.8)                        # Clear conversation in A
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)                        # back to the chat pane
+            s.key("a second question")
+            s.key("\r", delay=1.0)
+            assert wait_until(s, _kept(tmp_path, b, "a second question"), POLL_S), "B's second question was not kept"
+    finally:
+        srv.stop()
+    kept = _sessions(tmp_path)
+    in_b = [text for place, text in kept.items() if str(b) in place]
+    assert in_b and "read=file notes.txt" in in_b[0], "B lost what it read: %r" % in_b
+
+
+# @scenario SC-ai-session-13
+def test_the_end_of_a_run_does_not_take_the_chat_of_another_folder_or_its_half_typed_line(tmp_path):
+    a, b = _two_folders(tmp_path)
+    srv = Stand([Held([_chunk({"content": "working\n"})]), text_turn(ANSWER_B)])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            _agent(s, GOAL_A)
+            assert wait_until(s, srv.seen.is_set, POLL_S), "the run never asked the server"
+            s.key(F6, delay=0.6)                         # B's window
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)                        # B's chat is armed
+            s.key("a half typed line of B", delay=0.4)   # and its line is not sent yet
+            srv.seen.clear()
+            srv.release.set()                            # the run in A ends
+            assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S)
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)                        # back to B's chat pane: its half typed line is still there
+            s.key("\r", delay=1.0)                       # now B's line is sent
+            assert wait_until(s, _kept(tmp_path, b, ANSWER_B), POLL_S), \
+                "B's line was lost or went elsewhere:\n" + "\n".join(s.display())
+    finally:
+        srv.stop()
+    kept = _sessions(tmp_path)
+    in_a = [text for place, text in kept.items() if str(a) in place]
+    in_b = [text for place, text in kept.items() if str(b) in place]
+    assert in_a and "a half typed line of B" not in in_a[0], in_a
+    assert in_b and "a half typed line of B" in in_b[0], in_b
+
+
+# @scenario SC-ai-session-14
+def test_the_oldest_folder_at_rest_is_the_one_let_go_and_it_says_so_when_it_comes_back(tmp_path):
+    folders = []
+    for i in range(7):
+        d = tmp_path / ("d%d" % i)
+        d.mkdir()
+        (d / "f.c").write_text(SEED)
+        folders.append(d)
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto",
+           "XWPE_AI_MOCK_REPLY": "an answer", "XDG_STATE_HOME": str(tmp_path / "state"),
+           "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+    order = [0, 1, 2, 3, 4, 5, 0, 1, 6, 0, 2]      # six fill the table; 0 and 1 are used again, so 2 is the oldest
+    letgo = "let go to make room"
+    with WpeSession(str(folders[0]), SEED, filename="f.c",
+                    args=tuple(str(d / "f.c") for d in folders[1:]), env_extra=env) as s:
+        at = 0
+        said = []
+        for turn, i in enumerate(order):
+            for _ in range((i - at) % 7):
+                s.key(F6, delay=0.5)
+            at = i
+            s.key(ALT.AI)
+            s.key("a")
+            s.key("question %d turn %d" % (i, turn))
+            s.key("\r", delay=0.8)
+            asked = "question %d turn %d" % (i, turn)
+            assert wait_until(s, _kept(tmp_path, folders[i], asked), POLL_S), asked + " was never kept"
+            said.append(letgo in "\n".join(s.display()))
+            s.key("\x1b", delay=0.4)
+    # Folder 0 comes back after 6 opened (it was used again, so it was not let go): nothing is said; folder 2 was.
+    assert said[-2] is False, "folder 0 was let go, not the oldest one"
+    assert said[-1] is True, "folder 2 came back without a word"
+
+
 # @scenario SC-ai-session-9
 def test_quitting_in_the_middle_of_a_run_keeps_its_goal_in_its_own_folder(tmp_path):
     a, b = _two_folders(tmp_path)
