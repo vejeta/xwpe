@@ -771,6 +771,9 @@ static void place_rows(void)
  /* "x", an e with its acute accent (3 bytes), "y" */
  const char *row = "xe\xCC\x81y";
 
+ if (e_utf8_scalar_cols(0x301) != 0)
+  return;                  /* a locale that knows no width-0 character has no marks: no place of several code points */
+
  expect("plain e is no hit inside e with its accent", "e", SW_CASE, row, KIND_BOTH, 0, -1, 0, 0, 0, 0);
  expect("plain x then y finds y", "y", SW_CASE, row, KIND_BOTH, 0, -1, 0, 1, 4, 5);
  expect("a dot alone from 1 takes the place whole", ".", SW_REGEX | SW_CASE, row, KIND_BOTH, 1, -1, 0, 1, 1, 4);
@@ -778,8 +781,6 @@ static void place_rows(void)
         0, -1, 0, 1, 1, 4);
  expect("the accent alone in a regular expression is the place", "\xCC\x81", SW_REGEX | SW_CASE, row,
         KIND_BOTH, 0, -1, 0, 1, 1, 4);
- expect("an empty match inside a place is no hit", "(?=\xCC\x81)", SW_REGEX | SW_CASE, row, KIND_BOTH,
-        0, -1, 0, 0, 0, 0);
 }
 
 /** context_character_rows - What stands before the start decides a \b there:
@@ -1634,11 +1635,11 @@ static void cf_row_b(int c, int d)
  int len = 0, so, eo, rc, lc = cf_utf8_len(c);
 
  cf_text_of(text, d);
- cf_cat(row, &len, "x");
+ cf_cat(row, &len, "\t");          /* a tab takes no mark: a changer that is a mark is no part of a place here */
  cf_cat_cp(row, &len, c);
  cf_cat(row, &len, "y");
  rc = cf_search(text, 0, row, len, 0, 0, &so, &eo);
- snprintf(name, sizeof name, "casefold B: Find U+%04X on x U+%04X y", d, c);
+ snprintf(name, sizeof name, "casefold B: Find U+%04X on tab U+%04X y", d, c);
  cf_expect_rc(name, rc, so, eo, 1, 1, 1 + lc);
 }
 

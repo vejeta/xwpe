@@ -11,6 +11,7 @@
 
 # C1: names the cluster rule retires.
 C1 we_ai_ui.c:ai_pane_glyph_cols  moves: the assistant pane wraps by columns
+C1 we_buffer.c:buffer_glyph_floor  keeps: the ends of an undo record, a change and a block a command works on are byte places
 C1 we_fmt.c:fmt_keep_whole_chars  moves: a cut keeps a letter with its marks
 C1 we_helpbuf.c:help_keep_whole_glyphs  moves: a cut keeps a letter with its marks
 C1 we_lsp_pos.c:e_lsp_col_of  keeps: server columns are units per code point, so the reader is renamed to the scalar reader

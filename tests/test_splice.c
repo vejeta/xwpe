@@ -9,6 +9,7 @@
  * changed it, colours of the old text after a change, a change half made
  * when memory ran out, or a view (Messages, Help) collecting undo.
  */
+#include <locale.h>
 #include <stdio.h>
 #include "linebuf.h"
 #include <stdlib.h>
@@ -3986,6 +3987,93 @@ static void case_a_find_mark_snaps_outward(void)
  fixture_free();
 }
 
+/* The rows below need a locale that knows the accent has no column, so that
+   a letter and its accent are one place. */
+static void places_locale_on(void)
+{
+ if (setlocale(LC_CTYPE, "C.UTF-8") == NULL)
+  chk("66 the C.UTF-8 locale is there", 0, 1);
+}
+
+static void places_locale_off(void)
+{
+ setlocale(LC_CTYPE, "C");
+}
+
+/* A hit that falls in a letter with its accent is shown whole, by places: its
+   start goes back to the letter and its end forward past the accent. */
+static void case_a_find_mark_snaps_outward_to_places(void)
+{
+ /* x, e with an acute accent (bytes 1..3), y */
+ static const char ROW[] = "x" "e\xCC\x81" "y";
+ static const int CASES[][4] = { {1, 2, 1, 4}, {2, 3, 1, 4}, {1, 4, 1, 4}, {4, 5, 4, 5} };
+ size_t i;
+ char what[80];
+
+ places_locale_on();
+ pos_fixture(ROW, (int) sizeof ROW - 1);
+ for (i = 0; i < sizeof CASES / sizeof CASES[0]; i++) {
+  e_buffer_find_set(&buf, 0, CASES[i][0], CASES[i][1]);
+  snprintf(what, sizeof what, "66 hit %d,%d starts at the place", CASES[i][0], CASES[i][1]);
+  chk(what, scr.fa.x, CASES[i][2]);
+  snprintf(what, sizeof what, "66 hit %d,%d ends after the place", CASES[i][0], CASES[i][1]);
+  chk(what, scr.fe.x, CASES[i][3]);
+ }
+ fixture_free();
+ places_locale_off();
+}
+
+/* The end of a block that a command works on is a byte place: a block whose
+   end falls between a letter and its accent keeps that end, so a command
+   (copy, delete, undo) takes what the block holds and no more. */
+static void case_a_block_may_end_inside_a_place(void)
+{
+ static const char ROW[] = "x" "e\xCC\x81" "y";
+ POINT a = pnt(0, 0), z = pnt(2, 0);
+
+ places_locale_on();
+ pos_fixture(ROW, (int) sizeof ROW - 1);
+ e_buffer_block_set(&buf, &a, &z);
+ chk("67 the block begins where it was set", scr.mark_begin.x, 0);
+ chk("67 the block ends inside the place", scr.mark_end.x, 2);
+ a = pnt(2, 0);
+ z = pnt(4, 0);
+ e_buffer_block_set(&buf, &a, &z);
+ chk("67 the block begins at the accent", scr.mark_begin.x, 2);
+ chk("67 the block ends at the y", scr.mark_end.x, 4);
+ fixture_free();
+ places_locale_off();
+}
+
+/* A row cut reads only the bytes of the row: the row is a heap block of
+   exactly its length, no NUL after it, so a read past it is an ASan report
+   (tests/run-tests.sh --asan-units).  The cut lands before a flag, not
+   inside it, and before the accent's letter. */
+static void case_the_wrap_cut_reads_only_the_row(void)
+{
+ static const char TEXT[] = "abcdefgh" "e\xCC\x81" "ij";
+ static const char FLAG_TEXT[] = "abc" "\xF0\x9F\x87\xAA\xF0\x9F\x87\xB8" "xy";
+ unsigned char *row;
+ int len;
+
+ places_locale_on();
+ len = (int) sizeof TEXT - 1;
+ row = malloc((size_t) len);
+ memcpy(row, TEXT, (size_t) len);
+ chk("68 a cut before the letter that has the accent", e_buffer_wrap_cut(row, len, 9), 8);
+ free(row);
+ len = (int) sizeof FLAG_TEXT - 1;
+ row = malloc((size_t) len);
+ memcpy(row, FLAG_TEXT, (size_t) len);
+ chk("68 a cut before a flag, not inside it", e_buffer_wrap_cut(row, len, 8), 3);
+ free(row);
+ row = malloc(4);
+ memcpy(row, "abcd", 4);
+ chk("68 a plain row of exactly its length", e_buffer_wrap_cut(row, 4, 3), 3);
+ free(row);
+ places_locale_off();
+}
+
 /* @scenario SC-edit-model-53
    Marks behind a change in their row follow the text. */
 static void case_marks_move_with_an_in_row_change(void)
@@ -4652,6 +4740,9 @@ int main(void)
  case_a_position_in_an_empty_or_unset_place();
  case_a_display_column_lands_on_a_glyph();
  case_a_find_mark_snaps_outward();
+ case_a_find_mark_snaps_outward_to_places();
+ case_a_block_may_end_inside_a_place();
+ case_the_wrap_cut_reads_only_the_row();
  case_marks_move_with_an_in_row_change();
  case_a_glyph_merge_resnaps_the_cursor();
  case_a_splice_keeps_the_cursor_inside_its_row();
