@@ -84,8 +84,12 @@ static int tc_names(const char *at, const char *word)
 
 int wpe_tool_body_opens(const char *at)
 {
- if (!strncmp(at, TC_PROPOSE, strlen(TC_PROPOSE))) return 1;
  return wpe_tool_line_at(at) && (tc_names(at, "write_file") || tc_names(at, "apply_patch") || tc_names(at, "plan"));
+}
+
+int wpe_plan_body_opens(const char *at)
+{
+ return !strncmp(at, TC_PROPOSE, strlen(TC_PROPOSE)) || wpe_tool_body_opens(at);
 }
 
 /** tc_end_line_at - Is the line at @at exactly the end mark, with at most blanks after it? */
@@ -129,11 +133,11 @@ static const char *tc_line_end(const char *at)
  return nl ? nl + 1 : at + strlen(at);
 }
 
-int wpe_reply_orphan_end(const char *reply)
+int wpe_reply_orphan_end(const char *reply, int plan)
 {
  const char *line = reply, *next, *stop;
  while (*line) {
-  if (wpe_tool_body_opens(line)) {
+  if (plan ? wpe_plan_body_opens(line) : wpe_tool_body_opens(line)) {
    next = tc_line_end(line);
    stop = wpe_tool_body_end(next);
    if (!stop) return 0;                 /* a body that never ends holds the rest of the reply */
@@ -350,7 +354,7 @@ static int tc_body_line(struct tc_lines *s, const char *line)
   if (tc_end_line_at(line)) s->in_body = 0;
   return 1;
  }
- if (wpe_tool_body_opens(line)) {
+ if (wpe_plan_body_opens(line)) {
   s->in_body = 1;
   return 1;
  }

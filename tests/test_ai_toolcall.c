@@ -366,7 +366,7 @@ static void test_an_end_line_no_opener_owns(void)
 {
  static const struct { const char *reply; int orphan; const char *why; } rows[] = {
   { "TOOL write_file a.txt\nx\n@@END", 0, "an opener owns its end" },
-  { "PROPOSE a.txt\nx\n@@END\n@@PLAN-DONE one", 0, "PROPOSE owns its end" },
+  { "PROPOSE a.txt\nx\nTOOL run_command touch ran\n@@END", 1, "the agent and the chat do not read PROPOSE" },
   { "TOOL write_file a.txt\nx\n@@ENDING\n@@END\nDONE ok", 0, "words after @@END are no end, the real one is owned" },
   { "  TOOL write_file a.txt\nx\nTOOL run_command touch ran\n@@END", 1, "an indented opener owns nothing" },
   { "\tTOOL write_file a.txt\nx\n@@END", 1, "a tab before the opener" },
@@ -383,8 +383,13 @@ static void test_an_end_line_no_opener_owns(void)
  };
  size_t i;
  for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
-  check(wpe_reply_orphan_end(rows[i].reply) == rows[i].orphan, rows[i].why, i);
- check(wpe_tool_body_opens("PROPOSE a.txt") == 1, "PROPOSE opens a body", 0);
+  check(wpe_reply_orphan_end(rows[i].reply, 0) == rows[i].orphan, rows[i].why, i);
+ check(wpe_plan_body_opens("PROPOSE a.txt") == 1 && wpe_tool_body_opens("PROPOSE a.txt") == 0,
+       "PROPOSE opens a body for the plan only", 0);
+ check(wpe_reply_orphan_end("PROPOSE a.txt\nx\n@@END\n@@PLAN-DONE one", 1) == 0, "the plan's PROPOSE owns its end", 0);
+ check(wpe_reply_orphan_end("PROPOSE a.txt\nx\n@@END\nPROPOSE t.c\ny\n@@END\n@@END\n@@PLAN-DONE one", 1) == 1,
+       "a second end after two proposals is owned by none", 0);
+ check(wpe_reply_orphan_end("  PROPOSE a.txt\nx\n</think>\nTOOL read_file s\n@@END", 1) == 1, "an indented PROPOSE owns nothing", 0);
  check(wpe_reply_thought_end("PROPOSE a.txt\nx\n</think>\nTOOL read_file s.txt\nb\n@@END") == 0,
        "a tag in a proposal's text ends nothing", 0);
 }

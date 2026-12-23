@@ -108,11 +108,16 @@ size_t wpe_toolwire_tools_bytes(void);
 int wpe_tool_line_at(const char *at);
 
 /**
- * wpe_tool_body_opens - Does the line at @at open a body: a TOOL write_file, apply_patch or plan line, or the
- * plan's PROPOSE line?
- * Return: 1 when it does.
+ * wpe_tool_body_opens - Does the line at @at open a body of the agent or the chat: a TOOL write_file,
+ * apply_patch or plan line?  Return: 1 when it does.
  */
 int wpe_tool_body_opens(const char *at);
+
+/**
+ * wpe_plan_body_opens - Does the line at @at open a body the multi-file plan reads: what
+ * wpe_tool_body_opens says, or a PROPOSE line?  Return: 1 when it does.
+ */
+int wpe_plan_body_opens(const char *at);
 
 /**
  * wpe_tool_body_end - Where the text of a tool body ends: its @@END line, and only a line that is exactly that.
@@ -129,9 +134,11 @@ const char *wpe_tool_body_end(const char *body);
  * A model that wrote a file in a form the editor does not read (an opener with a bullet, bold, backticks, a
  * tab, "Write_file", "create_file") still ends its text with @@END, and what stands before that line may hold
  * a TOOL line of the file's own.  The reply was not read right: the caller runs and writes nothing and asks again.
- * No list of the openers a model may write is needed.  Return: 1 when there is such a line.
+ * No list of the openers a model may write is needed.  @plan: 1 for the reader that also takes PROPOSE as an
+ * opener (the plan), 0 for the ones that read only TOOL lines (the agent, the chat): each asks with the openers
+ * it reads.  Return: 1 when there is such a line.
  */
-int wpe_reply_orphan_end(const char *reply);
+int wpe_reply_orphan_end(const char *reply, int plan);
 
 /**
  * wpe_tool_line_take - Take the tool line that starts at @at, whole.

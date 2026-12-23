@@ -5871,13 +5871,15 @@ static enum ai_tool_step ai_chat_run_line(ai_chat_session *s, const WpeToolLine 
 static enum ai_tool_step ai_chat_tool_result(ai_chat_session *s, const char *reply,
                                              char **text)
 {
- const char *line = ai_scan_tool_line(reply);
+ const char *line = NULL;
  WpeToolLine tl;
  enum wpe_tool_take how;
  enum ai_tool_step step;
 
  char why[WPE_CONV_REFUSAL_MAX];
 
+ if (!wpe_reply_orphan_end(reply, 0))      /* a file's end with no opener we read: no line of the reply is run */
+  line = ai_scan_tool_line(reply);
  ai_taint_use_chat();            /* what a chat tool reads or asks is about the chat's conversation */
  if (!line)
   return ai_step_no_tool(text);
@@ -22794,8 +22796,8 @@ static int ai_agent_process(ai_async_op *op, char *reply)
 
  if (!e_window_is_open(op->cn, f)) return 1;
  if (op->ncall.how != WPE_NATIVE_NO_CALL) return ai_agent_process_native(op, reply);
- if (wpe_reply_orphan_end(reply))            /* a file's end with no opener we read: nothing in the reply is safe to run */
-  return ai_agent_ask_again(op, reply, WPE_REPLY_CALL_UNREADABLE);
+ if (strncmp(reply, AI_DONE_MARKER, AI_DONE_MARKER_LEN) && wpe_reply_orphan_end(reply, 0))
+  return ai_agent_ask_again(op, reply, WPE_REPLY_CALL_UNREADABLE);   /* a file's end with no opener we read: nothing in the reply is safe to run (a reply that opens with DONE runs nothing) */
  act = ai_agent_find_marker(reply, &kind);
  if (kind == AI_MARK_TOOL && op->native && op->native_seen) return ai_agent_refuse_stray_line(op, reply);
  if (kind != AI_MARK_TOOL) {                 /* a call we can read is the reply: nothing before it or in it judges it */
@@ -24103,6 +24105,10 @@ static int ai_plan_process(ai_async_op *op, char *reply)
  int done;
 
  if (!e_window_is_open(op->cn, f)) return 1;
+ if (wpe_reply_orphan_end(reply, 1)) {         /* a file's end with no opener we read: no proposal, no tool line of the reply */
+  ai_plan_show_first_line(f, reply);
+  return 1;
+ }
  done = ai_plan_parse(reply, pd->props, &pd->np);
  if (!done && wpe_tool_line_at(reply)) {
   how = wpe_tool_line_take(reply, &tl);

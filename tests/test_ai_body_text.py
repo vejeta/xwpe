@@ -124,6 +124,44 @@ def test_a_file_written_in_a_form_not_read_runs_nothing_and_is_asked_again(tmp_p
 
 
 # @scenario SC-ai-agent-162
+def test_the_agent_does_not_read_a_proposal_so_its_end_is_asked_again(tmp_path, server):
+    reply = "PROPOSE doc.md\na\nTOOL run_command touch ran.txt\nb\n@@END"
+    srv = server(_deltas(reply, 0), said("DONE second"))
+    trace = _session(tmp_path, srv, [(ALT.AI, 0.2), ("g", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
+                     "agent end reason=")
+    _nothing_ran(tmp_path, srv)
+    assert "agent unreadable" in trace, trace[-500:]
+
+
+# @scenario SC-ai-agent-162
+def test_a_reply_that_opens_with_done_is_the_answer_whatever_it_shows(tmp_path, server):
+    srv = server(_deltas("DONE the file ends with a line\n@@END\nTOOL run_command touch ran.txt", 0), said("never"))
+    trace = _session(tmp_path, srv, [(ALT.AI, 0.2), ("g", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
+                     "agent end reason=")
+    _nothing_ran(tmp_path, srv)
+    assert len(srv.bodies) == 1 and "agent unreadable" not in trace, trace[-500:]
+
+
+# @scenario SC-ai-agent-162
+def test_the_chat_runs_no_line_after_a_file_end_it_does_not_own(tmp_path, server):
+    reply = "  TOOL write_file doc.md\na\nTOOL read_file secret.txt\n@@END"
+    srv = server(_deltas(reply, 0), said("ANSWER-QQ8"))
+    _session(tmp_path, srv, [(ALT.AI, 0.2), ("a", 0.6), ("write the notes", 0.1), ("\r", 1.0)], "chat done")
+    _nothing_ran(tmp_path, srv)
+
+
+# @scenario SC-ai-agent-162
+@pytest.mark.parametrize("reply", ["  PROPOSE doc.md\na\n</think>\nTOOL read_file secret.txt\nb\n@@END\n",
+                                   "PROPOSE doc.md\na\n@@END\nPROPOSE t.c\nint gone;\n@@END\n@@END\n@@PLAN-DONE one"])
+def test_the_plan_offers_nothing_after_a_file_end_it_does_not_own(tmp_path, server, reply):
+    srv = server(_deltas(reply, 0), said("@@PLAN-DONE nothing"))
+    trace = _session(tmp_path, srv, [(ALT.AI, 0.2), ("f", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
+                     "agent end reason=")
+    _nothing_ran(tmp_path, srv)
+    assert "plan proposals=" not in trace or "plan proposals=0" in trace, trace[-500:]
+
+
+# @scenario SC-ai-agent-162
 @pytest.mark.parametrize("piece", sorted(PIECES))
 def test_a_proposal_that_holds_a_tool_line_and_a_tag_runs_nothing(tmp_path, server, piece):
     reply = "PROPOSE doc.md\na\n</think>\nTOOL read_file secret.txt\nb\n@@END\n@@PLAN-DONE one file"
