@@ -1867,6 +1867,21 @@ static void ai_pane_paint(FENSTER *wf)
 }
 
 /**
+ * ai_pane_trace_view - Say, under the trace, where the pane's view is.
+ * @top: the transcript row on the view's first line (0 is the top).
+ * @bottom: the view offset that pins the input.
+ *
+ * One line after each change of the view, written after the paint was asked
+ * (the bytes of a paint that ran now are flushed by then), so a test that
+ * pages back waits for this line and reads the page, instead of taking two
+ * equal pages for the top.  Nothing is written when no trace is open.
+ */
+static void ai_pane_trace_view(int top, int bottom)
+{
+ wpe_ui_trace("pane view top=%d bottom=%d", top, bottom);
+}
+
+/**
  * ai_pane_scroll - Browse the transcript by @delta lines.
  * @wf: the pane.
  *
@@ -1892,11 +1907,13 @@ static void ai_pane_scroll(FENSTER *wf, int delta)
  if (s->c.y >= bottom) {
   g_ai_scroll_lock = 0;
   ai_pane_paint(wf);
+  ai_pane_trace_view(s->c.y, bottom);
   return;
  }
  g_ai_scroll_lock = 1;
  e_buffer_cursor_set(b, s->c.y, 0);
  ai_pane_paint(wf);
+ ai_pane_trace_view(s->c.y, bottom);
 }
 
 /**
