@@ -201,7 +201,7 @@
   },
   {
    "id": "SC-edit-model-28",
-   "requirement": "A second refusal in a row is not reported as silent; the undo probe compares marks by record kind; the UTF-8 rule is checked",
+   "requirement": "A second refusal in a row is not reported as silent; the undo probe compares marks by record kind; the UTF-8 rule is checked; a bookmark (Ctrl-K n) follows its text instead of keeping its row",
    "layer": "ncurses",
    "test": "tests/test_edit_model_channel.py::test_a_second_refusal_in_a_row_is_not_reported_as_silent",
    "status": "new"

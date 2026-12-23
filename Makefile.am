@@ -3208,6 +3208,7 @@ EXTRA_DIST = \
   tests/wayland/test_clipboard.py \
   tests/wayland/test_clipboard_slow_peer.py \
   tests/wayland/test_block_marking.py \
+  tests/wayland/test_markers.py \
   tests/wayland/test_menu_search.py \
   tests/wayland/test_menu_file.py \
   tests/wayland/test_menu_window.py \
@@ -3222,6 +3223,7 @@ EXTRA_DIST = \
   tests/x11/test_editor_options.py \
   tests/x11/test_number_fields.py \
   tests/x11/test_block_marking.py \
+  tests/x11/test_markers.py \
   tests/x11/test_clipboard.py \
   tests/x11/test_clipboard_slow_owner.py \
   tests/x11/test_menu_edit.py \
