@@ -21025,14 +21025,14 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_RUN_COMMAND, shown, refusal));
  net = ai_command_net(arg, with_net);   /* judged before its own output counts as read */
  ai_taint_note_command(arg);        /* whatever it prints is text read from here on */
- if (with_git) {
-  wpe_ai_git_identity_hand(f);
-  ai_agent_show_git_running(f, arg);
- } else {
-  ai_agent_show_running(f, AI_TOOL_RUN_COMMAND);
- }
+ if (with_git) wpe_ai_git_identity_hand(f);
  step = ai_tool_command_start(arg, 1, with_git, net, text);
  ai_contain_link_once(f);      /* the command's view is made: what it left out of the PATH links */
+ /* The notice stands before the line that says the command runs: while it runs, that line is the
+    last the pane shows, and a warning below it would read as the run's end. */
+ if (step != AI_STEP_WAITS) return step;       /* it answered at once: nothing runs */
+ if (with_git) ai_agent_show_git_running(f, arg);
+ else ai_agent_show_running(f, AI_TOOL_RUN_COMMAND);
  return step;
 }
 
