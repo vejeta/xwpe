@@ -20,8 +20,8 @@ from host_tools import needs
 import gui_owner
 from git_standin import GitStandin
 import host_git
-from wpe_driver import (WpeSession, ALT, wait_until, wait_box_keys, open_the_waiting_question,
-                        pane_logical_lines, pane_rows)
+from wpe_driver import (WpeSession, ALT, wait_until, wait_box_keys, pane_logical_lines,
+                        pane_rows)
 from build_config import requires
 from test_ai_changeset import _trace_text, _messages_rows, ORIG
 from test_ai_contain_git_escapes import _repo, _host, _git

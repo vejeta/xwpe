@@ -20,8 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from build_config import requires
 import gui_owner
-from wpe_driver import (WpeSession, ALT, WPE_BIN, wait_trace, wait_until,
-                        open_the_waiting_question)
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace, wait_until
 
 SEED = "int main(void){return 0;}\n"
 POLL_S = 25
@@ -182,7 +181,8 @@ def test_a_stream_that_goes_silent_ends_naming_the_key_and_the_editor_stays_live
         s.key("Z")
         assert wait_until(s, lambda: "StallLimit)" in _screen(s), tmo=POLL_S,
                           what="the stall line on the screen"), _screen(s)
-        open_the_waiting_question(s, POLL_S)     # he typed: a review of the run waits for its key
+        # The run changed nothing: it ends by itself, although a key was typed meanwhile.
+        assert _wait_trace(s, tmp_path, "agent end reason=stall"), _trace(tmp_path)
         s._drain(0.5)
         screen = _screen(s)
     trace = _trace(tmp_path)
