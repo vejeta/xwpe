@@ -552,8 +552,9 @@ static int helper_hold_option(HelperPlaces *places, char **argv, int *i)
  *
  * What the user gets: an overlay's lower folder, which no check inside the sandbox can identify, is
  * watched by the editor until this word, so a folder swapped on the way to it never shows another
- * folder: the command is not run.  A byte that is a signal number came before the command existed
- * and is not an order: it is read and left.  Nothing is waited for with a clock: the editor decides
+ * folder: the command is not run.  A byte that is a signal number before the order is the user's Esc
+ * or Ctrl-C for a command that does not exist yet: the start ends, as with ABORT.  One that came
+ * with the order, after it, is the command's.  Nothing is waited for with a clock: the editor decides
  * or goes, and the end of the channel is the same as ABORT.
  */
 static int helper_wait_go(void)
@@ -573,6 +574,8 @@ static int helper_wait_go(void)
   for (i = 0; i < n; i++) {
    if (bytes[i] == WPE_CONTAIN_ORDER_ABORT)
     return 0;
+   if (bytes[i] > 0 && bytes[i] < NSIG)
+    return 0;                           /* the user's Esc or Ctrl-C before the command existed: the start ends */
    if (bytes[i] != WPE_CONTAIN_ORDER_GO)
     continue;
    for (k = i + 1; k < n && helper_early_n < HELPER_READ_MAX; k++)   /* a signal that came with the order is the command's */

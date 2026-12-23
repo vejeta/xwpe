@@ -457,6 +457,8 @@ static void *ovl_racer(void *unused)
 	return NULL;
 }
 
+static int ovl_layer;       /* which upper and work folder the next view takes (0 for the starts one at a time) */
+
 /** ovl_view - A view over the tree with an overlay of the lower folder, its places pinned and held.
     Return: 0, 1 when the view was refused (the racer had the link there at the pin), -1 for an error. */
 static int ovl_view(WpeContainView *v, const WpeContainSystem *sys)
@@ -471,8 +473,10 @@ static int ovl_view(WpeContainView *v, const WpeContainSystem *sys)
 		return -1;
 	if (v->refused_why)
 		return 1;
-	path_in(up, sizeof up, "ovl/up");
-	path_in(work, sizeof work, "ovl/work");
+	snprintf(up, sizeof up, "%s/ovl/up%d", tree, ovl_layer);       /* an upper folder serves one overlay at a time */
+	snprintf(work, sizeof work, "%s/ovl/work%d", tree, ovl_layer);
+	mkdir(up, 0755);
+	mkdir(work, 0755);
 	wpe_contain_list_add(&v->overlays, ovl_lower);
 	wpe_contain_list_add(&v->overlay_uppers, up);
 	wpe_contain_list_add(&v->overlay_works, work);
@@ -482,45 +486,104 @@ static int ovl_view(WpeContainView *v, const WpeContainSystem *sys)
 	return v->refused_why ? 1 : 0;
 }
 
-/** ovl_run - Run the held vector as the editor does; what it printed and whether it ran. */
-static int ovl_run(WpeContainView *v, char *out, size_t n, int *ran)
-{
-	extern char **environ;
+/** OvlStart - One held start of the fuzz: the run, the vector it was given and the pieces it points at. */
+typedef struct {
+	FuzzRun r;
 	char script[PATH_MAX * 2];
-	char *prog[] = { "/bin/sh", "-c", script, NULL };
+	char *prog[4];
 	char **vec;
 	WpeChildSpec spec;
 	WpeChildContain contain;
-	FuzzRun r;
+} OvlStart;
+
+/** ovl_begin - Start the held vector as the editor does and return at once (the start is held on the loop). */
+static int ovl_begin(WpeContainView *v, OvlStart *o)
+{
+	extern char **environ;
 	int rc;
 
-	snprintf(script, sizeof script, "cat %s/.ssh/id %s/.config/gh/hosts.yml 2>/dev/null; echo " RAN_WORD, ovl_lower, ovl_lower);
-	vec = wpe_contain_ns_argv(v, prog);
-	if (!vec)
+	snprintf(o->script, sizeof o->script, "cat %s/.ssh/id %s/.config/gh/hosts.yml 2>/dev/null; echo " RAN_WORD, ovl_lower, ovl_lower);
+	o->prog[0] = "/bin/sh";
+	o->prog[1] = "-c";
+	o->prog[2] = o->script;
+	o->prog[3] = NULL;
+	o->vec = wpe_contain_ns_argv(v, o->prog);
+	if (!o->vec)
 		return -1;
-	memset(&r, 0, sizeof r);
-	spec_for(&spec, prog, tree);
-	memset(&contain, 0, sizeof contain);
-	contain.name = "an overlay under test";
-	contain.prog = v->bwrap;
-	contain.envp = environ;
-	contain.argv = vec;
-	contain.supervised = 1;
-	contain.places = v->pins.v;
-	contain.places_n = v->pins.n;
-	contain.hold = wpe_contain_hold_look;       /* what a plan hands the owner of the child */
-	contain.hold_ud = &v->hold;
-	spec.contain = &contain;
-	rc = wpe_child_start(&spec, &r.c, on_ended, &r);
-	if (rc == 0) {
-		waited = &r;
-		wpe_fd_wait_for(run_ended, END_WAIT_MS, "the end of a held command of the pin fuzz");
-		read_text(r.c.out_fd, out, n);
-		close(r.c.out_fd);
-		*ran = r.c.outcome == WPE_CHILD_OUTCOME_RAN;
-	}
-	wpe_contain_env_free(vec);
+	memset(&o->r, 0, sizeof o->r);
+	spec_for(&o->spec, o->prog, tree);
+	memset(&o->contain, 0, sizeof o->contain);
+	o->contain.name = "an overlay under test";
+	o->contain.prog = v->bwrap;
+	o->contain.envp = environ;
+	o->contain.argv = o->vec;
+	o->contain.supervised = 1;
+	o->contain.places = v->pins.v;
+	o->contain.places_n = v->pins.n;
+	o->contain.hold = wpe_contain_hold_look;       /* what a plan hands the owner of the child */
+	o->contain.hold_ud = &v->hold;
+	o->spec.contain = &o->contain;
+	rc = wpe_child_start(&o->spec, &o->r.c, on_ended, &o->r);
+	if (rc != 0)
+		wpe_contain_env_free(o->vec);
 	return rc;
+}
+
+/** ovl_end - Wait for the end of a start, read what it printed, and let its vector go. */
+static void ovl_end(OvlStart *o, char *out, size_t n, int *ran)
+{
+	waited = &o->r;
+	wpe_fd_wait_for(run_ended, END_WAIT_MS, "the end of a held command of the pin fuzz");
+	read_text(o->r.c.out_fd, out, n);
+	close(o->r.c.out_fd);
+	*ran = o->r.c.outcome == WPE_CHILD_OUTCOME_RAN;
+	wpe_contain_env_free(o->vec);
+}
+
+/** ovl_run - Run the held vector as the editor does; what it printed and whether it ran. */
+static int ovl_run(WpeContainView *v, char *out, size_t n, int *ran)
+{
+	OvlStart o;
+	int rc = ovl_begin(v, &o);
+
+	if (rc == 0)
+		ovl_end(&o, out, n, ran);
+	return rc;
+}
+
+/** ovl_two_at_once - Two held starts begun before either is waited for: each is decided by its own hold. */
+static void ovl_two_at_once(const WpeContainSystem *sys)
+{
+	WpeContainView va, vb;
+	OvlStart a, b;
+	char out_a[OUTPUT_MAX], out_b[OUTPUT_MAX];
+	int ran_a = 0, ran_b = 0;
+
+	out_a[0] = out_b[0] = '\0';
+	ovl_layer = 1;
+	if (ovl_view(&va, sys) != 0) {
+		printf("FAIL: the first view could not be made\n");
+		fails++;
+		return;
+	}
+	ovl_layer = 2;
+	if (ovl_view(&vb, sys) != 0 || ovl_begin(&va, &a) != 0) {
+		printf("FAIL: the two held starts could not be made\n");
+		fails++;
+		return;
+	}
+	if (ovl_begin(&vb, &b) != 0) {
+		printf("FAIL: the second held start could not be made\n");
+		fails++;
+		return;
+	}
+	ovl_end(&a, out_a, sizeof out_a, &ran_a);
+	ovl_end(&b, out_b, sizeof out_b, &ran_b);
+	chk_true("a held start begun beside another one ran", ran_a && strstr(out_a, RAN_WORD) != NULL);
+	chk_true("and the other one ran too", ran_b && strstr(out_b, RAN_WORD) != NULL);
+	wpe_contain_view_free(&va);
+	wpe_contain_view_free(&vb);
+	ovl_layer = 0;
 }
 
 /** ovl_starts - Make @count held starts and tally what each did; @quiet: nothing exchanges meanwhile. */
@@ -581,6 +644,7 @@ static void ovl_fuzz(const WpeContainSystem *sys)
 	}
 	ovl_starts(sys, OVERLAY_QUIET_STARTS, 1);
 	chk_true("quiet overlay starts all ran", ovl_ran == OVERLAY_QUIET_STARTS);
+	ovl_two_at_once(sys);
 	ovl_ran = ovl_ended = ovl_views_refused = 0;
 	ovl_stop = 0;
 	if (pthread_create(&racer, NULL, ovl_racer, NULL) != 0) {

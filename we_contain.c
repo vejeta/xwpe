@@ -7815,6 +7815,7 @@ static int contain_pin_chains(WpeContainView *v)
 #define CONTAIN_WHY_NO_WATCH "has an overlay whose way the editor cannot watch"
 #define CONTAIN_TRACE_HOLD_GO    "contain hold go: nothing on the way to an overlay changed"
 #define CONTAIN_TRACE_HOLD_ABORT "contain hold abort: the way to an overlay changed"
+#define CONTAIN_TRACE_HOLD_RELEASED "contain hold released: the start was ended before its helper was ready"
 #define CONTAIN_SAY_NO_WATCH_FMT \
  "[AI] not started: the editor cannot watch the way to %s (%s), and an overlay is never run unwatched. " \
  "Close some programs or raise the system's inotify limits, then start it again."
@@ -7844,24 +7845,31 @@ static void contain_hold_open(WpeContainView *v)
 
 /**
  * wpe_contain_hold_look - The held start's last look: may the command go?
- * @ud: the plan's hold (a WpeContainHold **); @place: receives "0:0:<folder>" of the lower whose way
- * changed, as a plan's entry, so the sentence names it; @n: its room.
+ * @ud: the hold's handle (a WpeContainHold *), which the start took out of the plan's slot;
+ * @place: NULL when the editor ended the start before its helper was ready (the watch is only let go);
+ * else receives "0:0:<folder>" of the lower whose way changed, as a plan's entry, so the sentence
+ * names it; @n: its room.
  * Return: 1 for go, 0 to end the start.
  *
- * Called once by the owner of the child when the helper is ready; the watch is let go here, so a
- * start never leaves one behind.  A plan whose hold was taken by a newer start never says go.
+ * Called once by the owner of the child from the loop, when the helper is ready (or the start is over
+ * before that); the watch is let go here, so a start never leaves one behind.  A hold taken over by
+ * a newer start never says go.
  */
 int wpe_contain_hold_look(void *ud, char *place, size_t n)
 {
- WpeContainHold **slot = ud;
+ WpeContainHold *handle = ud;
  char lower[WPE_PATH_SIZE];
  int go;
 
- if (!slot || !*slot)
+ if (!handle)
   return 0;
- go = wpe_hold_check(*slot, lower, sizeof lower);
- wpe_hold_close(*slot);
- *slot = NULL;
+ if (!place) {                          /* the start was ended by the editor: no verdict, only let go */
+  wpe_hold_close(handle);
+  wpe_child_trace_note(CONTAIN_TRACE_HOLD_RELEASED);
+  return 0;
+ }
+ go = wpe_hold_check(handle, lower, sizeof lower);
+ wpe_hold_close(handle);
  wpe_child_trace_note(go ? CONTAIN_TRACE_HOLD_GO : CONTAIN_TRACE_HOLD_ABORT);
  if (!go && n)
   (void)wpe_fmt_shown(place, n, "0:0:%s", lower);
@@ -12300,6 +12308,12 @@ static void contain_on_helper_refused(unsigned missing)
 #define CONTAIN_TRACE_CHANGED "contain start changed place="
 #define CONTAIN_PLACE_UNNAMED "a folder of the sandbox"   /* the place a replaced-folder sentence names when the child kept no list */
 #define CONTAIN_SAY_UNSTARTED "[AI] this command was not run: the sandbox could not be started\n"
+#define CONTAIN_TRACE_UNSTARTED_BOUND "contain start unstarted: the helper was not ready in time"
+#define CONTAIN_TRACE_UNSTARTED_LOST "contain start unstarted: the way to an overlay could not be kept in view"
+#define CONTAIN_SAY_HOLD_BOUND \
+ "[AI] this command was not run: the sandbox did not get ready in time, so nothing was started\n"
+#define CONTAIN_SAY_HOLD_LOST \
+ "[AI] this command was not run: the folders on the way to its overlay changed too fast to be watched, so nothing was started\n"
 #define CONTAIN_SAY_OVERLAY_DEEP \
  "[AI] this command was not run: the workspace path is too deep for the sandbox's private copy of git on this " \
  "system (mount options over 4096 bytes); move the workspace to a shorter path\n"
@@ -12437,6 +12451,13 @@ static void contain_say_unstarted(const WpeChild *c, char *buf, size_t n)
  if (c->changed_place[0]) {
   contain_say_changed(c, buf, n);
   return;
+ }
+ if (c->unstarted_note == WPE_CHILD_NOTE_HOLD_BOUND || c->unstarted_note == WPE_CHILD_NOTE_HOLD_LOST) {
+  int bound = c->unstarted_note == WPE_CHILD_NOTE_HOLD_BOUND;
+
+  wpe_child_trace_note(bound ? CONTAIN_TRACE_UNSTARTED_BOUND : CONTAIN_TRACE_UNSTARTED_LOST);
+  wpe_fmt_shown(buf, n, "%s", bound ? CONTAIN_SAY_HOLD_BOUND : CONTAIN_SAY_HOLD_LOST);
+  return;                              /* nothing is forgotten of this system: it was not the wall */
  }
  contain_trace_outcome(CONTAIN_TRACE_UNSTARTED, -1);
  wpe_contain_system_forget();

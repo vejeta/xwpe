@@ -571,8 +571,13 @@ static void wpe_child_place_take(WpeChild *c, int n)
  * The helper, if it still lives, sees the end of the channel and ends the
  * command's group, so a command the editor gave up on does not outlive it.
  */
+static void wpe_child_hold_forget(WpeChild *c);
+static void wpe_child_hold_abort(WpeChild *c);
+static int wpe_child_hold_deaf(void);
+
 static void wpe_child_channel_release(WpeChild *c)
 {
+ wpe_child_hold_forget(c);
  wpe_child_places_drop(c);
  if (c->ctl_fd == WPE_CHILD_NO_FD)
   return;
@@ -725,6 +730,7 @@ static void wpe_child_channel_status(WpeChild *c, int *status, int by_editor)
  ssize_t n;
  int have;
 
+ wpe_child_hold_forget(c);           /* the loop no longer reads the channel: this read is the end's */
  if (c->ctl_fd == WPE_CHILD_NO_FD)
  {
   wpe_child_places_drop(c);          /* no helper wrote words: the copy of the plan's places is not read, so let it go here */
@@ -738,7 +744,8 @@ static void wpe_child_channel_status(WpeChild *c, int *status, int by_editor)
  while (n < 0 && errno == EINTR);
  if (n > 0)
   have += (int)(n / (ssize_t)sizeof words[0]);
- wpe_child_channel_words(c, words, have, by_editor || c->killed_by_end, status);
+ wpe_child_channel_words(c, words, have,
+                         (by_editor || c->killed_by_end) && c->unstarted_note != WPE_CHILD_NOTE_HOLD_BOUND, status);   /* the bound ended it: nothing the user did */
  wpe_child_unstarted_places(c);
  wpe_child_channel_release(c);
 }
@@ -746,6 +753,9 @@ static void wpe_child_channel_status(WpeChild *c, int *status, int by_editor)
 /* How long a held start waits for its helper to be ready.  The helper is the sandbox's first process:
    a start that has not got there by now is not going to, and is ended rather than left held. */
 #define WPE_CHILD_HOLD_WAIT_MS 20000
+#define WPE_CHILD_GATE_READ     16     /* what one read of the test's gate takes */
+#define WPE_CHILD_GATE_WORD_MAX 64    /* the longest word a test's gate names */
+#define WPE_CHILD_HOLD_NOTE "child start held: the editor goes on until the helper is ready"
 
 /**
  * wpe_child_hold_order - Say GO or ABORT to a helper that is waiting for the editor's order.
@@ -761,77 +771,286 @@ static void wpe_child_hold_order(WpeChild *c, unsigned char order)
 }
 
 /**
- * wpe_child_hold_read - Read the helper's words while the start is held; keep every one but READY.
+ * wpe_child_hold_unwatch - Take a held start's channel and deadline off the loop.
  * @c: the child.
- * Return: 1 when the helper said READY, 0 when it ended (or wrote a word that ends its start) first,
- * -1 when its time ran out.
- *
- * What the user gets: a start that is held never leaves a word of the helper unread: a refusal or a
- * replaced place that came instead of READY is kept and told at the end as it always was.
  */
-static int wpe_child_hold_read(WpeChild *c)
+static void wpe_child_hold_unwatch(WpeChild *c)
 {
- struct pollfd pf;
- int words[WPE_CHILD_CHANNEL_WORDS], i, r;
- ssize_t n;
-
- pf.fd = c->ctl_fd;
- pf.events = POLLIN;
- for (;;)
+ if (c->hold_gate_on)
  {
-  do
-   r = poll(&pf, 1, WPE_CHILD_HOLD_WAIT_MS);
-  while (r < 0 && errno == EINTR);
-  if (r == 0)
-   return(-1);
-  if (r < 0)
-   return(0);
-  do
-   n = read(c->ctl_fd, words, sizeof words);
-  while (n < 0 && errno == EINTR);
-  if (n < 0 && errno == EAGAIN)
-   continue;
-  if (n <= 0)
-   return(0);
-  for (i = 0; i < (int)(n / (ssize_t)sizeof words[0]); i++)
-  {
-   if (words[i] == WPE_CONTAIN_READY_FLAG)
-    return(1);
-   if (c->held_n < (int)(sizeof c->held / sizeof c->held[0]))
-    c->held[c->held_n++] = words[i];
-  }
+  wpe_fd_del(c->hold_gate_fd);
+  close(c->hold_gate_fd);
+  c->hold_gate_on = 0;
+ }
+ if (c->hold_timer != WPE_TIMER_NONE)
+ {
+  wpe_timer_del(c->hold_timer);
+  c->hold_timer = WPE_TIMER_NONE;
+ }
+ if (c->hold_watched)
+ {
+  wpe_fd_del(c->ctl_fd);
+  c->hold_watched = 0;
  }
 }
 
 /**
- * wpe_child_hold - Hold a start until the owner of the containment says the sandbox is what it planned.
- * @c: the child, just started; @k: what the plan carries.
+ * wpe_child_hold_look - Ask the owner of the containment, once, whether the held start may go.
+ * @c: the child; @place: receives the text of the folder whose way changed.
+ * Return: 1 for go, 0 to end the start (also when nobody holds a handle any more).
+ *
+ * The owner lets go of its watch inside the call, so it is made exactly once whatever ends the wait.
+ */
+static int wpe_child_hold_look(WpeChild *c, char *place, size_t n)
+{
+ void *handle = c->hold_handle;
+ int go;
+
+ c->hold_handle = NULL;
+ if (!c->hold || !handle)
+  return(0);
+ if (place)
+  place[0] = '\0';
+ go = c->hold(handle, place, n);
+ c->hold = NULL;
+ return(go);
+}
+
+/**
+ * wpe_child_hold_decide - The wait is over: let the command go, or end the start.
+ * @c: the child; @ready: the helper said READY (it can be told), else it ended or ran out of time.
  *
  * What the user gets: an overlay's lower folder, which nothing inside the sandbox can identify, is
  * checked at the last moment there is: the helper has written READY, so every mount is made, and the
  * owner of the containment looks at its watch of the way to the folder.  GO lets the command start.
- * ABORT (and a start whose helper never got ready) ends it: the helper ends, nothing is run, and the
- * start reports the folder as one that was replaced.
+ * ABORT ends it: the helper ends, nothing is run, and the start reports the folder as one that was
+ * replaced.  A start whose helper never got ready is ended through the ladder, so no process stays.
  */
-static void wpe_child_hold(WpeChild *c, const WpeChildContain *k)
+static void wpe_child_hold_decide(WpeChild *c, int ready)
 {
  char place[WPE_CHILD_PLACE_SIZE];
- int got, go;
+ int go;
 
- if (!k->hold || c->ctl_fd == WPE_CHILD_NO_FD)
-  return;
+ wpe_child_hold_unwatch(c);
  place[0] = '\0';
- got = wpe_child_hold_read(c);
- go = k->hold(k->hold_ud, place, sizeof place);   /* looks at the watch and lets go of it, once, whatever came */
- if (got == 0)
-  return;                            /* the helper ended before it was ready: its words are kept for the end */
- if (got > 0 && go)
+ go = wpe_child_hold_look(c, ready ? place : NULL, ready ? sizeof place : 0);   /* past the bound there is no verdict to ask for */
+ if (c->ctl_fd == WPE_CHILD_NO_FD)
+  return;
+ if (ready && go)
  {
   wpe_child_hold_order(c, WPE_CONTAIN_ORDER_GO);
   return;
  }
  wpe_child_hold_order(c, WPE_CONTAIN_ORDER_ABORT);
  wpe_child_place_keep(c, place[0] ? place : NULL);
+ if (!ready)
+  c->unstarted_note = WPE_CHILD_NOTE_HOLD_BOUND;       /* the bound is the reason, whatever the look said */
+ else if (!place[0])
+  c->unstarted_note = WPE_CHILD_NOTE_HOLD_LOST;        /* no folder is named: the events or the hold were lost */
+ if (!ready)
+  wpe_child_end(c, WPE_CHILD_NO_SIGNAL);
+}
+
+/**
+ * wpe_child_hold_abort - The editor ends a child whose start is still held: tell its helper to stop.
+ * @c: the child.
+ *
+ * What the user gets: Esc, Ctrl-C and the editor's own end reach a held start at once; the helper
+ * ends without running anything and the owner of the containment lets go of its watch.
+ */
+static void wpe_child_hold_abort(WpeChild *c)
+{
+ if (!c->hold_handle)
+  return;
+ wpe_child_hold_unwatch(c);
+ (void)wpe_child_hold_look(c, NULL, 0);
+ if (c->ctl_fd != WPE_CHILD_NO_FD)
+  wpe_child_hold_order(c, WPE_CONTAIN_ORDER_ABORT);
+}
+
+/**
+ * wpe_child_hold_forget - A held start that is over, or given up: let go of the hold.
+ * @c: the child.
+ *
+ * The loop no longer watches the channel, and the owner of the containment lets go of its watch.
+ */
+static void wpe_child_hold_forget(WpeChild *c)
+{
+ wpe_child_hold_unwatch(c);
+ if (c->hold_handle)
+  (void)wpe_child_hold_look(c, NULL, 0);
+}
+
+/**
+ * wpe_child_hold_on_fd - The loop says the held start's channel can be read.
+ * @fd: the channel; @data: the child.
+ *
+ * READY decides the start at once.  Every other word is kept for the end's report, and the end of the
+ * channel (the helper is gone) lets go of the hold with its words kept: the end is told as always.
+ */
+static void wpe_child_hold_on_fd(int fd, void *data)
+{
+ WpeChild *c = data;
+ int words[WPE_CHILD_CHANNEL_WORDS], i;
+ ssize_t n;
+
+ (void)fd;
+ do
+  n = read(c->ctl_fd, words, sizeof words);
+ while (n < 0 && errno == EINTR);
+ if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+  return;
+ if (n <= 0)
+ {
+  wpe_child_hold_forget(c);
+  return;
+ }
+ for (i = 0; i < (int)(n / (ssize_t)sizeof words[0]); i++)
+ {
+  if (words[i] == WPE_CONTAIN_READY_FLAG)
+  {
+   if (c->hold_gate_on && wpe_child_hold_deaf())
+    continue;                        /* the test's gated start never hears READY */
+   if (c->hold_gate_on)
+    c->hold_ready = 1;               /* the test's gate decides when */
+   else
+    wpe_child_hold_decide(c, 1);
+   return;
+  }
+  if (c->held_n < (int)(sizeof c->held / sizeof c->held[0]))
+   c->held[c->held_n++] = words[i];
+ }
+}
+
+/** wpe_child_hold_deaf - The test seam that has the gated start never hear READY (so only its bound ends it). */
+static int wpe_child_hold_deaf(void)
+{
+ return wpe_test_seams_on() && getenv(WPE_CHILD_ENV_HOLD_DEAF) != NULL;
+}
+
+/**
+ * wpe_child_hold_bound_ms - How long a held start waits for its helper, in all.
+ *
+ * One bound for the whole hold, started when the hold is, whatever the helper writes meanwhile.
+ */
+static long wpe_child_hold_bound_ms(const WpeChild *c)
+{
+ const char *text = wpe_test_seams_on() && c->hold_gate_on ? getenv(WPE_CHILD_ENV_HOLD_BOUND_MS) : NULL;
+ char *end = NULL;
+ long ms = text ? strtol(text, &end, 10) : 0;
+
+ if (!text || !end || *end || ms <= 0)
+  return WPE_CHILD_HOLD_WAIT_MS;
+ return ms;
+}
+
+/**
+ * wpe_child_hold_on_gate - A test wrote to its gate: the helper's READY may now decide the start.
+ * @fd: the gate; @data: the child.
+ */
+static void wpe_child_hold_on_gate(int fd, void *data)
+{
+ WpeChild *c = data;
+ char bytes[WPE_CHILD_GATE_READ];
+ ssize_t n;
+
+ do
+  n = read(fd, bytes, sizeof bytes);
+ while (n < 0 && errno == EINTR);
+ if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+  return;
+ wpe_fd_del(c->hold_gate_fd);
+ close(c->hold_gate_fd);
+ c->hold_gate_on = 0;
+ if (c->hold_ready)
+  wpe_child_hold_decide(c, 1);
+}
+
+/**
+ * wpe_child_hold_gate - Put a test's gate in front of the decision, when the test seam names a fifo.
+ * @c: the child, held.
+ */
+static void wpe_child_hold_gate(WpeChild *c, char *const *argv)
+{
+ static ino_t gate_inode;
+ const char *seam = wpe_test_seams_on() ? getenv(WPE_CHILD_ENV_HOLD_GATE) : NULL;
+ const char *path = seam ? strchr(seam, ':') : NULL;
+ char word[WPE_CHILD_GATE_WORD_MAX];
+ struct stat st;
+ size_t word_len, i;
+ int fd, named = 0;
+
+ c->hold_ready = 0;
+ if (!path || !argv || (size_t)(path - seam) >= sizeof word)
+  return;
+ word_len = (size_t)(path - seam);
+ memcpy(word, seam, word_len);
+ word[word_len] = '\0';
+ path++;
+ for (i = 0; argv[i]; i++)
+  if (strstr(argv[i], word))
+   named = 1;
+ if (!named || stat(path, &st) != 0 || !S_ISFIFO(st.st_mode))
+  return;
+ if (gate_inode == st.st_ino)
+  return;                              /* a gate holds one start: the first one with the word that finds the fifo */
+ gate_inode = st.st_ino;
+ fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+ if (fd < 0)
+  return;
+ if (wpe_fd_add(fd, POLLIN, wpe_child_hold_on_gate, c) < 0)
+ {
+  close(fd);
+  return;
+ }
+ c->hold_gate_fd = fd;
+ c->hold_gate_on = 1;
+ wpe_child_trace_note("child hold gate shut: a test decides when the start goes");
+}
+
+/** wpe_child_hold_on_timer - The helper did not get ready in time: end the start. */
+static void wpe_child_hold_on_timer(void *data)
+{
+ WpeChild *c = data;
+
+ c->hold_timer = WPE_TIMER_NONE;      /* a one-shot timer is gone once it fired */
+ wpe_child_hold_decide(c, 0);
+}
+
+/**
+ * wpe_child_hold - Hold a start: the editor goes on, and the loop decides it when the helper is ready.
+ * @c: the child, just started; @k: what the plan carries.
+ *
+ * The start returns at once.  The channel is on the loop with a deadline; the child's output, its
+ * signals, its end ladder and its end work as for any child, so Esc and the editor's own end reach a
+ * held one.  A loop with no room for the channel ends the start rather than leave it held for ever.
+ */
+static void wpe_child_hold(WpeChild *c, const WpeChildContain *k)
+{
+ void **slot = k->hold_ud;
+
+ if (!k->hold || !slot || !*slot || c->ctl_fd == WPE_CHILD_NO_FD)
+  return;
+ wpe_child_trace_note(WPE_CHILD_HOLD_NOTE);
+ c->hold = k->hold;
+ c->hold_handle = *slot;
+ *slot = NULL;                         /* the child owns the hold now: the plan may be let go */
+ c->hold_timer = WPE_TIMER_NONE;
+ if (wpe_fd_add(c->ctl_fd, POLLIN, wpe_child_hold_on_fd, c) < 0)
+ {
+  wpe_child_hold_decide(c, 0);
+  return;
+ }
+ c->hold_watched = 1;
+ wpe_child_hold_gate(c, k->argv);
+ if (c->hold_gate_on && !wpe_child_hold_deaf())
+  return;                             /* a test holds this start for as long as it likes: no deadline */
+ c->hold_timer = wpe_timer_add(wpe_child_hold_bound_ms(c), 0, wpe_child_hold_on_timer, c);
+ if (c->hold_timer <= WPE_TIMER_NONE)
+ {
+  c->hold_timer = WPE_TIMER_NONE;
+  wpe_child_hold_decide(c, 0);
+ }
 }
 
 /* ---- the helper stream: the sandbox's own words ----------------------------- */
@@ -4259,9 +4478,9 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
  w->what = spec->what;
  w->group = c->leads_group;
  w->pid = pid;
- if (spec->contain)
-  wpe_child_hold(c, spec->contain);
  WpeChildSignalRestore(&saved);
+ if (spec->contain)
+  wpe_child_hold(c, spec->contain);    /* a held start goes on the loop and returns here at once */
  return(0);
 }
 
@@ -4545,6 +4764,7 @@ void wpe_child_end(WpeChild *c, int polite_sig)
 {
  if (c->pid <= 0)
   return;
+ wpe_child_hold_abort(c);            /* a start still held is told to stop before the ladder begins */
  if (c->end_stage == WPE_CHILD_END_KILL)
   return;
  if (c->end_stage != WPE_CHILD_END_NONE)
@@ -4846,6 +5066,7 @@ void wpe_child_end_detached(WpeChild *c, int polite_sig)
 
  if (c->pid <= 0)
   return;
+ wpe_child_hold_abort(c);            /* the record is copied below: its watch must not follow the copy */
  WpeChildSignalBlock(&saved);
  d = wpe_child_detach(c);
  WpeChildSignalRestore(&saved);

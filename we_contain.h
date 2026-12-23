@@ -878,7 +878,7 @@ const char *wpe_contain_git_noattr_words(void);
 const char *wpe_contain_git_diff_flags(void);
 
 /* The held start's last look, the callback a plan hands the child owner (WpeChildContain.hold):
-   @ud is a WpeContainHold ** (the plan's or a view's), which is let go and cleared here. */
+   @ud is the hold's handle (a WpeContainHold *), which is let go here. */
 int wpe_contain_hold_look(void *ud, char *place, size_t n);
 
 /* What a prepared child carries, and what frees it. */

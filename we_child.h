@@ -27,7 +27,17 @@ struct WpeStartPlan;
 #define WPE_CHILD_NO_FD          (-1)
 #define WPE_CHILD_END_GRACE_MS   2000    /* after the polite signal, before SIGKILL */
 #define WPE_CHILD_END_KILL_MS    1000    /* after SIGKILL, before "did not end" */
-#define WPE_CHILD_NO_SIGNAL      0       /* wpe_child_end: the caller already said "quit" on the pipe */
+/* Test seam (test runs only): "WORD:FIFO".  The first held start whose command line has the word
+   WORD, made while the fifo exists, decides at READY only once a test has written to it, so a row
+   keeps a start held as long as it likes with no clock, and the rest of the editor is what it is
+   under a held start. */
+#define WPE_CHILD_ENV_HOLD_GATE  "XWPE_TEST_HOLD_GATE"
+/* Test seams (test runs only), for the gated start only: the bound of a held start in milliseconds,
+   and (any value) a start that does not hear its helper say READY, so a row reaches the bound with no
+   helper to wedge. */
+#define WPE_CHILD_ENV_HOLD_BOUND_MS "XWPE_TEST_HOLD_BOUND_MS"
+#define WPE_CHILD_ENV_HOLD_DEAF     "XWPE_TEST_HOLD_DEAF"
+#define WPE_CHILD_NO_SIGNAL      0      /* wpe_child_end: the caller already said "quit" on the pipe */
 #define WPE_CHILD_NAMED_POLL_MS  100     /* wpe_child_end_named: how often a named process is looked at */
 #define WPE_CHILD_INIT_PID       1       /* wpe_child_end_named: init, and every lower number, is never ended */
 
@@ -128,11 +138,15 @@ typedef struct WpeChildContain {
                                     helper's --same entries), or NULL: the start keeps a copy, so
                                     the end can name the place the helper found replaced */
  size_t places_n;                /* how many */
- int (*hold)(void *ud, char *place, size_t n);  /* a held start (the helper has --hold): called once the helper
-                                    wrote READY, with the room for a place's text; 1 lets the command
-                                    go, 0 ends the start and @place names the folder whose way changed.
-                                    The owner of the containment lets go of its watch inside it. */
- void *hold_ud;                  /* what @hold is given */
+ int (*hold)(void *handle, char *place, size_t n);  /* a held start (the helper has --hold): called once, from
+                                    the loop, when the helper wrote READY (or ended, or ran out of time),
+                                    with the hold's handle and the room for a place's text; 1 lets the
+                                    command go, 0 ends the start and @place names the folder whose way
+                                    changed.  The owner of the containment lets go of its watch inside it,
+                                    so a held start that ends first still calls it once to let go. */
+ void *hold_ud;                  /* the owner's slot that holds the hold's handle (a WpeContainHold **): the
+                                    start takes the handle out of it, so the owner may free its plan at
+                                    once; the start then runs on the loop and wpe_child_start returns */
  int words_apart;                /* the programs the sandbox puts before the command write on
                                     the child's standard error, which the owner reads apart
                                     and sends to the trace (the helper stream, see
@@ -290,6 +304,14 @@ typedef struct {
  int held[4];                    /* the helper's words read while the start was held (a word that is not
                                     READY), kept for the end's report */
  int held_n;                     /* how many */
+ int (*hold)(void *handle, char *place, size_t n);   /* a held start still waiting for its helper (see
+                                    WpeChildContain.hold), or NULL */
+ void *hold_handle;              /* what @hold is given; NULL once it was asked */
+ int hold_watched;               /* the channel is on the loop for the helper's READY */
+ int hold_timer;                 /* the deadline of that wait (WPE_TIMER_NONE: none) */
+ int hold_gate_on;               /* a test's gate holds the decision (WPE_CHILD_ENV_HOLD_GATE) until it is opened */
+ int hold_gate_fd;               /* its descriptor, while hold_gate_on */
+ int hold_ready;                 /* the helper said READY and the decision waits for the gate */
  int helper_stream;              /* err_fd is the owner's, not the caller's: the sandbox's
                                     own words, read at the child's end into the trace and
                                     closed there; the caller never reads or closes it */
@@ -298,6 +320,8 @@ typedef struct {
 /* What the plan knew when it made a start that the sandbox then never began. */
 #define WPE_CHILD_NOTE_NONE          0
 #define WPE_CHILD_NOTE_OVERLAY_DEEP  1   /* the hooks' private copy of git has options past the mount page */
+#define WPE_CHILD_NOTE_HOLD_BOUND    2   /* the held start's helper was not ready within the bound */
+#define WPE_CHILD_NOTE_HOLD_LOST     3   /* the hold could not say the way was kept (events lost, hold taken over) */
 
 /* One line of the sandbox's own words into the trace, cut to a fixed length (the unit test of the cut). */
 void wpe_child_helper_stream_line(const char *text, size_t len);
