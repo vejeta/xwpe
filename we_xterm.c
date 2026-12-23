@@ -2672,7 +2672,9 @@ static int e_x_take_close_request(void)
 /** e_x_typed_take - X11's part of a waiting box: see e_u_typed_take. */
 static int e_x_typed_take(int *key)
 {
- if (e_x_conn_usable("the event queue") && e_x_take_close_request())
+ if (!e_x_conn_usable("the event queue"))
+  return(WPE_TYPED_NONE);
+ if (e_x_take_close_request())
  {
   *key = WPE_RESULT_QUIT;
   return(WPE_TYPED_KEY);

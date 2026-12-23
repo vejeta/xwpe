@@ -33,6 +33,7 @@ e_x_answer_expose|no-focus|Expose|-
 e_x_apply_configure|no-focus|ConfigureNotify|-
 e_x_get_server_time|no-focus|PropertyNotify|-
 e_x_getch|focus-owner|e_x_im_focus_event|follows
+e_x_take_close_request|no-focus|ClientMessage|-
 e_x_hold_first_decisive|no-focus|e_x_probe_finds_first_key_or_release|-
 e_x_hold_serve_queued|focus-owner|e_x_im_focus_event|-
 e_x_hold_take_queued|focus-served|e_x_hold_takes|-
