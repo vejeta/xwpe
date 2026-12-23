@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_trace, pane_rows, pane_logical_lines
+from wpe_driver import WpeSession, ALT, wait_trace, pane_text_with_history
 
 SEED = "int main(void){return 0;}\n"
 POLL_S = 40
@@ -151,7 +151,7 @@ def _run_agent(tmp_path, srv, task="read the data file", **more):
         s.key(ALT.AI); s.key("g", delay=0.5)
         s.key(task); s.key("\r", delay=0.8)
         assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S), _trace(tmp_path)
-        pane = "\n".join(pane_logical_lines(pane_rows(s.display())))
+        pane = "\n".join(pane_text_with_history(s, []))
     return _trace(tmp_path), pane
 
 
@@ -258,10 +258,7 @@ def test_a_server_restarted_with_another_window_is_asked_again_at_the_next_task(
         srv.entry = _meta_entry(16384)
         s.key(ALT.AI); s.key("g", delay=0.5)
         s.key("second task"); s.key("\r", delay=0.8)
-        for _ in range(POLL_S * 5):
-            if _ends(tmp_path) >= 2:
-                break
-            s._drain(0.2)
+        assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S, count=2), _trace(tmp_path)
     assert _windows(_trace(tmp_path)) == [WINDOW, 16384], _trace(tmp_path)
 
 

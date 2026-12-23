@@ -4361,6 +4361,7 @@ enum { AI_TAG_START = 0,   /* the reply's start (or right after a block): an ope
 #define AI_THINK_CLOSE       "</thinking>"
 #define AI_THINK_CLOSE_SHORT 7
 #define AI_TAG_HELD_MAX      16    /* the bytes held while a tag may be forming */
+#define AI_TAG_FIRST         '<'   /* the byte every think tag starts with */
 /* How a byte moves a tag that is being matched. */
 enum { AI_TAG_NO = 0, AI_TAG_MORE, AI_TAG_DONE };
 
@@ -6036,7 +6037,7 @@ static void ai_tag_inside_step(struct wpe_ai_stream *st, char c)
  if (m == AI_TAG_MORE && ai_tag_hold(st, c)) return;
  if (st->tag_len) ai_stream_keep_thought(st, st->tag_held, st->tag_len);   /* what was held was the thought's own */
  st->tag_len = 0;
- if (c == AI_THINK_CLOSE[0]) { ai_tag_hold(st, c); return; }
+ if (c == AI_TAG_FIRST) { ai_tag_hold(st, c); return; }
  ai_stream_keep_thought(st, &c, 1);
 }
 

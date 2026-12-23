@@ -7,17 +7,16 @@ shows the thought and takes no tool line from it.  A stand-in server streams the
 """
 import json
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_trace, pane_rows, pane_logical_lines
+from thought_replies import THOUGHTS, REAL, QUOTES, FIELD, FIELD_THOUGHT
+from wpe_driver import WpeSession, ALT, wait_trace, wait_screen, wait_until, pane_text_with_history
 
 SEED = "int main(void){return 0;}\n"
 POLL_S = 25
 MODEL = "qwen4-35b-a3b"
-SETTLE_S = 1.5
 THOUGHT_FIELDS = ["reasoning_content", "reasoning"]
 
 pytestmark = requires("enable-ai")
@@ -98,14 +97,12 @@ def server():
 
 
 def _env(tmp_path, srv):
-    # These rows are about reading the text form of a call, so the run asks for it.
     return {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "openai", "XWPE_AI_ENDPOINT": srv.url,
-            "XWPE_AI_TOOL_FORM": "text",
             "XWPE_AI_MODEL": MODEL, "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
 
 
 def _pane(s):
-    return "\n".join(pane_logical_lines(pane_rows(s.display())))
+    return "\n".join(pane_text_with_history(s, []))
 
 
 def _run(tmp_path, srv, keys, wait_for):
@@ -115,7 +112,6 @@ def _run(tmp_path, srv, keys, wait_for):
             s.key(k, delay=delay)
         assert wait_trace(s, tmp_path / "ai.trace", wait_for, POLL_S), \
             (tmp_path / "ai.trace").read_text() if (tmp_path / "ai.trace").exists() else ""
-        time.sleep(SETTLE_S)
         pane = _pane(s)
         shown = "\n".join(s.display())
     return pane, shown
@@ -174,12 +170,7 @@ def test_an_edit_is_never_made_from_a_thought(tmp_path, server):
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, srv), filename="t.c") as s:
         s.key(ALT.AI); s.key("e", delay=0.8)
         s.key("return seven"); s.key("\r", delay=1.0)
-        deadline = time.time() + POLL_S
-        shown = ""
-        while time.time() < deadline and "no response" not in shown:
-            s._drain(0.3)
-            shown = "\n".join(s.display())
-        s._drain(SETTLE_S)
+        assert wait_screen(s, "no response", tmo=POLL_S), "\n".join(s.display())
         shown = "\n".join(s.display())
     assert "no response" in shown, shown
     assert "return 7" not in shown, shown
@@ -310,11 +301,8 @@ def test_an_edit_is_never_made_from_think_tags(tmp_path, server):
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, srv), filename="t.c") as s:
         s.key(ALT.AI); s.key("e", delay=0.8)
         s.key("return seven"); s.key("\r", delay=1.0)
-        deadline = time.time() + POLL_S
-        shown = ""
-        while time.time() < deadline and "no response" not in shown:
-            s._drain(0.3)
-            shown = "\n".join(s.display())
+        assert wait_screen(s, "no response", tmo=POLL_S), "\n".join(s.display())
+        shown = "\n".join(s.display())
     assert "no response" in shown, shown
     assert (tmp_path / "t.c").read_text() == SEED
 
@@ -331,9 +319,7 @@ def test_a_thought_cut_by_an_error_is_not_kept_as_the_assistants_words(tmp_path,
             (tmp_path / "ai.trace").read_text()
         s.key(ALT.AI); s.key("a", delay=0.6)
         s.key("second question", delay=0.1); s.key("\r", delay=1.0)
-        deadline = time.time() + POLL_S
-        while time.time() < deadline and len(srv.bodies) < 2:
-            s._drain(0.3)
+        assert wait_until(s, lambda: len(srv.bodies) >= 2, tmo=POLL_S, what="the second question to reach the server")
     assert len(srv.bodies) == 2, len(srv.bodies)
     assert "ZQXTHOUGHT" not in srv.bodies[1], srv.bodies[1]
 

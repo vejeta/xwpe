@@ -23352,6 +23352,8 @@ static void ai_run_page_done(ai_async_op *op, char *result,
  ai_conv_after_process(op, stop);
 }
 
+#define AI_FOLLOW_UP_LINE_MAX 96      /* room for "stopped - type a follow-up below (Enter sends, Esc leaves)" */
+
 /**
  * ai_agent_offer_follow_up - Leave the pane ready for the next instruction.
  * @op: the agent task that has just ended.
@@ -23365,17 +23367,15 @@ static void ai_run_page_done(ai_async_op *op, char *result,
  */
 static void ai_agent_offer_follow_up(ai_async_op *op)
 {
+ char line[AI_FOLLOW_UP_LINE_MAX];
+ int stopped = op->end_reason && !strcmp(op->end_reason, AI_END_TOOL_FORM);   /* the run ended on replies it could not use */
  if (op->transport_failed) return;
  if (g_ai_chat_pane && (g_chat_conv != op->conv || g_ai_input_len > 0)) {
   ai_pane_attn(op->f, AI_AGENT_DONE_LINE);     /* another folder's chat holds the pane, or a line is half typed: leave them */
   return;
  }
- if (op->end_reason && !strcmp(op->end_reason, AI_END_TOOL_FORM)) {
-  ai_pane_attn(op->f, "stopped - type a follow-up below (Enter sends, Esc leaves)");
-  e_ai_chat_arm(op->f);
-  return;
- }
- ai_pane_attn(op->f, "done - type a follow-up below (Enter sends, Esc leaves)");
+ (void) WPE_FMT_SHOWN(line, "%s - type a follow-up below (Enter sends, Esc leaves)", stopped ? "stopped" : "done");
+ ai_pane_attn(op->f, line);
  e_ai_chat_arm(op->f);
 }
 
