@@ -848,7 +848,9 @@ static void keydec_literal_byte(WpeKeyDec *d, int c)
 {
  if (d->lit_at > 0)
  {
-  if (c == (unsigned char)KEYDEC_PASTE_END_MARK[d->lit_at])
+  int wanted = (unsigned char)KEYDEC_PASTE_END_MARK[d->lit_at];
+
+  if (c == wanted)
   {
    d->lit_at++;
    if (d->lit_at == KEYDEC_PASTE_END_LEN)
