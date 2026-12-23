@@ -662,6 +662,16 @@ static void told_text(E_D_REQ_END how, char *text, void *ctx)
  free(text);
 }
 
+/* The session whose continuation closes it (told_text_then_closes). */
+static e_lsp_session *g_closing_session;
+
+/** told_text_then_closes - A hover's continuation that closes the session. */
+static void told_text_then_closes(E_D_REQ_END how, char *text, void *ctx)
+{
+ told_text(how, text, ctx);
+ e_lsp_close(g_closing_session);
+}
+
 /** told_location - A definition's continuation. */
 static void told_location(E_D_REQ_END how, int found, const char *path,
                           int line, e_lsp_units character, void *ctx)
@@ -1362,6 +1372,37 @@ static void test_a_queued_write_that_fails_tells_the_request_out(void)
    still waits in the queue: the loop flushes the writers before it reads, so
    the queue fails first; the answer already in the pipe is read before the
    input is called lost, and the request is DONE, not told the server is gone. */
+/* The answer already in the pipe is read by the owner when the input was lost
+   at a later send, and its continuation closes the session: the close waits
+   for the loop and nothing is read after the session is freed (the sanitizer
+   build names a use after free). */
+static void test_a_late_answer_that_closes_the_session_does_not_free_it_under_the_read(void)
+{
+ e_lsp_session *s = open_fake(FAKE_ANSWER_CLOSE);
+ told hover;
+ char *big;
+
+ memset(&hover, 0, sizeof hover);
+ check(s != NULL, "the session starts on the stand-in");
+ if (!s)
+  return;
+ g_closing_session = s;
+ check(e_lsp_hover_async(s, ASKED_FILE, 1, COL(1), told_text_then_closes, &hover) == E_D_SEND_OK,
+       "the hover goes out");
+ big = malloc(BIG_TEXT_BYTES + 1);
+ memset(big, 'x', BIG_TEXT_BYTES);
+ big[BIG_TEXT_BYTES] = '\0';
+ e_lsp_did_open(s, ASKED_FILE, big);
+ free(big);
+ {
+  long end = now_ms() + LOOP_TURN_MS * 3;
+
+  while (now_ms() < end && hover.n == 0)
+   wpe_fd_poll(LOOP_SLICE_MS);
+ }
+ check(hover.n == 1, "the answer in the pipe reached its owner once");
+}
+
 static void test_a_right_answer_in_the_pipe_is_not_lost_with_the_queue(void)
 {
  e_lsp_session *s = open_fake(FAKE_ANSWER_CLOSE);
@@ -1491,6 +1532,7 @@ int main(int argc, char **argv)
  RUN(test_a_path_too_long_to_name_is_not_sent_cut_short);
  RUN(test_a_document_left_behind_is_closed_to_the_server);
  RUN(test_a_right_answer_in_the_pipe_is_not_lost_with_the_queue);
+ RUN(test_a_late_answer_that_closes_the_session_does_not_free_it_under_the_read);
  RUN(test_a_queued_write_that_fails_tells_the_request_out);
  RUN(test_a_server_that_exits_with_its_output_held_tells_the_request);
  RUN(test_a_closed_output_held_open_is_let_go);

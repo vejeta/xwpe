@@ -256,12 +256,14 @@ static void sessend_fail_from_loop(WpeSessEnd *e)
 {
  /* What the child wrote before the loss reaches its owners first: the answer
     already in the pipe is an answer, not "the session is over". */
+ sessend_depth_enter(e);
  if (e->se_job_drain)
  {
   e->se_job_drain = 0;
   sessend_drain_first(e);
  }
  sessend_fail_owed(e);
+ sessend_depth_leave(e);
 }
 
 /** sessend_tell_from_loop - Tell the host, once, with no engine frame under

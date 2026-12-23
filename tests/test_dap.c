@@ -3456,6 +3456,35 @@ static void test_a_callback_that_closes_the_session_does_not_free_it_under_the_e
  CHECK(a.calls == 1 && a.how == E_D_REQ_GONE, "the request out is told the adapter is gone");
 }
 
+/* The answer already in the pipe is read by the owner when the input was lost
+   at a later send, and its callback closes the session: the close waits, and
+   nothing is read after the session is freed (the sanitizer build names it). */
+static void test_a_late_answer_that_closes_the_session_does_not_free_it_under_the_read(void)
+{
+ e_dap_session *s = fake_session(FAKE_ANSWER_CLOSE, "/nonexistent");
+ struct told a, b;
+ struct json_object *args;
+ char *big;
+
+ memset(&a, 0, sizeof a);
+ memset(&b, 0, sizeof b);
+ CHECK(s != NULL, "the fake adapter did not answer initialize");
+ if (!s)
+  return;
+ g_callback_session = s;
+ CHECK(e_dap_request(s, "evaluate", NULL, told_then_closes, &a) == E_D_SEND_OK,
+       "the first request goes out");
+ big = malloc(BIG_REQUEST_BYTES + 1);
+ memset(big, 'a', BIG_REQUEST_BYTES);
+ big[BIG_REQUEST_BYTES] = '\0';
+ args = json_object_new_object();
+ json_object_object_add(args, "expression", json_object_new_string(big));
+ free(big);
+ (void)e_dap_request(s, "evaluate", args, told_answered, &b);
+ loop_for_ms(FAKE_STALL_MS * 3);
+ CHECK(a.calls == 1, "the answer in the pipe reached its owner once");
+}
+
 /* The adapter exits and a process it left behind keeps its output open: no
    end of file comes, and the request out is told at once all the same. */
 static void test_an_adapter_that_exits_tells_the_request_out(void)
@@ -3973,6 +4002,7 @@ int main(int argc, char **argv)
  RUN(test_open_fails_at_once_when_the_adapter_dies_before_answering);
  RUN(test_open_fails_at_once_when_a_process_keeps_the_dead_adapters_pipe);
  RUN(test_a_right_answer_in_the_pipe_is_not_lost_with_the_queue);
+ RUN(test_a_late_answer_that_closes_the_session_does_not_free_it_under_the_read);
  RUN(test_a_request_sent_from_the_callback_after_the_end_is_refused);
  RUN(test_a_callback_that_closes_the_session_does_not_free_it_under_the_end);
  RUN(test_a_write_that_fails_tells_the_request_out);
