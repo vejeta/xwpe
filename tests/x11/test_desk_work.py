@@ -24,6 +24,8 @@ SEED = "int main(void){return 0;}\n"
 WAIT_S = 30
 NOTICE_TURN = "paint turn notice"
 ERROR_BOX = "modal enter depth=1 an error box"
+# The box has thrown away what was typed before it was seen and reads keys now.
+BOX_READS = "ask error box dropped="
 FILE_READ = "buffer splice"
 STATE_TAIL = 1500
 BLANK_FILES_ROW = (600, 400)      # under the last file of the manager's Files list
@@ -68,8 +70,8 @@ def test_a_notice_opens_in_the_window_in_front_under_x11(xwpe, request, where):
     rig = _rig_of(request)
     _in_front(xwpe, where)
     rig.ask()
-    wait_for(lambda: NOTICE_TURN in rig.text() and ERROR_BOX in rig.text(),
-             "the notice's box to open", WAIT_S, state_fn=rig.state)
+    wait_for(lambda: NOTICE_TURN in rig.text() and BOX_READS in rig.text().split(ERROR_BOX)[-1],
+             "the notice's box to open and read keys", WAIT_S, state_fn=rig.state)
     xwpe.key("Return", delay=1.0)
     wait_for(lambda: rig.text().rstrip().endswith("modal leave depth=0")
              or "modal leave depth=0" in rig.text().split(ERROR_BOX)[-1],

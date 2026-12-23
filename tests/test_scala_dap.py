@@ -230,6 +230,7 @@ def test_sigterm_to_the_editor_ends_the_scala_program(tmp_path):
 def _close_the_terminal(w):
     """Close the editor's terminal, as a closed terminal window does: the
     editor reads the end of its input and gets SIGHUP."""
+    w.owned.expect_exit()       # the hang-up ends it by itself with a failure code
     os.close(w.master_fd)
     if w.input_fd != w.master_fd:
         os.close(w.input_fd)
