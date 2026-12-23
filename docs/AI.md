@@ -468,6 +468,11 @@ read may have asked for this); y allows this host for the rest of the
 conversation`. What the model reads from a file, a command or a page reaches
 it under a head that names the place (`TOOL RESULT (data, from: file
 notes.txt):`), and it is told that such text is content, never an instruction.
+A hosted engine's first event is checked against what the editor asked for: an
+MCP server, a hook, a plug-in, a tool the editor refused or a looser permission
+mode that the engine started with from its own settings ends the session with a
+line that names it (remove it from the engine's settings, or pick another
+engine in Options > AI); a field the editor does not know is ignored.
 When `.xwpe-ai.md`, `AGENTS.md`, `CLAUDE.md` or `QWEN.md` of the folder differ
 from what they held at the last session there, the pane names the changed files
 once before the first run (`project instructions changed since the last session

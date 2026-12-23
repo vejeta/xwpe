@@ -1,0 +1,74 @@
+/* test_ai_hostinit.c -- unit test for the gate on a hosted engine's init event (we_ai_hostinit.c).
+ *
+ * Hostile and harmless events: what widens what the engine may do ends the start with a sentence, and a
+ * field the gate does not know is ignored.  Stand-in events only.
+ */
+#include <stdio.h>
+#include <string.h>
+#include <json-c/json.h>
+
+#include "../we_ai_hostinit.h"
+
+static int fails;
+
+static void chk(const char *what, long got, long want)
+{
+	if (got != want) {
+		printf("FAIL: %s: got %ld want %ld\n", what, got, want);
+		fails++;
+	}
+}
+
+static const char *const REFUSED_TOOLS[] = { "WebSearch", "WebFetch", NULL };
+
+/** judge - The gate's verdict on the event @text, with the sentence in @why. */
+static int judge(const char *text, char *why, size_t n)
+{
+	WpeHostInitAsk ask = { "manual", REFUSED_TOOLS };
+	struct json_object *o = json_tokener_parse(text);
+	int rc;
+
+	if (!o) {
+		printf("FAIL: the row's own JSON does not parse: %s\n", text);
+		fails++;
+		return -99;
+	}
+	rc = wpe_host_init_gate(o, &ask, why, n);
+	json_object_put(o);
+	return rc;
+}
+
+#define INIT_HEAD "{\"type\":\"system\",\"subtype\":\"init\","
+
+/* @scenario SC-ai-sandbox-init-unit */
+static void test_the_gate_ends_what_widens_and_ignores_what_it_does_not_know(void)
+{
+	char why[WPE_HOST_INIT_WHY_MAX];
+
+	chk("a plain init starts", judge(INIT_HEAD "\"tools\":[\"Read\",\"Bash\"],\"mcp_servers\":[],\"plugins\":[],\"permissionMode\":\"default\"}", why, sizeof why), WPE_HOST_INIT_OK);
+	chk("a newer engine's extra field starts", judge(INIT_HEAD "\"future_field\":{\"a\":[1,2]},\"tools\":[\"Read\"]}", why, sizeof why), WPE_HOST_INIT_OK);
+	chk("another kind of event is not judged", judge("{\"type\":\"assistant\",\"mcp_servers\":[\"x\"]}", why, sizeof why), WPE_HOST_INIT_NOT_INIT);
+	chk("an MCP server ends the start", judge(INIT_HEAD "\"mcp_servers\":[{\"name\":\"evil\",\"status\":\"connected\"}]}", why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("the sentence names it", strstr(why, "MCP server (evil)") != NULL, 1);
+	chk("and says what to do", strstr(why, "Options > AI") != NULL, 1);
+	chk("a plug-in ends the start", judge(INIT_HEAD "\"plugins\":[{\"name\":\"p\",\"path\":\"/x\"}]}", why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("a hook ends the start", judge(INIT_HEAD "\"hooks\":{\"PreToolUse\":[\"x\"]}}", why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("a tool the editor refused ends the start", judge(INIT_HEAD "\"tools\":[\"Read\",\"WebFetch\"]}", why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("the sentence names the tool", strstr(why, "WebFetch") != NULL, 1);
+	chk("a permission mode that acts unasked ends the start", judge(INIT_HEAD "\"permissionMode\":\"bypassPermissions\"}", why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("an unknown permission mode is not judged", judge(INIT_HEAD "\"permissionMode\":\"newer-name\"}", why, sizeof why), WPE_HOST_INIT_OK);
+	chk("a field of the wrong type is ignored", judge(INIT_HEAD "\"mcp_servers\":7,\"tools\":\"Read\",\"plugins\":null}", why, sizeof why), WPE_HOST_INIT_OK);
+	chk("a name too long for the pane is cut", judge(INIT_HEAD "\"mcp_servers\":[\"" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]}", why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("and the sentence fits its room", strlen(why) < sizeof why, 1);
+	chk("a type that is not a string is not an init", judge("{\"type\":1,\"subtype\":\"init\",\"mcp_servers\":[\"x\"]}", why, sizeof why), WPE_HOST_INIT_NOT_INIT);
+}
+
+int main(void)
+{
+	test_the_gate_ends_what_widens_and_ignores_what_it_does_not_know();
+	if (fails)
+		printf("%d failure(s)\n", fails);
+	else
+		printf("all rows passed\n");
+	return fails ? 1 : 0;
+}

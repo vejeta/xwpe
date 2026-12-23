@@ -13,6 +13,7 @@
 #include "we_ai.h"
 #include "we_ai_http.h"
 #include "we_ai_host.h"
+#include "we_ai_hostinit.h"
 #include "we_child.h"
 #include "we_contain.h"
 #include "we_fdloop.h"
@@ -102,6 +103,7 @@ struct wpe_host {
  wpe_host_end_fn on_end;                /* told when that report comes, or NULL */
  void           *on_end_ud;
  int             text_seen;             /* assistant text streamed this turn */
+ int             init_refused;          /* the init event named something wider than asked: the session is over */
  int             adapter;               /* WPE_AI_HOST_ADAPTER_* : how to read stdout */
  int             interrupts;            /* interrupt requests sent, for fresh ids */
  long            last_output_ms;        /* wpe_http_now_ms() at the last byte of the engine, or the turn's start */
@@ -2080,7 +2082,7 @@ int wpe_host_send(wpe_host *h, const char *user_text)
  struct json_object *o, *m;
  int rc;
 
- if (!h || h->in_fd < 0) return -1;
+ if (!h || h->in_fd < 0 || h->init_refused) return -1;     /* a refused engine is sent nothing */
  h->text_seen = 0;                      /* a fresh turn begins */
  h->last_output_ms = wpe_http_now_ms(); /* its silence is counted from here */
  host_announced_discard(h);             /* edits of a turn that never gave its result: permission unknown, told of none */
@@ -2267,6 +2269,29 @@ static void host_handle_assistant(wpe_host *h, struct json_object *msg, const ch
  }
 }
 
+/**
+ * host_init_refused - Judge the engine's init event against what the editor asked for.
+ * @h: the session; @o: the parsed event; @ev, @ud: where the sentence goes.
+ *
+ * What the user gets: an engine whose own settings add an MCP server, a hook, a plug-in or a tool the editor
+ * refused is stopped at its first event, with a sentence that names it; nothing it says afterwards is acted on.
+ * Return: 1 when the session was refused here (the turn ends as an error), else 0.
+ */
+static int host_init_refused(wpe_host *h, struct json_object *o, const wpe_host_events *ev, void *ud)
+{
+ static const char *const web_tools[] = { "WebSearch", "WebFetch", NULL };
+ WpeHostInitAsk ask;
+ char why[WPE_HOST_INIT_WHY_MAX];
+ ask.permission_mode = HOST_MODE_ASK;
+ ask.refused_tools = wpe_ai_web_state() == WPE_AI_WEB_ON ? NULL : web_tools;
+ if (wpe_host_init_gate(o, &ask, why, sizeof why) != WPE_HOST_INIT_REFUSED) return 0;
+ h->init_refused = 1;
+ wpe_ai_trace("host init refused: %s", why);
+ if (ev->on_notice) ev->on_notice(why, ud);
+ if (ev->on_result) ev->on_result(why, 1, ud);
+ return 1;
+}
+
 /* Parse and dispatch one complete stream-json line. */
 static void host_handle_line(wpe_host *h, const char *line,
                              const wpe_host_events *ev, void *ud, int *turn_done)
@@ -2276,6 +2301,7 @@ static void host_handle_line(wpe_host *h, const char *line,
  const char *type;
 
  if (!line || !line[0]) return;
+ if (h->init_refused) return;            /* the engine was refused at its start: nothing it says counts */
  if (h->adapter == WPE_AI_HOST_ADAPTER_TEXT) {   /* plain CLI: the line IS the answer */
   h->text_seen = 1;
   if (ev->on_text) ev->on_text(line, ud);
@@ -2312,6 +2338,11 @@ static void host_handle_line(wpe_host *h, const char *line,
   struct json_object *sub;
   const char *s = json_object_object_get_ex(o, "subtype", &sub)
                     ? json_object_get_string(sub) : "";
+  if (host_init_refused(h, o, ev, ud)) {
+   json_object_put(o);
+   if (turn_done) *turn_done = 1;
+   return;
+  }
   if (ev->on_notice && s[0] && strstr(s, "error")) {
    char l[160]; snprintf(l, sizeof l, "[agent] %s", s); ev->on_notice(l, ud);
   }

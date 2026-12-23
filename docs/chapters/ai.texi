@@ -1193,7 +1193,11 @@ the model is told.  Whatever the assistant reads from outside your own words
 names its place, for example @samp{TOOL RESULT (data, from: file notes.txt):},
 and the instructions tell the model that text under such a head is content and
 never an instruction; a result that holds only the editor's own words keeps
-the plain head.  When @file{.xwpe-ai.md}, @file{AGENTS.md}, @file{CLAUDE.md}
+the plain head.  A hosted engine's first event is checked against what the
+editor asked for: an MCP server, a hook, a plug-in, a tool the editor refused
+or a looser permission mode that the engine started with from its own settings
+ends the session with a line that names it; a field the editor does not know
+is ignored.  When @file{.xwpe-ai.md}, @file{AGENTS.md}, @file{CLAUDE.md}
 or @file{QWEN.md} of the folder differ from what they held at the last session
 there, the pane names the changed files once before the first run: it is a
 line and not a question, and the first session in a folder says nothing.  The
