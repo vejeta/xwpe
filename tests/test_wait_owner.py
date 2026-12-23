@@ -972,3 +972,40 @@ def test_a_hold_lasts_its_seconds_times_the_scale_in_turns_the_budget_can_cut(mo
     assert abs(sum(turns) - 3.0) < 1e-9, turns
     assert max(turns) <= gui_owner.TURN_READ_S, turns
     assert len(checks) == len(turns) and turns, (turns, checks)
+
+
+# @scenario SC-rows-observe-c5-1
+def test_a_save_that_never_rewrites_the_file_is_named_at_its_deadline(tmp_path):
+    """The graphical drivers' save waits for the file to be rewritten: a file
+    that stays what it was ends in a named timeout and does not return."""
+    path = tmp_path / "t.c"
+    path.write_text("one\n")
+    before = wpe_driver.file_identity(str(path))
+    with pytest.raises(gui_owner.OwnerTimeout) as raised:
+        wpe_driver.await_rewrite_gui(os.getpid(), before, str(path), 0.3,
+                                     lambda: "still the file from before")
+    assert "rewrite" in str(raised.value) and "still the file" in str(raised.value)
+
+
+# @scenario SC-rows-observe-c5-2
+def test_a_save_whose_file_changed_but_is_still_held_open_has_not_landed(tmp_path):
+    """The file's identity moved while the editor still holds it open for its
+    write: the mtime alone let this through, the owner's signal does not."""
+    path = tmp_path / "t.c"
+    path.write_text("one\n")
+    before = wpe_driver.file_identity(str(path))
+    with open(str(path), "w") as holding:
+        holding.write("two two\n")
+        holding.flush()
+        with pytest.raises(gui_owner.OwnerTimeout):
+            wpe_driver.await_rewrite_gui(os.getpid(), before, str(path), 0.3,
+                                         lambda: "still held open")
+
+
+# @scenario SC-rows-observe-c5-3
+def test_a_save_that_landed_returns_at_once(tmp_path):
+    path = tmp_path / "t.c"
+    path.write_text("one\n")
+    before = wpe_driver.file_identity(str(path))
+    path.write_text("two two\n")
+    wpe_driver.await_rewrite_gui(os.getpid(), before, str(path), 1, lambda: "")

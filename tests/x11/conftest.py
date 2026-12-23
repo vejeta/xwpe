@@ -294,6 +294,7 @@ def _to_keycodes(keystroke):
 
 # The X11 suite marks a known divergence with the driver's incoherence(): only a
 # failed assertion counts, and a crash or an owner failure fails the run.
+import wpe_driver  # noqa: E402
 from wpe_driver import incoherence  # noqa: E402,F401  (rows import it from here)
 
 
@@ -446,10 +447,18 @@ class XwpeSession(procinfo.ChildAsker):
         self.key(item, delay=delay)
         return self
 
-    def save(self, delay=0.6):
-        """File -> Save (Alt-F, s)."""
+    def save(self, delay=0.6, settle=4.0, lands=True):
+        """File -> Save (Alt-F, s), then wait until the file is really
+        rewritten (wpe_driver.await_rewrite_gui): a caller that reads
+        saved_text() right after never sees the file from before the save.  A
+        row that expects no write passes lands=False."""
+        before = wpe_driver.file_identity(self.srcfile)
         self.key("alt+f", delay=delay)
         self.key("s", delay=delay)
+        if lands:
+            wpe_driver.await_rewrite_gui(self.proc.pid, before, self.srcfile, settle,
+                                         lambda: "the file is now %r, was %r"
+                                         % (wpe_driver.file_identity(self.srcfile), before))
         return self
 
     def saved_text(self):

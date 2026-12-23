@@ -278,6 +278,7 @@ def changed_pixels(img_a, img_b, thresh=40):
 
 # The same driver helper as the X11 suite: only a failed assertion is a known
 # divergence, a crash or an owner failure fails the run.
+import wpe_driver  # noqa: E402
 from wpe_driver import incoherence  # noqa: E402,F401  (rows import it from here)
 
 
@@ -472,43 +473,36 @@ class WaylandSession(procinfo.ChildAsker):
         self.key(item, delay=delay)
         return self
 
-    def save(self, delay=0.6, settle=4.0):
+    def save(self, delay=0.6, settle=4.0, lands=True):
         """File -> Save (Alt-F, s), then wait until the file is really rewritten.
 
         The Wayland input path is asynchronous: under load the Alt-F/s keystrokes
         and the disk write they trigger can land a little after the fixed key
-        delays.  Poll the file mtime so a caller that reads saved_text() right
-        after never observes the pre-save file -- the read-after-save race that
-        made the scrollbar-drag tests flaky in the full suite.  Every caller
-        saves a modified buffer, so the write always lands and this returns as
-        soon as it does (the timeout is only a backstop)."""
-        try:
-            before = os.path.getmtime(self.srcfile)
-        except OSError:
-            before = -1.0
+        delays.  The owner's wait (wpe_driver.await_rewrite_gui) holds until the
+        file's identity changed and the editor let go of it, so a caller that reads
+        saved_text() right after never observes the pre-save file.  A row that
+        expects no write (a refusal, a question) passes lands=False and proves
+        the key was handled by what it shows."""
+        before = wpe_driver.file_identity(self.srcfile)
         self.key("alt+f", delay=delay)
         self.key("s", delay=delay)
-        def file_was_rewritten():
-            try:
-                return os.path.getmtime(self.srcfile) != before
-            except OSError:
-                return False
-        wait_for(file_was_rewritten, "the save to rewrite %s" % self.srcfile,
-                 settle, state_fn=lambda: self._save_state(before))
+        if lands:
+            wpe_driver.await_rewrite_gui(self.proc.pid, before, self.srcfile, settle,
+                                         lambda: self._save_state(before))
         return self
 
-    def _save_state(self, mtime_before):
+    def _save_state(self, before):
         """What a save that never landed left: the file's mtime against the one before the keys, its size and
         first bytes, and whether the editor was still running, so a red run says whether the editor took the
         keys (it ended or the file changed) or never saw them."""
         try:
             with open(self.srcfile) as fh:
                 body = fh.read()
-            now = os.path.getmtime(self.srcfile)
         except OSError as err:
             return "the file cannot be read: %s" % err
-        return ("mtime before %.3f, now %.3f; the file holds %d bytes, starting %r; editor running: %s"
-                % (mtime_before, now, len(body), body[:60], self.proc.poll() is None))
+        return ("identity before %r, now %r; the file holds %d bytes, starting %r; editor running: %s"
+                % (before, wpe_driver.file_identity(self.srcfile), len(body), body[:60],
+                   self.proc.poll() is None))
 
     def saved_text(self):
         with open(self.srcfile) as fh:

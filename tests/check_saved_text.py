@@ -352,6 +352,37 @@ def _offences_in_scope(scope, names, helpers):
     return out
 
 
+# Rule SB: a driver's own save.  A function named save or saved_text that sends
+# a key and never reaches the owner's signal that the file was rewritten
+# (save_is_done, or await_rewrite_gui which waits for it) leaves its callers
+# reading the file from before the save.  X.save() is the owner's way for the
+# rule SA above only because this rule holds.
+SAVE_DRIVER_NAMES = ("save", "saved_text")
+SAVE_KEY_CALLS = ("key", "key_now", "type", "write")
+SAVE_SIGNALS = ("save_is_done", "await_rewrite_gui")
+
+
+def _driver_save_offences(tree):
+    """(function, line, message) of every driver save of @tree that sends a
+    key and does not reach the owner's save signal."""
+    found = []
+    methods = [item for cls in ast.walk(tree) if isinstance(cls, ast.ClassDef)
+               for item in cls.body]
+    for node in methods:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if node.name not in SAVE_DRIVER_NAMES:
+            continue
+        calls = [_call_name(n) for n in ast.walk(node) if isinstance(n, ast.Call)]
+        names = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+        names |= {n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)}
+        if any(c in SAVE_KEY_CALLS for c in calls) and not names & set(SAVE_SIGNALS):
+            found.append((node.name, node.lineno,
+                          "a save that sends a key and never waits for the file "
+                          "to be rewritten (await_rewrite_gui, save_is_done)"))
+    return found
+
+
 def scan_source(source, name):
     """Offenders of one file: a list of (function, line, message)."""
     tree = ast.parse(source, name)
@@ -361,7 +392,7 @@ def scan_source(source, name):
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             scopes.append((node.name, node))
-    found = []
+    found = _driver_save_offences(tree)
     for fname, scope in scopes:
         for line, msg in _offences_in_scope(scope, names, helpers):
             found.append((fname, line, msg))
@@ -397,6 +428,19 @@ def scan_tree(srcdir):
 
 # Each planted old shape is a canary: the scanner must name it.
 OLD_SHAPES = {
+    "a driver save with no wait (rule SB)": '''
+class Session:
+    def save(self, delay=0.6):
+        self.key("alt+f", delay=delay)
+        self.key("s", delay=delay)
+        return self
+''',
+    "a driver saved_text that sends and reads (rule SB)": '''
+class Session:
+    def saved_text(self):
+        self.key_now("s")
+        return open(self.srcfile).read()
+''',
     "bare F2 then text": '''
 def test_old(s):
     s.key(F2, delay=0.7)
@@ -523,8 +567,23 @@ def _disk(p):
 '''
 
 
+NEW_DRIVER_SAVE = '''
+class Session:
+    def save(self, delay=0.6, lands=True):
+        before = file_identity(self.srcfile)
+        self.key("alt+f", delay=delay)
+        self.key("s", delay=delay)
+        if lands:
+            await_rewrite_gui(self.proc.pid, before, self.srcfile, 4.0, None)
+        return self
+'''
+
+
 def selftest():
     """Every planted old shape must be named, the new shape never."""
+    if scan_source(NEW_DRIVER_SAVE, "new_driver"):
+        print("check-saved-text: selftest FAIL: a driver save that waits is named")
+        return 1
     missed = [what for what, src in OLD_SHAPES.items()
               if not scan_source(src, "old")]
     good = scan_source(NEW_SHAPE, "new")

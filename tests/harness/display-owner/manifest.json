@@ -1058,6 +1058,27 @@
    "status": "new"
   },
   {
+   "id": "SC-rows-observe-c5-1",
+   "requirement": "A graphical save that never rewrites the file is named at its deadline",
+   "layer": "ncurses",
+   "test": "tests/test_wait_owner.py::test_a_save_that_never_rewrites_the_file_is_named_at_its_deadline",
+   "status": "new"
+  },
+  {
+   "id": "SC-rows-observe-c5-2",
+   "requirement": "A save whose file is still held open has not landed",
+   "layer": "ncurses",
+   "test": "tests/test_wait_owner.py::test_a_save_whose_file_changed_but_is_still_held_open_has_not_landed",
+   "status": "new"
+  },
+  {
+   "id": "SC-rows-observe-c5-3",
+   "requirement": "A save that landed returns at once",
+   "layer": "ncurses",
+   "test": "tests/test_wait_owner.py::test_a_save_that_landed_returns_at_once",
+   "status": "new"
+  },
+  {
    "id": "SC-rows-observe-c3-1",
    "requirement": "The pane says where its view is after each paging key, and top 0 is the top",
    "layer": "ncurses",

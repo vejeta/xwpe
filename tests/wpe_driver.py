@@ -730,6 +730,18 @@ def save_is_done(pid, before, path):
     return file_identity(path) != before and not editor_holds_open(pid, path)
 
 
+def await_rewrite_gui(pid, before, path, settle, state_fn):
+    """Wait, scaled, until the graphical editor @pid has rewritten @path: it
+    is no longer what @before recorded (file_identity) and the editor has let
+    go of it (save_is_done).  The one wait of the X11 and Wayland drivers'
+    save(): their input path is asynchronous, so a read right after the keys
+    can still see the file from before the save.  @state_fn says what the
+    file and the editor were when the time ran out."""
+    return gui_owner.wait_for(lambda: save_is_done(pid, before, path),
+                              "the save to rewrite %s" % path, settle,
+                              state_fn=state_fn)
+
+
 def _checked_turn(turn_s):
     """@turn_s when it is a grain a wait may look at, else a ValueError.
 
@@ -1256,6 +1268,14 @@ def pane_rows_drawn(session, name=PANE_NAME):
                                 "each side after %s s of reading:\n%s"
                                 % (name, PANE_FRAME_WAIT_S, "\n".join(disp)))
     return pane_rows(disp, name)
+
+
+def read_pane(session, name=PANE_NAME):
+    """The pane's rows as the session shows them now, read once its frame is
+    drawn whole: the reader a row uses instead of cutting rows out of a
+    display it read itself (rule P6), which may be half painted.  A frame
+    that never becomes whole fails with the screen (PaneFrameNotWhole)."""
+    return pane_rows_drawn(session, name)
 
 
 def pane_rows(disp, name=PANE_NAME):
