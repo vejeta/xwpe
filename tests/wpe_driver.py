@@ -919,6 +919,20 @@ def open_the_waiting_question(session, tmo=6):
     session.key("o", delay=0.8)
 
 
+SANDBOX_CHECKING = "checking the sandbox..."
+
+
+def wait_sandbox_line(session, tmo=30):
+    """Wait until the sandbox line of Options > AI says what the machine can hold.
+
+    The dialog opens at once and the line says "checking the sandbox..." until the
+    editor's probe ends; a row that reads the line waits for the editor's own change
+    of it, not for a time.  Returns the rows then."""
+    assert wait_until(session, lambda: SANDBOX_CHECKING not in "\n".join(session.display(drain=0)), tmo,
+                      what="the sandbox line to be written"), "the sandbox line never left 'checking'"
+    return session.display()
+
+
 def arm_the_open_question(session):
     """Press the arming key of a question that opened while the user typed.
 

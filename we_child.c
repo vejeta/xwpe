@@ -18,6 +18,9 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -5743,6 +5746,114 @@ static int wpe_capture_run(const struct WpeStartPlan *plan, char *const argv[],
 {
  return(wpe_capture_run_as(plan, NULL, argv, path, out, max, deadline_ms, status, what,
                            deaf));
+}
+
+/* ---- a piece of the editor's own work in a process of its own ----------------
+   The sandbox's probe starts a dozen programs one after the other.  A screen
+   that must not wait for it gives the work to a process made here: it runs the
+   function, writes what it made on a pipe and ends; the editor's loop takes
+   the bytes when they come.  The process draws nothing and says nothing on the
+   status row (a second writer on the display's connection would break it), and
+   it ends with the editor. */
+
+/**
+ * wpe_child_job_start - Run @work in a process of its own and give back the pipe its answer comes on.
+ * @work: makes the answer in @out (@size bytes) from @data; @data: its argument;
+ * @size: the bytes of the answer; @job: receives the pipe and the process.
+ * Return: 0 started, -1 when the pipe or the process could not be made.
+ */
+int wpe_child_job_start(void (*work)(void *out, void *data), void *data, size_t size, WpeChildJob *job)
+{
+ int fds[2];
+ pid_t pid;
+
+ job->fd = WPE_CHILD_NO_FD;
+ job->pid = 0;
+ if (pipe(fds) != 0)
+  return(-1);
+ fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+ fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL) | O_NONBLOCK);
+ fflush(NULL);
+ pid = fork();
+ if (pid < 0)
+ {
+  close(fds[0]);
+  close(fds[1]);
+  return(-1);
+ }
+ if (pid == 0)
+ {
+  void *out = calloc(1, size);
+  size_t sent = 0;
+  ssize_t n;
+
+  close(fds[0]);
+  wpe_child_say_hook = NULL;
+#ifdef __linux__
+  prctl(PR_SET_PDEATHSIG, SIGKILL);
+#endif
+  if (!out)
+   _exit(1);
+  work(out, data);
+  while (sent < size)
+  {
+   n = write(fds[1], (char *)out + sent, size - sent);
+   if (n <= 0)
+    _exit(1);
+   sent += (size_t)n;
+  }
+  _exit(0);
+ }
+ close(fds[1]);
+ job->fd = fds[0];
+ job->pid = pid;
+ return(0);
+}
+
+/**
+ * wpe_child_job_take - Take the bytes the job has written.
+ * @job: the job; @dst: where the answer is gathered; @got: bytes gathered so far (updated); @size: its whole size.
+ * Return: 1 while the job runs on (nothing more to take now), 0 once its pipe closed.
+ */
+int wpe_child_job_take(WpeChildJob *job, void *dst, size_t *got, size_t size)
+{
+ ssize_t n;
+
+ for (;;)
+ {
+  n = read(job->fd, (char *)dst + *got, size - *got);
+  if (n > 0)
+  {
+   *got += (size_t)n;
+   if (*got == size)
+    return(0);
+   continue;
+  }
+  if (n < 0 && (errno == EINTR))
+   continue;
+  if (n < 0 && errno == EAGAIN)
+   return(1);
+  return(0);
+ }
+}
+
+/**
+ * wpe_child_job_end - The job is over (its pipe closed, or it is given up): let both go.
+ * @job: the job.
+ */
+void wpe_child_job_end(WpeChildJob *job)
+{
+ if (job->fd != WPE_CHILD_NO_FD)
+  close(job->fd);
+ job->fd = WPE_CHILD_NO_FD;
+ if (job->pid > 0)
+ {
+  (void) waitpid(job->pid, NULL, WNOHANG);
+  if (kill(job->pid, 0) == 0)
+   (void) kill(job->pid, SIGKILL);   /* given up while it ran: the exact process this editor made */
+  (void) waitpid(job->pid, NULL, WNOHANG);
+ }
+ job->pid = 0;
 }
 
 /**

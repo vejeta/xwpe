@@ -5844,6 +5844,42 @@ static void e_opt_draw_widgets(W_OPTSTR *o)
 }
 
 /**
+ * e_opt_text_set - Write a new text on a line of words the dialog shows.
+ * @o: the dialog, open; @index: the line's number among the words added with e_add_txtstr;
+ * @text: the new words.
+ * Return: 0 when the line shows the new words, -1 when there is no such line or no memory.
+ *
+ * What the user gets: a line of a dialog that was "checking ..." says what it found when
+ * the answer comes, while the dialog is up and whatever he is doing in it; the old words
+ * are cleared first, so a shorter text leaves nothing of the longer one.
+ */
+int e_opt_text_set(W_OPTSTR *o, int index, const char *text)
+{
+ W_O_TXTSTR *t;
+ char *copy;
+ int width;
+ int i;
+
+ if (!o || index < 0 || index >= o->tn)
+  return -1;
+ t = o->tstr[index];
+ copy = MALLOC(strlen(text) + 1);
+ if (!copy)
+  return -1;
+ strcpy(copy, text);
+ width = wpe_fit_cells(t->txt);
+ if (e_opt_element_visible(o, t->x, t->y, width))
+  for (i = 0; i < width; i++)
+   e_pr_char(o->xa + t->x + i, o->ya + t->y, ' ', o->ftt);
+ FREE(t->txt);
+ t->txt = copy;
+ if (e_opt_element_visible(o, t->x, t->y, wpe_fit_cells(t->txt)))
+  e_pr_text(o->xa + t->x, o->ya + t->y, t->txt, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
+ e_refresh();
+ return 0;
+}
+
+/**
  * e_opt_draw_marks - Refresh every [X] and (*) mark from the dialog's values.
  *
  * Drawn as Borland-style text glyphs in EVERY mode.  The former NEWSTYLE+X11

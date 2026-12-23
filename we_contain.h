@@ -195,6 +195,7 @@ extern const WpeContainProfile wpe_contain_local_model;   /* an engine that talk
 #define WPE_CONTAIN_FORCE_START_ABI  "start-abi="
 #define WPE_CONTAIN_FORCE_NO_LANDLOCK "landlock=none"
 #define WPE_CONTAIN_FORCE_NO_FILTER  "seccomp=none"
+#define WPE_CONTAIN_FORCE_PROBE_HOLD "probe-hold="   /* "probe-hold=<fifo>": the probe beside the editor reads a byte from the fifo before it starts */
 #define WPE_CONTAIN_FORCE_HELPER_WORD "helper-word"
 #define WPE_CONTAIN_FORCE_HELPER_NOEXEC "helper-noexec"
 #define WPE_CONTAIN_FORCE_OLD_PASTA "old-pasta"   /* a pasta that refuses the options that forward names */
@@ -662,6 +663,13 @@ typedef struct WpeContainSystem {
  char why[200];                  /* what is missing, as a sentence, or "" */
 } WpeContainSystem;
 void wpe_contain_system(WpeContainSystem *s);
+/* The probe beside the editor: a screen that must not wait for it asks whether the answer is there, and
+   starts it with a callback when it is not (see we_contain.c). */
+int  wpe_contain_system_ready(void);
+int  wpe_contain_system_begin(void (*done)(void *), void *data);
+/* The probe line when the answer is there (1), else "checking the sandbox..." (0) and the probe started
+   with @done (NULL for none). */
+int  wpe_contain_probe_line_now(char *buf, size_t n, void (*done)(void *), void *data);
 
 /* The helper this session runs, for one found at @found whose folder is, or is not, one a program
    running as the user can write (we_pin.h judges that in a real run; a row gives the answer).  A

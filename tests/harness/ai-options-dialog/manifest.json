@@ -725,6 +725,41 @@
    "layer": "ncurses",
    "test": "tests/test_ai_options.py::test_a_model_picked_in_wide_letters_is_the_whole_caption",
    "status": "new"
+  },
+  {
+   "id": "SC-ai-options-65",
+   "requirement": "The dialog opens at once; its sandbox line says it is checking and is written when the probe's end comes",
+   "layer": "ncurses",
+   "test": "tests/test_options_probe.py::test_the_dialog_is_there_while_the_probe_is_held_and_its_line_changes_when_let_go",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-66",
+   "requirement": "Esc under the held probe closes the dialog and the editor goes on",
+   "layer": "ncurses",
+   "test": "tests/test_options_probe.py::test_esc_works_under_the_held_probe_and_the_editor_goes_on",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-67",
+   "requirement": "Two opens in a row start one probe",
+   "layer": "ncurses",
+   "test": "tests/test_options_probe.py::test_two_opens_in_a_row_start_one_probe",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-68",
+   "requirement": "Ok pressed before the answer closes the dialog with what he chose",
+   "layer": "ncurses",
+   "test": "tests/test_options_probe.py::test_ok_before_the_answer_saves_what_he_chose",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-69",
+   "requirement": "The Containment info row says it is checking and prints its report when the probe ends",
+   "layer": "ncurses",
+   "test": "tests/test_options_probe.py::test_the_containment_info_row_says_it_checks_and_prints_when_the_probe_ends",
+   "status": "new"
   }
  ]
 }

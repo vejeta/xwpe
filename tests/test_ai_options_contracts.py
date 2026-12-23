@@ -21,7 +21,7 @@ import subprocess
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, row_with, title_pos, checkbox_mark, wait_screen
+from wpe_driver import WpeSession, ALT, WPE_BIN, row_with, title_pos, checkbox_mark, wait_sandbox_line
 
 pytestmark = requires("enable-ai")
 
@@ -107,9 +107,9 @@ def open_dialog(s):
     """Options > AI; returns the rendered rows."""
     s.key(ALT.OPTIONS, delay=0.5)
     s.key("i", delay=0.6)
-    # The first one asks what the sandbox can do here, which takes a while on a busy machine.
-    assert wait_screen(s, TITLE), "the AI settings dialog did not open:\n" + "\n".join(s.display(drain=0))
-    return s.display()
+    disp = wait_sandbox_line(s)          # the sandbox line is written when the editor's probe ends
+    assert any(TITLE in ln for ln in disp), "the AI settings dialog did not open:\n" + "\n".join(disp)
+    return disp
 
 
 def press_ok(s):

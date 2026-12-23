@@ -150,6 +150,9 @@ site|we_main.c|e_ini_desk|e_pr_uul|1|M5|reached from e_prj_ob_svas
 site|we_mouse.c|e_opt_drag_snapshot|e_open_view|2|M5|reached from e_prj_ob_svas
 site|we_mouse.c|e_opt_eck_mouse|e_std_rahmen|2|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_close|e_close_view|1|M5|reached from e_prj_ob_svas
+site|we_opt.c|e_opt_text_set|e_pr_char|1|keep|clears one line of the dialog that is up, the box's own content, when the probe's answer comes; the box owns the screen, so the owner would keep the paint until the dialog closes
+site|we_opt.c|e_opt_text_set|e_pr_text|1|keep|writes that line again with the answer, in the dialog's own colours
+site|we_opt.c|e_opt_text_set|e_refresh|1|keep|shows the line at once: the dialog waits for a key and nothing else would
 site|we_opt.c|e_opt_draw_button|e_pr_str|2|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_draw_checkbox_label|e_pr_str|2|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_draw_marks|e_pr_char|4|M5|reached from e_prj_ob_svas

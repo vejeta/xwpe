@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Options > AI and the Containment info row of the Alt-A menu open at once.
+  They used to wait for the editor to ask the system what the sandbox can do
+  (bubblewrap, pasta and a dozen smaller programs, one after the other), which
+  took one to three seconds, more on a busy machine.  The sandbox line now says
+  "checking the sandbox..." and is written when the answer is known; Esc, Ok
+  and every field work meanwhile.
 * The Help page named $HOME/.xwpe/xwperc as the personal option file, a place
   the editor has not read since 1.6.  It names ~/.config/xwpe/xwperc and says
   that $XDG_CONFIG_HOME takes the place of ~/.config.

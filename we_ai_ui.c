@@ -16529,6 +16529,36 @@ static int ai_opt_contain_env_set(void)
  return e && *e;
 }
 
+static W_OPTSTR *g_ai_opt_probe_dlg;       /* the open dialog whose sandbox line waits for the probe, or NULL */
+static int       g_ai_opt_probe_line;      /* that line's number among the dialog's words */
+
+/**
+ * ai_opt_probe_arrived - The probe beside the editor ended: write the sandbox line of the open dialog.
+ * @data: unused.
+ *
+ * What the user gets: the line that said "checking the sandbox..." says what the machine
+ * can hold as soon as it is known, while he is still in the dialog and whatever he is doing.
+ */
+static void ai_opt_probe_arrived(void *data)
+{
+ char probe[AI_OPT_CONTAIN_PROBE_MAX];
+
+ (void)data;
+ if (!g_ai_opt_probe_dlg)
+  return;
+ wpe_contain_probe_line(probe, sizeof probe);
+ e_opt_text_set(g_ai_opt_probe_dlg, g_ai_opt_probe_line, probe);
+ wpe_ai_trace("options sandbox line written");
+}
+
+/**
+ * ai_opt_probe_dialog_ends - The dialog closed: the probe has no line to write on any more.
+ */
+static void ai_opt_probe_dialog_ends(void)
+{
+ g_ai_opt_probe_dlg = NULL;
+}
+
 /**
  * ai_opt_contain_add - Put the Containment radio and the line under it in the dialog.
  * @o: the dialog; @y: the radio's row; @group: the radio group's number
@@ -16553,7 +16583,12 @@ static void ai_opt_contain_add(W_OPTSTR *o, int y, int group)
   e_add_pswstr(group, x + i * AI_OPT_CONTAIN_STEP_X, y, i, AI_OPT_CONTAIN_SW + i,
                (i == AI_OPT_CONTAIN_CHOICES - 1) ? ai_opt_contain_row(wpe_contain_mode()) : 0,
                (char *)ai_opt_contain_label[i], o);
- wpe_contain_probe_line(probe, sizeof probe);
+ g_ai_opt_probe_dlg = o;
+ g_ai_opt_probe_line = o->tn;
+ if (wpe_contain_probe_line_now(probe, sizeof probe, ai_opt_probe_arrived, NULL))
+  ai_opt_probe_dialog_ends();             /* the answer was there: nothing will be written later */
+ else
+  wpe_ai_trace("options sandbox line waits for the probe");
  e_add_txtstr(AI_OPT_CONTAIN_LABEL_X, y + 1, probe, o);
 }
 
@@ -16734,6 +16769,7 @@ int e_ai_options(FENSTER *f)
 
  edopt_before = f->ed->edopt;
  ret = e_opt_kst(o);
+ ai_opt_probe_dialog_ends();
  if (ret == WPE_ESC) {
   ai_opt_opened_drop(&opened);
   g_ai_opt_dlg = NULL;
@@ -25274,18 +25310,9 @@ static int e_ai_menu_read_folders(FENSTER *f)
 }
 
 /**
- * e_ai_menu_contain_info - Print how far the assistant's commands are held into the pane.
- * @f: the current window.
- *
- * The user who wants to know what the assistant's commands can reach opens
- * this row and reads, in the pane, the mode in force and where it came from,
- * what this system can hold, what each kind of command is held in with the web
- * off and on, the engines, and the test seam when one is set.  It starts no
- * command, but the first use in a session runs the system probe (bwrap and
- * pasta are started to see that they work, each bounded by 8 seconds), so the
- * row can pause once before it prints.
+ * ai_contain_info_print - Print the report of the Containment info row into the pane @f.
  */
-static int e_ai_menu_contain_info(FENSTER *f)
+static void ai_contain_info_print(FENSTER *f)
 {
  char line[AI_CONTAIN_NOTICE_MAX];
  int i;
@@ -25293,6 +25320,41 @@ static int e_ai_menu_contain_info(FENSTER *f)
  for (i = 0; wpe_contain_info_line(i, line, sizeof line); i++)
   ai_pane(f, line, AI_ROLE_MACHINERY, 1);
  wpe_ai_trace("agent containment info lines=%d", i);
+}
+
+/**
+ * ai_contain_info_arrived - The probe ended: the report the row owed goes into the pane.
+ * @data: the desktop (ECNT) the row was opened on.
+ */
+static void ai_contain_info_arrived(void *data)
+{
+ FENSTER *pane = ai_pane_existing((ECNT *)data);
+
+ if (pane)
+  ai_contain_info_print(pane);
+}
+
+/**
+ * e_ai_menu_contain_info - Print how far the assistant's commands are held into the pane.
+ * @f: the current window.
+ *
+ * The user who wants to know what the assistant's commands can reach opens
+ * this row and reads, in the pane, the mode in force and where it came from,
+ * what this system can hold, what each kind of command is held in with the web
+ * off and on, the engines, and the test seam when one is set.  It starts no
+ * command.  The first use in a session asks the system what it can hold (bwrap
+ * and pasta are started to see that they work), which takes a moment: the row
+ * says "checking the sandbox..." at once and prints the report when the answer
+ * comes, so nothing waits for it.
+ */
+static int e_ai_menu_contain_info(FENSTER *f)
+{
+ if (!wpe_contain_system_ready() && wpe_contain_system_begin(ai_contain_info_arrived, f->ed)) {
+  ai_pane(f, "[AI] checking the sandbox...", AI_ROLE_MACHINERY, 1);
+  wpe_ai_trace("agent containment info waits for the probe");
+  return 0;
+ }
+ ai_contain_info_print(f);
  return 0;
 }
 

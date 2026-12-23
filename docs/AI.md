@@ -1810,7 +1810,11 @@ project that leads out counts as outside) and judges where a path really lands:
   machine can hold (`this system: namespaces, landlock 6, seccomp (libseccomp),
   pasta`, or `this system: none (FreeBSD): environment and limits only`, with
   `install bubblewrap` or `install passt` after a semicolon when that tool is
-  missing, and `no helper` when `xwpe-contain` is not there). The radio shows
+  missing, and `no helper` when `xwpe-contain` is not there). The dialog opens
+  at once: the line says `checking the sandbox...` until the editor has asked
+  the system (a separate process does that, so Esc, Ok and every field work
+  meanwhile), and the answer is written on the line when it is known; the
+  Containment info row of the Alt-A menu does the same in the pane. The radio shows
   the mode in force: a session started with `XWPE_AI_CONTAIN` shows it and
   labels the row `Containment (env):`, and Ok on a radio you did not touch
   keeps the file as it was, so the environment never becomes configuration. A

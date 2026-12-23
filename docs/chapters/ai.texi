@@ -1873,7 +1873,12 @@ under it that says what this machine can hold (@samp{this system: namespaces,
 landlock 6, seccomp (libseccomp), pasta}, or @samp{this system: none (FreeBSD):
 environment and limits only}; after a semicolon, @samp{install bubblewrap} or
 @samp{install passt} when that tool is missing, and @samp{no helper} when
-@file{xwpe-contain} is not there).  The radio shows the mode in force: a
+@file{xwpe-contain} is not there).  The dialog opens at once: the line says
+@samp{checking the sandbox...} until the editor has asked the system (a
+separate process does that, so @key{Esc}, Ok and every field work meanwhile),
+and the answer is written on the line when it is known; the @samp{Containment
+info} row of the @kbd{Alt-A} menu does the same in the pane.  The radio shows
+the mode in force: a
 session started with @env{XWPE_AI_CONTAIN} shows it and labels the row
 @samp{Containment (env):}, and Ok on a radio you did not touch keeps the file as
 it was, so the environment never becomes configuration.  A value of

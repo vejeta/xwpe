@@ -3463,6 +3463,7 @@ EXTRA_DIST = \
   tests/test_ai_options_persist.py \
   tests/test_ai_options.py \
   tests/test_ai_options_render.py \
+  tests/test_options_probe.py \
   tests/test_ai_options_web.py \
   tests/test_ai_overlay_repaint.py \
   tests/test_ai_pane_copy.py \
@@ -3726,6 +3727,7 @@ EXTRA_DIST = \
   tests/wayland/test_ai_menu.py \
   tests/wayland/test_ai_contain_lookups.py \
   tests/wayland/test_ai_options.py \
+  tests/wayland/test_options_probe.py \
   tests/wayland/test_ai_pane.py \
   tests/wayland/test_ai_model_list_fit.py \
   tests/wayland/test_ai_picker.py \
@@ -3856,6 +3858,7 @@ EXTRA_DIST = \
   tests/x11/test_ai_menu.py \
   tests/x11/test_ai_contain_lookups.py \
   tests/x11/test_ai_options.py \
+  tests/x11/test_options_probe.py \
   tests/x11/test_ai_pane.py \
   tests/x11/test_ai_model_list_fit.py \
   tests/x11/test_ai_picker.py \

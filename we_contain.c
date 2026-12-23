@@ -18,6 +18,7 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#include <poll.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -3870,9 +3871,158 @@ static void contain_system_force(WpeContainSystem *s)
  }
 }
 
+/* ---- the probe that runs beside the editor ------------------------------------
+   Asking what the system can hold starts bubblewrap, pasta, the helper and a
+   dozen smaller programs one after the other: under load that is seconds in
+   which a dialog that wants only to show the answer would not open.  A
+   screen that can show "checking" starts the probe here instead: one child
+   process of the editor runs the same probe and writes the answer on a pipe,
+   and the loop takes it when it comes.  At most one runs; a second ask joins
+   it.  A command that needs the answer before it came waits for it here. */
+
+#define CONTAIN_PROBE_WAIT_MS 60000        /* the most a command waits for the probe that runs (each step is bounded already) */
+
+static WpeChildJob contain_job = { WPE_CHILD_NO_FD, 0 };   /* the running probe: its pipe and its process (pid 0 for none) */
+static size_t contain_async_got;                    /* bytes of the answer taken so far */
+static WpeContainSystem contain_async_buf;
+static void (*contain_async_done)(void *);          /* told once when the answer is kept */
+static void *contain_async_data;
+
+/**
+ * contain_probe_hold - The test seam that holds the probe until a row lets it go.
+ *
+ * The probe's own process opens the fifo named by "probe-hold=<path>" in
+ * XWPE_AI_CONTAIN_FORCE and reads a byte from it before it starts, so a row
+ * sees the screen while the answer is not there and then lets it come.
+ */
+static void contain_probe_hold(void)
+{
+ char path[WPE_PATH_SIZE];
+ char byte;
+ int fd;
+
+ if (!wpe_test_seams_on() || !contain_force_word(WPE_CONTAIN_FORCE_PROBE_HOLD, path, sizeof path))
+  return;
+ fd = open(path, O_RDONLY);
+ if (fd < 0)
+  return;
+ if (read(fd, &byte, 1) < 0)
+  byte = 0;
+ close(fd);
+}
+
+/** contain_async_close - Let the pipe of the finished probe go and forget the process. */
+static void contain_async_close(void)
+{
+ if (contain_job.fd != WPE_CHILD_NO_FD)
+  wpe_fd_del(contain_job.fd);
+ wpe_child_job_end(&contain_job);
+ contain_async_got = 0;
+}
+
+/**
+ * contain_async_end - The probe's pipe closed: keep its answer when whole, and tell the asker.
+ *
+ * A probe that ended without its whole answer (killed, out of memory) leaves
+ * nothing kept: the next ask makes it in the editor itself, as before.
+ */
+static void contain_async_end(void)
+{
+ void (*done)(void *) = contain_async_done;
+ void *data = contain_async_data;
+ int whole = contain_async_got == sizeof contain_async_buf;
+
+ if (whole) {
+  contain_sys = contain_async_buf;
+  contain_system_keep();
+ }
+ contain_async_done = NULL;
+ contain_async_data = NULL;
+ contain_async_close();
+ wpe_child_trace_note("containment probe ended");
+ if (done)
+  done(data);
+}
+
+/** contain_async_ready - The loop says the probe's pipe has something: take it, and end when it closed. */
+static void contain_async_ready(int fd, void *data)
+{
+ (void)fd;
+ (void)data;
+ if (contain_job.pid == 0)
+  return;
+ if (!wpe_child_job_take(&contain_job, &contain_async_buf, &contain_async_got, sizeof contain_async_buf))
+  contain_async_end();
+}
+
+/** contain_async_work - The probe's own process: make the answer (the child owner writes it on the pipe and ends). */
+static void contain_async_work(void *out, void *data)
+{
+ (void)data;
+ contain_probe_hold();
+ contain_system_probe((WpeContainSystem *)out);
+}
+
+/** contain_async_finished - Has the probe ended (the wait's question)?  Takes what has come. */
+static int contain_async_finished(void)
+{
+ if (contain_job.pid == 0)
+  return 1;
+ if (wpe_child_job_take(&contain_job, &contain_async_buf, &contain_async_got, sizeof contain_async_buf))
+  return 0;
+ contain_async_end();
+ return 1;
+}
+
+/**
+ * wpe_contain_system_ready - Is the kept answer there, and still the system's?
+ *
+ * What the user gets: a screen that must not wait for the sandbox's probe
+ * asks this first and shows "checking the sandbox..." when it is not.
+ */
+int wpe_contain_system_ready(void)
+{
+ return contain_job.pid == 0 && contain_system_current();
+}
+
+/**
+ * wpe_contain_system_begin - Start the probe beside the editor, or join the one that runs.
+ * @done: called once, from the loop, when the answer is kept (NULL for none); @data: its argument.
+ * Return: 1 when a probe runs and @done will be called, 0 when the answer is
+ * there already (@done is not called) or no probe could be started (the next
+ * wpe_contain_system makes it in the editor).
+ */
+int wpe_contain_system_begin(void (*done)(void *), void *data)
+{
+ if (wpe_contain_system_ready())
+  return 0;
+ if (contain_job.pid) {
+  contain_async_done = done;            /* two opens in a row: one probe, the later asker told */
+  contain_async_data = data;
+  return 1;
+ }
+ if (wpe_child_job_start(contain_async_work, NULL, sizeof contain_async_buf, &contain_job) != 0)
+  return 0;
+ wpe_child_trace_note("containment probe started");
+ contain_async_got = 0;
+ contain_async_done = done;
+ contain_async_data = data;
+ if (wpe_fd_add(contain_job.fd, POLLIN, contain_async_ready, NULL) != 0) {
+  contain_async_done = NULL;
+  (void) wpe_fd_wait_for(contain_async_finished, CONTAIN_PROBE_WAIT_MS, "the sandbox probe");
+  return 0;
+ }
+ return 1;
+}
+
 /** contain_system_probed - Make the kept answer the system's current one. */
 static void contain_system_probed(void)
 {
+ if (contain_job.pid) {
+  /* it is waited for: a command goes on with the answer, the loop serving meanwhile */
+  if (wpe_fd_wait_for(contain_async_finished, CONTAIN_PROBE_WAIT_MS, "the sandbox probe") != WPE_WAIT_DONE)
+   contain_async_end();         /* the wait ran out: what came is not whole, nothing is kept */
+ }
  if (!contain_system_current()) {
   contain_system_probe(&contain_sys);
   contain_system_keep();
@@ -10963,6 +11113,27 @@ void wpe_contain_probe_line(char *buf, size_t n)
  if (uname(&un) != 0)
   un.sysname[0] = '\0';
  wpe_contain_probe_text(&sys, un.sysname, buf, n);
+}
+
+#define CONTAIN_CHECKING_LINE "checking the sandbox..."
+
+/**
+ * wpe_contain_probe_line_now - The probe line without waiting for the probe.
+ * @buf, @n: where the line goes; @done, @data: told from the loop when the answer came.
+ * Return: 1 when the answer was there (the line is the probe line), 0 when it is
+ * not: the line says "checking the sandbox..." and the probe runs beside the editor.
+ *
+ * What the user gets: Options > AI and the Containment info row open at once, and
+ * the line is written when the probe's end comes, not before the screen opens.
+ */
+int wpe_contain_probe_line_now(char *buf, size_t n, void (*done)(void *), void *data)
+{
+ if (!wpe_contain_system_ready() && wpe_contain_system_begin(done, data)) {
+  (void) wpe_fmt_shown(buf, n, "%s", CONTAIN_CHECKING_LINE);
+  return 0;
+ }
+ wpe_contain_probe_line(buf, n);
+ return 1;
 }
 
 /* The lines of the report the Containment info row prints, in order. */
