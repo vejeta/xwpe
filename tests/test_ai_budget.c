@@ -115,6 +115,33 @@ static void test_ledger_whole_message_bound(void)
  wpe_ai_ledger_free(&l);
 }
 
+/* @scenario SC-ai-agent-181 */
+static void test_ledger_keeps_open_steps_and_the_newest_names(void)
+{
+ wpe_ai_ledger l;
+ char *t, plan[30 * 100 + 1], name[160];
+ size_t i, off = 0;
+
+ memset(&l, 0, sizeof l);
+ for (i = 0; i < 30; i++)                /* 20 finished steps first, then 10 open ones */
+  off += (size_t)snprintf(plan + off, sizeof plan - off, "  [%c] step number %02zu of it\n",
+                          i < 20 ? 'x' : ' ', i);
+ for (i = 0; i < 60; i++) {
+  snprintf(name, sizeof name, "TOOL write_file notes, part %02zu.txt\nbody\n@@END", i);
+  wpe_ai_ledger_add(&l, name, "TOOL RESULT:\nok", 1800);
+ }
+ t = wpe_ai_ledger_text(&l, plan, 1800);
+ check(t && strlen(t) <= 1800, "inside its bound");
+ check(t && strstr(t, "[ ] step number 20") && strstr(t, "[ ] step number 29"), "every open step is kept");
+ check(t && strstr(t, "steps not shown"), "the finished steps left out are counted");
+ check(t && !strstr(t, "step number 00 of it"), "the oldest finished step goes first");
+ check(t && strstr(t, "notes, part 59.txt"), "the newest written name is kept whole");
+ check(t && !strstr(t, "notes, part 00.txt"), "the oldest written name is let go");
+ check(t && strstr(t, "older not listed"), "the names left out are counted");
+ free(t);
+ wpe_ai_ledger_free(&l);
+}
+
 static void test_ledger(void)
 {
  wpe_ai_ledger l;
@@ -140,6 +167,7 @@ static void test_ledger(void)
  free(t);
  wpe_ai_ledger_free(&l);
  test_ledger_whole_message_bound();
+ test_ledger_keeps_open_steps_and_the_newest_names();
  check(wpe_ai_ledger_bound(1000) == 250 && wpe_ai_ledger_bound(1000000) == WPE_AI_LEDGER_MAX,
        "the ledger takes at most a quarter");
 }

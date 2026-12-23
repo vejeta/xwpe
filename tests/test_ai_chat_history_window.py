@@ -212,6 +212,26 @@ def test_the_window_never_starts_at_a_result_whose_call_was_left_out(tmp_path):
     assert "OLDA written" in "\n".join(last) and "NEWMARK" in "\n".join(last), last
 
 
+# @scenario SC-ai-chat-90
+def test_a_saved_conversation_that_begins_with_a_result_is_not_sent_from_it(tmp_path):
+    """A store that let its oldest message go (its call) begins with a result: the turn leaves that result out too,
+    though the whole saved conversation fits the window."""
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path)) as s:
+        _arm_chat(s)
+        _ask(s, tmp_path, "FIRST short", 1)
+    _session_file(tmp_path).write_text(json.dumps({"cli_session": "", "messages": [
+        {"role": "user", "content": "TOOL RESULT:\n(orphan)"},
+        {"role": "assistant", "content": "OLDA noted"},
+    ]}))
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path)) as s:
+        _arm_chat(s)
+        _ask(s, tmp_path, "NEWMARK short", 2)
+    last = _turn_heads(tmp_path)[-1]
+    assert last and not last[0].split("head=", 1)[1].startswith("TOOL RESULT"), \
+        "the turn starts at a result whose call is not in the conversation:\n" + "\n".join(last)
+    assert "OLDA noted" in "\n".join(last) and "NEWMARK" in "\n".join(last), last
+
+
 # @scenario SC-ai-chat-89
 def test_the_traced_count_includes_the_pinned_question(tmp_path):
     """The newest question the user typed is pinned when the budget leaves it out: the trace's sent= counts it."""

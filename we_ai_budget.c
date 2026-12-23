@@ -18,7 +18,13 @@
   "model's window. Their results are no longer shown.\n"
 #define BG_LEDGER_OMITTED "(%d earlier steps left out)\n"
 #define BG_LEDGER_OMITTED_ROOM 40   /* the bytes that line takes at most, its count written out */
-#define BG_LEDGER_WRITTEN "Files written so far: %.*s\n"
+#define BG_LEDGER_WRITTEN "Files written so far%s: %s\n"
+#define BG_LEDGER_WRITTEN_LEFT_OUT " (%d older not listed)"
+#define BG_LEDGER_WRITTEN_LEFT_OUT_ROOM 40
+#define BG_LEDGER_PLAN_LEFT_OUT "  (%d steps not shown)\n"
+#define BG_LEDGER_PLAN_LEFT_OUT_ROOM 48
+#define BG_WRITTEN_SEP '\n'          /* between written names: no argument line can hold one */
+#define BG_WRITTEN_JOIN ", "         /* between them as the model reads the list */
 #define BG_LEDGER_SHARE_DIV 4       /* the checklist and the written files take a quarter of the message each, at most */
 #define BG_LEDGER_PLAN    "Your checklist now:\n%s"
 #define BG_LEDGER_ADVICE \
@@ -361,12 +367,24 @@ static int bg_already_written(const wpe_ai_ledger *l, const char *arg, size_t al
 {
  const char *name = l->written, *end;
  while (name && *name) {
-  end = strstr(name, ", ");
+  end = strchr(name, BG_WRITTEN_SEP);
   if ((size_t)(end ? end - name : (long)strlen(name)) == al && strncmp(name, arg, al) == 0)
    return 1;
-  name = end ? end + 2 : NULL;
+  name = end ? end + 1 : NULL;
  }
  return 0;
+}
+
+/** bg_written_make_room - Let the oldest names go until @need more bytes fit within the list's bound. */
+static void bg_written_make_room(wpe_ai_ledger *l, size_t need)
+{
+ while (l->wlen > 0 && l->wlen + need + 1 > WPE_AI_LEDGER_WRITTEN_MAX) {
+  const char *sep = strchr(l->written, BG_WRITTEN_SEP);
+  size_t cut = sep ? (size_t)(sep - l->written) + 1 : l->wlen;
+  memmove(l->written, l->written + cut, l->wlen - cut + 1);
+  l->wlen -= cut;
+  l->written_dropped++;
+ }
 }
 
 /** bg_note_written - Add a path to the ledger's list of written files, once. */
@@ -376,11 +394,11 @@ static int bg_note_written(wpe_ai_ledger *l, const char *arg, size_t al)
  size_t room;
  if (al > WPE_AI_LEDGER_ARG_MAX)
   al = WPE_AI_LEDGER_ARG_MAX;
- if (l->written && l->wlen >= WPE_AI_LEDGER_WRITTEN_MAX)
-  return 0;
  if (bg_already_written(l, arg, al))
   return 0;
- room = l->wlen + al + sizeof ", " + 1;
+ if (l->written)
+  bg_written_make_room(l, al + 1);
+ room = l->wlen + al + 2 + 1;
  grown = realloc(l->written, room);
  if (!grown)
   return -1;
@@ -388,8 +406,7 @@ static int bg_note_written(wpe_ai_ledger *l, const char *arg, size_t al)
  if (l->wlen == 0)
   l->written[0] = '\0';
  else {
-  memcpy(l->written + l->wlen, ", ", 2);
-  l->wlen += 2;
+  l->written[l->wlen++] = BG_WRITTEN_SEP;
  }
  memcpy(l->written + l->wlen, arg, al);
  l->wlen += al;
@@ -452,67 +469,170 @@ int wpe_ai_ledger_add(wpe_ai_ledger *l, const char *assistant, const char *resul
  return 0;
 }
 
-/**
- * bg_plan_whole_lines - How many bytes of the checklist @plan are kept: whole lines, at most @room bytes.
- */
-static size_t bg_plan_whole_lines(const char *plan, size_t room)
+/** bg_plan_line_len - The bytes of the checklist line at @p, its newline included. */
+static size_t bg_plan_line_len(const char *p)
 {
- size_t kept = 0, line;
- const char *nl;
+ const char *nl = strchr(p, '\n');
+ return nl ? (size_t)(nl - p) + 1 : strlen(p);
+}
 
- while (plan[kept]) {
-  nl = strchr(plan + kept, '\n');
-  line = nl ? (size_t)(nl - (plan + kept)) + 1 : strlen(plan + kept);
-  if (kept + line > room) break;
-  kept += line;
+static int bg_plan_line_done(const char *p);
+
+/** bg_plan_line_open - Is the checklist line at @p a step still to do? */
+static int bg_plan_line_open(const char *p)
+{
+ return !bg_plan_line_done(p);
+}
+
+/** bg_plan_line_done - Is the checklist line at @p a finished step ("[x]")? */
+static int bg_plan_line_done(const char *p)
+{
+ while (*p == ' ')
+  p++;
+ return p[0] == '[' && (p[1] == 'x' || p[1] == 'X') && p[2] == ']';
+}
+
+/**
+ * bg_bounded_list - One bound for every list of the ledger: @list (entries of a line each) cut to @room bytes in
+ * whole entries.  What is still to do (@is_open says so, NULL when no entry is) comes first, in order, then as many
+ * of the others as fit, the newest first; the entries kept stay in their order.  *@left_out is how many entries
+ * were not kept, so the caller can say it on a last line.
+ *
+ * What the user gets: a long task that was folded still tells the model what is left to do, and a name or a step
+ * is never cut in half.
+ * Return: the entries kept, each ending in a newline, from malloc; NULL when none fits or memory is short.
+ */
+static char *bg_bounded_list(const char *plan, size_t room, int (*is_open)(const char *), int *left_out_count)
+{
+ size_t total = 0, used = 0, n = 0, i, at;
+ size_t *start = NULL, *size = NULL;
+ char *keep = NULL, *out = NULL, *p;
+ int left_out = 0;
+
+ *left_out_count = 0;
+
+ for (at = 0; plan[at]; at += bg_plan_line_len(plan + at))
+  n++;
+ start = calloc(n + 1, sizeof *start);
+ size = calloc(n + 1, sizeof *size);
+ keep = calloc(n + 1, 1);
+ if (!start || !size || !keep)
+  goto done;
+ for (i = 0, at = 0; plan[at]; i++, at += size[i - 1]) {
+  start[i] = at;
+  size[i] = bg_plan_line_len(plan + at);
+  total += size[i];
  }
- return kept;
+ for (i = 0; i < n; i++)                           /* what is still to do, in order */
+  if (is_open && is_open(plan + start[i]) && used + size[i] <= room) {
+   keep[i] = 1;
+   used += size[i];
+  }
+ for (i = n; i-- > 0;)                             /* then the others, the newest first */
+  if (!(is_open && is_open(plan + start[i])) && used + size[i] <= room) {
+   keep[i] = 1;
+   used += size[i];
+  }
+ for (i = 0; i < n; i++)
+  if (!keep[i])
+   left_out++;
+ *left_out_count = left_out;
+ out = calloc(used + 2, 1);
+ if (!out)
+  goto done;
+ p = out;
+ for (i = 0; i < n; i++)
+  if (keep[i]) {
+   memcpy(p, plan + start[i], size[i]);
+   p += size[i];
+   if (p[-1] != '\n')
+    *p++ = '\n';                                   /* the last entry of a list may lack its newline */
+  }
+ (void)total;
+ if (!*out) {
+  free(out);
+  out = NULL;
+ }
+done:
+ free(start);
+ free(size);
+ free(keep);
+ return out;
+}
+
+/**
+ * bg_written_text - The written files as one line, the newest names within @share bytes, and how many older
+ * ones are not listed.  Return: the line from malloc, or NULL when there is none.
+ */
+static char *bg_written_text(const wpe_ai_ledger *l, size_t share)
+{
+ size_t i, out_len = 0;
+ int hidden = 0;
+ char *kept, *names, *left_out, *line;
+
+ if (!l->written || !*l->written)
+  return NULL;
+ share = share > BG_LEDGER_WRITTEN_LEFT_OUT_ROOM + 32 ? share - BG_LEDGER_WRITTEN_LEFT_OUT_ROOM : 0;
+ kept = bg_bounded_list(l->written, share, NULL, &hidden);   /* a ", " is a byte more than the newline it replaces: slack is in the room */
+ if (!kept)
+  return NULL;
+ names = calloc(strlen(kept) * 2 + 1, 1);
+ if (!names) {
+  free(kept);
+  return NULL;
+ }
+ for (i = 0; kept[i]; i++) {
+  if (kept[i] == BG_WRITTEN_SEP && kept[i + 1]) {
+   memcpy(names + out_len, BG_WRITTEN_JOIN, strlen(BG_WRITTEN_JOIN));
+   out_len += strlen(BG_WRITTEN_JOIN);
+  } else if (kept[i] != BG_WRITTEN_SEP)
+   names[out_len++] = kept[i];
+ }
+ hidden += l->written_dropped;
+ left_out = hidden > 0 ? wpe_fmt_dup(BG_LEDGER_WRITTEN_LEFT_OUT, hidden) : wpe_fmt_dup("%s", "");
+ line = left_out ? wpe_fmt_dup(BG_LEDGER_WRITTEN, left_out, names) : NULL;
+ free(left_out);
+ free(names);
+ free(kept);
+ return line;
 }
 
 char *wpe_ai_ledger_text(const wpe_ai_ledger *l, const char *plan, size_t max_bytes)
 {
- char *omitted = NULL, *written = NULL, *planned = NULL, *text = NULL, *cut = NULL;
- size_t fixed, room, skip = 0, left = l->lines ? strlen(l->lines) : 0;
+ char *omitted = NULL, *written = NULL, *planned = NULL, *text = NULL, *cut = NULL, *steps = NULL;
+ size_t fixed, room;
  int dropped = l->omitted;
 
  if (l->written) {                       /* the written files: whole names, in a share of their own */
   size_t share = max_bytes / BG_LEDGER_SHARE_DIV < WPE_AI_LEDGER_WRITTEN_MAX ? max_bytes / BG_LEDGER_SHARE_DIV
                                                                               : WPE_AI_LEDGER_WRITTEN_MAX;
-  size_t keep = l->wlen;
-  while (keep > share) {                 /* drop the last name: back to the ", " before it */
-   const char *sep = NULL, *p = l->written;
-   while ((p = strstr(p, ", ")) != NULL && (size_t)(p - l->written) < keep) {
-    sep = p;
-    p += 2;
-   }
-   if (!sep) break;
-   keep = (size_t)(sep - l->written);
-  }
-  written = keep ? wpe_fmt_dup(BG_LEDGER_WRITTEN, (int)keep, l->written) : NULL;
+  written = bg_written_text(l, share);
  }
  if (plan && *plan) {                    /* the checklist: whole lines, in a share of its own */
   size_t share = max_bytes / BG_LEDGER_SHARE_DIV < WPE_AI_LEDGER_PLAN_MAX ? max_bytes / BG_LEDGER_SHARE_DIV
                                                                           : WPE_AI_LEDGER_PLAN_MAX;
-  size_t kept = bg_plan_whole_lines(plan, share);
-  cut = kept ? wpe_fmt_dup("%.*s", (int)kept, plan) : NULL;
-  planned = cut ? wpe_fmt_dup(BG_LEDGER_PLAN, cut) : NULL;
+  int hidden = 0;
+  cut = bg_bounded_list(plan, share > BG_LEDGER_PLAN_LEFT_OUT_ROOM ? share - BG_LEDGER_PLAN_LEFT_OUT_ROOM : 0,
+                        bg_plan_line_open, &hidden);
+  char *count = hidden > 0 ? wpe_fmt_dup(BG_LEDGER_PLAN_LEFT_OUT, hidden) : wpe_fmt_dup("%s", "");
+  planned = cut && count ? wpe_fmt_dup(BG_LEDGER_PLAN "%s", cut, count) : NULL;
+  free(count);
   free(cut);
  }
  fixed = strlen(BG_LEDGER_INTRO) + strlen(BG_LEDGER_ADVICE) + BG_LEDGER_OMITTED_ROOM +
          (written ? strlen(written) : 0) + (planned ? strlen(planned) : 0);
  room = max_bytes > fixed ? max_bytes - fixed : 0;
- while (left > room && skip < strlen(l->lines)) {     /* the oldest lines go first, whole */
-  const char *nl = strchr(l->lines + skip, '\n');
-  size_t cutlen = nl ? (size_t)(nl - (l->lines + skip)) + 1 : strlen(l->lines + skip);
-  skip += cutlen;
-  left -= cutlen;
-  dropped++;
+ if (l->lines && *l->lines) {                          /* the steps folded: the same bound as the other lists */
+  int hidden = 0;
+  steps = bg_bounded_list(l->lines, room, NULL, &hidden);
+  dropped += hidden;
  }
  omitted = dropped ? wpe_fmt_dup(BG_LEDGER_OMITTED, dropped) : NULL;
  text = wpe_fmt_dup("%s%s%s%s%s%s", BG_LEDGER_INTRO, omitted ? omitted : "",
-                    l->lines ? l->lines + skip : "", written ? written : "",
+                    steps ? steps : "", written ? written : "",
                     planned ? planned : "", BG_LEDGER_ADVICE);
  free(omitted);
+ free(steps);
  free(written);
  free(planned);
  return text;

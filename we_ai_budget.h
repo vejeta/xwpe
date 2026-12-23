@@ -108,8 +108,9 @@ typedef struct {
   size_t len;
   int    omitted;   /* older lines dropped to keep the ledger within bounds */
   int    folded;    /* exchanges folded, in all                            */
-  char  *written;   /* the files written, ", " between names               */
+  char  *written;   /* the files written, a newline between names (a tool's argument line cannot hold one) */
   size_t wlen;
+  int    written_dropped; /* the oldest names let go to keep the newest within WPE_AI_LEDGER_WRITTEN_MAX */
   int    plan_seen; /* a folded exchange laid out or ticked the checklist  */
 } wpe_ai_ledger;
 

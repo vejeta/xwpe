@@ -12620,7 +12620,7 @@ static void ws_window_drop_orphan_results(const WpeConv *c, const char *result_h
 {
  size_t head = strlen(result_head);
 
- while (w->start > 0 && w->count > 1 && c->role[w->start] == WPE_AI_TURN_USER &&
+ while (w->count > 1 && c->role[w->start] == WPE_AI_TURN_USER &&
         strncmp(c->content[w->start], result_head, head) == 0 && w->start != w->pin) {
   w->start++;
   w->count--;

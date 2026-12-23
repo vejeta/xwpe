@@ -710,6 +710,13 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-chat-90",
+   "requirement": "A saved conversation that begins with a result is not sent from it",
+   "layer": "ncurses",
+   "test": "tests/test_ai_chat_history_window.py::test_a_saved_conversation_that_begins_with_a_result_is_not_sent_from_it",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-chat-89",
    "requirement": "The traced count of the history sent includes the pinned question",
    "layer": "ncurses",
