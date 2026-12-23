@@ -1411,7 +1411,11 @@ granted, or any place you can write yourself (whether the file is there or
 not), commands get no network at all and the pane says so; the system's own
 links (systemd-resolved, resolvconf, NetworkManager, WSL) are not affected.  A
 link is followed to its end (up to eight) and ours is bound there, a file that is
-not there is not made, and a link that ends in a folder cannot be held.  Where it
+not there is not made, and a link that ends in a folder cannot be held.  On WSL
+the link leads to @file{/mnt/wsl/resolv.conf}: ours is bound there and the
+command may read that one file (never the folder), so names resolve as on any
+other system.  This was tried on Linux with such a link, never on a WSL itself.
+Where it
 cannot be had, or ours cannot be made, the command gets no network at all (the
 machine's file is then no way to anywhere), the report says @samp{net=off} with
 @samp{dns=none(@dots{})}, the header says @samp{web(no network)} and the pane says

@@ -2267,6 +2267,11 @@ static int contain_lock_places_ro(ContainVec *a, const WpeContainView *v)
   return -1;
  if (host && contain_lock_add_each(a, v, WPE_LOCK_OPT_RO, &v->overlays, host))
   return -1;
+ /* The resolver file the view binds is read where the system's link ends (WSL's /mnt/wsl/resolv.conf), a place
+    no list above names: the one file is allowed, never its folder, so the names of the open network resolve. */
+ if (v->net == WPE_CONTAIN_NET_OPEN && v->dns.file[0] && v->dns.target[0] &&
+     contain_vec_add2(a, WPE_LOCK_OPT_RO, v->dns.target))
+  return -1;
  return contain_vec_add2(a, WPE_LOCK_OPT_RO, CONTAIN_LOCK_PROC);
 }
 

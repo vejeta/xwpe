@@ -1370,6 +1370,12 @@ project that leads out counts as outside) and judges where a path really lands:
   through, the workspace, a folder you granted or any place you can write
   yourself is not trusted, whether the file is there or not. The system's own
   links (systemd-resolved, resolvconf, NetworkManager, WSL) are not affected.
+  On WSL `/etc/resolv.conf` leads to `/mnt/wsl/resolv.conf`: ours is bound
+  there, and the command may read that one file (never the folder), so names
+  resolve as on any other system. That was tried here on Linux with a link to
+  such a place, never on a WSL itself: a Windows host's own resolver
+  (the line it writes may name an address only Windows knows) is outside what
+  this was shown on.
   Where it cannot be had, or ours cannot be
   made, the command gets no network at all (the machine's file is then no way
   to anywhere), the report says `net=off` with `dns=none(...)`, the header

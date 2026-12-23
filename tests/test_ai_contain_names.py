@@ -231,7 +231,5 @@ def test_the_ordinary_links_keep_the_network_and_the_names(tmp_path, monkeypatch
                                         run_file=run_file)
     assert WRITABLE_WORDS not in seen, "%s: said to lie where a command writes: %s" % (link, seen[-400:])
     assert "net open" in seen, "%s: the network was not the open one: %s" % (link, seen[:300])
-    if link.startswith("/mnt"):
-        return      # the file is trusted and the network stays open; whether the command may read a file there is another matter
     assert outs[0] == FORWARDED_RESOLVER, "%s: the network was not the open one: %r" % (link, outs[0])
     assert host.answer in outs[1], "%s: the name did not resolve: %r" % (link, outs[1])

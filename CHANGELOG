@@ -2400,7 +2400,10 @@ Changes
   that leads to, or through, the workspace, a folder you granted or any place
   you can write yourself, commands get no network and the pane says why.  The
   system's own links (systemd-resolved, resolvconf, NetworkManager, WSL) keep
-  the network and the names.
+  the network and the names.  On WSL, where the link ends in /mnt/wsl, a
+  command could read "Permission denied" for /etc/resolv.conf with the network
+  open; it may now read that one file.  Tried on Linux with such a link, not on
+  a WSL.
 
 * The copies the assistant's checkpoint keeps of your files no longer pile up
   under ~/.local/state/xwpe/checkpoints. When you answer the review of a run
