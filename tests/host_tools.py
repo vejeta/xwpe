@@ -763,6 +763,18 @@ def _ask_file_holders():
     return "no procfs and no lsof to say which processes hold a file"
 
 
+def _ask_read_count():
+    """`yes` when the host keeps a count of the read calls a process makes
+    (Linux /proc/<pid>/io); macOS and the BSDs keep none."""
+    try:
+        with open(os.path.join(PROC_ROOT, "self", "io")) as f:
+            if any(line.startswith("syscr:") for line in f):
+                return YES
+    except OSError:
+        pass
+    return "no count of read calls in %s/self/io" % PROC_ROOT
+
+
 MOUNT_PROGRAMS = ("/usr/bin/mount", "/bin/mount")
 
 
@@ -1198,6 +1210,7 @@ FACTS = collections.OrderedDict([
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
     ("make-names-its-line", Fact(_ask_make_names_its_line, "make names the makefile's line of a failed recipe")),
     ("file-holders", Fact(_ask_file_holders, "the host can say which processes hold a file open (procfs or lsof)")),
+    ("read-count", Fact(_ask_read_count, "the host counts the read calls a process makes (/proc/<pid>/io)")),
     ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
     ("resolver", Fact(_ask_resolver, "the shape of the resolver file")),
     ("git-guessed-identity", Fact(_ask_git_guessed_identity, "git invents an identity for a bare account")),
@@ -1220,6 +1233,7 @@ DECLARABLE = {
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
     "make-names-its-line": "this make does not name the line of a failed recipe (GNU make 4.0 or later needed): %s",
     "file-holders": "this host cannot say which processes hold a file open: %s",
+    "read-count": "this host keeps no count of the read calls of a process: %s",
 }
 
 

@@ -4193,15 +4193,18 @@ def test_a_stop_with_no_window_open_is_shown_under_the_line_debuggers(
 
 
 # @scenario SC-debug-18
-def test_a_source_gone_from_the_disk_is_said_under_gdb(tmp_path):
+@pytest.mark.parametrize("cols", [80, 40])
+def test_a_source_gone_from_the_disk_is_said_under_gdb(tmp_path, cols):
     """Every window is closed and the program's source is taken from the
     disk while the program runs towards its next stop: the stop says it can
     not find the file, as under every other debugger, and the session goes
-    on (it used to skip the file as a library's and run on)."""
+    on (it used to skip the file as a library's and run on).  On a screen
+    of 40 columns the folders of the path give way and the file's name
+    stays."""
     _need("gcc", "gdb")
     gate = program_gate.ProgramGate(tmp_path)
     with WpeSession(str(tmp_path), gate.fill_markers(GATED_C_PROG, "c"),
-                    filename="p.c", wait=1.5) as w:
+                    filename="p.c", wait=1.5, cols=cols) as w:
         _go_to_line(w, GATED_FIRST_LINE)
         w.key(CTRL_G, "b", delay=0.4)
         _go_to_line(w, GATED_AFTER_LINE)
@@ -4218,6 +4221,8 @@ def test_a_source_gone_from_the_disk_is_said_under_gdb(tmp_path):
                          START_TIMEOUT_S), \
             _wait_failed(w, "the stop in a source gone from the disk should "
                          "say so")
+        assert "p.c" in _screen(w), \
+            _wait_failed(w, "the box should end with the file's name")
         assert _children(w, "gdb"), "gdb should still run the session"
 
 

@@ -113,7 +113,8 @@ usable.
 mount made in own mounts (`unshare -Urm`) and a command run as the user afterwards;
 `address-space-limit`: a limit set with setrlimit(RLIMIT_AS) is
 enforced, measured by mapping past it; `stub-host`; `file-holders`: /proc or
-lsof can say which processes hold a file open; `make-names-its-line`: make
+lsof can say which processes hold a file open; `read-count`: /proc/<pid>/io
+counts the read calls of a process; `make-names-its-line`: make
 writes `[Makefile:2: all]`, which GNU make 3.81 on macOS does not).  The
 skip reads `fact:namespaces: this host gives no namespaces: <why>`, a job
 switches a fact off with `XWPE_TEST_TOOLS_OFF=fact:namespaces`, and
