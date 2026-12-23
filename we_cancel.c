@@ -356,6 +356,8 @@ int e_cancel_key(FENSTER *top, int c, int by_click)
 /* The bottom row of a work: its name, the seconds, and the key that stops it. */
 #define WORK_ROW_FMT   "%s, %ld s%s"
 #define WORK_ROW_ESC   ". Esc stops it"
+/* What the screen's owner calls the key hints drawn after a work, in its trace. */
+#define WORK_HINTS_WHAT "the key hints"
 
 /* The innermost open work, and what the user asked of the outermost one: a
    stop lasts until its end. */
@@ -413,7 +415,20 @@ static void e_work_say(WpeWork *w, long now, int shielded)
  w->said = 1;
  WPE_FMT_SHOWN(line, WORK_ROW_FMT, w->what, secs,
                shielded ? "" : WORK_ROW_ESC);
- e_status_paint(WpeEditor->fb, line);
+ e_status_say_when_free(line);      /* the screen's owner draws it now or when the screen is free */
+}
+
+/**
+ * e_work_hints_back - Draw the key hints on the bottom row again.
+ * @data: unused.  Run by the screen's owner (wpe_paint_show), never called
+ * from the work, which may run inside a callback.
+ */
+static void e_work_hints_back(void *data)
+{
+ (void)data;
+ if (!WpeEditor || !WpeEditor->fb)
+  return;
+ e_pr_uul(WpeEditor->fb);
  e_refresh();
 }
 
@@ -555,10 +570,10 @@ int e_work_end(WpeWork *w)
               w->asks, e_work_dropped, (w->flags & WPE_WORK_WHOLE) != 0);
  if (w->outer != NULL)
   return(stopped);
- if (w->said && WpeEditor && WpeEditor->fb)
+ if (w->said)
  {
-  e_pr_uul(WpeEditor->fb);
-  e_refresh();
+  e_status_drop_held();
+  wpe_paint_show(e_work_hints_back, NULL, WORK_HINTS_WHAT);
  }
  if (e_work_stopped)
   wpe_paint_keys_hand_back();

@@ -47,11 +47,18 @@ void wpe_ui_trace(const char *fmt, ...) { (void)fmt; trace_lines++; }
 struct CNT *WpeEditor;
 static char row_text[160];
 static int row_paints, hints_back;
-void e_status_paint(FARBE *fb, const char *text)
+void e_status_say_when_free(const char *text)
 {
-	(void)fb;
 	row_paints++;
 	snprintf(row_text, sizeof row_text, "%s", text);
+}
+int e_status_drop_held(void) { return 0; }
+/* The screen's owner runs what it is given at once: the hints are drawn. */
+WpePaintVerdict wpe_paint_show(WpePaintReplay fn, void *data, const char *what)
+{
+	(void)what;
+	fn(data);
+	return WPE_PAINT_NOW;
 }
 int e_pr_uul(FARBE *fb) { (void)fb; hints_back++; return 0; }
 int (*e_u_refresh)(void);

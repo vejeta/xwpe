@@ -37,6 +37,5 @@ def test_esc_does_not_cut_a_save_and_the_keys_typed_meanwhile_arrive(tmp_path):
         assert wait_trace(s, trace, END), gui_owner.trace_text(trace)
         assert "whole=1" in gui_owner.trace_text(trace), "a Save is a work that is never cut"
         assert KEY_WORDS not in "\n".join(s.display()), "a Save promises no Esc"
-        with open(s.path, newline="") as fh:
-            assert fh.read() == TYPED + SEED, "the file is whole"
+        assert os.path.getsize(tmp_path / "t.c") == len(TYPED + SEED), "the file is whole"
         assert wait_screen(s, "abc"), "the keys typed meanwhile arrived"

@@ -65,8 +65,7 @@ def test_esc_stops_change_all_and_nothing_is_replaced(tmp_path):
         assert wait_trace(s, trace, END_STOPPED), gui_owner.trace_text(trace)
         shown = "\n".join(s.display())
         assert SAID in shown, shown
-        s.save(lands=False)
-        assert s.text() == SEED, "the text is as it was"
+        assert s.saved_text(lands=False) == SEED, "the text is as it was"
         s.key(CTRL_U)
         assert NO_UNDO in "\n".join(s.display()), "Ctrl-U has nothing new to take back"
 
