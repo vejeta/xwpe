@@ -7555,15 +7555,19 @@ static void ai_launch_chat(FENSTER *f, const char *goal);
  * pane held another folder's chat the pane says which folder it is now; a line half typed there is never carried over
  * to another conversation, so the chat stays where it was and the pane says why.
  */
+static void ai_pane_open_spinner_line(FENSTER *f);
+
 static void ai_chat_take_window(FENSTER *f)
 {
  WpeConv *c = wpe_conv_open(f);
  char line[WPE_PATH_SIZE + 96];
+ int answering = g_ai_chat && g_ai_chat->active;      /* the chat's own turn runs: a run holds its own conversation */
 
- if (c && c != g_chat_conv && (g_ai_input_len > 0 || wpe_ai_busy())) {
+ if (c && c != g_chat_conv && (g_ai_input_len > 0 || answering)) {
   (void)WPE_FMT_SHOWN(line, "[AI] the chat stays with %s: %s", wpe_conv_place(g_chat_conv),
-                      wpe_ai_busy() ? "its answer is still coming" : "send or clear the line first");
+                      answering ? "its answer is still coming" : "send or clear the line first");
   ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+  ai_pane_open_spinner_line(f);                /* the notice is not on the line the working indicator rewrites */
  } else if (c && c != g_chat_conv) {
   ai_chat_adopt_conversation(c);               /* takes over the hold the open gave */
   ai_chat_remember_home(f);                    /* and Esc returns to this window */

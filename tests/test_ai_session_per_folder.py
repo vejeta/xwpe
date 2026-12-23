@@ -662,6 +662,34 @@ def test_the_chat_stays_with_its_folder_while_its_answer_is_coming(tmp_path):
         "B's talk went into A's conversation: %r" % kept
 
 
+# @scenario SC-ai-session-21
+def test_a_run_in_a_does_not_hold_the_chat_when_a_question_is_asked_from_b(tmp_path):
+    """A's chat is open and idle, a run goes on in A, and the chat is asked from B's window: the question is B's, it
+    waits behind the run and goes into B's file."""
+    a, b = _two_folders(tmp_path)
+    srv = Stand([Held([_chunk({"content": "working\n"})]), text_turn(ANSWER_B)])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)                        # A's chat is open and idle
+            _agent(s, GOAL_A)
+            assert wait_until(s, srv.seen.is_set, POLL_S), "the run never asked the server"
+            s.key(F6, delay=0.6)                         # B's window
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)
+            s.key(ASK_B)
+            s.key("\r", delay=1.0)
+            srv.release.set()
+            assert wait_until(s, _kept(tmp_path, b, ANSWER_B), POLL_S), \
+                "B's question was not kept for B:\n" + "\n".join(s.display()) + repr(_sessions(tmp_path))
+    finally:
+        srv.stop()
+    kept = _sessions(tmp_path)
+    assert not [p for p, text in kept.items() if str(a) in p and ASK_B in text], \
+        "B's question went into A's conversation: %r" % kept
+
+
 # @scenario SC-ai-session-9
 def test_quitting_in_the_middle_of_a_run_keeps_its_goal_in_its_own_folder(tmp_path):
     a, b = _two_folders(tmp_path)
