@@ -415,7 +415,7 @@ def test_a_breakpoint_on_an_empty_line_is_drawn(tmp_path, filename, xwperc):
 
 
 CHANGED_SINCE_BUILT = "changed since it was built"
-RUN_BUILDS_AGAIN = "Run builds it again"
+RUN_BUILDS_AGAIN = "Run to build it again"
 
 
 # @scenario SC-debug-03
@@ -438,6 +438,55 @@ def test_a_step_after_an_edit_says_the_source_changed_once_per_change(tmp_path):
         w._drain(1.0)
         assert CHANGED_SINCE_BUILT not in _bottom_bar(w), \
             "no new change, so no new word:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-03
+def test_a_letter_typed_and_taken_back_is_no_change(tmp_path):
+    """Ctrl-U gives the text back as it was built: the first step says
+    nothing."""
+    _need("gcc", "gdb")
+    with _c_session(tmp_path) as w:
+        _start_c_session(w)
+        w.key("z", delay=0.3)
+        w.key("\x15", delay=0.5)               # Ctrl-U: take it back
+        w.key(F8, delay=0.3)
+        assert _wait_for(w, lambda: _mark_line(w) == C_NEXT_LINE, STEP_TIMEOUT_S), \
+            _screen(w)
+        w._drain(1.0)
+        assert CHANGED_SINCE_BUILT not in _bottom_bar(w), \
+            "a change taken back is no change:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-03
+def test_an_edit_made_while_the_debugger_starts_is_told_at_the_first_step(tmp_path):
+    """The text is taken when the session starts, not when the first stop
+    shows it: a letter typed while gdb starts is a change of the source the
+    program was built from.  gdb is held by a gate the row opens after the
+    edit."""
+    _need("gcc", "gdb")
+    gdb = shutil.which("gdb")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gate = tmp_path / "go"
+    held = bindir / "gdb"
+    held.write_text('#!/bin/sh\nwhile [ ! -e "%s" ]; do sleep 0.2; done\n'
+                    'exec "%s" "$@"\n' % (gate, gdb))
+    held.chmod(0o755)
+    env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), C_PROG, filename="p.c", wait=1.5,
+                    env_extra=env) as w:
+        _move_down(w, C_BREAK_LINE - 1)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _wait_for(w, lambda: _children(w, "gdb"), START_TIMEOUT_S), \
+            "gdb should start (held at its gate):\n%s" % _screen(w)
+        w.key("z", delay=0.3)                 # an edit before the first stop
+        gate.write_text("open")
+        assert _wait_for(w, lambda: _mark_line(w) == C_BREAK_LINE, START_TIMEOUT_S), \
+            _screen(w)
+        w.key(F8, delay=0.3)
+        assert _status_row_says(w, CHANGED_SINCE_BUILT, STEP_TIMEOUT_S), \
+            "an edit made before the first stop should be told:\n%s" % _screen(w)
 
 
 # @scenario SC-debug-05

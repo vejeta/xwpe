@@ -376,6 +376,7 @@ static void e_d_note_output_closed(void);        /* the debugger's pipe ended */
 static void e_d_said_once_forget(void);          /* what was said once */
 static void e_d_built_forget(void);              /* the texts the program was built from */
 static void e_d_built_note(FENSTER *f);          /* a source shown at a stop */
+static void e_d_built_note_open(ECNT *cn);       /* every open source, at the start */
 static void e_d_jdb_pause_forget(void);          /* a Pause still held */
 static void e_d_end_forget(void);               /* how the last debugger ended */
 /* gdb's answers at a stop, read on the fd loop (e_d_ga, below). */
@@ -9907,6 +9908,7 @@ int e_exec_deb(FENSTER *f, const char *prog)
  }
  e_d_debugger_commit();
  e_d_swtch = 1;
+ e_d_built_note_open(f->ed);
  e_d_cut_reset();
  if (e_deb_type == DEB_JDB)
   e_d_jdb_vm_prepare(f, prog);
@@ -19325,16 +19327,41 @@ static int e_d_first_key_is_step;
 
 /* What the first step after a change of the text says: the program is older
    than the source, so the mark may be a line off until it is built again. */
-#define E_D_SOURCE_CHANGED_SAY "Source changed since it was built; Run builds it again."
+#define E_D_SOURCE_CHANGED_SAY "Source changed since it was built; end the session and Run to build it again."
 #define E_D_BUILT_MAX 32
 
-/* The text identity of each source the session showed at a stop, taken when
-   it was first shown: the text the program was built from. */
+/* The text of each source the session holds, taken when the session started
+   (or, for a source opened later, when it was first shown at a stop): the
+   text the program was built from.  The serial says at once that the text is
+   the same; when it is not, the hash says whether the text really changed
+   (a letter typed and undone is not a change). */
 static struct {
  char key[E_D_STOP_PATH_MAX];
  unsigned serial;
+ unsigned long hash;
 } e_d_built[E_D_BUILT_MAX];
 static int e_d_nbuilt;
+
+/**
+ * e_d_text_hash - A fingerprint of the text of a buffer: its rows and where
+ * they end a line.
+ * @b: the buffer.  Return: the hash.
+ */
+static unsigned long e_d_text_hash(const struct BFF *b)
+{
+ unsigned long h = 14695981039346656037UL;
+ int y, i, len;
+ const unsigned char *row;
+
+ for (y = 0; y < b->mxlines; y++)
+ {
+  row = wpe_row_bytes(b, y, &len);
+  for (i = 0; i < len; i++)
+   h = (h ^ row[i]) * 1099511628211UL;
+  h = (h ^ (wpe_row_ends_line(b, y) ? 10 : 11)) * 1099511628211UL;
+ }
+ return(h);
+}
 
 /**
  * e_d_built_forget - Forget the texts of the last session's sources.
@@ -19386,7 +19413,25 @@ static void e_d_built_note(FENSTER *f)
   return;
  if (WPE_FMT_WHOLE(e_d_built[e_d_nbuilt].key, "%s", key) != WPE_FMT_OK)
   return;
+ e_d_built[e_d_nbuilt].hash = e_d_text_hash(b);
  e_d_built[e_d_nbuilt++].serial = b->text_serial;
+}
+
+/**
+ * e_d_built_note_open - Take the text of every open source as the one the
+ * program is built from, when the session starts.
+ * @cn: the editor.
+ *
+ * A source edited while the debugger starts, before the first stop shows it,
+ * is then told at the first step like any other change.
+ */
+static void e_d_built_note_open(ECNT *cn)
+{
+ int i;
+
+ for (i = 1; i <= cn->mxedt; i++)
+  if (e_window_text(cn->f[i]) && e_window_pane(cn->f[i]) == WPE_PANE_FILE)
+   e_d_built_note(cn->f[i]);
 }
 
 /**
@@ -19396,7 +19441,8 @@ static void e_d_built_note(FENSTER *f)
  *
  * What the user gets: after a line is put in at a stop, F8 marks a line off
  * and nothing said why.  The status row says the source changed since it was
- * built and that Run builds it again, at the first step after each change.
+ * built and that ending the session and running builds it again (at a stop
+ * Run continues the program), at the first step after each change.
  */
 static void e_d_say_source_changed(ECNT *cn)
 {
@@ -19413,6 +19459,9 @@ static void e_d_say_source_changed(ECNT *cn)
   if (at < 0 || e_d_built[at].serial == b->text_serial)
    continue;
   e_d_built[at].serial = b->text_serial;
+  if (e_d_built[at].hash == e_d_text_hash(b))
+   continue;
+  e_d_built[at].hash = e_d_text_hash(b);
   changed = 1;
  }
  if (changed)
