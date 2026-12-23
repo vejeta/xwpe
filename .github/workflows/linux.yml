@@ -201,8 +201,12 @@ jobs:
           export ASAN_OPTIONS=detect_leaks=0:abort_on_error=1
           export XWPE_TEST_WAIT_SCALE=2
           export WPE_BIN="$PWD/wpe-asan"
+          # Every file the manifests give to the asan layer runs here, so a
+          # row added to the layer runs by itself; the three files after it
+          # are the ones no manifest names.
+          asan_files=$(python3 tests/harness/harness.py layer-files asan)
           python3 tests/harness/job_cut.py --after 25m --grace 120 -- \
-            /tmp/asanenv/bin/python -m pytest -q \
+            /tmp/asanenv/bin/python -m pytest -q $asan_files \
             tests/test_fmt_sites.py tests/test_ai_formatted_requests.py \
             tests/test_debugger_command_length.py
 

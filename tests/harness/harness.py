@@ -46,6 +46,9 @@ Sub-commands (all stdlib, no third-party imports, so CI can run it bare):
     missing <capability> <layer> <junit.xml[,more.xml]>
                                      print the mapped test ids the junit file(s)
                                      never ran (what a gate still has to run)
+    layer-files <layer>              print the test files of a layer over every
+                                     capability (what a job that runs a whole
+                                     layer takes, not a list of names)
     check                            drift guard: every manifest id resolves,
                                      every tests/**/test_ai_*.py is mapped or
                                      listed in tests/harness/UNMAPPED.txt,
@@ -236,6 +239,48 @@ def cmd_files(capability, layer):
         if item not in seen:
             seen.append(item)
     print("\n".join(seen))
+
+
+def layer_test_files(layer):
+    """The test files the scenarios of @layer name, over every manifest.
+
+    A job that runs a whole layer asks this and not a list of file names, so
+    a row added to the layer runs by itself."""
+    seen = []
+    for entry in sorted(os.listdir(HERE)):
+        if not os.path.exists(manifest_path(entry)):
+            continue
+        for scenario in load_manifest(entry)["scenarios"]:
+            if scenario["layer"] == layer and scenario.get("test"):
+                item = test_file(scenario["test"])
+                if item not in seen:
+                    seen.append(item)
+    return seen
+
+
+def cmd_layer_files(layer):
+    """Print the test files of @layer over every capability, one per line."""
+    print("\n".join(layer_test_files(layer)))
+
+
+# The layer that only a workflow step runs, with the words that step must
+# contain to take its files from the manifests (a layer no step runs is a
+# set of rows nobody sees fail).
+STEP_RUNS_LAYER = {"asan": "harness.py layer-files asan"}
+WORKFLOW_FILE = os.path.join(os.path.dirname(os.path.dirname(HERE)), ".github", "workflows", "linux.yml")
+
+
+def layer_without_runner_problems(manifests):
+    """One problem for each layer of STEP_RUNS_LAYER that has rows in a
+    manifest and that the Linux workflow does not run by asking the manifests."""
+    used = {s["layer"] for m in manifests.values() for s in m["scenarios"]}
+    if not os.path.exists(WORKFLOW_FILE):
+        return []
+    with open(WORKFLOW_FILE, encoding="utf-8") as fh:
+        text = fh.read()
+    return ["layer %s has rows in the manifests and %s runs none of them (a step must contain `%s`)"
+            % (layer, os.path.relpath(WORKFLOW_FILE, os.path.dirname(os.path.dirname(HERE))), words)
+            for layer, words in STEP_RUNS_LAYER.items() if layer in used and words not in text]
 
 
 def junit_results(xml_path, skip_reasons=None, skip_kinds=None):
@@ -1110,6 +1155,7 @@ def cmd_check():
     problems.extend(needs_drift(manifests, node_needs, base_tools()))
     problems.extend(needs_stale(manifests, node_needs))
     problems.extend(known_problems(manifests))
+    problems.extend(layer_without_runner_problems(manifests))
     problems.extend(c_unit_scenario_tag_problems(manifests))
     problems.extend(unclaimed_tag_problems(manifests))
     problems.extend(scenario_id_problems(manifests))
@@ -1189,6 +1235,8 @@ def main(argv):
     variant, argv = take_option(argv, "--variant")
     if len(argv) >= 3 and argv[0] == "coverage":
         return cmd_coverage(argv[1], argv[2])
+    if len(argv) >= 2 and argv[0] == "layer-files":
+        return cmd_layer_files(argv[1]) or 0
     if len(argv) >= 3 and argv[0] == "files":
         return cmd_files(argv[1], argv[2]) or 0
     if len(argv) >= 4 and argv[0] == "report":
