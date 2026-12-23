@@ -221,7 +221,7 @@ static void test_arguments_are_read_strictly(void)
           "a\n@@END\nb\n", "a marker line is text of a file");
  accepted("apply_patch", "{\"path\":\"f.c\",\"patch\":\"<<<<<<< SEARCH\\nx\\n=======\\n@@END\\n>>>>>>> REPLACE\\n\"}",
           "f.c", "<<<<<<< SEARCH\nx\n=======\n@@END\n>>>>>>> REPLACE\n", "a marker line is text of a patch");
- accepted("plan", "{\"tasks\":\"one\\ntwo\"}", "", "one\ntwo", "a plan is a body");
+ accepted("plan", "{\"tasks\":\"one\\ntwo\"}", "", "one\ntwo\n", "a plan is a body, ended by a line break as a write is");
 
  refused("read_file", "{\"path\":\"a\"", "not one whole JSON object", "half an object");
  refused("read_file", "{\"path\":\"a\"}{\"path\":\"b\"}", "not one whole JSON object", "two objects");
