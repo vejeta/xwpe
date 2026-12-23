@@ -79,8 +79,9 @@ def squeeze(text):
     return "".join(out)
 
 
-def _beautified_at_40(workdir, text):
-    with EditSession(workdir, text, filename="t.c", xwperc=RC) as s:
+def _beautified_at_40(workdir, text, width=MAX_COLUMNS):
+    rc = "[General]\nMaxColumn : %d\nTab : 8\n" % width
+    with EditSession(workdir, text, filename="t.c", xwperc=rc) as s:
         s.send(BEAUTIFY)
         s.send(SAVE)
         with open(workdir + "/t.c", encoding="utf-8") as fh:
@@ -106,3 +107,18 @@ def test_a_string_keeps_its_bytes(tmp_path, name):
     strings = re.findall(r'"(?:[^"\\]|\\.)*"|R"x\(.*?\)x"', text, re.S)
     for one in strings:
         assert one in after, "the string %r is not in %r" % (one, after)
+
+
+WRAPS_WHEN_INDENTED = "x = aaaaaa + bbbbbb + cccccc + ddddd;"   # 37 columns: fits, wraps once indented
+
+
+@pytest.mark.parametrize("lines", [1, 3])
+def test_lines_after_a_row_the_indent_wrapped_are_laid_out_too(tmp_path, lines):
+    """Each such line adds a row; the lines below it are laid out all the same,
+    so the file at 40 columns is the file at 2000."""
+    text = "f(){\n" + (WRAPS_WHEN_INDENTED + "\n") * lines + "y = 1;\nz = 2;\n}\n"
+    (tmp_path / "n").mkdir()
+    (tmp_path / "w").mkdir()
+    narrow = _beautified_at_40(str(tmp_path / "n"), text)
+    wide = _beautified_at_40(str(tmp_path / "w"), text, width=2000)
+    assert narrow == wide

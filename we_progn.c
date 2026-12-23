@@ -1544,7 +1544,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  FENSTER *f = plan_->f;
  int sw = plan_->sw, ndif = plan_->ndif;
  int bg, nd, m, n, i, j, k, brk, cbrk = 0, nif = 0, nic = 0;
- int nstrct = 0, cmnd, cm_sv, cont;
+ int nstrct = 0, cmnd, cm_sv, cont, mx_seen;
  char *tstr;
  char *bstr;
  EMbtLevels nvek = { NULL, 0, 0 };
@@ -1596,7 +1596,9 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
   bstr[k] = ' ';
  bstr[ndif] = '\0';
  e_mbt_level_set(&nvek, 0, n);
- for (cm_sv = 1, cmnd = 1, brk = 0; i < nd; i++)
+ mx_seen = b->mxlines;
+ /* A row the layout wraps adds a row to the scope, and a row it joins takes one away. */
+ for (cm_sv = 1, cmnd = 1, brk = 0; i < nd; i++, nd += b->mxlines - mx_seen, mx_seen = b->mxlines)
  {
   if (e_work_stop())
    break;                       /* the copy is given up whole: nothing of the user's text changes */
