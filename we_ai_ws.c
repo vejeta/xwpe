@@ -5256,6 +5256,8 @@ static int ws_folders_stay_in_tree(const char *path)
  return ws_real_stays_in_tree(path, real);
 }
 
+static void ws_say_notice(FENSTER *f, char *line);   /* (below) */
+
 /**
  * ws_revert_remake_folders - Make again the folders of a file that goes back, below the workspace.
  * @f: any window of the editor, which the pane speaks through; @rootfd: the workspace, open; @dir: the
