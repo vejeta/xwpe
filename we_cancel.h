@@ -49,7 +49,15 @@ typedef struct
     reached from any window. */
  int       (*in_front)(const struct FNST *top);
  void      (*cancel)(struct FNST *top);
+ /* Debug > Quit ends it too: a start of the debugger that waits (the
+    debugger's, scala-cli's, the build server's, the compile's). */
+ int         debug_start;
 } WpeCancelClaim;
+
+/* End whatever debugger start waits, as Esc does; Debug > Quit and its keys
+   call it so that the user who quits a start reads that it was cancelled.
+   Return: 1 when a start was ended or released, else 0. */
+int e_cancel_debug_start(struct FNST *top);
 
 /* The one place a key ends a running activity.  @top: the window on top;
    @c: the key; @by_click: the Esc is a click on the bottom row, which the

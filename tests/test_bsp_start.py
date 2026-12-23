@@ -780,11 +780,20 @@ def test_a_launcher_that_closes_its_error_stream_is_not_read_in_a_loop(
         _end_the_stub(tmp_path)
 
 
+CTRL_F2 = "\x1b[1;5Q"       # Debug > Quit from the keyboard
+CANCEL_KEYS = [("esc", (ESC,)), ("ctrl-g-q", (CTRL_G, "q")),
+               ("ctrl-f2", (CTRL_F2,))]
+
+
 # @scenario SC-debug-93
+@pytest.mark.parametrize("keys", [k for _, k in CANCEL_KEYS],
+                         ids=[n for n, _ in CANCEL_KEYS])
 @pytest.mark.parametrize("second", [False, True], ids=["first", "second"])
-def test_esc_while_the_debug_launch_waits_cancels_the_start(tmp_path, second):
-    """Esc during the first wait for the debug launch, or during the wait
-    that follows the second ask, cancels the start and ends the launcher."""
+def test_esc_while_the_debug_launch_waits_cancels_the_start(tmp_path, second,
+                                                            keys):
+    """Esc, or Debug > Quit by its Ctrl-G letter or its key, during the first
+    wait for the debug launch, or during the wait that follows the second ask,
+    cancels the start and ends the launcher."""
     try:
         with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
                         env_extra=_project(tmp_path, answers=1, launch_from=99,
@@ -796,9 +805,9 @@ def test_esc_while_the_debug_launch_waits_cancels_the_start(tmp_path, second):
             else:
                 assert _wait_for(w, lambda: WAITING_LAUNCH in _screen(w),
                                  ASKED_S), _screen(w)
-            w.key(ESC, delay=0.6)
+            w.key(*keys, delay=0.6)
             assert _wait_for(w, lambda: CANCELLED in _screen(w), SAID_S), \
-                "Esc should cancel the start and say so:\n%s" % _screen(w)
+                "the key should cancel the start and say so:\n%s" % _screen(w)
             assert BUSY + "\n" not in _screen(w)
             assert w.alive(), "the editor ended"
     finally:

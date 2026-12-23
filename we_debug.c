@@ -13,6 +13,7 @@
 #include "we_dap.h"
 #include "we_fit.h"
 #include "we_bsp.h"
+#include "we_cancel.h"
 #include "we_lsp.h"
 #include "we_layout.h"
 #include "we_debpath.h"
@@ -3798,7 +3799,7 @@ int e_d_say_no_program(FENSTER *f)
 /** Debug > Quit, and Ctrl-G Q: end the session, or say there is none. */
 int e_d_quit_entry(FENSTER *f)
 {
- if (e_d_start_cancel())
+ if (e_cancel_debug_start(f))
   return(0);
  if (e_d_say_no_session(f))
   return(0);
@@ -3870,7 +3871,7 @@ int e_d_session_runs(void)
  */
 static int e_d_quit_asking_entry(FENSTER *f)
 {
- if (e_d_start_cancel())
+ if (e_cancel_debug_start(f))
   return(0);
  if (e_d_say_no_session(f))
   return(0);

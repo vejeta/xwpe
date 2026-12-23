@@ -8182,4 +8182,3 @@ ALPHA-1
 * Some functions from we_hfkt.c have been renamed and moved to WeString.c
 * Some functions from we_xterm.c have been renamed and moved to WeXterm.c
 * Modified X resources a lot making the documentation incorrect.
-

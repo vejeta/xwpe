@@ -142,17 +142,17 @@ static const WpeCancelClaim wpe_cancel_claims[] = {
 #ifdef DEBUGGER
  { "the debugger start", WPE_CANCEL_ESC, 0, 0,
    e_d_start_busy, e_d_start_ending, e_messages_window_on_top,
-   e_cancel_debugger_start },
+   e_cancel_debugger_start, 1 },
  { "scala-cli setup", WPE_CANCEL_ESC, 0, 0,
    e_scala_setup_busy_any, NULL, e_messages_window_on_top,
-   e_cancel_scala_setup },
+   e_cancel_scala_setup, 1 },
  { "the build server", WPE_CANCEL_ESC, 1, 0,
-   e_d_bsp_busy, NULL, NULL, e_cancel_build_server },
+   e_d_bsp_busy, NULL, NULL, e_cancel_build_server, 1 },
  { "the language server", WPE_CANCEL_ESC, 1, 0,
    e_lsp_answer_busy, NULL, NULL, e_cancel_language_server },
  { "the compile for debug", WPE_CANCEL_ESC, 0, 0,
    e_d_compile_busy, NULL, e_messages_window_on_top,
-   e_cancel_compile_for_debug },
+   e_cancel_compile_for_debug, 1 },
  { "the debugger's answer", WPE_CANCEL_ESC | WPE_CANCEL_CTRL_C, 1, 0,
    e_d_answer_busy, NULL, NULL, e_cancel_debugger_answer },
 #endif
@@ -167,6 +167,34 @@ static const WpeCancelClaim wpe_cancel_claims[] = {
    wpe_ai_chat_pane_close },
 #endif
 };
+
+/**
+ * e_cancel_debug_start - End the start of the debugger that waits, as Esc
+ * does, from Debug > Quit and its keys.
+ * @top: the window on top.
+ *
+ * What the user gets: Quit during a start (the debugger's, scala-cli's, the
+ * build server's or the compile's) gives it up and Messages says it was
+ * cancelled, whichever step of the start the wait is in.
+ * Return: 1 when a start was ended or released, else 0.
+ */
+int e_cancel_debug_start(FENSTER *top)
+{
+ unsigned i;
+
+ for (i = 0; i < E_CANCEL_CLAIM_COUNT; i++)
+ {
+  const WpeCancelClaim *c = &wpe_cancel_claims[i];
+
+  if (!c->debug_start || !c->busy())
+   continue;
+  if (c->ending && c->ending())
+   return(1);
+  c->cancel(top);
+  return(1);
+ }
+ return(0);
+}
 
 /**
  * e_cancel_key_bit - The bit of @c in the table's key masks.
