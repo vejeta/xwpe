@@ -177,7 +177,9 @@ at all, because a terminal cannot tell a held key, a key pressed twice in a
 hurry or one typed as the question was drawn from a new press.  Any press
 starts that second again until it has passed once; after that the arrows, the
 page keys, @key{Tab} and the wheel do not, so a long diff can be read, and a
-letter, @key{Enter} or text does.  A busy editor does not count as silence.
+letter, @key{Enter} or text does.  A long diff begins a new second when its
+last page comes on the screen, so a @key{y} right after the last @key{PgDn}
+is held back and the box says so.  A busy editor does not count as silence.
 A key inside the second answers nothing and the question says
 @samp{Press y again}.  A question that found text waiting
 when it opened waits for @kbd{Alt-A o} besides.  @kbd{Alt-A o} is good for the

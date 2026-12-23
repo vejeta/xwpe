@@ -663,7 +663,8 @@ for a full second with no key at all, because a terminal cannot tell a held key,
 key pressed twice or one typed as the question was drawn from a new press. Any
 press starts that second again until it has passed once; after that the arrows, the
 page keys, Tab and the wheel do not (a long diff is read with them), and a letter,
-Enter or text does. A busy editor does not count as silence. A key inside the second
+Enter or text does. A long diff begins a new second when its last page comes on the
+screen, so a y right after the last PgDn is held back and the box says so. A busy editor does not count as silence. A key inside the second
 answers nothing and the question
 says "Press y again". A question that found text waiting when it opened waits for
 Alt-A O besides, and Alt-A O is good for the run it was pressed for only.

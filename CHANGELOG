@@ -331,8 +331,9 @@ Bugs fixed in 1.6.x:
   screen for a full second with no key at all, so a held key, a double press
   or a key typed as it was drawn cannot answer it unread; any press starts
   the second again until it has passed once, after which the arrows, the page
-  keys, Tab and the wheel do not (a long diff is read with them); a key inside
-  it says "Press y again".  A question that
+  keys, Tab and the wheel do not (a long diff is read with them), but a long
+  diff begins a new second at its last page, so a y right after the last PgDn
+  is held back; a key inside it says "Press y again".  A question that
   found text waiting when it opened waits for Alt-A O besides, and Alt-A O is
   good for the run it was pressed for only.
 * Under the debugger, what a program prints before it first stops, or when it

@@ -60,6 +60,10 @@ KINDS = {
     "hosted": ("", "g", "y"),
     "review": ("TOOL write_file ONE\nhello\n@@END@@TURN@@DONE ok", "g", "a"),
     "revert": ("TOOL write_file ONE\nhello\n@@END@@TURN@@DONE ok", "g", "r"),
+    "longwrite": ("TOOL write_file t.c\n" + "".join("line %d of a long file\n" % i for i in range(90))
+                  + "@@END@@TURN@@DONE ok", "g", "y"),
+    "files": ("@@TURN@@".join(["TOOL write_file a.txt\nx\n@@END", "TOOL write_file b.txt\nx\n@@END",
+                               "TOOL write_file c.txt\nx\n@@END", "DONE ok"]), "g", "f"),
 }
 
 
@@ -76,7 +80,7 @@ class Run:
         self.kind = kind
         env = {"XWPE_KEEP_ANSWER_SILENCE": "1",
                "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
-               "XWPE_AI_POLICY": "auto" if kind in ("review", "revert") else "ask",
+               "XWPE_AI_POLICY": "auto" if kind in ("review", "revert", "files") else "ask",
                "XWPE_AI_MOCK_REPLY": reply.replace("@OUT@", str(out)),
                **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", REPLY_DELAY_MS),
                "XWPE_AI_TRACE": str(tmp_path / "ai.trace"),
@@ -118,7 +122,9 @@ class Run:
                 "web": lambda: "chat web access enabled" in t,
                 "hosted": lambda: "allow" in self.answers(),
                 "review": lambda: "changeset keep all" in t,
-                "revert": lambda: "changeset revert" in t}[self.kind]()
+                "revert": lambda: "changeset revert" in t,
+                "longwrite": lambda: "box diff-box answer=89" in t,
+                "files": lambda: "file-by-file" in t}[self.kind]()
 
 
 def press(s, key, wait):
@@ -126,7 +132,7 @@ def press(s, key, wait):
     s._read_for(wait, wait)
 
 
-@pytest.mark.parametrize("kind", sorted(KINDS))
+@pytest.mark.parametrize("kind", sorted(k for k in KINDS if k not in ("files", "longwrite")))
 # @scenario SC-ai-turn-39
 def test_every_kind_waits_for_its_second(tmp_path, kind):
     """The answer key at once and held: nothing answers it and it says what to do;
@@ -151,6 +157,63 @@ def test_every_kind_waits_for_its_second(tmp_path, kind):
         assert wait_until(s, r.answered, 10, what="the answer after the second"), \
             "one press after the second did not answer:\n" + r.scr()
         assert told, "the question did not say what to do:\n" + r.scr()
+
+
+PGDN = "\033[6~"
+
+
+# @scenario SC-ai-turn-49
+def test_a_long_diff_begins_a_new_second_at_its_last_page(tmp_path):
+    """The box of a long write is read page by page: the second counted while he
+    read the pages before does not carry to the last one.  A y right after the
+    last PgDn answers nothing and the box says so; after a second it answers."""
+    r = Run(tmp_path, "longwrite")
+    with r.s as s:
+        r.ask()
+        assert wait_until(s, lambda: SETTLED in r.ai(), 40, what="the question"), r.ai()[-600:]
+        assert wait_until(s, lambda: QUIET in r.ai()[r.ai().rfind(SETTLED):], 20,
+                          what="the first second"), r.ai()[-400:]
+        assert "not shown" in r.scr(), "the long diff did not close its keys:\n" + r.scr()
+        # One PgDn at a time until the editor says the last page is shown (it says so
+        # in its trace, no clock), then the y at once.
+        def next_page():
+            if "question last page shown" not in r.ai():
+                os.write(s.input_fd, PGDN.encode())
+            return "question last page shown" in r.ai()
+
+        assert wait_until(s, next_page, 20, what="the last page"), r.scr()
+        press(s, r.key, 0.3)
+        assert "question quiet for a second" not in r.ai()[r.ai().rfind("question last page shown"):], (
+            "the y came a second after the last page: too slow to say anything")
+        assert wait_until(s, lambda: "question ignored a key pressed again" in r.ai(), 20,
+                          what="the y read after the last page"), r.ai()[-900:]
+        assert not r.answered(), "a y right after the last page answered:\n" + r.ai()[-900:]
+        assert "again in a second" in r.scr(), "the box did not say so:\n" + r.scr()
+        assert wait_until(s, lambda: QUIET in r.ai()[r.ai().rfind("question last page shown"):], 20,
+                          what="the last page's second"), r.ai()[-400:]
+        press(s, r.key, 0.5)
+        assert wait_until(s, r.answered, 10, what="the answer"), r.scr()
+
+
+@pytest.mark.parametrize("key", ["y", "n", "\r"])
+# @scenario SC-ai-turn-48
+def test_file_by_file_waits_for_its_own_second(tmp_path, key):
+    """The review, then f: the first file's question has its own second, and a key held at
+    it (y keeps the file, n reverts it, Enter keeps it) answers nothing: all three files stay."""
+    r = Run(tmp_path, "files")
+    with r.s as s:
+        r.ask()
+        assert wait_until(s, lambda: SETTLED in r.ai(), 60, what="the review"), r.ai()[-600:]
+        assert wait_until(s, lambda: QUIET in r.ai()[r.ai().rfind(SETTLED):], 20,
+                          what="the review's second"), r.ai()[-400:]
+        press(s, "f", 0.1)
+        assert wait_until(s, lambda: r.ai().count(SETTLED) >= 2, 20,
+                          what="the first file's question"), r.ai()[-600:]
+        for _ in range(HELD_PRESSES):
+            press(s, key, HELD_GAP_S)
+        left = sorted(x for x in os.listdir(str(r.ws)) if x.endswith(".txt"))
+        assert left == ["a.txt", "b.txt", "c.txt"], (left, r.ai()[-500:])
+        assert r.ai().count(SETTLED) == 2, "a held key moved the file by file on:\n" + r.ai()[-500:]
 
 
 @pytest.mark.parametrize("cols", [80, 40])

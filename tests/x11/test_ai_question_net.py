@@ -9,6 +9,7 @@ The reply is slow (the mock's delay), so the keys really arrive while it comes.
 Self-skips if the graphical harness or --enable-ai is missing.
 """
 import os
+import signal
 
 import pytest
 import gui_owner
@@ -120,14 +121,27 @@ def test_a_wheel_a_click_or_a_page_key_between_two_ys_is_not_silence_on_a_displa
              "the first question to be quiet for a second", WAIT_S)
     xwpe.key_now("y")
     wait_for(lambda: _answers(h) == 1, "the first answer", WAIT_S)
-    if between == "wheel":
-        xwpe.wheel(5, count=1, delay=0.1)
-    elif between == "click":
-        xwpe.click(40, 40, delay=0.1)
-    else:
-        xwpe.key_now("Next")
+    # The key comes after the second question is on the screen: before that it
+    # would fall in what the user does while the question opens, and the
+    # question would open unarmed.
+    wait_for(lambda: h.ai().count("question settled") >= 2, "the second question to settle", WAIT_S)
     quiet = h.ai().count("question quiet for a second")
-    xwpe.key_now("y")
+    # The editor is stopped while the display sends the two events, so they are
+    # both read at once, inside the second whatever the speed of the machine:
+    # a stopped process is owed one tick when it runs again, never its whole stop.
+    os.kill(xwpe.proc.pid, signal.SIGSTOP)
+    try:
+        if between == "wheel":
+            xwpe.wheel(5, count=1, delay=0.1)
+        elif between == "click":
+            xwpe.click(40, 40, delay=0.1)
+        else:
+            xwpe.key_now("Next")
+        xwpe.key_now("y")
+    finally:
+        os.kill(xwpe.proc.pid, signal.SIGCONT)
+    wait_for(lambda: "question ignored a key pressed again" in h.ai()[h.ai().rfind("question settled"):],
+             "the y read inside the second", WAIT_S)
     assert _answers(h) == 1, "a y after a %s answered unread" % between
     wait_for(lambda: h.ai().count("question quiet for a second") > quiet,
              "the editor's line that the second is over", WAIT_S)

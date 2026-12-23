@@ -167,6 +167,13 @@ def test_y_enter_y_enter_in_half_a_second_allows_one(tmp_path):
         assert wait_until(s, lambda: _answers(tmp_path) == 2, what="the answer after a real second"), _screen(s)
 
 
+def _quiet_since_the_last_key(trace):
+    """The editor said its second is over after the last key the question took."""
+    text = _read(trace)
+    last = max(text.rfind(gui_owner.QUESTION_SETTLED), text.rfind("question ignored"))
+    return gui_owner.QUESTION_QUIET in text[last:]
+
+
 @pytest.mark.parametrize("move", ["\033[6~", "\033[5~", "\033[B", "\t", "\033[<64;10;10M"],
                          ids=["pgdn", "pgup", "down", "tab", "wheel"])
 # @scenario SC-ai-turn-47
@@ -180,13 +187,18 @@ def test_a_key_that_moves_after_the_second_does_not_start_it_again(tmp_path, mov
         s.key("go")
         s.key(RETURN, delay=0.3)
         os.close(os.open(str(tmp_path / "hold.fifo"), os.O_WRONLY))
-        assert wait_until(s, lambda: "echo hi 0" in _screen(s), what="the first question"), _screen(s)
-        _write(s, move, 0.1)                      # inside the second: it starts it again
-        _write(s, "y", 0.2)
+        trace = tmp_path / "ai.trace"
+        assert wait_trace(s, trace, gui_owner.QUESTION_SETTLED, 30), _read(trace)
+        # The key and the y come in one write the moment the question settled, so
+        # they are read together, inside the second whatever the machine's speed;
+        # the trace says the second had not passed when they were sent.
+        text = _read(trace)
+        assert gui_owner.QUESTION_QUIET not in text[text.rfind(gui_owner.QUESTION_SETTLED):], text[-300:]
+        _write(s, move + "y", 0.3)                # inside the second: it starts it again
         assert _answers(tmp_path) == 0, "a y just after a moving key answered inside the second"
-        wait_question_readable(s, tmp_path / "ai.trace")
-        _write(s, move, 0.1)                      # after the second: it is a way of reading
-        _write(s, "y", 0.5)
+        # The editor says when the second is over; then the moving key is a way of reading.
+        assert wait_until(s, lambda: _quiet_since_the_last_key(trace), what="the second"), _read(trace)[-300:]
+        _write(s, move + "y", 0.5)
         assert wait_until(s, lambda: _answers(tmp_path) == 1, what="the answer after reading"), _screen(s)
 
 

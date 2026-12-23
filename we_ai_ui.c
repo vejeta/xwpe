@@ -9084,13 +9084,20 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
   fr = ai_ask_box_frame(&s);
   scrolled = ai_box_scroll_key(c, s.top, wpe_box_row_count(rows), fr.vis);
   if (scrolled >= 0) {
+   int unseen = wpe_box_unshown(rows, spec->section);
+
    if (ai_ask_box_scroll_to(&s, scrolled) != WPE_BOX_DRAWN)
     break;
+   if (unseen > 0 && wpe_box_unshown(rows, spec->section) == 0)
+   {
+    wpe_ai_trace("question last page shown");
+    wpe_paint_quiet_restart();   /* its last page is on the screen now: that page has a second of its own */
+   }
    continue;
   }
   decision = ai_box_answer_of(&fr, c, spec, rows);
   if (decision == AI_BOX_KEY_NONE)
-   wpe_ai_question_not_mine(c);                     /* none of its keys: he is typing */
+   wpe_ai_question_not_mine(c);                   /* none of its keys: he is typing */
   if (decision == AI_BOX_KEY_NONE || decision == AI_BOX_KEY_REFUSED) {
    if (was_armed && !wpe_ai_question_armed() && ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
     break;                 /* the key row says it is unarmed now */

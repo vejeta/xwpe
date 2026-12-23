@@ -517,6 +517,7 @@ int wpe_paint_key_after_silence(void)
 }
 
 static void paint_quiet_end(void);
+static void paint_quiet_begin(void);
 static void (*paint_quiet_fn)(void) = NULL;
 
 /** paint_quiet_tick - One tick of silence while a question waits for a key. */
@@ -531,6 +532,19 @@ static void paint_quiet_tick(void *data)
   if (paint_quiet_fn)
    paint_quiet_fn();           /* a second of silence is over: say so */
  }
+}
+
+/**
+ * wpe_paint_quiet_restart - The second of a waiting question begins again now.
+ *
+ * What the user gets: a long diff that he has paged to its last page is read
+ * from that page: a key right after it answers nothing, and the question says
+ * so, whatever second the pages before it had passed.
+ */
+void wpe_paint_quiet_restart(void)
+{
+ paint_quiet_ticks = 0;
+ paint_quiet_begin();
 }
 
 /**
