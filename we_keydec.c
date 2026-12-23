@@ -834,6 +834,16 @@ int wpe_keydec_is_partial(const WpeKeyDec *d)
  return(d->state != KEYDEC_GROUND);
 }
 
+/** The first bytes of an SGR mouse report (xterm 1006): CSI, then '<'. */
+#define KEYDEC_SGR_MOUSE_PREFIX "\033[<"
+#define KEYDEC_SGR_MOUSE_PREFIX_LEN 3
+
+int wpe_keydec_is_sgr_mouse_key(const char *capability)
+{
+ return(capability != NULL &&
+        strncmp(capability, KEYDEC_SGR_MOUSE_PREFIX, KEYDEC_SGR_MOUSE_PREFIX_LEN) == 0);
+}
+
 long wpe_keydec_deadline(const WpeKeyDec *d)
 {
  return(d->deadline);

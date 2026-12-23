@@ -173,6 +173,16 @@ void wpe_keydec_put_back(WpeKeyDec *d, const WpeKeyDecEvent *ev);
 int wpe_keydec_is_partial(const WpeKeyDec *d);
 
 /**
+ * wpe_keydec_is_sgr_mouse_key - Is a terminal's mouse key capability the SGR one?
+ * @capability: the string the terminal description gives for its mouse key.
+ *
+ * The decoder knows the report it reads; the reader asks it, and writes no
+ * escape of its own for it.
+ * Return: non-zero for a report that begins CSI '<', as xterm's 1006 mode does.
+ */
+int wpe_keydec_is_sgr_mouse_key(const char *capability);
+
+/**
  * wpe_keydec_deadline - When the half arrived key is given up.
  * @d: the machine.
  * Return: the moment on the caller's clock, or -1 when it waits for bytes and

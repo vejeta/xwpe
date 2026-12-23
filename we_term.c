@@ -1281,7 +1281,7 @@ static void e_t_mouse_to_decoder(void)
 
  if (kmous == NULL || kmous == (char *)-1)
   return;
- if (strncmp(kmous, "\033[<", 3) == 0)
+ if (wpe_keydec_is_sgr_mouse_key(kmous))
   define_key(kmous, 0);
 }
 #endif
@@ -3784,12 +3784,7 @@ static int e_t_mouse_event_key(const WpeKeyDecEvent *ev)
  */
 static int e_t_bytes_behind(void)
 {
- struct pollfd p;
-
- p.fd = STDIN_FILENO;
- p.events = POLLIN;
- p.revents = 0;
- return(poll(&p, 1, 0) > 0 && (p.revents & POLLIN) != 0);
+ return(wpe_fd_readable_now(STDIN_FILENO) == WPE_FD_READABLE);
 }
 
 /**
