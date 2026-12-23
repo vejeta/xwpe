@@ -454,12 +454,24 @@ static char ovl_lower[PATH_MAX], ovl_alt[PATH_MAX];
 static volatile int ovl_stop;
 static unsigned long ovl_ran, ovl_ended, ovl_views_refused, ovl_violations;
 
-/** ovl_racer - Exchange the lower folder and the link to the home, again and again, until told to stop. */
+/**
+ * ovl_exchange - Exchange the lower folder and the link to the home in one step.
+ * Only Linux has the call.  Elsewhere the program is built with the others and ends at its SKIP line,
+ * since there is no sandbox to race, before anything asks for an exchange.
+ */
+static void ovl_exchange(void)
+{
+#ifdef SYS_renameat2
+	(void)syscall(SYS_renameat2, AT_FDCWD, ovl_lower, AT_FDCWD, ovl_alt, RENAME_EXCHANGE);
+#endif
+}
+
+/** ovl_racer - Exchange the two again and again, until told to stop. */
 static void *ovl_racer(void *unused)
 {
 	(void)unused;
 	while (!ovl_stop)
-		(void)syscall(SYS_renameat2, AT_FDCWD, ovl_lower, AT_FDCWD, ovl_alt, RENAME_EXCHANGE);
+		ovl_exchange();
 	return NULL;
 }
 
@@ -707,7 +719,7 @@ static void ovl_fuzz(const WpeContainSystem *sys)
 		struct stat st;
 
 		if (lstat(ovl_lower, &st) == 0 && S_ISLNK(st.st_mode))      /* an earlier run left the two exchanged */
-			(void)syscall(SYS_renameat2, AT_FDCWD, ovl_lower, AT_FDCWD, ovl_alt, RENAME_EXCHANGE);
+			ovl_exchange();
 		if (lstat(ovl_alt, &st) != 0 && symlink(home, ovl_alt) != 0) {
 			printf("FAIL: the link for the racer could not be made\n");
 			fails++;
@@ -759,7 +771,7 @@ static void host_fuzz(const WpeContainSystem *sys, int net_open)
 		struct stat st;
 
 		if (lstat(ovl_lower, &st) == 0 && S_ISLNK(st.st_mode))
-			(void)syscall(SYS_renameat2, AT_FDCWD, ovl_lower, AT_FDCWD, ovl_alt, RENAME_EXCHANGE);
+			ovl_exchange();
 	}
 	ovl_starts(sys, OVERLAY_QUIET_STARTS, 1);
 	chk_true("a hosted engine with ten places listed starts every time", ovl_ran == OVERLAY_QUIET_STARTS);

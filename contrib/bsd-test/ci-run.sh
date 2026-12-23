@@ -165,10 +165,14 @@ fi
 # are the test's own.
 XWPE_TEST_WAIT_SCALE=${XWPE_TEST_WAIT_SCALE:-3}
 export XWPE_TEST_WAIT_SCALE
-WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 2700 gmake -j"$(sysctl -n hw.ncpu)" check \
+# -k: a test program that does not compile here must not hide the next one, nor
+# the tests that do; the status is still a failure.  The errors are shown in the
+# job's own log, so the artifact need not be fetched to read them.
+WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 2700 gmake -k -j"$(sysctl -n hw.ncpu)" check \
   LOG_COMPILER="$PWD/tests/with-deadline.sh 300" > bsd-out/check.log 2>&1
 check_rc=$?
 echo "gmake check exit status: $check_rc"
+grep -nE ': error: |undefined (reference|symbol)' bsd-out/check.log | head -40
 grep -cE '^(PASS|FAIL|SKIP|ERROR|TIMEOUT):' bsd-out/check.log
 # bsd-known-failures.sh reads each failing test's own log from the folder of
 # check.log, so the logs must be there before it runs; the copy at the end
