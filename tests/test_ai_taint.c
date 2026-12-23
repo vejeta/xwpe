@@ -129,7 +129,7 @@ static void a_command_is_typed_only_as_a_whole_line(void)
 
 static void an_act_of_the_assistant_forgets_every_y_for_a_command(void)
 {
- char dir[512], old[512];
+ char dir[TEST_DIR_PATH_SIZE], old[TEST_DIR_PATH_SIZE];
 
  if (test_dir_make(dir, sizeof dir, "taint") != 0 || !getcwd(old, sizeof old) || chdir(dir) != 0) {
   fprintf(stderr, "no scratch folder\n");
