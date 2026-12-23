@@ -171,7 +171,7 @@ def _marks_follow(st, y, n_del, n_ins):
     them, an end below moves with the rows (buffer_marks_move).  The splice
     also counts toward the modified count: SAVE_PER_LINE for every row it
     takes out and every row it puts in."""
-    Rows(st)._splice_marks(y, n_del, n_ins, 0)
+    Rows(st)._splice_marks(y, n_del, n_ins, 0, markers=False)
     st.save += model.SAVE_PER_LINE * (n_del + n_ins)
 
 

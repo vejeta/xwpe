@@ -926,7 +926,11 @@ class Rows:
         self.st.save += n
 
     # -- the line owner ---------------------------------------------------------
-    def _splice_marks(self, y, n_del, n_ins, changed):
+    def _splice_marks(self, y, n_del, n_ins, changed, markers=True):
+        """buffer_marks_move.  @markers False: the caller moved whole lines
+        (a line command) and the markers go with their lines afterwards (the
+        step's follow of the markers), not to the end of the rows replaced."""
+        kept_pt = self.st.pt
         m = self.marks()
         for p in m:
             if p[0] < y or p[0] < y + changed:
@@ -943,6 +947,8 @@ class Rows:
         self.clamp_all()
         for k in range(changed):        # buffer_marks_move: the rows rewritten in place
             self.snap_row(y + k)
+        if not markers:
+            self.st.pt = kept_pt
 
     def insert_blank(self, y):
         """e_buffer_insert_blank: an empty row at y."""
@@ -1565,11 +1571,21 @@ def _marker_through_rows(blocks, old_rows, new_rows, py, px, stay=False):
     lists), so a row that kept its text takes the marker with it; in the run of
     rows that changed, the marker goes with its byte through the text of that
     run alone.  Returns (point, True when its text went)."""
+    row = old_rows[py]
+    key = (row.ident, row.data, row.end)
+    where = [k for k, r in enumerate(new_rows) if (r.ident, r.data, r.end) == key]
+    if len(where) == 1:                    # the row came back whole, wherever: a line that moved
+        return (where[0], min(px, len(row.data))), False
     for tag, i1, i2, j1, j2 in blocks:
         if not i1 <= py < i2:
             continue
         if tag == "equal":
             return (j1 + py - i1, px), False
+        same_old = [r for r in old_rows[i1:i2] if (r.data, r.end) == (row.data, row.end)]
+        same_new = [k for k in range(j1, j2)
+                    if (new_rows[k].data, new_rows[k].end) == (row.data, row.end)]
+        if len(same_old) == 1 and len(same_new) == 1 and same_new[0] != py - i1 + j1:
+            return (same_new[0], min(px, len(row.data))), False     # a line that moved
         old_run, old_starts = _text_offsets(old_rows[i1:i2])
         new_run, new_starts = _text_offsets(new_rows[j1:j2])
         off = old_starts[py - i1] + min(px, len(old_rows[py].data))
@@ -2756,7 +2772,7 @@ def _unmodelled_step(st):
     model's own record was taken from a wrong prediction): what it did is the
     editor's to say."""
     st.fired.append("undo_unmodelled_step")
-    st.resync_fields.update((F_TEXT, F_CURSOR, F_MARKS, F_BREAKPOINTS, F_SAVE))
+    st.resync_fields.update((F_TEXT, F_CURSOR, F_MARKS, F_MARKERS, F_BREAKPOINTS, F_SAVE))
     st.save_known = False
 
 
@@ -2765,7 +2781,7 @@ def _rewrapped_replay(st):
     puts the deleted bytes back through the wrap, so the text is the same
     but the rows soft-wrap where the owner decides, not where they were."""
     st.fired.append("undo_unmodelled_step")
-    st.resync_fields.update((F_TEXT, F_CURSOR, F_MARKS))
+    st.resync_fields.update((F_TEXT, F_CURSOR, F_MARKS, F_MARKERS))
 
 
 def _undo(st):
