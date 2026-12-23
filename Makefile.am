@@ -3006,6 +3006,7 @@ EXTRA_DIST = \
   tests/path-length-sentinels.txt \
   tests/test_menus.c \
   tests/test_commands.c \
+  tests/test_key_codes_non_keys.py \
   tests/test_palette.py \
   tests/test_palette_symbols.py \
   tests/test_menu_golden.py \

@@ -110,6 +110,23 @@ def test_the_key_codes_view_names_the_keysym_and_what_it_does(xwpe):
                        "the editor to take keys after q", WAIT_S)
 
 
+# @scenario SC-palette-15b
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_a_click_in_the_key_codes_view_is_not_shown_as_a_key(xwpe):
+    """A click is a pointer event: the view keeps the last key's lines and the trace gains no line."""
+    xwpe.menu("h", "s")
+    xwpe.key("ctrl+shift+p")
+    gui_owner.wait_for(lambda: _trace_line(xwpe, "key codes:"),
+                       "the view to trace the key", WAIT_S)
+    before = [l for l in _trace(xwpe).splitlines() if l.startswith("key codes:")]
+    xwpe.click(40, 100)
+    xwpe.key("ctrl+shift+p")
+    gui_owner.wait_for(lambda: len([l for l in _trace(xwpe).splitlines() if l.startswith("key codes:")]) > len(before),
+                       "the next key to be traced", WAIT_S)
+    after = [l for l in _trace(xwpe).splitlines() if l.startswith("key codes:")]
+    assert len(after) == len(before) + 1, "the click was shown as a key:\n" + "\n".join(after)
+
+
 def _palette_command(xwpe, text):
     """Ctrl-P, the typed @text after '>', Enter."""
     xwpe.key("ctrl+p")

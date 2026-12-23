@@ -1296,6 +1296,24 @@ static int keycodes_closes(const KeyCodes *k, int c)
 }
 
 /**
+ * keycodes_is_key - Is what the display gave a key, and not a pointer event or a marker?
+ * @c: what wpe_paint_modal_getch returned.
+ *
+ * A click (-1), a wheel step, the marks of a paste and a code that only says the loop
+ * must go round are not keys: the view shows keys, so they leave the last key's lines
+ * as they were and the bytes of the key after them are its own.
+ * Return: 1 for a key.
+ */
+static int keycodes_is_key(int c)
+{
+ if (c <= 0)
+  return(0);
+ return(c != WPE_RESIZE && c != WPE_SCROLL_UP && c != WPE_SCROLL_DOWN &&
+        c != WPE_PASTE_BEG && c != WPE_PASTE_END && c != WPE_TOP_CHANGED &&
+        c != WPE_KEYS_KEPT);
+}
+
+/**
  * keycodes_loop - Show each key that arrives until q or Esc.
  * @k: the view, its box open.
  */
@@ -1308,7 +1326,7 @@ static void keycodes_loop(KeyCodes *k)
   e_key_fold_hold(1);
   c = wpe_paint_modal_getch();
   e_key_fold_hold(0);
-  if (c == WPE_RESIZE || c == 0)
+  if (!keycodes_is_key(c))
    continue;
   if (keycodes_closes(k, c))
    break;

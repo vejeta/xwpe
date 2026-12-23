@@ -2603,6 +2603,10 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* Help > Show Key Codes shows keys only.  A click or a wheel step while it is
+  open no longer replaces the last key's lines with "Code: -1" and the bytes
+  of the pointer report, and the key after one shows its own bytes alone.
+
 * The key that quits (Alt-X, and Ctrl-Q in the modern style) and the
   window's close button are no longer thrown away while the box "your hooks
   are running" is up (and the same box of git, of a command or of the
