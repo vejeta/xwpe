@@ -1660,7 +1660,7 @@ static void e_blk_mark_shifted_left(WpeBlockOp *op)
  */
 static void e_blk_mark_shifted_right(WpeBlockOp *op)
 {
- POINT begin = e_set_pnt(op->k.kax + op->n, op->k.kay);
+ POINT begin = e_blk_point_on_rows(op->bv, op->k.kay, op->k.kax + op->n, E_BLK_AT_START);
  POINT end = e_set_pnt(op->k.kex, op->k.key + op->wrapped - 1);
 
  e_buffer_block_set(op->bv, &begin, &end);
