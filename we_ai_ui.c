@@ -19684,6 +19684,62 @@ static int g_ai_flash_active = 0;
 /* The bar's first column and the room a flash leaves at the right edge. */
 #define AI_FLASH_COL    1
 #define AI_FLASH_MARGIN 2
+/* How the owner of the screen names the flash and its clearing. */
+#define AI_FLASH_WHAT   "a line on the bar"
+/* The most a flash keeps: a bar is never wider (a longer one is cut at the bar). */
+#define AI_FLASH_MSG_MAX 512
+
+/* The flash asked and not yet drawn, and the clearing asked and not yet
+   drawn: one slot each, so the owner keeps each once and the newest words
+   are the ones shown. */
+static struct {
+ FENSTER *f;
+ ECNT *cn;
+ char msg[AI_FLASH_MSG_MAX];
+ int ask;
+} g_ai_flash_ask;
+static struct {
+ FENSTER *f;
+ ECNT *cn;
+ int ask;
+} g_ai_flash_clear_ask;
+
+/**
+ * ai_flash_draw - Draw the flash that was asked, if its window is still there.
+ * @data: unused.
+ *
+ * Run by the screen's owner: at once from the user's key, and once a box has
+ * closed when a callback asked for it under one.
+ */
+static void ai_flash_draw(void *data)
+{
+ FENSTER *f = g_ai_flash_ask.f;
+
+ (void)data;
+ if (!g_ai_flash_ask.ask) return;
+ g_ai_flash_ask.ask = 0;
+ if (!f || !e_window_is_open(g_ai_flash_ask.cn, f)) return;
+ e_blk(MAXSCOL, 0, MAXSLNS - 1, f->fb->mt.fb);                 /* clear the bar row */
+ e_pr_str(AI_FLASH_COL, MAXSLNS - 1, g_ai_flash_ask.msg, f->fb->ms.fb, -1, -1, f->fb->ms.fb, f->fb->mt.fb);
+ e_refresh();
+ g_ai_flash_active = 1;
+}
+
+/**
+ * ai_flash_clear_draw - Put the key hints back on the bar, if its window is still there.
+ * @data: unused.
+ */
+static void ai_flash_clear_draw(void *data)
+{
+ FENSTER *f = g_ai_flash_clear_ask.f;
+
+ (void)data;
+ if (!g_ai_flash_clear_ask.ask) return;
+ g_ai_flash_clear_ask.ask = 0;
+ if (!f || !e_window_is_open(g_ai_flash_clear_ask.cn, f)) return;
+ e_pr_uul(f->fb);
+ e_refresh();
+}
 
 /**
  * wpe_ai_flash - Show a one-line confirmation on the bar, until the next key.
@@ -19694,16 +19750,18 @@ static int g_ai_flash_active = 0;
  */
 void wpe_ai_flash(FENSTER *f, const char *msg)
 {
- char buf[MAXSCOL + 1];
  int n;
  if (!f || !f->fb) return;
  n = (int)strlen(msg);
  if (n > MAXSCOL - AI_FLASH_MARGIN) n = MAXSCOL - AI_FLASH_MARGIN;
- memcpy(buf, msg, (size_t)n); buf[n] = '\0';
- e_blk(MAXSCOL, 0, MAXSLNS - 1, f->fb->mt.fb);                 /* clear the bar row */
- e_pr_str(AI_FLASH_COL, MAXSLNS - 1, buf, f->fb->ms.fb, -1, -1, f->fb->ms.fb, f->fb->mt.fb);
- e_refresh();
- g_ai_flash_active = 1;
+ if (n > AI_FLASH_MSG_MAX - 1) n = AI_FLASH_MSG_MAX - 1;
+ memcpy(g_ai_flash_ask.msg, msg, (size_t)n); g_ai_flash_ask.msg[n] = '\0';
+ g_ai_flash_ask.f = f;
+ g_ai_flash_ask.cn = f->ed;
+ g_ai_flash_ask.ask = 1;
+ /* From the user's key it is drawn now; from a callback under a box it waits
+    for the box, and the newest words are the ones shown. */
+ wpe_paint_show(ai_flash_draw, NULL, AI_FLASH_WHAT);
 }
 
 /**
@@ -19716,9 +19774,15 @@ void wpe_ai_flash(FENSTER *f, const char *msg)
  */
 int wpe_ai_flash_clear(FENSTER *f)
 {
+ g_ai_flash_ask.ask = 0;             /* a flash still waiting for its box is never shown */
  if (!g_ai_flash_active) return 0;
  g_ai_flash_active = 0;
- if (f && f->fb) { e_pr_uul(f->fb); e_refresh(); }             /* redraw the key hints */
+ if (f && f->fb) {
+  g_ai_flash_clear_ask.f = f;
+  g_ai_flash_clear_ask.cn = f->ed;
+  g_ai_flash_clear_ask.ask = 1;
+  wpe_paint_show(ai_flash_clear_draw, NULL, AI_FLASH_WHAT);   /* redraw the key hints */
+ }
  return 1;
 }
 

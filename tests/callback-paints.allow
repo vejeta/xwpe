@@ -82,10 +82,6 @@ site|we_ai_ui.c|ai_scroll_line_into_view|e_zlsplt|1|M4|reached from ai_ask_box_r
 site|we_ai_ui.c|ai_wait_box_body_paint|e_pr_str|1|M4|reached from ai_agent_finish
 site|we_ai_ui.c|e_ai_complete|e_switch_window|1|M4|reached from ai_launch_complete
 site|we_ai_ui.c|wpe_ai_box_ask|e_close_view|1|M4|reached from ai_plan_finish
-site|we_ai_ui.c|wpe_ai_flash_clear|e_pr_uul|1|M4|reached from ai_conv_on_reply
-site|we_ai_ui.c|wpe_ai_flash_clear|e_refresh|1|M4|reached from ai_conv_on_reply
-site|we_ai_ui.c|wpe_ai_flash|e_pr_str|1|M4|reached from ai_edit_launch
-site|we_ai_ui.c|wpe_ai_flash|e_refresh|1|M4|reached from ai_edit_launch
 site|we_ai_ui.c|wpe_ai_wait_box_close|e_close_view|1|M4|reached from ai_agent_finish
 site|we_ai_ui.c|wpe_ai_wait_box_say|e_refresh|1|M4|reached from ai_agent_finish
 site|we_closed.c|wpe_closed_reason_over|e_pr_uul|1|M5|reached from ai_complete_fd_cb
