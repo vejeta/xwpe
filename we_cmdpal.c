@@ -1308,9 +1308,7 @@ static int keycodes_is_key(int c)
 {
  if (c <= 0)
   return(0);
- return(c != WPE_RESIZE && c != WPE_SCROLL_UP && c != WPE_SCROLL_DOWN &&
-        c != WPE_PASTE_BEG && c != WPE_PASTE_END && c != WPE_TOP_CHANGED &&
-        c != WPE_KEYS_KEPT);
+ return(!wpe_key_is_notice(c));
 }
 
 /**
