@@ -592,7 +592,11 @@ def test_the_help_key_for_the_other_kind_from_inside_help(tmp_path, order):
     os.makedirs(infodir)
     write_text(os.path.join(infodir, "xwpe.info"),
                info_top_node(INFO_NODE_MARKER))
-    write_text(os.path.join(workdir, "xwperc"),
+    # The info folder is the user's own setting: a start folder's xwperc may
+    # not set it, so it stands in his own file (the session's HOME is the workdir).
+    own = os.path.join(workdir, ".config", "xwpe")
+    os.makedirs(own)
+    write_text(os.path.join(own, "xwperc"),
                "[General]\nInfoDir : %s\n" % infodir)
     env = sanitizer_env(workdir)
     with WpeSession(workdir, SOURCE, filename="t.c", env_extra=env,
