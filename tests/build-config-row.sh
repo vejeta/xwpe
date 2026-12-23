@@ -19,6 +19,11 @@
 #                with-x=yes xft=no cairo=yes pango=yes with-wayland=yes
 #   ai-no-host   --enable-ai --with-wayland
 #                enable-ai=yes enable-ai-agent-host=no
+#   fortified    --enable-ai --enable-ai-agent-host --with-wayland, built with
+#                _FORTIFY_SOURCE as Ubuntu's compiler and the distributions'
+#                packages build it: the C library then marks the calls whose
+#                answer may not be ignored, and one that is ends the build
+#                enable-ai=yes enable-ai-agent-host=yes
 #
 # The copy is the files git tracks in DIR, with the content they have now, so
 # edits that are not committed yet are what is built.  Untracked files are not
@@ -44,6 +49,7 @@ row_switches() {
     x11-core)    echo "--without-xft --without-cairo --without-wayland" ;;
     x11-core-wl) echo "--without-xft --with-wayland" ;;
     ai-no-host)  echo "--enable-ai --with-wayland" ;;
+    fortified)   echo "--enable-ai --enable-ai-agent-host --with-wayland CPPFLAGS=-D_FORTIFY_SOURCE=2" ;;
   esac
 }
 
@@ -53,10 +59,11 @@ row_expect() {
     x11-core)    echo "with-x=yes xft=no cairo=no pango=no with-wayland=no" ;;
     x11-core-wl) echo "with-x=yes xft=no cairo=yes pango=yes with-wayland=yes" ;;
     ai-no-host)  echo "enable-ai=yes enable-ai-agent-host=no" ;;
+    fortified)   echo "enable-ai=yes enable-ai-agent-host=yes" ;;
   esac
 }
 
-ALL_ROWS="x11-core x11-core-wl ai-no-host"
+ALL_ROWS="x11-core x11-core-wl ai-no-host fortified"
 
 while [ $# -gt 0 ]; do
   case $1 in
