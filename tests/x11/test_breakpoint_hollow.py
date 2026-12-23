@@ -69,7 +69,8 @@ def _make_tick_prog(gate):
     )
 
 
-CURSOR_LINE = 6                 # fopen(...) inside the ticker's body
+CURSOR_TEXT = "f = fopen"       # the fopen inside the ticker's body (line 6 of
+                                # the file; the exit's `g = fopen` is not it)
 
 
 def _count(img, rgb):
@@ -95,9 +96,13 @@ def _ticks_move(xwpe):
     return before is not None and after is not None and after != before
 
 
-def _go_to_line(xwpe, line):
-    xwpe.menu("s", "g", delay=0.6)
-    xwpe.type(str(line), delay=0.4)
+def _find(xwpe, text):
+    """Search > Find: put the cursor on the first place @text is.  The row
+    stands on the line of the file by what the line says: the gate's line is
+    long (it holds the gate's folder), so it wraps over screen rows, and a
+    line number counted in screen rows would land on the wrong line."""
+    xwpe.menu("s", "f", delay=0.6)
+    xwpe.type(text, delay=0.4)
     xwpe.key("Return", delay=0.6)
 
 
@@ -115,7 +120,7 @@ def test_a_breakpoint_set_while_running_stops_the_program_there(xwpe):
     wait_for(lambda: _ticks_move(xwpe),
              "the program to run under gdb and write its counter",
              RUN_TIMEOUT_S)
-    _go_to_line(xwpe, CURSOR_LINE)
+    _find(xwpe, CURSOR_TEXT)
     xwpe.key("ctrl+g", "b", delay=1.0)
     wait_for(lambda: not _ticks_move(xwpe),
              "the breakpoint set while running to stop the program",
