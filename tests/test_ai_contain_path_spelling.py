@@ -11,11 +11,11 @@ program reached by its real name.
 """
 import os
 import shutil
-import subprocess
 import tempfile
 
 import pytest
 
+import gui_owner
 from build_config import requires
 from host_tools import needs
 from wpe_driver import WpeSession
@@ -162,16 +162,16 @@ def test_path_entries_that_lead_to_one_folder_run_what_the_shell_finds(tmp_path,
                "other-then-pair": [other, one, two],
                "dotdot-and-link": [str(lk / "bin" / ".." / "real"), str(lk / "bin")]}[shape]
     path = ":".join(entries)
-    shell = subprocess.run(["sh", "-c", TOOL], capture_output=True, text=True, timeout=30,
-                                    env={"PATH": path + ":/usr/bin:/bin"})
+    shell = gui_owner.run_tool(["sh", "-c", TOOL], 30, extra_env={"PATH": path + ":/usr/bin:/bin"})
+    found = shell.stdout.decode() if isinstance(shell.stdout, bytes) else shell.stdout
     out = tmp_path / "ran.txt"
     env = _agent_env(tmp_path, "TOOL run_command (%s; echo rc=$?) > %s@@TURN@@DONE ran" % (TOOL, out),
                      PATH=_path_with(path))
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _run_agent(s, "run it")
         assert _wait_text(s, out, "rc="), _read(tmp_path / "ai.trace")[-600:]
-    assert shell.stdout.strip() and shell.stdout.strip() in _read(out) and "rc=0" in _read(out), \
-        "the shell finds %r, the sandbox ran: %r" % (shell.stdout, _read(out))
+    assert found.strip() and found.strip() in _read(out) and "rc=0" in _read(out), \
+        "the shell finds %r, the sandbox ran: %r" % (found, _read(out))
 
 
 # @scenario SC-ai-contain-path-spelling-kernel
