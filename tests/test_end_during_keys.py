@@ -40,6 +40,33 @@ def _typed_fast(tmp_path, sig):
         assert code == -sig, code
 
 
+PASTE_START = b"\033[200~"
+PASTE_CUT_SAYS = b"A paste was still arriving"
+
+
+def _ended_with(tmp_path, data):
+    """Send @data to a slow editor, end it with SIGHUP and return what it printed."""
+    with WpeSession(str(tmp_path), "", env_extra={"XWPE_TEST_FAULT": "key-slow:%d" % KEY_MS}) as w:
+        os.write(w.input_fd, data)
+        os.kill(w.proc.pid, signal.SIGHUP)
+        assert wait_for_exit(w, SERVED_S) is not None, "the editor did not end"
+        return bytes(w.raw)
+
+
+# @scenario SC-editor-end-116
+def test_an_end_that_cuts_a_paste_says_so(tmp_path):
+    """A paste whose end never arrived (the rest is still on its way) is cut by the end: the line
+    the end prints says that its rest was not kept."""
+    printed = _ended_with(tmp_path, PASTE_START + (LETTER * KEYS).encode())
+    assert PASTE_CUT_SAYS in printed, printed[-300:]
+
+
+# @scenario SC-editor-end-117
+def test_an_end_that_cuts_typing_says_nothing_of_a_paste(tmp_path):
+    printed = _ended_with(tmp_path, (LETTER * KEYS).encode())
+    assert PASTE_CUT_SAYS not in printed, printed[-300:]
+
+
 # @scenario SC-editor-end-108
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP])
 def test_the_end_comes_before_the_keys_that_wait(tmp_path, sig):

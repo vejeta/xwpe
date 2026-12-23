@@ -67,6 +67,7 @@ static void chk_lacks(const char *what, const char *got, const char *not_want)
 void (*WpeMouseChangeShape)(WpeMouseShape s) = NULL;
 void (*WpeMouseRestoreShape)(void) = NULL;
 int e_emergency_save_running(void) { return(0); }
+int wpe_child_process_exists(long long pid) { (void)pid; return(0); }
 void e_status_say_until_key(FENSTER *f, const char *t) { (void)f; (void)t; }
 void e_switch_window(int num, FENSTER *f) { (void)num; (void)f; }
 int e_message(int sw, char *s, FENSTER *f) { (void)sw; (void)s; (void)f; return('Y'); }

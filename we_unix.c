@@ -1328,6 +1328,8 @@ static struct {
 } e_esv_result[MAXEDT + 1];
 static int e_esv_results = 0;
 static int e_esv_started = 0;
+extern int g_bracketed_paste;       /* we_term.c: a terminal paste is streaming, as the decoder sees it */
+static int e_end_cut_paste = 0;     /* the end came while a paste was still arriving */
 static int e_esv_running = 0;
 
 /**
@@ -1561,6 +1563,8 @@ static void e_err_save_report(void)
 {
  int i;
 
+ if (e_end_cut_paste)
+  printf("A paste was still arriving: its rest was not kept.\n");
  for (i = 0; i < e_esv_results; i++)
  {
   /* The name of a copy a Save took away again (it ended whole after the end was asked for) is
@@ -1772,6 +1776,8 @@ void wpe_end_serve(void)
 
  if (sig == WPE_END_NONE || e_exit_started)
   return;
+ if (g_bracketed_paste)
+  e_end_cut_paste = 1;              /* a terminal paste is still arriving: the rest is dropped */
  wpe_end_deadline_cancel();         /* the loop took it: the save may take its time */
  wpe_end_run(sig);
 }

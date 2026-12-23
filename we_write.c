@@ -30,6 +30,7 @@
 #include "edit.h"
 #include "we_ai_ownnames.h"
 #include "we_buffer.h"
+#include "we_child.h"
 #include "we_fmt.h"
 #include "we_lineend.h"
 #include "we_path.h"
@@ -3968,7 +3969,7 @@ int wpe_write_cut_save_take(char *file, size_t file_n, char *copy, size_t copy_n
   pid = strtol(de->d_name, &end, 10);
   if (end == de->d_name || *end != '\0' || pid <= 0 || pid == (long)getpid())
    continue;
-  if (kill((pid_t)pid, 0) == 0 || errno == EPERM)
+  if (wpe_child_process_exists(pid))
    continue;                                  /* its editor runs: that Save is not cut */
   if (wpe_path_join(path, sizeof path, d.path, de->d_name) != 0)
    continue;
