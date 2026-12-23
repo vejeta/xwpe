@@ -1,0 +1,96 @@
+"""A git that dies at a step of the commit never leaves the user's index staged.
+
+The review's commit is one shell line (we_ai_ws.c, WS_COMMIT_FMT) that writes the listed files into the
+user's real index and then moves the branch.  Whatever happens to git or to the line between the two (git
+answers 127, git is killed, the shell is killed, the disk is full), the user must find HEAD where it was and
+an index that holds what HEAD holds: a commit that was not made leaves nothing staged.
+
+The git of the row is a stand-in first on PATH that runs the real one, except at the named step of the line
+in the user's real repository, where it exits 127 or kills the shell that runs the line.
+"""
+import os
+import subprocess
+
+import pytest
+
+import host_git
+from build_config import requires
+from host_tools import needs
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace
+from gui_owner import REVIEW_SETTLED
+from test_ai_changeset import ORIG, T_NEW, _git_repo
+
+pytestmark = [
+    requires("enable-ai"),
+    needs("git", "fact:namespaces"),
+]
+
+STUB = """#!/bin/sh
+# The real git, except at one step of the commit line in the user's own repository.
+case "$GIT_DIR" in
+  "%(gitdir)s")
+    for a in "$@"; do
+      if [ "$a" = "%(marker)s" ]; then
+        case "%(how)s" in
+          exit127) echo "git: died" >&2; exit 127 ;;
+          kill) kill -9 $PPID; exit 137 ;;
+          after-kill) /usr/bin/git "$@"; kill -9 $PPID; exit 137 ;;
+        esac
+      fi
+    done ;;
+esac
+exec /usr/bin/git "$@"
+"""
+
+# (id, the argument that names the step, how the git dies there)
+STEPS = [
+    ("index-info-127", "--index-info", "exit127"),
+    ("index-info-killed", "--index-info", "kill"),
+    ("index-written-then-killed", "--index-info", "after-kill"),
+    ("ref-127", "HEAD", "exit127"),
+    ("ref-killed", "HEAD", "kill"),
+]
+
+
+def _index_and_head(tmp_path):
+    """What a user sees of the repository: HEAD, and the staged changes (index against HEAD)."""
+    def out(*args):
+        return host_git.run(list(args), cwd=tmp_path, check=True, stdout=subprocess.PIPE, text=True).stdout
+    return out("rev-parse", "HEAD").strip(), out("diff", "--cached", "--name-status")
+
+
+@pytest.mark.parametrize("step", STEPS, ids=[s[0] for s in STEPS])
+def test_a_git_that_dies_in_the_commit_line_leaves_head_and_the_index_as_they_were(tmp_path, step):
+    _name, marker, how = step
+    _git_repo(tmp_path)
+    head_before, staged_before = _index_and_head(tmp_path)
+    assert staged_before == "", staged_before
+    gbin = tmp_path.parent / (tmp_path.name + ".gbin")
+    gbin.mkdir()
+    stub = gbin / "git"
+    stub.write_text(STUB % {"gitdir": str(tmp_path / ".git"), "marker": marker, "how": how})
+    stub.chmod(0o755)
+    trace = tmp_path.parent / (tmp_path.name + ".trace")
+    state = tmp_path.parent / (tmp_path.name + ".state")
+    reply = "TOOL write_file %s\n%s@@END@@TURN@@DONE rewrote it" % (tmp_path / "t.c", T_NEW)
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
+           "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(state),
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+           "XWPE_AI_CONTAIN_READ": str(gbin),
+           "PATH": str(gbin) + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("rewrite it")
+        s.key("\r", delay=1.0)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
+        s.key("c", delay=0.8)
+        s.key("\r", delay=1.0)
+        assert wait_trace(s, trace, "changeset not committed", 60), open(str(trace)).read()[-800:]
+        alive = s.alive()
+    head_after, staged_after = _index_and_head(tmp_path)
+    assert head_after == head_before, "the branch moved though the commit line died"
+    assert staged_after == "", "the commit line died and left the user's index staged:\n" + staged_after
+    assert not os.path.exists(tmp_path / ".git" / "index.lock"), "the commit line left index.lock behind"
+    assert alive, "a commit line that died ended the editor"
