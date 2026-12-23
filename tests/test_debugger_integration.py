@@ -7368,6 +7368,36 @@ def test_run_under_scala_saves_the_window_first(tmp_path):
         _runs_with_unsaved_text(w, tmp_path, "p.scala", 3)
 
 
+# Debug > Quit while Run builds the program for the session ends the build as
+# Esc does, and the session never starts: a compiler that takes three seconds
+# (tests/stubs/slowbuild) leaves the time to press it.
+SLOW_BUILD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "stubs", "slowbuild")
+QUIT_DURING_BUILD = [("ctrl-g-q", (CTRL_G, "q")), ("ctrl-f2", ("\x1b[1;5Q",))]
+
+
+# @scenario SC-debug-17
+@pytest.mark.parametrize("keys", [k for _, k in QUIT_DURING_BUILD],
+                         ids=[n for n, _ in QUIT_DURING_BUILD])
+def test_quit_while_run_builds_the_program_cancels_the_session(tmp_path, keys):
+    _need("gcc", "gdb")
+    env = {"PATH": SLOW_BUILD_DIR + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), GOTO_C, filename="p.c", wait=1.5,
+                    env_extra=env) as w:
+        _go_to_line(w, C_SQ_LINE)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=0.3)
+        w.key(*keys, delay=0.3)
+        assert _wait_for(w, lambda: "cancelled" in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "Quit should end the build and say so:\n%s" % _screen(w)
+        w._drain(SETTLE_AFTER_QUIT_S)
+        # with the cancel: we_cancel.c e_cancel_debug_start
+        assert _mark_line(w) is None and "No debug session" not in _screen(w), \
+            "no session may start after Quit (mark on %s):\n%s" \
+            % (_mark_line(w), _screen(w))
+
+
 # gdb's own word for a breakpoint set at a stop ("Breakpoint 2 at 0x...:
 # file main.rs, line 7.") is the adapter's, never the program's output: it is
 # not written to Messages, which stays closed as it was.

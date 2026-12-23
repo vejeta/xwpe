@@ -13104,6 +13104,18 @@ static void e_d_after_build(FENSTER *f, int result, void *data)
 }
 
 /**
+ * e_d_build_starts_session - Does the build that runs lead to a debug
+ * session?  True while a debugger command waits for its build.
+ *
+ * What the user gets: Debug > Quit while Run builds the program for the
+ * session ends the build, as Esc does, and no session starts after it.
+ */
+int e_d_build_starts_session(void)
+{
+ return(e_d_resume_cmd != NULL);
+}
+
+/**
  * e_d_build_first - Start the build the debugger needs, and wait for it.
  * @f: the source window.
  * Return: E_D_BUILDING; the debugger starts from e_d_after_build.

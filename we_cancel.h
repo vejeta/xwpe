@@ -49,9 +49,10 @@ typedef struct
     reached from any window. */
  int       (*in_front)(const struct FNST *top);
  void      (*cancel)(struct FNST *top);
- /* Debug > Quit ends it too: a start of the debugger that waits (the
-    debugger's, scala-cli's, the build server's, the compile's). */
- int         debug_start;
+ /* Debug > Quit ends it too when this says it is part of the start of a
+    debug session that waits (the debugger's, scala-cli's, the build
+    server's, the compile's, the build the session waits for), or NULL. */
+ int       (*debug_start)(void);
 } WpeCancelClaim;
 
 /* End whatever debugger start waits, as Esc does; Debug > Quit and its keys

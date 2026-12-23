@@ -128,6 +128,27 @@ static void e_cancel_assistant_turn(FENSTER *top)
 }
 #endif
 
+/**
+ * e_cancel_always - The claim is always part of a debug start.
+ */
+static int e_cancel_always(void)
+{
+ return(1);
+}
+
+/**
+ * e_cancel_build_is_for_session - Does the build that runs lead to a debug
+ * session?  A build the debugger asked for does; F9 and Alt-C do not.
+ */
+static int e_cancel_build_is_for_session(void)
+{
+#ifdef DEBUGGER
+ return(e_d_build_starts_session());
+#else
+ return(0);
+#endif
+}
+
 /* The claims, in the order one key walks them.  A row sits under the guard
    of the module that owns the activity, so a build without a feature has no
    claim it could not answer.  The fields say what the user sees: what names
@@ -137,22 +158,23 @@ static void e_cancel_assistant_turn(FENSTER *top)
 static const WpeCancelClaim wpe_cancel_claims[] = {
 #ifdef PROG
  { "the build", WPE_CANCEL_ESC, 0, 0,
-   e_build_busy, e_build_ending, e_messages_window_on_top, e_cancel_build },
+   e_build_busy, e_build_ending, e_messages_window_on_top, e_cancel_build,
+   e_cancel_build_is_for_session },
 #endif
 #ifdef DEBUGGER
  { "the debugger start", WPE_CANCEL_ESC, 0, 0,
    e_d_start_busy, e_d_start_ending, e_messages_window_on_top,
-   e_cancel_debugger_start, 1 },
+   e_cancel_debugger_start, e_cancel_always },
  { "scala-cli setup", WPE_CANCEL_ESC, 0, 0,
    e_scala_setup_busy_any, NULL, e_messages_window_on_top,
-   e_cancel_scala_setup, 1 },
+   e_cancel_scala_setup, e_cancel_always },
  { "the build server", WPE_CANCEL_ESC, 1, 0,
-   e_d_bsp_busy, NULL, NULL, e_cancel_build_server, 1 },
+   e_d_bsp_busy, NULL, NULL, e_cancel_build_server, e_cancel_always },
  { "the language server", WPE_CANCEL_ESC, 1, 0,
    e_lsp_answer_busy, NULL, NULL, e_cancel_language_server },
  { "the compile for debug", WPE_CANCEL_ESC, 0, 0,
    e_d_compile_busy, NULL, e_messages_window_on_top,
-   e_cancel_compile_for_debug, 1 },
+   e_cancel_compile_for_debug, e_cancel_always },
  { "the debugger's answer", WPE_CANCEL_ESC | WPE_CANCEL_CTRL_C, 1, 0,
    e_d_answer_busy, NULL, NULL, e_cancel_debugger_answer },
 #endif
@@ -186,7 +208,7 @@ int e_cancel_debug_start(FENSTER *top)
  {
   const WpeCancelClaim *c = &wpe_cancel_claims[i];
 
-  if (!c->debug_start || !c->busy())
+  if (!c->debug_start || !c->debug_start() || !c->busy())
    continue;
   if (c->ending && c->ending())
    return(1);

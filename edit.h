@@ -1563,6 +1563,7 @@ int e_start_debug(FENSTER *f);
 int e_run_debug(FENSTER *f);
 int e_d_start_busy(void);
 int e_d_start_cancel(void);
+int e_d_build_starts_session(void);
 /* Is the start's end already on its way (Esc asked for it, the debugger not
    gone yet), and did the debugger answer behind a box so that the session's
    start waits for the key loop?  Both are asked by the key's owner
