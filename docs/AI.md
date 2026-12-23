@@ -1676,7 +1676,9 @@ project that leads out counts as outside) and judges where a path really lands:
   [--mask PATH]... [--net off|open] [--env NAME=VALUE]... [--report] -- PROGRAM
   [ARGUMENT...]`. The workspace is where the command starts and what it may
   write; `--rw` and `--ro` show more folders, `--mask` hides a file or folder
-  last, `--env` gives one variable (never `LD_*`, `DYLD_*`, `BASH_ENV`, `ENV`,
+  last, `--env` gives one variable (never what the loader or the C library reads to
+  load code: `LD_*`, `GLIBC_*` such as `GLIBC_TUNABLES`, `DYLD_*`, `GCONV_PATH`,
+  `LOCPATH`, `NLSPATH`; nor `BASH_ENV`, `ENV`,
   `PATH`, `HOME`, `TMPDIR`, `TERM`, a cache folder the sandbox sets, or any
   `GIT_*` variable but the author and committer name, email and date; the
   refusal names the variable, and a git variable is set inside the command

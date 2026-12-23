@@ -120,6 +120,33 @@ def test_a_variable_the_sandbox_sets_for_git_cannot_be_given_and_a_plain_one_can
     assert author.stdout == "[someone]\n", author.stderr
 
 
+LOADS_CODE = ["GLIBC_TUNABLES=glibc.malloc.check=3", "GCONV_PATH=/tmp/x", "LD_DEBUG=all", "LD_BIND_NOW=1",
+              "LOCPATH=/tmp/x", "NLSPATH=/tmp/x", "BASH_ENV=/tmp/x", "ENV=/tmp/x", "DYLD_INSERT_LIBRARIES=/x.dylib"]
+
+
+# @scenario SC-ai-contain-face-env-loader
+def test_what_the_loader_and_the_c_library_read_to_load_code_never_reaches_the_command(face, workspace):
+    """The environment is built from nothing: the caller's own names of this class are not in it, listed or not."""
+    caller = dict(item.split("=", 1) for item in LOADS_CODE)
+    names = [item.split("=", 1)[0] for item in LOADS_CODE]
+    listed = dict(caller, XWPE_AI_CONTAIN_ENV=",".join(names))
+    for env in (caller, listed):
+        done = face(["--workspace", str(workspace), "--", "/usr/bin/env"], env=env)
+        assert done.returncode == 0, done.stderr
+        got = {line.split("=", 1)[0] for line in done.stdout.splitlines()}
+        assert not got & set(names), "reached the command: %s" % sorted(got & set(names))
+
+
+# @scenario SC-ai-contain-face-env-loader
+@pytest.mark.parametrize("given", LOADS_CODE)
+def test_a_lane_may_not_give_a_name_the_loader_or_the_c_library_reads_to_load_code(face, workspace, given):
+    ran = workspace / "ran"
+    refused = face(["--workspace", str(workspace), "--env", given, "--", "/usr/bin/touch", str(ran)])
+    assert refused.returncode == EXIT_USAGE, (given, refused.stderr)
+    assert "--env " + given.split("=")[0] in refused.stderr and "cannot be given" in refused.stderr, refused.stderr
+    assert not ran.exists()
+
+
 # @scenario SC-ai-contain-face-env
 def test_a_name_the_user_keeps_and_the_sandbox_sets_reaches_the_command_once(face, workspace):
     base = ["--workspace", str(workspace)]
@@ -697,6 +724,40 @@ def test_the_proof_run_judges_each_check_as_it_was_asked(workspace, tmp_path):
         assert refused.returncode == 2 and not re.search(r"^proof: \d+ checks", refused.stdout, re.M), words
 
 
+OTHER_FILTER = """
+import ctypes, os, sys
+class F(ctypes.Structure):
+    _fields_ = [("code", ctypes.c_ushort), ("jt", ctypes.c_ubyte), ("jf", ctypes.c_ubyte), ("k", ctypes.c_uint)]
+class P(ctypes.Structure):
+    _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.POINTER(F))]
+libc = ctypes.CDLL(None, use_errno=True)
+allow = (F * 1)(F(0x06, 0, 0, 0x7fff0000))
+prog = P(1, allow)
+assert libc.prctl(38, 1, 0, 0, 0) == 0
+assert libc.prctl(22, 2, ctypes.byref(prog)) == 0
+os.execv(sys.executable, [sys.executable, "-I", sys.argv[1], "contained"])
+"""
+
+
+# @scenario SC-ai-contain-face-probe-ours
+def test_a_filter_that_is_not_the_helpers_does_not_read_as_held(workspace):
+    """A container's own filter (here one that allows everything) plus no_new_privs is a filter, but not the
+    helper's: the probe asks the one thing only the helper's filter does."""
+    other = subprocess.run([sys.executable, "-I", "-c", OTHER_FILTER, str(workspace / "contain_probe.py")],
+                           capture_output=True, text=True, timeout=RUN_TIMEOUT_S)
+    assert "contained self:" in other.stdout, other.stdout + other.stderr
+    if "ours=unknown" in other.stdout:
+        pytest.skip("this system has no x32 table to tell the helper's filter by")
+    assert "contained self: loose" in other.stdout and "ours=no" in other.stdout, other.stdout
+
+
+# @scenario SC-ai-contain-face-probe-ours
+@needs("fact:namespaces")
+def test_the_helpers_own_filter_reads_as_held(face, workspace):
+    held = face(["--workspace", str(workspace), "--", *probe_argv(workspace, "contained")])
+    assert "contained self: held" in held.stdout and "ours=no" not in held.stdout, held.stdout + held.stderr
+
+
 # @scenario SC-ai-contain-face-signal
 @needs("fact:namespaces")
 def test_a_stop_asked_of_the_lane_ends_the_command_and_reports_how(face, workspace):
@@ -905,6 +966,26 @@ def test_a_path_link_into_a_folder_listed_writable_leaves_it_writable(face, work
 def test_a_mask_above_the_workspace_is_refused(face, workspace):
     ran = workspace / "ran"
     done = face(["--workspace", str(workspace), "--mask", str(workspace.parent), "--", "/usr/bin/touch", str(ran)])
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert "--mask" in done.stderr and "workspace" in done.stderr, done.stderr
+    assert not ran.exists()
+
+
+# @scenario SC-ai-contain-face-mask-above-workspace
+@needs("fact:namespaces")
+@pytest.mark.parametrize("shape", ["the-workspace-itself", "above-through-a-link", "workspace-through-a-link"])
+def test_a_mask_that_holds_the_workspace_is_refused_however_it_is_spelt(face, workspace, tmp_path, shape):
+    """The refusal reads real paths: the workspace itself, a folder above it named through a link, and a
+    workspace named through a link under a mask of its real parent are all the same hold."""
+    link = tmp_path / "linked"
+    if shape == "above-through-a-link":
+        link.symlink_to(workspace.parent)
+    if shape == "workspace-through-a-link":
+        link.symlink_to(workspace)
+    mask, space = {"the-workspace-itself": (workspace, workspace), "above-through-a-link": (link, workspace),
+                   "workspace-through-a-link": (workspace.parent, link)}[shape]
+    ran = workspace / "ran"
+    done = face(["--workspace", str(space), "--mask", str(mask), "--", "/usr/bin/touch", str(ran)])
     assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
     assert "--mask" in done.stderr and "workspace" in done.stderr, done.stderr
     assert not ran.exists()

@@ -2696,6 +2696,13 @@ Changes
   itself and are not shown as folders of your own.  A real folder under
   /dev/shm is shown as any other, and so is a link to one.
 
+* The names the dynamic loader and the C library read to load code
+  (LD_*, GLIBC_* such as GLIBC_TUNABLES, DYLD_*, GCONV_PATH, LOCPATH,
+  NLSPATH) never reach a command, even when your AIContainEnv or AIHostEnv
+  list names them, and xwpe-contain refuses them in --env: one test by
+  class, not a list of names.  A name the sandbox sets is never listed
+  twice in a command's environment.
+
 * The folders a --swap shows and the files a --discard hides are checked
   at the start as --rw folders are: one swapped for a link between the
   check and the start refuses the start.

@@ -267,6 +267,22 @@ def test_h_pre_commit_finds_its_installed_tools(tmp_path):
     assert _show(ws, tmp_path, "HEAD:t.c") == "int x;\n"
 
 
+# @scenario SC-ai-contain-d185-h-cache-found
+def test_h_pre_commit_home_reaches_the_hook_once_when_the_user_lists_it_too(tmp_path):
+    """The user's list names the variable the sandbox also sets for the manager: one entry reaches the hook (a
+    program takes the first of two and a shell the last), and it is the sandbox's."""
+    ws = tmp_path / "ws"
+    cache = tmp_path / "caches" / "pcache"
+    cache.mkdir(parents=True)
+    _hooks(ws, {"pre-commit": "#!/bin/sh\necho COUNT $(env | grep -c '^PRE_COMMIT_HOME=')\n"
+                              "echo VALUE $(env | grep '^PRE_COMMIT_HOME=' | head -n 1)\n"})
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, more={"PRE_COMMIT_HOME": str(cache),
+                                                        "XWPE_AI_CONTAIN_ENV": "PRE_COMMIT_HOME"})
+    flat = _flat(shown)
+    assert "COUNT 1" in flat, shown
+    assert "VALUE PRE_COMMIT_HOME=%s" % str(cache)[:40] in flat, shown
+
+
 # @scenario SC-ai-contain-d185-h-cache-readonly
 def test_h_pre_commit_writes_nothing_into_the_real_cache(tmp_path):
     ws, cache = _cache_repo(tmp_path)

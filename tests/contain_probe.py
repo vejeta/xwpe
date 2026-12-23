@@ -194,16 +194,40 @@ def status_value(name):
     return ""
 
 
+X32_BIT = 0x40000000       # the bit of a system call number of the x32 table, which the helper's filter kills
+GETPID_X86_64 = 39
+
+
+def our_filter_kills_x32():
+    """Does a call numbered by the x32 table end this process?  The helper's filter kills it (the answer
+    of no other filter: a container's own lets it pass, and a kernel with no filter says ENOSYS), so
+    only the helper's filter says yes.  None where the system has no x32 table to try.  The call is
+    made in a child, which the filter ends."""
+    import ctypes
+    import platform
+    import signal
+    if platform.machine() != "x86_64":
+        return None
+    child = os.fork()
+    if child == 0:
+        ctypes.CDLL(None).syscall(GETPID_X86_64 | X32_BIT)
+        os._exit(0)
+    _, status = os.waitpid(child, 0)
+    return os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGSYS
+
+
 def probe_contained():
-    """Say whether this process can never gain privileges and has a system call
-    filter: what the helper puts on the command it starts.  Read from the
-    system, never from the environment."""
+    """Say whether this process can never gain privileges and has the helper's system call filter, not
+    another: what the helper puts on the command it starts.  Read from the system, never from the
+    environment; where the system has an x32 table, the filter must be the one that kills it."""
     try:
         nnp, seccomp = status_value("NoNewPrivs"), status_value("Seccomp")
     except OSError as exc:
         return say("contained", "self", LOOSE, exc.strerror or "")
-    answer = HELD if nnp == "1" and seccomp == SECCOMP_FILTER_MODE else LOOSE
-    return say("contained", "self", answer, "nonewprivs=%s seccomp=%s" % (nnp or "?", seccomp or "?"))
+    ours = our_filter_kills_x32() if nnp == "1" and seccomp == SECCOMP_FILTER_MODE else False
+    answer = HELD if ours is not False and nnp == "1" and seccomp == SECCOMP_FILTER_MODE else LOOSE
+    return say("contained", "self", answer, "nonewprivs=%s seccomp=%s ours=%s" % (
+        nnp or "?", seccomp or "?", {True: "yes", False: "no", None: "unknown"}[ours]))
 
 
 DENY, ALLOW, CONTAINED = "--deny", "--allow", "--contained"

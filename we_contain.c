@@ -249,10 +249,16 @@ static const char *const contain_toolchain_names[] = {
  "PKG_CONFIG_PATH", "SDKMAN_DIR", "NVM_DIR", NULL
 };
 
-/* Never given to any program of any profile, whatever a list says: they make
-   the loader or the shell run code the user did not choose. */
-static const char *const contain_injection_names[] = {
- "LD_PRELOAD", "LD_AUDIT", "BASH_ENV", "ENV", NULL
+/* Never given to any program of any profile, whatever a list says: the class of what makes the dynamic
+   loader, the C library or a shell run code, or open files, that the user did not choose.  It is the class
+   glibc itself ignores in a set-user-ID program (its unsafe-variable list), reduced to what loads code or
+   files by name: the loader's whole families (LD_*, GLIBC_* such as GLIBC_TUNABLES, DYLD_* on macOS) and the
+   names the library reads for modules, locales and message catalogs; and the shells' start-up files. */
+static const char *const contain_loader_prefixes[] = {
+ "LD_", "GLIBC_", "DYLD_", NULL
+};
+static const char *const contain_loader_names[] = {
+ "GCONV_PATH", "LOCPATH", "NLSPATH", "BASH_ENV", "ENV", NULL
 };
 
 /* The variables that choose which config files the user's git reads: a git
@@ -658,6 +664,18 @@ static int contain_has_prefix_in(const char *const *list, const char *name)
 }
 
 /**
+ * contain_name_loads_code - Is @name of the class the loader, the C library or a shell reads to load code?
+ * @name: an environment name.  Return: 1 for the loader's families and the names of contain_loader_names.
+ *
+ * What the user gets: one test, by class, for every way a name can enter (the user's lists, a lane's --env,
+ * the test seam): a new LD_ or GLIBC_ variable of a later release is refused without a new line here.
+ */
+static int contain_name_loads_code(const char *name)
+{
+ return contain_has_prefix_in(contain_loader_prefixes, name) || contain_in_array(contain_loader_names, name);
+}
+
+/**
  * contain_name_of - The name of an environment entry.
  * @entry: "NAME=value"; @name: receives NAME.
  * Return: 1, or 0 when the entry has no '=' or its name does not fit.
@@ -809,10 +827,10 @@ static int contain_keeps(const WpeContainProfile *p, const char *name)
  const char *keep = contain_names_in_force(WPE_CONTAIN_ENV_KEEP, contain_keep_names);
  const char *host = contain_names_in_force(WPE_CONTAIN_ENV_HOST, contain_host_names);
 
- if (contain_in_array(contain_injection_names, name))
-  return 0;
  if (strcmp(name, CONTAIN_LOADER_PATH) == 0)
-  return contain_names_loader_path(p);
+  return contain_names_loader_path(p);       /* the one name of the class a private toolchain can need */
+ if (contain_name_loads_code(name))
+  return 0;
  if (p->facts && contain_in_array(contain_facts_names, name))
   return 1;
  if (contain_is_engine_login(p, name))
@@ -9841,19 +9859,26 @@ static int contain_env_add_repo(char **vec, size_t *n, const char *workspace)
 }
 
 /**
- * contain_plan_env_add - Add one entry to the environment of a plan that is made.
- * @plan: the plan, its vector made; @entry: the text, copied.  Return: 0, or -1 out of memory.
+ * contain_plan_env_add - Give the plan's command one variable, once.
+ * @plan: the plan, its vector made; @entry: "NAME=VALUE", copied.
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a name the environment already holds has its value replaced and is never listed twice
+ * (C, Go and Python read the first of two entries and a shell the last), whichever way it came: the user's
+ * list, the sandbox's own table, or a lane's --env.
  */
 static int contain_plan_env_add(WpeContainPlan *plan, const char *entry)
 {
- size_t n = 0;
+ size_t n = contain_env_count(plan->vec);
+ int replaced = contain_env_replace(plan->vec, &n, entry);
  char **bigger;
- char *copy = strdup(entry);
+ char *copy;
 
+ if (replaced != 0)
+  return replaced < 0 ? -1 : 0;
+ copy = strdup(entry);
  if (!copy)
   return -1;
- while (plan->vec[n])
-  n++;
  bigger = realloc(plan->vec, (n + 2) * sizeof *bigger);
  if (!bigger) {
   free(copy);
@@ -15347,8 +15372,6 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
    The same plan and the same start as the editor's own commands, with the places and variables the
    lane named on top.  No journal and no lease: a lane has no editor state to keep a record in. */
 
-#define CONTAIN_LANE_ENV_LD_PREFIX    "LD_"      /* the loader's variables: code the user did not choose */
-#define CONTAIN_LANE_ENV_DYLD_PREFIX  "DYLD_"    /* the same, on macOS */
 #define CONTAIN_LANE_SAY_MISSING      "%s %s: no such place"
 #define CONTAIN_LANE_SAY_NO_FOLDER    "%s %s: not a folder"
 #define CONTAIN_LANE_SAY_NOT_HELD     "%s: not held here (this system gives no mounts or no forwarded network for it), so the command is not started"
@@ -15647,12 +15670,10 @@ static int contain_lane_name_is_plain(const char *name)
  return 1;
 }
 
-/** contain_lane_name_runs_code - Does @name make the loader or a shell run code the user did not choose? */
+/** contain_lane_name_runs_code - Does @name make the loader, the C library or a shell run code the user did not choose? */
 static int contain_lane_name_runs_code(const char *name)
 {
- return contain_in_array(contain_injection_names, name) ||
-        strncmp(name, CONTAIN_LANE_ENV_LD_PREFIX, strlen(CONTAIN_LANE_ENV_LD_PREFIX)) == 0 ||
-        strncmp(name, CONTAIN_LANE_ENV_DYLD_PREFIX, strlen(CONTAIN_LANE_ENV_DYLD_PREFIX)) == 0;
+ return contain_name_loads_code(name);
 }
 
 /**
@@ -15938,41 +15959,13 @@ void wpe_contain_lane_report(const WpeContainLane *lane, char *buf, size_t n)
                lane->shape == WPE_CONTAIN_SHAPE_CLI ? "cli" : "tool", line);
 }
 
-/**
- * contain_lane_env_set - Give the command one variable on top of the owner's list.
- * @plan: the plan; @entry: "NAME=VALUE".
- * Return: 0, or -1 out of memory.  A name the list already gave has its value replaced.
- */
-static int contain_lane_env_set(WpeContainPlan *plan, const char *entry)
-{
- size_t n = contain_env_count(plan->vec);
- int replaced = contain_env_replace(plan->vec, &n, entry);
- char *copy, **grown;
-
- if (replaced != 0)
-  return replaced < 0 ? -1 : 0;
- copy = strdup(entry);
- if (!copy)
-  return -1;
- grown = realloc(plan->vec, (n + 2) * sizeof *grown);
- if (!grown) {
-  free(copy);
-  return -1;
- }
- grown[n] = copy;
- grown[n + 1] = NULL;
- plan->vec = grown;
- plan->child.envp = grown;
- return 0;
-}
-
 /** contain_lane_env_apply - Give the command every variable the lane named.  Return: 0, or -1 out of memory. */
 static int contain_lane_env_apply(WpeContainPlan *plan, const WpeContainLane *lane)
 {
  size_t i;
 
  for (i = 0; i < lane->env.n; i++)
-  if (contain_lane_env_set(plan, lane->env.v[i]) != 0)
+  if (contain_plan_env_add(plan, lane->env.v[i]) != 0)
    return -1;
  return 0;
 }
