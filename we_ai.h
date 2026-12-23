@@ -1052,6 +1052,14 @@ WpeConv *wpe_conv_open(struct FNST *f);
 WpeConv *wpe_conv_use(WpeConv *c);
 /* The conversation in use now (NULL when none). */
 WpeConv *wpe_conv_in_use(void);
+/* The folder a relative path, a command and a search mean now: the folder of the conversation in use, or NULL (the
+   editor's own folder).  The editor's own folder never changes. */
+const char *wpe_conv_work_folder(void);
+/* The same for one conversation (a command records the one that started it). */
+const char *wpe_conv_folder_of(const WpeConv *c);
+/* Why that folder cannot be worked in (gone, not enterable), or NULL: the step is refused and says which folder. */
+#define WPE_CONV_REFUSAL_MAX 512
+const char *wpe_conv_folder_refusal(char *buf, size_t sz);
 /* What the conversation read, the a and the y's of the user: the state that is its own (made when it had none). */
 struct WpeAiTaint *wpe_conv_taint(WpeConv *c);
 /* Where the long results of the conversation in use are numbered (NULL: none in use, nothing is kept) and the number of

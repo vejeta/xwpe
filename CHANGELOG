@@ -39,7 +39,13 @@ Bugs fixed in 1.6.x:
   window's folder. The folders you opened for reading, the long command results
   kept for read_result and what the assistant had read (with your a and y
   answers) belong to one folder's conversation too: a folder opened in one is
-  not open in another, and a Clear in one takes nothing from the others.
+  not open in another, and a Clear in one takes nothing from the others. A
+  relative path the model names, a command it runs and a search it makes are
+  about the folder of its own conversation, not the folder the editor was
+  started in; a folder that cannot be entered refuses the step and names the
+  folder. Asking the open chat again from another folder's window goes on in
+  that window's conversation, and the pane says which folder the chat is about
+  (a line half typed there stays with the chat it was typed in).
 * Options > AI and the Containment info row of the Alt-A menu open at once.
   They used to wait for the editor to ask the system what the sandbox can do
   (bubblewrap, pasta and a dozen smaller programs, one after the other), which

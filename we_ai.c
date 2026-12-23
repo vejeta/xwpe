@@ -1085,6 +1085,8 @@ static int ai_capture_spawn(struct wpe_ai_capture *c, const char *cmd,
  spec.side_pty_slave = WPE_CHILD_NO_FD;
  spec.tty_fd = WPE_CHILD_NO_FD;
  spec.what = ai_capture_what(profile);
+ if (c->keep_all)                     /* a tool's command: the folder of the conversation that runs it, not the editor's own */
+  spec.cwd = wpe_conv_folder_of(c->conv);
  spec.about_to_start = ai_capture_announce_start;
  spec.about_to_start_ud = c;
  wpe_ai_contain_places_register();   /* the sandbox shows what the user granted, and never the state folder */

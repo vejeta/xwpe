@@ -193,7 +193,7 @@ CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_obj
 #   ck_root             the workspace folder held open (one handle)
 #   ws_store            the state folder's room (one handle)
 #   sess                the assistant's one session (its conversation, not a path)
-FILE_SCOPE_ALLOWED="ck_rec ck_dirs ck_mode_paths ws_sentences ws_session_grants ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ws_review_where ws_review_where_reply ws_looks ck_root ws_store sess"
+FILE_SCOPE_ALLOWED="ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ws_review_where ws_review_where_reply ws_looks ck_root ws_store sess"
 # Clause t: no time in the decision.  The names of a clock or of a file's times, in the two files that
 # decide; and, in the functions that decide which copy holds a text, the identity judges that read times.
 T_NAMES="st_ctim st_mtim st_ctime st_mtime CLOCK_REALTIME CLOCK_REALTIME_COARSE"

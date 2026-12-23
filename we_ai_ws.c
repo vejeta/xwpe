@@ -4256,6 +4256,8 @@ static void ws_reload_window(FENSTER *f, const char *path)
  *
  * Return: `buf`, or NULL when there is no working directory or it does not fit.
  */
+static int ws_work_dir(char *buf, size_t sz);       /* the folder a relative path means; defined with the conversations */
+
 static const char *ws_absolute_unfolded(const char *path, char *buf, size_t sz)
 {
  char cwd[WPE_PATH_RESOLVED_MAX];
@@ -4264,7 +4266,7 @@ static const char *ws_absolute_unfolded(const char *path, char *buf, size_t sz)
   if (wpe_fmt_whole(buf, sz, "%s", path) != WPE_FMT_OK) return NULL;
   return buf;
  }
- if (!getcwd(cwd, sizeof cwd)) return NULL;
+ if (ws_work_dir(cwd, sizeof cwd) != 0) return NULL;
  if (wpe_fmt_whole(buf, sz, "%s/%s", cwd, path) != WPE_FMT_OK) return NULL;
  return buf;
 }
@@ -4326,6 +4328,7 @@ WpeConv *wpe_conv_use(WpeConv *c)
 {
  WpeConv *was = ws_use_conv;
  ws_use_conv = c;
+ wpe_path_work_dir_set(ws_work_dir);       /* relative paths mean this conversation's folder from here on */
  return was;
 }
 
@@ -4333,6 +4336,54 @@ WpeConv *wpe_conv_use(WpeConv *c)
 WpeConv *wpe_conv_in_use(void)
 {
  return ws_use_conv;
+}
+
+/**
+ * wpe_conv_work_folder - The folder the conversation in use works in, when it is a folder's (not a project's).
+ * Return: the folder, or NULL when none is in use or a project is open (the editor's own folder is the workspace then).
+ */
+const char *wpe_conv_work_folder(void)
+{
+ return wpe_conv_folder_of(ws_use_conv);
+}
+
+/**
+ * wpe_conv_folder_of - The folder a conversation works in, when it is a folder's (not a project's).
+ * @c: the conversation (NULL allowed).
+ * Return: the folder, or NULL.
+ */
+const char *wpe_conv_folder_of(const WpeConv *c)
+{
+ if (!c || !c->in_use || !c->place[0] || e_project_is_open()) return NULL;
+ return c->place;
+}
+
+/**
+ * ws_work_dir - The folder a relative path is joined with: the conversation's folder, else the editor's own.
+ * @buf/@sz: receive it.
+ * Return: 0, or -1 when it is not known.
+ */
+static int ws_work_dir(char *buf, size_t sz)
+{
+ const char *own = wpe_conv_work_folder();
+ if (own) return wpe_path_copy(buf, sz, own);
+ return getcwd(buf, sz) ? 0 : -1;
+}
+
+/**
+ * wpe_conv_folder_refusal - Why the folder of the conversation in use cannot be worked in, or NULL when it can.
+ * @buf/@sz: receive the words.
+ *
+ * What the user gets: a folder that is gone, or that the editor may not enter, refuses the step and says which folder;
+ * the step never runs in the editor's own folder instead.
+ */
+const char *wpe_conv_folder_refusal(char *buf, size_t sz)
+{
+ const char *own = wpe_conv_work_folder();
+ if (!own || access(own, X_OK) == 0) return NULL;
+ (void)wpe_fmt_shown(buf, sz, "TOOL ERROR: the folder of this conversation (%s) cannot be entered (%s); nothing was run",
+                     own, strerror(errno));
+ return buf;
 }
 
 /**
@@ -4851,7 +4902,7 @@ int wpe_ai_scope_unplaced_too_long(const char *path)
  if (!path) return 0;
  if (ws_absolute_unfolded(path, abs, sizeof abs)) return 0;
  if (path[0] == '/') return 1;
- if (getcwd(cwd, sizeof cwd)) return 1;
+ if (ws_work_dir(cwd, sizeof cwd) == 0) return 1;
  return errno == ERANGE;
 }
 

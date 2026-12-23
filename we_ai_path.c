@@ -380,6 +380,25 @@ void wpe_path_git_ask_set(WpePathGitAsk ask)
  path_git_ask = ask;
 }
 
+static WpePathWorkDir path_work_dir_fn;
+
+/** wpe_path_work_dir_set - See we_ai_path.h. */
+void wpe_path_work_dir_set(WpePathWorkDir fn)
+{
+ path_work_dir_fn = fn;
+}
+
+/**
+ * path_work_dir - The folder a relative path is joined with.
+ * @buf/@sz: receive it.
+ * Return: 0, or -1 when it is not known.
+ */
+static int path_work_dir(char *buf, size_t sz)
+{
+ if (path_work_dir_fn) return path_work_dir_fn(buf, sz);
+ return getcwd(buf, sz) ? 0 : -1;
+}
+
 /**
  * path_git_answer - What git says about a write: the places it runs or reads.
  * @rroot: the resolved workspace; @rpath: the resolved file.
@@ -537,7 +556,7 @@ static int path_make_absolute(const char *path, char *abs, size_t sz)
   if (wpe_fmt_whole(abs, sz, "%s", path) != WPE_FMT_OK) { errno = ENAMETOOLONG; return -1; }
   return 0;
  }
- if (!getcwd(cwd, sizeof cwd)) return -1;
+ if (path_work_dir(cwd, sizeof cwd) != 0) return -1;
  if (wpe_fmt_whole(abs, sz, "%s/%s", cwd, path) != WPE_FMT_OK) { errno = ENAMETOOLONG; return -1; }
  return 0;
 }
@@ -1183,7 +1202,7 @@ const char *wpe_path_absolute_folded(const char *path, char *buf, size_t sz)
  if (path[0] == '/') {
   if (wpe_path_copy(buf, sz, path) != 0) return path;
  } else {
-  if (!getcwd(cwd, sizeof cwd)) return path;
+  if (path_work_dir(cwd, sizeof cwd) != 0) return path;
   if (wpe_path_join(buf, sz, cwd, path) != 0) return path;
  }
  wpe_path_collapse_slashes(buf);

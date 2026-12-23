@@ -8,9 +8,11 @@ run, a chat or a plan holds the one it began in, from its start to its save.
 import glob
 import json
 import os
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import host_git
 import pytest
 from build_config import requires
 from wpe_driver import WpeSession, ALT, wait_trace, wait_until, wait_screen
@@ -400,7 +402,7 @@ def test_an_open_chat_keeps_what_it_read_whatever_is_cleared_in_another_folder(t
     """B's chat read a file and its pane stays open.  A Clear in folder A must not take what B read away: B's next
     save still says it read the file, so B's next network request asks."""
     a, b = _two_folders(tmp_path)
-    (a / "notes.txt").write_text("notes the chat reads\n")       # the editor's own folder: what a relative read is read in
+    (b / "notes.txt").write_text("notes the chat reads\n")       # B's own: a relative read in B's chat is read there
     srv = Stand([text_turn("TOOL read_file notes.txt"), text_turn("DONE B has read"), text_turn("DONE two")])
     srv.start()
     try:
@@ -415,8 +417,9 @@ def test_an_open_chat_keeps_what_it_read_whatever_is_cleared_in_another_folder(t
             s.key(F6, delay=0.6)                         # A's window, B's chat still armed
             s.key(ALT.AI)
             s.key("n", delay=0.8)                        # Clear conversation in A
+            s.key(F6, delay=0.6)                         # back to B's window
             s.key(ALT.AI)
-            s.key("a", delay=0.6)                        # back to the chat pane
+            s.key("a", delay=0.6)                        # and to its chat pane
             s.key("a second question")
             s.key("\r", delay=1.0)
             assert wait_until(s, _kept(tmp_path, b, "a second question"), POLL_S), "B's second question was not kept"
@@ -489,6 +492,140 @@ def test_the_oldest_folder_at_rest_is_the_one_let_go_and_it_says_so_when_it_come
     # Folder 0 comes back after 6 opened (it was used again, so it was not let go): nothing is said; folder 2 was.
     assert said[-2] is False, "folder 0 was let go, not the oldest one"
     assert said[-1] is True, "folder 2 came back without a word"
+
+
+def _same_name_in_both(tmp_path):
+    """Folder A (where the editor starts) and folder B each hold a notes.txt, with different words."""
+    a, b = _two_folders(tmp_path)
+    (a / "notes.txt").write_text("the notes of folder A\n")
+    (b / "notes.txt").write_text("the notes of folder B\n")
+    (b / "only_in_b.txt").write_text("b\n")
+    return a, b
+
+
+# @scenario SC-ai-session-15
+def test_a_relative_read_in_a_chat_is_read_in_the_chats_own_folder(tmp_path):
+    a, b = _same_name_in_both(tmp_path)
+    srv = Stand([text_turn("TOOL read_file notes.txt"), text_turn("DONE read")])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            s.key(F6, delay=0.6)                         # B's window: the chat is asked there
+            s.key(ALT.AI)
+            s.key("a")
+            s.key("read the notes")
+            s.key("\r", delay=1.0)
+            assert wait_until(s, lambda: len(srv.bodies) >= 2, POLL_S), "the chat never read"
+    finally:
+        srv.stop()
+    result = json.dumps(srv.bodies[1])
+    assert "the notes of folder B" in result and "the notes of folder A" not in result, \
+        "the chat of B read another folder's file: " + result[-300:]
+
+
+# @scenario SC-ai-session-16
+def test_a_run_in_one_folder_reads_lists_runs_and_writes_in_that_folder(tmp_path):
+    a, b = _same_name_in_both(tmp_path)
+    srv = Stand([text_turn("TOOL read_file notes.txt"), text_turn("TOOL list_dir ."),
+                 text_turn("TOOL run_command pwd"), text_turn("TOOL write_file made.txt\nmade here\n@@END"),
+                 text_turn("DONE all four")])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            s.key(F6, delay=0.6)                         # B's window: the run is asked there
+            _agent(s, GOAL_A)
+            assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S), \
+                (tmp_path / "ai.trace").read_text()
+    finally:
+        srv.stop()
+    said = json.dumps(srv.bodies[-1])
+    assert "the notes of folder B" in said and "the notes of folder A" not in said, said[-600:]
+    assert "only_in_b.txt" in said, "the listing was not of B: " + said[-600:]
+    assert str(b).rstrip("/") + "/\\n" in said, "the command did not run in B: " + said[-600:]
+    assert (b / "made.txt").exists() and not (a / "made.txt").exists(), "the file was written in the wrong folder"
+
+
+# @scenario SC-ai-session-17
+def test_a_folder_that_cannot_be_entered_refuses_the_step_and_names_the_folder(tmp_path):
+    a, b = _same_name_in_both(tmp_path)
+    srv = Stand([text_turn("TOOL read_file notes.txt"), text_turn("TOOL run_command pwd"),
+                 text_turn("TOOL write_file made.txt\nmade here\n@@END"), text_turn("DONE refused")])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            s.key(F6, delay=0.6)                         # B's window
+            os.chmod(str(b), 0)                          # the folder can no longer be entered
+            try:
+                _agent(s, GOAL_A)
+                assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S), \
+                    (tmp_path / "ai.trace").read_text()
+            finally:
+                os.chmod(str(b), 0o755)
+    finally:
+        srv.stop()
+    said = json.dumps(srv.bodies[-1])
+    assert "cannot be entered" in said and str(b).rstrip("/") in said, said[-500:]
+    assert not (a / "made.txt").exists(), "the step ran in the editor's own folder instead"
+
+
+# @scenario SC-ai-session-18
+def test_a_run_in_b_after_a_chat_in_a_is_checkpointed_and_reviewed_in_b(tmp_path):
+    """Both folders are repositories.  The chat of A is open; a run in B writes B/sub/deep.txt.  The checkpoint is
+    B's: the review lists the file (it said "no files changed" when it was taken of A), and r takes it away."""
+    a, b = _two_folders(tmp_path)
+    (b / "sub").mkdir()                                  # the write tool makes no folder
+    (b / "sub" / "deep.txt").write_text("what was committed\n")
+    for folder, name in ((a, "t.c"), (b, "b.c")):
+        (folder / name).write_text(SEED)
+        host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "init", "-q"], cwd=folder, check=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "add", "-A"], cwd=folder, check=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "seed"], cwd=folder,
+                     check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    srv = Stand([text_turn("an answer in A"), text_turn("TOOL write_file sub/deep.txt\nrun made this\n@@END"),
+                 text_turn("DONE wrote")])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), cols=160, rows=40, env_extra=_env(tmp_path, srv)) as s:
+            s.key(ALT.AI)
+            s.key("a")
+            s.key("a question in A")
+            s.key("\r", delay=1.0)
+            assert wait_until(s, lambda: len(srv.bodies) >= 1, POLL_S), "the chat in A never asked"
+            s.key("\x1b", delay=0.5)                     # leave the chat
+            s.key(F6, delay=0.6)                         # B's window
+            _agent(s, GOAL_A)
+            assert wait_trace(s, tmp_path / "ai.trace", "changeset n=", POLL_S), \
+                "the review of the run in B listed nothing:\n" + (tmp_path / "ai.trace").read_text()[-1500:]
+    finally:
+        srv.stop()
+    assert (b / "sub" / "deep.txt").exists(), "the run did not write in B"
+    assert "changeset n=1" in (tmp_path / "ai.trace").read_text(), "the review did not list the file the run wrote"
+
+
+# @scenario SC-ai-session-19
+def test_a_question_asked_from_a_window_goes_into_that_windows_folders_conversation(tmp_path):
+    a, b = _two_folders(tmp_path)
+    srv = Stand([text_turn(ANSWER_B)])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            s.key(F6, delay=0.6)                         # B's window
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)                        # B's chat is open and idle
+            s.key(F6, delay=0.6)                         # A's window
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)                        # asked again, from A's window
+            s.key(ASK_B)
+            s.key("\r", delay=1.0)
+            assert wait_until(s, _kept(tmp_path, a, ANSWER_B), POLL_S), \
+                "the question was not kept for A:\n" + "\n".join(s.display()) + repr(_sessions(tmp_path))
+    finally:
+        srv.stop()
+    kept = _sessions(tmp_path)
+    assert not [p for p, text in kept.items() if str(b) in p and ASK_B in text], \
+        "a question asked from A went into B's conversation: %r" % kept
 
 
 # @scenario SC-ai-session-9

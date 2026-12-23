@@ -75,6 +75,13 @@ typedef int (*WpePathGitAsk)(const char *rroot, const char *rpath);
 /* Install the one function that asks git; NULL removes it.  Without one every
    repository is "could not be asked", so the edit tool asks. */
 void wpe_path_git_ask_set(WpePathGitAsk ask);
+
+/* The folder a relative path is joined with: fills @buf with it and returns 0, or -1 when it is not known (as getcwd).
+   Without one the editor's own folder is used.  The conversation a tool step speaks for names its folder here, so a
+   relative path means that folder's file, whatever folder the editor was started in; the editor's own folder never
+   changes. */
+typedef int (*WpePathWorkDir)(char *buf, size_t sz);
+void wpe_path_work_dir_set(WpePathWorkDir fn);
 int wpe_path_lies_in(const char *dir, const char *rpath);
 int wpe_path_look_write(const char *path, char *real, size_t sz, WpeWriteExpect *x);
 int wpe_path_resolve_for_read(const char *path, char *real, size_t sz);

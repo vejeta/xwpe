@@ -5728,12 +5728,27 @@ static int ai_tool_is_web(const char *tool)
  * @text: receives the note when the command could not start.
  * Return: AI_STEP_WAITS, or AI_STEP_RESULT with the note.
  */
+static FENSTER *ai_chat_home_window(ECNT *cn);
+
+/**
+ * ai_chat_tool_window - The window a chat's tools speak for: the one the chat was asked from, not the pane.
+ * @s: the chat.
+ *
+ * What the user gets: the workspace a chat tool reads in is the window's own, so the chat of folder B is judged
+ * against B and not against the folder of the pane's window.  When the window was closed it is the pane's.
+ */
+static FENSTER *ai_chat_tool_window(ai_chat_session *s)
+{
+ FENSTER *home = ai_chat_home_window(s->ref->ed);
+ return home ? home : s->ref;
+}
+
 static enum ai_tool_step ai_chat_run_readonly(ai_chat_session *s, const char *tool,
                                               const char *arg, char **text)
 {
  if (!ai_page_owner(s->op, ai_chat_command_done, tool, arg))
   return ai_step_result(text, ai_page_no_memory());
- return ai_tool_run_readonly(s->ref, AI_LEAD_CHAT, tool, arg, text);
+ return ai_tool_run_readonly(ai_chat_tool_window(s), AI_LEAD_CHAT, tool, arg, text);
 }
 
 /**
@@ -5786,7 +5801,7 @@ static char *ai_line_refuse(FENSTER *f, const char *lead, const char *at,
 static enum ai_tool_step ai_chat_read_file(ai_chat_session *s, const char *tool, const char *arg,
                                            char **text)
 {
- char *got = ai_tool_run_read(s->ref, tool, arg);
+ char *got = ai_tool_run_read(ai_chat_tool_window(s), tool, arg);
  if (wpe_test_fault_count(WPE_TEST_FAULT_AI_CHAT_READ_NO_TEXT) != 0) {
   free(got);
   got = NULL;
@@ -5836,9 +5851,13 @@ static enum ai_tool_step ai_chat_tool_result(ai_chat_session *s, const char *rep
  enum wpe_tool_take how;
  enum ai_tool_step step;
 
+ char why[WPE_CONV_REFUSAL_MAX];
+
  ai_taint_use_chat();            /* what a chat tool reads or asks is about the chat's conversation */
  if (!line)
   return ai_step_no_tool(text);
+ if (wpe_conv_folder_refusal(why, sizeof why))
+  return ai_step_result(text, strdup(why));
  how = wpe_tool_line_take(line, &tl);
  if (how != WPE_TOOL_TAKE_WHOLE)
   return ai_step_result(text, ai_line_refuse(s->ref, AI_LEAD_CHAT, line, &tl, how,
@@ -7528,9 +7547,36 @@ int e_ai_chat_key(FENSTER *f, int c)
  */
 static void ai_launch_chat(FENSTER *f, const char *goal);
 
+/**
+ * ai_chat_take_window - The chat is asked again from @f while its pane is open.
+ * @f: the window it is asked from.
+ *
+ * What the user gets: a question asked from this window goes into this window's folder's conversation. When the
+ * pane held another folder's chat the pane says which folder it is now; a line half typed there is never carried over
+ * to another conversation, so the chat stays where it was and the pane says why.
+ */
+static void ai_chat_take_window(FENSTER *f)
+{
+ WpeConv *c = wpe_conv_open(f);
+ char line[WPE_PATH_SIZE + 96];
+
+ if (c && c != g_chat_conv && g_ai_input_len > 0) {
+  (void)WPE_FMT_SHOWN(line, "[AI] the chat stays with %s: send or clear the line first", wpe_conv_place(g_chat_conv));
+  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ } else if (c && c != g_chat_conv) {
+  ai_chat_adopt_conversation(c);               /* takes over the hold the open gave */
+  ai_chat_remember_home(f);                    /* and Esc returns to this window */
+  c = NULL;
+  (void)WPE_FMT_SHOWN(line, "[AI] the chat is now about %s", wpe_conv_place(g_chat_conv));
+  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ }
+ wpe_conv_close(c);                               /* the open's hold, when it was not handed on */
+}
+
 static int e_ai_chat(FENSTER *f)
 {
- if (g_ai_chat_pane) {                            /* already open: just refocus it */
+ if (g_ai_chat_pane) {                            /* already open: refocus it, on this window's folder's conversation */
+  ai_chat_take_window(f);
   ai_chat_focus_pane(f);
   return 0;
  }
@@ -22090,8 +22136,10 @@ static enum ai_tool_step ai_agent_run_tool(ai_async_op *op, const char *tool, co
                                            const char *firstnl, char **text)
 {
  FENSTER *f = op->f;
+ char why[WPE_CONV_REFUSAL_MAX];
  wpe_ai_taint_use(g_taint_task);   /* what a tool of this task reads or asks is about this task's conversation */
- (void)wpe_conv_use(op->conv);     /* and its granted folders and long results are the run's folder's */
+ (void)wpe_conv_use(op->conv);     /* and its granted folders, long results and folder are the run's folder's */
+ if (wpe_conv_folder_refusal(why, sizeof why)) return ai_step_result(text, strdup(why));
  if (ai_tool_is_shell_readonly(tool)) return ai_tool_run_readonly(f, AI_LEAD_AGENT, tool, arg, text);
  if (ai_tool_is_read(tool)) return ai_step_result(text, ai_tool_run_read(f, tool, arg));
  if (!strcmp(tool, AI_TOOL_RUN_COMMAND)) return ai_agent_tool_run_command(f, arg, text);
@@ -22490,7 +22538,6 @@ static void ai_run_page_done(ai_async_op *op, char *result,
  * line stays "[AI] transport error", so the user reads a failure, never a
  * task that looks done and asks what to do next.
  */
-#define AI_AGENT_DONE_LINE "done"
 static void ai_agent_offer_follow_up(ai_async_op *op)
 {
  if (op->transport_failed) return;
@@ -23072,6 +23119,9 @@ static enum ai_tool_step ai_plan_read_file(ai_async_op *op, const char *tool, co
 static enum ai_tool_step ai_plan_run_tool(ai_async_op *op, const char *tool, const char *arg,
                                           char **text)
 {
+ char why[WPE_CONV_REFUSAL_MAX];
+ (void)wpe_conv_use(op->conv);                   /* the plan's folder, granted folders and long results */
+ if (wpe_conv_folder_refusal(why, sizeof why)) return ai_step_result(text, strdup(why));
  if (!strcmp(tool, AI_TOOL_LIST_DIR) || !strcmp(tool, AI_TOOL_GREP)) {
   if (!ai_page_owner(op, ai_run_page_done, tool, arg))
    return ai_step_result(text, ai_page_no_memory());
