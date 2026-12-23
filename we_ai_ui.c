@@ -24004,10 +24004,11 @@ static void host_end_status(const char *why, char *out, size_t n)
 {
  const char *open = strchr(why, '('), *close = open ? strchr(open, ')') : NULL;
 
- out[0] = '\0';
- if (!open || !close || (size_t)(close - open) >= n) return;
- memcpy(out, open + 1, (size_t)(close - open - 1));
- out[close - open - 1] = '\0';
+ if (!open || !close || (size_t)(close - open) >= n) {
+  (void)wpe_fmt_shown(out, n, "%s", "");
+  return;
+ }
+ (void)wpe_fmt_shown(out, n, "%.*s", (int)(close - open - 1), open + 1);
 }
 
 /**
