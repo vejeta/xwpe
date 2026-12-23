@@ -783,6 +783,40 @@ static int taint_listed(const char *const *list, const char *word)
 }
 
 /**
+ * taint_words_plain - Does every word of the raw line @command, but the address @url, stand as plain text?
+ * The test is made on the line as it was written, before the shell would take quotes off or turn a word into several
+ * (${IFS}, {a,b}, *, ~): a word is plain when all of it is letters, digits and . _ / , + = : @ % -, and it is no
+ * address; the address must stand as typed, bare or in one pair of single quotes.  A redirect of the output to
+ * /dev/null is the one other word allowed.  Anything else is for the user to read.
+ */
+static int taint_words_plain(const char *command, const char *url)
+{
+ const char *p = command;
+
+ while (*p) {
+  size_t len = strcspn(p, " ");
+  char word[TAINT_PATH_MAX * 4];
+
+  if (len == 0) {
+   p++;
+   continue;
+  }
+  if (len >= sizeof word || WPE_FMT_WHOLE(word, "%.*s", (int)len, p) != WPE_FMT_OK) return 0;
+  p += len;
+  if (!strcmp(word, "2>/dev/null") || !strcmp(word, ">/dev/null") || !strcmp(word, "2>&1")) continue;
+  if (word[0] == '\'' && len >= 2 && word[len - 1] == '\'') {
+   if (strlen(url) == len - 2 && strncmp(word + 1, url, len - 2) == 0) continue;
+   return 0;
+  }
+  if (!strcmp(word, url)) continue;
+  if (strspn(word, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/,+=:@%-") != strlen(word) ||
+      strstr(word, TAINT_SCHEME_SEP))
+   return 0;
+ }
+ return 1;
+}
+
+/**
  * taint_download_typed - Is @command a curl or wget that only downloads one address the user typed?
  * No pipe, no second command, no substitution, no option that sends something (-d, --data, -F, -T, -X but GET,
  * -H, -u, -b, -K, --post-*, --body-*, or one this reading does not know), and the one address is his, as
@@ -839,7 +873,7 @@ static int taint_download_typed(const char *command)
   url = w;
   i++;
  }
- ok = url && strstr(url, TAINT_SCHEME_SEP) && wpe_ai_taint_typed(url);
+ ok = url && strstr(url, TAINT_SCHEME_SEP) && wpe_ai_taint_typed(url) && taint_words_plain(command, url);
 done:
  free(line);
  return ok;
