@@ -273,7 +273,7 @@ static const char *const contain_loader_prefixes[] = {
 static const char *const contain_loader_names[] = {
  "GCONV_PATH", "LOCPATH", "NLSPATH", "BASH_ENV", "ENV", "SHELLOPTS", "PS4", "PROMPT_COMMAND", "ZDOTDIR",
  "PYTHONSTARTUP", "PERL5OPT", "RUBYOPT", "NODE_OPTIONS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
- "JDK_JAVA_OPTIONS", NULL
+ "JDK_JAVA_OPTIONS", "GETCONF_DIR", NULL
 };
 
 /* The variables that choose which config files the user's git reads: a git
@@ -12314,6 +12314,8 @@ static void contain_env_refused_add(const char *csv, WpeFmtText *t, size_t *coun
  while (c && (rc = contain_word_next(&c, tok, sizeof tok)) != CONTAIN_WORD_END) {
   if (rc != CONTAIN_WORD_READ || !contain_name_loads_code(tok) || strcmp(tok, CONTAIN_LOADER_PATH) == 0)
    continue;
+  if (!getenv(tok))
+   continue;                     /* a name that is not set has nothing to leave out: it is not told */
   if (*count < CONTAIN_ENV_NOTE_NAMES)
    wpe_fmt_add(t, "%s%s", *count ? CONTAIN_PROBE_SEP : "", tok);
   (*count)++;
@@ -13931,7 +13933,7 @@ static int contain_journal_seq;                /* makes each run's journal name 
  */
 int wpe_contain_journal_path(const char *prefix, char *out, size_t n)
 {
- char dir[WPE_PATH_SIZE], name[64], ns[WPE_PROCID_BOOT_MAX], tag[WPE_PROCID_BOOT_MAX], world[WPE_PROCID_BOOT_MAX];
+ char dir[WPE_PATH_SIZE], name[64], ns[WPE_PROCID_BOOT_MAX], tag[WPE_PROCID_BOOT_MAX];
 
  if (!contain_state[0] || wpe_path_join(dir, sizeof dir, contain_state, CONTAIN_WATCH_SUB) != 0)
   return -1;
@@ -13939,12 +13941,8 @@ int wpe_contain_journal_path(const char *prefix, char *out, size_t n)
   return -1;
  wpe_procid_namespace(ns, sizeof ns);
  wpe_procid_pidns_tag(ns, tag, sizeof tag);
- if (tag[0] && WPE_FMT_WHOLE(world, ".%s", tag) != WPE_FMT_OK)
-  return -1;
- if (!tag[0])
-  world[0] = '\0';
  /* two editors of two pid namespaces that share this folder can have one pid: the namespace is in the name */
- if (WPE_FMT_WHOLE(name, "%s%ld%s-%d", prefix, (long)getpid(), world, ++contain_journal_seq) != WPE_FMT_OK)
+ if (wpe_journal_name_put(prefix, (long)getpid(), tag, (unsigned)++contain_journal_seq, name, sizeof name) != 0)
   return -1;
  return wpe_path_join(out, n, dir, name);
 }

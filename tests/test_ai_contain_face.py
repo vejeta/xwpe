@@ -125,7 +125,7 @@ LOADS_CODE = ["GLIBC_TUNABLES=glibc.malloc.check=3", "GCONV_PATH=/tmp/x", "LD_DE
               "SHELLOPTS=xtrace", "PS4=$(id)", "PROMPT_COMMAND=id", "ZDOTDIR=/tmp/x", "BASH_FUNC_f%%=() { id; }",
               "PYTHONSTARTUP=/tmp/x.py", "PERL5OPT=-Mx", "RUBYOPT=-rx", "NODE_OPTIONS=--require=x",
               "JAVA_TOOL_OPTIONS=-javaagent:x.jar", "_JAVA_OPTIONS=-javaagent:x.jar",
-              "JDK_JAVA_OPTIONS=-javaagent:x.jar"]
+              "JDK_JAVA_OPTIONS=-javaagent:x.jar", "GETCONF_DIR=/tmp/x"]
 PASSED_ON_PURPOSE = ["INPUTRC=/tmp/x", "BASHOPTS=extglob", "PYTHONPATH=/tmp/x", "PERL5LIB=/tmp/x", "RUBYLIB=/tmp/x",
                      "NODE_PATH=/tmp/x", "CLASSPATH=/tmp/x"]
 
@@ -158,8 +158,9 @@ def test_a_listed_name_that_is_never_given_is_told_at_the_start_by_its_name(face
     env = {"XWPE_AI_CONTAIN_ENV": "GOCACHE,GLIBC_TUNABLES,PERL5OPT,LD_LIBRARY_PATH", "GLIBC_TUNABLES": "x"}
     told = face(["--workspace", str(workspace), "--", "/bin/true"], env=env)
     assert told.returncode == 0, told.stderr
-    assert "not given to the command: GLIBC_TUNABLES, PERL5OPT" in told.stderr, told.stderr
+    assert "not given to the command: GLIBC_TUNABLES (" in told.stderr, told.stderr
     assert "GOCACHE" not in told.stderr and "LD_LIBRARY_PATH" not in told.stderr, told.stderr
+    assert "PERL5OPT" not in told.stderr, "a listed name that is not set is not told:\n" + told.stderr
     quiet = face(["--workspace", str(workspace), "--", "/bin/true"], env={"XWPE_AI_CONTAIN_ENV": "GOCACHE"})
     assert "not given to the command" not in quiet.stderr, quiet.stderr
 
