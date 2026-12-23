@@ -378,7 +378,11 @@ static void test_an_end_line_no_opener_owns(void)
   { "Now TOOL write_file a.txt\nx\n@@END", 1, "a word before TOOL" },
   { "write_file a.txt\nx\n@@END", 1, "no TOOL at all" },
   { "TOOL create_file a.txt\nx\n@@END", 1, "a name that is not ours" },
-  { "TOOL write_file a.txt\nx\n@@END\n@@END", 1, "a second end after a whole body" },
+  { "TOOL write_file a.txt\nx\n@@END\n@@END", 0, "a needless end after one whole call is harmless" },
+  { "TOOL read_file a.txt\n@@END", 0, "a needless end after a bodyless call is harmless" },
+  { "TOOL write_file a.txt\nx\n@@END\n@@END\nmore words", 1, "words after the needless end" },
+  { "Let me look.\nTOOL read_file a.txt\n@@END", 1, "a sentence before the call: not one complete call" },
+  { "TOOL read_file a.txt\nTOOL read_file b.txt\n@@END", 1, "two calls before the end" },
   { "no end line at all", 0, "a reply with no end line" },
  };
  size_t i;
@@ -389,6 +393,8 @@ static void test_an_end_line_no_opener_owns(void)
        "PROPOSE opens a body for the plan only", 0);
  check(wpe_reply_orphan_end("PROPOSE a.txt\nx\n@@END\n@@PLAN-DONE one", WPE_READER_PLAN) == 0,
        "the plan's PROPOSE owns its end", 0);
+ check(wpe_reply_orphan_end("PROPOSE a.txt\nx\n@@END\n@@PLAN-DONE one\n@@END", WPE_READER_PLAN) == 0,
+       "a mark after the plan's end is never read", 0);
  check(wpe_reply_orphan_end("PROPOSE a.txt\nx\n@@END\n@@PLAN-DONE one", WPE_READER_AGENT) == 1,
        "the agent is not taught PROPOSE, so its end is owned by none", 0);
  check(wpe_reply_orphan_end("PROPOSE a.txt\nx\n@@END\nPROPOSE t.c\ny\n@@END\n@@END\n@@PLAN-DONE one", WPE_READER_PLAN) == 1,

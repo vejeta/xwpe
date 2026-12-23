@@ -140,10 +140,38 @@ static int tc_reader_opens(enum wpe_reader who, const char *line)
  return wpe_tool_body_opens(line);
 }
 
+static int tc_blank_text_line(const char *s);
+
+/** tc_rest_blank - Is there nothing but blanks and line breaks from @p to the end of the reply? */
+static int tc_rest_blank(const char *p)
+{
+ while (*p && tc_is_blank(*p)) p++;
+ return !*p;
+}
+
+/** tc_whole_call_before - Is what stands before @mark one complete call and nothing else (blank lines aside)? */
+static int tc_whole_call_before(const char *reply, const char *mark, enum wpe_reader who)
+{
+ const char *p = reply, *next, *stop;
+ while (p < mark && tc_blank_text_line(p)) p = tc_line_end(p);
+ if (p >= mark || !wpe_tool_line_at(p)) return 0;
+ next = tc_line_end(p);
+ if (tc_reader_opens(who, p)) {
+  stop = wpe_tool_body_end(next);
+  if (!stop) return 0;
+  next = tc_line_end(stop == next ? next : stop + 1);
+ }
+ while (next < mark && tc_blank_text_line(next)) next = tc_line_end(next);
+ return next == mark;
+}
+
+#define TC_PLAN_DONE "@@PLAN-DONE"      /* the line that ends a plan: nothing after it is read */
+
 int wpe_reply_orphan_end(const char *reply, enum wpe_reader who)
 {
  const char *line = reply, *next, *stop;
  while (*line) {
+  if (who == WPE_READER_PLAN && !strncmp(line, TC_PLAN_DONE, strlen(TC_PLAN_DONE))) return 0;
   if (tc_reader_opens(who, line)) {
    next = tc_line_end(line);
    stop = wpe_tool_body_end(next);
@@ -151,7 +179,8 @@ int wpe_reply_orphan_end(const char *reply, enum wpe_reader who)
    line = tc_line_end(stop == next ? next : stop + 1);
    continue;
   }
-  if (tc_end_line_at(line)) return 1;
+  if (tc_end_line_at(line))              /* harmless only as the needless last line of one complete call */
+   return !(tc_rest_blank(tc_line_end(line)) && tc_whole_call_before(reply, line, who));
   line = tc_line_end(line);
  }
  return 0;

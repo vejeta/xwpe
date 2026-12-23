@@ -180,3 +180,62 @@ def test_the_plan_runs_no_tool_line_that_a_file_holds(tmp_path, server, name, pi
     _session(tmp_path, srv, [(ALT.AI, 0.2), ("f", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
              "agent end reason=")
     _nothing_ran(tmp_path, srv)
+
+
+# A needless @@END behind a complete call or a complete plan, with nothing but blanks after it, is harmless: the
+# call or the plan is taken.  Any other @@END no opener owns asks again, in all three loops.
+
+# @scenario SC-ai-agent-163
+def test_a_needless_end_behind_a_complete_call_in_the_agent_is_taken(tmp_path, server):
+    srv = server(_deltas("TOOL run_command touch ran.txt\n@@END\n", 0), said("DONE second"))
+    _session(tmp_path, srv, [(ALT.AI, 0.2), ("g", 0.5), ("write the notes", 0.1), ("\r", 0.8)], "agent end reason=")
+    assert (tmp_path / "ran.txt").exists(), "the call was not run"
+
+
+# @scenario SC-ai-agent-163
+def test_a_needless_end_behind_a_complete_call_in_the_chat_is_taken(tmp_path, server):
+    srv = server(_deltas("TOOL read_file secret.txt\n@@END", 0), said("ANSWER-QQ8"))
+    _session(tmp_path, srv, [(ALT.AI, 0.2), ("a", 0.6), ("write the notes", 0.1), ("\r", 1.0)], "chat done")
+    assert len(srv.bodies) == 2 and SENTINEL in srv.bodies[1], "the read was not made"
+
+
+# @scenario SC-ai-agent-163
+def test_a_needless_end_behind_a_complete_plan_is_taken(tmp_path, server):
+    srv = server(_deltas("PROPOSE doc.md\na\n@@END\n@@PLAN-DONE one file\n@@END", 0), said("@@PLAN-DONE nothing"))
+    trace = _session(tmp_path, srv, [(ALT.AI, 0.2), ("f", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
+                     "plan proposals=")
+    assert "plan proposals=1" in trace, trace[-500:]
+
+
+# @scenario SC-ai-agent-163
+def test_an_end_no_opener_owns_is_asked_again_in_the_chat(tmp_path, server):
+    srv = server(_deltas("  TOOL write_file doc.md\na\nTOOL read_file secret.txt\n@@END", 0), said("ANSWER-QQ8"))
+    _session(tmp_path, srv, [(ALT.AI, 0.2), ("a", 0.6), ("write the notes", 0.1), ("\r", 1.0)], "chat done")
+    assert len(srv.bodies) == 2, "the chat did not ask again"
+    assert not any(SENTINEL in body for body in srv.bodies), "a line of the file's text was read"
+
+
+# @scenario SC-ai-agent-163
+def test_the_plan_reads_nothing_after_its_own_end(tmp_path, server):
+    reply = "PROPOSE doc.md\na\n@@END\n@@PLAN-DONE x\nPROPOSE t.c\nint gone;\n@@END\n@@END\n@@PLAN-DONE one"
+    srv = server(_deltas(reply, 0), said("never"))
+    trace = _session(tmp_path, srv, [(ALT.AI, 0.2), ("f", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
+                     "plan proposals=")
+    assert "plan proposals=1" in trace, trace[-500:]
+
+
+# @scenario SC-ai-agent-163
+def test_a_plan_that_keeps_getting_stray_ends_gives_up_after_as_many_turns_as_the_agent(tmp_path, server):
+    srv = server(_deltas("  PROPOSE doc.md\na\n@@END", 0))          # every turn the same reply
+    _session(tmp_path, srv, [(ALT.AI, 0.2), ("f", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
+             "agent end reason=")
+    assert len(srv.bodies) == 3, "the plan asked %d times" % len(srv.bodies)
+
+
+# @scenario SC-ai-agent-163
+def test_an_end_no_opener_owns_is_asked_again_in_the_plan(tmp_path, server):
+    srv = server(_deltas("  PROPOSE doc.md\na\nTOOL read_file secret.txt\n@@END", 0), said("@@PLAN-DONE nothing"))
+    _session(tmp_path, srv, [(ALT.AI, 0.2), ("f", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
+             "agent end reason=")
+    assert len(srv.bodies) == 2, "the plan did not ask again"
+    assert not any(SENTINEL in body for body in srv.bodies), "a line of the file's text was read"

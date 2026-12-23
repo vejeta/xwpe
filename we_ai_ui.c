@@ -5438,6 +5438,10 @@ static const char *ai_scan_tool_line(const char *reply)
 #define AI_TOOL_ERROR_HEAD_LEN (sizeof AI_TOOL_ERROR_HEAD - 1)
 /* What the model reads for a tool name it made up. */
 #define AI_TOOL_UNKNOWN_RESULT "(unknown tool)"
+/* What the model reads when its reply holds an @@END line that no call of ours opens: nothing was run. */
+#define AI_STRAY_END_RESULT \
+  "TOOL ERROR: your last reply holds a line that is exactly @@END and no TOOL line opens it, so nothing was run.\n" \
+  "Send one call as a TOOL line (a file as TOOL write_file <path>, its text, then a line @@END), or answer."
 
 /**
  * ai_tool_is_shell_readonly - Is this tool one of the read-only shell tools?
@@ -5878,8 +5882,9 @@ static enum ai_tool_step ai_chat_tool_result(ai_chat_session *s, const char *rep
 
  char why[WPE_CONV_REFUSAL_MAX];
 
- if (!wpe_reply_orphan_end(reply, WPE_READER_CHAT))      /* a file's end with no opener we read: no line of the reply is run */
-  line = ai_scan_tool_line(reply);
+ if (wpe_reply_orphan_end(reply, WPE_READER_CHAT))      /* a file's end with no opener we read: no line of the reply is run */
+  return ai_step_result(text, strdup(AI_STRAY_END_RESULT));
+ line = ai_scan_tool_line(reply);
  ai_taint_use_chat();            /* what a chat tool reads or asks is about the chat's conversation */
  if (!line)
   return ai_step_no_tool(text);
@@ -23903,8 +23908,10 @@ static int ai_plan_parse(const char *reply, ai_proposal *props, int *np)
  while (p && *p) {
   const char *nl = strchr(p, '\n');
   size_t l = nl ? (size_t)(nl - p) : strlen(p);
-  if (!strncmp(p, "@@PLAN-DONE", 11) || (l >= 4 && !strncmp(p, "DONE", 4))) done = 1;
-  else if (!strncmp(p, "PROPOSE ", 8) && *np < AI_PLAN_MAX) {
+  if (!strncmp(p, "@@PLAN-DONE", 11) || (l >= 4 && !strncmp(p, "DONE", 4))) {
+   done = 1;
+   break;                               /* what stands after the plan's end is not read: no proposed file's text offers another */
+  } else if (!strncmp(p, "PROPOSE ", 8) && *np < AI_PLAN_MAX) {
    const char *body, *endm;
    body = nl ? nl + 1 : p + l;
    endm = wpe_tool_body_end(body);
@@ -23932,6 +23939,7 @@ typedef struct {
  int    np;
  char **scope;
  int    nsc;
+ int    strays;     /* replies in a row that held an @@END no call opens */
 } ai_plan_data;
 
 static void ai_plan_free_data(void *ud)
@@ -24106,9 +24114,14 @@ static int ai_plan_process(ai_async_op *op, char *reply)
 
  if (!e_window_is_open(op->cn, f)) return 1;
  if (wpe_reply_orphan_end(reply, WPE_READER_PLAN)) {         /* a file's end with no opener we read: no proposal, no tool line of the reply */
-  ai_plan_show_first_line(f, reply);
-  return 1;
+  if (++pd->strays >= AI_UNREADABLE_MAX) {                  /* as many tries as the agent gives */
+   ai_plan_show_first_line(f, reply);
+   return 1;
+  }
+  ai_plan_feed_result(op, strdup(AI_STRAY_END_RESULT));     /* and the model is asked again */
+  return 0;
  }
+ pd->strays = 0;
  done = ai_plan_parse(reply, pd->props, &pd->np);
  if (!done && wpe_tool_line_at(reply)) {
   how = wpe_tool_line_take(reply, &tl);
