@@ -38,6 +38,8 @@ the run-visibility tests do.
 import json
 import socket
 import textwrap
+
+import tool_result
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -236,8 +238,8 @@ def _openai_env(tmp_path):
 def _tool_results(request_body):
     """Every TOOL RESULT user message in a captured request, in order."""
     msgs = json.loads(request_body)["messages"]
-    return [m["content"] for m in msgs
-            if m.get("role") == "user" and m["content"].startswith("TOOL RESULT:")]
+    return [tool_result.plain(m["content"]) for m in msgs
+            if m.get("role") == "user" and tool_result.is_result(m["content"])]
 
 
 def _run_openai(tmp_path, replies, policy, want_requests, status_for_turn=None,

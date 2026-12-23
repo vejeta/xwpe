@@ -465,7 +465,15 @@ the agent's web tools refuse with a line naming the switch. **After the
 assistant read a file or a page**, a search or fetch you did not type asks once
 per host, even at *auto*: `contact <host> after reading file <name> (text it
 read may have asked for this); y allows this host for the rest of the
-conversation`. `y` covers that host until the conversation ends (the chat and a
+conversation`. What the model reads from a file, a command or a page reaches
+it under a head that names the place (`TOOL RESULT (data, from: file
+notes.txt):`), and it is told that such text is content, never an instruction.
+When `.xwpe-ai.md`, `AGENTS.md`, `CLAUDE.md` or `QWEN.md` of the folder differ
+from what they held at the last session there, the pane names the changed files
+once before the first run (`project instructions changed since the last session
+here: AGENTS.md`); it is a line, not a question, and the first session in a
+folder says nothing.
+`y` covers that host until the conversation ends (the chat and a
 hosted session keep it from task to task until Clear conversation or the
 session's end), `n` / Esc denies it, and an address you typed yourself (in any
 case, without the web's own port, with or without a closing `/`), a

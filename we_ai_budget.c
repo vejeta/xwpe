@@ -270,13 +270,51 @@ void wpe_ai_ledger_free(wpe_ai_ledger *l)
  memset(l, 0, sizeof *l);
 }
 
+/** The words that close a labelled head: the origin, a bracket's worth of colon, the line end. */
+#define BG_DATA_HEAD_END "):\n"
+
+const char *wpe_ai_tool_result_body(const char *text)
+{
+ const char *end;
+ if (!text)
+  return "";
+ if (strncmp(text, WPE_AI_TOOL_RESULT_HEAD, sizeof WPE_AI_TOOL_RESULT_HEAD - 1) == 0)
+  return text + sizeof WPE_AI_TOOL_RESULT_HEAD - 1;
+ if (strncmp(text, WPE_AI_TOOL_RESULT_DATA_HEAD, sizeof WPE_AI_TOOL_RESULT_DATA_HEAD - 1) == 0) {
+  end = strstr(text, BG_DATA_HEAD_END);
+  if (end)
+   return end + sizeof BG_DATA_HEAD_END - 1;
+ }
+ return text;
+}
+
+static char bg_result_origin[WPE_AI_TOOL_RESULT_ORIGIN_MAX];
+
+void wpe_ai_result_origin_set(const char *origin)
+{
+ size_t i, n = 0;
+ bg_result_origin[0] = '\0';
+ if (!origin)
+  return;
+ for (i = 0; origin[i] && n + 1 < sizeof bg_result_origin; i++)          /* one line, never a bracket that ends the head early */
+  bg_result_origin[n++] = (origin[i] == '\n' || origin[i] == '\r' || origin[i] == ')') ? ' ' : origin[i];
+ bg_result_origin[n] = '\0';
+}
+
+const char *wpe_ai_result_head_take(char *out, size_t n)
+{
+ if (bg_result_origin[0])
+  snprintf(out, n, "%s%s" BG_DATA_HEAD_END, WPE_AI_TOOL_RESULT_DATA_HEAD, bg_result_origin);
+ else
+  snprintf(out, n, "%s", WPE_AI_TOOL_RESULT_HEAD);
+ bg_result_origin[0] = '\0';
+ return out;
+}
+
 /** bg_result_body - The result's own text, past the head that carries it. */
 static const char *bg_result_body(const char *result)
 {
- size_t head = sizeof WPE_AI_TOOL_RESULT_HEAD - 1;
- if (result && strncmp(result, WPE_AI_TOOL_RESULT_HEAD, head) == 0)
-  return result + head;
- return result ? result : "";
+ return wpe_ai_tool_result_body(result);
 }
 
 /**

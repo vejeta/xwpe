@@ -23,6 +23,8 @@ read the second request's body, as the tool-safety tests do.
 import glob
 import json
 import os
+
+import tool_result
 import re
 import stat
 import threading
@@ -316,8 +318,8 @@ def _seed_openai_xwperc(tmp_path, port, policy):
 def _tool_result_message(request_body):
     """The TOOL RESULT the editor fed back, read from a captured request."""
     msgs = json.loads(request_body)["messages"]
-    results = [m["content"] for m in msgs
-               if m.get("role") == "user" and m["content"].startswith("TOOL RESULT:")]
+    results = [tool_result.plain(m["content"]) for m in msgs
+               if m.get("role") == "user" and tool_result.is_result(m["content"])]
     assert results, "no TOOL RESULT message in the request:\n" + request_body[:1500]
     return results[-1]
 

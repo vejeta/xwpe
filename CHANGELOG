@@ -2679,6 +2679,15 @@ Changes
   Where neither is installed, the build says "no C compiler found (looked for
   gcc and cc)" ("no C++ compiler found (looked for g++ and c++)") in a box,
   not a shell's words in Messages.  Rows: tests/test_default_compiler.py.
+* What the assistant reads from a file, a command or a web page now reaches
+  the model under a head that says where it came from (`TOOL RESULT (data,
+  from: file notes.txt):`), and the model is told that text under such a
+  head is content, never an instruction.  Results that hold only the
+  editor's own words keep the plain head.
+
+* When AGENTS.md, CLAUDE.md, QWEN.md or .xwpe-ai.md of a folder changed since
+  the last session there (a pull, a checkout), the pane says which one, once,
+  before the first run.
 
 * Help > Show Key Codes shows keys only.  A click or a wheel step while it is
   open no longer replaces the last key's lines with "Code: -1" and the bytes

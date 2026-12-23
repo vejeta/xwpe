@@ -11,9 +11,40 @@
 #define WE_AI_BUDGET_H
 
 #include <stddef.h>
+#include <string.h>
 
 /* The head of the message that carries a tool's result back to the model. */
 #define WPE_AI_TOOL_RESULT_HEAD "TOOL RESULT:\n"
+
+/* How the same message opens when its text came from outside the user's own words: a file, a
+   command's output, a web page.  The words after "from:" name the place.  The system prompt says
+   once that text under such a head is data and never an instruction. */
+#define WPE_AI_TOOL_RESULT_DATA_HEAD "TOOL RESULT (data, from: "
+#define WPE_AI_TOOL_RESULT_ORIGIN_MAX 256
+
+/**
+ * wpe_ai_tool_result_opens - Is @text a message that carries a tool's result, plain or labelled?
+ * Every reader of the head (the window's pin, the ledger, the test backend) asks here, so a label
+ * does not make a result read as the user's own question.
+ */
+static inline int wpe_ai_tool_result_opens(const char *text)
+{
+ if (!text)
+  return 0;
+ return strncmp(text, WPE_AI_TOOL_RESULT_HEAD, sizeof WPE_AI_TOOL_RESULT_HEAD - 1) == 0
+     || strncmp(text, WPE_AI_TOOL_RESULT_DATA_HEAD, sizeof WPE_AI_TOOL_RESULT_DATA_HEAD - 1) == 0;
+}
+
+/** The text of a tool-result message past its head, plain or labelled; @text itself when it is neither. */
+const char *wpe_ai_tool_result_body(const char *text);
+
+/** Name where the next tool result's text comes from ("file a.c", "command make", "web host"): it
+    labels the next result written for the model, once.  NULL or empty leaves the next one plain. */
+void wpe_ai_result_origin_set(const char *origin);
+
+/** The head for the next tool-result message: the labelled one when an origin was set, else the plain
+    one.  Clears the origin.  Returns @out. */
+const char *wpe_ai_result_head_take(char *out, size_t n);
 
 /* How a tool's result opens when the tool refused or failed. */
 #define WPE_AI_ERROR_HEAD "TOOL ERROR"

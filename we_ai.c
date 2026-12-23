@@ -5042,7 +5042,7 @@ static int ai_mock_count_tool_results(const wpe_ai_req *req)
  int i, n = 0;
  for (i = 0; i < req->nmsgs; i++)
   if (req->msgs[i].role && !strcmp(req->msgs[i].role, "user") && req->msgs[i].content &&
-      !strncmp(req->msgs[i].content, AI_MOCK_TOOL_RESULT_HEAD, sizeof AI_MOCK_TOOL_RESULT_HEAD - 1))
+      wpe_ai_tool_result_opens(req->msgs[i].content))
    n++;
  return n;
 }
@@ -5063,7 +5063,7 @@ static int ai_mock_is_in_run_message(const wpe_ai_msg *m)
   return 1;
  if (!m->content)
   return 0;
- if (!strncmp(m->content, WPE_AI_TOOL_RESULT_HEAD, sizeof WPE_AI_TOOL_RESULT_HEAD - 1))
+ if (wpe_ai_tool_result_opens(m->content))
   return 1;
  return !strncmp(m->content, WPE_AI_LEDGER_HEAD, sizeof WPE_AI_LEDGER_HEAD - 1);
 }

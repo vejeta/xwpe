@@ -23,6 +23,7 @@
 #include "we_ai_ckrec.h"
 #include "we_ai_ckfolder.h"
 #include "we_ai_taint.h"
+#include "we_ai_budget.h"
 #include "we_ai_ownnames.h"
 #include "we_contain.h"
 #include "we_contain_face.h"    /* WPE_FACE_EXIT_REFUSED */
@@ -12569,11 +12570,11 @@ void wpe_conv_window(const WpeConv *c, size_t budget, wpe_ai_history_window *w)
  */
 static int ws_latest_question(const WpeConv *c, const char *result_head)
 {
- size_t head = strlen(result_head);
  int i;
+ (void)result_head;          /* the head is plain or labelled: the budget owner tells */
  if (!c) return -1;
  for (i = c->n - 1; i >= 0; i--)
-  if (c->role[i] == WPE_AI_TURN_USER && strncmp(c->content[i], result_head, head) != 0)
+  if (c->role[i] == WPE_AI_TURN_USER && !wpe_ai_tool_result_opens(c->content[i]))
    return i;
  return -1;
 }

@@ -28,7 +28,7 @@ from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 SEED = "int main(void){return 0;}\n"
 TURN_POLL_S = 20      # seconds on an idle machine; the driver stretches it
 PAGE_WORD = "STEP_PAGE_WORD"
-RESULT_TURN = "last=TOOL RESULT:"
+RESULT_TURN = "last=TOOL RESULT"      # the head of a result, labelled or plain
 SOURCES_TRACE = "chat sources "
 
 

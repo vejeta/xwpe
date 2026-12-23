@@ -1180,7 +1180,16 @@ what @kbd{y} allows: @samp{contact @var{host} after reading file @var{name}
 (text it read may have asked for this); y allows this host for the rest of the
 conversation}.  A @kbd{y} covers that host until the conversation ends, so a
 host is asked once, never once per request; @kbd{n} or @kbd{Esc} denies it and
-the model is told.  The chat and a hosted engine's session are one conversation
+the model is told.  Whatever the assistant reads from outside your own words
+(a file, a command's output, a web page) reaches the model under a head that
+names its place, for example @samp{TOOL RESULT (data, from: file notes.txt):},
+and the instructions tell the model that text under such a head is content and
+never an instruction; a result that holds only the editor's own words keeps
+the plain head.  When @file{.xwpe-ai.md}, @file{AGENTS.md}, @file{CLAUDE.md}
+or @file{QWEN.md} of the folder differ from what they held at the last session
+there, the pane names the changed files once before the first run: it is a
+line and not a question, and the first session in a folder says nothing.  The
+chat and a hosted engine's session are one conversation
 across their tasks, until @samp{Clear conversation} or the session's end; the
 agent starts from nothing at each task.  A host too long to be shown whole is
 marked @samp{(cut)} and is asked again each time.  An address you typed counts

@@ -25,6 +25,8 @@ sent.  Every home is the test's own workdir: nothing here reads the real one.
 import json
 import os
 import threading
+
+import tool_result
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -137,8 +139,8 @@ class Server:
     def results(self):
         """Every TOOL RESULT message of the last request, in order."""
         msgs = json.loads(self.captured[-1])["messages"]
-        return [m["content"] for m in msgs
-                if m.get("role") == "user" and m["content"].startswith("TOOL RESULT:")]
+        return [tool_result.plain(m["content"]) for m in msgs
+                if m.get("role") == "user" and tool_result.is_result(m["content"])]
 
 
 def _screen(s):

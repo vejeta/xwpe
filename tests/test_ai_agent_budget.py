@@ -156,7 +156,7 @@ def test_the_newest_result_is_always_sent_and_the_ledger_names_the_written_file(
     trace = _trace(tmp_path)
     lasts = re.findall(r"mock request bytes=\d+ last=(.{0,12})", trace)
     assert len(lasts) == READS + 2, trace
-    assert all(l.startswith("TOOL RESULT:") for l in lasts[1:]), lasts
+    assert all(l.startswith("TOOL RESULT") for l in lasts[1:]), lasts
     ledgers = re.findall(r"mock ledger=(.*)", trace)
     assert ledgers, "no request carried a ledger:\n" + trace
     assert "Files written so far: out.txt" in ledgers[-1], ledgers[-1]
