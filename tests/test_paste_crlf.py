@@ -266,8 +266,16 @@ def test_a_key_that_comes_in_two_pieces_behind_a_paste_is_one_key(tmp_path):
         s.key(CTRL_U, delay=0.8)
         s.save()
         undone = s.text()
+    (tmp_path / "behind_esc").mkdir()
+    with WpeSession(str(tmp_path / "behind_esc"), "", filename="t.txt") as s:
+        s.key(PASTE_BEG + "one" + PASTE_END + "\x1b", delay=0.005)
+        s.key("[200~two\nthree" + PASTE_END, delay=1.0)
+        s.key(CTRL_U, delay=0.8)
+        s.save()
+        undone_after_esc = s.text()
     assert arrow == "onXe\n", arrow
     assert undone == "one\n", undone
+    assert undone_after_esc == "one\n", undone_after_esc
 
 
 def test_an_end_mark_cut_in_two_still_ends_the_paste(tmp_path):

@@ -2961,16 +2961,18 @@ static int e_t_next_looked_event(WpeKeyDecEvent *ev)
 /**
  * e_t_next_typed_event - Take what the terminal has already given, with no
  * wait, for the readers that keep or drop what was typed before a box.
- * @ev: receives the event.
+ * @ev: receives the event; @drops: the keys are dropped for a question (1),
+ *   not only kept or looked at (0).
  *
- * What the user gets: an Esc typed with the keys that raise a question or a
- * box was typed before it, so it is dropped or kept as a key like any other,
- * not left to act on the box a moment later.  Everything already given is
- * taken; an Esc (or the start of a sequence) that ends it is taken as the key
- * it is so far, because the editor cannot wait for the rest here.
+ * What the user gets: an Esc typed with the keys that raise a question was
+ * typed before it, so it is dropped as a key like any other, not left to act
+ * on the box a moment later: for a drop, a lone Esc is taken as the key it is
+ * so far, because the editor cannot wait for the rest there.  Where the keys
+ * are only kept or looked at, a half key waits for its own deadline, so a key
+ * whose bytes come a few milliseconds apart is one key.
  * Return: non-zero when an event was taken.
  */
-static int e_t_next_typed_event(WpeKeyDecEvent *ev)
+static int e_t_next_typed_event(WpeKeyDecEvent *ev, int drops)
 {
  if (s_t_look_asked)
   return(e_t_next_looked_event(ev));
@@ -2979,7 +2981,7 @@ static int e_t_next_typed_event(WpeKeyDecEvent *ev)
  /* A lone Esc typed before a question is dropped with the rest; a longer half
     key (Esc [ , Esc O, half a letter) stays in the decoder until its own time
     is up, or its other bytes, a few milliseconds behind, would be cut off. */
- if (wpe_keydec_is_lone_esc(&s_t_keydec))
+ if (drops && wpe_keydec_is_lone_esc(&s_t_keydec))
   wpe_keydec_expire_now(&s_t_keydec);
  else
   wpe_keydec_expire(&s_t_keydec, e_t_clock());
@@ -3107,7 +3109,7 @@ static int e_t_typed_one(int *key)
  WpeKeyDecEvent ev;
 
  e_t_owed_clicks_drop();
- if (!e_t_next_typed_event(&ev))
+ if (!e_t_next_typed_event(&ev, 0))
   return WPE_TYPED_NONE;
  if (ev.kind == WPE_KEYDEC_PASTE_END || e_t_event_leaves_paste(&ev))
  {
@@ -3186,7 +3188,7 @@ static int e_t_type_ahead_drop(int *pasted)
 
  e_t_settle_output();
  dropped += e_t_owed_clicks_drop();
- while (e_t_next_typed_event(&ev))
+ while (e_t_next_typed_event(&ev, 1))
   dropped += e_t_drop_one_event(&ev, pasted, &resized);
  if (resized)
   e_t_unread_key(WPE_RESIZE);
