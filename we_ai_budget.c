@@ -240,6 +240,10 @@ int wpe_ai_fold_plan(const size_t *ex, int nx, size_t other, size_t limit, size_
  */
 int wpe_ai_context_exceeded_text(const char *msg)
 {
+ /* Broad on purpose: servers word an overflow many ways, and a phrase missed
+  * ends the run on an error line where folding and asking again would have
+  * finished it.  A server error that merely mentions a context size is folded
+  * once at worst, and the second ask answers or fails with its own words. */
  static const char *const phrases[] = {
   "context length", "context size", "context window", "context_length_exceeded",
   "maximum context", "too many tokens", "prompt is too long", NULL };

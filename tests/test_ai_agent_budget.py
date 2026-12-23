@@ -349,6 +349,9 @@ def test_a_fallback_the_server_is_slow_to_describe_is_still_read_and_moved_to(tm
     models, screen = _stub_run(tmp_path, fallback=True, windows={"small": 4096, "big": 16384},
                                show_delay={"big": 0.6})
     trace = _trace(tmp_path)
+    assert "profile model=big unavailable" not in trace, \
+        "the slow server's answer was given up on, and the fallback's window pinned unknown:\n" + trace
+    assert "profile model=big window=16384" in trace, trace
     assert "agent fallback model=big window=16384" in trace, trace
     assert models == ["small", "big"], models
 
