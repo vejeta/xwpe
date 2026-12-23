@@ -4549,6 +4549,85 @@ def test_finish_in_a_threads_own_function_says_it_is_the_outermost(tmp_path):
             "the session should stay stopped (mark on %s)" % _mark_line(w)
 
 
+# Finish when the caller is the user's own but its source cannot be read (a
+# file moved after the stop, a source compiled under another name), and when
+# a library calls the user's function (qsort and its comparison): none of
+# them is the outermost frame, and Finish runs.
+MOVED_HEADER = ("static int middle(int v)\n{\n  int r = leaf(v);\n"
+                "  return r + 1;\n}\n")
+MOVED_PROG = (
+    "#include <stdio.h>\n"
+    "int leaf(int v)\n"
+    "{\n"
+    "  return v + 1;\n"
+    "}\n"
+    "#include \"middle.h\"\n"
+    "int main(void)\n"
+    "{\n"
+    "  int q = middle(3);\n"
+    "  printf(\"%d\\n\", q);\n"
+    "  return 0;\n"
+    "}\n")
+RENAMED_PROG = (
+    "#include <stdio.h>\n"
+    "int leaf(int v)\n"
+    "{\n"
+    "  return v + 1;\n"
+    "}\n"
+    "#line 1 \"/build/elsewhere/gen.y\"\n"
+    "int main(void)\n"
+    "{\n"
+    "  int q = leaf(3);\n"
+    "  printf(\"%d\\n\", q);\n"
+    "  return 0;\n"
+    "}\n")
+QSORT_PROG = (
+    "#include <stdlib.h>\n"
+    "#include <stdio.h>\n"
+    "int cmp(const void *a, const void *b)\n"
+    "{\n"
+    "  return *(const int *)a - *(const int *)b;\n"
+    "}\n"
+    "int main(void)\n"
+    "{\n"
+    "  int v[2] = {2, 1};\n"
+    "  qsort(v, 2, sizeof v[0], cmp);\n"
+    "  printf(\"%d\\n\", v[0]);\n"
+    "  return 0;\n"
+    "}\n")
+# name, source, the line Run stops on, whether middle.h is written and then
+# moved away
+FINISH_CALLERS = [
+    ("moved-file", MOVED_PROG, 4, True),
+    ("renamed-source", RENAMED_PROG, 4, False),
+    ("library-callback", QSORT_PROG, 5, False),
+]
+
+
+# @scenario SC-debug-34
+@pytest.mark.parametrize("name,source,line,moves", FINISH_CALLERS,
+                         ids=[c[0] for c in FINISH_CALLERS])
+def test_finish_in_a_function_the_user_called_is_never_the_outermost(
+        tmp_path, name, source, line, moves):
+    _need("gcc", "gdb")
+    if moves:
+        (tmp_path / "middle.h").write_text(MOVED_HEADER)
+    with WpeSession(str(tmp_path), source, filename="p.c", wait=1.5) as w:
+        _go_to_line(w, line)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == line, START_TIMEOUT_S), \
+            _wait_failed(w, "Run should stop on line %d" % line)
+        if moves:
+            os.rename(str(tmp_path / "middle.h"), str(tmp_path / "moved.txt"))
+        w.key(CTRL_G, "f", delay=0.5)
+        w._drain(NOTHING_MORE_S)
+        # with the answer: we_debug.c e_d_gdb_finish_now
+        assert FINISH_OUTERMOST_LINE not in _messages_lines(w), \
+            "a caller the user wrote is not the outermost frame:\n%s" \
+            % _screen(w)
+
+
 # @scenario SC-debug-01
 def test_a_signal_stop_inside_library_code_marks_the_line_that_called_it(
         tmp_path):

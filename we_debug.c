@@ -25793,6 +25793,8 @@ struct e_d_ga_go
                                 at the stop, or 0 */
  int goto_line;              /* Go to cursor's line, after the start's stop */
  int caller_missing;         /* Finish: gdb listed no frame above the selected one */
+ int libs_needed;            /* Finish: which frames are the program's is asked */
+ char *frames;               /* Finish: gdb's frames, kept for that question */
  int first_step;             /* pdb's first run was asked by a step key */
  const char *follow;         /* the step that follows a finish out of a Pause */
  e_d_resume_fn pressed;      /* the set-up: the key that started the session */
@@ -25807,6 +25809,8 @@ static E_D_GA_GO e_d_gg;
  */
 static void e_d_gg_reset(E_D_GA_GO *go, ECNT *cn)
 {
+ if (go->frames)
+  WpeFree(go->frames);
  memset(go, 0, sizeof *go);
  go->cn = cn;
 }
@@ -26128,6 +26132,10 @@ static int e_d_gg_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 /* How a frame of gdb's names its source: a record of the machine interface
    has fullname="...", a row of the line interface ends "at FILE:LINE". */
 #define E_D_GDBMI_FULLNAME  "fullname=\""
+#define E_D_GDBMI_QUOTE     0x22     /* the quote that ends the file name */
+/* where the next frame's record starts: the record's open brace is written as
+   its code, so no brace stands in a string for the readers of the source */
+#define E_D_GDBMI_NEXT_FRAME "frame=\x7b"
 #define E_D_GDB_ROW_AT      " at "
 #define E_D_GDB_FRAME_REC_MAX 2048
 
@@ -26146,7 +26154,7 @@ static const char *e_d_gg_frame_record(const char *text, int index, size_t *len)
  at = strstr(text, level);
  if (at)
  {
-  end = strstr(at + 1, "frame={");
+  end = strstr(at + 1, E_D_GDBMI_NEXT_FRAME);
   *len = end ? (size_t)(end - at) : strlen(at);
   return(at);
  }
@@ -26169,24 +26177,24 @@ static const char *e_d_gg_frame_record(const char *text, int index, size_t *len)
 static int e_d_gg_record_source(const char *rec, size_t len, char *file,
                                 size_t n)
 {
- char buf[E_D_GDB_FRAME_REC_MAX];
+ char own[E_D_GDB_FRAME_REC_MAX];
  char *p, *colon, *end;
 
- if (len >= sizeof buf)
-  len = sizeof buf - 1;
- memcpy(buf, rec, len);
- buf[len] = '\0';
- p = strstr(buf, E_D_GDBMI_FULLNAME);
+ if (len >= sizeof own)
+  len = sizeof own - 1;
+ memcpy(own, rec, len);
+ own[len] = '\0';
+ p = strstr(own, E_D_GDBMI_FULLNAME);
  if (p)
  {
   p += strlen(E_D_GDBMI_FULLNAME);
-  end = strchr(p, '"');
+  end = strchr(p, E_D_GDBMI_QUOTE);
   if (!end)
    return(0);
   *end = '\0';
   return(wpe_path_copy(file, n, p) == 0);
  }
- p = strstr(buf, E_D_GDB_ROW_AT);
+ p = strstr(own, E_D_GDB_ROW_AT);
  if (!p)
   return(0);
  p += strlen(E_D_GDB_ROW_AT);
@@ -26197,29 +26205,135 @@ static int e_d_gg_record_source(const char *rec, size_t len, char *file,
  return(wpe_path_copy(file, n, p) == 0);
 }
 
+/* The address of a frame: a record of the machine interface has
+   addr="0x...", a row of the line interface "#1  0x... in f ()". */
+#define E_D_GDBMI_ADDR       "addr=\""
+#define E_D_GDB_HEX          "0x"
+#define E_D_GDB_ROW_ADDR_MAX 24      /* where in a row its address may stand */
+/* The shared libraries gdb lists, each with the range of its code. */
+#define E_D_GDB_LIBS_CMD     "info sharedlibrary"
+#define E_D_GDB_LIBS_MAX     128
+#define E_D_GDB_HEX_BASE     16
+
+typedef struct
+{
+ unsigned long from, to;
+} E_D_GDB_LIB;
+
 /**
- * e_d_gg_caller_is_users - Does frame @index of gdb's answer exist and have
- * a source file the editor can read?
- * @text: the answer; @index: the frame above the selected one.
- *
- * gdb lists libc's start_thread above a thread's own function: that frame
- * has no source here, so, as under pdb and jdb that count only the user's
- * frames, the function is the outermost one and Finish says so.
- * Return: 1 when it does.
+ * e_d_gg_record_addr - The address a frame's record names.
+ * @rec, @len: the record; @addr: receives it.
+ * Return: 1 when it names one.
  */
-static int e_d_gg_caller_is_users(ECNT *cn, const char *text, int index)
+static int e_d_gg_record_addr(const char *rec, size_t len, unsigned long *addr)
+{
+ char own[E_D_GDB_FRAME_REC_MAX];
+ char *p;
+
+ if (len >= sizeof own)
+  len = sizeof own - 1;
+ memcpy(own, rec, len);
+ own[len] = '\0';
+ p = strstr(own, E_D_GDBMI_ADDR);
+ if (p)
+  p += strlen(E_D_GDBMI_ADDR);
+ else
+ {
+  p = strstr(own, E_D_GDB_HEX);
+  if (!p || p - own > E_D_GDB_ROW_ADDR_MAX)
+   return(0);
+ }
+ *addr = strtoul(p, NULL, E_D_GDB_HEX_BASE);
+ return(1);
+}
+
+/**
+ * e_d_gg_take_libs - Read the ranges gdb's "info sharedlibrary" lists.
+ * @text: its answer, in either interface; @libs: receives them.
+ * Return: how many.
+ */
+static int e_d_gg_take_libs(const char *text, E_D_GDB_LIB *libs)
+{
+ const char *p = text;
+ char *q;
+ int n = 0;
+
+ while (n < E_D_GDB_LIBS_MAX && (p = strstr(p, E_D_GDB_HEX)) != NULL)
+ {
+  libs[n].from = strtoul(p, &q, E_D_GDB_HEX_BASE);
+  while (*q == ' ' || *q == '\t')
+   q++;
+  if (strncmp(q, E_D_GDB_HEX, strlen(E_D_GDB_HEX)))
+  {
+   p += strlen(E_D_GDB_HEX);
+   continue;
+  }
+  libs[n].to = strtoul(q, &q, E_D_GDB_HEX_BASE);
+  if (libs[n].to > libs[n].from)
+   n++;
+  p = q;
+ }
+ return(n);
+}
+
+/**
+ * e_d_gg_frame_is_users - Is the frame of @rec the user's own?
+ * @cn: the editor; @rec, @len: its record or row; @libs, @nlibs: the ranges
+ * of the shared libraries, or @nlibs -1 when they are not known.
+ *
+ * It is when its source can be read (the file, or an open window of that
+ * name), or, once the libraries are known, when its code lies in the
+ * program itself and not in one of them: a source moved after the build or
+ * compiled under another name is still the user's.
+ * Return: 1 when it is.
+ */
+static int e_d_gg_frame_is_users(ECNT *cn, const char *rec, size_t len,
+                                 const E_D_GDB_LIB *libs, int nlibs)
 {
  char file[WPE_PATH_SIZE], shown[WPE_PATH_SIZE];
+ unsigned long addr;
+ int i;
+
+ if (e_d_gg_record_source(rec, len, file, sizeof file))
+ {
+  if (access(file, R_OK) == 0)
+   return(1);
+  /* a name as the compiler was given it ("p.c"), found by an open window */
+  if (e_d_window_path_of(cn, e_ds_file_last_name(file), shown, sizeof shown))
+   return(1);
+ }
+ if (nlibs < 0)
+  return(0);
+ if (!e_d_gg_record_addr(rec, len, &addr))
+  return(1);
+ for (i = 0; i < nlibs; i++)
+  if (addr >= libs[i].from && addr < libs[i].to)
+   return(0);
+ return(1);
+}
+
+/**
+ * e_d_gg_user_above - Is any frame above frame @from the user's?
+ * @cn: the editor; @text: gdb's frames; @from: the first frame above the
+ * selected one; @libs, @nlibs: as e_d_gg_frame_is_users.
+ *
+ * gdb lists libc's start_thread above a thread's own function and qsort
+ * above a comparison function: Finish says "outermost" only when no frame
+ * above is the user's, as under pdb and jdb that count only the user's
+ * frames.
+ * Return: 1 when one is.
+ */
+static int e_d_gg_user_above(ECNT *cn, const char *text, int from,
+                             const E_D_GDB_LIB *libs, int nlibs)
+{
  const char *rec;
  size_t len;
+ int k;
 
- rec = e_d_gg_frame_record(text, index, &len);
- if (!rec || !e_d_gg_record_source(rec, len, file, sizeof file))
-  return(0);
- if (access(file, R_OK) == 0)
-  return(1);
- /* a name as the compiler was given it ("p.c"), found by an open window */
- return(e_d_window_path_of(cn, e_ds_file_last_name(file), shown, sizeof shown));
+ for (k = from; (rec = e_d_gg_frame_record(text, k, &len)) != NULL; k++)
+  if (e_d_gg_frame_is_users(cn, rec, len, libs, nlibs))
+   return(1);
+ return(0);
 }
 
 static int e_d_gg_caller_cmd(char *cmd, size_t n, void *ctx)
@@ -26228,7 +26342,7 @@ static int e_d_gg_caller_cmd(char *cmd, size_t n, void *ctx)
 
  if (go->how != E_D_GO_FINISH)
   return(0);
- snprintf(cmd, n, E_D_GDB_CALLER_FMT, e_d_nstack + 2);
+ snprintf(cmd, n, E_D_GDB_CALLER_FMT, E_DS_FRAMES_MAX);
  return(1);
 }
 
@@ -26238,16 +26352,63 @@ static int e_d_gm_caller_cmd(char *cmd, size_t n, void *ctx)
 
  if (go->how != E_D_GO_FINISH)
   return(0);
- snprintf(cmd, n, E_D_GDBMI_CALLER_FMT, e_d_nstack + 1);
+ snprintf(cmd, n, E_D_GDBMI_CALLER_FMT, E_DS_FRAMES_MAX - 1);
  return(1);
 }
 
+/**
+ * e_d_gg_caller_answered - gdb listed its frames: a caller the editor can
+ * read is the user's at once; none listed is the outermost frame; any other
+ * is asked about (the libraries), and until that answer Finish runs.
+ */
 static int e_d_gg_caller_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
  E_D_GA_GO *go = ctx;
+ const char *rec;
+ size_t len;
+ int from = e_d_nstack + 1;
 
  (void)how;
- go->caller_missing = !e_d_gg_caller_is_users(go->cn, ans->text, e_d_nstack + 1);
+ go->caller_missing = 0;
+ rec = e_d_gg_frame_record(ans->text, from, &len);
+ if (!rec)
+ {
+  go->caller_missing = 1;
+  return(E_D_STEP_NEXT);
+ }
+ if (e_d_gg_user_above(go->cn, ans->text, from, NULL, -1))
+  return(E_D_STEP_NEXT);
+ go->libs_needed = 1;
+ go->frames = e_d_gs_copy(ans);
+ if (!go->frames)
+  go->libs_needed = 0;
+ return(E_D_STEP_NEXT);
+}
+
+static int e_d_gg_libs_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_GO *go = ctx;
+
+ if (go->how != E_D_GO_FINISH || !go->libs_needed)
+  return(0);
+ snprintf(cmd, n, "%s", E_D_GDB_LIBS_CMD);
+ return(1);
+}
+
+/**
+ * e_d_gg_libs_answered - gdb listed its shared libraries: the caller is the
+ * user's when a frame above has its code in the program and not in one.
+ */
+static int e_d_gg_libs_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_GA_GO *go = ctx;
+ E_D_GDB_LIB libs[E_D_GDB_LIBS_MAX];
+ int n;
+
+ (void)how;
+ n = e_d_gg_take_libs(ans->text ? ans->text : "", libs);
+ go->caller_missing = !e_d_gg_user_above(go->cn, go->frames, e_d_nstack + 1,
+                                         libs, n);
  return(E_D_STEP_NEXT);
 }
 
@@ -26264,6 +26425,11 @@ static int e_d_gdb_finish_now(E_D_GA_GO *go)
 {
  FENSTER *f = go->cn->f[go->cn->mxedt];
 
+ if (go->frames)
+ {
+  WpeFree(go->frames);
+  go->frames = NULL;
+ }
  if (go->caller_missing)
  {
   e_d_say_finish_outermost(f);
@@ -26283,6 +26449,7 @@ static const E_D_STEP e_d_gdb_go_steps[] =
  { e_d_gb_add_cmd,    e_d_gb_add_answered, e_d_gb_add_failed },
  { e_d_gg_start_cmd,  e_d_gg_start_answered },
  { e_d_gg_caller_cmd, e_d_gg_caller_answered },
+ { e_d_gg_libs_cmd,   e_d_gg_libs_answered },
  { NULL, NULL }
 };
 
@@ -31576,6 +31743,7 @@ static const E_D_STEP e_d_gdbmi_go_steps[] =
  { e_d_gb_add_cmd,    e_d_gb_add_answered, e_d_gb_add_failed },
  { e_d_gg_start_cmd,  e_d_gg_start_answered },
  { e_d_gm_caller_cmd, e_d_gg_caller_answered },
+ { e_d_gg_libs_cmd,   e_d_gg_libs_answered },
  { NULL, NULL }
 };
 
