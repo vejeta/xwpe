@@ -24,7 +24,7 @@ typedef struct {
  long eval_ns;              /* the time the server spent producing the answer */
  long prompt_ms;            /* the time it spent reading the prompt (0 = not said) */
  long load_ms;              /* the time it spent loading the model (0 = not said)  */
- char reason[24];
+ char reason[40];                 /* the longest word a server says (model_context_window_exceeded) fits whole */
 } wpe_ai_usage;
 
 /* The stop reason of a reply the output limit cut, in the one vocabulary. */

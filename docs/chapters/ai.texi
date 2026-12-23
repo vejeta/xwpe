@@ -368,17 +368,25 @@ say so are @samp{stop}, @samp{end_turn}, @samp{stop_sequence},
 @samp{tool_calls}, @samp{tool_use}, @samp{function_call}, @samp{eos},
 @samp{eos_token}, @samp{end} and @samp{complete}, or no word at all (older
 servers give none); the words that say it was not are @samp{length},
-@samp{max_tokens}, @samp{model_length}, @samp{content_filter},
-@samp{refusal}, @samp{safety}, @samp{load}, @samp{unload} and @samp{error},
-compared without case.  A reply that was not finished, and one that lost
+@samp{max_tokens}, @samp{model_length},
+@samp{model_context_window_exceeded}, @samp{server_timeout},
+@samp{continuation}, @samp{content_filter}, @samp{refusal}, @samp{safety},
+@samp{recitation}, @samp{blocklist}, @samp{prohibited_content}, @samp{spii},
+@samp{language}, @samp{escalation}, @samp{pup_limited_disabled},
+@samp{load}, @samp{unload}, @samp{error}, @samp{abort}, @samp{pause_turn},
+@samp{schema_enforcement_failed}, @samp{malformed_function_call},
+@samp{malformed_response}, @samp{unexpected_tool_call},
+@samp{too_many_tool_calls} and @samp{missing_thought_signature}, compared
+without case.  A reply that was not finished, and one that lost
 bytes for want of memory, writes no file and runs no tool: an agent or plan
 run asks the turn again (a filter or a refusal once, the others as a cut
 reply), then ends with @samp{[AI] the server ended the reply with
 "content_filter"} and shows a refusal's text as the answer; the chat says
 @samp{nothing was run from it} and runs no tool; an Edit or a completion
 changes nothing.  A word that is in neither list is not guessed at: a call
-whose file ends with its @samp{@@@@END}, or a call on one line, runs; a file
-without its end mark is not written and is asked for again; the trace says
+whose file ends with its @samp{@@@@END}, or a call on one line, runs, and the
+pane names the word once, since a call on one line and an Edit have no end
+mark to judge by; a file without its end mark is not written and is asked for again; the trace says
 @samp{reply end word unknown word=@dots{}} once a session, so the list can
 grow.  A clean end without the @samp{@@@@END} of a file is a whole file.
 A local model forgets the start of a prompt longer than its window and does not

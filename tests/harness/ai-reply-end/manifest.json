@@ -11,6 +11,10 @@
   {"id": "SC-ai-reply-end-08", "requirement": "The chat runs a tool line of a reply that ended cleanly or with a word nobody has met", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_the_chat_runs_a_tool_line_of_a_reply_that_ended_cleanly_or_with_an_unknown_word", "status": "new"},
   {"id": "SC-ai-reply-end-09", "requirement": "The chat runs no tool from a reply that was cut, filtered or not finished, and says so", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_the_chat_runs_no_tool_from_a_reply_that_did_not_finish", "status": "new"},
   {"id": "SC-ai-reply-end-10", "requirement": "An agent reply that lost bytes for want of memory writes nothing and is asked again", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_an_agent_reply_that_lost_bytes_writes_nothing", "status": "new"},
-  {"id": "SC-ai-reply-end-11", "requirement": "A chat reply that lost bytes runs no tool and says so", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_a_chat_reply_that_lost_bytes_runs_no_tool", "status": "new"}
+  {"id": "SC-ai-reply-end-11", "requirement": "A chat reply that lost bytes runs no tool and says so", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_a_chat_reply_that_lost_bytes_runs_no_tool", "status": "new"},
+  {"id": "SC-ai-reply-end-12", "requirement": "The claude backend's word for a full window is read whole and is a cut reply", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_a_reply_the_models_window_ended_is_a_cut_one", "status": "new"},
+  {"id": "SC-ai-reply-end-13", "requirement": "An unknown end word with a one-line call is named once in the pane", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_an_unknown_word_with_a_one_line_call_says_the_word_once", "status": "new"},
+  {"id": "SC-ai-reply-end-14", "requirement": "An empty chat reply a filter or a cut ended says the server's word, not (no answer)", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_an_empty_chat_reply_that_a_filter_ended_says_the_servers_word", "status": "new"},
+  {"id": "SC-ai-reply-end-15", "requirement": "A reply a server aborted runs no one-line command", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_an_aborted_reply_runs_nothing", "status": "new"}
  ]
 }

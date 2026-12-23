@@ -3871,6 +3871,32 @@ static void ai_end_note_unknown(const char *word)
 }
 
 /**
+ * ai_say_unknown_end - Say in the pane, once per word, that a reply is acted on under a word the editor does not know.
+ * @f: the window the pane belongs to; @u: what the server said about the end.
+ *
+ * What the user gets: when the editor acts on a reply whose end it cannot judge (a one-line call and an Edit have no
+ * end mark), the server's own word is on the pane, so the user can tell if what ran or what is offered may be half.
+ */
+static void ai_say_unknown_end(FENSTER *f, const wpe_ai_usage *u)
+{
+ static char said[AI_UNKNOWN_WORDS_MAX][sizeof u->reason];
+ static int n;
+ char line[AI_END_LINE_MAX];
+ int i;
+
+ if (wpe_ai_usage_end_class(u) != WPE_AI_END_UNKNOWN)
+  return;
+ for (i = 0; i < n; i++)
+  if (!strcasecmp(said[i], u->reason))
+   return;
+ if (n < AI_UNKNOWN_WORDS_MAX)
+  WPE_FMT_SHOWN(said[n++], "%s", u->reason);
+ WPE_FMT_SHOWN(line, "[AI] the server ended the reply with \"%s\", a word the editor does not know: "
+                     "acting on it as it stands", u->reason);
+ ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+}
+
+/**
  * ai_reply_has_open_body - Does the reply hold a body (a file's text, a plan) whose @@END line is missing?
  * @reply: the whole reply.
  *
@@ -3986,9 +4012,13 @@ static void ai_chat_note_turn(ai_chat_session *s)
 static int ai_chat_reply_may_act(ai_chat_session *s)
 {
  wpe_ai_usage u;
+ int may;
 
  wpe_ai_stream_usage(s->st, &u);
- return ai_reply_may_act(&u, s->lost, s->full);
+ may = ai_reply_may_act(&u, s->lost, s->full);
+ if (may)
+  ai_say_unknown_end(s->ref, &u);
+ return may;
 }
 
 /**
@@ -4013,7 +4043,7 @@ static void ai_chat_end_unfinished_reply(ai_chat_session *s)
  else
   WPE_FMT_SHOWN(line, AI_REPLY_PREFIX "the server ended the reply with \"%s\" - nothing was run from it", u.reason);
  ai_pane(s->ref, line, AI_ROLE_ERROR, 0);
- if (!s->thought)
+ if (!s->thought && s->full && s->flen > 0)
   ai_chat_save_cut_reply(s, why);
  ai_chat_session_save(s->ref);
  wpe_ai_trace("chat reply not finished reason=%s (nothing run)", why);
@@ -4035,7 +4065,7 @@ static void ai_chat_reply_done(ai_chat_session *s)
  has_text = (s->full != NULL && s->flen > 0);
  if (has_text && ai_chat_end_cut_reply(s))
   return;
- if ((has_text || s->lost) && !s->thought && !ai_chat_reply_may_act(s)) {
+ if (!s->thought && !ai_chat_reply_may_act(s)) {          /* an empty reply a filter ended says the word, not "(no answer)" */
   ai_chat_end_unfinished_reply(s);
   return;
  }
@@ -11397,7 +11427,11 @@ static int ai_reply_fault_loses_bytes(void)
  */
 static int ai_op_may_act(const ai_async_op *op)
 {
- return ai_reply_may_act(&op->usage, op->lost, op->acc);
+ int may = ai_reply_may_act(&op->usage, op->lost, op->acc);
+
+ if (may && e_window_is_open(op->cn, op->f))
+  ai_say_unknown_end(op->f, &op->usage);
+ return may;
 }
 
 static wpe_ai_stream *ai_op_stream(ai_async_op *op);

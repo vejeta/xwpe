@@ -850,17 +850,24 @@ said it was finished. The words that say so are `stop`, `end_turn`,
 `stop_sequence`, `tool_calls`, `tool_use`, `function_call`, `eos`, `eos_token`,
 `end` and `complete`, or no word at all (older servers give none); the words
 that say it was not are `length`, `max_tokens`, `model_length`,
-`content_filter`, `refusal`, `safety`, `load`, `unload` and `error`, compared
-without case. A reply that was not finished, and one that lost bytes for want
+`model_context_window_exceeded`, `server_timeout`, `continuation`,
+`content_filter`, `refusal`, `safety`, `recitation`, `blocklist`,
+`prohibited_content`, `spii`, `language`, `escalation`, `pup_limited_disabled`,
+`load`, `unload`, `error`, `abort`, `pause_turn`, `schema_enforcement_failed`,
+`malformed_function_call`, `malformed_response`, `unexpected_tool_call`,
+`too_many_tool_calls` and `missing_thought_signature`, compared without case.
+A reply that was not finished, and one that lost bytes for want
 of memory, writes no file and runs no tool: an agent or plan run asks the turn
 again (a filter or a refusal once, the others as a cut reply), then ends with
 `[AI] the server ended the reply with "content_filter"` and shows a refusal's
 text as the answer; the chat says `nothing was run from it` and runs no tool;
 an Edit or a completion changes nothing. A word that is in neither list is
 not guessed at: a call whose file ends with its `@@END`, or a call on one
-line, runs; a file without its end mark is not written and is asked for
-again; the trace says `reply end word unknown word=...` once a session, so the
-list can grow. A clean end without the `@@END` of a file is a whole file.
+line, runs, and the pane names the word once (`a word the editor does not
+know: acting on it as it stands`) since a call on one line and an Edit have no
+end mark to judge by; a file without its end mark is not written and is asked
+for again; the trace says `reply end word unknown word=...` once a session, so
+the list can grow. A clean end without the `@@END` of a file is a whole file.
 
 **A long task and the window.** A local model forgets the start of a prompt
 longer than its window and does not say so. When the window is known (an

@@ -194,6 +194,17 @@ def test_a_filtered_reply_writes_nothing_asks_once_and_says_the_servers_word(tmp
 
 
 @pytest.mark.parametrize("proto", PROTOCOLS)
+# @scenario SC-ai-reply-end-15
+def test_an_aborted_reply_runs_nothing(tmp_path, proto):
+    """"abort" is what vLLM says of a request it gave up: the text can stop anywhere, so a command
+    that may be cut inside its line is not run, though it is one line and a word nobody met would run it."""
+    srv, trace, pane = _agent(tmp_path, proto, [(ONE_LINE, "abort"), ("DONE ok", WORDS[proto]["clean"])],
+                              needles=['the server ended the reply with "abort" - asking again'])
+    assert not (tmp_path / "ran.txt").exists(), trace
+    assert srv.chat_posts == 2, srv.chat_posts
+
+
+@pytest.mark.parametrize("proto", PROTOCOLS)
 # @scenario SC-ai-reply-end-04
 def test_a_failed_end_writes_nothing_and_asks_again(tmp_path, proto):
     word = WORDS[proto]["failed"]
@@ -202,6 +213,43 @@ def test_a_failed_end_writes_nothing_and_asks_again(tmp_path, proto):
     assert _written(tmp_path) is None, trace
     assert srv.chat_posts == 2, srv.chat_posts
     assert 'the server ended the reply with "%s" - asking again' % word in pane, pane
+
+
+@pytest.mark.parametrize("proto", PROTOCOLS)
+# @scenario SC-ai-reply-end-12
+def test_a_reply_the_models_window_ended_is_a_cut_one(tmp_path, proto):
+    """The claude backend's word for a reply that filled the window is longer than the old room for a word;
+    it is read whole and is a cut reply on every protocol that says it."""
+    word = "model_context_window_exceeded"
+    srv, trace, pane = _agent(tmp_path, proto, [(WRITE_NO_END, word), ("DONE ok", WORDS[proto]["clean"])])
+    assert _written(tmp_path) is None, trace
+    assert "agent cut reason=%s retry=1" % word in trace, trace
+
+
+@pytest.mark.parametrize("proto", PROTOCOLS)
+# @scenario SC-ai-reply-end-13
+def test_an_unknown_word_with_a_one_line_call_says_the_word_once(tmp_path, proto):
+    """A one-line call has no end mark to judge the word by: it runs, and the pane says the word, once."""
+    said = 'the server ended the reply with "%s", a word the editor does not know' % UNKNOWN_WORD
+    srv, trace, pane = _agent(tmp_path, proto, [(ONE_LINE, UNKNOWN_WORD),
+                                                ("TOOL run_command touch ran2.txt", UNKNOWN_WORD),
+                                                ("DONE ok", WORDS[proto]["clean"])], needles=[said])
+    assert (tmp_path / "ran.txt").exists() and (tmp_path / "ran2.txt").exists(), trace
+    assert pane.count(said) == 1, pane
+
+
+@pytest.mark.parametrize("proto", PROTOCOLS)
+@pytest.mark.parametrize("cls", ["filtered", "cut"])
+# @scenario SC-ai-reply-end-14
+def test_an_empty_chat_reply_that_a_filter_ended_says_the_servers_word(tmp_path, proto, cls):
+    word = WORDS[proto][cls]
+    needle = 'the server ended the reply with "%s" - nothing was run from it' % word
+    if cls == "cut":
+        needle = "the reply was cut (%s) - nothing was run from it" % word if word == "length" else \
+            "the reply was cut (length) - nothing was run from it"
+    srv, trace, pane = _chat(tmp_path, proto, [("", word)], needles=[needle])
+    assert needle in pane, pane
+    assert "(no answer)" not in pane, pane
 
 
 @pytest.mark.parametrize("proto", PROTOCOLS)

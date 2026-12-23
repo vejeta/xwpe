@@ -144,10 +144,13 @@ static void row_the_end_words_fall_in_their_classes(void)
 {
  static const char *const clean[] = { "stop", "STOP", "eos", "eos_token", "end", "complete", "tool_calls",
                                       "function_call", "tool_use", "" };
- static const char *const cut[] = { "length", "max_tokens", "model_length", "Length" };
- static const char *const filtered[] = { "content_filter", "refusal", "safety" };
- static const char *const failed[] = { "load", "unload", "error" };
- static const char *const unknown[] = { "weird_stop", "stopped", "lengthy", "pause_turn" };
+ static const char *const cut[] = { "length", "max_tokens", "MAX_TOKENS", "model_length", "Length",
+                                     "model_context_window_exceeded", "server_timeout", "CONTINUATION" };
+ static const char *const filtered[] = { "content_filter", "refusal", "safety", "RECITATION", "BLOCKLIST",
+                                         "PROHIBITED_CONTENT", "SPII" };
+ static const char *const failed[] = { "load", "unload", "error", "abort", "pause_turn",
+                                       "schema_enforcement_failed", "MALFORMED_FUNCTION_CALL" };
+ static const char *const unknown[] = { "weird_stop", "stopped", "lengthy", "OTHER", "FINISH_REASON_UNSPECIFIED" };
  size_t i;
 
  for (i = 0; i < sizeof clean / sizeof clean[0]; i++)
