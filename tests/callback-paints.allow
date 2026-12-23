@@ -69,19 +69,18 @@ root|e_fl_name_follow|a step of a file name carried in a list with the button he
 # the owner: M2 and M3 the debugger's end and stop, M4 the bars, the waiting lines,
 # the language client and the assistant, M5 the hold tests and the shared helpers
 # they reach.  The root of each is named by --list.
-site|we_ai_ui.c|ai_ask_box_scroll_to|e_close_view|1|M4|reached from ai_plan_finish
 site|we_ai_ui.c|ai_chat_focus_pane|e_switch_window|1|M4|reached from ai_launch_chat
 site|we_ai_ui.c|ai_chat_raise_pane|e_switch_window|1|M4|reached from ai_agent_finish
 site|we_ai_ui.c|ai_conv_start|e_switch_window|1|M4|reached from ai_plan_launch
 site|we_ai_ui.c|ai_edit_launch|e_switch_window|1|M4|reached from ai_edit_launch
-site|we_ai_ui.c|ai_messages_empty_for_run|e_rep_win_tree|1|M4|reached from ai_plan_finish
+site|we_ai_ui.c|ai_plan_back_to_window|e_switch_window|1|M4|reached from ai_plan_finish
+site|we_ai_ui.c|e_ai_complete|e_switch_window|1|M4|reached from ai_launch_complete
+site|we_ai_ui.c|ai_ask_box_scroll_to|e_close_view|1|keep|the question box takes its own picture off to draw itself from another row, from its own key loop or its refresh hook
 site|we_ai_ui.c|ai_mp_close_box|e_close_view|1|keep|the model picker takes its own box off the screen, from ai_mp_paint inside wpe_paint_owner_draws or from its own loop
 site|we_ai_ui.c|ai_mp_paint|e_refresh|1|keep|the model picker draws itself when the listing answers, inside wpe_paint_owner_draws: the picker is the box on the screen
-site|we_ai_ui.c|ai_plan_back_to_window|e_switch_window|1|M4|reached from ai_plan_finish
-site|we_ai_ui.c|ai_scroll_line_into_view|e_zlsplt|1|M4|reached from ai_ask_box_refresh
+site|we_ai_ui.c|ai_scroll_line_into_view|e_zlsplt|1|keep|the file window scrolls to the hunk before its review box opens and when the box's own refresh hook lays it out again: the box's own drawing, never under another box
 site|we_ai_ui.c|ai_wait_box_body_paint|e_pr_str|1|keep|the waiting box's own body row, written inside wpe_paint_owner_draws by wpe_ai_wait_box_say and by the box's draw
-site|we_ai_ui.c|e_ai_complete|e_switch_window|1|M4|reached from ai_launch_complete
-site|we_ai_ui.c|wpe_ai_box_ask|e_close_view|1|M4|reached from ai_plan_finish
+site|we_ai_ui.c|wpe_ai_box_ask|e_close_view|1|keep|the question box takes its own picture off when its answer is read: the box's own drawing
 site|we_ai_ui.c|wpe_ai_wait_box_close|e_close_view|1|keep|the waiting box takes itself off the screen, inside wpe_paint_owner_draws: it is the box's own drawing, and no other box is above it while it waits
 site|we_ai_ui.c|wpe_ai_wait_box_say|e_refresh|1|keep|the waiting box says its seconds again, inside wpe_paint_owner_draws: the box's own drawing
 site|we_closed.c|wpe_closed_reason_over|e_pr_uul|1|M5|reached from ai_complete_fd_cb

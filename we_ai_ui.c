@@ -19985,6 +19985,20 @@ static BUFFER *ai_messages_open_buffer(FENSTER *f)
 static int g_ai_messages_run_fresh = 0;
 
 /**
+ * ai_messages_repaint - Draw the windows again after the Messages window was emptied.
+ * @data: unused.
+ *
+ * Run by the screen's owner: at once from the user's key, after the box when a
+ * callback emptied the window under one.
+ */
+static void ai_messages_repaint(void *data)
+{
+ (void)data;
+ if (WpeEditor != NULL)
+  e_rep_win_tree(WpeEditor);
+}
+
+/**
  * ai_messages_empty_for_run - Empty the Messages window for the run's own rows.
  * @f: any window of the editor.
  *
@@ -20009,7 +20023,7 @@ static void ai_messages_empty_for_run(FENSTER *f)
   e_line_make_hard_empty(e_window_text(m), 0);  /* the one row a compile leaves */
  e_buffer_cursor_set(e_window_text(m), 0, 0);
  e_messages_scroll_to_bottom(m);
- e_rep_win_tree(f->ed);
+ wpe_paint_show(ai_messages_repaint, NULL, "the Messages window");
 }
 
 /**
