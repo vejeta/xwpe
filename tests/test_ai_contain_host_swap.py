@@ -59,6 +59,12 @@ def _session(tmp_path, kind, cols):
     return ended, base._read(out), trace, pane, listed
 
 
+def _says(pane, words):
+    """Whether the pane says @words, blanks aside: the length of the folder's path moves the wrap, and a
+    row that ends exactly at a blank is joined to the next one without it."""
+    return "".join(words.split()) in "".join(pane.split())
+
+
 def test_a_hosted_engine_with_nothing_swapped_starts(tmp_path):
     ended, _, trace, _, _ = _session(tmp_path, "none", 80)
     assert ended, trace
@@ -70,6 +76,6 @@ def test_a_hosted_engine_whose_listed_folder_was_swapped_never_runs_and_the_pane
     ended, written, trace, pane, folder = _session(tmp_path, kind, cols)
     assert not ended, "the engine ran in a view whose listed folder was swapped:\n" + written
     assert reason in trace, "the start did not end the way this row is about (%s):\n%s" % (reason, trace)
-    assert NOTHING_RUN in pane and REPLACED in pane, pane
+    assert _says(pane, NOTHING_RUN) and _says(pane, REPLACED), pane
     assert folder.name in pane, "the pane does not name the folder:\n" + pane
     assert "exit 126" not in pane and "session ended" not in pane, pane
