@@ -2788,6 +2788,33 @@ static int buffer_text_through(const unsigned char *o, int ol, const unsigned ch
  return(p);
 }
 
+/* Are rows @a and @b the same bytes and the same end? */
+static int buffer_rows_same(const STRING *a, const STRING *b)
+{
+ return(a->len == b->len && memcmp(a->s, b->s, (size_t) a->len) == 0 &&
+        a->s[a->len] == b->s[b->len]);
+}
+
+/* Row @r of the @n_old rows being replaced comes back whole, once and in one
+   place only, among the @n_new rows that replace them (a line that moved):
+   its index there, else -1.  A marker on it goes with it. */
+static int buffer_row_moved_to(const STRING *old, int n_old, const STRING *new, int n_new, int r)
+{
+ int i, found = -1, count = 0;
+
+ for (i = 0; i < n_old; i++)
+  if (buffer_rows_same(&old[i], &old[r]))
+   count++;
+ if (count != 1)
+  return(-1);
+ for (i = 0; i < n_new; i++)
+  if (buffer_rows_same(&new[i], &old[r]))
+  {
+   found = found < 0 ? i : -2;
+  }
+ return(found >= 0 ? found : -1);
+}
+
 /* Before rows [y, y + n_del) are replaced by @lines: where each marker on a
    row the change keeps in place (the first @changed) will stand.  A map with
    nothing set when memory is short or no marker is there. */
@@ -2819,6 +2846,14 @@ static void buffer_markers_map(BUFFER *b, int y, int n_del, const STRING *lines,
     continue;
    r = s->pt[n].y - y;
    off = s->pt[n].x < b->bf[y + r].len ? s->pt[n].x : b->bf[y + r].len;
+   row = buffer_row_moved_to(b->bf + y, n_del, lines, n_ins, r);
+   if (row >= 0 && row != r)        /* the row came back whole elsewhere: a line that moved */
+   {
+    map->set[n] = 1;
+    map->to[n].y = y + row;
+    map->to[n].x = off < lines[row].len ? off : lines[row].len;
+    continue;
+   }
    to = buffer_text_through(old, ol, new, nl, so[r] + off);
    for (row = n_ins - 1; row > 0 && sn[row] > to; row--)
     ;
@@ -2889,7 +2924,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
                                  int no_changed, STRING *out, int *brk_out, int *nbrk_out,
                                  Undo *pocket, int rows, BufferSpliceMem *m)
 {
- int changed, brp_changed, old_mxlines, i, delta, ends_taken_out;
+ int changed, brp_changed, old_mxlines, i, delta, ends_taken_out, kept;
  BufferMarkerMap marker_map;
 
  if (m->need_canon)
@@ -2922,9 +2957,13 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
   buffer_brp_move(b, y, n_del, n_ins, brp_changed, lines, brk, nbrk, m, pocket, brk_out,
                   nbrk_out, step == E_BUFFER_STEP_REPLAY);
  ends_taken_out = buffer_line_ends_in(b, y, n_del);
- buffer_markers_map(b, y, n_del, lines, n_ins, changed, &marker_map);
+ /* A marker goes with the text of the rows replaced, also when the splice
+    says the rows are not changed in place (a line moved): only a marker on a
+    row beyond those that came back is on text that went. */
+ kept = n_del < n_ins ? n_del : n_ins;
+ buffer_markers_map(b, y, n_del, lines, n_ins, kept, &marker_map);
  if (m->rec != NULL)
-  buffer_rec_markers_take(b, m->rec, y, y + changed, y + n_del);
+  buffer_rec_markers_take(b, m->rec, y, y + kept, y + n_del);
  for (i = 0; i < n_del; i++)
  {
   if (m->rec != NULL)
