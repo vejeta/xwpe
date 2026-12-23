@@ -2699,6 +2699,52 @@ static int e_t_is_passing(int c)
 #define E_T_FED_RESIZE 1   /* a resize, which the decoder hands out at once */
 #define E_T_FED_OTHER  2   /* any other token */
 
+static int e_t_feed_token(int mode);
+
+/**
+ * e_t_key_gives_up_late - A half arrived key's time is up: is the rest of it already here?
+ *
+ * What the user gets: an arrow or function key is one key even when the editor
+ * was busy between its bytes for longer than the wait for the next byte.  A
+ * deadline that ran out while the editor itself was busy is no evidence that
+ * the user pressed Esc alone, so the bytes already waiting are fed first, as
+ * bytes that were waiting (the look of e_t_next_looked_event), and only a look
+ * that finds the keyboard empty lets the half key be given up.
+ * Return: 1 when a byte was fed and the reader is to look again, else 0.
+ */
+static int e_t_key_gives_up_late(void)
+{
+ long deadline = wpe_keydec_deadline(&s_t_keydec);
+ int fed;
+
+ if (s_t_looking || deadline < 0 || e_t_clock() < deadline)
+  return(0);
+ s_t_looking = 1;
+ fed = e_t_feed_token(E_T_READ_NO_WAIT);
+ s_t_looking = 0;
+ return(fed != E_T_FED_NONE);
+}
+
+/**
+ * e_t_test_key_busy - Test seam: hold the editor between two bytes of a key.
+ *
+ * The k-th Esc the reader took (key-busy:N@k, the first without @k) makes the
+ * editor busy for N milliseconds, once, as a long work does between two reads.
+ * The clock is read in a loop, not slept on: the editor is busy.
+ */
+static void e_t_test_key_busy(void)
+{
+ static int seen;
+ long until;
+ int ms = wpe_test_fault_count(WPE_TEST_FAULT_KEY_BUSY);
+
+ if (ms <= 0 || ++seen != wpe_test_fault_entry(WPE_TEST_FAULT_KEY_BUSY))
+  return;
+ until = (long)wpe_clock_ms() + ms;
+ while ((long)wpe_clock_ms() < until)
+  ;
+}
+
 /**
  * e_t_feed_token - Take one token off the keyboard and give it to the decoder.
  * @mode: E_T_READ_BLOCK to hold the editor until a token comes (the Hit CR
@@ -2730,6 +2776,8 @@ static int e_t_feed_token(int mode)
   wpe_keydec_feed_waiting(&s_t_keydec, c, e_t_clock());
  else
   wpe_keydec_feed(&s_t_keydec, c, e_t_clock());
+ if (c == 0x1b)
+  e_t_test_key_busy();
  if (c == E_T_CURSES(KEY_RESIZE))
   return(E_T_FED_RESIZE);
  return(E_T_FED_OTHER);
@@ -3392,6 +3440,8 @@ static int e_t_read_turn(int mode, WpeKeyDecEvent *ev)
    e_t_given_event(ev, WPE_RESIZE);
    return(1);
   }
+  if (e_t_key_gives_up_late())
+   continue;
   if (!s_t_looking)
    wpe_keydec_expire(&s_t_keydec, e_t_clock());
   if (wpe_keydec_take(&s_t_keydec, ev))

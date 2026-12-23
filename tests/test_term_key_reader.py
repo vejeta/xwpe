@@ -254,6 +254,42 @@ def test_alt_with_a_letter_whose_bytes_come_apart_types_nothing(tmp_path):
     assert got == b"ab\n", "the file holds %r, not ab" % got
 
 
+# The editor is held this long (the key-busy seam) after it took the first Esc
+# of a key: longer than the 25 ms the decoder waits for the byte that goes on
+# an Esc, as a long work is between two reads.
+KEY_BUSY_MS = 300
+KEY_BUSY_ENV = {"XWPE_TEST_SEAMS": "1", "XWPE_TEST_FAULT": "key-busy:%d" % KEY_BUSY_MS}
+RIGHT_ARROW_REST = b"[C"
+
+
+def test_an_arrow_key_whose_rest_waited_in_the_pty_while_the_editor_was_busy_is_one_key(tmp_path):
+    """Esc, then the editor busy past the wait for the next byte with the rest
+    of the Right arrow already in the pty: the Esc is not given up, so the
+    arrow moves the caret and no "[" or "C" is typed."""
+    with WpeSession(str(tmp_path), "abc\n", env_extra=KEY_BUSY_ENV) as w:
+        os.write(w.input_fd, b"\x1b")
+        w._drain(0.1)
+        os.write(w.input_fd, RIGHT_ARROW_REST)
+        w._drain(GAP_S + KEY_BUSY_MS / 1000.0)
+        w.key("X")
+        w.save()
+        got = w.disk()
+    assert got == b"aXbc\n", "the arrow key left %r, not aXbc" % got
+
+
+def test_a_lone_esc_under_the_same_hold_is_still_an_esc(tmp_path):
+    """The same hold with nothing behind the Esc: its time is up and nothing
+    waits, so it is an Esc and closes the dialog it was typed in."""
+    second = {"XWPE_TEST_SEAMS": "1", "XWPE_TEST_FAULT": "key-busy:%d@2" % KEY_BUSY_MS}
+    with WpeSession(str(tmp_path), "abc\n", env_extra=second) as w:
+        w.menu(ALT.SEARCH, "f")
+        wait_screen(w, "Text to Find", 20)
+        os.write(w.input_fd, b"\x1b")
+        w._drain(GAP_S + KEY_BUSY_MS / 1000.0)
+        shown = "\n".join(w.display())
+    assert "Text to Find" not in shown, "the Esc did not close the dialog:\n" + shown
+
+
 def test_a_lead_byte_and_then_a_plain_letter_are_two_keys(tmp_path):
     """A lead byte, a long gap, then a plain Q: the lead was never a letter,
     so it is one replacement character, and the Q is typed as a Q."""

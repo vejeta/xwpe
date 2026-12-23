@@ -97,6 +97,7 @@
  X(CONTAIN_WRAPPER, "contain-wrapper", 0, WPE_SEAM_ALWAYS, "the sandbox's wrapper is given an overlay with no source, so bubblewrap stops before the helper (we_contain.c)") \
  X(CONTAIN_WATCH_NONE, "contain-watch-none", 0, WPE_SEAM_ALWAYS, "the editor cannot make its inotify instance, as when the system's few are used up: an overlay start is refused (we_contain_hold.c)") \
  X(CONTAIN_WATCH_OVERFLOW, "contain-watch-overflow", 0, WPE_SEAM_ALWAYS, "the watch of an overlay start has lost events, as when its queue overflowed: the start is ended (we_contain_hold.c)") \
+ X(KEY_BUSY, "key-busy", 1, WPE_SEAM_ALWAYS, "the editor is busy for N ms after the terminal reader took its k-th Esc (1 without @k), once, as when a long work holds it between two bytes of a key (we_term.c)") \
  X(FILEOP_CLOSE, "fileop-close", 0, WPE_SEAM_ALWAYS, "a file operation's close of the new file fails (we_fileop.c)") \
  X(FILEOP_RENAME, "fileop-rename", 0, WPE_SEAM_ALWAYS, "a file operation's rename fails (we_fileop.c)") \
  X(FILEOP_REMOVE_SOURCE, "fileop-remove-source", 0, WPE_SEAM_ALWAYS, "a move's removal of the source fails (we_fileop.c)") \
