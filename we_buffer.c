@@ -5922,8 +5922,10 @@ int e_buffer_txn_commit(WpeBufferTxn *t)
   const int *brp = buffer_brp(sp->b);
   int had_below = (brp != NULL && sp->kind != E_BUFFER_ITEM_REWRITE && brp_has(brp, sp->y + sp->n_del));
 
+  Undo *inverse = (sp->kind == E_BUFFER_ITEM_REPLAY) ? sp->m.rec : NULL;   /* a replay names the row in its inverse */
+
   buffer_txn_commit_one(t, sp);
-  sp->linked = recorded ? sp->b->ud : NULL;
+  sp->linked = recorded ? sp->b->ud : inverse;
   brp = buffer_brp(sp->b);
   sp->below_taken = (had_below && brp != NULL && !brp_has(brp, sp->y + (sp->m.need_canon ? 1 : sp->n_ins)));
  }

@@ -227,6 +227,31 @@ def test_a_breakpoint_taken_off_after_a_copy_stays_off_through_undo_and_redo(tmp
 
 
 # @scenario SC-edit-model-26
+def test_a_breakpoint_taken_off_after_the_undo_of_a_copy_stays_off_through_redo(tmp_path):
+    """The same text and copy as above: Ctrl-U, then the breakpoint of "line d" is
+    taken off, then Ctrl-R, Ctrl-U and Ctrl-R again: it stays off."""
+    rc = "[General]\nMaxColumn : 20\nTab : 8\n"
+    text = "A" * 50 + "\nline b\nline c\nline d\nline e\n"
+
+    def line_d(s):
+        return [i for i, r in enumerate(s.last.win.lines) if r[1] == b"line d"][0]
+
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc=rc) as s:
+        _send(s, "file_start", "toggle_breakpoint", "down", "down", "down", "toggle_breakpoint")
+        for _ in range(3):
+            _send(s, "down", "toggle_breakpoint")
+        _send(s, "file_start", *(["right"] * 5), "block_begin", "down", "down", "down", "down", "home", "block_end")
+        _send(s, "file_start", "down", "down", "down", "down", "down", "block_copy")
+        _send(s, "undo")
+        _send(s, "file_start", *(["down"] * line_d(s)), "toggle_breakpoint")
+        assert line_d(s) not in s.last.win.brp
+        for act in ("redo", "undo", "redo"):
+            _send(s, act)
+            assert line_d(s) not in s.last.win.brp, "%s gave back a breakpoint the user took off: %s" % (
+                act, sorted(s.last.win.brp))
+
+
+# @scenario SC-edit-model-26
 def test_a_move_of_the_first_line_leaves_the_line_that_becomes_first_its_breakpoint(tmp_path):
     """Max. Columns 10, a line of 15 letters (two rows), "line b", "line c", "tail",
     a breakpoint on each line: the first line is moved to the start of "tail".
