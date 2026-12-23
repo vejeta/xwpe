@@ -362,9 +362,9 @@ def test_a_workspace_folder_replaced_by_the_run_is_said(tmp_path):
         os.rename(str(w), str(aside))
         w.mkdir()
 
-    # The command's folder is the one the editor was started in, above the
-    # workspace folder, so it is not the folder being replaced.
-    during = lambda trace, s: _replace_then_release(trace, s, tmp_path, swap, tmp_path)
+    # The command runs in the workspace folder and keeps it when it is moved
+    # aside: the file that releases it goes where the folder is by then.
+    during = lambda trace, s: _replace_then_release(trace, s, w, swap, aside)
     with _auto_run(tmp_path, "snapshot", _wait_command(), sub="w", during=during) \
             as (s, t, trace):
         pane = _pane(s, ["the workspace folder was replaced since the checkpoint"])
