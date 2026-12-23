@@ -303,6 +303,9 @@ WPE_WRITE_RESULT int wpe_write_range(struct FNST *f, const char *path,
    (f->file_id); when the name now leads to another file it asks or refuses. */
 int wpe_write_save(struct FNST *f, WpeWriteThen then, const char *keep_name);
 void wpe_write_set_saved_hook(void (*fn)(struct FNST *f));
+/* The same, with the outcome of the Save (the file written, the .bak made): the assistant's review
+   learns a save of the user's own. */
+void wpe_write_set_user_saved_hook(void (*fn)(struct FNST *f, const WpeWriteOutcome *o));
 /* A text going into a file says it is a long work that is never cut, and ends
    so (we_cancel.c, WPE_WORK_WHOLE): the editor fills these, a unit leaves them
    NULL.  A Save that is stopped would leave half a file; it only says it is

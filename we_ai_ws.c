@@ -3356,13 +3356,41 @@ static const char *ws_row_text(const char *path, const char *text, char *out, si
  return out;
 }
 
+/**
+ * ws_is_user_save - Is this file still what the user's own Save left during the run?
+ * @path: a file as the review names it.
+ *
+ * What the user gains: a save of his own is not the assistant's change, so a run that changed nothing
+ * ends with no review because he saved a file meanwhile.  A later write of the run lists it again.
+ * Return: 1 when it is.
+ */
+static int ws_is_user_save(const char *path)
+{
+ WpeSeen now;
+ if (!ck_rec || !path || wpe_seen_look_name(path, 0, &now) != 0) return 0;
+ return wpe_ckrec_user_saved_is(ck_rec, path, &now);
+}
+
+/**
+ * wpe_ai_user_saved - The user's own Save wrote a window's file: remember it for the review.
+ * @f: the window; @o: the outcome of the Save (the file, and the .bak made in this call).
+ */
+void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
+{
+ WpeSeen after;
+ (void)f;
+ if (!ck_rec || !ck_mode || !o || !o->path[0] || wpe_seen_look_name(o->path, 0, &after) != 0) return;
+ wpe_ckrec_user_saved(ck_rec, o->path, &after);
+ if (o->bak_path[0]) wpe_ckrec_kept(ck_rec, o->bak_path, o->path, WPE_CK_OLD_MADE, WPE_CK_FROM_IMAGE, NULL);
+}
+
 static void ws_add_change(ws_change **c, int *n, int *cap, const char *path,
                           int line, const char *text, WpeCkVerdictKind kind)
 {
  char *np = ws_strdup(path);
  char row[WPE_PATH_SIZE * 2 + 80];
  int i;
- if (ws_is_run_backup(path)) { free(np); return; }
+ if (ws_is_run_backup(path) || ws_is_user_save(path)) { free(np); return; }
  text = ws_row_text(path, text, row, sizeof row);
  if (np) wpe_path_collapse_slashes(np);
  for (i = 0; i < *n; i++)                       /* drop a duplicate for the same spot */

@@ -626,6 +626,7 @@ int main(int argc, char **argv)
   wpe_binding_set_trace(e_binding_trace);
 #ifdef WPE_AI
  wpe_ai_config_init();  /* bake defaults + apply XWPE_AI_* env over the config */
+ wpe_write_set_user_saved_hook(wpe_ai_user_saved);   /* the review knows a Save of the user's own */
 #endif
  e_window_pane_open(cn, WPE_PANE_CLIPBOARD); /* Clipboard (must first read option file) */
  if ((tp = getenv("INFOPATH")) != NULL)

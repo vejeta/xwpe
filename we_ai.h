@@ -830,6 +830,9 @@ char *wpe_ai_workspace_root(struct FNST *f);
    sandboxed question to git (kept while the config files are untouched); a question that fails, a missing
    identity or nested repositories that disagree hand nothing.  The values reach no trace, pane or report. */
 void  wpe_ai_git_identity_hand(struct FNST *f);
+/* The user's own Save wrote a window's file (the outcome says which file and which .bak): during a
+   run the review knows it for the editor's own and does not list it as a change of the run. */
+void  wpe_ai_user_saved(struct FNST *f, const WpeWriteOutcome *o);
 /* A prompt block naming the files currently open in the editor (working set),
  * the focused one marked.  Writes into buf and returns it ("" if none). */
 char *wpe_ai_open_windows_block(struct FNST *f, char *buf, size_t n);

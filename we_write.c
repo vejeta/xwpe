@@ -5079,6 +5079,7 @@ static void write_refuse_unasked(FENSTER *f, WpeWriteOutcome *o)
 /** Who is told that a window's file was written (the editor sets it; the
     programs that only link this owner leave it NULL). */
 static void (*write_saved_hook)(struct FNST *f);
+static void (*write_user_saved_hook)(struct FNST *f, const WpeWriteOutcome *o);
 
 /**
  * wpe_write_set_saved_hook - Name who is told when a window's file has been
@@ -5091,6 +5092,18 @@ static void (*write_saved_hook)(struct FNST *f);
 void wpe_write_set_saved_hook(void (*fn)(struct FNST *f))
 {
  write_saved_hook = fn;
+}
+
+/**
+ * wpe_write_set_user_saved_hook - Name who is told, with the outcome, when the user's own Save
+ * has written a window's file.
+ *
+ * What the user gets: the assistant's review knows the editor made that save and does not list it
+ * as a change of the run.
+ */
+void wpe_write_set_user_saved_hook(void (*fn)(struct FNST *f, const WpeWriteOutcome *o))
+{
+ write_user_saved_hook = fn;
 }
 
 /**
@@ -5151,6 +5164,8 @@ static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
   e_window_text(f)->nul_dropped = 0;                /* the user knew, and the file is written */
   if (write_saved_hook)
    write_saved_hook(f);              /* a language server rebuilds on a save */
+  if (write_user_saved_hook)
+   write_user_saved_hook(f, o);      /* the assistant's review knows a save of the user's own */
  }
  WpeMouseRestoreShape();
  return(o->status == WPE_WRITE_WRITTEN ? 0 : -1);

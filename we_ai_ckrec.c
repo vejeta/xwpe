@@ -79,6 +79,12 @@ typedef struct {
  char        reason[WPE_PATH_MSG_MAX];
 } CkKept;
 
+/** A file the user's own Save wrote during the run, with the look taken just after it. */
+typedef struct {
+ char    *path;
+ WpeSeen  seen;
+} CkUserSave;
+
 /** One moment's names, in the order they came, and the same names in path order. */
 typedef struct {
  CkEntry *e;
@@ -108,6 +114,8 @@ struct WpeCkRecord {
  int           ntexts, texts_cap;
  CkKept       *kept;       /* the copies the run's writes kept beside files */
  int           nkept, kept_cap;
+ CkUserSave   *saves;      /* the files the user's own Save wrote during the run */
+ int           nsaves, saves_cap;
 };
 
 /* ---- the spelling of a path ---------------------------------------------- */
@@ -729,6 +737,16 @@ static void ck_texts_forget(WpeCkRecord *r)
  r->ntexts = r->texts_cap = 0;
 }
 
+/** ck_saves_forget - Forget the user's own saves of the run. */
+static void ck_saves_forget(WpeCkRecord *r)
+{
+ int i;
+ for (i = 0; i < r->nsaves; i++) free(r->saves[i].path);
+ free(r->saves);
+ r->saves = NULL;
+ r->nsaves = r->saves_cap = 0;
+}
+
 /** ck_kept_forget - Forget the copies the run's writes kept (a new checkpoint, or the end of the record). */
 static void ck_kept_forget(WpeCkRecord *r)
 {
@@ -751,6 +769,7 @@ void wpe_ckrec_free(WpeCkRecord *r)
  if (!r) return;
  ck_texts_forget(r);
  ck_kept_forget(r);
+ ck_saves_forget(r);
  ck_side_free(&r->side[WPE_CK_THEN]);
  ck_side_free(&r->side[WPE_CK_NOW]);
  ck_free_notes(r, WPE_CK_THEN);
@@ -1113,6 +1132,7 @@ void wpe_ckrec_then_begin(WpeCkRecord *r)
  r->tool_root[WPE_CK_THEN] = NULL;
  ck_texts_forget(r);
  ck_kept_forget(r);
+ ck_saves_forget(r);
  ck_drop_verdicts(r);
 }
 
@@ -1519,6 +1539,52 @@ const char *wpe_ckrec_kept_file(WpeCkRecord *r, const char *bak)
 int wpe_ckrec_kept_is(WpeCkRecord *r, const char *name)
 {
  return wpe_ckrec_kept_file(r, name) != NULL;
+}
+
+/**
+ * wpe_ckrec_user_saved - The user's own Save wrote this file during the run.
+ * @r: the record; @path: the file; @after: the look taken just after the write.
+ *
+ * What the user gets: a save of his own is not the assistant's change, the editor made it and knows
+ * it; the review does not list the file for as long as it is still what that save left.  A later
+ * write of the run makes it another look, and the file is listed again.
+ */
+void wpe_ckrec_user_saved(WpeCkRecord *r, const char *path, const WpeSeen *after)
+{
+ char p[WPE_PATH_SIZE];
+ CkUserSave *s;
+ int i;
+ if (!r || !after || ckrec_spell(path, p, sizeof p) != 0) return;
+ for (i = 0; i < r->nsaves; i++)
+  if (strcmp(r->saves[i].path, p) == 0) { r->saves[i].seen = *after; return; }
+ if (r->nsaves == r->saves_cap) {
+  int cap = r->saves_cap ? r->saves_cap * 2 : CK_GROW_FIRST;
+  CkUserSave *ns = realloc(r->saves, (size_t)cap * sizeof *ns);
+  if (!ns) return;
+  r->saves = ns;
+  r->saves_cap = cap;
+ }
+ s = &r->saves[r->nsaves];
+ s->path = ckrec_strdup(p);
+ if (!s->path) return;
+ s->seen = *after;
+ r->nsaves++;
+}
+
+/**
+ * wpe_ckrec_user_saved_is - Is this file still what the user's own Save left?
+ * @path: the file; @now: the look at it now.
+ * Return: 1 when the user saved it during the run and it has not been written since.
+ */
+int wpe_ckrec_user_saved_is(WpeCkRecord *r, const char *path, const WpeSeen *now)
+{
+ char p[WPE_PATH_SIZE];
+ int i;
+ if (!r || !now || ckrec_spell(path, p, sizeof p) != 0) return 0;
+ for (i = 0; i < r->nsaves; i++)
+  if (strcmp(r->saves[i].path, p) == 0)
+   return wpe_seen_judge(&r->saves[i].seen, now) == WPE_SEEN_SAME;
+ return 0;
 }
 
 /* ---- the judge ------------------------------------------------------------- */

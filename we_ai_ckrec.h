@@ -212,6 +212,10 @@ WPE_CK_RESULT WpeCkOld wpe_ckrec_old_text(WpeCkRecord *r, const char *path, cons
    words of NOT_CHECKED (NULL otherwise).  A copy listed twice is one entry, the newer answer. */
 void wpe_ckrec_kept(WpeCkRecord *r, const char *bak, const char *of_path, WpeCkOld why,
                     WpeCkSource from, const char *reason);
+/* The user's own Save wrote @path during the run; @after is the look taken just after it.  The review
+   does not list the file while it is still what that save left (a later write lists it again). */
+void wpe_ckrec_user_saved(WpeCkRecord *r, const char *path, const WpeSeen *after);
+WPE_CK_RESULT int wpe_ckrec_user_saved_is(WpeCkRecord *r, const char *path, const WpeSeen *now);
 /* Is this name a copy that a write of this run kept?  The review and the revert skip it. */
 WPE_CK_RESULT int wpe_ckrec_kept_is(WpeCkRecord *r, const char *name);
 /* The file a kept copy is the old text of, or NULL when @bak is not a kept copy. */
