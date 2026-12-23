@@ -5144,6 +5144,18 @@ static int contain_spelling_in_kernel_place(const char *name)
  return 0;
 }
 
+/* A PATH entry the sandbox cannot give a name to: the refusal names the entry. */
+#define CONTAIN_KEY_PATH      "PATH"
+#define CONTAIN_WHY_PATH_NAME "is a name the sandbox cannot show: another name is already laid there"
+
+/** contain_name_has_dotdot - Does the path @name hold a ".." part? */
+static int contain_name_has_dotdot(const char *name)
+{
+ size_t len = strlen(name);
+
+ return strstr(name, "/../") != NULL || (len >= 3 && strcmp(name + len - 3, "/..") == 0);
+}
+
 /**
  * contain_path_spelling_add - Make a PATH folder's name, as the user wrote it, reach the folder shown at its real path.
  * @v: the view, @folder's real folder already shown; @folder: the entry as written; @real: its real path.
@@ -5156,20 +5168,33 @@ static int contain_spelling_in_kernel_place(const char *name)
  */
 static int contain_path_spelling_add(WpeContainView *v, const char *folder, const char *real)
 {
- char parent[WPE_PATH_SIZE], *slash;
+ char parent[WPE_PATH_SIZE], folded[WPE_PATH_SIZE], spot[WPE_PATH_SIZE], *slash;
+ size_t len;
+ int rc;
 
- if (strcmp(folder, real) == 0)
-  return 0;
+ contain_fold_name(folded, sizeof folded, folder);
+ len = strlen(folded);
+ if (len > 1 && folded[len - 1] == '/')
+  folded[len - 1] = '\0';
+ if (strcmp(folder, real) == 0 || strcmp(folded, real) == 0)
+  return 0;                          /* //bin and /./bin spell the folder itself: nothing to lay */
  if (contain_spelling_in_kernel_place(folder))
   return 0;
- contain_path_set(parent, sizeof parent, folder);
+ if (!contain_name_has_dotdot(folder))
+  contain_path_set(spot, sizeof spot, folded);     /* //x and /./x name the folder of x: lay the one name */
+ else
+  contain_path_set(spot, sizeof spot, folder);     /* a ".." after a link is the kernel's answer, not the text's */
+ contain_path_set(parent, sizeof parent, spot);
  slash = strrchr(parent, '/');
  if (!slash || slash == parent)
   return 0;
  *slash = '\0';
  if (contain_bound_any(v, parent))
   return 0;
- return contain_name_lay_link(v, folder, real) < 0 ? -1 : 0;
+ rc = contain_name_lay_link(v, spot, real);
+ if (rc > 0)                         /* refused: the name is taken by another link or folder */
+  contain_host_refuse(v, folder, CONTAIN_WHY_PATH_NAME, CONTAIN_KEY_PATH);
+ return rc < 0 ? -1 : 0;
 }
 
 /** contain_path_folder_add - Show a PATH folder the gate allows, and what its links lead to. */
@@ -15646,6 +15671,25 @@ static int contain_lane_check_places(const char *opt, const WpeContainList *l, c
  return WPE_CONTAIN_LANE_OK;
 }
 
+#define CONTAIN_LANE_SAY_DISCARD_FOLDER "%s %s: is a folder, not a file, so the command is not started"
+
+/**
+ * contain_lane_check_discards - Is every --discard a file?
+ * @l: the --discard values; @why, @n: the sentence.
+ * Return: WPE_CONTAIN_LANE_OK, or _UNAVAILABLE naming the folder.  A folder cannot be shown as the null device.
+ */
+static int contain_lane_check_discards(const WpeContainList *l, char *why, size_t n)
+{
+ size_t i;
+
+ for (i = 0; i < l->n; i++)
+  if (contain_is_folder(l->v[i])) {
+   wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_DISCARD_FOLDER, WPE_LANE_OPT_DISCARD, l->v[i]);
+   return WPE_CONTAIN_LANE_UNAVAILABLE;
+  }
+ return WPE_CONTAIN_LANE_OK;
+}
+
 /**
  * contain_lane_check_swaps - Is the source of every --swap there?
  * @l: the "SRC:DST" values; @why, @n: the sentence.
@@ -15837,6 +15881,8 @@ int wpe_contain_lane_check(WpeContainLane *lane, char *why, size_t n)
   rc = contain_lane_check_places(WPE_LANE_OPT_MASK, &lane->mask, why, n);
  if (rc == WPE_CONTAIN_LANE_OK)
   rc = contain_lane_check_places(WPE_LANE_OPT_DISCARD, &lane->discard, why, n);
+ if (rc == WPE_CONTAIN_LANE_OK)
+  rc = contain_lane_check_discards(&lane->discard, why, n);
  if (rc == WPE_CONTAIN_LANE_OK)
   rc = contain_lane_check_swaps(&lane->swap, why, n);
  if (rc == WPE_CONTAIN_LANE_OK)

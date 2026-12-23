@@ -119,6 +119,49 @@ def test_a_path_entry_below_proc_does_not_stop_every_command(tmp_path, proc):
 
 
 # @scenario SC-ai-contain-path-spelling-kernel
+@pytest.mark.parametrize("spelling", ["double-slash", "dot", "dotdot", "double-slash-link", "dot-link"])
+def test_a_path_entry_spelt_with_slashes_dots_or_dotdots_is_the_folder_it_names(tmp_path, spelling):
+    """//bin, /./bin and x/../bin name the folder as much as its plain name does: no link is laid for the spelling,
+    and the commands still run."""
+    real = _real_folder(tmp_path)
+    link = _entry_last(tmp_path, real)
+    entry = {"double-slash": "/" + str(real), "dot": str(real.parent) + "/./bin",
+             "dotdot": str(real.parent) + "/bin/../bin", "double-slash-link": "/" + link,
+             "dot-link": os.path.dirname(link) + "/./last"}[spelling]
+    out = tmp_path / "ran.txt"
+    env = _agent_env(tmp_path, "TOOL run_command (%s; echo rc=$?) > %s@@TURN@@DONE ran" % (TOOL, out),
+                     PATH=_path_with(entry))
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _run_agent(s, "run it")
+        assert _wait_text(s, out, "rc="), _read(tmp_path / "ai.trace")[-600:]
+    assert ANSWER in _read(out) and "rc=0" in _read(out), _read(out)
+
+
+# @scenario SC-ai-contain-path-spelling-kernel
+def test_a_dotdot_after_a_link_in_a_path_entry_is_the_kernels_answer_not_the_text(tmp_path):
+    """link/../bin leads where the link's target's parent leads: the program found is that one's, and the folder
+    that the text alone would name is never taken for it."""
+    base = tmp_path.parent / (tmp_path.name + ".tools")
+    kernel_bin = base / "elsewhere" / "bin"
+    text_bin = base / "bin"
+    deep = base / "elsewhere" / "deep"
+    for folder, said in ((kernel_bin, ANSWER), (text_bin, "the-text-answer")):
+        folder.mkdir(parents=True)
+        prog = folder / TOOL
+        prog.write_text("#!/bin/sh\necho %s\n" % said)
+        prog.chmod(0o755)
+    deep.mkdir()
+    os.symlink(str(deep), str(base / "mid"))
+    out = tmp_path / "ran.txt"
+    env = _agent_env(tmp_path, "TOOL run_command (%s; echo rc=$?) > %s@@TURN@@DONE ran" % (TOOL, out),
+                     PATH=_path_with(str(base / "mid" / ".." / "bin")))
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _run_agent(s, "run it")
+        assert _wait_text(s, out, "rc="), _read(tmp_path / "ai.trace")[-600:]
+    assert ANSWER in _read(out) and "the-text-answer" not in _read(out), _read(out)
+
+
+# @scenario SC-ai-contain-path-spelling-kernel
 @pytest.mark.parametrize("through", ["direct", "link"])
 def test_a_program_in_dev_shm_is_found_on_the_path_as_in_any_other_folder(tmp_path, through):
     """/dev/shm holds real folders of the user's own (shared memory as files): a PATH entry there, or a link to

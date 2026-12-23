@@ -389,6 +389,15 @@ def test_a_place_swapped_for_a_link_before_the_start_refuses_it(face, workspace,
     assert "OUTSIDE" not in done.stdout and not ran.exists(), "the command ran on the folder that was put in its place"
 
 
+# @scenario SC-ai-contain-face-swap-closed
+def test_a_discarded_folder_is_refused_as_a_folder_and_not_as_a_replaced_place(face, workspace):
+    ran = workspace / "ran"
+    done = face(["--workspace", str(workspace), "--discard", str(workspace), "--", "/usr/bin/touch", str(ran)])
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert "is a folder, not a file" in done.stderr and "replaced" not in done.stderr, done.stderr
+    assert not ran.exists()
+
+
 # @scenario SC-ai-contain-face-swap-pinned
 @needs("fact:namespaces")
 @pytest.mark.parametrize("point", ["before", "after"])
