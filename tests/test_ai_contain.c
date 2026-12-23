@@ -2308,6 +2308,30 @@ static void test_a_folder_with_a_space_is_one_folder_in_the_allow_list(void)
 	clear_settings();
 }
 
+/* @scenario SC-ai-contain-dotdot-tail */
+static void test_a_path_entry_ending_in_dotdot_goes_on_the_path_by_its_real_path(void)
+{
+	char ws[PATH_MAX], outside[PATH_MAX], sub[PATH_MAX], real[PATH_MAX], path[3 * PATH_MAX], want[3 * PATH_MAX];
+	char *got;
+
+	clear_settings();
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(outside, sizeof outside, "%s/tools-out", root);
+	snprintf(sub, sizeof sub, "%s/sub", outside);
+	make_dir(outside);
+	make_dir(sub);
+	chk_true("the folder's real path is known", realpath(outside, real) != NULL);
+	snprintf(path, sizeof path, "%s/..:/usr/bin", sub);
+	snprintf(want, sizeof want, "%s:/usr/bin", real);
+	got = wpe_contain_path_make(&wpe_contain_tool, path, ws);
+	chk_true("an entry that ends in the parent mark is given by the path the kernel opens",
+	         got && !strcmp(got, want));
+	free(got);
+	rmdir(sub);
+	rmdir(outside);
+	clear_settings();
+}
+
 /* @scenario SC-ai-contain-42 */
 static void test_a_name_cut_short_never_keeps_the_variable_it_begins_with(void)
 {
@@ -11292,6 +11316,7 @@ int main(int argc, char **argv)
 	test_a_word_cut_short_never_allows_the_folder_it_begins_with();
 	test_a_path_entry_no_system_could_open_is_dropped_for_an_engine();
 	test_a_folder_with_a_space_is_one_folder_in_the_allow_list();
+	test_a_path_entry_ending_in_dotdot_goes_on_the_path_by_its_real_path();
 	test_a_name_cut_short_never_keeps_the_variable_it_begins_with();
 	test_a_workspace_no_system_could_open_refuses_the_start();
 	test_the_wrapper_vector_has_the_one_bind_order_the_masks_need();
