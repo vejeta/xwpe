@@ -6549,6 +6549,8 @@ static int e_rudo_block_back(BUFFER *b, SCHIRM *s, Undo *rec)
  e_buffer_shell_free(bn);
  rec->u.pt = NULL;
  e_block_record_keep(way_back, b, rec->b.x, rec->b.y);
+ if (rec->nbrk > 0)      /* the line whose rest went on a wrapped row has its breakpoint back */
+  e_buffer_breakpoint_put(b, rec->b.y + rec->brk[0]);
  return(E_BUFFER_OK);
 }
 

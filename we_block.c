@@ -206,12 +206,15 @@ static BUFFER *e_blk_shell_new(BUFFER *b)
  * Return: E_BLOCK_MOVED, E_BLOCK_NOT_MOVED, or E_BLOCK_NOMEM with the text
  * as it was.
  */
+static int e_blk_tail_goes_on_row(BUFFER *b, SCHIRM *s);
+static int e_blk_take_tail_breakpoint(BUFFER *b, Undo *rec, int row);
+
 static int e_blk_delete_into_shell_now(FENSTER *f, int rewrap)
 {
  BUFFER *b = e_window_text(f);
  BUFFER *bn;
  Undo *rec = e_buffer_record_new('d');
- int r;
+ int r, goes_on;
 
  if (rec == NULL)
   return(E_BLOCK_NOMEM);
@@ -222,13 +225,60 @@ static int e_blk_delete_into_shell_now(FENSTER *f, int rewrap)
  }
  rec->b = e_window_screen(f)->mark_begin;
  rec->u.pt = bn;
+ goes_on = e_blk_tail_goes_on_row(b, e_window_screen(f));
+ if (goes_on >= 0 && e_blk_take_tail_breakpoint(b, rec, goes_on) != E_BLOCK_MOVED)
+ {
+  e_buffer_shell_free(bn);
+  e_buffer_record_free(rec);
+  return(E_BLOCK_NOMEM);
+ }
  r = e_move_block_covered(0, 0, b, bn, f, rewrap ? E_BLK_KIND_REWRAP : 0, NULL);
  if (r != E_BLOCK_MOVED)
  {
+  if (rec->nbrk > 0)
+   e_buffer_breakpoint_put(b, rec->b.y + rec->brk[0]);
   e_buffer_record_free(rec);
   return(r);
  }
  e_buffer_record_push(b, rec);
+ return(E_BLOCK_MOVED);
+}
+
+/**
+ * e_blk_tail_goes_on_row - Which row of a block delete holds a line whose
+ * rest will go on a wrapped line's row?
+ * @b, @s: the buffer and its screen, the block marked.
+ *
+ * A block that starts at the first column of a row that goes on the row
+ * above, and ends inside a later row, leaves the rest of that later row
+ * behind the rows above it: it is a line no more, and a breakpoint on it
+ * would stand on a row that goes on.
+ * Return: the row, or -1 when the delete leaves no such row.
+ */
+static int e_blk_tail_goes_on_row(BUFFER *b, SCHIRM *s)
+{
+ POINT kb = s->mark_begin, ke = s->mark_end;
+
+ if (kb.x != 0 || kb.y <= 0 || ke.y <= kb.y || ke.y >= b->mxlines ||
+     ke.x >= wpe_row_len(b, ke.y) ||
+     wpe_row_byte(b, kb.y - 1, wpe_row_len(b, kb.y - 1)) != '\0')
+  return(-1);
+ return(ke.y);
+}
+
+/**
+ * e_blk_take_tail_breakpoint - Take the breakpoint of row @row off the
+ * margin before the delete moves anything, and keep it in the record @rec,
+ * so Ctrl-U gives it back on its line.  Room for it is taken first: a
+ * delete that could not be undone is not made.
+ * Return: E_BLOCK_MOVED (done, or no breakpoint there) or E_BLOCK_NOMEM.
+ */
+static int e_blk_take_tail_breakpoint(BUFFER *b, Undo *rec, int row)
+{
+ if (e_buffer_record_brk_room(rec, 1) != E_BUFFER_OK)
+  return(E_BLOCK_NOMEM);
+ if (e_buffer_breakpoint_take(b, row))
+  rec->brk[rec->nbrk++] = row - rec->b.y;
  return(E_BLOCK_MOVED);
 }
 

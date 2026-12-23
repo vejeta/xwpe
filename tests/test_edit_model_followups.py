@@ -393,28 +393,44 @@ def test_a_breakpoint_never_ends_on_a_row_that_goes_on_the_row_above(tmp_path, c
 
 
 # @scenario SC-edit-model-26
-@pytest.mark.xfail(strict=True, reason=(
-    "known editor defect, not fixed: a block delete is a detach of the rows and a landing; "
-    "the detach leaves the breakpoint of the row below on a row that now goes on, and the "
-    "landing keeps it because the row it lands on is a changed row of the span. The detach "
-    "has no room for a row past the detached ones, and the landing's rule assumes the row "
-    "above is unchanged"))
+@pytest.mark.parametrize("text", ["w" * 45 + "\nnext line here\nend\n",
+                                  "w" * 45 + "\nnext line here\n"],
+                         ids=["a row below", "the last row"])
+@pytest.mark.parametrize("command", ["block_delete", "edit_cut"])
 def test_a_block_delete_from_the_last_row_of_a_wrapped_line_leaves_no_breakpoint_on_a_row_that_goes_on(
-        tmp_path):
-    """Ctrl-K Y of a block that begins at the start of the last row of a
-    wrapped line and ends inside the next line, which holds a breakpoint: the
-    rest of that line goes on the wrapped row, so its breakpoint leaves the
-    margin, and Ctrl-U gives it back on its line, Ctrl-R takes it off again.
-    The block delete is a covered change; the rule holds there too."""
-    text = "w" * 45 + "\nnext line here\nend\n"
+        tmp_path, command, text):
+    """Ctrl-K Y or Ctrl-X of a block that begins at the start of the last row
+    of a wrapped line and ends inside the next line, which holds a breakpoint:
+    the rest of that line goes on the wrapped row, so its breakpoint leaves
+    the margin, and Ctrl-U gives it back on its line, Ctrl-R takes it off
+    again, Ctrl-U gives it back.  The next line is the last of the text in the
+    second case, so no row stands below it."""
     setup = ["down", "down", "toggle_breakpoint", "up", "home"]
     keys = ["block_begin", "down", "right", "right", "right", "right", "block_end",
-            "block_delete", "undo", "redo", "undo"]
+            command, "undo", "redo", "undo"]
     got = _margin_after(tmp_path, text, setup, keys)
     for action, editor, mine, on_row, same_text in got:
         assert on_row == [], (action, "a breakpoint on a row that goes on", editor)
         assert editor == mine and same_text, (action, editor, mine)
-    assert got[-4][1] == [] and got[-3][1] == [2] and got[-2][1] == [], got[-4:]
+    assert got[-4][1] == [] and got[-3][1] == [2] and got[-2][1] == [] and got[-1][1] == [2], got[-4:]
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.xfail(strict=True, reason=(
+    "known editor defect, not fixed: a block move takes the lines out by a detach and puts "
+    "them in by a landing, with no 'd' record to keep the breakpoint of the line whose rest "
+    "goes on the wrapped row; e_blk_delete_into_shell_now keeps it for a delete and a cut"))
+def test_a_block_move_from_the_last_row_of_a_wrapped_line_leaves_no_breakpoint_on_a_row_that_goes_on(
+        tmp_path):
+    """Ctrl-K V of the same block to the end of the text."""
+    text = "w" * 45 + "\nnext line here\nend\n"
+    setup = ["down", "down", "toggle_breakpoint", "up", "home"]
+    keys = ["block_begin", "down", "right", "right", "right", "right", "block_end",
+            "file_end", "block_move", "undo", "redo"]
+    got = _margin_after(tmp_path, text, setup, keys)
+    for action, editor, mine, on_row, same_text in got:
+        assert on_row == [], (action, "a breakpoint on a row that goes on", editor)
+        assert editor == mine and same_text, (action, editor, mine)
 
 
 # @scenario SC-edit-model-26
