@@ -2210,6 +2210,7 @@ static void buffer_splice_mem_free(BufferSpliceMem *m)
  }
  free(m->removed);
  free(m->added);
+ free(m->goes);
  memset(m, 0, sizeof(*m));
 }
 
@@ -2974,7 +2975,11 @@ int e_buffer_split_line(BUFFER *b, int y, int x, WpeBufferStep step, int head_te
  *
  * A block move's first half: the lines and their breakpoints leave to be
  * spliced in elsewhere, so nothing is freed twice and no breakpoint is lost.
- * Nothing is recorded.  Return: as e_buffer_splice.
+ * Nothing is recorded.  Only a test of the owner calls it (tests/test_splice.c:802);
+ * a block move of the editor detaches through the transaction
+ * (buffer_txn_detach), and a block delete keeps the breakpoint of the line
+ * whose rest goes on a wrapped row in its own record, not here.  Return: as
+ * e_buffer_splice.
  */
 int e_buffer_detach_lines(BUFFER *b, int y, int n, STRING *out, int *brk_out, int *nbrk)
 {
@@ -3551,6 +3556,7 @@ static int buffer_txn_decide_below(WpeBufferTxn *t, WpeBufferTxnBuffer *e,
                                    const WpeBufferTxnSplice *sp, int lines_before);
 static int buffer_txn_decide_above(WpeBufferTxn *t, WpeBufferTxnBuffer *e,
                                    const WpeBufferTxnSplice *sp);
+static int buffer_txn_decide_rows(WpeBufferTxn *t, WpeBufferTxnBuffer *e, WpeBufferTxnSplice *sp);
 
 /* Prepare one splice of the change in the next free slot: its memory is
    taken, its buffer's count moves on.  Return: E_BUFFER_OK or
@@ -3570,6 +3576,11 @@ static int buffer_txn_take(WpeBufferTxn *t, WpeBufferTxnBuffer *e, WpeBufferTxnS
   return(E_BUFFER_NOMEM);
  sp->below_goes = buffer_txn_decide_below(t, e, sp, e->lines);
  sp->above_goes_on = buffer_txn_decide_above(t, e, sp);
+ if (buffer_txn_decide_rows(t, e, sp) != E_BUFFER_OK)
+ {
+  buffer_splice_mem_free(&sp->m);
+  return(E_BUFFER_NOMEM);
+ }
  e->lines += sp->n_ins - sp->n_del;
  if (sp->m.need_canon)
   e->lines++;
@@ -4043,18 +4054,6 @@ static int buffer_txn_view_from(WpeBufferTxn *t, BUFFER *b, int i, const WpeBuff
    (it would walk the items again for every row above, and again for those). */
 static int buffer_view_depth;
 
-/* The line at row @y as the items before @sp leave it. */
-static int buffer_txn_line_before(WpeBufferTxn *t, BUFFER *b, const WpeBufferTxnSplice *sp, int y,
-                                  const STRING **line)
-{
- int has_row, r;
-
- buffer_view_depth++;
- r = buffer_txn_view_from(t, b, sp->prev, &sp->before, y, line, &has_row);
- buffer_view_depth--;
- return(r);
-}
-
 static int buffer_txn_view(WpeBufferTxn *t, BUFFER *b, int y, const STRING **line,
                            int *has_row)
 {
@@ -4093,6 +4092,32 @@ static int buffer_txn_decide_above(WpeBufferTxn *t, WpeBufferTxnBuffer *e,
   goes = !buffer_row_ends_line(l);
  buffer_view_depth--;
  return(goes);
+}
+
+/* Decide, once, when item @sp is prepared, which of the rows it changes in
+   place stop being a line (the row above it ended a line before and does not
+   once the item's lines stand): one flag for each, kept with the item, so
+   the view reads a flag and walks nothing.  The rows above are read as the
+   items before it leave them, one look each, in order.  Nothing is decided
+   while no breakpoint is at stake.  Return: E_BUFFER_OK or E_BUFFER_NOMEM. */
+static int buffer_txn_decide_rows(WpeBufferTxn *t, WpeBufferTxnBuffer *e, WpeBufferTxnSplice *sp)
+{
+ const STRING *l;
+ int changed = buffer_txn_item_changed(sp), rel, hr;
+
+ if (changed <= 1 || sp->detach || sp->kind == E_BUFFER_ITEM_REWRITE ||
+     !buffer_txn_breakpoints_at_stake(e, sp->b))
+  return(E_BUFFER_OK);
+ sp->m.goes = calloc((size_t) changed, 1);
+ if (sp->m.goes == NULL)
+  return(E_BUFFER_NOMEM);
+ buffer_view_depth++;
+ for (rel = 1; rel < changed; rel++)
+  if (buffer_txn_view(t, sp->b, sp->y + rel - 1, &l, &hr) == E_BUFFER_OK)
+   sp->m.goes[rel] = buffer_row_ends_line(l) &&
+                     !buffer_row_ends_line(buffer_txn_item_line(sp, rel - 1));
+ buffer_view_depth--;
+ return(E_BUFFER_OK);
 }
 
 /* Decide, once, when item @sp is prepared, whether it makes the row just
@@ -4137,7 +4162,7 @@ static int buffer_txn_decide_below(WpeBufferTxn *t, WpeBufferTxnBuffer *e,
 static int buffer_txn_view_from(WpeBufferTxn *t, BUFFER *b, int i, const WpeBufferTxnSpan *span,
                                 int y, const STRING **line, int *has_row)
 {
- const STRING *found = NULL, *above_before;
+ const STRING *found = NULL;
  WpeBufferTxnSplice *sp;
  int rel, row = 0, *brp, dropped = 0, kept = 0;
  int stake = buffer_txn_breakpoints_at_stake(buffer_txn_entry(t, b), b);
@@ -4172,11 +4197,14 @@ static int buffer_txn_view_from(WpeBufferTxn *t, BUFFER *b, int i, const WpeBuff
    found = buffer_txn_item_line(sp, rel);
   if (buffer_txn_item_row(sp, rel))
    row = 1;
-  if (stake && rel > 0 && rel < buffer_txn_item_changed(sp) && !dropped &&
-      buffer_view_depth == 0 &&
-      buffer_txn_line_before(t, b, sp, sp->y + rel - 1, &above_before) == E_BUFFER_OK &&
-      buffer_row_ends_line(above_before) &&
-      !buffer_row_ends_line(buffer_txn_item_line(sp, rel - 1)))
+  if (buffer_view_depth > 0 && rel < buffer_txn_item_changed(sp))
+  {
+   *line = found;          /* a look for the bytes of a line only: the newest item has them */
+   *has_row = 0;
+   return(E_BUFFER_OK);
+  }
+  if (stake && rel > 0 && !dropped && sp->m.goes != NULL && rel < buffer_txn_item_changed(sp) &&
+      sp->m.goes[rel])
   {
    dropped = 1;            /* the row stops being a line: its breakpoint is away */
    kept = row;
@@ -4972,6 +5000,69 @@ int e_buffer_row_became_continuation(BUFFER *b, int y)
                       pocket, BUFFER_ROWS_POSITIONAL, &mem);
  if (buffer_keeps_history(b))
   b->f->save = save;
+ return(E_BUFFER_OK);
+}
+
+/**
+ * e_buffer_breakpoint_take - Take the breakpoint of row @y off the margin,
+ * for a command that is about to leave that row on a row that goes on the one
+ * above it: a breakpoint is on a line.  The debugger is told as for a line
+ * that goes, and keeps what it has of the breakpoint (condition, count, the
+ * lines it ignores) for e_buffer_breakpoint_put.
+ * Return: 1 when the row had one, else 0.
+ */
+int e_buffer_breakpoint_take(BUFFER *b, int y)
+{
+ int *brp = buffer_brp(b), i;
+
+ if (brp == NULL || y < 0)
+  return(0);
+ for (i = 1; i <= brp[0]; i++)
+  if (brp[i] == y)
+  {
+   memmove(brp + i, brp + i + 1, (size_t)(brp[0] - i) * sizeof(int));
+   brp[0]--;
+   if (buffer_keeps_history(b))
+    wpe_buffer_lines_moved(b, y, 1, 1, &y, 1, NULL, 0);
+   return(1);
+  }
+ return(0);
+}
+
+/**
+ * e_buffer_breakpoint_put - Put a breakpoint back on row @y, the one
+ * e_buffer_breakpoint_take took: Ctrl-U gives it back on its line.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM (nothing put).
+ */
+int e_buffer_breakpoint_put(BUFFER *b, int y)
+{
+ int *brp;
+
+ if (buffer_brp(b) == NULL || y < 0 || y >= b->mxlines)
+  return(E_BUFFER_OK);
+ if (buffer_brp_reserve(b, 1) != E_BUFFER_OK)
+  return(E_BUFFER_NOMEM);
+ brp = buffer_brp(b);
+ if (brp_has(brp, y))
+  return(E_BUFFER_OK);
+ brp[++brp[0]] = y;
+ if (buffer_keeps_history(b))
+  wpe_buffer_lines_moved(b, y, 1, 1, NULL, 0, &y, 1);
+ return(E_BUFFER_OK);
+}
+
+/**
+ * e_buffer_breakpoint_room - Make room in the record @rec for @n breakpoint
+ * rows, so a command that takes them off the margin can be undone.
+ * Return: E_BUFFER_OK or E_BUFFER_NOMEM.
+ */
+int e_buffer_record_brk_room(Undo *rec, int n)
+{
+ int *tmp = buffer_realloc(rec->brk, (size_t)(rec->nbrk + n) * sizeof(int));
+
+ if (tmp == NULL)
+  return(E_BUFFER_NOMEM);
+ rec->brk = tmp;
  return(E_BUFFER_OK);
 }
 

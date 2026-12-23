@@ -1859,6 +1859,68 @@ static void view_steps_on_one_wrapped_line(int n)
  fixture_free();
 }
 
+/* @n changes, each one rewriting all @rows rows of one wrapped line (what a
+   reflow after one hit of Change All does), a breakpoint on the margin, as
+   one step: the view steps of its Undo and its Redo.  Each change covers rows
+   the changes before it covered, so a rule that asks for the row above at
+   every item and walks all the items before it grows with the square. */
+static long view_steps_of_rewrites_over_the_same_rows(int rows, int n, int *redo_steps)
+{
+ int i, k, row = 0;
+ long undo_steps;
+ char name[24];
+
+ fixture_rows(rows);
+ for (i = 0; i < rows - 1; i++) {
+  buf.bf[i].s[buf.bf[i].len] = '\0';
+  buf.bf[i].nrc = buf.bf[i].len;
+ }
+ brp_set(1, &row);
+ e_buffer_step_begin(&buf);
+ for (k = 0; k < n; k++) {
+  STRING *l = malloc((size_t) rows * sizeof *l);
+
+  if (l == NULL)
+   exit(2);
+  for (i = 0; i < rows; i++) {
+   snprintf(name, sizeof name, "%d.%d", k, i);
+   l[i] = line_of(&buf, name);
+   if (i < rows - 1) {
+    l[i].s[l[i].len] = '\0';
+    l[i].nrc = l[i].len;
+   }
+  }
+  e_buffer_splice(&buf, 0, rows, l, rows, NULL, 0, E_BUFFER_STEP_NEW);
+  free(l);
+ }
+ e_buffer_step_end(&buf);
+ e_buffer_test_view_walked(1);
+ chk("34 the step is undone", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ undo_steps = e_buffer_test_view_walked(1);
+ chk("34 the step is redone", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ *redo_steps = (int) e_buffer_test_view_walked(1);
+ fixture_free();
+ return(undo_steps);
+}
+
+/* @scenario SC-buffer-06 */
+static void case_rewrites_over_the_same_rows_cost_the_same_steps_each(void)
+{
+ const int rows = 40;
+ long small_undo, large_undo;
+ int small_redo, large_redo;
+
+ small_undo = view_steps_of_rewrites_over_the_same_rows(rows, 80, &small_redo);
+ large_undo = view_steps_of_rewrites_over_the_same_rows(rows, 320, &large_redo);
+ chk("34 Undo of 4 times the changes costs at most 4 times the steps",
+     large_undo <= 4 * small_undo + 4 * rows, 1);
+ chk("34 Redo of 4 times the changes costs at most 4 times the steps",
+     large_redo <= 4 * small_redo + 4 * rows, 1);
+ chk("34 a few steps for each row of each change", large_undo <= 3 * rows * 320, 1);
+ printf("NOTE 34: view steps, %d rows, 80 changes: undo %ld redo %d; 320 changes: undo %ld "
+        "redo %d\n", rows, small_undo, small_redo, large_undo, large_redo);
+}
+
 /* @scenario SC-buffer-06 */
 static void case_an_undo_and_redo_of_a_wrapped_line_cost_a_few_steps_a_row(void)
 {
@@ -1914,6 +1976,116 @@ static int view_rows_differ(WpeBufferTxn *t)
    bad++;
  }
  return(bad);
+}
+
+/* Lines for a splice, some of them going on the row below (soft), and none
+   with nothing in it. */
+static STRING *view_soft_lines(int n, int seed, unsigned *st)
+{
+ STRING *lines = view_lines(n, seed);
+ int i;
+
+ for (i = 0; i < n; i++)
+  if (view_rand(st) % 3 == 0) {
+   lines[i].s[lines[i].len] = '\0';
+   lines[i].nrc = lines[i].len;
+  }
+ return(lines);
+}
+
+/* The view of a transaction says, for every row, what the commit does: the
+   text and whether a breakpoint stands there.  Random recording items that
+   overlap, join, split and take rows off the end of wrapped lines, over rows
+   some of which go on, with breakpoints on lines; a fixed seed, a few
+   seconds.  Return: how many rows differ.  The kept span of the view's
+   shortcut is held against the full walk on the way. */
+#define VIEW_COMMIT_SEEDS 600
+static int view_says_what_the_commit_does(int seed, long *rows_seen)
+{
+ int brp_rows[6], nbrp = 0, k, y, n_del, n_ins, bad = 0, n, r, lines_now;
+ int has_view[VIEW_BASE_ROWS + 4 * VIEW_MAX_ITEMS];
+ char *text_view[VIEW_BASE_ROWS + 4 * VIEW_MAX_ITEMS];
+ const STRING *l;
+ unsigned st = (unsigned) seed * 104729u + 7u;
+ WpeBufferTxn t;
+
+ fixture(VIEW_BASE_ROWS, E_BUFFER_HISTORY_FULL);
+ for (k = 0; k < VIEW_BASE_ROWS - 1; k++)
+  if (view_rand(&st) % 3 == 0) {
+   buf.bf[k].s[buf.bf[k].len] = '\0';
+   buf.bf[k].nrc = buf.bf[k].len;
+  }
+ for (k = 0; k < VIEW_BASE_ROWS; k++)
+  if (view_rand(&st) % 3 == 0 && nbrp < 6 && (k == 0 || buf.bf[k - 1].s[buf.bf[k - 1].len] == WPE_WR))
+   brp_rows[nbrp++] = k;
+ brp_set(nbrp, brp_rows);
+ e_buffer_txn_begin(&t);
+ lines_now = VIEW_BASE_ROWS;
+ for (k = 0; k < 2 + (int) (view_rand(&st) % (VIEW_MAX_ITEMS - 1)); k++) {
+  y = (int) (view_rand(&st) % (unsigned) (lines_now + 1));
+  n_del = (int) (view_rand(&st) % 4);
+  if (n_del > lines_now - y)
+   n_del = lines_now - y;
+  n_ins = (int) (view_rand(&st) % 4);
+  if (lines_now - n_del + n_ins < 1)
+   n_ins = 1;
+  e_buffer_txn_splice(&t, &buf, y, n_del, view_soft_lines(n_ins, seed, &st), n_ins,
+                      E_BUFFER_STEP_NEW);
+  lines_now += n_ins - n_del;
+  r = view_rows_differ(&t);
+  if (r && getenv("SPLICE_DEBUG"))
+   printf("35 seed %d item %d: the shortcut and the full walk differ in %d rows\n", seed, k, r);
+  bad += r;
+ }
+ for (n = 0; n < VIEW_BASE_ROWS + 4 * VIEW_MAX_ITEMS; n++) {
+  r = e_buffer_txn_line(&t, &buf, n, &l, &has_view[n]);
+  if (r != E_BUFFER_OK)
+   break;
+  text_view[n] = strdup((const char *) l->s);
+ }
+ if ((r = e_buffer_txn_commit(&t)) != E_BUFFER_OK) {
+  if (getenv("SPLICE_DEBUG"))
+   printf("35 seed %d: the commit answered %d\n", seed, r);
+  for (k = 0; k < n; k++)
+   free(text_view[k]);
+  fixture_free();
+  return(bad + 1);
+ }
+ if (n != buf.mxlines)
+  bad++;
+ for (k = 0; k < n && k < buf.mxlines; k++) {
+  if (strcmp(text_view[k], (const char *) buf.bf[k].s) != 0) {
+   bad++;
+   if (getenv("SPLICE_DEBUG"))
+    printf("35 seed %d row %d text view '%s' commit '%s'\n", seed, k, text_view[k], buf.bf[k].s);
+  }
+  if (has_view[k] != brp_has(k)) {
+   bad++;
+   if (getenv("SPLICE_DEBUG"))
+    printf("35 seed %d row %d breakpoint view %d commit %d\n", seed, k, has_view[k], brp_has(k));
+  }
+  (*rows_seen)++;
+  free(text_view[k]);
+ }
+ fixture_free();
+ return(bad);
+}
+
+/* @scenario SC-buffer-06 */
+static void case_the_view_says_what_the_commit_does_for_wrapped_rows_and_breakpoints(void)
+{
+ int seed, bad = 0, wrong_seeds = 0, one;
+ long rows_seen = 0;
+
+ for (seed = 0; seed < VIEW_COMMIT_SEEDS; seed++) {
+  one = view_says_what_the_commit_does(seed, &rows_seen);
+  bad += one;
+  wrong_seeds += (one != 0);
+ }
+ chk("35 the view says what the commit does for every row", bad, 0);
+ chk("35 the seeds read rows", rows_seen > VIEW_COMMIT_SEEDS * 4L, 1);
+ printf("NOTE 35: %d seeds, %ld rows, %d seeds where the view and the commit differ\n",
+        VIEW_COMMIT_SEEDS, rows_seen, wrong_seeds);
 }
 
 /* @scenario SC-buffer-06 */
@@ -4530,7 +4702,9 @@ int main(void)
  case_the_view_of_many_rows_in_order_is_linear();
  case_an_undo_and_redo_of_many_rows_cost_a_few_steps_a_row();
  case_an_undo_and_redo_of_a_wrapped_line_cost_a_few_steps_a_row();
+ case_rewrites_over_the_same_rows_cost_the_same_steps_each();
  case_the_view_with_the_shortcut_answers_as_the_full_walk();
+ case_the_view_says_what_the_commit_does_for_wrapped_rows_and_breakpoints();
  case_the_view_of_two_buffers_in_one_step_reads_each_its_own_items();
  case_the_view_after_a_refused_move_reads_the_items_before_it();
  case_a_transaction_grows_past_its_inline_slots();
