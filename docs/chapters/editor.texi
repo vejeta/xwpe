@@ -245,6 +245,31 @@ written to another file, a copy to the clipboard and the window's text
 given to the assistant do not hold it.  Block > Read
 (@kbd{Ctrl-K R}) of such a file brings its text without the mark.
 
+@section Stopping a long action
+
+@cindex Esc, stopping a long action
+@cindex long action
+An action that takes longer than a blink says so on the bottom row, for
+example @samp{Undo, 12 s. Esc stops it}, and @kbd{Esc} stops it.  This holds
+for Undo, Redo, Search @result{} Replace with Change All, and the opening of a
+file.  A stopped action leaves the text, the cursor, the block, the marks, the
+breakpoints and the Undo and Redo lists as they were, and the bottom row says
+what was not done: @samp{Undo stopped: the text is unchanged}, @samp{Change
+All stopped: the text is unchanged}, @samp{Open stopped: main.c was not
+opened}.  An action is made whole or not at all, never half.
+
+Keys typed before the @kbd{Esc} were meant for the text the action would have
+left, so they are dropped and counted; keys typed after it are kept and
+applied in order.  An @kbd{Esc} typed before the action began, or held down
+since, does not stop it, and a second @kbd{Esc} ends nothing else, such as a
+build that runs beside it.  If the action ends by itself, everything typed
+meanwhile is applied in order.
+
+A Save is never stopped: it would leave half a file.  The bottom row says
+@samp{Save, 3 s} while it writes, and the keys typed meanwhile, @kbd{Esc}
+among them, are kept for the editor.  The copy written when the editor is
+asked to end is the same write.
+
 @section Block operations
 
 @cindex blocks

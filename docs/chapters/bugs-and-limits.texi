@@ -114,6 +114,13 @@ internally.  Now skips the link step for non-GNU compiler styles.
 @section Known open issues
 
 @table @strong
+@item Esc and a letter typed together while a long action runs
+The editor looks at the keyboard every 20 ms while Undo, Redo, Change All or
+an open runs (@pxref{Editor}).  On a terminal, an @kbd{Esc} and the letter
+after it that arrive between two looks are read as one Alt key, as they are at
+any other time; the action is then not stopped.  Press @kbd{Esc} alone.
+A Save is never stopped, and a work that runs inside a callback of the editor
+(an assistant's edit, a reload) looks at no key.
 @item Scala hover/completion need an LTS JDK for Metals (auto-handled)
 Metals' presentation compiler (hover, completion, go-to-definition) runs on the
 JVM Metals itself uses, @emph{not} the project's @code{//> using jvm} build JVM.

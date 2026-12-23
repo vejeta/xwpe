@@ -2325,6 +2325,18 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* Esc stops a long Undo, Redo, Change All or the opening of a file. Before,
+  Esc did nothing until the action ended. The bottom row names the action
+  and the seconds it takes ("Undo, 12 s. Esc stops it"), and a stopped one
+  leaves the text, the cursor, the marks, the breakpoints and the Undo and
+  Redo lists as they were, and says so ("Change All stopped: the text is
+  unchanged", "Open stopped: main.c was not opened"). Keys typed before the
+  Esc were meant for the text the action would have left and are counted as
+  not applied; keys typed after it are kept. An Esc typed before the action,
+  or held down since, does not stop it, and a second Esc ends nothing else.
+  A Save says "Save, 3 s" while it writes and is never cut, so Esc cannot
+  leave half a file; the keys typed meanwhile are kept, in order.
+
 * With the network open, the address names are forwarded to is read only from a
   resolver file no command could have written.  When /etc/resolv.conf is a link
   that leads to, or through, the workspace, a folder you granted or any place
