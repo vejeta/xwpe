@@ -87,6 +87,8 @@ def test_esc_during_the_wait_for_the_stopped_command_ends_the_start_as_stopped_u
     wait_for(lambda: BOX_OPEN in row.after_the_stop(), "the waiting box", WAIT_S)
     xwpe.key("Escape", delay=0.3)
     wait_for(lambda: BOX_CLOSED in row.after_the_stop(), "the box closed", WAIT_S)
+    # The start's answer is traced after the box's close line, not with it: read it when it is there.
+    wait_for(lambda: "reply=unanswered" in row.after_the_stop(), "the start's answer", WAIT_S)
     unanswered = [l for l in row.after_the_stop().splitlines() if "reply=unanswered" in l]
     assert unanswered and "status=143" in unanswered[0], unanswered
     assert "keys release round-wait" in row.ui() and "back=2" in row.ui(), row.ui()[-600:]
