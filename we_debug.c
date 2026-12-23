@@ -33562,7 +33562,9 @@ static void e_lsp_tell_end(FENSTER *f, int input_lost, const char *how, int wher
 {
  char line[E_LSP_HOW_MAX + sizeof E_LSP_EXITED_FMT];
 
- snprintf(line, sizeof line, E_LSP_EXITED_FMT, how && how[0] ? how : E_LSP_EXITED_HOW);
+ const char *said = how && how[0] ? how : E_LSP_EXITED_HOW;
+
+ (void)WPE_FMT_SHOWN(line, E_LSP_EXITED_FMT, said);
  if (where == E_LSP_TELL_BOX && input_lost)
   e_error(E_LSP_INPUT_LOST_LINE, 0, f->fb);
  else if (where == E_LSP_TELL_BOX)
@@ -34370,9 +34372,12 @@ static void e_lsp_ask_say_gone(FENSTER *f)
  }
  {
   char how[E_LSP_HOW_MAX] = "";
+  int input_lost = e_lsp_input_lost(g_lsp);
 
-  (void)e_lsp_end_how(g_lsp, how, sizeof how);
-  e_lsp_tell_end(f, e_lsp_input_lost(g_lsp), how, E_LSP_TELL_BOX);
+  e_lsp_fd_unregister();               /* its output is not watched while the wait runs the loop */
+  if (!input_lost)
+   (void)e_lsp_end_how(g_lsp, how, sizeof how);
+  e_lsp_tell_end(f, input_lost, how, E_LSP_TELL_BOX);
  }
  e_lsp_reap_if_dead(f);
 }

@@ -125,6 +125,7 @@ tests/test_buffer_owner.py WS=2
 tests/test_child_ends.py WE=3 WS=3
 tests/test_clangd_lsp.py WS=20
 tests/test_compile_and_messages.py WS=3
+tests/test_dap_adapter_end.py WF=1
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1
 tests/test_debugger_ends.py WS=2
@@ -149,6 +150,7 @@ tests/test_hold_repeat.py WS=1
 tests/test_keymap_terminal.py WS=3
 tests/test_keys_modified.py WS=11
 tests/test_legacy_debuggers.py WD=2
+tests/test_lsp_server_end.py WF=2
 tests/test_macos_platform.py WS=4
 tests/test_macos_smoke.py WS=3
 tests/test_menu_debug.py WS=5

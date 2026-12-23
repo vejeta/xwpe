@@ -1912,9 +1912,9 @@ int e_lsp_end_how(e_lsp_session *s, char *out, size_t n)
  if (!s->end_known)
   return 0;
  if (WIFSIGNALED(s->end_status))
-  snprintf(out, n, "killed by signal %d", WTERMSIG(s->end_status));
+  (void)wpe_fmt_shown(out, n, "killed by signal %d", WTERMSIG(s->end_status));
  else if (WIFEXITED(s->end_status))
-  snprintf(out, n, "exit status %d", WEXITSTATUS(s->end_status));
+  (void)wpe_fmt_shown(out, n, "exit status %d", WEXITSTATUS(s->end_status));
  else
   return 0;
  return 1;

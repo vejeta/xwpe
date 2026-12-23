@@ -14,6 +14,7 @@ import signal
 
 import pytest
 
+import gui_owner
 from wpe_driver import WpeSession
 from test_lsp_on_the_loop import (ALT_Q, ESC, SAID_S, SEED, STARTED_S, WAITING_FOR,
                                   STUB_RELEASE, _ask, _end_the_stub, _release_the_stub,
@@ -146,12 +147,7 @@ ALIVE_S = 4.0
 
 
 def _alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return os.path.exists("/proc/%d/stat" % pid) and \
-        " Z " not in open("/proc/%d/stat" % pid).read()
+    return gui_owner.process_running(pid)
 
 
 # @scenario SC-debug-90
