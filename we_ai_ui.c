@@ -20319,19 +20319,19 @@ static enum ai_sr_parse ai_sr_malformed(char *err, size_t errn, const char *why)
 
 /**
  * ai_sr_parse_block - Read the next SEARCH/REPLACE block of a patch body.
- * @p: where to look from; @stop: the "@@END" line, NULL when the body has
- * none; @b: receives the block; @err/@errn: the reason when it is malformed.
+ * @p: where to look from, in a body that ends where its text does;
+ * @b: receives the block; @err/@errn: the reason when it is malformed.
  *
  * A block cut short (no divider, no REPLACE line) is named for what it lacks,
  * so the model's retry can fix the block instead of guessing.
  * Return: AI_SR_BLOCK with @b filled, AI_SR_NO_MORE past the last block,
  * AI_SR_MALFORMED with @err set.
  */
-static enum ai_sr_parse ai_sr_parse_block(const char *p, const char *stop,
-                                          struct ai_sr_block *b, char *err, size_t errn)
+static enum ai_sr_parse ai_sr_parse_block(const char *p, struct ai_sr_block *b,
+                                          char *err, size_t errn)
 {
  const char *sb = strstr(p, AI_SR_SEARCH), *mid, *re, *rend;
- if (!sb || (stop && sb >= stop)) return AI_SR_NO_MORE;
+ if (!sb) return AI_SR_NO_MORE;
  sb = ai_sr_after_marker(sb, AI_SR_SEARCH);
  mid = strstr(sb, AI_SR_DIVIDER);
  if (!mid) return ai_sr_malformed(err, errn, "block missing the ======= divider");
@@ -20454,7 +20454,9 @@ static int ai_sr_fail(char *cur, char *err, size_t errn, const char *why)
 /**
  * ai_apply_search_replace - Apply SEARCH/REPLACE blocks to a file's text.
  * @old:  the current file content.
- * @body: the patch text after the TOOL line, up to a "@@END" line.
+ * @body: the patch text, whole: it ends where the text does, so a line
+ * "@@END" inside it is text of the patch (the text form's reader cuts its
+ * body at that line before it comes here).
  * @out:  set to the malloc'd new content on success.
  * @err:  filled with a reason on failure.
  * Return: 1 on success, 0 on failure (unmatched search, malformed, no block).
@@ -20475,7 +20477,6 @@ static int ai_apply_search_replace(const char *old, const char *body,
 {
  const char *base = "";
  const char *p = body;
- const char *stop = strstr(body, AI_TOOL_BODY_END_LINE);
  struct ai_sr_block b;
  enum ai_sr_parse got;
  char *cur, *nc;
@@ -20485,7 +20486,7 @@ static int ai_apply_search_replace(const char *old, const char *body,
  cur = strdup(base);
  if (!cur) return ai_sr_fail(cur, err, errn, AI_SR_NO_MEMORY);
  for (;;) {
-  got = ai_sr_parse_block(p, stop, &b, err, errn);
+  got = ai_sr_parse_block(p, &b, err, errn);
   if (got == AI_SR_NO_MORE) break;
   if (got == AI_SR_MALFORMED) return ai_sr_fail(cur, err, errn, NULL);
   nc = ai_sr_apply_block(cur, &b, err, errn);
@@ -22193,18 +22194,18 @@ static void ai_agent_show_tool(FENSTER *f, const char *tool, const char *arg)
 
 /**
  * ai_agent_tool_write_file - Put the body of a write_file request through the write review.
- * @op: the running agent task; @path: the file; @firstnl: the newline that
- * ends the TOOL line, NULL when the request has no body.
+ * @op: the running agent task; @path: the file; @body: the whole content of
+ * the file, NULL when the request has no body.
  * @text: receives the malloc'd result when the step answered at once.
  * Return: AI_STEP_WAITS while the post-edit hook runs on the loop, else
  * AI_STEP_RESULT.
  */
 static enum ai_tool_step ai_agent_tool_write_file(ai_async_op *op, const char *path,
-                                                  const char *firstnl, char **text)
+                                                  const char *body, char **text)
 {
  char *content = NULL, *result;
  int waits;
- if (firstnl) content = ai_tool_body_content(firstnl);   /* final newline included */
+ if (body) content = ai_span_dup(body, strlen(body));   /* the text form's final newline is in it */
  result = ai_agent_commit_write(op, AI_TOOL_WRITE_FILE, path, &content, &waits);
  free(content);
  if (waits) return ai_step_waits(text);
@@ -22213,8 +22214,9 @@ static enum ai_tool_step ai_agent_tool_write_file(ai_async_op *op, const char *p
 
 /**
  * ai_agent_apply_patch - Apply the model's SEARCH/REPLACE blocks to a file, through the write review.
- * @op: the running agent task; @path: the file; @firstnl: the newline that
- * ends the TOOL line, NULL when the request has no body.
+ * @op: the running agent task; @path: the file; @body: the blocks, ending
+ * where the body ends (a line "@@END" is text of the patch), NULL when the
+ * request has none.
  *
  * A precise edit: the blocks are applied to the file as it is now and the
  * result goes through the same review as write_file, so the user sees a diff
@@ -22230,7 +22232,7 @@ static enum ai_tool_step ai_agent_tool_write_file(ai_async_op *op, const char *p
  * AI_STEP_RESULT.
  */
 static enum ai_tool_step ai_agent_apply_patch(ai_async_op *op, const char *path,
-                                              const char *firstnl, char **text)
+                                              const char *body, char **text)
 {
  char *old, *newc = NULL, *result, perr[AI_PATCH_ERR_MAX], real[WPE_PATH_SIZE];
  WpeReadOutcome o;
@@ -22242,8 +22244,8 @@ static enum ai_tool_step ai_agent_apply_patch(ai_async_op *op, const char *path,
  if (!ai_read_place_unmoved(op->f, real)) return ai_step_result(text, strdup(AI_TOOL_READ_MOVED_RESULT));
  old = wpe_path_read_judged(real, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_WHOLE_OR_REFUSE, NULL, &o);
  if (!old) return ai_step_result(text, ai_read_refusal_result(real, &o, AI_PATCH_NO_FILE_RESULT));
- if (!firstnl) result = strdup(AI_PATCH_NO_BLOCKS_RESULT);
- else if (!ai_apply_search_replace(old, firstnl + 1, &newc, perr, sizeof perr)) result = ai_tool_error_alloc(perr);
+ if (!body) result = strdup(AI_PATCH_NO_BLOCKS_RESULT);
+ else if (!ai_apply_search_replace(old, body, &newc, perr, sizeof perr)) result = ai_tool_error_alloc(perr);
  else result = ai_agent_commit_write(op, AI_TOOL_APPLY_PATCH, path, &newc, &waits);
  free(old);
  free(newc);
@@ -22253,13 +22255,13 @@ static enum ai_tool_step ai_agent_apply_patch(ai_async_op *op, const char *path,
 
 /**
  * ai_agent_tool_plan - Lay out the model's checklist and tell both sides where it is.
- * @f: the window the pane belongs to; @firstnl: the newline that ends the
- * TOOL line, NULL when the request has no body (an empty plan).
+ * @f: the window the pane belongs to; @body: the task lines, NULL when the
+ * request has no body (an empty plan).
  * Return: the malloc'd result that tells the model how to report each step.
  */
-static char *ai_agent_tool_plan(FENSTER *f, const char *firstnl)
+static char *ai_agent_tool_plan(FENSTER *f, const char *body)
 {
- if (firstnl) ai_todo_load(f, firstnl + 1);
+ if (body) ai_todo_load(f, body);
  else ai_todo_load(f, "");
  ai_pane(f, AI_PLAN_LAID_OUT_LINE, AI_ROLE_MACHINERY, 0);
  return strdup(AI_PLAN_LAID_OUT_RESULT);
@@ -22278,8 +22280,9 @@ static char *ai_agent_tool_step_done(FENSTER *f, const char *arg)
 
 /**
  * ai_agent_run_tool - Run the tool the model named, under the dial.
- * @op: the running agent task; @tool/@arg: the request; @firstnl: the
- * newline that ends the TOOL line, NULL when the request has no body.
+ * @op: the running agent task; @tool/@arg: the request; @body: what the
+ * model sent besides the argument (a file's content, a patch, a checklist),
+ * taken by its own length, NULL when the request has none.
  *
  * One place lists every tool the built-in agent has, so a reader finds in a
  * glance what the model may do and which of it asks: the read-only tools and
@@ -22290,7 +22293,7 @@ static char *ai_agent_tool_step_done(FENSTER *f, const char *arg)
  * AI_STEP_RESULT (@text may be NULL there: out of memory).
  */
 static enum ai_tool_step ai_agent_run_tool(ai_async_op *op, const char *tool, const char *arg,
-                                           const char *firstnl, char **text)
+                                           const char *body, char **text)
 {
  FENSTER *f = op->f;
  char why[WPE_CONV_REFUSAL_MAX];
@@ -22302,9 +22305,9 @@ static enum ai_tool_step ai_agent_run_tool(ai_async_op *op, const char *tool, co
  if (!strcmp(tool, AI_TOOL_RUN_COMMAND)) return ai_agent_tool_run_command(f, arg, text);
  if (!strcmp(tool, AI_TOOL_WEB_FETCH)) return ai_agent_tool_web_fetch(f, arg, text);
  if (!strcmp(tool, AI_TOOL_WEB_SEARCH)) return ai_agent_tool_web_search(f, arg, text);
- if (!strcmp(tool, AI_TOOL_WRITE_FILE)) return ai_agent_tool_write_file(op, arg, firstnl, text);
- if (!strcmp(tool, AI_TOOL_APPLY_PATCH)) return ai_agent_apply_patch(op, arg, firstnl, text);
- if (!strcmp(tool, AI_TOOL_PLAN)) return ai_step_result(text, ai_agent_tool_plan(f, firstnl));
+ if (!strcmp(tool, AI_TOOL_WRITE_FILE)) return ai_agent_tool_write_file(op, arg, body, text);
+ if (!strcmp(tool, AI_TOOL_APPLY_PATCH)) return ai_agent_apply_patch(op, arg, body, text);
+ if (!strcmp(tool, AI_TOOL_PLAN)) return ai_step_result(text, ai_agent_tool_plan(f, body));
  if (!strcmp(tool, AI_TOOL_STEP_DONE)) return ai_step_result(text, ai_agent_tool_step_done(f, arg));
  return ai_step_result(text, strdup(AI_TOOL_UNKNOWN_RESULT));
 }
@@ -22782,7 +22785,7 @@ static int ai_run_call_repeats(ai_async_op *op, enum wpe_ai_loop_kind kind,
  */
 static int ai_agent_run_line(ai_async_op *op, WpeToolLine *tl)
 {
- char *result;
+ char *result, *body;
  enum ai_tool_step step;
  enum wpe_ai_loop_kind kind = ai_run_loop_kind(tl->tool);
  int stop;
@@ -22797,7 +22800,9 @@ static int ai_agent_run_line(ai_async_op *op, WpeToolLine *tl)
   ai_agent_feed_result(op, ai_page_no_memory());
   return 0;                                     /* nothing ran: the model may resend */
  }
- step =ai_agent_run_tool(op, tl->tool, tl->arg, tl->end, &result);
+ body = tl->end ? ai_tool_body_content(tl->end) : NULL;   /* the text form's body, cut at its @@END line */
+ step = ai_agent_run_tool(op, tl->tool, tl->arg, body, &result);
+ free(body);
  if (step == AI_STEP_WAITS) {
   wpe_tool_line_free(tl);
   return AI_PROCESS_WAITS;                      /* the page goes on from the loop */
