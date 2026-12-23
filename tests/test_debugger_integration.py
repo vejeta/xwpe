@@ -9883,6 +9883,89 @@ def test_a_pdb_breakpoint_below_a_wrapped_line_stops_on_its_own_line_of_the_file
             "the stop should be on the breakpoint's line:\n%s" % _screen(w)
 
 
+def _wrapped_session_of(tmp_path, text, filename, env=None):
+    """The editor on @text, whose first line is wider than Max. Columns."""
+    config = tmp_path / ".config" / "xwpe"
+    config.mkdir(parents=True)
+    (config / "xwperc").write_text(WRAPPED_COLUMNS)
+    return WpeSession(str(tmp_path), text, filename=filename, wait=2.0,
+                      env_extra=env)
+
+
+WRAPPED_COMMENT = "// " + "x" * 100 + "\n"         # three or four rows at 40 columns
+
+# Two comment lines of 34 and 28 characters: two rows at 40 columns, and
+# joined (62 characters) still two rows, but one line of the file fewer.
+JOIN_PROG = ("// " + "x" * 31 + "\n"
+             "// " + "y" * 25 + "\n"
+             "int main(void)\n"
+             "{\n"
+             "  int a = 1;\n"
+             "  return a;\n"
+             "}\n")
+JOIN_BREAK_LINE = 6                                  # return a;
+
+
+# @scenario SC-debug-07
+def test_a_join_that_keeps_the_rows_moves_the_breakpoint_to_the_line_of_its_code(tmp_path):
+    """Delete at the end of line 1 joins it with line 2; both still take two
+    rows, so no row moves, yet "return a;" is line 5 of the file now and the
+    debugger has to be told that line."""
+    _need("gcc", "gdb")
+    with _wrapped_session_of(tmp_path, JOIN_PROG, "p.c") as w:
+        _go_to_line(w, JOIN_BREAK_LINE)
+        w.key(CTRL_G, "b", delay=0.4)
+        _go_to_line(w, 1)
+        w.key("\033[F", delay=0.3)           # End
+        w.key(RAW_DELETE, delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _stops_on_text(w, "return a;", START_TIMEOUT_S), \
+            "the stop should be on the breakpoint's code:\n%s" % _screen(w)
+
+
+def _stops_on_text(w, text, timeout_s):
+    """Wait for a stop, and say whether the marked row holds @text."""
+    assert _wait_for(w, lambda: _mark_line(w) is not None, timeout_s), \
+        "the program should stop on the breakpoint:\n%s" % _screen(w)
+    return text in w.display()[_mark_line(w) + 1]
+
+
+# @scenario SC-debug-07
+def test_a_jdb_breakpoint_below_a_wrapped_line_stops_on_its_own_line_of_the_file(tmp_path):
+    """jdb is told "stop at P:line": the line of the file, with a long
+    comment above the class shown in several rows."""
+    _need("jdb", "javac")
+    with _wrapped_session_of(tmp_path, WRAPPED_COMMENT + JAVA_PROG, "P.java") as w:
+        _go_to_line(w, JAVA_BREAK_LINE + 1)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _status_row_says(w, "switching to jdb", STEP_TIMEOUT_S)
+        assert _stops_on_text(w, "int x = 3;", JDB_START_TIMEOUT_S), \
+            "the stop should be on the breakpoint's line:\n%s" % _screen(w)
+
+
+WRAPPED_RUST = WRAPPED_COMMENT + ("fn main() {\n"
+                                  "    let n = 3;\n"
+                                  "    println!(\"ready {}\", n);\n"
+                                  "}\n")
+WRAPPED_RUST_LINE = 3                                # let n = 3;
+
+
+# @scenario SC-debug-07
+@pytest.mark.parametrize("adapter", ["lldb-dap", "gdb-dap"])
+def test_an_adapter_breakpoint_below_a_wrapped_line_stops_on_its_own_line_of_the_file(
+        tmp_path, adapter):
+    """A debug adapter is sent the line of the file in setBreakpoints."""
+    case = DAP_CASES[adapter]
+    _need(*case["need"])
+    with _wrapped_session_of(tmp_path, WRAPPED_RUST, "main.rs", case["env"]) as w:
+        _go_to_line(w, WRAPPED_RUST_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _stops_on_text(w, "let n = 3;", case["start_s"]), \
+            "the stop should be on the breakpoint's line:\n%s" % _screen(w)
+
+
 # @scenario SC-debug-03
 def test_go_to_line_counts_the_lines_of_the_file_not_its_rows(tmp_path):
     """With a line wrapped over three rows above, Go to Line 4 is the file's
