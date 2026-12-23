@@ -24,6 +24,7 @@
 #include "we_optkeys.h"   /* the keys a start folder may not set; OPT_SECTION_PROGRAMMING */
 #include "we_optline.h"   /* the one owner of a text value written as a line */
 #include "we_child.h"     /* wpe_child_process_exists: is the editor that left a side file gone */
+#include "we_testseam.h"  /* a test may refuse the Nth dialog's box */
 #include <ctype.h>
 #include <limits.h>
 #include <sys/types.h>
@@ -6739,7 +6740,25 @@ static void e_opt_close(W_OPTSTR *o, WpeBox *box)
  wpe_box_close(box);
 }
 
-static int e_opt_kst_run(W_OPTSTR *o)
+/**
+ * e_opt_dialog_refused_by_test - Does a test ask this dialog not to draw?
+ *
+ * Only with the test guard and XWPE_TEST_FAULT=dialog-not-drawn:N: the Nth
+ * option dialog of the run is not drawn, as when no memory is there for its
+ * background, so a row can show what a caller does with a dialog nobody saw.
+ */
+static int e_opt_dialog_refused_by_test(void)
+{
+   static int boxes;
+   int nth = wpe_test_fault_count(WPE_TEST_FAULT_DIALOG_NOT_DRAWN);
+
+   if (nth == 0)
+      return(0);
+   boxes++;
+   return(boxes == nth);
+}
+
+static int e_opt_kst_run(W_OPTSTR *o, int refuse)
 {
    struct opt_run r;
    WpeBox box;
@@ -6751,7 +6770,7 @@ static int e_opt_kst_run(W_OPTSTR *o)
    r.ret = 0;
    fk_cursor(0);
    e_opt_box_init(o, &box);
-   if (wpe_box_open(&box) != WPE_BOX_DRAWN)
+   if (refuse || wpe_box_open(&box) != WPE_BOX_DRAWN)
    {
       o->box = NULL;
       e_error(e_msg[ERR_LOWMEM], 0, o->f->fb);
@@ -6828,17 +6847,37 @@ static int e_opt_kst_run(W_OPTSTR *o)
    return(r.ret);
 }
 
+static int e_opt_kst_as(W_OPTSTR *o, WpeTestCtx kind);
+
+/* What the run of a box gives back when there was no answer: the box could not
+   be drawn, or a button asked for a redraw there was no memory for. */
+#define E_OPT_NOT_ANSWERED (-1)
+
+/**
+ * e_opt_dialog_answer - What a dialog's callers are told of a run.
+ * @ret: what the run gave.
+ *
+ * A dialog nobody answered is the Cancel every caller already handles: a
+ * caller that took anything but Esc for "OK" applied options nobody saw.
+ * Return: Esc for a run with no answer, else @ret.
+ */
+static int e_opt_dialog_answer(int ret)
+{
+   if (ret == E_OPT_NOT_ANSWERED)
+      return(WPE_ESC);
+   return(ret);
+}
+
 /* e_opt_kst - public entry to the modal dialog/picker/menu engine.  The box
    owns the screen for its whole lifetime, so program output, a stop, a reply or
    a server update arriving mid-dialog waits for it to close instead of drawing
    under it.  This box pushes no window onto the editor stack; the layout owner
    (wpe_box_open) tells the screen's owner (we_paint.c) and lays the box out
-   again when the screen changes size. */
-static int e_opt_kst_as(W_OPTSTR *o, WpeTestCtx kind);
-
+   again when the screen changes size.  A dialog that could not be drawn answers
+   Esc, after "Not Enough Memory" said why. */
 int e_opt_kst(W_OPTSTR *o)
 {
-   return(e_opt_kst_as(o, WPE_TEST_CTX_DIALOG));
+   return(e_opt_dialog_answer(e_opt_kst_as(o, WPE_TEST_CTX_DIALOG)));
 }
 
 /**
@@ -6850,7 +6889,8 @@ int e_opt_kst(W_OPTSTR *o)
  * box asks a question, so it takes only a key pressed after it was shown:
  * "Close, then n" typed in one burst no longer gives a file's edits up
  * unseen, and the box saying nothing about the key it ignored is the sign.
- * Return: as e_opt_kst.
+ * Return: the button's key; E_OPT_NOT_ANSWERED (-1) when the box could not be
+ * drawn, which e_message_box reads as Esc.
  */
 static int e_opt_kst_asking(W_OPTSTR *o, WpeAsk *ask);
 
@@ -6870,7 +6910,7 @@ int e_opt_kst_message(W_OPTSTR *o)
  * the user answers a row of them, "y y y" typed at once, as he types into a
  * field.  The box is the same message box, but it carries a question of the
  * series kind, so the screen's owner drops nothing typed before it.
- * Return: as e_opt_kst.
+ * Return: as e_opt_kst_message.
  */
 int e_opt_kst_series(W_OPTSTR *o)
 {
@@ -6881,7 +6921,7 @@ int e_opt_kst_series(W_OPTSTR *o)
 
 /**
  * e_opt_kst_asking - Run the message box @o with @ask as the question it asks.
- * Return: as e_opt_kst.
+ * Return: as e_opt_kst_message.
  */
 static int e_opt_kst_asking(W_OPTSTR *o, WpeAsk *ask)
 {
@@ -6895,13 +6935,18 @@ static int e_opt_kst_asking(W_OPTSTR *o, WpeAsk *ask)
 
 /**
  * e_opt_kst_as - Run the box @o; its keys are read for @kind.
- * Return: as e_opt_kst.
+ * Return: what the run gave, E_OPT_NOT_ANSWERED when the box was not drawn.
+ * A dialog's callers get it through e_opt_dialog_answer, as Esc.
  */
 static int e_opt_kst_as(W_OPTSTR *o, WpeTestCtx kind)
 {
    int ret;
+   int refuse = 0;
+
+   if (kind == WPE_TEST_CTX_DIALOG)
+      refuse = e_opt_dialog_refused_by_test();
    wpe_test_ctx_enter(kind, o->name);
-   ret = e_opt_kst_run(o);
+   ret = e_opt_kst_run(o, refuse);
    wpe_test_ctx_leave();
    return(ret);
 }

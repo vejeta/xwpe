@@ -3785,6 +3785,7 @@ EXTRA_DIST = \
   tests/test_progrow_run.py \
   tests/test_project_compile.py \
   tests/test_question_not_drawn.py \
+  tests/test_dialog_not_drawn.py \
   tests/test_question_typeahead.py \
   tests/test_readonly_marker.py \
   tests/test_read_refused.py \

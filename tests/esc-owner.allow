@@ -185,6 +185,7 @@ K5|result|we_mouse.c|e_opt_mouse|1|a click the reader reports as the key it stan
 K5|result|we_mouse.c|e_rahmen_mouse|1|a click the reader reports as the key it stands for
 K5|result|we_mouse.c|WpeMngMouseInFileManager|2|a click the reader reports as the key it stands for
 K5|result|we_opt.c|e_ad_colors|1|returns the cancelled result code
+K5|result|we_opt.c|e_opt_dialog_answer|1|gives a dialog that was not drawn the cancelled result code
 K5|result|we_opt.c|e_ad_colors_md|1|returns the cancelled result code
 K5|result|we_opt.c|e_add_arguments|4|a dialog's Cancel button code and its result
 K5|result|we_opt.c|e_clear_desk|1|reads a window close's result, not a key

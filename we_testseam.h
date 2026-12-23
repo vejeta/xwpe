@@ -89,6 +89,7 @@
  X(CALLBACK_SAYS_AGAIN, "callback-says-again", 1, WPE_SEAM_ALWAYS, "the same piece as callback-says, starting with the editor, so a second piece can be said while the first one's box is up (a table row may be armed once)") \
  X(VIEW_IN_WALK, "view-in-walk", 0, WPE_SEAM_ALWAYS, "the Nth view made while the layout walk runs, that one only, as when no memory is there") \
  X(MESSAGE_NOT_DRAWN, "message-not-drawn", 0, WPE_SEAM_ALWAYS, "the Nth message box is not drawn, that one only, as when no memory is there for its background (we_wind.c)") \
+ X(DIALOG_NOT_DRAWN, "dialog-not-drawn", 0, WPE_SEAM_ALWAYS, "the Nth option dialog is not drawn, that one only, as when no memory is there for its background (we_opt.c)") \
  X(HOST_ANNOUNCE, "host-announce", 0, WPE_SEAM_ALWAYS, "the hosted engine's edit list: allocations refused from the Nth announced edit on, as when no memory is there") \
  X(DIFF, "diff", 0, WPE_SEAM_ALWAYS, "the diff of a change (we_ai_diff.c): its allocations refused from the Nth of the run on, in every diff after it, as when no memory is there") \
  X(GIT_REFUSED, "git-refused", 1, WPE_SEAM_ALWAYS, "a question of the editor's git, N its number in tests/git_questions.py: from its k-th start on no start is made and it ends as a sandbox that would not start does") \

@@ -542,6 +542,13 @@ Bugs fixed in 1.6.x:
   the editor says "Not Enough Memory".  A box that only tells you something
   (Ok alone) answers as it did before.  Rows:
   tests/test_question_not_drawn.py.
+* An options dialog the editor could not show you no longer counts as OK.
+  Change Case, Replace, Find File, Grep and the other dialogs need memory for the screen
+  behind them; when there was none, the dialog was not drawn and its answer
+  was read as OK, so Ctrl-K D changed the case of the marked text without a
+  word.  A dialog that was not drawn now gives the Cancel every dialog has,
+  and the editor says "Not Enough Memory".  Rows:
+  tests/test_dialog_not_drawn.py.
 * `AIToolTimeout` and `XWPE_AI_TOOL_TIMEOUT` take whole seconds from 1 to
   86400 (a day).  A value such as `30s`, `-5`, an empty one or `99999999` keeps
   the default of 60 seconds, as `AIAnswerTimeout` does, so a number too big for
