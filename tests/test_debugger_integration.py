@@ -379,6 +379,41 @@ def test_f8_steps_over_and_f7_steps_into(tmp_path):
             % (C_CALLEE_LINE, _screen(w))
 
 
+BLANK_LINE_PROG = "int main(void)\n{\n  int a = 1;\n\n  return a;\n}\n"
+BLANK_LINE = 4           # the empty line
+
+
+# Options2 with syntax colours off (ED_SYNTAX_HIGHLIGHT, 0x08, taken from the
+# Borland defaults): the window is drawn by the plain row painter.
+PLAIN_PAINTER_XWPERC = "[General]\nOptions2 : 144\n"
+
+
+# @scenario SC-debug-07
+@pytest.mark.parametrize("filename,xwperc", [("p.c", None), ("p.a68", None),
+                                             ("p.c", PLAIN_PAINTER_XWPERC)],
+                         ids=["syntax-c", "syntax-a68", "plain"])
+def test_a_breakpoint_on_an_empty_line_is_drawn(tmp_path, filename, xwperc):
+    """The bar of a breakpoint is painted over the characters of a row, and
+    an empty row has none: the breakpoint was there and nothing showed it.
+    The row's first cell carries the mark now, in the syntax painter and in
+    the plain one, and a second Ctrl-G B takes it off."""
+    if xwperc:
+        config = tmp_path / ".config" / "xwpe"
+        config.mkdir(parents=True)
+        (config / "xwperc").write_text(xwperc)
+    with WpeSession(str(tmp_path), BLANK_LINE_PROG, filename=filename,
+                    wait=1.5) as w:
+        _move_down(w, BLANK_LINE - 1)
+        w.key(CTRL_G, "b", delay=0.4)
+        assert _wait_for(w, lambda: BLANK_LINE + 1 in w.rows_with_bg(BREAKPOINT_BG),
+                         STEP_TIMEOUT_S), \
+            "the breakpoint on the empty line should be drawn:\n%s" % _screen(w)
+        w.key(CTRL_G, "b", delay=0.4)
+        assert _wait_for(w, lambda: BLANK_LINE + 1 not in w.rows_with_bg(BREAKPOINT_BG),
+                         STEP_TIMEOUT_S), \
+            "the second Ctrl-G B should take the mark off:\n%s" % _screen(w)
+
+
 # @scenario SC-debug-05
 def test_ctrl_g_u_runs_to_the_cursor_line(tmp_path):
     """Ctrl-G U (Goto cursor) runs to the line under the cursor; the printf

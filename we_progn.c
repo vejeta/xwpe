@@ -296,6 +296,9 @@ void e_pr_c_line(int y, FENSTER *f)
 #ifdef DEBUGGER
  int fsw = 0;
  int hollow = 0;   /* the breakpoint on this line is not confirmed yet */
+ int emark = 0;    /* the colour of the mark of this line when it is empty */
+ int j0 = 0;       /* the cell where an empty line's mark goes */
+ int endmark = 0;  /* the end-of-line sign is drawn in that cell */
  /* Inline LSP decorations: recolor cells inside a problem's range (errors red,
     warnings amber) or a document-highlight span (found-word colour).  The
     per-line gate keeps the per-character query (e_lsp_decor_attr_at) free of any
@@ -360,6 +363,10 @@ void e_pr_c_line(int y, FENSTER *f)
 
  frb = e_syntax_colour_at(s, &walk, i, wpe_row_len(b, y));
 
+#ifdef DEBUGGER
+ emark = e_empty_row_mark(s, y, fsw, hollow, wpe_row_len(b, y));
+ j0 = j;
+#endif
  if ((i == wpe_row_len(b, y)) && (f->ed->edopt & ED_SHOW_ENDMARKS) &&
    (DTMD_ISMARKABLE(f->dtmd)) && (j < NUM_COLS_ON_SCREEN + s->c.x - 1))
  {
@@ -387,11 +394,17 @@ void e_pr_c_line(int y, FENSTER *f)
   j++;
  }
 #ifdef DEBUGGER
+ endmark = j > j0;
  if (i == wpe_row_len(b, y))       /* whole line fit -> room for EOL inlay hints */
   e_pr_inlay_eol(f, y, &j, frb);
 #endif
  for (; j < NUM_COLS_ON_SCREEN + s->c.x - 1; j++)
   e_pr_char(f->a.x - s->c.x + j + 1, y - s->c.y + f->a.y + 1, ' ', frb);
+#ifdef DEBUGGER
+ if (emark && j0 < NUM_COLS_ON_SCREEN + s->c.x - 1)
+  e_pr_empty_row_cell(f->a.x - s->c.x + j0 + 1, y - s->c.y + f->a.y + 1, emark, endmark,
+    wpe_row_ends_line(b, y));
+#endif
 }
 
 int e_add_synt_tl(char *filename, FENSTER *f)

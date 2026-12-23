@@ -5172,6 +5172,44 @@ int e_pr_row_unit(FENSTER *f, int y, int j, const WpeRowUnit *u, int hidden,
  return 1;
 }
 
+/**
+ * e_empty_row_mark - The colour the mark of an empty row takes, or 0.
+ * @s: the window's screen; @y: the row; @breakpoint: a breakpoint is on it;
+ * @hollow: that breakpoint is not confirmed yet; @rowlen: the row's length.
+ *
+ * What the user gets: a breakpoint or the current-line mark on an empty
+ * line is seen.  The bar of a mark is painted over the characters of a row,
+ * and an empty row has none, so the mark takes the row's first cell.
+ * Return: the colour, or 0 when the row is not empty or carries no mark.
+ */
+int e_empty_row_mark(SCHIRM *s, int y, int breakpoint, int hollow, int rowlen)
+{
+ if (rowlen != 0)
+  return(0);
+ if (y == s->da.y && s->de.x > s->da.x)
+  return(s->fb->dy.fb);
+ if (breakpoint && hollow)
+  return(s->fb->du.fb);
+ if (breakpoint)
+  return(s->fb->db.fb);
+ return(0);
+}
+
+/**
+ * e_pr_empty_row_cell - Paint the one cell of an empty row's mark.
+ * @sx, @sy: the cell on the screen; @mark: the colour (e_empty_row_mark);
+ * @endmark: the end-of-line sign is shown in this cell; @ends_line: that
+ * sign is the one for a line that ends (PWR) and not a soft one (PNL).
+ */
+void e_pr_empty_row_cell(int sx, int sy, int mark, int endmark, int ends_line)
+{
+ int glyph = ' ';
+
+ if (endmark)
+  glyph = ends_line ? PWR : PNL;
+ e_pr_char(sx, sy, glyph, mark);
+}
+
 /*   write a line (screen content)     */
 void e_pr_line(int y, FENSTER *f)
 {
@@ -5189,6 +5227,9 @@ void e_pr_line(int y, FENSTER *f)
 #ifdef DEBUGGER
  int fsw = 0;
  int hollow = 0;   /* the breakpoint on this line is not confirmed yet */
+ int emark = 0;    /* the colour of the mark of this line when it is empty */
+ int j0 = 0;       /* the cell where an empty line's mark goes */
+ int endmark = 0;  /* the end-of-line sign is drawn in that cell */
  /* Inline LSP decorations in the plain (syntax-off) painter, mirroring
     e_pr_c_line: recolor cells inside a problem's range (errors red, warnings
     amber) or a document-highlight span.  e_lsp_decor_active_for gates per line;
@@ -5275,6 +5316,10 @@ void e_pr_line(int y, FENSTER *f)
   j += painted - 1;   /* and its first cell */
  }
 
+#ifdef DEBUGGER
+ emark = e_empty_row_mark(s, y, fsw, hollow, wpe_row_len(b, y));
+ j0 = j;
+#endif
  if ((i == wpe_row_len(b, y)) && (f->ed->edopt & ED_SHOW_ENDMARKS) &&
    (DTMD_ISMARKABLE(f->dtmd)) && (j < COL_NUM_ON_SCREEN_RIGHT))
  {
@@ -5301,6 +5346,9 @@ void e_pr_line(int y, FENSTER *f)
   }
   j++;
  }
+#ifdef DEBUGGER
+ endmark = j > j0;
+#endif
 
 #ifdef DEBUGGER
  /* End-of-line LSP inlay hints, when the file has no syntax highlighting (this
@@ -5314,6 +5362,11 @@ void e_pr_line(int y, FENSTER *f)
  for (; j < COL_NUM_ON_SCREEN_RIGHT; j++)
   e_pr_char(f->a.x - NUM_COLS_OFF_SCREEN_LEFT + j + 1, y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1,
     ' ', s->fb->et.fb);
+#ifdef DEBUGGER
+ if (emark && j0 < COL_NUM_ON_SCREEN_RIGHT)
+  e_pr_empty_row_cell(f->a.x - NUM_COLS_OFF_SCREEN_LEFT + j0 + 1,
+    y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1, emark, endmark, wpe_row_ends_line(b, y));
+#endif
 }
 
 /*   draw standard-box frame  */

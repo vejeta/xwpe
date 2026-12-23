@@ -1278,6 +1278,9 @@ void e_pr_line(int y, FENSTER *f);
 struct WpeRowUnit;
 int e_pr_row_unit(FENSTER *f, int y, int j, const struct WpeRowUnit *u,
   int hidden, int frb);
+/* The mark of an empty row (a breakpoint, the current line) and its one cell. */
+int e_empty_row_mark(SCHIRM *s, int y, int breakpoint, int hollow, int rowlen);
+void e_pr_empty_row_cell(int sx, int sy, int mark, int endmark, int ends_line);
 void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw,
   int frb, int fes);
 int e_frame_title_room(int xa, int xe, int has_number);
