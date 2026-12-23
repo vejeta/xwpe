@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Ctrl-Y (Redo) after Alt-Up, Alt-Down or Duplicate Line put the cursor where
+  Ctrl-U had left it, not where the command had left it with the moved or
+  copied line.  Ctrl-U puts the cursor back where it was before the command,
+  and Ctrl-Y where the command left it.
 * Block > Copy, Edit > Paste, Block > Move and Block > Delete through a wrapped
   line could take the breakpoint off the line below, or off the line that
   became the first of the file.  A line keeps its breakpoint when it is still

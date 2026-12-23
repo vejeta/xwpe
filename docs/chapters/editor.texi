@@ -773,7 +773,9 @@ pair's end, says so on the status row and stays as it was.  A terminal sends
 @item @kbd{Ctrl-K Ctrl-C}, @kbd{Ctrl-K Ctrl-U} @tab Add the mark to the lines,
 and take it off the lines that have it.
 @item @kbd{Alt-Up}, @kbd{Alt-Down} @tab Move the lines one line up or down.  The
-cursor and the selection go with them and a breakpoint stays on its line.  At
+cursor and the selection go with them and a breakpoint stays on its line.
+@kbd{Ctrl-U} puts the cursor back where it was before the command and
+@kbd{Ctrl-Y} where the command left it, as for every other command.  At
 the first or the last line the status row says so.  With the Borland keys they
 page, as before, and in a window whose text cannot change (Messages, a Help
 page, a read-only file) they page in the Modern style too.

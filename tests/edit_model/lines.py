@@ -183,15 +183,17 @@ def _note(st):
 def _push(st, before, action, whole_lines=False):
     """Push the one undo step of a line command that changed the text.
     @whole_lines: the command moved or copied whole lines (one splice of the
-    line owner): Ctrl-U gives the block back as it was and Ctrl-R puts it
-    where the command left it, with the cursor wherever Ctrl-U left it."""
+    line owner): Ctrl-U gives the block back as it was and the cursor where
+    it stood before the command; Ctrl-R puts the rows and the block where the
+    command left them, with the cursor where the command left it."""
     if [(r.end, r.data) for r in before.rows] != st.lines() or \
             [r.ident for r in before.rows] != [r.ident for r in st.rows]:
         model._push_step(st, before, action, False)
         st.fired.append("lines_one_step")
         if whole_lines:
             st.undo[-1].undo_marks = (before.mb, before.me)
-            st.undo[-1].redo_keeps_cursor = True
+            st.undo[-1].undo_cursor = before.cursor
+            st.undo[-1].redo_cursor = (st.y, st.x)
 
 
 # ---- move and duplicate --------------------------------------------------------------

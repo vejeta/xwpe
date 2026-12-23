@@ -198,10 +198,23 @@ static void e_lines_place_restore(FENSTER *f, const ELinesPlace *p, const ELines
  e_buffer_cursor_set(b, cursor_y, p->cursor.x);
 }
 
+/**
+ * e_lines_place_keep - Make Ctrl-U give the cursor back where it was before
+ * the command and Ctrl-Y where the command left it, with the lines.
+ * @b: the text after the command, its step still open; @at: the places before.
+ */
+static void e_lines_place_keep(BUFFER *b, const ELinesPlace *at)
+{
+ POINT after = b->b;
+
+ e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &at->cursor, &after);
+}
+
 /* ---- move and duplicate ---- */
 
 /**
- * e_lines_swap_runs - Exchange two runs of whole lines as one change.
+ * e_lines_swap_runs - Exchange two runs of whole lines, inside the step the
+ * caller has open.
  * @b: the buffer; @y, @n_first, @n_second: as e_buffer_swap_runs.
  * Return: E_BUFFER_OK, or the owner's refusal (memory said on the status row).
  */
@@ -210,9 +223,7 @@ static int e_lines_swap_runs(BUFFER *b, int y, int n_first, int n_second)
  int r, fault;
 
  fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_MOVE);
- e_buffer_step_begin(b);
  r = e_buffer_swap_runs(b, y, n_first, n_second, E_BUFFER_STEP_NEW);
- e_buffer_step_end(b);
  e_buffer_test_fault_leave(fault);
  if (r == E_BUFFER_NOMEM)
   wpe_buffer_say_nomem(b, "the line move");
@@ -275,18 +286,23 @@ static int e_lines_swap(FENSTER *f, int dir, ELinesShift *sh)
  */
 static int e_line_move(FENSTER *f, int dir, int action)
 {
+ BUFFER *b;
  ELinesPlace at;
  ELinesShift sh;
 
  f = e_edit_window(f, wpe_action_name(action));
  if (f == NULL)
   return(0);
+ b = e_window_text(f);
  e_lines_place_note(f, &at);
+ e_buffer_step_begin(b);
  if (e_lines_swap(f, dir, &sh))
  {
   e_lines_place_restore(f, &at, &sh);
+  e_lines_place_keep(b, &at);
   e_schirm(f, 1);
  }
+ e_buffer_step_end(b);
  return(0);
 }
 
@@ -303,7 +319,8 @@ int e_line_move_down(FENSTER *f)
 }
 
 /**
- * e_lines_copy_in - Put copies of the lines at row @at.
+ * e_lines_copy_in - Put copies of the lines at row @at, inside the step the
+ * caller has open.
  * @b: the buffer; @first, @n: the lines; @at: the row they go above.
  * Return: how many lines went in, -1 when none did (the status row says why
  * when memory ran out).
@@ -316,11 +333,9 @@ static int e_lines_copy_in(BUFFER *b, int first, int n, int at)
  if (e_buffer_change_refused(b))
   return(-1);
  fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_COPY);
- e_buffer_step_begin(b);
  e_buffer_txn_begin(&t);
  e_buffer_txn_copy_lines(&t, b, at, b, first, n, E_BUFFER_STEP_NEW);
  r = e_buffer_txn_commit(&t);
- e_buffer_step_end(b);
  e_buffer_test_fault_leave(fault);
  if (r == E_BUFFER_NOMEM)
   wpe_buffer_say_nomem(b, "the line copy");
@@ -353,17 +368,21 @@ static int e_line_duplicate(FENSTER *f, int down, int action)
  e_lines_place_note(f, &at);
  e_lines_rows(f, &first, &last);
  n = last - first + 1;
+ e_buffer_step_begin(b);
  put = e_lines_copy_in(b, first, n, down ? last + 1 : first);
- if (put < 0)
-  return(0);
- sh.first = first;
- sh.last = last;
- sh.run_rows = down ? put : 0;
- sh.other_first = last + 1;
- sh.other_last = b->mxlines + put;
- sh.other_rows = put;
- e_lines_place_restore(f, &at, &sh);
- e_schirm(f, 1);
+ if (put >= 0)
+ {
+  sh.first = first;
+  sh.last = last;
+  sh.run_rows = down ? put : 0;
+  sh.other_first = last + 1;
+  sh.other_last = b->mxlines + put;
+  sh.other_rows = put;
+  e_lines_place_restore(f, &at, &sh);
+  e_lines_place_keep(b, &at);
+  e_schirm(f, 1);
+ }
+ e_buffer_step_end(b);
  return(0);
 }
 

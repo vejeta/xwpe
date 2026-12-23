@@ -615,8 +615,6 @@ class Step:
         self.redo_pieces = None  # the records the Undo pushed for the Redo, once it ran
         self.pieces = None     # the records the editor says the action made, as
         #                         [(kind, numbers)] (oracle.Window.recs_ud), once it did
-        self.redo_keeps_cursor = False  # Redo puts the rows and the block back and
-        #                         leaves the cursor where Undo left it (a line moved or copied)
         self.mk_undo = {}       # the markers that stood on text the action took out:
         #                         marker number -> (byte offset in the text before it,
         #                         byte offset where the action left it); Undo brings a
@@ -2372,14 +2370,6 @@ def _restore(st, snap):
         st.x = utf8_glyph_floor(st.rows[st.y].data, st.x)   # e_buffer_cursor_set
 
 
-def _keep_cursor(st, where):
-    """Put the cursor back at @where (a Redo that does not move it), inside the
-    text and on a glyph."""
-    y = min(where[0], len(st.rows) - 1)
-    x = where[1] if y == where[0] else len(st.rows[y].data)
-    st.y, st.x = y, utf8_glyph_floor(st.rows[y].data, x)
-
-
 def _marks_after_taking_out(live_rows, live_marks, new_rows, start, end):
     """The block @live_marks on @live_rows after the text from @start to
     @end (as the live rows hold it) is taken out, leaving @new_rows: a mark
@@ -2989,7 +2979,6 @@ def _redo(st):
         return
     step = st.redo.pop()
     st.undo.append(step)
-    where = (st.y, st.x)
     live_rows = st.rows
     live_marks = (st.mb, st.me)
     step.marks_at_redo = live_marks
@@ -2998,8 +2987,6 @@ def _redo(st):
     removed = _follow_markers(st, live_rows, st.rows, stay=_replay_leaves_markers(step))
     _bring_markers_back(st, standing)
     step.mk_undo = _marker_notes(st, removed)
-    if step.redo_keeps_cursor:
-        _keep_cursor(st, where)
     if step.redo_cursor is not None:
         st.y, st.x = step.redo_cursor
     elif _replay_cursor(step, redo=True) is not None:
@@ -3008,7 +2995,7 @@ def _redo(st):
     elif _is_overwrite_step(step):
         st.y, st.x = step.before.cursor      # the byte goes back over where the cursor was
         st.x = utf8_glyph_floor(st.rows[st.y].data, st.x) if 0 <= st.y < len(st.rows) else 0
-    elif _cursor_follows_returned_text(step) and not step.redo_keeps_cursor:
+    elif _cursor_follows_returned_text(step):
         _put_cursor_behind_returned_text(st, step.before.rows, step.after.rows,
                                          _acted_at(step), last_piece=True,
                                          pieces_reversed=step.action.name in HELP_MARK_STEPS)
