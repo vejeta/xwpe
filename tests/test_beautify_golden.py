@@ -30,7 +30,7 @@ GOLDEN = {
     "else": ("int f()\n{\n#if X\nint a;\n#else\nint b;\n#endif\nreturn 0;\n}\n",
              'int f()\n{\n#if X\n   int a;\n#else\n   int b;\n#endif\n   return 0;\n}\n'),
     "long": (LONG,
-             'int f(){  return alpha0 + alpha1 + alpha2 + alpha3 + alpha4 + alpha5 + alpha6 + alpha7 + alpha8 + alpha9 + alpha10 +\t     alpha11 + alpha12 + alpha13 + alpha14 + alpha15 + alpha16 + alpha17 + alpha18 + alpha19 + alpha20 + alpha21 +\t     alpha22 + alpha23 + alpha24 + alpha25 + alpha26 + alpha27 + alpha28 + alpha29 + alpha30 + alpha31 + alpha32 +\t     alpha33 + alpha34 + alpha35 + alpha36 + alpha37 + alpha38 + alpha39;  }\n'),
+             'int f(){  return alpha0 + alpha1 + alpha2 + alpha3 + alpha4 + alpha5 + alpha6 + alpha7 + alpha8 + alpha9 + alpha10 + alpha11 + alpha12 + alpha13 + alpha14 + alpha15 + alpha16 + alpha17 + alpha18 + alpha19 + alpha20 + alpha21 + alpha22 + alpha23 + alpha24 + alpha25 + alpha26 + alpha27 + alpha28 + alpha29 + alpha30 + alpha31 + alpha32 + alpha33 + alpha34 + alpha35 + alpha36 + alpha37 + alpha38 + alpha39;  }\n'),
 }
 
 

@@ -238,6 +238,18 @@ static inline int wpe_row_ends_line(const BUFFER *b, int y)
 }
 
 /**
+ * wpe_row_is_continuation - Whether row @y is the rest of the line the row
+ * above it begins: the editor wrapped that line at Max. Columns, so the file
+ * has no line break between the two.  A layout that works on the file's lines
+ * leaves such a row's head alone, since what stands there is the middle of a
+ * line and not the start of one.
+ */
+static inline int wpe_row_is_continuation(const BUFFER *b, int y)
+{
+ return y > 0 && wpe_row_has(b, y) && !wpe_row_ends_line(b, y - 1);
+}
+
+/**
  * The kinds of unit a walk of a row meets.  A cluster is the character one
  * cell holds; the others are what a row holds that is no character.
  */

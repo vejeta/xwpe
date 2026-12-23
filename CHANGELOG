@@ -157,6 +157,14 @@ Bugs fixed in 1.6.x:
   each row now costs a step or two, so they take a second or less. The text,
   cursor, block, breakpoints and bookmarks after Undo and Redo are the same
   as before. Rows: the view cases of tests/test_splice.c.
+* Run > Beautify no longer changes the text a program prints.  A line wider
+  than Max. Columns is shown in several rows, and Beautify gave each later
+  row an indent as if it began a line, so a string of words came back with a
+  tab inside it ("... five six<Tab> seven ...").  Beautify now works on the
+  file's lines: the rest of a wrapped line gets no blank of its own, and a
+  string, a character constant, a raw string (R"x(...)x") or a // comment
+  changes by no byte, also when the file breaks a string with a backslash at
+  the end of a line.  Rows: tests/test_beautify_soft.py.
 * When a debug adapter dies, the line that says so names how it ended
   ("gdb ended unexpectedly (exit status 137)") every time.  The adapter's
   output can close a moment before the editor learns of its end, and the line

@@ -1266,42 +1266,133 @@ char *e_mbt_mk_sp(char *str, int n, int sw, int *m)
  return(str);
 }
 
-int e_mbt_str(BUFFER *b, int *ii, int *jj, unsigned char c, int n, int sw,
-  int *cmnd)
+/**
+ * e_mbt_line_end - Move (@ii, @jj) to the end of the file's line that row
+ * *@ii belongs to: its last row, past its last byte.
+ * A rest of line that Beautify skips (a // comment) goes on over the rows the
+ * editor wrapped, as the file has no line break there.
+ */
+static void e_mbt_line_end(BUFFER *b, int *ii, int *jj)
+{
+ int i = *ii;
+
+ while (i + 1 < b->mxlines && wpe_row_is_continuation(b, i + 1))
+  i++;
+ *ii = i;
+ *jj = wpe_row_len(b, i);
+}
+
+/**
+ * e_mbt_raw_prefix - Whether the quote at (@i, @j) opens a raw string: it
+ * follows an R, alone or after the L, u, U or u8 of a wide or UTF string.
+ */
+static int e_mbt_raw_prefix(BUFFER *b, int i, int j)
+{
+ int q = j - 2;
+
+ if (j < 1 || wpe_row_byte(b, i, j - 1) != 'R')
+  return 0;
+ if (q < 0 || !isalnum1(wpe_row_byte(b, i, q)))
+  return 1;
+ if (strchr("LuU", wpe_row_byte(b, i, q)) != NULL)
+  return q < 1 || !isalnum1(wpe_row_byte(b, i, q - 1));
+ if (wpe_row_byte(b, i, q) == '8' && wpe_row_byte(b, i, q - 1) == 'u')
+  return q < 2 || !isalnum1(wpe_row_byte(b, i, q - 2));
+ return 0;
+}
+
+/**
+ * e_mbt_raw - Skip the raw string R"delim( ... )delim" that opens at (@ii,
+ * @jj): nothing in it changes, whatever rows it spans.
+ * Return: 1 and (@ii, @jj) at its closing quote (at the end of the text when
+ * it never closes), 0 when what follows R" is no delimiter and "(" (an
+ * ordinary string then).
+ */
+static int e_mbt_raw(BUFFER *b, int *ii, int *jj)
+{
+ enum { DELIM_MAX = 16 };
+ char delim[DELIM_MAX + 1];
+ int i = *ii, j, n = 0, len, dn;
+
+ for (j = *jj + 1; n <= DELIM_MAX && j < wpe_row_len(b, i)
+   && wpe_row_byte(b, i, j) != '('; j++)
+ {
+  if (isspace(wpe_row_byte(b, i, j)) || strchr(")\\\"", wpe_row_byte(b, i, j)) != NULL)
+   return 0;
+  delim[n++] = (char) wpe_row_byte(b, i, j);
+ }
+ if (n > DELIM_MAX || j >= wpe_row_len(b, i))
+  return 0;
+ delim[n] = '\0';
+ dn = n;
+ for (j++; i < b->mxlines; i++, j = 0)
+ {
+  len = wpe_row_len(b, i);
+  for (; j < len; j++)
+  {
+   if (wpe_row_byte(b, i, j) == ')' && strncmp(wpe_row_text(b, i, j + 1), delim, (size_t) dn) == 0
+     && wpe_row_byte(b, i, j + 1 + dn) == '"')
+   {
+    *ii = i;
+    *jj = j + 1 + dn;
+    return 1;
+   }
+  }
+ }
+ *ii = b->mxlines - 1;
+ *jj = wpe_row_len(b, *ii);
+ return 1;
+}
+
+/**
+ * e_mbt_str - Step over the string or character constant that opens at
+ * (@ii, @jj) with the quote @c, to its closing quote.
+ *
+ * Nothing in it changes: a string the editor wrapped at Max. Columns goes on
+ * in the row below, and a string the file itself breaks with a backslash at
+ * the end of its line goes on there, and the blanks that start the next row
+ * are part of the string and stay.  A raw string is skipped whole.
+ */
+static int e_mbt_str(BUFFER *b, int *ii, int *jj, unsigned char c, int *cmnd)
 {
  int i = *ii, j = *jj + 1, bsp;
 
  if (*cmnd != 2)
   *cmnd = 0;
- for (bsp = 0; j < wpe_row_len(b, i) && (wpe_row_byte(b, i, j) != c || bsp); j++)
+ if (c == '"' && e_mbt_raw_prefix(b, i, *jj))
  {
-  if (wpe_row_byte(b, i, j) == '\\')
-   bsp = !bsp;
-  else
-   bsp = 0;
-  if (j == wpe_row_len(b, i) - 1 && bsp && i < b->mxlines-1)
-  {
-   char *str = MALLOC(1);
-   int m;
+  int ri = i, rj = *jj;
 
-   i++;
-   bsp = 0;
-   for (j = 0, m = wpe_row_len(b, i); j < m && isspace(wpe_row_byte(b, i, j)); j++)
-    ;
-   if (j > 0)
-    e_del_nchar(b, e_window_screen(b->f), 0, i, j);
-   if (j < m)
-   {
-    str = e_mbt_mk_sp(str, n+b->cn->autoindent, sw, &m);
-    e_ins_nchar(b, e_window_screen(b->f), str, 0, i, m);
-   }
-   j = -1;
-   FREE(str);
+  if (e_mbt_raw(b, &ri, &rj) == 1)
+  {
+   *ii = ri;
+   *jj = rj;
+   return(0);
   }
+ }
+ for (bsp = 0; ; j++)
+ {
+  if (j >= wpe_row_len(b, i))
+  {
+   if (i >= b->mxlines - 1)
+    break;
+   if (wpe_row_is_continuation(b, i + 1) || (bsp && wpe_row_ends_line(b, i)))
+   {
+    if (wpe_row_ends_line(b, i))
+     bsp = 0;
+    i++;
+    j = -1;
+    continue;
+   }
+   break;
+  }
+  if (wpe_row_byte(b, i, j) == c && !bsp)
+   break;
+  bsp = wpe_row_byte(b, i, j) == '\\' ? !bsp : 0;
  }
  *ii = i;
  *jj = j;
- return(0);  
+ return(0);
 }
 
 int e_mbt_cnd(BUFFER *b, int *ii, int *jj, int n, int sw, int *cmnd)
@@ -1312,7 +1403,12 @@ int e_mbt_cnd(BUFFER *b, int *ii, int *jj, int n, int sw, int *cmnd)
  {
   if (j >= wpe_row_len(b, i) - 1)
   {
-   if (i < b->mxlines-1)
+   if (i < b->mxlines-1 && wpe_row_is_continuation(b, i + 1))
+   {
+    i++;
+    j = -1;
+   }
+   else if (i < b->mxlines-1)
    {
     char *str = MALLOC(1);
     int m;
@@ -1448,7 +1544,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  FENSTER *f = plan_->f;
  int sw = plan_->sw, ndif = plan_->ndif;
  int bg, nd, m, n, i, j, k, brk, cbrk = 0, nif = 0, nic = 0;
- int nstrct = 0, cmnd, cm_sv;
+ int nstrct = 0, cmnd, cm_sv, cont;
  char *tstr;
  char *bstr;
  EMbtLevels nvek = { NULL, 0, 0 };
@@ -1504,9 +1600,10 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  {
   if (e_work_stop())
    break;                       /* the copy is given up whole: nothing of the user's text changes */
-  for (j = 0; j < wpe_row_len(b, i) && isspace(wpe_row_byte(b, i, j)); j++)
+  cont = wpe_row_is_continuation(b, i);
+  for (j = 0; !cont && j < wpe_row_len(b, i) && isspace(wpe_row_byte(b, i, j)); j++)
    ;
-  if (i > bg)
+  if (i > bg && !cont)
   {
    for (k = wpe_row_len(b, i-1)-1; k >= 0 && isspace(wpe_row_byte(b, i-1, k)); k--);
    if (k >= 0) e_del_nchar(b, s, k + 1, i-1, wpe_row_len(b, i-1)-1-k);
@@ -1531,17 +1628,25 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
     }
    }
   }
-  if (cmnd == 0) cm_sv = cbrk ? 1 : 0;
-  else cm_sv = cmnd;
-  for (cmnd = 1; j < wpe_row_len(b, i); j++)
+  if (!cont)
+  {
+   if (cmnd == 0) cm_sv = cbrk ? 1 : 0;
+   else cm_sv = cmnd;
+   cmnd = 1;
+  }
+  for (; j < wpe_row_len(b, i); j++)
   {
    if (wpe_row_byte(b, i, j) == '\"')
-    e_mbt_str(b, &i, &j, '\"', n, (sw & 4) ? 0 : f->ed->tabn, &cmnd);
+    e_mbt_str(b, &i, &j, '\"', &cmnd);
    else if (wpe_row_byte(b, i, j) == '\'')
-    e_mbt_str(b, &i, &j, '\'', n, (sw & 4) ? 0 : f->ed->tabn, &cmnd);
+    e_mbt_str(b, &i, &j, '\'', &cmnd);
    else if (wpe_row_byte(b, i, j) == '/' && wpe_row_byte(b, i, j + 1) == '*')
     e_mbt_cnd(b, &i, &j, n, (sw & 4) ? 0 : f->ed->tabn, &cmnd);
-   else if (wpe_row_byte(b, i, j) == '/' && wpe_row_byte(b, i, j + 1) == '/') break;
+   else if (wpe_row_byte(b, i, j) == '/' && wpe_row_byte(b, i, j + 1) == '/')
+   {
+    e_mbt_line_end(b, &i, &j);
+    break;
+   }
    else if (wpe_row_byte(b, i, j) == ';') {  cmnd = cbrk ? 0 : 1;  nstrct = 0;  }
    else if (wpe_row_byte(b, i, j) == '#' && ispif(wpe_row_text(b, i, 0)))
    {
@@ -1568,19 +1673,29 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
    else if (wpe_row_byte(b, i, j) == '#')
    {
     cmnd = 2;
-    for (j++; j < wpe_row_len(b, i); j++)
+    for (j++; ; j++)
     {
-     if (j == wpe_row_len(b, i) - 1 && i < b->mxlines-1 && wpe_row_byte(b, i, j) == '\\')
-     {  i++;  j = 0;  }
+     if (j >= wpe_row_len(b, i))
+     {
+      if (i < b->mxlines-1 && wpe_row_is_continuation(b, i + 1))
+      {  i++;  j = -1;  continue;  }
+      break;
+     }
+     if (j == wpe_row_len(b, i) - 1 && i < b->mxlines-1 && wpe_row_ends_line(b, i)
+       && wpe_row_byte(b, i, j) == '\\')
+     {  i++;  j = -1;  }
      else if (wpe_row_byte(b, i, j) == '\"')
-      e_mbt_str(b, &i, &j, '\"', n, (sw & 4) ? 0 : f->ed->tabn, &cmnd);
+      e_mbt_str(b, &i, &j, '\"', &cmnd);
      else if (wpe_row_byte(b, i, j) == '\'')
-      e_mbt_str(b, &i, &j, '\'', n, (sw & 4) ? 0 : f->ed->tabn, &cmnd);
+      e_mbt_str(b, &i, &j, '\'', &cmnd);
      else if (wpe_row_byte(b, i, j) == '/' && wpe_row_byte(b, i, j + 1) == '*')
       e_mbt_cnd(b, &i, &j, n, (sw & 4) ? 0 : f->ed->tabn, &cmnd);
-     else if (wpe_row_byte(b, i, j) == '/' && wpe_row_byte(b, i, j + 1) == '/') break;
+     else if (wpe_row_byte(b, i, j) == '/' && wpe_row_byte(b, i, j + 1) == '/')
+     {
+      e_mbt_line_end(b, &i, &j);
+      break;
+     }
     }
-    if (wpe_row_byte(b, i, j) == '/' && wpe_row_byte(b, i, j + 1) == '/') break;
    }
    else if (wpe_row_byte(b, i, j) == '(') {  nstrct = 0;  cmnd = 0;  cbrk++;  }
    else if (wpe_row_byte(b, i, j) == ')') {  nstrct = 0;  cmnd = 0;  cbrk--;  }
@@ -1641,11 +1756,16 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
     n -= ndif;
     tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
     for (k = j - 1; k >= 0 && isspace(wpe_row_byte(b, i, k)); k--);
-    e_del_nchar(b, s, k+1, i, j-1-k);
-    if (k > 0)
-    {  e_ins_nchar(b, s, bstr, k+1, i, ndif-1);  j = k+ndif+1;  }
+    if (k < 0 && wpe_row_is_continuation(b, i))
+     ;   /* the row's head is the middle of a line */
     else
-    {  e_ins_nchar(b, s, tstr, k+1, i, m);  j = k+m+2;  }
+    {
+     e_del_nchar(b, s, k+1, i, j-1-k);
+     if (k > 0)
+     {  e_ins_nchar(b, s, bstr, k+1, i, ndif-1);  j = k+ndif+1;  }
+     else
+     {  e_ins_nchar(b, s, tstr, k+1, i, m);  j = k+m+2;  }
+    }
     n = e_mbt_level_get(&nvek, brk);
     tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
    }
@@ -1658,11 +1778,16 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
      n = e_mbt_level_get(&nvek, vkcb[nic]+1);
      tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
      for (k = j - 1; k >= 0 && isspace(wpe_row_byte(b, i, k)); k--);
-     e_del_nchar(b, s, k+1, i, j-1-k);
-     if (k > 0)
-     {  e_ins_nchar(b, s, bstr, k+1, i, ndif-1);  j = k+ndif+1;  }
+     if (k < 0 && wpe_row_is_continuation(b, i))
+      ;   /* the row's head is the middle of a line */
      else
-     {  e_ins_nchar(b, s, tstr, k+1, i, m);  j = k+m+2;  }
+     {
+      e_del_nchar(b, s, k+1, i, j-1-k);
+      if (k > 0)
+      {  e_ins_nchar(b, s, bstr, k+1, i, ndif-1);  j = k+ndif+1;  }
+      else
+      {  e_ins_nchar(b, s, tstr, k+1, i, m);  j = k+m+2;  }
+     }
     }
     else
     {  brk++;  vkcs[nic] = 1;  }
