@@ -4748,8 +4748,33 @@ static void case_a_change_can_name_the_cursor_ctrl_r_puts_back(void)
  fixture_free();
 }
 
+/* A record a splice makes for itself carries the sum of the rows it left, as a
+   change bracket's does: an Undo over rows that are no longer there is refused
+   and says so, instead of putting old rows over other text. */
+static void case_a_splice_record_carries_its_sum_and_a_replay_on_moved_rows_is_refused(void)
+{
+ const char *seed[] = {"AAAA", "BBBB", "CCCC", "DDDD"};
+ STRING one[1];
+ char before[4096];
+
+ fixture_spec(seed, 4);
+ one[0] = line_of(&buf, "XXXX");
+ chk("35 a splice makes its record", e_buffer_splice(&buf, 1, 1, one, 1, NULL, 0, E_BUFFER_STEP_NEW),
+     E_BUFFER_OK);
+ chk("35 one record", list_len(buf.ud), 1);
+ chk("35 it carries its sum", (buf.ud->flags & E_UNDO_SUMMED) != 0, 1);
+ e_buffer_cover_begin(&buf, NULL);                              /* rows change with no record */
+ e_buffer_set_line(&buf, 1, "ZZZZ", 4);
+ e_buffer_cover_end(&buf);
+ snprintf(before, sizeof before, "%s", rows_of());
+ chk("35 the Undo is refused", e_buffer_undo(&buf, &scr), E_BUFFER_RANGE);
+ chk_str("35 the text is as it was", rows_of(), before);
+ fixture_free();
+}
+
 int main(void)
 {
+ case_a_splice_record_carries_its_sum_and_a_replay_on_moved_rows_is_refused();
  case_the_first_refused_change_of_a_step_refuses_the_rest();
  case_a_change_can_name_the_cursor_ctrl_r_puts_back();
  case_a_change_bracket_records_the_rows_it_found();

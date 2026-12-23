@@ -2788,6 +2788,12 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
                          m->removed, m->nremoved, m->added, m->nadded);
  if (m->rec != NULL)
  {
+  /* the rows this record leaves: a replay finds out whether they are still
+     there, so it never puts its old rows over other text */
+  /* the rows this record leaves: a replay finds out whether they are still
+     there, so it never puts its old rows over other text */
+  m->rec->rows_now = buffer_sum_rows(&b->bf[y], n_ins);
+  m->rec->flags |= E_UNDO_SUMMED;
   buffer_record_link(b, m->rec);
   buffer_line_record_trace(b, m->rec);
   m->rec = NULL;
@@ -4438,11 +4444,30 @@ static int buffer_sum_view(WpeBufferTxn *t, BUFFER *b, int y, int n, unsigned lo
 static int buffer_replay_rows_moved(WpeBufferTxn *t, BUFFER *b, const Undo *rec, int lines)
 {
  unsigned long long sum;
+ WpeBufferTxnBuffer *e;
 
  if (!(rec->flags & E_UNDO_SUMMED))
  {
   wpe_buffer_trace("buffer replay record without a sum n_new=%d", rec->n_new);
   return(0);
+ }
+ /* A change that rewrote the very rows the replay item before it just put
+    back (Change All over one line, step after step) is read off that item:
+    walking every item for every row would cost the square of the steps. */
+ e = buffer_txn_entry(t, b);
+ if (e != NULL && e->last != BUFFER_TXN_NO_ITEM)
+ {
+  const WpeBufferTxnSplice *sp = &t->sp[e->last];
+
+  if (!buffer_txn_is_move(sp) && sp->lines != NULL && !sp->m.need_canon && sp->y == rec->span &&
+      sp->n_ins == rec->n_new && sp->n_ins > 0)
+  {
+   if (buffer_sum_rows(sp->lines, rec->n_new) == rec->rows_now)
+    return(0);
+   wpe_buffer_trace("buffer replay rows moved span=%d", rec->span);
+   b->replay_moved = 1;
+   return(1);
+  }
  }
  if (rec->span + rec->n_new <= lines && buffer_sum_view(t, b, rec->span, rec->n_new, &sum) ==
      E_BUFFER_OK && sum == rec->rows_now)
