@@ -45,6 +45,9 @@ WpeContainHold *wpe_hold_open(const char *const *lowers, size_t n, char *why, si
  */
 int wpe_hold_check(WpeContainHold *h, char *place, size_t n);
 
+/** wpe_hold_test_after_watches - A unit test's function, run once a hold's watches stand (NULL: none). */
+void wpe_hold_test_after_watches(void (*fn)(void));
+
 /** wpe_hold_close - Let go of the watches of a hold and free it.  @h may be NULL. */
 void wpe_hold_close(WpeContainHold *h);
 

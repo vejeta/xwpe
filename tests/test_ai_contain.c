@@ -10548,6 +10548,40 @@ static void test_the_hold_edges_a_readonly_folder_a_shared_watch_old_events_and_
 	rm_tree(root);
 }
 
+static char swap_lower[PATH_MAX], swap_aside[PATH_MAX], swap_home[PATH_MAX];
+
+/** swap_now - The test's swap at the instant a hold's watches have just come to stand. */
+static void swap_now(void)
+{
+	(void)rename(swap_lower, swap_aside);
+	(void)symlink(swap_home, swap_lower);
+}
+
+/* @scenario SC-ai-contain-bind-swap-p4-swap-at-watch */
+static void test_a_swap_at_the_instant_the_watches_stand_is_seen(void)
+{
+	char root[PATH_MAX], seen[PATH_MAX], why[WPE_HOLD_WHY_MAX];
+	const char *lowers[1];
+	WpeContainHold *h;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_dirs(root, "way/a/lower");
+	hv_path(swap_lower, sizeof swap_lower, root, "way/a/lower");
+	hv_path(swap_aside, sizeof swap_aside, root, "way/a/lower.aside");
+	snprintf(swap_home, sizeof swap_home, "%s", root);
+	lowers[0] = swap_lower;
+	wpe_hold_test_after_watches(swap_now);
+	h = wpe_hold_open(lowers, 1, why, sizeof why);
+	wpe_hold_test_after_watches(NULL);
+	chk_true("the hold is made", h != NULL);
+	if (h) {
+		chk("a swap made just as the watches stood is not thrown away: abort", wpe_hold_check(h, seen, sizeof seen), 0);
+		wpe_hold_close(h);
+	}
+	rm_tree(root);
+}
+
 /* @scenario SC-ai-contain-bind-swap-p4-lost */
 static void test_events_lost_are_looked_at_not_taken_for_a_replaced_folder(void)
 {
@@ -10583,6 +10617,7 @@ static void test_events_lost_are_looked_at_not_taken_for_a_replaced_folder(void)
 /* An overlay is Linux's: the other systems hold no overlay start, so there is no watch to try. */
 static void test_the_hold_edges_a_readonly_folder_a_shared_watch_old_events_and_the_oldest_slot(void) { }
 static void test_events_lost_are_looked_at_not_taken_for_a_replaced_folder(void) { }
+static void test_a_swap_at_the_instant_the_watches_stand_is_seen(void) { }
 static void test_each_event_that_changes_the_way_means_abort(void) { }
 static void test_a_hold_goes_when_nothing_on_the_way_changed_and_aborts_when_it_did(void) { }
 static void test_an_overlay_start_without_a_watch_is_refused_and_an_overflow_aborts(void) { }
@@ -11199,6 +11234,7 @@ int main(int argc, char **argv)
 	test_an_overlay_start_without_a_watch_is_refused_and_an_overflow_aborts();
 	test_the_hold_edges_a_readonly_folder_a_shared_watch_old_events_and_the_oldest_slot();
 	test_events_lost_are_looked_at_not_taken_for_a_replaced_folder();
+	test_a_swap_at_the_instant_the_watches_stand_is_seen();
 	make_root();
 	{
 		char ws[PATH_MAX], bin[PATH_MAX], tools[PATH_MAX], prog[PATH_MAX];

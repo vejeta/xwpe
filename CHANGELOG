@@ -2599,7 +2599,7 @@ Changes
   only if nothing on that way changed; otherwise it is not run and the
   folder is named.  If the editor cannot watch (inotify limits used up), the
   start is refused and says so.  While a start is held the editor goes on:
-  keys are read, the screen repaints, and Esc or Ctrl-C ends the start.  A
+  keys are read, the screen repaints, and Esc ends the start.  A
   sandbox that is not ready within 20 seconds is ended, and says so.
 
 * The same holds on a system without bubblewrap: when a running program

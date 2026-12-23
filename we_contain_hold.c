@@ -235,7 +235,13 @@ static int hold_folder_needs_watch(int fd)
  return wpe_pin_folder_is_the_users(fd);
 }
 
-static HoldState *hold_skip;            /* the hold a drain does not judge for (see wpe_hold_open) */
+static void (*hold_after_watches)(void);   /* the test seam of wpe_hold_test_after_watches */
+
+/** wpe_hold_test_after_watches - A test's function run when a hold's watches have just been added (NULL: none). */
+void wpe_hold_test_after_watches(void (*fn)(void))
+{
+ hold_after_watches = fn;
+}
 
 /**
  * hold_say_why - The words of a way that could not be watched, by what the system answered.
@@ -344,9 +350,8 @@ WpeContainHold *wpe_hold_open(const char *const *lowers, size_t n, char *why, si
    hold_say_why(why, whysz, rc, lowers[i]);
  }
  if (rc == 0) {
-  hold_skip = h;                       /* events of the watches added just now, from before they stood, are not its */
-  hold_drain();
-  hold_skip = NULL;
+  if (hold_after_watches)
+   hold_after_watches();               /* a test's swap at the moment the watches have just come to stand */
   handle = malloc(sizeof *handle);
   if (handle) {
    handle->slot = (int)(h - hold_slots);
@@ -430,7 +435,7 @@ static void hold_apply(const struct inotify_event *ev)
  for (i = 0; i < HOLD_MAX; i++) {
   HoldState *h = &hold_slots[i];
 
-  if (!h->active || h == hold_skip)
+  if (!h->active)
    continue;
   if (ev->mask & IN_Q_OVERFLOW) {      /* events were lost: the way is looked at again when the answer is asked */
    h->overflowed = 1;
@@ -515,6 +520,11 @@ WpeContainHold *wpe_hold_open(const char *const *lowers, size_t n, char *why, si
  if (why && whysz)
   wpe_fmt_shown(why, whysz, "%s", HOLD_WHY_NOT_LINUX);
  return NULL;
+}
+
+void wpe_hold_test_after_watches(void (*fn)(void))
+{
+ (void)fn;
 }
 
 int wpe_hold_check(WpeContainHold *h, char *place, size_t n)

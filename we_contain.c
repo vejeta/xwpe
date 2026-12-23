@@ -7871,7 +7871,7 @@ int wpe_contain_hold_look(void *ud, char *place, size_t n)
  go = wpe_hold_check(handle, lower, sizeof lower);
  wpe_hold_close(handle);
  wpe_child_trace_note(go ? CONTAIN_TRACE_HOLD_GO : CONTAIN_TRACE_HOLD_ABORT);
- if (!go && n)
+ if (!go && n && lower[0])              /* no folder is named when only the events were lost: the words say so */
   (void)wpe_fmt_shown(place, n, "0:0:%s", lower);
  return go;
 }

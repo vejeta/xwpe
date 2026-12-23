@@ -116,4 +116,6 @@ def test_a_watch_that_overflowed_means_abort(tmp_path):
                                                  {"XWPE_TEST_FAULT": "contain-watch-overflow:1"}, commit=False)
     assert HOLD_ABORT in trace, "an overflowed watch let the start go:\n" + trace[-800:]
     assert HOLD_GO not in trace, "a start went on under a watch that lost events:\n" + trace[-800:]
-    assert "contain start changed place=" in trace, "the aborted start was not ended as unstarted:\n" + trace[-800:]
+    assert "the way to an overlay could not be kept in view" in trace, \
+        "lost events were not said as lost events:\n" + trace[-800:]
+    assert "contain start changed place=" not in trace, "lost events were said as a replaced folder:\n" + trace[-800:]
