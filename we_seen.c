@@ -216,6 +216,7 @@ static int seen_test_drops_birth(void)
  return(wpe_test_fault_count(WPE_TEST_FAULT_SEEN_NO_BIRTH) != 0);
 }
 
+#if WPE_SEEN_USE_STATX
 /**
  * seen_test_plays_back_only - Does the test hook ask every statx birth to count as back-only?
  *
@@ -230,6 +231,7 @@ static int seen_test_plays_back_only(void)
 {
  return(wpe_test_fault_count(WPE_TEST_FAULT_SEEN_BIRTH_BACK_ONLY) != 0);
 }
+#endif /* WPE_SEEN_USE_STATX */
 
 /**
  * seen_fill_common - Copy the members every system reports from a stat.
