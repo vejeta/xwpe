@@ -221,15 +221,16 @@ def test_a_kept_notice_is_printed_when_a_signal_ends_the_editor(tmp_path):
 
 def test_quitting_in_the_burst_of_a_kept_notice_asks_the_save_question_at_once(tmp_path):
     """T-err-6b: Alt-X typed in the same burst as the notice is the user's
-    key: the box steps aside for it and the save question comes, and the
-    notice is not lost (Messages has its line)."""
+    key: the save question comes first, at once, and the notice is not lost:
+    its box opens when the question is answered."""
     s, desk = editor(tmp_path, "callback-says:1@1")
     with s:
         s.key("x")
         desk.ask()
         s.burst(ALT_X)
         assert wait_screen(s, SAVE_QUESTION), shown(s)
-        assert "notice box stepped aside for a key" in desk.text(), desk.text()
+        s.key(ESC)
+        assert wait_screen(s, SAID), shown(s)
         s.key(ESC)
 
 
