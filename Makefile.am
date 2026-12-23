@@ -2735,6 +2735,7 @@ EXTRA_DIST = \
   tests/test_window_life.py \
   tests/test_window_life_position.py \
   tests/test_beautify_golden.py \
+  tests/test_work_beautify.py \
   tests/test_work_filemanager.py \
   tests/test_work_look.py \
   tests/test_work_open.py \

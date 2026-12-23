@@ -9,6 +9,7 @@
 #include "edit.h"
 #include "WeExpArr.h"
 #include "we_buffer.h"
+#include "we_cancel.h"
 #include "we_rowread.h"
 #include "we_synrow.h"
 #include "we_symbols.h"
@@ -1399,17 +1400,36 @@ static int e_mbt_level_get(EMbtLevels *lv, int level)
  return lv->indent[level];
 }
 
-/**
- * e_mk_beauty_text - Lay out the lines of the open window @f as Beautify
- * asks (@sw: the scope and the tabs, @ndif: the columns of an indent).
- *
- * The text changes in many small pieces; e_mk_beauty makes them one step.
- * Return: 0.
- */
-static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
+/* How Beautify is named on the bottom row and in its trace, and what the row
+   says when the user stopped it. */
+#define E_BEAUTIFY_WORK    "Beautify"
+#define E_BEAUTIFY_STOPPED "Beautify stopped: the text is unchanged."
+
+/* What Beautify reads of the user's window before it begins: the scope and
+   the tabs, the columns of an indent, the block and the cursor.  The text it
+   lays out is the copy a long work owns, which has none of these. */
+typedef struct
 {
- BUFFER *b;
- SCHIRM *s;
+ FENSTER *f;                    /* the user's window: only its tab width is read */
+ int sw, ndif;
+ POINT sa, se, sb;              /* the block and the cursor */
+} EBeautyPlan;
+
+/**
+ * e_mk_beauty_pieces - Lay out the lines of the copy @b of the text as
+ * Beautify asks (the plan: @sw the scope and the tabs, @ndif the columns of
+ * an indent).
+ * @b, @s: the copy and its screen; @top: the row of the text its first row
+ * is (0: the copy holds the whole text); @plan: an EBeautyPlan.
+ *
+ * The text changes in many small pieces; the action that owns the copy makes
+ * them one step, or none when the user stopped it.  Asked once per row.
+ */
+static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
+{
+ EBeautyPlan *plan_ = plan;
+ FENSTER *f = plan_->f;
+ int sw = plan_->sw, ndif = plan_->ndif;
  int bg, nd, m, n, i, j, k, brk, cbrk = 0, nif = 0, nic = 0;
  int nstrct = 0, cmnd, cm_sv;
  char *tstr;
@@ -1432,24 +1452,22 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
  *ifvekr = 0;
  *vkcs = 0;
  *vkcb = 0;
- WpeMouseChangeShape(WpeWorkingShape);
- b = e_window_text(f);
- s = e_window_screen(f);
- sa = s->mark_begin;  se = s->mark_end;  sb = b->b;
+ (void)top;                      /* the copy holds the whole text: its rows are the text's */
+ sa = plan_->sa;  se = plan_->se;  sb = plan_->sb;
  if (sw & 1)
  {
-  if (sw & 2)  bg = i = b->b.x == 0 ? b->b.y : b->b.y + 1;
-  else  bg = i = s->mark_begin.x == 0 ? s->mark_begin.y : s->mark_begin.y + 1;
-  nd = s->mark_end.x == 0 ? s->mark_end.y : s->mark_end.y + 1;
+  if (sw & 2)  bg = i = sb.x == 0 ? sb.y : sb.y + 1;
+  else  bg = i = sa.x == 0 ? sa.y : sa.y + 1;
+  nd = se.x == 0 ? se.y : se.y + 1;
   if (nd > b->mxlines) nd = b->mxlines;
  }
  else
  {
-  if (sw & 2)  bg = i = b->b.x == 0 ? b->b.y : b->b.y + 1;
+  if (sw & 2)  bg = i = sb.x == 0 ? sb.y : sb.y + 1;
   else  bg = i = 0;
   nd = b->mxlines;
  }
- if (s->mark_begin.y < 0 || (s->mark_begin.y == 0 && s->mark_begin.x <= 0))
+ if (sa.y < 0 || (sa.y == 0 && sa.x <= 0))
   n = 0;
  else
  {
@@ -1467,6 +1485,8 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
  e_mbt_level_set(&nvek, 0, n);
  for (cm_sv = 1, cmnd = 1, brk = 0; i < nd; i++)
  {
+  if (e_work_stop())
+   break;                       /* the copy is given up whole: nothing of the user's text changes */
   for (j = 0; j < wpe_row_len(b, i) && isspace(wpe_row_byte(b, i, j)); j++)
    ;
   if (i > bg)
@@ -1598,10 +1618,7 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
      FREE(tstr);  FREE(bstr);  FREE(nvek.indent);
      FREE(ifvekb);  FREE(ifvekr);
      FREE(vkcs);  FREE(vkcb);
-     e_buffer_block_set(b, &sa, &se);  e_buffer_cursor_set(b, sb.y, sb.x);
-     e_schirm(f, 1);
-     WpeMouseRestoreShape();
-     return(0);
+     return;                    /* what was laid out so far is the answer, as it always was */
     }
     n -= ndif;
     tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
@@ -1680,11 +1697,6 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
  FREE(nvek.indent);  FREE(tstr);  FREE(bstr);
  FREE(ifvekb);  FREE(ifvekr);
  FREE(vkcs);  FREE(vkcb);
- e_buffer_block_set(b, &sa, &se);
- e_buffer_cursor_set(b, sb.y, sb.x);
- e_schirm(f, 1);
- WpeMouseRestoreShape();
- return(0);
 }
 
 /**
@@ -1700,15 +1712,41 @@ static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
 int e_mk_beauty(int sw, int ndif, FENSTER *f)
 {
  BUFFER *b;
+ SCHIRM *s;
+ EBeautyPlan plan;
+ WpeWork work;
+ char said[E_SAY_STOPPED_ROOM];
+ int made;
 
  /* Beautify asks before reserving memory, so a closed window only says why. */
  f = e_edit_window(f, "Beautify block");
  if (f == NULL)
   return(0);
  b = e_window_text(f);
- e_buffer_step_begin(b);
- e_mk_beauty_text(sw, ndif, f);
- e_buffer_step_end(b);
+ s = e_window_screen(f);
+ plan.f = f;  plan.sw = sw;  plan.ndif = ndif;
+ plan.sa = s->mark_begin;  plan.se = s->mark_end;  plan.sb = b->b;
+ WpeMouseChangeShape(WpeWorkingShape);
+ e_work_begin(&work, E_BEAUTIFY_WORK, 0);
+ /* The copy holds the text from its first row to its last: the layout runs past a string or
+    a comment to the end of it, so no row below the block may be left out. */
+ made = e_edit_action_run(b, 0, b->mxlines - 1, E_BUFFER_FAULT_NONE, E_BEAUTIFY_WORK,
+                          e_mk_beauty_pieces, &plan);
+ e_work_end(&work);
+ if (made == E_BUFFER_OK)
+ {
+  e_buffer_block_set(b, &plan.sa, &plan.se);            /* the user's block and cursor, as before it */
+  e_buffer_cursor_set(b, plan.sb.y, plan.sb.x);
+ }
+ if (made == E_BUFFER_STOPPED)
+ {
+  e_work_stopped_line(said, sizeof said, E_BEAUTIFY_STOPPED);
+  e_status_say_until_key(f, said);
+ }
+ else if (made == E_BUFFER_NOMEM)
+  e_status_keep_nomem(E_BEAUTIFY_WORK);
+ e_schirm(f, 1);
+ WpeMouseRestoreShape();
  return(0);
 }
 
