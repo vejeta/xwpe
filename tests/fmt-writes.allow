@@ -459,7 +459,7 @@ FMT|we_fileop.c|fileop_replaced_words|6|move
 FMT|we_fileop.c|fileop_root_dst_parent|1|move
 FMT|we_fileop.c|fileop_root_source_open|1|move
 FMT|we_fileop.c|fileop_sentence_done|4|move
-FMT|we_fileop.c|fileop_sentence_text|6|move
+FMT|we_fileop.c|fileop_sentence_text|7|move
 FMT|we_fileop.c|fileop_tree_fail|2|move
 FMT|we_fileop.c|fileop_tree_link_text|1|move
 FMT|we_fileop.c|fileop_tree_not_a_folder|1|move

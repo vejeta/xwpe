@@ -375,8 +375,7 @@ static void case_one_release_byte_opens_one_hold(void)
   check(0, "the folder of the hold's fifo is made");
   return;
  }
- snprintf(path, sizeof path, "%s/hold.fifo", dir);
- if (mkfifo(path, 0600) != 0)
+ if (test_path_join(path, sizeof path, dir, "hold.fifo") != 0 || mkfifo(path, 0600) != 0)
  {
   check(0, "the fifo is made");
   test_dir_remove_tree(dir);
