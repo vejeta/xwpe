@@ -167,7 +167,8 @@ HUGE_SEQ_LAST = 1000000
 
 # @scenario SC-ai-agent-111
 def test_a_result_over_4_MiB_keeps_the_first_4_MiB_and_says_so(tmp_path):
-    cmd = "seq 1 %d" % HUGE_SEQ_LAST
+    # BSD seq (macOS) prints a number of seven digits in the exponent form (1e+06); -f makes both seqs print it whole.
+    cmd = "seq -f %%.0f 1 %d" % HUGE_SEQ_LAST
     tree, results = _agent_results(tmp_path, ["TOOL run_command " + cmd])
     files = _spill_files(tree)
     assert len(files) == 1, files
