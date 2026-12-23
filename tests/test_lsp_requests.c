@@ -69,6 +69,11 @@
 #define FAKE_DIE_SECOND  "die-second"
 #define FAKE_TOGETHER    "together"
 #define FAKE_HOLDER      "holder"
+#define FAKE_DIE_HOLD    "die-hold"      /* exits at the first request, a process holds its output */
+#define FAKE_STALL_CLOSE "stall-close"   /* reads nothing after the first request, closes its input */
+#define FAKE_STALL_MS    1000            /* how long it reads nothing before it closes its input */
+#define BIG_TEXT_BYTES   (512 * 1024)    /* more than a pipe holds */
+#define STALL_LOOP_MS    3500
 #define FAKE_COMMAND     "command"
 #define FAKE_REFRESH     "refresh"   /* sends workspace/codeLens/refresh      */
 #define FAKE_REFRESH_ID  903
@@ -415,8 +420,15 @@ static int fake_take(const char *mode, struct json_object *m, fake_req *held,
   fake_lens_take(mode, id);
   return 1;
  }
- if (!strcmp(mode, FAKE_DIE))
+ if (!strcmp(mode, FAKE_DIE) || !strcmp(mode, FAKE_DIE_HOLD))
   return 0;
+ if (!strcmp(mode, FAKE_STALL_CLOSE))
+ {
+  test_sleep_ms(FAKE_STALL_MS);
+  close(STDIN_FILENO);
+  for (;;)
+   pause();
+ }
  if (!strcmp(mode, FAKE_DIE_SECOND) && fake_second_request())
   return 0;
  if (!strcmp(mode, FAKE_COMMAND))
@@ -488,7 +500,7 @@ static int fake_server(const char *mode, const char *dir)
  test_lifetime_arm(FAKE_LIFETIME_S);
  fake_advertises_save = !strcmp(mode, FAKE_LENS_SAVE);
  snprintf(fake_log_path, sizeof fake_log_path, "%s/%s", dir, FAKE_LOG);
- if (!strcmp(mode, FAKE_HOLDER))
+ if (!strcmp(mode, FAKE_HOLDER) || !strcmp(mode, FAKE_DIE_HOLD))
   fake_leave_a_holder();
  e_dap_reader_init(&rd);
  while ((n = read(STDIN_FILENO, buf, sizeof buf)) != 0)
@@ -1284,6 +1296,52 @@ static pid_t holder_pid(const char *log)
  * session holds it): the closed session's output is still let go once the
  * owner's ladder has run, so the loop does not keep a descriptor for ever.
  */
+/* A message queued for the server fails later, inside the loop (the server
+   closed its input while a big text waited): the session is given up and the
+   request out is told the server is gone, not left to its deadline. */
+static void test_a_queued_write_that_fails_tells_the_request_out(void)
+{
+ e_lsp_session *s = open_fake(FAKE_STALL_CLOSE);
+ told hover;
+ char *big;
+
+ memset(&hover, 0, sizeof hover);
+ check(s != NULL, "the session starts on the stand-in");
+ if (!s)
+  return;
+ check(e_lsp_hover_async(s, ASKED_FILE, 1, COL(1), told_text, &hover) == E_D_SEND_OK,
+       "the hover goes out");
+ big = malloc(BIG_TEXT_BYTES + 1);
+ memset(big, 'x', BIG_TEXT_BYTES);
+ big[BIG_TEXT_BYTES] = '\0';
+ e_lsp_did_open(s, ASKED_FILE, big);
+ free(big);
+ loop_until(s, &hover.n, 1, STALL_LOOP_MS);
+ check(e_lsp_dead(s), "the failed queued write ended the session");
+ check(hover.n == 1 && hover.how[0] == E_D_REQ_GONE,
+       "the hover is told the server is gone when the queue fails");
+ e_lsp_close(s);
+}
+
+/* The server exits and a process it left behind keeps its output open: no end
+   of file comes, and the request out is told at once all the same. */
+static void test_a_server_that_exits_with_its_output_held_tells_the_request(void)
+{
+ e_lsp_session *s = open_fake(FAKE_DIE_HOLD);
+ told hover;
+
+ memset(&hover, 0, sizeof hover);
+ check(s != NULL, "the session starts on the stand-in");
+ if (!s)
+  return;
+ check(e_lsp_hover_async(s, ASKED_FILE, 1, COL(1), told_text, &hover) == E_D_SEND_OK,
+       "the hover goes out");
+ loop_until(s, &hover.n, 1, 2500);
+ check(hover.n == 1 && hover.how[0] == E_D_REQ_GONE,
+       "the hover is told the server is gone when it exits");
+ e_lsp_close(s);
+}
+
 static void test_a_closed_output_held_open_is_let_go(void)
 {
  e_lsp_session *s = open_fake(FAKE_HOLDER);
@@ -1365,6 +1423,8 @@ int main(int argc, char **argv)
  RUN(test_a_server_that_did_not_ask_for_saves_is_sent_none);
  RUN(test_a_path_too_long_to_name_is_not_sent_cut_short);
  RUN(test_a_document_left_behind_is_closed_to_the_server);
+ RUN(test_a_queued_write_that_fails_tells_the_request_out);
+ RUN(test_a_server_that_exits_with_its_output_held_tells_the_request);
  RUN(test_a_closed_output_held_open_is_let_go);
  RUN(test_close_asks_on_the_pipe_and_returns_at_once);
  test_watchdog_disarm();

@@ -87,6 +87,7 @@ typedef struct WpeSessEnd {
  int se_failed;                  /* the table was failed: once                */
  int se_input_fd;                /* the writer watched, or WPE_SESSEND_NO_FD  */
  int se_job_fail;                /* owed: fail the table                      */
+ int se_job_drain;               /* ... and read what the child wrote first   */
  int se_job_tell;                /* owed: tell the host                       */
  int se_job_close;               /* owed: finish a close asked inside a call  */
  int se_linked;                  /* it is on the owed list                    */

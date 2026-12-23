@@ -643,7 +643,7 @@ static int test_an_end_the_loop_brought_drains_before_it_fails(void)
   printf("FAIL: S-4: the host of a lost input was never told\n");
   rc = 1;
  }
- else if (c->fail_calls != 1 || strcmp(c->order, "FT") != 0)
+ else if (c->fail_calls != 1 || strcmp(c->order, "DFT") != 0)   /* the loop reads first, then fails the table */
  {
   printf("FAIL: S-4: a lost input failed its table %d times and called \"%s\"\n",
          c->fail_calls, c->order);
@@ -851,7 +851,7 @@ static int test_wrote_ends_a_session_for_a_lost_message_only(void)
   printf("FAIL: S-6: the host was never told\n");
   rc = 1;
  }
- else if (strcmp(refused->order, "FT") != 0)
+ else if (strcmp(refused->order, "DFT") != 0)   /* the loop reads first, then fails the table */
  {
   printf("FAIL: S-6: the owner called \"%s\", not the table and then the host\n",
          refused->order);

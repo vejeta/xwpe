@@ -182,6 +182,7 @@ static void sessend_owe_fail(WpeSessEnd *e, E_D_REQ_END why)
 {
  e->se_fail_why = why;
  e->se_job_fail = 1;
+ e->se_job_drain = 1;           /* from the loop, no frame of the sender is under it */
  sessend_link(e);
 }
 
@@ -253,6 +254,13 @@ static void sessend_close_from_loop(WpeSessEnd *e)
 /** sessend_fail_from_loop - Fail a table whose end came from inside a send. */
 static void sessend_fail_from_loop(WpeSessEnd *e)
 {
+ /* What the child wrote before the loss reaches its owners first: the answer
+    already in the pipe is an answer, not "the session is over". */
+ if (e->se_job_drain)
+ {
+  e->se_job_drain = 0;
+  sessend_drain_first(e);
+ }
  sessend_fail_owed(e);
 }
 
@@ -381,6 +389,7 @@ int wpe_sessend_init(WpeSessEnd *e, const WpeSessEndOps *ops, void *session)
  e->se_failed = 0;
  e->se_input_fd = WPE_SESSEND_NO_FD;
  e->se_job_fail = 0;
+ e->se_job_drain = 0;
  e->se_job_tell = 0;
  e->se_job_close = 0;
  e->se_linked = 0;
