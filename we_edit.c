@@ -5789,6 +5789,33 @@ static void e_row_remeasure(BUFFER *b, int y)
 }
 
 /**
+ * e_del_pull_bytes - How many bytes of the soft row below row @y come up into row @y after a deletion left it
+ * @kept bytes.
+ * @b: the buffer; @y: the row, which goes on in the row below.
+ *
+ * What the user gets: after a delete the text wraps as it would had it been read from a file: the line is cut after
+ * the last blank or dash that fits in Max. Columns, so a word that fits the room comes up whole and one that does not
+ * stays down whole, and no word is ever split in two.
+ * Return: the bytes to take from the start of row @y + 1 (0 when none fits).
+ */
+static int e_del_pull_bytes(BUFFER *b, int y, int kept)
+{
+ int below = wpe_row_len(b, y + 1), total = kept + below, cut, pulled = 0;
+ unsigned char *joined = malloc((size_t)total + 1);
+
+ if (joined == NULL)
+  return(0);
+ memcpy(joined, wpe_row_bytes(b, y, NULL), (size_t)kept);
+ memcpy(joined + kept, wpe_row_bytes(b, y + 1, NULL), (size_t)below);
+ joined[total] = '\0';
+ cut = e_buffer_wrap_cut(joined, total, b->mx.x);
+ if (cut > kept)
+  pulled = cut - kept;
+ free(joined);
+ return(pulled);
+}
+
+/**
  * e_del_nchar - Delete @n bytes at (@x, @y), pulling the words of the soft
  * rows below up behind them.
  * @b, @s: the buffer and its screen.
@@ -5833,7 +5860,7 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
   if (b->mx.x+n-len >= wpe_row_len(b, y+1))
    i = wpe_row_len(b, y+1);
   else
-   i = e_su_rblk(b->mx.x+n-len, (char *)wpe_row_bytes(b, y+1, NULL));
+   i = e_del_pull_bytes(b, y, len - n);
   if (wpe_row_byte(b, y+1, i) == WPE_WR) i++;
   if (i > 0)
   {

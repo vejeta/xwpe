@@ -25,6 +25,10 @@ Bugs fixed in 1.6.x:
   became the first of the file.  A line keeps its breakpoint when it is still
   a line after the whole command.  A breakpoint you take off afterwards stays
   off through Ctrl-U and Ctrl-R.
+* Delete and Backspace in a wrapped line now wrap what is left as opening the
+  file would: the line is cut after the last blank or dash that fits in Max.
+  Columns, so a word that fits the room comes up whole and a word is never
+  split in two where it did not have to be.
 * With Show Endmark on, a window scrolled to the right no longer draws the end
   sign of a short line in its first column: the sign stands where the line
   ends, which is off the screen.

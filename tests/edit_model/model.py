@@ -243,8 +243,9 @@ _rule("delete_char", SOURCE_MANUAL, HELP + ":596-597",
 _rule("delete_edges", SOURCE_CODE, "we_edit.c:1006-1007",
       "Delete does nothing at the end of a soft row or of the last row.",
       (F_TEXT,))
-_rule("reflow_after_delete", SOURCE_CODE, "we_edit.c:2366-2384",
-      "A row left soft pulls words up from the row below as far as they fit.",
+_rule("reflow_after_delete", SOURCE_CODE, "we_edit.c e_del_nchar, e_del_pull_bytes",
+      "A row left soft pulls words up from the row below as the file reader would wrap the line: it is cut after "
+      "the last blank or dash that fits in Max. Columns, so a word that fits comes up whole and none is split.",
       (F_TEXT, F_CURSOR, F_MARKS))
 _rule("ctrl_t_word", SOURCE_MANUAL, HELP + ":611",
       "Ctrl-T kills the next word after the cursor.", (F_TEXT,))
@@ -1171,7 +1172,12 @@ class Rows:
             if room >= nlen:
                 i = nlen
             else:
-                i = su_rblk(room, self.cstr(y + 1))
+                # e_del_pull_bytes: the line is cut as the file reader cuts it, after the last blank or dash
+                # that fits in Max. Columns, so a word is pulled up whole or stays down whole
+                kept = ln - n
+                joined = bytes(buf[:kept]) + bytes(nxt[:nlen]) + bytes(NUL for _ in range(2))
+                cut = blocks.wrap_cut(joined, self.mx)
+                i = cut - kept if cut > kept else 0
             if nxt[i] == WR:
                 i += 1
             if i > 0:

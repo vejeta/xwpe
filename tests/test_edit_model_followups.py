@@ -742,6 +742,31 @@ def test_top_of_file_on_the_first_row_goes_to_the_first_column_in_both_styles(tm
 
 
 # @scenario SC-edit-model-26
+def test_a_delete_in_a_wrapped_line_wraps_it_as_opening_the_file_would(tmp_path):
+    """Compatibility chapter, wrapping: the one wrap rule cuts a line after the last blank or dash that fits in Max.
+    Columns, so the rows after a delete are the rows the file reader makes of the same text; a word that fits the
+    room comes up whole, one that does not stays down whole, and none is split.  Keys: Ctrl-K B, Right n times,
+    Ctrl-K K, Ctrl-K Y over the start of a line of 60 words of 5 letters with a last word 'aword'."""
+    rc = "[General]\nMaxColumn : 118\n"
+    line = "ab" + " ".join("wo%03d" % i for i in range(60)) + " aword"
+    bad = []
+    for n in range(1, 9):
+        keys = [ctrl("k"), "b"] + [RIGHT] * n + [ctrl("k"), "k", ctrl("k"), "y"]
+        (tmp_path / ("e%d" % n)).mkdir()
+        (tmp_path / ("r%d" % n)).mkdir()
+        with EditSession(str(tmp_path / ("e%d" % n)), line + "\n", filename="t.txt", xwperc=rc) as s:
+            for k in keys:
+                got = s.send([k]).win
+            after = [(e, bytes(d)) for e, d in got.lines]
+        text = b"".join(d + (b"\n" if e == "H" else b"") for e, d in after).decode()
+        with EditSession(str(tmp_path / ("r%d" % n)), text, filename="t.txt", xwperc=rc) as s:
+            reader = [(e, bytes(d)) for e, d in s.last.win.lines]
+        if after != reader:
+            bad.append((n, [len(d) for _e, d in after], [len(d) for _e, d in reader]))
+    assert bad == [], "the editor's rows differ from the reader's rows of the same text: %r" % bad
+
+
+# @scenario SC-edit-model-26
 def test_a_window_scrolled_right_shows_no_end_sign_for_a_row_that_ends_left_of_it(tmp_path):
     """Options > Show Endmark: the sign stands where the row ends.  A window scrolled to the right shows nothing of
     a short row, and so no sign: it is not drawn in the window's first cell.  A row that ends exactly at the
