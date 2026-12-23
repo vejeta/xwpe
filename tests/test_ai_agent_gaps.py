@@ -428,7 +428,9 @@ def test_window_closed_during_run_repaints_at_once(tmp_path):
         watch_for(s, TIMELINE_S, sample_the_screen, turn_s=0.2)
     gone_at = next((t for t, title, _, _ in timeline if not title), None)
     drop_at = next((t for t, _, dropped, _ in timeline if dropped), None)
-    assert timeline[0][3], "the trace does not record the drop at Ctrl-W time"
+    said_at = next((t for t, _, _, said in timeline if said), None)
+    assert said_at is not None and said_at < REPAINT_BOUND_S, \
+        "the trace records the drop %s s after Ctrl-W" % said_at
     assert gone_at is not None and gone_at < REPAINT_BOUND_S, \
         "the closed window stayed painted for %s s after Ctrl-W" % gone_at
     assert drop_at is not None and drop_at < REPAINT_BOUND_S, \

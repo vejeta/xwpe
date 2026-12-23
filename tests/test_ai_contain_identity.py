@@ -10,9 +10,10 @@ import os
 
 from build_config import requires
 from contain_support import GIT_MARK, home_outside_emptied, run_commands
+from gui_owner import REVIEW_SETTLED
 from host_tools import needs
 from test_ai_contain_git_escapes import _git, _host, _repo
-from wpe_driver import pane_text_with_history
+from wpe_driver import pane_text_with_history, wait_box_keys
 
 PANE_END = "done"
 
@@ -108,6 +109,9 @@ def test_the_identity_reaches_git_work_only_and_is_written_nowhere(tmp_path, req
     pane = []
 
     def keep(s):
+        # The run's review reads the keys until it is answered: keep all.
+        wait_box_keys(s, tmp_path / "ai.trace", REVIEW_SETTLED)
+        s.key("a", delay=1.0)
         pane.append("\n".join(pane_text_with_history(s, [PANE_END])))
 
     commands = [COMMIT, FOUR_NAMES + "; true", GIT_MARK + FOUR_NAMES + "; true", "env", GIT_MARK + "git log -1 --format=%s"]

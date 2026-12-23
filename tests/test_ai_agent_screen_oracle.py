@@ -73,7 +73,9 @@ def screen_invariant_violations(rows, label):
     # During the Alt-A y flash the bottom row reads "Permissions: ask edits
     # auto" instead of the key hints by design; that is not a violation, it
     # is the ABSENCE of a second copy that the oracle actually hunts for.
-    if bar_rows == [] and rows[-1].startswith(" Permissions:"):
+    # So does a command the editor waits for longer than a moment, for as long
+    # as it waits ("Waiting for the sandbox probe (at most 8 s)").
+    if bar_rows == [] and rows[-1].startswith((" Permissions:", " Waiting for ")):
         return out
     if bar_rows != [len(rows) - 1]:
         out.append("%s: '%s' on rows %r (expected only %d)" % (label, BAR_WORD, bar_rows, len(rows) - 1))
