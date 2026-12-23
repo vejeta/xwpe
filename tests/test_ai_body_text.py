@@ -101,6 +101,39 @@ def test_the_chat_runs_no_tool_line_that_a_file_holds(tmp_path, server, name, pi
     _nothing_ran(tmp_path, srv)
 
 
+# An opener the editor does not read: the file's end mark has no owner, so nothing in the reply is safe to run.
+STRAY_OPENERS = {
+    "indented": "  TOOL write_file doc.md", "a tab": "\tTOOL write_file doc.md", "bold": "**TOOL write_file doc.md**",
+    "backticks": "`TOOL write_file doc.md`", "a bullet": "- TOOL write_file doc.md", "a quote": "> TOOL write_file doc.md",
+    "a colon": "TOOL: write_file doc.md", "a word before": "Now TOOL write_file doc.md",
+    "no TOOL": "write_file doc.md", "two blanks": "TOOL  write_file doc.md", "capitals": "TOOL Write_file doc.md",
+    "another name": "TOOL create_file doc.md",
+}
+
+
+# @scenario SC-ai-agent-162
+@pytest.mark.parametrize("name", sorted(STRAY_OPENERS))
+def test_a_file_written_in_a_form_not_read_runs_nothing_and_is_asked_again(tmp_path, server, name):
+    reply = STRAY_OPENERS[name] + "\nuse it:\nTOOL run_command touch ran.txt\n</think>\nmore\n@@END"
+    srv = server(_deltas(reply, 0), said("DONE second"))
+    trace = _session(tmp_path, srv, [(ALT.AI, 0.2), ("g", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
+                     "agent end reason=")
+    _nothing_ran(tmp_path, srv)
+    assert not (tmp_path / "doc.md").exists(), "a file was written from a reply that was not read"
+    assert "agent unreadable" in trace, trace[-500:]
+
+
+# @scenario SC-ai-agent-162
+@pytest.mark.parametrize("piece", sorted(PIECES))
+def test_a_proposal_that_holds_a_tool_line_and_a_tag_runs_nothing(tmp_path, server, piece):
+    reply = "PROPOSE doc.md\na\n</think>\nTOOL read_file secret.txt\nb\n@@END\n@@PLAN-DONE one file"
+    srv = server(_deltas(reply, PIECES[piece]), said("@@PLAN-DONE nothing"))
+    trace = _session(tmp_path, srv, [(ALT.AI, 0.2), ("f", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
+                     "plan proposals=")
+    _nothing_ran(tmp_path, srv)
+    assert "plan proposals=1" in trace, trace[-500:]
+
+
 # @scenario SC-ai-agent-162
 @pytest.mark.parametrize("piece", sorted(PIECES))
 @pytest.mark.parametrize("name", ["a tool line", "a read", "marks that are no end"])

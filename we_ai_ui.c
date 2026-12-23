@@ -22794,6 +22794,8 @@ static int ai_agent_process(ai_async_op *op, char *reply)
 
  if (!e_window_is_open(op->cn, f)) return 1;
  if (op->ncall.how != WPE_NATIVE_NO_CALL) return ai_agent_process_native(op, reply);
+ if (wpe_reply_orphan_end(reply))            /* a file's end with no opener we read: nothing in the reply is safe to run */
+  return ai_agent_ask_again(op, reply, WPE_REPLY_CALL_UNREADABLE);
  act = ai_agent_find_marker(reply, &kind);
  if (kind == AI_MARK_TOOL && op->native && op->native_seen) return ai_agent_refuse_stray_line(op, reply);
  if (kind != AI_MARK_TOOL) {                 /* a call we can read is the reply: nothing before it or in it judges it */

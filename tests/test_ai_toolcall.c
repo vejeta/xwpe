@@ -361,6 +361,34 @@ static void test_where_a_body_opens_and_ends(void)
   check(wpe_tool_body_opens(opens[i].line) == opens[i].opens, opens[i].why, i);
 }
 
+/* An @@END line that no opener owns means the reply was not read right. */
+static void test_an_end_line_no_opener_owns(void)
+{
+ static const struct { const char *reply; int orphan; const char *why; } rows[] = {
+  { "TOOL write_file a.txt\nx\n@@END", 0, "an opener owns its end" },
+  { "PROPOSE a.txt\nx\n@@END\n@@PLAN-DONE one", 0, "PROPOSE owns its end" },
+  { "TOOL write_file a.txt\nx\n@@ENDING\n@@END\nDONE ok", 0, "words after @@END are no end, the real one is owned" },
+  { "  TOOL write_file a.txt\nx\nTOOL run_command touch ran\n@@END", 1, "an indented opener owns nothing" },
+  { "\tTOOL write_file a.txt\nx\n@@END", 1, "a tab before the opener" },
+  { "**TOOL write_file a.txt**\nx\n@@END", 1, "bold" },
+  { "`TOOL write_file a.txt`\nx\n@@END", 1, "backticks" },
+  { "- TOOL write_file a.txt\nx\n@@END", 1, "a list bullet" },
+  { "> TOOL write_file a.txt\nx\n@@END", 1, "a quote mark" },
+  { "TOOL: write_file a.txt\nx\n@@END", 1, "a colon after TOOL" },
+  { "Now TOOL write_file a.txt\nx\n@@END", 1, "a word before TOOL" },
+  { "write_file a.txt\nx\n@@END", 1, "no TOOL at all" },
+  { "TOOL create_file a.txt\nx\n@@END", 1, "a name that is not ours" },
+  { "TOOL write_file a.txt\nx\n@@END\n@@END", 1, "a second end after a whole body" },
+  { "no end line at all", 0, "a reply with no end line" },
+ };
+ size_t i;
+ for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
+  check(wpe_reply_orphan_end(rows[i].reply) == rows[i].orphan, rows[i].why, i);
+ check(wpe_tool_body_opens("PROPOSE a.txt") == 1, "PROPOSE opens a body", 0);
+ check(wpe_reply_thought_end("PROPOSE a.txt\nx\n</think>\nTOOL read_file s.txt\nb\n@@END") == 0,
+       "a tag in a proposal's text ends nothing", 0);
+}
+
 /* A call that stands in a fence opens a body as the tool takes it: the text of the file is not read. */
 static void test_a_body_in_a_fence_is_text(void)
 {
@@ -377,6 +405,7 @@ int main(void)
  size_t i;
  test_where_a_body_opens_and_ends();
  test_a_body_in_a_fence_is_text();
+ test_an_end_line_no_opener_owns();
  test_what_looks_like_a_call();
  test_where_a_lone_closing_tag_ends_a_thought();
  sizes();

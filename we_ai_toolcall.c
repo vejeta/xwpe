@@ -80,8 +80,11 @@ static int tc_names(const char *at, const char *word)
                                     name[n] == '\0' || name[n] == ':');
 }
 
+#define TC_PROPOSE "PROPOSE "     /* the plan's own opener of a file's text */
+
 int wpe_tool_body_opens(const char *at)
 {
+ if (!strncmp(at, TC_PROPOSE, strlen(TC_PROPOSE))) return 1;
  return wpe_tool_line_at(at) && (tc_names(at, "write_file") || tc_names(at, "apply_patch") || tc_names(at, "plan"));
 }
 
@@ -124,6 +127,23 @@ static const char *tc_line_end(const char *at)
 {
  const char *nl = strchr(at, TC_BLANK_NL);
  return nl ? nl + 1 : at + strlen(at);
+}
+
+int wpe_reply_orphan_end(const char *reply)
+{
+ const char *line = reply, *next, *stop;
+ while (*line) {
+  if (wpe_tool_body_opens(line)) {
+   next = tc_line_end(line);
+   stop = wpe_tool_body_end(next);
+   if (!stop) return 0;                 /* a body that never ends holds the rest of the reply */
+   line = tc_line_end(stop == next ? next : stop + 1);
+   continue;
+  }
+  if (tc_end_line_at(line)) return 1;
+  line = tc_line_end(line);
+ }
+ return 0;
 }
 
 /** tc_word_byte - Is @c part of a name or a word (a letter, a digit or an underscore)? */

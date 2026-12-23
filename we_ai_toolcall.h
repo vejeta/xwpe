@@ -108,7 +108,8 @@ size_t wpe_toolwire_tools_bytes(void);
 int wpe_tool_line_at(const char *at);
 
 /**
- * wpe_tool_body_opens - Does the TOOL line at @at open a body (write_file, apply_patch or plan)?
+ * wpe_tool_body_opens - Does the line at @at open a body: a TOOL write_file, apply_patch or plan line, or the
+ * plan's PROPOSE line?
  * Return: 1 when it does.
  */
 int wpe_tool_body_opens(const char *at);
@@ -122,6 +123,15 @@ int wpe_tool_body_opens(const char *at);
  * NULL when the body never ends.
  */
 const char *wpe_tool_body_end(const char *body);
+
+/**
+ * wpe_reply_orphan_end - Does a line that is exactly @@END stand in the reply with no opener that owns it?
+ * A model that wrote a file in a form the editor does not read (an opener with a bullet, bold, backticks, a
+ * tab, "Write_file", "create_file") still ends its text with @@END, and what stands before that line may hold
+ * a TOOL line of the file's own.  The reply was not read right: the caller runs and writes nothing and asks again.
+ * No list of the openers a model may write is needed.  Return: 1 when there is such a line.
+ */
+int wpe_reply_orphan_end(const char *reply);
 
 /**
  * wpe_tool_line_take - Take the tool line that starts at @at, whole.
