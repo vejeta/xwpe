@@ -26,7 +26,8 @@ import time
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE, wait_trace
+from wpe_driver import (WpeSession, ALT, WPE_BIN, WAIT_SCALE, wait_trace,
+                        open_the_waiting_question)
 
 BUGGY = ("#include <stdio.h>\nint main(void)\n{\n    int x = 40 + 2\n"
          "    printf(\"%d\\n\", x);\n    return 0;\n}\n")
@@ -149,6 +150,7 @@ def test_streamed_edit_reply_opens_a_traced_review(tmp_path):
             s.key("Fix the compile error.")
             s.key("\r", delay=0.5)
             s.key("a", delay=0.5)        # typed while the reply streams
+            open_the_waiting_question(s, 20)   # a key was pressed: the review waits for its key
             assert _wait_trace(s, trace, "edit review"), \
                 "the review never opened (or was not traced):\n" + _trace(trace)
             assert srv.sent_done.is_set(), "the review opened before the reply ended"

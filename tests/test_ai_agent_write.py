@@ -224,6 +224,7 @@ SLOW_TURN_BASE_MS = 4000    # a turn is held back so a row can act between two t
 SLOW_TURN_MS = int(SLOW_TURN_BASE_MS * gui_owner.wait_scale())
 F2 = "\033OQ"               # kf2 -> Save
 WRITE_X = "TOOL write_file x\n%s@@END" % PLANTED
+PGDN = "\033[6~"       # a key that moves in the box: after it Enter is an answer
 PATCH_X = ("TOOL apply_patch x\n<<<<<<< SEARCH\nalpha\n=======\nbeta\n"
            ">>>>>>> REPLACE\n@@END")
 
@@ -561,6 +562,12 @@ def test_enter_is_not_yes_to_a_linked_write(tmp_path, key):
         _ask(s, "write x")
         assert _wait_screen(s, LINKED_BOX), _trace_text(trace)
         s.key(key, delay=0.8)
+        # A question that opened by itself takes no Enter until a key that moves
+        # in it was pressed: the first Enter answers nothing, and the Enter after
+        # a page key is the Enter this row is about, which refuses.
+        assert "agent deny write_file x" not in _trace_text(trace), "Enter answered the question"
+        s.key(PGDN, delay=0.5)
+        s.key(key, delay=0.8)
         assert _wait_trace(s, trace, "agent deny write_file x"), \
             "Enter did not end the question as a refusal:\n" + _trace_text(trace)
     assert secret.read_text() == SECRET and x.read_text() == SECRET, "Enter wrote the file"
@@ -654,6 +661,9 @@ def test_under_ask_one_box_carries_the_replaced_warning_and_only_y_writes(tmp_pa
         if key == "y":
             assert _wait_trace(s, trace, "agent done"), _trace_text(trace)
         else:
+            assert "agent deny write_file t.c" not in _trace_text(trace), "Enter answered the question"
+            s.key(PGDN, delay=0.5)
+            s.key(key, delay=0.8)
             assert _wait_trace(s, trace, "agent deny write_file t.c"), _trace_text(trace)
         s._drain(0.5)
     assert _count(trace, "agent write confirm") == 1, "a second box was shown:\n" + _trace_text(trace)
@@ -765,6 +775,9 @@ def test_under_ask_one_box_carries_the_linked_warning_and_only_y_writes(tmp_path
         if key == "y":
             assert _wait_trace(s, trace, "agent done"), _trace_text(trace)
         else:
+            assert "agent deny write_file" not in _trace_text(trace), "Enter answered the question"
+            s.key(PGDN, delay=0.5)
+            s.key(key, delay=0.8)
             assert _wait_trace(s, trace, "agent deny write_file"), _trace_text(trace)
         s._drain(0.5)
     assert _count(trace, "agent write confirm") == 1, "a second box was shown:\n" + _trace_text(trace)
@@ -784,6 +797,9 @@ def test_enter_is_not_yes_to_the_replaced_file_question(tmp_path):
         _replace_on_disk(tmp_path, "t.c", REPLACEMENT)
         _ask(s, "change the return value in t.c")
         assert _wait_screen(s, REPLACED_BOX), _trace_text(trace)
+        s.key("\r", delay=0.8)
+        assert "agent deny write_file t.c" not in _trace_text(trace), "Enter answered the question"
+        s.key(PGDN, delay=0.5)
         s.key("\r", delay=0.8)
         assert _wait_trace(s, trace, "agent deny write_file t.c"), _trace_text(trace)
     assert t.read_text() == REPLACEMENT, "Enter wrote the file"

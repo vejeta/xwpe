@@ -182,6 +182,7 @@ def test_completion_behind_task_prompt_waits_and_opens_its_box_after_esc(tmp_pat
 
         # Esc closes the prompt: the review opens as if the reply had just landed.
         s.key(ESC, delay=0.8)
+        s.key(ALT.AI); s.key("o", delay=0.8)       # keys were pressed: the opening key brings it
         assert wait_screen(s, BOX, 5), \
             "the review did not open once the prompt closed:\n" + _screen(s)
         assert not _on_screen(s, PROMPT), "the prompt is still up:\n" + _screen(s)

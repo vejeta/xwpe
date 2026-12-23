@@ -134,6 +134,7 @@ POINT e_set_pnt(int x, int y)
 
 /* A status line that stays on the bottom row until the next key, or NULL. */
 static char *e_status_held_line;
+static char *e_status_stood_line;   /* a line that stays through the user's keys, until ended */
 
 /**
  * e_status_room - How many characters of a status line the bottom row shows.
@@ -331,10 +332,60 @@ int e_status_drop_held_line(const char *text)
  */
 void e_status_key_pressed(FENSTER *f)
 {
- if (!e_status_drop_held() || !f || !f->fb)
+ int dropped = e_status_drop_held();
+
+ if (e_status_stood_line)
+ {
+  e_status_hold(e_status_stood_line);   /* a standing line outlives the keys */
+  if (f && f->fb)
+  {
+   e_status_paint(f->fb, e_status_stood_line);
+   e_refresh();
+  }
+  return;
+ }
+ if (!dropped || !f || !f->fb)
   return;
  e_pr_uul(f->fb);
  e_refresh();
+}
+
+/**
+ * e_status_stand - Keep a line on the bottom row through the user's keys.
+ * @text: the line.
+ *
+ * For a state that lasts until something ends it (a question of the assistant
+ * that waits for the user, who goes on typing): every key that would put the
+ * key hints back puts this line back instead, until e_status_stand_end.
+ */
+void e_status_stand(const char *text)
+{
+ char *copy = WpeStrdup(text);
+
+ if (copy == NULL)
+  return;
+ WpeFree(e_status_stood_line);
+ e_status_stood_line = copy;
+ e_status_hold(e_status_stood_line);
+ if (WpeEditor && WpeEditor->fb)
+ {
+  e_status_paint(WpeEditor->fb, e_status_stood_line);
+  e_refresh();
+ }
+}
+
+/**
+ * e_status_stand_end - The state the standing line told of is over.
+ *
+ * The next repaint of the bar names the keys again.
+ */
+void e_status_stand_end(void)
+{
+ if (e_status_stood_line == NULL)
+  return;
+ e_status_drop_held_line(e_status_stood_line);
+ WpeFree(e_status_stood_line);
+ e_status_stood_line = NULL;
 }
 
 /* Room for "could not watch <what>: too many open streams". */

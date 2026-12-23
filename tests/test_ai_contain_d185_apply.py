@@ -17,7 +17,7 @@ import signal
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, expect_until, wait_until
+from wpe_driver import WpeSession, ALT, expect_until, wait_until, arm_the_open_question
 from build_config import requires
 from test_ai_changeset import _trace_text, ORIG
 from git_questions import unanswered
@@ -263,6 +263,7 @@ def _unsaved_session(tmp_path, ws, edit_window, hook_target):
         _press_c(s)
         _answer_the_question(s, trace, KEY_APPLY)
         if COMMIT_ENDS not in _trace_text(trace):
+            arm_the_open_question(s)                  # the `a` was no answer of this box: a letter that means nothing unarms it
             s.key(KEY_WITHOUT, delay=1.0)             # nothing the box can apply: the box offers only `w`
         _end_of_commit(s, trace)
         s._drain(0.8)

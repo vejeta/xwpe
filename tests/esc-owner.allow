@@ -39,6 +39,8 @@ K5|result|we_paint.c|paint_key_is_esc|1|says whether a key a display gave is the
 K5|result|we_paint.c|wpe_paint_keys_wait_key|1|answers, once, at the box's first turn, the key a hold took out of the kept keys because it stops the wait
 K5|result|we_ai_wait.c|ai_wait_keys|1|takes what was typed while the assistant waits for a command (the hooks first) and answers 1 for Esc: the wait's own key, taken with every other key because the terminal gives none by name
 K4|claim|the assistant's task|edit.h|E_SAY_ASSISTANT_BUSY|1|the line a locked window says when it refuses a key
+K4|claim|the assistant's task|we_ai_ui.c|wpe_ai_question_opens|1|the pane line of a question that opened unarmed: Esc refuses it
+K4|claim|the assistant's task|we_ai_ui.c|ai_box_unarmed_row|1|the key row of a box that opened unarmed: Esc refuses it
 K4|claim|the assistant's task|we_ai.c|AI_CLI_ENDS|1|what a stalled write to the assistant's child ends with
 K4|claim|the assistant's turn|we_ai_ui.c|AI_HOST_LOOP_LINE|1|the line that says the engine repeats itself, while its turn runs and Esc ends it
 K4|claim|the assistant's turn|we_ai_host.c|HOST_ENDS|1|what a stalled write to the hosted engine ends with
@@ -223,6 +225,8 @@ K5|word|we_term.c|e_find_key|1|compares a function key's number with 27, not a k
 K5|word|we_term.c|e_t_getch|5|the reader tells a lone escape from the start of a sequence
 K5|loop|we_unix.c|e_capture_cancel_asked|2|the short command wait takes the key without waiting: Esc stops it
 K5|loop|we_unix.c|e_frb_t_menue|3|a box of its own reads the key: Esc leaves it
+K5|result|we_ai_ui.c|wpe_ai_question_key|1|Esc is a no at a question that waits for its arming key
+K5|result|we_ai_ui.c|ai_box_answer_is_held_back|1|Esc refuses and is never held back by the second of silence
 K5|result|we_wind.c|e_ed_zoom|1|returns the cancelled result code
 K5|result|we_wind.c|e_end_confirm|1|the save question's cancelled answer keeps the window
 K5|result|we_wind.c|e_error_read_answer|1|a click on the close box reads as the box's Cancel

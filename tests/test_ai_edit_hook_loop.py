@@ -20,7 +20,8 @@ import pytest
 import gui_owner
 import program_gate
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until, wait_screen
+from wpe_driver import (WpeSession, ALT, wait_box_keys, wait_until, wait_screen,
+                        open_the_waiting_question)
 
 pytestmark = requires("enable-ai")
 
@@ -134,6 +135,7 @@ def test_the_editor_takes_keys_while_the_hook_of_an_agent_write_runs(tmp_path):
             assert not gate.has_passed(1), "the hook ended before the menu was answered"
             s.key(ESC)
             gate.open(1)
+            open_the_waiting_question(s, START_S)    # he used the File menu: the review waits for its key
             wait_box_keys(s, tmp_path / "ai.trace", gui_owner.REVIEW_SETTLED, START_S)   # the run went on after the hook
             s.key("a", delay=0.6)                      # keep all -> leave the review
             s.key(ESC, delay=0.6)                      # leave the pane: focus back on the file

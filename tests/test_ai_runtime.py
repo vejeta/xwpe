@@ -22,7 +22,7 @@ from build_config import requires
 from host_tools import needs
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
                         pane_text_with_history, wait_screen, wait_trace,
-                        wait_until)
+                        wait_until, open_the_waiting_question)
 
 # The pane's line that names the check, whole: the sentence goes on to quote
 # the file's path, which wraps over rows and scrolls this start above the view.
@@ -1107,6 +1107,7 @@ def test_model_listing_before_an_edit_takes_keys_and_the_edit_then_runs(tmp_path
             ask_for(s, "e", "return 7")
             menu_s = first_menu_after(s, ALT.AI, "Ask (chat)")
             s.key(ESC, delay=0.5)                      # closes the menu, not the task
+            open_the_waiting_question(s, MODELS_BASE_S + 8)   # he used the menu: the review waits for his key
             shown = wait_screen(s, "Proposed change", MODELS_BASE_S + 8)
             s.key("a", delay=1.0)
             s.save()
@@ -1297,6 +1298,7 @@ def test_an_edit_reply_is_not_spliced_after_edit_undo_moved_its_lines(tmp_path):
         started = wait_trace(s, trace, "sel=2..3", 6)
         s.menu(ALT.EDIT, "u")                          # Edit > Undo while the reply is out
         s._drain(0.6)
+        open_the_waiting_question(s, 12)           # he used the menu: the review waits for his key
         shown = wait_screen(s, "Proposed change", 12)
         s.key("a", delay=1.0)
         s.save()

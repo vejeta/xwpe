@@ -891,9 +891,14 @@ done
 # the owner's letter read, which throws a resize notice away instead of
 # taking it for the letter; the prefix of we_edit.c is its caller there.
 canary_import we_edit.o wpe_paint_letter_getch "a prefix key reads its letter around the owner"
-# A question (the changeset review) reads its answer through the owner's
-# question reader, which drops what was typed before it was shown.
-canary_import we_ai_ws.o wpe_paint_ask_key "a question reads its answer around the owner"
+# A question of the assistant (the changeset review among them) reads its answer
+# through the assistant's net, wpe_ai_question_key, which reads through the
+# owner's question reader (it drops what was typed before the question was shown)
+# and ignores what a user who was typing could answer.  The review imports the
+# net and not the owner's reader; the net is the one assistant object that
+# imports the owner's reader.  The canary names a file that reads around the net.
+canary_import we_ai_ws.o wpe_ai_question_key "a question reads its answer around the net"
+canary_import we_ai_ui.o wpe_paint_ask_key "the net does not read through the owner"
 # Gone for good: the second flags, idle tests and replays the screen's owner
 # replaced, and the old key test each display answered its own way.  An
 # object that exports one again has brought back a flag or a replay of its
@@ -1017,6 +1022,10 @@ check_display_notice() {
 if named_object we_menue.o wpe_paint_modal_getch >/dev/null; then
   importers_of wpe_paint_modal_getch | grep -qx we_menue.o ||
     problem "canary: the import scan does not see we_menue.o import wpe_paint_modal_getch (the turn-caller scan is blind)"
+fi
+if named_object we_ai_ws.o wpe_ai_question_key >/dev/null; then
+  importers_of wpe_paint_ask_key | grep -qx we_ai_ws.o &&
+    problem "net: we_ai_ws.o imports wpe_paint_ask_key (a question reads its answer around the net)"
 fi
 if turn_owner_defined; then
   check_turn_callers

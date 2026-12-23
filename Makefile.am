@@ -1449,6 +1449,9 @@ TESTS += tests/check-contain-floor.sh
 # address is taken and fails when one reaches a drawing primitive that
 # tests/callback-paints.allow does not count; the counts may only fall.
 TESTS += tests/check-callback-paints.sh
+# tests/check-ai-question-net.sh names an opener of an assistant's question
+# that does not go through the net (wpe_ai_question_opens, wpe_ai_question_key).
+TESTS += tests/check-ai-question-net.sh
 
 # A text that does not fit its cells is fitted by we_fit.c and drawn by
 # e_pr_text, never cut by hand.  tests/check-path-fit.sh fails on a byte cut
@@ -2509,6 +2512,8 @@ EXTRA_DIST = \
   tests/check-question-typeahead.sh \
   tests/question-typeahead.allow \
   tests/check-callback-paints.sh \
+  tests/check-ai-question-net.sh \
+  tests/ai-question-net.allow \
   tests/callback-paints.allow \
   tests/check-path-fit.sh \
   tests/path-fit.allow \
@@ -3419,7 +3424,11 @@ EXTRA_DIST = \
   tests/test_ai_pane_wrap_agent.py \
   tests/test_ai_pane_wrap.py \
   tests/test_ai_pane_wrap_refusal.py \
+  tests/test_ai_net_events.py \
   tests/test_ai_pending_lock.py \
+  tests/test_ai_question_net.py \
+  tests/test_ai_review_typed.py \
+  tests/test_ai_second_kinds.py \
   tests/test_ai_persist.py \
   tests/test_ai_plan_approval.py \
   tests/test_ai_plan_checklist.py \
@@ -3667,6 +3676,8 @@ EXTRA_DIST = \
   tests/wayland/test_click_popup_gui.py \
   tests/wayland/test_ai_prefix_key.py \
   tests/wayland/test_ai_resize.py \
+  tests/wayland/test_ai_question_net.py \
+  tests/wayland/test_ai_second_kinds.py \
   tests/wayland/test_ai_tool_line_asked.py \
   tests/wayland/test_bounded_end.py \
   tests/wayland/test_box_layout_gaps.py \
@@ -3793,6 +3804,8 @@ EXTRA_DIST = \
   tests/x11/test_click_popup_gui.py \
   tests/x11/test_ai_prefix_key.py \
   tests/x11/test_ai_resize.py \
+  tests/x11/test_ai_question_net.py \
+  tests/x11/test_ai_second_kinds.py \
   tests/x11/test_ai_tool_line_asked.py \
   tests/x11/test_bounded_end.py \
   tests/x11/test_box_layout_gaps.py \

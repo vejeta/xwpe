@@ -122,7 +122,7 @@ we_edit.o e_getch 1 keep the one display read (e_key_wait), behind the door of t
 we_debug.o wpe_paint_idle 13 M5 the debugger's draw and hold tests move onto the owner's decision, the end of a session and the stop chains first
 we_prog.o wpe_paint_idle 3 M5 the build's hold tests and the Messages replay
 we_hfkt.o wpe_paint_idle 2 M5 the kept status line's test and the cursor text under a box
-we_ai_ui.o wpe_paint_idle 2 M4 the assistant's reply and heartbeat tests
+we_ai_ui.o wpe_paint_idle 1 M4 the assistant's reply and heartbeat tests
 
 # the test's state channel: only with XWPE_TEST_DUMP_FD set, the display's
 # key reader and its look at the keyboard are wrapped so the editor writes

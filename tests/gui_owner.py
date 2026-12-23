@@ -744,6 +744,37 @@ def trace_line(path, needle):
 # (`changeset n=`, `box <what> open`) is written before the question settles,
 # and a key sent after it but before the settle is dropped, correctly.
 REVIEW_SETTLED = "changeset review settled"
+# The second of silence a question of the assistant waits for before a plain
+# key answers it is the rule of tests/test_ai_net_events.py and of the rows
+# beside it, which keep it: they pass KEEP_ANSWER_SILENCE.  Every other row of
+# the assistant is about something else and answers at once, as it did, by the
+# one seam of the editor that asks for a tick instead of ten.
+KEEP_ANSWER_SILENCE = "XWPE_KEEP_ANSWER_SILENCE"
+ANSWER_SILENCE_SEAM = "ai-answer-quiet:1"
+
+
+def answer_silence_seam(extra):
+    """@extra (the variables of an editor a row starts) with the seam that lets
+    a plain key answer at once, unless the row keeps the second
+    (KEEP_ANSWER_SILENCE), the assistant is off, or the row set its own guard."""
+    if extra.pop(KEEP_ANSWER_SILENCE, None) is not None:
+        return extra
+    if extra.get("XWPE_AI_ENABLE") != "1":
+        return extra
+    if "XWPE_TEST_SEAMS" in extra and extra["XWPE_TEST_SEAMS"] != "1":
+        return extra
+    faults = [f for f in (extra.get("XWPE_TEST_FAULT") or "").split(",") if f]
+    if any(f.startswith("ai-answer-quiet") for f in faults):
+        return extra
+    extra["XWPE_TEST_FAULT"] = ",".join(faults + [ANSWER_SILENCE_SEAM])
+    extra["XWPE_TEST_SEAMS"] = "1"
+    return extra
+
+
+# The assistant's question is on the screen and settled; and, a full second
+# later with no key at all, the editor says it takes a plain key as an answer.
+QUESTION_SETTLED = "question settled"
+QUESTION_QUIET = "question quiet for a second"
 
 # The trace lines that say the review has its answer: a list of changed files,
 # or none.  A bare "changeset" is NOT such a line: the review's own waiting box

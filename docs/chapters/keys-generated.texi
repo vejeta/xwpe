@@ -239,6 +239,7 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item AI settings @tab Open the assistant's settings @tab @kbd{Alt-A S} @tab @kbd{Alt-A S} @tab
 @item Keep waiting @tab While the assistant's notice stands, wait on for the model @tab @kbd{Alt-A W} @tab @kbd{Alt-A W} @tab
 @item Retry with less context @tab While the assistant's notice stands, send the turn again folded shorter @tab @kbd{Alt-A L} @tab @kbd{Alt-A L} @tab
+@item Open the question @tab While a question of the assistant waits for you, open it @tab @kbd{Alt-A O} @tab @kbd{Alt-A O} @tab
 @end multitable
 
 @subsection Watches window

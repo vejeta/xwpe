@@ -620,6 +620,8 @@ def launch_editor(owner, workdir, request, args, extra_env=None,
     smaller than the host's."""
     _require_clean_compositor(owner)
     _SERVED["row"] = request.node.nodeid
+    if extra_env is not None:
+        extra_env = owner_api.answer_silence_seam(dict(extra_env))   # the second of silence only for the rows about it
     with _skipping_a_refused_pipe_size(state_pipe_bytes):
         return owner_api.Editor.start(
             owner, XWPE_BIN, args, "wayland", _SERVED["display"], str(workdir),

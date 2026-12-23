@@ -132,16 +132,18 @@ static int           paint_notice_dropped = 0;
 /* The clock of the quiet wait: when the owner last saw the user type, and the
    loop's timer that brings it round once the pause is long enough. */
 static int64_t       paint_key_ms = 0;
-/* The key of the last thing the user did (read, or dropped as a question
-   opened), and whether the key just read repeats it.  Silence is counted by
-   a timer that ticks while a question waits for a key and that every press
-   of the user starts again: a process that was stopped for a while is owed
-   one tick when it runs again, never the whole of its stop. */
-static int           paint_last_key = 0;
-static int           paint_key_repeats = 0;
-static int           paint_key_after_quiet = 0;   /* the key just read came after the whole second */
+static unsigned long paint_user_events = 0;
+/* Whether the key just read came after a full second of silence.  Silence is
+   counted by a timer that ticks while a question waits for a key, after it was
+   drawn, and that every thing the user does starts again: a process that was
+   stopped for a while is owed one tick when it runs again, never the whole of
+   its stop. */
+static int           paint_key_silent = 0;
 static int           paint_quiet_ticks = 0;
+static int           paint_quiet_need = WPE_PAINT_QUIET_TICKS;   /* ticks that make a second of silence */
 static int           paint_quiet_timer = WPE_TIMER_NONE;
+static int           paint_drop_text = 0;   /* text keys the last settle dropped */
+static int           paint_drop_last_text = 0;   /* the last of them */
 static int           paint_notice_timer = WPE_TIMER_NONE;
 
 static void wpe_paint_callback_enter(void);
@@ -450,6 +452,7 @@ int wpe_paint_ending(void)
 static void paint_key_seen(void)
 {
  paint_key_ms = wpe_clock_ms();
+ paint_user_events++;
 }
 
 /**
@@ -465,10 +468,8 @@ static int paint_key_is_text(int c)
  * paint_key_can_answer - Could a question take this key as its answer?
  * @c: the key.
  *
- * Only text and Enter: a click, a wheel step and a key that moves in a box
- * (an arrow, a page key, F6) answer nothing, so none of them is the last key
- * a repeat is judged against; each is still a press, and starts the silence
- * of the question again.
+ * Text and Enter.  A click, a wheel step and a key that moves in a box (an
+ * arrow, a page key, Tab) answer nothing.
  */
 static int paint_key_can_answer(int c)
 {
@@ -478,67 +479,76 @@ static int paint_key_can_answer(int c)
 /**
  * paint_key_noted - The user did this thing (a key read, or dropped): note it.
  * @c: the key.
- * @reads: whether a reader took it, and so asks whether it repeats the last.
+ * @reads: whether a reader took it, and so asks whether it came after silence.
  *
- * A terminal cannot tell a held key from a new press.  A key repeats the one
- * before it when it is the same key and the question waiting for it counted
- * fewer than WPE_PAINT_QUIET_TICKS ticks of silence since that one.
+ * A terminal cannot tell a held key from a new press, nor a press typed at the
+ * instant a question is drawn from one typed after reading it.  The silence of
+ * a question is counted in ticks of a timer that runs only while the question
+ * waits for a key, after it was drawn; every press, whatever it is, a key
+ * dropped as the question opened and a wheel step included, starts it again.
+ * A key came after silence when the question counted WPE_PAINT_QUIET_TICKS
+ * ticks before it.
  */
 static void paint_key_noted(int c, int reads)
 {
+ int silent = (paint_quiet_ticks >= paint_quiet_need);
+
  if (reads)
-  paint_key_after_quiet = (paint_quiet_ticks >= WPE_PAINT_QUIET_TICKS);
- if (!paint_key_can_answer(c))
- {
-  paint_key_repeats = 0;       /* a wheel step, a click or a moving key cannot answer: it is not the last key */
-  paint_quiet_ticks = 0;       /* but it is a press: the silence of the question starts again */
-  paint_key_seen();
-  return;
- }
- if (reads)
-  paint_key_repeats = (c == paint_last_key && paint_quiet_ticks < WPE_PAINT_QUIET_TICKS);
- paint_last_key = c;
- paint_quiet_ticks = 0;
+  paint_key_silent = silent;
+ /* Once the second has passed, a key that only moves (an arrow, a page key, Tab,
+    the wheel) does not start it again: that is how a long diff is read.  A
+    letter, Enter and any text do; before the second has passed, every key does. */
+ if (!silent || paint_key_can_answer(c))
+  paint_quiet_ticks = 0;
  paint_key_seen();
 }
 
 /**
- * wpe_paint_key_repeats - Does the key just read repeat the thing the user did before it?
+ * wpe_paint_key_after_silence - Did the key just read come after a full second of the open question?
  *
- * What the user gets: a question can tell a key that keeps coming because it
- * is held, or pressed twice in a hurry, from one the user presses after reading
- * it: the second is a key that came after a full second of the question
- * waiting with nothing to read.  A busy editor does not count as silence.
- */
-int wpe_paint_key_repeats(void)
-{
- return paint_key_repeats;
-}
-
-/**
- * wpe_paint_key_after_silence - Did the key just read come after a full second of silence?
- *
- * What the user gets: a question that the program opened for him answers to
- * a plain key only when he waited and read it: no key of any kind came for a
- * second since the question opened or since his last press, so a user who
- * types on, holds a key or tabs through his text answers nothing by accident.
- * Return: 1 when the key came after the whole second.
+ * What the user gets: a question can take a plain key as its answer only from
+ * a user who had it on the screen for a second with no key at all, so a held
+ * key, a double press, a key typed as it was drawn and a busy editor never
+ * answer it unread.
  */
 int wpe_paint_key_after_silence(void)
 {
- return paint_key_after_quiet;
+ return paint_key_silent;
 }
 
 static void paint_quiet_end(void);
+static void (*paint_quiet_fn)(void) = NULL;
 
 /** paint_quiet_tick - One tick of silence while a question waits for a key. */
 static void paint_quiet_tick(void *data)
 {
  (void)data;
- if (paint_quiet_ticks < WPE_PAINT_QUIET_TICKS)
+ if (paint_quiet_ticks < paint_quiet_need)
   paint_quiet_ticks++;
- if (paint_quiet_ticks >= WPE_PAINT_QUIET_TICKS)
+ if (paint_quiet_ticks >= paint_quiet_need)
+ {
   paint_quiet_end();           /* nothing left to count: the loop is not woken any more */
+  if (paint_quiet_fn)
+   paint_quiet_fn();           /* a second of silence is over: say so */
+ }
+}
+
+/**
+ * wpe_paint_quiet_need - How many ticks make the silence a question waits for.
+ * @ticks: WPE_PAINT_QUIET_TICKS for the user; a test of something else may ask for fewer.
+ */
+void wpe_paint_quiet_need(int ticks)
+{
+ paint_quiet_need = ticks < 0 ? 0 : ticks;
+}
+
+/**
+ * wpe_paint_quiet_hook - Ask to be told when a question has been quiet for a second.
+ * @fn: called once each time a waiting question counts its full second with no key.
+ */
+void wpe_paint_quiet_hook(void (*fn)(void))
+{
+ paint_quiet_fn = fn;
 }
 
 /** paint_quiet_begin - A question starts waiting for a key: the ticks run. */
@@ -559,6 +569,19 @@ static void paint_quiet_end(void)
 }
 
 /**
+ * wpe_paint_user_events - How many things the user did, in all, since the start.
+ *
+ * One counter that goes up at each key and each mouse button the editor's
+ * readers took.  It is a fact of the key reader, not a clock: a caller notes
+ * it at an act of the user and asks later whether it has moved, which says
+ * whether the user has pressed anything since, however long ago.
+ */
+unsigned long wpe_paint_user_events(void)
+{
+ return paint_user_events;
+}
+
+/**
  * wpe_paint_key_read - The editor's reader took a key: the pause starts again.
  * @c: what the reader returned.
  *
@@ -573,6 +596,8 @@ void wpe_paint_key_read(int c)
   return;
  paint_key_noted(c, 1);
 }
+
+static void paint_kept_add(const WpeTypedKey *k);
 
 /**
  * paint_notice_quiet_over - Has nothing been typed for the quiet wait?
@@ -1387,6 +1412,24 @@ int wpe_paint_keys_next(WpeTypedKey *out)
 }
 
 /**
+ * paint_key_dropped - A key was dropped as a question opened: it is a thing the user did.
+ * @k: the key.
+ *
+ * It is noted like a key a reader took, so the next read of the same key is a
+ * repeat of it, and a key of text is counted for the question, which then
+ * opens for a user who is typing.  A click and a control key are no text.
+ */
+static void paint_key_dropped(const WpeTypedKey *k)
+{
+ if (k->mouse_k == 0 && paint_key_is_text(k->key))
+ {
+  paint_drop_text++;
+  paint_drop_last_text = k->key;
+ }
+ paint_key_noted(k->key, 0);
+}
+
+/**
  * paint_keys_drop_released - Drop what a hold gave back and no reader took yet.
  * @pasted: set when pasted text was among it.
  *
@@ -1415,7 +1458,7 @@ static int paint_keys_drop_released(int *pasted)
   dropped++;
   if (k.pasted)
    *pasted = 1;
-  paint_key_noted(k.key, 0);     /* a key dropped as the question opened is a press */
+  paint_key_dropped(&k);
  }
  if (paint_desk.paste_back)
   paint_desk.paste_back(WPE_PASTE_BACK_DECODER);
@@ -1458,14 +1501,30 @@ int wpe_paint_ask_settle(WpeAsk *ask)
  ask->shown = 1;
  if (ask->series)
   return 0;
+ paint_drop_text = 0;
+ /* The display settles first, then every key it holds is taken and noted, then
+    what is still left is dropped: a key typed while the display settled is a
+    thing the user did, as any other. */
+ if (paint_desk_known && paint_desk.typed_take && paint_desk.settle_typed &&
+     paint_hold_depth == 0)
+  paint_desk.settle_typed(wpe_paint_label(ask->what));
  if (paint_desk_known && paint_desk.typed_take && paint_hold_depth == 0)
   paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);   /* so each key dropped is known */
- if (paint_desk_known && paint_desk.settle_and_drop)
-  ask->dropped = paint_desk.settle_and_drop(wpe_paint_label(ask->what),
-                                            &pasted);
  if (paint_desk_known)
-  ask->dropped += paint_keys_drop_released(&pasted);
+  ask->dropped = paint_keys_drop_released(&pasted);
+ if (paint_desk_known && paint_desk.settle_and_drop)
+ {
+  int displays = 0;
+
+  ask->dropped += paint_desk.settle_and_drop(wpe_paint_label(ask->what), &displays);
+  pasted |= displays;
+ }
+ paint_quiet_ticks = 0;        /* the silence of the question begins now it is drawn and settled */
+ if (paint_quiet_need == 0 && paint_quiet_fn)
+  paint_quiet_fn();            /* no silence is asked for: it is quiet at once */
  ask->pasted = pasted;
+ ask->dropped_text = paint_drop_text;
+ ask->dropped_key = paint_drop_last_text;
  wpe_paint_ask_trace_drop(ask);
  return ask->dropped;
 }
@@ -1550,6 +1609,52 @@ int wpe_paint_box_key(WpeAsk *ask)
  if (ask != NULL)
   return wpe_paint_ask_key(ask);
  return wpe_paint_modal_getch();
+}
+
+/**
+ * wpe_paint_keys_waiting_text - How many text keys wait to be read now.
+ *
+ * What the user gets: a question that is about to be drawn can tell a user who
+ * is typing (letters already waiting) from one who presses a key only after
+ * it is on the screen.  The keys stay kept, in order, for the question's first
+ * read to drop.
+ * Return: the count of text keys among what the display and the kept queue hold.
+ */
+int wpe_paint_keys_waiting_text(void)
+{
+ int i, n = 0;
+
+ if (!paint_desk_known || !paint_desk.typed_take || paint_hold_depth > 0)
+  return 0;
+ paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);
+ for (i = 0; i < paint_kept_n; i++)
+ {
+  const WpeTypedKey *k = &paint_kept[paint_kept_head + i];
+
+  if (!k->paste_end && k->mouse_k == 0 && paint_key_is_text(k->key))
+   n++;
+ }
+ return n;
+}
+
+/**
+ * wpe_paint_ask_dropped_key - The last text key the question dropped.
+ * @ask: the question, after its first read or settle.
+ */
+int wpe_paint_ask_dropped_key(const WpeAsk *ask)
+{
+ return ask->dropped_key;
+}
+
+/**
+ * wpe_paint_ask_dropped_text - How many of the dropped presses were text.
+ * @ask: the question, after its first read or settle.
+ *
+ * For a question that opens unarmed when the user was typing as it opened.
+ */
+int wpe_paint_ask_dropped_text(const WpeAsk *ask)
+{
+ return ask->dropped_text;
 }
 
 /**

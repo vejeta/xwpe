@@ -184,8 +184,23 @@ we_rowread.h:wpe_row_unit_at:WPE_TAB 1 dialog field editing
 we_unix.c:e_frb_t_menue:* 7 dialog field editing
 we_wind.c:e_ed_zoom:* 1 dialog field editing
 we_wind.c:e_end_confirm:* 1 dialog field editing
+we_ai_ui.c:ai_key_is_enter:WPE_CR 1 dialog field editing
+we_ai_ui.c:wpe_ai_question_key:WPE_RESIZE 1 the screen owner reads for a loop
+we_ai_ui.c:ai_box_answer_is_held_back:WPE_ESC 1 the cancel key has its own owner
+we_ai_ui.c:ai_key_name:WPE_CR 1 dialog field editing
+we_ai_ui.c:ai_key_moves:BDO 1 dialog field editing
+we_ai_ui.c:ai_key_moves:BUP 1 dialog field editing
+we_ai_ui.c:ai_key_moves:CDO 1 dialog field editing
+we_ai_ui.c:ai_key_moves:CLE 1 dialog field editing
+we_ai_ui.c:ai_key_moves:CRI 1 dialog field editing
+we_ai_ui.c:ai_key_moves:CUP 1 dialog field editing
+we_ai_ui.c:ai_key_moves:ENDE 1 dialog field editing
+we_ai_ui.c:ai_key_moves:POS1 1 dialog field editing
+we_ai_ui.c:ai_key_moves:WPE_TAB 1 dialog field editing
+we_ai_ui.c:wpe_ai_question_key:WPE_ESC 1 the cancel key has its own owner
 we_wind.c:e_error_read_answer:* 1 dialog field editing
 we_wind.c:e_error_run:* 2 dialog field editing
+we_paint.c:paint_key_can_answer:WPE_CR 1 dialog field editing
 we_wind.c:e_message:* 2 dialog field editing
 we_wind.c:e_message_answer:* 5 dialog field editing
 we_wind.c:e_message_box:* 7 dialog field editing

@@ -317,6 +317,24 @@ Bugs fixed in 1.6.x:
   cut, and the same line goes to the AI pane when it is open.  A server that
   refuses the
   listing or cannot be reached keeps its own reason.
+* The assistant's questions (a command or a write to approve, an edit to
+  review) no longer take a key you typed for your text as their answer.  A
+  question opens by itself only when you pressed no key since you sent the
+  request or answered the one before; if you went on typing, the pane says a
+  question waits and Alt-A O opens it, and that key is never the answer.  A
+  question nothing foresaw opens unarmed (its last row says Alt-A O to answer;
+  only that key answers, Esc refuses), and in a question that opened by itself
+  Enter answers nothing until a key that moves in it was pressed, so a held
+  Enter cannot approve.  A letter that means nothing to a question that opened
+  by itself unarms it, so typing "hey" or "ok" approves nothing.  A question
+  takes a plain key (y, n, Enter) as its answer only after it has been on the
+  screen for a full second with no key at all, so a held key, a double press
+  or a key typed as it was drawn cannot answer it unread; any press starts
+  the second again until it has passed once, after which the arrows, the page
+  keys, Tab and the wheel do not (a long diff is read with them); a key inside
+  it says "Press y again".  A question that
+  found text waiting when it opened waits for Alt-A O besides, and Alt-A O is
+  good for the run it was pressed for only.
 * Under the debugger, what a program prints before it first stops, or when it
   never stops at all, now shows in Messages.  It was dropped with gdb and
   lldb-dap as debug adapters, which give the program no terminal of its own.

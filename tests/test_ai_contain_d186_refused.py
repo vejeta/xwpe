@@ -8,7 +8,8 @@ import signal
 
 import pytest
 from host_tools import needs
-from wpe_driver import ALT, WpeSession, expect_until, wait_box_keys, wait_until
+from wpe_driver import (ALT, WpeSession, expect_until, wait_box_keys, wait_until, arm_the_open_question,
+                        wait_question_readable)
 from gui_owner import HOOKS_BOX, TEST_SEAMS_GUARD_VAR, box_open_line, box_settled
 from build_config import requires
 from test_ai_changeset import ORIG, _trace_text
@@ -209,6 +210,7 @@ def test_d186_there_is_no_w_and_no_message_item(tmp_path):
         seen["question"] = "\n".join(r.rstrip() for r in s.display(drain=0))
         s.key("w", delay=1.0)
         assert "changeset commit end" not in _trace_text(trace), "w answered the refused question"
+        arm_the_open_question(s)                  # the `w` was no answer: a letter that means nothing unarms it
         s.key("a", delay=1.0)
         _end_of_commit(s, trace)
         _review_again(s, trace, 2)
@@ -277,10 +279,11 @@ def test_d186_a_stray_apply_hold_word_without_the_guard_does_not_hold_the_apply(
         _press_c(s, "formatted change")
         assert wait_until(s, lambda: REFUSED_SETTLED in _trace_text(trace), 60,
                           what="the refused formatter's fixes"), _trace_text(trace)[-600:]
+        wait_question_readable(s, trace)    # no seam guard here: the question keeps its second
         s.key("a", delay=1.0)
         _end_of_commit(s, trace)
 
-    stray = {"XWPE_TEST_APPLY_HOLD": "done", TEST_SEAMS_GUARD_VAR: None}
+    stray ={"XWPE_TEST_APPLY_HOLD": "done", TEST_SEAMS_GUARD_VAR: None}
     shown, trace = _session(tmp_path, ws, RUN_EDIT, steps, stray)
     assert "apply hold done" not in trace, trace[-600:]
     assert (ws / "t.c").read_text() == "int  x ;\n", trace[-600:]

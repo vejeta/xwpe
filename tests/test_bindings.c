@@ -424,6 +424,7 @@ static const char *oracle_prefix_ai(int c)
 	case 'S': return "settings";
 	case 'W': return "keep_waiting";
 	case 'L': return "retry_shorter";
+	case 'O': return "open_question";
 	default: return NULL;
 	}
 }
@@ -486,6 +487,7 @@ static const char *table_prefix_ai(int c, int style)
 	case WPE_ACT_AI_SETTINGS: return "settings";
 	case WPE_ACT_AI_KEEP_WAITING: return "keep_waiting";
 	case WPE_ACT_AI_RETRY_SHORTER: return "retry_shorter";
+	case WPE_ACT_AI_OPEN_QUESTION: return "open_question";
 	default: return NULL;
 	}
 }

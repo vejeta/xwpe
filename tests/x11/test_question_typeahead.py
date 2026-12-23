@@ -113,6 +113,14 @@ class Held:
                                             "changeset commit"))
 
 
+def _arm(h):
+    """The text typed before the question opened made it unarmed: his own key,
+    Alt-A then O, arms it."""
+    h.x.key("alt+a")
+    h.x.key("o", delay=0.5)
+    wait_for(lambda: "question armed" in h.ai(), "the question to take answers", WAIT_S)
+
+
 def _settled_or_taken(h, what):
     """Wait until the question settled or the typed keys took the review
     away; a row that finds the second fails on its assertions at once."""
@@ -151,6 +159,7 @@ def test_an_answer_after_the_gap_is_taken_and_nothing_typed_drops_nothing(xwpe):
     _settled_or_taken(h, "review")
     assert h.dropped("review") == 2, h.ui()
     assert not h.review_is_over(), "the review ended with no answer:\n" + h.ai()
+    _arm(h)
     xwpe.key("a", delay=0.5)
     wait_for(lambda: "changeset keep all" in h.ai(), "the keep to be traced", WAIT_S)
     assert h.made("made.txt")
@@ -185,6 +194,7 @@ def test_a_y_typed_before_a_command_approval_does_not_allow_it(xwpe):
     h.release()
     assert h.dropped("approve") == 1, h.ui()
     assert not h.made("ran.txt"), "the typed y allowed the command"
+    _arm(h)
     xwpe.key("y", delay=0.5)
     wait_for(lambda: h.made("ran.txt"), "the allowed command to run", WAIT_S)
 
@@ -200,6 +210,7 @@ def test_a_y_typed_before_a_write_approval_does_not_allow_it(xwpe):
     h.release()
     assert h.dropped("diff-box") == 1, h.ui()
     assert not h.made("w.txt"), "the typed y allowed the write"
+    _arm(h)
     xwpe.key("y", delay=0.5)
     wait_for(lambda: h.made("w.txt"), "the allowed write to land", WAIT_S)
 

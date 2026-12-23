@@ -643,7 +643,32 @@ Alt-A L); Esc still interrupts its turn and
 any output from it starts the silence again. The notice ends nothing by itself. A server that lets the
 deadline pass ends the
 request with `no answer from host:port within N s (AIAnswerTimeout)`, naming the
-key that sets the wait. The model
+key that sets the wait.
+
+A question or review of the assistant (a command or a write to approve, an edit
+or a changeset to review, a web or hosted-engine permission) opens by itself only
+when no key and no mouse button was pressed since the request or the answer
+before it. If the user went on typing, the step waits, the pane and the status
+row say a question waits and `Alt-A O` opens it, and that key is never the answer.
+A question nothing foresaw still opens, but unarmed: its last row says
+`Alt-A O to answer`, nothing answers it but that key, and Esc refuses. In a
+question that opened by itself a letter that means nothing to it makes it unarmed,
+and Enter answers nothing until a key that moves in it was pressed (arrows, Tab,
+PgUp, PgDn, Home, End), because a held Enter cannot be told from a new one; y, n, a,
+Esc and a click answer as before, and a question opened with `Alt-A O` stays armed
+and takes Enter as before. A user who pressed nothing and starts a text with the
+letter of an answer in the instant the box appears is not told apart. A question
+takes a plain key (y, n, Enter) as its answer only after it has been on the screen
+for a full second with no key at all, because a terminal cannot tell a held key, a
+key pressed twice or one typed as the question was drawn from a new press. Any
+press starts that second again until it has passed once; after that the arrows, the
+page keys, Tab and the wheel do not (a long diff is read with them), and a letter,
+Enter or text does. A busy editor does not count as silence. A key inside the second
+answers nothing and the question
+says "Press y again". A question that found text waiting when it opened waits for
+Alt-A O besides, and Alt-A O is good for the run it was pressed for only.
+
+The model
 list (Alt-M) has its own 5 s deadline; the picker opens at once and says
 `listing models from host:port ... (Esc cancels)` until the list fills it,
 Up/Down/PgUp/PgDn typed meanwhile move the selection once it is there, and

@@ -44,7 +44,8 @@ import pytest
 from build_config import requires
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        contain_word, wait_screen, wait_trace)
+                        contain_word, wait_screen, wait_trace,
+                        open_the_waiting_question)
 
 SEED = "int main(void){return 0;}\n"
 
@@ -295,6 +296,7 @@ def test_dial_raised_mid_run_takes_checkpoint_before_the_write(tmp_path):
         s.key(ALT.AI); s.key("y")
         assert _traced_within(s, tmp_path, "policy set auto", TRACE_IDLE_S), \
             "Alt-A y did not reach the dial during the turn:\n" + _trace(tmp_path)
+        open_the_waiting_question(s, TURN_POLL_S)   # keys were pressed: the review waits for its key
         assert _seen_within(s, REVIEW_PROMPT, TURN_POLL_S), \
             "no review at the end of a run raised to auto:\n" + "\n".join(s.display())
         s.resize(WIDE_COLS, WIDE_ROWS)       # the listed path fits the wider Messages
@@ -346,6 +348,7 @@ def test_dial_raised_mid_run_shows_the_new_header_only_after_the_done_line(tmp_p
         s.key(ALT.AI); s.key("y")
         s.key(ALT.AI); s.key("y")
         assert _traced_within(s, tmp_path, "policy set auto", TRACE_IDLE_S), _trace(tmp_path)
+        open_the_waiting_question(s, TURN_POLL_S)   # keys were pressed: the review waits for its key
         assert _seen_within(s, REVIEW_PROMPT, TURN_POLL_S), "\n".join(s.display())
         s.key("a", delay=1.0)                                # keep all
         assert _seen_within(s, FOLLOWUP_LINE, TRACE_POLL_S), "\n".join(s.display())

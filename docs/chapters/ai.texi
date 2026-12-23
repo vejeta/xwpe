@@ -147,7 +147,41 @@ one more notice time.  The row is not in the menu otherwise.
 Retry with less context -- only while the notice stands for an agent or
 Multi-file run that has a step to fold: send the held turn again, folded
 shorter.
+@item Alt-A o
+Open the question -- only while a question of the assistant waits for you.
 @end table
+
+@cindex question, opens by itself
+A question or review of the assistant (a command or a write to approve, an
+edit to review) opens by itself only when you have pressed no key and no
+mouse button since you sent the request or answered the question before,
+because then you are waiting for it.  If you went on typing, it does not
+open: the pane says that a question waits and which key opens it
+(@kbd{Alt-A o}), the run stands still, and a @kbd{y} or @key{Enter} you
+typed for your text answers nothing.  The key that opens it is never its
+answer.  A question the assistant could not foresee opens all the same, but
+unarmed: its last row says @samp{Alt-A O to answer}, no letter, @key{Enter}
+or click answers it until that key comes, and @key{Esc} refuses it.  In a
+question that opened by itself a key that means nothing to it (a letter that
+is none of its answers) makes it unarmed as if it had opened so, and
+@key{Enter} answers nothing until you have pressed a key that moves in it
+(an arrow, @key{Tab}, @key{PgUp}, @key{PgDn}, @key{Home}, @key{End}), because a terminal cannot tell a held @key{Enter}
+(the one that sent the request) from a new one; @kbd{y}, @kbd{n}, @kbd{a},
+@key{Esc} and a click answer as always, and a question you opened with
+@kbd{Alt-A o} takes @key{Enter} as always.  What this cannot tell is a user
+who pressed nothing and starts to type a text that begins with the very
+letter of an answer (a @kbd{y} or an @kbd{n}) in the instant the box appears.
+A question takes a plain key (@kbd{y}, @kbd{n}, @key{Enter} and the like) as
+its answer only after it has been on the screen for a full second with no key
+at all, because a terminal cannot tell a held key, a key pressed twice in a
+hurry or one typed as the question was drawn from a new press.  Any press
+starts that second again until it has passed once; after that the arrows, the
+page keys, @key{Tab} and the wheel do not, so a long diff can be read, and a
+letter, @key{Enter} or text does.  A busy editor does not count as silence.
+A key inside the second answers nothing and the question says
+@samp{Press y again}.  A question that found text waiting
+when it opened waits for @kbd{Alt-A o} besides.  @kbd{Alt-A o} is good for the
+run it was pressed for and for no other.
 
 The same actions are on the @samp{AI} menu, which groups the six actions
 above a divider, then the quick permission toggle,

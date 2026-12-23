@@ -6212,6 +6212,8 @@ static int e_ai_prompt(char *out, const char *title, FENSTER *f)
 /* One-shot prompt for Edit/Plan/Agent, which have no persistent input row: the
  * Multi-line button opens the full-editor composer, as before.  (Chat instead
  * carries the text into its fixed input row -- see e_ai_chat.) */
+static void ai_question_acted(void);   /* with the questions' rule, below */
+
 static int e_ai_prompt1(char *out, const char *title, FENSTER *f)
 {
  int r = e_ai_prompt(out, title, f);
@@ -6228,6 +6230,8 @@ static int e_ai_prompt1(char *out, const char *title, FENSTER *f)
   r = e_ai_compose(out, AI_PROMPT_BUF, ct, seed, f);
   free(seed);
  }
+ if (r)
+  ai_question_acted();      /* sending a request is his act, as the one that was waiting */
  return r;
 }
 
@@ -7154,6 +7158,7 @@ static void ai_chat_send_input(FENSTER *wf)
  char *sb;
  if (g_ai_input_len <= 0)
   return;
+ ai_question_acted();                 /* the message he sends is his act */
  sb = strdup(g_ai_input);
  if (!sb)
   return;
@@ -8476,6 +8481,14 @@ typedef struct {
 #define AI_BOX_UNSHOWN_ONE   " 1 line not shown: PgDn "
 #define AI_BOX_UNSHOWN_WIDTH 8       /* room for the count in the widest closed key row */
 #define AI_BOX_KEY_ROW_MAX   160
+/* The key row says Enter answers nothing yet in a question that opened by itself. */
+#define AI_BOX_ENTER_LOCKED  "  Enter after a page or arrow key"
+/* The note of a key pressed again too soon: "  Press <key> again in a second"; its
+   widest form, with Enter, is the width the key row keeps free for a note. */
+#define AI_BOX_PRESS_WORD       "Press "
+#define AI_BOX_PRESS_AGAIN_FMT  "  " AI_BOX_PRESS_WORD "%s again in a second"
+#define AI_BOX_NOTE_WIDTH       36
+#define AI_KEY_WORD_MAX         16
 /* What a key of the box decided besides an answer: nothing, or "closed for now". */
 #define AI_BOX_KEY_NONE      0
 #define AI_BOX_KEY_REFUSED   (-1)
@@ -8499,6 +8512,23 @@ static int ai_box_text_width(const ai_box_frame *fr)
 int wpe_ai_box_wrap_width(void)
 {
  return MAXSCOL - AI_BOX_SIDE_MARGIN - 2;
+}
+
+/**
+ * ai_box_unarmed_row - The key row of a question that opened while the user typed on.
+ * @out/@n: where it goes.
+ *
+ * What the user gets: the row names the key that arms the box, so no letter
+ * typed for the text is its answer, and says Esc refuses.
+ */
+static const char *ai_live_key_label(int action, char *buf, size_t n);
+
+static void ai_box_unarmed_row(char *out, size_t n)
+{
+ char key[AI_BOX_KEY_ROW_MAX];
+ const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
+
+ wpe_fmt_shown(out, n, " %s to answer   Esc refuse ", label ? label : "the arming key");
 }
 
 /**
@@ -8533,8 +8563,10 @@ static int ai_box_content_width(const WpeBoxRows *rows, const char *title, const
  int closed = (int)strlen(AI_BOX_UNSHOWN_FMT) + AI_BOX_UNSHOWN_WIDTH + (ask->free_hint ? (int)strlen(ask->free_hint) : 0);
 
  if (maxw < (int)strlen(title)) maxw = (int)strlen(title);
- if (maxw < (int)strlen(ask->hint)) maxw = (int)strlen(ask->hint);
- if (maxw < closed) maxw = closed;
+ if (maxw < (int)strlen(ask->hint) + AI_BOX_NOTE_WIDTH)
+  maxw = (int)strlen(ask->hint) + AI_BOX_NOTE_WIDTH;   /* room for the note while Enter waits or a key is held */
+ if (maxw < closed + AI_BOX_NOTE_WIDTH)
+  maxw = closed + AI_BOX_NOTE_WIDTH;
  if (maxw > limit) maxw = limit;
  return maxw;
 }
@@ -8679,6 +8711,67 @@ static void ai_box_put_row(int x, int y, const char *line, int col)
 }
 
 /**
+ * ai_key_name - The key as a sentence says it: Enter, or the character.
+ * @c: the key.
+ * Return: the words, in a buffer the next call overwrites.
+ */
+static const char *ai_key_name(int c)
+{
+ static char name[AI_KEY_WORD_MAX];
+
+ if (c == WPE_CR || c == WPE_WR)
+  return "Enter";
+ if (c >= ' ' && c < 0x7f)
+  WPE_FMT_SHOWN(name, "%c", c);
+ else
+  WPE_FMT_SHOWN(name, "%s", "it");
+ return name;
+}
+
+/**
+ * ai_box_key_row_compose - The key row with the note the question has to say.
+ * @row: receives the row; @size: its size; @keys: the keys row; @tail: the note; @room: columns the row has.
+ *
+ * The note follows the keys.  "Press y again" stands in place of them when both
+ * do not fit (a narrow screen), whole: a row cut in the middle of a word
+ * ("Press a ag") says nothing.  The note that says when Enter works always
+ * follows, since the keys are what he needs to see then.
+ */
+static void ai_box_key_row_compose(char *row, size_t size, const char *keys, const char *tail, int room)
+{
+ const char *bare = tail + strspn(tail, " ");
+
+ if (!strncmp(bare, AI_BOX_PRESS_WORD, strlen(AI_BOX_PRESS_WORD)) &&
+     (int)(strlen(keys) + strlen(tail)) > room)
+  wpe_fmt_shown(row, size, "%s", bare);   /* "Press y again": the keys it would hide are no use to him now */
+ else
+  wpe_fmt_shown(row, size, "%s%s", keys, tail);
+}
+
+/**
+ * ai_box_key_note - What the key row adds to say what the question waits for.
+ *
+ * "Enter after a page or arrow key" while a question that opened by itself takes no
+ * Enter; "Press y again in a second" once a key that was pressed again too soon
+ * was ignored.  The second says what the user did and what to do.
+ */
+static const char *ai_box_key_note(void)
+{
+ static char tail[AI_BOX_KEY_ROW_MAX];
+ int again = wpe_ai_question_repeat_key();
+
+ WPE_FMT_SHOWN(tail, "%s", "");
+ if (!wpe_ai_question_armed())
+  return tail;
+ if (again) {
+  WPE_FMT_SHOWN(tail, AI_BOX_PRESS_AGAIN_FMT, ai_key_name(again));
+ } else if (!wpe_ai_question_enter_ok()) {
+  WPE_FMT_SHOWN(tail, "%s", AI_BOX_ENTER_LOCKED);
+ }
+ return tail;
+}
+
+/**
  * ai_ask_box_draw - Draw the box: its frame and title, the rows from top, the key row.
  * @box: the one box's box, placed by the owner.
  *
@@ -8693,7 +8786,7 @@ static WpeBoxDrawn ai_ask_box_draw(WpeBox *box)
  ai_ask_box *s = box->self;
  FENSTER *f = s->f;
  ai_box_frame fr = ai_ask_box_frame(s);
- char keys[AI_BOX_KEY_ROW_MAX];
+ char keys[AI_BOX_KEY_ROW_MAX], with_note[AI_BOX_KEY_ROW_MAX];
  int j, drawn = 0, unshown;
 
  if (wpe_box_frame(box, (char *)s->title, f->fb->nr.fb, f->fb->nt.fb, f->fb->ne.fb) != 0)
@@ -8709,9 +8802,11 @@ static WpeBoxDrawn ai_ask_box_draw(WpeBox *box)
  e_refresh();
  wpe_box_painted(s->rows, s->top, drawn);
  unshown = wpe_box_unshown(s->rows, s->spec->section);
- if (unshown == 0) WPE_FMT_SHOWN(keys, "%s", s->spec->hint);
- else              ai_box_closed_row(keys, sizeof keys, unshown, s->spec);
- ai_box_key_row_say(f, &fr, keys);
+ if (!wpe_ai_question_armed()) ai_box_unarmed_row(keys, sizeof keys);
+ else if (unshown == 0)        WPE_FMT_SHOWN(keys, "%s", s->spec->hint);
+ else                          ai_box_closed_row(keys, sizeof keys, unshown, s->spec);
+ ai_box_key_row_compose(with_note, sizeof with_note, keys, ai_box_key_note(), fr.xe - fr.xa - 1);
+ ai_box_key_row_say(f, &fr, with_note);
  e_refresh();
  return WPE_BOX_DRAWN;
 }
@@ -8917,6 +9012,18 @@ static int ai_box_answer_of(const ai_box_frame *fr, int c, const WpeBoxAsk *ask,
 }
 
 /**
+ * ai_box_answer_is_held_back - Is this answer of a box one that waits for a second of silence?
+ * @decision: what ai_box_answer_of decided.
+ *
+ * Esc, n and q refuse or leave: they cost nothing, and are never held back.
+ * Every other answer allows, keeps or applies, and waits.
+ */
+static int ai_box_answer_is_held_back(int decision)
+{
+ return decision != WPE_ESC && decision != 'N' && decision != 'Q';
+}
+
+/**
  * wpe_ai_box_ask - Show rows in the one box and return the key that answered.
  * @f: the window the box is about; @rows: the rows (laid out here); @title: the caption; @ask: the question.
  *
@@ -8935,8 +9042,9 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
  ai_ask_box s;
  ai_box_frame fr;
  WpeAsk ask = WPE_ASK(spec->what);
- int ret = WPE_ESC, settled_said = 0, was_closed;
+ int ret = WPE_ESC, settled_said = 0, was_closed, was_armed, was_enter, had_note;
 
+ wpe_ai_question_opens(NULL);
  memset(&s, 0, sizeof s);
  s.f = f; s.rows = rows; s.title = title; s.spec = spec;
  s.ya_pref = spec->ya_pref;
@@ -8958,9 +9066,21 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
   ai_pane_ask_settle(f, &ask);          /* the box is drawn: what was typed before is no answer */
   if (!settled_said) wpe_ai_trace("box %s settled", spec->what);   /* a key sent after this line is read */
   settled_said = 1;
-  c = wpe_paint_ask_key(&ask);
+  was_armed = wpe_ai_question_armed();
+  was_enter = wpe_ai_question_enter_ok();
+  had_note = wpe_ai_question_repeat_key();
+  wpe_ai_question_settled(&ask);       /* a key typed while it was drawn was dropped: say so */
+  if (!had_note && wpe_ai_question_repeat_key() && ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
+   break;                  /* the key row says to press it again */
+  c = wpe_ai_question_key(&ask);
   if (c == WPE_RESIZE)
    continue;               /* the owner laid the box out again at the new size */
+  if (!was_armed && wpe_ai_question_armed())
+   wpe_paint_ask_again(&ask);   /* nothing typed before is in front of the answer */
+  if ((!was_armed && wpe_ai_question_armed()) || (!was_enter && wpe_ai_question_enter_ok())) {
+   if (ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
+    break;                 /* armed: the key row is the box's own now */
+  }
   fr = ai_ask_box_frame(&s);
   scrolled = ai_box_scroll_key(c, s.top, wpe_box_row_count(rows), fr.vis);
   if (scrolled >= 0) {
@@ -8969,8 +9089,18 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
    continue;
   }
   decision = ai_box_answer_of(&fr, c, spec, rows);
-  if (decision == AI_BOX_KEY_NONE || decision == AI_BOX_KEY_REFUSED)
+  if (decision == AI_BOX_KEY_NONE)
+   wpe_ai_question_not_mine(c);                     /* none of its keys: he is typing */
+  if (decision == AI_BOX_KEY_NONE || decision == AI_BOX_KEY_REFUSED) {
+   if (was_armed && !wpe_ai_question_armed() && ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
+    break;                 /* the key row says it is unarmed now */
    continue;                                        /* ignore other keys */
+  }
+  if (ai_box_answer_is_held_back(decision) && !wpe_ai_question_may_answer(c)) {
+   if (ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
+    break;                 /* the key row says to press it again in a second */
+   continue;
+  }
   ret = decision;
   break;
  }
@@ -10450,6 +10580,8 @@ static unsigned long g_ai_op_gen = 0;
  * (the stall policy's keep or retry) is never done to the next run that
  * happens to be allocated at the same address.
  */
+static void ai_question_acted(void);   /* with the questions' rule, below */
+
 static void ai_op_make_current(ai_async_op *op)
 {
  op->gen = ++g_ai_op_gen;
@@ -11183,8 +11315,11 @@ static void ai_op_detach(ai_async_op *op)
  g_ai_bg_win = NULL;          /* pane caret handling returns to normal */
 }
 
+static void ai_question_forget(ai_async_op *op);   /* with the questions' rule, below */
+
 static void ai_op_free(ai_async_op *op)
 {
+ ai_question_forget(op);
  ai_live_cancel_probe(op);
  if (op->free_ud && op->ud) op->free_ud(op->ud);
  ai_ml_free(&op->ml);
@@ -11244,6 +11379,17 @@ static void ai_op_drop_stale(ai_async_op *op, const char *prefix)
  * the screen from a replay.  So a finished reply is never delivered where it
  * landed: it is kept, stream closed, and the key loop's turn delivers it
  * between two keys, after every key already typed has been handled. */
+
+/**
+ * ai_screen_idle - Is the editor idle: a text window on top and no box open?
+ *
+ * The one place the assistant asks the screen's owner, so a reply, a heartbeat
+ * and Alt-A O all judge a moment alike.
+ */
+static int ai_screen_idle(void)
+{
+ return wpe_paint_idle();
+}
 
 /**
  * ai_op_hold_reply - Keep a finished reply for the key loop's turn.
@@ -11314,6 +11460,474 @@ static void ai_op_deliver_held(ai_async_op *op)
   ai_conv_finish(op);
 }
 
+/* ---- a question opens by itself only for a user who is waiting for it -------
+ * The assistant's questions and reviews (a tool's approval, a diff, a review,
+ * a web notice) read keys.  A user who typed on in another window since the
+ * request would answer one by accident with a letter meant for the text.  So
+ * a question opens by itself only when the user has pressed no key and no
+ * mouse button since the act that led to it: the request he sent, or his
+ * answer to the question before.  Otherwise the step waits, and the pane says
+ * which key opens it; that key is never the answer.  The count of the user's
+ * events is the key reader's owner's (wpe_paint_user_events). */
+static unsigned long g_ai_acted = 0;        /* the user's events at his last act  */
+static int           g_ai_question_asked = 0;  /* a box opened in the step that ran */
+static unsigned long g_ai_waiting_gen = 0;  /* the task whose question waits, or 0 */
+
+/**
+ * ai_question_acted - The user acted: the next question may open by itself.
+ */
+static void ai_question_acted(void)
+{
+ g_ai_acted = wpe_paint_user_events();
+}
+
+/**
+ * wpe_ai_question_acted - The user finished a dialog of the assistant's: the next question follows it.
+ *
+ * What the user gets: the commit message he typed and confirmed is his act, as
+ * the request he sent is, so the question the commit then asks opens for him
+ * and does not wait for a key he never presses.
+ */
+void wpe_ai_question_acted(void)
+{
+ ai_question_acted();
+}
+
+/**
+ * ai_question_may_open - Is the user waiting for a question to open?
+ * Return: 1 when no key or mouse button was pressed since his last act.
+ */
+static int ai_question_may_open(void)
+{
+ return wpe_paint_user_events() == g_ai_acted;
+}
+
+/* ---- the net: a question that opens for a user who is typing is unarmed -----
+ * Every opener of a question of the assistant calls wpe_ai_question_opens.
+ * When the user pressed keys since his last act, the box opens unarmed: its
+ * last row says which key arms it, no key and no click is an answer until
+ * that key comes, and Esc is a no.  The step that asked is known when it
+ * ends, and the answer counts as the user's act. */
+static int g_ai_net_armed = 1;     /* the open question takes answers      */
+static int g_ai_net_prefix = 0;    /* the assistant's prefix key was seen  */
+/* Enter answers a question the user opened with his own key; a question that
+   opened by itself takes no Enter until he has pressed another key in it: a
+   terminal cannot tell a held key (the Enter that sent the request) from a
+   new one. */
+static int g_ai_net_enter_ok = 1;
+static int g_ai_net_by_key = 0;      /* the open question was opened by his own key */
+/* Alt-A O was pressed for the run of this generation: good for that run's
+   question only, and for nobody else's (a run that was cancelled, or whose
+   step waits again, loses it). */
+static unsigned long g_ai_key_gen = 0;
+static unsigned long g_ai_delivering_gen = 0;   /* the run whose reply is being delivered */
+static int g_ai_net_settle_pending = 0;   /* the keys dropped as it opened are not yet judged */
+static int g_ai_net_repeat_key = 0;       /* the key ignored as a repeat, said once per question */
+static int g_ai_net_held_key = 0;         /* the key just ignored as a repeat, for a box to judge */
+static int g_ai_net_in_pane = 0;          /* the question speaks in the pane (a box says it on its key row) */
+
+/**
+ * ai_net_key_drop - The key Alt-A O left for this run is used up or void.
+ * @gen: the run.
+ */
+static void ai_net_key_drop(unsigned long gen)
+{
+ if (g_ai_key_gen == gen)
+  g_ai_key_gen = 0;
+}
+
+/**
+ * ai_net_end - A question's state ends: the next one begins from nothing.
+ *
+ * The one place the net's state is let go: when the question has been
+ * answered or refused, when the task that asked it is gone, and when the step
+ * that was to open it waits again.  Nothing of one question reaches the next.
+ */
+static void ai_net_end(void)
+{
+ g_ai_net_armed = 1;
+ g_ai_net_prefix = 0;
+ g_ai_net_enter_ok = 1;
+ g_ai_net_by_key = 0;
+ g_ai_net_settle_pending = 0;
+ g_ai_net_repeat_key = 0;
+ g_ai_net_held_key = 0;
+ g_ai_net_in_pane = 0;
+}
+
+/**
+ * ai_question_quiet - The open question has been quiet for a full second: the trace says it.
+ *
+ * From now on a plain key answers it.  A row that answers waits for this line
+ * instead of a clock.
+ */
+static void ai_question_quiet(void)
+{
+ wpe_ai_trace("question quiet for a second");
+}
+
+/**
+ * ai_question_quiet_need - How much silence a question of the assistant waits for.
+ *
+ * A second.  A test of something that is not the second may arm the seam
+ * "ai-answer-quiet:N", which asks for N-1 ticks instead of ten.
+ */
+static void ai_question_quiet_need(void)
+{
+ int armed = wpe_test_fault_count(WPE_TEST_FAULT_AI_ANSWER_QUIET);
+
+ wpe_paint_quiet_need(armed > 0 ? armed - 1 : WPE_PAINT_QUIET_TICKS);
+}
+
+/**
+ * wpe_ai_question_opens - A question of the assistant opens now.
+ * @f: the window the pane belongs to, for the line that says how to answer
+ * (NULL for a box, which says it on its own last row).
+ *
+ * Return: 1 when it is armed (the user is waiting for it), 0 when keys were
+ * pressed since his last act and it waits for the arming key.
+ */
+int wpe_ai_question_opens(FENSTER *f)
+{
+ char key[AI_KEY_LABEL_MAX], line[120];
+ const char *label;
+
+ g_ai_question_asked = 1;
+ wpe_paint_quiet_hook(ai_question_quiet);
+ ai_question_quiet_need();
+ ai_net_end();                              /* nothing of the question before this one stays */
+ g_ai_net_by_key = (g_ai_key_gen != 0 && g_ai_key_gen == g_ai_delivering_gen);
+ g_ai_key_gen = 0;
+ g_ai_net_enter_ok = g_ai_net_by_key;
+ g_ai_net_settle_pending = 1;
+ g_ai_net_in_pane = (f != NULL);
+ /* Letters already waiting when it is drawn were typed by a user who is typing:
+    it waits for his key.  A key that comes after, in the time the display takes
+    to settle, is dropped and said (wpe_ai_question_settled), not held against him. */
+ g_ai_net_armed = ai_question_may_open() &&
+                  (g_ai_net_by_key || wpe_paint_keys_waiting_text() == 0); if (g_ai_net_armed)
+  return 1;
+ wpe_ai_trace("question opens unarmed (events %lu, acted %lu)", wpe_paint_user_events(), g_ai_acted);
+ label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
+ if (f && label && e_window_is_open(WpeEditor, f)) {
+  WPE_FMT_SHOWN(line, "[AI] %s to answer, Esc to refuse", label);
+  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ }
+ return 0;
+}
+
+/**
+ * ai_question_arm_step - Does this key arm the open question?
+ * @c: the key the unarmed question read.
+ *
+ * The arming key is the assistant's prefix and its letter for "open the
+ * question", as the key table binds them.
+ * Return: 1 when the key was part of the arming sequence and is used up.
+ */
+static int ai_question_arm_step(int c)
+{
+ int prefix = wpe_binding_first_code(WPE_ACT_AI_PREFIX, ai_menu_style(), WPE_CTX_PROGRAM);
+ int letter = wpe_binding_first_code(WPE_ACT_AI_OPEN_QUESTION, ai_menu_style(), WPE_CTX_PREFIX_AI);
+
+ if (g_ai_net_prefix) {
+  g_ai_net_prefix = 0;
+  if (letter > 0 && e_toupper(c) == letter) {
+   g_ai_net_armed = 1;
+   g_ai_net_enter_ok = 1;         /* he opened it with his own key */
+   g_ai_net_by_key = 1;
+   wpe_ai_trace("question armed");
+   ai_question_acted();
+  }
+  return 1;
+ }
+ if (prefix > 0 && c == prefix) {
+  g_ai_net_prefix = 1;
+  return 1;
+ }
+ return 0;
+}
+
+/**
+ * ai_key_is_enter - Is this key Enter?
+ */
+static int ai_key_is_enter(int c)
+{
+ return c == WPE_CR || c == '\r' || c == '\n';
+}
+
+/**
+ * ai_key_moves - Is this a key that moves in the box (an arrow, Tab, a page, an end)?
+ */
+static int ai_key_moves(int c)
+{
+ return c == CUP || c == CDO || c == CLE || c == CRI || c == BUP || c == BDO ||
+        c == POS1 || c == ENDE || c == WPE_TAB;
+}
+
+/**
+ * ai_key_is_text - Is this key a character of text (a letter, a digit, a sign)?
+ *
+ * Only text says the user is typing; a click, a page key, a resize or a
+ * control key is the user working in the box or the pane, not writing.
+ */
+static int ai_key_is_text(int c)
+{
+ return c >= ' ' && c != 0x7f && c < WPE_KEY_BASE;
+}
+
+/**
+ * wpe_ai_question_not_mine - The open question ignored a key: the user is typing.
+ *
+ * Called by the owner of a question at the one place where it ignores a key
+ * that is none of its answers and none of its commands.  A question that
+ * opened by itself becomes unarmed at that key, as if it had opened so, so
+ * the text "hey" approves nothing; one the user opened with Alt-A O stays
+ * armed through a mistyped letter.
+ */
+void wpe_ai_question_not_mine(int c)
+{
+ if (!g_ai_net_armed || g_ai_net_by_key || !ai_key_is_text(c))
+  return;
+ g_ai_net_armed = 0;
+ g_ai_net_enter_ok = 0;
+ g_ai_net_prefix = 0;
+ wpe_ai_trace("question became unarmed: the user is typing");
+}
+
+/**
+ * wpe_ai_question_opens_by_key - A question the user's own key opens now.
+ * @f: the window the pane belongs to.
+ *
+ * The first-use notice that Alt-A shows: he pressed the key, so he waits for
+ * it and Enter answers it as it always did.
+ */
+int wpe_ai_question_opens_by_key(FENSTER *f)
+{
+ ai_question_acted();
+ (void)wpe_ai_question_opens(f);
+ g_ai_net_enter_ok = 1;
+ g_ai_net_by_key = 1;
+ return 1;
+}
+
+/**
+ * ai_question_say_repeat - Say once that a key pressed again too soon was ignored.
+ * @c: the key.
+ *
+ * The user pressed y, then y again at once: the second answers nothing,
+ * because a terminal cannot tell a held key from a new press.  The words say
+ * what to do: press it again in a second.  A box says it on its key row, a
+ * question in the pane says it in the pane.
+ */
+static void ai_question_say_repeat(int c)
+{
+ char line[120];
+ FENSTER *win;
+
+ if (g_ai_net_repeat_key)
+  return;
+ g_ai_net_repeat_key = c;
+ wpe_ai_trace("question ignored a key pressed again within a second");
+ win = g_ai_net_in_pane ? ai_wait_box_window() : NULL;
+ if (!win)
+  return;
+ WPE_FMT_SHOWN(line, "[AI] Press %s again in a second", ai_key_name(c));
+ ai_pane(win, line, AI_ROLE_MACHINERY, 0);
+}
+
+/**
+ * wpe_ai_question_may_answer - May this answer key answer the question now?
+ * @c: the key the owner of the question took for one of its answers.
+ *
+ * What the user gets: a question takes an answer only after it was on the
+ * screen for a full second with no key at all (wpe_paint_key_after_silence),
+ * so a held key, a double press or a key typed as it was drawn never answers
+ * it unread.  A key inside the second says "Press y again" and the question
+ * stays armed.  A question he opened himself with Alt-A O is not under the
+ * second: the press that follows his opening key answers.  Esc, which
+ * refuses, is never held back; the owner of the question asks for the keys
+ * that answer, so a key that is no answer unarms the question instead.
+ * Return: 1 when it answers.
+ */
+int wpe_ai_question_may_answer(int c)
+{
+ if (!g_ai_net_armed)
+  return 0;
+ if (g_ai_net_by_key || wpe_paint_key_after_silence())
+  return 1;
+ g_ai_net_held_key = c;
+ ai_question_say_repeat(c);
+ return 0;
+}
+
+/**
+ * wpe_ai_question_repeat_key - The key said to be pressed again, or 0.
+ */
+int wpe_ai_question_repeat_key(void)
+{
+ return g_ai_net_repeat_key;
+}
+
+/**
+ * wpe_ai_question_settled - The question was shown and what was typed before it dropped.
+ * @ask: the question, settled.
+ *
+ * A key typed while the question was being drawn was dropped, since nothing
+ * typed before the question was on the screen answers it: the question stays
+ * armed and says "Press <key> again", and does not cost him the arming key.
+ * (Letters waiting when it opens made it unarmed already: see opens.)
+ * Once per question.
+ */
+void wpe_ai_question_settled(const WpeAsk *ask)
+{
+ if (!g_ai_net_settle_pending)
+  return;
+ g_ai_net_settle_pending = 0;
+ wpe_ai_trace("question settled");           /* its second of silence counts from here */
+ if (!g_ai_net_armed || wpe_paint_ask_dropped_text(ask) == 0)
+  return;
+ wpe_ai_trace("question dropped a key typed while it was drawn");
+ ai_question_say_repeat(wpe_paint_ask_dropped_key(ask));
+}
+
+/**
+ * wpe_ai_question_key - Read the key of a question of the assistant.
+ * @ask: the question, as wpe_paint_ask_key takes it.
+ *
+ * What the user gets: an armed question reads as every question does.  An
+ * unarmed one answers nothing: a letter, Enter or a click typed for the text
+ * is lost to it and nothing is approved; Esc is a no, and the arming key
+ * arms it, after which nothing typed before is in front of its answer.
+ * Return: the key that answers, Esc, or WPE_RESIZE.
+ */
+int wpe_ai_question_key(WpeAsk *ask)
+{
+ int c;
+
+ wpe_paint_ask_settle(ask);
+ wpe_ai_question_settled(ask);
+ for (;;) {
+  c = wpe_paint_ask_key(ask);
+  if (g_ai_net_armed && !g_ai_net_enter_ok && ai_key_is_enter(c)) {
+   wpe_ai_trace("question ignored an Enter");
+   continue;                      /* may be the held key that sent the request */
+  }
+  if (g_ai_net_armed && ai_key_moves(c))
+   g_ai_net_enter_ok = 1;         /* a key that moves in the box: he is looking at it */
+  if (g_ai_net_armed)
+   ai_question_acted();           /* his key at an armed question is his act */
+  if (g_ai_net_armed || c == WPE_ESC || c == WPE_RESIZE)
+   return c;
+  ai_question_arm_step(c);        /* the arming key is used up; the box asks again itself */
+ }
+}
+
+/**
+ * wpe_ai_question_armed - Does the open question take answers?
+ */
+int wpe_ai_question_armed(void)
+{
+ return g_ai_net_armed;
+}
+
+/**
+ * wpe_ai_question_enter_ok - Does Enter answer the open question?
+ */
+int wpe_ai_question_enter_ok(void)
+{
+ return g_ai_net_enter_ok;
+}
+
+/* The tools whose step asks the user first unless the dial passes them: the
+   name the model writes, and 1 for a command or a web tool, 0 for a write
+   (the dial's own difference, ai_dial_passes). */
+static const struct { const char *name; int is_run; } ai_tools_that_ask[] = {
+ { "TOOL run_command", 1 }, { "TOOL write_file", 0 }, { "TOOL apply_patch", 0 },
+ { "TOOL web_fetch", 1 }, { "TOOL web_search", 1 }
+};
+#define AI_TOOLS_THAT_ASK ((int)(sizeof ai_tools_that_ask / sizeof ai_tools_that_ask[0]))
+
+static int ai_dial_passes(int is_run);   /* the dial's owner, below */
+
+/**
+ * ai_step_will_ask - Does delivering this kept reply open a question or review?
+ * @op: the task whose reply is kept.
+ *
+ * An Edit and a Complete always review their reply, the end of an agent's or a
+ * plan's run may review what it changed, and a turn that names a tool the
+ * dial does not pass asks first.  Every other reply goes on at once.  This is
+ * the comfortable case: the step waits and says so.  A question it does not
+ * foresee still opens unarmed (wpe_ai_question_opens), so a wrong guess costs
+ * a keystroke and never an approval.
+ * Return: 1 when it may.
+ */
+static int ai_step_will_ask(const ai_async_op *op)
+{
+ int i;
+
+ if (op->reply_kind == AI_REPLY_EDIT || op->reply_kind == AI_REPLY_COMPLETE)
+  return 1;
+ if (op->reply_kind == AI_REPLY_FINISH)
+  return op->checkpointed;        /* the end of a run reviews only what it changed */
+ if (op->reply_kind != AI_REPLY_CONV || !op->acc)
+  return 0;
+ for (i = 0; i < AI_TOOLS_THAT_ASK; i++)
+  if (strstr(op->acc, ai_tools_that_ask[i].name) &&
+      !ai_dial_passes(ai_tools_that_ask[i].is_run))
+   return 1;
+ return 0;
+}
+
+static const char *ai_live_key_label(int action, char *buf, size_t n);
+
+/**
+ * ai_question_wait - Say that a question waits, and keep the step.
+ * @op: the task.
+ *
+ * The run stands still, as it does under an open question; the pane says in
+ * one line which key opens it.  The line stays until the question is
+ * answered or the run ends.
+ */
+static void ai_question_wait(ai_async_op *op)
+{
+ char key[AI_KEY_LABEL_MAX], line[160];
+ const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
+
+ if (g_ai_waiting_gen == op->gen)
+  return;
+ g_ai_waiting_gen = op->gen;
+ wpe_ai_trace("%s question waits for the user", op->kind ? op->kind : "task");
+ WPE_FMT_SHOWN(line, "%s: a question waits for you%s%s%s", op->label ? op->label : "[AI]",
+               label ? " - " : "", label ? label : "", label ? " opens it" : "");
+ if (e_window_is_open(op->cn, op->f))
+  ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
+ e_status_stand(line);          /* stays on the status row through the user's keys */
+}
+
+/**
+ * ai_question_unwait - No question waits for the user any more.
+ *
+ * The standing line on the status row goes with it.
+ */
+static void ai_question_unwait(void)
+{
+ if (g_ai_waiting_gen == 0)
+  return;
+ g_ai_waiting_gen = 0;
+ e_status_stand_end();
+}
+
+/**
+ * ai_question_forget - The task ends, is cancelled or loses its window.
+ * @op: the task: its waiting question, if it has one, ends with it.
+ */
+static void ai_question_forget(ai_async_op *op)
+{
+ ai_net_key_drop(op->gen);
+ if (g_ai_waiting_gen == op->gen)
+  ai_question_unwait();
+}
+
 /**
  * ai_reply_turn - Deliver a kept reply at the key loop's turn.
  * @data: the generation of the task whose reply it is, not its address.
@@ -11321,14 +11935,29 @@ static void ai_op_deliver_held(ai_async_op *op)
  * The screen's owner runs this between two keys, after every key already
  * typed was handled, so a key typed in the gap is never the review's answer.
  * A reply whose task was cancelled (Esc) or whose window was closed meanwhile
- * is not there any more, even when a later task has the same address.
+ * is not there any more, even when a later task has the same address.  A step
+ * that opens a question waits for the user to open it when keys were pressed
+ * since his last act (ai_question_may_open).
  */
 static void ai_reply_turn(void *data)
 {
- ai_async_op *op = ai_op_of_gen((unsigned long)(uintptr_t)data);
- if (!op || !op->ready)
+ unsigned long gen = (unsigned long)(uintptr_t)data;
+ ai_async_op *op = ai_op_of_gen(gen);
+ if (!op || !op->ready) {
+  ai_net_key_drop(gen);                 /* the run is gone: nobody has Alt-A O's key */
   return;
+ }
+ if (ai_step_will_ask(op) && !ai_question_may_open()) {
+  ai_net_key_drop(gen);                 /* it waits again: that key was for a question that did not open */
+  ai_question_wait(op);
+  return;
+ }
+ ai_question_unwait();
+ g_ai_question_asked = 0;
+ g_ai_delivering_gen = gen;
  ai_op_deliver_held(op);
+ g_ai_delivering_gen = 0;
+ ai_net_key_drop(gen);
 }
 
 /**
@@ -11363,7 +11992,7 @@ static void ai_op_reply_complete(ai_async_op *op, enum ai_done_path kind)
   wpe_ai_trace("reply already kept");
   return;
  }
- ai_op_hold_reply(op, kind, wpe_paint_idle());
+ ai_op_hold_reply(op, kind, ai_screen_idle());
  if (wpe_paint_at_turn(ai_reply_turn, gen, "the assistant's reply") == WPE_PAINT_REFUSED)
   ai_turn_refused(op);
 }
@@ -11473,6 +12102,7 @@ static void ai_enqueue(FENSTER *f, void (*launch)(FENSTER *, const char *),
 {
  size_t cap = strlen(goal) + AI_QUEUE_LINE_ROOM;
  char *line = malloc(cap);
+ ai_question_acted();               /* queueing a request is his act, as sending one */
  if (g_ai_queue.pending)
   ai_pane(f, "[AI] replaced the queued request", AI_ROLE_MACHINERY, 0);
  g_ai_queue.pending = 1;
@@ -12239,7 +12869,16 @@ static int ai_edit_reply_trusted(FENSTER *f, const char *filetext, const char *r
  ai_reply_confirm_question(question, sizeof question,
                            ai_text_line_count(reply),
                            ai_text_line_count(filetext));
+ if (!ai_question_may_open()) {
+  /* The message box starts on Yes and has no unarmed state: with the user typing
+     it is not asked, and nothing is destroyed. */
+  wpe_ai_trace("question not asked: keys were typed");
+  ai_pane(f, "[AI] not asked: you were typing - the file is left as it is", AI_ROLE_MACHINERY, 0);
+  return 0;
+ }
+ g_ai_question_asked = 1;
  answer = e_message(1, question, f);   /* the message box enters the screen owner itself */
+ ai_question_acted();                  /* his answer is the act the next question follows */
  return answer == 'Y';
 }
 
@@ -13164,6 +13803,8 @@ static int ai_live_apply_policy(ai_async_op *op, wpe_ai_stream *st, const wpe_ai
 
 /* What the bar says when a key of the notice is pressed after the notice is gone. */
 #define AI_NO_NOTICE_LINE " AI: nothing is waiting for a choice"
+#define AI_NO_QUESTION_LINE " AI: no question is waiting for you"
+#define AI_QUESTION_IN_TEXT_LINE " AI: the question opens when you are back in a text window"
 
 /**
  * e_ai_menu_keep_waiting - Alt-A W: keep waiting for the model.
@@ -13199,6 +13840,41 @@ static int e_ai_menu_retry_shorter(FENSTER *f)
   return 0;
  }
  ai_live_retry_shorter(g_ai_op, "key");
+ return 0;
+}
+
+/**
+ * ai_question_waits - Does a question of the running task wait for the user?
+ * Return: 1 while it does.
+ */
+static int ai_question_waits(void)
+{
+ return g_ai_op && g_ai_waiting_gen == g_ai_op->gen && g_ai_op->ready;
+}
+
+/**
+ * e_ai_menu_open_question - Alt-A O: open the question that waits.
+ * @f: the current window.
+ *
+ * The row is in the menu only while a question waits.  The key that opens it
+ * is never its answer: it is the user's act, and the question opens at the
+ * key loop's turn, whole, with nothing typed since in front of it.
+ */
+static int e_ai_menu_open_question(FENSTER *f)
+{
+ void *gen;
+
+ if (!ai_question_waits()) {
+  wpe_ai_flash(f, AI_NO_QUESTION_LINE);
+  return 0;
+ }
+ gen = (void *)(uintptr_t)g_ai_op->gen;
+ ai_question_unwait();
+ ai_question_acted();
+ g_ai_key_gen = g_ai_op->gen;
+ wpe_paint_at_turn(ai_reply_turn, gen, "the assistant's question");
+ if (!ai_screen_idle())            /* the File Manager or a list is on top: it waits for a text window */
+  wpe_ai_flash(f, AI_QUESTION_IN_TEXT_LINE);
  return 0;
 }
 
@@ -14074,6 +14750,7 @@ static int e_ai_complete(FENSTER *f)
  char *text, *before, *after, *user = NULL;
  ai_complete_ud *ud;
  ai_async_op *op;
+ ai_question_acted();                 /* he asked for the completion: that is his act */
  BUFFER *b = e_window_text(f);
  ECNT *cn = f->ed;
  int save_id = -1, wi;
@@ -16252,9 +16929,10 @@ static int ai_consent_gate(FENSTER *f, int *pass_key)
  ai_pane(f, "After enabling, Alt-A opens a menu: a Ask  e Edit  g Agent  s Settings.",
          AI_ROLE_MACHINERY, 1);
  ai_pane_attn(f, "Enter / y = enable and continue      n / Esc = not now");
+ wpe_ai_question_opens_by_key(f);     /* he pressed Alt-A: he waits for it */
  ai_pane_ask_settle(f, &ask);
  for (;;) {
-  int c = wpe_paint_ask_key(&ask);
+  int c = wpe_ai_question_key(&ask);
   if (c == WPE_ESC || e_toupper(c) == 'N') {
    ai_pane(f, "[AI] not enabled - press Alt-A again when you want it", AI_ROLE_MACHINERY, 0);
    return 0;
@@ -16876,15 +17554,20 @@ static int ai_approval_after_resize(FENSTER *f)
  */
 static int ai_agent_read_yes_no(FENSTER *f, WpeAsk *ask)
 {
+ wpe_ai_question_opens(f);
  for (;;) {
-  int c = wpe_paint_ask_key(ask);
+  int c = wpe_ai_question_key(ask);
   if (c == WPE_RESIZE) {
    if (!ai_approval_after_resize(f)) return AI_ANSWER_LOST;
    continue;
   }
   if (c == WPE_ESC || e_toupper(c) == 'N') return AI_ANSWER_NO;
-  if (e_toupper(c) == 'Y' || c == WPE_CR || c == WPE_WR)
+  if (e_toupper(c) == 'Y' || c == WPE_CR || c == WPE_WR) {
+   if (!wpe_ai_question_may_answer(c))
+    continue;                      /* inside the second: "Press y again", still armed */
    return ai_approval_in_view(f) ? AI_ANSWER_YES : AI_ANSWER_LOST;
+  }
+  wpe_ai_question_not_mine(c);     /* none of its keys: he is typing */
  }
 }
 
@@ -20247,15 +20930,18 @@ static int ai_web_notice(FENSTER *f)
          AI_ROLE_MACHINERY, 1);
  ai_web_notice_commands(f);
  ai_pane_attn(f, AI_WEB_NOTICE_KEYS);
+ wpe_ai_question_opens(f);
  ai_pane_ask_settle(f, &ask);
  for (;;) {
-  int c = wpe_paint_ask_key(&ask);
+  int c = wpe_ai_question_key(&ask);
   if (c == WPE_ESC || e_toupper(c) == 'N') {
    ai_pane(f, AI_WEB_NOT_NOW_LINE, AI_ROLE_MACHINERY, 0);
    wpe_ai_trace("chat web access not enabled");
    return 0;
   }
   if (e_toupper(c) == 'Y' || c == WPE_CR || c == WPE_WR) {
+   if (!wpe_ai_question_may_answer(c))
+    continue;                      /* inside the second: "Press y again", still armed */
    e_ai_web = WPE_AI_WEB_ON;
    /* The user answered the question, so this is configuration from now on,
       even if XWPE_AI_WEB was what raised it this session. */
@@ -20264,6 +20950,7 @@ static int ai_web_notice(FENSTER *f)
    wpe_ai_trace("chat web access enabled");
    return 1;
   }
+  wpe_ai_question_not_mine(c);     /* none of its keys: he is typing */
  }
 }
 
@@ -21434,6 +22121,7 @@ static int ai_fix_build_goal(char *extra, size_t sz, const char *cmd)
 static int e_ai_fix_build(FENSTER *f)
 {
  char cmd[AI_FIX_BUILD_LINE_MAX],extra[AI_FIX_BUILD_GOAL_MAX];
+ ai_question_acted();                 /* he asked for the fix: that is his act */
  if (wpe_ai_busy()) {
   ai_enqueue(f, ai_launch_fix_build, "");
   return 0;
@@ -24238,7 +24926,7 @@ static void host_end_interrupt_overdue(void)
 {
  if (!g_host || !g_host_interrupting) return;
  wpe_ai_trace("host interrupt deadline: session ended after %d s", e_ai_tool_timeout);
- if (wpe_ai_checkpoint_active() && wpe_paint_idle())
+ if (wpe_ai_checkpoint_active() && ai_screen_idle())
   wpe_ai_changeset_review(g_host_win);
  host_end_session_notice();
 }
@@ -24436,7 +25124,9 @@ int e_ai_host(FENSTER *f)
     if (g_host) {                        /* empty/Esc ends a live session */
      /* Safe to go modal here (user context, not the fd callback): let the user
         review/revert what the agent changed against the start-of-session
-        checkpoint, then tear down. */
+        checkpoint, then tear down.  His Esc is his act: the review it brings
+        opens for him, not behind a key he never presses. */
+     ai_question_acted();
      if (wpe_ai_checkpoint_active()) wpe_ai_changeset_review(f);
      host_end_session_notice();
     }
@@ -24478,7 +25168,7 @@ int e_ai_host(FENSTER *f)
   return 0;
  }
  g_host_turn = 1;
- host_loop_begin_turn();
+ ai_question_acted();               /* the request he sent is his act */
  host_live_begin();
  ai_pane(f, "[agent] working... (Esc interrupts the turn)", AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("host send");
@@ -24623,7 +25313,8 @@ static const struct ai_menu_row {
  { "Clear conversation",  WPE_ACT_AI_NEW_SESSION,  e_ai_menu_new_session },
  { "AI settings...",      WPE_ACT_AI_SETTINGS,     e_ai_options          },
  { "Keep waiting",        WPE_ACT_AI_KEEP_WAITING, e_ai_menu_keep_waiting },   /* only while a notice stands */
- { "Retry with less context", WPE_ACT_AI_RETRY_SHORTER, e_ai_menu_retry_shorter }  /* only while it is on offer */
+ { "Retry with less context", WPE_ACT_AI_RETRY_SHORTER, e_ai_menu_retry_shorter },  /* only while it is on offer */
+ { "Open the question",   WPE_ACT_AI_OPEN_QUESTION, e_ai_menu_open_question }  /* only while a question waits */
 };
 
 /**
@@ -24666,6 +25357,7 @@ static int ai_menu_row_shown(const struct ai_menu_row *r)
  if (r->fkt == e_ai_menu_read_folders) return wpe_ai_scope_grant_count() > 0;
  if (r->fkt == e_ai_menu_keep_waiting) return ai_live_keep_offered();
  if (r->fkt == e_ai_menu_retry_shorter) return ai_live_retry_offered();
+ if (r->fkt == e_ai_menu_open_question) return ai_question_waits();
  return 1;
 }
 

@@ -20,7 +20,8 @@ from build_config import requires
 import gui_owner
 import host_git
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        contain_word, wait_screen, wait_trace)
+                        contain_word, wait_screen, wait_trace,
+                        open_the_waiting_question)
 
 SEED = "int main(void){return 0;}\n"
 
@@ -219,6 +220,7 @@ def test_dial_lowered_mid_run_asks_for_the_next_write_and_still_reviews(tmp_path
         _start_agent(s, "write", delay=0.3)
         s.key(ALT.AI); s.key("y")                  # auto -> ask
         assert _traced_within(s, tmp_path, "policy set ask", 6), _trace(tmp_path)
+        open_the_waiting_question(s, 20)       # keys were pressed: the write's question waits for its key
         got_box = _seen_within(s, " Write ", 20)
         if got_box:
             s.key("y", delay=1.0)

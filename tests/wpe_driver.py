@@ -279,7 +279,7 @@ def session_env_extra(env_extra):
     question removes XWPE_KEYS; a locale row removes LC_ALL)."""
     extra = {"XWPE_LIB": XWPE_LIB_DIR}
     extra.update(env_extra or {})
-    return extra
+    return gui_owner.answer_silence_seam(extra)
 
 
 # The variables of an environment that decide its locale: LC_ALL, LANG,
@@ -884,6 +884,36 @@ def wait_settled_screen(session, needle, tmo=12):
                  what="%r on the screen" % needle)
 
 
+WAITING_QUESTION ="a question waits for you"
+
+
+def open_the_waiting_question(session, tmo=6):
+    """Open the assistant's question that waits for a user who typed on.
+
+    A question of the assistant opens by itself only when no key was pressed
+    since the request or the answer before it.  A row that pressed keys while
+    the run worked waits for its line on the screen, then presses the opening
+    key (Alt-A O).  A row that calls it says a question waits: when none
+    does, it raises, with the screen, and presses nothing.
+    """
+    def line_is_up():
+        shown = "\n".join(session.display(drain=0.2))
+        return WAITING_QUESTION in shown or "to answer" in shown
+
+    if not wait_until(session, line_is_up, tmo, what="the line of a waiting question"):
+        raise AssertionError("no question waits for the user:\n" + "\n".join(session.display(drain=0)))
+    session.key(ALT.AI)
+    session.key("o", delay=0.8)
+
+
+def arm_the_open_question(session):
+    """Press the arming key of a question that opened while the user typed.
+
+    Harmless on a question that is armed: the box ignores Alt-A and its letter."""
+    session.key(ALT.AI)
+    session.key("o", delay=0.8)
+
+
 def wait_trace(session, path, needle, tmo=12, count=1):
     """True once the editor's trace at @path holds @needle @count times,
     False when @tmo seconds (stretched by the wait scale) run out.
@@ -919,6 +949,21 @@ def wait_box_keys(session, path, line, tmo=60, count=1):
     if not wait_trace(session, path, line, tmo, count):
         raise AssertionError("%r never came %d time(s):\n%s"
                              % (line, count, trace_tail_lines(gui_owner.trace_text(path))))
+    wait_question_readable(session, path, tmo)
+
+
+def wait_question_readable(session, path, tmo=60):
+    """Wait until the question the trace at @path last settled has been quiet
+    for the full second after which a plain key answers it (the editor's own
+    line, not a clock: a busy machine counts no silence).  Nothing is waited
+    for when the trace has no question that settled."""
+    def readable():
+        text = gui_owner.trace_text(path)
+        at = text.rfind(gui_owner.QUESTION_SETTLED)
+        return at < 0 or gui_owner.QUESTION_QUIET in text[at:]
+    if not wait_until(session, readable, tmo, what="the question to be quiet for a second"):
+        raise AssertionError("the question never counted its second:\n%s"
+                             % trace_tail_lines(gui_owner.trace_text(path)))
 
 
 # The lines of the trace a failed wait shows, and the longest folder name

@@ -403,6 +403,7 @@ class EditSession:
                      "XWPE_UI_TRACE": self.trace_path,
                      "XWPE_TEST_DUMP_FD": str(dump_w)}
         extra_env.update(env_extra or {})
+        extra_env = gui_owner.answer_silence_seam(extra_env)
         start = time.monotonic()
         self.owned = gui_owner.Terminal.start(
             gui_owner.current(), binary or WPE_BIN,

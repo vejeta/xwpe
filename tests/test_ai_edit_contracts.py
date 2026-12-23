@@ -47,6 +47,10 @@ def _run_edit_once(tmp_path, reply, decision):
     with WpeSession(str(tmp_path), ORIG, env_extra=_env(tmp_path, reply), filename="t.c") as s:
         _start_edit(s)
         assert wait_screen(s, BOX), "no review box"
+        if decision == "\r":
+            # A review that opened by itself takes no Enter until another key was
+            # pressed in it (a held Enter cannot be told from a new one).
+            s.key("\033[6~", delay=0.4)
         s.key(decision, delay=0.7)
         # the review ends when it says what it did, which on a loaded machine
         # is not immediate
@@ -115,7 +119,7 @@ def test_review_box_ignores_unrelated_keys_altg_and_mouse(tmp_path):
         s.key("\033[<0;20;10M", delay=0.2)
         s.key("\033[<0;20;10m", delay=0.5)
         assert BOX in "\n".join(s.display()), "box closed after mouse click"
-        s.key("q", delay=0.7)
+        s.key("\033", delay=0.7)     # the typed "x" made the box unarmed: Esc refuses it
         s._drain(0.5)
         s.save()
         assert s.text() == ORIG, "ignored keys must not change the file"
@@ -123,6 +127,15 @@ def test_review_box_ignores_unrelated_keys_altg_and_mouse(tmp_path):
 
 def _without_count(screen):
     """The screen with the box's count of lines not shown made one word: paging shows lines, so it falls."""
+    # The key row says "Enter after a page or arrow key" until a key that moves was
+    # pressed, and its frame fill changes with the note.  The row is compared
+    # as its words from the count to Esc, which the note and the fill are not part of.
+    rows = []
+    for line in screen.split("\n"):
+        if "not shown" in line:
+            line = re.search(r"\d+ lines? not shown.*?Esc", line).group(0)
+        rows.append(line)
+    screen = "\n".join(rows)
     return re.sub(r"\d+ lines? not shown", "N lines not shown", screen)
 
 

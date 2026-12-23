@@ -108,6 +108,12 @@ def test_the_assistant_line_goes_when_the_reply_lands(tmp_path):
         s.send(list("do it"))
         s.send([ENTER])
         s.send(["Q"])
+        # The refused letter was typing: the review waits for his key, and says so.
+        gui_owner.wait_for(
+            lambda: any("Alt-A O" in r for r in s.display()),
+            "the line of a question that waits", 20, poll=0.2,
+            state_fn=lambda: "\n".join(s.display()))
+        s.send([alt("a"), "o"])
         # The reply paints with no key sent; the owner's wait reads it.
         gui_owner.wait_for(
             lambda: any("Proposed change" in r for r in s.display()),

@@ -233,6 +233,9 @@ def test_v33b_write_box_enter_waits_for_the_diff(tmp_path):
     seen = {}
 
     def steps(s):
+        # A question that opened by itself takes no Enter until a key that moves in it was
+        # pressed; after one, the Enter is the box's to refuse while the diff is not all shown.
+        s.key("\033[6~", delay=0.5)
         s.key("\r", delay=1.0)
         seen["early"] = callers._btrace(tmp_path)
         seen["disk"] = (tmp_path / "t.c").read_text()

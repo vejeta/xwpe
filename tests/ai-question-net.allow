@@ -1,0 +1,9 @@
+# Functions of the assistant's files that read a key as a question and are not
+# behind the net of tests/check-ai-question-net.sh, with the reason.
+#
+#   file function reason
+#
+# A line that matches nothing is stale and fails.
+we_ai_ui.c e_ai_pick a list picker the user opened with his own key (models, scopes)
+we_ai_ui.c ai_mp_run the model picker, a button the user pressed
+we_ai_ui.c wpe_ai_question_key the net itself reads the key it guards

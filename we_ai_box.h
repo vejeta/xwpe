@@ -94,4 +94,22 @@ int wpe_ai_box_ask(struct FNST *f, WpeBoxRows *rows, const char *title, const Wp
 /* The width, in columns, a box lays its rows out at on this screen (the widest it will be). */
 int wpe_ai_box_wrap_width(void);
 
+/* ---- a question of the assistant opens only for a user who waits for it ---------------------------
+   Every opener of a question calls wpe_ai_question_opens (nothing may open one without it: the check
+   check-ai-question-net.sh names an opener that does not); a question that opens for a user who typed
+   on since his last act is unarmed, and reads its keys through wpe_ai_question_key until the arming
+   key comes.  Esc is a no at any time. */
+struct WpeAsk;
+int wpe_ai_question_opens(struct FNST *f);       /* 1: armed; 0: unarmed (the pane says which key arms it) */
+int wpe_ai_question_key(struct WpeAsk *ask);     /* the key that answers: wpe_paint_ask_key behind the net */
+int wpe_ai_question_armed(void);                 /* does the open question take answers now? */
+void wpe_ai_question_settled(const struct WpeAsk *ask); /* the question was shown and what was typed before it dropped: text typed unarms it */
+int wpe_ai_question_may_answer(int c);           /* may this answer key answer now (a full second with no key)? says "Press y again" if not */
+int wpe_ai_question_repeat_key(void);           /* the key said to be pressed again in a second, or 0 */
+#define WPE_AI_QUESTION_NOTE (-2)                /* wpe_ai_question_key: a box has a note to draw on its key row */
+void wpe_ai_question_acted(void);                /* the user confirmed a dialog of the assistant's: the next question follows it */
+void wpe_ai_question_not_mine(int c);          /* the owner ignored a key: the user is typing, the question is unarmed */
+int wpe_ai_question_enter_ok(void);             /* does Enter answer it (not while it waits for another key)? */
+int wpe_ai_question_opens_by_key(struct FNST *f);   /* a question the user's own key opens: armed, Enter answers */
+
 #endif

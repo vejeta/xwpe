@@ -194,6 +194,7 @@ typedef enum {
  X(AI_SETTINGS, "AI settings", "Open the assistant's settings") \
  X(AI_KEEP_WAITING, "Keep waiting", "While the assistant's notice stands, wait on for the model") \
  X(AI_RETRY_SHORTER, "Retry with less context", "While the assistant's notice stands, send the turn again folded shorter") \
+ X(AI_OPEN_QUESTION, "Open the question", "While a question of the assistant waits for you, open it") \
  X(CLOSE_LIST, "Close list", "Close the file manager's list window") \
  X(CURSOR_UP, "Cursor up", "Move the cursor up one line") \
  X(CURSOR_DOWN, "Cursor down", "Move the cursor down one line") \

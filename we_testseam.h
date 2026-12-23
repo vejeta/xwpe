@@ -121,6 +121,7 @@
  X(AI_WRITE_BOX_NO_ROWS, "ai-write-box-no-rows", 0, WPE_SEAM_ALWAYS, "the rows of a write box cannot be made, as when memory runs out (we_ai_ui.c)") \
  X(AI_DIFF_ROW_LOST, "ai-diff-row-lost", 0, WPE_SEAM_ALWAYS, "the first row of a write box's diff is lost (we_ai_ui.c)") \
  X(AI_DIFF_NO_SEGMENTS, "ai-diff-no-segments", 0, WPE_SEAM_ALWAYS, "the diff of a write box comes back empty although the texts differ (we_ai_ui.c)") \
+ X(AI_ANSWER_QUIET, "ai-answer-quiet", 0, WPE_SEAM_ALWAYS, "a question of the assistant takes a plain key after N-1 ticks of silence instead of ten, so a row that is not about the second answers at once (we_ai_ui.c)") \
  X(AI_WRITE_BOX_NOT_DRAWN, "ai-write-box-not-drawn", 0, WPE_SEAM_ALWAYS, "a write box cannot be drawn, as when its window cannot be made (we_ai_ui.c)") \
  X(AI_SWAP_AFTER_LOOK, "ai-swap-after-look", 0, WPE_SEAM_ALWAYS, "a link replaces the folder between the look and the judge (we_ai_ui.c)") \
  X(AI_READ_SWAP_AFTER_GATE, "ai-read-swap-after-gate", 0, WPE_SEAM_ALWAYS, "a link replaces the file after a read was judged and before it is made (we_ai_ui.c)") \

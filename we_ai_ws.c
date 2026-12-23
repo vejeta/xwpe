@@ -11384,14 +11384,30 @@ static void ws_ask_settle(FENSTER *f, WpeAsk *ask)
  *
  * PgUp, PgDn and the arrows browse the pane, so the user can read every
  * sentence at the moment of the decision; the answer keys come back upper case.
- * Only a key pressed after the question was shown is read.
+ * Only a key pressed after the question was shown is read.  The question is
+ * opened once, where it is asked (wpe_ai_question_opens): a key that means
+ * nothing to it makes it unarmed for good, so this reads on without opening it anew.
  */
 static int ws_review_key(FENSTER *f, WpeAsk *ask)
 {
- for (;;) {
-  int raw = wpe_paint_ask_key(ask);
+ for (;;) {  int raw = wpe_ai_question_key(ask);
   if (!wpe_ai_pane_browse_key(f, raw)) return e_toupper(raw);
  }
+}
+
+/**
+ * ws_review_answer_waits - Is this key one of the review's answers that waits for a second of silence?
+ * @k: the key, upper case.
+ *
+ * Every answer of the review keeps, reverts, commits or goes file by file:
+ * each waits, so a held key or a double press never decides it unread.  Esc
+ * leaves the files as they are and never waits; any other key is no answer
+ * (it unarms the review, as typing does).
+ */
+static int ws_review_answer_waits(int k)
+{
+ return k == 'A' || k == 'R' || k == 'F' || k == 'C' || k == 'Y' || k == 'N' ||
+        k == 13 || k == '\r' || k == '\n';
 }
 
 /**
@@ -11496,6 +11512,7 @@ static int ws_read_kept_file_key(FENSTER *f)
  WpeAsk ask = WPE_ASK("review-kept-file");
 
  ws_ask_settle(f, &ask);
+ wpe_ai_question_opens(f);
  return ws_review_key(f, &ask);
 }
 
@@ -11525,8 +11542,11 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
                 ws_path_under_root(c[i].path, ck_dir));
   e_d_p_message(line, f, 0);
   ws_ask_settle(f, &ask);
+  wpe_ai_question_opens(f);
   for (;;) {
    int kk = ws_review_key(f, &ask);
+   if (ws_review_answer_waits(kk) && !wpe_ai_question_may_answer(kk))
+    continue;                       /* inside the second: "Press y again", still armed */
    if (kk == 'Y' || kk == 13 || kk == '\r' || kk == '\n') { kept++; break; }
    if (kk == 'N') {
     if (ws_revert_one_file(f, c[i].path, c[i].kind) != 0) bad++;
@@ -11535,6 +11555,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
    /* Esc backs out of the question the way it backs out of the review: the
       files stay as the run wrote them, and no further file is asked about. */
    if (kk == WPE_ESC) { left = ws_files_left(c, n, i, seen, ns); break; }
+   wpe_ai_question_not_mine(kk);
   }
   if (left) break;
  }
@@ -11570,6 +11591,7 @@ static int ws_review_commit(FENSTER *f, ws_change *c, int n)
   e_d_p_message("[AI] not committed: the message is empty", f, 0);
   return WS_REVIEW_AGAIN;
  }
+ wpe_ai_question_acted();      /* the message he confirmed is his act: what the commit asks next opens for him */
  return ws_commit_changeset(f, c, n, ws_commit_msg) == WS_COMMIT_MADE ? WS_REVIEW_DONE : WS_REVIEW_AGAIN;
 }
 
@@ -11584,8 +11606,11 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
  *kept = 0;
  ws_ask_settle(f, &ask);
  wpe_ai_trace("changeset review settled");   /* a key typed after this line is read as the answer */
+ wpe_ai_question_opens(f);
  for (;;) {
   int k = ws_review_key(f, &ask);
+  if (ws_review_answer_waits(k) && !wpe_ai_question_may_answer(k))
+   continue;                        /* inside the second: "Press y again", still armed */
   if (k == 'A' || k == WPE_ESC || k == 13 || k == '\r' || k == '\n') {
    *kept = n;
    e_d_p_message("[AI] changes kept", f, 0);
@@ -11613,6 +11638,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
    *kept = n;
    return WS_REVIEW_DONE;
   }
+  wpe_ai_question_not_mine(k);
  }
 }
 

@@ -106,8 +106,10 @@ def test_reply_behind_task_prompt_waits_for_it(tmp_path):
         assert _on_screen(s, "add a comment"), \
             "the typed task did not reach the prompt:\n" + _screen(s)
 
-        # Close the prompt: the review opens as if the reply had just landed.
+        # Close the prompt: keys were typed since the request, so the review
+        # waits; the opening key brings it, as if the reply had just landed.
         s.key("\033", delay=0.8)
+        s.key(ALT.AI); s.key("o", delay=0.8)
         assert wait_screen(s, BOX, 5), \
             "the review did not open once the prompt closed:\n" + _screen(s)
         assert not _on_screen(s, PROMPT), "the prompt is still up:\n" + _screen(s)
@@ -142,8 +144,10 @@ def test_reply_behind_file_manager_waits_for_it(tmp_path):
         assert "edit reply held" in _trace(trace), \
             "the reply was not held behind the file manager:\n" + _trace(trace)
 
-        # Close the file manager: the review opens on its own.
+        # Close the file manager: keys were pressed since the request, so the
+        # review waits for the opening key.
         s.key("\033", delay=0.8)
+        s.key(ALT.AI); s.key("o", delay=0.8)
         assert wait_screen(s, BOX, 5), \
             "the review did not open once the file manager closed:\n" + _screen(s)
 
@@ -177,9 +181,10 @@ def test_escape_after_deferral_applies_nothing(tmp_path):
         assert "edit reply held" in _trace(trace), \
             "the reply was not held behind the prompt:\n" + _trace(trace)
 
-        # Esc closes the prompt; the deferred review opens; Esc ends it with
-        # nothing applied.
+        # Esc closes the prompt; the opening key brings the deferred review;
+        # Esc ends it with nothing applied.
         s.key("\033", delay=0.8)
+        s.key(ALT.AI); s.key("o", delay=0.8)
         assert wait_screen(s, BOX, 5), \
             "the review did not open once the prompt closed:\n" + _screen(s)
         s.key("\033", delay=0.9)

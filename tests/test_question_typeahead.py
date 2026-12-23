@@ -184,6 +184,14 @@ class Held:
         """Type after the question is shown: an answer, not type-ahead."""
         os.write(self.s.master_fd, text.encode("utf-8"))
 
+    def arm(self):
+        """Press the key that arms a question that opened while text was typed
+        (Alt-A, then O): the text dropped as it opened made it unarmed."""
+        self.press("\033a")
+        self.press("o")
+        self.wait(lambda: "question armed" in self.ai(),
+                  "the question to say it takes answers")
+
     def shows(self, text):
         """Wait until the screen shows @text."""
         self.wait(lambda: text in self.screen(), "the screen to show %r" % text)
@@ -257,6 +265,7 @@ def test_the_answer_after_the_gap_is_taken_and_the_ignored_keys_are_said(tmp_pat
         shown = h.screen()
         for row in IGNORED_KEYS + (KEYS_FIRST_ROW,):
             assert row in shown, "the review does not say %r:\n%s" % (row, shown)
+        h.arm()                     # the text typed as it opened made it unarmed
         h.press("a")
         h.wait(lambda: "changeset keep all" in h.ai(), "the keep to be traced")
         assert h.made()
@@ -307,6 +316,7 @@ def test_a_y_typed_before_a_command_approval_does_not_allow_it(tmp_path):
                         "the dump to say the approval waits")
         assert not h.made("ran.txt"), "the typed y allowed the command"
         assert "ask approve dropped=1" in h.ui(), h.ui()
+        h.arm()                     # the y typed as it opened made it unarmed
         h.press("y")
         h.wait(lambda: h.made("ran.txt"), "the allowed command to run")
 
@@ -329,6 +339,7 @@ def test_a_y_typed_before_a_command_approval_box_does_not_allow_it(tmp_path):
                "the box to drop the typed y")
         h.wait(lambda: "Allow this command?" in h.screen(), "the box on the screen")
         assert not h.made("ran.txt"), "the typed y allowed the command"
+        h.arm()                     # the y typed as it opened made it unarmed
         h.press("y")
         h.wait(lambda: h.made("ran.txt"), "the allowed command to run")
 
@@ -344,6 +355,7 @@ def test_a_y_typed_before_a_write_approval_does_not_allow_it(tmp_path):
                         "the dump to say the write box waits")
         assert not h.made("w.txt"), "the typed y allowed the write"
         assert "ask diff-box dropped=1" in h.ui(), h.ui()
+        h.arm()                     # the y typed as it opened made it unarmed
         h.press("y")
         h.wait(lambda: h.made("w.txt"), "the allowed write to land")
 
@@ -375,6 +387,7 @@ def test_a_paste_in_the_gap_is_not_an_answer_and_is_said(tmp_path):
         for row in IGNORED_PASTE:
             assert row in shown, "no paste line %r:\n%s" % (row, shown)
         assert "pasted=1" in h.ui(), h.ui()
+        h.arm()                     # the pasted text made it unarmed
         h.press("a")
         h.wait(lambda: "changeset keep all" in h.ai(), "the keep to be traced")
         h.press("ok")
@@ -458,11 +471,17 @@ def test_scrolling_the_write_box_says_the_ignored_keys_once(tmp_path):
         h.type_ahead("qq")
         h.release()
         h.question("diff-box")
+        settled = h.ui().count("ask diff-box dropped=")
+        h.arm()                     # the text typed as it opened made it unarmed
         h.press(PGDN)
+        # The armed box settles once more after its first key, so that nothing
+        # typed before it is in front of the answer: the next keys wait for it.
+        h.wait(lambda: h.ui().count("ask diff-box dropped=") > settled,
+               "the armed box to settle again")
         h.press(PGDN)
         h.press("y")
         h.wait(lambda: h.made("w.txt"), "the allowed write to land")
-        assert h.ui().count("ask diff-box dropped=") == 1, h.ui()
+        assert h.ui().count("ask diff-box dropped=") == 2, h.ui()
         assert h.screen().count(IGNORED_KEYS[0]) <= 1, h.screen()
 
 

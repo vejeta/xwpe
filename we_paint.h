@@ -17,6 +17,8 @@
 #ifndef WE_PAINT_H
 #define WE_PAINT_H
 
+#include <stdint.h>
+
 /* Distinct paints kept while a box is up; one more is refused, and the
    status row names it once the editor is back. */
 #define WPE_PAINT_DEFER_MAX   16
@@ -186,12 +188,14 @@ typedef struct WpeAsk
  int pasted;           /* pasted text it ignored */
  int series;           /* one of a series the user answers on purpose: it
                           keeps what was typed before it (WPE_ASK_SERIES) */
+ int dropped_text;     /* the text keys among what it ignored */
+ int dropped_key;      /* the last of them */
 } WpeAsk;
-#define WPE_ASK(what) { (what), 0, 0, 0, 0 }
+#define WPE_ASK(what) { (what), 0, 0, 0, 0, 0, 0 }
 /* The box of a series the user answers on purpose, as a field is typed in:
    each "Replace this occurrence?" of a Find/Replace.  The keys typed ahead
    are the answers to the boxes that follow, so none is dropped. */
-#define WPE_ASK_SERIES(what) { (what), 0, 0, 0, 1 }
+#define WPE_ASK_SERIES(what) { (what), 0, 0, 0, 1, 0, 0 }
 
 void wpe_paint_desk_set(const WpePaintDesk *desk);
 
@@ -265,20 +269,31 @@ int  wpe_paint_desk_work_waits(void);
    notice starts again.  Nothing is noted for 0, WPE_RESIZE or
    WPE_TOP_CHANGED. */
 void wpe_paint_key_read(int c);
+/* How many keys and mouse buttons the user pressed in all: note it at an act,
+   ask later whether it moved.  Not a clock. */
+unsigned long wpe_paint_user_events(void);
 /* Silence is counted in ticks by a timer that runs while a question waits for
    a key: WPE_PAINT_QUIET_TICKS ticks of WPE_PAINT_QUIET_TICK_MS is one second,
    longer than the pause before a held key repeats and shorter than anybody
-   takes to read a question.  Every press starts the count again.  A tick is
-   owed once to a process that was stopped, so a busy editor is never taken
-   for a user who waited. */
+   takes to read a question.  A tick is owed once to a process that was stopped,
+   so a busy editor is never taken for a user who waited. */
 #define WPE_PAINT_QUIET_TICK_MS 100
 #define WPE_PAINT_QUIET_TICKS   10
-/* Does the key just read repeat the thing the user did before it (the same
-   key, with less than a second of a question's waiting between)? */
-int wpe_paint_key_repeats(void);
-/* Did the key just read come after a full second in which no key of any kind
-   was read while a question waited? */
+/* Did the key just read come after a full second of the open question with no
+   key at all (counted from when it waits, after it is drawn)? */
 int wpe_paint_key_after_silence(void);
+/* How many ticks of silence a question waits for (WPE_PAINT_QUIET_TICKS unless a test asks less). */
+void wpe_paint_quiet_need(int ticks);
+/* Be told, once, each time a waiting question counts its full second of silence. */
+void wpe_paint_quiet_hook(void (*fn)(void));
+/* How many text keys the question dropped as it opened (typed before it was shown). */
+struct WpeAsk;
+int wpe_paint_ask_dropped_text(const struct WpeAsk *ask);
+/* The last of them, as a key. */
+int wpe_paint_ask_dropped_key(const struct WpeAsk *ask);
+/* How many text keys are waiting to be read right now (typed before a question
+   is drawn); they stay queued, a question's first read drops them. */
+int wpe_paint_keys_waiting_text(void);
 /* A paste ended with no key for the reader: ask the loop round once when
    work is kept.  Returns WPE_TOP_CHANGED or 0. */
 int  wpe_paint_paste_ended(void);

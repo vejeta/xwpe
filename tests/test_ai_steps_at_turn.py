@@ -11,14 +11,18 @@ a task go through the same function).
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_steps_at_turn.py
 """
+import os
+
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import ALT, WpeSession, wait_screen, wait_trace
+from wpe_driver import (ALT, WpeSession, WAIT_SCALE, typed_bytes, wait_screen,
+                        wait_trace, wait_until)
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
 NEW = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 55;\n"
-MOCK_DELAY_MS = 3000            # on a machine at scale 1; the owner stretches it
+MOCK_DELAY_BASE_S = 3
+MOCK_DELAY_MS = MOCK_DELAY_BASE_S * 1000     # the owner stretches it
 BOX = "Proposed change"
 PROMPT = "AI agent task"
 ESC = "\033"
@@ -95,19 +99,23 @@ def test_a_reply_opens_its_box_at_the_turn(tmp_path):
 
 # @scenario SC-ai-turn-02
 def test_a_key_typed_before_the_turn_is_not_the_boxs_answer(tmp_path):
-    """The reply is kept behind the task prompt; Esc (closes the prompt) and
-    "y" arrive in one write: "y" is typed into the window and the box is still
-    unanswered, so nothing was applied."""
+    """The reply is kept behind the task prompt; Return (closes the prompt) and
+    "y" arrive in one write: "y" is typed into the window, the review does not
+    open by itself (the user pressed keys since his request), nothing is
+    applied, and the opening key brings the review whole."""
     ai_trace, ui_trace = tmp_path / "ai.trace", tmp_path / "ui.trace"
     with WpeSession(str(tmp_path), ORIG, env_extra=_env(ai_trace, ui_trace, MOCK_DELAY_MS),
                     filename="t.c") as s:
         _start_edit(s, ai_trace)
         _open_prompt_and_outlive_the_reply(s, ai_trace)
         s.burst(RETURN, "y")
-        assert wait_screen(s, BOX, 8), _screen(s)
+        assert wait_trace(s, ai_trace, "question waits for the user", 8), _read(ai_trace)
+        assert BOX not in _screen(s), _screen(s)
         assert "edit applied" not in _read(ai_trace), _read(ai_trace)
-        s.key(ESC)
         assert "y" in _screen(s), _screen(s)
+        _open_the_question(s)
+        assert wait_screen(s, BOX, 8), _screen(s)
+        s.key(ESC)
 
 
 # @scenario SC-ai-turn-03
@@ -138,3 +146,131 @@ def test_a_window_closed_before_the_turn_gets_no_box(tmp_path):
         assert BOX not in "\n".join(s.display(drain=1.5)), _screen(s)
         assert s.alive(), "the editor ended"
         assert "edit applied" not in _read(ai_trace), _read(ai_trace)
+
+
+# ---- a question opens by itself only for a user who is waiting for it ----
+#
+# The user sends a request, then goes on typing in the text while the
+# assistant works.  Whatever he types, a "y", an Enter, an "a", is for the
+# text: no question opens, nothing is approved, the pane says which key opens
+# it, and that key is never the answer.
+
+KEY_GAP_S = 0.3                 # one key every 300 ms
+OPEN_QUESTION = "o"             # Alt-A O
+WAITS = "a question waits for you"
+APPROVE = "APPROVE?"
+ASK_REPLY_DELAY_MS = 2000
+
+
+def _ask_env(tmp_path, reply, delay_ms=ASK_REPLY_DELAY_MS):
+    env = _env(tmp_path / "ai.trace", tmp_path / "ui.trace", delay_ms)
+    env["XWPE_AI_MOCK_REPLY"] = reply
+    env["XWPE_AI_POLICY"] = "ask"
+    return env
+
+
+def _type_on(s, keys):
+    """One key every KEY_GAP_S, whatever the wait scale."""
+    for ch in keys:
+        os.write(s.input_fd, typed_bytes(ch, s.typing_codec))
+        s._read_for(KEY_GAP_S, KEY_GAP_S * 10)
+
+
+def _start_agent(s, task):
+    s.key(ALT.AI)
+    s.key("g")
+    s.key(task)
+    s.key(RETURN, delay=0.5)
+
+
+def _open_the_question(s):
+    s.key(ALT.AI)
+    s.key(OPEN_QUESTION)
+
+
+@pytest.mark.parametrize("probe", ["y", "a", RETURN])
+# @scenario SC-ai-turn-06
+def test_a_key_typed_for_the_text_does_not_approve_a_command(tmp_path, probe):
+    """The agent asks to run a command while the user types on one key every
+    300 ms: the command does not run, every letter is in the text, the pane
+    says a question waits and which key opens it."""
+    marker = tmp_path / "PWNED"
+    env = _ask_env(tmp_path, "TOOL run_command touch %s" % marker)
+    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+        _start_agent(s, "touch it")
+        _type_on(s, "bc" + probe + "defghijklmn")
+        assert not marker.exists(), "the command ran on a key typed for the text"
+        assert APPROVE not in _screen(s) or "to answer" in _screen(s), _screen(s)
+        assert wait_screen(s, WAITS) or "to answer" in _screen(s), \
+            "no waiting line:\n%s" % _screen(s)
+        assert "bc" in _screen(s) and "defghijklmn" in _screen(s), _screen(s)
+
+
+# @scenario SC-ai-turn-07
+def test_the_opening_key_opens_the_question_and_n_refuses(tmp_path):
+    """After the waiting line, the opening key opens the whole question and is
+    not its answer; n refuses and the command never runs."""
+    marker = tmp_path / "PWNED"
+    env = _ask_env(tmp_path, "TOOL run_command touch %s" % marker)
+    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+        _start_agent(s, "touch it")
+        _type_on(s, "bcdefghijkl")
+        assert wait_screen(s, WAITS), _screen(s)
+        _open_the_question(s)
+        assert wait_screen(s, APPROVE), "the question did not open:\n%s" % _screen(s)
+        assert not marker.exists()
+        s.key("n", delay=1.0)
+        assert not marker.exists(), "n did not refuse"
+
+
+# @scenario SC-ai-turn-08
+def test_the_opening_key_opens_the_question_and_y_runs_it(tmp_path):
+    marker = tmp_path / "PWNED"
+    env = _ask_env(tmp_path, "TOOL run_command touch %s@@TURN@@DONE done" % marker)
+    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+        _start_agent(s, "touch it")
+        _type_on(s, "bcdefghijkl")
+        assert wait_screen(s, WAITS), _screen(s)
+        _open_the_question(s)
+        assert wait_screen(s, APPROVE), _screen(s)
+        s.key("y", delay=1.0)
+        assert wait_until(s, marker.exists, what="the approved command to run")
+
+
+# @scenario SC-ai-turn-09
+def test_a_key_typed_for_the_text_does_not_approve_a_write(tmp_path):
+    """The same for write_file: the file is not made."""
+    target = tmp_path / "out.txt"
+    env = _ask_env(tmp_path, "TOOL write_file out.txt\nhello\n@@END")
+    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+        _start_agent(s, "write it")
+        _type_on(s, "bcydefghijklmn")
+        assert not target.exists(), "the file was written on a key typed for the text"
+        assert wait_screen(s, WAITS) or "to answer" in _screen(s), _screen(s)
+        _open_the_question(s)
+        assert wait_screen(s, "Write out.txt"), _screen(s)
+        s.key("y", delay=1.0)
+        assert wait_until(s, target.exists, what="the approved write")
+
+
+# @scenario SC-ai-turn-10
+def test_an_edit_review_is_not_applied_by_keys_typed_in_another_window(tmp_path):
+    """The user opens the File Manager after sending an Edit and types in its
+    name field: the review does not open and nothing is applied; the opening
+    key brings the review whole, and y applies it once."""
+    ai_trace, ui_trace = tmp_path / "ai.trace", tmp_path / "ui.trace"
+    env = _env(ai_trace, ui_trace, ASK_REPLY_DELAY_MS)
+    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+        _start_edit(s, ai_trace)
+        s.key("\033OR", delay=0.5)           # the File Manager: his own act
+        _type_on(s, "ayq" + "wxyz")
+        assert wait_trace(s, ai_trace, "edit reply held", 20), _read(ai_trace)
+        s.key(ESC)                           # the File Manager closes: the turn comes
+        assert wait_trace(s, ai_trace, "question waits for the user", 20), _read(ai_trace)
+        assert "edit applied" not in _read(ai_trace), _read(ai_trace)
+        assert BOX not in _screen(s), _screen(s)
+        _open_the_question(s)
+        assert wait_screen(s, BOX, 10), _screen(s)
+        s.key("y", delay=1.0)
+        assert wait_trace(s, ai_trace, "edit applied", 10), _read(ai_trace)
+        assert _read(ai_trace).count("edit applied") == 1

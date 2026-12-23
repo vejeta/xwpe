@@ -19,7 +19,8 @@ import time
 import textwrap
 from build_config import requires
 import gui_owner
-from wpe_driver import WpeSession, ALT,wait_screen, wait_until, pane_frame_drawn, pane_rows, pane_logical_lines
+from wpe_driver import (WpeSession, ALT, wait_screen, wait_until, pane_frame_drawn, pane_rows,
+                        pane_logical_lines, arm_the_open_question)
 
 
 def _pane_says(session, phrase):
@@ -386,7 +387,10 @@ def test_host_deadline_under_permission_modal_waits_for_the_answer(tmp_path):
             "the turn ended while the box was up:\n" + mid
         assert "host permission" not in mid, "the box was answered by itself:\n" + mid
         assert not record.exists(), "the engine got an answer nobody gave"
-        # The box still reads its key, and the answer ends the turn once.
+        # The box still reads its key, and the answer ends the turn once.  It
+        # opened after keys were pressed (the interrupt), so it is unarmed: the
+        # arming key first, then the answer.
+        arm_the_open_question(s)
         s.key("y", delay=0.8)
         assert wait_until(s, lambda: _pane_says(s, "session ended"), TOOL_TIMEOUT_S + 6,
                           what="the session-ended line in the pane"), \

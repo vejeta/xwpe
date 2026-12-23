@@ -322,6 +322,62 @@ def test_first_need_asks_once_and_the_answer_is_remembered(tmp_path):
         srv.server_close()
 
 
+@pytest.mark.parametrize("probe", ["y", "\r"])
+# @scenario SC-ai-turn-17
+def test_first_web_search_is_not_enabled_by_a_key_typed_before_the_notice(tmp_path, probe):
+    """The chat's first-use notice opens inside the reply's callback.  A user
+    who typed on while the reply came gets the notice unarmed: a typed y or
+    Enter enables nothing, no search runs, and Esc is the no."""
+    requests = []
+    srv, port = _web_server(requests)
+    reply = "TOOL web_search xwpe editor@@TURN@@ANSWER AFTER NOTICE"
+    try:
+        _seed_xwperc(tmp_path, ["AISearchURL : " + _search_url(port)])
+        env = _mock_env(tmp_path, reply, policy="auto",
+                        **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 1500))
+        with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+            s.key(ALT.AI); s.key("a", delay=0.6)
+            _ask(s, "what is new?", delay=0.3)
+            s.key("bc", delay=0.3)                  # he types on while the reply comes
+            assert _seen_within(s, NOTICE_FIRST, TURN_POLL_S), _screen(s)
+            s.key(probe, delay=0.8)
+            assert "AIWeb" not in _xwperc(tmp_path), "a typed key enabled the web:\n" + _xwperc(tmp_path)
+            assert requests == [], "a search ran after a typed key: %r" % requests
+            assert "chat web access enabled" not in _trace(tmp_path), _trace(tmp_path)
+            s.key(ESC, delay=0.8)
+            assert _traced_within(s, tmp_path, "chat done", TURN_IDLE_S), _trace(tmp_path)
+            assert "web access not enabled" in _trace(tmp_path), _trace(tmp_path)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@pytest.mark.parametrize("probe", ["y", "\r"])
+# @scenario SC-ai-turn-21
+def test_a_chat_read_outside_the_folder_is_not_allowed_by_a_typed_key(tmp_path, probe):
+    """The chat's read of a file outside the folder opens its question in the
+    reply's callback.  A user who typed on while the reply came gets it
+    unarmed: a typed y or Enter allows nothing, the file is not read."""
+    outside = tmp_path / "out"; outside.mkdir()
+    (outside / "secret.txt").write_text("hidden-word\n")
+    work = tmp_path / "ws"; work.mkdir()
+    reply = "TOOL read_file %s/secret.txt@@TURN@@ANSWER AFTER READ" % outside
+    env = _mock_env(tmp_path, reply, policy="auto",
+                    **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 1500))
+    with WpeSession(str(work), SEED, env_extra=env) as s:
+        s.key(ALT.AI); s.key("a", delay=0.6)
+        _ask(s, "read it", delay=0.3)
+        s.key("bc", delay=0.3)
+        assert _seen_within(s, "Allow this read?", TURN_POLL_S), _trace(tmp_path) + _screen(s)
+        assert "Alt-A O to answer" in _screen(s), "the question did not open unarmed:\n" + _screen(s)
+        s.key(probe, delay=0.8)
+        assert "Allow this read?" in _screen(s), "a typed key answered the question:\n" + _screen(s)
+        assert "hidden-word" not in "\n".join(s.display()), "a typed key let the chat read outside"
+        assert "hidden-word" not in _trace(tmp_path), _trace(tmp_path)
+        s.key(ESC, delay=0.8)
+        assert _traced_within(s, tmp_path, "chat done", TURN_IDLE_S), _trace(tmp_path)
+
+
 # @scenario SC-ai-chat-54
 def test_each_web_call_is_gated_by_the_dial(tmp_path):
     """THEN the pane asks "APPROVE?  <query>" with the query shown in full,

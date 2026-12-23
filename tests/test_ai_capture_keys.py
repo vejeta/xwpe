@@ -12,7 +12,7 @@ import pathlib
 
 import pytest
 from host_tools import needs
-from wpe_driver import wait_until
+from wpe_driver import wait_until, arm_the_open_question
 from build_config import requires
 from test_ai_changeset import _trace_text
 from test_ai_contain_round13 import _hooks, _show, _head
@@ -130,6 +130,7 @@ def test_k3_a_question_after_the_hooks_drops_the_kept_keys_and_says_so(tmp_path)
             _trace_text(trace)[-400:]
         s._drain(0.8)
         seen["screen"] = "\n".join(r.rstrip() for r in s.display(drain=0))
+        arm_the_open_question(s)          # the text he typed ahead made it wait for his key
         s.key("w", delay=1.0)
         _end_of_commit(s, trace)
         seen["screen"] = " ".join(r.strip(" x│") for r in s.display(drain=0.6))
@@ -172,6 +173,7 @@ def test_k3_a_shift_tab_kept_for_a_question_is_counted_among_the_keys_it_drops(t
         assert wait_until(s, lambda: "box review-hook-apply settled" in _trace_text(trace), 60, what="the question"), \
             _trace_text(trace)[-400:]
         s._drain(0.8)
+        arm_the_open_question(s)          # the keys he typed ahead count as typing: it waits for his key
         s.key("w", delay=1.0)
         _end_of_commit(s, trace)
 
