@@ -175,6 +175,41 @@ def test_path_entries_that_lead_to_one_folder_run_what_the_shell_finds(tmp_path,
 
 
 # @scenario SC-ai-contain-path-spelling-kernel
+@pytest.mark.parametrize("shape", ["climb-then-other", "other-then-climb", "climb-alone", "climb-twice-then-other"])
+def test_a_dotdot_that_climbs_out_of_a_link_runs_what_the_shell_finds(tmp_path, shape):
+    """lk/into is a link to deep/in: lk/into/.. is deep, and lk/into/../../real is the folder `real` beside deep's
+    parent.  The entry is decided by opening it, as the kernel does, never by folding its text: the program that
+    runs is the user's shell's, and an entry that leads nowhere new stops nothing."""
+    base = tmp_path.parent / (tmp_path.name + ".tools")
+    for name in ("real", "other", "deep/in"):
+        folder = base / name
+        folder.mkdir(parents=True)
+    for name in ("real", "other", "deep"):
+        prog = base / name / TOOL
+        prog.write_text("#!/bin/sh\necho %s-answer\n" % name)
+        prog.chmod(0o755)
+    (base / "lk").mkdir()
+    os.symlink(str(base / "deep" / "in"), str(base / "lk" / "into"))
+    into = base / "lk" / "into"
+    climb, up_twice = "%s/.." % into, "%s/../../real" % into
+    entries = {"climb-then-other": [up_twice, str(base / "other")],
+               "other-then-climb": [str(base / "other"), up_twice],
+               "climb-alone": [climb],
+               "climb-twice-then-other": [climb, up_twice, str(base / "other")]}[shape]
+    path = ":".join(entries)
+    shell = gui_owner.run_tool(["sh", "-c", TOOL], 30, extra_env={"PATH": path + ":/usr/bin:/bin"})
+    found = shell.stdout.decode() if isinstance(shell.stdout, bytes) else shell.stdout
+    out = tmp_path / "ran.txt"
+    env = _agent_env(tmp_path, "TOOL run_command (%s; echo rc=$?) > %s@@TURN@@DONE ran" % (TOOL, out),
+                     PATH=_path_with(path))
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _run_agent(s, "run it")
+        assert _wait_text(s, out, "rc="), _read(tmp_path / "ai.trace")[-600:]
+    assert found.strip() and found.strip() in _read(out) and "rc=0" in _read(out), \
+        "the shell finds %r, the sandbox ran: %r" % (found, _read(out))
+
+
+# @scenario SC-ai-contain-path-spelling-kernel
 def test_a_dotdot_after_a_link_in_a_path_entry_is_the_kernels_answer_not_the_text(tmp_path):
     """link/../bin leads where the link's target's parent leads: the program found is that one's, and the folder
     that the text alone would name is never taken for it."""

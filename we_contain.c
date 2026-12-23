@@ -1178,6 +1178,14 @@ static int contain_writable_place_holds(const char *real, const char *workspace)
  return 0;
 }
 
+/** contain_name_has_dotdot - Does the path @name hold a ".." part? */
+static int contain_name_has_dotdot(const char *name)
+{
+ size_t len = strlen(name);
+
+ return strstr(name, "/../") != NULL || (len >= 3 && strcmp(name + len - 3, "/..") == 0);
+}
+
 /**
  * contain_path_entry_ok - May @entry stay on @p's PATH?
  * @p, @entry, @root: the profile, one PATH entry, the workspace's real path
@@ -1217,11 +1225,15 @@ static int contain_path_entry_ok(const WpeContainProfile *p, const char *entry,
 char *wpe_contain_path_make(const WpeContainProfile *p, const char *path,
                             const char *workspace)
 {
- char *out = calloc(1, strlen(path) + 1);
- char *copy = strdup(path), *entry, *save = NULL, root[WPE_PATH_SIZE];
- const char *rootp = NULL;
+ size_t cap = strlen(path) + 1, count = 1;
+ char *out, *copy = strdup(path), *entry, *save = NULL, root[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ const char *rootp = NULL, *use;
  size_t len = 0;
 
+ for (use = path; *use; use++)
+  if (*use == ':')
+   count++;
+ out = calloc(1, cap + count * WPE_PATH_SIZE);        /* an entry with ".." goes in by its real path, which may be longer */
  if (!out || !copy) {
   free(out);
   free(copy);
@@ -1239,10 +1251,13 @@ char *wpe_contain_path_make(const WpeContainProfile *p, const char *path,
  for (entry = strtok_r(copy, ":", &save); entry; entry = strtok_r(NULL, ":", &save)) {
   if (!contain_path_entry_ok(p, entry, rootp))
    continue;
+  use = entry;
+  if (contain_name_has_dotdot(entry) && contain_real(entry, real, sizeof real) == 0)
+   use = real;        /* what the kernel opens, not what the text folds to: nothing is laid for the spelling */
   if (len)
    out[len++] = ':';
-  memcpy(out + len, entry, strlen(entry));    /* out holds all of path, so it fits */
-  len += strlen(entry);
+  memcpy(out + len, use, strlen(use));        /* out holds the path and a real path for each entry */
+  len += strlen(use);
  }
  free(copy);
  return out;
@@ -5164,14 +5179,6 @@ static int contain_link_laid_elsewhere(const WpeContainView *v, const char *spot
  return 0;
 }
 
-/** contain_name_has_dotdot - Does the path @name hold a ".." part? */
-static int contain_name_has_dotdot(const char *name)
-{
- size_t len = strlen(name);
-
- return strstr(name, "/../") != NULL || (len >= 3 && strcmp(name + len - 3, "/..") == 0);
-}
-
 /**
  * contain_path_spelling_add - Make a PATH folder's name, as the user wrote it, reach the folder shown at its real path.
  * @v: the view, @folder's real folder already shown; @folder: the entry as written; @real: its real path.
@@ -5194,12 +5201,9 @@ static int contain_path_spelling_add(WpeContainView *v, const char *folder, cons
   folded[len - 1] = '\0';
  if (strcmp(folder, real) == 0 || strcmp(folded, real) == 0)
   return 0;                          /* //bin and /./bin spell the folder itself: nothing to lay */
- if (contain_spelling_in_kernel_place(folder))
-  return 0;
- if (!contain_name_has_dotdot(folder))
-  contain_path_set(spot, sizeof spot, folded);     /* //x and /./x name the folder of x: lay the one name */
- else
-  contain_path_set(spot, sizeof spot, folder);     /* a ".." after a link is the kernel's answer, not the text's */
+ if (contain_spelling_in_kernel_place(folder) || contain_name_has_dotdot(folder))
+  return 0;                          /* a ".." goes on the PATH by its real path (wpe_contain_path_make) */
+ contain_path_set(spot, sizeof spot, folded);        /* //x and /./x name the folder of x: lay the one name */
  contain_path_set(parent, sizeof parent, spot);
  slash = strrchr(parent, '/');
  if (!slash || slash == parent)
