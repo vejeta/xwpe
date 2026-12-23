@@ -1618,6 +1618,7 @@ int e_test_command(const char *str);
 /**** functions for breakpoints resyncing, reloading etc ****/
 int e_brk_schirm(FENSTER *f);
 void e_d_brk_rows_of_lines(FENSTER *f);
+void e_d_built_for_build(ECNT *cn);
 int e_d_reinit_brks(FENSTER *f,char * prj);
 
 /**** for reloading watches ****/

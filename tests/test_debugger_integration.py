@@ -492,6 +492,42 @@ def test_an_edit_made_while_the_debugger_starts_is_told_at_the_first_step(tmp_pa
             "an edit made before the first stop should be told:\n%s" % _screen(w)
 
 
+# @scenario SC-debug-03
+def test_an_edit_made_while_the_build_runs_is_told_at_the_first_step(tmp_path):
+    """The build reads the source when it starts, so a letter typed while the
+    compiler runs is a change of the source the program is built from.  The
+    compiler is held by a pipe the row opens after the edit."""
+    _need("gcc", "gdb")
+    gcc = shutil.which("gcc")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gate = tmp_path / "go"
+    os.mkfifo(str(gate))
+    held = bindir / "gcc"
+    held.write_text('#!/bin/sh\nread _go < "%s"\n'
+                    'exec "%s" "$@"\n' % (gate, gcc))
+    held.chmod(0o755)
+    env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), C_PROG, filename="p.c", wait=1.5,
+                    env_extra=env) as w:
+        _move_down(w, C_BREAK_LINE - 1)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _wait_for(w, lambda: _children(w, "gcc") or _children(w, "sh"),
+                         START_TIMEOUT_S), \
+            "the compiler should start (held at its gate):\n%s" % _screen(w)
+        _source_window_on_top(w)
+        w.key("z", delay=0.3)                 # an edit while the build runs
+        with open(str(gate), "w") as opened:  # the stand-in is reading: this lets it go
+            opened.write("go\ngo\ngo\n")
+            opened.flush()                    # the compiler reads a line per step
+            assert _wait_for(w, lambda: _mark_line(w) == C_BREAK_LINE,
+                             START_TIMEOUT_S), _screen(w)
+        w.key(F8, delay=0.3)
+        assert _status_row_says(w, CHANGED_SINCE_BUILT, STEP_TIMEOUT_S), \
+            "an edit made during the build should be told:\n%s" % _screen(w)
+
+
 # @scenario SC-debug-05
 def test_ctrl_g_u_runs_to_the_cursor_line(tmp_path):
     """Ctrl-G U (Goto cursor) runs to the line under the cursor; the printf

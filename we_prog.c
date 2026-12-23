@@ -539,6 +539,9 @@ int e_p_make_then(FENSTER *f, e_build_cont done, void *data)
  wpe_ui_trace("e_p_make ENTER");
  if (e_build_chain_begin(f, done, data))
   return(-1);
+#ifdef DEBUGGER
+ e_d_built_for_build(f->ed);        /* the sources as this build reads them */
+#endif
  WpeMouseChangeShape(WpeWorkingShape);
  efildes[0] = efildes[1] = -1;
  wfildes[0] = wfildes[1] = -1;

@@ -19465,12 +19465,17 @@ static int e_d_first_key_is_step;
    text the program was built from.  The serial says at once that the text is
    the same; when it is not, the hash says whether the text really changed
    (a letter typed and undone is not a change). */
-static struct {
+typedef struct {
  char key[E_D_STOP_PATH_MAX];
  unsigned serial;
  unsigned long hash;
-} e_d_built[E_D_BUILT_MAX];
+} E_D_BUILT_REC;
+static E_D_BUILT_REC e_d_built[E_D_BUILT_MAX];
 static int e_d_nbuilt;
+/* The same for the build that is about to start the session: the text each
+   source had when the build read it, which the session takes over. */
+static E_D_BUILT_REC e_d_snap[E_D_BUILT_MAX];
+static int e_d_nsnap;
 
 /**
  * e_d_text_hash - A fingerprint of the text of a buffer: its rows and where
@@ -19559,9 +19564,43 @@ static void e_d_built_note_open(ECNT *cn)
 {
  int i;
 
+ for (i = 0; i < e_d_nsnap && e_d_nbuilt < E_D_BUILT_MAX; i++)
+  if (e_d_built_find(e_d_snap[i].key) < 0)
+   e_d_built[e_d_nbuilt++] = e_d_snap[i];
+ e_d_nsnap = 0;
  for (i = 1; i <= cn->mxedt; i++)
   if (e_window_text(cn->f[i]) && e_window_pane(cn->f[i]) == WPE_PANE_FILE)
    e_d_built_note(cn->f[i]);
+}
+
+/**
+ * e_d_built_for_build - A build is starting: take the text of every open
+ * source as the text the program will be built from.
+ * @cn: the editor.
+ *
+ * The build reads the sources now, so an edit made while it runs is a
+ * change of the source the program is built from, and the first step of the
+ * session that follows says so.  The session takes these texts over when it
+ * starts (e_d_built_note_open).
+ */
+void e_d_built_for_build(ECNT *cn)
+{
+ int i;
+
+ e_d_nsnap = 0;
+ for (i = 1; i <= cn->mxedt && e_d_nsnap < E_D_BUILT_MAX; i++)
+ {
+  struct BFF *b = e_window_text(cn->f[i]);
+  E_D_BUILT_REC *r = &e_d_snap[e_d_nsnap];
+
+  if (!b || e_window_pane(cn->f[i]) != WPE_PANE_FILE)
+   continue;
+  if (!e_d_built_key(cn->f[i], r->key, sizeof r->key))
+   continue;
+  r->hash = e_d_text_hash(b);
+  r->serial = b->text_serial;
+  e_d_nsnap++;
+ }
 }
 
 /**
