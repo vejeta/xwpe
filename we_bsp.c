@@ -315,6 +315,23 @@ static long bsp_deadline_ms(void)
 }
 
 /**
+ * bsp_heard - The build server or its launcher said something: the silence
+ * of the request that is out begins again.
+ * @b: the session.
+ *
+ * What the user gets: a server that logs or reports a task's progress, and a
+ * launcher that reports a download on its error stream (the first start of a
+ * Scala version does, before any answer), are busy and never cut.
+ */
+static void bsp_heard(e_bsp_session *b)
+{
+ if (b->out_id == BSP_NO_ID)
+  return;
+ b->word_ms = bsp_now(b);
+ bsp_arm(b, E_D_TIMER_DEADLINE, bsp_deadline_ms());
+}
+
+/**
  * bsp_req_request - The chain's requester: send the staged request @cmd.
  * @engine: the session; @cmd: the method; @answered, @ctx: who is told.
  * Return: E_D_SEND_OK, or why it was not sent (then nobody is told).
@@ -401,14 +418,7 @@ static void bsp_dispatch(e_bsp_session *b, struct json_object *m)
 
  if (json_object_object_get_ex(m, "method", NULL))
  {
-  /* A server that still reports progress (a log line, a task's progress)
-     is busy, not silent: the debug launch's silence is counted from its
-     last word, not from the request. */
-  if (b->out_id != BSP_NO_ID)
-  {
-   b->word_ms = bsp_now(b);
-   bsp_arm(b, E_D_TIMER_DEADLINE, bsp_deadline_ms());
-  }
+  bsp_heard(b);
   return;
  }
  if (!json_object_object_get_ex(m, "id", &jid))
@@ -732,6 +742,7 @@ static void bsp_drain_said(e_bsp_session *b)
   return;
  while ((n = read(b->said_fd, buf, sizeof buf)) > 0)
  {
+  bsp_heard(b);
   if ((size_t)n >= BSP_SAID_MAX)
   {
    memcpy(b->said, buf + n - (BSP_SAID_MAX - 1), BSP_SAID_MAX - 1);
@@ -747,6 +758,11 @@ static void bsp_drain_said(e_bsp_session *b)
   }
   memcpy(b->said + len, buf, (size_t)n);
   b->said[len + (size_t)n] = '\0';
+ }
+ if (n == 0)
+ {
+  close(b->said_fd);            /* the launcher closed it: nothing more comes */
+  b->said_fd = -1;
  }
 }
 

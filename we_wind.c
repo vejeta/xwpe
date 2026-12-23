@@ -612,6 +612,7 @@ char **StringToStringArray(char *str, int *maxLen, int minWidth, int *anzahl)
    columns and E_ERROR_FRAME_ROWS rows.  It is centred as a box one column
    narrower and one row lower, as it has been drawn since 1.5.30a. */
 #define E_ERROR_MIN_TEXT     20
+#define E_ERROR_SIDE_COLS    1      /* the cell more a box needs to keep both borders on the screen */
 #define E_ERROR_SHOWN_CELLS_MAX 512 /* the widest a screen can be */
 #define E_ERROR_FRAME_COLS   5
 #define E_ERROR_FRAME_ROWS   7
@@ -745,7 +746,7 @@ static int e_error_run(char *text, int sw, FARBE *f)
  WpeBox box;
  E_ERROR_BOX e;
  char shown[WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX)];
- int len, i, room = MAXSCOL - E_ERROR_FRAME_COLS;
+ int len, i, room = MAXSCOL - E_ERROR_FRAME_COLS - E_ERROR_SIDE_COLS;
 
  fk_cursor(0);
  WpeMouseChangeShape(WpeErrorShape);

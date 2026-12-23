@@ -11821,9 +11821,12 @@ static void e_d_bsp_on_readable(int fd, void *data);   /* (below) */
  */
 static void e_d_bsp_on_said(int fd, void *data)
 {
- (void)fd;
  (void)data;
  e_bsp_drain_said(e_d_bsp.b);
+ if (e_bsp_said_fd(e_d_bsp.b) >= 0)
+  return;
+ wpe_fd_del(fd);                /* the launcher closed it: an ended stream is always readable */
+ e_d_bsp.said_fd = E_D_BSP_NO_FD;
 }
 
 /**
@@ -13596,6 +13599,7 @@ static void e_d_start_say_end(int why, const char *label, int timeout, FENSTER *
  {
   WPE_FMT_SHOWN(line, "%s", E_D_START_SCALA_SILENT_LINE);
   wpe_ui_trace("start said %s", line);
+  e_d_p_message(line, f, 1);          /* wider than 80 columns: whole in Messages */
   e_error(line, 0, f->fb);
   return;
  }
@@ -35248,7 +35252,12 @@ static int e_lsp_ensure(FENSTER *f)
     e_lsp_inlay_clear();  e_lsp_overlay_held_drop();  g_inlay_on = 0;
     g_sem_on = 0;  g_sem_nactive = 0;  }  /* switched files: drop overlays */
  if (e_test_command((char *)srv->argv[0]))
- {  e_error((char *)srv->missing, 0, f->fb);  return(-1);  }
+ {
+  /* Its end names the package to install, and a narrow screen cuts the box. */
+  e_d_p_message((char *)srv->missing, f, 1);
+  e_error((char *)srv->missing, 0, f->fb);
+  return(-1);
+ }
 
  e_lsp_root_dir(f, dir, sizeof dir);
  if (e_lsp_plan_approve(f, srv, dir))
