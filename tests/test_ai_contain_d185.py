@@ -288,9 +288,11 @@ STAYED_SENTENCE = b"temporary folder could not be removed"
 END_DEADLINE_S = 30
 
 
-def _end_while_a_hook_runs(tmp_path, end):
+def _end_while_a_hook_runs(tmp_path, end, seen=None, before_end=None):
     """Start the hooks of `c` with a hook that is still running, end the editor with @end(session), and
-    return (the run folder's path, what the editor printed) once the editor is gone."""
+    return (the run folder's path, what the editor printed) once the editor is gone.  A dict given
+    as @seen receives the terminal's title ("title") at that moment; @before_end(run_folder) is called
+    just before the end."""
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": HOOK_WRITES_ON})
     env, trace = _env(tmp_path, [RUN_EDIT])
@@ -303,10 +305,46 @@ def _end_while_a_hook_runs(tmp_path, end):
         room = _room_path_in(journals[0])
         assert room and os.path.isdir(room), "the hook's room is not there: %r" % room
         run_folder = os.path.dirname(os.path.dirname(room))
+        if before_end is not None:
+            before_end(run_folder)
         end(s)
         expect_until(s, lambda: s.exit_code() is not None, END_DEADLINE_S, "the editor to end")
         printed = bytes(s.raw)
+        if seen is not None:
+            seen["title"] = s.screen.title
     return run_folder, printed
+
+
+# Folders nested deeper than the drop of the run folder goes, each named with a title sequence.
+TITLE_NAME = "\033]0;OWNED\007"
+TOO_DEEP = 300
+
+
+def _nest_titled_folders(run_folder):
+    """Make TOO_DEEP folders, one in the other, below @run_folder, as a program of the user's could."""
+    fd = os.open(run_folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for _ in range(TOO_DEEP):
+            os.mkdir(TITLE_NAME, 0o700, dir_fd=fd)
+            nxt = os.open(TITLE_NAME, os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+    finally:
+        os.close(fd)
+
+
+# @scenario SC-run-folder-08
+def test_l_a_name_a_program_left_in_the_run_folder_is_told_without_its_control_bytes(tmp_path):
+    """A program left folders named with a title sequence, nested deeper than the drop goes: the line
+    that says the temporary folder stayed must not set the title of the user's terminal."""
+    seen = {}
+    run_folder, printed = _end_while_a_hook_runs(
+        tmp_path, lambda s: os.kill(s.proc.pid, signal.SIGTERM), seen=seen, before_end=_nest_titled_folders)
+    assert STAYED_SENTENCE in printed, "the drop did not give up, so the row tests nothing"
+    if os.path.exists(run_folder):
+        _remove_by_exact_path(run_folder)
+    assert seen["title"] != "OWNED", "a name in the run folder set the terminal's title"
+    assert b"\033]0;OWNED" not in printed, printed[-400:].decode(errors="replace")
 
 
 def _no_run_folder_after(tmp_path, end):
