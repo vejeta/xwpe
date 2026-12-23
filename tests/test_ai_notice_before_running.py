@@ -44,7 +44,7 @@ def test_the_path_link_note_is_said_before_the_running_line(tmp_path):
         s.key("run it")
         s.key("\r", delay=0.8)
         assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S)
-        text = pane_text_with_history(s, [NOTE, RUNNING])
+        text = pane_text_with_history(s, [NOTE, RUNNING, "(PATH link mytool)"])
     joined = "\n".join(text)
     assert NOTE in joined and RUNNING in joined, joined
     # The note names this row's own link, not a link of the machine the row runs on.
