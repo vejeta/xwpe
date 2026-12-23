@@ -18,7 +18,7 @@ import threading
 
 import pytest
 from host_tools import needs
-from contain_support import python_command, install_probe, run_commands, probe_lines
+from contain_support import NET_MARK, python_command, install_probe, run_commands, probe_lines
 from build_config import requires
 
 pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
@@ -138,7 +138,7 @@ def test_on_the_open_network_the_machines_own_addresses_are_blackholed(tmp_path)
 # @scenario SC-ai-contain-74
 @needs("ip", "fact:open-network")
 def test_the_open_network_has_its_own_address_and_blackholes_the_private_ranges(tmp_path):
-    outs, trace, done = run_commands(tmp_path, ["ip -4 route", "ip -4 addr"],
+    outs, trace, done = run_commands(tmp_path, ["ip -4 route", NET_MARK + "ip -4 addr"],
                                      env_extra={"XWPE_AI_WEB": "1", "XWPE_TEST_TOOLS": "ip"})
     assert done, trace
     routes, addrs = outs

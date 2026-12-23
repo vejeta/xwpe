@@ -20,7 +20,7 @@ import shutil
 import pytest
 import wpe_driver
 from build_config import requires
-from contain_support import read_text, run_for_results
+from contain_support import NET_MARK, read_text, run_for_results
 from host_tools import needs, stub_host, stub_host_check
 
 pytestmark = [
@@ -33,6 +33,8 @@ PROBE = "net_probe.py"
 WEB_ON = {"XWPE_AI_WEB": "1"}
 BOTH_STREAMS = "echo out; echo err >&2"
 LOOKUP = "python3 -c 'import socket; print(socket.gethostbyname(\"%s\"))'"
+# After a command's output was read, only a command marked [net] has the network (and asks once).
+NET_LOOKUP = NET_MARK + LOOKUP
 RESOLV_FILE = "cat /etc/resolv.conf"
 NETWORK_WRAPPER_WORDS = "Couldn't get any nameserver address"
 FORWARDED_RESOLVER = "nameserver 192.0.2.3\n"
@@ -103,7 +105,7 @@ def test_a_stub_host_gives_names_and_the_network_wrapper_says_nothing(tmp_path, 
     """On a stub host the open network answers the stand-in server's name, and the network
     wrapper has nothing to say: it is told not to read the machine's resolver file, so its
     warning about a stub is nowhere, neither in the result nor in the trace."""
-    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, [BOTH_STREAMS, LOOKUP])
+    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, [BOTH_STREAMS, NET_LOOKUP])
     assert NETWORK_WRAPPER_WORDS not in outs[0], "the wrapper's words are in the result: " + outs[0]
     assert NETWORK_WRAPPER_WORDS not in seen, "the wrapper said it: " + seen[-800:]
     assert host.answer in outs[1], "the name did not resolve: " + outs[1]
@@ -227,7 +229,7 @@ def test_the_ordinary_links_keep_the_network_and_the_names(tmp_path, monkeypatch
     """The links of systemd-resolved, resolvconf and NetworkManager end in /run, WSL's in /mnt/wsl: names resolve
     as before, because those are places no command can write, not because a list names them."""
     run_file = os.path.normpath(os.path.join("/etc", link))
-    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, [RESOLV_FILE, LOOKUP], resolv_link=link,
+    outs, host, seen = run_on_stub_host(tmp_path, monkeypatch, [RESOLV_FILE, NET_LOOKUP], resolv_link=link,
                                         run_file=run_file)
     assert WRITABLE_WORDS not in seen, "%s: said to lie where a command writes: %s" % (link, seen[-400:])
     assert "net open" in seen, "%s: the network was not the open one: %s" % (link, seen[:300])

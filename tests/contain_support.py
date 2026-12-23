@@ -13,12 +13,14 @@ import os
 import shutil
 
 from host_tools import fact_holds   # the host facts' owner asks, once
-from wpe_driver import WpeSession, ALT, wait_until
+from wpe_driver import WpeSession, ALT, wait_until, answer_yes_to_questions
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROBE_SRC = os.path.join(HERE, "contain_probe.py")
 PROBE_NAME = "contain_probe.py"
 GIT_MARK = "[git] "                        # a command marked as git work starts with it
+NET_MARK = "[net] "                        # a command marked as needing the network: after a read it asks once
+NET_QUESTION = "taint asks command"        # the AI trace's line for that question
 SEED = "int main(void){return 0;}\n"
 RUN_TIMEOUT_S = 25      # on an idle machine; wait_until stretches it
 MARKER = "xwpe-sandbox-marker-6d2f"
@@ -114,18 +116,36 @@ def run_commands(tmp_path, commands, env_extra=None, workspace=None, session=Non
     workspace = workspace or tmp_path
     # The outputs are in the workspace: it is the one place a sandboxed command can write.
     outs = [type(tmp_path)(str(workspace)) / ("cmd%d.out" % i) for i in range(len(commands))]
-    turns = ["TOOL run_command %s(%s) > %s 2>&1" % ((GIT_MARK, c[len(GIT_MARK):], o)
-                                                    if c.startswith(GIT_MARK) else ("", c, o))
-             for c, o in zip(commands, outs)]
-    trace, finished = run_turns(tmp_path, turns, env_extra, workspace, session)
+    turns = ["TOOL run_command %s(%s) > %s 2>&1" % (marked_command(c) + (o,)) for c, o in zip(commands, outs)]
+    trace, finished = run_turns(tmp_path, turns, env_extra, workspace, session, questions=questions_owed(commands))
     return [read_text(o) for o in outs], trace, finished
 
 
-def run_turns(tmp_path, turns, env_extra, workspace, session=None, before=None):
+def marked_command(command):
+    """(the mark the command starts with, the command without it); the mark is "" for a plain command."""
+    for mark in (GIT_MARK, NET_MARK):
+        if command.startswith(mark):
+            return mark, command[len(mark):]
+    return "", command
+
+
+def questions_owed(commands):
+    """How many network questions @commands put to the user: once the assistant has read the output of a
+    command, each later command marked [net] asks (the first command runs before anything was read)."""
+    return sum(1 for c in commands[1:] if c.startswith(NET_MARK))
+
+
+def answer_net_questions(s, trace_path, expected):
+    """Answer yes to each of the @expected questions of marked commands, when it is on the screen and takes a
+    plain key (the editor's own quiet second, not a sleep).  A question that does not come fails here."""
+    answer_yes_to_questions(s, trace_path, NET_QUESTION, expected, RUN_TIMEOUT_S)
+
+
+def run_turns(tmp_path, turns, env_extra, workspace, session=None, before=None, questions=0):
     """Run the mock agent through @turns (tool lines) and then DONE.
 
     @before: a callable run in the live session before the assistant is asked (a dialog the row
-    drives first).  Returns (the AI trace's text, whether the run finished).  The one place a
+    drives first); @questions: how many network questions the turns put, each answered yes.  Returns (the AI trace's text, whether the run finished).  The one place a
     session of run_commands and run_for_results is made."""
     turns = list(turns) + ["DONE ran %d commands" % len(turns)]
     env = agent_env(tmp_path, "@@TURN@@".join(turns), **(env_extra or {}))
@@ -135,6 +155,7 @@ def run_turns(tmp_path, turns, env_extra, workspace, session=None, before=None):
             before(s)
         s.key(ALT.AI); s.key("g")
         s.key("run them"); s.key("\r", delay=0.4)
+        answer_net_questions(s, trace, questions)
         finished = wait_until_done(s, trace)
         if session:
             session(s)
@@ -181,9 +202,9 @@ def run_for_results(tmp_path, commands, env_extra=None, workspace=None, before=N
     what the editor's capture holds, which is where a sandbox program's own
     words would show up."""
     workspace = workspace or tmp_path
-    turns = ["TOOL run_command %s%s" % ((GIT_MARK, c[len(GIT_MARK):]) if c.startswith(GIT_MARK) else ("", c))
-             for c in commands]
-    trace, finished = run_turns(tmp_path, turns, env_extra, workspace, session=session, before=before)
+    turns = ["TOOL run_command %s%s" % marked_command(c) for c in commands]
+    trace, finished = run_turns(tmp_path, turns, env_extra, workspace, session=session, before=before,
+                                questions=questions_owed(commands))
     return tool_results(trace), trace, finished
 
 

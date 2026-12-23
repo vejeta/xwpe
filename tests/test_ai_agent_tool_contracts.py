@@ -25,11 +25,12 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from build_config import requires
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        wait_screen, wait_until)
+                        answer_yes_to_questions, wait_screen, wait_until)
 
 SEED = "int main(void){return 0;}\n"
 TURN_POLL_S = 20
 RUNNING_WEB_FETCH = "[agent] running web_fetch ... (result follows)"
+TAINT_QUESTION = "taint asks"       # the AI trace's line for "contact <host> after reading ..."
 
 
 pytestmark = requires("enable-ai")
@@ -116,9 +117,11 @@ def _tool_results(request_body):
 
 
 def _run_openai(tmp_path, replies, policy, want_requests, timeout=TURN_POLL_S,
-                pane_needles=()):
+                pane_needles=(), questions=0):
     """Drive one agent run against the capturing server, auto-approving
-    (policy auto, so nothing asks).  Returns the captured requests, the
+    (policy auto, so nothing asks but what the assistant read: after a page or
+    a command's output the next request to the network asks once per host, and
+    each of the @questions is answered y once it takes a key).  Returns the captured requests, the
     pane's logical lines at the end (paged back with PgUp while any of
     `pane_needles` is missing from the view: the end-of-run review halves
     the pane and its oldest lines scroll above the view) and the trace."""
@@ -129,6 +132,7 @@ def _run_openai(tmp_path, replies, policy, want_requests, timeout=TURN_POLL_S,
         with WpeSession(str(tmp_path), SEED, env_extra=_openai_env(tmp_path)) as s:
             s.key(ALT.AI, delay=0.6); s.key("g", delay=0.6)
             s.key("do it", delay=0.1); s.key("\r", delay=1.0)
+            answer_yes_to_questions(s, tmp_path / "ai.trace", TAINT_QUESTION, questions, timeout)
             assert wait_until(s, lambda: len(captured) >= want_requests, timeout,
                               what="%d requests at the server" % want_requests), \
                 "the server saw %d of %d requests:\n%s" % (
@@ -229,11 +233,15 @@ def test_web_fetch_bounds_the_get_and_the_text_handed_to_the_model(tmp_path):
     try:
         captured, rows, txt = _run_openai(
             tmp_path, ["TOOL web_fetch http://127.0.0.1:%d/bound" % port,
-                       "TOOL web_fetch http://127.0.0.1:%d/big" % port, "DONE ok"], "auto", 3,
-            timeout=40, pane_needles=[RUNNING_WEB_FETCH])
+                       "TOOL web_fetch http://127.0.0.1:%d/big" % port,
+                       "TOOL web_fetch http://127.0.0.1:%d/again" % port, "DONE ok"], "auto", 4,
+            timeout=40, pane_needles=[RUNNING_WEB_FETCH], questions=1)
     finally:
         srv.shutdown()
-    assert paths[:2] == ["/bound", "/big"], paths
+    assert paths[:3] == ["/bound", "/big", "/again"], paths
+    # The first fetch read nothing before it; the second asked once for the host and the third, the
+    # same host after the y, did not ask again.
+    assert txt.count(TAINT_QUESTION) == 1, txt[-800:]
     r1 = _tool_results(captured[1])[-1]
     r2 = _tool_results(captured[2])[-1]
     assert "LATE_WORD_BEYOND_64K" not in r1, "the GET read past 65536 bytes"

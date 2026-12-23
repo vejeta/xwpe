@@ -1001,6 +1001,31 @@ def wait_question_readable(session, path, tmo=60):
                              % trace_tail_lines(gui_owner.trace_text(path)))
 
 
+QUESTION_SETTLE_LINES = (gui_owner.QUESTION_SETTLED, "box approve settled")   # the pane's question, the box's
+ANSWER_YES_KEYS = "yY"      # the same key twice within a second is a held key, so the answers alternate
+
+
+def answer_yes_to_questions(session, path, needle, expected, tmo=30):
+    """Answer y to each of @expected questions, the n-th being the one whose line @needle is
+    the n-th time in the trace at @path, once it is on the screen and takes a plain key.
+
+    The wait is for the editor's own lines (the question put, settled, quiet for a second),
+    never a sleep.  A question that does not come raises AssertionError, with the trace's tail."""
+    def settled(n):
+        text = gui_owner.trace_text(path)
+        return sum(text.count(w) for w in QUESTION_SETTLE_LINES) >= n
+
+    for n in range(1, expected + 1):
+        if not wait_trace(session, path, needle, tmo, count=n):
+            raise AssertionError("question %d (%r) was not put:\n%s"
+                                 % (n, needle, trace_tail_lines(gui_owner.trace_text(path))))
+        if not wait_until(session, lambda: settled(n), tmo, what="question %d settled" % n):
+            raise AssertionError("question %d did not open:\n%s"
+                                 % (n, trace_tail_lines(gui_owner.trace_text(path))))
+        wait_question_readable(session, path, tmo)
+        session.key(ANSWER_YES_KEYS[(n - 1) % len(ANSWER_YES_KEYS)], delay=1.0)
+
+
 # The lines of the trace a failed wait shows, and the longest folder name
 # shown whole: a deep workspace's 200-byte folders would otherwise fill the
 # tail with one path and hide the lines that say what the editor did.

@@ -32,7 +32,7 @@ import pytest
 from build_config import requires
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        contain_word, wait_screen, wait_trace, wait_until, web_word)
+                        answer_yes_to_questions, contain_word, wait_screen, wait_trace, wait_until, web_word)
 
 SEED = "int main(void){return 0;}\n"
 ESC = "\033"
@@ -139,13 +139,16 @@ def _mock_env(tmp_path, reply, policy="ask", **more):
     return env
 
 
-def _chat(tmp_path, env, question, needles, keys_after=(), key_wait=None):
-    """Open the chat, ask `question`, press `keys_after` once `key_wait`
+def _chat(tmp_path, env, question, needles, keys_after=(), key_wait=None, questions=0):
+    """Open the chat, ask `question`, answer y to each of `questions` host
+    questions (what the assistant read asks once per host: the editor's own
+    line says when the box takes a key), press `keys_after` once `key_wait`
     shows on screen (a notice or an approval line), wait for the turn to
     end, and return the pane's logical lines (paged back for `needles`)."""
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("a", delay=0.6)
         _ask(s, question, delay=1.0)
+        answer_yes_to_questions(s, tmp_path / "ai.trace", "taint asks", questions, TURN_POLL_S)
         if key_wait is not None:
             assert _seen_within(s, key_wait, TURN_POLL_S), \
                 "the pane never showed %r:\n%s" % (key_wait, _screen(s))
@@ -483,11 +486,14 @@ def test_every_query_and_page_is_visible_and_the_answer_names_its_sources(tmp_pa
     srv, port = _web_server(requests)
     page = "http://127.0.0.1:%d/page" % port
     reply = ("TOOL web_search xwpe editor@@TURN@@TOOL web_fetch %s@@TURN@@"
-             "ANSWER FROM THE PAGE" % page)
+             "TOOL web_fetch %s2@@TURN@@ANSWER FROM THE PAGE" % (page, page))
     try:
         _seed_xwperc(tmp_path, ["AISearchURL : " + _search_url(port), "AIWeb : on"])
+        # The search read nothing before it; the page after it asks once for the host (the y), and the
+        # second page of the same host after that y does not ask again.
         rows = _chat(tmp_path, _mock_env(tmp_path, reply, policy="auto"), "news?",
-                     ["xwpe editor", "search engine", RUNNING_FETCH, "sources:"])
+                     ["xwpe editor", "search engine", RUNNING_FETCH, "sources:"], questions=1)
+        assert _trace(tmp_path).count("taint asks") == 1, _trace(tmp_path)[-800:]
         text = "\n".join(rows)
         assert "[agent] auto-approved (auto): xwpe editor" in text, "the query is not shown:\n" + text
         assert "[agent] search engine: 127.0.0.1" in text, "the engine is not named:\n" + text
@@ -497,7 +503,7 @@ def test_every_query_and_page_is_visible_and_the_answer_names_its_sources(tmp_pa
         assert answer >= 0, "no answer:\n" + text
         assert sources > answer, "no sources line after the answer:\n" + text
         assert page in rows[sources] and "/search?q=xwpe%20editor" in rows[sources], rows[sources]
-        assert requests == ["/search?q=xwpe%20editor", "/page"], requests
+        assert requests == ["/search?q=xwpe%20editor", "/page", "/page2"], requests
     finally:
         srv.shutdown()
         srv.server_close()
