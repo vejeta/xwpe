@@ -17,6 +17,7 @@ tests/harness_tmp.py HP 1 the harness folder owner reads the start time of a pid
 tests/hold_rows.py HP 4 wchan and descriptor reads of a held editor, which degrade to False elsewhere
 tests/host_tools.py HP 5 the host facts owner reads /proc paths of the machine (signal sets, mounts, user-namespace switches)
 tests/test_ai_contain_credentials.py HP 2 reads NoNewPrivs and the descriptors of a contained process
+tests/test_ai_checkpoint_folders.py HP 3 writes the record the editor reads back: the boot id, a process's start ticks and the pid namespace, as the editor reads them (/proc is the format of the record)
 tests/test_ai_contain_d185.py HP 9 reads /proc of the hooks and stand-ins of the d185 rows
 tests/test_ai_contain_egress.py HP 1 reads a /proc entry of a contained process
 tests/test_ai_contain_floor.py HP 1 reads a /proc entry of a contained process

@@ -723,3 +723,29 @@ def test_a_frame_that_never_becomes_whole_fails_with_the_screen(monkeypatch):
     else:
         raise AssertionError("a frame never drawn whole was read")
     assert fake.reads >= 1
+
+
+# The title row of the review's Messages window and the assistant's pane side by side, as the editor draws it
+# (the gear icon follows the corner; the title row of both windows is one line of the screen).
+MESSAGES_ROW = "lq⚙qqqqqqqqqqqqqqqq Messages qqqqqqqqqqqq3q □ ✕qk"
+PANE_ROW = "lq⚙qqqqqqqqqqqqqqqq Messages qqqqqqqqqqqq3q □ ✕qklq⚙qqqqqqqqqqqqqqqqq AI qqqqqqqqqqqqqqq2qqqqqqk"
+
+
+def test_the_pane_beside_messages_takes_its_own_corner_not_the_neighbours():
+    left, right = drv.pane_corners(PANE_ROW, "AI")
+    assert PANE_ROW[left:left + 3] == "lq⚙", PANE_ROW[left:left + 3]
+    assert left == PANE_ROW.index("klq") + 1
+    assert right == len(PANE_ROW) - 1
+
+
+def test_messages_keeps_the_first_corner():
+    left, right = drv.pane_corners(PANE_ROW, "Messages")
+    assert left == 0
+    assert right == PANE_ROW.index("k")
+    assert drv.pane_corners(MESSAGES_ROW, "Messages") == (0, len(MESSAGES_ROW) - 1)
+
+
+def test_a_pane_whose_own_corner_is_missing_has_no_left_edge():
+    cut = PANE_ROW[PANE_ROW.index("klq") + 1:]       # the pane's own corner is gone: only the neighbour's k stays before it
+    left, _right = drv.pane_corners("k" + cut[1:], "AI")
+    assert left == -1

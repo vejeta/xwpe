@@ -12,10 +12,10 @@ Every row uses a state folder of its own, made beside the workspace.  The user's
 read or listed.
 """
 import os
-import subprocess
 
 import pytest
 
+import gui_owner
 from build_config import requires
 from host_tools import needs
 from wpe_driver import (WpeSession, ALT, wait_trace, wait_until, wait_box_keys, pane_text_with_history,
@@ -340,10 +340,21 @@ def test_what_this_machine_cannot_tell_is_gone_stays(tmp_path):
     _open_up(tmp_path)
 
 
+LIVE_SECONDS = "600"
+
+
+def _live_process(folder):
+    """A process that runs until it is ended, standing for an editor that is still alive: the owner
+    starts it, so the row's end finds it ended."""
+    owner = gui_owner.current()
+    return owner.launch(["sleep", LIVE_SECONDS], gui_owner.tool_env(), str(folder), str(folder),
+                        "stand-in", "live editor").proc
+
+
 def test_the_folder_of_an_editor_that_still_runs_is_never_touched(tmp_path):
     """The owner is a live process told apart by pid, start time and boot: its settled folder stays."""
     _git_repo(tmp_path)
-    live = subprocess.Popen(["sleep", "600"])
+    live = _live_process(tmp_path)
     try:
         owner = "owner %d %d %s" % (live.pid, _start_ticks(live.pid), _boot_word())
         name = "100-%d" % live.pid
@@ -525,7 +536,7 @@ def test_a_folder_in_use_is_never_offered_even_without_an_id(tmp_path):
 
     Red before: without an id every whole record was offered, a running editor's too."""
     _git_repo(tmp_path)
-    live = subprocess.Popen(["sleep", "600"])
+    live = _live_process(tmp_path)
     try:
         owner = "owner %d %d %s" % (live.pid, _start_ticks(live.pid), _boot_word())
         name = "100-%d" % live.pid
