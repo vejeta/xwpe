@@ -1164,6 +1164,7 @@ graphical e_u_screen_reset read under WpeIsXwin (we_opt.c) and by the X11 backen
 graphical e_u_setlastpic read under WpeIsXwin (we_wind.c) and by the X11 backend
 console e_u_handed_key read by the screen owner's wait while the terminal is handed to a command; the graphical displays run a command in a window of its own
 console e_u_paste_given_back read by the giving-back door of the keys a waiting box kept; a paste is plain keys on the graphical displays
+console e_u_half_key_ms read by the screen owner's turn before it opens a box; a window system reports whole keys
 graphical e_u_take_resize read by the screen owner's loops; the terminal's decoder takes its size inside every read
 console e_u_s_sys_ini read under !WpeIsXwin (we_fl_unix.c) and from e_system (we_prog.c)
 console e_u_s_sys_end read under !WpeIsXwin (we_fl_unix.c) and from e_system (we_prog.c)
