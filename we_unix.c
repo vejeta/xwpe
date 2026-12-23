@@ -1281,6 +1281,7 @@ void e_display_lost(const char *what, const char *why)
 #define E_ESV_SUFFIX ".ESV"
 static struct {
  char name[WPE_PATH_SIZE];   /* the .ESV written, or the window's own name when none could be named */
+ char copy[WPE_PATH_SIZE];   /* the file of the copy alone ("" when none was written) */
  int saved;
 } e_esv_result[MAXEDT + 1];
 static int e_esv_results = 0;
@@ -1299,6 +1300,20 @@ static int e_esv_running = 0;
 int e_emergency_save_running(void)
 {
  return(e_esv_running);
+}
+
+/**
+ * e_err_save_remember - Keep in the window which rescue copy the end wrote for it.
+ * @f: the window; @o: the outcome of the copy that was written.
+ *
+ * A Save that is running when the end is asked for finds its copy here: if the
+ * Save then ends whole, the copy is taken away again, and if the end cuts the
+ * Save, the note for the next start names the copy.
+ */
+static void e_err_save_remember(FENSTER *f, const WpeWriteOutcome *o)
+{
+ f->copies.rescue = o->written;
+ (void)WPE_FMT_SHOWN(f->copies.rescue_path, "%s", o->path);
 }
 
 /**
@@ -1327,8 +1342,11 @@ static int e_esv_replace_oldest(FENSTER *f, char *shown, size_t n)
  }
  rc = wpe_write_copy_give_way(f, paths, count, &o);
  if (rc == 0)
+ {
+  e_err_save_remember(f, &o);
   (void)wpe_fmt_shown(shown, n, "%s (the oldest copy, replaced: all %d names were taken)", o.path,
                       E_COPY_NAMES_MAX);
+ }
  else
   (void)wpe_fmt_shown(shown, n, "%s (every name up to .ESV.%d is taken and no copy was replaced)",
                       f->datnam, E_COPY_NAMES_MAX);
@@ -1400,6 +1418,7 @@ static int e_err_save_window(FENSTER *f, char *shown, size_t n)
   rc = wpe_write_copy_over(f, f->copies.esv_path, &f->copies.esv, &o);
   if (rc == 0)
   {
+   e_err_save_remember(f, &o);
    (void)wpe_fmt_shown(shown, n, "%s", o.path);
    return(0);
   }
@@ -1417,6 +1436,8 @@ static int e_err_save_window(FENSTER *f, char *shown, size_t n)
   }
   rc = wpe_write_copy_new(f, esv, &o);
   (void)wpe_fmt_shown(shown, n, "%s", o.path);
+  if (rc == 0)
+   e_err_save_remember(f, &o);
   FREE(esv);
   if (rc == 0 || !o.planted)
    return(rc);
@@ -1443,13 +1464,14 @@ static int e_err_save_wanted(FENSTER *f)
 /**
  * e_err_save_note - Keep what the save did with one window for the report.
  * @shown: the file the save named (the .ESV it wrote, or tried to);
- * @saved: whether it was written.
+ * @saved: whether it was written; @copy: the file of the copy alone.
  */
-static void e_err_save_note(const char *shown, int saved)
+static void e_err_save_note(const char *shown, int saved, const char *copy)
 {
  if (e_esv_results > MAXEDT)
   return;
  snprintf(e_esv_result[e_esv_results].name, sizeof e_esv_result[0].name, "%s", shown);
+ snprintf(e_esv_result[e_esv_results].copy, sizeof e_esv_result[0].copy, "%s", copy);
  e_esv_result[e_esv_results].saved = saved;
  e_esv_results++;
 }
@@ -1461,9 +1483,11 @@ static void e_err_save_note(const char *shown, int saved)
 static void e_err_save_one(FENSTER *f)
 {
  char shown[WPE_PATH_SIZE];
- int saved = (e_err_save_window(f, shown, sizeof shown) == 0);
+ int saved;
 
- e_err_save_note(shown, saved);
+ f->copies.rescue_path[0] = '\0';
+ saved = (e_err_save_window(f, shown, sizeof shown) == 0);
+ e_err_save_note(shown, saved, f->copies.rescue_path);
 }
 
 void e_err_save()
@@ -1497,6 +1521,10 @@ static void e_err_save_report(void)
 
  for (i = 0; i < e_esv_results; i++)
  {
+  /* The name of a copy a Save took away again (it ended whole after the end was asked for) is
+     not told: the file holds the text. */
+  if (e_esv_result[i].saved && e_esv_result[i].copy[0] != '\0' && access(e_esv_result[i].copy, F_OK) != 0)
+   continue;
   if (e_esv_result[i].saved)
    printf("File %s saved!\n", e_esv_result[i].name);
   else

@@ -95,7 +95,12 @@ int     e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int kee
 typedef struct {
  unsigned long hash;    /* WPE_BYTE_SUM_START, then h * 33 + byte for every byte */
  unsigned long bytes;   /* how many bytes went in */
+ void        (*tick)(void *arg);  /* called by the row walk every E_EOL_TICK_ROWS rows, so a
+                                     long write can look up from its work; NULL for none */
+ void         *tick_arg;
 } WpeByteSum;
+/* How many rows the walk of a long write goes between two ticks. */
+#define E_EOL_TICK_ROWS 64
 #define WPE_BYTE_SUM_START 5381UL
 #define WPE_BYTE_SUM_STEP  33UL
 
@@ -103,6 +108,8 @@ static inline void wpe_byte_sum_begin(WpeByteSum *s)
 {
  s->hash = WPE_BYTE_SUM_START;
  s->bytes = 0;
+ s->tick = NULL;
+ s->tick_arg = NULL;
 }
 
 static inline void wpe_byte_sum_add(WpeByteSum *s, const unsigned char *p, size_t n)

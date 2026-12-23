@@ -23,6 +23,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "messages.h"
@@ -46,6 +47,17 @@
 
 /** The window flag of a read-only window (what the write owner refuses). */
 #define WPE_WRITE_WINDOW_READ_ONLY 8
+
+/** What a window's write watches for while it runs: the end of the editor.  Defined with the
+    rest of that concern (write_end_tick), named here for the byte loops that look up from
+    their work. */
+typedef struct {
+ FENSTER    *f;       /* the window whose text is written */
+ const char *path;    /* the file a Save writes, NULL for any other write */
+ int         kept;    /* the end was asked for and the text was kept, once */
+} WriteEndWatch;
+static WriteEndWatch *write_end_watch;   /* the window write that runs now, or NULL */
+static void write_end_tick(void *arg);
 
 /** The permission bits a restore by rename would change for someone else. */
 #define WPE_WRITE_SHARED_BITS (S_IWGRP | S_IWOTH)
@@ -128,6 +140,8 @@ static int write_copy_fd_sum(int from, int to, int *read_failed, WpeRunHashStrea
   *read_failed = 0;
  for (;;)
  {
+  if (write_end_watch != NULL)
+   write_end_tick(NULL);          /* a Save's backup copy: the end may be asked for now */
   if (stoppable && wpe_write_work_stop != NULL && wpe_write_work_stop())
    return(ECANCELED);
   got = read(from, buf, sizeof buf);
@@ -3535,6 +3549,17 @@ static void write_test_emergency_hang(const WriteAim *aim)
 }
 
 /**
+ * write_test_rescue_no_room - Test seam rescue-no-room: the folder has no room for the emergency copy.
+ * @aim: what the write is for.
+ * Return: 1 when this write is the emergency copy and the seam is on.
+ */
+static int write_test_rescue_no_room(const WriteAim *aim)
+{
+ return(write_how_makes_new(aim->open) && wpe_test_fault_count(WPE_TEST_FAULT_RESCUE_NO_ROOM) > 0 &&
+        e_emergency_save_running());
+}
+
+/**
  * write_copy_plan_of - What this write asks of its copy.
  * @aim: what the write is for; @plan: receives the copy's flags and the
  * digest the old text must have (NULL when the caller gave none).
@@ -3697,6 +3722,11 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
  int have_written = 0, err, again, again_err, copy_id;
 
  wpe_byte_sum_begin(&sum);
+ if (write_end_watch != NULL && s->text == NULL)
+ {
+  sum.tick = write_end_tick;          /* the walk of a window's rows looks up for the end */
+  sum.tick_arg = write_end_watch;
+ }
  summed.byte_sum = &sum;
  again = fcntl(t->fd, F_DUPFD_CLOEXEC, 0);
  again_err = errno;
@@ -3729,6 +3759,248 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
  if (copy_id >= 0)
   close(copy_id);
  o->status = WPE_WRITE_WRITTEN;
+}
+
+/* --- the end of the editor in the middle of a Save ------------------------- */
+
+/* A SIGTERM, a SIGHUP or a lost display gives the editor a few seconds (we_unix.c)
+   to end.  A Save of a big file, or onto a slow disk or a stick, can need more,
+   and the Save writes the file in place, because only that keeps its links, owner,
+   mode and ACLs and works in a folder with no room for a second copy.  A cut in
+   place leaves the file short, the .bak with the old text and the new text nowhere.
+   So the Save looks up from its work every few rows and in its backup copy: when the
+   end has been asked for, the text of every window is written to its rescue copy
+   first (the copy is made whole under a temporary name and takes its name in one
+   rename, so it is never short itself), a note says which Save is running, and then
+   the Save goes on with what is left of the time.  A Save that ends takes the note
+   and its own copy away; one that is cut leaves both, and the next start says so. */
+
+/** The folder below the state folder that holds the notes, and the longest note. */
+#define WRITE_CUT_SUB       "cut-saves"
+#define WRITE_CUT_NOTE_MAX  (2 * WPE_PATH_SIZE + 2)
+#define WRITE_CUT_LEAF_MAX  24
+#define WRITE_MS_PER_S      1000L
+#define WRITE_NS_PER_MS     1000000L
+
+/** What the editor told this owner about its end (wpe_write_set_end_hooks). */
+static int  (*write_end_asked)(void);
+static void (*write_end_keep)(void);
+
+/**
+ * wpe_write_set_end_hooks - Name who says that the end was asked for and who keeps the work.
+ * @asked: 1 once SIGTERM, SIGHUP or a lost display asked the editor to end;
+ * @keep: writes every window with unsaved text to its rescue copy.  NULL for none.
+ */
+void wpe_write_set_end_hooks(int (*asked)(void), void (*keep)(void))
+{
+ write_end_asked = asked;
+ write_end_keep = keep;
+}
+
+/**
+ * write_cut_leaf - The name of this editor's note.
+ * @leaf: receives the process number; @n: its size.
+ * Return: 0, or -1 when it does not fit.
+ */
+static int write_cut_leaf(char *leaf, size_t n)
+{
+ return(wpe_fmt_whole(leaf, n, "%ld", (long)getpid()) == WPE_FMT_OK ? 0 : -1);
+}
+
+/**
+ * write_cut_note_make - Leave the note that a Save is running that the end may cut.
+ * @w: the watch of the Save.
+ *
+ * The note holds the file and its rescue copy ("" when none could be written) as two
+ * strings, so a name with any byte but NUL is kept as it is.  It is the user's own
+ * file in the state folder, private from its first byte.
+ */
+static void write_cut_note_make(const WriteEndWatch *w)
+{
+ char file[WPE_PATH_SIZE], leaf[WRITE_CUT_LEAF_MAX], bytes[WRITE_CUT_NOTE_MAX];
+ const char *copy = w->f->copies.rescue_path;
+ WpeWriteOutcome o;
+ size_t a, b;
+
+ if (wpe_path_join(file, sizeof file, w->f->dirct, w->f->datnam) != 0 || write_cut_leaf(leaf, sizeof leaf) != 0)
+  return;
+ a = strlen(file) + 1;
+ b = strlen(copy) + 1;
+ if (a + b > sizeof bytes)
+  return;
+ memcpy(bytes, file, a);
+ memcpy(bytes + a, copy, b);
+ if (wpe_write_own_bytes(WPE_OWN_STATE, WRITE_CUT_SUB, leaf, bytes, a + b, &o) != 0)
+  return;                             /* no state folder: the end's own report still names the copy */
+}
+
+/** write_cut_note_drop - The Save ended: its note goes, and so does its note's folder when empty. */
+static void write_cut_note_drop(void)
+{
+ char leaf[WRITE_CUT_LEAF_MAX];
+
+ if (write_cut_leaf(leaf, sizeof leaf) != 0)
+  return;
+ wpe_write_own_remove(WPE_OWN_STATE, WRITE_CUT_SUB, leaf);
+ wpe_write_own_remove_dir(WPE_OWN_STATE, WRITE_CUT_SUB);
+}
+
+/**
+ * write_end_notice - Keep the text if the end was asked for, once.
+ * @w: the watch of the write that runs.
+ *
+ * What the user gets: a window's text is in its rescue copy before the end's clock can
+ * stop the editor, and so is the text of every other window with unsaved changes.
+ */
+static void write_end_notice(WriteEndWatch *w)
+{
+ if (w->kept || write_end_asked == NULL || !(*write_end_asked)())
+  return;
+ w->kept = 1;
+ if (write_end_keep != NULL)
+  (*write_end_keep)();
+ if (w->path != NULL)
+  write_cut_note_make(w);
+}
+
+/**
+ * write_end_slow_disk - Test seam save-slow: spend N milliseconds, as a slow disk does.
+ * @w: the watch.  Only a Save is slowed, never a rescue copy: the stand-in is a disk that is
+ * slow for the file and quick for the copy.
+ */
+static void write_end_slow_disk(const WriteEndWatch *w)
+{
+ long ms = wpe_test_fault_count(WPE_TEST_FAULT_SAVE_SLOW);
+ struct timespec left;
+
+ if (ms <= 0 || w->path == NULL)
+  return;
+ left.tv_sec = ms / WRITE_MS_PER_S;
+ left.tv_nsec = (ms % WRITE_MS_PER_S) * WRITE_NS_PER_MS;
+ while (nanosleep(&left, &left) != 0 && errno == EINTR)
+  ;
+}
+
+/**
+ * write_end_tick - A long write looks up from its work.
+ * @arg: the watch, or NULL for the write that runs.
+ */
+static void write_end_tick(void *arg)
+{
+ WriteEndWatch *w = (arg != NULL ? (WriteEndWatch *)arg : write_end_watch);
+
+ if (w == NULL)
+  return;
+ write_end_slow_disk(w);
+ write_end_notice(w);
+}
+
+/**
+ * write_end_watch_for - Watch a write for the end of the editor.
+ * @w: receives the watch; @s: the source; @path: the file; @aim: what it is for.
+ * Return: 1 when the write is a window's own text going to a file the user can read (a Save, a
+ * Save As, a block or an autosave: the end asks them all to keep the unsaved text first),
+ * 0 for any other write (a rescue copy, the assistant's text, the editor's own files).
+ */
+static int write_end_watch_for(WriteEndWatch *w, const WriteSource *s, const char *path, const WriteAim *aim)
+{
+ memset(w, 0, sizeof *w);
+ if (s->f == NULL || s->text != NULL || e_emergency_save_running())
+  return(0);
+ w->f = s->f;
+ w->path = (aim->kind == WRITE_AIM_SAVE ? path : NULL);
+ return(1);
+}
+
+/**
+ * write_end_watch_done - The write has returned.
+ * @w: its watch; @o: its outcome.
+ *
+ * A Save that was written takes its rescue copy away, because its file holds the text; any
+ * Save that returned has no note left, because the user was told how it ended.
+ */
+static void write_end_watch_done(WriteEndWatch *w, const WpeWriteOutcome *o)
+{
+ if (!w->kept || w->path == NULL)
+  return;
+ write_cut_note_drop();
+ if (o->status == WPE_WRITE_WRITTEN && w->f->copies.rescue_path[0] != '\0')
+ {
+  wpe_write_copy_remove(w->f->copies.rescue_path, &w->f->copies.rescue);
+  memset(&w->f->copies.rescue, 0, sizeof w->f->copies.rescue);
+  w->f->copies.rescue_path[0] = '\0';
+ }
+}
+
+/**
+ * wpe_write_cut_save_take - Take one note of a Save that the end cut.
+ * @file, @file_n: receive the file that Save was writing; @copy, @copy_n: its rescue copy
+ * ("" when none could be written).
+ * Return: 1 for a note, which is removed as it is taken; 0 when there is none.
+ *
+ * What the user gets: the start after such an end says which file may be short and where its
+ * text is.  A note of an editor that still runs (a Save in progress in another window of the
+ * desktop) is left alone.
+ */
+int wpe_write_cut_save_take(char *file, size_t file_n, char *copy, size_t copy_n)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER("the notes of a Save the end cut");
+ WpeReadAsk one = WPE_READ_ASK_FOLDER_BOUNDED("a note of a Save the end cut", WRITE_CUT_NOTE_MAX);
+ WpeReadOutcome ro;
+ WpeWriteOutcome wo;
+ WpeOwnDir d;
+ struct dirent *de;
+ DIR *dir;
+ char path[WPE_PATH_SIZE], *bytes;
+ size_t len, a;
+ long pid;
+ char *end;
+ int found = 0;
+
+ if (wpe_own_dir(WPE_OWN_STATE, WRITE_CUT_SUB, WPE_OWN_LOOK, &d, &wo) != 0)
+  return(0);
+ dir = wpe_read_folder(d.path, &ask, &ro);
+ if (dir == NULL)
+  return(0);
+ while (!found && (de = readdir(dir)) != NULL)
+ {
+  pid = strtol(de->d_name, &end, 10);
+  if (end == de->d_name || *end != '\0' || pid <= 0 || pid == (long)getpid())
+   continue;
+  if (kill((pid_t)pid, 0) == 0 || errno == EPERM)
+   continue;                                  /* its editor runs: that Save is not cut */
+  if (wpe_path_join(path, sizeof path, d.path, de->d_name) != 0)
+   continue;
+  bytes = wpe_read_text(path, &one, &len, &ro);
+  wpe_write_own_remove(WPE_OWN_STATE, WRITE_CUT_SUB, de->d_name);
+  if (bytes == NULL)
+   continue;
+  a = strnlen(bytes, len) + 1;
+  if (a < len && wpe_fmt_whole(file, file_n, "%s", bytes) == WPE_FMT_OK &&
+      wpe_fmt_whole(copy, copy_n, "%s", bytes + a) == WPE_FMT_OK)
+   found = 1;
+  free(bytes);
+ }
+ closedir(dir);
+ wpe_write_own_remove_dir(WPE_OWN_STATE, WRITE_CUT_SUB);
+ return(found);
+}
+
+/**
+ * wpe_write_cut_save_sentence - What the start says of a Save the end cut.
+ * @out, @n: receive it; @file, @copy: as wpe_write_cut_save_take gave them.
+ * Return: 0, or -1 when it does not fit.
+ */
+int wpe_write_cut_save_sentence(char *out, size_t n, const char *file, const char *copy)
+{
+ if (copy[0] != '\0')
+  (void)wpe_fmt_shown(out, n, "The last Save did not end: the file may be cut short.\n"
+                      "File: %s\nYour text is in: %s\nStart with -r to open it.", file, copy);
+ else
+  (void)wpe_fmt_shown(out, n, "The last Save did not end: the file may be cut short, and no copy\n"
+                      "of your text could be written.\nFile: %s\nIts backup holds the text from "
+                      "before that Save.", file);
+ return(0);
 }
 
 /**
@@ -3764,6 +4036,8 @@ static void write_run(const WriteSource *s, const char *path, int backup, const 
 {
  WriteBackup bk;
  WriteTarget t;
+ WriteEndWatch watch, *outer = write_end_watch;
+ int watched;
 
  memset(o, 0, sizeof *o);
  o->status = WPE_WRITE_FAILED;
@@ -3780,9 +4054,19 @@ static void write_run(const WriteSource *s, const char *path, int backup, const 
   o->kept_copy_target = 1;
   return;
  }
+ if (write_test_rescue_no_room(aim))
+ {
+  o->err = ENOSPC;
+  return;
+ }
  wpe_write_guard_enter();
+ watched = write_end_watch_for(&watch, s, path, aim);
+ write_end_watch = (watched ? &watch : NULL);
  if (write_run_open(s, path, backup, aim, &t, &bk, o) == 0)
   write_run_finish(s, path, &t, &bk, o);
+ write_end_watch = outer;
+ if (watched)
+  write_end_watch_done(&watch, o);
  wpe_write_guard_leave();
 }
 

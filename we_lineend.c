@@ -873,6 +873,8 @@ static void eol_walk(EolSink *k, BUFFER *b, int ya, int xa, int ye, int xe, int 
 
  for (j = ya; j < ye && j < b->mxlines; j++)
  {
+  if (k->sum != NULL && k->sum->tick != NULL && (j - ya) % E_EOL_TICK_ROWS == 0)
+   k->sum->tick(k->sum->tick_arg);
   (void)wpe_buffer_work_stop();   /* a long write keeps the user's keys and says it is alive */
   eol_row_out(k, b, j, eol_row_start(j, ya, xa), INT_MAX, eol, omit && j == last);
  }

@@ -397,7 +397,24 @@ typedef struct {
                                 work the recovered text does not have */
  char            esv_path[WPE_PATH_SIZE]; /* where it is: the window writes its next rescue
                                 copy over it ("" for a window that was not recovered) */
+ WpeFileIdentity rescue;     /* the rescue copy the end wrote for this window, the one a Save
+                                that was running then (and finished) takes away again */
+ char            rescue_path[WPE_PATH_SIZE]; /* where it is ("" when none was written) */
 } WpeWindowCopies;
+/* What the editor tells this owner about its end, so a Save that is still
+   running when SIGTERM, SIGHUP or a lost display asks for it can keep the
+   user's text before the end's time limit cuts it: @asked says whether the end
+   was asked for, @keep writes every window with unsaved text to its rescue
+   copy (and names each in window->copies.rescue_path).  Both NULL: none. */
+void wpe_write_set_end_hooks(int (*asked)(void), void (*keep)(void));
+/* A Save that the end of the editor cut leaves a note in the state folder.
+   The next start takes each note (one call, one note, removed as it is
+   taken) and says it: @file is the file the Save was writing, @copy the rescue
+   copy that holds its text ("" when none could be written).  A note whose
+   editor still runs is not taken.  Return 1 for a note, 0 for none. */
+int wpe_write_cut_save_take(char *file, size_t file_n, char *copy, size_t copy_n);
+/* The sentence a start tells for such a note. */
+int wpe_write_cut_save_sentence(char *out, size_t n, const char *file, const char *copy);
 void wpe_write_copies_forget(WpeWindowCopies *c);
 /* Remove a copy when its window closes: only the file with identity @own (the
    one this window wrote or read this session), and only while it is still a

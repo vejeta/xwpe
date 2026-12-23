@@ -119,6 +119,8 @@
  X(WRITE_OTHER_OWNER, "write-other-owner", 0, WPE_SEAM_ALWAYS, "the replaced file looks owned by another user (we_write.c)") \
  X(WRITE_REPLACEMENT_CHECK_NO, "write-replacement-check-no", 0, WPE_SEAM_ALWAYS, "the look that asks whether a replaced file may be asked about says no (we_write.c)") \
  X(EMERGENCY_SAVE_HANGS, "emergency-save-hangs", 0, WPE_SEAM_ALWAYS, "the emergency save blocks before its first byte, as a save on a dead disk would (we_write.c)") \
+ X(SAVE_SLOW, "save-slow", 0, WPE_SEAM_ALWAYS, "N milliseconds pass at every 64 rows of a window's Save, as on a slow disk, and the end of the editor is looked for there (we_write.c)") \
+ X(RESCUE_NO_ROOM, "rescue-no-room", 0, WPE_SEAM_ALWAYS, "the emergency copy is refused with no space left, as in a full folder (we_write.c)") \
  X(AI_CHAT_READ_NO_TEXT, "ai-chat-read-no-text", 0, WPE_SEAM_ALWAYS, "the chat's read_file has no text to give, as when memory runs out (we_ai_ui.c)") \
  X(AI_WRITE_BOX_NO_ROWS, "ai-write-box-no-rows", 0, WPE_SEAM_ALWAYS, "the rows of a write box cannot be made, as when memory runs out (we_ai_ui.c)") \
  X(AI_DIFF_ROW_LOST, "ai-diff-row-lost", 0, WPE_SEAM_ALWAYS, "the first row of a write box's diff is lost (we_ai_ui.c)") \

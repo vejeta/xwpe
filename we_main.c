@@ -463,6 +463,28 @@ static void e_run_folder_say_trouble(ECNT *cn)
  e_status_say_until_key(cn->f[0], line);
 }
 
+/** Room for the words of the sentence around the two names. */
+#define E_CUT_SAVE_WORDS 256
+
+/**
+ * e_cut_saves_say - Tell the user of each Save the end of an earlier editor cut.
+ * @cn: the editor.
+ *
+ * What the user gets: after a kill, a closed terminal or a lost display in the
+ * middle of a long Save, the next start says which file may be short and where
+ * the text is, instead of the user finding a cut file later.
+ */
+static void e_cut_saves_say(ECNT *cn)
+{
+ char file[WPE_PATH_SIZE], copy[WPE_PATH_SIZE], text[2 * WPE_PATH_SIZE + E_CUT_SAVE_WORDS];
+
+ while (wpe_write_cut_save_take(file, sizeof file, copy, sizeof copy))
+ {
+  (void)wpe_write_cut_save_sentence(text, sizeof text, file, copy);
+  (void)e_message(0, text, cn->f[cn->mxedt]);
+ }
+}
+
 int main(int argc, char **argv)
 {
  FARBE *fb;
@@ -599,6 +621,7 @@ int main(int argc, char **argv)
  wpe_binding_set_session_probe(e_d_session_runs);   /* F10 steps while a session is open */
 #endif
  wpe_write_set_saved_hook(e_lsp_after_save);   /* a save is told to the language server */
+ wpe_write_set_end_hooks(wpe_end_requested, e_err_save);   /* a Save the end finds running keeps the text */
  if (getenv("XWPE_UI_TRACE"))
   wpe_binding_set_trace(e_binding_trace);
 #ifdef WPE_AI
@@ -627,6 +650,7 @@ int main(int argc, char **argv)
  e_number_say_refused(cn);   /* joined to the line above, when there is one */
  e_run_folder_say_trouble(cn);   /* a TMPDIR that could not hold the folder, said once on the status row */
  e_opt_say_file_missing(cn, E_OPT_NOT_READ);
+ e_cut_saves_say(cn);
  if (e_keys_notice_wanted()) e_keys_notice_shown(cn);
  if (new_profile && e_keys_ask_allowed()) e_keys_first_run(cn);
  if (WpeIsProg()) WpeSyntaxReadFile(cn);
