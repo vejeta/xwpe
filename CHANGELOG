@@ -260,7 +260,18 @@ Bugs fixed in 1.6.x:
   were.  The reasoning such a server streams as `reasoning_content` is shown
   where Ollama's thinking is.  The Connection line of Options > AI names the
   servers that speak this shape, and the manual has a llama.cpp section beside
-  Ollama's.
+  Ollama's.  The window is asked again at every task, so a server restarted
+  with another `-c` is followed, and it is remembered by server and model; a
+  figure that is not a whole number, or is under 1024, is no window; a server
+  with a very small window gets a smaller room for the answer, so a task is
+  folded as before and not refused at once; and when a task cannot fit, the
+  line names what holds the window: your own AIContextTokens when that is
+  the smaller, llama-server's `-c` for llama.cpp, else the server's context
+  size.  A provider that is not on your machine or network (a name with no
+  dot, .local, a private or Tailscale address count as near) is asked once a
+  session, and again while it has said nothing; a server of your own at every
+  task.  A cut answer in a small window is not asked again for a room that
+  cannot grow.
 * A window that shows a file again after a hook or an assistant changed it
   no longer takes another program's later replacement of that file for the
   text it shows: the next Save asks first, and no longer writes over it. A
@@ -275,18 +286,6 @@ Bugs fixed in 1.6.x:
   model, the context figure beside the spinner and the trace's `ctx=` kept
   naming the first model's window, so the gauge read "ctx 9k/8k" for a model
   that holds 32k.  They now name the window of the model that answers.
-  Ollama's.  The window is asked again at every task, so a server restarted
-  with another `-c` is followed, and it is remembered by server and model; a
-  figure that is not a whole number, or is under 1024, is no window; a server
-  with a very small window gets a smaller room for the answer, so a task is
-  folded as before and not refused at once; and when a task cannot fit, the
-  line names what holds the window: your own AIContextTokens when that is
-  the smaller, llama-server's `-c` for llama.cpp, else the server's context
-  size.  A provider that is not on your machine or network (a name with no
-  dot, .local, a private or Tailscale address count as near) is asked once a
-  session, and again while it has said nothing; a server of your own at every
-  task.  A cut answer in a small window is not asked again for a room that
-  cannot grow.
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.
