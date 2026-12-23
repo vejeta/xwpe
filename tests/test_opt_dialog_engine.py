@@ -86,7 +86,7 @@ def _is_open(s):
 
 def _options_applied(trace):
     text = trace.read_text() if trace.exists() else ""
-    return any(line.startswith("options ") for line in text.splitlines())
+    return any(line.startswith("options backend=") for line in text.splitlines())
 
 
 def _trace_text(trace):

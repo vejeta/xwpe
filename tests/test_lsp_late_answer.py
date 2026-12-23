@@ -190,6 +190,13 @@ def decided(kind):
     return "lsp show kind=%d" % kind
 
 
+def an_answer_was_dropped(tmp_path):
+    """Whether the editor dropped an answer of the server.  A long work's line
+    also counts the keys it dropped, so only the decision's own line counts."""
+    return any(line.startswith("lsp show kind=") and " dropped: " in line
+               for line in ui_trace(tmp_path).splitlines())
+
+
 def started(w):
     """Alt-Q E: the stand-in is up and its first diagnostics landed."""
     w.key(ALT_Q, "e")
@@ -224,7 +231,7 @@ def test_a_format_for_a_file_behind_another_is_applied(tmp_path):
         release_the_server(tmp_path)
         assert wait_trace(w, tmp_path, decided(KIND_FORMAT)), \
             "the format was never decided:\n%s" % ui_trace(tmp_path)
-        assert "dropped" not in ui_trace(tmp_path), ui_trace(tmp_path)
+        assert not an_answer_was_dropped(tmp_path), ui_trace(tmp_path)
         w.key(ALT_2)
         assert wait_screen(w, FORMATTED_LINE, tmo=SAID_S), \
             "a.c does not show its formatted text:\n%s" % screen(w)
@@ -244,7 +251,7 @@ def test_a_rename_for_a_file_behind_another_is_applied(tmp_path):
         release_the_server(tmp_path)
         assert wait_trace(w, tmp_path, decided(KIND_RENAME)), \
             "the rename was never decided:\n%s" % ui_trace(tmp_path)
-        assert "dropped" not in ui_trace(tmp_path), ui_trace(tmp_path)
+        assert not an_answer_was_dropped(tmp_path), ui_trace(tmp_path)
         w.key(ALT_2)
         assert wait_screen(w, RENAMED_LINE, tmo=SAID_S), \
             "a.c does not show the renamed line:\n%s" % screen(w)

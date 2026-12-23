@@ -236,7 +236,7 @@ def test_ai_options_ok_reads_radios(tmp_path):
         s.key("\033o", delay=0.6)        # Ok
         s._drain(0.4)
     txt = trace.read_text() if trace.exists() else ""
-    line = next((l for l in txt.splitlines() if l.startswith("options ")), "")
+    line = next((l for l in txt.splitlines() if l.startswith("options backend=")), "")
     assert "backend=claudecli" in line and "model=sonnet" in line \
         and "policy=ask" in line and "enable=1" in line, \
         "AI dialog did not apply the settings:\n" + txt
@@ -264,7 +264,7 @@ def test_ai_options_keyboard_navigation(tmp_path):
         s._drain(0.4)
         closed = "AI settings" not in "\n".join(s.display())
     txt = trace.read_text() if trace.exists() else ""
-    line = next((l for l in txt.splitlines() if l.startswith("options ")), "")
+    line = next((l for l in txt.splitlines() if l.startswith("options backend=")), "")
     assert "backend=ollama" in line, \
         "Tab/arrow/Space navigation did not reach/select the Ollama radio:\n" + txt
     assert "reload" not in txt, \
@@ -291,7 +291,7 @@ def test_ai_options_backend_change_applies_on_ok(tmp_path):
         s._drain(0.4)
         disp = "\n".join(s.display())
     txt = trace.read_text() if trace.exists() else ""
-    line = next((l for l in txt.splitlines() if l.startswith("options ")), "")
+    line = next((l for l in txt.splitlines() if l.startswith("options backend=")), "")
     assert "backend=ollama" in line, \
         "Ok did not apply the switched-to backend:\n" + txt
     assert "AI settings" not in disp, \

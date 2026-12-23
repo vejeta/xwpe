@@ -532,7 +532,7 @@ def test_options_ok_changes_only_the_permission_mid_chat(tmp_path):
         _click(s, rows[y].index("Auto-accept edits") - 3, y)
         assert any("(*) Auto-accept edits" in r for r in s.display()), _screen(s)
         s.key(ALT.OPTIONS, delay=1.0)               # Alt-O: Ok
-        options = [l for l in _trace(trace).splitlines() if l.startswith("options ")]
+        options = [l for l in _trace(trace).splitlines() if l.startswith("options backend=")]
         assert options and "backend=mock model=mock-model policy=edits" in options[-1], \
             "Ok changed more than the permission: %s" % options
         shown = _screen(s)

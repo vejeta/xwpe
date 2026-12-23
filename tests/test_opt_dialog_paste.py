@@ -52,7 +52,7 @@ def _is_open(s, title=TITLE):
 
 def _options_applied(trace):
     text = trace.read_text() if trace.exists() else ""
-    return any(line.startswith("options ") for line in text.splitlines())
+    return any(line.startswith("options backend=") for line in text.splitlines())
 
 
 # @scenario SC-dialog-engine-39
