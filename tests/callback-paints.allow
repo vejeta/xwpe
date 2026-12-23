@@ -23,6 +23,7 @@ root|e_lsp_ui_next_problem|an action of the Alt-Q menu
 root|e_lsp_ui_workspace_symbols|an action of the Alt-Q menu
 root|e_lsp_ui_outline|an action of the Alt-Q menu
 root|wpe_ai_chat_pane_close|the close action of the chat pane, run by the user's key
+root|e_cancel_assistant_task|the claim of Esc on a running task, run by the user's key
 root|e_lsp_ui_rename|an action of the Alt-Q menu
 root|e_lsp_ui_prev_problem|an action of the Alt-Q menu
 root|e_lsp_ui_semantic|an action of the Alt-Q menu
@@ -69,12 +70,6 @@ root|e_fl_name_follow|a step of a file name carried in a list with the button he
 # the owner: M2 and M3 the debugger's end and stop, M4 the bars, the waiting lines,
 # the language client and the assistant, M5 the hold tests and the shared helpers
 # they reach.  The root of each is named by --list.
-site|we_ai_ui.c|ai_chat_focus_pane|e_switch_window|1|M4|reached from ai_launch_chat
-site|we_ai_ui.c|ai_chat_raise_pane|e_switch_window|1|M4|reached from ai_agent_finish
-site|we_ai_ui.c|ai_conv_start|e_switch_window|1|M4|reached from ai_plan_launch
-site|we_ai_ui.c|ai_edit_launch|e_switch_window|1|M4|reached from ai_edit_launch
-site|we_ai_ui.c|ai_plan_back_to_window|e_switch_window|1|M4|reached from ai_plan_finish
-site|we_ai_ui.c|e_ai_complete|e_switch_window|1|M4|reached from ai_launch_complete
 site|we_ai_ui.c|ai_ask_box_scroll_to|e_close_view|1|keep|the question box takes its own picture off to draw itself from another row, from its own key loop or its refresh hook
 site|we_ai_ui.c|ai_mp_close_box|e_close_view|1|keep|the model picker takes its own box off the screen, from ai_mp_paint inside wpe_paint_owner_draws or from its own loop
 site|we_ai_ui.c|ai_mp_paint|e_refresh|1|keep|the model picker draws itself when the listing answers, inside wpe_paint_owner_draws: the picker is the box on the screen
@@ -85,15 +80,11 @@ site|we_ai_ui.c|wpe_ai_wait_box_close|e_close_view|1|keep|the waiting box takes 
 site|we_ai_ui.c|wpe_ai_wait_box_say|e_refresh|1|keep|the waiting box says its seconds again, inside wpe_paint_owner_draws: the box's own drawing
 site|we_closed.c|wpe_closed_reason_over|e_pr_uul|1|M5|reached from ai_complete_fd_cb
 site|we_closed.c|wpe_closed_reason_over|e_refresh|1|M5|reached from ai_complete_fd_cb
-site|we_debug.c|e_d_bsp_waiting_clear|e_pr_uul|1|M2|reached from e_d_bsp_on_readable
-site|we_debug.c|e_d_bsp_waiting_clear|e_refresh|1|M2|reached from e_d_bsp_on_readable
 site|we_debug.c|e_d_dap_start_close_messages|e_switch_window|1|M2|reached from e_d_start_on_output
 site|we_debug.c|e_d_delbreak|e_refresh|1|M2|reached from e_d_ga_finish_now
 site|we_debug.c|e_d_delbreak|e_rep_win_tree|1|M2|reached from e_d_ga_finish_now
 site|we_debug.c|e_d_frames_put_in_window|e_rep_win_tree|1|M2|reached from e_d_ga_frames_show_stack
 site|we_debug.c|e_d_frames_put_in_window|e_switch_window|1|M2|reached from e_d_ga_frames_show_stack
-site|we_debug.c|e_d_ga_waiting_clear|e_pr_uul|1|M2|reached from e_d_gs_follow_finished
-site|we_debug.c|e_d_ga_waiting_clear|e_refresh|1|M2|reached from e_d_gs_follow_finished
 site|we_debug.c|e_d_gp_sync_finished|e_refresh_editor_bars|1|M2|reached from e_d_gp_sync_finished
 site|we_debug.c|e_d_gs_sync_finished|e_refresh_editor_bars|1|M2|reached from e_d_gs_sync_finished
 site|we_debug.c|e_d_messages_place_cursor|e_refresh|1|M2|reached from e_d_gdb_stopped
@@ -109,8 +100,6 @@ site|we_debug.c|e_d_start_run_pressed|e_refresh|1|M2|reached from e_d_gu_set_up_
 site|we_debug.c|e_d_start_session_ready|e_refresh_editor_bars|1|M2|reached from e_d_gu_set_up_finished
 site|we_debug.c|e_lsp_on_show_text|e_switch_window|2|M2|reached from e_lsp_on_show_text
 site|we_debug.c|e_lsp_raise_source|e_switch_window|1|M2|reached from e_lsp_ui_signature
-site|we_debug.c|e_lsp_rq_waiting_clear|e_pr_uul|1|M2|reached from e_lsp_on_fd_readable
-site|we_debug.c|e_lsp_rq_waiting_clear|e_refresh|1|M2|reached from e_lsp_on_fd_readable
 site|we_debug.c|e_make_breakpoint|e_schirm|1|M2|reached from e_breakpoint
 site|we_debug.c|e_run_debug|e_refresh_editor_bars|1|M2|reached from e_d_step_next
 site|we_debug.c|e_start_debug|e_switch_window|2|M2|reached from e_d_step_next
@@ -245,7 +234,7 @@ site|we_wind.c|e_sv_window|e_close_view|1|M?|reached from e_prj_ob_svas
 # The language client has no line here: its boxes open at the key loop's turn.
 # The assistant's boxes opened from reply callbacks: base design M4 moves them onto the turn door.
 reader|we_ai_ui.c|wpe_ai_question_key|wpe_paint_ask_key|1|8|M4|every question of the assistant reads its answer here, behind the net that keeps a typed key from answering
-reader|we_ai_wait.c|ai_wait_keys|wpe_paint_keys_wait_key|1|37|M4|the capture wait's key reader (the write door's question to git is one more root; so is the start of any command that waits for the command the user stopped; so are the 15 roots that reach it through the marks hook, which waits only where git must read the index and only when slow)
+reader|we_ai_wait.c|ai_wait_keys|wpe_paint_keys_wait_key|1|36|M4|the capture wait's key reader (the write door's question to git is one more root; so is the start of any command that waits for the command the user stopped; so are the 15 roots that reach it through the marks hook, which waits only where git must read the index and only when slow)
 # The program's run after a build.
 reader|we_prog.c|e_run_serve_key|wpe_paint_loop_user_key|1|1|M5|the Run loop's key, started by the build's end
 reader|we_prog.c|e_run_text_serve_key|wpe_paint_loop_user_key|1|1|M5|the text Run loop's key, started by the build's end

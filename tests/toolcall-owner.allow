@@ -113,7 +113,7 @@ T2|we_ai_ui.c|e_ai_host|err|1|open|unclassified
 T2|we_ai_ui.c|e_ai_host|task|1|open|unclassified
 T2|we_ai_ui.c|e_ai_plan|task|1|open|unclassified
 T3|we_ai_ui.c|e_ai_prompt|out|2|open|unclassified
-T2|we_ai_ui.c|wpe_ai_flash|buf|2|open|unclassified
+T2|we_ai_ui.c|wpe_ai_flash|msg|2|open|unclassified
 T2|we_ai_ws.c|ck_clear|ck_alt_objects|1|open|unclassified
 T2|we_ai_ws.c|ck_clear|ck_leaf|1|open|unclassified
 T2|we_ai_ws.c|ck_clear|ck_priv_index|1|open|unclassified

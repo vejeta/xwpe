@@ -778,8 +778,34 @@ window only: asked from the pane itself, from Messages or from a read-only
 viewer they send nothing and the pane says @samp{[AI] no file here - Edit,
 Complete and Multi-file work on a file window}.
 
+@cindex AI, window in front
+@cindex AI, status row when a task ends
+The assistant never changes the window you type in.  The window in front
+changes only by a key, a click or a command of yours, at that moment and not
+later.  A task you start from a file leaves you in the file, with the pane open
+and visible below it; one you start from the pane leaves you in the pane.
+@kbd{Alt-A a} brings the pane in front at once, before the server has answered:
+what you typed before it is in your file, what you type after it is in the
+pane's input row, @key{Enter} waits for the server, and @key{Esc} gives the
+chat up with what you typed for it.  When a task ends, a review is listed in
+Messages or a hosted session closes, its window is updated where it stands and
+the status row says so with the key: @samp{The assistant has finished: Alt-A A
+to go to it}.  The line stays while you type and goes when you are in the pane
+or the next task starts.  A question in the pane or in Messages is named on the
+status row too.  Under a zoomed file, which hides both, the row repeats what
+the pane says, a request for approval comes in a box, and a review waits for
+@kbd{Alt-A o}, which brings it in front.
+
+What you type while a waiting box is up (@samp{taking the checkpoint}, your
+commit hooks) goes to your window in order when the box closes; only @key{Esc}
+and Quit are the box's.  A look at the changes that takes longer than a second
+at the end of a run opens no box: the status row says what is read and that
+your keys are kept.  When you close the window you type in and the pane is the
+next one, an @key{Enter} in its input row is not sent until a second has passed
+with no key.
+
 The editor stays live while a request is out: the menus answer, the cursor
-moves, and your other windows are editable as always.  The @emph{text} of the
+moves, and your other windows are editable as always.The @emph{text} of the
 window that is waiting is locked, and its status row says
 @samp{The assistant is working on this window (Esc cancels)}.  The reason is
 that the reply is written back over the lines that were sent, so a keystroke
@@ -2241,7 +2267,8 @@ When an agent task is really a question rather than a change, the model answers
 directly: it finishes with a short line and its answer follows in the pane, so you
 see the reply even though this is not the chat.  A reply with neither a
 @samp{TOOL} line nor that closing line is taken as the answer as well: it is
-shown whole, the run ends and the follow-up prompt opens under it.
+shown whole, the run ends and the follow-up prompt opens under it, for when
+you go to the pane (@kbd{Alt-A a}).
 
 @cindex AI, transport error
 @cindex AI, backend error
@@ -2643,8 +2670,9 @@ leaves, under a first row that says the review is waiting
 (@samp{answer the review first:}); @kbd{c} is shown only where a commit can
 be made.  The review is answered only by a key pressed after it is shown.
 What you typed while the run was ending, such as the first words of your next
-request (an @kbd{r} among them would have reverted the run), is ignored, and
-@samp{Messages} says so (@samp{[AI] keys typed before this question were
+request (an @kbd{r} among them would have reverted the run), answers nothing:
+what was typed under a waiting box goes to your window when the review closes, and
+@samp{Messages} says the question ignored it (@samp{[AI] keys typed before this question were
 ignored}; for pasted text, @samp{[AI] pasted text ignored: answer the question
 first}).  Nothing is said when nothing was typed.  The file-by-file questions,
 the approval of a command or a write, the diff box of a write and the

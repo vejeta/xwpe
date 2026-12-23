@@ -1364,7 +1364,28 @@ FENSTER *e_window_pane_open(ECNT *cn, WpePane pane)
 }
 
 /**
- * e_window_view_open - A window the editor writes itself, named by a label,
+ * e_window_pane_open_behind - As e_window_pane_open, for a pane the user did
+ * not ask to go to.
+ * @cn: the editor; @pane: which pane.
+ * Return: the pane, or NULL when it could not be opened.
+ *
+ * What the user gets: the pane is docked where he can read it and the window
+ * he types in stays in front, in the same step, so no key of his ever lands
+ * in a window the editor opened by itself.  With no other window open the new
+ * one is in front, as the only one there is.
+ */
+FENSTER *e_window_pane_open_behind(ECNT *cn, WpePane pane)
+{
+ FENSTER *front = e_window_top(cn);
+ FENSTER *at = e_window_pane_open(cn, pane);
+
+ if (at != NULL && front != NULL && e_window_top(cn) != front)
+  e_window_raise(cn, front);
+ return(at);
+}
+
+/**
+ * e_window_view_open -A window the editor writes itself, named by a label,
  * opened when it is missing.
  * @cn: the editor; @kind: WPE_PANE_REPORT, WPE_PANE_COMPOSER or
  * WPE_PANE_MANPAGE; @label: its name, kept as given; @source: the file whose

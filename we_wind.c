@@ -5117,6 +5117,35 @@ int e_window_covered(FENSTER *f)
 }
 
 /**
+ * e_window_hidden - Is nothing of a window on the screen, one nearer the
+ * front lying over all of it?
+ * @f: the window; one that is not on the desk is not hidden.
+ *
+ * For a writer whose lines the user would never see (a pane under a zoomed
+ * file): it says on the status row where they are, and puts no question
+ * there.
+ * Return: 1 when a window above it holds its whole rectangle.
+ */
+int e_window_hidden(FENSTER *f)
+{
+ int i, at = e_window_slot(WpeEditor, f);
+
+ if (at < 1)
+  return(0);
+ for (i = at + 1; i <= WpeEditor->mxedt; i++)
+ {
+  const FENSTER *o = WpeEditor->f[i];
+
+  if (e_win_is_bottom_docked(o))
+   continue;
+  if (o->a.x <= f->a.x && o->e.x >= f->e.x &&
+      o->a.y <= f->a.y && o->e.y >= f->e.y)
+   return(1);
+ }
+ return(0);
+}
+
+/**
  * e_window_show_written - Show the new text of a window the editor wrote to
  * by itself: a report window's new line (a language server's Doctor), the
  * problem marks the server published for a file.

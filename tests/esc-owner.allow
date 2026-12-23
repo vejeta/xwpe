@@ -42,7 +42,8 @@ K5|result|we_paint.c|wpe_paint_key_answers_at_once|1|says that Esc and a click a
 K5|result|we_paint.c|wpe_paint_keys_wait_key|1|answers, once, at the box's first turn, the key a hold took out of the kept keys because it stops the wait
 K5|result|we_ai_wait.c|ai_wait_keys|1|takes what was typed while the assistant waits for a command (the hooks first) and answers 1 for Esc: the wait's own key, taken with every other key because the terminal gives none by name
 K4|claim|the assistant's task|edit.h|E_SAY_ASSISTANT_BUSY|1|the line a locked window says when it refuses a key
-K4|claim|the assistant's task|we_ai_ui.c|wpe_ai_question_opens|1|the pane line of a question that opened unarmed: Esc refuses it
+K4|claim|the assistant's task|we_ai_ui.c|ai_question_opens_in|1|the pane line of a question that opened unarmed: Esc refuses it
+K4|claim|the assistant's task|we_ai_ui.c|ai_question_announce|1|the same words on the status row, for a user who is not looking at the pane
 K4|claim|the assistant's task|we_ai_ui.c|ai_box_unarmed_row|1|the key row of a box that opened unarmed: Esc refuses it
 K4|claim|the assistant's task|we_ai.c|AI_CLI_ENDS|1|what a stalled write to the assistant's child ends with
 K4|claim|the assistant's turn|we_ai_ui.c|AI_HOST_LOOP_LINE|1|the line that says the engine repeats itself, while its turn runs and Esc ends it

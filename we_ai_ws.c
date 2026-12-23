@@ -6181,7 +6181,7 @@ static void ws_say_last_line(FENSTER *f, int failed, int kept, int unseen)
 {
  char line[WPE_CK_SENTENCE_MAX];
  wpe_ckrec_last_line(line, sizeof line, failed, kept, unseen);
- e_d_p_message(line, f, 0);
+ wpe_ai_message(line, f);
 }
 
 /**
@@ -6200,7 +6200,7 @@ static void ws_say_kept_unseen(FENSTER *f, int left)
  if (left <= 0) return;
  snprintf(line, sizeof line, "[AI] Esc: %d file%s kept unseen",
           left, left == 1 ? "" : "s");
- e_d_p_message(line, f, 0);
+ wpe_ai_message(line, f);
 }
 
 /**
@@ -6488,7 +6488,7 @@ static int ws_bytes_equal(const char *a, size_t alen, const char *b, size_t blen
  */
 static void ws_say_notice(FENSTER *f, char *line)
 {
- e_d_p_message(line, f, 0);
+ wpe_ai_message(line, f);
  wpe_ai_pane_error(f, line);
 }
 
@@ -7376,7 +7376,7 @@ static void ws_say_text_line(FENSTER *f, const char *p, size_t len)
   line[i] = (ch < 0x20 && ch != '\t') || ch == 0x7f ? '?' : (char)ch;
  }
  line[len] = '\0';
- e_d_p_message(line, f, 0);
+ wpe_ai_message(line, f);
 }
 
 /** ws_text_lines - How many lines that are not empty a text holds. */
@@ -7418,7 +7418,7 @@ static int ws_say_text_block(FENSTER *f, const char *text, int max)
  }
  if (skip > 0) {
   WPE_FMT_SHOWN(note, "(%d lines above)", skip);
-  e_d_p_message(note, f, 0);
+  wpe_ai_message(note, f);
  }
  return said;
 }
@@ -7485,8 +7485,8 @@ static void ws_last_line(const char *text, char *out, size_t sz)
 static void ws_say_hooks_refused_words(FENSTER *f, const WsHookRun *r)
 {
  wpe_ai_trace("changeset hooks refused");
- e_d_p_message("[AI] your hooks refused the commit:", f, 0);
- if (ws_say_text_block(f, r->said, WS_HOOK_SAID_LINES) == 0) e_d_p_message("(it printed nothing)", f, 0);
+ wpe_ai_message("[AI] your hooks refused the commit:", f);
+ if (ws_say_text_block(f, r->said, WS_HOOK_SAID_LINES) == 0) wpe_ai_message("(it printed nothing)", f);
 }
 
 /**
@@ -7555,14 +7555,14 @@ static void ws_say_hooks_outcome(FENSTER *f, const WsHookRun *r)
 
  if (r->how == WS_HOOKS_STOPPED) {
   wpe_ai_trace("changeset hooks stopped");
-  e_d_p_message("[AI] you stopped your hooks: not committed", f, 0);
+  wpe_ai_message("[AI] you stopped your hooks: not committed", f);
   return;
  }
  if (r->how == WS_HOOKS_TIMED_OUT) {
   wpe_ai_trace("changeset hooks timed out");
   WPE_FMT_SHOWN(line, "[AI] your hooks did not end in %d s and were stopped: not committed.", ws_hook_time_limit());
-  e_d_p_message(line, f, 0);
-  e_d_p_message("AIToolTimeout sets a longer limit.", f, 0);
+  wpe_ai_message(line, f);
+  wpe_ai_message("AIToolTimeout sets a longer limit.", f);
   WPE_FMT_SHOWN(line, "[AI] your hooks did not end in %d s and were stopped: not committed. AIToolTimeout sets a longer limit.",
                 ws_hook_time_limit());
   wpe_ai_pane_error(f, line);
@@ -7839,7 +7839,7 @@ static void ws_say_whole(FENSTER *f, const char *text)
 
   if ((ch < ' ' && ch != '\t') || ch == 0x7f) line[i] = '?';
  }
- e_d_p_message(line, f, 0);
+ wpe_ai_message(line, f);
  free(line);
 }
 
@@ -8071,7 +8071,7 @@ static void ws_hook_ask_each(FENSTER *f, const WsHookRun *r, WsPresent *P, int *
   key = ws_each_box_ask(f, P, &ask, asked++);
   if (key == WPE_AI_BOX_NOT_SHOWN) {
    wpe_ai_trace("changeset hook each box not shown");
-   e_d_p_message(WS_EACH_NOT_SHOWN, f, 0);
+   wpe_ai_message(WS_EACH_NOT_SHOWN, f);
    return;
   }
   if (key == WPE_ESC) return;
@@ -8089,9 +8089,9 @@ static void ws_present_say(FENSTER *f, const WsHookRun *r, const WsPresent *P)
  int i;
 
  if (r->nch == 0)
-  e_d_p_message("[AI] your hooks left another commit message than the one you typed", f, 0);
+  wpe_ai_message("[AI] your hooks left another commit message than the one you typed", f);
  else
-  e_d_p_message("[AI] your hooks changed the commit: it differs from the files the review listed", f, 0);
+  wpe_ai_message("[AI] your hooks changed the commit: it differs from the files the review listed", f);
  for (i = 0; i < r->nch; i++) {
   ws_present_summary_line(line, sizeof line, &r->ch[i], P->plus[i], P->minus[i], P->too_long[i]);
   ws_say_whole(f, line);
@@ -8146,7 +8146,7 @@ static WsHookAnswer ws_hook_present(FENSTER *f, WsHookRun *r, WsPresentMode mode
   ask.free_keys = WS_REFUSED_FREE_KEYS;
  }
  if (ws_present_make(f, r, mode, &P) != 0) {
-  e_d_p_message(WS_PRESENT_NO_MEMORY_LINE, f, 0);
+  wpe_ai_message(WS_PRESENT_NO_MEMORY_LINE, f);
   wpe_ai_trace("changeset hook view has no memory");
   return WS_ANSWER_NOTHING;
  }
@@ -8812,7 +8812,7 @@ static int ws_apply_plan_write(FENSTER *f, WsApplyPlan *p)
 
  for (i = 0; i < p->n; i++) {
   if (ws_apply_write_test_fails(i)) {
-   e_d_p_message("[AI] the apply write failed; the files were put back", f, 0);
+   wpe_ai_message("[AI] the apply write failed; the files were put back", f);
    return -1;
   }
   if (ws_apply_item_write(f, p, &p->item[i]) != 0) return -1;
@@ -9731,7 +9731,7 @@ static void ws_stage_say_left_out_one(FENSTER *f, const WsStageEntry *e)
   WPE_FMT_SHOWN(line, "[AI] left out of the commit: %s was untracked or ignored by git before the run.", e->rel);
  else
   WPE_FMT_SHOWN(line, "[AI] left out of the commit: %s is ignored by your .gitignore.", e->rel);
- e_d_p_message(line, f, 0);
+ wpe_ai_message(line, f);
 }
 
 /**
@@ -10266,8 +10266,8 @@ static int ws_commit_decide(FENSTER *f, WsHookRun *r, ws_change *c, int n, const
  }
  wpe_ai_trace("changeset commit check differs");
  if (r->changed && (r->unread || r->nch == 0)) {
-  e_d_p_message("[AI] your hooks changed the commit: it differs from the files the review listed", f, 0);
-  e_d_p_message(WS_COMMIT_DIFF_NONE, f, 0);
+  wpe_ai_message("[AI] your hooks changed the commit: it differs from the files the review listed", f);
+  wpe_ai_message(WS_COMMIT_DIFF_NONE, f);
   return 0;
  }
  chosen = calloc((size_t)(r->nch ? r->nch : 1), sizeof *chosen);
@@ -10289,10 +10289,10 @@ static int ws_commit_decide(FENSTER *f, WsHookRun *r, ws_change *c, int n, const
  */
 static void ws_show_review_keys(FENSTER *f)
 {
- e_d_p_message(WS_REVIEW_KEYS_FIRST_ROW, f, 0);
- e_d_p_message("   a = keep all   r = REVERT all", f, 0);
- if (ck_mode == WS_CK_GIT) e_d_p_message("   f = file by file   c = commit", f, 0);
- else                      e_d_p_message("   f = file by file", f, 0);
+ wpe_ai_message(WS_REVIEW_KEYS_FIRST_ROW, f);
+ wpe_ai_message("   a = keep all   r = REVERT all", f);
+ if (ck_mode == WS_CK_GIT) wpe_ai_message("   f = file by file   c = commit", f);
+ else                      wpe_ai_message("   f = file by file", f);
 }
 
 /* What `c` came to: a commit, or no commit (the review is then shown again). */
@@ -10420,7 +10420,7 @@ static int ws_commit_finish_steps(FENSTER *f, WsStage *stage, const WsCommitWher
  ws_commit_verify(f, &made, where);
  if (made.index_lost)
   ws_say_notice(f, "[AI] committed, but your index could not be brought up to date: the commit is in your branch. Bring the index to it in your shell (the mixed reset).");
- e_d_p_message("[AI] committed", f, 0);
+ wpe_ai_message("[AI] committed", f);
  ws_apply_hold(WS_APPLY_HOLD_PUBLISHED);
  return 1;
 }
@@ -10473,7 +10473,7 @@ static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg
   ws_say_hooks_outcome(f, &run);
   goto end;
  }
- if (ws_say_text_block(f, run.said, WS_HOOK_SAID_LINES) == 0) e_d_p_message("[AI] your hooks ran", f, 0);
+ if (ws_say_text_block(f, run.said, WS_HOOK_SAID_LINES) == 0) wpe_ai_message("[AI] your hooks ran", f);
  chose = ws_commit_decide(f, &run, c, n, where, &plan);
  if (chose < 0 || run.refused) goto end;
  ok = ws_commit_finish_held(f, stage, where, &run, msg, chose, &plan);
@@ -10520,7 +10520,7 @@ static int ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
   ws_stage_drop(&stage);
  }
  if (!made) {
-  e_d_p_message("[AI] not committed (the pane says why)", f, 0);
+  wpe_ai_message("[AI] not committed (the pane says why)", f);
   wpe_ai_trace("changeset not committed");
  }
  wpe_ai_trace("changeset commit end");
@@ -10581,7 +10581,7 @@ static void ws_say_review_header(FENSTER *f, int n, int unseen)
 {
  char line[WPE_CK_SENTENCE_MAX];
  wpe_ckrec_header(line, sizeof line, n, unseen);
- e_d_p_message(line, f, 1);
+ wpe_ai_message(line, f);
 }
 
 /* How much of a file the review reads to see whether it starts with "#!". */
@@ -11624,10 +11624,10 @@ static void ws_say_attrs_ignored(FENSTER *f)
  if (ws_attrs_ignored_only_unread() &&
      WPE_FMT_WHOLE(unread_line, "[AI] %s, so what the run did to how git stores files could not be checked: the review shows "
                                 "your files without your filters", ws_git_reply_words(ck_hash_unread)) == WPE_FMT_OK) {
-  e_d_p_message(unread_line, f, 0);
+  wpe_ai_message(unread_line, f);
   wpe_ai_pane_error(f, unread_line);
  } else {
-  e_d_p_message(run_line, f, 0);
+  wpe_ai_message(run_line, f);
   wpe_ai_pane_error(f, run_line);
  }
  wpe_ai_trace("changeset attributes ignored");
@@ -11693,7 +11693,7 @@ static void ws_say_run_summary(FENSTER *f, const char **marks, int n)
  if (!marks) return;
  wpe_runmark_summary(marks, n, line, sizeof line);
  if (!line[0]) return;
- e_d_p_message(line, f, 0);
+ wpe_ai_message(line, f);
  wpe_ai_pane_error(f, line);            /* the same line in the pane, where the run's end is read */
 }
 
@@ -11764,7 +11764,7 @@ static void ws_show_rows(FENSTER *f, ws_change *c, const char **marks, int n)
  for (i = 0; i < n; i++) {
   char *line = ws_row_line(&c[i], marks ? marks[i] : NULL);
   if (line) {
-   e_d_p_message(line, f, 0);
+   wpe_ai_message(line, f);
    free(line);
   }
   if (wpe_ckrec_kind_is_gone(c[i].kind)) continue;
@@ -11794,7 +11794,7 @@ static void ws_say_unseen(FENSTER *f, int unseen)
  ws_say_sentences(f);
  if (unseen <= 0) return;
  wpe_ckrec_unseen_line(line, sizeof line, unseen);
- e_d_p_message(line, f, 0);
+ wpe_ai_message(line, f);
 }
 
 /** How many ignored names the review's one line names; the rest are counted. */
@@ -11901,12 +11901,12 @@ static void ws_say_quiet_changed(FENSTER *f, const ws_change *c, int n)
 static void ws_say_ignored(FENSTER *f, const WpeAsk *ask)
 {
  if (wpe_paint_ask_dropped(ask) > 0) {
-  e_d_p_message(WPE_AI_IGNORED_KEYS_1, f, 0);
-  e_d_p_message(WPE_AI_IGNORED_KEYS_2, f, 0);
+  wpe_ai_message(WPE_AI_IGNORED_KEYS_1, f);
+  wpe_ai_message(WPE_AI_IGNORED_KEYS_2, f);
  }
  if (wpe_paint_ask_pasted(ask)) {
-  e_d_p_message(WPE_AI_IGNORED_PASTE_1, f, 0);
-  e_d_p_message(WPE_AI_IGNORED_PASTE_2, f, 0);
+  wpe_ai_message(WPE_AI_IGNORED_PASTE_1, f);
+  wpe_ai_message(WPE_AI_IGNORED_PASTE_2, f);
  }
 }
 
@@ -11981,7 +11981,7 @@ static void ws_say_not_reverted(FENSTER *f, int left)
 
  if (left <= 0) return;
  WPE_FMT_SHOWN(line, "[AI] stopped: %d file%s not reverted", left, left == 1 ? "" : "s");
- e_d_p_message(line, f, 0);
+ wpe_ai_message(line, f);
 }
 
 /* The sweeps of a revert of all rows: what the run made, then what it changed or removed. */
@@ -12064,7 +12064,7 @@ static int ws_read_kept_file_key(FENSTER *f)
  WpeAsk ask = WPE_ASK("review-kept-file");
 
  ws_ask_settle(f, &ask);
- wpe_ai_question_opens(f);
+ wpe_ai_question_opens_in_messages(f);
  return ws_review_key(f, &ask);
 }
 
@@ -12083,7 +12083,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
   ws_list_push(&seen, &ns, &sc, ws_strdup(c[i].path));
   if (wpe_ckrec_kind_is_kept(c[i].kind)) {
    wpe_ckrec_kept_question(line, sizeof line, c[i].kind, ws_path_under_root(c[i].path, ck_dir));
-   e_d_p_message(line, f, 0);
+   wpe_ai_message(line, f);
    nk++;
    if (ws_read_kept_file_key(f) == WPE_ESC) { left = ws_files_left(c, n, i, seen, ns); break; }
    continue;
@@ -12092,9 +12092,9 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
      Messages window at its narrowest and the y/n hint stays visible */
   WPE_FMT_SHOWN(line, "keep %s ?  y = keep  n = revert",
                 ws_path_under_root(c[i].path, ck_dir));
-  e_d_p_message(line, f, 0);
+  wpe_ai_message(line, f);
   ws_ask_settle(f, &ask);
-  wpe_ai_question_opens(f);
+  wpe_ai_question_opens_in_messages(f);
   for (;;) {
    int kk = ws_review_key(f, &ask);
    if (ws_review_answer_waits(kk) && !wpe_ai_question_may_answer(kk))
@@ -12114,7 +12114,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  wpe_ai_free_list(seen, ns);
  if (left) ws_say_kept_unseen(f, left);
  if (bad > 0 || nk > 0) ws_say_last_line(f, bad, nk, unseen);
- e_d_p_message("[AI] file-by-file review done", f, 0);
+ wpe_ai_message("[AI] file-by-file review done", f);
  wpe_ai_trace("changeset file-by-file failed=%d", bad);
  *never_asked = left + bad;               /* a file never asked about, or one whose revert failed, is no answer */
  return kept + left;
@@ -12141,11 +12141,11 @@ static int ws_review_commit(FENSTER *f, ws_change *c, int n)
     after an Esc or an empty message, open for him and not behind a key he does not know he owes. */
  wpe_ai_question_acted();
  if (!confirmed) {
-  e_d_p_message("[AI] not committed", f, 0);
+  wpe_ai_message("[AI] not committed", f);
   return WS_REVIEW_AGAIN;
  }
  if (!ws_commit_msg[0]) {
-  e_d_p_message("[AI] not committed: the message is empty", f, 0);
+  wpe_ai_message("[AI] not committed: the message is empty", f);
   return WS_REVIEW_AGAIN;
  }
  return ws_commit_changeset(f, c, n, ws_commit_msg) == WS_COMMIT_MADE ? WS_REVIEW_DONE : WS_REVIEW_AGAIN;
@@ -12162,14 +12162,14 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
  *kept = 0;
  ws_ask_settle(f, &ask);
  wpe_ai_trace("changeset review settled");   /* a key typed after this line is read as the answer */
- wpe_ai_question_opens(f);
+ wpe_ai_question_opens_in_messages(f);
  for (;;) {
   int k = ws_review_key(f, &ask);
   if (ws_review_answer_waits(k) && !wpe_ai_question_may_answer(k))
    continue;                        /* inside the second: "Press y again", still armed */
   if (k == 'A' || k == WPE_ESC || k == 13 || k == '\r' || k == '\n') {
    *kept = n;
-   e_d_p_message("[AI] changes kept", f, 0);
+   wpe_ai_message("[AI] changes kept", f);
    wpe_ai_trace("changeset keep all");
    ws_ck_settle();
    return WS_REVIEW_DONE;
@@ -12276,7 +12276,7 @@ int wpe_ai_changeset_has_rows(void)
  ws_looked_empty = 0;
  if (!ck_mode)
   return 0;
- wpe_ai_wait_scope_enter(&scope, &ws_words_round, WPE_AI_WAIT_SILENT);
+ wpe_ai_wait_scope_enter(&scope, &ws_words_round, WPE_AI_WAIT_SILENT | WPE_AI_WAIT_ROW);
  ws_review_rows_settled(&c, &n, &unseen, &marks, &facts_incomplete);
  wpe_ai_wait_scope_leave(&scope);
  free(marks);
@@ -12299,7 +12299,7 @@ int wpe_ai_changeset_has_rows(void)
 static void ws_review_rows_read(FENSTER *f, ws_change **c, int *n, int *unseen, const char ***marks, int *facts_incomplete)
 {
  WpeAiWaitScope scope;
- unsigned level = ws_looked_empty ? WPE_AI_WAIT_SILENT : 0;
+ unsigned level = ws_looked_empty ? WPE_AI_WAIT_SILENT | WPE_AI_WAIT_ROW : 0;
 
  ws_looked_empty = 0;
  wpe_ai_wait_scope_enter(&scope, &ws_words_round, level);
@@ -12333,7 +12333,7 @@ static int ws_review_build_and_show(FENSTER *f, ws_change **c, int *n, int *unse
  }
  ws_sort_marked_first(*c, marks, *n);
  ws_say_run_summary(f, marks, *n);
- if (facts_incomplete) e_d_p_message(WS_GIT_FACTS_FAILED, f, 0);
+ if (facts_incomplete) wpe_ai_message(WS_GIT_FACTS_FAILED, f);
  ws_show_rows(f, *c, marks, *n);
  free(marks);
  ws_say_unseen(f, *unseen);
@@ -12349,12 +12349,12 @@ int wpe_ai_changeset_review(FENSTER *f)
  int round, kept = 0;
 
  wpe_ai_messages_run_output_begins(f);   /* the run's first Messages rows */
- if (!ck_mode) { e_d_p_message("[AI] no checkpoint - nothing to review", f, 1); return 0; }
+ if (!ck_mode) { wpe_ai_message("[AI] no checkpoint - nothing to review", f); return 0; }
  for (round = 0; ; round++) {
   ws_change *c = NULL;
   int n = 0, unseen = 0, answer;
 
-  if (round > 0) e_d_p_message("[AI] the review, again:", f, 0);
+  if (round > 0) wpe_ai_message("[AI] the review, again:", f);
   if (ws_review_build_and_show(f, &c, &n, &unseen) == 0) {
    if (unseen == 0) ws_ck_settle();      /* nothing to answer; a place not seen is not "nothing" */
    ws_free_changes(c, n);

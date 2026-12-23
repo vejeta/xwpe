@@ -8581,7 +8581,9 @@ static int e_p_message_now(char *str, FENSTER *f, int sw);
 /**
  * e_d_p_message - Add a line to Messages, raising it if it is not open.
  * @str: the line; @f: a window of the desktop; @sw: 1 to bring Messages
- * forward, 0 to write in the background.
+ * forward, 0 to write in the background, E_MESSAGES_BEHIND to write in the
+ * background and, when Messages has to be opened for the line, to open it
+ * behind the window the user types in.
  *
  * The screen's owner decides (wpe_pmsg_say): said from the user's own key,
  * from a menu's chosen action or from a program's run it is drawn at once;
@@ -8628,7 +8630,10 @@ static int e_p_message_now(char *str, FENSTER *f, int sw)
   ;
  if (i == 0)
  {
-  f = e_window_pane_open(cn, WPE_PANE_MESSAGES);
+  if (sw == E_MESSAGES_BEHIND)
+   f = e_window_pane_open_behind(cn, WPE_PANE_MESSAGES);
+  else
+   f = e_window_pane_open(cn, WPE_PANE_MESSAGES);
   if (f == NULL)
    return(-1);
  }
@@ -8649,7 +8654,7 @@ static int e_p_message_now(char *str, FENSTER *f, int sw)
  e_view_cursor_to_output_end(b);
  e_messages_scroll_to_bottom(f);
 
- if (sw)
+ if (sw && sw != E_MESSAGES_BEHIND)
   e_rep_win_tree(cn);
  else
  {

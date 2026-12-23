@@ -87,6 +87,21 @@ Bugs fixed in 1.6.x:
   left a breakpoint on the row that then goes on the row above, and Ctrl-R
   after Ctrl-U took it away.  The breakpoint now leaves with the join, as it
   does for the other keys that join two lines.
+* The assistant no longer changes the window you type in.  When a task ended
+  while you wrote code, its pane or Messages came in front: your letters landed
+  in the pane's input row and each Enter sent a line of your code to the model.
+  Now the window in front changes only by your own key, click or command.  A
+  task started from a file leaves you in the file with the pane open below it,
+  and when it ends the status row says "The assistant has finished: Alt-A A to
+  go to it" until you go there or start the next one.  So to type a follow-up
+  after a run you now press Alt-A A first.  A question of the assistant is
+  named on the status row as well.
+* Alt-A A opens the chat at once.  With a server that was slow to answer the
+  pane came later, and what you typed for the chat went into your file.
+* What you type while a waiting box of the assistant is up (the checkpoint, your
+  commit hooks) is no longer thrown away: it goes to your window, in order,
+  when the box closes.  When reading the changes at a run's end takes more than
+  a second, the status row says so and that your keys are kept.
 * An arrow or function key sent slowly (over ssh, or by a terminal that sends
   its bytes apart) no longer types a "[" or an "A" in the text: Esc [ and Esc O
   now wait a quarter of a second, counted from the last byte, for the byte that

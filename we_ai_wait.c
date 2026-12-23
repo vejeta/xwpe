@@ -459,7 +459,7 @@ static void ai_wait_row_over(const WpeAiWaitScope *s)
 {
  if (!(s->flags & WPE_AI_WAIT_ROW) || !ai_wait_row_line[0]) return;
  e_status_take_back(ai_wait_row_line);
- ai_wait_row_line[0] = '\0';
+ WPE_FMT_SHOWN(ai_wait_row_line, "%s", "");
 }
 
 /**

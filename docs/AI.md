@@ -112,7 +112,7 @@ the model works):
   file you have open reloads it as one **`Ctrl-U`** step, hook reformatting
   included; the pane says `Ctrl-U to undo (buffer only)` because the disk keeps
   the agent's text until you save or revert it in the changeset. When it finishes
-  you can type a **follow-up** right in the pane.  (Multi-file edit vs Agent:
+  the pane has an input row for a **follow-up** (`Alt-A a` takes you there).  (Multi-file edit vs Agent:
   Multi-file proposes one coordinated change and asks once; the Agent works
   step-by-step, reading and acting as it goes.)
 - **Build & fix (agent)** (`Alt-A b`) -- a specialized agent: runs the build
@@ -148,6 +148,22 @@ running one ends. Edit, Complete and Multi-file edit work on a file window
 only: asked from the pane itself, from Messages or from a read-only viewer they
 send nothing and the pane says
 `[AI] no file here - Edit, Complete and Multi-file work on a file window`.
+
+**The assistant never changes the window you type in.** The window in front
+changes only by a key, a click or a command of yours. A task you start from a
+file leaves you in the file, with the pane open and visible below it; one you
+start from the pane leaves you in the pane. `Alt-A a` brings the pane in front
+at once, before the server has answered: what you type after it is in the input
+row, Enter waits for the server, and Esc gives the chat up with what you typed.
+When a task ends, its window is updated where it stands and the status row says
+`The assistant has finished: Alt-A A to go to it` until you go there or start
+the next task. A question in the pane or in Messages is named on the status row
+too. Under a zoomed file, which hides both, the row repeats what the pane says,
+an approval comes in a box, and a review waits for `Alt-A O`, which brings it in
+front. What you type while a waiting box is up (the checkpoint, your commit
+hooks) goes to your window in order when it closes. When you close the window
+you type in and the pane is the next one, an Enter there is not sent until a
+second has passed with no key.
 
 **Pasting into the chat** is literal: a terminal paste of several lines goes
 into the input row as it was copied, every line break a line break (a CR LF
@@ -1048,8 +1064,9 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
 
   The review is answered only by a key you press after it
   is shown: what you typed while the run was ending (the first words of your
-  next request, say, whose `r` would have reverted the run) is ignored, and
-  Messages says so (`[AI] keys typed before this question were ignored`; for
+  next request, say, whose `r` would have reverted the run) answers nothing. What
+  was typed under a waiting box goes to your window when the review closes, and
+  Messages says the question ignored it (`[AI] keys typed before this question were ignored`; for
   pasted text, `[AI] pasted text ignored: answer the question first`). The same
   holds for the file-by-file questions, for the approval of a command or a
   write under *ask*, for the diff box of a write, and for the first-use notices

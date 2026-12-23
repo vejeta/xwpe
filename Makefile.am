@@ -1494,6 +1494,9 @@ TESTS += tests/check-own-headers.sh
 # tests/check-ai-question-net.sh names an opener of an assistant's question
 # that does not go through the net (wpe_ai_question_opens, wpe_ai_question_key).
 TESTS += tests/check-ai-question-net.sh
+# tests/check-assistant-focus.sh names a function of the assistant that puts a
+# window in front outside the step of a user's key.
+TESTS += tests/check-assistant-focus.sh
 
 # A text that does not fit its cells is fitted by we_fit.c and drawn by
 # e_pr_text, never cut by hand.  tests/check-path-fit.sh fails on a byte cut
@@ -2600,6 +2603,8 @@ EXTRA_DIST = \
   tests/check-own-headers.sh \
   tests/check-ai-question-net.sh \
   tests/ai-question-net.allow \
+  tests/check-assistant-focus.sh \
+  tests/assistant-focus.allow \
   tests/callback-paints.allow \
   tests/check-path-fit.sh \
   tests/path-fit.allow \
@@ -3440,7 +3445,13 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_bottombar_click.py \
   tests/test_ai_cancel.py \
   tests/test_ai_capabilities_prompt.py \
+  tests/test_ai_asked_not_judging.py \
   tests/test_ai_capture_keys.py \
+  tests/test_ai_chat_opens_first.py \
+  tests/test_ai_typed_through.py \
+  tests/test_run_end_keyboard.py \
+  tests/x11/test_ai_run_end_keyboard.py \
+  tests/wayland/test_ai_run_end_keyboard.py \
   tests/test_ai_capture_wait.py \
   tests/test_ai_changeset_bounds.py \
   tests/test_ai_changeset_own_places.py \

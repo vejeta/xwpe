@@ -93,7 +93,7 @@ we_ai_ckfolder.c|leaf:wpe_ckf_drop|0|keep|removes the editor's own checkpoint fo
 we_ai_ckfolder.c|leaf:wpe_ckf_sweep|0|keep|at a start removes the checkpoint folders of editors that are gone and have nothing unreviewed, through wpe_ckf_drop; nothing of the project is below them
 we_ai_ui.c|leaf:wpe_ai_question_may_answer|0|keep|says in the pane that a key pressed again too soon was ignored; it removes and moves nothing
 we_ai_ui.c|leaf:wpe_ai_question_key|0|keep|reads the answer of a question of the assistant behind the net and says in the pane that a key pressed again was ignored; it removes and moves nothing
-we_ai_ui.c|leaf:wpe_ai_question_opens|0|keep|decides whether the question about to be asked takes answers, and says so in the pane when it does not; it removes and moves nothing
+we_ai_ui.c|leaf:wpe_ai_question_opens_in_messages|0|keep|decides whether the question about to be asked takes answers, and says so in the pane when it does not; it removes and moves nothing
 we_write.c|leaf:wpe_write_own_remove|1|keep|the write owner's removal of the editor's own temporary and session files
 we_ai_ws.c|a:conv_empty|1|keep|forgets one conversation's long tool results through wpe_ai_spill_forget, the write owner's removal in the editor's own state folder; nothing of the project is below it
 we_write.c|leaf:wpe_write_own_bytes|0|keep|the write owner's replacement of the editor's own state files

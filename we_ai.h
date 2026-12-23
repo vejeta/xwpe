@@ -1052,6 +1052,12 @@ int   wpe_ai_changeset_review(struct FNST *f);
 /* The test backend's hold: stops the editor once at "review", "approve" or
  * "write" until a test opens the fifo $XWPE_AI_MOCK_HOLD names for that point. */
 void  wpe_ai_mock_hold(const char *point);
+/* One line of the assistant's for Messages.  Every such line goes through here:
+ * Messages opened for it stays behind the window the user types in. */
+void  wpe_ai_message(char *line, struct FNST *f);
+/* The review asks for a key: as wpe_ai_question_opens, for a question whose
+ * rows are in Messages. */
+int   wpe_ai_question_opens_in_messages(struct FNST *f);
 /* Before a run's first Messages row (the plan checklist, the review): empties
  * the window once per run, so Messages holds one run the way it holds one
  * compile, while a run that writes nothing leaves it as it was. */

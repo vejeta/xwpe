@@ -438,6 +438,7 @@ static int  g_ai_input_pos = 0;         /* caret byte offset within g_ai_input  
 static int  g_ai_scroll_lock = 0;       /* user scrolled up: hold the view there   */
 static FENSTER *g_ai_chat_pane = NULL;  /* the armed chat pane (NULL = no chat)     */
 static int  g_ai_home_edt = -1;         /* window to refocus when the chat closes   */
+static int  g_ai_pane_uncovered = 0;    /* the pane came in front by a close, and he has not paused since */
 /* The input region's prefix: "> " on its first row, blanks of the same width
    under it, so a multi-line prompt aligns under its first line. */
 #define AI_INPUT_PROMPT     "> "
@@ -736,6 +737,7 @@ static void  ai_chat_go_on_with_tool_result(ai_chat_session *s, char *tr);
 static int   ai_conv_end_if_stop_asked(struct ai_async_op *op);
 static void ai_chat_show_sources(ai_chat_session *s);
 static FENSTER *ai_pane_win(FENSTER *f);
+static void  ai_pane_tell_hidden(FENSTER *f, const char *line);
 static void  ai_tr_line(FENSTER *wf, const char *str, int role);
 static void  ai_pane_paint(FENSTER *wf);
 static void  ai_pane_set_line(FENSTER *wf, int y, const char *text);
@@ -1134,7 +1136,7 @@ static int ai_wrap_cut(const char *p, int width, int max_bytes, int *cut)
  * @f: the window the pane belongs to.
  * @line: the text.
  * @role: who wrote it (enum ai_role); every row of a wrapped line keeps it.
- * @surface: raise the pane as well.
+ * @surface: repaint the desk with the line, not the pane alone; no window changes its place.
  *
  * A long answer or summary reads DOWN the window instead of running off to the
  * right -- the same width the streamed chat reply wraps to, applied to every
@@ -1149,6 +1151,7 @@ static void ai_pane(FENSTER *f, const char *line, int role, int surface)
  const char *p = line;
  int first = 1;
 
+ ai_pane_tell_hidden(f, line);
  if (wf) {
   ai_pane_reflow(wf);          /* the rows above at the width this line gets */
   width = ai_pane_width(wf);
@@ -1581,12 +1584,14 @@ static void ai_chat_finish(ai_chat_session *s)
  * @f: the window the request came from.
  *
  * Every writer paints straight into the pane's buffer, so a reply streams
- * token by token instead of appearing a whole line at a time.  Return: the
- * pane, or NULL when a window could not be opened.
+ * token by token instead of appearing a whole line at a time.  A pane opened
+ * for a line is docked behind the window the user types in: only his own
+ * command goes to it (ai_chat_go_to_pane).  Return: the pane, or NULL when a
+ * window could not be opened.
  */
 static FENSTER *ai_pane_win(FENSTER *f)
 {
- return e_window_pane_open(f->ed, WPE_PANE_ASSISTANT);
+ return e_window_pane_open_behind(f->ed, WPE_PANE_ASSISTANT);
 }
 
 /**
@@ -1607,10 +1612,6 @@ static FENSTER *ai_pane_existing(ECNT *cn)
  return NULL;
 }
 
-/* While a background op runs, the caret belongs in the USER'S window, not the
- * pane -- so they keep typing in their code while the AI streams/spins. */
-static FENSTER *g_ai_bg_win = NULL;
-
 /**
  * ai_top_window - The window on top of the desktop: the one the keys go to.
  * @f: any window of the same desktop.
@@ -1618,6 +1619,104 @@ static FENSTER *g_ai_bg_win = NULL;
 static FENSTER *ai_top_window(const FENSTER *f)
 {
  return f->ed->f[f->ed->mxedt];
+}
+
+/* ---- the assistant never changes the window the user types in ----------------
+ * The pane and Messages are opened behind that window and written where they
+ * stand.  Only his own command brings the pane forward (Alt-A A, Esc on a
+ * running task, Alt-A O on a question under a zoomed file), in the step of
+ * that key.  What he would want to know in another window is one line on the
+ * status row with the key that takes him there. */
+
+/* What the status row says when a task ends while he is in another window. */
+#define AI_FINISHED_WORDS      "The assistant has finished"
+#define AI_ANSWERED_WORDS      "The assistant has answered"
+#define AI_FAILED_WORDS        "The assistant stopped on an error"
+#define AI_STOPPED_WORDS       "The assistant has stopped"
+#define AI_NOT_STARTED_WORDS   "The assistant could not start"
+#define AI_SESSION_ENDED_WORDS "The assistant's session has ended"
+#define AI_FINISHED_LINE_MAX   160
+#define AI_FINISHED_KEY_MAX    24
+/* Room for a line of the pane repeated on the status row, which cuts it to its own width. */
+#define AI_HIDDEN_LINE_MAX     400
+
+static const char *ai_live_key_label(int action, char *buf, size_t n);
+static int g_ai_finished_stands = 0;   /* the status row's standing line is one of the words above */
+
+/**
+ * ai_finished_still - Is the line that a task has ended still worth saying?
+ *
+ * Asked by the status row before it draws the line again, so the line goes as
+ * soon as he is in the pane (Alt-A A, F6, a click, the close of the window
+ * above it) or the pane is closed.
+ * Return: 1 while the pane is open behind the window he is in.
+ */
+static int ai_finished_still(void)
+{
+ FENSTER *pane = WpeEditor ? ai_pane_existing(WpeEditor) : NULL;
+
+ if (pane && e_window_top(WpeEditor) != pane)
+  return 1;
+ g_ai_finished_stands = 0;
+ return 0;
+}
+
+/**
+ * ai_finished_say - A task ended: say it on the status row to a user who is in another window.
+ * @words: what happened (AI_FINISHED_WORDS and its kin).
+ *
+ * What the user gets: his window and his keyboard stay his, and the row names
+ * the key that shows the answer.  The line stays through his keys until he
+ * goes to the pane, the next task starts or the bar has other keys to name; in
+ * a debugging session it goes with his next key, which brings the stepping
+ * keys back.
+ */
+static void ai_finished_say(const char *words)
+{
+ char key[AI_FINISHED_KEY_MAX], line[AI_FINISHED_LINE_MAX];
+
+ if (!ai_finished_still() || !ai_live_key_label(WPE_ACT_AI_ASK, key, sizeof key))
+  return;
+ WPE_FMT_SHOWN(line, "%s: %s to go to it", words, key);
+ wpe_ai_trace("status row says %s", line);
+ if (e_debug_bar_wanted(WpeEditor)) {
+  e_status_say_when_free(line);            /* until his next key: the row names the stepping keys he works with */
+  return;
+ }
+ g_ai_finished_stands = 1;
+ e_status_stand_while(line, ai_finished_still);
+}
+
+/**
+ * ai_finished_line_ends - The next task starts, or a question takes the row: the old line goes.
+ */
+static void ai_finished_line_ends(void)
+{
+ if (!g_ai_finished_stands)
+  return;
+ g_ai_finished_stands = 0;
+ e_status_stand_end();
+}
+
+/**
+ * ai_pane_tell_hidden - Repeat a line of the pane on the status row when the pane cannot be seen.
+ * @f: any window of the editor; @line: the line just written to the pane.
+ *
+ * What the user gets: under a zoomed file, or on a screen too small for both,
+ * he still reads that his run has started and what the assistant says, with
+ * the key that shows the pane.
+ */
+static void ai_pane_tell_hidden(FENSTER *f, const char *line)
+{
+ FENSTER *pane = ai_pane_existing(f->ed);
+ char key[AI_FINISHED_KEY_MAX], say[AI_HIDDEN_LINE_MAX];
+
+ if (!line || !*line || !pane || !e_window_hidden(pane))
+  return;
+ if (!ai_live_key_label(WPE_ACT_AI_ASK, key, sizeof key))
+  return;
+ WPE_FMT_SHOWN(say, "%s - %s shows the pane", line, key);       /* the row keeps the end of a line too long for it */
+ e_status_say_when_free(say);
 }
 
 /**
@@ -1885,12 +1984,11 @@ static void ai_pane_hold_browsed_view(FENSTER *wf, int pane_focused)
  * ai_pane_is_focused - Does the caret belong to the pane right now?
  * @wf: the pane.
  *
- * Only while the pane is the focused window and no background task holds
- * the caret in the user's own window.
+ * Only while the pane is the window the user types in.
  */
 static int ai_pane_is_focused(FENSTER *wf)
 {
- return ai_top_window(wf) == wf && !g_ai_bg_win;
+ return ai_top_window(wf) == wf;
 }
 
 /**
@@ -1995,21 +2093,6 @@ static void ai_pane_place_view(FENSTER *wf, int pane_focused)
 }
 
 /**
- * ai_caret_window - The window whose caret is shown after a pane repaint.
- * @act: the window on top.
- *
- * While a background task runs the caret stays in the user's own window, so
- * they keep typing in their code while the reply streams or the spinner
- * turns; otherwise it is the focused window's.
- */
-static FENSTER *ai_caret_window(FENSTER *act)
-{
- if (g_ai_bg_win)
-  return g_ai_bg_win;
- return act;
-}
-
-/**
  * ai_pane_paint_replay - Draw the pane that a box kept from being drawn.
  * @data: unused.
  *
@@ -2035,13 +2118,12 @@ static void ai_pane_paint_replay(void *data)
  * The drawing itself, run by the screen's owner when it is the pane's turn.
  * The pane is an ordinary window, so the caret belongs to whichever window
  * is FOCUSED: it sits in the chat input row only while the pane itself is
- * focused; when the user has switched to their file (or a background task
- * runs), the pane repaints in the background and the caret stays in the
- * user's window.
+ * focused; while the user is in another window the pane repaints in the
+ * background and the caret stays where his next key goes.
  */
 static void ai_pane_draw(FENSTER *wf)
 {
- FENSTER *caret = ai_caret_window(ai_top_window(wf));
+ FENSTER *caret = ai_top_window(wf);
  int pane_focused = ai_pane_is_focused(wf);
 
  ai_pane_reflow(wf);                 /* the rows at the pane's present width */
@@ -7396,8 +7478,8 @@ static void e_ai_chat_close(void)
  g_ai_chat_pane = NULL;
  ai_input_drop_rows(e_window_text(wf));
  ai_pane_paint(wf);
- if (g_ai_home_edt >= 0)
-  e_switch_window(g_ai_home_edt, wf);
+ if (g_ai_home_edt >= 0 && ai_top_window(wf) == wf)
+  e_switch_window(g_ai_home_edt, wf);              /* his Esc in the pane; in another window he stays there */
  ai_queue_run_when_row_is_free();            /* the row is gone: no line is waited for any more */
 }
 
@@ -7414,37 +7496,52 @@ static void ai_chat_remember_home(FENSTER *f)
 }
 
 /**
- * ai_chat_raise_pane - Bring the pane in front of the other windows.
+ * ai_chat_go_to_pane - The user's own key asked for the pane: bring it in front.
  * @f: the window the request came from.
- * @wf: the pane.
  *
- * The user sees the transcript and the input row without hunting for them
- * under the file they were editing.
+ * The one place the pane comes forward, and only in the step of his key
+ * (Alt-A A, Esc on a running task, Alt-A O): what he types next is in its
+ * input row.  Work the assistant does by itself never calls it.
  */
-static void ai_chat_raise_pane(FENSTER *f, FENSTER *wf)
+static void ai_chat_go_to_pane(FENSTER *f)
 {
- int wi = e_window_slot(f->ed, wf);
- if (wi)
-  e_switch_window(f->ed->edt[wi], wf);
+ FENSTER *wf = ai_pane_win(f);
+
+ g_ai_pane_uncovered = 0;                        /* he came by his own key: his Enter sends at once */
+ if (wf && ai_top_window(f) != wf)
+  e_window_raise(f->ed, wf);
 }
 
 /**
- * e_ai_chat_arm - Open the chat: dock and focus the pane, add the "> " row.
- * @f: the window the chat was asked for from.
+ * ai_chat_greet - Say in the pane what the chat runs on, and its keys.
+ * @wf: the pane.
+ *
+ * The header when the setup changed (or was never shown), the hints once per
+ * pane: whatever another action wrote to the pane before.
+ */
+static void ai_chat_greet(FENSTER *wf)
+{
+ e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;
+ ai_chat_emit_header_if_due(wf);
+ ai_chat_emit_hints_once(wf);
+}
+
+/**
+ * e_ai_chat_arm - Make the pane ready to type a question in: add the "> " row.
+ * @f: the window the chat belongs to; @greets: 1 to write the header and the
+ * hints first (0 while the server is still asked: ai_launch_chat writes them).
  *
  * From here the pane is an ORDINARY window the main editor loop drives, so
  * mouse, scrolling, resizing and switching to other windows all work; only
- * the input keys are intercepted (see e_ai_chat_key).
+ * the input keys are intercepted (see e_ai_chat_key).  It stays where it is
+ * in the stack: a run that ends arms it behind the user's window.
  */
-static void e_ai_chat_arm(FENSTER *f)
+static void e_ai_chat_arm(FENSTER *f, int greets)
 {
  FENSTER *wf;
 
  ai_chat_hold_conversation(f);                   /* resume this folder's talk, and what it had read: another folder's starts its own */
  ai_chat_remember_home(f);
- wf = ai_pane_win(f);
- if (!wf) return;
- ai_chat_raise_pane(f, wf);
  wf = ai_pane_win(f);
  if (!wf) return;
 
@@ -7454,43 +7551,26 @@ static void e_ai_chat_arm(FENSTER *f)
  ai_input_clear();
  g_ai_input_rows = 0;
  ai_roles_sync(e_window_text(wf));
- /* The header when the setup changed (or was never shown), the hints once per
-    pane: whatever another action wrote to the pane before this arm. */
- ai_chat_emit_header_if_due(wf);
- ai_chat_emit_hints_once(wf);
+ if (greets)
+  ai_chat_greet(wf);
  ai_input_render(wf);                            /* creates the input region */
 }
 
 /**
- * ai_chat_focus_pane - Bring the armed chat pane to the front.
- * @f: the window the request came from.
- *
- * The user's next keystroke lands in the input row; nothing is appended to
- * the transcript.
- */
-static void ai_chat_focus_pane(FENSTER *f)
-{
- int wi = e_window_slot(f->ed, g_ai_chat_pane);
- if (wi)
-  e_switch_window(f->ed->edt[wi], f);
-}
-
-/**
- * ai_chat_offer_input - Leave the pane ready to type in after a cancel.
+ * ai_chat_offer_input - Leave the pane ready to type in after his Esc on a task.
  * @f: the window the cancelled task belonged to.
  *
  * The user can continue right there (ask a follow-up, a new question)
- * instead of facing a dead pane.  A chat that is already armed keeps its
- * input row and its home window; arming it again would leave a second input
- * row in the transcript and forget the file Esc returns to.
+ * instead of facing a dead pane; the Esc is his key, so the pane comes in
+ * front.  A chat that is already armed keeps its input row and its home
+ * window; arming it again would leave a second input row in the transcript
+ * and forget the file Esc returns to.
  */
 static void ai_chat_offer_input(FENSTER *f)
 {
- if (g_ai_chat_pane && g_ai_chat_focus) {
-  ai_chat_focus_pane(f);
-  return;
- }
- e_ai_chat_arm(f);
+ ai_chat_go_to_pane(f);
+ if (!g_ai_chat_pane || !g_ai_chat_focus)
+  e_ai_chat_arm(f, 1);
 }
 
 /**
@@ -7686,6 +7766,54 @@ static enum ai_chat_key_action ai_chat_key_action(int c)
  return AI_KEY_NOT_INPUT;
 }
 
+/* What the status row says to an Enter that is not taken for a send. */
+#define AI_UNCOVERED_LINE "Not sent: the assistant's pane came in front. Enter again in a second sends it"
+
+/**
+ * ai_pane_uncovered_by - The window @closing goes: is the chat's pane the next in front?
+ * @closing: the window that ends, still on the desk.
+ *
+ * What the user gets: he closed the window he was typing in and types on
+ * before he has seen where he is now.  His letters stand in the input row,
+ * and no Enter of his sends them until one second has passed with no key
+ * (the second a question waits for too).
+ */
+static void ai_pane_uncovered_by(const FENSTER *closing)
+{
+ ECNT *cn = WpeEditor;
+
+ if (ai_is_pane(closing)) {
+  g_ai_pane_uncovered = 0;
+  return;
+ }
+ if (!cn || cn->mxedt < 2 || e_window_top(cn) != closing || !ai_is_pane(cn->f[cn->mxedt - 1]))
+  return;
+ g_ai_pane_uncovered = 1;
+ wpe_paint_quiet_hook(NULL);
+ wpe_paint_quiet_need(WPE_PAINT_QUIET_TICKS);
+ wpe_paint_quiet_restart();
+ wpe_ai_trace("the pane is in front after a close");
+}
+
+/**
+ * ai_pane_key_after_close - A key in the pane that a close brought in front: has he paused yet?
+ *
+ * Once a second has passed with no key he has seen the pane, and every key
+ * is his chat's from then on, the one just read included.
+ * Return: 1 while he has not.
+ */
+static int ai_pane_key_after_close(void)
+{
+ if (!g_ai_pane_uncovered)
+  return 0;
+ if (wpe_paint_key_after_silence()) {
+  g_ai_pane_uncovered = 0;
+  return 0;
+ }
+ wpe_paint_quiet_restart();
+ return 1;
+}
+
 /**
  * ai_chat_send_input - Enter: send the whole input as the next question.
  * @wf: the pane.
@@ -7741,12 +7869,19 @@ static void ai_chat_type_char(FENSTER *wf, int c)
  */
 static void ai_chat_input_act(FENSTER *wf, enum ai_chat_key_action action, int c)
 {
+ int too_soon = ai_pane_key_after_close();
+
  switch (action) {
  case AI_KEY_PASTE_BREAK:                /* pasted text is literal */
  case AI_KEY_NEWLINE:
   ai_in_newline(wf);
   return;
  case AI_KEY_SEND:
+  if (too_soon) {
+   wpe_ai_trace("chat Enter not sent: the pane has just come in front");
+   e_status_say_when_free(AI_UNCOVERED_LINE);
+   return;
+  }
   ai_chat_send_input(wf);
   return;
  case AI_KEY_CHAR:
@@ -7898,35 +8033,45 @@ static void ai_chat_take_window(FENSTER *f)
   c = NULL;
   (void)WPE_FMT_SHOWN(line, "[AI] the chat is now about %s", wpe_conv_place(g_chat_conv));
   ai_pane(f, line, AI_ROLE_MACHINERY, 0);
- }
+ } else if (!ai_is_pane(f))
+  ai_chat_remember_home(f);                    /* a run's end armed the pane behind him: Esc returns to where he is now */
  wpe_conv_close(c);                               /* the open's hold, when it was not handed on */
 }
 
 static int e_ai_chat(FENSTER *f)
 {
- if (g_ai_chat_pane) {                            /* already open: refocus it, on this window's folder's conversation */
+ int ready;
+
+ ai_question_acted();                             /* asking for the chat is his act */
+ /* The pane is in front in this same step, before the server is asked: what he
+    typed before the key is in his file, what he types after it in the input
+    row.  The send waits for the check, Esc gives the chat up with its letters,
+    and a check that fails is said in the pane, which keeps the text. */
+ ai_chat_go_to_pane(f);
+ if (g_ai_chat_pane) {                            /* already open: on this window's folder's conversation */
   ai_chat_take_window(f);
-  ai_chat_focus_pane(f);
   return 0;
  }
- if (ai_task_ready(f, ai_launch_chat, "", &ai_ready_words_chat) != AI_READY_NOW)
-  return 0;
-
- e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;
- /* Open straight into the pane's input row -- no popup.  The pane is now a normal
-    window: type and Enter to send, Ctrl-J for a newline, Esc to leave. */
- e_ai_chat_arm(f);
+ ready = ai_task_ready(f, ai_launch_chat, "", &ai_ready_words_chat);
+ e_ai_chat_arm(f, ready == AI_READY_NOW);
  return 0;
 }
 
 /**
- * ai_launch_chat - Open the chat once its model is chosen.
+ * ai_launch_chat - The server answered: the chat's header and hints go in the open pane.
  * @f: the window the chat was asked from; @goal: unused, the chat asks its own.
+ *
+ * The pane came forward when he asked for it; here nothing moves, so a user
+ * who went back to his file while the server was asked stays there.
  */
 static void ai_launch_chat(FENSTER *f, const char *goal)
 {
+ (void)f;
  (void)goal;
- e_ai_chat(f);
+ if (!g_ai_chat_pane)
+  return;
+ ai_chat_greet(g_ai_chat_pane);
+ ai_input_render(g_ai_chat_pane);
 }
 
 /* ======================= Post-edit hook ================================= */
@@ -11201,7 +11346,6 @@ struct ai_async_op {
  ECNT    *cn;
  const char *kind;           /* "edit", "complete", "agent", "plan": names the
                                 task in traces and in the pane when it is dropped */
- int      save_id;
  ai_spin  spin;
  wpe_ai_live live;           /* what the wait for this stream has said so far (we_ai_live.c) */
  long     live_stream;       /* the stream `live` describes: 0 until the first tick */
@@ -11309,6 +11453,7 @@ static void ai_op_make_current(ai_async_op *op)
 {
  op->gen = ++g_ai_op_gen;
  g_ai_op = op;
+ ai_finished_line_ends();           /* the next task starts: the last one's line is old */
 }
 
 /** ai_op_of_gen - The running task of generation @gen, or NULL when it has ended. */
@@ -12138,7 +12283,6 @@ static void ai_op_detach(ai_async_op *op)
   g_ai_op = NULL;
   wpe_closed_reason_over(WPE_CLOSED_ASSISTANT);   /* the window is free again */
  }
- g_ai_bg_win = NULL;          /* pane caret handling returns to normal */
 }
 
 static void ai_question_forget(ai_async_op *op);   /* with the questions' rule, below */
@@ -12261,6 +12405,7 @@ static void ai_op_hold_reply(ai_async_op *op, enum ai_done_path kind, int idle)
  wpe_ai_trace("%s reply held (dialog open)", what);
 }
 
+static void ai_give_up_task(void);        /* with the cancel, below */
 static void ai_ready_deliver(ai_async_op *op);
 static void ai_edit_deliver(ai_async_op *op);
 static void ai_conv_on_reply(ai_async_op *op);
@@ -12370,6 +12515,18 @@ static void ai_net_key_drop(unsigned long gen)
   g_ai_key_gen = 0;
 }
 
+/* The line on the status row that says the open question is asked, "" when none is. */
+static char g_ai_question_line[AI_FINISHED_LINE_MAX];
+
+/** ai_question_line_over - The question is answered: its line leaves the status row. */
+static void ai_question_line_over(void)
+{
+ if (!g_ai_question_line[0])
+  return;
+ e_status_take_back(g_ai_question_line);
+ WPE_FMT_SHOWN(g_ai_question_line, "%s", "");
+}
+
 /**
  * ai_net_end - A question's state ends: the next one begins from nothing.
  *
@@ -12387,6 +12544,58 @@ static void ai_net_end(void)
  g_ai_net_repeat_key = 0;
  g_ai_net_held_key = 0;
  g_ai_net_in_pane = 0;
+ ai_question_line_over();
+}
+
+static WpePane g_ai_net_place = WPE_PANE_ASSISTANT;   /* the window that shows the open question's rows */
+
+/** ai_question_place_window - The window that shows the open question's rows, or NULL. */
+static FENSTER *ai_question_place_window(void)
+{
+ WpeWindowAsk ask;
+
+ if (WpeEditor == NULL)
+  return NULL;
+ memset(&ask, 0, sizeof ask);
+ ask.pane = g_ai_net_place;
+ return e_window_find(WpeEditor, &ask);
+}
+
+/**
+ * ai_question_go_to_place - His key opened the question: he sees it.
+ *
+ * What the user gets: Alt-A O under a zoomed file brings the pane, or the
+ * Messages window with the review, in front.  One he can already see stays
+ * where it stands, and his file stays in front.
+ */
+static void ai_question_go_to_place(void)
+{
+ FENSTER *place = ai_question_place_window();
+
+ if (place && e_window_hidden(place))
+  e_window_raise(WpeEditor, place);
+}
+
+/**
+ * ai_question_announce - Say on the status row that the assistant asks something.
+ * @label: the key that arms an unarmed question, or NULL for one that takes its answer now.
+ *
+ * What the user gets: a run goes on beside his file, so he may not be looking
+ * at the pane when it asks; the row he reads in any window says it, with the
+ * key.  Nothing is said to a user who is in that window already.
+ */
+static void ai_question_announce(const char *label)
+{
+ FENSTER *place = ai_question_place_window();
+
+ if (!place || e_window_top(WpeEditor) == place)
+  return;
+ if (label)
+  WPE_FMT_SHOWN(g_ai_question_line, "The assistant asks: %s to answer, Esc to refuse", label);
+ else
+  WPE_FMT_SHOWN(g_ai_question_line, "The assistant asks: answer in %s",
+                g_ai_net_place == WPE_PANE_MESSAGES ? "Messages" : "its pane");
+ e_status_say_when_free(g_ai_question_line);
 }
 
 /**
@@ -12414,17 +12623,20 @@ static void ai_question_quiet_need(void)
 }
 
 /**
- * wpe_ai_question_opens - A question of the assistant opens now.
+ * ai_question_opens_in - A question of the assistant opens now.
  * @f: the window the pane belongs to, for the line that says how to answer
- * (NULL for a box, which says it on its own last row).
+ * (NULL for a box, which says it on its own last row); @place: the window
+ * that shows its rows.
  *
- * Return: 1 when it is armed (the user is waiting for it), 0 when keys were
- * pressed since his last act and it waits for the arming key.
+ * Return: 1 when it is armed (the user is waiting for it and sees it), 0 when
+ * keys were pressed since his last act, or it is under a zoomed file, and it
+ * waits for the arming key.
  */
-int wpe_ai_question_opens(FENSTER *f)
+static int ai_question_opens_in(FENSTER *f, WpePane place)
 {
  char key[AI_KEY_LABEL_MAX], line[120];
  const char *label;
+ FENSTER *shown_in;
 
  g_ai_question_asked = 1;
  wpe_paint_quiet_hook(ai_question_quiet);
@@ -12439,15 +12651,38 @@ int wpe_ai_question_opens(FENSTER *f)
     it waits for his key.  A key that comes after, in the time the display takes
     to settle, is dropped and said (wpe_ai_question_settled), not held against him. */
  g_ai_net_armed = ai_question_may_open() &&
-                  (g_ai_net_by_key || wpe_paint_keys_waiting_text() == 0); if (g_ai_net_armed)
+                  (g_ai_net_by_key || wpe_paint_keys_waiting_text() == 0);
+ g_ai_net_place = place;
+ if (f && (g_ai_net_by_key || wpe_paint_opens_in_key_turn()))
+  ai_question_go_to_place();
+ shown_in = f ? ai_question_place_window() : NULL;
+ if (shown_in && e_window_hidden(shown_in))
+  g_ai_net_armed = 0;                        /* he cannot read it: no key of his is its answer */
+ if (g_ai_net_armed) {
+  if (f)
+   ai_question_announce(NULL);
   return 1;
+ }
  wpe_ai_trace("question opens unarmed (events %lu, acted %lu)", wpe_paint_user_events(), g_ai_acted);
  label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
  if (f && label && e_window_is_open(WpeEditor, f)) {
   WPE_FMT_SHOWN(line, "[AI] %s to answer, Esc to refuse", label);
   ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+  ai_question_announce(label);
  }
  return 0;
+}
+
+/** wpe_ai_question_opens - A question of the assistant opens now, in the pane (@f) or in a box (NULL). */
+int wpe_ai_question_opens(FENSTER *f)
+{
+ return ai_question_opens_in(f, WPE_PANE_ASSISTANT);
+}
+
+/** wpe_ai_question_opens_in_messages - See we_ai.h. */
+int wpe_ai_question_opens_in_messages(FENSTER *f)
+{
+ return ai_question_opens_in(f, WPE_PANE_MESSAGES);
 }
 
 /**
@@ -12470,6 +12705,8 @@ static int ai_question_arm_step(int c)
    g_ai_net_enter_ok = 1;         /* he opened it with his own key */
    g_ai_net_by_key = 1;
    wpe_ai_trace("question armed");
+   if (g_ai_net_in_pane)
+    ai_question_go_to_place();    /* under a zoomed file: his key shows it */
    ai_question_acted();
   }
   return 1;
@@ -12731,6 +12968,7 @@ static void ai_question_wait(ai_async_op *op)
  if (g_ai_waiting_gen == op->gen)
   return;
  g_ai_waiting_gen = op->gen;
+ ai_finished_line_ends();       /* the question's line takes the row */
  wpe_ai_trace("%s question waits for the user", op->kind ? op->kind : "task");
  WPE_FMT_SHOWN(line, "%s: a question waits for you%s%s%s", op->label ? op->label : "[AI]",
                label ? " - " : "", label ? label : "", label ? " opens it" : "");
@@ -12764,6 +13002,25 @@ static void ai_question_forget(ai_async_op *op)
 }
 
 /**
+ * ai_review_is_hidden - Would the review at this run's end open where he cannot see it?
+ * @op: the run whose reply is kept.
+ *
+ * What the user gets: the rows and keys of a review are in Messages, beside
+ * the pane.  Under a zoomed file they are not on the screen, so the review
+ * waits, the status row names its key, and that key brings Messages forward.
+ * Return: 1 when it has to wait for the key.
+ */
+static int ai_review_is_hidden(const ai_async_op *op)
+{
+ FENSTER *pane;
+
+ if (op->reply_kind != AI_REPLY_FINISH || g_ai_key_gen == op->gen)
+  return 0;
+ pane = ai_pane_existing(op->cn);
+ return pane && e_window_hidden(pane);
+}
+
+/**
  * ai_reply_turn - Deliver a kept reply at the key loop's turn.
  * @data: the generation of the task whose reply it is, not its address.
  *
@@ -12782,7 +13039,7 @@ static void ai_reply_turn(void *data)
   ai_net_key_drop(gen);                 /* the run is gone: nobody has Alt-A O's key */
   return;
  }
- if (!ai_question_may_open() && ai_step_will_ask(op)) {   /* the look at the changes only when it decides */
+ if ((!ai_question_may_open() || ai_review_is_hidden(op)) && ai_step_will_ask(op)) {   /* the look at the changes only when it decides */
   ai_net_key_drop(gen);                 /* it waits again: that key was for a question that did not open */
   ai_question_wait(op);
   return;
@@ -12791,6 +13048,7 @@ static void ai_reply_turn(void *data)
  g_ai_question_asked = 0;
  g_ai_delivering_gen = gen;
  ai_op_deliver_held(op);
+ ai_question_line_over();
  g_ai_delivering_gen = 0;
  ai_net_key_drop(gen);
 }
@@ -12807,7 +13065,7 @@ static void ai_turn_refused(ai_async_op *op)
  wpe_ai_trace("step refused by the turn");
  if (e_window_is_open(op->cn, op->f))
   ai_pane(op->f, "[AI] the next step could not be shown: the editor is busy", AI_ROLE_ERROR, 0);
- wpe_ai_cancel();
+ ai_give_up_task();
 }
 
 /**
@@ -12928,7 +13186,7 @@ static void ai_placement_report(long size, long size_vram, void *ud)
  (void)ud;
  if (size_vram >= size || !g_ai_placement_cn)
   return;
- pane = e_window_pane_open(g_ai_placement_cn, WPE_PANE_ASSISTANT);
+ pane = ai_pane_existing(g_ai_placement_cn);
  if (!pane)
   return;                           /* the pane was closed meanwhile: nobody to tell */
  wpe_ai_tokens_short(wpe_ai_window_tokens(), win, sizeof win);
@@ -13052,32 +13310,81 @@ static void ai_queue_run_when_row_is_free(void)
   ai_queue_run();
 }
 
-/* Cancel whatever background op is running (user asked, or a new action starts).*/
-void wpe_ai_cancel(void)
+static int ai_op_checks_for_chat(const ai_async_op *op);   /* with the check before a task, below */
+
+/* What ended with the running task. */
+enum ai_dropped {
+ AI_DROPPED_NOTHING,          /* no task ran, or its window is gone */
+ AI_DROPPED_TASK,
+ AI_DROPPED_CHECK,            /* the check before a task */
+ AI_DROPPED_CHAT_CHECK        /* the check before the chat */
+};
+
+/**
+ * ai_drop_task - End the running task and what is queued behind it, and say so in the pane.
+ * @f: receives the window it belonged to, set only for AI_DROPPED_TASK.
+ *
+ * No window changes its place here: what the user sees next is the caller's.
+ */
+static enum ai_dropped ai_drop_task(FENSTER **f)
 {
  ai_async_op *op = g_ai_op;
- FENSTER *f;
- int alive;
+ enum ai_dropped what = AI_DROPPED_TASK;
  const char *kind;
- ai_queue_clear();                    /* a cancel discards any queued follow-up */
- if (!op) {
-  ai_hook_cancel_accepted();         /* no task: the hook of an accepted change */
-  return;
- }
- f = op->f;
+ ai_queue_clear();                   /* a cancel discards any queued follow-up */
+ if (!op) return AI_DROPPED_NOTHING;
  kind = op->kind ? op->kind : "task";
- alive = e_window_is_open(op->cn, f);
+ *f = op->f;
+ if (ai_op_checks_for_chat(op)) what = AI_DROPPED_CHAT_CHECK;
+ else if (strcmp(kind, AI_KIND_READY) == 0) what = AI_DROPPED_CHECK;
+ else if (!e_window_is_open(op->cn, op->f)) what = AI_DROPPED_NOTHING;
  wpe_ai_trace("%s cancelled", kind);
  ai_op_trace_end(op, AI_END_CANCELLED);
  ai_op_detach(op);
- if (alive) ai_pane(f, "[AI] cancelled", AI_ROLE_MACHINERY, 0);
+ if (e_window_is_open(op->cn, op->f)) ai_pane(op->f, "[AI] cancelled", AI_ROLE_MACHINERY, 0);
  ai_op_free(op);
- /* Leave the pane ready to type in, so the user can continue right there
-    (ask a follow-up / a new question) instead of facing a dead pane.  A
-    check before a task is the exception: no model may be chosen yet, so a
-    question typed there would go out without one; the user stays in the
-    window the task was asked from. */
- if (alive && strcmp(kind, AI_KIND_READY) != 0) ai_chat_offer_input(f);
+ return what;
+}
+
+/**
+ * ai_give_up_task - The assistant ends its own task: a step that cannot go on, or was asked to stop.
+ *
+ * What the user gets: the pane says it and the status row names the key; he
+ * stays in the window he is in.
+ */
+static void ai_give_up_task(void)
+{
+ FENSTER *f = NULL;
+
+ if (ai_drop_task(&f) == AI_DROPPED_TASK)
+  ai_finished_say(AI_STOPPED_WORDS);
+}
+
+/**
+ * wpe_ai_cancel - His Esc: end the running task, or the hook of an accepted change.
+ *
+ * The pane comes in front ready to type in, so he can continue right there
+ * (a follow-up, a new question).  A check before a task is the exception: no
+ * model may be chosen yet, so he stays in the window he asked from; and the
+ * check before the chat gives the chat up, with what he typed for it.
+ */
+void wpe_ai_cancel(void)
+{
+ FENSTER *f = NULL;
+ int ran = g_ai_op != NULL;
+
+ switch (ai_drop_task(&f)) {
+ case AI_DROPPED_TASK:
+  ai_chat_offer_input(f);
+  break;
+ case AI_DROPPED_CHAT_CHECK:
+  ai_input_clear();
+  e_ai_chat_close();
+  break;
+ default:
+  if (!ran) ai_hook_cancel_accepted();
+  break;
+ }
 }
 
 /* ---- before a task: is the server there, and which model --------------------
@@ -13119,6 +13426,14 @@ typedef struct {
  char                  label[AI_MODEL_LINE_MAX];   /* the waiting line           */
  char                  why[AI_START_WHY_MAX];      /* the reason it cannot start */
 } ai_ready_wait;
+
+/** ai_op_checks_for_chat - Is this task the check before the chat the user asked for? */
+static int ai_op_checks_for_chat(const ai_async_op *op)
+{
+ const ai_ready_wait *w = op->ud;
+
+ return op->kind && strcmp(op->kind, AI_KIND_READY) == 0 && w && w->launch == ai_launch_chat;
+}
 
 /* The task now starting was just cleared by its check; it does not ask again. */
 static int g_ai_ready_passed = 0;
@@ -13217,8 +13532,10 @@ static void ai_ready_deliver(ai_async_op *op)
  ai_op_detach(op);
  if (starts)
   ai_ready_start_task(f, w);
- else if (alive)
+ else if (alive) {
   ai_ready_say_failed(f, w);
+  ai_finished_say(AI_NOT_STARTED_WORDS);
+ }
  ai_op_free(op);
  if (!wpe_ai_busy())
   ai_queue_run();                   /* nothing runs: not this task, nor its failure */
@@ -13447,28 +13764,25 @@ static ai_async_op *ai_ready_new(FENSTER *f, ai_launch_fn launch, const char *go
  }
  w->launch = launch;
  w->words = words;
- op->f = f; op->cn = f->ed; op->fd = -1; op->save_id = -1;
+ op->f = f; op->cn = f->ed; op->fd = -1;
  op->kind = AI_KIND_READY;
  op->ud = w; op->free_ud = ai_ready_wait_free;
  return op;
 }
 
-static void ai_plan_back_to_window(ECNT *cn, FENSTER *w);   /* with Multi-file */
-
 /**
  * ai_ready_run - Let the check's task wait on the loop with its waiting line.
  * @op: the check's task.
  *
- * The waiting line may open the pane on top; the window the task was asked
- * from goes back on top, so what the user types meanwhile lands there, as
- * it does while an Edit waits for its reply.
+ * The user stays in the window he is in: his file for a task asked from it,
+ * the pane for the chat, which was brought forward by his own key before the
+ * check began.
  */
 static void ai_ready_run(ai_async_op *op)
 {
  ai_ready_wait *w = op->ud;
  op->start = time(NULL);
  op->spin = ai_spin_begin(op->f, w->label);
- ai_plan_back_to_window(op->cn, op->f);
  ai_op_make_current(op);
  ai_hb_acquire(ai_op_tick);
 }
@@ -13594,7 +13908,6 @@ static void ai_chat_op_begin(ai_chat_session *s)
  op->cn = s->ref->ed;
  op->kind = AI_KIND_CHAT;
  op->fd = -1;
- op->save_id = -1;
  op->start = time(NULL);
  op->spin.f = s->ref;
  op->spin.label = AI_CHAT_WAIT_LABEL;
@@ -13645,6 +13958,7 @@ static void ai_chat_turn_over(ai_chat_session *s)
  ai_chat_op_end(s);
  ai_chat_finish(s);
  ai_pane_paint(began_in);
+ ai_finished_say(AI_ANSWERED_WORDS);
  ai_queue_run();
 }
 
@@ -13859,14 +14173,19 @@ static void ai_edit_report_discarded(FENSTER *f, int naccepted)
  * ai_edit_show_applied - Repaint the edited window with the accepted change in view.
  * @f: the window the edit landed in.
  *
- * The apply ran from the fd loop with the focus on the pane, so the window is
- * redrawn here the way a completion's is; e_cursor keeps the first accepted
- * hunk, where the review left the cursor, inside the view, and e_zlsplt
- * repaints the status row's line and column, which only the key loop would
- * otherwise do.
+ * The apply ran from the loop and not from a key of the window's own, so the
+ * window is redrawn here; e_cursor keeps the first accepted hunk, where the
+ * review left the cursor, inside the view, and e_zlsplt repaints the status
+ * row's line and column, which only the key loop would otherwise do.  A user
+ * who is in another window by now stays there: the file shows its new text
+ * behind it.
  */
 static void ai_edit_show_applied(FENSTER *f)
 {
+ if (ai_top_window(f) != f) {
+  e_window_show_written(f);
+  return;
+ }
  e_schirm(f, 1);
  e_cursor(f, 1);
  e_zlsplt(f);
@@ -13990,7 +14309,6 @@ static void ai_edit_done(ai_async_op *op)
    ai_pane(f, msg, AI_ROLE_MACHINERY, 0);
    wpe_ai_trace("edit applied %d/%d", nacc, ntot);
    free(result);
-   if (op->save_id >= 0) e_switch_window(op->save_id, f);
    ai_edit_show_applied(f);
   } else {
    ai_edit_report_discarded(f, nacc);
@@ -15126,7 +15444,7 @@ static void ai_conv_on_reply(ai_async_op *op)
 static int ai_conv_end_if_stop_asked(ai_async_op *op)
 {
  if (!op->stop_asked) return 0;
- wpe_ai_cancel();
+ ai_give_up_task();
  return 1;
 }
 
@@ -15213,9 +15531,10 @@ static void ai_conv_finish(ai_async_op *op)
   g_ai_op = NULL;
   wpe_closed_reason_over(WPE_CLOSED_ASSISTANT);   /* the window is free again */
  }
- g_ai_bg_win = NULL;
- if (op->finish && e_window_is_open(op->cn, op->f))
+ if (op->finish && e_window_is_open(op->cn, op->f)) {
   op->finish(op);
+  ai_finished_say(op->transport_failed ? AI_FAILED_WORDS : AI_FINISHED_WORDS);
+ }
  ai_op_free(op);
  ai_queue_run();                    /* start the next queued request, if any */
 }
@@ -15228,12 +15547,8 @@ static void ai_conv_start(ai_async_op *op, const char *label)
  op->ledger_at = -1;
  wpe_ai_task_begins();
  ai_op_make_current(op);
- g_ai_bg_win = op->f;
  ai_hb_acquire(ai_op_tick);
  ai_conv_next_turn(op);
- /* keep editing the file while the agent/plan works in the background pane */
- if (g_ai_op == op && op->save_id >= 0)
-  e_switch_window(op->save_id, op->cn->f[op->cn->mxedt]);
 }
 
 /**
@@ -15268,7 +15583,6 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
  wpe_ai_msg msgs[2];
  wpe_ai_req req;
  ECNT *cn = f->ed;
- int save_id = -1, wi;
  int sy0 = -1, sy1 = -1;
  enum ai_edit_scope scope;
  ai_async_op *op;
@@ -15276,9 +15590,6 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
  /* Pick the scope now, not when the instruction was typed: a queued request
     sends the block that is marked when it actually starts. */
  scope = ai_edit_scope_pick(f, &sy0, &sy1);
- /* Remember the edited window so focus returns to it after the pane work. */
- for (wi = 1; wi <= cn->mxedt; wi++)
-  if (cn->f[wi] == f) { save_id = cn->edt[wi]; break; }
  if (ai_task_ready(f, ai_edit_launch, instr, &ai_ready_words_task) != AI_READY_NOW)
   return;
 
@@ -15318,7 +15629,7 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
  }
  /* Register the stream on the shared fd-loop and RETURN -- the editor stays
     interactive; ai_edit_fd_cb finishes (diff + apply) when the reply lands. */
- op->f = f; op->cn = cn; op->save_id = save_id;
+ op->f = f; op->cn = cn;
  op->kind = AI_KIND_EDIT;
  op->sent_text = ai_full_file_text(f);
  op->sel_y0 = sy0;                  /* -1 for a whole-file edit, else the lines sent */
@@ -15327,15 +15638,9 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
  op->start = time(NULL);
  op->spin = ai_spin_begin(f, ai_edit_spin_label(scope));
  ai_op_make_current(op);
- g_ai_bg_win = f;
  ai_hb_acquire(ai_op_tick);
  if (ai_stream_watch(op->fd, op->st, ai_edit_fd_cb, op) < 0)
   return;
- /* Hand focus back to the file so the user watches the change land there and
-    can cancel with Esc; the pane spins in the background (its paints leave the
-    caret here).  Its text is held until the reply is spliced in. */
- if (save_id >= 0)
-  e_switch_window(save_id, cn->f[cn->mxedt]);
  wpe_ai_report_window_locked(f);
  wpe_ai_trace("edit stream fd=%d (async) sel=%d..%d", op->fd, op->sel_y0, op->sel_y1);
 }
@@ -15621,10 +15926,7 @@ static void ai_complete_insert(FENSTER *f, ai_async_op *op, const char *newtext)
  e_ai_apply_text(f, newtext);
  ai_pane(f, "[AI] completed at cursor - Ctrl-U to undo", AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("complete applied");
- if (op->save_id >= 0) e_switch_window(op->save_id, f);
- e_schirm(f, 1);          /* repaint the file window: the apply ran from the */
- e_cursor(f, 1);          /* fd-loop with focus on the pane, so force a redraw */
- e_refresh();
+ ai_edit_show_applied(f);
 }
 
 /**
@@ -15833,8 +16135,6 @@ static int e_ai_complete(FENSTER *f)
  ai_async_op *op;
  ai_question_acted();                 /* he asked for the completion: that is his act */
  BUFFER *b = e_window_text(f);
- ECNT *cn = f->ed;
- int save_id = -1, wi;
  size_t off;
  static const char sys[] =
    "You are a code completion engine. Complete the code at the <CURSOR> marker. "
@@ -15870,8 +16170,6 @@ static int e_ai_complete(FENSTER *f)
  req.max_output = 0;
  req.parts = NULL; req.tools = 0;
 
- for (wi = 1; wi <= cn->mxedt; wi++) if (cn->f[wi] == f) { save_id = cn->edt[wi]; break; }
-
  op = calloc(1, sizeof *op);
  ud = calloc(1, sizeof *ud);
  if (!op || !ud) { free(op); free(ud); free(before); free(after); free(user); return 0; }
@@ -15884,7 +16182,7 @@ static int e_ai_complete(FENSTER *f)
   ai_complete_ud_free(ud); free(op);
   return 0;
  }
- op->f = f; op->cn = cn; op->save_id = save_id;
+ op->f = f; op->cn = f->ed;
  op->kind = AI_KIND_COMPLETE;
  op->sent_text = ai_full_file_text(f);
  op->sel_y0 = op->sel_y1 = -1;
@@ -15893,11 +16191,9 @@ static int e_ai_complete(FENSTER *f)
  op->start = time(NULL);
  op->spin = ai_spin_begin(f, "[AI] completing");
  ai_op_make_current(op);
- g_ai_bg_win = f;
  ai_hb_acquire(ai_op_tick);
  if (ai_stream_watch(op->fd, op->st, ai_complete_fd_cb, op) < 0)
   return 0;
- if (save_id >= 0) e_switch_window(save_id, cn->f[cn->mxedt]);
  wpe_ai_report_window_locked(f);
  wpe_ai_trace("complete stream fd=%d off=%zu", op->fd, off);
  return 0;
@@ -18722,6 +19018,7 @@ static int ai_approval_fits_pane(FENSTER *f, const char *shown)
  char *question;
  int rows, room;
  if (!wf) return 0;
+ if (e_window_hidden(wf)) return 0;             /* under a zoomed file: the box shows it, over the file */
  if (strlen(shown) + strlen(AI_ATTN_MARK AI_APPROVAL_LEAD) >= AI_PANE_ATTN_MAX) return 0;
  rows = 0;
  {
@@ -19895,11 +20192,6 @@ static int  g_ai_plan_n;
 static int  g_ai_plan_more;                           /* steps past the checklist's room: counted, said, not kept */
 /* Room for a checklist row and for the pane's progress line. */
 #define AI_PLAN_ROW_MAX  260
-/* e_d_p_message's last argument: repaint every window after the row, or only
-   the Messages window.  Neither empties the window; the checklist takes its
-   own previous drawing out before it draws again (ai_plan_erase_drawn). */
-#define AI_PLAN_REPAINT_ALL 1
-#define AI_PLAN_APPEND      0
 #define AI_PLAN_HEADER "=== Agent plan:"
 #define AI_PLAN_STEP_LEAD "  ["
 #define AI_PLAN_NO_STEPS "  (no steps given)"
@@ -19960,7 +20252,7 @@ static char *ai_plan_state_text(void)
  * The checklist lives in that window, and redrawing it in place means taking
  * rows out of that text rather than adding to it, so the drawing code needs
  * the buffer and not only a way to append a row.  Opening the window is left
- * to e_d_p_message, which is what has always opened it, so the layout the
+ * to wpe_ai_message, which opens it for the first row, so the layout the
  * user sees does not depend on who wrote the first row.
  * Return: the buffer, NULL when no Messages window is open.
  */
@@ -19977,6 +20269,12 @@ static BUFFER *ai_messages_open_buffer(FENSTER *f)
 {
  FENSTER *m = ai_messages_window(f);
  return m ? e_window_text(m) : NULL;
+}
+
+/** wpe_ai_message - See we_ai.h. */
+void wpe_ai_message(char *line, FENSTER *f)
+{
+ e_d_p_message(line, f, E_MESSAGES_BEHIND);
 }
 
 /* A run has started and has not yet written to Messages: its first row empties
@@ -20163,15 +20461,15 @@ static void ai_plan_show(FENSTER *f)
  if (b) ai_plan_erase_drawn(b);
  wpe_pmsg_drop(ai_plan_held_line_is_ours);  /* an older copy still behind a box */
  snprintf(line, sizeof line, "%s %d/%d done ===", AI_PLAN_HEADER, ai_plan_done_count(), g_ai_plan_n);
- e_d_p_message(line, f, AI_PLAN_REPAINT_ALL);
+ wpe_ai_message(line, f);
  for (i = 0; i < g_ai_plan_n; i++) {
   snprintf(line, sizeof line, "  [%c] %s", ai_plan_tick(g_ai_plan_done[i]), g_ai_plan[i]);
-  e_d_p_message(line, f, AI_PLAN_APPEND);
+  wpe_ai_message(line, f);
  }
- if (g_ai_plan_n == 0) e_d_p_message("  (no steps given)", f, AI_PLAN_APPEND);
+ if (g_ai_plan_n == 0) wpe_ai_message("  (no steps given)", f);
  if (g_ai_plan_more > 0) {
   WPE_FMT_SHOWN(line, "  (+%d more steps not shown)", g_ai_plan_more);
-  e_d_p_message(line, f, AI_PLAN_APPEND);
+  wpe_ai_message(line, f);
  }
 }
 
@@ -24259,7 +24557,7 @@ static void ai_agent_offer_follow_up(ai_async_op *op)
  }
  (void) WPE_FMT_SHOWN(line, "%s - type a follow-up below (Enter sends, Esc leaves)", stopped ? "stopped" : "done");
  ai_pane_attn(op->f, line);
- e_ai_chat_arm(op->f);
+ e_ai_chat_arm(op->f, 1);
 }
 
 /* Agent wrap-up: persist the exchange and, for a run that took a checkpoint
@@ -24412,21 +24710,16 @@ static void ai_agent_announce_task(FENSTER *f, const char *goal)
 /**
  * ai_agent_op_new - The task record for a run on window @f.
  *
- * Remembers the window's id (the desktop's entry for its slot), so the run
- * can find its window again after the user switches windows, and names the
- * loop's two callbacks and its turn limit.
+ * Names the window the run belongs to, the loop's two callbacks and its turn
+ * limit.
  * Return: the calloc'd task, NULL out of memory.
  */
 static ai_async_op *ai_agent_op_new(FENSTER *f)
 {
  ai_async_op *op = calloc(1, sizeof *op);
- int wi;
  if (!op) return NULL;
  op->f = f;
  op->cn = f->ed;
- wi = e_window_slot(f->ed, f);
- if (wi) op->save_id = f->ed->edt[wi];
- else op->save_id = -1;
  op->kind = AI_KIND_AGENT;
  op->max_iter = e_ai_agent_max_steps;
  wpe_ai_loop_init(&op->loop);
@@ -25288,23 +25581,6 @@ static void ai_plan_rows_free(ai_plan_rows *rows)
 }
 
 /**
- * ai_plan_back_to_window - Put @w back on top after Messages took the focus.
- * @cn: the editor; @w: the file window the user was in.
- *
- * Writing the first Messages row opens that window on top.  The user stays in
- * the file the accept left them in, so Alt-T steps from that file's line, as
- * it does from a file window after a compile, and not from the line the
- * cursor happens to have in Messages.
- */
-static void ai_plan_back_to_window(ECNT *cn, FENSTER *w)
-{
- int wi;
- if (cn->f[cn->mxedt] == w) return;
- for (wi = 1; wi <= cn->mxedt; wi++)
-  if (cn->f[wi] == w) { e_switch_window(cn->edt[wi], cn->f[cn->mxedt]); return; }
-}
-
-/**
  * ai_plan_register_rows - List the changed files in Messages and hand them to Alt-T / Alt-V.
  * @f: the window the plan was asked from; @rows: the files the accept changed.
  *
@@ -25313,11 +25589,12 @@ static void ai_plan_back_to_window(ECNT *cn, FENSTER *w)
  * them the way they step through compiler errors, so every change can be
  * read before it is saved.  There is no keep or revert step: the edits live
  * in the open buffers, and Ctrl-U in a window takes that window's edit back.
- * The Messages window holds this run only, as it holds the last compile.
+ * The Messages window holds this run only, as it holds the last compile, and
+ * the user stays in the file his accept left him in, so Alt-T steps from that
+ * file's line, as it does after a compile.
  */
 static void ai_plan_register_rows(FENSTER *f, ai_plan_rows *rows)
 {
- FENSTER *was = f->ed->f[f->ed->mxedt];
  char line[1400];
  char *texts[AI_PLAN_MAX];
  int i;
@@ -25326,11 +25603,10 @@ static void ai_plan_register_rows(FENSTER *f, ai_plan_rows *rows)
  wpe_ai_messages_run_output_begins(f);
  for (i = 0; i < rows->n; i++) {
   snprintf(line, sizeof line, "%s:%d: %s", rows->shown[i], rows->line[i], AI_PLAN_ROW_TEXT);
-  e_d_p_message(line, f, 0);
+  wpe_ai_message(line, f);
   texts[i] = AI_PLAN_ROW_TEXT;
  }
  e_set_error_list(rows->n, rows->file, rows->line, NULL, texts);
- ai_plan_back_to_window(f->ed, was);
  wpe_ai_trace("plan rows n=%d", rows->n);
 }
 
@@ -25477,11 +25753,9 @@ static char *ai_plan_request_text(FENSTER *f, const char *task, const ai_plan_da
 static void ai_plan_launch(FENSTER *f, const char *task)
 {
  char line[1400];
- ECNT *cn = f->ed;
  ai_async_op *op;
  ai_plan_data *pd;
  WpeConv *conv;
- int save_id = -1, wi;
  const char *sys =
    "You are a coding agent working on a multi-file workspace inside the xwpe "
    "editor. First STUDY: reply with EXACTLY ONE read-only action per turn as a "
@@ -25516,11 +25790,9 @@ static void ai_plan_launch(FENSTER *f, const char *task)
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
  wpe_ai_trace("plan task=%s scope=%d", task, pd->nsc);
 
- for (wi = 1; wi <= cn->mxedt; wi++)
-  if (cn->f[wi] == f) { save_id = cn->edt[wi]; break; }
  op = calloc(1, sizeof *op);
  if (!op) { ai_plan_free_data(pd); wpe_conv_close(conv); return; }
- op->f = f; op->cn = cn; op->save_id = save_id;
+ op->f = f; op->cn = f->ed;
  op->conv = conv;
  op->kind = AI_KIND_PLAN;
  op->max_iter = e_ai_agent_max_steps + AI_PLAN_EXTRA_STEPS;
@@ -25774,59 +26046,6 @@ static void host_live_begin(void)
   g_host_live_timer = WPE_TIMER_NONE;
 }
 
-/**
- * host_bring_pane_to_front - Put the pane on top so its last line is read.
- * @f: the window the session was anchored to (gives the desktop).
- *
- * When the session ends after the changeset review, the review's Messages
- * window sits on top of the pane, docked in the same place, and the "session
- * ended" line lands under it where the user cannot see it; uncovering it later
- * showed a stale image of the pane.  Switching to the pane is how the chat
- * surfaces it: a full repaint from the buffer, with the last line in view.
- */
-static void host_bring_pane_to_front(FENSTER *f)
-{
- ECNT *cn = f->ed;
- FENSTER *wf = ai_pane_existing(cn);
- int wi;
- if (!wf) return;
- if (cn->f[cn->mxedt] == wf) return;        /* already on top */
- for (wi = 1; wi <= cn->mxedt; wi++)
-  if (cn->f[wi] == wf) { e_switch_window(cn->edt[wi], wf); return; }
-}
-
-/* The editor whose pane a kept "session ended" brings to the front. */
-static ECNT *g_host_front_cn;
-
-/**
- * host_front_show - The screen's owner brings the agent's pane to the top.
- * @data: unused.
- *
- * Run at once when no box or held button owns the screen, else once the
- * editor is back in its key loop, so the pane never jumps over a dialog or
- * a drag.  A pane closed meanwhile is not brought.
- */
-static void host_front_show(void *data)
-{
- ECNT *cn = g_host_front_cn;
- FENSTER *wf;
- (void)data;
- g_host_front_cn = NULL;
- if (!cn) return;
- wf = ai_pane_existing(cn);
- if (wf) host_bring_pane_to_front(wf);
-}
-
-/**
- * host_bring_pane_later - Ask the screen's owner to bring the pane to the top.
- * @cn: the editor the session was anchored to.
- */
-static void host_bring_pane_later(ECNT *cn)
-{
- g_host_front_cn = cn;
- wpe_paint_show(host_front_show, NULL, "the agent's pane");
-}
-
 static void host_end_deferred_clear(void);
 
 static void e_ai_host_end(const char *why)
@@ -25842,7 +26061,7 @@ static void e_ai_host_end(const char *why)
  wpe_ai_trace("host end notice=%s", why ? why : "(none)");
  if (g_host_win && why) {
   ai_pane(g_host_win, why, AI_ROLE_MACHINERY, 1);
-  host_bring_pane_later(g_host_win->ed);
+  ai_finished_say(AI_SESSION_ENDED_WORDS);
  }
  g_host_win = NULL; g_host_cn = NULL; g_host_turn = 0;
  free(g_host_root); g_host_root = NULL;
@@ -26271,6 +26490,7 @@ static void host_ev_result(const char *summary, int is_error, void *ud)
  host_turn_end_notice(f, summary, is_error);
  wpe_ai_trace("host result is_error=%d interrupted=%d", is_error, g_host_interrupting);
  host_turn_finish();
+ ai_finished_say(is_error ? AI_FAILED_WORDS : AI_FINISHED_WORDS);
 }
 
 /**
@@ -28082,6 +28302,7 @@ int e_ai_host(FENSTER *f)
  }
  /* The Enter that sent the request was his act (e_ai_prompt1): what he typed since, while the
     checkpoint was taken, says he went on working, so it is not counted as his act again here. */
+ ai_finished_line_ends();           /* the next turn starts: the last one's line is old */
  g_host_turn = 1;
  host_loop_begin_turn();
  host_live_begin();
@@ -28656,10 +28877,13 @@ void wpe_ai_window_closing(FENSTER *closing)
 #ifdef WPE_AI_AGENT_HOST
  ai_host_drop_for_window(closing);
 #endif
- if (g_ai_bg_win == closing)
-  g_ai_bg_win = NULL;
+ ai_pane_uncovered_by(closing);
  if (g_ai_compose_win == closing)
   g_ai_compose_win = NULL;
+ if (g_ai_flash_ask.f == closing)
+  g_ai_flash_ask.f = NULL;              /* a flash asked for a window that is gone is not drawn */
+ if (g_ai_flash_clear_ask.f == closing)
+  g_ai_flash_clear_ask.f = NULL;
  if (g_ai_paste_owed == closing) {
   g_ai_paste_owed = NULL;
   g_ai_paste_owed_cn = NULL;

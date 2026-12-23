@@ -191,6 +191,8 @@ int e_p_show_messages(FENSTER *f);
 int e_p_show_program_output(FENSTER *f);
 int e_d_p_message(char *str, FENSTER *f, int sw);
 void e_d_p_message_behind(const char *str, FENSTER *f);
+/* A line the user did not ask to go and read: Messages opened for it stays behind his window. */
+#define E_MESSAGES_BEHIND 2
 int e_view_append_line(FENSTER *wf, char *str, int sw);
 int e_install(FENSTER *f);
 int e_exec_make(FENSTER *f);

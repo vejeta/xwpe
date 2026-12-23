@@ -73,9 +73,10 @@ we_ai_ui.c:ai_async_op.f
 we_ai_ui.c:ai_chat_session.ref
 we_ai_ui.c:ai_model_picker.f
 we_ai_ui.c:ai_spin.f
-we_ai_ui.c:g_ai_bg_win
 we_ai_ui.c:g_ai_chat_pane
 we_ai_ui.c:g_ai_compose_win
+we_ai_ui.c:g_ai_flash_ask.f
+we_ai_ui.c:g_ai_flash_clear_ask.f
 we_ai_ui.c:g_ai_paste_owed
 we_ai_ui.c:g_ai_queue.f
 we_ai_ui.c:g_host_win
@@ -106,12 +107,7 @@ we_prog.c:g_msg_press.f
 we_write.c:WriteSource.f
 we_write.c:WriteEndWatch.f'
 
-ALLOWED_WALKS='we_ai_ui.c:ai_edit_launch
-we_ai_ui.c:ai_plan_back_to_window
-we_ai_ui.c:ai_plan_launch
-we_ai_ui.c:e_ai_complete
-we_ai_ui.c:host_bring_pane_to_front
-we_block.c:e_show_clipboard
+ALLOWED_WALKS='we_block.c:e_show_clipboard
 we_buffer.c:buffer_is_clipboard_in_front
 we_debug.c:e_lsp_on_show_text
 we_debug.c:e_lsp_raise_source
@@ -215,7 +211,7 @@ holder_route() {
       printf 'we_ai_ui.c wpe_ai_window_closing ai_host_drop_for_window\n' ;;
     we_ai_ui.c:ai_hook_run.locked|we_ai_ui.c:ai_hook_run.pane)
       printf 'we_ai_ui.c wpe_ai_window_closing ai_hook_drop_for_window\n' ;;
-    we_ai_ui.c:g_ai_bg_win|we_ai_ui.c:g_ai_compose_win|we_ai_ui.c:g_ai_paste_owed)
+    we_ai_ui.c:g_ai_compose_win|we_ai_ui.c:g_ai_paste_owed|we_ai_ui.c:g_ai_flash_ask.f|we_ai_ui.c:g_ai_flash_clear_ask.f)
       printf 'we_wind.c e_end_notices wpe_ai_window_closing\n' ;;
     we_debug.c:E_D_A68G_SPILL.f|we_debug.c:g_lsp_fenster|we_debug.c:g_lsp_pending_ws)
       printf 'we_wind.c e_end_notices e_lsp_window_closing\n' ;;
