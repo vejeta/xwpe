@@ -948,6 +948,18 @@ def test_the_save_owner_is_red_when_the_identity_alone_decides(
             timer.join()
 
 
+# @scenario SC-harness-wait-start-lines-hard
+def test_a_start_line_has_no_allowance_in_the_wait_check():
+    """Rule WG reached zero: an allow line for it is itself refused, and a
+    site is named whatever the file says."""
+    import check_test_waits
+    key = ("tests/x.py", check_test_waits.RULE_START_LINE)
+    said = check_test_waits.over_the_allowance({key: [3]}, {key: 1})
+    assert said and "no allowance" in said[0], said
+    said = check_test_waits.over_the_allowance({key: [3]}, {})
+    assert said and "1 site(s), 0 allowed" in said[0], said
+
+
 # @scenario SC-harness-wait-hold-for
 def test_a_hold_lasts_its_seconds_times_the_scale_in_turns_the_budget_can_cut(monkeypatch):
     """The one sleep a row may make is the owner's: stretched by the scale

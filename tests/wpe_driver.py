@@ -72,13 +72,7 @@ def run_folder_from_trace(path):
     @path ("run folder <path>"), or None when it has said nothing."""
     if not path:
         return None
-    try:
-        lines = gui_owner.read_trace(path).splitlines()
-    except OSError:
-        return None
-    found = [line[len(RUN_FOLDER_TRACE_WORDS):] for line in lines
-             if line.startswith(RUN_FOLDER_TRACE_WORDS)]
-    return found[-1] if found else None
+    return gui_owner.run_folder_said(path)
 
 
 def run_folder_in_tmpdir(tmpdir):
@@ -1325,7 +1319,11 @@ def box_text(disp, name):
     title = disp[y]
     at = title.index(" %s " % name)
     x0 = title.rfind(FRAME_TOP_LEFT, 0, at)
-    x1 = title.index(FRAME_TOP_RIGHT, at)
+    x1 = title.find(FRAME_TOP_RIGHT, at)
+    if x0 < 0 or x1 < 0:
+        raise PaneFrameNotWhole("the title row of the box %s has no corner of "
+                                "its own on each side:\n%s"
+                                % (name, "\n".join(disp)))
     lines = []
     for row in disp[y + 1:]:
         if row[x0:x0 + 1] == FRAME_BOTTOM_LEFT:

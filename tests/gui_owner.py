@@ -700,6 +700,37 @@ def trace_text(path):
         return ""
 
 
+RUN_FOLDER_SAID = "run folder "
+RUN_FOLDER_REFUSED = "run folder: "
+
+
+def run_folder_said(path):
+    """The folder the editor's trace at @path says it made (`run folder
+    <path>`, the line after any `run folder: TMPDIR refused` or `cannot hold
+    it` line), or None while it has said nothing."""
+    found = [line[len(RUN_FOLDER_SAID):] for line in trace_text(path).splitlines()
+             if line.startswith(RUN_FOLDER_SAID)]
+    return found[-1] if found else None
+
+
+def run_folder_refusal(path):
+    """The editor's own `run folder: ...` lines of the trace at @path, one
+    text, "" when it said none: why it did not use the TMPDIR it was given."""
+    return "\n".join(line for line in trace_text(path).splitlines()
+                     if line.startswith(RUN_FOLDER_REFUSED))
+
+
+def editor_run_folder(path, tmo):
+    """The folder the editor says it made for its run, waited for in the
+    trace at @path for @tmo seconds (scaled).  A row asks the editor where
+    its folder is, never a copy of the editor's rules (a walk of the owners
+    of the folders on the way), which can differ from them."""
+    wait_for(lambda: run_folder_said(path) is not None,
+             "the editor to say where its run folder is", tmo,
+             state_fn=lambda: trace_text(path)[-400:])
+    return run_folder_said(path)
+
+
 def trace_line(path, needle):
     """The first line of the trace at @path that holds @needle, or ""."""
     for line in trace_text(path).splitlines():

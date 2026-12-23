@@ -2865,6 +2865,7 @@ EXTRA_DIST = \
   tests/program_gate.py \
   tests/test-waits.allow \
   tests/one-shot-reads.allow \
+  tests/row-skips.allow \
   tests/harness/suite_plan.py \
   tests/harness/suite-timings.json \
   tests/test-real-tools.allow \
@@ -3217,6 +3218,7 @@ EXTRA_DIST = \
   tests/harness/window-closed/manifest.json \
   tests/harness/xwperc-sections/manifest.json \
   tests/host_git.py \
+  tests/premise.py \
   tests/inner_console_layer.py \
   tests/inner_row_clock.py \
   tests/live_ai.py \
@@ -3617,6 +3619,7 @@ EXTRA_DIST = \
   tests/test_utf8_typing.py \
   tests/test_waitline_owner.py \
   tests/test_wait_owner.py \
+  tests/test_premise.py \
   tests/test_wait_scale.py \
   tests/test_window_close_button.py \
   tests/test_window_closed.py \

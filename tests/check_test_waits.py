@@ -223,11 +223,13 @@ RULE_START_LINE = "WG"
 # A read of the editor made once, after a wait for another state, says where
 # the editor's promise is (see observe_sites).
 RULE_OBSERVE = "WO"
+# A row skips for a premise the editor decides: only the premise owner may.
+RULE_SKIP = "WQ"
 RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
          RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS, RULE_BOX_KEYS,
          RULE_WAIT_TURN, RULE_WAIT_VALUE, RULE_WAIT_NEEDLE, RULE_LOOP_WAIT,
          RULE_AMBIGUOUS, RULE_LOOP_KEEP, RULE_DERIVED, RULE_START_LINE,
-         RULE_OBSERVE)
+         RULE_OBSERVE, RULE_SKIP)
 # The owner waits that return a false value when their time runs out, instead
 # of raising (rule WU).  The self-test fails unless this tuple is what the two
 # owners' source does.
@@ -387,6 +389,24 @@ CANARIES = {
     "loop_returned.py": ('import time\n'
                          'def deadline_of(seconds):\n'
                          '    return time.monotonic() + seconds\n', RULE_LOOP),
+    "skip_row.py": ('import pytest\n'
+                    'def test_a():\n'
+                    '    pytest.skip("the editor refused")\n', RULE_SKIP),
+    "skip_from.py": ('from pytest import skip as give_up\n'
+                     'def test_a():\n'
+                     '    give_up("a guess")\n', RULE_SKIP),
+    "skip_alias.py": ('import pytest as pt\n'
+                      'def test_a():\n'
+                      '    pt.skip("a guess")\n', RULE_SKIP),
+    "premise.py": ('import pytest\n'
+                   'def skip_unless(holds, said):\n'
+                   '    pytest.skip(said)\n', None),
+    "skip_clean.py": ('import pytest\n'
+                      'import premise\n'
+                      '@pytest.mark.skip(reason="x")\n'
+                      'def test_a():\n'
+                      '    premise.skip_unless(False, "the editor said so")\n'
+                      '    "pytest.skip(1) in a string"\n', None),
     "hold_sleep.py": ('import os, signal, time\n'
                       'def hold(w, seconds):\n'
                       '    os.kill(w.proc.pid, signal.SIGSTOP)\n'
@@ -1399,6 +1419,60 @@ def _is_named_clock_deadline(node):
         return any(isinstance(n, ast.Return) and n.value is not None
                    and _is_clock_sum(n.value) for n in ast.walk(node))
     return False
+
+
+# The files that may skip: they decide a premise of the machine or of the
+# build, or hold the premise owner itself; the conftests skip for a layer.
+SKIP_OWNER_FILES = (os.path.join("tests", "host_tools.py"),
+                    os.path.join("tests", "build_config.py"),
+                    os.path.join("tests", "premise.py"))
+SKIP_CALLS = ("pytest.skip",)
+
+
+def _is_row_skip(node, rel, aliases):
+    """True for a call of pytest.skip(...) in a file that is not a premise
+    owner or a conftest: a row that skips for what the editor decides, or for
+    a premise it guessed.  It asks tests/premise.py (skip_unless) with the
+    editor's own line, or the host's owner (needs), and the sites that are
+    left are counted in tests/row-skips.allow."""
+    if rel in SKIP_OWNER_FILES or os.path.basename(rel) == "conftest.py":
+        return False
+    return (isinstance(node, ast.Call)
+            and _dotted_resolved(node.func, aliases) in SKIP_CALLS)
+
+
+def _pytest_aliases(tree):
+    """{local name: dotted target} for the imports of pytest in @tree:
+    `import pytest as pt` gives pt -> pytest, `from pytest import skip as s`
+    gives s -> pytest.skip."""
+    aliases = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for item in node.names:
+                if item.name == "pytest":
+                    aliases[item.asname or "pytest"] = "pytest"
+        elif isinstance(node, ast.ImportFrom) and node.module == "pytest":
+            for item in node.names:
+                aliases[item.asname or item.name] = "pytest." + item.name
+    return aliases
+
+
+def _dotted_resolved(node, aliases):
+    """The dotted name of @node with its first part resolved through the
+    imports of the file (`from pytest import skip as s` gives pytest.skip)."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return ""
+    parts.append(node.id)
+    name = ".".join(reversed(parts))
+    head, _, rest = name.partition(".")
+    target = aliases.get(head)
+    if target:
+        return "%s.%s" % (target, rest) if rest else target
+    return name
 
 
 def _is_wait_screen_def(node):
@@ -4505,6 +4579,7 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
     wait_helpers, stretched = wait_index
     wait_helpers = file_wait_helpers(facts, wait_helpers)
     stretched = stretched | _stretched_names(tree, aliases)
+    skip_aliases = _pytest_aliases(tree)
     owns_scale = rel == SCALE_OWNER
     owns_wait = rel in (SCALE_OWNER, WAIT_OWNER)
     for node in ast.walk(tree):
@@ -4513,6 +4588,8 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
             continue
         if not owns_scale and _reads_variable(node):
             found[RULE_READ].append(line)
+        if _is_row_skip(node, rel, skip_aliases):
+            found[RULE_SKIP].append(line)
         if not owns_wait and (_is_wait_screen_def(node) or _is_own_deadline(node)
                               or (rel not in WL_KEEPS
                                   and _is_named_clock_deadline(node))):
@@ -5054,12 +5131,14 @@ def report(found):
 # in the allow file and the count may only fall.
 SWEPT_RULES = (RULE_CLOCK, RULE_DURATION, RULE_END, RULE_PROGRAM,
                RULE_WAIT_READS, RULE_BOX_KEYS, RULE_WAIT_TURN, RULE_WAIT_VALUE,
-               RULE_LOOP_WAIT, RULE_DERIVED, RULE_START_LINE, RULE_OBSERVE)
+               RULE_LOOP_WAIT, RULE_DERIVED, RULE_START_LINE, RULE_OBSERVE,
+               RULE_SKIP)
 
 
 # The allow file each of these swept rules counts its sites in; every other
 # swept rule is counted in ALLOW_FILE.
-ALLOW_FILES = {RULE_OBSERVE: OBSERVE_ALLOW_FILE}
+SKIP_ALLOW_FILE = os.path.join("tests", "row-skips.allow")
+ALLOW_FILES = {RULE_OBSERVE: OBSERVE_ALLOW_FILE, RULE_SKIP: SKIP_ALLOW_FILE}
 
 
 def _allow_file_of(rule):
@@ -5092,6 +5171,12 @@ def read_allow(root):
     return allowed
 
 
+# The swept rules that reached zero: no allow line is read for them, so a
+# row that names a start line, or a loop of its own, is a site and cannot be
+# counted in again.
+HARD_RULES = (RULE_START_LINE,)
+
+
 def over_the_allowance(found, allowed):
     """The lines for a swept rule with more sites than the allow file counts
     (a new one), and for a count above the measurement (stale: lower it)."""
@@ -5100,7 +5185,11 @@ def over_the_allowance(found, allowed):
     for rel, rule in sorted(keys):
         have = len(found.get((rel, rule), []))
         count = allowed.get((rel, rule), 0)
-        if have > count:
+        if rule in HARD_RULES and count:
+            lines.append("%s: rule %s has no allowance and %s lists %d: "
+                         "delete the line, move the site" % (
+                             rel, rule, _allow_file_of(rule), count))
+        elif have > count:
             lines.append("%s: rule %s has %d site(s), %d allowed, at line %s"
                          % (rel, rule, have, count,
                             ", ".join(map(str, found[(rel, rule)]))))
