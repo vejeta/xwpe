@@ -129,16 +129,20 @@ int wpe_plan_body_opens(const char *at);
  */
 const char *wpe_tool_body_end(const char *body);
 
+/* The loops that read a reply for calls.  Each is taught its own openers (the agent and the chat TOOL write_file,
+   apply_patch and plan; the plan those and PROPOSE), and the owner takes the set from the loop's name, so no loop
+   asks the end-mark rule with the openers of another. */
+enum wpe_reader { WPE_READER_AGENT, WPE_READER_CHAT, WPE_READER_PLAN };
+
 /**
  * wpe_reply_orphan_end - Does a line that is exactly @@END stand in the reply with no opener that owns it?
  * A model that wrote a file in a form the editor does not read (an opener with a bullet, bold, backticks, a
  * tab, "Write_file", "create_file") still ends its text with @@END, and what stands before that line may hold
  * a TOOL line of the file's own.  The reply was not read right: the caller runs and writes nothing and asks again.
- * No list of the openers a model may write is needed.  @plan: 1 for the reader that also takes PROPOSE as an
- * opener (the plan), 0 for the ones that read only TOOL lines (the agent, the chat): each asks with the openers
- * it reads.  Return: 1 when there is such a line.
+ * No list of the openers a model may write is needed.  @who: the loop that asks; its own openers own an end.
+ * Return: 1 when there is such a line.
  */
-int wpe_reply_orphan_end(const char *reply, int plan);
+int wpe_reply_orphan_end(const char *reply, enum wpe_reader who);
 
 /**
  * wpe_tool_line_take - Take the tool line that starts at @at, whole.

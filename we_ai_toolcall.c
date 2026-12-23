@@ -133,11 +133,18 @@ static const char *tc_line_end(const char *at)
  return nl ? nl + 1 : at + strlen(at);
 }
 
-int wpe_reply_orphan_end(const char *reply, int plan)
+/** tc_reader_opens - Does the line open a body for the loop @who (the openers it is taught)? */
+static int tc_reader_opens(enum wpe_reader who, const char *line)
+{
+ if (who == WPE_READER_PLAN) return wpe_plan_body_opens(line);
+ return wpe_tool_body_opens(line);
+}
+
+int wpe_reply_orphan_end(const char *reply, enum wpe_reader who)
 {
  const char *line = reply, *next, *stop;
  while (*line) {
-  if (plan ? wpe_plan_body_opens(line) : wpe_tool_body_opens(line)) {
+  if (tc_reader_opens(who, line)) {
    next = tc_line_end(line);
    stop = wpe_tool_body_end(next);
    if (!stop) return 0;                 /* a body that never ends holds the rest of the reply */

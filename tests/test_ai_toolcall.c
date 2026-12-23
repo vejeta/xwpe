@@ -383,13 +383,18 @@ static void test_an_end_line_no_opener_owns(void)
  };
  size_t i;
  for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
-  check(wpe_reply_orphan_end(rows[i].reply, 0) == rows[i].orphan, rows[i].why, i);
+  check(wpe_reply_orphan_end(rows[i].reply, WPE_READER_AGENT) == rows[i].orphan &&
+        wpe_reply_orphan_end(rows[i].reply, WPE_READER_CHAT) == rows[i].orphan, rows[i].why, i);
  check(wpe_plan_body_opens("PROPOSE a.txt") == 1 && wpe_tool_body_opens("PROPOSE a.txt") == 0,
        "PROPOSE opens a body for the plan only", 0);
- check(wpe_reply_orphan_end("PROPOSE a.txt\nx\n@@END\n@@PLAN-DONE one", 1) == 0, "the plan's PROPOSE owns its end", 0);
- check(wpe_reply_orphan_end("PROPOSE a.txt\nx\n@@END\nPROPOSE t.c\ny\n@@END\n@@END\n@@PLAN-DONE one", 1) == 1,
+ check(wpe_reply_orphan_end("PROPOSE a.txt\nx\n@@END\n@@PLAN-DONE one", WPE_READER_PLAN) == 0,
+       "the plan's PROPOSE owns its end", 0);
+ check(wpe_reply_orphan_end("PROPOSE a.txt\nx\n@@END\n@@PLAN-DONE one", WPE_READER_AGENT) == 1,
+       "the agent is not taught PROPOSE, so its end is owned by none", 0);
+ check(wpe_reply_orphan_end("PROPOSE a.txt\nx\n@@END\nPROPOSE t.c\ny\n@@END\n@@END\n@@PLAN-DONE one", WPE_READER_PLAN) == 1,
        "a second end after two proposals is owned by none", 0);
- check(wpe_reply_orphan_end("  PROPOSE a.txt\nx\n</think>\nTOOL read_file s\n@@END", 1) == 1, "an indented PROPOSE owns nothing", 0);
+ check(wpe_reply_orphan_end("  PROPOSE a.txt\nx\n</think>\nTOOL read_file s\n@@END", WPE_READER_PLAN) == 1,
+       "an indented PROPOSE owns nothing", 0);
  check(wpe_reply_thought_end("PROPOSE a.txt\nx\n</think>\nTOOL read_file s.txt\nb\n@@END") == 0,
        "a tag in a proposal's text ends nothing", 0);
 }
