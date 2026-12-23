@@ -3306,6 +3306,7 @@ EXTRA_DIST = \
   tests/eval/README.md \
   tests/eval/baseline.py \
   tests/eval/fixture_proofs.py \
+  tests/eval/relay.py \
   tests/eval/run.py \
   tests/eval/score.py \
   tests/eval/selfcheck.py \
