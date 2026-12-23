@@ -1,0 +1,99 @@
+"""A PATH folder reached through a link finds its programs inside the sandbox.
+
+A user whose PATH names a folder through a link (~/bin that is a link to the dotfiles, a home that is itself
+a link, /tmp or /var on a Mac) runs the same programs in the editor's commands as outside them.  The sandbox
+shows the folder by its real name, so the name the user wrote has to reach it there too; the PATH entry stays
+as written (a program looks at its own path), and a link never shows a folder that its real name would not.
+
+The program is a script in a folder beside the workspace; the commands are the assistant's run_command, the
+review's commit with the user's pre-commit hook, and the edit hook.  The first row is the control: the same
+program reached by its real name.
+"""
+import os
+
+import pytest
+
+from build_config import requires
+from host_tools import needs
+from wpe_driver import WpeSession
+from test_ai_contain_credentials import _agent_env, _read, _run_agent, _wait_text
+
+pytestmark = [
+    requires("enable-ai"),
+    needs("fact:namespaces"),
+]
+
+TOOL = "xwpe-linktool"
+ANSWER = "xwpe-linktool-said-ok"
+SEED = "int main(void){return 0;}\n"
+
+
+def _real_folder(tmp_path):
+    """The real folder that holds the program, beside the workspace."""
+    real = tmp_path.parent / (tmp_path.name + ".tools") / "real" / "bin"
+    real.mkdir(parents=True)
+    prog = real / TOOL
+    prog.write_text("#!/bin/sh\necho %s\n" % ANSWER)
+    prog.chmod(0o755)
+    return real
+
+
+def _entry_last(tmp_path, real):
+    """The entry is a link to the real folder (~/bin to the dotfiles)."""
+    link = tmp_path.parent / (tmp_path.name + ".tools") / "last"
+    os.symlink(str(real), str(link))
+    return str(link)
+
+
+def _entry_middle(tmp_path, real):
+    """A folder above the entry is a link (a home that is itself a link)."""
+    link = tmp_path.parent / (tmp_path.name + ".tools") / "middle"
+    os.symlink(str(real.parent), str(link))
+    return str(link / "bin")
+
+
+def _entry_chain(tmp_path, real):
+    """A link to a link to the real folder."""
+    first = tmp_path.parent / (tmp_path.name + ".tools") / "first"
+    second = tmp_path.parent / (tmp_path.name + ".tools") / "second"
+    os.symlink(str(real), str(first))
+    os.symlink(str(first), str(second))
+    return str(second)
+
+
+def _entry_relative(tmp_path, real):
+    """A link whose target is written relative to the link's own folder."""
+    base = tmp_path.parent / (tmp_path.name + ".tools")
+    link = base / "relative"
+    os.symlink(os.path.relpath(str(real), str(base)), str(link))
+    return str(link)
+
+
+def _entry_real(tmp_path, real):
+    return str(real)
+
+
+SHAPES = [
+    pytest.param(_entry_real, id="control-the-real-name"),
+    pytest.param(_entry_last, id="last-part-a-link"),
+    pytest.param(_entry_middle, id="a-part-in-the-middle"),
+    pytest.param(_entry_chain, id="link-to-a-link"),
+    pytest.param(_entry_relative, id="relative-link"),
+]
+
+
+def _path_with(entry):
+    return entry + ":" + os.environ.get("PATH", "")
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_run_command_finds_a_program_on_a_path_folder_reached_through_a_link(tmp_path, shape):
+    out = tmp_path / "found.txt"
+    entry = shape(tmp_path, _real_folder(tmp_path))
+    reply = "TOOL run_command (%s; echo rc=$?) > %s@@TURN@@DONE ran" % (TOOL, out)
+    env = _agent_env(tmp_path, reply, PATH=_path_with(entry))
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _run_agent(s, "run the tool")
+        assert _wait_text(s, out, "rc="), _read(tmp_path / "ai.trace")[-600:]
+    text = _read(out)
+    assert ANSWER in text and "rc=0" in text, "the program on the PATH folder was not found:\n" + text

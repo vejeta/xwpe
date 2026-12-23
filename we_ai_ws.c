@@ -9661,7 +9661,7 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  /* The user's index is taken as git takes it (index.lock), the new index is made beside it and only
     put in its place once the branch has moved, as `git commit` does: a git or a shell that dies
     at any step before leaves the index as it was, never staged without a commit. */ \
- "if ! ( set -C; : > \"$I.lock\" ) 2>/dev/null; then echo 'another git is using your index (index.lock)'; exit 94; fi; " \
+ "if ! ( set -C; : > \"$I.lock\" ) 2>/dev/null; then echo \"your index is locked: $I.lock exists. Another git is using it; if no git is running, remove that file and commit again.\"; exit 94; fi; " \
  "NX=\"$I.xwpe-new\"; rm -f \"$NX\"; " \
  "if [ -e \"$I\" ]; then cp \"$I\" \"$NX\" || { echo 'your index could not be copied'; rm -f \"$NX\" \"$I.lock\"; exit 93; }; fi; " \
  "%s" \

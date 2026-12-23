@@ -3413,7 +3413,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_abstract_sockets.py \
   tests/test_ai_commit_dies.py \
   tests/test_ai_contain_credentials.py \
-  tests/test_ai_contain_path_links.py \
+  tests/test_ai_contain_path_spelling.py \
   tests/test_ai_contain_d185_apply_fixes.py \
   tests/test_ai_contain_d185_box_fixes.py \
   tests/test_ai_contain_d185_commit_fixes.py \

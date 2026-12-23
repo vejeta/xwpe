@@ -94,3 +94,32 @@ def test_a_git_that_dies_in_the_commit_line_leaves_head_and_the_index_as_they_we
     assert staged_after == "", "the commit line died and left the user's index staged:\n" + staged_after
     assert not os.path.exists(tmp_path / ".git" / "index.lock"), "the commit line left index.lock behind"
     assert alive, "a commit line that died ended the editor"
+
+
+def test_a_locked_index_is_named_with_the_way_out(tmp_path):
+    """An index.lock that a killed commit (or a git still running) left makes the next commit say which file
+    it is and that it may be removed when no git runs, as git does; nothing is staged and HEAD stays."""
+    _git_repo(tmp_path)
+    head_before, _staged = _index_and_head(tmp_path)
+    lock = tmp_path / ".git" / "index.lock"
+    lock.write_text("")
+    trace = tmp_path.parent / (tmp_path.name + ".trace")
+    state = tmp_path.parent / (tmp_path.name + ".state")
+    reply = "TOOL write_file %s\n%s@@END@@TURN@@DONE rewrote it" % (tmp_path / "t.c", T_NEW)
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
+           "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(state),
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    with WpeSession(str(tmp_path), ORIG, env_extra=env, cols=160, rows=40) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("rewrite it")
+        s.key("\r", delay=1.0)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
+        s.key("c", delay=0.8)
+        s.key("\r", delay=1.0)
+        assert wait_trace(s, trace, "changeset not committed", 60), open(str(trace)).read()[-800:]
+        shown = "\n".join(s.display())
+    flat = " ".join(shown.split())
+    assert "index.lock" in flat and "remove that file" in flat, "the lock is not named with the way out:\n" + shown
+    assert _index_and_head(tmp_path) == (head_before, ""), "a locked index was changed"
