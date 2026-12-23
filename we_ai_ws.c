@@ -5262,15 +5262,17 @@ static int ws_folders_stay_in_tree(const char *path)
 
 /**
  * ws_revert_remake_folders - Make again the folders of a file that goes back, below the workspace.
- * @rootfd: the workspace, open; @dir: the folders below it ("a/b").
- * Return: 0 when the way is there, -1 with errno.
+ * @f: any window of the editor, which the pane speaks through; @rootfd: the workspace, open; @dir: the
+ * folders below it ("a/b").
+ * Return: 0 when the way is there, -1 with errno.  A folder whose bits the checkpoint did not know stays
+ * 0700, and the pane says so.
  *
  * What the user gets: files of a folder the run removed or renamed come back in it, and each folder
  * made again wears the bits the checkpoint saw on it.
  */
-static int ws_revert_remake_folders(int rootfd, const char *dir)
+static int ws_revert_remake_folders(FENSTER *f, int rootfd, const char *dir)
 {
- char (*made)[WPE_PATH_SIZE], full[WPE_PATH_SIZE];
+ char (*made)[WPE_PATH_SIZE], full[WPE_PATH_SIZE], line[WPE_CK_SENTENCE_MAX];
  int n_made = 0, i, fd, room = 1, rc;
  const char *slash;
  mode_t bits;
@@ -5287,9 +5289,11 @@ static int ws_revert_remake_folders(int rootfd, const char *dir)
  rc = wpe_write_folders_make_private(rootfd, dir, made, &n_made, room);
  for (i = n_made - 1; rc == 0 && i >= 0; i--) {
   if (WPE_FMT_WHOLE(full, "%s/%s", ck_dir, made[i]) != WPE_FMT_OK) continue;
-  if (!wpe_ckrec_then_mode(ck_rec, full, &bits)) continue;
-  fd = wpe_write_folder_open(rootfd, made[i]);
-  if (fd < 0) continue;
+  if (!wpe_ckrec_then_mode(ck_rec, full, &bits) ||
+      (fd = wpe_write_folder_open(rootfd, made[i])) < 0) {
+   if (wpe_ckrec_private_folder_line(line, sizeof line, full) > 0) ws_say_notice(f, line);
+   continue;
+  }
   (void)wpe_write_set_mode_fd(fd, bits, &kept);
   close(fd);
  }
@@ -5334,7 +5338,7 @@ static int ws_revert_folder_open(FENSTER *f, const char *what, const char *path,
  if (*dirfd < 0 && errno == ENOENT && make_missing) {
   /* The run removed or moved a folder: a revert puts the user's files back, so the folders come
      back first, one part at a time without following a link, with the bits they had. */
-  if (ws_revert_remake_folders(rootfd, dir) == 0) *dirfd = wpe_write_folder_open(rootfd, dir);
+  if (ws_revert_remake_folders(f, rootfd, dir) == 0) *dirfd = wpe_write_folder_open(rootfd, dir);
   else errno = ENOENT;
  }
  close(rootfd);
@@ -11581,7 +11585,7 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_r
  int nb = 0, bc = 0, nk = 0, kc = 0, ns = 0, sc = 0, left = 0, i, pass;
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0);
- /* Two sweeps: what the run made goes first (a file it put where a folder was, or the other way), so a
+ /* Two sweeps: what the run made goes first (a file or a link it put where a folder was), so a
     name the user had is free when the sweep that puts old things back reaches it. */
  for (pass = 0; pass < WS_REVERT_PASSES && !left; pass++)
  for (i = 0; i < n; i++) {

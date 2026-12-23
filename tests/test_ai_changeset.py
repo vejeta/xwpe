@@ -1609,6 +1609,25 @@ def test_git_a_removed_private_folder_does_not_come_back_open_to_others(tmp_path
         "the folder came back open to others: %o" % (os.stat(tmp_path / "sub").st_mode & 0o7777)
 
 
+# @scenario SC-write-owner-H2a-26
+def test_git_a_removed_folder_comes_back_with_its_bits_or_the_pane_says_it_is_private(tmp_path):
+    """The run removes sub, which was 0775.  The folder comes back with its
+    files, and either wears 0775 again or the pane names it and says it was made
+    for its owner only: a folder is never left 0700 in silence."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.c").write_text("A OWN\n")
+    os.chmod(tmp_path / "sub", 0o775)
+    with _auto_run(tmp_path, "git", "TOOL run_command rm -rf sub@@TURN@@DONE ok",
+                   prepare=lambda t: _commit_all(tmp_path, "sub")) as (s, t, trace):
+        _revert_all(s, trace)
+        s._drain(1.0)
+        pane = " ".join(pane_text_with_history(s, ["for its owner only"]))
+    assert (tmp_path / "sub" / "a.c").read_text() == "A OWN\n", "sub/a.c did not come back"
+    bits = os.stat(tmp_path / "sub").st_mode & 0o7777
+    assert bits == 0o775 or ("for its owner only" in pane and str(tmp_path / "sub") in pane.replace("\n", "")), \
+        "the folder came back %o and the pane says nothing:\n%s" % (bits, pane)
+
+
 DEEP_PARTS = 20       # more folders one over the other than a revert once made again
 
 

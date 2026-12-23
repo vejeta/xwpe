@@ -2913,6 +2913,19 @@ int wpe_ckrec_snapshot_line(char *out, size_t n)
                       "A file a command removes or changes is not, and r cannot bring it back.");
 }
 
+/**
+ * wpe_ckrec_private_folder_line - A folder a revert made again whose bits the checkpoint did not know.
+ * @path: the folder.
+ *
+ * What the user gets: a folder brought back is not left 0700 without a word; the pane names it and says
+ * it was made for its owner only, so they set its bits as they want.
+ */
+int wpe_ckrec_private_folder_line(char *out, size_t n, const char *path)
+{
+ return ck_say(out, n,"[AI] %s was made again for its owner only (0700): the checkpoint does not know "
+                      "the bits it had.", path);
+}
+
 /** wpe_ckrec_kept_question - The question of the file-by-file review for a file r will not touch. */
 int wpe_ckrec_kept_question(char *out, size_t n, WpeCkVerdictKind kind, const char *shown)
 {
