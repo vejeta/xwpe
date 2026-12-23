@@ -27,7 +27,7 @@ import re
 
 import pytest
 
-from wpe_driver import WpeSession, ALT
+from wpe_driver import WpeSession, ALT, wait_screen
 import deep_folder
 from dialog_place import dialog_corner_over_file_manager
 from build_config import requires
@@ -548,6 +548,12 @@ def _open_ai_settings(tmp_path, cols=80, rows=30):
                    env_extra=AI_ENV)
     w.key(ALT.OPTIONS, delay=0.5)
     w.key("i", delay=0.7)
+    # The dialog may come after the key's delay (the first one asks what the
+    # sandbox can do here): a row that reads it starts when it is there.
+    if not wait_screen(w, AI_TITLE):
+        shown = "\n".join(w.display())
+        w.close()
+        raise AssertionError("the AI settings dialog did not open:\n" + shown)
     return w
 
 
