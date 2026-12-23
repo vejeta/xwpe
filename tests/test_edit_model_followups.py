@@ -534,6 +534,47 @@ def test_the_redo_of_a_deletion_moves_the_block_by_the_bytes_the_record_names(tm
 
 
 # @scenario SC-edit-model-26
+def test_the_anchor_after_a_redo_is_a_place_of_the_text(tmp_path):
+    """The key loop copies the cursor into the anchor Shift selects from, and
+    the copy is a place of the text: after the Redo of the deletion of a line
+    that Undo gave back with blanks typed on it, the cursor and the anchor
+    stand together at the start of the empty row, not the anchor where the
+    cursor stood on the blanks (the model took the copy before the cursor was
+    brought inside the row)."""
+    actions = [("tab", None), ("up", None), ("delete_line", None), ("type", b" "), ("type", b" "),
+               ("delete_line", None), ("undo", None), ("redo", None)]
+    with EditSession(str(tmp_path), "abc\n", filename="t.txt") as s:
+        st = model.state_from_window(s.last.win, model.Options.from_xwperc(None),
+                                     clip=s.last.windows.get(0))
+        for name, arg in actions:
+            st.view = s.last.win.view
+            before = len(st.undo)
+            st = model.apply(st, model.Action(name, arg))
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, name, arg),
+                         replay=REPLAY_KINDS.get(name)).win
+            if name not in ("undo", "redo") and len(st.undo) > before:
+                st.undo[-1].pieces = list(got.recs_ud)
+            if name == "undo" and st.redo:
+                st.redo[-1].redo_pieces = list(got.recs_rd)
+            assert got.ks == st.ks and got.cursor == (st.y, st.x), (name, got.ks, got.cursor,
+                                                                    st.ks, (st.y, st.x))
+
+
+# @scenario SC-edit-model-26
+def test_a_breakpoint_toggled_on_the_second_row_of_a_wrapped_line_is_on_the_line(tmp_path):
+    """editor.texi: a breakpoint is on a line, never on a row that goes on
+    the row above.  Ctrl-G B on the second row of a wrapped line sets the
+    breakpoint of the line, on its first row, and a second Ctrl-G B on either
+    row takes it off."""
+    rc = "[General]\nMaxColumn : 40\n"
+    got = _margin_after(tmp_path, "w" * 45 + "\nnext\n", [],
+                        ["down", "toggle_breakpoint", "up", "toggle_breakpoint"], rc=rc)
+    for action, editor, mine, on_row, same_text in got:
+        assert on_row == [] and editor == mine and same_text, (action, editor, mine, on_row)
+    assert [g[1] for g in got] == [[], [0], [0], []], [g[1] for g in got]
+
+
+# @scenario SC-edit-model-26
 def test_the_dump_counts_the_undos_and_redos_the_editor_finished(tmp_path):
     """A lone Ctrl-U or Ctrl-R is answered when the editor says the step is
     replayed (``replays=``), so a text is never read before an Undo is done.

@@ -7941,6 +7941,18 @@ static int e_d_brk_flip_row(FENSTER *f, SCHIRM *s, int row)
 }
 
 /**
+ * e_d_line_start_row - The first row of the line that row @y belongs to: a
+ * breakpoint is on a line, never on a row that goes on the row above, so a
+ * toggle on the second row of a wrapped line acts on the line's first row.
+ */
+static int e_d_line_start_row(BUFFER *b, int y)
+{
+ while (y > 0 && y < b->mxlines && wpe_row_byte(b, y - 1, wpe_row_len(b, y - 1)) == '\0')
+  y--;
+ return(y);
+}
+
+/**
  * e_make_breakpoint - Debug > Toggle breakpoint.
  * @f: the window the key was pressed in; @sw: 0 for the user's toggle.
  *
@@ -7961,7 +7973,7 @@ int e_make_breakpoint(FENSTER *f, int sw)
   return(0);
  if (!sw)
  {
-  done = e_d_brk_flip_row(f, s, b->b.y);
+  done = e_d_brk_flip_row(f, s, e_d_line_start_row(b, b->b.y));
   if (done <= 0)
    return(done);
  }

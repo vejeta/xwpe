@@ -1495,7 +1495,6 @@ def _settle_markers(st):
 def _after_key(st, name, pre):
     """What the key loop does after every key: the anchor, the clamp, the
     column memory, and the autosave check before the next key."""
-    st.ks = (st.y, st.x)
     st.fired.extend(["anchor_after_key", "find_mark_at_rest"])
     st.mb = _mark_inside(st.rows, st.mb)
     st.me = _mark_inside(st.rows, st.me)
@@ -1507,6 +1506,7 @@ def _after_key(st, name, pre):
             st.fired.append("cursor_clamped")
         if st.x < 0:
             st.x = 0
+    st.ks = (st.y, st.x)        # the copy of the cursor the key loop takes: a place of the text
     base = name[len("shift_"):] if name.startswith("shift_") else name
     paging = base in lines.MOVES and _locked(st)     # Alt-Up and Alt-Down page a locked window
     # a key that edits text, in a window that cannot change, ends the key loop's
@@ -2840,7 +2840,10 @@ def _eol_toggle(st):
 
 def _toggle_breakpoint(st):
     st.fired.append("line_identity")
-    ident = st.rows[st.y].ident
+    y = st.y
+    while y > 0 and st.rows[y - 1].end == SOFT:      # a breakpoint is on a line, the first row of it
+        y -= 1
+    ident = st.rows[y].ident
     if ident in st.brp:
         st.brp.discard(ident)
     else:
