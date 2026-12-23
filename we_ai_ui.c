@@ -26153,6 +26153,7 @@ int e_ai_host(FENSTER *f)
  /* The Enter that sent the request was his act (e_ai_prompt1): what he typed since, while the
     checkpoint was taken, says he went on working, so it is not counted as his act again here. */
  g_host_turn = 1;
+ host_loop_begin_turn();
  host_live_begin();
  ai_pane(f, "[agent] working... (Esc interrupts the turn)", AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("host send");
