@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 from build_config import requires
 
+from test_ai_consent_contracts import _enable_in_options
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history
 
 
@@ -275,12 +276,12 @@ def test_the_state_folder_and_conversation_are_private(tmp_path):
 def test_a_cloned_consent_marker_does_not_grant_consent(tmp_path):
     work = tmp_path / "work"
     work.mkdir()
-    (work / "xwperc").write_text("[General]\nOptions2 : 512\n")
     (work / ".xwpe_ai_consented").write_text("1\n")
     env = {"HOME": None, "XDG_STATE_HOME": None, "XDG_CONFIG_HOME": None,
            "XWPE_TEST_FAULT": NO_PASSWD_HOME, "XWPE_AI_ENABLE": None,
            "XWPE_AI_CONSENTED": None, "XWPE_AI_BACKEND": "mock"}
     with WpeSession(str(work), SEED, env_extra=env, new_profile=True) as s:
+        _enable_in_options(s)           # by the user: the folder's own file cannot switch it on
         s.key(ALT.AI)
         s.key("a")
         s._drain(1.5)
