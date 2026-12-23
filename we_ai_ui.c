@@ -24206,6 +24206,8 @@ static struct { char id[HOST_CALL_ID_MAX]; char *command; } g_host_calls[HOST_CA
 static int g_host_ncalls;
 static char g_host_cur_id[HOST_CALL_ID_MAX];      /* the id of the call now being reported, before its on_tool */
 
+static void host_taint_note_tool(const char *tool, const char *arg);
+
 /** host_calls_forget - No call waits for a result any more (the turn ended). */
 static void host_calls_forget(void)
 {
