@@ -192,6 +192,22 @@ import re
 import sys
 import tempfile
 
+# The rules walk the same trees again and again (ast.walk 91 million nodes for a tree of 1281 files, 70
+# calls of it), which took 390 s on a slow machine.  What a walk gives depends on the tree alone and
+# nothing here changes a tree, so each node is walked once: the answer is kept with the node it was made
+# from (which keeps the node alive, so its id is never another node's) and dropped at the next source.
+_WALKS = {}
+_OWNS = {}
+
+
+def _walked(node):
+    """_walked(@node), made once for each node of the source being read."""
+    entry = _WALKS.get(id(node))
+    if entry is None or entry[0] is not node:
+        entry = (node, list(ast.walk(node)))
+        _WALKS[id(node)] = entry
+    return entry[1]
+
 RULE_READ = "WA"
 RULE_LOOP = "WB"
 RULE_DOUBLE = "WC"
@@ -1343,7 +1359,7 @@ def _is_time_call(node):
 
 
 def _names_in(node):
-    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+    return {n.id for n in _walked(node) if isinstance(n, ast.Name)}
 
 
 def _is_own_deadline(node):
@@ -1492,7 +1508,7 @@ def _import_aliases(tree):
     time) a file gets by `from x import WAIT_SCALE as W` and the like."""
     names = {SCALE_NAME}
     calls = set(SCALING_CALLS)
-    for node in ast.walk(tree):
+    for node in _walked(tree):
         if isinstance(node, ast.ImportFrom):
             for alias in node.names:
                 if alias.asname and alias.name == SCALE_NAME:
@@ -1521,7 +1537,7 @@ def _stretched_names(tree, aliases, imported=frozenset()):
     @imported names that another file of the tree defines so): handing one to
     the owner stretches it twice."""
     assigned = {}
-    for node in ast.walk(tree):
+    for node in _walked(tree):
         if isinstance(node, ast.Assign) and len(node.targets) == 1 \
                 and isinstance(node.targets[0], ast.Name):
             assigned[node.targets[0].id] = node.value
@@ -1531,7 +1547,7 @@ def _stretched_names(tree, aliases, imported=frozenset()):
         grew = False
         for name, value in assigned.items():
             if name not in stretched and any(
-                    _is_scaling(sub, stretched, aliases) for sub in ast.walk(value)):
+                    _is_scaling(sub, stretched, aliases) for sub in _walked(value)):
                 stretched.add(name)
                 grew = True
     return stretched
@@ -1563,7 +1579,7 @@ def _scaled_params(func, aliases):
     reaching = set()
     func.scaled_params = reaching
     params = set(_own_params(func)) | {a.arg for a in func.args.kwonlyargs}
-    for node in ast.walk(func):
+    for node in _walked(func):
         if isinstance(node, ast.Call) and _is_scaling(node, set(), aliases):
             for arg in node.args + [kw.value for kw in node.keywords]:
                 reaching |= _names_in(arg) & params
@@ -1581,7 +1597,7 @@ def _forwarded_params(func, table, aliases=None):
     multiplies by the scale itself: where a time handed to @func ends up."""
     reaching = set()
     params = set(_own_params(func)) | {a.arg for a in func.args.kwonlyargs}
-    for node in ast.walk(func):
+    for node in _walked(func):
         if isinstance(node, ast.Call) and _called_name(node) in table:
             for arg in _stretched_arguments(node, table[_called_name(node)]):
                 reaching |= _names_in(arg) & params
@@ -1623,7 +1639,7 @@ class _FileView:
         self.facts = facts
         self.table = table
         self.aliases = _import_aliases(facts.tree)
-        self.funcs = [f for f in ast.walk(facts.tree) if _is_wait_helper_candidate(f)]
+        self.funcs = [f for f in _walked(facts.tree) if _is_wait_helper_candidate(f)]
         self.defined = {f.name for f in self.funcs}
         self.own = {}
 
@@ -1697,7 +1713,7 @@ def _read_imported_helpers(facts, local, defs):
     (`from x import name`) is read as that file's own definition (@defs,
     {stem: {name: spec or None}}), not as the merge of every function of the
     tree that has the same name."""
-    for node in ast.walk(facts.tree):
+    for node in _walked(facts.tree):
         if not isinstance(node, ast.ImportFrom):
             continue
         module = defs.get((node.module or "").split(".")[-1], {})
@@ -1734,7 +1750,7 @@ def file_wait_helpers(facts, table):
     local = dict(table)
     aliases = _import_aliases(facts.tree)
     _read_imported_helpers(facts, local, getattr(table, "defs", {}))
-    funcs = [f for f in ast.walk(facts.tree)
+    funcs = [f for f in _walked(facts.tree)
              if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
              and f.name not in OWNER_WAIT_TIMES and f.name not in NOT_WAIT_HELPERS
              and f.name not in SCALING_CALLS]
@@ -1774,7 +1790,7 @@ def _bound_classes(facts):
     if cached is not None:
         return cached
     bound_to = {}
-    for sub in ast.walk(facts.tree):
+    for sub in _walked(facts.tree):
         bound, value = None, None
         if isinstance(sub, ast.Assign) and len(sub.targets) == 1:
             bound, value = sub.targets[0], sub.value
@@ -1800,7 +1816,7 @@ def _is_foreign_module(receiver, helpers):
     modules = getattr(facts, "imported_modules", None)
     if modules is None:
         modules = {}
-        for node in ast.walk(facts.tree):
+        for node in _walked(facts.tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     modules[alias.asname or alias.name.split(".")[0]] = \
@@ -1852,7 +1868,7 @@ def _has_stretched_time(node, spec, stretched, aliases):
     """True when an argument of the call @node that lands in a time parameter
     of @spec holds a time already stretched."""
     return any(_is_scaling(sub, stretched, aliases)
-               for arg in _stretched_arguments(node, spec) for sub in ast.walk(arg))
+               for arg in _stretched_arguments(node, spec) for sub in _walked(arg))
 
 
 def _passes_stretched_time(node, stretched, aliases, helpers=None):
@@ -1896,7 +1912,7 @@ def stretched_index(files):
         changed = False
         for rel, facts in files.items():
             imported = set()
-            for node in ast.walk(facts.tree):
+            for node in _walked(facts.tree):
                 if isinstance(node, ast.ImportFrom):
                     stem = (node.module or "").split(".")[-1]
                     for alias in node.names:
@@ -1913,7 +1929,7 @@ def _time_aliases(tree):
     """(local names of the time module, {local name: clock name}) a file
     binds by `import time as t` and `from time import sleep as z`."""
     modules, names = set(), {}
-    for node in ast.walk(tree):
+    for node in _walked(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "time":
@@ -1948,7 +1964,7 @@ def _bind_clock_names(tree, modules, names):
     grew = True
     while grew:
         grew = False
-        for node in ast.walk(tree):
+        for node in _walked(tree):
             if not (isinstance(node, ast.Assign) and len(node.targets) == 1
                     and isinstance(node.targets[0], ast.Name)):
                 continue
@@ -1964,7 +1980,7 @@ def _select_aliases(tree):
     file binds by `import select as sl` and `from select import select as
     pick`."""
     modules, functions = {"select"}, set()
-    for node in ast.walk(tree):
+    for node in _walked(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "select":
@@ -2032,7 +2048,7 @@ def _is_clock_reference(node, modules, names, selects=({"select"}, set())):
 
 def _docstring_nodes(tree):
     """The string constants that are docstrings or lone expression strings."""
-    return {id(n.value) for n in ast.walk(tree)
+    return {id(n.value) for n in _walked(tree)
             if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)
             and isinstance(n.value.value, str)}
 
@@ -2199,10 +2215,10 @@ def _reads_the_end(node):
 def _ended_names(tree):
     """The names a file gives a read of the end (`ended = not s.alive()`):
     asserting one is the same single read."""
-    return {node.targets[0].id for node in ast.walk(tree)
+    return {node.targets[0].id for node in _walked(tree)
             if isinstance(node, ast.Assign) and len(node.targets) == 1
             and isinstance(node.targets[0], ast.Name)
-            and any(_reads_the_end(sub) for sub in ast.walk(node.value))}
+            and any(_reads_the_end(sub) for sub in _walked(node.value))}
 
 
 def _is_end_read_assert(node, ended=frozenset()):
@@ -2212,7 +2228,7 @@ def _is_end_read_assert(node, ended=frozenset()):
         return False
     if isinstance(node.test, ast.Name) and node.test.id in ended:
         return True
-    return any(_reads_the_end(sub) for sub in ast.walk(node.test))
+    return any(_reads_the_end(sub) for sub in _walked(node.test))
 
 
 # ---- Rule WS, R-b and R-c: the delay helpers -----------------------------
@@ -2231,25 +2247,32 @@ class _Facts:
         self.tree = tree
         self.modules, self.names = _time_aliases(tree)
         self.selects = _select_aliases(tree)
-        self.parents = {id(child): parent for parent in ast.walk(tree)
+        self.parents = {id(child): parent for parent in _walked(tree)
                         for child in ast.iter_child_nodes(parent)}
 
 
 def _own_nodes(func):
     """Every node of @func's body that is not inside a nested function, class
-    or lambda: what the function itself does."""
-    pending = list(ast.iter_child_nodes(func))
-    while pending:
-        node = pending.pop()
-        if isinstance(node, _SCOPES):
-            continue
-        yield node
-        pending.extend(ast.iter_child_nodes(node))
+    or lambda: what the function itself does.  Made once for each function of the source
+    being read (see _walked)."""
+    entry = _OWNS.get(id(func))
+    if entry is None or entry[0] is not func:
+        found = []
+        pending = list(ast.iter_child_nodes(func))
+        while pending:
+            node = pending.pop()
+            if isinstance(node, _SCOPES):
+                continue
+            found.append(node)
+            pending.extend(ast.iter_child_nodes(node))
+        entry = (func, found)
+        _OWNS[id(func)] = entry
+    return entry[1]
 
 
 def _mentions_clock(node, facts, clockish):
     """True when @node reads a clock or a name that holds a time read."""
-    for sub in ast.walk(node):
+    for sub in _walked(node):
         if _is_clock_reference(sub, facts.modules, facts.names, facts.selects):
             return True
         if isinstance(sub, ast.Name) and sub.id in clockish:
@@ -2283,13 +2306,13 @@ def _reads_state(test, facts, counters, clockish):
     counter of the loop: a name outside the comparisons that read a clock
     and outside the clock's own names."""
     skip = set()
-    for sub in ast.walk(test):
+    for sub in _walked(test):
         if isinstance(sub, ast.Compare) and _mentions_clock(sub, facts, clockish):
-            skip.update(id(n) for n in ast.walk(sub))
+            skip.update(id(n) for n in _walked(sub))
     plain = (set(facts.modules) | set(facts.names) | counters | clockish
              | _PLAIN_NAMES)
     return any(isinstance(sub, ast.Name) and id(sub) not in skip
-               and sub.id not in plain for sub in ast.walk(test))
+               and sub.id not in plain for sub in _walked(test))
 
 
 def _exit_guards(loop):
@@ -2374,7 +2397,7 @@ def _file_stem(rel):
 def _imports_of(facts):
     """The import statements of the file, found once."""
     if not hasattr(facts, "imports"):
-        facts.imports = [n for n in ast.walk(facts.tree)
+        facts.imports = [n for n in _walked(facts.tree)
                          if isinstance(n, (ast.Import, ast.ImportFrom))]
     return facts.imports
 
@@ -2459,7 +2482,7 @@ _STATEMENT_SCOPES = (ast.Module, ast.ClassDef, ast.FunctionDef,
 def _statement_scopes(tree):
     """The module, every class body and every function of @tree at any
     depth: each scope that holds statements."""
-    return [node for node in ast.walk(tree)
+    return [node for node in _walked(tree)
             if isinstance(node, _STATEMENT_SCOPES)]
 
 
@@ -2590,7 +2613,7 @@ def _bound_names(call, parents):
 def _loads(node, name):
     """True when @node holds a read of @name (a Load, at any depth)."""
     return any(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
-               and n.id == name for n in ast.walk(node))
+               and n.id == name for n in _walked(node))
 
 
 def _rebinds(statement, name):
@@ -2633,7 +2656,7 @@ def _is_read_after(scope, names, call, parents):
             continue
         if any(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
                and n.id == name and n.lineno > call.lineno
-               for n in ast.walk(scope)):
+               for n in _walked(scope)):
             return True
     return False
 
@@ -2662,7 +2685,7 @@ def _alias_names_of_waits(tree):
     own: `from wpe_driver import wait_until as wu`, and a name bound to the
     function (`w = wpe_driver.wait_until`)."""
     names = set()
-    for node in ast.walk(tree):
+    for node in _walked(tree):
         if isinstance(node, ast.ImportFrom):
             names.update(a.asname for a in node.names
                          if a.asname and a.name in RETURNING_WAITS)
@@ -2681,9 +2704,9 @@ def _wrapping_waits(tree):
     waits themselves: an alias of a wait, a row's own `_seen(s, n)` that
     returns wait_screen(...), and a name bound to a lambda that does, to a
     fixed point (what returns one's value is one too)."""
-    funcs = [n for n in ast.walk(tree)
+    funcs = [n for n in _walked(tree)
              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    lambdas = [(n.targets[0].id, n.value) for n in ast.walk(tree)
+    lambdas = [(n.targets[0].id, n.value) for n in _walked(tree)
                if isinstance(n, ast.Assign) and len(n.targets) == 1
                and isinstance(n.targets[0], ast.Name)
                and isinstance(n.value, ast.Lambda)]
@@ -2842,7 +2865,7 @@ def _typing_methods(source):
                         and not func.name.startswith("_") \
                         and any(isinstance(n, ast.Attribute)
                                 and n.attr == "input_fd"
-                                for n in ast.walk(func)):
+                                for n in _walked(func)):
                     names.append(func.name)
     return tuple(sorted(names))
 
@@ -2916,7 +2939,7 @@ def _imported_constants(facts, constants, by_stem):
     those it imports by `from m import NAME`, and `alias.NAME` for a module it
     imports as a name (the key is "alias.NAME")."""
     known = dict(constants.get(facts.rel, {}))
-    for node in ast.walk(facts.tree):
+    for node in _walked(facts.tree):
         if isinstance(node, ast.ImportFrom):
             stem = (node.module or "").split(".")[-1]
             for alias in node.names:
@@ -2940,7 +2963,7 @@ def _strings_in(node, known):
     """Every string a node's subtree holds, a name or `module.NAME` that the
     file binds to a constant counted as its strings."""
     found = []
-    for sub in ast.walk(node):
+    for sub in _walked(node):
         if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
             found.append(sub.value)
         elif isinstance(sub, ast.Name) and sub.id in known:
@@ -2961,7 +2984,7 @@ def _is_wait_call(node):
 def _calls_named(node, names):
     """True when @node's subtree calls one of @names."""
     return any(isinstance(sub, ast.Call) and _called_name(sub) in names
-               for sub in ast.walk(node))
+               for sub in _walked(node))
 
 
 def _is_settle_wait(node, known, settlers=frozenset()):
@@ -3146,7 +3169,7 @@ def _loop_needle_strings(loop, known):
     .count/.index, or an argument of a wait.  A string that is only appended
     to a list, or printed, is not one."""
     found = []
-    for sub in ast.walk(loop):
+    for sub in _walked(loop):
         if isinstance(sub, ast.Compare) and any(isinstance(op, NEEDLE_COMPARES) for op in sub.ops):
             found.extend(_strings_in(sub, known))
         elif isinstance(sub, ast.Call) and (_is_needle_wait(sub) or (
@@ -3160,7 +3183,7 @@ def _box_needle_sites(facts, known, lines):
     """The lines of the waits of @facts that have a needle that a line of the
     box satisfies (rule WN)."""
     sites = []
-    for node in ast.walk(facts.tree):
+    for node in _walked(facts.tree):
         if _is_needle_wait(node):
             strings = _strings_in(node, known)
         elif isinstance(node, ast.While):
@@ -3218,7 +3241,7 @@ def _prefix_needle_sites(facts, known, formats):
     """The lines of the wait_trace calls of @facts whose needle is the shared
     start of more than one trace format of the product (rule WN)."""
     sites = []
-    for node in ast.walk(facts.tree):
+    for node in _walked(facts.tree):
         if not (isinstance(node, ast.Call) and _called_name(node) == "wait_trace"):
             continue
         needle = None
@@ -3245,7 +3268,7 @@ def _boxfamily_calls(text):
     @text, their arguments read positionally or by keyword.  A call whose
     arguments are not exactly the two string constants is a problem."""
     named, problems = [], []
-    for node in ast.walk(ast.parse(text)):
+    for node in _walked(ast.parse(text)):
         if not (isinstance(node, ast.Call) and _called_name(node) == "BoxFamily"):
             continue
         values = dict(zip(BOX_FAMILY_FIELDS, node.args))
@@ -3534,14 +3557,14 @@ def _model_typing_methods(source, classname):
             methods = [f for f in cls.body if isinstance(f, ast.FunctionDef)]
     writers = {f.name for f in methods
                if any(isinstance(n, ast.Call) and _called_name(n) in MODEL_WRITES
-                      for n in ast.walk(f))}
+                      for n in _walked(f))}
     changed = True
     while changed:
         changed = False
         for func in methods:
             if func.name not in writers and any(
                     isinstance(n, ast.Call) and _called_name(n) in writers
-                    for n in ast.walk(func)):
+                    for n in _walked(func)):
                 writers.add(func.name)
                 changed = True
     return tuple(sorted(f.name for f in methods
@@ -3684,7 +3707,7 @@ def _call_passes_time(call, ctx):
 def _reads_time(node, facts, clock, returners):
     """True when @node reads a clock (a select with the constant 0 is a
     look and reads none), a name of @clock, or calls a clock returner."""
-    for sub in ast.walk(node):
+    for sub in _walked(node):
         if isinstance(sub, ast.Call) and _is_select_call(sub, facts):
             timeout = _select_timeout(sub)
             if timeout is not None and not _is_zero(timeout):
@@ -3732,7 +3755,7 @@ def _clock_names(scope, facts, returners, inherited):
 def _functions_of(facts):
     """Every function of the file, at any depth, found once."""
     if not hasattr(facts, "functions"):
-        facts.functions = [n for n in ast.walk(facts.tree)
+        facts.functions = [n for n in _walked(facts.tree)
                            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
     return facts.functions
 
@@ -3875,7 +3898,7 @@ def _has_exit_under_try(loop, parents):
     for node in _turn_nodes(loop):
         if isinstance(node, ast.Try) and node.handlers:
             for stmt in node.body:
-                for sub in ast.walk(stmt):
+                for sub in _walked(stmt):
                     if isinstance(sub, ast.Return) or (
                             isinstance(sub, ast.Break)
                             and _nearest_loop(parents.get(id(sub)), parents) is loop):
@@ -3927,7 +3950,7 @@ def _is_typing_call(node, ctx):
 
 
 def _types_in(node, ctx):
-    return any(_is_typing_call(sub, ctx) for sub in ast.walk(node))
+    return any(_is_typing_call(sub, ctx) for sub in _walked(node))
 
 
 def _walk_turn(stmts, is_open, ctx):
@@ -4019,7 +4042,7 @@ def _calls_scaling(node):
     """True when @node calls scaled() or wait_scale(), or names WAIT_SCALE."""
     return any((isinstance(sub, ast.Call) and _called_name(sub) in SCALING_CALLS)
                or (isinstance(sub, ast.Name) and sub.id == SCALE_NAME)
-               for sub in ast.walk(node))
+               for sub in _walked(node))
 
 
 def _end_is_scaled(loop, scope, ctx, clock):
@@ -4030,7 +4053,7 @@ def _end_is_scaled(loop, scope, ctx, clock):
     tests += [guard for guards in _exit_guards(loop) for guard in guards]
     if any(_calls_scaling(test) for test in tests):
         return True
-    queue = [n.id for test in tests for n in ast.walk(test)
+    queue = [n.id for test in tests for n in _walked(test)
              if isinstance(n, ast.Name) and n.id in clock]
     assigns = [n for n in _own_of(scope, (ast.Assign,))
                if len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)]
@@ -4044,7 +4067,7 @@ def _end_is_scaled(loop, scope, ctx, clock):
             if node.targets[0].id == name:
                 if _calls_scaling(node.value):
                     return True
-                queue.extend(n.id for n in ast.walk(node.value)
+                queue.extend(n.id for n in _walked(node.value)
                              if isinstance(n, ast.Name) and n.id in clock)
     return False
 
@@ -4340,7 +4363,7 @@ def _parse_facts(source, rel, name):
 def _mentions_a_name_of(node, wanted):
     """True when @node holds a Name whose id is in @wanted."""
     return any(isinstance(sub, ast.Name) and sub.id in wanted
-               for sub in ast.walk(node))
+               for sub in _walked(node))
 
 
 def _is_product_bound_name(node):
@@ -4359,7 +4382,7 @@ def _binding_targets(node):
         targets = [node.target]
     else:
         return [], None
-    bound = [sub.id for target in targets for sub in ast.walk(target)
+    bound = [sub.id for target in targets for sub in _walked(target)
              if isinstance(sub, ast.Name)]
     return bound, node.value
 
@@ -4369,7 +4392,7 @@ def _reads_the_row_clock(node, tainted, modules, names, selects):
     module) or a name that holds a clock reading or a span made of them."""
     return (_mentions_a_name_of(node, tainted)
             or any(_is_clock_reference(sub, modules, names, selects)
-                   for sub in ast.walk(node)))
+                   for sub in _walked(node)))
 
 
 def _clock_tainted_names(scope, modules, names, selects):
@@ -4415,7 +4438,7 @@ def _names_a_bound(node, aliases):
     local name bound to one (see _bound_aliases)."""
     return any(_is_product_bound_name(sub)
                or (isinstance(sub, ast.Name) and sub.id in aliases)
-               for sub in ast.walk(node))
+               for sub in _walked(node))
 
 
 def _greater_and_lesser_sides(compare, negated):
@@ -4438,9 +4461,9 @@ def _clock_bounds_a_product_limit(assertion, tainted, aliases, modules, names, s
     CHILD_GRACE_S`, `KILL_BOUND_S <= elapsed < X`, `time.time() - t0 >=
     LIMIT_S`).  A ceiling is not one: the row's own wait ends it, stretched
     by the owner."""
-    negated_ids = {id(sub.operand) for sub in ast.walk(assertion.test)
+    negated_ids = {id(sub.operand) for sub in _walked(assertion.test)
                    if isinstance(sub, ast.UnaryOp) and isinstance(sub.op, ast.Not)}
-    for sub in ast.walk(assertion.test):
+    for sub in _walked(assertion.test):
         if not isinstance(sub, ast.Compare):
             continue
         for greater, lesser in _greater_and_lesser_sides(sub, id(sub) in negated_ids):
@@ -4462,7 +4485,7 @@ def _pace_from_the_clock(node, tainted, aliases, modules, names, selects):
     if value is None:
         return False
     scaled = any(isinstance(sub, ast.BinOp) and isinstance(sub.op, _PACE_OPERATORS)
-                 for sub in ast.walk(value))
+                 for sub in _walked(value))
     return (scaled and _reads_the_row_clock(value, tainted, modules, names, selects)
             and _names_a_bound(value, aliases))
 
@@ -4473,7 +4496,7 @@ def _derived_from_the_clock_sites(tree, modules, names, selects):
     an assert that holds a span of the row's clock from below against a limit
     or delay of the product."""
     lines = []
-    scopes = [tree] + [node for node in ast.walk(tree)
+    scopes = [tree] + [node for node in _walked(tree)
                        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
     for scope in scopes:
         tainted = _clock_tainted_names(scope, modules, names, selects)
@@ -4494,14 +4517,14 @@ def _extra_offences(tree, rel, found, durations, helpers=((), {})):
     selects = _select_aliases(tree)
     ended = _ended_names(tree)
     docs = _docstring_nodes(tree)
-    parents = {id(child): parent for parent in ast.walk(tree)
+    parents = {id(child): parent for parent in _walked(tree)
                for child in ast.iter_child_nodes(parent)}
     sleeping_names = _sleeping_names(tree)
     owns_clock = rel in CLOCK_OWNERS
     if not owns_clock:
         found[RULE_DERIVED].extend(
             _derived_from_the_clock_sites(tree, modules, names, selects))
-    for node in ast.walk(tree):
+    for node in _walked(tree):
         line = getattr(node, "lineno", None)
         if line is None:
             continue
@@ -4541,6 +4564,8 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
     @needle_lines are the lines a waiting box writes (box_lines) and
     @trace_formats every trace format of the product (product_trace_formats);
     without them they are read from the product this file belongs to."""
+    _WALKS.clear()
+    _OWNS.clear()
     facts = _parse_facts(source, rel, name)
     here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
     if needle_lines is None:
@@ -4582,7 +4607,7 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
     skip_aliases = _pytest_aliases(tree)
     owns_scale = rel == SCALE_OWNER
     owns_wait = rel in (SCALE_OWNER, WAIT_OWNER)
-    for node in ast.walk(tree):
+    for node in _walked(tree):
         line = getattr(node, "lineno", None)
         if line is None:
             continue
@@ -4719,7 +4744,7 @@ def start_line_sites(files):
             continue
         docs = _docstring_nodes(facts.tree)
         lines = []
-        for node in ast.walk(facts.tree):
+        for node in _walked(facts.tree):
             if (isinstance(node, ast.Constant) and isinstance(node.value, str)
                     and id(node) not in docs and _holds_start_literal(node.value)):
                 lines.append(node.lineno)
@@ -4893,7 +4918,7 @@ def _statement_lists(tree):
     block of an if, a with, a for, a while or a try, so that "the statement
     above" is the one above in the block the read sits in."""
     blocks = []
-    for node in ast.walk(tree):
+    for node in _walked(tree):
         for name in _STATEMENT_LISTS:
             block = getattr(node, name, None)
             if (isinstance(block, list)
@@ -4904,7 +4929,7 @@ def _statement_lists(tree):
 
 def _observe_reads(node):
     """[(the reader's name, its call)] of the reader calls in @node."""
-    return [(_called_name(sub), sub) for sub in ast.walk(node)
+    return [(_called_name(sub), sub) for sub in _walked(node)
             if isinstance(sub, ast.Call) and _called_name(sub) in OBSERVE_READERS]
 
 
@@ -4925,13 +4950,13 @@ def _waited_reads(node):
     """The ids of the reader calls of @node that are the value of an owner
     wait: they sit in a lambda handed to a wait, so the owner looks again."""
     waited = set()
-    for call in ast.walk(node):
+    for call in _walked(node):
         if not _observe_wait_call(call):
             continue
         for arg in call.args:
             if not isinstance(arg, ast.Lambda):
                 continue
-            waited.update(id(sub) for sub in ast.walk(arg)
+            waited.update(id(sub) for sub in _walked(arg)
                           if isinstance(sub, ast.Call)
                           and _called_name(sub) in OBSERVE_READERS)
     return waited
@@ -4939,7 +4964,7 @@ def _waited_reads(node):
 
 def _strings_of(node):
     """The string constants of @node: the needles a read looks for."""
-    return {sub.value for sub in ast.walk(node)
+    return {sub.value for sub in _walked(node)
             if isinstance(sub, ast.Constant) and isinstance(sub.value, str)}
 
 
@@ -4950,7 +4975,7 @@ def _wait_above(block, index):
     readers, needles = set(), set()
     if index == 0:
         return readers, needles
-    for call in ast.walk(block[index - 1]):
+    for call in _walked(block[index - 1]):
         if not _observe_wait_call(call):
             continue
         for arg in call.args:
@@ -5285,8 +5310,8 @@ def _reading_methods(source):
                             and n.func.attr == "select"
                             and any(isinstance(a, ast.Attribute)
                                     and a.attr == "master_fd"
-                                    for a in ast.walk(n))
-                            for n in ast.walk(f))}
+                                    for a in _walked(n))
+                            for n in _walked(f))}
         reading = set(selecting)
         changed = True
         while changed:
@@ -5296,7 +5321,7 @@ def _reading_methods(source):
                     continue
                 if any(isinstance(n, ast.Call)
                        and isinstance(n.func, ast.Attribute)
-                       and n.func.attr in reading for n in ast.walk(f)):
+                       and n.func.attr in reading for n in _walked(f)):
                     reading.add(f.name)
                     changed = True
     return tuple(sorted(reading))
