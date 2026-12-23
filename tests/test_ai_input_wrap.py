@@ -140,7 +140,9 @@ def test_a_row_of_the_prompt_never_starts_with_a_mark_cut_from_its_letter(tmp_pa
     assert len(shown) > 1, "the prompt is on one row:\n" + "\n".join(rows)
     assert not any(row[len(PROMPT):].startswith(" " + ACCENT) for row in shown), \
         "a row begins with an accent cut from its letter:\n" + "\n".join(rows)
-    text = "".join(shown)
+    # The screen reader composes a letter and its accent, which share a cell:
+    # taken apart again, each of the sixty letters has its accent.
+    text = unicodedata.normalize("NFD", "".join(shown))
     assert text.count("e") == 60 and text.count(ACCENT) == 60, \
         "a letter or an accent was lost:\n" + "\n".join(rows)
 
