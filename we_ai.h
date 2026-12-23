@@ -268,8 +268,7 @@ wpe_ai_profile_get *wpe_ai_profile_start(wpe_ai_profile_fn done, void *ud);
  * given a longer wait than the model a prompt waits for. */
 #define WPE_AI_PROFILE_FALLBACK_WAIT_MS 3000
 wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, int wait_ms, wpe_ai_profile_fn done, void *ud);
-void  wpe_ai_profile_cancel(wpe_ai_profile_get *p);
-/* After a reply: is the model held partly on the CPU?  Reads GET /api/ps once
+void  wpe_ai_profile_cancel(wpe_ai_profile_get *p);/* After a reply: is the model held partly on the CPU?  Reads GET /api/ps once
  * per model; done(size, size_vram, ud) is called once, from the loop, only
  * when the server gave both figures. */
 typedef void (*wpe_ai_placement_fn)(long size, long size_vram, void *ud);

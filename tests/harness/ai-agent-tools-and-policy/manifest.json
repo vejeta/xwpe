@@ -2258,6 +2258,8 @@
   {"id": "SC-ai-agent-132", "requirement": "The Read folders picker is laid out again when the screen's width changes, so a folder that fits the wider screen is shown whole", "layer": "ncurses", "test": "tests/test_ai_picker_fit.py::test_read_folders_picker_is_laid_out_again_when_the_screen_grows", "status": "new"},
   {"id": "SC-ai-agent-180", "requirement": "The ledger's whole message, checklist and written files included, stays inside its bound", "layer": "c-unit", "test": "test_ai_budget", "status": "new"},
   {"id": "SC-ai-agent-182", "requirement": "A fallback the server is slow to describe is still read and moved to", "layer": "ncurses", "test": "tests/test_ai_agent_budget.py::test_a_fallback_the_server_is_slow_to_describe_is_still_read_and_moved_to", "status": "new"},
+  {"id": "SC-ai-agent-183", "requirement": "A server slow once for its window is asked again, and the pane says once that it was not known", "layer": "ncurses", "test": "tests/test_ai_llamacpp.py::test_a_server_slow_once_for_its_window_is_asked_again_and_the_pane_says_so_once", "status": "new"},
+  {"id": "SC-ai-agent-184", "requirement": "The ledger says how many steps to do and done are hidden and cuts a long next step at a word", "layer": "c-unit", "test": "test_ai_budget", "status": "new"},
   {"id": "SC-ai-agent-181", "requirement": "The ledger keeps what is still to do and the newest entries, whole, and counts what it left out", "layer": "c-unit", "test": "test_ai_budget", "status": "new"},
   {"id": "SC-ai-agent-133", "requirement": "A granted folder of more than 600 bytes keeps its last name in the Read folders picker", "layer": "ncurses", "test": "tests/test_ai_picker_fit.py::test_read_folders_picker_keeps_the_end_of_a_folder_of_600_bytes", "status": "new"}
  ]

@@ -13085,6 +13085,21 @@ static void ai_ready_label(ai_ready_wait *w, const char *doing)
 static void ai_ready_profiled(int window, const char *why, void *ud);
 
 /**
+ * ai_fallback_wait_ms - How long to wait for the fallback's window: long the first time of a session, short after.
+ *
+ * What the user gets: a slow server is given time once to say the fallback's window, which decides whether a
+ * task may move to it; a server that stays silent then costs the short wait of the main model at each task.
+ */
+static int ai_fallback_wait_ms(void)
+{
+ static int asked;
+ if (asked)
+  return WPE_AI_PROFILE_WAIT_MS;
+ asked = 1;
+ return WPE_AI_PROFILE_FALLBACK_WAIT_MS;
+}
+
+/**
  * ai_ready_fallback_step - Read the AIModelFallback model's window too, before the task starts.
  * @op: the check's task.
  *
@@ -13101,12 +13116,47 @@ static int ai_ready_fallback_step(ai_async_op *op)
  if (!fb || !*fb || (e_ai_model && !strcmp(fb, e_ai_model)))
   return AI_READY_STEP_READY;
  w->profile_inline = 1;
- w->profile = wpe_ai_profile_start_for(fb, WPE_AI_PROFILE_FALLBACK_WAIT_MS, ai_ready_profiled, op);
+ w->profile = wpe_ai_profile_start_for(fb, ai_fallback_wait_ms(), ai_ready_profiled, op);
  w->profile_inline = 0;
  if (!w->profile)
   return AI_READY_STEP_READY;
  ai_ready_label(w, "reading the fallback model's window from");
  return AI_READY_STEP_WAITS;
+}
+
+/**
+ * ai_say_window_unknown_once - Tell the pane, once for a server and model, that the server did not give the window.
+ * @op: the task being checked.
+ *
+ * What the user gets: a silent server is not asked again this session, so the pane says once that the task
+ * is sized for AIContextTokens or the default, and how to set it, instead of waiting at every task.
+ */
+static int g_window_unknown_pending;       /* the "window not known" line waits for the task's header */
+
+static void ai_say_window_unknown_once(ai_async_op *op)
+{
+ static char said[WPE_PATH_SIZE + 128];
+ char key[WPE_PATH_SIZE + 128];
+ (void)op;
+ (void)WPE_FMT_SHOWN(key, "%s|%s", e_ai_endpoint ? e_ai_endpoint : "", e_ai_model ? e_ai_model : "");
+ if (!strcmp(said, key))
+  return;
+ (void)WPE_FMT_SHOWN(said, "%s", key);
+ wpe_ai_trace("window unknown said model=%s", e_ai_model ? e_ai_model : "");
+ g_window_unknown_pending = 1;
+}
+
+/** ai_window_unknown_flush - Write the waiting "window not known" line under the task's header, once. */
+static void ai_window_unknown_flush(FENSTER *f)
+{
+ char line[WPE_PATH_SIZE + 256];
+ if (!g_window_unknown_pending)
+  return;
+ (void)WPE_FMT_SHOWN(line, "[AI] the server did not tell the window of %s: the task is sized for the AIContextTokens"
+                     " setting or the default", e_ai_model ? e_ai_model : "the model");
+ ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ wpe_ai_trace("window unknown written under the task");
+ g_window_unknown_pending = 0;
 }
 
 /**
@@ -13122,10 +13172,10 @@ static void ai_ready_profiled(int window, const char *why, void *ud)
 {
  ai_async_op *op = ud;
  ai_ready_wait *w = op->ud;
- (void)window;
- (void)why;
  if (w->profile_inline)
   return;
+ if (window <= 0 && why && *why)
+  ai_say_window_unknown_once(op);
  w->profile = NULL;
  if (!w->profile_fallback && ai_ready_fallback_step(op) == AI_READY_STEP_WAITS)
   return;                           /* the fallback model's window is being read */
@@ -23742,6 +23792,7 @@ static void ai_agent_announce_task(FENSTER *f, const char *goal)
  ai_pane(f, st, ai_header_role(), 0);
  (void) WPE_FMT_SHOWN(line, "[agent] task: %s", goal);
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ ai_window_unknown_flush(f);
  wpe_ai_trace("agent task=%s", goal);
  wpe_ai_trace("agent policy=%s", wpe_ai_policy_name(e_ai_policy));
  wpe_ai_trace("agent containment=%s", wpe_contain_word(ai_engine_in_use()));

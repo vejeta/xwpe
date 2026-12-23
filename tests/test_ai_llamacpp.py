@@ -54,8 +54,11 @@ def lmstudio_entry(window):
 class Llama(threading.Thread):
     """A llama-server stand-in on the loopback: lists, props, chat; records what it was asked."""
 
-    def __init__(self, entry=None, props=None, replies=None, exceed_over=0, listing_extra=None):
+    def __init__(self, entry=None, props=None, replies=None, exceed_over=0, listing_extra=None, list_delay=0):
         super().__init__(daemon=True)
+        self.late = threading.Event()          # never set: a wait on it is a delay of the server's own
+        self.list_delay = list_delay
+        self.listed = 0                        # how many times its models were asked
         self.entry = LLAMA_ENTRY if entry is None else entry
         self.props = props
         self.replies = replies or ["DONE ok"]
@@ -84,6 +87,9 @@ class Llama(threading.Thread):
                 outer.paths.append(self.path)
                 outer.authorization.append(self.headers.get("Authorization", ""))
                 if self.path.endswith("/v1/models"):
+                    outer.listed += 1
+                    if outer.list_delay and outer.listed == 1:
+                        outer.late.wait(outer.list_delay)          # a server slow to say its models, once
                     data = [] if outer.entry == [] else [outer.entry]
                     self._json(200, {"models": [], "object": "list", "data": data})
                 elif self.path == "/props" and outer.props is not None:
@@ -171,6 +177,25 @@ def server():
     yield make
     for srv in made:
         srv.stop()
+
+
+# @scenario SC-ai-agent-183
+def test_a_server_slow_once_for_its_window_is_asked_again_and_the_pane_says_so_once(tmp_path, server):
+    """The server takes longer than the wait to say its models, the first time only: the first task is sized without
+    the window and the pane says so once; the next task asks again, gets the window and uses it."""
+    srv = server(list_delay=1.0)
+    _data_file(tmp_path)
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, srv)) as s:
+        for n in (1, 2):
+            s.key(ALT.AI); s.key("g", delay=0.5)
+            s.key("read the data file"); s.key("\r", delay=0.8)
+            assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S, n), _trace(tmp_path)
+    asked = [p for p in srv.paths if p.endswith("/v1/models")]
+    assert len(asked) == 2, (asked, _trace(tmp_path))
+    windows = _windows(_trace(tmp_path))
+    assert windows and windows[-1] == WINDOW and windows[0] != WINDOW, (windows, _trace(tmp_path))
+    assert _trace(tmp_path).count("window unknown said") == 1, _trace(tmp_path)
+    assert _trace(tmp_path).count("window unknown written under the task") == 1, _trace(tmp_path)
 
 
 # @scenario SC-ai-agent-150

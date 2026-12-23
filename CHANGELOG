@@ -27,13 +27,19 @@ Bugs fixed in 1.6.x:
   Alt-O typed by hand answer a quarter of a second late at most (Alt-O is the
   Options menu).  The reader also looks for bytes already waiting before it
   gives an Esc up, so a busy editor does not cut a key either.
-* Long runs keep inside the model's window more exactly. The checklist and the
-  list of written files the editor repeats to the model are cut with the rest of
-  that message, a history sent to the model never starts at a tool result whose
-  call was left out, and after a task moved to the fallback model the status
-  gauge and the trace name the fallback's window. The fallback model's window is
-  read with a longer wait (3 seconds), so a server that is slow to describe it
-  no longer keeps the task from moving to it.
+* Long runs keep inside the model's window more exactly. The checklist, the
+  list of written files and the folded steps the editor repeats to the model
+  are cut with the rest of that message by one rule: what is still to do comes
+  first, then the newest of the rest, whole entries only, and a line says how
+  many were left out. A history sent to the model never starts at a tool result
+  whose call was left out, even when a saved conversation itself begins with
+  one. The fallback model's window is read with a longer wait (3 seconds), so a
+  server that is slow to describe it no longer keeps the task from moving to
+  it (later asks of a session wait only a quarter of a second). When a server
+  did not tell its window, the pane says once that it is not known, and the
+  next task asks again. The ledger's last line says how many steps are still
+  to do and how many are done among those left out, and the next step to do is
+  cut at a word and marked, never dropped.
 * A run in one folder no longer writes another folder's talk. The editor kept one
   conversation in memory for every folder, so a run started in folder A, then a
   chat opened and asked in folder B, ended by saving B's talk as A's: A's earlier

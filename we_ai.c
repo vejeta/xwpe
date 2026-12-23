@@ -3961,7 +3961,8 @@ wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, int wait_ms, wpe
  struct json_object *b;
  int nh;
  const struct ai_profile_entry *known = ai_profile_find(model);
- if (known && (!known->openai || (known->window > 0 && !wpe_http_endpoint_is_near(known->endpoint)))) {
+ if (known && (!known->openai ||
+               (known->window > 0 && !wpe_http_endpoint_is_near(known->endpoint)))) {
   done(known->window, "", ud);            /* already asked about this model */
   return NULL;                            /* (a server near, of the OpenAI shape, is asked again at each task:
                                              it may have been started again with another size; one far away

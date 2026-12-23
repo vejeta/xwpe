@@ -133,11 +133,37 @@ static void test_ledger_keeps_open_steps_and_the_newest_names(void)
  t = wpe_ai_ledger_text(&l, plan, 1800);
  check(t && strlen(t) <= 1800, "inside its bound");
  check(t && strstr(t, "[ ] step number 20") && strstr(t, "[ ] step number 29"), "every open step is kept");
- check(t && strstr(t, "steps not shown"), "the finished steps left out are counted");
+ check(t && strstr(t, "done not shown") && !strstr(t, "to do and"), "the finished steps left out are counted as done");
  check(t && !strstr(t, "step number 00 of it"), "the oldest finished step goes first");
  check(t && strstr(t, "notes, part 59.txt"), "the newest written name is kept whole");
  check(t && !strstr(t, "notes, part 00.txt"), "the oldest written name is let go");
  check(t && strstr(t, "older not listed"), "the names left out are counted");
+ free(t);
+ wpe_ai_ledger_free(&l);
+}
+
+/* @scenario SC-ai-agent-184 */
+static void test_ledger_says_what_kind_of_step_is_hidden_and_cuts_a_long_next_step(void)
+{
+ wpe_ai_ledger l;
+ char *t, plan[2000], longstep[700];
+ size_t off = 0, i;
+
+ memset(&l, 0, sizeof l);
+ for (i = 0; i < 20; i++)
+  off += (size_t)snprintf(plan + off, sizeof plan - off, "  [x] finished step %02zu\n", i);
+ memset(longstep, 'a', sizeof longstep - 1);
+ longstep[sizeof longstep - 1] = '\0';
+ for (i = 8; i < sizeof longstep - 1; i += 9)
+  longstep[i] = ' ';                      /* words, so a cut can fall at one */
+ off += (size_t)snprintf(plan + off, sizeof plan - off, "  [ ] %s\n", longstep);
+ off += (size_t)snprintf(plan + off, sizeof plan - off, "  [ ] the step after\n");
+ t = wpe_ai_ledger_text(&l, plan, 1200);
+ check(t && strstr(t, "[ ] aaaaaaaa"), "the next open step is not left out though it is longer than the share");
+ check(t && strstr(t, "(cut)"), "a step that was cut says so");
+ check(t && strstr(t, "1 to do and"), "the count says how many are still to do");
+ check(t && strstr(t, " done not shown"), "and how many are done");
+ check(t && strlen(t) <= 1200, "inside the bound");
  free(t);
  wpe_ai_ledger_free(&l);
 }
@@ -168,6 +194,7 @@ static void test_ledger(void)
  wpe_ai_ledger_free(&l);
  test_ledger_whole_message_bound();
  test_ledger_keeps_open_steps_and_the_newest_names();
+ test_ledger_says_what_kind_of_step_is_hidden_and_cuts_a_long_next_step();
  check(wpe_ai_ledger_bound(1000) == 250 && wpe_ai_ledger_bound(1000000) == WPE_AI_LEDGER_MAX,
        "the ledger takes at most a quarter");
 }
