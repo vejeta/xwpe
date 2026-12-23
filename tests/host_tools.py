@@ -424,7 +424,7 @@ SYSTEM_BINDS = ("/usr", "/etc", "/bin", "/lib", "/lib64", "/sbin")
 FACT_TIMEOUT_S = 20
 # The programs the facts start by their name on PATH, besides the stub host's
 # (STUB_PROGRAMS); FACT_TOOLS, below them, is the whole list.
-FACT_NAMED_TOOLS = ("unshare", "sleep", "git", "make")
+FACT_NAMED_TOOLS = ("unshare", "sleep", "git", "make", "cc")
 YES = "yes"
 NO = "no"
 GIT_VERSION_LINE = re.compile(r"git version \S+")
@@ -836,6 +836,47 @@ def _ask_bind_mount():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+# The preload fact: a library that says one word when it is loaded, built here
+# and put in front of a program that says nothing.  Where the word comes back
+# the dynamic loader honours LD_PRELOAD (an ELF system); where it does not, the
+# rows that interpose a library into the editor cannot run (macOS asks for
+# DYLD_INSERT_LIBRARIES and its protected programs ignore both).
+PRELOAD_WORD = "preloaded"
+PRELOAD_SOURCE = ("#include <unistd.h>\n"
+                  "__attribute__((constructor)) static void said(void)\n"
+                  "{\n"
+                  "\tif (write(1, \"%s\", %d) < 0)\n"
+                  "\t\t_exit(1);\n"
+                  "}\n" % (PRELOAD_WORD, len(PRELOAD_WORD)))
+
+
+def _ask_ld_preload():
+    """`yes` when a program started with LD_PRELOAD loads the library it names,
+    measured by building one that speaks when it is loaded; else `no` and why."""
+    cc = shutil.which("cc")
+    if not cc:
+        return "no: no C compiler on this host"
+    folder = tempfile.mkdtemp(prefix="xwpe-fact-")
+    try:
+        source = os.path.join(folder, "said.c")
+        library = os.path.join(folder, "libsaid.so")
+        with open(source, "w") as fh:
+            fh.write(PRELOAD_SOURCE)
+        if _run_status([cc, "-shared", "-fPIC", "-o", library, source]) != 0:
+            return "no: the C compiler did not build a shared library"
+        env = dict(os.environ, LD_PRELOAD=library)
+        try:
+            done = subprocess.run([TRUE_PROGRAM], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  stdin=subprocess.DEVNULL, env=env, timeout=FACT_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError):
+            return UNKNOWN_FORMAT % "the probe did not run"
+        if PRELOAD_WORD.encode() in done.stdout:
+            return YES
+        return "no: a program started with LD_PRELOAD did not load the library"
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _ask_plain_userns():
     """`yes` or `no`: `unshare -Ur true`, which a runner may refuse while bubblewrap works."""
     unshare = shutil.which("unshare")
@@ -1204,6 +1245,7 @@ FACTS = collections.OrderedDict([
     ("plain-userns", Fact(_ask_plain_userns, "an unprivileged `unshare -Ur` runs")),
     ("bind-mount", Fact(_ask_bind_mount, "a bind mount made in own mounts, then a command run as the user")),
     ("address-space-limit", Fact(_ask_address_space_limit, "this system enforces an address-space limit (RLIMIT_AS)")),
+    ("ld-preload", Fact(_ask_ld_preload, "a program started with LD_PRELOAD loads the library it names")),
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
     ("make-names-its-line", Fact(_ask_make_names_its_line, "make names the makefile's line of a failed recipe")),
     ("file-holders", Fact(_ask_file_holders, "the host can say which processes hold a file open (procfs or lsof)")),
@@ -1227,6 +1269,7 @@ DECLARABLE = {
     "landlock-10": "this kernel's Landlock does not refuse UDP (level 10 needed): %s",
     "bind-mount": "this host cannot make a bind mount in own mounts and run a command as the user: %s",
     "address-space-limit": "this system does not enforce an address-space limit: %s",
+    "ld-preload": "this host's loader does not honour LD_PRELOAD (a row that interposes a library cannot run): %s",
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
     "make-names-its-line": "this make does not name the line of a failed recipe (GNU make 4.0 or later needed): %s",
     "file-holders": "this host cannot say which processes hold a file open: %s",

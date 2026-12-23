@@ -244,7 +244,7 @@ def test_the_scan_for_which_calls_sees_each_spelling(tmp_path):
 
 FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "landlock-6", "landlock-9", "landlock-10", "plain-userns",
               "bind-mount",
-              "address-space-limit", "stub-host", "make-names-its-line", "file-holders",
+              "address-space-limit", "ld-preload", "stub-host", "make-names-its-line", "file-holders",
               "read-count", "renamed-tool-runs", "resolver", "git-guessed-identity",
               "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git", "bubblewrap"]
 MULTICALL_SLEEP = '#!/bin/sh\ncase "${0##*/}" in sleep) exit 0;; *) exit 1;; esac\n'
@@ -519,6 +519,52 @@ def test_the_sandbox_facts_say_no_where_the_programs_are_absent(owner, monkeypat
         "this host gives no namespaces: bubblewrap is not installed"
     assert owner.fact_reason("open-network") == \
         "this host gives no open network: pasta is not installed (passt)"
+
+
+# A compiler that makes the file after -o, and a program that says the word
+# only where the loader honours LD_PRELOAD (@honours) or never.
+PLANTED_CC = '#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ "$1" = -o ]; then shift; : > "$1"; fi; shift; done\n'
+PLANTED_TRUE = '#!/bin/sh\n[ -n "$LD_PRELOAD" ] && [ %s ] && printf preloaded\nexit 0\n'
+
+
+def plant_preload_host(owner, monkeypatch, tmp_path, honours, with_cc=True):
+    """A host whose `cc` makes the library and whose `true` says the word when
+    @honours; the facts see no other PATH."""
+    folder = tmp_path / "bin"
+    if with_cc:
+        plant_program(folder, "cc", PLANTED_CC)
+    else:
+        folder.mkdir()
+    plant_program(folder, "true", PLANTED_TRUE % ("1 = 1" if honours else "1 = 0"))
+    monkeypatch.setattr(owner, "TRUE_PROGRAM", str(folder / "true"))
+    only_on_path(monkeypatch, folder)
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_preload_fact_is_yes_where_the_loader_honours_ld_preload(owner, monkeypatch, tmp_path):
+    plant_preload_host(owner, monkeypatch, tmp_path, honours=True)
+    assert owner.fact("ld-preload") == owner.YES
+    assert owner.fact_reason("ld-preload") is None
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_preload_fact_says_no_where_the_loader_ignores_it(owner, monkeypatch, tmp_path):
+    plant_preload_host(owner, monkeypatch, tmp_path, honours=False)
+    assert owner.fact_reason("ld-preload") == (
+        "this host's loader does not honour LD_PRELOAD (a row that interposes a library cannot run): "
+        "a program started with LD_PRELOAD did not load the library")
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_preload_fact_says_no_where_there_is_no_compiler(owner, monkeypatch, tmp_path):
+    plant_preload_host(owner, monkeypatch, tmp_path, honours=True, with_cc=False)
+    assert owner.fact("ld-preload") == "no: no C compiler on this host"
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_preload_library_speaks_when_it_is_loaded(owner):
+    assert owner.PRELOAD_WORD in owner.PRELOAD_SOURCE
+    assert "constructor" in owner.PRELOAD_SOURCE
 
 
 # @scenario SC-platform-host-tools-05

@@ -112,7 +112,10 @@ usable.
 `open-network`: pasta and ip are installed; `plain-userns`; `bind-mount`: a bind
 mount made in own mounts (`unshare -Urm`) and a command run as the user afterwards;
 `address-space-limit`: a limit set with setrlimit(RLIMIT_AS) is
-enforced, measured by mapping past it; `stub-host`; `file-holders`: /proc or
+enforced, measured by mapping past it; `ld-preload`: a program started with
+`LD_PRELOAD` loads the library, measured with one that speaks when loaded (the
+rows that put a library in front of the editor, as tests/x11/test_macos_resize.py
+does, skip on macOS, whose loader asks for another variable); `stub-host`; `file-holders`: /proc or
 lsof can say which processes hold a file open; `read-count`: /proc/<pid>/io
 counts the read calls of a process; `make-names-its-line`: make
 writes `[Makefile:2: all]`, which GNU make 3.81 on macOS does not).  The

@@ -48,6 +48,7 @@ import pytest
 
 import gui_owner as owner_api
 from conftest import HERE
+from host_tools import needs
 
 CELL_W, CELL_H = 8, 17            # the cell the harness pins (FONT_SIZE 10)
 CELL_SLACK = 1                    # a grid may be one cell off the pixel division
@@ -97,7 +98,11 @@ def fake_shim_lib(gui_owner, tmp_path_factory):
     return str(out)
 
 
-pytestmark = pytest.mark.usefixtures("fake_shim_lib")
+# The rows put a library in front of the editor with LD_PRELOAD: they run where
+# the loader honours it (Linux), and on macOS, whose loader asks for another
+# variable, they skip with the fact's sentence.  The Mac session's M-R rows
+# prove the same thing against the real shim.
+pytestmark = [needs("fact:ld-preload"), pytest.mark.usefixtures("fake_shim_lib")]
 
 
 def _shim_env(folder):
