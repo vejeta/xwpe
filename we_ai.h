@@ -346,6 +346,8 @@ char *wpe_ai_tool_result_mark_cut(char *result, size_t len);
 /* The kept result number @n of the conversation in use (malloc'd, @len bytes), NULL when there is none
  * by that number: a model can only read what its own folder's conversation kept, never a path. */
 char *wpe_ai_spill_read(long n, size_t *len);
+/* The place the kept result number @n came from ("file a.c"), or "" when it is not known. */
+const char *wpe_ai_spill_origin(long n);
 /* How many results the conversation in use has kept (the number of the last one). */
 long  wpe_ai_spill_count(void);
 /* Single-quote one argument for /bin/sh -c, so a path with a space or a

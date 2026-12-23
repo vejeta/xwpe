@@ -518,8 +518,17 @@ static long ai_spill_write(const char *bytes, size_t len)
  if (ai_spill_names(id, n, sub, sizeof sub, leaf, sizeof leaf) != 0) return 0;
  if (wpe_write_own_bytes(WPE_OWN_STATE, sub, leaf, bytes, len, &o) != 0) return 0;
  *count = n;
+ wpe_ai_result_origin_keep(id, n);          /* read_result gives the same place back */
  ai_spill_remove(id, n - WPE_AI_SPILL_MAX_FILES);
  return n;
+}
+
+/** wpe_ai_spill_origin - See we_ai.h. */
+const char *wpe_ai_spill_origin(long n)
+{
+ int id;
+ if (!wpe_conv_spill_of_use(&id)) return "";
+ return wpe_ai_result_origin_kept(id, n);
 }
 
 char *wpe_ai_spill_read(long n, size_t *len)

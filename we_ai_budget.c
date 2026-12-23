@@ -301,6 +301,32 @@ void wpe_ai_result_origin_set(const char *origin)
  bg_result_origin[n] = '\0';
 }
 
+const char *wpe_ai_result_origin_peek(void)
+{
+ return bg_result_origin;
+}
+
+#define BG_KEPT_ORIGINS 256
+static struct { int id; long n; char origin[WPE_AI_TOOL_RESULT_ORIGIN_MAX]; } bg_kept[BG_KEPT_ORIGINS];
+static size_t bg_kept_next;
+
+void wpe_ai_result_origin_keep(int id, long n)
+{
+ bg_kept[bg_kept_next].id = id;
+ bg_kept[bg_kept_next].n = n;
+ snprintf(bg_kept[bg_kept_next].origin, sizeof bg_kept[bg_kept_next].origin, "%s", bg_result_origin);
+ bg_kept_next = (bg_kept_next + 1) % BG_KEPT_ORIGINS;
+}
+
+const char *wpe_ai_result_origin_kept(int id, long n)
+{
+ size_t i;
+ for (i = 0; i < BG_KEPT_ORIGINS; i++)
+  if (bg_kept[i].n == n && bg_kept[i].id == id && bg_kept[i].origin[0])
+   return bg_kept[i].origin;
+ return "";
+}
+
 const char *wpe_ai_result_head_take(char *out, size_t n)
 {
  if (bg_result_origin[0])

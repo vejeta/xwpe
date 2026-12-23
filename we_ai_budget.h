@@ -42,6 +42,14 @@ const char *wpe_ai_tool_result_body(const char *text);
     labels the next result written for the model, once.  NULL or empty leaves the next one plain. */
 void wpe_ai_result_origin_set(const char *origin);
 
+/** The origin set for the next result, or "" (not cleared). */
+const char *wpe_ai_result_origin_peek(void);
+
+/** Remember that the long result kept as number @n of conversation @id had the origin pending now, and say
+    what it was (""), so read_result can give the same place back. */
+void wpe_ai_result_origin_keep(int id, long n);
+const char *wpe_ai_result_origin_kept(int id, long n);
+
 /** The head for the next tool-result message: the labelled one when an origin was set, else the plain
     one.  Clears the origin.  Returns @out. */
 const char *wpe_ai_result_head_take(char *out, size_t n);

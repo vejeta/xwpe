@@ -953,5 +953,7 @@
   {"id": "SC-ai-sandbox-instr-unit", "requirement": "A changed instruction file is told once, by name; the first session in a folder only records", "layer": "c-unit", "test": "test_ai_instr", "status": "new"},
   {"id": "SC-ai-sandbox-instr-1", "requirement": "The pane names a changed instruction file once before the first run of a session", "layer": "ncurses", "test": "tests/test_ai_provenance.py::test_a_changed_instruction_file_is_named_once_before_the_first_run", "status": "new"},
   {"id": "SC-ai-sandbox-instr-2", "requirement": "An instruction file that went is told as removed, also when no instruction file is left to fold in", "layer": "ncurses", "test": "tests/test_ai_provenance.py::test_an_instruction_file_that_went_is_told_as_removed", "status": "new"},
+  {"id": "SC-ai-sandbox-instr-3", "requirement": "A changed CLAUDE.md alone is told", "layer": "ncurses", "test": "tests/test_ai_provenance.py::test_a_changed_claude_file_alone_is_told", "status": "new"},
+  {"id": "SC-ai-sandbox-prov-5", "requirement": "A folder listing, a glob and a command that starts with an assignment are labelled by their place", "layer": "ncurses", "test": "tests/test_ai_provenance.py::test_names_of_a_folder_and_a_command_with_an_assignment_are_labelled_by_place", "status": "new"},
   {"id": "SC-ai-sandbox-taint-unit", "requirement": "The facts of the rule: first source kept, host letters folded, typed text passes, a new run forgets, a full list drops no host", "layer": "c-unit", "test": "test_ai_taint", "status": "new"} ]
 }

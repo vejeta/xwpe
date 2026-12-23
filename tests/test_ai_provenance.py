@@ -131,6 +131,29 @@ def test_a_changed_instruction_file_is_named_once_before_the_first_run(tmp_path)
     assert CHANGED not in third, "a change is told once:\n" + third[-600:]
 
 
+# @scenario SC-ai-sandbox-instr-3
+def test_a_changed_claude_file_alone_is_told(tmp_path):
+    (tmp_path / "CLAUDE.md").write_text("be brief\n")
+    _run(tmp_path, "TOOL no_such_tool x@@TURN@@done")
+    (tmp_path / "ai.trace").unlink()
+    (tmp_path / "CLAUDE.md").write_text("be verbose\n")
+    second = _run(tmp_path, "TOOL no_such_tool x@@TURN@@done")
+    assert CHANGED + "CLAUDE.md" in second, second[-600:]
+
+
+# @scenario SC-ai-sandbox-prov-5
+def test_names_of_a_folder_and_a_command_with_an_assignment_are_labelled_by_place(tmp_path):
+    (tmp_path / "a.txt").write_text("x\n")
+    listed = _result_heads(_run(tmp_path, "TOOL list_dir .@@TURN@@done"))
+    assert any(h.startswith("TOOL RESULT (data, from: names in .)") for h in listed), listed
+    (tmp_path / "ai.trace").unlink()
+    globbed = _result_heads(_run(tmp_path, "TOOL glob *.txt@@TURN@@done"))
+    assert any(h.startswith("TOOL RESULT (data, from: names in ") for h in globbed), globbed
+    (tmp_path / "ai.trace").unlink()
+    ran = _result_heads(_run(tmp_path, "TOOL run_command FOO=1 cat a.txt@@TURN@@done"))
+    assert any(h.startswith("TOOL RESULT (data, from: command cat)") for h in ran), ran
+
+
 # @scenario SC-ai-sandbox-instr-2
 def test_an_instruction_file_that_went_is_told_as_removed(tmp_path):
     (tmp_path / "AGENTS.md").write_text("build with make\n")

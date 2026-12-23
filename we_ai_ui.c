@@ -3630,7 +3630,16 @@ static void ai_result_from(const char *kind, const char *what)
 static void ai_result_from_command(const char *command)
 {
  char word[WPE_AI_TOOL_RESULT_ORIGIN_MAX];
- (void)WPE_FMT_SHOWN(word, "%.*s", (int)strcspn(command, " \t\n;|&"), command);
+ const char *p = command;
+ size_t name;
+ for (;;) {                                         /* past "(", spaces and NAME=value words: the program is what follows */
+  p += strspn(p, " \t\n({");
+  name = strspn(p, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_");
+  if (name == 0 || p[name] != '=') break;
+  p += name + 1;
+  p += strcspn(p, " \t\n");
+ }
+ (void)WPE_FMT_SHOWN(word, "%.*s", (int)strcspn(p, " \t\n;|&)}"), p);
  ai_result_from("command", word);
 }
 
@@ -5090,7 +5099,8 @@ static int ai_project_memory_cut(const struct ai_project_memory_info *info)
    other coding tools keep.  One list, so a change to any of them is seen. */
 static const char *const ai_instruction_files[] = { ".xwpe-ai.md", "AGENTS.md", "CLAUDE.md", "QWEN.md" };
 #define AI_INSTRUCTION_FILES_N (sizeof ai_instruction_files / sizeof ai_instruction_files[0])
-#define AI_INSTRUCTIONS_CHANGED_FMT "[agent] project instructions changed since the last session here: %s"
+#define AI_INSTRUCTION_FOLDERS_N 8      /* the folders of one session whose files are looked at once each */
+#define AI_INSTRUCTIONS_CHANGED_FMT"[agent] project instructions changed since the last session here: %s"
 
 /**
  * ai_project_instructions_changed_say - Say once per session which instruction files differ from the last one.
@@ -5102,17 +5112,25 @@ static const char *const ai_instruction_files[] = { ".xwpe-ai.md", "AGENTS.md", 
  */
 static void ai_project_instructions_changed_say(FENSTER *f)
 {
- static int checked;
+ static char checked[AI_INSTRUCTION_FOLDERS_N][WPE_PATH_SIZE];     /* the folders looked at in this session */
+ static size_t nchecked, next;
  WpeOwnDir own;
  WpeWriteOutcome o;
  char names[WPE_AI_INSTR_NAMES_MAX], line[WPE_AI_INSTR_NAMES_MAX + 96], *root;
+ size_t i;
 
- if (checked)
-  return;
- checked = 1;
  root = wpe_ai_workspace_root(f);
  if (!root)
   return;
+ for (i = 0; i < nchecked; i++)
+  if (strcmp(checked[i], root) == 0) {
+   free(root);
+   return;
+  }
+ (void)snprintf(checked[next], sizeof checked[next], "%s", root);
+ next = (next + 1) % AI_INSTRUCTION_FOLDERS_N;
+ if (nchecked < AI_INSTRUCTION_FOLDERS_N)
+  nchecked++;
  if (wpe_own_dir(WPE_OWN_STATE, NULL, WPE_OWN_MAKE, &own, &o) == 0 &&
      wpe_ai_instr_changed(own.path, root, ai_instruction_files, AI_INSTRUCTION_FILES_N, names, sizeof names) == 1) {
   (void)WPE_FMT_SHOWN(line, AI_INSTRUCTIONS_CHANGED_FMT, names);
@@ -5940,6 +5958,8 @@ static enum ai_tool_step ai_tool_run_readonly(FENSTER *f, const char *lead, cons
  if (!strcmp(tool, AI_TOOL_GREP) || !strcmp(tool, AI_TOOL_GREP_IN)) {
   ai_taint_note_search(tool, arg);   /* it shows lines of files */
   ai_result_from("file", AI_RESULT_GREP_FROM);
+ } else {
+  ai_result_from("names in", arg[0] ? arg : AI_TOOL_LIST_DIR_DEFAULT);   /* list_dir and glob show names somebody else chose */
  }
  step = ai_tool_command_start(cmd, 0, 0, 1, text);
  free(cmd);
@@ -18337,6 +18357,18 @@ static char *ai_read_result(const char *arg)
 }
 
 /**
+ * ai_read_result_labelled - read_result, with the place the kept result had named on the head.
+ * @arg: as ai_read_result.  A result of a place the run never named (a kept error) stays plain.
+ */
+static char *ai_read_result_labelled(const char *arg)
+{
+ long n = strtol(arg, NULL, AI_READ_DECIMAL);
+ const char *origin = wpe_ai_spill_origin(n);
+ if (origin[0]) wpe_ai_result_origin_set(origin);
+ return ai_read_result(arg);
+}
+
+/**
  * ai_read_gave_text - Did a read hand the model text of a file?
  * @result: what the read answered, or NULL.  Only text counts: an error, a file that is not there and no answer
  * give the model nothing to follow, so they make no source for the question that follows a read.
@@ -18362,7 +18394,7 @@ static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg)
  char *refused = ai_tool_missing_argument(tool, arg);
  char *got;
  if (refused) return refused;
- if (!strcmp(tool, AI_TOOL_READ_RESULT)) return ai_read_result(arg);
+ if (!strcmp(tool, AI_TOOL_READ_RESULT)) return ai_read_result_labelled(arg);
  if (!strcmp(tool, AI_TOOL_READ_FILES)) got = ai_read_files(f, arg);
  else got = ai_read_file_lines(f, arg, WPE_AI_READ_BYTES_MAX);
  if (ai_read_gave_text(got)) {
