@@ -679,7 +679,6 @@ static void ws_sentences_forget(void);
 static void ws_store_drop(void);
 static void ws_hash_forget(void);
 static void ws_hash_record_then(void);
-static void ws_record_folder_bits(void);
 
 /* The commit message `c` asks for.  It lives as long as the checkpoint, so the words a user typed
    are still there when a `c` that made no commit shows the review again. */
@@ -2728,13 +2727,11 @@ static int ws_checkpoint_build(FENSTER *f, char **scope, int nscope)
  }
  if (ws_checkpoint_try_git(f, q, sizeof q)) {
   ws_hash_record_then();
-  ws_record_folder_bits();
   return 0;
  }
  if (wpe_ai_wait_scope_over()) return -1;     /* stopped or out of time: the snapshot is not taken in git's place */
  if (ws_checkpoint_snapshot(f, scope, nscope) != 0) return -1;
  ws_hash_record_then();
- ws_record_folder_bits();
  return 0;
 }
 
@@ -11020,13 +11017,6 @@ static int ws_walk_files(const char *top, WsWalkVisit visit, void *data)
  return ws_walk_tree(top, visit, NULL, data);
 }
 
-/** ws_visit_no_file - The walk that records folders has nothing to do for a file. */
-static void ws_visit_no_file(const char *path, void *data)
-{
- (void)path;
- (void)data;
-}
-
 /** ws_visit_folder_bits - Put the permission bits of a folder the walk met into the record. */
 static void ws_visit_folder_bits(const char *path, void *data)
 {
@@ -11037,18 +11027,18 @@ static void ws_visit_folder_bits(const char *path, void *data)
 }
 
 /**
- * ws_record_folder_bits - Record the permission bits of the workspace's folders at the checkpoint.
+ * ws_record_root_bits - Record the permission bits of the workspace folder itself.
  *
- * What the user gets: a folder a run removes comes back with its own bits (the walk is bounded as
- * the hash record's is; a folder it did not reach comes back for its owner only, and the pane says so).
+ * What the user gets: with the folders below it (ws_visit_folder_bits, in the walk that already looks
+ * for the files that steer git), a folder a run removes comes back with its own bits; one the walk did
+ * not reach (past its bound) comes back for its owner only, and the pane says so.
  */
-static void ws_record_folder_bits(void)
+static void ws_record_root_bits(void)
 {
  WpeSeen s;
 
- if (!ck_rec) return;
- if (wpe_seen_look_name(ck_dir, 0, &s) == 0) wpe_ckrec_folder_bits(ck_rec, ck_dir, wpe_seen_mode(&s));
- (void)ws_walk_tree(ck_dir, ws_visit_no_file, ws_visit_folder_bits, NULL);
+ if (ck_rec && wpe_seen_look_name(ck_dir, 0, &s) == 0)
+  wpe_ckrec_folder_bits(ck_rec, ck_dir, wpe_seen_mode(&s));
 }
 
 /** What the visitors of a record are given. */
@@ -11111,11 +11101,11 @@ static int ws_hash_note_gitdir_attributes(WsHashCtx *x)
  * program).  A change to any of them can make the editor's git run something
  * the run wrote.
  */
-static void ws_hash_note_steering(WsHashCtx *x, int *whole)
+static void ws_hash_note_steering(WsHashCtx *x, int *whole, WsWalkVisit visit_dir)
 {
  size_t i;
 
- if (!ws_walk_files(ck_dir, ws_hash_visit_attributes, x)) *whole = 0;
+ if (!ws_walk_tree(ck_dir, ws_hash_visit_attributes, visit_dir, x)) *whole = 0;
  if (!ws_hash_note_gitdir_attributes(x)) *whole = 0;
  if (x->facts->failed) *whole = 0;          /* git's settings were not all read: the record is not whole, its cause is kept by ws_git_answer */
  for (i = 0; i < x->facts->nfiles; i++)
@@ -11245,7 +11235,8 @@ static void ws_hash_record_then(void)
  ws_facts_collect(&facts);
  x.h = &ck_hash_then;
  x.facts = &facts;
- ws_hash_note_steering(&x, &whole);
+ ws_record_root_bits();                      /* the folders' bits come with the walk that looks for steering files */
+ ws_hash_note_steering(&x, &whole, ws_visit_folder_bits);
  if (ck_mode == WS_CK_GIT) ws_hash_note_ignored(&x, &whole);
  wpe_gitfacts_free(&facts);
  ck_hash_taken = 1;
@@ -11322,7 +11313,7 @@ static void ws_hash_review_guard(void)
   wpe_runhash_note(&now, ck_hash_then.v[i].path, ck_hash_then.v[i].cls);
  x.h = &now;
  x.facts = &ck_facts_now;
- ws_hash_note_steering(&x, &whole);
+ ws_hash_note_steering(&x, &whole, NULL);
  if (ck_mode == WS_CK_GIT) ws_hash_note_ignored(&x, &whole);
  ws_hash_judge_now(&now, &steered);
  wpe_runhash_free(&now);

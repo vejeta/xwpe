@@ -755,6 +755,24 @@ static void ck_saves_forget(WpeCkRecord *r)
  r->nsaves = r->saves_cap = 0;
 }
 
+/** ck_saves_find - The index of a spelled path in the user's saves of the run, or -1. */
+static int ck_saves_find(const WpeCkRecord *r, const char *p)
+{
+ int i;
+ for (i = 0; i < r->nsaves; i++)
+  if (strcmp(r->saves[i].path, p) == 0) return i;
+ return -1;
+}
+
+/** ck_bits_find - The index of a spelled path in the folders' bits, or -1. */
+static int ck_bits_find(const WpeCkRecord *r, const char *p)
+{
+ int i;
+ for (i = 0; i < r->nbits; i++)
+  if (strcmp(r->bits[i].path, p) == 0) return i;
+ return -1;
+}
+
 /** ck_bits_forget - Forget the folders' bits (a new checkpoint, or the end of the record). */
 static void ck_bits_forget(WpeCkRecord *r)
 {
@@ -1602,8 +1620,8 @@ void wpe_ckrec_user_saved(WpeCkRecord *r, const char *path, const WpeSeen *after
  CkUserSave *s;
  int i;
  if (!r || !after || ckrec_spell(path, p, sizeof p) != 0) return;
- for (i = 0; i < r->nsaves; i++)
-  if (strcmp(r->saves[i].path, p) == 0) { r->saves[i].seen = *after; return; }
+ i = ck_saves_find(r, p);
+ if (i >= 0) { r->saves[i].seen = *after; return; }
  if (r->nsaves == r->saves_cap) {
   int cap = r->saves_cap ? r->saves_cap * 2 : CK_GROW_FIRST;
   CkUserSave *ns = realloc(r->saves, (size_t)cap * sizeof *ns);
@@ -1628,10 +1646,8 @@ int wpe_ckrec_user_saved_is(WpeCkRecord *r, const char *path, const WpeSeen *now
  char p[WPE_PATH_SIZE];
  int i;
  if (!r || !now || ckrec_spell(path, p, sizeof p) != 0) return 0;
- for (i = 0; i < r->nsaves; i++)
-  if (strcmp(r->saves[i].path, p) == 0)
-   return wpe_seen_judge(&r->saves[i].seen, now) == WPE_SEEN_SAME;
- return 0;
+ i = ck_saves_find(r, p);
+ return i >= 0 && wpe_seen_judge(&r->saves[i].seen, now) == WPE_SEEN_SAME;
 }
 
 /* ---- the judge ------------------------------------------------------------- */
@@ -2429,8 +2445,8 @@ int wpe_ckrec_then_mode(WpeCkRecord *r, const char *path, mode_t *mode)
  CkEntry *t;
  int i;
  if (ckrec_spell(path, p, sizeof p) != 0) return 0;
- for (i = 0; i < r->nbits; i++)
-  if (strcmp(r->bits[i].path, p) == 0) { *mode = r->bits[i].bits; return 1; }
+ i = ck_bits_find(r, p);
+ if (i >= 0) { *mode = r->bits[i].bits; return 1; }
  t = ck_find(r, WPE_CK_THEN, p);
  if (!t || !wpe_seen_known(&t->seen)) return 0;
  *mode = wpe_seen_mode(&t->seen) & 07777;
