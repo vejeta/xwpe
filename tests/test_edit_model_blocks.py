@@ -121,7 +121,7 @@ def test_mark_line_mark_all_hide_and_goto_move_the_marks_and_the_cursor():
 def test_copy_puts_the_block_at_the_cursor_marks_the_copy_and_is_one_undo():
     """Ctrl-K C on the first line, dropped above the last: the copy is
     marked, the cursor is at its end, the modified count is Max. Changes + 1,
-    and one Ctrl-U takes it back and leaves both marks where it began."""
+    and one Ctrl-U takes it back and leaves the block the user had marked."""
     st = _mark(_state(), (0, 0), (1, 0))
     st = _at(st, 3, 0)
     done = _do(st, "block_copy")
@@ -132,7 +132,7 @@ def test_copy_puts_the_block_at_the_cursor_marks_the_copy_and_is_one_undo():
     assert done.save == 1 and done.ud == 1
     back = _do(done, "undo")
     assert _rows(back) == _rows(st)
-    assert (back.mb, back.me) == ((3, 0), (3, 0))
+    assert (back.mb, back.me) == ((0, 0), (1, 0))
     assert _rows(_do(back, "redo")) == _rows(done)
 
 

@@ -405,7 +405,7 @@ def test_two_refusals_in_a_row_in_a_real_locked_window_are_not_silent(tmp_path):
 # @scenario SC-edit-model-28
 def test_the_undo_probe_compares_the_marks_by_the_kind_of_record():
     """Check 1 with marks (R3): an undo of a deletion marks the text it
-    brings back, a copy's undo leaves both marks where the copy began, every
+    brings back, a copy's undo leaves the block the user had, every
     other record gives the marks back as they were; a dump with other marks
     is reported."""
     before = _window([("H", b"abcd")], mb="0,1", me="0,1")
