@@ -2554,11 +2554,14 @@ static void progress_models(int iterations)
 
 /* ---- speed ---- */
 
+/* now_ms - The processor time this program has used.  Not the clock on the wall: on a
+   machine that other work keeps full that one counts the time the program waited, and
+   a search of 5 ms was measured at 18.8 (2026-12-23). */
 static double now_ms(void)
 {
  struct timespec ts;
 
- clock_gettime(CLOCK_MONOTONIC, &ts);
+ clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
  return(ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6);
 }
 
@@ -2601,7 +2604,9 @@ static int exhaust_backward(const FIND *fd, const unsigned char *row, int len, i
    yardstick is run on the same machine, so a slow or a loaded one moves both and a bound in milliseconds,
    which failed at 108 ms on OpenBSD against 1.3 ms here, is not needed. */
 #define PERF_YARDSTICK_RATIO_MAX 15.0
-#define PERF_RUNS 3
+/* The least of the runs is what the work costs; the others were disturbed.  A search that does more work than
+   it may is over the bound in every one of them. */
+#define PERF_RUNS 9
 #define PERF_YARDSTICK_FLOOR_MS 0.2
 
 /** perf_yardstick_ms - The time to read a row of PERF_UNIT_ROW_LEN bytes once for each of its hits.
