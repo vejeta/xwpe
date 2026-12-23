@@ -26340,7 +26340,7 @@ static int e_d_gg_caller_cmd(char *cmd, size_t n, void *ctx)
 
  if (go->how != E_D_GO_FINISH)
   return(0);
- snprintf(cmd, n, E_D_GDB_CALLER_FMT, E_DS_FRAMES_MAX);
+ snprintf(cmd, n, E_D_GDB_CALLER_FMT, e_d_nstack + E_DS_FRAMES_MAX);
  return(1);
 }
 
@@ -26350,7 +26350,7 @@ static int e_d_gm_caller_cmd(char *cmd, size_t n, void *ctx)
 
  if (go->how != E_D_GO_FINISH)
   return(0);
- snprintf(cmd, n, E_D_GDBMI_CALLER_FMT, E_DS_FRAMES_MAX - 1);
+ snprintf(cmd, n, E_D_GDBMI_CALLER_FMT, e_d_nstack + E_DS_FRAMES_MAX - 1);
  return(1);
 }
 
