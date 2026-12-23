@@ -8,6 +8,9 @@ an arrow, an Alt key): that key ends it and does nothing else.  After one
 second without a byte the status row says "Paste not finished: Esc ends it",
 and the line goes when bytes come again or the paste ends.
 """
+import os
+import signal
+
 import pytest
 
 from wpe_driver import ALT, WpeSession, wait_screen
@@ -178,3 +181,82 @@ def test_the_note_gives_back_the_status_line_it_took_the_row_from(tmp_path):
         s.key(PASTE_END, delay=0.6)
         assert NOTE not in _screen(s), "the note stayed after the end mark:\n" + _screen(s)
         assert KEPT in _screen(s), "the kept line was lost under the note:\n" + _screen(s)
+
+
+ESC_KEYS = {"arrow": ESC + "[A", "function_key": ESC + "OQ", "alt_x": ESC + "x", "lone_esc": ESC}
+
+
+def _stop(s):
+    os.kill(s.proc.pid, signal.SIGSTOP)
+
+
+def _go(s):
+    os.kill(s.proc.pid, signal.SIGCONT)
+
+
+# @scenario SC-term-key-reader-26
+@pytest.mark.parametrize("key", list(ESC_KEYS))
+def test_an_editor_that_stood_still_counts_its_own_standstill_as_no_silence(tmp_path, key):
+    """Part of a paste is read, the editor stops for two seconds, and the rest
+    comes at once: the Esc key in it is text, and the n after it does not
+    answer the save question."""
+    with WpeSession(str(tmp_path), SEED, filename="t.c") as s:
+        s.key("Z", delay=0.3)
+        s.key(ESC + "x", delay=0.8)
+        assert "Cancel" in _screen(s), "the save question did not open:\n" + _screen(s)
+        s.key(PASTE_BEG + "AA", delay=0)
+        _pause(s, 0.3)
+        _stop(s)
+        s.key(ESC_KEYS[key] + "BBn" + PASTE_END, delay=0)
+        _pause(s, 2.0)
+        _go(s)
+        s.key("", delay=1.0)
+        _pause(s, 0.8)
+        assert s.alive(), "the editor ended: a pasted n answered the question"
+        assert "Cancel" in _screen(s), "a pasted n answered the question:\n" + _screen(s)
+
+
+# @scenario SC-term-key-reader-26
+@pytest.mark.parametrize("key", ["arrow", "alt_x"])
+def test_a_paste_in_slow_pieces_keeps_an_esc_key_with_more_bytes_behind_it(tmp_path, key):
+    """Pieces of one paste 1.1 s apart, an Esc key first in one of them with
+    text behind it in the same read: it is part of the paste, as the n after
+    it, so the save question stays."""
+    with WpeSession(str(tmp_path), SEED, filename="t.c") as s:
+        s.key("Z", delay=0.3)
+        s.key(ESC + "x", delay=0.8)
+        assert "Cancel" in _screen(s), "the save question did not open:\n" + _screen(s)
+        for piece in (PASTE_BEG + "AA", "BB", ESC_KEYS[key] + "CCn", "DD", PASTE_END):
+            s.key(piece, delay=0)
+            _pause(s, 1.1)
+        assert s.alive(), "the editor ended: a pasted n answered the question"
+        assert "Cancel" in _screen(s), "a pasted n answered the question:\n" + _screen(s)
+
+
+# @scenario SC-term-key-reader-26
+def test_a_kept_line_that_stopped_being_true_does_not_come_back_under_the_note(tmp_path):
+    """The note lies over a kept line and leaves it to its owner: the debugger
+    says the program runs, the note comes, the program stops meanwhile and the
+    debugger drops its line; when the paste ends the row does not say again
+    that the program runs."""
+    flag = tmp_path / "go"
+    src = "import os\na = 1\nwhile not os.path.exists(%r): pass\nb = 2\nprint(b)\n" % str(flag)
+    running = "The program is running"
+    with WpeSession(str(tmp_path), src, filename="p.py", wait=2.0, cols=100) as s:
+        s.key("\033[B", delay=0.2)
+        s.key("\x07", "b", delay=0.5)
+        s.key("\033[B", "\033[B", delay=0.2)
+        s.key("\x07", "b", delay=0.5)
+        s.key("\x07", "r", delay=1.0)
+        _pause(s, 6.0)
+        s.key("\x07", "r", delay=0.8)
+        _pause(s, 1.0)
+        s.key("\x07", "k", delay=0.8)
+        assert wait_screen(s, running, 20), _screen(s)
+        s.key(PASTE_BEG, delay=0)
+        _pause(s, STALL_S)
+        assert NOTE in _screen(s), _screen(s)
+        flag.write_text("")
+        _pause(s, 5.0)
+        s.key(PASTE_END, delay=0.8)
+        assert running not in _screen(s), "the program stopped and the row says it runs:\n" + _screen(s)

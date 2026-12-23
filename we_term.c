@@ -248,9 +248,6 @@ static int s_t_decoder_paste = 0;
 static long s_t_paste_last_ms = 0;
 /* The note is on the status row. */
 static int s_t_paste_note_shown = 0;
-/* The line the status row was keeping when the note took its place, given
-   back when the note goes (NULL when it kept none). */
-static char *s_t_paste_kept_line = NULL;
 /* The silence before the first byte of the key being read, on the loop's
    clock: counted from the last pasted byte to this one's own arrival, so a
    stalled editor, which reads both at once, never reads a silence. */
@@ -294,13 +291,7 @@ static void e_t_paste_note_clear(void)
  if (!s_t_paste_note_shown)
   return;
  s_t_paste_note_shown = 0;
- e_status_drop_held_line(E_T_PASTE_NOTE);
- if (s_t_paste_kept_line)
- {
-  e_status_hold(s_t_paste_kept_line);      /* what the note took the row from */
-  free(s_t_paste_kept_line);
-  s_t_paste_kept_line = NULL;
- }
+ e_status_over(NULL);                      /* the line kept below, if it is still kept, shows again */
  if (WpeEditor && WpeEditor->fb)
  {
   e_pr_uul(WpeEditor->fb);
@@ -324,11 +315,10 @@ static void e_t_paste_note_due(void)
  s_t_paste_note_shown = 1;
  if (WpeEditor == NULL || WpeEditor->fb == NULL)
   return;
- if (e_status_holds())
-  s_t_paste_kept_line = strdup(e_status_held_text());
  /* The bottom row is the editor's even while a box is open over the text, so
-    the note is drawn at once, not kept until the screen is free. */
- e_status_hold(E_T_PASTE_NOTE);
+    the note is drawn at once, not kept until the screen is free.  It lies
+    over the kept line and leaves it to its owner. */
+ e_status_over(E_T_PASTE_NOTE);
  e_status_paint(WpeEditor->fb, E_T_PASTE_NOTE);
  e_refresh();
 }
@@ -345,8 +335,10 @@ static void e_t_paste_byte_came(int begins_key)
 {
  long now = (long)wpe_clock_ms();
 
+ /* Silence is what the editor saw: it looked, found nothing to read and said
+    so on the row.  Time it spent elsewhere, with bytes waiting, is none. */
  if (begins_key)
-  s_t_paste_key_gap_ms = now - s_t_paste_last_ms;
+  s_t_paste_key_gap_ms = s_t_paste_note_shown ? E_T_PASTE_SILENT_MS : 0;
  s_t_paste_last_ms = now;
  e_t_paste_note_clear();
 }
@@ -3783,6 +3775,24 @@ static int e_t_mouse_event_key(const WpeKeyDecEvent *ev)
 }
 
 /**
+ * e_t_bytes_behind - Are more bytes waiting right behind the key just decoded?
+ *
+ * What the user gets: a key a person presses comes alone, and an Esc key
+ * with more bytes in the same read is part of text a terminal pasted in
+ * pieces, even after a second of silence.
+ * Return: non-zero when the keyboard has a byte ready now.
+ */
+static int e_t_bytes_behind(void)
+{
+ struct pollfd p;
+
+ p.fd = STDIN_FILENO;
+ p.events = POLLIN;
+ p.revents = 0;
+ return(poll(&p, 1, 0) > 0 && (p.revents & POLLIN) != 0);
+}
+
+/**
  * e_t_event_leaves_paste - Does this event end the paste that streams?
  * @ev: an event the decoder made.
  *
@@ -3790,7 +3800,8 @@ static int e_t_mouse_event_key(const WpeKeyDecEvent *ev)
  * keys that are text for ever.  A key that begins with Esc and is no paste
  * mark (Esc alone, an arrow, an Alt key) ends the paste and does nothing
  * else, but only once the paste had been silent for the second after which
- * the row says so, counted to the key's own arrival: an arrow or an Esc
+ * the row says so (the editor looked, found nothing and drew it), counted to
+ * the key's own arrival, and nothing is waiting right behind it: an arrow or an Esc
  * inside pasted text, with the bytes of the paste on both sides, is part of
  * the paste, and an editor that stalled reads both sides at once.  A
  * character, a mouse report and a resize are the paste's own.
@@ -3801,6 +3812,8 @@ static int e_t_event_leaves_paste(const WpeKeyDecEvent *ev)
  if (!s_t_decoder_paste)
   return(0);
  if (s_t_paste_key_gap_ms < E_T_PASTE_SILENT_MS)
+  return(0);
+ if (e_t_bytes_behind())
   return(0);
  if (ev->kind == WPE_KEYDEC_KEY)
   return(ev->decided != 0 && ev->decided != E_T_KEY_AS_GIVEN);

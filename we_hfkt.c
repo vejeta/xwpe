@@ -217,6 +217,18 @@ void e_status_hold(const char *text)
  e_status_held_line = WpeStrdup(text);
 }
 
+/* A line laid over the kept one for a while (e_status_over), or NULL. */
+static const char *e_status_over_line;
+
+/* The line the bottom row shows until it goes: the one laid over, else the
+   kept one, else NULL. */
+static const char *e_status_row_line(void)
+{
+ if (e_status_over_line)
+  return(e_status_over_line);
+ return(e_status_held_line);
+}
+
 /* What the screen's owner calls a status line kept for later, in its trace. */
 #define E_STATUS_KEPT_WHAT "a status line"
 
@@ -234,7 +246,7 @@ static void e_status_show_held(void *data)
  (void)data;
  if (!e_status_held_line || !WpeEditor || !WpeEditor->fb)
   return;
- e_status_paint(WpeEditor->fb, e_status_held_line);
+ e_status_paint(WpeEditor->fb, e_status_row_line());
  e_refresh();
 }
 
@@ -305,16 +317,15 @@ int e_status_held_is(const char *text)
 }
 
 /**
- * e_status_held_text - The status line kept on the bottom row.
+ * e_status_over - Lay a line over the bottom row, or take it off.
+ * @text: a constant line, or NULL to take it off.
  *
- * For a caller that puts a line of its own over it for a while and gives it
- * back after (a copy is needed: the next hold frees this one).
- * Return: the line, or "" when none is kept.
+ * The line kept below stays its owner's: it can be dropped or replaced
+ * meanwhile, and what is still kept shows when this one goes.
  */
-const char *e_status_held_text(void)
+void e_status_over(const char *text)
 {
- if (!e_status_held_line) return("");
- return(e_status_held_line);
+ e_status_over_line = text;
 }
 
 /**
@@ -605,7 +616,7 @@ int e_status_shows_hints(void)
 {
  char text[E_STATUS_CURSOR_MAX];
 
- if (e_status_held_line)
+ if (e_status_row_line())
   return(0);
  return(!e_status_cursor_text(text, sizeof text));
 }
@@ -639,7 +650,7 @@ void e_status_cursor_moved(FENSTER *top)
 {
  char now[E_STATUS_CURSOR_MAX];
 
- if (e_status_held_line || !top || !top->fb)
+ if (e_status_row_line() || !top || !top->fb)
   return;
  if (!e_status_cursor_text(now, sizeof now))
   now[0] = '\0';
@@ -658,9 +669,9 @@ int e_pr_uul(FARBE *fb)
  int i, rlim;
  const char *prj;
 
- if (e_status_held_line)
+ if (e_status_row_line())
  {
-  e_status_paint(fb, e_status_held_line);
+  e_status_paint(fb, e_status_row_line());
   e_status_bar_row_sync();
   return(0);
  }

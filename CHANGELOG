@@ -157,8 +157,10 @@ Bugs fixed in 1.6.x:
   ends a paste, so a slow line cannot turn the rest of a paste into commands.
   Now a key that begins with Esc (Esc itself, an arrow, an Alt key) ends the
   paste and does nothing else once the paste had been silent for a second
-  before that key; an Esc or an arrow in the middle of pasted text is part of
-  the paste.  After one second without a byte the status row says "Paste not
+  before that key, as the editor saw it (time it spent elsewhere is no
+  silence) and with nothing arriving behind the key in the same read; an Esc
+  or an arrow in the middle of pasted text, or in a paste that comes in slow
+  pieces, is part of the paste.  After one second without a byte the status row says "Paste not
   finished: Esc ends it" until bytes come again or the paste ends, and a line
   the row was keeping comes back.
 * Under sdb, Enter on a frame in the Stack window whose file name is wider
