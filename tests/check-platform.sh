@@ -715,6 +715,42 @@ else
 	[ -n "$PIN_BAD" ] || ROWS=$((ROWS + 1))
 fi
 
+# Row 17: some libc calls exist on Linux and not on every system the editor is built
+# on (posix_fallocate: OpenBSD and macOS; memfd_create: NetBSD, OpenBSD and macOS;
+# renameat2 has its own guard in we_fileop.c).  A file that calls one names the guard that
+# says the system has it in the same file, or the build of the systems without it
+# stops at an implicit declaration.  The table is the system's facts a Linux run
+# cannot see: a name added to it is found wherever it is called without its guard.
+# LIBC_SOME_LACK lines: call|systems that lack it|a pattern the file must hold.
+LIBC_SOME_LACK='posix_fallocate|OpenBSD, macOS|HAVE_POSIX_FALLOCATE
+memfd_create|NetBSD, OpenBSD, macOS|HAVE_MEMFD|we_platform\.h'
+libc_unguarded() { # file... : "file: call (lacking systems)" for each call without its guard
+	for lu_f in "$@"; do
+		printf '%s\n' "$LIBC_SOME_LACK" | while IFS='|' read -r lu_fn lu_sys lu_guard lu_more; do
+			[ -n "$lu_more" ] && lu_guard="$lu_guard|$lu_more"
+			grep -qE "(^|[^A-Za-z0-9_])${lu_fn}[[:space:]]*\(" "$lu_f" 2>/dev/null || continue
+			grep -qE "$lu_guard" "$lu_f" 2>/dev/null || echo "$lu_f: $lu_fn ($lu_sys have none)"
+		done
+	done
+}
+printf 'int f(int fd) { return posix_fallocate(fd, 0, 8); }\n' > "$WORK/libc-a.c"
+printf '#ifdef HAVE_POSIX_FALLOCATE\nint f(int fd) { return posix_fallocate(fd, 0, 8); }\n#endif\n' > "$WORK/libc-b.c"
+printf 'int f(void) { return my_posix_fallocate(1) + posix_fallocate_room; }\n' > "$WORK/libc-c.c"
+if [ -z "$(libc_unguarded "$WORK/libc-a.c")" ]; then
+	fail "row 17: a call to posix_fallocate with no guard is not named: the row is blind"
+elif [ -n "$(libc_unguarded "$WORK/libc-b.c" "$WORK/libc-c.c")" ]; then
+	fail "row 17: a guarded call or a longer name is named"
+else
+	LIBC_FILES=$(cd "$SRCDIR" && ls ./*.c ./*.h tools/*.c tools/*.h tests/*.c tests/*.h 2>/dev/null)
+	LIBC_HITS=$(cd "$SRCDIR" && libc_unguarded $LIBC_FILES)
+	if [ -n "$LIBC_HITS" ]; then
+		fail "a libc call that some system lacks has no guard in its file (configure checks it, the file tests the macro):"
+		echo "$LIBC_HITS"
+	else
+		ROWS=$((ROWS + 1))
+	fi
+fi
+
 # ROWS counts the rows that proved their claim; a SKIP line leaves its row
 # out.  The total is the "# Row N:" comments of this file, so it cannot drift.
 ROWS_TOTAL=$(grep -c '^# Row [0-9][0-9]*:' "$0")

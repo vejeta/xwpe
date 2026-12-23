@@ -362,6 +362,8 @@ AC_CHECK_MEMBERS([struct stat.st_birthtim, struct stat.st_birthtimespec],
                  [], [], [[#include <sys/types.h>
 #include <sys/stat.h>]])
 AC_CHECK_FUNCS([statx])
+# posix_fallocate: the room an in-place write reserves (OpenBSD's libc has none).
+AC_CHECK_FUNCS([posix_fallocate])
 AC_CHECK_DECLS([STATX_BTIME], [], [], [[#include <fcntl.h>
 #include <sys/types.h>
 #include <sys/stat.h>]])

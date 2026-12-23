@@ -5251,7 +5251,11 @@ static int write_aside_reserve(int fd, off_t have, size_t want)
 {
  static const char zeros[512];
  off_t at = have;
+#ifdef HAVE_POSIX_FALLOCATE
  int err = posix_fallocate(fd, 0, (off_t)want);
+#else
+ int err = EOPNOTSUPP;            /* no such call here: the zeros below take the room */
+#endif
 
  if (err == 0 || err == ENOSPC || err == EDQUOT || err == EFBIG)
   return(err);
