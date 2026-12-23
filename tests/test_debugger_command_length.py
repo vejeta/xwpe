@@ -44,7 +44,14 @@ DEEP_NAME = "d" * 200      # one level of a deep folder
 # command the editor used to cut at, so it is as deep as the system holds,
 # up to 3800 (see deep_folder.as_deep_as_allowed).
 DEEP_TOTAL = 3800
-BOX_TOTAL = 700            # a folder the question box can still show whole
+# A folder the question box can still show whole.  The box is 69 columns of
+# command on an 80x30 screen and, with the plan's three lines, 12 rows of it
+# (about 816 characters).  The command jdb is started with is the folder's
+# path once and 121 more characters, whatever the base the run has, so a
+# folder of 700 bytes (821 characters) was one row over and lost Run it.  500
+# bytes (621 characters, 10 rows) leaves two rows of room and is still far
+# over the 255 the editor used to cut at.
+BOX_TOTAL = 500
 
 # A program that writes the folder it runs in.
 CWD_C = ('#include <stdio.h>\n#include <unistd.h>\n'
@@ -215,8 +222,8 @@ def test_gdb_history_is_moved_for_a_very_deep_folder(tmp_path):
 # @scenario SC-debug-123
 @needs_jdb
 def test_jdb_run_it_is_offered_for_a_deep_folder(tmp_path):
-    """A jdb.ini in a folder of 700 bytes (the longest the question box shows
-    whole): the editor's read command was longer than 255 and Run it was not
+    """A jdb.ini in a folder of BOX_TOTAL bytes (a long one that the question
+    box still shows whole): the editor's read command was longer than 255 and Run it was not
     offered.  It is now, and the breakpoint the file names takes."""
     deep_folder.held(tmp_path, BOX_TOTAL)
     ws = _deep_folder(tmp_path, BOX_TOTAL)
