@@ -195,6 +195,22 @@ def test_a_copy_through_a_wrapped_line_keeps_the_breakpoint_of_the_line_it_lands
 
 
 # @scenario SC-edit-model-26
+def test_a_move_of_the_first_line_leaves_the_line_that_becomes_first_its_breakpoint(tmp_path):
+    """Max. Columns 10, a line of 15 letters (two rows), "line b", "line c", "tail",
+    a breakpoint on each line: the first line is moved to the start of "tail".
+    "line b" is now the first row of the file, and it keeps its breakpoint."""
+    rc = "[General]\nMaxColumn : 10\nTab : 8\n"
+    text = "A" * 15 + "\nline b\nline c\ntail\n"
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc=rc) as s:
+        _send(s, "file_start", "toggle_breakpoint", "down", "down", "toggle_breakpoint")
+        _send(s, "down", "toggle_breakpoint", "down", "toggle_breakpoint")
+        assert sorted(s.last.win.brp) == [0, 2, 3, 4], s.last.win.brp
+        _send(s, "file_start", "block_begin", "down", "down", "block_end", "down", "down", "block_move")
+        assert [r[1] for r in s.last.win.lines[:2]] == [b"line b", b"line c"]
+        assert sorted(s.last.win.brp) == [0, 1, 2, 4], "the margin after the move: %s" % sorted(s.last.win.brp)
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("act", ["edit_cut", "block_delete"])
 def test_a_cut_through_a_wrapped_line_keeps_the_breakpoints_of_the_lines_below(tmp_path, act):
     """Max. Columns 20, "line b", a line of 50 letters (three rows), "line b",

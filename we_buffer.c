@@ -4288,6 +4288,24 @@ static int buffer_txn_view_from(WpeBufferTxn *t, BUFFER *b, int i, const WpeBuff
 static int buffer_view_depth;
 
 static int buffer_txn_view(WpeBufferTxn *t, BUFFER *b, int y, const STRING **line,
+                           int *has_row);
+
+/* Whether row @y of @b begins a line in what the items of @t so far leave:
+   the first row always does, any other when the row above ends its line. */
+static int buffer_txn_row_begins_line(WpeBufferTxn *t, BUFFER *b, int y)
+{
+ const STRING *above;
+ int has, r;
+
+ if (y <= 0)
+  return(1);
+ buffer_view_depth++;
+ r = buffer_txn_view(t, b, y - 1, &above, &has);
+ buffer_view_depth--;
+ return(r == E_BUFFER_OK && buffer_row_ends_line(above));
+}
+
+static int buffer_txn_view(WpeBufferTxn *t, BUFFER *b, int y, const STRING **line,
                            int *has_row)
 {
  WpeBufferTxnBuffer *e = buffer_txn_entry(t, b);
@@ -4397,8 +4415,9 @@ static int buffer_txn_view_from(WpeBufferTxn *t, BUFFER *b, int i, const WpeBuff
 {
  const STRING *found = NULL;
  WpeBufferTxnSplice *sp;
- int rel, row = 0, *brp, dropped = 0, kept = 0;
+ int rel, row = 0, *brp, dropped = 0, kept = 0, below = 0;
  int stake = buffer_txn_breakpoints_at_stake(buffer_txn_entry(t, b), b);
+ int y_now = y, adjacent = 0, above_ends = -1;
 
  sp = NULL;
  for (; i >= 0; i = sp->prev)
@@ -4421,7 +4440,11 @@ static int buffer_txn_view_from(WpeBufferTxn *t, BUFFER *b, int i, const WpeBuff
    {
     dropped = 1;           /* the row below the item stops being a line */
     kept = row;
+    below = 1;
+    if (!adjacent && !sp->m.need_canon && buffer_txn_item_lines(sp) > 0)    /* the last row of the item is the row above */
+     above_ends = buffer_row_ends_line(buffer_txn_item_line(sp, buffer_txn_item_lines(sp) - 1));
    }
+   adjacent = 1;           /* an item that is not the newest of the walk may rewrite the row above */
    y += sp->n_del - buffer_txn_item_lines(sp);
    continue;
   }
@@ -4457,6 +4480,9 @@ static int buffer_txn_view_from(WpeBufferTxn *t, BUFFER *b, int i, const WpeBuff
  if (brp != NULL && brp_has(brp, y))
   row = 1;
  *line = found;
+ if (below && kept != row && buffer_view_depth == 0 &&
+     (above_ends >= 0 ? above_ends : buffer_txn_row_begins_line(t, b, y_now)))
+  dropped = 0;            /* the row below is a line again in what the change leaves */
  *has_row = dropped ? kept : row;
  return(E_BUFFER_OK);
 }
@@ -5564,7 +5590,9 @@ static void buffer_txn_commit_one(WpeBufferTxn *t, WpeBufferTxnSplice *sp)
 /* The row below item @i's span, which the item's commit took the breakpoint
    off because it stood behind a soft row for the moment, begins a line again
    once the items after it have made their splices: its breakpoint is given
-   back, and the record no longer names it.  Whether a row begins a line is a
+   back.  The record keeps naming it, so Ctrl-U puts it where it stood (a
+   breakpoint the user takes off between the step and its Ctrl-U comes back
+   with it: the step's margin is not yet part of the record).  Whether a row begins a line is a
    question for the rows the whole change leaves, not for the half of it that
    is made so far, and within a change a splice only moves breakpoints. */
 static void buffer_txn_below_given_back(WpeBufferTxn *t, int i)
@@ -5591,8 +5619,9 @@ static void buffer_txn_below_given_back(WpeBufferTxn *t, int i)
   else if (r >= later->y + (later->n_del < later->n_ins ? later->n_del : later->n_ins))
    return;                     /* a later item took that row out; one it only changed stays */
  }
- if (r <= 0 || r >= b->mxlines || !buffer_row_ends_line(&b->bf[r - 1]) || brp_has(brp, r))
-  return;
+ if (r < 0 || r >= b->mxlines || (r > 0 && !buffer_row_ends_line(&b->bf[r - 1])) ||
+     brp_has(brp, r))
+  return;                      /* row 0 always begins a line */
  brp[++brp[0]] = r;           /* the record keeps naming it: Ctrl-U puts it on the row it stood on */
  if (buffer_keeps_history(b))
   wpe_buffer_lines_moved(b, r, 1, 1, 0, NULL, 0, &r, 1);
