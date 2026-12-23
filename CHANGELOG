@@ -2337,6 +2337,15 @@ Changes
   A Save says "Save, 3 s" while it writes and is never cut, so Esc cannot
   leave half a file; the keys typed meanwhile are kept, in order.
 
+* Esc or Ctrl-C stops a File Manager copy, move or removal, also inside one
+  big file. A stopped copy of a file removes only the temporary file it made:
+  the destination and the source are as they were, and the line says what was
+  done and what was not ("Stopped: 3 of 50 entries were copied."). Keys typed
+  while the operation ran are not used, and the line says how many ("2 keys
+  typed during the copy were not used."); a copy too short to show its row
+  keeps them, in order, as before. Dropping them is on purpose: a key
+  replayed into a list you have not seen could act on a file.
+
 * With the network open, the address names are forwarded to is read only from a
   resolver file no command could have written.  When /etc/resolv.conf is a link
   that leads to, or through, the workspace, a folder you granted or any place

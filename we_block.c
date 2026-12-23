@@ -3264,6 +3264,15 @@ static void e_change_all_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  e_search_note_refusal(p->refusal, sizeof p->refusal);
 }
 
+/** e_change_all_say_stopped - Say the user stopped Change All, and the keys dropped. */
+static void e_change_all_say_stopped(FENSTER *f)
+{
+ char said[E_SAY_STOPPED_ROOM];
+
+ e_work_stopped_line(said, sizeof said, E_CHANGE_ALL_STOPPED, E_CHANGE_ALL_WHAT);
+ e_status_say_until_key(f, said);
+}
+
 /**
  * e_change_all_whole - Change All without a prompt, as one change: every
  * occurrence in the scope is replaced, or, when memory runs out, none is.
@@ -3304,7 +3313,7 @@ static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r,
   if (made == E_BUFFER_NOMEM)
    e_status_keep_nomem(E_CHANGE_ALL_WHAT);
   if (made == E_BUFFER_STOPPED)
-   e_status_say_until_key(f, E_CHANGE_ALL_STOPPED);
+   e_change_all_say_stopped(f);
   return;
  }
  r->found = p.found;

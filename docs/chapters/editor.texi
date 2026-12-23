@@ -748,7 +748,7 @@ Remove option says); a folder goes whole.  It acts at once, and asks only
 where the option says so; the status row names what was removed
 (@samp{a.txt moved to the wastebasket}, @samp{a.txt deleted}).
 @item @kbd{Alt-L} @tab Link @tab Create a hard or symbolic link; a folder becomes a folder of links.
-@item @kbd{Alt-O} @tab Copy @tab Copy a file or a folder, whole and with its permissions, links in it kept as links; a file copied onto the name of a folder goes inside the folder.  Ctrl-C stops a folder copy and says how far it got.  A permission bit the system does not let you keep is left off the copy and named on the status row.
+@item @kbd{Alt-O} @tab Copy @tab Copy a file or a folder, whole and with its permissions, links in it kept as links; a file copied onto the name of a folder goes inside the folder.  @kbd{Esc} or @kbd{Ctrl-C} stops a copy, a move or a removal: a folder says how far it got (@samp{Stopped: 3 of 50 entries were copied.}), and a big file copied between two blocks leaves no destination and no half file, the source as it was (@samp{Stopped: a.txt was not copied, and nothing of it is left behind.}).  Keys typed while the operation ran are not used, and the line says how many; a copy too short to show its row keeps them in order.  A permission bit the system does not let you keep is left off the copy and named on the status row.
 @item @kbd{Alt-K} @tab Make Dir @tab Create a new directory.
 @item @kbd{Alt-A} @tab Attributes @tab Change file permissions; the setuid, setgid and sticky bits the dialog does not show are kept when the system allows it, and named on the status row when it does not.
 @item @kbd{Alt-S} @tab Save @tab Save with the name in the Name field.

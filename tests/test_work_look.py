@@ -106,6 +106,8 @@ def test_keys_typed_before_the_esc_are_dropped_and_counted(tmp_path):
         release_fifo_hold(fifo)
         assert wait_trace(s, trace, END_STOPPED + " asks="), gui_owner.trace_text(trace)
         assert "dropped=3" in gui_owner.trace_text(trace), gui_owner.trace_text(trace)
+        assert "keys typed during the Undo were not used." in "\n".join(s.display()), \
+            "the dropped keys are told, once:\n" + "\n".join(s.display())
         s.key("d")                                  # typed after the stop: it arrives
         s.save()
         text = s.text()

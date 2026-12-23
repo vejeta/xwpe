@@ -1123,6 +1123,8 @@ static WpeTypedKey *paint_kept;
 static int          paint_kept_cap;
 static int          paint_kept_head;
 static int          paint_kept_n;
+/* How many of the kept keys were typed before the work that runs began. */
+static int          paint_ahead_n;
 /* A resize was taken while the keys were kept: it is the first thing given back. */
 static int          paint_kept_resize;
 /* Holds made and not released; the keys are readable only at zero. */
@@ -1212,6 +1214,8 @@ static int paint_kept_pop(WpeTypedKey *out)
  *out = paint_kept[paint_kept_head];
  paint_kept_head++;
  paint_kept_n--;
+ if (paint_ahead_n > 0)
+  paint_ahead_n--;
  if (paint_kept_n == 0)
   paint_kept_head = 0;
  return 1;
@@ -1474,6 +1478,7 @@ static int paint_keys_drop_released(int *pasted)
    *pasted = 1;
   paint_key_dropped(&k);
  }
+ paint_ahead_n = 0;
  if (paint_desk.paste_back)
   paint_desk.paste_back(WPE_PASTE_BACK_DECODER);
  return dropped;
@@ -1543,6 +1548,7 @@ int wpe_paint_keys_take_ahead(void)
   return 0;
  paint_ctrl_c_seen = 0;
  esc = paint_keys_take_all(paint_desk.typed_take, 0, &dropped);
+ paint_ahead_n = paint_kept_n;       /* what the work must hand back, whatever it does */
  return esc | (paint_ctrl_c_seen ? WPE_AHEAD_CTRL_C : 0);
 }
 
@@ -1571,6 +1577,31 @@ int wpe_paint_keys_look(int esc_stops, int *dropped)
 }
 
 /**
+ * paint_keys_drop_typed_during - Drop the kept keys a work's user typed during it.
+ *
+ * The keys typed before the work began stay: they are the next reader's, as
+ * they were.  A paste's end among those that go still runs.
+ * Return: how many presses went.
+ */
+static int paint_keys_drop_typed_during(void)
+{
+ WpeTypedKey *q = paint_kept + paint_kept_head;
+ int i, dropped = 0, keep = paint_ahead_n < paint_kept_n ? paint_ahead_n : paint_kept_n;
+
+ for (i = keep; i < paint_kept_n; i++)
+ {
+  if (q[i].paste_end && paint_desk.paste_back)
+   paint_desk.paste_back(WPE_PASTE_BACK_END);
+  else if (!q[i].paste_end)
+   dropped++;
+ }
+ paint_kept_n = keep;
+ if (keep == 0)
+  paint_kept_head = 0;
+ return dropped;
+}
+
+/**
  * wpe_paint_keys_hand_back - A work that was stopped ends: the Esc that stopped
  * it is used up with every other Esc typed meanwhile.
  *
@@ -1582,13 +1613,13 @@ int wpe_paint_keys_look(int esc_stops, int *dropped)
 int wpe_paint_keys_hand_back(int drop_all)
 {
  WpeTypedKey *q;
- int i, kept = 0, dropped = 0, pasted = 0;
+ int i, kept = 0, dropped = 0;
 
  if (!paint_desk_known || !paint_desk.typed_take)
   return 0;
  paint_keys_take_all(paint_desk.typed_take, 0, &dropped);
  if (drop_all)
-  return paint_keys_drop_released(&pasted);   /* a replayed key could act on a list the user has not seen */
+  return paint_keys_drop_typed_during();     /* a replayed key could act on a list the user has not seen */
  q = paint_kept + paint_kept_head;
  for (i = 0; i < paint_kept_n; i++)
  {

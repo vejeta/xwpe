@@ -53,6 +53,20 @@ def test_a_copy_stopped_inside_a_big_file_leaves_no_file_of_its_own(tmp_path):
             assert fh.read() == BIG, "the source is as it was"
 
 
+def test_keys_typed_ahead_of_a_short_copy_are_handed_back(tmp_path):
+    """Two copies typed without a pause: the first takes no time, so nothing is
+    dropped, and the second is made as well."""
+    wd = str(tmp_path)
+    _seed(wd, DEFAULT, {"src.txt": "SOURCE\n"})
+    with WpeSession(wd, "int main;\n") as s:
+        _open_files_panel(s)
+        _typed(s, "src.txt")
+        s.burst(ALT_O, "one.txt", CR, ALT_O, "two.txt", CR, delay=1.5)
+        assert os.path.exists(os.path.join(wd, "one.txt")), "the first copy"
+        assert os.path.exists(os.path.join(wd, "two.txt")), "the second copy, typed ahead"
+        assert "werenotused" not in _squash(s), "nothing was dropped, so nothing is said"
+
+
 def test_a_copy_of_a_big_file_asks_between_its_blocks(tmp_path):
     wd = str(tmp_path)
     fifo, trace, env = _held(tmp_path)

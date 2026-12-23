@@ -35,7 +35,8 @@ def test_a_stop_in_the_middle_of_a_long_step_puts_the_step_back_whole(tmp_path):
         s.key("ZZ")
         s.key("\033p")                              # no prompt per replacement
         s.key("\033a")                              # Change All
-        s.key(ENTER, delay=1.0)                     # the "Replaced" note
+        assert wait_trace(s, trace, "work end Change All"), gui_owner.trace_text(trace)
+        s.key(ENTER)                                # the "Replaced" note
         assert s.saved_text() == REPLACED
         s.key(CTRL_U)
         assert wait_trace(s, trace, HELD), gui_owner.trace_text(trace)

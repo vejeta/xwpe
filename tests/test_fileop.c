@@ -974,6 +974,69 @@ static void test_tree_move(void)
  clean();
 }
 
+/* The user stops a copy of one big file between two blocks. */
+static int copy_asks, copy_stop_at;
+static int copy_work_stop(void)
+{
+ copy_asks++;
+ return(copy_stop_at > 0 && copy_asks >= copy_stop_at);
+}
+
+/* A copy stopped inside a file leaves no destination and no temporary file,
+   and says so; a folder of folders only has an entry count and no false
+   "file" sentence. */
+static void test_a_stop_inside_a_file_and_a_folder_of_folders(void)
+{
+ WpeFileOpPolicy p;
+ WpeFileOpOutcome o;
+ char buf[1024];
+ static char big[64 * 1024];
+
+ make_dir();
+ chdir(dir);
+ memset(big, 'x', sizeof big - 1);
+ put("big.txt", big, 0644);
+ tree_policy(&p, WPE_REPLACE_ASK, WPE_REMOVE_NOW);
+ wpe_write_work_stop = copy_work_stop;
+ copy_asks = 0;
+ copy_stop_at = 2;
+ chk_int("stopped between blocks", wpe_fileop_copy("big.txt", "big.copy", &p, &o), -1);
+ chk_int("the step is the stop", o.step, WPE_FILEOP_STEP_STOPPED);
+ chk_absent("no destination", "big.copy");
+ chk_int("no temporary file", count_temp("."), 0);
+ chk_int("the source is still there", access("big.txt", F_OK), 0);
+ wpe_fileop_sentence(buf, sizeof buf, &o);
+ chk_str("it says what was not done", buf, "Stopped: big.txt was not copied, and nothing of it is left behind.");
+ copy_stop_at = 0;
+ wpe_write_work_stop = NULL;
+
+ make_other();                       /* the wastebasket on another file system: the old file is copied aside */
+ if (other[0]) {
+  setenv("HOME", other, 1);
+  put("old.txt", big, 0644);
+  tree_policy(&p, WPE_REPLACE_ALWAYS, WPE_REMOVE_WASTEBASKET);
+  wpe_write_work_stop = copy_work_stop;
+  copy_asks = 0;
+  copy_stop_at = 7;                  /* past the copy of the source, inside the copy of the old file */
+  chk_int("stopped while the old file is put aside", wpe_fileop_copy("big.txt", "old.txt", &p, &o), -1);
+  chk_int("it is the stop, not a moving aside error", o.step, WPE_FILEOP_STEP_STOPPED);
+  chk_int("no temporary file", count_temp("."), 0);
+  copy_stop_at = 0;
+  wpe_write_work_stop = NULL;
+  setenv("HOME", dir, 1);
+ }
+
+ mkdir("fonly", 0755);
+ mkdir("fonly/a", 0755);
+ mkdir("fonly/b", 0755);
+ tree_policy(&p, WPE_REPLACE_ASK, WPE_REMOVE_NOW);
+ progress_stop_at = 1;
+ chk_int("a folder of folders, stopped", wpe_fileop_copy_tree("fonly", "fcopy", &p, &o), -1);
+ wpe_fileop_sentence(buf, sizeof buf, &o);
+ chk_int("it is told as a folder's count, not as one file", strstr(buf, "entries were copied") != NULL, 1);
+ progress_stop_at = 0;
+}
+
 /* Ctrl-C between entries: the count is kept, nothing half is left. */
 static void test_tree_stop_and_depth(void)
 {
@@ -3005,6 +3068,7 @@ int main(void)
  test_tree_never_enters_a_link();
  test_tree_whole_and_permissions();
  test_tree_move();
+ test_a_stop_inside_a_file_and_a_folder_of_folders();
  test_tree_stop_and_depth();
  test_tree_remove_asks();
  test_same_file_by_link_and_folder_link();

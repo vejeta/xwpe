@@ -422,9 +422,24 @@ static void e_edit_drop_window(ECNT *cn, FENSTER *f)
  e_window_discard(f);
 }
 
+/* How the operation is named in the line of dropped keys, and on the row. */
+#define E_EDIT_WORK_WORDS   "open"
 /* What the bottom row says when the user stopped the reading of a file. */
 #define E_EDIT_STOPPED_FMT  "Open stopped: %s was not opened"
 #define E_EDIT_STOPPED_ROOM 512
+
+/**
+ * e_edit_stopped_line - The line for an open the user stopped: the file that
+ * was not opened and the keys that were dropped, once.
+ * @out, @n: where it goes; @name: the file.
+ */
+static void e_edit_stopped_line(char *out, size_t n, const char *name)
+{
+ char said[E_EDIT_STOPPED_ROOM];
+
+ WPE_FMT_SHOWN(said, E_EDIT_STOPPED_FMT, name);
+ e_work_stopped_line(out, n, said, E_EDIT_WORK_WORDS);
+}
 
 /**
  * e_edit_refuse_file - The file of a window being opened could not be read
@@ -438,7 +453,7 @@ static void e_edit_refuse_file(ECNT *cn, FENSTER *f, FILE *fp, int why)
  char line[E_EDIT_STOPPED_ROOM];
 
  if (why == E_BUFFER_STOPPED)
-  WPE_FMT_SHOWN(line, E_EDIT_STOPPED_FMT, e_window_file_name(f));
+  e_edit_stopped_line(line, sizeof line, e_window_file_name(f));
  fclose(fp);
  e_edit_drop_window(cn, f);
  if (why == E_BUFFER_STOPPED)
@@ -6640,6 +6655,7 @@ int e_make_rudo(FENSTER *f, int sw)
  SCHIRM *s;
  const char *action;
  WpeWork work;
+ char said[E_SAY_STOPPED_ROOM];
  int i, r;
 
  /* Undo and Redo act on the window the user is looking at, or say why not:
@@ -6661,7 +6677,8 @@ int e_make_rudo(FENSTER *f, int sw)
  e_work_end(&work);
  if (r == E_BUFFER_STOPPED)
  {
-  e_status_say_until_key(f, sw ? E_SAY_REDO_STOPPED : E_SAY_UNDO_STOPPED);
+  e_work_stopped_line(said, sizeof said, sw ? E_SAY_REDO_STOPPED : E_SAY_UNDO_STOPPED, action);
+  e_status_say_until_key(f, said);
   return(-1);
  }
  if (r == E_BUFFER_NOTHING)

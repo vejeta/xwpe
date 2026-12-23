@@ -772,6 +772,8 @@ static int fileop_stash_copy(FileJob *j, WasteSlot *w)
  fileop_job_begin(&c, WPE_FILEOP_COPY, j->dst, w->leaf, &inner, &oc);
  fileop_job_aim(&c, j->dirfd, j->name, w->fd, w->leaf);
  err = fileop_entry_copy(&c);
+ if (err != 0 && oc.status == WPE_FILEOP_FAILED && oc.step == WPE_FILEOP_STEP_STOPPED)
+  return(ECANCELED);                 /* the user stopped it: not an input or output error */
  if (err != 0)
   return(oc.err != 0 ? oc.err : EIO);
  j->stash_kept = c.kept;
@@ -860,6 +862,8 @@ static int fileop_job_place(FileJob *j, int fromfd, const char *from, int is_tem
    {
     if (is_temp)
      unlinkat(fromfd, from, 0);
+    if (err == ECANCELED)
+     return(fileop_fail(o, WPE_FILEOP_STEP_STOPPED, 0));
     return(fileop_fail(o, WPE_FILEOP_STEP_REPLACE, err));
    }
    stashed = 1;
@@ -1471,7 +1475,11 @@ static int fileop_remove_into_wastebasket(const char *path, WpeFileOpOutcome *o)
  move.remove = WPE_REMOVE_NOW;
  snprintf(o->dst, sizeof o->dst, "%s", slot);
  if (wpe_fileop_move(path, slot, &move, &inner) != 0)
+ {
+  if (inner.status == WPE_FILEOP_FAILED && inner.step == WPE_FILEOP_STEP_STOPPED)
+   return(fileop_fail(o, WPE_FILEOP_STEP_STOPPED, 0));   /* the user stopped it, whatever disk the wastebasket is on */
   return(fileop_fail(o, WPE_FILEOP_STEP_WASTEBASKET, inner.err));
+ }
  o->src_kept = 0;
  o->note = inner.note;
  return(0);
@@ -2426,6 +2434,7 @@ static int fileop_tree_conclude(FileTree *t, int rc, int kept)
  o->done = t->done;
  o->skipped = t->skipped;
  o->total = t->total;
+ o->tree = 1;
  o->note = t->note;
  if (rc != 0)
   return(-1);
@@ -2896,7 +2905,7 @@ static int fileop_sentence_text(char *out, size_t n, const WpeFileOpOutcome *o)
            fileop_past(o->kind), o->skipped);
  else if (o->status == WPE_FILEOP_DECLINED && o->step == WPE_FILEOP_STEP_EXISTS)
   snprintf(out, n, "%s exists; not overwritten.", o->dst);
- if (o->status == WPE_FILEOP_FAILED && o->step == WPE_FILEOP_STEP_STOPPED && o->total == 0)
+ if (o->status == WPE_FILEOP_FAILED && o->step == WPE_FILEOP_STEP_STOPPED && !o->tree)
  {
   snprintf(out, n, "Stopped: %s was not %s, and nothing of it is left behind.", o->src,
            fileop_past(o->kind));

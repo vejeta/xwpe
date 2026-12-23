@@ -28,14 +28,14 @@ static void chk(const char *what, long got, long want)
 static long now_ms = 100000;
 static int ahead_esc;          /* what the take at begin finds */
 static int look_script[16];    /* per look: 1 when an Esc is among the keys */
-static int look_at, looks, last_esc_stops, hand_backs, end_asked, trace_lines;
+static int look_at, looks, last_esc_stops, hand_backs, end_asked, trace_lines, look_dropped;
 
 int64_t wpe_clock_ms(void) { return now_ms; }
 int wpe_end_requested(void) { return end_asked; }
 int wpe_paint_keys_take_ahead(void) { return ahead_esc; }
 int wpe_paint_keys_look(int esc_stops, int *dropped)
 {
-	(void)dropped;
+	*dropped += look_dropped;
 	looks++;
 	last_esc_stops = esc_stops;
 	return look_at < 16 ? look_script[look_at++] : 0;
@@ -275,7 +275,13 @@ static void test_a_work_that_drops_keys_and_says_its_own_row(void)
 	e_work_stop();
 	chk("the owner paints no row for a work with its own", row_paints, 0);
 	chk("not stopped", e_work_end(&w), 0);
-	chk("every typed key is dropped all the same", hand_backs * 10 + last_drop_all, 11);
+	chk("every key typed during it is dropped all the same", hand_backs * 10 + last_drop_all, 11);
+
+	reset();
+	e_work_begin(&w, "Copy", WPE_WORK_DROPS_KEYS | WPE_WORK_OWN_ROW);
+	e_work_stop();
+	e_work_end(&w);
+	chk("a copy too short to show its row hands every key back", hand_backs, 0);
 
 	reset();
 	e_work_begin(&w, "Undo", 0);
@@ -337,6 +343,18 @@ static void test_the_dropped_keys_are_told_in_one_sentence(void)
 	e_work_begin(&w, "Copy", WPE_WORK_DROPS_KEYS);
 	e_work_end(&w);
 	chk("a work that dropped none says none", e_work_keys_dropped(), 0);
+	e_work_stopped_line(line, sizeof line, "Undo stopped.", "Undo");
+	chk("and its command adds nothing", strcmp(line, "Undo stopped."), 0);
+
+	reset();
+	look_script[0] = 1;
+	look_dropped = 3;                                 /* three keys were typed before the Esc */
+	e_work_begin(&w, "Undo", 0);
+	chk("stopped", e_work_stop(), 1);
+	e_work_end(&w);
+	look_dropped = 0;
+	e_work_stopped_line(line, sizeof line, "Undo stopped.", "Undo");
+	chk("in one sentence", strcmp(line, "Undo stopped. 3 keys typed during the Undo were not used."), 0);
 }
 
 static void test_the_end_request_stops_a_work(void)

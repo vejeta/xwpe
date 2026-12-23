@@ -601,7 +601,11 @@ int e_work_end(WpeWork *w)
  if (w->said && e_status_drop_held_line(w->row))
   wpe_paint_show(e_work_hints_back, NULL, WORK_HINTS_WHAT);   /* only the work's own line goes */
  e_work_last_dropped = e_work_dropped;
- if (w->flags & WPE_WORK_DROPS_KEYS)
+ /* Keys typed during a work that showed its row, or that was stopped, are dropped: a key
+    replayed into a list the user has not seen could remove a file.  A work too short to
+    show anything hands every key back in order, those typed before it and during it. */
+ if ((w->flags & WPE_WORK_DROPS_KEYS) &&
+     (e_work_stopped || e_work_clock() - w->begun_ms >= WORK_QUIET_MS))
  {
   late = wpe_paint_keys_hand_back(1);
   e_work_last_dropped += late;
@@ -630,6 +634,25 @@ void e_work_keys_dropped_line(char *out, size_t n, int count, const char *during
   wpe_fmt_shown(out, n, "1 key typed during the %s was not used.", during);
  else
   wpe_fmt_shown(out, n, "%d keys typed during the %s were not used.", count, during);
+}
+
+/**
+ * e_work_stopped_line - What a command says when its work was stopped: its own
+ * words, and the keys that were dropped, once.
+ * @out, @n: where it goes; @said: the command's sentence ("Undo stopped: the
+ * text is unchanged"); @during: the operation in words ("Undo").
+ */
+void e_work_stopped_line(char *out, size_t n, const char *said, const char *during)
+{
+ size_t used;
+
+ wpe_fmt_shown(out, n, "%s", said);
+ used = strlen(out);
+ if (e_work_last_dropped > 0 && used + 1 < n)
+ {
+  out[used++] = ' ';
+  e_work_keys_dropped_line(out + used, n - used, e_work_last_dropped, during);
+ }
 }
 
 /** e_work_open - Is a work open? */

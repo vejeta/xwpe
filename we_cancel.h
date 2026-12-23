@@ -122,6 +122,7 @@ int e_work_end(WpeWork *w);
 #define E_WORK_KEYS_LINE_MAX 160
 int e_work_keys_dropped(void);
 void e_work_keys_dropped_line(char *out, size_t n, int count, const char *during);
+void e_work_stopped_line(char *out, size_t n, const char *said, const char *during);
 /* Is a work open?  The terminal then notes a new size and lays it out later. */
 int e_work_open(void);
 /* The editor's end began: every work is closed and none looks again. */

@@ -738,6 +738,8 @@ void e_thumb_draw(int x, int y, int n, int sw, int frb, int iold, int inew);
 #define E_SAY_NO_REDO "No more Redo"
 #define E_SAY_UNDO_STOPPED "Undo stopped: the text is unchanged"
 #define E_SAY_REDO_STOPPED "Redo stopped: the text is unchanged"
+/* Room for a stopped line and the sentence that tells the keys it dropped. */
+#define E_SAY_STOPPED_ROOM 512
 #define E_SAY_NO_DEBUG_SESSION "No debug session"
 /* What the user is told when a command needs the program of a debug session
    and the session is still being compiled, so there is no program yet.  The
