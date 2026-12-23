@@ -10,6 +10,8 @@ review's commit with the user's pre-commit hook, and the edit hook.  The first r
 program reached by its real name.
 """
 import os
+import shutil
+import tempfile
 
 import pytest
 
@@ -117,7 +119,37 @@ def test_a_path_entry_below_proc_does_not_stop_every_command(tmp_path, proc):
 
 
 # @scenario SC-ai-contain-path-spelling-kernel
-@pytest.mark.parametrize("entry", ["/dev/fd", "/proc/self", "/proc/self/fd", "/dev/shm"])
+@pytest.mark.parametrize("through", ["direct", "link"])
+def test_a_program_in_dev_shm_is_found_on_the_path_as_in_any_other_folder(tmp_path, through):
+    """/dev/shm holds real folders of the user's own (shared memory as files): a PATH entry there, or a link to
+    one, is shown, unlike /dev/fd and the device nodes."""
+    if not os.access("/dev/shm", os.W_OK):
+        pytest.skip("this system has no writable /dev/shm")
+    folder = tempfile.mkdtemp(prefix="xwpe-path-row-", dir="/dev/shm")
+    try:
+        prog = os.path.join(folder, TOOL)
+        with open(prog, "w") as f:
+            f.write("#!/bin/sh\necho %s\n" % ANSWER)
+        os.chmod(prog, 0o755)
+        entry = folder
+        if through == "link":
+            beside = tmp_path.parent / (tmp_path.name + ".tools")
+            beside.mkdir()
+            entry = str(beside / "shm-link")
+            os.symlink(folder, entry)
+        out = tmp_path / "ran.txt"
+        env = _agent_env(tmp_path, "TOOL run_command (%s; echo rc=$?) > %s@@TURN@@DONE ran" % (TOOL, out),
+                         PATH=_path_with(entry))
+        with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+            _run_agent(s, "run it")
+            assert _wait_text(s, out, "rc="), _read(tmp_path / "ai.trace")[-600:]
+        assert ANSWER in _read(out) and "rc=0" in _read(out), _read(out)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+# @scenario SC-ai-contain-path-spelling-kernel
+@pytest.mark.parametrize("entry", ["/dev/fd", "/proc/self", "/proc/self/fd"])
 def test_a_path_entry_that_is_a_kernel_link_itself_does_not_stop_every_command(tmp_path, entry):
     """/dev/fd and /proc/self are links into the folders the sandbox mounts by itself: they are no folder to show,
     and the commands still run."""

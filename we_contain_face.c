@@ -20,6 +20,7 @@
 #include "we_fdloop.h"
 #include "we_fmt.h"
 #include "we_path.h"
+#include "we_testseam.h"
 
 #define FACE_SWAP_SEP       ':'     /* SRC:DST */
 #define FACE_READ_CHUNK     4096    /* bytes of the command's output relayed at once */
@@ -765,6 +766,18 @@ static int face_run(const WpeContainLane *lane, char **argv)
 }
 
 /**
+ * face_test_seams_start - Read the test variables once, as the editor does, so a row can hold a start at a point.
+ * Return: 0, or WPE_TEST_SEAMS_EXIT after the reason on stderr.
+ *
+ * What a test gets: the same seams of the owner (a place swapped for a link between the check and the start) in
+ * this program as in the editor.  Without the harness's guard nothing is read, so a stray variable changes nothing.
+ */
+static int face_test_seams_start(void)
+{
+ return wpe_test_seams_begin("xwpe-contain");
+}
+
+/**
  * wpe_face_main - xwpe-contain as a command: hold PROGRAM as a lane's shape says and run it.
  * @argc, @argv: main's.  Return: the exit number (see we_contain_face.h).
  */
@@ -774,6 +787,8 @@ int wpe_face_main(int argc, char **argv)
  char err[FACE_SAY_MAX];
  int first = 0, rc;
 
+ if (face_test_seams_start() != 0)
+  return WPE_FACE_EXIT_USAGE;
  rc = wpe_face_parse(&lane, argc, argv, &first, err, sizeof err);
  if (rc == WPE_FACE_HELP) {
   fputs(WPE_FACE_USAGE, stdout);

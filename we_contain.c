@@ -5119,11 +5119,15 @@ static void contain_fold_name(char *out, size_t size, const char *name)
  }
 }
 
+/* The one folder of /dev that holds the user's own files (shared memory as a file system). */
+#define CONTAIN_SHARED_MEMORY "/dev/shm/"
+
 /**
  * contain_spelling_in_kernel_place - Is @name below a folder the system makes by itself (/proc, /sys, /dev)?
  *
  * No link is laid there: the sandbox mounts those folders itself, and a name below one (a PATH entry like
- * /proc/self/root/usr/bin) is no spelling of a folder the user keeps.
+ * /proc/self/root/usr/bin) is no spelling of a folder the user keeps.  /dev/shm is the exception: it holds real
+ * folders and programs of the user's own, which are shown as any other.
  */
 static int contain_spelling_in_kernel_place(const char *name)
 {
@@ -5132,6 +5136,8 @@ static int contain_spelling_in_kernel_place(const char *name)
  size_t i;
 
  contain_fold_name(folded, sizeof folded, name);
+ if (strncmp(folded, CONTAIN_SHARED_MEMORY, strlen(CONTAIN_SHARED_MEMORY)) == 0)
+  return 0;                          /* /dev/shm holds real folders of the user's own: shown as any other */
  for (i = 0; i < sizeof places / sizeof places[0]; i++)
   if (strncmp(folded, places[i], strlen(places[i])) == 0)
    return 1;
@@ -8474,7 +8480,15 @@ static void contain_pin_refuse_many(WpeContainView *v)
  * link's target at the planned path.
  * Return: CONTAIN_PIN_OK, CONTAIN_PIN_CHANGED (the view carries the refusal) or CONTAIN_PIN_MEMORY.
  */
-static int contain_pin_one(WpeContainView *v, const char *path)
+static int contain_pin_one(WpeContainView *v, const char *path);
+
+/**
+ * contain_pin_as - Keep the identity of @from as the one the sandbox must show at @path.
+ * @v: the view; @path: the name the helper looks at inside the sandbox; @from: the host place whose identity
+ * that name must have there (the same as @path for a place bound at its own name).
+ * Return: as contain_pin_one.
+ */
+static int contain_pin_as(WpeContainView *v, const char *path, const char *from)
 {
  char entry[WPE_PATH_SIZE + 2 * WPE_FMT_DIGITS(unsigned long long) + 4];
  unsigned long long dev, ino;
@@ -8485,10 +8499,10 @@ static int contain_pin_one(WpeContainView *v, const char *path)
   contain_pin_refuse_many(v);
   return CONTAIN_PIN_CHANGED;
  }
- if (wpe_pin_id(path, &dev, &ino) != 0) {
+ if (wpe_pin_id(from, &dev, &ino) != 0) {
   if (errno == ENOMEM)
    return CONTAIN_PIN_MEMORY;
-  contain_pin_refuse(v, path);
+  contain_pin_refuse(v, from);
   return CONTAIN_PIN_CHANGED;
  }
  if (WPE_FMT_WHOLE(entry, "%llu:%llu:%s", dev, ino, path) != WPE_FMT_OK) {
@@ -8496,6 +8510,54 @@ static int contain_pin_one(WpeContainView *v, const char *path)
   return CONTAIN_PIN_CHANGED;
  }
  return wpe_contain_list_add(&v->pins, entry) == 0 ? CONTAIN_PIN_OK : CONTAIN_PIN_MEMORY;
+}
+
+/** contain_pin_one - See above: a place that is shown at its own name. */
+static int contain_pin_one(WpeContainView *v, const char *path)
+{
+ return contain_pin_as(v, path, path);
+}
+
+/**
+ * contain_pin_swaps - Pin each swapped folder: its source's identity is the one its target must show.
+ * @v: the view.  Return: as contain_pin_one, the first that is not OK.
+ *
+ * What the user gets: a source that is swapped for a link between the check and the start refuses the start,
+ * as a --rw folder does, so what was judged is what is shown.
+ */
+static int contain_pin_swaps(WpeContainView *v)
+{
+ size_t i;
+ int rc = CONTAIN_PIN_OK;
+
+ for (i = 0; i < v->swap_src.n && i < v->swap_dst.n && rc == CONTAIN_PIN_OK; i++)
+  rc = contain_pin_as(v, v->swap_dst.v[i], v->swap_src.v[i]);
+ return rc;
+}
+
+/**
+ * contain_pin_sinks - Pin each discarded file: it is the file that was judged now, and it shows the null device.
+ * @v: the view.  Return: as contain_pin_one, the first that is not OK.
+ *
+ * The identity the helper must find at the file's name is the null device's; the file itself must be, here and
+ * now, the plain file that was judged (no link): a link there would take the bind to its target.
+ */
+static int contain_pin_sinks(WpeContainView *v)
+{
+ unsigned long long dev, ino;
+ size_t i;
+ int rc = CONTAIN_PIN_OK;
+
+ for (i = 0; i < v->sinks.n && rc == CONTAIN_PIN_OK; i++) {
+  if (wpe_pin_id(v->sinks.v[i], &dev, &ino) != 0) {
+   if (errno == ENOMEM)
+    return CONTAIN_PIN_MEMORY;
+   contain_pin_refuse(v, v->sinks.v[i]);
+   return CONTAIN_PIN_CHANGED;
+  }
+  rc = contain_pin_as(v, v->sinks.v[i], CONTAIN_NULL_DEVICE);
+ }
+ return rc;
 }
 
 /** contain_pin_list - Pin each place of @l.  Return: as contain_pin_one, the first that is not OK. */
@@ -8619,6 +8681,10 @@ static int contain_view_pin(WpeContainView *v)
  contain_swap_seam(WPE_CONTAIN_SWAP_BEFORE_PIN, v->profile_name, v->scratch);
  for (i = 0; i < sizeof lists / sizeof *lists && rc == CONTAIN_PIN_OK; i++)
   rc = contain_pin_list(v, lists[i]);
+ if (rc == CONTAIN_PIN_OK)
+  rc = contain_pin_swaps(v);
+ if (rc == CONTAIN_PIN_OK)
+  rc = contain_pin_sinks(v);
  if (rc == CONTAIN_PIN_OK)
   rc = contain_pin_chains(v);
  if (rc == CONTAIN_PIN_OK && v->helper && v->helper[0])

@@ -2558,7 +2558,12 @@ Changes
 
 * A PATH entry that is /dev/fd or /proc/self itself (or /proc/self/fd) no
   longer stops every command: they lead into folders the sandbox mounts by
-  itself and are not shown as folders of your own.
+  itself and are not shown as folders of your own.  A real folder under
+  /dev/shm is shown as any other, and so is a link to one.
+
+* The folders a --swap shows and the files a --discard hides are checked
+  at the start as --rw folders are: one swapped for a link between the
+  check and the start refuses the start.
 
 * With the network open, the address names are forwarded to is read only from a
   resolver file no command could have written.  When /etc/resolv.conf is a link

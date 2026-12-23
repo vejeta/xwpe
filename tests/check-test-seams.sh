@@ -29,7 +29,8 @@
 #     a test file that builds its values with "%s:%d".  The two files of the
 #     owner's own rows do not count.
 #  4. wpe_test_crash_wanted is called from one function, e_t_test_crash_hook;
-#     wpe_test_seams_begin from one, e_test_seams_start; wpe_test_seams_begin_from
+#     wpe_test_seams_begin from one per program, e_test_seams_start (the editor)
+#     and face_test_seams_start (xwpe-contain); wpe_test_seams_begin_from
 #     from none outside the owner (test programs are not product sources).
 #  5. we_testseam.c does not call atoi, atol, atoll or sscanf, calls strtol
 #     only with an end pointer, and calls getenv only inside
@@ -161,7 +162,7 @@ scan() {
         id = parts[k]
         if (!in_owner()) {
           if (id == "wpe_test_crash_wanted" && curfn != "e_t_test_crash_hook") note("r4", curfn, id)
-          if (id == "wpe_test_seams_begin" && curfn != "e_test_seams_start") note("r4", curfn, id)
+          if (id == "wpe_test_seams_begin" && curfn != "e_test_seams_start" && curfn != "face_test_seams_start") note("r4", curfn, id)
           if (id == "wpe_test_seams_begin_from") note("r4", curfn, id)
         } else if (base == "we_testseam.c") {
           if (id == "atoi" || id == "atol" || id == "atoll" || id == "sscanf") note("r5", curfn, id)
@@ -455,6 +456,14 @@ canary we_main.c 'static int e_test_seams_start(const char *p)
 {
  return wpe_test_seams_begin(p);
 }' none || blind=1
+canary we_contain_face.c 'static int face_test_seams_start(void)
+{
+ return wpe_test_seams_begin("xwpe-contain");
+}' none || blind=1
+canary we_contain_face.c 'int wpe_face_main(void)
+{
+ return wpe_test_seams_begin("xwpe-contain");
+}' 'r4 wpe_face_main' || blind=1
 canary we_testseam.c 'int wpe_test_seams_begin(const char *p)
 {
  return use(getenv("XWPE_TEST_SEAMS"), getenv("XWPE_TEST_FAULT"));

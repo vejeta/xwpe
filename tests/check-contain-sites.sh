@@ -242,15 +242,17 @@ scan_bind_names() {
     }
     {
       stmt = $0; sub(/^[^:]*:[0-9]+:/, "", stmt)
-      if (stmt ~ /^(static|int|void)[^;]*\(/ && stmt !~ /[;}][[:space:]]*$/) next
+      if (stmt ~ /^(static|int|void)[^;]*\(/ && stmt !~ /[;}][[:space:]]*$/) { fn = stmt; next }
       rest = stmt
+      # a swap shows a folder at a second name: its one bind is contain_swap_bind, called by the two swap functions only
+      swap_body = fn ~ /(^|[^A-Za-z0-9_])contain_swap_bind[[:space:]]*\(/
       while (match(rest, /contain_vec_add3[[:space:]]*\(/)) {
         after = substr(rest, RSTART + RLENGTH)
         n = call_args(after, arg)
-        # a swap shows a folder at a second name, and contain_swap_bind lays that bind (its parameters are named so)
-        if (!(arg[2] == "CONTAIN_BW_SYMLINK" || arg[3] == "CONTAIN_NULL_DEVICE" || (arg[2] == "CONTAIN_BW_RO" && arg[3] == "v->dns.file") || (arg[2] == "opt" && arg[3] == "src" && arg[4] == "dst")) && arg[3] != arg[4]) { print $0; break }
+        if (!(arg[2] == "CONTAIN_BW_SYMLINK" || arg[3] == "CONTAIN_NULL_DEVICE" || (arg[2] == "CONTAIN_BW_RO" && arg[3] == "v->dns.file") || (swap_body && arg[2] == "opt" && arg[3] == "src" && arg[4] == "dst")) && arg[3] != arg[4]) { print $0; break }
         rest = after
       }
+      if (stmt ~ /(^|[^A-Za-z0-9_])contain_swap_bind[[:space:]]*\(/ && fn !~ /(^|[^A-Za-z0-9_])contain_argv_swap(_masks)?[[:space:]]*\(/) print $0
       if (stmt ~ /contain_vec_add2?[[:space:]]*\([^,]*,[[:space:]]*CONTAIN_BW_(BIND|RO)[[:space:]]*[,)]/) print $0
     }'
 }
@@ -1127,6 +1129,23 @@ selftest_pin_rules() {
   printf 'static int contain_vec_add3(ContainVec *a, const char *opt, const char *x, const char *y) { return 0; }\n' > "$td/c.c"
   if [ -n "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
     echo "check-contain-sites: the bind-name scan names the one-line definition of contain_vec_add3" >&2
+    nbad=1
+  fi
+  # 13b: the three names of a swap's bind are allowed only inside contain_swap_bind, and it is called only by
+  # the two swap functions.
+  printf 'static int contain_argv_places(ContainVec *a, const char *opt, const char *src, const char *dst)\n{\n return contain_vec_add3(a, opt, src, dst);\n}\n' > "$td/c.c"
+  if [ -z "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
+    echo "check-contain-sites: the bind-name scan lets the swap's names through outside contain_swap_bind (blind)" >&2
+    nbad=1
+  fi
+  printf 'static int contain_argv_places(ContainVec *a)\n{\n return contain_swap_bind(a, CONTAIN_BW_BIND, x, y);\n}\n' > "$td/c.c"
+  if [ -z "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
+    echo "check-contain-sites: the bind-name scan lets contain_swap_bind be called outside the swap functions (blind)" >&2
+    nbad=1
+  fi
+  printf 'static int contain_swap_bind(ContainVec *a, const char *opt, const char *src, const char *dst)\n{\n return contain_vec_add3(a, opt, src, dst);\n}\nstatic int contain_argv_swap(ContainVec *a)\n{\n return contain_swap_bind(a, CONTAIN_BW_BIND, x, y);\n}\nstatic int contain_argv_swap_masks(ContainVec *a)\n{\n return contain_swap_bind(a, CONTAIN_BW_RO, x, y);\n}\n' > "$td/c.c"
+  if [ -n "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
+    echo "check-contain-sites: the bind-name scan names the swap's own bind and its two callers" >&2
     nbad=1
   fi
   # 66: an open without O_CLOEXEC in the pin's header, on one line and over two.

@@ -2401,6 +2401,14 @@ TEST_SEAMS_GUARD_VAR = "XWPE_TEST_SEAMS"
 TEST_SEAMS_GUARD_ON = "1"
 
 
+def contain_face_seams(extra):
+    """The variables a row gives xwpe-contain so that it honours a test seam (a place swapped for a link at an
+    exact point of the start): the harness's guard, and @extra.  The program reads them as the editor does."""
+    env = {TEST_SEAMS_GUARD_VAR: TEST_SEAMS_GUARD_ON}
+    env.update(extra)
+    return env
+
+
 def _apply_extra(env, extra_env):
     """The row's own variables last, never the terminal size ones.  A value
     of None removes the variable (a row that asks the first-run question)."""

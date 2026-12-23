@@ -27,6 +27,7 @@ import uuid
 
 import pytest
 
+import gui_owner
 import host_git
 from build_config import requires
 from contain_support import MARKER, PROBE_SRC, home_outside_emptied, probe_lines
@@ -354,6 +355,55 @@ def test_a_swapped_credential_place_says_so_as_a_listed_one_does(face, workspace
     swapped = face(["--workspace", str(workspace), "--swap", "%s:%s" % (credential, target), "--", "/bin/true"])
     assert "credentials are kept" in listed.stderr, listed.stderr
     assert swapped.stderr == listed.stderr, "the swap said %r, a listed place says %r" % (swapped.stderr, listed.stderr)
+
+
+SWAP_SEAM = "XWPE_AI_CONTAIN_SWAP"
+REPLACED = "was replaced while the command was being started"
+
+
+def swapped_for_a_link(tmp_path, point, place, target):
+    """The environment that makes the program swap @place for a link to @target at @point of the start, which is
+    the window a program that can write the folder above it would use."""
+    return gui_owner.contain_face_seams({SWAP_SEAM: "%s:%s:%s" % (point, place, target)})
+
+
+# @scenario SC-ai-contain-face-swap-pinned
+@needs("fact:namespaces")
+@pytest.mark.parametrize("point", ["before", "after"])
+@pytest.mark.parametrize("option", ["--rw", "--swap"])
+def test_a_place_swapped_for_a_link_before_the_start_refuses_it(face, workspace, tmp_path, point, option):
+    """What was judged is what is shown: --rw and --swap are held the same way."""
+    place = tmp_path / "judged"
+    place.mkdir()
+    (place / "note").write_text("JUDGED\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "note").write_text("OUTSIDE\n")
+    shown = place if option == "--rw" else workspace / "shown"
+    asked = str(place) if option == "--rw" else "%s:%s" % (place, shown)
+    ran = workspace / "ran"
+    done = face(["--workspace", str(workspace), option, asked, "--", "/bin/sh", "-c", "cat %s/note; touch %s" % (shown, ran)],
+                env=swapped_for_a_link(tmp_path, point, place, outside))
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert REPLACED in done.stderr, done.stderr
+    assert "OUTSIDE" not in done.stdout and not ran.exists(), "the command ran on the folder that was put in its place"
+
+
+# @scenario SC-ai-contain-face-swap-pinned
+@needs("fact:namespaces")
+@pytest.mark.parametrize("point", ["before", "after"])
+def test_a_discarded_file_swapped_for_a_link_before_the_start_refuses_it(face, workspace, tmp_path, point):
+    victim = tmp_path / "victim"
+    victim.write_text("KEPT\n")
+    sink = workspace / "sink.txt"
+    sink.write_text("sink\n")
+    ran = workspace / "ran"
+    done = face(["--workspace", str(workspace), "--discard", str(sink), "--", "/bin/sh", "-c", "touch %s" % ran],
+                env=swapped_for_a_link(tmp_path, point, sink, victim))
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert REPLACED in done.stderr, done.stderr
+    assert not ran.exists(), "the command ran with the null device bound over the file the link led to"
+    assert victim.read_text() == "KEPT\n"
 
 
 # @scenario SC-ai-contain-face-swap-closed
