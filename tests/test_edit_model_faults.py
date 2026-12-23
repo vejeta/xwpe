@@ -120,6 +120,39 @@ def test_a_refused_command_keeps_the_breakpoint_of_a_line_that_goes_on_a_row(
     assert refused >= 1, "%s never took an allocation the hook could refuse" % point
 
 
+@pytest.mark.parametrize("command", ["block_delete", "block_move"])
+def test_a_breakpoint_set_after_a_command_leaves_room_for_the_one_its_undo_gives_back(tmp_path, command):
+    """The breakpoint a block delete or move took off the line whose rest goes
+    on a wrapped row is given back by Ctrl-U even when another was set in
+    between and memory is refused at any allocation of the Undo: the Undo is
+    refused whole, or it is made with every breakpoint back."""
+    rc = "[General]\nMaxColumn : 40\nTab : 8\n"
+    finished = 0
+    for n in range(1, SWEEP_BOUND + 1):
+        folder = tmp_path / ("n%d" % n)
+        folder.mkdir()
+        env = {"XWPE_TEST_FAULT": "undo:%d" % n}
+        with EditSession(str(folder), WRAPPED, filename="t.c", xwperc=rc, env_extra=env) as s:
+            to_the_end = [("file_end", None)] if command == "block_move" else []
+            for name, arg in BREAKPOINT_SETUP + BLOCK_ON_TAIL + to_the_end:
+                _send(s, keymap.STYLE_OLD, name, arg)
+            before = sorted(s.last.win.brp)
+            _send(s, keymap.STYLE_OLD, command, None)
+            for name, arg in [("file_start", None), ("toggle_breakpoint", None)]:
+                _send(s, keymap.STYLE_OLD, name, arg)
+            with_new = sorted(s.last.win.brp)
+            got = _send(s, keymap.STYLE_OLD, "undo", None)
+            if model.STATUS_NOMEM in "\n".join(s.display()[-2:]):
+                assert sorted(got.brp) == with_new, "an Undo refused at allocation %d changed the margin" % n
+                continue
+            want = sorted(set(before) | {0})
+            assert sorted(got.brp) == want, \
+                "Undo at allocation %d gave the breakpoints %s, wanted %s" % (n, sorted(got.brp), want)
+            finished += 1
+            break
+    assert finished == 1
+
+
 @pytest.mark.parametrize("point", sorted(POINTS))
 def test_an_action_is_made_whole_or_not_at_all_at_every_allocation(tmp_path, point):
     style, rc, before_keys, (name, arg) = POINTS[point]

@@ -333,6 +333,7 @@ int    e_buffer_txn_move_lines(WpeBufferTxn *t, BUFFER *from, int y_from, int n,
 int    e_buffer_txn_delete_lines(WpeBufferTxn *t, BUFFER *b, int y, int n, WpeBufferStep step);
 int    e_buffer_txn_copy_lines(WpeBufferTxn *t, BUFFER *to, int y, BUFFER *src, int from,
                                int n, WpeBufferStep step);
+int    e_buffer_breakpoint_room(BUFFER *b, int n);
 int    e_buffer_txn_replay_lines(WpeBufferTxn *t, BUFFER *b, Undo *rec);
 int    e_buffer_txn_rewrite(WpeBufferTxn *t, BUFFER *b, int y, int n_del, BUFFER *shell,
                             int g_top, int g_bot, const int *brk, int nbrk);

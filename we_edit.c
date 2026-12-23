@@ -6538,6 +6538,8 @@ static int e_rudo_block_back(BUFFER *b, SCHIRM *s, Undo *rec)
  Undo *way_back = NULL;
  int r;
 
+ if (rec->nbrk > 0 && e_buffer_breakpoint_room(b, rec->nbrk) != E_BUFFER_OK)
+  return(E_BUFFER_NOMEM);     /* a breakpoint set since may have used the room kept for it */
  e_buffer_view_keep(b, &before);
  e_buffer_block_lend(b, bn);
  r = e_move_block_covered(rec->b.x, rec->b.y, bn, b, b->f, 'c', &way_back);
@@ -6623,6 +6625,8 @@ static int e_rudo_block_move_again(BUFFER *b, SCHIRM *s, Undo *rec)
 
  int moved, r;
 
+ if (rec->nbrk > 0 && e_buffer_breakpoint_room(b, rec->nbrk) != E_BUFFER_OK)
+  return(E_BUFFER_NOMEM);     /* a breakpoint set since may have used the room kept for it */
  e_buffer_cursor_set(b, rec->b.y, rec->b.x);
  e_buffer_block_set(b, &rec->a, &rec->e);
  moved = e_block_move_marked(b->f);

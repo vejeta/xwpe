@@ -6689,7 +6689,8 @@ int e_brk_schirm(FENSTER *f)
  int n;
 
  SCHIRM *s = e_window_screen(f);
- e_buffer_margin_resize(s, 1);
+ if (e_buffer_margin_resize(s, 1) == NULL)
+  return(-1);
  s->brp[0]=0;
  for(i=0;i<e_d_nbrpts;i++)
  {
@@ -6699,8 +6700,9 @@ int e_brk_schirm(FENSTER *f)
    if(n>s->brp[0]) 
    {
     /****  New break, not in schirm  ****/   
+    if (e_buffer_margin_resize(s, s->brp[0] + 2) == NULL)
+     return(-1);                 /* out of memory: the breakpoints read so far stand */
     (s->brp[0])++;
-    e_buffer_margin_resize(s, s->brp[0] + 1);
     s->brp[s->brp[0]] = e_d_ybrpts[i]-1;
    }
   }
@@ -7931,10 +7933,11 @@ static int e_d_brk_flip_row(FENSTER *f, SCHIRM *s, int row)
  }
  else
  {
+  if (e_buffer_margin_resize(s, s->brp[0] + 2) == NULL)
+   return(-1);                   /* no room for the row: nothing is toggled on */
   if (e_d_brk_toggle_on(f, row + 1) == -1)
    return(-1);
   (s->brp[0])++;
-  e_buffer_margin_resize(s, s->brp[0] + 1);
   s->brp[s->brp[0]] = row;
  }
  return(1);

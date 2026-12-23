@@ -5020,8 +5020,11 @@ int e_buffer_row_became_continuation(BUFFER *b, int y)
 #ifdef DEBUGGER
 int *e_buffer_margin_resize(SCHIRM *s, int ints)
 {
- int *tmp = realloc(s->brp, (size_t) ints * sizeof(int));
+ int *tmp;
 
+ if (s->brp != NULL && s->brp_room_for == s->brp && s->brp_room >= ints)
+  return(s->brp);                /* room kept for a command's Undo is never given back */
+ tmp = realloc(s->brp, (size_t) ints * sizeof(int));
  if (tmp == NULL)
   return(NULL);
  s->brp = tmp;
@@ -5064,6 +5067,18 @@ int e_buffer_breakpoint_take(BUFFER *b, int y)
    return(1);
   }
  return(0);
+}
+
+/**
+ * e_buffer_breakpoint_room - Keep room in the margin of @b for @n more
+ * breakpoints, before a command that is going to put some back: an Undo
+ * that cannot give a breakpoint back is refused whole, so it never loses
+ * one, whatever was set between the step and its Undo.
+ * Return: E_BUFFER_OK or E_BUFFER_NOMEM (the margin is as it was).
+ */
+int e_buffer_breakpoint_room(BUFFER *b, int n)
+{
+ return(buffer_brp_reserve(b, n));
 }
 
 /**
