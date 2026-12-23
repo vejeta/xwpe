@@ -1519,7 +1519,7 @@ static int e_mbt_level_get(EMbtLevels *lv, int level)
    lays out is the copy a long work owns, which has none of these. */
 typedef struct
 {
- FENSTER *f;                    /* the user's window: only its tab width is read */
+ int tabn;                      /* the tab width of the user's window */
  int sw, ndif;
  POINT sa, se, sb;              /* the block and the cursor */
 } EBeautyPlan;
@@ -1554,7 +1554,7 @@ static void e_mk_beauty_place(BUFFER *b, const EBeautyPlan *plan)
 static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 {
  EBeautyPlan *plan_ = plan;
- FENSTER *f = plan_->f;
+ int tabn = plan_->tabn;
  int sw = plan_->sw, ndif = plan_->ndif;
  int bg, nd, m, n, i, j, k, brk, cbrk = 0, nif = 0, nic = 0;
  int nstrct = 0, cmnd, cm_sv, cont, mx_seen;
@@ -1601,10 +1601,10 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
   {
    if (wpe_row_byte(b, i, j) == ' ') n++;
    else if (wpe_row_byte(b, i, j) == '\t')
-    n += f->ed->tabn - (n % f->ed->tabn);
+    n += tabn - (n % tabn);
   }
  }
- tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
+ tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : tabn, &m);
  for (k = 0; k < ndif; k++)
   bstr[k] = ' ';
  bstr[ndif] = '\0';
@@ -1630,10 +1630,10 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
       (cmnd == 2 && wpe_row_byte(b, i-1, k) == '\\'))
     {
      tstr = e_mbt_mk_sp(tstr, !cmnd ? n+b->cn->autoindent : b->cn->autoindent,
-       (sw & 4) ? 0 : f->ed->tabn, &m);
+       (sw & 4) ? 0 : tabn, &m);
      e_ins_nchar(b, s, tstr, 0, i, m);
      j = m;
-     tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
+     tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : tabn, &m);
     }
     else
     {
@@ -1656,7 +1656,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
    else if (wpe_row_byte(b, i, j) == '\'')
     e_mbt_str(b, &i, &j, '\'', &cmnd);
    else if (wpe_row_byte(b, i, j) == '/' && wpe_row_byte(b, i, j + 1) == '*')
-    e_mbt_cnd(b, &i, &j, n, (sw & 4) ? 0 : f->ed->tabn, &cmnd);
+    e_mbt_cnd(b, &i, &j, n, (sw & 4) ? 0 : tabn, &cmnd);
    else if (wpe_row_byte(b, i, j) == '/' && wpe_row_byte(b, i, j + 1) == '/')
    {
     e_mbt_line_end(b, &i, &j);
@@ -1677,7 +1677,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
     brk = ifvekb[nif];
     cbrk = ifvekr[nif];
     n = e_mbt_level_get(&nvek, brk);
-    tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
+    tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : tabn, &m);
     cmnd = 2;
    }
    else if (wpe_row_byte(b, i, j) == '#' && ispendif(wpe_row_text(b, i, 0)))
@@ -1704,7 +1704,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
      else if (wpe_row_byte(b, i, j) == '\'')
       e_mbt_str(b, &i, &j, '\'', &cmnd);
      else if (wpe_row_byte(b, i, j) == '/' && wpe_row_byte(b, i, j + 1) == '*')
-      e_mbt_cnd(b, &i, &j, n, (sw & 4) ? 0 : f->ed->tabn, &cmnd);
+      e_mbt_cnd(b, &i, &j, n, (sw & 4) ? 0 : tabn, &cmnd);
      else if (wpe_row_byte(b, i, j) == '/' && wpe_row_byte(b, i, j + 1) == '/')
      {
       e_mbt_line_end(b, &i, &j);
@@ -1745,12 +1745,12 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
      for(n = k = 0; k < j; k++)
      {
       if (wpe_row_byte(b, i, k) == '\t')
-       n += f->ed->tabn - (n % f->ed->tabn);
+       n += tabn - (n % tabn);
       else n++;
      }
     }
     n += ndif;
-    tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
+    tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : tabn, &m);
     e_mbt_level_set(&nvek, brk, n);
    }
    else if (wpe_row_byte(b, i, j) == '}')
@@ -1769,7 +1769,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
      return;                    /* what was laid out so far is the answer, as it always was */
     }
     n -= ndif;
-    tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
+    tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : tabn, &m);
     for (k = j - 1; k >= 0 && isspace(wpe_row_byte(b, i, k)); k--);
     if (k < 0 && wpe_row_is_continuation(b, i))
      ;   /* the row's head is the middle of a line */
@@ -1782,7 +1782,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
      {  e_ins_nchar(b, s, tstr, k+1, i, m);  j = k+m+2;  }
     }
     n = e_mbt_level_get(&nvek, brk);
-    tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
+    tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : tabn, &m);
    }
    else if (((j == 0 || !isalnum1(wpe_row_byte(b, i, j-1))) &&
      (iscase(wpe_row_text(b, i, j)) || isstatus(wpe_row_text(b, i, j)))) ||
@@ -1791,7 +1791,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
     if (vkcs[nic])
     {
      n = e_mbt_level_get(&nvek, vkcb[nic]+1);
-     tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
+     tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : tabn, &m);
      for (k = j - 1; k >= 0 && isspace(wpe_row_byte(b, i, k)); k--);
      if (k < 0 && wpe_row_is_continuation(b, i))
       ;   /* the row's head is the middle of a line */
@@ -1818,7 +1818,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
       for (n = k = 0; k < j; k++)
       {
        if (wpe_row_byte(b, i, k) == '\t')
-        n += f->ed->tabn - (n % f->ed->tabn);
+        n += tabn - (n % tabn);
        else
         n++;
       }
@@ -1829,7 +1829,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
     else
      j--;
     n += ndif;
-    tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : f->ed->tabn, &m);
+    tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : tabn, &m);
     e_mbt_level_set(&nvek, brk, n);
     cmnd = 3;
     nstrct = 0;
@@ -1883,7 +1883,7 @@ int e_mk_beauty(int sw, int ndif, FENSTER *f)
   return(0);
  b = e_window_text(f);
  s = e_window_screen(f);
- plan.f = f;  plan.sw = sw;  plan.ndif = ndif;
+ plan.tabn = f->ed->tabn;  plan.sw = sw;  plan.ndif = ndif;
  plan.sa = s->mark_begin;  plan.se = s->mark_end;  plan.sb = b->b;
  WpeMouseChangeShape(WpeWorkingShape);
  e_work_begin(&work, E_BEAUTIFY_WORK, 0);
