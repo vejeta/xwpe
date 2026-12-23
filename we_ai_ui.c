@@ -3614,6 +3614,8 @@ static char *ai_result_message(const char *text)
 
 /* What a search's result names as its place: it shows lines of many files. */
 #define AI_RESULT_GREP_FROM "the files that grep searched"
+/* What a kept result names as its place when the run no longer knows it. */
+#define AI_RESULT_EARLIER_FROM "an earlier result"
 
 /**
  * ai_result_from - Name where the next result's text comes from.
@@ -18364,7 +18366,7 @@ static char *ai_read_result_labelled(const char *arg)
 {
  long n = strtol(arg, NULL, AI_READ_DECIMAL);
  const char *origin = wpe_ai_spill_origin(n);
- if (origin[0]) wpe_ai_result_origin_set(origin);
+ wpe_ai_result_origin_set(origin[0] ? origin : AI_RESULT_EARLIER_FROM);
  return ai_read_result(arg);
 }
 

@@ -298,6 +298,12 @@ static void test_a_result_from_outside_is_labelled_once_and_read_as_a_result(voi
  check(wpe_ai_tool_result_opens(msg), "a labelled message is a tool result");
  check(strcmp(wpe_ai_tool_result_body(msg), "body\n") == 0, "its body starts past the label");
  check(!wpe_ai_tool_result_opens("TOOL RESULT is what I typed"), "a question that starts alike is not one");
+ wpe_ai_result_origin_set("command seq");
+ wpe_ai_result_origin_keep(7, 1);
+ wpe_ai_result_origin_set("command printf");
+ wpe_ai_result_origin_keep(7, 1);
+ check(strcmp(wpe_ai_result_origin_kept(7, 1), "command printf") == 0, "after Clear the same number has the newer place");
+ check(wpe_ai_result_origin_kept(7, 2)[0] == '\0', "a number never kept has none");
 }
 
 int main(void)

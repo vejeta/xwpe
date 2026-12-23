@@ -312,10 +312,19 @@ static size_t bg_kept_next;
 
 void wpe_ai_result_origin_keep(int id, long n)
 {
- bg_kept[bg_kept_next].id = id;
- bg_kept[bg_kept_next].n = n;
- snprintf(bg_kept[bg_kept_next].origin, sizeof bg_kept[bg_kept_next].origin, "%s", bg_result_origin);
- bg_kept_next = (bg_kept_next + 1) % BG_KEPT_ORIGINS;
+ size_t slot = bg_kept_next, i;
+ int same = 0;
+ for (i = 0; i < BG_KEPT_ORIGINS; i++)          /* Clear starts the numbers again under the same id: write over the old entry */
+  if (bg_kept[i].n == n && bg_kept[i].id == id) {
+   slot = i;
+   same = 1;
+   break;
+  }
+ bg_kept[slot].id = id;
+ bg_kept[slot].n = n;
+ snprintf(bg_kept[slot].origin, sizeof bg_kept[slot].origin, "%s", bg_result_origin);
+ if (!same)
+  bg_kept_next = (bg_kept_next + 1) % BG_KEPT_ORIGINS;
 }
 
 const char *wpe_ai_result_origin_kept(int id, long n)
