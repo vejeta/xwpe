@@ -628,6 +628,14 @@
   {"id": "SC-debug-163", "requirement": "What a start and a stop say to the user", "layer": "x11", "test": "tests/x11/test_bsp_launch.py::test_a_silent_build_server_is_asked_once_more_and_then_named", "status": "new", "needs": []},
   {"id": "SC-debug-163", "requirement": "What a start and a stop say to the user", "layer": "x11", "test": "tests/x11/test_bsp_launch.py::test_a_build_server_that_answers_the_second_ask_is_not_called_busy", "status": "new", "needs": []},
   {"id": "SC-debug-164", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_a_breakpoint_set_at_a_stop_under_gdb_adds_no_program_output", "status": "new", "needs": []},
-  {"id": "SC-debug-165", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_finish_in_a_threads_own_function_says_it_is_the_outermost", "status": "new", "needs": []}
+  {"id": "SC-debug-165", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_finish_in_a_threads_own_function_says_it_is_the_outermost", "status": "new", "needs": []},
+  {"id": "SC-debug-157", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugger_ends.py::test_quit_cancels_compile_for_debug", "status": "new", "needs": []},
+  {"id": "SC-debug-164", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_a_breakpoint_set_at_a_stop_under_gdb_adds_no_gdb_words_in_c", "status": "new", "needs": []},
+  {"id": "SC-debug-166", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_a_signal_in_a_library_under_a_rust_adapter_is_named_and_marked", "status": "new", "needs": []},
+  {"id": "SC-debug-166", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_a_panic_under_dlv_is_named_and_marked", "status": "new", "needs": []},
+  {"id": "SC-debug-167", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_an_adapter_program_that_ends_at_the_start_ends_at_the_first_step", "status": "new", "needs": []},
+  {"id": "SC-debug-167", "requirement": "What a start and a stop say to the user", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_an_adapter_program_that_ends_at_the_start_ends_at_the_first_finish", "status": "new", "needs": []},
+  {"id": "SC-debug-168", "requirement": "What a start and a stop say to the user", "layer": "c-unit", "test": "test_buffer_cols", "status": "new", "needs": []},
+  {"id": "SC-debug-169", "requirement": "What a start and a stop say to the user", "layer": "x11", "test": "tests/x11/test_debug_running_cursor.py::test_no_cursor_block_stands_in_the_watches_while_the_program_runs", "status": "new", "needs": ["gdb"]}
  ]
 }

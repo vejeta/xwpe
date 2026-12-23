@@ -7718,6 +7718,9 @@ def test_quit_while_run_builds_the_program_cancels_the_session(tmp_path, keys):
         assert _mark_line(w) is None and "No debug session" not in _screen(w), \
             "no session may start after Quit (mark on %s):\n%s" \
             % (_mark_line(w), _screen(w))
+        assert not _children(w, "gdb"), "a gdb is left after Quit"
+        assert _wait_for(w, lambda: not _children(w, "gcc"), STEP_TIMEOUT_S), \
+            "the compiler the build runs is left after Quit"
 
 
 # The file was replaced on disk while the window holds new text; Run saves
@@ -7783,6 +7786,25 @@ def test_a_breakpoint_set_at_a_stop_under_gdb_adds_no_program_output(tmp_path):
         # with the adapter's word: we_dap.c dap_output_event
         assert GDB_MARK_WORDS not in _screen(w), \
             "gdb's word for the mark is not program output:\n%s" % _screen(w)
+
+
+GDB_C_MARK_WORDS = ("Breakpoint 2 at", "Breakpoint 2,")
+
+
+# @scenario SC-debug-33
+def test_a_breakpoint_set_at_a_stop_under_gdb_adds_no_gdb_words_in_c(tmp_path):
+    """The same under gdb's own interface for C: a breakpoint set at a stop
+    puts none of gdb's sentences in Messages."""
+    _need("gcc", "gdb")
+    with _c_session(tmp_path) as w:
+        _start_c_session(w)
+        _go_to_line(w, C_BREAK_LINE + 1)
+        w.key(CTRL_G, "b", delay=0.5)
+        w._drain(NOTHING_MORE_S)
+        screen = _screen(w)
+        for words in GDB_C_MARK_WORDS:
+            assert words not in screen, \
+                "gdb's sentence %r is in Messages:\n%s" % (words, screen)
 
 
 # Run or a step with no breakpoint stops at the start of the user's code
@@ -10111,6 +10133,9 @@ def test_the_watches_and_stack_bars_name_pause_while_the_program_runs(tmp_path):
             assert WATCHES_OWN_BAR_WORD not in bar, \
                 "window %s names a key that is refused while the program " \
                 "runs:\n%s" % (number, _screen(w))
+            assert "^Brk Pause" in bar, \
+                "window %s does not name Pause while the program runs:\n%s" \
+                % (number, _screen(w))
         _source_window_on_top(w)
         w.key(CTRL_G, "i", delay=0.5)
         assert _wait_for(w, lambda: _mark_line(w) is not None, PAUSE_TIMEOUT_S), \

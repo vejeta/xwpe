@@ -238,7 +238,9 @@ static void free_rows_buffer(BUFFER *b)
 
 /* Line 1 is three rows, line 2 one, line 3 empty, line 4 two: the file's
    line of each row, and the first row of each line, both ways, and what
-   lies outside the text.  @scenario SC-debug-03 */
+   lies outside the text, and the table of every row's line, one entry per
+   row.  @scenario SC-debug-03
+   @scenario SC-debug-168 */
 static void chk_lines_and_rows(void)
 {
  static const char *const text[] = { "aaaa", "bbbb", "cc", "dd", "", "ee", "ff" };
