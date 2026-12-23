@@ -47,16 +47,22 @@ def _write(name, text=NEW_TEXT):
     return WRITE_REPLY % (name, text)
 
 
+def _unwrapped(rows):
+    """The Messages rows as one text per line of the window: a path longer than the window (a temporary folder
+    of a macOS runner is over 130 bytes) is cut over two rows, and a name cut in two is no name."""
+    return rows.replace("\n", "")
+
+
 def _diff_row(name, rows):
-    return re.search(DIFF_ROW % re.escape(name), rows)
+    return re.search(DIFF_ROW % re.escape(name), _unwrapped(rows))
 
 
 def _changed_row(name, rows):
-    return re.search(CHANGED_ROW % re.escape(name), rows)
+    return re.search(CHANGED_ROW % re.escape(name), _unwrapped(rows))
 
 
 def _rows_of(name, rows):
-    return len(re.findall(r"%s:\d+: %s\[AI\]" % (re.escape(name), MARKS), rows))
+    return len(re.findall(r"%s:\d+: %s\[AI\]" % (re.escape(name), MARKS), _unwrapped(rows)))
 
 
 def _git_in(ws, *args):

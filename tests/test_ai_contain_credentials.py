@@ -112,7 +112,7 @@ def test_a_run_command_still_has_what_a_build_needs(tmp_path):
     assert "HOME=" + str(tmp_path) in text, text
     # What a build needs is that the compiler and make are found and run, not
     # which folders PATH names: each answers `--version` with its own name.
-    assert "cc" in text.lower() and "GNU Make" in text, \
+    assert any(name in text.lower() for name in ("cc", "clang")) and "GNU Make" in text, \
         "the compiler or make did not run:\n" + text
     assert "TERM=dumb" in text, text
 
@@ -517,6 +517,10 @@ def _commit_env_of_review(tmp_path, sign_lines):
     gbin.mkdir()
     (gbin / "git").write_text(GIT_STUB % seen)
     (gbin / "git").chmod(0o755)
+    # A signing repository makes the real git of a system with no sandbox call gpg, and the row never
+    # needs a signature: a gpg that refuses is first on PATH, so the host's own is not reached.
+    (gbin / "gpg").write_text("#!/bin/sh\nexit 1\n")
+    (gbin / "gpg").chmod(0o755)
     _signing_repo(tmp_path, sign_lines)
     trace = tmp_path.parent / (tmp_path.name + ".trace")
     state = tmp_path.parent / (tmp_path.name + ".state")

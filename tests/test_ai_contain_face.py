@@ -742,7 +742,12 @@ def test_a_helper_alone_refuses_a_folder_that_holds_a_credential_place(face, wor
     done = face(["--workspace", str(workspace), option, str(home), "--", "/usr/bin/touch", str(ran)],
                 env={"XWPE_AI_CONTAIN_FORCE": "no-bwrap"})
     assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
-    assert option in done.stderr and str(home) in done.stderr and "bubblewrap" in done.stderr, done.stderr
+    # Where bubblewrap is the sandbox the refusal names the folder and the tool; macOS has no such sandbox at
+    # all and says that the lane is not held there, in words of its own.  Each system demands its own sentence.
+    if sys.platform == "darwin":
+        assert option in done.stderr and "not held here" in done.stderr, done.stderr
+    else:
+        assert option in done.stderr and str(home) in done.stderr and "bubblewrap" in done.stderr, done.stderr
     assert not ran.exists(), "the command ran without the folder the lane asked for"
 
 
