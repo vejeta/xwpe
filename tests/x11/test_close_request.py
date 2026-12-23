@@ -60,22 +60,26 @@ def test_a_second_close_leaves_the_question_the_one_that_takes_the_key(window_cl
     window_closer(xwpe)
     # The close and the Esc reach the editor in the order they were sent: a second box that the
     # close opened would take the Esc, and the screen would not be the one from before.
-    _give_up(xwpe, plain)
+    _give_up(xwpe, _plain_again(xwpe, plain), "the screen to be as it was before the question")
     assert xwpe.proc.poll() is None
 
 
-def _give_up(xwpe, plain):
-    """Press Esc until the question is given up and the screen is the one from before.
+def _give_up(xwpe, given_up, what):
+    """Press Esc until the question is given up, which @given_up (a test of the screen) says.
 
     A question the user did not ask for waits for a quiet second before a key answers it, and a
     key pressed meanwhile starts the second again.  So the row presses Esc, then waits with no key
     for longer than that second; an Esc the question dropped is followed by one it takes."""
     for _try in range(GIVE_UP_TRIES):
         xwpe.key("Escape", delay=0.0)
-        if owner_api.holds_within(lambda: changed_pixels(plain, xwpe.screenshot()) <= SAME_PIXELS,
-                                  "the screen to be as it was before the question", QUIET_WAIT_S):
+        if owner_api.holds_within(given_up, what, QUIET_WAIT_S):
             return
     raise AssertionError("the question was not given up by %d Esc" % GIVE_UP_TRIES)
+
+
+def _plain_again(xwpe, plain):
+    """The test of the screen that says it is the one from before the question."""
+    return lambda: changed_pixels(plain, xwpe.screenshot()) <= SAME_PIXELS
 
 
 # @scenario SC-editor-end-92
@@ -121,9 +125,8 @@ def test_letters_typed_after_a_close_request_do_not_answer_the_quit_question(win
     wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) > QUESTION_PIXELS,
              "the quit question to be on screen", ANSWER_S)
     asked = xwpe.screenshot()
-    xwpe.key("Escape")                      # the question is given up
-    wait_for(lambda: changed_pixels(asked, xwpe.screenshot()) > QUESTION_PIXELS,
-             "the question to go", ANSWER_S)
+    _give_up(xwpe, lambda: changed_pixels(asked, xwpe.screenshot()) > QUESTION_PIXELS,
+             "the question to go")
     assert _alive(xwpe), "the letters answered the quit question"
     assert open(xwpe.srcfile).read() == before, "the file was written"
 
