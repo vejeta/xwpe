@@ -34,7 +34,29 @@ static size_t init_count(struct json_object *v)
 	return 0;
 }
 
-/** init_first_name - The name of the first entry of an array field (a string, or an object's "name"), in @out. */
+/**
+ * init_shown - An engine's own text as the pane may show it: cut at INIT_NAME_SHOWN_MAX bytes without splitting a
+ * letter, control bytes (escapes, line ends) as "?", so a name cannot paint over the line or end it.
+ */
+static void init_shown(char *out, size_t n, const char *s)
+{
+	size_t i, len = 0, back;
+
+	if (n == 0)
+		return;
+	for (i = 0; s[i] && len < INIT_NAME_SHOWN_MAX && len + 1 < n; i++)
+		out[len++] = ((unsigned char)s[i] < 0x20 || (unsigned char)s[i] == 0x7f) ? '?' : s[i];
+	out[len] = '\0';
+	if (s[i] && ((unsigned char)s[i] & 0xC0) == 0x80) {        /* the cut fell inside a letter: drop its start */
+		back = len;
+		while (back > 0 && ((unsigned char)out[back - 1] & 0xC0) == 0x80)
+			back--;
+		if (back > 0)
+			out[back - 1] = '\0';
+	}
+}
+
+/** init_first_name -The name of the first entry of an array field (a string, or an object's "name"), in @out. */
 static void init_first_name(struct json_object *v, char *out, size_t n)
 {
 	struct json_object *e, *name;
@@ -49,7 +71,7 @@ static void init_first_name(struct json_object *v, char *out, size_t n)
 	else if (e && json_object_is_type(e, json_type_object) && json_object_object_get_ex(e, "name", &name)
 	         && json_object_is_type(name, json_type_string))
 		s = json_object_get_string(name);
-	(void)snprintf(out, n, "%.*s", INIT_NAME_SHOWN_MAX, s);
+	init_shown(out, n, s);
 }
 
 /** init_say - The sentence: what the engine started with, and what to do. */
@@ -114,20 +136,23 @@ static void init_refused_tool(struct json_object *tools, const char *const *refu
  */
 static int init_own_settings(struct json_object *o, char *why, size_t n)
 {
-	char what[96], name[INIT_NAME_SHOWN_MAX + 1];
+	char what[2 * INIT_NAME_SHOWN_MAX + 96], mname[INIT_NAME_SHOWN_MAX + 8] = "", pname[INIT_NAME_SHOWN_MAX + 8] = "";
+	char tmp[INIT_NAME_SHOWN_MAX + 1];
 	int mcp = init_count(init_get(o, "mcp_servers")) > 0, plug = init_count(init_get(o, "plugins")) > 0;
 	int hook = init_count(init_get(o, "hooks")) > 0;
 
 	if (!mcp && !plug && !hook)
 		return WPE_HOST_INIT_OK;
-	name[0] = '\0';
-	if (mcp)
-		init_first_name(init_get(o, "mcp_servers"), name, sizeof name);
-	else if (plug)
-		init_first_name(init_get(o, "plugins"), name, sizeof name);
-	(void)snprintf(what, sizeof what, "%s%s%s%s%s", mcp ? "an MCP server" : "", mcp && plug ? ", " : "",
-	               plug ? "a plug-in" : "", (mcp || plug) && hook ? " and " : "", hook ? "a hook" : "");
-	init_note(why, n, what, name);
+	init_first_name(init_get(o, "mcp_servers"), tmp, sizeof tmp);          /* each name stands behind its own word */
+	if (mcp && tmp[0])
+		(void)snprintf(mname, sizeof mname, " (%s)", tmp);
+	init_first_name(init_get(o, "plugins"), tmp, sizeof tmp);
+	if (plug && tmp[0])
+		(void)snprintf(pname, sizeof pname, " (%s)", tmp);
+	(void)snprintf(what, sizeof what, "%s%s%s%s%s%s%s", mcp ? "an MCP server" : "", mcp ? mname : "",
+	               mcp && plug ? ", " : "", plug ? "a plug-in" : "", plug ? pname : "",
+	               (mcp || plug) && hook ? " and " : "", hook ? "a hook" : "");
+	init_note(why, n, what, "");
 	return WPE_HOST_INIT_NOTE;
 }
 
@@ -150,7 +175,7 @@ int wpe_host_init_gate(struct json_object *o, const WpeHostInitAsk *ask, char *w
 	mode = init_get(o, "permissionMode");
 	if (mode && json_object_is_type(mode, json_type_string) && init_mode_is_wide(json_object_get_string(mode))
 	    && !(ask && ask->permission_mode && strcmp(json_object_get_string(mode), ask->permission_mode) == 0)) {
-		(void)snprintf(name, sizeof name, "%.*s", INIT_NAME_SHOWN_MAX, json_object_get_string(mode));
+		init_shown(name, sizeof name, json_object_get_string(mode));
 		init_say(why, n, "a looser permission mode", name);
 		return WPE_HOST_INIT_REFUSED;
 	}
