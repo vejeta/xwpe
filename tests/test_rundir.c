@@ -749,9 +749,9 @@ static void namespace_child(void)
 	if (enter_user_namespace() != 0)
 		_exit(NAMESPACE_UNAVAILABLE);
 	setenv("TMPDIR", NAMESPACE_SHARED_DIR, 1);
-	if (wpe_tmp_base_why(out, sizeof out, &why) != WPE_TMP_BASE_REFUSED)
-		_exit(NAMESPACE_TAKEN_BAD);
-	_exit(why != NULL && strcmp(why, WPE_TMP_WHY_OWNER) == 0 ? NAMESPACE_REFUSED_OK : NAMESPACE_WRONG_WHY);
+	if (wpe_tmp_base_why(out, sizeof out, &why) == WPE_TMP_BASE_REFUSED)
+		_exit(why != NULL && strcmp(why, WPE_TMP_WHY_OWNER) == 0 ? NAMESPACE_TAKEN_BAD : NAMESPACE_WRONG_WHY);
+	_exit(strcmp(out, NAMESPACE_SHARED_DIR) == 0 ? NAMESPACE_REFUSED_OK : NAMESPACE_WRONG_WHY);
 }
 
 /* Run namespace_child in a child process.  Its exit code, or -1 when it did not exit. */
@@ -789,7 +789,7 @@ static void test_a_tmpdir_owned_by_nobody_in_a_user_namespace_is_refused(void)
 	if (!test_observation(verdict != NAMESPACE_UNAVAILABLE, "a TMPDIR owned by nobody",
 	                      "a user namespace cannot be made here"))
 		return;
-	chk("inside a user namespace a shared folder of the real root is refused, for its owner", verdict, NAMESPACE_REFUSED_OK);
+	chk("inside a user namespace a shared sticky folder of the real root is the system's and is taken", verdict, NAMESPACE_REFUSED_OK);
 #else
 	test_observation(0, "a TMPDIR owned by nobody", "this platform has no user namespaces");
 #endif
