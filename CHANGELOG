@@ -2407,6 +2407,18 @@ Changes
   its script is named, and only for the exit statuses 2, 126 and 127.  It
   fits 40 columns with a long path, which gives way by its start.
 
+* A kill, a closed terminal or a logout during a long File > Save (a big file,
+  a slow disk or stick) no longer loses the new text.  The editor ends within
+  five seconds, and a Save that needs longer was cut in place: the file was
+  short, the .bak held the old text and the new text was nowhere.  Now the
+  Save looks up from its work, and when the end was asked for, every window
+  with unsaved text is written whole to its .ESV first and the Save goes on
+  with the time that is left.  A Save that ends takes its copy away; one that
+  is cut leaves it, and the next start says which file may be short and where
+  the text is.  The end is also served before the next key is taken, so a
+  fast typist or a paste on a busy machine that took more than five seconds to
+  apply no longer ended the editor with no .ESV and no word.
+
 * With the network open, the address names are forwarded to is read only from a
   resolver file no command could have written.  When /etc/resolv.conf is a link
   that leads to, or through, the workspace, a folder you granted or any place
@@ -2614,8 +2626,7 @@ Changes
   three unnamed windows leave three copies after five ends, not 36, and a
   Save As ends that tie, so the text of a window saved under another name is
   never put under the old name.  A program that holds a lock on the folder
-  holds the end for about a second at most, then the copy is written without
-  the lock.  A copy that could not be written whole leaves no file behind, and
+  no longer holds the end: the copy is written without the lock.  A copy that could not be written whole leaves no file behind, and
   a temporary name a killed editor left does not lose the text.  wpe -r reopens the newest copy of
   each file and names the older ones; the reopened window asks "Write
   anyway?" (No by default) before it writes over a file that stands under

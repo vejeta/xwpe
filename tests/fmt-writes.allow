@@ -552,7 +552,6 @@ FMT|we_startplan.c|startplan_resolve_at|1|move
 FMT|WeSyntax.c|WpeSyntaxSayWordTooLong|1|move
 FMT|we_term.c|e_t_user_screen|1|move
 FMT|we_unix.c|e_display_lost|2|move
-FMT|we_unix.c|e_err_save_note|1|move
 FMT|we_unix.c|e_file_info|1|move
 FMT|we_unix.c|e_lib_file|1|move
 FMT|we_unix.c|wpe_crash_path_init|2|move

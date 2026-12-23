@@ -5,17 +5,19 @@ Run: tests/.venv/bin/python -m pytest -q tests/test_rescue_copies.py
 import fcntl
 import os
 import signal
-import time
 
 import pytest
 
 pytest.importorskip("pyte")
 
 from test_editor_end import ALT_WINDOW  # noqa: E402
-from test_signal_save import EXIT_DEADLINE_S, wait_for_exit  # noqa: E402
+from test_signal_save import wait_for_exit  # noqa: E402
 from wpe_driver import ALT, WpeSession, wait_until  # noqa: E402
 
+EXIT_DEADLINE_S = 10
 COPY_NAMES = 36
+# A file time long ago (2001): the copies are older than the one the editor writes.
+OLD_COPY_TIME = 1000000000
 SETTLED_S = 12
 
 
@@ -78,14 +80,13 @@ def test_three_windows_recovered_and_ended_again_keep_three_copies(tmp_path):
 # @scenario SC-editor-end-104
 def test_a_folder_another_program_holds_locked_does_not_hold_the_end(tmp_path):
     """All 36 names of the copy are taken and a program holds a lock on the
-    folder: the end waits a short while, goes on without the lock and the text
+    folder: the end goes on without the lock and the text
     is in the oldest copy's place."""
     with WpeSession(str(tmp_path), "int t;\n", wait=1.5, cols=100) as w:
-        base = time.time() - 3600
         for k in range(1, COPY_NAMES + 1):
             name = "t.c.ESV" if k == 1 else "t.c.ESV.%d" % k
             (tmp_path / name).write_text("old copy %d\n" % k)
-            os.utime(str(tmp_path / name), (base + k, base + k))
+            os.utime(str(tmp_path / name), (OLD_COPY_TIME + k, OLD_COPY_TIME + k))
         w.key("Q", delay=0.5)
         folder = os.open(str(tmp_path), os.O_RDONLY | os.O_DIRECTORY)
         try:

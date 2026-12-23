@@ -1116,7 +1116,20 @@ While a program the editor started holds the whole terminal (or its own
 @command{xterm}), the save comes when that program ends.  The original
 xwpe saved every window; only the modified ones are saved now.  A second
 @code{SIGTERM} or @code{SIGHUP} while the save is running ends the editor
-at once.  A crash, and
+at once.  The request is served before the next key is taken, however many
+keys wait (a paste, a key held down, a slow machine): the keys not yet applied
+are dropped and what is in the windows is saved.  If the request comes during a
+File > Save of a big file or onto a slow disk, the Save looks up from its work:
+every window with unsaved text is written to its @file{.ESV} first, and the
+Save goes on with the time that is left.  A Save writes the file itself, not a
+new file renamed over it, because only that keeps its links, its owner, its
+mode and its access lists and works in a folder with no room for a second
+copy.  A Save that ends takes its copy away again; one the end cuts leaves it,
+and the next start says which file may be short and where the text is (or
+that no copy could be written, and that the backup holds the text from before
+the Save).  If the disk is slow for the whole folder, the copy is slow too
+and may not be whole in time; it is never a short file, because it is made under a
+temporary name and renamed.  A crash, and
 @code{SIGKILL}, end the editor without this save.  Two windows that would
 write the same name (two new windows, which are both @file{Noname}, or two
 windows on one file) each get a copy: the second is @file{NAME.ESV.2}, the

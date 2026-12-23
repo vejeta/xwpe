@@ -7,75 +7,27 @@ open under whatever was waiting for a key.  With the quit question already
 open, a second close must leave that one question as it is: the editor stays,
 nothing is written, and no second box covers the first.
 
-The Wayland twin cannot be written: no harness sends the compositor's close
-of a window (tests/wayland/test_hold_end.py).
+The close is sent by the fixture window_closer (conftest.py), as the window
+manager sends it on X11.  The rows that are the same on Wayland are in
+tests/x11/test_close_request.py with a twin there.
 
 Run: XWPE_BIN=$PWD/xwpe tests/.venv/bin/python -m pytest -q
      tests/x11/test_editor_end_evidence.py
 """
-import ctypes
-import ctypes.util
-
 import pytest
 
 from build_config import requires_gui
 from conftest import changed_pixels, wait_for
 from test_question_typeahead import APPROVE_ENV, Held
 
-CLIENT_MESSAGE = 33              # X.h: ClientMessage
-NO_EVENT_MASK = 0
-CURRENT_TIME = 0
 QUESTION_PIXELS = 400            # a box on screen changes at least this many
 SAME_PIXELS = 50                 # two looks at one box differ by less
 ANSWER_S = 8.0
 TYPED = "x"
 
 
-class _ClientMessage(ctypes.Structure):
-    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
-                ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
-                ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
-                ("format", ctypes.c_int), ("data", ctypes.c_long * 5)]
-
-
-class _Event(ctypes.Union):
-    _fields_ = [("client", _ClientMessage), ("pad", ctypes.c_long * 24)]
-
-
-def _close_as_the_window_manager(display_name, window):
-    """Send the window the message a window manager sends when the user
-    closes it: WM_PROTOCOLS with WM_DELETE_WINDOW."""
-    lib_name = ctypes.util.find_library("X11")
-    if not lib_name:
-        pytest.skip("libX11 not found")
-    xlib = ctypes.CDLL(lib_name)
-    xlib.XOpenDisplay.restype = ctypes.c_void_p
-    xlib.XOpenDisplay.argtypes = [ctypes.c_char_p]
-    xlib.XInternAtom.restype = ctypes.c_ulong
-    xlib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
-    xlib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int,
-                                ctypes.c_long, ctypes.c_void_p]
-    xlib.XFlush.argtypes = [ctypes.c_void_p]
-    xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
-    dpy = xlib.XOpenDisplay(display_name.encode())
-    assert dpy, "cannot open the display %s" % display_name
-    try:
-        event = _Event()
-        event.client.type = CLIENT_MESSAGE
-        event.client.display = dpy
-        event.client.window = window
-        event.client.message_type = xlib.XInternAtom(dpy, b"WM_PROTOCOLS", 0)
-        event.client.format = 32
-        event.client.data[0] = xlib.XInternAtom(dpy, b"WM_DELETE_WINDOW", 0)
-        event.client.data[1] = CURRENT_TIME
-        xlib.XSendEvent(dpy, window, 0, NO_EVENT_MASK, ctypes.byref(event))
-        xlib.XFlush(dpy)
-    finally:
-        xlib.XCloseDisplay(dpy)
-
-
 # @scenario SC-editor-end-73
-def test_the_close_button_with_the_quit_question_open_leaves_it_alone(xserver, xwpe):
+def test_the_close_button_with_the_quit_question_open_leaves_it_alone(window_closer, xwpe):
     """An unsaved file, the quit question open, then the window manager's
     close: the editor is still there, the file is as it was on disk, and the
     screen shows the same one question.  Measured on this tree: it already
@@ -88,7 +40,7 @@ def test_the_close_button_with_the_quit_question_open_leaves_it_alone(xserver, x
     wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) > QUESTION_PIXELS,
              "the quit question to be on screen", ANSWER_S)
     asked = xwpe.screenshot()
-    _close_as_the_window_manager(xserver, int(xwpe.win))
+    window_closer(xwpe)
     # The answer is an event, not a time: the editor ends, or the screen
     # changes, or neither happens inside the bound and the question stayed.
     try:
@@ -109,7 +61,7 @@ def test_the_close_button_with_the_quit_question_open_leaves_it_alone(xserver, x
 # @scenario SC-editor-end-93
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [APPROVE_ENV], indirect=True)
-def test_a_close_with_the_approval_open_waits_for_it(xserver, xwpe):
+def test_a_close_with_the_approval_open_waits_for_it(window_closer, xwpe):
     """The assistant's question about running a command is open and the window
     manager closes the window: the approval stays as it is and takes the next
     key (n refuses the command), and only then does the quit question come,
@@ -124,7 +76,7 @@ def test_a_close_with_the_approval_open_waits_for_it(xserver, xwpe):
              "the approval to be on screen", ANSWER_S)
     wait_for(lambda: "ask approve" in h.ui(), "the approval to be asked", ANSWER_S)
     asked = xwpe.screenshot()
-    _close_as_the_window_manager(xserver, int(xwpe.win))
+    window_closer(xwpe)
     wait_for(lambda: changed_pixels(asked, xwpe.screenshot()) <= SAME_PIXELS,
              "the approval to stay on the screen as it was", ANSWER_S)
     xwpe.key("n", delay=0.5)                # refuses the command

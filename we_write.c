@@ -3689,12 +3689,13 @@ static void write_held_copy_settle(WpeWriteOutcome *o, int copy_id)
  */
 static void write_failed_copy_remove(const char *path, const WriteTarget *t)
 {
- struct stat now;
+ WpeFileIdentity made;
+ WpeSeen now;
 
  if (!t->editor_named || !t->created)
   return;
- if (lstat(path, &now) == 0 && S_ISREG(now.st_mode) && now.st_dev == t->st.st_dev &&
-     now.st_ino == t->st.st_ino)
+ wpe_write_identity_set(&made, &t->seen);
+ if (wpe_seen_look_name(path, 0, &now) == 0 && wpe_write_identity_is(&made, &now))
   (void)unlink(path);
 }
 
@@ -4235,34 +4236,19 @@ void wpe_write_copy_remove(const char *path, const WpeFileIdentity *own)
 /** How many temporary names a rescue copy's swap tries before it gives up. */
 #define WRITE_TEMP_NAMES     3
 
-/** How long the end waits for the folder's lock: the tries, and the pause between two. */
-#define WRITE_LOCK_TRIES     20
-#define WRITE_LOCK_PAUSE_NS  50000000L
-
 /**
- * write_copy_lock_take - Ask for the folder's lock for a short, bounded time.
+ * write_copy_lock_take - Ask for the folder's lock, and never wait for it.
  * @fd: the folder.
- * Return: 1 when the lock is held, 0 when it was refused or still held by another program after the
- * last try.
+ * Return: 1 when the lock is held, 0 when another program holds it (or the system refuses it).
  *
  * What the user gets: a program that holds a lock on the folder (a build, a backup) can never keep
- * the editor from ending: the copy matters more than the order, so after about a second the end goes on
- * without the lock, and the check that the old copy is still the file that was looked at stands.
+ * the editor from ending: the copy matters more than the order, so the end goes on without the lock,
+ * and the check that the old copy is still the file that was looked at stands.  Two editors ended
+ * together may then both look for the oldest copy; the one that finds it changed looks again.
  */
 static int write_copy_lock_take(int fd)
 {
- struct timespec pause = { 0, WRITE_LOCK_PAUSE_NS };
- int tries;
-
- for (tries = 0; tries < WRITE_LOCK_TRIES; tries++)
- {
-  if (flock(fd, LOCK_EX | LOCK_NB) == 0)
-   return(1);
-  if (errno != EWOULDBLOCK && errno != EINTR)
-   return(0);
-  (void)nanosleep(&pause, NULL);
- }
- return(0);
+ return(flock(fd, LOCK_EX | LOCK_NB) == 0);
 }
 
 /**

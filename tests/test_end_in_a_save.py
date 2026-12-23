@@ -22,9 +22,10 @@ import pytest
 pytest.importorskip("pyte")
 
 from test_editor_end import ALT_WINDOW  # noqa: E402
-from test_signal_save import EXIT_DEADLINE_S, wait_for_exit  # noqa: E402
+from test_signal_save import wait_for_exit  # noqa: E402
 from wpe_driver import ALT, WpeSession, wait_until  # noqa: E402
 
+EXIT_DEADLINE_S = 10
 TYPED = "X"
 # A Save of this many rows takes about thirty seconds with save-slow:100.
 LONG_ROWS = 20000

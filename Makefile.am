@@ -2714,6 +2714,11 @@ EXTRA_DIST = \
   tests/test_dialog_focus.py \
   tests/test_editor_end_changed.py \
   tests/test_rescue_copies.py \
+  tests/test_end_in_a_save.py \
+  tests/test_end_during_keys.py \
+  tests/test_end_under_load.py \
+  tests/x11/test_end_during_keys.py \
+  tests/wayland/test_end_during_keys.py \
   tests/test_bak_stem.py \
   tests/test_field_resize.py \
   tests/x11/test_field_resize.py \

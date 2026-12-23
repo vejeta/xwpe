@@ -7472,7 +7472,7 @@ static void test_a_leftover_temporary_name_does_not_lose_the_text(void)
 }
 
 /* @scenario SC-write-owner-F-26: another program holds a lock on the folder: the copy
-   waits a short while and is written without the lock. */
+   is written without the lock. */
 static void test_a_held_folder_lock_does_not_hold_the_copy(void)
 {
  WpeWriteOutcome o;

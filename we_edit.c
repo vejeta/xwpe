@@ -1652,6 +1652,28 @@ static int e_key_given_back(int *c)
  return(1);
 }
 
+/** The seam key-slow spends this many nanoseconds per millisecond it is given. */
+#define E_KEY_SLOW_NS_PER_MS 1000000L
+
+/**
+ * e_key_slow_test - Test seam key-slow: the editor is slow to apply each key, as on a busy machine.
+ *
+ * What the tests get: a run of keys that takes longer than the end's five seconds, with no load on
+ * the machine, so the end that must come before the next key can be shown to come.
+ */
+static void e_key_slow_test(void)
+{
+ long ms = wpe_test_fault_count(WPE_TEST_FAULT_KEY_SLOW);
+ struct timespec left;
+
+ if (ms <= 0)
+  return;
+ left.tv_sec = ms / 1000L;
+ left.tv_nsec = (ms % 1000L) * E_KEY_SLOW_NS_PER_MS;
+ while (nanosleep(&left, &left) != 0 && errno == EINTR)
+  ;
+}
+
 /**
  * e_key_wait - The next key: one a waiting box kept, else the display's.
  *
@@ -1664,10 +1686,12 @@ static int e_key_wait(void)
 
  do
  {
+  wpe_end_serve();           /* an end that was asked for comes before the next key, however many wait */
   if (!e_key_given_back(&c))
   {
    c = e_getch();
    wpe_paint_key_read(c);   /* a kept notice waits for a pause after this key */
+   e_key_slow_test();
   }
  } while (e_click_drop(c));   /* the second click of one that closed a popup */
  return(c);

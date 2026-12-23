@@ -1470,8 +1470,8 @@ static void e_err_save_note(const char *shown, int saved, const char *copy)
 {
  if (e_esv_results > MAXEDT)
   return;
- snprintf(e_esv_result[e_esv_results].name, sizeof e_esv_result[0].name, "%s", shown);
- snprintf(e_esv_result[e_esv_results].copy, sizeof e_esv_result[0].copy, "%s", copy);
+ (void)WPE_FMT_SHOWN(e_esv_result[e_esv_results].name, "%s", shown);
+ (void)WPE_FMT_SHOWN(e_esv_result[e_esv_results].copy, "%s", copy);
  e_esv_result[e_esv_results].saved = saved;
  e_esv_results++;
 }
@@ -1708,12 +1708,26 @@ static void wpe_end_run(int sig)
 static void wpe_end_on_wake(int fd, void *data)
 {
  char buf[WPE_CHILD_WAKE_DRAIN];
- int sig;
 
  (void)data;
  while (read(fd, buf, sizeof buf) > 0)
   ;
- sig = wpe_end_signal;
+ wpe_end_serve();
+}
+
+/**
+ * wpe_end_serve - Serve the end request now, from the loop that reads the user's keys.
+ *
+ * What the user gets: a "kill PID", a closed terminal or a logout ends the editor, its unsaved
+ * windows saved, before the next key is taken, even while many keys wait (a fast typist, a paste, a
+ * key held down).  The end used to be served only when no key was left to read, so a run of keys
+ * that took more than the end's five seconds to apply ended the editor with no .ESV file.
+ * Does not return when the end was asked for and has not begun; otherwise does nothing.
+ */
+void wpe_end_serve(void)
+{
+ int sig = wpe_end_signal;
+
  if (sig == WPE_END_NONE || e_exit_started)
   return;
  wpe_end_deadline_cancel();         /* the loop took it: the save may take its time */
