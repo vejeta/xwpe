@@ -15,11 +15,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import host_git
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_trace, wait_until, wait_screen
+from gui_owner import REVIEW_SETTLED
+from mode_premise import folder_mode_is_obeyed
+from wpe_driver import (WpeSession, ALT, wait_trace, wait_until, wait_screen, pane_text_with_history,
+                        wait_box_keys)
 
 pytestmark = requires("enable-ai")
 
 POLL_S = 30
+REVIEW_POLL_S = 90
 F6 = "\033[17~"                 # next window
 SEED = "int main(void){return 0;}\n"
 GOAL_A = "goal of the run in folder A"
@@ -382,7 +386,8 @@ def test_a_save_as_into_another_folder_during_a_run_does_not_move_the_runs_talk(
             s.key(ALT.FILE, delay=0.6)
             s.key("a", delay=0.8)                       # File > Save as
             s.key("\033n", delay=0.4)                   # the dialog's Name field
-            s.key(str(b / "moved.c"), delay=0.4)
+            s.key("../B/moved.c", delay=0.4)              # the dialog starts in A's folder; a short name fits its field
+            assert wait_screen(s, "moved.c", POLL_S), "the Save As dialog never showed the name:\n" + "\n".join(s.display())
             s.key("\r", delay=1.0)                      # Enter in the Name field takes the name
             s.key("\r", delay=1.0)                      # and the next one saves
             assert wait_until(s, (b / "moved.c").exists, POLL_S), "the Save As never happened:\n" + "\n".join(s.display())
@@ -548,6 +553,7 @@ def test_a_run_in_one_folder_reads_lists_runs_and_writes_in_that_folder(tmp_path
 # @scenario SC-ai-session-17
 def test_a_folder_that_cannot_be_entered_refuses_the_step_and_names_the_folder(tmp_path):
     a, b = _same_name_in_both(tmp_path)
+    folder_mode_is_obeyed(str(b), 0)                     # a user the mode keeps nobody out of (root) skips the row
     srv = Stand([text_turn("TOOL read_file notes.txt"), text_turn("TOOL run_command pwd"),
                  text_turn("TOOL write_file made.txt\nmade here\n@@END"), text_turn("DONE refused")])
     srv.start()
@@ -597,8 +603,10 @@ def test_a_run_in_b_after_a_chat_in_a_is_checkpointed_and_reviewed_in_b(tmp_path
             s.key("\x1b", delay=0.5)                     # leave the chat
             s.key(F6, delay=0.6)                         # B's window
             _agent(s, GOAL_A)
-            assert wait_trace(s, tmp_path / "ai.trace", "changeset n=", POLL_S), \
+            # The run, its git rounds and the review take a quarter of a minute alone and more under load.
+            assert wait_trace(s, tmp_path / "ai.trace", "changeset n=", REVIEW_POLL_S), \
                 "the review of the run in B listed nothing:\n" + (tmp_path / "ai.trace").read_text()[-1500:]
+            wait_box_keys(s, tmp_path / "ai.trace", REVIEW_SETTLED, REVIEW_POLL_S)
             assert (b / "sub" / "deep.txt").read_text() == "changed\n", "the run did not change the file in B"
             s.key("r", delay=1.0)                        # restore what the run changed
             assert wait_until(s, lambda: (b / "sub" / "deep.txt").read_text() == "what was committed\n", POLL_S), \
@@ -688,6 +696,108 @@ def test_a_run_in_a_does_not_hold_the_chat_when_a_question_is_asked_from_b(tmp_p
     kept = _sessions(tmp_path)
     assert not [p for p, text in kept.items() if str(a) in p and ASK_B in text], \
         "B's question went into A's conversation: %r" % kept
+
+
+# @scenario SC-ai-session-22
+def test_a_queued_question_says_where_it_takes_the_chat_and_the_follow_up_under_its_answer_is_its_folders(tmp_path):
+    """A run in A, B's question queued behind it, back in A's window: when the queue starts B's question the pane says
+    "the chat is now about B", and the follow-up typed under B's answer is B's, not A's."""
+    a, b = _two_folders(tmp_path)
+    srv = Stand([Held([_chunk({"content": "working\n"})]), text_turn(ANSWER_B), text_turn("the follow-up answer")])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            _agent(s, GOAL_A)
+            assert wait_until(s, srv.seen.is_set, POLL_S), "the run never asked the server"
+            _chat_in_other_folder(s, ASK_B)              # B's question waits behind the run
+            s.key(F6, delay=0.6)                         # back in A's window
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)                        # the chat is about A now
+            srv.release.set()                            # the run ends, B's question starts
+            assert wait_until(s, _kept(tmp_path, b, ANSWER_B), POLL_S), "B's question never ran"
+            pane = "\n".join(pane_text_with_history(s, ["the chat is now about"]))
+            assert "the chat is now about " + str(b) in pane, "the queue moved the chat to B without a word:\n" + pane
+            s.key("a follow-up under B's answer")        # typed under B's answer: it is about B
+            s.key("\r", delay=1.0)
+            assert wait_until(s, _kept(tmp_path, b, "a follow-up under B's answer"), POLL_S), \
+                "the follow-up did not go to B:\n" + "\n".join(s.display()) + repr(_sessions(tmp_path))
+    finally:
+        srv.stop()
+    kept = _sessions(tmp_path)
+    assert not [p for p, text in kept.items() if str(a) in p and "a follow-up under B's answer" in text], kept
+
+
+# @scenario SC-ai-session-23
+def test_a_queued_question_waits_for_a_line_half_typed_in_the_chat(tmp_path):
+    """A's chat holds a half typed line when the run ends: B's question, queued behind the run, waits until the line is
+    sent; the line goes to A and B's question follows it."""
+    a, b = _two_folders(tmp_path)
+    srv = Stand([Held([_chunk({"content": "working\n"})]), text_turn("the answer to A's line"), text_turn(ANSWER_B)])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            _agent(s, GOAL_A)
+            assert wait_until(s, srv.seen.is_set, POLL_S), "the run never asked the server"
+            _chat_in_other_folder(s, ASK_B)              # B's question waits behind the run
+            s.key(F6, delay=0.6)                         # back in A's window
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)                        # the chat is about A
+            s.key("a line begun in A", delay=0.4)        # half typed
+            srv.release.set()                            # the run ends: B's question would start
+            assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S)
+            pane = "\n".join(pane_text_with_history(s, ["waits until the line"]))
+            assert "waits until the line you are typing is sent" in pane, "the pane did not say it waits:\n" + pane
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)                        # back to the chat pane, its line still there
+            s.key("\r", delay=1.0)                       # send it
+            assert wait_until(s, _kept(tmp_path, b, ANSWER_B), POLL_S), \
+                "B's question never followed:\n" + "\n".join(s.display()) + repr(_sessions(tmp_path))
+    finally:
+        srv.stop()
+    kept = _sessions(tmp_path)
+    in_a = [text for p, text in kept.items() if str(a) in p]
+    assert in_a and "a line begun in A" in in_a[0] and ASK_B not in in_a[0], in_a
+    in_b = [text for p, text in kept.items() if str(b) in p]
+    assert in_b and ASK_B in in_b[0] and "a line begun in A" not in in_b[0], in_b
+
+
+# @scenario SC-ai-session-24
+def test_a_line_typed_after_the_chats_window_was_saved_elsewhere_goes_to_the_folder_the_chat_named(tmp_path):
+    """The chat is asked from B's window; B's file is saved as C/moved.c; the chat's pane is back in front and a line is
+    typed in it: it goes to the folder the pane named, B's, not to the folder the window moved to."""
+    a, b = _two_folders(tmp_path)
+    c = tmp_path / "C"
+    c.mkdir()
+    srv = Stand([text_turn(ANSWER_B), text_turn("the follow-up answer")])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            s.key(F6, delay=0.6)                         # B's window
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)
+            s.key(ASK_B)
+            s.key("\r", delay=1.0)
+            assert wait_until(s, _kept(tmp_path, b, ANSWER_B), POLL_S), "B's question never ran"
+            s.key(F6, delay=0.6)                         # A's window
+            s.key(F6, delay=0.6)                         # B's window; the chat's pane stays armed
+            s.key(ALT.FILE, delay=0.6)
+            s.key("a", delay=0.8)                        # File > Save as
+            s.key("\033n", delay=0.4)
+            s.key("../C/moved.c", delay=0.4)              # the dialog starts in B's folder
+            assert wait_screen(s, "moved.c", POLL_S), "the Save As dialog never showed the name:\n" + "\n".join(s.display())
+            s.key("\r", delay=1.0)
+            s.key("\r", delay=1.0)
+            assert wait_until(s, (c / "moved.c").exists, POLL_S), "the Save As never happened"
+            s.key(F6, delay=0.6)                         # the next window: the chat's pane, its input row armed
+            s.key("a follow-up after the Save As")
+            assert wait_screen(s, "a follow-up after the Save As", POLL_S), \
+                "the line did not land in the chat's input row:\n" + "\n".join(s.display())
+            s.key("\r", delay=1.0)
+            assert wait_until(s, lambda: len(srv.bodies) >= 2, POLL_S), "the follow-up never asked the server"
+    finally:
+        srv.stop()
+    asked = json.dumps(srv.bodies[1])
+    assert ASK_B in asked, "the follow-up did not carry B's talk: " + asked[-400:]
 
 
 # @scenario SC-ai-session-9

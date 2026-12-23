@@ -45,7 +45,9 @@ Bugs fixed in 1.6.x:
   started in; a folder that cannot be entered refuses the step and names the
   folder. Asking the open chat again from another folder's window goes on in
   that window's conversation, and the pane says which folder the chat is about
-  (a line half typed there stays with the chat it was typed in).
+  (a line half typed there stays with the chat it was typed in). A question
+  queued from another folder's window says "the chat is now about <folder>"
+  when it starts, and waits for a line half typed in the chat to be sent first.
 * Options > AI and the Containment info row of the Alt-A menu open at once.
   They used to wait for the editor to ask the system what the sandbox can do
   (bubblewrap, pasta and a dozen smaller programs, one after the other), which

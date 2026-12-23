@@ -12285,6 +12285,7 @@ static struct {
  FENSTER *f;
  ECNT    *cn;
  WpeConv *conv;                  /* a chat question's own conversation, held until it starts: the folder it was typed in */
+ int      told;                  /* the pane said the question waits for a line half typed */
 } g_ai_queue;
 
 /* Room the queued line adds around the request's text. */
@@ -12385,6 +12386,7 @@ static void ai_enqueue(FENSTER *f, void (*launch)(FENSTER *, const char *),
  if (g_ai_queue.pending)
   ai_pane(f, "[AI] replaced the queued request", AI_ROLE_MACHINERY, 0);
  ai_queue_drop_conv();
+ g_ai_queue.told = 0;
  g_ai_queue.pending = 1;
  g_ai_queue.launch  = launch;
  g_ai_queue.f       = f;
@@ -12410,16 +12412,40 @@ static void ai_enqueue(FENSTER *f, void (*launch)(FENSTER *, const char *),
  * The launch opens the task's pane, so it runs when no box or held button
  * owns the screen: at once, or once the editor is back in its key loop.
  */
+/** ai_queue_say_waits - Say once that the queued question waits for the line half typed in the chat. */
+static void ai_queue_say_waits(FENSTER *f)
+{
+ char line[WPE_PATH_SIZE + 96];
+
+ if (g_ai_queue.told) return;
+ g_ai_queue.told = 1;
+ (void)WPE_FMT_SHOWN(line, "[AI] the queued question for %s waits until the line you are typing is sent",
+                     wpe_conv_place(g_ai_queue.conv));
+ ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ ai_pane_open_spinner_line(f);
+}
+
 static void ai_queue_launch(void *data)
 {
  void (*launch)(FENSTER *, const char *) = g_ai_queue.launch;
  FENSTER *f = g_ai_queue.f;
  (void)data;
  if (!g_ai_queue.pending) return;
+ if (g_ai_queue.conv && g_ai_queue.conv != g_chat_conv && g_ai_input_len > 0 && e_window_is_open(g_ai_queue.cn, f)) {
+  ai_queue_say_waits(f);                 /* a line begun under another folder: the question waits until it is sent */
+  return;
+ }
  g_ai_queue.pending = 0;                 /* clear before launching (re-entrancy) */
  if (g_ai_queue.conv) {                  /* a chat question goes on in the conversation it was typed in */
+  char line[WPE_PATH_SIZE + 96];
+  int moved = g_ai_queue.conv != g_chat_conv;
+
   ai_chat_adopt_conversation(g_ai_queue.conv);
   g_ai_queue.conv = NULL;                /* the chat holds it now */
+  if (moved && e_window_is_open(g_ai_queue.cn, f)) {
+   (void)WPE_FMT_SHOWN(line, "[AI] the chat is now about %s", wpe_conv_place(g_chat_conv));
+   ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+  }
  }
  if (launch && e_window_is_open(g_ai_queue.cn, f))
   launch(f, g_ai_queue.goal);
