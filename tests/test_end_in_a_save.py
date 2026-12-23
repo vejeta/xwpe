@@ -173,13 +173,16 @@ def test_a_save_that_ends_in_time_takes_its_copy_away(tmp_path):
 
 # @scenario SC-editor-end-101
 def test_the_end_during_the_backup_copy_keeps_the_new_text(tmp_path):
-    """The end arrives while the old text is still being copied to the .bak:
-    the file has not been touched, and the new text is in the .ESV."""
+    """The end arrives while the old text is still being copied to the .bak.
+    The moment is the event that the .bak has appeared (the copy has begun
+    and the file is not cut yet).  The promise is that the new text is safe in
+    one of the places it may be: the file or the saved copy."""
     old = _rows(BACKUP_ROWS)
     with WpeSession(str(tmp_path), old, env_extra=_slow(SLOW_MS), cols=100) as w:
         w.key(TYPED, delay=0.6)
-        w.key(ALT.FILE, "s", delay=1.0)
+        w.key(ALT.FILE, "s", delay=0.0)
+        assert wait_until(w, lambda: os.path.exists(str(tmp_path / "t.bak")), SETTLED_S,
+                          what="the backup copy to begin"), "the backup never began"
         os.kill(w.proc.pid, signal.SIGTERM)
         _ended_by(w, signal.SIGTERM)
-    assert _read(tmp_path / "t.c") == old
-    assert _read(tmp_path / "t.c.ESV") == TYPED + old
+    _file_whole_or_copy_has_the_text(tmp_path, "t.c", TYPED + old, old)

@@ -385,8 +385,9 @@ def test_x_server_end_inside_a_scrollbar_drag_refuses_the_repaint(xserver, xwpe)
        ended draws nothing at its end (the screen is not the user's any
        more), so no "the refresh" is refused between the drag's "modal
        enter" and its "modal leave";
-    2. the key reader's entry (we_xterm.c e_x_getch): "the refresh" is
-       refused after "modal leave";
+    2. the key reader (we_edit.c e_key_wait): the end is served before the
+       next key is read, so the key reader's repaint is never tried: no
+       "the refresh" is refused anywhere in the run;
     3. the end itself (we_xterm.c e_x_display_end, reached from the exit
        teardown): "the display teardown", the last refusal of the run.
 
@@ -414,18 +415,14 @@ def test_x_server_end_inside_a_scrollbar_drag_refuses_the_repaint(xserver, xwpe)
         "the drag's end still let go of the pointer on a server that is gone: %r" % left[-3:]
     enter = _at(left, DRAG_HELD_LINE)
     assert enter is not None and enter < leave, left[-3:]
-    # The drag's own end (its cursor repaint) runs right after its "modal
-    # leave", before the click's release is waited for ("modal enter" of the
-    # hold that follows): nothing is repainted from the drag's enter to there.
-    after = _at(left, MODAL_ENTER, leave + 1)
-    assert after is not None, "no hold followed the drag: %r" % left[leave:]
-    inside = _at(left, REFUSED_REFRESH, enter + 1)
-    assert inside is None or inside > after, \
-        "the drag's end tried a repaint on a server that is gone: %r" % left[enter:after + 1]
-    second_paint = _at(left, REFUSED_REFRESH, leave + 1)
-    assert second_paint is not None, \
-        "the key reader never tried its repaint after the drag gave the screen back: %r" % left[-3:]
-    teardown = _at(left, REFUSED_TEARDOWN, second_paint + 1)
+    # The end comes before the next key is read, so before the key reader's
+    # repaint: nothing is painted on the display that is gone, from the drag's
+    # enter to the end.  The owner of the connection says one line for each
+    # repaint it refused, so a repaint that is tried again shows here.
+    painted = _at(left, REFUSED_REFRESH)
+    assert painted is None, \
+        "a repaint was tried on a server that is gone: %r" % left[painted - 1:painted + 2]
+    teardown = _at(left, REFUSED_TEARDOWN, leave + 1)
     assert teardown is not None, \
         "the end still tore the display down on a server that is gone: %r" % left[-3:]
     refusals = [i for i, line in enumerate(left) if REFUSED_AFTER_LOSS in line]
