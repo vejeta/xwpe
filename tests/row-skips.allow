@@ -14,10 +14,16 @@ tests/deep_folder.py WQ=4
 tests/gui_owner.py WQ=1
 tests/hold_rows.py WQ=1
 tests/live_gate.py WQ=2
-tests/mode_premise.py WQ=2
+# The premise owner of the file modes: it skips (or fails, in an unprivileged
+# run) for what this user can keep or for a folder owned by no user the run
+# knows; the editor decides neither before it runs, so the module keeps them.
+tests/mode_premise.py WQ=3
 tests/procinfo.py WQ=1
 tests/seen_reuse.py WQ=3
 tests/test_ai_changeset.py WQ=1
+# The machine's own id (/etc/machine-id): no host fact names it, and the editor
+# says nothing of it before it writes a record.
+tests/test_ai_checkpoint_folders.py WQ=1
 tests/test_ai_changeset_long_workspace.py WQ=2
 tests/test_ai_claudecli_live.py WQ=1
 tests/test_ai_contain_d185_apply_fixes.py WQ=2
@@ -70,6 +76,10 @@ tests/test_row_readers.py WQ=1
 tests/test_rowfind_fold_table.py WQ=3
 tests/test_screen_owner_boxes.py WQ=1
 tests/test_screen_owner_callbacks.py WQ=1
+# The settings rows that need a file system the run's provisioning script made
+# (a ramfs, a group-shared folder): they skip by name when it did not.
+tests/test_settings_folder.py WQ=1
+tests/test_settings_project.py WQ=1
 tests/test_short_commands.py WQ=1
 tests/test_startplan_gdb_apart.py WQ=1
 tests/test_startplan_gdb_dap.py WQ=2

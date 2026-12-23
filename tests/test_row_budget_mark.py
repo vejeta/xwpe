@@ -33,7 +33,8 @@ def test_the_mark_raises_the_budget_and_never_lowers_it(monkeypatch):
     known = conftest.row_budget_s("tests/test_unknown_row.py::row")
     scale = gui_owner.wait_scale()
     assert conftest.row_budget_s("tests/test_unknown_row.py::row", 10) == known
-    assert conftest.row_budget_s("tests/test_unknown_row.py::row", known / scale + 100) == known + 100 * scale
+    above = known + 100            # seconds at scale 1, more than the recorded budget at any scale
+    assert conftest.row_budget_s("tests/test_unknown_row.py::row", above) == above * scale
 
 
 def test_a_budget_named_by_the_run_is_not_changed_by_the_mark(monkeypatch):

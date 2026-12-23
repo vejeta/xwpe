@@ -370,7 +370,8 @@ def test_the_pane_counts_the_unreviewed_runs_once_and_names_the_command(tmp_path
         s.key("again", delay=0.3)
         s.key("\r", delay=1.5)
         s._drain(1.0)
-        text = " ".join(pane_text_with_history(s, ["2 earlier runs", "3 days old", "/runs"]))
+        text = " ".join(pane_text_with_history(
+            s, ["2 earlier runs", "oldest is 3 days old", "/runs", "nothing is removed by itself"]))
     assert text.count("2 earlier runs") == 1, text
     assert "oldest is 3 days old" in text and "/runs" in text, text
     assert "nothing is removed by itself" in text, text
@@ -384,7 +385,8 @@ def test_the_pane_counts_what_it_cannot_judge_apart_with_the_folders_place(tmp_p
     _dead(tmp_path, "100-1", "settled", machine="0123456789abcdef0123456789abcdef")
     with _session(tmp_path) as s:
         _open_pane(s, "the editor never drops them")
-        text = " ".join(pane_text_with_history(s, ["from another machine or without a record", "100-1"]))
+        text = " ".join(pane_text_with_history(
+            s, ["1 folder from another machine or without a record", "100-1"]))
         assert "1 folder from another machine or without a record" in text, text
         assert "100-1" in text, text
         s.key("/runs", delay=0.3)
