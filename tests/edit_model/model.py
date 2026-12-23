@@ -2465,6 +2465,35 @@ def _replay_cursor(step, redo=False):
     return start if change in "ap" else end
 
 
+def _block_delete_run(step):
+    """The text a block delete's Undo brings back, as (begin, end) in the rows
+    it gives back, from the record of the delete ('d': row and column where the
+    block began), or None when the step is no one block delete record."""
+    if step.pieces is None or len(step.pieces) != 1 or step.pieces[0][0] != "d":
+        return None
+    row, col = step.pieces[0][1][0], step.pieces[0][1][1]
+    before, starts = _text_offsets(step.before.rows)
+    after = _text_offsets(step.after.rows)[0]
+    if not 0 <= row < len(starts) or len(before) <= len(after):
+        return None
+    first = starts[row] + col
+    return (_offset_point(step.before.rows, starts, first),
+            _offset_point(step.before.rows, starts, first + len(before) - len(after)))
+
+
+def _record_put_in(step):
+    """The bytes one typed change record put in, as (start, end) in the rows
+    it left, where its Undo takes them out; None when the step is not one such
+    record (or put nothing in)."""
+    if step.pieces is None or len(step.pieces) != 1:
+        return None
+    kind, nums = step.pieces[0]
+    if kind != "R" or len(nums) < 12 or nums[3] != ord("a"):
+        return None          # an overwrite ('p') puts bytes back over bytes: nothing is taken out
+    start, end = tuple(nums[8:10]), tuple(nums[10:12])
+    return (start, end) if end > start else None
+
+
 def _record_removed(step):
     """The text one deletion record takes out when its Redo replays it, as
     (start, end) in the text before it: the places the record kept behind the
@@ -2665,7 +2694,13 @@ def _undo(st):
     if step.rewrap:
         _rewrapped_replay(st)
     rule = _replay_rule(step)
-    if rule == "span":
+    deleted = _block_delete_run(step)
+    if deleted is not None:
+        # the Undo of a block delete moves the lines back from the shell: the
+        # block marks what came back, from where the record says it was cut
+        st.fired.extend(["block_undo_marks"])
+        st.mb, st.me = deleted
+    elif rule == "span":
         st.fired.extend(["undo_marks_span"])
         run = _record_run(step)
         if run is not None:
@@ -2676,7 +2711,13 @@ def _undo(st):
     elif rule == "live" or (rule is None and _is_char_record(step) and step.undo_marks is None):
         st.fired.extend(["undo_marks_live"])
         st.mb, st.me = live_marks
-        _marks_moved_by_replay(st, step, live_rows, step.before.rows)
+        put_in = _record_put_in(step)
+        if put_in is not None:
+            # the bytes the change put in, where the record says: they are taken out
+            st.mb, st.me = _marks_after_taking_out(live_rows, live_marks, step.before.rows,
+                                                   *put_in)
+        else:
+            _marks_moved_by_replay(st, step, live_rows, step.before.rows)
     elif step.undo_marks is not None:
         st.fired.extend(["block_undo_marks"])
         st.mb, st.me = step.undo_marks
