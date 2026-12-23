@@ -264,3 +264,55 @@ def test_a_selection_typed_over_in_each_mode_keeps_the_marker(tmp_path, row, key
         s.key("Z", delay=0.3)
         t = s.saved_text(F2)
         assert t.index("Z") - off(text, 1, 1) == 0, (text, t)
+
+
+CTRL_T = "\x14"
+
+
+def test_the_last_deleted_line_gets_its_markers_back(tmp_path):
+    text = "ab\ncd\nef\n"
+    with WpeSession(str(tmp_path), text, filename="t.txt") as s:
+        for n, x in ((1, 0), (2, 1), (3, 2)):
+            mark(s, n, 2, x)
+        goto(s, 2, 0)
+        s.key(CTRL_Y, delay=0.3)
+        s.key(CTRL_U, delay=0.4)
+        assert s.saved_text(F2) == text
+        for n, x in ((1, 0), (2, 1), (3, 2)):
+            assert where(s, n, text) == off(text, 2, x), n
+
+
+def test_undo_of_a_removed_break_beside_an_empty_row_keeps_the_markers(tmp_path):
+    text = "a\n\n\nb\n"
+    with WpeSession(str(tmp_path), text, filename="t.txt") as s:
+        mark(s, 1, 2, 0)
+        goto(s, 1, 0)
+        s.key(DELETE, delay=0.3)
+        s.key(CTRL_U, delay=0.4)
+        assert s.saved_text(F2) == text
+        assert where(s, 1, text) == off(text, 2, 0)
+
+
+def test_redo_of_enter_pushes_on_the_marker_the_enter_pushed(tmp_path):
+    text = "a\n\n\nb\n"
+    with WpeSession(str(tmp_path), text, filename="t.txt") as s:
+        mark(s, 1, 0, 1)
+        goto(s, 0, 1)
+        s.key(ENTER, delay=0.3)
+        after = s.saved_text(F2)
+        want = where(s, 1, after)
+        s.key(CTRL_U, delay=0.4)
+        s.key(CTRL_R, delay=0.4)
+        assert s.saved_text(F2) == after
+        assert where(s, 1, after) == want
+
+
+def test_undo_of_a_deleted_word_before_an_empty_row_keeps_the_marker(tmp_path):
+    text = "ab\n\ncd\n"
+    with WpeSession(str(tmp_path), text, filename="t.txt") as s:
+        mark(s, 1, 0, 0)
+        goto(s, 0, 0)
+        s.key(CTRL_T, delay=0.3)
+        s.key(CTRL_U, delay=0.4)
+        assert s.saved_text(F2) == text
+        assert where(s, 1, text) == 0
