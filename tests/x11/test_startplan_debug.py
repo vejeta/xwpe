@@ -335,6 +335,9 @@ def test_startplan_pdbrc_use_mine_stops_it(pdb_startup_file, xwpe):
     said = _trace(pdb_startup_file)
     assert "startplan line With Run it: ./.pdbrc (1 line)" in said, said
     assert "startplan contain pdb apart=1" in said, said
+    assert _wait(lambda: "startplan send !__import__('os').chdir(b'" in _trace(pdb_startup_file),
+                 ASK_WAIT_S), \
+        "pdb should start apart and be sent into the program's folder:\n" + _trace(pdb_startup_file)
     assert not (pdb_startup_file / "ran").exists(), "pdb ran the folder's .pdbrc after Use mine"
     assert xwpe.proc.poll() is None, "xwpe died starting pdb"
 
