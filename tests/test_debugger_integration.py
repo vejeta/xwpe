@@ -6640,6 +6640,44 @@ def test_breakpoints_survive_an_editor_restart_through_the_project(tmp_path):
             "the breakpoint should be back in the margin:\n%s" % _screen(w)
 
 
+# @scenario SC-debug-09
+def test_a_project_keeps_the_file_line_of_a_breakpoint_below_a_wrapped_line(tmp_path):
+    """The project file names the breakpoint by the line of the file, so it
+    comes back on the same code, and no more on the fifth row, when a line
+    above is shown in several rows."""
+    _need("gcc")
+    config = tmp_path / ".config" / "xwpe"
+    config.mkdir(parents=True)
+    (config / "xwperc").write_text(WRAPPED_COLUMNS)
+    (tmp_path / "p.c").write_text(WRAPPED_ABOVE_PROG)
+    (tmp_path / "p.prj").write_text(PRJ_TEXT)
+    with WpeSession(str(tmp_path), PRJ_TEXT, filename="p.prj", wait=1.5) as w:
+        _open_the_project(w)
+        assert _wait_for(w, lambda: "p.c" in _screen(w), STEP_TIMEOUT_S), \
+            "the project should open p.c:\n%s" % _screen(w)
+        w.key(ALT_2, delay=0.5)
+        _go_to_line(w, 5)
+        w.key(CTRL_G, "b", delay=0.5)
+        assert _breakpoint_lines(w), \
+            "the breakpoint should be in the margin:\n%s" % _screen(w)
+        w.key("\033x", delay=1.0)
+        assert _wait_for(w, lambda: "project list has unsaved" in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "Alt-X should ask about the project list:\n%s" % _screen(w)
+        w.key("s", delay=0.4)        # S: Save all and quit, writing the project
+        w.ended_within(STEP_TIMEOUT_S, "the quit to end the editor")
+    saved = (tmp_path / "p.prj").read_text()
+    assert "p.c:5" in saved, \
+        "the project should name line 5 of the file:\n%s" % saved
+    with WpeSession(str(tmp_path), saved, filename="p.prj", wait=1.5) as w:
+        _open_the_project(w)
+        assert _wait_for(w, lambda: _breakpoint_lines(w), STEP_TIMEOUT_S), \
+            "the breakpoint should be back in the margin:\n%s" % _screen(w)
+        marked = w.display()[_breakpoint_lines(w)[0] + 1]
+        assert "return a;" in marked, \
+            "it should stand on line 5 of the file:\n%s" % _screen(w)
+
+
 # Go to cursor on every debugger.  Each program calls one function twice; the
 # user's breakpoint is on main's first statement and the cursor goes to a line
 # of the function's body, in another frame than the stop.  F4 must stop there,

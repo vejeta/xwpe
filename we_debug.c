@@ -242,8 +242,8 @@ int e_d_nbrpts = 0, e_d_zwtchs = 0, *e_d_ybrpts, *e_d_nrbrpts;
 /* The line of the FILE each entry names, the number the debugger is told and
    gives back.  e_d_ybrpts holds the editor's row (+1), which the edit notices
    keep; a line longer than Max. Columns is several rows, so the two differ
-   once one stands above the entry. */
-static int *e_d_lbrpts;
+   once one stands above the entry.  The project file keeps these. */
+int *e_d_lbrpts;
 
 /* What the debugger said of entry i of the breakpoint list, kept beside the
    list: e_d_brk_state[i] is one of these, e_d_brk_msg[i] the debugger's own
@@ -7954,10 +7954,53 @@ static void e_d_brk_clear_user(ECNT *cn)
 }
 
 /**
+ * e_d_brk_list_add_line - Give the list an entry for line @line of the file
+ * @file, as a project names it.
+ *
+ * A project keeps the lines of the file, which do not change with Max.
+ * Columns.  The entry stands on the first row of that line when the file is
+ * open, and on the same number until it is (e_d_brk_rows_of_lines).
+ * Return: the new entry's index, or -1 when memory ran out.
+ */
+static int e_d_brk_list_add_line(const char *file, int line)
+{
+ BUFFER *b = e_d_brk_buffer_of(file);
+ int i = e_d_brk_list_add(file, line);
+
+ if (i < 0)
+  return(i);
+ e_d_lbrpts[i] = line;
+ if (b != NULL)
+  e_d_ybrpts[i] = e_buffer_row_of_line(b, line) + 1;
+ return(i);
+}
+
+/**
+ * e_d_brk_rows_of_lines - A window of @f's file was just opened: put its
+ * entries on the rows of their lines.
+ *
+ * What the user gets: a breakpoint a project or an earlier session had on
+ * line 5 is marked on line 5 of the file, not on the fifth row, when a long
+ * line above is shown in several rows.
+ */
+void e_d_brk_rows_of_lines(FENSTER *f)
+{
+ BUFFER *b = e_window_text(f);
+ int i;
+
+ if (b == NULL)
+  return;
+ for (i = 0; i < e_d_nbrpts; i++)
+  if (!e_d_brk_is_start_entry(i) && e_window_title_is(f, e_d_sbrpts[i]) &&
+      e_d_lbrpts[i] > 0)
+   e_d_ybrpts[i] = e_buffer_row_of_line(b, e_d_lbrpts[i]) + 1;
+}
+
+/**
  * e_d_brk_list_replace - A project was opened: its breakpoints take the
  * place of the user's.
  * @cn: the editor; @files, @rows: the project's breakpoints (@n of them,
- * @rows are 1-based lines); the names are copied.
+ * @rows are 1-based lines of the file); the names are copied.
  *
  * The project's marks are in the margins when its window opens, and the
  * debugger is told as soon as it can take it, whatever it is doing: a
@@ -7972,7 +8015,7 @@ static void e_d_brk_list_replace(ECNT *cn, char **files, int *rows, int n)
  e_d_brk_clear_user(cn);
  for (k = 0; k < n; k++)
  {
-  i = e_d_brk_list_add(files[k], rows[k]);
+  i = e_d_brk_list_add_line(files[k], rows[k]);
   if (i < 0)
   {
    if (cn->mxedt > 0)

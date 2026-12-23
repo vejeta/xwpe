@@ -166,7 +166,7 @@ extern int e_d_swtch;
 /*** breakpoints ***/
 extern int e_d_nbrpts;
 extern char ** e_d_sbrpts;
-extern int * e_d_ybrpts;
+extern int * e_d_lbrpts;
 
 /*** watches ***/
 extern int e_d_nwtchs;
@@ -11373,7 +11373,7 @@ static void e_prj_put_marks(FILE *fp)
    sep = wrote ? ";" : NULL;
    if (wpe_optline_put_value(&e_prj_w, fp, "BREAKPOINTS", sep, e_d_sbrpts[i], E_PRJ_TAB_NO) == 0)
    {
-    fprintf(fp, ":%d", e_d_ybrpts[i]);
+    fprintf(fp, ":%d", e_d_lbrpts[i]);    /* the file's line, whatever Max. Columns is */
     wrote = 1;
    }
   }

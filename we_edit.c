@@ -1277,6 +1277,7 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
  }
  e_firstl(f, 1);
  e_zlsplt(f);
+ e_d_brk_rows_of_lines(f);
  e_brk_schirm(f);
  e_schirm(f, 1);
  e_cursor(f, 1);
