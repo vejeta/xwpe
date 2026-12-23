@@ -224,6 +224,7 @@ typedef struct {
  int len;
  unsigned kind;
  unsigned how;
+ int regex;                         /* the Find text is a regular expression */
  const unsigned char *eng;         /* what the engine reads: the row, or its folded and stand-in text */
  int eng_len;
  const int *to_engine;              /* NULL when the engine's columns are the row's */
@@ -2075,7 +2076,7 @@ static int engine_match(RowfindCache *c, const RowSearch *x, int pos, int *so, i
     its accents is one), or the row's end? */
 static int is_char_start(const RowSearch *x, int p)
 {
- return(e_utf8_cluster_floor(x->row, x->len, p) == p);
+ return(e_utf8_place_floor(x->row, x->len, p) == p);
 }
 
 /** char_start_up - The first character start at or after @p. */
@@ -2087,10 +2088,10 @@ static int char_start_up(const RowSearch *x, int p)
   return(0);
  if (p >= x->len)
   return(x->len);
- f = e_utf8_cluster_floor(x->row, x->len, p);
+ f = e_utf8_place_floor(x->row, x->len, p);
  if (f == p)
   return(p);
- return(e_utf8_cluster_after(x->row, f, x->len));
+ return(e_utf8_place_end(x->row, f, x->len));
 }
 
 /** next_start_after - The first character start behind the byte @p. */
@@ -2100,8 +2101,8 @@ static int next_start_after(const RowSearch *x, int p)
 
  if (p >= x->len)
   return(x->len + 1);
- f = e_utf8_cluster_floor(x->row, x->len, p);
- n = e_utf8_cluster_after(x->row, f, x->len);
+ f = e_utf8_place_floor(x->row, x->len, p);
+ n = e_utf8_place_end(x->row, f, x->len);
  return(n > p ? n : p + 1);
 }
 
@@ -2123,15 +2124,29 @@ static int zero_width_ok(const RowSearch *x, int so, int from, int to)
  return(so != from);
 }
 
-/** hit_acceptable - Is the match [@so, @eo) a hit inside [@from, @to]? */
-static int hit_acceptable(const RowSearch *x, int so, int eo, int from, int to)
+/**
+ * hit_acceptable - Is the match [@so, @eo) a hit inside [@from, @to]?
+ *
+ * A regular expression that matches part of a place (a `.` that takes the
+ * letter of a letter with its accent) has its hit widened to the whole place,
+ * so it is found, and replaced, whole; a plain text that starts or ends
+ * inside a place is no hit, as a plain e does not find an é typed as one
+ * letter.  A match with no width inside a place is no hit.
+ */
+static int hit_acceptable(const RowSearch *x, int *so, int *eo, int from, int to)
 {
- if (so < from || eo > to)
+ if (x->regex && *so != *eo)
+ {
+  *so = e_utf8_place_floor(x->row, x->len, *so);
+  if (!is_char_start(x, *eo))
+   *eo = e_utf8_place_end(x->row, e_utf8_place_floor(x->row, x->len, *eo), x->len);
+ }
+ if (*so < from || *eo > to)
   return(0);
- if (!is_char_start(x, so) || !is_char_start(x, eo))
+ if (!is_char_start(x, *so) || !is_char_start(x, *eo))
   return(0);
- if (so == eo)
-  return(zero_width_ok(x, so, from, to));
+ if (*so == *eo)
+  return(zero_width_ok(x, *so, from, to));
  return(1);
 }
 
@@ -2157,7 +2172,7 @@ static int walk(RowfindCache *c, const RowSearch *x, int start, int from, int to
    break;
   if (so > to)
    break;
-  if (hit_acceptable(x, so, eo, from, to))
+  if (hit_acceptable(x, &so, &eo, from, to))
   {
    hit->so = so;
    hit->eo = eo;
@@ -2189,7 +2204,7 @@ static int search_backward(RowfindCache *c, const RowSearch *x, int from, int to
    start = from;
   else
   {
-   start = e_utf8_cluster_floor(x->row, x->len, to - width);
+   start = e_utf8_place_floor(x->row, x->len, to - width);
    if (start < from)
     start = from;
   }
@@ -2261,6 +2276,7 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
  x.len = row_len;
  x.kind = kind;
  x.how = how;
+ x.regex = (fd->sw & FIND_REGULAR) != 0;
  if (from < 0)
   from = 0;
  if (to > row_len)
@@ -2268,7 +2284,7 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
  if (from > to)
   return(0);
  from = char_start_up(&x, from);
- to = e_utf8_cluster_floor(row, row_len, to);
+ to = e_utf8_place_floor(row, row_len, to);
  if (from > to)
   return(0);
  if (!row_for_engine(&g_cache, row, row_len, &x))

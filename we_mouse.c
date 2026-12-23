@@ -1656,9 +1656,12 @@ void e_select_word_at_cursor(BUFFER *b)
  POINT first, last;
 
  first.y = last.y = y;
- for (first.x = b->b.x; first.x > 0 && isalnum1(wpe_row_byte(b, y, first.x-1)); first.x--)
+ for (first.x = b->b.x; first.x > 0 &&
+      isalnum1(wpe_row_byte(b, y, e_utf8_place_before(wpe_row_bytes(b, y, NULL), first.x, wpe_row_len(b, y))));
+      first.x = e_utf8_place_before(wpe_row_bytes(b, y, NULL), first.x, wpe_row_len(b, y)))
   ;
- for (last.x = b->b.x; last.x < wpe_row_len(b, y) && isalnum1(wpe_row_byte(b, y, last.x)); last.x++)
+ for (last.x = b->b.x; last.x < wpe_row_len(b, y) && isalnum1(wpe_row_byte(b, y, last.x));
+      last.x = e_utf8_place_end(wpe_row_bytes(b, y, NULL), last.x, wpe_row_len(b, y)))
   ;
  e_buffer_block_set(b, &first, &last);
 }

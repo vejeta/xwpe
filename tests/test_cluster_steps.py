@@ -17,6 +17,7 @@ import pytest
 from wpe_driver import WpeSession
 
 HOME, END, LEFT, RIGHT = "\033[H", "\033[F", "\033[D", "\033[C"
+UP, DOWN = "\033[A", "\033[B"
 DELETE, BACKSPACE = "\033[3~", "\x7f"
 SHIFT_RIGHT = "\033[1;2C"
 CTRL_LEFT, CTRL_RIGHT = "\033[1;5D", "\033[1;5C"
@@ -95,13 +96,12 @@ def test_three_accents_on_a_letter_are_one_place(tmp_path, style):
 @pytest.mark.parametrize("style", STYLES)
 def test_a_letter_with_a_joiner_is_one_place(tmp_path, style):
     """The joiner is a mark of the letter before it.  Two emoji joined by it
-    are two places (the letter owner takes marks, not whole sequences): the
-    first emoji with its joiner, then the second."""
+    are one place with it (an emoji sequence is one place, see below)."""
     letter = first_row(tmp_path, "a" + ZWJ + "b", (HOME, DELETE), style)
     assert letter == b"b", letter
     man, laptop = "\U0001F468", "\U0001F4BB"
     emoji = first_row(tmp_path, man + ZWJ + laptop, (HOME, DELETE), style)
-    assert emoji == nfd(laptop), emoji
+    assert emoji == b"", emoji
 
 
 # @scenario SC-cluster-steps-06
@@ -158,12 +158,30 @@ def test_a_click_puts_the_cursor_on_a_place(tmp_path, style, cell, want):
                     env_extra={"XWPE_KEYS": style, "TERM": "vt220"}) as w:
         rows = w.display()
         y, x = _start_of(rows, "\u00e9xyz")
+        w.key(END, delay=0.3)      # a click that leaves the cursor where it is selects a word
         w.key(*_sgr_click(x + cell, y), delay=0.5)
         w.key("X", delay=0.3)
         w.save()
         with open(tmp_path / "t.c", "rb") as fh:
             row = fh.read().split(b"\n")[0]
     assert row == nfd(want), row
+
+
+# @scenario SC-cluster-steps-19
+def test_the_word_a_click_selects_has_whole_places_at_its_ends(tmp_path):
+    """A click that leaves the cursor where it is selects the word under it:
+    "e" with its accent and "xyz" are one word, and the key that removes the
+    selection takes all of it, accent included."""
+    with WpeSession(str(tmp_path), "e" + ACUTE + "xyz",
+                    env_extra={"XWPE_KEYS": "modern", "TERM": "vt220"}) as w:
+        rows = w.display()
+        y, x = _start_of(rows, "\u00e9xyz")
+        w.key(*_sgr_click(x, y), delay=0.5)
+        w.key(BACKSPACE, delay=0.3)
+        w.save()
+        with open(tmp_path / "t.c", "rb") as fh:
+            row = fh.read().split(b"\n")[0]
+    assert row == b"", row
 
 
 MAXCOL_KEYS = ["\033o", "e", "\033m", "\x7f\x7f\x7f", "8", "\r"]   # Max. Columns 8
@@ -191,4 +209,161 @@ def test_no_row_starts_with_an_accent_at_the_wrap_of_max_columns(tmp_path, style
         "a row begins with an accent that lost its letter:\n" + "\n".join(rows)
     assert any("\u00e9xy" in r for r in shown), \
         "the letter and its accent were parted:\n" + "\n".join(rows)
+    assert data == nfd(seed), data
+
+
+PASTE_BEGIN, PASTE_END = "\033[200~", "\033[201~"
+
+
+def pasted(text):
+    return PASTE_BEGIN + text + PASTE_END
+
+
+# @scenario SC-cluster-steps-17
+@pytest.mark.parametrize("style", STYLES)
+def test_undo_of_a_pasted_accent_takes_back_only_the_accent(tmp_path, style):
+    """The ends of an Undo record are byte places: an accent pasted after
+    "ab" joins the b on the screen, and Undo takes back what was pasted, not
+    the b with it."""
+    row = first_row(tmp_path, "ab", (END, pasted(ACUTE), UNDO[style]), style)
+    assert row == b"ab", row
+
+
+# @scenario SC-cluster-steps-17
+@pytest.mark.parametrize("style", STYLES)
+def test_undo_of_a_clipboard_paste_of_an_accent_takes_back_only_the_accent(tmp_path, style):
+    """The accent is copied from a row of its own (a block of one place) and
+    pasted at the end of "ab"; Undo gives "ab" back, and Undo again the
+    accent's row."""
+    seed = "ab\n" + ACUTE + "\n"
+    keys = (DOWN, HOME, SHIFT_RIGHT, "\x03", UP, END, "\x16", UNDO[style])
+    row = first_row(tmp_path, seed, keys, style)
+    assert row == b"ab", row
+
+
+# @scenario SC-cluster-steps-18
+@pytest.mark.parametrize("style", STYLES)
+def test_typing_before_an_accent_alone_writes_the_letters_in_order(tmp_path, style):
+    """The cursor stands behind the place the letters made: "hello" typed at
+    the start of a row that begins with an accent alone is not written in
+    the reverse order."""
+    row = first_row(tmp_path, ACUTE + "end", (HOME, "h", "e", "l", "l", "o"), style)
+    assert row == nfd("h" + ACUTE + "elloend"), row
+
+
+# @scenario SC-cluster-steps-18
+@pytest.mark.parametrize("style", STYLES)
+def test_the_cursor_stands_behind_the_place_a_paste_made(tmp_path, style):
+    """The paste goes in as typed, letter by letter, so the accent joins the
+    first letter and each next one is written behind it, in order."""
+    row = first_row(tmp_path, ACUTE + "end", (HOME, pasted("hello"), "X"), style)
+    assert row == nfd("h" + ACUTE + "elloXend"), row
+
+
+# @scenario SC-cluster-steps-18
+@pytest.mark.parametrize("style", STYLES)
+def test_the_cursor_stands_behind_the_place_a_join_made(tmp_path, style):
+    """Delete at the end of "ab" joins the line that starts with an accent
+    alone: the accent joins the b, and the cursor is behind that place."""
+    row = first_row(tmp_path, "ab\n" + ACUTE + "x\n", (HOME, END, DELETE, "X"), style)
+    assert row == nfd("ab" + ACUTE + "Xx"), row
+
+
+# ---- a sequence of emoji is one place ----
+# The cells stay what each piece takes; only the steps take it whole.
+MAN, LAPTOP, GIRL, BOY = "\U0001F468", "\U0001F4BB", "\U0001F469", "\U0001F467"
+RI_E, RI_S, RI_F, RI_R = "\U0001F1EA", "\U0001F1F8", "\U0001F1EB", "\U0001F1F7"
+SEQUENCES = {
+    "joined": MAN + ZWJ + LAPTOP,
+    "family": MAN + ZWJ + GIRL + ZWJ + BOY,
+    "flag": RI_E + RI_S,
+    "skin_tone": "\U0001F44D\U0001F3FD",
+    "heart_selector": "\u2764\ufe0f",
+    "region_flag": "\U0001F3F4" + "".join(chr(0xE0000 + c) for c in
+                                        (0x67, 0x62, 0x65, 0x6E, 0x67, 0x7F)),
+}
+SEQUENCE_NAMES = sorted(SEQUENCES)
+
+
+# @scenario SC-cluster-steps-11
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize("name", SEQUENCE_NAMES)
+def test_right_over_a_sequence_is_one_step(tmp_path, style, name):
+    seq = SEQUENCES[name]
+    row = first_row(tmp_path, seq + "x", (HOME, RIGHT, "X"), style)
+    assert row == nfd(seq + "Xx"), row
+
+
+# @scenario SC-cluster-steps-11
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize("name", SEQUENCE_NAMES)
+def test_left_over_a_sequence_is_one_step(tmp_path, style, name):
+    seq = SEQUENCES[name]
+    row = first_row(tmp_path, seq + "x", (END, LEFT, LEFT, "X"), style)
+    assert row == nfd("X" + seq + "x"), row
+
+
+# @scenario SC-cluster-steps-12
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize("name", SEQUENCE_NAMES)
+def test_backspace_and_delete_take_the_whole_sequence(tmp_path, style, name):
+    seq = SEQUENCES[name]
+    assert first_row(tmp_path, seq + "x", (HOME, RIGHT, BACKSPACE), style) == b"x"
+    assert first_row(tmp_path, seq + "x", (HOME, DELETE), style) == b"x"
+
+
+# @scenario SC-cluster-steps-13
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize("name", SEQUENCE_NAMES)
+def test_undo_gives_back_the_whole_sequence(tmp_path, style, name):
+    seq = SEQUENCES[name]
+    row = first_row(tmp_path, seq + "x",
+                    (HOME, RIGHT, BACKSPACE, UNDO[style]), style)
+    assert row == nfd(seq + "x"), row
+
+
+# @scenario SC-cluster-steps-14
+@pytest.mark.parametrize("style", STYLES)
+def test_regional_letters_pair_from_the_start_of_the_run(tmp_path, style):
+    """Four letters are two flags, three are a flag and a letter."""
+    two = first_row(tmp_path, RI_E + RI_S + RI_F + RI_R, (HOME, RIGHT, "X"), style)
+    assert two == nfd(RI_E + RI_S + "X" + RI_F + RI_R), two
+    back = first_row(tmp_path, RI_E + RI_S + RI_F + RI_R, (END, LEFT, "X"), style)
+    assert back == nfd(RI_E + RI_S + "X" + RI_F + RI_R), back
+    three = first_row(tmp_path, RI_E + RI_S + RI_F, (HOME, RIGHT, "X"), style)
+    assert three == nfd(RI_E + RI_S + "X" + RI_F), three
+
+
+# @scenario SC-cluster-steps-15
+@pytest.mark.parametrize("style", STYLES)
+def test_a_broken_sequence_is_the_pieces_it_is(tmp_path, style):
+    """A joiner at the row's end stays with its emoji, a lone regional letter
+    is a place of its own, and a joiner before no emoji joins nothing."""
+    joiner_end = first_row(tmp_path, "x" + MAN + ZWJ, (END, BACKSPACE), style)
+    assert joiner_end == b"x", joiner_end
+    lone = first_row(tmp_path, "a" + RI_E + "z", (HOME, RIGHT, RIGHT, BACKSPACE), style)
+    assert lone == b"az", lone
+    plain = first_row(tmp_path, MAN + "x" + LAPTOP, (HOME, RIGHT, RIGHT, BACKSPACE), style)
+    assert plain == nfd(MAN + LAPTOP), plain
+
+
+# @scenario SC-cluster-steps-16
+@pytest.mark.parametrize("style", STYLES)
+def test_a_cut_at_max_columns_never_falls_inside_a_flag(tmp_path, style):
+    """"abc" and a flag are eleven bytes: the cut at Max. Columns 8 falls
+    inside the second letter of the flag.  The row ends before the flag and
+    the flag is whole on the row below."""
+    config = tmp_path / ".config" / "xwpe"
+    config.mkdir(parents=True)
+    (config / "xwperc").write_text("[General]\nMaxColumn : 8\n")
+    seed = "abc" + RI_E + RI_S + "xy\n"
+    with WpeSession(str(tmp_path), seed,
+                    env_extra={"XWPE_KEYS": style, "HOME": str(tmp_path)}) as w:
+        rows = w.display()
+        w.save()
+        with open(tmp_path / "t.c", "rb") as fh:
+            data = fh.read()
+    shown = [r[1:-1].rstrip() for r in rows]
+    assert any(r.startswith(RI_E + RI_S) for r in shown), \
+        "the flag was cut or does not start its row:\n" + "\n".join(rows)
     assert data == nfd(seed), data

@@ -5512,7 +5512,7 @@ static int e_ins_wrap_point(BUFFER *b, int ya, int xa, int n)
 
  if (room < E_INS_ROOM_MIN)
   return(xa);
- c = e_buffer_wrap_cut(wpe_row_bytes(b, ya, NULL), room);
+ c = e_buffer_wrap_cut(wpe_row_bytes(b, ya, NULL), wpe_row_len(b, ya), room);
  if (e_ins_cut_at_blank(b, ya, c))
   return(c);
  if (c <= xa || e_ins_cut_inside_char(b, ya, c))
@@ -5894,7 +5894,7 @@ static int e_char_bytes_at(BUFFER *b, int x, int y)
 
  if (x >= len)
   return(1);                     /* the row's end: the line break is the one byte there */
- return(e_utf8_cluster_after(row, x, len) - x);
+ return(e_utf8_place_end(row, x, len) - x);
 }
 
 /**
@@ -5981,10 +5981,10 @@ int e_su_lblk(int xa, char *s)
  if (len == 0)
   return(0);
  if (xa >= len)
-  xa = e_utf8_cluster_before(u, len, len);
- for (; xa < len  && isalnum1(s[xa]); xa = e_utf8_cluster_after(u, xa, len))
+  xa = e_utf8_place_before(u, len, len);
+ for (; xa < len  && isalnum1(s[xa]); xa = e_utf8_place_end(u, xa, len))
   ;
- for (; xa < len && !isalnum1(s[xa]); xa = e_utf8_cluster_after(u, xa, len))
+ for (; xa < len && !isalnum1(s[xa]); xa = e_utf8_place_end(u, xa, len))
   ;
  return(xa);
 }
@@ -6015,16 +6015,16 @@ int e_su_rblk(int xa, char *s)
   return(xa);
  if (xa > len)
   xa = len;
- for (xa = e_utf8_cluster_before(u, xa, len); xa > 0 && !isalnum1(s[xa]);
-      xa = e_utf8_cluster_before(u, xa, len))
+ for (xa = e_utf8_place_before(u, xa, len); xa > 0 && !isalnum1(s[xa]);
+      xa = e_utf8_place_before(u, xa, len))
   ;
  if (!xa)
   return(xa);
- for (; xa > 0 && isalnum1(s[xa]); xa = e_utf8_cluster_before(u, xa, len))
+ for (; xa > 0 && isalnum1(s[xa]); xa = e_utf8_place_before(u, xa, len))
   ;
- if (!xa && (isalnum1(s[0]) || e_utf8_cluster_after(u, 0, len) == E_SU_ONE_BYTE))
+ if (!xa && (isalnum1(s[0]) || e_utf8_place_end(u, 0, len) == E_SU_ONE_BYTE))
   return(xa);
- return(e_utf8_cluster_after(u, xa, len));
+ return(e_utf8_place_end(u, xa, len));
 }
 
 /* Prints out the line number and column of cursor */

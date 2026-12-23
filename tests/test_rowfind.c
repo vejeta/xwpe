@@ -126,7 +126,15 @@ static const char *engine_jit_name(void)
 /* ---- the reference: the engine run by hand on every character start ---- */
 
 
+/* A place start: the first byte of a letter with its accents, of a character,
+   of an emoji sequence. */
 static int ref_is_start(const unsigned char *row, int len, int p)
+{
+ return(e_utf8_place_floor(row, len, p) == p);
+}
+
+/* A code point start: where the engine may begin a match. */
+static int ref_is_code_point(const unsigned char *row, int len, int p)
 {
  return(e_utf8_glyph_floor(row, len, p) == p);
 }
@@ -428,13 +436,13 @@ static int ref_find(const FIND *fd, const unsigned char *row, int len, unsigned 
  f = from;
  while (f < len && !ref_is_start(row, len, f))
   f++;
- t = (to < 0) ? -1 : e_utf8_glyph_floor(row, len, to);
+ t = (to < 0) ? -1 : e_utf8_place_floor(row, len, to);
  for (p = f; p <= t; p++)
  {
   PCRE2_SIZE m[2];
   int flags = 0, so, eo, got;
 
-  if (!ref_is_start(row, len, p))
+  if (!ref_is_code_point(row, len, p))
    continue;
   if (p > 0 || !(kind & WPE_ROW_STARTS_LINE) || ((how & AFT) && !(how & BWD)))
    flags |= REF_NOTBOL;
@@ -450,7 +458,17 @@ static int ref_find(const FIND *fd, const unsigned char *row, int len, unsigned 
    continue;
   so = rt.to_row[m[0]];
   eo = rt.to_row[m[1]];
-  if (so != p || eo < 0 || eo > t || !ref_is_start(row, len, eo))
+  if (so != p || eo < 0)
+   continue;
+  if ((fd->sw & SW_REGEX) && so != eo)
+  {
+   /* a regular expression's hit that begins or ends inside a place is widened
+      to the whole place; a plain text's is no hit */
+   so = e_utf8_place_floor(row, len, so);
+   if (!ref_is_start(row, len, eo))
+    eo = e_utf8_place_end(row, e_utf8_place_floor(row, len, eo), len);
+  }
+  if (so < f || eo > t || !ref_is_start(row, len, so) || !ref_is_start(row, len, eo))
    continue;
   if (so == eo)
   {
@@ -746,6 +764,24 @@ static void context_group_rows(void)
  expect("B or ba from 1", "\\Ba|\\bq", SW_REGEX | SW_CASE, "xab", KIND_BOTH, 1, -1, 0, 1, 1, 2);
 }
 
+/** place_rows - A hit that would end or begin inside a place: a regular
+ * expression's is widened to the whole place, a plain text's is no hit. */
+static void place_rows(void)
+{
+ /* "x", an e with its acute accent (3 bytes), "y" */
+ const char *row = "xe\xCC\x81y";
+
+ expect("plain e is no hit inside e with its accent", "e", SW_CASE, row, KIND_BOTH, 0, -1, 0, 0, 0, 0);
+ expect("plain x then y finds y", "y", SW_CASE, row, KIND_BOTH, 0, -1, 0, 1, 4, 5);
+ expect("a dot alone from 1 takes the place whole", ".", SW_REGEX | SW_CASE, row, KIND_BOTH, 1, -1, 0, 1, 1, 4);
+ expect("an e in a regular expression is widened to its place", "e", SW_REGEX | SW_CASE, row, KIND_BOTH,
+        0, -1, 0, 1, 1, 4);
+ expect("the accent alone in a regular expression is the place", "\xCC\x81", SW_REGEX | SW_CASE, row,
+        KIND_BOTH, 0, -1, 0, 1, 1, 4);
+ expect("an empty match inside a place is no hit", "(?=\xCC\x81)", SW_REGEX | SW_CASE, row, KIND_BOTH,
+        0, -1, 0, 0, 0, 0);
+}
+
 /** context_character_rows - What stands before the start decides a \b there:
  * a letter, a letter of two bytes, a stray byte, a NUL.
  *
@@ -812,6 +848,7 @@ static void context_rows(void)
  context_progress_rows();
  context_window_rows();
  context_group_rows();
+ place_rows();
 }
 
 /** group_count_rows - A back-reference to a group other than the first finds
@@ -1231,7 +1268,7 @@ static void check_hit(const char *label, const FIND *fd, const unsigned char *ro
 
  while (f < len && !ref_is_start(row, len, f))
   f++;
- t = e_utf8_glyph_floor(row, len, t);
+ t = e_utf8_place_floor(row, len, t);
  if (h->so < f || h->so > h->eo || h->eo > t)
   fail(label), printf("   hit %d..%d outside [%d,%d]\n", h->so, h->eo, f, t);
  if (!ref_is_start(row, len, h->so) || !ref_is_start(row, len, h->eo))

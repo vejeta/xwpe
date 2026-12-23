@@ -589,7 +589,42 @@ static int buffer_marks(BUFFER *b, POINT **m)
  */
 static int buffer_glyph_floor(const STRING *l, int x)
 {
- return(e_utf8_cluster_floor((const unsigned char *)l->s, l->len, x));
+ return(e_utf8_glyph_floor((const unsigned char *)l->s, l->len, x));
+}
+
+/**
+ * buffer_place_floor - The first byte of the place (see e_utf8_place_floor)
+ * that covers column @x of row @l.
+ *
+ * A place is what the user sees and the keys step over; the ends of an Undo
+ * record, of a splice and of a block a command works on are byte places
+ * (buffer_glyph_floor), so a paste of an accent alone is taken back whole
+ * and the letter before it is not taken with it.
+ */
+static int buffer_place_floor(const STRING *l, int x)
+{
+ return(e_utf8_place_floor((const unsigned char *)l->s, l->len, x));
+}
+
+/**
+ * buffer_cursor_round - Bring the cursor of @b to the place it stands in:
+ * to the place's end, so what was just typed, joined or pasted is behind it.
+ *
+ * What the user gets: typing "hello" before an accent that stood alone at
+ * the row's start writes the letters in order, the accent staying with the
+ * place the first letter made.
+ */
+static void buffer_cursor_round(BUFFER *b)
+{
+ const STRING *l;
+ int start;
+
+ if (b->mxlines == 0 || b->b.y < 0 || b->b.y >= b->mxlines)
+  return;
+ l = &b->bf[b->b.y];
+ start = buffer_place_floor(l, b->b.x);
+ if (start != b->b.x)
+  b->b.x = e_utf8_place_end((const unsigned char *)l->s, start, l->len);
 }
 
 /**
@@ -830,9 +865,9 @@ void e_buffer_pos_step(BUFFER *b, POINT *p, int dir)
  l = &b->bf[p->y];
  x = p->x;
  if (dir < 0 && x > 0)
-  x = e_utf8_cluster_before(l->s, x, l->len);
+  x = e_utf8_place_before(l->s, x, l->len);
  else if (dir > 0 && x < l->len)
-  x = e_utf8_cluster_after(l->s, x, l->len);
+  x = e_utf8_place_end(l->s, buffer_place_floor(l, x), l->len);
  p->x = x;
 }
 
@@ -845,6 +880,7 @@ void e_buffer_pos_step(BUFFER *b, POINT *p, int dir)
 void e_buffer_cursor_set(BUFFER *b, int y, int x)
 {
  e_buffer_pos_set(b, &b->b, y, x);
+ buffer_cursor_round(b);
 }
 
 /**
@@ -1150,7 +1186,7 @@ void e_buffer_block_between(BUFFER *b, int from_a, int from_b)
  * e_buffer_find_set - Mark the find hit on row @y from column @xa to @xe.
  *
  * The one place a position is brought outward: the hit starts at the start
- * of the glyph its first byte falls in and ends after the glyph its last
+ * of the place its first byte falls in and ends after the place its last
  * byte falls in, so a hit is shown whole and a search that goes on from its
  * end always moves on.
  */
@@ -1168,10 +1204,12 @@ void e_buffer_find_set(BUFFER *b, int y, int xa, int xe)
  if (b->mxlines == 0)
   return;
  l = &b->bf[fe->y];
+ fa->x = buffer_place_floor(&b->bf[fa->y], fa->x);        /* the hit is shown whole: its places */
+ fe->x = buffer_place_floor(l, fe->x);
  start = fe->x;
  end = (xe > l->len) ? l->len : xe;
  if (start < end)
-  fe->x = e_utf8_cluster_after(l->s, start, l->len);
+  fe->x = e_utf8_place_end(l->s, start, l->len);
 }
 
 /* What the find mark's row holds besides a row: -1 is a hit shown once and
@@ -1413,7 +1451,10 @@ static void buffer_row_points_set(BUFFER *b, int y)
  int n;
 
  if (b->b.y == y)
+ {
   e_buffer_pos_set(b, &b->b, b->b.y, b->b.x);
+  buffer_cursor_round(b);
+ }
  if (b->f == NULL || (s = e_window_screen(b->f)) == NULL)
   return;
  for (i = 0; i < BUFFER_FOLLOW_COUNT; i++)
@@ -1662,6 +1703,7 @@ static void buffer_marks_move(BUFFER *b, int y, int n_del, int n_ins, int change
   buffer_point_settle(b, m[i]);
  }
  buffer_point_settle(b, &b->b);
+ buffer_cursor_round(b);
  for (i = 0; i < changed && y + i < b->mxlines; i++)
   buffer_row_points_set(b, y + i);
 }
@@ -3049,52 +3091,51 @@ char *e_buffer_to_text(BUFFER *b)
 
 /**
  * buffer_wrap_place_floor - The start of the place (a letter with the
- * accents typed after it) that covers byte @at of @str, so a row is never
- * cut between a letter and its accent.
+ * accents typed after it, a flag, an emoji joined to the next) that covers
+ * byte @at of @str, so a row is never cut inside one.
  *
  * Return: that start, or @at when the place begins the piece (a row must
  * hold something).
  */
-static int buffer_wrap_place_floor(const char *str, int at)
+static int buffer_wrap_place_floor(const char *str, int len, int at)
 {
- int avail = 0;
  int start;
 
- while (avail < at + E_CLUSTER_MAX_BYTES && str[avail] != '\0')
-  avail++;
- start = e_utf8_cluster_floor((const unsigned char *) str, avail, at);
+ start = e_utf8_place_floor((const unsigned char *) str, len, at);
  return(start > 0 ? start : at);
 }
 
 /* Where to break a piece of `len` bytes of str that does not fit in `maxc`
    columns: just after a blank or a dash, else before maxc, never inside a
-   UTF-8 character and never between a letter and its accent. */
-static int buffer_wrap_cut(const char *str, int maxc)
+   UTF-8 character and never inside a place (a letter with its accent, a
+   flag).  Only the @len bytes of the piece are read. */
+static int buffer_wrap_cut(const char *str, int len, int maxc)
 {
  int brk = maxc, cut = maxc;
 
  while (brk > 0 && str[brk - 1] != ' ' && str[brk - 1] != '-')
   brk--;
  if (brk > 0)
-  return(buffer_wrap_place_floor(str, brk));
+  return(buffer_wrap_place_floor(str, len, brk));
  while (cut > 1 && ((unsigned char) str[cut] & 0xC0) == 0x80)
   cut--;
- return(buffer_wrap_place_floor(str, cut));
+ return(buffer_wrap_place_floor(str, len, cut));
 }
 
 /**
  * e_buffer_wrap_cut - Where a row that must hold at most @maxc bytes is
  * cut: just after its last blank or dash in reach, else before @maxc, never
- * inside a UTF-8 character.  @row holds more than @maxc bytes.
+ * inside a UTF-8 character.  @row holds @len bytes, more than @maxc, and
+ * only those are read.
  *
  * The one wrap rule: typing past Max. Columns cuts a row where reading,
  * pasting and rewrapping a file cut it, so the user sees the same rows
  * however the text got there.
  * Return: the bytes the row keeps, at least 1 when @maxc is.
  */
-int e_buffer_wrap_cut(const unsigned char *row, int maxc)
+int e_buffer_wrap_cut(const unsigned char *row, int len, int maxc)
 {
- return(buffer_wrap_cut((const char *) row, maxc));
+ return(buffer_wrap_cut((const char *) row, len, maxc));
 }
 
 /* Append one logical line to lines[*n], soft-wrapped at Max. Columns: every
@@ -3115,7 +3156,7 @@ static int buffer_lines_push(STRING **lines, int *n, int *cap, int mx_x,
 
   if (seg > maxc)
   {
-   seg = buffer_wrap_cut(str + start, maxc);
+   seg = buffer_wrap_cut(str + start, len - start, maxc);
    hard = 0;
   }
   if (*n == *cap)

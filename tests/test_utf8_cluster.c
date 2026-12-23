@@ -321,6 +321,98 @@ static void test_the_next_place_is_the_one_the_walk_names(void)
   chk_int("the next place: before steps back over the same place", all_back, 1);
 }
 
+/* The places of a row, forward by e_utf8_place_end and backward by
+ * e_utf8_place_before, must be the same bytes. */
+static int places_of(const unsigned char *s, int len, int *fwd, int *bwd, int *nbwd)
+{
+  int at = 0, n = 0, back = len, m = 0, tmp[MAX_PLACES], i;
+
+  fwd[n++] = 0;
+  while (at < len && n < MAX_PLACES)
+  {
+    at = e_utf8_place_end(s, at, len);
+    fwd[n++] = at;
+  }
+  tmp[m++] = len;
+  while (back > 0 && m < MAX_PLACES)
+  {
+    back = e_utf8_place_before(s, back, len);
+    tmp[m++] = back;
+  }
+  for (i = 0; i < m; i++)
+    bwd[i] = tmp[m - 1 - i];
+  *nbwd = m;
+  return n;
+}
+
+static void check_places(const char *what, const char *row, int want)
+{
+  int fwd[MAX_PLACES], bwd[MAX_PLACES], nb, n, x, floors_ok = 1;
+  int len = (int)strlen(row);
+  const unsigned char *s = (const unsigned char *)row;
+
+  n = places_of(s, len, fwd, bwd, &nb);
+  chk_int(what, n - 1, want);
+  if (!same_places(fwd, n, bwd, nb))
+  {
+    printf("FAIL: %s: the places forward and backward differ\n", what);
+    fails++;
+  }
+  for (x = 0; x < len; x++)
+    if (e_utf8_place_floor(s, len, x) != place_at_or_before(fwd, n, x))
+      floors_ok = 0;
+  chk_int(what, floors_ok, 1);
+}
+
+/** An emoji sequence is one place; a broken one is the pieces it is. */
+static void test_a_sequence_is_one_place(void)
+{
+  check_places("man joiner laptop is one place",
+               "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x92\xBB", 1);
+  check_places("a family of three is one place",
+               "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7", 1);
+  check_places("a flag is one place", "\xF0\x9F\x87\xAA\xF0\x9F\x87\xB8", 1);
+  check_places("four regional letters are two flags",
+               "\xF0\x9F\x87\xAA\xF0\x9F\x87\xB8\xF0\x9F\x87\xAB\xF0\x9F\x87\xB7", 2);
+  check_places("three regional letters are a flag and a letter",
+               "\xF0\x9F\x87\xAA\xF0\x9F\x87\xB8\xF0\x9F\x87\xAB", 2);
+  check_places("a lone regional letter is one place", "a\xF0\x9F\x87\xAAz", 3);
+  check_places("a thumb with a skin tone is one place", "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD", 1);
+  check_places("a flag of a region (tag characters) is one place",
+               "\xF0\x9F\x8F\xB4\xF3\xA0\x81\xA7\xF3\xA0\x81\xA2\xF3\xA0\x81\xA5"
+               "\xF3\xA0\x81\xAE\xF3\xA0\x81\xA7\xF3\xA0\x81\xBF", 1);
+  check_places("a heart with its selector is one place", "\xE2\x9D\xA4\xEF\xB8\x8F", 1);
+  check_places("a joiner at the row's end stays with its emoji",
+               "x\xF0\x9F\x91\xA8\xE2\x80\x8D", 2);
+  check_places("a joiner between a letter and an emoji joins nothing",
+               "a\xE2\x80\x8D\xF0\x9F\x92\xBB", 2);
+  check_places("an emoji and a plain emoji are two places",
+               "\xF0\x9F\x91\xA8\xF0\x9F\x92\xBB", 2);
+}
+
+/** A long run of regional letters is walked over in bounded steps. */
+static void test_a_long_run_of_flags_is_bounded(void)
+{
+  unsigned char row[4 * 200 + 1];
+  int i, fwd[MAX_PLACES], bwd[MAX_PLACES], nb, len = 4 * 100;
+
+  for (i = 0; i < 100; i++)
+  {
+    row[4 * i] = 0xF0;
+    row[4 * i + 1] = 0x9F;
+    row[4 * i + 2] = 0x87;
+    row[4 * i + 3] = (unsigned char)(0xA6 + i % 26);
+  }
+  (void)fwd;
+  (void)bwd;
+  (void)nb;
+  chk_int("the last place past the bound of a long run is one letter",
+          len - e_utf8_place_before(row, len, len), 4);
+  chk_int("a place inside the bound of a long run is a flag",
+          e_utf8_place_end(row, 4 * 62, len) - 4 * 62, 8);
+  chk_int("the first place of them is one flag", e_utf8_place_end(row, 0, len), 8);
+}
+
 /** Backspace's reader steps one code point back, inside a cluster. */
 static void test_last_scalar_steps_into_a_cluster(void)
 {
@@ -474,6 +566,8 @@ int main(void)
   test_a_unit_holds_the_marks_it_draws();
   test_floor_before_and_at_agree();
   test_the_next_place_is_the_one_the_walk_names();
+  test_a_sequence_is_one_place();
+  test_a_long_run_of_flags_is_bounded();
   test_last_scalar_steps_into_a_cluster();
   test_a_zero_width_space_is_not_a_mark();
   test_a_joiner_and_a_selector_join();

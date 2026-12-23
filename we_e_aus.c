@@ -18,16 +18,14 @@
 static int e_utf8_prev(unsigned char *s, int pos, int len)
 {
  if (pos <= 0) return 0;
- return e_utf8_cluster_before(s, pos, len);
+ return e_utf8_place_before(s, pos, len);
 }
 
 /** e_utf8_next - Where the character at @pos of a field ends: Right, Delete. */
 static int e_utf8_next(unsigned char *s, int pos, int len)
 {
- EUtf8Cluster c;
-
  if (pos >= len) return len;
- return pos + e_utf8_cluster_at(s + pos, len - pos, &c);
+ return e_utf8_place_end(s, pos, len);
 }
 
 /**

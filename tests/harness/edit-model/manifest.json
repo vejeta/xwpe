@@ -1228,6 +1228,125 @@
    "layer": "ncurses",
    "test": "tests/test_cluster_steps.py::test_no_row_starts_with_an_accent_at_the_wrap_of_max_columns",
    "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-11",
+   "requirement": "Left and Right step over an emoji sequence (a joined sequence, a flag, a skin tone, a tag flag) as one place",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_right_over_a_sequence_is_one_step",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-11",
+   "requirement": "Left and Right step over an emoji sequence (a joined sequence, a flag, a skin tone, a tag flag) as one place",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_left_over_a_sequence_is_one_step",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-11",
+   "requirement": "Left and Right step over an emoji sequence (a joined sequence, a flag, a skin tone, a tag flag) as one place",
+   "layer": "x11",
+   "test": "tests/x11/test_cluster_steps.py::test_right_over_a_joined_sequence_is_one_step",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-11",
+   "requirement": "Left and Right step over an emoji sequence (a joined sequence, a flag, a skin tone, a tag flag) as one place",
+   "layer": "wayland",
+   "test": "tests/wayland/test_cluster_steps.py::test_right_over_a_joined_sequence_is_one_step",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-12",
+   "requirement": "Backspace and Delete take the whole emoji sequence",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_backspace_and_delete_take_the_whole_sequence",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-12",
+   "requirement": "Backspace and Delete take the whole emoji sequence",
+   "layer": "x11",
+   "test": "tests/x11/test_cluster_steps.py::test_backspace_takes_the_whole_flag",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-12",
+   "requirement": "Backspace and Delete take the whole emoji sequence",
+   "layer": "wayland",
+   "test": "tests/wayland/test_cluster_steps.py::test_backspace_takes_the_whole_flag",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-13",
+   "requirement": "Undo gives back the whole emoji sequence",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_undo_gives_back_the_whole_sequence",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-14",
+   "requirement": "Regional letters pair from the start of their run: four are two flags, three are a flag and a letter",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_regional_letters_pair_from_the_start_of_the_run",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-15",
+   "requirement": "A broken sequence (a joiner at the row's end, a lone regional letter, a joiner before nothing) is the pieces it is",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_a_broken_sequence_is_the_pieces_it_is",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-16",
+   "requirement": "A line cut at Max. Columns never falls inside a flag",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_a_cut_at_max_columns_never_falls_inside_a_flag",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-17",
+   "requirement": "Undo of a paste takes back what was pasted and not the letter an accent joined: the ends of an Undo record are byte places",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_undo_of_a_pasted_accent_takes_back_only_the_accent",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-17",
+   "requirement": "Undo of a paste takes back what was pasted and not the letter an accent joined: the ends of an Undo record are byte places",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_undo_of_a_clipboard_paste_of_an_accent_takes_back_only_the_accent",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-18",
+   "requirement": "After typing, pasting or joining, the cursor stands behind the place the letters made, so what is typed next is written in order",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_typing_before_an_accent_alone_writes_the_letters_in_order",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-18",
+   "requirement": "After typing, pasting or joining, the cursor stands behind the place the letters made, so what is typed next is written in order",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_the_cursor_stands_behind_the_place_a_paste_made",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-18",
+   "requirement": "After typing, pasting or joining, the cursor stands behind the place the letters made, so what is typed next is written in order",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_the_cursor_stands_behind_the_place_a_join_made",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-19",
+   "requirement": "The word a click selects has whole places at its ends",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_the_word_a_click_selects_has_whole_places_at_its_ends",
+   "status": "new"
   }
  ]
 }

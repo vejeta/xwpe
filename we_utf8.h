@@ -634,6 +634,178 @@ static inline int e_utf8_cluster_after(const unsigned char *s, int pos, int len)
  return(pos + e_utf8_cluster_at(s + pos, len - pos, &c));
 }
 
+/* ---- places: a sequence of emoji is one place ----
+ *
+ * A cluster (above) is what the screen draws in a cell or two: a letter and
+ * its marks.  A place is what a key, a click, Find and the wrap take whole,
+ * and it may be several clusters: an emoji joined to the next one by a
+ * zero-width joiner (UAX #29, GB11), a pair of regional letters (a flag,
+ * GB12 and GB13), an emoji with its skin tone or tag characters (a flag of
+ * a region).  The cells stay what each cluster takes, the sum the
+ * terminal's wcwidth gives, so the cursor stands where xterm, VTE, kitty and
+ * tmux draw; only the steps change.  The walks are bounded: a place holds at
+ * most E_PLACE_MAX_UNITS clusters and the run of regional letters behind a
+ * place is counted over at most E_PLACE_RI_BOUND of them, as the marks of a
+ * cluster are bounded, so no key walks a long run again. */
+#define E_PLACE_MAX_UNITS 32
+#define E_PLACE_RI_BOUND 64
+#define E_PLACE_ZWJ 0x200D
+#define E_PLACE_REGIONAL_FIRST 0x1F1E6
+#define E_PLACE_REGIONAL_LAST 0x1F1FF
+#define E_PLACE_TONE_FIRST 0x1F3FB
+#define E_PLACE_TONE_LAST 0x1F3FF
+#define E_PLACE_TAG_FIRST 0xE0020
+#define E_PLACE_TAG_LAST 0xE007F
+
+/** e_utf8_is_pictographic - Extended_Pictographic (Unicode 15), the emoji a
+    joiner may join, as UAX #29 lists them. */
+static inline int e_utf8_is_pictographic(int cp)
+{
+ static const int ranges[][2] = {
+  {0xA9, 0xA9}, {0xAE, 0xAE}, {0x203C, 0x203C}, {0x2049, 0x2049},
+  {0x2122, 0x2122}, {0x2139, 0x2139}, {0x2194, 0x2199}, {0x21A9, 0x21AA},
+  {0x231A, 0x231B}, {0x2328, 0x2328}, {0x2388, 0x2388}, {0x23CF, 0x23CF},
+  {0x23E9, 0x23F3}, {0x23F8, 0x23FA}, {0x24C2, 0x24C2}, {0x25AA, 0x25AB},
+  {0x25B6, 0x25B6}, {0x25C0, 0x25C0}, {0x25FB, 0x25FE}, {0x2600, 0x2605},
+  {0x2607, 0x2612}, {0x2614, 0x2685}, {0x2690, 0x2705}, {0x2708, 0x2712},
+  {0x2714, 0x2714}, {0x2716, 0x2716}, {0x271D, 0x271D}, {0x2721, 0x2721},
+  {0x2728, 0x2728}, {0x2733, 0x2734}, {0x2744, 0x2744}, {0x2747, 0x2747},
+  {0x274C, 0x274C}, {0x274E, 0x274E}, {0x2753, 0x2755}, {0x2757, 0x2757},
+  {0x2763, 0x2767}, {0x2795, 0x2797}, {0x27A1, 0x27A1}, {0x27B0, 0x27B0},
+  {0x27BF, 0x27BF}, {0x2934, 0x2935}, {0x2B05, 0x2B07}, {0x2B1B, 0x2B1C},
+  {0x2B50, 0x2B50}, {0x2B55, 0x2B55}, {0x3030, 0x3030}, {0x303D, 0x303D},
+  {0x3297, 0x3297}, {0x3299, 0x3299}, {0x1F000, 0x1F0FF},
+  {0x1F10D, 0x1F10F}, {0x1F12F, 0x1F12F}, {0x1F16C, 0x1F171},
+  {0x1F17E, 0x1F17F}, {0x1F18E, 0x1F18E}, {0x1F191, 0x1F19A},
+  {0x1F1AD, 0x1F1E5}, {0x1F201, 0x1F20F}, {0x1F21A, 0x1F21A},
+  {0x1F22F, 0x1F22F}, {0x1F232, 0x1F23A}, {0x1F23C, 0x1F23F},
+  {0x1F249, 0x1F3FA}, {0x1F400, 0x1F53D}, {0x1F546, 0x1F64F},
+  {0x1F680, 0x1F6FF}, {0x1F774, 0x1F77F}, {0x1F7D5, 0x1F7FF},
+  {0x1F80C, 0x1F80F}, {0x1F848, 0x1F84F}, {0x1F85A, 0x1F85F},
+  {0x1F888, 0x1F88F}, {0x1F8AE, 0x1F8FF}, {0x1F90C, 0x1F93A},
+  {0x1F93C, 0x1F945}, {0x1F947, 0x1FAFF}, {0x1FC00, 0x1FFFD}
+ };
+ unsigned i;
+
+ for (i = 0; i < sizeof ranges / sizeof ranges[0]; i++)
+  if (cp >= ranges[i][0] && cp <= ranges[i][1])
+   return(1);
+ return(0);
+}
+
+/** e_utf8_is_regional - A regional indicator letter: two make a flag. */
+static inline int e_utf8_is_regional(int cp)
+{
+ return(cp >= E_PLACE_REGIONAL_FIRST && cp <= E_PLACE_REGIONAL_LAST);
+}
+
+/** e_utf8_regionals_before - How many regional letters stand right before
+    @pos, counted over at most E_PLACE_RI_BOUND. */
+static inline int e_utf8_regionals_before(const unsigned char *s, int pos)
+{
+ int n = 0, p = pos - 4;
+
+ while (p >= 0 && n < E_PLACE_RI_BOUND && s[p] == 0xF0 && s[p + 1] == 0x9F &&
+        s[p + 2] == 0x87 && s[p + 3] >= 0xA6 && s[p + 3] <= 0xBF)
+ {
+  n++;
+  p -= 4;
+ }
+ return(n);
+}
+
+/** e_utf8_ends_in_joiner - Do the bytes before @end end in a zero-width joiner? */
+static inline int e_utf8_ends_in_joiner(const unsigned char *s, int start, int end)
+{
+ return(end - start >= 3 && s[end - 3] == 0xE2 && s[end - 2] == 0x80 &&
+        s[end - 1] == 0x8D);
+}
+
+/**
+ * e_utf8_place_end - Where the place that starts at @pos ends.
+ * @s: the text; @pos: a place boundary; @len: the bytes that may be read.
+ *
+ * The next place of a row, for Right, Delete, a click, Find and the wrap.
+ * Return: the first byte after the place, @pos itself at the row's end.
+ */
+static inline int e_utf8_place_end(const unsigned char *s, int pos, int len)
+{
+ EUtf8Cluster c;
+ int end, base, units = 1, cp, k, flag_open = 0, pictographic;
+
+ if (pos >= len)
+  return(len < pos ? pos : len);
+ end = pos + e_utf8_cluster_at(s + pos, len - pos, &c);
+ base = c.base;
+ pictographic = e_utf8_is_pictographic(base);
+ if (!pictographic && !e_utf8_is_regional(base))
+  return(end);
+ if (e_utf8_is_regional(base))
+ {
+  int before = e_utf8_regionals_before(s, pos);
+
+  /* Pairs run from the run's start; a run longer than the bound is paired
+     over its first E_PLACE_RI_BOUND letters and its rest is single letters,
+     so a walk back never has to count over the whole run. */
+  flag_open = before < E_PLACE_RI_BOUND && before % 2 == 0;
+ }
+ while (end < len && units < E_PLACE_MAX_UNITS)
+ {
+  k = e_utf8_scalar_at(s + end, len - end, &cp);
+  if (k < 1)
+   break;
+  if (flag_open && e_utf8_is_regional(cp))
+   flag_open = 0;                               /* the second letter of the flag */
+  else if (pictographic && ((cp >= E_PLACE_TONE_FIRST && cp <= E_PLACE_TONE_LAST) ||
+                            (cp >= E_PLACE_TAG_FIRST && cp <= E_PLACE_TAG_LAST)))
+   ;                                            /* a skin tone, a tag character */
+  else if (pictographic && e_utf8_ends_in_joiner(s, pos, end) &&
+           e_utf8_is_pictographic(cp))
+   ;                                            /* the emoji a joiner joins */
+  else
+   break;
+  end += e_utf8_cluster_at(s + end, len - end, &c);
+  units++;
+  if (!pictographic)
+   break;                                       /* a flag is two letters, no more */
+ }
+ return(end);
+}
+
+/**
+ * e_utf8_place_floor - The first byte of the place that covers byte @x of the
+ * row @s of @len bytes: @x itself when a place starts there or the row ends
+ * there.
+ *
+ * The cursor, a block mark and a hit stand only on places this returns, so
+ * none of them sits inside an emoji sequence or between a letter and its
+ * accent.
+ * Return: the column of the place's first byte, 0 to @len.
+ */
+static inline int e_utf8_place_floor(const unsigned char *s, int len, int x)
+{
+ int u = e_utf8_cluster_floor(s, len, x), pq, steps = 0;
+
+ while (u > 0 && steps < E_PLACE_MAX_UNITS)
+ {
+  pq = e_utf8_cluster_floor(s, len, u - 1);
+  if (e_utf8_place_end(s, pq, len) <= u)
+   break;
+  u = pq;
+  steps++;
+ }
+ return(u);
+}
+
+/**
+ * e_utf8_place_before - Where the place that ends just before @pos starts:
+ * Left and Backspace step over exactly what Right and Delete take.
+ */
+static inline int e_utf8_place_before(const unsigned char *s, int pos, int len)
+{
+ return(e_utf8_place_floor(s, len, pos - 1));
+}
+
 /**
  * e_utf8_last_scalar - Where the last code point before @pos starts: the one
  * step that is by code point, kept for a reader that must undo a single

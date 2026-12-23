@@ -67,6 +67,20 @@ Bugs fixed in 1.6.x:
   failed at once.  The editor now starts it once more by itself and says so in
   Messages; a second end is the failure, and the box gives the launcher's own
   last words.
+* Undo of a paste could take back more than was pasted when the paste was an
+  accent that joined the letter before it, and typing, joining or pasting
+  before an accent that stood alone at the start of a row left the cursor
+  between the letter and the accent, so the next letters were written in the
+  wrong order.  The ends of an Undo record, of a change and of a block a
+  command works on are the bytes they were; the cursor stands behind the
+  place the typed letters made.  A regular expression that matches part of a
+  letter with its accent now finds and replaces it whole.
+* An emoji sequence (a family joined by zero-width joiners, a flag, an emoji
+  with a skin tone, the flag of a region) was several characters for Left,
+  Right, Backspace, Delete, a click, Find and the cut of a row at Max.
+  Columns, so one key took half of it and typing could land inside it.  It is
+  one character for all of them now; the cells are what the terminal's width
+  gives each piece, so the cursor stays where the terminal draws.
 * When a review or a build opened Messages beside the assistant's pane, the
   pane went from the full width to half of it but only Messages was painted,
   so the pane could keep a corner of the frame it had at the full width (a

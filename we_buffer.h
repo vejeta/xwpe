@@ -113,7 +113,7 @@ STRING *e_buffer_lines_from_text(const char *text, int mx_x, int *n);
 void   e_buffer_lines_free(STRING *lines, int n);
 int    e_buffer_rows_push(STRING **lines, int *n, int *cap, int mx_x,
                           const unsigned char *str, int len, int term);
-int    e_buffer_wrap_cut(const unsigned char *row, int maxc);
+int    e_buffer_wrap_cut(const unsigned char *row, int len, int maxc);
 int    e_buffer_bytes_reserve(unsigned char **bytes, int *cap, int need);
 int    e_buffer_line_copy(BUFFER *b, const STRING *src, STRING *out);
 int    e_buffer_row_copy(BUFFER *b, int y, STRING *out);
