@@ -192,6 +192,8 @@ print `^[[20~` (not switch a Space or dim the screen).
 
 ## Notes
 
+- **The review's commit needs git 2.31 or later.** Apple's git of macOS 12 and
+  later has it; with an older one the pane says so, and nothing is staged.
 - **The assistant's commands are not held on macOS.** An assistant build has
   no sandbox here: the header says `UNCONTAINED`, Options > AI shows `none
   (Darwin): environment and limits only` under its Containment radio, and the

@@ -25,6 +25,9 @@ Find's regular expressions run on PCRE2, 10.42 or later (Debian 12 and
 Ubuntu 24.04 have it). On an older system, such as Ubuntu 22.04, `configure`
 stops and says so.
 
+The review's commit (`c`) needs git 2.31 or later (Debian 11 and Ubuntu 20.04
+have an older one: the pane says so, and nothing is staged).
+
 An assistant build (`./configure --enable-ai`) also uses `libseccomp-dev`, when
 installed, for the system call filter of its sandbox helper; without it the
 helper uses a table of its own. The assistant's commands are held by

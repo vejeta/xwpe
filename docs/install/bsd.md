@@ -33,6 +33,9 @@ build with `gmake` and `--disable-dependency-tracking`.
 See [BUILDING.md](../../BUILDING.md) for install prefixes and running from the
 build tree, and [docs/ide-setup.md](../ide-setup.md) for the `Alt-Q` IDE layer.
 
+The review's commit (`c`) needs git 2.31 or later; the pane says so when the
+git is older, and nothing is staged.
+
 An assistant build (`./configure --enable-ai`) has no sandbox for the
 assistant's commands on the BSDs: the header says `UNCONTAINED`, Options > AI
 shows `none (<system>): environment and limits only` under its Containment

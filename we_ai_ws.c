@@ -4413,6 +4413,9 @@ static const WpeAiWaitWords ws_words_stage = {
 static const WpeAiWaitWords ws_words_apply = {
  "your hooks' changes", " Committing ", "applying your hooks' changes", WS_WAIT_KEYS, "changeset apply", "apply-wait"
 };
+static const WpeAiWaitWords ws_words_git_version = {
+ "git's version", " Checking ", "checking which git commits", WS_WAIT_KEYS, "changeset git version", "git-version-wait"
+};
 static const WpeAiWaitWords ws_words_finish = {
  "the commit", " Committing ", "finishing the commit", WS_WAIT_KEYS, "changeset finish", "finish-wait"
 };
@@ -10215,6 +10218,8 @@ end:
  * the hooks printed or "[AI] committed"; when a step was refused the pane
  * has said why and Messages says no commit was made.
  */
+static int ws_git_new_enough(FENSTER *f);
+static char *ws_git_answer(const char *dir, const char *git_args, int user_files, size_t *len);
 static int ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
 {
  WsStage stage;
@@ -10222,7 +10227,7 @@ static int ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
  int made = 0;
 
  wpe_ai_trace("changeset hooks run=1");
- if (ws_commit_stage_open(f, c, n, &stage, &where) == 0) {
+ if (ws_git_new_enough(f) && ws_commit_stage_open(f, c, n, &stage, &where) == 0) {
   made = ws_commit_from_stage(f, c, n, msg, &stage, &where);
   ws_stage_drop(&stage);
  }
@@ -10232,6 +10237,53 @@ static int ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
  }
  wpe_ai_trace("changeset commit end");
  return made ? WS_COMMIT_MADE : WS_COMMIT_NOT_MADE;
+}
+
+/* The git the commit needs: the commit line and the hooks' copy ask absolute paths of rev-parse (--path-format,
+   git 2.31) and take their paths from files (--pathspec-from-file, git 2.25). */
+#define WS_GIT_MAJOR_MIN   2
+#define WS_GIT_MINOR_MIN   31
+#define WS_GIT_VERSION_ROOM 48
+
+/**
+ * ws_git_new_enough - Is the git that would commit one the commit line can use?  Says so when it is not.
+ * @f: any window of the editor.
+ * Return: 0 when git answered with a version older than 2.31, else 1 (an answer that cannot be read, or none,
+ * is the commit's own failure to say).
+ *
+ * What the user gets: a git too old for the commit line is named, with its version and what to do, before the
+ * hooks run or anything is staged: the changes are in the files, and the user commits them in a shell.
+ */
+static int ws_git_new_enough(FENSTER *f)
+{
+ char version[WS_GIT_VERSION_ROOM], line[WPE_AI_REFUSAL_LINE_MAX], *out, *end;
+ size_t len;
+ int major = 0, minor = 0;
+
+ WpeAiWaitScope scope;
+
+ if (!ck_dir[0]) return 1;
+ wpe_ai_wait_scope_enter(&scope, &ws_words_git_version, 0);
+ out = ws_git_answer(ck_dir, "--version", 0, &len);
+ if (wpe_ai_wait_scope_leave(&scope) != WPE_AI_WAIT_WHOLE) {
+  free(out);
+  return 0;                     /* stopped by the user: nothing is committed */
+ }
+ if (!out) return 1;
+ if (sscanf(out, "git version %d.%d", &major, &minor) != 2 ||
+     major > WS_GIT_MAJOR_MIN || (major == WS_GIT_MAJOR_MIN && minor >= WS_GIT_MINOR_MIN)) {
+  free(out);
+  return 1;
+ }
+ end = out + strlen("git version ");
+ snprintf(version, sizeof version, "%s", end);
+ version[strcspn(version, " \r\n")] = '\0';
+ free(out);
+ WPE_FMT_SHOWN(line, "git %s is too old to commit from here (%d.%d is needed); your changes are in your files: commit them in your shell",
+               version, WS_GIT_MAJOR_MIN, WS_GIT_MINOR_MIN);
+ wpe_ai_trace("changeset git too old %s", version);
+ wpe_ai_pane_error(f, line);
+ return 0;
 }
 
 /**

@@ -16,7 +16,7 @@ import pytest
 import host_git
 from build_config import requires
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, pane_text_with_history, wait_box_keys, wait_trace
+from wpe_driver import WpeSession, ALT, pane_text_with_history, wait_box_keys, wait_trace, wait_until
 from gui_owner import REVIEW_SETTLED
 from test_ai_changeset import ORIG, T_NEW, _git_repo
 
@@ -134,3 +134,47 @@ def test_a_locked_index_is_named_with_the_way_out(tmp_path):
         shown = "\n".join(pane_text_with_history(s, words))
     assert all(w in shown for w in words), "the lock is not named with the way out:\n" + shown
     assert _index_and_head(tmp_path) == (head_before, ""), "a locked index was changed"
+
+
+OLD_GIT_STUB = """#!/bin/sh
+# A git older than 2.31 as far as the commit can tell: it says its version.  Everything else is the real git, so
+# the checkpoint and the review are made as always and only the commit meets the old version.
+if [ "$1" = "--version" ]; then echo "git version 2.30.2"; exit 0; fi
+exec /usr/bin/git "$@"
+"""
+
+
+# @scenario SC-ai-contain-commit-old-git
+def test_a_git_older_than_the_commit_needs_is_named_and_nothing_is_staged(tmp_path):
+    """A git older than 2.31 (the commit line asks rev-parse for --path-format) is named with its version and
+    what to do: the commit is not made, nothing is staged, HEAD stays and the editor goes on."""
+    _git_repo(tmp_path)
+    head_before, _staged = _index_and_head(tmp_path)
+    gbin = tmp_path.parent / (tmp_path.name + ".gbin")
+    gbin.mkdir()
+    (gbin / "git").write_text(OLD_GIT_STUB)
+    (gbin / "git").chmod(0o755)
+    trace = tmp_path.parent / (tmp_path.name + ".trace")
+    state = tmp_path.parent / (tmp_path.name + ".state")
+    reply = "TOOL write_file %s\n%s@@END@@TURN@@DONE rewrote it" % (tmp_path / "t.c", T_NEW)
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
+           "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(state),
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+           "XWPE_AI_CONTAIN_READ": str(gbin), "PATH": str(gbin) + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), ORIG, env_extra=env, cols=160, rows=40) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("rewrite it")
+        s.key("\r", delay=1.0)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
+        s.key("c", delay=0.8)
+        s.key("\r", delay=1.0)
+        assert wait_until(s, lambda: any(w in open(str(trace)).read() for w in ("changeset not committed", "changeset commit end")),
+                          60, what="the commit's end")
+        words = ["git 2.30.2 is too old to commit from here (2.31 is needed); your changes are in your files: commit them in your shell"]
+        shown = "\n".join(pane_text_with_history(s, words))
+        alive = s.alive()
+    assert words[0] in shown, "the pane does not say that the git is too old:\n" + shown
+    assert _index_and_head(tmp_path) == (head_before, ""), "an old git's refusal left the repository changed"
+    assert alive, "a git that refuses an option ended the editor"

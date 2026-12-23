@@ -2562,7 +2562,10 @@ asked about and ends the review, and @samp{Messages} says how many were kept
 unseen.  The commit holds the listed files that git tracked before the run or that the
 run created, and nothing else: a file you had untracked or ignored is named
 as left out of the commit, and an edit of yours made before the run stays
-uncommitted where you left it.  When
+uncommitted where you left it.  The commit needs git 2.31 or later: with an
+older git the pane says @samp{git <version> is too old to commit from here
+(2.31 is needed); your changes are in your files: commit them in your shell},
+and nothing is staged.  When
 a hook refuses the commit and also changed files (e.g. a formatter that
 fixes and exits 1), the refusal is said in Messages with the hook's words and
 the view shows the diff of the fixes with keys @samp{ a apply all  f each

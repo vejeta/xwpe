@@ -915,6 +915,9 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   `c` commits only the files git tracked before the run plus the files the
   run created; every other file of the run's, which you had untracked or
   ignored, is named as left out of the commit.
+  `c` needs git 2.31 or later: with an older git the pane says "git <version> is
+  too old to commit from here (2.31 is needed); your changes are in your files:
+  commit them in your shell", and nothing is staged.
   The checkpoint and the review keep one record of every path they saw,
   and judge a file by the object behind its name: a file of yours that the run
   renamed is `moved here` and `r` keeps it, a file the run removed is
