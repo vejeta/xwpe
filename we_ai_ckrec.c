@@ -2902,18 +2902,6 @@ int wpe_ckrec_last_line(char *out, size_t n, int failed, int kept, int unseen)
 }
 
 /**
- * wpe_ckrec_snapshot_line - What a run in a workspace without git can bring back, said at its start.
- *
- * What the user gets: before the run, not after it, they read that a file a command removes or
- * changes is not copied, so they do not believe that r brings everything back.
- */
-int wpe_ckrec_snapshot_line(char *out, size_t n)
-{
- return ck_say(out, n,"[AI] No git here: files open in windows and files the assistant writes are copied. "
-                      "A file a command removes or changes is not, and r cannot bring it back.");
-}
-
-/**
  * wpe_ckrec_private_folder_line - A folder a revert made again whose bits the checkpoint did not know.
  * @path: the folder.
  *

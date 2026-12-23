@@ -134,7 +134,6 @@
   {"id": "SC-unsaved-text-72", "requirement": "A question whose box could not be drawn is Cancel, never Yes: Save As leaves the other file as it was", "layer": "ncurses", "test": "tests/test_question_not_drawn.py::test_an_overwrite_question_not_drawn_leaves_the_other_file", "status": "new"},
   {"id": "SC-unsaved-text-72", "requirement": "A question whose box could not be drawn is Cancel, never Yes: Change All with a prompt replaces nothing and its report says so", "layer": "ncurses", "test": "tests/test_question_not_drawn.py::test_a_replace_question_not_drawn_replaces_nothing", "status": "new"},
   {"id": "SC-write-owner-E-17", "requirement": "A stream whose file cannot be read back when it ends names no special bit as kept", "layer": "c-unit", "test": "test_write_owner", "status": "new"},
-  {"id": "SC-write-owner-H2a-26", "requirement": "Revert all brings back the files of a folder the run removed, as private as the folder was", "layer": "ncurses", "test": "tests/test_ai_changeset.py::test_git_a_removed_private_folder_does_not_come_back_open_to_others", "status": "new"},
-  {"id": "SC-write-owner-H2a-27", "requirement": "A workspace without git says at the start what is not copied", "layer": "ncurses", "test": "tests/test_ai_changeset.py::test_a_workspace_without_git_says_at_the_start_what_is_not_copied", "status": "new"}
+  {"id": "SC-write-owner-H2a-26", "requirement": "Revert all brings back the files of a folder the run removed, as private as the folder was", "layer": "ncurses", "test": "tests/test_ai_changeset.py::test_git_a_removed_private_folder_does_not_come_back_open_to_others", "status": "new"}
  ]
 }

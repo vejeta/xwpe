@@ -291,7 +291,6 @@ int wpe_ckrec_more_sentences(char *out, size_t n, int more);
 int wpe_ckrec_header(char *out, size_t n, int changes, int unseen);
 int wpe_ckrec_unseen_line(char *out, size_t n, int unseen);
 int wpe_ckrec_last_line(char *out, size_t n, int failed, int kept, int unseen);
-int wpe_ckrec_snapshot_line(char *out, size_t n);
 int wpe_ckrec_private_folder_line(char *out, size_t n, const char *path);
 int wpe_ckrec_kept_question(char *out, size_t n, WpeCkVerdictKind kind, const char *shown);
 /* The pane line for a write the editor learned of after it happened, with no copy of the file. */
