@@ -137,7 +137,7 @@ START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 rc=0
 "$PY" tests/harness/job_cut.py --after "$CUT" --grace 120 \
   --report "$OUT/shard-$SHARD-cut.json" -- \
-  "$PY" -m pytest -q -p no:cacheprovider \
+  "$PY" -m pytest -q -rs -p no:cacheprovider \
   "@$ARGS" ${BASETEMP:+"--basetemp=$BASETEMP"} \
   --junitxml="$OUT/suite-junit-$SHARD.xml" || rc=$?
 END=$(date -u +%Y-%m-%dT%H:%M:%SZ)

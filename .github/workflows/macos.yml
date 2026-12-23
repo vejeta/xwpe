@@ -258,6 +258,8 @@ jobs:
             --ignore=tests/test_path_debugger.py --ignore=tests/test_debugger_ends.py \
             --ignore=tests/test_debugger_watchdog.py --ignore=tests/test_make_output.py \
             --ignore=tests/test_user_screen.py \
+            --ignore=tests/test_go_dap.py --ignore=tests/test_rust_dap.py \
+            --ignore=tests/test_algol68_debug.py \
             -k "not _live"
 
       - name: Record what this system's process tools say about a known process
@@ -643,6 +645,7 @@ jobs:
             tests/test_path_debugger.py tests/test_debugger_ends.py \
             tests/test_debugger_watchdog.py tests/test_make_output.py \
             tests/test_user_screen.py \
+            tests/test_go_dap.py tests/test_rust_dap.py tests/test_algol68_debug.py \
             -k "not _live" > plan/collect.txt
           # The collection's own status ended the step above if it failed or was cut.  What it printed
           # is the list of rows; a list that is empty or far shorter than the record's (3352 rows) is

@@ -102,7 +102,7 @@ jobs:
             uname -a
             pkg install -y autoconf automake libtool gmake pkgconf ncurses \
               libX11 libXft cairo pango libvterm json-c pcre2 texinfo openssl \
-              xorg-vfbserver twm xdpyinfo python3 dejavu gdb \
+              xorg-vfbserver twm xdpyinfo python3 dejavu gdb gcc \
               py312-pytest py312-pyte py312-wcwidth
             # FreeBSD's default Python is still 3.12: the py312- flavours are
             # the only ones the FreeBSD:15 quarterly packagesite carries for
