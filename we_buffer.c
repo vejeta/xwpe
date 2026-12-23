@@ -542,6 +542,8 @@ static int brp_count_in(const int *brp, int lo, int hi)
 
 /* The block, the find hit and the pending auto-indent, then the ten markers. */
 #define BUFFER_MARKS_MAX (5 + E_MARKERS)
+/* The place of the first marker in what buffer_marks() gives. */
+#define BUFFER_MARK_FIRST_MARKER 5
 
 /* The marks of a window, by their place in what buffer_marks() gives. */
 #define BUFFER_MARK_BEGIN E_BUFFER_MARK_BEGIN
@@ -2901,11 +2903,16 @@ static void buffer_markers_apply(BUFFER *b, const BufferMarkerMap *map)
 static int buffer_marker_place(BUFFER *b, int span, const POINT *p)
 {
  POINT q = *p;
+ int back = 0, y;
 
- if (q.y < span || q.y < 0)
+ if (q.y < 0)
   return(BUFFER_NO_PLACE);
  buffer_point_settle(b, &q);
- return(buffer_span_offset(b, span, &q));
+ if (q.y >= span)
+  return(buffer_span_offset(b, span, &q));
+ for (y = q.y; y < span; y++)           /* above the span: a negative byte */
+  back += b->bf[y].nrc;
+ return(q.x - back);
 }
 
 /* Note on record @rec that marker @n stood on byte @off of its span. */
@@ -2928,7 +2935,8 @@ static void buffer_rec_markers_snapshot(BUFFER *b, Undo *rec, int span, int n_ro
  if (b->f == NULL || (s = e_window_screen(b->f)) == NULL)
   return;
  for (n = 0; n < BUFFER_MARKER_COUNT; n++)
-  if (s->pt[n].y >= span && s->pt[n].y < span + n_rows)
+  if (s->pt[n].y >= span && (s->pt[n].y < span + n_rows ||
+                             (s->pt[n].y == span + n_rows && s->pt[n].x == 0)))
    buffer_rec_marker_note(rec, n, buffer_marker_place(b, span, &s->pt[n]));
 }
 
@@ -5267,7 +5275,10 @@ static void buffer_carry_take(BUFFER *b, const Undo *rec, BufferCarry *c)
  {
   if (i == BUFFER_MARK_AI)
    continue;
-  if (m[i]->y < rec->span || m[i]->y >= rec->span + rec->n_new)
+  if (m[i]->y < rec->span || m[i]->y > rec->span + rec->n_new)
+   continue;
+  if (m[i]->y == rec->span + rec->n_new &&    /* only a marker at the start of the row below */
+      (i < BUFFER_MARK_FIRST_MARKER || m[i]->x != 0))
    continue;
   c->slot[c->n] = i;
   c->off[c->n++] = buffer_carry_offset(rec, buffer_span_offset(b, rec->span, m[i]));
@@ -7185,6 +7196,8 @@ static int buffer_rows_record_close(BUFFER *b, Undo *rec)
   return(E_BUFFER_CHANGE_NONE);
  }
  buffer_change_trim(rec, head, tail);
+ if (rec->change != 0)                  /* the carry of its replay covers the trimmed rows */
+  buffer_change_markers_misplaced(b, rec);
  buffer_change_brk_kept_drop(b, rec);
  rec->rows_now = buffer_sum_rows(&b->bf[rec->span], rec->n_new);
  rec->flags |= E_UNDO_SUMMED;
@@ -7225,7 +7238,6 @@ static int buffer_change_close(BUFFER *b, Undo *rec)
  }
  buffer_change_fwd_note(b, rec);
  buffer_change_block_note(b, rec);
- buffer_change_markers_misplaced(b, rec);
  line_delta = buffer_change_line_ends_delta(b, rec);
  if (line_delta != 0 && buffer_keeps_history(b))
   wpe_buffer_lines_moved(b, rec->span, 0, 0, line_delta, NULL, 0, NULL, 0);
