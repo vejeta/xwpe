@@ -1731,6 +1731,47 @@ static int paint_keys_take_all(int (*take)(WpeTypedKey *), int esc_stops, int *d
 }
 
 /**
+ * paint_await_half_key - Wait for the rest of a key that has only half arrived.
+ *
+ * What the user gets: an Esc typed before a box or a long work belongs to what
+ * was there before, though it may still be the beginning of an arrow when the
+ * box is about to open.  The keyboard is polled until its other bytes come or
+ * the display's own short time for it is up; the next take then has the key.
+ * Return: 1 when there was one to wait for, 0 when every key is whole.
+ */
+static int paint_await_half_key(void)
+{
+ int half_ms;
+
+ if (!paint_desk.half_key_ms || !paint_desk.wait_input)
+  return 0;
+ half_ms = paint_desk.half_key_ms();
+ if (half_ms <= 0)
+  return 0;
+ paint_desk.wait_input(half_ms);
+ return 1;
+}
+
+/**
+ * paint_keys_take_all_whole - Take everything typed so far, the last key whole.
+ * @dropped: adds the presses that went.
+ *
+ * For the two ends of a long work: an Esc typed with the key that began it is
+ * type-ahead and never stops it, and a second Esc typed with the one that
+ * stopped it goes with that one.
+ * Return: 1 when an Esc was among what was taken.
+ */
+static int paint_keys_take_all_whole(int *dropped)
+{
+ int esc = 0;
+
+ do
+  esc |= paint_keys_take_all(paint_desk.typed_take, 0, dropped);
+ while (paint_await_half_key());
+ return esc;
+}
+
+/**
  * wpe_paint_keys_take_ahead - A long work begins: keep what was typed before it.
  *
  * What the user gets: an Esc typed before the work (or held down since) is
@@ -1744,7 +1785,7 @@ int wpe_paint_keys_take_ahead(void)
  if (!paint_desk_known || !paint_desk.typed_take)
   return 0;
  paint_ctrl_c_seen = 0;
- esc = paint_keys_take_all(paint_desk.typed_take, 0, &dropped);
+ esc = paint_keys_take_all_whole(&dropped);
  paint_ahead_n = paint_kept_n;       /* what the work must hand back, whatever it does */
  return esc | (paint_ctrl_c_seen ? WPE_AHEAD_CTRL_C : 0);
 }
@@ -1814,7 +1855,7 @@ int wpe_paint_keys_hand_back(int drop_all)
 
  if (!paint_desk_known || !paint_desk.typed_take)
   return 0;
- paint_keys_take_all(paint_desk.typed_take, 0, &dropped);
+ paint_keys_take_all_whole(&dropped);
  if (drop_all)
   return paint_keys_drop_typed_during();     /* a replayed key could act on a list the user has not seen */
  q = paint_kept + paint_kept_head;
@@ -2895,19 +2936,13 @@ static void wpe_paint_replay_if_idle(void)
  */
 static int wpe_paint_turn_keys_wait(void)
 {
- int half_ms;
-
  if (wpe_paint_keys_kept() > 0)
   return 1;
  if (!paint_desk_known || !paint_desk.typed_take)
   return 0;
  paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);
- while (wpe_paint_keys_kept() == 0 && paint_desk.half_key_ms && paint_desk.wait_input &&
-        (half_ms = paint_desk.half_key_ms()) > 0)
- {
-  paint_desk.wait_input(half_ms);
+ while (wpe_paint_keys_kept() == 0 && paint_await_half_key())
   paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);
- }
  return wpe_paint_keys_kept() > 0;
 }
 
