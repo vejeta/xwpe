@@ -3532,6 +3532,27 @@ static void test_w4_a_stopped_work_uses_up_every_esc(void)
 	chk("no Esc is left to end a build", wpe_paint_keys_next(&k), 0);
 }
 
+/* The keys waiting when a work began are the user's and stay, in order; the
+   keys that came during it are the ones handed back to be dropped. */
+static void test_w5_the_keys_typed_ahead_are_kept_and_the_rest_dropped(void)
+{
+	WpeTypedKey k;
+	int dropped = 0;
+
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'a', 0);
+	script_add(WPE_TYPED_KEY, 'b', 0);
+	chk("nothing waits for an Esc ahead", wpe_paint_keys_take_ahead(), 0);
+	script_add(WPE_TYPED_KEY, 'x', 0);
+	script_add(WPE_TYPED_KEY, 'y', 0);
+	chk("the look keeps what came during the work", wpe_paint_keys_look(1, &dropped), 0);
+	chk("the hand back drops those two", wpe_paint_keys_hand_back(1), 2);
+	chk("a is the user's", wpe_paint_keys_next(&k) && k.key == 'a', 1);
+	chk("then b", wpe_paint_keys_next(&k) && k.key == 'b', 1);
+	chk("and nothing after", wpe_paint_keys_next(&k), 0);
+}
+
 int main(void)
 {
 	test_nothing_is_idle_before_the_desk_is_known();
@@ -3588,6 +3609,7 @@ int main(void)
 	test_w2_an_esc_for_an_unarmed_work_is_a_key();
 	test_w3_a_look_keeps_text_pastes_and_sizes();
 	test_w4_a_stopped_work_uses_up_every_esc();
+	test_w5_the_keys_typed_ahead_are_kept_and_the_rest_dropped();
 	test_k6_a_hold_left_open_is_released_and_traced();
 	test_k5_past_the_ceiling_the_newest_is_refused_and_said_once();
 	test_r2_1_a_kept_paste_keeps_its_end();

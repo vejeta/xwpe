@@ -57,6 +57,9 @@ void e_status_say_when_free(const char *text)
 	snprintf(held_line, sizeof held_line, "%s", text);
 }
 int e_status_holds(void) { return held_line[0] != '\0'; }
+static int status_room = 78;                      /* the cells of the bottom row */
+int e_status_room(void) { return status_room; }
+int e_status_drop_held(void) { held_line[0] = '\0'; return 1; }
 int e_status_held_is(const char *text) { return held_line[0] != '\0' && strcmp(held_line, text) == 0; }
 int e_status_drop_held_line(const char *text)
 {
@@ -274,14 +277,37 @@ static void test_a_work_that_drops_keys_and_says_its_own_row(void)
 	now_ms += 2000;
 	e_work_stop();
 	chk("the owner paints no row for a work with its own", row_paints, 0);
+	e_work_row_shown();                               /* the command says its row */
 	chk("not stopped", e_work_end(&w), 0);
-	chk("every key typed during it is dropped all the same", hand_backs * 10 + last_drop_all, 11);
+	chk("the keys that came under the row are dropped", hand_backs * 10 + last_drop_all, 11);
 
 	reset();
 	e_work_begin(&w, "Copy", WPE_WORK_DROPS_KEYS | WPE_WORK_OWN_ROW);
+	now_ms += 2000;                                   /* a long copy, but no row was shown */
 	e_work_stop();
 	e_work_end(&w);
-	chk("a copy too short to show its row hands every key back", hand_backs, 0);
+	chk("no row shown: every key is kept, however long", hand_backs, 0);
+
+	reset();
+	look_script[0] = 1;                               /* stopped before any row: the Esc is used up, the rest kept */
+	e_work_begin(&w, "Copy", WPE_WORK_DROPS_KEYS | WPE_WORK_OWN_ROW);
+	chk("stopped", e_work_stop(), 1);
+	e_work_end(&w);
+	chk("a short stopped work keeps what came after the Esc", hand_backs * 10 + last_drop_all, 10);
+
+	reset();
+	e_work_begin(&w, "Copy", WPE_WORK_DROPS_KEYS | WPE_WORK_OWN_ROW);
+	e_work_row_shown();
+	e_work_pause();                                   /* a question inside the work */
+	e_work_resume();
+	e_work_end(&w);
+	chk("what was typed with the answer is kept: no key dropped", hand_backs, 0);
+
+	reset();
+	snprintf(held_line, sizeof held_line, "%s", "Change All stopped: the text is unchanged.");
+	e_work_begin(&w, "Undo", 0);
+	chk("the kept line goes when the next work starts, so its row is seen", held_line[0], 0);
+	e_work_end(&w);
 
 	reset();
 	e_work_begin(&w, "Undo", 0);
@@ -335,15 +361,15 @@ static void test_the_dropped_keys_are_told_in_one_sentence(void)
 	char line[E_WORK_KEYS_LINE_MAX];
 	WpeWork w;
 
-	e_work_keys_dropped_line(line, sizeof line, 2, "copy");
-	chk("two keys", strcmp(line, "2 keys typed during the copy were not used."), 0);
-	e_work_keys_dropped_line(line, sizeof line, 1, "copy");
-	chk("one key", strcmp(line, "1 key typed during the copy was not used."), 0);
+	e_work_keys_dropped_line(line, sizeof line, 12);
+	chk("many keys", strcmp(line, "12 keys not used."), 0);
+	e_work_keys_dropped_line(line, sizeof line, 1);
+	chk("one key", strcmp(line, "1 key not used."), 0);
 	reset();
 	e_work_begin(&w, "Copy", WPE_WORK_DROPS_KEYS);
 	e_work_end(&w);
 	chk("a work that dropped none says none", e_work_keys_dropped(), 0);
-	e_work_stopped_line(line, sizeof line, "Undo stopped.", "Undo");
+	e_work_stopped_line(line, sizeof line, "Undo stopped.");
 	chk("and its command adds nothing", strcmp(line, "Undo stopped."), 0);
 
 	reset();
@@ -353,8 +379,12 @@ static void test_the_dropped_keys_are_told_in_one_sentence(void)
 	chk("stopped", e_work_stop(), 1);
 	e_work_end(&w);
 	look_dropped = 0;
-	e_work_stopped_line(line, sizeof line, "Undo stopped.", "Undo");
-	chk("in one sentence", strcmp(line, "Undo stopped. 3 keys typed during the Undo were not used."), 0);
+	e_work_stopped_line(line, sizeof line, "Undo stopped.");
+	chk("the stop first, whole, and the count after it when it fits", strcmp(line, "Undo stopped. 3 keys not used."), 0);
+	status_room = 20;                                 /* a row too narrow for both */
+	e_work_stopped_line(line, sizeof line, "Undo stopped: the text is unchanged.");
+	chk("at 80 columns the count gives way: the sentence stays whole", strcmp(line, "Undo stopped: the text is unchanged."), 0);
+	status_room = 78;
 }
 
 static void test_the_end_request_stops_a_work(void)

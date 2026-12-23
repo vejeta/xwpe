@@ -422,10 +422,8 @@ static void e_edit_drop_window(ECNT *cn, FENSTER *f)
  e_window_discard(f);
 }
 
-/* How the operation is named in the line of dropped keys, and on the row. */
-#define E_EDIT_WORK_WORDS   "open"
 /* What the bottom row says when the user stopped the reading of a file. */
-#define E_EDIT_STOPPED_FMT  "Open stopped: %s was not opened"
+#define E_EDIT_STOPPED_FMT  "Open stopped: %s was not opened."
 #define E_EDIT_STOPPED_ROOM 512
 
 /**
@@ -438,7 +436,7 @@ static void e_edit_stopped_line(char *out, size_t n, const char *name)
  char said[E_EDIT_STOPPED_ROOM];
 
  WPE_FMT_SHOWN(said, E_EDIT_STOPPED_FMT, name);
- e_work_stopped_line(out, n, said, E_EDIT_WORK_WORDS);
+ e_work_stopped_line(out, n, said);
 }
 
 /**
@@ -6677,7 +6675,7 @@ int e_make_rudo(FENSTER *f, int sw)
  e_work_end(&work);
  if (r == E_BUFFER_STOPPED)
  {
-  e_work_stopped_line(said, sizeof said, sw ? E_SAY_REDO_STOPPED : E_SAY_UNDO_STOPPED, action);
+  e_work_stopped_line(said, sizeof said, sw ? E_SAY_REDO_STOPPED : E_SAY_UNDO_STOPPED);
   e_status_say_until_key(f, said);
   return(-1);
  }

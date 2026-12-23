@@ -508,7 +508,10 @@ void e_work_begin(WpeWork *w, const char *what, unsigned flags)
  if (w->outer != NULL)
   w->armed = w->outer->armed;
  else
+ {
+  e_status_drop_held();              /* what the last command kept on the row is read: its row is seen */
   e_work_take_ahead(w);
+ }
  WPE_FMT_SHOWN(w->hold, WORK_HOLD_FMT, what);
  w->held = wpe_paint_test_hold_named(w->hold) ? WORK_HOLDS : 0;   /* the first look and the last */
  if (w->held && (flags & WPE_WORK_WHOLE))
@@ -601,11 +604,11 @@ int e_work_end(WpeWork *w)
  if (w->said && e_status_drop_held_line(w->row))
   wpe_paint_show(e_work_hints_back, NULL, WORK_HINTS_WHAT);   /* only the work's own line goes */
  e_work_last_dropped = e_work_dropped;
- /* Keys typed during a work that showed its row, or that was stopped, are dropped: a key
-    replayed into a list the user has not seen could remove a file.  A work too short to
-    show anything hands every key back in order, those typed before it and during it. */
- if ((w->flags & WPE_WORK_DROPS_KEYS) &&
-     (e_work_stopped || e_work_clock() - w->begun_ms >= WORK_QUIET_MS))
+ /* The rule: the keys waiting when the work began are the user's and are kept, always.  The
+    keys that came while the work's row was shown are dropped and told (a key replayed into a
+    list the user has not seen could remove a file); with no row shown, all are kept.  Stopped
+    or not, nothing but the row decides it. */
+ if ((w->flags & WPE_WORK_DROPS_KEYS) && w->said)
  {
   late = wpe_paint_keys_hand_back(1);
   e_work_last_dropped += late;
@@ -618,6 +621,51 @@ int e_work_end(WpeWork *w)
  return(stopped);
 }
 
+/** e_work_row_shown - The command of the running work says its own row. */
+void e_work_row_shown(void)
+{
+ if (e_work_top != NULL)
+  e_work_outermost(e_work_top)->said = 1;
+}
+
+/**
+ * e_work_pause - A question is asked inside the work.
+ *
+ * The work's row goes, so the question is read on a clean row, and what the
+ * user types with the answer is the question's and nobody's to drop.
+ */
+void e_work_pause(void)
+{
+ WpeWork *o = e_work_top;
+
+ if (o == NULL)
+  return;
+ o = e_work_outermost(o);
+ if (o->said && o->row[0] != '\0' && e_status_drop_held_line(o->row))
+  wpe_paint_show(e_work_hints_back, NULL, WORK_HINTS_WHAT);
+ o->said = 0;
+ o->row[0] = '\0';
+}
+
+/**
+ * e_work_resume - The question is answered: the work goes on, and its time
+ * starts again, so a work that asked is not taken for a long one by the
+ * time the user spent answering.  Every key waiting now is the user's.
+ */
+void e_work_resume(void)
+{
+ WpeWork *o = e_work_top;
+
+ if (o == NULL)
+  return;
+ o = e_work_outermost(o);
+ o->begun_ms = e_work_clock();
+ o->said_ms = 0;
+ o->said = 0;
+ if (!e_work_stopped)
+  e_work_take_ahead(o);
+}
+
 /** e_work_keys_dropped - How many keys the last outermost work dropped. */
 int e_work_keys_dropped(void)
 {
@@ -628,12 +676,12 @@ int e_work_keys_dropped(void)
  * e_work_keys_dropped_line - The one sentence that tells a dropped key.
  * @out, @n: where it goes; @count: how many keys; @during: the operation.
  */
-void e_work_keys_dropped_line(char *out, size_t n, int count, const char *during)
+void e_work_keys_dropped_line(char *out, size_t n, int count)
 {
  if (count == 1)
-  wpe_fmt_shown(out, n, "1 key typed during the %s was not used.", during);
+  wpe_fmt_shown(out, n, "1 key not used.");
  else
-  wpe_fmt_shown(out, n, "%d keys typed during the %s were not used.", count, during);
+  wpe_fmt_shown(out, n, "%d keys not used.", count);
 }
 
 /**
@@ -642,17 +690,20 @@ void e_work_keys_dropped_line(char *out, size_t n, int count, const char *during
  * @out, @n: where it goes; @said: the command's sentence ("Undo stopped: the
  * text is unchanged"); @during: the operation in words ("Undo").
  */
-void e_work_stopped_line(char *out, size_t n, const char *said, const char *during)
+void e_work_stopped_line(char *out, size_t n, const char *said)
 {
+ char keys[E_WORK_KEYS_LINE_MAX];
  size_t used;
 
  wpe_fmt_shown(out, n, "%s", said);
  used = strlen(out);
- if (e_work_last_dropped > 0 && used + 1 < n)
- {
-  out[used++] = ' ';
-  e_work_keys_dropped_line(out + used, n - used, e_work_last_dropped, during);
- }
+ if (e_work_last_dropped <= 0)
+  return;
+ e_work_keys_dropped_line(keys, sizeof keys, e_work_last_dropped);
+ if (used + 1 + strlen(keys) > (size_t)e_status_room() || used + 1 + strlen(keys) >= n)
+  return;                            /* the sentence of the stop comes first and whole: the count gives way */
+ out[used++] = ' ';
+ wpe_fmt_shown(out + used, n - used, "%s", keys);
 }
 
 /** e_work_open - Is a work open? */

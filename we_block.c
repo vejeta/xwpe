@@ -3044,7 +3044,7 @@ static void e_rep_search_on_after(BUFFER *b, SCHIRM *s, int backwards, int y, in
 /* Change All, in the words of the status row when it was not made. */
 #define E_CHANGE_ALL_WHAT "Change All"
 /* What the bottom row says when the user stopped it: nothing was replaced. */
-#define E_CHANGE_ALL_STOPPED E_CHANGE_ALL_WHAT " stopped: the text is unchanged"
+#define E_CHANGE_ALL_STOPPED E_CHANGE_ALL_WHAT " stopped: the text is unchanged."
 
 /* The room for the sentence a search says when it refuses a row (the search
    owner's own are under 70 columns; its error buffer is 160 bytes). */
@@ -3269,7 +3269,7 @@ static void e_change_all_say_stopped(FENSTER *f)
 {
  char said[E_SAY_STOPPED_ROOM];
 
- e_work_stopped_line(said, sizeof said, E_CHANGE_ALL_STOPPED, E_CHANGE_ALL_WHAT);
+ e_work_stopped_line(said, sizeof said, E_CHANGE_ALL_STOPPED);
  e_status_say_until_key(f, said);
 }
 

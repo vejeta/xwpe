@@ -107,5 +107,7 @@ def test_ctrl_c_stops_a_folder_copy_and_the_keys_typed_meanwhile_do_nothing(tmp_
         text = gui_owner.trace_text(trace)
         assert "work end Copy keys dropped=1" in text, "the letter typed after the stop is dropped: " + text
         assert "Stopped:" in "\n".join(s.display()), "\n".join(s.display())
-        assert "2keystypedduringthecopywerenotused" in _squash(s), \
-            "the dropped keys are told, once:\n" + "\n".join(s.display())
+        squashed = _squash(s)
+        assert "of3entrieswerecopied" in squashed, "the count of a folder:\n" + "\n".join(s.display())
+        assert os.path.isdir(os.path.join(wd, "copy")), "what the stop left of the copy is a folder"
+        assert "2keysnotused" in squashed, "the dropped keys are told, once:\n" + "\n".join(s.display())

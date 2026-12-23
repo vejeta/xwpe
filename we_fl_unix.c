@@ -52,7 +52,7 @@ struct dirfile *e_make_win_list(FENSTER * f);
 static WpeFileOpKind fm_kind_of_transfer(int sw);
 static int fm_run(FENSTER *f, WpeFileOpKind kind, const char *src, const char *dst, int opt);
 static void fm_say(FENSTER *f, const WpeFileOpOutcome *o);
-static void fm_say_dropped(FENSTER *f, const WpeFileOpOutcome *o, int dropped, const char *what);
+static void fm_say_dropped(FENSTER *f, const WpeFileOpOutcome *o, int dropped);
 static int fm_run_tree(FENSTER *f, WpeFileOpKind kind, const char *src, const char *dst, int opt);
 static int fm_remove_dir(char *dirct, FENSTER * f, int opt);
 static char *WpeWastebasketDir(ECNT *cn);
@@ -2987,8 +2987,11 @@ int WpeRemove(char *file, FENSTER * f)
  */
 static int fm_ask(void *ctx, const char *question)
 {
-  int key = e_message(1, (char *)question, (FENSTER *)ctx);
+  int key;
 
+  e_work_pause();                  /* a question is not the work: what is typed with the answer is the user's */
+  key = e_message(1, (char *)question, (FENSTER *)ctx);
+  e_work_resume();
   if(key == 'Y')
     return(WPE_FILEOP_ANSWER_YES);
   if(key == WPE_ESC)
@@ -3020,6 +3023,7 @@ static int fm_progress(void *ctx, const char *verb, const char *src, const char 
   else
     snprintf(line, sizeof line, "%s %s%s", verb, src, hint);
   e_status_say(f, line);
+  e_work_row_shown();
   return(e_work_stop());
 }
 
@@ -3079,7 +3083,7 @@ static void fm_policy(WpeFileOpPolicy *p, FENSTER *f, int opt)
  * start there (the row keeps the end), so it is a box too, which wraps.
  * Nothing while the editor is ending and saving its copies.
  */
-static void fm_say_dropped(FENSTER *f, const WpeFileOpOutcome *o, int dropped, const char *what)
+static void fm_say_dropped(FENSTER *f, const WpeFileOpOutcome *o, int dropped)
 {
   char text[WPE_FILEOP_SENTENCE_MAX + E_WORK_KEYS_LINE_MAX];
   size_t used;
@@ -3093,7 +3097,7 @@ static void fm_say_dropped(FENSTER *f, const WpeFileOpOutcome *o, int dropped, c
   {
     if(used > 0)
       text[used++] = ' ';
-    e_work_keys_dropped_line(text + used, sizeof text - used, dropped, what);
+    e_work_keys_dropped_line(text + used, sizeof text - used, dropped);
   }
   if(o->status == WPE_FILEOP_FAILED || (int)strlen(text) > e_status_room())
     e_message(0, text, f);
@@ -3104,7 +3108,7 @@ static void fm_say_dropped(FENSTER *f, const WpeFileOpOutcome *o, int dropped, c
 /** fm_say - fm_say_dropped for an operation that dropped no key. */
 static void fm_say(FENSTER *f, const WpeFileOpOutcome *o)
 {
-  fm_say_dropped(f, o, 0, "");
+  fm_say_dropped(f, o, 0);
 }
 
 /**
@@ -3124,25 +3128,6 @@ static const char *fm_work_words(WpeFileOpKind kind)
       return("Link");
     default:
       return("Remove");
-  }
-}
-
-/**
- * fm_work_during - The words the line of dropped keys names the operation with.
- * @kind: the operation: "keys typed during the copy were not used".
- */
-static const char *fm_work_during(WpeFileOpKind kind)
-{
-  switch(kind)
-  {
-    case WPE_FILEOP_COPY:
-      return("copy");
-    case WPE_FILEOP_MOVE:
-      return("move");
-    case WPE_FILEOP_LINK:
-      return("link");
-    default:
-      return("removal");
   }
 }
 
@@ -3181,7 +3166,7 @@ static int fm_run(FENSTER *f, WpeFileOpKind kind, const char *src, const char *d
       break;
   }
   e_work_end(&work);
-  fm_say_dropped(f, &o, e_work_keys_dropped(), fm_work_during(kind));
+  fm_say_dropped(f, &o, e_work_keys_dropped());
   return(rc != 0 && o.status == WPE_FILEOP_FAILED ? 1 : 0);
 }
 
@@ -3222,7 +3207,7 @@ static int fm_run_tree(FENSTER *f, WpeFileOpKind kind, const char *src, const ch
   }
   e_work_end(&work);
   fm_progress_done(f);
-  fm_say_dropped(f, &o, e_work_keys_dropped(), fm_work_during(kind));
+  fm_say_dropped(f, &o, e_work_keys_dropped());
   return(rc != 0 && o.status == WPE_FILEOP_FAILED ? 1 : 0);
 }
 

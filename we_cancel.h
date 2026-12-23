@@ -121,8 +121,16 @@ int e_work_end(WpeWork *w);
    were not used."  Room for it: E_WORK_KEYS_LINE_MAX. */
 #define E_WORK_KEYS_LINE_MAX 160
 int e_work_keys_dropped(void);
-void e_work_keys_dropped_line(char *out, size_t n, int count, const char *during);
-void e_work_stopped_line(char *out, size_t n, const char *said, const char *during);
+void e_work_keys_dropped_line(char *out, size_t n, int count);
+/* The command's sentence of a stop, whole, and "N keys not used." after it when it fits the row. */
+void e_work_stopped_line(char *out, size_t n, const char *said);
+/* The command says its own row (WPE_WORK_OWN_ROW): the work counts as showing it from now.  Keys
+   that come while a row is shown are dropped and told; with none shown, all are kept. */
+void e_work_row_shown(void);
+/* A question inside the work (Replace it?) is not the work: the row goes, what was typed with the
+   answer is kept, and the work's time starts again after it. */
+void e_work_pause(void);
+void e_work_resume(void);
 /* Is a work open?  The terminal then notes a new size and lays it out later. */
 int e_work_open(void);
 /* The editor's end began: every work is closed and none looks again. */

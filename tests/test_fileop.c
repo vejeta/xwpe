@@ -1021,6 +1021,15 @@ static void test_a_stop_inside_a_file_and_a_folder_of_folders(void)
   chk_int("stopped while the old file is put aside", wpe_fileop_copy("big.txt", "old.txt", &p, &o), -1);
   chk_int("it is the stop, not a moving aside error", o.step, WPE_FILEOP_STEP_STOPPED);
   chk_int("no temporary file", count_temp("."), 0);
+  /* Remove into a wastebasket on another disk: the file is copied there, and a stop in
+     that copy is a stop, with the file still where it was. */
+  put("gone.txt", big, 0644);
+  tree_policy(&p, WPE_REPLACE_NEVER, WPE_REMOVE_WASTEBASKET);
+  copy_asks = 0;
+  copy_stop_at = 2;
+  chk_int("a remove stopped inside the copy to the wastebasket", wpe_fileop_remove("gone.txt", &p, &o), -1);
+  chk_int("it is the stop, not a wastebasket error", o.step, WPE_FILEOP_STEP_STOPPED);
+  chk_int("the file is where it was", access("gone.txt", F_OK), 0);
   copy_stop_at = 0;
   wpe_write_work_stop = NULL;
   setenv("HOME", dir, 1);
