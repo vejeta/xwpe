@@ -3872,6 +3872,22 @@ static void ai_chat_reply_done(ai_chat_session *s)
 }
 
 /**
+ * ai_chat_settle_answer - A closing think tag with no opening one: the reply is what follows it.
+ * @s: the chat, its stream complete.
+ *
+ * What came before the tag was a thought: it stays on the pane as it was shown, but the turn that is
+ * read for a tool line and kept in the conversation is the answer only.
+ */
+static void ai_chat_settle_answer(ai_chat_session *s)
+{
+ size_t from = wpe_ai_stream_answer_from(s->st);
+ if (!from || !s->full || from > s->flen) return;
+ memmove(s->full, s->full + from, s->flen - from + 1);
+ s->flen -= from;
+ s->shown = s->shown > from ? s->shown - from : 0;
+}
+
+/**
  * ai_fd_cb - The stream has bytes: drain them into the pane.
  * @fd: the stream's descriptor; @data: the chat.
  *
@@ -3889,6 +3905,7 @@ static void ai_fd_cb(int fd, void *data)
   return;
  }
  if (done) {
+  ai_chat_settle_answer(s);
   ai_chat_note_turn(s);
   ai_chat_reply_done(s);
   return;
@@ -10813,7 +10830,8 @@ struct ai_async_op {
  int      turns, tool_calls;       /* turns answered, and those that ran a tool  */
  int      unreadable;              /* replies in a row that looked like a call (or were empty)
                                       and could not be read; a call that is read starts it again */
- int      unreadable_empty;        /* the last of them was empty, not a call in another form */
+ int      unreadable_calls;        /* how many of them were a call in another form ...    */
+ int      unreadable_empties;      /* ... and how many were empty                          */
  int      unreadable_all;          /* the run's total, for its end line              */
  int      not_a_call;              /* the turn that just ended ran no tool: it is not counted */
  time_t   run_start;        /* when the first turn left                         */
@@ -11412,6 +11430,28 @@ static long ai_now_ms(void)
 }
 
 /**
+ * ai_op_settle_answer - A closing think tag with no opening one: all before it was a thought.
+ * @op: the task whose turn is complete, its stream still there.
+ *
+ * Servers that eat the opening tag send "thought </think> answer".  The reply the task reads begins at
+ * the answer; what came before moves to the thought, where it is shown and nothing is taken from it.
+ */
+static void ai_op_settle_answer(ai_async_op *op)
+{
+ size_t from = wpe_ai_stream_answer_from(op->st);
+ char *head;
+ if (!from || from > op->acc_len) return;
+ head = malloc(from + 1);
+ if (!head) return;
+ memcpy(head, op->acc, from);
+ head[from] = '\0';
+ ai_collect_add(&op->thought, &op->thought_len, &op->thought_cap, head);
+ free(head);
+ memmove(op->acc, op->acc + from, op->acc_len - from + 1);
+ op->acc_len -= from;
+}
+
+/**
  * ai_op_capture_usage - Keep what the server said about the turn that just finished.
  * @op: the multi-turn task whose stream just completed.
  *
@@ -11419,8 +11459,11 @@ static long ai_now_ms(void)
  * the trace of the turn, the run's totals and the window gauge, so the user
  * and a test can see how full the window was.
  */
+static void ai_op_settle_answer(ai_async_op *op);
+
 static void ai_op_capture_usage(ai_async_op *op)
 {
+ ai_op_settle_answer(op);
  wpe_ai_stream_usage(op->st, &op->usage);
  ai_live_learn_turn(op->st, &op->usage);
 }
@@ -22291,9 +22334,7 @@ static void ai_agent_feed_result(ai_async_op *op, char *result)
 /* How many replies in a row that look like a call and cannot be read end the run:
    the first ones are asked again, the last one stops it. */
 #define AI_UNREADABLE_MAX         3
-#define AI_UNREADABLE_QUOTE_CELLS 60
-#define AI_UNREADABLE_QUOTE_ROOM  (WPE_FIT_SIZE(AI_UNREADABLE_QUOTE_CELLS) + 1)
-#define AI_UNREADABLE_LINE_MAX    (AI_UNREADABLE_QUOTE_ROOM + 160)
+#define AI_UNREADABLE_LINE_MAX    400
 
 /* What the model reads when its reply was not a call it can be answered for. */
 #define AI_UNREADABLE_CALL_RESULT \
@@ -22323,25 +22364,39 @@ static void ai_ml_replace_last(struct ai_mlist *m, const char *text)
 }
 
 /**
- * ai_agent_quote_reply - The start of a reply for the pane, on one row.
- * @out: AI_UNREADABLE_QUOTE_ROOM bytes; @reply: what the model sent.
+ * ai_agent_show_reply - Show the whole of a reply that was not read, as the model sent it.
+ * @f: the pane's window; @reply: what the model sent.
  *
- * Line breaks and other control bytes are shown as blanks, so a reply of
- * several lines can never write a line of its own into the pane.
+ * Nothing the model said is lost to the user.  Control bytes are shown as '?', so a reply can never
+ * move the cursor or forge a line of the editor's own.
  */
-static void ai_agent_quote_reply(char *out, const char *reply)
+static void ai_agent_show_reply(FENSTER *f, const char *reply)
 {
- size_t i, n = strnlen(reply, AI_UNREADABLE_QUOTE_ROOM - 1);
- char *flat = malloc(n + 1);
- if (!flat) {
-  (void)wpe_fit_start(out, AI_UNREADABLE_QUOTE_ROOM, "", AI_UNREADABLE_QUOTE_CELLS);
-  return;
- }
+ size_t i, n = strlen(reply);
+ char *plain = n ? malloc(n + 1) : NULL;
+ if (!plain) return;
  for (i = 0; i < n; i++)
-  flat[i] = ((unsigned char)reply[i] < ' ') ? ' ' : reply[i];
- flat[n] = '\0';
- (void)wpe_fit_start(out, AI_UNREADABLE_QUOTE_ROOM, flat, AI_UNREADABLE_QUOTE_CELLS);
- free(flat);
+  plain[i] = ((unsigned char)reply[i] < ' ' && reply[i] != '\n' && reply[i] != '\t') ? '?' : reply[i];
+ plain[n] = '\0';
+ ai_pane_multiline(f, plain, AI_ROLE_ASSISTANT, 0);
+ free(plain);
+}
+
+/**
+ * ai_agent_unusable_words - How the replies that ended a run were, for its end line.
+ * @op: the agent task; @out: the words, @n their room.
+ *
+ * Alike (all calls, all empty) or mixed, with how many of each.
+ */
+static void ai_agent_unusable_words(const ai_async_op *op, char *out, size_t n)
+{
+ if (!op->unreadable_empties)
+  (void) wpe_fmt_shown(out, n, "%d tool calls in a row that could not be read", op->unreadable_calls);
+ else if (!op->unreadable_calls)
+  (void) wpe_fmt_shown(out, n, "%d empty replies in a row", op->unreadable_empties);
+ else
+  (void) wpe_fmt_shown(out, n, "%d replies xwpe cannot use (%d tool calls in another form, %d empty)",
+                       op->unreadable, op->unreadable_calls, op->unreadable_empties);
 }
 
 /**
@@ -22350,18 +22405,34 @@ static void ai_agent_quote_reply(char *out, const char *reply)
  *
  * What the user gets: one line that says why, and the run's end reads
  * `tool-form`, so a model that cannot send a call is told apart from one that
- * finished.  What the model sent is not kept in the saved conversation.
+ * finished.  The last reply stays on the pane and in the saved conversation.
  * Return: 1, the loop's "finished".
  */
 static int ai_agent_stop_unreadable(ai_async_op *op)
 {
- char line[AI_UNREADABLE_LINE_MAX];
- const char *what = op->unreadable_empty ? "empty replies" : "tool calls";
- (void) WPE_FMT_SHOWN(line, "[AI] stopped: the model gave %d %s in a row that could not be read. "
-                      "Another model may help.", op->unreadable, what);
+ char line[AI_UNREADABLE_LINE_MAX], words[AI_UNREADABLE_LINE_MAX / 2];
+ ai_agent_unusable_words(op, words, sizeof words);
+ (void) WPE_FMT_SHOWN(line, "[AI] stopped: the model gave %s. Another model may help.", words);
  ai_pane(op->f, line, AI_ROLE_ERROR, 0);
  op->end_reason = AI_END_TOOL_FORM;
  return 1;
+}
+
+/**
+ * ai_tool_name_is_ours - Is the word of @len bytes at @name the name of one of the agent's tools?
+ * Used to tell a call in another form from talk about one.
+ */
+static int ai_tool_name_is_ours(const char *name, size_t len)
+{
+ static const char *const ours[] = {
+  AI_TOOL_PLAN, AI_TOOL_STEP_DONE, AI_TOOL_LIST_DIR, AI_TOOL_READ_FILE, AI_TOOL_READ_FILES,
+  AI_TOOL_READ_RESULT, AI_TOOL_GREP, AI_TOOL_GREP_IN, AI_TOOL_GLOB, AI_TOOL_RUN_COMMAND,
+  AI_TOOL_WEB_SEARCH, AI_TOOL_WEB_FETCH, AI_TOOL_WRITE_FILE, AI_TOOL_APPLY_PATCH
+ };
+ size_t i;
+ for (i = 0; i < sizeof ours / sizeof ours[0]; i++)
+  if (strlen(ours[i]) == len && !strncasecmp(ours[i], name, len)) return 1;
+ return 0;
 }
 
 /**
@@ -22375,23 +22446,24 @@ static int ai_agent_stop_unreadable(ai_async_op *op)
  */
 static int ai_agent_ask_again(ai_async_op *op, const char *reply, enum wpe_reply_form form)
 {
- char quote[AI_UNREADABLE_QUOTE_ROOM], line[AI_UNREADABLE_LINE_MAX];
+ char line[AI_UNREADABLE_LINE_MAX];
  int empty = form == WPE_REPLY_EMPTY;
  op->unreadable++;
  op->unreadable_all++;
- op->unreadable_empty = empty;
+ if (empty) op->unreadable_empties++;
+ else op->unreadable_calls++;
  op->not_a_call = 1;
- ai_ml_replace_last(&op->ml, empty ? WPE_TOOL_PLACEHOLDER_EMPTY : WPE_TOOL_PLACEHOLDER_CALL);
- ai_agent_quote_reply(quote, reply);
  wpe_ai_trace("agent unreadable n=%d kind=%s", op->unreadable, empty ? "empty" : "call");
+ ai_agent_show_reply(op->f, reply);                  /* the whole of it: nothing the model said is lost */
  if (op->unreadable >= AI_UNREADABLE_MAX)
-  return ai_agent_stop_unreadable(op);
+  return ai_agent_stop_unreadable(op);               /* this last reply stays in the conversation */
+ ai_ml_replace_last(&op->ml, empty ? WPE_TOOL_PLACEHOLDER_EMPTY : WPE_TOOL_PLACEHOLDER_CALL);
  if (empty)
   (void) WPE_FMT_SHOWN(line, "[agent] the model sent an empty reply; asked again (%d of %d)",
                        op->unreadable, AI_UNREADABLE_MAX - 1);
  else
-  (void) WPE_FMT_SHOWN(line, "[agent] the model's call could not be read; asked again (%d of %d): %s",
-                       op->unreadable, AI_UNREADABLE_MAX - 1, quote);
+  (void) WPE_FMT_SHOWN(line, "[agent] the model's call could not be read; asked again (%d of %d)",
+                       op->unreadable, AI_UNREADABLE_MAX - 1);
  ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
  ai_agent_feed_result(op, strdup(empty ? AI_UNREADABLE_EMPTY_RESULT : AI_UNREADABLE_CALL_RESULT));
  return 0;
@@ -22418,16 +22490,18 @@ static int ai_agent_process(ai_async_op *op, char *reply)
 {
  FENSTER *f = op->f;
  enum ai_agent_marker kind;
+ enum wpe_reply_form form;
  char *act;
  WpeToolLine tl;
  enum wpe_tool_take how;
 
  if (!e_window_is_open(op->cn, f)) return 1;
  act = ai_agent_find_marker(reply, &kind);
- if (kind == AI_MARK_NONE && wpe_reply_form(reply) != WPE_REPLY_PROSE)
-  return ai_agent_ask_again(op, reply, wpe_reply_form(reply));
+ form = wpe_reply_form(reply, ai_tool_name_is_ours, AI_DONE_MARKER);   /* a mark before the protocol lines comes first */
+ if (form != WPE_REPLY_PROSE)
+  return ai_agent_ask_again(op, reply, form);
  if (kind != AI_MARK_TOOL) return ai_agent_end_with_answer(f, reply, kind);
- op->unreadable = 0;                 /* a call that is read starts the count again */
+ op->unreadable = op->unreadable_calls = op->unreadable_empties = 0;   /* a call that is read starts the count again */
  if (act > reply) ai_agent_show_preamble(f, reply, act);
  how = wpe_tool_line_take(act, &tl);
  if (how != WPE_TOOL_TAKE_WHOLE)

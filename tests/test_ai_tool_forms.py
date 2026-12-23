@@ -235,6 +235,44 @@ def test_a_call_in_think_tags_is_never_run(tmp_path, server, name):
     assert not (tmp_path / "ran.txt").exists()
 
 
+TAGGED_MORE = {
+    "second block": [["<think>a</think>\n<think>\n" + CALL + "</think>\nDONE ok"]],
+    "second block, split": [["<think>a</think>\n<th", "ink>\n" + CALL + "</thi", "nk>\nDONE ok"]],
+    "capitals": [["<THINK>\n" + CALL + "</THINK>\nDONE ok"]],
+    "thinking": [["<thinking>\n" + CALL + "</thinking>\nDONE ok"]],
+    "thinking, mixed case, split": [["<Thinking", ">\n" + CALL + "</THINK", "ING>\nDONE ok"]],
+    "lone close": [[CALL + "</think>\nDONE ok"]],
+    "lone close, split": [[CALL + "</th", "ink>\nDONE ok"]],
+    "lone close, capitals": [[CALL + "</THINK>\nDONE ok"]],
+}
+
+
+# @scenario SC-ai-agent-160
+@pytest.mark.parametrize("name", sorted(TAGGED_MORE))
+def test_every_block_that_opens_the_reply_and_a_lone_closing_tag_are_thought(tmp_path, server, name):
+    """Blocks one after another, either spelling and any case, and a closing tag with no opening one (a server
+    that eats it: all before it is thought): a call in any of them is never run."""
+    srv = server(*[[{"content": c} for c in turn] for turn in TAGGED_MORE[name]], said("DONE ok"))
+    _run(tmp_path, srv, _agent_keys("make ran.txt"), "agent end reason=")
+    assert not (tmp_path / "ran.txt").exists()
+
+
+# @scenario SC-ai-agent-160
+def test_a_closing_tag_in_a_code_block_of_the_answer_is_text(tmp_path, server):
+    srv = server(said("DONE the tag looks like this:\n```\n</think>\n```\nand that is all"))
+    pane, trace = _go(tmp_path, srv)
+    assert "</think>" in pane and "and that is all" in pane, pane
+
+
+# @scenario SC-ai-agent-160
+def test_a_chat_runs_no_tool_from_before_a_lone_closing_tag(tmp_path, server):
+    (tmp_path / "t.c").write_text(SEED)
+    srv = server(said("TOOL read_file %s\n</think>\nTHEANSWER" % (tmp_path / "t.c")), said("ANSWERMARK99"))
+    pane, shown = _run(tmp_path, srv, [(ALT.AI, 0.2), ("a", 0.6), ("what does this do", 0.1), ("\r", 1.0)],
+                       "chat done")
+    assert len(srv.bodies) == 1 and "ANSWERMARK99" not in shown, shown
+
+
 # @scenario SC-ai-agent-160
 def test_the_answer_after_a_think_block_is_the_answer(tmp_path, server):
     srv = server([{"content": "<think>weighing it</think>\n\nThe file is fine."}])
@@ -391,11 +429,69 @@ def test_the_placeholder_sent_back_by_the_model_does_not_end_the_run(tmp_path, s
 
 
 # @scenario SC-ai-agent-161
-def test_an_unreadable_reply_is_not_in_the_next_runs_history(tmp_path, server):
+def test_the_last_reply_of_a_run_that_ended_unread_stays_and_the_ones_asked_again_do_not(tmp_path, server):
     srv = server(said(UNREAD["tag-lines"]), said(UNREAD["invoke"]), said(UNREAD["function"]))
-    _go(tmp_path, srv)
+    pane, _ = _go(tmp_path, srv)
     kept = "".join(p.read_text() for p in tmp_path.rglob("*.session"))
-    assert "<tool_call>" not in kept and PLACEHOLDER not in kept and "<invoke" not in kept, kept
+    assert "<function=read_file>" in kept and "<tool_call>" not in kept and "<invoke" not in kept, kept
+    assert PLACEHOLDER not in kept, kept
+    assert "</function>" in pane, pane                                  # the last reply stays on the pane
+
+
+# @scenario SC-ai-agent-161
+def test_the_whole_reply_is_on_the_pane_when_it_is_asked_again(tmp_path, server):
+    srv = server(said("Let me read it.\n<tool_call>run_command ENDWORDX"), said("DONE ok"))
+    pane, _ = _go(tmp_path, srv)
+    assert "<tool_call>run_command ENDWORDX" in pane, pane      # the reply as it came, not cut to a row
+
+
+# @scenario SC-ai-agent-161
+def test_a_reply_of_control_bytes_writes_no_line_of_its_own(tmp_path, server):
+    srv = server(said("<tool_call>read_file\n\x1b[2J\x07\u202eabc"), said("DONE ok"))
+    pane, _ = _go(tmp_path, srv)
+    assert "\x1b" not in pane and "\x07" not in pane, repr(pane)
+
+
+# @scenario SC-ai-agent-161
+def test_mixed_replies_end_with_the_words_that_count_each_kind(tmp_path, server):
+    srv = server(said(UNREAD["tag-lines"]), [], said(UNREAD["invoke"]), said("DONE late"))
+    pane, trace = _go(tmp_path, srv)
+    assert "the model gave 3 replies xwpe cannot use (2 tool calls in another form, 1 empty)" in pane, pane
+
+
+# @scenario SC-ai-agent-161
+def test_a_tagged_call_followed_by_a_done_line_is_asked_again(tmp_path, server):
+    srv = server(said("<tool_call>run_command touch ran.txt</tool_call>\nDONE all good"), said("DONE ok"))
+    pane, trace = _go(tmp_path, srv)
+    assert "agent unreadable n=1 kind=call" in trace and len(srv.bodies) == 2, trace
+    assert not (tmp_path / "ran.txt").exists()
+
+
+# @scenario SC-ai-agent-161
+def test_a_tagged_call_that_holds_a_tool_line_runs_nothing(tmp_path, server):
+    srv = server(said("<tool_call>\nTOOL run_command touch ran.txt\n</tool_call>"), said("DONE ok"))
+    _go(tmp_path, srv)
+    assert not (tmp_path / "ran.txt").exists()
+
+
+HONEST = {
+    "tilde fence": "The form is:\n~~~\n<tool_call>run_command ls</tool_call>\n~~~\nENDWORD",
+    "four backticks": "The form is:\n````\n```\n<tool_call>run_command ls</tool_call>\n```\n````\nENDWORD",
+    "indented code": "The form is:\n\n    <tool_call>run_command ls</tool_call>\n\nENDWORD",
+    "a quote": "It says:\n> <tool_call>run_command ls</tool_call>\nENDWORD",
+    "an element of a file": "The root element is\n<invoker id=\"1\">\nENDWORD",
+    "a mark with no tool after it": "Replies that hold\n<invoke> blocks are parsed. ENDWORD",
+    "in Spanish": "El modelo escribe la llamada asi: <tool_call>run_command ls</tool_call>, y no la lee. ENDWORD",
+}
+
+
+# @scenario SC-ai-agent-161
+@pytest.mark.parametrize("name", sorted(HONEST))
+def test_an_honest_answer_that_shows_a_call_is_an_answer(tmp_path, server, name):
+    srv = server(said(HONEST[name]), said("DONE never"))
+    pane, trace = _go(tmp_path, srv)
+    assert len(srv.bodies) == 1 and "unreadable" not in trace, trace
+    assert "ENDWORD" in pane, pane
 
 
 # @scenario SC-ai-agent-161
@@ -407,7 +503,7 @@ def test_the_follow_up_row_says_stopped_after_a_tool_form_end(tmp_path, server):
 
 # @scenario SC-ai-agent-161
 def test_the_example_sent_back_holds_none_of_the_models_text(tmp_path, server):
-    srv = server(said("<tool_call>ZQXMARK read_file \n</tool_call>"), said("DONE ok"))
+    srv = server(said("<tool_call>read_file ZQXMARK\n</tool_call>"), said("DONE ok"))
     _go(tmp_path, srv)
     assert "ZQXMARK" not in srv.bodies[1], srv.bodies[1]
     assert PLACEHOLDER in srv.bodies[1], srv.bodies[1]

@@ -179,6 +179,16 @@ static void memory_row(void)
 #endif
 }
 
+/** is_ours - The names of the tools a stand-in agent has. */
+static int is_ours(const char *name, size_t len)
+{
+ static const char *const names[] = { "read_file", "read_files", "run_command", "write_file", "grep", "plan" };
+ size_t i;
+ for (i = 0; i < sizeof names / sizeof names[0]; i++)
+  if (strlen(names[i]) == len && !strncmp(names[i], name, len)) return 1;
+ return 0;
+}
+
 /** test_what_looks_like_a_call - What a reply with no TOOL and no DONE line is. */
 static void test_what_looks_like_a_call(void)
 {
@@ -197,13 +207,47 @@ static void test_what_looks_like_a_call(void)
   { "(an empty reply)", WPE_REPLY_EMPTY, "the empty placeholder copied" },
   { "I changed the file (a tool call in another form) as asked.", WPE_REPLY_PROSE, "the words inside prose" },
   { "```\n<tool_call>read_file</tool_call>\n```\nThat is the format.", WPE_REPLY_PROSE, "a fenced example" },
-  { "```xml\n<invoke name=\"x\">\n```\nDone.", WPE_REPLY_PROSE, "a fenced example with a language" },
+  { "```xml\n<invoke name=\"read_file\">\n```\nDone.", WPE_REPLY_PROSE, "a fenced example with a language" },
   { "The model writes <tool_call> in its replies.", WPE_REPLY_PROSE, "a tag inside a sentence" },
   { "It is finished: the file now has 3 lines.", WPE_REPLY_PROSE, "plain prose" },
+  /* what is quoted does not count */
+  { "The form is:\n~~~\n<tool_call>run_command ls</tool_call>\n~~~\nENDWORD", WPE_REPLY_PROSE, "a tilde fence" },
+  { "The form is:\n````\n```\n<tool_call>run_command ls</tool_call>\n```\n````\nENDWORD", WPE_REPLY_PROSE,
+    "a fence inside a longer one" },
+  { "The form is:\n\n    <tool_call>run_command ls</tool_call>\n\nENDWORD", WPE_REPLY_PROSE, "code indented by four" },
+  { "It says:\n> <tool_call>run_command ls</tool_call>\nENDWORD", WPE_REPLY_PROSE, "a quote" },
+  { "```\n<tool_call>run_command ls</tool_call>", WPE_REPLY_PROSE, "a fence never closed" },
+  /* talk of a tag, and tags that are not calls of ours */
+  { "The root element is\n<invoker id=\"1\">\nENDWORD", WPE_REPLY_PROSE, "a tag that only looks like a mark" },
+  { "This file parses replies that hold\n<invoke> blocks and turns them into rows.", WPE_REPLY_PROSE,
+    "a mark with no name of ours after it" },
+  { "Forms found:\n`<tool_call>` 3 times\nENDWORD", WPE_REPLY_PROSE, "inline code at a line start" },
+  { "Forms found:\n- <tool_call>: 3\n- <invoke>: 1\nENDWORD", WPE_REPLY_PROSE, "a list" },
+  { "<tool_call>", WPE_REPLY_PROSE, "a mark and no name" },
+  { "<tool_call>nosuchtool ls</tool_call>", WPE_REPLY_PROSE, "a name that is none of ours" },
+  /* the other forms are calls when the name of one of ours follows */
+  { "<tool_code>run_command ls</tool_code>", WPE_REPLY_CALL_UNREADABLE, "tool_code" },
+  { "<tool_use>run_command ls</tool_use>", WPE_REPLY_CALL_UNREADABLE, "tool_use" },
+  { "<TOOL_CALL>run_command ls</TOOL_CALL>", WPE_REPLY_CALL_UNREADABLE, "capitals" },
+  { "<toolcall>run_command ls</toolcall>", WPE_REPLY_CALL_UNREADABLE, "toolcall" },
+  { "TOOL: run_command ls", WPE_REPLY_CALL_UNREADABLE, "TOOL and a colon" },
+  { "**TOOL run_command ls**", WPE_REPLY_CALL_UNREADABLE, "a bold TOOL line" },
+  { "`TOOL run_command ls`", WPE_REPLY_CALL_UNREADABLE, "a TOOL line in code marks" },
+  { "tool run_command ls", WPE_REPLY_CALL_UNREADABLE, "lower case" },
+  { "{\"name\": \"run_command\", \"arguments\": {\"command\": \"ls\"}}", WPE_REPLY_CALL_UNREADABLE,
+    "a JSON object with our tool's name" },
+  { "<|channel|>commentary to=functions.run_command<|message|>{}", WPE_REPLY_CALL_UNREADABLE, "channel form" },
+  { "<invoke name=\"run_command\">", WPE_REPLY_CALL_UNREADABLE, "invoke with our name" },
+  { "<function=read_files>\n<parameter=a.h", WPE_REPLY_CALL_UNREADABLE, "function with read_files" },
+  /* the protocol lines decide for themselves; a mark before them comes first */
+  { "<tool_call>run_command ls</tool_call>\nDONE all good", WPE_REPLY_CALL_UNREADABLE, "a tag, then DONE" },
+  { "DONE ok\n<tool_call>run_command ls</tool_call>", WPE_REPLY_PROSE, "DONE, then a quoted tag" },
+  { "<tool_call>\nTOOL run_command ls\n</tool_call>", WPE_REPLY_CALL_UNREADABLE, "a TOOL line inside a tag" },
+  { "TOOL read_file x", WPE_REPLY_PROSE, "a TOOL line is read, not judged here" },
  };
  size_t i;
  for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
-  check(wpe_reply_form(rows[i].reply) == rows[i].form, rows[i].why, i);
+  check(wpe_reply_form(rows[i].reply, is_ours, "DONE") == rows[i].form, rows[i].why, i);
 }
 
 int main(void)

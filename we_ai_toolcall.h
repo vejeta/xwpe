@@ -83,16 +83,22 @@ enum wpe_reply_form {
 #define WPE_TOOL_PLACEHOLDER_CALL  "(a tool call in another form)"
 #define WPE_TOOL_PLACEHOLDER_EMPTY "(an empty reply)"
 
+/** Tells whether the @len bytes at @name are the name of one of the caller's tools. */
+typedef int (*wpe_tool_name_fn)(const char *name, size_t len);
+
 /**
- * wpe_reply_form - Is a reply with no TOOL and no DONE line an answer?
- * @reply: the assistant's own text of this turn.
+ * wpe_reply_form - Is a reply that has not been read as a call an answer?
+ * @reply: the assistant's own text of this turn; @is_ours: tells our tools' names; @stop_word: the word
+ * that opens the answer's own line (DONE).
  *
- * A line outside a ``` fence that starts with a known tag form of a call
- * (<tool_call, <function=, <invoke, [TOOL_CALLS] and the like), a reply that
- * is empty, and a reply that is one of the editor's placeholders are not
- * answers.  The marks only decide to ask again: nothing is ever run from one.
+ * A call in another form is a line that opens with a mark (a tag, a bracket, a brace, the word TOOL in
+ * any case) and is followed by the name of one of OUR tools as the call's name.  What is quoted does not
+ * count: a fence (by its mark and length), code indented by four blanks, a > quote.  The lines are looked
+ * at up to the first TOOL or @stop_word line, which decide for themselves.  An empty reply, and one that is
+ * a placeholder the editor wrote, are not answers either.  The marks only decide to ask again: nothing is
+ * ever run from one.
  */
-enum wpe_reply_form wpe_reply_form(const char *reply);
+enum wpe_reply_form wpe_reply_form(const char *reply, wpe_tool_name_fn is_ours, const char *stop_word);
 
 /** wpe_tool_line_free - Give back what a take holds (safe on a refusal). */
 void wpe_tool_line_free(WpeToolLine *tl);
