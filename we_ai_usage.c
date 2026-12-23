@@ -74,13 +74,13 @@ static void usage_set_reason(wpe_ai_usage *u, const char *why)
                owner's, wpe_toolwire_reason_is_call), eos and eos_token (llama.cpp and Hugging Face servers),
                end and complete (other local servers);
      cut       length (OpenAI, Ollama, llama.cpp), max_tokens (the claude backend and Gemini, mapped to length
-               above for the first), model_length (Mistral), model_context_window_exceeded and server_timeout
-               (the claude backend: the window, or the server's time, ended the reply), continuation (Gemini);
+               above for the first), model_length (Mistral), model_context_window_exceeded
+               (the claude backend: the window ended the reply), continuation (Gemini);
      filtered  content_filter (OpenAI, Azure), refusal (the claude backend), and Gemini's safety, recitation,
                blocklist, prohibited_content, spii, language, escalation and pup_limited_disabled;
      failed    load and unload (Ollama's answers to a request that only loaded or unloaded the model), error,
-               abort (vLLM: the request was given up, so the text can stop anywhere), pause_turn and
-               schema_enforcement_failed (the claude backend), and Gemini's malformed_function_call,
+               abort (vLLM: the request was given up, so the text can stop anywhere), pause_turn,
+               server_timeout and schema_enforcement_failed (the claude backend: the server's time ran out), and Gemini's malformed_function_call,
                malformed_response, unexpected_tool_call, too_many_tool_calls and missing_thought_signature.
    Gemini's "other" and "finish_reason_unspecified" say nothing and stay unknown.  The words are the servers'
    own, as their documentation lists them (read 2026-12-23).
@@ -89,7 +89,7 @@ static const struct { const char *word; enum wpe_ai_end_class class; } usage_end
  { "stop", WPE_AI_END_CLEAN }, { "eos", WPE_AI_END_CLEAN }, { "eos_token", WPE_AI_END_CLEAN },
  { "end", WPE_AI_END_CLEAN }, { "complete", WPE_AI_END_CLEAN },
  { "length", WPE_AI_END_CUT }, { "max_tokens", WPE_AI_END_CUT }, { "model_length", WPE_AI_END_CUT },
- { "model_context_window_exceeded", WPE_AI_END_CUT }, { "server_timeout", WPE_AI_END_CUT },
+ { "model_context_window_exceeded", WPE_AI_END_CUT },
  { "continuation", WPE_AI_END_CUT },
  { "content_filter", WPE_AI_END_FILTERED }, { "refusal", WPE_AI_END_FILTERED }, { "safety", WPE_AI_END_FILTERED },
  { "recitation", WPE_AI_END_FILTERED }, { "blocklist", WPE_AI_END_FILTERED },
@@ -97,7 +97,7 @@ static const struct { const char *word; enum wpe_ai_end_class class; } usage_end
  { "language", WPE_AI_END_FILTERED }, { "escalation", WPE_AI_END_FILTERED },
  { "pup_limited_disabled", WPE_AI_END_FILTERED },
  { "load", WPE_AI_END_FAILED }, { "unload", WPE_AI_END_FAILED }, { "error", WPE_AI_END_FAILED },
- { "abort", WPE_AI_END_FAILED }, { "pause_turn", WPE_AI_END_FAILED },
+ { "abort", WPE_AI_END_FAILED }, { "pause_turn", WPE_AI_END_FAILED }, { "server_timeout", WPE_AI_END_FAILED },
  { "schema_enforcement_failed", WPE_AI_END_FAILED }, { "malformed_function_call", WPE_AI_END_FAILED },
  { "malformed_response", WPE_AI_END_FAILED }, { "unexpected_tool_call", WPE_AI_END_FAILED },
  { "too_many_tool_calls", WPE_AI_END_FAILED }, { "missing_thought_signature", WPE_AI_END_FAILED }
