@@ -616,8 +616,10 @@ class Step:
         self.redo_keeps_cursor = False  # Redo puts the rows and the block back and
         #                         leaves the cursor where Undo left it (a line moved or copied)
         self.mk_undo = {}       # the markers that stood on text the action took out:
-        #                         marker number -> byte offset in the text before it;
-        #                         Undo brings each back to that byte
+        #                         marker number -> (byte offset in the text before it,
+        #                         byte offset where the action left it); Undo brings a
+        #                         marker back to the first only while it still stands on
+        #                         the second, so a marker set since is the user's
         self.mk_redo = {}       # the same for the text Undo took out, for Redo
 
 
@@ -1465,9 +1467,11 @@ def apply(state, action):
         removed = _follow_markers(st, state.rows, st.rows, apply=not carried)
         if carried:
             st.pt = saved_pt
-        if removed and len(st.undo) > len(state.undo):
-            st.undo[-1].mk_undo = removed
+    else:
+        removed = {}
     _after_key(st, name, pre)
+    if removed and st.undo and (not state.undo or st.undo[-1] is not state.undo[-1]):
+        st.undo[-1].mk_undo = _marker_notes(st, removed)       # a full list drops its oldest step
     if name not in POSITION_NEUTRAL:
         _assert_positions_on_glyphs(st, name)
     return st
@@ -1542,7 +1546,8 @@ def _follow_markers(st, old_rows, new_rows, stay=False, apply=True):
     never set stays unset.  @stay: the replay of a character record, which
     leaves a marker standing where text comes back (buffer_carry_offset).
     Returns {marker: its byte offset in the old text} for the markers that
-    stood on text that went, which an Undo brings back."""
+    are set, which an Undo or Redo of the step brings back where the step
+    moved or took them (_marker_notes)."""
     old_text, old_starts = _text_offsets(old_rows)
     key_old = [(r.ident, r.data, r.end) for r in old_rows]
     key_new = [(r.ident, r.data, r.end) for r in new_rows]
@@ -1556,9 +1561,8 @@ def _follow_markers(st, old_rows, new_rows, stay=False, apply=True):
         if py < 0 or py >= len(old_rows):
             moved.append((py, px))
             continue
-        point, gone = _marker_through_rows(blocks, old_rows, new_rows, py, px, stay)
-        if gone:
-            removed[n] = old_starts[py] + min(px, len(old_rows[py].data))
+        point, _gone = _marker_through_rows(blocks, old_rows, new_rows, py, px, stay)
+        removed[n] = old_starts[py] + min(px, len(old_rows[py].data))
         moved.append(point)
     if apply:
         st.pt = moved
@@ -1597,6 +1601,36 @@ def _marker_through_rows(blocks, old_rows, new_rows, py, px, stay=False):
         row, col = _offset_point(new_rows[j1:j2], new_starts, to)
         return (j1 + row, col), gone
     return (py, px), False
+
+
+def _marker_offset(st, n):
+    """The byte of the text marker @n stands on (the place it will be settled
+    to), or None when it is not set.  A byte, so the end of a soft row and the
+    start of the next are one place."""
+    py, px = st.pt[n]
+    if py < 0 or not st.rows:
+        return None
+    _text, starts = _text_offsets(st.rows)
+    py = min(py, len(st.rows) - 1)
+    return starts[py] + utf8_glyph_floor(st.rows[py].data, px)
+
+
+def _marker_notes(st, removed):
+    """@removed {marker: byte it stood on before}: each the step moved or took,
+    with the byte the step left it on, now.  A marker the step left on the
+    byte it stood on has nothing to bring back."""
+    notes = {}
+    for n, before in removed.items():
+        left = _marker_offset(st, n)
+        if left != before:
+            notes[n] = (before, left)
+    return notes
+
+
+def _markers_left_standing(st, notes):
+    """The markers of @notes that still stand where the step left them."""
+    return {n: before for n, (before, left) in notes.items()
+            if left is not None and _marker_offset(st, n) == left}
 
 
 def _bring_markers_back(st, offsets):
@@ -2806,9 +2840,11 @@ def _undo(st):
     live_rows = st.rows
     live_marks = (st.mb, st.me)
     step.marks_at_undo = live_marks
+    standing = _markers_left_standing(st, step.mk_undo)
     _restore(st, step.before)
-    step.mk_redo = _follow_markers(st, live_rows, st.rows, stay=not step.line_record)
-    _bring_markers_back(st, step.mk_undo)
+    removed = _follow_markers(st, live_rows, st.rows, stay=not step.line_record)
+    _bring_markers_back(st, standing)
+    step.mk_redo = _marker_notes(st, removed)
     st.save_known = False
     if step.undo_cursor is not None:
         st.y, st.x = step.undo_cursor
@@ -2924,9 +2960,11 @@ def _redo(st):
     live_rows = st.rows
     live_marks = (st.mb, st.me)
     step.marks_at_redo = live_marks
+    standing = _markers_left_standing(st, step.mk_redo)
     _restore(st, step.after)
-    step.mk_undo = _follow_markers(st, live_rows, st.rows, stay=not step.line_record)
-    _bring_markers_back(st, step.mk_redo)
+    removed = _follow_markers(st, live_rows, st.rows, stay=not step.line_record)
+    _bring_markers_back(st, standing)
+    step.mk_undo = _marker_notes(st, removed)
     if step.redo_keeps_cursor:
         _keep_cursor(st, where)
     if step.redo_cursor is not None:

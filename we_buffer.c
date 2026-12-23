@@ -15,8 +15,9 @@
    editor and the test seam owner (we_testseam.c, libc only), so the C test
    links it with that file alone. */
 
+#include <limits.h>
 #include "we_buffer.h"
-#include "we_rowread.h"     /* the one walk of a row: a unit and its cells */
+#include "we_rowread.h"    /* the one walk of a row: a unit and its cells */
 #include "we_testseam.h"
 
 /* tests only: 0, or how many allocations from now the first refusal is */
@@ -2772,8 +2773,8 @@ static unsigned char *buffer_rows_text(const STRING *l, int n, int *starts, int 
    end is kept (so text put in at a place pushes a marker standing there on),
    then the longest common start; a byte between them stands where the text
    that went was. */
-static int buffer_text_through(const unsigned char *o, int ol, const unsigned char *n,
-                               int nl, int off)
+static void buffer_text_common(const unsigned char *o, int ol, const unsigned char *n,
+                               int nl, int *head, int *tail)
 {
  int s = 0, p = 0, least = ol < nl ? ol : nl;
 
@@ -2781,6 +2782,16 @@ static int buffer_text_through(const unsigned char *o, int ol, const unsigned ch
   s++;
  while (p < least - s && o[p] == n[p])
   p++;
+ *head = p;
+ *tail = s;
+}
+
+static int buffer_text_through(const unsigned char *o, int ol, const unsigned char *n,
+                               int nl, int off)
+{
+ int s, p;
+
+ buffer_text_common(o, ol, n, nl, &p, &s);
  if (off >= ol - s)
   return(off + nl - ol);
  if (off <= p)
@@ -2880,11 +2891,35 @@ static void buffer_markers_apply(BUFFER *b, const BufferMarkerMap *map)
    s->pt[n] = map->to[n];
 }
 
-/* Before the rows [@lo, @hi) of @b leave: keep on line record @rec the
-   markers that stand on them, by the byte each stands on counted from row
-   @y, so the Undo that brings the rows back brings the markers back to their
-   characters.  A marker on a row the change keeps in place moves with it. */
-static void buffer_rec_markers_take(BUFFER *b, Undo *rec, int y, int lo, int hi)
+/* What buffer_marker_place gives for a marker that is not set or stands
+   above the span. */
+#define BUFFER_NO_PLACE INT_MIN
+
+/* The byte marker point @p stands on once it is on a place of the text,
+   counted from the first byte of row @span, a line break one byte: a byte,
+   so the end of a soft row and the start of the next are one place. */
+static int buffer_marker_place(BUFFER *b, int span, const POINT *p)
+{
+ POINT q = *p;
+
+ if (q.y < span || q.y < 0)
+  return(BUFFER_NO_PLACE);
+ buffer_point_settle(b, &q);
+ return(buffer_span_offset(b, span, &q));
+}
+
+/* Note on record @rec that marker @n stood on byte @off of its span. */
+static void buffer_rec_marker_note(Undo *rec, int n, int off)
+{
+ rec->mk_n[rec->nmk] = (unsigned char) n;
+ rec->mk_off[rec->nmk] = off;
+ rec->mk_to[rec->nmk++] = BUFFER_NO_PLACE;
+}
+
+/* Note on record @rec each marker that stands on the @n_rows rows from row
+   @span, by the byte it stands on counted from row @span.  The step moves or
+   takes them; what the replay leaves of them is told apart afterwards. */
+static void buffer_rec_markers_snapshot(BUFFER *b, Undo *rec, int span, int n_rows)
 {
  SCHIRM *s;
  int n;
@@ -2893,16 +2928,13 @@ static void buffer_rec_markers_take(BUFFER *b, Undo *rec, int y, int lo, int hi)
  if (b->f == NULL || (s = e_window_screen(b->f)) == NULL)
   return;
  for (n = 0; n < BUFFER_MARKER_COUNT; n++)
-  if (s->pt[n].y >= lo && s->pt[n].y < hi)
-  {
-   rec->mk_n[rec->nmk] = (unsigned char) n;
-   rec->mk_off[rec->nmk++] = buffer_span_offset(b, y, &s->pt[n]);
-  }
+  if (s->pt[n].y >= span && s->pt[n].y < span + n_rows)
+   buffer_rec_marker_note(rec, n, buffer_marker_place(b, span, &s->pt[n]));
 }
 
-/* After the rows of line record @rec came back at row @y: each marker the
-   record holds goes back to the byte it stood on. */
-static void buffer_rec_markers_put(BUFFER *b, const Undo *rec, int y)
+/* The step is made: each marker noted on @rec stands where the step left
+   it, counted from row @y. */
+static void buffer_rec_markers_left(BUFFER *b, Undo *rec, int y)
 {
  SCHIRM *s;
  int i;
@@ -2910,7 +2942,39 @@ static void buffer_rec_markers_put(BUFFER *b, const Undo *rec, int y)
  if (rec->nmk == 0 || b->f == NULL || (s = e_window_screen(b->f)) == NULL)
   return;
  for (i = 0; i < rec->nmk; i++)
-  buffer_span_point(b, y, rec->mk_off[i], &s->pt[rec->mk_n[i]]);
+  rec->mk_to[i] = buffer_marker_place(b, y, &s->pt[rec->mk_n[i]]);
+}
+
+/* Before a replay of @rec: which of its noted markers (bit i for the i-th)
+   still stand where the step left them.  One the user has set since stands
+   elsewhere and is not moved. */
+static unsigned buffer_rec_markers_standing(BUFFER *b, const Undo *rec)
+{
+ SCHIRM *s;
+ unsigned mask = 0;
+ int i;
+
+ if (rec->nmk == 0 || b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  return(0);
+ for (i = 0; i < rec->nmk; i++)
+  if (rec->mk_to[i] != BUFFER_NO_PLACE &&
+      buffer_marker_place(b, rec->span, &s->pt[rec->mk_n[i]]) == rec->mk_to[i])
+   mask |= 1u << i;
+ return(mask);
+}
+
+/* After the rows of record @rec came back at row @y: each marker of @standing
+   goes back to the byte it stood on. */
+static void buffer_rec_markers_put(BUFFER *b, const Undo *rec, int y, unsigned standing)
+{
+ SCHIRM *s;
+ int i;
+
+ if (rec->nmk == 0 || b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  return;
+ for (i = 0; i < rec->nmk; i++)
+  if (standing & (1u << i))
+   buffer_span_point(b, y, rec->mk_off[i], &s->pt[rec->mk_n[i]]);
 }
 
 /* The second half of a splice, with its memory taken: it cannot fail, so a
@@ -2962,8 +3026,8 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
     row beyond those that came back is on text that went. */
  kept = n_del < n_ins ? n_del : n_ins;
  buffer_markers_map(b, y, n_del, lines, n_ins, kept, &marker_map);
- if (m->rec != NULL)
-  buffer_rec_markers_take(b, m->rec, y, y + kept, y + n_del);
+ if (m->rec != NULL && m->rec->change == 0)    /* a change record's replay notes its own */
+  buffer_rec_markers_snapshot(b, m->rec, y, n_del);
  for (i = 0; i < n_del; i++)
  {
   if (m->rec != NULL)
@@ -2985,6 +3049,8 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
  buffer_syntax_move(b, y, n_del, n_ins, old_mxlines);
  buffer_marks_move(b, y, n_del, n_ins, changed);
  buffer_markers_apply(b, &marker_map);
+ if (m->rec != NULL)
+  buffer_rec_markers_left(b, m->rec, y);
  if (buffer_keeps_history(b) && rows != BUFFER_ROWS_REWRITE)
   b->f->save += E_BUFFER_SAVE_PER_LINE * (n_del + n_ins);
  if (buffer_keeps_history(b))
@@ -5259,6 +5325,30 @@ static void buffer_change_save_fix(BUFFER *b, const Undo *rec, int lines_counted
  b->f->save += (rec->n_out + rec->n_in) - E_BUFFER_SAVE_PER_LINE * lines_counted;
 }
 
+/* The change of change record @rec is made, or its replay: of the markers
+   noted on it (the byte each stood on before), keep those that the carry
+   of a replay of @rec would put on another byte than that one, with the byte
+   the change left each on.  A marker the carry brings back exactly needs no
+   note, so the many keys that only type are left alone. */
+static void buffer_change_markers_misplaced(BUFFER *b, Undo *rec)
+{
+ SCHIRM *s;
+ int i, to, kept = 0;
+
+ if (b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  rec->nmk = 0;
+ for (i = 0; i < rec->nmk; i++)
+ {
+  to = buffer_marker_place(b, rec->span, &s->pt[rec->mk_n[i]]);
+  if (to == BUFFER_NO_PLACE || buffer_carry_offset(rec, to) == rec->mk_off[i])
+   continue;
+  rec->mk_n[kept] = rec->mk_n[i];
+  rec->mk_off[kept] = rec->mk_off[i];
+  rec->mk_to[kept++] = to;
+ }
+ rec->nmk = kept;
+}
+
 /* Commit a replay item: the record's lines are the buffer's, its inverse
    is on the other list, the cursor and the block are where it saw them
    (a plain line record) or where its kind of change puts them (a change
@@ -5268,7 +5358,10 @@ static void buffer_txn_commit_replay(WpeBufferTxnSplice *sp)
  BUFFER *b = sp->b;
  Undo *rec = sp->rec;
  BufferCarry carry;
+ Undo *inverse = sp->m.rec;
+ unsigned standing = buffer_rec_markers_standing(b, rec);
  int lines_counted = sp->n_del + (sp->m.need_canon ? 1 : sp->n_ins);
+
 
  /* The record's cursor is only where the splice's mark move starts from: the
     rows it names are not the rows of the old text until the commit below
@@ -5280,6 +5373,8 @@ static void buffer_txn_commit_replay(WpeBufferTxnSplice *sp)
  {
   buffer_carry_take(b, rec, &carry);
   carry.block_kept = buffer_change_block_untouched(b, rec);
+  if (inverse != NULL)
+   buffer_rec_markers_snapshot(b, inverse, rec->span, rec->n_new);
  }
  buffer_splice_commit(b, sp->y, sp->n_del, sp->lines, sp->n_ins, sp->brk, sp->nbrk,
                       E_BUFFER_STEP_REPLAY, sp->no_changed, NULL, NULL, NULL, sp->pocket,
@@ -5287,14 +5382,23 @@ static void buffer_txn_commit_replay(WpeBufferTxnSplice *sp)
  free(rec->old);
  rec->old = NULL;
  rec->n_old = 0;
- buffer_rec_markers_put(b, rec, sp->y);
  if (rec->change == 0)
  {
+  buffer_rec_markers_put(b, rec, sp->y, standing);
   buffer_replay_view_back(b, rec);
-  return;
  }
- buffer_change_save_fix(b, rec, lines_counted);
- buffer_change_view_back(b, rec, &carry);
+ else
+ {
+  buffer_change_save_fix(b, rec, lines_counted);
+  buffer_change_view_back(b, rec, &carry);
+  buffer_rec_markers_put(b, rec, sp->y, standing);
+ }
+ if (inverse == NULL)
+  return;
+ if (rec->change != 0)
+  buffer_change_markers_misplaced(b, inverse);
+ else
+  buffer_rec_markers_left(b, inverse, sp->y);
 }
 
 /* The shell gave its span's lines away: the guards (and the span, when the
@@ -6851,6 +6955,7 @@ static int buffer_change_open(BUFFER *b, int y, int x, int n_out, int n_in, int 
  rec->at = (x > 0) ? x : 0;
  rec->n_out = n_out;
  rec->n_in = n_in;
+ buffer_rec_markers_snapshot(b, rec, y, n);
  buffer_change_back_note(b, rec, y, x);
  rec->b = b->b;
  if (b->f != NULL && e_window_screen(b->f) != NULL)
@@ -7023,6 +7128,12 @@ static void buffer_change_trim(Undo *rec, int head, int tail)
  rec->n_new -= head + tail;
  rec->span += head;
  rec->at -= bytes;
+ for (i = 0; i < rec->nmk; i++)
+ {
+  rec->mk_off[i] -= bytes;
+  if (rec->mk_to[i] != BUFFER_NO_PLACE)
+   rec->mk_to[i] -= bytes;
+ }
 }
 
 /* Take off the record the breakpoints of the rows the change left standing
@@ -7105,6 +7216,7 @@ static int buffer_change_close(BUFFER *b, Undo *rec)
  }
  buffer_change_fwd_note(b, rec);
  buffer_change_block_note(b, rec);
+ buffer_change_markers_misplaced(b, rec);
  line_delta = buffer_change_line_ends_delta(b, rec);
  if (line_delta != 0 && buffer_keeps_history(b))
   wpe_buffer_lines_moved(b, rec->span, 0, 0, line_delta, NULL, 0, NULL, 0);

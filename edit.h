@@ -249,10 +249,12 @@ typedef struct undo {
  int *brk;             /* breakpoint rows of removed lines, relative to the span
                           (a line record) or to b.y (a char record's pocket) */
  int nbrk;
- int nmk;              /* a line record: the markers that stood on the removed lines, */
+ int nmk;              /* the markers whose text the step took out, */
  unsigned char mk_n[E_MARKERS];   /* their numbers */
- int mk_off[E_MARKERS];           /* and the byte each stood on, from the span's first byte,
+ int mk_off[E_MARKERS];           /* the byte each stood on, from the span's first byte,
                           so an Undo or Redo puts each back on its character */
+ int mk_to[E_MARKERS];            /* and the byte the step left each on, which a replay
+                          finds it on only while the user has not set it again */
  POINT blk_before[WPE_BLOCK_ENDS]; /* the newest record of a step of several
                           pieces: the block before the user's action and after
                           it, begin and end (E_UNDO_STEP_BLOCK) */
