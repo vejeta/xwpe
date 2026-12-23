@@ -1593,6 +1593,35 @@ def test_git_revert_all_brings_back_the_files_of_a_renamed_folder(tmp_path):
     _assert_folder_back(tmp_path)
 
 
+# @scenario SC-write-owner-H2a-26
+def test_git_a_folder_replaced_by_a_file_comes_back_as_the_folder(tmp_path):
+    """The run replaces sub by a file of its own.  The file the run made is
+    taken away first, then the folder and its files come back."""
+    reply = "TOOL run_command rm -rf sub && printf 'X\\n' > sub@@TURN@@DONE ok"
+    with _auto_run(tmp_path, "git", reply,
+                   prepare=_folder_with_files(tmp_path, "git")) as (s, t, trace):
+        _revert_all(s, trace)
+        s._drain(1.0)
+    _assert_folder_back(tmp_path)
+
+
+# @scenario SC-write-owner-H2a-26
+def test_git_a_folder_replaced_by_a_link_comes_back_and_the_link_target_is_left(tmp_path):
+    """The run replaces sub by a link to a folder of the user's.  The link is
+    taken away, the folder and its files come back, and the user's folder keeps
+    what it held."""
+    out = _outside_folder(tmp_path)
+    (out / "a.c").write_text("USER DATA\n")
+    reply = "TOOL run_command rm -rf sub && ln -s %s sub@@TURN@@DONE ok" % out
+    with _auto_run(tmp_path, "git", reply,
+                   prepare=_folder_with_files(tmp_path, "git")) as (s, t, trace):
+        _revert_all(s, trace)
+        s._drain(1.0)
+    _assert_folder_back(tmp_path)
+    assert not os.path.islink(tmp_path / "sub"), "the run's link is still where the folder was"
+    assert (out / "a.c").read_text() == "USER DATA\n", "the folder the link led to was written"
+
+
 # @scenario SC-write-owner-H2a-22
 def test_git_link_restore_goes_to_the_folder_judged_not_to_a_link_swapped_in_after(tmp_path):
     """A tracked link sub/l.c is retargeted by the run; after the revert judged

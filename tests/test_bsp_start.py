@@ -496,11 +496,14 @@ def test_a_launcher_gone_before_it_is_written_to_is_started_once_more(
         tmp_path):
     """The launcher says its words and ends before the editor has written
     its first request: that is an early end like the others, and the editor
-    starts it once more instead of failing with a send error."""
+    starts it once more instead of failing with a send error.  The seam holds
+    the first write back until the launcher has ended, so the write meets a
+    gone launcher every time and not by luck of timing."""
+    env = _project(tmp_path, instant=True, words=LAUNCHER_WORDS)
+    env["XWPE_TEST_FAULT"] = "bsp-write-after-launcher-ends:1"
     try:
         with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
-                        env_extra=_project(tmp_path, instant=True,
-                                           words=LAUNCHER_WORDS)) as w:
+                        env_extra=env) as w:
             w.key(CTRL_G, "r", delay=0.8)
             assert _wait_for(w, lambda: "REQ build/initialize"
                              in _stub_log(tmp_path), ASKED_S), \

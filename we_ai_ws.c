@@ -11551,6 +11551,9 @@ static void ws_say_not_reverted(FENSTER *f, int left)
  e_d_p_message(line, f, 0);
 }
 
+/* The sweeps of a revert of all rows: what the run made, then what it changed or removed. */
+#define WS_REVERT_PASSES 2
+
 /**
  * ws_revert_all - Revert every row of the review.
  * @f: any window of the editor; @c/@n: the rows; @unseen: the places not seen.
@@ -11564,14 +11567,18 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_r
 {
  WpeAiWaitScope scope;
  char **bad = NULL, **kept = NULL, **seen = NULL;
- int nb = 0, bc = 0, nk = 0, kc = 0, ns = 0, sc = 0, left = 0, i;
+ int nb = 0, bc = 0, nk = 0, kc = 0, ns = 0, sc = 0, left = 0, i, pass;
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0);
+ /* Two sweeps: what the run made goes first (a file it put where a folder was, or the other way), so a
+    name the user had is free when the sweep that puts old things back reaches it. */
+ for (pass = 0; pass < WS_REVERT_PASSES && !left; pass++)
  for (i = 0; i < n; i++) {
-  int rc;
+  int rc, made_by_run = c[i].kind == WPE_CK_CREATED;
 
+  if ((pass == 0) != made_by_run) continue;
   if (wpe_ai_wait_scope_over()) {
-   left = ws_files_unreached(c, n, i, seen, ns);
+   left = ws_files_unreached(c, n, 0, seen, ns);
    break;
   }
   rc = ws_revert_path(f, c[i].path, c[i].kind);

@@ -22,6 +22,7 @@
 #include "we_dap_proto.h"        /* e_dap_reader: shared Content-Length framing */
 #include "we_fdloop.h"           /* wpe_fd_write: the server's input, queued */
 #include "we_sessend.h"          /* how the build server's session ends, and what its end tells */
+#include "we_testseam.h"         /* the test hook that holds the first write back */
 
 #define BSP_LAUNCHER_WHAT "the build server"   /* in the owner's lines */
 #define BSP_NO_ID      (-1)
@@ -101,6 +102,38 @@ static void bsp_drain_said(e_bsp_session *b);   /* (below) */
 
 /* ---- transport --------------------------------------------------------- */
 
+/* The longest the test hook waits for the launcher to have ended. */
+#define BSP_TEST_GONE_WAIT_MS 5000
+
+/* The session whose launcher bsp_test_gone_is_known asks about: the loop's predicate has no argument. */
+static e_bsp_session *bsp_test_waited;
+
+/** bsp_test_gone_is_known - The predicate of bsp_test_wait_launcher_gone. */
+static int bsp_test_gone_is_known(void)
+{
+ int st = 0;
+
+ return wpe_child_ended(&bsp_test_waited->launcher, &st) != WPE_CHILD_RUNS;
+}
+
+/**
+ * bsp_test_wait_launcher_gone - Test hook: the first message is written after the launcher has ended.
+ * @b: the session.
+ *
+ * Does nothing unless a test armed the seam (we_testseam.h), and then only before the first
+ * message: a launcher that is gone before the editor writes is a thing of timing, and this makes it
+ * an event the row can depend on.
+ */
+static void bsp_test_wait_launcher_gone(e_bsp_session *b)
+{
+ if (wpe_test_fault_count(WPE_TEST_FAULT_BSP_WRITE_AFTER_LAUNCHER_ENDS) == 0 || b->id > 1)
+  return;
+ bsp_test_waited = b;
+ wpe_child_reap_install();
+ wpe_fd_wait_for(bsp_test_gone_is_known, BSP_TEST_GONE_WAIT_MS, "the build server launcher's end");
+ bsp_test_waited = NULL;
+}
+
 /**
  * bsp_write_all - Hand one whole message to the build server.
  * @b: the session; @buf, @n: the framed message.
@@ -117,6 +150,7 @@ static int bsp_write_all(e_bsp_session *b, const char *buf, size_t n)
 
  if (wpe_sessend_over(&b->end))
   return -1;
+ bsp_test_wait_launcher_gone(b);
  (void)wpe_sessend_watch_input(&b->end, b->in_fd);
  r = wpe_fd_write(b->in_fd, buf, n, BSP_LAUNCHER_WHAT, NULL);
  return wpe_sessend_wrote(&b->end, r);
@@ -738,6 +772,26 @@ void e_bsp_free_argv(char **argv)
 }
 
 /**
+ * bsp_launcher_ended - The owner of the children says the launcher is gone.
+ * @c: the launcher's record; @data: the session.
+ *
+ * A process the launcher left behind may hold its output open, so no end of
+ * file will say so: the end owner reads what was written last, then ends the
+ * request out, so the start does not wait for its deadline.  An earlier
+ * launcher's end (the start was made again) is not this session's.
+ */
+static void bsp_launcher_ended(WpeChild *c, int status, int how, void *data)
+{
+ e_bsp_session *b = data;
+
+ (void)status;
+ (void)how;
+ if (c != &b->launcher)
+  return;
+ wpe_sessend_child_ended(&b->end);
+}
+
+/**
  * bsp_spawn - Start the BSP server's launcher (argv from the connection
  * file) on two pipes, in the project's directory.
  * @b: the session; @plan: the answered plan of its command line, its
@@ -750,20 +804,6 @@ void e_bsp_free_argv(char **argv)
  * language server go on using it.
  * Return: 0, or -1 when it could not be started.
  */
-static void bsp_launcher_ended(WpeChild *c, int status, int how, void *data)
-{
- e_bsp_session *b = data;
-
- (void)status;
- (void)how;
- if (c != &b->launcher)
-  return;                       /* an earlier launcher's end: it is not this session's */
- /* A process the launcher left behind may hold its output open, so no end of
-    file will say so: the end owner reads what was written last, then ends the
-    request out, so the start does not wait for its deadline. */
- wpe_sessend_child_ended(&b->end);
-}
-
 static int bsp_spawn(e_bsp_session *b, WpeStartPlan *plan)
 {
  WpeStartIo io;
@@ -1164,7 +1204,12 @@ static int bsp_restart(e_bsp_session *b);   /* (below) */
  */
 static int bsp_ended_early(const e_bsp_session *b)
 {
- return (b->eof || b->input_lost) && !b->answered && !b->closing;
+ WpeSessEndCause cause = wpe_sessend_cause(&b->end);
+ int ended = cause == WPE_SESSEND_INPUT_LOST || cause == WPE_SESSEND_OUTPUT_ENDED ||
+             cause == WPE_SESSEND_EXITED;
+
+ /* The owner's cause is asked, not the flags: an end at a failed write sets them later, from the loop. */
+ return (b->eof || b->input_lost || ended) && !b->answered && !b->closing;
 }
 
 /**
@@ -1396,19 +1441,6 @@ const char *e_bsp_error(const e_bsp_session *b)
 /* ---- the end of the build server --------------------------------------- */
 
 /**
- * e_bsp_close - End the build server's launcher and free the session,
- * without waiting.
- * @b: the session.
- *
- * Quit returns at once: the launcher gets SIGTERM, so it can close its
- * connection to the build server cleanly, and the owner of the editor's
- * children gives it the grace and then SIGKILL, on the loop.  Only the
- * launcher is signalled, never its group (see bsp_spawn).  The program being
- * debugged is not the launcher's: the adapter ends it on Quit's
- * `disconnect`, before this.  A start still running is given up, and its
- * owner is not told.
- */
-/**
  * bsp_close_now - Give the session's descriptors, launcher and memory back.
  * @b: the session, its end finished (e_bsp_close, or the loop's finish of a
  * close that was asked inside a call).
@@ -1438,6 +1470,19 @@ static void bsp_end_closed(void *session)
  bsp_close_now(session);
 }
 
+/**
+ * e_bsp_close - End the build server's launcher and free the session,
+ * without waiting.
+ * @b: the session.
+ *
+ * Quit returns at once: the launcher gets SIGTERM, so it can close its
+ * connection to the build server cleanly, and the owner of the editor's
+ * children gives it the grace and then SIGKILL, on the loop.  Only the
+ * launcher is signalled, never its group (see bsp_spawn).  The program being
+ * debugged is not the launcher's: the adapter ends it on Quit's
+ * `disconnect`, before this.  A start still running is given up, and its
+ * owner is not told.
+ */
 void e_bsp_close(e_bsp_session *b)
 {
  if (!b)
