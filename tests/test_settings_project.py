@@ -5,11 +5,11 @@ import stat
 import pytest
 
 import test_ai_options_persist as persist
-from test_settings_save import (RC, SMALL, BASE_PRJ, _project, _prj, folder_session, read, save, screen)
+from test_settings_save import (DIES_WITH, RC, SMALL, BASE_PRJ, _project, _prj, folder_session, read, save, screen)
 from test_settings_files import _steal
 from wpe_driver import WpeSession, ALT
 
-pytestmark = pytest.mark.skipif(not os.environ.get("VSET_PLAIN"), reason="needs pt2.sh")
+pytestmark = pytest.mark.skipif(not os.environ.get("VSET_PLAIN"), reason="run by tests/run-settings-rows.sh, which tests/test_settings_rows_runner.py starts")
 DEAD = ".xwpe-new.2147483000.0"
 
 
@@ -131,6 +131,7 @@ def test_the_only_whole_copy_is_not_swept(tmp_path):
     p = persist.xwperc_path(home)
     os.link(p, home + "/other")
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", **_steal("/xwperc", "die")) as s:
+        s.owned.expect_exit(DIES_WITH)         # the shim ends the editor in the middle of the write, by design
         persist.open_dialog(s)
         s.key("\033o", delay=1.2)
     d = os.path.dirname(p)
@@ -185,7 +186,7 @@ def test_a_project_shared_by_a_group_he_is_not_in(tmp_path):
     from pathlib import Path
     work = Path(SMALL) / "shared"
     if not work.is_dir():
-        pytest.skip("made by pt2.sh")
+        pytest.skip("made by tests/run-settings-rows.sh")
     home = tmp_path / "home"
     home.mkdir()
     before = (work / "p.prj").read_bytes()

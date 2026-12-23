@@ -10,6 +10,11 @@
 # programs of tests/shims/ and runs the rows.  Without it those rows are
 # skipped: they need an environment a plain run does not have.
 
+# The tools of the host (unshare, mount, ip, setpriv), whatever PATH a suite hands this script: the tool farm
+# of the rows holds back what an engine could be, and none of these is one.
+PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
+export PATH
+
 here=$(dirname "$0")
 . "$here/workdir.sh"
 work_dir settings-rows
@@ -26,7 +31,22 @@ done
 printf '[General]\nTab : 4\n' > "$WORK/tmpl-xwperc"
 printf '#\nCMP=\tgcc\nFILES=\tb.c\n' > "$WORK/tmpl-prj"
 
-export WORK root bin python
+# test_the_user_is_told_which_keys_a_folder_may_not_set carries no skip: the plain suite runs it.  Here the editor's
+# own TMPDIR is a folder of the namespace's other owner, so the editor's notice about it covers the box the row
+# reads; the row is left to the plain run (--deselect below).
+#
+# VSET_ARGS=<file> is a file of node ids, one a line, run in place of the four files: the rows of the suite
+# each ask for a share of them, so the workers of a run share the rows.  Every run makes its own disk.
+if [ -n "$VSET_ARGS" ]; then
+	targets="@$VSET_ARGS"
+else
+	targets=
+	for f in test_settings_save.py test_settings_files.py test_settings_project.py test_settings_folder.py; do
+		targets="$targets $root/tests/$f"
+	done
+fi
+
+export WORK root bin python targets
 exec unshare -n -m --map-root-user --map-auto sh -c '
 	ip link set lo up
 	small=$WORK/small
@@ -44,10 +64,10 @@ exec unshare -n -m --map-root-user --map-auto sh -c '
 	install -m 644 /dev/null "$small/bind/.config/xwpe/xwperc"
 	mount --bind "$small/bind-src" "$small/bind/.config/xwpe/xwperc"
 	exec setpriv --groups 0,100 --bounding-set=-all --inh-caps=-all \
-		env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u DISPLAY -u WAYLAND_DISPLAY \
+		env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u DISPLAY -u WAYLAND_DISPLAY -u TMPDIR \
 		PATH=/usr/local/bin:/usr/bin:/bin HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" \
-		VSET_PLAIN=1 VSET_SMALL="$small" VSET_SHIM="$WORK/shim1.so" VSET_SHIM2="$WORK/shim2.so" VSET_RAM="$WORK/ram" \
+		VSET_PLAIN=1 VSET_GRP="$small/stranger" VSET_SMALL="$small" VSET_SHIM="$WORK/shim1.so" VSET_SHIM2="$WORK/shim2.so" VSET_RAM="$WORK/ram" \
 		WPE_BIN="$bin" "$python" -m pytest -q -p no:cacheprovider -p no:xdist \
-		--basetemp="$WORK/pytest" "$root"/tests/test_settings_save.py \
-		"$root"/tests/test_settings_files.py "$root"/tests/test_settings_project.py \
-		"$root"/tests/test_settings_folder.py "$@"' sh "$@"
+		--basetemp="$WORK/pytest" \
+		--deselect tests/test_settings_save.py::test_the_user_is_told_which_keys_a_folder_may_not_set \
+		$targets "$@"' sh "$@"

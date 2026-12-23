@@ -13,6 +13,7 @@ import test_optline as ol
 from wpe_driver import WpeSession, ALT, wait_screen
 
 SMALL = os.environ.get("VSET_SMALL", "")
+DIES_WITH = 9           # the exit status of the shims of tests/shims/ that end the editor in the middle of a write
 RC = ["AIBackend : 1", "AIEndpoint : http://127.0.0.1:1/v1", "AIPolicy : ask", "AIContain : strict"]
 needs_small = pytest.mark.skipif(not SMALL, reason="needs the small file system")
 
@@ -290,6 +291,8 @@ def test_interrupted_pair(tmp_path, nth, how):
     p = persist.xwperc_path(home)
     own = read(p)
     with folder_session(work, home, LD_PRELOAD=os.environ["VSET_SHIM"], VSET_NTH=nth, VSET_HOW=how) as s:
+        if how == "die":
+            s.owned.expect_exit(DIES_WITH)     # the shim ends the editor in the middle of the write, by design
         persist.open_dialog(s)
         s.key("\033o", delay=1.0)
         shown = screen(s) if how == "fail" else ""

@@ -6,10 +6,10 @@ import pytest
 
 import test_ai_options_persist as persist
 import test_optline as ol
-from test_settings_save import (RC, SMALL, BASE_PRJ, _project, _prj, fill, folder_session, read, save, screen)
-from wpe_driver import WpeSession, ALT
+from test_settings_save import (DIES_WITH, RC, SMALL, BASE_PRJ, _project, _prj, fill, folder_session, read, save, screen)
+from wpe_driver import WpeSession, ALT, wait_until
 
-pytestmark = pytest.mark.skipif(not os.environ.get("VSET_PLAIN"), reason="needs pt2.sh")
+pytestmark = pytest.mark.skipif(not os.environ.get("VSET_PLAIN"), reason="run by tests/run-settings-rows.sh, which tests/test_settings_rows_runner.py starts")
 
 
 def names(p):
@@ -40,7 +40,12 @@ def test_read_only_own_folder(tmp_path):
     before = read(p)
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1") as s:
         os.chmod(os.path.dirname(p), 0o500)
-        shown = save(s)
+        persist.open_dialog(s)
+        s.key("\033o", delay=0.2)
+        # Either the file is written or the editor says it is not: wait for one of the two, not for a time.
+        assert wait_until(s, lambda: read(p) != before or "not saved" in screen(s, 0), what="the save or its notice")
+        shown = screen(s, 0)
+        s.key("\r", delay=0.4)
         os.chmod(os.path.dirname(p), 0o700)
     print("saved" if read(p) != before else "not saved, file whole")
     assert read(p) != before or "not saved" in shown, shown
@@ -87,6 +92,8 @@ def test_in_place_write_and_the_room_is_taken(tmp_path, cut):
     os.link(p, home + "/other")
     before = read(p)
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", **_steal("/xwperc", cut)) as s:
+        if cut:
+            s.owned.expect_exit(DIES_WITH)     # the shim ends the editor in the middle of the write, by design
         persist.open_dialog(s)
         s.key("\033o", delay=1.2)
         shown = "" if cut else screen(s)

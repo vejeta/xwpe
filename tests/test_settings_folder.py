@@ -5,10 +5,10 @@ import pytest
 
 import test_ai_options_persist as persist
 import test_optline as ol
-from test_settings_save import RC, SMALL, _project, folder_session, read, save, screen
+from test_settings_save import DIES_WITH, RC, SMALL, _project, folder_session, read, save, screen
 from wpe_driver import WpeSession
 
-pytestmark = pytest.mark.skipif(not os.environ.get("VSET_PLAIN"), reason="needs pt2.sh")
+pytestmark = pytest.mark.skipif(not os.environ.get("VSET_PLAIN"), reason="run by tests/run-settings-rows.sh, which tests/test_settings_rows_runner.py starts")
 AI = persist.OPTIONS2_AI_ENABLE
 SHIM = os.environ.get("VSET_SHIM2", "").replace("shim2", "shim3")
 STRICT = b"AIContain : strict\n"
@@ -46,6 +46,8 @@ def test_in_place_stopped(tmp_path, at):
     before = read(p)
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", LD_PRELOAD=SHIM, VSET_AT=at,
                          VSET_THIEF=SMALL + "/thief") as s:
+        if "die" in at:
+            s.owned.expect_exit(DIES_WITH)     # the shim ends the editor in the middle of the write, by design
         persist.open_dialog(s)
         s.key("\033o", delay=1.3)
         shown = "" if "die" in at else screen(s)
