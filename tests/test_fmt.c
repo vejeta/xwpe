@@ -187,6 +187,19 @@ static void test_heap_dup(void)
   free(p);
 }
 
+/* A copy of bytes: a command that printed nothing has no buffer, so the source is NULL and
+   nothing is copied (memcpy of a null source is undefined, which the sanitizer build ends on). */
+static void test_dup_bytes(void)
+{
+  char *p = wpe_fmt_dup_bytes(NULL, 0);
+
+  chk_str("F7b nothing printed", p ? p : "(null)", "");
+  free(p);
+  p = wpe_fmt_dup_bytes("abcdef", 3);
+  chk_str("F7b three bytes", p ? p : "(null)", "abc");
+  free(p);
+}
+
 /* @scenario SC-fmt-08 */
 /* Pieces of a whole text: after the first that does not fit nothing is added
    and the text is "" with the refusal said at the end. */
@@ -399,6 +412,7 @@ int main(void)
   test_shown_cut_at_a_character();
   test_shown_smallest_places();
   test_heap_dup();
+  test_dup_bytes();
   test_pieces_whole();
   test_pieces_shown();
   test_pieces_heap();

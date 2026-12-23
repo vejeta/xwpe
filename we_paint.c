@@ -1226,6 +1226,23 @@ static int paint_key_is_esc(const WpeTypedKey *k)
  return key == WPE_ESC;
 }
 
+static int          paint_hold_quit;   /* the Quit key came before the box: its wish to leave is not typed text */
+
+/**
+ * paint_key_is_quit - Is a taken key the Quit of the style, the wish to leave a waiting box hears?
+ * @k: what the display gave.  A pasted byte is text, never the key.
+ */
+static int paint_key_is_quit(const WpeTypedKey *k)
+{
+ int key = k->key;
+
+ if (k->pasted || !paint_desk.is_quit_key)
+  return 0;
+ if (paint_desk.fold_box_key)
+  key = paint_desk.fold_box_key(key);
+ return paint_desk.is_quit_key(key);
+}
+
 /**
  * paint_kept_room - Make room for one more kept key.
  * Return: 1 when there is room, 0 at the ceiling or when memory was refused.
@@ -1331,6 +1348,8 @@ static void paint_kept_take_display(int esc_is_a_key)
    paint_kept_add(&k);       /* the turn's take: a wheel step is the user's, handled first */
   else if (kind == WPE_TYPED_KEY && !esc_is_a_key && paint_key_is_esc(&k))
    paint_hold_esc = 1;
+  else if (kind == WPE_TYPED_KEY && !esc_is_a_key && paint_key_is_quit(&k))
+   paint_hold_quit = 1;      /* the wish to leave, typed just before the box, is heard at its first turn as Esc is */
   else if (kind == WPE_TYPED_KEY)
   {
    paint_kept_add(&k);
@@ -1409,6 +1428,11 @@ int wpe_paint_keys_wait_key(void)
   paint_hold_esc = 0;
   return WPE_ESC;
  }
+ if (paint_hold_quit)
+ {
+  paint_hold_quit = 0;
+  return WPE_RESULT_QUIT;
+ }
  for (;;)
  {
   memset(&k, 0, sizeof k);
@@ -1424,6 +1448,8 @@ int wpe_paint_keys_wait_key(void)
   if (kind == WPE_TYPED_PASTE_END)
    continue;
   paint_hold_paste_open = 0;
+  if (paint_key_is_quit(&k))
+   return WPE_RESULT_QUIT;   /* the style's Quit, as the box hears it: one code for every style */
   return paint_desk.fold_box_key ? paint_desk.fold_box_key(k.key) : k.key;
  }
 }
@@ -1455,6 +1481,7 @@ int wpe_paint_keys_release(const char *what)
   dropped = paint_desk.settle_and_drop(wpe_paint_label(what), &pasted);
  paint_hold_depth = 0;
  paint_hold_esc = 0;
+ paint_hold_quit = 0;
  if (paint_hold_refused > 0 && paint_desk_known && paint_desk.say_keys_lost)
   paint_desk.say_keys_lost(paint_hold_refused);
  paint_hold_refused = 0;

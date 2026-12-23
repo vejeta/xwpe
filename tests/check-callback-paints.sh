@@ -111,7 +111,7 @@ SELFTEST=0
 ALLOW=
 ROOTS_OF=
 # The canaries the script plants: a count below it means one was removed.
-CANARIES_WANTED=29
+CANARIES_WANTED=30
 SRCDIR=${srcdir:-.}
 HERE=$(dirname "$0")
 BAD=1
@@ -245,6 +245,30 @@ scan() {
               l !~ /^(typedef|struct|union|enum|extern)[ \t]/)
     }
 
+    # note_param - the one parameter a function takes: the last name of its
+    # header line, "box" of "void set(Type box)".
+    function note_param(name, l,   p) {
+      p = l
+      if (!sub(/\)[^)]*$/, "", p)) return
+      if (!sub(/^.*\(/, "", p)) return
+      if (p ~ /,/) return
+      if (match(p, /[A-Za-z_][A-Za-z0-9_]*[ \t]*$/)) {
+        p = substr(p, RSTART, RLENGTH); sub(/[ \t]+$/, "", p)
+        hdrparam[name] = p
+      }
+    }
+
+    # note_slot - a hook setter keeps its parameter in a variable: the line
+    # "V = param;" of a function with that one parameter makes V a slot of
+    # the setter.  A call of V runs what the setter was given.
+    function note_slot(l,   v, w) {
+      if (bfn == "" || !(bfn in hdrparam)) return
+      if (!match(l, /^[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*;[ \t]*$/)) return
+      v = l; sub(/[ \t]*=.*$/, "", v); sub(/^[ \t]*/, "", v)
+      w = l; sub(/^[^=]*=[ \t]*/, "", w); sub(/[ \t]*;[ \t]*$/, "", w)
+      if (w == hdrparam[bfn]) slotof[v] = bfn
+    }
+
     # add_edge - one edge of the graph, kept once.
     function add_edge(from, to) {
       if ((from SUBSEP to) in edge) return
@@ -273,6 +297,37 @@ scan() {
           memset[m, tok] = 1
           memn[m]++
           memv[m, memn[m]] = tok
+        }
+      }
+    }
+
+    # note_setter_arg - the text before a token says it is the one argument of
+    # a call "S(tok)" or "S(&tok)": kept, so that when S proves to be a hook
+    # setter the function is known to be what its slot runs.
+    function note_setter_arg(before, tok, after,   s) {
+      if (after !~ /^[ \t]*\)/) return
+      if (!match(before, /[A-Za-z_][A-Za-z0-9_]*[ \t]*\([ \t]*&?[ \t]*$/)) return
+      s = substr(before, RSTART, RLENGTH)
+      sub(/[ \t]*\(.*$/, "", s)
+      if (!((s SUBSEP tok) in setarg)) {
+        setarg[s, tok] = 1
+        setargn[s]++
+        setargv[s, setargn[s]] = tok
+      }
+    }
+
+    # slot_edges - a call of a slot variable reaches what its setter was given.
+    function slot_edges(   key, kp, i, nk, s) {
+      nk = 0
+      for (key in edge) {
+        split(key, kp, SUBSEP)
+        if (kp[2] in slotof) { nk++; slot_from[nk] = kp[1]; slot_to[nk] = kp[2] }
+      }
+      for (key = 1; key <= nk; key++) {
+        s = slotof[slot_to[key]]
+        for (i = 1; i <= setargn[s]; i++) {
+          add_edge(slot_from[key], setargv[s, i])
+          add_redge(slot_from[key], setargv[s, i])
         }
       }
     }
@@ -340,6 +395,7 @@ scan() {
           continue
         }
         note_member_assign(before, tok)
+        note_setter_arg(before, tok, next_text)
         if (doorkind) {
           if (doorkind == 1 && !(tok in replay)) replay[tok] = 1
           continue
@@ -367,7 +423,7 @@ scan() {
       if (pp_skipping > 0) next
 
       if (mode == "" && depth == 0) {
-        if (is_header(line)) { fn = header_name(line); pend = 1 }
+        if (is_header(line)) { fn = header_name(line); pend = 1; note_param(fn, line) }
         else if (pend && line ~ /\)[ \t]*;[ \t]*$/) pend = 0
         else if (!pend && line ~ /(^|[^=!<>+*\/%&|^-])=([^=]|$)/) mode = "init"
       }
@@ -379,6 +435,7 @@ scan() {
         if (!skip_hook) rdefs[bfn] = 1
       }
 
+      if (mode == "body") note_slot(line)
       if (mode == "body" || mode == "init") scan_tokens(line)
 
       o = gsub(/\{/, "{", line); c = gsub(/\}/, "}", line)
@@ -396,6 +453,7 @@ scan() {
         for (i = 1; i <= memn[kp[2]]; i++)
           if (memv[kp[2], i] in defs) add_edge(kp[1], memv[kp[2], i])
       }
+      slot_edges()
       # The roots: a defined function whose address is taken.
       nq = 0
       for (name in addr) {
@@ -674,6 +732,14 @@ static void cb(void *d) { table.stopped(); }
 void start(void) { wpe_timer_add(cb, 0); }'
   canary hook named 'static void planted_painter(void) { e_pr_char(0, 0, 0, 0, 0); }
 void start(void) { wpe_loop_owed_set(planted_painter); }'
+  canary slot named 'static void (*planted_slot)(void);
+void planted_set(void (*fn)(void))
+{
+  planted_slot = fn;
+}
+static void planted_painter(void) { e_schirm(0, 0); }
+static void cb(void *d) { planted_slot(); }
+void start(void) { planted_set(planted_painter); wpe_timer_add(cb, 0); }'
   canary door silent 'static void replay(void *d) { e_schirm(0, 0); }
 static void cb(void *d) { wpe_paint_request(replay, 0, "x"); }
 void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'

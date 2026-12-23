@@ -2552,12 +2552,6 @@ static void e_w_type_ahead_settle(void)
  e_w_settle_output();
 }
 
-/** e_w_test_window_close - A test's stand-in for the compositor's close of the toplevel: see e_u_test_window_close. */
-static void e_w_test_window_close(void)
-{
- xdg_toplevel_close(NULL, NULL);
-}
-
 /**
  * e_w_typed_take - Wayland's part of a waiting box: see e_u_typed_take.
  * @key: receives the key, or a click as a negative code.

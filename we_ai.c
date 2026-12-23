@@ -645,13 +645,7 @@ static char *ai_keep_result(struct wpe_ai_capture *c)
  char note[AI_SPILL_NOTE_ROOM], *out;
  size_t nl, at = 0;
  long spill;
- if (c->total <= WPE_AI_TOOL_OUT_MAX) {
-  out = malloc(c->all_len + 1);
-  if (!out) return NULL;
-  memcpy(out, c->all, c->all_len);
-  out[c->all_len] = '\0';
-  return out;
- }
+ if (c->total <= WPE_AI_TOOL_OUT_MAX) return wpe_fmt_dup_bytes(c->all, c->all_len);   /* a command that printed nothing has no buffer */
  if (c->all_len < AI_KEEP_HEAD || c->ring_len < AI_KEEP_TAIL) return NULL;
  spill = ai_spill_write(c->all, c->all_len);
  ai_keep_note(c, spill, note);

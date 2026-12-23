@@ -176,7 +176,18 @@ def test_h_a_window_covered_during_the_hooks_is_drawn_again(xwpe, request, tmp_p
 
 
 LEAVE_END_S = 30      # the most the editor takes to stop the hooks and end
-CLOSE_SEAM_ENV = dict(ENV, XWPE_TEST_FAULT="wait-close-queued:1")   # Wayland: the close no harness can send, asked as the box opens
+# The fifo a row holds the hooks' box's quiet second on (XWPE_UI_HOLD): the keys typed meanwhile stay queued
+# and the box takes them as kept when the row lets it open.
+QUIET_FIFO = os.path.join(os.environ.get("TMPDIR", "/var/tmp"), "xwpe-d185-hooks-%d.quiet" % os.getpid())
+
+
+def release_quiet_second():
+    """Let the held quiet second end: write to the fifo the editor watches (made here, once)."""
+    fd = os.open(QUIET_FIFO, os.O_RDWR)
+    try:
+        os.write(fd, b"x")
+    finally:
+        os.close(fd)
 
 
 def _hooks_are_stopped_and_the_editor_ended(xwpe, folder, head):
@@ -200,57 +211,46 @@ def test_h_alt_x_in_the_hooks_box_stops_them_and_leaves_under_x11(xwpe):
     _hooks_are_stopped_and_the_editor_ended(xwpe, folder, head)
 
 
-def _send_close_request(display, window):
-    """Send the window the message a window manager sends when the user clicks its close button."""
-    import ctypes
-    import ctypes.util
-
-    class Message(ctypes.Structure):
-        _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
-                    ("display", ctypes.c_void_p), ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
-                    ("format", ctypes.c_int), ("data", ctypes.c_long * 5)]
-
-    class Event(ctypes.Union):
-        _fields_ = [("client", Message), ("pad", ctypes.c_long * 24)]
-
-    name = ctypes.util.find_library("X11")
-    if not name:
-        pytest.skip("libX11 not found")
-    xlib = ctypes.CDLL(name)
-    xlib.XOpenDisplay.restype = ctypes.c_void_p
-    xlib.XOpenDisplay.argtypes = [ctypes.c_char_p]
-    xlib.XInternAtom.restype = ctypes.c_ulong
-    xlib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
-    xlib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
-    xlib.XFlush.argtypes = [ctypes.c_void_p]
-    xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
-    dpy = xlib.XOpenDisplay(display.encode())
-    assert dpy, "cannot open the display %s" % display
-    try:
-        event = Event()
-        event.client.type = 33                     # X.h: ClientMessage
-        event.client.display = dpy
-        event.client.window = window
-        event.client.message_type = xlib.XInternAtom(dpy, b"WM_PROTOCOLS", 0)
-        event.client.format = 32
-        event.client.data[0] = xlib.XInternAtom(dpy, b"WM_DELETE_WINDOW", 0)
-        xlib.XSendEvent(dpy, window, 0, 0, ctypes.byref(event))
-        xlib.XFlush(dpy)
-    finally:
-        xlib.XCloseDisplay(dpy)
-
-
 # @scenario SC-ai-wait-leave-close-x11
 @requires_gui("enable-ai")
-@pytest.mark.parametrize("xwpe", [CLOSE_SEAM_ENV], indirect=True)
-def test_h_the_close_button_in_the_hooks_box_stops_them_and_leaves_under_x11(xwpe):
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_h_the_close_button_in_the_hooks_box_stops_them_and_leaves_under_x11(window_closer, xwpe):
     """The window's close button pressed while the box says the hooks are running is a wish to leave, as Alt-X
-    is.  Under Wayland the compositor's close is asked by the editor's test seam as the box opens, because no
-    harness can send it; under X11 the window manager's message is sent here."""
-    import conftest
+    is.  The close is the window manager's message on X11 and the compositor's xdg_toplevel.close (through the
+    proxy of tests/wayland/close_proxy.py) on Wayland."""
     folder = _repo_with_hook(xwpe, HANG)
     head = _git(folder, "rev-parse", "HEAD").strip()
     _start_commit(xwpe, folder)
-    if hasattr(xwpe, "win"):
-        _send_close_request(conftest.display_name(), int(xwpe.win))
+    window_closer(xwpe)
+    _hooks_are_stopped_and_the_editor_ended(xwpe, folder, head)
+
+
+# @scenario SC-ai-wait-leave-close-before-x11
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [dict(ENV, XWPE_UI_HOLD="hooks-wait-quiet=%s" % QUIET_FIFO, XWPE_UI_TRACE=TRACE + ".ui")], indirect=True)
+def test_h_a_close_that_comes_as_the_box_opens_stops_the_hooks_under_x11(window_closer, xwpe):
+    """The close arrives after the Enter of the commit message and before the box is painted (the row holds the
+    box's quiet second): it is heard at the box's first turn as an Esc typed there is, not kept as typed text
+    until the hooks end."""
+    if not os.path.exists(QUIET_FIFO):
+        os.mkfifo(QUIET_FIFO)
+    folder = _repo_with_hook(xwpe, HANG)
+    head = _git(folder, "rev-parse", "HEAD").strip()
+    xwpe.key("c", delay=1.5)
+    xwpe.key("Return", delay=1.5)
+    wait_for(lambda: gui_owner.box_quiet_held_line(gui_owner.HOOKS_BOX) in _trace(folder), "the box's quiet second to be held", 60)
+    window_closer(xwpe)
+    release_quiet_second()
+    _hooks_are_stopped_and_the_editor_ended(xwpe, folder, head)
+
+
+# @scenario SC-ai-wait-leave-modern-x11
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [dict(ENV, XWPE_KEYS="modern")], indirect=True)
+def test_h_ctrl_q_in_the_hooks_box_of_the_modern_style_leaves_under_x11(xwpe):
+    """The modern style's Quit is Ctrl-Q: the box asks the key table which key is Quit, so it hears it."""
+    folder = _repo_with_hook(xwpe, HANG)
+    head = _git(folder, "rev-parse", "HEAD").strip()
+    _start_commit(xwpe, folder)
+    xwpe.key("ctrl+q", delay=1.0)
     _hooks_are_stopped_and_the_editor_ended(xwpe, folder, head)

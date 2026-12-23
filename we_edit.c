@@ -1555,6 +1555,18 @@ static int e_fold_box_key(int c)
 }
 
 /**
+ * e_paint_is_quit_key - Is @c the key the style's table binds to Quit (Alt-X, Ctrl-Q)?
+ *
+ * What the user gets: a waiting box hears the Quit of the style they use.
+ */
+static int e_paint_is_quit_key(int c)
+{
+ if (WpeEditor == NULL)
+  return(c == WPE_RESULT_QUIT);
+ return(wpe_binding_action(c, wpe_binding_style(WpeEditor->edopt), WPE_CTX_WINDOW) == WPE_ACT_QUIT);
+}
+
+/**
  * e_key_paste_back - Tell the console what the readers of the paste flag see.
  * @state: WPE_PASTE_BACK_*.
  * Return: WPE_PASTE_END when a kept paste's end was asked for as a key, else 0.
@@ -2321,7 +2333,7 @@ void e_paint_desk_ready(void)
   e_paint_paste_back, e_paint_say_keys_lost, e_fold_box_key,
   e_paint_show_notice, e_paint_top_window, e_paint_layout_serial,
   e_paint_typed_look, e_paint_key_to_window, e_paint_wait_input,
-  e_paint_key_hold
+  e_paint_key_hold, e_paint_is_quit_key
  };
 
  wpe_paint_desk_set(&desk);

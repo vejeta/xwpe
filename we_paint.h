@@ -176,6 +176,9 @@ typedef struct
     the held key has the same number, a new press a new one.  NULL on the
     terminal, which gives no release; there a held key is told by its series. */
  unsigned long (*key_hold)(int key);
+ /* Is this key, as a box reads it, the key the style's table binds to Quit?  A
+    waiting box takes it for the wish to leave (NULL: no key is). */
+ int  (*is_quit_key)(int key);
 } WpePaintDesk;
 /* What key_hold answers for a display that follows no release (the terminal):
    the owner then tells a held key by its series. */

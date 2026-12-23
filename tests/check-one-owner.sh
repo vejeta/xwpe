@@ -1168,7 +1168,6 @@ graphical e_u_take_resize read by the screen owner's loops; the terminal's decod
 console e_u_s_sys_ini read under !WpeIsXwin (we_fl_unix.c) and from e_system (we_prog.c)
 console e_u_s_sys_end read under !WpeIsXwin (we_fl_unix.c) and from e_system (we_prog.c)
 none e_paste_end_hook not a display slot: the hook the paste owner sets
-wayland e_u_test_window_close a test's stand-in for the compositor's close, which no harness can send; X11 is closed by a real client message
 EOF
 fill_check() {   # source file, slot
   if [ -f "$SRCDIR/$1" ]; then
@@ -1188,7 +1187,6 @@ while read -r kind slot reason; do
   case $kind in
     graphical) for display in we_xterm.c we_wayland.c; do fill_check $display $slot; done ;;
     console) fill_check we_term.c $slot ;;
-    wayland) fill_check we_wayland.c $slot ;;
   esac
 done < "$WORK/fillexcept"
 : > "$WORK/declared"

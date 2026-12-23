@@ -160,19 +160,35 @@ void wpe_ai_wait_scope_enter(WpeAiWaitScope *s, const WpeAiWaitWords *words, int
 static void ai_wait_box_close_owned(void);
 
 static int ai_wait_leave_asked;   /* the user typed Alt-X or closed the window while a box was up: the quit is owed when the last level ends */
+static int ai_wait_leave_queued;  /* the quit is on the paint owner's turn already */
+
+/**
+ * ai_wait_leave_run - At the paint owner's turn: the user's wish to leave, put to the quit's own question.
+ */
+static void ai_wait_leave_run(void *data)
+{
+ (void)data;
+ ai_wait_leave_asked = 0;
+ ai_wait_leave_queued = 0;
+ wpe_ai_trace("wait leave asked");
+ e_quit(WpeEditor->f[WpeEditor->mxedt]);
+}
 
 /**
  * ai_wait_leave_deliver - The last level of waits is over: put the user's wish to leave to the quit's own question.
  *
  * What the user gets: the quit asks what it always asks (unsaved files, the review).  No leaves the editor open
- * with the work stopped.
+ * with the work stopped.  The question reads keys, so the paint owner's key gate decides: it runs at once when
+ * the wait was reached from the user's own key, and at the key loop's next turn when a callback is on the stack
+ * (the end of a command), so it never opens a dialog under a callback.
  */
 static void ai_wait_leave_deliver(void)
 {
  if (!ai_wait_leave_asked || ai_level_top || ai_wait_top) return;
- ai_wait_leave_asked = 0;
- wpe_ai_trace("wait leave asked");
- e_quit(WpeEditor->f[WpeEditor->mxedt]);
+ if (ai_wait_leave_queued) return;
+ if (wpe_paint_key_work(ai_wait_leave_run, NULL, "leave wish") == WPE_KEY_WORK_RAN) return;
+ if (wpe_paint_at_every_turn(ai_wait_leave_run, NULL, "leave wish") == WPE_PAINT_REFUSED) return;
+ ai_wait_leave_queued = 1;
 }
 
 int wpe_ai_wait_scope_leave(WpeAiWaitScope *s)
@@ -329,8 +345,6 @@ static void ai_wait_open(WpeAiWaitScope *owner)
  ai_wait_laid_cols = MAXSCOL;
  ai_wait_laid_rows = MAXSLNS;
  wpe_paint_keys_hold(w->hold);
- if ((owner->flags & WPE_AI_WAIT_VOICE_NOW) && e_u_test_window_close && wpe_test_fault_count(WPE_TEST_FAULT_WAIT_CLOSE_QUEUED) != 0)
-  (*e_u_test_window_close)();   /* the test seam wait-close-queued: the close the harness cannot send, asked now that the box holds the keys */
  wpe_ai_trace("%s wait open after=%ld", w->trace, ai_wait_now_ms() - owner->start_ms);   /* a key sent after this line is the box's; after= is the ms since the level began */
 }
 

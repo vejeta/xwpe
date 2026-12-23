@@ -100,6 +100,13 @@ int wpe_fmt_vshown(char *out, size_t n, const char *fmt, va_list ap);
 char *wpe_fmt_dup(const char *fmt, ...) WPE_FMT_PRINTF(1, 2);
 char *wpe_fmt_vdup(const char *fmt, va_list ap);
 
+/**
+ * wpe_fmt_dup_bytes - The first @len bytes of @bytes, closed with a NUL, in memory of its own (free it).
+ * @bytes: may be NULL when @len is 0 (a command that printed nothing has no buffer).
+ * Return: the copy, or NULL when memory was refused.
+ */
+char *wpe_fmt_dup_bytes(const char *bytes, size_t len);
+
 /* The array faces: the size is the array's own, and a pointer given where an
    array was meant does not compile. */
 #define WPE_FMT_WHOLE(arr, ...) \

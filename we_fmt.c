@@ -179,6 +179,18 @@ char *wpe_fmt_vdup(const char *fmt, va_list ap)
  return(text);
 }
 
+char *wpe_fmt_dup_bytes(const char *bytes, size_t len)
+{
+ char *text = malloc(len + 1);
+
+ if (!text)
+  return(NULL);
+ if (len > 0)
+  memcpy(text, bytes, len);
+ text[len] = '\0';
+ return(text);
+}
+
 char *wpe_fmt_dup(const char *fmt, ...)
 {
  va_list ap;
