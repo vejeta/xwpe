@@ -11,6 +11,8 @@
 #include <ctype.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <errno.h>
+#include "testdir.h"
 
 static int tests_run = 0;
 static int tests_passed = 0;
@@ -21,7 +23,10 @@ static int tests_passed = 0;
     else { printf("  FAIL: %s (got %d, expected %d)\n", msg, got, expect); } \
 } while (0)
 
-#define TDIR "/tmp/xwpe_chktest"
+/* The fixtures live in a folder of the test's own working folder, which the user running the test owns.  A
+   fixed name under /tmp belonged to whoever ran the test first: a folder of another user made every
+   later run fail to open its files, and the missing file was written to as NULL. */
+#define TDIR "xwpe_chktest.d"
 
 static char *e_chk_skip_block_comment(char *p, char *buf, FILE *fp)
 {
@@ -142,13 +147,24 @@ static int e_check_header_test(char *file, M_TIME otime, int sw)
 static void write_file(const char *path, const char *content)
 {
  FILE *f = fopen(path, "w");
+
+ if (f == NULL)
+ {
+  printf("  FAIL: cannot write %s: %s\n", path, strerror(errno));
+  exit(1);
+ }
  fputs(content, f);
  fclose(f);
 }
 
 static void setup_fixtures(void)
 {
- mkdir(TDIR, 0755);
+ (void)test_dir_remove_tree(TDIR);
+ if (mkdir(TDIR, 0755) != 0)
+ {
+  printf("  FAIL: cannot make %s: %s\n", TDIR, strerror(errno));
+  exit(1);
+ }
  write_file(TDIR "/real.h", "int x;\n");
  write_file(TDIR "/fake.h", "int fake;\n");
  write_file(TDIR "/guarded.h",
@@ -281,5 +297,6 @@ int main(void)
  test_no_includes();
 
  printf("\n%d/%d tests passed\n", tests_passed, tests_run);
+ (void)test_dir_remove_tree(TDIR);
  return tests_passed == tests_run ? 0 : 1;
 }
