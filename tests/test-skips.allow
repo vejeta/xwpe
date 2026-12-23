@@ -1,0 +1,4 @@
+# NAME reason
+# An environment variable that a skip condition reads and that nothing in the tree sets, on purpose: the user's
+# own shell sets it.  Each is an opt-in run by hand; tests/check-test-skips.sh names any other.
+XWPE_TEST_LONG an opt-in run of about 95 seconds (test_three_hundred_turns_keep_every_line): XWPE_TEST_LONG=1 WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest tests/test_ai_chat_pane_contracts.py

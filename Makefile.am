@@ -2224,6 +2224,12 @@ TESTS += tests/check-test-threads.sh
 # that is not in tests/test-real-tools.allow.
 TESTS += tests/check-test-real-tools.sh
 
+# A row that skips for an environment variable has a way to run: a variable
+# read in a skip condition is set by a script, a Makefile, a workflow or a
+# test, or it is listed in tests/test-skips.allow with the reason.
+# tests/check-test-skips.sh plants a skip on an unset variable first.
+TESTS += tests/check-test-skips.sh
+
 # One owner of what the host gives a row: tests/host_tools.py.  A probe
 # program a row runs cannot die of a refusal (every call that can raise
 # OSError sits inside its guard), and a workflow asks the owner for the facts
@@ -2829,6 +2835,7 @@ EXTRA_DIST = \
   tests/test_optval.c \
   tests/test_optline.c \
   tests/test_optline.py \
+  tests/test_settings_rows_runner.py \
   tests/test_settings_save.py \
   tests/test_settings_files.py \
   tests/test_settings_project.py \
@@ -2962,6 +2969,9 @@ EXTRA_DIST = \
   tests/test-threads.allow \
   tests/check-test-real-tools.sh \
   tests/check_test_real_tools.py \
+  tests/check-test-skips.sh \
+  tests/check_test_skips.py \
+  tests/test-skips.allow \
   tests/check-host-assumptions.sh \
   tests/check_host_assumptions.py \
   tests/host-assumptions.allow \
