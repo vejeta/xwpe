@@ -59,10 +59,22 @@ char **e_bsp_connection_argv(const char *workdir, char *file, size_t filesz);
 void e_bsp_free_argv(char **argv);
 #define E_BSP_NOT_APPROVED "the build server's command was not approved"
 
+/* How long a build server may say nothing before the waiting line says why it
+ * may be waiting (the hint), and before the editor acts (the act): the Scala
+ * debug start counts both from the last word, for the debug launch and for
+ * the adapter's connect.  The hint is the shorter. */
+long e_bsp_silence_hint_ms(void);
+long e_bsp_silence_act_ms(void);
+
 e_bsp_session *e_bsp_start_async(const char *workdir, const E_D_REQ_IO *io,
                                  e_bsp_started_fn done, void *ctx,
                                  char *errbuf, size_t errsz);
 int  e_bsp_fd(const e_bsp_session *b);
+/* The launcher's error stream: watch it too, and call e_bsp_drain_said when it
+ * is readable, so a launcher that says a great deal never blocks on its own
+ * write.  -1 when there is none. */
+int  e_bsp_said_fd(const e_bsp_session *b);
+void e_bsp_drain_said(e_bsp_session *b);
 /* Read what the build server has sent, without waiting; returns 0 once its
  * output has ended. */
 int  e_bsp_read_now(e_bsp_session *b);

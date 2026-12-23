@@ -38,6 +38,21 @@ Bugs fixed in 1.6.x:
   of a wrapped line with a breakpoint on the line below, a Return at a wrap, a
   breakpoint set, then Ctrl-U.  The breakpoint now leaves with the change and
   comes back with Ctrl-U.
+* A Scala debug start waited in silence, for minutes, when another session
+  held the shared build server and it never answered.  The silence is counted
+  from the server's last word, for every request including the first compile:
+  a server that keeps reporting is never cut.  After 20 seconds of silence the
+  waiting line says why it may be slow and goes on; after 90 seconds the debug
+  launch is asked once more on a fresh launcher, with a line in Messages, and
+  a second silence (or a silent compile, or an adapter that stops answering
+  after it connected) ends the start saying that another session may be using
+  the build server.
+* A launcher that wrote more than a pipe holds on its error stream, or that
+  was gone before the first request could be written, failed the start; both
+  are now read as an early end: its words are kept and it is started once more.
+* An error box wider than the screen ran over both its borders and was cut at
+  both ends; its line is now cut at its end with "...", so the sentence at its
+  start is read, and the Scala start puts the whole text in Messages.
 * A Scala debug start whose launcher (scala-cli) ended before its first answer
   failed at once.  The editor now starts it once more by itself and says so in
   Messages; a second end is the failure, and the box gives the launcher's own

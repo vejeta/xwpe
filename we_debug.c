@@ -11563,6 +11563,9 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
 #define E_D_BSP_NAME           "the build server"
 #define E_D_BSP_WAIT_FMT \
  " waiting for %s to answer `%s` ... %lds  (Esc cancels)"
+/* What the waiting line says after the hint's silence. */
+#define E_D_BSP_BUSY_FMT \
+ " the Scala debug server does not answer yet; another session may be using the build server ... %lds  (Esc cancels)"
 #define E_D_BSP_NO_TIMER       (-1)
 #define E_D_BSP_NO_FD          (-1)
 #define E_D_BSP_ERR_MAX        256
@@ -11657,9 +11660,10 @@ static struct
  int ready;                  /* the endpoint waits for the command again */
  int waiting_painted;        /* the waiting line is on the status row    */
  e_d_wait_line kept;         /* a waiting line asked for under a box     */
+ int said_fd;                /* the launcher's error stream, watched too */
 } e_d_bsp = { NULL, { 0 }, { E_D_BSP_NO_TIMER, E_D_BSP_NO_TIMER,
                              E_D_BSP_NO_TIMER }, E_D_BSP_NO_FD, 0, 0, 0, 0,
-              { 0 } };
+              { 0 }, E_D_BSP_NO_FD };
 
 /** e_d_bsp_window - The window the status row is drawn for. */
 static FENSTER *e_d_bsp_window(void)
@@ -11677,7 +11681,8 @@ static void e_d_bsp_message(const char *msg, void *io)
  char line[E_D_BSP_ERR_MAX];
 
  (void)io;
- snprintf(line, sizeof line, "%s", msg);
+ WPE_FMT_SHOWN(line, "%s", msg);
+ wpe_ui_trace("start said %s", line);
  e_d_p_message(line, e_d_bsp_window(), 1);
 }
 
@@ -11696,6 +11701,24 @@ static void e_d_bsp_waiting(const char *cmd, long secs, void *io)
  if (e_d_wait_line_keep(&e_d_bsp.kept, cmd, secs, e_d_bsp_waiting_show_kept))
   return;                  /* a box or a command has the screen */
  snprintf(line, sizeof line, E_D_BSP_WAIT_FMT, E_D_BSP_NAME, cmd, secs);
+ e_status_say(e_d_bsp_window(), line);
+ e_d_bsp.waiting_painted = 1;
+}
+
+/**
+ * e_d_bsp_waiting_busy - The same waiting line, once the build server has
+ * said nothing for a while: it tells why the answer may be slow and goes on
+ * waiting; the editor acts only later, when the owner says so.
+ * @cmd, @secs: what is waited for and since when; @io: unused.
+ */
+static void e_d_bsp_waiting_busy(const char *cmd, long secs, void *io)
+{
+ char line[E_D_BSP_ERR_MAX + E_D_REQ_CMD_MAX];
+
+ (void)io;
+ if (e_d_wait_line_keep(&e_d_bsp.kept, cmd, secs, e_d_bsp_waiting_show_kept))
+  return;
+ WPE_FMT_SHOWN(line, E_D_BSP_BUSY_FMT, secs);
  e_status_say(e_d_bsp_window(), line);
  e_d_bsp.waiting_painted = 1;
 }
@@ -11756,6 +11779,8 @@ static void e_d_bsp_disarm(int which)
 
 static void e_d_bsp_after(void);   /* (below) */
 
+static void e_d_bsp_follow_launcher(void);   /* (below) */
+
 /**
  * e_d_bsp_on_timer - A timer the start asked for has gone off.
  * @data: which one (E_D_TIMER_*).
@@ -11768,6 +11793,7 @@ static void e_d_bsp_on_timer(void *data)
  if (!e_d_bsp.b)
   return;
  e_bsp_request_timer(e_d_bsp.b, which);
+ e_d_bsp_follow_launcher();
  e_d_bsp_after();
 }
 
@@ -11787,30 +11813,60 @@ static void e_d_bsp_arm_timer(int which, long ms, void *io)
   e_d_bsp.timer[which] = E_D_BSP_NO_TIMER;
 }
 
+static void e_d_bsp_on_readable(int fd, void *data);   /* (below) */
+
+/**
+ * e_d_bsp_on_said - The launcher wrote on its error stream: empty it, so a
+ * launcher that reports more than the pipe holds never stops on its write.
+ */
+static void e_d_bsp_on_said(int fd, void *data)
+{
+ (void)fd;
+ (void)data;
+ e_bsp_drain_said(e_d_bsp.b);
+}
+
+/**
+ * e_d_bsp_watch_launcher - Make the loop read the launcher that runs now: its
+ * answers and its error stream.  The owner starts a second launcher when the
+ * first ended before it answered or never answered the debug launch, and its
+ * descriptors are others, so every place the owner may have done it calls
+ * this (the loop's reads, its timers).
+ * Return: 0, or -1 when the loop has no room for the answers.
+ */
+static int e_d_bsp_watch_launcher(void)
+{
+ int fd = e_bsp_fd(e_d_bsp.b), said = e_bsp_said_fd(e_d_bsp.b);
+
+ if (fd < 0 || (fd == e_d_bsp.fd && said == e_d_bsp.said_fd))
+  return(0);
+ if (e_d_bsp.fd != E_D_BSP_NO_FD)
+  wpe_fd_del(e_d_bsp.fd);
+ if (e_d_bsp.said_fd != E_D_BSP_NO_FD)
+  wpe_fd_del(e_d_bsp.said_fd);
+ e_d_bsp.fd = e_d_bsp.said_fd = E_D_BSP_NO_FD;
+ if (e_fd_watch(fd, POLLIN, e_d_bsp_on_readable, NULL,
+                "the build server's answers") != 0)
+  return(-1);
+ e_d_bsp.fd = fd;
+ if (said >= 0 &&
+     e_fd_watch(said, POLLIN, e_d_bsp_on_said, NULL,
+                "the build server launcher's words") == 0)
+  e_d_bsp.said_fd = said;
+ return(0);
+}
+
+/** e_d_bsp_follow_launcher - After the owner may have changed launcher. */
+static void e_d_bsp_follow_launcher(void)
+{
+ if (e_d_bsp.fd != E_D_BSP_NO_FD)
+  (void)e_d_bsp_watch_launcher();
+}
+
 /**
  * e_d_bsp_on_readable - The build server wrote: its answer sends the next
  * request, or ends the start.
  */
-/**
- * e_d_bsp_follow_launcher - The loop reads the launcher that runs now: the
- * owner starts a second one when the first ended before it answered, and
- * its output is another descriptor.
- */
-static void e_d_bsp_on_readable(int fd, void *data);   /* (below) */
-
-static void e_d_bsp_follow_launcher(void)
-{
- int fd = e_bsp_fd(e_d_bsp.b);
-
- if (fd < 0 || fd == e_d_bsp.fd || e_d_bsp.fd == E_D_BSP_NO_FD)
-  return;
- wpe_fd_del(e_d_bsp.fd);
- e_d_bsp.fd = E_D_BSP_NO_FD;
- if (e_fd_watch(fd, POLLIN, e_d_bsp_on_readable, NULL,
-                "the build server's answers") == 0)
-  e_d_bsp.fd = fd;
-}
-
 static void e_d_bsp_on_readable(int fd, void *data)
 {
  (void)fd;
@@ -11832,7 +11888,9 @@ static void e_d_bsp_unwatch(void)
 
  if (e_d_bsp.fd != E_D_BSP_NO_FD)
   wpe_fd_del(e_d_bsp.fd);
- e_d_bsp.fd = E_D_BSP_NO_FD;
+ if (e_d_bsp.said_fd != E_D_BSP_NO_FD)
+  wpe_fd_del(e_d_bsp.said_fd);
+ e_d_bsp.fd = e_d_bsp.said_fd = E_D_BSP_NO_FD;
  for (i = 0; i < E_D_TIMERS; i++)
   e_d_bsp_disarm(i);
 }
@@ -11877,6 +11935,10 @@ static void e_d_bsp_fail(void)
  snprintf(err, sizeof err, "%s", (why && *why) ? why : E_D_BSP_FAILED_LINE);
  e_d_bsp_drop();
  e_d_resume_drop();
+ wpe_ui_trace("start said %s", err);
+ /* The box keeps the start of a line that is wider than the screen, and the
+    whole of it stays in Messages, where it can be read at length. */
+ e_d_p_message(err, e_d_bsp_window(), 1);
  e_error(err, 0, e_d_bsp_window()->fb);
 }
 
@@ -12145,6 +12207,7 @@ static int e_d_bsp_begin(FENSTER *f, const char *dir)
  e_d_bsp.io.waiting = e_d_bsp_waiting;
  e_d_bsp.io.notice = e_d_bsp_notice;
  e_d_bsp.io.message = e_d_bsp_message;
+ e_d_bsp.io.waiting_busy = e_d_bsp_waiting_busy;
  e_d_bsp.io.name = E_D_BSP_NAME;
  for (i = 0; i < E_D_TIMERS; i++)
   e_d_bsp.timer[i] = E_D_BSP_NO_TIMER;
@@ -12158,15 +12221,13 @@ static int e_d_bsp_begin(FENSTER *f, const char *dir)
   e_error(err[0] ? err : E_D_BSP_FAILED_LINE, 0, f->fb);
   return(-1);
  }
- fd = e_bsp_fd(e_d_bsp.b);
- if (e_fd_watch(fd, POLLIN, e_d_bsp_on_readable, NULL,
-                "the build server's answers") != 0)
+ e_d_bsp.fd = e_d_bsp.said_fd = E_D_BSP_NO_FD;
+ if (e_d_bsp_watch_launcher() != 0)
  {
   e_d_bsp_drop();
   e_d_resume_drop();
   return(-1);
  }
- e_d_bsp.fd = fd;
  e_d_p_message(E_D_BSP_LINE, f, 1);
  return(E_D_BUILDING);
 }
@@ -13067,6 +13128,9 @@ static int e_d_scala_setup_first(FENSTER *f, const char *dir)
 #define E_D_START_NO_PORT   4   /* jdb named no port to listen on */
 #define E_D_START_VM_GONE   5   /* the Java VM ended before it reached jdb */
 #define E_D_START_OTHER_PROMPT 6 /* the banner ended at another prompt of the debugger's */
+#define E_D_START_BUSY      7   /* a Scala adapter said nothing for too long */
+#define E_D_START_SCALA_SILENT_LINE \
+ "The Scala debug server does not answer; another session may be using the build server."
 /* Heartbeats the banner must stand still at such a prompt before it is one:
    two of them are the start's grain of E_D_REQ_PROMPT_MS. */
 #define E_D_START_PROMPT_TICKS 2
@@ -13094,6 +13158,7 @@ static struct {
  const char *prompt_name;  /* the other prompt the banner stopped at, or NULL  */
  int prompt_len;    /* the bytes held when the heartbeat last saw one       */
  int prompt_ticks;  /* heartbeats those bytes stood unchanged               */
+ time_t last_word;  /* when a Scala adapter last said anything              */
 } e_d_start = { 0, E_D_START_WAITING, 0, E_D_START_TIMEOUT, 0,
                 WPE_TIMER_NONE, E_D_START_NO_FD, 0, E_D_START_NO_FD, 0, NULL };
 
@@ -13361,6 +13426,18 @@ static int e_d_start_adapter_alive(void)
 }
 
 /**
+ * e_d_start_scala_silence_ms - How long the adapter the build server hosts
+ * has said nothing since it answered initialize.
+ * Return: the milliseconds, or 0 when the adapter is not a Scala one.
+ */
+static long e_d_start_scala_silence_ms(void)
+{
+ if (!g_bsp || !e_d_start.last_word)
+  return(0);
+ return((long)(time(NULL) - e_d_start.last_word) * WPE_TIMER_MS_PER_S);
+}
+
+/**
  * e_d_start_wait_text - The waiting line's text.
  * @line: where it goes; @n: its size; @secs: the seconds so far.
  *
@@ -13372,8 +13449,11 @@ static void e_d_start_wait_text(char *line, size_t n, long secs)
 {
  if (e_d_start_adapter_alive())
  {
-  snprintf(line, n, E_D_START_PHASE_FMT, e_d_start_label(),
-           e_dap_start_waits_for(g_dap), secs);
+  if (e_d_start_scala_silence_ms() >= e_bsp_silence_hint_ms())
+   wpe_fmt_shown(line, n, E_D_BSP_BUSY_FMT, secs);
+  else
+   snprintf(line, n, E_D_START_PHASE_FMT, e_d_start_label(),
+            e_dap_start_waits_for(g_dap), secs);
   return;
  }
  if (e_d_jdb_vm.launched)
@@ -13512,6 +13592,13 @@ static void e_d_start_say_end(int why, const char *label, int timeout, FENSTER *
   snprintf(line, sizeof line, E_D_START_NO_PORT_FMT, label);
  else if (why == E_D_START_VM_GONE)
   e_d_jdb_vm_gone_line(line, sizeof line, label);
+ else if (why == E_D_START_BUSY)
+ {
+  WPE_FMT_SHOWN(line, "%s", E_D_START_SCALA_SILENT_LINE);
+  wpe_ui_trace("start said %s", line);
+  e_error(line, 0, f->fb);
+  return;
+ }
  else if (why == E_D_START_OTHER_PROMPT)
  {
   snprintf(line, sizeof line, E_D_REQ_START_PROMPT_FMT, label,
@@ -13712,7 +13799,13 @@ static void e_d_start_check_deadline(void)
  if (e_d_start.ending != E_D_START_WAITING)
   return;
  if (e_d_start_adapter_alive())
+ {
+  /* dlv may build for as long as it needs; an adapter the build server
+     hosted has its program built already, so its silence is counted. */
+  if (e_d_start_scala_silence_ms() >= e_bsp_silence_act_ms())
+   e_d_start_stop(E_D_START_BUSY);
   return;
+ }
  if (time(NULL) - e_d_start.start >= e_d_start.timeout)
   e_d_start_stop(E_D_START_TIMED_OUT);
 }
@@ -14382,6 +14475,7 @@ static void e_d_start_begin(FENSTER *f, int dap)
  wpe_wait_begin(&e_d_start_wait);
  e_d_start.timeout = e_d_start_timeout();
  e_d_start.start = time(NULL);
+ e_d_start.last_word = e_d_start.start;
  e_d_start.cn = f->ed;
 }
 
@@ -14493,6 +14587,7 @@ static void e_d_dap_start_on_readable(int fd, void *data)
  (void)data;
  if (!e_d_start.active || e_d_start.ending != E_D_START_WAITING || !g_dap)
   return;
+ e_d_start.last_word = time(NULL);
  st = e_dap_start_pump(g_dap);
  if (st == E_DAP_START_FAILED)
  {
@@ -14520,6 +14615,7 @@ static void e_d_dap_start_on_program_output(int fd, void *data)
  (void)data;
  if (!e_d_start.active || !g_dap)
   return;
+ e_d_start.last_word = time(NULL);
  e_dap_drain_output(g_dap);
  if (e_dap_output_fd(g_dap) != fd)
  {

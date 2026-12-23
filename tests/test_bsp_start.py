@@ -19,6 +19,9 @@ import stat
 import sys
 import time
 
+import pytest
+
+import gui_owner
 import procinfo
 from wpe_driver import WpeSession, WAIT_SCALE, wait_until, write_user_store
 
@@ -33,6 +36,7 @@ STUB_PID = "bsp-stub.pid"
 STUB_LOG = "bsp-stub.log"
 STUB_RELEASE = "bsp-stub.release"
 STUB_STARTS = "bsp-stub.starts"
+LAUNCH_S = 2          # seconds the editor waits for the debug launch (scaled)
 RELEASE_LINE = b"go\n"
 # The status row keeps the end of a line too long for it, so the check is on
 # the part that names the server and the request.
@@ -66,10 +70,16 @@ if count <= %(ends)d:
     sys.stderr.write(%(words)r + "\n")
     sys.stderr.flush()
     sys.exit(1)
+if %(noise)d:                  # more than the error pipe holds, before any answer
+    sys.stderr.write("e" * (%(noise)d * 1024))
+    sys.stderr.flush()
 with open(os.path.join(here, %(pid)r), "w") as fh:
     fh.write(str(os.getpid()))
 release_path = os.path.join(here, %(release)r)
-os.mkfifo(release_path)
+try:
+    os.mkfifo(release_path)
+except FileExistsError:
+    pass
 release = os.open(release_path, os.O_RDWR | os.O_NONBLOCK)
 
 # Messages are split from raw reads, so select() never waits while one sits
@@ -93,11 +103,116 @@ def messages():
         out.append(json.loads(rest[:length]))
         pending = rest[length:]
 
+TARGET = {"uri": "file:///stub/t"}
+RESULTS = {
+    "build/initialize": {"displayName": "stub", "version": "1",
+                         "bspVersion": "2.1.1", "capabilities": {}},
+    "workspace/buildTargets": {"targets": [{"id": TARGET, "tags": [],
+                                            "languageIds": ["scala"]}]},
+    "buildTarget/compile": {"statusCode": 1},
+    "buildTarget/scalaMainClasses": {"items": [{"target": TARGET, "classes": [
+        {"class": "P", "arguments": [], "jvmOptions": []}]}]},
+    "debugSession/start": {"uri": "tcp://127.0.0.1:1"},
+}
+
+def dap_server():
+    """A debug adapter that answers initialize and then says nothing more:
+    the editor connects to the port debugSession/start names."""
+    import socket
+    import threading
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+
+    def run():
+        conn, _ = srv.accept()
+        buf = b""
+        while True:
+            data = conn.recv(65536)
+            if not data:
+                return
+            buf += data
+            while True:
+                head, sep, rest = buf.partition(b"\r\n\r\n")
+                if not sep:
+                    break
+                length = 0
+                for line in head.split(b"\r\n"):
+                    if line.lower().startswith(b"content-length:"):
+                        length = int(line.split(b":")[1])
+                if len(rest) < length:
+                    break
+                req = json.loads(rest[:length])
+                buf = rest[length:]
+                note("DAP " + str(req.get("command")))
+                if req.get("command") == "initialize":
+                    body = json.dumps({"seq": 1, "type": "response",
+                                       "request_seq": req["seq"],
+                                       "success": True,
+                                       "command": "initialize",
+                                       "body": {}}).encode()
+                    conn.sendall(b"Content-Length: " + str(len(body)).encode()
+                                 + b"\r\n\r\n" + body)
+
+    threading.Thread(target=run, daemon=True).start()
+    return srv.getsockname()[1]
+
+owed = {"msg": None, "left": 0, "chatter": False}
+
+def say_word():
+    word = json.dumps({"jsonrpc": "2.0", "method": "build/logMessage",
+                       "params": {"type": 3, "message": "busy"}}).encode()
+    out.write(b"Content-Length: " + str(len(word)).encode()
+              + b"\r\n\r\n" + word)
+    out.flush()
+
+def answer(msg):
+    result = RESULTS.get(msg.get("method"), {})
+    if msg.get("method") == "debugSession/start" and %(dap)d:
+        result = {"uri": "tcp://127.0.0.1:" + str(dap_server())}
+    body = json.dumps({"jsonrpc": "2.0", "id": msg["id"],
+                       "result": result}).encode()
+    out.write(b"Content-Length: " + str(len(body)).encode()
+              + b"\r\n\r\n" + body)
+    out.flush()
+
+def reply(msg):
+    """Answer a request as a build server does, but the debug launch only
+    from start number %(launch_from)d on, and the compile never (mode 1) or
+    after eight words (mode 2).  A word is a log line the test asks for by a
+    write to the release pipe: the stand-in keeps no clock of its own."""
+    method = msg.get("method")
+    if method == "buildTarget/compile" and %(compile)d == 1:
+        return                                # silent for good
+    if method == "buildTarget/compile" and %(compile)d == 2:
+        owed["msg"], owed["left"] = msg, 8    # busy, then done
+        return
+    if method == "debugSession/start" and count < %(launch_from)d:
+        owed["msg"], owed["left"], owed["chatter"] = None, %(chatter)d, True
+        return                                # busy, then silent
+    answer(msg)
+
+def release_words(data):
+    """The test wrote @data to the release pipe: one word for each line."""
+    for _ in range(len(data) // len(b"go\n") or 1):
+        if not owed["left"]:
+            return
+        say_word()
+        owed["left"] -= 1
+        note("WORD")
+        if not owed["left"]:
+            if owed["msg"] is not None:
+                answer(owed["msg"])
+                owed["msg"] = None
+            if owed["chatter"]:
+                note("CHATTER END")
+
 while True:
     ready, _, _ = select.select([0, release], [], [])
     if release in ready:
-        os.read(release, 64)
+        data = os.read(release, 64)
         note("RELEASE")
+        release_words(data)
         continue
     data = os.read(0, 65536)
     if not data:
@@ -106,9 +221,23 @@ while True:
     pending += data
     for msg in messages():
         note("REQ %%s" %% msg.get("method"))
+        if %(answers)d and msg.get("id") is not None:
+            reply(msg)
 '''
 
 FAKE_SCALA_CLI = "#!/bin/sh\nexit 0\n"
+
+# A launcher that is gone at once, the first time, with its words; the second
+# time it is the stand-in build server.  No interpreter starts before it ends.
+FAKE_INSTANT = """#!/bin/sh
+if [ ! -e %(done)s ]; then
+  : > %(done)s
+  echo "START 1" >> %(log)s
+  echo '%(words)s' >&2
+  exit 1
+fi
+exec %(real)s
+"""
 
 
 def _write_executable(path, text):
@@ -145,10 +274,17 @@ def _stub_pid(tmp_path):
         return 0
 
 
-def _project(tmp_path, ends=0, words=""):
+def _project(tmp_path, ends=0, words="", answers=0, launch_from=1,
+             launch_s=0, chatter=0, dap=0, compile_mode=0, noise=0,
+             instant=False):
     """The stand-ins and the project's `.bsp` file; the editor's PATH.  The
     build server ends at once, saying @words on its error stream, its first
-    @ends starts."""
+    @ends starts.  With @answers it answers every request, the debug launch
+    only from its start number @launch_from on; before that it says a log
+    line a second for @chatter seconds after the request and then goes
+    silent.  @compile_mode 1: the compile is never answered, 2: it is
+    answered after eight seconds of log lines.  @noise: kilobytes the launcher
+    writes on its error stream before anything else."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     server = str(bindir / "fake-bsp")
@@ -157,8 +293,20 @@ def _project(tmp_path, ends=0, words=""):
                                           "log": STUB_LOG, "pid": STUB_PID,
                                           "release": STUB_RELEASE,
                                           "count": STUB_STARTS, "ends": ends,
-                                          "words": words})
+                                          "words": words, "answers": answers,
+                                          "launch_from": launch_from,
+                                          "chatter": chatter, "dap": dap,
+                                          "compile": compile_mode,
+                                          "noise": noise})
     _write_executable(str(bindir / "scala-cli"), FAKE_SCALA_CLI)
+    if instant:
+        # The launcher is gone before the editor has written its first
+        # request: a shell that says its words and ends.
+        first = str(tmp_path / "instant.done")
+        _write_executable(str(bindir / "instant-bsp"), FAKE_INSTANT % {
+            "done": first, "words": words, "log": str(tmp_path / STUB_LOG),
+            "real": server})
+        server = str(bindir / "instant-bsp")
     bsp = tmp_path / ".bsp"
     bsp.mkdir()
     with open(str(bsp / "stub.json"), "w") as fh:
@@ -175,7 +323,23 @@ def _project(tmp_path, ends=0, words=""):
     write_user_store(store, "xwpe-start-commands 2\nyes\tbsp/stub.json\t%s\t"
                      "xwpe-start 2\\nkind bsp\\ncwd %s\\nargv %s\n"
                      % (real, real, server))
-    return {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", ""))}
+    env = {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", ""))}
+    if launch_s:
+        env.update(gui_owner.product_env("XWPE_BSP_LAUNCH_S", launch_s))
+    return env
+
+
+def _say_words(w, tmp_path, n, never):
+    """Ask the stand-in for @n log lines, one a second, and require that
+    @never is not on the screen while it speaks: a server that keeps talking
+    is not silent, however long it takes."""
+    for i in range(n):
+        _release_the_stub(tmp_path)
+        assert _wait_for(w, lambda: _stub_log(tmp_path).count("WORD") > i,
+                         SAID_S), _stub_log(tmp_path)
+        w._drain(1)
+        assert never not in _screen(w), \
+            "acted while the server still spoke:\n%s" % _screen(w)
 
 
 def _release_the_stub(tmp_path):
@@ -284,3 +448,274 @@ def test_a_launcher_that_ends_twice_fails_with_its_own_words(tmp_path):
             "the box should give the launcher's words:\n%s" % _screen(w)
         assert _starts(tmp_path) == 2, _stub_log(tmp_path)
         assert w.alive(), "the editor ended"
+
+
+LONG_WORDS = "launcher says: " + "w" * 200
+ENDED = "The build server ended before it answered"
+
+
+# @scenario SC-debug-93
+def test_a_long_reason_is_cut_at_its_end_and_the_sentence_stays_whole(tmp_path):
+    """The launcher's last line is two hundred letters wide: the box shows the
+    sentence whole and the start of the reason, cut at its end with the mark,
+    and all of it is in Messages."""
+    with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                    env_extra=_project(tmp_path, ends=9,
+                                       words=LONG_WORDS)) as w:
+        w.key(CTRL_G, "r", delay=0.8)
+        assert _wait_for(w, lambda: "Error" in _screen(w), ASKED_S), \
+            "the second end should be said in a box:\n%s" % _screen(w)
+        screen = _screen(w)
+        assert ENDED + ": launcher says: www" in screen, \
+            "the sentence and the start of the reason should be read:\n%s" \
+            % screen
+        assert "..." in screen, "the cut line should end in the mark:\n%s" % screen
+        assert w.alive(), "the editor ended"
+
+
+# @scenario SC-debug-93
+def test_a_launcher_gone_before_it_is_written_to_is_started_once_more(
+        tmp_path):
+    """The launcher says its words and ends before the editor has written
+    its first request: that is an early end like the others, and the editor
+    starts it once more instead of failing with a send error."""
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=_project(tmp_path, instant=True,
+                                           words=LAUNCHER_WORDS)) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: "REQ build/initialize"
+                             in _stub_log(tmp_path), ASKED_S), \
+                "the second start should be asked its first request:\n%s" \
+                % _screen(w)
+            assert "BSP send failed" not in _screen(w), _screen(w)
+            assert _starts(tmp_path) == 2, _stub_log(tmp_path)
+    finally:
+        _end_the_stub(tmp_path)
+
+
+BUSY = "The build server does not answer; another session may be using it."
+ASKING_AGAIN = BUSY + " Asking once more."
+# Messages cuts a line at the window's width: the part of it that is seen
+ASKING_SEEN = "may be using it. Asking"
+LAUNCH_REQ = "REQ debugSession/start"
+WAITING_LAUNCH = "build server to answer `debugSession/start`"
+
+
+def _launches(tmp_path):
+    return _stub_log(tmp_path).count(LAUNCH_REQ)
+
+
+# @scenario SC-debug-93
+def test_a_build_server_that_never_answers_the_debug_launch_ends_the_start(
+        tmp_path):
+    """Another session holds the build server: the debug launch gets no
+    answer.  The wait names the request, the launch is asked once more on a
+    fresh launcher with a line in Messages, and a second silence ends the
+    start with the sentence that says another session may be using it."""
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=_project(tmp_path, answers=1,
+                                           launch_from=99,
+                                           launch_s=SLOW_LAUNCH_S)) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: WAITING_LAUNCH in _screen(w), ASKED_S), \
+                "the wait should name the debug launch:\n%s" % _screen(w)
+            assert _wait_for(w, lambda: _hint_seen(w), SAID_S), \
+                "after a silence the wait should say why it may be slow, and " \
+                "go on:\n%s" % _screen(w)
+            assert _wait_for(w, lambda: ASKING_SEEN in _screen(w), SAID_S), \
+                "Messages should say the launch is asked once more:\n%s" \
+                % _screen(w)
+            assert _wait_for(w, lambda: "Error" in _screen(w), SAID_S), \
+                "the second silence should end the start in a box:\n%s" \
+                % _screen(w)
+            assert BUSY in _screen(w), _screen(w)
+            assert _starts(tmp_path) == 2, _stub_log(tmp_path)
+            assert _launches(tmp_path) == 2, _stub_log(tmp_path)
+            assert w.alive(), "the editor ended"
+    finally:
+        _end_the_stub(tmp_path)
+
+
+# @scenario SC-debug-93
+def test_a_build_server_that_answers_the_second_launch_starts_the_session(
+        tmp_path):
+    """The first launch gets no answer, the one asked on a fresh launcher
+    does: the start goes on with no box that says the server is busy."""
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=_project(tmp_path, answers=1, launch_from=2,
+                                           launch_s=LAUNCH_S)) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: ASKING_SEEN in _screen(w), ASKED_S), \
+                "Messages should say the launch is asked once more:\n%s" \
+                % _screen(w)
+            assert _wait_for(w, lambda: _launches(tmp_path) == 2, SAID_S), \
+                _stub_log(tmp_path)
+            assert _starts(tmp_path) == 2, _stub_log(tmp_path)
+            w._drain(LAUNCH_S + 1)
+            assert _launches(tmp_path) == 2, _stub_log(tmp_path)
+            assert w.alive(), "the editor ended"
+    finally:
+        _end_the_stub(tmp_path)
+
+
+NOISE_KB = 200          # far past what a pipe holds (64 kB)
+COMPILE_WORDS = 8       # the stand-in's compile says this many lines, then answers
+
+
+# @scenario SC-debug-93
+def test_a_launcher_that_says_more_than_a_pipe_holds_still_starts(tmp_path):
+    """The launcher writes 200 kB on its error stream before its first
+    answer, as a launcher does that reports a long download.  The editor
+    empties that stream as it is written, so the launcher is never stopped
+    on its own write and the start goes on to the debug launch."""
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=_project(tmp_path, answers=1, launch_from=1,
+                                           noise=NOISE_KB)) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: LAUNCH_REQ in _stub_log(tmp_path),
+                             ASKED_S), \
+                "the start should reach the debug launch (log %r):\n%s" \
+                % (_stub_log(tmp_path), _screen(w))
+            assert _starts(tmp_path) == 1, _stub_log(tmp_path)
+            assert w.alive(), "the editor ended"
+    finally:
+        _end_the_stub(tmp_path)
+
+
+# @scenario SC-debug-93
+def test_a_compile_the_server_reports_on_is_never_cut(tmp_path):
+    """The compile takes longer than the silence the editor allows, but the
+    server says a log line each second: silence is counted from its last
+    word, so the start goes on to the debug launch."""
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=_project(tmp_path, answers=1, launch_from=1,
+                                           launch_s=LAUNCH_S + 1,
+                                           compile_mode=2)) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: "REQ buildTarget/compile"
+                             in _stub_log(tmp_path), ASKED_S), \
+                _stub_log(tmp_path)
+            _say_words(w, tmp_path, COMPILE_WORDS, BUSY)
+            assert _wait_for(w, lambda: LAUNCH_REQ in _stub_log(tmp_path),
+                             ASKED_S), \
+                "the start should reach the debug launch (log %r):\n%s" \
+                % (_stub_log(tmp_path), _screen(w))
+            assert BUSY not in _screen(w), _screen(w)
+            assert _starts(tmp_path) == 1, _stub_log(tmp_path)
+    finally:
+        _end_the_stub(tmp_path)
+
+
+# @scenario SC-debug-93
+def test_a_compile_the_server_never_answers_ends_the_start(tmp_path):
+    """A compile that gets no word at all ends the start after the silence
+    the editor allows, with the sentence that another session may be using
+    the build server; it is not asked again."""
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=_project(tmp_path, answers=1, launch_from=1,
+                                           launch_s=LAUNCH_S + 1,
+                                           compile_mode=1)) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: "Error" in _screen(w), ASKED_S), \
+                "the silence should end the start in a box:\n%s" % _screen(w)
+            assert BUSY in _screen(w), _screen(w)
+            assert _starts(tmp_path) == 1, _stub_log(tmp_path)
+    finally:
+        _end_the_stub(tmp_path)
+
+
+CHATTER_S = 6
+SLOW_LAUNCH_S = 6      # the act figure of the rows that read the hint line
+# The status row and the box cut a long line at the window's width: the part
+# of each that is seen.
+HINT_SEEN = ("another session may be using the build server ...",
+             "debug server does not answer yet")
+
+
+def _hint_seen(w):
+    """The waiting line says why it may be slow: the part of it the row it is
+    on shows (the status row keeps the end of a long line, Messages the
+    start)."""
+    return any(part in _screen(w) for part in HINT_SEEN)
+CONNECT_BUSY = "debug server does not answer; another session"
+
+
+# @scenario SC-debug-93
+def test_a_scala_adapter_that_goes_quiet_after_initialize_ends_the_start(
+        tmp_path):
+    """The build server gave the debug endpoint and the adapter answered
+    initialize, then says nothing: the waiting line says why it may be
+    slow and goes on, and after the longer silence the start ends in a box
+    with the sentence that another session may be using the build server."""
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=_project(tmp_path, answers=1, launch_from=1,
+                                           launch_s=SLOW_LAUNCH_S,
+                                           dap=1)) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: "DAP initialize" in _stub_log(tmp_path),
+                             ASKED_S), \
+                "the adapter should be asked to initialize:\n%s" % _screen(w)
+            assert _wait_for(w, lambda: _hint_seen(w), SAID_S), \
+                "the wait should say why it may be slow:\n%s" % _screen(w)
+            assert _wait_for(w, lambda: CONNECT_BUSY in _screen(w), SAID_S), \
+                "the longer silence should end the start with the sentence:" \
+                "\n%s" % _screen(w)
+            assert _starts(tmp_path) == 1, _stub_log(tmp_path)
+            assert w.alive(), "the editor ended"
+    finally:
+        _end_the_stub(tmp_path)
+
+
+# @scenario SC-debug-93
+def test_a_build_server_that_reports_progress_is_not_taken_for_silent(
+        tmp_path):
+    """The build server says a log line each second for CHATTER_S seconds
+    after the debug launch and then goes quiet: the wait is counted from its
+    last word, so the launch is asked once more no sooner than the chatter
+    lasted, though the wait is shorter than that."""
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=_project(tmp_path, answers=1, launch_from=2,
+                                           launch_s=LAUNCH_S,
+                                           chatter=CHATTER_S)) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: LAUNCH_REQ in _stub_log(tmp_path),
+                             ASKED_S), _stub_log(tmp_path)
+            _say_words(w, tmp_path, CHATTER_S, ASKING_SEEN)
+            assert _wait_for(w, lambda: ASKING_SEEN in _screen(w), ASKED_S), \
+                "the launch should be asked once more:\n%s" % _screen(w)
+            assert w.alive(), "the editor ended"
+    finally:
+        _end_the_stub(tmp_path)
+
+
+# @scenario SC-debug-93
+@pytest.mark.parametrize("second", [False, True], ids=["first", "second"])
+def test_esc_while_the_debug_launch_waits_cancels_the_start(tmp_path, second):
+    """Esc during the first wait for the debug launch, or during the wait
+    that follows the second ask, cancels the start and ends the launcher."""
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=_project(tmp_path, answers=1, launch_from=99,
+                                           launch_s=6)) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            if second:
+                assert _wait_for(w, lambda: ASKING_SEEN in _screen(w),
+                                 ASKED_S), _screen(w)
+            else:
+                assert _wait_for(w, lambda: WAITING_LAUNCH in _screen(w),
+                                 ASKED_S), _screen(w)
+            w.key(ESC, delay=0.6)
+            assert _wait_for(w, lambda: CANCELLED in _screen(w), SAID_S), \
+                "Esc should cancel the start and say so:\n%s" % _screen(w)
+            assert BUSY + "\n" not in _screen(w)
+            assert w.alive(), "the editor ended"
+    finally:
+        _end_the_stub(tmp_path)

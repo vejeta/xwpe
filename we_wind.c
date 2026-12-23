@@ -612,6 +612,8 @@ char **StringToStringArray(char *str, int *maxLen, int minWidth, int *anzahl)
    columns and E_ERROR_FRAME_ROWS rows.  It is centred as a box one column
    narrower and one row lower, as it has been drawn since 1.5.30a. */
 #define E_ERROR_MIN_TEXT     20
+#define E_ERROR_SIDE_COLS    4      /* the cells left free on each side */
+#define E_ERROR_SHOWN_CELLS_MAX 512 /* the widest a screen can be */
 #define E_ERROR_FRAME_COLS   5
 #define E_ERROR_FRAME_ROWS   7
 #define E_ERROR_CENTRE_COLS  (E_ERROR_FRAME_COLS - 1)
@@ -743,10 +745,21 @@ static int e_error_run(char *text, int sw, FARBE *f)
  WpeAsk ask = WPE_ASK("error box");
  WpeBox box;
  E_ERROR_BOX e;
- int len, i;
+ char shown[WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX)];
+ int len, i, room = MAXSCOL - E_ERROR_FRAME_COLS - E_ERROR_SIDE_COLS;
 
  fk_cursor(0);
  WpeMouseChangeShape(WpeErrorShape);
+ /* A line wider than the screen would run over both borders of the box and be
+    cut at both ends: it is cut at its end, with the mark, so its start (the
+    sentence) is read whole.  A caller that has more to say says it elsewhere. */
+ if (room > E_ERROR_SHOWN_CELLS_MAX)
+  room = E_ERROR_SHOWN_CELLS_MAX;
+ if (room >= E_ERROR_MIN_TEXT && wpe_fit_cells(text) > room)
+ {
+  (void)wpe_fit_start(shown, sizeof shown, text, room);
+  text = shown;
+ }
  if ((len = wpe_fit_cells(text)) < E_ERROR_MIN_TEXT) len = E_ERROR_MIN_TEXT;
  e.text = text;
  e.sw = sw;

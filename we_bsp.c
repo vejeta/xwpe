@@ -22,10 +22,6 @@
 #include "we_dap_proto.h"        /* e_dap_reader: shared Content-Length framing */
 #include "we_fdloop.h"           /* wpe_fd_write: the server's input, queued */
 
-/* Each request's deadline.  The first compile may pull the Scala toolchain
-   via coursier, so it is allowed to be slow; the user keeps the editor
-   meanwhile and Esc gives the start up. */
-#define BSP_TMO_BUILD  240000
 #define BSP_LAUNCHER_WHAT "the build server"   /* in the owner's lines */
 #define BSP_NO_ID      (-1)
 #define BSP_METHOD_MAX  64       /* "buildTarget/scalaMainClasses" fits */
@@ -34,12 +30,29 @@
 #define BSP_CLASS_MAX  256
 #define BSP_READ_CHUNK 4096
 #define BSP_READS_MAX    64      /* reads per call, so a flood cannot hold the loop */
-#define BSP_TIMEOUT_FMT "%s did not answer `%s` within %ld s"
 #define BSP_SAID_MAX   240       /* the end of the launcher's own words kept */
 #define BSP_ENDED_FMT  "The build server ended before it answered: %s"
 #define BSP_ENDED_BARE "The build server ended before it answered."
 #define BSP_RESTART_LINE \
  "The build server ended before it answered; starting it once more."
+/* The debug launch is quick when the build server is free: another session
+   using the same server can hold it for minutes, and a loaded machine makes
+   honest work slow.  So two moments, counted from the server's last word and
+   not from the request: after BSP_LAUNCH_HINT_MS of silence the waiting line
+   says why it may be waiting and goes on; after BSP_LAUNCH_ACT_MS the launch
+   is asked once more on a fresh launcher, and a second such silence ends the
+   start with the sentence below.  The same two moments hold for every
+   request, the first compile (which may pull a toolchain and report on it for
+   minutes) included: a server that keeps talking is never cut, and a request
+   that never gets a word is ended, not asked again.  XWPE_BSP_LAUNCH_S names
+   the second figure in seconds for a row; the first keeps its share of it. */
+#define BSP_LAUNCH_METHOD "debugSession/start"
+#define BSP_LAUNCH_HINT_MS 20000
+#define BSP_LAUNCH_ACT_MS  90000
+#define BSP_LAUNCH_ENV "XWPE_BSP_LAUNCH_S"
+#define BSP_BUSY_SENTENCE \
+ "The build server does not answer; another session may be using it."
+#define BSP_ASK_AGAIN_LINE BSP_BUSY_SENTENCE " Asking once more."
 
 struct e_bsp_session {
  WpeChild     launcher;       /* the BSP server's launcher (scala-cli bsp)  */
@@ -55,6 +68,7 @@ struct e_bsp_session {
  int          out_id;         /* its id, or BSP_NO_ID                      */
  char         out_method[BSP_METHOD_MAX];
  long         sent_ms;
+ long         word_ms;        /* when the server last said anything        */
  int          waiting_shown;
  e_d_answered_fn out_fn;
  void        *out_ctx;
@@ -77,6 +91,7 @@ struct e_bsp_session {
  WpeStartPlan *plan;          /* what started it, kept for the second start */
  int          answered;       /* the server has answered a request         */
  int          retried;        /* the launcher was started a second time    */
+ int          stalled;        /* the debug launch got no answer in time    */
  char         said[BSP_SAID_MAX]; /* the end of what its error stream said */
 };
 
@@ -254,7 +269,49 @@ static void bsp_out_fill(e_bsp_session *b, int id, const char *method,
  b->out_fn = answered;
  b->out_ctx = ctx;
  b->sent_ms = bsp_now(b);
+ b->word_ms = b->sent_ms;
  b->waiting_shown = 0;
+}
+
+/**
+ * bsp_is_launch - Is @method the debug launch?
+ */
+static int bsp_is_launch(const char *method)
+{
+ return !strcmp(method, BSP_LAUNCH_METHOD);
+}
+
+/**
+ * e_bsp_silence_act_ms - How long a build server may say nothing before the
+ * editor acts (asks again, or ends the start).
+ *
+ * BSP_LAUNCH_ENV names the seconds for a row that cannot wait ninety.
+ */
+long e_bsp_silence_act_ms(void)
+{
+ const char *env = getenv(BSP_LAUNCH_ENV);
+ long secs = env ? atol(env) : 0;
+
+ return secs > 0 ? secs * E_D_REQ_SECOND_MS : BSP_LAUNCH_ACT_MS;
+}
+
+/**
+ * e_bsp_silence_hint_ms - How long it may say nothing before the waiting
+ * line says why it may be waiting: the share of the act figure the two
+ * constants give, so a row's shorter act figure shortens this one too.
+ */
+long e_bsp_silence_hint_ms(void)
+{
+ return e_bsp_silence_act_ms() * BSP_LAUNCH_HINT_MS / BSP_LAUNCH_ACT_MS;
+}
+
+/**
+ * bsp_deadline_ms - How long the server may say nothing while a request is
+ * out before the editor acts; counted from its last word.
+ */
+static long bsp_deadline_ms(void)
+{
+ return e_bsp_silence_act_ms();
 }
 
 /**
@@ -289,7 +346,7 @@ static int bsp_req_request(void *engine, const char *cmd,
  }
  bsp_out_fill(b, id, cmd, answered, ctx);
  bsp_arm(b, E_D_TIMER_QUIET, E_D_REQ_QUIET_MS);
- bsp_arm(b, E_D_TIMER_DEADLINE, BSP_TMO_BUILD);
+ bsp_arm(b, E_D_TIMER_DEADLINE, bsp_deadline_ms());
  return E_D_SEND_OK;
 }
 
@@ -343,7 +400,17 @@ static void bsp_dispatch(e_bsp_session *b, struct json_object *m)
  struct json_object *jid = NULL;
 
  if (json_object_object_get_ex(m, "method", NULL))
+ {
+  /* A server that still reports progress (a log line, a task's progress)
+     is busy, not silent: the debug launch's silence is counted from its
+     last word, not from the request. */
+  if (b->out_id != BSP_NO_ID)
+  {
+   b->word_ms = bsp_now(b);
+   bsp_arm(b, E_D_TIMER_DEADLINE, bsp_deadline_ms());
+  }
   return;
+ }
  if (!json_object_object_get_ex(m, "id", &jid))
   return;
  if (b->out_id != BSP_NO_ID && json_object_get_int(jid) == b->out_id)
@@ -392,9 +459,12 @@ int e_bsp_read_now(e_bsp_session *b)
 static void bsp_say_waiting(e_bsp_session *b)
 {
  long secs = (bsp_now(b) - b->sent_ms) / E_D_REQ_SECOND_MS;
+ long quiet = bsp_now(b) - b->word_ms;
 
  b->waiting_shown = 1;
- if (b->rio->waiting)
+ if (quiet >= e_bsp_silence_hint_ms() && b->rio->waiting_busy)
+  b->rio->waiting_busy(b->out_method, secs, b->rio->io);
+ else if (b->rio->waiting)
   b->rio->waiting(b->out_method, secs, b->rio->io);
  bsp_arm(b, E_D_TIMER_SECOND, E_D_REQ_SECOND_MS);
 }
@@ -405,10 +475,8 @@ static void bsp_say_waiting(e_bsp_session *b)
 static void bsp_say_given_up(e_bsp_session *b)
 {
  char msg[E_D_REQ_MSG_MAX];
- const char *name = b->rio->name ? b->rio->name : BSP_LAUNCHER_WHAT;
 
- snprintf(b->err, sizeof b->err, BSP_TIMEOUT_FMT, name, b->out_method,
-          (long)(BSP_TMO_BUILD / E_D_REQ_SECOND_MS));
+ WPE_FMT_SHOWN(b->err, "%s", BSP_BUSY_SENTENCE);
  if (!b->rio->notice)
   return;
  snprintf(msg, sizeof msg, "%s", b->err);
@@ -425,7 +493,10 @@ void e_bsp_request_timer(e_bsp_session *b, int which)
   bsp_say_waiting(b);
  else if (which == E_D_TIMER_DEADLINE)
  {
-  bsp_say_given_up(b);
+  if (bsp_is_launch(b->out_method) && !b->retried)
+   b->stalled = 1;              /* asked once more, before anything is said */
+  else
+   bsp_say_given_up(b);
   bsp_out_end(b, E_D_REQ_TIMED_OUT);
  }
 }
@@ -625,7 +696,9 @@ static int bsp_spawn(e_bsp_session *b, WpeStartPlan *plan)
  memset(&io, 0, sizeof io);
  io.io = WPE_CHILD_IO_PIPES;
  io.group = WPE_CHILD_OWN_SESSION;
- io.stderr_nonblocking = 1;      /* read by bsp_drain_said, never waited on */
+ /* Its error stream is emptied by the loop (e_bsp_drain_said) whenever it is
+    written; the launcher's own end stays blocking, so a launcher that
+    reports a great deal waits for the loop and never fails on a full pipe. */
  io.signal_leader_only = 1;
  io.tty_fd = WPE_CHILD_NO_FD;
  io.side_pty_slave = WPE_CHILD_NO_FD;
@@ -675,6 +748,24 @@ static void bsp_drain_said(e_bsp_session *b)
   memcpy(b->said + len, buf, (size_t)n);
   b->said[len + (size_t)n] = '\0';
  }
+}
+
+/**
+ * e_bsp_said_fd - The launcher's error stream, which the loop watches so
+ * that it is emptied whenever the launcher writes (a launcher that reports
+ * more than the pipe holds would otherwise stop on its own write).
+ * Return: the descriptor, or -1.
+ */
+int e_bsp_said_fd(const e_bsp_session *b)
+{
+ return b ? b->said_fd : -1;
+}
+
+/** e_bsp_drain_said - Read what the launcher said, without waiting. */
+void e_bsp_drain_said(e_bsp_session *b)
+{
+ if (b)
+  bsp_drain_said(b);
 }
 
 /**
@@ -992,7 +1083,7 @@ static int bsp_restart(e_bsp_session *b);   /* (below) */
  */
 static int bsp_ended_early(const e_bsp_session *b)
 {
- return b->eof && !b->answered && !b->closing;
+ return (b->eof || b->input_lost) && !b->answered && !b->closing;
 }
 
 /**
@@ -1007,9 +1098,9 @@ static void bsp_say_ended(e_bsp_session *b)
  bsp_drain_said(b);
  bsp_said_line(b, line, sizeof line);
  if (line[0])
-  snprintf(b->err, sizeof b->err, BSP_ENDED_FMT, line);
+  WPE_FMT_SHOWN(b->err, BSP_ENDED_FMT, line);
  else
-  snprintf(b->err, sizeof b->err, "%s", BSP_ENDED_BARE);
+  WPE_FMT_SHOWN(b->err, "%s", BSP_ENDED_BARE);
 }
 
 /**
@@ -1022,6 +1113,8 @@ static void bsp_start_finished(const E_D_CHAIN_END *end, void *ctx)
  e_bsp_session *b = ctx;
  int good = end->ok && !b->failed;
 
+ if (!good && b->stalled && !b->retried && bsp_restart(b))
+  return;                       /* asked once more on a fresh launcher */
  if (!good && bsp_ended_early(b))
  {
   if (!b->retried && bsp_restart(b))
@@ -1088,11 +1181,13 @@ static int bsp_restart(e_bsp_session *b)
  b->err[0] = '\0';
  if (bsp_spawn(b, b->plan) != 0)
  {
-  snprintf(b->err, sizeof b->err, "could not start the BSP server");
+  WPE_FMT_SHOWN(b->err, "%s", "could not start the BSP server");
   return 0;
  }
  if (b->rio && b->rio->message)
-  b->rio->message(BSP_RESTART_LINE, b->rio->io);
+  b->rio->message(b->stalled ? BSP_ASK_AGAIN_LINE : BSP_RESTART_LINE,
+                  b->rio->io);
+ b->stalled = 0;
  bsp_run_chain(b);    /* a chain that ends at once has told its owner */
  return 1;
 }

@@ -259,6 +259,8 @@ typedef struct
  void (*waiting)(const char *cmd, long secs, void *io);
  void (*notice)(const char *msg, void *io);
  void (*message)(const char *msg, void *io);   /* a line for Messages */
+ void (*waiting_busy)(const char *cmd, long secs, void *io);  /* waiting, and
+                                    why the answer may be slow */
  size_t (*errors_waiting)(char *buf, size_t n, void *io);
  const char *name;           /* "gdb", for the notices */
  const char *settle_cmd;
