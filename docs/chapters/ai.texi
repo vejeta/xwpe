@@ -1696,7 +1696,12 @@ state), and @samp{--net endpoint --forward @var{port}} carries that one port of
 this machine's loopback into the command's network and nothing else (the two go
 together).  They need the sandbox's mounts and its network wrapper: on a system
 that gives neither, and for @samp{--shape cli}, a line that asks for one is
-refused with 69 and nothing runs.
+refused with 69 and nothing runs.  A swapped folder is as closed as the same
+folder at its own place: the credentials of a home, the hooks of a git folder
+and a @option{--mask} inside it are hidden or read-only at @var{dst} too, and
+a system place (@file{/usr}, @file{/proc}, @file{/dev}, @file{/run}) is neither
+a source nor a @var{dst}.  A source or a @option{--discard} file that is not
+there is refused with 66.
 
 A folder the sandbox never shows (@file{/}, or the folder above your home) is
 refused with the option, the folder and the reason, for example

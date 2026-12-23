@@ -1664,7 +1664,12 @@ project that leads out counts as outside) and judges where a path really lands:
   machine's loopback into the command's network and nothing else (a local model
   server; the two options go together). They need the sandbox's mounts and its
   network wrapper: on a system that gives neither, and for `--shape cli`, a line
-  that asks for one is refused with 69 and nothing runs. A folder the sandbox never shows (`/`, your home's parent) is
+  that asks for one is refused with 69 and nothing runs. A swapped folder is as
+  closed as the same folder at its own place: the credentials of a home, the
+  hooks of a git folder and a `--mask` inside it are hidden or read-only at DST
+  too, and a system place (`/usr`, `/proc`, `/dev`, `/run`) is neither a
+  source nor a DST. A source or a `--discard` file that is not there is
+  refused with 66. A folder the sandbox never shows (`/`, your home's parent) is
   refused with the option, the folder and the reason, for example
   `--ro lists /, which is the whole file system.` `--ro` on your home shows it
   read-only with its credential places hidden. A credential place you name

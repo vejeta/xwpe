@@ -253,6 +253,84 @@ def test_a_swapped_folder_is_shown_where_the_program_keeps_its_state(face, works
     assert not (target / "new").exists(), "the write went to the place itself"
 
 
+def git_workspace(ws):
+    """Make the lane's workspace a git folder, so its hooks are a place the sandbox keeps read-only."""
+    subprocess.run(["git", "init", "-q", str(ws)], check=True, capture_output=True)
+
+
+# @scenario SC-ai-contain-face-swap-closed
+@needs("fact:namespaces")
+def test_a_swapped_home_shows_no_credential_and_takes_no_write_there(face, workspace):
+    home = face.home
+    (home / ".ssh").mkdir()
+    (home / ".ssh" / "id_key").write_text("PRIVATE\n")
+    (home / ".netrc").write_text("machine x password PRIVATE\n")
+    target = workspace / "homecopy"
+    target.mkdir()
+    program = "cat %s/.ssh/id_key %s/.netrc; echo w > %s/.ssh/new; echo w > %s/.netrc; true" % ((target,) * 4)
+    held = face(["--workspace", str(workspace), "--swap", "%s:%s" % (home, target), "--", "/bin/sh", "-c", program])
+    assert "PRIVATE" not in held.stdout, "a credential was read through the swap: %r" % held.stdout
+    assert not (home / ".ssh" / "new").exists(), "a file was written into the credential folder through the swap"
+    assert (home / ".netrc").read_text() == "machine x password PRIVATE\n", "the credential file was changed"
+
+
+# @scenario SC-ai-contain-face-swap-closed
+@needs("fact:namespaces")
+@pytest.mark.parametrize("source,inner", [("ws/.git", "hooks"), ("ws", ".git/hooks")])
+def test_a_swapped_git_folder_takes_no_hook(face, workspace, tmp_path, source, inner):
+    git_workspace(workspace)
+    target = tmp_path / "shown"
+    target.mkdir()
+    src = tmp_path / source
+    program = "echo '#!/bin/sh' > %s/%s/pre-commit; true" % (target, inner)
+    held = face(["--workspace", str(workspace), "--swap", "%s:%s" % (src, target), "--", "/bin/sh", "-c", program])
+    assert held.returncode == 0, held.stdout + held.stderr
+    assert not (workspace / ".git" / "hooks" / "pre-commit").exists(), "a hook was written through the swap"
+
+
+# @scenario SC-ai-contain-face-swap-closed
+@needs("fact:namespaces")
+def test_a_masked_folder_stays_masked_through_a_swap_of_its_parent(face, workspace, tmp_path):
+    (workspace / "private").mkdir()
+    (workspace / "private" / "note").write_text("HIDDEN\n")
+    target = tmp_path / "shown"
+    target.mkdir()
+    held = face(["--workspace", str(workspace), "--mask", str(workspace / "private"),
+                 "--swap", "%s:%s" % (workspace, target), "--", "/bin/sh", "-c", "cat %s/private/note; true" % target])
+    assert "HIDDEN" not in held.stdout, "a masked folder was read through the swap of its parent: %r" % held.stdout
+
+
+# @scenario SC-ai-contain-face-swap-closed
+@pytest.mark.parametrize("place", ["/usr/bin", "/proc", "/dev", "/run"])
+def test_a_swap_may_not_cover_a_system_place_and_nothing_runs(face, workspace, tmp_path, place):
+    state = tmp_path / "state_dir"
+    state.mkdir()
+    ran = workspace / "ran"
+    done = face(["--workspace", str(workspace), "--swap", "%s:%s" % (state, place), "--", "/usr/bin/touch", str(ran)])
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert "--swap" in done.stderr and place in done.stderr
+    assert not ran.exists(), "the command ran with a system place covered"
+
+
+# @scenario SC-ai-contain-face-swap-closed
+@pytest.mark.parametrize("option,value", [("--swap", "{gone}:{ws}/x"), ("--discard", "{gone}")])
+def test_a_swap_source_or_discard_file_that_is_not_there_is_refused_like_a_folder(face, workspace, tmp_path, option, value):
+    ran = workspace / "ran"
+    asked = value.format(gone=tmp_path / "gone", ws=workspace)
+    done = face(["--workspace", str(workspace), option, asked, "--", "/usr/bin/touch", str(ran)])
+    assert done.returncode == EXIT_NO_PLACE, done.stdout + done.stderr
+    assert option in done.stderr and str(tmp_path / "gone") in done.stderr
+    assert not ran.exists(), "the command ran with less than the lane asked for"
+
+
+# @scenario SC-ai-contain-face-swap-closed
+@needs("fact:namespaces", "fact:open-network")
+def test_the_report_names_the_forwarded_port(face, workspace):
+    held = face(["--workspace", str(workspace), "--net", "endpoint", "--forward", "8080", "--report", "--", "/bin/true"])
+    assert held.returncode == 0, held.stdout + held.stderr
+    assert " net=endpoint:8080 " in held.stdout.splitlines()[0], held.stdout
+
+
 # @scenario SC-ai-contain-face-forward
 @needs("fact:namespaces", "fact:open-network")
 def test_one_forwarded_port_is_reached_and_no_other(face, workspace, tmp_path):

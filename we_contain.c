@@ -65,6 +65,7 @@ static int contain_check_hidden(WpeContainView *v, const WpeContainProfile *p);
 static int contain_check_reach(const WpeContainView *v);
 static int contain_check_reach_covered(const WpeContainView *v);
 static const char *contain_place_why_not(const WpeContainView *v, const char *place, int shown);
+static void contain_report_text(const WpeContainReport *rep, char *buf, size_t n);
 static const char *contain_name_why_place(const WpeContainView *v, const char *real);
 static int contain_runtime_touches(const char *real);
 static void contain_say_reach(WpeContainView *v, const char *real, const char *why, const char *key);
@@ -1908,6 +1909,82 @@ static int contain_argv_system(ContainVec *a, const WpeContainView *v)
 }
 
 /**
+ * contain_swap_inner - The name at @dst of the place @inner, which lies strictly inside the swapped @src.
+ * @dst: where @src is shown; @out, @n: receive it.  Return: 1 when @inner is inside @src, else 0.
+ */
+static int contain_swap_inner(const char *src, const char *dst, const char *inner, char *out, size_t n)
+{
+ size_t len = strlen(src);
+
+ if (!contain_inside(inner, src) || strcmp(inner, src) == 0)
+  return 0;
+ if (len == 1 && src[0] == '/')
+  len = 0;                                   /* "/" is not followed by a slash of its own */
+ (void)wpe_fmt_shown(out, n, "%s%s", dst, inner + len);
+ return 1;
+}
+
+/** contain_swap_holds - Does the folder @src lie at or inside one place of @l? */
+static int contain_swap_holds(const WpeContainList *l, const char *src)
+{
+ size_t i;
+
+ for (i = 0; i < l->n; i++)
+  if (contain_inside(src, l->v[i]))
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_argv_swap_masks - Lay again, at the name a swap gives, every mask and read-only place inside its source.
+ * @a: the vector; @v: the view; @src, @dst: the swap.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a folder shown through a swap is as closed as the same folder at its own place.  The
+ * credentials of a home, the pinned git folders and a --mask inside the source are hidden or read-only at the
+ * new name too.
+ */
+static int contain_argv_swap_masks(ContainVec *a, const WpeContainView *v, const char *src, const char *dst)
+{
+ char there[WPE_PATH_SIZE];
+ const WpeContainList *ro[2] = { &v->ro, &v->grants };
+ size_t i, k;
+
+ for (i = 0; i < v->mask_dirs.n; i++)
+  if (contain_swap_inner(src, dst, v->mask_dirs.v[i], there, sizeof there) &&
+      contain_vec_add2(a, CONTAIN_BW_TMPFS, there))
+   return -1;
+ for (i = 0; i < v->mask_files.n; i++)
+  if (contain_swap_inner(src, dst, v->mask_files.v[i], there, sizeof there) &&
+      contain_vec_add3(a, CONTAIN_BW_RO, CONTAIN_NULL_DEVICE, there))
+   return -1;
+ for (k = 0; k < 2; k++)
+  for (i = 0; i < ro[k]->n; i++)
+   if (contain_swap_inner(src, dst, ro[k]->v[i], there, sizeof there) &&
+       contain_vec_add3(a, CONTAIN_BW_RO, ro[k]->v[i], there))
+    return -1;
+ return 0;
+}
+
+/**
+ * contain_argv_swap - Show the folder @src at @dst as the view shows it at its own place.
+ * @a: the vector; @v: the view; @src, @dst: the swap.  Return: 0, or -1 out of memory.
+ *
+ * A source the view hides is hidden at @dst; one it shows read-only is read-only there; what is hidden or
+ * read-only inside it is laid again, after the swap.
+ */
+static int contain_argv_swap(ContainVec *a, const WpeContainView *v, const char *src, const char *dst)
+{
+ if (contain_swap_holds(&v->mask_dirs, src))
+  return contain_vec_add2(a, CONTAIN_BW_TMPFS, dst);
+ if (contain_swap_holds(&v->ro, src) || contain_swap_holds(&v->grants, src)) {
+  if (contain_vec_add3(a, CONTAIN_BW_RO, src, dst))
+   return -1;
+ } else if (contain_vec_add3(a, CONTAIN_BW_BIND, src, dst))
+  return -1;
+ return contain_argv_swap_masks(a, v, src, dst);
+}
+
+/**
  * contain_argv_masks - Hide what the table hides, over everything bound before, then lay a lane's own sinks and swaps.
  *
  * A sink (--discard FILE) is the null device shown at the file: it takes writes and drops them, and reads end at
@@ -1929,7 +2006,7 @@ static int contain_argv_masks(ContainVec *a, const WpeContainView *v)
   if (contain_vec_add3(a, CONTAIN_BW_DEV_BIND, CONTAIN_NULL_DEVICE, v->sinks.v[i]))
    return -1;
  for (i = 0; i < v->swap_dst.n && i < v->swap_src.n; i++)
-  if (contain_vec_add3(a, CONTAIN_BW_BIND, v->swap_src.v[i], v->swap_dst.v[i]))
+  if (contain_argv_swap(a, v, v->swap_src.v[i], v->swap_dst.v[i]))
    return -1;
  return 0;
 }
@@ -4297,14 +4374,16 @@ static int contain_any_under(const WpeContainList *l, const char *path)
 static int contain_bound_under(const WpeContainView *v, const char *path)
 {
  return contain_under_any(&v->roots, path) || contain_under_any(&v->grants, path) ||
-        contain_under_any(&v->rw, path) || contain_under_any(&v->ro, path);
+        contain_under_any(&v->rw, path) || contain_under_any(&v->ro, path) ||
+        contain_under_any(&v->swap_src, path);       /* a swapped folder is shown too, at its target */
 }
 
 /** contain_bound_holds - Does the view bind something inside @path (a mask there would hide it)? */
 static int contain_bound_holds(const WpeContainView *v, const char *path)
 {
  return contain_any_under(&v->roots, path) || contain_any_under(&v->grants, path) ||
-        contain_any_under(&v->rw, path) || contain_any_under(&v->ro, path);
+        contain_any_under(&v->rw, path) || contain_any_under(&v->ro, path) ||
+        contain_any_under(&v->swap_src, path);
 }
 
 /**
@@ -11113,9 +11192,14 @@ static void contain_report_namespaces(const WpeContainProfile *p, const WpeConta
                                       WpeContainReport *r)
 {
  WpeContainDns d;
+ int net = contain_network_in_force(p, sys, &d);
 
  r->fs = "namespaces";
- r->net = contain_network_in_force(p, sys, &d) == WPE_CONTAIN_NET_OPEN ? "open" : "off";
+ r->net = "off";
+ if (net == WPE_CONTAIN_NET_OPEN)
+  r->net = "open";
+ else if (net == WPE_CONTAIN_NET_ENDPOINT)
+  r->net = "endpoint";
  r->ipc = "netns";
  r->signal = "ns";
  r->dev = "own";
@@ -11367,9 +11451,17 @@ void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r)
 void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n)
 {
  WpeContainReport r;
- char env[200];
 
  wpe_contain_report(p, &r);
+ contain_report_text(&r, buf, n);
+}
+
+/** contain_report_text - The words of a report, as one line in @buf of @n bytes. */
+static void contain_report_text(const WpeContainReport *rep, char *buf, size_t n)
+{
+ const WpeContainReport r = *rep;
+ char env[200];
+
  snprintf(env, sizeof env, "whitelist%s%s%s%s%s", r.pass[0] ? "+pass:" : "", r.pass,
           r.refused[0] ? " (refused:" : "", r.refused, r.refused[0] ? ")" : "");
  snprintf(buf, n, "fs=%s net=%s ipc=%s pid=%s signal=%s dev=%s env=%s privs=%s landlock=%s seccomp=%s credentials=%s%s%s%s%s%s%s%s%s",
@@ -15223,6 +15315,31 @@ static int contain_lane_sink_add(WpeContainView *v, const char *path)
  return wpe_contain_list_add(&v->sinks, real);
 }
 
+/* The places the sandbox lays itself, which a swap may not cover or lie inside. */
+#define CONTAIN_WHY_PLACE_SYSTEM "is a system place the sandbox shows itself"
+static const char *const contain_system_places[] = {
+ "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/proc", "/dev", "/run", "/sys", "/var/run", "/boot", NULL
+};
+
+/**
+ * contain_swap_system_why - May a swap be shown at @place?
+ * @v: the view; @place: the target, as a real path or as given.
+ * Return: NULL, or the words that say it is a place the sandbox lays itself (the system folders, /proc, /dev,
+ * /run, and every place the view already binds as the system).
+ */
+static const char *contain_swap_system_why(const WpeContainView *v, const char *place)
+{
+ size_t i;
+
+ for (i = 0; contain_system_places[i]; i++)
+  if (contain_inside(place, contain_system_places[i]) || contain_inside(contain_system_places[i], place))
+   return CONTAIN_WHY_PLACE_SYSTEM;
+ for (i = 0; i < v->system.n; i++)
+  if (contain_inside(place, v->system.v[i]) || contain_inside(v->system.v[i], place))
+   return CONTAIN_WHY_PLACE_SYSTEM;
+ return NULL;
+}
+
 /**
  * contain_lane_swap_add - Keep a lane's --swap "SRC:DST": SRC is shown read-write at DST.
  * @v: the view; @pair: the option's value.  Return: 0, or -1 out of memory.
@@ -15243,18 +15360,24 @@ static int contain_lane_swap_add(WpeContainView *v, const char *pair)
  (void)WPE_FMT_SHOWN(dst, "%s", colon + 1);
  if (!realpath(src, real))
   return 0;
- why = contain_place_why_not(v, real, 1);
+ why = contain_swap_system_why(v, real);
+ if (!why)
+  why = contain_place_why_not(v, real, 1);
  if (why) {
   contain_host_refuse(v, real, why, WPE_LANE_OPT_SWAP);
   return 0;
  }
  if (!realpath(dst, src))
   (void)WPE_FMT_SHOWN(src, "%s", dst);         /* not there yet: as it was given */
- why = contain_place_why_not(v, src, 1);
+ why = contain_swap_system_why(v, src);
+ if (!why)
+  why = contain_place_why_not(v, src, 1);
  if (why) {
   contain_host_refuse(v, src, why, WPE_LANE_OPT_SWAP);
   return 0;
  }
+ if (contain_credential_listed_note(v, real))
+  return -1;
  return wpe_contain_list_add(&v->swap_src, real) || wpe_contain_list_add(&v->swap_dst, src) ? -1 : 0;
 }
 
@@ -15425,6 +15548,31 @@ static int contain_lane_check_places(const char *opt, const WpeContainList *l, c
 }
 
 /**
+ * contain_lane_check_swaps - Is the source of every --swap there?
+ * @l: the "SRC:DST" values; @why, @n: the sentence.
+ * Return: WPE_CONTAIN_LANE_OK, or _MISSING with the sentence.  The target may be made by the sandbox.
+ */
+static int contain_lane_check_swaps(const WpeContainList *l, char *why, size_t n)
+{
+ char src[WPE_PATH_SIZE];
+ const char *colon;
+ size_t i;
+
+ for (i = 0; i < l->n; i++) {
+  colon = strchr(l->v[i], ':');
+  if (!colon || (size_t)(colon - l->v[i]) >= sizeof src)
+   continue;                                 /* the face refused a value of another form */
+  memcpy(src, l->v[i], (size_t)(colon - l->v[i]));
+  src[colon - l->v[i]] = '\0';
+  if (!contain_exists(src)) {
+   wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_MISSING, WPE_LANE_OPT_SWAP, src);
+   return WPE_CONTAIN_LANE_MISSING;
+  }
+ }
+ return WPE_CONTAIN_LANE_OK;
+}
+
+/**
  * contain_lane_hides_workspace - Does a --mask hide the workspace itself (or a folder above it)?
  * @lane: the lane.  Return: the first such mask's option, or NULL.
  *
@@ -15549,6 +15697,10 @@ int wpe_contain_lane_check(WpeContainLane *lane, char *why, size_t n)
  if (rc == WPE_CONTAIN_LANE_OK)
   rc = contain_lane_check_places(WPE_LANE_OPT_MASK, &lane->mask, why, n);
  if (rc == WPE_CONTAIN_LANE_OK)
+  rc = contain_lane_check_places(WPE_LANE_OPT_DISCARD, &lane->discard, why, n);
+ if (rc == WPE_CONTAIN_LANE_OK)
+  rc = contain_lane_check_swaps(&lane->swap, why, n);
+ if (rc == WPE_CONTAIN_LANE_OK)
   rc = contain_lane_check_held(lane, why, n);
  if (rc != WPE_CONTAIN_LANE_OK)
   lane->reading_valid = 0;
@@ -15564,11 +15716,17 @@ int wpe_contain_lane_check(WpeContainLane *lane, char *why, size_t n)
  */
 void wpe_contain_lane_report(const WpeContainLane *lane, char *buf, size_t n)
 {
+ WpeContainReport report;
  char line[1024];
 
  contain_lane = lane;                  /* the report reads the system by the lane's own reading */
- wpe_contain_report_line(wpe_contain_lane_profile(lane), line, sizeof line);
+ wpe_contain_report(wpe_contain_lane_profile(lane), &report);
  contain_lane = NULL;
+ if (lane->net == WPE_CONTAIN_LANE_NET_ENDPOINT && strcmp(report.net, "endpoint") == 0) {
+  (void)WPE_FMT_SHOWN(report.net_buf, "endpoint:%ld", lane->forward_port);
+  report.net = report.net_buf;
+ }
+ contain_report_text(&report, line, sizeof line);
  wpe_fmt_shown(buf, n, "mode=%s shape=%s %s", wpe_contain_mode_name(wpe_contain_mode()),
                lane->shape == WPE_CONTAIN_SHAPE_CLI ? "cli" : "tool", line);
 }

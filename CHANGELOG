@@ -2548,7 +2548,11 @@ Changes
   them), --swap SRC:DST (SRC shown read-write at DST) and --net endpoint
   --forward PORT (that one loopback port of this machine, through the
   network wrapper), where the sandbox has mounts and the wrapper; elsewhere
-  a line that asks for one is still refused, never dropped.
+  a line that asks for one is still refused, never dropped.  A swapped
+  folder is as closed as at its own place (credentials, git hooks and masks
+  inside it stay hidden or read-only), a system place is no source or target
+  of a swap, a source or discard file that is not there is refused, and the
+  report line says net=endpoint:PORT.
 
 * With the network open, the address names are forwarded to is read only from a
   resolver file no command could have written.  When /etc/resolv.conf is a link

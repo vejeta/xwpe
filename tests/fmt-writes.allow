@@ -192,7 +192,7 @@ FMT|we_contain.c|contain_env_add_path|1|move
 FMT|we_contain.c|contain_note_make|1|move
 FMT|we_contain.c|wpe_contain_notice_once|1|move
 FMT|we_contain.c|wpe_contain_plan_make|1|move
-FMT|we_contain.c|wpe_contain_report_line|2|move
+FMT|we_contain.c|contain_report_text|2|move
 FMT|we_contain.c|wpe_contain_resolve|1|move
 FMT|we_dap.c|dap_absolute_path|1|move
 FMT|we_dap.c|dap_call_say_given_up|1|move
