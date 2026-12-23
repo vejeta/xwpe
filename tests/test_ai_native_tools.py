@@ -140,7 +140,7 @@ class Stand(threading.Thread):
 
 def _env(tmp_path, srv, **more):
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "openai", "XWPE_AI_ENDPOINT": srv.url,
-           "XWPE_AI_MODEL": "m", "XWPE_AI_POLICY": "auto",
+           "XWPE_AI_MODEL": "m", "XWPE_AI_POLICY": "auto", "XWPE_AI_TOOL_FORM": "native",
            "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
     env.update(more)
     return env
@@ -213,6 +213,27 @@ def test_a_file_with_an_end_marker_line_is_written_whole(tmp_path):
              text_turn("DONE written")]
     _run(tmp_path, turns)
     assert (tmp_path / "out.txt").read_text() == content
+
+
+# @scenario SC-ai-agent-170
+def test_a_file_written_by_a_native_call_ends_with_a_newline_like_the_text_form_gives(tmp_path):
+    """A model that sends "hello" and not "hello\\n" gets the file the TOOL line would have written."""
+    turns = [call_turn("write_file", {"path": "out.txt", "content": "hello"}), text_turn("DONE written")]
+    _run(tmp_path, turns)
+    assert (tmp_path / "out.txt").read_text() == "hello\n"
+    other = tmp_path / "text"
+    other.mkdir()
+    _run(other, [text_turn("TOOL write_file out.txt\nhello\n@@END"), text_turn("DONE written")],
+         XWPE_AI_TOOL_FORM="text")
+    assert (other / "out.txt").read_text() == "hello\n"
+
+
+# @scenario SC-ai-agent-170
+def test_a_patch_without_a_last_newline_is_applied_as_the_text_form_applies_it(tmp_path):
+    patch = "<<<<<<< SEARCH\nold line\n=======\nnew line\n>>>>>>> REPLACE"
+    turns = [call_turn("apply_patch", {"path": "f.txt", "patch": patch}), text_turn("DONE patched")]
+    _run(tmp_path, turns, files={"f.txt": "keep\nold line\nkeep too\n"})
+    assert (tmp_path / "f.txt").read_text() == "keep\nnew line\nkeep too\n"
 
 
 # @scenario SC-ai-agent-170
@@ -410,6 +431,17 @@ def test_an_odd_reply_in_native_form_is_asked_in_native_words_and_the_second_cha
     assert "tools" in bodies[2] and "tools" not in bodies[3], [list(b) for b in bodies]
     assert "the text form is used" in trace, trace
     assert "agent end reason=done" in trace, trace
+
+
+# @scenario SC-ai-agent-171
+def test_the_default_form_sends_no_tools_and_native_is_a_choice(tmp_path):
+    """Nothing set: the TOOL line, which every server reads.  AIToolForm native asks for the calls."""
+    bodies, _, _ = _run(tmp_path, [text_turn("DONE ok")], XWPE_AI_TOOL_FORM="")
+    assert "tools" not in bodies[0], list(bodies[0])
+    other = tmp_path / "native"
+    other.mkdir()
+    bodies, _, _ = _run(other, [text_turn("DONE ok")], XWPE_AI_TOOL_FORM="native")
+    assert "tools" in bodies[0], list(bodies[0])
 
 
 # @scenario SC-ai-agent-171

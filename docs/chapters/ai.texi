@@ -2876,16 +2876,18 @@ What a notice nobody answers does: @code{ask} (the default), @code{wait},
 @env{XWPE_AI_STALL_POLICY}.  Written to @file{xwperc} only when it is not
 @code{ask}.
 @item AIToolForm
-How the agent asks a model for its calls: @code{auto} (the default) sends the
-tools to a server of the OpenAI shape (llama-server, vLLM, LM Studio and
-alike) and reads the calls the server returns, which is the form a model is
-trained to make them in; @code{text} always asks for the @code{TOOL} line.
-Any other value means @code{auto}.  A server that refuses the tools, or takes
-them and ignores them, or sends calls that cannot be read twice in a row, costs
-one turn sent again in the text form and a line in the pane; the run goes on
-in that form.  A llama-server needs @option{--jinja} to take tools.  Also
-@env{XWPE_AI_TOOL_FORM}.  Written to @file{xwperc} only when it is not
-@code{auto}.
+How the agent asks a model for its calls: @code{text} (the default) asks for
+the @code{TOOL} line, which every server reads; @code{native} sends the tools to
+a server of the OpenAI shape (llama-server, vLLM, LM Studio and alike) and
+reads the calls the server returns.  Take @code{native} for a model that writes
+its calls in a form of its own (tags the editor does not read): such a model
+makes well formed calls when the tools come with the request.  Any other value
+means @code{text}.  With @code{native}, a server that refuses the tools, or
+takes them and ignores them, or sends calls that cannot be read twice in a row,
+or a window too small for the tools, costs one turn sent again in the text form
+and a line in the pane; the run goes on in that form.  A llama-server needs
+@option{--jinja} to take tools.  Also @env{XWPE_AI_TOOL_FORM}.  Written to
+@file{xwperc} only when it is not @code{text}.
 @item AIAgentMaxSteps
 The number of tool calls an agent run may make before it ends with
 @samp{[AI] reached the step limit}; 1 to 1000, default 40, a plan run gets four

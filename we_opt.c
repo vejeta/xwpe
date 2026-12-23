@@ -2232,7 +2232,7 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_POLICY) != WPE_AI_LIVE_POLICY_ASK)
   e_opt_put_text(opt_file, "AIStallPolicy",
                  wpe_ai_stall_policy_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_POLICY)));
- if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_TOOL_FORM) != WPE_AI_TOOL_FORM_AUTO)
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_TOOL_FORM) != WPE_AI_TOOL_FORM_TEXT)
   e_opt_put_text(opt_file, "AIToolForm",
                  wpe_ai_tool_form_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_TOOL_FORM)));
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_AGENT_MAX_STEPS) != WPE_AI_STEPS_DEFAULT)

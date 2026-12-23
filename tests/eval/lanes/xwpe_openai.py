@@ -16,8 +16,8 @@ from lanes import xwpe_common
 LANE = "xwpe-openai"
 POLICY = "auto"
 BACKEND = "openai"
-# Set to "text" to measure the TOOL-line form against the editor's default,
-# which asks the server for native calls.  Unset: the editor's own default.
+# Set to "native" to measure the server's own calls against the editor's default,
+# the TOOL line.  Unset: the editor's own default.
 TOOL_FORM_VAR = "XWPE_EVAL_TOOL_FORM"
 
 

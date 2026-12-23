@@ -144,12 +144,13 @@ extern int e_ai_stall_policy;
 int         wpe_ai_stall_policy_from_name(const char *name);
 const char *wpe_ai_stall_policy_name(int policy);
 /* AIToolForm (xwperc) / XWPE_AI_TOOL_FORM: how the agent asks a model for its
- * calls.  auto (the default) sends the tools to a server of the OpenAI shape
- * and reads the calls it returns, and falls back to the TOOL line when the
- * server refuses or ignores them; text always uses the TOOL line.  Anything
- * else is auto, so a mistyped value never turns the tools off. */
-#define WPE_AI_TOOL_FORM_AUTO 0
-#define WPE_AI_TOOL_FORM_TEXT 1
+ * calls.  text (the default) is the TOOL line, which every server reads;
+ * native sends the tools to a server of the OpenAI shape and reads the calls
+ * it returns, and falls back to the TOOL line when the server refuses or
+ * ignores them.  Anything else is text, so a mistyped value never starts a
+ * form the server may not take. */
+#define WPE_AI_TOOL_FORM_TEXT   0
+#define WPE_AI_TOOL_FORM_NATIVE 1
 extern int e_ai_tool_form;
 int         wpe_ai_tool_form_from_name(const char *name);
 const char *wpe_ai_tool_form_name(int form);

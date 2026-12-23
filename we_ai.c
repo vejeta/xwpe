@@ -70,7 +70,7 @@ int   e_ai_stall_limit = WPE_AI_STALL_DEFAULT;  /* seconds a begun reply may go
 int   e_ai_stall_notice = WPE_AI_STALL_NOTICE_DEFAULT;  /* seconds of silence before the
                                          user is told; 0 = the built-in pair */
 int   e_ai_stall_policy = WPE_AI_LIVE_POLICY_ASK;  /* what a notice nobody answers does */
-int   e_ai_tool_form = WPE_AI_TOOL_FORM_AUTO;      /* how the agent asks for its calls */
+int   e_ai_tool_form = WPE_AI_TOOL_FORM_TEXT;     /* how the agent asks for its calls */
 int   e_ai_agent_max_steps = WPE_AI_STEPS_DEFAULT;  /* tool calls an agent run may make */
 int   e_ai_tool_timeout = WPE_AI_TOOL_TIMEOUT_DEFAULT;  /* seconds a tool command
                                           may run before the editor ends it         */
@@ -1934,14 +1934,14 @@ const char *wpe_ai_stall_policy_name(int policy)
  * wpe_ai_tool_form_from_name - The AIToolForm a value names.
  * @name: the value from xwperc or XWPE_AI_TOOL_FORM (NULL allowed).
  *
- * "text" keeps the TOOL line; anything else, a typing slip included, is
- * "auto", so a mistyped value never turns the model's own calls off.
+ * "native" asks a server of the OpenAI shape for its own calls; anything else,
+ * a typing slip included, is "text", the TOOL line every server reads.
  * Return: WPE_AI_TOOL_FORM_*.
  */
 int wpe_ai_tool_form_from_name(const char *name)
 {
- if (name && !strcasecmp(name, "text")) return WPE_AI_TOOL_FORM_TEXT;
- return WPE_AI_TOOL_FORM_AUTO;
+ if (name && !strcasecmp(name, "native")) return WPE_AI_TOOL_FORM_NATIVE;
+ return WPE_AI_TOOL_FORM_TEXT;
 }
 
 /**
@@ -1950,8 +1950,8 @@ int wpe_ai_tool_form_from_name(const char *name)
  */
 const char *wpe_ai_tool_form_name(int form)
 {
- if (form == WPE_AI_TOOL_FORM_TEXT) return "text";
- return "auto";
+ if (form == WPE_AI_TOOL_FORM_NATIVE) return "native";
+ return "text";
 }
 
 /**

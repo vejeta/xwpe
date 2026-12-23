@@ -14004,6 +14004,25 @@ static int ai_budget_move_up(ai_async_op *op, size_t need)
  return 1;
 }
 
+#define AI_NATIVE_WINDOW_LINE "[AI] the tool definitions do not fit this window; the text form is used"
+static void ai_agent_change_to_text(ai_async_op *op, const char *line);
+
+/**
+ * ai_budget_try_text_form - A first request that fits only without the tools starts in the text form.
+ * @op: the task; @need: the bytes its next request needs; @budget: the bytes the window allows.
+ *
+ * What the user gets: a server with a small window (4096 tokens, say) still gets an agent, as it did
+ * before the tools went with the request, and not a refusal for a list of tools it never needed.
+ * Return: 1 when the run changed to the text form.
+ */
+static int ai_budget_try_text_form(ai_async_op *op, size_t need, size_t budget)
+{
+ if (!op->native || op->native_seen || need <= budget || need - op->ml.extra > budget)
+  return 0;
+ ai_agent_change_to_text(op, AI_NATIVE_WINDOW_LINE);
+ return 1;
+}
+
 /**
  * ai_budget_make_room - Keep the next turn's request inside the window.
  * @op: the multi-turn task, about to send a turn.
@@ -14023,6 +14042,8 @@ static int ai_budget_make_room(ai_async_op *op)
  if (ai_ml_bytes(&op->ml) > budget / 100 * WPE_AI_FOLD_PERCENT)
   ai_budget_fold(op, budget / 100 * WPE_AI_FOLD_PERCENT);
  need = ai_ml_bytes(&op->ml);
+ if (ai_budget_try_text_form(op, need, budget))
+  need = ai_ml_bytes(&op->ml);                  /* the text form's prompt, with no tools beside it */
  if (need <= budget || ai_budget_move_up(op, need))
   return 1;
  ai_budget_refuse(op, need, budget);
@@ -22817,6 +22838,7 @@ static void ai_agent_change_to_text(ai_async_op *op, const char *line)
 {
  op->native = 0;
  op->native_bad = 0;
+ op->unreadable = op->unreadable_calls = op->unreadable_empties = 0;   /* the text form starts with its own tries */
  op->ml.extra = 0;
  if (op->ml.n > 0 && !strcmp(op->ml.role[0], "system")) {
   free(op->ml.content[0]);
@@ -23460,14 +23482,15 @@ static const char *ai_agent_text_prompt(void)
 /**
  * ai_agent_wants_native - Does this run ask the server for its calls?
  *
- * What the user gets: a server of the OpenAI shape is sent the tools and the
- * model answers in the form it was trained on; AIToolForm text keeps the
- * TOOL line, and every other backend keeps it too.
+ * What the user gets: with AIToolForm native, a server of the OpenAI shape is
+ * sent the tools and the model answers in the form it was trained on, which
+ * suits a model that writes its calls in a form of its own; by default, and
+ * on every other backend, the run uses the TOOL line every server reads.
  * Return: 1 when the run starts in native form.
  */
 static int ai_agent_wants_native(void)
 {
- return e_ai_backend == WPE_AI_OPENAI && e_ai_tool_form == WPE_AI_TOOL_FORM_AUTO;
+ return e_ai_backend == WPE_AI_OPENAI && e_ai_tool_form == WPE_AI_TOOL_FORM_NATIVE;
 }
 
 /* Room for the pane's task line. */

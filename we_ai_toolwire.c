@@ -299,6 +299,27 @@ static char *tw_join(const char *first, const char *second)
 }
 
 /**
+ * tw_body_with_last_newline - A copy of a call's body that ends with a line break.
+ * @text: the body as the server sent it.
+ *
+ * What the user gets: a file or a patch written by a native call is the same one the TOOL line
+ * writes, where every line of the body, the last included, ends with its newline; a model that
+ * sends "hello" and not "hello\n" does not leave a file with no final newline.  An empty body
+ * stays empty.
+ * Return: the text in memory of its own, NULL out of memory.
+ */
+static char *tw_body_with_last_newline(const char *text)
+{
+ size_t n = strlen(text);
+ char *copy = malloc(n + 2);
+ if (!copy) return NULL;
+ memcpy(copy, text, n);
+ if (n > 0 && text[n - 1] != '\n') copy[n++] = '\n';
+ copy[n] = '\0';
+ return copy;
+}
+
+/**
  * tw_put_field - Put one field's text into the call it belongs to.
  * @call: the call; @f: the field; @text: its text.
  * Return: 1 on success, 0 out of memory.
@@ -307,7 +328,7 @@ static int tw_put_field(WpeToolCall *call, const WpeToolField *f, const char *te
 {
  char *joined;
  if (f->role == WPE_TOOLWIRE_BODY) {
-  call->body = strdup(text);
+  call->body = tw_body_with_last_newline(text);
   return call->body != NULL;
  }
  if (f->role == WPE_TOOLWIRE_TAIL) {
