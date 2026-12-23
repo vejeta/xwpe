@@ -2273,6 +2273,8 @@ struct dirfile *e_find_files(char *sufile, int sw, WpeFileLooks *looks)
  }
  while((dp = readdir(dirp)) != NULL)
  {
+  if (e_work_stop())     /* a search the user stopped lists the names read so far */
+   break;
   if (!(sw & 1) && dp->d_name[0] == '.' && sfile[0] != '.')
    continue;
   if (!e_compstr(sfile, dp->d_name))
@@ -2334,6 +2336,8 @@ struct dirfile *e_find_dir(char *sufile, int sw)
  }
  while ((dp = readdir(dirp)) != NULL)
  {
+  if (e_work_stop())
+   break;
   if (!sw && dp->d_name[0] == '.' && sfile[0] != '.')
    continue;
   if (!e_compstr(sfile, dp->d_name) && strcmp(dp->d_name, ".") &&

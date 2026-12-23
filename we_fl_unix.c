@@ -2169,6 +2169,9 @@ static int e_grep_read_line(FILE *fp, char **line, size_t *cap, size_t *len)
   return(1);
 }
 
+/* The lines of a file Grep reads between two looks at the keys. */
+#define GREP_LINES_PER_ASK 256
+
 /**
  * WpeGrepFile - Does the Find text of @fd occur in the file @file?
  *
@@ -2185,12 +2188,19 @@ int WpeGrepFile(char *file, const FIND *fd)
   size_t          cap = 0, len;
   WpeRowHit       hit;
   int             rc;
+  unsigned long   lines = 0;
 
   if((fp = fopen(file, "r")) == NULL)
     return(0);
 
   while(e_grep_read_line(fp, &line, &cap, &len))
   {
+    if((++lines % GREP_LINES_PER_ASK) == 0 && e_work_stop())
+    {
+      free(line);
+      fclose(fp);
+      return(0);            /* the file was not read through: it is not listed */
+    }
     rc = wpe_rowfind_row(fd, (unsigned char *)line, len,
                          WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE, 0,
                          len, 0, &hit);
@@ -3880,6 +3890,8 @@ struct dirfile *WpeSearchFiles(FENSTER *f, char *dirct, char *file, const FIND *
     {
       for(i = 0; i < dd->anz; i++)
       {
+        if(e_work_stop())
+          break;
         if((tp = wpe_fmt_dup("%s%s", tmp2, dd->name[i])) == NULL)
           e_error(e_msg[ERR_LOWMEM], 1, f->ed->fb);
 
@@ -3897,6 +3909,8 @@ struct dirfile *WpeSearchFiles(FENSTER *f, char *dirct, char *file, const FIND *
     {
       for(i = 0; i < dd->anz; i++)
       {
+        if(e_work_stop())
+          break;
         if((tp = wpe_fmt_dup("%s%s", tmp2, dd->name[i])) == NULL)
           e_error(e_msg[ERR_LOWMEM], 1, f->ed->fb);
 
@@ -3940,6 +3954,8 @@ struct dirfile *WpeSearchFiles(FENSTER *f, char *dirct, char *file, const FIND *
   rec++;
   for(i = 0; i < dd->anz; i++)
   {
+    if(e_work_stop())
+      break;
     if((tmp = wpe_path_join_dup(dirct, dd->name[i])) == NULL)
     {
       e_error(e_msg[ERR_LOWMEM], 0, f->ed->fb);
@@ -4492,6 +4508,49 @@ struct dirfile *e_make_funct(char *man)
 extern struct dirfile **e_p_df;
 #endif
 
+/* What the row says of a search the user stopped, and the room for it with the
+   count of the keys dropped. */
+#define E_SEARCH_STOPPED "Stopped: the list holds only what was found so far."
+#define E_SEARCH_STOPPED_ROOM E_SAY_STOPPED_ROOM
+
+/**
+ * e_data_search - Run the search a Grep or Find File list shows, as a work
+ * the user can stop.
+ * @f: the list's window; @cn: the editor; @words: what the bottom row calls
+ * it ("Grep"); @nstr: the folder; @stopped: receives 1 when Esc stopped it.
+ *
+ * What the user gets: Esc ends a search of a big tree at once and the list
+ * shows the files found so far.  The keys typed while it ran are dropped,
+ * not replayed into a list the user had not seen.
+ * Return: the files found, whole or so far.
+ */
+static struct dirfile *e_data_search(FENSTER *f, ECNT *cn, const char *words, char *nstr, int *stopped)
+{
+  WpeWork         work;
+  struct dirfile *df;
+
+  e_work_begin(&work, words, WPE_WORK_DROPS_KEYS);
+  df = WpeSearchFiles(f, nstr, cn->fd.file, &cn->fd, NULL);
+  *stopped = e_work_end(&work);
+  return(df);
+}
+
+/**
+ * e_data_search_say_stopped - Say that a list shows only what a stopped
+ * search had found, and how many keys were not used.
+ * @f: the list's window.
+ *
+ * The title of the window says it as long as the list is shown; this is the
+ * line on the bottom row, kept until a key is read.
+ */
+static void e_data_search_say_stopped(FENSTER *f)
+{
+  char text[E_SEARCH_STOPPED_ROOM];
+
+  e_work_stopped_line(text, sizeof text, E_SEARCH_STOPPED);
+  e_status_say_until_key(f, text);
+}
+
 int e_data_first(int sw, ECNT *cn, char *nstr)
 {
   extern char    *e_hlp_str[];
@@ -4501,6 +4560,7 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   struct dirfile *df = NULL;
   FLWND          *fw;
   WpeListKind     kind;
+  int             stopped = 0;
 
   if(cn->mxedt >= MAXEDT)
   {
@@ -4559,12 +4619,16 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   else if(sw == WPE_LISTKIND_GREP)
   {
     f->datnam = "Grep";
-    df = WpeSearchFiles(f, nstr, cn->fd.file, &cn->fd, NULL);
+    df = e_data_search(f, cn, "Grep", nstr, &stopped);
+    if(stopped)
+      f->datnam = "Grep (stopped)";
   }
   else if(sw == WPE_LISTKIND_FOUND)
   {
     f->datnam = "Find";
-    df = WpeSearchFiles(f, nstr, cn->fd.file, &cn->fd, NULL);
+    df = e_data_search(f, cn, "Find", nstr, &stopped);
+    if(stopped)
+      f->datnam = "Find (stopped)";
   }
   else if(sw == WPE_LISTKIND_WINDOWS)
   {
@@ -4624,6 +4688,8 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
     e_ed_rahmen(cn->f[cn->mxedt - 1], 0);
   e_firstl(f, 1);
   e_data_schirm(f);
+  if(stopped)
+    e_data_search_say_stopped(f);
   return(0);
 }
 

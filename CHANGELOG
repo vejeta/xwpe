@@ -2752,6 +2752,11 @@ Changes
   to show its row and what you type with the answer to a question it asks are
   kept, in order, as before. Dropping the others is on purpose: a key
   replayed into a list you have not seen could act on a file.
+* Esc stops File > Grep and File > Find over a big tree. The list opens with
+  the files found so far, its title says "Grep (stopped)" or "Find (stopped)"
+  for as long as it is shown, and the bottom row says that the list holds
+  only what was found. The keys typed while the search ran are not used, and
+  the row says how many. Rows: tests/test_work_search.py.
 * A hosted command of your own whose script is kept in your home (python3
   ~/engine.py) ends at its start, because nothing of the home is shown to it
   unless you list the folder.  The line that says so now tells you which file
