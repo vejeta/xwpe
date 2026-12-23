@@ -56,3 +56,5 @@ def test_a_stop_in_the_middle_of_a_long_step_puts_the_step_back_whole(tmp_path):
         release_fifo_hold(fifo)
         assert wait_trace(s, trace, "work end Undo stopped=0"), gui_owner.trace_text(trace)
         assert s.saved_text() == SEED, "one Ctrl-U gives back every replacement"
+        whole = [l for l in gui_owner.trace_text(trace).splitlines() if "work end Undo stopped=0" in l][0]
+        assert int(whole.split("asks=")[1].split()[0]) >= HITS, "an ask before each of its records: " + whole

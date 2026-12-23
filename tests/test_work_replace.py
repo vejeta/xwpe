@@ -11,6 +11,7 @@ Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_work_replace.py
 """
 import contextlib
 import os
+import re
 
 import gui_owner
 from wpe_driver import ALT, WpeSession, release_fifo_hold, wait_trace
@@ -18,8 +19,9 @@ from wpe_driver import ALT, WpeSession, release_fifo_hold, wait_trace
 CTRL_U = "\x15"
 ESC = "\033"
 ENTER = "\r"
-SEED = "foo 1\nfoo 2\nfoo 3\n"
-REPLACED = "ZZZ 1\nZZZ 2\nZZZ 3\n"
+HITS = 300
+SEED = "".join("foo %d\n" % i for i in range(HITS))
+REPLACED = SEED.replace("foo", "ZZZ")
 WHAT = "Change All"
 HELD = "hold work " + WHAT
 END_STOPPED = "work end %s stopped=1" % WHAT
@@ -101,6 +103,8 @@ def test_a_change_all_nobody_stops_is_one_undo_step(tmp_path):
         let_go(s, fifo, trace)
         release_fifo_hold(fifo)
         assert wait_trace(s, trace, END_WHOLE), gui_owner.trace_text(trace)
+        asks = int(re.search(END_WHOLE + r" asks=(\d+)", gui_owner.trace_text(trace)).group(1))
+        assert asks >= HITS, "the search asked after each of its %d replacements: %d asks" % (HITS, asks)
         s.key(ENTER)                                # the "Replaced" note
         s.save()
         assert s.text() == REPLACED

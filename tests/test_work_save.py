@@ -9,13 +9,15 @@ at the first row the write asks about.
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_work_save.py
 """
 import os
+import re
 
 import gui_owner
 from wpe_driver import WpeSession, release_fifo_hold, wait_trace, wait_screen
 
 ESC = "\033"
 F2 = "\033OQ"
-SEED = "int main(void) { return 0; }\n"
+LINES = 300
+SEED = "".join("int line%d(void) { return 0; }\n" % i for i in range(LINES))
 TYPED = "Z"
 HELD = "hold work Save"
 END = "work end Save stopped=0"
@@ -36,6 +38,8 @@ def test_esc_does_not_cut_a_save_and_the_keys_typed_meanwhile_arrive(tmp_path):
         release_fifo_hold(fifo)
         assert wait_trace(s, trace, END), gui_owner.trace_text(trace)
         assert "whole=1" in gui_owner.trace_text(trace), "a Save is a work that is never cut"
+        asks = int(re.search(END + r" asks=(\d+)", gui_owner.trace_text(trace)).group(1))
+        assert asks >= LINES, "the write asked at each of its %d rows: %d asks" % (LINES, asks)
         assert KEY_WORDS not in "\n".join(s.display()), "a Save promises no Esc"
         assert os.path.getsize(tmp_path / "t.c") == len(TYPED + SEED), "the file is whole"
         assert wait_screen(s, "abc"), "the keys typed meanwhile arrived"

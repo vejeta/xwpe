@@ -11,12 +11,14 @@ next, as tests/test_work_look.py does for Undo.
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_work_filemanager.py
 """
 import os
+import re
 
 import gui_owner
 from test_file_manager_copy import (ALT_O, BIG, CR, DEFAULT, _open_files_panel, _open_tree_panel,
                                     _op_to, _seed, _squash, _typed)
 from wpe_driver import WpeSession, release_fifo_hold, wait_trace
 
+COPY_BLOCK = 16384               # the bytes the copy owner moves between two asks
 ESC = "\033"
 CTRL_C = "\x03"
 HELD = "hold work Copy"
@@ -49,6 +51,25 @@ def test_a_copy_stopped_inside_a_big_file_leaves_no_file_of_its_own(tmp_path):
         assert sorted(os.listdir(wd)) == before, "no destination and no temporary file is left"
         with open(os.path.join(wd, "src.txt")) as fh:
             assert fh.read() == BIG, "the source is as it was"
+
+
+def test_a_copy_of_a_big_file_asks_between_its_blocks(tmp_path):
+    wd = str(tmp_path)
+    fifo, trace, env = _held(tmp_path)
+    _seed(wd, DEFAULT, {"src.txt": BIG})
+    with WpeSession(wd, "int main;\n", env_extra=env) as s:
+        _open_files_panel(s)
+        _typed(s, "src.txt")
+        _op_to(s, ALT_O, "out.txt")
+        assert wait_trace(s, trace, HELD), gui_owner.trace_text(trace)
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, HELD, count=2), gui_owner.trace_text(trace)
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "work end Copy stopped=0"), gui_owner.trace_text(trace)
+        asks = int(re.search(r"work end Copy stopped=0 asks=(\d+)", gui_owner.trace_text(trace)).group(1))
+        assert asks >= len(BIG) // COPY_BLOCK, "an ask before each block of the file: %d asks" % asks
+        with open(os.path.join(wd, "out.txt")) as fh:
+            assert fh.read() == BIG, "the copy is whole"
 
 
 def test_ctrl_c_stops_a_folder_copy_and_the_keys_typed_meanwhile_do_nothing(tmp_path):
