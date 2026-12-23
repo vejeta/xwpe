@@ -471,6 +471,7 @@ static void e_ini_children(void)
 {
  WpeChildWakeOpen();
  wpe_child_say_set(wpe_child_say_on_status_row);
+ wpe_child_say_over_set(e_status_take_back);
  wpe_child_trace_set(wpe_start_trace);
  wpe_startplan_trace_set(wpe_start_trace);
  wpe_fd_write_say_set(wpe_child_say_on_status_row);

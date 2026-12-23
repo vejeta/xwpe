@@ -350,6 +350,7 @@ void wpe_child_release(WpeChild *c);
 int  wpe_child_ended(const WpeChild *c, int *status);
 int  wpe_child_ending(void);
 void wpe_child_say_set(void (*say)(const char *line));
+void wpe_child_say_over_set(void (*over)(const char *line));
 
 /* A short command the editor needs the answer of before it goes on, run and
    waited for on the loop.  The command is an argv, never shell text: what the

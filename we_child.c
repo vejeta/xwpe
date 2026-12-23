@@ -205,6 +205,20 @@ void wpe_child_say_set(void (*say)(const char *line))
  wpe_child_say_hook = say;
 }
 
+static void (*wpe_child_say_over_hook)(const char *line);
+
+/**
+ * wpe_child_say_over_set - Who takes back a line that is no longer true.
+ * @over: given the line as it was said, or NULL (the C tests).
+ *
+ * Only a wait's own line is taken back, when the wait ends; the owner's other
+ * lines tell what happened and stay until the user's next key.
+ */
+void wpe_child_say_over_set(void (*over)(const char *line))
+{
+ wpe_child_say_over_hook = over;
+}
+
 static void (*wpe_child_trace_hook)(const char *line);
 
 /* The trace line of a user start that came from no start plan. */
@@ -5294,17 +5308,18 @@ static int wpe_capture_verdict(WpeCapture *cap)
 /**
  * wpe_capture_say_slow - Name the command the editor is waiting for, and
  * the most it will wait, on the status row.
- * @cap: the command; @deadline_ms: its deadline.
+ * @cap: the command; @deadline_ms: its deadline; @say: the hook the line goes
+ * to: the one that says it, or the one that takes it back when the wait ends.
  */
-static void wpe_capture_say_slow(const WpeCapture *cap, long deadline_ms)
+static void wpe_capture_say_slow(const WpeCapture *cap, long deadline_ms, void (*say)(const char *line))
 {
  char line[WPE_CHILD_LINE_MAX];
 
- if (!wpe_child_say_hook)
+ if (!say)
   return;
  snprintf(line, sizeof line, WPE_CAPTURE_SLOW_FMT, cap->what,
           (deadline_ms + WPE_MS_PER_S - 1) / WPE_MS_PER_S);
- wpe_child_say_hook(line);
+ say(line);
 }
 
 /**
@@ -5314,13 +5329,15 @@ static void wpe_capture_say_slow(const WpeCapture *cap, long deadline_ms)
  *
  * A command that answers at once is waited for without a word; one that
  * takes longer is named on the status row with its deadline, so the user
- * reads why the editor does not take keys yet and for how long at most.
+ * reads why the editor does not take keys yet and for how long at most; the
+ * line is taken back when the wait is over, however it ended.
  * Esc, on a display that has it, ends the command at once.
  * Return: WPE_CAPTURE_ENDED, WPE_CAPTURE_CANCELLED or WPE_CAPTURE_TIMED_OUT.
  */
 static int wpe_capture_wait(WpeCapture *cap, long deadline_ms)
 {
  long first = deadline_ms;
+ int in_time;
 
  wpe_capture_now = cap;
  if (first > WPE_CAPTURE_SLOW_MS)
@@ -5329,8 +5346,10 @@ static int wpe_capture_wait(WpeCapture *cap, long deadline_ms)
   return(wpe_capture_verdict(cap));
  if (deadline_ms > first)
  {
-  wpe_capture_say_slow(cap, deadline_ms);
-  if (wpe_capture_serve_until(cap, deadline_ms - first))
+  wpe_capture_say_slow(cap, deadline_ms, wpe_child_say_hook);
+  in_time = wpe_capture_serve_until(cap, deadline_ms - first);
+  wpe_capture_say_slow(cap, deadline_ms, wpe_child_say_over_hook);
+  if (in_time)
    return(wpe_capture_verdict(cap));
  }
  wpe_capture_kill(cap);

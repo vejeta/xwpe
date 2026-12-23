@@ -323,6 +323,34 @@ int e_status_drop_held_line(const char *text)
  return(e_status_drop_held());
 }
 
+/* What the screen's owner calls the bottom row given back, in its trace. */
+#define E_STATUS_BACK_WHAT "the bottom row after a line that is over"
+
+/** e_status_show_bar - Draw the bottom row as it is now: the key hints, or a newer line. */
+static void e_status_show_bar(void *data)
+{
+ (void)data;
+ if (!WpeEditor || !WpeEditor->fb)
+  return;
+ e_pr_uul(WpeEditor->fb);
+ e_refresh();
+}
+
+/**
+ * e_status_take_back - The line said on the bottom row is over: take it back now.
+ * @text: the line, as it was said.
+ *
+ * For a line that is true only while the editor waits ("Waiting for java
+ * -version (at most 5 s)"): when the wait ends the user reads the key hints
+ * again at once, and not a wait that is long over until he presses a key.  A
+ * newer line said meanwhile stays.  Drawn now, or when the screen is free.
+ */
+void e_status_take_back(const char *text)
+{
+ if (e_status_drop_held_line(text))
+  wpe_paint_show(e_status_show_bar, NULL, E_STATUS_BACK_WHAT);
+}
+
 /**
  * e_status_key_pressed - The user pressed a key: put the key hints back.
  * @f: the window on top.

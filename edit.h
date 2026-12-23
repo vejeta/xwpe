@@ -918,6 +918,7 @@ void e_status_stand_end(void);
 int e_status_holds(void);
 int e_status_drop_held(void);
 int e_status_drop_held_line(const char *text);
+void e_status_take_back(const char *text);
 void e_status_key_pressed(FENSTER *f);
 void e_status_cursor_moved(FENSTER *top);
 int e_status_shows_hints(void);

@@ -2402,24 +2402,45 @@ static void test_a_command_into_a_file_takes_its_names_as_arguments(void)
 
 /* 26: a command that takes longer than a moment is named on the status row
  * with the most the editor will wait; one that answers at once says nothing.
- * The deadline still ends it. */
+ * The deadline still ends it, and the line is taken back when the wait is
+ * over, by the deadline or by the command's own end. */
 #define SLOW_DEADLINE_MS     1500
 #define SLOW_WHAT            "the probe"
 #define SLOW_SAYS            "Waiting for the probe (at most 2 s)"
+#define SLOW_ENDS_MS         10000
+#define SLOW_ENDS_SAYS       "Waiting for the probe (at most 10 s)"
+
+static char taken_back[256];
+
+static void on_over(const char *line)
+{
+	snprintf(taken_back, sizeof taken_back, "%s", line);
+}
 
 static void test_a_slow_capture_is_named_with_its_deadline(void)
 {
 	char out[CAPTURE_MAX];
 	char *hang[] = { "sh", "-c", "exec sleep 30", NULL };
 	char *quick[] = { "true", NULL };
+	char *slow[] = { "sh", "-c", "sleep 2", NULL };
 	int status = 0, ran;
 	long t0, took;
 
 	said[0] = '\0';
+	taken_back[0] = '\0';
+	wpe_child_say_over_set(on_over);
 	ran = wpe_child_capture(quick, out, sizeof out, SLOW_DEADLINE_MS,
 				&status, SLOW_WHAT);
 	chk("a quick one ends", ran, WPE_CAPTURE_ENDED);
 	chk_true("and says nothing", said[0] == '\0');
+	chk_true("and has nothing to take back", taken_back[0] == '\0');
+
+	ran = wpe_child_capture(slow, out, sizeof out, SLOW_ENDS_MS,
+				&status, SLOW_WHAT);
+	chk("one that takes its time ends by itself", ran, WPE_CAPTURE_ENDED);
+	chk_true("it was named", !strcmp(said, SLOW_ENDS_SAYS));
+	chk_true("and its line is taken back", !strcmp(taken_back, SLOW_ENDS_SAYS));
+	taken_back[0] = '\0';
 
 	t0 = now_ms();
 	ran = wpe_child_capture(hang, out, sizeof out, SLOW_DEADLINE_MS,
@@ -2431,6 +2452,8 @@ static void test_a_slow_capture_is_named_with_its_deadline(void)
 	if (strcmp(said, SLOW_SAYS) != 0)
 		printf("  said: '%s'\n", said);
 	chk_true("named with its deadline", !strcmp(said, SLOW_SAYS));
+	chk_true("and taken back at it", !strcmp(taken_back, SLOW_SAYS));
+	wpe_child_say_over_set(NULL);
 }
 
 /* @scenario SC-screen-08 */
