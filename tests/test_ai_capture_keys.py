@@ -228,8 +228,10 @@ def test_k6_a_click_typed_before_the_box_is_acted_on_where_it_was_made(tmp_path)
     def steps(s, trace):
         _commit_with(s, trace, CLICK_ON_THE_TEXT, *CLICK_ON_THE_MENU)
         s.key("zz", delay=0.6)
-        s.save()
-        seen["text"] = s.text()
+        # The window's own text, read where it is shown: the commit changed the file on disk, so a Save
+        # would (rightly) ask first whether to write over what the window has not read.
+        seen["rows"] = s.display()
 
     shown, trace = _run(tmp_path, ws, steps)
-    assert seen["text"].startswith("zz"), seen["text"]
+    first = [r for r in seen["rows"] if "int main" in r]
+    assert first and "zzint main" in first[0], seen["rows"]
