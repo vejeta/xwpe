@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -7432,6 +7433,68 @@ static void test_a_recovered_window_writes_over_its_own_copy_only(void)
  chk_int("no temporary file is left", names_starting(".xwpe-copy-"), 0);
 }
 
+/* @scenario SC-write-owner-F-24: a rescue copy that cannot be written whole (a file
+   size limit) leaves no file at its name: no empty or short copy is offered as the
+   newest text. */
+static void test_a_copy_that_fails_leaves_no_file(void)
+{
+ WpeWriteOutcome o;
+ FENSTER *f;
+ char p[512];
+
+ make_dir();
+ f = window_of_file_with_mode(0644);
+ set_rows(big(8192, 'n'));
+ path_of(p, sizeof p, "c.ESV");
+ limit_file_size(2048);
+ chk_int("the write fails", wpe_write_copy_new(f, p, &o), -1);
+ no_file_size_limit();
+ chk_int("nothing stands at the name", access(p, F_OK), -1);
+}
+
+/* @scenario SC-write-owner-F-25: a temporary name a killed editor left is a name that
+   is taken: the next one is used, the text is written and the leftover is not touched. */
+static void test_a_leftover_temporary_name_does_not_lose_the_text(void)
+{
+ WpeWriteOutcome o;
+ FENSTER *f;
+ char *paths[COPY_NAMES], buf[256], taken[64];
+
+ make_dir();
+ make_rescue_copies(paths);
+ f = window_of_file_with_mode(0644);
+ set_rows("the newest text\n");
+ snprintf(taken, sizeof taken, ".xwpe-copy-%ld-1.tmp", (long)getpid());
+ put_file(taken, "left by a kill\n", 0644);
+ chk_int("written", wpe_write_copy_give_way(f, paths, COPY_NAMES, &o), 0);
+ chk_has("it holds the new text", get_file("c.1", buf, sizeof buf), "the newest text\n");
+ chk_has("the leftover is as it was", get_file(taken, buf, sizeof buf), "left by a kill\n");
+}
+
+/* @scenario SC-write-owner-F-26: another program holds a lock on the folder: the copy
+   waits a short while and is written without the lock. */
+static void test_a_held_folder_lock_does_not_hold_the_copy(void)
+{
+ WpeWriteOutcome o;
+ FENSTER *f;
+ char *paths[COPY_NAMES], buf[256];
+ int held;
+ time_t began;
+
+ make_dir();
+ make_rescue_copies(paths);
+ f = window_of_file_with_mode(0644);
+ set_rows("the newest text\n");
+ held = open(dir, O_RDONLY | O_DIRECTORY);
+ chk_int("the folder is open", held >= 0, 1);
+ chk_int("and locked", flock(held, LOCK_EX), 0);
+ began = time(NULL);
+ chk_int("written without the lock", wpe_write_copy_give_way(f, paths, COPY_NAMES, &o), 0);
+ chk_int("after a short while only", time(NULL) - began < 5, 1);
+ chk_has("it holds the new text", get_file("c.1", buf, sizeof buf), "the newest text\n");
+ close(held);
+}
+
 /* @scenario SC-bak-owner-W2: the old bytes are hashed as they are copied.  A
    file that gained a byte after the caller judged it is another text:
    nothing is written and no copy is left. */
@@ -8197,6 +8260,9 @@ int main(void)
  test_the_oldest_copy_gives_way_to_a_whole_new_text();
  test_a_failed_write_touches_no_copy();
  test_a_recovered_window_writes_over_its_own_copy_only();
+ test_a_copy_that_fails_leaves_no_file();
+ test_a_leftover_temporary_name_does_not_lose_the_text();
+ test_a_held_folder_lock_does_not_hold_the_copy();
  test_the_digest_of_a_save_is_of_the_bytes_written();
  test_a_removed_file_is_made_again_and_the_window_takes_it();
  test_save_as_onto_a_replaced_name_is_a_copy();

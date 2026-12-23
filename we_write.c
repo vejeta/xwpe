@@ -2560,6 +2560,8 @@ typedef struct {
                          made: what a copy says when it could not drop a special bit */
  int         durable;  /* the text is the only one (a rescue copy): it is on the disk
                          before the write is said to have worked */
+ int         editor_named; /* a copy under a name the editor chose: when it cannot be
+                         written whole, the file this open made is taken away again */
 } WriteTarget;
 
 /** What the backup left a write holding: what it did, and the descriptor of the
@@ -3122,6 +3124,7 @@ static int write_target_open(const char *path, const WriteSource *s, const Write
  if (S_ISREG(t->st.st_mode))
   t->before = t->st.st_mode & WRITE_TWELVE_BITS;
  t->durable = (aim->open == WRITE_OPEN_NEW_ONLY);
+ t->editor_named = write_how_makes_new(aim->open);
  t->purpose = write_aim_purpose(aim, s, t, path);
  t->keep = write_aim_keep(aim, t);
  return(0);
@@ -3651,6 +3654,26 @@ static void write_held_copy_settle(WpeWriteOutcome *o, int copy_id)
 }
 
 /**
+ * write_failed_copy_remove - A copy the editor named could not be written whole: take the file this
+ * write made away.
+ * @path: its name; @t: the target the write opened.
+ *
+ * What the user gets: a rescue copy that failed (no room, a size limit) is never left as an empty
+ * or short file that "wpe -r" would offer as the newest text.  Only the very file this write
+ * made goes, so a name another process took meanwhile is left alone.
+ */
+static void write_failed_copy_remove(const char *path, const WriteTarget *t)
+{
+ struct stat now;
+
+ if (!t->editor_named || !t->created)
+  return;
+ if (lstat(path, &now) == 0 && S_ISREG(now.st_mode) && now.st_dev == t->st.st_dev &&
+     now.st_ino == t->st.st_ino)
+  (void)unlink(path);
+}
+
+/**
  * write_run_finish - Put the source into the open target, then give a Save's
  * file its special bits back, or put the old content back when it failed.
  * @s: the source; @path: the file; @t: the open target, closed here; @bk:
@@ -3687,6 +3710,7 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
   o->wrote.known = 0;
   write_after_failure(o, path, bk->result, bk->fd, &written, have_written, again,
                       write_restore_mode(t));
+  write_failed_copy_remove(path, t);
   bk->fd = -1;
   write_held_copy_settle(o, copy_id);
   return;
@@ -3924,6 +3948,39 @@ void wpe_write_copy_remove(const char *path, const WpeFileIdentity *own)
 #define WRITE_SWAP_CHANGED  1     /* the old copy is not the file that was looked at */
 #define WRITE_SWAP_FAILED  (-1)   /* nothing was touched: the new text could not be made whole */
 
+/** How many temporary names a rescue copy's swap tries before it gives up. */
+#define WRITE_TEMP_NAMES     3
+
+/** How long the end waits for the folder's lock: the tries, and the pause between two. */
+#define WRITE_LOCK_TRIES     20
+#define WRITE_LOCK_PAUSE_NS  50000000L
+
+/**
+ * write_copy_lock_take - Ask for the folder's lock for a short, bounded time.
+ * @fd: the folder.
+ * Return: 1 when the lock is held, 0 when it was refused or still held by another program after the
+ * last try.
+ *
+ * What the user gets: a program that holds a lock on the folder (a build, a backup) can never keep
+ * the editor from ending: the copy matters more than the order, so after about a second the end goes on
+ * without the lock, and the check that the old copy is still the file that was looked at stands.
+ */
+static int write_copy_lock_take(int fd)
+{
+ struct timespec pause = { 0, WRITE_LOCK_PAUSE_NS };
+ int tries;
+
+ for (tries = 0; tries < WRITE_LOCK_TRIES; tries++)
+ {
+  if (flock(fd, LOCK_EX | LOCK_NB) == 0)
+   return(1);
+  if (errno != EWOULDBLOCK && errno != EINTR)
+   return(0);
+  (void)nanosleep(&pause, NULL);
+ }
+ return(0);
+}
+
 /**
  * write_copy_lock - Take the folder's lock for rescue copies.
  * @target: a copy's name.
@@ -3955,7 +4012,7 @@ static int write_copy_lock(const char *target)
  fd = open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
  if (fd < 0)
   return(-1);
- if (flock(fd, LOCK_EX) != 0)
+ if (!write_copy_lock_take(fd))
  {
   close(fd);
   return(-1);
@@ -3981,20 +4038,26 @@ static int write_copy_swap(FENSTER *f, const char *target, const WpeFileIdentity
  const char *leaf = strrchr(target, '/');
  WpeSeen now;
 
- if (WPE_FMT_WHOLE(temp, "%.*s.xwpe-copy-%ld.tmp", leaf ? (int)(leaf - target) + 1 : 0,
-                   target, (long)getpid()) != WPE_FMT_OK)
+ int attempt, made = -1;
+
+ /* A temporary name a killed editor of the same process number left is a name that is taken:
+    the next one is tried, so the text is not lost to a leftover. */
+ for (attempt = 1; attempt <= WRITE_TEMP_NAMES && made != 0; attempt++)
  {
-  memset(o, 0, sizeof *o);
-  o->status = WPE_WRITE_FAILED;
-  o->err = ENAMETOOLONG;
-  return(WRITE_SWAP_FAILED);
+  if (WPE_FMT_WHOLE(temp, "%.*s.xwpe-copy-%ld-%d.tmp", leaf ? (int)(leaf - target) + 1 : 0,
+                    target, (long)getpid(), attempt) != WPE_FMT_OK)
+  {
+   memset(o, 0, sizeof *o);
+   o->status = WPE_WRITE_FAILED;
+   o->err = ENAMETOOLONG;
+   return(WRITE_SWAP_FAILED);
+  }
+  made = wpe_write_copy_new(f, temp, o);
+  if (made != 0 && !o->planted)
+   return(WRITE_SWAP_FAILED);
  }
- if (wpe_write_copy_new(f, temp, o) != 0)
- {
-  if (!o->planted)
-   (void)unlink(temp);
+ if (made != 0)
   return(WRITE_SWAP_FAILED);
- }
  if (wpe_seen_look_name(target, 0, &now) != 0 || !wpe_write_identity_is(expect, &now) ||
      !wpe_seen_same_text_stamps(expect, &now))
  {                                   /* not the very file looked at: same inode, size and time */
@@ -4026,9 +4089,10 @@ static int write_copy_swap(FENSTER *f, const char *target, const WpeFileIdentity
  */
 int wpe_write_copy_over(FENSTER *f, const char *path, const WpeFileIdentity *expect, WpeWriteOutcome *o)
 {
- int lock = write_copy_lock(path);
  int r;
 
+ /* No lock: the window's own copy is nobody else's, and the one rename is checked against the
+    file that was looked at. */
  if (!wpe_write_window_is_a_file(f))
  {
   memset(o, 0, sizeof *o);
@@ -4038,8 +4102,6 @@ int wpe_write_copy_over(FENSTER *f, const char *path, const WpeFileIdentity *exp
  }
  else
   r = write_copy_swap(f, path, expect, o);
- if (lock >= 0)
-  close(lock);
  return(r == WRITE_SWAP_DONE ? 0 : -1);
 }
 

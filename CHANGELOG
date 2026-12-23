@@ -2571,8 +2571,7 @@ Changes
   of README beside README.md, of .profile or of a.c beside a.c.orig could
   write the very name the assistant had kept your edit in, and the edit was
   in no file.  SIMPLE_BACKUP_SUFFIX changes the copy of a save only.  Copies
-  an older version left as u.c.bak stay where they are and the review still
-  finds them.
+  an older version left as u.c.bak stay where they are.
 * a.c and a.h shared one a.bak, so each save replaced the other's copy of the
   old text.  A file that shares its name up to the last dot with another file
   of the folder (or a file with no ending beside one that has it, or a dot
@@ -2612,7 +2611,12 @@ Changes
   looked at, and two editors ended together take turns under a lock on the
   folder, so a failed write or a second editor never loses a copy.  A window
   brought back by wpe -r writes its next copy over the one it came from, so
-  three unnamed windows leave three copies after five ends, not 36.  wpe -r reopens the newest copy of
+  three unnamed windows leave three copies after five ends, not 36, and a
+  Save As ends that tie, so the text of a window saved under another name is
+  never put under the old name.  A program that holds a lock on the folder
+  holds the end for about a second at most, then the copy is written without
+  the lock.  A copy that could not be written whole leaves no file behind, and
+  a temporary name a killed editor left does not lose the text.  wpe -r reopens the newest copy of
   each file and names the older ones; the reopened window asks "Write
   anyway?" (No by default) before it writes over a file that stands under
   its name, and says when that file is newer than the copy.  Before, -r then

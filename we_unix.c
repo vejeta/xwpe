@@ -1337,6 +1337,30 @@ static int e_esv_replace_oldest(FENSTER *f, char *shown, size_t n)
  return(rc);
 }
 
+static int e_recover_original(const char *esv, char *out, size_t n);
+
+/**
+ * e_err_save_owns_copy - Is the copy a window was recovered from still a copy of its own name?
+ * @f: the window.
+ * Return: 1 when NAME.ESV (or NAME.ESV.N) it owns is a copy of the file the window has now, 0 after a
+ * Save As gave it another name.
+ */
+static int e_err_save_owns_copy(FENSTER *f)
+{
+ char *present = e_copy_path_numbered(f, E_ESV_SUFFIX, 1);
+ char original[WPE_PATH_SIZE];
+ size_t len;
+ int same = 0;
+
+ if (present == NULL)
+  return(0);
+ len = strlen(present);
+ if (len > strlen(E_ESV_SUFFIX) && e_recover_original(f->copies.esv_path, original, sizeof original) > 0)
+  same = (strlen(original) == len - strlen(E_ESV_SUFFIX) && strncmp(original, present, strlen(original)) == 0);
+ FREE(present);
+ return(same);
+}
+
 /**
  * e_err_save_window - Write one window with unsaved changes to its .ESV
  * file, beside its own file.
@@ -1364,6 +1388,13 @@ static int e_err_save_window(FENSTER *f, char *shown, size_t n)
     goes over that one (whole first, then one rename), so ends in a row do not
     pile up copies.  A copy someone changed since is left alone and the text
     takes a name of its own below. */
+ if (f->copies.esv.known && f->copies.esv_path[0] != '\0' && !e_err_save_owns_copy(f))
+ {
+  /* A Save As gave the window another name: the copy it was recovered from belongs to the old
+     name, so the text never goes under it. */
+  memset(&f->copies.esv, 0, sizeof f->copies.esv);
+  f->copies.esv_path[0] = '\0';
+ }
  if (f->copies.esv.known && f->copies.esv_path[0] != '\0')
  {
   rc = wpe_write_copy_over(f, f->copies.esv_path, &f->copies.esv, &o);

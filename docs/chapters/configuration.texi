@@ -1137,9 +1137,10 @@ copy as it was.  When none of them is a copy of yours that can be replaced
 that copy.  A window brought back by @command{wpe -r} owns the copy it came
 from: its next copy is written over that one in the same way, so ends in a row
 leave one copy of it, and a copy another program changed meanwhile is left
-alone and the text takes a name of its own.  Closing the window removes the
-copy only when you answer No to keeping its text; a window that ends unsaved
-without your word never loses it.  A crash writes a file named @file{crash-@var{pid}.txt}, one
+alone and the text takes a name of its own.  A Save As ends that tie: the
+window's next copy takes the name of its new file.  The copy is removed when
+the window is saved and when it is closed, after you answer No to keeping its
+text; a window that ends unsaved without your word never loses it.  A crash writes a file named @file{crash-@var{pid}.txt}, one
 per process, in the editor's state folder (@file{$XDG_STATE_HOME/xwpe}, else
 @file{~/.local/state/xwpe}), which is made, readable by you alone, when the
 crash happens.  A state folder that other users can write is not used for it,
