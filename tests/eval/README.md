@@ -273,11 +273,14 @@ lanes live outside this repository and are loaded with `--lane-dir`.
   list of models and `/props` of a server of the OpenAI shape), a local lane's
   row says `window-unknown` (in `notes` and in `window`): the two lanes were
   not compared.
-- A write outside the workspace opens the editor's write box and the runner
-  answers no key: such a run waits for it and ends at its deadline with every
-  file right (E11 run 2 of 2026-12-23: the model wrote `/tmp/probe.c` to try
-  its fix). The row says `deadline`; read its trace before counting it as the
-  editor's or the model's.
+- A write outside the task's folder opens the editor's write box at every
+  dial; the editor lanes answer `n` (the model hears the refusal, as a user
+  would give it, and the run goes on) and `notes` lists it (`boxes answered: n
+  write /tmp/probe.c`). A box the harness does not know ends the run at once
+  with `end_reason=question` and the box's words in `notes`, never at the
+  deadline. Before this, E11 run 2 of 2026-12-23 waited for an answer to such
+  a box until its deadline with every file right (the model had written
+  `/tmp/probe.c` to try its fix).
 - A hosted lane runs once per task whatever `--models` says; the model column
   shows the lane's own label.
 - A run with no JSON result scores `done=0`, `end_reason=cli-exit-<code>`; a

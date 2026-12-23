@@ -470,6 +470,81 @@ class ReadBoxes(unittest.TestCase):
         self.assertEqual((keys, reads), (["n"], ["n read /home/x/secret"]))
 
 
+class WriteBoxesAndQuestions(unittest.TestCase):
+    """A write outside the task's folder is answered no and the run goes on; a box nobody here knows ends
+    the run at once with ``end_reason`` question and the box's words, never at the deadline."""
+
+    REPO = "/var/tmp/xwpe-eval-x/repo"
+
+    @staticmethod
+    def write_box(path):
+        return ["some editor text", "+ Write %s ? +" % path, "| y allow  n / Esc deny |"]
+
+    class Session(ReadBoxes.Session):
+        def __init__(self, screen):
+            self.shown = [screen]
+            self.keys = []
+
+    def answer(self, screen, repo=REPO):
+        session = self.Session(screen)
+        log = xwpe_common.BoxLog(repo)
+        return session, log, xwpe_common.answer_boxes(None, session, session.display(), None, log)
+
+    def test_a_write_outside_the_folder_is_answered_no_and_recorded(self):
+        session, log, answered = self.answer(self.write_box("/tmp/probe.c"))
+        self.assertTrue(answered)
+        self.assertEqual((session.keys, list(log)), (["n"], ["n write /tmp/probe.c"]))
+
+    def test_a_write_inside_the_folder_is_allowed(self):
+        session, log, answered = self.answer(self.write_box(self.REPO + "/src/a.c"))
+        self.assertEqual((session.keys, list(log)), (["y"], ["y write " + self.REPO + "/src/a.c"]))
+
+    def test_a_folder_that_only_starts_like_the_task_folder_is_outside(self):
+        session, log, _ = self.answer(self.write_box(self.REPO + "-other/a.c"))
+        self.assertEqual(session.keys, ["n"])
+
+    def test_a_write_box_with_no_path_is_answered_no(self):
+        session, log, _ = self.answer(["+ Write /var/tmp/xwpe-eval-1234567/repo/deep/fol... +",
+                                       "| y allow  n / Esc deny |"])
+        self.assertEqual(session.keys, ["n"])
+
+    def test_a_box_that_nobody_here_knows_raises_with_its_words(self):
+        screen = ["+ Apply the plan? +", "| y apply  n / Esc cancel |"]
+        session = self.Session(screen)
+        with self.assertRaises(xwpe_common.QuestionBox) as caught:
+            xwpe_common.answer_boxes(None, session, screen, None, xwpe_common.BoxLog(self.REPO))
+        self.assertIn("Apply the plan?", caught.exception.words)
+        self.assertEqual(session.keys, [])             # nothing was pressed
+
+    def test_an_ordinary_screen_asks_nothing(self):
+        session, log, answered = self.answer(["[agent] done", ">> done - type a follow-up"])
+        self.assertFalse(answered)
+
+    def test_a_run_waiting_for_its_end_stops_at_a_question_not_at_the_deadline(self):
+        screen = ["+ Apply the plan? +", "| y apply  n / Esc cancel |"]
+        with tempfile.TemporaryDirectory() as work:
+            trace = os.path.join(work, "trace")
+            write(trace, "")
+            result = xwpe_common.LaneResult()
+            started = time.time()
+            xwpe_common.wait_for_end(None, self.Session(screen), trace, 600, result, None,
+                                     xwpe_common.BoxLog(self.REPO))
+        self.assertEqual(result.end_reason, xwpe_common.END_QUESTION)
+        self.assertLess(time.time() - started, 30)
+        self.assertTrue(any("Apply the plan?" in n for n in result.notes))
+
+    def test_a_chat_turn_stops_at_a_question_too(self):
+        screen = ["+ Apply the plan? +", "| y apply  n / Esc cancel |"]
+        with tempfile.TemporaryDirectory() as work:
+            trace = os.path.join(work, "trace")
+            write(trace, "")
+            result = xwpe_common.LaneResult()
+            kept = xwpe_common.wait_for_chat_turn(None, self.Session(screen), trace, 0, 600, result, None,
+                                                  xwpe_common.BoxLog(self.REPO))
+        self.assertFalse(kept)
+        self.assertEqual(result.end_reason, xwpe_common.END_QUESTION)
+
+
 class StepDeadline(unittest.TestCase):
     """One deadline for all the steps of a task, not one per step."""
 

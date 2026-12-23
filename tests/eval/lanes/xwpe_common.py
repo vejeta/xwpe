@@ -73,6 +73,7 @@ END_SERVER_UNREACHABLE = "server-unreachable"
 END_EXCEPTION = "exception"
 END_BUDGET = "budget"
 END_WINDOW_MISMATCH = "window-mismatch"
+END_QUESTION = "question"
 
 
 class LaneResult:
@@ -310,6 +311,56 @@ def answer_read_box(session, display, reads):
     return path
 
 
+class BoxLog(list):
+    """The answers given to the boxes of one run ("y read /usr/include/x.h", "n write /tmp/probe.c") and the
+    task's folder, which tells a write inside it from one outside."""
+
+    def __init__(self, repo=None):
+        super().__init__()
+        self.repo = repo
+
+
+class QuestionBox(Exception):
+    """A box the harness does not know is up: the run ends at once with ``END_QUESTION``, never at its deadline."""
+
+    def __init__(self, words):
+        super().__init__(words)
+        self.words = words
+
+
+# The hint line of a box on its border ("y allow  n / Esc deny", "y once  f this folder  n / Esc no").
+BOX_HINT = re.compile(r"[|\u2502\u2503\u2551].*\by\b.*\bn\b\s*/\s*Esc")
+
+
+def unknown_box_words(display):
+    """The words of a box the harness has no answer for, or None.  Called only after the boxes it
+    knows (command, write, read) were looked for: a row that is the key hint of a box is a question
+    nobody answered."""
+    rows = [str(r) for r in display]
+    for row in rows:
+        if BOX_HINT.search(row):
+            titles = [r.strip(" +-|\u2502\u2503\u2551") for r in rows if "?" in r and len(r.strip()) < 120]
+            return (titles[0] + " | " if titles else "") + row.strip(" +-|\u2502\u2503\u2551")
+    return None
+
+
+def answer_write_box(session, display, repo, writes, outside_only=False):
+    """Press n for a write box (a write outside the task's folder, which the editor asks at every dial)
+    and record it; the model hears the refusal, as a user would give it.  A write inside the folder
+    (``repo``) is allowed (and left alone when ``outside_only``).  Returns the path answered or None when
+    no write box is up or nothing was answered."""
+    path = write_box_text(display)
+    if path is None:
+        return None
+    inside = bool(repo) and path.startswith("/") and posixpath.normpath(path) \
+        .startswith(posixpath.normpath(repo) + "/")
+    if inside and outside_only:
+        return None
+    session.key("y" if inside else "n", delay=APPROVAL_SETTLE_S)
+    writes.append(("y " if inside else "n ") + "write " + path)
+    return path
+
+
 def approval_text(display, lines):
     """What the editor is asking permission for, or None when nothing is."""
     command = command_box_text(lines)
@@ -341,12 +392,24 @@ def answer_boxes(driver, session, display, deny, reads):
     """Answer the box that is up, if any: a command or write box as
     ``answer_approval`` says (when ``deny`` is given), or a read box as
     ``answer_read_box`` says (when ``reads`` is given).  True when a box was
-    answered, so the caller looks again before judging the screen."""
+    answered, so the caller looks again before judging the screen.  A write box for a place outside
+    the task's folder is answered no (``answer_write_box``); a box that is none of these raises
+    ``QuestionBox``, so the run ends at once with the box's words."""
+    repo = getattr(reads, "repo", None)
+    if reads is not None and answer_write_box(session, display, repo, reads, outside_only=True) is not None:
+        return True
     if deny is not None and answer_approval(
             driver, session, display, deny["regex"], deny["answered"]):
         return True
-    return reads is not None and answer_read_box(session, display, reads) \
-        is not None
+    if reads is None:
+        return False
+    if answer_read_box(session, display, reads) is not None \
+            or answer_write_box(session, display, repo, reads) is not None:
+        return True
+    words = unknown_box_words(display)
+    if words is not None:
+        raise QuestionBox(words)
+    return False
 
 
 def wait_for_end(driver, session, trace_path, deadline_s, result, deny=None,
@@ -365,8 +428,13 @@ def wait_for_end(driver, session, trace_path, deadline_s, result, deny=None,
             result.end_reason = END_DEADLINE
             return
         display = session.display(drain=POLL_S)
-        if answer_boxes(driver, session, display, deny, reads):
-            continue
+        try:
+            if answer_boxes(driver, session, display, deny, reads):
+                continue
+        except QuestionBox as box:
+            result.end_reason = END_QUESTION
+            result.notes.append("question: " + box.words)
+            return
         reason = end_reason_from_trace(read_text(trace_path))
         lines = []
         if reason is None:
@@ -414,8 +482,13 @@ def wait_for_chat_turn(driver, session, trace_path, turns_before, deadline_s,
             result.end_reason = END_DEADLINE
             return False
         display = session.display(drain=POLL_S)
-        if answer_boxes(driver, session, display, deny, reads):
-            continue
+        try:
+            if answer_boxes(driver, session, display, deny, reads):
+                continue
+        except QuestionBox as box:
+            result.end_reason = END_QUESTION
+            result.notes.append("question: " + box.words)
+            return False
         if chat_turns_done(trace_path) > turns_before:
             return True
         reason = end_reason_from_trace(read_text(trace_path))
@@ -480,7 +553,7 @@ def run_agent(driver, repo, home, trace_path, env_extra, deadline_s, task_text,
     deny = None
     if spec.get("policy") == "ask":
         deny = {"regex": spec.get("deny_regex", ""), "answered": []}
-    reads = []
+    reads = BoxLog(repo)
     result = LaneResult()
     started = time.time()
     session = driver.WpeSession(repo, task_text, filename="TASK.md",
@@ -496,7 +569,7 @@ def run_agent(driver, repo, home, trace_path, env_extra, deadline_s, task_text,
     if deny is not None and deny["answered"]:
         result.notes.append("approvals: " + "; ".join(deny["answered"]))
     if reads:
-        result.notes.append("read boxes: " + "; ".join(reads))
+        result.notes.append("boxes answered: " + "; ".join(reads))
     result.wall_s = time.time() - started
     result.trace_text = read_text(trace_path)
     return result
