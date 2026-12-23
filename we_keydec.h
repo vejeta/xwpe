@@ -189,6 +189,17 @@ int wpe_keydec_is_partial(const WpeKeyDec *d);
 int wpe_keydec_is_lone_esc(const WpeKeyDec *d);
 
 /**
+ * wpe_keydec_is_one_key - Are these bytes exactly one whole key of the keyboard?
+ * @bytes: the bytes, Esc first; @n: how many; @assemble_utf8: as wpe_keydec_reset.
+ *
+ * Asked of a machine of its own, in key mode and with no clock: one key that
+ * an escape state made (an arrow, a function key, an Alt chord) and nothing
+ * half arrived.  A code curses made, or a byte past 0xFF, is none.
+ * Return: non-zero when they are.
+ */
+int wpe_keydec_is_one_key(const int *bytes, int n, int assemble_utf8);
+
+/**
  * wpe_keydec_is_sgr_mouse_key - Is a terminal's mouse key capability the SGR one?
  * @capability: the string the terminal description gives for its mouse key.
  *

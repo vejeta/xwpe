@@ -2706,96 +2706,6 @@ static int e_t_feed_token(int mode);
 #define E_T_PASTE_LOOK_MAX 6
 
 /**
- * e_t_paste_esc_is_a_key - Are an Esc and the bytes behind it one whole key?
- * @rest: the bytes behind the Esc; @n: how many.
- *
- * Asked of a scratch decoder in key mode: exactly one key (an arrow, a function
- * key, an Alt chord) and nothing half arrived.
- * Return: non-zero when they are.
- */
-static int e_t_paste_esc_is_a_key(const int *rest, int n)
-{
- WpeKeyDec scratch;
- WpeKeyDecEvent ev;
- int i, events = 0, is_key = 0;
-
- wpe_keydec_reset(&scratch, s_t_assemble_utf8);
- wpe_keydec_feed(&scratch, 0x1b, 0L);
- for (i = 0; i < n; i++)
- {
-  if (e_t_is_passing(rest[i]) || rest[i] > 0xff)
-   return(0);
-  wpe_keydec_feed(&scratch, rest[i], 0L);
- }
- wpe_keydec_expire_now(&scratch);
- while (wpe_keydec_take(&scratch, &ev))
- {
-  events++;
-  if ((ev.kind == WPE_KEYDEC_KEY && ev.decided) || ev.kind == WPE_KEYDEC_CURSES)
-   is_key = 1;
- }
- return(events == 1 && is_key && !wpe_keydec_is_partial(&scratch));
-}
-
-/**
- * e_t_paste_silent_esc - An Esc came after a silent second inside a paste.
- * @c: the Esc.
- *
- * What the user gets: a terminal that lost the end mark is not left with keys
- * that are text for ever.  An Esc alone ends the paste, and so does an Esc
- * with the bytes of one whole key behind it and nothing more (an arrow the
- * user pressed); an Esc with more text going on behind it is part of a paste
- * that is only slow.  The Esc and the bytes read behind it go to the decoder
- * here, in the mode the look decided.
- */
-static void e_t_paste_silent_esc(int c)
-{
- int rest[E_T_PASTE_LOOK_MAX], n = 0, b, i;
-
- if (!e_t_bytes_behind())
-  e_t_paste_text_mode(0);
- else
- {
-  while (n < E_T_PASTE_LOOK_MAX && (b = e_t_next_byte(E_T_READ_NO_WAIT)) != E_T_NO_BYTE)
-   rest[n++] = b;
-  if (!e_t_bytes_behind() && e_t_paste_esc_is_a_key(rest, n))
-   e_t_paste_text_mode(0);
- }
- wpe_keydec_feed(&s_t_keydec, c, e_t_clock());
- for (i = 0; i < n; i++)
- {
-  if (e_t_is_passing(rest[i]))
-   wpe_keydec_feed_passing(&s_t_keydec, rest[i]);
-  else
-   wpe_keydec_feed_waiting(&s_t_keydec, rest[i], e_t_clock());
- }
-}
-
-/**
- * e_t_key_gives_up_late - A half arrived key's time is up: is the rest of it already here?
- *
- * What the user gets: an arrow or function key is one key even when the editor
- * was busy between its bytes for longer than the wait for the next byte.  A
- * deadline that ran out while the editor itself was busy is no evidence that
- * the user pressed Esc alone, so the bytes already waiting are fed first, as
- * bytes that were waiting (the look of e_t_next_looked_event), and only a look
- * that finds the keyboard empty lets the half key be given up.
- * Return: 1 when a byte was fed and the reader is to look again, else 0.
- */
-static int e_t_key_gives_up_late(void)
-{
- long deadline = wpe_keydec_deadline(&s_t_keydec);
- int fed;
-
- if (s_t_looking || deadline < 0 || e_t_clock() < deadline)
-  return(0);
- s_t_looking = 1;
- fed = e_t_feed_token(E_T_READ_NO_WAIT);
- s_t_looking = 0;
- return(fed != E_T_FED_NONE);
-}
-
-/**
  * e_t_test_key_busy - Test seam: hold the editor between two bytes of a key.
  *
  * The k-th Esc the reader took (key-busy:N@k, the first without @k) makes the
@@ -2839,7 +2749,27 @@ static int e_t_feed_token(int mode)
   e_t_paste_byte_came(begins_key);
  if (s_t_decoder_paste && c == 0x1b && s_t_paste_key_gap_ms >= E_T_PASTE_SILENT_MS)
  {
-  e_t_paste_silent_esc(c);      /* an Esc after a silent second may end a paste that lost its end mark */
+  /* An Esc after a silent second may end a paste that lost its end mark: an Esc
+     alone does, and so does an Esc with the bytes of one whole key behind it
+     and nothing more (an arrow the user pressed); an Esc with more text going
+     on behind it is part of a paste that is only slow.  The bytes behind it
+     are read here, once, and go to the decoder in the mode the look decided. */
+  int look[E_T_PASTE_LOOK_MAX + 1], n = 1, b, i;
+
+  look[0] = c;
+  while (n <= E_T_PASTE_LOOK_MAX && e_t_bytes_behind() &&
+         (b = e_t_next_byte(E_T_READ_NO_WAIT)) != E_T_NO_BYTE)
+   look[n++] = b;
+  if (n == 1 || (!e_t_bytes_behind() && wpe_keydec_is_one_key(look, n, s_t_assemble_utf8)))
+   e_t_paste_text_mode(0);
+  wpe_keydec_feed(&s_t_keydec, c, e_t_clock());
+  for (i = 1; i < n; i++)
+  {
+   if (e_t_is_passing(look[i]))
+    wpe_keydec_feed_passing(&s_t_keydec, look[i]);
+   else
+    wpe_keydec_feed_waiting(&s_t_keydec, look[i], e_t_clock());
+  }
   return(E_T_FED_OTHER);
  }
  if (e_t_is_passing(c))
@@ -3507,7 +3437,7 @@ static int e_t_turn_wait(int mode, WpeKeyDecEvent *ev, int *slept)
  */
 static int e_t_read_turn(int mode, WpeKeyDecEvent *ev)
 {
- int slept = 0, step;
+ int slept = 0, step, fed_waiting;
 
  if (mode == E_T_READ_WAIT)
   e_t_watch_keyboard();
@@ -3520,10 +3450,19 @@ static int e_t_read_turn(int mode, WpeKeyDecEvent *ev)
    e_t_given_event(ev, WPE_RESIZE);
    return(1);
   }
-  if (e_t_key_gives_up_late())
-   continue;
+  /* A deadline that ran out while the editor was busy is no evidence that the
+     user pressed Esc alone: a byte already waiting is fed first, as one that
+     was waiting, and only a look that finds the keyboard empty lets the half
+     key be given up. */
   if (!s_t_looking)
+  {
+   s_t_looking = 1;
+   fed_waiting = e_t_feed_token(E_T_READ_NO_WAIT);
+   s_t_looking = 0;
+   if (fed_waiting != E_T_FED_NONE)
+    continue;
    wpe_keydec_expire(&s_t_keydec, e_t_clock());
+  }
   if (wpe_keydec_take(&s_t_keydec, ev))
    return(1);
   if (e_t_feed_token(mode) != E_T_FED_NONE)

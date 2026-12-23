@@ -146,8 +146,8 @@ def test_a_pasted_command_is_left_out_of_the_prompt_and_counted(tmp_path):
     bytes were left out."""
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path)) as s:
         _arm_chat(s)
-        wait_until(s, lambda: any(_interior(r) == ">" for r in s.display(drain=0)), 40,
-                   what="the pane's empty prompt row")
+        assert wait_until(s, lambda: any(_interior(r) == ">" for r in s.display(drain=0)), 40,
+                          what="the pane's empty prompt row")
         s.key(PASTE_BEG + "ab\x15cd\x1b[Aef" + PASTE_END, delay=0.8)
         s._drain(0.5)
         rows = [_interior(r) for r in s.display()]

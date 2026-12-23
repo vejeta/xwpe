@@ -258,7 +258,7 @@ def test_alt_with_a_letter_whose_bytes_come_apart_types_nothing(tmp_path):
 # of a key: longer than the 25 ms the decoder waits for the byte that goes on
 # an Esc, as a long work is between two reads.
 KEY_BUSY_MS = 2000
-KEY_BUSY_ENV = {"XWPE_TEST_SEAMS": "1", "XWPE_TEST_FAULT": "key-busy:%d" % KEY_BUSY_MS}
+KEY_BUSY_ENV = {"XWPE_TEST_FAULT": "key-busy:%d" % KEY_BUSY_MS}
 RIGHT_ARROW_REST = b"[C"
 
 
@@ -280,10 +280,10 @@ def test_an_arrow_key_whose_rest_waited_in_the_pty_while_the_editor_was_busy_is_
 def test_a_lone_esc_under_the_same_hold_is_still_an_esc(tmp_path):
     """The same hold with nothing behind the Esc: its time is up and nothing
     waits, so it is an Esc and closes the dialog it was typed in."""
-    second = {"XWPE_TEST_SEAMS": "1", "XWPE_TEST_FAULT": "key-busy:%d@2" % KEY_BUSY_MS}
+    second = {"XWPE_TEST_FAULT": "key-busy:%d@2" % KEY_BUSY_MS}
     with WpeSession(str(tmp_path), "abc\n", env_extra=second) as w:
         w.menu(ALT.SEARCH, "f")
-        wait_screen(w, "Text to Find", 20)
+        assert wait_screen(w, "Text to Find", 20), "the Find dialog did not open"
         os.write(w.input_fd, b"\x1b")
         w._drain(GAP_S + KEY_BUSY_MS / 1000.0)
         shown = "\n".join(w.display())

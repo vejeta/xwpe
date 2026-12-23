@@ -98,7 +98,7 @@ def test_paste_of_control_bytes_and_key_sequences_is_text(xwpe):
     runs a command."""
     pasted = "A\x15B\x1b[AC\x1bxD"
     _wl_copy(xwpe.env, pasted)
-    time.sleep(0.6)
+    assert _wl_paste(xwpe.env) == pasted             # the owner answers: it holds the selection
     xwpe.key("ctrl+v")
     xwpe.save()
     with open(xwpe.srcfile, "rb") as fh:

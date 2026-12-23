@@ -89,9 +89,8 @@ def test_paste_of_control_bytes_and_key_sequences_is_text(xwpe):
     Up-arrow sequence and an Alt chord go into the file as bytes, and none
     runs a command."""
     pasted = b"A\x15B\x1b[AC\x1bxD"
-    subprocess.run(["xclip", "-selection", "clipboard"], input=pasted,
-                   env=xtool_env(), timeout=X_TOOL_S)
-    time.sleep(0.3)
+    _xclip_own("clipboard", pasted.decode())
+    assert _xclip("clipboard") == pasted.decode()    # the owner answers: it holds the selection
     xwpe.key("ctrl+v")
     xwpe.save()
     with open(xwpe.srcfile, "rb") as fh:

@@ -2119,8 +2119,31 @@ static int e_paste_text_streams(void)
  return(e_paint_paste_streaming());
 }
 
-/* The window a streaming paste owes one repaint, and the desk it is on. */
-static FENSTER *e_paste_owed_window = NULL;
+static void e_key_row_paint(FENSTER *f);
+
+/**
+ * e_paste_window_of - The window of the desk that shows text buffer @b.
+ * @e: the desk; @b: a buffer a paste's keys went into.
+ *
+ * A paste keeps the buffer it went into and finds the window again when it
+ * paints or closes its step, so it holds no window pointer across the key
+ * loop: a window closed meanwhile is simply not there.
+ * Return: the window, or NULL when none shows @b any more.
+ */
+static FENSTER *e_paste_window_of(ECNT *e, BUFFER *b)
+{
+ int i;
+
+ if (e == NULL || b == NULL)
+  return(NULL);
+ for (i = 1; i <= e->mxedt; i++)
+  if (DTMD_ISTEXT(e->f[i]->dtmd) && e_window_text(e->f[i]) == b)
+   return(e->f[i]);
+ return(NULL);
+}
+
+/* The text a streaming paste owes one repaint, and the desk it is on. */
+static BUFFER *e_paste_owed_buffer = NULL;
 static ECNT *e_paste_owed_cn = NULL;
 
 /**
@@ -2132,14 +2155,25 @@ static ECNT *e_paste_owed_cn = NULL;
  */
 static void e_paste_paint_owed(void *unused)
 {
- FENSTER *f = e_paste_owed_window;
+ FENSTER *f = e_paste_window_of(e_paste_owed_cn, e_paste_owed_buffer);
 
  (void)unused;
- e_paste_owed_window = NULL;
- if (f == NULL || !e_window_is_open(e_paste_owed_cn, f))
+ e_paste_owed_buffer = NULL;
+ if (f == NULL)
   return;
  e_cursor(f, 1);
  e_schirm(f, 1);
+ e_key_row_paint(f);
+}
+
+/**
+ * e_key_row_paint - Draw the rule and the status row after a key moved the cursor.
+ * @f: the window.
+ *
+ * The one place the key loop and a paste's owed paint ask for it.
+ */
+static void e_key_row_paint(FENSTER *f)
+{
  e_zlsplt(f);
  e_status_cursor_moved(f);
 }
@@ -2155,7 +2189,7 @@ static int e_paste_pace_asked = 0;
  */
 static int e_paste_pace(void)
 {
- if (e_paste_owed_window == NULL)
+ if (e_paste_owed_buffer == NULL)
   return(0);
  e_paste_pace_asked = 1;
  return(1);
@@ -2180,7 +2214,7 @@ static void e_paste_pace_paint(void)
    open across the loop's own check, and one Ctrl-U takes the whole paste back,
    not one letter of it.  open_*: the window whose step is open now; token_*:
    the step the last pasted key closed. */
-static FENSTER *e_paste_open_window = NULL;
+static BUFFER *e_paste_open_buffer = NULL;
 static ECNT *e_paste_open_cn = NULL;
 static BUFFER *e_paste_token_buffer = NULL;
 static WpeStepToken e_paste_token;
@@ -2193,13 +2227,11 @@ static WpeStepToken e_paste_token;
  */
 static void e_paste_step_close(void)
 {
- FENSTER *f = e_paste_open_window;
- BUFFER *b;
+ BUFFER *b = e_paste_open_buffer;
 
- e_paste_open_window = NULL;
- if (f == NULL || !e_window_is_open(e_paste_open_cn, f))
+ e_paste_open_buffer = NULL;
+ if (e_paste_window_of(e_paste_open_cn, b) == NULL)
   return;
- b = e_window_text(f);
  e_buffer_step_end(b);
  e_buffer_step_token(b, &e_paste_token);
  e_paste_token_buffer = b;
@@ -2214,12 +2246,12 @@ static void e_paste_step_open(ECNT *e, FENSTER *f)
 {
  BUFFER *b = e_window_text(f);
 
- if (!e_paste_text_streams() || e_paste_open_window == f)
+ if (!e_paste_text_streams() || e_paste_open_buffer == b)
   return;
  e_paste_step_close();
  if (e_paste_token_buffer != b || !e_buffer_step_resume(b, &e_paste_token))
   e_buffer_step_begin(b);
- e_paste_open_window = f;
+ e_paste_open_buffer = b;
  e_paste_open_cn = e;
 }
 
@@ -2252,7 +2284,7 @@ static int e_paste_defers_paint(ECNT *e, FENSTER *f)
 {
  if (!e_paint_paste_streaming())
   return(0);
- e_paste_owed_window = f;
+ e_paste_owed_buffer = e_window_text(f);
  e_paste_owed_cn = e;
  e_paste_end_hook = e_paste_ended;
  e_paste_pace_hook = e_paste_pace;
@@ -2999,10 +3031,7 @@ weiter:
    e_cursor(f, 1);
    if (!e_key_is_vertical_move(c)) b->clsv = b->cl;
    if (!e_paste_defers_paint(e, f))
-   {
-    e_zlsplt(f);
-    e_status_cursor_moved(f);
-   }
+    e_key_row_paint(f);
   }
  }
  e_auto_indent_key_close(e, &indent_step);

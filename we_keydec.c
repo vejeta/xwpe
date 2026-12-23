@@ -952,6 +952,29 @@ int wpe_keydec_is_lone_esc(const WpeKeyDec *d)
  return(d->state == KEYDEC_ESC);
 }
 
+int wpe_keydec_is_one_key(const int *bytes, int n, int assemble_utf8)
+{
+ WpeKeyDec scratch;
+ WpeKeyDecEvent ev;
+ int i, events = 0, is_key = 0;
+
+ wpe_keydec_reset(&scratch, assemble_utf8);
+ for (i = 0; i < n; i++)
+ {
+  if (bytes[i] < 0 || bytes[i] > BYTE_MAX)
+   return(0);
+  wpe_keydec_feed(&scratch, bytes[i], 0L);
+ }
+ wpe_keydec_expire_now(&scratch);
+ while (wpe_keydec_take(&scratch, &ev))
+ {
+  events++;
+  if ((ev.kind == WPE_KEYDEC_KEY && ev.decided) || ev.kind == WPE_KEYDEC_CURSES)
+   is_key = 1;
+ }
+ return(events == 1 && is_key && !wpe_keydec_is_partial(&scratch));
+}
+
 /** The first bytes of an SGR mouse report (xterm 1006): CSI, then '<'. */
 #define KEYDEC_SGR_MOUSE_PREFIX "\033[<"
 #define KEYDEC_SGR_MOUSE_PREFIX_LEN 3
