@@ -46,7 +46,10 @@ work_dir unused-functions 77
 # Makefile wrote them, never split on blanks.  -std and the refusal of an undeclared function are
 # the build's own words too; they are named again so that a source that needs a feature macro the
 # system only declares under them (fdatasync on macOS) shows on Linux in this one check.
-FLAGS="$MAINT_FLAGS -std=gnu17 -Werror=implicit-function-declaration -O0 -c -o /dev/null -Wunused-function"
+# The sources are read from SRCDIR below, so config.h (made in the build folder) is named by
+# the folder this run starts in: the build's own "-I." would otherwise mean the sources' folder.
+BUILD_DIR=$(pwd -P)
+FLAGS="-I$BUILD_DIR $MAINT_FLAGS -std=gnu17 -Werror=implicit-function-declaration -O0 -c -o /dev/null -Wunused-function"
 JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 
 # The canary: a static function nobody calls.
