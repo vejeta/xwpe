@@ -69,20 +69,18 @@ int wpe_tool_line_at(const char *at)
  return !strncmp(at, WPE_TOOL_MARKER, WPE_TOOL_MARKER_LEN);
 }
 
-/* The words around a call's name in the other forms (tags, JSON keys, channels): they are passed over on
-   the way from a mark to the name.  Used only to ask again, never to run anything. */
-static const char *const tc_call_words[] = {
- "tool", "tool_call", "tool_calls", "toolcall", "tool_code", "tool_use", "tool_name", "function",
- "functions", "function_calls", "invoke", "call", "calls", "begin", "name", "to", "channel",
- "commentary", "python_tag", "antml", "parameter", "arguments", "id"
+/* The tags of the forms a model writes a call in, other than ours (a line opens with one, in any letter
+   case).  Used only to ask again, never to run anything. */
+static const char *const tc_call_tags[] = {
+ "<tool_call", "<function=", "<|tool", "<\xef\xbd\x9ctool", "<|channel|>", "[TOOL_CALLS]"
 };
 #define TC_FENCE_TICKS   '`'
 #define TC_FENCE_TILDES  '~'
 #define TC_FENCE_MIN     3
 #define TC_INDENT_CODE   4        /* a line indented by this many blanks is code */
-#define TC_INDENT_MARK   3        /* the most a mark may be indented */
-#define TC_HOPS_MAX      8        /* the words passed over between a mark and a name */
-#define TC_WORD_MAX      32
+#define TC_JSON_SPAN     2000     /* how far into a reply a JSON call is read for its two fields */
+#define TC_END_MARK      "@@END"  /* the line that ends the body of a write_file, apply_patch or plan */
+#define TC_CAPITAL_TOOL  "TOOL"   /* the word that opens a call, in capitals */
 
 /**
  * tc_line_end - The start of the line after the one that starts at @at.
@@ -100,67 +98,91 @@ static int tc_word_byte(char c)
  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 }
 
-/**
- * tc_is_call_word - Is the word of @len bytes at @w one that stands around a call's name?
- * Any letter case.
- */
-static int tc_is_call_word(const char *w, size_t len)
+/** tc_starts_ci - Does @s start with @prefix, in any letter case? */
+static int tc_starts_ci(const char *s, const char *prefix)
 {
- size_t i, j;
- for (i = 0; i < sizeof tc_call_words / sizeof tc_call_words[0]; i++) {
-  const char *cw = tc_call_words[i];
-  if (strlen(cw) != len) continue;
-  for (j = 0; j < len && tolower((unsigned char)w[j]) == cw[j]; j++)
-   ;
-  if (j == len) return 1;
- }
- return 0;
+ return !strncasecmp(s, prefix, strlen(prefix));
+}
+
+/** tc_has_underscore - Does the word of @len bytes at @w hold an underscore? */
+static int tc_has_underscore(const char *w, size_t len)
+{
+ return memchr(w, '_', len) != NULL;
 }
 
 /**
- * tc_name_follows - After a mark, does the name of one of our tools come, as the call's name?
- * @p: just after the mark's first byte; @is_ours: tells our tools' names.
+ * tc_json_call - Is the object that opens at @at a call: the name of one of our tools and its arguments?
+ * @at: the '{'; @is_ours: tells our tools' names.
  *
- * The words that stand around a name are passed over, with every separator (blanks, quotes, brackets,
- * '=', ':', '.', '|' and bytes of other scripts); the first word that is no such word is the name or
- * the end of the question.  A tag named for something else (<invoker id=1>) is not a call.
+ * Needs the whole shape: a "name" whose value is one of ours AND an "arguments" or "parameters" key within
+ * reach.  A config file or an example with a "name" alone is prose.
  */
-static int tc_name_follows(const char *p, wpe_tool_name_fn is_ours)
+static int tc_json_call(const char *at, wpe_tool_name_fn is_ours)
 {
- int hops;
- for (hops = 0; hops < TC_HOPS_MAX; hops++) {
-  const char *w;
-  size_t len = 0;
-  while (*p && !tc_word_byte(*p)) p++;
-  w = p;
-  while (tc_word_byte(p[len])) len++;
-  if (!len) return 0;
-  if (is_ours(w, len)) return 1;
-  if (len >= TC_WORD_MAX || !tc_is_call_word(w, len)) return 0;
-  p = w + len;
+ size_t n = strnlen(at, TC_JSON_SPAN);
+ char *span = malloc(n + 1);
+ const char *p;
+ int call = 0;
+ if (!span) return 0;
+ memcpy(span, at, n);
+ span[n] = '\0';
+ p = strstr(span, "\"name\"");
+ if (p && (strstr(span, "\"arguments\"") || strstr(span, "\"parameters\""))) {
+  p += strlen("\"name\"");
+  while (*p == ' ' || *p == ':' || *p == '"') p++;
+  n = 0;
+  while (tc_word_byte(p[n])) n++;
+  call = n && is_ours(p, n);
  }
- return 0;
+ free(span);
+ return call;
 }
 
 /**
- * tc_line_is_call - Does the line at @at look like the start of a call whose name is one of ours?
- * @at: the line after its leading blanks; @is_ours: tells our tools' names.
+ * tc_capital_tool_call - A TOOL line in capitals that the editor does not read as one: is it a call of ours?
+ * @at: the line after its leading blanks; @alone: nothing else is in the reply; @is_ours: our names.
  *
- * A mark opens the line: a tag or bracket or brace, or the word TOOL (any case, in bold or in code
- * marks).  Prose that merely talks of a tag does not open with one.
+ * "TOOL: read_file x", "**TOOL run_command ls**": TOOL in capitals, then one of our names that has an
+ * underscore (a word like plan or grep is ordinary prose); or TOOL, a name of ours and an argument when
+ * nothing else is in the reply.
  */
-static int tc_line_is_call(const char *at, wpe_tool_name_fn is_ours)
+static int tc_capital_tool_call(const char *at, int alone, wpe_tool_name_fn is_ours)
 {
- while (*at == '*' || *at == '`' || *at == '_') at++;
- if (*at == '<' || *at == '[' || *at == '{')
-  return tc_name_follows(at + 1, is_ours);
- if (tc_word_byte(*at)) {
-  size_t len = 0;
-  while (tc_word_byte(at[len])) len++;
-  if (len == strlen("tool") && tc_is_call_word(at, len))
-   return tc_name_follows(at, is_ours);
+ size_t n = 0, deco = 0, len;
+ const char *name, *end;
+ while (at[deco] == '*' || at[deco] == '`') deco++;
+ at += deco;
+ if (deco) {                           /* the decoration closes the line: "`TOOL x y` and words" is prose */
+  end = at + strcspn(at, "\n");
+  while (end > at && tc_is_blank(end[-1])) end--;
+  len = (size_t)(end - at);
+  if (len < deco || strspn(end - deco, "*`") < deco) return 0;
  }
- return 0;
+ if (strncmp(at, TC_CAPITAL_TOOL, strlen(TC_CAPITAL_TOOL))) return 0;
+ at += strlen(TC_CAPITAL_TOOL);
+ while (*at == ':' || *at == ' ' || *at == '\t') at++;
+ name = at;
+ while (tc_word_byte(name[n])) n++;
+ if (!n || !is_ours(name, n)) return 0;
+ if (tc_has_underscore(name, n)) return 1;
+ return alone && name[n] == ' ';
+}
+
+/**
+ * tc_line_is_call - Does the line at @at look like a call in a form the editor does not read?
+ * @at: the line after its leading blanks; @alone: nothing else is in the reply; @is_ours: our names.
+ *
+ * The whole shape is needed: a tag a model is known to write calls in (<tool_call, <function=, <|tool...|>,
+ * DeepSeek's and gpt-oss's, [TOOL_CALLS]), or JSON with a name of ours and its arguments, or a TOOL line
+ * that is nearly ours.  A bare bracket, brace, <x> or the word tool is prose.
+ */
+static int tc_line_is_call(const char *at, int alone, wpe_tool_name_fn is_ours)
+{
+ size_t i;
+ for (i = 0; i < sizeof tc_call_tags / sizeof tc_call_tags[0]; i++)
+  if (tc_starts_ci(at, tc_call_tags[i])) return 1;
+ if (*at == '{') return tc_json_call(at, is_ours);
+ return tc_capital_tool_call(at, alone, is_ours);
 }
 
 /** tc_indent - How many blanks start the line (a tab counts as a code indent). */
@@ -218,37 +240,112 @@ static enum wpe_reply_form tc_is_placeholder(const char *s)
  return WPE_REPLY_PROSE;
 }
 
+/** What a reader of lines remembers of the quoting CommonMark knows: a fence (its mark and length) and the blank before. */
+struct tc_lines {
+ size_t fence_len;
+ char   fence_mark;
+ int    prev_blank;       /* an indented code block needs a blank line (or the start) before it */
+ int    in_body;          /* between a write_file, apply_patch or plan line and its @@END */
+};
+
+/** tc_lines_start - Begin reading the lines of a reply. */
+static void tc_lines_start(struct tc_lines *s)
+{
+ s->fence_len = 0;
+ s->fence_mark = 0;
+ s->prev_blank = 1;
+ s->in_body = 0;
+}
+
+/**
+ * tc_line_quoted - Is the line quoted: in or on a fence of any kind, indented code, or a > quote?
+ * @s: the reading so far, which learns this line; @line: its start; @text: receives where its text starts
+ * (after at most three blanks).  Return: 1 when it is quoted, and nothing in it is the reply's own words.
+ */
+static int tc_line_quoted(struct tc_lines *s, const char *line, const char **text)
+{
+ size_t indent = tc_indent(line), run;
+ char mark = 0;
+ int blank = tc_blank_text_line(line);
+ const char *t = line + (indent < TC_INDENT_CODE ? indent : 0);
+ while (*t == TC_BLANK_SPACE || *t == TC_BLANK_TAB) t++;
+ *text = t;
+ run = indent < TC_INDENT_CODE ? tc_fence_run(t, &mark) : 0;
+ if (s->fence_len) {                    /* in a fence: only its own closing line ends it */
+  if (run >= s->fence_len && mark == s->fence_mark && tc_blank_text_line(t + run)) s->fence_len = 0;
+  s->prev_blank = 0;
+  return 1;
+ }
+ if (run) { s->fence_len = run; s->fence_mark = mark; s->prev_blank = 0; return 1; }
+ s->prev_blank = blank;
+ return indent >= TC_INDENT_CODE || *t == '>';       /* indented code (a list item's too) or a quote */
+}
+
+/**
+ * tc_body_line - Track the body of a call: is this line inside the text of a write_file, apply_patch or plan?
+ * @s: the reading; @text: the line's text.  Return: 1 when the line is a part of a body (or opens or ends one).
+ *
+ * A body is text for the tool, up to the line that is @@END: nothing in it is the reply's own words, so a
+ * closing tag there is written into the file whole.
+ */
+static int tc_body_line(struct tc_lines *s, const char *text)
+{
+ if (s->in_body) {
+  if (!strncmp(text, TC_END_MARK, strlen(TC_END_MARK))) s->in_body = 0;
+  return 1;
+ }
+ if (wpe_tool_line_at(text) && (!strncmp(text + WPE_TOOL_MARKER_LEN, "write_file", 10) ||
+                                !strncmp(text + WPE_TOOL_MARKER_LEN, "apply_patch", 11) ||
+                                !strncmp(text + WPE_TOOL_MARKER_LEN, "plan", 4))) {
+  s->in_body = 1;
+  return 1;
+ }
+ return 0;
+}
+
+/** tc_one_line - Is the reply a single line (blanks aside)? */
+static int tc_one_line(const char *reply)
+{
+ const char *nl = strchr(reply, TC_BLANK_NL);
+ return !nl || tc_blank_text(nl);
+}
+
 enum wpe_reply_form wpe_reply_form(const char *reply, wpe_tool_name_fn is_ours, const char *stop_word)
 {
- const char *line;
- size_t fence_len = 0, stop_len = strlen(stop_word);
- char fence_mark = 0;
- int prev_blank = 1;                    /* an indented code block needs a blank line (or the start) before it */
+ const char *line, *text;
+ struct tc_lines sc;
+ size_t stop_len = strlen(stop_word);
  enum wpe_reply_form copied;
+ int alone;
  if (tc_blank_text(reply)) return WPE_REPLY_EMPTY;
  while (tc_is_blank(*reply)) reply++;
  copied = tc_is_placeholder(reply);
  if (copied != WPE_REPLY_PROSE) return copied;
+ alone = tc_one_line(reply);
+ tc_lines_start(&sc);
  for (line = reply; *line; line = tc_line_end(line)) {
-  size_t indent = tc_indent(line), run;
-  const char *text = line + (indent < TC_INDENT_CODE ? indent : 0);
-  char mark = 0;
-  int blank = tc_blank_text_line(line);
-  while (*text == TC_BLANK_SPACE || *text == TC_BLANK_TAB) text++;
-  run = indent < TC_INDENT_CODE ? tc_fence_run(text, &mark) : 0;
-  if (fence_len) {                      /* in a fence: only its own closing line ends it */
-   if (run >= fence_len && mark == fence_mark && tc_blank_text(text + run)) fence_len = 0;
-   prev_blank = 0;
-   continue;
-  }
-  if (run) { fence_len = run; fence_mark = mark; prev_blank = 0; continue; }
-  if (indent >= TC_INDENT_CODE && prev_blank) { prev_blank = blank; continue; }   /* indented code */
-  prev_blank = blank;
-  if (*text == '>') continue;           /* a quote */
-  if (!strncmp(text, stop_word, stop_len) || wpe_tool_line_at(text)) break;   /* the protocol lines decide */
-  if (tc_line_is_call(text, is_ours)) return WPE_REPLY_CALL_UNREADABLE;
+  if (tc_line_quoted(&sc, line, &text) || tc_body_line(&sc, text)) continue;
+  if (!strncmp(text, stop_word, stop_len)) break;          /* the answer's own line decides */
+  if (wpe_tool_line_at(text)) continue;                    /* a TOOL line the caller reads (or refuses) itself */
+  if (tc_line_is_call(text, alone, is_ours)) return WPE_REPLY_CALL_UNREADABLE;
  }
  return WPE_REPLY_PROSE;
+}
+
+size_t wpe_reply_thought_end(const char *reply)
+{
+ static const char *const closes[] = { "</think>", "</thinking>" };
+ const char *line, *text;
+ struct tc_lines sc;
+ size_t i;
+ tc_lines_start(&sc);
+ for (line = reply; *line; line = tc_line_end(line)) {
+  if (tc_line_quoted(&sc, line, &text) || tc_body_line(&sc, text)) continue;
+  for (i = 0; i < sizeof closes / sizeof closes[0]; i++)
+   if (tc_starts_ci(text, closes[i]) && tc_blank_text_line(text + strlen(closes[i])))
+    return (size_t)(tc_line_end(line) - reply);            /* the first one only: any later is text */
+ }
+ return 0;
 }
 
 /**

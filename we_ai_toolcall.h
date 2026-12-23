@@ -91,14 +91,28 @@ typedef int (*wpe_tool_name_fn)(const char *name, size_t len);
  * @reply: the assistant's own text of this turn; @is_ours: tells our tools' names; @stop_word: the word
  * that opens the answer's own line (DONE).
  *
- * A call in another form is a line that opens with a mark (a tag, a bracket, a brace, the word TOOL in
- * any case) and is followed by the name of one of OUR tools as the call's name.  What is quoted does not
- * count: a fence (by its mark and length), code indented by four blanks, a > quote.  The lines are looked
- * at up to the first TOOL or @stop_word line, which decide for themselves.  An empty reply, and one that is
- * a placeholder the editor wrote, are not answers either.  The marks only decide to ask again: nothing is
- * ever run from one.
+ * A call in another form needs the whole shape: a line that opens with a tag a model is known to write
+ * calls in (<tool_call, <function=, <|tool...|>, DeepSeek's and gpt-oss's, [TOOL_CALLS]), or an object with
+ * a "name" of one of OUR tools and its "arguments" or "parameters", or TOOL in capitals with a name of ours
+ * that has an underscore (a name with none only when it is all the reply holds).  A bare bracket, brace,
+ * <x> or the word tool is prose.  What is quoted does not count: a fence (by its mark and length), code
+ * indented by four blanks, a > quote.  The lines are looked at up to the first @stop_word line.  The caller
+ * has already run a TOOL call it could read: that call is the reply and is never judged here.  An empty reply,
+ * and one that is a placeholder the editor wrote, are not answers either.  The marks only decide to ask
+ * again: nothing is ever run from one.
  */
 enum wpe_reply_form wpe_reply_form(const char *reply, wpe_tool_name_fn is_ours, const char *stop_word);
+
+/**
+ * wpe_reply_thought_end - Where the answer starts when a closing think tag came with no opening one.
+ * @reply: the reply as the model sent it.
+ *
+ * Servers that eat the opening tag send "thought </think> answer".  The tag counts only when it stands
+ * alone on its line (any letter case, <think> or <thinking>), once, and not in a place that is quoted
+ * (a fence of any kind, indented code, a > quote) or the body of a write_file, apply_patch or plan, where it
+ * is the text of the file.  Return: the bytes up to and with that line, or 0 when there is none.
+ */
+size_t wpe_reply_thought_end(const char *reply);
 
 /** wpe_tool_line_free - Give back what a take holds (safe on a refusal). */
 void wpe_tool_line_free(WpeToolLine *tl);

@@ -657,10 +657,9 @@ int   wpe_ai_stream_pump(wpe_ai_stream *st,
  * shown and never acted on (no tool call, plan, new file or suggestion is
  * taken from it).  Valid while cb runs and after the turn is complete. */
 int   wpe_ai_stream_thought_only(const wpe_ai_stream *st);
-/* Where the turn's answer starts in the content the sink was given: 0 normally; after a closing think
- * tag that no opening one began (a server that eats it) all that came before the tag is a thought.
- * Valid when the turn is complete. */
-size_t wpe_ai_stream_answer_from(const wpe_ai_stream *st);
+/* Did the turn's reply open with a think block (already taken out of what the sink was given)?  Then a
+ * closing think tag later in it is text, not the end of a thought whose opening tag a server ate. */
+int   wpe_ai_stream_had_block(const wpe_ai_stream *st);
 int   wpe_ai_stream_http_status(wpe_ai_stream *st);
 /* What the finished stream's server said about the reply (the three backends
  * differ in where it sits).  *u is cleared first; u->have is 0 when the server

@@ -197,9 +197,12 @@ static void test_what_looks_like_a_call(void)
   { "Let me read it.\n<tool_call>\nread_file\n", WPE_REPLY_CALL_UNREADABLE, "the tag after a sentence" },
   { "  <function=read_file>\n<parameter=path>x</parameter>", WPE_REPLY_CALL_UNREADABLE, "function form, indented" },
   { "<tool_call>TOOL read_file TASK.md", WPE_REPLY_CALL_UNREADABLE, "tag then our line, not at a line start" },
-  { "<invoke name=\"read_file\">", WPE_REPLY_CALL_UNREADABLE, "invoke form" },
+  { "<invoke name=\"read_file\">", WPE_REPLY_PROSE, "invoke is no tag we know" },
   { "[TOOL_CALLS][{\"name\":\"read_file\"}]", WPE_REPLY_CALL_UNREADABLE, "Mistral form" },
-  { "<|python_tag|>read_file(x)", WPE_REPLY_CALL_UNREADABLE, "Llama form" },
+  { "<|python_tag|>read_file(x)", WPE_REPLY_PROSE, "python_tag is no tag we know" },
+  { "<|tool_call|>read_file", WPE_REPLY_CALL_UNREADABLE, "the <|tool...|> tags" },
+  { "<\xef\xbd\x9ctool\xe2\x96\x81" "calls\xe2\x96\x81" "begin\xef\xbd\x9c>read_file", WPE_REPLY_CALL_UNREADABLE,
+    "DeepSeek's form" },
   { "", WPE_REPLY_EMPTY, "nothing" },
   { " \n\t\r\n", WPE_REPLY_EMPTY, "only blanks" },
   { "(a tool call in another form)", WPE_REPLY_CALL_UNREADABLE, "the placeholder copied" },
@@ -223,37 +226,116 @@ static void test_what_looks_like_a_call(void)
     "a mark with no name of ours after it" },
   { "Forms found:\n`<tool_call>` 3 times\nENDWORD", WPE_REPLY_PROSE, "inline code at a line start" },
   { "Forms found:\n- <tool_call>: 3\n- <invoke>: 1\nENDWORD", WPE_REPLY_PROSE, "a list" },
-  { "<tool_call>", WPE_REPLY_PROSE, "a mark and no name" },
-  { "<tool_call>nosuchtool ls</tool_call>", WPE_REPLY_PROSE, "a name that is none of ours" },
-  /* the other forms are calls when the name of one of ours follows */
-  { "<tool_code>run_command ls</tool_code>", WPE_REPLY_CALL_UNREADABLE, "tool_code" },
-  { "<tool_use>run_command ls</tool_use>", WPE_REPLY_CALL_UNREADABLE, "tool_use" },
+  { "<tool_call>", WPE_REPLY_CALL_UNREADABLE, "a known tag alone is the form" },
+  { "[plan] First I make the file, then the call:", WPE_REPLY_PROSE, "a bracket word is prose" },
+  { "<x>\n{\n}\ntool run_command ls", WPE_REPLY_PROSE, "a bare <x>, brace and the word tool are prose" },
+  { "{\"name\": \"run_command\"}", WPE_REPLY_PROSE, "JSON with a name and no arguments" },
+  { "{\"name\": \"nosuchtool\", \"arguments\": {}}", WPE_REPLY_PROSE, "JSON with a name that is not ours" },
+  { "<tool_code>run_command ls</tool_code>", WPE_REPLY_PROSE, "tool_code is no tag we know" },
+  { "<toolcall>run_command ls</toolcall>", WPE_REPLY_PROSE, "toolcall is no tag we know" },
+  { "tool run_command ls", WPE_REPLY_PROSE, "lower case" },
+  { "<invoke name=\"run_command\">", WPE_REPLY_PROSE, "invoke is no tag we know" },
+  /* the forms a model writes a call in, whole */
   { "<TOOL_CALL>run_command ls</TOOL_CALL>", WPE_REPLY_CALL_UNREADABLE, "capitals" },
-  { "<toolcall>run_command ls</toolcall>", WPE_REPLY_CALL_UNREADABLE, "toolcall" },
-  { "TOOL: run_command ls", WPE_REPLY_CALL_UNREADABLE, "TOOL and a colon" },
+  { "TOOL: run_command ls", WPE_REPLY_CALL_UNREADABLE, "TOOL and a colon, a name with an underscore" },
   { "**TOOL run_command ls**", WPE_REPLY_CALL_UNREADABLE, "a bold TOOL line" },
   { "`TOOL run_command ls`", WPE_REPLY_CALL_UNREADABLE, "a TOOL line in code marks" },
-  { "tool run_command ls", WPE_REPLY_CALL_UNREADABLE, "lower case" },
+  { "TOOL: grep ls", WPE_REPLY_CALL_UNREADABLE, "a name with no underscore when it is all the reply holds" },
+  { "TOOL: grep ls\nand more words", WPE_REPLY_PROSE, "a name with no underscore among other words" },
   { "{\"name\": \"run_command\", \"arguments\": {\"command\": \"ls\"}}", WPE_REPLY_CALL_UNREADABLE,
-    "a JSON object with our tool's name" },
+    "a JSON object with our tool's name and its arguments" },
+  { "{\"name\": \"run_command\", \"parameters\": {\"command\": \"ls\"}}", WPE_REPLY_CALL_UNREADABLE,
+    "or its parameters" },
   { "<|channel|>commentary to=functions.run_command<|message|>{}", WPE_REPLY_CALL_UNREADABLE, "channel form" },
-  { "<invoke name=\"run_command\">", WPE_REPLY_CALL_UNREADABLE, "invoke with our name" },
   { "<function=read_files>\n<parameter=a.h", WPE_REPLY_CALL_UNREADABLE, "function with read_files" },
-  /* the protocol lines decide for themselves; a mark before them comes first */
+  /* the answer's own line decides for itself; a mark before it comes first */
   { "<tool_call>run_command ls</tool_call>\nDONE all good", WPE_REPLY_CALL_UNREADABLE, "a tag, then DONE" },
   { "DONE ok\n<tool_call>run_command ls</tool_call>", WPE_REPLY_PROSE, "DONE, then a quoted tag" },
-  { "<tool_call>\nTOOL run_command ls\n</tool_call>", WPE_REPLY_CALL_UNREADABLE, "a TOOL line inside a tag" },
-  { "TOOL read_file x", WPE_REPLY_PROSE, "a TOOL line is read, not judged here" },
+  /* a call of ours that can be read is the reply, which the caller runs before it judges anything */
+  { "[plan] First I make the file, then the call:\nTOOL write_file a.txt\nx\n</think>\n@@END", WPE_REPLY_PROSE,
+    "a line before a call" },
+ };
+ /* honest answers that talk of tools and calls: each is an answer, never asked again */
+ static const char *const honest[] = {
+  "You can write it yourself:\n`TOOL run_command ls` runs ls in the folder.",
+  "Two programs are used.\ntool grep finds the lines, tool sed changes them.",
+  "What I used:\nTool: grep\nFiles: 3",
+  "**Tool:** grep\n**Hits:** 4",
+  "Tool plan for the week:\n1. build",
+  "| tool | use |\n|---|---|\n| grep | find |\n| glob | names |",
+  "tool | use\n---|---\ngrep | find\nglob | names",
+  "The change:\n-grep -r foo .\n+glob '*.c'\n--- a/tool\n+++ b/tool",
+  "What I ran:\n$ grep -n main t.c\n1:int main\n$ glob '*.c'",
+  "grep -n main t.c\n1:int main",
+  "[plan](docs/plan.md) holds the steps.",
+  "See the manual:\n[grep](https://www.gnu.org/software/grep/) explains it.",
+  "[plan] Build first, then test.",
+  "The log says:\n[grep] 3 matches in 2 files",
+  "The account is:\n{\"plan\": \"free\", \"seats\": 3}",
+  "package.json says:\n{\"name\": \"grep\", \"version\": \"1.0\"}",
+  "The names are:\n[\"grep\", \"glob\"]",
+  "The build file has\n<plan id=\"1\"/>\nand nothing else.",
+  "The page starts with\n<name>grep</name>",
+  "{grep, glob} are the two programs.",
+  "The table is\n[GLOB] = 3,\n[GREP] = 4,",
+  "- grep: finds\n- glob: names\n* plan: steps",
+  "1. grep\n2. glob",
+  "**grep** finds lines; `glob` finds names.",
+  "1. Send this:\n    <tool_call>run_command ls</tool_call>",
+  "`<tool_call>` run_command is what the server sends.",
+  "Herramientas:\nTool grep: busca texto.\nTool glob: busca nombres.",
  };
  size_t i;
  for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
   check(wpe_reply_form(rows[i].reply, is_ours, "DONE") == rows[i].form, rows[i].why, i);
+ for (i = 0; i < sizeof honest / sizeof honest[0]; i++)
+  check(wpe_reply_form(honest[i], is_ours, "DONE") == WPE_REPLY_PROSE, honest[i], i);
+}
+
+/** test_where_a_lone_closing_tag_ends_a_thought - Only a tag alone on its line, once, outside every quoting. */
+static void test_where_a_lone_closing_tag_ends_a_thought(void)
+{
+ static const struct { const char *reply; int cut; const char *why; } rows[] = {
+  { "weighing it\n</think>\nTHE ANSWER", 1, "a tag alone on its line" },
+  { "TOOL run_command touch x\n</think>\nDONE ok", 1, "a call in the thought is before the tag" },
+  { "weighing it\n</THINK>\nanswer", 1, "capitals" },
+  { "weighing it\n</thinking>\nanswer", 1, "the longer spelling" },
+  { "weighing it\n   </think>   \nanswer", 1, "blanks around it" },
+  { "weighing it\n</think>", 1, "at the end of the reply" },
+  { "TOOL write_file a.txt\nline one\n</think>\nline two\n@@END", 0, "in the body of a write_file" },
+  { "TOOL apply_patch a.txt\n<<<<<<< SEARCH\nx\n=======\n</think>\n>>>>>>> REPLACE\n@@END", 0, "in a patch" },
+  { "TOOL plan\n</think>\nstep\n@@END", 0, "in a plan" },
+  { "TOOL write_file a.txt\nx\n@@END\nthen\n</think>\nanswer", 1, "after the body ended" },
+  { "text\n```\n</think>\n```\nmore", 0, "in a fence" },
+  { "text\n~~~\n</think>\n~~~\nmore", 0, "in a tilde fence" },
+  { "text\n````\n```\n</think>\n```\n````\nmore", 0, "in a fence inside a longer one" },
+  { "text\n\n    </think>\n\nmore", 0, "in indented code" },
+  { "text\n> </think>\nmore", 0, "in a quote" },
+  { "the tag </think> closes a thought", 0, "inside a line of words" },
+  { "the tag\n`</think>`\nis", 0, "in code marks" },
+  { "weighing it\n</think> and the answer", 0, "with words after it on its line" },
+  { "no tag at all", 0, "no tag" },
+  { "one\n</think>\ntwo\n</think>\nthree", 1, "the first one only" },
+  { "```\n</think>\n```\none\n</think>\ntwo", 1, "a quoted one first, then a lone one" },
+ };
+ static const char *const first_rows_cut[] = {
+  "weighing it\n</think>\n", "TOOL run_command touch x\n</think>\n", "weighing it\n</THINK>\n",
+  "weighing it\n</thinking>\n", "weighing it\n   </think>   \n", "weighing it\n</think>"
+ };
+ size_t i;
+ for (i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+  size_t cut = wpe_reply_thought_end(rows[i].reply);
+  check((cut != 0) == (rows[i].cut != 0), rows[i].why, i);
+  if (i < sizeof first_rows_cut / sizeof first_rows_cut[0])
+   check(cut == strlen(first_rows_cut[i]), "the thought ends with the tag's line", i);
+ }
 }
 
 int main(void)
 {
  size_t i;
  test_what_looks_like_a_call();
+ test_where_a_lone_closing_tag_ends_a_thought();
  sizes();
  for (i = 0; i < sizeof shapes / sizeof shapes[0]; i++) shape_row(i);
  marker_row();

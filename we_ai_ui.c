@@ -3880,8 +3880,8 @@ static void ai_chat_reply_done(ai_chat_session *s)
  */
 static void ai_chat_settle_answer(ai_chat_session *s)
 {
- size_t from = wpe_ai_stream_answer_from(s->st);
- if (!from || !s->full || from > s->flen) return;
+ size_t from = s->full && !wpe_ai_stream_had_block(s->st) ? wpe_reply_thought_end(s->full) : 0;
+ if (!from || from > s->flen) return;
  memmove(s->full, s->full + from, s->flen - from + 1);
  s->flen -= from;
  s->shown = s->shown > from ? s->shown - from : 0;
@@ -11438,7 +11438,7 @@ static long ai_now_ms(void)
  */
 static void ai_op_settle_answer(ai_async_op *op)
 {
- size_t from = wpe_ai_stream_answer_from(op->st);
+ size_t from = op->acc && !wpe_ai_stream_had_block(op->st) ? wpe_reply_thought_end(op->acc) : 0;
  char *head;
  if (!from || from > op->acc_len) return;
  head = malloc(from + 1);
@@ -11459,11 +11459,8 @@ static void ai_op_settle_answer(ai_async_op *op)
  * the trace of the turn, the run's totals and the window gauge, so the user
  * and a test can see how full the window was.
  */
-static void ai_op_settle_answer(ai_async_op *op);
-
 static void ai_op_capture_usage(ai_async_op *op)
 {
- ai_op_settle_answer(op);
  wpe_ai_stream_usage(op->st, &op->usage);
  ai_live_learn_turn(op->st, &op->usage);
 }
@@ -14555,6 +14552,7 @@ static void ai_conv_fd_cb(int fd, void *data)
  if (done) {
   ai_op_capture_failure(op);        /* before stream_close */
   ai_op_capture_usage(op);
+  ai_op_settle_answer(op);          /* a conversation's reply is judged whole; a file's text never is */
   ai_op_reply_complete(op, AI_REPLY_CONV);
   return;
  }
@@ -22497,10 +22495,12 @@ static int ai_agent_process(ai_async_op *op, char *reply)
 
  if (!e_window_is_open(op->cn, f)) return 1;
  act = ai_agent_find_marker(reply, &kind);
- form = wpe_reply_form(reply, ai_tool_name_is_ours, AI_DONE_MARKER);   /* a mark before the protocol lines comes first */
- if (form != WPE_REPLY_PROSE)
-  return ai_agent_ask_again(op, reply, form);
- if (kind != AI_MARK_TOOL) return ai_agent_end_with_answer(f, reply, kind);
+ if (kind != AI_MARK_TOOL) {                 /* a call we can read is the reply: nothing before it or in it judges it */
+  form = wpe_reply_form(reply, ai_tool_name_is_ours, AI_DONE_MARKER);
+  if (form != WPE_REPLY_PROSE)
+   return ai_agent_ask_again(op, reply, form);
+  return ai_agent_end_with_answer(f, reply, kind);
+ }
  op->unreadable = op->unreadable_calls = op->unreadable_empties = 0;   /* a call that is read starts the count again */
  if (act > reply) ai_agent_show_preamble(f, reply, act);
  how = wpe_tool_line_take(act, &tl);

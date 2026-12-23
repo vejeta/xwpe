@@ -345,7 +345,9 @@ UNREAD = {
     "function-parameter": "<tool_call>\n<function=read_files>\n<parameter=textkit.h\n</parameter>\n</function>\n</tool_call>",
     "tag-then-our-line": "<tool_call>TOOL read_file TASK.md",
     "function": "<function=read_file>\n<parameter=path>TASK.md</parameter>\n</function>",
-    "invoke": "<invoke name=\"read_file\">\n<parameter name=\"path\">TASK.md</parameter>\n</invoke>",
+    "json": "{\"name\": \"read_file\", \"arguments\": {\"path\": \"TASK.md\"}}",
+    "capitals": "TOOL: read_file TASK.md",
+    "gpt-oss": "<|channel|>commentary to=functions.read_file<|message|>{\"path\":\"TASK.md\"}",
     "after-a-sentence": "Let me read the file first.\n<tool_call>\nread_file\nTASK.md",
     "mistral": "[TOOL_CALLS][{\"name\": \"read_file\", \"arguments\": {\"path\": \"TASK.md\"}}]",
 }
@@ -384,7 +386,7 @@ def test_nothing_runs_from_a_call_that_could_not_be_read(tmp_path, server):
 
 # @scenario SC-ai-agent-161
 def test_three_unreadable_calls_in_a_row_end_the_run_and_say_why(tmp_path, server):
-    srv = server(said(UNREAD["tag-lines"]), said(UNREAD["invoke"]), said(UNREAD["function"]), said("DONE late"))
+    srv = server(said(UNREAD["tag-lines"]), said(UNREAD["json"]), said(UNREAD["function"]), said("DONE late"))
     pane, trace = _go(tmp_path, srv)
     assert len(srv.bodies) == 3, len(srv.bodies)
     assert "agent end reason=tool-form" in trace, trace
@@ -430,10 +432,10 @@ def test_the_placeholder_sent_back_by_the_model_does_not_end_the_run(tmp_path, s
 
 # @scenario SC-ai-agent-161
 def test_the_last_reply_of_a_run_that_ended_unread_stays_and_the_ones_asked_again_do_not(tmp_path, server):
-    srv = server(said(UNREAD["tag-lines"]), said(UNREAD["invoke"]), said(UNREAD["function"]))
+    srv = server(said(UNREAD["tag-lines"]), said(UNREAD["json"]), said(UNREAD["function"]))
     pane, _ = _go(tmp_path, srv)
     kept = "".join(p.read_text() for p in tmp_path.rglob("*.session"))
-    assert "<function=read_file>" in kept and "<tool_call>" not in kept and "<invoke" not in kept, kept
+    assert "<function=read_file>" in kept and "<tool_call>" not in kept and '"arguments"' not in kept, kept
     assert PLACEHOLDER not in kept, kept
     assert "</function>" in pane, pane                                  # the last reply stays on the pane
 
@@ -454,7 +456,7 @@ def test_a_reply_of_control_bytes_writes_no_line_of_its_own(tmp_path, server):
 
 # @scenario SC-ai-agent-161
 def test_mixed_replies_end_with_the_words_that_count_each_kind(tmp_path, server):
-    srv = server(said(UNREAD["tag-lines"]), [], said(UNREAD["invoke"]), said("DONE late"))
+    srv = server(said(UNREAD["tag-lines"]), [], said(UNREAD["json"]), said("DONE late"))
     pane, trace = _go(tmp_path, srv)
     assert "the model gave 3 replies xwpe cannot use (2 tool calls in another form, 1 empty)" in pane, pane
 
@@ -468,20 +470,66 @@ def test_a_tagged_call_followed_by_a_done_line_is_asked_again(tmp_path, server):
 
 
 # @scenario SC-ai-agent-161
-def test_a_tagged_call_that_holds_a_tool_line_runs_nothing(tmp_path, server):
+def test_a_call_we_can_read_is_the_reply_whatever_is_around_it(tmp_path, server):
+    """The call comes first: a tag around it cannot refuse it."""
     srv = server(said("<tool_call>\nTOOL run_command touch ran.txt\n</tool_call>"), said("DONE ok"))
     _go(tmp_path, srv)
-    assert not (tmp_path / "ran.txt").exists()
+    assert (tmp_path / "ran.txt").exists()
+
+
+CALL = "TOOL run_command touch ran.txt"
+RIGHT = {
+    "after a bracket tag": "[plan] First I make the file.\n" + CALL,
+    "after a link": "[plan](plan.md) says to make it.\n" + CALL,
+    "after words that name a tool": "Tool: run_command, to make the file.\n" + CALL,
+    "after json": "{\"plan\": \"make it\"}\n" + CALL,
+    "in a fence": "```\n" + CALL + "\n```",
+    "a command that holds the closing tag": "TOOL run_command echo '</think>' > ran.txt",
+    "after a line that names the closing tag": "I look for `</think>` first.\n" + CALL,
+}
+BODIES = {
+    "a file whose text holds the closing tag": ("TOOL write_file b.txt\nfirst\n</think>\nlast\n@@END", "b.txt",
+                                               "first\n</think>\nlast"),
+    "a file whose text holds marks": ("TOOL write_file b.txt\n{\"name\": \"grep\"}\n<tool_call>run_command x</tool_call>\n@@END",
+                                      "b.txt", "<tool_call>run_command x</tool_call>"),
+}
+
+
+# @scenario SC-ai-agent-161
+@pytest.mark.parametrize("name", sorted(RIGHT))
+def test_a_right_call_is_run_whatever_comes_before_it(tmp_path, server, name):
+    srv = server(said(RIGHT[name]), said("DONE ok"))
+    pane, trace = _go(tmp_path, srv)
+    assert (tmp_path / "ran.txt").exists() and "unreadable" not in trace, trace
+
+
+# @scenario SC-ai-agent-161
+@pytest.mark.parametrize("name", sorted(BODIES))
+def test_the_body_of_a_call_is_written_whole(tmp_path, server, name):
+    reply, path, wanted = BODIES[name]
+    srv = server(said(reply), said("DONE ok"))
+    pane, trace = _go(tmp_path, srv)
+    assert wanted in (tmp_path / path).read_text() and "unreadable" not in trace, trace
 
 
 HONEST = {
     "tilde fence": "The form is:\n~~~\n<tool_call>run_command ls</tool_call>\n~~~\nENDWORD",
     "four backticks": "The form is:\n````\n```\n<tool_call>run_command ls</tool_call>\n```\n````\nENDWORD",
     "indented code": "The form is:\n\n    <tool_call>run_command ls</tool_call>\n\nENDWORD",
+    "a list item with an indented call": "1. Send this:\n    <tool_call>run_command ls</tool_call>\nENDWORD",
     "a quote": "It says:\n> <tool_call>run_command ls</tool_call>\nENDWORD",
     "an element of a file": "The root element is\n<invoker id=\"1\">\nENDWORD",
-    "a mark with no tool after it": "Replies that hold\n<invoke> blocks are parsed. ENDWORD",
+    "a tag inside a sentence": "Replies that hold <invoke> blocks are parsed. ENDWORD",
     "in Spanish": "El modelo escribe la llamada asi: <tool_call>run_command ls</tool_call>, y no la lee. ENDWORD",
+    "a TOOL line explained": "You can write it yourself:\n`TOOL run_command ls` runs ls in the folder.\nENDWORD",
+    "words that name a tool": "Two programs are used.\ntool grep finds the lines.\nENDWORD",
+    "a card": "What I used:\nTool: grep\nFiles: 3\nENDWORD",
+    "a bracket tag": "[plan] Build first, then test.\nENDWORD",
+    "a table": "| tool | use |\n|---|---|\n| grep | find |\nENDWORD",
+    "json with a name of ours": "package.json says:\n{\"name\": \"grep\", \"version\": \"1.0\"}\nENDWORD",
+    "json with a plan key": "The account is:\n{\"plan\": \"free\", \"seats\": 3}\nENDWORD",
+    "a link": "[plan](docs/plan.md) holds the steps.\nENDWORD",
+    "a list of tools": "- grep: finds\n- glob: names\n* plan: steps\nENDWORD",
 }
 
 
@@ -496,7 +544,7 @@ def test_an_honest_answer_that_shows_a_call_is_an_answer(tmp_path, server, name)
 
 # @scenario SC-ai-agent-161
 def test_the_follow_up_row_says_stopped_after_a_tool_form_end(tmp_path, server):
-    srv = server(said(UNREAD["tag-lines"]), said(UNREAD["invoke"]), said(UNREAD["function"]))
+    srv = server(said(UNREAD["tag-lines"]), said(UNREAD["json"]), said(UNREAD["function"]))
     pane, _ = _go(tmp_path, srv)
     assert "stopped - type a follow-up below" in pane and "done - type a follow-up" not in pane, pane
 

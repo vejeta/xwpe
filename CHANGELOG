@@ -172,19 +172,26 @@ Bugs fixed in 1.6.x:
   now runs nothing, tells the model what it sent was not read and shows it
   the form it reads, and asks again; the third such reply in a row ends the
   run with a line that says so, and the follow-up row reads "stopped". A
-  reply counts as a call in another form only when a mark (a tag, a bracket,
-  a brace, the word TOOL) opens a line and the name of one of the agent's
-  tools follows it, outside a fence, a quote and indented code, so an answer
-  that shows such a tag is an answer. Every reply asked again is shown whole
-  on the pane, and the last one stays there and in the saved conversation.
+  reply counts as a call in another form only with the whole shape: a line
+  that opens with a tag models are known to write calls in (<tool_call>,
+  <function=...>, <|tool...|>, [TOOL_CALLS] and the forms of DeepSeek and
+  gpt-oss), JSON with the name of one of the agent's tools and its
+  arguments, or TOOL in capitals with such a name. A tool call the agent
+  can read is always the reply, whatever stands before it. Fences, quotes and
+  indented code are never read as calls, so an answer that shows a tag is an
+  answer. Every reply asked again is shown whole on the pane, and the last
+  one stays there and in the saved conversation.
 * A reply that is only the model's thought (its reasoning, with no answer
   after it) is shown and nothing more: a `TOOL` line, a plan, a new file or
   a suggestion written inside a thought is never run, applied or offered. In
   the chat the thought shows as it is, with no tool run from it. A thought
   that a server sends inside the answer counts the same way: every <think>
-  or <thinking> block (any letter case) that opens the reply, and all that
-  comes before a closing tag no opening tag began.  A thought cut by an error
-  is not saved as the assistant's words.
+  or <thinking> block (any letter case) that opens the reply, and, for a
+  server that eats the opening tag, all that comes before a closing tag that
+  stands alone on its line, once. A tag in a fence, in code, in a quote or in
+  the text of a file the model writes is only text, and a tool call that can
+  be read is always the reply. A thought cut by an error is not saved as the
+  assistant's words.
 * llama.cpp's server (and vLLM and LM Studio) through the OpenAI-compatible
   backend now gives the editor its window as Ollama does: it is read from the
   server's list of models (`meta.n_ctx`, `max_model_len`,

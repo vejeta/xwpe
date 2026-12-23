@@ -4339,11 +4339,7 @@ struct wpe_ai_stream {
  size_t          tag_len;      /* bytes of the open or close tag matched so far   */
  char           *tag_held;     /* those bytes as written, AI_TAG_HELD_MAX of room  */
  int             tag_drop_blanks;   /* a block just closed: blanks before the next one are no answer */
- size_t          content_out;  /* the answer's bytes given to the sink so far     */
- size_t          answer_from;  /* the answer starts here: a closing tag with no opening one makes
-                                  everything before it a thought                    */
- int             fence;        /* inside a ``` block of the answer: a tag there is text */
- int             ticks;        /* backticks in a row just seen                    */
+ int             had_block;    /* the reply opened with a think block: a closing tag later is text */
  /* The open runs on the editor's loop: until it is done the request waits
     here, and one deadline covers the connect, the handshake and the first
     byte of the answer. */
@@ -5929,36 +5925,17 @@ static int ai_tag_hold(struct wpe_ai_stream *st, char c)
 }
 
 /**
- * ai_tag_answer_byte - Put @c in the answer, and watch for the end of a block of backticks.
- * @st: the stream; @k: the answer's bytes; @c: the byte.
- *
- * A tag inside a ``` block of the answer is the answer's own text.
- */
-static void ai_tag_answer_byte(struct wpe_ai_stream *st, struct ai_tag_sink *k, char c)
-{
- k->out[k->on++] = c;
- st->ticks = c == '`' ? st->ticks + 1 : 0;
- if (st->ticks == 3) { st->fence = !st->fence; st->ticks = 0; }
-}
-
-static void ai_tag_step(struct wpe_ai_stream *st, struct ai_tag_sink *k, char c);
-
-/**
- * ai_tag_replay - What was held was not a tag: it is the answer, byte by byte.
+ * ai_tag_release - What was held was not a tag: it is the answer, as it was written.
  * @st: the stream; @k: the answer's bytes.
  */
-static void ai_tag_replay(struct wpe_ai_stream *st, struct ai_tag_sink *k)
+static void ai_tag_release(struct wpe_ai_stream *st, struct ai_tag_sink *k)
 {
- size_t i, n = st->tag_len;
- char *copy = n ? malloc(n) : NULL;
+ size_t i;
+ for (i = 0; i < st->tag_len; i++)
+  k->out[k->on++] = st->tag_held[i];
  st->tag_len = 0;
  st->tag_state = AI_TAG_PLAIN;
  st->tag_drop_blanks = 0;
- if (!copy) return;
- memcpy(copy, st->tag_held, n);
- for (i = 0; i < n; i++)
-  ai_tag_step(st, k, copy[i]);
- free(copy);
 }
 
 /**
@@ -5978,12 +5955,13 @@ static void ai_tag_start_step(struct wpe_ai_stream *st, struct ai_tag_sink *k, c
  m = ai_tag_match(AI_THINK_OPEN, AI_THINK_OPEN_SHORT, st->tag_len, c);
  if (m == AI_TAG_DONE) {
   st->tag_state = AI_TAG_INSIDE;
+  st->had_block = 1;
   st->tag_len = 0;
   return;
  }
  if (m == AI_TAG_MORE && ai_tag_hold(st, c)) return;
- ai_tag_replay(st, k);                                        /* it was no tag: the answer begins */
- ai_tag_step(st, k, c);
+ ai_tag_release(st, k);                                       /* it was no tag: the answer begins */
+ k->out[k->on++] = c;
 }
 
 /**
@@ -6007,43 +5985,17 @@ static void ai_tag_inside_step(struct wpe_ai_stream *st, char c)
 }
 
 /**
- * ai_tag_plain_step - One byte of the answer: a closing tag with no opening one may come.
- * @st: the stream; @k: the answer's bytes; @c: the byte.
- *
- * Servers that eat the opening tag send "thought </think> answer": all that came before the closing tag
- * is the thought.  The stream cannot know before the tag comes, so it records where the answer starts
- * (wpe_ai_stream_answer_from) and the readers of the turn move what came before to the thought.
- */
-static void ai_tag_plain_step(struct wpe_ai_stream *st, struct ai_tag_sink *k, char c)
-{
- int m;
- if (st->tag_len == 0) {
-  if (c == '<' && !st->fence && ai_tag_hold(st, c)) return;
-  ai_tag_answer_byte(st, k, c);
-  return;
- }
- m = ai_tag_match(AI_THINK_CLOSE, AI_THINK_CLOSE_SHORT, st->tag_len, c);
- if (m == AI_TAG_DONE) {
-  st->answer_from = st->content_out + k->on;
-  st->tag_len = 0;
-  return;
- }
- if (m == AI_TAG_MORE && ai_tag_hold(st, c)) return;
- for (m = 0; (size_t)m < st->tag_len; m++)                     /* it was no tag: what was held is the answer */
-  ai_tag_answer_byte(st, k, st->tag_held[m]);
- st->tag_len = 0;
- ai_tag_step(st, k, c);
-}
-
-/**
  * ai_tag_step - One byte of the content, by where the turn's content stands.
  * @st: the stream; @k: the answer's bytes; @c: the byte.
+ *
+ * Only blocks that open the reply are looked for here: once the answer begins every byte is the
+ * answer's.  (A closing tag with no opening one is judged on the whole reply, wpe_reply_thought_end.)
  */
 static void ai_tag_step(struct wpe_ai_stream *st, struct ai_tag_sink *k, char c)
 {
  if (st->tag_state == AI_TAG_START) ai_tag_start_step(st, k, c);
  else if (st->tag_state == AI_TAG_INSIDE) ai_tag_inside_step(st, c);
- else ai_tag_plain_step(st, k, c);
+ else k->out[k->on++] = c;
 }
 
 /**
@@ -6059,7 +6011,6 @@ static void ai_stream_give_content(struct wpe_ai_stream *st, struct ai_tag_sink 
  for (i = 0; i < k->on; i++)
   if (!ai_tag_is_blank(k->out[i])) st->got_content = 1;
  if (!k->on) return;
- st->content_out += k->on;
  if (cb) cb(k->out, ud);
 }
 
@@ -6115,9 +6066,9 @@ static void ai_stream_end_content(struct wpe_ai_stream *st,
  st->tag_state = AI_TAG_PLAIN;
 }
 
-size_t wpe_ai_stream_answer_from(const wpe_ai_stream *st)
+int wpe_ai_stream_had_block(const wpe_ai_stream *st)
 {
- return st ? st->answer_from : 0;
+ return st && st->had_block;
 }
 
 int wpe_ai_stream_thought_only(const wpe_ai_stream *st)
