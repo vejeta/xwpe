@@ -1464,7 +1464,7 @@ static void buffer_markers_notes_drop(Undo *list, int n)
 }
 
 /**
- * e_buffer_marker_set -Ctrl-K @n: marker @n is where the cursor is, and its
+ * e_buffer_marker_set - Ctrl-K @n: marker @n is where the cursor is, and its
  * highlight is the glyph under the cursor.
  */
 void e_buffer_marker_set(BUFFER *b, int n)

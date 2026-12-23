@@ -302,7 +302,7 @@ def _marked_line_with_x(prefix=""):
     return MARKER_SEED.replace(text, prefix + text[:MARKER_COLUMN] + "X" + text[MARKER_COLUMN:], 1)
 
 
-# @scenario SC-edit-model-28
+# @scenario SC-markers-follow-01
 def test_a_marker_follows_its_text_when_lines_are_put_in_above(tmp_path):
     """Two lines put in above the marked line: Ctrl-O goes to the same
     character of the same line, not to the row number it had."""
@@ -314,7 +314,7 @@ def test_a_marker_follows_its_text_when_lines_are_put_in_above(tmp_path):
             "marker 1 stayed on its row after two lines went in above: %r" % saved
 
 
-# @scenario SC-edit-model-28
+# @scenario SC-markers-follow-01
 def test_a_marker_follows_its_text_when_a_line_is_deleted_above(tmp_path):
     """The first line deleted: the marked line moved up and so did the marker."""
     with WpeSession(str(tmp_path), MARKER_SEED) as s:
@@ -325,7 +325,7 @@ def test_a_marker_follows_its_text_when_a_line_is_deleted_above(tmp_path):
             "marker 1 stayed on its row after a line was deleted above: %r" % saved
 
 
-# @scenario SC-edit-model-28
+# @scenario SC-markers-follow-01
 def test_a_marker_follows_text_typed_before_it_in_its_row(tmp_path):
     """Two letters typed at the start of the marked line: the marker stands on
     the character it stood on, two columns on."""
@@ -339,7 +339,7 @@ def test_a_marker_follows_text_typed_before_it_in_its_row(tmp_path):
             "marker 1 stayed on its column after letters went in before it: %r" % saved
 
 
-# @scenario SC-edit-model-28
+# @scenario SC-markers-follow-01
 def test_a_marker_whose_line_is_deleted_stands_where_the_text_was(tmp_path):
     """The marked line deleted: the marker stands at the start of the line that
     took its place, and Undo brings it back to the character it was on."""
@@ -366,7 +366,7 @@ BEAUTIFY_SEED = "int main(){\nint a=1;\nif(a){\nreturn 0;\n}\nreturn 1;\n}\n"
 BEAUTIFIED_LINE = "\t     int a=1;\n"           # what Beautify makes of the second line
 
 
-# @scenario SC-edit-model-28
+# @scenario SC-markers-follow-01
 def test_a_marker_follows_its_text_through_beautify(tmp_path):
     """Run > Beautify puts six blanks in front of the second line: marker 1,
     set on its "a", stays on the "a"."""
@@ -383,7 +383,7 @@ def test_a_marker_follows_its_text_through_beautify(tmp_path):
             "marker 1 did not stay on the a through Beautify: %r" % saved
 
 
-# @scenario SC-edit-model-28
+# @scenario SC-markers-follow-01
 @requires("enable-ai")
 def test_a_marker_follows_its_text_through_the_assistants_edit(tmp_path):
     """The assistant's accepted edit puts two lines in above the marker's line:
@@ -410,7 +410,7 @@ def test_a_marker_follows_its_text_through_the_assistants_edit(tmp_path):
             "marker 1 stayed on its row through the assistant's edit: %r" % saved
 
 
-# @scenario SC-edit-model-28
+# @scenario SC-markers-follow-01
 def test_a_marker_follows_its_text_when_a_line_wraps_without_a_new_line(tmp_path):
     """Max. Columns 20: letters typed at the start of a line that has a
     marker on its last word make the row wrap into two rows of one line.  The
@@ -432,7 +432,7 @@ def test_a_marker_follows_its_text_when_a_line_wraps_without_a_new_line(tmp_path
             "marker 1 left its character when the line wrapped: %r" % saved
 
 
-# @scenario SC-edit-model-28
+# @scenario SC-markers-follow-01
 def test_a_marker_at_the_place_text_is_typed_goes_behind_the_text(tmp_path):
     """A letter typed on the marker's own character puts the marker behind it:
     the marker stays on the character it was on."""
@@ -447,7 +447,7 @@ def test_a_marker_at_the_place_text_is_typed_goes_behind_the_text(tmp_path):
             "marker 1 did not go behind the letter typed on it: %r" % saved
 
 
-# @scenario SC-edit-model-28
+# @scenario SC-markers-follow-01
 def test_a_marker_follows_its_text_when_a_paste_goes_in_before_it(tmp_path):
     """Three letters copied and pasted at the start of the marked line: the
     marker stands on the character it stood on, three columns on."""
@@ -464,7 +464,7 @@ def test_a_marker_follows_its_text_when_a_paste_goes_in_before_it(tmp_path):
             "marker 1 stayed on its column after a paste went in before it: %r" % saved
 
 
-# @scenario SC-edit-model-28
+# @scenario SC-markers-follow-01
 def test_a_marker_follows_its_text_through_a_split_and_a_join(tmp_path):
     """Enter before the marker's column splits the line: the marker goes down
     with its character.  Backspace joins the pieces again: it goes back."""

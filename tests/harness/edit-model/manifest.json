@@ -201,9 +201,30 @@
   },
   {
    "id": "SC-edit-model-28",
-   "requirement": "A second refusal in a row is not reported as silent; the undo probe compares marks by record kind; the UTF-8 rule is checked; a bookmark (Ctrl-K n) follows its text instead of keeping its row",
+   "requirement": "A second refusal in a row is not reported as silent; the undo probe compares marks by record kind; the UTF-8 rule is checked",
    "layer": "ncurses",
    "test": "tests/test_edit_model_channel.py::test_a_second_refusal_in_a_row_is_not_reported_as_silent",
+   "status": "new"
+  },
+  {
+   "id": "SC-markers-follow-01",
+   "requirement": "A numbered marker (Ctrl-K n) follows its text through every edit instead of keeping its row",
+   "layer": "ncurses",
+   "test": "tests/test_editing_commands.py::test_a_marker_follows_its_text_when_lines_are_put_in_above",
+   "status": "new"
+  },
+  {
+   "id": "SC-markers-follow-01",
+   "requirement": "A numbered marker (Ctrl-K n) follows its text through every edit instead of keeping its row",
+   "layer": "x11",
+   "test": "tests/x11/test_markers.py::test_a_marker_follows_its_text_when_lines_are_put_in_above",
+   "status": "new"
+  },
+  {
+   "id": "SC-markers-follow-02",
+   "requirement": "Undo and Redo give a marker back to the character a step took or moved it from, only while the user has not set it again",
+   "layer": "ncurses",
+   "test": "tests/test_markers_undo.py::test_block_delete_undo_puts_a_marker_back_on_its_character",
    "status": "new"
   },
   {

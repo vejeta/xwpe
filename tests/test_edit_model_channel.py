@@ -466,7 +466,7 @@ def test_the_undo_probe_leaves_the_cursor_to_the_model():
                                                      cursor=False)] == ["text"]
 
 
-# @scenario SC-edit-model-28
+# @scenario SC-markers-follow-01
 def test_a_bookmark_follows_its_text_whatever_the_edit_does_around_it():
     """The manual: a marker follows its text (changed from "keeps its own
     place"; the markers' places after an edit are the lockstep walk's).  What
@@ -494,7 +494,7 @@ def test_a_bookmark_follows_its_text_whatever_the_edit_does_around_it():
     assert selfcheck.check_markers_stay("ctrl_o_0", before, set0)[0][0] == "markers"
 
 
-# @scenario SC-edit-model-28
+# @scenario SC-markers-follow-01
 def test_the_window_compare_holds_the_bookmarks_the_anchor_and_the_find_mark():
     """A Ctrl-U or Ctrl-R gives back text, cursor and block marks, and now
     also leaves every bookmark where it was (settled onto that text), the

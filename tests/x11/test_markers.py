@@ -8,7 +8,7 @@ must take the cursor to the same character of the same line, where X is typed:
 the saved file is the ground truth.
 """
 
-# @scenario SC-edit-model-28
+# @scenario SC-markers-follow-01
 
 
 def test_a_marker_follows_its_text_when_lines_are_put_in_above(xwpe):
