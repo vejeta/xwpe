@@ -1079,7 +1079,7 @@ was taken` and what was not done. A git that never answers is cut at the tool
 limit (`AIToolTimeout`) and the pane says `[agent] the checkpoint was not taken:
 git did not answer in time`. What you type in the first second is kept and
 reaches the editor after the box closes; what you type while the box is up is
-ignored.
+ignored, except Esc and the wish to leave (see above).
 
 The checkpoint's copies of your files live in `checkpoints/<time>-<pid>` below
 the editor's state folder (`~/.local/state/xwpe`). Each folder carries a small
@@ -1164,7 +1164,7 @@ says so.
 | `reverting` | the files after the one being reverted stay as the run wrote them; one line says how many (`[AI] stopped: N files not reverted`) |
 | `preparing the commit` | nothing is committed |
 | `your hooks are running` | the hooks are stopped; nothing is committed |
-| `finishing the commit`, `applying your hooks' changes` | Esc is held off, the box says so, so a commit is never cut in the middle; the limit and the editor's end still end it, and the next start finishes or undoes it |
+| `finishing the commit`, `applying your hooks' changes` | Esc is held off, the box says so, so a commit is never cut in the middle; the limit and the editor's end still end it, and the next start finishes or undoes it. Alt-X (Ctrl-Q in the modern style) and the close button do not stop it either: the work ends first, then the quit asks what it always asks |
 | `checking the index before the command`, `checking what the command left`, `checking what an earlier session left`, `finishing a commit an earlier session left` | as described above; what is not finished is kept for the editor's next start |
 | `checking what git reads and runs` | the write is asked about as for any repository git cannot describe |
 

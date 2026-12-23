@@ -178,16 +178,28 @@ def test_h_a_window_covered_during_the_hooks_is_drawn_again(xwpe, request, tmp_p
 LEAVE_END_S = 30      # the most the editor takes to stop the hooks and end
 # The fifo a row holds the hooks' box's quiet second on (XWPE_UI_HOLD): the keys typed meanwhile stay queued
 # and the box takes them as kept when the row lets it open.
-QUIET_FIFO = os.path.join(os.environ.get("TMPDIR", "/var/tmp"), "xwpe-d185-hooks-%d.quiet" % os.getpid())
+class QuietHold:
+    """The environment of a row whose hooks' box holds its quiet second: the fifo is made beside the row's
+    folder, so it goes with the row's folder and no fifo stays in the temporary folder."""
+
+    def __init__(self):
+        self.fifo = None
+
+    def __call__(self, tmp_path):
+        self.fifo = str(tmp_path.parent / (tmp_path.name + ".quiet"))
+        os.mkfifo(self.fifo)
+        return dict(ENV, XWPE_UI_HOLD="hooks-wait-quiet=%s" % self.fifo, XWPE_UI_TRACE=TRACE + ".ui")
+
+    def release(self):
+        """Let the held quiet second end: write to the fifo the editor watches."""
+        fd = os.open(self.fifo, os.O_RDWR)
+        try:
+            os.write(fd, b"x")
+        finally:
+            os.close(fd)
 
 
-def release_quiet_second():
-    """Let the held quiet second end: write to the fifo the editor watches (made here, once)."""
-    fd = os.open(QUIET_FIFO, os.O_RDWR)
-    try:
-        os.write(fd, b"x")
-    finally:
-        os.close(fd)
+QUIET = QuietHold()
 
 
 def _hooks_are_stopped_and_the_editor_ended(xwpe, folder, head):
@@ -227,20 +239,18 @@ def test_h_the_close_button_in_the_hooks_box_stops_them_and_leaves_under_x11(win
 
 # @scenario SC-ai-wait-leave-close-before-x11
 @requires_gui("enable-ai")
-@pytest.mark.parametrize("xwpe", [dict(ENV, XWPE_UI_HOLD="hooks-wait-quiet=%s" % QUIET_FIFO, XWPE_UI_TRACE=TRACE + ".ui")], indirect=True)
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_ENV_FOR": QUIET}], indirect=True)
 def test_h_a_close_that_comes_as_the_box_opens_stops_the_hooks_under_x11(window_closer, xwpe):
     """The close arrives after the Enter of the commit message and before the box is painted (the row holds the
     box's quiet second): it is heard at the box's first turn as an Esc typed there is, not kept as typed text
     until the hooks end."""
-    if not os.path.exists(QUIET_FIFO):
-        os.mkfifo(QUIET_FIFO)
     folder = _repo_with_hook(xwpe, HANG)
     head = _git(folder, "rev-parse", "HEAD").strip()
     xwpe.key("c", delay=1.5)
     xwpe.key("Return", delay=1.5)
     wait_for(lambda: gui_owner.box_quiet_held_line(gui_owner.HOOKS_BOX) in _trace(folder), "the box's quiet second to be held", 60)
     window_closer(xwpe)
-    release_quiet_second()
+    QUIET.release()
     _hooks_are_stopped_and_the_editor_ended(xwpe, folder, head)
 
 

@@ -961,7 +961,8 @@ stopped while the checkpoint was taken} and what was not done.  A git that
 never answers is cut at the tool limit (@code{AIToolTimeout}) and the pane
 says @samp{[agent] the checkpoint was not taken: git did not answer in time}.
 What you type in the first second is kept and reaches the editor after the box
-closes; what you type while the box is up is ignored.
+closes; what you type while the box is up is ignored, except @key{Esc} and the
+wish to leave (see above).
 
 The checkpoint's copies of your files live in @file{checkpoints/<time>-<pid>}
 below the editor's state folder (@file{~/.local/state/xwpe}), each with a small
@@ -1055,7 +1056,8 @@ Esc: the hooks are stopped and nothing is committed.
 @itemx applying your hooks' changes
 @key{Esc} is held off and the box says so, so a commit is never cut in the
 middle.  The limit and the end of the editor still end it, and the next start
-finishes or undoes it.
+finishes or undoes it.  The key that quits and the close button do not stop it
+either: the work ends first, then the quit asks what it always asks.
 @item checking the index before the command
 @itemx checking what the command left
 @itemx checking what an earlier session left
