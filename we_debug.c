@@ -6185,53 +6185,60 @@ static void e_d_stack_put_row(FENSTER *f, const char *str, const char *whole,
                               int *pi, int *pj)
 {
  BUFFER *b = e_window_text(f);
- int i = *pi, j = *pj, k = 0, l;
+ int i = *pi, j = *pj, k = 0, l, len, term, cols = NUM_COLS_ON_SCREEN_SAFE;
+ char *row;
 
+ if (j < 0)
+  j = 0;
  if (e_d_stack_rows_keep(whole, i) < 0)
   return;                       /* no memory: the rows so far stay whole */
+ row = malloc((size_t)cols + 4);       /* the row as it is laid, given to the buffer whole */
+ if (row == NULL)
+  return;
  do
  {
   if (i >= b->mxlines && e_view_add_row(b) != E_BUFFER_OK)
+  {
+   free(row);
    return;                      /* no memory: the rows so far stay whole */
+  }
+  if (j > 0)
+   (void)wpe_row_copy(b, i, 0, row, j);       /* the row goes on from what the last piece laid */
   if ((i > 0 && j == 0 && wpe_row_byte(b, i-1, wpe_row_len(b, i-1)-1) == '\\') ||
     (e_deb_type == DEB_GDB && j == 0 && (k > 0 || str[k] != '#')))
   {
    for(j = 0; j < 3; j++)
-    b->bf[i].s[j] = ' ';
+    row[j] = ' ';
   }
   for(; isspace(str[k]); k++)
    ;
-  for(; j < NUM_COLS_ON_SCREEN_SAFE - 2 && str[k] != '\n' && str[k] != '\0';
+  for(; j < cols - 2 && str[k] != '\n' && str[k] != '\0';
     j++, k++)
-   *(b->bf[i].s+j) = str[k];
-  b->bf[i].len = j;             /* the bytes laid so far are the row's text: the cut below reads them */
+   row[j] = str[k];
+  len = j;
+  term = '\0';
   if (str[k] != '\0')
   {
+   term = '\n';
    if (str[k] != '\n')
    {
-    for(l = j-1; l > 2 && !isspace(wpe_row_byte(b, i, l)) &&
-      wpe_row_byte(b, i, l) != '=';
-      l--)
+    for(l = j-1; l > 2 && !isspace((unsigned char)row[l]) && row[l] != '='; l--)
      ;
     if (l > 2)
     {
      k -= (j - l - 1);
      for (l++; l < j; l++)
-      b->bf[i].s[l] = ' ';
+      row[l] = ' ';
     }
-    *(b->bf[i].s+j) = '\\';
-    *(b->bf[i].s+j+1) = '\n';
-    *(b->bf[i].s+j+2) = '\0';
-    j++;
-   }
-   else
-   {
-    *(b->bf[i].s+j) = '\n';
-    *(b->bf[i].s+j+1) = '\0';
+    row[j] = '\\';
+    len = ++j;
    }
   }
-  b->bf[i].len = j;
-  b->bf[i].nrc = j + 1;
+  if (e_buffer_set_line_ended(b, i, row, len, term) != E_BUFFER_OK)
+  {
+   free(row);
+   return;                      /* no memory: the rows so far stay whole */
+  }
   if (j != 0 && str[k] != '\0')
   {
    i++;
@@ -6241,6 +6248,7 @@ static void e_d_stack_put_row(FENSTER *f, const char *str, const char *whole,
    j--;
  }
  while (str[k] != '\n' && str[k] != '\0');
+ free(row);
  *pi = i;
  *pj = j;
 }

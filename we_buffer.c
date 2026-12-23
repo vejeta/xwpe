@@ -6301,6 +6301,71 @@ int e_buffer_set_line(BUFFER *b, int y, const char *text, int n)
  return(e_buffer_set_line_ended(b, y, text, n, b->bf[y].s[b->bf[y].len]));
 }
 
+/**
+ * buffer_row_edit - Replace row y by its own bytes with one change made.
+ * @head/@head_n: bytes put in front of the row; @at: a byte column to set to @c, or -1 for none;
+ * @term: the row's end: WPE_WR, '\0', or -1 to keep the row's own.
+ * Return: as e_buffer_set_line_ended; the row is as it was when it fails.
+ */
+static int buffer_row_edit(BUFFER *b, int y, const char *head, int head_n, int at, int c, int term)
+{
+ int len, r;
+ char *bytes;
+
+ if (y < 0 || y >= b->mxlines)
+  return(E_BUFFER_RANGE);
+ len = b->bf[y].len;
+ if (at >= len)
+  return(E_BUFFER_RANGE);
+ bytes = buffer_malloc((size_t)(head_n + len) + 1);
+ if (bytes == NULL)
+  return(E_BUFFER_NOMEM);
+ memcpy(bytes, head, (size_t)head_n);
+ memcpy(bytes + head_n, b->bf[y].s, (size_t)len);
+ if (at >= 0)
+  bytes[head_n + at] = (char) c;
+ if (term < 0)
+  term = b->bf[y].s[len];
+ r = e_buffer_set_line_ended(b, y, bytes, head_n + len, term);
+ free(bytes);
+ return(r);
+}
+
+/**
+ * e_buffer_row_set_byte - Set one byte of row y.
+ * @x: the byte column, inside the row; @c: the byte.
+ *
+ * What the user gets: a mark or a highlight put on a row of a list is seen with the row's breakpoint
+ * and marks where they were.  Return: as e_buffer_set_line_ended; E_BUFFER_RANGE when @x is not in the row.
+ */
+int e_buffer_row_set_byte(BUFFER *b, int y, int x, int c)
+{
+ if (x < 0)
+  return(E_BUFFER_RANGE);
+ return(buffer_row_edit(b, y, "", 0, x, c, -1));
+}
+
+/**
+ * e_buffer_row_prepend - Put @n bytes in front of row y, keeping its end.
+ * What the user gets: a row of Messages gets a mark before its text.
+ */
+int e_buffer_row_prepend(BUFFER *b, int y, const char *text, int n)
+{
+ if (n < 0)
+  return(E_BUFFER_RANGE);
+ return(buffer_row_edit(b, y, text, n, -1, 0, -1));
+}
+
+/**
+ * e_buffer_row_mark_continues - Row y goes on in the row under it.
+ * What the user gets: a wrapped line is one line to the block copy and the clipboard.
+ * Return: as e_buffer_set_line_ended.
+ */
+int e_buffer_row_mark_continues(BUFFER *b, int y)
+{
+ return(buffer_row_edit(b, y, "", 0, -1, 0, '\0'));
+}
+
 /* ---- covers and steps ---- */
 
 /**

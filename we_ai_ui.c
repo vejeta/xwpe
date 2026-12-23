@@ -303,11 +303,8 @@ static int ai_row_continues(int y)
  */
 static void ai_pane_row_continues_below(BUFFER *b, int y)
 {
- int len = wpe_row_len(b, y);
-
  if (!wpe_row_stored(b, y)) return;
- b->bf[y].s[len] = '\0';
- b->bf[y].nrc = len;
+ (void)e_buffer_row_mark_continues(b, y);
 }
 
 /**

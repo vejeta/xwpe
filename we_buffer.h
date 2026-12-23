@@ -118,6 +118,11 @@ int    e_buffer_bytes_reserve(unsigned char **bytes, int *cap, int need);
 int    e_buffer_line_copy(BUFFER *b, const STRING *src, STRING *out);
 int    e_buffer_row_copy(BUFFER *b, int y, STRING *out);
 int    e_buffer_rows_check(BUFFER *b);
+/* One row's bytes, changed in place of a write to `bf[y].s`: the row's breakpoint and marks stay, and
+   a view records nothing. */
+int    e_buffer_row_set_byte(BUFFER *b, int y, int x, int c);
+int    e_buffer_row_prepend(BUFFER *b, int y, const char *text, int n);
+int    e_buffer_row_mark_continues(BUFFER *b, int y);
 void   e_buffer_marks_inside(BUFFER *b);
 
 /* ---- positions: the one owner of where the cursor and the marks stand ----

@@ -4437,20 +4437,13 @@ static int e_build_chain_begin(FENSTER *f, e_build_cont done, void *data)
  */
 static void e_build_mark_row(BUFFER *b, int y)
 {
- size_t m = strlen(E_BUILD_WARNING_MARK), total;
- char *s;
+ size_t m = strlen(E_BUILD_WARNING_MARK);
 
  if (!wpe_row_has(b, y))
   return;
  if (!strncmp(wpe_row_text(b, y, 0), E_BUILD_WARNING_MARK, m))
   return;                                 /* marked by an earlier step */
- total = strlen(wpe_row_text(b, y, 0)) + 1;
- s = REALLOC(b->bf[y].s, total + m);
- memmove(s + m, s, total);
- memcpy(s, E_BUILD_WARNING_MARK, m);
- b->bf[y].s = (void *)s;
- b->bf[y].len += m;
- b->bf[y].nrc += m;
+ (void)e_buffer_row_prepend(b, y, E_BUILD_WARNING_MARK, (int)m);
 }
 
 /**

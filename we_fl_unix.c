@@ -4350,7 +4350,7 @@ int e_ed_man(char *str, FENSTER * f)
         for(j++; wpe_row_byte(b, i, j) > 0 && wpe_row_byte(b, i, j) != ',' && wpe_row_byte(b, i, j) != '.';
             j++);
         if(wpe_row_byte(b, i, bg) == 15)
-          b->bf[i].s[bg] = HFB;
+          (void)e_buffer_row_set_byte(b, i, bg, HFB);
         else
         {
           cc = HFB;
