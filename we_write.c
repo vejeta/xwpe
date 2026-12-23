@@ -6330,6 +6330,36 @@ int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags, const ch
 static int write_aside_reserve(int fd, off_t have, size_t want);
 
 /**
+ * write_aside_put_back - Give a file its old bytes and its old size again.
+ * @fd: the file; @old, @old_len: its old bytes, none when none of them was
+ * touched; @size: its old size.
+ *
+ * What the user gets: after a save that failed, as much of the old file as the
+ * disk still takes.  The side file holds the new text whatever this answers,
+ * so the callers keep the reason of the save and not this one.
+ * Return: 0, or the system's reason for the step that failed.
+ */
+static int write_aside_put_back(int fd, const char *old, size_t old_len, off_t size)
+{
+ size_t at = 0;
+ ssize_t put;
+
+ while (at < old_len)
+ {
+  put = pwrite(fd, old + at, old_len - at, (off_t)at);
+  if (put > 0)
+   at += (size_t)put;
+  else if (put == 0)
+   return(EIO);
+  else if (errno != EINTR)
+   return(errno);
+ }
+ if (ftruncate(fd, size) != 0)
+  return(errno);
+ return(0);
+}
+
+/**
  * write_aside_in_place - Put the text into the file itself, never losing it.
  * @a: the aside file, whole and synced; @text: the bytes.
  * Return: 0, or the reason.
@@ -6365,7 +6395,7 @@ static int write_aside_in_place(WpeWriteAside *a, const char *text)
  {
   /* The zeros that were written past the old end go again: the file is as it was. */
   if ((off_t)len > st.st_size)
-   (void)ftruncate(fd, st.st_size);
+   (void)write_aside_put_back(fd, NULL, 0, st.st_size);
   (void)close(fd);
   return(err);
  }
@@ -6382,12 +6412,8 @@ static int write_aside_in_place(WpeWriteAside *a, const char *text)
   err = errno;
  if (err == 0 && fsync(fd) != 0)
   err = errno;
- if (err != 0 && a->old_len > 0)
- {
-  /* Best effort: the old bytes back, the side file keeps the new text. */
-  (void)pwrite(fd, a->old, a->old_len, 0);
-  (void)ftruncate(fd, (off_t)a->old_len);
- }
+ if (err != 0)
+  (void)write_aside_put_back(fd, a->old, a->old_len, (off_t)a->old_len);
  (void)close(fd);
  return(err);
 }
