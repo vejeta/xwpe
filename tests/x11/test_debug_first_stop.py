@@ -90,7 +90,7 @@ def test_rust_with_no_breakpoint_stops_at_the_start_of_main(xwpe):
 @needs("rustc", "gdb")
 @pytest.mark.parametrize("xwpe", [RUST], indirect=True)
 def test_run_saves_the_window_before_a_rust_session_reads_it(xwpe):
-    xwpe.key(UNSAVED_TEXT, delay=0.4)
+    xwpe.type(UNSAVED_TEXT)
     xwpe.key("ctrl+g", "r", delay=0.6)
 
     def saved():
