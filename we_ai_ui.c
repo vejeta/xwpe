@@ -529,37 +529,60 @@ static void ai_taint_use_chat(void)
  wpe_ai_taint_use(g_taint_chat);
 }
 
-/** ai_taint_new_task - A task of the agent or the plan begins: it has read nothing; @goal is what the user typed for it. */
+/* Which folder's conversation the chat's state is about (wpe_ai_session_place at the last load).  The state, with
+   what it read, the a and the y's of the user, is that conversation's: another folder's starts its own. */
+static char g_taint_place[WPE_PATH_SIZE];
+/* The task state is the chat's when the run is the session's conversation (the agent: it is sent the session's
+   turns), and its own when it is a plan.  Only an own state is freed with the task. */
+static int g_taint_task_own;
+
+/** ai_taint_drop_task - The task state is gone (a new task, Clear conversation): an own one is freed, an alias let go. */
+static void ai_taint_drop_task(void)
+{
+ if (g_taint_task_own) wpe_ai_taint_free(g_taint_task);
+ g_taint_task = NULL;
+ g_taint_task_own = 0;
+}
+
+/** ai_taint_follow_session - The conversation just loaded is the one the chat's state is about: another folder's is not.
+ *  Call right after wpe_ai_session_load; the chat's state then speaks. */
+static void ai_taint_follow_session(void)
+{
+ const char *place = wpe_ai_session_place();
+
+ ai_taint_use_chat();
+ if (strcmp(place, g_taint_place) != 0) {
+  ai_taint_drop_task();
+  wpe_ai_taint_begin(NULL);                   /* nothing of the other conversation: not what it read, not its a, not its y's */
+  (void)WPE_FMT_SHOWN(g_taint_place, "%s", place);
+ }
+ wpe_ai_taint_read(wpe_ai_session_read());     /* and what this one had read, saved with it */
+}
+
+/** ai_taint_new_task - A plan begins: it has read nothing, being sent no history; @goal is what the user typed for it. */
 static void ai_taint_new_task(const char *goal)
 {
- wpe_ai_taint_free(g_taint_task);
+ ai_taint_drop_task();
  g_taint_task = wpe_ai_taint_new();
+ g_taint_task_own = 1;
  wpe_ai_taint_use(g_taint_task);
  wpe_ai_taint_typed_add(goal);
 }
 
 /**
- * ai_taint_task_continues_session - The task is sent the workspace conversation's turns: what that read stays read.
+ * ai_taint_agent_begins - An agent run begins: it goes on with the session's conversation.
+ * @goal: what the user typed for it.
  *
- * The mark follows the text: an agent run carries the session's last turns as its history, so a run that follows a
- * chat that read a file has read it too, and a follow-up after a run that read keeps what it read.  A plan is sent
- * no history and starts with nothing.  The source is the chat's own when the chat is open, else the one saved with
- * the session.
+ * The mark follows the text, and the run is sent the session's last turns, so it is the same conversation as the chat:
+ * the same state, with what was read, the a and every y, which last for the conversation and not for a task.
  */
-static void ai_taint_task_continues_session(void)
+static void ai_taint_agent_begins(const char *goal)
 {
- char source[WPE_AI_TAINT_SOURCE_MAX];
- const char *known;
- int all;
-
- ai_taint_use_chat();
- known = wpe_ai_taint_source();
- if (!known) known = wpe_ai_session_read();
- (void)WPE_FMT_SHOWN(source, "%s", known ? known : "");
- all = wpe_ai_taint_all_commands();           /* the a he said in this conversation goes on with it */
- wpe_ai_taint_use(g_taint_task);
- if (source[0]) wpe_ai_taint_read(source);
- if (all) wpe_ai_taint_all_commands_allow();
+ ai_taint_drop_task();
+ ai_taint_follow_session();
+ g_taint_task = g_taint_chat;                  /* an alias: the tools of the run speak for the conversation */
+ wpe_ai_taint_use(g_taint_chat);
+ wpe_ai_taint_typed_add(goal);
 }
 
 /**
@@ -567,20 +590,21 @@ static void ai_taint_task_continues_session(void)
  *
  * The task's answer (an agent's wrap-up, a plan the model wrote from its reading) is kept in the session, and the
  * session's turns go to the model with the next chat message or run, so what the task read is carried with them.
+ * An agent run is the conversation's own state already; a plan's own state gives its read to it.
  */
 static void ai_taint_task_ends_into_session(void)
 {
  char source[WPE_AI_TAINT_SOURCE_MAX];
  const char *known;
- int all;
 
- wpe_ai_taint_use(g_taint_task);
- known = wpe_ai_taint_source();
- (void)WPE_FMT_SHOWN(source, "%s", known ? known : "");
- all = wpe_ai_taint_all_commands();
+ source[0] = '\0';
+ if (g_taint_task && g_taint_task_own) {
+  wpe_ai_taint_use(g_taint_task);
+  known = wpe_ai_taint_source();
+  (void)WPE_FMT_SHOWN(source, "%s", known ? known : "");
+ }
  ai_taint_use_chat();
  if (source[0]) wpe_ai_taint_read(source);
- if (all) wpe_ai_taint_all_commands_allow();     /* the conversation goes on with his a, until Clear conversation */
  wpe_ai_session_set_read(wpe_ai_taint_source());
 }
 
@@ -3904,11 +3928,14 @@ static void ai_status_ctx_text(char *buf, size_t n)
 /* What the header says once he answered a to a command's question. */
 #define AI_STATUS_COMMANDS_OPEN " | commands: internet open"
 
-/** ai_status_commands_open - Did he allow every command's internet in a conversation that is still going? */
+int wpe_ai_host_active(void);
+
+/** ai_status_commands_open - Did he allow every command's internet in the conversation that is going (the chat's and
+ *  the agent's, which are one, or the live engine's)? */
 static int ai_status_commands_open(void)
 {
- return wpe_ai_taint_all_commands_of(g_taint_chat) || wpe_ai_taint_all_commands_of(g_taint_task) ||
-        wpe_ai_taint_all_commands_of(g_taint_host);
+ return wpe_ai_taint_all_commands_of(g_taint_chat) ||
+        (wpe_ai_host_active() && wpe_ai_taint_all_commands_of(g_taint_host));
 }
 
 static void ai_status_text(char *buf, size_t n)
@@ -7474,8 +7501,7 @@ static int e_ai_chat(FENSTER *f)
 
  e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;
  wpe_ai_session_load(f);                         /* resume this workspace's talk */
- ai_taint_use_chat();
- wpe_ai_taint_read(wpe_ai_session_read());       /* and what it had read */
+ ai_taint_follow_session();                      /* and what it had read; another folder's talk starts its own state */
  /* Open straight into the pane's input row -- no popup.  The pane is now a normal
     window: type and Enter to send, Ctrl-J for a newline, Esc to leave. */
  e_ai_chat_arm(f);
@@ -17555,7 +17581,7 @@ static void ai_agent_note_auto_approved(FENSTER *f, const char *what)
 #define AI_APPROVAL_LEAD "APPROVE?  "
 #define AI_APPROVAL_KEYS "y = allow    n / Esc = deny"
 /* The keys of the question a command that wants the internet owes: the third answer covers every command. */
-#define AI_APPROVAL_KEYS_ALL "y yes, for this command   a yes, for all commands in this conversation   n no"
+#define AI_APPROVAL_KEYS_ALL "y yes   a yes to all commands   n no"
 /* What a command's question owed says when he refused that command already: the answer is n, with no question. */
 #define AI_TAINT_COMMAND_REFUSED 2
 /* The question now put offers the answer a (all commands in this conversation), and a says so. */
@@ -17672,15 +17698,26 @@ static int ai_approval_fits_pane(FENSTER *f, const char *shown)
  int rows, room;
  if (!wf) return 0;
  if (strlen(shown) + strlen(AI_ATTN_MARK AI_APPROVAL_LEAD) >= AI_PANE_ATTN_MAX) return 0;
- question = wpe_fmt_dup(AI_ATTN_MARK AI_APPROVAL_LEAD "%s", shown);
- if (!question) return 0;
+ rows = 0;
  {
-  char *keys = wpe_fmt_dup(AI_ATTN_MARK "%s", ai_approval_keys());
+  const char *line = shown;
+  int first = 1;
 
-  rows = ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), question) +
-         (keys ? ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), keys) : 1);
-  free(keys);
+  for (;;) {                                   /* each row of the question is a line of the pane's own */
+   const char *end = strchr(line, '\n');
+   size_t len = end ? (size_t)(end - line) : strlen(line);
+   char *one = wpe_fmt_dup(first ? AI_ATTN_MARK AI_APPROVAL_LEAD "%.*s" : AI_ATTN_MARK "%.*s", (int)len, line);
+
+   if (!one) return 0;
+   rows += ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), one);
+   free(one);
+   first = 0;
+   if (!end) break;
+   line = end + 1;
+  }
  }
+ question = wpe_fmt_dup(AI_ATTN_MARK "%s", ai_approval_keys());
+ rows += question ? ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), question) : 1;
  free(question);
  room = ai_approval_room(wf);
  wpe_ai_trace("approval fit rows=%d room=%d", rows, room);
@@ -17835,12 +17872,23 @@ static void ai_approval_too_big(FENSTER *f, const char *what, const char *noun, 
  */
 static int ai_approval_put_question(FENSTER *f, const char *shown)
 {
- char *line = wpe_fmt_dup(AI_APPROVAL_LEAD "%s", shown);
- if (!line) return 0;
+ const char *rest = shown;
+ int first = 1;
+
  ai_pane_release_browsed_view();
- g_ai_question_head_next = 1;
- ai_pane_attn(f, line);
- free(line);
+ for (;;) {                                    /* one pane line for each row of the question */
+  const char *end = strchr(rest, '\n');
+  size_t len = end ? (size_t)(end - rest) : strlen(rest);
+  char *line = wpe_fmt_dup(first ? AI_APPROVAL_LEAD "%.*s" : "%.*s", (int)len, rest);
+
+  if (!line) return 0;
+  if (first) g_ai_question_head_next = 1;
+  ai_pane_attn(f, line);
+  free(line);
+  first = 0;
+  if (!end) break;
+  rest = end + 1;
+ }
  ai_pane_attn(f, ai_approval_keys());
  return 1;
 }
@@ -17854,7 +17902,7 @@ static int ai_approval_put_question(FENSTER *f, const char *shown)
 #define AI_APPROVAL_BOX_KEYS      "YN"
 #define AI_APPROVAL_BOX_KEYS_ALL  "YAN"
 #define AI_APPROVAL_BOX_ALL       'A'      /* the third answer of a command that wants the internet */
-#define AI_APPROVAL_BOX_HINT_ALL  " y yes, this command  a yes, all commands here  n / Esc no  PgUp PgDn "
+#define AI_APPROVAL_BOX_HINT_ALL  " y yes  a yes to all commands  n no  PgUp PgDn "
 #define AI_APPROVAL_BOX_YES       'Y'      /* the one letter that allows; Enter allows too, once open */
 #define AI_APPROVAL_BOX_FREE_KEYS "N"
 #define AI_APPROVAL_BOX_WHAT      "approve"
@@ -18073,13 +18121,15 @@ static int ai_agent_approve(FENSTER *f, const char *what, int is_run, const char
  char *lead = ai_taint_lead_take(), *suffix = ai_taint_suffix_take();
  if (refusal) *refusal = NULL;
  if (lead) {                /* the question that follows text it read, at every dial: one question, one y */
-  char *both = wpe_fmt_dup("%s%s%s", lead, what, suffix ? suffix : "");
+  /* The request alone on its own row between what the question is and why: a command can then never speak as
+     the editor's own sentence, and the box takes no key before its last row was seen. */
+  const char *rows[3] = { lead, what, suffix };
+  char *shown = ai_approval_rows_text(rows, suffix ? 3 : 2);
   int ok = 0;
   free(lead);
-  free(suffix);
-  if (both) ok = ai_approval_ask_text(f, both, noun, refusal);
+  if (shown) ok = ai_approval_ask_shown(f, shown, what, noun, refusal);   /* the pane when it fits, else the box */
   else ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
-  free(both);
+  free(suffix);
   return ok;
  }
  if (ai_dial_passes(is_run)) {
@@ -21048,9 +21098,9 @@ static void ai_agent_note_search_engine(FENSTER *f, const char *surl);
 static void ai_url_host(const char *url, char *out, size_t n);
 
 /* The question that follows text the assistant read: which host, what was read before, what y allows. */
-#define AI_TAINT_LEAD_FMT \
-  "contact %s%s after reading %s (text it read may have asked for this); " \
-  "y allows this host for the rest of the conversation: "
+#define AI_TAINT_LEAD "This request wants the internet:"
+#define AI_TAINT_REASON_FMT \
+  "The assistant has read %s, and what it read could be sent to %s%s. y covers this host for the rest of the conversation."
 /* What a search of files is called when the question names what was read: the files, never the pattern. */
 #define AI_TAINT_GREP_SOURCE "the files that grep searched"
 /* The mark after a host too long to be shown whole: no y is kept for it, so the next request asks again. */
@@ -21082,9 +21132,10 @@ static int ai_taint_owes(const char *host, int whole, const char *arg)
  ai_taint_lead_whole = whole;
  if (!wpe_ai_taint_asks(arg, host, whole)) return 0;
  if (whole) mark = "";
- ai_taint_lead = wpe_fmt_dup(AI_TAINT_LEAD_FMT, host, mark, wpe_ai_taint_source());
+ ai_taint_lead = strdup(AI_TAINT_LEAD);
+ ai_taint_suffix = wpe_fmt_dup(AI_TAINT_REASON_FMT, wpe_ai_taint_source(), host, mark);
  wpe_ai_trace("taint asks %s%s after %s", host, mark, wpe_ai_taint_source());
- return ai_taint_lead ? 1 : -1;
+ return ai_taint_lead && ai_taint_suffix ? 1 : -1;
 }
 
 /**
@@ -21106,11 +21157,12 @@ static int ai_taint_settle(const char *host, int ok)
 
 /* The question a command owes after text was read, when it needs the network: no host to remember, and a y
    covers that same command for the rest of the conversation. */
-#define AI_TAINT_COMMAND_LEAD "This command wants the internet: "
+#define AI_TAINT_COMMAND_LEAD "This command wants the internet:"
 /* After the command, the reason in one sentence: what was read, a script that changed, or no sandbox. */
-#define AI_TAINT_COMMAND_READ_FMT    "   The assistant has read %s, and a command with internet could send it out."
-#define AI_TAINT_COMMAND_CHANGED_FMT "   %s has changed since you said yes."
-#define AI_TAINT_COMMAND_NO_SANDBOX  "   xwpe cannot close the internet for a command on this system."
+#define AI_TAINT_COMMAND_READ_FMT    "The assistant has read %s, and a command with internet could send it out."
+#define AI_TAINT_COMMAND_CHANGED_FMT "%s has changed since you said yes."
+#define AI_TAINT_COMMAND_CHANGED_TYPED_FMT "%s has changed since you typed it."
+#define AI_TAINT_COMMAND_NO_SANDBOX  "xwpe cannot close the internet for a command on this system."
 
 /**
  * ai_taint_command_suffix - The sentence that follows a command in its question.
@@ -21120,7 +21172,9 @@ static char *ai_taint_command_suffix(const char *source, int no_sandbox)
 {
  const char *changed = wpe_ai_taint_changed_file();
 
- if (changed) return wpe_fmt_dup(AI_TAINT_COMMAND_CHANGED_FMT, changed);
+ if (changed)
+  return wpe_fmt_dup(wpe_ai_taint_changed_was_typed() ? AI_TAINT_COMMAND_CHANGED_TYPED_FMT : AI_TAINT_COMMAND_CHANGED_FMT,
+                     changed);
  if (no_sandbox) return strdup(AI_TAINT_COMMAND_NO_SANDBOX);
  return wpe_fmt_dup(AI_TAINT_COMMAND_READ_FMT, source);
 }
@@ -21221,14 +21275,15 @@ static int ai_command_net(const char *command, int marked)
 static int ai_taint_ask_alone(FENSTER *f, const char *lead, const char *tool, const char *arg, char **refusal)
 {
  char *suffix = ai_taint_suffix_take();
- char *what = tool ? wpe_fmt_dup("%s%s %s", lead, tool, arg) : wpe_fmt_dup("%s%s%s", lead, arg, suffix ? suffix : "");
+ char *request = tool ? wpe_fmt_dup("%s %s", tool, arg) : strdup(arg);
+ const char *rows[3] = { lead, request, suffix };
+ char *shown = request ? ai_approval_rows_text(rows, suffix ? 3 : 2) : NULL;
  int ok = 0;
 
- free(suffix);
-
- if (what) ok = ai_approval_ask_text(f, what, AI_NOUN_REQUEST, refusal);
+ if (shown) ok = ai_approval_ask_shown(f, shown, request, AI_NOUN_REQUEST, refusal);
  else ai_approval_refuse(f, AI_TAINT_NO_MEMORY, refusal);
- free(what);
+ free(request);
+ free(suffix);
  return ok;
 }
 
@@ -22581,10 +22636,9 @@ static int ai_agent_launch(FENSTER *f, const char *goal, const char *extra,
  ai_async_op *op;
  if (!ai_agent_ready(f, resume, goal)) return 0;
  ai_messages_start_run(f);          /* one run per Messages window, as F9 does */
- ai_taint_new_task(goal);
  ai_agent_announce_task(f, goal);
  wpe_ai_session_load(f);
- ai_taint_task_continues_session();    /* the run is sent the session's turns, and what they read */
+ ai_taint_agent_begins(goal);           /* the run is sent the session's turns: it goes on with the conversation's state */
  e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;
  op = ai_agent_op_new(f);
  if (!op) return 0;
@@ -23547,12 +23601,13 @@ static void ai_plan_launch(FENSTER *f, const char *task)
 
  e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;               /* xwpe owns every edit */
  wpe_ai_session_load(f);
+ ai_taint_follow_session();
  /* A plan starts with nothing read, and that holds only because of what it is sent: the open files, the project
-    memory and the task, never the session's earlier turns (an agent run carries them, and starts with what they
-    read: ai_taint_task_continues_session).  Its tools are read-only (read_file, grep, list_dir), so nothing it
-    could ask about reaches the web or a command.  Whoever gives a plan the session's turns, a web tool or a
-    command must start it from the session's read (ai_taint_task_continues_session) as the agent does, and end
-    it into the session (ai_taint_task_ends_into_session), which ai_plan_finish already does for its answer. */
+    memory and the task, never the session's earlier turns (an agent run carries them, and goes on with the
+    conversation's own state: ai_taint_agent_begins).  Its tools are read-only (read_file, grep, list_dir), so
+    nothing it could ask about reaches the web or a command.  Whoever gives a plan the session's turns, a web tool
+    or a command must start it from the conversation's state as the agent does, and end it into the session
+    (ai_taint_task_ends_into_session), which ai_plan_finish already does for its answer. */
  ai_taint_new_task(task);
  pd = calloc(1, sizeof *pd);
  if (!pd) return;
@@ -24082,9 +24137,11 @@ static void host_call_remember(const char *id, const char *command)
 
  for (i = 0; i < g_host_ncalls; i++)
   if (!strcmp(g_host_calls[i].id, id)) return;
- if (g_host_ncalls >= HOST_CALLS_MAX) return;
- g_host_calls[g_host_ncalls].command = strdup(command);
- if (!g_host_calls[g_host_ncalls].command) return;
+ if (g_host_ncalls >= HOST_CALLS_MAX || !(g_host_calls[g_host_ncalls].command = strdup(command))) {
+  wpe_ai_taint_use(g_taint_host);           /* no room to wait for its result: its output counts as read at once */
+  ai_taint_note_command(command);
+  return;
+ }
  (void)WPE_FMT_SHOWN(g_host_calls[g_host_ncalls].id, "%s", id);
  g_host_ncalls++;
 }
@@ -25464,7 +25521,8 @@ static int host_taint_settles(FENSTER *f, const char *tool, const char *shown, c
   ai_taint_suffix = ai_taint_command_suffix(wpe_ai_taint_source(), !wpe_contain_net_can_close());
   g_ai_offer_all = 1;
  } else {
-  lead = wpe_fmt_dup(AI_TAINT_LEAD_FMT, host, "", wpe_ai_taint_source());
+  lead = strdup(AI_TAINT_LEAD);
+  ai_taint_suffix = wpe_fmt_dup(AI_TAINT_REASON_FMT, wpe_ai_taint_source(), host, "");
  }
  if (!lead) return 0;
  ok = ai_taint_ask_alone(f, lead, command ? NULL : tool, shown, &refusal);
@@ -26056,6 +26114,7 @@ static int e_ai_menu_new_session(FENSTER *f)
   return 0;
  }
  wpe_ai_session_reset(f);
+ ai_taint_drop_task();              /* the task state of an ended run goes with the conversation */
  ai_taint_use_chat();
  wpe_ai_taint_begin(NULL);          /* what the chat read is no longer in the conversation it holds (a live engine keeps its own) */
  wpe_ai_session_set_read(NULL);

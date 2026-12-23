@@ -11805,6 +11805,16 @@ static struct {
  char  *read;                /* what the chat had read ("file notes.txt"), kept with it, or NULL */
 } sess;
 
+/* The project or folder the conversation in memory was loaded for ("" before one was): what a read, an a and a y
+   are tied to, so another folder's conversation never inherits them. */
+static char sess_place[WPE_PATH_SIZE];
+
+/** wpe_ai_session_place - See we_ai.h. */
+const char *wpe_ai_session_place(void)
+{
+ return sess_place;
+}
+
 /** wpe_ai_session_read - See we_ai.h. */
 const char *wpe_ai_session_read(void)
 {
@@ -12140,7 +12150,9 @@ void wpe_ai_session_load(FENSTER *f)
 
  sess_free();
  wpe_ai_resume_id_take(&e_ai_resume_session, NULL);
+ sess_place[0] = '\0';
  if (ws_session_place(f, leaf, sizeof leaf, place, sizeof place) != 0) return;
+ (void)WPE_FMT_SHOWN(sess_place, "%s", place);
  if (ws_state_file_path(WS_SESSION_SUB, leaf, path, sizeof path) != 0) return;
  text = ws_read_file(path, 2000000);
  if (!text) return;

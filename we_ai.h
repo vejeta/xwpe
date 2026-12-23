@@ -1068,6 +1068,9 @@ int   wpe_ai_session_project_announced(void);
 /* What the chat had read ("file notes.txt"), kept with its saved conversation and given back with it; NULL for
    nothing.  Never an allowed host or command. */
 const char *wpe_ai_session_read(void);
+/* The project file or folder the conversation in memory was loaded for ("" before the first load): what the
+   assistant's state about it (what it read, the a and the y's of the user) is tied to. */
+const char *wpe_ai_session_place(void);
 void  wpe_ai_session_set_read(const char *source);
 void  wpe_ai_session_mark_project_announced(void);
 /* Whether a chat turn of this session has answered with a tool line yet: from

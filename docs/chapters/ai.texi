@@ -1157,18 +1157,27 @@ always did, with the network web access gives it.  After a read the editor's
 own @code{run_command} runs with the network @emph{closed}, and without a
 question, also with web access on, so @command{make}, @command{git status} and
 @command{ls} never ask.  A command that needs the network is marked by the
-model, @samp{[net]}, as git work is marked @samp{[git]}; that one asks, the
-command first (@samp{This command wants the internet: @dots{}}), then one
-sentence why, then the keys: @kbd{y} for this command, @kbd{a} for all commands
-in this conversation, @kbd{n} no.  One @kbd{y} covers that same command, nothing
-else, for the rest of the conversation, whatever ran or was written in between,
-so @command{npm install} asks once.  It asks again only when a file the
-command's own line names (@file{./s.sh}, @code{bash s.sh}, @code{-r
-requirements.txt}) is not what it was at the @kbd{y}, and the question says
-which (@samp{s.sh has changed since you said yes}); a script that a named
-script calls is not looked at.  @kbd{a} ends the network questions for commands
-until Clear conversation, and the pane's header says @samp{commands: internet
-open}; a web fetch's host is still asked.  @kbd{n} does not run the command,
+model, @samp{[net]}, as git work is marked @samp{[git]}; that one asks
+(@samp{This command wants the internet:}), the command alone on the next row, one
+sentence why below it, then the keys: @kbd{y} yes, @kbd{a} yes to all commands,
+@kbd{n} no, so that a command can never speak as the editor.  One @kbd{y} covers
+that same command, nothing else, for the rest of the conversation, from one task
+to the next and whatever ran or was written in between, so @command{npm install}
+asks once.  It asks again only when a file the command's own line names
+(@file{./s.sh}, @code{bash s.sh}, @code{sh ~/s.sh}, @code{cd sub && sh s.sh},
+@code{-r requirements.txt}, a name in quotes or with a backslash) is not what it
+was at the @kbd{y}, and the question says which (@samp{s.sh has changed since you
+said yes}, or @samp{since you typed it} for a command you typed).  A line that
+names more than 32 files, a file named by a variable or a glob, and a script that
+a named script calls are not looked at.  The @kbd{y}, the @kbd{a} and what was
+read belong to one conversation, the chat's and the agent's, which share the
+session, and each folder's own; Clear conversation takes them back.  @kbd{a} ends
+the network questions for commands until Clear conversation, and the pane's
+header says @samp{commands: internet open}; a web fetch's host is still asked.
+A command that stands whole in your own message, on word limits with two words
+or more, counts as typed by you, and so does a @command{curl} or @command{wget}
+that only downloads the one address you typed (an option that sends something, a
+pipe, a second command or a substitution asks as before).  @kbd{n} does not run the command,
 tells the model, and the same command is not asked again until your next
 message.  Where nothing on the system closes the network for a command (no
 sandbox, macOS, the BSDs), every command asks after a read, with

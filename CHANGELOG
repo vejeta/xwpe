@@ -2465,7 +2465,13 @@ Changes
   asks again only when a file the command names changed, and says which.  A
   third answer, a, covers every command until Clear conversation.  An n is
   not asked twice until you speak again.  What a chat read stays read when
-  the agent goes on with its turns.  A chat
+  the agent goes on with its turns.  The y, the a and what was read last for
+  the conversation, from one task to the next, and belong to the folder's own
+  conversation.  A changed script is noticed in the shapes a model writes (cd
+  sub && sh s.sh, ~/s.sh, a name with a blank).  The question puts the command
+  alone on its row, the reason below and short keys.  A command that stands
+  whole in your own message, and a curl or wget that only downloads an address
+  you typed, are not asked.  A chat
   saved by an older editor comes back as having read something.  The address
   of a page is sent without its #fragment.
 

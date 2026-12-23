@@ -468,19 +468,30 @@ command for the conversation; a command that fails for want of the network
 tells the model so in one line, so `npm install` asks once. The engine's Bash,
 which cannot be closed command by command, asks when its session started with
 the open network, and one `y` covers the same command. The question reads
-"This command wants the internet: npm install", then one sentence why (what the
-assistant read), then the keys: `y` yes for this command, `a` yes for all
-commands in this conversation, `n` no. **One `y` covers that same command for
-the rest of the conversation**, whatever ran or was written in between, so
-`npm install`, `git fetch` and `pip install` ask once; a `y` for `npm install`
-covers it also if `package.json` changed since. It is asked again in one case:
-a file the command's own line names (`./s.sh`, `bash s.sh`, `-r
-requirements.txt`) is not what it was at the `y`, whoever wrote it, and the
-question says "s.sh has changed since you said yes"; a script that a named
-script calls is not looked at. A command you typed as a whole line follows the
-same rule. **`a`** means no more network questions for commands until Clear
-conversation or a new conversation, and the pane's header then says "commands:
-internet open"; a web fetch's host is still asked. **`n`** does not run the
+"This command wants the internet:", the command alone on the next row, one
+sentence why (what the assistant read) below it, then the keys: `y` yes, `a` yes
+to all commands, `n` no. A command can therefore never speak as the editor. **One
+`y` covers that same command for the rest of the conversation**, from one task
+to the next and whatever ran or was written in between, so `npm install`, `git
+fetch` and `pip install` ask once; a `y` for `npm install` covers it also if
+`package.json` changed since. It is asked again in one case: a file the
+command's own line names (`./s.sh`, `bash s.sh`, `sh ~/s.sh`, `cd sub && sh
+s.sh`, `-r requirements.txt`, a name in quotes or with a backslash) is not what
+it was at the `y`, whoever wrote it, and the question says "s.sh has changed
+since you said yes" (or "since you typed it", for a command you typed). A line
+that names more than 32 files, a file named by a variable (`$F`) or a glob
+(`s*.sh`), and a script that a named script calls are not looked at: the price
+of looking at the files, not at the acts. **The `y`, the `a` and what was read
+belong to one conversation**: the chat's and the agent's, which share the
+session, and each folder's own; another folder's conversation starts with none of
+them, and Clear conversation takes them all back. **`a`** means no more network
+questions for commands until Clear conversation, and the pane's header then says
+"commands: internet open"; a web fetch's host is still asked. A command counts
+as typed by you, and is not asked, when it stands whole in your own message, on
+word limits and with two words or more; a `curl` or `wget` counts too when its
+only address is one you typed and it only downloads (any option that sends
+something, a pipe, a second command or a substitution asks as before). What
+follows `tee`, `>` or `-o` is written to and is no reason to ask again. **`n`** does not run the
 command, tells the model you refused it, and the same command is not asked
 again until your next message. **Where nothing on the system closes the
 network for a command** (the sandbox is off or forced off, macOS, the BSDs) a

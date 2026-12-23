@@ -29,8 +29,8 @@ OPEN_NETWORK = needs("fact:namespaces", "fact:open-network", "fact:stub-host")
 REAL_BIN = os.path.abspath(wpe_driver.WPE_BIN)       # the editor a stub host starts, whatever an earlier row put in its place
 
 READ = "TOOL read_file notes.txt"
-ASKED = "after reading file notes.txt"
-HOST_WORDS = "may have asked for this"
+ASKED = "has read file notes.txt"
+HOST_WORDS = "could be sent to"
 RUN_WORDS = "for the rest of the conversation"
 ANSWER = "ANSWER AFTER TAINT"
 
@@ -170,7 +170,15 @@ def test_the_agent_loop_asks_after_a_read_too(tmp_path):
 
 COMMAND_WORDS = "run a command that can reach the internet"
 COMMAND_TRACE = "taint asks command after file notes.txt"
-QUESTION_OPEN = "approve question open"        # a key sent after this line is the question's
+QUESTION_SETTLED = ("question settled", "box approve settled")   # the pane's question, the box's: a key after it is read
+
+
+def question_settled(s, trace, n, tmo=30):
+    """True once the n-th question (in the pane or in the box) is open and takes keys: a key sent before is dropped."""
+    def count():
+        text = trace.read_text() if trace.exists() else ""
+        return sum(text.count(w) for w in QUESTION_SETTLED)
+    return wpe_driver.wait_until(s, lambda: count() >= n, tmo=tmo, what="question %d settled" % n)
 
 
 def _agent_turns(tmp_path, monkeypatch, turns, web="on", answers=(), needle=COMMAND_TRACE, port=9):
@@ -190,7 +198,7 @@ def _agent_turns(tmp_path, monkeypatch, turns, web="on", answers=(), needle=COMM
         for n, key in enumerate(answers, 1):
             assert wait_trace(s, trace, needle, 30, count=n), \
                 "question %d was not put:\n%s" % (n, "\n".join(s.display()))
-            assert wait_trace(s, trace, QUESTION_OPEN, 30, count=n), "question %d did not open" % n
+            assert question_settled(s, trace, n), "question %d did not open" % n
             s.key(key, delay=1.0)
         assert wait_screen(s, ANSWER, tmo=30), "the run did not end:\n" + "\n".join(s.display())
         return "\n".join(s.display()), trace.read_text()
@@ -299,6 +307,7 @@ def test_with_no_sandbox_at_all_a_marked_command_asks_since_the_command_has_the_
         s.key(ALT.AI); s.key("g")
         s.key("do it"); s.key("\r", delay=1.0)
         assert wait_trace(s, trace, COMMAND_TRACE, 30), "a command with the machine's network was not asked"
+        assert question_settled(s, trace, 1), "the question did not open"
         s.key("n", delay=1.0)
         assert wait_screen(s, ANSWER, tmo=30), "the run did not end"
     assert not (tmp_path / "ran1").exists(), "the denied command ran"
@@ -321,22 +330,26 @@ def _pane_words(rows):
     return " ".join(" ".join(inner).split())
 
 
-def _agent_no_sandbox(tmp_path, turns, answers):
+def _agent_no_sandbox(tmp_path, turns, answers, goal="do it", cols=None, rows_out=None, **env_more):
     """The agent at auto with the sandbox forced off, the mock model giving @turns; the n-th question is answered
-    with answers[n].  Returns the pane at each question, then the trace."""
+    with answers[n].  @goal is what he types for the task, @cols the screen's width, @env_more more of the editor's
+    environment.  Returns the screen's words at each question, then the trace."""
     _setup(tmp_path, 9)
     env = _mock_env(tmp_path, "@@TURN@@".join(list(turns) + ["DONE " + ANSWER]), policy="auto",
-                    XWPE_AI_CONTAIN_FORCE="none")
+                    XWPE_AI_CONTAIN_FORCE="none", **env_more)
     trace = tmp_path / "ai.trace"
     shots = []
-    with WpeSession(str(tmp_path), "int main(void){return 0;}\n", env_extra=env) as s:
+    size = {"cols": cols} if cols else {}
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n", env_extra=env, **size) as s:
         s.key(ALT.AI); s.key("g")
-        s.key("do it"); s.key("\r", delay=1.0)
+        s.key(goal); s.key("\r", delay=1.0)
         for n, key in enumerate(answers, 1):
             assert wait_trace(s, trace, COMMAND_TRACE, 30, count=n), \
                 "question %d was not put:\n%s" % (n, "\n".join(s.display()))
-            assert wait_trace(s, trace, QUESTION_OPEN, 30, count=n), "question %d did not open" % n
+            assert question_settled(s, trace, n), "question %d did not open" % n
             shots.append(_pane_words(s.display()))
+            if rows_out is not None:
+                rows_out.append(list(s.display()))
             s.key(key, delay=1.0)
         assert wait_screen(s, ANSWER, tmo=30), "the run did not end:\n" + "\n".join(s.display())
     return shots, trace.read_text()
@@ -405,14 +418,14 @@ def test_a_read_that_gave_no_text_makes_nothing_read_and_grep_names_files_not_it
     try:
         _setup(tmp_path, port)
         text = _run(tmp_path, "TOOL read_file nosuch.txt@@TURN@@TOOL web_search xwpe editor@@TURN@@" + ANSWER)
-        assert "after reading" not in text and requests, "a file that is not there made a question:\n" + text
+        assert "The assistant has read" not in text and requests, "a file that is not there made a question:\n" + text
         other = tmp_path / "grep"
         other.mkdir()
         _setup(other, port)
         text = _run(other, "TOOL grep SECRETWORD@@TURN@@TOOL web_search xwpe editor@@TURN@@" + ANSWER, keys=["n"],
                     wait="APPROVE?")
         text = " ".join(text.split())                    # the pane wraps the question where it likes
-        assert "after reading the files that grep searched" in text and "reading SECRETWORD" not in text, text
+        assert "has read the files that grep searched" in text and "read SECRETWORD" not in text, text
     finally:
         srv.shutdown()
         srv.server_close()

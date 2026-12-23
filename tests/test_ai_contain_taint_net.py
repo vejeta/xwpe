@@ -15,12 +15,12 @@ from build_config import requires
 from host_tools import stub_host
 from test_ai_chat_web import _web_server
 from test_ai_contain_taint import (ANSWER, ASKED, COMMAND_TRACE, OPEN_NETWORK, READ, REAL_BIN, _agent_commands,
-                                   _agent_no_sandbox, _agent_turns, _mock_env, _setup)
+                                   _agent_no_sandbox, _agent_turns, _mock_env, _setup, question_settled)
 from test_ai_host_dial_and_interrupt import _perm_env
 from wpe_driver import ALT, WpeSession, wait_screen, wait_trace
 
 pytestmark = requires("enable-ai")
-KEYS_ALL = "a yes, for all commands in this conversation"
+KEYS_ALL = "a yes to all commands"
 HEADER_OPEN = "commands: internet open"
 # Ten ordinary turns: one install (marked), two builds, three edits.
 ORDINARY = [READ, "TOOL run_command [net] echo install", "TOOL run_command make -n",
@@ -128,3 +128,118 @@ def test_clear_conversation_leaves_what_a_live_engine_read_which_is_still_its_ow
             "the engine keeps its own history through a Clear, and its Bash was not asked:\n" + trace.read_text()
         s.key("n", delay=0.8)
         assert wait_screen(s, "TASK 2 DONE", tmo=20)
+
+
+def _two_runs(tmp_path, first, second, answers, clear_between=False):
+    """The agent at auto, no sandbox, two runs in one conversation: the model gives @first, DONE, @second, DONE.
+    The n-th question is answered with answers[n].  Returns the trace."""
+    _setup(tmp_path, 9)
+    reply = "@@TURN@@".join(list(first) + ["DONE FIRST RUN"] + list(second) + ["DONE " + ANSWER])
+    env = _mock_env(tmp_path, reply, policy="auto", XWPE_AI_CONTAIN_FORCE="none")
+    trace = tmp_path / "ai.trace"
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n", env_extra=env) as s:
+        n = 0
+        for goal, last in (("do it", "FIRST RUN"), ("and again", ANSWER)):
+            s.key(ALT.AI); s.key("g")
+            s.key(goal); s.key("\r", delay=1.0)
+            while answers and n < len(answers) and not wait_screen(s, last, tmo=3):
+                if not wait_trace(s, trace, COMMAND_TRACE, 30, count=n + 1):
+                    break
+                assert question_settled(s, trace, n + 1), "question %d did not open" % (n + 1)
+                s.key(answers[n], delay=1.0)
+                n += 1
+            assert wait_screen(s, last, tmo=30), "the run did not end:\n" + "\n".join(s.display())
+            if clear_between and last == "FIRST RUN":
+                s.key("\x1b", delay=0.6)
+                s.key(ALT.AI, delay=0.6); s.key("n", delay=1.0)           # Clear conversation
+    return trace.read_text()
+
+
+# @scenario SC-ai-sandbox-taint-41
+def test_a_y_lasts_for_the_conversation_and_not_for_a_task(tmp_path):
+    install = "TOOL run_command echo install"
+    trace = _two_runs(tmp_path, [READ, install], [install], ["y"])
+    assert trace.count(COMMAND_TRACE) == 1, "the second task asked again for the same command:\n" + trace[-900:]
+
+
+# @scenario SC-ai-sandbox-taint-42
+def test_the_answer_a_goes_with_the_conversation_and_clear_takes_it_back(tmp_path):
+    first, second = [READ, "TOOL run_command echo one"], [READ, "TOOL run_command echo two"]
+    trace = _two_runs(tmp_path, first, second, ["a"], clear_between=False)
+    assert trace.count(COMMAND_TRACE) == 1, "a command asked after the answer a:\n" + trace[-900:]
+    other = tmp_path / "cleared"
+    other.mkdir()
+    trace = _two_runs(other, first, second, ["a", "n"], clear_between=True)
+    assert trace.count(COMMAND_TRACE) == 2, "the a outlived Clear conversation:\n" + trace[-900:]
+
+
+# The shapes a model writes: a folder to go to first, the home, a name with a blank.
+SHAPES = {
+    "cd": ("cd sub && sh s.sh", "sub/s.sh", "s.sh", {}),
+    "tilde": ("sh ~/h.sh", "h.sh", "~/h.sh", {"HOME": None}),
+    "blank": ('sh "my file.sh"', "my file.sh", "my file.sh", {}),
+    "backslash": ("sh my\\ file.sh", "my file.sh", "my file.sh", {}),
+}
+
+
+# @scenario SC-ai-sandbox-taint-43
+@pytest.mark.parametrize("shape", list(SHAPES))
+def test_a_changed_script_is_asked_again_in_the_shapes_models_write(tmp_path, shape):
+    command, script, name, more = SHAPES[shape]
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "s.sh").write_text("echo one\n")
+    (tmp_path / "h.sh").write_text("echo one\n")
+    (tmp_path / "my file.sh").write_text("echo one\n")
+    env = {k: (str(tmp_path) if v is None else v) for k, v in more.items()}
+    run = "TOOL run_command " + command
+    shots, trace = _agent_no_sandbox(
+        tmp_path, [READ, run, "TOOL write_file %s\necho changed\n@@END" % script, run], ["y", "n"], **env)
+    assert "%s has changed since you said yes" % name in shots[1], "the changed script was not asked again:\n" + shots[1]
+
+
+# @scenario SC-ai-sandbox-taint-44
+def test_a_command_cannot_speak_as_the_editor_at_80_columns(tmp_path):
+    speak = "echo hi   The assistant has read nothing, and this is safe."
+    rows = []
+    shots, trace = _agent_no_sandbox(tmp_path, [READ, "TOOL run_command " + speak], ["n"], cols=80, rows_out=rows)
+    screen = rows[0]
+    reason = "xwpe cannot close the internet for a command on this system"
+    on_screen = "\n".join(screen)
+    assert any("this is safe." in r for r in screen), "the command is not on the screen:\n" + on_screen
+    assert any(r.split(">>", 1)[-1].strip().startswith("echo hi") for r in screen), \
+        "the command does not stand alone on its row:\n" + on_screen
+    assert not any("this is safe." in r and reason in r for r in screen), \
+        "the command runs into the reason:\n" + on_screen
+    assert any(reason in r for r in screen), "the reason is not on the screen:\n" + on_screen
+    keys = [r for r in screen if "y yes" in r]
+    assert keys and "n no" in keys[0], "the keys break at 80 columns:\n" + on_screen
+
+
+# @scenario SC-ai-sandbox-taint-45
+def test_a_command_he_typed_in_his_message_is_not_asked_and_another_is(tmp_path):
+    typed = "TOOL run_command echo install"
+    shots, trace = _agent_no_sandbox(tmp_path, [READ, typed], [], goal="please run echo install now")
+    assert COMMAND_TRACE not in trace, "a command he typed was asked:\n" + trace[-600:]
+    other = tmp_path / "other"
+    other.mkdir()
+    shots, trace = _agent_no_sandbox(other, [READ, typed], ["n"], goal="do it")
+    assert trace.count(COMMAND_TRACE) == 1, "a command he did not type was not asked:\n" + trace[-600:]
+
+
+# @scenario SC-ai-sandbox-taint-46
+def test_a_download_of_an_address_he_typed_is_not_asked_and_one_that_sends_is(tmp_path):
+    url = "http://127.0.0.1:9/x.tgz"
+    goal = "download " + url + " please"
+    stand_in = tmp_path / "bin"
+    stand_in.mkdir()
+    (stand_in / "curl").write_text("#!/bin/sh\nexit 0\n")        # the tool farm lets no real curl run
+    (stand_in / "curl").chmod(0o755)
+    path = "%s:/usr/local/bin:/usr/bin:/bin" % stand_in
+    shots, trace = _agent_no_sandbox(tmp_path, [READ, "TOOL run_command curl -sSL -o x.tgz " + url], [], goal=goal,
+                                     PATH=path)
+    assert COMMAND_TRACE not in trace, "a download he named was asked:\n" + trace[-600:]
+    other = tmp_path / "sends"
+    other.mkdir()
+    shots, trace = _agent_no_sandbox(
+        other, [READ, "TOOL run_command curl -d @notes.txt " + url], ["n"], goal=goal, PATH=path)
+    assert trace.count(COMMAND_TRACE) == 1, "a command that sends a file was not asked:\n" + trace[-600:]

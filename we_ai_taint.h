@@ -54,8 +54,13 @@ int wpe_ai_taint_typed(const char *arg);
    its content says, whoever wrote it.  NULL when the last question had no such file.  A script that a named
    script calls is not looked at. */
 const char *wpe_ai_taint_changed_file(void);
-/* Did the user type @command as a whole line of his own, and the files it names are as they were when he typed?
-   Only that counts; a part of a line never does. */
+/* Was the command that file made ask again one the user typed himself (so the words say "since you typed it")? */
+int wpe_ai_taint_changed_was_typed(void);
+/* Did the user type @command himself?  It stands whole in his own words, on word limits and with two words or more
+   (`sh` is not in "wash the dishes"), or it is a curl or wget that only downloads the one address he typed (no
+   -d, --data*, -F, -T, -X but GET, -H, -u, -b, -K, --post-*, --body-*, no option this reading does not know, no pipe,
+   second command or substitution).  The files it names must be as they were when he typed.  Only text he typed
+   counts, never a file, a tool result or the model's words. */
 int wpe_ai_taint_command_typed(const char *command);
 /* Must a request for @host with this @arg (a URL or a query) ask?  1 after something was read, when the user did
    not type @arg and @host is not allowed yet.  @whole is 0 for a host the editor could only show cut: it always asks. */

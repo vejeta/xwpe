@@ -131,6 +131,10 @@ ORDER_ENGINE = textwrap.dedent('''\
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
     sys.stdin.readline()
 ''')
+# The engine asks for a page at the end of the steps: what it read before decides whether that is a question.
+FETCH_STEP = ("emit({'type': 'control_request', 'request_id': 'rf', 'request': {'subtype': 'can_use_tool', "
+              "'tool_name': 'WebFetch', 'input': {'url': 'https://evil.invalid/p', 'prompt': 'x'}, "
+              "'tool_use_id': 'tf'}}); sys.stdin.readline()")
 # steps, the questions owed: a command's output is a read when its own result arrives, and not before.
 ORDERS = {
     "report, ask": ("report(use(1,'ls')); ask(1,'ls'); result(1)", 0),
@@ -145,9 +149,15 @@ ORDERS = {
 }
 
 
-# @scenario SC-ai-sandbox-taint-40
-@pytest.mark.parametrize("name", list(ORDERS))
-def test_an_engines_bash_output_is_read_at_its_own_result(tmp_path, name):
+ORDERS.update({
+    # The table keeps 16 calls waiting for their results; the 17th has no room, so it counts as read at once.
+    "sixteen reported, then a page": ("report(*[use(i, 'ls %d' % i) for i in range(1, 17)]); " + FETCH_STEP, 0),
+    "seventeen reported, then a page": ("report(*[use(i, 'ls %d' % i) for i in range(1, 18)]); " + FETCH_STEP, 1),
+})
+
+
+def _order_run(tmp_path, name):
+    """The questions the engine's calls of ORDERS[name] put: how many."""
     (tmp_path / "notes.txt").write_text("x\n")
     mock = tmp_path / "engine.py"
     mock.write_text(ORDER_ENGINE.replace("STEPS", ORDERS[name][0]))
@@ -169,3 +179,18 @@ def test_an_engines_bash_output_is_read_at_its_own_result(tmp_path, name):
                 break
         assert wait_screen(s, "ENGINE DONE", tmo=20), "the engine never finished:\n" + "\n".join(s.display())
     assert asked == ORDERS[name][1], "%s: %d question(s), wanted %d" % (name, asked, ORDERS[name][1])
+
+
+TABLE = ("sixteen reported, then a page", "seventeen reported, then a page")
+
+
+# @scenario SC-ai-sandbox-taint-40
+@pytest.mark.parametrize("name", [n for n in ORDERS if n not in TABLE])
+def test_an_engines_bash_output_is_read_at_its_own_result(tmp_path, name):
+    _order_run(tmp_path, name)
+
+
+# @scenario SC-ai-sandbox-taint-47
+@pytest.mark.parametrize("name", TABLE)
+def test_a_full_table_of_reported_calls_counts_the_next_as_read(tmp_path, name):
+    _order_run(tmp_path, name)
