@@ -23388,8 +23388,7 @@ static void ai_agent_offer_follow_up(ai_async_op *op)
  * review (navigable like compile errors). */
 static void ai_agent_finish(ai_async_op *op)
 {
- if (op->ml.n > 0 && !strcmp(op->ml.role[op->ml.n - 1], "assistant") &&
-     !(op->end_reason && !strcmp(op->end_reason, AI_END_TOOL_FORM)))   /* a placeholder is not an answer */
+ if (op->ml.n > 0 && !strcmp(op->ml.role[op->ml.n - 1], "assistant"))
   wpe_conv_append(op->conv, WPE_AI_TURN_ASSISTANT, op->ml.content[op->ml.n - 1]);
  ai_taint_task_ends_into_session(op->conv);
  wpe_conv_save(op->conv, op->f);
