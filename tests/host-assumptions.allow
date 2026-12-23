@@ -18,7 +18,6 @@ tests/test_ai_contain_egress.py 4 1 the machine has no /run/user/UID to put a ru
 tests/test_ai_contain_egress_hosts.py 4 1 the machine has no /run/user/UID with entries to hide from the hosted command
 tests/test_ai_contain_path_sockets.py 4 1 the machine has no writable XDG_RUNTIME_DIR for the socket
 tests/test_terminfo.py 4 1 this host's rmcup has no title-stack pop
-tests/test_bsp_start.py 4 1 this system keeps no count of a process's reads (Linux only)
 tests/test_procinfo.py 4 1 this system has no /proc/self/mem
 tests/test_rowfind_fold_table.py 4 1 the host's Unicode version differs from the header's
 tests/ci-install.sh 1 1 a symlink that gives the CI image's versioned lldb-dap-20 the plain name lldb-dap the rows start; a link keeps the one real binary and lldb-dap is not a multicall program
