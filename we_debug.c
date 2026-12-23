@@ -19500,13 +19500,12 @@ static unsigned long e_d_text_hash(const struct BFF *b)
 {
  unsigned long h = 14695981039346656037UL;
  int y, i, len;
- const unsigned char *row;
 
  for (y = 0; y < b->mxlines; y++)
  {
-  row = wpe_row_bytes(b, y, &len);
+  len = wpe_row_len(b, y);
   for (i = 0; i < len; i++)
-   h = (h ^ row[i]) * 1099511628211UL;
+   h = (h ^ (unsigned long)wpe_row_byte(b, y, i)) * 1099511628211UL;
   h = (h ^ (wpe_row_ends_line(b, y) ? 10 : 11)) * 1099511628211UL;
  }
  return(h);
