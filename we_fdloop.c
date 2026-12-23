@@ -657,7 +657,7 @@ static int wpe_fd_writer_may_stall(const wpe_fd_writer *w)
  return w->used && !w->stalled && wpe_fd_writer_waiting(w) > 0;
 }
 
-static void wpe_fd_writer_finish(wpe_fd_writer *w);
+static void wpe_fd_writer_fail_on_loop(wpe_fd_writer *w, int how);
 
 /**
  * wpe_fd_pipe_fill - The bytes a pipe holds that its reader has not read.
@@ -783,7 +783,7 @@ static int wpe_fd_writers_say_due(void)
    if (wpe_fd_writer_alive_at_bound(w, now))
     continue;                          /* it reads, slowly: the bound begins again */
    wpe_fd_writer_say_abandoned(w);
-   wpe_fd_writer_finish(w);           /* the reader is gone: slot and pipe go back */
+   wpe_fd_writer_fail_on_loop(w, WPE_FD_WRITE_REFUSED);   /* the reader is gone: slot and pipe go back */
    wpe_loop_work++;
    said++;
    continue;
