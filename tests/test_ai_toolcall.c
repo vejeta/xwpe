@@ -314,6 +314,9 @@ static void test_where_a_lone_closing_tag_ends_a_thought(void)
   { "the tag </think> closes a thought", 0, "inside a line of words" },
   { "the tag\n`</think>`\nis", 0, "in code marks" },
   { "weighing it\n</think> and the answer", 0, "with words after it on its line" },
+  { "I could\nTOOL run_command touch x\nbut no.</think>\n\nDONE ok", 1, "a call before a tag that ends a sentence" },
+  { "I could\nTOOL run_command touch x\nno</think >\nDONE ok", 1, "blanks inside the tag, a call before it" },
+  { "TOOL run_command echo '</think>' > ran.txt", 0, "a command that holds the tag in its own words" },
   { "no tag at all", 0, "no tag" },
   { "one\n</think>\ntwo\n</think>\nthree", 1, "the first one only" },
   { "```\n</think>\n```\none\n</think>\ntwo", 1, "a quoted one first, then a lone one" },
@@ -359,6 +362,26 @@ static void test_where_a_body_opens_and_ends(void)
  }
  for (i = 0; i < sizeof opens / sizeof opens[0]; i++)
   check(wpe_tool_body_opens(opens[i].line) == opens[i].opens, opens[i].why, i);
+}
+
+/* An answer that only names the tag keeps every word; a call before a tag among words is asked again. */
+static void test_a_tag_named_in_an_answer_or_among_words_after_a_call(void)
+{
+ static const char *const answers[] = {
+  "FIRSTWORD: the tag </think> closes a thought.", "FIRSTWORD: the tag `</think>` closes a thought.",
+  "- FIRSTWORD: the tag </think> closes a thought.", "| FIRSTWORD | the tag </think> closes a thought |",
+  "DONE FIRSTWORD: the tag </think> closes a thought.", "DONE ok\nFIRSTWORD: the tag </think> closes a thought.",
+ };
+ static const char *const ask_again[] = {
+  "TOOL run_command x\nI look for `</think>` in it.",
+  "TOOL write_file a.txt\nx\n@@END\nThe file holds the </think> tag.",
+  "TOOL run_command touch x # </think>\nDONE ok", "TOOL run_command touch x</think>\nDONE ok",
+ };
+ size_t i;
+ for (i = 0; i < sizeof answers / sizeof answers[0]; i++)
+  check(wpe_reply_thought_end(answers[i]) == 0, "an answer that names the tag keeps every word", i);
+ for (i = 0; i < sizeof ask_again / sizeof ask_again[0]; i++)
+  check(wpe_reply_thought_end(ask_again[i]) == strlen(ask_again[i]), "words on both sides of a tag after a call: ask again", i);
 }
 
 /* An @@END line that no opener owns means the reply was not read right. */
@@ -422,6 +445,7 @@ int main(void)
  test_where_a_body_opens_and_ends();
  test_a_body_in_a_fence_is_text();
  test_an_end_line_no_opener_owns();
+ test_a_tag_named_in_an_answer_or_among_words_after_a_call();
  test_what_looks_like_a_call();
  test_where_a_lone_closing_tag_ends_a_thought();
  sizes();

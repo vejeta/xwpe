@@ -441,18 +441,53 @@ enum wpe_reply_form wpe_reply_form(const char *reply, wpe_tool_name_fn is_ours, 
  return WPE_REPLY_PROSE;
 }
 
+/** tc_find_close - The first closing think tag in the line that starts at @line (</think>, </thinking>, any
+ * letter case, blanks before the '>'), its length in @len; NULL when the line has none. */
+static const char *tc_find_close(const char *line, size_t *len)
+{
+ const char *p, *q;
+ for (p = line; *p && *p != TC_BLANK_NL; p++) {
+  if (!tc_starts_ci(p, "</think")) continue;
+  q = p + strlen("</think");
+  if (tc_starts_ci(q, "ing")) q += strlen("ing");
+  while (*q == TC_BLANK_SPACE || *q == TC_BLANK_TAB) q++;
+  if (*q == '>') { *len = (size_t)(q + 1 - p); return p; }
+ }
+ return NULL;
+}
+
+/** tc_blank_between - Are the bytes from @from up to @to only blanks? */
+static int tc_blank_between(const char *from, const char *to)
+{
+ for (; from < to; from++)
+  if (!tc_is_blank(*from)) return 0;
+ return 1;
+}
+
 size_t wpe_reply_thought_end(const char *reply)
 {
- static const char *const closes[] = { "</think>", "</thinking>" };
- const char *line, *text;
+ const char *line, *text, *tag;
  struct tc_lines sc;
- size_t i;
+ size_t len;
+ int seen_call = 0;
  tc_lines_start(&sc);
  for (line = reply; *line; line = tc_line_end(line)) {
-  if (!tc_line_unquoted(&sc, line, &text)) continue;
-  for (i = 0; i < sizeof closes / sizeof closes[0]; i++)
-   if (tc_starts_ci(text, closes[i]) && tc_blank_text_line(text + strlen(closes[i])))
-    return (size_t)(tc_line_end(line) - reply);            /* the first one only: any later is text */
+  int call_line = !sc.in_body && wpe_tool_line_at(line);       /* a call stands here (an opener too) */
+  int own = tc_line_unquoted(&sc, line, &text);
+  if (call_line) seen_call = 1;
+  if (!own) continue;
+  tag = tc_find_close(text, &len);
+  if (!tag) continue;
+  if (tc_blank_between(text, tag) && tc_blank_text_line(tag + len))
+   return (size_t)(tc_line_end(line) - reply);            /* alone on its line: the thought ends with the line */
+  if (!seen_call) continue;                               /* words that name the tag in an answer, no call before it */
+  if (call_line) {                                        /* the tag is in the call's own line */
+   if (!tc_blank_text_line(tag + len)) continue;          /* words follow it (echo '</think>'): the command's text */
+   return strlen(reply);                                  /* it ends the line: thought or command, ask again */
+  }
+  if (!tc_blank_between(text, tag) && !tc_blank_text_line(tag + len))
+   return strlen(reply);                                  /* words on both sides of it: no clear answer, ask again */
+  return (size_t)(tag + len - reply);                     /* the first one only: the thought ends with the tag */
  }
  return 0;
 }

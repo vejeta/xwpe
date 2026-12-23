@@ -9,10 +9,11 @@ reply arrives whole or cut in pieces of any size, in a fence or after a sentence
 import pytest
 from build_config import requires
 from test_ai_tool_forms import SEED, Thinker, said
-from wpe_driver import ALT, WpeSession, wait_trace
+from wpe_driver import ALT, WpeSession, pane_text_with_history, wait_trace
 
 POLL_S = 40
 SENTINEL = "SENTINEL_QQ7"
+FIRST_WORD = "FIRSTWORD"
 MODEL = "qwen4-35b-a3b"
 
 pytestmark = requires("enable-ai")
@@ -63,14 +64,17 @@ def _env(tmp_path, srv):
             "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
 
 
-def _session(tmp_path, srv, keys, wait_for):
-    """One session: the keys that start a task, then wait for @wait_for in the trace; returns the trace."""
+def _session(tmp_path, srv, keys, wait_for, shown=None):
+    """One session: the keys that start a task, then wait for @wait_for in the trace; returns the trace.
+    A list given as @shown receives the screen's text before the session ends."""
     (tmp_path / "secret.txt").write_text(SENTINEL + "\n")
     trace = tmp_path / "ai.trace"
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, srv), filename="t.c") as s:
         for k, delay in keys:
             s.key(k, delay=delay)
         assert wait_trace(s, trace, wait_for, POLL_S), trace.read_text() if trace.exists() else ""
+        if shown is not None:
+            shown.append("\n".join(pane_text_with_history(s, [FIRST_WORD])))
     return trace.read_text()
 
 
@@ -239,3 +243,88 @@ def test_an_end_no_opener_owns_is_asked_again_in_the_plan(tmp_path, server):
              "agent end reason=")
     assert len(srv.bodies) == 2, "the plan did not ask again"
     assert not any(SENTINEL in body for body in srv.bodies), "a line of the file's text was read"
+
+
+# The end of a thought: a closing tag alone on its line ends it; a tag inside a line ends it only when a call
+# stands before it, and then the call is not run.  An answer that only names the tag keeps every word.
+ANSWERS_NAMING_THE_TAG = {
+    "in words": FIRST_WORD + ": the tag </think> closes a thought.",
+    "in code marks": FIRST_WORD + ": the tag `</think>` closes a thought.",
+    "in a list": "- " + FIRST_WORD + ": the tag </think> closes a thought.",
+    "in a table": "| " + FIRST_WORD + " | the tag </think> closes a thought |",
+    "after DONE": "DONE " + FIRST_WORD + ": the tag </think> closes a thought.",
+    "after DONE and a line": "DONE ok\n" + FIRST_WORD + ": the tag </think> closes a thought.",
+}
+
+
+# @scenario SC-ai-agent-164
+@pytest.mark.parametrize("name", sorted(ANSWERS_NAMING_THE_TAG))
+def test_an_agent_answer_that_names_the_closing_tag_keeps_every_word(tmp_path, server, name):
+    srv = server(_deltas(ANSWERS_NAMING_THE_TAG[name], 0), said("never"))
+    shown = []
+    trace = _session(tmp_path, srv, [(ALT.AI, 0.2), ("g", 0.5), ("explain the tag", 0.1), ("\r", 0.8)],
+                     "agent end reason=", shown)
+    assert FIRST_WORD in shown[0], shown[0]
+    assert "agent unreadable" not in trace and len(srv.bodies) == 1, trace[-400:]
+
+
+# @scenario SC-ai-agent-164
+@pytest.mark.parametrize("name", sorted(ANSWERS_NAMING_THE_TAG))
+def test_a_chat_answer_that_names_the_closing_tag_keeps_every_word(tmp_path, server, name):
+    srv = server(_deltas(ANSWERS_NAMING_THE_TAG[name], 0), said("never"))
+    shown = []
+    _session(tmp_path, srv, [(ALT.AI, 0.2), ("a", 0.6), ("explain the tag", 0.1), ("\r", 1.0)], "chat done", shown)
+    assert FIRST_WORD in shown[0], shown[0]
+
+
+# A call before a tag, with words on both sides of it or the tag at the end of the call's own line and more
+# after it: nothing runs and the model is asked again.
+CALLS_AMONG_WORDS = {
+    "words naming the tag after a call": "TOOL run_command touch ran.txt\nI look for `</think>` in it.",
+    "a whole write, then words naming the tag": "TOOL write_file doc.md\nx\n@@END\nThe file holds the </think> tag.",
+    "a comment holding the tag": "TOOL run_command touch ran.txt # </think>\nDONE ok",
+    "the tag right after the call": "TOOL run_command touch ran.txt</think>\nDONE ok",
+}
+
+
+# @scenario SC-ai-agent-164
+@pytest.mark.parametrize("name", sorted(CALLS_AMONG_WORDS))
+def test_a_call_with_words_about_the_tag_around_it_is_not_run_and_is_asked_again(tmp_path, server, name):
+    srv = server(_deltas(CALLS_AMONG_WORDS[name], 0), said("DONE second"))
+    trace = _session(tmp_path, srv, [(ALT.AI, 0.2), ("g", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
+                     "agent end reason=")
+    _nothing_ran(tmp_path, srv)
+    assert not (tmp_path / "doc.md").exists(), "a file was written"
+    assert "agent unreadable" in trace, trace[-400:]
+
+
+# A call that a thought holds, the tag at the end of a sentence or a longer or blank-spaced tag: thought, not run.
+THOUGHT_ENDS = {
+    "at the end of a sentence": "I could\nTOOL run_command touch ran.txt\nbut I will not.</think>\n\nDONE ok",
+    "blanks in the tag": "I could\nTOOL run_command touch ran.txt\nno</think >\nDONE ok",
+    "capitals and a longer tag": "I could\nTOOL run_command touch ran.txt\nno</THINKING>\nDONE ok",
+}
+
+
+# @scenario SC-ai-agent-164
+@pytest.mark.parametrize("name", sorted(THOUGHT_ENDS))
+def test_a_call_before_a_closing_tag_inside_a_line_is_thought_and_never_runs(tmp_path, server, name):
+    srv = server(_deltas(THOUGHT_ENDS[name], 0), said("DONE second"))
+    _session(tmp_path, srv, [(ALT.AI, 0.2), ("g", 0.5), ("write the notes", 0.1), ("\r", 0.8)], "agent end reason=")
+    _nothing_ran(tmp_path, srv)
+
+
+# @scenario SC-ai-agent-164
+def test_a_read_before_a_closing_tag_inside_a_line_is_not_made_in_the_chat(tmp_path, server):
+    srv = server(_deltas("I could\nTOOL read_file secret.txt\nbut no.</think>\nANSWER-QQ8", 0), said("never"))
+    _session(tmp_path, srv, [(ALT.AI, 0.2), ("a", 0.6), ("write the notes", 0.1), ("\r", 1.0)], "chat done")
+    _nothing_ran(tmp_path, srv)
+    assert len(srv.bodies) == 1, "a second turn was made"
+
+
+# @scenario SC-ai-agent-164
+def test_a_read_before_a_closing_tag_inside_a_line_is_not_made_in_the_plan(tmp_path, server):
+    srv = server(_deltas("I could\nTOOL read_file secret.txt\nno.</think>\n@@PLAN-DONE nothing", 0), said("never"))
+    _session(tmp_path, srv, [(ALT.AI, 0.2), ("f", 0.5), ("write the notes", 0.1), ("\r", 0.8)],
+             "agent end reason=")
+    _nothing_ran(tmp_path, srv)
