@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""A gdb over its debug adapter protocol that never answers "info program".
+
+It stands in front of the real gdb: every request the editor sends goes to
+gdb and what gdb writes goes to the editor, byte for byte.  The one request
+it keeps is an evaluate whose expression is "info program": it is logged to
+$HOME/gdb-dap-silent.log ("SWALLOWED <seq>") and never forwarded, so the
+editor, which lists the stop's frames and then asks gdb which signal it was,
+meets a gdb that goes silent at that question.
+
+Nothing here waits on a clock.  SIGINT, which the editor sends to pause the
+program, is passed to gdb.
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+
+HOME = os.environ.get("HOME", ".")
+LOG = os.path.join(HOME, "gdb-dap-silent.log")
+HERE = os.path.dirname(os.path.abspath(__file__))
+QUESTION = "info program"
+HEADER_END = b"\r\n\r\n"
+READ_MAX = 65536
+
+
+def note(text):
+    with open(LOG, "a") as fh:
+        fh.write(text + "\n")
+
+
+def real_gdb():
+    """The gdb this one stands in front of: the next one on PATH."""
+    given = os.environ.get("XWPE_STUB_REAL_GDB", "")
+    if given:
+        return given
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep)
+            if d and os.path.abspath(d) != HERE]
+    found = shutil.which("gdb", path=os.pathsep.join(dirs))
+    if not found:
+        sys.exit("gdb-dap-silent: no real gdb on PATH")
+    return found
+
+
+def frames(fd):
+    """The messages the editor writes, each whole with its header."""
+    buf = b""
+    while True:
+        chunk = os.read(fd, READ_MAX)
+        if not chunk:
+            return
+        buf += chunk
+        while HEADER_END in buf:
+            head, rest = buf.split(HEADER_END, 1)
+            length = 0
+            for line in head.split(b"\r\n"):
+                if line.lower().startswith(b"content-length"):
+                    length = int(line.split(b":")[1])
+            if len(rest) < length:
+                break
+            yield head + HEADER_END + rest[:length], rest[:length]
+            buf = rest[length:]
+
+
+def is_the_question(body):
+    try:
+        message = json.loads(body)
+    except ValueError:
+        return False
+    args = message.get("arguments") or {}
+    return (message.get("command") == "evaluate" and
+            QUESTION in str(args.get("expression", "")))
+
+
+def to_gdb(gdb):
+    for whole, body in frames(0):
+        if is_the_question(body):
+            note("SWALLOWED %s" % json.loads(body).get("seq"))
+            continue
+        gdb.stdin.write(whole)
+        gdb.stdin.flush()
+    gdb.stdin.close()
+
+
+def main():
+    gdb = subprocess.Popen([real_gdb()] + sys.argv[1:], stdin=subprocess.PIPE,
+                           stdout=subprocess.PIPE)
+    signal.signal(signal.SIGINT, lambda *_: gdb.send_signal(signal.SIGINT))
+    threading.Thread(target=to_gdb, args=(gdb,), daemon=True).start()
+    while True:
+        chunk = os.read(gdb.stdout.fileno(), READ_MAX)
+        if not chunk:
+            break
+        os.write(1, chunk)
+    sys.exit(gdb.wait())
+
+
+main()

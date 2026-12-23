@@ -8073,6 +8073,38 @@ def test_a_signal_in_a_library_under_a_rust_adapter_is_named_and_marked(
             % _screen(w)
 
 
+# gdb lists the stop's frames and then stays silent at "info program", the
+# question that names the signal (a stand-in swallows it): the stop is not
+# lost.  After the question's short deadline the box says it plainly, and
+# the mark is on the user's line.
+SILENT_GDB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "stubs", "gdb-dap-silent")
+PLAIN_SIGNAL_WORDS = "The program was stopped by a signal."
+
+
+# @scenario SC-debug-01
+def test_a_gdb_that_goes_silent_at_the_signal_question_still_shows_the_stop(
+        tmp_path):
+    _need("rustc", "gdb")
+    env = {"XWPE_DAP_ADAPTER": "gdb",
+           "PATH": SILENT_GDB_DIR + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), RUST_ABORTS, filename="main.rs", wait=2.0,
+                    env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)             # the stop at the start
+        assert _wait_for(w, lambda: _mark_line(w) == RUST_ABORTS_START_LINE,
+                         RUST_START_TIMEOUT_S), \
+            _wait_failed(w, "Run should stop at the start of main")
+        w.key(CTRL_G, "r", delay=1.0)             # on into the signal
+        assert _wait_for(w, lambda: PLAIN_SIGNAL_WORDS in _screen(w),
+                         RUST_START_TIMEOUT_S), \
+            "the box should say the stop plainly:\n%s" % _screen(w)
+        w.key("\r", delay=0.8)
+        assert _wait_for(w, lambda: _mark_line(w) == RUST_ABORTS_LINE,
+                         STEP_TIMEOUT_S), \
+            "the mark should be on the user's line %d (mark on %s):\n%s" \
+            % (RUST_ABORTS_LINE, _mark_line(w), _screen(w))
+
+
 # A Go program that panics: dlv's stop says "panic" with the panic's text, and
 # the box carries both before the mark.
 GO_PANICS = (

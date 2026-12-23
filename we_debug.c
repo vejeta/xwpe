@@ -22924,6 +22924,9 @@ static int e_d_dr_chain_ended(void)
 #define E_D_GDB_INFO_PROGRAM      "info program"
 #define E_D_GDB_STOPPED_SIGNAL    "It stopped with signal "
 #define E_D_DAP_SIGNAL_GDB_FMT    "Program received signal %s"
+/* What the box says when gdb did not name the signal (it was silent, or its
+   answer was not the sentence read). */
+#define E_D_DAP_SIGNAL_PLAIN      "The program was stopped by a signal."
 
 /* What the steps of an adapter's stop or watches learn. */
 typedef struct
@@ -23103,6 +23106,8 @@ static int e_d_dc_signal_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
   said[len] = '\0';
   (void)WPE_FMT_SHOWN(st->words, E_D_DAP_SIGNAL_GDB_FMT, said);
  }
+ else
+  (void)WPE_FMT_SHOWN(st->words, "%s", E_D_DAP_SIGNAL_PLAIN);
  free(result);
  return(E_D_STEP_NEXT);
 }

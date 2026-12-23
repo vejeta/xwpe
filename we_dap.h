@@ -32,6 +32,9 @@ struct json_object;
    exit by itself (WPE_CHILD_END_GRACE_MS; lldb-dap takes about a second),
    SIGKILL, and WPE_CHILD_END_KILL_MS for the kernel to end it. */
 #define E_DAP_DISCONNECT_MS 2000
+/* How long a stop waits for a question it can do without (gdb's "info
+ * program", which names the signal): past it the stop is shown without. */
+#define E_DAP_QUICK_ANSWER_MS 3000L
 /* The owner's lines name an adapter this way. */
 #define E_DAP_ADAPTER_WHAT  "the debug adapter"
 

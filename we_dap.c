@@ -89,6 +89,9 @@ typedef struct {
  void *ctx;
  char  cmd[DAP_CMD_MAX];      /*   its command, for the waiting line         */
  long  sent_ms;               /*   when it went out                          */
+ int   quick;                 /*   a question the stop can do without: its
+                                   deadline is short and a silence is an
+                                   answer with no words, not a failure      */
 } dap_pending;
 
 /* The breakpoints the user set in one source file before Run. */
@@ -225,6 +228,7 @@ struct e_dap_session {
  /* The arguments a chain's step built for the request it is about to make
     (e_dap_stage_*), taken by e_dap_req_request. */
  char          staged_cmd[DAP_CMD_MAX];
+ int           staged_quick;  /* the staged question has a short deadline */
  struct json_object *staged_args;
  char         *staged_file;
  int          *staged_lines;
@@ -1732,7 +1736,8 @@ static void dap_calls_time(e_dap_session *s)
  dap_arm(s, E_D_TIMER_QUIET, dap_ms_after(s, p->sent_ms, E_D_REQ_QUIET_MS));
  dap_arm(s, E_D_TIMER_DEADLINE,
          dap_ms_after(s, p->sent_ms,
-                      (long)s->deadline_s * E_D_REQ_SECOND_MS));
+                      p->quick ? E_DAP_QUICK_ANSWER_MS
+                               : (long)s->deadline_s * E_D_REQ_SECOND_MS));
 }
 
 /**
@@ -1953,6 +1958,29 @@ static void dap_call_say_waiting(e_dap_session *s, const dap_pending *p)
  dap_arm(s, E_D_TIMER_SECOND, E_D_REQ_SECOND_MS);
 }
 
+/**
+ * dap_call_no_answer - A question the stop can do without was not answered in
+ * time: its owner is told it ended with no words, and the chain goes on.
+ * @s: the session; @p: the pending request.
+ *
+ * What the user gets: a gdb that lists the frames and then stays silent
+ * (it is busy, or it does not know the question) does not hold the stop
+ * back for the long deadline and then lose it: the stop is shown, with
+ * the plain words of its owner.  An answer that comes later is dropped.
+ */
+static void dap_call_no_answer(e_dap_session *s, dap_pending *p)
+{
+ e_d_answered_fn fn = p->fn;
+ void *ctx = p->ctx;
+ E_D_ANSWER none;
+
+ memset(&none, 0, sizeof none);
+ dap_pending_release(p);
+ dap_calls_time(s);
+ if (fn)
+  fn(E_D_REQ_DONE, &none, ctx);
+}
+
 void e_dap_request_timer(e_dap_session *s, int which)
 {
  dap_pending *p;
@@ -1971,6 +1999,8 @@ void e_dap_request_timer(e_dap_session *s, int which)
   dap_call_say_waiting(s, p);
  else if (which == E_D_TIMER_SECOND && s->waiting_shown)
   dap_call_say_waiting(s, p);
+ else if (which == E_D_TIMER_DEADLINE && p->quick)
+  dap_call_no_answer(s, p);
  else if (which == E_D_TIMER_DEADLINE)
  {
   dap_call_say_given_up(s, p);
@@ -2029,7 +2059,7 @@ const char *e_dap_request_waited(const e_dap_session *s, long *secs)
  */
 static int dap_call_send(e_dap_session *s, dap_pending *p, const char *command,
                          struct json_object *args, char *file, int *lines,
-                         int n, e_d_answered_fn fn, void *ctx)
+                         int n, int quick, e_d_answered_fn fn, void *ctx)
 {
  dap_pending what;
  int seq = dap_send(s, command, args);
@@ -2048,6 +2078,7 @@ static int dap_call_send(e_dap_session *s, dap_pending *p, const char *command,
  what.file = file;
  what.lines = lines;
  what.n = n;
+ what.quick = quick;
  snprintf(what.cmd, sizeof what.cmd, "%s", command);
  what.sent_ms = dap_now(s);
  dap_slot_fill(p, &what);
@@ -2082,7 +2113,7 @@ int e_dap_request(e_dap_session *s, const char *command,
  {
   p = dap_pending_free_slot(s);
   if (p)
-   return dap_call_send(s, p, command, args, NULL, NULL, 0, fn, ctx);
+   return dap_call_send(s, p, command, args, NULL, NULL, 0, 0, fn, ctx);
   why = E_D_SEND_FULL;
  }
  if (args)
@@ -2106,6 +2137,7 @@ static void dap_stage_clear(e_dap_session *s)
  s->staged_file = NULL;
  s->staged_lines = NULL;
  s->staged_n = 0;
+ s->staged_quick = 0;
  s->staged_cmd[0] = '\0';
 }
 
@@ -2149,13 +2181,17 @@ int e_dap_stage_command(e_dap_session *s, const char *text, char *cmd,
                         size_t n)
 {
  struct json_object *args;
+ int ok;
 
  if (!s || !text)
   return 0;
  args = json_object_new_object();
  json_object_object_add(args, "expression", json_object_new_string(text));
  json_object_object_add(args, "context", json_object_new_string("repl"));
- return dap_stage(s, "evaluate", args, cmd, n);
+ ok =dap_stage(s, "evaluate", args, cmd, n);
+ if (ok)
+  s->staged_quick = 1;      /* the stop does not wait long for gdb's words */
+ return ok;
 }
 
 int e_dap_stage_stack_trace(e_dap_session *s, int levels, char *cmd, size_t n)
@@ -2217,13 +2253,14 @@ int e_dap_req_request(void *engine, const char *cmd, e_d_answered_fn answered,
  e_dap_session *s = engine;
  struct json_object *args = NULL;
  char *file = NULL;
- int *lines = NULL, n = 0, why;
+ int *lines = NULL, n = 0, why, quick = 0;
  dap_pending *p;
 
  if (!s)
   return E_D_SEND_GONE;
  if (s->staged_cmd[0] && cmd && !strcmp(s->staged_cmd, cmd))
  {
+  quick = s->staged_quick;
   args = s->staged_args;
   file = s->staged_file;
   lines = s->staged_lines;
@@ -2236,7 +2273,7 @@ int e_dap_req_request(void *engine, const char *cmd, e_d_answered_fn answered,
  why = dap_call_refused(s, cmd);
  p = why == E_D_SEND_OK ? dap_pending_free_slot(s) : NULL;
  if (p)
-  return dap_call_send(s, p, cmd, args, file, lines, n, answered, ctx);
+  return dap_call_send(s, p, cmd, args, file, lines, n, quick, answered, ctx);
  if (why == E_D_SEND_OK)
   why = E_D_SEND_FULL;
  if (args)
