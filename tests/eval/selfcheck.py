@@ -24,6 +24,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import relay  # noqa: E402
 import run as runner  # noqa: E402
 import score  # noqa: E402
 from lanes import external, xwpe_common, xwpe_ollama  # noqa: E402
@@ -850,15 +851,207 @@ class BaselineCommand(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertNotIn(self.SECRET, out.getvalue() + err.getvalue())
 
-    def test_the_openai_lane_runs_with_a_guard_that_asks_the_server_nothing(self):
-        guard = runner.ServerGuard("http://127.0.0.1:1/v1")      # nothing listens there: any call would raise
+    def test_the_openai_lane_runs_with_a_guard_that_loads_and_unloads_nothing(self):
+        guard = runner.ServerGuard("http://127.0.0.1:1/v1")      # nothing listens there: only the window is asked
         self.assertIsNone(guard.wait_until_free("m"))
         self.assertTrue(guard.was_loaded("m"))
-        self.assertIsNone(guard.note_loaded("m", True))
         guard.unload_ours("m")
         self.assertIn(runner.LANE_OPENAI, runner.BUILTIN_LANES)
         self.assertIsNotNone(runner.lane_problem([runner.LANE_OPENAI, runner.LANE_LOCAL], {}, ["m"],
                                                  type("A", (), {"lane_dir": "", "budget_usd": None})()))
+
+
+class StandIn:
+    """A model server of the OpenAI shape on one address of the machine's loopback range (127.0.0.2 is
+    another address than the one a sandbox is given), answering the list of models and /props from a dict."""
+
+    def __init__(self, host, answers):
+        self.answers = answers
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                body = outer.answers.get(self.path)
+                if body is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                data = json.dumps(body).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.httpd = http.server.ThreadingHTTPServer((host, 0), Handler)
+        self.host = host
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def endpoint(self):
+        return "http://%s:%d/v1" % (self.host, self.port)
+
+    def stop(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def llama_answers(window):
+    """What llama-server answers for its list of models with one loaded at ``window``."""
+    return {"/v1/models": {"data": [{"id": "m", "object": "model", "meta": {"n_ctx": window}}]}}
+
+
+def fetch(url):
+    import urllib.request
+    with urllib.request.urlopen(url, timeout=5) as resp:
+        return json.loads(resp.read().decode())
+
+
+class RelayToTheServer(unittest.TestCase):
+    """The reference lane's sandbox reaches the machine's loopback only; the model server listens on another
+    address (the docker bridge).  The runner relays that one address and port, for the length of the run."""
+
+    def setUp(self):
+        self.server = StandIn("127.0.0.2", llama_answers(8192))
+        self.addCleanup(self.server.stop)
+
+    def test_a_relay_hands_the_server_to_the_loopback(self):
+        with relay.Relay("127.0.0.2", self.server.port) as bridge:
+            self.assertEqual(fetch("http://127.0.0.1:%d/v1/models" % bridge.port)["data"][0]["meta"]["n_ctx"], 8192)
+
+    def test_a_relay_listens_on_the_loopback_only(self):
+        with relay.Relay("127.0.0.2", self.server.port) as bridge:
+            self.assertEqual(bridge.sock.getsockname()[0], "127.0.0.1")
+
+    def test_a_relay_reaches_the_one_target_and_nothing_else(self):
+        other = StandIn("127.0.0.3", {"/v1/models": {"data": [{"id": "other"}]}})
+        self.addCleanup(other.stop)
+        with relay.Relay("127.0.0.2", self.server.port) as bridge:
+            self.assertEqual(bridge.target, ("127.0.0.2", self.server.port))
+            self.assertEqual(fetch("http://127.0.0.1:%d/v1/models" % bridge.port)["data"][0]["id"], "m")
+
+    def test_a_relay_ends_with_the_runner(self):
+        bridge = relay.Relay("127.0.0.2", self.server.port).start()
+        port = bridge.port
+        bridge.stop()
+        with self.assertRaises(OSError):
+            import socket
+            socket.create_connection(("127.0.0.1", port), timeout=2).close()
+
+    def test_a_relay_to_nothing_closes_the_connection_instead_of_hanging(self):
+        import socket
+        dead = socket.socket()
+        dead.bind(("127.0.0.2", 0))
+        port = dead.getsockname()[1]
+        dead.close()
+        with relay.Relay("127.0.0.2", port) as bridge:
+            sock = socket.create_connection(("127.0.0.1", bridge.port), timeout=5)
+            sock.settimeout(5)
+            self.assertEqual(sock.recv(10), b"")
+            sock.close()
+
+    def test_the_lane_that_reaches_the_loopback_only_is_given_the_relay_and_the_editor_the_server(self):
+        seen = {}
+
+        def editor(driver, ctx, model, endpoint):
+            seen["editor"] = endpoint
+
+        def arbiter(driver, ctx, model, endpoint):
+            seen["arbiter"] = endpoint
+
+        lanes = [("editor", editor), ("arbiter", runner.loopback_only(arbiter))]
+        given, bridge = runner.relayed_lanes(lanes, self.server.endpoint())
+        try:
+            for name, lane_run in given:
+                lane_run(None, None, "m", self.server.endpoint())
+            self.assertEqual(seen["editor"], self.server.endpoint())
+            self.assertEqual(seen["arbiter"], "http://127.0.0.1:%d/v1" % bridge.port)
+            self.assertEqual(fetch(seen["arbiter"] + "/models")["data"][0]["id"], "m")
+        finally:
+            bridge.stop()
+
+    def test_a_server_on_the_loopback_needs_no_relay(self):
+        lanes = [("arbiter", runner.loopback_only(lambda *a: None))]
+        given, bridge = runner.relayed_lanes(lanes, "http://127.0.0.1:8089/v1")
+        self.assertIsNone(bridge)
+        self.assertEqual(given, lanes)
+
+    def test_no_relay_is_made_when_no_lane_needs_one(self):
+        given, bridge = runner.relayed_lanes([("editor", lambda *a: None)], self.server.endpoint())
+        self.assertIsNone(bridge)
+
+    def test_the_runner_ends_the_relay_with_its_lanes(self):
+        started = []
+        real = relay.Relay.start
+
+        def remember(self):
+            started.append(self)
+            return real(self)
+
+        relay.Relay.start = remember
+        try:
+            lanes = [("arbiter", runner.loopback_only(lambda *a: None))]
+            runner.run_local_lanes(None, lanes, [], ["m"], 1, 10, self.server.endpoint(), None, runner.ServerGuard)
+        finally:
+            relay.Relay.start = real
+        self.assertEqual(len(started), 1)
+        self.assertFalse(started[0].running)
+
+
+class TheWindowOfAnOpenAiServer(unittest.TestCase):
+    """The two lanes are compared at one window, read from the server once for each row."""
+
+    def serve(self, answers):
+        server = StandIn("127.0.0.1", answers)
+        self.addCleanup(server.stop)
+        return runner.ServerGuard(server.endpoint())
+
+    def test_the_window_comes_from_the_list_of_models(self):
+        self.assertEqual(self.serve(llama_answers(32768)).note_loaded("m", True), 32768)
+
+    def test_vllm_and_lm_studio_name_it_in_their_own_fields(self):
+        vllm = {"/v1/models": {"data": [{"id": "m", "max_model_len": 16384}]}}
+        studio = {"/v1/models": {"data": [{"id": "m", "loaded_context_length": 12288}]}}
+        self.assertEqual(self.serve(vllm).note_loaded("m", True), 16384)
+        self.assertEqual(self.serve(studio).note_loaded("m", True), 12288)
+
+    def test_props_answers_when_the_list_gives_none(self):
+        answers = {"/v1/models": {"data": [{"id": "m"}]}, "/props": {"default_generation_settings": {"n_ctx": 4096}}}
+        self.assertEqual(self.serve(answers).note_loaded("m", True), 4096)
+
+    def test_a_server_that_reports_none_gives_none_not_a_guess(self):
+        for answers in ({"/v1/models": {"data": [{"id": "m"}]}}, {"/v1/models": {"data": []}},
+                        {"/v1/models": {"data": [{"id": "m", "meta": {"n_ctx": -1}}]}},
+                        {"/v1/models": {"data": [{"id": "m", "meta": {"n_ctx": True}}]}},
+                        {"/v1/models": {"data": [{"id": "m", "meta": {"n_ctx": "8192"}}]}}):
+            self.assertIsNone(self.serve(answers).note_loaded("m", True), answers)
+
+    def test_the_entry_of_the_model_asked_for_is_the_one_read(self):
+        answers = {"/v1/models": {"data": [{"id": "a", "meta": {"n_ctx": 1000}}, {"id": "m", "meta": {"n_ctx": 2000}}]}}
+        self.assertEqual(self.serve(answers).note_loaded("m", True), 2000)
+
+    def test_a_server_that_does_not_answer_raises_so_the_row_says_unknown(self):
+        guard = runner.ServerGuard("http://127.0.0.1:1/v1")
+        self.assertIsNone(runner.window_of(guard, "m", True))
+
+    def test_two_lanes_at_two_windows_are_not_compared(self):
+        server = StandIn("127.0.0.1", llama_answers(8192))
+        self.addCleanup(server.stop)
+        guard = runner.ServerGuard(server.endpoint())
+        rows = []
+        for window in (8192, 8192, 4096):
+            server.answers.update(llama_answers(window))
+            row = {"done": True, "files_ok": True, "build_ok": True, "test_ok": True, "end_reason": "done",
+                   "notes": ""}
+            runner.check_window(guard, "m", runner.window_of(guard, "m", True), row)
+            rows.append(row)
+        self.assertEqual([r["window"] for r in rows], [8192, 8192, 4096])
+        self.assertTrue(rows[1]["done"])
+        self.assertEqual(rows[2]["end_reason"], xwpe_common.END_WINDOW_MISMATCH)
+        self.assertFalse(rows[2]["done"])
 
 
 if __name__ == "__main__":

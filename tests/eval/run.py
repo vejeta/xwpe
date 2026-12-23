@@ -53,6 +53,7 @@ TESTS_DIR = os.path.dirname(HERE)
 REPO_ROOT = os.path.dirname(TESTS_DIR)
 sys.path.insert(0, HERE)
 
+import relay  # noqa: E402
 import score  # noqa: E402
 from lanes import external, xwpe_common, xwpe_mock, xwpe_ollama, xwpe_openai  # noqa: E402
 
@@ -222,8 +223,12 @@ class ServerGuard:
 
     Such a server holds the model it was started with: there is no list of
     resident models to wait on, nothing the runner loads and so nothing it may
-    unload, and no window to ask for.  The runner makes no call to it; the
-    editor does the asking."""
+    unload.  It does report its window, and the runner reads it once for each
+    lane and model so that two lanes on one server are compared only at the
+    same window (``check_window``): the same fields the editor reads
+    (``meta.n_ctx`` of llama.cpp, ``max_model_len`` of vLLM,
+    ``loaded_context_length`` of LM Studio) in the list of models, and
+    llama-server's ``/props`` when the list gives none."""
 
     def __init__(self, endpoint):
         self.endpoint = endpoint.rstrip("/")
@@ -235,8 +240,34 @@ class ServerGuard:
     def was_loaded(self, model):
         return True
 
-    def note_loaded(self, model, was_loaded_before):
+    def _get(self, url):
+        with urllib.request.urlopen(urllib.request.Request(url), timeout=HTTP_TIMEOUT_S) as resp:
+            return json.loads(resp.read().decode() or "{}")
+
+    @staticmethod
+    def window_of_entry(entry):
+        """The window one entry of the list of models reports, or None."""
+        meta = entry.get("meta") if isinstance(entry.get("meta"), dict) else {}
+        for value in (meta.get("n_ctx"), entry.get("max_model_len"), entry.get("loaded_context_length")):
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return value
         return None
+
+    def note_loaded(self, model, was_loaded_before):
+        """The window the server reports for ``model`` now, None when it reports none."""
+        listing = self._get(self.endpoint + "/models").get("data", [])
+        entries = [e for e in listing if isinstance(e, dict)]
+        chosen = [e for e in entries if e.get("id") == model] or entries[:1]
+        window = self.window_of_entry(chosen[0]) if chosen else None
+        if window:
+            return window
+        root = self.endpoint[:-len("/v1")] if self.endpoint.endswith("/v1") else self.endpoint
+        try:
+            settings = self._get(root + "/props").get("default_generation_settings", {})
+        except (urllib.error.URLError, OSError, ValueError):
+            return None
+        value = settings.get("n_ctx") if isinstance(settings, dict) else None
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
     def unload_ours(self, model):
         return None
@@ -418,26 +449,34 @@ def run_local_lanes(driver, lanes, tasks, models, runs, deadline_s, endpoint,
     before the next model is loaded, so its weights are loaded once and the
     lanes see the same window (see ``check_window``)."""
     guard = guard_class(endpoint)
-    for model in models:
-        try:
-            busy = guard.wait_until_free(model)
-            before = None if busy else guard.was_loaded(model)
-        except (urllib.error.URLError, OSError, ValueError) as exc:
-            print("server unreachable: %s" % exc, flush=True)
-            for name, _ in lanes:
-                unreachable_rows(tasks, name, model, runs,
-                                 server_down_note(exc), results)
-            continue
-        if busy:
-            print("skip %s: %s" % (model, busy), flush=True)
-            continue
-        try:
-            for name, lane_run in lanes:
-                run_model_tasks(driver, guard, name, lane_run, tasks, model,
-                                runs, deadline_s, endpoint, before, results)
-                before = True
-        finally:
-            unload_quietly(guard, model)
+    lanes, bridge = relayed_lanes(lanes, endpoint)
+    try:
+        for model in models:
+            run_local_model(driver, guard, lanes, tasks, model, runs, deadline_s, endpoint, results)
+    finally:
+        if bridge is not None:
+            bridge.stop()
+
+
+def run_local_model(driver, guard, lanes, tasks, model, runs, deadline_s, endpoint, results):
+    """Every lane on one model, one after the other, on one load of its weights."""
+    try:
+        busy = guard.wait_until_free(model)
+        before = None if busy else guard.was_loaded(model)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        print("server unreachable: %s" % exc, flush=True)
+        for name, _ in lanes:
+            unreachable_rows(tasks, name, model, runs, server_down_note(exc), results)
+        return
+    if busy:
+        print("skip %s: %s" % (model, busy), flush=True)
+        return
+    try:
+        for name, lane_run in lanes:
+            run_model_tasks(driver, guard, name, lane_run, tasks, model, runs, deadline_s, endpoint, before, results)
+            before = True
+    finally:
+        unload_quietly(guard, model)
 
 
 def unload_quietly(guard, model):
@@ -471,11 +510,11 @@ def check_window(guard, model, window, row):
     comparison of two lanes does not rest on a check that never ran."""
     if not window:
         row["window"] = WINDOW_UNKNOWN
-        append_note(row, "%s: /api/ps reported no window, the two lanes were "
+        append_note(row, "%s: the server reported no window, the two lanes were "
                     "not compared" % WINDOW_UNKNOWN)
         return
     row["window"] = window
-    append_note(row, "ollama ctx=%s" % window)
+    append_note(row, "server ctx=%s" % window)
     seen = guard.windows.setdefault(model, window)
     if seen == window:
         return
@@ -695,8 +734,42 @@ def local_lane_list(wanted, extra):
         lanes.append((xwpe_ollama.LANE, xwpe_ollama.run))
     if LANE_OPENAI in wanted:
         lanes.append((xwpe_openai.LANE, xwpe_openai.run))
-    lanes += [(m.LANE, m.run) for m in local_extra(wanted, extra)]
+    lanes += [(m.LANE, loopback_only(m.run)) for m in local_extra(wanted, extra)]
     return lanes
+
+
+def loopback_only(run):
+    """``run`` marked as a lane whose sandbox reaches the machine's loopback only: its model server's
+    address is relayed there for the length of its runs (see ``relay.py``)."""
+    def lane_run(driver, ctx, model, endpoint):
+        return run(driver, ctx, model, endpoint)
+    lane_run.loopback_only = True
+    return lane_run
+
+
+def relayed_lanes(lanes, endpoint):
+    """``(lanes, relay)``: the lanes that reach only the loopback are given the address of a relay to the
+    server when it listens elsewhere (172.17.0.1:8089); the relay is None when no lane needs one.  The caller
+    stops it.  The relay forwards to that one address and port and to nothing else."""
+    if relay.is_loopback(endpoint) or not any(getattr(r, "loopback_only", False) for _, r in lanes):
+        return lanes, None
+    host, port = relay.endpoint_target(endpoint)
+    bridge = relay.Relay(host, port).start()
+    print("relay: 127.0.0.1:%d -> %s:%d for the lanes that reach only the loopback" % (bridge.port, host, port),
+          flush=True)
+    given = []
+    for name, lane_run in lanes:
+        if getattr(lane_run, "loopback_only", False):
+            lane_run = relayed_run(lane_run, bridge.endpoint(endpoint))
+        given.append((name, lane_run))
+    return given, bridge
+
+
+def relayed_run(lane_run, address):
+    """``lane_run`` called with the relay's ``address`` in place of the server's."""
+    def run_on_relay(driver, ctx, model, endpoint):
+        return lane_run(driver, ctx, model, address)
+    return run_on_relay
 
 
 def main(argv):
