@@ -716,7 +716,9 @@ def test_a_queued_question_says_where_it_takes_the_chat_and_the_follow_up_under_
             srv.release.set()                            # the run ends, B's question starts
             assert wait_until(s, _kept(tmp_path, b, ANSWER_B), POLL_S), "B's question never ran"
             pane = "\n".join(pane_text_with_history(s, ["the chat is now about"]))
-            assert "the chat is now about " + str(b) in pane, "the queue moved the chat to B without a word:\n" + pane
+            assert "the chat is now about" in pane, "the queue moved the chat to B without a word:\n" + pane
+            assert pane.rsplit("the chat is now about", 1)[1].startswith(" " + str(b)), \
+                "the last notice names another folder than B:\n" + pane
             s.key("a follow-up under B's answer")        # typed under B's answer: it is about B
             s.key("\r", delay=1.0)
             assert wait_until(s, _kept(tmp_path, b, "a follow-up under B's answer"), POLL_S), \
@@ -745,7 +747,7 @@ def test_a_queued_question_waits_for_a_line_half_typed_in_the_chat(tmp_path):
             s.key("a line begun in A", delay=0.4)        # half typed
             srv.release.set()                            # the run ends: B's question would start
             assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S)
-            pane = "\n".join(pane_text_with_history(s, ["waits until the line"]))
+            pane = "\n".join(pane_text_with_history(s, ["waits until the line you are typing is sent"]))
             assert "waits until the line you are typing is sent" in pane, "the pane did not say it waits:\n" + pane
             s.key(ALT.AI)
             s.key("a", delay=0.6)                        # back to the chat pane, its line still there
