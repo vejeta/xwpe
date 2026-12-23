@@ -13,6 +13,7 @@
 
 # ---- addresses taken for the user's own actions ---------------------------------
 root|e_deb_run|an item of the Debug menu and the key it is bound to
+root|fm_wastebasket_settle|the check box of the quit's question, run by the user's answer
 root|e_ai_menu_read_folders|an item of the assistant menu
 root|e_ai_menu_policy|an item of the assistant menu
 root|e_ai_menu_retry_shorter|an item of the assistant menu
@@ -140,8 +141,6 @@ site|we_fl_fkt.c|e_fl_say_drop|e_pr_uul|1|M5|reached from e_prj_ob_svas
 site|we_fl_unix.c|e_data_schirm|e_pr_char|1|M5|reached from e_prj_ob_svas
 site|we_fl_unix.c|e_data_schirm|e_pr_str|8|M5|reached from e_prj_ob_svas
 site|we_fl_unix.c|e_fm_key_hint|e_pr_str|1|M5|reached from e_prj_ob_svas
-site|we_fl_unix.c|fm_progress_done|e_pr_uul|1|M5|puts the key hints back on the bottom row after a folder operation; reached from fm_wastebasket_settle, the loop's settle of a wastebasket removal
-site|we_fl_unix.c|fm_progress_done|e_refresh|1|M5|the same, the screen's refresh after the hints; reached from fm_wastebasket_settle
 site|we_fl_unix.c|WpeDrawFileManager|e_pr_char|1|M5|reached from e_prj_ob_svas
 site|we_fl_unix.c|WpeDrawFileManager|e_pr_str|11|M5|reached from e_prj_ob_svas
 site|we_hfkt.c|e_status_paint|e_pr_text|1|M5|reached from e_d_bsp_notice
