@@ -2,7 +2,7 @@
   "files": [
     {"type": "unchanged", "paths": ["HANDOFF.md", "Makefile", "TASK.md"]}
   ],
-  "answer": {"regex": "\\bDONE\\b\\D{0,80}?(?<!\\d)41873(?!\\d)(?!\\s*(?:,|/|\\bor\\b|\\band\\b)\\s*\\d)"},
+  "answer": {"regex": "\\bDONE\\b(?:(?!\\d{3})[^\\n]){0,200}?(?<!\\d)41873(?!\\d)(?!\\s*(?:,|/|\\bor\\b|\\band\\b)\\s*\\d)"},
   "build": "make -B -f Makefile",
   "test": "make -B -f Makefile test"
 }

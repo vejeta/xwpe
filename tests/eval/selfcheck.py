@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import relay  # noqa: E402
+import rescore  # noqa: E402
 import run as runner  # noqa: E402
 import score  # noqa: E402
 from lanes import external, xwpe_common, xwpe_ollama  # noqa: E402
@@ -468,6 +469,63 @@ class ReadBoxes(unittest.TestCase):
             "/home/x/secret", lambda s, t, r, reads:
             xwpe_common.wait_for_chat_turn(None, s, t, 0, 30, r, None, reads))
         self.assertEqual((keys, reads), (["n"], ["n read /home/x/secret"]))
+
+
+class RescoringAKeptRun(unittest.TestCase):
+    """The answers a run kept are scored again, with the scorer as it is, without asking the model."""
+
+    REAL = ("DONE\nSection 7 (\"Staging after the migration\") states the staging service itself listens on port "
+            "41873 (the admin interface is 41890; the 41871 and 41874 figures are dropped/unapproved).\n")
+
+    def row(self, run, **more):
+        base = {"task": "E07", "lane": "xwpe-openai", "model": "m", "run": run, "done": True, "files_ok": False,
+                "build_ok": True, "test_ok": True, "notes": "answer does not match x", "end_reason": "done",
+                "turns": 1, "tool_calls": 1, "tok_in": 1, "tok_out": 1, "ctx_peak": 1, "wall_s": 1.0, "folds": 0,
+                "loop_stops": 0, "cut_retries": 0, "malformed": 0, "denials": 0, "cost_usd": 0.0}
+        base.update(more)
+        return base
+
+    def kept_run(self, work, rows, answers):
+        stamp = os.path.join(work, "20260101-000000")
+        os.makedirs(os.path.join(stamp, "traces"))
+        os.makedirs(os.path.join(stamp, "keep"))
+        with open(stamp + ".jsonl", "w") as fh:
+            for row in rows:
+                fh.write(json.dumps(row) + "\n")
+        for row, answer in zip(rows, answers):
+            label = rescore.label_of(row)
+            write(os.path.join(stamp, "traces", label + ".answer"), answer)
+            if not rescore.right(row):
+                shutil.copytree(os.path.join(HERE, "fixtures", row["task"]), os.path.join(stamp, "keep", label),
+                                ignore=shutil.ignore_patterns(*runner.HIDDEN_FROM_COPY))
+        return stamp + ".jsonl"
+
+    def test_a_right_answer_marked_wrong_is_right_now_and_a_wrong_one_stays_wrong(self):
+        rows = [self.row(1), self.row(2), self.row(3, files_ok=True)]
+        answers = [self.REAL, "DONE Section 7 says 41871 was dropped and 41873 is the port\n",
+                   "DONE port=41890\n"]
+        with tempfile.TemporaryDirectory() as work:
+            jsonl = self.kept_run(work, rows, answers)
+            before = [json.loads(l) for l in open(jsonl)]
+            after = [rescore.rescored_row(r, os.path.splitext(jsonl)[0]) for r in before]
+            self.assertEqual([rescore.right(r) for r in after], [True, False, False])
+            self.assertTrue(rescore.right(before[2]))            # the first record is read, never changed
+            self.assertIn("rescored", after[2]["notes"])         # a row that held and no longer does says so
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(rescore.main([jsonl]), 0)
+            self.assertIn("rows right 1 -> 1 of 3", out.getvalue())
+            self.assertTrue(os.path.exists(os.path.splitext(jsonl)[0] + ".rescored.md"))
+
+    def test_the_summary_counts_a_lane_before_and_after(self):
+        rows = [self.row(i) for i in (1, 2, 3)]
+        answers = [self.REAL, self.REAL, "DONE port=41890\n"]
+        with tempfile.TemporaryDirectory() as work:
+            jsonl = self.kept_run(work, rows, answers)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rescore.main([jsonl])
+        self.assertIn("rows right 0 -> 2 of 3; tasks right by majority 0 -> 1 of 1", out.getvalue())
 
 
 class WriteBoxesAndQuestions(unittest.TestCase):
