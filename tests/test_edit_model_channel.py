@@ -467,26 +467,28 @@ def test_the_undo_probe_leaves_the_cursor_to_the_model():
 
 
 # @scenario SC-edit-model-28
-def test_a_bookmark_stays_where_it_was_whatever_the_edit_does_around_it():
-    """The manual: each marker keeps its own place and one over text that
-    has changed goes to the character that stands there now.  After a key
-    that is not Ctrl-K <digit> the markers are where they were, settled onto
-    the text as it is: an edit before it, in its row or after it moves none;
-    a row that went takes it to the last row; Ctrl-K 0 sets marker 0 at the
-    cursor."""
+def test_a_bookmark_follows_its_text_whatever_the_edit_does_around_it():
+    """The manual: a marker follows its text (changed from "keeps its own
+    place"; the markers' places after an edit are the lockstep walk's).  What
+    holds after every key: a key that left the text as it was leaves each
+    marker where it was; a marker that was set stays set and one never set
+    stays unset; Ctrl-K 0 sets marker 0 at the cursor."""
     before = _window(MARK_ROWS, y=1, x=3, pt="3,1/-1,-1")
+    same = _window(MARK_ROWS, y=1, x=3, pt="3,1/-1,-1")
+    assert selfcheck.check_markers_stay("down", before, same) == []
+    shifted = _window(MARK_ROWS, y=1, x=3, pt="4,1/-1,-1")
+    found = selfcheck.check_markers_stay("down", before, shifted)
+    assert [c for c, _d in found] == ["markers"], "a marker moved by a key that changed no text"
     typed = _window([("H", b"abcdef"), ("H", b"gXhijkl"), ("H", b"mnopqr")], y=1, x=2,
-                    pt="3,1/-1,-1")
-    assert selfcheck.check_markers_stay("type_ascii", before, typed) == []
-    moved = _window([("H", b"abcdef"), ("H", b"gXhijkl"), ("H", b"mnopqr")], y=1, x=2,
                     pt="4,1/-1,-1")
-    found = selfcheck.check_markers_stay("type_ascii", before, moved)
-    assert [c for c, _d in found] == ["markers"], "a marker that followed the text"
-    gone = _window([("H", b"abcdef")], y=0, x=0, pt="3,0/-1,-1")
-    assert selfcheck.check_markers_stay("ctrl_k_x", before, gone) == [], \
-        "a marker over a row that went stands on the last row"
-    off = _window([("H", b"abcdef")], y=0, x=0, pt="3,1/-1,-1")
-    assert selfcheck.check_markers_stay("ctrl_k_x", before, off)[0][0] == "markers"
+    assert selfcheck.check_markers_stay("type_ascii", before, typed) == [], \
+        "a marker that followed typed text is the model's to judge, not this check's"
+    lost = _window([("H", b"abcdef")], y=0, x=0, pt="-1,-1/-1,-1")
+    assert selfcheck.check_markers_stay("ctrl_k_x", before, lost)[0][0] == "markers", \
+        "a marker set before the key and unset after it"
+    made = _window(MARK_ROWS, y=1, x=3, pt="3,1/5,2")
+    assert selfcheck.check_markers_stay("ctrl_k_x", before, made)[0][0] == "markers", \
+        "a marker that was never set and is set after the key"
     set0 = _window(MARK_ROWS, y=2, x=1, pt="1,2/-1,-1")
     assert selfcheck.check_markers_stay("ctrl_k_0", before, set0) == []
     assert selfcheck.check_markers_stay("ctrl_o_0", before, set0)[0][0] == "markers"

@@ -204,10 +204,8 @@ def bookmarks(w):
 
 def settled_bookmarks(pt, rows):
     """Where bookmarks @pt (as the dump gives them) stand once the text is
-    @rows: a bookmark keeps its place when the text changes, and the editor
-    settles it before the next key onto a row of the text and the start of a
-    glyph.  (The manual: a marker over text that has changed goes to the
-    character that stands there now.)"""
+    @rows, when the text did not change: the editor settles each onto a row
+    of the text and the start of a glyph."""
     from edit_model import model
     out = []
     for x, y in pt:
@@ -224,16 +222,29 @@ SET_BOOKMARK_KINDS = {"ctrl_k_0": 0}
 
 
 def check_markers_stay(kind, before, after):
-    """The rule for the bookmarks after a key, whether the edit was before
-    them, inside their row or after them: each stands where it stood,
-    settled onto the text as it is now; Ctrl-K 0 sets bookmark 0 at the
-    cursor.  [("markers", detail)]."""
+    """The rule for the bookmarks after a key that no model predicts: a
+    bookmark follows its text (SC-edit-model-28; the lockstep walk checks the
+    place), so here only what holds for every key.  A key that left the text
+    as it was leaves each bookmark where it stood, settled onto the text; Ctrl-K 0
+    sets bookmark 0 at the cursor.  Whatever the key did, a bookmark that was
+    set is still set and one that was not is still not (Ctrl-K 0 sets one).
+    [("markers", detail)]."""
     if literal_mode(before):
         return []
-    want = settled_bookmarks(bookmarks(before), _rows(after))
-    if kind in SET_BOOKMARK_KINDS and not after.ro:
-        want[SET_BOOKMARK_KINDS[kind]] = (after.x, after.y)
+    was = bookmarks(before)
     got = bookmarks(after)
+    set_now = SET_BOOKMARK_KINDS.get(kind) if not after.ro else None
+    for n, (was_pos, got_pos) in enumerate(zip(was, got)):
+        if n == set_now:
+            continue
+        if (was_pos[1] >= 0) != (got_pos[1] >= 0):
+            return [("markers", "bookmarks %s, a bookmark was %s by the key"
+                     % (got, "unset" if was_pos[1] >= 0 else "set"))]
+    if _rows(before) != _rows(after):
+        return []
+    want = settled_bookmarks(was, _rows(after))
+    if set_now is not None:
+        want[set_now] = (after.x, after.y)
     if got != want:
         return [("markers", "bookmarks %s, expected %s" % (got, want))]
     return []

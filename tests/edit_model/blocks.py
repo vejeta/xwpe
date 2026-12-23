@@ -162,7 +162,7 @@ _r("clip_cut", model.SOURCE_MANUAL, HELP + ":320",
 # -- markers
 _r("marker_keys", model.SOURCE_MANUAL, HELP + ":645-646; " + EDITOR + ":204-211",
    "Ctrl-K n sets marker n and Ctrl-O n jumps to it, n from 0 to 9; each "
-   "marker keeps its own place.", (model.F_MARKERS,))
+   "marker has a place of its own and follows its text.", (model.F_MARKERS,))
 _r("marker_place", model.SOURCE_CODE, "we_edit.c:1578-1582, 1768-1770",
    "A marker is the cursor's place when it is set; a jump to a marker never "
    "set goes to the start of the text.", (model.F_MARKERS, model.F_CURSOR))
