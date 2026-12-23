@@ -2597,7 +2597,8 @@ Changes
   (a.c and d/a.c with d a link to ".") left one a.c.ESV after a signal, and
   a copy left by an earlier session was replaced; each copy is now made as
   a new file under the next free name (a.c.ESV, a.c.ESV.2, ...), and when
-  all names are taken the report says so.  wpe -r reopens the newest copy of
+  all 36 names are taken the newest text replaces the oldest copy and the
+  report says so.  wpe -r reopens the newest copy of
   each file and names the older ones; the reopened window asks "Write
   anyway?" (No by default) before it writes over a file that stands under
   its name, and says when that file is newer than the copy.  Before, -r then

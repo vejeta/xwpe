@@ -353,18 +353,94 @@ def test_recovery_offers_the_newest_copy_and_names_the_others(tmp_path):
 
 
 # @scenario SC-editor-end-45
-def test_a_folder_with_every_name_taken_says_so_and_ends(tmp_path):
-    """Every NAME.ESV.N name up to the bound taken: SIGTERM still ends, says
-    the copy could not be made and why, and leaves the old copies."""
+def test_the_oldest_copy_gives_way_when_every_name_is_taken(tmp_path):
+    """Every NAME.ESV.N name up to the bound taken (36 of them): SIGTERM writes
+    the newest text over the oldest copy, never drops it, says which copy it
+    replaced and why, and leaves the others as they were."""
     (tmp_path / "a.c").write_text("int a;\n")
-    (tmp_path / "a.c.ESV").write_text("old\n")
-    for number in range(2, 40):
-        (tmp_path / ("a.c.ESV.%d" % number)).write_text("old\n")
+    names = ["a.c.ESV"] + ["a.c.ESV.%d" % number for number in range(2, 37)]
+    for age, name in enumerate(names):
+        (tmp_path / name).write_text("old %d\n" % age)
+        os.utime(str(tmp_path / name), (1000000000 + age * 100, 1000000000 + age * 100))
+    with _session(tmp_path, "int a;\n", "a.c") as w:
+        w.key("ZZ", delay=0.4)
+        said = _term(w)
+    assert "oldest copy, replaced" in said and "a.c.ESV" in said, said
+    assert _read(tmp_path / "a.c.ESV").startswith("ZZ"), _read(tmp_path / "a.c.ESV")
+    for age, name in enumerate(names[1:], start=1):
+        assert _read(tmp_path / name) == "old %d\n" % age, name
+
+
+# @scenario SC-editor-end-58
+def test_five_ends_in_a_row_with_three_unnamed_windows_leave_three_copies(tmp_path):
+    """File > New three times and a signal, then four times wpe -r and a signal:
+    a recovered window owns the copy it came from and writes over it, so there
+    are three copies after five ends, not 3, 6, 12, 24, 36."""
+    with WpeSession(str(tmp_path), "int a;\n", wait=1.5, cols=100) as w:
+        for text in ("one", "two", "three"):
+            w.key(ALT.FILE, "n", delay=0.9)
+            w.key(text, delay=0.6)
+        _term(w)
+    for _ in range(4):
+        with _session(tmp_path, "other\n", "other.txt", args=("-r",)) as w:
+            _term(w)
+    copies = sorted(n for n in os.listdir(str(tmp_path)) if n.startswith("Noname.ESV"))
+    assert len(copies) == 3, copies
+    texts = sorted(_read(tmp_path / n).strip() for n in copies)
+    assert texts == ["one", "three", "two"], texts
+
+
+# @scenario SC-editor-end-59
+def test_two_editors_ended_together_lose_no_text_when_every_name_is_taken(tmp_path):
+    """35 copies stand and two editors on the same folder get SIGHUP together:
+    one takes the last name and the other gives way to the oldest.  Both texts
+    are in some file afterwards, and no temporary file is left."""
+    (tmp_path / "a.c").write_text("int a;\n")
+    names = ["a.c.ESV"] + ["a.c.ESV.%d" % number for number in range(2, 36)]
+    for age, name in enumerate(names):
+        (tmp_path / name).write_text("old %d\n" % age)
+        os.utime(str(tmp_path / name), (1000000000 + age * 100, 1000000000 + age * 100))
+    with _session(tmp_path, "int a;\n", "a.c") as first:
+        with _session(tmp_path, "int a;\n", "a.c") as second:
+            first.key("AAAA", delay=0.4)
+            second.key("BBBB", delay=0.4)
+            os.kill(first.proc.pid, signal.SIGHUP)
+            os.kill(second.proc.pid, signal.SIGHUP)
+            assert wait_for_exit(first, EXIT_DEADLINE_S) is not None
+            assert wait_for_exit(second, EXIT_DEADLINE_S) is not None
+    found = " ".join(_read(tmp_path / n) for n in os.listdir(str(tmp_path)) if ".ESV" in n)
+    assert "AAAA" in found and "BBBB" in found, sorted(os.listdir(str(tmp_path)))
+    assert not [n for n in os.listdir(str(tmp_path)) if n.startswith(".xwpe-copy-")]
+
+
+# @scenario SC-editor-end-60
+def test_a_recovered_copy_a_program_changed_is_not_written_over(tmp_path):
+    """a.c.ESV is brought back by wpe -r, then another program rewrites it: the
+    window's next end writes its text under a name of its own and leaves the
+    program's text alone."""
+    (tmp_path / "a.c.ESV").write_text("recovered text\n")
+    with _session(tmp_path, "other\n", "other.txt", args=("-r",)) as w:
+        (tmp_path / "a.c.ESV").write_text("another program wrote this, and it is longer\n")
+        w.key(ALT_WINDOW % 1, delay=0.6)
+        w.key("QQ", delay=0.4)
+        _term(w)
+    assert _read(tmp_path / "a.c.ESV") == "another program wrote this, and it is longer\n"
+    assert "QQ" in _read(tmp_path / "a.c.ESV.2")
+
+
+# @scenario SC-editor-end-57
+def test_when_no_copy_can_be_given_up_the_end_says_so(tmp_path):
+    """Every name taken by something that is not a copy of ours (a link): the
+    editor still ends, says the copy could not be made and why."""
+    (tmp_path / "a.c").write_text("int a;\n")
+    (tmp_path / "target").write_text("not ours to touch\n")
+    for name in ["a.c.ESV"] + ["a.c.ESV.%d" % number for number in range(2, 37)]:
+        os.symlink("target", str(tmp_path / name))
     with _session(tmp_path, "int a;\n", "a.c") as w:
         w.key("ZZ", delay=0.4)
         said = _term(w)
     assert "could not be saved" in said and "taken" in said, said
-    assert _read(tmp_path / "a.c.ESV") == "old\n"
+    assert _read(tmp_path / "target") == "not ours to touch\n"
 
 
 # @scenario SC-editor-end-46

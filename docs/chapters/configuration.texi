@@ -1126,8 +1126,20 @@ third @file{NAME.ESV.3}, and the report names each.  A name that ends in
 always the editor's, so a copy's name is read back without a guess.  The copy is made as a
 new file, so a name that is taken (by a copy of an earlier session, a link or
 another user's file) is never written to: the next number is used.  When
-every name up to @file{NAME.ESV.36} is taken, the report says so and the
-editor ends without that copy.  A crash writes a file named @file{crash-@var{pid}.txt}, one
+every name up to @file{NAME.ESV.36} is taken, the newest text replaces the
+oldest of those copies (never the other way round) and the report says which
+copy it replaced.  The new text is written whole and synced under a temporary
+name first and takes the oldest copy's name in one rename, and only while that
+copy is still the file the editor looked at, under a lock on the folder that
+two editors ended together take in turns; a write that fails leaves every
+copy as it was.  When none of them is a copy of yours that can be replaced
+(a link, another user's file) the report says so and the editor ends without
+that copy.  A window brought back by @command{wpe -r} owns the copy it came
+from: its next copy is written over that one in the same way, so ends in a row
+leave one copy of it, and a copy another program changed meanwhile is left
+alone and the text takes a name of its own.  Closing the window removes the
+copy only when you answer No to keeping its text; a window that ends unsaved
+without your word never loses it.  A crash writes a file named @file{crash-@var{pid}.txt}, one
 per process, in the editor's state folder (@file{$XDG_STATE_HOME/xwpe}, else
 @file{~/.local/state/xwpe}), which is made, readable by you alone, when the
 crash happens.  A state folder that other users can write is not used for it,

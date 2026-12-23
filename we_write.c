@@ -21,6 +21,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -2557,6 +2558,8 @@ typedef struct {
  int         nine_err; /* errno of the call that gave the file its nine bits before the
                          text (write_mode_before_data), 0 when it worked or none was
                          made: what a copy says when it could not drop a special bit */
+ int         durable;  /* the text is the only one (a rescue copy): it is on the disk
+                         before the write is said to have worked */
 } WriteTarget;
 
 /** What the backup left a write holding: what it did, and the descriptor of the
@@ -3118,6 +3121,7 @@ static int write_target_open(const char *path, const WriteSource *s, const Write
  }
  if (S_ISREG(t->st.st_mode))
   t->before = t->st.st_mode & WRITE_TWELVE_BITS;
+ t->durable = (aim->open == WRITE_OPEN_NEW_ONLY);
  t->purpose = write_aim_purpose(aim, s, t, path);
  t->keep = write_aim_keep(aim, t);
  return(0);
@@ -3676,7 +3680,7 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
  copy_id = (bk->held && bk->fd >= 0 ? fcntl(bk->fd, F_DUPFD_CLOEXEC, 0) : -1);
  err = write_source_put(&summed, t->fp, &written, &have_written, &final);
  if (err == 0 && again >= 0)
-  err = wpe_write_sync_before_bits(again, t->keep, 0);
+  err = wpe_write_sync_before_bits(again, t->keep, t->durable);
  if (err != 0)
  {
   o->err = write_error_number(err);
@@ -3913,6 +3917,184 @@ void wpe_write_copy_remove(const char *path, const WpeFileIdentity *own)
  if (wpe_seen_look_name(path, 0, &now) != 0 || !wpe_write_identity_is(own, &now))
   return;
  (void)unlink(path);
+}
+
+/** The result of one try to put a new copy in place of an old one. */
+#define WRITE_SWAP_DONE     0
+#define WRITE_SWAP_CHANGED  1     /* the old copy is not the file that was looked at */
+#define WRITE_SWAP_FAILED  (-1)   /* nothing was touched: the new text could not be made whole */
+
+/**
+ * write_copy_lock - Take the folder's lock for rescue copies.
+ * @target: a copy's name.
+ * Return: a descriptor to close when done, or -1 (no lock: the calls then
+ * rely on the identity check alone).
+ *
+ * Two editors ended together (a logout sends the same signal to all) would
+ * both look for the oldest copy.  The folder itself is locked with flock, so
+ * the second looks after the first has finished, and a crash releases it.
+ */
+static int write_copy_lock(const char *target)
+{
+ const char *leaf = strrchr(target, '/');
+ char folder[WPE_PATH_SIZE];
+ int fd;
+
+ if (leaf == NULL)
+ {
+  if (WPE_FMT_WHOLE(folder, ".") != WPE_FMT_OK)
+   return(-1);
+ }
+ else if (leaf == target)
+ {
+  if (WPE_FMT_WHOLE(folder, "/") != WPE_FMT_OK)
+   return(-1);
+ }
+ else if (WPE_FMT_WHOLE(folder, "%.*s", (int)(leaf - target), target) != WPE_FMT_OK)
+  return(-1);
+ fd = open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+ if (fd < 0)
+  return(-1);
+ if (flock(fd, LOCK_EX) != 0)
+ {
+  close(fd);
+  return(-1);
+ }
+ return(fd);
+}
+
+/**
+ * write_copy_swap - Write the window whole under a temporary name, then put
+ * it in place of an old copy in one rename.
+ * @f: the window; @target: the old copy; @expect: the file that was looked at
+ * when the target was chosen; @o: receives the outcome.
+ * Return: WRITE_SWAP_DONE, WRITE_SWAP_CHANGED or WRITE_SWAP_FAILED.
+ *
+ * The old copy is touched only after the new text is whole and on disk, and
+ * only if it is still the very file that was looked at.  A write that fails
+ * removes its own temporary file and leaves every copy as it was.
+ */
+static int write_copy_swap(FENSTER *f, const char *target, const WpeFileIdentity *expect,
+                           WpeWriteOutcome *o)
+{
+ char temp[WPE_PATH_SIZE];
+ const char *leaf = strrchr(target, '/');
+ WpeSeen now;
+
+ if (WPE_FMT_WHOLE(temp, "%.*s.xwpe-copy-%ld.tmp", leaf ? (int)(leaf - target) + 1 : 0,
+                   target, (long)getpid()) != WPE_FMT_OK)
+ {
+  memset(o, 0, sizeof *o);
+  o->status = WPE_WRITE_FAILED;
+  o->err = ENAMETOOLONG;
+  return(WRITE_SWAP_FAILED);
+ }
+ if (wpe_write_copy_new(f, temp, o) != 0)
+ {
+  if (!o->planted)
+   (void)unlink(temp);
+  return(WRITE_SWAP_FAILED);
+ }
+ if (wpe_seen_look_name(target, 0, &now) != 0 || !wpe_write_identity_is(expect, &now) ||
+     !wpe_seen_same_text_stamps(expect, &now))
+ {                                   /* not the very file looked at: same inode, size and time */
+  (void)unlink(temp);
+  return(WRITE_SWAP_CHANGED);
+ }
+ if (rename(temp, target) != 0)
+ {
+  o->err = errno;
+  o->status = WPE_WRITE_FAILED;
+  (void)unlink(temp);
+  return(WRITE_SWAP_FAILED);
+ }
+ write_set_path(o, target);
+ return(WRITE_SWAP_DONE);
+}
+
+/**
+ * wpe_write_copy_over - Write a window's rescue copy over the copy it was
+ * recovered from.
+ * @f: the window; @path: that copy; @expect: the identity the window took when
+ * it read it; @o: receives the outcome.
+ * Return: 0 when it was written, -1 when not (the copy was changed or removed
+ * by someone else, or the text could not be written): nothing is touched then.
+ *
+ * What the user gets: a window brought back by wpe -r owns the copy it came
+ * from, so five ends in a row leave one copy of it, not a new one each time,
+ * and a copy another program changed meanwhile is never written over.
+ */
+int wpe_write_copy_over(FENSTER *f, const char *path, const WpeFileIdentity *expect, WpeWriteOutcome *o)
+{
+ int lock = write_copy_lock(path);
+ int r;
+
+ if (!wpe_write_window_is_a_file(f))
+ {
+  memset(o, 0, sizeof *o);
+  o->status = WPE_WRITE_DECLINED;
+  o->not_a_file = 1;
+  r = WRITE_SWAP_FAILED;
+ }
+ else
+  r = write_copy_swap(f, path, expect, o);
+ if (lock >= 0)
+  close(lock);
+ return(r == WRITE_SWAP_DONE ? 0 : -1);
+}
+
+/**
+ * wpe_write_copy_give_way - Every name of a window's rescue copy is taken:
+ * write the new text over the oldest of them.
+ * @f: the window; @paths: the names, @count of them; @o: receives the outcome
+ * (o->path is the copy replaced).
+ * Return: 0 when it was written, -1 when no copy could be given up or the text
+ * could not be written (every copy is then as it was).
+ *
+ * The new text is written whole and synced under a temporary name first; the
+ * oldest copy (a regular file of this user) is replaced in one rename, and
+ * only while it is still the file that was looked at.  Two editors ended
+ * together take turns under the folder's lock, and after a change the oldest
+ * is looked for again, so the copy a live end has just written is never the
+ * one that goes.
+ */
+int wpe_write_copy_give_way(FENSTER *f, char *const *paths, int count, WpeWriteOutcome *o)
+{
+ int lock = count > 0 ? write_copy_lock(paths[0]) : -1;
+ int attempt, k, oldest, r = WRITE_SWAP_FAILED;
+ WpeSeen look, oldest_look;
+ struct stat st;
+
+ memset(o, 0, sizeof *o);
+ o->status = WPE_WRITE_FAILED;
+ for (attempt = 0; attempt < count; attempt++)
+ {
+  oldest = -1;
+  for (k = 0; k < count; k++)
+  {
+   if (lstat(paths[k], &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+       wpe_seen_look_name(paths[k], 0, &look) != 0)
+    continue;
+   if (oldest < 0 || st.st_mtime < wpe_seen_mtime(&oldest_look))
+   {
+    oldest = k;
+    oldest_look = look;
+   }
+  }
+  if (oldest < 0)
+   break;
+  {
+   WpeFileIdentity id;
+
+   wpe_write_identity_set(&id, &oldest_look);
+   r = write_copy_swap(f, paths[oldest], &id, o);
+  }
+  if (r != WRITE_SWAP_CHANGED)
+   break;
+ }
+ if (lock >= 0)
+  close(lock);
+ return(r == WRITE_SWAP_DONE ? 0 : -1);
 }
 
 /**

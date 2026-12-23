@@ -1302,6 +1302,42 @@ int e_emergency_save_running(void)
 }
 
 /**
+ * e_esv_replace_oldest - Every name of a window's rescue copy is taken: the
+ * oldest of them gives way to the newest text.
+ * @f: the window; @shown: receives the file the report names, and says that
+ * the oldest copy was replaced; @n: its size.
+ * Return: 0 when the copy was written, -1 when no copy of ours could be
+ * given up (the names are links, pipes or other users' files).
+ *
+ * The newest text is never the one dropped.  Only a regular file of this user
+ * is replaced.  The calls are the ones the signal handler may make.
+ */
+static int e_esv_replace_oldest(FENSTER *f, char *shown, size_t n)
+{
+ WpeWriteOutcome o;
+ char *paths[E_COPY_NAMES_MAX];
+ int k, count = 0, rc;
+
+ for (k = 1; k <= E_COPY_NAMES_MAX; k++)
+ {
+  paths[count] = e_copy_path_numbered(f, E_ESV_SUFFIX, k);
+  if (paths[count] == NULL)
+   break;
+  count++;
+ }
+ rc = wpe_write_copy_give_way(f, paths, count, &o);
+ if (rc == 0)
+  (void)wpe_fmt_shown(shown, n, "%s (the oldest copy, replaced: all %d names were taken)", o.path,
+                      E_COPY_NAMES_MAX);
+ else
+  (void)wpe_fmt_shown(shown, n, "%s (every name up to .ESV.%d is taken and no copy was replaced)",
+                      f->datnam, E_COPY_NAMES_MAX);
+ for (k = 0; k < count; k++)
+  FREE(paths[k]);
+ return(rc);
+}
+
+/**
  * e_err_save_window - Write one window with unsaved changes to its .ESV
  * file, beside its own file.
  * @f: a text window with unsaved changes; @shown: receives the file the
@@ -1324,6 +1360,19 @@ static int e_err_save_window(FENSTER *f, char *shown, size_t n)
  char *esv;
  int rc = -1, k;
 
+ /* A window brought back by wpe -r owns the copy it came from: its next copy
+    goes over that one (whole first, then one rename), so ends in a row do not
+    pile up copies.  A copy someone changed since is left alone and the text
+    takes a name of its own below. */
+ if (f->copies.esv.known && f->copies.esv_path[0] != '\0')
+ {
+  rc = wpe_write_copy_over(f, f->copies.esv_path, &f->copies.esv, &o);
+  if (rc == 0)
+  {
+   (void)wpe_fmt_shown(shown, n, "%s", o.path);
+   return(0);
+  }
+ }
  /* The copy is made with O_EXCL under NAME.ESV, then NAME.ESV.2 and so on:
     a name that stands, from this run or from an earlier session, is never
     replaced, and no look at names is needed.  The count is bounded. */
@@ -1341,9 +1390,7 @@ static int e_err_save_window(FENSTER *f, char *shown, size_t n)
   if (rc == 0 || !o.planted)
    return(rc);
  }
- (void)wpe_fmt_shown(shown, n, "%s (every name up to .ESV.%d is taken)", f->datnam,
-                     E_COPY_NAMES_MAX);
- return(-1);
+ return(e_esv_replace_oldest(f, shown, n));
 }
 
 /**
@@ -2418,6 +2465,15 @@ int e_recover(ECNT *cn)
      stands there, and does not when none does. */
   wpe_write_identity_set(&f->copies.esv, &f->file_id);
   f->copies.esv_time = copy_time;
+  {
+   const char *leaf = strrchr(files->name[i], '/');
+   char *whole = e_mkfilename(f->dirct, (char *)(leaf ? leaf + 1 : files->name[i]));
+
+   f->copies.esv_path[0] = '\0';
+   if (whole != NULL)
+    (void)WPE_FMT_SHOWN(f->copies.esv_path, "%s", whole);
+   FREE(whole);
+  }
   wpe_write_identity_forget(&f->file_id);
   f->file_gen = 0;
   f->file_hash = 0;                  /* the digest e_edit took was the copy's, not the file's */

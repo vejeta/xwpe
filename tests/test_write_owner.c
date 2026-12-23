@@ -7312,6 +7312,126 @@ static void test_the_digest_of_a_save_is_of_the_bytes_written(void)
  chk_has("the other program's line is still there", get_file("t.c", buf, sizeof buf), "added by another program");
 }
 
+/* How many names of the test folder start with @prefix. */
+static int names_starting(const char *prefix)
+{
+ DIR *d = opendir(dir);
+ struct dirent *e;
+ int n = 0;
+
+ if (d == NULL)
+  return(-1);
+ while ((e = readdir(d)) != NULL)
+  if (strncmp(e->d_name, prefix, strlen(prefix)) == 0)
+   n++;
+ closedir(d);
+ return(n);
+}
+
+/* The test folder's 36 rescue copies c.1 .. c.36, c.1 the oldest, each holding "old K". */
+#define COPY_NAMES 36
+static void make_rescue_copies(char *paths[COPY_NAMES])
+{
+ int k;
+
+ for (k = 0; k < COPY_NAMES; k++)
+ {
+  char name[32], text[32], full[512];
+  struct timespec ts[2];
+
+  snprintf(name, sizeof name, "c.%d", k + 1);
+  snprintf(text, sizeof text, "old %d\n", k + 1);
+  put_file(name, text, 0644);
+  path_of(full, sizeof full, name);
+  ts[0].tv_sec = ts[1].tv_sec = 1000000000 + k * 100;
+  ts[0].tv_nsec = ts[1].tv_nsec = 0;
+  utimensat(AT_FDCWD, full, ts, 0);
+  paths[k] = keep(strdup(full));
+ }
+}
+
+/* @scenario SC-write-owner-F-21: every name of a rescue copy is taken: the new
+   text is written whole under a temporary name and takes the oldest copy's name
+   in one rename; the other 35 are as they were and no temporary file is left. */
+static void test_the_oldest_copy_gives_way_to_a_whole_new_text(void)
+{
+ WpeWriteOutcome o;
+ FENSTER *f;
+ char *paths[COPY_NAMES], buf[256];
+ int k;
+
+ make_dir();
+ make_rescue_copies(paths);
+ f = window_of_file_with_mode(0644);
+ set_rows("the newest text\n");
+ chk_int("written", wpe_write_copy_give_way(f, paths, COPY_NAMES, &o), 0);
+ chk_has("the oldest is the one replaced", o.path, "c.1");
+ chk_has("it holds the new text", get_file("c.1", buf, sizeof buf), "the newest text\n");
+ for (k = 2; k <= COPY_NAMES; k++)
+ {
+  char name[32], text[32];
+
+  snprintf(name, sizeof name, "c.%d", k);
+  snprintf(text, sizeof text, "old %d\n", k);
+  chk_has("the others are as they were", get_file(name, buf, sizeof buf), text);
+ }
+ chk_int("no temporary file is left", names_starting(".xwpe-copy-"), 0);
+}
+
+/* @scenario SC-write-owner-F-22: a write that fails (a file size limit) leaves all
+   36 copies as they were, removes its own temporary file and removes nothing. */
+static void test_a_failed_write_touches_no_copy(void)
+{
+ WpeWriteOutcome o;
+ FENSTER *f;
+ char *paths[COPY_NAMES], buf[256];
+ int k;
+
+ make_dir();
+ make_rescue_copies(paths);
+ f = window_of_file_with_mode(0644);
+ set_rows(big(8192, 'n'));
+ limit_file_size(2048);
+ chk_int("the write fails", wpe_write_copy_give_way(f, paths, COPY_NAMES, &o), -1);
+ no_file_size_limit();
+ for (k = 1; k <= COPY_NAMES; k++)
+ {
+  char name[32], text[32];
+
+  snprintf(name, sizeof name, "c.%d", k);
+  snprintf(text, sizeof text, "old %d\n", k);
+  chk_has("every copy is as it was", get_file(name, buf, sizeof buf), text);
+ }
+ chk_int("no temporary file is left", names_starting(".xwpe-copy-"), 0);
+}
+
+/* @scenario SC-write-owner-F-23: a window recovered from a copy writes over that
+   very copy, whole first; a copy another program changed meanwhile is not
+   written over. */
+static void test_a_recovered_window_writes_over_its_own_copy_only(void)
+{
+ WpeWriteOutcome o;
+ WpeFileIdentity id;
+ FENSTER *f;
+ char buf[256], p[512];
+
+ make_dir();
+ put_file("a.ESV", "the copy\n", 0644);
+ chk_int("looked at", wpe_write_identity_of_name(dir, "a.ESV", &id), 1);
+ path_of(p, sizeof p, "a.ESV");
+ f = window_of_file_with_mode(0644);
+ set_rows("typed since\n");
+ chk_int("written over its own copy", wpe_write_copy_over(f, p, &id, &o), 0);
+ chk_has("it holds the text", get_file("a.ESV", buf, sizeof buf), "typed since\n");
+ chk_int("no temporary file is left", names_starting(".xwpe-copy-"), 0);
+ put_file("a.ESV", "changed by a program meanwhile, longer\n", 0644);
+ set_rows("typed after\n");
+ chk_int("a changed copy is not written over", wpe_write_copy_over(f, p, &id, &o), -1);
+ chk_has("it is as the program left it", get_file("a.ESV", buf, sizeof buf),
+         "changed by a program meanwhile, longer\n");
+ chk_int("no temporary file is left", names_starting(".xwpe-copy-"), 0);
+}
+
 /* @scenario SC-bak-owner-W2: the old bytes are hashed as they are copied.  A
    file that gained a byte after the caller judged it is another text:
    nothing is written and no copy is left. */
@@ -8074,6 +8194,9 @@ int main(void)
  test_a_replaced_file_of_another_owner_is_refused();
  test_a_window_that_read_no_file_saves_as_a_copy();
  test_a_shared_stem_save_copy_never_meets_the_whole_name_copy();
+ test_the_oldest_copy_gives_way_to_a_whole_new_text();
+ test_a_failed_write_touches_no_copy();
+ test_a_recovered_window_writes_over_its_own_copy_only();
  test_the_digest_of_a_save_is_of_the_bytes_written();
  test_a_removed_file_is_made_again_and_the_window_takes_it();
  test_save_as_onto_a_replaced_name_is_a_copy();

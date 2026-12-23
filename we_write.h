@@ -377,6 +377,14 @@ WPE_WRITE_RESULT int wpe_write_copy(struct FNST *f, const char *path, WpeWriteOu
 /* The same for the emergency copy, which replaces nothing: a name that is
    taken by anything is refused with o->planted and the caller takes the next. */
 WPE_WRITE_RESULT int wpe_write_copy_new(struct FNST *f, const char *path, WpeWriteOutcome *o);
+/* Write a window's text over the rescue copy it was recovered from, or over
+   the oldest of @count copies when every name is taken: the text is written
+   whole and synced under a temporary name first and takes the copy's name in
+   one rename, only while the copy is still the file that was looked at, under
+   the folder's lock.  A write that fails removes its own temporary file and
+   touches no copy.  Return 0 when written (o->path is the copy), else -1. */
+int wpe_write_copy_over(struct FNST *f, const char *path, const WpeFileIdentity *expect, WpeWriteOutcome *o);
+int wpe_write_copy_give_way(struct FNST *f, char *const *paths, int count, WpeWriteOutcome *o);
 /* The copies a window itself made or read in this session: the .ASV its
    autosave wrote last, and the .ESV it was recovered from.  Only these are
    removed when the window closes; a copy left by an earlier session, or one
@@ -387,6 +395,8 @@ typedef struct {
  WpeFileIdentity esv;
  time_t          esv_time;   /* when that .ESV was written: a file newer than it holds
                                 work the recovered text does not have */
+ char            esv_path[WPE_PATH_SIZE]; /* where it is: the window writes its next rescue
+                                copy over it ("" for a window that was not recovered) */
 } WpeWindowCopies;
 void wpe_write_copies_forget(WpeWindowCopies *c);
 /* Remove a copy when its window closes: only the file with identity @own (the
