@@ -4842,6 +4842,14 @@ int wpe_write_identity_differs(const WpeFileIdentity *id, const WpeSeen *now)
  return(id->known && wpe_seen_judge(id, now) != WPE_SEEN_SAME);
 }
 
+void wpe_write_identity_stale(WpeFileIdentity *id)
+{
+ if (!id->known)
+  return;
+ id->seen_dev = 0;                  /* no file has this device and number: no look will match it, */
+ id->seen_ino = 0;                  /* so the next Save asks as it does for any change made outside */
+}
+
 /**
  * wpe_write_replacement_may_be_asked - May a replaced file be written on a Yes?
  * @path: the file now at the window's name.

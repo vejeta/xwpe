@@ -4177,7 +4177,8 @@ static int ws_review_idents_differ(int final)
 /* The most a file reloaded into a window may hold, in bytes. */
 #define WS_RELOAD_MAX 4000000
 /* What the user reads when a file is too large to show again after a change made outside the window. */
-#define WS_RELOAD_CUT_NOTE " The file changed on disk and is over 4 MB: the window keeps the text it had"
+#define WS_RELOAD_CUT_NOTE " The file changed on disk and could not be shown again: the window keeps the text it had"
+#define WS_RELOAD_GONE_NOTE " The file was removed from disk: the window keeps its text, and Save writes it again"
 
 /**
  * ws_window_take_text - Put `text` in the window's buffer.
@@ -4212,6 +4213,24 @@ static void ws_window_take_text(FENSTER *w, const char *text, int on_disk)
 }
 
 /**
+ * ws_window_file_unread - A reload could not show the file: say why, and the window's idea of it is stale.
+ * @w: the open window; @path: its file.
+ *
+ * The window keeps the text it had, which is no longer the file's.  Its idea of the file is marked out of
+ * date, so the next Save asks as it does for any change made outside, whether the file was renamed over,
+ * written into, or is too large to show; a file that is gone is said to be gone.
+ */
+static void ws_window_file_unread(FENSTER *w, const char *path)
+{
+ struct stat st;
+ wpe_write_identity_stale(&w->file_id);
+ if (lstat(path, &st) != 0 && errno == ENOENT)
+  wpe_ai_flash(w, WS_RELOAD_GONE_NOTE);
+ else
+  wpe_ai_flash(w, WS_RELOAD_CUT_NOTE);
+}
+
+/**
  * ws_window_reload_undoable - Reload a window from its file as ONE undo step.
  * @w: the open window; @path: the file to read.
  *
@@ -4229,12 +4248,18 @@ static int ws_window_reload_undoable(FENSTER *w, const char *path, int on_disk)
  char real[WPE_PATH_SIZE];
  WpeReadOutcome o;
  char *text;
- if (wpe_path_resolve_for_read(path, real, sizeof real) != 0) return 0;
+ if (wpe_path_resolve_for_read(path, real, sizeof real) != 0) {
+  ws_window_file_unread(w, path);
+  return 0;
+ }
  text = wpe_path_read_judged(real, WS_RELOAD_MAX, WPE_READ_CUT, NULL, &o);
- if (!text) return 0;
+ if (!text) {
+  ws_window_file_unread(w, path);
+  return 0;
+ }
  if (o.cut) {                         /* half a file is never taken for the file: the window keeps its text */
-  wpe_ai_flash(w, WS_RELOAD_CUT_NOTE);
   free(text);
+  ws_window_file_unread(w, path);
   return 0;
  }
  ws_window_take_text(w, text, on_disk);

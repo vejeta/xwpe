@@ -96,8 +96,7 @@ emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t
 emit({"type": "control_request", "request_id": "r1", "request": {
     "subtype": "can_use_tool", "tool_name": "Edit", "input": given, "tool_use_id": "t1"}})
 sys.stdin.readline()
-text = open("t.c").read().replace("v0000001", "vEDITED1")
-open("t.c.n", "w").write(text); os.rename("t.c.n", "t.c")
+@@CHANGE@@
 emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}})
 emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "ENGINE DONE"}]}})
 emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
@@ -105,15 +104,21 @@ sys.stdin.readline()
 '''
 
 
-# @scenario SC-ai-edit-66
-def test_a_file_too_large_to_reload_is_not_shown_cut_and_not_saved_over_the_whole(tmp_path):
-    """An engine rewrites, by rename, a file over what a reload takes: the window keeps its text, says so, and
-    the next save asks; the file on disk is never cut."""
+BY_RENAME = ('text = open("t.c").read().replace("v0000001", "vEDITED1")\n'
+             'open("t.c.n", "w").write(text); os.rename("t.c.n", "t.c")')
+IN_PLACE = ('text = open("t.c").read().replace("v0000001", "vEDITED1")\n'
+            'open("t.c", "w").write(text)')
+REMOVED = 'os.remove("t.c")'
+
+
+def _engine_changes_a_large_file(tmp_path, change):
+    """A file over what a reload takes is open; the hosted engine changes it as @change says; the user types a
+    letter and presses F2.  Return (the file as it was, the screen after F2, the file after)."""
     from test_ai_host_dial_and_interrupt import _perm_env
     from wpe_driver import ALT, wait_screen
     big = "".join(PAD_LINE % i for i in range(OVER_RELOAD_LINES))
     mock = tmp_path / "engine.py"
-    mock.write_text(ENGINE_EDITS_BY_RENAME)
+    mock.write_text(ENGINE_EDITS_BY_RENAME.replace("@@CHANGE@@", change))
     with WpeSession(str(tmp_path), big, filename="t.c", wait=4,
                     env_extra=_perm_env(tmp_path, mock, tmp_path / "h.trace", policy="auto")) as s:
         s.key(ALT.AI)
@@ -123,12 +128,39 @@ def test_a_file_too_large_to_reload_is_not_shown_cut_and_not_saved_over_the_whol
         s.key("\r", delay=0.8)
         assert wait_screen(s, "ENGINE DONE", tmo=25)
         s._drain(2)
+        engine_done_screen = "\n".join(s.display())
         s.key("\033", delay=0.6)
         s.key("\0331", delay=0.8)
         s.key("Z", delay=0.6)
         s.key(F2_KEY, delay=3.0)
         s._drain(1.0)
         screen = "\n".join(s.display())
-    disk = (tmp_path / "t.c").read_text()
+    path = tmp_path / "t.c"
+    _engine_changes_a_large_file.after_engine = engine_done_screen
+    return big, screen, path.read_text() if path.exists() else None
+
+
+# @scenario SC-ai-edit-66
+def test_a_file_too_large_to_reload_is_not_shown_cut_and_not_saved_over_the_whole(tmp_path):
+    """An engine rewrites, by rename, a file over what a reload takes: the window keeps its text, says so, and
+    the next save asks; the file on disk is never cut."""
+    big, screen, disk = _engine_changes_a_large_file(tmp_path, BY_RENAME)
     assert len(disk) >= len(big), "the file lost its end: %d bytes of %d" % (len(disk), len(big))
     assert _asked(screen) or "vEDITED1" in disk, "the save wrote the window's text over the engine's file unasked:\n" + screen
+
+
+# @scenario SC-ai-edit-66
+def test_a_file_the_engine_wrote_in_place_after_a_refused_reload_is_asked_about(tmp_path):
+    """The reload was refused (the file is too large): the window's idea of the file is out of date, so the
+    save asks as for any change made outside, whether the engine renamed a new file over it or wrote into it."""
+    big, screen, disk = _engine_changes_a_large_file(tmp_path, IN_PLACE)
+    assert _asked(screen), "the save went over the engine's change unasked:\n" + screen
+    assert "vEDITED1" in disk and len(disk) >= len(big), "the engine's file was lost"
+
+
+# @scenario SC-ai-edit-66
+def test_a_file_the_engine_removed_is_made_again_and_the_save_says_so(tmp_path):
+    big, screen, disk = _engine_changes_a_large_file(tmp_path, REMOVED)
+    assert disk is not None and disk.startswith("Z"), "the save did not write the window's text again"
+    said = _engine_changes_a_large_file.after_engine
+    assert "was removed" in said or "was removed" in screen, "the file was gone and nobody said so:\n" + said

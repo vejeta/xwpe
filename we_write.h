@@ -282,6 +282,9 @@ int  wpe_write_identity_of_name(const char *dir, const char *name, WpeFileIdenti
    against it, for finding the window of a file) and does the window know its
    file and fail to find it there (differs). */
 void wpe_write_identity_set(WpeFileIdentity *id, const WpeFileIdentity *from);
+/* The window's idea of its file is out of date and could not be renewed (a reload that was refused): no look
+   matches it, so the next Save asks first, as for any change made outside. */
+void wpe_write_identity_stale(WpeFileIdentity *id);
 int  wpe_write_identity_is(const WpeFileIdentity *id, const WpeSeen *now);
 int  wpe_write_identity_may_be(const WpeFileIdentity *id, const WpeSeen *now);
 int  wpe_write_identity_differs(const WpeFileIdentity *id, const WpeSeen *now);
