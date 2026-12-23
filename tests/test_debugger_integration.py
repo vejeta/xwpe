@@ -9406,14 +9406,15 @@ def test_the_box_that_edits_a_watch_is_titled_edit_watch(tmp_path):
     with _c_session(tmp_path) as w:
         _start_c_session(w)
         w.key(CTRL_G, "w", delay=0.8)
-        assert "Add Watch" in _screen(w), _screen(w)
+        assert _wait_for(w, lambda: "Add Watch" in _screen(w), STEP_TIMEOUT_S), \
+            "Ctrl-G W should open the box titled Add Watch:\n%s" % _screen(w)
         w.key("\033", delay=0.4)
         _add_watch(w, "x")
         _watches_on_top(w)
         w.key(*WATCH_EDIT_KEYS, delay=0.8)
-        screen = _screen(w)
-        assert "Edit Watch" in screen and "Add Watch" not in screen, \
-            "the box that edits a watch should be titled Edit Watch:\n%s" % screen
+        assert _wait_for(w, lambda: "Edit Watch" in _screen(w) and
+                         "Add Watch" not in _screen(w), STEP_TIMEOUT_S), \
+            "the box that edits a watch should be titled Edit Watch:\n%s" % _screen(w)
         w.key("\033", delay=0.4)
         _quit_and_see_the_session_gone(w)
 
