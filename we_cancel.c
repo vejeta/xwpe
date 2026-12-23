@@ -566,8 +566,9 @@ int e_work_end(WpeWork *w)
   return(0);
  stopped = e_work_stopped && !w->finished && !(w->flags & WPE_WORK_WHOLE);
  e_work_top = w->outer;
- wpe_ui_trace("work end %s stopped=%d asks=%d dropped=%d whole=%d", w->what, stopped,
-              w->asks, e_work_dropped, (w->flags & WPE_WORK_WHOLE) != 0);
+ wpe_ui_trace("work end %s stopped=%d asks=%d dropped=%d whole=%d ms=%ld", w->what, stopped,
+              w->asks, e_work_dropped, (w->flags & WPE_WORK_WHOLE) != 0,
+              e_work_clock() - w->begun_ms);
  if (w->outer != NULL)
   return(stopped);
  if (w->said)
