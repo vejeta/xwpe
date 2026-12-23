@@ -1061,6 +1061,7 @@ void e_msg_window_closing(FENSTER *f);
 void e_d_stack_window_closing(FENSTER *f);
 void e_position_messages_window(FENSTER *msg, ECNT *cn);
 void e_position_ai_window(FENSTER *ai, ECNT *cn);
+int e_strip_pair_moved_take(void);
 int e_ai_chat_key(FENSTER *f, int c);
 int e_ai_chat_wheel(FENSTER *f, int c);
 void wpe_ai_input_clicked(FENSTER *f);

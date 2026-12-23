@@ -383,6 +383,10 @@ static FENSTER *e_strip_find_window(ECNT *cn, const FENSTER *self,
  return NULL;
 }
 
+/* A placement of the pair moved one of its windows, and nobody has painted
+   the pair since (e_strip_pair_moved_take). */
+static int strip_pair_moved;
+
 /**
  * e_place_strip_full - Give one docked window the whole strip.
  * @f: the window.
@@ -403,15 +407,44 @@ static void e_place_strip_full(FENSTER *f, int split_y)
  * The one geometry for the two windows, whichever of them opened second: a
  * compile started with the chat open never covers the conversation and a chat
  * opened during a build never covers the compiler's output.
+ *
+ * Moving either of them leaves the other's frame on the screen where it
+ * was: the pair is owed a paint of both (e_strip_pair_moved_take), whichever
+ * of the two the caller was asked to paint.
  */
 static void e_place_strip_pair(FENSTER *msg, FENSTER *ai, int split_y)
 {
  int mid = MAXSCOL / 2;
+ POINT msg_a = e_set_pnt(0, split_y + 1);
+ POINT msg_e = e_set_pnt(mid - 1, STRIP_BOTTOM_ROW);
+ POINT ai_a = e_set_pnt(mid, split_y + 1);
+ POINT ai_e = e_set_pnt(MAXSCOL - 1, STRIP_BOTTOM_ROW);
 
- msg->a = e_set_pnt(0, split_y + 1);
- msg->e = e_set_pnt(mid - 1, STRIP_BOTTOM_ROW);
- ai->a = e_set_pnt(mid, split_y + 1);
- ai->e = e_set_pnt(MAXSCOL - 1, STRIP_BOTTOM_ROW);
+ if (msg->a.x != msg_a.x || msg->a.y != msg_a.y || msg->e.x != msg_e.x ||
+     msg->e.y != msg_e.y || ai->a.x != ai_a.x || ai->a.y != ai_a.y ||
+     ai->e.x != ai_e.x || ai->e.y != ai_e.y)
+  strip_pair_moved = 1;
+ msg->a = msg_a;
+ msg->e = msg_e;
+ ai->a = ai_a;
+ ai->e = ai_e;
+}
+
+/**
+ * e_strip_pair_moved_take - Did a placement move Messages or the AI pane
+ * since the last time this was asked?  Asking clears it.
+ *
+ * What the user gets: a line written to Messages while the pane shares the
+ * strip paints both frames, so the pane never keeps the corner it had at the
+ * width the strip was before it was shared.
+ * Return: 1 when a placement moved one of the pair.
+ */
+int e_strip_pair_moved_take(void)
+{
+ int moved = strip_pair_moved;
+
+ strip_pair_moved = 0;
+ return(moved);
 }
 
 /**
@@ -4578,6 +4611,15 @@ void e_window_show_written(FENSTER *f)
 
  if (at < 1)
   return;
+ if (e_strip_pair_moved_take())
+ {
+  wpe_ui_trace("paint written \"%s\" slot=%d of %d: the strip pair moved, the desk",
+               e_window_title_text(f), at, cn->mxedt);
+  e_ed_free_stack_views(cn);
+  e_rep_win_tree(cn);
+  e_refresh();
+  return;
+ }
  if (e_window_overlapped(cn, at))
  {
   wpe_ui_trace("paint written \"%s\" slot=%d of %d: covered, the desk",

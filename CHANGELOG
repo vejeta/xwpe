@@ -67,6 +67,12 @@ Bugs fixed in 1.6.x:
   failed at once.  The editor now starts it once more by itself and says so in
   Messages; a second end is the failure, and the box gives the launcher's own
   last words.
+* When a review or a build opened Messages beside the assistant's pane, the
+  pane went from the full width to half of it but only Messages was painted,
+  so the pane could keep a corner of the frame it had at the full width (a
+  close glyph with no maximize glyph, once in about 3400 runs).  Whoever
+  places the two now owes a paint of both, and the line is shown with the
+  whole desk.
 * A letter and the accent typed after it (a name a Mac stores as a letter
   and an accent) took two cells in a window, and Left, Right, Backspace and
   Delete, typing, a click, a block's ends, Find and the word steps could stand
