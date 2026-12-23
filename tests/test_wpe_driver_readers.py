@@ -9,9 +9,11 @@ below, the top of the transcript clamps, a repaint can be late).
 
 Run: tests/.venv/bin/python -m pytest -q tests/test_wpe_driver_readers.py
 """
+import pytest
+
 import wpe_driver as drv
 
-KEEP = 1        # the rows of the page below that a PgUp keeps in view
+KEEP = 1       # the rows of the page below that a PgUp keeps in view
 WIDTH = 40      # the interior width of the fake pane
 FULL_ROW = "Q" * (WIDTH - 1)      # a row cut at the wrap width inside one word
 
@@ -225,6 +227,18 @@ def test_a_phrase_a_box_wrapped_is_found_whole_in_its_text():
     text = drv.box_text(disp, "Message")
     assert "Use Save As to write it." in text
     assert "Cannot write long path." in text
+
+
+# @scenario SC-rows-observe-c2-6
+def test_a_box_whose_title_is_half_painted_says_so_with_the_screen():
+    """The box's title row caught before its right corner: box_text names
+    the frame as not whole, with the screen, and does not stop on a bare
+    ValueError of the corner search."""
+    half = "x   lqqqqqq Message qq"
+    disp = [half, "x   x   Cannot write   x   a"]
+    with pytest.raises(drv.PaneFrameNotWhole) as raised:
+        drv.box_text(disp, "Message")
+    assert "Message" in str(raised.value) and half in str(raised.value)
 
 
 # --- pane_rows_with_history driven through a fake session -----------------
