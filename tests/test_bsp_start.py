@@ -714,24 +714,14 @@ READS_PER_S_MAX = 200     # a waiting editor reads a few times a second
 SPIN_SAMPLE_S = 4
 
 
-def _reads_of(pid):
-    """read(2) calls the process has made, from /proc, or None."""
-    try:
-        with open("/proc/%d/io" % pid) as fh:
-            fields = dict(line.split(": ") for line in fh.read().splitlines())
-        return int(fields["syscr"])
-    except (OSError, KeyError, ValueError):
-        return None
-
-
 # @scenario SC-debug-93
 def test_a_launcher_that_closes_its_error_stream_is_not_read_in_a_loop(
         tmp_path):
     """The launcher closes its error stream and keeps running, silent: an
     ended stream is always readable, and the editor stops watching it, so
     it does not read it thousands of times a second while it waits."""
-    if _reads_of(os.getpid()) is None:
-        pytest.skip("no /proc/<pid>/io on this system")
+    if procinfo.reads_made(os.getpid()) is None:
+        pytest.skip("this system keeps no count of a process's reads")
     try:
         with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
                         env_extra=_project(tmp_path, answers=1, launch_from=99,
@@ -740,9 +730,9 @@ def test_a_launcher_that_closes_its_error_stream_is_not_read_in_a_loop(
             w.key(CTRL_G, "r", delay=0.8)
             assert _wait_for(w, lambda: LAUNCH_REQ in _stub_log(tmp_path),
                              ASKED_S), _stub_log(tmp_path)
-            before = _reads_of(w.proc.pid)
+            before = procinfo.reads_made(w.proc.pid)
             w._drain(SPIN_SAMPLE_S)
-            after = _reads_of(w.proc.pid)
+            after = procinfo.reads_made(w.proc.pid)
             assert after - before < READS_PER_S_MAX * SPIN_SAMPLE_S, \
                 "%d reads in %d s" % (after - before, SPIN_SAMPLE_S)
     finally:

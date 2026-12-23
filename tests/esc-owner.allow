@@ -93,6 +93,7 @@ K4|word|KEY|we_bindings.c|-|3|the key table's own names for the key
 K4|word|E_CANCEL_KEY_CLICK|we_cancel.c|E_CANCEL_KEY_CLICK|1|the owner's trace tag for an Esc taken from a click, not a promise
 K4|word|E_CANCEL_KEY_ESC|we_cancel.c|E_CANCEL_KEY_ESC|1|the owner's trace tag for an Esc taken from the key, not a promise
 K4|loop|e_capture_cancel_asked|we_child.c|WPE_CAPTURE_STOPPED_FMT|1|the short command wait: Esc stops waiting for the child
+K4|claim|the build server|we_debug.c|E_D_BSP_BUSY_FMT|1|the same waiting line once the server has been silent for a while
 K4|claim|the build server|we_debug.c|E_D_BSP_WAIT_FMT|1|the build server's waiting line
 K4|claim|the compile for debug|we_debug.c|E_D_COMPILE_LINE|1|the compile's waiting line, and the refusal said when it is asked again
 K4|claim|the debugger's answer|we_debug.c|E_D_GA_WAIT_FMT|1|the answer wait's line on the bottom row

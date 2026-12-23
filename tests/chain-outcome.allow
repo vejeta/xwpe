@@ -7,7 +7,6 @@
 # nothing fails as stale.
 #
 # R1|file|phrase|count|reason
-R1|we_bsp.c|did not answer|1|the build server's own deadline sentence, said through its own notice
 R1|we_lsp.c|did not answer|1|the language server's own deadline sentence ("Alt-Q asks again")
 R1|we_ai_ui.c|did not answer|2|the checkpoint's tool-limit sentence ("git did not answer in time") and the model's result for a command not started because the check before it ran out of time: git is not a request of a chain
 R1|we_ai_ws.c|did not answer|1|the words of a question put to the editor's git that got no answer ("git did not answer", in the checkpoint's and the review's sentences): git is not a request of a chain

@@ -288,6 +288,24 @@ def cpu_ticks(pid):
         return None
 
 
+def reads_made(pid):
+    """How many read calls pid has made since it began, or None once it is
+    gone or where the system keeps no such count (only Linux does).
+
+    A test samples it twice around a wait to show the editor does not read
+    one descriptor in a loop, also on a loaded machine, where such a loop
+    gets little CPU time."""
+    try:
+        with open(os.path.join(PROC_ROOT, str(pid), "io")) as f:
+            for line in f:
+                name, _, value = line.partition(":")
+                if name == "syscr":
+                    return int(value)
+    except OSError:
+        return None
+    return None
+
+
 def thread_blocked_mask(pid, name):
     """The signals blocked in the thread of pid called @name, as the number
     whose bit n - 1 is signal n, or None when the process has no such thread
