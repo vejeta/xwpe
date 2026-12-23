@@ -2351,7 +2351,10 @@ test_ai_ownnames_CFLAGS = $(TEST_CFLAGS)
 # started child really gets.  It also links the helper's lock owner (we_contain_lock.c),
 # for the rows that show a rule is made on the folder the helper compared.
 test_ai_contain_SOURCES = tests/test_ai_contain.c tests/nnp_expect.h we_optkeys.c we_contain.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_procid.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c we_contain_lock.c
-test_ai_contain_CFLAGS = $(TEST_CFLAGS)
+# main calls about two hundred row functions once each, so an optimising compiler folds them all into main,
+# and with -g its variable tracking of that one function needed more than the 1.5 GB of data OpenBSD gives a
+# user (clang: "LLVM ERROR: out of memory").  No inlining of functions keeps each row its own function.
+test_ai_contain_CFLAGS = $(TEST_CFLAGS) -fno-inline-functions
 test_ai_contain_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
 # The command line of xwpe-contain (we_contain_face.c): read strictly, nothing started.

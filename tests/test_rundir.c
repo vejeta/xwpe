@@ -1165,6 +1165,9 @@ static void test_a_running_editors_folder_is_left_even_when_its_pid_means_nothin
 	end_below_root("sw-live");
 }
 
+/** The distance of the start the record names from this process's own: past the one tick OpenBSD's reads of one process may differ by. */
+#define START_LATER_TICKS 2ULL
+
 /* @scenario SC-run-folder-45 */
 static void test_a_pid_taken_by_another_program_does_not_keep_a_dead_editors_folder(void)
 {
@@ -1173,11 +1176,12 @@ static void test_a_pid_taken_by_another_program_does_not_keep_a_dead_editors_fol
 	char later_start[WPE_PROCID_START_MAX];
 	WpeProcidStart mine;
 
-	/* The start this process has, one later: of the shape this system reads (the bare tick count of
-	   Linux, a lettered word elsewhere), so the sweep compares it and finds another program's start.
+	/* The start this process has, later by more than one tick (OpenBSD reads one process 1 apart, so one
+	   later is the same program there): of the shape this system reads (the bare tick count of Linux, a
+	   lettered word elsewhere), so the sweep compares it and finds another program's start.
 	   A start of "1" is of another shape off Linux, never compared, and the folder is kept by design. */
 	wpe_procid_own_start(&mine);
-	mine.value += 1;
+	mine.value += START_LATER_TICKS;
 	if (!test_observation(mine.value > 1 && wpe_procid_start_put(later_start, sizeof later_start, &mine) == 0,
 	                      "a pid taken by another program", "this system gives no start time for a process"))
 		return;
