@@ -9,6 +9,7 @@ from wpe_driver import WpeSession
 SEED = "".join("%s%s%s\n" % (c * 3, "-", chr(ord(c) - 32) * 3) for c in "abcdefgh")
 # aaa-AAA / bbb-BBB / ...
 DELETE = "\033[3~"
+SHIFT_DOWN = "\033[1;2B"
 
 
 def goto(s, y, x):
@@ -222,6 +223,23 @@ def test_a_selection_typed_over_keeps_the_marker_on_its_first_byte(tmp_path, row
         s.key("Z", delay=0.3)
         t = s.saved_text(F2)
         assert t.index("Z") - off(text, 1, 1) == 0, (text, t)
+
+
+@pytest.mark.parametrize("key", ["k", ENTER], ids=["k", "enter"])
+@pytest.mark.parametrize("rows", [1, 2], ids=["one-row", "two-rows"])
+def test_rows_selected_and_typed_over_keep_the_marker_on_their_first_byte(tmp_path, rows, key):
+    seed = "aaa\nbbb\nccc\nddd\n"
+    with WpeSession(str(tmp_path), seed, filename="t.txt") as s:
+        mark(s, 1, 1, 0)
+        goto(s, 1, 0)
+        for _ in range(rows):
+            s.key(SHIFT_DOWN, delay=0.1)
+        s.key(key, delay=0.3)
+        text = s.saved_text(F2)
+        s.key(CTRL_O, "1", delay=0.3)
+        s.key("Z", delay=0.3)
+        t = s.saved_text(F2)
+        assert t.index("Z") - off(text, 1, 0) == 0, (text, t)
 
 
 @pytest.mark.parametrize("over", [0, 1], ids=["insert", "overwrite"])
