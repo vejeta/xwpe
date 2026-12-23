@@ -218,8 +218,12 @@ def test_a_command_cannot_speak_as_the_editor_at_80_columns(tmp_path):
 # @scenario SC-ai-sandbox-taint-45
 def test_a_command_he_typed_in_his_message_is_not_asked_and_another_is(tmp_path):
     typed = "TOOL run_command echo install"
-    shots, trace = _agent_no_sandbox(tmp_path, [READ, typed], [], goal="please run echo install now")
+    shots, trace = _agent_no_sandbox(tmp_path, [READ, typed], [], goal="please run `echo install` now")
     assert COMMAND_TRACE not in trace, "a command he typed was asked:\n" + trace[-600:]
+    prose = tmp_path / "prose"
+    prose.mkdir()
+    shots, trace = _agent_no_sandbox(prose, [READ, typed], ["n"], goal="never run echo install in this folder")
+    assert trace.count(COMMAND_TRACE) == 1, "a command he only mentioned in his prose was not asked:\n" + trace[-600:]
     other = tmp_path / "other"
     other.mkdir()
     shots, trace = _agent_no_sandbox(other, [READ, typed], ["n"], goal="do it")

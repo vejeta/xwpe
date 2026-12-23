@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include "we_fmt.h"
 #include "we_ai_taint.h"
 
 /* A command's y holds while the files its own line names are what they were: each is kept with a hash of its
@@ -36,7 +37,8 @@ typedef struct {
 typedef struct {
  TaintWord w[TAINT_WORDS_MAX];
  int n;
- int pipe, seq, subst;                     /* a pipe, a second command, a substitution: a line that does more than one thing */
+ int pipe, seq, subst;                     /* a pipe, a second command (or a line break), a substitution: more than one thing */
+ int bad;                                  /* a word too long to keep, or more words than the table holds: not read whole */
 } TaintLine;
 typedef struct {
  char *line;                               /* the command, as the model wrote it */
@@ -144,17 +146,11 @@ static int taint_file_hash(const char *path, unsigned long long *hash)
  return 1;
 }
 
-/** taint_add_char - Append @c to the word being read, when there is room (a word that does not fit is cut, never used). */
-static void taint_add_char(char *buf, size_t *len, char c, int *cut)
-{
- if (*len + 1 < TAINT_PATH_MAX) buf[(*len)++] = c;
- else *cut = 1;
-}
-
 /**
  * taint_read_word - Read one word of a command line as the shell joins it.
- * @pp: the cursor, at the first byte of the word; @buf: receives it; @line: notes a substitution.
- * Return: 1 when the word was read whole, 0 when it was too long to be kept (cut, so it names no file).
+ * @pp: the cursor, at the first byte of the word; @buf: receives it (TAINT_PATH_MAX bytes); @line: notes a substitution.
+ * Return: 1 when the word was read whole, 0 when it is too long to be kept: then @buf is empty and the caller must
+ * not read the line as if the word were not there.
  *
  * Quotes are taken off and what they hold is joined (s'.'sh is s.sh, "my file.sh" is one word), a backslash
  * keeps the next byte, and a substitution ($( or a back quote) is noted.  A variable and a glob stay as written.
@@ -162,48 +158,71 @@ static void taint_add_char(char *buf, size_t *len, char c, int *cut)
 static int taint_read_word(const char **pp, char *buf, TaintLine *line)
 {
  const char *p = *pp;
- size_t len = 0;
- int cut = 0;
+ WpeFmtText t;
+ size_t len;
 
+ wpe_fmt_begin_whole(&t, buf, TAINT_PATH_MAX);
  while (*p && !isspace((unsigned char)*p) && !strchr(TAINT_SHELL_OPERATORS, *p)) {
   if (*p == '\\' && p[1]) {
    p++;
-   taint_add_char(buf, &len, *p++, &cut);
+   wpe_fmt_add_bytes(&t, p++, 1);
   } else if (*p == '\'') {
-   for (p++; *p && *p != '\''; p++) taint_add_char(buf, &len, *p, &cut);
+   for (p++; *p && *p != '\''; p++) wpe_fmt_add_bytes(&t, p, 1);
    if (*p) p++;
   } else if (*p == '"') {
    for (p++; *p && *p != '"'; p++) {
     if (*p == '`' || (*p == '$' && p[1] == '(')) line->subst = 1;
     if (*p == '\\' && (p[1] == '"' || p[1] == '\\' || p[1] == '$' || p[1] == '`')) p++;
-    taint_add_char(buf, &len, *p, &cut);
+    wpe_fmt_add_bytes(&t, p, 1);
    }
    if (*p) p++;
   } else {
    if (*p == '`' || (*p == '$' && p[1] == '(')) line->subst = 1;
-   taint_add_char(buf, &len, *p++, &cut);
+   wpe_fmt_add_bytes(&t, p++, 1);
   }
  }
- buf[len] = '\0';
  *pp = p;
- return !cut;
+ return wpe_fmt_end(&t, &len) == WPE_FMT_OK;
 }
 
 /** taint_join_dir - @dir and @rel as one path, @rel written from where the command is (a ~/ is the home). */
 static int taint_join_dir(const char *dir, const char *rel, char *out, size_t n)
 {
  const char *home = getenv("HOME");
- int made;
 
  if (rel[0] == '~' && (rel[1] == '/' || rel[1] == '\0')) {
   if (!home || !*home) return 0;
-  made = snprintf(out, n, "%s%s", home, rel + 1);
- } else if (rel[0] == '/' || !dir[0]) {
-  made = snprintf(out, n, "%s", rel);
- } else {
-  made = snprintf(out, n, "%s/%s", dir, rel);
+  return wpe_fmt_whole(out, n, "%s%s", home, rel + 1) == WPE_FMT_OK;
  }
- return made > 0 && (size_t)made < n;
+ if (rel[0] == '/' || !dir[0]) return wpe_fmt_whole(out, n, "%s", rel) == WPE_FMT_OK;
+ return wpe_fmt_whole(out, n, "%s/%s", dir, rel) == WPE_FMT_OK;
+}
+
+static void taint_read_line(const char *text, TaintLine *line);
+
+/** taint_read_inner - Read the line a shell was given with -c as more words of @line (a line that does not fit is not read whole). */
+static void taint_read_inner(const char *inner, TaintLine *line)
+{
+ TaintLine *in = malloc(sizeof *in);
+ int i;
+
+ if (!in) {
+  line->bad = 1;
+  return;
+ }
+ taint_read_line(inner, in);
+ for (i = 0; i < in->n; i++) {
+  if (line->n >= TAINT_WORDS_MAX) {
+   line->bad = 1;
+   break;
+  }
+  line->w[line->n++] = in->w[i];
+ }
+ line->pipe |= in->pipe;
+ line->seq |= in->seq;
+ line->subst |= in->subst;
+ line->bad |= in->bad;
+ free(in);
 }
 
 /**
@@ -217,14 +236,22 @@ static int taint_join_dir(const char *dir, const char *rel, char *out, size_t n)
 static void taint_read_line(const char *text, TaintLine *line)
 {
  const char *p = text;
- char dir[TAINT_PATH_MAX] = "";
+ char dir[TAINT_PATH_MAX];
  int out_next = 0, tee = 0, cd_next = 0, dir_unknown = 0;
 
  memset(line, 0, sizeof *line);
+ memset(dir, 0, sizeof dir);
  while (p && *p && line->n < TAINT_WORDS_MAX) {
   TaintWord *w = &line->w[line->n];
-  char buf[TAINT_PATH_MAX];
+  char buf[TAINT_PATH_MAX], next[TAINT_PATH_MAX];
 
+  if (*p == '\n') {                                 /* a line break ends a command as a semicolon does */
+   line->seq = 1;
+   tee = 0;
+   cd_next = 0;
+   p++;
+   continue;
+  }
   if (isspace((unsigned char)*p)) { p++; continue; }
   if (*p == '|') line->pipe = 1;
   if (*p == ';' || *p == '&' || *p == '(' || *p == ')') line->seq = 1;
@@ -239,10 +266,19 @@ static void taint_read_line(const char *text, TaintLine *line)
    p++;
    continue;
   }
-  if (!taint_read_word(&p, buf, line)) buf[0] = '\0';
+  if (!taint_read_word(&p, buf, line)) {            /* a word too long to keep: the line is not read whole */
+   line->bad = 1;
+   continue;
+  }
   if (!buf[0]) continue;
-  (void)snprintf(w->text, sizeof w->text, "%s", buf);
-  (void)snprintf(w->dir, sizeof w->dir, "%s", dir);
+  if (line->n > 0 && !strcmp(line->w[line->n - 1].text, "-c") && strpbrk(buf, " \t;|&<>$`")) {
+   taint_read_inner(buf, line);               /* sh -c 'LINE': the words of LINE are the command's words */
+   continue;
+  }
+  if (WPE_FMT_WHOLE(w->text, "%s", buf) != WPE_FMT_OK || WPE_FMT_WHOLE(w->dir, "%s", dir) != WPE_FMT_OK) {
+   line->bad = 1;
+   continue;
+  }
   w->dir_unknown = dir_unknown;
   w->output = out_next || (tee && buf[0] != '-');
   if (w->output) out_next = 0;
@@ -251,14 +287,18 @@ static void taint_read_line(const char *text, TaintLine *line)
    w->output = 1;                                   /* curl -o FILE, wget -o: written to */
   if (cd_next) {
    cd_next = 0;
-   if (strpbrk(buf, "$*?[`") || !strcmp(buf, "-") || !taint_join_dir(dir, buf, dir, sizeof dir))
+   if (strpbrk(buf, "$*?[`") || !strcmp(buf, "-") || !taint_join_dir(dir, buf, next, sizeof next))
     dir_unknown = 1;
+   else
+    (void)WPE_FMT_SHOWN(dir, "%s", next);
    w->output = 1;                                   /* the folder is no file a command is made of */
   }
   if (!strcmp(buf, "tee")) tee = 1;
   if (!strcmp(buf, "cd")) cd_next = 1;
   line->n++;
  }
+ while (p && isspace((unsigned char)*p)) p++;
+ if (p && *p) line->bad = 1;                        /* more words than the table holds */
 }
 
 /**
@@ -282,6 +322,7 @@ static int taint_named_files(const char *text, TaintFile *out, int max, int *mor
   return 0;
  }
  taint_read_line(text, line);
+ if (line->bad) *more = 1;                          /* a line that is not read whole cannot be held to its files */
  for (i = 0; i < line->n; i++) {
   const TaintWord *w = &line->w[i];
   char path[TAINT_PATH_MAX];
@@ -297,8 +338,10 @@ static int taint_named_files(const char *text, TaintFile *out, int max, int *mor
    *more = 1;
    break;
   }
-  (void)snprintf(out[n].path, sizeof out[n].path, "%s", w->text);
-  (void)snprintf(out[n].abs, sizeof out[n].abs, "%s", path);
+  if (WPE_FMT_WHOLE(out[n].path, "%s", w->text) != WPE_FMT_OK || WPE_FMT_WHOLE(out[n].abs, "%s", path) != WPE_FMT_OK) {
+   *more = 1;
+   continue;
+  }
   out[n].hash = hash;
   n++;
  }
@@ -306,27 +349,44 @@ static int taint_named_files(const char *text, TaintFile *out, int max, int *mor
  return n;
 }
 
-/** taint_snapshot_typed - Keep the files the user's own words name, as they are now: what he typed is judged by them. */
+/** taint_snapshot_candidate - Keep the files @len bytes of the user's words name, read as a command: what he typed is judged by them. */
+static void taint_snapshot_candidate(const char *words, size_t len)
+{
+ char one[TAINT_PATH_MAX * 4];
+ TaintFile found[TAINT_FILES_MAX];
+ int n, i, j, more;
+
+ if (len == 0 || WPE_FMT_WHOLE(one, "%.*s", (int)len, words) != WPE_FMT_OK) return;
+ n = taint_named_files(one, found, TAINT_FILES_MAX, &more);
+ for (i = 0; i < n; i++) {
+  for (j = 0; j < taint_cur->ntyped_files; j++)
+   if (strcmp(taint_cur->typed_files[j].abs, found[i].abs) == 0) break;
+  if (j < taint_cur->ntyped_files) taint_cur->typed_files[j] = found[i];
+  else if (j < TAINT_TYPED_FILES_MAX) taint_cur->typed_files[taint_cur->ntyped_files++] = found[i];
+ }
+}
+
+/**
+ * taint_snapshot_typed - Keep the files the commands in the user's words name, as they are now.
+ * A command he typed is the whole of a line or all that stands inside one pair of quotes or code marks, so each such
+ * piece is read as a command by itself: the prose around it (an apostrophe, a file he only mentioned) is no part of it.
+ */
 static void taint_snapshot_typed(const char *text)
 {
  const char *p = text;
 
  while (p && *p) {
-  size_t line = strcspn(p, "\n");
-  char one[TAINT_PATH_MAX * 4];
-  TaintFile found[TAINT_FILES_MAX];
-  int n, i, j, more;
+  size_t line = strcspn(p, "\n"), at;
 
-  if (line > 0 && line < sizeof one) {
-   memcpy(one, p, line);
-   one[line] = '\0';
-   n = taint_named_files(one, found, TAINT_FILES_MAX, &more);
-   for (i = 0; i < n; i++) {
-    for (j = 0; j < taint_cur->ntyped_files; j++)
-     if (strcmp(taint_cur->typed_files[j].abs, found[i].abs) == 0) break;
-    if (j < taint_cur->ntyped_files) taint_cur->typed_files[j] = found[i];
-    else if (j < TAINT_TYPED_FILES_MAX) taint_cur->typed_files[taint_cur->ntyped_files++] = found[i];
-   }
+  taint_snapshot_candidate(p, line);
+  for (at = 0; at < line; at++) {
+   size_t end;
+
+   if (!strchr("`\"'", p[at])) continue;
+   for (end = at + 1; end < line && p[end] != p[at]; end++) {}
+   if (end >= line) continue;
+   taint_snapshot_candidate(p + at + 1, end - at - 1);
+   at = end;
   }
   p += line + (p[line] == '\n');
  }
@@ -552,33 +612,48 @@ int wpe_ai_taint_changed_was_typed(void)
  return taint_cur->changed_typed;
 }
 
+/** taint_names_word - Is @word (as it was written) one of the words of @command? */
+static int taint_names_word(const char *command, const char *word)
+{
+ TaintLine *line = malloc(sizeof *line);
+ int found = 0, i;
+
+ if (!line) return 1;
+ taint_read_line(command, line);
+ for (i = 0; i < line->n && !found; i++)
+  found = !strcmp(line->w[i].text, word);
+ free(line);
+ return found;
+}
+
 /**
  * taint_files_still - Are the files @command names what they were?
  * @kept/@nkept: the files and hashes as they were at the y (or when the user typed).
  * Return: 1 when none changed, appeared or went; else 0, with the first one's name in changed_file.
  */
-static int taint_files_still(const char *command, const TaintFile *kept, int nkept)
+static int taint_files_still(const char *command, const TaintFile *kept, int nkept, int own_only)
 {
  TaintFile now[TAINT_FILES_MAX];
  int more, n = taint_named_files(command, now, TAINT_FILES_MAX, &more), i, j;
 
  if (more) {                                 /* a line that names more files than can be kept cannot be held to them */
-  (void)snprintf(taint_cur->changed_file, sizeof taint_cur->changed_file, "%s", TAINT_MORE_FILES_NAME);
+  (void)WPE_FMT_SHOWN(taint_cur->changed_file, "%s", TAINT_MORE_FILES_NAME);
   return 0;
  }
  for (i = 0; i < n; i++) {                   /* named now: it was there, as it is? */
   for (j = 0; j < nkept; j++)
    if (strcmp(kept[j].abs, now[i].abs) == 0) break;
   if (j == nkept || kept[j].hash != now[i].hash) {
-   (void)snprintf(taint_cur->changed_file, sizeof taint_cur->changed_file, "%s", now[i].path);
+   (void)WPE_FMT_SHOWN(taint_cur->changed_file, "%s", now[i].path);
    return 0;
   }
  }
  for (j = 0; j < nkept; j++) {               /* was there, and is it still? */
+  if (own_only && !taint_names_word(command, kept[j].path)) continue;   /* the list is every file he named, not this one's */
   for (i = 0; i < n; i++)
    if (strcmp(kept[j].abs, now[i].abs) == 0) break;
   if (i == n) {
-   (void)snprintf(taint_cur->changed_file, sizeof taint_cur->changed_file, "%s", kept[j].path);
+   (void)WPE_FMT_SHOWN(taint_cur->changed_file, "%s", kept[j].path);
    return 0;
   }
  }
@@ -598,23 +673,41 @@ static int taint_command_words(const char *command)
  return n;
 }
 
+/** taint_piece_is - Are the @len bytes at @piece, without the blanks around them, exactly @command? */
+static int taint_piece_is(const char *piece, size_t len, const char *command)
+{
+ while (len && isspace((unsigned char)*piece)) {
+  piece++;
+  len--;
+ }
+ while (len && isspace((unsigned char)piece[len - 1])) len--;
+ return len == strlen(command) && strncmp(piece, command, len) == 0;
+}
+
 /**
- * taint_in_text - Does the user's own text hold @command whole, on word limits?
- * A word limit is the start or end of the text or a blank, a quote, a bracket or a mark of punctuation: `sh` is
- * not in "wash the dishes", and `npm install` is in "please run npm install, then test".
+ * taint_in_text - Did the user type @command himself, as a command?
+ * It is the whole of one line of his message, or all that stands inside one pair of quotes or code marks.  A
+ * command that only appears in his prose ("never run git push origin main", "run npm publish --dry-run") is not
+ * one he typed: it asks once, the safe side.
  */
 static int taint_in_text(const char *text, const char *command)
 {
- const char *limits = " \t\r\n\"'`()[]{},;:.!?";
- size_t len = strlen(command);
- const char *at = text;
+ const char *p = text;
 
- while (len && at && (at = strstr(at, command)) != NULL) {
-  int before = at == text || strchr(limits, at[-1]) != NULL;
-  int after = at[len] == '\0' || strchr(limits, at[len]) != NULL;
+ while (p && *p) {
+  size_t line = strcspn(p, "\n"), at;
 
-  if (before && after) return 1;
-  at++;
+  if (taint_piece_is(p, line, command)) return 1;
+  for (at = 0; at < line; at++) {
+   size_t end;
+
+   if (!strchr("`\"'", p[at])) continue;
+   for (end = at + 1; end < line && p[end] != p[at]; end++) {}
+   if (end >= line) continue;
+   if (taint_piece_is(p + at + 1, end - at - 1, command)) return 1;
+   at = end;
+  }
+  p += line + (p[line] == '\n');
  }
  return 0;
 }
@@ -652,14 +745,11 @@ static int taint_download_typed(const char *command)
 
  if (!line) return 0;
  taint_read_line(command, line);
- if (line->n < 2 || line->pipe || line->seq || line->subst) goto done;
- {
-  const char *prog = strrchr(line->w[0].text, '/');
-
-  prog = prog ? prog + 1 : line->w[0].text;
-  is_curl = !strcmp(prog, "curl");
-  if (!is_curl && strcmp(prog, "wget")) goto done;
- }
+ /* A line that was not read whole (a word too long, too many words), that pipes, joins commands (a line break
+    too) or substitutes, is not a plain download. */
+ if (line->n < 2 || line->bad || line->pipe || line->seq || line->subst) goto done;
+ is_curl = !strcmp(line->w[0].text, "curl");           /* the bare word only: bin/wget may be anything */
+ if (!is_curl && strcmp(line->w[0].text, "wget")) goto done;
  flags = is_curl ? taint_curl_flags : taint_wget_flags;
  values = is_curl ? taint_curl_values : taint_wget_values;
  for (i = 1; i < line->n; i++) {
@@ -686,16 +776,18 @@ int wpe_ai_taint_command_typed(const char *command)
 {
  size_t len = command ? strlen(command) : 0;
 
- taint_cur->changed_file[0] = '\0';
+ memset(taint_cur->changed_file, 0, sizeof taint_cur->changed_file);
  taint_cur->changed_typed = 0;
  if (!len || !taint_cur->user_text) return 0;
- /* Whole in his own message, on word limits, with two words or more; or a curl or wget that only downloads an
-    address he typed.  Only text he typed counts, never a file, a tool result or the model's words. */
+ /* The whole of a line of his message or of what stands in one pair of quotes, with two words or more; or a curl
+    or wget that only downloads an address he typed.  Only text he typed counts, never a file, a tool result or the
+    model's words. */
  if (!(taint_command_words(command) >= 2 && taint_in_text(taint_cur->user_text, command)) &&
      !taint_download_typed(command))
   return 0;
- /* What he typed may name a script the assistant has rewritten since: the same rule as for a y. */
- if (!taint_files_still(command, taint_cur->typed_files, taint_cur->ntyped_files)) {
+ /* What he typed may name a script the assistant has rewritten since: the same rule as for a y, judged by the
+    files this command names (not by every file he ever mentioned). */
+ if (!taint_files_still(command, taint_cur->typed_files, taint_cur->ntyped_files, 1)) {
   taint_cur->changed_typed = 1;
   return 0;
  }
@@ -737,9 +829,9 @@ int wpe_ai_taint_command_allowed(const char *command)
 
  for (i = 0; i < taint_cur->ncommands; i++)
   if (strcmp(taint_cur->commands[i].line, command) == 0) {
-   taint_cur->changed_file[0] = '\0';
+   memset(taint_cur->changed_file, 0, sizeof taint_cur->changed_file);
    taint_cur->changed_typed = 0;
-   return taint_files_still(command, taint_cur->commands[i].files, taint_cur->commands[i].nfiles);
+   return taint_files_still(command, taint_cur->commands[i].files, taint_cur->commands[i].nfiles, 0);
   }
  return 0;
 }

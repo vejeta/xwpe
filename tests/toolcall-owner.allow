@@ -41,7 +41,7 @@ T2|we_ai_http.c|ai_http_get_advance|why|1|open|unclassified
 T2|we_ai_http.c|ai_http_get_end|phrase|1|open|unclassified
 T2|we_ai_http.c|ai_http_reach_on_fd|why|1|open|unclassified
 T3|we_ai_http.c|ai_http_seterr|buf|2|open|unclassified
-T3|we_ai_http.c|wpe_http_parse_url|path|2|open|unclassified
+T3|we_ai_http.c|wpe_http_parse_url|path|1|open|unclassified
 T3|we_ai_http.c|wpe_http_stream_status_reason|out|3|open|unclassified
 T2|we_ai_ownnames.c|own_resolved_name|real|1|open|unclassified
 T3|we_ai_ownnames.c|own_resolved_name|out|3|open|unclassified

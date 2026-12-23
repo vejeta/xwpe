@@ -108,9 +108,7 @@ int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
  if (slash) {
   size_t plen = strcspn(slash, "#");
 
-  if (plen >= pathsz) return -1;
-  memcpy(path, slash, plen);
-  path[plen] = '\0';
+  if (wpe_fmt_whole(path, pathsz, "%.*s", (int)plen, slash) != WPE_FMT_OK) return -1;
  } else if (pathsz) path[0] = '\0';
  return 0;
 }

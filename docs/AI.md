@@ -487,8 +487,10 @@ session, and each folder's own; another folder's conversation starts with none o
 them, and Clear conversation takes them all back. **`a`** means no more network
 questions for commands until Clear conversation, and the pane's header then says
 "commands: internet open"; a web fetch's host is still asked. A command counts
-as typed by you, and is not asked, when it stands whole in your own message, on
-word limits and with two words or more; a `curl` or `wget` counts too when its
+as typed by you, and is not asked, when it is the whole of one line of your own
+message or all that stands inside one pair of quotes or code marks (`run \`npm
+install\``), with two words or more; the same words in your prose ("never run git
+push") are not a command you typed. A `curl` or `wget` counts too when its
 only address is one you typed and it only downloads (any option that sends
 something, a pipe, a second command or a substitution asks as before). What
 follows `tee`, `>` or `-o` is written to and is no reason to ask again. **`n`** does not run the

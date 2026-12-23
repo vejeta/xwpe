@@ -1174,8 +1174,9 @@ read belong to one conversation, the chat's and the agent's, which share the
 session, and each folder's own; Clear conversation takes them back.  @kbd{a} ends
 the network questions for commands until Clear conversation, and the pane's
 header says @samp{commands: internet open}; a web fetch's host is still asked.
-A command that stands whole in your own message, on word limits with two words
-or more, counts as typed by you, and so does a @command{curl} or @command{wget}
+A command that is the whole of one line of your own message, or all that stands
+inside one pair of quotes or code marks, with two words or more, counts as typed
+by you (the same words in your prose do not), and so does a @command{curl} or @command{wget}
 that only downloads the one address you typed (an option that sends something, a
 pipe, a second command or a substitution asks as before).  @kbd{n} does not run the command,
 tells the model, and the same command is not asked again until your next

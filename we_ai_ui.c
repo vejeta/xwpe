@@ -529,9 +529,11 @@ static void ai_taint_use_chat(void)
  wpe_ai_taint_use(g_taint_chat);
 }
 
-/* Which folder's conversation the chat's state is about (wpe_ai_session_place at the last load).  The state, with
-   what it read, the a and the y's of the user, is that conversation's: another folder's starts its own. */
-static char g_taint_place[WPE_PATH_SIZE];
+/* One state for each folder's conversation (wpe_ai_session_place): what it read, the a and the y's of the user are that
+   conversation's, so another folder's starts its own and a run in one folder keeps its state while the chat of another
+   is opened (the run holds its own pointer to it). */
+#define AI_TAINT_PLACES 6
+static struct { char place[WPE_PATH_SIZE]; WpeAiTaint *state; } g_taint_places[AI_TAINT_PLACES];
 /* The task state is the chat's when the run is the session's conversation (the agent: it is sent the session's
    turns), and its own when it is a plan.  Only an own state is freed with the task. */
 static int g_taint_task_own;
@@ -549,13 +551,22 @@ static void ai_taint_drop_task(void)
 static void ai_taint_follow_session(void)
 {
  const char *place = wpe_ai_session_place();
+ int i, slot = -1;
 
- ai_taint_use_chat();
- if (strcmp(place, g_taint_place) != 0) {
-  ai_taint_drop_task();
-  wpe_ai_taint_begin(NULL);                   /* nothing of the other conversation: not what it read, not its a, not its y's */
-  (void)WPE_FMT_SHOWN(g_taint_place, "%s", place);
+ for (i = 0; i < AI_TAINT_PLACES && slot < 0; i++)
+  if (g_taint_places[i].state && !strcmp(g_taint_places[i].place, place)) slot = i;
+ for (i = 0; i < AI_TAINT_PLACES && slot < 0; i++)
+  if (!g_taint_places[i].state) slot = i;
+ for (i = 0; i < AI_TAINT_PLACES && slot < 0; i++)      /* all kept: let one go that no run holds */
+  if (g_taint_places[i].state != g_taint_task && g_taint_places[i].state != g_taint_chat) slot = i;
+ if (slot < 0) slot = 0;
+ if (!g_taint_places[slot].state || strcmp(g_taint_places[slot].place, place) != 0) {
+  if (g_taint_places[slot].state != g_taint_task) wpe_ai_taint_free(g_taint_places[slot].state);
+  g_taint_places[slot].state = wpe_ai_taint_new();   /* nothing of another conversation: not its read, its a, its y's */
+  (void)WPE_FMT_SHOWN(g_taint_places[slot].place, "%s", place);
  }
+ g_taint_chat = g_taint_places[slot].state;
+ ai_taint_use_chat();
  wpe_ai_taint_read(wpe_ai_session_read());     /* and what this one had read, saved with it */
 }
 
@@ -597,7 +608,7 @@ static void ai_taint_task_ends_into_session(void)
  char source[WPE_AI_TAINT_SOURCE_MAX];
  const char *known;
 
- source[0] = '\0';
+ memset(source, 0, sizeof source);
  if (g_taint_task && g_taint_task_own) {
   wpe_ai_taint_use(g_taint_task);
   known = wpe_ai_taint_source();
@@ -24127,7 +24138,7 @@ static void host_calls_forget(void)
 
  for (i = 0; i < g_host_ncalls; i++) free(g_host_calls[i].command);
  g_host_ncalls = 0;
- g_host_cur_id[0] = '\0';
+ memset(g_host_cur_id, 0, sizeof g_host_cur_id);
 }
 
 /** host_call_remember - A Bash call named @id waits for its result; reported and asked are one call. */
@@ -24182,7 +24193,7 @@ static void host_ev_tool(const char *tool, const char *arg, void *ud)
   host_call_remember(g_host_cur_id, arg ? arg : "");
  else
   host_taint_note_tool(tool, arg ? arg : "");   /* a Read it only reports counts as read too */
- g_host_cur_id[0] = '\0';
+ memset(g_host_cur_id, 0, sizeof g_host_cur_id);
  snprintf(l, sizeof l, "[agent] %s %.640s", tool, arg ? arg : "");
  ai_pane((FENSTER *)ud, l, AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("host tool=%s arg=%s", tool, arg ? arg : "");

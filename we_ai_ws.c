@@ -12150,7 +12150,7 @@ void wpe_ai_session_load(FENSTER *f)
 
  sess_free();
  wpe_ai_resume_id_take(&e_ai_resume_session, NULL);
- sess_place[0] = '\0';
+ memset(sess_place, 0, sizeof sess_place);
  if (ws_session_place(f, leaf, sizeof leaf, place, sizeof place) != 0) return;
  (void)WPE_FMT_SHOWN(sess_place, "%s", place);
  if (ws_state_file_path(WS_SESSION_SUB, leaf, path, sizeof path) != 0) return;
