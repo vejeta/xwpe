@@ -23994,6 +23994,8 @@ static char g_host_end_fallback[HOST_END_FALLBACK_MAX];  /* what is said when th
   ". To let the engine read it, move it to a folder of its own and add that folder to Host reads (Options > AI > Advanced)"
 /* Room for the words after the file: the exit status of the engine and what to do. */
 #define HOST_END_AFTER_MAX 160
+/* The parts of the longest line: lead, engine, "not shown", the file, the status, "add its folder", the folder, the end. */
+#define HOST_END_PARTS_MAX 8
 #define HOST_END_STATUS_MAX 64
 
 /**
@@ -24036,7 +24038,7 @@ static void host_end_line(char *line, size_t n, const char *why)
  const char *hidden = host_end_names_file(why) ? wpe_contain_not_shown() : "";
  char engine[WPE_FIT_SIZE(HOST_END_NAME_CELLS)], after[HOST_END_AFTER_MAX], status[HOST_END_STATUS_MAX];
  char folder[WPE_PATH_SIZE];
- WpeFitPart parts[7];
+ WpeFitPart parts[HOST_END_PARTS_MAX];
  int listable, count = 0;
 
  (void)wpe_fit_path(engine, sizeof engine, host_engine_name(), HOST_END_NAME_CELLS, 1);
