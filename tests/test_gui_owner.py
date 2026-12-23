@@ -2876,6 +2876,47 @@ def test_a_number_with_a_socket_a_lock_or_an_owner_is_not_free(monkeypatch, tmp_
     assert gui_owner.free_display_number([], skip=2) == first + 2
 
 
+def plant_xlib_header(prefix):
+    """A prefix with an X11/Xlib.h in it; the prefix."""
+    folder = prefix / "include" / "X11"
+    folder.mkdir(parents=True)
+    (folder / "Xlib.h").write_text("")
+    return str(prefix)
+
+
+# @scenario SC-harness-owner-91
+def test_a_helper_links_xlib_by_the_systems_own_header_where_it_has_one(monkeypatch, tmp_path):
+    header = tmp_path / "Xlib.h"
+    header.write_text("")
+    monkeypatch.setattr(gui_owner, "X11_SYSTEM_HEADER", str(header))
+    assert gui_owner.x11_build_flags() == ["-lX11"]
+
+
+# @scenario SC-harness-owner-91
+def test_a_helper_finds_the_xlib_of_xquartz_and_of_a_job_prefix(monkeypatch, tmp_path):
+    """Where the system folder has no X11/Xlib.h, the helper's compile names
+    the prefix that has: the one a job gives first, then XQuartz's."""
+    monkeypatch.setattr(gui_owner, "X11_SYSTEM_HEADER", str(tmp_path / "none.h"))
+    quartz = plant_xlib_header(tmp_path / "opt-x11")
+    job = plant_xlib_header(tmp_path / "job")
+    monkeypatch.setattr(gui_owner, "X11_PREFIXES", (str(tmp_path / "absent"), quartz))
+    monkeypatch.delenv(gui_owner.X11_PREFIX_VARIABLE, raising=False)
+    assert gui_owner.x11_build_flags() == [
+        "-I" + quartz + "/include", "-L" + quartz + "/lib", "-Wl,-rpath," + quartz + "/lib", "-lX11"]
+    monkeypatch.setenv(gui_owner.X11_PREFIX_VARIABLE, job)
+    assert gui_owner.x11_build_flags()[0] == "-I" + job + "/include"
+
+
+# @scenario SC-harness-owner-91
+def test_a_helper_with_no_xlib_anywhere_gets_the_plain_flag_and_fails_to_build(monkeypatch, tmp_path):
+    """No prefix holds it: the compile says so itself, and the row that built
+    the helper reads the compiler's words, as before."""
+    monkeypatch.setattr(gui_owner, "X11_SYSTEM_HEADER", str(tmp_path / "none.h"))
+    monkeypatch.setattr(gui_owner, "X11_PREFIXES", (str(tmp_path / "absent"),))
+    monkeypatch.delenv(gui_owner.X11_PREFIX_VARIABLE, raising=False)
+    assert gui_owner.x11_build_flags() == ["-lX11"]
+
+
 # @scenario SC-harness-owner-91
 def test_a_server_that_takes_the_display_zero_is_ready(request):
     """The display handshake reads the display's name, so the display 0 is a

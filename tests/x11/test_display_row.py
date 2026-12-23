@@ -20,8 +20,13 @@ import signal
 import gui_owner as owner_api
 from conftest import _ROW_DOORS, _check_window_named, _wm_is_ready
 from display_state import HOME, OuterX
+from host_tools import needs
 from test_display_state import _key_down_around_the_door
 
+# The rows below end a window manager and wait for the next one to name
+# itself with _NET_SUPPORTING_WM_CHECK on the root window, which matchbox sets
+# and twm (the window manager of the macOS fallback) never does.
+MATCHBOX = "matchbox-window-manager"
 AWAY = (300, 200)
 DEATH_S = 10.0
 
@@ -118,6 +123,7 @@ def test_a_session_server_that_dies_is_replaced_once_and_then_held(
         assert _held_by_the_server(third.x_display).pointer == HOME
 
 
+@needs(MATCHBOX)
 def test_a_window_manager_that_dies_is_replaced_once_and_then_held(
         x_session, gui_owner, request):
     """A row ends the session's window manager on purpose and says so.  The
@@ -140,6 +146,7 @@ def test_a_window_manager_that_dies_is_replaced_once_and_then_held(
         assert _held_by_the_server(third.x_display).idle()
 
 
+@needs(MATCHBOX)
 def test_a_restarted_window_manager_is_waited_for_until_it_manages_the_display(
         x_session, display_row, gui_owner, request, tmp_path):
     """After a window manager is killed, the root window still names its old

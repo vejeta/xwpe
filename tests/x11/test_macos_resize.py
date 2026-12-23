@@ -91,7 +91,7 @@ def fake_shim_lib(gui_owner, tmp_path_factory):
     out = tmp_path_factory.mktemp("fake-shim") / "libfake_shim.so"
     done = owner_api.run_tool(
         ["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Werror", "-o", str(out),
-         SHIM_SOURCE, "-ldl", "-lX11"], BUILD_S)
+         SHIM_SOURCE, "-ldl"] + owner_api.x11_build_flags(), BUILD_S)
     assert done.returncode == 0, "the fake shim did not build: %s %s" % (
         done.stdout.decode(errors="replace"), done.stderr.decode(errors="replace"))
     _BUILT["lib"] = str(out)

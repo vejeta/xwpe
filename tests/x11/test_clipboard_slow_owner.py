@@ -20,7 +20,7 @@ import pytest
 from host_tools import needs
 
 from conftest import launch_client
-from gui_owner import OwnerTimeout, run_tool, wait_for
+from gui_owner import OwnerTimeout, run_tool, wait_for, x11_build_flags
 
 pytestmark = needs("gcc")
 
@@ -147,7 +147,7 @@ def _build_owner(tmp_path):
     src = tmp_path / "owner.c"
     exe = tmp_path / "owner"
     src.write_text(OWNER_C)
-    done = run_tool(["gcc", "-o", str(exe), str(src), "-lX11"], BUILD_OWNER_S)
+    done = run_tool(["gcc", "-o", str(exe), str(src)] + x11_build_flags(), BUILD_OWNER_S)
     if done.returncode != 0:
         pytest.skip("cannot build the selection owner: %s"
                     % (done.stdout + done.stderr).decode()[:200])

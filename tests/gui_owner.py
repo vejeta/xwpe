@@ -221,6 +221,11 @@ X_NUMBER_FIRST = 100
 X_NUMBER_SPAN = 400
 X_NUMBER_TRIES = 8
 X_SOCKET_DIR = "/tmp/.X11-unix"
+# Where a helper that links Xlib finds its header: the system's own folder, then
+# the prefixes XQuartz and Homebrew install it in (a job's own, if X11_PREFIX_VARIABLE).
+X11_SYSTEM_HEADER = "/usr/include/X11/Xlib.h"
+X11_PREFIX_VARIABLE = "XWPE_TEST_X11_PREFIX"
+X11_PREFIXES = ("/opt/X11", "/opt/homebrew", "/usr/X11R6", "/usr/local")
 COMPOSITOR_START_S = 20.0
 # The longest the keyboard layout may take to compile and load into a server,
 # and the folder (below the owner's tool folder) it is written to.
@@ -5509,6 +5514,25 @@ def start_x_server(owner, request, log_dir, screen=SCREEN, noreset=True):
     if noreset:
         load_keyboard_layout(owner, name)
     return owner.register_x_display(name, server, typed_layout=noreset)
+
+
+def x11_build_flags():
+    """The compiler words that link a test helper against Xlib.
+
+    Where the system's own include folder has X11/Xlib.h (Linux), "-lX11".
+    Elsewhere (XQuartz keeps it in /opt/X11, Homebrew in its own prefix) the
+    include and library folders of the first prefix that holds the header, and
+    a run path to its library, so the helper finds libX11 when it runs.
+    X11_PREFIX_VARIABLE names a prefix a job installed it in."""
+    if os.path.exists(X11_SYSTEM_HEADER):
+        return ["-lX11"]
+    given = os.environ.get(X11_PREFIX_VARIABLE)
+    for prefix in ([given] if given else []) + list(X11_PREFIXES):
+        if os.path.exists(os.path.join(prefix, "include", "X11", "Xlib.h")):
+            lib = os.path.join(prefix, "lib")
+            return ["-I" + os.path.join(prefix, "include"), "-L" + lib,
+                    "-Wl,-rpath," + lib, "-lX11"]
+    return ["-lX11"]
 
 
 def x_servers_are_numbered():
