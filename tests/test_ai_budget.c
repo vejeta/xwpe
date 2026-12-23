@@ -168,6 +168,29 @@ static void test_ledger_says_what_kind_of_step_is_hidden_and_cuts_a_long_next_st
  wpe_ai_ledger_free(&l);
 }
 
+static void test_ledger_cuts_a_next_step_with_no_blank_at_a_character(void)
+{
+ wpe_ai_ledger l;
+ char *t, plan[2400], longpath[900];
+ size_t off = 0, i;
+
+ memset(&l, 0, sizeof l);
+ off += (size_t)snprintf(plan + off, sizeof plan - off, "  [ ] ");
+ for (i = 0; i + 3 <= 600; i += 3) {       /* 200 three-byte characters, no blank */
+  longpath[i] = (char)0xE4;
+  longpath[i + 1] = (char)0xB8;
+  longpath[i + 2] = (char)0xAD;
+ }
+ longpath[i] = '\0';
+ off += (size_t)snprintf(plan + off, sizeof plan - off, "%s\n", longpath);
+ off += (size_t)snprintf(plan + off, sizeof plan - off, "  [ ] after\n");
+ t = wpe_ai_ledger_text(&l, plan, 1200);
+ check(t && strstr(t, "\xE4\xB8\xAD (cut)"), "a step with no blank is cut at the end of a character");
+ check(t && strlen(t) <= 1200, "the bound is kept");
+ free(t);
+ wpe_ai_ledger_free(&l);
+}
+
 static void test_ledger(void)
 {
  wpe_ai_ledger l;
@@ -195,6 +218,7 @@ static void test_ledger(void)
  test_ledger_whole_message_bound();
  test_ledger_keeps_open_steps_and_the_newest_names();
  test_ledger_says_what_kind_of_step_is_hidden_and_cuts_a_long_next_step();
+ test_ledger_cuts_a_next_step_with_no_blank_at_a_character();
  check(wpe_ai_ledger_bound(1000) == 250 && wpe_ai_ledger_bound(1000000) == WPE_AI_LEDGER_MAX,
        "the ledger takes at most a quarter");
 }

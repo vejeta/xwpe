@@ -342,6 +342,17 @@ def test_after_a_move_to_the_fallback_the_trace_and_the_gauge_name_its_window(tm
     assert windows == [4096, 16384], (windows, _trace(tmp_path))
 
 
+# @scenario SC-ai-agent-185
+def test_a_fallback_the_server_does_not_have_does_not_say_the_models_window_is_unknown(tmp_path):
+    """The model's own window is known (4096) and the server has no such fallback: the pane's "window not known"
+    line is about the model of the task, so it is not said, and the task goes on in the model it started in."""
+    models, screen = _stub_run(tmp_path, fallback=True, windows={"small": 4096, "big": None})
+    trace = _trace(tmp_path)
+    assert "profile model=big unavailable" in trace, trace
+    assert "window unknown said" not in trace, trace
+    assert "did not tell the window" not in screen, screen
+
+
 # @scenario SC-ai-agent-182
 def test_a_fallback_the_server_is_slow_to_describe_is_still_read_and_moved_to(tmp_path):
     """The server takes about half a second to describe the fallback (twice the wait a prompt gives the model it sends

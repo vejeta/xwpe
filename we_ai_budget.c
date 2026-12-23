@@ -491,6 +491,8 @@ static int bg_plan_line_done(const char *p)
  return p[0] == '[' && (p[1] == 'x' || p[1] == 'X') && p[2] == ']';
 }
 
+#define BG_UTF8_CONT_MASK 0xC0      /* the bits that tell a continuation byte of a UTF-8 character... */
+#define BG_UTF8_CONT      0x80      /* ...when they read 10 */
 #define BG_CUT_MARK " (cut)"        /* ends a step that was cut at a word: the model knows there was more */
 #define BG_CUT_MIN 24               /* the room under which a cut step is not worth its mark */
 
@@ -504,8 +506,11 @@ static size_t bg_word_cut(const char *p, size_t room)
   len--;
  if (len <= room)
   return len;
- for (at = room; at > 0; at--)
-  if (p[at] == ' ' && at > 8)       /* a cut inside the step's own leading marker is no cut */
+ for (at = room; at > 8; at--)
+  if (p[at] == ' ')                 /* a cut inside the step's own leading marker is no cut */
+   return at;
+ for (at = room; at > 8; at--)      /* no blank in the room (a long path, text with no spaces): at a character's end */
+  if (((unsigned char)p[at] & BG_UTF8_CONT_MASK) != BG_UTF8_CONT)
    return at;
  return 0;
 }

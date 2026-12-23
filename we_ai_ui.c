@@ -13124,15 +13124,15 @@ static int ai_ready_fallback_step(ai_async_op *op)
  return AI_READY_STEP_WAITS;
 }
 
-/**
- * ai_say_window_unknown_once - Tell the pane, once for a server and model, that the server did not give the window.
- * @op: the task being checked.
- *
- * What the user gets: a silent server is not asked again this session, so the pane says once that the task
- * is sized for AIContextTokens or the default, and how to set it, instead of waiting at every task.
- */
 static int g_window_unknown_pending;       /* the "window not known" line waits for the task's header */
 
+/**
+ * ai_say_window_unknown_once - Note, once for a server and model, that the server did not give the window.
+ * @op: the task being checked.
+ *
+ * What the user gets: the pane says once, under the task's header, that the task is sized for AIContextTokens or
+ * the default because the server did not tell the window, instead of leaving the gauge to look sure of itself.
+ */
 static void ai_say_window_unknown_once(ai_async_op *op)
 {
  static char said[WPE_PATH_SIZE + 128];
@@ -13174,7 +13174,7 @@ static void ai_ready_profiled(int window, const char *why, void *ud)
  ai_ready_wait *w = op->ud;
  if (w->profile_inline)
   return;
- if (window <= 0 && why && *why)
+ if (window <= 0 && why && *why && !w->profile_fallback)    /* the model of the task, not the fallback's */
   ai_say_window_unknown_once(op);
  w->profile = NULL;
  if (!w->profile_fallback && ai_ready_fallback_step(op) == AI_READY_STEP_WAITS)
