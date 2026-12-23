@@ -3272,19 +3272,19 @@ static void e_change_all_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  * The first occurrence is found on the user's text, so a Change All that
  * finds nothing needs no memory.  The rest are found and replaced on the
  * owner's copy of the rows from the first one to the end of the scope.
- * Refused, the text, the cursor and the found text are as the dialog left
- * them, and the status row says Change All was not made.
+ * Refused or stopped, the text, the cursor and the found text are as they
+ * were when the dialog opened, before its scope moved the cursor, and the
+ * status row says Change All was not made.  @before: that view.
  */
-static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r)
+static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r,
+                               const WpeFindView *before)
 {
  BUFFER *b = e_window_text(f);
  SCHIRM *s = e_window_screen(f);
- WpeFindView before;
  EReplacePlan p;
  WpeWork work;
  int y0, y1, made;
 
- e_buffer_find_view_keep(b, &before);
  if (!e_rep_search(f))
   return;
  e_change_all_rows(b, s, fd, &y0, &y1);
@@ -3299,7 +3299,7 @@ static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r)
  e_work_end(&work);
  if (made != E_BUFFER_OK)
  {
-  e_buffer_find_view_back(b, &before);
+  e_buffer_find_view_back(b, before);
   r->not_made = 1;
   if (made == E_BUFFER_NOMEM)
    e_status_keep_nomem(E_CHANGE_ALL_WHAT);
@@ -3362,6 +3362,7 @@ int e_replace(FENSTER *f)
  FIND *fd = &(f->ed->fd);
  int i, ret;
  EReplaceReport r;
+ WpeFindView entry_view;
  char strTemp[80];
  W_OPTSTR *o;
 
@@ -3372,6 +3373,7 @@ int e_replace(FENSTER *f)
  if (!o)
   return(-1);
  b = e_window_text(f);  s = e_window_screen(f);
+ e_buffer_find_view_keep(b, &entry_view);        /* before the scope moves the cursor */
  if (e_blck_dup(strTemp, f))
   strcpy(fd->search, strTemp);
  o->xa = 7;  o->ya = 3;  o->xe = 67;  o->ye = 17;
@@ -3428,7 +3430,7 @@ int e_replace(FENSTER *f)
   return(0);
  memset(&r, 0, sizeof r);
  if (ret == AltA && !(fd->sw & E_FIND_PROMPT))
-  e_change_all_whole(f, fd, &r);
+  e_change_all_whole(f, fd, &r, &entry_view);
  else
   e_replace_each(f, fd, ret, &r);
  e_replace_report(f, &r);
