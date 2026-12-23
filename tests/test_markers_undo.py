@@ -184,9 +184,10 @@ def test_enter_on_the_empty_last_row_leaves_a_marker_at_the_end_above(tmp_path):
         assert got == off(text, 1, 2), (after, got)
 
 
-def test_enter_over_a_selected_line_break_keeps_the_marker_on_its_first_byte(tmp_path):
+@pytest.mark.parametrize("name", ["t.txt", "t.c"])
+def test_enter_over_a_selected_line_break_keeps_the_marker_on_its_first_byte(tmp_path, name):
     text = "one\nx{\n\n"
-    with WpeSession(str(tmp_path), text, filename="t.txt") as s:
+    with WpeSession(str(tmp_path), text, filename=name) as s:
         mark(s, 1, 1, 2)
         goto(s, 1, 2)
         s.key(SHIFT_RIGHT, delay=0.1)

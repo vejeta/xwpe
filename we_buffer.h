@@ -207,6 +207,8 @@ void   e_buffer_marker_set(BUFFER *b, int n);
 void   e_buffer_marker_goto(BUFFER *b, int n);
 void   e_buffer_marker_unset(BUFFER *b, int n);
 void   e_buffer_markers_settle(BUFFER *b);
+unsigned e_buffer_markers_between(BUFFER *b, int y0, int x0, int y1, int x1);
+void   e_buffer_markers_put_at(BUFFER *b, unsigned which, int y, int x);
 void   e_buffer_record_at(Undo *rec, int y, int x);
 void   e_buffer_view_keep(BUFFER *b, WpeReplayView *v);
 void   e_buffer_view_back(BUFFER *b, const WpeReplayView *v);

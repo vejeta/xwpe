@@ -5370,6 +5370,7 @@ static void e_sel_replace_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  ESelReplacePlan *p = plan;
  int y = p->begin.y - top, x = p->begin.x;
  int left = e_sel_span_bytes(b, p, top), n;
+ unsigned on_first_byte = e_buffer_markers_between(b, y, x, p->end.y - top, p->end.x);
 
  e_buffer_cursor_set(b, y, x);
  while (left > 0 && y < b->mxlines)
@@ -5388,6 +5389,7 @@ static void e_sel_replace_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  }
  e_buffer_cursor_set(b, y, x);
  e_sel_insert_piece(b, s, top, p);
+ e_buffer_markers_put_at(b, on_first_byte, y, x);
 }
 
 /**

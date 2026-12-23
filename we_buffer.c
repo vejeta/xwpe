@@ -1401,6 +1401,47 @@ static void buffer_marker_highlight(BUFFER *b)
  e_buffer_pos_step(b, fe, 1);
 }
 
+/**
+ * e_buffer_markers_between - Which markers stand from (@y0, @x0) up to,
+ * not including, (@y1, @x1): bit n for marker n.
+ *
+ * A replaced selection asks before it takes its text out, so the markers on
+ * the text it replaces stay at its first byte when the new text goes in.
+ */
+unsigned e_buffer_markers_between(BUFFER *b, int y0, int x0, int y1, int x1)
+{
+ SCHIRM *s;
+ unsigned which = 0;
+ int n, after_begin, before_end;
+
+ if (b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  return(0);
+ for (n = 0; n < BUFFER_MARKER_COUNT; n++)
+ {
+  after_begin = s->pt[n].y > y0 || (s->pt[n].y == y0 && s->pt[n].x >= x0);
+  before_end = s->pt[n].y < y1 || (s->pt[n].y == y1 && s->pt[n].x < x1);
+  if (s->pt[n].y >= 0 && after_begin && before_end)
+   which |= 1u << n;
+ }
+ return(which);
+}
+
+/**
+ * e_buffer_markers_put_at - Put the markers of @which (bit n for marker n)
+ * back at column @x of row @y, where typed text had pushed them on.
+ */
+void e_buffer_markers_put_at(BUFFER *b, unsigned which, int y, int x)
+{
+ SCHIRM *s;
+ int n;
+
+ if (b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  return;
+ for (n = 0; n < BUFFER_MARKER_COUNT; n++)
+  if (which & (1u << n))
+   e_buffer_pos_set(b, &s->pt[n], y, x);
+}
+
 /* Marker @n is the user's own now, set on purpose: no record of @list brings it
    back to where a step took it from. */
 static void buffer_markers_notes_drop(Undo *list, int n)
