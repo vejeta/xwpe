@@ -23,7 +23,7 @@ import subprocess
 
 import pytest
 from build_config import requires
-from wpe_driver import (ALT, WPE_BIN, WpeSession, pane_rows, wait_screen,
+from wpe_driver import (ALT, WPE_BIN, WpeSession, read_pane, wait_screen,
                         wait_trace, window_buttons_on)
 
 SEED = "int main(void){return 0;}\n"
@@ -132,7 +132,7 @@ def _name_in_dialog(s, name):
 def _transcript_shown(s):
     """The pane's rows above its input row, as the pane shows them."""
     out = []
-    for row in pane_rows(s.display()):
+    for row in read_pane(s):
         if row.startswith(">"):
             break
         out.append(row.rstrip())

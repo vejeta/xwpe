@@ -2889,6 +2889,7 @@ EXTRA_DIST = \
   tests/test-waits.allow \
   tests/one-shot-reads.allow \
   tests/row-skips.allow \
+  tests/pane-reads.allow \
   tests/harness/suite_plan.py \
   tests/harness/suite-timings.json \
   tests/test-real-tools.allow \

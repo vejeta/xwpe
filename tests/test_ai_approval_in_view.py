@@ -19,7 +19,7 @@ pytest.importorskip("pyte")
 import gui_owner  # noqa: E402
 from test_question_typeahead import Held  # noqa: E402
 from wpe_driver import (WpeSession, WPE_BIN, wait_screen, wait_settled_screen,  # noqa: E402
-                        pane_rows)
+                        read_pane)
 
 SEED = "int main(void){return 0;}\n"
 TURN_S = 12
@@ -250,7 +250,7 @@ CYRILLIC_WORD = "привет"
 
 
 def _reply_rows(s):
-    rows = [r.rstrip() for r in pane_rows(s.display(drain=0))]
+    rows = [r.rstrip() for r in read_pane(s)]
     return [r for r in rows if CYRILLIC_WORD in r]
 
 
@@ -289,7 +289,7 @@ def test_a_streamed_row_of_wide_characters_never_ends_inside_one(tmp_path):
         s.key("hi"); s.key("\r", delay=0.5)
         assert wait_screen(s, "中", tmo=TURN_S), "\n".join(s.display(drain=0))
         s._drain(1.5)
-        rows = [r.rstrip() for r in pane_rows(s.display(drain=0))]
+        rows = [r.rstrip() for r in read_pane(s)]
     wide = [r for r in rows if "中" in r]
     assert wide, rows
     for row in wide:

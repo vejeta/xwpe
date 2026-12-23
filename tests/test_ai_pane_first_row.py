@@ -17,7 +17,7 @@ import time
 import pytest
 from build_config import requires
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, wait_screen
+from wpe_driver import WpeSession, ALT, WPE_BIN, read_pane, wait_screen
 
 SEED = "int main(void){return 0;}\n"
 HEADER = "[AI: mock"
@@ -44,7 +44,7 @@ def _seen_within(s, needle, timeout):
 
 def _first_row(s):
     """The pane's first interior row, as the user reads it."""
-    rows = pane_rows(s.display())
+    rows = read_pane(s)
     assert rows, "the pane has no rows:\n" + "\n".join(s.display(drain=0))
     return rows[0].rstrip()
 
@@ -57,7 +57,7 @@ def test_chat_pane_opens_with_the_header_on_its_first_row(tmp_path):
         s.key("a", delay=0.8)
         s._drain(0.5)
         first = _first_row(s)
-        rows = [r.rstrip() for r in pane_rows(s.display())]
+        rows = [r.rstrip() for r in read_pane(s)]
     assert HEADER in first, \
         "the pane's first row is not the header (%r); rows:\n%s" % (first, "\n".join(rows[:5]))
 
@@ -75,6 +75,6 @@ def test_edit_pane_opens_with_its_first_line_on_the_first_row(tmp_path):
         assert _seen_within(s, EDIT_LINE, 10), \
             "the edit never wrote into the pane:\n" + "\n".join(s.display(drain=0))
         first = _first_row(s)
-        rows = [r.rstrip() for r in pane_rows(s.display())]
+        rows = [r.rstrip() for r in read_pane(s)]
     assert first != "", \
         "the pane's first row is blank; rows:\n%s" % "\n".join(rows[:5])

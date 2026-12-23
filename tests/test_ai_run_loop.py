@@ -15,7 +15,7 @@ import textwrap
 
 from build_config import requires
 import gui_owner
-from wpe_driver import WpeSession, ALT, wait_screen, wait_trace, pane_rows
+from wpe_driver import WpeSession, ALT, wait_screen, wait_trace, read_pane
 
 SEED = "int a = 1;\n"
 POLL_S = 40
@@ -40,7 +40,7 @@ def _trace(tmp_path):
 
 def _words(s):
     """The pane's text as one line of single-spaced words."""
-    return " ".join(" ".join(pane_rows(s.display())).split())
+    return " ".join(" ".join(read_pane(s)).split())
 
 
 def _start_plan(s, task):

@@ -1,0 +1,34 @@
+# The sites of rule P6 (tests/check_test_paths.py) that a sweep has not moved
+# yet, counted per file: `file P6=n`.  A count may only fall.
+#
+#   P6  a call of pane_rows, pane_frame or box_text outside tests/wpe_driver.py
+#       and the reader's own rows.  They cut rows out of a display the row read
+#       itself, which may be half painted.  A row reads the pane through
+#       read_pane (it waits for the frame to be drawn whole), through
+#       pane_text_with_history, or asks pane_frame_drawn first.
+#
+# What is left reads a display a helper or a wait predicate was handed (a
+# window other than the AI pane, a box, or a screen kept from an earlier
+# step), where read_pane has no session to ask; each is moved with the row
+# that owns the display.
+tests/edit_model/lockstep.py P6=1
+tests/test_ai_agent_budget.py P6=1
+tests/test_ai_agent_gaps.py P6=1
+tests/test_ai_agent_run_visibility.py P6=1
+tests/test_ai_capture_wait.py P6=2
+tests/test_ai_changeset.py P6=2
+tests/test_ai_changeset_bounds.py P6=4
+tests/test_ai_chat_pane_contracts.py P6=8
+tests/test_ai_host_ask_box.py P6=1
+tests/test_ai_host_ask_p4.py P6=1
+tests/test_ai_host_ask_write.py P6=1
+tests/test_ai_host_dial_and_interrupt.py P6=1
+tests/test_ai_pane_reflow.py P6=1
+tests/test_ai_pane_scroll_lock.py P6=1
+tests/test_ai_picker_fit.py P6=1
+tests/test_ai_plan_approval.py P6=1
+tests/test_ai_read_scope.py P6=1
+tests/test_save_identity.py P6=3
+tests/test_window_kind.py P6=1
+tests/test_window_life.py P6=1
+tests/test_window_life_position.py P6=1

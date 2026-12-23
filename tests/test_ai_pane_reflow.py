@@ -23,7 +23,7 @@ import time
 import pytest
 from build_config import requires
 from host_tools import needs
-from wpe_driver import (WpeSession, ALT, WPE_BIN, title_row, pane_frame, pane_rows,
+from wpe_driver import (WpeSession, ALT, WPE_BIN, title_row, pane_frame, read_pane,
                         pane_rows_with_history, wait_screen)
 
 KEY_F9 = "\033[20~"                 # Make (compile + link): opens Messages
@@ -92,7 +92,7 @@ def test_reply_written_at_full_width_is_whole_after_messages_opens(tmp_path):
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, LONG_REPLY),
                     filename="t.c") as s:
         _ask(s, "q", "w29")
-        before = pane_rows(s.display())
+        before = read_pane(s)
         rows_before = len(_rows_with_words(before, LONG_WORDS))
         s.key(KEY_F9, delay=3.0)
         s._drain(1.0)
@@ -118,7 +118,7 @@ def test_resize_rewraps_the_reply_and_the_row_count_follows_the_width(tmp_path):
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, RESIZE_REPLY),
                     filename="t.c") as s:
         _ask(s, "q", "w18")
-        rows = pane_rows(s.display())
+        rows = read_pane(s)
         assert len(_rows_with_words(rows, RESIZE_WORDS)) == 2, \
             "the reply should start on two rows at 80 columns:\n" + "\n".join(rows)
         for cols, want in steps:

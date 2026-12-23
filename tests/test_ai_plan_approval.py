@@ -5,7 +5,7 @@ import pytest
 from build_config import requires
 import deep_folder
 from mode_premise import file_mode_is_obeyed
-from wpe_driver import WpeSession, ALT, WPE_BIN, box_text, pane_rows, \
+from wpe_driver import WpeSession, ALT, WPE_BIN, box_text, read_pane, \
     wait_screen, wait_trace, wait_until
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\n"
@@ -36,7 +36,7 @@ def _screen_words(s):
     then read across the wrapped rows, inside the pane's frame, not on one
     screen row.
     """
-    return " ".join(" ".join(pane_rows(s.display())).split())
+    return " ".join(" ".join(read_pane(s)).split())
 
 
 def _wait_words(s, needle, tmo=12):

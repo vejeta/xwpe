@@ -15,7 +15,7 @@ from host_tools import needs
 
 from contain_support import home_outside_emptied
 from test_ai_contain_host_home import Run
-from wpe_driver import WpeSession, ALT, pane_rows, wait_trace
+from wpe_driver import WpeSession, ALT, read_pane, wait_trace
 from test_ai_contain_host_names import _config_env, _credentials
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
@@ -105,6 +105,6 @@ def test_a_wide_pane_keeps_a_row_of_the_full_measure_and_its_break_space_togethe
         s.key("\r", delay=1.0)
         assert wait_trace(s, trace, END_TRACE, 12), trace.read_text() if trace.exists() else ""
         s._drain(0.5)
-        rows = pane_rows(s.display())
+        rows = read_pane(s)
     assert any("%s %s" % (first, second) in r for r in rows), \
         "a row of exactly the measure was broken before its last word:\n" + "\n".join(rows)

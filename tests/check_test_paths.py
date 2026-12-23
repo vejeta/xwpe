@@ -55,7 +55,14 @@ RULE_NEEDLES = "P1"
 RULE_TITLE = "P2"
 RULE_LOOP = "P3"
 RULE_SHORT = "P4"
-RULES = (RULE_NEEDLES, RULE_TITLE, RULE_LOOP, RULE_SHORT)
+RULE_DIRECT = "P6"
+RULES = (RULE_NEEDLES, RULE_TITLE, RULE_LOOP, RULE_SHORT, RULE_DIRECT)
+# The pure readers of a display a row has just read: they cut rows out of one
+# screen, which may be half painted.  A row reads through read_pane (a waiting
+# reader that returns the rows once the frame is drawn whole),
+# pane_text_with_history or pane_lines_if_drawn.
+DIRECT_PANE_CALLS = ("pane_rows", "pane_frame", "box_text")
+PANE_READS_ALLOW = os.path.join("tests", "pane-reads.allow")
 SHORT_PREFIX = "short"                # a function that promises a short folder
 FOLDER_TEMP_MAKERS = ("mkdtemp",)
 PANE_READERS = ("pane_text_with_history", "pane_rows_with_history")
@@ -122,6 +129,14 @@ CANARIES = {
         '    while len(deep) < total:\n'
         '        deep = os.path.join(deep, "d" * 40)\n'
         '    os.makedirs(deep)\n', RULE_LOOP, 4),
+    "direct_pane.py": (
+        'from wpe_driver import pane_rows\n'
+        'def test_a(s):\n'
+        '    rows = pane_rows(s.display())\n', RULE_DIRECT, 3),
+    "direct_box.py": (
+        'import wpe_driver as drv\n'
+        'def test_a(s):\n'
+        '    return drv.box_text(s.display(), "Find")\n', RULE_DIRECT, 3),
     "short_fixture.py": (
         'import tempfile\n'
         'def short_dir():\n'
@@ -402,6 +417,14 @@ def _loop_offences(tree):
     return sorted(set(lines))
 
 
+def _direct_pane_offences(tree):
+    """Lines of a call of pane_rows, pane_frame or box_text: a row cutting the
+    pane out of a display it read itself, with no wait for the frame."""
+    return sorted({node.lineno for node in ast.walk(tree)
+                   if isinstance(node, ast.Call)
+                   and _call_name(node) in DIRECT_PANE_CALLS})
+
+
 def _short_folder_offences(tree):
     """Lines where a function named short* makes its folder with mkdtemp:
     under a long TMPDIR that folder is as long as TMPDIR, so the row is no
@@ -424,7 +447,8 @@ def offences(source, name="<source>"):
     weak, computed = _needle_offences(tree)
     found = {RULE_NEEDLES: sorted(weak), RULE_TITLE: _title_offences(tree),
              RULE_LOOP: _loop_offences(tree),
-             RULE_SHORT: _short_folder_offences(tree)}
+             RULE_SHORT: _short_folder_offences(tree),
+             RULE_DIRECT: _direct_pane_offences(tree)}
     return found, computed
 
 
@@ -454,6 +478,8 @@ def scan(root):
             if rule == RULE_TITLE and rel in TITLE_READER_FILES:
                 continue
             if rule == RULE_NEEDLES and rel in NEEDLE_EXEMPT_FILES:
+                continue
+            if rule == RULE_DIRECT and rel in NEEDLE_EXEMPT_FILES:
                 continue
             if rule in (RULE_LOOP, RULE_SHORT) and rel == OWNER_FILE:
                 continue
@@ -502,6 +528,8 @@ def judge(found, computed, allowed):
     no site needs any more."""
     problems = []
     for (rel, rule), lines in sorted(found.items()):
+        if rule == RULE_DIRECT:
+            continue        # counted, not judged here: see judge_direct
         problems.append("%s: %s: line(s) %s: %s"
                         % (rel, rule, ", ".join(str(n) for n in lines),
                            WHY[rule]))
@@ -521,6 +549,46 @@ def judge(found, computed, allowed):
             problems.append("%s: %s: %s() is in the allow file but no longer "
                             "has a computed needle or phrase; remove the line"
                             % (rel, RULE_NEEDLES, function))
+    return problems
+
+
+def read_direct_allow(path):
+    """{file: count} from the allow file of rule P6 (`file P6=n`); comments
+    and blanks skipped."""
+    allowed = {}
+    if not os.path.exists(path):
+        return allowed
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            words = line.split()
+            for pair in words[1:]:
+                rule, _, count = pair.partition("=")
+                if rule == RULE_DIRECT:
+                    allowed[words[0]] = int(count)
+    return allowed
+
+
+def judge_direct(found, allowed):
+    """The messages of rule P6: a file with more direct reads of the pane
+    than its count (a new one), and a count above the measurement (stale:
+    lower it).  The count may only fall."""
+    problems = []
+    for rel in sorted(set(allowed) | {r for (r, rule) in found if rule == RULE_DIRECT}):
+        lines = found.get((rel, RULE_DIRECT), [])
+        count = allowed.get(rel, 0)
+        if len(lines) > count:
+            problems.append("%s: %s: %d direct read(s) of the pane at line(s) "
+                            "%s, %d allowed; read through read_pane, "
+                            "pane_text_with_history or pane_lines_if_drawn"
+                            % (rel, RULE_DIRECT, len(lines),
+                               ", ".join(str(n) for n in lines), count))
+        elif len(lines) < count:
+            problems.append("%s: %s: %d allowed but the tree has %d; lower the "
+                            "count in tests/pane-reads.allow"
+                            % (rel, RULE_DIRECT, count, len(lines)))
     return problems
 
 
@@ -569,6 +637,8 @@ def main(argv):
                                        "test-pane-needles.allow")
     found, computed = scan(args.srcdir)
     problems = judge(found, computed, read_allow(allow))
+    problems += judge_direct(found, read_direct_allow(
+        os.path.join(args.srcdir, PANE_READS_ALLOW)))
     for message in problems:
         print("check-test-paths: FAIL " + message)
     if problems:
