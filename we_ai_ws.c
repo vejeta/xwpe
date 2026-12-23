@@ -94,6 +94,9 @@ void wpe_ai_free_list(char **list, int n)
 /* Test-only hook step (see wpe_ai_test_swap_at): between the walk reading a
    folder's entries and entering the folders it found. */
 #define WS_TEST_SWAP_BEFORE_ENTER WPE_TEST_FAULT_AI_WALK_SWAP_BEFORE_ENTER
+/* Test-only hook step: after a revert judged the way to its file, before it
+   writes or removes there. */
+#define WS_TEST_SWAP_AFTER_REVERT_CHECK WPE_TEST_FAULT_REVERT_SWAP_AFTER_CHECK
 
 /**
  * ws_test_value - The value a test run gave one of this layer's valued test variables.
@@ -5049,6 +5052,7 @@ static int ws_revert_failed(FENSTER *f, const char *what, const char *path, cons
 #define WS_NAME_TOO_LONG     "its name is too long to hand to the shell whole"
 #define WS_LINK_TARGET_BAD   "git's copy of the link holds no usable target"
 static int ws_take_away_snapshot(FENSTER *f, const char *path);
+static void ws_apply_expect_at(int dirfd, const char *leaf, WpeWriteExpect *x);
 /* The longest sentence the write owner says about a revert. */
 #define WS_REVERT_SENTENCE_MAX WPE_WRITE_SENTENCE_MAX
 
@@ -5264,6 +5268,41 @@ static int ws_folders_stay_in_tree(const char *path)
 }
 
 /**
+ * ws_revert_folder_open - Open the folder a reviewed file is in, below the workspace, following no link.
+ * @f: any window of the editor; @what: "restore" or "remove", for the sentence; @path: the file as the
+ * review names it; @dirfd/@leaf: receive the open folder and the file's name in it.
+ * Return: 1 when the folder is open (the caller closes @dirfd), 0 when the file is not below the
+ * workspace (the caller goes by name: no folder link inside the tree can lead there), -1 (said) when a part
+ * of the way is a link or not a folder now.
+ *
+ * What the user gets: a revert writes or removes in the folder this opened and the review judged, so a
+ * folder swapped for a link after the review is never followed, whatever the swap's timing.  The workspace
+ * itself is the folder resolved at the checkpoint, so one reached through a link keeps working.
+ */
+static int ws_revert_folder_open(FENSTER *f, const char *what, const char *path, int *dirfd, char *leaf, size_t n)
+{
+ const char *rel = ws_workspace_rel(path), *slash;
+ char dir[WPE_PATH_SIZE];
+ size_t dlen;
+ int rootfd;
+
+ if (!rel) return 0;
+ slash = strrchr(rel, '/');
+ dlen = slash ? (size_t)(slash - rel) : 0;
+ if (dlen >= sizeof dir || wpe_path_copy(leaf, n, slash ? slash + 1 : rel) != 0)
+  return ws_revert_failed(f, what, path, WS_FOLDER_LINK);
+ memcpy(dir, rel, dlen);
+ dir[dlen] = '\0';
+ rootfd = open(ck_rdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+ if (rootfd < 0) return ws_revert_failed(f, what, path, strerror(errno));
+ *dirfd = wpe_write_folder_open(rootfd, dir);
+ close(rootfd);
+ if (*dirfd < 0) return ws_revert_failed(f, what, path, WS_FOLDER_LINK);
+ wpe_ai_test_swap_at(WS_TEST_SWAP_AFTER_REVERT_CHECK);
+ return 1;
+}
+
+/**
  * ws_restore_before_image - Put a file's before image back, through the write owner.
  * @f: any window of the editor; @path: the file, as the review names it;
  * @text/@len: the before image, which may hold NUL bytes.
@@ -5281,17 +5320,35 @@ static int ws_folders_stay_in_tree(const char *path)
  */
 static int ws_restore_before_image(FENSTER *f, const char *path, const char *text, size_t len)
 {
- char real[WPE_PATH_RESOLVED_MAX], say[WS_REVERT_SENTENCE_MAX];
+ char real[WPE_PATH_RESOLVED_MAX], say[WS_REVERT_SENTENCE_MAX], leaf[WPE_PATH_SIZE];
  WpeWriteExpect x;
  WpeWriteOutcome o;
  FENSTER *w;
- if (wpe_path_look_name(path, real, sizeof real, &x) != 0)
-  return ws_revert_failed(f, "restore", path, strerror(errno));
- if (!ws_real_stays_in_tree(path, real))
-  return ws_revert_failed(f, "restore", path, WS_FOLDER_LINK);
- w = ws_window_of_file(f, real, &x);
- if (wpe_write_restore_text(real, text, len, ws_mode_recorded(real),
-                            w ? &w->file_id : NULL, &x, &o) != 0) {
+ int dirfd = -1, opened, rc;
+ opened = ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf);
+ if (opened < 0) return -1;
+ if (opened) {
+  /* The folders were opened one part at a time without a link, so the file's real name is the workspace's
+     plus its own part, and the write goes through the folder that was judged. */
+  if (WPE_FMT_WHOLE(real, "%s%s%s", ck_rdir, strcmp(ck_rdir, "/") ? "/" : "", ws_workspace_rel(path)) != WPE_FMT_OK) {
+   close(dirfd);
+   return ws_revert_failed(f, "restore", path, WS_FOLDER_LINK);
+  }
+  ws_apply_expect_at(dirfd, leaf, &x);
+  w = ws_window_of_file(f, real, &x);
+  rc = wpe_write_restore_text_at(dirfd, leaf, text, len, ws_mode_recorded(real),
+                                 w ? &w->file_id : NULL, &x, &o);
+  close(dirfd);
+ } else {
+  if (wpe_path_look_name(path, real, sizeof real, &x) != 0)
+   return ws_revert_failed(f, "restore", path, strerror(errno));
+  if (!ws_real_stays_in_tree(path, real))
+   return ws_revert_failed(f, "restore", path, WS_FOLDER_LINK);
+  w = ws_window_of_file(f, real, &x);
+  rc = wpe_write_restore_text(real, text, len, ws_mode_recorded(real),
+                              w ? &w->file_id : NULL, &x, &o);
+ }
+ if (rc != 0) {
   wpe_write_sentence(say, sizeof say, &o, WPE_WRITE_THEN_PUT_BACK);
   return ws_revert_failed(f, "restore", path, say);
  }
@@ -5695,9 +5752,23 @@ static int ws_restore_snapshot(FENSTER *f, const char *path)
 static int ws_take_away_snapshot(FENSTER *f, const char *path)
 {
  WpeCkVerdict v;
- if (!wpe_ckrec_may_remove(ck_rec, path, &v)) return ws_revert_failed(f, "remove", path, WS_NOT_RUN_CREATED);
- if (!ws_folders_stay_in_tree(path)) return ws_revert_failed(f, "remove", path, WS_FOLDER_LINK);
- if (unlink(path) != 0) return ws_revert_failed(f, "remove", path, strerror(errno));
+ char leaf[WPE_PATH_SIZE];
+ int dirfd, opened, rc;
+
+ opened = ws_revert_folder_open(f, "remove", path, &dirfd, leaf, sizeof leaf);
+ if (opened < 0) return -1;
+ if (!opened) {                              /* beyond the workspace: no folder link inside it can lead here */
+  if (!wpe_ckrec_may_remove(ck_rec, path, &v)) return ws_revert_failed(f, "remove", path, WS_NOT_RUN_CREATED);
+  if (unlink(path) != 0) return ws_revert_failed(f, "remove", path, strerror(errno));
+  return 0;
+ }
+ if (!wpe_ckrec_may_remove_at(ck_rec, path, dirfd, leaf, &v)) {
+  close(dirfd);
+  return ws_revert_failed(f, "remove", path, WS_NOT_RUN_CREATED);
+ }
+ rc = wpe_write_unlink_at(dirfd, leaf);
+ close(dirfd);
+ if (rc != 0) return ws_revert_failed(f, "remove", path, strerror(errno));
  return 0;
 }
 

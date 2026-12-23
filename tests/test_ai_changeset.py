@@ -1503,6 +1503,57 @@ def test_git_parent_link_regular(tmp_path):
     assert FOLDER_LINK_WORDS in pane, "the pane does not name the refusal:\n" + pane
 
 
+def _swap_after_the_check(tmp_path, out):
+    """The editor's environment for a revert whose folder sub is replaced by a
+    link to `out` after the revert judged the way to it, as a program racing the
+    editor would do (the seam's swap moves sub to sub.orig)."""
+    return {"XWPE_TEST_FAULT": "revert-swap-after-check:1",
+            "XWPE_TEST_SWAP_DIR": str(tmp_path / "sub"), "XWPE_TEST_SWAP_TO": str(out)}
+
+
+# @scenario SC-write-owner-H2a-22
+def test_snapshot_restore_goes_to_the_folder_judged_not_to_a_link_swapped_in_after(tmp_path):
+    """The run changes sub/t.c; after the revert judged sub, a link to a folder of
+    the user's takes its name.  The before image goes into the folder that was
+    judged (now sub.orig), and the user's t.c keeps its bytes.  Red if the write
+    goes by name again after the judgement."""
+    out = _outside_folder(tmp_path)
+    (out / "t.c").write_text("USER DATA\n")
+
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "t.c").write_text(ORIG)
+    reply = WRITE_REPLY % (tmp_path / "sub" / "t.c")
+    with _auto_run(tmp_path, "snapshot", reply,
+                   env_extra=_swap_after_the_check(tmp_path, out)) as (s, t, trace):
+        _revert_all(s, trace)
+        s._drain(1.0)
+    assert (out / "t.c").read_text() == "USER DATA\n", \
+        "the revert wrote through the link swapped in after the check:\n" + (out / "t.c").read_text()
+    assert (tmp_path / "sub.orig" / "t.c").read_text() == ORIG, \
+        "the before image did not go into the folder that was judged"
+
+
+# @scenario SC-write-owner-H2a-22
+def test_snapshot_removal_goes_to_the_folder_judged_not_to_a_link_swapped_in_after(tmp_path):
+    """The run makes sub/new.c; after the revert judged sub, a link to a folder
+    of the user's, which holds its own new.c, takes its name.  The file the run
+    made is taken away in the folder that was judged, and the user's new.c stays.
+    Red if the removal goes by name again after the judgement."""
+    out = _outside_folder(tmp_path)
+    (out / "new.c").write_text("USER DATA\n")
+
+    (tmp_path / "sub").mkdir()
+    reply = "TOOL run_command printf 'MADE\\n' > sub/new.c@@TURN@@DONE ok"
+    with _auto_run(tmp_path, "snapshot", reply,
+                   env_extra=_swap_after_the_check(tmp_path, out)) as (s, t, trace):
+        _revert_all(s, trace)
+        s._drain(1.0)
+    assert (out / "new.c").read_text() == "USER DATA\n", \
+        "the revert removed a file of the folder the swapped-in link leads to"
+    assert not (tmp_path / "sub.orig" / "new.c").exists(), \
+        "the file the run made was not taken away in the folder that was judged"
+
+
 # @scenario SC-write-owner-H2a-21
 def test_git_parent_link_leaf_link(tmp_path):
     """The folder link leads to a folder where t.c is itself a link to a user's

@@ -2254,6 +2254,27 @@ int wpe_ckrec_verdict_of(WpeCkRecord *r, const char *path, WpeCkVerdict *v)
 }
 
 /**
+ * ckrec_may_remove - The one judgement behind both questions of removal.
+ * @dirfd/@leaf: the open folder and name to look at, or -1 and NULL to look at @path by name.
+ */
+static int ckrec_may_remove(WpeCkRecord *r, const char *path, WpeCkVerdict *v, int dirfd, const char *leaf)
+{
+ char p[WPE_PATH_SIZE];
+ CkEntry *now;
+ WpeSeen fresh;
+ int looked;
+ if (ckrec_spell(path, p, sizeof p) != 0) return 0;
+ if (!wpe_ckrec_verdict_of(r, p, v)) return 0;
+ if (v->kind != WPE_CK_CREATED || v->is_folder) return 0;
+ now = ck_find(r, WPE_CK_NOW, p);
+ if (!now) return 0;
+ if (leaf) looked = wpe_seen_look_at(dirfd, leaf, 0, &fresh);
+ else looked = wpe_seen_look_name(p, 0, &fresh);
+ if (looked != 0) return 0;
+ return wpe_seen_judge(&now->seen, &fresh) == WPE_SEEN_SAME;
+}
+
+/**
  * wpe_ckrec_may_remove - May a revert take this name away?
  * @path: the file; @v: receives its verdict.
  *
@@ -2265,15 +2286,21 @@ int wpe_ckrec_verdict_of(WpeCkRecord *r, const char *path, WpeCkVerdict *v)
  */
 int wpe_ckrec_may_remove(WpeCkRecord *r, const char *path, WpeCkVerdict *v)
 {
- char p[WPE_PATH_SIZE];
- CkEntry *now;
- WpeSeen fresh;
- if (ckrec_spell(path, p, sizeof p) != 0) return 0;
- if (!wpe_ckrec_verdict_of(r, p, v)) return 0;
- if (v->kind != WPE_CK_CREATED || v->is_folder) return 0;
- now = ck_find(r, WPE_CK_NOW, p);
- if (!now || wpe_seen_look_name(p, 0, &fresh) != 0) return 0;
- return wpe_seen_judge(&now->seen, &fresh) == WPE_SEEN_SAME;
+ return ckrec_may_remove(r, path, v, -1, NULL);
+}
+
+/**
+ * wpe_ckrec_may_remove_at - May a revert take away this name, looked at in an open folder?
+ * @path: the file; @dirfd: its folder, open (opened below the workspace without following a
+ * link); @leaf: its name there; @v: receives its verdict.
+ *
+ * What the user gets: as wpe_ckrec_may_remove, but the fresh look is made in the folder the revert
+ * opened, so a folder swapped for a link since is not the place that was judged.
+ * Return: 1 when it may be taken away.
+ */
+int wpe_ckrec_may_remove_at(WpeCkRecord *r, const char *path, int dirfd, const char *leaf, WpeCkVerdict *v)
+{
+ return ckrec_may_remove(r, path, v, dirfd, leaf);
 }
 
 /** wpe_ckrec_may_restore - May a revert put a copy back at this name?  Gives the image's number. */

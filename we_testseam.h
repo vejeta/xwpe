@@ -126,6 +126,7 @@
  X(AI_ANSWER_QUIET, "ai-answer-quiet", 0, WPE_SEAM_ALWAYS, "a question of the assistant takes a plain key after N-1 ticks of silence instead of ten, so a row that is not about the second answers at once (we_ai_ui.c)") \
  X(AI_WRITE_BOX_NOT_DRAWN, "ai-write-box-not-drawn", 0, WPE_SEAM_ALWAYS, "a write box cannot be drawn, as when its window cannot be made (we_ai_ui.c)") \
  X(AI_SWAP_AFTER_LOOK, "ai-swap-after-look", 0, WPE_SEAM_ALWAYS, "a link replaces the folder between the look and the judge (we_ai_ui.c)") \
+ X(REVERT_SWAP_AFTER_CHECK, "revert-swap-after-check", 0, WPE_SEAM_ALWAYS, "a link replaces the folder of a reverted file after the revert judged the way to it and before it writes or removes there (we_ai_ws.c)") \
  X(AI_READ_SWAP_AFTER_GATE, "ai-read-swap-after-gate", 0, WPE_SEAM_ALWAYS, "a link replaces the file after a read was judged and before it is made (we_ai_ui.c)") \
  X(AI_WALK_SWAP_BEFORE_ENTER, "ai-walk-swap-before-enter", 0, WPE_SEAM_ALWAYS, "a link replaces a folder between the walk reading its entries and entering them (we_ai_ws.c)") \
  X(AI_HOOK_BOX_NO_ROWS, "ai-hook-box-no-rows", 0, WPE_SEAM_ALWAYS, "the rows of the hooks' question cannot be made, as when memory runs out (we_ai_ws.c)") \

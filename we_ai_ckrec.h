@@ -254,6 +254,9 @@ WPE_CK_RESULT int wpe_ckrec_verdict_of(WpeCkRecord *r, const char *path, WpeCkVe
 /* May a revert take this name away?  Only for a CREATED file, judged now and
    still the object the review judged. */
 WPE_CK_RESULT int wpe_ckrec_may_remove(WpeCkRecord *r, const char *path, WpeCkVerdict *v);
+/* The same, the fresh look made at @leaf in the open folder @dirfd. */
+WPE_CK_RESULT int wpe_ckrec_may_remove_at(WpeCkRecord *r, const char *path, int dirfd, const char *leaf,
+                                          WpeCkVerdict *v);
 /* May a revert put the checkpoint's copy back?  Gives the image's number. */
 WPE_CK_RESULT int wpe_ckrec_may_restore(WpeCkRecord *r, const char *path, int *image);
 /* How many places were left unseen: notes of both moments and paths nobody
