@@ -7554,6 +7554,150 @@ static int contain_word_path(const WpeContainView *v, const char *word, char *ou
  return 1;
 }
 
+/* Where a command line is read for the sentence of an engine that did not start: which word is the program, and
+   whether the next one is its script. */
+typedef struct {
+ int first;                                 /* the program is the next word (after assignments and exec) */
+ int script_wanted;                         /* the program is an interpreter: its script is the next word that is no option */
+ int shell;                                 /* that interpreter is a shell: -c gives a whole line */
+ int wants_line;                            /* -c was read: the next word or argument is a whole line */
+ int stop;                                  /* nothing else of this command can be the program or its script */
+} ContainCmdRead;
+
+/* The folder to add to AIHostRead, written whole, and whether the listing would be taken (not the home, not a place
+   the credentials are kept in, not a place the gate refuses): else the file must move to a folder of its own. */
+static char contain_not_shown_folder[WPE_PATH_SIZE];
+static int contain_not_shown_listable;
+
+/** wpe_contain_not_shown_folder - See we_contain.h. */
+int wpe_contain_not_shown_folder(char *out, size_t n)
+{
+ (void)wpe_fmt_shown(out, n, "%s", contain_not_shown_folder);
+ return contain_not_shown_listable;
+}
+
+/** contain_is_interpreter - Does @word name a program that takes a script as its first argument? */
+static int contain_is_interpreter(const char *word, int *shell)
+{
+ static const char *const shells[] = { "sh", "bash", "dash", "zsh", "ksh", NULL };
+ static const char *const others[] = { "python", "node", "perl", "ruby", "php", "lua", "tclsh", "Rscript", NULL };
+ const char *base = strrchr(word, '/');
+ size_t i;
+
+ base = base ? base + 1 : word;
+ for (i = 0; shells[i]; i++)
+  if (strcmp(base, shells[i]) == 0) {
+   *shell = 1;
+   return 1;
+  }
+ *shell = 0;
+ for (i = 0; others[i]; i++)
+  if (strncmp(base, others[i], strlen(others[i])) == 0) return 1;
+ return 0;
+}
+
+/**
+ * contain_candidate_hidden - Is @word a file of his own that exists and that the view does not show?  Keep it.
+ * @v: the view; @word: a word of the command line.  Return: 1 when it is kept.
+ *
+ * Also keeps the folder to add and whether adding it would be taken, by the test the listing itself makes.
+ */
+static int contain_candidate_hidden(WpeContainView *v, const char *word)
+{
+ char path[WPE_PATH_SIZE], real[WPE_PATH_SIZE], shown[WPE_PATH_SIZE], folder[WPE_PATH_SIZE], *slash;
+ struct stat st;
+
+ if (!contain_word_path(v, word, path, sizeof path, shown, sizeof shown) ||
+     !realpath(path, real) || stat(real, &st) != 0 || !S_ISREG(st.st_mode) || !contain_view_hides(v, real))
+  return 0;
+ (void)WPE_FMT_SHOWN(contain_not_shown, "%s", shown);
+ (void)WPE_FMT_SHOWN(folder, "%s", real);
+ slash = strrchr(folder, '/');
+ if (slash && slash != folder)
+  *slash = '\0';
+ (void)WPE_FMT_SHOWN(contain_not_shown_folder, "%s", folder);
+ contain_not_shown_listable = !(v->wide_home[0] && strcmp(folder, v->wide_home) == 0) &&
+                              !(v->home[0] && strcmp(folder, v->home) == 0) &&
+                              !contain_place_why_not(v, folder, 1) && !contain_credential_inside(v, folder) &&
+                              !contain_runtime_touches(folder);
+ return 1;
+}
+
+/**
+ * contain_note_words - Read one command line (or one argument) for the program and its script.
+ * @v: the view; @text: the words; @rd: where the reading stands, kept from one argument to the next.
+ *
+ * Only the program (the first word, after assignments and exec) and, for an interpreter, its script (the first word
+ * that is no option) can be the reason an engine did not start; a word after another option, a redirect target, an
+ * assignment's value and a comment never are.  A -c of a shell makes the next word a whole line, read afresh.
+ */
+static void contain_note_words(WpeContainView *v, const char *text, ContainCmdRead *rd)
+{
+ char word[WPE_PATH_SIZE];
+ const char *cursor = text;
+ int rc;
+
+ while (!rd->stop && !contain_not_shown[0]) {
+  const char *before = cursor, *seen = cursor;
+  int redirect;
+
+  rc = contain_command_word_next(&cursor, word, sizeof word);
+  if (rc == CONTAIN_WORD_END)
+   return;
+  while (*seen && strchr(CONTAIN_COMMAND_WORD_SEPARATORS, *seen) && !strchr(CONTAIN_COMMAND_QUOTES, *seen))
+   seen++;
+  redirect = memchr(before, '<', (size_t)(seen - before)) != NULL || memchr(before, '>', (size_t)(seen - before)) != NULL;
+  if (rc != CONTAIN_WORD_READ || redirect)
+   continue;
+  if (rd->wants_line) {                     /* sh -c 'LINE': the line is read afresh */
+   ContainCmdRead fresh;
+
+   memset(&fresh, 0, sizeof fresh);
+   fresh.first = 1;
+   rd->wants_line = 0;
+   contain_note_words(v, word, &fresh);
+   rd->stop = 1;
+   return;
+  }
+  if (word[0] == '#') {
+   rd->stop = 1;
+   return;
+  }
+  if (*cursor == '=') {                     /* NAME=value before the program: no program yet */
+   (void)contain_command_word_next(&cursor, word, sizeof word);
+   continue;
+  }
+  if (rd->first) {
+   if (strcmp(word, "exec") == 0 || strcmp(word, "env") == 0)
+    continue;
+   rd->first = 0;
+   if (contain_candidate_hidden(v, word))
+    return;
+   if (!contain_is_interpreter(word, &rd->shell)) {
+    rd->stop = 1;
+    return;
+   }
+   rd->script_wanted = 1;
+   continue;
+  }
+  if (rd->script_wanted && word[0] == '-') {
+   if (strcmp(word, "-c") == 0 && rd->shell) {
+    rd->wants_line = 1;
+    continue;
+   }
+   if (strcmp(word, "-c") == 0 || strcmp(word, "-m") == 0 || strcmp(word, "-e") == 0 || strcmp(word, "-E") == 0) {
+    rd->stop = 1;                           /* the code or the module is given, not a script */
+    return;
+   }
+   continue;                                /* another option of the interpreter */
+  }
+  if (rd->script_wanted)
+   (void)contain_candidate_hidden(v, word);
+  rd->stop = 1;
+  return;
+ }
+}
+
 /**
  * contain_note_not_shown - Keep the first file the command line names that the view does not show.
  * @v: the view, with its folders asked; @argv: the command's arguments (the shell line among them).
@@ -7564,37 +7708,27 @@ static int contain_word_path(const WpeContainView *v, const char *word, char *ou
  * the first that is neither, or none when it cannot be told.  Nothing here shows anything: the view is what the
  * folders he listed make it.
  */
-static void contain_note_not_shown(const WpeContainView *v, char *const *argv)
+static void contain_note_not_shown(WpeContainView *v, char *const *argv)
 {
- char word[WPE_PATH_SIZE], path[WPE_PATH_SIZE], real[WPE_PATH_SIZE], shown[WPE_PATH_SIZE];
- const char *cursor;
- struct stat st;
  size_t i;
- int rc, value;
+ ContainCmdRead rd;
 
- contain_not_shown[0] = '\0';
- for (i = 0; argv && argv[i]; i++) {
-  value = 0;
-  cursor = argv[i];
-  while ((rc = contain_command_word_next(&cursor, word, sizeof word)) != CONTAIN_WORD_END) {
-   if (rc != CONTAIN_WORD_READ) {
-    value = 0;
-    continue;
-   }
-   if (value) {                      /* the value of an option: not a file the command is made of */
-    value = 0;
-    continue;
-   }
-   if (word[0] == '-') {
-    value = 1;
-    continue;
-   }
-   if (!contain_word_path(v, word, path, sizeof path, shown, sizeof shown) ||
-       !realpath(path, real) || stat(real, &st) != 0 || !S_ISREG(st.st_mode) || !contain_view_hides(v, real))
-    continue;
-   (void)WPE_FMT_SHOWN(contain_not_shown, "%s", shown);
-   return;
+ memset(contain_not_shown, 0, sizeof contain_not_shown);
+ memset(contain_not_shown_folder, 0, sizeof contain_not_shown_folder);
+ contain_not_shown_listable = 0;
+ memset(&rd, 0, sizeof rd);
+ rd.first = 1;
+ for (i = 0; argv && argv[i] && !contain_not_shown[0]; i++) {
+  if (rd.wants_line) {                      /* the argument after a shell's -c is a whole line, read afresh */
+   ContainCmdRead fresh;
+
+   memset(&fresh, 0, sizeof fresh);
+   fresh.first = 1;
+   contain_note_words(v, argv[i], &fresh);
+   break;
   }
+  contain_note_words(v, argv[i], &rd);
+  if (rd.stop && !rd.wants_line) break;
  }
 }
 

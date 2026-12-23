@@ -2388,8 +2388,11 @@ Changes
   ~/engine.py) ends at its start, because nothing of the home is shown to it
   unless you list the folder.  The line that says so now tells you which file
   the sandbox did not show, the exit status, and what to do: "could not run
-  python3: the sandbox does not show ~/engine.py (exit status 2). To let the
-  engine read it, add its folder to Host reads (Options > AI > Advanced)".  It
+  python3: the sandbox does not show ~/tools/engine.py (exit status 2). To let
+  the engine read it, add its folder /home/you/tools to Host reads (Options >
+  AI > Advanced)".  A script right in the home, or where your credentials are
+  kept, is told to move to a folder of its own first.  Only the program or
+  its script is named, and only for the exit statuses 2, 126 and 127.  It
   fits 40 columns with a long path, which gives way by its start.
 
 * With the network open, the address names are forwarded to is read only from a

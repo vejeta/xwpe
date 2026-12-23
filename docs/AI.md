@@ -1768,11 +1768,17 @@ project that leads out counts as outside) and judges where a path really lands:
   Nothing of your home is shown because a command names it: a script of your
   hosted command kept there (`python3 ~/engine.py`) is not found, and the line
   that says the engine could not run names the file, with the exit status and
-  what to do (`could not run python3: the sandbox does not show ~/engine.py
-  (exit status 2). To let the engine read it, add its folder to Host reads
-  (Options > AI > Advanced)`). A word that is the value of an option
-  (`--key ~/k.txt`) is never blamed; `~`, `$HOME` and a relative path are read
-  for that sentence only, never to show anything. A
+  what to do (`could not run python3: the sandbox does not show
+  ~/tools/engine.py (exit status 2). To let the engine read it, add its folder
+  /home/you/tools to Host reads (Options > AI > Advanced)`). A script right in
+  the home, or in a place your credentials are kept in, is not offered for
+  listing, since the listing would show the whole home or be refused: the line
+  says to move it to a folder of its own and list that. Only the program of the
+  line, and for an interpreter its script, are ever named, and only when the
+  engine ended with status 2, 126 or 127; an engine that ended with its own
+  error says only that (`exit status 3`), whatever files the line holds.
+  `~`, `$HOME` and a relative path are read for that sentence only, never to
+  show anything. A
   socket in a folder that is shown stays connectable (read-only does not stop
   a connection). Your runtime folder is never shown, nor a folder that holds
   it or lies in it, whatever the command line names. A folder is shown once,

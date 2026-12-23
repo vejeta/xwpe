@@ -23988,9 +23988,12 @@ static char g_host_end_fallback[HOST_END_FALLBACK_MAX];  /* what is said when th
 #define HOST_END_NAME_CELLS 30
 #define HOST_END_LEAD "[agent] could not run "
 #define HOST_END_NOT_SHOWN ": the sandbox does not show "
-#define HOST_END_WHAT_TO_DO ". To let the engine read it, add its folder to Host reads (Options > AI > Advanced)"
+#define HOST_END_ADD_FOLDER ". To let the engine read it, add its folder "
+#define HOST_END_ADD_FOLDER_END " to Host reads (Options > AI > Advanced)"
+#define HOST_END_MOVE_IT \
+  ". To let the engine read it, move it to a folder of its own and add that folder to Host reads (Options > AI > Advanced)"
 /* Room for the words after the file: the exit status of the engine and what to do. */
-#define HOST_END_AFTER_MAX 320
+#define HOST_END_AFTER_MAX 160
 #define HOST_END_STATUS_MAX 64
 
 /**
@@ -24008,6 +24011,16 @@ static void host_end_status(const char *why, char *out, size_t n)
 }
 
 /**
+ * host_end_names_file - Do the engine's words of ending say it did not find its program or script?
+ * @why: how the engine ended.  Only exit 2 (a script not found by an interpreter), 126 and 127 say so: any other
+ * status is the engine's own, and a file of the line is no reason for it.
+ */
+static int host_end_names_file(const char *why)
+{
+ return strstr(why, "exit status 2)") != NULL || strstr(why, "(exit 126)") != NULL || strstr(why, "(exit 127)") != NULL;
+}
+
+/**
  * host_end_line - The line that says the engine could not be run, and why.
  * @line/@n: receive it; @why: how the engine ended, in the words of its owner.
  *
@@ -24019,29 +24032,37 @@ static void host_end_status(const char *why, char *out, size_t n)
  */
 static void host_end_line(char *line, size_t n, const char *why)
 {
- const char *hidden = wpe_contain_not_shown();
+ const char *hidden = host_end_names_file(why) ? wpe_contain_not_shown() : "";
  char engine[WPE_FIT_SIZE(HOST_END_NAME_CELLS)], after[HOST_END_AFTER_MAX], status[HOST_END_STATUS_MAX];
- WpeFitPart parts[5];
+ char folder[WPE_PATH_SIZE];
+ WpeFitPart parts[7];
+ int listable, count = 0;
 
  (void)wpe_fit_path(engine, sizeof engine, host_engine_name(), HOST_END_NAME_CELLS, 1);
- parts[0] = (WpeFitPart){ HOST_END_LEAD, WPE_FIT_KEEP, 0 };
- parts[1] = (WpeFitPart){ engine, WPE_FIT_KEEP, 0 };
+ parts[count++] = (WpeFitPart){ HOST_END_LEAD, WPE_FIT_KEEP, 0 };
+ parts[count++] = (WpeFitPart){ engine, WPE_FIT_KEEP, 0 };
  if (hidden[0]) {
+  listable = wpe_contain_not_shown_folder(folder, sizeof folder);
   host_end_status(why, status, sizeof status);
+  parts[count++] = (WpeFitPart){ HOST_END_NOT_SHOWN, WPE_FIT_KEEP, 0 };
+  parts[count++] = (WpeFitPart){ hidden, WPE_FIT_END, 0 };
   if (status[0])
-   (void)WPE_FMT_SHOWN(after, " (%s)" HOST_END_WHAT_TO_DO, status);
+   (void)WPE_FMT_SHOWN(after, " (%s)", status);
   else
-   (void)WPE_FMT_SHOWN(after, "" HOST_END_WHAT_TO_DO);
-  parts[2] = (WpeFitPart){ HOST_END_NOT_SHOWN, WPE_FIT_KEEP, 0 };
-  parts[3] = (WpeFitPart){ hidden, WPE_FIT_END, 0 };
-  parts[4] = (WpeFitPart){ after, WPE_FIT_KEEP, 0 };
+   (void)WPE_FMT_SHOWN(after, "%s", "");
+  parts[count++] = (WpeFitPart){ after, WPE_FIT_KEEP, 0 };
+  if (listable) {                          /* the folder, whole where it fits, by its tail where it does not */
+   parts[count++] = (WpeFitPart){ HOST_END_ADD_FOLDER, WPE_FIT_KEEP, 0 };
+   parts[count++] = (WpeFitPart){ folder, WPE_FIT_END, 0 };
+   parts[count++] = (WpeFitPart){ HOST_END_ADD_FOLDER_END, WPE_FIT_KEEP, 0 };
+  } else {                                 /* the home, or a place the listing refuses: a folder of its own */
+   parts[count++] = (WpeFitPart){ HOST_END_MOVE_IT, WPE_FIT_KEEP, 0 };
+  }
  } else {
   (void)WPE_FMT_SHOWN(after, ": %.160s", why);
-  parts[2] = (WpeFitPart){ after, WPE_FIT_KEEP, 0 };
-  parts[3] = (WpeFitPart){ "", WPE_FIT_KEEP, 0 };
-  parts[4] = (WpeFitPart){ "", WPE_FIT_KEEP, 0 };
+  parts[count++] = (WpeFitPart){ after, WPE_FIT_KEEP, 0 };
  }
- (void)wpe_fit_line(line, n, HOST_END_CELLS, parts, 5);
+ (void)wpe_fit_line(line, n, HOST_END_CELLS, parts, count);
 }
 
 /**

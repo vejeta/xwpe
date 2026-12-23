@@ -226,6 +226,10 @@ const char *wpe_contain_web_word(void);
    of an option is not blamed).  ~, $HOME and a relative path are read for the sentence only, never for the view.
    The words of an engine that ended at its start name it. */
 const char *wpe_contain_not_shown(void);
+/* The folder of that file, whole, in @out; the return is 1 when adding it to AIHostRead would be taken (it is not the
+   home, not a place the credentials are kept in, not a place the gate refuses), 0 when the file must move to a folder
+   of its own first.  Only the program of the command line and, for an interpreter, its script are ever named. */
+int wpe_contain_not_shown_folder(char *out, size_t n);
 /* Will a command held as @p have the open network (what the system gives it counted: no pasta, no network)? */
 int wpe_contain_net_open(const WpeContainProfile *p);
 /* Can the editor run a command of its own with the network closed on this system?  0 where nothing holds the
