@@ -347,14 +347,17 @@ GDB_STOP_LINE = integration.GDB_GLOBAL_BREAK_LINE
 GDB_DIED_LINE = "gdb ended unexpectedly"    # how a killed gdb is said
 
 
-def _gdb_stop_held_then_box_opened(tmp_path):
+def _gdb_stop_held_then_box_opened(tmp_path, fault=None):
     """gdb stops the program at its breakpoint and the stand-in holds its
-    answer to `where`; the assistant's question box opens meanwhile.
+    answer to `where`; the assistant's question box opens meanwhile.  @fault
+    is the test fault (XWPE_TEST_FAULT) the editor runs with.
     Returns the session."""
     cmd = _command(tmp_path, 784)
     reply = "TOOL run_command %s@@TURN@@DONE ok" % cmd
     extra = _env(tmp_path, reply)
     extra.update(integration._gdb_stub_env("where"))
+    if fault is not None:
+        extra["XWPE_TEST_FAULT"] = fault
     w = WpeSession(str(tmp_path), integration.GDB_GLOBAL_PROG,
                    filename="p.c", wait=1.5, env_extra=extra)
     w.__enter__()

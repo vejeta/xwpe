@@ -3596,6 +3596,7 @@ EXTRA_DIST = \
   tests/test_screen_owner_boxes.py \
   tests/test_screen_owner_callbacks.py \
   tests/test_screen_owner_modal.py \
+  tests/test_screen_owner_refused.py \
   tests/test_selection_mode.py \
   tests/test_short_commands.py \
   tests/test_show_definition.py \

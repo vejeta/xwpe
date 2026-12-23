@@ -3190,7 +3190,14 @@ static void e_d_run_hold_stop(void)
  wpe_fd_del(e_d_run.ops->answer_fd());
  e_d_run.stop_held = 1;
  e_d_run_stop_serial = e_d_session_serial;
- e_d_paint_stop(e_d_run_deliver_held_stop, NULL, E_D_STOP_WHAT);
+ if (e_d_paint_stop(e_d_run_deliver_held_stop, NULL, E_D_STOP_WHAT)
+     != WPE_PAINT_REFUSED)
+  return;
+ /* Too many paints wait: the stop is not drawn.  The program has stopped,
+    so the debugger's keys are given back (they would say that it runs for
+    ever) and the keys kept for it are dropped, as for a stop given up on. */
+ e_d_run_unwatch();
+ e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
 }
 
 /**
