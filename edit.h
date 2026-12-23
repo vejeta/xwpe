@@ -615,11 +615,6 @@ int e_blck_move(FENSTER *f);
 #define E_BLOCK_MOVED        0    /* the block landed */
 #define E_BLOCK_NOT_MOVED  (-1)   /* nothing to move, or refused where it was dropped */
 #define E_BLOCK_NOMEM      (-2)   /* refused for want of memory: nothing changed */
-int e_move_block_covered(int x, int y, BUFFER *bv, BUFFER *bz, FENSTER *f, int kind,
-                         Undo **rec);
-int e_block_move_marked(FENSTER *f);
-int e_block_delete_marked(FENSTER *f);
-void e_block_record_keep(Undo *rec, BUFFER *b, int x, int y);
 int e_blck_copy(FENSTER *f);
 /* the modes of Change Case (Ctrl-K D), in the order its dialog lists them */
 #define E_CASE_DOWN   0   /* every character down */

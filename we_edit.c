@@ -7089,136 +7089,6 @@ static void e_rudo_replace_back(BUFFER *b, SCHIRM *s, Undo *rec)
 }
 
 /**
- * e_rudo_block_refusal - What Undo makes of a block delete whose lines
- * could not come back: the record keeps them for the next try either way.
- * @r: what the move returned; @rec: the record.
- * Return: E_BUFFER_NOMEM for want of memory (Undo says so), or
- * E_BUFFER_RANGE when the block could not land there (written to the
- * trace; nothing to say about memory).
- */
-static int e_rudo_block_refusal(int r, Undo *rec)
-{
- if (r == E_BLOCK_NOMEM)
-  return(E_BUFFER_NOMEM);
- wpe_buffer_trace("buffer replay %c not moved", rec->type);
- return(E_BUFFER_RANGE);
-}
-
-/**
- * e_rudo_block_back - Undo a block delete: the lines come back from the
- * record's shell, and the block is marked as it was.
- *
- * When memory runs out the lines stay in the shell and the record stays on
- * its list, so the next Ctrl-U can still bring them back.
- * Return: E_BUFFER_OK, or E_BUFFER_NOMEM with the text and the marks as
- * they were.
- */
-static int e_rudo_block_back(BUFFER *b, SCHIRM *s, Undo *rec)
-{
- BUFFER *bn = rec->u.pt;
- WpeReplayView before;
- Undo *way_back = NULL;
- int r;
-
- if (rec->nbrk > 0 && e_buffer_breakpoint_room(b, rec->nbrk) != E_BUFFER_OK)
-  return(E_BUFFER_NOMEM);     /* a breakpoint set since may have used the room kept for it */
- e_buffer_view_keep(b, &before);
- e_buffer_block_lend(b, bn);
- r = e_move_block_covered(rec->b.x, rec->b.y, bn, b, b->f, 'c', &way_back);
- if (r != E_BLOCK_MOVED)
- {
-  e_buffer_view_back(b, &before);
-  return(e_rudo_block_refusal(r, rec));
- }
- e_buffer_shell_free(bn);
- rec->u.pt = NULL;
- e_block_record_keep(way_back, b, rec->b.x, rec->b.y);
- if (rec->nbrk > 0)      /* the line whose rest went on a wrapped row has its breakpoint back */
-  e_buffer_breakpoint_put(b, rec->b.y + rec->brk[0]);
- return(E_BUFFER_OK);
-}
-
-/**
- * e_rudo_view_keep - Remember the cursor and the block before a block
- * replay sets the record's.
- */
-static WpeReplayView e_rudo_view_keep(BUFFER *b, SCHIRM *s)
-{
- WpeReplayView v;
-
- e_buffer_view_keep(b, &v);
- return(v);
-}
-
-/**
- * e_rudo_view_back - A refused block replay changed nothing: the cursor
- * and the block are put back as the user had them.
- */
-static void e_rudo_view_back(BUFFER *b, SCHIRM *s, const WpeReplayView *v)
-{
- e_buffer_view_back(b, v);
-}
-
-/**
- * e_rudo_block_replayed - What a copy or move replay tells Undo, from what
- * the block operation returned.
- * @r: E_BLOCK_*; @rec: the record; @v: the view before the replay.
- *
- * Refused for want of memory, the record stays for the next try and the
- * view is as it was.  A block that did not move for its own reasons is
- * written to the trace and the record is done, as it always was.
- */
-static int e_rudo_block_replayed(int r, BUFFER *b, SCHIRM *s, Undo *rec,
-                                 const WpeReplayView *v)
-{
- if (r == E_BLOCK_NOMEM)
- {
-  e_rudo_view_back(b, s, v);
-  return(E_BUFFER_NOMEM);
- }
- if (r != E_BLOCK_MOVED)
-  wpe_buffer_trace("buffer replay %c not moved", rec->type);
- return(E_BUFFER_OK);
-}
-
-/**
- * e_rudo_block_copy_back - Undo a block copy: the copied block, marked as
- * the record saw it, is deleted again (which records the way back).
- * Return: E_BUFFER_OK, or E_BUFFER_NOMEM with the text, the block and the
- * record as they were.
- */
-static int e_rudo_block_copy_back(BUFFER *b, SCHIRM *s, Undo *rec)
-{
- WpeReplayView v = e_rudo_view_keep(b, s);
-
- e_buffer_cursor_set(b, rec->a.y, rec->a.x);
- e_buffer_block_set(b, &rec->a, &rec->e);
- return(e_rudo_block_replayed(e_block_delete_marked(b->f), b, s, rec, &v));
-}
-
-/**
- * e_rudo_block_move_again - Undo or redo a block move: the block, marked as
- * the record saw it, moves back to where the record's cursor is.
- * Return: as e_rudo_block_copy_back.
- */
-static int e_rudo_block_move_again(BUFFER *b, SCHIRM *s, Undo *rec)
-{
- WpeReplayView v = e_rudo_view_keep(b, s);
-
- int moved, r;
-
- if (rec->nbrk > 0 && e_buffer_breakpoint_room(b, rec->nbrk) != E_BUFFER_OK)
-  return(E_BUFFER_NOMEM);     /* a breakpoint set since may have used the room kept for it */
- e_buffer_cursor_set(b, rec->b.y, rec->b.x);
- e_buffer_block_set(b, &rec->a, &rec->e);
- moved = e_block_move_marked(b->f);
- r = e_rudo_block_replayed(moved, b, s, rec, &v);
- if (moved == E_BLOCK_MOVED && rec->nbrk > 0)
-  e_buffer_breakpoint_put(b, rec->brk[0]);   /* the line whose rest went on a wrapped row */
- return(r);
-}
-
-/**
  * e_overwrite_back - Undo or Redo one character typed over another.
  * @b: the buffer; @rec: the 'p' record, which keeps the character to write.
  *
@@ -7232,28 +7102,17 @@ static void e_overwrite_back(BUFFER *b, const Undo *rec)
 }
 
 /**
- * wpe_buffer_replay_kind - Replay a block record for Undo or Redo; its
- * inverse goes to the other list through the block operation's own record.
- * @b: the buffer; @s: its screen; @rec: the record ('c' 'v' 'd').
- *
- * The block kinds run uncovered: their operations take their own covers and
- * push their record after them, so Redo finds it.  The character kinds are
- * replayed on a shell instead (wpe_buffer_replay_on_shell), so the step
- * they belong to is made whole or not at all.
- * Return: E_BUFFER_OK, or E_BUFFER_NOMEM when a block operation was refused
- * for want of memory (the text is as it was and the record stays for the
- * next try); E_BUFFER_RANGE when a deleted block could not land (its record
- * keeps the lines).
+ * wpe_buffer_replay_kind - Replay a record of a kind of its own: none is
+ * made any more.  Block commands keep the rows they replaced in the
+ * records every key makes, so Ctrl-U and Ctrl-R of them are replayed by the
+ * buffer owner like those of every other key.
+ * @b: the buffer; @s: its screen; @rec: the record.
+ * Return: E_BUFFER_RANGE, the record is refused.
  */
 int wpe_buffer_replay_kind(BUFFER *b, SCHIRM *s, Undo *rec)
 {
- if (rec->type == 'c')
-  return(e_rudo_block_copy_back(b, s, rec));
- else if (rec->type == 'v')
-  return(e_rudo_block_move_again(b, s, rec));
- else if (rec->type == 'd')
-  return(e_rudo_block_back(b, s, rec));
- return(E_BUFFER_OK);
+ wpe_buffer_trace("buffer replay of a record of kind %c refused", rec->type);
+ return(E_BUFFER_RANGE);
 }
 
 /**

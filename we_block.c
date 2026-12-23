@@ -62,7 +62,6 @@ typedef struct
  int n;                 /* a block inside one line: its width */
  int wrapped;           /* the lines the shifted line became */
  Undo *rec;             /* the undo record taken with the operation, or NULL */
- int left_row;          /* a move: the row the block's old start stands on now */
  int end_row;           /* the row the line holding the block's end starts on ... */
  int end_after;         /* ... as of this many splices */
  int step;              /* how its splices count for Ctrl-U: E_BUFFER_STEP_COVERED, the
@@ -73,11 +72,6 @@ typedef struct
  int sel_y, sel_x;      /* the end of the selection the copy replaces */
 } WpeBlockOp;
 
-/* A move whose old place is not given (a shift keeps its own rule). */
-#define E_BLK_NO_ROW (-1)
-
-static int e_blk_move_covered(int x, int y, BUFFER *bv, BUFFER *bz, FENSTER *f, int kind,
-                              Undo **rec, int *left_row);
 static void e_blk_end_at_line_front(WpeBlockOp *op);
 
 static int e_copy_block_covered(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f, int kind,
@@ -133,27 +127,6 @@ static void e_blk_cover_end(BUFFER *bv, BUFFER *bz)
 }
 
 /**
- * e_block_record_keep - Keep the record of a block copy ('c') or move ('v')
- * for Ctrl-U.
- * @rec: the record the operation reserved before it moved anything; @b:
- * the buffer; @x, @y: the cursor the record replays from.
- *
- * The record keeps the block as the window marks it now, so Undo finds the
- * copied or moved lines where they landed.  It was taken with the rest of
- * the operation's memory, so an operation that is made can always be
- * undone.
- */
-void e_block_record_keep(Undo *rec, BUFFER *b, int x, int y)
-{
- if (rec == NULL)
-  return;
- e_buffer_record_at(rec, y, x);
- rec->a = e_window_screen(b->f)->mark_begin;
- rec->e = e_window_screen(b->f)->mark_end;
- e_buffer_record_push(b, rec);
-}
-
-/**
  * e_blk_text_window - The window a block command acts on, if it holds text.
  * @f: the window the command came from; @action: the command's own name, as
  * the key reference and the menus print it, or NULL for the generic word.
@@ -174,136 +147,6 @@ void e_block_record_keep(Undo *rec, BUFFER *b, int x, int y)
 static FENSTER *e_blk_text_window(FENSTER *f, const char *action)
 {
  return(e_action_text_window(f, action));
-}
-
-/**
- * e_blk_shell_new - The private buffer a block delete moves its lines into.
- * @b: the buffer the block leaves.
- *
- * The shell keeps breakpoint rows of its own, so the breakpoints of the
- * deleted lines wait in it until Undo brings the lines back; it has no file
- * name, so no debugger is ever told of it, and every splice into it runs
- * covered, so it records nothing.  It is as wide as @b, not as Max. Columns
- * is now: Undo gives its lines back to @b, and a line narrower than @b's
- * width would overflow at the first character typed into it.
- * Return: the shell, or NULL when memory ran out.
- */
-static BUFFER *e_blk_shell_new(BUFFER *b)
-{
- BUFFER *bn = e_buffer_shell_new(b, b->mx.x);
-
- if (bn == NULL)
-  return(NULL);
- e_line_make_hard_empty(bn, 0);
- return(bn);
-}
-
-/**
- * e_blk_delete_into_shell_now - Delete the marked block of window @f by moving
- * its lines into a shell its undo record keeps.
- *
- * One Ctrl-U moves the lines back, with their breakpoints, and marks them
- * as the block again.  The record and the shell are taken before anything
- * moves, so a delete that could not be undone is not made.
- * @rewrap: 1 for the user's own delete: what is left of a wrapped line is
- * wrapped again.  The Undo of a block copy deletes the copy the same way and
- * keeps the rows it is to give back as they are.
- * Return: E_BLOCK_MOVED, E_BLOCK_NOT_MOVED, or E_BLOCK_NOMEM with the text
- * as it was.
- */
-static int e_blk_tail_goes_on_row(BUFFER *b, SCHIRM *s);
-static int e_blk_take_tail_breakpoint(BUFFER *b, Undo *rec, int row);
-
-static int e_blk_delete_into_shell_now(FENSTER *f, int rewrap)
-{
- BUFFER *b = e_window_text(f);
- BUFFER *bn;
- Undo *rec = e_buffer_record_new('d');
- int r, goes_on;
-
- if (rec == NULL)
-  return(E_BLOCK_NOMEM);
- if ((bn = e_blk_shell_new(b)) == NULL)
- {
-  e_buffer_record_free(rec);
-  return(E_BLOCK_NOMEM);
- }
- rec->b = e_window_screen(f)->mark_begin;
- rec->u.pt = bn;
- goes_on = e_blk_tail_goes_on_row(b, e_window_screen(f));
- if (goes_on >= 0 && e_blk_take_tail_breakpoint(b, rec, goes_on) != E_BLOCK_MOVED)
- {
-  e_buffer_record_free(rec);       /* the record holds the shell and frees it */
-  return(E_BLOCK_NOMEM);
- }
- r = e_move_block_covered(0, 0, b, bn, f, rewrap ? E_BLK_KIND_REWRAP : 0, NULL);
- if (r != E_BLOCK_MOVED)
- {
-  if (rec->nbrk > 0)
-   e_buffer_breakpoint_put(b, rec->b.y + rec->brk[0]);
-  e_buffer_record_free(rec);
-  return(r);
- }
- e_buffer_record_push(b, rec);
- return(E_BLOCK_MOVED);
-}
-
-/**
- * e_blk_tail_goes_on_row - Which row of a block delete holds a line whose
- * rest will go on a wrapped line's row?
- * @b, @s: the buffer and its screen, the block marked.
- *
- * A block that starts at the first column of a row that goes on the row
- * above, and ends inside a later row, leaves the rest of that later row
- * behind the rows above it: it is a line no more, and a breakpoint on it
- * would stand on a row that goes on.
- * Return: the row, or -1 when the delete leaves no such row.
- */
-static int e_blk_tail_goes_on_row(BUFFER *b, SCHIRM *s)
-{
- POINT kb = s->mark_begin, ke = s->mark_end;
-
- if (kb.x != 0 || kb.y <= 0 || ke.y <= kb.y || ke.y >= b->mxlines ||
-     ke.x >= wpe_row_len(b, ke.y) ||
-     wpe_row_byte(b, kb.y - 1, wpe_row_len(b, kb.y - 1)) != '\0')
-  return(-1);
- return(ke.y);
-}
-
-/**
- * e_blk_take_tail_breakpoint - Take the breakpoint of row @row off the
- * margin before the delete moves anything, and keep it in the record @rec,
- * so Ctrl-U gives it back on its line.  Room for it is taken first: a
- * delete that could not be undone is not made.
- * Return: E_BLOCK_MOVED (done, or no breakpoint there) or E_BLOCK_NOMEM.
- */
-static int e_blk_take_tail_breakpoint(BUFFER *b, Undo *rec, int row)
-{
- int taken;
-
- if (e_buffer_record_brk_room(rec, 1) != E_BUFFER_OK)
-  return(E_BLOCK_NOMEM);
- taken = e_buffer_breakpoint_take(b, row);
- if (taken < 0)
-  return(E_BLOCK_NOMEM);
- if (taken)
-  rec->brk[rec->nbrk++] = row - rec->b.y;
- return(E_BLOCK_MOVED);
-}
-
-/**
- * e_blk_delete_into_shell - A block delete, as one action a test can starve
- * of memory: its record, its shell and its move all count.
- * Return: as e_blk_delete_into_shell_now.
- */
-static int e_blk_delete_into_shell(FENSTER *f, int rewrap)
-{
- int r, fault;
-
- fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_MOVE);
- r = e_blk_delete_into_shell_now(f, rewrap);
- e_buffer_test_fault_leave(fault);
- return(r);
 }
 
 /**
@@ -390,28 +233,18 @@ static int e_blk_delete_in_line(BUFFER *b, SCHIRM *s)
 }
 
 /**
- * e_block_delete_marked - Delete the block window @f marks.
+ * e_blk_delete_marked - Delete the block window @f marks.
  *
- * Block > Delete, Edit > Cut, and the Undo of a block copy all delete this
- * way.  A block over several lines goes into its undo record whole, or,
- * when memory runs out, stays where it was with the window as it was.
+ * Block > Delete and Edit > Cut delete this way.  A block over several
+ * lines is one step of rows records, made whole or, when memory runs out,
+ * not at all with the window as it was.  What is left of a wrapped line is
+ * wrapped again.
  * Return: E_BLOCK_MOVED, E_BLOCK_NOT_MOVED (no block) or E_BLOCK_NOMEM;
  * it says nothing itself.
  */
-static int e_blk_delete_marked(FENSTER *f, int rewrap);
 static int e_blk_delete_as_rows(FENSTER *f, int rewrap);
 
-int e_block_delete_marked(FENSTER *f)
-{
- return(e_blk_delete_marked(f, 0));
-}
-
-/**
- * e_blk_delete_marked - e_block_delete_marked, with @rewrap 1 for the user's
- * own delete (Block > Delete, Cut): what is left of a wrapped line is wrapped
- * again.  The Undo of a block copy passes 0.
- */
-static int e_blk_delete_marked(FENSTER *f, int rewrap)
+static int e_blk_delete_marked(FENSTER *f)
 {
  BUFFER *b = e_window_text(f);
  SCHIRM *s = e_window_screen(f);
@@ -422,10 +255,8 @@ static int e_blk_delete_marked(FENSTER *f, int rewrap)
  in_line = (s->mark_begin.y == s->mark_end.y);
  if (in_line)
   r = e_blk_delete_in_line(b, s);
- else if (rewrap)
-  r = e_blk_delete_as_rows(f, rewrap);   /* the user's delete keeps its rows like every key */
  else
-  r = e_blk_delete_into_shell(f, rewrap);
+  r = e_blk_delete_as_rows(f, 1);
  if (r == E_BLOCK_MOVED && !in_line)
   f->save = b->cn->maxchg + 1;
  sc_txt_1(f);
@@ -440,7 +271,7 @@ int e_blck_del(FENSTER *f)
  f = e_edit_window(f, wpe_action_name(WPE_ACT_BLOCK_DELETE));
  if (f == NULL || e_blk_refuse_unmarked(f))
   return(0);
- if (e_blk_delete_marked(f, 1) == E_BLOCK_NOMEM)
+ if (e_blk_delete_marked(f) == E_BLOCK_NOMEM)
   wpe_buffer_say_nomem(e_window_text(f), "the block deletion");
  return(0);
 }
@@ -790,86 +621,6 @@ int e_edt_einf(FENSTER *f)
  sc_txt_2(f);
  f->save = b->cn->maxchg + 1;
  return(0);
-}
-
-/**
- * e_blk_move_undo_point - Where the Undo of a block move puts the cursor to
- * move the block back: the block's old start, seen from where it lands.
- * @b, @s: the buffer and the window's screen before the move.
- */
-static POINT e_blk_move_undo_point(BUFFER *b, SCHIRM *s)
-{
- POINT ka;
-
- ka.x = s->mark_begin.x;
- if (b->b.y > s->mark_begin.y)
- {
-  ka.y = s->mark_begin.y;
-  return(ka);
- }
- ka.y = s->mark_end.y;
- if (b->b.y != s->mark_begin.y || b->b.x >= s->mark_begin.x)
-  return(ka);
- if (s->mark_begin.y == s->mark_end.y)
-  ka.x = s->mark_end.x;          /* inside one line: back to where it ended */
- else
-  ka.x = s->mark_end.x + s->mark_begin.x - b->b.x;
- return(ka);
-}
-
-/**
- * e_block_move_marked - Move the block window @f marks to its cursor.
- *
- * Block > Move and the Undo and Redo of a move all move this way.  The move
- * and its undo record are taken whole, or, when memory runs out, not at
- * all: the text, the block, the breakpoints and Undo are as they were.
- * Return: E_BLOCK_MOVED, E_BLOCK_NOT_MOVED or E_BLOCK_NOMEM; it says
- * nothing itself.
- */
-int e_block_move_marked(FENSTER *f)
-{
- BUFFER *b = e_window_text(f);
- POINT ka = e_blk_move_undo_point(b, e_window_screen(f));
- Undo *rec = NULL;
- int r, left_row, tail_row = e_blk_tail_goes_on_row(b, e_window_screen(f));
- int *slot = NULL, took = 0;
-
- if (tail_row >= 0)
- {
-  /* the rest of the block's last line goes on the wrapped rows above the
-     block: its breakpoint leaves the margin, kept for Ctrl-U in a slot taken
-     before anything moves */
-  if ((slot = malloc(sizeof(int))) == NULL)
-   return(E_BLOCK_NOMEM);
-  took = e_buffer_breakpoint_take(b, tail_row);
-  if (took <= 0)
-  {
-   free(slot);
-   slot = NULL;
-   if (took < 0)
-    return(E_BLOCK_NOMEM);
-   took = 0;
-  }
- }
- r = e_blk_move_covered(b->b.x, b->b.y, b, b, f, 'v', &rec, &left_row);
- if (r != E_BLOCK_MOVED || rec == NULL)
- {
-  if (took)
-   e_buffer_breakpoint_put(b, tail_row);
-  free(slot);
-  return(r);
- }
- if (took)
- {
-  slot[0] = tail_row;            /* the row as the text stands before the move: Ctrl-U brings it back */
-  rec->brk = slot;
-  rec->nbrk = 1;
- }
- if (left_row != E_BLK_NO_ROW)
-  ka.y = left_row;               /* rows the move added or wrapped above it count */
- e_block_record_keep(rec, b, ka.x, ka.y);
- f->save = b->cn->maxchg + 1;
- return(E_BLOCK_MOVED);
 }
 
 /*   move block within window */
@@ -1874,96 +1625,17 @@ static void e_blk_give_record(const WpeBlockOp *op, int r, Undo **rec)
 }
 
 /**
- * e_blk_note_left_row - Remember the row the block's old start stands on
- * once every splice of the move has committed, for the move's Undo.
- *
- * Lines the move added or a line it made wrap above the old place push it
- * down; counting them is what lets Ctrl-U put the block back where it was.
- * The two shifts keep their own rule (E_BLK_NO_ROW).
- */
-static void e_blk_note_left_row(WpeBlockOp *op)
-{
- op->left_row = E_BLK_NO_ROW;
- if (op->shape == E_BLK_SHAPE_SHIFT_LEFT || op->shape == E_BLK_SHAPE_SHIFT_RIGHT)
-  return;
- op->left_row = e_blk_row_now(op, op->bv, op->k.kay);
-}
-
-/**
- * e_blk_give_left_row - Hand the caller the row of the move's old place.
- * @r: what the move returned; @left_row: where the caller wants it, or NULL.
- */
-static void e_blk_give_left_row(const WpeBlockOp *op, int r, int *left_row)
-{
- if (left_row == NULL)
-  return;
- *left_row = E_BLK_NO_ROW;
- if (r == E_BLOCK_MOVED)
-  *left_row = op->left_row;
-}
-
-/**
  * e_blk_show_moved - Show a move that was made: the block marked where it
  * landed, the colours of both buffers recomputed, the window drawn.
  */
 static void e_blk_show_moved(WpeBlockOp *op, FENSTER *f)
 {
- e_blk_note_left_row(op);
  e_blk_mark_moved(op);
  f->save = f->ed->maxchg + 1;
  sc_txt_1(op->bv->f);
  sc_txt_1(op->bz->f);
  e_cursor(f, 1);
  e_schirm(f, 1);
-}
-
-/**
- * e_move_block_covered - Move the block the user's window marks from @bv
- * to (@x, @y) of @bz, as one action for Undo.
- * @f: the window the user works in (its marks are the block); @kind: the
- * undo record to take with the move ('v' for Block Move, 'c' for the way
- * back of a block delete), or 0; @rec: receives that record when the move
- * was made, for the caller to fill and push (NULL with @kind 0).
- *
- * Block Move (Ctrl-K V), a block delete into its undo record and that
- * record's Undo all move lines this way.  The steps are left out of Undo on
- * both buffers; the one record replays the whole move, so one Ctrl-U takes
- * it back and the breakpoints return with their lines.  Every splice and
- * the record are prepared before anything moves: a move refused for want
- * of memory leaves both buffers, their marks, breakpoints and Undo exactly
- * as they were.  Nothing is said here; the caller names the action.
- * Return: E_BLOCK_MOVED, E_BLOCK_NOT_MOVED (nothing to move, the window is
- * closed to changes, the cursor is inside the block) or E_BLOCK_NOMEM.
- */
-int e_move_block_covered(int x, int y, BUFFER *bv, BUFFER *bz, FENSTER *f, int kind,
-                         Undo **rec)
-{
- return(e_blk_move_covered(x, y, bv, bz, f, kind, rec, NULL));
-}
-
-/**
- * e_blk_move_covered - e_move_block_covered, also saying where the block's
- * old start stands once it has moved.
- * @left_row: receives that row, or E_BLK_NO_ROW (a shift, or no move);
- * NULL when not wanted.
- * Return: as e_move_block_covered.
- */
-static int e_blk_move_covered(int x, int y, BUFFER *bv, BUFFER *bz, FENSTER *f, int kind,
-                              Undo **rec, int *left_row)
-{
- WpeBlockOp op;
- int r, fault;
-
- e_blk_cover_begin(bv, bz);
- fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_MOVE);
- r = e_blk_op_make(&op, e_move_block_prepare(&op, x, y, bv, bz, f, kind));
- if (r == E_BLOCK_MOVED)
-  e_blk_show_moved(&op, f);
- e_buffer_test_fault_leave(fault);
- e_blk_cover_end(bv, bz);
- e_blk_give_record(&op, r, rec);
- e_blk_give_left_row(&op, r, left_row);
- return(r);
 }
 
 /**
@@ -2235,21 +1907,13 @@ static int e_copy_block_covered(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f
  */
 static int e_copy_block_as_rows(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f, int paste)
 {
- SCHIRM *sd = e_window_screen(bd->f);
- POINT cursor = bd->b, begin = sd->mark_begin, end = sd->mark_end, there;
+ POINT there;
  WpeBlockOp op;
  int r, fault, prepared;
 
  fault = e_buffer_test_fault_enter(e_blk_copy_fault_point(bd));
  prepared = e_copy_block_prepare(&op, x, y, bs, bd, E_BLK_KIND_ROWS);
- if (prepared == E_BLOCK_MOVED)
- {
-  /* Ctrl-U leaves the cursor, and nothing marked, where the copy began: the
-     step takes the block and the cursor it begins with */
-  there = e_set_pnt(op.x, op.y);
-  e_buffer_cursor_set(bd, there.y, there.x);
-  e_buffer_block_set(bd, &there, &there);
- }
+ there = e_set_pnt(op.x, op.y);
  e_buffer_step_begin(bd);
  r = e_blk_op_make(&op, prepared);
  if (r == E_BLOCK_MOVED)
@@ -2257,13 +1921,9 @@ static int e_copy_block_as_rows(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f
   e_blk_mark_copied(&op);
   if (paste)
    e_selection_end(f);      /* Selection mode: the pasted text is not selected, nor after Redo */
-  /* Ctrl-U ends where the copy began, nothing marked; Ctrl-R behind the copy, with it marked */
+  /* Ctrl-U ends where the copy began with the block the user had (it brings back no
+     text); Ctrl-R behind the copy, with it marked */
   e_buffer_cursor_view_keep(bd, e_buffer_step_pieces(bd), &there, &bd->b);
- }
- else if (prepared == E_BLOCK_MOVED)
- {
-  e_buffer_cursor_set(bd, cursor.y, cursor.x);
-  e_buffer_block_set(bd, &begin, &end);
  }
  e_buffer_test_fault_leave(fault);
  e_buffer_step_end(bd);

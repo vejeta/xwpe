@@ -667,10 +667,10 @@ that line's breakpoint moves too when the block is dropped at the start of
 a line), and Undo and Redo of a block delete bring the breakpoints of its
 lines back and take them away again.  A copy carries no breakpoint.  As in
 the original, a breakpoint on a line whose text is merged into another
-line goes, and Undo does not bring that one back: the last line of a
-block that ends inside a line, when the block is deleted or moved, and
-the first line of a block that starts at column 0, when it is dropped
-inside a line.
+line goes while they are one, and @kbd{Ctrl-U} brings it back with the
+line: the last line of a block that ends inside a line, when the block
+is deleted or moved, and the first line of a block that starts at
+column 0, when it is dropped inside a line.
 
 @item Undo of a block moved inside its own line
 The original's @kbd{Ctrl-U} of a block moved to an earlier place on the same

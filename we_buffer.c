@@ -2790,8 +2790,6 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
  {
   /* the rows this record leaves: a replay finds out whether they are still
      there, so it never puts its old rows over other text */
-  /* the rows this record leaves: a replay finds out whether they are still
-     there, so it never puts its old rows over other text */
   m->rec->rows_now = buffer_sum_rows(&b->bf[y], n_ins);
   m->rec->flags |= E_UNDO_SUMMED;
   buffer_record_link(b, m->rec);

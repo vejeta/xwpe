@@ -28,7 +28,7 @@ KINDS = {"type": ("type", b"x"), "type blank": ("type", b" "), "wide": ("type", 
          "block delete": ("block_delete", None), "cut": ("edit_cut", None), "paste": ("edit_paste", None),
          "block copy": ("block_copy", None), "block move": ("block_move", None)}
 # the kinds whose Undo marks the block the user had again, and whose Redo leaves the block the step left
-BLOCK_BACK = ("block delete", "cut", "block move")
+BLOCK_BACK = ("block delete", "cut", "block move", "block copy", "paste")
 NEEDS_BLOCK = ("block indent", "block delete", "cut", "paste", "block copy", "block move")
 SEEDS = int(os.environ.get("EM_PLACES_SEEDS", "6"))
 FIRST = int(os.environ.get("EM_PLACES_FIRST", "0"))

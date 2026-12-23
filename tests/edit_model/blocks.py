@@ -106,9 +106,9 @@ _r("block_save_count", model.SOURCE_CODE, "we_block.c:272, 583, 608, 659",
    "count to Max. Changes + 1.", (model.F_SAVE,))
 _r("block_one_step", model.SOURCE_DESIGN, model.DESIGN_ONE_STEP,
    "A block copy, move, delete or paste is one Ctrl-U.", (model.F_STEPS,))
-_r("block_undo_marks", model.SOURCE_CODE, "probe of the copy and paste Undo, 2026-11-12",
-   "Undo of a copy or a paste leaves both marks at the start of the text it "
-   "took away.", (model.F_MARKS,))
+_r("block_undo_marks", model.SOURCE_MANUAL, EDITOR + ":163-169",
+   "Undo of a copy or a paste brings back no run of text, so the block is "
+   "the one the user had before the action.", (model.F_MARKS,))
 _r("block_move_breakpoints", model.SOURCE_CHAPTER, COMPAT + ":149-158",
    "A move carries the breakpoints of its lines; the model does not follow "
    "them and takes the editor's rows.", (model.F_BREAKPOINTS,))
@@ -552,15 +552,14 @@ def _paste(st, action):
                                  before.rows[sel[0][0]:sel[1][0] + 1])
     else:
         _commit(st, before, action, undo_marks=None)
-        _undo_marks_at_start(st, p)
+        _undo_marks_before(st, before)
 
 
-def _undo_marks_at_start(st, offset):
-    """Undo of a copy or a paste leaves both marks at the start of the text
-    that went (the editor's own probe, 2026-11-12)."""
+def _undo_marks_before(st, before):
+    """Undo of a copy or a paste brings back no run of text: the block is the
+    one the user had before the action (editor chapter)."""
     if st.undo:
-        pt = _offset_point(st, offset, POINT_AT_START)
-        st.undo[-1].undo_marks = (pt, pt)
+        st.undo[-1].undo_marks = (before.mb, before.me)
         st.fired.append("block_undo_marks")
 
 
@@ -598,7 +597,7 @@ def _block_copy(st, action):
     st.save = st.options.maxchg + 1
     st.fired.append("block_save_count")
     _commit(st, before, action)
-    _undo_marks_at_start(st, p)
+    _undo_marks_before(st, before)
 
 
 def _cursor_inside(st):
