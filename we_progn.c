@@ -368,7 +368,8 @@ void e_pr_c_line(int y, FENSTER *f)
  j0 = j;
 #endif
  if ((i == wpe_row_len(b, y)) && (f->ed->edopt & ED_SHOW_ENDMARKS) &&
-   (DTMD_ISMARKABLE(f->dtmd)) && (j < NUM_COLS_ON_SCREEN + s->c.x - 1))
+   (DTMD_ISMARKABLE(f->dtmd)) && (j < NUM_COLS_ON_SCREEN + s->c.x - 1) &&
+   !wpe_row_ends_before_edge(b, y, s->c.x, f->ed->tabn))
  {
   if ((y < s->mark_end.y && ( y > s->mark_begin.y ||
     (y == s->mark_begin.y && i >= s->mark_begin.x) ) ) ||

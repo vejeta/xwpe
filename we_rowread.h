@@ -411,4 +411,28 @@ static inline int wpe_row_edge(const BUFFER *b, int y, int edge, int tabn,
  return i;
 }
 
+/**
+ * wpe_row_ends_before_edge - Does row @y end to the left of the window's first cell?
+ * @edge: the cells scrolled off the window's left side; @tabn: the columns a tab stop is apart.
+ *
+ * What the user gets: a window scrolled to the right shows nothing of a short row, and so not the sign that marks
+ * its end either: that sign stands where the row ends, off the screen, and not at the window's left edge.  A row
+ * that ends exactly at the edge is not before it, and keeps its sign in the first cell.
+ * Return: 1 when the row's cells all lie left of the edge, else 0.
+ */
+static inline int wpe_row_ends_before_edge(const BUFFER *b, int y, int edge, int tabn)
+{
+ WpeRowUnit u;
+ int len = wpe_row_len(b, y);
+ int i = 0, at = 0;
+
+ while (i < len && at < edge)
+ {
+  wpe_row_unit_at(b, y, i, at, tabn, &u);
+  i += u.bytes;
+  at += u.cells;
+ }
+ return at < edge;
+}
+
 #endif /* WE_ROWREAD_H */

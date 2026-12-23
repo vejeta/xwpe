@@ -742,6 +742,25 @@ def test_top_of_file_on_the_first_row_goes_to_the_first_column_in_both_styles(tm
 
 
 # @scenario SC-edit-model-26
+def test_a_window_scrolled_right_shows_no_end_sign_for_a_row_that_ends_left_of_it(tmp_path):
+    """Options > Show Endmark: the sign stands where the row ends.  A window scrolled to the right shows nothing of
+    a short row, and so no sign: it is not drawn in the window's first cell.  A row that ends exactly at the
+    window's edge keeps its sign in that cell.  Keys: End on a row of 100 characters, under rows of 2 and 60."""
+    from edit_model import covering, render
+    from edit_model.oracle import DOWN
+    row = next(r for r in covering.load() if r.lv["endmark"] == "on" and r.lv["keys"] == "old"
+               and r.lv["window"] == "file" and r.lv["tabn"] == "8")
+    rc = "[General]\nOptions2 : %d\n" % row.options2()
+    text = "ab\n" + "x" * 60 + "\n" + "y" * 100 + "\nz\n"
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc=rc) as s:
+        s.send([DOWN, DOWN])
+        w = s.send([END]).win
+        assert w.view[1] > 0, "the window did not scroll to the right: %r" % (w.view,)
+        bad = render.screen_disagreements(w.lines, w.view, 8, s.display(), True)
+    assert bad == [], bad
+
+
+# @scenario SC-edit-model-26
 def test_a_block_shift_with_no_block_changes_nothing_and_leaves_the_begun_block_open(tmp_path):
     """Editor chapter, Blocks: Ctrl-K I and Ctrl-K U need a block; with only the beginning marked nothing is
     shifted and the block stays begun, so a cursor key in the Selection block mode does not end it.  Keys: Ctrl-K B,

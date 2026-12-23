@@ -25,6 +25,9 @@ Bugs fixed in 1.6.x:
   became the first of the file.  A line keeps its breakpoint when it is still
   a line after the whole command.  A breakpoint you take off afterwards stays
   off through Ctrl-U and Ctrl-R.
+* With Show Endmark on, a window scrolled to the right no longer draws the end
+  sign of a short line in its first column: the sign stands where the line
+  ends, which is off the screen.
 * Ctrl-U and Ctrl-R after Block > Copy or Edit > Paste into a text with wrapped
   lines could give back other text than was there, when the copy made a line
   wrap anew.  The rows a copy replaced are kept like those of every other key,

@@ -5666,7 +5666,8 @@ void e_pr_line(int y, FENSTER *f)
  j0 = j;
 #endif
  if ((i == wpe_row_len(b, y)) && (f->ed->edopt & ED_SHOW_ENDMARKS) &&
-   (DTMD_ISMARKABLE(f->dtmd)) && (j < COL_NUM_ON_SCREEN_RIGHT))
+   (DTMD_ISMARKABLE(f->dtmd)) && (j < COL_NUM_ON_SCREEN_RIGHT) &&
+   !wpe_row_ends_before_edge(b, y, NUM_COLS_OFF_SCREEN_LEFT, f->ed->tabn))
  {
   if ((y < s->mark_end.y && ( y > s->mark_begin.y ||
     (y == s->mark_begin.y && i >= s->mark_begin.x) ) ) ||
