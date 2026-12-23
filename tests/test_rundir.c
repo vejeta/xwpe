@@ -1143,6 +1143,50 @@ static void test_the_next_start_removes_the_folder_of_a_killed_editor(void)
 	end_below_root("sw-dead");
 }
 
+/** editor_signal - End the editor of a row by the signal @sig, as the system or a user does, and wait for it.
+ * The editor gets no chance to run its end: only what the system frees (its lock) is left of it. */
+static void editor_signal(RowEditor *e, int sig)
+{
+	if (kill(e->pid, sig) != 0)
+		chk("the editor of the row is signalled", -1, 0);
+	close(e->gate);
+	if (test_wait_child(e->pid, CHILD_WAIT_MS) < 0)
+		chk("the editor of the row ended by the signal", -1, 0);
+}
+
+/* @scenario SC-run-folder-64 */
+static void test_the_next_start_removes_the_folder_of_an_editor_ended_by_a_signal(void)
+{
+	char tmp[TEST_DIR_PATH_SIZE], tmp_live[TEST_DIR_PATH_SIZE];
+	RowEditor killed, termed, alive;
+
+	if (tmp_for_row("sg-dead", tmp, sizeof tmp) != 0 || tmp_for_row("sg-live", tmp_live, sizeof tmp_live) != 0)
+		return;
+	if (editor_start(&killed, tmp, 0, 0) != 0 || editor_start(&termed, tmp, 0, 0) != 0
+	    || editor_start(&alive, tmp_live, 0, 0) != 0)
+		return;
+	put_in_folder(killed.run, "we_sys", 0);
+	put_in_folder(killed.run, "overlay-work", 1);
+	put_in_folder(termed.run, "we_sys", 0);
+	put_in_folder(alive.run, "we_sys", 0);
+	editor_signal(&killed, SIGKILL);
+	editor_signal(&termed, SIGTERM);
+	chk_true("the folder of the editor ended by SIGKILL stands", folder_exists(killed.run));
+	chk_true("the folder of the editor ended by SIGTERM stands", folder_exists(termed.run));
+	chk("three records", records_count(), 3);
+	wpe_run_folders_sweep();
+	chk_true("the next start removes what SIGKILL left, with what was in it", !folder_exists(killed.run));
+	chk_true("and what SIGTERM left", !folder_exists(termed.run));
+	chk_true("a running editor's folder beside them stays", folder_exists(alive.run));
+	chk("only its record is left", records_count(), 1);
+	editor_end(&alive);
+	wpe_run_folders_sweep();
+	chk_true("once it is gone too the next start removes it", !folder_exists(alive.run));
+	chk("and the records are gone", records_count(), 0);
+	end_below_root("sg-dead");
+	end_below_root("sg-live");
+}
+
 /* @scenario SC-run-folder-44 */
 static void test_a_running_editors_folder_is_left_even_when_its_pid_means_nothing_here(void)
 {
@@ -1766,6 +1810,7 @@ int main(void)
 	test_a_tmpdir_that_cannot_hold_it_falls_back_and_says_so();
 	test_a_begin_writes_a_record_and_the_end_takes_it_away();
 	test_the_next_start_removes_the_folder_of_a_killed_editor();
+	test_the_next_start_removes_the_folder_of_an_editor_ended_by_a_signal();
 	test_a_running_editors_folder_is_left_even_when_its_pid_means_nothing_here();
 	test_a_pid_taken_by_another_program_does_not_keep_a_dead_editors_folder();
 	test_a_record_that_is_cut_forged_a_link_or_outside_removes_nothing();
