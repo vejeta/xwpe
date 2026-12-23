@@ -4410,6 +4410,31 @@ def test_a_signal_in_a_second_thread_is_named_and_marked(tmp_path,
         assert _children(w, "gdb"), "gdb should still run the session"
 
 
+# Finish in a thread's own function: gdb lists libc's start_thread above it,
+# which has no source here, so, as under pdb and jdb that count only the
+# user's frames, the function is the outermost one and Finish says so.
+THREAD_BODY_STATEMENT = "volatile int r = 3; r++;"
+
+
+# @scenario SC-debug-34
+def test_finish_in_a_threads_own_function_says_it_is_the_outermost(tmp_path):
+    _need("gcc", "gdb")
+    text = THREAD_PROG % THREAD_BODY_STATEMENT
+    with WpeSession(str(tmp_path), text, filename="p.c", wait=1.5) as w:
+        _go_to_line(w, THREAD_SIGNAL_LINE)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == THREAD_SIGNAL_LINE,
+                         START_TIMEOUT_S), \
+            _wait_failed(w, "Run should stop in the thread's function")
+        w.key(CTRL_G, "f", delay=0.5)
+        assert _wait_for(w, lambda: FINISH_OUTERMOST_LINE in
+                         _messages_lines(w), STEP_TIMEOUT_S), \
+            "Finish in the thread's function should say so:\n%s" % _screen(w)
+        assert _mark_line(w) == THREAD_SIGNAL_LINE, \
+            "the session should stay stopped (mark on %s)" % _mark_line(w)
+
+
 # @scenario SC-debug-01
 def test_a_signal_stop_inside_library_code_marks_the_line_that_called_it(
         tmp_path):
@@ -7403,7 +7428,8 @@ def test_quit_while_run_builds_the_program_cancels_the_session(tmp_path, keys):
 # the older file on the disk: no session starts on it (it would stop on a
 # line that shows other text).
 REFUSED_SAVE_PROGS = [("rust", "main.rs", GOTO_RUST, 7), ("c", "p.c", GOTO_C, 10)]
-NO_SESSION_WAIT_S = 30      # as long as a Rust start takes (rustc and the adapter)
+NO_SESSION_WAIT_S = 5       # after the start was said to end
+NOT_SAVED_LINE = "%s was not saved: nothing was built"
 
 
 def _replace_on_disk(tmp_path, name, text):
@@ -7429,6 +7455,10 @@ def test_a_refused_save_does_not_start_a_session_on_the_old_file(
         _replace_on_disk(tmp_path, name, source)
         w.key(CTRL_G, "r", delay=1.5)
         w.key(answer, delay=1.0)
+        assert _wait_for(w, lambda: NOT_SAVED_LINE % name in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "the refused save should end the start and say so:\n%s" \
+            % _screen(w)
         assert not _wait_for(w, lambda: "stop shown" in
                              (tmp_path / "ui.trace").read_text(),
                              NO_SESSION_WAIT_S), \

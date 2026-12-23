@@ -25794,27 +25794,101 @@ static int e_d_gg_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 #define E_D_GDB_ROW_FMT       "#%d "
 #define E_D_GDBMI_LEVEL_FMT   "level=\"%d\""
 
+/* How a frame of gdb's names its source: a record of the machine interface
+   has fullname="...", a row of the line interface ends "at FILE:LINE". */
+#define E_D_GDBMI_FULLNAME  "fullname=\""
+#define E_D_GDB_ROW_AT      " at "
+#define E_D_GDB_FRAME_REC_MAX 2048
+
 /**
- * e_d_gg_frame_listed - Does gdb's answer to the backtrace hold frame @index?
- * @text: the answer, a backtrace's rows or a record of frames; @index: the
- * frame, 0 innermost.
- * Return: 1 when it does.
+ * e_d_gg_frame_record - Where frame @index starts in gdb's answer, and how
+ * long its record or row is.
+ * @text: the answer; @index: the frame; @len: receives the length.
+ * Return: the start, or NULL when the frame is not listed.
  */
-static int e_d_gg_frame_listed(const char *text, int index)
+static const char *e_d_gg_frame_record(const char *text, int index, size_t *len)
 {
  char row[E_D_FRAME_ROW_MAX], level[E_D_FRAME_ROW_MAX];
- const char *at;
+ const char *at, *end;
 
- snprintf(row, sizeof row, E_D_GDB_ROW_FMT, index);
  snprintf(level, sizeof level, E_D_GDBMI_LEVEL_FMT, index);
- if (strstr(text, level))
+ at = strstr(text, level);
+ if (at)
+ {
+  end = strstr(at + 1, "frame={");
+  *len = end ? (size_t)(end - at) : strlen(at);
+  return(at);
+ }
+ snprintf(row, sizeof row, E_D_GDB_ROW_FMT, index);
+ for (at = text; at; at = strchr(at, '\n'), at = at ? at + 1 : at)
+  if (!strncmp(at, row, strlen(row)))
+  {
+   end = strchr(at, '\n');
+   *len = end ? (size_t)(end - at) : strlen(at);
+   return(at);
+  }
+ return(NULL);
+}
+
+/**
+ * e_d_gg_record_source - The source file a frame's record names.
+ * @rec, @len: the record; @file, @n: receives the name.
+ * Return: 1 when it names one, 0 for a frame of a library with no source.
+ */
+static int e_d_gg_record_source(const char *rec, size_t len, char *file,
+                                size_t n)
+{
+ char buf[E_D_GDB_FRAME_REC_MAX];
+ char *p, *colon, *end;
+
+ if (len >= sizeof buf)
+  len = sizeof buf - 1;
+ memcpy(buf, rec, len);
+ buf[len] = '\0';
+ p = strstr(buf, E_D_GDBMI_FULLNAME);
+ if (p)
+ {
+  p += strlen(E_D_GDBMI_FULLNAME);
+  end = strchr(p, '"');
+  if (!end)
+   return(0);
+  *end = '\0';
+  return(wpe_path_copy(file, n, p) == 0);
+ }
+ p = strstr(buf, E_D_GDB_ROW_AT);
+ if (!p)
+  return(0);
+ p += strlen(E_D_GDB_ROW_AT);
+ colon = strrchr(p, ':');
+ if (!colon)
+  return(0);
+ *colon = '\0';
+ return(wpe_path_copy(file, n, p) == 0);
+}
+
+/**
+ * e_d_gg_caller_is_users - Does frame @index of gdb's answer exist and have
+ * a source file the editor can read?
+ * @text: the answer; @index: the frame above the selected one.
+ *
+ * gdb lists libc's start_thread above a thread's own function: that frame
+ * has no source here, so, as under pdb and jdb that count only the user's
+ * frames, the function is the outermost one and Finish says so.
+ * Return: 1 when it does.
+ */
+static int e_d_gg_caller_is_users(ECNT *cn, const char *text, int index)
+{
+ char file[WPE_PATH_SIZE], shown[WPE_PATH_SIZE];
+ const char *rec;
+ size_t len;
+
+ rec = e_d_gg_frame_record(text, index, &len);
+ if (!rec || !e_d_gg_record_source(rec, len, file, sizeof file))
+  return(0);
+ if (access(file, R_OK) == 0)
   return(1);
- if (!strncmp(text, row, strlen(row)))
-  return(1);
- for (at = strchr(text, '\n'); at; at = strchr(at + 1, '\n'))
-  if (!strncmp(at + 1, row, strlen(row)))
-   return(1);
- return(0);
+ /* a name as the compiler was given it ("p.c"), found by an open window */
+ return(e_d_window_path_of(cn, e_ds_file_last_name(file), shown, sizeof shown));
 }
 
 static int e_d_gg_caller_cmd(char *cmd, size_t n, void *ctx)
@@ -25842,7 +25916,7 @@ static int e_d_gg_caller_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  E_D_GA_GO *go = ctx;
 
  (void)how;
- go->caller_missing = !e_d_gg_frame_listed(ans->text, e_d_nstack + 1);
+ go->caller_missing = !e_d_gg_caller_is_users(go->cn, ans->text, e_d_nstack + 1);
  return(E_D_STEP_NEXT);
 }
 

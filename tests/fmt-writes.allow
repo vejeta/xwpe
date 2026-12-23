@@ -298,7 +298,7 @@ FMT|we_debug.c|e_d_gdb_start_break|1|move
 FMT|we_debug.c|e_d_gdb_start_brk_cmd|1|move
 FMT|we_debug.c|e_d_gdb_stop_place|1|move
 FMT|we_debug.c|e_d_gg_caller_cmd|1|move
-FMT|we_debug.c|e_d_gg_frame_listed|2|move
+FMT|we_debug.c|e_d_gg_frame_record|2|move
 FMT|we_debug.c|e_d_gg_hand_over|1|move
 FMT|we_debug.c|e_d_gg_run_not_sent|1|move
 FMT|we_debug.c|e_d_gj_finish_frames_cmd|1|move
