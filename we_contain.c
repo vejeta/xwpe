@@ -1936,6 +1936,20 @@ static int contain_swap_holds(const WpeContainList *l, const char *src)
 }
 
 /**
+ * contain_swap_bind - The one bind that has two names: a swap's folder @src, shown at @dst.
+ * @a: the vector; @opt: the bind option (read-write or read-only); @src, @dst: the folder and where it is shown.
+ * Return: 0, or -1 out of memory.
+ *
+ * Only a swap binds a folder at a name that is not its own; contain_argv_swap and contain_argv_swap_masks call
+ * this, and lay the masks and the read-only places inside @src again at @dst, so the second name shows no more
+ * than the first.
+ */
+static int contain_swap_bind(ContainVec *a, const char *opt, const char *src, const char *dst)
+{
+ return contain_vec_add3(a, opt, src, dst);
+}
+
+/**
  * contain_argv_swap_masks - Lay again, at the name a swap gives, every mask and read-only place inside its source.
  * @a: the vector; @v: the view; @src, @dst: the swap.  Return: 0, or -1 out of memory.
  *
@@ -1960,7 +1974,7 @@ static int contain_argv_swap_masks(ContainVec *a, const WpeContainView *v, const
  for (k = 0; k < 2; k++)
   for (i = 0; i < ro[k]->n; i++)
    if (contain_swap_inner(src, dst, ro[k]->v[i], there, sizeof there) &&
-       contain_vec_add3(a, CONTAIN_BW_RO, ro[k]->v[i], there))
+       contain_swap_bind(a, CONTAIN_BW_RO, ro[k]->v[i], there))
     return -1;
  return 0;
 }
@@ -1977,9 +1991,9 @@ static int contain_argv_swap(ContainVec *a, const WpeContainView *v, const char 
  if (contain_swap_holds(&v->mask_dirs, src))
   return contain_vec_add2(a, CONTAIN_BW_TMPFS, dst);
  if (contain_swap_holds(&v->ro, src) || contain_swap_holds(&v->grants, src)) {
-  if (contain_vec_add3(a, CONTAIN_BW_RO, src, dst))
+  if (contain_swap_bind(a, CONTAIN_BW_RO, src, dst))
    return -1;
- } else if (contain_vec_add3(a, CONTAIN_BW_BIND, src, dst))
+ } else if (contain_swap_bind(a, CONTAIN_BW_BIND, src, dst))
   return -1;
  return contain_argv_swap_masks(a, v, src, dst);
 }
@@ -5157,8 +5171,8 @@ static int contain_path_folder_add(WpeContainView *v, const char *folder)
 {
  char real[WPE_PATH_SIZE];
 
- if (!realpath(folder, real) || !contain_place_gate(v, real, 1))
-  return 0;
+ if (!realpath(folder, real) || contain_spelling_in_kernel_place(real) || !contain_place_gate(v, real, 1))
+  return 0;                        /* /dev/fd and /proc/self lead into the folders the sandbox mounts itself */
  if (contain_list_add_existing(&v->ro, real))
   return -1;
  if (contain_path_spelling_add(v, folder, real))
@@ -12150,7 +12164,23 @@ int wpe_contain_credential_note_once(int engine, char *buf, size_t n)
  return said;
 }
 
-/** contain_credential_listed_lane - The credential places among a lane's --rw and --ro folders. */
+/**
+ * contain_swap_source_real - The real path of the source of a lane's --swap "SRC:DST".
+ * @pair: the option's value; @out, @n: receive it.  Return: 1 when SRC is there, else 0.
+ */
+static int contain_swap_source_real(const char *pair, char *out, size_t n)
+{
+ char src[WPE_PATH_SIZE];
+ const char *colon = strchr(pair, ':');
+
+ if (!colon || (size_t)(colon - pair) >= sizeof src)
+  return 0;
+ memcpy(src, pair, (size_t)(colon - pair));
+ src[colon - pair] = '\0';
+ return realpath(src, out) != NULL && strlen(out) < n;
+}
+
+/** contain_credential_listed_lane - The credential places among a lane's --rw and --ro folders and --swap sources. */
 static int contain_credential_listed_lane(const WpeContainLane *lane, WpeContainView *out)
 {
  const WpeContainList *lists[2] = { &lane->rw, &lane->ro };
@@ -12161,6 +12191,9 @@ static int contain_credential_listed_lane(const WpeContainLane *lane, WpeContain
   for (i = 0; i < lists[k]->n; i++)
    if (realpath(lists[k]->v[i], real) && contain_credential_listed_note(out, real))
     return -1;
+ for (i = 0; i < lane->swap.n; i++)
+  if (contain_swap_source_real(lane->swap.v[i], real, sizeof real) && contain_credential_listed_note(out, real))
+   return -1;
  return 0;
 }
 
@@ -15572,6 +15605,46 @@ static int contain_lane_check_swaps(const WpeContainList *l, char *why, size_t n
  return WPE_CONTAIN_LANE_OK;
 }
 
+#define CONTAIN_MASK_CLASH_SWAP 2          /* the index of --swap in the lists that contain_lane_mask_clash walks */
+#define CONTAIN_LANE_SAY_MASK_CLASH \
+ "%s %s and %s %s name the same place or one holds the other, so the mask would be dropped: the command is not started"
+
+/**
+ * contain_lane_mask_clash - Does a --mask hide a place the lane asks to use, which would drop the mask?
+ * @lane: the lane; @why, @n: the sentence.
+ * Return: WPE_CONTAIN_LANE_OK, or _UNAVAILABLE naming the mask and the option it clashes with.
+ *
+ * What the user gets: "--mask X" together with "--rw X" (or --ro, or --swap X:DST) is refused with both named.
+ * The view drops a mask that holds a place it shows, so the command would run with the folder open that the
+ * line asked to close.
+ */
+static int contain_lane_mask_clash(const WpeContainLane *lane, char *why, size_t n)
+{
+ const char *opts[3] = { WPE_LANE_OPT_RW, WPE_LANE_OPT_RO, WPE_LANE_OPT_SWAP };
+ const WpeContainList *lists[3] = { &lane->rw, &lane->ro, &lane->swap };
+ char mask[WPE_PATH_SIZE], place[WPE_PATH_SIZE];
+ int found;
+ size_t i, j, k;
+
+ for (i = 0; i < lane->mask.n; i++) {
+  if (!realpath(lane->mask.v[i], mask))
+   continue;
+  for (k = 0; k < 3; k++)
+   for (j = 0; j < lists[k]->n; j++) {
+    if (k == CONTAIN_MASK_CLASH_SWAP)
+     found = contain_swap_source_real(lists[k]->v[j], place, sizeof place);
+    else
+     found = realpath(lists[k]->v[j], place) != NULL;
+    if (!found || !contain_inside(place, mask))
+     continue;
+    wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_MASK_CLASH, WPE_LANE_OPT_MASK, lane->mask.v[i], opts[k],
+                  lists[k]->v[j]);
+    return WPE_CONTAIN_LANE_UNAVAILABLE;
+   }
+ }
+ return WPE_CONTAIN_LANE_OK;
+}
+
 /**
  * contain_lane_hides_workspace - Does a --mask hide the workspace itself (or a folder above it)?
  * @lane: the lane.  Return: the first such mask's option, or NULL.
@@ -15700,6 +15773,8 @@ int wpe_contain_lane_check(WpeContainLane *lane, char *why, size_t n)
   rc = contain_lane_check_places(WPE_LANE_OPT_DISCARD, &lane->discard, why, n);
  if (rc == WPE_CONTAIN_LANE_OK)
   rc = contain_lane_check_swaps(&lane->swap, why, n);
+ if (rc == WPE_CONTAIN_LANE_OK)
+  rc = contain_lane_mask_clash(lane, why, n);
  if (rc == WPE_CONTAIN_LANE_OK)
   rc = contain_lane_check_held(lane, why, n);
  if (rc != WPE_CONTAIN_LANE_OK)

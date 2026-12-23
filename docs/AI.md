@@ -1669,7 +1669,9 @@ project that leads out counts as outside) and judges where a path really lands:
   hooks of a git folder and a `--mask` inside it are hidden or read-only at DST
   too, and a system place (`/usr`, `/proc`, `/dev`, `/run`) is neither a
   source nor a DST. A source or a `--discard` file that is not there is
-  refused with 66. A folder the sandbox never shows (`/`, your home's parent) is
+  refused with 66. A swapped credential place says so, as a listed one does.
+  A `--mask` that holds a `--rw`, `--ro` or `--swap` place, or is that place,
+  is refused with 69 naming both (the view would drop the mask). A folder the sandbox never shows (`/`, your home's parent) is
   refused with the option, the folder and the reason, for example
   `--ro lists /, which is the whole file system.` `--ro` on your home shows it
   read-only with its credential places hidden. A credential place you name

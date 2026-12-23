@@ -1701,7 +1701,10 @@ folder at its own place: the credentials of a home, the hooks of a git folder
 and a @option{--mask} inside it are hidden or read-only at @var{dst} too, and
 a system place (@file{/usr}, @file{/proc}, @file{/dev}, @file{/run}) is neither
 a source nor a @var{dst}.  A source or a @option{--discard} file that is not
-there is refused with 66.
+there is refused with 66.  A swapped credential place says so, as a listed one
+does.  A @option{--mask} that holds a @option{--rw}, @option{--ro} or
+@option{--swap} place, or is that place, is refused with 69 naming both (the view
+would drop the mask).
 
 A folder the sandbox never shows (@file{/}, or the folder above your home) is
 refused with the option, the folder and the reason, for example

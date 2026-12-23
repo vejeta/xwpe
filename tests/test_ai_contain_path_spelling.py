@@ -114,3 +114,17 @@ def test_a_path_entry_below_proc_does_not_stop_every_command(tmp_path, proc):
         _run_agent(s, "run it")
         assert _wait_text(s, out, "rc="), _read(tmp_path / "ai.trace")[-600:]
     assert "ran" in _read(out), _read(out)
+
+
+# @scenario SC-ai-contain-path-spelling-kernel
+@pytest.mark.parametrize("entry", ["/dev/fd", "/proc/self", "/proc/self/fd", "/dev/shm"])
+def test_a_path_entry_that_is_a_kernel_link_itself_does_not_stop_every_command(tmp_path, entry):
+    """/dev/fd and /proc/self are links into the folders the sandbox mounts by itself: they are no folder to show,
+    and the commands still run."""
+    out = tmp_path / "ran.txt"
+    env = _agent_env(tmp_path, "TOOL run_command (echo ran; echo rc=$?) > %s@@TURN@@DONE ran" % out,
+                     PATH=_path_with(entry))
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _run_agent(s, "run it")
+        assert _wait_text(s, out, "rc="), _read(tmp_path / "ai.trace")[-600:]
+    assert "ran" in _read(out), _read(out)

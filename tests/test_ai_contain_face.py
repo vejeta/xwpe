@@ -27,6 +27,7 @@ import uuid
 
 import pytest
 
+import host_git
 from build_config import requires
 from contain_support import MARKER, PROBE_SRC, home_outside_emptied, probe_lines
 from host_tools import needs, own_mounts_argv, bind_step
@@ -255,7 +256,7 @@ def test_a_swapped_folder_is_shown_where_the_program_keeps_its_state(face, works
 
 def git_workspace(ws):
     """Make the lane's workspace a git folder, so its hooks are a place the sandbox keeps read-only."""
-    subprocess.run(["git", "init", "-q", str(ws)], check=True, capture_output=True)
+    host_git.run(["init", "-q", str(ws)], check=True, capture_output=True)
 
 
 # @scenario SC-ai-contain-face-swap-closed
@@ -321,6 +322,38 @@ def test_a_swap_source_or_discard_file_that_is_not_there_is_refused_like_a_folde
     assert done.returncode == EXIT_NO_PLACE, done.stdout + done.stderr
     assert option in done.stderr and str(tmp_path / "gone") in done.stderr
     assert not ran.exists(), "the command ran with less than the lane asked for"
+
+
+# @scenario SC-ai-contain-face-swap-closed
+@pytest.mark.parametrize("place", ["--rw {ws}/private", "--ro {ws}/private", "--swap {ws}/private:{tmp}/shown",
+                                   "--rw {ws}/private/inner"], ids=["rw", "ro", "swap", "rw-inside"])
+def test_a_mask_with_a_place_it_would_hide_is_refused_naming_both(face, workspace, tmp_path, place):
+    (workspace / "private" / "inner").mkdir(parents=True)
+    (tmp_path / "shown").mkdir()
+    ran = workspace / "ran"
+    asked = place.format(ws=workspace, tmp=tmp_path).split(" ", 1)
+    done = face(["--workspace", str(workspace), "--mask", str(workspace / "private"), asked[0], asked[1],
+                 "--", "/usr/bin/touch", str(ran)])
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert "--mask" in done.stderr and asked[0] in done.stderr, done.stderr
+    assert not ran.exists(), "the command ran with the mask dropped"
+
+
+# @scenario SC-ai-contain-face-swap-closed
+@needs("fact:namespaces")
+@pytest.mark.parametrize("name", [".ssh", ".netrc"])
+def test_a_swapped_credential_place_says_so_as_a_listed_one_does(face, workspace, tmp_path, name):
+    credential = face.home / name
+    if name == ".ssh":
+        credential.mkdir()
+    else:
+        credential.write_text("machine x\n")
+    target = tmp_path / "shown"
+    target.mkdir() if name == ".ssh" else target.write_text("")
+    listed = face(["--workspace", str(workspace), "--rw", str(credential), "--", "/bin/true"])
+    swapped = face(["--workspace", str(workspace), "--swap", "%s:%s" % (credential, target), "--", "/bin/true"])
+    assert "credentials are kept" in listed.stderr, listed.stderr
+    assert swapped.stderr == listed.stderr, "the swap said %r, a listed place says %r" % (swapped.stderr, listed.stderr)
 
 
 # @scenario SC-ai-contain-face-swap-closed
