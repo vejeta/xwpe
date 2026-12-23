@@ -165,6 +165,25 @@ def test_two_pastes_that_come_together_are_two_steps(tmp_path):
     assert after_two.strip() == "", "two Ctrl-U left %r" % after_two
 
 
+def test_three_pastes_that_come_together_are_three_steps(tmp_path):
+    """Three pastes in one write: each Ctrl-U takes back one paste, the last
+    first; the end of a kept paste ends its step, so what is still kept
+    after it belongs to the next paste."""
+    third = "seven\n"
+    everything = (PASTE_BEG + FIRST_PASTE + PASTE_END + PASTE_BEG + SECOND_PASTE + PASTE_END +
+                  PASTE_BEG + third + PASTE_END)
+    with WpeSession(str(tmp_path), "", filename="t.txt") as s:
+        s.key(everything, delay=1.0)
+        seen = []
+        for _ in range(3):
+            s.key(CTRL_U, delay=0.8)
+            s.save()
+            seen.append(s.text())
+    assert seen[0] == FIRST_PASTE + SECOND_PASTE + "\n", seen[0]
+    assert seen[1] == FIRST_PASTE + "\n", seen[1]
+    assert seen[2].strip() == "", seen[2]
+
+
 def test_two_pastes_cut_at_any_byte_are_two_steps(tmp_path):
     both = PASTE_BEG + FIRST_PASTE + PASTE_END + PASTE_BEG + SECOND_PASTE + PASTE_END
     for i, cut in enumerate((3, 9, len(PASTE_BEG) + len(FIRST_PASTE) + 2, len(both) - 4)):
@@ -195,6 +214,10 @@ PASTE_NO_COMMANDS = [
     ("a\x1b[11~b", "a\x1b[11~b\n"),                   # Esc [ 1 1 ~, F1 on the console
     ("a\x1b[<0;5;5Mb", "a\x1b[<0;5;5Mb\n"),           # a mouse report
     ("ab\x1b", "ab\x1b\n"),                           # an Esc as the last byte before the end mark
+    ("a\x7fb", "a\x7fb\n"),                           # DEL, which a typed Backspace sends
+    ("a\x1b[20;5mred\x1b[0m", "a\x1b[20;5mred\x1b[0m\n"),   # a log's colour codes, whole
+    ("a\x1b[200~b", "a\x1b[200~b\n"),                 # the start mark inside a paste
+    ("a\x1b[201b", "a\x1b[201b\n"),                   # most of the end mark
 ]
 
 
@@ -208,6 +231,22 @@ def test_a_pasted_command_is_text_in_the_window(tmp_path):
             s.save()
             saved.append(s.text())
     assert saved == [want for (_t, want) in PASTE_NO_COMMANDS]
+
+
+def test_a_key_typed_between_two_pastes_is_a_typed_key(tmp_path):
+    """A Ctrl-U or a Backspace typed after a paste, with the next paste
+    already coming in the same write, is a key and not text."""
+    with WpeSession(str(tmp_path), "", filename="t.txt") as s:
+        s.key(PASTE_BEG + "one" + PASTE_END + "\x15" + PASTE_BEG + "two" + PASTE_END, delay=1.0)
+        s.save()
+        undone = s.text()
+    (tmp_path / "bs").mkdir()
+    with WpeSession(str(tmp_path / "bs"), "", filename="t.txt") as s:
+        s.key(PASTE_BEG + "one" + PASTE_END + "\x7f" + PASTE_BEG + "two" + PASTE_END, delay=1.0)
+        s.save()
+        erased = s.text()
+    assert undone == "two\n", undone
+    assert erased == "ontwo\n", erased
 
 
 def test_an_end_mark_cut_in_two_still_ends_the_paste(tmp_path):
@@ -225,15 +264,25 @@ def test_an_end_mark_cut_in_two_still_ends_the_paste(tmp_path):
 def test_a_pasted_command_is_left_out_of_a_dialog_field(tmp_path):
     """A field cannot hold a control byte: the Ctrl-U and the Esc of
     the paste are left out, the rest is the field's text, the dialog stays
-    open, and the status row says how many bytes were left out."""
+    open, and the field says what the paste brought."""
     with WpeSession(str(tmp_path), "", filename="t.txt") as s:
         s.menu(ALT.SEARCH, "r")                       # Replace: the Find field is active
         s.key(PASTE_BEG + "abc\x15def\x1b[Ag" + PASTE_END, delay=0.8)
         shown = "\n".join(s.display())
-        s.key("\033", delay=0.5)                      # Esc closes the dialog
-        status = "\n".join(s.display()[-2:])
     assert "abcdef[Ag" in shown, shown
-    assert "2 control bytes of the paste left out" in shown + status, shown + status
+    assert "Replace" in shown, "the dialog was closed by the paste:\n" + shown
+
+
+def test_a_nul_in_a_paste_is_left_out_and_said(tmp_path):
+    """No row can hold a NUL: it is left out of the text, and the status row
+    says one control byte of the paste was left out."""
+    with WpeSession(str(tmp_path), "", filename="t.txt") as s:
+        s.key(PASTE_BEG + "a\x00b" + PASTE_END, delay=1.0)
+        said = wait_screen(s, "1 control byte of the paste left out", 20)
+        s.save()
+        saved = s.text()
+    assert saved == "ab\n", saved
+    assert said, "the status row did not say a byte was left out"
 
 
 def test_one_ctrl_u_takes_a_whole_paste_back_and_ctrl_r_puts_it_again(tmp_path):

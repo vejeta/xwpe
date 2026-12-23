@@ -2107,13 +2107,16 @@ static int e_paint_paste_streaming(void)
 /**
  * e_paste_text_streams - Is the key being handled a byte of a terminal paste?
  *
- * Both states count: the readers' flag, and the decoder's own, which a key a
- * waiting box kept and gave back does not carry.
+ * The readers' flag only: it is the state of this very key, set by the decoder
+ * as the key was read and by the owner of the kept keys as one is given back.
+ * The decoder's own state is that of the bytes read last, which can already be
+ * a later paste (or the next typed key's neighbour), so it says nothing of
+ * this key: a key typed before a paste that is still coming is a typed key.
  * Return: non-zero while the paste's bytes come.
  */
 static int e_paste_text_streams(void)
 {
- return(e_paint_paste_streaming() || e_t_paste_decoding());
+ return(e_paint_paste_streaming());
 }
 
 /* The window a streaming paste owes one repaint, and the desk it is on. */
@@ -2229,11 +2232,6 @@ static void e_paste_step_open(ECNT *e, FENSTER *f)
  */
 static void e_paste_ended(void)
 {
- if (wpe_paint_keys_kept() > 0)
- {
-  e_paste_end_hook = e_paste_ended;   /* keys of this paste are still to be read: its step goes on */
-  return;
- }
  e_paste_step_close();
  e_paste_token_buffer = NULL;
  wpe_paint_at_turn(e_paste_paint_owed, NULL, "the paint a paste owes");
@@ -2788,7 +2786,7 @@ int e_eingabe(ECNT *e)
      in front leaves the loop where it was. */
   e_paste_pace_paint();           /* a paste's text, shown as it comes */
   e_paste_step_close();            /* the key before this one is done with its step */
-  if (!e_paste_text_streams())
+  if (!e_paste_text_streams() && !e_t_paste_decoding())
    e_paste_token_buffer = NULL;   /* no paste streams: the next one is a new step */
   wpe_paint_turn();
   wpe_test_deaf_wait();           /* test seam: a loop that never polls the end request */

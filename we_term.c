@@ -2701,6 +2701,76 @@ static int e_t_is_passing(int c)
 
 static int e_t_feed_token(int mode);
 
+/* The bytes behind an Esc that comes after a silent second, which are looked at
+   whole: a key's sequence is at most this long, and a longer run is text. */
+#define E_T_PASTE_LOOK_MAX 6
+
+/**
+ * e_t_paste_esc_is_a_key - Are an Esc and the bytes behind it one whole key?
+ * @rest: the bytes behind the Esc; @n: how many.
+ *
+ * Asked of a scratch decoder in key mode: exactly one key (an arrow, a function
+ * key, an Alt chord) and nothing half arrived.
+ * Return: non-zero when they are.
+ */
+static int e_t_paste_esc_is_a_key(const int *rest, int n)
+{
+ WpeKeyDec scratch;
+ WpeKeyDecEvent ev;
+ int i, events = 0, is_key = 0;
+
+ wpe_keydec_reset(&scratch, s_t_assemble_utf8);
+ wpe_keydec_feed(&scratch, 0x1b, 0L);
+ for (i = 0; i < n; i++)
+ {
+  if (e_t_is_passing(rest[i]) || rest[i] > 0xff)
+   return(0);
+  wpe_keydec_feed(&scratch, rest[i], 0L);
+ }
+ wpe_keydec_expire_now(&scratch);
+ while (wpe_keydec_take(&scratch, &ev))
+ {
+  events++;
+  if ((ev.kind == WPE_KEYDEC_KEY && ev.decided) || ev.kind == WPE_KEYDEC_CURSES)
+   is_key = 1;
+ }
+ return(events == 1 && is_key && !wpe_keydec_is_partial(&scratch));
+}
+
+/**
+ * e_t_paste_silent_esc - An Esc came after a silent second inside a paste.
+ * @c: the Esc.
+ *
+ * What the user gets: a terminal that lost the end mark is not left with keys
+ * that are text for ever.  An Esc alone ends the paste, and so does an Esc
+ * with the bytes of one whole key behind it and nothing more (an arrow the
+ * user pressed); an Esc with more text going on behind it is part of a paste
+ * that is only slow.  The Esc and the bytes read behind it go to the decoder
+ * here, in the mode the look decided.
+ */
+static void e_t_paste_silent_esc(int c)
+{
+ int rest[E_T_PASTE_LOOK_MAX], n = 0, b, i;
+
+ if (!e_t_bytes_behind())
+  e_t_paste_text_mode(0);
+ else
+ {
+  while (n < E_T_PASTE_LOOK_MAX && (b = e_t_next_byte(E_T_READ_NO_WAIT)) != E_T_NO_BYTE)
+   rest[n++] = b;
+  if (!e_t_bytes_behind() && e_t_paste_esc_is_a_key(rest, n))
+   e_t_paste_text_mode(0);
+ }
+ wpe_keydec_feed(&s_t_keydec, c, e_t_clock());
+ for (i = 0; i < n; i++)
+ {
+  if (e_t_is_passing(rest[i]))
+   wpe_keydec_feed_passing(&s_t_keydec, rest[i]);
+  else
+   wpe_keydec_feed_waiting(&s_t_keydec, rest[i], e_t_clock());
+ }
+}
+
 /**
  * e_t_key_gives_up_late - A half arrived key's time is up: is the rest of it already here?
  *
@@ -2767,9 +2837,11 @@ static int e_t_feed_token(int mode)
   return(E_T_FED_NONE);
  if (s_t_decoder_paste)
   e_t_paste_byte_came(begins_key);
- if (s_t_decoder_paste && c == 0x1b && s_t_paste_key_gap_ms >= E_T_PASTE_SILENT_MS &&
-     !e_t_bytes_behind())
-  e_t_paste_text_mode(0);       /* an Esc after a silent second may end a paste that lost its end mark */
+ if (s_t_decoder_paste && c == 0x1b && s_t_paste_key_gap_ms >= E_T_PASTE_SILENT_MS)
+ {
+  e_t_paste_silent_esc(c);      /* an Esc after a silent second may end a paste that lost its end mark */
+  return(E_T_FED_OTHER);
+ }
  if (e_t_is_passing(c))
   wpe_keydec_feed_passing(&s_t_keydec, c);
  else if (s_t_looking)
@@ -3830,7 +3902,7 @@ static int e_t_text_key(const WpeKeyDecEvent *ev)
   return(c);
  if (!ev->decided && c == WPE_TAB)
   c = wpe_key_code(WPE_KEY_TAB, e_t_console_mods() & WPE_MOD_SHIFT);
- else if (!ev->decided && c == 127)
+ else if (!ev->decided && c == 127 && !s_t_decoder_paste)
  {
   /* macOS Terminal.app, kitty and most modern emulators send DEL (0x7f) for
      Backspace, but the xterm-256color terminfo entry advertises kbs=^H, so
