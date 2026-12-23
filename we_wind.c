@@ -4608,22 +4608,16 @@ void e_window_show_written(FENSTER *f)
 {
  ECNT *cn = WpeEditor;
  int at = e_window_slot(cn, f);
+ int pair_moved;
 
  if (at < 1)
   return;
- if (e_strip_pair_moved_take())
+ pair_moved =e_strip_pair_moved_take();
+ if (pair_moved || e_window_overlapped(cn, at))
  {
-  wpe_ui_trace("paint written \"%s\" slot=%d of %d: the strip pair moved, the desk",
-               e_window_title_text(f), at, cn->mxedt);
-  e_ed_free_stack_views(cn);
-  e_rep_win_tree(cn);
-  e_refresh();
-  return;
- }
- if (e_window_overlapped(cn, at))
- {
-  wpe_ui_trace("paint written \"%s\" slot=%d of %d: covered, the desk",
-               e_window_title_text(f), at, cn->mxedt);
+  wpe_ui_trace("paint written \"%s\" slot=%d of %d: %s, the desk",
+               e_window_title_text(f), at, cn->mxedt,
+               pair_moved ? "the strip pair moved" : "covered");
   e_ed_free_stack_views(cn);         /* the pictures under the windows in
                                         front still hold the old text */
   e_rep_win_tree(cn);
