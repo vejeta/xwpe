@@ -1,10 +1,12 @@
 /* we_ai_usage.c -- see we_ai_usage.h. */
 #include <string.h>
+#include <strings.h>
 
 #include <json.h>
 
 #include "we_fmt.h"
 #include "we_ai_live.h"
+#include "we_ai_toolwire.h"
 #include "we_ai_usage.h"
 
 /* Nanoseconds in a millisecond, for the durations a server gives in nanoseconds. */
@@ -64,6 +66,44 @@ static void usage_set_reason(wpe_ai_usage *u, const char *why)
   why = "stop";
  WPE_FMT_SHOWN(u->reason, "%s", why);
  u->have = 1;
+}
+
+/* The words servers end a reply with, in three classes, compared without case.  Where each comes from:
+     clean     stop (OpenAI, Ollama, llama.cpp, vLLM), end_turn and stop_sequence (the claude backend, mapped to stop above),
+               tool_calls, function_call and tool_use (a reply that is the model's call: the words are the wire
+               owner's, wpe_toolwire_reason_is_call), eos and eos_token (llama.cpp and Hugging Face servers),
+               end and complete (other local servers);
+     cut       length (OpenAI, Ollama, llama.cpp), max_tokens (the claude backend, mapped to length above), model_length
+               (the claude backend: the window itself ended the reply);
+     filtered  content_filter (OpenAI, Azure), refusal (the claude backend), safety (Gemini-shaped servers);
+     failed    load and unload (Ollama's answers to a request that only loaded or unloaded the model), error.
+   Any other word is unknown: the editor does not guess, the reply's own marks decide (wpe_ai_usage_end_class). */
+static const struct { const char *word; enum wpe_ai_end_class class; } usage_end_words[] = {
+ { "stop", WPE_AI_END_CLEAN }, { "eos", WPE_AI_END_CLEAN }, { "eos_token", WPE_AI_END_CLEAN },
+ { "end", WPE_AI_END_CLEAN }, { "complete", WPE_AI_END_CLEAN },
+ { "length", WPE_AI_END_CUT }, { "max_tokens", WPE_AI_END_CUT }, { "model_length", WPE_AI_END_CUT },
+ { "content_filter", WPE_AI_END_FILTERED }, { "refusal", WPE_AI_END_FILTERED }, { "safety", WPE_AI_END_FILTERED },
+ { "load", WPE_AI_END_FAILED }, { "unload", WPE_AI_END_FAILED }, { "error", WPE_AI_END_FAILED }
+};
+
+/**
+ * wpe_ai_usage_end_class - How the server said the reply ended.
+ * @u: what the server said about the reply.
+ *
+ * The user benefits because a reply is acted on only when the server said it was finished: a cut, filtered or
+ * failed one is not, and a word nobody has met is not guessed at.
+ * Return: the class; WPE_AI_END_CLEAN too when the server gave no word at all (older servers do not).
+ */
+enum wpe_ai_end_class wpe_ai_usage_end_class(const wpe_ai_usage *u)
+{
+ size_t i;
+
+ if (!u || !u->reason[0] || wpe_toolwire_reason_is_call(u->reason))
+  return WPE_AI_END_CLEAN;
+ for (i = 0; i < sizeof usage_end_words / sizeof usage_end_words[0]; i++)
+  if (!strcasecmp(u->reason, usage_end_words[i].word))
+   return usage_end_words[i].class;
+ return WPE_AI_END_UNKNOWN;
 }
 
 /**

@@ -128,8 +128,45 @@ static void row_claude_delta_keeps_the_prompt(void)
  json_object_put(delta);
 }
 
+/** One word's class, whatever its letter case. */
+static void expect_class(const char *word, enum wpe_ai_end_class want)
+{
+ wpe_ai_usage u;
+
+ memset(&u, 0, sizeof u);
+ snprintf(u.reason, sizeof u.reason, "%s", word);
+ if (wpe_ai_usage_end_class(&u) != want)
+  fail("end class of", word);
+}
+
+/** The three classes of the word a server ends a reply with, and the word that is none. */
+static void row_the_end_words_fall_in_their_classes(void)
+{
+ static const char *const clean[] = { "stop", "STOP", "eos", "eos_token", "end", "complete", "tool_calls",
+                                      "function_call", "tool_use", "" };
+ static const char *const cut[] = { "length", "max_tokens", "model_length", "Length" };
+ static const char *const filtered[] = { "content_filter", "refusal", "safety" };
+ static const char *const failed[] = { "load", "unload", "error" };
+ static const char *const unknown[] = { "weird_stop", "stopped", "lengthy", "pause_turn" };
+ size_t i;
+
+ for (i = 0; i < sizeof clean / sizeof clean[0]; i++)
+  expect_class(clean[i], WPE_AI_END_CLEAN);
+ for (i = 0; i < sizeof cut / sizeof cut[0]; i++)
+  expect_class(cut[i], WPE_AI_END_CUT);
+ for (i = 0; i < sizeof filtered / sizeof filtered[0]; i++)
+  expect_class(filtered[i], WPE_AI_END_FILTERED);
+ for (i = 0; i < sizeof failed / sizeof failed[0]; i++)
+  expect_class(failed[i], WPE_AI_END_FAILED);
+ for (i = 0; i < sizeof unknown / sizeof unknown[0]; i++)
+  expect_class(unknown[i], WPE_AI_END_UNKNOWN);
+ if (wpe_ai_usage_end_class(NULL) != WPE_AI_END_CLEAN)
+  fail("end class of no usage", "NULL");
+}
+
 int main(void)
 {
+ row_the_end_words_fall_in_their_classes();
  row_ollama_includes_the_cached_part();
  row_ollama_without_a_count_leaves_the_prompt_unknown();
  row_openai_includes_the_cached_part();

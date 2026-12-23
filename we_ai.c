@@ -6239,7 +6239,7 @@ void wpe_ai_stream_usage(const wpe_ai_stream *st, wpe_ai_usage *u)
  */
 int wpe_ai_usage_is_cut(const wpe_ai_usage *u)
 {
- return u && !strcmp(u->reason, AI_REASON_CUT);
+ return u && wpe_ai_usage_end_class(u) == WPE_AI_END_CUT;
 }
 
 /**

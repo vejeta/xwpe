@@ -2486,7 +2486,7 @@ test_ai_budget_SOURCES = tests/test_ai_budget.c we_ai_budget.c we_ai_toolcall.c 
 test_ai_budget_CFLAGS = $(TEST_CFLAGS)
 # What a server says about a reply (we_ai_usage.c): the whole prompt in tokens
 # for each backend's style of counting, with and without a cache read.
-test_ai_usage_SOURCES = tests/test_ai_usage.c we_ai_usage.c we_fmt.c
+test_ai_usage_SOURCES = tests/test_ai_usage.c we_ai_usage.c we_ai_toolwire.c we_ai_toolcall.c we_fmt.c
 test_ai_usage_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_ai_usage_LDADD = $(JSONC_LIBS)
 # The loop detector (we_ai_loop.c): a repeated read is skipped, a command is
@@ -2713,6 +2713,7 @@ EXTRA_DIST = \
   tests/test_ai_scan_swap.c \
   tests/test_ai_read_owner.py \
   tests/test_ai_read_tools.py \
+  tests/test_ai_reply_end.py \
   tests/check-brk-bounds.sh \
   tests/row-reads.allow \
   tests/test_rowread.c \
@@ -3320,6 +3321,7 @@ EXTRA_DIST = \
   tests/harness/ai-edit-journeys/manifest.json \
   tests/harness/ai-menu-and-popups/manifest.json \
   tests/harness/ai-options-dialog/manifest.json \
+  tests/harness/ai-reply-end/manifest.json \
   tests/harness/ai-runtime/manifest.json \
   tests/harness/box-layout/manifest.json \
   tests/harness/buffer-owner/manifest.json \

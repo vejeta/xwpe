@@ -125,6 +125,7 @@
  X(RESCUE_NO_ROOM, "rescue-no-room", 0, WPE_SEAM_ALWAYS, "the emergency copy is refused with no space left, as in a full folder (we_write.c)") \
  X(AI_CHAT_READ_NO_TEXT, "ai-chat-read-no-text", 0, WPE_SEAM_ALWAYS, "the chat's read_file has no text to give, as when memory runs out (we_ai_ui.c)") \
  X(AI_WRITE_BOX_NO_ROWS, "ai-write-box-no-rows", 0, WPE_SEAM_ALWAYS, "the rows of a write box cannot be made, as when memory runs out (we_ai_ui.c)") \
+ X(AI_REPLY_LOST, "ai-reply-lost-bytes", 0, WPE_SEAM_ALWAYS, "the first bytes a reply brings are lost, as when memory runs out for them (we_ai_ui.c)") \
  X(AI_DIFF_ROW_LOST, "ai-diff-row-lost", 0, WPE_SEAM_ALWAYS, "the first row of a write box's diff is lost (we_ai_ui.c)") \
  X(AI_DIFF_NO_SEGMENTS, "ai-diff-no-segments", 0, WPE_SEAM_ALWAYS, "the diff of a write box comes back empty although the texts differ (we_ai_ui.c)") \
  X(AI_ANSWER_QUIET, "ai-answer-quiet", 0, WPE_SEAM_ALWAYS, "a question of the assistant takes a plain key after N-1 ticks of silence instead of ten, so a row that is not about the second answers at once (we_ai_ui.c)") \

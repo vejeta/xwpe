@@ -1,0 +1,16 @@
+{
+ "capability": "ai-reply-end",
+ "scenarios": [
+  {"id": "SC-ai-reply-end-01", "requirement": "A reply that ends cleanly without the @@END of a file is a whole file, on each of the three protocols", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_a_clean_end_without_the_mark_is_a_whole_file", "status": "new"},
+  {"id": "SC-ai-reply-end-02", "requirement": "A reply cut by the output limit writes nothing and is asked again with more room", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_a_reply_cut_by_the_limit_writes_nothing_and_asks_again", "status": "new"},
+  {"id": "SC-ai-reply-end-03", "requirement": "A filtered or refused reply writes nothing, is asked once more, ends with the server's own word and shows a refusal's text as the answer", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_a_filtered_reply_writes_nothing_asks_once_and_says_the_servers_word", "status": "new"},
+  {"id": "SC-ai-reply-end-04", "requirement": "A reply the server says it did not finish (load, unload, error) writes nothing and is asked again", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_a_failed_end_writes_nothing_and_asks_again", "status": "new"},
+  {"id": "SC-ai-reply-end-05", "requirement": "A word nobody has met with a file's @@END writes the file, and the trace names the word once", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_an_unknown_word_with_the_files_end_mark_writes_it_and_is_traced_once", "status": "new"},
+  {"id": "SC-ai-reply-end-06", "requirement": "A word nobody has met with a file's text and no @@END writes nothing and is asked again", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_an_unknown_word_without_the_mark_writes_nothing_and_asks_again", "status": "new"},
+  {"id": "SC-ai-reply-end-07", "requirement": "A word nobody has met with a one-line call runs the call", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_an_unknown_word_with_a_one_line_call_runs_it", "status": "new"},
+  {"id": "SC-ai-reply-end-08", "requirement": "The chat runs a tool line of a reply that ended cleanly or with a word nobody has met", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_the_chat_runs_a_tool_line_of_a_reply_that_ended_cleanly_or_with_an_unknown_word", "status": "new"},
+  {"id": "SC-ai-reply-end-09", "requirement": "The chat runs no tool from a reply that was cut, filtered or not finished, and says so", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_the_chat_runs_no_tool_from_a_reply_that_did_not_finish", "status": "new"},
+  {"id": "SC-ai-reply-end-10", "requirement": "An agent reply that lost bytes for want of memory writes nothing and is asked again", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_an_agent_reply_that_lost_bytes_writes_nothing", "status": "new"},
+  {"id": "SC-ai-reply-end-11", "requirement": "A chat reply that lost bytes runs no tool and says so", "layer": "ncurses", "test": "tests/test_ai_reply_end.py::test_a_chat_reply_that_lost_bytes_runs_no_tool", "status": "new"}
+ ]
+}

@@ -121,6 +121,10 @@ int wpe_toolwire_stream_take(const WpeToolStream *ws, WpeToolCall *call, int *ex
 /** wpe_toolwire_stream_any - Did the answer carry a call at all? */
 int wpe_toolwire_stream_any(const WpeToolStream *ws);
 
+/** wpe_toolwire_reason_is_call - Is @word (compared without case) a word a server ends a reply with when the
+ *  reply is the model's call (tool_calls, function_call, tool_use)?  Return: 1 when it is. */
+int wpe_toolwire_reason_is_call(const char *word);
+
 /**
  * wpe_toolwire_stream_result - Take the first call of the answer out of its
  * stream.

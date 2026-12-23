@@ -837,6 +837,23 @@ reachable only from a smaller `AIMaxOutputTokens`, and with 16384 or more the
 first cut already ends the run. An Edit or a completion whose reply was
 cut changes nothing: `[AI edit] the reply was cut (length) - nothing applied`.
 
+**A reply the server did not finish.** A reply is acted on only when the server
+said it was finished. The words that say so are `stop`, `end_turn`,
+`stop_sequence`, `tool_calls`, `tool_use`, `function_call`, `eos`, `eos_token`,
+`end` and `complete`, or no word at all (older servers give none); the words
+that say it was not are `length`, `max_tokens`, `model_length`,
+`content_filter`, `refusal`, `safety`, `load`, `unload` and `error`, compared
+without case. A reply that was not finished, and one that lost bytes for want
+of memory, writes no file and runs no tool: an agent or plan run asks the turn
+again (a filter or a refusal once, the others as a cut reply), then ends with
+`[AI] the server ended the reply with "content_filter"` and shows a refusal's
+text as the answer; the chat says `nothing was run from it` and runs no tool;
+an Edit or a completion changes nothing. A word that is in neither list is
+not guessed at: a call whose file ends with its `@@END`, or a call on one
+line, runs; a file without its end mark is not written and is asked for
+again; the trace says `reply end word unknown word=...` once a session, so the
+list can grow. A clean end without the `@@END` of a file is a whole file.
+
 **A long task and the window.** A local model forgets the start of a prompt
 longer than its window and does not say so. When the window is known (an
 Ollama model, or any backend with `AIContextTokens` set), an agent or plan run

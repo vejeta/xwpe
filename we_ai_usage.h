@@ -30,6 +30,16 @@ typedef struct {
 /* The stop reason of a reply the output limit cut, in the one vocabulary. */
 #define WPE_AI_REASON_CUT "length"
 
+/* How a reply ended, by the word the server gave (wpe_ai_usage_end_class). */
+enum wpe_ai_end_class {
+ WPE_AI_END_CLEAN,       /* the model finished: a whole reply (or the server said no word) */
+ WPE_AI_END_CUT,         /* the output limit or the model's own length ended it */
+ WPE_AI_END_FILTERED,    /* the server's filter or the model's refusal ended it */
+ WPE_AI_END_FAILED,      /* the server says it did not finish (load, unload, error) */
+ WPE_AI_END_UNKNOWN      /* a word the editor has not met: the reply's own marks decide */
+};
+enum wpe_ai_end_class wpe_ai_usage_end_class(const wpe_ai_usage *u);
+
 /* A JSON number field as a long, -1 when absent; a duration in nanoseconds as
    milliseconds, -1 when absent. */
 long wpe_ai_json_long(struct json_object *o, const char *key);

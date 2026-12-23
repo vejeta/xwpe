@@ -88,6 +88,7 @@ typedef struct {
  size_t         plen, pcap;
  char          *full;          /* whole reply so far (for the session log)     */
  size_t         flen, fcap;
+ int            lost;          /* bytes of this reply were lost for want of memory */
  int            fd;
  int            active;
  int            started;       /* a fresh reply line has been opened under "AI:" */
@@ -3227,6 +3228,8 @@ static void ai_tool_status(const char *line, size_t len, char *out, size_t n)
   ai_tool_status_say(out, n, tool, tool_len, arg, arg_len);
 }
 
+static int ai_reply_fault_loses_bytes(void);          /* the test's lost bytes, with the collector below */
+
 /**
  * ai_chat_keep_full - Add @delta to the whole reply kept for the session log.
  * @s: the chat; @dl: the delta's length.
@@ -3236,8 +3239,10 @@ static void ai_tool_status(const char *line, size_t len, char *out, size_t n)
  */
 static void ai_chat_keep_full(ai_chat_session *s, const char *delta, size_t dl)
 {
- if (!ai_chat_buf_reserve(&s->full, &s->fcap, s->flen + dl + 1, AI_FULL_FIRST))
+ if (ai_reply_fault_loses_bytes() || !ai_chat_buf_reserve(&s->full, &s->fcap, s->flen + dl + 1, AI_FULL_FIRST)) {
+  s->lost = 1;                        /* the reply is not whole: no tool is run from it */
   return;
+ }
  memcpy(s->full + s->flen, delta, dl);
  s->flen += dl;
  s->full[s->flen] = '\0';
@@ -3789,6 +3794,84 @@ static void ai_chat_save_cut_reply(ai_chat_session *s, const char *emsg)
  free(kept);
 }
 
+#define AI_END_LINE_MAX          240   /* the sentence about a reply that is not acted on */
+#define AI_FILTER_RETRIES_TURN   1     /* a filter or a refusal seldom answers differently: one try more, not three */
+#define AI_UNKNOWN_WORDS_MAX     8     /* unknown ending words the trace names once, per session */
+
+static void ai_op_end_sentence(const struct ai_async_op *op, char *out, size_t n);       /* with the cut handling, below */
+
+/**
+ * ai_end_note_unknown - Say in the trace, once per session, that a server ended a reply with a word not known.
+ * @word: the word as the server gave it.
+ *
+ * So the word is learnt: the list of clean and not clean words (wpe_ai_usage_end_class) grows from what servers say.
+ */
+static void ai_end_note_unknown(const char *word)
+{
+ static char seen[AI_UNKNOWN_WORDS_MAX][sizeof ((wpe_ai_usage *)0)->reason];
+ static int n;
+ int i;
+
+ for (i = 0; i < n; i++)
+  if (!strcasecmp(seen[i], word))
+   return;
+ if (n < AI_UNKNOWN_WORDS_MAX)
+  WPE_FMT_SHOWN(seen[n++], "%s", word);
+ wpe_ai_trace("reply end word unknown word=%s", word);
+}
+
+/**
+ * ai_reply_has_open_body - Does the reply hold a body (a file's text, a plan) whose @@END line is missing?
+ * @reply: the whole reply.
+ *
+ * Read with the one door for a body (wpe_tool_body_opens and wpe_tool_body_end), so what ends a body here is what
+ * ends it where the tool takes it.
+ * Return: 1 when a body opens and does not end.
+ */
+static int ai_reply_has_open_body(const char *reply)
+{
+ const char *line = reply, *next, *stop, *at;
+
+ while (line && *line) {
+  next = strchr(line, '\n');
+  next = next ? next + 1 : line + strlen(line);
+  if (wpe_plan_body_opens(line)) {
+   stop = wpe_tool_body_end(next);
+   if (!stop)
+    return 1;
+   at = stop == next ? next : stop + 1;
+   line = strchr(at, '\n');
+   line = line ? line + 1 : at + strlen(at);
+   continue;
+  }
+  line = next;
+ }
+ return 0;
+}
+
+/**
+ * ai_reply_may_act - May the editor run, write or apply what a reply says?
+ * @u: what the server said about the end; @lost: bytes of the reply were lost; @reply: its text.
+ *
+ * The user benefits because half a file is never written: a reply is acted on only when the server said it was
+ * finished (wpe_ai_usage_end_class), or said a word nobody has met and the reply's own marks are whole (a call with
+ * its @@END, or a one-line call).  A reply that lost bytes is never acted on.
+ * Return: 1 when it may be acted on.
+ */
+static int ai_reply_may_act(const wpe_ai_usage *u, int lost, const char *reply)
+{
+ enum wpe_ai_end_class cls = wpe_ai_usage_end_class(u);
+
+ if (lost)
+  return 0;
+ if (cls == WPE_AI_END_CLEAN)
+  return 1;
+ if (cls != WPE_AI_END_UNKNOWN)
+  return 0;
+ ai_end_note_unknown(u->reason);
+ return !ai_reply_has_open_body(reply ? reply : "");
+}
+
 /**
  * ai_chat_end_cut_reply - End a turn whose stream sent text and then an error.
  * @s: the chat, its stream complete.
@@ -3847,6 +3930,47 @@ static void ai_chat_note_turn(ai_chat_session *s)
 }
 
 /**
+ * ai_chat_reply_may_act - May a tool line of this turn's reply be run?
+ * @s: the chat, its stream complete.
+ */
+static int ai_chat_reply_may_act(ai_chat_session *s)
+{
+ wpe_ai_usage u;
+
+ wpe_ai_stream_usage(s->st, &u);
+ return ai_reply_may_act(&u, s->lost, s->full);
+}
+
+/**
+ * ai_chat_end_unfinished_reply - End a turn whose reply the server did not say it finished.
+ * @s: the chat, its stream complete.
+ *
+ * What the user gets: the text shown stays, one line says how the server ended it and that nothing was run from
+ * it, and the session keeps the text as a cut reply, never as an answer the model finished.
+ */
+static void ai_chat_end_unfinished_reply(ai_chat_session *s)
+{
+ wpe_ai_usage u;
+ char line[AI_END_LINE_MAX];
+ const char *why;
+
+ wpe_ai_stream_usage(s->st, &u);
+ why = s->lost ? "bytes lost" : u.reason;
+ if (s->lost)
+  WPE_FMT_SHOWN(line, "%s", AI_REPLY_PREFIX "the reply lost bytes for want of memory - nothing was run from it");
+ else if (wpe_ai_usage_end_class(&u) == WPE_AI_END_CUT)
+  WPE_FMT_SHOWN(line, AI_REPLY_PREFIX "the reply was cut (%s) - nothing was run from it", u.reason);
+ else
+  WPE_FMT_SHOWN(line, AI_REPLY_PREFIX "the server ended the reply with \"%s\" - nothing was run from it", u.reason);
+ ai_pane(s->ref, line, AI_ROLE_ERROR, 0);
+ if (!s->thought)
+  ai_chat_save_cut_reply(s, why);
+ ai_chat_session_save(s->ref);
+ wpe_ai_trace("chat reply not finished reason=%s (nothing run)", why);
+ ai_chat_turn_over(s);
+}
+
+/**
  * ai_chat_reply_done - The stream has ended: close the turn or take the next.
  * @s: the chat.
  *
@@ -3861,6 +3985,10 @@ static void ai_chat_reply_done(ai_chat_session *s)
  has_text = (s->full != NULL && s->flen > 0);
  if (has_text && ai_chat_end_cut_reply(s))
   return;
+ if ((has_text || s->lost) && !s->thought && !ai_chat_reply_may_act(s)) {
+  ai_chat_end_unfinished_reply(s);
+  return;
+ }
  if (has_text && !s->thought && ai_chat_take_tool_turn(s))
   return;
  if (!has_text && ai_chat_end_empty_reply(s))
@@ -6101,6 +6229,7 @@ static void ai_chat_next_turn(ai_chat_session *s)
  s->thought = 0;
  s->shown = 0;
  s->flen = 0; if (s->full) s->full[0] = '\0';
+ s->lost = 0;
  ai_chat_set_pending(s, AI_REPLY_PREFIX);     /* reply streams after "AI: " */
  ai_chat_wait_begin(s);                       /* the waiting line, spun by the heartbeat */
  if (ai_stream_watch(s->fd, s->st, ai_fd_cb, s) < 0)
@@ -10929,6 +11058,7 @@ struct ai_async_op {
  char    *thought;           /* what a turn of only thought said: shown, never acted on */
  size_t   thought_len, thought_cap;
  int      had_error;          /* the finished turn was a backend failure         */
+ int      lost;               /* bytes of the turn's reply were lost for want of memory */
  char    *err_msg;            /* the backend's own words for that failure, kept
                                 from the stream before it is freed               */
  int      transport_failed;   /* the run ended because the connection died: the
@@ -11126,7 +11256,7 @@ void wpe_ai_report_window_locked(FENSTER *f)
  * ai_collect_add - Append @delta to a growing text.
  * @text, @len, @cap: the text, its length and its room; @delta: the bytes.
  */
-static void ai_collect_add(char **text, size_t *len, size_t *cap, const char *delta)
+static int ai_collect_add(char **text, size_t *len, size_t *cap, const char *delta)
 {
  size_t dl = strlen(delta);
  if (*len + dl + 1 > *cap) {
@@ -11134,12 +11264,36 @@ static void ai_collect_add(char **text, size_t *len, size_t *cap, const char *de
   char *nb;
   while (*len + dl + 1 > nc) nc *= 2;
   nb = realloc(*text, nc);
-  if (!nb) return;
+  if (!nb) return 0;
   *text = nb; *cap = nc;
  }
  memcpy(*text + *len, delta, dl);
  *len += dl;
  (*text)[*len] = '\0';
+ return 1;
+}
+
+/**
+ * ai_reply_fault_loses_bytes - The test's word that the first bytes of a reply are lost, as for want of memory.
+ * Return: 1 once, when the fault is armed.
+ */
+static int ai_reply_fault_loses_bytes(void)
+{
+ static int taken;
+
+ if (taken || wpe_test_fault_count(WPE_TEST_FAULT_AI_REPLY_LOST) == 0)
+  return 0;
+ taken = 1;
+ return 1;
+}
+
+/**
+ * ai_op_may_act - May the finished turn's reply be acted on? (ai_reply_may_act for a task.)
+ * @op: the task whose turn has completed.
+ */
+static int ai_op_may_act(const ai_async_op *op)
+{
+ return ai_reply_may_act(&op->usage, op->lost, op->acc);
 }
 
 static wpe_ai_stream *ai_op_stream(ai_async_op *op);
@@ -11157,8 +11311,8 @@ static void ai_op_collect(const char *delta, void *ud)
  ai_async_op *op = ud;
  if (wpe_ai_stream_thought_only(ai_op_stream(op)))
   ai_collect_add(&op->thought, &op->thought_len, &op->thought_cap, delta);
- else
-  ai_collect_add(&op->acc, &op->acc_len, &op->acc_cap, delta);
+ else if (ai_reply_fault_loses_bytes() || !ai_collect_add(&op->acc, &op->acc_len, &op->acc_cap, delta))
+  op->lost = 1;                       /* the reply is not whole: it is never acted on (ai_op_may_act) */
 }
 
 /**
@@ -13520,9 +13674,13 @@ static void ai_edit_show_applied(FENSTER *f)
  */
 static void ai_report_cut_reply(ai_async_op *op, const char *who)
 {
- char line[AI_CUT_LINE_MAX];
- WPE_FMT_SHOWN(line, "%s the reply was cut (%s) - nothing applied", who,
-               op->usage.reason);
+ char line[AI_END_LINE_MAX];
+ char said[AI_END_LINE_MAX];
+ ai_op_end_sentence(op, said, sizeof said);
+ if (!op->lost && wpe_ai_usage_end_class(&op->usage) == WPE_AI_END_CUT)
+  WPE_FMT_SHOWN(line, "%s the reply was cut (%s) - nothing applied", who, op->usage.reason);
+ else
+  WPE_FMT_SHOWN(line, "%s %s - nothing applied", who, said + strlen("[AI] "));
  ai_pane(op->f, line, AI_ROLE_ERROR, 0);
  wpe_ai_trace("%s cut (not applied)", op->kind ? op->kind : "edit");
  ai_op_free(op);
@@ -13560,7 +13718,7 @@ static void ai_edit_done(ai_async_op *op)
   ai_op_free(op);
   return;
  }
- if (wpe_ai_usage_is_cut(&op->usage)) {
+ if (!ai_op_may_act(op)) {
   ai_report_cut_reply(op, "[AI edit]");
   return;
  }
@@ -14158,6 +14316,7 @@ static void ai_conv_next_turn(ai_async_op *op)
  }
  op->fd = wpe_ai_stream_fd(op->st);
  op->acc_len = 0;
+ op->lost = 0;
  if (op->acc) op->acc[0] = '\0';
  op->thought_len = 0;
  if (op->thought) op->thought[0] = '\0';
@@ -14554,11 +14713,36 @@ static void ai_conv_report_backend_error(ai_async_op *op)
  */
 static int ai_conv_room_to_ask_again(const ai_async_op *op)
 {
- if (op->cut_turn >= WPE_AI_CUT_RETRIES_TURN)
+ enum wpe_ai_end_class cls = wpe_ai_usage_end_class(&op->usage);
+ int turn_most = cls == WPE_AI_END_FILTERED ? AI_FILTER_RETRIES_TURN : WPE_AI_CUT_RETRIES_TURN;
+
+ if (op->cut_turn >= turn_most)
   return 0;
  if (op->cut_run >= WPE_AI_CUT_RETRIES_RUN)
   return 0;
- return wpe_ai_output_room_after_cut(op->max_output);
+ if (cls == WPE_AI_END_CUT)
+  return wpe_ai_output_room_after_cut(op->max_output);
+ return op->max_output > 0 ? op->max_output : e_ai_max_output;    /* the limit did not end it: the room stays */
+}
+
+/**
+ * ai_op_end_sentence - What the pane says about a reply that is not acted on.
+ * @op: the task; @out, @n: the sentence.
+ *
+ * The user reads the server's own word, as the server gave it, so a word that seldom helps to ask again for
+ * (a filter, a refusal) is not mistaken for a task too large for the window.
+ */
+static void ai_op_end_sentence(const ai_async_op *op, char *out, size_t n)
+{
+ if (op->lost)
+  (void)wpe_fmt_shown(out, n, "%s", "[AI] the reply lost bytes for want of memory");
+ else if (wpe_ai_usage_end_class(&op->usage) == WPE_AI_END_CUT)
+  (void)wpe_fmt_shown(out, n, "%s", "[AI] the reply was cut again - the task is too large for this window");
+ else if (wpe_ai_usage_end_class(&op->usage) == WPE_AI_END_UNKNOWN)
+  wpe_fmt_shown(out, n, "[AI] the server ended the reply with \"%s\" and a file's end mark is missing",
+                op->usage.reason);
+ else
+  wpe_fmt_shown(out, n, "[AI] the server ended the reply with \"%s\"", op->usage.reason);
 }
 
 /**
@@ -14580,8 +14764,12 @@ static void ai_conv_ask_cut_turn_again(ai_async_op *op, int room)
  wpe_ai_trace("agent cut reason=%s retry=%d num_predict=%d", op->usage.reason,
               op->cut_turn, room);
  if (e_window_is_open(op->cn, op->f)) {
-  WPE_FMT_SHOWN(line, "[agent] the reply was cut (%s) - retrying with more output room",
-                op->usage.reason);
+  if (wpe_ai_usage_end_class(&op->usage) == WPE_AI_END_CUT)
+   WPE_FMT_SHOWN(line, "[agent] the reply was cut (%s) - retrying with more output room",
+                 op->usage.reason);
+  else
+   WPE_FMT_SHOWN(line, "[agent] the server ended the reply with \"%s\" - asking again",
+                 op->lost ? "bytes lost" : op->usage.reason);
   ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
  }
  ai_conv_next_turn(op);
@@ -14598,10 +14786,16 @@ static void ai_conv_ask_cut_turn_again(ai_async_op *op, int room)
  */
 static void ai_conv_end_on_cut(ai_async_op *op)
 {
+ char line[AI_END_LINE_MAX];
+
  wpe_ai_trace("agent cut reason=%s retry=none (stopped)", op->usage.reason);
- if (e_window_is_open(op->cn, op->f))
-  ai_pane(op->f, "[AI] the reply was cut again - the task is too large for this window",
-          AI_ROLE_ERROR, 0);
+ if (e_window_is_open(op->cn, op->f)) {
+  ai_op_end_sentence(op, line, sizeof line);
+  ai_pane(op->f, line, AI_ROLE_ERROR, 0);
+  /* A refusal is the model's answer: what it said is shown as the answer, never run or written. */
+  if (wpe_ai_usage_end_class(&op->usage) == WPE_AI_END_FILTERED && op->acc && op->acc[0] && !op->lost)
+   ai_pane_multiline(op->f, op->acc, AI_ROLE_ASSISTANT, 0);
+ }
  op->end_reason = AI_END_CUT;
  ai_conv_end(op);
 }
@@ -14697,7 +14891,7 @@ static void ai_conv_on_reply(ai_async_op *op)
  }
  op->exceeded = 0;                  /* an answer of any kind: "twice in a row" starts again */
  ai_conv_show_thought(op);
- if (wpe_ai_usage_is_cut(&op->usage)) {
+ if (!ai_op_may_act(op)) {
   ai_conv_on_cut(op);
   return;
  }
@@ -15253,7 +15447,7 @@ static void ai_complete_review(FENSTER *f, ai_async_op *op, wpe_ai_seg *segs, in
  */
 static int ai_complete_ended_on_cut(ai_async_op *op)
 {
- if (!wpe_ai_usage_is_cut(&op->usage))
+ if (ai_op_may_act(op))
   return 0;
  ai_report_cut_reply(op, "[AI complete]");
  return 1;

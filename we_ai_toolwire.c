@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "we_ai_toolwire.h"
 
@@ -471,6 +472,20 @@ int wpe_toolwire_stream_delta(WpeToolStream *ws, struct json_object *delta)
 int wpe_toolwire_stream_any(const WpeToolStream *ws)
 {
  return ws->seen > 0;
+}
+
+/* The words a server ends a reply with when the reply is the model's call: OpenAI's tool_calls, the older
+   function_call, the claude backend's tool_use. */
+static const char *const tw_call_reasons[] = { "tool_calls", "function_call", "tool_use" };
+
+int wpe_toolwire_reason_is_call(const char *word)
+{
+ size_t i;
+
+ for (i = 0; i < sizeof tw_call_reasons / sizeof tw_call_reasons[0]; i++)
+  if (!strcasecmp(word, tw_call_reasons[i]))
+   return 1;
+ return 0;
 }
 
 int wpe_toolwire_stream_take(const WpeToolStream *ws, WpeToolCall *call, int *extra,
