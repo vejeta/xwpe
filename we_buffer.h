@@ -338,6 +338,8 @@ int    e_buffer_txn_splice_parts(WpeBufferTxn *t, BUFFER *b, int y, int n_del,
                                  const WpeBufferPart *parts, int nparts, WpeBufferStep step);
 int    e_buffer_txn_move_lines(WpeBufferTxn *t, BUFFER *from, int y_from, int n,
                                BUFFER *to, int y_to);
+int    e_buffer_txn_copy_lines_with_breakpoints(WpeBufferTxn *t, BUFFER *to, int y, BUFFER *src,
+                                                int from, int n, WpeBufferStep step);
 int    e_buffer_txn_delete_lines(WpeBufferTxn *t, BUFFER *b, int y, int n, WpeBufferStep step);
 int    e_buffer_txn_copy_lines(WpeBufferTxn *t, BUFFER *to, int y, BUFFER *src, int from,
                                int n, WpeBufferStep step);

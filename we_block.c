@@ -84,6 +84,7 @@ static int e_copy_block_covered(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f
                                 Undo **rec);
 static int e_paste_over_selection(FENSTER *f, BUFFER *bs, const POINT *begin, const POINT *end);
 static int e_copy_block_as_rows(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f, int paste);
+static int e_blk_move_as_rows(FENSTER *f);
 
 /**
  * e_blk_of - The block a window has marked.
@@ -877,7 +878,7 @@ int e_blck_move(FENSTER *f)
  f = e_edit_window(f, wpe_action_name(WPE_ACT_BLOCK_MOVE));
  if (f == NULL || e_blk_refuse_unmarked(f))
   return(0);
- if (e_block_move_marked(f) == E_BLOCK_NOMEM)
+ if (e_blk_move_as_rows(f) == E_BLOCK_NOMEM)
   wpe_buffer_say_nomem(e_window_text(f), "the block move");
  return(0);
 }
@@ -1216,6 +1217,31 @@ static int e_blk_put_line(WpeBlockOp *op, BUFFER *b, int row, int n_del,
 }
 
 /**
+ * e_blk_move_whole_as_rows - The move of @n whole lines as the rows records of
+ * every key: copies of the lines, with their breakpoints, go in above line
+ * @row_to, then the originals are deleted, so each half keeps the rows it
+ * replaced and Ctrl-U gives both back.
+ * Return: the row the first copy stands on once the originals are gone.
+ */
+static int e_blk_move_whole_as_rows(WpeBlockOp *op, int row_from, int n, int row_to)
+{
+ int y_from = e_blk_row_now(op, op->bv, row_from);
+ int y_to = e_blk_row_now(op, op->bz, row_to), y_del, landed;
+
+ landed = e_buffer_txn_copy_lines_with_breakpoints(&op->t, op->bz, y_to, op->bv, y_from, n,
+                                                   op->step);
+ if (landed < 0)
+  landed = n;                    /* refused: nothing commits, the count is never used */
+ e_blk_note(op, op->bz, y_to, 0, landed);
+ y_del = e_blk_row_now(op, op->bv, row_from);
+ e_buffer_txn_delete_lines(&op->t, op->bv, y_del, n, op->step);
+ e_blk_note(op, op->bv, y_del, n, 0);
+ if (op->bv == op->bz && y_del < y_to)
+  y_to -= n;                     /* the lines above the copies went too */
+ return(y_to);
+}
+
+/**
  * e_blk_move_whole - Add the move of @n whole lines of the block's buffer
  * from @row_from to above line @row_to of the buffer it reaches (rows as
  * the user sees them now), each with its breakpoint.
@@ -1223,10 +1249,13 @@ static int e_blk_put_line(WpeBlockOp *op, BUFFER *b, int row, int n_del,
  */
 static int e_blk_move_whole(WpeBlockOp *op, int row_from, int n, int row_to)
 {
- int y_from = e_blk_row_now(op, op->bv, row_from), y_to, landed;
+ int y_from, y_to, landed;
 
  if (n <= 0)
   return(-1);
+ if (op->step == E_BUFFER_STEP_NEW)
+  return(e_blk_move_whole_as_rows(op, row_from, n, row_to));
+ y_from = e_blk_row_now(op, op->bv, row_from);
  e_blk_note(op, op->bv, y_from, n, 0);
  y_to = e_blk_row_now(op, op->bz, row_to);
  landed = e_buffer_txn_move_lines(&op->t, op->bv, y_from, n, op->bz, y_to);
@@ -1683,7 +1712,8 @@ static int e_blk_delete_as_rows(FENSTER *f, int rewrap)
  if (r == E_BLOCK_MOVED)
  {
   e_blk_mark_source_left(&op);
-  e_buffer_redo_view_keep(b, e_buffer_step_pieces(b));   /* Ctrl-R leaves the cursor where the text began */
+  /* Ctrl-U marks the block again, the cursor behind it; Ctrl-R leaves the cursor where the text began */
+  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &end, &b->b);
  }
  else
   e_buffer_cursor_set(b, cursor.y, cursor.x);
@@ -1933,6 +1963,40 @@ static int e_blk_move_covered(int x, int y, BUFFER *bv, BUFFER *bz, FENSTER *f, 
  e_blk_cover_end(bv, bz);
  e_blk_give_record(&op, r, rec);
  e_blk_give_left_row(&op, r, left_row);
+ return(r);
+}
+
+/**
+ * e_blk_move_as_rows - Move the block window @f marks to its cursor with the
+ * records every other key makes: the copies of the lines go in with their
+ * breakpoints and the originals leave, each half keeping the rows it
+ * replaced, so one Ctrl-U gives the block back where it was and one Ctrl-R
+ * moves it again, whatever rows the move made wrap.  Made whole or not at
+ * all.
+ * Return: E_BLOCK_MOVED, E_BLOCK_NOT_MOVED or E_BLOCK_NOMEM; it says
+ * nothing itself.
+ */
+static int e_blk_move_as_rows(FENSTER *f)
+{
+ BUFFER *b = e_window_text(f);
+ POINT end = e_window_screen(f)->mark_end;
+ WpeBlockOp op;
+ int r, fault, prepared;
+
+ fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_MOVE);
+ prepared = e_move_block_prepare(&op, b->b.x, b->b.y, b, b, f, E_BLK_KIND_ROWS);
+ e_buffer_step_begin(b);
+ r = e_blk_op_make(&op, prepared);
+ if (r == E_BLOCK_MOVED)
+ {
+  e_blk_show_moved(&op, f);
+  /* Ctrl-U marks the block where it was, the cursor behind it; Ctrl-R marks it where it landed */
+  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &end, &b->b);
+ }
+ e_buffer_test_fault_leave(fault);
+ e_buffer_step_end(b);
+ if (r == E_BLOCK_MOVED)
+  f->save = b->cn->maxchg + 1;
  return(r);
 }
 

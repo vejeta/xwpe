@@ -3,9 +3,9 @@ after Undo the text has the bytes, rows and breakpoints of before the step,
 after Redo those of after it, whatever the rows the step left (a fresh wrap or
 not), and also in a row of two steps undone and redone in turn.
 
-The block kinds (copy, move, delete, cut, paste) are replayed by their own
-records today and are red here until the passes of the design make them rows
-records; they are marked, not hidden."""
+Every kind, the block commands included, keeps the rows it replaced in a record
+like the others, so no combination is expected to fail.  The default seeds are
+quick; EM_PLACES_SEEDS and EM_PLACES_FIRST widen the walk."""
 import os
 import random
 
@@ -27,14 +27,11 @@ KINDS = {"type": ("type", b"x"), "type blank": ("type", b" "), "wide": ("type", 
          "change all": ("replace_all", (b"a", b"zzz")), "block indent": ("block_indent", None),
          "block delete": ("block_delete", None), "cut": ("edit_cut", None), "paste": ("edit_paste", None),
          "block copy": ("block_copy", None), "block move": ("block_move", None)}
+# the kinds whose Undo marks the block the user had again, and whose Redo leaves the block the step left
+BLOCK_BACK = ("block delete", "cut", "block move")
 NEEDS_BLOCK = ("block indent", "block delete", "cut", "paste", "block copy", "block move")
 SEEDS = int(os.environ.get("EM_PLACES_SEEDS", "6"))
 FIRST = int(os.environ.get("EM_PLACES_FIRST", "0"))
-# The combinations that are red today, exactly, for the default seeds: the block kinds that
-# are still replayed by records of their own (passes 3 and 4 of DESIGN-undo-places).  A
-# strict mark fails when its combination goes green, so each cure removes its entries.
-RED_ONE = {(0, "block move"), (4, "block move")}
-RED_TWO = {1}
 
 
 def _send(s, *names):
@@ -89,23 +86,15 @@ def _step(s, rng, rows, name):
         if name == "paste":
             _send(s, "edit_copy")
     _goto(s, rows, *t)
+    marked = (s.last.win.mb, s.last.win.me)
     s.send(keymap.keys_for(STY, act, arg) if arg is not None else keymap.keys_for(STY, act))
     if s.last.ctx == "message":
         s.send(["\r"])
+    return marked
 
 
 def _one(seed, name):
-    red = (seed, name) in RED_ONE and FIRST == 0
-    return pytest.param(seed, name, id="%d-%s" % (seed, name),
-                        marks=[pytest.mark.xfail(reason="a block record, passes 3 and 4", strict=True)]
-                        if red else [])
-
-
-def _two(seed):
-    red = seed in RED_TWO and FIRST == 0
-    return pytest.param(seed, id=str(seed),
-                        marks=[pytest.mark.xfail(reason="a block record, passes 3 and 4", strict=True)]
-                        if red else [])
+    return pytest.param(seed, name, id="%d-%s" % (seed, name))
 
 
 # combinations kept apart from the default seeds, each a cause that was cured: 48 "delete word"
@@ -122,7 +111,8 @@ def test_undo_and_redo_of_one_step_give_back_bytes_rows_and_margin(tmp_path, see
         rows = list(s.last.win.lines)
         _breakpoints(s, rng, rows)
         before = _state(s)
-        _step(s, rng, rows, name)
+        marked = _step(s, rng, rows, name)
+        left = (s.last.win.mb, s.last.win.me)
         after = _state(s)
         if after == before:
             return                  # the step changed nothing: there is nothing to undo
@@ -130,13 +120,17 @@ def test_undo_and_redo_of_one_step_give_back_bytes_rows_and_margin(tmp_path, see
         for _ in range(undos):
             _send(s, "undo")
         assert _state(s) == before, "after Undo of %s" % name
+        if name in BLOCK_BACK:
+            assert (s.last.win.mb, s.last.win.me) == marked, "the block after Undo of %s" % name
         for _ in range(undos):
             _send(s, "redo")
         assert _state(s) == after, "after Redo of %s" % name
+        if name in BLOCK_BACK:
+            assert (s.last.win.mb, s.last.win.me) == left, "the block after Redo of %s" % name
 
 
 # @scenario SC-edit-model-27
-@pytest.mark.parametrize("seed", [_two(s) for s in range(FIRST, FIRST + 3 * SEEDS)])
+@pytest.mark.parametrize("seed", range(FIRST, FIRST + 3 * SEEDS))
 def test_undo_and_redo_of_two_steps_in_turn_give_back_each_state(tmp_path, seed):
     """Two steps of random kinds (block kinds included), then Undo twice and Redo twice."""
     rng = random.Random(seed)

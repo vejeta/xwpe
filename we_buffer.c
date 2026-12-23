@@ -4047,6 +4047,66 @@ static int buffer_move_rebuilds(const BUFFER *from, const BUFFER *to)
 }
 
 /**
+ * e_buffer_txn_copy_lines_with_breakpoints - Add copies of @n whole lines of
+ * @src from row @from, put in at row @y of @to, each line with the breakpoint
+ * its row has once the items so far commit.
+ * @step: how the splice counts for Ctrl-U.
+ *
+ * The first half of a move that keeps the rows it replaced: the lines are
+ * copied here and the originals deleted by their own item, so each is a
+ * record of rows.  A copy into a buffer of another width is wrapped again and
+ * carries no breakpoint.  Return: how many lines it puts in, or E_BUFFER_NOMEM
+ * / E_BUFFER_RANGE as e_buffer_txn_splice.
+ */
+int e_buffer_txn_copy_lines_with_breakpoints(WpeBufferTxn *t, BUFFER *to, int y, BUFFER *src,
+                                             int from, int n, WpeBufferStep step)
+{
+ WpeBufferTxnBuffer *e;
+ WpeBufferTxnSplice *sp;
+ const STRING *line;
+ STRING *lines;
+ int *brk = NULL, nbrk = 0, k, i, has;
+
+ if (t->refused != E_BUFFER_OK || n <= 0)
+  return(t->refused);
+ if ((lines = e_buffer_lines_copy(src, from, n, to, &k)) == NULL)
+  return(buffer_txn_refuse(t, E_BUFFER_NOMEM));
+ if (k == n && buffer_brp(src) != NULL && buffer_brp(to) != NULL)
+ {
+  if ((brk = buffer_array(n, sizeof(int))) == NULL)
+  {
+   e_buffer_lines_free(lines, k);
+   return(buffer_txn_refuse(t, E_BUFFER_NOMEM));
+  }
+  for (i = 0; i < n; i++)
+   if (buffer_txn_view(t, src, from + i, &line, &has) == E_BUFFER_OK && has)
+    brk[nbrk++] = i;
+ }
+ if ((e = buffer_txn_room(t, to)) == NULL || !buffer_txn_in_range(e->lines, y, 0, k))
+ {
+  e_buffer_lines_free(lines, k);
+  free(brk);
+  return(buffer_txn_refuse(t, E_BUFFER_RANGE));
+ }
+ if ((sp = buffer_txn_slot(t, to, y, 0, k, step)) == NULL)
+ {
+  e_buffer_lines_free(lines, k);
+  free(brk);
+  return(buffer_txn_refuse(t, E_BUFFER_NOMEM));
+ }
+ sp->lines = lines;
+ sp->brk = brk;
+ sp->nbrk = nbrk;
+ if (buffer_txn_take(t, e, sp, nbrk) != E_BUFFER_OK)
+ {
+  e_buffer_lines_free(lines, k);
+  free(brk);
+  return(buffer_txn_refuse(t, E_BUFFER_NOMEM));
+ }
+ return(k);
+}
+
+/**
  * e_buffer_txn_move_lines - Add a move of @n whole lines from row @y_from of
  * @from to row @y_to of @to (the same buffer or another).
  *
