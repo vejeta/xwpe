@@ -35,6 +35,7 @@ case "$GIT_DIR" in
           exit127) echo "git: died" >&2; exit 127 ;;
           kill) kill -9 $PPID; exit 137 ;;
           after-kill) /usr/bin/git "$@"; kill -9 $PPID; exit 137 ;;
+          after-kill-self) /usr/bin/git "$@"; kill -9 $$ ;;
         esac
       fi
     done ;;
@@ -42,13 +43,15 @@ esac
 exec /usr/bin/git "$@"
 """
 
-# (id, the argument that names the step, how the git dies there)
+# (id, the argument that names the step, how the git dies there, whether the commit was made all the same)
+# A git killed after it moved the branch has made the commit: HEAD says so, and the index follows it.
 STEPS = [
-    ("index-info-127", "--index-info", "exit127"),
-    ("index-info-killed", "--index-info", "kill"),
-    ("index-written-then-killed", "--index-info", "after-kill"),
-    ("ref-127", "HEAD", "exit127"),
-    ("ref-killed", "HEAD", "kill"),
+    ("index-info-127", "--index-info", "exit127", False),
+    ("index-info-killed", "--index-info", "kill", False),
+    ("index-written-then-killed", "--index-info", "after-kill", False),
+    ("ref-127", "HEAD", "exit127", False),
+    ("ref-killed", "HEAD", "kill", False),
+    ("ref-moved-then-git-killed", "HEAD", "after-kill-self", True),
 ]
 
 
@@ -62,10 +65,11 @@ def _index_and_head(tmp_path):
 # @scenario SC-ai-contain-commit-dies
 @pytest.mark.parametrize("step", STEPS, ids=[s[0] for s in STEPS])
 def test_a_git_that_dies_in_the_commit_line_leaves_head_and_the_index_as_they_were(tmp_path, step):
-    _name, marker, how = step
+    _name, marker, how, made = step
     _git_repo(tmp_path)
     head_before, staged_before = _index_and_head(tmp_path)
     assert staged_before == "", staged_before
+    git_folder_before = set(os.listdir(tmp_path / ".git"))
     gbin = tmp_path.parent / (tmp_path.name + ".gbin")
     gbin.mkdir()
     stub = gbin / "git"
@@ -88,12 +92,17 @@ def test_a_git_that_dies_in_the_commit_line_leaves_head_and_the_index_as_they_we
         wait_box_keys(s, trace, REVIEW_SETTLED)
         s.key("c", delay=0.8)
         s.key("\r", delay=1.0)
-        assert wait_trace(s, trace, "changeset not committed", 60), open(str(trace)).read()[-800:]
+        ends = "changeset commit end" if made else "changeset not committed"
+        assert wait_trace(s, trace, ends, 60), open(str(trace)).read()[-800:]
         alive = s.alive()
     head_after, staged_after = _index_and_head(tmp_path)
-    assert head_after == head_before, "the branch moved though the commit line died"
+    if made:
+        assert head_after != head_before, "the git moved the branch, yet the line called the commit not made"
+    else:
+        assert head_after == head_before, "the branch moved though the commit line died"
     assert staged_after == "", "the commit line died and left the user's index staged:\n" + staged_after
-    assert not os.path.exists(tmp_path / ".git" / "index.lock"), "the commit line left index.lock behind"
+    left = set(os.listdir(tmp_path / ".git")) - git_folder_before
+    assert left <= {"index.lock"}, "the commit line left a file in .git that git does not know: %s" % sorted(left)
     assert alive, "a commit line that died ended the editor"
 
 

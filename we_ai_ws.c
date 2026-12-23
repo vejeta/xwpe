@@ -9679,16 +9679,19 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  ">> \"$INF\" || exit 18; fi; " \
  "IFS= read -r S < \"$M\"; if [ -n \"$O\" ]; then K=commit; else K='commit (initial)'; fi; " \
  /* The user's index is taken as git takes it (index.lock), the new index is made beside it and only
-    put in its place once the branch has moved, as `git commit` does: a git or a shell that dies
-    at any step before leaves the index as it was, never staged without a commit. */ \
+    put in its place (through index.lock itself, the one file git names) once the branch has moved,
+    as `git commit` does: a git or a shell that dies at any step before leaves the index as it was,
+    never staged without a commit. */ \
  "if ! ( set -C; : > \"$I.lock\" ) 2>/dev/null; then echo \"your index is locked: $I.lock exists. Another git is using it; if no git is running, remove that file and commit again.\"; exit 94; fi; " \
- "NX=\"$I.xwpe-new\"; rm -f \"$NX\"; " \
- "if [ -e \"$I\" ]; then cp \"$I\" \"$NX\" || { echo 'your index could not be copied'; rm -f \"$NX\" \"$I.lock\"; exit 93; }; fi; " \
+ "NX=\"$" WS_ROOM_OUT_VAR "/index.new\"; rm -f \"$NX\"; " \
+ "if [ -e \"$I\" ]; then cp \"$I\" \"$NX\" || { echo 'your index could not be copied'; rm -f \"$I.lock\"; exit 93; }; fi; " \
  "%s" \
- "( cd \"$W\" && GIT_INDEX_FILE=\"$NX\" GIT_WORK_TREE=\"$W\" " WS_GIT_WORD " update-index -z --index-info < \"$INF\" ) || { rm -f \"$NX\" \"$I.lock\"; exit 19; }; " \
+ "( cd \"$W\" && GIT_INDEX_FILE=\"$NX\" GIT_WORK_TREE=\"$W\" " WS_GIT_WORD " update-index -z --index-info < \"$INF\" ) || { rm -f \"$I.lock\"; exit 19; }; " \
  "%s" \
- "if ! " WS_GIT_WORD " update-ref -m \"$K: $S\" HEAD \"$N\" \"$O\"; then rm -f \"$NX\" \"$I.lock\"; exit 20; fi; " \
- "mv \"$NX\" \"$I\" || { echo 'the commit was made, but your index could not be replaced'; rm -f \"$NX\" \"$I.lock\"; exit 93; }; rm -f \"$I.lock\"; " \
+ /* A git that died after it moved the branch has made the commit: HEAD says so, and the index goes on. */ \
+ "if ! " WS_GIT_WORD " update-ref -m \"$K: $S\" HEAD \"$N\" \"$O\"; then " \
+ "H=$(" WS_GIT_WORD " rev-parse -q --verify HEAD); if [ \"$H\" != \"$N\" ]; then rm -f \"$I.lock\"; exit 20; fi; fi; " \
+ "if ! { cat \"$NX\" > \"$I.lock\" && mv \"$I.lock\" \"$I\"; }; then echo 'the commit was made, but your index could not be replaced'; rm -f \"$I.lock\"; exit 93; fi; " \
  "echo tree=$TR; echo commit=$N"
 
 /* What the test seam runs inside the commit line: one more malformed entry for the index, a second

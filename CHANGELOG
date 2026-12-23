@@ -2422,8 +2422,10 @@ Changes
   staged.  The commit makes the new index beside yours and takes git's own
   index.lock, as git commit does, and puts the new index in place only once the
   branch has moved: a git that answers 127, a git or a shell that is killed, or
-  a full disk at any step leaves HEAD and your index as they were (a killed
-  commit leaves index.lock, as git does).  Rows: tests/test_ai_commit_dies.py.
+  a full disk before that leaves HEAD and your index as they were (a killed
+  commit leaves index.lock, as git does, and the pane says what to do with
+  it).  A git killed after it moved the branch has made the commit, and the
+  index follows it.  Rows: tests/test_ai_commit_dies.py.
 
 * A folder on your PATH that you reach through a link (~/bin that is a link,
   a home that is a link, /tmp or /var on a Mac) finds its programs in the
