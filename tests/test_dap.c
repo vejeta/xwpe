@@ -544,8 +544,11 @@ static long cpu_ms(void)
    editor's own, we_child.h) the documented bound is the editor's, the wait
    for `disconnect`, the grace after SIGTERM and the kill grace, plus slack
    (E_DAP_CLOSE_MAX_MS).  The earlier private bound, 4 s, is not kept: the
-   ladder waits the whole grace after SIGTERM before SIGKILL.  Not scaled. */
-#define UNANSWERED_QUIT_BOUND_MS (E_DAP_CLOSE_MAX_MS + QUIT_SLACK_MS)
+   ladder waits the whole grace after SIGTERM before SIGKILL.  The wait for
+   `disconnect` follows XWPE_TEST_WAIT_SCALE (we_dap_sync.c); the ladder's
+   own graces are not scaled. */
+#define UNANSWERED_QUIT_BOUND_MS \
+ (test_scaled_ms(E_DAP_DISCONNECT_MS) + WPE_CHILD_END_GRACE_MS + WPE_CHILD_END_KILL_MS + QUIT_SLACK_MS)
 
 static char self_path[PATH_MAX];   /* this program: the fake adapter */
 
@@ -2354,7 +2357,7 @@ static void test_stdio_end_is_told_within_the_bound(void)
 {
  e_dap_host host;
  e_dap_session *s;
- long began, took;
+ long began, took, bound;
 
  memset(&host, 0, sizeof host);
  host.on_output = order_output;
@@ -2368,8 +2371,9 @@ static void test_stdio_end_is_told_within_the_bound(void)
  CHECK(e_dap_run(s) == 0, "the run did not end with the program");
  took = ms_now() - began;
  CHECK(!strcmp(told_order, "end"), "the end is told once");
- CHECK(took >= E_DAP_DISCONNECT_MS - QUIT_SLACK_MS &&
-       took <= E_DAP_DISCONNECT_MS + QUIT_SLACK_MS * 2,
+ bound = test_scaled_ms(E_DAP_DISCONNECT_MS);
+ CHECK(took >= bound - QUIT_SLACK_MS &&
+       took <= bound + QUIT_SLACK_MS * 2,
        "the end is told at the bound");
  e_dap_close(s);
 }
@@ -2499,7 +2503,7 @@ static void test_close_hangs_up_before_the_ladder(void)
    and does not answer) is not waited for: Quit is over at the wait for
    `disconnect`, not after the exit wait's bound as well.
    @scenario SC-debug-18 */
-#define PEER_QUIT_MAX_MS (E_DAP_DISCONNECT_MS + QUIT_SLACK_MS)
+#define PEER_QUIT_MAX_MS (test_scaled_ms(E_DAP_DISCONNECT_MS) + QUIT_SLACK_MS)
 static void test_close_does_not_wait_for_a_peer_it_did_not_start(void)
 {
  e_dap_reader rd;

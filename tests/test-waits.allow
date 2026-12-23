@@ -246,7 +246,6 @@ tests/x11/test_pcmap.py WS=3
 tests/x11/test_program_name.py WS=1
 tests/x11/test_resize.py WS=6
 tests/x11/test_run_in_xterm.py WS=2
-tests/x11/test_run_typing.py WS=2
 tests/x11/test_session_owner.py WS=1
 tests/x11/test_short_command_cancel.py WE=1 WS=5
 tests/x11/test_short_command_repaint.py WS=3

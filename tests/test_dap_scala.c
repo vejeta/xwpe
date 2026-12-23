@@ -178,7 +178,8 @@ static int is_program_in(int pid, const char *dir)
 }
 
 /**
- * wait_program_end - Give a program that is still ending PROGRAM_END_MS.
+ * wait_program_end - Give a program that is still ending PROGRAM_END_MS,
+ * times XWPE_TEST_WAIT_SCALE.
  * @pid: the program.
  *
  * The process is not the test's child, so waitpid cannot wait for it:
@@ -188,7 +189,7 @@ static int is_program_in(int pid, const char *dir)
  */
 static int wait_program_end(int pid)
 {
- return test_wait_gone(pid, PROGRAM_END_MS);
+ return test_wait_gone(pid, test_scaled_ms(PROGRAM_END_MS));
 }
 
 /**

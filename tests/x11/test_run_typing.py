@@ -3,8 +3,7 @@
 Ctrl-F9 runs the program with its output in Messages; a line typed in the
 editor's window is the program's input, and Ctrl-C stops it as on a
 terminal.  The program here reads one line and then waits for SIGINT; it
-writes what it received into files, so the row asserts on disk.  ASCII only:
-the Wayland harness cannot type characters above Latin-1.
+writes what it received into files, so the row asserts on disk.
 
 The Wayland twin (tests/wayland/test_run_typing.py) runs the same body.
 """
@@ -13,8 +12,7 @@ import os
 import pytest
 from host_tools import needs
 
-from conftest import _sleep
-from gui_owner import holds_within
+from gui_owner import holds_within, wait_run_loop_has_keys
 
 READER_PROG = (
     "#include <signal.h>\n"
@@ -68,7 +66,8 @@ def _read(path):
 
 # @scenario SC-screen-07
 @needs("gcc")
-@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": READER_PROG}],
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": READER_PROG,
+                                   "XWPE_TEST_UI_TRACE": True}],
                          indirect=True)
 def test_a_line_and_ctrl_c_typed_for_a_running_program_reach_it(xwpe):
     """Ctrl-F9 builds and runs the program; the line typed in the window
@@ -76,7 +75,7 @@ def test_a_line_and_ctrl_c_typed_for_a_running_program_reach_it(xwpe):
     xwpe.key("ctrl+F9")
     assert _wait(lambda: os.path.exists(_in_dir(xwpe, "ready.txt")),
                  BUILD_RUN_S), "Ctrl-F9 should build and start the program"
-    _sleep(0.5)
+    wait_run_loop_has_keys(xwpe)
     xwpe.type(TYPED, delay=0.3)
     xwpe.key("Return", delay=0.5)
     assert _wait(lambda: os.path.exists(_in_dir(xwpe, "line.txt")), ANSWER_S), \
@@ -123,7 +122,8 @@ RAW_KEYS_WANTED = "27 91 65 27 91 49 53 126 27 91 51 126 113"
 
 # @scenario SC-keymap-17
 @needs("gcc")
-@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": RAW_READER_PROG}],
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": RAW_READER_PROG,
+                                   "XWPE_TEST_UI_TRACE": True}],
                          indirect=True)
 def test_the_cursor_and_function_keys_reach_a_running_program(xwpe):
     """The keys typed for a program are decoded once, as the editor reads
@@ -132,7 +132,7 @@ def test_the_cursor_and_function_keys_reach_a_running_program(xwpe):
     xwpe.key("ctrl+F9")
     assert _wait(lambda: os.path.exists(_in_dir(xwpe, "ready.txt")),
                  BUILD_RUN_S), "Ctrl-F9 should build and start the program"
-    _sleep(0.5)
+    wait_run_loop_has_keys(xwpe)
     xwpe.key("Up", "F5", "Delete", "q", delay=0.4)
     assert _wait(lambda: os.path.exists(_in_dir(xwpe, "bytes.txt")), ANSWER_S), \
         "the program never read its q"

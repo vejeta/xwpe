@@ -16,6 +16,17 @@ CASES = [
 ]
 
 
+def test_a_g_with_breve_a_kanji_and_an_euro_sign_typed_in_one_burst_are_saved(xwpe):
+    """What the user types in a burst, three letters from three scripts
+    outside Latin-1, is what the file holds after Save (X11 and Wayland)."""
+    typed = "\u011f\u65e5\u20ac"
+    xwpe.type(typed)
+    xwpe.save()
+    txt = xwpe.saved_text()
+    assert typed in txt, \
+        "typed %r, the file holds %r" % (typed, txt[:24])
+
+
 @pytest.mark.parametrize("label,ch", CASES, ids=[c[0] for c in CASES])
 def test_x11_type_utf8(xwpe, label, ch):
     marker = "X" + ch + "Y"

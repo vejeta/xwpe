@@ -4894,6 +4894,27 @@ def wait_text(editor, text, what="the text", sent=0, timeout=SEED_WAIT_S):
     return state.keys
 
 
+# The line the editor traces when the loop that serves a program it runs takes
+# the keys (we_paint.c, wpe_paint_loop_enter; the loop's name is we_prog.c's).
+RUN_LOOP_ENTERED = "modal enter depth=1 the program's run"
+
+
+def wait_run_loop_has_keys(editor, what="the editor to take the keys for the program it runs",
+                           timeout=SEED_WAIT_S):
+    """Return once the editor says its run loop took the keys.
+
+    What the row gains: a row that started a program and must type for it
+    goes on when the editor reads keys for that program, not after a
+    guessed half second.  The editor must have been asked for its trace
+    (the xwpe fixture's XWPE_TEST_UI_TRACE parameter)."""
+    path = getattr(editor, "ui_trace", None)
+    if path is None:
+        raise OwnerRefused("the editor was started without its trace: ask for it "
+                           "(the XWPE_TEST_UI_TRACE parameter of the xwpe fixture)")
+    wait_for(lambda: RUN_LOOP_ENTERED in trace_text(path), what, timeout,
+             state_fn=lambda: "the trace holds: %s" % trace_text(path)[-300:])
+
+
 def keys_taken(editor, count, what="the keys", timeout=SEED_WAIT_S):
     """Return once the editor says it has taken @count keys since it started
     (the count of its newest dump), for a seed that is not text, such as a

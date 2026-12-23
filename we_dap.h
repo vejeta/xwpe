@@ -78,7 +78,8 @@ typedef struct e_dap_session e_dap_session;
  * reaper, installed by the first call).  The budgets are the editor's where
  * the editor has one (the start's answer) and are multiplied by
  * XWPE_TEST_WAIT_SCALE, a float, for slow machines.  What is the product's,
- * not the wait's (Quit's waits, the owner's end ladder), is never scaled.
+ * not the wait's (the owner's end ladder), is never scaled; the wait for
+ * the adapter's answer to Quit is the caller's wait and is.
  * The editor's XWPE_DEBUG_START_TIMEOUT is not read here. */
 #define E_DAP_START_ANSWER_MS 30000L   /* the adapter's answer to initialize */
 #define E_DAP_SYNC_START   0           /* initialize's answer                 */

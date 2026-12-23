@@ -248,14 +248,15 @@ static void sync_on_end_timer(void *data)
  * output once the program's end has been said.
  *
  * The engine has no clock here, so the loop that waits keeps the bound with
- * one of its timers: E_DAP_DISCONNECT_MS, the same as Quit's wait for the
- * adapter's answer.
+ * one of its timers: E_DAP_DISCONNECT_MS times the scale, the same as the
+ * wait for the adapter's answer to Quit.
  */
 static void sync_note_end_pending(void)
 {
  if (sl.end_timer || !e_dap_end_pending(sl.s))
   return;
- sl.end_timer = wpe_timer_add(E_DAP_DISCONNECT_MS, 0, sync_on_end_timer, NULL);
+ sl.end_timer = wpe_timer_add(sync_scaled(E_DAP_DISCONNECT_MS), 0,
+                              sync_on_end_timer, NULL);
  if (sl.end_timer < 0)
   sl.end_timer = 0;
 }
@@ -945,7 +946,8 @@ int e_dap_run(e_dap_session *s)
  *
  * Used when the caller closes a session it did not disconnect itself.  The
  * wait, on the loop, ends at the adapter's answer or the end of its
- * transport, or at E_DAP_DISCONNECT_MS (not scaled: the editor's own bound).
+ * transport, or at E_DAP_DISCONNECT_MS times XWPE_TEST_WAIT_SCALE (the
+ * editor's own bound, stretched as every wait of this file is on a slow machine).
  * The end request does not cut it short (see SYNC_ON_QUIT).
  */
 static void sync_quit_and_wait(e_dap_session *s)
@@ -959,7 +961,8 @@ static void sync_quit_and_wait(e_dap_session *s)
  st = e_dap_run_pump(s);
  if (st == E_DAP_RUN_GOING && e_dap_fd(s) >= 0)
   sync_wait_on_loop(s, SYNC_ON_QUIT, e_dap_fd(s), NULL, 0, st,
-                    E_DAP_DISCONNECT_MS, "the adapter's answer to disconnect");
+                    sync_scaled(E_DAP_DISCONNECT_MS),
+                    "the adapter's answer to disconnect");
  sync_quit_end_check(0);
 }
 
