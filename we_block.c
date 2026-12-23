@@ -28,6 +28,9 @@ typedef struct
 /* A flag of the @kind of a block move: no undo record is reserved, and what
    a cut leaves of a wrapped line is wrapped again (the user's own delete). */
 #define E_BLK_KIND_REWRAP        0x4000
+/* Another flag: its splices make the rows records every key makes (one step, the
+   rows they replaced kept), not the covered splices a record of the block's own replays. */
+#define E_BLK_KIND_ROWS          0x2000
 #define E_BLK_SHAPE_LINES        0   /* a block of several lines lands at the cursor */
 #define E_BLK_SHAPE_CHARS        1   /* a block inside one line lands at the cursor */
 #define E_BLK_SHAPE_REORDER      2   /* ... at another place of its own line */
@@ -80,6 +83,7 @@ static void e_blk_end_at_line_front(WpeBlockOp *op);
 static int e_copy_block_covered(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f, int kind,
                                 Undo **rec);
 static int e_paste_over_selection(FENSTER *f, BUFFER *bs, const POINT *begin, const POINT *end);
+static int e_copy_block_as_rows(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f, int paste);
 
 /**
  * e_blk_of - The block a window has marked.
@@ -750,7 +754,6 @@ int e_edt_einf(FENSTER *f)
 {
  BUFFER *b;
  BUFFER *b0;
- Undo *rec = NULL;
  POINT begin, end;
  int i;
 
@@ -778,14 +781,11 @@ int e_edt_einf(FENSTER *f)
   }
   return(0);
  }
- i = e_copy_block_covered(b->b.x, b->b.y, b0, b, f, 'c', &rec);
+ i = e_copy_block_as_rows(b->b.x, b->b.y, b0, b, f, 1);
  if (i == E_BLOCK_NOMEM)
   wpe_buffer_say_nomem(b, "the paste");
  if (i != E_BLOCK_MOVED)
   return(0);
- e_block_record_keep(rec, b, b->b.x, b->b.y);
- e_selection_end(f);      /* Selection mode: the pasted text is not selected, nor after Redo */
- e_selection_redo_ends_here(f, 1);
  sc_txt_2(f);
  f->save = b->cn->maxchg + 1;
  return(0);
@@ -951,9 +951,9 @@ static int e_blk_marks_on_glyphs(const BUFFER *b, const WpeBlock *k)
 static void e_blk_op_begin(WpeBlockOp *op, SCHIRM *s, BUFFER *bv, BUFFER *bz, int kind)
 {
  memset(op, 0, sizeof(*op));
- op->step = E_BUFFER_STEP_COVERED;
+ op->step = (kind & E_BLK_KIND_ROWS) ? E_BUFFER_STEP_NEW : E_BUFFER_STEP_COVERED;
  op->rewrap = (kind & E_BLK_KIND_REWRAP) != 0;
- kind &= ~E_BLK_KIND_REWRAP;
+ kind &= ~(E_BLK_KIND_REWRAP | E_BLK_KIND_ROWS);
  e_buffer_txn_begin(&op->t);
  e_blk_of(s, &op->k);
  if (!e_blk_marks_on_glyphs(bv, &op->k))
@@ -1940,7 +1940,6 @@ static int e_blk_move_covered(int x, int y, BUFFER *bv, BUFFER *bz, FENSTER *f, 
 int e_blck_copy(FENSTER *f)
 {
  BUFFER *b;
- Undo *rec = NULL;
  int i;
 
  f = e_blk_text_window(f, wpe_action_name(WPE_ACT_BLOCK_COPY));
@@ -1960,12 +1959,11 @@ int e_blck_copy(FENSTER *f)
   e_edt_copy_block(f);
   return(0);
  }
- i = e_copy_block_covered(b->b.x, b->b.y, b, b, f, 'c', &rec);
+ i = e_copy_block_as_rows(b->b.x, b->b.y, b, b, f, 0);
  if (i == E_BLOCK_NOMEM)
   wpe_buffer_say_nomem(b, "the block copy");
  if (i != E_BLOCK_MOVED)
   return(0);
- e_block_record_keep(rec, b, b->b.x, b->b.y);
  sc_txt_2(f);
  f->save = b->cn->maxchg + 1;
  return(0);
@@ -2154,6 +2152,57 @@ static int e_copy_block_covered(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f
  e_buffer_test_fault_leave(fault);
  e_blk_cover_end(bs, bd);
  e_blk_give_record(&op, r, rec);
+ if (r != E_BLOCK_MOVED)
+  return(r);
+ e_cursor(f, 1);
+ e_schirm(f, 1);
+ return(E_BLOCK_MOVED);
+}
+
+/**
+ * e_copy_block_as_rows - Copy the block @bs's window marks to (@x, @y) of the
+ * user's text @bd with the records every other key makes: the rows the copy
+ * replaced are kept, with their breakpoints, so one Ctrl-U takes the copy
+ * out and one Ctrl-R puts it in again, whatever the rows it made wrap to.
+ * Made whole or not at all.
+ * @f: the window the user works in.
+ * Return: E_BLOCK_MOVED, E_BLOCK_NOT_MOVED or E_BLOCK_NOMEM; it says nothing
+ * itself.
+ */
+static int e_copy_block_as_rows(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f, int paste)
+{
+ SCHIRM *sd = e_window_screen(bd->f);
+ POINT cursor = bd->b, begin = sd->mark_begin, end = sd->mark_end, there;
+ WpeBlockOp op;
+ int r, fault, prepared;
+
+ fault = e_buffer_test_fault_enter(e_blk_copy_fault_point(bd));
+ prepared = e_copy_block_prepare(&op, x, y, bs, bd, E_BLK_KIND_ROWS);
+ if (prepared == E_BLOCK_MOVED)
+ {
+  /* Ctrl-U leaves the cursor, and nothing marked, where the copy began: the
+     step takes the block and the cursor it begins with */
+  there = e_set_pnt(op.x, op.y);
+  e_buffer_cursor_set(bd, there.y, there.x);
+  e_buffer_block_set(bd, &there, &there);
+ }
+ e_buffer_step_begin(bd);
+ r = e_blk_op_make(&op, prepared);
+ if (r == E_BLOCK_MOVED)
+ {
+  e_blk_mark_copied(&op);
+  if (paste)
+   e_selection_end(f);      /* Selection mode: the pasted text is not selected, nor after Redo */
+  /* Ctrl-U ends where the copy began, nothing marked; Ctrl-R behind the copy, with it marked */
+  e_buffer_cursor_view_keep(bd, e_buffer_step_pieces(bd), &there, &bd->b);
+ }
+ else if (prepared == E_BLOCK_MOVED)
+ {
+  e_buffer_cursor_set(bd, cursor.y, cursor.x);
+  e_buffer_block_set(bd, &begin, &end);
+ }
+ e_buffer_test_fault_leave(fault);
+ e_buffer_step_end(bd);
  if (r != E_BLOCK_MOVED)
   return(r);
  e_cursor(f, 1);

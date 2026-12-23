@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Ctrl-U and Ctrl-R after Block > Copy or Edit > Paste into a text with wrapped
+  lines could give back other text than was there, when the copy made a line
+  wrap anew.  The rows a copy replaced are kept like those of every other key,
+  so Ctrl-U takes the copy out and Ctrl-R puts it in again on the same rows.
 * Ctrl-U after Block > Delete or Edit > Cut over several lines of a text with
   wrapped lines could give back other text than was cut, and a breakpoint on
   the line a delete joined to the one above did not come back.  The rows a

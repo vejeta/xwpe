@@ -33,9 +33,8 @@ FIRST = int(os.environ.get("EM_PLACES_FIRST", "0"))
 # The combinations that are red today, exactly, for the default seeds: the block kinds that
 # are still replayed by records of their own (passes 3 and 4 of DESIGN-undo-places).  A
 # strict mark fails when its combination goes green, so each cure removes its entries.
-RED_ONE = {(0, "paste"), (0, "block copy"), (0, "block move"), (3, "paste"), (4, "block move"),
-           (5, "block copy")}
-RED_TWO = {1, 10}
+RED_ONE = {(0, "block move"), (4, "block move")}
+RED_TWO = {1}
 
 
 def _send(s, *names):
