@@ -10,7 +10,8 @@ window it wants is in front, so no clock decides the moment.
 
   N=1 keeps the notice "desk work notice"; N=2 asks work without a text
   window; N=3 asks work with one and then N=2; N=4 asks work that ends the
-  window on top; N=5 asks work that raises the first window.
+  window on top; N=5 asks work that raises the first window; N=7 asks the
+  assistant's one-line flash on the bar (rows: tests/test_flash_owner.py).
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_desk_work.py
 """

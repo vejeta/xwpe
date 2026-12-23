@@ -2481,6 +2481,8 @@ static unsigned long e_paint_layout_serial(void)
 #define E_TEST_DESK_ENDS_TOP    4
 #define E_TEST_DESK_RAISES      5
 #define E_TEST_DESK_DIALOG      6
+#define E_TEST_DESK_FLASH       7
+#define E_TEST_FLASH_WORDS      " desk work flash"
 #define E_TEST_SOURCE_WINDOW    1
 
 /** e_test_desk_work_ran - Work that needs no text window ran. */
@@ -2572,6 +2574,12 @@ static void e_paint_test_desk_work(void)
   wpe_paint_at_every_turn(e_test_desk_raises_source, NULL, "test desk work");
  if (what == E_TEST_DESK_DIALOG)
   wpe_paint_at_every_turn(e_test_desk_dialog, NULL, "test desk work");
+#ifdef WPE_AI
+ /* The one-line flash the assistant puts on the bar, asked straight from this
+    callback, as the assistant's own callbacks ask it. */
+ if (what == E_TEST_DESK_FLASH && WpeEditor != NULL && WpeEditor->mxedt > 0)
+  wpe_ai_flash(WpeEditor->f[WpeEditor->mxedt], E_TEST_FLASH_WORDS);
+#endif
 }
 
 /* The writes that are open at once: a Save and the rescue copy inside it. */

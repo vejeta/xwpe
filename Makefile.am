@@ -3735,6 +3735,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_callback_says.py \
   tests/wayland/test_callback_says.py \
   tests/test_desk_work.py \
+  tests/test_flash_owner.py \
   tests/x11/test_desk_work.py \
   tests/wayland/test_desk_work.py \
   tests/test_empty_desktop.py \
