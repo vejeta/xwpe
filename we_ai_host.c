@@ -38,8 +38,8 @@
    words (the fixed flags, the settings source, the instructions file, a model and a resume id, the web deny list, and
    --add-dir with WPE_HOST_ADD_DIR_MAX folders), and the NULL; the isolation
    flags a later pass adds bring six more, which still fit. */
-#define HOST_ARGV_WORDS_LONGEST 41
-#define HOST_ARGV_ISOLATION_WORDS 6
+#define HOST_ARGV_WORDS_LONGEST 43      /* with the two words that leave out the engine's MCP servers and slash commands */
+#define HOST_ARGV_ISOLATION_WORDS 4
 #define HOST_ARGV_MAX  48
 _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WORDS,
                "the hosted CLI's argument vector must hold the longest build, the isolation flags and the NULL");
@@ -1831,6 +1831,11 @@ static void host_argv(char **argv, const char *hostcmd, const char *model,
      (project and local) are written by whoever made the folder, and an allow rule there would
      let the engine write without asking, before the editor could copy the file. */
   a = wpe_ai_cli_user_settings(argv, a);
+  /* No MCP server and no slash command of the engine's own settings: only what the editor can see.  The names
+     are the CLI's documented options; whether the installed version knows each is not measured here (it is on
+     the user's login list), and the init gate says what is left. */
+  argv[a++] = "--strict-mcp-config";
+  argv[a++] = "--disable-slash-commands";
   /* The folder's own instruction file is not read by the engine any more; the editor gives it as
      added system text, so it stands outside the user's task and no argument shows it. */
   if (instructions && instructions[0]) {
@@ -2282,12 +2287,19 @@ static int host_init_refused(wpe_host *h, struct json_object *o, const wpe_host_
  static const char *const web_tools[] = { "WebSearch", "WebFetch", NULL };
  WpeHostInitAsk ask;
  char why[WPE_HOST_INIT_WHY_MAX];
+ int verdict;
  ask.permission_mode = HOST_MODE_ASK;
  ask.refused_tools = wpe_ai_web_state() == WPE_AI_WEB_ON ? NULL : web_tools;
- if (wpe_host_init_gate(o, &ask, why, sizeof why) != WPE_HOST_INIT_REFUSED) return 0;
+ verdict = wpe_host_init_gate(o, &ask, why, sizeof why);
+ if (verdict == WPE_HOST_INIT_NOTE) {
+  wpe_ai_trace("host init note: %s", why);
+  if (ev->on_notice) ev->on_notice(why, ud);        /* the engine's own settings: told once, the session goes on */
+  return 0;
+ }
+ if (verdict != WPE_HOST_INIT_REFUSED) return 0;
  h->init_refused = 1;
  wpe_ai_trace("host init refused: %s", why);
- if (ev->on_notice) ev->on_notice(why, ud);
+ wpe_child_end_detached(&h->child, SIGKILL);        /* the task was sent before this event came: the engine and its group end now */
  if (ev->on_result) ev->on_result(why, 1, ud);
  return 1;
 }

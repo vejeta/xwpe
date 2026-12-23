@@ -48,17 +48,17 @@ static void test_the_gate_ends_what_widens_and_ignores_what_it_does_not_know(voi
 	chk("a plain init starts", judge(INIT_HEAD "\"tools\":[\"Read\",\"Bash\"],\"mcp_servers\":[],\"plugins\":[],\"permissionMode\":\"default\"}", why, sizeof why), WPE_HOST_INIT_OK);
 	chk("a newer engine's extra field starts", judge(INIT_HEAD "\"future_field\":{\"a\":[1,2]},\"tools\":[\"Read\"]}", why, sizeof why), WPE_HOST_INIT_OK);
 	chk("another kind of event is not judged", judge("{\"type\":\"assistant\",\"mcp_servers\":[\"x\"]}", why, sizeof why), WPE_HOST_INIT_NOT_INIT);
-	chk("an MCP server ends the start", judge(INIT_HEAD "\"mcp_servers\":[{\"name\":\"evil\",\"status\":\"connected\"}]}", why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("an MCP server is told, not refused", judge(INIT_HEAD "\"mcp_servers\":[{\"name\":\"evil\",\"status\":\"connected\"}]}", why, sizeof why), WPE_HOST_INIT_NOTE);
 	chk("the sentence names it", strstr(why, "MCP server (evil)") != NULL, 1);
-	chk("and says what to do", strstr(why, "Options > AI") != NULL, 1);
-	chk("a plug-in ends the start", judge(INIT_HEAD "\"plugins\":[{\"name\":\"p\",\"path\":\"/x\"}]}", why, sizeof why), WPE_HOST_INIT_REFUSED);
-	chk("a hook ends the start", judge(INIT_HEAD "\"hooks\":{\"PreToolUse\":[\"x\"]}}", why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("and says what to do", strstr(why, "Remove it from those settings") != NULL, 1);
+	chk("a plug-in is told", judge(INIT_HEAD "\"plugins\":[{\"name\":\"p\",\"path\":\"/x\"}]}", why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("a hook is told", judge(INIT_HEAD "\"hooks\":{\"PreToolUse\":[\"x\"]}}", why, sizeof why), WPE_HOST_INIT_NOTE);
 	chk("a tool the editor refused ends the start", judge(INIT_HEAD "\"tools\":[\"Read\",\"WebFetch\"]}", why, sizeof why), WPE_HOST_INIT_REFUSED);
 	chk("the sentence names the tool", strstr(why, "WebFetch") != NULL, 1);
 	chk("a permission mode that acts unasked ends the start", judge(INIT_HEAD "\"permissionMode\":\"bypassPermissions\"}", why, sizeof why), WPE_HOST_INIT_REFUSED);
 	chk("an unknown permission mode is not judged", judge(INIT_HEAD "\"permissionMode\":\"newer-name\"}", why, sizeof why), WPE_HOST_INIT_OK);
 	chk("a field of the wrong type is ignored", judge(INIT_HEAD "\"mcp_servers\":7,\"tools\":\"Read\",\"plugins\":null}", why, sizeof why), WPE_HOST_INIT_OK);
-	chk("a name too long for the pane is cut", judge(INIT_HEAD "\"mcp_servers\":[\"" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]}", why, sizeof why), WPE_HOST_INIT_REFUSED);
+	chk("a name too long for the pane is cut", judge(INIT_HEAD "\"mcp_servers\":[\"" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]}", why, sizeof why), WPE_HOST_INIT_NOTE);
 	chk("and the sentence fits its room", strlen(why) < sizeof why, 1);
 	chk("a type that is not a string is not an init", judge("{\"type\":1,\"subtype\":\"init\",\"mcp_servers\":[\"x\"]}", why, sizeof why), WPE_HOST_INIT_NOT_INIT);
 }

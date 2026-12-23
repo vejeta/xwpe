@@ -22,7 +22,8 @@ typedef struct {
 
 #define WPE_HOST_INIT_OK       0          /* an init event that asks for nothing wider */
 #define WPE_HOST_INIT_NOT_INIT 1          /* some other event: not judged */
-#define WPE_HOST_INIT_REFUSED  (-1)       /* a widening: @why holds the sentence */
+#define WPE_HOST_INIT_REFUSED  (-1)       /* a widening the editor does not allow (a tool it refused, a looser mode): the session ends */
+#define WPE_HOST_INIT_NOTE     2          /* an MCP server, hook or plug-in of the engine's own settings: @why says so, the session goes on */
 
 #define WPE_HOST_INIT_WHY_MAX 320
 

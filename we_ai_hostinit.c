@@ -63,6 +63,14 @@ static void init_say(char *why, size_t n, const char *what, const char *name)
 		               what, INIT_ADVICE);
 }
 
+/** init_note - The sentence for something of the engine's own settings: what it started with, and what that means. */
+static void init_note(char *why, size_t n, const char *what, const char *name)
+{
+	(void)snprintf(why, n, "[agent] the engine started with %s%s%s%s from its own settings: what it runs is outside "
+	               "the editor's questions. Remove it from those settings to keep every action in front of you.",
+	               what, name[0] ? " (" : "", name, name[0] ? ")" : "");
+}
+
 /* The permission modes that let the engine act without asking the editor.  A mode the gate does not know is
    not judged, so a newer engine's own name for "ask" still starts. */
 static const char *const INIT_WIDE_MODES[] = { "bypassPermissions", "acceptEdits", "dontAsk", "auto", NULL };
@@ -109,19 +117,21 @@ int wpe_host_init_gate(struct json_object *o, const WpeHostInitAsk *ask, char *w
 	if (!type || !sub || !json_object_is_type(type, json_type_string) || !json_object_is_type(sub, json_type_string)
 	    || strcmp(json_object_get_string(type), "system") != 0 || strcmp(json_object_get_string(sub), "init") != 0)
 		return WPE_HOST_INIT_NOT_INIT;
+	/* The engine reads the user's own settings, so a server, plug-in or hook there is the user's own and is told,
+	   not refused; the session ends only for what the editor itself refused (below). */
 	if (init_count(init_get(o, "mcp_servers")) > 0) {
 		init_first_name(init_get(o, "mcp_servers"), name, sizeof name);
-		init_say(why, n, "an MCP server", name);
-		return WPE_HOST_INIT_REFUSED;
+		init_note(why, n, "an MCP server", name);
+		return WPE_HOST_INIT_NOTE;
 	}
 	if (init_count(init_get(o, "plugins")) > 0) {
 		init_first_name(init_get(o, "plugins"), name, sizeof name);
-		init_say(why, n, "a plug-in", name);
-		return WPE_HOST_INIT_REFUSED;
+		init_note(why, n, "a plug-in", name);
+		return WPE_HOST_INIT_NOTE;
 	}
 	if (init_count(init_get(o, "hooks")) > 0) {
-		init_say(why, n, "a hook", "");
-		return WPE_HOST_INIT_REFUSED;
+		init_note(why, n, "a hook", "");
+		return WPE_HOST_INIT_NOTE;
 	}
 	init_refused_tool(init_get(o, "tools"), ask ? ask->refused_tools : NULL, name, sizeof name);
 	if (name[0]) {
