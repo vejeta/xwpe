@@ -95,6 +95,11 @@ Bugs fixed in 1.6.x:
 * Rust under gdb: the line gdb says when a breakpoint is set at a stop
   ("Breakpoint 2 at ...") was written to Messages as the program's output;
   it is no longer shown.
+* A signal or a panic that stopped a Go or Rust program under a debug adapter
+  showed only "Can't find file ./nptl/pthread_kill.c" (or nothing).  The
+  stop's own words come first now ("Program received signal SIGABRT, Aborted.",
+  "Program stopped: panic: ..."), and the mark goes to the user's own frame
+  above the library's when the editor can read its file.
 * A Rust program a signal killed read "Program exited with code 0" under gdb;
   it now reads 128 plus the signal (137 for SIGKILL), as in the shell.
 * Go, Rust and Scala debugged the file on disk, not the text on the screen;

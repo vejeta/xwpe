@@ -28,6 +28,7 @@
 #define DAP_NO_FD    (-1)
 #define DAP_NO_SEQ   (-1)
 #define DAP_REASON_MAX   32
+#define DAP_STOP_WORDS_MAX 256   /* the words of a stop kept for the host */
 #define DAP_PENDING_MAX  64     /* requests whose answer has an owner      */
 #define DAP_NO_ID        (-1)
 /* The reason a stop is reported with when the adapter refused to resume:
@@ -207,6 +208,8 @@ struct e_dap_session {
  int           pause_pending; /* pause sent: the next stop is the pause      */
  int           disconnect_done;/* disconnect answered, nothing left to wait */
  char          stop_reason[DAP_REASON_MAX];
+ char          stop_desc[DAP_STOP_WORDS_MAX]; /* the adapter's description of the stop */
+ char          stop_text[DAP_STOP_WORDS_MAX]; /* and its text */
  int           entry_bp_id;   /* the adapter's id of the entry function's breakpoint */
  dap_pending   pending[DAP_PENDING_MAX];
  dap_bp_id    *bp_ids;       /* adapter breakpoint ids, grown as they come */
@@ -1105,6 +1108,33 @@ static void dap_run_after_start(e_dap_session *s)
  * thread's stop only moves the thread later requests name.  dlv sends a
  * pause stop with no threadId: the thread of the last stop is kept.
  */
+/**
+ * dap_note_stop_words - Keep the adapter's own words for the stop: its
+ * description ("signal SIGABRT") and its text.
+ * @s: the session; @body: the stopped event's body.
+ *
+ * What the user gets: a stop a signal or a panic caused says so, in the
+ * words the adapter gave, from the one place that tells a stop.
+ */
+static void dap_note_stop_words(e_dap_session *s, struct json_object *body)
+{
+ const char *desc = obj_str(body, "description");
+ const char *text = obj_str(body, "text");
+
+ snprintf(s->stop_desc, sizeof s->stop_desc, "%s", desc ? desc : "");
+ snprintf(s->stop_text, sizeof s->stop_text, "%s", text ? text : "");
+}
+
+const char *e_dap_stop_description(const e_dap_session *s)
+{
+ return s ? s->stop_desc : "";
+}
+
+const char *e_dap_stop_text(const e_dap_session *s)
+{
+ return s ? s->stop_text : "";
+}
+
 static void dap_stop_event(e_dap_session *s, struct json_object *body)
 {
  s->thread_id = obj_int(body, "threadId", s->thread_id);
@@ -1112,6 +1142,7 @@ static void dap_stop_event(e_dap_session *s, struct json_object *body)
   return;
  dap_note_stop_reason(s, obj_str(body, "reason"));
  dap_note_entry_stop(s, body);
+ dap_note_stop_words(s, body);
  if (s->run == DAP_RUN_STARTING)
  {
   s->stop_pending = 1;
@@ -2111,6 +2142,19 @@ int e_dap_stage_evaluate(e_dap_session *s, const char *expr, char *cmd,
  json_object_object_add(args, "expression", json_object_new_string(expr));
  json_object_object_add(args, "frameId", json_object_new_int(s->frame_id));
  json_object_object_add(args, "context", json_object_new_string("watch"));
+ return dap_stage(s, "evaluate", args, cmd, n);
+}
+
+int e_dap_stage_command(e_dap_session *s, const char *text, char *cmd,
+                        size_t n)
+{
+ struct json_object *args;
+
+ if (!s || !text)
+  return 0;
+ args = json_object_new_object();
+ json_object_object_add(args, "expression", json_object_new_string(text));
+ json_object_object_add(args, "context", json_object_new_string("repl"));
  return dap_stage(s, "evaluate", args, cmd, n);
 }
 
@@ -3465,6 +3509,7 @@ int e_dap_resume(e_dap_session *s, const char *verb)
   return -1;
  s->run = DAP_RUN_GOING;
  s->stop_reported = 0;
+ s->stop_desc[0] = s->stop_text[0] = '\0';
  return 0;
 }
 

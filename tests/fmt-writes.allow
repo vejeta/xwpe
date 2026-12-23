@@ -199,6 +199,7 @@ FMT|we_dap.c|dap_call_say_given_up|1|move
 FMT|we_dap.c|dap_call_send|1|move
 FMT|we_dap.c|dap_frame_from_json|2|move
 FMT|we_dap.c|dap_note_entry_stop|1|move
+FMT|we_dap.c|dap_note_stop_words|2|move
 FMT|we_dap.c|dap_note_stop_reason|1|move
 FMT|we_dap.c|dap_resume_refused|1|move
 FMT|we_dap.c|dap_spawn|1|move

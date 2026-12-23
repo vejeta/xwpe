@@ -415,6 +415,14 @@ const char *e_dap_request_waited(const e_dap_session *s, long *secs);
 int  e_dap_read_now(e_dap_session *s);
 int  e_dap_req_request(void *engine, const char *cmd,
                        e_d_answered_fn answered, void *ctx);
+/* The adapter's own words for the stop that came last: the description
+ * ("signal SIGABRT") and the text of its stopped event, "" when it gave none. */
+const char *e_dap_stop_description(const e_dap_session *s);
+const char *e_dap_stop_text(const e_dap_session *s);
+/* Stage a command of the debugger's own (gdb's "info program"), run as typed
+ * in its console; the answer is read as an evaluate's. */
+int  e_dap_stage_command(e_dap_session *s, const char *text, char *cmd,
+                         size_t n);
 int  e_dap_stage_evaluate(e_dap_session *s, const char *expr, char *cmd,
                           size_t n);
 int  e_dap_stage_stack_trace(e_dap_session *s, int levels, char *cmd,

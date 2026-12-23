@@ -8025,6 +8025,90 @@ def test_rust_adapter_end_is_one_line_with_the_exit_code(tmp_path, adapter,
                             RUST_START_TIMEOUT_S)
 
 
+# A signal that stops a Rust program inside a library: the stop's own words
+# come first (a box that names the signal, as under C), and the mark goes to
+# the user's own frame above, not to a library source the editor cannot read.
+RUST_ABORTS = (
+    "fn main() {\n"
+    "    println!(\"before\");\n"
+    "    let p = std::hint::black_box(0usize) as *mut i32;\n"
+    "    unsafe { *p = 1; }\n"
+    "}\n"
+)
+RUST_ABORTS_START_LINE = 2  # println!  the start of main
+RUST_ABORTS_LINE = 4        # *p = 1;
+RUST_ABORT_WORDS = "SIGABRT"
+
+
+# @scenario SC-debug-01
+@pytest.mark.parametrize("adapter,binary,marks", [("gdb", "gdb", True),
+                                                  ("lldb", "lldb-dap", False)])
+def test_a_signal_in_a_library_under_a_rust_adapter_is_named_and_marked(
+        tmp_path, adapter, binary, marks):
+    """The box names the signal first.  gdb gives the user's frame above the
+    library's, so its line is marked; lldb-dap gives that frame no source
+    (a module and an address), so the missing source is said after the
+    signal's box, which it does not cover."""
+    _need("rustc", binary)
+    with WpeSession(str(tmp_path), RUST_ABORTS, filename="main.rs", wait=2.0,
+                    env_extra={"XWPE_DAP_ADAPTER": adapter}) as w:
+        w.key(CTRL_G, "r", delay=1.0)             # the stop at the start
+        assert _wait_for(w, lambda: _mark_line(w) == RUST_ABORTS_START_LINE,
+                         RUST_START_TIMEOUT_S), \
+            _wait_failed(w, "Run should stop at the start of main")
+        w.key(CTRL_G, "r", delay=1.0)             # on into the signal
+        assert _wait_for(w, lambda: RUST_ABORT_WORDS in _screen(w),
+                         RUST_START_TIMEOUT_S), \
+            "a box should name the signal:\n%s" % _screen(w)
+        w.key("\r", delay=0.8)
+        if marks:
+            assert _wait_for(w, lambda: _mark_line(w) == RUST_ABORTS_LINE,
+                             STEP_TIMEOUT_S), \
+                "the mark should be on the user's line %d (mark on %s):\n%s" \
+                % (RUST_ABORTS_LINE, _mark_line(w), _screen(w))
+            return
+        assert _wait_for(w, lambda: "Can't find file" in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "the missing source is said after the signal's box:\n%s" \
+            % _screen(w)
+
+
+# A Go program that panics: dlv's stop says "panic" with the panic's text, and
+# the box carries both before the mark.
+GO_PANICS = (
+    "package main\n\n"
+    "import \"fmt\"\n\n"
+    "func main() {\n"
+    "\tfmt.Println(\"before\")\n"
+    "\tpanic(\"boom\")\n"
+    "}\n"
+)
+GO_PANICS_START_LINE = 5    # func main() {  where dlv stops at the start
+GO_PANICS_LINE = 7
+GO_PANIC_WORDS = "boom"
+
+
+# @scenario SC-debug-01
+def test_a_panic_under_dlv_is_named_and_marked(tmp_path):
+    _need("dlv", "go")
+    (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), GO_PANICS, filename="main.go",
+                    wait=2.0) as w:
+        w.key(CTRL_G, "r", delay=1.0)             # the stop at the start
+        assert _wait_for(w, lambda: _mark_line(w) == GO_PANICS_START_LINE,
+                         GOTO_TIMEOUT_S), \
+            _wait_failed(w, "Run should stop at the start of main")
+        w.key(CTRL_G, "r", delay=1.0)             # on into the panic
+        assert _wait_for(w, lambda: GO_PANIC_WORDS in _screen(w),
+                         GOTO_TIMEOUT_S), \
+            "a box should say the panic:\n%s" % _screen(w)
+        w.key("\r", delay=0.8)
+        assert _wait_for(w, lambda: _mark_line(w) == GO_PANICS_LINE,
+                         STEP_TIMEOUT_S), \
+            "the mark should be on line %d (mark on %s):\n%s" \
+            % (GO_PANICS_LINE, _mark_line(w), _screen(w))
+
+
 # A Rust program a signal kills: a signal counts as 128 plus its number, as
 # in the shell, not the code 0 gdb's adapter says for it.
 RUST_KILLED = (

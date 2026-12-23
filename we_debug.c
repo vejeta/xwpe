@@ -22912,6 +22912,19 @@ static int e_d_dr_chain_ended(void)
 
 /* ---- an adapter's stop and watches, asked on the fd loop ---- */
 
+/* The words a signal's or an exception's stop is told in: the adapter's own
+   description, or gdb's answer to "info program". */
+#define E_D_DAP_STOP_WORDS_MAX    256
+#define E_D_DAP_REASON_SIGNAL     "signal"      /* gdb's */
+#define E_D_DAP_REASON_EXCEPTION  "exception"   /* lldb-dap's, dlv's */
+#define E_D_DAP_DESC_SIGNAL       "signal "     /* "signal SIGABRT" */
+#define E_D_DAP_SIGNAL_FMT        "Program received %s."
+#define E_D_DAP_STOPPED_FMT       "Program stopped: %s"
+#define E_D_DAP_STOPPED_TEXT_FMT  "Program stopped: %s: %s"
+#define E_D_GDB_INFO_PROGRAM      "info program"
+#define E_D_GDB_STOPPED_SIGNAL    "It stopped with signal "
+#define E_D_DAP_SIGNAL_GDB_FMT    "Program received signal %s"
+
 /* What the steps of an adapter's stop or watches learn. */
 typedef struct
 {
@@ -22919,6 +22932,8 @@ typedef struct
  int stop;                   /* the answers are a stop's: mark it */
  int pause;                  /* the stop is the user's Pause */
  int pause_frame;            /* the frame Pause marks, 0 innermost */
+ int signal;                 /* the stop is a signal's or an exception's */
+ char words[E_D_DAP_STOP_WORDS_MAX]; /* what the user is told of it first */
  int watch;                  /* the next watch to ask */
  char **values;              /* each watch's value, or NULL */
  int nvalues;
@@ -23018,8 +23033,77 @@ static int e_d_dc_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 
  (void)how;
  e_d_dap_take_frames(ans);
- if (st->pause)
+ if (st->pause || st->signal)
   st->pause_frame = e_d_dap_pause_pick();
+ return(E_D_STEP_NEXT);
+}
+
+/**
+ * e_d_dap_stop_is_signal - Did a signal or an exception stop the program?
+ * Return: 1 when the adapter's reason says so.
+ */
+static int e_d_dap_stop_is_signal(void)
+{
+ return(!strcmp(g_dap_stop_reason, E_D_DAP_REASON_SIGNAL) ||
+        !strcmp(g_dap_stop_reason, E_D_DAP_REASON_EXCEPTION));
+}
+
+/**
+ * e_d_dap_words_from_event - The stop's words, from what the adapter's own
+ * stopped event said ("signal SIGABRT": lldb-dap says it, dlv gives a
+ * panic's text).
+ * @st: the context; its words stay empty when the event said nothing.
+ */
+static void e_d_dap_words_from_event(E_D_DAP_CTX *st)
+{
+ const char *desc = e_dap_stop_description(g_dap);
+ const char *text = e_dap_stop_text(g_dap);
+
+ st->words[0] = '\0';
+ if (!desc[0])
+  return;
+ if (!strncmp(desc, E_D_DAP_DESC_SIGNAL, strlen(E_D_DAP_DESC_SIGNAL)))
+  (void)WPE_FMT_SHOWN(st->words, E_D_DAP_SIGNAL_FMT, desc);
+ else if (text[0])
+  (void)WPE_FMT_SHOWN(st->words, E_D_DAP_STOPPED_TEXT_FMT, desc, text);
+ else
+  (void)WPE_FMT_SHOWN(st->words, E_D_DAP_STOPPED_FMT, desc);
+}
+
+/* step: gdb's adapter says only "signal" for a stop a signal caused: its
+   "info program" names which */
+
+static int e_d_dc_signal_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_DAP_CTX *st = ctx;
+
+ if (!st->signal || st->words[0] ||
+     strcmp(g_dap_stop_reason, E_D_DAP_REASON_SIGNAL))
+  return(0);
+ return(e_dap_stage_command(g_dap, E_D_GDB_INFO_PROGRAM, cmd, n));
+}
+
+static int e_d_dc_signal_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_DAP_CTX *st = ctx;
+ char *result = e_dap_answer_result(ans);
+ char said[E_D_DAP_STOP_WORDS_MAX];
+ const char *at;
+ size_t len = 0;
+
+ (void)how;
+ if (result && (at = strstr(result, E_D_GDB_STOPPED_SIGNAL)) != NULL)
+ {
+  at += strlen(E_D_GDB_STOPPED_SIGNAL);
+  while (at[len] && at[len] != '\n' && len < sizeof said - 1)
+  {
+   said[len] = at[len];
+   len++;
+  }
+  said[len] = '\0';
+  (void)WPE_FMT_SHOWN(st->words, E_D_DAP_SIGNAL_GDB_FMT, said);
+ }
+ free(result);
  return(E_D_STEP_NEXT);
 }
 
@@ -23051,6 +23135,7 @@ static int e_d_dc_watch_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 static const E_D_STEP e_d_dap_stop_steps[] =
 {
  { e_d_dc_frames_cmd, e_d_dc_frames_answered },
+ { e_d_dc_signal_cmd, e_d_dc_signal_answered },
  { e_d_dc_watch_cmd,  e_d_dc_watch_answered },
  { NULL, NULL }
 };
@@ -23089,8 +23174,10 @@ static void e_d_dc_stop_show(void *data)
  (void)data;
  if (!e_d_stop_take(E_D_STOP_KEPT_DAP, &cn))
   return;
+ if (st->words[0])
+  e_d_error(st->words);          /* the stop's own words, before the mark */
  e_d_dap_show_stop(cn->f[cn->mxedt], st->values, st->nvalues);
- if (st->pause)
+ if (st->pause || st->signal)
   e_d_nstack = st->pause_frame;
  e_d_dc_free(st);
  e_d_dap_stop_tail(cn, 1);
@@ -23147,6 +23234,9 @@ static void e_d_dap_stop_ask(FENSTER *f, int pause)
  e_d_dc_reset(st, f->ed);
  st->stop = 1;
  st->pause = pause;
+ st->signal = !pause && e_d_dap_stop_is_signal();
+ if (st->signal)
+  e_d_dap_words_from_event(st);
  e_d_nframes = 0;
  e_d_run.stop_on_loop = 1;
  e_d_dr_chain_start(f->ed, e_d_dap_stop_steps, st, e_d_dc_stop_finished,
