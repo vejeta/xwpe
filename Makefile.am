@@ -2716,7 +2716,6 @@ EXTRA_DIST = \
   tests/test_rescue_copies.py \
   tests/test_end_in_a_save.py \
   tests/test_end_during_keys.py \
-  tests/test_end_under_load.py \
   tests/x11/test_end_during_keys.py \
   tests/wayland/test_end_during_keys.py \
   tests/test_bak_stem.py \
