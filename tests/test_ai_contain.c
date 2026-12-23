@@ -80,6 +80,10 @@ int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_fi
 }
 
 #define HANG_SECONDS    test_scaled_seconds(30)
+/* The guard of the whole program: what a hang names when no case has a guard of its own.  A case that arms a
+   longer one (the egress cases) gives it back when it ends. */
+#define PROGRAM_GUARD_NAME \
+	"test_ai_contain (the assistant's children are held as their profile says): a child's end never came"
 #define OUT_MAX         8192
 #define SYSTEM_SHARE_FOLDER "/usr/share"   /* below a system folder every view shows */
 #define LINE_MAX_TRACE  160
@@ -225,8 +229,13 @@ static int nnp_rows_run(const char *row, const char *out)
 #endif
 }
 
+/* A row checked something: the program is not stuck.  The guard of the case that ran last (the whole program's,
+   or an egress case's) counts from the last check, never from the start of that case: the cases after an egress
+   case have no guard of their own, and under a load of 40 their ~1250 programs took 52 s, longer than the
+   60 s an egress case armed, which then named the wrong case ("two proxies did not finish within 60 s"). */
 static void chk(const char *what, long got, long want)
 {
+	test_watchdog_rearm_case();
 	if (got != want) {
 		printf("FAIL: %s: got %ld want %ld\n", what, got, want);
 		fails++;
@@ -235,6 +244,7 @@ static void chk(const char *what, long got, long want)
 
 static void chk_true(const char *what, int cond)
 {
+	test_watchdog_rearm_case();
 	if (!cond) {
 		printf("FAIL: %s\n", what);
 		fails++;
@@ -6825,6 +6835,7 @@ static void test_the_proxy_the_editor_starts_never_tunnels_to_a_private_or_speci
 	chk_true("a stopped proxy has no port and no credential",
 	         wpe_contain_egress_port(&wpe_contain_cli_text) == 0 && wpe_contain_egress_credential(&wpe_contain_cli_text)[0] == '\0');
 	wpe_contain_egress_hosts_set(NULL);
+	test_watchdog_case(PROGRAM_GUARD_NAME, HANG_SECONDS);     /* the next case is not this one */
 }
 
 /* @scenario SC-ai-contain-p4c-unit-note */
@@ -6865,8 +6876,7 @@ static void test_the_hosted_command_has_a_proxy_of_its_own_with_its_own_credenti
 	wpe_contain_egress_stop();
 	wpe_contain_egress_hosts_set("a.example.test");
 	chk("the Claude engines' proxy starts", wpe_contain_egress_start(&wpe_contain_cli_text), 0);
-	chk("the hosted command's proxy starts", wpe_contain_egress_start(&wpe_contain_host_command), 0);
-	chk_true("they are two proxies, two ports",
+	chk("the hosted command's proxy starts", wpe_contain_egress_start(&wpe_contain_host_command), 0);	chk_true("they are two proxies, two ports",
 	         wpe_contain_egress_port(&wpe_contain_cli_text) != wpe_contain_egress_port(&wpe_contain_host_command) &&
 	         wpe_contain_egress_port(&wpe_contain_host_command) > 0);
 	chk_true("and two credentials: one engine's cannot open the other's list",
@@ -6878,6 +6888,7 @@ static void test_the_hosted_command_has_a_proxy_of_its_own_with_its_own_credenti
 	chk_true("stopping ends both",
 	         wpe_contain_egress_port(&wpe_contain_cli_text) == 0 && wpe_contain_egress_port(&wpe_contain_host_command) == 0);
 	wpe_contain_egress_hosts_set(NULL);
+	test_watchdog_case(PROGRAM_GUARD_NAME, HANG_SECONDS);     /* the next case is not this one */
 }
 
 /* @scenario SC-ai-contain-p4b-unit-seam */
@@ -10933,8 +10944,7 @@ int main(int argc, char **argv)
 	if (realpath(argv[0], self) == NULL)
 		snprintf(self, sizeof self, "%s", argv[0]);
 	build_probe_script(self);
-	test_watchdog_case("test_ai_contain (the assistant's children are held as "
-	                   "their profile says): a child's end never came", HANG_SECONDS);
+	test_watchdog_case(PROGRAM_GUARD_NAME, HANG_SECONDS);
 	WpeChildWakeOpen();
 	wpe_child_reap_install();
 	wpe_child_say_set(on_say);
