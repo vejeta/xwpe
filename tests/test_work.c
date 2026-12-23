@@ -323,6 +323,22 @@ static void test_a_line_someone_else_said_is_left_alone(void)
 	WpeEditor = NULL;
 }
 
+/* The one sentence that tells the keys a work dropped. */
+static void test_the_dropped_keys_are_told_in_one_sentence(void)
+{
+	char line[E_WORK_KEYS_LINE_MAX];
+	WpeWork w;
+
+	e_work_keys_dropped_line(line, sizeof line, 2, "copy");
+	chk("two keys", strcmp(line, "2 keys typed during the copy were not used."), 0);
+	e_work_keys_dropped_line(line, sizeof line, 1, "copy");
+	chk("one key", strcmp(line, "1 key typed during the copy was not used."), 0);
+	reset();
+	e_work_begin(&w, "Copy", WPE_WORK_DROPS_KEYS);
+	e_work_end(&w);
+	chk("a work that dropped none says none", e_work_keys_dropped(), 0);
+}
+
 static void test_the_end_request_stops_a_work(void)
 {
 	WpeWork w;
@@ -369,6 +385,7 @@ int main(void)
 	test_a_work_inside_a_work_leaves_the_row_to_the_outer_one();
 	test_a_work_that_drops_keys_and_says_its_own_row();
 	test_a_line_someone_else_said_is_left_alone();
+	test_the_dropped_keys_are_told_in_one_sentence();
 	test_the_end_request_stops_a_work();
 	test_the_editors_end_closes_every_work();
 	if (fails) {

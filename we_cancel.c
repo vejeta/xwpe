@@ -364,6 +364,7 @@ int e_cancel_key(FENSTER *top, int c, int by_click)
 static WpeWork *e_work_top;
 static int e_work_stopped;
 static int e_work_dropped;
+static int e_work_last_dropped;      /* what the last outermost work dropped, for its command's line */
 static int e_work_closed;
 
 /** e_work_clock - The clock of the asks, in milliseconds. */
@@ -586,7 +587,7 @@ int e_work_finish(void)
  */
 int e_work_end(WpeWork *w)
 {
- int stopped;
+ int stopped, late;
 
  if (w->inert || e_work_top != w)
   return(0);
@@ -599,13 +600,36 @@ int e_work_end(WpeWork *w)
   return(stopped);
  if (w->said && e_status_drop_held_line(w->row))
   wpe_paint_show(e_work_hints_back, NULL, WORK_HINTS_WHAT);   /* only the work's own line goes */
+ e_work_last_dropped = e_work_dropped;
  if (w->flags & WPE_WORK_DROPS_KEYS)
-  wpe_ui_trace("work end %s keys dropped=%d", w->what, wpe_paint_keys_hand_back(1));
+ {
+  late = wpe_paint_keys_hand_back(1);
+  e_work_last_dropped += late;
+  wpe_ui_trace("work end %s keys dropped=%d", w->what, late);
+ }
  else if (e_work_stopped)
   wpe_paint_keys_hand_back(0);
  e_work_stopped = 0;
  e_work_dropped = 0;
  return(stopped);
+}
+
+/** e_work_keys_dropped - How many keys the last outermost work dropped. */
+int e_work_keys_dropped(void)
+{
+ return(e_work_last_dropped);
+}
+
+/**
+ * e_work_keys_dropped_line - The one sentence that tells a dropped key.
+ * @out, @n: where it goes; @count: how many keys; @during: the operation.
+ */
+void e_work_keys_dropped_line(char *out, size_t n, int count, const char *during)
+{
+ if (count == 1)
+  wpe_fmt_shown(out, n, "1 key typed during the %s was not used.", during);
+ else
+  wpe_fmt_shown(out, n, "%d keys typed during the %s were not used.", count, during);
 }
 
 /** e_work_open - Is a work open? */

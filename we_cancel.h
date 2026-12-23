@@ -115,6 +115,13 @@ int e_work_stop(void);
 int e_work_finish(void);
 /* The work is over.  Return: 1 when it was stopped. */
 int e_work_end(WpeWork *w);
+/* How many keys the last outermost work dropped (the ones typed before its stop and
+   the ones kept for it), so its command tells the user once.  The line, for
+   @count keys and the work in words ("copy"): "2 keys typed during the copy
+   were not used."  Room for it: E_WORK_KEYS_LINE_MAX. */
+#define E_WORK_KEYS_LINE_MAX 160
+int e_work_keys_dropped(void);
+void e_work_keys_dropped_line(char *out, size_t n, int count, const char *during);
 /* Is a work open?  The terminal then notes a new size and lays it out later. */
 int e_work_open(void);
 /* The editor's end began: every work is closed and none looks again. */

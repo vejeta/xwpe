@@ -13,8 +13,8 @@ Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_work_filemanager.py
 import os
 
 import gui_owner
-from test_file_manager_copy import (ALT_O, BIG, CR, DEFAULT, _open_files_panel, _op_to,
-                                    _seed, _squash, _typed)
+from test_file_manager_copy import (ALT_O, BIG, CR, DEFAULT, _open_files_panel, _open_tree_panel,
+                                    _op_to, _seed, _squash, _typed)
 from wpe_driver import WpeSession, release_fifo_hold, wait_trace
 
 ESC = "\033"
@@ -60,7 +60,7 @@ def test_ctrl_c_stops_a_folder_copy_and_the_keys_typed_meanwhile_do_nothing(tmp_
             fh.write(name + "\n")
     _seed(wd, DEFAULT)
     with WpeSession(wd, "int main;\n", env_extra=env) as s:
-        _open_files_panel(s)
+        _open_tree_panel(s)                         # a folder is chosen in the DirTree
         _typed(s, "tree")
         _op_to(s, ALT_O, "copy")
         assert wait_trace(s, trace, HELD), gui_owner.trace_text(trace)
@@ -72,3 +72,5 @@ def test_ctrl_c_stops_a_folder_copy_and_the_keys_typed_meanwhile_do_nothing(tmp_
         text = gui_owner.trace_text(trace)
         assert "work end Copy keys dropped=1" in text, "the letter typed after the stop is dropped: " + text
         assert "Stopped:" in "\n".join(s.display()), "\n".join(s.display())
+        assert "2keystypedduringthecopywerenotused" in _squash(s), \
+            "the dropped keys are told, once:\n" + "\n".join(s.display())

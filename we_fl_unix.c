@@ -52,6 +52,7 @@ struct dirfile *e_make_win_list(FENSTER * f);
 static WpeFileOpKind fm_kind_of_transfer(int sw);
 static int fm_run(FENSTER *f, WpeFileOpKind kind, const char *src, const char *dst, int opt);
 static void fm_say(FENSTER *f, const WpeFileOpOutcome *o);
+static void fm_say_dropped(FENSTER *f, const WpeFileOpOutcome *o, int dropped, const char *what);
 static int fm_run_tree(FENSTER *f, WpeFileOpKind kind, const char *src, const char *dst, int opt);
 static int fm_remove_dir(char *dirct, FENSTER * f, int opt);
 static char *WpeWastebasketDir(ECNT *cn);
@@ -3078,18 +3079,32 @@ static void fm_policy(WpeFileOpPolicy *p, FENSTER *f, int opt)
  * start there (the row keeps the end), so it is a box too, which wraps.
  * Nothing while the editor is ending and saving its copies.
  */
-static void fm_say(FENSTER *f, const WpeFileOpOutcome *o)
+static void fm_say_dropped(FENSTER *f, const WpeFileOpOutcome *o, int dropped, const char *what)
 {
-  char text[WPE_FILEOP_SENTENCE_MAX];
+  char text[WPE_FILEOP_SENTENCE_MAX + E_WORK_KEYS_LINE_MAX];
+  size_t used;
 
   if(e_emergency_save_running())
     return;
-  if(wpe_fileop_sentence(text, sizeof text, o) == 0)
+  used = (size_t)wpe_fileop_sentence(text, WPE_FILEOP_SENTENCE_MAX, o);
+  if(used == 0 && dropped == 0)
     return;
+  if(dropped > 0)
+  {
+    if(used > 0)
+      text[used++] = ' ';
+    e_work_keys_dropped_line(text + used, sizeof text - used, dropped, what);
+  }
   if(o->status == WPE_FILEOP_FAILED || (int)strlen(text) > e_status_room())
     e_message(0, text, f);
   else
     e_status_say_until_key(f, text);
+}
+
+/** fm_say - fm_say_dropped for an operation that dropped no key. */
+static void fm_say(FENSTER *f, const WpeFileOpOutcome *o)
+{
+  fm_say_dropped(f, o, 0, "");
 }
 
 /**
@@ -3109,6 +3124,25 @@ static const char *fm_work_words(WpeFileOpKind kind)
       return("Link");
     default:
       return("Remove");
+  }
+}
+
+/**
+ * fm_work_during - The words the line of dropped keys names the operation with.
+ * @kind: the operation: "keys typed during the copy were not used".
+ */
+static const char *fm_work_during(WpeFileOpKind kind)
+{
+  switch(kind)
+  {
+    case WPE_FILEOP_COPY:
+      return("copy");
+    case WPE_FILEOP_MOVE:
+      return("move");
+    case WPE_FILEOP_LINK:
+      return("link");
+    default:
+      return("removal");
   }
 }
 
@@ -3147,7 +3181,7 @@ static int fm_run(FENSTER *f, WpeFileOpKind kind, const char *src, const char *d
       break;
   }
   e_work_end(&work);
-  fm_say(f, &o);
+  fm_say_dropped(f, &o, e_work_keys_dropped(), fm_work_during(kind));
   return(rc != 0 && o.status == WPE_FILEOP_FAILED ? 1 : 0);
 }
 
@@ -3188,7 +3222,7 @@ static int fm_run_tree(FENSTER *f, WpeFileOpKind kind, const char *src, const ch
   }
   e_work_end(&work);
   fm_progress_done(f);
-  fm_say(f, &o);
+  fm_say_dropped(f, &o, e_work_keys_dropped(), fm_work_during(kind));
   return(rc != 0 && o.status == WPE_FILEOP_FAILED ? 1 : 0);
 }
 
