@@ -7959,6 +7959,34 @@ def test_rust_adapter_end_is_one_line_with_the_exit_code(tmp_path, adapter,
                             RUST_START_TIMEOUT_S)
 
 
+# A Rust program a signal kills: a signal counts as 128 plus its number, as
+# in the shell, not the code 0 gdb's adapter says for it.
+RUST_KILLED = (
+    "fn sq(v: i32) -> i32 {\n"
+    "    v * v\n"
+    "}\n"
+    "fn main() {\n"
+    "    let x = sq(3);\n"
+    "    println!(\"before {}\", x);\n"
+    "    std::process::Command::new(\"sh\").args([\"-c\", \"kill -9 $PPID\"])"
+    ".status().unwrap();\n"
+    "}\n"
+)
+RUST_KILLED_LINE = 5
+SIGKILL_EXIT = 128 + 9
+
+
+# @scenario SC-debug-14
+def test_a_rust_program_killed_under_gdb_ends_with_the_signals_code(tmp_path):
+    _need("rustc", "gdb")
+    with WpeSession(str(tmp_path), RUST_KILLED, filename="main.rs", wait=2.0,
+                    env_extra={"XWPE_DAP_ADAPTER": "gdb"}) as w:
+        _ends_with_one_line(w, RUST_KILLED_LINE,
+                            "Program exited with code %d" % SIGKILL_EXIT,
+                            lambda: not _children(w, "gdb"),
+                            RUST_START_TIMEOUT_S)
+
+
 # @scenario SC-debug-14
 def test_scala_end_is_one_line_with_the_exit_code(tmp_path):
     _need("scala-cli")

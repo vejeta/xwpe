@@ -51,6 +51,7 @@
 #define DAP_REQ_PAUSE       5   /* pause: a refusal forgets the pause      */
 #define DAP_REQ_DISCONNECT  6   /* disconnect: the adapter is going        */
 #define DAP_REQ_CALL        7   /* e_dap_request: its callback is told     */
+#define DAP_REQ_EXITQUERY   8   /* evaluate after a code 0: died of a signal? */
 
 /* A DAP command name, as a request's owner keeps it for the waiting line. */
 #define DAP_CMD_MAX      48
@@ -184,6 +185,8 @@ struct e_dap_session {
  int           end_pending;   /* it did; the host is told of the end when
                                  the adapter can send no more output   */
  int           exit_known;    /* the `exited` event named a code      */
+ char         *exit_query;   /* gdb: what tells a signal's end from a code 0 */
+ int           exit_query_sent;
  int           exit_code;     /* that code                           */
  int           program_pid;   /* the `process` event's systemProcessId:
                                  the program, on this machine; 0 when the
@@ -1195,6 +1198,8 @@ static void dap_disconnect_answered(e_dap_session *s)
  * dap_answer_routed - Hand a response to the owner its kind names.
  * @s: the session; @kind: DAP_REQ_*; @m: the response.
  */
+static void dap_exit_query_answered(e_dap_session *s, struct json_object *m);
+
 static void dap_answer_routed(e_dap_session *s, int kind, struct json_object *m)
 {
  switch (kind)
@@ -1212,6 +1217,9 @@ static void dap_answer_routed(e_dap_session *s, int kind, struct json_object *m)
    break;
   case DAP_REQ_DISCONNECT:
    dap_disconnect_answered(s);
+   break;
+  case DAP_REQ_EXITQUERY:
+   dap_exit_query_answered(s, m);
    break;
   default:
    break;
@@ -1405,6 +1413,66 @@ static int dap_end_waits_for_output(const e_dap_session *s)
  * host when the answer to the `disconnect` the engine sends here comes, or
  * the transport ends, so the program's last words reach the host first.
  */
+static void dap_end_go_on(e_dap_session *s)
+{
+ if (dap_end_waits_for_output(s) && e_dap_disconnect(s) == 0)
+ {
+  dap_arm(s, E_D_TIMER_DEADLINE, E_DAP_DISCONNECT_MS);
+  return;
+ }
+ dap_program_end_finish(s);
+}
+
+/* gdb's answer to "p $_exitsignal": "$1 = 9", the signal that ended the
+   program, or "$1 = void" when none did. */
+#define DAP_EXITSIG_FMT   "$%*d = %d"
+#define DAP_EXIT_BY_SIGNAL 128   /* a signal counts as 128 plus its number */
+
+/**
+ * dap_exit_query_answered - gdb said whether a signal ended the program.
+ * @s: the session; @m: the answer.
+ *
+ * What the user gets: a program killed by SIGKILL ends with code 137, as in
+ * the shell, and not with the code 0 gdb's `exited` event carries for it.
+ */
+static void dap_exit_query_answered(e_dap_session *s, struct json_object *m)
+{
+ struct json_object *body = obj_obj(m, "body");
+ const char *result = obj_str(body, "result");
+ int sig = 0;
+
+ if (!dap_response_refused(m) && result &&
+     sscanf(result, DAP_EXITSIG_FMT, &sig) == 1 && sig > 0)
+  s->exit_code = DAP_EXIT_BY_SIGNAL + sig;
+ if (s->ended)
+  return;
+ dap_end_go_on(s);
+}
+
+/**
+ * dap_ask_exit_signal - The program exited with code 0 under an adapter that
+ * cannot tell a signal's end from it: ask, and hold the end until answered.
+ * @s: the session.
+ * Return: 1 when the question went out.
+ */
+static int dap_ask_exit_signal(e_dap_session *s)
+{
+ struct json_object *args;
+
+ if (!s->exit_query || s->exit_query_sent || !s->exit_known ||
+     s->exit_code != 0)
+  return 0;
+ s->exit_query_sent = 1;
+ args = json_object_new_object();
+ json_object_object_add(args, "expression",
+                        json_object_new_string(s->exit_query));
+ json_object_object_add(args, "context", json_object_new_string("repl"));
+ if (dap_send_owned(s, "evaluate", args, DAP_REQ_EXITQUERY) == DAP_NO_SEQ)
+  return 0;
+ dap_arm(s, E_D_TIMER_DEADLINE, E_DAP_DISCONNECT_MS);
+ return 1;
+}
+
 static void dap_program_end_event(e_dap_session *s, const char *ev,
                                   struct json_object *body)
 {
@@ -1414,12 +1482,17 @@ static void dap_program_end_event(e_dap_session *s, const char *ev,
  if (s->end_pending || s->ended)
   return;
  s->end_pending = 1;
- if (dap_end_waits_for_output(s) && e_dap_disconnect(s) == 0)
- {
-  dap_arm(s, E_D_TIMER_DEADLINE, E_DAP_DISCONNECT_MS);
+ if (dap_ask_exit_signal(s))
   return;
- }
- dap_program_end_finish(s);
+ dap_end_go_on(s);
+}
+
+void e_dap_set_exit_query(e_dap_session *s, const char *expr)
+{
+ if (!s)
+  return;
+ free(s->exit_query);
+ s->exit_query = expr ? strdup(expr) : NULL;
 }
 
 int e_dap_end_pending(const e_dap_session *s)
@@ -3637,6 +3710,7 @@ static void dap_free_now(e_dap_session *s)
  free(s->start_error);
  free(s->program);
  free(s->entry_func);
+ free(s->exit_query);
  free(s);
 }
 

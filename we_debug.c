@@ -10291,6 +10291,10 @@ typedef struct {
 
 /* A language whose entry function is the crate's own main, named by the
    program: Rust's "p::main" for p.rs, not the C main the runtime calls. */
+/* gdb's adapter says code 0 for a program a signal killed; its convenience
+   variable names the signal. */
+#define E_D_DAP_GDB_NAME       "gdb"
+#define E_D_DAP_GDB_EXITSIGNAL "p $_exitsignal"
 #define E_D_DAP_ENTRY_CRATE   "<crate>::main"
 #define E_D_DAP_CRATE_MAIN_FMT "%s::main"
 #define E_D_DAP_CRATE_NAME_MAX (WPE_NAME_MAX + 8)   /* a file's stem and "::main" */
@@ -12620,6 +12624,8 @@ static int e_d_dap_start(FENSTER *f)
  e_d_dap_add_start_cursor();
  e_deb_type = DEB_DAP;
  snprintf(g_dap_adapter_name, sizeof(g_dap_adapter_name), "%s", adapter[0]);
+ if (!strcmp(adapter[0], E_D_DAP_GDB_NAME))
+  e_dap_set_exit_query(g_dap, E_D_DAP_GDB_EXITSIGNAL);
  e_d_dr_begin();
  return(e_d_dap_start_watch(f));      /* the handshake runs on the fd loop */
 }

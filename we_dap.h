@@ -269,6 +269,12 @@ void e_dap_select_frame(e_dap_session *s, int frame_id);
 /* The exit code the debuggee's `exited` event carried: 1 with *code set
  * when the adapter reported one, else 0 (`terminated` carries none). */
 int e_dap_exit_code(const e_dap_session *s, int *code);
+
+/* An adapter whose `exited` event says code 0 for a program a signal ended
+ * (gdb's): when the code is 0, @expr is asked of the adapter before the end
+ * is told, and its answer "$N = S" with S > 0 makes the code 128 + S, as in
+ * the shell.  NULL for an adapter that says the code itself. */
+void e_dap_set_exit_query(e_dap_session *s, const char *expr);
 int e_dap_program_pid(const e_dap_session *s);
 
 /* True once the debuggee has terminated/exited. */
