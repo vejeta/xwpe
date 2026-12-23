@@ -46,6 +46,8 @@
 #define WPE_AI_LEDGER_LINE_MAX 320
 /* The written files a ledger names, in bytes of their names. */
 #define WPE_AI_LEDGER_WRITTEN_MAX 1000
+/* The bytes of the checklist the ledger's message carries, whole lines; the message as a whole is bounded. */
+#define WPE_AI_LEDGER_PLAN_MAX 1500
 
 /** The learned bytes per token, in thousandths. */
 int  wpe_ai_cpt_milli(void);
@@ -123,10 +125,14 @@ int  wpe_ai_ledger_add(wpe_ai_ledger *l, const char *assistant, const char *resu
                        size_t max_bytes);
 /**
  * wpe_ai_ledger_text - The ledger as the message the model reads.
- * @plan: the checklist's state (one line per step), or NULL.
+ * @plan: the checklist's state (one line per step), or NULL; @max_bytes: what
+ * the whole message may weigh (wpe_ai_ledger_bound).
+ *
+ * What the user gets: the message is inside its share of the window as a whole: the checklist keeps whole lines in a
+ * share of its own, the list of written files is bounded, and the oldest lines go first to make room.
  * Return: a malloc'd text, NULL when memory ran out.
  */
-char *wpe_ai_ledger_text(const wpe_ai_ledger *l, const char *plan);
+char *wpe_ai_ledger_text(const wpe_ai_ledger *l, const char *plan, size_t max_bytes);
 /** The bytes @l may grow to inside an input budget of @limit bytes. */
 size_t wpe_ai_ledger_bound(size_t limit);
 

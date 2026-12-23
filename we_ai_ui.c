@@ -3962,6 +3962,8 @@ static int ai_engine_in_use(void)
 /* Room for the containment notice: the report line and the words after it. */
 #define AI_CONTAIN_NOTICE_MAX 700
 
+static int ai_window_in_use(void);      /* defined with the task */
+
 /* Room for the header's window field: " | ctx: 32k". */
 #define AI_STATUS_CTX_MAX 24
 
@@ -3979,7 +3981,7 @@ static void ai_status_ctx_text(char *buf, size_t n)
  buf[0] = '\0';
  if (!wpe_ai_window_known())
   return;
- wpe_ai_tokens_short(wpe_ai_window_tokens(), win, sizeof win);
+ wpe_ai_tokens_short(ai_window_in_use(), win, sizeof win);
  wpe_fmt_shown(buf, n, " | ctx: %s", win);
 }
 
@@ -5962,7 +5964,7 @@ static void ai_say_history_cut(FENSTER *f, const wpe_ai_history_window *w, size_
 {
  char line[AI_CHAT_NOTE_MAX];
  wpe_ai_trace("ai history window sent=%d over=%d dropped=%d",
-              w->count, w->over_budget, w->dropped);
+              w->count + (w->pin >= 0 ? 1 : 0), w->over_budget, w->dropped);   /* the pinned question is sent too */
  if (e_ai_backend == WPE_AI_CLAUDECLI)
   return;
  if (w->over_budget + w->dropped == 0) {
@@ -11647,6 +11649,17 @@ static const char *ai_op_model_name(const ai_async_op *op)
 }
 
 /**
+ * ai_window_in_use - The window, in tokens, of the model the running task speaks to.
+ *
+ * What the user gets: after a task moved to the fallback model the trace and the header name the fallback's window,
+ * the one its budget is kept for, and not the configured model's.
+ */
+static int ai_window_in_use(void)
+{
+ return wpe_ai_window_of_model(g_ai_op ? g_ai_op->model : NULL);
+}
+
+/**
  * ai_op_note_turn - Count a finished turn: the trace line and the run's totals.
  * @op: the multi-turn task (Agent, Plan); called before the reply joins the
  * conversation, so the estimate is of what was sent.
@@ -12930,7 +12943,7 @@ static int ai_ready_fallback_step(ai_async_op *op)
  if (!fb || !*fb || (e_ai_model && !strcmp(fb, e_ai_model)))
   return AI_READY_STEP_READY;
  w->profile_inline = 1;
- w->profile = wpe_ai_profile_start_for(fb, ai_ready_profiled, op);
+ w->profile = wpe_ai_profile_start_for(fb, WPE_AI_PROFILE_FALLBACK_WAIT_MS, ai_ready_profiled, op);
  w->profile_inline = 0;
  if (!w->profile)
   return AI_READY_STEP_READY;
@@ -13761,7 +13774,8 @@ static size_t ai_budget_bytes_for(int room, const char *model)
 static int ai_budget_place_ledger(ai_async_op *op)
 {
  char *plan = op->ledger.plan_seen ? ai_plan_state_text() : NULL;
- char *text = wpe_ai_ledger_text(&op->ledger, plan);
+ size_t limit = ai_budget_bytes_for(ai_budget_room(op), op->model);
+ char *text = wpe_ai_ledger_text(&op->ledger, plan, limit ? wpe_ai_ledger_bound(limit) : WPE_AI_LEDGER_MAX);
  free(plan);
  if (!text)
   return -1;

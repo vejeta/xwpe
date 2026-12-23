@@ -3950,10 +3950,10 @@ static void ai_profile_got(const wpe_http_got *got, void *ud)
 
 wpe_ai_profile_get *wpe_ai_profile_start(wpe_ai_profile_fn done, void *ud)
 {
- return wpe_ai_profile_start_for(e_ai_model, done, ud);
+ return wpe_ai_profile_start_for(e_ai_model, WPE_AI_PROFILE_WAIT_MS, done, ud);
 }
 
-wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, wpe_ai_profile_fn done, void *ud)
+wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, int wait_ms, wpe_ai_profile_fn done, void *ud)
 {
  struct wpe_ai_profile_get *p;
  const char *model = named ? named : "";
@@ -3988,11 +3988,11 @@ wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, wpe_ai_profile_f
  if (p->openai) {
   ai_make_path(e_ai_backend, "/models", path, sizeof path);
   p->get = wpe_http_request_start("GET", p->endpoint, path, NULL, (const char *const *)p->hdrs,
-                                  WPE_AI_PROFILE_WAIT_MS, 0, ai_profile_got, p, err, sizeof err);
+                                  wait_ms, 0, ai_profile_got, p, err, sizeof err);
  } else {
   ai_make_path(e_ai_backend, "/api/show", path, sizeof path);
   p->get = wpe_http_request_start("POST", p->endpoint, path, body,
-                                  (const char *const *)p->hdrs, WPE_AI_PROFILE_WAIT_MS, 0,
+                                  (const char *const *)p->hdrs, wait_ms, 0,
                                   ai_profile_got, p, err, sizeof err);
  }
  free(body);

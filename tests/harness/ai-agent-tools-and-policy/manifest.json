@@ -2256,6 +2256,8 @@
   {"id": "SC-ai-agent-130", "requirement": "Save Options writes AIAgentMaxSteps only when it is not 40", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_save_options_writes_the_step_limit_only_when_it_is_not_forty", "status": "new"},
   {"id": "SC-ai-agent-131", "requirement": "The Read folders picker shows each folder by its end when the screen cannot hold it, so two folders of one start are told apart", "layer": "ncurses", "test": "tests/test_ai_picker_fit.py::test_read_folders_picker_tells_two_folders_of_one_start_apart", "status": "new"},
   {"id": "SC-ai-agent-132", "requirement": "The Read folders picker is laid out again when the screen's width changes, so a folder that fits the wider screen is shown whole", "layer": "ncurses", "test": "tests/test_ai_picker_fit.py::test_read_folders_picker_is_laid_out_again_when_the_screen_grows", "status": "new"},
+  {"id": "SC-ai-agent-180", "requirement": "The ledger's whole message, checklist and written files included, stays inside its bound", "layer": "c-unit", "test": "test_ai_budget", "status": "new"},
+  {"id": "SC-ai-agent-182", "requirement": "A fallback the server is slow to describe is still read and moved to", "layer": "ncurses", "test": "tests/test_ai_agent_budget.py::test_a_fallback_the_server_is_slow_to_describe_is_still_read_and_moved_to", "status": "new"},
   {"id": "SC-ai-agent-133", "requirement": "A granted folder of more than 600 bytes keeps its last name in the Read folders picker", "layer": "ncurses", "test": "tests/test_ai_picker_fit.py::test_read_folders_picker_keeps_the_end_of_a_folder_of_600_bytes", "status": "new"}
  ]
 }

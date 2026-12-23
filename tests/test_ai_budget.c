@@ -93,6 +93,28 @@ static void test_context_exceeded(void)
  check(!wpe_ai_context_exceeded_text(NULL) && !wpe_ai_context_exceeded_text(""), "nothing is not it");
 }
 
+/* @scenario SC-ai-agent-180 */
+static void test_ledger_whole_message_bound(void)
+{
+ wpe_ai_ledger l;
+ char *t, big_plan[40 * 200 + 1], name[64];
+ size_t i, off = 0;
+
+ memset(&l, 0, sizeof l);
+ for (i = 0; i < 32; i++) off += (size_t)snprintf(big_plan + off, sizeof big_plan - off, "  [ ] a step of the checklist %02zu%*s\n", i, 150, "x");
+ for (i = 0; i < 60; i++) {
+  snprintf(name, sizeof name, "TOOL write_file written-file-number-%zu.txt\nbody\n@@END", i);
+  wpe_ai_ledger_add(&l, name, "TOOL RESULT:\nok", 2000);
+ }
+ t = wpe_ai_ledger_text(&l, big_plan, 2000);
+ check(t && strlen(t) <= 2000, "the whole message, checklist and written files included, stays inside its bound");
+ check(t && strstr(t, "Files written so far"), "the written files are still named");
+ check(t && strstr(t, "a step of the checklist 00"), "the checklist keeps whole lines from its start");
+ check(t && !strstr(t, "a step of the checklist 31"), "the checklist is cut at a share of its own");
+ free(t);
+ wpe_ai_ledger_free(&l);
+}
+
 static void test_ledger(void)
 {
  wpe_ai_ledger l;
@@ -103,7 +125,7 @@ static void test_ledger(void)
  check(wpe_ai_ledger_add(&l, "TOOL write_file out.txt\nbody\n@@END", "TOOL RESULT:\nwrote out.txt", 6000) == 0, "add write");
  check(wpe_ai_ledger_add(&l, "TOOL write_file out.txt\nbody\n@@END", "TOOL RESULT:\nok", 6000) == 0, "add write again");
  check(wpe_ai_ledger_add(&l, "TOOL run_command make\n", "TOOL RESULT:\ncc x.c\nerror: boom\n", 6000) == 0, "add run");
- t = wpe_ai_ledger_text(&l, "  [x] one\n  [ ] two\n");
+ t = wpe_ai_ledger_text(&l, "  [x] one\n  [ ] two\n", WPE_AI_LEDGER_MAX);
  check(t && strstr(t, "read_file a.c:1-200 -> 3 bytes"), "names the read and its size");
  check(t && strstr(t, "wrote out.txt"), "names the write");
  check(t && strstr(t, "Files written so far: out.txt\n"), "the written file once");
@@ -113,10 +135,11 @@ static void test_ledger(void)
  wpe_ai_ledger_free(&l);
  for (i = 0; i < 500; i++) wpe_ai_ledger_add(&l, "TOOL grep foo\n", "TOOL RESULT:\nx", 300);
  check(l.len <= 300 && l.omitted > 400, "the ledger stays inside its bound");
- t = wpe_ai_ledger_text(&l, NULL);
+ t = wpe_ai_ledger_text(&l, NULL, WPE_AI_LEDGER_MAX);
  check(t && strstr(t, "earlier steps left out"), "says that older lines were left out");
  free(t);
  wpe_ai_ledger_free(&l);
+ test_ledger_whole_message_bound();
  check(wpe_ai_ledger_bound(1000) == 250 && wpe_ai_ledger_bound(1000000) == WPE_AI_LEDGER_MAX,
        "the ledger takes at most a quarter");
 }

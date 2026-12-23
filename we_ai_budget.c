@@ -17,7 +17,9 @@
   WPE_AI_LEDGER_HEAD ": the editor shortened your earlier steps to keep the task inside the " \
   "model's window. Their results are no longer shown.\n"
 #define BG_LEDGER_OMITTED "(%d earlier steps left out)\n"
-#define BG_LEDGER_WRITTEN "Files written so far: %s\n"
+#define BG_LEDGER_OMITTED_ROOM 40   /* the bytes that line takes at most, its count written out */
+#define BG_LEDGER_WRITTEN "Files written so far: %.*s\n"
+#define BG_LEDGER_SHARE_DIV 4       /* the checklist and the written files take a quarter of the message each, at most */
 #define BG_LEDGER_PLAN    "Your checklist now:\n%s"
 #define BG_LEDGER_ADVICE \
   "Do not re-read files you already understood; ask only for the range you still need.\n"
@@ -96,8 +98,9 @@ void wpe_ai_cpt_use_model(const char *model)
 /**
  * bg_clamped_bytes - @bytes held to WPE_AI_BUDGET_BYTES_CAP.
  * A figure that large is never a real conversation; clamping it keeps every
- * product below in range of a 64-bit long long (and of a 32-bit one for the
- * thousandths).
+ * product below in range of a 64-bit long long.  The bytes a token count
+ * stands for (wpe_ai_bytes_for_tokens) can be 4.5 times the cap, and are held
+ * to half of what a size_t holds, which matters on a 32-bit machine.
  */
 static long long bg_clamped_bytes(size_t bytes)
 {
@@ -143,7 +146,8 @@ size_t wpe_ai_bytes_for_tokens(long tokens)
   return 0;
  if (t > WPE_AI_BUDGET_BYTES_CAP)
   t = WPE_AI_BUDGET_BYTES_CAP;
- return (size_t)(t * g_cpt_milli / BG_THOUSAND);
+ t = t * g_cpt_milli / BG_THOUSAND;                 /* up to 4.5 times the cap: more than a 32-bit size_t holds */
+ return t > (long long)(((size_t)-1) >> 1) ? (size_t)(((size_t)-1) >> 1) : (size_t)t;
 }
 
 long wpe_ai_input_tokens(int window, int num_predict)
@@ -444,14 +448,65 @@ int wpe_ai_ledger_add(wpe_ai_ledger *l, const char *assistant, const char *resul
  return 0;
 }
 
-char *wpe_ai_ledger_text(const wpe_ai_ledger *l, const char *plan)
+/**
+ * bg_plan_whole_lines - How many bytes of the checklist @plan are kept: whole lines, at most @room bytes.
+ */
+static size_t bg_plan_whole_lines(const char *plan, size_t room)
 {
- char *omitted = NULL, *written = NULL, *planned = NULL, *text;
- omitted = l->omitted ? wpe_fmt_dup(BG_LEDGER_OMITTED, l->omitted) : NULL;
- written = l->written ? wpe_fmt_dup(BG_LEDGER_WRITTEN, l->written) : NULL;
- planned = plan && *plan ? wpe_fmt_dup(BG_LEDGER_PLAN, plan) : NULL;
+ size_t kept = 0, line;
+ const char *nl;
+
+ while (plan[kept]) {
+  nl = strchr(plan + kept, '\n');
+  line = nl ? (size_t)(nl - (plan + kept)) + 1 : strlen(plan + kept);
+  if (kept + line > room) break;
+  kept += line;
+ }
+ return kept;
+}
+
+char *wpe_ai_ledger_text(const wpe_ai_ledger *l, const char *plan, size_t max_bytes)
+{
+ char *omitted = NULL, *written = NULL, *planned = NULL, *text = NULL, *cut = NULL;
+ size_t fixed, room, skip = 0, left = l->lines ? strlen(l->lines) : 0;
+ int dropped = l->omitted;
+
+ if (l->written) {                       /* the written files: whole names, in a share of their own */
+  size_t share = max_bytes / BG_LEDGER_SHARE_DIV < WPE_AI_LEDGER_WRITTEN_MAX ? max_bytes / BG_LEDGER_SHARE_DIV
+                                                                              : WPE_AI_LEDGER_WRITTEN_MAX;
+  size_t keep = l->wlen;
+  while (keep > share) {                 /* drop the last name: back to the ", " before it */
+   const char *sep = NULL, *p = l->written;
+   while ((p = strstr(p, ", ")) != NULL && (size_t)(p - l->written) < keep) {
+    sep = p;
+    p += 2;
+   }
+   if (!sep) break;
+   keep = (size_t)(sep - l->written);
+  }
+  written = keep ? wpe_fmt_dup(BG_LEDGER_WRITTEN, (int)keep, l->written) : NULL;
+ }
+ if (plan && *plan) {                    /* the checklist: whole lines, in a share of its own */
+  size_t share = max_bytes / BG_LEDGER_SHARE_DIV < WPE_AI_LEDGER_PLAN_MAX ? max_bytes / BG_LEDGER_SHARE_DIV
+                                                                          : WPE_AI_LEDGER_PLAN_MAX;
+  size_t kept = bg_plan_whole_lines(plan, share);
+  cut = kept ? wpe_fmt_dup("%.*s", (int)kept, plan) : NULL;
+  planned = cut ? wpe_fmt_dup(BG_LEDGER_PLAN, cut) : NULL;
+  free(cut);
+ }
+ fixed = strlen(BG_LEDGER_INTRO) + strlen(BG_LEDGER_ADVICE) + BG_LEDGER_OMITTED_ROOM +
+         (written ? strlen(written) : 0) + (planned ? strlen(planned) : 0);
+ room = max_bytes > fixed ? max_bytes - fixed : 0;
+ while (left > room && skip < strlen(l->lines)) {     /* the oldest lines go first, whole */
+  const char *nl = strchr(l->lines + skip, '\n');
+  size_t cutlen = nl ? (size_t)(nl - (l->lines + skip)) + 1 : strlen(l->lines + skip);
+  skip += cutlen;
+  left -= cutlen;
+  dropped++;
+ }
+ omitted = dropped ? wpe_fmt_dup(BG_LEDGER_OMITTED, dropped) : NULL;
  text = wpe_fmt_dup("%s%s%s%s%s%s", BG_LEDGER_INTRO, omitted ? omitted : "",
-                    l->lines ? l->lines : "", written ? written : "",
+                    l->lines ? l->lines + skip : "", written ? written : "",
                     planned ? planned : "", BG_LEDGER_ADVICE);
  free(omitted);
  free(written);

@@ -28,6 +28,7 @@ PASTE_BEG = "\033[200~"
 PASTE_END = "\033[201~"
 QUESTION_FILL = 20000          # four of these cross the 65536-byte budget
 STORE_MAX = 200                # WS_SESS_MAX in we_ai_ws.c
+BIG_BYTES = 600000             # a message no window of the mock's size holds
 CUT_WORDS = re.compile(r"\[AI\] (\d+) earlier messages? not sent")
 SAID = "ai history cut said:"
 
@@ -182,3 +183,57 @@ def test_messages_dropped_from_the_store_are_said(tmp_path):
     assert "older than the saved session" in screen, screen
     last = "\n".join(_turn_heads(tmp_path)[-1])
     assert "OLD000" not in last and "OLD001" in last and "NEWMARK" in last, last
+
+
+def _session_with_a_big_call():
+    """A saved session whose tool call is too big for the window while its result is not."""
+    return {"cli_session": "", "messages": [
+        {"role": "user", "content": "OLDQ read it"},
+        {"role": "assistant", "content": "TOOL write_file big.txt\n" + "x" * BIG_BYTES + "\n@@END"},
+        {"role": "user", "content": "TOOL RESULT:\n(written)"},
+        {"role": "assistant", "content": "OLDA written"},
+    ]}
+
+
+# @scenario SC-ai-chat-88
+def test_the_window_never_starts_at_a_result_whose_call_was_left_out(tmp_path):
+    """The call (a message too big for the window) does not fit and its short result does: the window starts after the result, so the
+    model is never shown an answer to a call it cannot see; the count the turn traces is what was sent."""
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path)) as s:
+        _arm_chat(s)
+        _ask(s, tmp_path, "FIRST short", 1)
+    _session_file(tmp_path).write_text(json.dumps(_session_with_a_big_call()))
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path)) as s:
+        _arm_chat(s)
+        _ask(s, tmp_path, "NEWMARK short", 2)
+    last = _turn_heads(tmp_path)[-1]
+    assert last and not last[0].split("head=", 1)[1].startswith("TOOL RESULT"), \
+        "the turn starts at a result whose call was left out:\n" + "\n".join(last)
+    assert "OLDA written" in "\n".join(last) and "NEWMARK" in "\n".join(last), last
+
+
+# @scenario SC-ai-chat-89
+def test_the_traced_count_includes_the_pinned_question(tmp_path):
+    """The newest question the user typed is pinned when the budget leaves it out: the trace's sent= counts it."""
+    session = {"cli_session": "", "messages": [
+        {"role": "user", "content": "PINNEDQ the question the run answers"},
+        {"role": "assistant", "content": "TOOL read_file a.c"},
+        {"role": "user", "content": "TOOL RESULT:\n" + "y" * BIG_BYTES},
+        {"role": "assistant", "content": "OLDA seen"},
+    ]}
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path)) as s:
+        _arm_chat(s)
+        _ask(s, tmp_path, "FIRST short", 1)
+    _session_file(tmp_path).write_text(json.dumps(session))
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path)) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("go on")
+        s.key("\r", delay=1.0)
+        assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", 30), _trace(tmp_path)[-1500:]
+    lines = _trace(tmp_path).splitlines()
+    at = max(i for i, l in enumerate(lines) if l.startswith("ai history window "))
+    sent = int(re.search(r"sent=(\d+)", lines[at]).group(1))
+    held = [l for l in lines[at + 1:] if l.startswith("ai history msg ")]
+    assert any("PINNEDQ" in l for l in held), "the pinned question was not sent:\n" + "\n".join(held)
+    assert sent == len(held), "the trace says %d sent, the request holds %d: %r" % (sent, len(held), lines[at])

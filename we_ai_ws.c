@@ -12587,19 +12587,44 @@ static int ws_latest_question(const WpeConv *c, const char *result_head)
  * the newest messages fill the budget and the question is older than them,
  * the question is pinned (w->pin) and the newest ones take what it leaves.
  */
+static void ws_window_drop_orphan_results(const WpeConv *c, const char *result_head, wpe_ai_history_window *w);
+
 void wpe_conv_window_pinned(const WpeConv *c, size_t budget, const char *result_head,
                             wpe_ai_history_window *w)
 {
  int q = ws_latest_question(c, result_head);
  size_t len;
  wpe_conv_window(c, budget, w);
- if (q < 0 || q >= w->start)
+ if (q < 0 || q >= w->start) {
+  ws_window_drop_orphan_results(c, result_head, w);
   return;
+ }
  len = strlen(c->content[q]);
  wpe_conv_window(c, len < budget ? budget - len : 0, w);
  if (q < w->start) {
   w->pin = q;
   w->over_budget = w->start - 1;       /* the pinned question is sent */
+ }
+ ws_window_drop_orphan_results(c, result_head, w);
+}
+
+/**
+ * ws_window_drop_orphan_results - Never start the window at the result of a call the window leaves out.
+ * @c: the conversation; @result_head: how a tool's result opens; @w: the window, moved on past such results.
+ *
+ * What the user gets: a window cut by the budget may begin at a tool's result whose call, the message before it,
+ * did not fit.  The model would be shown an answer to a call it cannot see, so those results are left out too (and
+ * counted as not sent), the newest message always staying.
+ */
+static void ws_window_drop_orphan_results(const WpeConv *c, const char *result_head, wpe_ai_history_window *w)
+{
+ size_t head = strlen(result_head);
+
+ while (w->start > 0 && w->count > 1 && c->role[w->start] == WPE_AI_TURN_USER &&
+        strncmp(c->content[w->start], result_head, head) == 0 && w->start != w->pin) {
+  w->start++;
+  w->count--;
+  w->over_budget++;
  }
 }
 

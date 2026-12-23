@@ -703,6 +703,20 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-chat-88",
+   "requirement": "The history a turn sends never starts at a result whose call was left out",
+   "layer": "ncurses",
+   "test": "tests/test_ai_chat_history_window.py::test_the_window_never_starts_at_a_result_whose_call_was_left_out",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-chat-89",
+   "requirement": "The traced count of the history sent includes the pinned question",
+   "layer": "ncurses",
+   "test": "tests/test_ai_chat_history_window.py::test_the_traced_count_includes_the_pinned_question",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-chat-61",
    "requirement": "Save As asks every time",
    "layer": "ncurses",

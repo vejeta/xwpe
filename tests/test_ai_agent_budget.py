@@ -204,10 +204,12 @@ class _Stub(threading.Thread):
     (1 based, 0 never), is answered 400 "input length exceeds context length".
     """
 
-    def __init__(self, replies, windows=None, exceed_over=0, exceed_from=0, special=None):
+    def __init__(self, replies, windows=None, exceed_over=0, exceed_from=0, special=None, show_delay=None):
         super().__init__(daemon=True)
         special = special or {}
+        show_delay = show_delay or {}
         self.models = []
+        self.late = threading.Event()                   # never set: a wait on it is a delay of the server's own
         self.sizes = []
         self.bodies = []
         self.exceeded = []
@@ -230,6 +232,9 @@ class _Stub(threading.Thread):
                 ln = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(ln).decode("utf-8", "replace") if ln else ""
                 if self.path.endswith("/api/show"):
+                    delay = show_delay.get(json.loads(body).get("model"), 0)
+                    if delay:
+                        outer.late.wait(delay)          # a server that is slow to describe a model
                     window = windows.get(json.loads(body).get("model"), 4096)
                     if window is None:
                         self.send_response(404)
@@ -296,10 +301,10 @@ def _seed_xwperc(tmp_path, lines):
     (cfg / "xwperc").write_text("[Programming]\n" + "".join(l + "\n" for l in lines))
 
 
-def _stub_run(tmp_path, fallback, windows=None):
+def _stub_run(tmp_path, fallback, windows=None, show_delay=None):
     """A 4k-window model asked to read 6 KB: its second turn cannot fit."""
     _data_file(tmp_path)
-    srv = _Stub(["TOOL read_file data.txt:1-200", "DONE read it"], windows=windows)
+    srv = _Stub(["TOOL read_file data.txt:1-200", "DONE read it"], windows=windows, show_delay=show_delay)
     srv.start()
     if fallback:
         _seed_xwperc(tmp_path, ["AIModelFallback : big"])
@@ -335,6 +340,17 @@ def test_after_a_move_to_the_fallback_the_trace_and_the_gauge_name_its_window(tm
     _stub_run(tmp_path, fallback=True, windows={"small": 4096, "big": 16384})
     windows = [int(n) for n in re.findall(r"agent turn=\d+ .* ctx=(\d+) ", _trace(tmp_path))]
     assert windows == [4096, 16384], (windows, _trace(tmp_path))
+
+
+# @scenario SC-ai-agent-182
+def test_a_fallback_the_server_is_slow_to_describe_is_still_read_and_moved_to(tmp_path):
+    """The server takes about half a second to describe the fallback (twice the wait a prompt gives the model it sends
+    to): the fallback is read once at launch and its answer decides, so it gets a longer wait and the task moves."""
+    models, screen = _stub_run(tmp_path, fallback=True, windows={"small": 4096, "big": 16384},
+                               show_delay={"big": 0.6})
+    trace = _trace(tmp_path)
+    assert "agent fallback model=big window=16384" in trace, trace
+    assert models == ["small", "big"], models
 
 
 # @scenario SC-ai-agent-126
