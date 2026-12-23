@@ -590,7 +590,9 @@ def test_a_hosted_engine_that_exits_while_the_checkpoint_is_held_ends_the_sessio
     engine's end is kept behind the wait by the screen's owner, so the order is a second guard."""
     ws = tmp_path / "ws"
     _repo(ws)
-    stub = tmp_path / "engine.py"
+    # In the workspace, the one place of the row's folders the engine's sandbox shows: a stub that
+    # stays out of it is not run at all, and the session ends for that, not for the engine's exit.
+    stub = ws / "engine.py"
     stub.write_text(HOST_STUB)
     standin = GitStandin(tmp_path)
     env, trace = _env(tmp_path, standin, RUN_EDIT,
