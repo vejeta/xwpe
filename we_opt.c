@@ -91,6 +91,7 @@ static void e_opt_put_text(FILE *fp, const char *key, const char *value)
  (void)wpe_optline_put(&e_opt_w, fp, key, value, E_OPT_TAB_OK);
 }
 
+#ifdef WPE_AI
 /**
  * e_opt_put_name - Write a name (model, provider) as a line of the option file.
  * @fp: the file; @key: the setting; @value: the name.
@@ -99,6 +100,7 @@ static void e_opt_put_name(FILE *fp, const char *key, const char *value)
 {
  (void)wpe_optline_put(&e_opt_w, fp, key, value, E_OPT_TAB_NO);
 }
+#endif
 
 /**
  * e_opt_put_extra - Write one of several lines of the same key.
