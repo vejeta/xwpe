@@ -13,6 +13,7 @@
 
 #include "we_path.h"
 #include "we_places.h"
+#include "we_read.h"
 #include "we_testseam.h"
 
 /** The folders below a home folder, and the ones below an XDG base. */
@@ -259,6 +260,81 @@ static int places_group_is_private(gid_t gid)
  return !others;
 }
 
+#define PLACES_OVERFLOW_UID_FILE "/proc/sys/kernel/overflowuid"
+#define PLACES_UID_MAP_FILE      "/proc/self/uid_map"
+#define PLACES_PROC_FILE_MAX     4096
+#define PLACES_NUMBER_BASE       10
+#define PLACES_MAP_FIELDS        3
+
+/**
+ * places_read_overflow_uid - The uid the kernel shows for an owner this process cannot name.
+ * @out: receives it.  Return: 0, or -1 when this system gives none.
+ */
+static int places_read_overflow_uid(unsigned long long *out)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT("overflow uid", PLACES_PROC_FILE_MAX);
+ WpeReadOutcome o;
+ size_t len = 0;
+ char *text = wpe_read_text(PLACES_OVERFLOW_UID_FILE, &ask, &len, &o);
+ char *end;
+
+ if (!text)
+  return -1;
+ *out = strtoull(text, &end, PLACES_NUMBER_BASE);
+ len = (size_t)(end - text);
+ free(text);
+ return len > 0 ? 0 : -1;
+}
+
+/**
+ * places_uid_is_mapped - Does this process's user namespace map @uid to an account?
+ * @uid: a uid as this process sees it.  Return: 1 when it is mapped, 0 when it is not or the map cannot be read.
+ * Outside a user namespace the map is the whole range, so every uid is mapped.
+ */
+static int places_uid_is_mapped(unsigned long long uid)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT("uid map", PLACES_PROC_FILE_MAX);
+ WpeReadOutcome o;
+ size_t len = 0;
+ char *text = wpe_read_text(PLACES_UID_MAP_FILE, &ask, &len, &o), *at, *end;
+ unsigned long long field[PLACES_MAP_FIELDS];
+ int mapped = 0, k;
+
+ if (!text)
+  return 1;                                  /* not known: nothing is judged from it */
+ for (at = text; *at && !mapped;) {
+  for (k = 0; k < PLACES_MAP_FIELDS; k++) {
+   field[k] = strtoull(at, &end, PLACES_NUMBER_BASE);
+   if (end == at)
+    break;
+   at = end;
+  }
+  if (k == PLACES_MAP_FIELDS && uid >= field[0] && uid - field[0] < field[2])
+   mapped = 1;
+  while (*at && *at != '\n')
+   at++;
+  if (*at == '\n')
+   at++;
+ }
+ free(text);
+ return mapped;
+}
+
+/**
+ * places_owner_is_the_system - Is this owner one that a user namespace shows as nobody because it is not mapped?
+ * @uid: the owner of a folder.
+ * Return: 1 when @uid is the kernel's overflow uid and this process lives in a user namespace that does not map
+ * it: the folder belongs to an account outside the namespace, which is the system's (the root of a distribution
+ * seen from distrobox, toolbox or a rootless container).  0 outside a user namespace, and for any other owner.
+ */
+static int places_owner_is_the_system(uid_t uid)
+{
+ unsigned long long overflow;
+
+ return places_read_overflow_uid(&overflow) == 0 && (unsigned long long)uid == overflow &&
+        !places_uid_is_mapped(overflow);
+}
+
 /**
  * places_folder_refusal - Why may somebody else rename inside this folder?
  * @st: the folder's status.
@@ -276,7 +352,7 @@ static const char *places_folder_refusal(const struct stat *st)
 {
  if (!S_ISDIR(st->st_mode))
   return WPE_TMP_WHY_NOT_FOLDER;
- if (st->st_uid != geteuid() && st->st_uid != 0)
+ if (st->st_uid != geteuid() && st->st_uid != 0 && !places_owner_is_the_system(st->st_uid))
   return WPE_TMP_WHY_OWNER;
  if ((st->st_mode & S_ISVTX) != 0)
   return NULL;

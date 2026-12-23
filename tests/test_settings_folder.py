@@ -25,6 +25,15 @@ def _whole(d):
     return out
 
 
+def test_the_system_folders_of_a_user_namespace_are_not_strangers(tmp_path):
+    """In a user namespace the root of the system and its /tmp show as nobody's: the editor takes them for the
+    system's, so its start line is the folder's own ("may not set"), not a complaint about TMPDIR."""
+    row, start = ol._enable_row_in(tmp_path, "[General]\nOptions2 : %d\n" % (ol.BASE_OPTIONS2 | ol.AI_BIT),
+                                   ol.BASE_OPTIONS2 & ~ol.AI_BIT)
+    assert "TMPDIR" not in start, start
+    assert "may not set" in start and "Options2" in start, start
+
+
 def _box(shown):
     return "\n".join(r for r in shown.splitlines() if r.startswith("x  "))
 
