@@ -25,7 +25,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from build_config import requires
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace, wait_until
+from wpe_driver import (WpeSession, ALT, WPE_BIN, arm_the_open_question, wait_trace,
+                        wait_until)
 
 SEED = "int main(void){return 0;}\n"
 POLL_S = 25
@@ -202,6 +203,9 @@ def test_a_held_turn_gets_a_notice_that_says_what_the_server_reports(tmp_path):
             screen = _screen(s)
             s.save()                         # the file still has the keys: the run is not over
             on_disk = s.text()
+            # His own save is a change to review, and a review waits for a user who typed: he opens it.
+            assert _wait_trace(s, tmp_path, "agent question waits for the user"), _trace(tmp_path)
+            arm_the_open_question(s)
             assert _wait_trace(s, tmp_path, "agent end reason=done"), _trace(tmp_path)
     finally:
         srv.stop()
