@@ -36,6 +36,7 @@ case "$GIT_DIR" in
           kill) kill -9 $PPID; exit 137 ;;
           after-kill) /usr/bin/git "$@"; kill -9 $PPID; exit 137 ;;
           after-kill-self) /usr/bin/git "$@"; kill -9 $$ ;;
+          after-lock-dir) /usr/bin/git "$@"; rc=$?; rm -f "$GIT_DIR/index.lock"; mkdir "$GIT_DIR/index.lock"; exit $rc ;;
         esac
       fi
     done ;;
@@ -130,9 +131,12 @@ def test_a_locked_index_is_named_with_the_way_out(tmp_path):
         s.key("c", delay=0.8)
         s.key("\r", delay=1.0)
         assert wait_trace(s, trace, "changeset not committed", 60), open(str(trace)).read()[-800:]
-        words = ["index.lock", "If no git is running, that lock is a leftover (a git or a commit was killed): remove the file and commit again."]
-        shown = "\n".join(pane_text_with_history(s, words))
-    assert all(w in shown for w in words), "the lock is not named with the way out:\n" + shown
+        shown = "\n".join(pane_text_with_history(s, [
+            "index.lock",
+            "If no git is running, that lock is a leftover (a git or a commit was killed): remove the file and commit again."]))
+    assert "index.lock" in shown, "the lock is not named:\n" + shown
+    assert "If no git is running, that lock is a leftover (a git or a commit was killed): remove the file and commit again." in shown, \
+        "the way out of the lock is not said:\n" + shown
     assert _index_and_head(tmp_path) == (head_before, ""), "a locked index was changed"
 
 
@@ -172,9 +176,46 @@ def test_a_git_older_than_the_commit_needs_is_named_and_nothing_is_staged(tmp_pa
         s.key("\r", delay=1.0)
         assert wait_until(s, lambda: any(w in open(str(trace)).read() for w in ("changeset not committed", "changeset commit end")),
                           60, what="the commit's end")
-        words = ["git 2.30.2 is too old to commit from here (2.31 is needed); your changes are in your files: commit them in your shell"]
-        shown = "\n".join(pane_text_with_history(s, words))
+        shown = "\n".join(pane_text_with_history(s, [
+            "git 2.30.2 is too old to commit from here (2.31 is needed); your changes are in your files: commit them in your shell"]))
         alive = s.alive()
-    assert words[0] in shown, "the pane does not say that the git is too old:\n" + shown
+    assert "git 2.30.2 is too old to commit from here (2.31 is needed); your changes are in your files: commit them in your shell" in shown, \
+        "the pane does not say that the git is too old:\n" + shown
     assert _index_and_head(tmp_path) == (head_before, ""), "an old git's refusal left the repository changed"
     assert alive, "a git that refuses an option ended the editor"
+
+
+# @scenario SC-ai-contain-commit-index-lost
+def test_a_commit_made_whose_index_could_not_be_replaced_is_called_committed(tmp_path):
+    """The branch moved, then the new index could not be put in place (here index.lock became a folder): the
+    editor says the commit is made and what to do about the index, and never "not committed"."""
+    _git_repo(tmp_path)
+    head_before, _staged = _index_and_head(tmp_path)
+    gbin = tmp_path.parent / (tmp_path.name + ".gbin")
+    gbin.mkdir()
+    (gbin / "git").write_text(STUB % {"gitdir": str(tmp_path / ".git"), "marker": "HEAD", "how": "after-lock-dir"})
+    (gbin / "git").chmod(0o755)
+    trace = tmp_path.parent / (tmp_path.name + ".trace")
+    state = tmp_path.parent / (tmp_path.name + ".state")
+    reply = "TOOL write_file %s\n%s@@END@@TURN@@DONE rewrote it" % (tmp_path / "t.c", T_NEW)
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
+           "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(state),
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+           "XWPE_AI_CONTAIN_READ": str(gbin), "PATH": str(gbin) + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), ORIG, env_extra=env, cols=160, rows=40) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("rewrite it")
+        s.key("\r", delay=1.0)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
+        s.key("c", delay=0.8)
+        s.key("\r", delay=1.0)
+        assert wait_trace(s, trace, "changeset commit end", 60), open(str(trace)).read()[-800:]
+        shown = "\n".join(pane_text_with_history(s, [
+            "[AI] committed, but your index could not be brought up to date: the commit is in your branch."]))
+        text = open(str(trace)).read()
+    assert "[AI] committed, but your index could not be brought up to date: the commit is in your branch." in shown, \
+        "the pane does not say the commit was made:\n" + shown
+    assert "changeset not committed" not in text, "a commit that is in the branch was called not made"
+    assert _index_and_head(tmp_path)[0] != head_before, "the branch did not move"

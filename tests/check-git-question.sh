@@ -173,7 +173,7 @@ SCAN_LIB='
 OWNERS=' ws_git_reply_of ws_git_run_with ws_git_seam_status '
 BANNED='strncmp strcmp strstr strchr strrchr strspn strcspn memcmp strpbrk strncasecmp strcasecmp'
 EXIT_TOKENS='WPE_FACE_EXIT_REFUSED WS_GIT_ROOM_REFUSED WS_GIT_EXIT_NEITHER'
-NAMED_EXITS='WS_STORE_DAMAGED WS_COMMIT_EXIT_NOLIST WS_COMMIT_EXIT_NOTHING WS_COMMIT_EXIT_REF WS_COMMIT_EXIT_INDEX_STAGED WS_COMMIT_EXIT_INDEX_KEPT'
+NAMED_EXITS='WS_STORE_DAMAGED WS_COMMIT_EXIT_NOLIST WS_COMMIT_EXIT_NOTHING WS_COMMIT_EXIT_REF WS_COMMIT_EXIT_INDEX_LOST'
 
 # scan_ws FILE - rules G1 to G5 and G8 on the owner's file: "RULE TAB key TAB message" per offender.
 scan_ws() {

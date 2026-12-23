@@ -9629,6 +9629,8 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
 #define WS_COMMIT_EXIT_NOLIST        90   /* the stage lists nothing */
 #define WS_COMMIT_EXIT_NOTHING       91   /* the tree is the old head's tree: nothing to commit */
 #define WS_COMMIT_EXIT_REF           20   /* the branch moved, or git refused the new commit: the index was never touched */
+#define WS_COMMIT_EXIT_INDEX_LOST_LIT "93"
+#define WS_COMMIT_EXIT_INDEX_LOST    93   /* the commit is made and the branch moved, but the new index could not be put in place */
 /* The test seams commit-fail-ref, commit-fail-ref-index and commit-fail-info (we_testseam.h). */
 
 /* Step 2's filter guard: every filter driver the user's configuration gives a non-empty clean or
@@ -9652,7 +9654,9 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
    out folder; it puts it in place (written into index.lock itself, the one file git names, then renamed) only
    once the branch has moved, as `git commit` does: a git or a shell that dies at any step before leaves the
    index as it was, never staged without a commit.  A git that died after it moved the branch has made the
-   commit: HEAD says so, and the index goes on. */
+   commit: HEAD says so, and the index goes on.  The copy keeps the index's own time (cp -p): git judges
+   which entries are racily clean (same size, same clock tick as the index) by that time, and a copy dated
+   now would let a file the user edited in the same tick read as unchanged. */
 #define WS_COMMIT_FMT \
  "cd %s || exit 1; " \
  "SL=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_LIST_LEAF "\"; SG=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_GONE_LEAF "\"; " \
@@ -9688,13 +9692,13 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "IFS= read -r S < \"$M\"; if [ -n \"$O\" ]; then K=commit; else K='commit (initial)'; fi; " \
  "if ! ( set -C; : > \"$I.lock\" ) 2>/dev/null; then echo \"your index is locked: $I.lock exists. Another git is using it; if no git is running, remove that file and commit again.\"; exit 94; fi; " \
  "NX=\"$" WS_ROOM_OUT_VAR "/index.new\"; rm -f \"$NX\"; " \
- "if [ -e \"$I\" ]; then cp \"$I\" \"$NX\" || { echo 'your index could not be copied'; rm -f \"$I.lock\"; exit 93; }; fi; " \
+ "if [ -e \"$I\" ]; then cp -p \"$I\" \"$NX\" || { echo 'your index could not be copied'; rm -f \"$I.lock\"; exit 93; }; fi; " \
  "%s" \
  "( cd \"$W\" && GIT_INDEX_FILE=\"$NX\" GIT_WORK_TREE=\"$W\" " WS_GIT_WORD " update-index -z --index-info < \"$INF\" ) || { rm -f \"$I.lock\"; exit 19; }; " \
  "%s" \
  "if ! " WS_GIT_WORD " update-ref -m \"$K: $S\" HEAD \"$N\" \"$O\"; then " \
  "H=$(" WS_GIT_WORD " rev-parse -q --verify HEAD); if [ \"$H\" != \"$N\" ]; then rm -f \"$I.lock\"; exit 20; fi; fi; " \
- "if ! { cat \"$NX\" > \"$I.lock\" && mv \"$I.lock\" \"$I\"; }; then echo 'the commit was made, but your index could not be replaced'; rm -f \"$I.lock\"; exit 93; fi; " \
+ "if ! { cat \"$NX\" > \"$I.lock\" && mv \"$I.lock\" \"$I\"; }; then echo tree=$TR; echo commit=$N; rm -f \"$I.lock\"; exit " WS_COMMIT_EXIT_INDEX_LOST_LIT "; fi; " \
  "echo tree=$TR; echo commit=$N"
 
 /* What the test seam runs inside the commit line: one more malformed entry for the index, a second
@@ -9727,6 +9731,7 @@ static const char *ws_commit_seam(const char *point, char *buf, size_t sz)
 /** The what a commit line answered: the tree it made and the commit, and how it ended. */
 typedef struct {
  int  status;
+ int  index_lost;       /* the commit is made, but the index could not be replaced after it */
  char tree[WS_OBJECT_ID_ROOM];
  char commit[WS_OBJECT_ID_ROOM];
  char reason[600];
@@ -9759,7 +9764,9 @@ static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *mad
  ws_output_reason(out, made->status, made->reason, sizeof made->reason);
  if (ws_git_reply_of_done(made->status) == WS_GIT_REFUSED)
   WPE_FMT_SHOWN(made->reason, "%s", ws_git_reply_words(WS_GIT_REFUSED));
- if (ws_git_reply_of_done(made->status) == WS_GIT_YES && ws_line_value(out, "tree=", made->tree, sizeof made->tree) == 0 &&
+ made->index_lost = made->status == WS_COMMIT_EXIT_INDEX_LOST;
+ if ((made->index_lost || ws_git_reply_of_done(made->status) == WS_GIT_YES) &&
+     ws_line_value(out, "tree=", made->tree, sizeof made->tree) == 0 &&
      ws_line_value(out, "commit=", made->commit, sizeof made->commit) == 0) {
   free(out);
   return 0;
@@ -10132,6 +10139,8 @@ static int ws_commit_finish_steps(FENSTER *f, WsStage *stage, const WsCommitWher
   return 0;
  }
  ws_commit_verify(f, &made, where);
+ if (made.index_lost)
+  ws_say_notice(f, "[AI] committed, but your index could not be brought up to date: the commit is in your branch. Bring the index to it in your shell (the mixed reset).");
  e_d_p_message("[AI] committed", f, 0);
  ws_apply_hold(WS_APPLY_HOLD_PUBLISHED);
  return 1;
@@ -10276,8 +10285,7 @@ static int ws_git_new_enough(FENSTER *f)
   return 1;
  }
  end = out + strlen("git version ");
- snprintf(version, sizeof version, "%s", end);
- version[strcspn(version, " \r\n")] = '\0';
+ WPE_FMT_SHOWN(version, "%.*s", (int)strcspn(end, " \r\n"), end);
  free(out);
  WPE_FMT_SHOWN(line, "git %s is too old to commit from here (%d.%d is needed); your changes are in your files: commit them in your shell",
                version, WS_GIT_MAJOR_MIN, WS_GIT_MINOR_MIN);
