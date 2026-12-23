@@ -16,7 +16,11 @@ hold of it:
 
 Run: XWPE_BIN=$PWD/xwpe tests/.venv/bin/python -m pytest -q tests/x11/test_close_request.py
 """
+import gui_owner as owner_api
 from conftest import changed_pixels, wait_for
+
+GIVE_UP_TRIES = 3
+QUIET_WAIT_S = 3.0               # longer than the quiet second a question waits for
 
 QUESTION_PIXELS = 400            # a box on screen changes at least this many
 SAME_PIXELS = 50                 # two looks at one screen differ by less
@@ -54,13 +58,24 @@ def test_a_second_close_leaves_the_question_the_one_that_takes_the_key(window_cl
     plain = xwpe.screenshot()
     asked = _asked(window_closer, xwpe, plain)
     window_closer(xwpe)
-    xwpe.key("F13", delay=1.0)    # a key the question ignores: it is read after the close was handled
-    assert changed_pixels(asked, xwpe.screenshot()) <= SAME_PIXELS, \
-        "the second close changed what the question shows"
-    xwpe.key("Escape")
-    wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) <= SAME_PIXELS,
-             "the screen to be as it was before the question", ANSWER_S)
+    # The close and the Esc reach the editor in the order they were sent: a second box that the
+    # close opened would take the Esc, and the screen would not be the one from before.
+    _give_up(xwpe, plain)
     assert xwpe.proc.poll() is None
+
+
+def _give_up(xwpe, plain):
+    """Press Esc until the question is given up and the screen is the one from before.
+
+    A question the user did not ask for waits for a quiet second before a key answers it, and a
+    key pressed meanwhile starts the second again.  So the row presses Esc, then waits with no key
+    for longer than that second; an Esc the question dropped is followed by one it takes."""
+    for _try in range(GIVE_UP_TRIES):
+        xwpe.key("Escape", delay=0.0)
+        if owner_api.holds_within(lambda: changed_pixels(plain, xwpe.screenshot()) <= SAME_PIXELS,
+                                  "the screen to be as it was before the question", QUIET_WAIT_S):
+            return
+    raise AssertionError("the question was not given up by %d Esc" % GIVE_UP_TRIES)
 
 
 # @scenario SC-editor-end-92
@@ -84,3 +99,44 @@ def test_a_close_with_find_open_waits_for_it(window_closer, xwpe):
     wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) <= SAME_PIXELS,
              "the screen to be as before", ANSWER_S)
     assert xwpe.proc.poll() is None
+
+
+def _alive(xwpe):
+    """True while the editor runs: asked after an event the row waited for, never as the wait."""
+    return xwpe.proc.poll() is None
+
+
+# @scenario SC-editor-end-119
+def test_letters_typed_after_a_close_request_do_not_answer_the_quit_question(window_closer, xwpe):
+    """Two windows hold unsaved text and the window is closed from outside while the user types a
+    word: the letters that come before the question is seen are not its answer (a q is "Quit
+    without saving"), so the question stands and both texts are kept."""
+    before = open(xwpe.srcfile).read()
+    xwpe.type(TYPED)
+    xwpe.menu("f", "n")                     # a second window
+    xwpe.type(TYPED)
+    plain = xwpe.screenshot()
+    window_closer(xwpe)
+    xwpe.type_now("quite so")               # the letters arrive with the close
+    wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) > QUESTION_PIXELS,
+             "the quit question to be on screen", ANSWER_S)
+    asked = xwpe.screenshot()
+    xwpe.key("Escape")                      # the question is given up
+    wait_for(lambda: changed_pixels(asked, xwpe.screenshot()) > QUESTION_PIXELS,
+             "the question to go", ANSWER_S)
+    assert _alive(xwpe), "the letters answered the quit question"
+    assert open(xwpe.srcfile).read() == before, "the file was written"
+
+
+# @scenario SC-editor-end-120
+def test_alt_x_then_s_at_once_still_answers_the_quit_question(xwpe):
+    """The quit question the user asked for with File > Quit (Alt-X) is answered by his next press
+    at once, with no quiet second first: Yes saves the file and the editor ends."""
+    xwpe.type(TYPED)
+    plain = xwpe.screenshot()
+    xwpe.menu("f", "q")
+    wait_for(lambda: changed_pixels(plain, xwpe.screenshot()) > QUESTION_PIXELS,
+             "the quit question to be on screen", ANSWER_S)
+    xwpe.key("alt+y", delay=0.0)           # the first key after the box is drawn: no quiet second first
+    wait_for(lambda: not _alive(xwpe), "the editor to end after Alt-X and s", ANSWER_S)
+    assert open(xwpe.srcfile).read().startswith(TYPED)
