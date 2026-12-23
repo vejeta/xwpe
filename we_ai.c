@@ -5357,6 +5357,8 @@ wpe_ai_stream *wpe_ai_stream_start(const wpe_ai_req *req, char *errbuf, size_t e
  struct wpe_ai_stream *st = calloc(1, sizeof *st);
  if (!st) { if (errbuf) snprintf(errbuf, errsz, "out of memory"); return NULL; }
  st->backend = e_ai_backend;
+ st->conn.fd = -1;                  /* nothing is open yet: 0 is the keyboard's, and a request refused here closes what it has */
+ st->out_fd = -1;
  st->mock_hold = -1;
  st->mock_timer = WPE_TIMER_NONE;
  ai_stream_note_request(st, req);

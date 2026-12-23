@@ -7001,6 +7001,7 @@ static void ai_chat_launch(FENSTER *f, const char *text)
  s = calloc(1, sizeof *s);
  if (!s) return;
  s->ref = f;
+ s->fd = -1;                       /* no stream yet: a request refused before one must not close the keyboard's */
  g_ai_chat = s;
  ai_chat_op_begin(s);
  /* Stream the reply; the model may take a few read-only tool turns first to

@@ -98,6 +98,9 @@ Bugs fixed in 1.6.x:
   named on the status row as well.
 * Alt-A A opens the chat at once.  With a server that was slow to answer the
   pane came later, and what you typed for the chat went into your file.
+* A chat question the editor refused to send (an API key to a public host over
+  http://, a claude CLI that could not start) closed the editor's own keyboard
+  input, and the editor ended.  The pane says why and the editor goes on.
 * What you type while a waiting box of the assistant is up (the checkpoint, your
   commit hooks) is no longer thrown away: it goes to your window, in order,
   when the box closes.  When reading the changes at a run's end takes more than
