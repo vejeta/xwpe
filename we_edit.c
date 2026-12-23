@@ -5883,12 +5883,18 @@ int e_codepoint_to_utf8(int cp, unsigned char *out)
 }
 
 /**
- * e_char_bytes_at - How many bytes the character at (@x, @y) takes: one for
- * ASCII or a byte that starts no UTF-8 character, never past the row's end.
+ * e_char_bytes_at - How many bytes the place at (@x, @y) takes: a letter
+ * with the accents typed after it, a character, or one byte that starts no
+ * UTF-8 character; never past the row's end.
  */
 static int e_char_bytes_at(BUFFER *b, int x, int y)
 {
- return(e_utf8_seq_len(wpe_row_from(b, y, x), wpe_row_len(b, y) - x));
+ const unsigned char *row = wpe_row_from(b, y, 0);
+ int len = wpe_row_len(b, y);
+
+ if (x >= len)
+  return(1);                     /* the row's end: the line break is the one byte there */
+ return(e_utf8_cluster_after(row, x, len) - x);
 }
 
 /**
@@ -5975,10 +5981,10 @@ int e_su_lblk(int xa, char *s)
  if (len == 0)
   return(0);
  if (xa >= len)
-  xa = e_utf8_char_before(u, len, len);
- for (; xa < len  && isalnum1(s[xa]); xa += e_utf8_seq_len(u + xa, len - xa))
+  xa = e_utf8_cluster_before(u, len, len);
+ for (; xa < len  && isalnum1(s[xa]); xa = e_utf8_cluster_after(u, xa, len))
   ;
- for (; xa < len && !isalnum1(s[xa]); xa += e_utf8_seq_len(u + xa, len - xa))
+ for (; xa < len && !isalnum1(s[xa]); xa = e_utf8_cluster_after(u, xa, len))
   ;
  return(xa);
 }
@@ -6009,16 +6015,16 @@ int e_su_rblk(int xa, char *s)
   return(xa);
  if (xa > len)
   xa = len;
- for (xa = e_utf8_char_before(u, xa, len); xa > 0 && !isalnum1(s[xa]);
-      xa = e_utf8_char_before(u, xa, len))
+ for (xa = e_utf8_cluster_before(u, xa, len); xa > 0 && !isalnum1(s[xa]);
+      xa = e_utf8_cluster_before(u, xa, len))
   ;
  if (!xa)
   return(xa);
- for (; xa > 0 && isalnum1(s[xa]); xa = e_utf8_char_before(u, xa, len))
+ for (; xa > 0 && isalnum1(s[xa]); xa = e_utf8_cluster_before(u, xa, len))
   ;
- if (!xa && (isalnum1(s[0]) || e_utf8_seq_len(u, len) == E_SU_ONE_BYTE))
+ if (!xa && (isalnum1(s[0]) || e_utf8_cluster_after(u, 0, len) == E_SU_ONE_BYTE))
   return(xa);
- return(xa + e_utf8_seq_len(u + xa, len - xa));
+ return(e_utf8_cluster_after(u, xa, len));
 }
 
 /* Prints out the line number and column of cursor */

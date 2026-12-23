@@ -3056,6 +3056,7 @@ EXTRA_DIST = \
   tests/test_dap_lldb.c \
   tests/test_utf8_border.py \
   tests/test_cluster_marks.py \
+  tests/test_cluster_steps.py \
   tests/test_messages_cluster.py \
   tests/test_mouse_sgr_raw.py \
   tests/test_truecolor_console.py \
@@ -3889,6 +3890,7 @@ EXTRA_DIST = \
   tests/wayland/test_user_screen.py \
   tests/wayland/test_utf8_border_cells.py \
   tests/wayland/test_cluster_marks.py \
+  tests/wayland/test_cluster_steps.py \
   tests/wayland/test_body_shown_form.py \
   tests/wayland/test_shown_bidi.py \
   tests/wayland/test_utf8_typing.py \
@@ -4039,6 +4041,7 @@ EXTRA_DIST = \
   tests/x11/test_typed_text_is_text.py \
   tests/x11/test_utf8_border_cells.py \
   tests/x11/test_cluster_marks.py \
+  tests/x11/test_cluster_steps.py \
   tests/x11/test_body_shown_form.py \
   tests/x11/test_shown_bidi.py \
   tests/x11/test_utf8_typing.py \

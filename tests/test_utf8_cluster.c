@@ -289,6 +289,38 @@ static void test_floor_before_and_at_agree(void)
   chk_int("floor, before and at agree on every byte: the end is its own floor", end_floor, 1);
 }
 
+/** The next place of a row (Right, Delete) is the place the forward walk
+ *  names, and the previous one (Left, Backspace) steps back over exactly it. */
+static void test_the_next_place_is_the_one_the_walk_names(void)
+{
+  int k, i, n, places[MAX_PLACES], len, all_after = 1, all_back = 1;
+  const unsigned char *s;
+
+  for (k = 0; corpus[k] != NULL; k++)
+  {
+    s = (const unsigned char *)corpus[k];
+    len = (int)strlen(corpus[k]);
+    n = places_forward(s, len, places);
+    for (i = 0; i + 1 < n; i++)
+    {
+      if (e_utf8_cluster_after(s, places[i], len) != places[i + 1])
+      {
+        printf("FAIL: the place after byte %d of corpus row %d\n", places[i], k);
+        all_after = 0;
+      }
+      if (e_utf8_cluster_before(s, places[i + 1], len) != places[i])
+      {
+        printf("FAIL: the place before byte %d of corpus row %d\n", places[i + 1], k);
+        all_back = 0;
+      }
+    }
+    if (e_utf8_cluster_after(s, len, len) != len)
+      all_after = 0;
+  }
+  chk_int("the next place: after names what the forward walk names", all_after, 1);
+  chk_int("the next place: before steps back over the same place", all_back, 1);
+}
+
 /** Backspace's reader steps one code point back, inside a cluster. */
 static void test_last_scalar_steps_into_a_cluster(void)
 {
@@ -441,6 +473,7 @@ int main(void)
   test_marks_past_the_limit();
   test_a_unit_holds_the_marks_it_draws();
   test_floor_before_and_at_agree();
+  test_the_next_place_is_the_one_the_walk_names();
   test_last_scalar_steps_into_a_cluster();
   test_a_zero_width_space_is_not_a_mark();
   test_a_joiner_and_a_selector_join();

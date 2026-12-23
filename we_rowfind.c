@@ -2071,10 +2071,11 @@ static int engine_match(RowfindCache *c, const RowSearch *x, int pos, int *so, i
 
 /* ---- what a hit may be ---- */
 
-/** is_char_start - Is @p the first byte of a character of the row, or its end? */
+/** is_char_start - Is @p the first byte of a place of the row (a letter with
+    its accents is one), or the row's end? */
 static int is_char_start(const RowSearch *x, int p)
 {
- return(e_utf8_glyph_floor(x->row, x->len, p) == p);
+ return(e_utf8_cluster_floor(x->row, x->len, p) == p);
 }
 
 /** char_start_up - The first character start at or after @p. */
@@ -2086,10 +2087,10 @@ static int char_start_up(const RowSearch *x, int p)
   return(0);
  if (p >= x->len)
   return(x->len);
- f = e_utf8_glyph_floor(x->row, x->len, p);
+ f = e_utf8_cluster_floor(x->row, x->len, p);
  if (f == p)
   return(p);
- return(f + e_utf8_seq_len(x->row + f, x->len - f));
+ return(e_utf8_cluster_after(x->row, f, x->len));
 }
 
 /** next_start_after - The first character start behind the byte @p. */
@@ -2099,8 +2100,8 @@ static int next_start_after(const RowSearch *x, int p)
 
  if (p >= x->len)
   return(x->len + 1);
- f = e_utf8_glyph_floor(x->row, x->len, p);
- n = f + e_utf8_seq_len(x->row + f, x->len - f);
+ f = e_utf8_cluster_floor(x->row, x->len, p);
+ n = e_utf8_cluster_after(x->row, f, x->len);
  return(n > p ? n : p + 1);
 }
 
@@ -2188,7 +2189,7 @@ static int search_backward(RowfindCache *c, const RowSearch *x, int from, int to
    start = from;
   else
   {
-   start = e_utf8_glyph_floor(x->row, x->len, to - width);
+   start = e_utf8_cluster_floor(x->row, x->len, to - width);
    if (start < from)
     start = from;
   }
@@ -2267,7 +2268,7 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
  if (from > to)
   return(0);
  from = char_start_up(&x, from);
- to = e_utf8_glyph_floor(row, row_len, to);
+ to = e_utf8_cluster_floor(row, row_len, to);
  if (from > to)
   return(0);
  if (!row_for_engine(&g_cache, row, row_len, &x))

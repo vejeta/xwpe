@@ -11,19 +11,12 @@
 
 # C1: names the cluster rule retires.
 C1 we_ai_ui.c:ai_pane_glyph_cols  moves: the assistant pane wraps by columns
-C1 we_buffer.c:buffer_glyph_floor  moves: the place of a cursor or a mark
 C1 we_fmt.c:fmt_keep_whole_chars  moves: a cut keeps a letter with its marks
 C1 we_helpbuf.c:help_keep_whole_glyphs  moves: a cut keeps a letter with its marks
 C1 we_lsp_pos.c:e_lsp_col_of  keeps: server columns are units per code point, so the reader is renamed to the scalar reader
 C1 we_lsp_pos.c:e_lsp_units_of  keeps: server columns are units per code point, so the reader is renamed to the scalar reader
-C1 we_rowfind.c:char_start_up  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
 C1 we_rowfind.c:glyph_for_engine  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
-C1 we_rowfind.c:is_char_start  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
-C1 we_rowfind.c:next_start_after  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
-C1 we_rowfind.c:search_backward  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
 C1 we_rowfind.c:wide_char_at  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
-C1 we_rowfind.c:wpe_rowfind_row  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
-C1 we_rowread.h:wpe_row_glyph_at  moves: the row walker reads one code point until the painters draw a letter with its marks in one cell
 
 # C2: wcwidth or the C library's decoder outside the owner.
 C2 we_lsp.c:lsp_screen_draws  moves: the width of a Doctor icon
@@ -33,17 +26,10 @@ C2 we_wind.c:e_startcmd_rows  moves: a command to approve is wrapped by characte
 
 # C3: reads of a row by code point.
 C3 we_ai_ui.c:ai_pending_ends_whole  keeps: a stream cut at a character boundary of the wire
-C3 we_buffer.c:e_buffer_find_set  moves: the end of a find mark
-C3 we_buffer.c:e_buffer_pos_step  moves: Left and Right
 C3 we_debug.c:e_lsp_diag_end_col  moves: a problem's end covers the whole cell
-C3 we_edit.c:e_char_bytes_at  moves: Delete and overwrite
-C3 we_edit.c:e_su_lblk  moves: the word steps
-C3 we_edit.c:e_su_rblk  moves: the word steps
 C3 we_fmt.c:fmt_whole_chars_of_prefix  moves: a cut keeps a letter with its marks
 C3 we_lsp.c:lsp_put_raw  keeps: writes a character as the shown-form classifier does
 C3 we_progrow.c:progrow_erase_char  moves: the program row's erase
-C3 we_rowfind.c:char_start_up  keeps: the pattern engine works on code points
-C3 we_rowfind.c:next_start_after  keeps: the pattern engine works on code points
 C3 we_rowfind.c:pattern_glyph_bytes  keeps: the pattern engine works on code points
 C3 we_startcmd.c:startcmd_piece_above_ascii  keeps: a command to approve is read by code point
 C3 we_wayland.c:keysym_to_xwpe  keeps: decodes typed input

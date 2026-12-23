@@ -82,7 +82,15 @@ undo step: the next @kbd{Ctrl-U} takes back what you did before it.
 
 @key{Left}, @key{Right}, @key{Backspace} and @key{Delete} take one
 character as the screen shows it, in a window and in a dialog field: a
-whole UTF-8 character, or one byte that starts no character.  The cursor
+whole UTF-8 character, or one byte that starts no character.  A letter and
+the accents typed after it (a letter and the combining marks that follow it)
+are one character: the screen draws them in one cell, the keys step over them
+together, and @key{Backspace} and @key{Delete} both take the letter with all its
+accents, not the last accent alone, as the assistant's input row does.  An
+accent with no letter before it is a character of its own.  The file keeps
+the bytes it has.  A click, a block's ends, @kbd{Ctrl-U}, Find's hit, the word
+steps and the cut of a row at Max.@: Columns stand between characters in the
+same way.  The cursor
 always stands between characters: @key{Page Up}, @key{Page Down},
 @kbd{Ctrl-Y} and Goto Line keep the screen column, as @key{Up} and
 @key{Down} do, and land on the character that stands under it.

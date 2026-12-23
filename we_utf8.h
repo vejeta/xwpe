@@ -616,8 +616,28 @@ static inline int e_utf8_cluster_before(const unsigned char *s, int pos, int len
 }
 
 /**
- * e_utf8_last_scalar - Where the last code point before @pos starts: for
- * Backspace, which takes the last mark of a cluster and not the cluster.
+ * e_utf8_cluster_after - Where the cluster that starts at @pos ends.
+ * @s: the text; @pos: a cluster boundary; @len: the bytes of @s that may be
+ * read.
+ *
+ * The next place of a row: Right and Delete step over exactly this, and
+ * e_utf8_cluster_before is the previous place, so the two agree byte for
+ * byte.  A letter and the accents typed after it are one place.
+ * Return: the first byte after the cluster, @pos itself at the row's end.
+ */
+static inline int e_utf8_cluster_after(const unsigned char *s, int pos, int len)
+{
+ EUtf8Cluster c;
+
+ if (pos >= len)
+  return(len < pos ? pos : len);
+ return(pos + e_utf8_cluster_at(s + pos, len - pos, &c));
+}
+
+/**
+ * e_utf8_last_scalar - Where the last code point before @pos starts: the one
+ * step that is by code point, kept for a reader that must undo a single
+ * typed code point (the command palette's input).
  * @s: the text; @pos: a boundary, 1 or more; @len: the bytes that may be
  * read.
  * Return: the first byte of that code point, from 0 to @pos - 1.

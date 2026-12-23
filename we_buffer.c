@@ -578,15 +578,18 @@ static int buffer_marks(BUFFER *b, POINT **m)
 #define BUFFER_MARKER_COUNT E_MARKERS
 
 /**
- * buffer_glyph_floor - The first byte of the glyph that covers column @x of
- * row @l: @x itself when a glyph starts there or the row ends there.
+ * buffer_glyph_floor - The first byte of the place (a letter with the
+ * accents typed after it, or a character of several bytes, or a byte that
+ * is no character) that covers column @x of row @l: @x itself when a place
+ * starts there or the row ends there.
  *
- * The rule is e_utf8_glyph_floor's (we_utf8.h), the one the search owner
- * uses for the characters of a hit, so a mark and a hit agree.
+ * The rule is e_utf8_cluster_floor's (we_utf8.h), the one the search owner
+ * uses for the places of a hit, so a mark and a hit agree: no cursor, block
+ * end or hit stands between a letter and its accent.
  */
 static int buffer_glyph_floor(const STRING *l, int x)
 {
- return(e_utf8_glyph_floor((const unsigned char *)l->s, l->len, x));
+ return(e_utf8_cluster_floor((const unsigned char *)l->s, l->len, x));
 }
 
 /**
@@ -809,11 +812,11 @@ void e_buffer_pos_from_offset(BUFFER *b, POINT *p, int y, int off)
 }
 
 /**
- * e_buffer_pos_step - Move @p one glyph left (@dir < 0) or right (@dir > 0)
+ * e_buffer_pos_step - Move @p one place left (@dir < 0) or right (@dir > 0)
  * inside its row.
  *
- * What Left and Right do within a row: a whole character, or one byte that
- * is no character.  At the row's start or end the position stays: leaving
+ * What Left and Right do within a row: a letter with the accents typed after
+ * it, a whole character, or one byte that is no character.  At the row's start or end the position stays: leaving
  * the row is the key's decision.
  */
 void e_buffer_pos_step(BUFFER *b, POINT *p, int dir)
@@ -827,9 +830,9 @@ void e_buffer_pos_step(BUFFER *b, POINT *p, int dir)
  l = &b->bf[p->y];
  x = p->x;
  if (dir < 0 && x > 0)
-  x = e_utf8_char_before(l->s, x, l->len);
+  x = e_utf8_cluster_before(l->s, x, l->len);
  else if (dir > 0 && x < l->len)
-  x += e_utf8_seq_len(l->s + x, l->len - x);
+  x = e_utf8_cluster_after(l->s, x, l->len);
  p->x = x;
 }
 
@@ -1168,7 +1171,7 @@ void e_buffer_find_set(BUFFER *b, int y, int xa, int xe)
  start = fe->x;
  end = (xe > l->len) ? l->len : xe;
  if (start < end)
-  fe->x = start + e_utf8_seq_len(l->s + start, l->len - start);
+  fe->x = e_utf8_cluster_after(l->s, start, l->len);
 }
 
 /* What the find mark's row holds besides a row: -1 is a hit shown once and
@@ -3044,9 +3047,28 @@ char *e_buffer_to_text(BUFFER *b)
  return(out);
 }
 
+/**
+ * buffer_wrap_place_floor - The start of the place (a letter with the
+ * accents typed after it) that covers byte @at of @str, so a row is never
+ * cut between a letter and its accent.
+ *
+ * Return: that start, or @at when the place begins the piece (a row must
+ * hold something).
+ */
+static int buffer_wrap_place_floor(const char *str, int at)
+{
+ int avail = 0;
+ int start;
+
+ while (avail < at + E_CLUSTER_MAX_BYTES && str[avail] != '\0')
+  avail++;
+ start = e_utf8_cluster_floor((const unsigned char *) str, avail, at);
+ return(start > 0 ? start : at);
+}
+
 /* Where to break a piece of `len` bytes of str that does not fit in `maxc`
    columns: just after a blank or a dash, else before maxc, never inside a
-   UTF-8 character. */
+   UTF-8 character and never between a letter and its accent. */
 static int buffer_wrap_cut(const char *str, int maxc)
 {
  int brk = maxc, cut = maxc;
@@ -3054,10 +3076,10 @@ static int buffer_wrap_cut(const char *str, int maxc)
  while (brk > 0 && str[brk - 1] != ' ' && str[brk - 1] != '-')
   brk--;
  if (brk > 0)
-  return(brk);
+  return(buffer_wrap_place_floor(str, brk));
  while (cut > 1 && ((unsigned char) str[cut] & 0xC0) == 0x80)
   cut--;
- return(cut);
+ return(buffer_wrap_place_floor(str, cut));
 }
 
 /**

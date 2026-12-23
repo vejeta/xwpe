@@ -1130,6 +1130,104 @@
    "layer": "wayland",
    "test": "tests/wayland/test_body_shown_form.py::test_a_letter_and_its_accent_take_one_cell",
    "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-01",
+   "requirement": "Left and Right step over a letter and the accents typed after it as one place, and typing after the step lands between places",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_right_over_a_letter_and_its_accent_is_one_step",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-01",
+   "requirement": "Left and Right step over a letter and the accents typed after it as one place, and typing after the step lands between places",
+   "layer": "x11",
+   "test": "tests/x11/test_cluster_steps.py::test_right_over_a_letter_and_its_accent_is_one_step",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-01",
+   "requirement": "Left and Right step over a letter and the accents typed after it as one place, and typing after the step lands between places",
+   "layer": "wayland",
+   "test": "tests/wayland/test_cluster_steps.py::test_right_over_a_letter_and_its_accent_is_one_step",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-02",
+   "requirement": "Backspace and Delete take the whole place: a letter with the accents typed after it",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_backspace_takes_the_letter_with_its_accent",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-02",
+   "requirement": "Backspace and Delete take the whole place: a letter with the accents typed after it",
+   "layer": "x11",
+   "test": "tests/x11/test_cluster_steps.py::test_backspace_takes_the_letter_with_its_accent",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-02",
+   "requirement": "Backspace and Delete take the whole place: a letter with the accents typed after it",
+   "layer": "wayland",
+   "test": "tests/wayland/test_cluster_steps.py::test_backspace_takes_the_letter_with_its_accent",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-03",
+   "requirement": "An accent with no letter before it is a place of its own",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_an_accent_alone_is_one_place",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-04",
+   "requirement": "A letter with three accents is one place",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_three_accents_on_a_letter_are_one_place",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-05",
+   "requirement": "A letter with a joiner is one place; two emoji joined by it are two places",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_a_letter_with_a_joiner_is_one_place",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-06",
+   "requirement": "A word step stops before a word and never inside a place",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_a_word_step_stops_before_a_word_never_inside_a_place",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-07",
+   "requirement": "A block end is never between a letter and its accent",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_a_block_end_is_never_between_a_letter_and_its_accent",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-08",
+   "requirement": "Undo gives back the letter with its accent",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_undo_gives_back_the_letter_with_its_accent",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-09",
+   "requirement": "A click puts the cursor on a place: the letter with its accent is one cell",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_a_click_puts_the_cursor_on_a_place",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-10",
+   "requirement": "A line cut at Max. Columns never leaves an accent alone at the start of the row below",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_no_row_starts_with_an_accent_at_the_wrap_of_max_columns",
+   "status": "new"
   }
  ]
 }

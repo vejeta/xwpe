@@ -67,6 +67,14 @@ Bugs fixed in 1.6.x:
   failed at once.  The editor now starts it once more by itself and says so in
   Messages; a second end is the failure, and the box gives the launcher's own
   last words.
+* A letter and the accent typed after it (a name a Mac stores as a letter
+  and an accent) took two cells in a window, and Left, Right, Backspace and
+  Delete, typing, a click, a block's ends, Find and the word steps could stand
+  between the two: typing there split the letter from its accent, and
+  Backspace left an accent alone.  They are one cell and one step now, and
+  Backspace and Delete take the letter with all its accents; a line cut at
+  Max. Columns never leaves an accent alone on the next row.  The file keeps
+  its bytes.
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.
