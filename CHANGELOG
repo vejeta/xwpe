@@ -2711,8 +2711,15 @@ Changes
   (LD_*, GLIBC_* such as GLIBC_TUNABLES, DYLD_*, GCONV_PATH, LOCPATH,
   NLSPATH) never reach a command, even when your AIContainEnv or AIHostEnv
   list names them, and xwpe-contain refuses them in --env: one test by
-  class, not a list of names.  A name the sandbox sets is never listed
-  twice in a command's environment.
+  class, not a list of names.  The same goes for what a shell expands or
+  starts from (SHELLOPTS, PS4, PROMPT_COMMAND, ZDOTDIR, BASH_FUNC_*) and
+  for the options with which an interpreter loads code (PYTHONSTARTUP,
+  PERL5OPT, RUBYOPT, NODE_OPTIONS, JAVA_TOOL_OPTIONS).  Search paths such
+  as PYTHONPATH, PERL5LIB or CLASSPATH, INPUTRC and BASHOPTS still pass: they
+  run nothing by themselves.  A name of your own list that is left out is
+  told at the start by its name.  A name the sandbox sets is never listed
+  twice in a command's environment.  Two editors in two containers that
+  share one state folder no longer judge each other's records gone.
 
 * The folders a --swap shows and the files a --discard hides are checked
   at the start as --rw folders are: one swapped for a link between the

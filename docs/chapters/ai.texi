@@ -1685,7 +1685,13 @@ and @option{--ro} show more folders, @option{--mask} hides a file or folder
 last, and @option{--env} gives one variable (never what the loader or the C library
 reads to load code: @code{LD_*}, @code{GLIBC_*} such as @code{GLIBC_TUNABLES},
 @code{DYLD_*}, @code{GCONV_PATH}, @code{LOCPATH}, @code{NLSPATH}; nor
-@code{BASH_ENV}, @code{ENV}, @code{PATH}, @code{HOME}, @code{TMPDIR},
+@code{BASH_ENV}, @code{ENV}, @code{SHELLOPTS}, @code{PS4}, @code{PROMPT_COMMAND},
+@code{ZDOTDIR}, @code{BASH_FUNC_*}, the options with which an interpreter loads
+code (@code{PYTHONSTARTUP}, @code{PERL5OPT}, @code{RUBYOPT}, @code{NODE_OPTIONS},
+@code{JAVA_TOOL_OPTIONS}); search paths such as @code{PYTHONPATH}, and
+@code{INPUTRC} and @code{BASHOPTS}, pass; a name of your own @code{AIContainEnv}
+or @code{AIHostEnv} list that is left out is told at the start by its name;
+@code{PATH}, @code{HOME}, @code{TMPDIR},
 @code{TERM}, a cache folder the sandbox sets, or any @code{GIT_*} variable but
 the author and committer name, email and date; the refusal names the variable,
 and a git variable is set inside the command itself, for example

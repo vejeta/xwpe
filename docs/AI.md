@@ -1678,7 +1678,13 @@ project that leads out counts as outside) and judges where a path really lands:
   write; `--rw` and `--ro` show more folders, `--mask` hides a file or folder
   last, `--env` gives one variable (never what the loader or the C library reads to
   load code: `LD_*`, `GLIBC_*` such as `GLIBC_TUNABLES`, `DYLD_*`, `GCONV_PATH`,
-  `LOCPATH`, `NLSPATH`; nor `BASH_ENV`, `ENV`,
+  `LOCPATH`, `NLSPATH`; nor what a shell expands or starts from (`BASH_ENV`,
+  `ENV`, `SHELLOPTS`, `PS4`, `PROMPT_COMMAND`, `ZDOTDIR`, `BASH_FUNC_*`), nor
+  the options with which an interpreter loads code (`PYTHONSTARTUP`,
+  `PERL5OPT`, `RUBYOPT`, `NODE_OPTIONS`, `JAVA_TOOL_OPTIONS`); search paths
+  such as `PYTHONPATH` and `CLASSPATH`, `INPUTRC` and `BASHOPTS` pass; a name
+  of your own AIContainEnv or AIHostEnv list that is left out is told at the
+  start by its name; nor
   `PATH`, `HOME`, `TMPDIR`, `TERM`, a cache folder the sandbox sets, or any
   `GIT_*` variable but the author and committer name, email and date; the
   refusal names the variable, and a git variable is set inside the command
