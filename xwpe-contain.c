@@ -97,6 +97,7 @@ typedef struct {
  struct rlimit limit;                   /* the soft and hard limit on descriptors the helper was started with */
  int raised;                            /* 1 when the soft limit was raised to hold the places */
  int hold;                              /* --hold: wait for the editor's order after the checks */
+ int exec_only;                         /* --exec: after the checks, become the program (a hosted engine) */
 } HelperPlaces;
 
 static volatile sig_atomic_t helper_child_ended;
@@ -528,6 +529,20 @@ static int helper_same_option(HelperPlaces *places, char **argv, int argc, int *
  return 1;
 }
 
+/**
+ * helper_exec_option - Read the --exec word: after the checks the helper becomes the program.
+ * @places: receives it; @argv: the command line; @i: where the word is, moved past it.
+ * Return: 1 when the word was --exec, 0 when it is another.
+ */
+static int helper_exec_option(HelperPlaces *places, char **argv, int *i)
+{
+ if (strcmp(argv[*i], WPE_CONTAIN_OPT_EXEC) != 0)
+  return 0;
+ places->exec_only = 1;
+ *i += 1;
+ return 1;
+}
+
 /* The signal bytes that came with the order, kept for the command's group. */
 static unsigned char helper_early[HELPER_READ_MAX];
 static int helper_early_n;
@@ -628,6 +643,8 @@ static int helper_read_profile(int argc, char **argv, WpeLockProfile *lock, Help
    mine = helper_same_option(places, argv, argc, &i);
   if (mine == 0)
    mine = helper_hold_option(places, argv, &i);
+  if (mine == 0)
+   mine = helper_exec_option(places, argv, &i);
   if (mine < 0)
    return -1;
   if (mine == 0 && wpe_lock_option(lock, argv, argc, &i) <= 0)
@@ -756,16 +773,37 @@ static int helper_first_changed(HelperPlaces *places)
 }
 
 /**
+ * helper_become_program - After the checks of a hosted engine's start: become the program.
+ * @places: the --same entries, opened; @argv: the program and its words.
+ *
+ * What the user gets: the engine starts as the very process bubblewrap and pasta wait for, with the
+ * descriptors, environment and signals it would have had without the check, and no descriptor of a
+ * folder.  Does not return.
+ */
+static void helper_become_program(HelperPlaces *places, char **argv)
+{
+ int err;
+
+ helper_close_places(places);
+ helper_room_give_back(places);
+ execv(argv[0], argv);
+ err = errno;
+ helper_say_no_run(argv[0], err);
+ _exit(WPE_CONTAIN_HELPER_EXEC_FAILED);
+}
+
+/**
  * helper_give_up_no_room - End without running the command: the planned places could not all be
  * held open, so they could not all be compared.
  *
  * What the user gets: the start says it could not run the command for want of open files, never that
  * a folder nobody touched was replaced.
  */
-static int helper_give_up_no_room(void)
+static int helper_give_up_no_room(const HelperPlaces *places)
 {
  helper_say(HELPER_SAY_NO_ROOM);
- helper_tell(WPE_CONTAIN_NORUN_FLAG | (EMFILE & WPE_CONTAIN_NORUN_ERRNO_MASK));
+ if (!places->exec_only)       /* a hosted engine has no channel: its standard input is its own */
+  helper_tell(WPE_CONTAIN_NORUN_FLAG | (EMFILE & WPE_CONTAIN_NORUN_ERRNO_MASK));
  return WPE_CONTAIN_HELPER_EXEC_FAILED;
 }
 
@@ -782,7 +820,8 @@ static int helper_give_up_changed(const HelperPlaces *places, int which)
  helper_say(HELPER_SAY_CHANGED);
  helper_say(wpe_pin_entry_path(places->entry[which]));
  helper_say("\n");
- helper_tell(WPE_CONTAIN_CHANGED_FLAG | (which & WPE_CONTAIN_CHANGED_MASK));
+ if (!places->exec_only)
+  helper_tell(WPE_CONTAIN_CHANGED_FLAG | (which & WPE_CONTAIN_CHANGED_MASK));
  return WPE_CONTAIN_HELPER_LOCK_FAILED;
 }
 
@@ -910,9 +949,11 @@ int main(int argc, char **argv)
  helper_room_for_places(&places);
  changed = helper_first_changed(&places);
  if (changed >= 0 && places.no_room)
-  return helper_give_up_no_room();
+  return helper_give_up_no_room(&places);
  if (changed >= 0)
   return helper_give_up_changed(&places, changed);
+ if (places.exec_only)
+  helper_become_program(&places, argv + first);
  /* An overlay's lower folder is held by the editor's watch until it says go: nothing is restricted
     and nothing is run before that. */
  if (places.hold && !helper_wait_go()) {

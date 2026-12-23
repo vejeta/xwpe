@@ -457,7 +457,45 @@ static void *ovl_racer(void *unused)
 	return NULL;
 }
 
+#define FDS_WORD "FUZZ-FDS"
+#define FD_FIRST_FREE 4      /* a listing of /proc/self/fd holds 0 to 2 and the listing's own descriptor (3) */
+static int ovl_host;        /* 1: the starts are a hosted engine's (host files, no channel, pasta in the chain) */
+static int ovl_unchecked;   /* 1: the helper's check is left out (the race must then show the home) */
+static int ovl_net_open;    /* 1: the hosted start goes through pasta, 0: the network is off */
+static int ovl_extra;       /* a hosted engine's further listed places */
 static int ovl_layer;       /* which upper and work folder the next view takes (0 for the starts one at a time) */
+
+/**
+ * ovl_host_view - Make the view of a hosted engine over the tree: the listed folder and @ovl_extra more.
+ * @v: the view, made with the host profile; @sys: the system.  Return: 0, 1 when refused, -1 for an error.
+ */
+static int ovl_host_view(WpeContainView *v, const WpeContainSystem *sys)
+{
+	char more[PATH_MAX], rel[64];
+	int k;
+
+	if (ovl_net_open && sys->pasta) {
+		v->net = WPE_CONTAIN_NET_OPEN;
+		v->pasta = sys->pasta_path;
+		v->ip = sys->ip_path;
+	} else {
+		v->net = WPE_CONTAIN_NET_OFF;
+		v->pasta = NULL;
+	}
+	wpe_contain_list_add(&v->rw, ovl_lower);
+	for (k = 0; k < ovl_extra; k++) {
+		snprintf(rel, sizeof rel, "ten/p%d", k);
+		make_dirs(rel);
+		path_in(more, sizeof more, rel);
+		wpe_contain_list_add(&v->rw, more);
+	}
+	wpe_contain_list_free(&v->pins);
+	if (wpe_contain_test_view_pin(v) != 0)
+		return -1;
+	if (ovl_unchecked)
+		v->hosted_check = NULL;
+	return v->refused_why ? 1 : 0;
+}
 
 /** ovl_view - A view over the tree with an overlay of the lower folder, its places pinned and held.
     Return: 0, 1 when the view was refused (the racer had the link there at the pin), -1 for an error. */
@@ -469,10 +507,12 @@ static int ovl_view(WpeContainView *v, const WpeContainSystem *sys)
 	memset(&spec, 0, sizeof spec);
 	path_in(p, sizeof p, "ws");
 	spec.cwd = p;
-	if (wpe_contain_test_view_make(v, &wpe_contain_tool, sys, &spec, NULL) != 0)
+	if (wpe_contain_test_view_make(v, ovl_host ? &wpe_contain_host_command : &wpe_contain_tool, sys, &spec, NULL) != 0)
 		return -1;
 	if (v->refused_why)
 		return 1;
+	if (ovl_host)
+		return ovl_host_view(v, sys);
 	snprintf(up, sizeof up, "%s/ovl/up%d", tree, ovl_layer);       /* an upper folder serves one overlay at a time */
 	snprintf(work, sizeof work, "%s/ovl/work%d", tree, ovl_layer);
 	mkdir(up, 0755);
@@ -502,7 +542,8 @@ static int ovl_begin(WpeContainView *v, OvlStart *o)
 	extern char **environ;
 	int rc;
 
-	snprintf(o->script, sizeof o->script, "cat %s/.ssh/id %s/.config/gh/hosts.yml 2>/dev/null; echo " RAN_WORD, ovl_lower, ovl_lower);
+	snprintf(o->script, sizeof o->script, "cat %s/.ssh/id %s/.config/gh/hosts.yml 2>/dev/null; echo " RAN_WORD "%s",
+	         ovl_lower, ovl_lower, ovl_host ? "; echo " FDS_WORD "; ls /proc/self/fd" : "");
 	o->prog[0] = "/bin/sh";
 	o->prog[1] = "-c";
 	o->prog[2] = o->script;
@@ -514,14 +555,16 @@ static int ovl_begin(WpeContainView *v, OvlStart *o)
 	spec_for(&o->spec, o->prog, tree);
 	memset(&o->contain, 0, sizeof o->contain);
 	o->contain.name = "an overlay under test";
-	o->contain.prog = v->bwrap;
+	o->contain.prog = ovl_host ? o->vec[0] : v->bwrap;     /* a hosted start begins with pasta, or with bubblewrap */
 	o->contain.envp = environ;
 	o->contain.argv = o->vec;
-	o->contain.supervised = 1;
-	o->contain.places = v->pins.v;
-	o->contain.places_n = v->pins.n;
-	o->contain.hold = wpe_contain_hold_look;       /* what a plan hands the owner of the child */
-	o->contain.hold_ud = &v->hold;
+	if (!ovl_host) {                                       /* a hosted engine has no channel: its standard input is its own */
+		o->contain.supervised = 1;
+		o->contain.places = v->pins.v;
+		o->contain.places_n = v->pins.n;
+		o->contain.hold = wpe_contain_hold_look;       /* what a plan hands the owner of the child */
+		o->contain.hold_ud = &v->hold;
+	}
 	o->spec.contain = &o->contain;
 	rc = wpe_child_start(&o->spec, &o->r.c, on_ended, &o->r);
 	if (rc != 0)
@@ -536,7 +579,7 @@ static void ovl_end(OvlStart *o, char *out, size_t n, int *ran)
 	wpe_fd_wait_for(run_ended, END_WAIT_MS, "the end of a held command of the pin fuzz");
 	read_text(o->r.c.out_fd, out, n);
 	close(o->r.c.out_fd);
-	*ran = o->r.c.outcome == WPE_CHILD_OUTCOME_RAN;
+	*ran = ovl_host ? 1 : o->r.c.outcome == WPE_CHILD_OUTCOME_RAN;     /* no helper channel for an engine: its output says */
 	wpe_contain_env_free(o->vec);
 }
 
@@ -586,6 +629,19 @@ static void ovl_two_at_once(const WpeContainSystem *sys)
 	ovl_layer = 0;
 }
 
+/** host_fd_left - Does the engine's listing of its own descriptors hold one above the listing's own? */
+static int host_fd_left(const char *out)
+{
+	const char *at = strstr(out, FDS_WORD);
+
+	if (!at)
+		return 0;
+	for (at += strlen(FDS_WORD); *at; at++)
+		if (*at == '\n' && at[1] >= '0' && at[1] <= '9' && atoi(at + 1) >= FD_FIRST_FREE)
+			return 1;
+	return 0;
+}
+
 /** ovl_starts - Make @count held starts and tally what each did; @quiet: nothing exchanges meanwhile. */
 static void ovl_starts(const WpeContainSystem *sys, int count, int quiet)
 {
@@ -612,6 +668,10 @@ static void ovl_starts(const WpeContainSystem *sys, int count, int quiet)
 				printf("VIOLATION: the home showed at the overlay:\n%s\n", out);
 			} else if (ran && strstr(out, RAN_WORD)) {
 				ovl_ran++;
+				if (ovl_host && host_fd_left(out)) {
+					printf("FAIL: a descriptor of the editor was left in the engine:\n%s\n", out);
+					fails++;
+				}
 			} else {
 				ovl_ended++;
 				if (quiet) {
@@ -637,15 +697,24 @@ static void ovl_fuzz(const WpeContainSystem *sys)
 	make_dirs("ovl/lower");
 	make_dirs("ovl/up");
 	make_dirs("ovl/work");
-	if (symlink(home, ovl_alt) != 0) {
-		printf("FAIL: the link for the racer could not be made\n");
-		fails++;
-		return;
+	{
+		struct stat st;
+
+		if (lstat(ovl_lower, &st) == 0 && S_ISLNK(st.st_mode))      /* an earlier run left the two exchanged */
+			(void)syscall(SYS_renameat2, AT_FDCWD, ovl_lower, AT_FDCWD, ovl_alt, RENAME_EXCHANGE);
+		if (lstat(ovl_alt, &st) != 0 && symlink(home, ovl_alt) != 0) {
+			printf("FAIL: the link for the racer could not be made\n");
+			fails++;
+			return;
+		}
 	}
+	ovl_ran = ovl_ended = ovl_views_refused = 0;
 	ovl_starts(sys, OVERLAY_QUIET_STARTS, 1);
 	chk_true("quiet overlay starts all ran", ovl_ran == OVERLAY_QUIET_STARTS);
-	ovl_two_at_once(sys);
+	if (!ovl_host)
+		ovl_two_at_once(sys);
 	ovl_ran = ovl_ended = ovl_views_refused = 0;
+	ovl_violations = 0;
 	ovl_stop = 0;
 	if (pthread_create(&racer, NULL, ovl_racer, NULL) != 0) {
 		printf("FAIL: the racer could not be started\n");
@@ -655,9 +724,45 @@ static void ovl_fuzz(const WpeContainSystem *sys)
 	ovl_starts(sys, OVERLAY_RACE_STARTS, 0);
 	ovl_stop = 1;
 	pthread_join(racer, NULL);
-	printf("OVERLAY starts=%d ran=%lu ended=%lu views_refused=%lu violations=%lu\n", OVERLAY_RACE_STARTS, ovl_ran,
+	printf("%s starts=%d ran=%lu ended=%lu views_refused=%lu violations=%lu\n",
+	       ovl_host ? (ovl_net_open ? "HOSTED-OPEN" : "HOSTED-OFF") : "OVERLAY", OVERLAY_RACE_STARTS, ovl_ran,
 	       ovl_ended, ovl_views_refused, ovl_violations);
-	chk_true("no start showed the home at an overlay while the lower folder was exchanged", ovl_violations == 0);
+	if (ovl_unchecked)
+		chk_true("with the check left out the race does show the home (the row can see a leak)", ovl_violations > 0);
+	else
+		chk_true("no start showed the home at an overlay while the lower folder was exchanged", ovl_violations == 0);
+}
+
+/**
+ * host_fuzz - The race against a hosted engine's listed folder, with pasta in the chain when @net_open.
+ * @sys: the system; @net_open: 1 for the open network (pasta, then the helper, then bubblewrap).
+ *
+ * Quiet starts must all run, with ten places listed too, and keep no descriptor in the engine; with
+ * the racer going no start may show the home; with the helper's check left out the same race must.
+ */
+static void host_fuzz(const WpeContainSystem *sys, int net_open)
+{
+	ovl_host = 1;
+	ovl_net_open = net_open && sys->pasta;
+	ovl_extra = 0;
+	ovl_unchecked = 0;
+	ovl_fuzz(sys);
+	ovl_extra = 9;
+	ovl_ran = ovl_ended = ovl_views_refused = 0;
+	{
+		struct stat st;
+
+		if (lstat(ovl_lower, &st) == 0 && S_ISLNK(st.st_mode))
+			(void)syscall(SYS_renameat2, AT_FDCWD, ovl_lower, AT_FDCWD, ovl_alt, RENAME_EXCHANGE);
+	}
+	ovl_starts(sys, OVERLAY_QUIET_STARTS, 1);
+	chk_true("a hosted engine with ten places listed starts every time", ovl_ran == OVERLAY_QUIET_STARTS);
+	ovl_extra = 0;
+	ovl_unchecked = 1;
+	ovl_fuzz(sys);
+	ovl_unchecked = 0;
+	ovl_host = 0;
+	ovl_net_open = 0;
 }
 
 int main(int argc, char **argv)
@@ -694,6 +799,8 @@ int main(int argc, char **argv)
 	chk_true("every start could be made and run", failed_starts == 0);
 	chk_true("the fuzz made swaps of every kind it was given and starts with none", swaps > 0 && unswapped > 0);
 	ovl_fuzz(&sys);
+	host_fuzz(&sys, 0);
+	host_fuzz(&sys, 1);
 	wpe_contain_state_set(NULL);
 	remove_tree(tree);
 	if (fails)

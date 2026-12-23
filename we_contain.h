@@ -517,6 +517,8 @@ typedef struct WpeContainView {
  int net_ipv6;                   /* the pasta network carries IPv6, so the table lists both families (0 until the
                                     network gets an IPv6 address of its own) */
  const char *helper;             /* xwpe-contain, the sandbox's first process, or NULL for none */
+ const char *hosted_check;       /* an engine of the host's files: xwpe-contain, first inside the view, compares every pinned
+                                    place and then becomes the engine; NULL for none (contain_argv_hosted_check) */
  const char *helper_found;       /* the helper as it was found on disk, when this session runs its own copy of
                                     it (else NULL): the way down to that file stays held, because a later
                                     session reads the helper there */

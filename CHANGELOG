@@ -2690,6 +2690,14 @@ Changes
   keys are read, the screen repaints, and Esc ends the start.  A
   sandbox that is not ready within 20 seconds is ended, and says so.
 
+* An engine started in the host's own files (Claude, Qwen, a command of
+  yours) can no longer be shown another folder than the ones you listed.
+  Once the sandbox is built, the engine's first step compares each listed
+  folder with the one the editor looked at; if a running program swapped
+  one for a link in between, the engine is not started and the folder is
+  named.  The engine starts as before, with its own input, output and
+  signals.  This works on every bubblewrap version.
+
 * The same holds on a system without bubblewrap: when a running program
   swaps one of the folders a command may use (or its scratch folder) for a
   link while the command is being started, the command is not started and

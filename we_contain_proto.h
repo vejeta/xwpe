@@ -121,6 +121,16 @@
    helper at once with no word, so the start is an unstarted one that the editor names itself.  READY
    is above every wait status and below CHANGED; only the helper writes it. */
 #define WPE_CONTAIN_OPT_HOLD       "--hold"
+
+/* A hosted engine's start.  The engine keeps its own standard input, output and signals, so the
+   helper has no channel to it and does not stand between it and its parent:
+
+     --exec   after the --same entries were compared inside the view, the helper becomes the program
+              itself (exec), with nothing restricted and nothing changed.  A place that differs, or
+              too few descriptors to compare them all, ends the start: the helper says which place
+              on its standard error and exits with WPE_CONTAIN_HELPER_LOCK_FAILED, and the engine
+              never starts. */
+#define WPE_CONTAIN_OPT_EXEC       "--exec"
 #define WPE_CONTAIN_READY_FLAG     0x04000000
 #define WPE_CONTAIN_ORDER_GO       0xa1
 #define WPE_CONTAIN_ORDER_ABORT    0xa2

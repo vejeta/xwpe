@@ -2552,16 +2552,37 @@ static int contain_argv_command(ContainVec *a, char *const *program)
  return 0;
 }
 
+/**
+ * contain_argv_hosted_check - A hosted engine's first process inside the view: the helper that looks
+ * at the places and becomes the engine.
+ * @a: the vector; @v: the view.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: what is mounted is what the engine will see.  The helper compares every place
+ * the editor judged (--same) after bubblewrap has mounted them, so a folder swapped for a link
+ * between the judgement and the mount ends the start with the folder named, and the engine never
+ * runs.  It then execs the engine: the engine keeps its descriptors, environment and signals.
+ */
+static int contain_argv_hosted_check(ContainVec *a, const WpeContainView *v)
+{
+ return contain_vec_add(a, v->hosted_check) || contain_vec_add(a, WPE_CONTAIN_HELPER_STAGE2) ||
+        contain_vec_add(a, WPE_CONTAIN_OPT_EXEC) || contain_argv_same(a, v) ||
+        contain_vec_add(a, WPE_CONTAIN_HELPER_SEP);
+}
+
 /** contain_argv_program - The helper as the sandbox's first process, then the command. */
 static int contain_argv_program(ContainVec *a, const WpeContainView *v, char *const *program)
 {
  if (v->helper && v->helper[0] && contain_vec_add3(a, CONTAIN_BW_RO, v->helper, v->helper))
+  return -1;
+ if (v->hosted_check && v->hosted_check[0] && contain_vec_add3(a, CONTAIN_BW_RO, v->hosted_check, v->hosted_check))
   return -1;
  if (v->chdir[0] && contain_vec_add2(a, CONTAIN_BW_CHDIR, v->chdir))
   return -1;
  if (contain_vec_add(a, CONTAIN_BW_END))
   return -1;
  if (v->helper && v->helper[0] && contain_argv_helper(a, v))
+  return -1;
+ if (v->hosted_check && v->hosted_check[0] && contain_argv_hosted_check(a, v))
   return -1;
  if (contain_argv_shell_streams(a, v))
   return -1;
@@ -5721,6 +5742,8 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
  if (p->view != WPE_CONTAIN_VIEW_HOST) {
   v->helper = sys->supervised ? sys->helper : NULL;
   v->as_pid1 = sys->supervised || sys->naive_pid1;
+ } else if (sys->supervised && sys->helper[0]) {
+  v->hosted_check = sys->helper;
  }
  if (sys->helper_found[0])
   v->helper_found = sys->helper_found;
@@ -8283,6 +8306,8 @@ static int contain_view_pin(WpeContainView *v)
   rc = contain_pin_chains(v);
  if (rc == CONTAIN_PIN_OK && v->helper && v->helper[0])
   rc = contain_pin_one(v, v->helper);
+ if (rc == CONTAIN_PIN_OK && v->hosted_check && v->hosted_check[0])
+  rc = contain_pin_one(v, v->hosted_check);
  return rc == CONTAIN_PIN_MEMORY ? -1 : 0;
 }
 
