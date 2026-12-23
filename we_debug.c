@@ -26132,10 +26132,8 @@ static int e_d_gg_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 /* How a frame of gdb's names its source: a record of the machine interface
    has fullname="...", a row of the line interface ends "at FILE:LINE". */
 #define E_D_GDBMI_FULLNAME  "fullname=\""
-#define E_D_GDBMI_QUOTE     0x22     /* the quote that ends the file name */
-/* where the next frame's record starts: the record's open brace is written as
-   its code, so no brace stands in a string for the readers of the source */
-#define E_D_GDBMI_NEXT_FRAME "frame=\x7b"
+#define E_D_GDBMI_QUOTE     '"'      /* the quote that ends the file name */
+#define E_D_GDBMI_NEXT_FRAME "frame={"   /* where the next frame's record starts */
 #define E_D_GDB_ROW_AT      " at "
 #define E_D_GDB_FRAME_REC_MAX 2048
 

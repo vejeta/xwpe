@@ -584,7 +584,7 @@ scan_file() {
     # next one, a statement of several lines joined with blanks, the line
     # number that of its first token.  A preprocessor line is its own
     # statement.
-    function feed_statements(line,   n, i, c, s) {
+    function feed_statements(line,   n, i, c, s, quote) {
       if (line ~ /^[ \t]*#/) {
         stmt_emit()
         s = line; sub(/^[ \t]+/, "", s)
@@ -592,8 +592,18 @@ scan_file() {
         return
       }
       n = length(line)
+      quote = ""
       for (i = 1; i <= n; i++) {
         c = substr(line, i, 1)
+        # a string or a character constant is not code: a ";", "{" or "}" in
+        # one ends no statement (a literal does not span lines)
+        if (quote != "") {
+          stmt = stmt c
+          if (c == "\\") { i++; stmt = stmt substr(line, i, 1) }
+          else if (c == quote) quote = ""
+          continue
+        }
+        if (c == "\"" || c == "\047") { quote = c; if (stmt == "") first = NR; stmt = stmt c; continue }
         if (c == ";" || c == "{" || c == "}") { stmt = stmt c; stmt_emit(); continue }
         if (stmt == "" && c !~ /[ \t]/) first = NR
         if (stmt != "" || c !~ /[ \t]/) stmt = stmt c
@@ -1906,6 +1916,12 @@ static int wrap(const char *a, char *b) { return 0; }
 void planted(void) { wrap("x", d); }' 'PATHFN|we_planted.c|wrap|1|receives a path' || blind=1
 # K5: a path built into a buffer of a size of its own and looked up.
 canary R12 'void planted(const char *dir) { char p[1200]; struct stat st; snprintf(p, sizeof p, "%s/x", dir); stat(p, &st); }' || blind=1
+# a brace or a quote inside a string or a character constant is not code: the
+# function after it is still a function, and its array is still judged
+quiet_canary R12 'static int planted_brace(const char *t) { char buf[16384]; (void)buf; return strstr(t, "frame={") != 0; }
+static const char *planted_path(char *buf, size_t sz) { if (wpe_path_join(buf, sz, "./", "x")) return 0; return buf; }' || blind=1
+quiet_canary R12 'static int planted_close(const char *t) { char buf[16384]; (void)buf; return strstr(t, "}") != 0 && t[0] == '"'"'{'"'"'; }
+static const char *planted_path(char *buf, size_t sz) { if (wpe_path_join(buf, sz, "./", "x")) return 0; return buf; }' || blind=1
 canary R12 'void planted(const char *dir) { char p[WPE_PATH_SIZE / 4]; if (wpe_path_copy(p, sizeof p, dir) < 0) return; }' || blind=1
 canary R12 'void planted(void) { char a[WPE_PATH_SIZE * 2]; (void)realpath(".", a); }' || blind=1
 canary R12 'void planted(const WpeReadAsk *k, WpeReadOutcome *o) { char p[1200]; FILE *fp = wpe_read_stream_open(p, k, o); (void)fp; }' || blind=1
