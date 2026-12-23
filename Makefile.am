@@ -3915,6 +3915,8 @@ EXTRA_DIST = \
   tests/x11/test_position_mouse.py \
   tests/x11/test_program_name.py \
   tests/x11/test_question_typeahead.py \
+  tests/x11/test_work_displays.py \
+  tests/wayland/test_work_displays.py \
   tests/x11/test_work_look.py \
   tests/x11/test_work_look_expose.py \
   tests/test_work.c \
