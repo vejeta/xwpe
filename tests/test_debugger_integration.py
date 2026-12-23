@@ -468,8 +468,9 @@ def test_an_edit_made_while_the_debugger_starts_is_told_at_the_first_step(tmp_pa
     bindir = tmp_path / "bin"
     bindir.mkdir()
     gate = tmp_path / "go"
+    os.mkfifo(str(gate))                       # a read on it blocks until the row writes
     held = bindir / "gdb"
-    held.write_text('#!/bin/sh\nwhile [ ! -e "%s" ]; do sleep 0.2; done\n'
+    held.write_text('#!/bin/sh\nread _go < "%s"\n'
                     'exec "%s" "$@"\n' % (gate, gdb))
     held.chmod(0o755)
     env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
@@ -482,7 +483,8 @@ def test_an_edit_made_while_the_debugger_starts_is_told_at_the_first_step(tmp_pa
             "gdb should start (held at its gate):\n%s" % _screen(w)
         _source_window_on_top(w)
         w.key("z", delay=0.3)                 # an edit before the first stop
-        gate.write_text("open")
+        with open(str(gate), "w") as opened:   # the stand-in is reading: this lets it go
+            opened.write("open\n")
         assert _wait_for(w, lambda: _mark_line(w) == C_BREAK_LINE, START_TIMEOUT_S), \
             _screen(w)
         w.key(F8, delay=0.3)
