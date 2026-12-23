@@ -87,6 +87,42 @@ def test_a_paste_of_each_shape_is_in_the_file_byte_for_byte(tmp_path):
     assert saved == want
 
 
+DOWN = ESC + "[B"
+HOME = ESC + "[H"
+SHIFT_RIGHT = ESC + "[1;2C"
+INSERT = ESC + "[2~"
+
+# (what the window holds, keys typed before the paste, the paste, the file
+# after it): each as the editor saved it before a paste was drawn as it comes.
+PASTE_PLACES = [
+    # Shift-Right over "two": the paste goes in at the cursor
+    ("one\ntwo\nthree\n", [DOWN, HOME, SHIFT_RIGHT, SHIFT_RIGHT, SHIFT_RIGHT], "XY\nZ",
+     "one\ntwoXY\nZ\nthree\n"),
+    # overwrite mode: each pasted character takes the place of one
+    ("abcdefghij\n", [INSERT, HOME], "XYZ", "XYZdefghij\n"),
+    # ... and a pasted line break ends the overwriting
+    ("abcdefghij\n", [INSERT, HOME], "XY\nZ", "XY\nZdefghij\n"),
+    # a long paste after a selection
+    ("one\ntwo\nthree\n", [DOWN, HOME, SHIFT_RIGHT, SHIFT_RIGHT, SHIFT_RIGHT],
+     "".join("p%02d\n" % i for i in range(40)),
+     "one\ntwo" + "".join("p%02d\n" % i for i in range(40)) + "\nthree\n"),
+]
+
+
+def test_a_paste_goes_in_as_before_over_a_selection_and_in_overwrite_mode(tmp_path):
+    saved = []
+    for i, (seed, keys, text, _want) in enumerate(PASTE_PLACES):
+        folder = tmp_path / ("place%d" % i)
+        folder.mkdir()
+        with WpeSession(str(folder), seed, filename="t.txt") as s:
+            for key in keys:
+                s.key(key, delay=0.3)
+            s.key(PASTE_BEG + text + PASTE_END, delay=1.0)
+            s.save()
+            saved.append(s.text())
+    assert saved == [want for (_s, _k, _t, want) in PASTE_PLACES]
+
+
 def test_one_ctrl_u_takes_a_whole_paste_back_and_ctrl_r_puts_it_again(tmp_path):
     """A paste is one Undo step: one Ctrl-U empties the window of it, one
     Ctrl-R brings all of it back (it was one letter a key)."""
