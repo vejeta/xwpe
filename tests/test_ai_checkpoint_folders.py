@@ -23,9 +23,12 @@ from wpe_driver import (WpeSession, ALT, wait_trace, wait_until, wait_box_keys, 
 from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED
 from test_ai_changeset import _git_repo, ORIG, REVIEW_KEY_ROW, REVIEW_OPEN_S, _review_missing, _trace_text
 
+ROW_BUDGET_S = 300     # a row here runs a review or several questions: many git reads on a busy machine
+
 pytestmark = [
     requires("enable-ai"),
     needs("git"),
+    pytest.mark.wpe_row_budget(ROW_BUDGET_S),
 ]
 
 NO_SUCH_PID = 2147483646

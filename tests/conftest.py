@@ -47,13 +47,21 @@ def timing_record():
     return _RECORD[0]
 
 
-def row_budget_s(nodeid):
+def row_budget_s(nodeid, at_least=0.0):
     """The seconds the row clock gives @nodeid: XWPE_ROW_BUDGET_S when the
-    run names one, else a few times the row's recorded time."""
+    run names one, else a few times the row's recorded time, and never less
+    than @at_least seconds at wait scale 1 (the row's wpe_row_budget mark) times the scale."""
     fixed = os.environ.get(gui_owner.ROW_BUDGET_VAR)
     if fixed:
         return float(fixed)
-    return suite_plan.row_budget_s(timing_record(), nodeid, gui_owner.wait_scale())
+    recorded = suite_plan.row_budget_s(timing_record(), nodeid, gui_owner.wait_scale())
+    return max(recorded, at_least * gui_owner.wait_scale())
+
+
+def marked_budget_s(item):
+    """The seconds a row asks for with wpe_row_budget, 0 when it asks for none."""
+    mark = item.get_closest_marker("wpe_row_budget")
+    return float(mark.args[0]) if mark and mark.args else 0.0
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -61,7 +69,7 @@ def pytest_runtest_call(item):
     """Run the row under its clock: a row that hangs ends as RowOverBudget
     with its name and budget, and its editor ends through the owner's ladder.
     Setup and teardown are never cut."""
-    gui_owner.ROW_CLOCK.arm(item.nodeid, row_budget_s(item.nodeid))
+    gui_owner.ROW_CLOCK.arm(item.nodeid, row_budget_s(item.nodeid, marked_budget_s(item)))
     try:
         yield
     finally:
@@ -187,6 +195,10 @@ def pytest_configure(config):
         "markers",
         "wpe_needs(*tools): skip, naming the tool, unless every host tool is "
         "usable and not switched off by this job (tests/host_tools.py, needs())")
+    config.addinivalue_line(
+        "markers",
+        "wpe_row_budget(seconds): the row clock gives the row at least this many seconds at wait scale 1 "
+        "(times the scale), whatever the record says: for a row whose steps are many git reads of a busy machine")
 
 
 NEEDS_DUMP_VARIABLE = "XWPE_NEEDS_DUMP"

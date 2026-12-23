@@ -3600,6 +3600,7 @@ EXTRA_DIST = \
   tests/test_resize_ncurses.py \
   tests/test_walk_no_memory_ncurses.py \
   tests/test_row_clock.py \
+  tests/test_row_budget_mark.py \
   tests/test_run_ends.py \
   tests/test_run_folder.py \
   tests/test_run_kind.py \
