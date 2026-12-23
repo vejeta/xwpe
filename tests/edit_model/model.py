@@ -416,6 +416,10 @@ _rule("redo_line_record_block", SOURCE_CODE,
       "A line record that a replay pushes keeps the block the window had when "
       "Ctrl-U was pressed, and the Ctrl-R that replays it gives that block back.",
       (F_MARKS,))
+_rule("redo_rows_record_block", SOURCE_MANUAL, "docs/chapters/editor.texi, Pasting with nothing selected",
+      "Redo of a copy, a paste, a delete, a cut or a move gives back the block the command left: a paste in the "
+      "Selection mode marks nothing, a delete or a cut leaves nothing marked where the text began, and a copy or "
+      "a move marks what the command marked.", (F_MARKS,))
 _rule("one_step_per_action", SOURCE_DESIGN, DESIGN_ONE_STEP,
       "One user action is one undo step, where no text says otherwise.", (F_STEPS,))
 _rule("undo_bound", SOURCE_MANUAL, HELP + ":1589-1591",
@@ -2769,6 +2773,10 @@ def _view_from_line_record(st, pieces, step):
     st.y, st.x = y, x
 
 
+# Copy, paste, delete, cut and move put their changes in the Undo list as rows records.
+ROWS_RECORD_STEPS = ("edit_paste", "block_copy", "block_delete", "edit_cut", "block_move")
+
+
 def _redo(st):
     if _locked(st):
         st.fired.append("locked_keeps_text")
@@ -2813,6 +2821,11 @@ def _redo(st):
     st.fired.extend(["undo_marks_span"])
     if _is_overwrite_step(step):
         st.mb, st.me = live_marks             # a byte written over another marks nothing
+    elif step.action.name in ROWS_RECORD_STEPS:
+        # these commands make rows records, which keep the block the step left: Redo gives that block back, so a
+        # paste in the Selection mode marks nothing and a delete or a cut leaves nothing marked
+        st.fired.append("redo_rows_record_block")
+        st.mb, st.me = step.after.mb, step.after.me
     elif _replay_rule(step, redo=True) == "span" and step.action.name != "enter":
         run = _record_run(step, redo=True)
         if run is not None:
