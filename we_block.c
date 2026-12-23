@@ -68,6 +68,8 @@ typedef struct
                            record of a block copy or move replays them; E_BUFFER_STEP_NEW,
                            a paste over a selection, Undo gives the deleted text back */
  int rewrap;            /* 1: a user's delete: the rest of a wrapped line wraps again */
+ int middle;            /* a delete: the lines between the first and the last, which the
+                           cut takes out with them in the same splice */
  int replacing;         /* 1: a copy over a selection, from (y, x) to (sel_y, sel_x) */
  int sel_y, sel_x;      /* the end of the selection the copy replaces */
 } WpeBlockOp;
@@ -1065,8 +1067,8 @@ static void e_blk_cut_source_below_soft(WpeBlockOp *op, int above, int block_row
  for (i = 0; i < above; i++)
   parts[i] = e_blk_part(op->bv, k->kay - above + i, 0, WPE_BLK_TO_END);
  parts[above] = e_blk_part(op->bv, k->key, k->kex, WPE_BLK_TO_END);
- e_blk_put_line(op, op->bv, k->kay - above, above + block_rows_left, parts, above + 1,
-                k->key);
+ e_blk_put_line(op, op->bv, k->kay - above, above + block_rows_left + op->middle, parts,
+                above + 1, k->key);
 }
 
 /**
@@ -1087,7 +1089,7 @@ static void e_blk_cut_source(WpeBlockOp *op)
  {
   parts[0] = e_blk_part(op->bv, k->kay, 0, k->kax);
   parts[1] = e_blk_part(op->bv, k->key, k->kex, WPE_BLK_TO_END);
-  e_blk_put_line(op, op->bv, k->kay, 2, parts, 2, k->key);
+  e_blk_put_line(op, op->bv, k->kay, 2 + op->middle, parts, 2, k->key);
   return;
  }
  y = e_blk_soft_rows_above(op);
@@ -1097,8 +1099,8 @@ static void e_blk_cut_source(WpeBlockOp *op)
   return;
  }
  y = e_blk_row_now(op, op->bv, k->kay);
- e_buffer_txn_delete_lines(&op->t, op->bv, y, 1, op->step);
- e_blk_note(op, op->bv, y, 1, 0);
+ e_buffer_txn_delete_lines(&op->t, op->bv, y, 1 + op->middle, op->step);
+ e_blk_note(op, op->bv, y, 1 + op->middle, 0);
  if (k->kex == 0)
   return;
  parts[0] = e_blk_part(op->bv, k->key, k->kex, WPE_BLK_TO_END);
@@ -1423,19 +1425,12 @@ static void e_blk_mark_source_left(WpeBlockOp *op)
 static int e_blk_delete_prepare(WpeBlockOp *op, FENSTER *f, int rewrap)
 {
  BUFFER *b = e_window_text(f);
- int middle, y;
 
  e_blk_op_begin(op, e_window_screen(f), b, b, rewrap ? E_BLK_KIND_REWRAP : 0);
  op->step = E_BUFFER_STEP_NEW;
  if (e_blk_is_empty(&op->k))
   return(E_BLOCK_NOT_MOVED);
- middle = op->k.key - op->k.kay - 1;
- if (middle > 0)
- {
-  y = e_blk_row_now(op, b, op->k.kay + 1);
-  e_buffer_txn_delete_lines(&op->t, b, y, middle, op->step);
-  e_blk_note(op, b, y, middle, 0);
- }
+ op->middle = op->k.key - op->k.kay - 1;    /* they go with the first and the last line, in one splice */
  e_blk_cut_source(op);
  return(e_blk_op_state(op));
 }

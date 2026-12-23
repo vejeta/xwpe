@@ -174,6 +174,26 @@ def test_a_delete_over_a_line_break_only_gives_both_lines_back(tmp_path, act):
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("act", ["edit_cut", "block_delete"])
+def test_a_cut_through_a_wrapped_line_keeps_the_breakpoints_of_the_lines_below(tmp_path, act):
+    """Max. Columns 20, "line b", a line of 50 letters (three rows), "line b",
+    "line c", "line d", "line e", a breakpoint on each line: the wrapped line is
+    cut whole, and the lines below keep their own breakpoints, one row up each."""
+    rc = "[General]\nMaxColumn : 20\nTab : 8\n"
+    text = "line b\n" + "A" * 50 + "\nline b\nline c\nline d\nline e\n"
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc=rc) as s:
+        _send(s, "file_start", "toggle_breakpoint", "down", "toggle_breakpoint")
+        _send(s, "down", "down", "down", "toggle_breakpoint")
+        for _ in range(3):
+            _send(s, "down", "toggle_breakpoint")
+        assert sorted(s.last.win.brp) == [0, 1, 4, 5, 6, 7], s.last.win.brp
+        _send(s, "file_start", "down", "block_begin", "down", "down", "down", "block_end")
+        _send(s, act)
+        assert [r[1] for r in s.last.win.lines[:2]] == [b"line b", b"line b"]
+        assert sorted(s.last.win.brp) == [0, 1, 2, 3, 4], "the margin after the cut: %s" % sorted(s.last.win.brp)
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("down", [True, False])
 def test_a_moved_line_takes_its_breakpoint_along_and_undo_gives_the_margin_back(tmp_path, down):
     """Eight lines, a breakpoint on lines 1 to 5, lines 1 to 3 marked and moved
