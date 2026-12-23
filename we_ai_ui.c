@@ -10030,6 +10030,58 @@ enum ai_answer { AI_ANSWER_NO = 0, AI_ANSWER_YES = 1, AI_ANSWER_LOST = 2 };
 #define AI_WRITE_BOX_TITLE_PLAIN " Write file ? "
 /* The word the editor's own write puts first in its box's title. */
 #define AI_WRITE_BOX_VERB "Write"
+/* The columns of a write box's title that are not the file: the frame's corners and buttons, the
+   blanks round the caption and its question mark. */
+#define AI_WRITE_TITLE_FRAME_COLS 14
+
+/**
+ * ai_box_place - The path of a write as its box shows it.
+ * @f: the window the pane belongs to; @path: the file, as the model named it.
+ *
+ * What the user gets: a file inside the workspace is shown relative to it, however the model wrote
+ * it (the whole absolute path of a deep folder only pushes the name off the box); a file outside is
+ * shown as named, since the box says it is outside.
+ * Return: the text to show (free it), NULL out of memory.
+ */
+static char *ai_box_place(FENSTER *f, const char *path)
+{
+ char whole[WPE_PATH_RESOLVED_MAX], *root, *shown = NULL;
+ size_t n;
+
+ if (wpe_ai_path_lexical(path, whole, sizeof whole) != 0) return wpe_fmt_dup("%s", path);
+ root = wpe_ai_workspace_root(f);
+ if (root) {
+  n = strlen(root);
+  while (n > 1 && root[n - 1] == '/') n--;
+  if (!strncmp(whole, root, n) && whole[n] == '/' && whole[n + 1]) shown = wpe_fmt_dup("%s", whole + n + 1);
+ }
+ free(root);
+ if (!shown) shown = wpe_fmt_dup("%s", path);
+ return shown;
+}
+
+/**
+ * ai_write_box_title - The caption of a write box: the verb, the file and the question.
+ * @verb: the write's word; @place: the file as the box shows it.
+ *
+ * What the user gets: the title always names the file.  A path longer than the screen leaves room
+ * for is cut by the owner of cut paths, which keeps the file's name and its nearest folders; the
+ * whole path stands in the box's first row.
+ * Return: the caption (free it), NULL out of memory.
+ */
+static char *ai_write_box_title(const char *verb, const char *place)
+{
+ int cells = MAXSCOL - (int)strlen(verb) - AI_WRITE_TITLE_FRAME_COLS;
+ char *fit, *title;
+
+ if (cells < 1) cells = 1;
+ fit = malloc(WPE_FIT_SIZE(cells));
+ if (!fit) return NULL;
+ (void) wpe_fit_path(fit, WPE_FIT_SIZE(cells), place, cells, 0);
+ title = wpe_fmt_dup(" %s %s ? ", verb, fit);
+ free(fit);
+ return title;
+}
 #define AI_WRITE_BOX_HINT        " y allow  n / Esc deny  PgUp/PgDn "
 /* Test-only seams of the write box (we_testseam.h), without effect in a
    user's session: ai-write-box-no-rows (the rows of a write box cannot be
@@ -10353,7 +10405,7 @@ static enum ai_answer ai_diff_confirm_write(FENSTER *f, const char *verb, const 
  char **rt = NULL;
  int   *ra = NULL;
  ai_diff_rows rows;
- char  *title;
+ char  *title, *place;
  const char *shown, *name;
 
  for (i = 0; i < nseg; i++)            /* upper bound on the rows we may emit */
@@ -10369,10 +10421,12 @@ static enum ai_answer ai_diff_confirm_write(FENSTER *f, const char *verb, const 
  if (ai_write_box_alloc(cap, &rt, &ra) != 0) return ai_write_box_no_memory(f, path, segs, nseg);
  name = path;
  if (!name) name = "file";
+ place = ai_box_place(f, name);
+ if (!place) place = strdup(name);
 
  rows.text = rt; rows.attr = ra; rows.n = 0; rows.cap = cap; rows.lost = 0;
- if (marked) ai_diff_add_marks(f, &rows, name, red, mark, warn, links);
- else ai_diff_add_path_row(&rows, name, ctx);   /* the title is only as wide as the box: the whole path is a row */
+ if (marked) ai_diff_add_marks(f, &rows, place ? place : name, red, mark, warn, links);
+ else ai_diff_add_path_row(&rows, place ? place : name, ctx);   /* the title is only as wide as the box: the whole path is a row */
 
  nrows = rows.n;
  nl = 1;                                         /* running new-file line number */
@@ -10393,11 +10447,13 @@ static enum ai_answer ai_diff_confirm_write(FENSTER *f, const char *verb, const 
   wpe_ai_segs_free(segs, nseg);
   for (k = 0; k < nrows; k++) free(rt[k]);
   free(rt); free(ra);
+  free(place);
   ai_pane(f, "[agent] not written: a row of the diff could not be built", AI_ROLE_MACHINERY, 0);
   wpe_ai_trace("agent write box lost a row %s", path ? path : "file");
   return AI_ANSWER_LOST;
  }
- title = wpe_fmt_dup(" %s %s ? ", verb, name);
+ title = ai_write_box_title(verb, place ? place : name);
+ free(place);
  shown = title;
  if (!shown) shown = AI_WRITE_BOX_TITLE_PLAIN;
  wpe_ai_mock_hold("write");

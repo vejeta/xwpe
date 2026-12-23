@@ -181,6 +181,15 @@ Bugs fixed in 1.6.x:
   indented code are never read as calls, so an answer that shows a tag is an
   answer. Every reply asked again is shown whole on the pane, and the last
   one stays there and in the saved conversation.
+* The box that asks to allow a write names the file in its title whatever the
+  length of its path: the title keeps the file's name and its nearest folders
+  and the question mark, and the first row of the box shows the whole path,
+  relative to the workspace when the file is inside it.  The title was cut at
+  its end, so a long path hid the name of the file it asked about.
+* The note that says which folders of the PATH a command was not shown now
+  comes before the line "running run_command", not after it, so the last line
+  of the pane while a command runs is the line that says it runs, not a
+  warning.
 * The agent now asks a server of the OpenAI shape for its calls the way the
   model was trained to make them: the editor sends the tools with the request
   and reads the server's own tool call, strictly (the whole arguments, one
