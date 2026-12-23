@@ -5809,7 +5809,15 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
   e_row_remeasure(b, y);
  e_buffer_text_removed(b, y, x, n);
 
- if (len <= n) e_del_line(y, b, s);
+ if (len <= n)
+ {
+  e_del_line(y, b, s);
+  /* The line break of a wrapped line's last row went with it: the line below
+     now goes on that line, so its first row is no line and keeps no
+     breakpoint. */
+  if (ended_line && y > 0 && y < b->mxlines && wpe_row_byte(b, y - 1, wpe_row_len(b, y - 1)) == '\0')
+   e_buffer_row_became_continuation(b, y);
+ }
  else if (y < b->mxlines - 1 && wpe_row_byte(b, y, len-n-1) != WPE_WR )
  {
   /* A next row that fits the room left, exactly filling it included, comes

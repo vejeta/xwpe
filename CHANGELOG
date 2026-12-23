@@ -20,6 +20,16 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Ctrl-U after Block > Delete or Edit > Cut over several lines of a text with
+  wrapped lines could give back other text than was cut, and a breakpoint on
+  the line a delete joined to the one above did not come back.  The rows a
+  delete replaced are now kept like those of every other key, so Ctrl-U and
+  Ctrl-R give back the same text, rows and breakpoints as before and after the
+  key.
+* Deleting a word together with the line break at the end of a wrapped line
+  left a breakpoint on the row that then goes on the row above, and Ctrl-R
+  after Ctrl-U took it away.  The breakpoint now leaves with the join, as it
+  does for the other keys that join two lines.
 * An arrow or function key sent slowly (over ssh, or by a terminal that sends
   its bytes apart) no longer types a "[" or an "A" in the text: Esc [ and Esc O
   now wait a quarter of a second, counted from the last byte, for the byte that

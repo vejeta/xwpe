@@ -394,6 +394,7 @@ static int e_blk_delete_in_line(BUFFER *b, SCHIRM *s)
  * it says nothing itself.
  */
 static int e_blk_delete_marked(FENSTER *f, int rewrap);
+static int e_blk_delete_as_rows(FENSTER *f, int rewrap);
 
 int e_block_delete_marked(FENSTER *f)
 {
@@ -416,6 +417,8 @@ static int e_blk_delete_marked(FENSTER *f, int rewrap)
  in_line = (s->mark_begin.y == s->mark_end.y);
  if (in_line)
   r = e_blk_delete_in_line(b, s);
+ else if (rewrap)
+  r = e_blk_delete_as_rows(f, rewrap);   /* the user's delete keeps its rows like every key */
  else
   r = e_blk_delete_into_shell(f, rewrap);
  if (r == E_BLOCK_MOVED && !in_line)
@@ -1314,7 +1317,7 @@ static void e_blk_cut_source(WpeBlockOp *op)
   return;
  }
  y = e_blk_row_now(op, op->bv, k->kay);
- e_buffer_txn_delete_lines(&op->t, op->bv, y, 1, E_BUFFER_STEP_COVERED);
+ e_buffer_txn_delete_lines(&op->t, op->bv, y, 1, op->step);
  e_blk_note(op, op->bv, y, 1, 0);
  if (k->kex == 0)
   return;
@@ -1628,6 +1631,65 @@ static void e_blk_mark_source_left(WpeBlockOp *op)
  e_buffer_cursor_set(op->bv, y, x);
  e_buffer_mark_from(op->bv, E_BUFFER_MARK_BEGIN, E_BUFFER_POS_CURSOR);
  e_buffer_mark_from(op->bv, E_BUFFER_MARK_END, E_BUFFER_POS_CURSOR);
+}
+
+/**
+ * e_blk_delete_prepare - Prepare the delete of the block of window @f over
+ * several lines as the splices of one change: the lines between its first
+ * and last line go, and what is left of those two joins.  Nothing changes yet.
+ * @rewrap: what is left of a wrapped line is wrapped again.
+ * Return: E_BLOCK_MOVED (ready to make), E_BLOCK_NOT_MOVED or E_BLOCK_NOMEM.
+ */
+static int e_blk_delete_prepare(WpeBlockOp *op, FENSTER *f, int rewrap)
+{
+ BUFFER *b = e_window_text(f);
+ int middle, y;
+
+ e_blk_op_begin(op, e_window_screen(f), b, b, rewrap ? E_BLK_KIND_REWRAP : 0);
+ op->step = E_BUFFER_STEP_NEW;
+ if (e_blk_is_empty(&op->k))
+  return(E_BLOCK_NOT_MOVED);
+ middle = op->k.key - op->k.kay - 1;
+ if (middle > 0)
+ {
+  y = e_blk_row_now(op, b, op->k.kay + 1);
+  e_buffer_txn_delete_lines(&op->t, b, y, middle, op->step);
+  e_blk_note(op, b, y, middle, 0);
+ }
+ e_blk_cut_source(op);
+ return(e_blk_op_state(op));
+}
+
+/**
+ * e_blk_delete_as_rows - Delete the block of window @f over several lines
+ * with the records every other key makes: the rows it replaced are kept,
+ * with their breakpoints, so one Ctrl-U gives them back and marks the block
+ * again, and one Ctrl-R deletes it again.  Made whole or not at all.
+ * @rewrap: as e_blk_delete_prepare.
+ * Return: E_BLOCK_MOVED, E_BLOCK_NOT_MOVED, or E_BLOCK_NOMEM with the text
+ * as it was.
+ */
+static int e_blk_delete_as_rows(FENSTER *f, int rewrap)
+{
+ BUFFER *b = e_window_text(f);
+ POINT cursor = b->b, end = e_window_screen(f)->mark_end;
+ WpeBlockOp op;
+ int r, fault;
+
+ e_buffer_step_begin(b);
+ fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_MOVE);
+ e_buffer_cursor_set(b, end.y, end.x);       /* Ctrl-U leaves the cursor behind the text it gives back */
+ r = e_blk_op_make(&op, e_blk_delete_prepare(&op, f, rewrap));
+ if (r == E_BLOCK_MOVED)
+ {
+  e_blk_mark_source_left(&op);
+  e_buffer_redo_view_keep(b, e_buffer_step_pieces(b));   /* Ctrl-R leaves the cursor where the text began */
+ }
+ else
+  e_buffer_cursor_set(b, cursor.y, cursor.x);
+ e_buffer_test_fault_leave(fault);
+ e_buffer_step_end(b);
+ return(r);
 }
 
 /* Which end of a block a column on a wrapped line is for: a column at the

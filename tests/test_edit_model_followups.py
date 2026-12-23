@@ -282,7 +282,8 @@ def test_a_break_taken_out_as_a_block_leaves_no_breakpoint_on_a_row_that_goes_on
     """The line break alone is selected and deleted or cut.  The second line's
     text is merged into the first, so its breakpoint goes (compatibility
     chapter, Block copy, move and delete), when the joined line fits and when
-    it wraps and the second line's row stays; the lines below keep theirs."""
+    it wraps and the second line's row stays; the lines below keep theirs.
+    Ctrl-U gives the line and its breakpoint back, Ctrl-R takes them away again."""
     after = {}
     for first in (5, 34):
         text = "x" * first + "\nint main(void)\n{\nreturn 0;\n}\n"
@@ -298,7 +299,8 @@ def test_a_break_taken_out_as_a_block_leaves_no_breakpoint_on_a_row_that_goes_on
                 w = s.send(keymap.keys_for(keymap.STYLE_OLD, k)).win
                 seen.append([w.lines[i][1] for i in sorted(w.brp)])
         after[first] = seen
-    assert after[5] == after[34] == [[b"return 0;"]] * 4, after
+    both = [b"int main(void)", b"return 0;"]
+    assert after[5] == after[34] == [[b"return 0;"], both, [b"return 0;"], both], after
 
 
 # @scenario SC-edit-model-26
