@@ -3935,28 +3935,41 @@ static void dns_link(char *out, size_t n, const char *name, const char *to)
 	}
 }
 
+/** run_folder_here - Is there a /run on this system?  A link that ends in /run is bound where the walk's
+ * realpath of the folder finds it, so the rows about /run say by name that a system with none (OpenBSD)
+ * cannot show them. */
+static int run_folder_here(const char *row)
+{
+	struct stat st;
+
+	return test_observation(stat("/run", &st) == 0 && S_ISDIR(st.st_mode), row, "this system has no /run folder");
+}
+
 /* @scenario SC-ai-contain-names-target */
 static void test_the_resolver_file_is_bound_where_the_sandbox_will_read_it(void)
 {
 	char file[PATH_MAX], first[PATH_MAX], target[PATH_MAX];
+	int has_run = run_folder_here("a link that ends in /run is bound at its end");
 
 	resolv_text(file, sizeof file, "nameserver 127.0.0.53\n");
 	chk_true("a regular file is bound over itself",
 	         wpe_contain_test_dns_target(file, target, sizeof target) == 0 && strcmp(target, file) == 0);
 	dns_link(first, sizeof first, "link1", "/run/resolv.conf");
-	chk_true("a link that ends in /run is bound at its end, never on the link",
-	         wpe_contain_test_dns_target(first, target, sizeof target) == 0 && strcmp(target, "/run/resolv.conf") == 0);
+	if (has_run)
+		chk_true("a link that ends in /run is bound at its end, never on the link",
+		         wpe_contain_test_dns_target(first, target, sizeof target) == 0 && strcmp(target, "/run/resolv.conf") == 0);
 	dns_link(first, sizeof first, "link3", "/usr/lib/xwpe-no-such-resolv.conf");
 	chk("a link that ends where nothing is ends at nothing",
 	    wpe_contain_test_dns_target(first, target, sizeof target), 1);
-	dns_link(first, sizeof first, "link5", "/etc/hostname");
+	dns_link(first, sizeof first, "link5", "/etc/passwd");
 	chk_true("a link that ends at a regular file of the system is bound at that end",
-	         wpe_contain_test_dns_target(first, target, sizeof target) == 0 && strcmp(target, "/etc/hostname") == 0);
+	         wpe_contain_test_dns_target(first, target, sizeof target) == 0 && strcmp(target, "/etc/passwd") == 0);
 	dns_link(first, sizeof first, "link6", "/etc");
 	chk("a link that ends at a folder cannot be held", wpe_contain_test_dns_target(first, target, sizeof target), -1);
 	dns_link(first, sizeof first, "link4", "link1");
-	chk_true("a link to a link is followed to the end in /run",
-	         wpe_contain_test_dns_target(first, target, sizeof target) == 0 && strcmp(target, "/run/resolv.conf") == 0);
+	if (has_run)
+		chk_true("a link to a link is followed to the end in /run",
+		         wpe_contain_test_dns_target(first, target, sizeof target) == 0 && strcmp(target, "/run/resolv.conf") == 0);
 	dns_link(first, sizeof first, "link7", "xwpe-absent-file");
 	chk("a link to a file that is not there, in a folder like the workspace under /var/tmp, ends at nothing: our file is not made there",
 	    wpe_contain_test_dns_target(first, target, sizeof target), 1);
