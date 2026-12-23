@@ -1032,7 +1032,11 @@ A git that does not answer is stopped at the tool limit
 (@code{AIToolTimeout}), the same way as @key{Esc}, with the sentence of the
 step.  What you type before the box opens is kept and reaches the editor after
 the box closes, in the order typed.  What you type while the box is up is
-ignored, except @key{Esc}.
+ignored, except @key{Esc} and the wish to leave: the key of the style in use
+that quits (@kbd{Alt-X}, and @kbd{Ctrl-Q} in the modern style) and the window's
+close button.  They stop the step as @key{Esc} does, even when typed just before
+the box opened, and then the quit asks what it always asks (unsaved files).
+Cancel there keeps the editor open with the step stopped, and the pane says so.
 
 @table @samp
 @item taking the checkpoint
