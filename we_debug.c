@@ -24491,7 +24491,7 @@ static int e_d_gdb_stop_ended(FENSTER *f)
   }
   if (!strncmp(e_d_sp[i], e_d_msg[ERR_PROGTERM], E_D_GDB_TERM_LEAD))
   {
-   e_error(e_d_msg[ERR_PROGTERM], 0, f->fb);
+   e_d_error(e_d_sp[i]);    /* gdb's sentence, with the signal it names */
    e_d_quit(f);
    return(1);
   }
@@ -31120,7 +31120,8 @@ static int e_d_gm_stop_ended(FENSTER *f)
   return(0);
  if (e_d_session.signal[0])
  {
-  e_error(e_d_msg[ERR_PROGTERM], 0, f->fb);
+  snprintf(msg, sizeof msg, E_D_EXIT_SIGNAL_FMT, e_d_session.signal);
+  e_error(msg, 0, f->fb);
   e_d_quit(f);
   return(1);
  }

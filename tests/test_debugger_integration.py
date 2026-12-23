@@ -9418,6 +9418,38 @@ def test_the_box_that_edits_a_watch_is_titled_edit_watch(tmp_path):
         _quit_and_see_the_session_gone(w)
 
 
+KILLED_C_PROG = (
+    "#include <signal.h>\n"
+    "#include <unistd.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  kill(getpid(), 9);\n"
+    "  return 0;\n"
+    "}\n"
+)
+SIGNAL_WORD = "SIGKILL"
+
+
+# @scenario SC-debug-18
+def test_gdb_names_the_signal_that_killed_the_program(tmp_path):
+    """A program a signal killed ends the session with a box that names the
+    signal, as jdb's line does; "Program terminated" alone left the user to
+    guess why."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), KILLED_C_PROG, filename="p.c",
+                    wait=1.5) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) is not None, START_TIMEOUT_S), \
+            "Run with no breakpoint should stop at main:\n%s" % _screen(w)
+        w.key(CTRL_G, "r", delay=0.5)           # run on: the program kills itself
+        assert _wait_for(w, lambda: SIGNAL_WORD in _screen(w), START_TIMEOUT_S), \
+            "the box should name the signal that killed the program:\n%s" \
+            % _screen(w)
+        w.key("\r", delay=0.5)
+        assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
+            "the session should end with the program:\n%s" % _screen(w)
+
+
 def _watches_on_top(w):
     """Bring the Watches window forward: the program's output may have
     opened Messages over it, whichever number each got."""
