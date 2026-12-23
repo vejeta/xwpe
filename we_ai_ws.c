@@ -11583,7 +11583,12 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  */
 static int ws_review_commit(FENSTER *f, ws_change *c, int n)
 {
- if (!e_add_arguments(ws_commit_msg, sizeof ws_commit_msg, "Commit message", f, 0, AltB, NULL)) {
+ int confirmed = e_add_arguments(ws_commit_msg, sizeof ws_commit_msg, "Commit message", f, 0, AltB, NULL);
+
+ /* However he left the dialog, it was his act: what the commit asks next, and the review that comes back
+    after an Esc or an empty message, open for him and not behind a key he does not know he owes. */
+ wpe_ai_question_acted();
+ if (!confirmed) {
   e_d_p_message("[AI] not committed", f, 0);
   return WS_REVIEW_AGAIN;
  }
@@ -11591,7 +11596,6 @@ static int ws_review_commit(FENSTER *f, ws_change *c, int n)
   e_d_p_message("[AI] not committed: the message is empty", f, 0);
   return WS_REVIEW_AGAIN;
  }
- wpe_ai_question_acted();      /* the message he confirmed is his act: what the commit asks next opens for him */
  return ws_commit_changeset(f, c, n, ws_commit_msg) == WS_COMMIT_MADE ? WS_REVIEW_DONE : WS_REVIEW_AGAIN;
 }
 
@@ -11621,7 +11625,10 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
   if (k == 'R') {
    int not_reverted = 0;
 
-   if (ws_revert_all(f, c, n, unseen, &not_reverted) > 0) return WS_REVIEW_AGAIN;    /* stopped: the review is read and shown again */
+   if (ws_revert_all(f, c, n, unseen, &not_reverted) > 0) {   /* stopped: the review is read and shown again */
+    wpe_ai_question_acted();                                  /* by his Esc: it comes back for him */
+    return WS_REVIEW_AGAIN;
+   }
    if (not_reverted == 0) ws_ck_settle();
    return WS_REVIEW_DONE;
   }
