@@ -3577,6 +3577,7 @@ EXTRA_DIST = \
   tests/test_ai_queue.py \
   tests/test_ai_read_scope.py \
   tests/test_ai_read_windows.py \
+  tests/test_ai_reload_identity.py \
   tests/test_ai_review_box_contracts.py \
   tests/test_ai_runtime.py \
   tests/connect_late_shim.c \

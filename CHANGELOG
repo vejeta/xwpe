@@ -176,6 +176,11 @@ Bugs fixed in 1.6.x:
   where Ollama's thinking is.  The Connection line of Options > AI names the
   servers that speak this shape, and the manual has a llama.cpp section beside
   Ollama's.
+* A window that shows a file again after a hook or an assistant changed it
+  no longer takes another program's later replacement of that file for the
+  text it shows: the next Save asks first, and no longer writes over it. A
+  file over 4 MB is not shown cut as if it were whole: the window keeps the
+  text it had, says so, and the Save asks.
 * With a post-edit hook whose formatter writes a new file and renames it over
   the old one (many do), the next Save of the file an assistant had just
   written asked "was replaced on disk since this window read it" about the

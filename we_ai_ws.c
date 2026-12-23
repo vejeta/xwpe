@@ -4176,6 +4176,8 @@ static int ws_review_idents_differ(int final)
 
 /* The most a file reloaded into a window may hold, in bytes. */
 #define WS_RELOAD_MAX 4000000
+/* What the user reads when a file is too large to show again after a change made outside the window. */
+#define WS_RELOAD_CUT_NOTE " The file changed on disk and is over 4 MB: the window keeps the text it had"
 
 /**
  * ws_window_take_text - Put `text` in the window's buffer.
@@ -4224,12 +4226,22 @@ static void ws_window_take_text(FENSTER *w, const char *text, int on_disk)
  */
 static int ws_window_reload_undoable(FENSTER *w, const char *path, int on_disk)
 {
- char *text = ws_read_file(path, WS_RELOAD_MAX);
+ char real[WPE_PATH_SIZE];
+ WpeReadOutcome o;
+ char *text;
+ if (wpe_path_resolve_for_read(path, real, sizeof real) != 0) return 0;
+ text = wpe_path_read_judged(real, WS_RELOAD_MAX, WPE_READ_CUT, NULL, &o);
  if (!text) return 0;
+ if (o.cut) {                         /* half a file is never taken for the file: the window keeps its text */
+  wpe_ai_flash(w, WS_RELOAD_CUT_NOTE);
+  free(text);
+  return 0;
+ }
  ws_window_take_text(w, text, on_disk);
- /* The window now holds what this file read: a formatter that renamed a new file over the name put another
-    inode there, and the window's next save is the one of the file it just read, not of a replaced one. */
- (void)wpe_write_identity_of_name(w->dirct, w->datnam, &w->file_id);
+ /* The window now holds what this read gave: a formatter that renamed a new file over the name put another
+    inode there.  The identity is the read's own, never a second look at the name, because another program
+    may have replaced the file since. */
+ wpe_write_identity_set(&w->file_id, &o.seen);
  e_window_show_replaced_text(w);
  free(text);
  return 1;
