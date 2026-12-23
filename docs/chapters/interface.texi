@@ -573,7 +573,7 @@ until the next message.  If several errors come at once, the ones a key
 closed are listed there and the status row counts them, with no further
 box until you pause again.  The box waits while a dialog, a menu or a
 program started with @kbd{Ctrl-F9} has the keys, and past eight kept
-errors only a count is shown.  If you quit with @kbd{Alt-X}, the xwpe
+errors only a count is shown.  If you quit with @kbd{Alt-X}, xwpe
 asks to save first, the errors kept at that moment are shown after your
 answer, and what comes later is printed at the end.  A serious error still ends the editor at
 once, wherever it was told: xwpe offers to save, does what you answer, and

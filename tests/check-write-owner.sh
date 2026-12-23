@@ -552,6 +552,8 @@ scan() {
     }
     # rule 20 for one name of an errno: is it allowed in this function?
     function allowed20(id) {
+      # write_rename_noreplace asks the errno only whether a call or a link is
+      # supported here (renameat2, link): it then looks at the name with lstat
       if (file == "we_write.c") return((fn == "write_mode_refusal" && id == "EFTYPE") || (fn == "write_open_failure" && id == "ELOOP") || (fn == "write_rename_noreplace" && (id == "EOPNOTSUPP" || id == "ENOTSUP" || id == "EMLINK")))
       if (id == "ELOOP") return(fn == "fileop_job_dst_is_folder" || fn == "fileop_root_dst_follow" || fn == "fileop_walk")
       if (id == "EOPNOTSUPP" || id == "ENOTSUP" || id == "EMLINK") return(fn == "fileop_rename_noreplace_at")
@@ -636,7 +638,7 @@ scan() {
     # rule 29 (what the editor tells the terminal it ends on), for the code of
     # one statement, strings blanked.  r29a: printf, or fprintf to stdout or
     # stderr, that is given a value besides its format is outside the one
-    # writer of a text that is not ours (e_print_shown_units).  A file name, a
+    # writer of a text that is not ours (wpe_print_shown_units).  A file name, a
     # display name or the words of an error can hold a control byte that would
     # rename or recolour the terminal of the user; a number, or a text of
     # the editor itself, is listed with its reason.
@@ -2279,7 +2281,7 @@ awk -F'|' '
       else if (rule == "r27c")
         print "offender: " $1 " " $2 ": wpe_write_window_set_pipe_mark is named outside we_write.c.  No caller outside the owner exists yet; the pass that adds the reader names its one caller here.  No allow line"
       else if (rule == "r29a")
-        print "offender: " $1 " " $2 ": printf, or fprintf to stdout or stderr, is given a value besides its format.  A file name, a display name or an error'"'"'s words can hold a control byte that renames or recolours the user'"'"'s terminal: print it with e_print_shown_units (we_unix.c), between the words of your own.  A number or a text of the editor'"'"'s own is listed in tests/write-owner.allow with its reason."
+        print "offender: " $1 " " $2 ": printf, or fprintf to stdout or stderr, is given a value besides its format.  A file name, a display name or an error'"'"'s words can hold a control byte that renames or recolours the user'"'"'s terminal: print it with wpe_print_shown_units (we_shown.h), between the words of your own.  A number or a text of the editor'"'"'s own is listed in tests/write-owner.allow with its reason."
       else if (rule == "r28a")
         print "offender: " $1 " " $2 ": WPE_OWN_FMT_OLD (the editor'"'"'s own name for the safety copy of a held text) is spelt outside write_backup_name_own.  One function makes that name, so the review hides exactly the names it makes and no look-alike.  No allow line"
       else if (rule == "r28b")

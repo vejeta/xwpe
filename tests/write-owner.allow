@@ -158,7 +158,6 @@ we_fileop.c|r11:wpe_fileop_rename_noreplace|2|keep|a folder's rename the File Ma
 # writes something that is not the user's)
 we_read.c|r9:read_stream_of_hold|1|keep|fills the temporary file a system with no memory stream call reads from, copies no file
 we_term.c|r9:e_t_user_screen|1|keep|a screen dump
-we_unix.c|r9:e_print_shown_units|2|keep|tells the user, on the terminal the editor ends on, why it ended and which files were kept (an error's words or a file's name, each unit through the shared safe rule): a text told to a terminal, never a file
 we_wayland.c|r9:wpe_wl_dump_ppm|1|keep|a test screen dump
 we_xterm.c|r9:wpe_x_dump_ppm|1|keep|a test screen dump
 
@@ -252,10 +251,11 @@ we_unix.c|r25j:(preprocessor)|1|keep|the crash file must outlive the editor: it 
 we_wlframe.c|r25j:wlf_anon_file|1|keep|a shared-memory file for the compositor, unlinked as soon as it is made: it is not a file of the run
 
 # rule 29: a printf, or an fprintf to stdout or stderr, given a value.  The
-# lines marked "keep" print a number or a text of the editor itself; the
-# lines marked "terminal-text" print a name or words that came from the
-# user, a file system, a server or the environment, and move onto
-# e_print_shown_units (we_unix.c), which deletes them.
+# lines marked "keep" print a number, a text of the editor itself, or a name
+# the user typed on the command line or wrote in the configuration for the
+# very run that prints it.  A name somebody else chose (a file a program
+# made, a server's words, a file on the disk) is printed with
+# wpe_print_shown_units (we_shown.h).
 we_term.c|r29a:e_t_start_grid|1|keep|numbers: the size of the screen the editor could not get
 we_term.c|r29a:e_exitm|1|keep|a text of the editor itself: every caller gives one of its own messages
 we_unix.c|r29a:e_display_lost_line|1|keep|the number of typed keys that were not applied; the names in the line go through e_print_shown_units
@@ -270,17 +270,13 @@ we_wayland.c|r29a:e_w_getch|2|keep|a test's key and mouse dump
 we_wayland.c|r29a:wl_keytest|5|keep|the key table self test, run by a test
 we_wayland.c|r29a:wl_selftest|2|keep|the self test a test runs: its own numbers and the names of the protocol's globals
 we_wayland.c|r29a:wl_selftest_fill_grid|1|keep|the self test a test runs: numbers
-we_main.c|r29a:main|6|terminal-text|the version, the usage with the program's name and a key style named on the command line or in the environment
-we_rundir.c|r29a:wpe_run_folder_end|1|terminal-text|the names of the files a program left in its run folder: the program chose them
-we_wind.c|r29a:e_endwork_voice|1|terminal-text|the words of a start-up failure of the end-work registry
-we_contain_face.c|r29a:face_report|1|terminal-text|the helper's report line, which can name a path of the user's profile
-we_contain_face.c|r29a:face_run|1|terminal-text|the helper's report line
-we_contain_face.c|r29a:face_say|1|terminal-text|the name of the program the helper could not start
-WeXterm.c|r29a:WpeXFontGet|3|terminal-text|the font name the user configured
-WeXterm.c|r29a:WpeXInit|1|terminal-text|the display name and the font specification the user configured
+we_main.c|r29a:main|6|keep|the version, the usage with the program's name and the key style the user named on the command line
+we_contain_face.c|r29a:face_run|1|keep|the system's words for why a program could not be started; its name goes through wpe_print_shown_units
+WeXterm.c|r29a:WpeXFontGet|3|keep|the font name the user named for this run
+WeXterm.c|r29a:WpeXInit|1|keep|the display name and the font specification the user named for this run
 WeXterm.c|r29a:WpeXStartGrid|1|keep|numbers: the size of the screen the editor could not get
-WeXterm.c|r29a:x_palette_alloc_black|1|terminal-text|the name of a colour the user configured
-WeXterm.c|r29a:x_palette_parse|2|terminal-text|the name of a colour the user configured
+WeXterm.c|r29a:x_palette_alloc_black|1|keep|the name of a colour the user named for this run
+WeXterm.c|r29a:x_palette_parse|2|keep|the name of a colour the user named for this run
 
 # kept
 we_seen.c|r8:seen_read_link_text|1|keep|reads a link's target text to word a sentence; nothing is made, moved or removed
