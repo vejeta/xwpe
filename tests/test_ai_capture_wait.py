@@ -867,10 +867,11 @@ def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while
         s.key("Z", delay=0.6)
         standin.release()
         assert wait_until(s, lambda: CK_CLOSED in _trace_text(trace), 30, what="the box to close"), _trace_text(trace)[-400:]
-        # Keys were typed while the run worked, so its review waits until the user opens it with Alt-A O.
-        assert wait_until(s, lambda: REVIEW_WAITS in _trace_text(trace), 60, what="the review to wait for the user"), _trace_text(trace)[-400:]
-        open_the_waiting_question(s, tmo=30)
+        # The run changed nothing: the look before its end finds nothing to review, so no question waits for
+        # the user to open it, whatever was typed, and the run is over.
         assert wait_until(s, lambda: REVIEW_EMPTY in _trace_text(trace), 60, what="the run's end and its empty review"), _trace_text(trace)[-400:]
+        assert REVIEW_WAITS not in _trace_text(trace), "a run that changed nothing made its user open an empty review"
+        assert "changeset looked n=0 unknown=0" in _trace_text(trace), "the end of the run did not look first"
         s.key(ALT_WINDOW_1, delay=0.6)             # the review left the focus in Messages: the keys went to t.c, so save that window
         s.save()
         text = s.text()

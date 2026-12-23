@@ -11990,8 +11990,9 @@ static int ai_dial_passes(int is_run);   /* the dial's owner, below */
  * @op: the task whose reply is kept.
  *
  * An Edit and a Complete always review their reply, the end of an agent's or a
- * plan's run may review what it changed, and a turn that names a tool the
- * dial does not pass asks first.  Every other reply goes on at once.  This is
+ * plan's run reviews what it changed when a look at it (no box, no key read)
+ * finds something: a run that changed nothing is over, with no question to
+ * open.  A turn that names a tool the dial does not pass asks first.  Every other reply goes on at once.  This is
  * the comfortable case: the step waits and says so.  A question it does not
  * foresee still opens unarmed (wpe_ai_question_opens), so a wrong guess costs
  * a keystroke and never an approval.
@@ -12004,7 +12005,7 @@ static int ai_step_will_ask(const ai_async_op *op)
  if (op->reply_kind == AI_REPLY_EDIT || op->reply_kind == AI_REPLY_COMPLETE)
   return 1;
  if (op->reply_kind == AI_REPLY_FINISH)
-  return op->checkpointed;        /* the end of a run reviews only what it changed */
+  return op->checkpointed && wpe_ai_changeset_has_rows();
  if (op->reply_kind != AI_REPLY_CONV || !op->acc)
   return 0;
  for (i = 0; i < AI_TOOLS_THAT_ASK; i++)
@@ -12083,7 +12084,7 @@ static void ai_reply_turn(void *data)
   ai_net_key_drop(gen);                 /* the run is gone: nobody has Alt-A O's key */
   return;
  }
- if (ai_step_will_ask(op) && !ai_question_may_open()) {
+ if (!ai_question_may_open() && ai_step_will_ask(op)) {   /* the look at the changes only when it decides */
   ai_net_key_drop(gen);                 /* it waits again: that key was for a question that did not open */
   ai_question_wait(op);
   return;

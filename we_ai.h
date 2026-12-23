@@ -752,6 +752,9 @@ void wpe_ai_host_interrupt(void);
  * questions for the pane's claim and calls the close as that claim's cancel,
  * so the pane's own key handler no longer reads Esc. */
 int  wpe_ai_chat_pane_open(void);
+/* Look at what the run changed, without a box and without reading a key: 1 when
+ * there is something to review (a change, or a place not seen), else 0. */
+int  wpe_ai_changeset_has_rows(void);
 int  wpe_ai_chat_pane_in_front(const struct FNST *top);
 void wpe_ai_chat_pane_close(struct FNST *top);
 /* True while an Edit or a Complete started from `f` is waiting for its reply.

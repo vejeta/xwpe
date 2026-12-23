@@ -11844,6 +11844,30 @@ static void ws_review_rows_settled(ws_change **c, int *n, int *unseen, const cha
  }
 }
 
+/* The last look at the changes found nothing, and the review it stands for has not been read yet. */
+static int ws_looked_empty = 0;
+
+/** wpe_ai_changeset_has_rows - See we_ai.h. */
+int wpe_ai_changeset_has_rows(void)
+{
+ WpeAiWaitScope scope;
+ ws_change *c = NULL;
+ const char **marks = NULL;
+ int n = 0, unseen = 0, facts_incomplete = 0;
+
+ ws_looked_empty = 0;
+ if (!ck_mode)
+  return 0;
+ wpe_ai_wait_scope_enter(&scope, &ws_words_round, WPE_AI_WAIT_SILENT);
+ ws_review_rows_settled(&c, &n, &unseen, &marks, &facts_incomplete);
+ wpe_ai_wait_scope_leave(&scope);
+ free(marks);
+ ws_free_changes(c, n);
+ wpe_ai_trace("changeset looked n=%d unknown=%d", n, unseen);
+ ws_looked_empty = (n == 0 && unseen == 0);
+ return !ws_looked_empty;
+}
+
 /**
  * ws_review_rows_read - Read what the review shows: its rows, the head `c` commits on and the rows' marks.
  * @f: any window of the editor; @c/@n/@unseen/@marks/@facts_incomplete: as ws_review_rows_settled, the marks made
@@ -11851,13 +11875,16 @@ static void ws_review_rows_settled(ws_change **c, int *n, int *unseen, const cha
  *
  * What the user gets: a slow git shows "reading the changes" after a second, and one Esc stops the whole
  * round; the review then says the changes could not be read, as it does when git fails.  The box is gone
- * before the first line of the review is shown.
+ * before the first line of the review is shown.  Right after a look that found nothing no box opens: he
+ * types in his file, and a box would take his letters.
  */
 static void ws_review_rows_read(FENSTER *f, ws_change **c, int *n, int *unseen, const char ***marks, int *facts_incomplete)
 {
  WpeAiWaitScope scope;
+ unsigned level = ws_looked_empty ? WPE_AI_WAIT_SILENT : 0;
 
- wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0);
+ ws_looked_empty = 0;
+ wpe_ai_wait_scope_enter(&scope, &ws_words_round, level);
  ws_review_rows_settled(c, n, unseen, marks, facts_incomplete);
  if (ck_mode == WS_CK_GIT) ws_review_note_where();
  if (*n > 0 && !*marks) *marks = ws_mark_rows(*c, *n, facts_incomplete);
