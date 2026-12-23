@@ -66,4 +66,4 @@ C6 we_ai_ui.c:ai_pane_glyph_cols  keeps: the assistant pane's own tab rule
 C6 we_block.c:e_shift_left_pieces  keeps: counts the leading blanks and tabs of an indent only
 C6 we_edit.c:e_car_a_ind_width  keeps: counts the leading blanks, tabs and braces of an indent only
 C6 we_edit.c:e_del_a_ind_plan  keeps: counts the leading blanks and tabs of an indent only
-C6 we_progn.c:e_mk_beauty_text  moves: the project window's columns
+C6 we_progn.c:e_mk_beauty_pieces  moves: the project window's columns
