@@ -20,7 +20,22 @@ from test_ai_contain_d185 import HOOK_WRITES_ON, QUIT_KEYS, RUN_EDIT, _env, _hoo
 from test_ai_capture_wait import (APPROVED, LOOK_AFTER_WORDS, _command_at_its_read, _index_questions, _launch,
                                   _look_after_held, _release_command, _wait_words)
 from test_child_ends import _open_file
-from test_editor_end_evidence import ASK_S, ESC, _blob, _question
+
+ESC = "\033"
+ASK_S = 15                      # the most the quit's question takes to come, before the scale
+# The words of the question the quit asks about an unsaved file: the box a single file has always had, and the
+# list the end-work owner shows.
+QUESTION_WORDS = ("NOT saved", "Do you want to save", "Save all and quit", "Quit without saving")
+
+
+def _blob(s):
+    """The screen as one text."""
+    return "\n".join(s.display(drain=0))
+
+
+def _question(s, tmo=ASK_S):
+    """True once a question the editor asks before it ends is on the screen."""
+    return wait_until(s, lambda: any(word in _blob(s) for word in QUESTION_WORDS), tmo, what="a question before the end")
 
 pytestmark = [
     requires("enable-ai"),
