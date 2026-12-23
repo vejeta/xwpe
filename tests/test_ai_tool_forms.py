@@ -98,7 +98,9 @@ def server():
 
 
 def _env(tmp_path, srv):
+    # These rows are about reading the text form of a call, so the run asks for it.
     return {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "openai", "XWPE_AI_ENDPOINT": srv.url,
+            "XWPE_AI_TOOL_FORM": "text",
             "XWPE_AI_MODEL": MODEL, "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
 
 
