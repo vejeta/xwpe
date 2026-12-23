@@ -10,7 +10,7 @@ import pytest
 import wpe_driver
 from build_config import requires
 from host_tools import stub_host
-from test_ai_contain_taint import OPEN_NETWORK, REAL_BIN
+from test_ai_contain_taint import OPEN_NETWORK, REAL_BIN, answer_questions
 from test_ai_host_dial_and_interrupt import _perm_env
 from wpe_driver import ALT, WpeSession, wait_screen
 
@@ -53,7 +53,7 @@ CASES = {
 }
 
 
-def _engine_run(tmp_path, monkeypatch, steps, report, where):
+def _engine_run(tmp_path, monkeypatch, steps, report, where, questions):
     """One hosted turn with the stand-in `claude`; every question is answered y.  Returns (the questions, the
     answers the engine got)."""
     ws, home, bind = tmp_path / "ws", tmp_path / "home", tmp_path / "bin"
@@ -66,26 +66,17 @@ def _engine_run(tmp_path, monkeypatch, steps, report, where):
     trace = tmp_path / "h.trace"
     env = _perm_env(tmp_path, "x", trace, policy="auto")
     del env["XWPE_AI_HOST_CMD"]
-    env.update({"HOME": str(home), "PATH": "%s:/usr/local/bin:/usr/bin:/bin" % bind, "XWPE_TEST_SEAMS": "1"})
+    env.update({"HOME": str(home), "PATH": "%s:/usr/local/bin:/usr/bin:/bin" % bind})
     if where == "none":
         env["XWPE_AI_CONTAIN_FORCE"] = "none"
     else:
         stub = tmp_path / "stub"
         stub.mkdir()
         monkeypatch.setattr(wpe_driver, "WPE_BIN", stub_host(stub, REAL_BIN).editor)
-    asked, keys = 0, ["y", "Y", "y", "Y"]
     with WpeSession(str(ws), "int main(void){return 0;}\n", filename="t.c", env_extra=env) as s:
-        s._drain(0.8)
-        s.key(ALT.AI); s.key("g"); s._drain(0.8)
+        s.key(ALT.AI); s.key("g")
         s.key("read it"); s.key("\r", delay=0.8)
-        for _ in range(80):
-            s._drain(0.4)
-            t = trace.read_text() if trace.exists() else ""
-            if t.count("taint asks") > asked:
-                asked += 1
-                s.key(keys.pop(0), delay=1.2)
-            elif "ENGINE DONE" in "\n".join(s.display()):
-                break
+        answer_questions(s, trace, questions)
         assert wait_screen(s, "ENGINE DONE", tmo=20), "the engine never finished:\n" + "\n".join(s.display())
     answers = (ws / "answers.txt").read_text().replace(" ", "") if (ws / "answers.txt").exists() else ""
     return [l for l in trace.read_text().splitlines() if "taint asks" in l], answers
@@ -97,7 +88,7 @@ def _engine_run(tmp_path, monkeypatch, steps, report, where):
 @pytest.mark.parametrize("name", list(CASES))
 def test_the_engines_bash_is_asked_once_after_a_read(tmp_path, monkeypatch, name, report):
     steps, questions, allowed = CASES[name]
-    asked, answers = _engine_run(tmp_path, monkeypatch, steps, report, "stub")
+    asked, answers = _engine_run(tmp_path, monkeypatch, steps, report, "stub", questions)
     assert len(asked) == questions, "%s: %d question(s), wanted %d:\n%s" % (name, len(asked), questions, asked)
     assert answers.count('"behavior":"allow"') == allowed, answers
 
@@ -105,7 +96,7 @@ def test_the_engines_bash_is_asked_once_after_a_read(tmp_path, monkeypatch, name
 # @scenario SC-ai-sandbox-taint-33
 @pytest.mark.parametrize("report", [False, True], ids=["asked only", "reported first"])
 def test_with_no_sandbox_the_engines_bash_asks_after_a_read(tmp_path, monkeypatch, report):
-    asked, answers = _engine_run(tmp_path, monkeypatch, [READ, LS], report, "none")
+    asked, answers = _engine_run(tmp_path, monkeypatch, [READ, LS], report, "none", 1)
     assert len(asked) == 1 and answers.count('"behavior":"allow"') == 2, (asked, answers)
 
 
@@ -163,21 +154,13 @@ def _order_run(tmp_path, name):
     mock.write_text(ORDER_ENGINE.replace("STEPS", ORDERS[name][0]))
     trace = tmp_path / "h.trace"
     env = _perm_env(tmp_path, mock, trace, policy="auto")
-    env.update({"XWPE_AI_CONTAIN_FORCE": "none", "XWPE_TEST_SEAMS": "1"})
-    asked, keys = 0, ["y", "Y"] * 3
+    env["XWPE_AI_CONTAIN_FORCE"] = "none"
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n", filename="t.c", env_extra=env) as s:
-        s._drain(0.5)
-        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key(ALT.AI); s.key("g")
         s.key("go"); s.key("\r", delay=0.8)
-        for _ in range(60):
-            s._drain(0.4)
-            t = trace.read_text() if trace.exists() else ""
-            if t.count("taint asks") > asked:
-                asked += 1
-                s.key(keys.pop(0), delay=1.2)
-            elif "ENGINE DONE" in "\n".join(s.display()):
-                break
+        answer_questions(s, trace, ORDERS[name][1])
         assert wait_screen(s, "ENGINE DONE", tmo=20), "the engine never finished:\n" + "\n".join(s.display())
+    asked = trace.read_text().count("taint asks")
     assert asked == ORDERS[name][1], "%s: %d question(s), wanted %d" % (name, asked, ORDERS[name][1])
 
 

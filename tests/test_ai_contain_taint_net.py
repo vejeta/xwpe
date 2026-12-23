@@ -78,7 +78,7 @@ def test_a_chat_that_read_is_still_read_when_the_agent_goes_on_with_its_turns(tm
             s.key("\x1b", delay=0.6)
             s.key(ALT.AI); s.key("g"); s._drain(0.5)
             s.key("now search"); s.key("\r", delay=1.0)
-            assert wait_trace(s, trace, "taint asks", 30), \
+            assert wait_trace(s, trace, "after file notes.txt", 30), \
                 "the agent run that carries the chat's turns was not asked:\n" + "\n".join(s.display())
             s.key("n", delay=1.0)
             assert wait_screen(s, ANSWER, tmo=30)

@@ -7652,8 +7652,11 @@ const char *wpe_contain_not_shown(void)
  */
 static int contain_word_path(const WpeContainView *v, const char *word, char *out, size_t n, char *shown, size_t ns)
 {
- const char *home = v->home[0] ? v->home : getenv("HOME");
+ char user_home[WPE_PATH_SIZE];
+ const char *home = v->home;
  const char *rest = NULL;
+
+ if (!home[0] && wpe_user_home(user_home, sizeof user_home) == 0) home = user_home;
 
  if (!strncmp(word, "~/", 2)) rest = word + 1;
  else if (!strncmp(word, "$HOME/", 6)) rest = word + 5;
@@ -10976,9 +10979,9 @@ int wpe_contain_net_open(const WpeContainProfile *p)
  wpe_contain_system(&sys);
  if (contain_in_namespaces(p, &sys))
   return contain_network_in_force(p, &sys, &d) == WPE_CONTAIN_NET_OPEN;
- if (contain_in_landlock(p, &sys))           /* the lock alone holds a profile that asks for no network */
-  return p->net == WPE_CONTAIN_NET_OPEN;
- return 1;                                   /* nothing holds the network (forced none, off, macOS, a BSD): it is the machine's */
+ /* The lock alone, or nothing at all (forced none, off, macOS, a BSD): no network of the sandbox's making, so it is
+    the machine's, and a command asks after a read as it does where nothing holds the network. */
+ return 1;
 }
 
 /** wpe_contain_net_can_close - See we_contain.h. */

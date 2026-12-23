@@ -4,10 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <fcntl.h>
-#include <unistd.h>
-#include <sys/stat.h>
+#include <errno.h>
 #include "we_fmt.h"
+#include "we_path.h"
+#include "we_places.h"
+#include "we_read.h"
 #include "we_ai_taint.h"
 
 /* A command's y holds while the files its own line names are what they were: each is kept with a hash of its
@@ -15,7 +16,7 @@
 #define TAINT_MESSAGES_MAX 16
 #define TAINT_FILES_MAX 32
 #define TAINT_TYPED_FILES_MAX 64
-#define TAINT_PATH_MAX 256
+#define TAINT_PATH_MAX WPE_NAME_MAX               /* a word of a command line, and a name as written in it */
 #define TAINT_WORDS_MAX 96
 #define TAINT_HASH_MAX_BYTES (4L * 1024 * 1024)
 #define TAINT_FNV_BASIS 14695981039346656037ULL
@@ -122,31 +123,31 @@ void wpe_ai_taint_use(WpeAiTaint *t)
  taint_cur = t ? t : &taint_none;
 }
 
+/* The one file the last line named that exists and could not be read ("" when none): the sentence says so. */
+static char taint_unreadable[TAINT_PATH_MAX];
+
 /**
  * taint_file_hash - Is @path a plain file, and what does it hold?
- * @hash: receives a hash of its content (and its size past the first TAINT_HASH_MAX_BYTES).
- * Return: 1 for a plain file that could be read, else 0.
+ * @hash: receives a hash of its content (the first TAINT_HASH_MAX_BYTES of it) and its size.
+ * Return: 1 for a plain file that was read, 0 when there is none (nothing there, a folder, a device), -1 when there
+ * is one and it could not be read.
+ *
+ * The file is read through the owner of reads by a name the editor did not choose: a link at the name is followed,
+ * as the shell follows it, and nothing that is not a plain file is opened.
  */
 static int taint_file_hash(const char *path, unsigned long long *hash)
 {
- struct stat st;
- unsigned char buf[4096];
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT("command file", TAINT_HASH_MAX_BYTES);
+ WpeReadOutcome o;
  unsigned long long h = TAINT_FNV_BASIS;
- long total = 0;
- ssize_t got;
- int fd;
+ FILE *fp = wpe_read_stream_open(path, &ask, &o);
+ int c;
 
- if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
- fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
- if (fd < 0) return 0;
- while (total < TAINT_HASH_MAX_BYTES && (got = read(fd, buf, sizeof buf)) > 0) {
-  ssize_t i;
-
-  for (i = 0; i < got; i++) h = (h ^ buf[i]) * TAINT_FNV_PRIME;
-  total += (long)got;
- }
- close(fd);
- *hash = h ^ (unsigned long long)st.st_size;
+ if (!fp)
+  return o.why == WPE_READ_REFUSED_BY_SYSTEM && o.err != ENOENT && o.err != ENOTDIR ? -1 : 0;
+ while ((c = fgetc(fp)) != EOF) h = (h ^ (unsigned)c) * TAINT_FNV_PRIME;
+ (void)fclose(fp);
+ *hash = h ^ (unsigned long long)o.size;
  return 1;
 }
 
@@ -192,10 +193,10 @@ static int taint_read_word(const char **pp, char *buf, TaintLine *line)
 /** taint_join_dir - @dir and @rel as one path, @rel written from where the command is (a ~/ is the home). */
 static int taint_join_dir(const char *dir, const char *rel, char *out, size_t n)
 {
- const char *home = getenv("HOME");
+ char home[WPE_PATH_SIZE];
 
  if (rel[0] == '~' && (rel[1] == '/' || rel[1] == '\0')) {
-  if (!home || !*home) return 0;
+  if (wpe_user_home(home, sizeof home) != 0) return 0;
   return wpe_fmt_whole(out, n, "%s%s", home, rel + 1) == WPE_FMT_OK;
  }
  if (rel[0] == '/' || !dir[0]) return wpe_fmt_whole(out, n, "%s", rel) == WPE_FMT_OK;
@@ -373,6 +374,7 @@ static int taint_named_files(const char *text, TaintFile *out, int max, int *mor
  int n = 0, i, j;
 
  *more = 0;
+ memset(taint_unreadable, 0, sizeof taint_unreadable);
  if (!line) {
   *more = 1;
   return 0;
@@ -383,10 +385,17 @@ static int taint_named_files(const char *text, TaintFile *out, int max, int *mor
   const TaintWord *w = &line->w[i];
   char path[TAINT_PATH_MAX];
   unsigned long long hash;
-  int seen = 0;
+  int seen = 0, got;
 
   if (w->output || !w->text[0] || w->text[0] == '-' || w->dir_unknown) continue;
-  if (!taint_join_dir(w->dir, w->text, path, sizeof path) || !taint_file_hash(path, &hash)) continue;
+  if (!taint_join_dir(w->dir, w->text, path, sizeof path)) continue;
+  got = taint_file_hash(path, &hash);
+  if (got < 0) {                                     /* there, and not readable: it cannot be held to what it holds */
+   (void)WPE_FMT_SHOWN(taint_unreadable, "%s", w->text);
+   *more = 1;
+   continue;
+  }
+  if (!got) continue;
   for (j = 0; j < n; j++)
    if (!strcmp(out[j].abs, path)) seen = 1;
   if (seen) continue;
@@ -683,7 +692,10 @@ static int taint_files_still(const char *command, const TaintFile *kept, int nke
  int more, n = taint_named_files(command, now, TAINT_FILES_MAX, &more), i, j;
 
  if (more) {                                 /* a line that names more files than can be kept cannot be held to them */
-  (void)WPE_FMT_SHOWN(taint_cur->changed_file, "%s", TAINT_MORE_FILES_NAME);
+  if (taint_unreadable[0])                   /* it says which: a file there that this user cannot read */
+   (void)WPE_FMT_SHOWN(taint_cur->changed_file, "%s (cannot be read)", taint_unreadable);
+  else
+   (void)WPE_FMT_SHOWN(taint_cur->changed_file, "%s", TAINT_MORE_FILES_NAME);
   return 0;
  }
  for (i = 0; i < n; i++) {                   /* named now: it was there, as it is? */

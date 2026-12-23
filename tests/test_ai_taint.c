@@ -175,7 +175,7 @@ static void a_download_of_an_address_he_typed_is_typed_and_nothing_that_sends_is
  /* A line that is not read whole is not a plain download: a word too long to keep, more words than the table
     holds, a line break (the second line is another command), and a program that is only called curl or wget. */
  {
-  char line[2048], filler[400];
+  char line[2048], filler[600];
   int i;
 
   memset(filler, 'x', sizeof filler - 1);
@@ -281,6 +281,16 @@ static void a_named_file_is_read_as_the_shell_joins_it(void)
  CHECK(changed_by("sh s'.'sh", "s.sh", "s.sh"));                         /* quotes joined as the shell joins them */
  write_file("s.sh", "echo plain\n");
  CHECK(changed_by("sh -c 'sh s.sh'", "s.sh", "s.sh"));                   /* the line a shell is given is read too */
+ write_file("s.sh", "echo plain\n");
+ CHECK(symlink("s.sh", "link.sh") == 0);
+ CHECK(changed_by("sh link.sh", "s.sh", "link.sh"));                     /* a link is followed, as the shell follows it */
+ write_file("locked.sh", "echo locked\n");
+ CHECK(chmod("locked.sh", 0) == 0);
+ if (geteuid() != 0) {                                                   /* a file there that cannot be read says so */
+  wpe_ai_taint_command_allow("sh locked.sh");
+  CHECK(!wpe_ai_taint_command_allowed("sh locked.sh"));
+  CHECK(wpe_ai_taint_changed_file() && strstr(wpe_ai_taint_changed_file(), "locked.sh (cannot be read)"));
+ }
  write_file("s.sh", "echo plain\n");
  CHECK(changed_by("bash -lc 'sh s.sh'", "s.sh", "s.sh"));                /* also as a bundle of options that ends in c */
  write_file("s.sh", "echo plain\n");

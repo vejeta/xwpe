@@ -173,6 +173,16 @@ COMMAND_TRACE = "taint asks command after file notes.txt"
 QUESTION_SETTLED = ("question settled", "box approve settled")   # the pane's question, the box's: a key after it is read
 
 
+def answer_questions(s, trace, expected):
+    """Answer yes to each of the @expected questions of the hosted engine, once it is open and takes keys (y, then Y:
+    the same key twice within a second is a held key).  A question that does not come fails here; one more than
+    expected leaves the engine waiting, and fails the row's next wait."""
+    for n in range(1, expected + 1):
+        assert wpe_driver.wait_trace(s, trace, " after ", 30, count=n), "question %d was not put" % n   # "... asks H after file F"
+        assert question_settled(s, trace, n), "question %d did not open" % n
+        s.key("yY"[(n - 1) % 2], delay=1.0)
+
+
 def question_settled(s, trace, n, tmo=30):
     """True once the n-th question (in the pane or in the box) is open and takes keys: a key sent before is dropped."""
     def count():
