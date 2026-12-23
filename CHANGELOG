@@ -445,8 +445,9 @@ Bugs fixed in 1.6.x:
   or a Beautify move it with the character it stands on; it used to stay on
   its row number and so stood on another line. Ctrl-U and Ctrl-R give it back
   to its character, also after its own line was deleted, and when the text
-  under it is deleted it stands where the text was. Rows:
-  tests/test_editing_commands.py.
+  under it is deleted it stands where the text was. A marker you set again
+  after the change is not moved by them. Rows: tests/test_editing_commands.py,
+  tests/test_markers_undo.py.
 * A line longer than Max. Columns is several rows, and the numbers that name a
   line now count the lines of the file: Go to Line, the line in the window's
   frame, the jump to a compiler error, the mark of a debugger's stop, the

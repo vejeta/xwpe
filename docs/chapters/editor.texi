@@ -662,8 +662,10 @@ its text: lines put in or taken out above it, a line split or joined, text
 typed before it in its row, a paste and the changes of Beautify or of the
 assistant move it with the character it stands on, and @kbd{Ctrl-U} and
 @kbd{Ctrl-R} give it back to that character, also after its own line was
-deleted and brought back.  When the text under a marker is deleted it stands
-where that text was.  A marker that was never set stays unset.  A marker's
+deleted and brought back.  They do so only while the marker still stands
+where the change left it: a marker you set again since stays where you set
+it.  When the text under a marker is deleted it stands where that text was.
+A marker that was never set stays unset.  A marker's
 highlight covers the whole character under it.  (Documented since v1.4, as
 1--9; until this release a marker kept its row number instead of following
 its text.)
