@@ -219,6 +219,16 @@ xwpe_say_timerfd=$xwpe_cv_timerfd
 AS_IF([test "x$xwpe_cv_timerfd" != xyes],
   [xwpe_say_timerfd="no (the Wayland backend is not built)"])
 
+# Watching folders for changes: the hold of a start that lays a private layer over a folder.
+AC_CACHE_CHECK([for inotify], [xwpe_cv_inotify],
+  [AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <sys/inotify.h>]],
+     [[return inotify_init1(IN_CLOEXEC | IN_NONBLOCK);]])],
+    [xwpe_cv_inotify=yes], [xwpe_cv_inotify=no])])
+WPE_FACT([INOTIFY], [test "x$xwpe_cv_inotify" = xyes], [the system has inotify])
+xwpe_say_inotify=$xwpe_cv_inotify
+AS_IF([test "x$xwpe_cv_inotify" != xyes],
+  [xwpe_say_inotify="no (a start with a private layer over a folder is refused: its folders cannot be watched)"])
+
 # A memory file with no name in the file system: the Wayland shm pool.
 AC_CACHE_CHECK([for memfd_create], [xwpe_cv_memfd_create],
   [AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <sys/mman.h>]],
@@ -1185,6 +1195,7 @@ AC_MSG_RESULT([
       close_range:       $xwpe_say_close_range
       closefrom:         $xwpe_say_closefrom
       timerfd:           $xwpe_say_timerfd
+      inotify:           $xwpe_say_inotify
       linux console:     $xwpe_say_console
       netlink routes:    $xwpe_say_netlink_routes
       process start:     $xwpe_say_process_start

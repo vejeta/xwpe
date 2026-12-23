@@ -43,6 +43,9 @@
 #  include <seccomp.h>
 # endif
 #endif
+#if WPE_HAS_INOTIFY
+# include <sys/inotify.h>     /* the hold of a start watches the folders on the way to a lower folder */
+#endif
 #if WPE_HAS_TIMERFD
 # include <sys/timerfd.h>
 #endif

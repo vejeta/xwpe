@@ -228,6 +228,15 @@ int  wpe_test_hold_on_fifo(const char *path, int wake_fd, int (*end_requested)(v
     value, never reads as hung up.  -1 when the fifo cannot be opened. */
 int  wpe_test_hold_open(const char *path, int *keeper);
 
+/** The test seams of a held start (test runs only), each read from the test's own environment:
+    the gate ("WORD:FIFO": the first held start whose command line has the word decides at READY only once
+    a test has written to the fifo), the bound of the gated start in milliseconds, and (any value) a start
+    that does not hear its helper say READY, so a row reaches the bound with no helper to wedge. */
+typedef enum { WPE_TEST_HOLD_GATE, WPE_TEST_HOLD_BOUND_MS, WPE_TEST_HOLD_DEAF } WpeTestHoldSeam;
+
+/** The value of a held start's seam, or NULL when the guard is off or the seam is not named. */
+const char *wpe_test_hold_seam(WpeTestHoldSeam which);
+
 /** The lines a trace should carry for this run: the n-th line (from 0), or
     NULL after the last.  With the guard off they name each seam variable
     that was present and ignored; with it on they say the fault and the

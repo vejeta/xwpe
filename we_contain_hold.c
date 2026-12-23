@@ -17,11 +17,12 @@
 #include "we_fmt.h"
 #include "we_path.h"
 #include "we_pin.h"
+#include "we_platform.h"
+#include "we_seen.h"
 #include "we_testseam.h"
 
-#if defined(__linux__) && WPE_PIN_AVAILABLE
+#if WPE_HAS_INOTIFY && WPE_PIN_AVAILABLE
 #define HOLD_AVAILABLE 1
-#include <sys/inotify.h>
 #else
 #define HOLD_AVAILABLE 0
 #endif
@@ -49,11 +50,9 @@ typedef struct {
  int  lower;
 } HoldWatch;
 
-/* The identity of one folder of the way as it was pinned, to compare when events were lost. */
-typedef struct {
- dev_t dev;
- ino_t ino;
-} HoldIdent;
+/* The identity of one folder of the way as it was pinned, to compare when events were lost (the owner of
+   what a look found is we_seen.c). */
+typedef WpeSeenIdent HoldIdent;
 
 typedef struct {
  int         active;
@@ -208,14 +207,13 @@ static int hold_add_watch(HoldState *h, int fd, uint32_t mask, const char *next,
 /** hold_note_ident - Keep the identity of the folder behind @fd as the next one of the way.  Return: 0 or -1. */
 static int hold_note_ident(HoldState *h, int fd)
 {
- struct stat st;
+ WpeSeen seen;
 
- if (h->nident >= HOLD_WATCH_MAX || fstat(fd, &st) != 0) {
+ if (h->nident >= HOLD_WATCH_MAX || wpe_seen_look_fd(fd, &seen) != 0) {
   hold_last_errno = ENOSPC;
   return -1;
  }
- h->ident[h->nident].dev = st.st_dev;
- h->ident[h->nident].ino = st.st_ino;
+ wpe_seen_ident_of_seen(&seen, &h->ident[h->nident]);
  h->nident++;
  return 0;
 }
@@ -396,7 +394,8 @@ static int hold_ident_changed(const HoldState *h)
 
   for (;;) {
    const char *slash;
-   struct stat st;
+   WpeSeen seen;
+   WpeSeenIdent now;
    size_t len;
    int fd, ok, last;
 
@@ -406,8 +405,11 @@ static int hold_ident_changed(const HoldState *h)
    len = slash ? (size_t)(slash - at) : strlen(at);
    last = (len == 0);
    fd = wpe_pin_open(prefix[0] ? prefix : "/");
-   ok = fd >= 0 && fstat(fd, &st) == 0 && k < h->nident && h->ident[k].dev == st.st_dev &&
-        h->ident[k].ino == st.st_ino;
+   ok = fd >= 0 && wpe_seen_look_fd(fd, &seen) == 0 && k < h->nident;
+   if (ok) {
+    wpe_seen_ident_of_seen(&seen, &now);
+    ok = wpe_seen_ident_same(&h->ident[k], &now);
+   }
    if (fd >= 0)
     close(fd);
    if (!ok)

@@ -27,16 +27,6 @@ struct WpeStartPlan;
 #define WPE_CHILD_NO_FD          (-1)
 #define WPE_CHILD_END_GRACE_MS   2000    /* after the polite signal, before SIGKILL */
 #define WPE_CHILD_END_KILL_MS    1000    /* after SIGKILL, before "did not end" */
-/* Test seam (test runs only): "WORD:FIFO".  The first held start whose command line has the word
-   WORD, made while the fifo exists, decides at READY only once a test has written to it, so a row
-   keeps a start held as long as it likes with no clock, and the rest of the editor is what it is
-   under a held start. */
-#define WPE_CHILD_ENV_HOLD_GATE  "XWPE_TEST_HOLD_GATE"
-/* Test seams (test runs only), for the gated start only: the bound of a held start in milliseconds,
-   and (any value) a start that does not hear its helper say READY, so a row reaches the bound with no
-   helper to wedge. */
-#define WPE_CHILD_ENV_HOLD_BOUND_MS "XWPE_TEST_HOLD_BOUND_MS"
-#define WPE_CHILD_ENV_HOLD_DEAF     "XWPE_TEST_HOLD_DEAF"
 #define WPE_CHILD_NO_SIGNAL      0      /* wpe_child_end: the caller already said "quit" on the pipe */
 #define WPE_CHILD_NAMED_POLL_MS  100     /* wpe_child_end_named: how often a named process is looked at */
 #define WPE_CHILD_INIT_PID       1       /* wpe_child_end_named: init, and every lower number, is never ended */
@@ -309,8 +299,9 @@ typedef struct {
  void *hold_handle;              /* what @hold is given; NULL once it was asked */
  int hold_watched;               /* the channel is on the loop for the helper's READY */
  int hold_timer;                 /* the deadline of that wait (WPE_TIMER_NONE: none) */
- int hold_gate_on;               /* a test's gate holds the decision (WPE_CHILD_ENV_HOLD_GATE) until it is opened */
+ int hold_gate_on;               /* a test's gate holds the decision (the test seam WPE_TEST_HOLD_GATE) until it is opened */
  int hold_gate_fd;               /* its descriptor, while hold_gate_on */
+ int hold_gate_keeper;           /* the writing end the editor keeps, so the gate never reads as hung up */
  int hold_ready;                 /* the helper said READY and the decision waits for the gate */
  int helper_stream;              /* err_fd is the owner's, not the caller's: the sandbox's
                                     own words, read at the child's end into the trace and

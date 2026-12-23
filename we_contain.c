@@ -3924,17 +3924,10 @@ static void *contain_async_data;
 static void contain_probe_hold(void)
 {
  char path[WPE_PATH_SIZE];
- char byte;
- int fd;
 
  if (!wpe_test_seams_on() || !contain_force_word(WPE_CONTAIN_FORCE_PROBE_HOLD, path, sizeof path))
   return;
- fd = open(path, O_RDONLY);
- if (fd < 0)
-  return;
- if (read(fd, &byte, 1) < 0)
-  byte = 0;
- close(fd);
+ (void)wpe_test_hold_on_fifo(path, -1, NULL);
 }
 
 /** contain_async_close - Let the pipe of the finished probe go and forget the process. */

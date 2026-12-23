@@ -24004,13 +24004,13 @@ static char g_host_end_fallback[HOST_END_FALLBACK_MAX];  /* what is said when th
  */
 static void host_end_status(const char *why, char *out, size_t n)
 {
- const char *open = strchr(why, '('), *close = open ? strchr(open, ')') : NULL;
+ const char *begin = strchr(why, '('), *end = begin ? strchr(begin, ')') : NULL;
 
- if (!open || !close || (size_t)(close - open) >= n) {
+ if (!begin || !end || (size_t)(end - begin) >= n) {
   (void)wpe_fmt_shown(out, n, "%s", "");
   return;
  }
- (void)wpe_fmt_shown(out, n, "%.*s", (int)(close - open - 1), open + 1);
+ (void)wpe_fmt_shown(out, n, "%.*s", (int)(end - begin - 1), begin + 1);
 }
 
 /**

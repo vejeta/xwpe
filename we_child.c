@@ -18,9 +18,6 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
-#ifdef __linux__
-#include <sys/prctl.h>
-#endif
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -46,6 +43,7 @@
 #include "we_fmt.h"
 #include "we_utf8.h"
 #include "we_fdloop.h"
+#include "we_seen.h"
 #include "we_testseam.h"
 
 extern char **environ;           /* a contained child's environment replaces it */
@@ -773,6 +771,17 @@ static void wpe_child_hold_order(WpeChild *c, unsigned char order)
  while (n < 0 && errno == EINTR);
 }
 
+/** wpe_child_hold_gate_close - Let go of a test's gate: off the loop, both ends closed. */
+static void wpe_child_hold_gate_close(WpeChild *c)
+{
+ wpe_fd_del(c->hold_gate_fd);
+ close(c->hold_gate_fd);
+ if (c->hold_gate_keeper >= 0)
+  close(c->hold_gate_keeper);
+ c->hold_gate_keeper = -1;
+ c->hold_gate_on = 0;
+}
+
 /**
  * wpe_child_hold_unwatch - Take a held start's channel and deadline off the loop.
  * @c: the child.
@@ -780,11 +789,7 @@ static void wpe_child_hold_order(WpeChild *c, unsigned char order)
 static void wpe_child_hold_unwatch(WpeChild *c)
 {
  if (c->hold_gate_on)
- {
-  wpe_fd_del(c->hold_gate_fd);
-  close(c->hold_gate_fd);
-  c->hold_gate_on = 0;
- }
+  wpe_child_hold_gate_close(c);
  if (c->hold_timer != WPE_TIMER_NONE)
  {
   wpe_timer_del(c->hold_timer);
@@ -928,7 +933,7 @@ static void wpe_child_hold_on_fd(int fd, void *data)
 /** wpe_child_hold_deaf - The test seam that has the gated start never hear READY (so only its bound ends it). */
 static int wpe_child_hold_deaf(void)
 {
- return wpe_test_seams_on() && getenv(WPE_CHILD_ENV_HOLD_DEAF) != NULL;
+ return wpe_test_hold_seam(WPE_TEST_HOLD_DEAF) != NULL;
 }
 
 /**
@@ -938,7 +943,7 @@ static int wpe_child_hold_deaf(void)
  */
 static long wpe_child_hold_bound_ms(const WpeChild *c)
 {
- const char *text = wpe_test_seams_on() && c->hold_gate_on ? getenv(WPE_CHILD_ENV_HOLD_BOUND_MS) : NULL;
+ const char *text = c->hold_gate_on ? wpe_test_hold_seam(WPE_TEST_HOLD_BOUND_MS) : NULL;
  char *end = NULL;
  long ms = text ? strtol(text, &end, 10) : 0;
 
@@ -962,9 +967,7 @@ static void wpe_child_hold_on_gate(int fd, void *data)
  while (n < 0 && errno == EINTR);
  if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
   return;
- wpe_fd_del(c->hold_gate_fd);
- close(c->hold_gate_fd);
- c->hold_gate_on = 0;
+ wpe_child_hold_gate_close(c);
  if (c->hold_ready)
   wpe_child_hold_decide(c, 1);
 }
@@ -975,13 +978,14 @@ static void wpe_child_hold_on_gate(int fd, void *data)
  */
 static void wpe_child_hold_gate(WpeChild *c, char *const *argv)
 {
- static ino_t gate_inode;
- const char *seam = wpe_test_seams_on() ? getenv(WPE_CHILD_ENV_HOLD_GATE) : NULL;
+ static WpeSeenIdent gate_ident;
+ const char *seam = wpe_test_hold_seam(WPE_TEST_HOLD_GATE);
  const char *path = seam ? strchr(seam, ':') : NULL;
  char word[WPE_CHILD_GATE_WORD_MAX];
- struct stat st;
+ WpeSeen seen;
+ WpeSeenIdent ident;
  size_t word_len, i;
- int fd, named = 0;
+ int fd, keeper, named = 0;
 
  c->hold_ready = 0;
  if (!path || !argv || (size_t)(path - seam) >= sizeof word)
@@ -993,20 +997,33 @@ static void wpe_child_hold_gate(WpeChild *c, char *const *argv)
  for (i = 0; argv[i]; i++)
   if (strstr(argv[i], word))
    named = 1;
- if (!named || stat(path, &st) != 0 || !S_ISFIFO(st.st_mode))
+ if (!named)
   return;
- if (gate_inode == st.st_ino)
-  return;                              /* a gate holds one start: the first one with the word that finds the fifo */
- gate_inode = st.st_ino;
- fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+ fd = wpe_test_hold_open(path, &keeper);
  if (fd < 0)
   return;
+ (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+ if (keeper >= 0)
+  (void)fcntl(keeper, F_SETFD, FD_CLOEXEC);
+ wpe_seen_look_fd(fd, &seen);
+ wpe_seen_ident_of_seen(&seen, &ident);
+ if (wpe_seen_kind(&seen) != S_IFIFO || wpe_seen_ident_same(&gate_ident, &ident))
+ {                                     /* a gate holds one start: the first one with the word that finds the fifo */
+  close(fd);
+  if (keeper >= 0)
+   close(keeper);
+  return;
+ }
+ gate_ident = ident;
  if (wpe_fd_add(fd, POLLIN, wpe_child_hold_on_gate, c) < 0)
  {
   close(fd);
+  if (keeper >= 0)
+   close(keeper);
   return;
  }
  c->hold_gate_fd = fd;
+ c->hold_gate_keeper = keeper;
  c->hold_gate_on = 1;
  wpe_child_trace_note("child hold gate shut: a test decides when the start goes");
 }
@@ -5789,9 +5806,7 @@ int wpe_child_job_start(void (*work)(void *out, void *data), void *data, size_t 
 
   close(fds[0]);
   wpe_child_say_hook = NULL;
-#ifdef __linux__
-  prctl(PR_SET_PDEATHSIG, SIGKILL);
-#endif
+  (void)wpe_platform_die_with_parent(SIGKILL);
   if (!out)
    _exit(1);
   work(out, data);

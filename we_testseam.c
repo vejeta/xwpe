@@ -479,6 +479,15 @@ int wpe_test_seams_begin_from(const char *program, const char *guard,
  return 0;
 }
 
+/* The variables of the held start's test seams, by WpeTestHoldSeam, and what each held when the run began. */
+#define SEAM_HOLD_COUNT 3
+#define SEAM_HOLD_TEXT_MAX 4096
+static const char *const seam_hold_vars[SEAM_HOLD_COUNT] = {
+ "XWPE_TEST_HOLD_GATE", "XWPE_TEST_HOLD_BOUND_MS", "XWPE_TEST_HOLD_DEAF"
+};
+static char seam_hold_text[SEAM_HOLD_COUNT][SEAM_HOLD_TEXT_MAX];
+static int seam_hold_named[SEAM_HOLD_COUNT];
+
 /**
  * wpe_test_seams_begin - Read the test variables once, at the start of a run.
  * @program: the editor's name (argv[0]).
@@ -490,8 +499,27 @@ int wpe_test_seams_begin_from(const char *program, const char *guard,
  */
 int wpe_test_seams_begin(const char *program)
 {
- return wpe_test_seams_begin_from(program, getenv(SEAM_GUARD_VAR),
-                                  getenv(SEAM_FAULT_VAR), getenv(SEAM_CRASH_VAR));
+ int rc = wpe_test_seams_begin_from(program, getenv(SEAM_GUARD_VAR),
+                                    getenv(SEAM_FAULT_VAR), getenv(SEAM_CRASH_VAR));
+ int i;
+
+ for (i = 0; i < SEAM_HOLD_COUNT; i++) {          /* the held start's seams, kept as they were when the run began */
+  const char *value = seam_guard_on ? getenv(seam_hold_vars[i]) : NULL;
+
+  seam_hold_named[i] = value != NULL;
+  seam_hold_text[i][0] = '\0';
+  if (value)
+   snprintf(seam_hold_text[i], SEAM_HOLD_TEXT_MAX, "%s", value);
+ }
+ return rc;
+}
+
+/** wpe_test_hold_seam - See we_testseam.h. */
+const char *wpe_test_hold_seam(WpeTestHoldSeam which)
+{
+ if ((int)which < 0 || (int)which >= SEAM_HOLD_COUNT || !seam_hold_named[which])
+  return NULL;
+ return seam_hold_text[which];
 }
 
 /** wpe_test_seams_on - 1 when this run is a test run. */
