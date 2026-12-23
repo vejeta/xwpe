@@ -552,7 +552,7 @@ scan() {
     }
     # rule 20 for one name of an errno: is it allowed in this function?
     function allowed20(id) {
-      if (file == "we_write.c") return((fn == "write_mode_refusal" && id == "EFTYPE") || (fn == "write_open_failure" && id == "ELOOP"))
+      if (file == "we_write.c") return((fn == "write_mode_refusal" && id == "EFTYPE") || (fn == "write_open_failure" && id == "ELOOP") || (fn == "write_rename_noreplace" && (id == "EOPNOTSUPP" || id == "ENOTSUP" || id == "EMLINK")))
       if (id == "ELOOP") return(fn == "fileop_job_dst_is_folder" || fn == "fileop_root_dst_follow" || fn == "fileop_walk")
       if (id == "EOPNOTSUPP" || id == "ENOTSUP" || id == "EMLINK") return(fn == "fileop_rename_noreplace_at")
       return(0)
