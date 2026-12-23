@@ -39,6 +39,10 @@ Bugs fixed in 1.6.x:
   behind itself on the line it ended in, took one letter too many with it and
   the saved file lost a letter's place ("next line here" came back as "next
   ine here").  The block is now taken back whole.
+* Beautify of a text with a long string of wide letters that wraps, after a
+  letter was typed in it, said "Undo emptied: no memory to keep the record of
+  the last change" and left nothing to undo, although memory was free.  The
+  change is now kept and Ctrl-U gives the text back.
 * A breakpoint could still end up on a row that goes on the row above it, when
   that row stood just below the lines a change replaced: Ctrl-Y on the last row
   of a wrapped line with a breakpoint on the line below, a Return at a wrap, a

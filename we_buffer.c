@@ -6198,7 +6198,7 @@ static int buffer_change_del_end(const BUFFER *b, int y, int x, int n_out)
  int r = y, off = x + n_out - 1;
 
  if (n_out <= 0)
-  return(y);
+  return(buffer_change_run_end(b, y));   /* taking nothing out may still wrap the rows again */
  while (r < b->mxlines - 1 && off >= b->bf[r].nrc)
  {
   off -= b->bf[r].nrc;
