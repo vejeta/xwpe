@@ -315,6 +315,86 @@ def test_a_plan_in_one_folder_keeps_its_own_folders_talk(tmp_path):
     assert in_a and GOAL_A in in_a[0] and ASK_B not in in_a[0], kept
 
 
+def _host_stub(tmp_path, workspace, request):
+    """A `claude` on PATH that is the stand-in of the hosted engine: it asks the editor once for @request
+    (a tool and its input) and writes the editor's answer to perm_resp.txt in @workspace."""
+    source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "host_stub_perm.py")
+    bindir = tmp_path / "hostbin"
+    bindir.mkdir()
+    stub = bindir / "host_stub_perm.py"             # beside the stand-in: the engine's sandbox reads this folder
+    stub.write_text(open(source).read())
+    script = bindir / "claude"
+    script.write_text("#!/bin/sh\nexec python3 '%s' \"$@\"\n" % stub)
+    script.chmod(0o755)
+    (workspace / "stub_request.json").write_text(json.dumps(request))
+    return str(bindir)
+
+
+# @scenario SC-ai-session-10
+@requires("enable-ai-agent-host")
+def test_a_folder_opened_in_a_chat_is_not_open_to_the_hosted_engine_and_its_talk_is_not_kept(tmp_path):
+    """The hosted engine keeps its own session and speaks for no folder's conversation: the folder the chat of A
+    opened for reading is asked about again when the engine reads in it, and the run's goal is in no saved file."""
+    a, b = _two_folders(tmp_path)
+    out = _outside(tmp_path)
+    bindir = _host_stub(tmp_path, a, {"tool": "Read", "input": {"file_path": str(out / "y.txt")}})
+    srv = Stand([text_turn("TOOL read_file %s" % (out / "x.txt")), text_turn(ANSWER_B)])
+    srv.start()
+    env = _env(tmp_path, srv)
+    env.update({"PATH": bindir + ":" + os.environ.get("PATH", ""), "XWPE_AI_CONTAIN_PATH_ALLOW": bindir,
+                "XWPE_AI_AGENT_ENGINE": "claude-code"})
+    try:
+        with WpeSession(str(a), SEED, env_extra=env) as s:
+            s.key(ALT.AI)
+            s.key("a")
+            s.key("read the outside file")
+            s.key("\r", delay=1.0)
+            assert wait_screen(s, "f this folder", POLL_S), "no read box in the chat:\n" + "\n".join(s.display())
+            s.key("f", delay=0.8)
+            assert wait_until(s, lambda: len(srv.bodies) >= 2, POLL_S), "the chat never went on"
+            s.key("\033", delay=0.6)                  # leave the chat
+            s.key(ALT.AI)
+            s.key("g")
+            s.key(GOAL_A)
+            s.key("\r", delay=1.0)
+            assert wait_screen(s, "f this folder", POLL_S), \
+                "the engine read the folder the chat opened without being asked:\n" + "\n".join(s.display())
+            s.key("n", delay=0.8)
+    finally:
+        srv.stop()
+    assert not [p for p, text in _sessions(tmp_path).items() if GOAL_A in text], \
+        "a hosted run's goal was kept in a folder's conversation (today it is not)"
+
+
+# @scenario SC-ai-session-11
+def test_a_save_as_into_another_folder_during_a_run_does_not_move_the_runs_talk(tmp_path):
+    """The window of the run is saved under a name in another folder while the run goes on: the run's talk is kept
+    in the file of the folder it began in."""
+    a, b = _two_folders(tmp_path)
+    srv = Stand([Held([_chunk({"content": "working\n"})])])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, env_extra=_env(tmp_path, srv)) as s:
+            _agent(s, GOAL_A)
+            assert wait_until(s, srv.seen.is_set, POLL_S), "the run never asked the server"
+            s.key(ALT.FILE, delay=0.6)
+            s.key("a", delay=0.8)                       # File > Save as
+            s.key("\033n", delay=0.4)                   # the dialog's Name field
+            s.key(str(b / "moved.c"), delay=0.4)
+            s.key("\r", delay=1.0)                      # Enter in the Name field takes the name
+            s.key("\r", delay=1.0)                      # and the next one saves
+            assert wait_until(s, (b / "moved.c").exists, POLL_S), "the Save As never happened:\n" + "\n".join(s.display())
+            srv.release.set()
+            assert wait_until(s, _kept(tmp_path, a, ANSWER_A), POLL_S), \
+                "A's talk was never kept:\n" + "\n".join(s.display()) + "\n" + repr(_sessions(tmp_path))
+    finally:
+        srv.stop()
+    kept = _sessions(tmp_path)
+    assert not [p for p, text in kept.items() if str(b) in p and GOAL_A in text], \
+        "the run's talk moved to the folder the window was saved in: %r" % kept
+    assert (b / "moved.c").exists(), "the Save As never happened, so the row proved nothing"
+
+
 # @scenario SC-ai-session-9
 def test_quitting_in_the_middle_of_a_run_keeps_its_goal_in_its_own_folder(tmp_path):
     a, b = _two_folders(tmp_path)

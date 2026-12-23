@@ -2707,6 +2707,20 @@ says once that the conversation is not kept, and the assistant works as usual.
 @kbd{Alt-A n}, @samp{Clear conversation}, forgets the current session and
 starts fresh.
 
+Each folder has its own conversation.  The editor keeps up to six in memory at
+once and lets go of the oldest one at rest when a seventh opens; its file is
+read again when you come back to it, and what it had read and the @kbd{a} and
+@kbd{y} answers you gave it go with it.  A chat pane, an agent run or a plan keeps
+the conversation of the folder it began in until it ends.  Asking something in
+another folder's window while a run goes on does not touch the run's talk, its
+goal, what it had read, the folders you opened for reading (``Yes for this
+folder'') or the long command results it kept for @code{read_result}: all of
+these belong to one folder's conversation, and a question typed in another
+folder waits for the run and goes on in its own.  A run you stop with
+@key{Esc} or by quitting keeps its goal and what it had said.  A hosted engine
+(Claude Code) keeps its own session and speaks for no folder's conversation:
+the folders opened for reading in a chat are not open to it.
+
 @section Configuration
 
 @cindex AI, configuration
