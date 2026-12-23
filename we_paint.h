@@ -20,6 +20,15 @@
 /* Distinct paints kept while a box is up; one more is refused, and the
    status row names it once the editor is back. */
 #define WPE_PAINT_DEFER_MAX   16
+/* How the trace and the status row name the debugger's paints, and the
+   entries of the test fault paint-refuse:N@entry that choose which kept paint
+   is refused (1 or none: any, so a test need not know how many others are
+   kept before it). */
+#define WPE_PAINT_WHAT_STOP   "the program's stop"
+#define WPE_PAINT_WHAT_END    "the debugger's end"
+#define WPE_PAINT_REFUSE_ANY  1
+#define WPE_PAINT_REFUSE_STOP 2
+#define WPE_PAINT_REFUSE_END  3
 /* Nested boxes; deeper is a bug, written to the trace. */
 #define WPE_PAINT_DEPTH_MAX   32
 /* Paints run by one replay: one that keeps asking for itself is a bug and

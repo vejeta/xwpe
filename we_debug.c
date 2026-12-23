@@ -112,7 +112,7 @@ enum
 };
 
 /* What the trace and the status row call a kept stop. */
-#define E_D_STOP_WHAT "the program's stop"
+#define E_D_STOP_WHAT WPE_PAINT_WHAT_STOP
 
 /* What the trace and the status row call the watches and the stack an
    answer fills in their windows. */
@@ -3190,7 +3190,7 @@ static void e_d_run_hold_stop(void)
  wpe_fd_del(e_d_run.ops->answer_fd());
  e_d_run.stop_held = 1;
  e_d_run_stop_serial = e_d_session_serial;
- e_d_paint_stop(e_d_run_deliver_held_stop, NULL, "the program's stop");
+ e_d_paint_stop(e_d_run_deliver_held_stop, NULL, E_D_STOP_WHAT);
 }
 
 /**
@@ -4714,7 +4714,7 @@ static void e_d_say_session_end(const char *died, FENSTER *f)
 
 /* How the owner of the screen names the end's show in its trace and on the
    status row. */
-#define E_D_END_SHOW_WHAT "the debugger's end"
+#define E_D_END_SHOW_WHAT WPE_PAINT_WHAT_END
 
 /* What the session's end left to draw, kept by e_d_session_end for
    e_d_session_end_show.  One record, so the user reads one end line: the

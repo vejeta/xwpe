@@ -1673,17 +1673,25 @@ static int wpe_paint_find(WpePaintReplay fn, void *data, int at_turn,
  * What a test gets from it: the fault paint-refuse:N (XWPE_TEST_FAULT, with
  * the test guard on) makes the next N keeps of a new paint answer
  * WPE_PAINT_REFUSED, so a row can reach the path of a refused paint without
- * filling the queue with unrelated paints.  Without the guard it answers 0
- * and the editor is not touched.
+ * filling the queue with unrelated paints.  With @2 only the debugger's stop
+ * is refused and with @3 only its end, whatever others are kept before it.
+ * Without the guard it answers 0 and the editor is not touched.
+ * @what: the name of the paint asked for.
  * Return: 1 to refuse this keep (and count it), 0 otherwise.
  */
-static int wpe_paint_test_refuses(void)
+static int wpe_paint_test_refuses(const char *what)
 {
  static int left = -1;
+ int entry;
 
  if (left < 0)
   left = wpe_test_fault_count(WPE_TEST_FAULT_PAINT_REFUSE);
  if (left == 0)
+  return 0;
+ entry = wpe_test_fault_entry(WPE_TEST_FAULT_PAINT_REFUSE);
+ if (entry == WPE_PAINT_REFUSE_STOP && (what == NULL || strcmp(what, WPE_PAINT_WHAT_STOP) != 0))
+  return 0;
+ if (entry == WPE_PAINT_REFUSE_END && (what == NULL || strcmp(what, WPE_PAINT_WHAT_END) != 0))
   return 0;
  left--;
  return 1;
@@ -1708,7 +1716,7 @@ static WpePaintVerdict wpe_paint_keep_as(WpePaintReplay fn, void *data,
   wpe_paint_trace("paint deferred %s (already kept)", wpe_paint_label(what));
   return WPE_PAINT_DEFERRED;
  }
- if (paint_queued >= WPE_PAINT_DEFER_MAX || wpe_paint_test_refuses())
+ if (paint_queued >= WPE_PAINT_DEFER_MAX || wpe_paint_test_refuses(what))
  {
   if (!paint_lost_what)
    paint_lost_what = what ? what : "an update";
