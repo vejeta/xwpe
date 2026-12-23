@@ -9398,6 +9398,26 @@ def test_the_watches_and_stack_bars_name_pause_while_the_program_runs(tmp_path):
         _quit_and_see_the_session_gone(w)
 
 
+# @scenario SC-debug-10
+def test_the_box_that_edits_a_watch_is_titled_edit_watch(tmp_path):
+    """Ctrl-G E opens the box that changes a watch: its title says Edit
+    Watch, as Ctrl-G W says Add Watch."""
+    _need("gcc", "gdb")
+    with _c_session(tmp_path) as w:
+        _start_c_session(w)
+        w.key(CTRL_G, "w", delay=0.8)
+        assert "Add Watch" in _screen(w), _screen(w)
+        w.key("\033", delay=0.4)
+        _add_watch(w, "x")
+        _watches_on_top(w)
+        w.key(*WATCH_EDIT_KEYS, delay=0.8)
+        screen = _screen(w)
+        assert "Edit Watch" in screen and "Add Watch" not in screen, \
+            "the box that edits a watch should be titled Edit Watch:\n%s" % screen
+        w.key("\033", delay=0.4)
+        _quit_and_see_the_session_gone(w)
+
+
 def _watches_on_top(w):
     """Bring the Watches window forward: the program's output may have
     opened Messages over it, whichever number each got."""

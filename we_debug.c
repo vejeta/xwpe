@@ -5017,11 +5017,22 @@ static int e_d_file_sendable(FENSTER *f)
 }
 
 /*    Watches   */
-int e_d_add_watch(char *str, size_t size, FENSTER *f)
+#define E_D_WATCH_ADD_TITLE  "Add Watch"
+#define E_D_WATCH_EDIT_TITLE "Edit Watch"
+
+/**
+ * e_d_add_watch - Ask for the expression of a watch.
+ * @str, @size: the expression, in and out; @f: the window on top;
+ * @title: the box's title, "Add Watch" or "Edit Watch".
+ *
+ * What the user gets: the box that changes a watch says so, where it
+ * used to say it adds one.
+ */
+int e_d_add_watch(char *str, size_t size, FENSTER *f, const char *title)
 {
  int ret;
 
- ret = e_add_arguments(str, size, "Add Watch", f, 0, AltA, &f->ed->wdf);
+ ret = e_add_arguments(str, size, title, f, 0, AltA, &f->ed->wdf);
  if (ret != WPE_ESC)
  {
   f->ed->wdf = e_add_df(str, f->ed->wdf);
@@ -5264,7 +5275,8 @@ int e_make_watches(FENSTER *f)
   snprintf(str, sizeof str, "%s", f->ed->wdf->name[0]);
  else
   str[0] = '\0';
- if (e_d_add_watch(str, sizeof str, f) && e_d_sendable(f, str, E_D_NOT_SENT_WATCH))
+ if (e_d_add_watch(str, sizeof str, f, E_D_WATCH_ADD_TITLE) &&
+     e_d_sendable(f, str, E_D_NOT_SENT_WATCH))
  {
   if (e_d_key_typed_watch(E_D_KEY_WATCH_ADD, f, y, "", str))
    return(0);
@@ -5289,7 +5301,8 @@ int e_edit_watches(FENSTER *f)
  if (l == 0 || e_d_key_preflight(f, E_D_KEY_WATCH_EDIT))
   return(0);
  snprintf(str, sizeof str, "%s", e_d_swtchs[l - 1]);
- if (e_d_add_watch(str, sizeof str, f) && e_d_sendable(f, str, E_D_NOT_SENT_WATCH))
+ if (e_d_add_watch(str, sizeof str, f, E_D_WATCH_EDIT_TITLE) &&
+     e_d_sendable(f, str, E_D_NOT_SENT_WATCH))
  {
   /* The box leaves the list as it was, so the expression the place holds
      is still the one the key was typed on. */

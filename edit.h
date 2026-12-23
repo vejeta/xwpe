@@ -1543,7 +1543,7 @@ int e_d_run_action(FENSTER *f, int action, int from_key);
 int e_edit_watches_command(FENSTER *f);
 int e_delete_watches_command(FENSTER *f);
 int e_remove_all_watches_command(FENSTER *f);
-int e_d_add_watch(char *str, size_t size, FENSTER *f);
+int e_d_add_watch(char *str, size_t size, FENSTER *f, const char *title);
 int e_remove_all_watches(FENSTER *f);
 int e_make_watches(FENSTER *f);
 int e_edit_watches(FENSTER *f);
