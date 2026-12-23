@@ -742,6 +742,27 @@ def test_top_of_file_on_the_first_row_goes_to_the_first_column_in_both_styles(tm
 
 
 # @scenario SC-edit-model-26
+def test_a_block_shift_with_no_block_changes_nothing_and_leaves_the_begun_block_open(tmp_path):
+    """Editor chapter, Blocks: Ctrl-K I and Ctrl-K U need a block; with only the beginning marked nothing is
+    shifted and the block stays begun, so a cursor key in the Selection block mode does not end it.  Keys: Ctrl-K B,
+    Ctrl-K I, Right."""
+    from edit_model import covering
+    row = next(r for r in covering.load()
+               if r.lv["block"] == "selection" and r.lv["keys"] == "old" and r.lv["window"] == "file")
+    rc = "[General]\nOptions2 : %d\n" % row.options2()
+    with EditSession(str(tmp_path), "one\ntwo\n", filename="t.c", xwperc=rc) as s:
+        w = s.last.win
+        st = model.state_from_window(w, model.Options.from_xwperc(rc))
+        st.view = w.view
+        for name in ("block_begin", "block_indent", "right"):
+            st = model.apply(st, model.Action(name))
+            got = s.send(keymap.keys_for(keymap.STYLE_OLD, name)).win
+        assert list(got.lines) == st.lines(), "the text"
+        assert (got.mb, got.me) == (st.mb, st.me), "the block"
+    assert (st.mb, st.me) == ((0, 0), (0, 0)), "the begun block stays where it began"
+
+
+# @scenario SC-edit-model-26
 def test_giving_a_file_crlf_breaks_drops_the_cr_its_lines_keep_before_the_break(tmp_path):
     """Compatibility chapter, Line breaks: a file read as LF that held some CR
     LF breaks keeps their CR at the line's end; giving it CR LF folds that CR

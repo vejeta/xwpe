@@ -763,6 +763,9 @@ def _block_indent(st, action):
         _say_read_only(st)
         return
     st.fired.extend(["indent_keys", "indent_width", "indent_blank_row", "indent_one_step"])
+    if _block_empty(st):
+        st.fired.append("block_empty")      # no block to shift: nothing changes, and a block Ctrl-K B began stays open
+        return
     before = Snapshot(st)
     n = st.options.tabn // 2
     rows = Rows(st)
@@ -826,6 +829,9 @@ def _block_unindent(st, action):
         _say_read_only(st)
         return
     st.fired.extend(["indent_keys", "indent_width", "indent_one_step"])
+    if _block_empty(st):
+        st.fired.append("block_empty")
+        return
     before = Snapshot(st)
     rows = Rows(st)
     markers = list(st.pt)     # the shift works on a copy of the rows: the markers wait
