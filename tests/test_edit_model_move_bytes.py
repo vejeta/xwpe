@@ -66,7 +66,7 @@ def test_undo_and_redo_of_a_block_on_a_wrapped_line_keep_the_file(tmp_path, what
         s.send(_keys("block_" + what))
         after = _saved(s)
         for _ in range(2):
-            s.send(_keys("undo"), replay="undo")
+            s.send(_keys("undo"))
             assert _saved(s) == before, "Undo gave another file"
-            s.send(_keys("redo"), replay="redo")
+            s.send(_keys("redo"))
             assert _saved(s) == after, "Redo gave another file"
