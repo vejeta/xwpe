@@ -724,6 +724,36 @@ def test_esc_ends_a_debugger_that_never_answers(tmp_path):
             "no key may be written to a debugger that has not answered"
 
 
+# Debug > Quit's two entries, the Ctrl-G letter and the function key that
+# asks, both end a start that waits as Esc does.
+SETTLE_AFTER_QUIT_S = 3     # the line it used to add came one or two seconds later
+QUIT_DURING_START = [("ctrl-g-q", (CTRL_G, "q")), ("ctrl-f2", ("\x1b[1;5Q",))]
+
+
+# @scenario SC-debug-17
+@pytest.mark.parametrize("keys", [k for _, k in QUIT_DURING_START],
+                         ids=[n for n, _ in QUIT_DURING_START])
+def test_quit_during_the_start_says_the_start_was_cancelled(tmp_path, keys):
+    """Quit while gdb has not answered ends the start as Esc does: Messages
+    says "gdb start cancelled", never that gdb stopped answering, and the
+    debugger is gone."""
+    _need("gcc")
+    env = _silent_gdb_env(tmp_path, LONG_START_TIMEOUT_S)
+    with _c_session(tmp_path, env_extra=env) as w:
+        pid = _start_silent_session(w)
+        w.key(ALT_1, delay=0.4)         # Messages is on top: back to p.c
+        w.key(*keys, delay=0.5)
+        assert _wait_for(w, lambda: "gdb start cancelled" in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "Quit should end the start and say it was cancelled:\n%s" \
+            % _screen(w)
+        assert _wait_for(w, lambda: _process_gone(pid), STEP_TIMEOUT_S), \
+            "the silent debugger (pid %d) should be gone" % pid
+        w._drain(SETTLE_AFTER_QUIT_S)
+        assert "stopped answering" not in _screen(w), \
+            "the user ended the start, gdb did not stop:\n%s" % _screen(w)
+
+
 # @scenario SC-debug-17
 def test_a_debugger_that_never_answers_ends_at_the_deadline(tmp_path):
     """Left alone, a start that gets no answer ends at the deadline with a

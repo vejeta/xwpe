@@ -3798,6 +3798,8 @@ int e_d_say_no_program(FENSTER *f)
 /** Debug > Quit, and Ctrl-G Q: end the session, or say there is none. */
 int e_d_quit_entry(FENSTER *f)
 {
+ if (e_d_start_cancel())
+  return(0);
  if (e_d_say_no_session(f))
   return(0);
  return(e_d_quit(f));
@@ -3868,6 +3870,8 @@ int e_d_session_runs(void)
  */
 static int e_d_quit_asking_entry(FENSTER *f)
 {
+ if (e_d_start_cancel())
+  return(0);
  if (e_d_say_no_session(f))
   return(0);
  return(e_d_q_quit(f));
@@ -14486,18 +14490,22 @@ static void e_d_start_heartbeat_start(void)
  * The debugger gets SIGTERM, then SIGKILL if it is still there about two
  * seconds later, and Messages says "<debugger> start cancelled".  A
  * debugger that already answered behind a dialog is not cancelled: the
- * session goes on.
+ * session goes on.  Debug > Quit and Ctrl-G Q during the start do the same,
+ * so the user who ended the start reads that it was cancelled, not that the
+ * debugger stopped answering.
+ * Return: 1 when a start was waiting and is ended or released, else 0.
  */
-void e_d_start_cancel(void)
+int e_d_start_cancel(void)
 {
  if (!e_d_start.active)
-  return;
+  return(0);
  if (e_d_start.held)
  {
   e_d_start_deliver_held(NULL);
-  return;
+  return(1);
  }
  e_d_start_stop(E_D_START_CANCELLED);
+ return(1);
 }
 
 /**
