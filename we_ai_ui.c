@@ -4313,7 +4313,7 @@ static void ai_runs_command(FENSTER *f)
   if (!question) continue;
   answer = e_message(1, question, f);
   free(question);
-  if (answer == WPE_ESC) { waiting += listed - i; break; }
+  if (answer != 'Y' && answer != 'N') { waiting += listed - i; break; }   /* the question was refused: the list stops */
   if (answer != 'N') { ai_runs_keep(run[i].leaf); kept++; continue; }
   if (wpe_ckf_drop_asked(run[i].leaf, &in_use) == 0) dropped++;
   else if (in_use && WPE_FMT_SHOWN(line, "[AI] not removed, its editor is running now: %s", run[i].path) == WPE_FMT_OK)

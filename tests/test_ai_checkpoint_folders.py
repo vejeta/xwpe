@@ -18,8 +18,8 @@ import pytest
 import gui_owner
 from build_config import requires
 from host_tools import needs
-from wpe_driver import (WpeSession, ALT, wait_trace, wait_until, wait_box_keys, pane_text_with_history,
-                        pane_logical_lines, pane_rows)
+from wpe_driver import (WpeSession, ALT, wait_trace, wait_until, wait_screen, wait_box_keys,
+                        pane_text_with_history, pane_logical_lines, pane_rows)
 from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED
 from test_ai_changeset import _git_repo, ORIG, REVIEW_KEY_ROW, REVIEW_OPEN_S, _review_missing, _trace_text
 
@@ -39,6 +39,8 @@ VERSION = 3
 KEEP_ALL_DONE = "changeset keep all"
 # The review's git reads can take long on a machine that is busy: the wait is a ceiling, not a delay.
 REVIEW_UP_S = 3 * REVIEW_OPEN_S
+# The pane's line of a start comes after the task's checkpoint, and a box after a pane: ceilings, not delays.
+WORDS_UP_S = 90
 MACHINE_ID_FILE = "/etc/machine-id"
 BORDER = " x│"
 
@@ -50,8 +52,7 @@ def _machine():
             word = f.read().strip()
     except OSError:
         word = ""
-    if not word:
-        pytest.skip("this machine has no /etc/machine-id: the editor writes no record and removes nothing")
+    assert word, "this machine gives no id, so these rows have no machine to stand for"
     return word
 
 
@@ -171,11 +172,11 @@ def _pane_words(s):
         return ""
 
 
-def _wait_box(s, needle, tmo=20):
+def _wait_box(s, needle, tmo=WORDS_UP_S):
     assert wait_until(s, lambda: needle in _box_words(s), tmo, what=needle), _box_words(s)[-1500:]
 
 
-def _wait_pane(s, needle, tmo=20):
+def _wait_pane(s, needle, tmo=WORDS_UP_S):
     assert wait_until(s, lambda: needle in _pane_words(s), tmo, what=needle), _pane_words(s)[-1500:]
 
 
