@@ -20,7 +20,8 @@ from host_tools import needs
 import gui_owner
 from git_standin import GitStandin
 import host_git
-from wpe_driver import WpeSession, ALT, wait_until, wait_box_keys, pane_logical_lines, pane_rows
+from wpe_driver import (WpeSession, ALT, wait_until, wait_box_keys, open_the_waiting_question,
+                        pane_logical_lines, pane_rows)
 from build_config import requires
 from test_ai_changeset import _trace_text, _messages_rows, ORIG
 from test_ai_contain_git_escapes import _repo, _host, _git
@@ -709,7 +710,8 @@ CK_LIMIT_S = 2                               # the tool limit of the row that ne
 CK_LIMIT_BOUND_S = 4                         # the checkpoint is over this long after the launch at the latest
 DONE_ONLY = "DONE nothing to do"
 ALT_WINDOW_1 = "\0331"                       # Alt-1: the file's window, where the kept keys went
-REVIEW_EMPTY = "changeset empty"            # the editor's line: the run is over and the review has nothing to show; keys reach the text again
+REVIEW_WAITS = "agent question waits for the user"   # the editor's line: keys were typed during the run, so its review does not open by itself
+REVIEW_EMPTY = "changeset empty"           # the editor's line: the run is over and the review has nothing to show; keys reach the text again
 
 
 def _ck_session_env(tmp_path, standin, more=None):
@@ -863,6 +865,9 @@ def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while
         s.key("Z", delay=0.6)
         standin.release()
         assert wait_until(s, lambda: CK_CLOSED in _trace_text(trace), 30, what="the box to close"), _trace_text(trace)[-400:]
+        # Keys were typed while the run worked, so its review waits until the user opens it with Alt-A O.
+        assert wait_until(s, lambda: REVIEW_WAITS in _trace_text(trace), 60, what="the review to wait for the user"), _trace_text(trace)[-400:]
+        open_the_waiting_question(s, tmo=30)
         assert wait_until(s, lambda: REVIEW_EMPTY in _trace_text(trace), 60, what="the run's end and its empty review"), _trace_text(trace)[-400:]
         s.key(ALT_WINDOW_1, delay=0.6)             # the review left the focus in Messages: the keys went to t.c, so save that window
         s.save()

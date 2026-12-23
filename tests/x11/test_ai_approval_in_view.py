@@ -76,9 +76,19 @@ def test_a_command_runs_only_when_its_question_was_whole(xwpe):
              "the question's fit, or its refusal", WAIT_S)
     wait_for(lambda: "ask approve dropped=" in h.ui() or "approval refused" in h.ai(),
              "the question to settle, or its refusal", WAIT_S)
+    # The two letters were typed while the run worked, so the question takes no
+    # answer until the user opens it with Alt-A O.
+    wait_for(lambda: "question settled" in h.ai() or "approval refused" in h.ai(),
+             "the question on the screen, or its refusal", WAIT_S)
+    if "approval refused" not in h.ai():
+        assert "question opens unarmed" in h.ai(), h.ai()
+        xwpe.key("alt+a")
+        xwpe.key_now("o")
+        wait_for(lambda: "question armed" in h.ai() or "approval refused" in h.ai(),
+                 "the question to take answers, or its refusal", WAIT_S)
     xwpe.key("y", delay=0.5)
     wait_for(lambda: "agent done" in h.ai(), "the run to end", WAIT_S)
-    refused = "approval refused" in h.ai()
+    refused ="approval refused" in h.ai()
     fit = re.search(r"approval fit rows=(\d+) room=(\d+)", h.ai())
     if fit and int(fit.group(1)) == int(fit.group(2)):
         assert refused, "the typed-ahead note pushed the question out, yet y ran it:\n" + h.ai()

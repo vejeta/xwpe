@@ -296,6 +296,10 @@ def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while
     xwpe.key("z", delay=0.6)
     rig.standin.release()
     wait_for(lambda: terminal.CK_CLOSED in rig.ai(), "the box to close", WAIT_S, state_fn=rig.state)
+    # Keys were typed while the run worked, so its review waits until the user opens it with Alt-A O.
+    wait_for(lambda: terminal.REVIEW_WAITS in rig.ai(), "the review to wait for the user", WAIT_S, state_fn=rig.state)
+    xwpe.key("alt+a")
+    xwpe.key("o", delay=0.6)
     wait_for(lambda: terminal.REVIEW_EMPTY in rig.ai(), "the run's end and its empty review", WAIT_S, state_fn=rig.state)
     xwpe.key("alt+1", delay=0.6)                 # the review left the focus in Messages: the keys went to the file's window
     xwpe.save()
