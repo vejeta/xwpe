@@ -97,6 +97,13 @@ export XWPE_LIB="$PWD"
 export WPE_BIN="$PWD/wpe"
 export XWPE_BIN="$PWD/xwpe"
 export XWPE_UI_TRACE="$OUT/shard-$SHARD-ui-trace.log"
+# Evidence a dispatch asks for (the workflow's ai_trace input): the assistant's
+# trace of the rows that name none of their own, next to the UI trace, for a row
+# red only on the runner (DESIGN-host-assumptions, groups E and F).  Off by
+# default: a row that names its own trace keeps it either way.
+if [ "${XWPE_AI_TRACE_EVIDENCE:-}" = 1 ]; then
+  export XWPE_AI_TRACE="$OUT/shard-$SHARD-ai-trace.log"
+fi
 # A compositor puts its socket in XDG_RUNTIME_DIR, so a display shard needs one:
 # always this shard's own, 0700, under the folder above.  An inherited one
 # belongs to whoever set it, the desktop or another job, and a shard that took

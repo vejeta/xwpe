@@ -44,6 +44,11 @@ name: Linux (manual and weekly)
 
 on:
   workflow_dispatch:
+    inputs:
+      ai_trace:
+        description: "Keep the assistant's trace of every shard (evidence for a row red only here)"
+        type: boolean
+        default: false
   schedule:
     - cron: "17 3 * * 1"
 
@@ -382,6 +387,9 @@ jobs:
         env:
           # Shard 0 also prints the overlay-depth table into this log.
           XWPE_OVERLAY_EVIDENCE: "1"
+          # Asked for at the dispatch: the assistant's trace of every row
+          # that names none, kept with the shard's trace.
+          XWPE_AI_TRACE_EVIDENCE: ${{ inputs.ai_trace && '1' || '' }}
         run: sh tests/ci-shard.sh ${{ matrix.shard }}
 
       - name: Upload the shard's junit, status and trace
