@@ -424,6 +424,7 @@ def trace_facts(trace_text):
         facts["ctx_peak"] = max(tin) if tin else None
         facts["folds"] = sum(1 for ln in lines if "agent fold " in ln)
         facts["cut_retries"] = sum(1 for ln in lines if "agent cut " in ln)
+        facts["malformed"] = sum(1 for ln in lines if "agent unreadable " in ln)
         facts["loop_stops"] = sum(1 for ln in lines
                                   if "agent end" in ln and "reason=loop" in ln)
     for ln in lines:

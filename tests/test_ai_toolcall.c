@@ -179,9 +179,37 @@ static void memory_row(void)
 #endif
 }
 
+/** test_what_looks_like_a_call - What a reply with no TOOL and no DONE line is. */
+static void test_what_looks_like_a_call(void)
+{
+ static const struct { const char *reply; enum wpe_reply_form form; const char *why; } rows[] = {
+  { "<tool_call>read_file\nTASK.md\n</tool_call>", WPE_REPLY_CALL_UNREADABLE, "the tag opening the reply" },
+  { "Let me read it.\n<tool_call>\nread_file\n", WPE_REPLY_CALL_UNREADABLE, "the tag after a sentence" },
+  { "  <function=read_file>\n<parameter=path>x</parameter>", WPE_REPLY_CALL_UNREADABLE, "function form, indented" },
+  { "<tool_call>TOOL read_file TASK.md", WPE_REPLY_CALL_UNREADABLE, "tag then our line, not at a line start" },
+  { "<invoke name=\"read_file\">", WPE_REPLY_CALL_UNREADABLE, "invoke form" },
+  { "[TOOL_CALLS][{\"name\":\"read_file\"}]", WPE_REPLY_CALL_UNREADABLE, "Mistral form" },
+  { "<|python_tag|>read_file(x)", WPE_REPLY_CALL_UNREADABLE, "Llama form" },
+  { "", WPE_REPLY_EMPTY, "nothing" },
+  { " \n\t\r\n", WPE_REPLY_EMPTY, "only blanks" },
+  { "(a tool call in another form)", WPE_REPLY_CALL_UNREADABLE, "the placeholder copied" },
+  { "(a tool call in another form)\n", WPE_REPLY_CALL_UNREADABLE, "the placeholder with its newline" },
+  { "(an empty reply)", WPE_REPLY_EMPTY, "the empty placeholder copied" },
+  { "I changed the file (a tool call in another form) as asked.", WPE_REPLY_PROSE, "the words inside prose" },
+  { "```\n<tool_call>read_file</tool_call>\n```\nThat is the format.", WPE_REPLY_PROSE, "a fenced example" },
+  { "```xml\n<invoke name=\"x\">\n```\nDone.", WPE_REPLY_PROSE, "a fenced example with a language" },
+  { "The model writes <tool_call> in its replies.", WPE_REPLY_PROSE, "a tag inside a sentence" },
+  { "It is finished: the file now has 3 lines.", WPE_REPLY_PROSE, "plain prose" },
+ };
+ size_t i;
+ for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
+  check(wpe_reply_form(rows[i].reply) == rows[i].form, rows[i].why, i);
+}
+
 int main(void)
 {
  size_t i;
+ test_what_looks_like_a_call();
  sizes();
  for (i = 0; i < sizeof shapes / sizeof shapes[0]; i++) shape_row(i);
  marker_row();

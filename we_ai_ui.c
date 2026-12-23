@@ -10811,6 +10811,11 @@ struct ai_async_op {
  long     ctx_last;         /* prompt + answer tokens of the last turn: how full
                                the window was                                   */
  int      turns, tool_calls;       /* turns answered, and those that ran a tool  */
+ int      unreadable;              /* replies in a row that looked like a call (or were empty)
+                                      and could not be read; a call that is read starts it again */
+ int      unreadable_empty;        /* the last of them was empty, not a call in another form */
+ int      unreadable_all;          /* the run's total, for its end line              */
+ int      not_a_call;              /* the turn that just ended ran no tool: it is not counted */
  time_t   run_start;        /* when the first turn left                         */
  const char *end_reason;    /* why the run ended, for the trace; NULL = done    */
  long     turn_start_ms;    /* when the turn in flight left                     */
@@ -11390,6 +11395,7 @@ static void ai_op_capture_failure(ai_async_op *op)
 #define AI_END_STALL      "stall"
 #define AI_END_WINDOW     "window"
 #define AI_END_LOOP       "loop"
+#define AI_END_TOOL_FORM  "tool-form"
 /* Room for the pane line that says a reply was cut. */
 #define AI_CUT_LINE_MAX   160
 
@@ -14455,8 +14461,9 @@ static void ai_conv_after_process(ai_async_op *op, int r)
 {
  if (ai_conv_end_if_stop_asked(op)) return;
  op->iter++;
- if (r == 0)
+ if (r == 0 && !op->not_a_call)
   op->tool_calls++;
+ op->not_a_call = 0;
  if (r != 0 || op->iter >= op->max_iter) {
   if (op->iter >= op->max_iter && r == 0) {
    op->end_reason = AI_END_STEP_LIMIT;
@@ -22284,6 +22291,115 @@ static void ai_agent_feed_result(ai_async_op *op, char *result)
  free(result);
 }
 
+/* How many replies in a row that look like a call and cannot be read end the run:
+   the first ones are asked again, the last one stops it. */
+#define AI_UNREADABLE_MAX         3
+#define AI_UNREADABLE_QUOTE_CELLS 60
+#define AI_UNREADABLE_QUOTE_ROOM  (WPE_FIT_SIZE(AI_UNREADABLE_QUOTE_CELLS) + 1)
+#define AI_UNREADABLE_LINE_MAX    (AI_UNREADABLE_QUOTE_ROOM + 160)
+
+/* What the model reads when its reply was not a call it can be answered for. */
+#define AI_UNREADABLE_CALL_RESULT \
+  "TOOL ERROR: your last reply looks like a tool call, but not in the form this editor reads, " \
+  "so nothing was run.\n" \
+  "Send the call again as one line that starts with the word TOOL, for example:\n" \
+  "TOOL read_file notes.txt\n" \
+  "Do not use tags or JSON. If your reply was the final answer, send it again after a line DONE."
+#define AI_UNREADABLE_EMPTY_RESULT \
+  "TOOL ERROR: your last reply was empty, so nothing was done.\n" \
+  "Send one line that starts with the word TOOL, for example:\n" \
+  "TOOL read_file notes.txt\n" \
+  "or, if you are finished, a line DONE and your answer."
+
+/**
+ * ai_ml_replace_last - Put @text in place of the last message of the conversation.
+ * @m: the conversation; @text: what the history keeps instead.
+ */
+static void ai_ml_replace_last(struct ai_mlist *m, const char *text)
+{
+ char *kept;
+ if (m->n <= 0) return;
+ kept = strdup(text);
+ if (!kept) return;
+ free(m->content[m->n - 1]);
+ m->content[m->n - 1] = kept;
+}
+
+/**
+ * ai_agent_quote_reply - The start of a reply for the pane, on one row.
+ * @out: AI_UNREADABLE_QUOTE_ROOM bytes; @reply: what the model sent.
+ *
+ * Line breaks and other control bytes are shown as blanks, so a reply of
+ * several lines can never write a line of its own into the pane.
+ */
+static void ai_agent_quote_reply(char *out, const char *reply)
+{
+ size_t i, n = strnlen(reply, AI_UNREADABLE_QUOTE_ROOM - 1);
+ char *flat = malloc(n + 1);
+ if (!flat) {
+  (void)wpe_fit_start(out, AI_UNREADABLE_QUOTE_ROOM, "", AI_UNREADABLE_QUOTE_CELLS);
+  return;
+ }
+ for (i = 0; i < n; i++)
+  flat[i] = ((unsigned char)reply[i] < ' ') ? ' ' : reply[i];
+ flat[n] = '\0';
+ (void)wpe_fit_start(out, AI_UNREADABLE_QUOTE_ROOM, flat, AI_UNREADABLE_QUOTE_CELLS);
+ free(flat);
+}
+
+/**
+ * ai_agent_stop_unreadable - The third reply in a row that could not be read: end the run.
+ * @op: the agent task.
+ *
+ * What the user gets: one line that says why, and the run's end reads
+ * `tool-form`, so a model that cannot send a call is told apart from one that
+ * finished.  What the model sent is not kept in the saved conversation.
+ * Return: 1, the loop's "finished".
+ */
+static int ai_agent_stop_unreadable(ai_async_op *op)
+{
+ char line[AI_UNREADABLE_LINE_MAX];
+ const char *what = op->unreadable_empty ? "empty replies" : "tool calls";
+ (void) WPE_FMT_SHOWN(line, "[AI] stopped: the model gave %d %s in a row that could not be read. "
+                      "Another model may help.", op->unreadable, what);
+ ai_pane(op->f, line, AI_ROLE_ERROR, 0);
+ op->end_reason = AI_END_TOOL_FORM;
+ return 1;
+}
+
+/**
+ * ai_agent_ask_again - A reply that is not a call we read and not an answer: say so, ask once more.
+ * @op: the agent task; @reply: what the model sent; @form: what it was.
+ *
+ * Nothing runs and the turn is not a tool call.  The history keeps a short
+ * placeholder, never the model's tags, and the model reads the fixed
+ * example and what to do.  The third in a row ends the run.
+ * Return: 1 when the run ended, 0 to keep going.
+ */
+static int ai_agent_ask_again(ai_async_op *op, const char *reply, enum wpe_reply_form form)
+{
+ char quote[AI_UNREADABLE_QUOTE_ROOM], line[AI_UNREADABLE_LINE_MAX];
+ int empty = form == WPE_REPLY_EMPTY;
+ op->unreadable++;
+ op->unreadable_all++;
+ op->unreadable_empty = empty;
+ op->not_a_call = 1;
+ ai_ml_replace_last(&op->ml, empty ? WPE_TOOL_PLACEHOLDER_EMPTY : WPE_TOOL_PLACEHOLDER_CALL);
+ ai_agent_quote_reply(quote, reply);
+ wpe_ai_trace("agent unreadable n=%d kind=%s", op->unreadable, empty ? "empty" : "call");
+ if (op->unreadable >= AI_UNREADABLE_MAX)
+  return ai_agent_stop_unreadable(op);
+ if (empty)
+  (void) WPE_FMT_SHOWN(line, "[agent] the model sent an empty reply; asked again (%d of %d)",
+                       op->unreadable, AI_UNREADABLE_MAX - 1);
+ else
+  (void) WPE_FMT_SHOWN(line, "[agent] the model's call could not be read; asked again (%d of %d): %s",
+                       op->unreadable, AI_UNREADABLE_MAX - 1, quote);
+ ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
+ ai_agent_feed_result(op, strdup(empty ? AI_UNREADABLE_EMPTY_RESULT : AI_UNREADABLE_CALL_RESULT));
+ return 0;
+}
+
 /**
  * ai_agent_process - One agent turn: read the reply, run its tool, feed the result back.
  * @op: the running agent task; @reply: the model's reply, writable.
@@ -22311,7 +22427,10 @@ static int ai_agent_process(ai_async_op *op, char *reply)
 
  if (!e_window_is_open(op->cn, f)) return 1;
  act = ai_agent_find_marker(reply, &kind);
+ if (kind == AI_MARK_NONE && wpe_reply_form(reply) != WPE_REPLY_PROSE)
+  return ai_agent_ask_again(op, reply, wpe_reply_form(reply));
  if (kind != AI_MARK_TOOL) return ai_agent_end_with_answer(f, reply, kind);
+ op->unreadable = 0;                 /* a call that is read starts the count again */
  if (act > reply) ai_agent_show_preamble(f, reply, act);
  how = wpe_tool_line_take(act, &tl);
  if (how != WPE_TOOL_TAKE_WHOLE)
@@ -22657,6 +22776,11 @@ static void ai_agent_offer_follow_up(ai_async_op *op)
   ai_pane_attn(op->f, AI_AGENT_DONE_LINE);     /* another folder's chat holds the pane, or a line is half typed: leave them */
   return;
  }
+ if (op->end_reason && !strcmp(op->end_reason, AI_END_TOOL_FORM)) {
+  ai_pane_attn(op->f, "stopped - type a follow-up below (Enter sends, Esc leaves)");
+  e_ai_chat_arm(op->f);
+  return;
+ }
  ai_pane_attn(op->f, "done - type a follow-up below (Enter sends, Esc leaves)");
  e_ai_chat_arm(op->f);
 }
@@ -22666,7 +22790,8 @@ static void ai_agent_offer_follow_up(ai_async_op *op)
  * review (navigable like compile errors). */
 static void ai_agent_finish(ai_async_op *op)
 {
- if (op->ml.n > 0 && !strcmp(op->ml.role[op->ml.n - 1], "assistant"))
+ if (op->ml.n > 0 && !strcmp(op->ml.role[op->ml.n - 1], "assistant") &&
+     !(op->end_reason && !strcmp(op->end_reason, AI_END_TOOL_FORM)))   /* a placeholder is not an answer */
   wpe_conv_append(op->conv, WPE_AI_TURN_ASSISTANT, op->ml.content[op->ml.n - 1]);
  ai_taint_task_ends_into_session(op->conv);
  wpe_conv_save(op->conv, op->f);

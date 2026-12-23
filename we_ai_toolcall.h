@@ -71,6 +71,29 @@ int wpe_tool_line_at(const char *at);
 enum wpe_tool_take wpe_tool_line_take(const char *at, WpeToolLine *tl)
   WPE_FMT_MUST_READ;
 
+/* What a reply that holds neither a TOOL line nor a DONE line is. */
+enum wpe_reply_form {
+  WPE_REPLY_PROSE = 0,         /* an answer                                     */
+  WPE_REPLY_CALL_UNREADABLE,   /* it looks like a call in a form we do not read */
+  WPE_REPLY_EMPTY              /* nothing at all, or only the placeholder       */
+};
+
+/* What the history keeps in place of a reply that was not read, and what the
+   model copies when it repeats it: both count as unreadable again. */
+#define WPE_TOOL_PLACEHOLDER_CALL  "(a tool call in another form)"
+#define WPE_TOOL_PLACEHOLDER_EMPTY "(an empty reply)"
+
+/**
+ * wpe_reply_form - Is a reply with no TOOL and no DONE line an answer?
+ * @reply: the assistant's own text of this turn.
+ *
+ * A line outside a ``` fence that starts with a known tag form of a call
+ * (<tool_call, <function=, <invoke, [TOOL_CALLS] and the like), a reply that
+ * is empty, and a reply that is one of the editor's placeholders are not
+ * answers.  The marks only decide to ask again: nothing is ever run from one.
+ */
+enum wpe_reply_form wpe_reply_form(const char *reply);
+
 /** wpe_tool_line_free - Give back what a take holds (safe on a refusal). */
 void wpe_tool_line_free(WpeToolLine *tl);
 

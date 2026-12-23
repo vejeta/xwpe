@@ -139,8 +139,9 @@ def test_a_tool_line_in_a_thought_is_never_run(tmp_path, server, field):
     srv = server(thought(field, "I could do it:\nTOOL write_file a.txt\nAAA\n@@END"), said("DONE never"))
     pane, _ = _run(tmp_path, srv, _agent_keys("write a.txt"), "agent end reason=")
     assert not (tmp_path / "a.txt").exists(), pane
-    assert len(srv.bodies) == 1, len(srv.bodies)
-    assert "TOOL write_file a.txt" in pane, pane
+    assert len(srv.bodies) == 2, len(srv.bodies)          # asked again: the thought was an empty reply
+    assert "your last reply was empty" in srv.bodies[1], srv.bodies[1]
+    assert "@@END" in pane, pane                           # the thought was shown, to its end
     assert "thought only" in (tmp_path / "ai.trace").read_text()
 
 
@@ -295,3 +296,142 @@ def test_a_thought_cut_by_an_error_is_not_kept_as_the_assistants_words(tmp_path,
             s._drain(0.3)
     assert len(srv.bodies) == 2, len(srv.bodies)
     assert "ZQXTHOUGHT" not in srv.bodies[1], srv.bodies[1]
+
+
+# ---- a reply that looks like a call and is none we can read is never "done" ----
+
+# The shapes of the evaluation's unreadable replies (a server answered in the tags it was trained on).
+UNREAD = {
+    "tag-lines": "<tool_call>read_file\n/var/tmp/x\n</tool_call>",
+    "tag-then-name": "<tool_call>\nread_file\nTASK.md\n</tool_call>",
+    "function-parameter": "<tool_call>\n<function=read_files>\n<parameter=textkit.h\n</parameter>\n</function>\n</tool_call>",
+    "tag-then-our-line": "<tool_call>TOOL read_file TASK.md",
+    "function": "<function=read_file>\n<parameter=path>TASK.md</parameter>\n</function>",
+    "invoke": "<invoke name=\"read_file\">\n<parameter name=\"path\">TASK.md</parameter>\n</invoke>",
+    "after-a-sentence": "Let me read the file first.\n<tool_call>\nread_file\nTASK.md",
+    "mistral": "[TOOL_CALLS][{\"name\": \"read_file\", \"arguments\": {\"path\": \"TASK.md\"}}]",
+}
+PLACEHOLDER = "(a tool call in another form)"
+LATE_ERROR = "TOOL ERROR: your last reply looks like a tool call"
+
+
+# @scenario SC-ai-agent-161
+def test_a_tagged_call_is_asked_again_and_the_run_goes_on(tmp_path, server):
+    (tmp_path / "t.c").write_text(SEED)
+    srv = server(said("<tool_call>read_file\nZQXMARK\n</tool_call>"), said("TOOL read_file t.c"),
+                 said("DONE read it"))
+    pane, trace = _go(tmp_path, srv)
+    assert len(srv.bodies) == 3, len(srv.bodies)
+    assert "reason=done" in _end(trace) and "tool_calls=1 " in _end(trace), _end(trace)
+    assert "agent unreadable n=1 kind=call" in trace, trace
+    assert LATE_ERROR in srv.bodies[1], srv.bodies[1]
+
+
+# @scenario SC-ai-agent-161
+@pytest.mark.parametrize("name", sorted(UNREAD))
+def test_the_replies_of_the_evaluation_never_end_a_run_as_done(tmp_path, server, name):
+    srv = server(said(UNREAD[name]), said("DONE read it"))
+    pane, trace = _go(tmp_path, srv)
+    assert "agent unreadable n=1 kind=call" in trace, trace
+    assert len(srv.bodies) == 2, len(srv.bodies)
+    assert "tool_calls=0 " in _end(trace), _end(trace)
+
+
+# @scenario SC-ai-agent-161
+def test_nothing_runs_from_a_call_that_could_not_be_read(tmp_path, server):
+    srv = server(said("<tool_call>TOOL run_command touch ran.txt"), said("DONE no"))
+    _go(tmp_path, srv)
+    assert not (tmp_path / "ran.txt").exists()
+
+
+# @scenario SC-ai-agent-161
+def test_three_unreadable_calls_in_a_row_end_the_run_and_say_why(tmp_path, server):
+    srv = server(said(UNREAD["tag-lines"]), said(UNREAD["invoke"]), said(UNREAD["function"]), said("DONE late"))
+    pane, trace = _go(tmp_path, srv)
+    assert len(srv.bodies) == 3, len(srv.bodies)
+    assert "agent end reason=tool-form" in trace, trace
+    assert "stopped: the model gave 3 tool calls in a row that could not be read" in pane, pane
+    assert "tool_calls=0 " in _end(trace), _end(trace)
+
+
+# @scenario SC-ai-agent-161
+def test_a_call_that_is_read_starts_the_count_again(tmp_path, server):
+    (tmp_path / "t.c").write_text(SEED)
+    bad = said(UNREAD["tag-lines"])
+    srv = server(bad, bad, said("TOOL read_file t.c"), bad, bad, said("DONE fine"))
+    pane, trace = _go(tmp_path, srv)
+    assert len(srv.bodies) == 6, len(srv.bodies)
+    assert "reason=done" in _end(trace), _end(trace)
+
+
+# @scenario SC-ai-agent-161
+def test_an_empty_reply_is_not_done_and_is_named_as_empty(tmp_path, server):
+    srv = server([], said("DONE after all"))
+    pane, trace = _go(tmp_path, srv)
+    assert len(srv.bodies) == 2, len(srv.bodies)
+    assert "agent unreadable n=1 kind=empty" in trace, trace
+    assert "your last reply was empty" in srv.bodies[1] and LATE_ERROR not in srv.bodies[1], srv.bodies[1]
+    assert "empty reply; asked again (1 of 2)" in pane, pane
+
+
+# @scenario SC-ai-agent-161
+def test_three_empty_replies_end_the_run_and_say_they_were_empty(tmp_path, server):
+    srv = server([], [], [], said("DONE late"))
+    pane, trace = _go(tmp_path, srv)
+    assert "agent end reason=tool-form" in trace, trace
+    assert "the model gave 3 empty replies in a row" in pane, pane
+
+
+# @scenario SC-ai-agent-161
+def test_the_placeholder_sent_back_by_the_model_does_not_end_the_run(tmp_path, server):
+    srv = server(said(UNREAD["tag-lines"]), said(PLACEHOLDER), said("DONE ok"))
+    pane, trace = _go(tmp_path, srv)
+    assert "agent unreadable n=2 kind=call" in trace, trace
+    assert len(srv.bodies) == 3, len(srv.bodies)
+
+
+# @scenario SC-ai-agent-161
+def test_an_unreadable_reply_is_not_in_the_next_runs_history(tmp_path, server):
+    srv = server(said(UNREAD["tag-lines"]), said(UNREAD["invoke"]), said(UNREAD["function"]))
+    _go(tmp_path, srv)
+    kept = "".join(p.read_text() for p in tmp_path.rglob("*.session"))
+    assert "<tool_call>" not in kept and PLACEHOLDER not in kept and "<invoke" not in kept, kept
+
+
+# @scenario SC-ai-agent-161
+def test_the_follow_up_row_says_stopped_after_a_tool_form_end(tmp_path, server):
+    srv = server(said(UNREAD["tag-lines"]), said(UNREAD["invoke"]), said(UNREAD["function"]))
+    pane, _ = _go(tmp_path, srv)
+    assert "stopped - type a follow-up below" in pane and "done - type a follow-up" not in pane, pane
+
+
+# @scenario SC-ai-agent-161
+def test_the_example_sent_back_holds_none_of_the_models_text(tmp_path, server):
+    srv = server(said("<tool_call>ZQXMARK read_file \n</tool_call>"), said("DONE ok"))
+    _go(tmp_path, srv)
+    assert "ZQXMARK" not in srv.bodies[1], srv.bodies[1]
+    assert PLACEHOLDER in srv.bodies[1], srv.bodies[1]
+
+
+# @scenario SC-ai-agent-161
+def test_an_answer_after_done_may_quote_a_call(tmp_path, server):
+    """Guard."""
+    srv = server(said("DONE the format is <tool_call>x</tool_call> in some servers"))
+    pane, trace = _go(tmp_path, srv)
+    assert len(srv.bodies) == 1 and "unreadable" not in trace, trace
+
+
+# @scenario SC-ai-agent-161
+def test_a_fenced_example_in_an_answer_is_an_answer(tmp_path, server):
+    """Guard."""
+    srv = server(said("The form is:\n```\n<tool_call>read_file x</tool_call>\n```\nThat is all."))
+    pane, trace = _go(tmp_path, srv)
+    assert len(srv.bodies) == 1 and "unreadable" not in trace, trace
+
+
+# @scenario SC-ai-agent-161
+def test_plain_prose_is_still_an_answer(tmp_path, server):
+    """Guard."""
+    srv = server(said("The file has three lines and no bug."))
+    pane, trace = _go(tmp_path, srv)
+    assert len(srv.bodies) == 1 and "reason=done" in _end(trace), trace

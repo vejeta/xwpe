@@ -166,6 +166,13 @@ Bugs fixed in 1.6.x:
   out and the status row says how many bytes were left out. A terminal
   without bracketed paste sends the bytes as typed keys, as before.
   Rows: tests/test_paste_crlf.py, tests/test_ai_chat_input_paste_limit.py.
+* When a model answered the agent in a form of tool call the editor does not
+  read (`<tool_call>`, `<function=...>`, `<invoke>` and the like), or with
+  nothing at all, the agent took it for the final answer and said done. It
+  now runs nothing, tells the model what it sent was not read and shows it
+  the form it reads, and asks again; the third such reply in a row ends the
+  run with a line that says so, and the follow-up row reads "stopped". What
+  the model sent is not kept in the saved conversation.
 * A reply that is only the model's thought (its reasoning, with no answer
   after it) is shown and nothing more: a `TOOL` line, a plan, a new file or
   a suggestion written inside a thought is never run, applied or offered. In

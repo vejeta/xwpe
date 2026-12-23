@@ -318,6 +318,15 @@ class ScorerChecks(unittest.TestCase):
                                   "agent tool=step_done arg=2\n")
         self.assertEqual((facts["plans"], facts["steps_done"]), (1, 2))
 
+    def test_an_unreadable_call_is_counted_in_the_malformed_column(self):
+        turn = "agent turn=%d tokens_in=10 tokens_out=5 reason=stop\n"
+        facts = score.trace_facts(turn % 1 + "agent unreadable n=1 kind=call\n"
+                                  + turn % 2 + "agent unreadable n=2 kind=empty\n"
+                                  + turn % 3)
+        self.assertEqual(facts["malformed"], 2)
+        self.assertEqual(score.trace_facts(turn % 1)["malformed"], 0)
+        self.assertIsNone(score.trace_facts("agent tool=plan arg=x\n")["malformed"])
+
 
 class ApprovalBoxes(unittest.TestCase):
     """Answering the editor's two permission boxes."""

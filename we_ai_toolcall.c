@@ -68,6 +68,78 @@ int wpe_tool_line_at(const char *at)
  return !strncmp(at, WPE_TOOL_MARKER, WPE_TOOL_MARKER_LEN);
 }
 
+/* The forms a model writes a call in, other than ours.  They are used only to
+   ask again, never to run anything. */
+static const char *const tc_call_marks[] = {
+ "<tool_call", "<function=", "<function_calls", "<invoke", "<|tool_call",
+ "<|python_tag|>", "[TOOL_CALLS]"
+};
+#define TC_FENCE "```"
+
+/**
+ * tc_line_end - The start of the line after the one that starts at @at.
+ * Return: @at's next line, or the end of the text.
+ */
+static const char *tc_line_end(const char *at)
+{
+ const char *nl = strchr(at, TC_BLANK_NL);
+ return nl ? nl + 1 : at + strlen(at);
+}
+
+/**
+ * tc_line_is_call_mark - Does the line at @at start with a form of a call?
+ * @at: the line, after its leading blanks.  Return: 1 or 0.
+ */
+static int tc_line_is_call_mark(const char *at)
+{
+ size_t i;
+ for (i = 0; i < sizeof tc_call_marks / sizeof tc_call_marks[0]; i++)
+  if (!strncmp(at, tc_call_marks[i], strlen(tc_call_marks[i]))) return 1;
+ return 0;
+}
+
+/**
+ * tc_blank_text - Is @s only blanks?  Return: 1 when it holds nothing else.
+ */
+static int tc_blank_text(const char *s)
+{
+ while (*s && tc_is_blank(*s)) s++;
+ return *s == '\0';
+}
+
+/**
+ * tc_is_placeholder - Is the whole reply one of the editor's own placeholders?
+ * @s: the reply after its leading blanks.  Return: the form it stands for, or prose.
+ */
+static enum wpe_reply_form tc_is_placeholder(const char *s)
+{
+ size_t n = strlen(WPE_TOOL_PLACEHOLDER_CALL);
+ if (!strncmp(s, WPE_TOOL_PLACEHOLDER_CALL, n) && tc_blank_text(s + n))
+  return WPE_REPLY_CALL_UNREADABLE;
+ n = strlen(WPE_TOOL_PLACEHOLDER_EMPTY);
+ if (!strncmp(s, WPE_TOOL_PLACEHOLDER_EMPTY, n) && tc_blank_text(s + n))
+  return WPE_REPLY_EMPTY;
+ return WPE_REPLY_PROSE;
+}
+
+enum wpe_reply_form wpe_reply_form(const char *reply)
+{
+ const char *line;
+ int fenced = 0;
+ enum wpe_reply_form copied;
+ if (tc_blank_text(reply)) return WPE_REPLY_EMPTY;
+ while (tc_is_blank(*reply)) reply++;
+ copied = tc_is_placeholder(reply);
+ if (copied != WPE_REPLY_PROSE) return copied;
+ for (line = reply; *line; line = tc_line_end(line)) {
+  const char *text = line;
+  while (*text == TC_BLANK_SPACE || *text == TC_BLANK_TAB) text++;
+  if (!strncmp(text, TC_FENCE, strlen(TC_FENCE))) { fenced = !fenced; continue; }
+  if (!fenced && tc_line_is_call_mark(text)) return WPE_REPLY_CALL_UNREADABLE;
+ }
+ return WPE_REPLY_PROSE;
+}
+
 /**
  * tc_after_marker - Skip "TOOL " when the line starts with it.
  * @at: the line; @len: its bytes, shortened by the marker when skipped.
