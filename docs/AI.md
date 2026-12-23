@@ -474,10 +474,12 @@ says, so after a read every command the assistant wrote asks, marked or not,
 and the box begins "nothing on this system closes the network for a command".
 That is the price of having no sandbox: every new command asks after the first
 read. A command you typed as a whole line is not held, and neither is one you
-allowed with `y`. A `y` for a command is forgotten when the assistant writes
-any file afterwards (the script may be another script now), and the box then
-says "asked again: files were changed since"; a command you typed is asked once
-after such a change. A command's own output counts as read only once the engine
+allowed with `y`. A `y` for a command holds only while the assistant has done
+nothing since that can change a file: another command of its own that ran, a
+write or patch, a file restored, the engine's Bash or write. The same command
+again in a row stays covered, so `npm install` asks again after a build, and
+the box then says "asked again: something ran or was written since"; a
+command you typed is asked once after such an act. A command's own output counts as read only once the engine
 has it, so the engine's first Bash is not asked about its own output. A chat
 saved by an older editor comes back as having read something, because what it
 read was not kept. The address of a page is sent without its `#fragment`.

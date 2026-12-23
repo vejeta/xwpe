@@ -49,11 +49,13 @@ const char *wpe_ai_taint_source(void);
    that host; another page of a typed host is another address, and an address with a user name, a bad port or a
    half IPv6 host is never typed.  Anything that is no address (a query) is compared as the text he wrote. */
 int wpe_ai_taint_typed(const char *arg);
-/* The assistant wrote a file: what a y covered for a command (sh s.sh) may not be what it covered, so every y for a
-   command is forgotten, and a command the user typed counts as typed no more: each is asked once, with the words
-   that say files changed.  Only a write by the assistant's tools counts (the simple rule). */
-void wpe_ai_taint_files_changed(void);
-/* Has the assistant written a file in this conversation? */
+/* Something of the assistant's ran or wrote (a command of ours, a write or patch, the engine's Bash or write, a
+   restore): what a y covered for a command (sh s.sh) may not be what it covered, so a y holds only while no act
+   has come since, and a command the user typed counts as typed no more after one: each is asked once more.
+   @command is the command that ran, or NULL for a write: the command he typed or allowed does not undo its own y
+   by running, so the same command again in a row stays covered.  One count for all conversations. */
+void wpe_ai_taint_act(const char *command);
+/* Did the last command asked hold a y or a typed line that an act made stale (the words say "asked again")? */
 int wpe_ai_taint_changed(void);
 /* Did the user type @command as a whole line of his own (and no file changed since)?  Only that counts; a part of
    a line never does. */

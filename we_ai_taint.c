@@ -13,9 +13,15 @@ struct WpeAiTaint {
  char *hosts[WPE_AI_TAINT_HOSTS_MAX];      /* the hosts allowed, letters folded */
  int nhosts;
  char *commands[WPE_AI_TAINT_COMMANDS_MAX]; /* the commands allowed, as the model wrote them */
+ unsigned long stamps[WPE_AI_TAINT_COMMANDS_MAX]; /* the act count each y was given at */
  int ncommands;
- int files_changed;                        /* the assistant wrote a file since the conversation began */
+ unsigned long typed_stamp;                /* the act count the user's own words were typed at */
+ int asked_again;                          /* the last command asked held a y or a typed line that acts made stale */
 };
+
+/* Everything the assistant did that can change a file: one count for all conversations, because a file is one
+   thing whoever changed it.  A y or a typed line holds only while this count is what it was. */
+static unsigned long taint_acts;
 
 static WpeAiTaint taint_none;               /* what is in use before any conversation was named: reads nothing for anyone */
 static WpeAiTaint *taint_cur = &taint_none;
@@ -55,7 +61,10 @@ static void taint_clear(WpeAiTaint *t)
 
 WpeAiTaint *wpe_ai_taint_new(void)
 {
- return calloc(1, sizeof(WpeAiTaint));
+ WpeAiTaint *t = calloc(1, sizeof(WpeAiTaint));
+
+ if (t) t->typed_stamp = taint_acts;
+ return t;
 }
 
 void wpe_ai_taint_free(WpeAiTaint *t)
@@ -75,6 +84,7 @@ void wpe_ai_taint_begin(const char *user_text)
 {
  taint_clear(taint_cur);
  taint_cur->user_text = user_text ? strdup(user_text) : NULL;
+ taint_cur->typed_stamp = taint_acts;
 }
 
 void wpe_ai_taint_typed_add(const char *text)
@@ -269,18 +279,16 @@ int wpe_ai_taint_typed(const char *arg)
  return strstr(taint_cur->user_text, arg) != NULL;
 }
 
-void wpe_ai_taint_files_changed(void)
+void wpe_ai_taint_act(const char *command)
 {
- int i;
-
- for (i = 0; i < taint_cur->ncommands; i++) free(taint_cur->commands[i]);
- taint_cur->ncommands = 0;
- taint_cur->files_changed = 1;
+ /* The command he typed or allowed does not undo its own y by running: only another act does. */
+ if (command && (wpe_ai_taint_command_typed(command) || wpe_ai_taint_command_allowed(command))) return;
+ taint_acts++;
 }
 
 int wpe_ai_taint_changed(void)
 {
- return taint_cur->files_changed;
+ return taint_cur->asked_again;
 }
 
 int wpe_ai_taint_command_typed(const char *command)
@@ -288,11 +296,17 @@ int wpe_ai_taint_command_typed(const char *command)
  const char *p = taint_cur->user_text;
  size_t len = command ? strlen(command) : 0;
 
- if (taint_cur->files_changed) return 0;      /* the script he typed may be another script now */
+ taint_cur->asked_again = 0;                 /* a new question about a command begins here */
  while (p && *p && len) {
   size_t line = strcspn(p, "\n");
 
-  if (line == len && strncmp(p, command, len) == 0) return 1;
+  if (line == len && strncmp(p, command, len) == 0) {
+   if (taint_cur->typed_stamp != taint_acts) {   /* something ran or was written since: it may be another script now */
+    taint_cur->asked_again = 1;
+    return 0;
+   }
+   return 1;
+  }
   p += line + (p[line] == '\n');
  }
  return 0;
@@ -332,7 +346,11 @@ int wpe_ai_taint_command_allowed(const char *command)
  int i;
 
  for (i = 0; i < taint_cur->ncommands; i++)
-  if (strcmp(taint_cur->commands[i], command) == 0) return 1;
+  if (strcmp(taint_cur->commands[i], command) == 0) {
+   if (taint_cur->stamps[i] == taint_acts) return 1;
+   taint_cur->asked_again = 1;               /* the y was for the files as they were */
+   return 0;
+  }
  return 0;
 }
 
@@ -340,7 +358,16 @@ void wpe_ai_taint_command_allow(const char *command)
 {
  char *kept;
 
- if (taint_cur->ncommands >= WPE_AI_TAINT_COMMANDS_MAX || wpe_ai_taint_command_allowed(command)) return;
+ int i;
+
+ for (i = 0; i < taint_cur->ncommands; i++)
+  if (strcmp(taint_cur->commands[i], command) == 0) {   /* asked again, and y again: the new count */
+   taint_cur->stamps[i] = taint_acts;
+   return;
+  }
+ if (taint_cur->ncommands >= WPE_AI_TAINT_COMMANDS_MAX) return;
  kept = strdup(command);
- if (kept) taint_cur->commands[taint_cur->ncommands++] = kept;
+ if (!kept) return;
+ taint_cur->stamps[taint_cur->ncommands] = taint_acts;
+ taint_cur->commands[taint_cur->ncommands++] = kept;
 }

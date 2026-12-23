@@ -303,7 +303,7 @@ def test_with_no_sandbox_at_all_a_marked_command_asks_since_the_command_has_the_
 
 
 NO_SANDBOX_WORDS = "nothing on this system closes the network for a command"
-CHANGED_WORDS = "files were changed since"
+CHANGED_WORDS = "something ran or was written since"
 
 
 def _agent_no_sandbox(tmp_path, turns, answers):
@@ -326,20 +326,31 @@ def _agent_no_sandbox(tmp_path, turns, answers):
     return shots, trace.read_text()
 
 
-# @scenario SC-ai-sandbox-taint-25
+# @scenario SC-ai-sandbox-taint-27
 def test_with_no_sandbox_an_unmarked_command_asks_after_a_read_and_says_why(tmp_path):
     shots, _ = _agent_no_sandbox(tmp_path, [READ, "TOOL run_command printf x > ran2"], ["n"])
     assert NO_SANDBOX_WORDS in shots[0], "the box did not say why:\n" + shots[0]
     assert not (tmp_path / "ran2").exists(), "the denied command ran"
 
 
-# @scenario SC-ai-sandbox-taint-25
+# @scenario SC-ai-sandbox-taint-28
 def test_with_no_sandbox_a_command_before_any_read_asks_nothing(tmp_path):
     shots, trace = _agent_no_sandbox(tmp_path, ["TOOL run_command printf x > ran3"], [])
     assert (tmp_path / "ran3").exists() and COMMAND_TRACE not in trace
 
 
-# @scenario SC-ai-sandbox-taint-27
+# @scenario SC-ai-sandbox-taint-30
+@OPEN_NETWORK
+def test_a_y_for_a_command_is_forgotten_when_another_command_changed_the_script(tmp_path, monkeypatch):
+    screen, trace = _agent_commands(
+        tmp_path, monkeypatch,
+        ["printf 'printf a > ran5' > s.sh", "[net] sh s.sh", "[net] sh s.sh", "printf 'printf b > ran5' > s.sh",
+         "[net] sh s.sh"], answers=["y", "Y"])
+    assert trace.count(COMMAND_TRACE) == 2, \
+        "the same command asked again, or the changed script did not ask:\n" + trace[-700:]
+
+
+# @scenario SC-ai-sandbox-taint-29
 def test_a_y_for_a_command_is_forgotten_when_the_assistant_writes_a_file(tmp_path):
     run = "TOOL run_command [net] sh s.sh"
     shots, _ = _agent_no_sandbox(
@@ -544,7 +555,7 @@ HOSTED_FIRST_BASH = textwrap.dedent('''\
 ''')
 
 
-# @scenario SC-ai-sandbox-taint-28
+# @scenario SC-ai-sandbox-taint-31
 @requires("enable-ai-agent-host")
 def test_the_engines_first_bash_is_not_asked_about_its_own_output(tmp_path):
     """The engine reports the call before it asks: the call being asked is not a read yet."""

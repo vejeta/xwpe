@@ -2460,8 +2460,9 @@ Changes
   read, and a file that is not there does not.  A host too long to be shown
   whole is marked as cut and is asked again each time.  Where nothing on the
   system closes the network for a command (no sandbox, macOS, the BSDs), every
-  command asks after a read and the box says why.  A y for a command is
-  forgotten when the assistant writes a file, and the box says so.  A chat
+  command asks after a read and the box says why.  A y for a command holds
+  only until the assistant runs another command or writes or restores a
+  file, and the box says so.  A chat
   saved by an older editor comes back as having read something.  The address
   of a page is sent without its #fragment.
 

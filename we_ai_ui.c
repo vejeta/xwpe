@@ -19787,7 +19787,7 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
   return ai_agent_report_write_failed(f, path, sentence);
  }
  ai_linked_yes_refresh(op, &look, &o.written);
- wpe_ai_taint_files_changed();            /* a y for a command (sh s.sh) was for the file as it was */
+ wpe_ai_taint_act(NULL);                  /* a y for a command (sh s.sh) was for the file as it was */
  result = ai_agent_written_result(f, &o);
  if (where == WPE_SCOPE_OUTSIDE) ai_agent_report_outside(f, path);
  *waits = ai_agent_show_written(op, f, path, result);
@@ -20368,6 +20368,7 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_RUN_COMMAND, shown, refusal));
  net = ai_command_net(arg, with_net);   /* judged before its own output counts as read */
  ai_taint_note_command(arg);        /* whatever it prints is text read from here on */
+ wpe_ai_taint_act(arg);             /* and it may change a file: a y for another command held for the files as they were */
  if (with_git) {
   wpe_ai_git_identity_hand(f);
   ai_agent_show_git_running(f, arg);
@@ -20981,9 +20982,9 @@ static int ai_taint_settle(const char *host, int ok)
 #define AI_TAINT_COMMAND_LEAD_FMT \
   "%s%srun this command with the network, after reading %s (text it read may have asked for this); " \
   "y allows this same command for the rest of the conversation: "
-/* What the question adds when the system has no sandbox, and when files were changed since a y. */
+/* What the question adds when the system has no sandbox, and when something ran or wrote since a y. */
 #define AI_TAINT_NO_SANDBOX_WORDS "nothing on this system closes the network for a command: "
-#define AI_TAINT_CHANGED_WORDS    "asked again: files were changed since: "
+#define AI_TAINT_CHANGED_WORDS    "asked again: something ran or was written since: "
 
 /**
  * ai_taint_command_lead - The words that open a command's question.
@@ -23927,6 +23928,7 @@ static void host_ev_tool(const char *tool, const char *arg, void *ud)
  host_bash_reported_counts();
  wpe_ai_taint_use(g_taint_host);
  if (!strcmp(tool, HOST_TOOL_BASH)) {       /* its output is not a read before the engine has it */
+  wpe_ai_taint_act(arg ? arg : "");         /* but it may change a file */
   g_host_bash_reported = strdup(arg ? arg : "");
  } else
   host_taint_note_tool(tool, arg ? arg : "");   /* a Read it only reports counts as read too */
@@ -25297,6 +25299,7 @@ static void host_taint_learns(enum host_tool_class cls, const char *tool, const 
  char host[WPE_AI_TAINT_HOST_MAX];
  if (cls == HOST_TOOL_CLASS_READ && act->path) host_taint_note_tool(tool, act->path);
  else host_taint_note_tool(tool, shown);
+ if (!strcmp(tool, HOST_TOOL_BASH)) wpe_ai_taint_act(shown);
  if (!strcmp(tool, HOST_TOOL_WEBFETCH)) {
   ai_url_host(shown, host, sizeof host);
   ai_taint_note_web(host);
@@ -25395,7 +25398,7 @@ static void host_ev_written(const char *path, const char *sha, void *ud)
  char place[WPE_PATH_RESOLVED_MAX];
  wpe_ai_loop_note_write(&g_host_loop);
  wpe_ai_taint_use(g_taint_host);
- wpe_ai_taint_files_changed();            /* a y for the engine's command was for the files as they were */
+ wpe_ai_taint_act(NULL);                  /* a y for the engine's command was for the files as they were */
  if (!host_write_place(f, HOST_TOOL_WRITE, path, place, sizeof place)) {
   host_say_unplaced_edit(f, path);
   return;
