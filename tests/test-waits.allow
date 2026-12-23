@@ -180,7 +180,6 @@ tests/test_signal_save.py WE=1
 tests/test_startplan.py WS=2
 tests/test_syntax_algol68.py WS=3
 tests/test_terminal_owner.py WE=4
-tests/test_truecolor_console.py WS=3
 tests/test_wait_owner.py WD=4 WS=1
 tests/test_window_closed.py WD=2
 tests/test_write_owner.py WS=2

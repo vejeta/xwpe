@@ -15,9 +15,10 @@ is what exercises the truecolor path.
 Skips when clangd is absent (same as the other clangd bridge tests).
 """
 from host_tools import needs
-import time
 
-from wpe_driver import WpeSession
+from wpe_driver import WpeSession, wait_until
+
+PAINT_WAIT_S = 20      # clangd answers the token request and the editor repaints
 
 PROG = (
     "#include <stdio.h>\n"
@@ -44,22 +45,21 @@ pytestmark = needs("clangd")
 def test_function_token_is_truecolor_orange(tmp_path):
     with WpeSession(str(tmp_path), PROG, filename="demo.c", wait=2.0,
                     env_extra=DIRECT_TERM) as w:
-        time.sleep(1.0)
         w._drain(1.0)
         # Eager-start began clangd on open; give it a moment to be ready, then
         # toggle the semantic-colours overlay (Alt-Q M), which fetches tokens
         # and repaints.
         w.key(ALT_Q, delay=0.4)
         w.key("e", delay=6.0)           # ensure clangd is up (diagnostics path)
-        time.sleep(1.5)
         w._drain(1.5)
         del w.raw[:]                    # only look at bytes emitted AFTER this
         w.key(ALT_Q, delay=0.4)
-        w.key("m", delay=2.0)           # Alt-Q M: semantic colours on -> repaint
-        time.sleep(1.5)
-        w._drain(2.0)
+        w.key("m", delay=0.4)           # Alt-Q M: semantic colours on -> repaint
+        # The event is the editor's paint of the token: wait for those bytes.
+        painted = wait_until(w, lambda: ORANGE_SGR in bytes(w.raw), PAINT_WAIT_S,
+                             what="the function token painted in 24-bit orange")
         assert w.alive(), "wpe died enabling semantic truecolor"
-        assert ORANGE_SGR in bytes(w.raw), (
+        assert painted, (
             "expected the function token painted in 24-bit orange "
             "(%r) under xterm-direct; semantic overlay did not emit it" %
             ORANGE_SGR.decode())
