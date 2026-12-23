@@ -861,6 +861,16 @@ static void remove_deep(char *leaf, const char *stop)
 	}
 }
 
+/* The number a row builds a deep folder to is never more than the system's own
+   PATH_MAX, whatever pathconf says: macOS answered with more than its mkdir takes. */
+static void test_a_deep_folder_is_never_built_past_the_systems_own_limit(void)
+{
+	chk_true("pathconf's answer inside the limit stands", test_path_limit_of(100, 4096) == 100);
+	chk_true("an answer past PATH_MAX is cut to it", test_path_limit_of((long)WPE_PLATFORM_PATH_MAX + 300, 100000) == WPE_PLATFORM_PATH_MAX);
+	chk_true("no answer means the system's number", test_path_limit_of(-1, 100000) == WPE_PLATFORM_PATH_MAX);
+	chk_true("the caller's room still caps it", test_path_limit_of((long)WPE_PLATFORM_PATH_MAX, 80) == 80);
+}
+
 /* @scenario SC-run-folder-28 */
 static void test_a_safe_tmpdir_too_deep_for_the_folder_falls_back_and_says_so(void)
 {
@@ -1815,6 +1825,7 @@ static void run_rows_that_need_a_safe_chain(void)
 	test_a_safe_tmpdir_below_a_folder_others_can_rename_in_is_refused();
 	test_a_link_is_judged_where_it_leads_and_the_base_is_the_target();
 	test_the_folder_is_made_below_tmpdir_and_named();
+	test_a_deep_folder_is_never_built_past_the_systems_own_limit();
 	test_a_safe_tmpdir_too_deep_for_the_folder_falls_back_and_says_so();
 }
 

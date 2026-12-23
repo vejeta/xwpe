@@ -18,19 +18,32 @@
 
 #include "../we_path.h"
 
-/** test_path_limit - The longest path this system takes under @under, the
+/** test_path_limit_of - The longest path a row may build, from what pathconf
+    answered (@asked, negative when it had no answer) and the bytes the
+    caller's buffers hold (@room).  The system's own number, PATH_MAX of its
+    header, is the ceiling: macOS answered pathconf with more than the 1024
+    bytes its mkdir takes, and a row that built a folder as deep as pathconf
+    promised ended with "File name too long". */
+static inline size_t test_path_limit_of(long asked, size_t room)
+{
+ long limit = asked;
+
+ if (limit < 0)
+  limit = WPE_PLATFORM_PATH_MAX;
+ if (limit > WPE_PLATFORM_PATH_MAX)
+  limit = WPE_PLATFORM_PATH_MAX;
+ if ((size_t)limit > room)
+  limit = (long)room;
+ return (size_t)limit;
+}
+
+/** test_path_limit -The longest path this system takes under @under, the
     terminator included.  @under is an existing folder to ask, the one the
     test works in; @room is the bytes the caller's own path buffers hold, so
     the answer never runs past them. */
 static inline size_t test_path_limit(const char *under, size_t room)
 {
- long limit = pathconf(under, _PC_PATH_MAX);
-
- if (limit < 0)
-  limit = WPE_PLATFORM_PATH_MAX;
- if ((size_t)limit > room)
-  limit = (long)room;
- return (size_t)limit;
+ return test_path_limit_of(pathconf(under, _PC_PATH_MAX), room);
 }
 
 /** test_levels_that_fit - How many levels of names of @name_bytes a folder
