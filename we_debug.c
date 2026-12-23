@@ -3506,7 +3506,8 @@ static void e_d_cursor_at_row_end(FENSTER *mf, int y, int *row, int *col)
  * cursor is at the end of that row, where the answer will appear; the owner
  * of the line says where it is.  Without one it is at the end of the last
  * row, or at the start of the row below a row that is not empty.  Under a
- * window the user zoomed over Messages, the cursor stays in that window.
+ * window the user zoomed over Messages, or while another window is on top
+ * (the Watches beside it), the cursor stays in the window the keys go to.
  */
 static void e_d_messages_place_cursor(FENSTER *mf)
 {
@@ -3517,6 +3518,7 @@ static void e_d_messages_place_cursor(FENSTER *mf)
 
  if (last < 0) return;
  if (e_window_covered(mf)) return;
+ if (mf != mf->ed->f[mf->ed->mxedt]) return;     /* the keys go to the window on top */
  if (wpe_progrow_cursor(b, &y, &len))
   e_d_cursor_at_row_end(mf, y, &row, &col);
  else if (wpe_row_len(b, last) > 0)

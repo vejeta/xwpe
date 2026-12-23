@@ -3954,6 +3954,7 @@ EXTRA_DIST = \
   tests/x11/test_debugger_ends.py \
   tests/x11/test_debug_no_ctty.py \
   tests/x11/test_debug_pause_key.py \
+  tests/x11/test_debug_running_cursor.py \
   tests/x11/test_debug_prefix_after_end.py \
   tests/x11/test_dialog_field_paste.py \
   tests/x11/test_dialog_field_utf8.py \
