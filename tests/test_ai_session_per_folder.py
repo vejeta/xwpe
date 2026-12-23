@@ -583,8 +583,9 @@ def test_a_run_in_b_after_a_chat_in_a_is_checkpointed_and_reviewed_in_b(tmp_path
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "seed"], cwd=folder,
                      check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    srv = Stand([text_turn("an answer in A"), text_turn("TOOL write_file sub/deep.txt\nrun made this\n@@END"),
-                 text_turn("DONE wrote")])
+    # A command changes the file, so the checkpoint has to be the folder's own to know it (write_file records its own).
+    srv = Stand([text_turn("an answer in A"), text_turn("TOOL run_command echo changed > sub/deep.txt"),
+                 text_turn("DONE changed")])
     srv.start()
     try:
         with WpeSession(str(a), SEED, args=(str(b / "b.c"),), cols=160, rows=40, env_extra=_env(tmp_path, srv)) as s:
@@ -598,10 +599,13 @@ def test_a_run_in_b_after_a_chat_in_a_is_checkpointed_and_reviewed_in_b(tmp_path
             _agent(s, GOAL_A)
             assert wait_trace(s, tmp_path / "ai.trace", "changeset n=", POLL_S), \
                 "the review of the run in B listed nothing:\n" + (tmp_path / "ai.trace").read_text()[-1500:]
+            assert (b / "sub" / "deep.txt").read_text() == "changed\n", "the run did not change the file in B"
+            s.key("r", delay=1.0)                        # restore what the run changed
+            assert wait_until(s, lambda: (b / "sub" / "deep.txt").read_text() == "what was committed\n", POLL_S), \
+                "r did not give the file back:\n" + "\n".join(s.display())
     finally:
         srv.stop()
-    assert (b / "sub" / "deep.txt").exists(), "the run did not write in B"
-    assert "changeset n=1" in (tmp_path / "ai.trace").read_text(), "the review did not list the file the run wrote"
+    assert "changeset n=1" in (tmp_path / "ai.trace").read_text(), "the review did not list the file the run changed"
 
 
 # @scenario SC-ai-session-19
@@ -626,6 +630,36 @@ def test_a_question_asked_from_a_window_goes_into_that_windows_folders_conversat
     kept = _sessions(tmp_path)
     assert not [p for p, text in kept.items() if str(b) in p and ASK_B in text], \
         "a question asked from A went into B's conversation: %r" % kept
+
+
+# @scenario SC-ai-session-20
+def test_the_chat_stays_with_its_folder_while_its_answer_is_coming(tmp_path):
+    """B's chat asked, its answer still coming; the chat is asked again from A's window.  It stays with B: the answer
+    is B's, and A's file holds nothing of it."""
+    a, b = _two_folders(tmp_path)
+    srv = Stand([Held([_chunk({"content": "B's answer "})])])
+    srv.start()
+    try:
+        with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
+            s.key(F6, delay=0.6)                         # B's window
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)
+            s.key(ASK_B)
+            s.key("\r", delay=1.0)
+            assert wait_until(s, srv.seen.is_set, POLL_S), "the chat in B never asked"
+            s.key(F6, delay=0.6)                         # A's window
+            s.key(ALT.AI)
+            s.key("a", delay=0.6)                        # asked again while B's answer comes
+            srv.release.set()
+            assert wait_until(s, _kept(tmp_path, b, ANSWER_A), POLL_S), \
+                "B's answer was not kept for B:\n" + "\n".join(s.display()) + repr(_sessions(tmp_path))
+    finally:
+        srv.stop()
+    kept = _sessions(tmp_path)
+    in_b = [text for place, text in kept.items() if str(b) in place]
+    assert in_b and ASK_B in in_b[0], in_b
+    assert not [p for p, text in kept.items() if str(a) in p and (ASK_B in text or ANSWER_A in text)], \
+        "B's talk went into A's conversation: %r" % kept
 
 
 # @scenario SC-ai-session-9

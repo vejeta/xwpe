@@ -7560,8 +7560,9 @@ static void ai_chat_take_window(FENSTER *f)
  WpeConv *c = wpe_conv_open(f);
  char line[WPE_PATH_SIZE + 96];
 
- if (c && c != g_chat_conv && g_ai_input_len > 0) {
-  (void)WPE_FMT_SHOWN(line, "[AI] the chat stays with %s: send or clear the line first", wpe_conv_place(g_chat_conv));
+ if (c && c != g_chat_conv && (g_ai_input_len > 0 || wpe_ai_busy())) {
+  (void)WPE_FMT_SHOWN(line, "[AI] the chat stays with %s: %s", wpe_conv_place(g_chat_conv),
+                      wpe_ai_busy() ? "its answer is still coming" : "send or clear the line first");
   ai_pane(f, line, AI_ROLE_MACHINERY, 0);
  } else if (c && c != g_chat_conv) {
   ai_chat_adopt_conversation(c);               /* takes over the hold the open gave */

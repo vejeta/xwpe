@@ -161,6 +161,7 @@
   {"id": "SC-ai-session-16", "requirement": "A run in one folder reads, lists, runs a command and writes in that folder", "layer": "ncurses", "test": "tests/test_ai_session_per_folder.py::test_a_run_in_one_folder_reads_lists_runs_and_writes_in_that_folder", "status": "new"},
   {"id": "SC-ai-session-17", "requirement": "A folder that cannot be entered refuses the step and names the folder", "layer": "ncurses", "test": "tests/test_ai_session_per_folder.py::test_a_folder_that_cannot_be_entered_refuses_the_step_and_names_the_folder", "status": "new"},
   {"id": "SC-ai-session-18", "requirement": "A run in B after a chat in A is checkpointed and reviewed in B", "layer": "ncurses", "test": "tests/test_ai_session_per_folder.py::test_a_run_in_b_after_a_chat_in_a_is_checkpointed_and_reviewed_in_b", "status": "new"},
-  {"id": "SC-ai-session-19", "requirement": "A question asked from a window goes into that window's folder's conversation", "layer": "ncurses", "test": "tests/test_ai_session_per_folder.py::test_a_question_asked_from_a_window_goes_into_that_windows_folders_conversation", "status": "new"}
+  {"id": "SC-ai-session-19", "requirement": "A question asked from a window goes into that window's folder's conversation", "layer": "ncurses", "test": "tests/test_ai_session_per_folder.py::test_a_question_asked_from_a_window_goes_into_that_windows_folders_conversation", "status": "new"},
+  {"id": "SC-ai-session-20", "requirement": "The chat stays with its folder while its answer is coming", "layer": "ncurses", "test": "tests/test_ai_session_per_folder.py::test_the_chat_stays_with_its_folder_while_its_answer_is_coming", "status": "new"}
  ]
 }
