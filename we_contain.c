@@ -3901,24 +3901,51 @@ static void contain_system_force(WpeContainSystem *s)
    Asking what the system can hold starts bubblewrap, pasta, the helper and a
    dozen smaller programs one after the other: under load that is seconds in
    which a dialog that wants only to show the answer would not open.  A
-   screen that can show "checking" starts the probe here instead: one child
-   process of the editor runs the same probe and writes the answer on a pipe,
-   and the loop takes it when it comes.  At most one runs; a second ask joins
-   it.  A command that needs the answer before it came waits for it here. */
+   screen that can show "checking" starts the probe here instead: the editor
+   itself is started again in its probe mode (a short run that makes the same
+   probe and writes the answer as one line), through the owner of children, and
+   the loop takes the line when it comes.  A fresh process, not a copy of the
+   editor: the copy of a graphical editor holds locks of its font thread that
+   nothing would release.  At most one runs; a second ask joins it.  A command
+   that needs the answer before it came waits for it here.  Where the system
+   ends a child with its parent (Linux, FreeBSD) a probe out when the editor is
+   killed ends with it; on macOS, NetBSD and OpenBSD the owner's ladder ends it
+   when the editor ends normally, and after a kill it ends by itself, each step
+   it takes being bounded already. */
 
 #define CONTAIN_PROBE_WAIT_MS 60000        /* the most a command waits for the probe that runs (each step is bounded already) */
+#define CONTAIN_PROBE_WHAT    "the sandbox probe"
+#define CONTAIN_PROBE_MARK    "WPE-PROBE "/* the line of the probe's answer: the mark, the answer as hex, a line end */
+#define CONTAIN_HEX_DIGITS    "0123456789abcdef"
+#define CONTAIN_NIBBLE_BITS   4
+#define CONTAIN_NIBBLE_MASK   0x0f
+#define CONTAIN_BYTE_HEX      2            /* hex digits of one byte */
+#define CONTAIN_PROBE_OUT_MAX (sizeof(WpeContainSystem) * CONTAIN_BYTE_HEX + 256)   /* the line, with room for words before it */
 
-static WpeChildJob contain_job = { WPE_CHILD_NO_FD, 0 };   /* the running probe: its pipe and its process (pid 0 for none) */
-static size_t contain_async_got;                    /* bytes of the answer taken so far */
-static WpeContainSystem contain_async_buf;
+static char contain_self[WPE_PATH_SIZE];            /* the editor's own program, or "" when it is not known */
+static int contain_probing;                         /* a probe runs beside the editor */
+static WpeContainProbeStart contain_probe_start;    /* how the editor starts its own probe mode (its start plan is the editor's, not ours) */
+
+/**
+ * wpe_contain_probe_start_set - Say how the probe beside the editor is started.
+ * @fn: starts the command @argv, keeps at most @max bytes of its output and calls the function it is given
+ * once from the loop when the command ended; 0 on success.
+ *
+ * The editor's start plan judges every program it starts; the owner of the containment is linked into
+ * programs that have none, so the editor says how at its start.
+ */
+void wpe_contain_probe_start_set(WpeContainProbeStart fn)
+{
+ contain_probe_start = fn;
+}
 static void (*contain_async_done)(void *);          /* told once when the answer is kept */
 static void *contain_async_data;
 
 /**
  * contain_probe_hold - The test seam that holds the probe until a row lets it go.
  *
- * The probe's own process opens the fifo named by "probe-hold=<path>" in
- * XWPE_AI_CONTAIN_FORCE and reads a byte from it before it starts, so a row
+ * The probe's own process waits on the fifo named by "probe-hold=<path>" in
+ * XWPE_AI_CONTAIN_FORCE (the test seam's one hold) before it starts, so a row
  * sees the screen while the answer is not there and then lets it come.
  */
 static void contain_probe_hold(void)
@@ -3927,70 +3954,136 @@ static void contain_probe_hold(void)
 
  if (!wpe_test_seams_on() || !contain_force_word(WPE_CONTAIN_FORCE_PROBE_HOLD, path, sizeof path))
   return;
- (void)wpe_test_hold_on_fifo(path, -1, NULL);
+ (void) wpe_test_hold_on_fifo(path, -1, NULL);   /* the test's one hold on a fifo: a byte lets the probe go */
 }
 
-/** contain_async_close - Let the pipe of the finished probe go and forget the process. */
-static void contain_async_close(void)
+/** contain_hex_value - The value of one hex digit, or -1. */
+static int contain_hex_value(int c)
 {
- if (contain_job.fd != WPE_CHILD_NO_FD)
-  wpe_fd_del(contain_job.fd);
- wpe_child_job_end(&contain_job);
- contain_async_got = 0;
+ const char *at = c ? strchr(CONTAIN_HEX_DIGITS, c) : NULL;
+
+ return at ? (int)(at - CONTAIN_HEX_DIGITS) : -1;
 }
 
 /**
- * contain_async_end - The probe's pipe closed: keep its answer when whole, and tell the asker.
- *
- * A probe that ended without its whole answer (killed, out of memory) leaves
- * nothing kept: the next ask makes it in the editor itself, as before.
+ * contain_probe_answer - Read the probe's line in @out into @s.
+ * @out: what the probe's run wrote; @s: receives the answer.
+ * Return: 1 when the whole answer was there, 0 when it was not (the run was ended, or wrote something else).
  */
-static void contain_async_end(void)
+static int contain_probe_answer(const char *out, WpeContainSystem *s)
+{
+ const char *line = strstr(out, CONTAIN_PROBE_MARK);
+ unsigned char *dst = (unsigned char *)s;
+ size_t i;
+ int hi;
+ int lo;
+
+ if (!line)
+  return 0;
+ line += strlen(CONTAIN_PROBE_MARK);
+ for (i = 0; i < sizeof *s; i++) {
+  hi = contain_hex_value((unsigned char)line[i * CONTAIN_BYTE_HEX]);
+  lo = hi < 0 ? -1 : contain_hex_value((unsigned char)line[i * CONTAIN_BYTE_HEX + 1]);
+  if (lo < 0)
+   return 0;
+  dst[i] = (unsigned char)((hi << CONTAIN_NIBBLE_BITS) | lo);
+ }
+ return 1;
+}
+
+/**
+ * contain_async_arrived - The owner: the probe's run ended.  Keep its answer when whole, and tell the asker.
+ * @status: its wait status; @out, @len: what it wrote.
+ *
+ * A probe that ended without its whole answer (killed, no memory) leaves nothing
+ * kept: the next ask makes it in the editor itself, as before.
+ */
+static void contain_async_arrived(void *data, int status, const char *out, size_t len)
 {
  void (*done)(void *) = contain_async_done;
- void *data = contain_async_data;
- int whole = contain_async_got == sizeof contain_async_buf;
+ void *done_data = contain_async_data;
+ WpeContainSystem answer;
 
- if (whole) {
-  contain_sys = contain_async_buf;
+ (void)data;
+ (void)status;
+ (void)len;
+ if (contain_probe_answer(out, &answer)) {
+  contain_sys = answer;
   contain_system_keep();
  }
+ contain_probing = 0;
  contain_async_done = NULL;
  contain_async_data = NULL;
- contain_async_close();
  wpe_child_trace_note("containment probe ended");
  if (done)
-  done(data);
+  done(done_data);
 }
 
-/** contain_async_ready - The loop says the probe's pipe has something: take it, and end when it closed. */
-static void contain_async_ready(int fd, void *data)
-{
- (void)fd;
- (void)data;
- if (contain_job.pid == 0)
-  return;
- if (!wpe_child_job_take(&contain_job, &contain_async_buf, &contain_async_got, sizeof contain_async_buf))
-  contain_async_end();
-}
-
-/** contain_async_work - The probe's own process: make the answer (the child owner writes it on the pipe and ends). */
-static void contain_async_work(void *out, void *data)
-{
- (void)data;
- contain_probe_hold();
- contain_system_probe((WpeContainSystem *)out);
-}
-
-/** contain_async_finished - Has the probe ended (the wait's question)?  Takes what has come. */
+/** contain_async_finished - Has the probe ended (the wait's question)? */
 static int contain_async_finished(void)
 {
- if (contain_job.pid == 0)
-  return 1;
- if (wpe_child_job_take(&contain_job, &contain_async_buf, &contain_async_got, sizeof contain_async_buf))
-  return 0;
- contain_async_end();
- return 1;
+ return !contain_probing;
+}
+
+/**
+ * wpe_contain_self_note - Learn the editor's own program, to start it again in its probe mode.
+ * @argv0: the name the editor was started by.
+ *
+ * With a folder in the name that is the program; with none the program is looked for along PATH,
+ * as the system found it.  Not known (a name that is nowhere): no probe runs beside the editor,
+ * and what asks for the answer makes it in the editor itself.
+ */
+void wpe_contain_self_note(const char *argv0)
+{
+ const char *path = getenv("PATH");
+ char candidate[WPE_PATH_SIZE];
+ size_t word;
+
+ contain_self[0] = '\0';
+ if (!argv0 || !*argv0)
+  return;
+ if (strchr(argv0, '/')) {
+  if (access(argv0, X_OK) == 0)
+   contain_path_set(contain_self, sizeof contain_self, argv0);
+  return;
+ }
+ while (path && *path) {
+  word = strcspn(path, ":");
+  if (word && word + strlen(argv0) + 2 <= sizeof candidate) {
+   WPE_FMT_SHOWN(candidate, "%.*s/%s", (int)word, path, argv0);
+   if (access(candidate, X_OK) == 0) {
+    contain_path_set(contain_self, sizeof contain_self, candidate);
+    return;
+   }
+  }
+  path += word;
+  if (*path == ':')
+   path++;
+ }
+}
+
+/**
+ * wpe_contain_probe_main - The editor started in its probe mode: make the probe, write the answer, end.
+ * Return: the exit status of the run.
+ *
+ * The answer is one line, the mark and the bytes of the answer as hex, so what the programs of the
+ * probe say on the way cannot be taken for it.
+ */
+int wpe_contain_probe_main(void)
+{
+ WpeContainSystem s;
+ const unsigned char *src = (const unsigned char *)&s;
+ size_t i;
+
+ contain_probe_hold();
+ contain_system_probe(&s);
+ fputs(CONTAIN_PROBE_MARK, stdout);
+ for (i = 0; i < sizeof s; i++) {
+  fputc(CONTAIN_HEX_DIGITS[src[i] >> CONTAIN_NIBBLE_BITS], stdout);
+  fputc(CONTAIN_HEX_DIGITS[src[i] & CONTAIN_NIBBLE_MASK], stdout);
+ }
+ fputc('\n', stdout);
+ return fflush(stdout) == 0 ? 0 : 1;
 }
 
 /**
@@ -4001,7 +4094,7 @@ static int contain_async_finished(void)
  */
 int wpe_contain_system_ready(void)
 {
- return contain_job.pid == 0 && contain_system_current();
+ return !contain_probing && contain_system_current();
 }
 
 /**
@@ -4013,34 +4106,39 @@ int wpe_contain_system_ready(void)
  */
 int wpe_contain_system_begin(void (*done)(void *), void *data)
 {
+ char *const argv[] = { contain_self, (char *)WPE_CONTAIN_PROBE_ARG, NULL };
+ int started;
+
  if (wpe_contain_system_ready())
   return 0;
- if (contain_job.pid) {
+ if (contain_probing) {
   contain_async_done = done;            /* two opens in a row: one probe, the later asker told */
   contain_async_data = data;
   return 1;
  }
- if (wpe_child_job_start(contain_async_work, NULL, sizeof contain_async_buf, &contain_job) != 0)
-  return 0;
- wpe_child_trace_note("containment probe started");
- contain_async_got = 0;
+ if (!contain_self[0])
+  return 0;                             /* no program to start again: the asker makes it in the editor */
+ if (!contain_probe_start)
+  return 0;                             /* nothing to start it with (the helper's own build) */
  contain_async_done = done;
  contain_async_data = data;
- if (wpe_fd_add(contain_job.fd, POLLIN, contain_async_ready, NULL) != 0) {
+ started = contain_probe_start(argv, CONTAIN_PROBE_OUT_MAX, contain_async_arrived, NULL);
+ if (started != 0) {
   contain_async_done = NULL;
-  (void) wpe_fd_wait_for(contain_async_finished, CONTAIN_PROBE_WAIT_MS, "the sandbox probe");
+  contain_async_data = NULL;
   return 0;
  }
+ contain_probing = 1;
+ wpe_child_trace_note("containment probe started");
  return 1;
 }
 
 /** contain_system_probed - Make the kept answer the system's current one. */
 static void contain_system_probed(void)
 {
- if (contain_job.pid) {
+ if (contain_probing) {
   /* it is waited for: a command goes on with the answer, the loop serving meanwhile */
-  if (wpe_fd_wait_for(contain_async_finished, CONTAIN_PROBE_WAIT_MS, "the sandbox probe") != WPE_WAIT_DONE)
-   contain_async_end();         /* the wait ran out: what came is not whole, nothing is kept */
+  (void) wpe_fd_wait_for(contain_async_finished, CONTAIN_PROBE_WAIT_MS, "the sandbox probe");
  }
  if (!contain_system_current()) {
   contain_system_probe(&contain_sys);

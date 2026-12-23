@@ -15,6 +15,7 @@
 #include "messages.h"
 #include "edit.h"
 #include "we_ai.h"      /* AI assistant config init (guarded by WPE_AI) */
+#include "we_contain.h"
 #include "we_features.h"
 #include "we_fit.h"
 #include "we_lineend.h"
@@ -483,6 +484,14 @@ int main(int argc, char **argv)
  /* Which descriptors the editor was started with, before anything opens one:
     a name such as /dev/fd/63 is the user's data only if its number is here. */
  wpe_read_note_start();
+
+ /* The editor started again by itself to ask the system what the sandbox can do,
+    beside the editor that waits for the answer: no screen, no files. */
+ wpe_contain_self_note(argv[0]);
+ if (argc == 2 && strcmp(argv[1], WPE_CONTAIN_PROBE_ARG) == 0) {
+  e_ini_probe_mode();
+  return wpe_contain_probe_main();
+ }
 
  /* Non-interactive query flags, answered before any terminal/UI setup so they
     work with no controlling tty -- in scripts, pipes and packaging test suites.

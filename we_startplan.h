@@ -315,6 +315,8 @@ void wpe_startplan_answered(WpeStartPlan *p, int verdict);
 WpeStartPlan *wpe_startplan_fixed(int kind, const char *name, char *const argv[]);
 int wpe_startplan_capture(WpeStartPlan *p, char *out, size_t max, long deadline_ms,
                           int *status, const char *what);
+int wpe_startplan_capture_async(int kind, const char *name, char *const argv[], size_t max,
+                                void (*done)(void *data, int status, const char *out, size_t len), void *data);
 int wpe_startplan_probe(WpeStartPlan *p, char *out, size_t max, long deadline_ms,
                         int *status, const char *what);
 int wpe_startplan_run_to_file(WpeStartPlan *p, const char *path, long deadline_ms,

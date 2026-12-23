@@ -2335,6 +2335,53 @@ int wpe_startplan_probe(WpeStartPlan *p, char *out, size_t max, long deadline_ms
  return rc;
 }
 
+/* A short fixed command nobody waits for: its plan is kept until its end. */
+typedef struct {
+ WpeStartPlan *plan;
+ WpeChildAsyncFn done;
+ void *data;
+} StartplanAsync;
+
+/** startplan_async_ended - The command ended: free its plan, then tell the caller. */
+static void startplan_async_ended(void *data, int status, const char *out, size_t len)
+{
+ StartplanAsync *a = data;
+ WpeChildAsyncFn done = a->done;
+ void *done_data = a->data;
+
+ wpe_startplan_free(a->plan);
+ free(a);
+ if (done)
+  done(done_data, status, out, len);
+}
+
+/**
+ * wpe_startplan_capture_async - Start a fixed short command of the editor's own and go on.
+ * @kind: WPE_START_*; @name: its name; @argv: the command line; @max: the most of its output kept;
+ * @done: called once from the loop, with its status and output, when it ended; @data: its argument.
+ * Return: 0 started, -1 when nothing was started (nothing left running).
+ *
+ * The sandbox's probe: its plan is clean, as wpe_startplan_fixed says, and the command is
+ * not waited for.
+ */
+int wpe_startplan_capture_async(int kind, const char *name, char *const argv[], size_t max,
+                                WpeChildAsyncFn done, void *data)
+{
+ StartplanAsync *a = calloc(1, sizeof *a);
+
+ if (!a)
+  return -1;
+ a->plan = wpe_startplan_fixed(kind, name, argv);
+ a->done = done;
+ a->data = data;
+ if (!a->plan || wpe_child_capture_async(a->plan, argv, max, name, startplan_async_ended, a) != 0) {
+  wpe_startplan_free(a->plan);
+  free(a);
+  return -1;
+ }
+ return 0;
+}
+
 /**
  * wpe_startplan_run_to_file - Run a short command's plan into a file.
  * @p: the plan; the rest as wpe_child_run_to_file.

@@ -1180,6 +1180,7 @@ int e_get_sw_cmp(int xin, int yin, int x, int y, int xmin, int ymin, int c);
 int e_get_opt_sw(int c, int x, int y, W_OPTSTR *o);
 int e_opt_kst(W_OPTSTR *o);
 int e_opt_text_set(W_OPTSTR *o, int index, const char *text);
+void e_ini_probe_mode(void);
 int e_opt_kst_message(W_OPTSTR *o);
 int e_opt_kst_series(W_OPTSTR *o);
 int e_edt_options(FENSTER *f);

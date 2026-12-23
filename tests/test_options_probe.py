@@ -30,7 +30,6 @@ def _env(tmp_path):
     fifo = tmp_path / "probe.fifo"
     os.mkfifo(str(fifo))
     return {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "ask",
-            "XWPE_TEST_SEAMS": "1",
             "XWPE_AI_CONTAIN_FORCE": "probe-hold=%s" % fifo,
             "XWPE_AI_TRACE": str(tmp_path / "ai.trace"),
             "XWPE_UI_TRACE": str(tmp_path / "ui.trace")}

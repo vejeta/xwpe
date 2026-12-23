@@ -22,7 +22,7 @@ WRITTEN = "options sandbox line written"
 STARTED = "containment probe started"
 ENDED = "containment probe ended"
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "ask", "XDG_CONFIG_HOME": "",
-       "XWPE_TEST_SEAMS": "1", "XWPE_AI_CONTAIN_FORCE": "probe-hold=" + HOLD_NAME,
+       "XWPE_AI_CONTAIN_FORCE": "probe-hold=" + HOLD_NAME,
        "XWPE_AI_TRACE": TRACE_NAME, "XWPE_UI_TRACE": UI_TRACE_NAME}
 
 

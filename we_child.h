@@ -383,15 +383,11 @@ void wpe_child_say_over_set(void (*over)(const char *line));
 #define WPE_CAPTURE_TIMED_OUT   1    /* the deadline came: it was ended */
 #define WPE_CAPTURE_CANCELLED   2    /* the user stopped the wait: it was ended */
 #define WPE_CAPTURE_NOT_STARTED (-1) /* it could not be started */
-/* A piece of the editor's own work in a process of its own (the sandbox's probe), its answer taken from a
-   pipe by the loop; see we_child.c. */
-typedef struct {
- int fd;                         /* the editor's end of the pipe, or WPE_CHILD_NO_FD */
- int pid;                        /* the process, 0 for none */
-} WpeChildJob;
-int  wpe_child_job_start(void (*work)(void *out, void *data), void *data, size_t size, WpeChildJob *job);
-int  wpe_child_job_take(WpeChildJob *job, void *dst, size_t *got, size_t size);
-void wpe_child_job_end(WpeChildJob *job);
+/* A short command of the editor's own that nobody waits for (the sandbox's probe): its output is taken on the
+   loop and @done is called once when it ended, with its wait status and its output (valid until it returns). */
+typedef void (*WpeChildAsyncFn)(void *data, int status, const char *out, size_t len);
+int  wpe_child_capture_async(const struct WpeStartPlan *plan, char *const argv[], size_t max,
+                             const char *what, WpeChildAsyncFn done, void *data);
 int  wpe_child_capture(char *const argv[], char *out, size_t max,
                        long deadline_ms, int *status, const char *what);
 int  wpe_child_probe(char *const argv[], char *out, size_t max,

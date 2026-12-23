@@ -5863,10 +5863,9 @@ int e_opt_text_set(W_OPTSTR *o, int index, const char *text)
  if (!o || index < 0 || index >= o->tn)
   return -1;
  t = o->tstr[index];
- copy = MALLOC(strlen(text) + 1);
+ copy = WpeStrdup(text);
  if (!copy)
   return -1;
- strcpy(copy, text);
  width = wpe_fit_cells(t->txt);
  if (e_opt_element_visible(o, t->x, t->y, width))
   for (i = 0; i < width; i++)

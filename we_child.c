@@ -5783,110 +5783,86 @@ static int wpe_capture_run(const struct WpeStartPlan *plan, char *const argv[],
                            deaf));
 }
 
-/* ---- a piece of the editor's own work in a process of its own ----------------
-   The sandbox's probe starts a dozen programs one after the other.  A screen
-   that must not wait for it gives the work to a process made here: it runs the
-   function, writes what it made on a pipe and ends; the editor's loop takes
-   the bytes when they come.  The process draws nothing and says nothing on the
-   status row (a second writer on the display's connection would break it), and
-   it ends with the editor. */
+/* ---- a short command of the editor's own that nobody waits for ----------------
+   The sandbox's probe is a program of its own (the editor started in its probe
+   mode) that starts a dozen others one after the other.  A screen that must not
+   wait for it starts it here and goes on: the loop takes its output as it comes
+   and tells the caller when it ended.  The program is the owner's child like any
+   other: the system ends it with the editor where it can, the owner's ladder
+   ends it when the editor ends. */
+
+typedef struct {
+ WpeCapture cap;                 /* the command; cap.out is the answer's buffer, owned here */
+ WpeChildAsyncFn done;           /* told once when it ended */
+ void *data;
+} WpeAsyncCapture;
 
 /**
- * wpe_child_job_start - Run @work in a process of its own and give back the pipe its answer comes on.
- * @work: makes the answer in @out (@size bytes) from @data; @data: its argument;
- * @size: the bytes of the answer; @job: receives the pipe and the process.
- * Return: 0 started, -1 when the pipe or the process could not be made.
+ * wpe_async_on_end - The owner: the command ended.  Release it, then tell the caller.
  */
-int wpe_child_job_start(void (*work)(void *out, void *data), void *data, size_t size, WpeChildJob *job)
+static void wpe_async_on_end(WpeChild *c, int status, int how, void *data)
 {
- int fds[2];
- pid_t pid;
+ WpeAsyncCapture *a = data;
+ WpeChildAsyncFn done = a->done;
+ void *done_data = a->data;
+ char *out = a->cap.out;
+ size_t len;
+ int final;
 
- job->fd = WPE_CHILD_NO_FD;
- job->pid = 0;
- if (pipe(fds) != 0)
-  return(-1);
- fcntl(fds[0], F_SETFD, FD_CLOEXEC);
- fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL) | O_NONBLOCK);
- fflush(NULL);
- pid = fork();
- if (pid < 0)
- {
-  close(fds[0]);
-  close(fds[1]);
-  return(-1);
- }
- if (pid == 0)
- {
-  void *out = calloc(1, size);
-  size_t sent = 0;
-  ssize_t n;
-
-  close(fds[0]);
-  wpe_child_say_hook = NULL;
-  (void)wpe_platform_die_with_parent(SIGKILL);
-  if (!out)
-   _exit(1);
-  work(out, data);
-  while (sent < size)
-  {
-   n = write(fds[1], (char *)out + sent, size - sent);
-   if (n <= 0)
-    _exit(1);
-   sent += (size_t)n;
-  }
-  _exit(0);
- }
- close(fds[1]);
- job->fd = fds[0];
- job->pid = pid;
- return(0);
+ wpe_capture_on_end(c, status, how, &a->cap);
+ final = a->cap.status;
+ wpe_capture_finish(&a->cap);
+ len = a->cap.len;
+ free(a);
+ if (done)
+  done(done_data, final, out, len);
+ free(out);
 }
 
 /**
- * wpe_child_job_take - Take the bytes the job has written.
- * @job: the job; @dst: where the answer is gathered; @got: bytes gathered so far (updated); @size: its whole size.
- * Return: 1 while the job runs on (nothing more to take now), 0 once its pipe closed.
+ * wpe_child_capture_async - Start a short command of the editor's own and go on.
+ * @plan: the start plan of the command, which the caller keeps until @done is called;
+ * @argv: the command; @max: the most of its output kept (one byte more is the end mark);
+ * @what: names it on the status row; @done: called once, from the loop, with the
+ * command's wait status (WPE_CAPTURE_STATUS_LOST when it did not end by itself) and its
+ * output, which is the caller's only until @done returns; @data: its argument.
+ * Return: 0 started, -1 when nothing could be started (nothing left running).
  */
-int wpe_child_job_take(WpeChildJob *job, void *dst, size_t *got, size_t size)
+int wpe_child_capture_async(const struct WpeStartPlan *plan, char *const argv[], size_t max,
+                            const char *what, WpeChildAsyncFn done, void *data)
 {
- ssize_t n;
+ WpeAsyncCapture *a = calloc(1, sizeof *a);
+ WpeChildSpec spec;
 
- for (;;)
+ if (!a)
+  return(-1);
+ a->cap.out = calloc(1, max + 1);
+ a->cap.max = max + 1;
+ a->cap.status = WPE_CAPTURE_STATUS_LOST;
+ a->cap.deaf = 1;
+ a->done = done;
+ a->data = data;
+ if (!a->cap.out)
  {
-  n = read(job->fd, (char *)dst + *got, size - *got);
-  if (n > 0)
-  {
-   *got += (size_t)n;
-   if (*got == size)
-    return(0);
-   continue;
-  }
-  if (n < 0 && (errno == EINTR))
-   continue;
-  if (n < 0 && errno == EAGAIN)
-   return(1);
+  free(a);
+  return(-1);
+ }
+ wpe_capture_spec(&spec, plan, argv, NULL, what);
+ spec.die_with_editor = 1;
+ a->cap.what = spec.what;
+ if (wpe_child_start(&spec, &a->cap.child, wpe_async_on_end, a) < 0)
+ {
+  free(a->cap.out);
+  free(a);
+  return(-1);
+ }
+ if (a->cap.child.out_fd >= 0 &&
+     wpe_fd_add(a->cap.child.out_fd, POLLIN, wpe_capture_on_readable, &a->cap) < 0)
+ {
+  wpe_child_end_detached(&a->cap.child, SIGKILL);   /* the owner reports its end to wpe_async_on_end, which frees */
   return(0);
  }
-}
-
-/**
- * wpe_child_job_end - The job is over (its pipe closed, or it is given up): let both go.
- * @job: the job.
- */
-void wpe_child_job_end(WpeChildJob *job)
-{
- if (job->fd != WPE_CHILD_NO_FD)
-  close(job->fd);
- job->fd = WPE_CHILD_NO_FD;
- if (job->pid > 0)
- {
-  (void) waitpid(job->pid, NULL, WNOHANG);
-  if (kill(job->pid, 0) == 0)
-   (void) kill(job->pid, SIGKILL);   /* given up while it ran: the exact process this editor made */
-  (void) waitpid(job->pid, NULL, WNOHANG);
- }
- job->pid = 0;
+ return(0);
 }
 
 /**

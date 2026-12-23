@@ -682,6 +682,13 @@ typedef struct WpeContainSystem {
 void wpe_contain_system(WpeContainSystem *s);
 /* The probe beside the editor: a screen that must not wait for it asks whether the answer is there, and
    starts it with a callback when it is not (see we_contain.c). */
+#define WPE_CONTAIN_PROBE_ARG "--contain-probe"   /* the editor started again in its probe mode: see wpe_contain_probe_main */
+typedef int (*WpeContainProbeStart)(char *const argv[], size_t max,
+                                    void (*done)(void *data, int status, const char *out, size_t len),
+                                    void *data);
+void wpe_contain_probe_start_set(WpeContainProbeStart fn);
+void wpe_contain_self_note(const char *argv0);
+int  wpe_contain_probe_main(void);
 int  wpe_contain_system_ready(void);
 int  wpe_contain_system_begin(void (*done)(void *), void *data);
 /* The probe line when the answer is there (1), else "checking the sandbox..." (0) and the probe started

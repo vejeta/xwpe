@@ -12,6 +12,7 @@
 #include "we_listorder.h"
 #include "we_buffer.h"
 #include "we_cancel.h"
+#include "we_contain.h"
 #include "we_menus.h"
 #include "we_layout.h"
 
@@ -461,6 +462,19 @@ static void wpe_start_trace(const char *line)
  wpe_ui_trace("%s", line);
 }
 
+#define E_CONTAIN_PROBE_WHAT "the sandbox probe"
+
+/**
+ * e_contain_probe_start - Start the editor's own probe mode beside the editor, under a plan of its own.
+ * @argv, @max, @done, @data: as wpe_contain_probe_start_set.
+ */
+static int e_contain_probe_start(char *const argv[], size_t max,
+                                 void (*done)(void *data, int status, const char *out, size_t len),
+                                 void *data)
+{
+ return wpe_startplan_capture_async(WPE_START_PROBE, E_CONTAIN_PROBE_WHAT, argv, max, done, data);
+}
+
 /**
  * e_ini_children - Make the editor ready to start programs and to be told
  * when they end.
@@ -472,12 +486,25 @@ static void wpe_start_trace(const char *line)
  */
 static void e_ini_children(void)
 {
+ wpe_contain_probe_start_set(e_contain_probe_start);
  WpeChildWakeOpen();
  wpe_child_say_set(wpe_child_say_on_status_row);
  wpe_child_say_over_set(e_status_take_back);
  wpe_child_trace_set(wpe_start_trace);
  wpe_startplan_trace_set(wpe_start_trace);
  wpe_fd_write_say_set(wpe_child_say_on_status_row);
+ wpe_child_sigchld_install(WpeSignalChild);
+}
+
+/**
+ * e_ini_probe_mode - Make the editor started in its probe mode ready to start programs and be told of their end.
+ *
+ * The probe starts bubblewrap, pasta and the rest and waits for each: the owner of children needs
+ * its wake pipe and its signal handler, and nothing of the display, the status row or the trace.
+ */
+void e_ini_probe_mode(void)
+{
+ WpeChildWakeOpen();
  wpe_child_sigchld_install(WpeSignalChild);
 }
 

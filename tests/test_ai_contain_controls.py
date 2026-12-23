@@ -21,7 +21,7 @@ import test_ai_options_persist as persist
 from contain_support import agent_env, read_text, wait_until_done, SEED
 from host_tools import needs
 from build_config import requires
-from wpe_driver import WpeSession, ALT, pane_text_with_history
+from wpe_driver import WpeSession, ALT, pane_text_with_history, wait_sandbox_line
 
 # The system's own name, as the editor words it in the report line: the
 # kernel's (Linux, Darwin, FreeBSD).
@@ -175,6 +175,7 @@ def _open_info(s):
     s.key(ALT.AI, delay=0.8)
     menu = "\n".join(s.display())
     s.key("i", delay=0.8)
+    wait_sandbox_line(s)                  # the report is printed when the editor's probe ends
     return menu
 
 
