@@ -102,6 +102,9 @@ typedef struct {
  int head;               /* index of the oldest event */
  int count;              /* events held */
  int failed;             /* the ring overflowed: a programming error */
+ int literal;            /* text mode: a paste streams, only its end mark is not text */
+ int lit_at;             /* text mode: how many bytes of the end mark have come */
+ int dropped;            /* text mode: NUL bytes left out */
 } WpeKeyDec;
 
 /**
@@ -141,7 +144,6 @@ void wpe_keydec_set_letters(WpeKeyDec *d, const int *letters);
  * One feed makes at most three events.
  */
 void wpe_keydec_feed(WpeKeyDec *d, int token, long now_ms);
-
 /**
  * wpe_keydec_feed_passing - Hand out a code of curses without touching the
  * state or its deadline: a resize, a mouse report.
@@ -181,6 +183,25 @@ int wpe_keydec_is_partial(const WpeKeyDec *d);
  * Return: non-zero for a report that begins CSI '<', as xterm's 1006 mode does.
  */
 int wpe_keydec_is_sgr_mouse_key(const char *capability);
+
+/**
+ * wpe_keydec_set_literal - Text mode for the bytes of a bracketed paste.
+ * @d: the machine; @on: non-zero from the paste's start to its end.
+ *
+ * What the user gets: what comes inside a paste is text and never a command.
+ * Every byte is a key of its own, an Esc sequence, an Alt chord, a function
+ * key or a mouse report included, and only the end mark (Esc [ 2 0 1 ~)
+ * ends it, as a PASTE_END event.  A NUL is left out (wpe_keydec_dropped).
+ * Turning it off gives the bytes held as a possible end mark back as text.
+ */
+void wpe_keydec_set_literal(WpeKeyDec *d, int on);
+
+/**
+ * wpe_keydec_dropped - How many bytes text mode left out.
+ * @d: the machine; @reset: non-zero to start counting again.
+ * Return: the count since the last reset.
+ */
+int wpe_keydec_dropped(WpeKeyDec *d, int reset);
 
 /**
  * wpe_keydec_deadline - When the half arrived key is given up.

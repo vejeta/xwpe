@@ -850,6 +850,10 @@ extern void (*e_paste_end_hook)(void);
    E_T_PASTE_PACE_MS while they keep coming; it returns 1 when the key loop is
    to go round at once to paint what is owed. */
 extern int (*e_paste_pace_hook)(void);
+/* we_e_aus.c: control bytes of a paste that a field or the assistant's prompt
+   left out, and the line that says how many when the paste ends. */
+void e_paste_left_out(int n);
+void e_paste_left_out_say(void);
 extern int g_paste_end_wanted;
 /* we_e_aus.c: the one wording of "this input is full" */
 int e_input_limit_words(char *buf, size_t n, int limit);
@@ -1069,6 +1073,7 @@ void e_position_messages_window(FENSTER *msg, ECNT *cn);
 void e_position_ai_window(FENSTER *ai, ECNT *cn);
 int e_strip_pair_moved_take(void);
 int e_ai_chat_key(FENSTER *f, int c);
+int e_ai_chat_focused(FENSTER *f);
 int e_ai_chat_wheel(FENSTER *f, int c);
 void wpe_ai_input_clicked(FENSTER *f);
 int e_ai_window_full(FENSTER *f, int n);

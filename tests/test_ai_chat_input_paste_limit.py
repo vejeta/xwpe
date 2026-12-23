@@ -22,7 +22,7 @@ import subprocess
 
 import pytest
 from build_config import requires
-from wpe_driver import ALT, WPE_BIN, WpeSession, wait_trace
+from wpe_driver import ALT, WPE_BIN, WpeSession, wait_trace, wait_until
 
 SEED = "int main(void){return 0;}\n"
 REPLY = "REPLYONE"
@@ -137,6 +137,28 @@ def test_bracketed_paste_with_newlines_is_literal(tmp_path):
     assert sent == ["first line\nsecond line\nthird line"], \
         "Enter did not send the three pasted lines as one prompt: %r" % sent
     assert "You: first line" in after, after
+
+
+def test_a_pasted_command_is_left_out_of_the_prompt_and_counted(tmp_path):
+    """The prompt cannot hold a control byte, and a paste never runs a
+    command: the Ctrl-U and the Esc of a sequence are left out, the rest of
+    the sequence is text, nothing is sent, and the status row says how many
+    bytes were left out."""
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path)) as s:
+        _arm_chat(s)
+        wait_until(s, lambda: any(_interior(r) == ">" for r in s.display(drain=0)), 40,
+                   what="the pane's empty prompt row")
+        s.key(PASTE_BEG + "ab\x15cd\x1b[Aef" + PASTE_END, delay=0.8)
+        s._drain(0.5)
+        rows = [_interior(r) for r in s.display()]
+        status = s.display()[-1]
+        before_enter = _trace(tmp_path)
+        s.key("\r", delay=1.0)
+        assert _traced_within(s, tmp_path, "chat done", 10), _trace(tmp_path)
+    assert any(r == "> abcd[Aef" for r in rows), "the prompt is not abcd[Aef:\n" + "\n".join(rows)
+    assert "2 control bytes of the paste left out" in status, status
+    assert "chat prompt=" not in before_enter, "the paste sent something before Enter"
+    assert _sent_prompts(tmp_path) == ["abcd[Aef"], _sent_prompts(tmp_path)
 
 
 # @scenario SC-ai-chat-26

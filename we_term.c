@@ -238,6 +238,8 @@ static int e_t_paste_swallows_lf(int c)
    waiting box kept are being given back: each of those carries the state it
    had when it was typed, and the readers see that (e_t_paste_given_back). */
 static int s_t_decoder_paste = 0;
+static void e_t_paste_text_mode(int on);
+static int e_t_bytes_behind(void);
 
 /* A paste is over when its end mark comes, or when a key that begins with
    Esc and is no paste mark comes.  Silence never ends it, however long: a
@@ -275,6 +277,7 @@ int e_t_paste_decoding(void)
 static void e_t_paste_set(int on)
 {
  s_t_decoder_paste = on;
+ e_t_paste_text_mode(on);
  s_t_paste_last_ms = (long)wpe_clock_ms();
  s_t_paste_key_gap_ms = 0;
  if (wpe_paint_keys_kept() == 0)
@@ -352,6 +355,7 @@ static void e_t_paste_byte_came(int begins_key)
 static void e_t_paste_over(void)
 {
  s_t_decoder_paste = 0;
+ e_t_paste_text_mode(0);
  e_t_paste_note_clear();
 }
 
@@ -401,6 +405,7 @@ static int e_t_paste_end_run(void)
  g_bracketed_paste = 0;
  e_paste_end_hook = NULL;
  e_paste_pace_hook = NULL;
+ e_paste_left_out_say();
  if (hook)
   hook();
  if (g_paste_end_wanted)
@@ -498,6 +503,26 @@ static WpeKeyDec s_t_keydec;
    only once the keyboard is empty. */
 static int s_t_look_asked;
 static int s_t_looking;
+
+/**
+ * e_t_paste_text_mode - Take the bytes of a paste as text, or as keys again.
+ * @on: non-zero from the paste's start to its end.
+ *
+ * What the user gets: what comes inside a bracketed paste is text and never
+ * a command: curses is told not to make function keys of it (keypad off) and
+ * the decoder makes a key of each byte (wpe_keydec_set_literal).  Both go
+ * back as they were when the paste ends or the terminal changes hands.
+ */
+static void e_t_paste_text_mode(int on)
+{
+#ifdef NCURSES
+ keypad(stdscr, on ? FALSE : TRUE);
+#endif
+ wpe_keydec_set_literal(&s_t_keydec, on);
+ if (!on)
+  e_paste_left_out(wpe_keydec_dropped(&s_t_keydec, 1));   /* NULs, which no row can hold */
+}
+
 /* Join UTF-8 bytes into characters unless the locale's codeset is an 8-bit
    set.  C and POSIX join them too: a UTF-8 terminal under LANG=C is common. */
 static int s_t_assemble_utf8 = 1;
@@ -545,6 +570,7 @@ static void e_t_keydec_reset(void)
 {
  wpe_timer_del(s_t_keydec_timer);
  s_t_keydec_timer = WPE_TIMER_NONE;
+ e_t_paste_text_mode(0);
  wpe_keydec_reset(&s_t_keydec, s_t_assemble_utf8);
  if (!s_t_assemble_utf8)
   wpe_keydec_set_letters(&s_t_keydec, s_t_byte_letters);
@@ -2695,6 +2721,9 @@ static int e_t_feed_token(int mode)
   return(E_T_FED_NONE);
  if (s_t_decoder_paste)
   e_t_paste_byte_came(begins_key);
+ if (s_t_decoder_paste && c == 0x1b && s_t_paste_key_gap_ms >= E_T_PASTE_SILENT_MS &&
+     !e_t_bytes_behind())
+  e_t_paste_text_mode(0);       /* an Esc after a silent second may end a paste that lost its end mark */
  if (e_t_is_passing(c))
   wpe_keydec_feed_passing(&s_t_keydec, c);
  else if (s_t_looking)

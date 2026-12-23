@@ -84,6 +84,21 @@ def test_paste_of_windows_line_breaks_leaves_no_carriage_returns(xwpe):
     assert b"\r" not in saved[:12], saved[:20]
 
 
+def test_paste_of_control_bytes_and_key_sequences_is_text(xwpe):
+    """What another application copied is text: a Ctrl-U byte, the Esc of an
+    Up-arrow sequence and an Alt chord go into the file as bytes, and none
+    runs a command."""
+    pasted = b"A\x15B\x1b[AC\x1bxD"
+    subprocess.run(["xclip", "-selection", "clipboard"], input=pasted,
+                   env=xtool_env(), timeout=X_TOOL_S)
+    time.sleep(0.3)
+    xwpe.key("ctrl+v")
+    xwpe.save()
+    with open(xwpe.srcfile, "rb") as fh:
+        saved = fh.read()
+    assert saved.startswith(pasted), saved[:24]
+
+
 def _xclip_own(selection, text):
     """Make another client own `selection` with `text` (xclip stays behind as
     the owner until something else takes the selection)."""

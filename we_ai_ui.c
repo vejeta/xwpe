@@ -6767,8 +6767,7 @@ static int ai_in_paste_break(int c)
 {
  if (!g_bracketed_paste) return 0;
  return (c == WPE_CR || c == WPE_WR);
-}
-/**
+}/**
  * ai_in_cut - Take the bytes [@from, @to) out of the input.
  *
  * The text after the cut closes up and the row stays terminated; the caret
@@ -7128,6 +7127,17 @@ static FENSTER *ai_chat_focused_pane(const FENSTER *f)
  if (ai_top_window(f) == g_ai_chat_pane)
   return g_ai_chat_pane;
  return NULL;
+}
+
+/**
+ * e_ai_chat_focused - Do the keys of window @f go to the chat pane's prompt?
+ *
+ * The key loop asks it before it puts a pasted control byte into the text:
+ * the prompt takes its own (it leaves them out and counts them).
+ */
+int e_ai_chat_focused(FENSTER *f)
+{
+ return(ai_chat_focused_pane(f) != NULL);
 }
 
 /**

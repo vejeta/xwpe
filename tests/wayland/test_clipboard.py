@@ -92,6 +92,20 @@ def test_paste_of_windows_line_breaks_leaves_no_carriage_returns(xwpe):
     assert b"\r" not in saved[:12], saved[:20]
 
 
+def test_paste_of_control_bytes_and_key_sequences_is_text(xwpe):
+    """What another client copied is text: a Ctrl-U byte, the Esc of an
+    Up-arrow sequence and an Alt chord go into the file as bytes, and none
+    runs a command."""
+    pasted = "A\x15B\x1b[AC\x1bxD"
+    _wl_copy(xwpe.env, pasted)
+    time.sleep(0.6)
+    xwpe.key("ctrl+v")
+    xwpe.save()
+    with open(xwpe.srcfile, "rb") as fh:
+        saved = fh.read()
+    assert saved.startswith(pasted.encode()), saved[:24]
+
+
 def test_copy_owns_primary_selection(xwpe):
     """^K X (Mark Whole) + ^C also makes xwpe own the PRIMARY selection, so a
     middle-click paste in a Wayland app gets the text -- matching the X11 backend

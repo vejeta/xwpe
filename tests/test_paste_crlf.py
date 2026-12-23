@@ -9,7 +9,7 @@ into that CR's line break (e_t_paste_swallows_lf), while a lone LF -- or
 two of them, a blank line in a Unix paste -- still breaks the line as
 before.
 """
-from wpe_driver import WpeSession, wait_screen
+from wpe_driver import ALT, WpeSession, wait_screen
 
 ESC = "\033"
 PASTE_BEG = ESC + "[200~"
@@ -181,6 +181,59 @@ def test_two_pastes_cut_at_any_byte_are_two_steps(tmp_path):
             after_two = s.text()
         assert after_one == FIRST_PASTE + "\n", "cut %d: one Ctrl-U left %r" % (cut, after_one)
         assert after_two.strip() == "", "cut %d: two Ctrl-U left %r" % (cut, after_two)
+
+
+# What comes inside a bracketed paste is text and never a command: the bytes
+# a key or a chord sends, and a control byte, go into the file as they came.
+# (pasted, the file after it)
+PASTE_NO_COMMANDS = [
+    ("abc\x15def", "abc\x15def\n"),                   # Ctrl-U: it undid the paste so far
+    ("x\ny\x1b[Az", "x\ny\x1b[Az\n"),                 # Esc [ A, the Up arrow
+    ("a\x0b\x18b", "a\x0b\x18b\n"),                   # Ctrl-K Ctrl-X
+    ("a\x1bxb", "a\x1bxb\n"),                         # Esc x, Alt-X
+    ("a\x1bOPb", "a\x1bOPb\n"),                       # Esc O P, F1
+    ("a\x1b[11~b", "a\x1b[11~b\n"),                   # Esc [ 1 1 ~, F1 on the console
+    ("a\x1b[<0;5;5Mb", "a\x1b[<0;5;5Mb\n"),           # a mouse report
+    ("ab\x1b", "ab\x1b\n"),                           # an Esc as the last byte before the end mark
+]
+
+
+def test_a_pasted_command_is_text_in_the_window(tmp_path):
+    saved = []
+    for i, (text, _want) in enumerate(PASTE_NO_COMMANDS):
+        folder = tmp_path / ("cmd%d" % i)
+        folder.mkdir()
+        with WpeSession(str(folder), "", filename="t.txt") as s:
+            s.key(PASTE_BEG + text + PASTE_END, delay=1.0)
+            s.save()
+            saved.append(s.text())
+    assert saved == [want for (_t, want) in PASTE_NO_COMMANDS]
+
+
+def test_an_end_mark_cut_in_two_still_ends_the_paste(tmp_path):
+    """The end mark arrives in two reads a few milliseconds apart: the paste
+    ends there, the Esc that begins it is not text, and the next letter typed
+    is a typed key."""
+    with WpeSession(str(tmp_path), "", filename="t.txt") as s:
+        s.key(PASTE_BEG + "ab" + PASTE_END[:2], delay=0.01)
+        s.key(PASTE_END[2:] + "Z", delay=0.8)
+        s.save()
+        saved = s.text()
+    assert saved == "abZ\n", saved
+
+
+def test_a_pasted_command_is_left_out_of_a_dialog_field(tmp_path):
+    """A field cannot hold a control byte: the Ctrl-U and the Esc of
+    the paste are left out, the rest is the field's text, the dialog stays
+    open, and the status row says how many bytes were left out."""
+    with WpeSession(str(tmp_path), "", filename="t.txt") as s:
+        s.menu(ALT.SEARCH, "r")                       # Replace: the Find field is active
+        s.key(PASTE_BEG + "abc\x15def\x1b[Ag" + PASTE_END, delay=0.8)
+        shown = "\n".join(s.display())
+        s.key("\033", delay=0.5)                      # Esc closes the dialog
+        status = "\n".join(s.display()[-2:])
+    assert "abcdef[Ag" in shown, shown
+    assert "2 control bytes of the paste left out" in shown + status, shown + status
 
 
 def test_one_ctrl_u_takes_a_whole_paste_back_and_ctrl_r_puts_it_again(tmp_path):

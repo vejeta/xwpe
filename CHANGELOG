@@ -123,7 +123,13 @@ Bugs fixed in 1.6.x:
   and Ctrl-R puts it again. The text, its line breaks and the cursor are the
   same. Text pasted into a program file goes in as it is: its lines are no
   longer indented a second time on top of their own indent, and its Tabs stay
-  Tabs. Rows: tests/test_paste_crlf.py.
+  Tabs. What comes inside a paste is text and never a command: a Ctrl-U or
+  Ctrl-K in the pasted bytes, the Esc of an arrow or function key, an Alt
+  chord or a mouse report go into the text as the bytes they are. A dialog
+  field and the assistant's prompt cannot hold a control byte: they leave it
+  out and the status row says how many bytes were left out. A terminal
+  without bracketed paste sends the bytes as typed keys, as before.
+  Rows: tests/test_paste_crlf.py, tests/test_ai_chat_input_paste_limit.py.
 * Deleting a block that began on the last row of a wrapped line and ran to the
   end of the text left the cursor at the start of that line's first row of
   what remained, not where the block began, the end of the line.

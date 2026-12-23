@@ -16,7 +16,7 @@
 #include "../we_keymap.h"
 #include "../keys.h"
 
-#define EVENTS_MAX      8
+#define EVENTS_MAX      16
 #define BYTES_MAX       8
 #define CURSES_TOKEN    0x400199     /* a tagged code of curses, as we_term.c makes it */
 #define CURSES_KEY      0x400102     /* another one: a function key */
@@ -765,9 +765,80 @@ static void a_byte_that_was_waiting_joins_the_half_key(void)
 	chk("bytes that really came late are an Esc and text", split.key[0], ESC);
 }
 
+/* Feed the text mode a string, one byte a feed, and give what it made. */
+static void literal_feed(WpeKeyDec *d, const char *bytes, int n, Seen *seen)
+{
+	int i;
+
+	memset(seen, 0, sizeof *seen);
+	for (i = 0; i < n; i++) {
+		wpe_keydec_feed(d, (unsigned char)bytes[i], 0L);
+		drain(d, seen);
+	}
+}
+
+/* In text mode a paste's bytes are keys of their own number, whatever they
+ * would spell outside it, and only the end mark is an event, however its bytes
+ * are cut: a Ctrl-U, the Up arrow, a function key, an Alt chord and a mouse
+ * report are text; a NUL is left out; an Esc just before the end mark is text. */
+static void text_mode_makes_a_key_of_every_byte_and_ends_at_the_mark(void)
+{
+	static const char *const texts[] = {
+		"a\x15" "b", "a\x1b[Ab", "a\x1bOPb", "a\x1b[11~b", "a\x1b" "xb",
+		"a\x1b[<0;5Mb", "a\x0b\x18" "b"
+	};
+	WpeKeyDec d;
+	Seen seen;
+	int t, i, cut;
+
+	for (t = 0; t < (int)(sizeof texts / sizeof texts[0]); t++) {
+		int n = (int)strlen(texts[t]);
+
+		wpe_keydec_reset(&d, 1);
+		wpe_keydec_set_literal(&d, 1);
+		literal_feed(&d, texts[t], n, &seen);
+		chk("text mode: no event is held back", seen.n, n - 0);
+		for (i = 0; i < seen.n; i++) {
+			chk("text mode: each is a key", seen.kind[i], WPE_KEYDEC_KEY);
+			chk("text mode: of its own number", seen.key[i], (unsigned char)texts[t][i]);
+			chk("text mode: made by no escape state", seen.decided[i], 0);
+		}
+	}
+	for (cut = 0; cut < 6; cut++) {
+		static const char mark[] = "\x1b[201~";
+
+		wpe_keydec_reset(&d, 1);
+		wpe_keydec_set_literal(&d, 1);
+		literal_feed(&d, "ab", 2, &seen);
+		chk("end mark: the letters before it are keys", seen.n, 2);
+		literal_feed(&d, mark, cut, &seen);
+		chk("end mark: a cut mark makes no event yet", seen.n, 0);
+		chk("end mark: but the bytes are held", wpe_keydec_is_partial(&d), cut > 0);
+		literal_feed(&d, mark + cut, 6 - cut, &seen);
+		chk("end mark: whole, it is one event", seen.n, 1);
+		chk("end mark: the paste's end", seen.kind[0], WPE_KEYDEC_PASTE_END);
+	}
+	wpe_keydec_reset(&d, 1);
+	wpe_keydec_set_literal(&d, 1);
+	literal_feed(&d, "ab\x1b\x1b[201~", 9, &seen);
+	chk("an Esc before the end mark: two letters, the Esc as text, the end", seen.n, 4);
+	chk("... the Esc is a key of its own number", seen.key[2], ESC);
+	chk("... the mark follows it", seen.kind[3], WPE_KEYDEC_PASTE_END);
+	wpe_keydec_reset(&d, 1);
+	wpe_keydec_set_literal(&d, 1);
+	literal_feed(&d, "a\0b", 3, &seen);
+	chk("a NUL is left out", seen.n, 2);
+	chk("... and counted", wpe_keydec_dropped(&d, 0), 1);
+	wpe_keydec_set_literal(&d, 0);
+	literal_feed(&d, "\x1b[A", 3, &seen);
+	chk("text mode off, the Up arrow is a key again", seen.n, 1);
+	chk("... not one made of the bytes", seen.decided[0] != 0 || seen.kind[0] == WPE_KEYDEC_CURSES, 1);
+}
+
 int main(void)
 {
 	a_byte_that_was_waiting_joins_the_half_key();
+	text_mode_makes_a_key_of_every_byte_and_ends_at_the_mark();
 	the_ring_holds_what_one_feed_and_a_put_back_make();
 	utf8_every_split();
 	eight_bit_bytes_are_text_at_once();

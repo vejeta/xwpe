@@ -2262,6 +2262,54 @@ static int e_paste_defers_paint(ECNT *e, FENSTER *f)
 }
 
 /**
+ * e_paste_byte_is_control - Is key @c a control byte of the paste that streams?
+ *
+ * Tab and the line ends are the paste's own as they were (a Tab goes in, a
+ * line end breaks the line); every other control byte, Ctrl-U or the Esc of a
+ * sequence or DEL, is text too and must never be taken as a command.
+ */
+static int e_paste_byte_is_control(int c)
+{
+ if (c < 0 || !e_paste_text_streams())
+  return(0);
+ if (c == WPE_TAB || c == WPE_CR || c == WPE_WR)
+  return(0);
+ return(c < 0x20 || c == 0x7f);
+}
+
+/**
+ * e_paste_put_control - Put a control byte of a paste into the text of @f.
+ * @e, @f: the desk and the window; @byte: the byte.
+ *
+ * The byte stands in the text as it would in a file opened with it.  The
+ * assistant's prompt cannot hold it: it is left out and counted, and the
+ * status row says how many when the paste ends.  A window the user cannot
+ * change takes nothing.
+ */
+static void e_paste_put_control(ECNT *e, FENSTER *f, unsigned char byte)
+{
+ BUFFER *b = e_window_text(f);
+ SCHIRM *s = e_window_screen(f);
+
+#ifdef WPE_AI
+ if (e_ai_chat_focused(f))
+ {
+  e_paste_left_out(1);
+  return;
+ }
+#endif
+ if (wpe_window_refuses_edit(f))
+  return;
+ e_paste_step_open(e, f);
+ if (f->ins == 0 || f->ins == 2)
+  e_put_char(byte, b, s);
+ else
+  e_ins_nchar(b, s, &byte, b->b.x, b->b.y, 1);
+ if (!e_paste_defers_paint(e, f))
+  e_schirm(f, 1);
+}
+
+/**
  * e_paint_question_begins - The keys read now answer the question @what: a
  * test's dump says so, with the presses and the paste the question ignored.
  */
@@ -2718,12 +2766,14 @@ int e_eingabe(ECNT *e)
  int by_click = 0;      /* this Esc is a click on the bottom row, not the key */
  FENSTER *keyed = NULL; /* the window the key being handled was read for */
  unsigned char cc;
+ int pasted_byte = -1;  /* the control byte of a paste this key is, else -1 */
  EAutoIndentStep indent_step;
 
  indent_step.b = NULL;
  fk_cursor(1);
  while (c != WPE_ESC)
  {
+  pasted_byte = -1;       /* set where the key read is a control byte of a paste */
   by_click = 0;           /* noted afresh where the reader reports a click */
   e_auto_indent_key_close(e, &indent_step);   /* the last key never reached its end */
   /* What came behind a box (a reply, a build's end, a stop, an answer,
@@ -2773,6 +2823,8 @@ int e_eingabe(ECNT *e)
      f = e->f[e->mxedt];
     continue;
    }
+   if (e_paste_byte_is_control(c))
+    pasted_byte = c;
    c = e_fold_key(c, e->f[e->mxedt]);
    f = e->f[e->mxedt];
    keyed = f;
@@ -2792,6 +2844,11 @@ int e_eingabe(ECNT *e)
    cc = c;
 #endif
    e_auto_indent_key_begin(f, &indent_step);
+  }
+  if (pasted_byte >= 0)
+  {
+   e_paste_put_control(e, f, (unsigned char)pasted_byte);   /* pasted text is never a command */
+   goto weiter;
   }
 #ifdef WPE_AI
   wpe_ai_flash_clear(f);          /* any key clears a one-shot status-line flash */

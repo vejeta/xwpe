@@ -422,6 +422,14 @@ part of the paste.  After one second without a byte the status row says
 @samp{Paste not finished: Esc ends it}; the line goes when bytes come again or
 the paste ends, and a line the row was keeping comes back.
 
+What comes inside a paste is text and never a command.  @kbd{Ctrl-U},
+@kbd{Ctrl-K}, the @key{Esc} of an arrow or function key, an @key{Alt} chord
+and a mouse report in the pasted bytes run nothing: they go into the text as
+the bytes they are (a NUL is left out, since no row can hold one).  A dialog
+field and the assistant's prompt cannot hold a control byte; they leave it out
+and the status row says how many bytes were left out.  A terminal that has no
+bracketed paste sends the bytes as typed keys, and they act as keys.
+
 @section Search and replace
 
 @cindex search

@@ -1168,6 +1168,7 @@ graphical e_u_take_resize read by the screen owner's loops; the terminal's decod
 console e_u_s_sys_ini read under !WpeIsXwin (we_fl_unix.c) and from e_system (we_prog.c)
 console e_u_s_sys_end read under !WpeIsXwin (we_fl_unix.c) and from e_system (we_prog.c)
 none e_paste_end_hook not a display slot: the hook the paste owner sets
+none e_paste_pace_hook not a display slot: the hook the paste owner sets, asked by the terminal reader
 EOF
 fill_check() {   # source file, slot
   if [ -f "$SRCDIR/$1" ]; then

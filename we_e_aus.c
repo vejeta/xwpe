@@ -282,8 +282,47 @@ void e_pr_nstr_cut(int x, int y, int n, char *str, int col, int col2, int cut)
  */
 static int e_pasted_control_byte(int c)
 {
- return (c == WPE_CR || c == '\n' || c == WPE_TAB || c == WPE_BTAB ||
-         c == WPE_ESC || c == CtrlP || c == CtrlN);
+ if (c == WPE_CR || c == '\n' || c == WPE_TAB || c == WPE_BTAB)
+  return 1;                       /* line ends and Tab: dropped as always, not counted */
+ if (wpe_code_is_text(c))
+  return 0;
+ e_paste_left_out(1);             /* any other control byte: dropped and counted */
+ return 1;
+}
+
+/* How many control bytes of the paste that streams were left out. */
+static int e_paste_left_out_n = 0;
+
+/**
+ * e_paste_left_out - A reader that cannot hold a pasted control byte left it out.
+ * @n: how many.
+ *
+ * What the user gets: a paste is text and never runs a command, so a control
+ * byte in it (Ctrl-U, an Esc of a sequence, a NUL) is not taken as a key; a
+ * window puts it in the text, and a field or the assistant's prompt, which
+ * cannot hold it, leaves it out and the status row says how many when the
+ * paste ends (e_paste_left_out_say).
+ */
+void e_paste_left_out(int n)
+{
+ e_paste_left_out_n += n;
+}
+
+/**
+ * e_paste_left_out_say - The paste is over: say how many bytes it left out.
+ *
+ * Says nothing when none was left out.
+ */
+void e_paste_left_out_say(void)
+{
+ char line[128];
+
+ if (e_paste_left_out_n <= 0)
+  return;
+ WPE_FMT_SHOWN(line, "%d control byte%s of the paste left out", e_paste_left_out_n,
+               e_paste_left_out_n == 1 ? "" : "s");
+ e_paste_left_out_n = 0;
+ e_status_say_when_free(line);
 }
 
 /**

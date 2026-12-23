@@ -790,6 +790,109 @@ void wpe_keydec_feed_waiting(WpeKeyDec *d, int token, long now_ms)
  wpe_keydec_feed(d, token, now_ms);
 }
 
+/** What closes a bracketed paste: the one thing the text mode looks for. */
+#define KEYDEC_PASTE_END_MARK "\033[201~"
+#define KEYDEC_PASTE_END_LEN  6
+
+/**
+ * keydec_literal_text - A byte of pasted text that is not part of the end mark.
+ * @d: the machine; @c: the byte.
+ *
+ * A plain byte is a key of its own number (a control byte too: the editor
+ * tells pasted keys from typed ones by the paste flag), a UTF-8 lead byte
+ * starts a character, and a NUL is dropped, since no row can hold one.
+ */
+static void keydec_literal_text(WpeKeyDec *d, int c)
+{
+ if (c == 0)
+ {
+  if (d->state == KEYDEC_UTF8)
+  {
+   keydec_ground(d);
+   keydec_emit_character(d, WPE_TEXT_REPLACEMENT);
+  }
+  d->dropped++;
+  return;
+ }
+ if (d->state == KEYDEC_UTF8)
+  keydec_utf8_byte(d, c);
+ else
+  keydec_ground_byte(d, c);
+}
+
+/**
+ * keydec_literal_flush - The bytes held back as a possible end mark were text.
+ * @d: the machine.
+ */
+static void keydec_literal_flush(WpeKeyDec *d)
+{
+ int i;
+
+ for (i = 0; i < d->lit_at; i++)
+  keydec_push(d, WPE_KEYDEC_KEY, KEYDEC_PASTE_END_MARK[i], 0);
+ d->lit_at = 0;
+}
+
+/**
+ * keydec_literal_byte - What a byte is while a paste streams in text mode.
+ * @d: the machine; @c: the byte.
+ *
+ * Esc starts to match the end mark; the bytes that do not complete it are
+ * text, each one, so an arrow's or a function key's sequence, an Alt chord
+ * or a mouse report in the pasted bytes is never a key.
+ */
+static void keydec_literal_byte(WpeKeyDec *d, int c)
+{
+ if (d->lit_at > 0)
+ {
+  if (c == (unsigned char)KEYDEC_PASTE_END_MARK[d->lit_at])
+  {
+   d->lit_at++;
+   if (d->lit_at == KEYDEC_PASTE_END_LEN)
+   {
+    d->lit_at = 0;
+    keydec_push(d, WPE_KEYDEC_PASTE_END, 0, 0);
+   }
+   return;
+  }
+  keydec_literal_flush(d);
+ }
+ if (c == ESC_BYTE)
+ {
+  if (d->state == KEYDEC_UTF8)
+  {
+   keydec_ground(d);
+   keydec_emit_character(d, WPE_TEXT_REPLACEMENT);
+  }
+  d->lit_at = 1;
+  return;
+ }
+ keydec_literal_text(d, c);
+}
+
+void wpe_keydec_set_literal(WpeKeyDec *d, int on)
+{
+ if (!on && d->lit_at > 0)
+  keydec_literal_flush(d);
+ d->literal = on != 0;
+ d->lit_at = 0;
+ if (on)
+ {
+  keydec_ground(d);
+  d->alt = 0;
+  d->held = 0;
+ }
+}
+
+int wpe_keydec_dropped(WpeKeyDec *d, int reset)
+{
+ int n = d->dropped;
+
+ if (reset)
+  d->dropped = 0;
+ return(n);
+}
+
 void wpe_keydec_feed(WpeKeyDec *d, int token, long now_ms)
 {
  d->now = now_ms;
@@ -797,6 +900,11 @@ void wpe_keydec_feed(WpeKeyDec *d, int token, long now_ms)
  if (token > BYTE_MAX)
  {
   keydec_curses_token(d, token);
+  return;
+ }
+ if (d->literal)
+ {
+  keydec_literal_byte(d, token);
   return;
  }
  keydec_byte(d, token);
@@ -831,7 +939,7 @@ void wpe_keydec_put_back(WpeKeyDec *d, const WpeKeyDecEvent *ev)
 
 int wpe_keydec_is_partial(const WpeKeyDec *d)
 {
- return(d->state != KEYDEC_GROUND);
+ return(d->state != KEYDEC_GROUND || d->lit_at > 0);
 }
 
 /** The first bytes of an SGR mouse report (xterm 1006): CSI, then '<'. */
