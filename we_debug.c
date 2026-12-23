@@ -15222,6 +15222,24 @@ static int e_d_start_planned(ECNT *cn, FENSTER *f, int type)
 }
 
 /**
+ * e_d_save_source_for_session - Save the text on the screen before a debug
+ * session through an adapter builds or reads it.
+ * @f: the source window.
+ *
+ * What the user gets: Go, Rust and Scala debug what the window shows, as C,
+ * Python and Java do (their build saves it first): a line typed and not
+ * saved is in the program, and a build error in it is the compiler's.
+ * The one place for the three adapters' starts (the adapter's own build,
+ * the compiler run first, the build server), so none of them reads the
+ * older text on the disk.
+ */
+static void e_d_save_source_for_session(FENSTER *f)
+{
+ if (f->save)
+  e_save(f);
+}
+
+/**
  * e_d_start_dap_session - Start a debugging session through an adapter,
  * after the end of the last one is drawn.
  * @f: the source window.
@@ -15229,6 +15247,7 @@ static int e_d_start_planned(ECNT *cn, FENSTER *f, int type)
  */
 static int e_d_start_dap_session(FENSTER *f)
 {
+ e_d_save_source_for_session(f);
  e_d_session_start_begin();
  return(e_d_dap_start(f));
 }

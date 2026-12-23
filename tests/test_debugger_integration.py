@@ -7320,6 +7320,54 @@ def _alive(w, name):
     return lambda: bool(_children(w, name))
 
 
+# A line typed and not saved is part of the program the session debugs: Run
+# saves the window first, as the build of C, Python and Java does, so the
+# adapter (dlv, the compiler Rust is built with, the Scala build server) reads
+# what the screen shows.  The typed text is a build error, which is the
+# compiler's to say, and no stop shows the old program.
+UNSAVED_TEXT = "zz "
+SAVED_AT_RUN_S = 20          # the save happens before the build starts
+
+
+def _text_on_disk(tmp_path, name):
+    return (tmp_path / name).read_text()
+
+
+def _runs_with_unsaved_text(w, tmp_path, name, line):
+    """Type UNSAVED_TEXT at the start of @line without saving, press Run,
+    and wait for the text to be in the file on disk."""
+    _go_to_line(w, line)
+    w.key(UNSAVED_TEXT, delay=0.3)
+    w.key(CTRL_G, "r", delay=1.0)
+    assert _wait_for(w, lambda: UNSAVED_TEXT in _text_on_disk(tmp_path, name),
+                     SAVED_AT_RUN_S), \
+        "Run should save the window first; %s on disk:\n%s" \
+        % (name, _text_on_disk(tmp_path, name))
+
+
+# @scenario SC-debug-33
+def test_run_under_dlv_saves_the_window_first(tmp_path):
+    _need("dlv", "go")
+    with _go_session(tmp_path) as w:
+        _runs_with_unsaved_text(w, tmp_path, "main.go", GO_SQ_LINE)
+
+
+# @scenario SC-debug-33
+@pytest.mark.parametrize("adapter,binary", [("gdb", "gdb"), ("lldb", "lldb-dap")])
+def test_run_under_a_rust_adapter_saves_the_window_first(tmp_path, adapter,
+                                                         binary):
+    _need("rustc", binary)
+    with _rust_session(tmp_path, adapter) as w:
+        _runs_with_unsaved_text(w, tmp_path, "main.rs", RUST_MAIN_FIRST_LINE)
+
+
+# @scenario SC-debug-33
+def test_run_under_scala_saves_the_window_first(tmp_path):
+    _need("scala-cli")
+    with _scala_session(tmp_path) as w:
+        _runs_with_unsaved_text(w, tmp_path, "p.scala", 3)
+
+
 # gdb's own word for a breakpoint set at a stop ("Breakpoint 2 at 0x...:
 # file main.rs, line 7.") is the adapter's, never the program's output: it is
 # not written to Messages, which stays closed as it was.
