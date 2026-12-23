@@ -3664,6 +3664,7 @@ EXTRA_DIST = \
   tests/test_crash_file.py \
   tests/test_debugger_chain_outcome.py \
   tests/test_debugger_command_length.py \
+  tests/test_default_compiler.py \
   tests/test_debugger_dies_with_editor.py \
   tests/test_debugger_ends.py \
   tests/test_debugger_integration.py \
