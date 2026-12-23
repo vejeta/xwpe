@@ -3399,6 +3399,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_second_mount.py \
   tests/test_ai_contain_swap.py \
   tests/test_ai_contain_host_check.py \
+  tests/test_ai_contain_host_swap.py \
   tests/test_ai_contain_overlay_hold.py \
   tests/test_ai_contain_overlay_hold_async.py \
   tests/test_ai_contain_hold_helper.py \
