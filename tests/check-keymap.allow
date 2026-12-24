@@ -85,7 +85,7 @@ we_block.c:e_find:* 17 dialog field editing
 we_block.c:e_goto_line:* 1 dialog field editing
 we_block.c:e_marker_set_command:* 1 dialog field editing
 we_block.c:e_replace:* 19 dialog field editing
-we_block.c:e_replace_each:* 2 dialog field editing
+we_block.c:e_replace_each:* 3 dialog field editing
 we_debug.c:e_d_add_watch:* 2 dialog field editing
 we_debug.c:e_deb_options:* 19 dialog field editing
 we_debug.c:e_d_show_source:* 1 dialog field editing
