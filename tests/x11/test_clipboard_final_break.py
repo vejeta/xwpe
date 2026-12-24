@@ -77,6 +77,30 @@ def test_shift_insert_pastes_the_last_break_too(xwpe):
     assert _saved(xwpe) == "one two\nABC\nDEF\nzthree four\nfive\n"
 
 
+def _paste_at_the_top(xwpe):
+    for key in ("ctrl+Page_Up", "Home", "shift+Insert"):
+        xwpe.key(key)
+    return _saved(xwpe)
+
+
+def _copy_the_last_line(xwpe):
+    for key in ("ctrl+Page_Down", "ctrl+k", "l", "ctrl+Insert"):
+        xwpe.key(key)
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": "aa\ndd\n"}], indirect=True)
+def test_the_same_text_copied_in_another_program_is_pasted_as_that_program_gave_it(xwpe):
+    """The last line copied here is a line; "dd" copied in another program after it is two letters, though the texts on
+    the selection are equal: who owns the selection says it, not what it holds.  The editor's next copy is a line again."""
+    _copy_the_last_line(xwpe)
+    assert _paste_at_the_top(xwpe) == "dd\naa\ndd\n"
+    _own_selection(b"dd")
+    assert _paste_at_the_top(xwpe) == "dddd\naa\ndd\n"
+    _copy_the_last_line(xwpe)
+    assert _paste_at_the_top(xwpe) == "dd\ndddd\naa\ndd\n"
+
+
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": BASE}], indirect=True)
 def test_one_undo_takes_a_pasted_text_with_its_last_break_out(xwpe):
     _own_selection(b"ABC\nDEF\n")
