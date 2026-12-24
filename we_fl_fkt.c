@@ -328,6 +328,40 @@ static void e_fl_say_no_name(FLWND *fw, const char *typed)
 }
 
 /**
+ * e_fl_first_from_top - The first name of the list, from its top, that does not sort before what was typed.
+ * @fw: the list; @sustr, @nsu: the letters typed.
+ * Return: that name's place, the end of the list when every name sorts before.
+ */
+static int e_fl_first_from_top(FLWND *fw, const char *sustr, int nsu)
+{
+   int i;
+
+   for(i = 0; i < fw->df->anz && strncmp(e_fl_typed_name(fw, i), sustr, nsu) < 0; i++);
+   return(i);
+}
+
+/**
+ * e_fl_begins_at - The first name that begins with the letters, from a place on, then from the top.
+ * @fw: the list; @sustr, @nsu: the letters typed; @from: where to begin.
+ * Return: that name's place, -1 when no name of the list begins with them.
+ *
+ * The folder tree is a tree, not a sorted column: its names are not in order from top to bottom, so a name
+ * that begins with the letters is looked for in all of them.
+ */
+static int e_fl_begins_at(FLWND *fw, const char *sustr, int nsu, int from)
+{
+   int i, k, anz = fw->df->anz;
+
+   for(k = 0; k < anz; k++)
+   {
+      i = (from + k) % anz;
+      if(strncmp(e_fl_typed_name(fw, i), sustr, nsu) == 0)
+         return(i);
+   }
+   return(-1);
+}
+
+/**
  * e_fl_type_to - Put the list's selection on the first name that begins with what was typed.
  * @fw: the list; @sustr: the letters typed so far; @nsu: how many.
  *
@@ -337,16 +371,18 @@ static void e_fl_say_no_name(FLWND *fw, const char *typed)
  */
 static void e_fl_type_to(FLWND *fw, const char *sustr, int nsu)
 {
-   int i;
+   int i = 0, begins;
 
    if(fw->srcha < 0)
    {  for(i = nsu > 1 ? fw->nf : fw->nf+1; i < fw->df->anz; i++)
          if(strncmp(e_fl_typed_name(fw, i), sustr, nsu) >= 0) break;
+      /* The tree looks on from the selection and then from its top for a name that begins with the letters. */
+      begins = e_fl_begins_at(fw, sustr, nsu, nsu > 1 ? fw->nf : fw->nf+1);
+      if(begins >= 0)
+         i = begins;
    }
    else
-   {  for(i = 0; i < fw->df->anz
-            && strncmp(e_fl_typed_name(fw, i), sustr, nsu) < 0; i++);
-   }
+      i = e_fl_first_from_top(fw, sustr, nsu);
    fw->nf = i < fw->df->anz ? i : fw->df->anz-1;
    if(strncmp(e_fl_typed_name(fw, fw->nf), sustr, nsu) != 0)
       e_fl_say_no_name(fw, sustr);

@@ -42,6 +42,29 @@ def test_a_letter_that_begins_no_name_is_said_until_the_next_key(tmp_path, size)
         s.__exit__(None, None, None)
 
 
+ALT_T = "\033t"                       # to the folder tree
+LEFT = "\033[D"
+ENTER = "\r"
+
+
+# @scenario SC-fm-keyrow-02
+def test_the_tree_finds_a_name_above_the_selection_before_it_says_none_begins_so(tmp_path):
+    for name in ("alpha", "beta", "gamma"):
+        (tmp_path / name).mkdir()
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=80, rows=24, wait=1.5) as s:
+        s.menu(ALT.FILE, "m")
+        assert wait_screen(s, "Directory:", tmo=10), _screen(s)
+        s.key(ALT_T, delay=0.5)
+        s.key("g", delay=0.5)               # the selection stands on gamma
+        s.key(LEFT, delay=0.5)
+        s.key("a", delay=0.5)               # alpha is above it
+        assert SAYS not in _screen(s), "alpha is there, and the row says none begins with a:\n" + _screen(s)
+        s.key(ENTER, delay=0.8)
+        # Enter goes into the selected folder: the tree then ends at it, and its two siblings are gone.
+        assert wait_until(s, lambda: "alpha" in _screen(s) and "beta" not in _screen(s) and "gamma" not in _screen(s),
+                          10, what="the tree to end at alpha"), _screen(s)
+
+
 # @scenario SC-fm-keyrow-02
 def test_a_letter_that_begins_a_name_says_nothing(tmp_path):
     s = _open_save_as(tmp_path)
