@@ -2184,6 +2184,50 @@ int wpe_paint_held_key(int c)
 }
 
 /**
+ * paint_key_repeats_opener - Is this kept key a repeat of the Enter that opened the question?
+ * @k: the kept key.
+ *
+ * A window display tells a repeat by its hold (no release between the
+ * presses).  A terminal tells nothing: there a held Enter is a series of
+ * equal keys, and paint_drop_opener_repeats asks for two or more.
+ */
+static int paint_key_repeats_opener(const WpeTypedKey *k)
+{
+ if (k->paste_end || k->mouse_k != 0 || k->key != paint_box_opener)
+  return 0;
+ if (paint_opener_hold != WPE_PAINT_NO_HOLD)
+  return paint_opener_hold != 0 && k->hold == paint_opener_hold;
+ return 1;
+}
+
+/**
+ * paint_drop_opener_repeats - Of a held Enter that opened a question, only the first is his.
+ *
+ * What the user gets: Enter that opens a question and is held down while the
+ * question is drawn does not leave a row of empty lines in his text when the
+ * question is gone.  The Enters typed after it, in front of everything else
+ * he typed, and equal to it, are the key repeating, and are dropped.
+ */
+static void paint_drop_opener_repeats(void)
+{
+ int run = 0, at;
+
+ if (!wpe_paint_opens_in_key_turn() || !paint_key_can_answer(paint_box_opener) ||
+     paint_key_is_text(paint_box_opener))
+  return;
+ while (run < paint_kept_n && paint_key_repeats_opener(&paint_kept[paint_kept_head + run]))
+  run++;
+ if (run == 0 || (paint_opener_hold == WPE_PAINT_NO_HOLD && run < 2))
+  return;
+ at = paint_kept_head;
+ memmove(paint_kept + at, paint_kept + at + run, (size_t)(paint_kept_n - run) * sizeof *paint_kept);
+ paint_kept_n -= run;
+ paint_ahead_n = paint_ahead_n > run ? paint_ahead_n - run : 0;
+ paint_counted_n = paint_counted_n > run ? paint_counted_n - run : 0;
+ wpe_paint_trace("question dropped %d repeats of the key that asked it", run);
+}
+
+/**
  * wpe_paint_ask_settle - Let the display finish, and drop what was typed
  * before the question.
  * @ask: the question, its words already drawn.
@@ -2218,6 +2262,7 @@ int wpe_paint_ask_settle(WpeAsk *ask)
   paint_desk.settle_typed(wpe_paint_label(ask->what));
  if (paint_desk_known && paint_desk.typed_take && paint_hold_depth == 0)
   paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);   /* so each key dropped is known */
+ paint_drop_opener_repeats();
  if (paint_desk_known)
   ask->dropped = paint_keys_count_kept(&pasted);
  if (paint_desk_known && paint_desk.settle_and_drop)

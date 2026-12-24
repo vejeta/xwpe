@@ -149,6 +149,11 @@ Bugs fixed in 1.6.x:
   them, when the box is gone; Alt with a letter, Tab, Esc and a click stay
   the box's.  When too many keys wait, the bottom row says how many were
   lost.  Rows: tests/test_lsp_menu.py, tests/x11/test_lsp_start_box_letters.py.
+* An Enter held down that opens a question no longer leaves a row of empty
+  lines in your text.  When the question was drawn late, the repeats of the
+  Enter that asked it were kept as line breaks and came out when the box
+  closed.  Of a held Enter the first is yours; the repeats are dropped.  Row:
+  tests/test_question_own_key.py.
 * Ctrl-Y (Redo) after Alt-Up, Alt-Down or Duplicate Line put the cursor where
   Ctrl-U had left it, not where the command had left it with the moved or
   copied line.  Ctrl-U puts the cursor back where it was before the command,
