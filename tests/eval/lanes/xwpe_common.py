@@ -434,6 +434,22 @@ def answer_boxes(driver, session, display, deny, reads, trace_text=None):
         or answer_write_box(session, display, repo, reads) is not None
 
 
+# The editor keeps a question that opens in a window other than the one in front (the changeset review at the
+# end of a run, a command's approval) until its user goes to it with Alt-A O, and says so in its trace.  A user
+# who waits for the run does that; the runner does the same once for each such line.
+QUESTION_WAITS = "question waits for the user"
+
+
+def go_to_waiting_question(session, trace_text):
+    """Press Alt-A O once for each new "question waits for the user" line of the trace.  True when pressed."""
+    waits = sum(1 for line in trace_text.splitlines() if line.endswith(QUESTION_WAITS))
+    if waits <= getattr(session, "eval_waits_opened", 0):
+        return False
+    session.eval_waits_opened = waits
+    session.open_question_by_key()
+    return True
+
+
 def wait_for_end(driver, session, trace_path, deadline_s, result, deny=None,
                  reads=None):
     """Look every POLL_S seconds until the run ends; set result.end_reason.
@@ -452,6 +468,8 @@ def wait_for_end(driver, session, trace_path, deadline_s, result, deny=None,
         display = session.display(drain=POLL_S)
         trace_text = read_text(trace_path)
         if answer_boxes(driver, session, display, deny, reads, trace_text):
+            continue
+        if go_to_waiting_question(session, trace_text):
             continue
         reason = end_reason_from_trace(trace_text)
         lines = []
