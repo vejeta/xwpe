@@ -967,6 +967,7 @@ void e_status_say_when_free(const char *text);
 void e_status_stand(const char *text);
 void e_status_stand_end(void);
 int e_status_holds(void);
+void e_status_say_at_start(FENSTER *f, const char *text);
 int e_status_held_is(const char *text);
 void e_status_over(const char *text);
 int e_status_drop_held(void);

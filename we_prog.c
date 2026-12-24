@@ -3673,6 +3673,28 @@ void e_status_say_until_key(FENSTER *f, const char *text)
  e_refresh();
 }
 
+/* What a notice kept for a line of the start answers: the plain box with Ok (as e_error's 0). */
+#define E_START_NOTICE_KIND 0
+
+/**
+ * e_status_say_at_start - Say a line of the start without hiding one said before it.
+ * @f: the window on top; @text: what to say.
+ *
+ * The bottom row holds one line. A second line of the start (a folder's xwperc that named keys it may
+ * not set, then a TMPDIR that could not hold the run folder) used to take the row from the first, and
+ * the user read only the last. The first line keeps the row; each later one is kept as a notice, which
+ * the key loop shows as a box once the user pauses, so every line is read.
+ */
+void e_status_say_at_start(FENSTER *f, const char *text)
+{
+ if (e_status_holds())
+ {
+  (void)wpe_paint_notice_keep(text, E_START_NOTICE_KIND);
+  return;
+ }
+ e_status_say_until_key(f, text);
+}
+
 /**
  * e_build_messages - The Messages window, if it is open.
  * @cn: the desktop.

@@ -2486,6 +2486,11 @@ int e_opt_say_file_missing(ECNT *cn, const char *what)
  else
   wpe_path_say_too_long(sentence, sizeof sentence, "configuration folder");
  snprintf(line, sizeof line, "%s: %s", what, sentence);
+ if (strcmp(what, E_OPT_NOT_READ) == 0 && cn->f[0] && e_status_holds())
+ {
+  e_status_say_at_start(cn->f[0], line);     /* at start: after another start line, not over it */
+  return(1);
+ }
  e_status_hold(line);
  e_status_paint(cn->fb, line);
  e_refresh();

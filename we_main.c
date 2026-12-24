@@ -460,7 +460,7 @@ static void e_run_folder_say_trouble(ECNT *cn)
 
  if (!cn || !cn->f[0] || wpe_run_folder_trouble(line, sizeof line) != 0)
   return;
- e_status_say_until_key(cn->f[0], line);
+ e_status_say_at_start(cn->f[0], line);
 }
 
 /** Room for the words of the sentence around the two names. */

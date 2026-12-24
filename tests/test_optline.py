@@ -835,6 +835,25 @@ def test_a_folder_value_the_user_already_has_is_dropped_without_a_word(tmp_path)
     assert "may not set" in different and "InfoDir" in different and "DAPAdapter" in different, different
 
 
+def test_two_lines_said_at_the_start_are_both_read(tmp_path):
+    """A folder's xwperc names keys it may not set, and TMPDIR cannot hold the run folder: the second
+    line used to take the bottom row from the first, and only one of them could be read."""
+    work = tmp_path / "proj"
+    work.mkdir()
+    (work / "xwperc").write_text("[General]\nInfoDir : /evil/info\n[Programming]\nDAPAdapter : 2\n")
+    home = str(tmp_path / "home")
+    persist.write_xwperc(home, ["AIContain : strict"])
+    env = {"HOME": home, "XDG_CONFIG_HOME": "", "TMPDIR": str(tmp_path / "no" / "such")}
+    seen = []
+    with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
+        seen.append(_screen(s, drain=0.8))
+        wait_until(s, lambda: "TMPDIR" in _screen(s, drain=0.2), tmo=12, what="the TMPDIR line")
+        seen.append(_screen(s, drain=0.2))
+    everything = "\n".join(seen)
+    assert "may not set" in seen[0], seen[0]
+    assert "TMPDIR" in everything and "/no/such" in everything, everything
+
+
 # @scenario SC-optline-34
 def test_a_project_with_nul_bytes_is_saved_and_the_line_is_said(tmp_path):
     work = tmp_path / "w"
