@@ -270,7 +270,7 @@ static inline int wpe_line_first_row(const BUFFER *b, int y)
  */
 static inline int wpe_line_last_row(const BUFFER *b, int y)
 {
- while (y < b->mxlines - 1 && !wpe_row_ends_line(b, y))
+ while (wpe_row_has(b, y + 1) && !wpe_row_ends_line(b, y))
   y++;
  return y;
 }
