@@ -151,6 +151,7 @@ def test_agent_slow_command_shows_running_line_and_times_out(tmp_path):
 
     assert running, "the pane never said the command was running"
     assert timed_out, "the pane never said the command timed out:\n" + screen_after
+    assert "Command limit" in screen_after, "the pane does not say where the limit is set:\n" + screen_after
     assert TIMEOUT_RESULT in txt, \
         "the trace does not carry the timeout fed back to the model:\n" + txt
     assert "agent done" in txt, "the run did not go on after the timeout:\n" + txt

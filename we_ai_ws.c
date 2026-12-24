@@ -7748,8 +7748,8 @@ static int ws_say_hooks_outcome(FENSTER *f, const WsHookRun *r, int own)
   wpe_ai_trace("changeset hooks timed out");
   WPE_FMT_SHOWN(line, "[AI] your hooks did not end in %d s and were stopped: not committed.", ws_hook_time_limit());
   wpe_ai_message(line, f);
-  wpe_ai_message("AIToolTimeout sets a longer limit.", f);
-  WPE_FMT_SHOWN(line, "[AI] your hooks did not end in %d s and were stopped: not committed. AIToolTimeout sets a longer limit.",
+  wpe_ai_message("Command limit in Options > AI > Advanced sets a longer one.", f);
+  WPE_FMT_SHOWN(line, "[AI] your hooks did not end in %d s and were stopped: not committed. Command limit in Options > AI > Advanced sets a longer one.",
                 ws_hook_time_limit());
   wpe_ai_pane_error(f, line);
   if (ws_text_lines(r->said) > 0) {

@@ -10169,24 +10169,38 @@ static const char *ai_key_name(int c)
  return name;
 }
 
+/* What stands between two keys of a key row. */
+#define AI_BOX_KEY_GAP "  "
+
 /**
  * ai_box_key_row_compose - The key row with the note the question has to say.
  * @row: receives the row; @size: its size; @keys: the keys row; @tail: the note; @room: columns the row has.
  *
  * The note follows the keys.  "Press y again" stands in place of them when both
  * do not fit (a narrow screen), whole: a row cut in the middle of a word
- * ("Press a ag") says nothing.  The note that says when Enter works always
- * follows, since the keys are what he needs to see then.
+ * ("Press a ag") says nothing.  The note that says when Enter works is left out
+ * when both do not fit, since the keys are what he needs to see then.  A row of
+ * keys alone that is too long loses whole keys from its end, never a part of a
+ * word, and never runs over the frame.
  */
 static void ai_box_key_row_compose(char *row, size_t size, const char *keys, const char *tail, int room)
 {
  const char *bare = tail + strspn(tail, " ");
+ char *end, *cut;
 
- if (!strncmp(bare, AI_BOX_PRESS_WORD, strlen(AI_BOX_PRESS_WORD)) &&
-     (int)(strlen(keys) + strlen(tail)) > room)
-  wpe_fmt_shown(row, size, "%s", bare);   /* "Press y again": the keys it would hide are no use to him now */
- else
+ if ((int)(strlen(keys) + strlen(tail)) <= room) {
   wpe_fmt_shown(row, size, "%s%s", keys, tail);
+  return;
+ }
+ if (!strncmp(bare, AI_BOX_PRESS_WORD, strlen(AI_BOX_PRESS_WORD)))
+  keys = bare;                                 /* "Press y again": the keys it would hide are no use to him now */
+ wpe_fmt_shown(row, size, "%s", keys);
+ while (room > 0 && (int)strlen(row) > room) {
+  for (end = cut = row; (end = strstr(end, AI_BOX_KEY_GAP)) != NULL; end += strlen(AI_BOX_KEY_GAP))
+   cut = end;
+  if (cut == row) cut = row + room;            /* one key wider than the box */
+  *cut = '\0';
+ }
 }
 
 /**
@@ -21021,14 +21035,14 @@ static void ai_agent_show_git_running(FENSTER *f, const char *cmd)
  * @f: the window the pane belongs to; @tool: the tool that ran too long;
  * @result: the timeout result the model gets, traced so a test can read it.
  *
- * The pane names the limit (AIToolTimeout) so the user knows why the command
- * stopped and which key to raise for a command that legitimately needs longer.
+ * The pane names the limit where he can set it, so the user knows why the
+ * command stopped and what to raise for one that legitimately needs longer.
  */
 static void ai_agent_report_timeout(FENSTER *f, const char *tool, const char *result)
 {
  char line[200];
- snprintf(line, sizeof line, "[agent] %s timed out after %d s (AIToolTimeout) "
-          "and was ended", tool, e_ai_tool_timeout);
+ snprintf(line, sizeof line, "[agent] %s timed out after %d s and was ended (Command limit in "
+          "Options > AI > Advanced)", tool, e_ai_tool_timeout);
  ai_pane(f, line, AI_ROLE_ERROR, 0);
  wpe_ai_trace("agent tool timed out: %s", result);
 }
