@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A long symbol in the language server's list (workspace symbols, outline,
+  completion) is cut by the cells it takes, on a whole letter, with "..." at
+  its end.  A symbol of wide letters was cut inside a letter and the box was
+  sized by bytes.  Row: tests/test_lsp_pick_fit.py.
+* System Info wraps a long folder by the cells it takes, on whole letters.  A
+  folder of wide letters was split inside a letter and drawn as stray bytes
+  (\xe6\x97...).  Row: tests/test_system_info_fit.py.
 * The manual and docs/AI.md say how to use the agent with a model on your own
   machine: the server and the steps in Options > AI, the window it was tried
   with, what it did on 15 small tasks (all 45 runs right) and how far that

@@ -3823,6 +3823,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_lsp_late_answer.py \
   tests/test_lsp_menu.py \
   tests/test_lsp_on_the_loop.py \
+  tests/test_system_info_fit.py \
   tests/test_lsp_positions.py \
   tests/test_lsp_turn_gap.py \
   tests/test_lsp_server_end.py \

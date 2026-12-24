@@ -21,6 +21,7 @@
 #include "we_menus.h"
 #include "we_fmt.h"       /* the owner of a sentence written into storage */
 #include "we_fit.h"       /* the owner of a text wider than its cells */
+#include "we_shown.h"     /* wpe_shown_cluster: the characters of a text and the cells they take */
 #include "we_optkeys.h"   /* the keys a start folder may not set; OPT_SECTION_PROGRAMMING */
 #include "we_optline.h"   /* the one owner of a text value written as a line */
 #include "we_child.h"     /* wpe_child_process_exists: is the editor that left a side file gone */
@@ -253,8 +254,33 @@ static char *e_opt_own_prog[E_OPT_OWN_PROG_KEYS];
 #define E_SYS_INFO_VALUE_ROOM  24
 /* Rows of frame and blanks around the System Info lines. */
 #define E_SYS_INFO_FIXED_ROWS  7
-/* The longest line an information box cuts to fit. */
+/* The longest line an information box cuts to fit, in bytes and in cells. */
 #define E_INFO_LINE_MAX        512
+#define E_INFO_LINE_CELLS      200
+
+/**
+ * e_info_chunk_bytes - The bytes of the longest start of @str that takes at
+ * most @cells cells, ends on a whole character and fits @max bytes.
+ *
+ * A wide letter takes two cells and a letter with its marks one, so a line of
+ * an information box is counted by the cells it draws and never cut inside a
+ * character.  At least one character is returned, so a text always goes on.
+ */
+static int e_info_chunk_bytes(const char *str, int cells, int max)
+{
+ int at = 0, used = 0;
+
+ while (str[at] != '\0')
+ {
+  WpeShownUnit u = wpe_shown_cluster((const unsigned char *)str + at, WPE_SHOWN_UNIT_READ);
+
+  if (at > 0 && (used + u.cells > cells || at + u.bytes > max))
+   break;
+  used += u.cells;
+  at += u.bytes;
+ }
+ return(at);
+}
 
 /**
  * e_info_line - Print one line of an information box, cut at its frame.
@@ -267,16 +293,18 @@ static char *e_opt_own_prog[E_OPT_OWN_PROG_KEYS];
  */
 static void e_info_line(WpeBox *box, int dx, int dy, const char *text, int col)
 {
- char cut[E_INFO_LINE_MAX];
+ char cut[WPE_FIT_SIZE(E_INFO_LINE_CELLS)];
  int x = box->at.bx_left + dx;
  int y = box->at.bx_top + dy;
  int room = box->at.bx_right - x;
 
  if (y >= box->at.bx_bottom || room <= 0)
   return;
- if ((int)strlen(text) > room)
+ if (room > E_INFO_LINE_CELLS)
+  room = E_INFO_LINE_CELLS;
+ if (wpe_fit_cells(text) > room)
  {
-  snprintf(cut, sizeof cut, "%.*s", room, text);
+  wpe_fit_start(cut, sizeof cut, text, room);
   text = cut;
  }
  e_pr_str(x, y, (char *)text, col, 0, 0, 0, 0);
@@ -500,7 +528,7 @@ int e_repaint_desk(FENSTER *f)
 /**
  * e_info_wrap - Print a string over as many lines as it needs, in a box.
  * @box: the open box; @dx: @dy: the first line's place from its corner;
- * @str: the string; @width: the most characters of a line; @col: colour.
+ * @str: the string; @width: the most cells of a line; @col: colour.
  *
  * A path longer than the box is wide goes on the next row, as the System
  * Info box has always shown it; the rows the box has no room for are left
@@ -519,12 +547,8 @@ static int e_info_wrap(WpeBox *box, int dx, int dy, const char *str, int width,
   return(0);
  while (pos < len)
  {
-  int chunk = len - pos;
+  int chunk = e_info_chunk_bytes(str + pos, width, E_INFO_LINE_MAX - 1);
 
-  if (chunk > width)
-   chunk = width;
-  if (chunk > E_INFO_LINE_MAX - 1)
-   chunk = E_INFO_LINE_MAX - 1;
   snprintf(buf, sizeof buf, "%.*s", chunk, str + pos);
   e_info_line(box, dx, dy + rows, buf, col);
   pos += chunk;
