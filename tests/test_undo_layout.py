@@ -9,9 +9,7 @@ the state channel (tests/edit_model/oracle.py) and compares what Ctrl-U and
 Ctrl-R give back with the state the editor reported before and after the
 key.
 
-Every row asserts what the editor should do.  A row for a change the owner
-of the undo records does not keep yet (a block action) is recorded as an
-incoherence until it does.
+Every row asserts what the editor should do.
 """
 import random
 
@@ -19,7 +17,6 @@ import pytest
 
 pytest.importorskip("pyte")
 
-import wpe_driver  # noqa: E402
 from edit_model.oracle import (BACKSPACE, CTRL_HOME, DELETE, DOWN, END, ESC, HOME,  # noqa: E402
                                INSERT, RIGHT, SHIFT_DOWN, UP, EditSession, alt, ctrl)
 

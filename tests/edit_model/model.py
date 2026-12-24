@@ -3293,6 +3293,7 @@ def _redo(st):
         if st.opaque_redo:
             st.opaque_redo -= 1
             st.opaque_undo += 1
+            _undo_list_bound(st)
             _unmodelled_step(st)
         else:
             st.fired.append("undo_empty_says_so")

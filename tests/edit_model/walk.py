@@ -36,8 +36,20 @@ SHORT_BUDGET = (2, 2, 40)
 # The full run: every row (0 means all), eight walks of 150 steps.
 FULL_BUDGET = (0, 8, 150)
 
+# Drawn like an action, but it is a run of them: whole rows of one line are
+# marked and moved or copied to a place in the same line or in a line beside
+# it.  Marks drawn one by one almost never make this shape, and a move of a
+# row two rows up its own line once lost words that no walk had met.
+ROWS_BLOCK = "rows_block"
+ROWS_BLOCK_REACH = 12        # the line is one with a row this near the cursor
+ROWS_BLOCK_LINE_MIN = 8      # a line shorter than this is not copied behind itself to make a wrapped one
+ROWS_BLOCK_DOUBLINGS = 4     # nor is one that needs more copies than this
+ROWS_BLOCK_RIGHT_MAX = 6    # how far into its row the cursor goes
+ROWS_BLOCK_END_BELOW_P = 0.3  # the block ends at the start of the row below, not at its last row's end
+
 # What a walk draws, and how often.  Cursor kinds that reach the places
-# with hidden bugs are listed twice where they matter.
+# with hidden bugs are listed twice where they matter.  Weights without
+# ROWS_BLOCK draw the walks a seed gave before it was added.
 WEIGHTS = {
     "type": 24, "enter": 10, "tab": 3, "backspace": 8, "delete": 7,
     "delete_word": 2, "kill_to_eol": 1, "delete_line": 2,
@@ -62,6 +74,7 @@ WEIGHTS = {
     "comment_toggle": 2, "comment_add": 1, "comment_remove": 1,
     "move_line_up": 2, "move_line_down": 2,
     "duplicate_line": 1, "duplicate_line_up": 1, "unindent": 1,
+    ROWS_BLOCK: 4,
 }
 # What "type" draws: letters, a blank and a dash (the wrap points), braces
 # and a hash (auto-indent's quirks), a multibyte letter.
@@ -113,6 +126,8 @@ class Drawer:
 
     def take(self, st):
         """The next step itself: the queue's, else one drawn for @st."""
+        if self.queue and self.queue[0][0] == ROWS_BLOCK:       # the line it waited for is made
+            self.queue[:1] = self._rows_block(st, make=False)
         if self.queue:
             return self.queue.pop(0)
         if st.ins & model.INS_LITERAL:
@@ -122,6 +137,9 @@ class Drawer:
         if st.options.selection and st.mb != st.me and self.rng.random() < SELECTION_REPLACE_P:
             return self.make(self.rng.choice(SELECTION_REPLACERS))
         kind = self.rng.choices(self.kinds, self.weights)[0]
+        if kind == ROWS_BLOCK:
+            self.queue = self._rows_block(st)
+            return self.queue.pop(0)
         return self.make(kind)
 
     def make(self, kind):
@@ -138,6 +156,60 @@ class Drawer:
         if kind in ("marker_set", "marker_goto"):
             return kind, rng.randrange(MARKER_COUNT)
         return kind, None
+
+    def _wrapped_line(self, st):
+        """The steps that copy the cursor's line behind itself until it takes
+        several rows, or none when it is too short for that."""
+        n = len(st.rows[st.y].data) if st.rows else 0
+        width = st.width
+        if n < ROWS_BLOCK_LINE_MIN or n << ROWS_BLOCK_DOUBLINGS < width:
+            return []
+        steps = []
+        while n < 2 * width and len(steps) < ROWS_BLOCK_DOUBLINGS * 6:
+            steps += [("home", None), ("block_begin", None), ("end", None), ("block_end", None), ("block_copy", None)]
+            if n >= width:
+                break               # it wraps already: Home would mark its last row alone
+            n *= 2
+        return steps
+
+    def _rows_block(self, st, make=True):
+        """The steps that mark whole rows of one line near the cursor, one
+        row to all of them, go to a place in that line or in the line above
+        or below, and move or copy the block there; then at times a Ctrl-U,
+        and a Ctrl-R after it.  A line of several rows is taken when there is
+        one; else, with @make, the cursor's line is made one first."""
+        rng = self.rng
+        lines, first = [], 0
+        for y, row in enumerate(st.rows):
+            if row.end == model.HARD or y == len(st.rows) - 1:
+                if first - ROWS_BLOCK_REACH <= st.y <= y + ROWS_BLOCK_REACH:
+                    lines.append((first, y))
+                first = y + 1
+        wrapped = [ln for ln in lines if ln[1] > ln[0]]
+        first_steps = self._wrapped_line(st) if make and not wrapped else []
+        if first_steps:
+            return first_steps + [(ROWS_BLOCK, None)]
+        first, last = rng.choice(wrapped or lines or [(st.y, st.y)])
+        a = rng.randint(first, last)
+        b = rng.randint(a, last)
+        to = rng.randint(max(0, first - 1), max(0, min(len(st.rows) - 1, last + 1)))
+        steps = self._go_down(a - st.y) + [("home", None), ("block_begin", None)] + self._go_down(b - a)
+        at = b
+        if b + 1 < len(st.rows) and rng.random() < ROWS_BLOCK_END_BELOW_P:
+            steps += [("down", None), ("home", None)]
+            at = b + 1
+        else:
+            steps += [("end", None)]
+        steps += [("block_end", None)] + self._go_down(to - at)
+        steps += [(rng.choice(("home", "home", "end")), None)]
+        steps += [("right", None)] * rng.choice((0, 0, rng.randint(1, ROWS_BLOCK_RIGHT_MAX)))
+        steps += [(rng.choice(("block_move", "block_move", "block_copy")), None)]
+        return steps + rng.choice(([], [("undo", None)], [("undo", None), ("redo", None)]))
+
+    @staticmethod
+    def _go_down(n):
+        """@n rows down, or up when it is negative."""
+        return [("down" if n > 0 else "up", None)] * abs(n)
 
     def _undo_run(self):
         """Ctrl-U one to three times, then Ctrl-R up to three: the first now,
@@ -196,8 +268,9 @@ def all_levels():
 
 def drawn_actions():
     """The actions a walk draws (an undo run is a Ctrl-U, with Ctrl-Rs
-    after it); the breakpoint toggle is the prelude's alone."""
-    return sorted((set(WEIGHTS) - {"undo_run"}) | {"undo"})
+    after it, and a rows block the steps it is made of); the breakpoint
+    toggle is the prelude's alone."""
+    return sorted((set(WEIGHTS) - {"undo_run", ROWS_BLOCK}) | {"undo"})
 
 
 def never_hit(cov, actions=None):

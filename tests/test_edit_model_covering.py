@@ -130,11 +130,39 @@ def test_a_walk_draws_every_action_of_the_weights_with_valid_arguments():
             assert arg[0] and arg[1] and arg[0] not in arg[1]
         if name == "option_set":
             assert arg[0] in walk.OPTION_VALUES and arg[1] in walk.OPTION_VALUES[arg[0]]
-    wanted = set(walk.WEIGHTS) - {"undo_run"} | {"undo"}
+    wanted = set(walk.drawn_actions())
     assert wanted <= seen, sorted(wanted - seen)
     for name in walk.WEIGHTS:
-        if name != "undo_run":
+        if name not in ("undo_run", walk.ROWS_BLOCK):
             assert name in model.ACTIONS or name.endswith("_primary"), name
+
+
+# @scenario SC-edit-model-30
+def test_a_block_of_whole_rows_is_drawn_from_one_row_to_all_and_goes_to_every_row_of_its_line():
+    """The line of four rows stands between two others.  Over many draws the block takes every run of its rows, and is
+    dropped on every one of them and on the line above and below."""
+    import random
+    st = model.State()
+    st.rows = [model.Row(b"top", model.HARD, 0)] + [
+        model.Row(b"row %d " % i, model.HARD if i == 3 else model.SOFT, i + 1) for i in range(4)] + [
+        model.Row(b"end", model.HARD, 5)]
+    d = walk.Drawer(random.Random(5))
+    runs, places = set(), set()
+    for _ in range(600):
+        st.y = d.rng.randrange(6)
+        y, begin, end = st.y, None, None
+        for name, _arg in d._rows_block(st):
+            y += {"down": 1, "up": -1}.get(name, 0)
+            assert 0 <= y < 6
+            if name == "block_begin":
+                begin = y
+            elif name == "block_end":
+                end = y
+            elif name in ("block_move", "block_copy"):
+                places.add(y)
+        runs.add((begin, end))
+    assert {(a, b) for a in range(1, 5) for b in range(a, 5)} <= runs, sorted(runs)
+    assert places == set(range(6))
 
 
 # @scenario SC-edit-model-30
