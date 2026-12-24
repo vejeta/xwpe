@@ -2288,6 +2288,11 @@ TESTS += tests/check-saved-text.sh
 # a design or review file, a workflow document or a fitness script's rule.
 TESTS += tests/check-comment-refs.sh
 
+# A function of the editor fits on a screen: tests/check-function-length.sh
+# finds the functions of each we_*.c over 60 lines and holds each to the
+# length written for it in tests/function-length.allow, which only falls.
+TESTS += tests/check-function-length.sh
+
 # The host tools the rows need and where the Linux job gets each:
 # tests/ci-tools.txt is the one record.  tests/check-ci-tools.sh fails when a
 # tool a manifest row declares has no line there, when an installed tool's
@@ -3015,6 +3020,9 @@ EXTRA_DIST = \
   tests/check_saved_text.py \
   tests/check-comment-refs.sh \
   tests/check_comment_refs.py \
+  tests/check-function-length.sh \
+  tests/check_function_length.py \
+  tests/function-length.allow \
   tests/check-ci-tools.sh \
   tests/check_ci_tools.py \
   tests/ci-tools.txt \
