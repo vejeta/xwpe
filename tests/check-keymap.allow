@@ -215,7 +215,6 @@ we_wind.c:e_end_confirm:* 1 dialog field editing
 we_ai_ui.c:ai_key_is_enter:WPE_CR 1 dialog field editing
 we_ai_ui.c:ai_task_type:WPE_DC 1 dialog field editing
 we_ai_ui.c:wpe_ai_question_key:WPE_RESIZE 1 the screen owner reads for a loop
-we_ai_ui.c:ai_box_answer_is_held_back:WPE_ESC 1 the cancel key has its own owner
 we_ai_ui.c:ai_key_name:WPE_CR 1 dialog field editing
 we_ai_ui.c:ai_key_moves:BDO 1 dialog field editing
 we_ai_ui.c:ai_key_moves:BUP 1 dialog field editing
@@ -226,7 +225,12 @@ we_ai_ui.c:ai_key_moves:CUP 1 dialog field editing
 we_ai_ui.c:ai_key_moves:ENDE 1 dialog field editing
 we_ai_ui.c:ai_key_moves:POS1 1 dialog field editing
 we_ai_ui.c:ai_key_moves:WPE_TAB 1 dialog field editing
-we_ai_ui.c:wpe_ai_question_key:WPE_ESC 1 the cancel key has its own owner
+we_ai_ui.c:ai_key_moves:WPE_SCROLL_DOWN 1 dialog field editing
+we_ai_ui.c:ai_key_moves:WPE_SCROLL_UP 1 dialog field editing
+we_ai_ui.c:ai_net_key:WPE_ESC 1 the cancel key has its own owner
+we_ai_ui.c:ai_net_key:WPE_RESIZE 1 the screen owner reads for a loop
+we_ai_ui.c:ai_net_take:WPE_ESC 1 the cancel key has its own owner
+we_ai_ws.c:ws_read_kept_file_key:WPE_ESC 1 the cancel key has its own owner
 we_paint.c:paint_key_can_answer:WPE_CR 1 dialog field editing
 we_wind.c:e_error_click_answer:* 1 dialog field editing
 we_wind.c:e_error_wait_asked:* 2 dialog field editing

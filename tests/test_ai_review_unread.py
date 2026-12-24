@@ -157,7 +157,8 @@ def test_a_review_left_for_later_waits_for_his_key_in_every_window(tmp_path):
             s.key(PGDN, delay=1.2)
             assert ASKS in shown(s).splitlines()[-1], shown(s)
         assert ws.trace().count(gui_owner.REVIEW_SETTLED) == 1, "it opened by itself:\n" + ws.trace()[-1200:]
-        ws.open_it()
+        s.open_question_by_key()
+        ws.opens(count=2)
         ws.answer("r")
         ws.is_put_back()
 

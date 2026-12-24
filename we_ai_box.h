@@ -105,6 +105,7 @@ int wpe_ai_question_opens(struct FNST *f);       /* 1: armed; 0: unarmed (the pa
    types is no answer to it.  One function (we_askkey.h) then judges every key at every question. */
 typedef struct {
  const char *yes;                 /* its letters that run, write, keep or take away, upper case */
+ int (*yes_too)(int c);           /* more letters that mean yes, or NULL (the first notice takes every letter of the menu) */
  const char *no;                  /* its letters that refuse and change nothing, upper case */
  int enter_answers;               /* Enter is a yes too */
  int any_key;                     /* it only informs: any letter and Enter go on */

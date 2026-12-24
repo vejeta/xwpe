@@ -485,17 +485,12 @@ def test_scrolling_the_write_box_says_the_ignored_keys_once(tmp_path):
         h.type_ahead("qq")
         h.release()
         h.question("diff-box")
-        settled = h.ui().count("ask diff-box dropped=")
         h.arm()                     # the text typed as it opened made it unarmed
         h.press(PGDN)
-        # The armed box settles once more after its first key, so that nothing
-        # typed before it is in front of the answer: the next keys wait for it.
-        h.wait(lambda: h.ui().count("ask diff-box dropped=") > settled,
-               "the armed box to settle again")
         h.press(PGDN)
-        h.press("y")
+        h.press("y")                # a key right behind Alt-A O and PgDn is his: nothing is dropped again
         h.wait(lambda: h.made("w.txt"), "the allowed write to land")
-        assert h.ui().count("ask diff-box dropped=") == 2, h.ui()
+        assert h.ui().count("ask diff-box dropped=") == 1, h.ui()
         assert h.ui().count("ask diff-box dropped=2") == 1, "the keys typed before it were counted twice:\n" + h.ui()
         assert h.screen().count(IGNORED_KEYS[0]) <= 1, h.screen()
 

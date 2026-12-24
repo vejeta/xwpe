@@ -14124,7 +14124,9 @@ static WpeNetKey ai_net_key(int c)
   return WPE_NET_KEY_ENTER;
  if (ai_letter_in(c, g_ai_net_is.no))
   return WPE_NET_KEY_NO;
- return ai_letter_in(c, g_ai_net_is.yes) ? WPE_NET_KEY_YES : WPE_NET_KEY_TEXT;
+ if (ai_letter_in(c, g_ai_net_is.yes) || (g_ai_net_is.yes_too && g_ai_net_is.yes_too(c)))
+  return WPE_NET_KEY_YES;
+ return WPE_NET_KEY_TEXT;
 }
 
 /** ai_net_facts - What is so as this key comes. */
@@ -20337,17 +20339,12 @@ static void ai_consent_say(FENSTER *f)
  */
 static int ai_consent_gate(FENSTER *f, int *pass_key)
 {
- WpeAiQuestion is = { .no = "N", .enter_answers = 1 };
- char yes['Z' - 'A' + 2] = "";
- int letter, n = 0;
+ WpeAiQuestion is = { .yes = "Y", .yes_too = ai_menu_has_key, .no = "N", .enter_answers = 1 };
  WpeAsk ask = WPE_ASK("consent");
  if (pass_key) *pass_key = 0;
  if (wpe_ai_enabled() && ai_consent_given()) return 1;
  ai_consent_say(f);
  ai_pane_attn(f, "Enter / y = enable and continue      n / Esc = not now");
- for (letter = 'A'; letter <= 'Z'; letter++)
-  if (letter == 'Y' || ai_menu_has_key(letter)) yes[n++] = (char)letter;
- is.yes = yes;
  wpe_ai_question_opens_by_key(f);     /* he pressed Alt-A: he waits for it */
  wpe_ai_question_is(&is);
  ai_pane_ask_settle(f, &ask);
