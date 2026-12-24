@@ -23,7 +23,7 @@ import pytest
 
 import procinfo
 import program_gate
-from wpe_driver import WpeSession, box_text_if_drawn, wait_screen
+from wpe_driver import WpeSession, box_text_if_drawn, release_fifo_hold, wait_screen
 from test_startplan_debug import (CTRL_G, SEED_C, RUN_IT, USE_MINE, RAN_WAIT, SETTLE,
                                   _debug_box, _screen, _wait)
 from test_startplan_pdb_jdb_apart import (PdbFolder, STOP_S, ENTER, _stopped,
@@ -241,6 +241,46 @@ def test_pdb_left_at_another_prompt_at_a_stop_refuses_every_resume(tmp_path):
 
 # ---- gdb ----
 
+class HeldGdb:
+    """A gdb first on PATH that waits for the row before it becomes the real
+    one.  The program is built by then and gdb has read none of the editor's
+    lines, so what the row changes here is what the start finds."""
+
+    def __init__(self, folder, tmp_path):
+        self.up, self.go = tmp_path / "gdb.up", tmp_path / "gdb.go"      # beside the folder: a row removes that
+        self.held = False
+        os.mkfifo(self.go)
+        bindir = tmp_path / "held-bin"
+        bindir.mkdir()
+        gdb = bindir / "gdb"
+        gdb.write_text("#!/bin/sh\n: > '%s'\nread -r go < '%s'\nexec '%s' \"$@\"\n"
+                       % (self.up, self.go, shutil.which("gdb")))
+        gdb.chmod(0o755)
+        env = dict(folder.env(), PATH="%s:%s" % (bindir, os.environ.get("PATH", "")))
+        self.session = WpeSession(str(folder.ws), SEED_C, filename="t.c", env_extra=env)
+
+    def __enter__(self):
+        self.s = self.session.__enter__()
+        return self
+
+    def __exit__(self, *how):
+        if self.held:
+            self.let_go()                       # a row that failed leaves no gdb waiting
+        return self.session.__exit__(*how)
+
+    def start_and_hold(self, program):
+        """Ctrl-G R, Use mine in the box; returns once gdb is started, with @program built."""
+        _debug_box(self.s, "Command from ./.gdbinit")
+        self.s.key(USE_MINE, delay=0.8)
+        assert _wait(self.s, self.up.exists, RAN_WAIT), "gdb was not started:\n" + _screen(self.s)
+        self.held = True
+        assert program.exists(), "gdb was started and the program is not built"
+
+    def let_go(self):
+        release_fifo_hold(str(self.go))
+        self.held = False
+
+
 def _gdb_box_session(folder, init_text, remove=None):
     """A folder with a .gdbinit (so the box opens); returns the session
     context after the box is up.  @remove: called while the box is open."""
@@ -256,15 +296,17 @@ def _after_box(s, folder, key):
 # @scenario SC-debug-138
 @needs_gdb
 def test_gdb_a_refused_cd_stops_the_start_with_gdbs_words_and_no_symbol(tmp_path):
-    """T8: the program's folder is gone between the box and the start: gdb
-    refuses the editor's cd, the start stops and the box gives gdb's reason,
-    plain (gdb 18's error symbol is turned off by the start's style lines)."""
+    """T8: the program's folder is gone between the build and gdb's first
+    line: gdb refuses the editor's cd, the start stops and the box gives gdb's
+    reason, plain (gdb 18's error symbol is turned off by the start's style
+    lines)."""
     folder = GdbFolder(tmp_path, "cli")
     (folder.ws / ".gdbinit").write_text("echo hello\\n\n")
-    with folder.session(SEED_C) as s:
-        _debug_box(s, "Command from ./.gdbinit")
+    with HeldGdb(folder, tmp_path) as held:
+        s = held.s
+        held.start_and_hold(folder.ws / "t.e")
         shutil.rmtree(str(folder.ws))
-        s.key(USE_MINE, delay=0.8)
+        held.let_go()
         shown = wait_screen(s, "gdb refused `cd ", tmo=PROMPT_S + STOP_S)
         screen = _screen(s)
     assert shown, "no box:\n" + screen
@@ -283,10 +325,11 @@ def test_gdb_mi_a_refused_cd_stops_the_start_with_gdbs_words(tmp_path):
     path is."""
     folder = GdbFolder(tmp_path, "mi")
     (folder.ws / ".gdbinit").write_text("echo hello\\n\n")
-    with folder.session(SEED_C) as s:
-        _debug_box(s, "Command from ./.gdbinit")
+    with HeldGdb(folder, tmp_path) as held:
+        s = held.s
+        held.start_and_hold(folder.ws / "t.e")
         shutil.rmtree(str(folder.ws))
-        s.key(USE_MINE, delay=0.8)
+        held.let_go()
         shown = wait_screen(s, "gdb refused `-environment-cd ", tmo=PROMPT_S + STOP_S)
         screen = _screen(s)
     assert shown, "no box:\n" + screen
@@ -297,14 +340,15 @@ def test_gdb_mi_a_refused_cd_stops_the_start_with_gdbs_words(tmp_path):
 # @scenario SC-debug-138
 @needs_gdb
 def test_gdb_a_refused_file_stops_the_start(tmp_path):
-    """T10: the program is gone between the box and the start: gdb refuses
-    the editor's file line."""
+    """T10: the program is gone between the build and gdb's first line: gdb
+    refuses the editor's file line."""
     folder = GdbFolder(tmp_path, "cli")
     (folder.ws / ".gdbinit").write_text("echo hello\\n\n")
-    with folder.session(SEED_C) as s:
-        _debug_box(s, "Command from ./.gdbinit")
+    with HeldGdb(folder, tmp_path) as held:
+        s = held.s
+        held.start_and_hold(folder.ws / "t.e")
         os.unlink(str(folder.ws / "t.e"))
-        s.key(USE_MINE, delay=0.8)
+        held.let_go()
         shown = wait_screen(s, "gdb refused `file ", tmo=PROMPT_S + STOP_S)
         screen = _screen(s)
     assert shown, "no box:\n" + screen
@@ -320,10 +364,11 @@ def test_gdb_a_program_without_debug_information_is_no_refusal(tmp_path):
     refused."""
     folder = GdbFolder(tmp_path, "cli")
     (folder.ws / ".gdbinit").write_text("echo hello\\n\n")
-    with folder.session(SEED_C) as s:
-        _debug_box(s, "Command from ./.gdbinit")
+    with HeldGdb(folder, tmp_path) as held:
+        s = held.s
+        held.start_and_hold(folder.ws / "t.e")          # the build would write over it any sooner
         shutil.copy("/usr/bin/true", str(folder.ws / "t.e"))
-        s.key(USE_MINE, delay=0.8)
+        held.let_go()
         assert _wait(s, lambda: any(l.startswith("file ") for l in _traced_sends(folder)), STOP_S), \
             folder.traced()
         s._drain(SETTLE)

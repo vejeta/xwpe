@@ -4817,6 +4817,8 @@ static void e_build_chain_report(ECNT *cn, int result)
 #define E_BUILD_SOURCE_REMOVED_FMT "%s is not on the disk any more: nothing was started"
 #define E_BUILD_PROJECT_GONE    "The project is not open any more: nothing was started"
 
+static int e_p_file_exists(const char *name);
+
 /**
  * e_build_source_gone - Was the file or the project this build is for closed,
  * or removed from the disk, since the user's key?
@@ -4826,7 +4828,7 @@ static int e_build_source_gone(void)
 {
  if (g_build_src[0] == '\0')
   return(!e__project);            /* Close Project clears it; the project's name stays known */
- if (access(g_build_src, F_OK) != 0)
+ if (!e_p_file_exists(g_build_src))
   return(1);
  return(e_build_file_window(WpeEditor) == NULL);
 }
@@ -4847,7 +4849,7 @@ static void e_build_say_source_gone(void)
   name = g_build_src;
  else
   name++;
- if (access(g_build_src, F_OK) != 0)
+ if (!e_p_file_exists(g_build_src))
   WPE_FMT_SHOWN(line, E_BUILD_SOURCE_REMOVED_FMT, name);
  else
   WPE_FMT_SHOWN(line, E_BUILD_SOURCE_GONE_FMT, name);
@@ -5314,8 +5316,6 @@ static void e_err_show_row_in_messages(ECNT *cn, int n)
   e_window_screen(mf)->c.y = 0;
  e_schirm(mf, 0);
 }
-
-static int e_p_file_exists(const char *name);
 
 /* What the status row says for a row naming a file that is not there. */
 #define E_ERR_MISSING_FMT "cannot find %s"
