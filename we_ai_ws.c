@@ -10096,6 +10096,7 @@ typedef struct {
  char            old_head[WS_OBJECT_ID_ROOM];
  int             leader;
  int             moved;           /* the branch is not at the review's head any more (set by ws_hookcmt_ours) */
+ int             over;            /* nothing holds the stopped hooks' output any more (ws_hookcmt_gone) */
  const char     *why;            /* "stopped" or "out of time", for the look after a stop */
 } WsHookCommit;
 
@@ -10255,10 +10256,6 @@ static int ws_hookcmt_settle(FENSTER *f, WsHookCommit *a, int how, int status, c
  return 1;
 }
 
-/** How often the editor looks again, after a stop, whether the group of the commit line has ended: the owner of
-    the children gives no event for the end of a group, and the key loop does not turn without a key. */
-#define WS_STOPPED_LOOK_MS 250
-
 static void ws_hookcmt_free(WsHookCommit *a)
 {
  if (a->room.path[0]) ws_git_room_finish(&a->room, NULL, 0);     /* a run that was never settled */
@@ -10267,22 +10264,49 @@ static void ws_hookcmt_free(WsHookCommit *a)
  free(a);
 }
 
-/**
- * ws_hookcmt_look - The group of the commit line was still running after the stop: look again at the next turn.
- * @data: a WsHookCommit, freed here when the look is over.
- */
-static void ws_hookcmt_look(void *data)
-{
- WsHookCommit *a = data;
- ECNT *cn = WpeEditor;
- FENSTER *f = cn && cn->mxedt > 0 ? cn->f[cn->mxedt] : NULL;
+/** The stopped run whose git part waits for the user's next act (Alt-A O, a commit); NULL when none. */
+static WsHookCommit *ws_hook_pending;
 
- /* A turn inside another wait (the review's own reads after the stop) starts no git of ours: the look comes
-    back when the editor waits for nothing. */
- if ((wpe_ai_wait_depth() > 0 || wpe_ai_wait_scope_over() || !wpe_child_rest_gone(a->leader)) &&
-     wpe_timer_add(WS_STOPPED_LOOK_MS, 0, ws_hookcmt_look, a) > 0)
-  return;                                          /* looks again at the next turn */
- if (f) (void)ws_hookcmt_settle(f, a, WS_HOOKS_STOPPED, -1, NULL);
+/**
+ * ws_hookcmt_gone - Nothing holds the output of the stopped hooks any more: say so, ask nothing of git.
+ *
+ * What the user gets: after Esc the status row says, without a key of his, that the hooks have ended (or that a
+ * program of theirs still runs), and which act shows what they left.  Called from the descriptors: it asks the
+ * children's owner once and writes one line, and starts no git, waits for nothing and reads no key.
+ */
+static void ws_hookcmt_gone(void *unused)
+{
+ WsHookCommit *a = ws_hook_pending;
+
+ (void)unused;
+ if (!a) return;
+ a->over = 1;
+ wpe_ai_trace("changeset hooks output gone");
+ if (wpe_child_rest_gone(a->leader))
+  wpe_child_say_note("[AI] your stopped hooks have ended; Alt-A O shows what they left");
+ else
+  wpe_child_say_note("[AI] your stopped hooks have closed their output but a program of theirs still runs; Alt-A O looks again");
+}
+
+/**
+ * ws_hookcmt_settle_pending - At his next act: read what the stopped hooks left, put the index right, tell.
+ * @f: any window of the editor.
+ *
+ * What the user gets: Alt-A O and a new commit first settle the run he stopped: what git did, the new files
+ * made known to git taken away again when no commit was made, the listed files in step after one.  A program
+ * of the hooks that still runs is said, and the run is kept for the next act.
+ */
+static void ws_hookcmt_settle_pending(FENSTER *f)
+{
+ WsHookCommit *a = ws_hook_pending;
+
+ if (!a || !f) return;
+ if (!wpe_child_rest_gone(a->leader)) {
+  ws_say_notice(f, "[AI] a program of your stopped hooks still runs: whether the commit was made is not known yet.");
+  return;
+ }
+ ws_hook_pending = NULL;
+ (void)ws_hookcmt_settle(f, a, WS_HOOKS_STOPPED, -1, NULL);
  ws_hookcmt_free(a);
 }
 
@@ -10391,24 +10415,24 @@ static int ws_commit_with_hooks(FENSTER *f, WsStage *stage, const WsCommitWhere 
   ws_say_failed(f, "run", "your hooks", "they could not be started");
   return 0;
  }
- how = ws_hook_wait_run(&w);
  a->room = w.room;
  a->leader = w.leader;
+ ws_hook_pending = a;
+ wpe_ai_capture_on_gone(w.run.cap, ws_hookcmt_gone, NULL);
+ how = ws_hook_wait_run(&w);
+ a->room = w.room;
  a->why = how == WS_HOOKS_STOPPED ? "stopped" : "out of time";
- /* The end is the children's owner's to say: the shell and the git and hooks under it.  Before it nothing is guessed:
-    the words say a hook is still running, and the look is made again at the next turn (ws_hookcmt_look). */
  if (how != WS_HOOKS_ENDED) {
-  /* The questions to git are asked outside the wait the user stopped, when the group has ended. */
-  if (!wpe_child_rest_gone(w.leader)) {
-   WPE_FMT_SHOWN(q, "[AI] your hooks were %s, but a hook is still running: whether the commit was made is not known yet; this says when it is.", a->why);
+  /* What git did is asked at his next act (ws_hookcmt_settle_pending): a question to git now would be
+     refused inside the wait he stopped.  The end of the hooks is said by ws_hookcmt_gone, when it comes. */
+  if (!a->over) {
+   WPE_FMT_SHOWN(q, "[AI] your hooks were %s; a program of theirs still runs: this says when it has ended.", a->why);
    ws_say_notice(f, q);
-   wpe_ai_trace("changeset hooks still running after the stop");
   }
   free(w.run.result);
-  if (wpe_timer_add(WS_STOPPED_LOOK_MS, 0, ws_hookcmt_look, a) > 0) return 0;
-  ws_hookcmt_free(a);                                 /* nothing could be armed */
-  return 0;
+  return 0;                                           /* a stays in ws_hook_pending */
  }
+ ws_hook_pending = NULL;
  made = ws_hookcmt_settle(f, a, how, w.run.status, w.run.result);
  free(w.run.result);
  ws_hookcmt_free(a);
@@ -13609,6 +13633,7 @@ static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg
  WsApplyPlan plan;
  int chose, ok = 0, own, failed;
 
+ ws_hookcmt_settle_pending(f);                     /* what the hooks he stopped left comes first */
  ws_apply_plan_init(&plan);
  memset(&run, 0, sizeof run);
  if (ws_stage_publish(stage, msg) != 0) {          /* the hooks start from the stage: its lists and the message first */
@@ -17692,6 +17717,7 @@ int wpe_ai_changeset_review(FENSTER *f)
   ws_change *c = NULL;
   int n = 0, unseen = 0, answer;
 
+  ws_hookcmt_settle_pending(f);                   /* the hooks he stopped: what they left, before the review reads git */
   if (round > 0) wpe_ai_message("[AI] the review, again:", f);
   if (ws_review_build_and_show(f, &c, &n, &unseen) == 0) {
    ws_free_changes(c, n);

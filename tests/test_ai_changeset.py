@@ -1273,7 +1273,7 @@ def _around(trace, needle, before=14, after=3):
 
 
 def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", after_question=None, wait_for=None,
-                         esc_on=None, hook_name="pre-commit"):
+                         esc_on=None, hook_name="pre-commit", quit_instead=False):
     """Drive `c` where there is no private copy, with @hook as the repository's pre-commit.
     @files: {name: text} the assistant writes (default t.c); @setup(tmp_path, g): prepare the repository after the
     seed commit; returns what the question said, the pane and Messages text, git's status and its log."""
@@ -1314,14 +1314,30 @@ def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", aft
                 assert wait_until(s, lambda: esc_on.exists(), 30, what="the hook to start")
                 s.owned.refresh_tree()                   # note the hooks' processes while they run
                 s.key(chr(27), delay=1.0)
-                out["end"] = wait_trace(s, trace, "changeset hooks end", 60)
+                # No key of his from here: the editor says by itself that the hooks have ended.
+                out["gone"] = wait_trace(s, trace, "changeset hooks output gone", 60)
+                out["sentence"] = wait_screen(s, "stopped hooks have ended", tmo=15)
+                if quit_instead:
+                    s.key("\033x", delay=1.0)             # Alt-X: closes the editor before anything was settled
+                    for _ in range(6):
+                        if not s.alive():
+                            break
+                        s.key("n", delay=0.8)
+                    out["end"] = not s.alive()
+                else:
+                    s.key(ALT.AI)
+                    s.key("o", delay=1.0)                 # Alt-A O: the next act of his asks for what they left
+                    out["end"] = wait_trace(s, trace, "changeset hooks end", 60)
             else:
                 out["end"] = wait_trace(s, trace, wait_for or "changeset commit end", 60)
         if after_question:
             after_question(s)
         s._drain(0.5)
-        out["pane"] = "\n".join(pane_text_with_history(s, ["not committed", "branch moved", "committed", "refused"]))
-        out["messages"] = "\n".join(_messages_now(s))
+        if s.alive():
+            out["pane"] = "\n".join(pane_text_with_history(s, ["not committed", "branch moved", "committed", "refused"]))
+            out["messages"] = "\n".join(_messages_now(s))
+        else:
+            out["pane"] = out["messages"] = ""
     noise = ("?? .xwpe/", "?? wpe.log", "?? t.c.ESV")        # what the editor itself leaves in the folder
     out["status"] = "".join(l + "\n" for l in _git_out(tmp_path, "status", "--porcelain").splitlines()
                             if l not in noise)
@@ -1425,6 +1441,39 @@ def test_the_users_own_intent_to_add_of_a_new_file_survives_a_refusing_hook(tmp_
     assert r["end"], r["trace"]
     assert r["log"] == "seed\n", r["log"]
     assert any(l.startswith("A") and l.endswith(" n.c") for l in r["status"].splitlines()), r["status"]
+
+
+GRANDCHILD_HOOK = "touch '%s'\n( setsid sleep 3 & )\nsleep 60\n"
+
+
+# @scenario SC-ai-agent-63
+def test_the_editor_says_by_itself_when_a_program_of_the_stopped_hooks_has_ended(tmp_path):
+    """A hook leaves a program of its own that outlives the stop and holds the hooks' output for 3 s.  With no key
+    of his, the status row then says that the stopped hooks have ended; his next act (Alt-A O) settles what git
+    did: no commit, the new file back as untracked."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+    r = _hooks_on_real_files(tmp_path, GRANDCHILD_HOOK % started, files={"t.c": T_NEW, "n.c": U_NEW}, esc_on=started)
+    assert r["gone"], "the editor never noticed that nothing held the hooks' output:\n" + r["trace"][-1500:]
+    assert r["sentence"], "the status row never said that the hooks have ended"
+    assert r["end"], "Alt-A O did not settle the stopped run:\n" + r["trace"][-1500:]
+    assert r["log"] == "seed\n", r["log"]
+    assert "?? n.c" in r["status"] and " A n.c" not in r["status"], r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_closing_the_editor_before_the_stopped_hooks_are_settled_leaves_nothing_wrong(tmp_path):
+    """He stops the hooks and closes the editor at once.  No commit was made, no lock is left, and the only
+    thing that stands in his index is the intent-to-add entry of the new file the assistant made (it exists on
+    disk, so git shows it as an added file with nothing staged)."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+    r = _hooks_on_real_files(tmp_path, GRANDCHILD_HOOK % started, files={"t.c": T_NEW, "n.c": U_NEW},
+                             esc_on=started, quit_instead=True)
+    git = tmp_path / ".git"
+    assert r["end"], "the editor did not close"
+    assert not (git / "index.lock").exists() and not list(git.glob("next-index-*.lock")), "a lock was left"
+    assert r["log"] == "seed\n", r["log"]
+    assert any(l in (" A n.c", "?? n.c") for l in r["status"].splitlines()), r["status"]
+    assert " M t.c" in r["status"], r["status"]
 
 
 # @scenario SC-ai-agent-63
