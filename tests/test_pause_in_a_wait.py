@@ -113,6 +113,22 @@ def test_pause_in_a_python_sleep_says_python_stops_at_its_next_line(tmp_path):
         assert "KeyboardInterrupt" not in _text(w) and "Traceback" not in _text(w), _text(w)
 
 
+# A script of his that lies in a folder named like the interpreter's library (lib/python3) is his: the
+# Pause marks its line, as for a script anywhere else.
+# @scenario SC-debug-172
+def test_pause_in_a_script_below_a_folder_named_lib_python_marks_his_line(tmp_path):
+    require("python3")
+    (tmp_path / "lib" / "python3").mkdir(parents=True)
+    with WpeSession(str(tmp_path), PY_SLEEP, filename="lib/python3/p.py", wait=2.0) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "pdb" in _text(w), PAUSE_START_S,
+                          what="the session under pdb"), _text(w)
+        w._drain(RUN_TO_THE_WAIT_S)                       # the script is in its sleep
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == PY_SLEEP_LINE, PAUSE_STOP_S,
+                          what="the mark on the line of the sleep"), _text(w)
+
+
 # A crash on a thread whose whole stack is libc's (abort is its start routine): no line is his.
 LIBC_CRASH = '''use std::arch::asm;
 extern "C" { fn pthread_create(t: *mut u64, a: *const u8, f: extern "C" fn(*mut u8) -> *mut u8, d: *mut u8) -> i32; fn abort() -> !; fn syscall(n: i64, c: i64) -> i64; }
@@ -1486,6 +1502,33 @@ def test_f8_off_the_closing_brace_of_main_under_gdb_goes_on_to_the_exit(tmp_path
         assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_STOP_S,
                           what="the end of the program"), _text(w)
         assert "No Source-Code" not in _text(w), _text(w)
+
+
+# F8 after the last line of a script ends the program as Python ends it: a stop in a file of the
+# interpreter's library (a weak reference's callback, run as the script's frame is let go) is not
+# a line he has, and no line of it is marked in his window.
+PY_FOUR_LINES = "a = 1\nb = 2\nc = a + b\nprint(c)\n"
+PY_LINES = 4
+
+
+# @scenario SC-debug-172
+def test_f8_after_the_last_line_of_a_script_ends_the_program_under_pdb(tmp_path):
+    require("python3")
+    with WpeSession(str(tmp_path), PY_FOUR_LINES, filename="s.py", wait=2.0) as w:
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 1, PAUSE_START_S,
+                          what="the first line"), _text(w)
+        seen = [w.mark_line()]
+        for _ in range(PY_LINES + 2):
+            if PY_EXIT_WORDS % 0 in _text(w):
+                break
+            w.key(F8, delay=1.0)
+            seen.append(w.mark_line())
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_STOP_S,
+                          what="the end of the program"), _text(w)
+        assert all(line is None or line <= PY_LINES for line in seen), \
+            "a line past his script was marked: %r" % (seen,)
 
 
 # Esc while a watch is asked: the wait is given up with a line that names the expression, and the

@@ -18807,6 +18807,9 @@ static void e_d_pdb_note_return(E_D_PDB_RUN *r)
 #define E_D_PDB_PAUSE_LOST     3   /* bound reached: nothing marked, said */
 #define E_D_PDB_PAUSE_NO_USER  4   /* no frame of the stack is his: nothing marked, said */
 
+static int e_d_pdb_file_is_library(const char *file);   /* (below) */
+static int e_d_gp_leave_library(ECNT *cn);               /* (below) */
+
 /**
  * e_d_pdb_stop_shown - The rest of a stop of pdb's that is no Pause in its
  * own code: step past Python's own code, follow Finish with "up", or show
@@ -18835,6 +18838,8 @@ static void e_d_pdb_stop_shown(FENSTER *f)
  }
  r->finish_up = 0;
  line = e_d_pdb_answer_place(r->reply.buf, &r->spill, file, sizeof file);
+ if (file[0] && e_d_pdb_file_is_library(file) && e_d_gp_leave_library(f->ed))
+  return;
  e_d_switch_out(0);
  e_d_gp_stop_ask(f->ed, file, line);
 }
@@ -29748,6 +29753,7 @@ static int e_d_gp_pause_leave_or_lose(E_D_GA_CTX *st, int handler)
    first character of a name that is no file (<frozen codecs>, <string>). */
 #define E_D_PDB_NOT_A_FILE_LEAD '<'
 #define E_D_PDB_LIBRARY_PARTS_N 3
+#define E_D_PDB_LIBRARY_PARTS_OWN 1   /* the first is the interpreter's own folder: not one of his */
 static const char *const e_d_pdb_library_parts[E_D_PDB_LIBRARY_PARTS_N] =
 {
  "/lib/python", "/site-packages/", "/dist-packages/"
@@ -29771,9 +29777,11 @@ static const char *const e_d_pdb_library_parts[E_D_PDB_LIBRARY_PARTS_N] =
  */
 static int e_d_pdb_file_is_library(const char *file)
 {
- int i;
+ int i, from = 0;
 
- for (i = 0; i < E_D_PDB_LIBRARY_PARTS_N; i++)
+ if (e_d_source_is_users(file))
+  from = E_D_PDB_LIBRARY_PARTS_OWN;       /* his own folder: only the packages' folders are not his */
+ for (i = from; i < E_D_PDB_LIBRARY_PARTS_N; i++)
   if (strstr(file, e_d_pdb_library_parts[i]))
    return(1);
  return(0);
@@ -29929,6 +29937,72 @@ static const E_D_STEP e_d_pdb_pause_steps[] =
  { e_d_gp_up_cmd,     e_d_gp_up_answered },
  { NULL, NULL }
 };
+
+/* step: a step ended in a library's file: out of it when a frame of his is below, else the
+   script has ended and the program is let run to its exit */
+#define E_D_PDB_CONTINUE "c\n"
+static const char *e_d_gp_leave_cmd = E_D_PDB_CONTINUE;
+
+static int e_d_gp_leave_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ (void)how;
+ (void)ctx;
+ e_d_pdb_take_frames(ans->text);
+ if (e_d_gp_first_users_frame(1) >= 0)
+  e_d_gp_leave_cmd = E_D_PDB_FINISH;
+ else
+  e_d_gp_leave_cmd = E_D_PDB_CONTINUE;
+ return(E_D_STEP_NEXT);
+}
+
+static const E_D_STEP e_d_pdb_leave_steps[] =
+{
+ { e_d_gp_where_cmd, e_d_gp_leave_where_answered },
+ { NULL, NULL }
+};
+
+/**
+ * e_d_gp_leave_finished - The stack of a stop in a library's file is read:
+ * send the command that leaves it.
+ * @end: how the chain ended; @ctx: the context.
+ */
+static void e_d_gp_leave_finished(const E_D_CHAIN_END *end, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ e_d_gs_free(st);
+ if (!e_d_ga_chain_ended())
+  return;
+ if (!end->ok)
+ {
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
+  return;
+ }
+ e_d_pdb_send_on(e_d_gp_leave_cmd);
+}
+
+/**
+ * e_d_gp_leave_library - A step of his ended in a file of the interpreter's
+ * library (F8 after the script's last line, a callback of a library): the
+ * user has no source there, and a line of it shown would be a wrong one.
+ * @cn: the editor.
+ * Return: 1 when pdb is asked and told to leave it, 0 when the bound of
+ * those steps is reached and the stop stays as it is.
+ *
+ * With a frame of his below, "return" runs out of the library call; with
+ * none the script has ended, and the program runs to its exit.
+ */
+static int e_d_gp_leave_library(ECNT *cn)
+{
+ E_D_GA_CTX *st = &e_d_gs;
+
+ if (++e_d_pdb_run.internal_steps > E_D_PDB_INTERNAL_STEPS_MAX)
+  return(0);
+ e_d_gs_reset(st, cn);
+ e_d_run.stop_on_loop = 1;
+ e_d_ga_chain_start(cn, e_d_pdb_leave_steps, st, e_d_gp_leave_finished, E_D_GA_STOP);
+ return(1);
+}
 
 /**
  * e_d_gp_pause_shown - pdb's stack after a Pause is read: send "return" to

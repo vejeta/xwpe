@@ -3597,6 +3597,11 @@ Changes
   and says "Paused".  Another press sends another interrupt.  Rows:
   tests/test_pause_in_a_wait.py.
 
+* Under pdb, F8 after the last line of a script ends the program as Python
+  ends it, and marks no line of Python's own library in your window.  A script
+  of yours in a folder named like the interpreter's (lib/python3) is yours: a
+  Pause marks its line.
+
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.
 
