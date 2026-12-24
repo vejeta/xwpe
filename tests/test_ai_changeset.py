@@ -1321,21 +1321,24 @@ def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", aft
                 # No key of his from here: the editor says by itself that the hooks have ended.
                 out["gone"] = wait_trace(s, trace, "changeset hooks output gone", 60)
                 out["sentence"] = wait_trace(s, trace, "changeset hooks said [AI] your stopped hooks have ended", 15)
-                wait_trace(s, trace, "changeset review settled", 90, count=2)     # the review reads again after the stop
+                out["read_again"] = wait_trace(s, trace, "changeset review settled", 90, count=2)  # it reads again after the stop
                 try:
                     out["screen_after_stop"] = "\n".join(r.rstrip() for r in s.display() if r.strip())
                 except AssertionError as shown:     # the frame of the pane is drawn in two steps; the words stay
                     out["screen_after_stop"] = str(shown)[:1500]
                 if quit_instead:
-                    out["end"] = True                     # he leaves now: the session's end closes the editor
-                                                          # before anything was settled (the key of the quit
-                                                          # is held by the question that waits)
+                    s.key(ESC, delay=2.0)                 # Esc = later: the review box lets go of his keys
+                    s.key("\033x", delay=2.0)             # Alt-X: the quit's question
+                    out["screen_after_quit"] = "\n".join(r.rstrip() for r in s.display(drain=0) if r.strip())
+                    s.key(ENTER_KEY, delay=1.0)           # and Enter takes the answer that loses nothing: save
+                    out["end"] = wait_until(s, lambda: not s.alive(), 60, what="the editor to close")
                 else:
                     s.key(ALT.AI)
                     s.key("o", delay=2.0)                 # Alt-A O answers the question that waits
                     s.key("c", delay=1.5)                 # his next act: a commit settles first what they left
                     s.key(ENTER_KEY, delay=1.0)
                     out["end"] = wait_trace(s, trace, "changeset hooks end", 60)
+                    out["asked_again"] = wait_trace(s, trace, "changeset hooks asked", 60, count=2)   # it comes again
                     try:
                         s.key("n", delay=1.0)             # and he declines the question about the hooks
                     except PaneFrameNotWhole:             # its box covers a corner of the pane's frame: the key was sent
@@ -1425,7 +1428,7 @@ def test_an_esc_while_the_hooks_work_leaves_no_lock_and_says_what_git_did(tmp_pa
     as untracked); in a slow post-commit the commit is made and the index is in step with it.  The words come
     from git's head after the group has ended, never from a guess."""
     started = tmp_path.parent / (tmp_path.name + ".started")
-    r = _hooks_on_real_files(tmp_path, "touch '%s'\nsleep 60\n" % started, files={"t.c": T_NEW, "n.c": U_NEW},
+    r = _hooks_on_real_files(tmp_path, "touch '%s'\nexec tail -f /dev/null\n" % started, files={"t.c": T_NEW, "n.c": U_NEW},
                              esc_on=started, hook_name=which)
     git = tmp_path / ".git"
     assert r["end"], "the stopped hooks were never settled:\n" + _hooks_lines(r["trace"]) + "\n" + r.get("screen_after_stop", "")
@@ -1457,7 +1460,7 @@ def test_the_users_own_intent_to_add_of_a_new_file_survives_a_refusing_hook(tmp_
 
 
 # `set -m` puts the background job in a process group of its own: the stop ends the hook's group and not it.
-GRANDCHILD_HOOK = "touch '%s'\nset -m\nsleep 3 &\nsleep 60\n"
+GRANDCHILD_HOOK = "touch '%s'\nset -m\nsleep 3 &\nexec tail -f /dev/null\n"
 
 
 # @scenario SC-ai-agent-63
@@ -1475,10 +1478,11 @@ def test_the_editor_says_by_itself_when_a_program_of_the_stopped_hooks_has_ended
 
 
 # @scenario SC-ai-agent-63
-def test_closing_the_editor_before_the_stopped_hooks_are_settled_leaves_nothing_wrong(tmp_path):
-    """He stops the hooks and closes the editor at once.  No commit was made, no lock is left, and the only
-    thing that stands in his index is the intent-to-add entry of the new file the assistant made (it exists on
-    disk, so git shows it as an added file with nothing staged)."""
+def test_the_stopped_hooks_are_settled_by_the_review_before_the_editor_can_be_quit(tmp_path):
+    """He stops the hooks, leaves the review for later and quits.  The review's next round, which Esc runs,
+    has settled the stopped run before the quit can be asked (the review box holds his keys until then): no
+    commit, no lock, and the new file the assistant made is untracked again, not left as an intent-to-add
+    entry in his index."""
     started = tmp_path.parent / (tmp_path.name + ".started")
     r = _hooks_on_real_files(tmp_path, GRANDCHILD_HOOK % started, files={"t.c": T_NEW, "n.c": U_NEW},
                              esc_on=started, quit_instead=True)
@@ -1486,7 +1490,8 @@ def test_closing_the_editor_before_the_stopped_hooks_are_settled_leaves_nothing_
     assert r["end"], "the editor did not close:\n" + r.get("screen_after_quit", "")
     assert not (git / "index.lock").exists() and not list(git.glob("next-index-*.lock")), "a lock was left"
     assert r["log"] == "seed\n", r["log"]
-    assert any(l in (" A n.c", "?? n.c") for l in r["status"].splitlines()), r["status"]
+    assert "changeset hooks end" in r["trace"], "nothing settled the stopped hooks before the editor closed"
+    assert "?? n.c" in r["status"] and " A n.c" not in r["status"], r["status"]
     assert " M t.c" in r["status"], r["status"]
 
 

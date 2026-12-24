@@ -90,6 +90,9 @@ tests/test_ai_complete_preview.py WD=1
 tests/test_ai_contain_credentials.py WD=1
 # The name of the limit whose dialog field the row types into: the row reads the key back, no wait is made of it.
 tests/test_ai_advanced_limit.py WD=1
+# test_ai_changeset.py keeps one WF site: the hook that leaves a program of its own which holds the hooks' output
+# for three seconds after the stop.  The end of that program by itself is what the row proves (the editor says
+# that the hooks have ended with no key of his); a gate in the hook could only move the end to the row's clock.
 # The WF sites kept in the hook rows: the case is a hook that runs for a few
 # seconds by itself.  The row proves what the editor does while a hook runs
 # and when it ends on its own (the box stays, keys are dropped, the commit is
@@ -97,6 +100,7 @@ tests/test_ai_advanced_limit.py WD=1
 # file of the row, and a gate in the hook's own copy would only move the end
 # to the row's clock.  A hook that never ends is `exec tail -f /dev/null`,
 # with no clock.
+tests/test_ai_changeset.py WF=1
 tests/test_ai_contain_d185.py WF=1
 tests/test_ai_contain_d185_box_fixes.py WF=1
 tests/test_ai_contain_d185_hooks.py WF=2

@@ -30,9 +30,9 @@ we_ai_ws.c|e:ws_hook_wait_run|3|keep|waits for the hooks in the assistant's shar
 we_ai_ws.c|a:ws_hookcmt_ask|2|keep|waits for one question to git about the commit with the user's hooks inside a level of the assistant's one wait, which closes its box and ends nothing of the checkpoint's record; the answer is only read
 we_ai_ws.c|b:ws_hookcmt_ask|2|keep|waits for one question to git about the commit with the user's hooks inside a level of the assistant's one wait, which closes its box and ends nothing of the checkpoint's record; the answer is only read
 we_ai_ws.c|e:ws_hookcmt_ask|2|keep|waits for one question to git about the commit with the user's hooks inside a level of the assistant's one wait; it walks no folder of the checkpoint
-we_ai_ws.c|a:ws_commit_with_hooks|1|keep|asks the user once, in a box, before his hooks run on his own files; the box puts back the screen it saved and removes nothing
-we_ai_ws.c|b:ws_commit_with_hooks|1|keep|asks the user once, in a box, before his hooks run on his own files; the box puts back the screen it saved and removes nothing
-we_ai_ws.c|e:ws_commit_with_hooks|1|keep|asks the user once, in a box, before his hooks run on his own files; the box walks no folder of the checkpoint
+we_ai_ws.c|a:ws_hookcmt_agreed|1|keep|asks the user once, in a box, before his hooks run on his own files; the box puts back the screen it saved and removes nothing
+we_ai_ws.c|b:ws_hookcmt_agreed|1|keep|asks the user once, in a box, before his hooks run on his own files; the box puts back the screen it saved and removes nothing
+we_ai_ws.c|e:ws_hookcmt_agreed|1|keep|asks the user once, in a box, before his hooks run on his own files; the box walks no folder of the checkpoint
 we_ai_ws.c|e:ws_hookcmt_gone|1|keep|asks the children's owner whether the stopped hooks' group has ended, from the loop's descriptors, and writes one line; it walks no folder of the checkpoint
 we_ai_ws.c|e:ws_hookcmt_settle_pending|1|keep|asks the children's owner whether the stopped hooks' group has ended, before it settles the run at his next act; it walks no folder of the checkpoint
 we_ai_ws.c|e:ws_commit_from_stage|1|keep|asks the containment owner only whether the hooks' private copy can be made on this system; it walks no folder of the checkpoint

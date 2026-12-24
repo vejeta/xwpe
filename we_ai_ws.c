@@ -10062,27 +10062,30 @@ fail:
  */
 static char *ws_hookcmt_quoted(char *const *names, int n, const char *nul, size_t nul_len)
 {
- char *out = malloc(WS_HOOKCMT_ARGS_MAX + 1), q[WS_QUOTED_PATH_SIZE], full[WPE_PATH_SIZE + 32];
- size_t len = 0, at;
+ WpeFmtText t;
+ char q[WS_QUOTED_PATH_SIZE], full[WPE_PATH_SIZE + 32], *out;
+ size_t total = 0, at, len;
  int i, any = 0;
 
- if (!out) return NULL;
- out[0] = '\0';
+ wpe_fmt_begin_heap(&t);
  for (i = 0; i < n; i++) {
   if (WPE_FMT_WHOLE(full, WS_STAGE_LITERAL_TOP "%s", names[i]) != WPE_FMT_OK || wpe_ai_shell_quote_whole(q, sizeof q, full) != 0 ||
-      len + strlen(q) + 2 > WS_HOOKCMT_ARGS_MAX) goto fail;
-  len += (size_t)snprintf(out + len, WS_HOOKCMT_ARGS_MAX + 1 - len, " %s", q);
+      (total += strlen(q) + 1) > WS_HOOKCMT_ARGS_MAX) goto fail;
+  wpe_fmt_add(&t, " %s", q);
   any = 1;
  }
  for (at = 0; nul && at < nul_len; at += strlen(nul + at) + 1) {
   if (!nul[at]) continue;
-  if (wpe_ai_shell_quote_whole(q, sizeof q, nul + at) != 0 || len + strlen(q) + 2 > WS_HOOKCMT_ARGS_MAX) goto fail;
-  len += (size_t)snprintf(out + len, WS_HOOKCMT_ARGS_MAX + 1 - len, " %s", q);
+  if (wpe_ai_shell_quote_whole(q, sizeof q, nul + at) != 0 || (total += strlen(q) + 1) > WS_HOOKCMT_ARGS_MAX) goto fail;
+  wpe_fmt_add(&t, " %s", q);
   any = 1;
  }
- if (any) return out;
-fail:
+ out = wpe_fmt_end_heap(&t, &len);
+ if (any && out) return out;
  free(out);
+ return NULL;
+fail:
+ free(wpe_fmt_end_heap(&t, &len));
  return NULL;
 }
 
@@ -10120,7 +10123,7 @@ static void ws_hookcmt_use(WsHookCommit *a)
  */
 static int ws_hookcmt_ours(WsHookCommit *a)
 {
- char args[WS_OBJECT_ID_ROOM + 96], sha[WS_OBJECT_ID_ROOM], *out, *names, *p;
+ char args[WS_OBJECT_ID_ROOM + 96], commit_id[WS_OBJECT_ID_ROOM], *out, *names, *p;
  size_t len, at;
  int i, ours = 0;
 
@@ -10130,26 +10133,23 @@ static int ws_hookcmt_ours(WsHookCommit *a)
  a->moved = out && strncmp(out, a->old_head, strlen(a->old_head)) != 0;
  free(out);
  /* An empty answer reads as no answer, so first ask how many commits there are: "0" is an answer. */
- if (WPE_FMT_WHOLE(sha, "rev-list --first-parent --count %s%s", a->old_head[0] ? a->old_head : "", a->old_head[0] ? "..HEAD" : "HEAD") != WPE_FMT_OK)
+ if (WPE_FMT_WHOLE(commit_id, "rev-list --first-parent --count %s%s", a->old_head[0] ? a->old_head : "", a->old_head[0] ? "..HEAD" : "HEAD") != WPE_FMT_OK)
   return -1;
- out = ws_hookcmt_ask(sha, &len);
+ out = ws_hookcmt_ask(commit_id, &len);
  if (!out) { wpe_ai_trace("changeset hooks count unknown"); return -1; }
  i = atoi(out);
  free(out);
  if (i == 0) return 0;
  out = ws_hookcmt_ask(args, &len);
  if (!out) { wpe_ai_trace("changeset hooks list unknown"); return -1; }
- sha[0] = '\0';
+ WPE_FMT_SHOWN(commit_id, "%s", "");
  if (out[0]) {
   p = out + strcspn(out, " \n");
-  if (a->old_head[0] ? (*p == ' ' && strncmp(p + 1, a->old_head, strlen(a->old_head)) == 0) : (*p != ' ')) {
-   size_t l = (size_t)(p - out);
-
-   if (l < sizeof sha) { memcpy(sha, out, l); sha[l] = '\0'; }
-  }
+  if (a->old_head[0] ? (*p == ' ' && strncmp(p + 1, a->old_head, strlen(a->old_head)) == 0) : (*p != ' '))
+   WPE_FMT_SHOWN(commit_id, "%.*s", (int)(p - out), out);
  }
  free(out);
- if (sha[0] && WPE_FMT_WHOLE(args, "diff-tree -r --name-only -z --no-commit-id --root %s", sha) == WPE_FMT_OK) {
+ if (commit_id[0] && WPE_FMT_WHOLE(args, "diff-tree -r --name-only -z --no-commit-id --root %s", commit_id) == WPE_FMT_OK) {
   names = ws_hookcmt_ask(args, &len);
   if (!names) return -1;
   for (at = 0; at < len && !ours; at += strlen(names + at) + 1)
@@ -10284,9 +10284,9 @@ static void ws_hookcmt_gone(void *unused)
  a->over = 1;
  wpe_ai_trace("changeset hooks output gone rest_gone=%d", wpe_child_rest_gone(a->leader));
  if (wpe_child_rest_gone(a->leader))
-  snprintf(line, sizeof line, "%s", "[AI] your stopped hooks have ended; c or Alt-A O settles what they left");
+  WPE_FMT_SHOWN(line, "%s", "[AI] your stopped hooks have ended; your next commit or the review settles what they left");
  else
-  snprintf(line, sizeof line, "%s", "[AI] your stopped hooks closed their output but a program of theirs still runs; c or Alt-A O looks again");
+  WPE_FMT_SHOWN(line, "%s", "[AI] your stopped hooks closed their output but a program of theirs still runs; the next commit or the review looks again");
  wpe_ai_trace("changeset hooks said %s", line);
  e_status_say_when_free(line);
 }
@@ -10342,13 +10342,13 @@ static int ws_hookcmt_busy_say(FENSTER *f, const char *gitdir)
  * What the user gets: `--only` commits the disk's bytes of a listed file and his staged version of it is gone
  * (it stays when the hooks refuse), so the question says which file this is about.
  */
-static int ws_hookcmt_staged_other(const WsStage *stage, char *out, size_t n)
+static int ws_hookcmt_staged_other(const WsStage *stage, char *staged_name, size_t n)
 {
  WsHookNames nm;
  char args[WS_HOOKCMT_ARGS_MAX + 64], *words, *text;
  size_t len;
 
- out[0] = '\0';
+ (void)wpe_fmt_shown(staged_name, n, "%s", "");
  if (ws_hookcmt_names_take(stage, &nm) != 0) return -1;
  words = ws_hookcmt_quoted(nm.listed, nm.nlisted, NULL, 0);
  ws_hookcmt_names_free(&nm);
@@ -10358,9 +10358,72 @@ static int ws_hookcmt_staged_other(const WsStage *stage, char *out, size_t n)
  text = ws_hookcmt_ask(args, &len);
  if (!text) return -1;
  text[strcspn(text, "\n")] = '\0';
- (void)wpe_fmt_shown(out, n, "%s", text);
+ (void)wpe_fmt_shown(staged_name, n, "%s", text);
  free(text);
  return 0;
+}
+
+/**
+ * ws_hookcmt_agreed - Refuse a commit that git cannot make partly, then ask the one question.
+ * @f: any window of the editor; @stage: the stage.  Return: 1 when he said yes to run his hooks on his files.
+ */
+static int ws_hookcmt_agreed(FENSTER *f, WsStage *stage)
+{
+ char question[sizeof WS_HOOKS_ASK_REAL + 2 * WPE_PATH_SIZE], staged[WPE_PATH_SIZE], *gitdir = ws_git_dir();
+
+ if (ws_hookcmt_busy_say(f, gitdir)) {
+  free(gitdir);
+  return 0;
+ }
+ free(gitdir);
+ if (ws_hookcmt_staged_other(stage, staged, sizeof staged) == 0 && staged[0])
+  WPE_FMT_SHOWN(question, "%s  Your staged version of %s is replaced by the reviewed file.", WS_HOOKS_ASK_REAL, staged);
+ else
+  WPE_FMT_SHOWN(question, "%s", WS_HOOKS_ASK_REAL);
+ wpe_ai_trace("changeset hooks asked");
+ if (e_message_default_no(question, f) != 'Y') {
+  ws_say_notice(f, "[AI] not committed: you chose not to run the hooks on your files.");
+  return 0;
+ }
+ return 1;
+}
+
+/**
+ * ws_hookcmt_begin - Build the commit line and start it on the loop.
+ * @f: any window; @stage/@where: the stage and the head; @w: receives the started wait.
+ * Return: the record of the run (its room is the wait's), or NULL when nothing was started (said).
+ */
+static WsHookCommit *ws_hookcmt_begin(FENSTER *f, WsStage *stage, const WsCommitWhere *where, WsHookWait *w)
+{
+ char cmd[WS_GIT_TEMPLATE_MAX + 12 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], qh[WS_QUOTED_PATH_SIZE], qs[WS_QUOTED_PATH_SIZE];
+ WpeReadAsk readask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, WS_HOOK_RESULT_MAX);
+ WsHookCommit *a;
+
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(qh, sizeof qh, where->head) != 0 ||
+     ws_quote_whole(qs, sizeof qs, where->sym) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_HOOKCMT_FMT, q, qh, qs) != WPE_FMT_OK) {
+  ws_say_failed(f, "run", "your hooks", WS_NAME_TOO_LONG);
+  return NULL;
+ }
+ a = calloc(1, sizeof *a);
+ if (!a || ws_hookcmt_names_take(stage, &a->names) != 0) {
+  free(a);
+  ws_say_failed(f, "run", "your hooks", "there is no memory for it");
+  return NULL;
+ }
+ a->ask = readask;
+ WPE_FMT_SHOWN(a->old_head, "%s", where->head);
+ ws_hookcmt_use(a);
+ wpe_contain_hooks_real_files(1);
+ if (ws_hook_wait_begin(w, cmd, stage, &a->use) != 0) {
+  wpe_contain_hooks_real_files(0);
+  ws_hookcmt_free(a);
+  ws_say_failed(f, "run", "your hooks", "they could not be started");
+  return NULL;
+ }
+ wpe_contain_hooks_real_files(0);
+ a->room = w->room;
+ a->leader = w->leader;
+ return a;
 }
 
 /**
@@ -10375,52 +10438,14 @@ static int ws_hookcmt_staged_other(const WsStage *stage, char *out, size_t n)
  */
 static int ws_commit_with_hooks(FENSTER *f, WsStage *stage, const WsCommitWhere *where)
 {
- char cmd[WS_GIT_TEMPLATE_MAX + 12 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], qh[WS_QUOTED_PATH_SIZE], qs[WS_QUOTED_PATH_SIZE];
- char ask[sizeof WS_HOOKS_ASK_REAL + 2 * WPE_PATH_SIZE], staged[WPE_PATH_SIZE];
- WpeReadAsk readask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, WS_HOOK_RESULT_MAX);
+ char q[WS_QUOTED_PATH_SIZE];
  WsHookCommit *a;
  WsHookWait w;
- char *gitdir;
- int how, ended, made;
+ int how, made;
 
- gitdir = ws_git_dir();
- if (ws_hookcmt_busy_say(f, gitdir)) {
-  free(gitdir);
-  return 0;
- }
- free(gitdir);
- if (ws_hookcmt_staged_other(stage, staged, sizeof staged) == 0 && staged[0])
-  WPE_FMT_SHOWN(ask, "%s  Your staged version of %s is replaced by the reviewed file.", WS_HOOKS_ASK_REAL, staged);
- else
-  memcpy(ask, WS_HOOKS_ASK_REAL, sizeof WS_HOOKS_ASK_REAL);
- if (e_message_default_no(ask, f) != 'Y') {
-  ws_say_notice(f, "[AI] not committed: you chose not to run the hooks on your files.");
-  return 0;
- }
- if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(qh, sizeof qh, where->head) != 0 ||
-     ws_quote_whole(qs, sizeof qs, where->sym) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_HOOKCMT_FMT, q, qh, qs) != WPE_FMT_OK) {
-  ws_say_failed(f, "run", "your hooks", WS_NAME_TOO_LONG);
-  return 0;
- }
- a = calloc(1, sizeof *a);
- if (!a || ws_hookcmt_names_take(stage, &a->names) != 0) {
-  free(a);
-  ws_say_failed(f, "run", "your hooks", "there is no memory for it");
-  return 0;
- }
- a->ask = readask;
- WPE_FMT_SHOWN(a->old_head, "%s", where->head);
- ws_hookcmt_use(a);
- wpe_contain_hooks_real_files(1);
- how = ws_hook_wait_begin(&w, cmd, stage, &a->use);
- wpe_contain_hooks_real_files(0);
- if (how != 0) {
-  ws_hookcmt_free(a);
-  ws_say_failed(f, "run", "your hooks", "they could not be started");
-  return 0;
- }
- a->room = w.room;
- a->leader = w.leader;
+ if (!ws_hookcmt_agreed(f, stage)) return 0;
+ a = ws_hookcmt_begin(f, stage, where, &w);
+ if (!a) return 0;
  ws_hook_pending = a;
  wpe_ai_capture_on_gone(w.run.cap, ws_hookcmt_gone, NULL);
  how = ws_hook_wait_run(&w);
