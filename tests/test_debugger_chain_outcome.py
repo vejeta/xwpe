@@ -23,20 +23,26 @@ import pytest
 
 import procinfo
 import program_gate
-from wpe_driver import WpeSession, wait_screen
+from wpe_driver import WpeSession, box_text_if_drawn, wait_screen
 from test_startplan_debug import (CTRL_G, SEED_C, RUN_IT, USE_MINE, RAN_WAIT, SETTLE,
                                   _debug_box, _screen, _wait)
 from test_startplan_pdb_jdb_apart import (PdbFolder, STOP_S, ENTER, _stopped,
                                           _traced_sends, needs_pdb)
 from test_startplan_gdb_apart import GdbFolder, needs_gdb
 
-PROMPT_S = 8               # a quarter second of silence is far inside this
+NOTICE_BOX = "Message"     # the title of the box a debugger's refusal is shown in
+PROMPT_S = 8              # a quarter second of silence is far inside this
 ASAN_SLOW = 1.0
 
 
 def _text(screen):
     """The words of the boxes and rows on @screen, the frames taken out and
-    the line breaks of a wrapped sentence joined by a blank."""
+    the line breaks of a wrapped sentence joined by a blank.  A notice box
+    (titled Message) is read through the driver, so its own frame, which a
+    wrapped sentence runs along, is not in the text."""
+    boxed = box_text_if_drawn(screen.splitlines(), NOTICE_BOX)
+    if boxed:
+        return boxed
     rows = [re.sub(r"^[x ]+|[x ]+$", "", r) for r in screen.splitlines()]
     return " ".join(" ".join(rows).split())
 
