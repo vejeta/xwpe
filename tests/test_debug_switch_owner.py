@@ -36,6 +36,8 @@ RAW_FOR_KEYS = RAW_COMMANDS + ("e_make_watches",)
 SESSION_CHECKS = ("e_d_say_no_session", "e_d_say_no_program")
 # What a finding names as the owner the cell went around.
 SESSION_CHECK_WORDS = " or ".join(SESSION_CHECKS)
+# The one line that may stand before the check: Quit ends a start that waits.
+START_CANCEL = re.compile(r"\A\s*if\s*\(\s*e_cancel_debug_start\s*\(\s*f\s*\)\s*\)\s*return\s*\(\s*0\s*\)\s*;")
 TABLE_NAME = "e_d_action_entries"
 KEY_CONTEXTS = ("WPE_CTX_DEBUG", "WPE_CTX_PREFIX_DEBUG")
 NOT_CALLS = {"if", "while", "for", "switch", "return", "sizeof", "case"}
@@ -77,8 +79,11 @@ def resolve(name, aliases):
 
 def starts_with_session_check(body):
     """True when the function answers a missing session or a missing program
-    first, through one of the owner's two entries."""
+    first, through one of the owner's two entries.  A start of the debugger
+    that still waits has no session yet, so its cancel may stand before the
+    check, and only there: the check itself is still asked for."""
     inside = body.split("{", 1)[1] if "{" in body else body
+    inside = START_CANCEL.sub("", inside, count=1)
     return any(re.match(r"\s*if\s*\(\s*%s\s*\(" % re.escape(owner), inside)
                for owner in SESSION_CHECKS)
 
