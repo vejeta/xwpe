@@ -6630,9 +6630,47 @@ typedef struct
  int n;
  int nold;
  int sw;
+ int first;            /* the first choice drawn: the screen may cut the frame below the others */
  OPTK *opt;
  FENSTER *f;
 } E_OPT_SEC_BOX;
+
+/**
+ * e_opt_sec_rows - How many choices the frame shows now.
+ * @box: the placed section box.
+ */
+static int e_opt_sec_rows(const WpeBox *box)
+{
+ int rows = box->at.bx_bottom - box->at.bx_top - 1;
+
+ return(rows > 0 ? rows : 1);
+}
+
+/**
+ * e_opt_sec_follow - Scroll the choices so the selected one is on the screen.
+ * @s: the choices; @box: the placed section box.
+ * Return: 1 when the first choice drawn changed.
+ *
+ * What the user gets: in a list the screen cuts, the selection is always on the screen, so what he changes
+ * or removes is what he sees.
+ */
+static int e_opt_sec_follow(E_OPT_SEC_BOX *s, const WpeBox *box)
+{
+ int rows = e_opt_sec_rows(box), first = s->first;
+
+ if (s->n < first)
+  first = s->n;
+ if (s->n >= first + rows)
+  first = s->n - rows + 1;
+ if (first > s->num - rows)
+  first = s->num > rows ? s->num - rows : 0;
+ if (first < 0)
+  first = 0;
+ if (first == s->first)
+  return(0);
+ s->first = first;
+ return(1);
+}
 
 /**
  * e_opt_sec_paint_row - Paint one section choice at the owner's coordinates.
@@ -6648,13 +6686,15 @@ static void e_opt_sec_paint_row(E_OPT_SEC_BOX *s, WpeBox *box, int i,
  int text_colour = s->f->fb->mt.fb;
  int hotkey_colour = s->f->fb->ms.fb;
 
+ if (i < s->first || i - s->first >= e_opt_sec_rows(box))
+  return;                                   /* a choice the screen has no row for */
  if (selected)
  {
   text_colour = s->f->fb->mz.fb;
   hotkey_colour = s->f->fb->mz.fb;
  }
  e_pr_str_wsd(box->at.bx_left + E_OPT_SEC_TEXT_LEFT,
-              box->at.bx_top + i + E_OPT_SEC_TEXT_TOP, s->opt[i].t,
+              box->at.bx_top + i - s->first + E_OPT_SEC_TEXT_TOP, s->opt[i].t,
               text_colour, s->opt[i].x, 1, hotkey_colour,
               box->at.bx_left + 1, box->at.bx_right - 1);
 }
@@ -6675,6 +6715,7 @@ static WpeBoxDrawn e_opt_sec_draw(WpeBox *box)
  if (wpe_box_frame(box, NULL, s->f->fb->nr.fb, s->f->fb->nt.fb,
                    s->f->fb->ne.fb) != 0)
   return WPE_BOX_NO_MEMORY;
+ e_opt_sec_follow(s, box);
  for (i = 0; i < s->num; i++)
  {
   int selected = s->nold == s->n && i == s->n;
@@ -6734,6 +6775,7 @@ int e_opt_sec_box(int xa, int ya, int num, OPTK *opt, FENSTER *f, int sw)
  s.num = num;
  s.n = 0;
  s.nold = 1;
+ s.first = 0;
  s.sw = sw;
  s.opt = opt;
  s.f = f;
@@ -6756,6 +6798,9 @@ int e_opt_sec_box(int xa, int ya, int num, OPTK *opt, FENSTER *f, int sw)
  {
   if (s.nold != s.n)
   {
+   if (e_opt_sec_follow(&s, &box))       /* the choices scrolled: all of them are drawn again */
+    for (i = 0; i < num; i++)
+     e_opt_sec_paint_row(&s, &box, i, 0);
    e_opt_sec_paint_row(&s, &box, s.nold, 0);
    e_opt_sec_paint_row(&s, &box, s.n, 1);
    s.nold = s.n;
@@ -6764,7 +6809,7 @@ int e_opt_sec_box(int xa, int ya, int num, OPTK *opt, FENSTER *f, int sw)
   c = e_toupper(wpe_paint_modal_getch());
   if (c == -1)
    c = e_m2_mouse(box.at.bx_left, box.at.bx_top, box.at.bx_right,
-                  box.at.bx_bottom, opt);
+                  box.at.bx_bottom, opt + s.first);
 #else
   c = e_toupper(wpe_paint_modal_getch());
 #endif

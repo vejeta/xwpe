@@ -206,6 +206,25 @@ def test_a_message_box_with_one_button_closes_with_enter_on_a_small_screen(tmp_p
         assert _modal_depth(trace) < depth, "Enter did not close the message box:\n" + _screen(s)
 
 
+HOME_KEY = "\033[H"
+END_KEY = "\033[F"
+LIST_SIZES = [(80, 24), (60, 15), (40, 15), (30, 10)]
+
+
+@pytest.mark.parametrize("cols,rows", LIST_SIZES)
+def test_the_compiler_list_follows_its_selection_on_a_small_screen(tmp_path, cols, rows):
+    with WpeSession(str(tmp_path), SEED, cols=cols, rows=rows) as s:
+        s.key(ALT.OPTIONS, delay=0.4)
+        s.key("c", delay=0.9)
+        assert "Add Compiler" in _screen(s), _screen(s)
+        s.key(END_KEY, delay=0.5)
+        assert "Algol68" in _screen(s), "the last choice is selected and not on the screen:\n" + _screen(s)
+        s.key(HOME_KEY, delay=0.5)
+        assert "Add Compiler" in _screen(s), "the first choice is selected and not on the screen:\n" + _screen(s)
+        s.key(ESC, delay=0.6)
+        assert "Add Compiler" not in _screen(s) and "int main" in _screen(s), _screen(s)
+
+
 ALT_F2 = "\033\033OQ"            # Esc prefix + F2: the terminal's Alt-F2, the box's keyboard move
 
 
