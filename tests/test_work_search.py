@@ -105,6 +105,25 @@ def test_a_file_manager_list_stopped_says_so_in_the_files_label(tmp_path):
         assert s.alive()
 
 
+def test_a_file_manager_tree_stopped_says_so_in_the_dirtree_label(tmp_path):
+    """The folders beside the list are read as a work of their own: Esc ends the
+    reading, the tree keeps what was read, and its label says "DirTree
+    (stopped):" for as long as the File Manager is shown."""
+    wd = str(tmp_path)
+    fifo, trace, env = _held(tmp_path, "Folders")
+    _tree(wd)
+    os.mkdir(os.path.join(wd, "sub"))
+    with WpeSession(wd, "int main;\n", filename="t.c", env_extra=env) as s:
+        s.key(F3)
+        _stop_held_work(s, fifo, trace, "Folders")
+        wait_until(s, lambda: "DirTree (stopped):" in _screen(s), BOX_GONE_S,
+                   what="the DirTree label titled stopped")
+        screen = _screen(s)
+        assert "Files:" in screen and "Files (stopped):" not in screen, \
+            "the file list was read whole:\n" + screen
+        assert s.alive()
+
+
 def test_a_file_manager_list_not_stopped_has_its_plain_label(tmp_path):
     wd = str(tmp_path)
     _tree(wd)
@@ -146,6 +165,24 @@ def test_keys_typed_while_the_row_shows_an_unstopped_search_are_counted(tmp_path
         assert wait_trace(s, trace, "work end Grep stopped=0"), gui_owner.trace_text(trace)
         wait_until(s, lambda: "not used." in _screen(s), BOX_GONE_S, what="the count of the keys")
         assert "Grep (stopped)" not in _screen(s), _screen(s)
+
+
+def test_the_not_found_box_of_a_definition_is_not_under_the_work_row(tmp_path):
+    """The work ends with the search: when "not found!" stands on the screen,
+    the row "Definition, 3 s. Esc stops it" is gone."""
+    wd = str(tmp_path)
+    fifo, trace, env = _held(tmp_path, "Definition")
+    with WpeSession(wd, "int run(int a)\n{\n return a;\n}\n", filename="t.c", env_extra=env) as s:
+        s.key(CTRL_O, delay=0.6)
+        s.key("s", delay=1.2)
+        s.key("nothing_like_it", delay=0.6)
+        s.key(ENTER, delay=0.8)           # the hold lasts past the row's quiet second
+        assert wait_trace(s, trace, "hold work Definition"), gui_owner.trace_text(trace)
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "hold work Definition", count=2), gui_owner.trace_text(trace)
+        release_fifo_hold(fifo)
+        wait_until(s, lambda: "not found" in _screen(s), BOX_GONE_S, what="the not found box")
+        assert "Esc stops it" not in _screen(s), _screen(s)
 
 
 def test_a_grep_not_stopped_lists_every_file_and_is_not_titled_stopped(tmp_path):

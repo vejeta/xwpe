@@ -492,7 +492,7 @@ int WpeMouseInFileDirList(int k, int sw, FENSTER * f)
     freedf(b->cd);
     freedf(b->dw->df);
     freedf(b->dd);
-    b->dd = e_find_dir(SUDIR, f->ed->flopt & FM_SHOW_HIDDEN_DIRS ? 1 : 0);
+    b->dd = WpeFolderTreeRead(f, b, SUDIR);
     b->cd = WpeCreateWorkingDirTree(f->save, cn);  /* ??? cn */
     b->dw->df = WpeGraphicalDirTree(b->cd, b->dd, cn);
     b->dw->nf = b->cd->anz - 1;

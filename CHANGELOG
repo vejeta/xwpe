@@ -2781,7 +2781,8 @@ Changes
   up to 512 bytes. Rows: tests/test_callback_says.py.
 * Esc stops the File Manager's list of a folder with a great many names, and
   Run > Show Definition. A stopped list keeps the names read so far and its
-  label says "Files (stopped):" for as long as the File Manager is shown; a
+  label says "Files (stopped):" for as long as the File Manager is shown, and
+  the folders beside it likewise say "DirTree (stopped):"; a
   stopped Show Definition opens nothing and says so, and no longer says "not
   found". The keys typed after the stop are not used.
 * A hosted command of your own whose script is kept in your home (python3

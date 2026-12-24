@@ -292,7 +292,8 @@ shows the search, are dropped and counted, never applied to a list you had not
 seen; a short search that you do not stop hands them on.  The same holds for
 the File Manager's list of a folder with a great many names (its label says
 @samp{Files (stopped):} and the row says the list holds only the names read
-so far) and for Run @result{} Show Definition, which opens nothing when it is
+so far; the folders beside it are read the same way and say
+@samp{DirTree (stopped):}) and for Run @result{} Show Definition, which opens nothing when it is
 stopped and says so instead of @samp{not found}.
 
 A Save is never stopped: it would leave half a file.  The bottom row says

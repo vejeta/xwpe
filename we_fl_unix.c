@@ -55,6 +55,10 @@ struct dirfile *e_make_win_list(FENSTER * f);
 #define FM_FILES_LABEL    "Files:"
 #define FM_FILES_STOPPED  "Files (stopped):"
 #define FM_LIST_STOPPED   "Stopped: the list holds only the names read so far."
+#define FM_TREE_WHAT      "Folders"
+#define FM_TREE_LABEL     "DirTree:"
+#define FM_TREE_STOPPED_LABEL "DirTree (stopped):"
+#define FM_TREE_STOPPED   "Stopped: the folders list only the names read so far."
 
 /* The file operations below, in the order they are used (the owner of names
    is we_fileop.c; this file is its File Manager side). */
@@ -339,7 +343,7 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
   if((b->dw = MALLOC(sizeof(FLWND))) == NULL)
     e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
   b->fw->names = b->dw->names = NULL;
-  b->fw->stopped = 0;     /* the first fill says whether the list was stopped */
+  b->fw->stopped = b->dw->stopped = 0;     /* the first reads say whether a list was stopped */
 
 
   /* determine current directory */
@@ -349,7 +353,7 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
   if((sfile = wpe_path_join_dup(f->dirct, SUDIR)) == NULL)
     e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
   /* find all other directories in the current */
-  b->dd = e_find_dir(sfile, f->ed->flopt & FM_SHOW_HIDDEN_DIRS ? 1 : 0);
+  b->dd = WpeFolderTreeRead(f, b, sfile);
   FREE(sfile);
   /* setup the drawing in the dir tree window */
   b->dw->df = WpeGraphicalDirTree(b->cd, b->dd, cn);
@@ -423,7 +427,7 @@ int WpeDrawFileManager(FENSTER * f)
   FLBFFR         *b = e_window_files(f);
   int             i, j;
   int             bx1 = 1, bx2 = 1, bx3 = 1, by = 4;
-  const char     *files_label;
+  const char     *files_label, *tree_label;
 
   for(j = f->a.y + 1; j < f->e.y; j++)
     for(i = f->a.x + 1; i < f->e.x; i++)
@@ -525,7 +529,10 @@ int WpeDrawFileManager(FENSTER * f)
 /*    e_schr_nchar(f->dirct, f->a.x+b->xda, f->a.y+3, 0, b->xdd+1, f->fb->fr.fb);   */
   e_schr_nchar_wsv(f->dirct, f->a.x + b->xda, f->a.y + 3, 0, b->xdd + 1,
                    f->fb->fr.fb, f->fb->fz.fb);
-  e_pr_str((f->a.x + b->xda), f->a.y + 5, "DirTree:", f->fb->nt.fb, 3, 1,
+  tree_label = FM_TREE_LABEL;
+  if(b->dw->stopped)
+    tree_label = FM_TREE_STOPPED_LABEL;
+  e_pr_str((f->a.x + b->xda), f->a.y + 5, tree_label, f->fb->nt.fb, 3, 1,
            f->fb->nsnt.fb, f->fb->nt.fb);
 
   b->fw->mxa = f->a.x;
@@ -1494,7 +1501,7 @@ int WpeHandleFileManager(ECNT * cn)
         /* setup current directory structure */
         b->cd = WpeCreateWorkingDirTree(f->save, cn);
         /* find all other directories in the current dir */
-        b->dd = e_find_dir(SUDIR, f->ed->flopt & FM_SHOW_HIDDEN_DIRS ? 1 : 0);
+        b->dd = WpeFolderTreeRead(f, b, SUDIR);
         /* setup the drawing in the dir tree window */
         b->dw->df = WpeGraphicalDirTree(b->cd, b->dd, cn);
 
@@ -1608,7 +1615,7 @@ int WpeHandleFileManager(ECNT * cn)
             /* determine current directory */
             b->cd = WpeCreateWorkingDirTree(f->save, cn);
             /* find all other directories in the current */
-            b->dd = e_find_dir(SUDIR, f->ed->flopt & FM_SHOW_HIDDEN_DIRS ? 1 : 0);
+            b->dd = WpeFolderTreeRead(f, b, SUDIR);
             /* setup drawing */
             b->dw->df = WpeGraphicalDirTree(b->cd, b->dd, cn);
             nco = b->dw->nf = b->cd->anz - 1;
@@ -1659,7 +1666,7 @@ int WpeHandleFileManager(ECNT * cn)
             /* determine current directory */
             b->cd = WpeCreateWorkingDirTree(f->save, cn);
             /* find all other directories in the current */
-            b->dd = e_find_dir(SUDIR, f->ed->flopt & FM_SHOW_HIDDEN_DIRS ? 1 : 0);
+            b->dd = WpeFolderTreeRead(f, b, SUDIR);
             /* setup drawing */
             b->dw->df = WpeGraphicalDirTree(b->cd, b->dd, cn);
             nco = b->dw->nf = b->cd->anz - 1;
@@ -1915,7 +1922,7 @@ int WpeHandleFileManager(ECNT * cn)
         freedf(b->dw->df);
 
         /* create new directory structure */
-        b->dd = e_find_dir(SUDIR, f->ed->flopt & FM_SHOW_HIDDEN_DIRS ? 1 : 0);
+        b->dd = WpeFolderTreeRead(f, b, SUDIR);
         b->dw->df = WpeGraphicalDirTree(b->cd, b->dd, cn);
         /* go to the line where the new dir is */
         for(i = 0; i < b->dd->anz && strcmp(b->dd->name[i], "new.dir"); i++)
@@ -1971,7 +1978,7 @@ int WpeHandleFileManager(ECNT * cn)
             freedf(b->dd);
             freedf(b->dw->df);
             /* create new dir list */
-            b->dd = e_find_dir(SUDIR, f->ed->flopt & FM_SHOW_HIDDEN_DIRS ? 1 : 0);
+            b->dd = WpeFolderTreeRead(f, b, SUDIR);
             /* setup drawing */
             b->dw->df = WpeGraphicalDirTree(b->cd, b->dd, cn);
           }
@@ -2578,6 +2585,33 @@ struct dirfile *WpeCreateWorkingDirTree(int sw, ECNT *cn)
   FREE(buf);
   FREE(tmp);
   return(df);
+}
+
+/**
+ * WpeFolderTreeRead - Read the folders beside the File Manager's file list, as
+ * a work the user can stop.
+ * @f: the File Manager's window; @b: its buffers (the tree's window is b->dw);
+ * @path: the folder and its pattern (SUDIR for every folder in it).
+ *
+ * What the user gets: Esc ends the reading of a folder with a great many
+ * entries, the tree keeps the folders read so far, and its label says
+ * "DirTree (stopped):" for as long as the File Manager is shown.  The keys
+ * typed meanwhile are dropped and counted, as for the file list.
+ * Return: the folders read.
+ */
+struct dirfile *WpeFolderTreeRead(FENSTER *f, FLBFFR *b, char *path)
+{
+ WpeWork         work;
+ struct dirfile *dd;
+ int             hidden = 0;
+
+ if (f->ed->flopt & FM_SHOW_HIDDEN_DIRS)
+  hidden = 1;
+ e_work_begin(&work, FM_TREE_WHAT, WPE_WORK_DROPS_KEYS);
+ dd = e_find_dir(path, hidden);
+ b->dw->stopped = e_work_end(&work);
+ e_work_say_end(f, b->dw->stopped, FM_TREE_STOPPED);
+ return(dd);
 }
 
 /**
