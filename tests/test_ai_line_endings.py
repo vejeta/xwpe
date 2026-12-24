@@ -21,6 +21,7 @@ pytestmark = requires("enable-ai")
 
 MIXED = b"int a = 1;\r\nint b = 2;\nint c = 3;\r\n"
 BOX = "Proposed change"
+HOOK_RAN = "edit hook ran on"          # the assistant's trace, once the hook has ended
 
 
 def _env(tmp_path, reply):
@@ -203,8 +204,7 @@ def test_the_hook_reads_the_copy_of_a_crlf_file_with_crlf_breaks(tmp_path):
         _start_edit(s)
         assert wait_screen(s, BOX), "no review box"
         _accept(s, tmp_path)
-        s._drain(1.0)
-    assert seen.exists(), "the hook did not run"
+        assert wait_trace(s, tmp_path / "e.trace", HOOK_RAN), "the hook did not run"
     assert seen.read_bytes() == b"int a = 1;\r\nint b = 22;\r\n", seen.read_bytes()
 
 

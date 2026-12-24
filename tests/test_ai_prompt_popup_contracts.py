@@ -56,7 +56,7 @@ def _sgr(button, col, row, press=True):
 def _open_popup(s, letter, title):
     s.key(ALT.AI, delay=0.5)
     s.key(letter, delay=0.8)
-    assert title in _screen(s.display()), \
+    assert wait_screen(s, title), \
         "the %r popup did not open:\n%s" % (title, _screen(s.display()))
 
 
@@ -132,7 +132,8 @@ def test_enter_sends_the_typed_task(tmp_path):
     with WpeSession(str(tmp_path), C_SRC, filename="a.c", env_extra=_env(tmp_path)) as s:
         _open_popup(s, "g", AGENT_TITLE)
         s.key("hello task", delay=0.3)
-        s.key("\r", delay=1.5)
+        s.key("\r", delay=0.0)
+        assert wait_trace(s, tmp_path / "t.trace", TASK_PREFIX), "Enter did not send the task"
         disp = s.display()
         trace = _trace(tmp_path)
     assert "agent task=hello task" in trace, "Enter did not send the task (trace):\n" + trace
@@ -146,7 +147,8 @@ def test_alt_s_is_the_send_button(tmp_path):
     with WpeSession(str(tmp_path), C_SRC, filename="a.c", env_extra=_env(tmp_path)) as s:
         _open_popup(s, "g", AGENT_TITLE)
         s.key("sent by alt s", delay=0.3)
-        s.key(ALT_S, delay=1.5)
+        s.key(ALT_S, delay=0.0)
+        assert wait_trace(s, tmp_path / "t.trace", TASK_PREFIX), "Alt-S did not send the task"
         disp = s.display()
         trace = _trace(tmp_path)
     assert "agent task=sent by alt s" in trace, "Alt-S did not send the task (trace):\n" + trace
