@@ -550,6 +550,26 @@ def test_a_clear_is_not_undone_by_an_editor_that_had_not_heard_of_it(tmp_path):
 
 
 # @scenario SC-ai-agent-51
+def test_after_a_clear_no_word_of_the_talk_is_left_anywhere_in_the_state_folder(tmp_path):
+    """Whoever clears for privacy finds none of the words of the talk on the disk afterwards: not in the file that
+    keeps the clear, nor in a temporary or a backup of it, nor in the session word's place."""
+    ws = _first_run(tmp_path)
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        s._drain(0.5)
+        s.key(ALT.AI)
+        s.key("n", delay=0.8)
+        assert wait_until(s, lambda: not _talk_of_the_engine(ws), WAIT_S, what="the clear to take the talk away")
+    state = ws / ".local" / "state"
+    left = []
+    for root, _dirs, files in os.walk(state):
+        for name in files:
+            data = open(os.path.join(root, name), "rb").read()
+            if GOAL.encode() in data or b"ANSWER-1" in data or ONE_WORD.encode() in data:
+                left.append(os.path.join(root, name))
+    assert not left, "a word of the cleared talk is still on the disk: %s" % left
+
+
+# @scenario SC-ai-agent-51
 def test_with_no_state_folder_nothing_is_kept_and_the_pane_says_so(tmp_path):
     """The owner that keeps the built-in conversation keeps this one: where it cannot make its folder (the state
     folder would be below a regular file) it keeps nothing and says so."""
