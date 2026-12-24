@@ -105,6 +105,7 @@ def _expected(lo, hi, which):
     return reply, "".join(l + "\n" for l in want)
 
 
+# @scenario SC-ai-edit-67
 def test_the_window_from_the_top_ends_at_the_end_of_a_line(tmp_path):
     """The cursor at the top of a file over the cap: the window grows down by
     whole lines, so it ends where a line ends and the reply goes over lines."""
@@ -117,6 +118,7 @@ def test_the_window_from_the_top_ends_at_the_end_of_a_line(tmp_path):
     assert out == want, "the file on disk is not the seed with line 11 changed"
 
 
+# @scenario SC-ai-edit-67
 def test_the_window_from_the_bottom_begins_at_the_start_of_a_line(tmp_path):
     """The cursor at the end of the file: the window grows up by whole lines,
     so it begins where a line begins."""
@@ -130,6 +132,7 @@ def test_the_window_from_the_bottom_begins_at_the_start_of_a_line(tmp_path):
     assert out == want, "the file on disk is not the seed with one line changed"
 
 
+# @scenario SC-ai-edit-67
 def test_the_window_over_a_last_line_with_no_break_keeps_it_whole(tmp_path):
     """The file's last line has no line break: the window that ends there takes
     it whole, and after the reply is accepted the line is neither cut nor
@@ -145,6 +148,7 @@ def test_the_window_over_a_last_line_with_no_break_keeps_it_whole(tmp_path):
     assert out.rstrip("\n") == want.rstrip("\n"), "the last line was cut or doubled"
 
 
+# @scenario SC-ai-edit-68
 def test_a_mark_inside_a_wrapped_line_takes_that_line_whole(tmp_path):
     """Text marked from the middle of one wrapped line to the middle of the next
     but one is a block of those three lines, whole: the reply for three lines
@@ -174,6 +178,7 @@ def _nothing_is_sent(tmp_path, s, trace_name="e.trace"):
     assert "mock request" not in text and "edit stream" not in text, text
 
 
+# @scenario SC-ai-edit-69
 def test_one_line_over_the_cap_is_never_sent_whole(tmp_path):
     """A file of one minified line, many times the cap, nothing marked: nothing
     is sent (the model is not given the whole line, nor a cut of it) and the pane
@@ -186,6 +191,7 @@ def test_one_line_over_the_cap_is_never_sent_whole(tmp_path):
         assert s.alive()
 
 
+# @scenario SC-ai-edit-69
 def test_a_mark_inside_a_line_over_the_cap_sends_nothing_either(tmp_path):
     """A mark smaller than the cap inside a line over the cap is widened to its
     line, and the line is too long: the same words, nothing sent."""
@@ -200,6 +206,7 @@ def test_a_mark_inside_a_line_over_the_cap_sends_nothing_either(tmp_path):
         assert s.alive()
 
 
+# @scenario SC-ai-edit-69
 def test_the_cursor_on_a_line_over_the_cap_among_short_lines_sends_nothing(tmp_path):
     """Short lines and one over the cap, the cursor on it: nothing is sent."""
     text = "int a;\n" * 3 + "y" * ONE_LINE_BYTES + "\n" + "int b;\n" * 3

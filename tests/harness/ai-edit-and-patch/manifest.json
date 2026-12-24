@@ -118,6 +118,13 @@
   {"id": "SC-ai-edit-62", "requirement": "The editor's end or the hook window's close leaves no hook running", "layer": "ncurses", "test": "tests/test_ai_edit_hook_loop.py::test_closing_the_window_of_an_accepted_edit_stops_its_hook", "status": "new"},
   {"id": "SC-ai-edit-61", "requirement": "Esc ends a running post-edit hook and the buffer keeps the assistant's text", "layer": "ncurses", "test": "tests/test_ai_edit_hook_loop.py::test_a_hook_stopped_after_half_its_rewrite_leaves_the_agents_text_in_the_buffer", "status": "new"},
   {"id": "SC-ai-edit-64", "requirement": "A hook result that cannot be applied is said in the pane and the accepted text stays", "layer": "ncurses", "test": "tests/test_ai_edit_hook_loop.py::test_a_hook_result_that_cannot_be_read_is_said_and_the_accepted_text_stays", "status": "new"},
-  {"id": "SC-ai-edit-63", "requirement": "An accept that changes nothing leaves the user's last undo step alone when the hook rewrites", "layer": "ncurses", "test": "tests/test_ai_edit_hook_loop.py::test_an_accept_that_changes_nothing_does_not_join_the_users_last_step", "status": "new"}
+  {"id": "SC-ai-edit-63", "requirement": "An accept that changes nothing leaves the user's last undo step alone when the hook rewrites", "layer": "ncurses", "test": "tests/test_ai_edit_hook_loop.py::test_an_accept_that_changes_nothing_does_not_join_the_users_last_step", "status": "new"},
+    {"id": "SC-ai-edit-67", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_wrapped_lines.py::test_the_window_from_the_top_ends_at_the_end_of_a_line", "status": "new"},
+    {"id": "SC-ai-edit-67", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_wrapped_lines.py::test_the_window_from_the_bottom_begins_at_the_start_of_a_line", "status": "new"},
+    {"id": "SC-ai-edit-67", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_wrapped_lines.py::test_the_window_over_a_last_line_with_no_break_keeps_it_whole", "status": "new"},
+    {"id": "SC-ai-edit-68", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_wrapped_lines.py::test_a_mark_inside_a_wrapped_line_takes_that_line_whole", "status": "new"},
+    {"id": "SC-ai-edit-69", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_wrapped_lines.py::test_one_line_over_the_cap_is_never_sent_whole", "status": "new"},
+    {"id": "SC-ai-edit-69", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_wrapped_lines.py::test_a_mark_inside_a_line_over_the_cap_sends_nothing_either", "status": "new"},
+    {"id": "SC-ai-edit-69", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_wrapped_lines.py::test_the_cursor_on_a_line_over_the_cap_among_short_lines_sends_nothing", "status": "new"}
   ]
 }
