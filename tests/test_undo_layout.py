@@ -548,8 +548,6 @@ BLOCK_REDS = {
 
 
 # @scenario SC-edit-model-17
-@wpe_driver.incoherence("Ctrl-U and Ctrl-R of a block copy, move or delete near the margin give back other "
-                        "rows, and after two of them other bytes")
 @pytest.mark.parametrize("name", sorted(BLOCK_REDS))
 def test_ctrl_u_and_ctrl_r_give_a_block_action_back(tmp_path, name):
     found = all_failures(str(tmp_path), BLOCK_REDS[name])
