@@ -5,10 +5,10 @@ gets that moment, whoever ends the session: Esc at the prompt, or the editor's o
 killed, so the editor never waits long for it, and one in the middle of a turn is ended at once, so it changes no
 file after he ended it.
 """
+import fcntl
 import os
 import signal
 import textwrap
-import time
 
 import pytest
 
@@ -21,20 +21,17 @@ pytestmark = requires("enable-ai-agent-host")
 ESC = "\033"
 QUIT = "\033x"
 GRACE_S = 2                 # WPE_CHILD_END_GRACE_MS
+LEAVE_S = 3                 # what the editor's own end takes beside it
 
-# A turn that ends (or, with "busy", one that goes on), then the end of the input: a last line on the output, half
-# a second of work, and the note.  "deaf" stays after its input ended.  The beat says that it is still there.
+# A turn that ends (or, with "busy", one that goes on), then the end of the input: a last line on the output, a
+# little work (three programs), and the note.  "deaf" stays after its input ended.  It holds a lock while it lives.
 ENGINE = textwrap.dedent('''\
-    import json, os, sys, threading, time
+    import fcntl, json, os, signal, subprocess, sys
     KIND, SIDE = %(kind)r, %(side)r
+    alive = open(os.path.join(SIDE, "alive"), "w")
+    fcntl.flock(alive, fcntl.LOCK_EX)
     def emit(o):
         sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
-    def beat():
-        while True:
-            with open(os.path.join(SIDE, "beat"), "a") as fh:
-                fh.write(".")
-            time.sleep(0.1)
-    threading.Thread(target=beat, daemon=True).start()
     sys.stdin.readline()
     emit({"type": "system", "subtype": "init", "session_id": "m"})
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "FIRSTBLOCK"}]}})
@@ -43,11 +40,12 @@ ENGINE = textwrap.dedent('''\
     while sys.stdin.readline():
         pass
     emit({"type": "system", "subtype": "bye"})
-    time.sleep(0.5)
+    for i in range(3):
+        subprocess.run(["python3", "-c", "pass"])
     with open(os.path.join(SIDE, "saved"), "w") as fh:
         fh.write("conversation")
     while KIND == "deaf":
-        time.sleep(1)
+        signal.pause()
 ''')
 
 
@@ -63,21 +61,28 @@ def _session(tmp_path, kind):
     return WpeSession(str(ws), "x\n", env_extra=env, filename="t.c"), side
 
 
-def _start(s, trace, at_rest):
+def _start(s, trace, side, at_rest):
     s.key(ALT.AI, delay=0.5)
     s.key("g", delay=0.5)
     s.key("go", "\r", delay=0.5)
     assert wait_screen(s, "FIRSTBLOCK", tmo=20), "\n".join(s.display())
     if at_rest:
         assert wait_until(s, lambda: "host result is_error=0" in trace.read_text(), 20), trace.read_text()
-    s._drain(1.0)
+    assert not _is_gone(side), "the engine does not hold its lock: the row could not tell its end"
 
 
-def _gone(side):
-    """The engine beats no more."""
-    before = (side / "beat").stat().st_size
-    time.sleep(gui_owner.scaled(0.5))
-    return (side / "beat").stat().st_size == before
+def _is_gone(side):
+    """The engine holds its lock no more."""
+    with open(side / "alive") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+    return True
+
+
+def _wait_gone(side):
+    gui_owner.wait_for(lambda: _is_gone(side), "the engine's end", 5)
 
 
 # @scenario SC-ai-agent-53d
@@ -85,37 +90,29 @@ def _gone(side):
 def test_an_engine_at_rest_writes_down_its_conversation(tmp_path, how):
     session, side = _session(tmp_path, "polite")
     with session as s:
-        _start(s, tmp_path / "ai.trace", True)
+        _start(s, tmp_path / "ai.trace", side, True)
         if how == "esc":
             s.key(ALT.AI, delay=0.5)
             s.key("g", delay=0.8)
             s.key(ESC, delay=0.8)
             assert wait_screen(s, "session ended", tmo=10), "\n".join(s.display())
-            assert wait_until(s, (side / "saved").exists, 10), "the engine was gone before it had saved anything"
+        elif how == "quit":
+            s.key(QUIT, delay=1.0)
         else:
-            if how == "quit":
-                s.key(QUIT, delay=1.0)
-            else:
-                os.kill(s.proc.pid, signal.SIGTERM)
-            deadline = time.time() + gui_owner.scaled(10)
-            while not (side / "saved").exists() and time.time() < deadline:
-                s._drain(0.2)
-            assert (side / "saved").exists(), "the editor's end took the engine before it had saved anything"
-    assert _gone(side)
+            os.kill(s.proc.pid, signal.SIGTERM)
+        gui_owner.wait_for(lambda: _is_gone(side), "the engine's end", 10)
+        assert (side / "saved").exists(), "the engine was ended before it had saved anything"
 
 
 # @scenario SC-ai-agent-53e
 def test_an_engine_that_stays_is_killed_and_the_editor_does_not_wait_long(tmp_path):
     session, side = _session(tmp_path, "deaf")
     with session as s:
-        _start(s, tmp_path / "ai.trace", True)
-        began = time.time()
+        _start(s, tmp_path / "ai.trace", side, True)
         s.key(QUIT, delay=0.2)
-        assert wait_until(s, lambda: s.proc.poll() is not None, 15), "the editor did not end"
-        took = time.time() - began
+        s.ended_within(GRACE_S + LEAVE_S)
     assert (side / "saved").exists()
-    assert took < gui_owner.scaled(GRACE_S + 3), "the editor's end took %.1f s" % took
-    assert _gone(side), "the engine outlived the editor"
+    _wait_gone(side)
 
 
 # @scenario SC-ai-agent-53f
@@ -123,8 +120,8 @@ def test_an_engine_in_a_turn_is_ended_at_once(tmp_path):
     """Its window is closed while it works: nothing of it goes on for a moment more."""
     session, side = _session(tmp_path, "busy")
     with session as s:
-        _start(s, tmp_path / "ai.trace", False)
+        _start(s, tmp_path / "ai.trace", side, False)
         s.key(QUIT, delay=0.2)
-        assert wait_until(s, lambda: s.proc.poll() is not None, 15), "the editor did not end"
+        s.ended_within(GRACE_S + LEAVE_S)
+    _wait_gone(side)
     assert not (side / "saved").exists(), "an engine at work went on after the end"
-    assert _gone(side)
