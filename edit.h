@@ -232,6 +232,13 @@ typedef struct frb {
 /* A block's two ends, its begin and its end. */
 #define WPE_BLOCK_ENDS 2
 
+/* Where each marker stood before a step and where the step left it, when the
+   command named the places of its change (e_buffer_markers_carry_end). */
+typedef struct {
+ POINT before[E_MARKERS];
+ POINT after[E_MARKERS];
+} WpeMarkerView;
+
 typedef struct undo {
  int type;
  POINT b, a, e;
@@ -255,6 +262,8 @@ typedef struct undo {
                           so an Undo or Redo puts each back on its character */
  int mk_to[E_MARKERS];            /* and the byte the step left each on, which a replay
                           finds it on only while the user has not set it again */
+ WpeMarkerView *mk_view;          /* the newest record of a step: the places of all the
+                          markers on both sides of it, or NULL; they go before mk_off */
  POINT blk_before[WPE_BLOCK_ENDS]; /* the newest record of a step of several
                           pieces: the block before the user's action and after
                           it, begin and end (E_UNDO_STEP_BLOCK) */
@@ -309,6 +318,9 @@ typedef struct BFF {
  unsigned text_serial; /* counts every change of the text, recorded or not, and every
                           record linked or taken off: what a step token compares */
  POINT step_blk[WPE_BLOCK_ENDS]; /* the block when the open step began */
+ POINT step_mk[E_MARKERS];  /* the markers when the open step began */
+ int step_mk_named;         /* its command named the places of its change, so the step keeps
+                               the markers' places on both sides */
  int replaying;        /* the list a replay's inverses go to (E_BUFFER_REPLAY_*) */
  Undo *pocket;         /* the outermost cover's record: rows a covered deletion removes */
  Undo *change_rec;     /* the record the open change bracket keeps; NULL when it keeps none */

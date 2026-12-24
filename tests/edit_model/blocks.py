@@ -552,8 +552,10 @@ def _paste(st, action):
     if sel is not None:
         st.fired.extend(["sel_one_step", "sel_undo_marks"])
         rows = Rows(st)
+        markers = list(st.pt)
         model.delete_selection_bytes(st, rows, sel)
         rows.commit()
+        st.pt = markers         # they go with their text from the rows before the key to those after it (step)
     p = _point_offset(st, st.y, st.x)
     src = _model_rows(st.clip)
     y0, y1, built, length = copy_rows(st.rows, st.width, st.y, st.x, src, block)

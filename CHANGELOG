@@ -25,6 +25,12 @@ Bugs fixed in 1.6.x:
   line breaks is now one undo step: Ctrl-U gives the old line breaks back, with
   each ^M where it was, and goes on to the changes before it; Ctrl-R does it
   all again.
+* A marker on a block you move goes with the block, and Ctrl-U and Ctrl-R give
+  it back.  Copy, Paste, Alt-Up and Alt-Down also keep a marker on its own
+  letter when the same letters stand beside it: before, it could go to the
+  wrong one.
+* Ctrl-R of an Enter that indents marked the new line when the line below had
+  the same indent; it marks the line break and the indent it brings back.
 * File > Line Breaks to CR LF left the ^M of lines that had held a CR on the
   screen until the window was drawn again, though the text no longer had it.
 * Block > Delete that joined two lines into one that wraps left the cursor some

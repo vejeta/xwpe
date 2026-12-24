@@ -2212,6 +2212,7 @@ void e_buffer_record_free(Undo *rec)
  else if (rec->type == 'd')
   e_buffer_shell_free(rec->u.pt);
  free(rec->brk);
+ free(rec->mk_view);
  free(rec);
 }
 
@@ -2630,6 +2631,8 @@ static int buffer_splice_prepare(BUFFER *b, int y, int n_del, int n_ins, int nbr
 }
 
 static int buffer_row_ends_line(const STRING *row);
+static int buffer_markers_get(const BUFFER *b, POINT *mk);
+static void buffer_step_markers_keep(BUFFER *b);
 
 /* Is row @rel of the span a line now and, once @lines stand there, a row
    that goes on the one above?  The row above the span stays as it is, so
@@ -3314,6 +3317,27 @@ int e_buffer_delete_lines(BUFFER *b, int y, int n, WpeBufferStep step)
  return(e_buffer_splice(b, y, n, NULL, 0, NULL, 0, step));
 }
 
+/* Two runs of lines traded places: the markers @was, noted before, go with
+   their own line, also when the two lines hold the same text. */
+static void buffer_markers_swapped(BUFFER *b, const POINT *was, int y, int n_first, int n_second)
+{
+ SCHIRM *s;
+ int n;
+
+ if (b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  return;
+ for (n = 0; n < E_MARKERS; n++)
+ {
+  s->pt[n] = was[n];
+  if (was[n].y >= y && was[n].y < y + n_first)
+   s->pt[n].y += n_second;
+  else if (was[n].y >= y + n_first && was[n].y < y + n_first + n_second)
+   s->pt[n].y -= n_first;
+ }
+ if (b->step_depth > 0)
+  b->step_mk_named = 1;
+}
+
 /**
  * e_buffer_swap_runs - Let two runs of whole lines that follow each other
  * trade places.
@@ -3331,9 +3355,11 @@ int e_buffer_swap_runs(BUFFER *b, int y, int n_first, int n_second, WpeBufferSte
  int n = n_first + n_second, i, from, nbrk = 0, got, r;
  int *brk, *brp;
  STRING *lines, *swapped;
+ POINT markers[E_MARKERS];
 
  if (n_first <= 0 || n_second <= 0 || y < 0 || y + n > b->mxlines)
   return(E_BUFFER_RANGE);
+ buffer_markers_get(b, markers);
  lines = e_buffer_lines_copy(b, y, n, b, &got);
  if (lines == NULL)
   return(E_BUFFER_NOMEM);
@@ -3369,7 +3395,10 @@ int e_buffer_swap_runs(BUFFER *b, int y, int n_first, int n_second, WpeBufferSte
  if (r != E_BUFFER_OK)
   e_buffer_lines_free(swapped, n);
  else
+ {
   free(swapped);
+  buffer_markers_swapped(b, markers, y, n_first, n_second);
+ }
  free(brk);
  return(r);
 }
@@ -5403,6 +5432,8 @@ static void buffer_carry_take(BUFFER *b, const Undo *rec, BufferCarry *c)
    continue;
   if (m[i]->y < rec->span || m[i]->y > rec->span + rec->n_new)
    continue;
+  if (i >= BUFFER_MARK_FIRST_MARKER && rec->n_out == 0 && rec->n_in == 0)
+   continue;       /* Backspace on an empty row counts no byte: the splice of the rows carries the marker */
   if (m[i]->y == rec->span + rec->n_new &&    /* only a marker at the start of the row below */
       (i < BUFFER_MARK_FIRST_MARKER || m[i]->x != 0))
    continue;
@@ -7719,6 +7750,8 @@ void e_buffer_step_begin(BUFFER *b)
   b->step_pushed = 0;
   b->step_refused = 0;
   buffer_block_get(b, b->step_blk);
+  b->step_mk_named = 0;
+  buffer_markers_get(b, b->step_mk);
  }
  b->step_depth++;
 }
@@ -7817,6 +7850,155 @@ int e_buffer_step_later_begin(BUFFER *b, const WpeStepToken *t)
  return(E_BUFFER_STEP_OWN);
 }
 
+/* The places of the ten markers of @b's window.  Return: 0 for a buffer with
+   no window of its own, whose markers are then all unset. */
+static int buffer_markers_get(const BUFFER *b, POINT *mk)
+{
+ SCHIRM *s = b->f != NULL ? e_window_screen(b->f) : NULL;
+ int n;
+
+ for (n = 0; n < E_MARKERS; n++)
+ {
+  mk[n].x = -1;
+  mk[n].y = -1;
+  if (s != NULL)
+   mk[n] = s->pt[n];
+ }
+ return(s != NULL);
+}
+
+/* The step just closed made records and its command named its places: its
+   newest record keeps where each marker stood before it and stands now.
+   With no memory for it Ctrl-U carries the markers by the records alone. */
+static void buffer_step_markers_keep(BUFFER *b)
+{
+ WpeMarkerView *v;
+
+ b->step_mk_named = 0;
+ if (b->step_pushed == 0 || b->ud == NULL || b->shell || b->replaying != E_BUFFER_REPLAY_NONE)
+  return;
+ v = malloc(sizeof *v);
+ if (v == NULL)
+  return;
+ memcpy(v->before, b->step_mk, sizeof v->before);
+ buffer_markers_get(b, v->after);
+ free(b->ud->mk_view);
+ b->ud->mk_view = v;
+}
+
+/**
+ * e_buffer_markers_carry_begin - A command is about to change the text at
+ * places it knows: note the markers near them.
+ * @b: the text; @from, @to: the text that goes, or NULL when none does;
+ * @at: where text comes in, or NULL when none does; @travel: whether the
+ * markers on the text that goes come in with it (E_BUFFER_MARKERS_TRAVEL, a
+ * block moved) or stand where it was; @c: receives the note.
+ *
+ * What the user gets: a marker stays with its character.  A comparison of
+ * the text before and after cannot tell which of two equal letters came in,
+ * and never sees that a block moved, so the command says it.  Followed by
+ * e_buffer_markers_carry_end once the change is made, inside the same step.
+ */
+void e_buffer_markers_carry_begin(BUFFER *b, const POINT *from, const POINT *to, const POINT *at,
+                                  int travel, WpeMarkerCarry *c)
+{
+ POINT mk[E_MARKERS];
+ const POINT *p[3];
+ int i, n, hi = -1;
+
+ memset(c, 0, sizeof *c);
+ c->top = -1;
+ if (!buffer_markers_get(b, mk) || b->mxlines <= 0)
+  return;
+ p[0] = from;
+ p[1] = to;
+ p[2] = at;
+ for (i = 0; i < 3; i++)
+ {
+  if (p[i] == NULL)
+   continue;
+  if (p[i]->y < 0 || p[i]->y >= b->mxlines)
+  {
+   c->top = -1;
+   return;
+  }
+  if (c->top < 0 || p[i]->y < c->top)
+   c->top = p[i]->y;
+  if (p[i]->y > hi)
+   hi = p[i]->y;
+ }
+ if (c->top < 0)
+  return;
+ while (c->top > 0 && !buffer_row_ends_line(&b->bf[c->top - 1]))
+  c->top--;
+ while (hi < b->mxlines - 1 && !buffer_row_ends_line(&b->bf[hi]))
+  hi++;
+ c->end = hi;
+ c->lines = b->mxlines;
+ for (i = c->top; i <= c->end; i++)
+  c->bytes += b->bf[i].nrc;
+ c->fills = at != NULL;
+ c->travel = travel;
+ if (at != NULL)
+  c->at = c->from = c->to = buffer_span_offset(b, c->top, at);
+ if (from != NULL && to != NULL)
+ {
+  c->from = buffer_span_offset(b, c->top, from);
+  c->to = buffer_span_offset(b, c->top, to);
+ }
+ for (n = 0; n < E_MARKERS; n++)
+  c->off[n] = (mk[n].y >= c->top && mk[n].y <= c->end) ? buffer_marker_place(b, c->top, &mk[n])
+                                                      : BUFFER_NO_PLACE;
+}
+
+/* The byte the marker on byte @off goes to, when @in bytes came in. */
+static int buffer_marker_carried(const WpeMarkerCarry *c, int off, int in)
+{
+ int gone = c->to - c->from;
+
+ if (c->travel == E_BUFFER_MARKERS_TRAVEL)
+ {
+  if (off >= c->from && off < c->to)
+   return(off + (c->at < c->from ? c->at - c->from : c->at - c->to));
+  if (off >= c->at && off < c->from)
+   return(off + gone);
+  if (off >= c->to && off < c->at)
+   return(off - gone);
+  return(off);
+ }
+ if (off >= c->from && off < c->to)
+  return(c->from);                    /* its text went: the first byte of what stands there now */
+ if (off < c->from)
+  return(off);
+ return(off - gone + in);             /* text put in at a marker pushes it on */
+}
+
+/**
+ * e_buffer_markers_carry_end - The change noted by
+ * e_buffer_markers_carry_begin is made: put each marker on its character.
+ * @b: the text; @c: the note.
+ *
+ * The step then keeps the places of the markers on both sides, so Ctrl-U
+ * and Ctrl-R give each one back, unless the user has set it again since.
+ */
+void e_buffer_markers_carry_end(BUFFER *b, const WpeMarkerCarry *c)
+{
+ SCHIRM *s;
+ int i, n, end, bytes = 0, in = 0;
+
+ if (c->top < 0 || b->f == NULL || (s = e_window_screen(b->f)) == NULL)
+  return;
+ end = c->end + b->mxlines - c->lines;
+ for (i = c->top; i <= end && i < b->mxlines; i++)
+  bytes += b->bf[i].nrc;
+ if (c->fills)
+  in = bytes - c->bytes + c->to - c->from;
+ for (n = 0; n < E_MARKERS; n++)
+  if (c->off[n] != BUFFER_NO_PLACE)
+   buffer_span_point(b, c->top, buffer_marker_carried(c, c->off[n], in), &s->pt[n]);
+ b->step_mk_named = 1;
+}
+
 /* Does a step just closed on @b hold several pieces of the user's own
    action?  A replay's step and a shell's are not the user's: a replay
    carries the block of the step it replays, and a shell's records join
@@ -7841,6 +8023,8 @@ void e_buffer_step_end(BUFFER *b)
   b->step_depth--;
  if (buffer_step_closed_grouped(b))
   buffer_step_block_keep(b, b->ud);
+ if (b->step_depth == 0 && b->step_mk_named)
+  buffer_step_markers_keep(b);
  buffer_syntax_flush(b);
 }
 
@@ -8513,6 +8697,34 @@ static int buffer_sides_suffix(const BufferTextSide *a, const BufferTextSide *b,
 }
 
 /**
+ * buffer_step_records_run - Do the @n records from @top only bring text
+ * back, each right behind the one before it?
+ * @blk: receives the begin of the first and the end of the last.
+ *
+ * Ctrl-R of an Enter with auto-indent brings the line break, then the
+ * indent: the records say where, while a comparison of the rows would take
+ * the new row for it when the line below is indented the same.
+ * Return: 1 with @blk set, else 0.
+ */
+static int buffer_step_records_run(const Undo *top, int n, POINT *blk)
+{
+ const Undo *rec = top;
+ int i;
+
+ for (i = 0; i < n; i++, rec = rec->next)
+ {
+  if (rec == NULL || rec->type != E_UNDO_LINES || rec->change != 'r' || rec->n_out <= 0 || rec->n_in != 0)
+   return(0);
+  if (i == 0)
+   blk[0] = rec->start_back;
+  else if (rec->start_back.y != blk[1].y || rec->start_back.x != blk[1].x)
+   return(0);
+  blk[1] = rec->end_back;
+ }
+ return(n > 0);
+}
+
+/**
  * buffer_step_inserted_span - Where the text a prepared step replay @t
  * makes holds bytes the text before it lacks, when they are one run.
  * @blk: receives the run's begin and end, on the rows the replay leaves.
@@ -8626,7 +8838,9 @@ static int buffer_replay_step(BUFFER *b, Undo *top, int *taken)
    break;
   rec = rec->next;
  }
- if (*taken > 1 || (top->flags & E_UNDO_STEP_BLOCK))
+ if (*taken > 1 && buffer_step_records_run(top, *taken, span))
+  inserted = 1;
+ else if (*taken > 1 || (top->flags & E_UNDO_STEP_BLOCK))
   inserted = buffer_step_inserted_span(&t, b, span);
  r = wpe_buffer_work_finish() ? E_BUFFER_STOPPED : e_buffer_txn_commit(&t);
  if (r == E_BUFFER_STOPPED)
@@ -9138,6 +9352,55 @@ static void buffer_replay_view_pass(BUFFER *b, int replaying, const POINT *at)
  e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
 }
 
+/* Before a replay: which markers (bit n for marker n) still stand where the
+   step with view @v left them on this side.  One the user has set since is
+   the user's, and the replay does not take it back. */
+static unsigned buffer_markers_standing(BUFFER *b, const WpeMarkerView *v, int replaying)
+{
+ POINT now[E_MARKERS];
+ const POINT *left;
+ unsigned mask = 0;
+ int n, y;
+
+ if (v == NULL || !buffer_markers_get(b, now))
+  return(0);
+ left = (replaying == E_BUFFER_REPLAY_UNDO) ? v->after : v->before;
+ for (n = 0; n < E_MARKERS; n++)
+ {
+  if (now[n].y < 0 || left[n].y < 0 || now[n].y > left[n].y + 1 || left[n].y > now[n].y + 1)
+   continue;
+  y = now[n].y < left[n].y ? now[n].y : left[n].y;
+  if (buffer_marker_place(b, y, &now[n]) == buffer_marker_place(b, y, &left[n]))
+   mask |= 1u << n;                     /* the end of a soft row is the start of the next */
+ }
+ return(mask);
+}
+
+/* After a replay that made its step: the markers of @standing go to their
+   places on the side the replay reached, and the step it pushed keeps view
+   @v for the way back. */
+static void buffer_replay_markers_pass(BUFFER *b, int replaying, WpeMarkerView *v, unsigned standing)
+{
+ SCHIRM *s;
+ Undo *rec;
+ int n;
+
+ if (v == NULL)
+  return;
+ if (b->f != NULL && (s = e_window_screen(b->f)) != NULL)
+  for (n = 0; n < E_MARKERS; n++)
+   if (standing & (1u << n))
+    s->pt[n] = (replaying == E_BUFFER_REPLAY_UNDO) ? v->before[n] : v->after[n];
+ rec = buffer_replay_pushed_head(b);
+ if (rec == NULL || b->step_pushed == 0)
+ {
+  free(v);
+  return;
+ }
+ free(rec->mk_view);
+ rec->mk_view = v;
+}
+
 /* The action a Ctrl-U just took back left the undo list, and the count the
    bound keeps goes with it: the next action the user makes cuts the list by
    what it holds, never by a count that still names an action that is gone. */
@@ -9174,6 +9437,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  int r, fault, taken;
  int view, cursor_view;
  POINT view_at, cursor_before, cursor_after;
+ WpeMarkerView *markers;
+ unsigned standing;
 
  if (*list == NULL)
   return(E_BUFFER_NOTHING);
@@ -9184,6 +9449,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  cursor_view = ((*list)->flags & E_UNDO_CURSOR_VIEW) != 0;
  cursor_before = (*list)->undo_at;
  cursor_after = (*list)->redo_at;
+ markers = (*list)->mk_view;
+ standing = buffer_markers_standing(b, markers, replaying);
  e_buffer_mark_unset(b, E_BUFFER_MARK_AUTO_INDENT);   /* a replay is not typing: no claim survives it */
  fault = e_buffer_test_fault_enter(buffer_replay_fault_point(replaying));
  b->replaying = replaying;
@@ -9191,6 +9458,7 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  r = buffer_replay_records(b, s, *list, &taken);
  if (r == E_BUFFER_OK)
  {
+  (*list)->mk_view = NULL;   /* it goes on to the record of the other list */
   buffer_records_drop(list, taken);
   b->text_serial++;          /* records came off a list: a token handed out before is stale */
   buffer_undo_step_left(b, replaying);
@@ -9200,6 +9468,7 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
    buffer_replay_view_pass(b, replaying, &view_at);
   if (cursor_view)
    buffer_replay_cursor_pass(b, replaying, &cursor_before, &cursor_after);
+  buffer_replay_markers_pass(b, replaying, markers, standing);
  }
  e_buffer_step_end(b);
  b->replaying = E_BUFFER_REPLAY_NONE;

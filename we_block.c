@@ -1458,15 +1458,19 @@ static int e_blk_delete_as_rows(FENSTER *f, int rewrap)
 {
  BUFFER *b = e_window_text(f);
  POINT cursor = b->b, end = e_window_screen(f)->mark_end;
+ WpeMarkerCarry markers;
  WpeBlockOp op;
  int r, fault;
 
  e_buffer_step_begin(b);
  fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_MOVE);
  e_buffer_cursor_set(b, end.y, end.x);       /* Ctrl-U leaves the cursor behind the text it gives back */
+ e_buffer_markers_carry_begin(b, &e_window_screen(f)->mark_begin, &end, NULL,
+                              E_BUFFER_MARKERS_CLOSE_UP, &markers);
  r = e_blk_op_make(&op, e_blk_delete_prepare(&op, f, rewrap));
  if (r == E_BLOCK_MOVED)
  {
+  e_buffer_markers_carry_end(b, &markers);
   e_blk_mark_source_left(&op);
   /* Ctrl-U marks the block again, the cursor behind it; Ctrl-R leaves the cursor where the text began */
   POINT left = b->b;
@@ -1654,17 +1658,23 @@ static void e_blk_show_moved(WpeBlockOp *op, FENSTER *f)
 static int e_blk_move_as_rows(FENSTER *f)
 {
  BUFFER *b = e_window_text(f);
- POINT end = e_window_screen(f)->mark_end;
+ POINT end = e_window_screen(f)->mark_end, there;
+ WpeMarkerCarry markers;
  WpeBlockOp op;
  int r, fault, prepared;
 
  fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_MOVE);
  prepared = e_move_block_prepare(&op, b->b.x, b->b.y, b, b, f, E_BLK_KIND_ROWS);
+ there = b->b;
  e_buffer_step_begin(b);
+ e_buffer_markers_carry_begin(b, &e_window_screen(f)->mark_begin, &end, &there,
+                              E_BUFFER_MARKERS_TRAVEL, &markers);
  r = e_blk_op_make(&op, prepared);
  if (r == E_BLOCK_MOVED)
  {
   POINT landed;
+
+  e_buffer_markers_carry_end(b, &markers);
 
   e_blk_show_moved(&op, f);
   landed = b->b;
@@ -1914,6 +1924,7 @@ static int e_copy_block_covered(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f
 static int e_copy_block_as_rows(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f, int paste)
 {
  POINT there;
+ WpeMarkerCarry markers;
  WpeBlockOp op;
  int r, fault, prepared;
 
@@ -1921,9 +1932,11 @@ static int e_copy_block_as_rows(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f
  prepared = e_copy_block_prepare(&op, x, y, bs, bd, E_BLK_KIND_ROWS);
  there = e_set_pnt(op.x, op.y);
  e_buffer_step_begin(bd);
+ e_buffer_markers_carry_begin(bd, NULL, NULL, &there, E_BUFFER_MARKERS_CLOSE_UP, &markers);
  r = e_blk_op_make(&op, prepared);
  if (r == E_BLOCK_MOVED)
  {
+  e_buffer_markers_carry_end(bd, &markers);
   e_blk_mark_copied(&op);
   if (paste)
    e_selection_end(f);      /* Selection mode: the pasted text is not selected, nor after Redo */
@@ -1984,14 +1997,17 @@ static int e_paste_over_prepare(WpeBlockOp *op, BUFFER *bs, BUFFER *bd, const PO
 static int e_paste_over_selection(FENSTER *f, BUFFER *bs, const POINT *begin, const POINT *end)
 {
  BUFFER *bd = e_window_text(f);
+ WpeMarkerCarry markers;
  WpeBlockOp op;
  int r, fault;
 
  e_buffer_step_begin(bd);
  fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_REPLACE);
+ e_buffer_markers_carry_begin(bd, begin, end, begin, E_BUFFER_MARKERS_CLOSE_UP, &markers);
  r = e_blk_op_make(&op, e_paste_over_prepare(&op, bs, bd, begin, end));
  if (r == E_BLOCK_MOVED)
  {
+  e_buffer_markers_carry_end(bd, &markers);
   e_blk_mark_copied(&op);
   e_selection_end(f);
   e_selection_redo_ends_here(f, e_buffer_step_pieces(bd));
@@ -2349,6 +2365,7 @@ static void e_shift_left_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 {
  EShift *sh = plan;
  int n = sh->n, i, j, k, l, m, nn;
+ unsigned on_blanks;
 
  for (i = e_shift_first_row(s); i <= e_shift_last_row(s); i++)
  {
@@ -2371,8 +2388,10 @@ static void e_shift_left_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
   if(l > 0)
   {
    nn = s->mark_begin.x;
+   on_blanks = e_buffer_markers_between(b, i, j - l, i, j);
    e_del_nchar(b, s, j - l, i, l);
    if (k > n) e_ins_nchar(b, s, (unsigned char *)sh->blanks, j-l, i, k-n);
+   e_buffer_markers_put_at(b, on_blanks, i, j - l);   /* the first of what stands for the blanks that went */
    e_buffer_mark_set(b, E_BUFFER_MARK_BEGIN, s->mark_begin.y, nn);
   }
  }

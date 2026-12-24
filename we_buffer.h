@@ -219,6 +219,27 @@ void   e_buffer_cursor_view_keep(BUFFER *b, int n, const POINT *before, const PO
 void   e_buffer_selection_block_keep(BUFFER *b, int n);
 int    e_buffer_line_place(const BUFFER *b, const POINT *p, int *off);
 void   e_buffer_line_point(BUFFER *b, int row, int off, POINT *p);
+
+/* Do the markers on the text a command takes out go with it, or stand where it was? */
+#define E_BUFFER_MARKERS_CLOSE_UP 0
+#define E_BUFFER_MARKERS_TRAVEL   1
+
+/* The places of a command's change, taken before it is made: bytes counted
+   from the first row of the paragraph the change begins in. */
+typedef struct {
+ int top;              /* that row, or -1 when there is nothing to carry */
+ int end;              /* the last row of the paragraph the change ends in */
+ int lines;            /* how many rows the text had */
+ int bytes;            /* the bytes of rows top to end */
+ int from, to;         /* the text that goes, from == to when none does */
+ int at;               /* where text comes in; from when it takes that text's place */
+ int fills;            /* text comes in */
+ int travel;           /* E_BUFFER_MARKERS_* */
+ int off[E_MARKERS];   /* the byte each marker stands on, or INT_MIN for one outside the rows */
+} WpeMarkerCarry;
+void   e_buffer_markers_carry_begin(BUFFER *b, const POINT *from, const POINT *to, const POINT *at,
+                                    int travel, WpeMarkerCarry *c);
+void   e_buffer_markers_carry_end(BUFFER *b, const WpeMarkerCarry *c);
 int    e_buffer_row_has_breakpoint(const BUFFER *b, int y);
 void   e_buffer_breakpoint_hand_down(BUFFER *b, int y);
 void   e_buffer_find_set(BUFFER *b, int y, int xa, int xe);

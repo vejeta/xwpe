@@ -1479,7 +1479,7 @@ def apply(state, action):
             where = BY_PLACE_BEFORE_IT
         removed = _follow_markers(st, state.rows, st.rows, apply=not carried, by_place=where,
                                   place=_place_of_change(state, st, name, pre),
-                                  row_by_row=name in ("tab", "block_indent") or where == BY_PLACE_NONE)
+                                  row_by_row=name in ("tab", "block_indent", "block_unindent") or where == BY_PLACE_NONE)
         if name == "block_move" and not carried:
             _markers_go_with_the_block(st, state)
         if carried:
@@ -1667,8 +1667,7 @@ def _follow_markers(st, old_rows, new_rows, stay=False, apply=True, by_place=BY_
             continue
         off = old_starts[py] + min(px, len(old_rows[py].data))
         there = now_at.get(old_rows[py].ident)
-        if (there is not None and old_rows[py].end == HARD and new_rows[there].end == HARD
-                and old_rows[py].data != new_rows[there].data):
+        if there is not None and old_rows[py].end == HARD and new_rows[there].end == HARD:
             col, _gone = _marker_through(old_rows[py].data, new_rows[there].data, min(px, len(old_rows[py].data)))
             removed[n] = off
             moved.append((there, col))
@@ -2569,6 +2568,17 @@ def _is_overwrite_step(step):
             and _typed_bytes_taken_back(step) <= 0)
 
 
+def _put_text_in_at_the_cursor(step):
+    """Did the action only put text in, from the cursor before it to the cursor after it?"""
+    before, before_starts = _text_offsets(step.before.rows)
+    after, after_starts = _text_offsets(step.after.rows)
+    (y0, x0), (y1, x1) = step.before.cursor, step.after.cursor
+    if not (y0 < len(before_starts) and y0 < len(after_starts) and y1 < len(after_starts)):
+        return False
+    first, last = after_starts[y0] + x0, after_starts[y1] + x1
+    return last > first and after[:first] + after[last:] == before
+
+
 def _brings_its_block(step):
     """Is the text the Undo of @step brings back the block that was marked, a
     block deleted, cut or moved?  The end of that text is then the block's end;
@@ -3244,12 +3254,16 @@ def _redo(st):
             if st.mb == st.me:      # no text came back: the block the action left
                 st.mb, st.me = step.after.mb, step.after.me
     elif (step.action.name == "enter" and step.undo_marks is None
-          and (step.after.cursor[1] == 0 or _span(step.before.rows, step.after.rows) is None)):
-        # a break with no indent is the text it put in, from the cursor
+          and (_put_text_in_at_the_cursor(step) or (len(step.pieces or ()) < 2 and (
+              step.after.cursor[1] == 0 or _span(step.before.rows, step.after.rows) is None)))):
+        # a break, and its indent, is the text it put in, from the cursor
         # before to the cursor after, wherever among equal breaks or blanks
         # the diff of the text would put it; so is a break the diff cannot
         # name as one run (blanks of a row that went with it)
         st.mb, st.me = step.before.cursor, step.after.cursor
+    elif step.action.name == "enter" and step.undo_marks is None and len(step.pieces or ()) > 1:
+        # it took an unused indent away too: the one run of text that is new, or the block the action left
+        _marks_on_inserted(st, step.before.rows, step.after.rows, (step.after.mb, step.after.me))
     elif (_is_plain_line_record(step) and step.action.name != "block_move"
           and step.marks_at_undo is not None):
         # a line record made by a replay keeps the block the window had when

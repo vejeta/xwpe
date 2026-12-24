@@ -788,10 +788,9 @@ def test_a_marker_at_the_end_of_a_selection_a_break_replaces_goes_behind_the_bre
     # Delete, Tab, Delete Block, Move, Duplicate Line up and Copy, and the Ctrl-U and Ctrl-R of them and of an Enter
     ("r017", 1, 118), ("r017", 2, 108), ("r022", 1, 116), ("r027", 2, 112), ("r030", 2, 118), ("r036", 1, 115),
     ("r047", 1, 112), ("r074", 2, 119), ("r075", 1, 39),
-    # MARKERS-BLOCK-COMMANDS-GUESS-THE-PLACE: the editor compares the text before and after a block command, so text
-    # equal to what stands beside its place makes it take the place for another one
-    pytest.param("r040", 2, 46, marks=pytest.mark.xfail(strict=True, reason="a copy at a marker does not push it")),
-    pytest.param("r077", 2, 78, marks=pytest.mark.xfail(strict=True, reason="a marker in a moved block stays")),
+    # block commands, and Alt-Up and Alt-Down past an equal line: the command names the place, not the text
+    ("r040", 2, 46), ("r077", 2, 78), ("r037", 1, 123), ("r075", 1, 48), ("r044", 5, 127), ("r058", 6, 126),
+    ("r033", 6, 97), ("r070", 5, 97), ("r042", 4, 154), ("r038", 8, 127), ("r050", 3, 56), ("r021", 8, 130),
 ])
 def test_markers_go_by_their_place_when_text_goes_in_or_out(tmp_path, row_name, seed, steps):
     """Editor chapter, Markers: a marker stays with its character.  Text put in pushes the markers behind the place it
@@ -1159,6 +1158,83 @@ def test_the_cr_a_new_line_break_style_takes_goes_from_the_screen_too(tmp_path):
         assert w.lines[0] == ("H", b"one"), "the CR stayed in the text: %r" % (w.lines,)
         bad = render.screen_disagreements(w.lines, w.view, 8, s.display(), False)
     assert bad == [], bad
+
+
+# Each: the text, the keys before the marker is set, those between it and the command, the command, and the marker's
+# place (row, column) when it is set, after the command, and so after Ctrl-U and Ctrl-R again.
+MARKER_CASES = [
+    ("copy-at-the-marker", keymap.STYLE_OLD, None, "abab\n",
+     ("block_begin", "right", "right", "block_end"), (), "block_copy", (0, 2), (0, 4)),
+    ("paste-at-the-marker", keymap.STYLE_MODERN, 1177, "abab\n",
+     ("shift_right", "shift_right", "edit_copy", "home", "right", "right"), (), "edit_paste", (0, 2), (0, 4)),
+    ("marker-in-moved-lines", keymap.STYLE_OLD, None, "one\ntwo\nsix\nten\n",
+     ("block_begin", "down", "down", "block_end", "up", "right"), ("home", "down", "down"), "block_move",
+     (1, 1), (2, 1)),
+    ("marker-between-a-moved-block-and-its-place", keymap.STYLE_OLD, None, "one\ntwo\nsix\nten\n",
+     ("block_begin", "down", "block_end", "down", "right"), ("home", "down"), "block_move", (2, 1), (1, 1)),
+    ("line-moved-up-past-an-equal-one", keymap.STYLE_MODERN, 153, "aa\naa\nbb\n",
+     ("down", "right"), (), "move_line_up", (1, 1), (0, 1)),
+    ("line-moved-down-past-the-marked-equal-one", keymap.STYLE_MODERN, 153, "aa\naa\nbb\n",
+     ("down", "right"), ("up",), "move_line_down", (1, 1), (0, 1)),
+    ("backspace-on-an-empty-last-line", keymap.STYLE_OLD, None, "#\nqqx\n\n",
+     ("down", "down"), (), "backspace", (2, 0), (1, 3)),
+    ("tab-replaced-by-blanks", keymap.STYLE_OLD, None, "\tx\n",
+     ("block_begin", "right", "block_end", "home"), (), "block_unindent", (0, 0), (0, 0)),
+]
+
+
+# @scenario SC-edit-model-28
+@pytest.mark.parametrize("name,style,options2,text,before,between,command,stood,goes", MARKER_CASES,
+                         ids=[c[0] for c in MARKER_CASES])
+def test_a_marker_stays_with_its_character_through_a_command_undo_and_redo(
+        tmp_path, name, style, options2, text, before, between, command, stood, goes):
+    """Editor chapter, Markers.  The text beside the place is the same as the text that comes in, or the block moves:
+    only the command knows where the character of the marker went.  Ctrl-U and Ctrl-R give it back, twice."""
+    rc = keymap.xwperc_for(style) if options2 is None else "[General]\nOptions2 : %d\n" % options2
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc=rc) as s:
+        _send_named(s, style, "file_start", *before)
+        w = s.send([ctrl("k"), "6"]).win if style == keymap.STYLE_OLD else s.send(keymap.keys_for(style, "marker_set", 6)).win
+        assert w.pt[6][::-1] == stood, "the marker before the command: %r" % (w.pt[6],)
+        if between:
+            _send_named(s, style, *between)
+        lines = s.last.win.lines
+        w = _send_named(s, style, command)
+        assert command in ("move_line_up", "move_line_down") or w.lines != lines, "the command changed nothing"
+        assert w.pt[6][::-1] == goes, "the marker after %s in %r" % (command, w.lines)
+        for _ in range(2):
+            w = _send_named(s, style, "undo")
+            assert (w.lines, w.pt[6][::-1]) == (lines, stood), "Ctrl-U"
+            w = _send_named(s, style, "redo")
+            assert w.pt[6][::-1] == goes, "Ctrl-R"
+
+
+# @scenario SC-edit-model-28
+def test_undo_of_a_move_leaves_a_marker_set_since_where_the_user_set_it(tmp_path):
+    """Marker 6 goes with the moved lines; the user then sets it on another line.  Ctrl-U moves the lines back and
+    leaves the marker on the line it was set on."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "one\ntwo\nsix\nten\n", filename="t.txt", xwperc=keymap.xwperc_for(style)) as s:
+        _send_named(s, style, "file_start", "block_begin", "down", "down", "block_end", "up", "right")
+        s.send([ctrl("k"), "6"])
+        w = _send_named(s, style, "home", "down", "down", "block_move")
+        assert w.pt[6][::-1] == (2, 1), w.pt[6]
+        _send_named(s, style, "file_start", "down", "down", "down", "right", "right")
+        w = s.send([ctrl("k"), "6"]).win
+        assert w.pt[6][::-1] == (3, 2), w.pt[6]
+        w = _send_named(s, style, "undo")
+        assert [d for _e, d in w.lines] == [b"one", b"two", b"six", b"ten"]
+    assert w.pt[6][::-1] == (3, 2), "the marker the user set on the last line: %r" % (w.pt[6],)
+
+
+# @scenario SC-edit-model-28
+def test_ctrl_r_of_an_indented_enter_marks_the_break_and_the_indent_it_put_in(tmp_path):
+    """Always auto-indent; Enter at the end of "  ab" with a line below indented the same: Ctrl-R marks from where the
+    cursor stood to where it goes, not the new line."""
+    rc = "[General]\nOptions2 : 2335\n"
+    with EditSession(str(tmp_path), "  ab\n  cd\n", filename="t.c", xwperc=rc) as s:
+        w = _send_named(s, keymap.STYLE_MODERN, "file_start", "end", "enter", "undo", "redo")
+    assert [d for _e, d in w.lines][:3] == [b"  ab", b"  ", b"  cd"], w.lines
+    assert (w.mb, w.me, w.cursor) == ((0, 4), (1, 2), (1, 2)), "the block Ctrl-R marks"
 
 
 # @scenario SC-edit-model-26
