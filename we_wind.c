@@ -1864,6 +1864,8 @@ int e_message_default_no(char *str, FENSTER *f)
 #define E_STARTCMD_OWN_NONE     "Your own setting: (none)"
 #define E_STARTCMD_FOLDER_FMT   "Folder: %s"
 #define E_STARTCMD_PAGE_FMT     "Page %d of %d"
+#define E_STARTCMD_PAGE_SHORT_FMT "%d/%d"
+#define E_STARTCMD_PAGE_SPACE   2    /* columns between those words and a button */
 #define E_STARTCMD_BOX_MAX_W   76   /* the widest the box gets            */
 #define E_STARTCMD_MARGIN       3    /* columns from the frame to the text */
 #define E_STARTCMD_INDENT       2    /* the command's own indent           */
@@ -2052,22 +2054,35 @@ static void e_startcmd_add_line(W_OPTSTR *o, int y, const char *text, int width,
  e_add_txtstr(E_STARTCMD_MARGIN, y, line, o);
 }
 
+/* The answers' row: three columns from the frame, or one where the three answers would touch. */
+#define E_STARTCMD_ANSWERS_WIDE 34
+
 /**
  * e_startcmd_add_buttons - Run it (when everything is shown), Use mine (when
  * the user has his own), Cancel; the focus starts on Use mine, else on
  * Cancel, never on Run it.
  * @o: the box; @y: the buttons' row; @offer_run: 1 to offer Run it;
  * @offer_mine: 1 to offer Use mine.
+ *
+ * What the user gets: every answer's words are whole and apart down to a
+ * screen of 32 columns.
  */
 static void e_startcmd_add_buttons(W_OPTSTR *o, int y, int offer_run, int offer_mine)
 {
- int w = o->xe - o->xa;
+ int w = o->xe - o->xa, narrow = w < E_STARTCMD_ANSWERS_WIDE;
+ int run_x = 4, mine_x = w / 2 - 5, cancel_x = w - 11;
 
+ if (narrow)
+ {
+  run_x = 2;
+  mine_x = w / 2 - 4;
+  cancel_x = w - 8;
+ }
  if (offer_run)
-  e_add_bttstr(4, y, 0, E_STARTCMD_RUN_KEY, "Run it", NULL, o);
+  e_add_bttstr(run_x, y, 0, E_STARTCMD_RUN_KEY, "Run it", NULL, o);
  if (offer_mine)
-  e_add_bttstr(w / 2 - 5, y, 0, E_STARTCMD_MINE_KEY, "Use mine", NULL, o);
- e_add_bttstr(w - 11, y, -1, WPE_ESC, "Cancel", NULL, o);
+  e_add_bttstr(mine_x, y, 0, E_STARTCMD_MINE_KEY, "Use mine", NULL, o);
+ e_add_bttstr(cancel_x, y, -1, WPE_ESC, "Cancel", NULL, o);
  if (offer_mine)
  {
   o->crsw = E_STARTCMD_MINE_KEY;      /* Enter on no button */
@@ -2241,19 +2256,32 @@ static void e_startcmd_page_draw(W_OPTSTR *o, int y, const e_startcmd_parts *p, 
  }
 }
 
-/** e_startcmd_add_page_row - The row that says which page this is, with the buttons that turn it. */
+/**
+ * e_startcmd_add_page_row - The row that says which page this is, with the buttons that turn it.
+ *
+ * What the user gets: the buttons are whole on every screen; where the words
+ * have no room beside them the page is said in fewer letters ("2/5"), and is
+ * left out rather than covered.
+ */
 static void e_startcmd_add_page_row(W_OPTSTR *o, int y, const e_startcmd_sheet *s)
 {
  char line[E_STARTCMD_LINE_MAX];
- int w = o->xe - o->xa;
+ int w = o->xe - o->xa, back_x = w - 17, next_x = w - 9, room;
 
- WPE_FMT_SHOWN(line, E_STARTCMD_PAGE_FMT, s->page + 1, s->pages);
- e_add_txtstr(E_STARTCMD_MARGIN, y, line, o);
  if (s->page > 0)
-  e_add_bttstr(w - 17, y, 0, E_STARTCMD_BACK_KEY, "Back", NULL, o);
+  room = back_x - E_STARTCMD_PAGE_SPACE - E_STARTCMD_MARGIN;
+ else
+  room = next_x - E_STARTCMD_PAGE_SPACE - E_STARTCMD_MARGIN;
+ WPE_FMT_SHOWN(line, E_STARTCMD_PAGE_FMT, s->page + 1, s->pages);
+ if ((int)strlen(line) > room)
+  WPE_FMT_SHOWN(line, E_STARTCMD_PAGE_SHORT_FMT, s->page + 1, s->pages);
+ if ((int)strlen(line) <= room)
+  e_add_txtstr(E_STARTCMD_MARGIN, y, line, o);
+ if (s->page > 0)
+  e_add_bttstr(back_x, y, 0, E_STARTCMD_BACK_KEY, "Back", NULL, o);
  if (s->page + 1 < s->pages)
  {
-  e_add_bttstr(w - 9, y, 0, E_STARTCMD_NEXT_KEY, "Next", NULL, o);
+  e_add_bttstr(next_x, y, 0, E_STARTCMD_NEXT_KEY, "Next", NULL, o);
   o->crsw = E_STARTCMD_NEXT_KEY;      /* Enter reads on: it answers nothing */
   o->bgsw = E_STARTCMD_NEXT_KEY;
  }
@@ -2609,6 +2637,7 @@ void e_startcmd_typed(const char *folder, const char *key, const char *text)
 #define E_STARTPLAN_GUARD_LINE \
  "No other file of the folder, nor one your ~/.gdbinit trusts, runs."
 #define E_STARTPLAN_NO_RUN_IT_FMT "Run it is not offered: %s"
+#define E_STARTPLAN_LINE_LOST     "no memory for a line that says what runs"
 #define E_STARTPLAN_RUNS_LINE_FMT "    %s"
 #define E_STARTPLAN_THEN_FMT     "Then runs: %s"
 #define E_STARTPLAN_CHOSE_FMT    "Program chosen by %s: %s"
@@ -2622,6 +2651,15 @@ typedef struct {
  int n;
  int lost;             /* a line could not be kept: Run it is then not offered  */
 } e_startplan_lines;
+
+/** e_startplan_line_lost_by_test - Does a test ask this line to be lost, as when no memory is there? */
+static int e_startplan_line_lost_by_test(void)
+{
+ static int asked;
+ int nth = wpe_test_fault_count(WPE_TEST_FAULT_START_PLAN_LINE);
+
+ return(nth != 0 && ++asked == nth);
+}
 
 /**
  * e_startplan_line_add - Append one line of the plan's part of the box.
@@ -2640,7 +2678,7 @@ static void e_startplan_line_add(e_startplan_lines *l, const char *fmt, ...)
  va_end(ap);
  if (grown)
   l->line = grown;
- if (!grown || !text)
+ if (!grown || !text || e_startplan_line_lost_by_test())
  {
   free(text);
   l->lost = 1;
@@ -2968,13 +3006,16 @@ static int e_startplan_ask(FENSTER *f, WpeStartPlan *p, const E_STARTPLAN_SHOW *
  e_startplan_lines l = { NULL, 0, 0 };
  e_startcmd_view v;
  char head[E_STARTCMD_LINE_MAX], reason[E_STARTCMD_LINE_MAX];
+ const char *why = p->load_refused;
  int ret;
 
  e_startplan_lines_of(&l, p);
  reason[0] = '\0';
- if (p->load_refused)
+ if (!why && l.lost)
+  why = E_STARTPLAN_LINE_LOST;
+ if (why)
  {
-  WPE_FMT_SHOWN(reason, E_STARTPLAN_NO_RUN_IT_FMT, p->load_refused);
+  WPE_FMT_SHOWN(reason, E_STARTPLAN_NO_RUN_IT_FMT, why);
   wpe_ui_trace("startplan line %s", reason);
  }
  if (heading)

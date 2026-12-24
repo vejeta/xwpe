@@ -262,6 +262,46 @@ def test_no_wide_letter_is_drawn_past_the_frame(tmp_path):
     assert "".join(read).count("\u6f22") == 2 * 130, "\n".join(read)
 
 
+# @scenario SC-start-whole-09
+@needs("gcc")
+@pytest.mark.parametrize("cols", [44, 40, 36, 32])
+def test_the_page_words_give_way_to_the_buttons(tmp_path, cols):
+    """On a narrow screen the two buttons are whole, and what says the page is whole beside them, in
+    fewer letters where "Page 2 of 5" has no room."""
+    folder = Folder(tmp_path)
+    press = _compiler(folder, TEXTS["many-words"])
+    with _session(folder, cols=cols) as s:
+        press(s)                             # the title is cut here: the buttons say that the box is there
+        assert wait_screen(s, "Next", tmo=BOX_WAIT), _screen(s)
+        s.key(PGDN, delay=0.4)
+        assert wait_screen(s, "Back", tmo=BOX_WAIT), _screen(s)
+        turn = next(r for r in s.display() if "Next" in r)
+        for _ in range(PAGES_MAX):
+            if "Next" not in _screen(s):
+                break
+            s.key(PGDN, delay=0.4)
+        answers = next(r for r in s.display() if "Cancel" in r)
+        s.key(ESC, delay=0.4)
+    assert re.search(r"x\s+(Page 2 of \d+|2/\d+)\s{2,}Back\s+Next\s*x", turn), repr(turn)
+    assert re.search(r"x\s+Run it\s{2,}Use mine\s{2,}Cancel\s*x", answers), repr(answers)
+
+
+# @scenario SC-start-whole-10
+@needs("gcc", "gdb")
+def test_a_plan_line_with_no_memory_says_why_run_it_is_missing(tmp_path):
+    """A line of the plan could not be kept: the box names no whole start, so it offers none and says why."""
+    folder = Folder(tmp_path)
+    press = QUESTIONS["debugger"](folder, "one two")
+    env = {"HOME": str(folder.home), "XWPE_UI_TRACE": str(folder.trace),
+           "XWPE_TEST_FAULT": "start-plan-line:1"}
+    with WpeSession(str(folder.ws), PROGRAM, filename="t.c", env_extra=env) as s:
+        _ask(s, press)
+        rows = _box(s)
+        s.key(ESC, delay=0.4)
+    assert "Run it" not in rows[-1], "\n".join(rows)
+    assert "Run it is not offered: no memory for a line" in " ".join(" ".join(rows).split()), "\n".join(rows)
+
+
 # @scenario SC-start-whole-04
 @needs("gcc", "gdb")
 def test_the_debugger_is_named_whatever_the_memory_held(tmp_path):
