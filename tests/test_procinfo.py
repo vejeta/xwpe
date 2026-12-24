@@ -814,3 +814,20 @@ def test_end_group_refuses_a_real_group_of_another_tree(sent, monkeypatch, procf
     with pytest.raises(procinfo.RefusedEnd):
         procinfo.end_group(foreign, why="the row")
     assert sent == []
+
+
+def test_the_ps_table_names_a_child_by_its_parent(monkeypatch):
+    """The table read from ps(1), the way macOS and the BSDs get it (the procfs switched off), holds
+    a child of this process with this process as its parent.  FreeBSD's ps reads a comma list after
+    one -o as the heading of its first column, so every row had a pid and nothing else and no tree
+    was ever found there."""
+    monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
+    child = subprocess.Popen(["sleep", "30"])
+    try:
+        table = procinfo.process_table()
+        assert child.pid in table, "the child is not in the table"
+        assert table[child.pid][0] == os.getpid()
+        assert child.pid in procinfo.descendants(os.getpid())
+    finally:
+        child.kill()
+        child.wait()

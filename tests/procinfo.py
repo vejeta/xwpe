@@ -486,7 +486,10 @@ def _children_by_parent(table):
 def _ps_table_rows():
     """Every row of the process table as ps(1) prints it: a list of
     (pid, ppid, state, comm) with the pids as integers; [] when ps fails."""
-    result = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,state=,comm="],
+    # One -o a column: FreeBSD's ps takes everything after "pid=" up to the end of
+    # the word as that column's heading, so a comma list gives it one column only.
+    result = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "state=",
+                             "-o", "comm="],
                             capture_output=True, text=True,
                             timeout=TOOL_TIMEOUT_S)
     rows = []
