@@ -7,8 +7,10 @@ gone, once, in order and with the character the modifier gave it.  The letter
 he types afterwards is that letter, and no chord of a modifier he let go.
 
 Shift, Ctrl and AltGr (the key behind which many layouts keep @, # and {).
-The two Alt keys are in test_alt_side.py.  The Wayland twin runs the same
-bodies.
+Their state comes with each key from the display, so these rows guard the kept
+keys and not the following of a release: only the two Alt keys are followed by
+the editor, and their rows are in test_alt_side.py.  The Wayland twin runs the
+same bodies.
 """
 import pytest
 
