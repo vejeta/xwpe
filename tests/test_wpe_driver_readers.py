@@ -515,6 +515,18 @@ class KeepsGrowingPane(GrowingPane):
 
 
 # @scenario SC-test-paths-04
+def test_a_status_line_whose_label_ends_in_a_parenthesis_is_a_tick_too():
+    """The labels "[AI edit] working (selection)" and "(gathering the answer...)" end in a parenthesis: the
+    seconds after them tick like the others, and a pane that fits its window is read whole."""
+    class Pane(TickingPane):
+        TICK_ROW = "[AI edit] working (selection) %s  %ds  (Esc cancels)"
+
+    fake = Pane(["line %02d" % i for i in range(3)])
+    lines = drv.pane_text_with_history(fake, ["a phrase that is nowhere"])
+    assert any("line 00" in line for line in lines), lines
+
+
+# @scenario SC-test-paths-04
 def test_a_status_line_that_ticks_is_not_a_page_that_moved():
     """The pane fits its window and the run's line counts seconds: the page PgUp
     shows is the page shown before, with one line rewritten.  The reader reads

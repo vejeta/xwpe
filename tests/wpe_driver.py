@@ -1654,7 +1654,7 @@ PANE_GROWTH_REREADS = 3         # times the pane is read again after rows arrive
 # The live part of the status line a run keeps rewriting while nothing else moves: the editor writes
 # "%s %c  %ds%s  (Esc cancels)", a label, a spinner glyph, two blanks and the seconds ("working /  4s").
 # Only that shape is blanked: a row of the transcript that says "tests - 12s" is its own text.
-PANE_LIVE_TICK = re.compile(r"(?<=[a-z] )[|/\\-]  \d+s\b")
+PANE_LIVE_TICK = re.compile(r"(?<=[a-z)] )[|/\\-]  \d+s\b")
 
 
 def pane_still(rows):
