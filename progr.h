@@ -66,7 +66,11 @@ int e_run(FENSTER *f);
 /* What runs when a build step ends: @result is 0 for a success, -1 for a
    failure and WPE_ESC for a build that was cancelled or could not start. */
 typedef void (*e_build_cont)(FENSTER *f, int result, void *data);
-int e_p_make_then(FENSTER *f, e_build_cont done, void *data);
+/* What a command that builds first asks at the user's key, once the build's own
+   plan is agreed and before its first child starts: @f is the source window.
+   0 to build, -1 when the user said no and nothing is built. */
+typedef int (*e_build_ask)(FENSTER *f);
+int e_p_make_then(FENSTER *f, e_build_ask ask, e_build_cont done, void *data);
 int e_build_busy(void);
 void e_build_cancel(void);
 /* Is the build's end already on its way (Esc asked for it, the child not

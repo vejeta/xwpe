@@ -256,6 +256,15 @@ has more lines than the screen holds, the list is cut with a mark and a
 count; the sentence that says why @samp{Run it} is not offered stays
 whole below it.
 
+Run, Install and a debugger that need a build first ask before the build
+starts, at your key: @samp{Cancel} builds nothing, and nothing is asked when
+the build ends.  What only the build brings (it wrote a start-up file for the
+debugger) is asked after it, between two of your keys and never over an open
+dialog, and the bottom row says @samp{The start waits for your answer}.  When
+you closed the file or the project meanwhile, nothing starts and the bottom
+row says so.  A start that nobody waits for is not asked about at all: it does
+not start, and a message says how to start it.
+
 A question that opens by itself (a build ended and the question follows)
 takes a plain key, @key{Enter} included, only after a second in which you
 pressed no key at all, counted from the moment it opened, so text you are

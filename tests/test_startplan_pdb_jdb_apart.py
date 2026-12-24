@@ -569,7 +569,8 @@ def _said(folder):
 # @scenario SC-debug-138
 @needs_jdb
 def test_jdb_a_refused_read_is_said_and_the_start_goes_on(tmp_path):
-    """T13: the folder's jdb.ini is gone between the box and Run it: jdb says
+    """T13: the folder's jdb.ini changes during the build's question, so it is
+    asked about again when jdb starts, and is gone before that Run it: jdb says
     it could not open it and prompts again, as it does with its own
     start-up file, so the status row says which line and why, and the start
     reaches its first stop."""
@@ -580,7 +581,12 @@ def test_jdb_a_refused_read_is_said_and_the_start_goes_on(tmp_path):
             s.key(DOWN, delay=0.1)
         s.key(CTRL_G, "b", delay=0.4)
         _debug_box(s, title)
-        (folder.ws / "jdb.ini").unlink()
+        ini = folder.ws / "jdb.ini"
+        ini.write_text(ini.read_text() + "# changed\n")
+        s.key(RUN_IT, delay=0.8)
+        assert _wait(s, lambda: "# changed" in _screen(s) and title in _screen(s), STOP_S), \
+            "the changed file was not asked about after the build:\n" + _screen(s)
+        ini.unlink()
         s.key(RUN_IT, delay=0.8)
         stopped = _wait(s, lambda: s.mark_line() == JAVA_USER_LINE, STOP_S)
         screen = _screen(s)
@@ -757,7 +763,7 @@ def test_jdb_in_a_folder_that_is_not_utf8_fails_in_the_build_and_says_so(tmp_pat
         screen = _screen(s)
         marked = _stopped(s)
     assert said, "the build failure was not said:\n" + screen
-    assert not marked and "startplan contain jdb" not in folder.traced(), folder.traced()
+    assert not marked and "child ran jdb" not in folder.traced(), folder.traced()
 
 
 # @scenario SC-debug-117

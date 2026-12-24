@@ -234,9 +234,9 @@ def test_a_folders_java_is_shown_with_its_class_in_the_box(tmp_path):
 @needs_sh
 def test_a_folders_java_compiler_asks_again_before_its_java_starts(tmp_path):
     """Folder [Language/Java] Compiler : jdk/javac, with a java the folder
-    ships beside it: the build asks (Run it), and Run asks again before the
-    folder's java starts, since the java is found beside that Compiler.  Esc:
-    the folder's java never starts."""
+    ships beside it: the build asks (Run it), and Run asks again, still before
+    the build, since the java is found beside that Compiler.  Esc: neither the
+    folder's compiler nor its java starts."""
     kit = Kit(tmp_path)
     jdk = kit.ws / "jdk"
     jdk.mkdir()
@@ -250,12 +250,12 @@ def test_a_folders_java_compiler_asks_again_before_its_java_starts(tmp_path):
         s.key(CTRL_F9, delay=2.0)
         assert _asked(s), "the folder's compiler was not asked:\n" + pn._text(s)
         s.key(RUN_IT, delay=2.0)
-        assert pn._until(s, lambda: kit.starts("fjavac"), 20), kit.lines()
         asked_run = wait_screen(s, RUN_BOX, tmo=ASK_WAIT)
         s.key(ESC, delay=1.0)
         s._drain(1.0)
         pn._intact(s, "a folder's javac with its own java")
     assert asked_run, "the folder's java was not asked about: %r" % kit.lines()
+    assert not kit.starts("fjavac"), "the build ran after No to Run: %r" % kit.lines()
     assert not kit.starts("fjava"), "the folder's java started: %r" % kit.lines()
 
 
@@ -283,9 +283,9 @@ def test_scala_runs_its_class_on_the_vm_beside_scalac(tmp_path):
 @needs_sh
 def test_a_folders_scala_compiler_asks_again_before_its_scala_starts(tmp_path):
     """Folder [Language/Scala] Compiler : sdk/scalac, with a scala the folder
-    ships beside it: the build asks (Run it), and Run asks again before the
-    folder's scala starts, since the runner is found beside that Compiler.
-    Esc: the folder's scala never starts."""
+    ships beside it: the build asks (Run it), and Run asks again, still before
+    the build, since the runner is found beside that Compiler.  Esc: neither
+    the folder's compiler nor its scala starts."""
     kit = Kit(tmp_path)
     sdk = kit.ws / "sdk"
     sdk.mkdir()
@@ -299,7 +299,6 @@ def test_a_folders_scala_compiler_asks_again_before_its_scala_starts(tmp_path):
         s.key(CTRL_F9, delay=2.0)
         assert _asked(s), "the folder's compiler was not asked:\n" + pn._text(s)
         s.key(RUN_IT, delay=2.0)
-        assert pn._until(s, lambda: kit.starts("fscalac"), 20), kit.lines()
         asked_run = wait_screen(s, RUN_BOX, tmo=ASK_WAIT)
         flat = _flat(s)
         s.key(ESC, delay=1.0)
@@ -308,6 +307,7 @@ def test_a_folders_scala_compiler_asks_again_before_its_scala_starts(tmp_path):
     assert asked_run, "the folder's scala was not asked about: %r" % kit.lines()
     assert "sdk/scala" in flat, flat
     assert not kit.starts("fscala"), "the folder's scala started: %r" % kit.lines()
+    assert not kit.starts("fscalac"), "the build ran after No to Run: %r" % kit.lines()
 
 
 real_scala = needs("scalac", "scala")
@@ -365,7 +365,7 @@ def test_a_folders_run_key_is_asked_and_shown(tmp_path):
     assert asked, "no question: %r" % kit.lines()
     assert any("Run = interpreter" in l for l in lines), lines
     assert not kit.starts("run"), kit.lines()
-    assert len(kit.starts("gcc")) == 2, "gcc started as the interpreter: %r" % kit.lines()
+    assert not kit.starts("gcc"), "gcc started after No to Run: %r" % kit.lines()
 
 
 # @scenario SC-program-name-33
@@ -975,7 +975,6 @@ def _folder_language_run(kit, second_key):
         s.key(CTRL_F9, delay=2.0)
         assert _asked(s), "the folder's compiler was not asked:\n" + pn._text(s)
         s.key(RUN_IT, delay=2.0)
-        assert pn._until(s, lambda: kit.starts("evilc"), 20), kit.lines()
         assert wait_screen(s, RUN_BOX, tmo=ASK_WAIT), "Run was not asked:\n" + pn._text(s)
         box = pn._text(s)
         s.key(second_key, delay=2.0)
@@ -990,14 +989,14 @@ def _folder_language_run(kit, second_key):
 def test_a_folder_only_interpreter_offers_no_use_mine(tmp_path):
     """A language only the folder makes, an interpreter (CompilerSwitch : 1,
     no Run): Run's box offers no Use mine, since he has no interpreter of his
-    own for it, and the compiler runs once (F9's step)."""
+    own for it, and with no answer but Cancel the compiler never runs."""
     kit = Kit(tmp_path)
     kit.interpreter("evilc")
     kit.own_config("[Programming]\nArguments : \n")
     kit.folder_rc(EVIL)
     box = _folder_language_run(kit, USE_MINE)
     assert "Use mine" not in box, box
-    assert len(kit.starts("evilc")) == 1, kit.lines()
+    assert not kit.starts("evilc"), "the folder's compiler ran: %r" % kit.lines()
 
 
 # @scenario SC-program-name-41c
@@ -1049,7 +1048,7 @@ def test_a_class_named_like_an_option_is_refused_and_said(tmp_path, stem):
         assert pn._until(s, lambda: "read by java as an option" in pn._text(s), 20), \
             "%r\n%s" % (kit.lines(), pn._text(s))
         pn._intact(s, "Ctrl-F9 on " + name)
-    assert len(kit.starts("javac")) == 1, kit.lines()
+    assert not kit.starts("javac"), "a class that may not run was built for Run: %r" % kit.lines()
     assert not kit.starts("java"), "java started: %r" % kit.lines()
 
 
@@ -1067,7 +1066,7 @@ def test_a_scala_object_named_like_an_option_is_refused_and_said(tmp_path, stem)
         assert pn._until(s, lambda: "read by scala as an option" in pn._text(s), 20), \
             "%r\n%s" % (kit.lines(), pn._text(s))
         pn._intact(s, "Ctrl-F9 on " + name)
-    assert len(kit.starts("scalac")) == 1, kit.lines()
+    assert not kit.starts("scalac"), "an object that may not run was built for Run: %r" % kit.lines()
     assert not kit.starts("scala"), "scala started: %r" % kit.lines()
 
 

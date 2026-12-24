@@ -219,6 +219,8 @@ K5|result|we_prog.c|e_install_run|1|returns the cancelled result code
 K5|result|we_prog.c|e_new_message|1|returns the cancelled result code
 K5|result|we_prog.c|e_open_project_file|1|returns the cancelled result code
 K5|result|we_prog.c|e_p_make_link|1|hands the build's cancelled result on
+K5|result|we_prog.c|e_p_make_after_compile|1|ends the build with its cancelled result when its file was closed
+K5|result|we_prog.c|e_install_ask_first|1|reads the install question's cancelled result
 K5|result|we_prog.c|e_prj_close_window|1|reads a window close's result, not a key
 K5|result|we_prog.c|e_prj_compile_file|1|ends the project's run with its cancelled result
 K5|result|we_prog.c|e_prj_setup|3|returns the cancelled result code

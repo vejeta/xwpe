@@ -437,10 +437,55 @@ static void e_p_set_compiled_source(const char *name);
 static int e_build_chain_begin(FENSTER *f, e_build_cont done, void *data);
 static void e_build_chain_end(FENSTER *f, int result, void *data);
 
+/* What the command that asked for this build wants the user's word for before
+   the first child starts (e_p_make_then); used once. */
+static e_build_ask g_build_ask;
+static char g_build_src[WPE_PATH_SIZE];   /* the file this build is for, whole; "" for a project */
+
 /**
- * e_p_source_window - The window a build is about: the topmost one that is
- * not the Messages pane.
+ * e_build_ask_first - Ask what the command behind this build needs, now.
+ * @f: the source window; the build's own plan is agreed.
+ *
+ * What the user gets: Ctrl-F9 and the debugger show what they will start while
+ * his finger is still on the key, not minutes later over whatever he does
+ * then; and a No costs no build.
+ * Return: 0 to build, -1 when he said no.
+ */
+static int e_build_ask_first(FENSTER *f)
+{
+ e_build_ask ask = g_build_ask;
+ int ret;
+
+ g_build_ask = NULL;
+ if (!ask)
+  return(0);
+ e_startplan_ahead(1);
+ ret = ask(f);
+ e_startplan_ahead(0);
+ return(ret);
+}
+
+/**
+ * e_build_file_window - The window of the file this build is for.
  * @cn: the desktop.
+ * Return: the window, or NULL when it was closed or the build is a project's.
+ */
+static FENSTER *e_build_file_window(ECNT *cn)
+{
+ int i;
+
+ for (i = cn->mxedt; i > 0 && g_build_src[0]; i--)
+  if (e_window_is_path(cn->f[i], g_build_src, 1))
+   return(cn->f[i]);
+ return(NULL);
+}
+
+/**
+ * e_p_source_window - The window a build is about: its file's own window, else
+ * the topmost one that is not the Messages pane.
+ * @cn: the desktop.
+ *
+ * Another file opened while the build runs is never linked or run in its place.
  *
  * A build step ends with Messages on top, and the user may have moved
  * between windows while it ran, so each step finds the source again rather
@@ -451,8 +496,11 @@ static void e_build_chain_end(FENSTER *f, int result, void *data);
  */
 static FENSTER *e_p_source_window(ECNT *cn)
 {
- FENSTER *f = e_window_top_except_pane(cn, WPE_PANE_MESSAGES);
+ FENSTER *f = e_build_file_window(cn);
 
+ if (f != NULL)
+  return(f);
+ f = e_window_top_except_pane(cn, WPE_PANE_MESSAGES);
  if (f != NULL)
   return(f);
  return(cn->f[cn->mxedt-1]);
@@ -489,6 +537,9 @@ int e_compile(FENSTER *f)
 }
 
 static void e_p_make_link(ECNT *cn);
+static int e_build_source_gone(void);
+static void e_build_say_source_gone(void);
+static int g_build_chain_cancelled;
 
 /**
  * e_p_make_after_compile - The compile of F9 has ended: link, or stop.
@@ -501,6 +552,14 @@ static void e_p_make_after_compile(FENSTER *f, int result, void *data)
  if (result)
  {
   e_build_chain_end(f, result, NULL);
+  return;
+ }
+ if (e_build_source_gone())
+ {
+  /* Closed while it compiled: there is nothing to link, and no error to count. */
+  g_build_chain_cancelled = 1;
+  e_build_chain_end(f, WPE_ESC, NULL);
+  e_build_say_source_gone();
   return;
  }
  e_p_make_link(f->ed);
@@ -527,6 +586,8 @@ static void e_p_make_after_link(FENSTER *f, int result, void *data)
 /**
  * e_p_make_then - F9: compile and link in the background, then run @done.
  * @f: the window F9 was pressed in.
+ * @ask: what @done will need the user's word for, asked now, at his key,
+ * instead of after the build; or NULL.
  * @done: what runs once the build has ended (Ctrl-F9 runs the program, the
  * debugger starts), or NULL; it gets 0 for a success.
  * @data: handed to @done.
@@ -534,11 +595,12 @@ static void e_p_make_after_link(FENSTER *f, int result, void *data)
  * Return: 0 when the build started, -1 when another build is running or
  * the user kept the debug session.
  */
-int e_p_make_then(FENSTER *f, e_build_cont done, void *data)
+int e_p_make_then(FENSTER *f, e_build_ask ask, e_build_cont done, void *data)
 {
  wpe_ui_trace("e_p_make ENTER");
  if (e_build_chain_begin(f, done, data))
   return(-1);
+ g_build_ask = ask;
 #ifdef DEBUGGER
  e_d_built_for_build(f->ed);        /* the sources as this build reads them */
 #endif
@@ -546,6 +608,7 @@ int e_p_make_then(FENSTER *f, e_build_cont done, void *data)
  efildes[0] = efildes[1] = -1;
  wfildes[0] = wfildes[1] = -1;
  e_comp(f, e_p_make_after_compile, NULL);
+ g_build_ask = NULL;              /* asked, or the build ended before its plan was agreed */
  WpeMouseRestoreShape();
  return(0);
 }
@@ -555,7 +618,7 @@ int e_p_make_then(FENSTER *f, e_build_cont done, void *data)
  */
 int e_p_make(FENSTER *f)
 {
- return(e_p_make_then(f, NULL, NULL));
+ return(e_p_make_then(f, NULL, NULL, NULL));
 }
 
 static void e_build_note_up_to_date(const char *target);
@@ -1377,6 +1440,7 @@ static int e_run_with_pty(WpeStartPlan *plan, BUFFER *b, FENSTER *mf)
 static char *e_run_src_dirct, *e_run_src_datnam;
 
 static int e_run_program(ECNT *cn);
+static int e_run_ask_first(FENSTER *f);
 
 /**
  * e_run_src_keep - Remember the source Ctrl-F9 runs, whole, on the heap.
@@ -1604,7 +1668,7 @@ int e_run(FENSTER *f)
   e_error("Out of memory", 0, f->fb);
   return(0);
  }
- return(e_p_make_then(f, e_run_after_make, NULL));
+ return(e_p_make_then(f, e_run_ask_first, e_run_after_make, NULL));
 }
 
 /* Run's shell line.  What the kind starts is its words "$1" ... "$k" (the
@@ -2386,9 +2450,11 @@ static int e_run_own_plan_offered(FENSTER *f, const e_run_values *mine, int has_
  * Run runs the folder's own program, which the box says; what it asks
  * about is what the editor puts on the program's line from a folder file.
  * "Use mine" runs the program with the user's own values.
+ * @nothing: set to 1, with nothing said, when the language makes no program to
+ * run; NULL to say so on the status row.
  * Return: the answered plan (the caller frees it), or NULL when nothing runs.
  */
-static WpeStartPlan *e_run_plan_approve(FENSTER *f)
+static WpeStartPlan *e_run_plan_approve(FENSTER *f, int *nothing)
 {
  struct e_s_prog base;
  char *shown, *own_shown = NULL;
@@ -2403,7 +2469,10 @@ static WpeStartPlan *e_run_plan_approve(FENSTER *f)
  e_run_values_of(&v, &e_s_prog, has_base ? &base : NULL, e_prog.exedir, e_prog.arguments, 0);
  if (v.kind == E_RUN_NONE)
  {
-  e_run_say_nothing(f);
+  if (nothing)
+   *nothing = 1;
+  else
+   e_run_say_nothing(f);
   e_prog_entry_free(&base);
   return(NULL);
  }
@@ -2440,6 +2509,25 @@ static WpeStartPlan *e_run_plan_approve(FENSTER *f)
 }
 
 /**
+ * e_run_ask_first - Ask about what Run will start, before the build.
+ * @f: the source window; e_s_prog holds its language's entry.
+ *
+ * The answer is kept for the folder, so the end of the build finds it and asks
+ * nothing.  A language that makes no program is still built.
+ * Return: 0 to build, -1 when nothing may run.
+ */
+static int e_run_ask_first(FENSTER *f)
+{
+ int nothing = 0;
+ WpeStartPlan *plan = e_run_plan_approve(f, &nothing);
+
+ if (!plan && !nothing)
+  return(-1);
+ wpe_startplan_free(plan);
+ return(0);
+}
+
+/**
  * e_run_program - Run the program that was just built, with its output in
  * Messages and on the user screen (Alt-F5).
  * @cn: the desktop.
@@ -2461,7 +2549,7 @@ static int e_run_program(ECNT *cn)
  if (e_d_swtch > 0)
   e_d_quit(f);
 #endif
- if (!(plan = e_run_plan_approve(f)))
+ if (!(plan = e_run_plan_approve(f, NULL)))
  {
   WpeMouseRestoreShape();
   return(0);
@@ -3129,7 +3217,12 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
   e_build_path_too_long(f, "object");
   return (-1);
  }
- if (e_build_plan_approve(f))
+ if (wpe_path_join(g_build_src, sizeof g_build_src, f->dirct, f->datnam) != 0)
+ {
+  e_build_path_too_long(f, "source");
+  return(-1);
+ }
+ if (e_build_plan_approve(f) || e_build_ask_first(f))
   return(WPE_ESC);
  /* "Use mine" may have put the user's own output folder in force. */
  if (e_comp_operands(f, e_prog.exedir, fstr, ostr, sizeof fstr))
@@ -3535,12 +3628,16 @@ static WpeWait g_build_wait = WPE_WAIT("the build");
    debugger's build) until its last step has ended. */
 static int g_build_chain_open;
 static int g_build_chain_ran;          /* at least one step ran a child      */
-static int g_build_chain_cancelled;
-static int g_build_chain_list;         /* the last step's list verdict       */
+static int g_build_chain_cancelled;    /* Esc, or its file was closed        */
+static int g_build_chain_list;        /* the last step's list verdict       */
 static int g_build_chain_exit;         /* the last step's exit status        */
 static int g_build_chain_pattern_said; /* the pattern row was written already */
 static e_build_cont g_build_final;
 static void *g_build_final_data;
+/* What waits for the key loop's turn once a build that succeeded has ended: the
+   program's start, the install lines, the debugger. */
+static e_build_cont g_build_next;
+static void *g_build_next_data;
 
 static void e_build_step_end(void);
 static void e_build_deliver_held(void);
@@ -4437,6 +4534,10 @@ static int e_build_chain_begin(FENSTER *f, e_build_cont done, void *data)
  if (e_build_ends_debug_session(f))
   return(-1);
  e_build_plan_drop();
+ g_build_next = NULL;             /* this build's command takes the place of one that still waited */
+ g_build_next_data = NULL;
+ g_build_src[0] = '\0';
+ e_startplan_ahead_forget();
  g_build_chain_open = 1;
  g_build_chain_ran = 0;
  g_build_chain_cancelled = 0;
@@ -4711,6 +4812,103 @@ static void e_build_chain_report(ECNT *cn, int result)
   e_status_say(cn->f[cn->mxedt], g_build_count_line);
 }
 
+#define E_BUILD_NEXT_WHAT "what follows the build"
+#define E_BUILD_SOURCE_GONE_FMT "%s is not open any more: nothing was started"
+#define E_BUILD_SOURCE_REMOVED_FMT "%s is not on the disk any more: nothing was started"
+#define E_BUILD_PROJECT_GONE    "The project is not open any more: nothing was started"
+
+/**
+ * e_build_source_gone - Was the file or the project this build is for closed,
+ * or removed from the disk, since the user's key?
+ * Return: 1 when it is gone.
+ */
+static int e_build_source_gone(void)
+{
+ if (g_build_src[0] == '\0')
+  return(!e__project);            /* Close Project clears it; the project's name stays known */
+ if (access(g_build_src, F_OK) != 0)
+  return(1);
+ return(e_build_file_window(WpeEditor) == NULL);
+}
+
+/** e_build_say_source_gone - Tell the user why nothing starts after his build. */
+static void e_build_say_source_gone(void)
+{
+ FENSTER *top = WpeEditor->f[WpeEditor->mxedt];
+ char line[WPE_PATH_MSG_MAX];
+ const char *name = strrchr(g_build_src, DIRC);
+
+ if (g_build_src[0] == '\0')
+ {
+  e_status_say_until_key(top, E_BUILD_PROJECT_GONE);
+  return;
+ }
+ if (!name)
+  name = g_build_src;
+ else
+  name++;
+ if (access(g_build_src, F_OK) != 0)
+  WPE_FMT_SHOWN(line, E_BUILD_SOURCE_REMOVED_FMT, name);
+ else
+  WPE_FMT_SHOWN(line, E_BUILD_SOURCE_GONE_FMT, name);
+ e_status_say_until_key(top, line);
+}
+
+/**
+ * e_build_next_turn - At the key loop's turn: do what the build was made for.
+ * @unused: the screen owner's data.
+ *
+ * It works in the folder the build's child ran in, as it did when it was run
+ * from the build's own end.  When the file it was built from is gone by now,
+ * nothing starts, and the bottom row says so.
+ */
+static void e_build_next_turn(void *unused)
+{
+ e_build_cont next = g_build_next;
+ void *data = g_build_next_data;
+ char cwd_saved[WPE_PATH_SIZE];
+ int cwd_chg, result = 0;
+
+ (void)unused;
+ g_build_next = NULL;
+ g_build_next_data = NULL;
+ if (!next)
+  return;                         /* a new build has taken its place */
+ if (e_build_source_gone())
+ {
+  e_build_say_source_gone();
+  result = -1;                    /* what waited is told, and starts nothing */
+ }
+ cwd_chg = e_build_enter_dir(cwd_saved, sizeof cwd_saved);
+ e_build_continue(next, e_p_source_window(WpeEditor), result, data);
+ if (cwd_chg)
+  e_build_popd(cwd_saved);
+}
+
+/**
+ * e_build_next_waits - Must what follows this build wait for the turn?
+ * @next: what follows; @data: its data; @result: the build's result.
+ *
+ * What the user gets: a build ends inside a callback, while he types or has a
+ * dialog open.  What follows it may have to ask him something (a debugger's
+ * start-up file the build has just written), so it goes on between two keys,
+ * with no dialog open, and never in the middle of either.
+ * Return: 1 when it was kept for the turn, 0 to run it now.
+ */
+static int e_build_next_waits(e_build_cont next, void *data, int result)
+{
+ if (!next || result || wpe_paint_key_work_may())
+  return(0);
+ g_build_next = next;
+ g_build_next_data = data;
+ /* any desk: the project list has no text and may be the window on top */
+ if (wpe_paint_at_every_turn(e_build_next_turn, NULL, E_BUILD_NEXT_WHAT) != WPE_PAINT_REFUSED)
+  return(1);
+ g_build_next = NULL;             /* no room to keep it: a question is then answered no and told */
+ g_build_next_data = NULL;
+ return(0);
+}
+
 /**
  * e_build_chain_end - The last step of a build has ended: report it, then
  * run what was waiting for the build.
@@ -4727,6 +4925,8 @@ static void e_build_chain_end(FENSTER *f, int result, void *data)
  g_build_final = NULL;
  g_build_final_data = NULL;
  e_build_chain_report(cn, result);
+ if (e_build_next_waits(done, done_data, result))
+  return;
  e_build_continue(done, e_p_source_window(cn), result, done_data);
 }
 
@@ -9433,7 +9633,19 @@ int e_read_var(FENSTER *f, WpeReadOutcome *why)
  return(ret);
 }
 
-static int e_install_run(FENSTER *f);
+static int e_install_run(FENSTER *f, int ask_only);
+
+/**
+ * e_install_ask_first - Show the project's install lines before the build.
+ * @f: the source window.
+ * Return: 0 to build, -1 when the user said no.
+ */
+static int e_install_ask_first(FENSTER *f)
+{
+ if (e_install_run(f, 1) == WPE_ESC)
+  return(-1);
+ return(0);
+}
 
 /**
  * e_install_after_make - The build of Install has ended: run the project's
@@ -9445,7 +9657,7 @@ static void e_install_after_make(FENSTER *f, int result, void *data)
  (void)data;
  if (result)
   return;
- e_install_run(f);
+ e_install_run(f, 0);
 }
 
 /**
@@ -9453,7 +9665,7 @@ static void e_install_after_make(FENSTER *f, int result, void *data)
  */
 int e_install(FENSTER *f)
 {
- return(e_p_make_then(f, e_install_after_make, NULL));
+ return(e_p_make_then(f, e_install_ask_first, e_install_after_make, NULL));
 }
 
 /* The "install:" lines of a project, each expanded, in order. */
@@ -9594,9 +9806,10 @@ static WpeStartPlan *e_install_approve(FENSTER *f, const e_install_list *l)
 
 /**
  * e_install_lines_run - Run the install lines, once the user agreed.
- * Return: 0, or WPE_ESC when nothing ran.
+ * @f: a window; @l: the lines; @ask_only: 1 to ask and run nothing yet.
+ * Return: 0, or WPE_ESC when nothing may run.
  */
-static int e_install_lines_run(FENSTER *f, const e_install_list *l)
+static int e_install_lines_run(FENSTER *f, const e_install_list *l, int ask_only)
 {
  char *argv[] = { WPE_STARTPLAN_SHELL, WPE_STARTPLAN_SHELL_OPT, NULL, NULL };
  WpeStartPlan *plan;
@@ -9606,7 +9819,7 @@ static int e_install_lines_run(FENSTER *f, const e_install_list *l)
   return(0);
  if (!(plan = e_install_approve(f, l)))
   return(WPE_ESC);
- for (i = 0; i < l->n; i++)
+ for (i = 0; i < l->n && !ask_only; i++)
  {
   e_d_p_message(l->line[i], f, 1);
   argv[2] = l->line[i];
@@ -9618,9 +9831,10 @@ static int e_install_lines_run(FENSTER *f, const e_install_list *l)
 
 /**
  * e_install_run - Run the "install:" commands of the open project.
- * @f: a window of the desktop.
+ * @f: a window of the desktop; @ask_only: 1 to read them and ask, before the
+ * build, and run nothing yet.
  */
-static int e_install_run(FENSTER *f)
+static int e_install_run(FENSTER *f, int ask_only)
 {
  char *tp, *sp, *string, *tmp, text[256];
  FILE *fp;
@@ -9705,7 +9919,7 @@ static int e_install_run(FENSTER *f)
   }
  }
  fclose(fp);
- ret = e_install_lines_run(f, &lines);
+ ret = e_install_lines_run(f, &lines, ask_only);
  e_install_free(&lines);
  return(ret);
 }
@@ -10374,7 +10588,7 @@ static int e_prj_setup(FENSTER *f)
   e_prj_say_not_opened(f, e_prog.project, &why);
  if (ret != 0)
   return(-1);
- if (e_prj_approve(f))
+ if (e_prj_approve(f) || e_build_ask_first(e_p_source_window(f->ed)))
   return(WPE_ESC);
  e_build_record_begin(f);
  e_arg = (char **) MALLOC(e_argc*sizeof(char *));

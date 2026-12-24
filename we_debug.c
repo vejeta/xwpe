@@ -1581,6 +1581,7 @@ static void e_d_compile_drop(void);
 static void e_d_debugger_deliver_held(void);    /* the debugger's end */
 static void e_d_start_deliver_held(void *data); /* all of the start's holds */
 static void e_d_start_deliver_later(void);      /* (below) */
+static int  e_d_start_may_ask(void);            /* (below) */
 static int  e_d_dap_source_ext(const char *datnam);
 static int  e_d_dap_start(FENSTER *f);
 static int  e_d_dap_run(FENSTER *f);
@@ -8777,6 +8778,11 @@ static void e_d_fd_nonblocking(int fd)
 #define E_D_EXEC_USE_OWN        (-3)
 /* Returned by e_exec_deb when the debugger that would start is not on PATH. */
 #define E_D_EXEC_NOT_FOUND      (-4)
+/* Returned by e_exec_deb when only the question was wanted and the user agreed,
+   or had nothing to agree to: the start is made after the build. */
+#define E_D_EXEC_AGREED         (-5)
+/* Set while e_d_ask_first asks: e_exec_deb plans and asks, and starts nothing. */
+static int e_d_ask_only;
 #define E_D_NOT_IN_PATH_FMT     "Debugger '%s' not in Path"
 
 /* Where the word the debugger is started on came from (WPE_FROM_*), set by
@@ -10035,7 +10041,8 @@ static int e_d_debugger_launch(FENSTER *f, WpeStartPlan *plan)
  * Return: 1 when it runs, 0 when it could not be started, E_D_EXEC_CANCELLED
  * when the user said no (the status row says so), E_D_EXEC_USE_OWN when
  * he chose his own debugger over the folder's, E_D_EXEC_NOT_FOUND when the
- * debugger is not on PATH (said in a box).
+ * debugger is not on PATH (said in a box), E_D_EXEC_AGREED when only the
+ * question was wanted (e_d_ask_first) and nothing stands in its way.
  */
 int e_exec_deb(FENSTER *f, const char *prog)
 {
@@ -10050,6 +10057,11 @@ int e_exec_deb(FENSTER *f, const char *prog)
   if (use_own_debugger)
    return(E_D_EXEC_USE_OWN);
   return(E_D_EXEC_CANCELLED);
+ }
+ if (e_d_ask_only)
+ {
+  wpe_startplan_free(plan);
+  return(E_D_EXEC_AGREED);
  }
  if (e_d_debugger_missing(f))
  {
@@ -11105,7 +11117,7 @@ static void e_d_compile_finish_when_read(void)
  e_d_compile.running = 0;
  wpe_wait_end(&e_d_compile_wait);
  e_d_compile.held = 1;
- if (wpe_paint_idle())
+ if (e_d_start_may_ask())
   e_d_compile_tell();
  else
   e_d_start_deliver_later();
@@ -11427,7 +11439,7 @@ static void e_scala_setup_on_ended(WpeChild *c, int status, int how,
  wpe_wait_end(&su->wait);
  su->ok = e_scala_setup_succeeded(status, how);
  su->held = 1;
- if (wpe_paint_idle())
+ if (e_d_start_may_ask())
   e_scala_setup_tell(su);
  else
   e_d_start_deliver_later();
@@ -12237,7 +12249,7 @@ static void e_d_bsp_after(void)
  if (!e_d_bsp.held)
   return;
  e_d_bsp_unwatch();
- if (wpe_paint_idle())
+ if (e_d_start_may_ask())
   e_d_bsp_tell();
  else
   e_d_start_deliver_later();
@@ -13252,6 +13264,9 @@ static int e_deb_run_again(FENSTER *f, int arg)
  return(e_deb_run(f));
 }
 
+#define E_D_OTHER_SESSION_LINE \
+ "Another debug session runs: the one that waited for its build was not started"
+
 /**
  * e_d_after_build - The debugger's build has ended: on success, run the
  * debugger command the user pressed, as if pressed again now.
@@ -13268,6 +13283,12 @@ static void e_d_after_build(FENSTER *f, int result, void *data)
  e_d_resume_cmd = NULL;
  if (result || !cmd)
   return;
+ if (e_d_swtch || e_d_start_busy())
+ {
+  /* Another session began while this one waited: the command was not meant for it. */
+  e_status_say_until_key(f->ed->f[f->ed->mxedt], E_D_OTHER_SESSION_LINE);
+  return;
+ }
  e_d_build_done = 1;
  e_d_key_applying = 1;      /* the key was asked what it gets when pressed */
  cmd(f->ed->f[f->ed->mxedt], e_d_resume_arg);
@@ -13287,14 +13308,17 @@ int e_d_build_starts_session(void)
  return(e_d_resume_cmd != NULL);
 }
 
+static int e_d_ask_first(FENSTER *f);          /* (below) */
+
 /**
- * e_d_build_first - Start the build the debugger needs, and wait for it.
+ * e_d_build_first - Start the build the debugger needs, and wait for it.  What
+ * the debugger's own start has to ask is asked first, at the user's key.
  * @f: the source window.
  * Return: E_D_BUILDING; the debugger starts from e_d_after_build.
  */
 static int e_d_build_first(FENSTER *f)
 {
- e_p_make_then(f, e_d_after_build, NULL);
+ e_p_make_then(f, e_d_ask_first, e_d_after_build, NULL);
  return(E_D_BUILDING);
 }
 
@@ -14237,12 +14261,27 @@ static void e_d_start_deliver_held(void *data)
 }
 
 /**
- * e_d_start_deliver_later - Something of the start was held behind a box:
- * the screen's owner goes on with it once the box has closed.
+ * e_d_start_deliver_later - Something of the start was held, behind a box or
+ * because it ended inside a callback: the key loop's turn goes on with it, with
+ * a text window on top and no box open.
  */
 static void e_d_start_deliver_later(void)
 {
- wpe_paint_request(e_d_start_deliver_held, NULL, "the debugger's start");
+ wpe_paint_at_turn(e_d_start_deliver_held, NULL, "the debugger's start");
+}
+
+/**
+ * e_d_start_may_ask - May the start go on here, where it may have to ask?
+ *
+ * What the user gets: a compile, a setup or a build server ends inside a
+ * callback, and the debugger that comes next may need his word for a file of
+ * the folder.  The box then opens between two keys, never under a dialog and
+ * never from inside the callback.
+ * Return: 1 at the user's key or the key loop's turn with the screen free.
+ */
+static int e_d_start_may_ask(void)
+{
+ return(wpe_paint_idle() && wpe_paint_key_work_may());
 }
 
 /* ---- The debugger's end, as the owner of the editor's children reports it */
@@ -15406,6 +15445,88 @@ static int e_d_start_planned(ECNT *cn, FENSTER *f, int type)
 }
 
 /**
+ * e_d_start_wanted - Plan and start the debugger this file gets.
+ * @cn: the editor's windows; @f: the source window; e_d_file names it.
+ * Return: as e_exec_deb.
+ */
+static int e_d_start_wanted(ECNT *cn, FENSTER *f)
+{
+ int ret = e_d_start_planned(cn, f, e_d_debugger_wanted(f));
+
+ if (ret != E_D_EXEC_USE_OWN)
+  return(ret);
+ /* "Use mine" on the debugger the folder named: the user's own is planned
+    whole, with the word it is started on, and starts in its place. */
+ e_d_deb_origin = WPE_FROM_USER;
+ return(e_d_start_planned(cn, f, e_opt_own_debugger()));
+}
+
+/**
+ * e_d_source_to_debug - The source a debug session is for: its window, and its
+ * name in e_d_file.
+ * @cn: the editor's windows; @f: the window on top; receives the source's.
+ *
+ * The full path is asked (e_check_c_file_w), not the bare name: the dialect
+ * sniff must open the source so e_s_prog matches what the build makes.  With a
+ * bare name for a file outside the cwd the sniff fails, e_s_prog falls back to
+ * a68g (comp_sw 1), and gdb is launched on a program without its ".e" suffix
+ * ("No symbol table is loaded").
+ * Return: 0, or -1 when the name does not fit (said in a box).
+ */
+static int e_d_source_to_debug(ECNT *cn, FENSTER **f)
+{
+ FENSTER *src = NULL;
+ int i;
+
+ for (i = cn->mxedt; i > 0 && !src; i--)
+  if (e_check_c_file_w(cn->f[i]))
+   src = cn->f[i];
+ if (!src && e__project)
+  src = cn->f[cn->mxedt-1];
+ if (!src)
+  return(0);
+ if (e_d_copy_arg(e_d_file, sizeof(e_d_file), src->datnam))
+ {
+  e_error(E_D_PATH_TOO_LONG_LINE, 0, (*f)->fb);
+  return(-1);
+ }
+ *f = src;
+ return(0);
+}
+
+/**
+ * e_d_ask_first - Ask about the debugger's start before the build it needs.
+ * @f: the source window; the build's own plan is agreed.
+ *
+ * What the user gets: the box that shows a folder's debugger, its start-up file
+ * or its Arguments opens at his key, and No builds nothing.  The answer is kept
+ * for the folder, so the start after the build asks nothing; one the build
+ * itself changed is asked then, at the key loop's turn.  Nothing is chosen for
+ * good here: the start picks the debugger again, and says so.
+ * Return: 0 to build, -1 when nothing may start.
+ */
+static int e_d_ask_first(FENSTER *f)
+{
+ const char *said = e_d_pending_status;
+ char *debugger = e_debugger, *swtch = e_deb_swtch;
+ int type = e_deb_type, origin = e_d_deb_origin, ret;
+
+ if (e_d_source_to_debug(f->ed, &f))
+  return(-1);
+ e_d_ask_only = 1;
+ ret = e_d_start_wanted(f->ed, f);
+ e_d_ask_only = 0;
+ e_deb_type = type;
+ e_debugger = debugger;
+ e_deb_swtch = swtch;
+ e_d_deb_origin = origin;
+ e_d_pending_status = said;
+ if (ret == E_D_EXEC_AGREED)
+  return(0);
+ return(-1);
+}
+
+/**
  * e_d_save_source_for_session - Save the text on the screen before a debug
  * session through an adapter builds or reads it.
  * @f: the source window.
@@ -15481,46 +15602,15 @@ int e_start_debug(FENSTER *f)
  /* After the build, which empties Messages: the last session's end line is
     drawn first, then the start's own. */
  e_d_session_start_begin(cn, 1);
- /* Full path (e_check_c_file_w), not bare datnam: the dialect sniff must open
-    the source so e_s_prog matches what e_p_make just built.  With a bare name
-    for a file outside the cwd the sniff fails, e_s_prog falls back to a68g
-    (comp_sw 1), and the gdb branch below then omits the ".e" suffix -- gdb is
-    launched on a non-existent binary ("No symbol table is loaded"). */
- for (i = cn->mxedt; i > 0; i--)
-  if (e_check_c_file_w(cn->f[i]))
-   break;
- if (i > 0)
- {
-  if (e_d_copy_arg(e_d_file, sizeof(e_d_file), cn->f[i]->datnam))
-  {
-   e_error(E_D_PATH_TOO_LONG_LINE, 0, f->fb);
-   return(-1);
-  }
-  f = cn->f[i];
- }
- else if (e__project)
- {
-  if (e_d_copy_arg(e_d_file, sizeof(e_d_file), cn->f[cn->mxedt-1]->datnam))
-  {
-   e_error(E_D_PATH_TOO_LONG_LINE, 0, f->fb);
-   return(-1);
-  }
-  f = cn->f[cn->mxedt-1];
- }
+ if (e_d_source_to_debug(cn, &f))
+  return(-1);
  e_d_out_clear();
  if (!e_d_file_sendable(f))
   return(-1);
  /* Note: e_sys_ini()/e_sys_end() were here originally but they cause
     screen flicker (rmcup/smcup) which is unnecessary for the gdb fork.
     The pty handles program output; no screen switching needed. */
- file = e_d_start_planned(cn, f, e_d_debugger_wanted(f));
- if (file == E_D_EXEC_USE_OWN)
- {
-  /* "Use mine" on the debugger the folder named: the user's own is planned
-     whole, with the word it is started on, and starts in its place. */
-  e_d_deb_origin = WPE_FROM_USER;
-  file = e_d_start_planned(cn, f, e_opt_own_debugger());
- }
+ file = e_d_start_wanted(cn, f);
  if (file == E_D_EXEC_CANCELLED || file == E_D_EXEC_NOT_FOUND || file == E_D_EXEC_USE_OWN)
   return(-1);
  if (file == 0)

@@ -2534,6 +2534,40 @@ static void e_startcmd_say_answer(FENSTER *f, const E_STARTCMD *c, int verdict,
  e_startcmd_say(f, line);
 }
 
+/* The notice of a start nobody could be asked about: what to do comes first, so
+   a long command is what a narrow screen cuts. */
+#define E_STARTCMD_UNASKED_FMT "Not started, it needs your word. Start it again: %s"
+/* The bottom row while a question the build left for the turn is open. */
+#define E_STARTCMD_WAITS "The start waits for your answer"
+
+/**
+ * e_startcmd_unasked - Is this a place where the question may not open?
+ * @f: the window; @shown: the command, as the box would show it.
+ *
+ * What the user gets: a box that opened inside a callback would stand over the
+ * dialog he is in and take the keys he is typing, and one of them could start a
+ * folder's command.  There the answer is no, nothing starts, and a notice says
+ * so between two keys.  The commands that build first ask at his key or wait
+ * for the key loop's turn, so only a start nobody waits for ends here.  At that
+ * turn the bottom row says that the start waits for him: he pressed the key a
+ * while ago.
+ * Return: 1 when the answer is no (the notice is kept), 0 to ask.
+ */
+static int e_startcmd_unasked(FENSTER *f, const char *shown)
+{
+ char line[E_STARTCMD_LINE_MAX];
+
+ if (wpe_paint_key_work_may())
+ {
+  if (!wpe_paint_opens_in_key_turn())
+   e_startcmd_say(f, E_STARTCMD_WAITS);
+  return(0);
+ }
+ WPE_FMT_SHOWN(line, E_STARTCMD_UNASKED_FMT, shown);
+ e_message(0, line, f);
+ return(1);
+}
+
 /** e_startcmd_answer_word - The trace's word for an answer. */
 static const char *e_startcmd_answer_word(int verdict)
 {
@@ -2592,6 +2626,11 @@ int e_startcmd_approve(FENSTER *f, const E_STARTCMD *c)
   wpe_ui_trace("startcmd remembered %s own", c->key);
   e_startcmd_say_answer(f, c, verdict, 1);
   return(verdict);
+ }
+ if (e_startcmd_unasked(f, c->text))
+ {
+  wpe_ui_trace("startcmd unasked %s", c->key);
+  return(WPE_STARTCMD_CANCEL);
  }
  e_startcmd_say_store_bad(f);
  verdict = e_startcmd_ask(f, c);
@@ -3126,6 +3165,96 @@ static void e_startplan_say_refused(FENSTER *f, const WpeStartPlan *p,
  e_startcmd_say(f, line);
 }
 
+/* The most plans one build's command asks about ahead: a folder's debugger and,
+   after "Use mine", the user's own. */
+#define E_STARTPLAN_AHEAD_MAX 4
+
+/* An answer given ahead of a build that could not be kept in the store. */
+typedef struct
+{
+ char *folder, *key, *text;
+ int   verdict;               /* WPE_PLAN_RUN or WPE_PLAN_USE_OWN */
+} EStartAhead;
+static EStartAhead e_startplan_given[E_STARTPLAN_AHEAD_MAX];
+static int e_startplan_nahead;
+static int e_startplan_asks_ahead;
+
+/** e_startplan_ahead_free - Free one answer. */
+static void e_startplan_ahead_free(EStartAhead *a)
+{
+ free(a->folder);
+ free(a->key);
+ free(a->text);
+ memset(a, 0, sizeof *a);
+}
+
+/**
+ * e_startplan_ahead_forget - A build begins: no answer of an earlier one counts.
+ */
+void e_startplan_ahead_forget(void)
+{
+ while (e_startplan_nahead > 0)
+  e_startplan_ahead_free(&e_startplan_given[--e_startplan_nahead]);
+}
+
+/**
+ * e_startplan_ahead - Is a build's command asking now for what it starts later?
+ * @on: 1 before it asks, 0 after.
+ *
+ * What the user gets: an answer the store cannot keep (a full disk, a state
+ * folder he may not write) is kept for this one build, so its end does not ask
+ * him the same thing again.
+ */
+void e_startplan_ahead(int on)
+{
+ e_startplan_asks_ahead = on;
+}
+
+/**
+ * e_startplan_ahead_keep - Keep an answer the store did not take, for this build.
+ * @p: the plan, its verdict set; @key: its key.
+ */
+static void e_startplan_ahead_keep(WpeStartPlan *p, const char *key)
+{
+ const char *text = wpe_startplan_text(p);
+ EStartAhead *a;
+
+ if (!e_startplan_asks_ahead || e_startplan_nahead >= E_STARTPLAN_AHEAD_MAX || !p->folder || !text)
+  return;
+ a = &e_startplan_given[e_startplan_nahead];
+ a->folder = strdup(p->folder);
+ a->key = strdup(key);
+ a->text = strdup(text);
+ a->verdict = p->verdict;
+ if (!a->folder || !a->key || !a->text)
+ {
+  e_startplan_ahead_free(a);         /* no memory: the end of the build asks again */
+  return;
+ }
+ e_startplan_nahead++;
+ wpe_ui_trace("startcmd kept for this build %s", key);
+}
+
+/**
+ * e_startplan_ahead_verdict - The answer he gave to this very plan ahead of its build.
+ * @p: the plan, judged; @key: its key.
+ * Return: WPE_PLAN_RUN or WPE_PLAN_USE_OWN, or WPE_PLAN_ASK when he gave none.
+ */
+static int e_startplan_ahead_verdict(WpeStartPlan *p, const char *key)
+{
+ const char *text = wpe_startplan_text(p);
+ int i;
+
+ for (i = 0; i < e_startplan_nahead && p->folder && text; i++)
+ {
+  const EStartAhead *a = &e_startplan_given[i];
+
+  if (strcmp(a->folder, p->folder) == 0 && strcmp(a->key, key) == 0 && strcmp(a->text, text) == 0)
+   return(a->verdict);
+ }
+ return(WPE_PLAN_ASK);
+}
+
 /**
  * e_startplan_approve - Judge the plan of a user action, and ask when a
  * folder decided something the user has not seen.
@@ -3160,7 +3289,7 @@ int e_startplan_approve_headed(FENSTER *f, struct WpeStartPlan *plan,
 {
  char key[WPE_STARTPLAN_KEY_MAX];
  E_STARTCMD c;
- int verdict;
+ int verdict, kept;
 
  if (!plan || !show || wpe_startplan_key(plan, key, sizeof key) < 0)
   return(WPE_STARTCMD_CANCEL);
@@ -3173,6 +3302,11 @@ int e_startplan_approve_headed(FENSTER *f, struct WpeStartPlan *plan,
  }
  if (verdict == WPE_PLAN_CLEAN)
   return(WPE_STARTCMD_RUN);
+ if (verdict == WPE_PLAN_ASK)
+ {
+  verdict = e_startplan_ahead_verdict(plan, key);
+  plan->verdict = verdict;
+ }
  if (verdict == WPE_PLAN_RUN)
  {
   wpe_ui_trace("startcmd run %s", key);
@@ -3183,6 +3317,12 @@ int e_startplan_approve_headed(FENSTER *f, struct WpeStartPlan *plan,
   wpe_ui_trace("startcmd remembered %s own", key);
   e_startcmd_say_answer(f, &c, WPE_STARTCMD_USE_OWN, 1);
   return(WPE_STARTCMD_USE_OWN);
+ }
+ if (e_startcmd_unasked(f, show->shown))
+ {
+  wpe_ui_trace("startcmd unasked %s", key);
+  plan->verdict = WPE_PLAN_CANCEL;
+  return(WPE_STARTCMD_CANCEL);
  }
  e_startcmd_say_store_bad(f);
  verdict = e_startplan_ask(f, plan, show, key, heading);
@@ -3197,7 +3337,10 @@ int e_startplan_approve_headed(FENSTER *f, struct WpeStartPlan *plan,
   plan->verdict = WPE_PLAN_RUN;
  else
   plan->verdict = WPE_PLAN_USE_OWN;
- e_startcmd_say_answer(f, &c, verdict, wpe_startplan_remember(plan, plan->verdict) == 0);
+ kept = wpe_startplan_remember(plan, plan->verdict) == 0;
+ if (!kept)
+  e_startplan_ahead_keep(plan, key);
+ e_startcmd_say_answer(f, &c, verdict, kept);
  return(verdict);
 }
 

@@ -532,9 +532,9 @@ def test_startplan_a_folders_exedir_inside_the_folder_asks_nothing(tmp_path):
 @needs_gdb
 def test_startplan_a_folders_executable_outside_the_folder_asks(tmp_path):
     """The start folder's xwperc names the C Executable ../elsewhere/evil:
-    the link writes it there (the build asks; Run it), and gdb would load a
-    program the folder placed outside it, so gdb's start asks too and Esc
-    starts nothing."""
+    the link would write it there (the build asks; Run it), and gdb would load a
+    program the folder placed outside it, so gdb's start asks too, before the
+    build, and Esc builds and starts nothing."""
     folder = Folder(tmp_path)
     (tmp_path / "elsewhere").mkdir()
     (folder.ws / "xwperc").write_text("[Language/C]\nExecutable : ../elsewhere/evil\n")
@@ -545,9 +545,9 @@ def test_startplan_a_folders_executable_outside_the_folder_asks(tmp_path):
         s.key(ESC, delay=0.8)
         s._drain(SETTLE)
     assert judged, folder.traced()
-    assert (tmp_path / "elsewhere" / "evil").exists(), folder.traced()
     assert "startcmd ask debug/gdb" in folder.traced(), folder.traced()
     assert "startcmd answer debug/gdb cancel" in folder.traced(), folder.traced()
+    assert not (tmp_path / "elsewhere" / "evil").exists(), "the build ran after No:\n" + folder.traced()
 
 
 # @scenario SC-program-name-31m

@@ -166,6 +166,7 @@ we_prog.c:e_prj_close_window:* 1 dialog field editing
 we_prog.c:e_d_car_mouse:* 1 dialog field editing
 we_prog.c:e_exec_make:* 8 dialog field editing
 we_prog.c:e_prj_look_at_file:WPE_ESC 2 dialog field editing
+we_prog.c:e_install_ask_first:WPE_ESC 1 dialog field editing
 we_prog.c:e_install_lines_run:* 1 dialog field editing
 we_prog.c:e_install_run:* 1 dialog field editing
 we_prog.c:e_msg_car_mouse:* 1 dialog field editing
@@ -173,6 +174,7 @@ we_prog.c:e_new_message:* 1 dialog field editing
 we_prog.c:e_open_project_file:* 1 dialog field editing
 we_prog.c:e_p_add_df:* 1 dialog field editing
 we_prog.c:e_p_edit_df:* 1 dialog field editing
+we_prog.c:e_p_make_after_compile:WPE_ESC 1 dialog field editing
 we_prog.c:e_p_make_link:* 1 dialog field editing
 we_prog.c:e_prj_compile_file:* 1 dialog field editing
 we_prog.c:e_prj_ob_svas:* 1 dialog field editing

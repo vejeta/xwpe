@@ -362,7 +362,9 @@ FORTY = 40
 @needs_gdb
 def test_gdb_forty_starts_leave_no_folder(tmp_path):
     """Forty debug starts in one editor: each folder is ended with its
-    session, so none is left and the owner's table never fills."""
+    session, so none is left and the owner's table never fills.  A start plans
+    twice, for the question before the build and for the debugger after it, so
+    each makes two folders."""
     folder = GdbFolder(tmp_path, "cli")
     with folder.session(SEED_C) as s:
         for n in range(FORTY):
@@ -374,7 +376,7 @@ def test_gdb_forty_starts_leave_no_folder(tmp_path):
                 "start %d never ended" % n
     dirs = _debug_dirs(folder)
     left = [d for d in dirs if os.path.exists(d)]
-    assert len(dirs) == FORTY, "%d starts were contained, not %d" % (len(dirs), FORTY)
+    assert len(dirs) == 2 * FORTY, "%d plans were contained, not %d" % (len(dirs), 2 * FORTY)
     assert not left, "%d session folders left: %s" % (len(left), left[:3])
 
 
@@ -656,14 +658,21 @@ def test_gdb_a_folder_whose_name_is_not_utf8_is_given_to_gdb_byte_for_byte(
 @pytest.mark.parametrize("kind", ["gdbinit", "beside"])
 def test_gdb_a_file_changed_while_the_box_is_open_is_not_run(tmp_path, interface, kind):
     """gdb is given the path of a file the box showed, so a file edited while
-    the question was open would run in its new form, unseen: the start is
-    refused, and the box names the file."""
+    the question was open would run in its new form, unseen.  Changed under the
+    question before the build, it is asked about again after it, with its new
+    lines; changed under that one, the start is refused, and the box names the
+    file."""
     folder, seed, title = _kind_folder(tmp_path, interface, kind)
     name = ".gdbinit" if kind == "gdbinit" else "t.e-gdb.py"
     with folder.session(seed) as s:
         _debug_box(s, title)
         changed = folder.ws / name
         changed.write_text(changed.read_text() + "# changed\n")
+        s.key(RUN_IT, delay=0.8)
+        again = _wait(s, lambda: "# changed" in _screen(s) and title in _screen(s), STOP_S)
+        assert again, "the changed file was not asked about again:\n" + _screen(s)
+        assert not folder.ran.exists(), "the changed file ran before the second question"
+        changed.write_text(changed.read_text() + "# once more\n")
         s.key(RUN_IT, delay=0.8)
         said = _said_in_error_box(s, folder, "changed while the question was open", STOP_S)
         screen = _screen(s)

@@ -24,6 +24,8 @@
 #include "we_traceline.h" /* the buffer owner's trace lines: the one trace writer */
 #include "we_cancel.h"  /* the one owner of the key that ends an activity */
 #include "we_waitline.h" /* the one owner of the waiting lines of Messages */
+#include "we_startcmd.h" /* the answers a start gets */
+#include "we_startplan.h" /* the start a test asks about from a callback */
 #include "we_ai.h"       /* the assistant's key hooks (guarded by WPE_AI) */
 
 #include <errno.h>
@@ -2618,10 +2620,11 @@ static const char *e_test_says_text = E_TEST_SAYS_TEXT;
 #define E_TEST_SAYS_BURST     7      /* four errors at once                       */
 #define E_TEST_SAYS_BURST_MANY 8     /* more than the store of kept notices holds */
 #define E_TEST_SAYS_STREAM    9      /* one more at every round, for ever         */
-#define E_TEST_SAYS_MIXED     10     /* four notices, the second and fourth Ok boxes, the others errors */
+#define E_TEST_SAYS_MIXED    10     /* four notices, the second and fourth Ok boxes, the others errors */
 #define E_TEST_SAYS_LONG      11     /* an Ok notice too wide for the screen, whose reason is at its end */
 #define E_TEST_SAYS_LONG_TEXT "The project file /home/someone/a-very-long-folder-name/and/another/folder/below/it/demo.prj " \
                               "could not be opened: Permission denied"
+#define E_TEST_SAYS_START     12     /* a folder's start that must be asked about */
 #define E_TEST_SAYS_BURST_COUNT      4
 #define E_TEST_SAYS_BURST_MANY_COUNT 12
 #define E_TEST_SAYS_HOSTILE_TEXT "\033]0;OWNED\007\033[31mred"
@@ -2655,6 +2658,27 @@ static void e_test_says_serious(void)
 {
  wpe_ui_trace("test callback says kind=%d", E_TEST_SAYS_SERIOUS);
  e_error((char *)e_test_says_text, 1, WpeEditor->fb);
+}
+
+/**
+ * e_test_says_start_asked - e_startplan_approve of a start that must be asked
+ * about (a server that runs the folder's build code), and its answer.
+ */
+static void e_test_says_start_asked(void)
+{
+ static char *const argv[] = { "a-folder-server", NULL };
+ E_STARTPLAN_SHOW show = { "this folder", "server", "a-folder-server", NULL };
+ WpeStartPlan *plan = wpe_startplan_fixed(WPE_START_LANGUAGE_SERVER, argv[0], argv);
+ const char *word = "run";
+
+ if (!plan)
+  return;
+ wpe_startplan_set_file(plan, "this folder", ".");
+ wpe_startplan_runs_code(plan, "It runs the folder's build scripts.");
+ if (e_startplan_approve(WpeEditor->f[WpeEditor->mxedt], plan, &show) == WPE_STARTCMD_CANCEL)
+  word = "cancel";
+ wpe_startplan_free(plan);
+ wpe_ui_trace("test callback says kind=%d answer=%s", E_TEST_SAYS_START, word);
 }
 
 /** e_test_says_from_replay - The error said from a paint replay. */
@@ -2762,6 +2786,8 @@ static void e_test_says_piece(int kind)
   e_test_says_serious();
  else if (kind == E_TEST_SAYS_REPLAY)
   e_test_says_replay();
+ else if (kind == E_TEST_SAYS_START)
+  e_test_says_start_asked();
 }
 
 static void e_test_says_poll(void *data);

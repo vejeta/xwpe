@@ -35,6 +35,14 @@ Bugs fixed in 1.6.x:
 * With "Trim Auto-indent" on, the blanks Return had put on a line stayed in the
   file when you moved that line with Alt-Up or Alt-Down before leaving it.  They
   go now, as they do without the move.
+* Run (Ctrl-F9), Install (Alt-L) and a debugger that builds first ask about a
+  folder's command before the build, at your key, and Cancel builds nothing.
+  The question used to open when the build ended, while you were typing
+  something else.  What only the build brings is asked after it, between two
+  keys and never over a dialog.  A file or a project closed during its build is
+  not run, and the bottom row says so instead of "Error in Process".  Another
+  file you open meanwhile is no longer linked or run in its place.  Rows:
+  tests/test_start_question.py.
 * Ctrl-Y (Redo) after Alt-Up, Alt-Down or Duplicate Line put the cursor where
   Ctrl-U had left it, not where the command had left it with the moved or
   copied line.  Ctrl-U puts the cursor back where it was before the command,

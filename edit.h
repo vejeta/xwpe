@@ -1274,6 +1274,11 @@ typedef struct {
 int e_startplan_approve(FENSTER *f, struct WpeStartPlan *plan, const E_STARTPLAN_SHOW *show);
 int e_startplan_approve_headed(FENSTER *f, struct WpeStartPlan *plan,
                                const E_STARTPLAN_SHOW *show, const char *heading);
+/* An answer given at the key for what a build's end starts: @on around the
+   question, and forgotten when the next build begins.  Kept only when the store
+   could not take it. */
+void e_startplan_ahead(int on);
+void e_startplan_ahead_forget(void);
 void e_startplan_say_not_removed(FENSTER *f, struct WpeStartPlan *plan, const char *path);
 /* What e_build_record_say is asked to say about the record of what was built. */
 #define E_BUILT_NOT_READ  1
