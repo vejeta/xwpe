@@ -392,6 +392,18 @@ int wpe_optline_put_entry(WpeOptLineW *w, FILE *fp, const char *key, const char 
  return 0;
 }
 
+/** wpe_optline_put_last_entry - See we_optline.h. */
+int wpe_optline_put_last_entry(WpeOptLineW *w, FILE *fp, const char *key, const char *lead,
+                               const char *text, int tab_ok, int ended)
+{
+ if (!text || !optline_continues(text) || !wpe_optline_text_ok(text, tab_ok))
+  return wpe_optline_put_entry(w, fp, key, lead, text, tab_ok);
+ if (lead) fputs(lead, fp);
+ fputs(text, fp);
+ if (ended) fputc('\n', fp);
+ return 0;
+}
+
 /**
  * optline_old_assign - The line a project file had for a "KEY=" setting.
  * @w: the save; @key: the setting.

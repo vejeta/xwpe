@@ -331,6 +331,25 @@ static void a_trailing_backslash_never_joins_the_next_line(void)
  free(m.buf);
 }
 
+/* The last line of the file has none after it to join: its backslash is written,
+   with the line end the file had; a control byte is refused there too. */
+static void the_last_entry_keeps_its_backslash(void)
+{
+ WpeOptLineW w;
+ Mem m;
+
+ wpe_optline_begin(&w, NULL, 0);
+ mem_open(&m);
+ chk_int("with a line end", wpe_optline_put_last_entry(&w, m.fp, "install", "\t", "cp a\\", 1, 1), 0);
+ chk_int("a plain one always gets its line end", wpe_optline_put_last_entry(&w, m.fp, "install", "\t", "cp b", 1, 0), 0);
+ chk_int("a line break in it is refused", wpe_optline_put_last_entry(&w, m.fp, "install", "\t", "cp\nx\\", 1, 0), -1);
+ chk_int("without one", wpe_optline_put_last_entry(&w, m.fp, "install", "\t", "cp c\\", 1, 0), 0);
+ mem_close(&m);
+ chk_str("written", m.buf, "\tcp a\\\n\tcp b\n\tcp c\\");
+ chk_str("refused", wpe_optline_refused(&w), "install");
+ free(m.buf);
+}
+
 /* A joined line the file already holds is not said to be lost. */
 static void an_unchanged_joined_line_is_not_reported(void)
 {
@@ -352,6 +371,7 @@ static void an_unchanged_joined_line_is_not_reported(void)
 int main(void)
 {
  a_trailing_backslash_never_joins_the_next_line();
+ the_last_entry_keeps_its_backslash();
  an_unchanged_joined_line_is_not_reported();
  a_refused_project_setting_keeps_the_old_line();
  every_key_refuses_a_line_break();

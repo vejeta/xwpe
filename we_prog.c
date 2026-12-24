@@ -11614,6 +11614,7 @@ static struct {
  char *text;
  const char **line;
  int n;
+ int open_end;                      /* 1: its last line had no line end */
 } e_prj_old;
 
 /* The refusal the user was last told of, so one session says it once. */
@@ -11675,6 +11676,7 @@ static void e_prj_old_load(const char *path)
   return;
  }
  e_prj_old.text = text;
+ e_prj_old.open_end = len > 0 && text[len - 1] != '\n';
  for (i = 0; i < len; i++)
  {
   /* Lines are cut at line ends only: a NUL byte starts nothing. */
@@ -11786,6 +11788,27 @@ static void e_prj_say_refused(FENSTER *f)
 }
 
 /**
+ * e_prj_put_install - Print the install lines, the last thing in the project file.
+ * @fp: the file.
+ *
+ * What the user gets: a command that ends in a backslash on the last line of
+ * the file stays when the editor writes the project, with a line end behind
+ * it only when the file had one (the shell reads the two differently).
+ */
+static void e_prj_put_install(FILE *fp)
+{
+ int i, last = wpe_listsel_count(e_p_df[2], 1) - 1;
+
+ if (last < 0)
+  return;
+ fputs("\ninstall:\n", fp);
+ for (i = 0; i < last; i++)
+  e_prj_put_line(fp, "install", "\t", wpe_listsel_entry(e_p_df[2], i, 1));
+ (void)wpe_optline_put_last_entry(&e_prj_w, fp, "install", "\t", wpe_listsel_entry(e_p_df[2], last, 1),
+                                  E_PRJ_TAB_OK, !e_prj_old.open_end);
+}
+
+/**
  * e_prj_print_list - Print the open project's list and settings into its stream.
  * @fp: the stream of the project's file, open for the write.
  */
@@ -11824,11 +11847,7 @@ static void e_prj_print_list(FILE *fp)
  }
  fputc('\n', fp);
  e_prj_put_marks(fp);
-
- if (wpe_listsel_count(e_p_df[2], 1) > 0)
-  fputs("\ninstall:\n", fp);
- for (i = 0; i < wpe_listsel_count(e_p_df[2], 1); i++)
-  e_prj_put_line(fp, "install", "\t", wpe_listsel_entry(e_p_df[2], i, 1));
+ e_prj_put_install(fp);
 }
 
 /**

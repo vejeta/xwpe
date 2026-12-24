@@ -121,6 +121,13 @@ int wpe_optline_put_value(WpeOptLineW *w, FILE *fp, const char *key, const char 
 int wpe_optline_put_entry(WpeOptLineW *w, FILE *fp, const char *key, const char *lead,
                           const char *text, int tab_ok);
 
+/** As wpe_optline_put_entry, for the entry that is the last line of the file:
+    nothing follows it to be joined, so a backslash at its end is written too.
+    @ended is 0 to give a line with that backslash no line end, as the file
+    had it; any other line always gets one. */
+int wpe_optline_put_last_entry(WpeOptLineW *w, FILE *fp, const char *key, const char *lead,
+                               const char *text, int tab_ok, int ended);
+
 /** Write one "KEY=<tab>value" line of the project file: @lead is what the
     line starts with, @text the value.  A text with a control byte writes the
     line the file had for @key, when it had one, and notes the refusal.

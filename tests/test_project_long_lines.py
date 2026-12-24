@@ -50,6 +50,20 @@ def test_a_long_install_line_is_whole_after_the_project_is_written_again(tmp_pat
 
 
 # @scenario SC-compile-39
+@pytest.mark.parametrize("end", ["", "\n"], ids=["no-line-end", "line-end"])
+def test_a_last_install_line_that_ends_in_a_backslash_comes_back_with_its_bytes(tmp_path, end):
+    """Nothing follows the last line of the file, so its backslash joins nothing: it was left out."""
+    lines = "install:\n\techo first\n\techo second\\" + end
+    _project(tmp_path, lines)
+    with _session(tmp_path) as s:
+        _open_project(s)
+        _add_member(s)
+        _wait_member_written(s, tmp_path / "p.prj", "e.c")
+        assert "Left out of the project" not in _screen(s), _screen(s)
+    assert (tmp_path / "p.prj").read_text().endswith("\n" + lines), (tmp_path / "p.prj").read_text()
+
+
+# @scenario SC-compile-39
 @needs("gcc")
 @pytest.mark.parametrize("install", list(AWKWARD.values()), ids=list(AWKWARD))
 def test_an_install_line_that_goes_on_is_read_and_written(tmp_path, install):
