@@ -4756,7 +4756,7 @@ static int ai_engine_in_use(void)
 }
 
 /* The header word that says the commands are not held (wpe_contain_word). */
-#define AI_CONTAIN_WORD_NONE "UNCONTAINED"
+#define AI_CONTAIN_WORD_NONE WPE_CONTAIN_WORD_NOT
 
 /* Room for the part of the header that says how many folders are open for reading. */
 #define AI_STATUS_READS_MAX 40
@@ -13822,6 +13822,7 @@ static void ai_question_unwait(void)
 #define AI_REVIEW_LEFT_MANY_FMT "%d files wait for your review: %s"
 
 static int g_ai_review_owed = 0;
+static int g_ai_review_follows_key = 0;   /* his Esc ended the session whose review is owed */
 
 /** ai_review_waits - Does an owed review wait for his key? */
 static int ai_review_waits(void)
@@ -13836,7 +13837,7 @@ static void ai_review_open(void)
 
  if (!g_ai_review_owed || !f)
   return;                            /* it is still owed: he opens it from his next window */
- g_ai_review_owed = 0;
+ g_ai_review_owed = g_ai_review_follows_key = 0;
  if (ai_review_waits())
   ai_question_unwait();
  ai_review_changes(f);
@@ -13847,11 +13848,13 @@ static void ai_review_open(void)
  *
  * What the user gets: he may be typing in his file, and the review's rows and
  * keys are in Messages: a Return of his never answers it nor the dialog of a
- * commit.
+ * commit.  The review that follows his own Esc is what he pressed it for: it
+ * opens wherever he is, unless he has pressed a key since.
  */
 static int ai_review_may_open(void)
 {
- return ai_question_may_open() && e_window_pane(e_window_top(WpeEditor)) == WPE_PANE_MESSAGES;
+ return ai_question_may_open() &&
+        (g_ai_review_follows_key || e_window_pane(e_window_top(WpeEditor)) == WPE_PANE_MESSAGES);
 }
 
 /** ai_review_turn - The key loop's turn after a run ended: open the owed review, or say that it waits. */
@@ -13863,13 +13866,14 @@ static void ai_review_turn(void *data)
  if (!g_ai_review_owed || g_ai_waiting_gen != 0 || !WpeEditor || !e_window_top(WpeEditor))
   return;
  if (!wpe_ai_changeset_keep(e_window_top(WpeEditor), 0)) {
-  g_ai_review_owed = 0;              /* it changed nothing: nothing to ask */
+  g_ai_review_owed = g_ai_review_follows_key = 0;              /* it changed nothing: nothing to ask */
   return;
  }
  if (ai_review_may_open()) {
   ai_review_open();
   return;
  }
+ g_ai_review_follows_key = 0;        /* he has gone on: it waits for his key */
  if (ai_pane_existing(WpeEditor))    /* a pane he closed stays closed: the status row says it */
   pane_of = e_window_top(WpeEditor);
  ai_question_wait_say(AI_REVIEW_GEN, "review", "[agent]", pane_of);
@@ -27618,8 +27622,54 @@ static void host_live_begin(void)
 
 static void host_end_deferred_clear(void);
 
+/* ---- the last moment of an engine that ended at rest ---- */
+
+#define HOST_FAREWELL_LOOK_MS 100
+/* The children's owner has killed it by then: its grace, and the time a kill may take. */
+#define HOST_FAREWELL_MAX_MS (WPE_CHILD_END_GRACE_MS + WPE_CHILD_END_KILL_MS)
+static int           g_host_farewell_timer = WPE_TIMER_NONE;
+static int           g_host_farewell_looks;    /* the looks at it still to make */
+static unsigned long g_host_farewell_serial;   /* the checkpoint its session wrote under */
+
+/**
+ * host_farewell_look - Is the engine gone?  Then what its session changed is shown.
+ *
+ * What the user gets: an engine at rest may write a file of the project in the moment it has to save its
+ * conversation.  The look is made when it can write no more, so the review names that file too, as one that was
+ * changed after the turn: he may have written there himself between two turns, and r leaves both.  When a new checkpoint was taken meanwhile, the file is in the review of that one.
+ */
+static void host_farewell_look(void *data)
+{
+ (void)data;
+ if (wpe_child_ending() > 0 && --g_host_farewell_looks > 0)
+  return;
+ wpe_timer_del(g_host_farewell_timer);
+ g_host_farewell_timer = WPE_TIMER_NONE;
+ if (g_host_farewell_serial == wpe_ai_checkpoint_serial()) {
+  wpe_ai_changeset_look_again();
+  ai_review_owe();
+ }
+ if (!g_ai_review_owed)
+  g_ai_review_follows_key = 0;
+}
+
+/** host_farewell_begin - The engine reads the end of its input: look at what it changed when it is gone. */
+static void host_farewell_begin(void)
+{
+ wpe_timer_del(g_host_farewell_timer);
+ g_host_farewell_serial = wpe_ai_checkpoint_serial();
+ g_host_farewell_looks = HOST_FAREWELL_MAX_MS / HOST_FAREWELL_LOOK_MS + 1;
+ g_host_farewell_timer = wpe_timer_add(HOST_FAREWELL_LOOK_MS, 1, host_farewell_look, NULL);
+ if (g_host_farewell_timer >= 0)
+  return;
+ g_host_farewell_timer = WPE_TIMER_NONE;
+ ai_review_owe();                     /* no timer: what is there now is shown */
+}
+
 static void e_ai_host_end(const char *why)
 {
+ int at_rest = g_host && !g_host_turn;
+
  ai_run_news_shown();
  host_end_deferred_clear();
  host_deadline_disarm();
@@ -27628,7 +27678,7 @@ static void e_ai_host_end(const char *why)
   ai_question_unwait();                /* its request goes with the session */
  g_host_interrupting = 0;
  if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
- if (g_host) { wpe_host_free(g_host, !g_host_turn); g_host = NULL; }
+ if (g_host) { wpe_host_free(g_host, at_rest); g_host = NULL; }
  wpe_ai_taint_free(g_taint_host);      /* the engine's conversation ends with it */
  g_taint_host = NULL;
  wpe_ai_trace("host end notice=%s", why ? why : "(none)");
@@ -27640,7 +27690,10 @@ static void e_ai_host_end(const char *why)
   wpe_ai_changeset_stale();            /* it ended in the middle of a turn: it may have written since the last look */
  g_host_win = NULL; g_host_cn = NULL; g_host_turn = 0;
  free(g_host_root); g_host_root = NULL;
- ai_review_owe();                     /* whatever ended it, what it changed is shown to him */
+ if (at_rest)
+  host_farewell_begin();
+ else
+  ai_review_owe();                    /* whatever ended it, what it changed is shown to him */
 }
 
 /**
@@ -29881,7 +29934,7 @@ int wpe_ai_host_interrupt_pending(void)
  * wpe_ai_host_interrupt - Esc during a hosted turn: ask the engine to stop it.
  *
  * The pane says "[agent] interrupting ..." at once, the request goes out on the
- * stream-json channel, and the engine gets AIToolTimeout seconds to end the
+ * stream-json channel, and the engine gets a minute (host_interrupt_bound) to end the
  * turn; when it does, the pane shows "turn interrupted" and the session stays
  * alive for the next Alt-A g.  A second Esc while the first is pending changes
  * nothing.  A write failure (the CLI's stdin gone) is left to the same bound,
@@ -30008,12 +30061,12 @@ int e_ai_host(FENSTER *f)
             g_host ? "next (Esc ends)" : "task");
    if (!e_ai_prompt1(task, title, f) || !task[0]) {
     if (g_host) {                        /* empty/Esc ends a live session */
-     /* Safe to go modal here (user context, not the fd callback): let the user
-        review/revert what the agent changed against the start-of-session
-        checkpoint, then tear down.  His Esc is his act: the review it brings
-        opens for him, not behind a key he never presses. */
+     /* The engine goes first and the review of what the session changed comes
+        when it is gone (host_farewell_look): it may write until then.  His Esc
+        is his act: the review it brings opens for him, not behind a key he
+        never presses. */
      ai_question_acted();
-     if (wpe_ai_changeset_unseen()) ai_review_changes(f);
+     g_ai_review_follows_key = 1;
      host_end_session_notice();
     }
     return 0;

@@ -622,6 +622,7 @@ static WpeKeptList   ck_kept;          /* the review as the folder keeps it (we_
 static int           ck_look_files = WS_LOOK_NONE;   /* how many files the last look found, or WS_LOOK_NONE */
 static int           ck_look_unknown;  /* how many places the last look could not see */
 static int           ck_kept_current;  /* ck_kept was made since the run last wrote: it says how the run left the files */
+static int           ck_look_again;    /* something may have been written after that list: the next look reads the files, and the list stays */
 static char   ck_ref[160];
 static char   ck_priv_objects[WPE_PATH_SIZE];   /* the checkpoint commit's own object folder (scratch), "" when none */
 static char   ck_alt_objects[WPE_PATH_SIZE];    /* the repository's object folder: its alternate */
@@ -680,7 +681,9 @@ int wpe_ai_checkpoint_active(void) { return ck_mode != 0; }
 /** wpe_ai_changeset_unseen, _seen, _stale, wpe_ai_checkpoint_serial - See we_ai.h. */
 int wpe_ai_changeset_unseen(void) { return ck_mode != WS_CK_NONE && !ck_seen; }
 int wpe_ai_changeset_seen(void) { return ck_mode != WS_CK_NONE && ck_seen; }
-void wpe_ai_changeset_stale(void) { ck_look_files = WS_LOOK_NONE; ck_kept_current = 0; }
+void wpe_ai_changeset_stale(void) { ck_look_files = WS_LOOK_NONE; ck_kept_current = 0; ck_look_again = 0; }
+/** wpe_ai_changeset_look_again - See we_ai.h. */
+void wpe_ai_changeset_look_again(void) { ck_look_files = WS_LOOK_NONE; ck_look_again = ck_kept_current; }
 unsigned long wpe_ai_checkpoint_serial(void) { return ck_serial; }
 
 /**
@@ -13816,13 +13819,15 @@ static int ws_look(FENSTER *f, int keep)
  ws_looked_empty = 0;
  if (!ck_mode)
   return 0;
- if (keep != WS_LOOK_ONLY && ck_kept_current)
+ if (keep != WS_LOOK_ONLY && ck_kept_current && !ck_look_again)
   return ws_kept_complete(f, keep);
  ws_look_enter(&scope, keep);
  ws_ids_forget();
  ws_collect_changes(&c, &n);        /* built once: the review he opens reads the files until they stand still */
  unseen = wpe_ckrec_unseen(ck_rec);
- if (keep != WS_LOOK_ONLY && ck_mode != WS_CK_KEPT && !ws_look_cut(&scope))        /* a kept review is on disk already */
+ if (keep != WS_LOOK_ONLY && ck_look_again)
+  ck_look_again = 0;               /* the list says how the turn left the files: what was written after it is judged by it */
+ else if (keep != WS_LOOK_ONLY && ck_mode != WS_CK_KEPT && !ws_look_cut(&scope))        /* a kept review is on disk already */
   ws_kept_take(f, c, n, keep);
  wpe_ai_wait_scope_leave(&scope);
  ck_look_files = ws_count_files(c, n);

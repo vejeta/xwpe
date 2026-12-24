@@ -819,6 +819,9 @@ int  wpe_ai_changeset_keep(struct FNST *f, int whole);
 int  wpe_ai_changeset_files(void);
 /* The run may have written: the next question how many files looks again. */
 void wpe_ai_changeset_stale(void);
+/* The run is over and was looked at, and something may have been written after it: the next look reads the files
+   again, and names what is not as the run left it as changed since. */
+void wpe_ai_changeset_look_again(void);
 /* At a start: take over the review an earlier editor left unanswered in this window's workspace.
  * Returns how many files it names, 0 when there is none. */
 int  wpe_ai_changeset_load_kept(struct FNST *f);

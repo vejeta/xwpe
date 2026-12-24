@@ -8,13 +8,14 @@ file after he ended it.
 import fcntl
 import os
 import signal
+import sys
 import textwrap
 
 import pytest
 
 import gui_owner
 from build_config import requires
-from wpe_driver import ALT, WpeSession, wait_screen, wait_until
+from wpe_driver import ALT, WpeSession, wait_box_keys, wait_screen, wait_until
 
 pytestmark = requires("enable-ai-agent-host")
 
@@ -102,6 +103,53 @@ def test_an_engine_at_rest_writes_down_its_conversation(tmp_path, how):
             os.kill(s.proc.pid, signal.SIGTERM)
         gui_owner.wait_for(lambda: _is_gone(side), "the engine's end", 10)
         assert (side / "saved").exists(), "the engine was ended before it had saved anything"
+
+
+def _end_and_open_the_review(s, trace, side):
+    """Esc at the prompt ends the session; the engine goes, and the review comes by itself."""
+    s.key(ALT.AI, delay=0.5)
+    s.key("g", delay=0.8)
+    s.key(ESC, delay=0.8)
+    assert wait_screen(s, "session ended", tmo=10), "\n".join(s.display())
+    _wait_gone(side)
+
+    wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)       # his Esc is the act: it opens with no other key
+    return "\n".join(s.display())
+
+
+# @scenario SC-ai-agent-53g
+@pytest.mark.parametrize("before", ["", "early.txt"])
+def test_a_file_an_engine_writes_in_its_last_moment_is_in_the_review(tmp_path, monkeypatch, before):
+    """The review is made when the engine can write no more: also when its turn had changed nothing."""
+    source = ENGINE.replace("while KIND ==", "open('late.txt', 'w').write('late')\nwhile KIND ==")
+    if before:
+        source = source.replace('if KIND != "busy":', 'open(%r, "w").write("early")\nif KIND != "busy":' % before)
+    monkeypatch.setattr(sys.modules[__name__], "ENGINE", source)
+    session, side = _session(tmp_path, "polite")
+    trace = tmp_path / "ai.trace"
+    with session as s:
+        _start(s, trace, side, True)
+        screen = _end_and_open_the_review(s, trace, side)
+        assert (tmp_path / "ws" / "late.txt").exists()
+        assert "late.txt" in screen and before in screen, screen
+
+
+# @scenario SC-ai-agent-53g
+def test_what_he_wrote_between_the_turn_and_the_end_stays_his(tmp_path, monkeypatch):
+    """The turn wrote a file, he changed it in another program, and the session ended: r leaves his text."""
+    monkeypatch.setattr(sys.modules[__name__], "ENGINE", ENGINE.replace(
+        'if KIND != "busy":', 'open("early.txt", "w").write("early")\nif KIND != "busy":'))
+    session, side = _session(tmp_path, "polite")
+    trace, early = tmp_path / "ai.trace", tmp_path / "ws" / "early.txt"
+    with session as s:
+        _start(s, trace, side, True)
+        assert wait_until(s, lambda: "changeset looked n=" in trace.read_text(), 60), trace.read_text()[-1500:]
+        early.write_text("his own words\n")
+        screen = _end_and_open_the_review(s, trace, side)
+        assert "changed since" in screen, screen
+        s.key("r", delay=0.8)
+        assert wait_until(s, lambda: "changeset reverted" in trace.read_text() or "left" in trace.read_text(), 20)
+    assert early.read_text() == "his own words\n"
 
 
 # @scenario SC-ai-agent-53e
