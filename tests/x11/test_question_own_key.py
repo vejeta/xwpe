@@ -71,6 +71,28 @@ def test_repeats_that_wait_in_the_queue_behind_a_release_answer_nothing(folder_p
 
 
 @pytest.mark.parametrize("xwpe", [SESSION], indirect=True)
+def test_a_held_return_that_opened_a_question_leaves_no_empty_lines(folder_print, xwpe):
+    """The Return that submits the Save As name is held down over a file that
+    exists, the editor stopped while the server queues the repeats: they come
+    before the overwrite question is drawn, and when it is closed none of them
+    is a line break in his text."""
+    (folder_print / "x.c").write_text("old\n")
+    xwpe.menu("f", "a", delay=0.8)
+    xwpe.type("x.c", delay=0.4)
+    os.kill(xwpe.proc.pid, signal.SIGSTOP)
+    try:
+        with xwpe.door.held_key(ENTER):
+            _sleep(HOLD_S)
+    finally:
+        os.kill(xwpe.proc.pid, signal.SIGCONT)
+    _sleep(SETTLE_S)
+    xwpe.key("alt+n", delay=0.6)             # No: keep x.c
+    xwpe.key("Escape", delay=0.6)            # leave the manager
+    xwpe.save()
+    assert xwpe.saved_text().startswith("int main"), repr(xwpe.saved_text()[:40])
+
+
+@pytest.mark.parametrize("xwpe", [SESSION], indirect=True)
 def test_the_key_he_still_holds_does_not_answer_and_a_new_press_does(folder_print, xwpe):
     """Return held through the opening of the print question: its repeats
     answer nothing.  Let go, one more press answers it at once."""
