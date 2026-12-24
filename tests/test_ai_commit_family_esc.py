@@ -17,7 +17,7 @@ import pytest
 from build_config import requires
 from contain_support import steps_budget
 from host_tools import needs
-from git_standin import GitStandin
+from git_standin import KthGit
 from test_ai_capture_keys import _run, _ui_lines
 from test_ai_contain_d185_commit import ORIG, RUN_EDIT, _env, _open_review
 from test_ai_contain_d185_hooks import ESC, SLOW
@@ -70,36 +70,8 @@ def test_an_esc_in_a_step_of_the_commit_stops_the_commit(tmp_path, wait):
     assert _head(ws, tmp_path) == before
 
 
-START = "agent tool start n="
-
-
-class KthGit(GitStandin):
-    """A git that waits on the fifo at the start the row names (counted in the editor's trace), then goes on."""
-    SCRIPT = ("#!/bin/sh\n"
-              "if [ -p %(fifo)s ] && [ -r %(trace)s ]; then\n"
-              "  want=$(cat %(family)s 2>/dev/null)\n"
-              "  n=0\n"
-              "  while IFS= read -r line; do\n"
-              "    case $line in \"agent tool start n=\"*) n=$((n+1)) ;; esac\n"
-              "  done < %(trace)s\n"
-              "  : %(match)s \"%(start)s\"\n"
-              "  if [ \"$n\" = \"$want\" ]; then read held < %(fifo)s; fi\n"
-              "fi\n"
-              "exec %(real)s \"$@\"\n")
-
-    def arm(self, n):
-        """Hold the n-th start of the editor's trace."""
-        self.family_file.write_text(str(n))
-        os.mkfifo(self.fifo)
-        self.writer = os.open(self.fifo, os.O_RDWR)
-
-
 def _screen(s):
     return "\n".join(s.display(drain=0))
-
-
-def _starts(trace):
-    return [r for r in pathlib.Path(trace).read_text().splitlines() if r.startswith(START)]
 
 
 def _ended(trace):
@@ -124,7 +96,7 @@ def test_an_esc_at_each_of_the_first_starts_of_a_commit_stops_it(tmp_path, k):
     with WpeSession(str(ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
         _open_review(s, trace)
         s._drain(1.0)
-        git.arm(len(_starts(trace)) + k)
+        git.arm(git.starts_so_far() + k)
         s.key("c", delay=0.3)
         assert wait_until(s, lambda: git.held_pids() or "Commit message" in _screen(s), 40, what="the hold or the message")
         if not git.held_pids():

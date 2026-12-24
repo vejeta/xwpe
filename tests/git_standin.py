@@ -108,6 +108,35 @@ class GitStandin:
             raise HoldOnAnotherStart("git %s is held but is not under the start %d the row meant" % (stray, pid))
 
 
+TOOL_START_LINE = "agent tool start n="      # the line the editor writes before each command the assistant starts
+
+
+class KthGit(GitStandin):
+    """A git that waits on the fifo at the start the row names (counted in the editor's trace), then goes on."""
+    SCRIPT = ("#!/bin/sh\n"
+              "if [ -p %(fifo)s ] && [ -r %(trace)s ]; then\n"
+              "  want=$(cat %(family)s 2>/dev/null)\n"
+              "  n=0\n"
+              "  while IFS= read -r line; do\n"
+              "    case $line in \"" + TOOL_START_LINE + "\"*) n=$((n+1)) ;; esac\n"
+              "  done < %(trace)s\n"
+              "  : %(match)s \"%(start)s\"\n"
+              "  if [ \"$n\" = \"$want\" ]; then read held < %(fifo)s; fi\n"
+              "fi\n"
+              "exec %(real)s \"$@\"\n")
+
+    def arm(self, n):
+        """Hold the n-th start of the editor's trace."""
+        self.family_file.write_text(str(n))
+        os.mkfifo(self.fifo)
+        self.writer = os.open(self.fifo, os.O_RDWR)
+
+    def starts_so_far(self):
+        """How many starts the editor's trace holds now: the count `arm` takes its n-th from."""
+        with open(self.trace_path) as fh:
+            return sum(1 for line in fh if line.startswith(TOOL_START_LINE))
+
+
 def descends_from(pid, ancestor):
     """True when @ancestor is @pid or one of its parents (procinfo.parent_of: /proc or ps)."""
     seen = set()
