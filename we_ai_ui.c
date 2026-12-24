@@ -13569,8 +13569,9 @@ static void ai_review_put_aside(FENSTER *f)
 /**
  * ai_back_say - Say how to take a revert back, right after it.
  *
- * What the user gets: r is not the end of the assistant's work.  The line
- * names the key and stands under the revert's own line; nothing waits for it.
+ * What the user gets: r is not the end of the assistant's work.  Two short rows
+ * stand under the revert's own line, whole in a narrow Messages: the key, and
+ * until when it holds.  Nothing waits for it.
  */
 static void ai_back_say(FENSTER *f)
 {
@@ -13580,8 +13581,9 @@ static void ai_back_say(FENSTER *f)
 
  if (files <= 0 || !label)
   return;
- WPE_FMT_SHOWN(line, "[AI] %s, then r: %s", label, brought ? "reverts them again" : "brings the assistant's texts back");
+ WPE_FMT_SHOWN(line, "[AI] %s, then r: %s", label, brought ? "reverts again" : "brings it back");
  wpe_ai_message(line, f);
+ wpe_ai_message("   until your next task or you quit", f);
 }
 
 /** ai_back_offered - Is there a revert to take back, and nothing at work that could hold other changes? */

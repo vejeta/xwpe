@@ -14,7 +14,7 @@ import pytest
 import gui_owner
 from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
-from test_ai_review_kept import OLD, Ws
+from test_ai_review_kept import ALT_X, OLD, Ws
 from wpe_driver import wait_trace, wait_until
 
 ESC = "\x1b"
@@ -63,7 +63,8 @@ def test_r_again_brings_everything_back_and_once_more_reverts_it(tmp_path, engin
         (ws.dir / "made1.txt").chmod(0o750)
         _answer_and_wait(ws, s, "r", 1)
         assert _files(ws) == {"old.txt": OLD}, _files(ws)
-        assert "Alt-A O, then r" in shown(s), shown(s)
+        assert "Alt-A O, then r: brings it back" in shown(s), shown(s)
+        assert "until your next task or you quit" in shown(s), shown(s)
         _open_the_way_back(ws, s)
         assert "you reverted these" in shown(s) and "r = bring them back" in shown(s), shown(s)
         _answer_and_wait(ws, s, "r", 2)
@@ -118,6 +119,46 @@ def test_esc_at_the_way_back_leaves_things_and_the_offer(tmp_path):
         _open_the_way_back(ws, s)
         _answer_and_wait(ws, s, "r", 2)
         assert _files(ws) == ws.runs, _files(ws)
+
+
+# @scenario SC-ai-revert-back-06
+@pytest.mark.parametrize("engine", ["built-in", "hosted"])
+def test_a_quit_with_a_way_back_open_asks_nothing(tmp_path, engine):
+    """He reverted, and leaves: no question, and the next start speaks of no review."""
+    ws, s = _reviewed(tmp_path, engine)
+    with s:
+        _answer_and_wait(ws, s, "r", 1)
+        in_his_file(s)
+        s.key(ALT_X, delay=0.0)
+        assert s.ended_within(30) == 0, shown(s)
+    assert "endwork ask kinds=" not in gui_owner.trace_text(ws.ui), "the quit asked"
+    with ws.start() as s:
+        s._drain(2.0)
+        assert "review" not in shown(s) and "answer" not in shown(s).splitlines()[-1], shown(s)
+        assert _files(ws) == {"old.txt": OLD}, _files(ws)
+
+
+# @scenario SC-ai-revert-back-07
+def test_the_next_task_ends_the_way_back_without_a_question(tmp_path):
+    """He reverted, and gives a new task: it starts at once.  Its own review is the one Alt-A O opens, and the
+    earlier run's texts are not mixed into it."""
+    ws = Ws(tmp_path, builtin=RUNS + "@@TURN@@TOOL write_file second.txt\nsecond\n@@END@@TURN@@DONE ok")
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        ws.open_it()
+        _answer_and_wait(ws, s, "r", 1)
+        reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
+        ws.ask()
+        assert wait_until(s, lambda: (ws.dir / "second.txt").exists(), 60, what="the next run's write"), ws.trace()[-1500:]
+        assert ws.trace().count(gui_owner.REVIEW_SETTLED) == reviews, "a review came before the task:\n" + shown(s)
+        assert wait_until(s, lambda: ws.trace().count("agent done") == 2, 30, what="its end"), ws.trace()[-800:]
+        if ws.trace().count(gui_owner.REVIEW_SETTLED) == reviews:
+            s.open_question_by_key()
+        ws.opens(count=reviews + 1)
+        s.key("r", delay=0.5)
+        assert wait_until(s, lambda: not (ws.dir / "second.txt").exists(), 30, what="the second revert"), shown(s)
+        assert _files(ws) == {"old.txt": OLD}, _files(ws)
 
 
 # @scenario SC-ai-revert-back-05
