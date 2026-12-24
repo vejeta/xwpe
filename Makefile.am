@@ -2814,6 +2814,7 @@ EXTRA_DIST = \
   tests/wayland/test_end_during_keys.py \
   tests/test_bak_stem.py \
   tests/test_field_resize.py \
+  tests/x11/test_dialog_moved_restores.py \
   tests/x11/test_field_resize.py \
   tests/test_ai_session.c \
   tests/test_fileop.c \
