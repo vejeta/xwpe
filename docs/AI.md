@@ -519,12 +519,14 @@ is kept; type `/resume` as the task to go on with the engine's own session (what
 it had read is read again before it starts, so a fetch it asks for is asked
 about as it was), any other task starts a new one. A command of your own
 (`XWPE_AI_HOST_CMD`) gets no session word: nothing is offered and `/resume` says
-so; another program of the same name gets none either. What the engine says on its
-error stream (its last line, cleaned) is shown in the pane when its session ends:
-"No conversation found ...", "Please run /login". The talk ends only when the engine
-says it does not know that one session (or you clear it); a session of another word
-is not ended by it. Any other failure (no network, a login that ran out, a quota,
-silence) leaves the talk as it was and `/resume` is offered again. Two editors on
+so; another program of the same name gets none either. The engine's error stream is
+not shown or read: a program the engine starts writes there too, and its words are
+never the engine's. A `/resume` the engine cannot go on with is known by how it
+ended: no event at all before its end, with an exit that is not 0. The pane then
+says that the conversation could not be gone on with now (a network that is down
+looks the same), the next task starts a new one, the talk is not offered again by
+itself, and `/resume` tries it once more when you ask. The talk is kept as it was.
+Two editors on
 one folder keep each other's turns, and what a session read stays read for as long
 as it lives, also after the other editor cleared; a clear is a note with its own
 name in the file (no turns, no words), so an editor that had not heard of it cannot

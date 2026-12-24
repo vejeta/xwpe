@@ -103,11 +103,10 @@ Bugs fixed in 1.6.x:
   the next start says the talk is kept, and typing /resume as the task goes on
   with the engine's own session, with what it had read read again first.  A
   command of your own, or another program of the same name, is given no session
-  word.  Clear conversation clears these talks too.  What a hosted engine says on
-  its error stream ("No conversation found", "Please run /login") is now shown
-  instead of thrown away, and a talk ends only when the engine says it does not
-  know that one session: any other failure leaves it, and /resume tries again.
-  Two editors on one folder no longer lose each other's turns, what a live
+  word.  Clear conversation clears these talks too.  A /resume the engine cannot
+  go on with (it ends with no event and an exit that is not 0) is said in the
+  pane, the talk is kept as it was and not offered again by itself, and /resume
+  tries it once more when asked.  Two editors on one folder no longer lose each other's turns, what a live
   session read stays read after a clear, a clear (made once or twice) is not
   undone by an editor that had not heard of it, and it is written to the disk at
   once or the line says it is NOT.  A long record is cut, not left unreadable.

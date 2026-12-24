@@ -196,20 +196,14 @@ int         wpe_host_replaced_folder(wpe_host *h, char *folder, size_t n);
 /* Has the engine said nothing so far and its end not been reported yet?  Then a hang-up or a failed send
    cannot tell yet why it ended: the owner asks again when the end is reported (wpe_host_on_end). */
 int         wpe_host_end_awaited(wpe_host *h);
+/* Did the engine end before it said anything at all, with an exit that is not 0?  That is how a resume it refuses
+   looks, whatever its words (its error stream goes nowhere). */
+int         wpe_host_failed_unheard(const wpe_host *h);
 
 /* Called, from the loop, when the children's owner reports the engine's end.  The hook may end the session
    (and so free @h): nothing of @h is touched after it returns. */
 typedef void (*wpe_host_end_fn)(void *ud);
 void        wpe_host_on_end(wpe_host *h, wpe_host_end_fn fn, void *ud);
-
-/* What the engine said that is no event (its error stream, merged into its output by the children's owner): the last
-   such line, control bytes made blanks and cut short, "" when none; how many bytes it said in all; and whether its
-   first words say that it does not know the session it was asked to go on with ("No conversation found ...").  Only
-   the first few KB are kept, the rest is read and let go. */
-void        wpe_host_drain_said(wpe_host *h);   /* read what an engine never heard from left unread (when the end is not reported yet) */
-const char *wpe_host_said(const wpe_host *h);
-size_t      wpe_host_said_bytes(const wpe_host *h);
-int         wpe_host_said_unknown_session(const wpe_host *h);
 
 /* The session id the CLI reported (for --resume), or "" if none yet. */
 const char *wpe_host_session_id(wpe_host *h);

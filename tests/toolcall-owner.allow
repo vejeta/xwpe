@@ -121,8 +121,6 @@ T2|we_ai_ws.c|ck_clear|ck_priv_objects|1|fixed|no checkpoint is a NUL at 0
 T2|we_ai_ws.c|ck_clear|ck_ref|1|fixed|no checkpoint is a NUL at 0
 T2|we_ai_ws.c|wpe_ai_apply_replay_workspace|ws_replay_root|2|fixed|a workspace that cannot be resolved is a NUL at 0
 T3|we_ai_ws.c|conv_push|tid|1|sized|the arrays were grown to n + 1 just above, the name goes in the new slot
-T2|we_ai_host.c|host_note_said|said_buf|3|checked|a line goes in only when it fits the room left (said_len + k + 2 <= HOST_SAID_MAX), and the end is a NUL
-T2|we_ai_host.c|host_note_said|said_last|2|checked|at most HOST_SAID_LINE_MAX bytes of the line, and the end is a NUL
 T2|we_ai_ws.c|conv_empty|last_seen|1|fixed|no turn seen in the file is a NUL at 0
 T2|we_ai_ws.c|conv_note_last_seen|last_seen|1|fixed|no turn seen in the file is a NUL at 0
 T2|we_ai_ws.c|ws_clear_file|place|1|fixed|a place that cannot be copied is a NUL at 0

@@ -2509,14 +2509,13 @@ read is read again before the engine starts, so a fetch it asks for is asked
 about as it was.  Any other task starts a new session.  A command of your own
 (@env{XWPE_AI_HOST_CMD}) is never given a session word, so nothing is offered
 for it and @kbd{/resume} says so; another program of the same name gets no word
-either, and the pane says which program the talk was with.  What the engine says
-on its error stream (its last line, cleaned of control characters) is shown in the
-pane when its session ends, so @samp{No conversation found @dots{}} and
-@samp{Please run /login} are seen.  The talk ends (marked as ended) only when the
-engine says it does not know that one session, or when you clear it; a session
-of another word is not ended by it.  Any other failure (no network, a login that
-ran out, a quota, silence) leaves the talk as it was, and @kbd{/resume} is offered
-again.  Two editors on one folder keep each other's turns, and what a session
+either, and the pane says which program the talk was with.  The engine's error stream is not shown or read: a program the engine starts
+writes there too, and its words are never the engine's.  A @kbd{/resume} the
+engine cannot go on with is known by how it ended: no event at all before its
+end, with an exit that is not 0.  The pane then says that the conversation could
+not be gone on with now (a network that is down looks the same), the next task
+starts a new one, the talk is not offered again by itself, and @kbd{/resume}
+tries it once more when you ask.  The talk is kept as it was.  Two editors on one folder keep each other's turns, and what a session
 read stays read for as long as it lives, also after the other editor cleared.
 A clear is a note with a name of its own in the file (no turns, no words), so an
 editor that had not heard of it cannot write the old talk back, however often it

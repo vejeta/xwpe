@@ -34,7 +34,6 @@ we_contain_lock.c|lock_measure_twin|1|handshake||the helper reads the one answer
 we_ai.c|ai_capture_read_ready|1|loop|wpe_child_fd_private|a child's output pipe, made private and non-blocking by the children's owner
 we_ai.c|ai_claudecli_pump|1|loop|wpe_child_fd_private|a child's output pipe, as above
 we_ai_host.c|wpe_host_pump|1|loop|wpe_child_fd_private|the agent host's output pipe, as above
-we_ai_host.c|host_drain_said|1|loop|wpe_child_fd_private|the agent host's output pipe, as above: read to the end of what is there once, when the engine ended before the loop read a word of it, to keep what it said
 we_contain_face.c|face_relay|1|loop|wpe_child_fd_private|a lane command's output pipe, as above, copied to the standard output
 we_fdloop.c|wpe_signal_serve|1|loop|wpe_signal_end_nonblocking|the loop's signal pipe (a handler's wake-up byte), made non-blocking and close-on-exec when it is made, read when poll says it is readable and thrown away
 we_testseam.c|hold_take_release|1|loop|wpe_test_hold_open|the test's release fifo, opened non-blocking by wpe_test_hold_open and read once after poll said it is readable; the bytes are thrown away, so one release byte opens one hold

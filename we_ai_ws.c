@@ -4998,6 +4998,8 @@ struct WpeConv {
  char   last_seen[WPE_REC_NAME_MAX]; /* the name of the newest turn this editor saw in the file, "" for none */
  unsigned name_count;        /* makes a name unique among the names this editor makes */
  int    clear_unsaved;       /* the last clear could not be written to the disk: the pane says so */
+ int    declined;            /* a hosted talk: the engine could not go on with its kept session, so it is not offered again by
+                                itself in this editor (not kept in the file: another editor offers it as usual) */
  int    file_seen;           /* this editor read or wrote the file: a file gone later was taken away by another editor */
  int    held;                /* holders that began in it: a chat pane, a run, a plan; one that is held is never let go */
  unsigned long used;         /* when it was last opened: the oldest one at rest is the one let go */
@@ -16192,6 +16194,18 @@ void wpe_conv_set_program(WpeConv *c, const char *path)
  if (!c || !c->engine[0]) return;
  free(c->program);
  c->program = path && *path && strlen(path) < WPE_AI_SESSION_PROGRAM_MAX ? ws_strdup(path) : NULL;
+}
+
+/** wpe_conv_declined - See we_ai.h. */
+int wpe_conv_declined(const WpeConv *c)
+{
+ return c && c->declined;
+}
+
+/** wpe_conv_set_declined - See we_ai.h. */
+void wpe_conv_set_declined(WpeConv *c, int declined)
+{
+ if (c && c->engine[0]) c->declined = declined ? 1 : 0;
 }
 
 /** wpe_conv_ended - See we_ai.h. */

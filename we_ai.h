@@ -1194,6 +1194,10 @@ const char *wpe_conv_engine_session(const WpeConv *c);    /* the engine's own se
 void  wpe_conv_set_engine_session(WpeConv *c, const char *id);   /* only a hosted talk takes one; only an id is kept */
 const char *wpe_conv_program(const WpeConv *c);          /* the real path of the program the talk was with, "" when none */
 void  wpe_conv_set_program(WpeConv *c, const char *path);
+/* 1: the engine could not go on with the kept session (it ended before its first event with an exit that is not 0):
+   the talk is not offered again by itself in this editor; /resume tries it once more. */
+int   wpe_conv_declined(const WpeConv *c);
+void  wpe_conv_set_declined(WpeConv *c, int declined);
 int   wpe_conv_ended(const WpeConv *c);                  /* 1: the engine no longer knows the session, nothing to resume */
 void  wpe_conv_set_ended(WpeConv *c, int ended);
 /* A turn of a hosted talk, cut at a whole letter with a mark when longer than the record holds. */
