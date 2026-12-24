@@ -3605,6 +3605,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_edit_waiting_line.py \
   tests/test_ai_edit_wrapped_lines.py \
   tests/test_ai_endpoint_down.py \
+  tests/test_ai_endpoint_path.py \
   tests/test_ai_fix_build.py \
   tests/test_ai_fix_build_quoting.py \
   tests/test_ai_glob.py \

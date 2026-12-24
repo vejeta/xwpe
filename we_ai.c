@@ -2052,20 +2052,23 @@ void wpe_ai_trace(const char *fmt, ...)
 /* The path prefix carried by the configured endpoint URL (e.g. "/v1",
  * "/openai/v1", "/api/v1"), trailing slash removed; empty for a bare host.
  * Lets the OpenAI-compatible endpoint include the version segment the way Groq
- * (/openai/v1) and OpenRouter (/api/v1) do, instead of assuming /v1 at the root. */
-static void ai_endpoint_prefix(char *out, size_t n)
+ * (/openai/v1) and OpenRouter (/api/v1) do, instead of assuming /v1 at the root.
+ * However long it is, it is whole: with a part of it, or with /v1 in its place, the
+ * request would go to an address the user did not write.
+ * Return: the prefix (free it), or NULL out of memory. */
+static char *ai_endpoint_prefix(void)
 {
- char host[256], path[512];
+ char host[256], *path;
  int port = 0, https = 0;
  size_t len;
- out[0] = '\0';
- if (!e_ai_endpoint || !n) return;
- if (wpe_http_parse_url(e_ai_endpoint, host, sizeof host, &port, &https,
-                        path, sizeof path) != 0)
-  return;
+ if (!e_ai_endpoint ||
+     wpe_http_parse_url(e_ai_endpoint, host, sizeof host, &port, &https, NULL, 0) != 0)
+  return strdup("");
+ path = wpe_http_path_dup(e_ai_endpoint);
+ if (!path) return NULL;
  len = strlen(path);
  while (len && path[len - 1] == '/') path[--len] = '\0';   /* drop trailing '/' */
- if (len) snprintf(out, n, "%s", path);
+ return path;
 }
 
 /* Ollama serves its API at the host ROOT (/api/tags, /api/chat); a URL that
@@ -2090,10 +2093,6 @@ const char *wpe_ai_ollama_endpoint_fixup(const char *url)
 
 /* The key file's name in the configuration folder, without a provider. */
 #define AI_KEY_FILE_BASE "openai-api-key"
-
-/* The most a key line may be: the reader (ai_read_first_line) takes 1023 bytes
-   of a line, so a longer key would be read back cut. */
-#define AI_KEY_LINE_MAX 1024
 
 /**
  * ai_key_leaf - The name of a provider's key file.
@@ -2141,13 +2140,20 @@ static int ai_config_file(const char *leaf, char *out, size_t n)
  */
 int wpe_ai_write_openai_key(const char *provider, const char *key, WpeWriteOutcome *o)
 {
- char leaf[WPE_NAME_SIZE], text[AI_KEY_LINE_MAX];
+ char leaf[WPE_NAME_SIZE], *text;
+ int rc;
  memset(o, 0, sizeof *o);
  o->status = WPE_WRITE_FAILED;
  o->err = EINVAL;
  if (!key || ai_key_leaf(provider, leaf, sizeof leaf) != 0) return -1;
- if (WPE_FMT_WHOLE(text, "%s\n", key) != WPE_FMT_OK) return -1;
- return wpe_write_own_bytes(WPE_OWN_CONFIG, NULL, leaf, text, strlen(text), o);
+ text = wpe_fmt_dup("%s\n", key);
+ if (!text) {
+  o->err = ENOMEM;
+  return -1;
+ }
+ rc = wpe_write_own_bytes(WPE_OWN_CONFIG, NULL, leaf, text, strlen(text), o);
+ free(text);
+ return rc;
 }
 
 /* Read the stored OpenAI key for a provider from its file (NULL/"" => the generic
@@ -2164,24 +2170,26 @@ char *wpe_ai_read_openai_key_file(const char *provider)
 
 /* Build the request path for a backend, honouring the endpoint's path prefix.
  * OpenAI-compatible and Claude take their path relative to that prefix (a bare
- * host defaults to /v1); Ollama's paths are absolute from the host root. */
-static void ai_make_path(int backend, const char *suffix, char *out, size_t n)
+ * host defaults to /v1); Ollama's paths are absolute from the host root.
+ * Return: the path (free it), or NULL out of memory. */
+static char *ai_make_path(int backend, const char *suffix)
 {
- char pfx[512];
- ai_endpoint_prefix(pfx, sizeof pfx);
- if (backend == WPE_AI_OPENAI || backend == WPE_AI_CLAUDE)
-  snprintf(out, n, "%s%s", pfx[0] ? pfx : "/v1", suffix);
- else
-  snprintf(out, n, "%s%s", pfx, suffix);          /* ollama: prefix normally "" */
+ char *pfx = ai_endpoint_prefix(), *path;
+ const char *base = pfx;
+ if (!pfx) return NULL;
+ if (!pfx[0] && (backend == WPE_AI_OPENAI || backend == WPE_AI_CLAUDE)) base = "/v1";
+ path = wpe_fmt_dup("%s%s", base, suffix);
+ free(pfx);
+ return path;
 }
 
-/* The chat/completion request path for a backend (into out). */
-static void ai_chat_path(int backend, char *out, size_t n)
+/* The chat/completion request path for a backend, as ai_make_path gives it. */
+static char *ai_chat_path(int backend)
 {
  switch (backend) {
-  case WPE_AI_OPENAI: ai_make_path(backend, "/chat/completions", out, n); break;
-  case WPE_AI_CLAUDE: ai_make_path(backend, "/messages", out, n);         break;
-  default:            ai_make_path(backend, "/api/chat", out, n);         break;
+  case WPE_AI_OPENAI: return ai_make_path(backend, "/chat/completions");
+  case WPE_AI_CLAUDE: return ai_make_path(backend, "/messages");
+  default:            return ai_make_path(backend, "/api/chat");
  }
 }
 
@@ -3511,11 +3519,18 @@ int wpe_ai_list_models_now(int backend, char **names, int max)
 struct wpe_ai_listing {
  wpe_http_get   *get;
  int             backend;
- char            path[600];
+ char           *path;
  int             nh;
  wpe_ai_models_fn done;
  void           *ud;
 };
+
+/** ai_listing_free - Let go of a listing and the path it asked. */
+static void ai_listing_free(struct wpe_ai_listing *l)
+{
+ free(l->path);
+ free(l);
+}
 
 /**
  * ai_listed_name_copy - Keep a model name a server listed, if it is a name.
@@ -3652,7 +3667,7 @@ static void ai_listing_got(const wpe_http_got *got, void *ud)
  for (i = 0; i < n; i++)
   free(names[i]);
  free(names);
- free(l);
+ ai_listing_free(l);
 }
 
 wpe_ai_listing *wpe_ai_list_models_start(int backend, wpe_ai_models_fn done, void *ud,
@@ -3666,10 +3681,8 @@ wpe_ai_listing *wpe_ai_list_models_start(int backend, wpe_ai_models_fn done, voi
  l->backend = backend;
  l->done = done;
  l->ud = ud;
- if (backend == WPE_AI_OPENAI)
-  ai_make_path(backend, "/models", l->path, sizeof l->path);
- else
-  ai_make_path(backend, "/api/tags", l->path, sizeof l->path);
+ l->path = ai_make_path(backend, backend == WPE_AI_OPENAI ? "/models" : "/api/tags");
+ if (!l->path) { if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory"); free(l); return NULL; }
  l->nh = ai_headers(backend, hdrs, AI_LIST_HEADERS_MAX);
  hdrs[l->nh] = NULL;
  if (errbuf && errsz) errbuf[0] = '\0';
@@ -3679,7 +3692,7 @@ wpe_ai_listing *wpe_ai_list_models_start(int backend, wpe_ai_models_fn done, voi
  for (i = 0; i < l->nh; i++) free(hdrs[i]);
  if (!l->get) {
   ai_listing_trace(l->path, -1, 0, l->nh, errbuf, NULL);
-  free(l);
+  ai_listing_free(l);
   return NULL;
  }
  return l;
@@ -3689,7 +3702,7 @@ void wpe_ai_list_models_cancel(wpe_ai_listing *l)
 {
  if (!l) return;
  wpe_http_get_cancel(l->get);
- free(l);
+ ai_listing_free(l);
 }
 
 /* ===================== the model's own facts ============================== */
@@ -3975,14 +3988,17 @@ static void ai_version_got(const wpe_http_got *got, void *ud)
  */
 static void ai_version_ask(void)
 {
- char *hdrs[AI_LIST_HEADERS_MAX + 1], err[AI_LISTING_WHY_MAX], path[600];
- int i, nh = ai_headers(e_ai_backend, hdrs, AI_LIST_HEADERS_MAX);
+ char *hdrs[AI_LIST_HEADERS_MAX + 1], err[AI_LISTING_WHY_MAX];
+ char *path = ai_make_path(e_ai_backend, "/api/version");
+ int i, nh;
+ if (!path) return;
+ nh = ai_headers(e_ai_backend, hdrs, AI_LIST_HEADERS_MAX);
  hdrs[nh] = NULL;
  err[0] = '\0';
- ai_make_path(e_ai_backend, "/api/version", path, sizeof path);
  wpe_http_get_start(e_ai_endpoint, path, (const char *const *)hdrs,
                     AI_PROFILE_DEADLINE_MS, 0, ai_version_got, NULL, err, sizeof err);
  for (i = 0; i < nh; i++) free(hdrs[i]);
+ free(path);
 }
 
 /**
@@ -4106,7 +4122,7 @@ wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, int wait_ms, wpe
 {
  struct wpe_ai_profile_get *p;
  const char *model = named ? named : "";
- char *body, err[AI_LISTING_WHY_MAX], path[600];
+ char *body, *path, err[AI_LISTING_WHY_MAX];
  struct json_object *b;
  int nh;
  const struct ai_profile_entry *known = ai_profile_find(model);
@@ -4121,8 +4137,9 @@ wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, int wait_ms, wpe
   done(0, "", ud);                        /* nothing to ask the server */
   return NULL;
  }
- p = calloc(1, sizeof *p);
- if (!p) { done(0, "out of memory", ud); return NULL; }
+ path = ai_make_path(e_ai_backend, e_ai_backend == WPE_AI_OPENAI ? "/models" : "/api/show");
+ p = path ? calloc(1, sizeof *p) : NULL;
+ if (!p) { free(path); done(0, "out of memory", ud); return NULL; }
  p->done = done;
  p->ud = ud;
  p->model = ai_strdup(model);
@@ -4136,15 +4153,14 @@ wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, int wait_ms, wpe
  p->hdrs[nh] = NULL;
  err[0] = '\0';
  if (p->openai) {
-  ai_make_path(e_ai_backend, "/models", path, sizeof path);
   p->get = wpe_http_request_start("GET", p->endpoint, path, NULL, (const char *const *)p->hdrs,
                                   wait_ms, 0, ai_profile_got, p, err, sizeof err);
  } else {
-  ai_make_path(e_ai_backend, "/api/show", path, sizeof path);
   p->get = wpe_http_request_start("POST", p->endpoint, path, body,
                                   (const char *const *)p->hdrs, wait_ms, 0,
                                   ai_profile_got, p, err, sizeof err);
  }
+ free(path);
  free(body);
  if (!p->get) {
   ai_profile_pin_unknown(p->endpoint, model, p->openai ? AI_PROFILE_SERVER : AI_PROFILE_OLLAMA);
@@ -4166,7 +4182,7 @@ void wpe_ai_profile_cancel(wpe_ai_profile_get *p)
 
 /**
  * ai_ps_path - The path of the server's list of loaded models.
- * @out: the path; @n: its size.
+ * Return: the path (free it), or NULL out of memory.
  *
  * Ollama answers it with the models in memory and how much of each sits on
  * the GPU.  Where the model sits after a turn (wpe_ai_placement_check) and
@@ -4174,9 +4190,9 @@ void wpe_ai_profile_cancel(wpe_ai_profile_get *p)
  * same question, so the path, which follows an endpoint that ends in /v1,
  * is made here once.
  */
-static void ai_ps_path(char *out, size_t n)
+static char *ai_ps_path(void)
 {
- ai_make_path(e_ai_backend, "/api/ps", out, n);
+ return ai_make_path(e_ai_backend, "/api/ps");
 }
 
 /* The model whose placement was already read, so the server is asked once. */
@@ -4225,21 +4241,23 @@ void wpe_ai_placement_check(wpe_ai_placement_fn done, void *ud)
 {
  const char *model = e_ai_model ? e_ai_model : "";
  struct ai_placement_ask *a;
- char *hdrs[AI_LIST_HEADERS_MAX + 1], err[AI_LISTING_WHY_MAX], path[600];
+ char *hdrs[AI_LIST_HEADERS_MAX + 1], err[AI_LISTING_WHY_MAX], *path;
  int i, nh;
  if (e_ai_backend != WPE_AI_OLLAMA || !*model ||
      (g_placement_model && !strcmp(g_placement_model, model)))
   return;
- a = calloc(1, sizeof *a);
- if (!a)
+ path = ai_ps_path();
+ a = path ? calloc(1, sizeof *a) : NULL;
+ if (!a) {
+  free(path);
   return;
+ }
  a->done = done;
  a->ud = ud;
  a->model = ai_strdup(model);
  nh = ai_headers(e_ai_backend, hdrs, AI_LIST_HEADERS_MAX);
  hdrs[nh] = NULL;
  err[0] = '\0';
- ai_ps_path(path, sizeof path);
  if (wpe_http_get_start(e_ai_endpoint, path, (const char *const *)hdrs,
                         AI_PROFILE_DEADLINE_MS, 0, ai_placement_got, a,
                         err, sizeof err)) {
@@ -4250,6 +4268,7 @@ void wpe_ai_placement_check(wpe_ai_placement_fn done, void *ud)
   free(a);
  }
  for (i = 0; i < nh; i++) free(hdrs[i]);
+ free(path);
 }
 
 /* ----- what the server is doing during a long wait ----------------------- */
@@ -5379,11 +5398,8 @@ static void ai_stream_note_request(struct wpe_ai_stream *st, const wpe_ai_req *r
  st->model = ai_strdup(model);
  st->req_bytes = ai_req_bytes(req);
  st->endpoint = ai_strdup(e_ai_endpoint ? e_ai_endpoint : "");
- if (st->backend == WPE_AI_OLLAMA) {
-  char path[600];
-  ai_ps_path(path, sizeof path);
-  st->ps_path = ai_strdup(path);
- }
+ if (st->backend == WPE_AI_OLLAMA)
+  st->ps_path = ai_ps_path();
 }
 
 int wpe_ai_live_can_probe(const wpe_ai_stream *st)
@@ -5799,14 +5815,16 @@ static int ai_stream_first_byte_came(const struct wpe_ai_stream *st)
 static int ai_stream_open_http(struct wpe_ai_stream *st, const wpe_ai_req *req,
                                char *errbuf, size_t errsz)
 {
- char path[600];
  int rc;
  if (ai_key_refusal(st->backend, errbuf, errsz))
   return -1;
+ st->req_path = ai_chat_path(st->backend);
+ if (!st->req_path) {
+  if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory");
+  return -1;
+ }
  st->req_nh = ai_headers(st->backend, st->req_hdrs, AI_STREAM_MAX_HEADERS);
  st->req_body = ai_build_body(st->backend, req);
- ai_chat_path(st->backend, path, sizeof path);
- st->req_path = ai_strdup(path);
  ai_stream_arm_deadline(st);
  st->reach_by = wpe_http_now_ms() + WPE_AI_REACH_DEADLINE_MS;
  wpe_http_stream_init(&st->hs);

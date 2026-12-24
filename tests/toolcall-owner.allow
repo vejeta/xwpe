@@ -22,7 +22,6 @@
 T3|we_ai_box.c|box_row_close|buf|1|sized|ends the row its caller made at the text's length and the box's width
 T3|we_ai.c|ai_add_workspace_header|hdrs|1|checked|a pointer to a header made whole goes in the list only while there is room (n < max)
 T3|we_ai.c|ai_bytes_no_nul|p|1|sized|changes bytes in place, never past the length given
-T3|we_ai.c|ai_endpoint_prefix|out|1|fixed|no prefix is a NUL at 0
 T3|we_ai.c|ai_headers|hdrs|4|checked|pointers to headers made whole, each only while there is room (n < max), and the list's end
 T2|we_ai.c|ai_listing_got|why|1|fixed|no reason yet is a NUL at 0
 T2|we_ai.c|ai_stream_advance_open|why|1|fixed|no reason yet is a NUL at 0

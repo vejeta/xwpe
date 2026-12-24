@@ -755,6 +755,20 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-options-long-key-typed",
+   "requirement": "A new key of some thousand bytes pasted in the field is written to its file whole",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options_contracts.py::test_a_long_key_pasted_in_the_field_is_kept_whole",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-endpoint-long-path",
+   "requirement": "The path of the endpoint is asked whole, however long, and never /v1 in its place",
+   "layer": "ncurses",
+   "test": "tests/test_ai_endpoint_path.py::test_the_path_of_the_endpoint_is_asked_whole",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-options-long-values",
    "requirement": "Ok keeps a long key, address and host list as they were",
    "layer": "ncurses",

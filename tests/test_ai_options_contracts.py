@@ -388,6 +388,23 @@ def test_ok_keeps_a_long_key_address_and_list_whole(tmp_path):
     assert xwperc_value(saved, "AIEgressHosts") == hosts, "Ok cut the list of hosts"
 
 
+# @scenario SC-ai-options-long-key-typed
+def test_a_long_key_pasted_in_the_field_is_kept_whole(tmp_path):
+    """A new key of some thousand bytes: Ok writes it to its file.  Over 1022 bytes it was not kept."""
+    home = str(tmp_path / "home")
+    secret = "sk-" + "".join("k%04d" % i for i in range(600))
+    write_xwperc(home, ["AIBackend : 1", "AIEndpoint : http://127.0.0.1:1/v1", "AIPolicy : ask"])
+    with session(tmp_path, home) as s:
+        open_dialog(s)
+        s.key(alt("k"), delay=0.5)
+        s.key("\033[200~" + secret + "\033[201~", delay=0.8)
+        press_ok(s)
+    path = key_file_path(home)
+    assert os.path.exists(path), "Ok did not write the key file"
+    with open(path) as fh:
+        assert fh.read() == secret + "\n"
+
+
 # @scenario SC-ai-options-33
 # @scenario SC-ai-runtime-11
 def test_key_file_written_with_mode_0600(tmp_path):
