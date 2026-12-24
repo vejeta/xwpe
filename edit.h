@@ -675,6 +675,7 @@ void e_bottom_bar_repaint(ECNT *cn);
 void e_row_bar_take(FENSTER *f);
 void e_row_bar_after_box(ECNT *cn);
 int e_give_debug_bar(FENSTER *f);
+int e_give_pane_bar(FENSTER *f);
 int e_debug_bar_wanted(ECNT *cn);
 void e_free_find(FIND *fd);
 

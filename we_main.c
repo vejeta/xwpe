@@ -1063,6 +1063,26 @@ void e_row_bar_after_box(ECNT *cn)
 }
 
 /**
+ * e_give_pane_bar - Give Messages, Watches or the Stack window the bar for
+ * what the program does now.
+ * @f: the window.
+ *
+ * Asked for each one open when the program starts or stops, and for one that
+ * opens meanwhile: Messages opened for a program that asks says at once that
+ * what he types goes to it.
+ * Return: 1 when @f is one of the three.
+ */
+int e_give_pane_bar(FENSTER *f)
+{
+ int messages = e_is_messages_window(f);
+
+ if (!messages && !e_is_debug_pane(f))
+  return(0);
+ e_use_run_bar(f, e_debug_program_runs(f->ed), messages ? mblst_bar : dblst_bar);
+ return(1);
+}
+
+/**
  * e_pick_editor_bars - Choose every editor window's bottom bar, without
  * drawing the bottom row.
  * @cn: the editor.
@@ -1080,16 +1100,8 @@ void e_pick_editor_bars(ECNT *cn)
  {
   FENSTER *f = cn->f[i];
 
-  if (e_is_messages_window(f))
-  {
-   e_use_run_bar(f, e_debug_program_runs(cn), mblst_bar);
+  if (e_give_pane_bar(f))
    continue;
-  }
-  if (e_is_debug_pane(f))
-  {
-   e_use_run_bar(f, e_debug_program_runs(cn), dblst_bar);
-   continue;
-  }
   if (!e_is_editor_bar(f->blst))
    continue;                            /* not an editor-file bar -- leave it   */
   if (!debugging || !e_give_debug_bar(f))

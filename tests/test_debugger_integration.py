@@ -2245,9 +2245,10 @@ def test_pdb_keys_reach_the_editor_while_the_program_runs(tmp_path):
             "no Stack window should open:\n%s" % _screen(w)
 
 
-# The editor gives an adapter's program no input, so nothing typed can reach
-# it: the status row offers only Quit.
+# The editor gives a Rust or Scala adapter's program no input, so nothing typed
+# can reach it: the status row offers only Quit.
 QUIT_ONLY_LINE = "The program is running: Debug > Quit ends the session"
+TAKES_INPUT_LINE = "The program is running: type its input in Messages"
 TYPED_WHILE_RUNNING = "QZQ"
 
 
@@ -3304,8 +3305,10 @@ def test_continue_to_a_breakpoint_far_away_is_marked_under_every_adapter(
 def test_keys_reach_the_editor_while_the_program_runs_under_every_adapter(
         tmp_path, adapter):
     """While the program sleeps, Ctrl-G K is refused on the status row with
-    the line that offers only Debug > Quit, no Stack window opens, and the
-    letters the user types go into the file."""
+    the line that says where its input is typed, or offers only Debug > Quit
+    where it takes none; no Stack window opens, and the letters the user
+    types in his file go into the file."""
+    refused = TAKES_INPUT_LINE if adapter == "dlv" else QUIT_ONLY_LINE
     run = DapRun(tmp_path, adapter, how="stay")
     try:
         with run.session as w:
@@ -3313,10 +3316,10 @@ def test_keys_reach_the_editor_while_the_program_runs_under_every_adapter(
             w.key(CTRL_G, "r", delay=0.5)
             w._drain(RUNNING_SETTLE_S)
             w.key(CTRL_G, "k", delay=0.8)
-            assert _wait_for(w, lambda: QUIT_ONLY_LINE in _screen(w),
+            assert _wait_for(w, lambda: refused in _screen(w),
                              STEP_TIMEOUT_S), \
-                "Ctrl-G K should be refused with the Quit-only line:\n%s" \
-                % _screen(w)
+                "Ctrl-G K should be refused with %r:\n%s" \
+                % (refused, _screen(w))
             # with the refusal: we_debug.c e_d_refuse_while_running
             assert " Stack " not in _screen(w), \
                 "no Stack window should open:\n%s" % _screen(w)

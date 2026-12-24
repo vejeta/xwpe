@@ -530,11 +530,29 @@ static void e_d_keys_append_unsaid(char *line, size_t n);   /* (below) */
 #define E_D_WATCH_REFUSED_FMT "watches are not available with %s"
 static int  e_d_a68g_cur_line = 0;   /* source line a68g is currently stopped on */
 
+static int  e_d_dap_output_fd(void);            /* (below) */
+
+/**
+ * e_d_program_terminal - The editor's side of the terminal the debugged
+ * program reads from: the editor's own, or the one the adapter was started
+ * on (dlv's program shares dlv's).
+ *
+ * What the user types to the program goes there, whatever debugs it.
+ * Return: the descriptor, or -1 when the program has no terminal.
+ */
+static int e_d_program_terminal(void)
+{
+ if (e_deb_type == DEB_DAP)
+  return(e_d_dap_output_fd());
+ return(e_d_pty_master);
+}
+
 int e_d_pty_verase(void)
 {
+ int fd = e_d_program_terminal();
  struct termios t;
 
- if (e_d_pty_master >= 0 && tcgetattr(e_d_pty_master, &t) == 0)
+ if (fd >= 0 && tcgetattr(fd, &t) == 0)
   return t.c_cc[VERASE];
  return 0x7F;
 }
@@ -797,7 +815,7 @@ static void e_d_dialogue_typed(int key)
  */
 int e_d_line_goes_on(void)
 {
- return(e_d_pty_master >= 0 && e_d_dialogue.line > 0);
+ return(e_d_program_terminal() >= 0 && e_d_dialogue.line > 0);
 }
 
 /**
@@ -815,9 +833,10 @@ int e_d_line_goes_on(void)
 int e_d_pty_type(int key)
 {
  unsigned char buf[E_PTY_KEY_BYTES_MAX];
+ int fd = e_d_program_terminal();
  int len, r;
 
- if (e_d_pty_master < 0)
+ if (fd < 0)
   return(-1);
  e_d_dialogue.put_there = 0;    /* he answers the program: he is in Messages of his own */
  e_d_dialogue_typed(key);
@@ -830,7 +849,7 @@ int e_d_pty_type(int key)
   len = e_pty_key_bytes(key, buf);
  if (len <= 0)
   return(0);
- r = wpe_fd_write(e_d_pty_master, buf, (size_t)len, E_D_PROGRAM_WHAT,
+ r = wpe_fd_write(fd, buf, (size_t)len, E_D_PROGRAM_WHAT,
                   E_D_INPUT_ENDS);
  if (r == WPE_FD_WRITE_SENT || r == WPE_FD_WRITE_QUEUED)
   return(0);
@@ -1851,9 +1870,6 @@ typedef struct
  /* The program's own output arrived on output_fd().  NULL for a backend
     whose output is the editor's pty (gdb, jdb, sdb, dbx, xdb). */
  void (*on_output)(int fd, void *data);
- /* Nonzero when the editor has no way to give the running program the
-    text the user types, although it has an output descriptor. */
- int no_input;
  /* For a debugger interrupted to take breakpoint changes (gdb, pdb, a68g):
     is the stop just read the one an interrupt made?  @taken: the
     interrupt's stop was seen already and the backend is leaving its own
@@ -2362,7 +2378,6 @@ static const E_D_RUN_OPS e_d_gdb_run_ops =
  e_d_gdb_run_to_line,
  NULL,
  NULL,
- 0,
  e_d_gdb_interrupt_stop,
  NULL,
  e_d_gdb_settle_later,
@@ -2439,8 +2454,8 @@ static int e_d_run_going(void)
  * so a line typed while it runs is its input, and so has pdb's
  * (e_d_pu_hand_cmd).  a68g's program shares a68g's stdin and has none: there
  * the letters belong in the file being edited.
- * A debug adapter's program has a terminal of the adapter's, which the
- * editor does not write to: its letters belong in the file as well.
+ * dlv's program reads from dlv's terminal, which is the editor's to write
+ * to.  The other adapters' programs have none, like a68g's.
  * Return: 1 while a run is going and the program has its own terminal.
  */
 int e_d_run_takes_typed_text(void)
@@ -2448,8 +2463,6 @@ int e_d_run_takes_typed_text(void)
  if (e_d_pdb_interacts())
   return(1);
  if (!e_d_run_going() && !e_d_ga_sync_runs())
-  return(0);
- if (e_d_run.ops->no_input)
   return(0);
  return(e_d_run.ops->output_fd() >= 0);
 }
@@ -3522,7 +3535,7 @@ static void e_d_run_mark_going(const E_D_RUN_OPS *ops)
  e_d_async_pending = 1;
  if (!was_going)
   e_refresh_editor_bars(WpeEditor);   /* the bar names Pause while it runs */
- if (!was_going && !ops->no_input && out >= 0)    /* the program has a terminal of its own */
+ if (!was_going && out >= 0)   /* the program has a terminal of its own */
   wpe_ui_trace(E_D_RUN_KEYS_TRACE);
  if (!was_going)
   e_d_dialogue_goes_on();
@@ -12196,6 +12209,7 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
  const char *entry_func = e_d_dap_entry_func(lang, program, entry, sizeof entry);
 
  e_d_dap_plan_cancelled = 0;
+ e_d_dialogue.line = 0;               /* no line to the program of this session has begun */
  wpe_startplan_last_refusal_clear();
  e_dap_set_planner(e_d_dap_plan);
  if (lang->stdio)
@@ -13436,9 +13450,9 @@ static void e_d_dap_stopped(FENSTER *f)
 }
 
 /* A debug adapter: its messages on one descriptor, the program's output on
-   the same or on a pty of the adapter's own, a stop told by a message.
-   Typed text goes nowhere yet, so the running line offers only Quit.  The
-   adapter takes breakpoint changes while the program runs. */
+   the same or on a pty of the adapter's own (dlv's, which is the program's
+   terminal), a stop told by a message.  The adapter takes breakpoint
+   changes while the program runs. */
 static const E_D_RUN_OPS e_d_dap_ops =
 {
  "debug adapter",
@@ -13451,8 +13465,7 @@ static const E_D_RUN_OPS e_d_dap_ops =
  e_d_brk_sync_at_stop,
  NULL,
  e_d_dap_begin,
- e_d_dap_on_program_output,
- 1
+ e_d_dap_on_program_output
 };
 
 /**
@@ -17954,7 +17967,6 @@ static const E_D_RUN_OPS e_d_jdb_ops =
  e_d_ga_run_to_cursor,
  e_d_jdb_begin,
  NULL,
- 0,
  NULL,
  NULL,
  e_d_jdb_settle_later,
@@ -18654,7 +18666,6 @@ static const E_D_RUN_OPS e_d_pdb_ops =
  NULL,
  e_d_pdb_begin,
  NULL,
- 0,
  e_d_pdb_interrupt_stop,
  NULL,
  e_d_pdb_settle_later,
@@ -19328,7 +19339,6 @@ static const E_D_RUN_OPS e_d_a68g_ops =
  NULL,
  e_d_a68g_begin,
  NULL,
- 0,
  e_d_a68g_interrupt_stop,
  e_d_a68g_sync_stop,
  e_d_a68g_settle,
@@ -33980,7 +33990,6 @@ static const E_D_RUN_OPS e_d_gdbmi_ops =
  e_d_gdb_run_to_line,
  e_d_gm_begin,
  NULL,
- 0,
  e_d_gdbmi_interrupt_stop,
  NULL,
  e_d_gdbmi_settle,

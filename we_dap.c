@@ -401,7 +401,7 @@ void e_dap_drain_output(e_dap_session *s)
   return;
  if (n < 0 && (errno == EINTR || errno == EAGAIN))
   return;
- close(s->pty_master);                /* slave gone (EIO/EOF) */
+ wpe_fd_close(s->pty_master);         /* slave gone (EIO/EOF), and with it keys typed and not read */
  s->pty_master = -1;
 }
 
@@ -2837,8 +2837,7 @@ static int dap_spawn(e_dap_session *s, char *const argv[], int port,
  av[argc] = addr;
  av[argc + 1] = NULL;
  dap_adapter_io(&io);
- io.io = WPE_CHILD_IO_PTY;
- io.pty_raw = 1;
+ io.io = WPE_CHILD_IO_PTY;            /* as a terminal is: it echoes and ends lines, for the program */
  rc = dap_adapter_start(s, av, cwd, &io);
  free(av);
  if (rc != 0)
@@ -4159,8 +4158,7 @@ static void dap_close_fds(e_dap_session *s)
   wpe_fd_close(s->in_fd);
  if (s->out_fd >= 0)
   close(s->out_fd);
- if (s->pty_master >= 0)
-  close(s->pty_master);
+ wpe_fd_close(s->pty_master);
  s->listen_fd = s->sock = s->in_fd = s->out_fd = s->pty_master = DAP_NO_FD;
 }
 

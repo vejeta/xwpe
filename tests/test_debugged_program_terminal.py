@@ -18,6 +18,7 @@ from wpe_driver import WpeSession, wait_until
 
 CTRL_G = "\x07"
 CTRL_D = "\x04"
+CTRL_W = "\x17"
 ALT_F5 = "\033[15;3~"
 ALT_1 = "\0331"
 F8 = "\033[19~"
@@ -41,8 +42,21 @@ C = {
     "draws": '#include <stdio.h>\nint main(void)\n{\n  printf("\\033[2J\\033[3;10HDRAWN\\n");\n  return 0;\n}\n',
     "ttys": '#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n  printf("TTY %d %d %d\\n", isatty(0), isatty(1), isatty(2));\n  return 0;\n}\n',
 }
-DEBUGGERS = {"pdb": ("p.py", PY, ("python3",)), "gdb": ("p.c", C, ("gcc", "gdb"))}
+GO = {
+    "asks": 'package main\n\nimport "fmt"\n\nfunc main() {\n\tvar n string\n\tfmt.Print("name? ")\n\tfmt.Scanln(&n)\n\tfmt.Println("got", n)\n}\n',
+    "ticks": 'package main\n\nimport (\n\t"fmt"\n\t"os"\n\t"time"\n)\n\nfunc main() {\n\tfor n := 0; n < 3; n++ {\n\t\tfmt.Println("tick", n)\n' + program_gate.MARKER + '\n\t}\n\t_, _ = os.Args, time.Now\n}\n',
+    "draws": 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Print("\\033[2J\\033[3;10HDRAWN\\n")\n}\n',
+    "ttys": 'package main\n\nimport (\n\t"fmt"\n\t"os"\n)\n\nfunc tty(f *os.File) int {\n\ts, _ := f.Stat()\n\tif s.Mode()&os.ModeCharDevice != 0 {\n\t\treturn 1\n\t}\n\treturn 0\n}\n\nfunc main() {\n\tfmt.Println("TTY", tty(os.Stdin), tty(os.Stdout), tty(os.Stderr))\n}\n',
+}
+DEBUGGERS = {"pdb": ("p.py", PY, ("python3",)), "gdb": ("p.c", C, ("gcc", "gdb")), "dlv": ("main.go", GO, ("dlv", "go"))}
+GATE_LANG = {"pdb": "py", "gdb": "c", "dlv": "go"}
 EACH = pytest.mark.parametrize("name", list(DEBUGGERS))
+
+
+def _session(tmp_path, source, filename):
+    if filename.endswith(".go"):
+        (tmp_path / "go.mod").write_text("module asks\n\ngo 1.21\n")
+    return WpeSession(str(tmp_path), source, filename=filename, wait=2.0)
 
 
 def _text(w):
@@ -67,15 +81,25 @@ def _ticks(w):
 def _run(tmp_path, name, case):
     filename, programs, tools = DEBUGGERS[name]
     require(*tools)
-    return WpeSession(str(tmp_path), programs[case], filename=filename, wait=2.0)
+    return _session(tmp_path, programs[case], filename)
 
 
 def _go(w, words):
-    """Run to @words: past the stop at the start of main that gdb makes, and pdb does not."""
+    """Run to @words: past the stop at the start of main that gdb and dlv make, and pdb does not.  Under an adapter
+    Messages may be closed, and no window opens while the program runs: Ctrl-G P opens it."""
     w.key(CTRL_G, "r", delay=0.5)
     assert wait_until(w, lambda: w.mark_line() is not None or words in _messages(w), START_S, what="the start"), _text(w)
     if words not in _messages(w):
         w.key(CTRL_G, "r", delay=0.5)
+    _asks(w, words)
+
+
+def _asks(w, words):
+    """Wait for @words of the running program in Messages, which he opens when no window shows them."""
+    assert wait_until(w, lambda: words in _messages(w) or (IN_HIS_FILE in _bottom(w) and not _messages(w)), START_S,
+                      what="the program to run"), _text(w)
+    if not _messages(w):
+        w.key(CTRL_G, "p", delay=0.5)
     assert _sees(w, words), "%r never shows:\n%s" % (words, _text(w))
 
 
@@ -133,8 +157,8 @@ def test_a_loops_text_shows_while_it_runs(tmp_path, name):
     filename, programs, tools = DEBUGGERS[name]
     require(*tools)
     gate = program_gate.ProgramGate(tmp_path)
-    source = gate.fill(programs["ticks"], "py" if name == "pdb" else "c")
-    with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
+    source = gate.fill(programs["ticks"], GATE_LANG[name])
+    with _session(tmp_path, source, filename) as w:
         _go(w, "tick 0")
         assert _ticks(w) == [0] and "Program exited" not in _text(w), _text(w)
         gate.open(1)
@@ -164,13 +188,14 @@ ENDS = {
     "pdb": ("p.py", "import sys\nprint('ready')\nprint('read', len(sys.stdin.read()))\n", ("python3",)),
     "gdb": ("p.c", '#include <stdio.h>\nint main(void)\n{\n  int n = 0;\n  puts("ready");\n  while (getchar() != EOF) n++;\n  printf("read %d\\n", n);\n  return 0;\n}\n', ("gcc", "gdb")),
     "jdb": ("P.java", 'public class P {\n  public static void main(String[] a) throws Exception {\n    int n = 0;\n    System.out.println("ready");\n    while (System.in.read() >= 0) n++;\n    System.out.println("read " + n);\n  }\n}\n', ("jdb", "javac")),
+    "dlv": ("main.go", 'package main\n\nimport (\n\t"fmt"\n\t"io"\n\t"os"\n)\n\nfunc main() {\n\tfmt.Println("ready")\n\tb, _ := io.ReadAll(os.Stdin)\n\tfmt.Println("read", len(b))\n}\n', ("dlv", "go")),
 }
 
 
 def _reads_to_its_end(tmp_path, name):
     filename, source, tools = ENDS[name]
     require(*tools)
-    return WpeSession(str(tmp_path), source, filename=filename, wait=2.0)
+    return _session(tmp_path, source, filename)
 
 
 # @scenario SC-debug-174
@@ -214,6 +239,7 @@ def test_ctrl_d_elsewhere_does_not_end_the_programs_input(tmp_path, where):
 SECRETS = {
     "pdb": ("p.py", "import getpass\nword = getpass.getpass('secret? ')\nprint('got', word)\n", ("python3",)),
     "gdb": ("p.c", '#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n  char *word = getpass("secret? ");\n  printf("got %s\\n", word);\n  return 0;\n}\n', ("gcc", "gdb")),
+    "dlv": ("main.go", 'package main\n\nimport (\n\t"fmt"\n\t"os"\n\t"os/exec"\n)\n\nfunc main() {\n\tvar word string\n\thide := exec.Command("stty", "-echo")\n\thide.Stdin = os.Stdin\n\tif hide.Run() == nil {\n\t\tfmt.Print("secret? ")\n\t}\n\tfmt.Scanln(&word)\n\tfmt.Println("got", word)\n}\n', ("dlv", "go")),
 }
 IN_HIS_FILE = "Runs: its input in Messages"
 IN_MESSAGES = "You type to the program"
@@ -234,7 +260,7 @@ def _top_window(w):
 def test_what_he_types_in_his_file_is_never_the_programs(tmp_path, name):
     filename, source, tools = SECRETS[name]
     require(*tools)
-    with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
+    with _session(tmp_path, source, filename) as w:
         _go(w, "secret?")
         w.key(ALT_1, delay=0.4)
         assert wait_until(w, lambda: IN_HIS_FILE in _bottom(w), SHOW_S, what="where its input goes"), _text(w)
@@ -248,9 +274,24 @@ def test_what_he_types_in_his_file_is_never_the_programs(tmp_path, name):
         assert _sees(w, "got bob"), "the program got something else:\n" + _text(w)
 
 
+# @scenario SC-debug-176
+def test_messages_opened_while_the_program_asks_says_who_gets_the_keys(tmp_path):
+    with _script(tmp_path, PY["asks"]) as w:
+        _go(w, "name?")
+        w.key(CTRL_G, "p", delay=0.4)
+        w.key(CTRL_W, delay=0.4)
+        assert not _messages(w), "Messages is still open:\n" + _text(w)
+        w.key(CTRL_G, "p", delay=0.4)
+        assert _sees(w, "name?"), _text(w)
+        assert wait_until(w, lambda: IN_MESSAGES in _bottom(w), QUIET_S, what="that he types to it"), _text(w)
+        w.key("bob\r", delay=0.3)
+        assert _sees(w, "got bob"), _text(w)
+
+
 DIALOGUES = {
     "pdb": ("p.py", "x = 0\na = input('first? ')\ny = 1\nb = input('second? ')\nz = 2\nprint('got', a, b)\n", 3, ("python3",)),
     "gdb": ("p.c", '#include <stdio.h>\nint main(void)\n{\n  char a[9], b[9];\n  printf("first? "); fflush(stdout); scanf("%8s", a);\n  a[8] = 0;\n  printf("second? "); fflush(stdout); scanf("%8s", b);\n  b[8] = 0;\n  printf("got %s %s\\n", a, b);\n  return 0;\n}\n', 6, ("gcc", "gdb")),
+    "dlv": ("main.go", 'package main\n\nimport "fmt"\n\nfunc main() {\n\tvar a, b string\n\tfmt.Print("first? "); fmt.Scanln(&a)\n\tn := len(a)\n\tfmt.Print("second? "); fmt.Scanln(&b)\n\tn += len(b)\n\tfmt.Println("got", a, b, n)\n}\n', 8, ("dlv", "go")),
 }
 
 
@@ -261,7 +302,7 @@ def _stopped_after_the_first_question(w, name):
         w.key("\033OB", delay=0.05)
     w.key(CTRL_G, "b", delay=0.4)
     w.key(CTRL_G, "r", delay=0.5)
-    assert _sees(w, "first?", START_S), _text(w)
+    _asks(w, "first?")
     w.key(CTRL_G, "p", delay=0.4)
     w.key("one\r", delay=0.3)
     assert wait_until(w, lambda: w.mark_line() == line, SHOW_S, what="the stop"), _text(w)
@@ -274,7 +315,7 @@ def _stopped_after_the_first_question(w, name):
 def test_a_dialogue_in_messages_goes_on_after_a_stop(tmp_path, name):
     filename, source, _, tools = DIALOGUES[name]
     require(*tools)
-    with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
+    with _session(tmp_path, source, filename) as w:
         line = _stopped_after_the_first_question(w, name)
         w.key(F8, delay=0.2)                        # over in no time: he stays in the source
         assert wait_until(w, lambda: w.mark_line() == line + 1, SHOW_S, what="the step"), _text(w)
@@ -342,7 +383,7 @@ def test_a_stop_does_not_take_him_from_the_middle_of_a_line(tmp_path):
 def test_running_on_from_his_file_leaves_him_in_it(tmp_path, name):
     filename, source, line, tools = DIALOGUES[name]
     require(*tools)
-    with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
+    with _session(tmp_path, source, filename) as w:
         w.key(CTRL_G, "b", delay=0.4) if name == "pdb" else None
         w.key(CTRL_G, "r", delay=0.5)
         assert wait_until(w, lambda: w.mark_line() is not None or "first?" in _messages(w), START_S, what="the start"), _text(w)
@@ -350,7 +391,7 @@ def test_running_on_from_his_file_leaves_him_in_it(tmp_path, name):
             w.key(ALT_1, delay=0.3)
         else:
             w.key(CTRL_G, "r", delay=0.3)
-        assert _sees(w, "first?"), _text(w)
+        assert wait_until(w, lambda: IN_HIS_FILE in _bottom(w), SHOW_S, what="the program to run"), _text(w)
         assert not wait_until(w, lambda: _top_window(w) == "Messages", QUIET_S, what="Messages on top"), _text(w)
 
 
@@ -359,15 +400,15 @@ def test_running_on_from_his_file_leaves_him_in_it(tmp_path, name):
 def test_a_line_added_while_the_program_runs_moves_the_mark_with_the_text(tmp_path, name):
     filename, source, line, tools = DIALOGUES[name]
     require(*tools)
-    with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
+    with _session(tmp_path, source, filename) as w:
         for _ in range(line - 1):
             w.key("\033OB", delay=0.05)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=0.5)
-        assert _sees(w, "first?", START_S), _text(w)
+        _asks(w, "first?")
         w.key(ALT_1, delay=0.4)
         w.key("\033[1;5H", delay=0.2)
-        w.key("\r", delay=0.4)                      # one line more above the breakpoint
+        w.key("\r", delay=0.4)                     # one line more above the breakpoint
         w.key(CTRL_G, "p", delay=0.4)
         w.key("one\r", delay=0.3)
         assert wait_until(w, lambda: w.mark_line() == line + 1, SHOW_S, what="the mark on the moved line"), \
