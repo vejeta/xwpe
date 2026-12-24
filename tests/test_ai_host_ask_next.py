@@ -12,6 +12,7 @@ Needs a build with --enable-ai-agent-host; skips otherwise.
 """
 import pytest
 from build_config import requires
+from host_tools import needs
 from gui_owner import box_settled
 from wpe_driver import WpeSession, wait_box_keys, wait_until
 from test_ai_agent_write import _agent_env, _trace_of, _ask, _wait_trace, WAIT_S
@@ -131,6 +132,7 @@ EACH_NOT_SHOWN_TRACE = "changeset hook each box not shown"
 
 
 # @scenario SC-ai-agent-51
+@needs("fact:namespaces")      # the hooks' changes are made in the private copy, which a system with no namespaces cannot make
 def test_n6_the_file_by_file_question_stops_at_a_box_that_was_not_drawn(tmp_path):
     """N6: the second file's box cannot be drawn: the questions stop there, with their reason, and
     the third file is not asked.  Mutation: the loop goes on after the box that was not drawn."""
