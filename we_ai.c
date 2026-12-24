@@ -3051,7 +3051,73 @@ struct wpe_ai_fetch {
  size_t           maxbytes;
  wpe_ai_page_fn   done;
  void            *ud;
+ char            *url;       /* the address that was asked for: a relative Location is resolved against it */
 };
+
+/** ai_web_status_moved - Is this status one that says the page is somewhere else? (301, 302, 303, 307, 308) */
+static int ai_web_status_moved(int status)
+{
+ return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+}
+
+/**
+ * ai_web_resolve - The address a Location names, whole, against the address that was asked for.
+ * @base: the address fetched; @loc: the Location header.
+ *
+ * What the user gets: the model is told an address it can ask for as it stands, also when the page
+ * answered "../new?x=1" or "/new".
+ * Return: the address in memory of its own (free it), or NULL when memory ran out.
+ */
+static char *ai_web_resolve(const char *base, const char *loc)
+{
+ const char *auth = strstr(base, "://");
+ const char *root, *end, *dir_end;
+ char *joined, *out;
+ size_t i, o = 0;
+
+ if (strstr(loc, "://") && strstr(loc, "://") < loc + strcspn(loc, "/?#") + 3)
+  return wpe_fmt_dup("%s", loc);
+ if (!auth)
+  return wpe_fmt_dup("%s", loc);
+ auth += 3;
+ root = auth + strcspn(auth, "/?#");               /* where the path starts, or the base's end */
+ if (loc[0] == '/' && loc[1] == '/')
+  return wpe_fmt_dup("%.*s%s", (int)(auth - base - 2), base, loc);
+ if (loc[0] == '/')
+  return wpe_fmt_dup("%.*s%s", (int)(root - base), base, loc);
+ end = base + strcspn(base, "?#");
+ dir_end = end;
+ while (dir_end > root && dir_end[-1] != '/')
+  dir_end--;
+ if (dir_end == root)
+  joined = wpe_fmt_dup("%.*s/%s", (int)(root - base), base, loc);
+ else
+  joined = wpe_fmt_dup("%.*s%s", (int)(dir_end - base), base, loc);
+ if (!joined)
+  return NULL;
+ out = malloc(strlen(joined) + 1);                  /* "./" and "../" folded away, as a browser does */
+ if (!out) {
+  free(joined);
+  return NULL;
+ }
+ root = joined + (root - base);                    /* the same place in the joined text: its head is the base's */
+ for (i = 0; joined[i]; ) {
+  if (i >= (size_t)(root - joined) && !strncmp(joined + i, "/./", 3)) {
+   i += 2;
+  } else if (i >= (size_t)(root - joined) && !strncmp(joined + i, "/../", 4)) {
+   while (o > (size_t)(root - joined) && out[o - 1] != '/')
+    o--;
+   if (o > (size_t)(root - joined))
+    o--;
+   i += 3;
+  } else {
+   out[o++] = joined[i++];
+  }
+ }
+ out[o] = '\0';
+ free(joined);
+ return out;
+}
 
 /**
  * ai_web_page_text - The page as the model reads it.
@@ -3061,19 +3127,25 @@ struct wpe_ai_fetch {
  * react to it rather than seeing a bare failure.
  * Return: malloc'd text, or NULL out of memory.
  */
-static char *ai_web_page_text(const wpe_http_got *got, size_t maxbytes)
+static char *ai_web_page_text(const wpe_http_got *got, size_t maxbytes, const char *base)
 {
  size_t n = got->body_len;
- char *out;
+ char *out, *moved;
  if (maxbytes && n > maxbytes) n = maxbytes;
  if (got->status >= AI_HTTP_STATUS_ERROR_MIN) {
   out = malloc(n + AI_WEB_STATUS_ROOM);
   if (out) snprintf(out, n + AI_WEB_STATUS_ROOM, "(HTTP %d)\n%.*s", got->status, (int)n, got->body);
   return out;
  }
- if (got->status >= AI_HTTP_STATUS_REDIRECT_MIN && got->status < AI_HTTP_STATUS_ERROR_MIN && got->location[0])
-  return wpe_fmt_dup("(HTTP %d: the page moved to %s; the editor does not follow it, so ask for that address)\n%.*s",
-                     got->status, got->location, (int)n, got->body);
+ if (ai_web_status_moved(got->status)) {
+  moved = got->location[0] ? ai_web_resolve(base, got->location) : NULL;
+  out = moved ? wpe_fmt_dup("(HTTP %d: the page moved to %s; the editor does not follow it, so ask for that address)\n%.*s",
+                            got->status, moved, (int)n, got->body)
+              : wpe_fmt_dup("(HTTP %d: the page moved, but it gave no address to ask for)\n%.*s",
+                            got->status, (int)n, got->body);
+  free(moved);
+  return out;
+ }
  out = malloc(n + 1);
  if (out) { memcpy(out, got->body, n); out[n] = '\0'; }
  return out;
@@ -3092,11 +3164,12 @@ static void ai_web_fetched(const wpe_http_got *got, void *ud)
  char *page = NULL;
  const char *why = got->why;
  if (got->how == WPE_HTTP_GOT_DONE)
-  page = ai_web_page_text(got, f->maxbytes);
+  page = ai_web_page_text(got, f->maxbytes, f->url);
  else if (got->how == WPE_HTTP_GOT_TIMED_OUT)
   why = "timed out";
  f->get = NULL;
  f->done(page, why, f->ud);
+ free(f->url);
  free(f);
 }
 
@@ -3121,14 +3194,21 @@ wpe_ai_fetch *wpe_ai_web_fetch_start(const char *url, size_t maxbytes,
  }
  f = calloc(1, sizeof *f);
  path = wpe_http_path_dup(url);
- if (!f || !path) { free(f); free(path); if (errbuf) snprintf(errbuf, errsz, "out of memory"); return NULL; }
+ if (f) f->url = wpe_fmt_dup("%s", url);
+ if (!f || !path || !f->url) {
+  if (f) free(f->url);
+  free(f);
+  free(path);
+  if (errbuf) snprintf(errbuf, errsz, "out of memory");
+  return NULL;
+ }
  f->maxbytes = maxbytes;
  f->done = done;
  f->ud = ud;
  f->get = wpe_http_get_start(url, path, NULL, WPE_AI_WEB_DEADLINE_MS, maxbytes,
                              ai_web_fetched, f, errbuf, errsz);
  free(path);
- if (!f->get) { free(f); return NULL; }
+ if (!f->get) { free(f->url); free(f); return NULL; }
  return f;
 }
 
@@ -3136,6 +3216,7 @@ void wpe_ai_web_fetch_cancel(wpe_ai_fetch *f)
 {
  if (!f) return;
  wpe_http_get_cancel(f->get);
+ free(f->url);
  free(f);
 }
 

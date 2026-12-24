@@ -1858,12 +1858,14 @@ Bugs fixed in 1.6.x:
   waits and is drawn when the box closes, so it no longer paints over the box
   you are reading.
 * A page that begins with a screenful of blanks, tabs or no-break spaces now
-  gives the assistant its words: runs of blanks are folded to one, and of line
-  breaks to two, before the page is cut to the room the assistant has for it,
-  not after.
+  gives the assistant its words: a run of white space longer than any
+  indentation (64) or of line breaks (4) is cut before the page is cut to the
+  room the assistant has for it, not after; the layout of source code, a
+  recipe's tab and a preformatted block are kept.
 * A page that has moved no longer reads "nothing matched" to the assistant:
-  it is told the status and the address the page points to, which the editor
-  does not follow by itself.
+  it is told the status and the address the page points to (a relative one
+  made whole against the page), which the editor does not follow by itself;
+  a move with no address says so, and a 304 is not a move.
 * A page address with a blank or a control byte in it is refused before it is
   sent, and the pane and the model read which byte it is; it is not listed
   under the sources of the answer, where its text could pass for the editor's.

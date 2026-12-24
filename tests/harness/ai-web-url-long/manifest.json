@@ -9,6 +9,9 @@
   {"id": "SC-ai-web-url-long-07", "requirement": "An address that was not fetched is not listed under the sources", "layer": "ncurses", "test": "tests/test_ai_web_url_long.py::test_w7_an_address_that_was_not_fetched_is_not_a_source", "status": "new"},
   {"id": "SC-ai-web-url-long-08", "requirement": "A page that moved tells the model the status and where it moved to", "layer": "ncurses", "test": "tests/test_ai_web_url_long.py::test_w8_a_page_that_moved_tells_the_model_where_to", "status": "new"},
   {"id": "SC-ai-web-url-long-09", "requirement": "A page that begins with a screenful of blanks still gives its words", "layer": "ncurses", "test": "tests/test_ai_web_url_long.py::test_w9_a_page_that_begins_with_a_screenful_of_blanks_still_gives_its_words", "status": "new"},
+  {"id": "SC-ai-web-url-long-10", "requirement": "The indentation of a source file and a recipe's tab reach the model, as text and in a pre block", "layer": "ncurses", "test": "tests/test_ai_web_url_long.py::test_w10_the_layout_of_source_text_is_kept", "status": "new"},
+  {"id": "SC-ai-web-url-long-11", "requirement": "A relative Location is resolved against the page's address", "layer": "ncurses", "test": "tests/test_ai_web_url_long.py::test_w11_a_relative_location_is_resolved_against_the_page", "status": "new"},
+  {"id": "SC-ai-web-url-long-12", "requirement": "A move without an address says so, and a 304 is not a move", "layer": "ncurses", "test": "tests/test_ai_web_url_long.py::test_w12_a_move_without_an_address_says_so_and_a_304_is_not_a_move", "status": "new"},
   {"id": "SC-ai-web-url-long-05", "requirement": "The sources line of a chat answer names a long search whole", "layer": "ncurses", "test": "tests/test_ai_web_url_long.py::test_w5_the_sources_line_of_a_chat_answer_names_a_long_search_whole", "status": "new"}
  ]
 }

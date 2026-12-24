@@ -386,6 +386,18 @@ def test_a_step_reported_twice_ticks_nothing_more(tmp_path):
 
 
 # @scenario SC-ai-agent-69
+def test_two_steps_with_one_text_are_ticked_one_after_the_other(tmp_path):
+    """"run the tests" twice in a plan of three: the report of that text ticks the first pending step of it."""
+    plan = "TOOL plan\n- run the tests\n- mend the code\n- run the tests\n@@END"
+    reply = "@@TURN@@".join([plan, "TOOL step_done run the tests", "TOOL step_done 2", "TOOL step_done run the tests",
+                            "DONE laid out"])
+    messages, pane, txt, _scr, alive = _run_plan(tmp_path, reply, [LAID_OUT], cols=460, rows=30)
+    assert alive, "the editor died on the report"
+    ticks = [tick for tick, _text in _last_checklist(messages)[1]]
+    assert ticks == ["x", "x", "x"], _evidence(messages, pane, txt)
+
+
+# @scenario SC-ai-agent-69
 def test_a_step_is_ticked_by_its_number(tmp_path):
     ticks, evidence = _ticks_after(tmp_path, "2")
     assert ticks == [" ", "x"], evidence

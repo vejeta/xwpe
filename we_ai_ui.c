@@ -20202,8 +20202,11 @@ static int ai_plan_find_step(const char *arg, int first_pending, int *named)
  if (number > 0 && number <= g_ai_plan_n)
   return g_ai_plan_done[number - 1] ? -1 : number - 1;       /* a step reported twice ticks nothing more */
  for (i = 0; arg && *arg && i < g_ai_plan_n; i++)
+  if (!g_ai_plan_done[i] && ai_plan_step_is(i, arg))
+   return i;                                    /* a pending step with this whole text, the first of them */
+ for (i = 0; arg && *arg && i < g_ai_plan_n; i++)
   if (ai_plan_step_is(i, arg))
-   return g_ai_plan_done[i] ? -1 : i;
+   return -1;                                   /* only done steps have it: it was reported already */
  for (i = 0; arg && *arg && i < g_ai_plan_n; i++) {
   if (!ai_plan_step_names(i, arg))
    continue;
@@ -21340,36 +21343,45 @@ static int ai_apply_search_replace(const char *old, const char *body,
 #define AI_HTML_TAG_LETTER_1 1
 #define AI_HTML_TAG_LETTER_3 3
 
-/* The most line breaks in a row a page's text keeps: a paragraph break, not a screenful of them. */
-#define AI_HTML_BREAKS_MAX 2
+/* The most white space in a row, and the most line breaks in a row, a page's text keeps.  They are longer than
+   any indentation of source code or of a recipe, so a file read as text keeps its layout; only a run no
+   indentation reaches is cut. */
+#define AI_HTML_WHITE_RUN_MAX 64
+#define AI_HTML_BREAK_RUN_MAX 4
 
 /**
- * ai_html_put_char - Add one character of a page's text, folding the blanks as it goes.
+ * ai_html_is_white - Is this byte white space of a page's text?
+ */
+static int ai_html_is_white(char c)
+{
+ return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v' || c == '\n';
+}
+
+/**
+ * ai_html_put_char - Add one character of a page's text, cutting a run of white space no indentation reaches.
  * @out: the text so far; @o: its length, advanced; @c: the byte.
  *
- * What the model gets: a run of blanks, tabs and no-break blanks is one blank and a run of line breaks is at
- * most two, folded here, before the text is cut to its room, so a page that begins with 12 KB of white space
- * still gives the model its words instead of the room.
+ * What the model gets: white space runs longer than AI_HTML_WHITE_RUN_MAX, and line breaks longer than
+ * AI_HTML_BREAK_RUN_MAX, are cut here, before the text is cut to its room, so a page that begins with 12 KB of
+ * white space still gives the model its words, while the indentation of a source file or a recipe, or of a
+ * preformatted block, is kept as it is.
  */
 static void ai_html_put_char(char *out, size_t *o, char c)
 {
- size_t breaks = 0;
+ size_t run = 0;
 
- if (c == '\n') {
-  while (*o && out[*o - 1] == ' ')
-   (*o)--;
-  while (breaks < *o && out[*o - 1 - breaks] == '\n')
-   breaks++;
-  if (breaks >= AI_HTML_BREAKS_MAX)
+ if (ai_html_is_white(c)) {
+  while (run < AI_HTML_WHITE_RUN_MAX && run < *o && ai_html_is_white(out[*o - 1 - run]))
+   run++;
+  if (run >= AI_HTML_WHITE_RUN_MAX)
    return;
-  out[(*o)++] = c;
-  return;
  }
- if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v') {
-  if (*o == 0 || out[*o - 1] == ' ' || out[*o - 1] == '\n')
+ if (c == '\n') {
+  run = 0;
+  while (run < AI_HTML_BREAK_RUN_MAX && run < *o && out[*o - 1 - run] == '\n')
+   run++;
+  if (run >= AI_HTML_BREAK_RUN_MAX)
    return;
-  out[(*o)++] = ' ';
-  return;
  }
  out[(*o)++] = c;
 }

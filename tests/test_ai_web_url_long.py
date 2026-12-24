@@ -112,16 +112,17 @@ def test_w3_an_address_over_the_limit_is_not_sent_and_the_answer_says_both_numbe
     assert sentence in pane, pane[-800:]
 
 
-def _moved_server(target):
-    """A loopback server whose every page is a 302 to @target with no body."""
+def _moved_server(target, status=302):
+    """A loopback server whose every page answers @status to @target (no Location when @target is None)."""
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
 
         def do_GET(self):
-            self.send_response(302)
-            self.send_header("Location", target)
+            self.send_response(status)
+            if target is not None:
+                self.send_header("Location", target)
             self.send_header("Content-Length", "0")
             self.end_headers()
 
@@ -149,8 +150,8 @@ def _model_reads(tmp_path, srv, page):
         model.stop()
 
 
-def _page_server(body):
-    """A loopback server whose every page is @body."""
+def _page_server(body, ctype="text/html; charset=utf-8"):
+    """A loopback server whose every page is @body, of the type @ctype."""
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -158,7 +159,7 @@ def _page_server(body):
 
         def do_GET(self):
             self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -179,6 +180,59 @@ def test_w9_a_page_that_begins_with_a_screenful_of_blanks_still_gives_its_words(
     finally:
         _stop(srv)
     assert "WORDS_AFTER_THE_BLANKS" in told, told[-400:]
+
+
+PYTHON_FILE = "def f(x):\n    if x:\n        return 1\n    return 2\n"
+MAKE_FILE = "all:\n\tcc -o prog prog.c\n"
+
+
+# @scenario SC-ai-web-url-long-10
+@pytest.mark.parametrize("ctype,body", [
+    ("text/plain", PYTHON_FILE), ("text/plain", MAKE_FILE),
+    ("text/html", "<html><body><pre>" + PYTHON_FILE + "</pre></body></html>"),
+    ("text/html", "<html><body><pre>" + MAKE_FILE + "</pre></body></html>")])
+def test_w10_the_layout_of_source_text_is_kept(tmp_path, ctype, body):
+    """The indentation of a source file or a recipe's tab reaches the model: only a run no indentation reaches
+    is cut."""
+    srv = _page_server(body.encode(), ctype)
+    try:
+        told = _model_reads(tmp_path, srv, "http://127.0.0.1:%d/src" % srv.server_address[1])
+    finally:
+        _stop(srv)
+    text = PYTHON_FILE if "def f" in body else MAKE_FILE
+    assert json.dumps(text)[1:-1] in told, told[-500:]
+
+
+# @scenario SC-ai-web-url-long-11
+@pytest.mark.parametrize("location,base_path,want", [
+    ("../new?x=1", "/a/b/old", "/a/new?x=1"),
+    ("/root?y=2", "/a/b/old", "/root?y=2"),
+    ("here", "/a/b/old", "/a/b/here"),
+    ("./up/../there", "/a/b/old", "/a/b/there")])
+def test_w11_a_relative_location_is_resolved_against_the_page(tmp_path, location, base_path, want):
+    srv = _moved_server(location)
+    try:
+        port = srv.server_address[1]
+        told = _model_reads(tmp_path, srv, "http://127.0.0.1:%d%s" % (port, base_path))
+    finally:
+        _stop(srv)
+    assert "moved to http://127.0.0.1:%d%s;" % (port, want) in told, told[-500:]
+
+
+# @scenario SC-ai-web-url-long-12
+@pytest.mark.parametrize("status,location,says,absent", [
+    (302, None, "the page moved, but it gave no address", "moved to"),
+    (301, "", "the page moved, but it gave no address", "moved to"),
+    (304, "http://127.0.0.1:1/x", None, "the page moved")])
+def test_w12_a_move_without_an_address_says_so_and_a_304_is_not_a_move(tmp_path, status, location, says, absent):
+    srv = _moved_server(location, status)
+    try:
+        told = _model_reads(tmp_path, srv, "http://127.0.0.1:%d/p" % srv.server_address[1])
+    finally:
+        _stop(srv)
+    if says:
+        assert says in told, told[-500:]
+    assert absent not in told, told[-500:]
 
 
 # @scenario SC-ai-web-url-long-08
