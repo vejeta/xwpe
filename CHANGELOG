@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* One Esc during a commit stops the commit.  The check of who you commit as, the
+  check of git's settings, the message, the stage, the hooks and the apply are
+  steps of the one thing you started with c, but an Esc stopped only the step
+  that was waiting when it came, and the commit then went on to the hooks and
+  was made.  Now no commit is made, the pane says "commit stopped, nothing was
+  committed" and the review stands with c still there.  Once git has moved the
+  branch Esc comes too late, as before.  Rows: tests/test_ai_commit_family_esc.py.
 * A long symbol in the language server's list (workspace symbols, outline,
   completion) is cut by the cells it takes, on a whole letter, with "..." at
   its end.  A symbol of wide letters was cut inside a letter and the box was

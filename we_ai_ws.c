@@ -4890,6 +4890,11 @@ static const WpeAiWaitWords ws_words_git_version = {
 static const WpeAiWaitWords ws_words_finish = {
  "the commit", " Committing ", "finishing the commit", WS_WAIT_KEYS, "changeset finish", "finish-wait"
 };
+/* The commit as one thing he started with c: the check of git's settings, the identity, the stage, the hooks and
+   the apply are its steps, and one Esc stops them all.  This level speaks to no box (the step's own box does). */
+static const WpeAiWaitWords ws_words_commit = {
+ "the commit", " Committing ", "committing", WS_WAIT_KEYS, "changeset commit family", "commit-family-wait"
+};
 static const WpeAiWaitWords ws_words_write_facts = {
  "git's settings", " Checking ", "checking what git reads and runs", WS_WAIT_KEYS, "write facts", "write-facts-wait"
 };
@@ -13170,11 +13175,36 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  * review open, with its keys, instead of ending it as if every change had been kept.  The words
  * typed are kept for the next `c`.
  */
+static int ws_review_commit_asked(FENSTER *f, ws_change *c, int n);
 static int ws_review_commit(FENSTER *f, ws_change *c, int n)
+{
+ WpeAiWaitScope family;
+ int again;
+
+ /* The commit is one thing he started with c: asking git who he is, the message, the check of git's settings,
+    the stage, the hooks and the apply are its steps, and one Esc stops them all (the step's own box speaks). */
+ wpe_ai_wait_scope_enter(&family, &ws_words_commit, WPE_AI_WAIT_SILENT);
+ again = ws_review_commit_asked(f, c, n);
+ wpe_ai_wait_scope_leave(&family);
+ return again;
+}
+
+/**
+ * ws_review_commit_asked - The steps of the commit, inside its family.
+ * @f/@c/@n: as ws_review_commit.
+ * Return: as ws_review_commit.
+ */
+static int ws_review_commit_asked(FENSTER *f, ws_change *c, int n)
 {
  char *whose = wpe_ai_git_identity_of_project(f), line[WPE_AI_REFUSAL_LINE_MAX];
  int confirmed;
 
+ if (wpe_ai_wait_scope_stopped_by_key()) {         /* Esc in the question of who he is: no commit is begun */
+  free(whose);
+  wpe_ai_message("[AI] commit stopped, nothing was committed", f);
+  wpe_ai_trace("changeset not committed");
+  return WS_REVIEW_AGAIN;
+ }
  if (whose && WPE_FMT_SHOWN(line, "   %s", whose) != WPE_FMT_FAILED) {
   wpe_ai_message("[AI] it commits as (from this project):", f);      /* a line of Messages is one row: the person has one of its own */
   wpe_ai_message(line, f);

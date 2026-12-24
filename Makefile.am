@@ -3489,6 +3489,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_capabilities_prompt.py \
   tests/test_ai_asked_not_judging.py \
   tests/test_ai_capture_keys.py \
+  tests/test_ai_commit_family_esc.py \
   tests/test_ai_chat_opens_first.py \
   tests/test_ai_typed_through.py \
   tests/test_run_end_keyboard.py \
