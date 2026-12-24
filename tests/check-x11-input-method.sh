@@ -237,7 +237,8 @@ SAFE_TOKENS=" ExposureMask StructureNotifyMask KeyPressMask KeyReleaseMask Butto
 # listed, and a stale line, are offences.  The class says how the reader
 # treats a focus event:
 #   focus-owner   it hands focus events to e_x_im_focus_event (the call is in
-#                 its body, or in that of e_x_focus_changed, which it calls);
+#                 its body, or in that of e_x_focus_changed, which it calls
+#                 and which has no return before its end);
 #   no-focus      it cannot match one: each token is a mask or event type of
 #                 SAFE_TOKENS used in its body, or a named predicate that is
 #                 defined, used in its body and holds no FocusIn or FocusOut;
@@ -270,7 +271,9 @@ judge_readers() {
         if (rel[r] == "follows" && !takes) print r ": says it follows KeyRelease but takes none"
         if (rel[r] == "follows" && !((r, "e_x_note_key_release") in uses)) print r ": takes KeyRelease and does not call e_x_note_key_release"
         if (cls[r] == "focus-owner") {
-          if (!(r in fcall) && !(((r, "e_x_focus_changed") in uses) && ("e_x_focus_changed" in fcall))) print r ": a focus-owner reader does not hand focus events to e_x_im_focus_event"
+          through = ((r, "e_x_focus_changed") in uses) && ("e_x_focus_changed" in fcall) &&
+                    !(("e_x_focus_changed", "return") in uses)
+          if (!(r in fcall) && !through) print r ": a focus-owner reader does not hand focus events to e_x_im_focus_event"
         } else if (cls[r] == "no-focus") {
           if (r in fword) print r ": a no-focus reader names a focus event or a mask that selects them"
           nt = split(toks[r], t, ",")
@@ -445,6 +448,8 @@ readers_canary hand-over-through "$THROUGH_FN
 static void e_x_focus_changed(const XFocusChangeEvent *ev) { e_x_im_focus_event(ev); }" 'own|focus-owner|e_x_im_focus_event' none || blind=1
 readers_canary through-and-lost "$THROUGH_FN
 static void e_x_focus_changed(const XFocusChangeEvent *ev) { came(ev); }" 'own|focus-owner|e_x_im_focus_event' 'does not hand focus events' || blind=1
+readers_canary through-and-left-early "$THROUGH_FN
+static void e_x_focus_changed(const XFocusChangeEvent *ev) { if (ev->type == FocusOut) return; e_x_im_focus_event(ev); }" 'own|focus-owner|e_x_im_focus_event' 'does not hand focus events' || blind=1
 readers_canary unsafe-mask 'void mask(void) { XCheckMaskEvent(d, FocusChangeMask, &e); }' 'mask|no-focus|FocusChangeMask' 'neither a safe mask or type' || blind=1
 readers_canary mask-adds-focus 'void mask(void) { XCheckMaskEvent(d, ExposureMask | FocusChangeMask, &e); }' 'mask|no-focus|ExposureMask' 'names a focus event or a mask' || blind=1
 readers_canary mask-adds-all 'void mask(void) { XCheckMaskEvent(d, ExposureMask | AllEventsMask, &e); }' 'mask|no-focus|ExposureMask' 'names a focus event or a mask' || blind=1
