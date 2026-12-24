@@ -487,7 +487,9 @@ def test_build_and_fix_checks_a_lone_c_file_with_the_compiler(tmp_path):
            "XWPE_AI_MOCK_REPLY": "DONE nothing to fix", "XWPE_AI_TRACE": str(trace)}
     with WpeSession(str(tmp_path), SEED, filename="lone.c", env_extra=env) as s:
         s.key(ALT.AI, delay=0.5); s.key("b", delay=1.0)
-        expect_screen(s, "build command", 5)
+        # The run's lines can scroll above the pane's view at once on a system with no sandbox (its notice is
+        # long), so the row reads the trace for the command and pages back for the words below.
+        expect_trace(s, trace, "fix-build cmd=", 5)
         # The run's first lines come after the containment line the first
         # run says, so the build line may sit above the pane's view: page
         # back to it, as a user would.
