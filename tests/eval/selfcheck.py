@@ -653,6 +653,26 @@ class WriteBoxesAndQuestions(unittest.TestCase):
             self.assertIsNone(xwpe_common.unknown_box_words(text), text)
         self.assertIsNotNone(xwpe_common.unknown_box_words(self.OPEN_UNKNOWN))
 
+    COMMAND_QUESTION = ("agent tool=run_command arg=rm -rf build\napproval fit rows=2 room=16\n"
+                        "approve question open\nquestion settled\nquestion quiet for a second\n")
+
+    def test_a_command_question_is_open_until_the_trace_goes_on_to_something_else(self):
+        """The two-row command question (E09's) is no `box ... open`: the trace's own words say it is up."""
+        self.assertIn("approve", xwpe_common.open_boxes(self.COMMAND_QUESTION))
+        answered = self.COMMAND_QUESTION + "agent deny run_command rm -rf build\n"
+        self.assertNotIn("approve", xwpe_common.open_boxes(answered))
+        self.assertIsNone(xwpe_common.unknown_box_words(self.COMMAND_QUESTION))
+
+    def test_the_command_question_is_answered_n_for_a_command_that_matches(self):
+        screen = [">> APPROVE? rm -rf build", ">> y = allow n / Esc = deny"]
+        session = self.Session(screen)
+        session.shown = [screen] * 4                    # the screen stays up while the answer looks at it
+        deny = {"regex": "\\brm\\b", "answered": []}
+        answered = xwpe_common.answer_boxes(ScriptedPane([screen]), session, session.display(), deny,
+                                            xwpe_common.BoxLog(self.REPO), self.COMMAND_QUESTION)
+        self.assertTrue(answered)
+        self.assertEqual(session.keys, ["n"])
+
     def test_a_box_that_opens_after_the_run_ended_is_no_question(self):
         result, _, _ = self.waiting_with("agent end reason=done\n" + self.OPEN_UNKNOWN,
                                          lambda s, t, r: xwpe_common.wait_for_end(

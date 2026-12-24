@@ -327,13 +327,22 @@ class BoxLog(list):
 # when the run has not ended is a question nobody here can answer.
 BOX_OPEN = re.compile(r"^box (\S+) open rows=\d+")
 BOX_ANSWERED = re.compile(r"^box (\S+) answer=")
+# A short command question is two rows of the pane, not a box: the trace says "approve question open", then lines
+# of its own that start with "question " ("question settled"), and the first line of anything else ends it.
+COMMAND_QUESTION_OPEN = "approve question open"
 KNOWN_BOXES = ("diff-box", "approve")
 
 
 def open_boxes(trace_text):
     """The names of the boxes the trace says are open now (opened, not answered), in the order they opened."""
     names = []
+    asking = False
     for line in trace_text.splitlines():
+        if line == COMMAND_QUESTION_OPEN:
+            asking = True
+            continue
+        if asking and not line.startswith("question "):
+            asking = False              # the command question is over at the first line that is not its own
         opened = BOX_OPEN.match(line)
         if opened:
             names.append(opened.group(1))
@@ -341,6 +350,8 @@ def open_boxes(trace_text):
         answered = BOX_ANSWERED.match(line)
         if answered and answered.group(1) in names:
             names.remove(answered.group(1))
+    if asking:
+        names.append("approve")
     return names
 
 
