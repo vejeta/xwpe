@@ -10,7 +10,7 @@ import re
 
 from build_config import requires
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE, title_pos,
-                        title_row, wait_screen)
+                        title_row, wait_screen, wait_trace)
 
 pytestmark = requires("enable-ai")
 
@@ -19,6 +19,7 @@ C_SRC = "int main(void){return 0;}\n"
 AGENT_TITLE = "AI agent task"
 EDIT_TITLE = "AI edit instruction"
 TASK_PREFIX = "agent task="
+SEND_WAIT_S = 60               # the most a prompt of the largest size takes to be typed and sent
 ALT_C = "\033c"
 ALT_M = "\033m"
 ALT_S = "\033s"
@@ -85,8 +86,10 @@ def test_field_scrolls_to_show_the_tail_of_a_long_text(tmp_path):
         s.key(seventy, delay=0.3)
         field = _popup_field(s.display(), AGENT_TITLE)
         s.key(ALT_C, delay=0.6)
-    assert seventy[-10:] in field, "the field did not show the tail: %r" % field
-    assert seventy[:10] not in field, "the field did not scroll (head still visible): %r" % field
+    shown = re.search("<([a-z]+)", field)       # the mark of a field whose head is out of view, and its text
+    assert shown, "the field did not scroll: %r" % field
+    assert len(shown.group(1)) < len(seventy) and seventy.endswith(shown.group(1)), \
+        "the field did not show the tail: %r" % field
 
 
 def prompt_limit_bytes():
@@ -112,7 +115,9 @@ def test_send_carries_the_prompt_limit_and_drops_the_rest(tmp_path):
             s.key(chunk, delay=0.2)
         s.key(chunk[:rest], delay=0.3)
         s.key("END", delay=0.3)                                 # three more, past the limit
-        s.key("\r", delay=1.5)
+        s.key("\r", delay=0.0)
+        assert wait_trace(s, tmp_path / "t.trace", TASK_PREFIX, SEND_WAIT_S), \
+            "Send did not reach the agent"                      # the field takes every key before Enter
         s._drain(1.0)
         task = _task_line(_trace(tmp_path)).split("\n")[0]
         s.key("\033", delay=0.4)
