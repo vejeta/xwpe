@@ -14335,6 +14335,10 @@ static int contain_room_record_text(const ContainRoomRec *rec, WpeRoomKind kind,
  * contain_room_record_write - Put the record of a room on the disk before the room is used.
  * @rec: the room; @kind: its kind.
  * Return: 0 (also when this run has no state folder: nothing can then be replayed), or -1 when it could not be written.
+ *
+ * What the user gets: every git of the assistant has a room, and none of them waits for the disk while a build or a
+ * copy is writing to it.  The record is whole when the editor is killed; the power may take it, and then the room goes
+ * with the run folder it lies in, whose own record is written the same way (we_rundir.c).
  */
 static int contain_room_record_write(ContainRoomRec *rec, WpeRoomKind kind)
 {
@@ -14348,7 +14352,7 @@ static int contain_room_record_write(ContainRoomRec *rec, WpeRoomKind kind)
   rec->journal[0] = '\0';
   return -1;
  }
- if (wpe_journal_write_whole(rec->journal, text, strlen(text)) != 0) {
+ if (wpe_journal_write_unflushed(rec->journal, text, strlen(text)) != 0) {
   rec->journal[0] = '\0';
   return -1;
  }

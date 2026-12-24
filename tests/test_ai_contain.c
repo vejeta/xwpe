@@ -66,6 +66,14 @@
 # include <linux/rtnetlink.h>
 #endif
 
+/** fsync - This program counts the flushes instead of making them: which start waits for the disk is what a row asks. */
+static int flushes;
+int fsync(int fd)
+{
+	flushes++;
+	return fcntl(fd, F_GETFD) < 0 ? -1 : 0;
+}
+
 /* The editor's side of the write owner (we_write.c, which holds the journal's
    files), as stubs: the journal never reaches a window, a message or a mouse. */
 void (*WpeMouseChangeShape)(WpeMouseShape s) = NULL;
@@ -9084,6 +9092,23 @@ static void test_a_room_has_its_three_parts_a_record_and_a_drop(void)
 	chk("a store is not made", wpe_contain_room_make(&r, WPE_ROOM_STORE), -1);
 }
 
+/* @scenario SC-ai-contain-room-no-flush */
+static void test_a_room_waits_for_no_disk(void)
+{
+	WpeContainRoom r;
+	char journal[PATH_MAX + 16];
+
+	flushes = 0;
+	chk("a room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
+	chk("with a record", room_records(), 1);
+	wpe_contain_room_drop(&r);
+	chk("and nothing waited for the disk: every git start has a room", flushes, 0);
+	snprintf(journal, sizeof journal, "%s/j-flushed", root);
+	chk("a journal the next start needs is written", wpe_journal_write_whole(journal, "x\n", 2), 0);
+	chk_true("and that one is flushed", flushes > 0);
+	unlink(journal);
+}
+
 /* @scenario SC-ai-contain-d185-seal */
 static void test_a_sealed_room_is_a_store_and_its_layers_are_gone(void)
 {
@@ -11521,6 +11546,7 @@ int main(int argc, char **argv)
 	test_each_bad_view_of_a_git_start_is_refused_with_its_own_word();
 	test_a_question_about_the_repository_has_no_layer_and_a_read_has_one();
 	test_a_room_has_its_three_parts_a_record_and_a_drop();
+	test_a_room_waits_for_no_disk();
 	test_a_sealed_room_is_a_store_and_its_layers_are_gone();
 	test_the_drop_gives_the_user_the_bits_of_every_folder_of_the_users_own_below_the_room();
 	test_a_busy_rooms_drop_is_deferred_and_its_seal_refused();

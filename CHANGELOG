@@ -3261,7 +3261,8 @@ Changes
 
 * While another program writes much to the disk (a build, a copy), the assistant's
   questions to git about where your hooks are and what your repository's settings
-  are no longer wait until all of it is written.
+  are no longer wait until all of it is written, and the checkpoint and review no
+  longer wait for it at each git they start.
 * On a system that cannot make the private copy the review's hooks run in (macOS,
   a Linux without bubblewrap, or the assistant's containment set to Off), `c` no
   longer runs the hooks, the staging and a commit on your own files.  A commit
