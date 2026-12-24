@@ -1624,8 +1624,9 @@ project that leads out counts as outside) and judges where a path really lands:
   dies with the copy. They run without network and with an empty home (your
   pre-commit cache is there). When they fail, the box with their words says so
   and offers `g`: it runs them once more with your terminal's network and your
-  home to read (the places that keep credentials stay hidden), for this commit
-  only. The project is a copy in that run too, and the next commit starts closed
+  home to read, for this commit only. The places that keep your logins
+  (`~/.ssh`, `~/.npmrc`, `~/.netrc` and the like) stay hidden, so a hook that
+  needs one still fails, and the box says so: commit in your shell then. The project is a copy in that run too, and the next commit starts closed
   again. `g` typed before the box is no answer. While they run a box shows the seconds: Esc stops them,
   other keys are ignored, and they are stopped after the tool limit or 600 s,
   whichever is longer (`AIToolTimeout` sets more). An Esc typed before the box

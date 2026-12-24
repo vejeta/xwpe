@@ -7598,7 +7598,8 @@ static int ws_say_text_block(FENSTER *f, const char *text, int max)
  "your network and your home (to read), for this commit only. The project stays a copy either way."
 /** The same box after that second run: there is nothing more to give them here. */
 #define WS_HOOK_REPORT_NOTE_OWN \
- "They ran with your network and your home. To run them as your shell does, commit there."
+ "They ran with your network and your home, but the places that keep your logins (~/.ssh, ~/.npmrc, ~/.netrc " \
+ "and the like) stay hidden here. A hook that needs one of them fails: commit in your shell then."
 #define WS_HOOK_REPORT_KEY_OWN 'G'
 
 /**

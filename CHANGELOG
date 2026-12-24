@@ -2926,7 +2926,8 @@ Changes
 
 * When your commit hooks fail at the review's c, the box with their words says
   that they ran without network and with an empty home, and g runs them once more
-  with both, for this commit only.  Your project stays a copy for them.
+  with both, for this commit only.  Your project stays a copy for them, and the
+  places that keep your logins stay hidden; the box says so when they fail again.
 
 * Your own hosted command (AIHostCommand: aider, codex, a script) has the
   network it has in your terminal, a model server on this machine included; it

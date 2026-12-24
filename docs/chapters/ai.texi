@@ -1602,8 +1602,10 @@ repository: not the index, a ref, a reflog, a state file such as
 @file{MERGE_HEAD}, the stash or an object.  They run without network and with an
 empty home (your pre-commit cache is there).  When they fail, the box with their
 words says so and offers @kbd{g}: it runs them once more with your terminal's
-network and your home to read (the places that keep credentials stay hidden),
-for this commit only.  The project is a copy in that run too, and the next
+network and your home to read, for this commit only.  The places that keep your
+logins (@file{~/.ssh}, @file{~/.npmrc}, @file{~/.netrc} and the like) stay
+hidden, so a hook that needs one still fails, and the box says so: commit in
+your shell then.  The project is a copy in that run too, and the next
 commit starts closed again.  @kbd{g} typed before the box is no answer.  While they run a box shows the
 seconds: @kbd{Esc} stops them, other keys are ignored, and they are stopped
 after the tool limit or 600 seconds, whichever is longer

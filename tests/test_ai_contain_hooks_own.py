@@ -61,12 +61,26 @@ class Service:
         self.sock.close()
 
 
-def _commit(tmp_path, answer):
-    """One `c` with the hook above; @answer(s, trace) is called with the box of the refusal on the screen."""
+NEEDS_LOGIN = "#!/bin/sh\nsleep 8\ncat \"$HOME/.npmrc\" && exit 0\necho NO-LOGIN-HERE\nexit 1\n"
+
+
+def _flat(s):
+    return " ".join(" ".join(r.strip("x ") for r in s.display(drain=0)).split())
+
+
+def _arm(s):
+    """He typed ahead, so the box waits for the key it names before it takes an answer."""
+    s.key(ALT.AI, delay=0.3)
+    s.key("o", delay=1.5)
+
+
+def _commit(tmp_path, answer, hook=HOOK):
+    """One `c` with @hook; @answer(s, trace) is called with the box of the refusal on the screen."""
     ws, home, service = tmp_path / "ws", tmp_path / "caches" / "home", Service()
     home.mkdir(parents=True)
     (home / "needed.txt").write_text("a file of mine\n")
-    _hooks(ws, {"pre-commit": HOOK % service.port})
+    (home / ".npmrc").write_text("//registry/:_authToken=SECRET\n")
+    _hooks(ws, {"pre-commit": hook % service.port if "%d" in hook else hook})
     seen = {"before": _head(ws, tmp_path)}
 
     def steps(s, trace):
@@ -108,6 +122,25 @@ def test_g_runs_the_hooks_once_with_the_users_network_and_home(tmp_path):
     assert _show(seen["ws"], tmp_path, "HEAD:t.c") == "int x;\n"
     assert (seen["home"] / "needed.txt").read_text() == "a file of mine\n", "a hook wrote into the user's home"
     assert not (seen["ws"] / "planted-by-hook.txt").exists(), "a hook wrote into the project"
+
+
+# @scenario SC-ai-contain-hooks-own-login
+def test_a_hook_that_fails_for_a_hidden_login_is_told_so_after_g(tmp_path):
+    """The second run hides the logins too.  The box says so, or he looks for the fault in his hook."""
+    told = {}
+
+    def answer(s, trace):
+        _arm(s)
+        s.key("g", delay=1.2)
+        wait_box_keys(s, trace, BOX, 60, count=2)
+        told["box"] = _flat(s)
+        s.key(ESC, delay=1.0)
+
+    seen = _commit(tmp_path, answer, NEEDS_LOGIN)
+    assert "NO-LOGIN-HERE" in told["box"] and "SECRET" not in told["box"], told["box"]
+    assert "keep your logins" in told["box"] and "commit in your shell" in told["box"], told["box"]
+    assert "g run with" not in told["box"], "the box offers a third run:\n" + told["box"]
+    assert seen["after"] == seen["before"], "a refused commit was made"
 
 
 # @scenario SC-ai-contain-hooks-own
