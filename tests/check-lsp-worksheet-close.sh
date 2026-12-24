@@ -29,11 +29,15 @@ done
 check_file() {
   awk '
     /^static void e_lsp_focus_worksheet\(FENSTER \*f\)$/ { infn = 1; next }
+    /^static void e_lsp_open_text\(FENSTER \*f\)$/ { inopen = 1; has_opener = 1; next }
     infn && /^}/ { infn = 0 }
+    inopen && /^}/ { inopen = 0 }
+    inopen && /e_lsp_did_open[ ]*\(/ { opener_opens = 1 }
     infn && /e_lsp_did_close[ ]*\(/ && !close_at { close_at = NR }
-    infn && /e_lsp_did_open[ ]*\(/ && !open_at { open_at = NR }
+    infn && /(e_lsp_did_open|e_lsp_open_text)[ ]*\(/ && !open_at { open_at = NR }
     END {
-      if (!open_at) { print "e_lsp_focus_worksheet: no e_lsp_did_open found (the scan is blind)"; exit 1 }
+      if (!open_at) { print "e_lsp_focus_worksheet: no e_lsp_did_open (or e_lsp_open_text) found (the scan is blind)"; exit 1 }
+      if (has_opener && !opener_opens) { print "e_lsp_open_text no longer calls e_lsp_did_open (the scan is blind)"; exit 1 }
       if (!close_at) { print "e_lsp_focus_worksheet opens a second document without closing the first"; exit 1 }
       if (close_at > open_at) { print "e_lsp_focus_worksheet closes the first document after opening the second"; exit 1 }
     }' "$1"
@@ -46,6 +50,12 @@ if [ "$selftest" = 1 ]; then
   printf 'static void e_lsp_focus_worksheet(FENSTER *f)\n{\n e_lsp_did_open(g, p, t);\n}\n' > "$tmp/open_only.c"
   printf 'static void e_lsp_focus_worksheet(FENSTER *f)\n{\n e_lsp_did_close(g, p);\n e_lsp_did_open(g, p, t);\n}\n' > "$tmp/good.c"
   printf 'static void e_lsp_focus_worksheet(FENSTER *f)\n{\n e_lsp_did_open(g, p, t);\n e_lsp_did_close(g, p);\n}\n' > "$tmp/late.c"
+  printf 'static void e_lsp_open_text(FENSTER *f)\n{\n e_lsp_did_open(g, p, t);\n}\nstatic void e_lsp_focus_worksheet(FENSTER *f)\n{\n e_lsp_did_close(g, p);\n e_lsp_open_text(f);\n}\n' > "$tmp/via_text.c"
+  printf 'static void e_lsp_open_text(FENSTER *f)\n{\n e_lsp_did_open(g, p, t);\n}\nstatic void e_lsp_focus_worksheet(FENSTER *f)\n{\n e_lsp_open_text(f);\n}\n' > "$tmp/via_text_open_only.c"
+  printf 'static void e_lsp_open_text(FENSTER *f)\n{\n e_lsp_sync(f);\n}\nstatic void e_lsp_focus_worksheet(FENSTER *f)\n{\n e_lsp_did_close(g, p);\n e_lsp_open_text(f);\n}\n' > "$tmp/blind.c"
+  check_file "$tmp/via_text.c" >/dev/null || { echo "selftest: a close before the open by e_lsp_open_text failed"; rm -r "$tmp"; exit 1; }
+  check_file "$tmp/via_text_open_only.c" >/dev/null && { echo "selftest: an open by e_lsp_open_text with no close passed"; rm -r "$tmp"; exit 1; }
+  check_file "$tmp/blind.c" >/dev/null && { echo "selftest: an opener that opens nothing passed"; rm -r "$tmp"; exit 1; }
   check_file "$tmp/open_only.c" >/dev/null && { echo "selftest: an open with no close passed"; rm -r "$tmp"; exit 1; }
   check_file "$tmp/late.c" >/dev/null && { echo "selftest: a close after the open passed"; rm -r "$tmp"; exit 1; }
   check_file "$tmp/good.c" >/dev/null || { echo "selftest: a close before the open failed"; rm -r "$tmp"; exit 1; }
