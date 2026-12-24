@@ -3990,6 +3990,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_second_kinds.py \
   tests/wayland/test_ai_tool_line_asked.py \
   tests/wayland/test_bounded_end.py \
+  tests/wayland/test_box_reflow_queued_keys.py \
   tests/wayland/test_box_layout_gaps.py \
   tests/wayland/test_box_layout_loops.py \
   tests/wayland/test_box_layout.py \
@@ -4140,6 +4141,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_second_kinds.py \
   tests/x11/test_ai_tool_line_asked.py \
   tests/x11/test_bounded_end.py \
+  tests/x11/test_box_reflow_queued_keys.py \
   tests/x11/test_box_layout_gaps.py \
   tests/x11/test_box_layout_loops.py \
   tests/x11/test_box_layout.py \
