@@ -2625,6 +2625,8 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
 #define E_D_THREADS_MAX 16         /* threads looked through for the user's code */
 static int g_dap_pause_no_user;    /* Pause stopped where no frame is the user's */
 static int g_dap_pause_other_thread; /* the stack shown is another thread's than the paused one */
+static int g_pdb_post_mortem;        /* pdb's stop shown is an uncaught exception's */
+static FENSTER *e_d_ga_window(void);                /* the window on top (below) */
 #define E_D_PAUSE_MISSED_LINE \
  " The interrupt did not stop the program: this is its next stop"
 
@@ -5048,6 +5050,7 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  e_d_session_serial++;
  g_dap_pause_no_user = 0;          /* what the last session's Pause said is not this one's, */
  g_dap_pause_other_thread = 0;     /* whichever debugger starts */
+ g_pdb_post_mortem = 0;            /* an exception's stop of the last session is over */
  if (!built_here)
   e_d_built_snap_drop();
  e_d_built_note_open(cn);
@@ -17947,6 +17950,117 @@ static void e_d_pdb_stop_shown(FENSTER *f)
  e_d_gp_stop_ask(f->ed, file, line);
 }
 
+/* pdb's words when the script raised and nothing caught it: it stops in the
+   frame where the exception was raised, and a continue or step would run
+   the script again from its start. */
+#define E_D_PDB_UNCAUGHT       "Uncaught exception. Entering post mortem debugging"
+#define E_D_PDB_UNCAUGHT_FMT   "Uncaught %s"
+#define E_D_PDB_UNCAUGHT_PLAIN "Uncaught exception"
+#define E_D_PDB_CRASH_STATUS   "Exit status: 1"   /* what Python's own exit is for an exception */
+static char g_pdb_uncaught_words[E_D_LINE_MAX];  /* "Uncaught FileNotFoundError: ..." */
+
+/**
+ * e_d_pdb_take_uncaught_words - The plain words for an exception's stop,
+ * until pdb's own list of it gives its name (its traceback goes to stderr,
+ * which the editor does not read).
+ */
+static void e_d_pdb_take_uncaught_words(void)
+{
+ (void)WPE_FMT_SHOWN(g_pdb_uncaught_words, "%s", E_D_PDB_UNCAUGHT_PLAIN);
+}
+
+/* step: pdb's own list of the exception ("exceptions", Python 3.13 and later:
+   ">   0 FileNotFoundError(2, 'No such file or directory')"); an older pdb
+   answers with an error and the words stay plain. */
+#define E_D_PDB_EXCEPTIONS_CMD "exceptions"
+
+static int e_d_gp_exceptions_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ if (!g_pdb_post_mortem)
+  return(0);
+ snprintf(cmd, n, "%s", E_D_PDB_EXCEPTIONS_CMD);
+ return(1);
+}
+
+static int e_d_gp_exceptions_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ const char *at = strstr(ans->text, " 0 ");
+ char line[E_D_LINE_MAX];
+ size_t len = 0;
+
+ (void)how; (void)ctx;
+ if (!at || strstr(ans->text, "***"))
+  return(E_D_STEP_NEXT);
+ at += strlen(" 0 ");
+ while (at[len] && at[len] != '\n' && at[len] != '\r' && len < sizeof line - 1)
+ {
+  line[len] = at[len];
+  len++;
+ }
+ line[len] = '\0';
+ (void)WPE_FMT_SHOWN(g_pdb_uncaught_words, E_D_PDB_UNCAUGHT_FMT, line);
+ return(E_D_STEP_NEXT);
+}
+
+/**
+ * e_d_pdb_uncaught_stop - pdb stopped in post mortem after an exception the
+ * script did not catch: show the user's own deepest line, say the exception.
+ * @f: the window on top.
+ *
+ * What the user gets: the program stops where the exception was raised (the
+ * deepest line of his own, never a frozen or library file), Messages and
+ * the row name the exception, and Watches and Stack work; Continue or a
+ * step then ends the session with the code Python gives (e_d_gg_launch).
+ * Return: 1 when pdb's answer was such a stop and it is being shown.
+ */
+static int e_d_pdb_uncaught_stop(FENSTER *f)
+{
+ E_D_PDB_RUN *r = &e_d_pdb_run;
+ const char *marker = strstr(r->reply.buf, E_D_PDB_UNCAUGHT);
+
+ if (!marker)
+  return(0);
+ e_d_pdb_take_uncaught_words();
+ g_pdb_post_mortem = 1;
+ r->internal_steps = 0;
+ e_d_gp_pause_ask(f->ed);
+ return(1);
+}
+
+/**
+ * e_d_pdb_say_uncaught - Name the exception in Messages and on the status
+ * row, once its stop is shown.
+ * @f: the window on top.  Nothing is said at a stop that is no exception's.
+ */
+static void e_d_pdb_say_uncaught(FENSTER *f)
+{
+ if (!g_pdb_post_mortem)
+  return;
+ e_d_p_message(g_pdb_uncaught_words, f, 0);
+ e_status_say_until_key(f, g_pdb_uncaught_words);
+}
+
+/**
+ * e_d_pdb_post_mortem_ends - A resume is asked at an uncaught exception's
+ * stop: pdb would run the script again, so the session ends instead, with
+ * the code the crashed script gives.
+ * Return: 1 when the session was ended.
+ */
+static int e_d_pdb_post_mortem_ends(void)
+{
+ FENSTER *f;
+
+ if (e_deb_type != DEB_PDB || !g_pdb_post_mortem)
+  return(0);
+ g_pdb_post_mortem = 0;
+ f = e_d_ga_window();
+ e_d_switch_out(0);
+ e_d_say_program_exited(E_D_PDB_CRASH_STATUS, f);
+ e_d_quit(f);
+ return(1);
+}
+
 /**
  * e_d_pdb_stopped - What pdb does when its prompt comes: keep the program's
  * output for Ctrl-G P, then mark the stop, say the end, or go on.
@@ -17975,6 +18089,8 @@ static void e_d_pdb_stopped(FENSTER *f)
   e_d_gp_pause_ask(f->ed);
   return;
  }
+ if (e_d_pdb_uncaught_stop(f))
+  return;
  e_d_pdb_stop_shown(f);
 }
 
@@ -27369,6 +27485,8 @@ static int e_d_gg_launch(E_D_GA_GO *go)
 {
  int kind = E_D_GA_RESUME;
 
+ if (e_d_pdb_post_mortem_ends())
+  return(0);
  if (!e_d_gg_asks_first(go))
   return(e_d_gg_hand_over(go));
  if (go->how == E_D_GO_ON)
@@ -27975,6 +28093,23 @@ static int e_d_gp_users_frame_under(int handler)
 }
 
 /**
+ * e_d_gp_post_mortem_decide - At an uncaught exception's stop, with pdb's
+ * stack read: the deepest line of his own is what is shown.
+ * @st: receives the place and the frames to go up.
+ * Return: E_D_PDB_PAUSE_MARKED, or E_D_PDB_PAUSE_NO_USER when none is his.
+ */
+static int e_d_gp_post_mortem_decide(E_D_GA_CTX *st)
+{
+ int mine = e_d_gp_first_users_frame(0);
+
+ if (mine < 0)
+  return(E_D_PDB_PAUSE_NO_USER);
+ st->up = mine;
+ e_d_gp_place_from_frame(st, &e_d_frames[mine]);
+ return(E_D_PDB_PAUSE_MARKED);
+}
+
+/**
  * e_d_gp_pause_decide - After Pause, with pdb's stack read: what the stop
  * is to the user, and which frame pdb makes its current one.
  * @st: receives the script's place and the frames to go up.
@@ -27990,7 +28125,11 @@ static int e_d_gp_users_frame_under(int handler)
 static int e_d_gp_pause_decide(E_D_GA_CTX *st)
 {
  int i = e_d_pdb_handler_index();
- int mine = e_d_gp_users_frame_under(i);
+ int mine;
+
+ if (g_pdb_post_mortem)
+  return(e_d_gp_post_mortem_decide(st));
+ mine = e_d_gp_users_frame_under(i);
 
  if (mine >= 0 && !e_d_pdb_run.pause_seen)
   e_d_pdb_pause_note_script(&e_d_frames[mine]);
@@ -28051,6 +28190,7 @@ static int e_d_gp_up_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 static const E_D_STEP e_d_pdb_pause_steps[] =
 {
  { e_d_gs_settle_cmd, e_d_gs_settle_answered },
+ { e_d_gp_exceptions_cmd, e_d_gp_exceptions_answered },
  { e_d_gp_where_cmd,  e_d_gp_pause_where_answered },
  { e_d_gp_up_cmd,     e_d_gp_up_answered },
  { NULL, NULL }
@@ -28084,13 +28224,15 @@ static void e_d_gp_pause_shown(ECNT *cn, int how, char *file, int line)
   e_d_run.pause = E_D_PAUSE_NONE;
   if (how == E_D_PDB_PAUSE_LOST)
    e_status_say_until_key(f, E_D_PDB_PAUSE_LOST_LINE);
-  else
+  else if (!g_pdb_post_mortem)
    e_status_say_until_key(f, E_D_PAUSED_NO_USER_LINE);
   e_d_gp_stop_ask(cn, "", 0);
+  e_d_pdb_say_uncaught(f);
   return;
  }
  e_d_swtch = 3;
  e_d_gp_stop_ask(cn, file, line);
+ e_d_pdb_say_uncaught(f);
 }
 
 /**

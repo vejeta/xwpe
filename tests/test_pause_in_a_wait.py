@@ -246,6 +246,20 @@ def test_f7_into_a_line_that_runs_library_code_ends_on_the_scripts_own_line(
 
 
 PY_IN_SUBPROCESS = "import subprocess\nsubprocess.run(['sleep', '60'], timeout=90)\nprint('x')\n"
+PY_EXIT_WORDS = "Program exited with code %d"
+# Each script raises where nothing catches it: in frozen code, in his own code, in a missing
+# import, and inside the library's Python (json): (script, his line, the exception's name).
+PY_RAISES = {
+    "frozen-codec": ("import codecs\nf = codecs.open('/no/such/file', encoding='utf-8')\n"
+                     "print('not reached')\n", 2, "FileNotFoundError"),
+    "his-own-line": ("x = 1\ny = 1 / 0\nprint('not reached')\n", 2, "ZeroDivisionError"),
+    "missing-import": ("import sys\nimport nosuchmodule\nprint('not reached')\n", 2,
+                       "ModuleNotFoundError"),
+    "json-library": ("import json\njson.loads('{')\nprint('not reached')\n", 2, "JSONDecodeError"),
+}
+PY_RAISES_CAUGHT = ("import codecs\ntry:\n    codecs.open('/no/such/file', encoding='utf-8')\n"
+                    "except OSError:\n    pass\nprint('on')\n")
+PY_EXITS = "import sys\nprint('about to exit')\nsys.exit(%d)\n"
 
 
 def _run_pdb_to_its_end(w):
@@ -254,6 +268,46 @@ def _run_pdb_to_its_end(w):
     assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
                       what="the first stop"), _text(w)
     w.key(CTRL_G, "r", delay=1.0)
+
+
+# @scenario SC-debug-45
+@pytest.mark.parametrize("name", sorted(PY_RAISES))
+def test_an_uncaught_exception_stops_on_his_line_and_ends_with_code_1(tmp_path, name):
+    """The script raises and nothing catches it: the stop is the script's own line (also when the
+    exception was raised in frozen or library code), the row and Messages name the exception, and
+    Continue ends the session with the code Python gives, never "exited with code 0"."""
+    require("python3")
+    script, line, exception = PY_RAISES[name]
+    with WpeSession(str(tmp_path), script, filename="p.py", wait=1.5) as w:
+        _run_pdb_to_its_end(w)
+        assert wait_until(w, lambda: w.mark_line() == line, PAUSE_STOP_S,
+                          what="his line"), _text(w)
+        assert wait_until(w, lambda: "Uncaught " + exception in _text(w), PAUSE_STOP_S,
+                          what="the exception named"), _text(w)
+        assert "exited with code 0" not in _text(w), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 1 in _text(w), PAUSE_STOP_S,
+                          what="the end with the code of a crash"), _text(w)
+
+
+# @scenario SC-debug-45
+def test_an_exception_that_is_caught_is_no_stop(tmp_path):
+    require("python3")
+    with WpeSession(str(tmp_path), PY_RAISES_CAUGHT, filename="p.py", wait=1.5) as w:
+        _run_pdb_to_its_end(w)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_STOP_S,
+                          what="the end of the script"), _text(w)
+        assert "Uncaught" not in _text(w), _text(w)
+
+
+# @scenario SC-debug-45
+@pytest.mark.parametrize("code", [0, 3])
+def test_sys_exit_says_its_own_code_under_pdb(tmp_path, code):
+    require("python3")
+    with WpeSession(str(tmp_path), PY_EXITS % code, filename="p.py", wait=1.5) as w:
+        _run_pdb_to_its_end(w)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % code in _text(w), PAUSE_STOP_S,
+                          what="the script's own code"), _text(w)
 
 
 # @scenario SC-debug-45
