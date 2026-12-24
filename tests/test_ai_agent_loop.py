@@ -20,7 +20,9 @@ import gui_owner
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace
 
 SEED = "int main(void){return 0;}\n"
-POLL_S = 40
+AGENT_STEPS = 40            # the editor's step limit
+STEP_BUDGET_S = 3           # what one step may take: a contained tool with its checkpoint, on a loaded machine
+POLL_S = AGENT_STEPS * STEP_BUDGET_S    # a wait that returns at the line it waits for, so a long one costs nothing
 WIDE = 220          # columns: a pane line stays on one screen row
 NUDGE = "Enough reading: make the change now, or reply DONE with what you found."
 PATCH = "TOOL apply_patch a.txt\n<<<<<<< SEARCH\n%s\n=======\n%s\n>>>>>>> REPLACE\n@@END"

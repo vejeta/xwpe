@@ -195,8 +195,9 @@ def test_the_assistant_chat_input_takes_the_typed_letter(tmp_path, label, ch):
         w.key(ALT.AI)
         w.key("a", delay=0.6)
         w.key(ch, delay=0.6)
-        rows = [r for r in w.display() if ch in r]
-        assert rows, "the input row does not show %r:\n%s" % (ch, "\n".join(w.display()))
+        assert wait_until(w, lambda: any(ch in r for r in w.display(drain=0)), 10,
+                          what="the input row to show %r" % ch), \
+            "the input row does not show %r:\n%s" % (ch, "\n".join(w.display()))
 
 
 # ---- the keys that used to be spelled as bare numbers ----------------------
