@@ -330,18 +330,23 @@ BOX_ANSWERED = re.compile(r"^box (\S+) answer=")
 KNOWN_BOXES = ("diff-box", "approve")
 
 
-def unknown_box_words(trace_text):
-    """The words saying that a box the harness has no answer for is open in the trace, or None."""
-    open_boxes = []
+def open_boxes(trace_text):
+    """The names of the boxes the trace says are open now (opened, not answered), in the order they opened."""
+    names = []
     for line in trace_text.splitlines():
         opened = BOX_OPEN.match(line)
         if opened:
-            open_boxes.append(opened.group(1))
+            names.append(opened.group(1))
             continue
         answered = BOX_ANSWERED.match(line)
-        if answered and answered.group(1) in open_boxes:
-            open_boxes.remove(answered.group(1))
-    unknown = [name for name in open_boxes if name not in KNOWN_BOXES]
+        if answered and answered.group(1) in names:
+            names.remove(answered.group(1))
+    return names
+
+
+def unknown_box_words(trace_text):
+    """The words saying that a box the harness has no answer for is open in the trace, or None."""
+    unknown = [name for name in open_boxes(trace_text) if name not in KNOWN_BOXES]
     return "box %s is open and the runner has no answer for it" % unknown[-1] if unknown else None
 
 
@@ -353,9 +358,9 @@ def answer_write_box(session, display, repo, writes, outside_only=False):
     path = write_box_text(display)
     if path is None:
         return None
-    if path == WRITE_UNNAMED:           # the title was cut: nothing says where it is, so only the last look answers (no)
-        if outside_only:
-            return None
+    if path == WRITE_UNNAMED or path.startswith("..."):
+        # The title was cut ("...x.c" is the end of a long path, outside or inside): nothing says where it is.
+        # A cut path is answered no, whatever the dial, because the box's own first row is not read here.
         inside = False
     else:
         # The editor shows a place inside the folder relative to it: join it to the folder before the test.
@@ -396,12 +401,16 @@ def answer_approval(driver, session, display, deny_regex, answered):
     return text
 
 
-def answer_boxes(driver, session, display, deny, reads):
+def answer_boxes(driver, session, display, deny, reads, trace_text=None):
     """Answer the box that is up, if any: a command or write box as
     ``answer_approval`` says (when ``deny`` is given), or a read box as
     ``answer_read_box`` says (when ``reads`` is given).  True when a box was
     answered, so the caller looks again before judging the screen.  A write box for a place outside
-    the task's folder is answered no (``answer_write_box``)."""
+    the task's folder is answered no (``answer_write_box``).  With the editor's ``trace_text`` a box is
+    answered only when the trace says one the harness answers is open: the words of a box on the screen
+    (an answer that shows "y allow") are no box."""
+    if trace_text is not None and not set(open_boxes(trace_text)) & set(KNOWN_BOXES):
+        return False
     repo = getattr(reads, "repo", None)
     if reads is not None and answer_write_box(session, display, repo, reads, outside_only=True) is not None:
         return True
@@ -430,9 +439,9 @@ def wait_for_end(driver, session, trace_path, deadline_s, result, deny=None,
             result.end_reason = END_DEADLINE
             return
         display = session.display(drain=POLL_S)
-        if answer_boxes(driver, session, display, deny, reads):
-            continue
         trace_text = read_text(trace_path)
+        if answer_boxes(driver, session, display, deny, reads, trace_text):
+            continue
         reason = end_reason_from_trace(trace_text)
         lines = []
         if reason is None:
@@ -485,11 +494,11 @@ def wait_for_chat_turn(driver, session, trace_path, turns_before, deadline_s,
             result.end_reason = END_DEADLINE
             return False
         display = session.display(drain=POLL_S)
-        if answer_boxes(driver, session, display, deny, reads):
+        trace_text = read_text(trace_path)
+        if answer_boxes(driver, session, display, deny, reads, trace_text):
             continue
         if chat_turns_done(trace_path) > turns_before:
             return True
-        trace_text = read_text(trace_path)
         reason = end_reason_from_trace(trace_text)
         if reason in ("error", "transport"):
             result.end_reason = reason

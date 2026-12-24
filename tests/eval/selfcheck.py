@@ -451,7 +451,7 @@ class ReadBoxes(unittest.TestCase):
         """Run one wait loop on a screen with a read box; (keys, reads)."""
         with tempfile.TemporaryDirectory() as work:
             trace = os.path.join(work, "trace")
-            write(trace, "agent done\nchat done\n")
+            write(trace, "box diff-box open rows=2\nagent done\nchat done\n")   # the editor says a box is open
             session = self.Session(path)
             reads = []
             result = xwpe_common.LaneResult()
@@ -564,6 +564,30 @@ class WriteBoxesAndQuestions(unittest.TestCase):
     def test_a_write_box_with_no_path_is_answered_no(self):
         session, log, _ = self.answer(["+ Write /var/tmp/xwpe-eval-1234567/repo/deep/fol... +",
                                        "| y allow  n / Esc deny |"])
+        self.assertEqual(session.keys, ["n"])
+
+    def test_a_path_shown_cut_is_answered_no_whatever_the_dial(self):
+        for deny in (None, {"regex": "", "answered": []}):
+            session = self.Session(self.write_box(".../deep/folder/x.c"))
+            log = xwpe_common.BoxLog(self.REPO)
+            xwpe_common.answer_boxes(None, session, session.display(), deny, log)
+            self.assertEqual(session.keys, ["n"], deny)
+
+    PLAIN_WORDS = ["AI: the box says", "| y allow  n / Esc deny |", "  Write greet.c ?"]
+
+    def test_the_words_of_a_box_in_the_pane_are_no_box_when_the_trace_has_none_open(self):
+        for trace_text in ("", "box diff-box open rows=2\nbox diff-box answer=78\n"):
+            session = self.Session(self.PLAIN_WORDS)
+            answered = xwpe_common.answer_boxes(None, session, session.display(), None,
+                                                xwpe_common.BoxLog(self.REPO), trace_text)
+            self.assertFalse(answered, trace_text)
+            self.assertEqual(session.keys, [])
+
+    def test_the_same_screen_is_a_box_when_the_trace_says_one_is_open(self):
+        session = self.Session(self.write_box("/tmp/probe.c"))
+        answered = xwpe_common.answer_boxes(None, session, session.display(), None,
+                                            xwpe_common.BoxLog(self.REPO), "box diff-box open rows=2\n")
+        self.assertTrue(answered)
         self.assertEqual(session.keys, ["n"])
 
     def test_a_relative_path_is_read_against_the_task_folder(self):
