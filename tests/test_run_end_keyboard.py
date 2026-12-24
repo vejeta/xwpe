@@ -36,6 +36,7 @@ STOPPED = "The assistant has stopped: Alt-A A to go to it"
 REFUSED = "The assistant stopped: model m not found - Alt-A A to go to it"
 READING = "The assistant is reading the changes"
 BACK_IN_A_TEXT_WINDOW = "back in a text window"
+ASKS = "The assistant asks: "
 
 
 def run_ends(s, trace, count=1):
@@ -196,6 +197,31 @@ def test_alt_a_o_in_a_text_window_never_says_to_go_back_to_one(tmp_path):
 
         assert wait_until(s, settled, 30, what="the review"), shown(s)
     assert not any(said), "the editor told him to go back to a text window while he was in one"
+
+
+@needs("git")
+@pytest.mark.parametrize("dial,settles", [(AUTO, "changeset review settled"), ({}, "question settled")],
+                         ids=["review", "write"])
+def test_the_row_asks_no_more_for_a_key_he_has_pressed(tmp_path, dial, settles):
+    """The row says "The assistant asks: Alt-A O to answer" and he presses it.  From the first look after the
+    key until the question has settled the row does not ask again: a second Alt-A O, pressed because it did, is
+    typed in front of the question, and one pressed after the answer leaves the assistant's menu open."""
+    _git_repo(tmp_path)
+    env, trace = environment(tmp_path, WRITE_THEN_DONE, dial)
+    rows = []
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        _start_agent(s, "TASKONE")
+        s.key("\033[C", delay=0.3)              # he goes on in his file: the question waits for its key
+        assert wait_until(s, lambda: ASKS in status_row(s), 60, what="the question to wait"), shown(s)
+        s.key(ALT.AI, delay=0.3)
+        s.key("o", delay=0.1)
+
+        def settled():
+            rows.append(status_row(s))
+            return settles in trace()
+
+        assert wait_until(s, settled, 30, what="the question"), shown(s)
+    assert not [row for row in rows if ASKS in row], rows
 
 
 @needs("git")

@@ -139,6 +139,7 @@ static int (*e_status_stood_still)(void);   /* is it still true?  NULL: until en
 static int64_t e_status_stood_since;        /* when it was first drawn, 0 before */
 #define E_STATUS_NEWS_MS 5000             /* how long news stays in sight before a key takes it away */
 static int e_status_stand_look(void);
+static void e_status_stand_drop(void);
 
 /**
  * e_status_room - How many characters of a status line the bottom row shows.
@@ -404,7 +405,7 @@ static int e_status_news_was_read(void)
  if (e_status_stood_line == NULL || e_status_stood_still == NULL || e_status_stood_since == 0 ||
      wpe_clock_ms() - e_status_stood_since < E_STATUS_NEWS_MS || (*e_status_stood_still)() != E_STATUS_NEWS)
   return(0);
- e_status_stand_end();
+ e_status_stand_drop();
  return(1);
 }
 
@@ -475,18 +476,29 @@ void e_status_stand_while(const char *text, int (*still)(void))
 }
 
 /**
- * e_status_stand_end - The state the standing line told of is over.
+ * e_status_stand_drop - Forget the standing line; the caller draws the row.
+ */
+static void e_status_stand_drop(void)
+{
+ e_status_drop_held_line(e_status_stood_line);
+ WpeFree(e_status_stood_line);
+ e_status_stood_line = NULL;
+ e_status_stood_still = NULL;
+}
+
+/**
+ * e_status_stand_end - The state the standing line told of is over: take the line off the row.
  *
- * The next repaint of the bar names the keys again.
+ * What the user gets: a line that asks for a key ("Alt-A O to answer") is
+ * gone once he has pressed it, and does not ask again until something else
+ * happens to draw the row.  Drawn now, or when the screen is free.
  */
 void e_status_stand_end(void)
 {
  if (e_status_stood_line == NULL)
   return;
- e_status_drop_held_line(e_status_stood_line);
- WpeFree(e_status_stood_line);
- e_status_stood_line = NULL;
- e_status_stood_still = NULL;
+ e_status_stand_drop();
+ wpe_paint_show(e_status_show_bar, NULL, E_STATUS_BACK_WHAT);
 }
 
 /**
@@ -498,8 +510,8 @@ void e_status_stand_end(void)
  */
 void e_status_stand_gives_way(void)
 {
- if (e_status_stood_still != NULL)
-  e_status_stand_end();
+ if (e_status_stood_line != NULL && e_status_stood_still != NULL)
+  e_status_stand_drop();
 }
 
 /**
@@ -511,7 +523,7 @@ static int e_status_stand_look(void)
 {
  if (e_status_stood_line == NULL || e_status_stood_still == NULL || (*e_status_stood_still)())
   return(0);
- e_status_stand_end();
+ e_status_stand_drop();
  return(1);
 }
 
