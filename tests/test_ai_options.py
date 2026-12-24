@@ -13,7 +13,7 @@ import gui_owner
 from build_config import requires
 from host_tools import needs
 from wpe_driver import (WpeSession, ALT, wait_screen, wait_until, title_row,
-                        pane_rows_drawn, pane_logical_lines,
+                        pane_rows_drawn, pane_logical_lines, wait_sandbox_line,
                         FRAME_TOP_LEFT, FRAME_TOP_RIGHT)
 
 OPENSSL_TIMEOUT_S = 30
@@ -1098,6 +1098,7 @@ def _open_model_box(s, shown):
     s.key("\033o", delay=0.5)
     s.key("i", delay=0.6)
     assert wait_screen(s, MODEL_FIELD_LABEL), "the AI settings dialog did not open"
+    wait_sandbox_line(s)                 # written when the editor's own check ends: no part of what a row compares
     opened = s.display(drain=0)
     s.key("\033m", delay=0.5)
     assert wait_screen(s, shown), "the box with %r did not open:\n%s" \
