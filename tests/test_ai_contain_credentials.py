@@ -25,6 +25,7 @@ import textwrap
 import pytest
 import host_git
 from build_config import requires
+from contain_support import steps_budget
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen, \
     pane_text_with_history, pane_frame_drawn, wait_until, wait_box_keys, \
@@ -32,6 +33,8 @@ from wpe_driver import WpeSession, ALT, wait_screen, \
 from gui_owner import REVIEW_SETTLED
 
 pytestmark = requires("enable-ai")
+
+SIGNED_COMMIT_STEPS = 34             # the sandboxed steps of a run, its review and its commit (contain_support)
 
 SEED = "int main(void){return 0;}\n"
 MARKER = "xwpe-contain-marker-4c1e"
@@ -565,6 +568,7 @@ SIGNING_CASES = [
 
 
 # @scenario SC-ai-contain-37
+@pytest.mark.wpe_row_budget(steps_budget(SIGNED_COMMIT_STEPS))
 @pytest.mark.parametrize("sign_lines,keeps", SIGNING_CASES,
                          ids=["true", "yes", "1", "on", "bare", "false", "openpgp", "no-format"])
 def test_only_a_commit_git_signs_with_ssh_keeps_the_agent_socket(tmp_path, sign_lines, keeps):
