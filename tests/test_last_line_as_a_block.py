@@ -153,6 +153,56 @@ def test_the_last_line_through_the_clipboard_stays_a_line(tmp_path, text, comman
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("style", [keymap.STYLE_OLD, keymap.STYLE_MODERN], ids=["old", "modern"])
+@pytest.mark.parametrize("text", [CLOSED, OPEN, LONG, "aa\n\tdd\n", "dd\n", "dd", "aa\n\ndd\n"],
+                         ids=["ended", "not-ended", "wrapped", "a-tab", "the-only-line", "the-only-line-not-ended", "below-an-empty-one"])
+def test_the_last_line_cut_and_pasted_on_the_spot_is_back(tmp_path, text, style):
+    """The rows are as before, with one Undo step for each key; a second Paste gives the line once more, below."""
+    rc = (keymap.xwperc_for(style) or "[General]\n") + "MaxColumn : 20\n"
+
+    def press(s, *names):
+        for name in names:
+            w = s.send(keymap.keys_for(style, name)).win
+        return w
+
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc=rc) as s:
+        before = press(s, "file_end", "block_line")
+        cut = press(s, "edit_cut")
+        w = press(s, "edit_paste")
+        assert (w.lines, w.cursor, w.ud) == (before.lines, before.me, before.ud + 2), (w.lines, w.cursor)
+        again = press(s, "edit_paste")
+        line = text.rstrip("\n").split("\n")[-1].encode()
+        assert _text(again).rstrip(b"\n") == text.encode().rstrip(b"\n") + b"\n" + line
+        w = press(s, "undo", "undo")
+        assert (w.lines, w.cursor) == (cut.lines, cut.cursor)
+        w = press(s, "redo")
+        assert (w.lines, w.cursor) == (before.lines, before.me)
+
+
+# @scenario SC-edit-model-26
+def test_letters_cut_at_the_end_of_the_text_are_pasted_as_letters(tmp_path):
+    with EditSession(str(tmp_path), CLOSED, filename="t.txt") as s:
+        _press(s, "file_end", "home", "block_begin", "end", "block_end", "edit_copy", "file_end")
+        assert _text(_press(s, "edit_paste")) == b"aa\nbb\ncc\ndddd\n"
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("n", range(1, 13))
+def test_a_paste_of_the_last_line_with_no_memory_changes_nothing(tmp_path, n):
+    with EditSession(str(tmp_path), CLOSED, filename="t.txt", env_extra={"XWPE_TEST_FAULT": "block-copy:%d" % n}) as s:
+        cut = _press(s, "file_end", "block_line", "edit_cut")
+        clip = s.last.windows[0].lines
+        w = _press(s, "edit_paste")
+        assert s.last.windows[0].lines == clip
+        if n == 1:
+            assert w.lines == cut.lines
+        if w.lines == cut.lines:
+            assert (w.ud, w.cursor) == (cut.ud, cut.cursor)
+        else:
+            assert _text(w) == CLOSED.encode() and w.ud == cut.ud + 1
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("command", ["block_delete", "edit_cut"])
 @pytest.mark.parametrize("text", [CLOSED, OPEN, LONG], ids=["ended", "not-ended", "wrapped"])
 def test_the_last_line_deleted_goes_with_its_break(tmp_path, text, command):

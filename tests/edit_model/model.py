@@ -680,6 +680,7 @@ class State:
         self.status = None      # what the last action left on the status row
         self.fired = []         # rule names the last action used
         self.clip = [(HARD, b"")]   # the clipboard window's rows, (end, bytes)
+        self.clip_last_line = None  # the clipboard's rows when a copy of the last line, marked as a line, left them
         self.clip_width = DEFAULT_MAXCOL   # the clipboard window's width
         self.pt = [(-1, -1)] * MARKER_COUNT   # the markers, (row, column); (-1, -1) unset
         self.resync_fields = set()  # fields the last action does not predict

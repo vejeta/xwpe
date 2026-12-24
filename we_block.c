@@ -87,6 +87,7 @@ static void e_blk_end_at_line_front(WpeBlockOp *op);
 static POINT e_blk_point_on_rows(BUFFER *b, int y, int x, int which);
 
 static int e_blk_copy_into_empty(BUFFER *bs, BUFFER *bd);
+static void e_clip_note_last_line(BUFFER *b0, int is);
 static int e_paste_over_selection(FENSTER *f, BUFFER *bs, const POINT *begin, const POINT *end);
 static int e_copy_block_as_rows(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f, int paste);
 static int e_blk_move_as_rows(FENSTER *f);
@@ -619,6 +620,7 @@ int e_edt_copy_block(FENSTER *f)
  if (e_edit_action_run(b0, 0, b0->mxlines - 1, E_BUFFER_FAULT_CLIPBOARD, "the copy", e_clip_copy_pieces,
                        b) != E_BUFFER_OK)
   return(E_COPY_NOT_DONE);
+ e_clip_note_last_line(b0, e_buffer_block_is_last_line(b));
  e_buffer_block_all(b0);
  e_cursor(f, 1);
  e_schirm(f, 1);
@@ -723,6 +725,93 @@ static void e_clip_say_empty(FENSTER *f)
  e_status_say_until_key(f, E_SAY_CLIPBOARD_EMPTY);
 }
 
+static int e_blk_op_make(WpeBlockOp *op, int r);
+static void e_blk_settle(WpeBlockOp *op);
+
+/* The clipboard holds the last line of a text, marked as a line, as long as its text is
+   the one that copy left: which text that was. */
+static BUFFER *e_clip_last_line_of = NULL;
+static unsigned e_clip_last_line_serial;
+
+/** e_clip_note_last_line - A copy into the clipboard @b0 was made; @is: of the last line, marked as a line. */
+static void e_clip_note_last_line(BUFFER *b0, int is)
+{
+ e_clip_last_line_of = is ? b0 : NULL;
+ e_clip_last_line_serial = b0->text_serial;
+}
+
+/**
+ * e_paste_ends_the_text - Does a paste at the cursor of @b put a last line back
+ * where the text ends?  The clipboard @b0 holds one, and nothing is behind the
+ * cursor.
+ */
+static int e_paste_ends_the_text(const BUFFER *b0, BUFFER *b)
+{
+ return(e_clip_last_line_of == b0 && e_clip_last_line_serial == b0->text_serial && b0->mxlines > 1 &&
+        b->b.y == b->mxlines - 1 && b->b.x == wpe_row_len(b, b->b.y));
+}
+
+/**
+ * e_paste_last_line_pieces - Put the line of the clipboard @plan below the last one
+ * of the owner's copy @b, whose row 0 is row @top of the user's text, or in its
+ * place when the text is one empty line.
+ */
+static void e_paste_last_line_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
+{
+ BUFFER *b0 = plan;
+ WpeBlockOp op;
+ int last = b->mxlines - 1;
+
+ (void) s;
+ /* the row behind the break ends as the last one did; an empty text needs none, the line is all of it */
+ if ((top + last > 0 || wpe_row_len(b, last) > 0) &&
+     e_buffer_split_line(b, last, wpe_row_len(b, last), E_BUFFER_STEP_NEW, E_BUFFER_HEAD_WR) != E_BUFFER_OK)
+ {
+  e_buffer_shell_refused(b);
+  return;
+ }
+ if (e_blk_op_make(&op, e_copy_block_prepare(&op, 0, b->mxlines - 1, b0, b, E_BLK_KIND_ROWS)) != E_BLOCK_MOVED)
+ {
+  e_buffer_shell_refused(b);
+  return;
+ }
+ e_blk_mark_copied(&op);
+ e_blk_settle(&op);
+}
+
+/**
+ * e_paste_last_line - Paste the last line of a text, which Copy or Cut took as a
+ * line, at the end of the text of @f.
+ * @b0: the clipboard.
+ *
+ * What the user gets: Cut and Paste on the spot gives the text back.  The line
+ * comes in below the one the cursor is on, and no empty line behind it.  One Undo
+ * step, made whole or not at all.
+ */
+static void e_paste_last_line(FENSTER *f, BUFFER *b0)
+{
+ BUFFER *b = e_window_text(f);
+ POINT before = b->b, after, begin = {0, 0}, end;
+
+ end.y = b0->mxlines - 2;               /* the row behind it stands for its line break */
+ end.x = wpe_row_len(b0, end.y);
+ e_buffer_block_set(b0, &begin, &end);
+ e_buffer_step_begin(b);
+ if (e_edit_action_run(b, before.y, before.y, E_BUFFER_FAULT_BLOCK_COPY, "the paste",
+                       e_paste_last_line_pieces, b0) == E_BUFFER_OK)
+ {
+  e_selection_end(f);
+  after = b->b;
+  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &before, &after);
+  sc_txt_2(f);
+  f->save = b->cn->maxchg + 1;
+ }
+ e_buffer_step_end(b);
+ e_buffer_block_all(b0);
+ e_cursor(f, 1);
+ e_schirm(f, 1);
+}
+
 /*            Copy block buffer into window  */
 int e_edt_einf(FENSTER *f)
 {
@@ -755,6 +844,11 @@ int e_edt_einf(FENSTER *f)
    sc_txt_2(f);
    f->save = b->cn->maxchg + 1;
   }
+  return(0);
+ }
+ if (e_paste_ends_the_text(b0, b))
+ {
+  e_paste_last_line(f, b0);
   return(0);
  }
  i = e_copy_block_as_rows(b->b.x, b->b.y, b0, b, f, 1);

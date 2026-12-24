@@ -556,9 +556,27 @@ def _clip_copy(st):
     y0, y1, built, _length = copy_rows(dest, st.clip_width, 0, 0, st.rows,
                                        (st.mb, st.me))
     st.clip = [(e, d) for d, e, _k in built] + [(r.end, r.data) for r in dest[y1:]]
+    st.clip_last_line = None
     if _is_last_line(st):
         st.clip.append((HARD, b""))     # its line break goes along, as with every other line
+        st.clip_last_line = list(st.clip)
     return True
+
+
+def _last_line_back(st):
+    """e_paste_ends_the_text: the clipboard holds a last line and the cursor is at the end of the text, so the line comes
+    in below, or is the text when that is one empty line, and no empty line behind it.  The block of the clipboard to
+    paste, or None."""
+    last = len(st.rows) - 1
+    if st.clip != st.clip_last_line or (st.y, st.x) != (last, len(st.rows[last].data)):
+        return None
+    if last > 0 or st.rows[last].data:
+        end = st.rows[last].end
+        st.rows[last].end = HARD
+        st.rows.append(Row(b"", end, st.next_ident))
+        st.next_ident += 1
+        st.y, st.x = last + 1, 0
+    return ((0, 0), (len(st.clip) - 2, len(st.clip[-2][1])))
 
 
 def _paste(st, action):
@@ -579,6 +597,8 @@ def _paste(st, action):
         model.delete_selection_bytes(st, rows, sel)
         rows.commit()
         st.pt = markers         # they go with their text from the rows before the key to those after it (step)
+    else:
+        block = _last_line_back(st) or block
     p = _point_offset(st, st.y, st.x)
     src = _model_rows(st.clip)
     y0, y1, built, length = copy_rows(st.rows, st.width, st.y, st.x, src, block)
