@@ -1754,9 +1754,7 @@ static void e_message_put_check(W_OPTSTR *o, const E_MsgCheck *check, int anz)
  }
  o->sstr[0]->y = 2 + anz;
  FREE(o->sstr[0]->header);
- o->sstr[0]->header = MALLOC(strlen(check->label) + 1);
- if (o->sstr[0]->header != NULL)
-  strcpy(o->sstr[0]->header, check->label);
+ o->sstr[0]->header = WpeStrdup(check->label);
 }
 
 /**

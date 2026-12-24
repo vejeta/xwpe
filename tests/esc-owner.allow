@@ -259,7 +259,7 @@ K5|result|we_wind.c|e_end_confirm|1|the save question's cancelled answer keeps t
 K5|result|we_wind.c|e_endwork_key_of|1|names the button Enter presses, the Cancel button's code
 K5|result|we_wind.c|e_message_add_buttons|1|a dialog's Cancel button code
 K5|result|we_wind.c|e_message_table_answer|2|a dialog's Cancel button code and its result
-K5|result|we_wind.c|e_message_box|1|answers a question whose words the screen cannot show by the Cancel code, so Enter is never a yes
+K5|result|we_wind.c|e_message_build|1|answers a question whose words the screen cannot show by the Cancel code, so Enter is never a yes
 K5|result|we_wind.c|e_say_path_refused|8|names no key: the five Cancel codes counted here are the message boxes' button tables that stand after it in the file
 K5|result|we_wind.c|e_error_click_answer|1|a click on the close box reads as the box's Cancel
 K5|loop|we_wind.c|e_error_wait_asked|1|the error box's own key loop: Esc leaves it

@@ -20,6 +20,7 @@ tests/wayland/test_child_end_letgo_display.py D4 2 starts a display of its own o
 tests/wayland/test_child_end_letgo_display.py D6 2 serves a display of its own without the row's cycle, counted
 tests/wayland/test_display_lost.py D4 2 starts a display of its own or the suite's, counted
 tests/wayland/test_display_lost.py D6 2 serves a display of its own without the row's cycle, counted
+tests/wayland/test_startcmd_floor_start.py D4 2 starts a display of its own: the editor must start with the output already under the floor, which the suite's editor cannot (X server and compositor, counted)
 tests/wayland/test_surface_bound.py D4 2 starts a display of its own or the suite's, counted
 tests/x11/conftest.py D1 1 REQUIRED_BINS names the tool for the layer gate, sends nothing
 tests/x11/test_child_end_letgo_display.py D4 1 starts a display of its own or the suite's, counted

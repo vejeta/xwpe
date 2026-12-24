@@ -255,12 +255,16 @@ scan_file() {
     }
 
     # rule_g_line - the one box takes a key that writes only after it counted the lines not shown.
-    # wpe_paint_ask_again is called only by wpe_ai_box_ask, and ai_box_key_decision only by
-    # ai_box_answer_of, which tests wpe_box_unshown( before it asks for a decision.
+    # wpe_paint_ask_again is called only by wpe_ai_box_ask (the one box of the assistant: its lines are
+    # drawn after it opened) and by e_opt_settle_after_reflow (the dialog engine, whose words and buttons
+    # were built again for a new screen size: a key sent with the size was typed before they were drawn).
+    # ai_box_key_decision is called only by ai_box_answer_of, which tests wpe_box_unshown( before it asks
+    # for a decision.
     function rule_g_line(line) {
       if (line ~ /wpe_box_unshown[ \t]*\(/) saw_unshown[fn] = 1
-      if (!is_owner && line ~ /(^|[^A-Za-z0-9_])wpe_paint_ask_again[ \t]*\(/ && fn != "wpe_ai_box_ask")
-        print "G: wpe_paint_ask_again is called outside wpe_ai_box_ask: " file ":" NR
+      if (!is_owner && line ~ /(^|[^A-Za-z0-9_])wpe_paint_ask_again[ \t]*\(/ &&
+          !(fn == "wpe_ai_box_ask" || (file == "we_opt.c" && fn == "e_opt_settle_after_reflow")))
+        print "G: wpe_paint_ask_again is called outside wpe_ai_box_ask and e_opt_settle_after_reflow: " file ":" NR
       if (line ~ /(^|[^A-Za-z0-9_])ai_box_key_decision[ \t]*\(/ && line !~ /^(static[ \t]+)?int[ \t]+ai_box_key_decision[ \t]*\(/) {
         if (fn != "ai_box_answer_of")
           print "G: ai_box_key_decision is called outside ai_box_answer_of: " file ":" NR
@@ -509,6 +513,7 @@ else
   canary D we_ai_ui.c 'static void planted_field(WpeAsk *ask)\n{\n ask->shown = 1;\n}'
   canary D we_ai_ui.c 'static void planted_series(void)\n{\n WpeAsk keeps = WPE_ASK_SERIES("planted");\n (void)keeps;\n}'
   canary G we_ai_ui.c 'static void planted_again(WpeAsk *ask)\n{\n wpe_paint_ask_again(ask);\n}'
+  canary G we_opt.c 'static void planted_dialog_again(WpeAsk *ask)\n{\n wpe_paint_ask_again(ask);\n}'
   canary G we_ai_ui.c 'static int planted_decide(const WpeBoxAsk *ask)\n{\n return ai_box_key_decision(13, ask, 0);\n}'
   canary_cut E we_xterm.c 'e_u_type_ahead_drop[[:space:]]*='
   canary_cut E we_wayland.c 'e_u_type_ahead_drop[[:space:]]*='
