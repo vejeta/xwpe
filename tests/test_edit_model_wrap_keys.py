@@ -139,6 +139,31 @@ def test_the_end_of_a_wrapped_row_is_the_start_of_the_next_for_the_keys_that_tak
     assert texts[0] != AT_THE_WRAP.encode()
 
 
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("style", [keymap.STYLE_OLD, keymap.STYLE_MODERN], ids=["old", "modern"])
+@pytest.mark.parametrize("rows,right", [(0, 0), (0, 6), (0, None), (1, 0), (1, 9), (2, 3), (2, None)])
+def test_delete_to_the_end_of_the_line_goes_over_the_wraps(tmp_path, rows, right, style):
+    """From any row of a line that wraps, its end or its middle, the rest of the line goes and its break stays; one Undo
+    gives it back with the cursor where it was."""
+    rc = (keymap.xwperc_for(style) or "[General]\n") + "MaxColumn : 30\n"
+    with EditSession(str(tmp_path), AT_THE_WRAP, filename="t.txt", xwperc=rc) as s:
+        first = s.last.win
+        length = len(first.lines[rows][1])
+        go = [DOWN] * rows + [HOME] + ([RIGHT] * right if right is not None else keymap.keys_for(style, "end", None))
+        before = s.send(go).win
+        at = sum(len(d) for _e, d in first.lines[:rows]) + (length if right is None else right)
+        line = AT_THE_WRAP.split("\n")[0].encode()
+        assert at < len(line) or right is None
+        w = s.send(keymap.keys_for(style, "kill_to_eol", None)).win
+        assert _text(_rows(w)) == line[:at] + b"\nend\n"
+        if at < len(line):
+            assert w.ud == 1, "one Undo step"
+            w = s.send(keymap.keys_for(style, "undo", None)).win
+            assert (_rows(w), w.cursor) == (_rows(before), before.cursor)
+        else:
+            assert w.ud == 0, "nothing to delete"
+
+
 SHIFT_DOWN = "\033[1;2B"
 TWO_LINES = "a bbbbbb ccccc\n" * 2 + "end\n"
 # A key whose rows go into its own record, and keys that change two lines, so that their step is opened again.

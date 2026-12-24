@@ -260,8 +260,6 @@ _rule("ctrl_t_extent", SOURCE_CODE, "we_edit.c:1233-1244, 2640-2651",
       "row that is, line break included.", (F_TEXT, F_CURSOR))
 _rule("kill_to_eol", SOURCE_MANUAL, HELP + ":615-617",
       "Ctrl-Z and Ctrl-O Y kill from the cursor to the end of the line.", (F_TEXT,))
-_rule("kill_soft_row_whole", SOURCE_CODE, "we_edit.c:2365",
-      "Killing a soft row from column 0 removes the row.", (F_TEXT, F_CURSOR))
 _rule("ctrl_y_line", SOURCE_MANUAL, HELP + ":614",
       "Ctrl-Y deletes a whole line.", (F_TEXT,))
 _rule("ctrl_y_only_line", SOURCE_CHAPTER, COMPAT + ":265-268",
@@ -2416,7 +2414,7 @@ def _edit(st, action):
             # the blanks Tab erased are its first piece, so the last one an
             # Undo puts back: the cursor stands behind them, text changed or not
             st.undo[-1].undo_cursor = st.tab_erased_to
-        elif name in ("delete_word", "delete_word_left") and st.word_cut is not None:
+        elif name in ("delete_word", "delete_word_left", "kill_to_eol") and st.word_cut is not None:
             # letters of several rows: one step of several pieces, Undo behind the text it gives back
             step = st.undo[-1]
             step.undo_cursor, step.redo_cursor = st.word_cut, (st.y, st.x)
@@ -2964,16 +2962,11 @@ def _delete_in_line(st, rows, y, x, n):
 
 def _kill_to_eol(st, rows):
     st.fired.append("kill_to_eol")
+    rows.cursor_off_wrap()
     y, x = st.y, st.x
-    n = rows.str_len(y) - x
-    if n == 0:
-        return                  # nothing to the right of the cursor
-    if x == 0 and not rows.hard(y):
-        st.fired.append("kill_soft_row_whole")
-    rows.del_nchar(x, y, n)
-    if y >= rows.nlines:                    # the last row went whole: the text ends at the row above
-        st.y = rows.nlines - 1
-        st.x = rows.str_len(st.y)
+    n = sum(rows.str_len(k) for k in range(y, rows.line_last(y) + 1)) - x
+    if n > 0:                   # else nothing to the right of the cursor
+        _delete_in_line(st, rows, y, x, n)
 
 
 def _delete_line(st, rows):

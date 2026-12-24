@@ -3520,7 +3520,7 @@ static int e_at_end_of_text(BUFFER *b)
 
 static void e_cursor_off_wrap(BUFFER *b);
 static void e_cursor_word_right(BUFFER *b);
-static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *was);
+static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *was, const char *what);
 
 /**
  * e_behind_line_break - Where @p, the end of the text of a line, is with the
@@ -3573,25 +3573,26 @@ static void e_delete_word_right(BUFFER *b, SCHIRM *s)
  e_cursor_word_right(b);
  end = e_behind_line_break(b, b->b);
  e_buffer_cursor_set(b, begin.y, begin.x);
- e_delete_from_cursor(b, s, end, &was);
+ e_delete_from_cursor(b, s, end, &was, "the deletion of the word");
 }
 
 /**
- * e_delete_to_end_of_row - Ctrl-Z and Ctrl-O Y: delete from the cursor to
- * the end of its row.
+ * e_delete_to_end_of_line - Ctrl-Z, Ctrl-O Y and Ctrl-K Ctrl-K: delete from the
+ * cursor to the end of its line, on whichever row of the window that is.
  * @b, @s: the buffer and its screen.
  *
- * At the end of a row there is nothing to delete, and nothing happens: no
- * Undo step is kept, so the next Ctrl-U takes back the change before it,
- * as in the Borland editors.
+ * The line break stays.  At the end of a line there is nothing to delete, and
+ * nothing happens: no Undo step is kept, so the next Ctrl-U takes back the
+ * change before it, as in the Borland editors.
  */
-static void e_delete_to_end_of_row(BUFFER *b, SCHIRM *s)
+static void e_delete_to_end_of_line(BUFFER *b, SCHIRM *s)
 {
- int n = wpe_row_len(b, b->b.y) - b->b.x;
+ POINT was = b->b, end;
 
- if (n <= 0)
-  return;
- e_del_nchar(b, s, b->b.x, b->b.y, n);
+ e_cursor_off_wrap(b);
+ end.y = wpe_line_last_row(b, b->b.y);
+ end.x = wpe_row_len(b, end.y);
+ e_delete_from_cursor(b, s, end, &was, "the deletion of the line's end");
 }
 
 /**
@@ -3875,7 +3876,7 @@ static int e_cursor_letter_deletes(FENSTER *f, int action)
  else if (action == WPE_ACT_DELETE_WORD_LEFT)
   e_delete_word_left(b, s);
  else if (action == WPE_ACT_DELETE_TO_EOL)
-  e_delete_to_end_of_row(b, s);
+  e_delete_to_end_of_line(b, s);
  else
   e_delete_line_key(b);
  e_schirm(f, 1);
@@ -4597,11 +4598,11 @@ static void e_delete_word_left(BUFFER *b, SCHIRM *s)
  e_buffer_line_place(b, &from, &in_line);
  e_cursor_word_left(b);
  if (in_line > 0)
-  e_delete_from_cursor(b, s, from, &from);
+  e_delete_from_cursor(b, s, from, &from, "the deletion of the word");
 }
 
 /**
- * e_delete_to_eol_command - Ctrl-O Y: delete to the end of the current row.
+ * e_delete_to_eol_command - Ctrl-O Y: delete to the end of the cursor's line.
  * @f: the window the prefix was pressed in.
  *
  * A closed window says why its text stays unchanged before the row is read.
@@ -4616,7 +4617,7 @@ int e_delete_to_eol_command(FENSTER *f)
   return(0);
  b = e_window_text(f);
  s = e_window_screen(f);
- e_delete_to_end_of_row(b, s);
+ e_delete_to_end_of_line(b, s);
  e_schirm(f, 1);
  e_cursor(f, 1);
  return(0);
@@ -6099,14 +6100,15 @@ static int e_span_replace(BUFFER *b, ESelReplacePlan *p, const char *what)
 /**
  * e_delete_from_cursor - Delete the text from the cursor of @b to @end, a later
  * place of its line, on however many rows it stands.
- * @was: where the cursor was when the key came.
+ * @was: where the cursor was when the key came; @what: the action, as the status
+ * row names it when there is no memory for it.
  *
  * One Undo step, made whole or not at all: refused for memory, the text and the
  * cursor are as before the key.  One Ctrl-U gives the text back with the
  * cursor behind it, as after a deletion inside a row, one Ctrl-R takes it out
  * again.
  */
-static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *was)
+static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *was, const char *what)
 {
  ESelReplacePlan p;
  POINT behind = end, after;
@@ -6127,7 +6129,7 @@ static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *w
  p.end = end;
  p.piece = E_SEL_PIECE_NONE;
  e_buffer_step_begin(b);
- if (e_span_replace(b, &p, "the deletion of the word"))
+ if (e_span_replace(b, &p, what))
  {
   after = b->b;
   e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &behind, &after);
