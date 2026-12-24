@@ -48,7 +48,7 @@ def folder_command(tmp_path):
 def test_alt_r_sent_with_the_new_size_does_not_run_the_command(folder_command, xwpe):
     make_the_window_sizeable(xwpe)
     xwpe.key("F9", delay=0.4)
-    gui_owner.holds_within(lambda: "startcmd ask build/C" in _trace(folder_command), "the question", ASK_S, poll=0.2)
+    assert gui_owner.holds_within(lambda: "startcmd ask build/C" in _trace(folder_command), "the question", ASK_S, poll=0.2)
     resize_window(xwpe, SMALL[0], SMALL[1], str(folder_command / TRACE))
     gui_owner.hold_for(SETTLED_S, "the question to have been up for a second at its small size")
     with gui_owner.held(xwpe, keys=1):

@@ -8,6 +8,7 @@ the least and hands the grid owner the pixels of the window the server gave it (
 function as at a resize.
 """
 import os
+import re
 import stat
 
 import gui_owner as owner_api
@@ -20,7 +21,7 @@ SOURCE = "int main(void){return 0;}\n"
 OUTPUT_W, OUTPUT_H = 150, 400
 X_SCREEN = "1024x768x24"
 ASK_S = 20.0
-SETTLE_S = 1.5
+QUIET = "a second of silence is over"
 
 FAKE = '''#!/bin/sh
 touch "%(marker)s"
@@ -33,6 +34,12 @@ def _trace(tmp_path):
         return (tmp_path / TRACE).read_text()
     except OSError:
         return ""
+
+
+def _keys_taken(tmp_path):
+    """How many keys the editor has taken from its window so far, by its own count."""
+    counts = re.findall(r"wl keys added=\d+ taken=(\d+)", _trace(tmp_path))
+    return int(counts[-1]) if counts else 0
 
 
 # @scenario SC-compile-28
@@ -59,9 +66,12 @@ def test_an_editor_started_under_the_floor_offers_no_run_it_and_alt_r_starts_not
     door.key("F9", window=window)
     wait_for(lambda: "startcmd ask build/C" in _trace(tmp_path), "the question", ASK_S,
              state_fn=lambda: _trace(tmp_path))
-    owner_api.hold_for(SETTLE_S, "the box to be drawn and its first second to pass")
+    wait_for(lambda: QUIET in _trace(tmp_path).rpartition("startcmd ask build/C")[2],
+             "the box to be drawn and its first second to pass", ASK_S, state_fn=lambda: _trace(tmp_path))
+    taken_before = _keys_taken(tmp_path)
     door.key("alt+r", window=window)
-    owner_api.hold_for(SETTLE_S, "the key to be read")
+    wait_for(lambda: _keys_taken(tmp_path) > taken_before, "the key to be read", ASK_S,
+             state_fn=lambda: _trace(tmp_path))
     assert not os.path.exists(str(tmp_path / "ran-fake")), \
         "Alt-R ran a command nobody could read:\n" + _trace(tmp_path)[-600:]
     assert "startcmd answer build/C run" not in _trace(tmp_path)

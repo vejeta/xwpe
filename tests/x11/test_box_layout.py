@@ -63,9 +63,8 @@ def _let_the_window_be_sized(xwpe):
     door = _door(xwpe)
     door.tool("set_window", "--overrideredirect", "1", xwpe.win)
     door.tool("windowunmap", "--sync", xwpe.win)
-    door.tool("windowmap", "--sync", xwpe.win)
-    _sleep(SETTLE_S)
-    xwpe.focus()
+    door.tool("windowmap", "--sync", xwpe.win)      # returns when the server has mapped it
+    xwpe.focus()                                    # and returns when the server says the window holds the focus
 
 
 def _let_the_script_end(xwpe):
