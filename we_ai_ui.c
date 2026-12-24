@@ -9145,6 +9145,7 @@ static void e_ai_apply_text(FENSTER *f, const char *newtext)
    fence are the fence's, the ones inside the reply belong to the user. */
 #define AI_FENCE "```"
 #define AI_FENCE_LEN 3
+#define AI_FENCE_CODE_INDENT 4      /* a line indented this far is code, never a closing fence */
 
 /* An Edit reply taken apart at its outermost fence pair.  The code is the
    file; the text before the opening fence and after the closing one is the
@@ -9177,20 +9178,36 @@ static int ai_fence_run_len(const char *line, char *mark)
 }
 
 /**
- * ai_fence_closes - Does this line close a fence opened with @run backticks?
- * @line: the first byte of a line; @run: the opening fence's run length.
+ * ai_fence_closes - Does this line close a fence opened with @run marks of @mark?
+ * @line: the first byte of a line; @mark, @run: the opening fence's mark and run length.
  *
- * A closing fence is a run at least as long as the opening one with nothing
- * but blanks after it: "```c" opens, a bare "```" closes, and a "```" met
- * inside a "````" block is content of the block.
+ * A closing fence is a run of the same mark at least as long as the opening
+ * one, indented by less than four blanks (a tab is four), with nothing but
+ * blanks after it: "```c" opens, a bare "```" closes, a "```" met inside a
+ * "````" block or inside a "~~~" one is content of the block, and so is a
+ * run indented as code.
  *
  * Return: 1 when the line closes the fence, 0 otherwise.
  */
 static int ai_fence_closes(const char *line, char mark, int run)
 {
  const char *p = line;
- while (*p == ' ' || *p == '\t') p++;
+ int indent = 0;
+ while (*p == ' ' || *p == '\t') {
+  indent += *p == '\t' ? AI_FENCE_CODE_INDENT : 1;
+  p++;
+ }
+ if (indent >= AI_FENCE_CODE_INDENT) return 0;
  return wpe_fence_closes(p, mark, (size_t)run);
+}
+
+/**
+ * ai_line_is_blank - Is the line that begins at @line empty or only blanks?
+ */
+static int ai_line_is_blank(const char *line)
+{
+ while (*line == ' ' || *line == '\t' || *line == '\r') line++;
+ return *line == '\n' || *line == '\0';
 }
 
 /**
@@ -9210,14 +9227,21 @@ static const char *ai_next_line(const char *p)
  * ai_find_opening_fence - The first fence line of a reply.
  * @reply: the whole reply.
  *
+ * A run of backticks opens a fence anywhere.  A run of tildes opens one only
+ * at the start of the text or after an empty line, never right under a line
+ * of text: there it underlines a heading (reStructuredText writes its
+ * sections so), and taking it for a fence would lose the title.
+ *
  * Return: that line's first byte, or NULL when the reply has no fence.
  */
 static const char *ai_find_opening_fence(const char *reply)
 {
  const char *line = reply;
+ int after_text = 0;
  while (*line) {
   char mark;
-  if (ai_fence_run_len(line, &mark)) return line;
+  if (ai_fence_run_len(line, &mark) && !(mark == '~' && after_text)) return line;
+  after_text = !ai_line_is_blank(line);
   line = ai_next_line(line);
  }
  return NULL;

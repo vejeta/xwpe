@@ -417,7 +417,7 @@ static int tc_line_quoted(struct tc_lines *s, const char *line, const char **tex
  *text = t;
  run = indent < TC_INDENT_CODE ? wpe_fence_run(t, &mark) : 0;
  if (s->fence_len) {                    /* in a fence: only its own closing line ends it */
-  if (wpe_fence_closes(t, s->fence_mark, s->fence_len)) s->fence_len = 0;
+  if (indent < TC_INDENT_CODE && wpe_fence_closes(t, s->fence_mark, s->fence_len)) s->fence_len = 0;
   s->prev_blank = 0;
   return 1;
  }

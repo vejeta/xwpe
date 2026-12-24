@@ -144,6 +144,14 @@
     {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_indent.py::test_the_blanks_ending_the_last_line_stay_off_a_line_that_changed", "status": "new"},
     {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_indent.py::test_a_block_that_is_the_last_line_with_no_break_and_blanks_behind_its_text", "status": "new"},
     {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_indent.py::test_a_block_that_ends_in_the_middle_of_a_wrapped_line_is_the_whole_line", "status": "new"},
-    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_indent.py::test_the_blanks_ending_the_last_line_stay_off_the_line_that_now_ends_the_block", "status": "new"}
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_indent.py::test_the_blanks_ending_the_last_line_stay_off_the_line_that_now_ends_the_block", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_fence_marks.py::test_the_fence_lines_are_not_code", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_fence_marks.py::test_a_backtick_fence_inside_a_tilde_fence_is_the_codes_own_text", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_fence_marks.py::test_a_tilde_fence_inside_a_backtick_fence_is_the_codes_own_text", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_fence_marks.py::test_a_shorter_run_of_tildes_does_not_close_a_longer_one", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_fence_marks.py::test_a_closing_run_indented_as_code_does_not_close", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_fence_marks.py::test_a_reply_that_adds_a_heading_underlined_with_tildes_keeps_it", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_fence_marks.py::test_a_reply_in_backticks_for_a_file_with_such_a_heading_has_no_fence_lines", "status": "new"},
+    {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_fence_marks.py::test_a_reply_in_tildes_that_holds_such_a_heading_keeps_the_heading", "status": "new"}
   ]
 }

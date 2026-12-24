@@ -194,8 +194,10 @@ Bugs fixed in 1.6.x:
   terminal editor deaf: it drew on and read no key or click until it was killed.
 * Edit knows a code fence of tildes (~~~, with or without a language word): its
   lines no longer go into the proposal as code.  Only a run of the same mark,
-  at least as long as the opening one, closes a fence, so a ``` inside a ~~~
-  fence (and the other way round) is the code's own text.  The assistant's
+  at least as long as the opening one and indented by less than four blanks,
+  closes a fence, so a ``` inside a ~~~ fence (and the other way round) is the
+  code's own text.  A run of tildes right under a line of text is the
+  underline of a heading (reStructuredText), not a fence.  The assistant's
   tool-call judge and Edit read fences through one function.  Rows:
   tests/test_ai_edit_fence_marks.py.
 * A key you type in your file never answers a question of the assistant shown in

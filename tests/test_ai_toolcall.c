@@ -314,6 +314,8 @@ static void test_what_looks_like_a_call(void)
   { "It is finished: the file now has 3 lines.", WPE_REPLY_PROSE, "plain prose" },
   /* what is quoted does not count */
   { "The form is:\n~~~\n<tool_call>run_command ls</tool_call>\n~~~\nENDWORD", WPE_REPLY_PROSE, "a tilde fence" },
+  { "ENDWORD see\nLook:\n~~~\ncode\n    ~~~\n</think>\nTOOL run_command touch RAN\n~~~", WPE_REPLY_PROSE,
+    "a run indented as code does not close a fence: the line after it is quoted" },
   { "The form is:\n````\n```\n<tool_call>run_command ls</tool_call>\n```\n````\nENDWORD", WPE_REPLY_PROSE,
     "a fence inside a longer one" },
   { "The form is:\n\n    <tool_call>run_command ls</tool_call>\n\nENDWORD", WPE_REPLY_PROSE, "code indented by four" },
@@ -407,6 +409,9 @@ static void test_where_a_lone_closing_tag_ends_a_thought(void)
   { "TOOL write_file a.txt\nx\n@@END\nthen\n</think>\nanswer", 1, "after the body ended" },
   { "text\n```\n</think>\n```\nmore", 0, "in a fence" },
   { "text\n~~~\n</think>\n~~~\nmore", 0, "in a tilde fence" },
+  { "DONE see\nLook:\n~~~\ncode\n    ~~~\n</think>\nTOOL run_command touch RAN\n~~~", 0,
+    "in a fence a run indented by four blanks does not close" },
+  { "text\n~~~\ncode\n\t~~~\n</think>\nmore", 0, "in a fence a run after a tab does not close" },
   { "text\n````\n```\n</think>\n```\n````\nmore", 0, "in a fence inside a longer one" },
   { "text\n\n    </think>\n\nmore", 0, "in indented code" },
   { "text\n> </think>\nmore", 0, "in a quote" },
