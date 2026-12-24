@@ -2181,6 +2181,23 @@ static void wpe_child_rest_note_ask(WpeChildRest *r, long due_ms)
 }
 
 /**
+ * wpe_child_kill_left_out - Does the test leave this SIGKILL of the end ladder out?
+ * Return: 1 for the first SIGKILL after the test armed the fault child-no-kill, then 0 for every later one.
+ *
+ * A row that needs a command to stay alive after the editor ended it (so the workspace stays taken) arms the
+ * fault; the ladder's timers run as if the signal had gone.  Nothing happens without the variable.
+ */
+static int wpe_child_kill_left_out(void)
+{
+ static int used;
+
+ if (used || wpe_test_fault_count(WPE_TEST_FAULT_CHILD_NO_KILL) == 0)
+  return(0);
+ used = 1;
+ return(1);
+}
+
+/**
  * wpe_child_rest_note_kill - SIGKILL is out (or the leader's ladder was past
  * it): the kill grace runs.
  * @r: an open record.
@@ -2200,7 +2217,8 @@ static void wpe_child_rest_note_kill(WpeChildRest *r, long due_ms)
  */
 static void wpe_child_rest_kill_now(WpeChildRest *r)
 {
- wpe_child_rest_signal(r, SIGKILL);
+ if (!wpe_child_kill_left_out())
+  wpe_child_rest_signal(r, SIGKILL);
  wpe_child_rest_note_kill(r, wpe_child_now_ms() + WPE_CHILD_END_KILL_MS);
 }
 
@@ -4715,7 +4733,8 @@ static void wpe_child_end_step(WpeChild *c)
   return;
  }
  c->end_stage = WPE_CHILD_END_KILL;
- wpe_child_end_signal(c, SIGKILL);
+ if (!wpe_child_kill_left_out())
+  wpe_child_end_signal(c, SIGKILL);
  c->end_due_ms = wpe_child_now_ms() + WPE_CHILD_END_KILL_MS;
 }
 

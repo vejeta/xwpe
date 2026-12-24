@@ -8,6 +8,7 @@ tests/x11/test_ai_contain_lease_wait.py (the same module runs under Wayland).
 """
 import os
 import pathlib
+import signal
 
 import pytest
 import gui_owner
@@ -29,13 +30,11 @@ pytestmark = [
 # The assistant's command: it writes the file, leaves a busy loop that ignores the polite end signals in its
 # group (the loop runs until it is killed, so no program of the row names a time; the cpu limit ends it if the
 # row does not), says it is there and waits.
-STUBBORN = "printf 'int x;\\n' > t.c; ulimit -t 60; trap '' TERM HUP INT; (while :; do :; done) & echo r > ready; wait"
-# With no sandbox the command's orphans stay in its group, and the editor's wait for them sets no timer
-# for its bound (the test seam): it ends only when the group is empty.  The test process is the subreaper, so the
-# ended orphans stay in the group, as zombies, until the row reaps them.  They alone do not hold a workspace: the
-# seam procid-start-unknown plays a system whose process table cannot be read, where the editor cannot know that
-# they have ended and goes on waiting.
-NO_SANDBOX = {"XWPE_AI_CONTAIN_FORCE": "none", "XWPE_TEST_FAULT": "lease-no-bound:1,procid-start-unknown:1"}
+STUBBORN = "printf 'int x;\\n' > t.c; ulimit -t 60; trap '' TERM HUP INT; (while :; do :; done) & echo $! > ready; wait"
+# With no sandbox the command's busy loop stays in its group, and the editor's wait for it sets no timer for its
+# bound (the test seam lease-no-bound): it ends only when the group is empty.  The end ladder leaves its SIGKILL
+# out once (child-no-kill), so the loop is alive, and the group truly not empty, until the row ends it by its pid.
+NO_SANDBOX = {"XWPE_AI_CONTAIN_FORCE": "none", "XWPE_TEST_FAULT": "lease-no-bound:1,child-no-kill:1"}
 STOPPED = "agent tool cancelled"
 # The family whose box the waiting start speaks in: the review's round (the wait is a level inside it).
 BOX_OPEN = gui_owner.box_open_line(gui_owner.LEASE_BOX)
@@ -66,15 +65,34 @@ def _stop_the_command(s, ws, trace):
     s.key("g")
     s.key("run it")
     s.key("\r", delay=0.5)
-    assert wait_until(s, lambda: (ws / "ready").exists(), 60, what="the command to say it is there"), \
+    assert wait_until(s, lambda: _loop_pid(ws) is not None, 60, what="the command to say it is there"), \
         _trace_text(trace)[-600:]
     s.key(ESC, delay=0.1)
     assert wait_until(s, lambda: STOPPED in _trace_text(trace), 60, what="the task stopped"), \
         _trace_text(trace)[-600:]
 
 
+def _loop_pid(ws):
+    """The process number the command wrote for its busy loop, or None until it is there."""
+    try:
+        return int((ws / "ready").read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _end_the_loop(ws):
+    """End the busy loop by its exact process number, the row's own end of it, and reap it."""
+    pid = _loop_pid(ws)
+    if pid:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    _reap_orphans()
+
+
 def _reap_orphans():
-    """Stand in for init: the hook's ended orphans are zombies of this process until somebody waits for them."""
+    """Stand in for init: the loop, once ended, is a zombie of this process until somebody waits for it."""
     try:
         while os.waitpid(-1, os.WNOHANG)[0]:
             pass
@@ -88,17 +106,30 @@ def test_esc_during_the_wait_for_the_stopped_command_ends_the_start_as_stopped(t
     a command that could not run; the keys typed before the box are kept and given back."""
     ws = tmp_path / "ws"
     _hooks(ws, {})
-    env, trace_path = _env(tmp_path, STUBBORN, dict(NO_SANDBOX, XWPE_UI_TRACE=_ui(tmp_path)))
-    with WpeSession(str(ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
-        _stop_the_command(s, ws, trace_path)
-        s.burst("ab", delay=0.1)                      # typed before the box of the wait is up
-        assert wait_until(s, lambda: BOX_OPEN in _after_the_stop(trace_path), 60, what="the waiting box"), \
-            _trace_text(trace_path)[-600:]
-        s._drain(0.3)
-        s.key(ESC, delay=0.1)
-        assert wait_until(s, lambda: BOX_CLOSED in _after_the_stop(trace_path), 60, what="the box closed"), \
-            _trace_text(trace_path)[-600:]
-        _reap_orphans()
+    fifo = tmp_path / "quiet.fifo"
+    os.mkfifo(fifo)
+    held = dict(NO_SANDBOX, XWPE_UI_TRACE=_ui(tmp_path), XWPE_UI_HOLD="lease-wait-quiet=%s" % fifo)
+    env, trace_path = _env(tmp_path, STUBBORN, held)
+    try:
+        with WpeSession(str(ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
+            _stop_the_command(s, ws, trace_path)
+            # The editor holds the quiet second of the wait for the row: what is typed now is typed before the box.
+            assert wait_until(s, lambda: gui_owner.box_quiet_held_line(gui_owner.LEASE_BOX) in _after_the_stop(trace_path),
+                              60, what="the quiet second held"), _trace_text(trace_path)[-600:]
+            s.burst("ab", delay=0.1)
+            fd = os.open(fifo, os.O_RDWR)
+            try:
+                os.write(fd, b"x")
+            finally:
+                os.close(fd)
+            assert wait_until(s, lambda: BOX_OPEN in _after_the_stop(trace_path), 60, what="the waiting box"), \
+                _trace_text(trace_path)[-600:]
+            s._drain(0.3)
+            s.key(ESC, delay=0.1)
+            assert wait_until(s, lambda: BOX_CLOSED in _after_the_stop(trace_path), 60, what="the box closed"), \
+                _trace_text(trace_path)[-600:]
+    finally:
+        _end_the_loop(ws)
     trace = _trace_text(trace_path)
     after = _after_the_stop_text(trace)
     assert any("back=2" in l for l in _ui_lines(tmp_path, RELEASE)), _ui_lines(tmp_path, "keys")

@@ -8,6 +8,7 @@ The traces sit beside the row's folder, as in the sibling modules.
 """
 import os
 import pathlib
+import signal
 import subprocess
 
 import pytest
@@ -23,13 +24,13 @@ IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME"
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": TRACE_NAME,
        "XWPE_UI_TRACE": UI_NAME, "XWPE_AI_CONTAIN_FORCE": "none",
        "XWPE_UI_HOLD": "lease-wait-quiet=" + FIFO_NAME,
-       # No timer for the wait's bound: it ends only when the group is empty.  The command's ended orphans do not hold a
-       # workspace by themselves; with a process table that cannot be read the editor cannot know that they have ended.
-       "XWPE_TEST_FAULT": "lease-no-bound:1,procid-start-unknown:1",
-       # the command writes the file, leaves a busy loop that ignores the end signals in its group, says it is there and waits;
-       # the cpu limit ends the loop if the row does not
+       # No timer for the wait's bound: it ends only when the group is empty.  The end ladder leaves its SIGKILL out
+       # once, so the busy loop lives, and the group is not empty, until the row ends it by its process number.
+       "XWPE_TEST_FAULT": "lease-no-bound:1,child-no-kill:1",
+       # the command writes the file, leaves a busy loop that ignores the end signals in its group, says its number
+       # and waits; the cpu limit ends the loop if the row does not
        "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c; ulimit -t 60; trap '' TERM HUP INT; "
-                             "(while :; do :; done) & echo r > ready; wait@@TURN@@DONE ran it"}
+                             "(while :; do :; done) & echo $! > ready; wait@@TURN@@DONE ran it"}
 ENV.update(IDENT)
 STOPPED = "agent tool cancelled"
 BOX_OPEN = gui_owner.box_open_line(gui_owner.LEASE_BOX)
@@ -54,6 +55,27 @@ class Row:
         if not self.fifo_path.exists():
             os.mkfifo(self.fifo_path)
 
+    def loop_pid(self):
+        """The process number the command wrote for its busy loop, or None until it is there."""
+        try:
+            return int((self.folder / "ready").read_text().strip())
+        except (OSError, ValueError):
+            return None
+
+    def end_the_loop(self):
+        """The row's own end of the busy loop, by its exact process number; the ended loop is reaped."""
+        pid = self.loop_pid()
+        if pid:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        try:
+            while os.waitpid(-1, os.WNOHANG)[0]:
+                pass
+        except ChildProcessError:
+            pass
+
     def ai(self):
         return self.ai_path.read_text() if self.ai_path.exists() else ""
 
@@ -72,6 +94,14 @@ def test_esc_during_the_wait_for_the_stopped_command_ends_the_start_as_stopped_u
     """The task's command is stopped and stays; the review's first question waits, the box opens, Esc answers it as
     stopped (143), and the keys typed before the box are given back."""
     row = Row(xwpe)
+    try:
+        _steps(xwpe, row)
+    finally:
+        row.end_the_loop()
+
+
+def _steps(xwpe, row):
+    """The row's steps; the busy loop of the stopped command is ended by the caller, also when a step fails."""
     for path in (row.ai_path, row.ui_path):
         path.unlink(missing_ok=True)
     (row.folder.parent / "hosthome").mkdir(exist_ok=True)
@@ -82,13 +112,13 @@ def test_esc_during_the_wait_for_the_stopped_command_ends_the_start_as_stopped_u
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
-    wait_for(lambda: (row.folder / "ready").exists(), "the command to say it is there", WAIT_S)
+    wait_for(lambda: row.loop_pid() is not None, "the command to say it is there", WAIT_S)
     xwpe.key("Escape", delay=0.2)
     wait_for(lambda: STOPPED in row.ai(), "the task stopped", WAIT_S)
     # The editor holds the quiet second of the wait for the row: what is typed now is typed before the box.
     wait_for(lambda: gui_owner.box_quiet_held_line(gui_owner.LEASE_BOX) in row.after_the_stop(),
              "the quiet second held", WAIT_S)
-    xwpe.type("ab")
+    xwpe.type_now("ab")      # no settle: the stopped command's end ladder is running, and Esc must come before its kill
     fd = os.open(row.fifo_path, os.O_RDWR)
     try:
         os.write(fd, b"x")
