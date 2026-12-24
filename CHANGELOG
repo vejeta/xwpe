@@ -141,6 +141,14 @@ Bugs fixed in 1.6.x:
   not run, and the bottom row says so instead of "Error in Process".  Another
   file you open meanwhile is no longer linked or run in its place.  Rows:
   tests/test_start_question.py.
+* Text you type while a question that opened by itself is on the screen is no
+  longer lost.  Opening a Scala file asks whether Metals may start; the
+  question takes no plain letter as an answer, but the letters, digits,
+  blanks, Backspaces, Returns and pasted text you typed for your file were
+  thrown away.  They now wait and are in your file, in the order you typed
+  them, when the box is gone; Alt with a letter, Tab, Esc and a click stay
+  the box's.  When too many keys wait, the bottom row says how many were
+  lost.  Rows: tests/test_lsp_menu.py, tests/x11/test_lsp_start_box_letters.py.
 * Ctrl-Y (Redo) after Alt-Up, Alt-Down or Duplicate Line put the cursor where
   Ctrl-U had left it, not where the command had left it with the moved or
   copied line.  Ctrl-U puts the cursor back where it was before the command,

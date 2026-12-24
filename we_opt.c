@@ -6156,6 +6156,7 @@ static int e_opt_takes_no_letter(W_OPTSTR *o, int c)
   o->focus_by_hand = 0;
  if (!chooses && !o->focus_by_hand)
  {
+  wpe_paint_question_keep(c);      /* his text: it waits for his window, never lost */
   e_opt_say(o, E_OPT_ALT_WORDS);
   return(1);
  }
@@ -7012,6 +7013,7 @@ static int e_opt_kst_asking(W_OPTSTR *o, WpeAsk *ask)
    int ret;
 
    o->ask = ask;
+   ask->keeps_letters = o->letters_off;
    ret = e_opt_kst_as(o, WPE_TEST_CTX_MESSAGE);
    o->ask = NULL;
    return(ret);

@@ -229,6 +229,9 @@ typedef struct WpeAsk
                           keeps what was typed before it (WPE_ASK_SERIES) */
  int dropped_text;     /* the text keys among what it ignored */
  int dropped_key;      /* the last of them */
+ int keeps_letters;    /* a question that opened by itself takes no plain key
+                          as an answer: what he types for his file while it
+                          is up is kept for his window (set by its box) */
 } WpeAsk;
 #define WPE_ASK(what) { (what), 0, 0, 0, 0, 0, 0 }
 /* The box of a series the user answers on purpose, as a field is typed in:
@@ -271,6 +274,7 @@ int  wpe_paint_keys_wait_key(void);
 int  wpe_paint_keys_release(const char *what);
 int  wpe_paint_keys_next(WpeTypedKey *out);
 int  wpe_paint_keys_kept(void);
+int  wpe_paint_question_keep(int c);
 int  wpe_paint_take_is_hold(void);
 /* A long work looks at the keys (we_cancel.c only): what is typed is kept in
    order and an Esc among it is told.  @take_ahead keeps what was typed

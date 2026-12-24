@@ -1483,6 +1483,14 @@ static int paint_kept_pop(WpeTypedKey *out)
  return 1;
 }
 
+/* The last key the open question read from the store, whole, and whether it
+   is the one just read; and whether the key it read straight from the display
+   came inside a paste, and ended it. */
+static WpeTypedKey  paint_question_last;
+static int          paint_question_last_set;
+static int          paint_question_in_paste;
+static int          paint_question_ends_paste;
+
 /** paint_question_key_at - Where the oldest kept key typed to the open question is, or -1 for none. */
 static int paint_question_key_at(void)
 {
@@ -1509,6 +1517,8 @@ static int paint_question_key_pop(WpeTypedKey *out)
  if (at < 0)
   return 0;
  *out = q[at];
+ paint_question_last = *out;
+ paint_question_last_set = 1;
  paint_popped_key = out->key;
  paint_popped_hold = out->hold;
  memmove(q + at, q + at + 1, (size_t)(paint_kept_n - at - 1) * sizeof *q);
@@ -2277,19 +2287,82 @@ int wpe_paint_ask_key(WpeAsk *ask)
                              ask->pasted);
  paint_quiet_begin();
  paint_asking++;               /* what is kept for his window waits for the question to close */
+ paint_question_in_paste = 0;
+ paint_question_ends_paste = 0;
  do
  {
+  paint_question_last_set = 0;
   c = wpe_paint_modal_getch();
   streaming = wpe_paint_ask_stream();
   if (streaming)
+  {
    ask->pasted = 1;
+   paint_question_in_paste = 1;
+   if (ask->keeps_letters)
+    wpe_paint_question_keep(c);    /* a pasted key is his text, not an answer */
+  }
  }
  while (streaming);
+ paint_question_ends_paste = paint_question_in_paste;
+ paint_question_in_paste = 0;
  paint_asking--;
  paint_quiet_end();
  if (paint_desk_known && paint_desk.question_ends)
   paint_desk.question_ends();
  return c;
+}
+
+/**
+ * wpe_paint_question_keep - Keep a key a question did not take, for his window.
+ * @c: the key the question's reader returned.
+ *
+ * What the user gets: a question that opened by itself while he typed takes
+ * no plain key as its answer, and nothing he types for his file is lost to it.
+ * The key goes into the store that already keeps what was typed before a
+ * question, after it, in order, and reaches the window he was typing in when
+ * the box is gone.  A key that came inside a paste is kept as pasted text and
+ * the end of the paste with it.  When the store is full the status row says
+ * how many keys were lost.
+ * Return: 1 when the key was kept, 0 when it is no key of his (a click, a new
+ * size, nothing) or the store refused it.
+ */
+int wpe_paint_question_keep(int c)
+{
+ WpeTypedKey k;
+ int before = paint_hold_refused;
+ int ends = paint_question_ends_paste;
+
+ if (c <= 0 || c == WPE_RESIZE || c == WPE_TOP_CHANGED || c == WPE_KEYS_KEPT)
+  return 0;
+ if (paint_question_last_set)
+  k = paint_question_last;
+ else
+ {
+  memset(&k, 0, sizeof k);
+  k.key = c;
+  k.pasted = (unsigned char)paint_question_in_paste;
+  if (!paint_question_in_paste && ends)
+   k.pasted = 1;               /* the last key of a paste: the display saw its end */
+ }
+ paint_question_last_set = 0;
+ paint_question_ends_paste = 0;
+ k.for_question = 0;
+ paint_kept_add(&k);
+ if (k.pasted && ends)
+ {
+  memset(&k, 0, sizeof k);
+  k.paste_end = 1;
+  paint_kept_add(&k);
+ }
+ if (paint_hold_refused > before)
+ {
+  if (paint_desk_known && paint_desk.say_keys_lost)
+   paint_desk.say_keys_lost(paint_hold_refused - before);
+  paint_hold_refused = before;
+  return 0;
+ }
+ wpe_paint_trace("question kept a key for his window");
+ return 1;
 }
 
 /**
