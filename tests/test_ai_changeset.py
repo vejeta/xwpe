@@ -26,6 +26,7 @@ from wpe_driver import OwnWaySession, WpeSession, ALT, WPE_BIN, picture_pane_row
     without_own_paths
 from gui_owner import QUESTION_WAITS, REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, Stopwatch, set_pty_size, \
     trace_text, wait_for, wait_scale
+import gui_owner
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_folder_with_number
@@ -1265,7 +1266,14 @@ def test_a_git_that_does_not_answer_the_question_about_hooks_is_not_called_a_hoo
     assert _git_out(tmp_path, "log", "--oneline").count("\n") == 1, "a commit was made"
 
 
-def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", after_question=None, wait_for=None):
+def _around(trace, needle, before=14, after=3):
+    lines = trace.splitlines()
+    at = [i for i, l in enumerate(lines) if needle in l]
+    return lines[max(0, at[0] - before):at[0] + after] if at else ["(no %r in the trace)" % needle]
+
+
+def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", after_question=None, wait_for=None,
+                         esc_on=None, hook_name="pre-commit"):
     """Drive `c` where there is no private copy, with @hook as the repository's pre-commit.
     @files: {name: text} the assistant writes (default t.c); @setup(tmp_path, g): prepare the repository after the
     seed commit; returns what the question said, the pane and Messages text, git's status and its log."""
@@ -1274,7 +1282,7 @@ def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", aft
                                 check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if setup:
         setup(tmp_path, g)
-    hk = tmp_path / ".git" / "hooks" / "pre-commit"
+    hk = tmp_path / ".git" / "hooks" / hook_name
     hk.write_text("#!/bin/sh\n" + hook)
     hk.chmod(0o755)
     files = files or {"t.c": T_NEW}
@@ -1302,7 +1310,17 @@ def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", aft
             out["asked"] = wait_screen(s, "This repository's hooks run at a commit", tmo=30)
             out["question"] = " ".join(" ".join(r.strip(" x") for r in s.display()).split())
             s.key(answer, delay=1.0)
-            out["end"] = wait_trace(s, trace, wait_for or "changeset commit end", 60)
+            if esc_on:
+                assert wait_until(s, lambda: esc_on.exists(), 30, what="the hook to start")
+                s.owned.refresh_tree()                   # note the hooks' processes while they run
+                s.key(chr(27), delay=1.0)
+                # pytest is the subreaper of what the editor's command left: it collects the ended ones, as the
+                # login shell or init does for a user, so the editor's look at the group can find it empty.
+                out["end"] = wait_until(s, lambda: (s.owned.reap_zombies(),
+                                                    "changeset hooks end" in gui_owner.trace_text(trace))[1],
+                                        60, what="the hooks' group to end")
+            else:
+                out["end"] = wait_trace(s, trace, wait_for or "changeset commit end", 60)
         if after_question:
             after_question(s)
         s._drain(0.5)
@@ -1372,6 +1390,32 @@ def test_a_head_moved_by_another_git_during_the_hooks_is_said_and_nothing_is_our
     r = _hooks_on_real_files(tmp_path, "git update-ref HEAD HEAD~1\nexit 0\n", setup=two_commits)
     assert r["end"], r["trace"]
     assert "branch moved while the hooks ran" in (r["pane"] + r["messages"]), r["pane"] + r["messages"]
+
+
+# @scenario SC-ai-agent-63
+@pytest.mark.parametrize("which,made", [("pre-commit", False), ("post-commit", True)],
+                         ids=["esc-in-pre-commit", "esc-in-post-commit"])
+def test_an_esc_while_the_hooks_work_leaves_no_lock_and_says_what_git_did(tmp_path, which, made):
+    """Esc stops the commit line.  In a pre-commit git leaves nothing (no lock, no commit, the new file back
+    as untracked); in a slow post-commit the commit is made and the index is in step with it.  The words come
+    from git's head after the group has ended, never from a guess."""
+    started = tmp_path.parent / (tmp_path.name + ".started")
+    r = _hooks_on_real_files(tmp_path, "touch '%s'\nsleep 60\n" % started, files={"t.c": T_NEW, "n.c": U_NEW},
+                             esc_on=started, hook_name=which)
+    git = tmp_path / ".git"
+    assert r["end"], "the editor never said the hooks' group had ended:\n" + r["trace"][-2500:]
+    assert not (git / "index.lock").exists(), "the stop left index.lock"
+    assert not list(git.glob("next-index-*.lock")), "the stop left a temporary index"
+    said = r["pane"] + r["messages"]
+    if made:
+        assert r["log"].splitlines()[0] != "seed", r["log"]
+        assert not any(l.endswith(" t.c") or l.endswith(" n.c") for l in r["status"].splitlines()), r["status"]
+        assert "after the commit was made" in said, said
+    else:
+        assert r["log"] == "seed\n", r["log"]
+        assert "?? n.c" in r["status"] and " A n.c" not in r["status"], \
+            r["status"] + "\n".join(_around(r["trace"], "count unknown"))
+        assert "nothing was committed by the editor" in said, said
 
 
 # @scenario SC-ai-agent-63

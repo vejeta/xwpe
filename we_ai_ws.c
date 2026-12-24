@@ -10118,8 +10118,18 @@ static int ws_hookcmt_ours(WsHookCommit *a)
  out = ws_git_answer(ck_dir, "rev-parse -q --verify HEAD", 0, &len);
  a->moved = out && strncmp(out, a->old_head, strlen(a->old_head)) != 0;
  free(out);
+ /* An empty answer reads as no answer, so first ask how many commits there are: "0" is an answer. */
+ if (WPE_FMT_WHOLE(sha, "rev-list --first-parent --count %s%s", a->old_head[0] ? a->old_head : "", a->old_head[0] ? "..HEAD" : "HEAD") != WPE_FMT_OK) {
+  wpe_ai_wait_scope_leave(&scope);
+  return -1;
+ }
+ out = ws_git_answer(ck_dir, sha, 0, &len);
+ if (!out) { wpe_ai_wait_scope_leave(&scope); wpe_ai_trace("changeset hooks count unknown"); return -1; }
+ i = atoi(out);
+ free(out);
+ if (i == 0) { wpe_ai_wait_scope_leave(&scope); return 0; }
  out = ws_git_answer(ck_dir, args, 0, &len);
- if (!out) { wpe_ai_wait_scope_leave(&scope); return -1; }
+ if (!out) { wpe_ai_wait_scope_leave(&scope); wpe_ai_trace("changeset hooks list unknown"); return -1; }
  sha[0] = '\0';
  if (out[0]) {
   p = out + strcspn(out, " \n");
@@ -10238,7 +10248,8 @@ static int ws_hookcmt_settle(FENSTER *f, WsHookCommit *a, int how, int status, c
  return 1;
 }
 
-/** How often the editor looks again, after a stop, whether the shell of the commit line has ended. */
+/** How often the editor looks again, after a stop, whether the group of the commit line has ended: the owner of
+    the children gives no event for the end of a group, and the key loop does not turn without a key. */
 #define WS_STOPPED_LOOK_MS 250
 
 static void ws_hookcmt_free(WsHookCommit *a)
@@ -10259,7 +10270,10 @@ static void ws_hookcmt_look(void *data)
  ECNT *cn = WpeEditor;
  FENSTER *f = cn && cn->mxedt > 0 ? cn->f[cn->mxedt] : NULL;
 
- if (!wpe_child_rest_gone(a->leader) && wpe_timer_add(WS_STOPPED_LOOK_MS, 0, ws_hookcmt_look, a) > 0)
+ /* A turn inside another wait (the review's own reads after the stop) starts no git of ours: the look comes
+    back when the editor waits for nothing. */
+ if ((wpe_ai_wait_depth() > 0 || wpe_ai_wait_scope_over() || !wpe_child_group_gone(a->leader)) &&
+     wpe_timer_add(WS_STOPPED_LOOK_MS, 0, ws_hookcmt_look, a) > 0)
   return;                                          /* looks again at the next turn */
  if (f) (void)ws_hookcmt_settle(f, a, WS_HOOKS_STOPPED, -1, NULL);
  ws_hookcmt_free(a);
@@ -10379,11 +10393,13 @@ static int ws_commit_with_hooks(FENSTER *f, WsStage *stage, const WsCommitWhere 
  a->why = how == WS_HOOKS_STOPPED ? "stopped" : "out of time";
  /* The end is the children's owner's to say: the shell and the git and hooks under it.  Before it nothing is guessed:
     the words say a hook is still running, and the look is made again at the next turn (ws_hookcmt_look). */
- ended = how == WS_HOOKS_ENDED || wpe_child_rest_gone(w.leader);
- if (!ended) {
-  WPE_FMT_SHOWN(q, "[AI] your hooks were %s, but a hook is still running: whether the commit was made is not known yet; this says when it is.", a->why);
-  ws_say_notice(f, q);
-  wpe_ai_trace("changeset hooks still running after the stop");
+ if (how != WS_HOOKS_ENDED) {
+  /* The questions to git are asked outside the wait the user stopped, when the group has ended. */
+  if (!wpe_child_group_gone(w.leader)) {
+   WPE_FMT_SHOWN(q, "[AI] your hooks were %s, but a hook is still running: whether the commit was made is not known yet; this says when it is.", a->why);
+   ws_say_notice(f, q);
+   wpe_ai_trace("changeset hooks still running after the stop");
+  }
   free(w.run.result);
   if (wpe_timer_add(WS_STOPPED_LOOK_MS, 0, ws_hookcmt_look, a) > 0) return 0;
   ws_hookcmt_free(a);                                 /* nothing could be armed */
