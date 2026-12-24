@@ -10239,9 +10239,13 @@ static char           g_dap_adapter_name[64] = "";/* "dlv", "gdb", ...: what
 #define E_D_DAP_BUILD_BOX "The program was not built, so it was not started.\nThe build's lines are in Messages: Alt-T goes to each one."
 #define E_D_DAP_BRK_NOMEM_LINE \
  "Not enough memory: some breakpoints were not given to the debug adapter."
-#define E_D_DAP_ERROR_MAX 2048
+#define E_D_DAP_ERROR_MAX 9216    /* the adapter's words (8 KB), its reason and the marks */
+#define E_D_DAP_REASON_MAX 512
+#define E_D_DAP_CUT_MARK  "\n(... cut)"
 static char g_dap_start_error[E_D_DAP_ERROR_MAX] = ""; /* why the adapter
                                                     refused the start      */
+static char g_dap_start_reason[E_D_DAP_REASON_MAX] = ""; /* its own reason, alone */
+static int g_dap_start_build;                 /* the refusal says the build failed */
 #define E_D_DAP_RUN_FAILED_LINE   "Program failed to start under the debugger."
 /* The stop reasons that mean "the program has just started": the adapter's
    own entry stop, and the entry-function breakpoint the editor sets itself
@@ -13933,10 +13937,35 @@ static void e_d_start_say_end(int why, const char *label, int timeout, FENSTER *
 static void e_d_dap_keep_start_error(void)
 {
  const char *why = e_dap_start_error(g_dap);
+ const char *reason = e_dap_start_refusal(g_dap);
+ size_t at;
 
  g_dap_start_error[0] = '\0';
- if (why)
-  snprintf(g_dap_start_error, sizeof g_dap_start_error, "%s", why);
+ g_dap_start_reason[0] = '\0';
+ g_dap_start_build = e_dap_start_was_build(g_dap);
+ if (reason)
+  snprintf(g_dap_start_reason, sizeof g_dap_start_reason, "%s", reason);
+ if (!why)
+  return;
+ if (snprintf(g_dap_start_error, sizeof g_dap_start_error, "%s", why) >=
+     (int)sizeof g_dap_start_error)
+ {
+  at = sizeof g_dap_start_error - sizeof E_D_DAP_CUT_MARK;
+  snprintf(g_dap_start_error + at, sizeof g_dap_start_error - at, "%s", E_D_DAP_CUT_MARK);
+ }
+}
+
+/**
+ * e_d_dap_say_start_box - The box that ends a refused start: what to do when
+ * the build failed, else what the adapter refused, in its words.
+ * @f: the window on top.
+ */
+static void e_d_dap_say_start_box(FENSTER *f)
+{
+ if (g_dap_start_build)
+  e_error(E_D_DAP_BUILD_BOX, 0, f->fb);
+ else if (g_dap_start_reason[0])
+  e_error(g_dap_start_reason, 0, f->fb);
 }
 
 /**
@@ -13960,8 +13989,9 @@ static void e_d_dap_say_start_error(FENSTER *f)
   line = nl ? nl + 1 : NULL;
  }
  g_dap_start_error[0] = '\0';
- (void)e_build_words_listed(f);
- e_error(E_D_DAP_BUILD_BOX, 0, f->fb);
+ if (g_dap_start_build)
+  (void)e_build_words_listed(f);
+ e_d_dap_say_start_box(f);
 }
 
 /**

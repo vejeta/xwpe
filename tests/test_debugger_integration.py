@@ -1147,6 +1147,11 @@ def answer(request, success, **extra):
     data = json.dumps(body).encode()
     conn.sendall(b"Content-Length: %%d\r\n\r\n" %% len(data) + data)
 
+def say(text):
+    body = dict(seq=0, type="event", event="output", body=dict(category="stderr", output=text))
+    data = json.dumps(body).encode()
+    conn.sendall(b"Content-Length: %%d\r\n\r\n" %% len(data) + data)
+
 while True:
     request = read_message()
     if request is None:
@@ -1156,6 +1161,13 @@ while True:
     elif request.get("command") == "launch" and MODE == "fail":
         answer(request, False, message="Failed to launch",
                body={"error": {"id": 3000, "format": BUILD_ERROR}})
+    elif request.get("command") == "launch" and MODE in ("refuse", "refuse-big"):
+        say("warning: symbols are old\n")
+        if MODE == "refuse-big":
+            say("FIRSTLINE\n" + "z" * 9000 + "\nLASTLINE\n")
+        answer(request, False, message="Failed to launch",
+               body={"error": {"id": 3000, "format": "Cannot run the program: permission denied"
+                               " Check the debug console for details."}})
 '''
 DLV_BUILD_ERROR = "main.go:4:5: undefined: nosuchname"
 DLV_PIDFILE = "dlv.pid"
@@ -1241,7 +1253,42 @@ def test_a_failed_dlv_launch_is_reported_and_ended(tmp_path):
             "the build error should be shown in Messages:\n%s" % _screen(w)
         assert _wait_for(w, lambda: _process_gone(pid), STEP_TIMEOUT_S), \
             "dlv (pid %d) should be gone" % pid
+        w.key("\r", delay=0.6)                  # the box that says what was refused
         _type_in_source(w)
+
+
+REFUSAL = "Cannot run the program: permission denied"
+
+
+# @scenario SC-debug-17
+def test_a_refusal_that_is_not_a_build_keeps_the_warning_before_it_and_boxes_its_words(tmp_path):
+    """The adapter says a warning on stderr and then refuses the launch for a
+    reason that is no build: Messages has both, the refusal last, without the
+    sentence about the adapter's console, and the box gives the reason, not a
+    word about a build."""
+    with _answering_dlv_session(tmp_path, "refuse", LONG_START_TIMEOUT_S) as w:
+        _run_go(w)
+        assert _wait_for(w, lambda: REFUSAL in _screen(w), START_TIMEOUT_S), _screen(w)
+        screen = _screen(w)
+        assert "warning: symbols are old" in screen, screen
+        assert "debug console" not in screen, screen
+        assert "was not built" not in screen, screen
+        assert screen.index("symbols are old") < screen.rindex(REFUSAL), screen
+
+
+# @scenario SC-debug-17
+def test_a_long_word_of_the_adapter_is_kept_from_its_end_with_a_mark(tmp_path):
+    """More than 8 KB on stderr before the refusal: the end is kept, a line
+    says that bytes were left out, and the reason stays last."""
+    with _answering_dlv_session(tmp_path, "refuse-big", LONG_START_TIMEOUT_S) as w:
+        _run_go(w)
+        assert _wait_for(w, lambda: REFUSAL in _screen(w), START_TIMEOUT_S), _screen(w)
+        w.key("\r", delay=0.6)
+        from wpe_driver import read_pane
+        pane = "\n".join(r.rstrip() for r in read_pane(w, name="Messages"))
+        assert "bytes of the adapter's words" in pane, pane[-600:]
+        assert "LASTLINE" in pane and "FIRSTLINE" not in pane, pane[-600:]
+        assert pane.rstrip().endswith(REFUSAL), pane[-300:]
 
 
 # @scenario SC-debug-29

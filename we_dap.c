@@ -174,6 +174,9 @@ struct e_dap_session {
  char         *start_words;  /* what the adapter wrote to stderr while the
                                  start was not done (dlv's compiler lines)     */
  size_t        start_words_n;/* its length                                      */
+ size_t        start_words_left_out; /* the bytes dropped from its front        */
+ char         *start_refusal; /* the adapter's own reason, console pointer cut  */
+ int           start_is_build;/* the refusal says the build failed              */
  int           spawned;       /* the adapter is this process's own child         */
  WpeChild      adapter;       /* its process, the owner's (we_child.c) to end    */
  int           adapter_end;   /* WPE_CHILD_RUNS until its end is reported        */
@@ -1410,17 +1413,26 @@ static int dap_is_refused_mark_word(const char *txt)
  */
 static void dap_keep_start_words(e_dap_session *s, const char *txt)
 {
- size_t n = strlen(txt);
- char *grown;
+ size_t n = strlen(txt), cut;
+ char *grown, *nl;
 
- if (s->start_words_n + n > DAP_START_WORDS_MAX)
-  return;
  grown = realloc(s->start_words, s->start_words_n + n + 1);
  if (!grown)
   return;
  memcpy(grown + s->start_words_n, txt, n + 1);
  s->start_words = grown;
  s->start_words_n += n;
+ if (s->start_words_n <= DAP_START_WORDS_MAX)
+  return;
+ /* The end of a build's output is what names the error: keep the end, from
+    the start of a line, and count what was left out. */
+ cut = s->start_words_n - DAP_START_WORDS_MAX;
+ nl = memchr(s->start_words + cut, '\n', s->start_words_n - cut);
+ if (nl)
+  cut = (size_t)(nl - s->start_words) + 1;
+ memmove(s->start_words, s->start_words + cut, s->start_words_n - cut + 1);
+ s->start_words_n -= cut;
+ s->start_words_left_out += cut;
 }
 
 /**
@@ -2891,6 +2903,34 @@ static int dap_start_is_awaited(e_dap_session *s, struct json_object *m)
 }
 
 #define DAP_CONSOLE_POINTER " Check the debug console for details."
+#define DAP_BUILD_WORD      "Build error"
+#define DAP_BUILD_WORD_CAPS "Build Error"
+#define DAP_LEFT_OUT_FMT    "(%zu bytes of the adapter's words left out)\n"
+
+/**
+ * dap_start_text - The words of a refused start, for Messages: what the
+ * adapter wrote to stderr (the end of it, with a mark when its front was left
+ * out), then its own reason, last.
+ * @s: the session, its refusal set.
+ * Return: a malloc'd text, or NULL.
+ */
+static char *dap_start_text(const e_dap_session *s)
+{
+ char mark[64] = "";
+ const char *reason = s->start_refusal ? s->start_refusal : "";
+ size_t words = s->start_words_n, need;
+ char *out;
+
+ if (s->start_words_left_out)
+  snprintf(mark, sizeof mark, DAP_LEFT_OUT_FMT, s->start_words_left_out);
+ need = strlen(mark) + words + strlen(reason) + 2;
+ out = malloc(need);
+ if (!out)
+  return NULL;
+ snprintf(out, need, "%s%s%s%s", mark, words ? s->start_words : "",
+          (words && s->start_words[words - 1] != '\n' && *reason) ? "\n" : "", reason);
+ return out;
+}
 
 /**
  * dap_cut_console_pointer - Take an adapter's pointer to its debug console
@@ -2926,11 +2966,13 @@ static void dap_cut_console_pointer(char *text)
 static void dap_start_refused(e_dap_session *s, struct json_object *m)
 {
  free(s->start_error);
- if (s->start_words_n > 0)
-  s->start_error = strdup(s->start_words);
- else
-  s->start_error = strdup(dap_refusal_text(m));
- dap_cut_console_pointer(s->start_error);
+ free(s->start_refusal);
+ s->start_refusal = strdup(dap_refusal_text(m));
+ dap_cut_console_pointer(s->start_refusal);
+ s->start_is_build = s->start_refusal &&
+                     (strstr(s->start_refusal, DAP_BUILD_WORD) ||
+                      strstr(s->start_refusal, DAP_BUILD_WORD_CAPS));
+ s->start_error = dap_start_text(s);
  s->start_failed = 1;
 }
 
@@ -3203,6 +3245,26 @@ const char *e_dap_start_waits_for(const e_dap_session *s)
 const char *e_dap_start_error(const e_dap_session *s)
 {
  return s ? s->start_error : NULL;
+}
+
+/**
+ * e_dap_start_refusal - The adapter's own reason for refusing the start,
+ * without the sentence that sends the user to its console, or NULL.
+ * @s: the session.
+ */
+const char *e_dap_start_refusal(const e_dap_session *s)
+{
+ return s ? s->start_refusal : NULL;
+}
+
+/**
+ * e_dap_start_was_build - Did the adapter refuse because the build failed?
+ * @s: the session.
+ * Return: 1 when it did.
+ */
+int e_dap_start_was_build(const e_dap_session *s)
+{
+ return s && s->start_is_build;
 }
 
 /**
@@ -3900,6 +3962,7 @@ static void dap_free_now(e_dap_session *s)
  e_dap_reader_free(&s->rd);
  free(s->start_error);
  free(s->start_words);
+ free(s->start_refusal);
  free(s->program);
  free(s->entry_func);
  free(s->exit_query);
