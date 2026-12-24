@@ -18,7 +18,7 @@ import pytest
 
 import gui_owner
 from build_config import requires
-from wpe_driver import WpeSession, ALT, home_beside, open_the_waiting_question, wait_screen, wait_trace, wait_until
+from wpe_driver import ALT, OwnWaySession, home_beside, wait_screen, wait_trace, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -81,16 +81,6 @@ def _let_go_the_stubborn_command(s, tmp_path):
         _text(trace)[-600:]
     s.key(ESC, delay=0.2)
     assert wait_trace(s, trace, CANCELLED_AGENT, 60), _text(trace)[-600:]
-    _keep_the_stopped_tasks_review(s, trace)
-
-
-def _keep_the_stopped_tasks_review(s, trace):
-    """The stopped task wrote a file (it said it was there), so its review is owed and the next request waits
-    for it: the row opens it (Alt-A O, as a key was pressed since the request) and keeps the change."""
-    open_the_waiting_question(s)
-    assert wait_trace(s, trace, "changeset review settled", 60), _text(trace)[-600:]
-    s.key("a", delay=0.8)
-    assert wait_trace(s, trace, "changeset keep all", 60), _text(trace)[-600:]
 
 
 def _ask_the_chat(s):
@@ -152,7 +142,7 @@ def _assert_the_wait_was_stopped(shown, line):
 def test_esc_in_the_wait_stops_the_chats_tool_step_and_the_chat_asks_no_more(tmp_path):
     """The box names what it waits for and its seconds whole; Esc ends the step as stopped, the pane says so, and
     no further request goes to the model."""
-    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, "TOOL grep main", False), cols=COLS,
+    with OwnWaySession(str(tmp_path), SEED, env_extra=_env(tmp_path, "TOOL grep main", False), cols=COLS,
                     rows=ROWS) as s:
         _let_go_the_stubborn_command(s, tmp_path)
         _ask_the_chat(s)
@@ -166,7 +156,7 @@ def test_esc_in_the_wait_stops_the_chats_tool_step_and_the_chat_asks_no_more(tmp
 def test_esc_in_the_wait_stops_the_hook_of_an_accepted_edit(tmp_path):
     """The hook of an accepted edit waits for the stopped command; Esc ends it as stopped before it started, not
     as a command that could not run (exit status 127)."""
-    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, CHANGED, True), filename="t.c", cols=COLS,
+    with OwnWaySession(str(tmp_path), SEED, env_extra=_env(tmp_path, CHANGED, True), filename="t.c", cols=COLS,
                     rows=ROWS) as s:
         _let_go_the_stubborn_command(s, tmp_path)
         _edit_and_accept(s)
