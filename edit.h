@@ -611,9 +611,7 @@ typedef struct {
                           answers it only after a second of silence */
  int letters_off;      /* ... and whose yes starts a command: no plain letter
                           answers it at all, and Enter only behind his Tab */
- int focus_by_hand;    /* his Tab chose the button under the focus */
- int focus_home;       /* the widget that had the focus when the box opened */
- int text_typed;       /* he typed text under it: Tab and Enter are text for as long as it stands */
+ int text_typed;       /* he typed text under it: the box's line names the file it goes to */
  FENSTER *text_to;     /* the window that text goes to: the one he saw under the box */
 } W_OPTSTR;
 

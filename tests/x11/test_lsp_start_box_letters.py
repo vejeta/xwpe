@@ -116,3 +116,27 @@ def test_code_typed_into_the_start_box_runs_nothing_at_a_fast_and_a_slow_pace(xw
     _wait_ui(tmp_path, "the answer", "startcmd answer lsp/metals run")
     xwpe.save()
     assert re.match(r"a\n\s*\n\s*" + SOURCE, xwpe.saved_text()), xwpe.saved_text() + _ui(tmp_path)
+
+
+@pytest.mark.parametrize("pace_s", [0.0, 1.3], ids=["fast", "slow"])
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_ENV_FOR": Rig(), "XWPE_TEST_SOURCE": SOURCE,
+                                   "XWPE_TEST_FILE": "Demo.scala"}], indirect=True)
+def test_tab_tab_return_on_an_empty_line_runs_nothing_and_is_all_in_the_file(xwpe, tmp_path, pace_s):
+    """Two Tabs and Return before any other key: only Alt with its letter, a
+    click and Esc answer the box, so nothing runs and all three keys are in the
+    file (an indent of two Tabs, then a line break)."""
+    _wait_ui(tmp_path, "the editor to stop before the box's first read", "hold %s" % START_BOX)
+    keeper = os.open(str(tmp_path / "box.fifo"), os.O_RDWR)
+    os.write(keeper, b"x")
+    os.close(keeper)
+    _wait_ui(tmp_path, "the box to read its first key", "ask %s dropped=" % START_BOX)
+    for key in ("Tab", "Tab", "Return"):
+        if pace_s:
+            xwpe.key(key, delay=pace_s)
+        else:
+            xwpe.key_now(key)
+    assert "startcmd answer" not in _ui(tmp_path), _ui(tmp_path)
+    xwpe.key("alt+r", delay=0.3)
+    _wait_ui(tmp_path, "the answer", "startcmd answer lsp/metals run")
+    xwpe.save()
+    assert re.match(r"\s+\n\s*" + SOURCE, xwpe.saved_text()), xwpe.saved_text() + _ui(tmp_path)

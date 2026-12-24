@@ -5381,8 +5381,6 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  o->ask = NULL;      /* a box the user types or moves in, until it asks */
  o->guarded = 0;     /* until its opener says the program opened it for him */
  o->letters_off = 0;
- o->focus_by_hand = 0;
- o->focus_home = 0;
  o->text_typed = 0;
  o->text_to = NULL;
  o->guard_row = 0;
@@ -6059,18 +6057,12 @@ static void e_opt_focus_by_key(W_OPTSTR *o, struct opt_run *r, int x, int y)
 /* The words of a question that dropped a key, in the row above its buttons;
    the way out comes first. */
 #define E_OPT_WAIT_WORDS "Wait a second, then press it again"
-/* What the key reader of a question answers when text typed after his Tab
-   puts the focus back where it stood: no key, no click. */
-#define E_OPT_FOCUS_HOME 0x7ffe0001
 /* The most the line that says where his text goes may be. */
 #define E_OPT_TEXT_WORDS_MAX 160
 /* ... and for a box too narrow for it (40 columns). */
 #define E_OPT_WAIT_SHORT "Wait a second, press again"
 /* ... and for a key he still holds from before it opened. */
 #define E_OPT_HELD_WORDS "Let go of the key first"
-/* What a question that takes no plain letter says from its opening, and in a narrow box. */
-#define E_OPT_ALT_WORDS "Answer: Alt and its letter, a click, or Tab then Enter"
-#define E_OPT_ALT_SHORT "Alt and its letter, or Tab, Enter"
 
 /**
  * e_opt_key_answers_at_once - Does this key answer a guarded question with no wait?
@@ -6120,8 +6112,6 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
   return;
  if (len > inner && strcmp(words, E_OPT_WAIT_WORDS) == 0)
   words = E_OPT_WAIT_SHORT;
- else if (len > inner && strcmp(words, E_OPT_ALT_WORDS) == 0)
-  words = E_OPT_ALT_SHORT;
  len = (int)strlen(words);
  if (inner > MAXSCOL)
   inner = MAXSCOL;
@@ -6136,20 +6126,10 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
 }
 
 /**
- * e_opt_key_chooses - Does this key choose a button of a question that takes no plain letter?
- *
- * Tab and Shift-Tab only.  An arrow and then Enter is how he breaks a line of
- * his text somewhere else, so an arrow moves nothing there.
- */
-static int e_opt_key_chooses(int c)
-{
- return(c == WPE_TAB || c == WPE_BTAB);
-}
-
-/**
- * e_opt_text_words - What the box says once his text goes to his window.
- * @o: the question; @words, @size: receive "Your text goes to a.scala. Alt-R
- * runs it, Esc closes this".
+ * e_opt_text_words - How a question that takes no plain key is answered.
+ * @o: the question; @words, @size: receive "Alt-R runs it, Esc closes this",
+ * and once he has typed text under it "Your text goes to a.scala. Alt-R runs
+ * it, Esc closes this".
  *
  * The file is the window he saw under the box; the letter is the one of the
  * first button when that button is not Cancel.
@@ -6159,11 +6139,29 @@ static void e_opt_text_words(const W_OPTSTR *o, char *words, size_t size)
  const char *name = o->text_to ? e_window_file_name(o->text_to) : "";
  const W_O_BTTSTR *run = o->bn > 0 ? o->bstr[0] : NULL;
  int letter = (run && run->sw != WPE_ESC && run->nc >= 0) ? toupper((unsigned char)run->header[run->nc]) : 0;
+ const char *does = (run && strcmp(run->header, "Use mine") == 0) ? "uses yours" : "runs it";
+ char how[E_OPT_TEXT_WORDS_MAX];
 
  if (letter)
-  wpe_fmt_shown(words, size, "Your text goes to %s. Alt-%c runs it, Esc closes this", name, letter);
+  wpe_fmt_shown(how, sizeof how, "Alt-%c %s, Esc closes this", letter, does);
  else
-  wpe_fmt_shown(words, size, "Your text goes to %s. Esc closes this", name);
+  wpe_fmt_shown(how, sizeof how, "Esc closes this");
+ if (o->text_typed)
+  wpe_fmt_shown(words, size, "Your text goes to %s. %s", name, how);
+ else
+  wpe_fmt_shown(words, size, "%s", how);
+}
+
+/**
+ * e_opt_say_how - Say in the box's row how it is answered, and where his text goes.
+ * @o: the question.
+ */
+static void e_opt_say_how(const W_OPTSTR *o)
+{
+ char words[E_OPT_TEXT_WORDS_MAX];
+
+ e_opt_text_words(o, words, sizeof words);
+ e_opt_say((W_OPTSTR *)o, words);
 }
 
 /**
@@ -6172,12 +6170,9 @@ static void e_opt_text_words(const W_OPTSTR *o, char *words, size_t size)
  */
 static void e_opt_keeps_text(W_OPTSTR *o, int c)
 {
- char words[E_OPT_TEXT_WORDS_MAX];
-
  wpe_paint_question_keep(c);
  o->text_typed = 1;
- e_opt_text_words(o, words, sizeof words);
- e_opt_say(o, words);
+ e_opt_say_how(o);
 }
 
 /**
@@ -6186,44 +6181,13 @@ static void e_opt_keeps_text(W_OPTSTR *o, int c)
  *
  * What the user gets: a question that opened by itself while he typed, and
  * whose yes starts a command of the folder, is answered by nothing he types
- * for his file, at any pace.  Tab after the quiet second moves the focus, and
- * Enter then presses that button; any other key in between makes the Enter a
- * line break of his text again.
- * Once he has typed any text under the box, Tab, Shift-Tab and Enter are
- * text too for as long as it stands, and only Alt with its letter, a click and
- * Esc answer; the box's line says so.  Before any text, the first Tab only
- * arms Enter on Cancel, where the focus already is, so Run it is never one
- * Tab and one Enter away.
- * Return: 1 when the key does nothing (the box says what does), 0 to use it.
+ * for his file, at any pace: letters, digits, blanks, Backspace, Tab,
+ * Shift-Tab and Enter are all his text, kept for his window.  Only Alt with
+ * its letter, a click and Esc answer, and the box's line says so.
  */
-static int e_opt_takes_no_letter(W_OPTSTR *o, int c)
+static void e_opt_takes_no_letter(W_OPTSTR *o, int c)
 {
- int chooses = e_opt_key_chooses(c);
-
- if (!chooses && c != WPE_CR)
-  o->focus_by_hand = 0;
- if ((!chooses && !o->focus_by_hand) || (o->text_typed && (chooses || c == WPE_CR)))
- {
-  o->focus_by_hand = 0;
-  e_opt_keeps_text(o, c);          /* his text: it waits for his window, never lost */
-  return(1);
- }
- if (!wpe_paint_key_after_silence())
- {
-  o->focus_by_hand = 0;
-  if (chooses)
-   e_opt_keeps_text(o, c);         /* a Tab before the quiet second moves nothing: it is his text */
-  else
-   e_opt_say(o, E_OPT_WAIT_WORDS);
-  return(1);
- }
- if (chooses && !o->focus_by_hand)
- {
-  o->focus_by_hand = 1;            /* the first Tab: Enter now presses what has the focus, Cancel */
-  return(1);
- }
- o->focus_by_hand = 1;
- return(0);
+ e_opt_keeps_text(o, c);          /* his text: it waits for his window, never lost */
 }
 
 /**
@@ -6253,15 +6217,8 @@ static int e_opt_read_key(W_OPTSTR *o)
   }
   if (o->letters_off)
   {
-   int by_hand = o->focus_by_hand;
-
-   if (e_opt_takes_no_letter(o, c))
-   {
-    if (by_hand && !e_opt_key_chooses(c) && c != WPE_CR)
-     return E_OPT_FOCUS_HOME;   /* his text came after his Tab: the focus is where it stood */
-    continue;
-   }
-   break;
+   e_opt_takes_no_letter(o, c);
+   continue;
   }
   if (wpe_paint_key_after_silence())
    break;
@@ -6668,14 +6625,6 @@ static int e_opt_run_button(W_OPTSTR *o, struct opt_run *r, int i)
   return e_opt_activate_button(o, r, i);
  r->cold = r->c;
  r->c = e_opt_read_key(o);
- if (r->c == E_OPT_FOCUS_HOME)
- {
-  e_opt_draw_button(o, i, OPT_LOOK_PLAIN);
-  r->c = o->focus_home;
-  r->cold = r->c;
-  r->sw = OPT_FOCUS;
-  return OPT_CONTINUE;
- }
  e_opt_route_button_key(o, r, i);
  if (e_opt_focus_moved_on(r))
   e_opt_draw_button(o, i, OPT_LOOK_PLAIN);
@@ -6720,7 +6669,7 @@ static WpeBoxDrawn e_opt_box_draw(WpeBox *box)
  e_opt_draw_widgets(o);
  e_opt_draw_marks(o);
  if (o->letters_off)
-  e_opt_say(o, E_OPT_ALT_WORDS);     /* before he presses anything: his letters do nothing here */
+  e_opt_say_how(o);                  /* before he presses anything: his keys are text here */
  return(WPE_BOX_DRAWN);
 }
 
@@ -6932,7 +6881,7 @@ static int e_opt_kst_run(W_OPTSTR *o, int refuse)
       return(-1);
    }
    if(!r.c) r.c = e_get_opt_sw(CDO, 0, 0, o);
-   o->focus_home = r.cold = r.c;
+   r.cold = r.c;
    if (!box.fits && e_opt_hold_clipped(o, &box, &r) == WPE_ESC)
    {
       e_opt_close(o, &box);

@@ -530,7 +530,8 @@ def test_a_return_and_a_paste_typed_while_the_start_box_is_up_reach_the_file(tmp
 TAB = "\t"
 F3_KEY = "\033OR"
 # The box's line once he has typed text: the file it goes to, and what answers.
-TEXT_WORDS = "Your text goes to Demo.scala. Alt-R runs it, Esc closes this"
+HOW_WORDS = "Alt-R runs it, Esc closes this"
+TEXT_WORDS = "Your text goes to Demo.scala. " + HOW_WORDS
 
 
 # A pause long enough to be the second with no key the question waits for: the
@@ -587,48 +588,6 @@ def test_a_tab_a_letter_and_enter_in_his_typing_run_nothing_and_are_all_in_the_f
         w.close()
 
 
-def test_a_tab_after_a_pause_then_enter_chooses(tmp_path, monkeypatch):
-    """Tab after a second with no key moves the focus, and Enter after another
-    second chooses a button: the box is answered and nothing of it is text."""
-    w, trace, release = _held_start_box(tmp_path, monkeypatch)
-    try:
-        release()
-        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
-        _wait_first_quiet(w, trace)
-        w.key(TAB, delay=0.15)
-        _wait_quiet_again(w, trace)
-        w.key("\r", delay=0.15)
-        assert wait_trace(w, trace, "startcmd answer lsp/metals", 20), gui_owner.trace_text(trace)
-        assert wait_until(w, lambda: not _start_box_is_up(w), tmo=SERVER_ENDS_S, what="the box to close")
-        assert _the_file_reads(w, "object Demo"), w.text()
-        assert "\n".join(w.display()).count("object Demo") == 1
-    finally:
-        w.close()
-
-
-def test_a_letter_after_his_tab_puts_the_focus_back_and_enter_is_text(tmp_path, monkeypatch):
-    """Tab after a pause moves the focus; a letter then is his text and the
-    focus is where it stood, so the Enter behind it is a line break and
-    chooses nothing."""
-    w, trace, release = _held_start_box(tmp_path, monkeypatch)
-    try:
-        release()
-        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
-        _wait_first_quiet(w, trace)
-        w.key(TAB, delay=0.15)
-        _wait_quiet_again(w, trace)
-        w.key("x", delay=0.15)
-        _wait_quiet_again(w, trace)
-        w.key("\r", delay=0.15)
-        assert _start_box_is_up(w), w.text()
-        assert "startcmd answer" not in gui_owner.trace_text(trace), gui_owner.trace_text(trace)
-        _answer_start_box(w, trace)
-        assert wait_until(w, lambda: re.search(r"x[^\n]*\n[^\n]*object Demo", "\n".join(w.display())),
-                          tmo=SERVER_ENDS_S, what="x, a line break and the text"), w.text()
-    finally:
-        w.close()
-
-
 # The paces a user types at, in seconds between keys: a burst, and slower than the
 # second the box waits for.
 PACES = (0.05, 0.3, 0.9, 1.2, 2.0)
@@ -659,30 +618,43 @@ def test_code_typed_under_the_start_box_runs_nothing_at_any_pace(tmp_path, monke
 
 
 @pytest.mark.parametrize("pace", PACES)
-def test_a_tab_and_an_enter_as_the_first_keys_start_nothing(tmp_path, monkeypatch, pace):
-    """Tab then Enter before any text, at any pace: the first Tab only arms
-    Enter on Cancel, where the focus is, so the box closes and the server does
-    not start.  Run it is never one Tab and one Enter away."""
+def test_tab_tab_enter_on_an_empty_line_runs_nothing_and_is_all_in_the_file(tmp_path, monkeypatch, pace):
+    """Two Tabs and Enter before any other key, at any pace, with a pause
+    before them: no key but Alt with its letter, a click and Esc answers the
+    box, so nothing runs, the box stays, and all three keys are in the file
+    (the indent of two Tabs, then a line break)."""
     w, trace, release = _held_start_box(tmp_path, monkeypatch)
     try:
         release()
         assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
         _wait_first_quiet(w, trace)
-        w.key(TAB, delay=pace)
-        w.key("\r", delay=pace)
-        assert "answer lsp/metals run" not in gui_owner.trace_text(trace), gui_owner.trace_text(trace)
-        assert wait_trace(w, trace, "startcmd answer lsp/metals cancel", 20), gui_owner.trace_text(trace)
+        for key in (TAB, TAB, "\r"):
+            w.key(key, delay=pace)
+        assert _start_box_is_up(w), w.text()
+        assert "startcmd answer" not in gui_owner.trace_text(trace), gui_owner.trace_text(trace)
+        _answer_start_box(w, trace)
+        assert wait_until(w, lambda: _first_text_row_is_blank_and_indented(w), tmo=SERVER_ENDS_S,
+                          what="the Tabs, a line break and the text"), w.text()
     finally:
         w.close()
 
 
-def test_the_box_says_where_his_text_goes_and_what_answers(tmp_path, monkeypatch):
-    """After his first text key the box's own line names the file and the keys
-    that answer; Tab then Enter is no longer one of them."""
+def _first_text_row_is_blank_and_indented(w):
+    """The window's first text row holds only the indent of the Tabs and the
+    row below it holds the text: the line break is in the file."""
+    rows = [row for row in w.display() if "object Demo" in row]
+    return len(rows) == 1 and w.display().index(rows[0]) >= 3
+
+
+def test_the_box_says_from_the_start_how_it_is_answered_and_then_where_his_text_goes(tmp_path, monkeypatch):
+    """The box's own line says Alt-R runs it and Esc closes it before any key;
+    after his first key it also names the file his text goes to."""
     w, trace, release = _held_start_box(tmp_path, monkeypatch)
     try:
         release()
         assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        assert wait_until(w, lambda: HOW_WORDS in "\n".join(w.display()), tmo=SERVER_ENDS_S,
+                          what="the box's line about how it is answered"), w.text()
         w.key("a", delay=0.2)
         assert wait_until(w, lambda: TEXT_WORDS in "\n".join(w.display()), tmo=SERVER_ENDS_S,
                           what="the box's line about his text"), w.text()

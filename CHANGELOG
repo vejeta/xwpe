@@ -137,7 +137,7 @@ Bugs fixed in 1.6.x:
   something else.  What only the build brings is asked after it, between two
   keys and never over a dialog; that box opened by itself, so no plain letter
   answers it, and Enter alone does nothing: its line says to use Alt and the
-  letter, a click, or Tab and then Enter.  A file or a project closed during its build is
+  letter or a click.  A file or a project closed during its build is
   not run, and the bottom row says so instead of "Error in Process".  Another
   file you open meanwhile is no longer linked or run in its place.  Rows:
   tests/test_start_question.py.
@@ -146,12 +146,13 @@ Bugs fixed in 1.6.x:
   question takes no plain letter as an answer, but the letters, digits,
   blanks, Backspaces, Returns and pasted text you typed for your file were
   thrown away.  They now wait and are in your file, in the order you typed
-  them, when the box is gone; Alt with a letter, Esc and a click stay the
-  box's, and so does a Tab you press after a pause.  A Tab inside your
-  typing is text, and a letter typed after a Tab puts the focus back, so an
-  Enter behind it is a line break and chooses nothing.  The text goes to the
-  window you saw under the box.  When too many characters wait, the bottom
-  row says how many were lost, after the rest is in your file.  Rows: tests/test_lsp_menu.py, tests/x11/test_lsp_start_box_letters.py.
+  them, when the box is gone.  Every key is text, Tab, Shift-Tab and Enter
+  included, and only Alt with its letter, a click and Esc answer; the box's
+  line says so ("Alt-R runs it, Esc closes this") and, once you have typed,
+  names the file your text goes to.  The text goes to the window you saw
+  under the box.  When too many characters wait, the bottom row says how
+  many were lost, after the rest is in your file.  Rows: tests/test_lsp_menu.py,
+  tests/x11/test_lsp_start_box_letters.py.
 * An Enter held down that opens a question no longer leaves a row of empty
   lines in your text.  When the question was drawn late, the repeats of the
   Enter that asked it were kept as line breaks and came out when the box

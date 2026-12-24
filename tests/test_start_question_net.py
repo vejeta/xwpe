@@ -126,8 +126,9 @@ def test_code_typed_right_after_the_key_approves_nothing(tmp_path, command):
     assert not (folder.ws / "t.e").exists() and not folder.ran.exists()
 
 
-ALT_LINE = "Answer: Alt and its letter, a click, or Tab then Enter"
-ALT_SHORT = "Alt and its letter, or Tab, Enter"
+ALT_LINE = "Alt-R runs it, Esc closes this"
+# The same line in a box that offers only "Use mine" (the command is too long to run).
+ALT_SHORT = "Alt-U uses yours, Esc closes this"
 # What the box says once he has typed text under it: where it goes, and what answers.
 TEXT_LINE = "Your text goes to t.c. Alt-R runs it, Esc closes this"
 BACK_TAB = "\033[Z"
@@ -168,22 +169,36 @@ def test_a_box_that_opened_by_itself_takes_no_letter_at_any_pace(tmp_path, text)
 
 # @scenario SC-debug-115
 @needs_gdb
-@pytest.mark.parametrize("keys", [[RUN_IT], [BACK_TAB, BACK_TAB, "\r"]], ids=["alt_letter", "back_tab_enter"])
-def test_a_box_that_opened_by_itself_is_answered_on_purpose(tmp_path, keys):
-    """Alt-R at once, and two Shift-Tabs (the first only arms Enter on Cancel)
-    to Run it and Enter, each after a second, start the debugger with the file
-    the build brought."""
+def test_a_box_that_opened_by_itself_is_answered_by_alt_and_its_letter(tmp_path):
+    """Alt-R at once starts the debugger with the file the build brought."""
+    folder, session = _brought_by_the_build(tmp_path)
+    with session as s:
+        _start(s, "borland")
+        assert _asked(s, folder), folder.traced()
+        s.key(RUN_IT, delay=0.3)
+        done = _wait(s, lambda: "run" in _answers(folder), BOX_WAIT)
+        ran = _wait(s, folder.ran.exists, BOX_WAIT)
+    assert done and ran, folder.traced()
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("keys", [[BACK_TAB, "\r"], [BACK_TAB, BACK_TAB, "\r"], ["\t", "\t", "\r"]],
+                         ids=["back_tab_enter", "two_back_tabs_enter", "tab_tab_enter"])
+def test_tabs_and_enter_in_a_box_that_opened_by_itself_are_text(tmp_path, keys):
+    """Shift-Tab and Tab, each after a second, and Enter: no key but Alt with
+    its letter, a click and Esc answers, so nothing runs and nothing is kept
+    for the folder."""
     folder, session = _brought_by_the_build(tmp_path)
     with session as s:
         _start(s, "borland")
         assert _asked(s, folder), folder.traced()
         for key in keys:
-            if keys != [RUN_IT]:
-                s._drain(SILENCE_S)
+            s._drain(SILENCE_S)
             s.key(key, delay=0.3)
-        done = _wait(s, lambda: "run" in _answers(folder), BOX_WAIT)
-        ran = _wait(s, folder.ran.exists, BOX_WAIT)
-    assert done and ran, folder.traced()
+        answered = _answers(folder)
+        s.key(ESC, delay=0.8)
+    assert answered == [] and not folder.ran.exists(), (answered, folder.traced())
 
 
 # @scenario SC-debug-115
