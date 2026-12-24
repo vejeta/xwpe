@@ -13824,6 +13824,10 @@ static void ai_question_unwait(void)
 static int g_ai_review_owed = 0;
 static int g_ai_review_follows_key = 0;   /* his Esc ended the session whose review is owed */
 
+#ifdef WPE_AI_AGENT_HOST
+static void host_farewell_wait(void);     /* with the end of a session, below */
+#endif
+
 /** ai_review_waits - Does an owed review wait for his key? */
 static int ai_review_waits(void)
 {
@@ -13923,6 +13927,9 @@ static void ai_review_opens_by_key(void)
  */
 static int ai_first_the_review(FENSTER *f)
 {
+#ifdef WPE_AI_AGENT_HOST
+ host_farewell_wait();
+#endif
  if (!g_ai_review_owed && (!wpe_ai_changeset_unseen() || !wpe_ai_changeset_has_rows()))
   return 0;
  g_ai_review_owed = 1;
@@ -27631,13 +27638,15 @@ static void host_end_deferred_clear(void);
 static int           g_host_farewell_timer = WPE_TIMER_NONE;
 static int           g_host_farewell_looks;    /* the looks at it still to make */
 static unsigned long g_host_farewell_serial;   /* the checkpoint its session wrote under */
+static WpeAiWaitRun *g_host_farewell_waited;   /* the wait of a new task for it, or NULL */
 
 /**
  * host_farewell_look - Is the engine gone?  Then what its session changed is shown.
  *
  * What the user gets: an engine at rest may write a file of the project in the moment it has to save its
  * conversation.  The look is made when it can write no more, so the review names that file too, as one that was
- * changed after the turn: he may have written there himself between two turns, and r leaves both.  When a new checkpoint was taken meanwhile, the file is in the review of that one.
+ * changed after the turn: he may have written there himself between two turns, and r leaves both.
+ * No new task takes its checkpoint before that look (host_farewell_wait).
  */
 static void host_farewell_look(void *data)
 {
@@ -27652,6 +27661,36 @@ static void host_farewell_look(void *data)
  }
  if (!g_ai_review_owed)
   g_ai_review_follows_key = 0;
+ if (g_host_farewell_waited)
+  g_host_farewell_waited->done = 1;
+}
+
+/**
+ * host_farewell_wait - Before a new task: wait until the engine of the session that ended is gone.
+ *
+ * What the user gets: the new task takes a checkpoint of its own, and what the old engine writes until it is gone
+ * belongs to the review before that.  An engine that saves and goes is gone before he sees a wait; one that does
+ * not is killed, so it lasts three seconds at the most.  After one the status row says what it waits for, and
+ * what he types meanwhile is kept for the task.
+ */
+static void host_farewell_wait(void)
+{
+ static const WpeAiWaitWords words = {
+  "the last session's engine", " Waiting ", "the last session is ending", "", "host farewell", "host-farewell-wait"
+ };
+ WpeAiWaitScope scope;
+ WpeAiWaitRun run;
+
+ if (g_host_farewell_timer == WPE_TIMER_NONE)
+  return;
+ wpe_ai_wait_run_init(&run);
+ g_host_farewell_waited = &run;
+ wpe_ai_wait_scope_enter(&scope, &words, WPE_AI_WAIT_SILENT | WPE_AI_WAIT_ROW);
+ (void)wpe_ai_wait_run(&run);
+ wpe_ai_wait_scope_leave(&scope);
+ g_host_farewell_waited = NULL;
+ if (g_ai_review_owed && !wpe_ai_changeset_has_rows())
+  g_ai_review_owed = g_ai_review_follows_key = 0;      /* it changed nothing: his new task starts */
 }
 
 /** host_farewell_begin - The engine reads the end of its input: look at what it changed when it is gone. */

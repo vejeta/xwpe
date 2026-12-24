@@ -134,6 +134,49 @@ def test_a_file_an_engine_writes_in_its_last_moment_is_in_the_review(tmp_path, m
         assert "late.txt" in screen and before in screen, screen
 
 
+def _release(fifo):
+    """Let the engine that reads the fifo go on; False while it does not read it yet."""
+    try:
+        fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return False
+    os.close(fd)
+    return True
+
+
+# @scenario SC-ai-agent-53h
+@pytest.mark.parametrize("before,late", [("", True), ("early.txt", True), ("", False)])
+def test_a_new_task_waits_for_the_engine_that_still_ends(tmp_path, monkeypatch, before, late):
+    """He ends the session and asks for the next one at once, while the engine writes its last file: that file is in
+    the review he gets first.  When there is nothing to review, what he typed meanwhile is the new task."""
+    source = ENGINE.replace("while KIND ==", "open(os.path.join(SIDE, 'go')).read()\n%swhile KIND =="
+                            % ("open('late.txt', 'w').write('late')\n" if late else ""))
+    if before:
+        source = source.replace('if KIND != "busy":', 'open(%r, "w").write("early")\nif KIND != "busy":' % before)
+    monkeypatch.setattr(sys.modules[__name__], "ENGINE", source)
+    session, side = _session(tmp_path, "polite")
+    os.mkfifo(side / "go")
+    trace = tmp_path / "ai.trace"
+    with session as s:
+        _start(s, trace, side, True)
+        s.key(ALT.AI, delay=0.5)
+        s.key("g", delay=0.8)
+        s.key(ESC, delay=0.1)
+        s.key(ALT.AI, delay=0.1)
+        s.key("g", delay=0.1)
+        if not late:
+            s.key("second task", delay=0.1)
+        assert wait_until(s, lambda: _release(side / "go"), 5, what="the engine at its last file"), trace.read_text()[-900:]
+        if not late:
+            assert wait_screen(s, "second task", tmo=20), "\n".join(s.display())
+            assert gui_owner.REVIEW_SETTLED not in trace.read_text()
+            return
+        wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)
+        screen = "\n".join(s.display())
+        assert (tmp_path / "ws" / "late.txt").exists(), "the engine was gone before it wrote"
+        assert "late.txt" in screen and before in screen, screen
+
+
 # @scenario SC-ai-agent-53g
 def test_what_he_wrote_between_the_turn_and_the_end_stays_his(tmp_path, monkeypatch):
     """The turn wrote a file, he changed it in another program, and the session ended: r leaves his text."""
