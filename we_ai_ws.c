@@ -4490,12 +4490,12 @@ static void ws_grants_clear(WpeConv *c)
  */
 int wpe_ai_scope_can_grant(const char *dir)
 {
- char real[WPE_PATH_RESOLVED_MAX], home[WPE_PATH_RESOLVED_MAX];
- const char *h = getenv("HOME");
+ char real[WPE_PATH_RESOLVED_MAX], home[WPE_PATH_RESOLVED_MAX], named[WPE_PATH_SIZE];
 
  if (!dir || !dir[0]) return 0;
  if (wpe_path_resolve(dir, real, sizeof real) != WPE_PATH_RESOLVED) return 0;
- if (h && *h && wpe_path_resolve(h, home, sizeof home) == WPE_PATH_RESOLVED && wpe_path_lies_in(real, home))
+ if (wpe_user_home(named, sizeof named) == 0 && wpe_path_resolve(named, home, sizeof home) == WPE_PATH_RESOLVED &&
+     wpe_path_lies_in(real, home))
   return 0;                                                /* his home, or a folder above it */
  if (wpe_contain_holds_credentials(real)) return 0;        /* his home, ~/.config, ~/.ssh: this read only, or no */
  return strcmp(real, "/") != 0;

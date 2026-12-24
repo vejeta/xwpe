@@ -862,6 +862,9 @@ static int hold_home_look(const char *real, WpeHomeHold *h)
  return 0;
 }
 
+/* The folders of start files looked through for a link into a project. */
+static const char *const hold_feeds_folders[] = { ".config", ".ssh", NULL };
+
 /**
  * hold_feeds_look - Look for a link of the home's start files that leads into a project.
  * @k: the look, with its project.  Programs (~/.local/bin, the desktop's entries) are no start files here: a link to
@@ -872,6 +875,7 @@ static void hold_feeds_look(HoldLook *k)
  char path[WPE_PATH_SIZE];
  struct dirent *e;
  struct stat st;
+ int i;
  DIR *d = opendir(k->root);
 
  while (d && !k->from[0] && (e = readdir(d)) != NULL) {
@@ -883,10 +887,9 @@ static void hold_feeds_look(HoldLook *k)
  }
  if (d)
   closedir(d);
- if (!k->from[0] && wpe_path_join(path, sizeof path, k->root, ".config") == 0)
-  hold_links_below(k, path, 0, 1);
- if (!k->from[0] && wpe_path_join(path, sizeof path, k->root, ".ssh") == 0)
-  hold_links_below(k, path, 0, 1);
+ for (i = 0; !k->from[0] && hold_feeds_folders[i]; i++)
+  if (wpe_path_join(path, sizeof path, k->root, hold_feeds_folders[i]) == 0)
+   hold_links_below(k, path, 0, 1);
 }
 
 /**

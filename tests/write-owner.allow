@@ -19,7 +19,7 @@ we_gitwatch.c|r2:gw_ledger|1|keep|the ledger line of a held entry, in the watch'
 we_gitwatch.c|r2:gw_replace_file|1|keep|the start's own bytes put back into a file of git's data under a name of its own and renamed over it, below a folder descriptor, never through a link
 we_contain.c|r24a:contain_additive_entry|2|keep|the device and inode of an entry of the workspace's top, written into the option the helper compares with the entry at its name before it grants it (a link or another file put there since is refused); a look of one moment, handed over at once, kept nowhere
 we_homehold.c|r24a:hold_same_folder|4|keep|two looks at the same moment, to tell that two paths are one folder (the home through a link or a second mount); nothing is kept
-we_homehold.c|r25b:-|9|keep|names of other programs' start files below the user's home, only to keep a command from writing them; the editor keeps nothing of its own there
+we_homehold.c|r25b:-|10|keep|names of other programs' start files below the user's home, only to keep a command from writing them; the editor keeps nothing of its own there
 we_homehold.c|r8:hold_way_link|1|keep|reads where a link of the user's leads, to hold the place; changes nothing
 we_pin.h|r24a:wpe_pin_id|2|keep|the device and inode of a place of the sandbox's view, taken without following a link and handed to the view at once, to be compared inside the sandbox with the place at that name before the command runs; nothing is remembered across starts
 we_contain.c|r8:contain_swap_seam|2|keep|a test seam that renames a folder of a test's own tree aside and puts a link at its name, armed only in a test run: no text of the user's
