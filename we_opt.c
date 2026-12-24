@@ -2072,16 +2072,18 @@ static const char *e_opt_engine_word(int engine)
 #endif
 #endif
 
+static void e_opt_own_set(char **field, const char *value);
+
 int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
 {
  if (WpeStrccmp("Arguments", option) == 0)
-  e_prog.arguments = WpeStrdup(value);
+  e_opt_own_set(&e_prog.arguments, value);
  else if (WpeStrccmp("Project", option) == 0)
-  e_prog.project = WpeStrdup(value);
+  e_opt_own_set(&e_prog.project, value);
  else if (WpeStrccmp("Exedir", option) == 0)
-  e_prog.exedir = WpeStrdup(value);
+  e_opt_own_set(&e_prog.exedir, value);
  else if (WpeStrccmp("IncludePath", option) == 0)
-  e_prog.sys_include = WpeStrdup(value);
+  e_opt_own_set(&e_prog.sys_include, value);
  else if (WpeStrccmp("Debugger", option) == 0)
   e_deb_type = atoi(value);
  else if (WpeStrccmp("DAPAdapter", option) == 0)
