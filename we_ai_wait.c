@@ -175,11 +175,17 @@ static void ai_wait_row_over(const WpeAiWaitScope *s);
 static int ai_wait_leave_asked;   /* the user typed Alt-X or closed the window while a box was up: the quit is owed when the last level ends */
 #define AI_WAIT_LEAVE_TWICE 2     /* ... and he did it again: he leaves, whatever became of the wait */
 static int ai_wait_leave_queued;  /* the quit is on the paint owner's turn already */
+static int ai_wait_insists;       /* he wished to leave twice before a task's checkpoint was there: the task that waits for it is not asked about */
 static int ai_wait_begins;        /* a level that begins work has just ended whole, and that work is not there yet */
 
 int wpe_ai_wait_work_begins(void)
 {
  return ai_wait_begins;
+}
+
+int wpe_ai_wait_leave_insists(void)
+{
+ return ai_wait_insists;
 }
 
 /**
@@ -192,6 +198,7 @@ static void ai_wait_leave_run(void *data)
  ai_wait_leave_queued = 0;
  wpe_ai_trace("wait leave asked");
  e_quit(WpeEditor->f[WpeEditor->mxedt]);
+ ai_wait_insists = 0;                  /* he answered No to something else: the next wish is a new one */
 }
 
 /**
@@ -222,8 +229,11 @@ int wpe_ai_wait_scope_leave(WpeAiWaitScope *s)
  if (!ai_level_top) wpe_ai_wait_part(NULL);
  s->under = NULL;
  outcome = s->outcome;
- if ((s->flags & WPE_AI_WAIT_LEAVE_AFTER) && outcome != WPE_AI_WAIT_WHOLE && ai_wait_leave_asked < AI_WAIT_LEAVE_TWICE)
-  ai_wait_leave_asked = 0;     /* nothing begins that the quit could name: he stays, and the pane says why */
+ if ((s->flags & WPE_AI_WAIT_LEAVE_AFTER) && outcome != WPE_AI_WAIT_WHOLE) {
+  ai_wait_insists = ai_wait_leave_asked >= AI_WAIT_LEAVE_TWICE;
+  if (!ai_wait_insists)
+   ai_wait_leave_asked = 0;    /* nothing begins that the quit could name: he stays, and the pane says why */
+ }
  ai_wait_begins =(s->flags & WPE_AI_WAIT_LEAVE_AFTER) && outcome == WPE_AI_WAIT_WHOLE;
  ai_wait_leave_deliver();
  ai_wait_begins = 0;

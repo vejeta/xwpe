@@ -87,6 +87,9 @@ int wpe_ai_wait_scope_leave(WpeAiWaitScope *s);
 /** wpe_ai_wait_work_begins - Is the quit's question asked between a level that begins work (LEAVE_AFTER) and that work? */
 int wpe_ai_wait_work_begins(void);
 
+/** wpe_ai_wait_leave_insists - Does he leave by a second wish, which stopped the level that begins work?  He is not asked about that work. */
+int wpe_ai_wait_leave_insists(void);
+
 /**
  * wpe_ai_wait_part - Say what a long family is at now, in place of its words, until NULL or its end.
  * @words: such as "looking at project 64 of 400"; it stands before the seconds.

@@ -237,6 +237,23 @@ def test_closing_the_window_of_a_task_asks_before_it_ends_it(tmp_path, kind):
             ws.owed()
 
 
+# @scenario SC-ai-quit-at-work-15
+def test_closing_the_window_of_a_run_that_is_done_asks_nothing(tmp_path):
+    """The assistant said its last word and its review waits: Ctrl-W ends no work, so nothing says it does.  The
+    window goes, the review goes on waiting, and r puts his file back."""
+    ws = Ws(tmp_path, builtin=WRITES + "DONE ok")
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        in_his_file(s)
+        s.key(CTRL_W, delay=1.0)
+        assert ENDS_WITH_WINDOW not in shown(s), shown(s)
+        assert wait_until(s, lambda: "target gone" in ws.trace(), 20, what="the window to go"), shown(s)
+        ws.open_it()
+        ws.answer("r")
+        ws.is_put_back()
+
+
 # @scenario SC-ai-quit-at-work-11
 @pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
 def test_a_run_that_only_waits_for_its_review_is_not_at_work(tmp_path, git):

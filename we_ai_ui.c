@@ -30833,17 +30833,20 @@ static int ai_op_targets_window(const ai_async_op *op, const FENSTER *closing)
  return e_window_pane(closing) == WPE_PANE_ASSISTANT;
 }
 
+static int ai_run_waits_for_its_review(void);   /* with the quit's questions, below */
+
 /**
  * wpe_ai_window_holds_work - Would closing this window end work of the assistant?
  * @f: the window the user is about to close.
  *
  * What the user gets: closing a window says nothing about the task that was started from it, so he is asked
  * first.  A task that belongs to another window goes on and is not asked about.
+ * A run that is done and waits for its review is no work, as at the quit: the review goes on waiting.
  * Return: 1 when a running task, chat or hosted turn ends with the window, else 0.
  */
 int wpe_ai_window_holds_work(const FENSTER *f)
 {
- if (g_ai_op && ai_op_targets_window(g_ai_op, f))
+ if (g_ai_op && ai_op_targets_window(g_ai_op, f) && !ai_run_waits_for_its_review())
   return 1;
  if (g_ai_chat && g_ai_chat->active && g_ai_chat->ref == f)
   return 1;
@@ -30958,6 +30961,8 @@ static int ai_run_waits_for_its_review(void)
  */
 static int ai_task_at_work(void)
 {
+ if (wpe_ai_wait_leave_insists())
+  return 0;                            /* his second Alt-X stopped the checkpoint the task waited for: it has done nothing yet */
  if ((ai_turn_running() && !ai_run_waits_for_its_review()) || wpe_ai_wait_work_begins())
   return 1;
 #ifdef WPE_AI_AGENT_HOST
@@ -30990,6 +30995,8 @@ static void ai_work_endwork_say(char *out, size_t n, int count)
  */
 static int ai_work_has_changes(void)
 {
+ if (wpe_ai_wait_work_begins())
+  return 0;                            /* it has not started: nothing to look at, and the look's own wait would end the mark */
  return wpe_ai_changeset_uncounted() || wpe_ai_changeset_files() > 0;
 }
 
