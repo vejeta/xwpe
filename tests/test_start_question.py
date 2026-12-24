@@ -26,7 +26,7 @@ from test_startplan import Folder, _screen, _wait
 from test_startplan_run import (ALT_L, ARGS_PROGRAM, CTRL_F9, ESC, INSTALL_PROJECT, RUN_IT, RUN_WAIT, RUST_SEED,
                                 SETTLE, _args_out, _executable, _open_project)
 from test_child_ends import _open_file
-from wpe_driver import ALT, wait_screen, wait_trace
+from wpe_driver import ALT, release_fifo_hold, wait_screen, wait_trace
 
 pytestmark = needs("gcc")
 
@@ -58,15 +58,21 @@ class Gate:
         self.go = folder.tmp / "gcc.go"
         bindir = folder.tmp / "gate-bin"
         bindir.mkdir()
-        _executable(bindir / "gcc", "#!/bin/sh\necho x >> '%s'\nuntil [ -e '%s' ]; do sleep 0.05; done\n%s\nexec %s \"$@\"\n"
-                    % (self.started, self.go, then, shutil.which("gcc")))
+        os.mkfifo(self.go)
+        # The first call holds on the row's fifo until open() writes to it, and says it was let go; the
+        # calls after it (the link) go on at once.  The stand-in polls nothing.
+        passed = folder.tmp / "gcc.passed"
+        _executable(bindir / "gcc",
+                    "#!/bin/sh\necho x >> '%s'\n"
+                    "if [ ! -e '%s' ]; then read go < '%s'; echo x > '%s'; fi\n%s\nexec %s \"$@\"\n"
+                    % (self.started, passed, self.go, passed, then, shutil.which("gcc")))
         self.env = {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", ""))}
 
     def is_reached(self):
         return self.started.exists()
 
     def open(self):
-        self.go.write_text("")
+        release_fifo_hold(str(self.go))
 
 
 def _run_folder(tmp_path):
@@ -111,7 +117,6 @@ def test_run_asks_before_the_build_and_no_builds_nothing(tmp_path):
         asked = wait_screen(s, ASKED, tmo=BOX_WAIT)
         early = gate.is_reached()
         s.key(ESC, delay=0.8)
-        gate.open()
         s._drain(SETTLE)
         screen = _screen(s)
     assert asked, "no question at the key:\n" + screen
@@ -160,7 +165,6 @@ def test_the_debugger_asks_before_the_build(tmp_path):
         asked = wait_screen(s, ASKED_GDBINIT, tmo=BOX_WAIT)
         early = gate.is_reached()
         s.key(ESC, delay=0.8)
-        gate.open()
         s._drain(SETTLE)
         screen = _screen(s)
     assert asked, "no question at the key:\n" + screen
