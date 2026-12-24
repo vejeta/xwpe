@@ -57,6 +57,7 @@ keeps|e_lsp_ui_key|the letter after the Alt-Q prefix, typed with the prefix
 # below are listed once, as readers for the engine.
 wraps|e_opt_getch|reads the key of a box the engine runs: a message box carries the question, a dialog keeps its type-ahead
 wraps|e_opt_read_key|reads the focused widget's key; its callers are classified
+wraps|e_opt_takes_a_key_of_two|reads the key behind a prefix for e_opt_read_key; the engine's reader says whose key it is
 wraps|e_opt_run_checkbox|reads one key for the focused checkbox and routes it; the engine's reader says whose key it is
 wraps|e_opt_run_radio|reads one key for the focused radio option and routes it; the engine's reader says whose key it is
 wraps|e_opt_run_button|reads one key for the focused button and routes it; the engine's reader says whose key it is
