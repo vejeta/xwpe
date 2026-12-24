@@ -1642,7 +1642,8 @@ the address, as for your own git.  A file you include for some folders only
 review, and the hooks it runs, use the same.  When the project's own
 configuration names another person or address than your files do, the question
 about git work and the @key{c} of the review show it, @samp{(from this
-project)}; at @samp{auto} there is no question.  Nothing else gets them (not a
+project)}, the name on a row of its own after a bar, as text that is not the
+editor's; at @samp{auto} there is no question.  Nothing else gets them (not a
 plain command or an engine) and the editor writes them in no trace or report.
 The first git work in a project, and the first after a config file changed, asks
 git once for them; if git cannot be asked, or none is configured, or

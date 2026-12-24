@@ -1681,7 +1681,8 @@ project that leads out counts as outside) and judges where a path really lands:
   folders only (`includeIf`) counts there. The commit you make with `c` in the
   review, and the hooks it runs, use the same. When the project's own
   configuration names another person or address than your files do, the question
-  about git work and the `c` of the review show it, `(from this project)`; at
+  about git work and the `c` of the review show it, `(from this project)`,
+  the name on a row of its own after a bar, as text that is not the editor's; at
   `auto` there is no question. Nothing else gets
   them (not a plain command or an engine) and the editor writes them in
   no trace or report. The first git work in a project, and the first after a

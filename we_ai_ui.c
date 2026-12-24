@@ -20375,84 +20375,84 @@ static int ai_agent_approve_fields(FENSTER *f, const char *what, const char *con
  */
 static int ai_approval_ask_text(FENSTER *f, const char *what, const char *noun, char **refusal);
 static int ai_approval_ask_shown(FENSTER *f, char *shown, const char *what, const char *noun, char **refusal);
+static int ai_approve_naming(FENSTER *f, const char *what, int is_run, const char *noun, const char *whose,
+                             char **refusal);
 
 static int ai_agent_approve(FENSTER *f, const char *what, int is_run, const char *noun,
                             char **refusal)
 {
- char *lead = ai_taint_lead_take(), *suffix = ai_taint_suffix_take();
- if (!lead) lead = ai_home_lead(is_run);
- if (refusal) *refusal = NULL;
- if (lead) {               /* the question that follows text it read, at every dial: one question, one y */
-  /* The request alone on its own row between what the question is and why: a command can then never speak as
-     the editor's own sentence, and the box takes no key before its last row was seen. */
-  const char *rows[3] = { lead, what, suffix };
-  char *shown = ai_approval_rows_text(rows, suffix ? 3 : 2);
-  int ok = 0;
-  ai_approval_rows_foreign(suffix ? 3 : 2, suffix != NULL);
-  free(lead);
-  if (shown) ok = ai_approval_ask_shown(f, shown, what, noun, refusal);   /* the pane when it fits, else the box */
-  else ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
-  free(suffix);
-  return ok;
- }
- if (ai_dial_passes(is_run)) {
-  ai_agent_note_auto_approved(f, what);
-  return 1;
- }
- return ai_approval_ask_text(f, what, noun, refusal);
+ return ai_approve_naming(f, what, is_run, noun, NULL, refusal);
 }
 
-/**
- * ai_git_work_whose - Whose commit git work here would make, as a sentence, when the project says another than he does.
- * Return: the sentence (free it), or NULL when it is his own identity or cannot be told.
- */
-static char *ai_git_work_whose(FENSTER *f)
-{
- char *whose = wpe_ai_git_identity_of_project(f), *said = NULL;
-
- if (whose) said = wpe_fmt_dup("A commit here is made as %s (from this project).", whose);
- free(whose);
- return said;
-}
+/* The editor's own row before the name a project sets for the commits made in it. */
+#define AI_COMMIT_WHOSE "A commit here is made as (from this project):"
+/* The rows such a question may have: the owed words, the request, the reason, and the two about whose commit. */
+#define AI_APPROVE_ROWS_MAX 5
 
 /**
- * ai_approve_git_work - Ask about a command that is git work, and say whose commit it would make.
- * @f, @what, @refusal: as in ai_agent_approve.
+ * ai_approve_in_rows - Ask with the request and what belongs to it on rows of their own.
+ * @f, @what, @noun, @refusal: as in ai_agent_approve; @lead: the words that come first, or NULL; @suffix: the
+ * reason after the request, or NULL; @whose: the name a project sets for a commit, or NULL.
  *
- * What the user gets: a project whose own configuration names another person or address says so in the question,
- * before the commit is made and not after it was pushed.  With an identity that is his own the question is the
- * usual one, and so it is when the dial passes the command.
+ * What the user gets: a command, and a name that comes from the project, stand each on rows with the mark of
+ * text that is not the editor's, so neither can speak as the editor's own sentence; and the box takes no key
+ * before its last row was seen.
+ * Return: 1 when allowed.
  */
-static int ai_approve_git_work(FENSTER *f, const char *what, char **refusal)
+static int ai_approve_in_rows(FENSTER *f, const char *lead, const char *what, const char *suffix, const char *whose,
+                              const char *noun, char **refusal)
 {
- char *said = ai_dial_passes(1) ? NULL : ai_git_work_whose(f), *shown;
- const char *rows[2];
+ const char *rows[AI_APPROVE_ROWS_MAX];
+ unsigned foreign = 0;
+ char *shown;
+ int n = 0;
 
- if (!said) return ai_agent_approve(f, what, 1, AI_NOUN_COMMAND, refusal);
- rows[0] = what;
- rows[1] = said;
- shown = ai_approval_rows_text(rows, 2);
- ai_approval_rows_foreign(2, 1);
- free(said);
- if (refusal) *refusal = NULL;
- if (shown) return ai_approval_ask_shown(f, shown, what, AI_NOUN_COMMAND, refusal);
+ if (lead) {
+  rows[n++] = lead;
+  foreign |= AI_QUESTION_ROW(n);              /* the request, on the row after it */
+ }
+ rows[n++] = what;
+ if (suffix) rows[n++] = suffix;
+ if (whose) {
+  rows[n++] = AI_COMMIT_WHOSE;
+  foreign |= AI_QUESTION_ROW(n);
+  rows[n++] = whose;
+ }
+ shown = ai_approval_rows_text(rows, n);
+ g_ai_question_foreign = foreign;
+ if (shown) return ai_approval_ask_shown(f, shown, what, noun, refusal);   /* the pane when it fits, else the box */
  ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
  return 0;
 }
 
 /**
- * ai_taint_suffix_say_whose - Add whose commit it would make to the question a command owes after text was read.
+ * ai_approve_naming - ai_agent_approve, for a command that may commit under the name @whose the project sets.
+ * @whose: "NAME <ADDRESS>", shown in whatever question is put, or NULL when the identity is the user's own.
+ *
+ * What the user gets: a project whose own configuration names another person or address says so before the
+ * commit is made and not after it was pushed.  Where the dial passes the command there is no question.
  */
-static void ai_taint_suffix_say_whose(FENSTER *f)
+static int ai_approve_naming(FENSTER *f, const char *what, int is_run, const char *noun, const char *whose,
+                             char **refusal)
 {
- char *said = ai_taint_suffix ? ai_git_work_whose(f) : NULL, *both;
+ char *lead = ai_taint_lead_take(), *suffix = ai_taint_suffix_take();
+ int ok;
 
- if (!said) return;
- both = wpe_fmt_dup("%s %s", ai_taint_suffix, said);
- free(said);
- if (!both) return;                           /* the question is put without it */
- free(ai_taint_suffix);
- ai_taint_suffix = both;
+ if (!lead) lead = ai_home_lead(is_run);
+ if (refusal) *refusal = NULL;
+ if (lead) {               /* the question that follows text it read, at every dial: one question, one y */
+  ok = ai_approve_in_rows(f, lead, what, suffix, whose, noun, refusal);
+ } else if (ai_dial_passes(is_run)) {
+  ai_agent_note_auto_approved(f, what);
+  ok = 1;
+ } else if (whose) {
+  ok = ai_approve_in_rows(f, NULL, what, NULL, whose, noun, refusal);
+ } else {
+  ok = ai_approval_ask_text(f, what, noun, refusal);
+ }
+ free(lead);
+ free(suffix);
+ return ok;
 }
 
 /**
@@ -23068,7 +23068,7 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
  int with_git = ai_tool_git_flag(&arg);
  int with_net = ai_tool_net_flag(&arg);
  const char *git_refusal;
- char *refusal;
+ char *refusal, *whose;
  int approved, web, net, asks;
 
  if (!with_git) with_git = ai_tool_git_flag(&arg);          /* the two marks in either order */
@@ -23085,15 +23085,14 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
   return ai_step_result(text, strdup(AI_APPROVAL_NO_MEMORY));
  if (asks == AI_TAINT_COMMAND_REFUSED)         /* he said no to it, and has not spoken since: the model is told, he is not asked */
   return ai_step_result(text, ai_agent_deny(f, AI_TOOL_RUN_COMMAND, arg));
+ whose = with_git ? wpe_ai_git_identity_of_project(f) : NULL;
  if (asks == 1) {                              /* the question names the command, never the model's mark */
-  if (with_git) ai_taint_suffix_say_whose(f);
-  approved = ai_agent_approve(f, arg, 1, AI_NOUN_COMMAND, &refusal);
+  approved = ai_approve_naming(f, arg, 1, AI_NOUN_COMMAND, whose, &refusal);
   ai_taint_command_settle(arg, approved);
- } else if (with_git) {
-  approved = ai_approve_git_work(f, shown, &refusal);
  } else {
-  approved = ai_agent_approve(f, shown, 1, AI_NOUN_COMMAND, &refusal);
+  approved = ai_approve_naming(f, shown, 1, AI_NOUN_COMMAND, whose, &refusal);
  }
+ free(whose);
  if (!approved)
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_RUN_COMMAND, shown, refusal));
  net = ai_command_net(arg, with_net);   /* judged before its own output counts as read */

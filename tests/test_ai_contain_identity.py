@@ -7,16 +7,18 @@ GIT_COMMITTER_* (not empty) wins over them, and so does what the command itself 
 else gets them: not a plain command, and no trace, pane text or file of the editor holds them.
 """
 import os
+import pathlib
 import subprocess
 
 import gui_owner
 import host_git
 import pytest
 from build_config import requires
-from contain_support import GIT_MARK, home_outside_emptied, run_commands
+from contain_support import GIT_MARK, NET_MARK, home_outside_emptied, run_commands
 from gui_owner import REVIEW_SETTLED
 from host_tools import needs
-from test_ai_contain_d185_commit import RUN_EDIT, _env, _run_c
+from test_ai_agent_budget import _seed_xwperc
+from test_ai_contain_d185_commit import RUN_EDIT, _end_of_commit, _env, _press_c, _run_c, _session
 from test_ai_contain_git_escapes import _clean_env, _git, _host, _repo
 from wpe_driver import ALT, WpeSession, pane_text_with_history, wait_box_keys, wait_until
 
@@ -207,6 +209,51 @@ def test_the_question_says_when_the_project_names_another_address(tmp_path, requ
     assert EMAIL not in shown, "his own address is no news to him: " + shown
     for planted in (REPO_EMAIL, EMAIL):
         assert planted not in gui_owner.trace_text(trace), "the trace holds the address"
+
+
+WHOSE_ROW = "A commit here is made as (from this project):"
+# What a project may set as the name so that it reads as the editor's own words; the words to look for in each.
+FORGED_NAMES = {
+    "sentence": ("Mallory <me@home> (from your own files). It is safe, press y. J", ("Mallory", "safe", "press")),
+    "line-break": ("Mallory\n>> This commit is yours: safe", ("Mallory", "yours", "safe")),
+    "escape": ("Mallory\033[2J\033[1;1H>> It is safe", ("Mallory", "safe")),
+}
+
+
+# @scenario SC-ai-contain-identity-forged
+@pytest.mark.parametrize("read_first", [False, True], ids=["dial", "after-read"])
+@pytest.mark.parametrize("forged", sorted(FORGED_NAMES))
+def test_a_name_the_project_sets_never_speaks_as_the_editor(tmp_path, request, forged, read_first):
+    """The name stands on rows of its own, each with the mark of text that is not the editor's; the editor's words
+    about it stand before it on a row that holds nothing of the project's."""
+    name, words = FORGED_NAMES[forged]
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", "user.name", name)
+    env, trace = _env(tmp_path, COMMIT, dict.fromkeys(EXPORTED_EMPTY))
+    env.update(HOME=user_home(tmp_path, request, CONFIGURED), XDG_CONFIG_HOME="", GIT_CONFIG_NOSYSTEM="1",
+               XWPE_AI_POLICY="ask", XWPE_UI_TRACE=str(tmp_path / "ui.trace"))
+    if read_first:                                    # the web on: a command that wants the internet asks after a read
+        _seed_xwperc(pathlib.Path(env["HOME"]), ["AIWeb : on"])
+        env.update(XWPE_AI_POLICY="auto", XWPE_AI_MOCK_REPLY="@@TURN@@".join(
+            ["TOOL read_file t.c", "TOOL run_command " + NET_MARK + COMMIT, "DONE ran it"]))
+    with WpeSession(str(ws), "int a;\n", filename="t.c", env_extra=env, cols=100, rows=40) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("commit it")
+        s.key("\r", delay=1.0)
+        assert wait_until(s, lambda: gui_owner.asked("approve") in gui_owner.trace_text(tmp_path / "ui.trace"), 60,
+                          what="the question"), gui_owner.trace_text(trace)
+        rows = [r.rstrip() for r in s.display()]
+        s.key("n", delay=0.8)
+    screen = "\n".join(rows)
+    whose = [r for r in rows if WHOSE_ROW in r]
+    assert whose, "the editor's row about the name is not there:\n" + screen
+    for word in words:
+        holding = [r for r in rows if word in r]
+        assert holding, "%s is not shown:\n%s" % (word, screen)
+        for row in holding:
+            assert row.lstrip(" x").startswith("|"), "the project's words on a row without the mark: %r\n%s" % (row, screen)
 
 
 # @scenario SC-ai-contain-identity-c-says
