@@ -99,6 +99,7 @@ we_opt.c:E_COLOR_BOX.f
 we_opt.c:E_X_COLOR_PICKER.f
 we_unix.c:E_T_COLOR_PICKER.f
 we_wind.c:E_OPT_SEC_BOX.f
+we_wind.c:EMessageSay.f
 we_prog.c:ERunView.mf
 we_pmsg.c:g_held.window
 we_prog.c:g_msg_press.f
@@ -232,7 +233,7 @@ holder_class() {
       printf 'payload belongs to its owner\n' ;;
     edit.h:ECNT.f)
       printf 'the owner window stack itself\n' ;;
-    edit.h:W_OPTSTR.f|we_ai_ui.c:ai_model_picker.f|we_ai_ui.c:ai_pick_box.f|we_ai_ui.c:ai_ask_box.f|we_ai_wait.h:WpeAiWaitScope.window|we_cmdpal.c:KeyCodes.f|we_cmdpal.c:Palette.f|we_debug.c:e_lsp_tip.f|we_wind.c:E_OPT_SEC_BOX.f|we_opt.c:E_COLOR_BOX.f|we_opt.c:E_X_COLOR_PICKER.f|we_unix.c:E_T_COLOR_PICKER.f)
+    edit.h:W_OPTSTR.f|we_ai_ui.c:ai_model_picker.f|we_ai_ui.c:ai_pick_box.f|we_ai_ui.c:ai_ask_box.f|we_ai_wait.h:WpeAiWaitScope.window|we_cmdpal.c:KeyCodes.f|we_cmdpal.c:Palette.f|we_debug.c:e_lsp_tip.f|we_wind.c:E_OPT_SEC_BOX.f|we_wind.c:EMessageSay.f|we_opt.c:E_COLOR_BOX.f|we_opt.c:E_X_COLOR_PICKER.f|we_unix.c:E_T_COLOR_PICKER.f)
       printf 'synchronous dialog lifetime\n' ;;
     we_menue.c:WpeMainmenuBox.f|we_menue.c:WpeSubmenuBox.f)
       printf 'synchronous menu lifetime\n' ;;
