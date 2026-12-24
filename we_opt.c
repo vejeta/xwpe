@@ -5653,6 +5653,7 @@ int e_opt_move(W_OPTSTR *o)
    o->xe = xe;
    o->ye = ye;
    o->pic = e_change_pic(o->xa, o->ya, o->xe, o->ye, o->pic, 1, o->frt);
+   e_repaint_desk_nopic(o->f->ed->f[o->f->ed->mxedt]);   /* what the old place covered is the windows', not a copy of the box */
    e_opt_box_follow(o);
    if (o->pic == NULL)
     e_error(e_msg[ERR_LOWMEM], 1, o->f->fb);

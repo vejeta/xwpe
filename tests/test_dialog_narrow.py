@@ -220,7 +220,6 @@ def _move_the_box_down(s):
     s.key("\r", delay=0.6)
 
 
-@pytest.mark.xfail(strict=True, reason="BOX-CUT-BY-THE-SCREEN-LEAVES-ITS-TITLE-ROW-WHEN-MOVED")
 def test_a_box_cut_by_the_screen_that_is_moved_leaves_nothing_of_its_old_place(tmp_path):
     with WpeSession(str(tmp_path), SEED, cols=40, rows=22) as s:
         _open_find(s)
