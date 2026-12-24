@@ -297,7 +297,8 @@ static char *const polluted[] = {
 	"ENV=/tmp/evil.sh", "GIT_DIR=/elsewhere", "GIT_SSH_COMMAND=evil",
 	"GIT_AUTHOR_NAME=a", "GIT_COMMITTER_EMAIL=a@x", "HTTPS_PROXY=http://127.0.0.1:3",
 	"MY_ENGINE_TOKEN=secret", "XWPE_STUB_LOG=/tmp/log", "UNRELATED=1",
-	"AWS_SECRET_ACCESS_KEY=" MARKER, "GH_TOKEN=" MARKER, NULL
+	"AWS_SECRET_ACCESS_KEY=" MARKER, "GH_TOKEN=" MARKER,
+	"GLIBC_TUNABLES=glibc.malloc.check=3", "GCONV_PATH=/tmp/evil-gconv", NULL
 };
 
 static void clear_settings(void)
@@ -336,7 +337,7 @@ static void test_a_command_gets_a_built_environment_not_the_editors(void)
 		"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DOCKER_HOST",
 		"LD_PRELOAD", "LD_LIBRARY_PATH", "BASH_ENV", "ENV", "GIT_DIR",
 		"GIT_SSH_COMMAND", "MY_ENGINE_TOKEN", "XWPE_STUB_LOG", "UNRELATED",
-		"HTTPS_PROXY", "AWS_SECRET_ACCESS_KEY", "GH_TOKEN", NULL
+		"HTTPS_PROXY", "AWS_SECRET_ACCESS_KEY", "GH_TOKEN", "GLIBC_TUNABLES", "GCONV_PATH", NULL
 	};
 	static const WpeContainProfile *const plain[] = {
 		&wpe_contain_tool, &wpe_contain_hook, &wpe_contain_git,
@@ -6661,7 +6662,41 @@ static void mp_scatter(const char *root, int n)
 	}
 }
 
-#define MP_SCATTERED 5000       /* three words of the line for each: more than bubblewrap takes */
+/** mp_git_rows - The editor's own git views (read, commit, hooks) in a workspace that is a repository, each with a room
+ * of its own, with two thousand packages on the PATH: the line is short, as for the assistant's command. */
+static void mp_git_rows(const char *root)
+{
+	static const struct { const WpeContainProfile *p; const char *name; } views[] = {
+		{ &wpe_contain_git, "the read of the repository" }, { &wpe_contain_git_commit, "the commit" },
+		{ &wpe_contain_git_hooks, "the hooks" }, { &wpe_contain_git_facts, "the question about the repository" },
+	};
+	WpeContainPlan plan;
+	WpeContainRoom room;
+	char ws[PATH_MAX], text[160];
+	size_t i;
+
+	hv_path(ws, sizeof ws, root, "ws/.git/objects");
+	hv_dirs(root, "ws/.git/objects");
+	hv_dirs(root, "ws/.git/refs/heads");
+	hv_path(ws, sizeof ws, root, "ws/.git/HEAD");
+	mk_file(ws, "ref: refs/heads/main\n");
+	for (i = 0; i < sizeof views / sizeof views[0]; i++) {
+		memset(&room, 0, sizeof room);
+		if (wpe_contain_room_make(&room, WPE_ROOM_START) != 0) {
+			printf("SKIP: no room can be made here, the git views are not planned\n");
+			return;
+		}
+		wpe_contain_start_gives(&room, NULL);
+		snprintf(text, sizeof text, "%s has the short line with two thousand packages on the PATH", views[i].name);
+		chk_true(text, mp_plan_for(&plan, root, views[i].p) && plan.wrap != NULL && plan.child.refusal == NULL &&
+		         mp_args(&plan) < 400);
+		wpe_contain_start_gives(NULL, NULL);
+		wpe_contain_plan_free(&plan);
+		wpe_contain_room_drop(&room);
+	}
+}
+
+#define MP_SCATTERED 5000      /* three words of the line for each: more than bubblewrap takes */
 
 /* @scenario SC-ai-contain-many-packages */
 static void test_a_command_starts_with_two_thousand_packages_and_is_refused_in_words_past_the_limit(void)
@@ -6684,6 +6719,8 @@ static void test_a_command_starts_with_two_thousand_packages_and_is_refused_in_w
 		wpe_contain_plan_free(&plan);
 		chk_true("a command that may run git has the same short line",
 		         mp_plan_for(&plan, root, &wpe_contain_tool_git) && plan.wrap != NULL && mp_args(&plan) < 400);
+		wpe_contain_plan_free(&plan);
+		mp_git_rows(root);
 	}
 	wpe_contain_plan_free(&plan);
 	mp_scatter(root, MP_SCATTERED);
