@@ -42,6 +42,9 @@ SS3_FINAL = {"P": "F1", "Q": "F2", "R": "F3", "S": "F4"}
 # The modifier number of a CSI sequence is 1 + these bits.
 MOD_SHIFT, MOD_ALT, MOD_CTRL = 1, 2, 4
 CSI = re.compile(r"^\x1b\[(\d*)(?:;(\d+))?([A-Za-z~])$")
+# What a terminal sends for a key its older sequences have no name for: the
+# modifiers, then the character of the key (Ctrl-Shift-K is 27;6;75).
+CSI_CHARACTER = re.compile(r"^\x1b\[27;(\d+);(\d+)~$")
 SS3 = re.compile(r"^\x1bO([PQRS])$")
 # The terminal grid that gives the file's window the view a graphical window
 # has: the editor's window is two thirds of the rows (measured: 30 rows give
@@ -86,6 +89,11 @@ def _with_modifiers(name, bits):
 
 def _csi_key(key):
     """(key name, modifier bits) of a CSI sequence, or None."""
+    of_character = CSI_CHARACTER.match(key)
+    if of_character is not None:
+        mod, code = of_character.groups()
+        character = chr(int(code))
+        return PLAIN_KEYS.get(character, character.lower()), int(mod) - 1
     m = CSI.match(key)
     if m is None:
         return None

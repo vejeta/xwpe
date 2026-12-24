@@ -82,6 +82,8 @@ def test_every_key_the_model_can_send_has_a_keyboard_key():
     (CTRL_DEL, ("key", "ctrl+Delete")),
     (ESC + INSERT, ("key", "alt+Insert")),
     (ALT_BACKSPACE, ("key", "alt+BackSpace")),
+    ("\033[27;5;127~", ("key", "ctrl+BackSpace")),
+    ("\033[27;6;75~", ("key", "ctrl+shift+k")),
     (ctrl("k"), ("key", "ctrl+k")),
     (ctrl("t"), ("key", "ctrl+t")),
     (alt("f"), ("key", "alt+f")),
