@@ -12185,7 +12185,8 @@ static void contain_notice_unchecked(const WpeContainReport *tool, char *buf, si
  * system, in the words the user needs before trusting the dial: it is the
  * honest line the containment owes.  Nothing is said when everything in use is
  * held (the status flash says what is held then), except that a sandbox whose
- * helper is not there says which check that leaves out.  Returned once per session.
+ * helper is not there says which check that leaves out.  Returned once per session, and again for an engine
+ * when the network its next start gets is not the one last said (wpe_contain_notice_web_once).
  * Return: @buf, or NULL when the session already said it or there is nothing to say.
  */
 const char *wpe_contain_notice_once(char *buf, size_t n, int engine)

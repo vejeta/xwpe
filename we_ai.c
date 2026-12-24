@@ -4666,12 +4666,12 @@ static int ai_cli_deny_web(char **argv, int a)
    rest is margin. */
 #define AI_CLI_WORDS_LONGEST 22
 #define AI_CLI_ISOLATION_WORDS 2
-/* The one-shot request asks for the event stream, not the single object: the stream opens with the engine's
-   start-up record, which tells what it really started with (see ai_claudecli_gate). */
 /* The tools the text-only dial denies, by name: the one list the request's --disallowedTools and the gate of the
    engine's start-up record both read, so what the request refuses and what the gate refuses cannot differ. */
 static const char *const AI_CLI_FILE_TOOLS[] = { "Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", NULL };
 #define AI_CLI_ASK_TOOLS_MAX 8            /* the five, the two web tools, and the NULL */
+/* The one-shot request asks for the event stream, not the single object: the stream opens with the engine's
+   start-up record, which tells what it really started with (see ai_claudecli_refused). */
 #define AI_CLI_OUTPUT_STREAM "stream-json"
 #define AI_CLI_VERBOSE_FLAG "--verbose"
 #define AI_CLI_ARGV_MAX 40
@@ -4831,11 +4831,11 @@ static int ai_claudecli_hand_prompt(struct wpe_ai_stream *st, const char *prompt
  return 0;
 }
 
+static void ai_claudecli_ask(struct wpe_ai_stream *st);
+
 /* Spawn `claude -p --output-format stream-json --verbose`, feeding the prompt on stdin and
  * reading its records (the start-up record, then the result) off the child's stdout.  Uses the user's own
  * Claude Code login -- no API key, no extra dependency. */
-static void ai_claudecli_ask(struct wpe_ai_stream *st);
-
 static int ai_claudecli_open(struct wpe_ai_stream *st, const wpe_ai_req *req)
 {
  char *argv[AI_CLI_ARGV_MAX];

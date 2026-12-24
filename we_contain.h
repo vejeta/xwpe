@@ -452,7 +452,8 @@ void wpe_contain_probe_line(char *buf, size_t n);
 /* The lines the Containment info row prints, index 0 up; returns 0 past the last. */
 int  wpe_contain_info_line(int index, char *buf, size_t n);
 /* The one sentence the pane says, in the error colour, before the first
-   command of a session: what is held and what is not.  Returned once; NULL
+   command of a session: what is held and what is not.  Returned once, and
+   again for an engine when its network changes (the _web_ form below); NULL
    afterwards (and for a session that already said it), and NULL when
    everything @engine needs is held (the status flash says it then). */
 const char *wpe_contain_notice_once(char *buf, size_t n, int engine);   /* @engine as for wpe_contain_word */
