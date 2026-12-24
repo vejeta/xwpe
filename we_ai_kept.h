@@ -30,7 +30,8 @@ typedef enum {
  WPE_KEPT_CHANGED = 'e',      /* its old text is kept: r puts it back */
  WPE_KEPT_MADE    = 'n',      /* it was not there: r takes it away */
  WPE_KEPT_REMOVED = 'd',      /* it is gone: r puts it back */
- WPE_KEPT_ALONE   = 'x'       /* changed, and nothing holds the old text: named, r leaves it */
+ WPE_KEPT_ALONE   = 'x',      /* changed, and nothing holds the old text: named, r leaves it */
+ WPE_KEPT_BITS    = 'm'       /* its permission bits alone were changed: r puts them back */
 } WpeKeptWhat;
 
 typedef struct {
@@ -41,6 +42,8 @@ typedef struct {
  int         image;               /* the old text's number in the folder, or WPE_KEPT_NO_IMAGE */
  char        copy[WPE_KEPT_HEX];  /* the digest of that old text, "" with no image: a damaged copy is never written back */
  long        mode;                /* the recorded permission bits, or WPE_KEPT_NO_MODE */
+ long        left;                /* the bits as the run left them, or WPE_KEPT_NO_MODE: r puts @mode back only while
+                                     the file still has these.  A list of the first form has none */
  char        after[WPE_KEPT_HEX]; /* the digest of the file as the run left it, "" when it is gone or was not read */
  char       *path;
  int         gone;                /* not in the text: the run took the file away */

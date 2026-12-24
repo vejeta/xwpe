@@ -13,7 +13,8 @@
 
 #define SHA "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 #define OLD "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
-#define HEAD "xwpe-review 1\nroot /w\n"
+#define HEAD "xwpe-review 1\nroot /w\n"          /* the first form, which an earlier editor wrote */
+#define HEAD2 "xwpe-review 2\nroot /w\n"
 #define SETUID_PROGRAM 2541L       /* the number the octal digits 4755 write; no file gets it here */
 
 static int fails, rows;
@@ -33,13 +34,15 @@ static const WpeKeptFile files[] = {
  { .what = WPE_KEPT_ALONE, .image = WPE_KEPT_NO_IMAGE, .mode = WPE_KEPT_NO_MODE, .path = "/w/\xff\xfe" },
  { .what = WPE_KEPT_CHANGED, .asks = 1, .image = 3, .copy = OLD, .mode = WPE_KEPT_NO_MODE, .path = "/w/maybe his" },
  { .what = WPE_KEPT_MADE, .asks = 1, .image = WPE_KEPT_NO_IMAGE, .mode = WPE_KEPT_NO_MODE, .path = "/w/maybe his too" },
- { .what = WPE_KEPT_REMOVED, .asks = 1, .image = 4, .copy = OLD, .mode = 0600, .path = "/w/missing" },
+ { .what = WPE_KEPT_REMOVED, .asks = 1, .image = 4, .copy = OLD, .mode = 0600, .left = WPE_KEPT_NO_MODE, .path = "/w/missing" },
+ { .what = WPE_KEPT_BITS, .image = WPE_KEPT_NO_IMAGE, .mode = 0755, .left = 0, .path = "/w/made unreadable" },
+ { .what = WPE_KEPT_BITS, .asks = 1, .image = WPE_KEPT_NO_IMAGE, .mode = 0644, .left = SETUID_PROGRAM, .after = SHA, .path = "/w/setuid" },
 };
 #define FILES ((int)(sizeof files / sizeof files[0]))
 
 static int same(const WpeKeptFile *a, const WpeKeptFile *b)
 {
- return a->what == b->what && a->asks == b->asks && a->image == b->image && a->mode == b->mode &&
+ return a->what == b->what && a->asks == b->asks && a->image == b->image && a->mode == b->mode && a->left == b->left &&
         strcmp(a->copy, b->copy) == 0 && strcmp(a->after, b->after) == 0 && strcmp(a->path, b->path) == 0;
 }
 
@@ -111,7 +114,19 @@ int main(void)
  check("a setuid program's bits are read whole",
        wpe_kept_read(&l, HEAD "e 1 " OLD " 4755 " SHA " /w/a\nend\n") == 0 && l.n == 1 && l.file[0].mode == SETUID_PROGRAM);
  wpe_kept_free(&l);
- row_no_list("another version", "xwpe-review 2\nroot /w\nend\n");
+ row_no_list("another version", "xwpe-review 3\nroot /w\nend\n");
+ /* @scenario SC-ai-revert-bits-U04: the bits before the run and as it left them; a list with no word for them is still read */
+ check("a list of the first form has no bits the run left",
+       wpe_kept_read(&l, HEAD "e 1 " OLD " 644 " SHA " /w/a\nend\n") == 0 && l.n == 1 && l.file[0].left == WPE_KEPT_NO_MODE);
+ wpe_kept_free(&l);
+ check("bits alone",
+       wpe_kept_read(&l, HEAD2 "m - - 644 755 " SHA " /w/a\nend\n") == 0 && l.n == 1 && l.file[0].what == WPE_KEPT_BITS &&
+       l.file[0].mode == 0644 && l.file[0].left == 0755);
+ wpe_kept_free(&l);
+ row_no_list("bits alone, with none before", HEAD2 "m - - - 755 " SHA " /w/a\nend\n");
+ row_no_list("bits alone, with none after", HEAD2 "m - - 644 - " SHA " /w/a\nend\n");
+ row_no_list("bits alone in the first form", HEAD "m - - 644 " SHA " /w/a\nend\n");
+ row_no_list("bits the run left past the twelve", HEAD2 "e 1 " OLD " 644 17777 " SHA " /w/a\nend\n");
  row_no_list("a relative workspace", "xwpe-review 1\nroot w\nend\n");
  row_no_list("a relative name", HEAD "n - - - " SHA " a.c\nend\n");
  row_no_list("no name", HEAD "n - - - " SHA " \nend\n");

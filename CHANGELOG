@@ -490,6 +490,12 @@ Bugs fixed in 1.6.x:
   the next start in the same folder: the status row says from when, Alt-A O opens it,
   and r puts your files back, with or without git.  A file you or another
   program changed since is named and left alone.  It is there after a crash too.
+* The review names a file whose permission bits a command of the assistant changed
+  ("mode 0755 to 0644"), and r puts them back.  Such a change was not listed, or r left
+  it: a script stopped running, or a private file stayed open to all, below the line "ALL
+  changes reverted".  Bits you changed after the run stay.  A file that the run made
+  unreadable hid every other change in a git repository: git gave up at it.  Rows:
+  tests/test_ai_revert_bits.py.
 * In a review read file by file (f), Enter goes on past a file that is only named
   ("r leaves it. Enter = next").  From the second question on Enter did nothing there,
   and only Esc got you out.  Rows: tests/test_ai_open_run.py.

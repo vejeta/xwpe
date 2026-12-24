@@ -782,6 +782,9 @@ void wpe_write_name_seen(const char *path, WpeNameSeen *seen);
 int  wpe_write_set_perm_seen(const char *path, const WpeSeen *shown, const WpeNameSeen *seen,
                              mode_t nine, WpeModeKept *k);
 int  wpe_write_add_perm(const char *path, WpeFileIdentity *own, mode_t add, WpeModeKept *k);
+/* A revert: the file that was just judged (@judged, the look the answer was made from) gets the twelve bits it had
+   before.  It need not be readable; a special bit the system refuses is told in @k.  0, or the errno. */
+int  wpe_write_put_bits_back(const char *path, const WpeSeen *judged, mode_t twelve, WpeModeKept *k);
 #ifndef WPE_WRITE_DEFINING_SHOWN
 # define wpe_write_set_perm(path, shown, nine, k) \
    wpe_write_set_perm((path), WPE_SHOWN_RECORD(shown), (nine), (k))

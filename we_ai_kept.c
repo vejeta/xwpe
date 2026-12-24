@@ -7,7 +7,8 @@
 #include "we_ai_kept.h"
 #include "we_fmt.h"
 
-#define KEPT_FIRST_LINE "xwpe-review 1"
+#define KEPT_FIRST_LINE "xwpe-review 2"
+#define KEPT_FIRST_FORM "xwpe-review 1"      /* without the bits as the run left them: still read */
 #define KEPT_LAST_LINE  "end"
 #define KEPT_ROOT       "root "
 #define KEPT_NONE       "-"
@@ -81,8 +82,8 @@ WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path)
 }
 
 /** The letters of the list, and the same for a file that may be the user's own doing. */
-#define KEPT_LETTERS      "endx"
-#define KEPT_LETTERS_ASKS "ENDX"
+#define KEPT_LETTERS      "endxm"
+#define KEPT_LETTERS_ASKS "ENDXM"
 
 /** kept_letter - The letter that says what the run did to a file. */
 static char kept_letter(const WpeKeptFile *f)
@@ -103,6 +104,13 @@ static int kept_letter_read(WpeKeptFile *f, const char *word)
  return 0;
 }
 
+/** kept_add_mode - Permission bits and a blank. */
+static void kept_add_mode(WpeFmtText *t, long mode)
+{
+ if (mode == WPE_KEPT_NO_MODE) wpe_fmt_add(t, KEPT_NONE " ");
+ else                          wpe_fmt_add(t, "%lo ", (unsigned long)mode);
+}
+
 /** kept_add_file - One file's line. */
 static int kept_add_file(WpeFmtText *t, const WpeKeptFile *f)
 {
@@ -112,8 +120,8 @@ static int kept_add_file(WpeFmtText *t, const WpeKeptFile *f)
  wpe_fmt_add(t, "%c ", kept_letter(f));
  if (f->image == WPE_KEPT_NO_IMAGE) wpe_fmt_add(t, KEPT_NONE " " KEPT_NONE " ");
  else                               wpe_fmt_add(t, "%d %s ", f->image, f->copy);
- if (f->mode == WPE_KEPT_NO_MODE)   wpe_fmt_add(t, KEPT_NONE " ");
- else                               wpe_fmt_add(t, "%lo ", (unsigned long)f->mode);
+ kept_add_mode(t, f->mode);
+ kept_add_mode(t, f->left);
  wpe_fmt_add(t, "%s ", f->after[0] ? f->after : KEPT_NONE);
  wpe_fmt_add_bytes(t, name, strlen(name));
  wpe_fmt_add_bytes(t, "\n", 1);
@@ -183,23 +191,33 @@ static int kept_digest_read(char out[WPE_KEPT_HEX], const char *word)
  return !ok;
 }
 
-/** kept_read_file - One file from its line. Return: 0, or -1 when the line is not whole. */
-static int kept_read_file(WpeKeptList *l, char *line)
+/** kept_mode_read - A word of permission bits, or none of them. */
+static long kept_mode_read(const char *word, int *bad)
+{
+ return strcmp(word, KEPT_NONE) ? kept_number(word, 8, KEPT_MODE_MAX, bad) : WPE_KEPT_NO_MODE;
+}
+
+/** kept_read_file - One file from its line; @first_form: it has no word for the bits the run left.
+    Return: 0, or -1 when the line is not whole. */
+static int kept_read_file(WpeKeptList *l, char *line, int first_form)
 {
  WpeKeptFile f;
- char *what = kept_word(&line), *image = NULL, *copy = NULL, *mode = NULL, *after = NULL;
+ char *what = kept_word(&line), *image = NULL, *copy = NULL, *mode = NULL, *left = KEPT_NONE, *after = NULL;
  int bad = 0, rc;
 
  if (what) image = kept_word(&line);
  if (image) copy = kept_word(&line);
  if (copy) mode = kept_word(&line);
- if (mode) after = kept_word(&line);
+ if (mode && !first_form) left = kept_word(&line);
+ if (mode && left) after = kept_word(&line);
  memset(&f, 0, sizeof f);
  if (!after || !*line || kept_letter_read(&f, what) != 0) return -1;
  f.image = strcmp(image, KEPT_NONE) ? (int)kept_number(image, 10, KEPT_IMAGE_MAX, &bad) : WPE_KEPT_NO_IMAGE;
- f.mode = strcmp(mode, KEPT_NONE) ? kept_number(mode, 8, KEPT_MODE_MAX, &bad) : WPE_KEPT_NO_MODE;
+ f.mode = kept_mode_read(mode, &bad);
+ f.left = kept_mode_read(left, &bad);
  bad |= kept_digest_read(f.copy, copy) | kept_digest_read(f.after, after);
  bad |= (f.image == WPE_KEPT_NO_IMAGE) != (f.copy[0] == '\0');       /* a copy and its digest come together */
+ bad |= f.what == WPE_KEPT_BITS && (f.mode == WPE_KEPT_NO_MODE || f.left == WPE_KEPT_NO_MODE);
  if (bad || ((f.what == WPE_KEPT_CHANGED || f.what == WPE_KEPT_REMOVED) && f.image == WPE_KEPT_NO_IMAGE)) return -1;
  f.path = kept_plain(line);
  if (!f.path) return -1;
@@ -212,13 +230,14 @@ static int kept_read_file(WpeKeptList *l, char *line)
 static int kept_read_lines(WpeKeptList *l, char *text)
 {
  char *line, *next;
- int at = 0;
+ int at = 0, first_form = 0;
 
  for (line = text; *line; line = next, at++) {
   next = strchr(line, '\n');
   if (!next) return -1;
   *next++ = '\0';
-  if (at == 0 && strcmp(line, KEPT_FIRST_LINE)) return -1;
+  if (at == 0) first_form = !strcmp(line, KEPT_FIRST_FORM);
+  if (at == 0 && !first_form && strcmp(line, KEPT_FIRST_LINE)) return -1;
   if (at == 1) {
    if (strncmp(line, KEPT_ROOT, sizeof KEPT_ROOT - 1)) return -1;
    l->root = kept_plain(line + sizeof KEPT_ROOT - 1);
@@ -226,7 +245,7 @@ static int kept_read_lines(WpeKeptList *l, char *text)
   }
   if (at < 2) continue;
   if (!strcmp(line, KEPT_LAST_LINE)) return *next ? -1 : 0;
-  if (kept_read_file(l, line) != 0) return -1;
+  if (kept_read_file(l, line, first_form) != 0) return -1;
  }
  return -1;
 }

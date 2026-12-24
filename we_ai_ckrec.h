@@ -64,7 +64,8 @@ typedef enum {
  WPE_CK_WHY_LATE_COPY,      /* THEN note: the checkpoint did not look at the path, its copy is
                                from before the assistant's first write to it */
  WPE_CK_WHY_SANDBOX,        /* the sandbox that holds git could not be started, so git was not read */
- WPE_CK_WHY_STOPPED         /* the user stopped the review's round before git listed it */
+ WPE_CK_WHY_STOPPED,        /* the user stopped the review's round before git listed it */
+ WPE_CK_WHY_BITS            /* the permission bits of the files git tracks were not all looked at */
 } WpeCkWhy;
 
 /** What the checkpoint or the review says about one path. */
@@ -85,7 +86,10 @@ typedef enum {
                               (the record never gives it, only the caller that reads the kept list) */
  WPE_CK_DOUBT,             /* the editor ended in the middle of the run: changed or new, by the run or by the
                               user, nobody can say.  r leaves it, f asks (from the kept list, as above) */
- WPE_CK_MISSING            /* the same for a file that is gone */
+ WPE_CK_MISSING,           /* the same for a file that is gone */
+ WPE_CK_BITS,              /* its permission bits are others: r puts them back.  A row beside the file's other rows,
+                              or alone (from the review's look at the bits, never from the record's judge) */
+ WPE_CK_BITS_DOUBT         /* the same after an editor that ended in the middle: r leaves them, f asks */
 } WpeCkVerdictKind;
 
 /** How a removed file's folder stands now: what r can do for it. */
@@ -266,6 +270,10 @@ WPE_CK_RESULT int wpe_ckrec_may_remove(WpeCkRecord *r, const char *path, WpeCkVe
 /* The checkpoint saw this folder with these permission bits (kept apart from the entries: a folder is
    not "there" or "gone" by it). */
 void wpe_ckrec_folder_bits(WpeCkRecord *r, const char *path, mode_t bits);
+/* Each plain file the record saw then and sees now under one name, with other permission bits: @say is told both.
+   Only what the two looks say; the rows about its text are the judge's. */
+typedef void (*WpeCkBitsSay)(const char *path, mode_t was, mode_t now, void *data);
+void wpe_ckrec_bits_changed(WpeCkRecord *r, WpeCkBitsSay say, void *data);
 /* The permission bits the checkpoint saw on a name, 1 when it knew them. */
 WPE_CK_RESULT int wpe_ckrec_then_mode(WpeCkRecord *r, const char *path, mode_t *mode);
 /* The same, the fresh look made at @leaf in the open folder @dirfd. */
@@ -323,6 +331,8 @@ int wpe_ckrec_note_trace(char *out, size_t n, const WpeCkNote *note, const char 
 int wpe_ckrec_more_notes(char *out, size_t n, int more);
 int wpe_ckrec_more_sentences(char *out, size_t n, int more);
 int wpe_ckrec_header(char *out, size_t n, int changes, int unseen);
+/* The row of a file whose permission bits are others: "[AI] mode 0644 to 0755". */
+int wpe_ckrec_bits_row(char *out, size_t n, unsigned was, unsigned now);
 /* The line above the header of a run that the editor's end cut off. */
 int wpe_ckrec_cut_off_line(char *out, size_t n, int files);
 int wpe_ckrec_unseen_line(char *out, size_t n, int unseen);

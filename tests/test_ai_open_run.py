@@ -178,8 +178,8 @@ def test_the_editor_ends_in_the_middle_and_the_next_start_shows_it(tmp_path, how
         ws.nothing_left()
 
 
-def _says_no_to_each(ws):
-    """f stands: n for each file it asks about, Enter for one it only names."""
+def says_to_each(ws, answer):
+    """f stands: @answer(question) for each file it asks about, Enter for one it only names."""
     s = ws.s
 
     def asked():
@@ -190,7 +190,8 @@ def _says_no_to_each(ws):
         assert wait_until(s, lambda: len(asked()) >= count, 40, what="question %d of f" % count), shown(s)
         if asked()[count - 1].startswith("[AI]"):      # the last line: every file was asked about
             return
-        key = "n" if " ?  y = " in asked()[count - 1] else "\r"
+        question = asked()[count - 1]
+        key = answer(question) if " ?  y = " in question else "\r"
         said = ws.trace().count(IGNORED)
         s.key(key, delay=0.3)
         while not wait_until(s, lambda: len(asked()) > count, 5):
@@ -210,7 +211,7 @@ def test_f_asks_for_what_nobody_can_tell_and_does_what_he_says(tmp_path, git):
         ws.offered()
         ws.open_it()
         ws.answer("f")
-        _says_no_to_each(ws)
+        says_to_each(ws, lambda question: "n")
         assert wait_until(s, lambda: ws.now() == HIS, 40, what="all four back"), repr(ws.now()) + shown(s)
         reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
         s.open_question_by_key()              # the way back from what he answered

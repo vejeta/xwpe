@@ -219,7 +219,7 @@ static const char *kind_name(int kind)
 {
  static const char *names[] = { "STAYED", "CREATED", "REMOVED", "REMOVED_NO_COPY", "MOVED", "MOVED_HIDDEN", "LINKED",
                                 "MAYBE_COPY", "REPLACED", "CHANGED_NO_COPY", "NOT_READABLE_NOW", "CANNOT_SAY",
-                                "CHANGED_SINCE", "DOUBT", "MISSING" };
+                                "CHANGED_SINCE", "DOUBT", "MISSING", "BITS", "BITS_DOUBT" };
  if (kind == ROW_NO_VERDICT) return "none";
  return names[kind];
 }
@@ -2375,10 +2375,11 @@ static void row_words(void)
  static const WpeCkVerdictKind kinds[] = { WPE_CK_STAYED, WPE_CK_CREATED, WPE_CK_REMOVED, WPE_CK_REMOVED_NO_COPY,
                                            WPE_CK_MOVED, WPE_CK_MOVED_HIDDEN, WPE_CK_LINKED, WPE_CK_MAYBE_COPY,
                                            WPE_CK_REPLACED, WPE_CK_CHANGED_NO_COPY,
-                                           WPE_CK_NOT_READABLE_NOW, WPE_CK_CANNOT_SAY, WPE_CK_CHANGED_SINCE };
+                                           WPE_CK_NOT_READABLE_NOW, WPE_CK_CANNOT_SAY, WPE_CK_CHANGED_SINCE,
+                                           WPE_CK_BITS };
  static const WpeCkWhy whys[] = { WPE_CK_WHY_REFUSED, WPE_CK_WHY_BOUND, WPE_CK_WHY_NOT_LISTED,
                                   WPE_CK_WHY_ROOT_REPLACED, WPE_CK_WHY_TOOL, WPE_CK_WHY_IMAGE_LOST,
-                                  WPE_CK_WHY_LATE_COPY, WPE_CK_WHY_SANDBOX, WPE_CK_WHY_STOPPED };
+                                  WPE_CK_WHY_LATE_COPY, WPE_CK_WHY_SANDBOX, WPE_CK_WHY_STOPPED, WPE_CK_WHY_BITS };
  char line[WPE_CK_SENTENCE_MAX];
  size_t i;
  words_name_their_source();
@@ -2927,10 +2928,10 @@ static void row_kept_copy_of_a_file(void)
 /* @scenario SC-ai-open-run-U12: after a run that was cut off, what nobody can say whose it is: r leaves it, f asks. */
 static void row_doubt_words(void)
 {
- static const WpeCkVerdictKind asks[] = { WPE_CK_DOUBT, WPE_CK_MISSING };
+ static const WpeCkVerdictKind asks[] = { WPE_CK_DOUBT, WPE_CK_MISSING, WPE_CK_BITS_DOUBT };
  char line[WPE_CK_SENTENCE_MAX];
  size_t i;
- for (i = 0; i < 2; i++) {
+ for (i = 0; i < sizeof asks / sizeof asks[0]; i++) {
   WpeCkVerdict v = wpe_ckrec_verdict_kept(asks[i], "/w/a.c", 3);
   rows++;
   if (!wpe_ckrec_kind_is_kept(asks[i]) || !wpe_ckrec_kind_asks(asks[i])) say_fail("doubt", "%s: r would act on it, or f would not ask", kind_name((int)asks[i]));
@@ -2948,6 +2949,45 @@ static void row_doubt_words(void)
  if (wpe_ckrec_kind_is_gone(WPE_CK_DOUBT) || !wpe_ckrec_kind_is_gone(WPE_CK_MISSING)) say_fail("doubt", "which of the two is gone");
  rows++;
  if (wpe_ckrec_kind_asks(WPE_CK_CHANGED_SINCE) || wpe_ckrec_kind_asks(WPE_CK_CREATED)) say_fail("doubt", "a kind that is no doubt asks");
+}
+
+static int  bits_said;
+static char bits_path[NAME_MAX_TEST];
+static mode_t bits_was, bits_now;
+
+static void bits_hear(const char *path, mode_t was, mode_t now, void *data)
+{
+ (void)data;
+ bits_said++;
+ snprintf(bits_path, sizeof bits_path, "%s", path);
+ bits_was = was & 07777;
+ bits_now = now & 07777;
+}
+
+/* @scenario SC-ai-revert-bits-U05: the two looks of the record tell each plain file with other bits, once, and no link. */
+static void row_bits_changed(void)
+{
+ char w[NAME_MAX_TEST], other[NAME_MAX_TEST], line[WPE_CK_ROW_MAX + 1];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+
+ row_folder(w, sizeof w);
+ put_file(w, "same.txt", "s\n");
+ put_file(w, "other.txt", "o\n");
+ symlink_folder(w, "link", "other.txt");
+ path_of(other, sizeof other, w, "other.txt");
+ if (chmod(other, 0640) != 0) say_fail("bits", "chmod");
+ walk_side(r, WPE_CK_THEN, w);
+ if (chmod(other, 0750) != 0) say_fail("bits", "chmod");
+ put_file(w, "new.txt", "n\n");
+ walk_side(r, WPE_CK_NOW, w);
+ bits_said = 0;
+ wpe_ckrec_bits_changed(r, bits_hear, NULL);
+ rows++;
+ if (bits_said != 1 || strcmp(bits_path, other) != 0 || bits_was != 0640 || bits_now != 0750)
+  say_fail("bits", "%d said, the last %s from %04o to %04o", bits_said, bits_path, (unsigned)bits_was, (unsigned)bits_now);
+ wpe_ckrec_bits_row(line, sizeof line, (4u << 9) | 0755u, 0);      /* setuid, as a number: no file gets it */
+ expect_has("bits", line, "mode 4755 to 0000");
+ wpe_ckrec_free(r);
 }
 
 /* ---- the checkpoint's side as lines ------------------------------------------ */
@@ -3256,6 +3296,7 @@ int main(void)
  row_old_too_large_is_no_copy();
  row_kept_copy_of_a_file();
  row_doubt_words();
+ row_bits_changed();
  row_lines_round_trip(BOUND_BIG * 10);
  row_lines_round_trip(BOUND_SMALL);
  row_lines_of_one_path();

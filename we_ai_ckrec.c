@@ -1804,7 +1804,7 @@ static int ck_take_entry(WpeCkRecord *r, WpeLine *l)
 
  memset(&in, 0, sizeof in);
  in.state = (CkState)ck_in_number(l, CK_UNKNOWN, CK_HELD);
- in.why = (WpeCkWhy)ck_in_number(l, WPE_CK_WHY_NONE, WPE_CK_WHY_STOPPED);
+ in.why = (WpeCkWhy)ck_in_number(l, WPE_CK_WHY_NONE, WPE_CK_WHY_BITS);
  in.is_folder = ck_in_yes(l);
  in.folder = (CkFolder)ck_in_number(l, CK_F_NONE, CK_F_UNREAD);
  in.hidden = ck_in_yes(l);
@@ -1859,7 +1859,7 @@ static int ck_take_counts(WpeCkRecord *r, WpeLine *l)
  CkSide *s = ck_side(r, WPE_CK_THEN);
  int counted = ck_in_number(l, 0, CK_LINE_COUNT_MAX), hidden = ck_in_number(l, 0, CK_LINE_COUNT_MAX);
  int hidden_noted = ck_in_yes(l), bound_noted = ck_in_yes(l);
- int cause = ck_in_number(l, WPE_CK_WHY_NONE, WPE_CK_WHY_STOPPED);
+ int cause = ck_in_number(l, WPE_CK_WHY_NONE, WPE_CK_WHY_BITS);
 
  if (!wpe_line_whole(l)) return -1;
  s->counted = counted;
@@ -1873,7 +1873,7 @@ static int ck_take_counts(WpeCkRecord *r, WpeLine *l)
 /** ck_take_note - The line of a place that was not reached.  The place may be words and not a name. */
 static int ck_take_note(WpeCkRecord *r, WpeLine *l)
 {
- WpeCkWhy why = (WpeCkWhy)ck_in_number(l, WPE_CK_WHY_NONE, WPE_CK_WHY_STOPPED);
+ WpeCkWhy why = (WpeCkWhy)ck_in_number(l, WPE_CK_WHY_NONE, WPE_CK_WHY_BITS);
  int count = ck_in_number(l, 0, CK_LINE_COUNT_MAX);
  const char *reason = wpe_line_word(l), *where = wpe_line_word(l);
 
@@ -2911,10 +2911,10 @@ int wpe_ckrec_kind_is_kept(WpeCkVerdictKind kind)
  switch (kind) {
  case WPE_CK_MOVED: case WPE_CK_MOVED_HIDDEN: case WPE_CK_LINKED: case WPE_CK_MAYBE_COPY:
  case WPE_CK_REPLACED: case WPE_CK_REMOVED_NO_COPY: case WPE_CK_CHANGED_NO_COPY:
- case WPE_CK_CHANGED_SINCE: case WPE_CK_DOUBT: case WPE_CK_MISSING:
+ case WPE_CK_CHANGED_SINCE: case WPE_CK_DOUBT: case WPE_CK_MISSING: case WPE_CK_BITS_DOUBT:
   return 1;
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_REMOVED: case WPE_CK_NOT_READABLE_NOW:
- case WPE_CK_CANNOT_SAY:
+ case WPE_CK_CANNOT_SAY: case WPE_CK_BITS:
   return 0;
  }
  return 0;
@@ -2923,7 +2923,7 @@ int wpe_ckrec_kind_is_kept(WpeCkVerdictKind kind)
 /** wpe_ckrec_kind_asks - Does the file-by-file review ask about it though r leaves it? (we_ai_ckrec.h) */
 int wpe_ckrec_kind_asks(WpeCkVerdictKind kind)
 {
- return kind == WPE_CK_DOUBT || kind == WPE_CK_MISSING;
+ return kind == WPE_CK_DOUBT || kind == WPE_CK_MISSING || kind == WPE_CK_BITS_DOUBT;
 }
 
 /**
@@ -2948,6 +2948,7 @@ int wpe_ckrec_kind_is_gone(WpeCkVerdictKind kind)
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_MOVED: case WPE_CK_LINKED:
  case WPE_CK_MAYBE_COPY: case WPE_CK_REPLACED: case WPE_CK_CHANGED_NO_COPY:
  case WPE_CK_NOT_READABLE_NOW: case WPE_CK_CANNOT_SAY: case WPE_CK_CHANGED_SINCE: case WPE_CK_DOUBT:
+ case WPE_CK_BITS: case WPE_CK_BITS_DOUBT:
   return 0;
  }
  return 0;
@@ -3049,6 +3050,7 @@ const char *wpe_ckrec_row_text(const WpeCkVerdict *v)
  case WPE_CK_CHANGED_SINCE:    return "[AI] changed since";
  case WPE_CK_DOUBT:            return "[AI] by it or by you";
  case WPE_CK_MISSING:          return "[AI] missing";
+ case WPE_CK_BITS: case WPE_CK_BITS_DOUBT: return "[AI] mode changed";      /* its row says which (wpe_ckrec_bits_row) */
  }
  return NULL;
 }
@@ -3067,6 +3069,7 @@ static const char *ck_why_words(WpeCkWhy why)
  case WPE_CK_WHY_LATE_COPY:     return "it was copied at the first write";
  case WPE_CK_WHY_SANDBOX:       return "the sandbox that holds git could not be started";
  case WPE_CK_WHY_STOPPED:       return "you stopped the review";
+ case WPE_CK_WHY_BITS:          return "not all permission bits were looked at";
  }
  return "it was not reached";
 }
@@ -3141,7 +3144,7 @@ static int ck_sentence_replaced(char *out, size_t n, const WpeCkVerdict *v)
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_REMOVED: case WPE_CK_REMOVED_NO_COPY:
  case WPE_CK_MOVED_HIDDEN: case WPE_CK_MAYBE_COPY: case WPE_CK_REPLACED:
  case WPE_CK_CHANGED_NO_COPY: case WPE_CK_NOT_READABLE_NOW: case WPE_CK_CANNOT_SAY:
- case WPE_CK_CHANGED_SINCE: case WPE_CK_DOUBT: case WPE_CK_MISSING:
+ case WPE_CK_CHANGED_SINCE: case WPE_CK_DOUBT: case WPE_CK_MISSING: case WPE_CK_BITS: case WPE_CK_BITS_DOUBT:
   break;
  }
  return ck_say(out, n,"%s was replaced by another file, and the checkpoint holds no copy of the "
@@ -3208,6 +3211,11 @@ int wpe_ckrec_sentence(char *out, size_t n, const WpeCkVerdict *v)
                   "r leaves it, f asks.", v->path);
  case WPE_CK_MISSING:
   return ck_say(out, n,"%s is missing: removed by the run or by you. r leaves it so, f asks.", v->path);
+ case WPE_CK_BITS:
+  return ck_say(out, n,"the permission bits of %s were changed. r puts them back.", v->path);
+ case WPE_CK_BITS_DOUBT:
+  return ck_say(out, n,"the permission bits of %s were changed by the run or by you: the editor ended in the middle "
+                  "of the run. r leaves them, f asks.", v->path);
  case WPE_CK_CANNOT_SAY:
   if (!ck_unsaid_without_note(v)) {      /* the folder's note says it once for every path in it */
    if (n) out[0] = '\0';
@@ -3264,6 +3272,9 @@ int wpe_ckrec_note_sentence(char *out, size_t n, const WpeCkNote *note)
  case WPE_CK_WHY_STOPPED:
   return ck_say(out, n,"you stopped the review before git listed %s. New files are not listed, "
                   "and r keeps them.", note->where);
+ case WPE_CK_WHY_BITS:
+  return ck_say(out, n,"the permission bits of some files under %s were not looked at. A change of them is "
+                  "not listed, and r keeps it.", note->where);
  }
  return ck_say(out, n,"not seen: %s", note->where);
 }
@@ -3282,6 +3293,7 @@ static const char *ck_why_word(WpeCkWhy why)
  case WPE_CK_WHY_LATE_COPY:     return "late";
  case WPE_CK_WHY_SANDBOX:       return "sandbox";
  case WPE_CK_WHY_STOPPED:       return "stopped";
+ case WPE_CK_WHY_BITS:          return "bits";
  }
  return "none";
 }
@@ -3307,6 +3319,28 @@ int wpe_ckrec_more_notes(char *out, size_t n, int more)
  * wpe_ckrec_header - The line the review opens with.
  * @changes: the rows; @unseen: the places not seen.
  */
+int wpe_ckrec_bits_row(char *out, size_t n, unsigned was, unsigned now)
+{
+ return ck_say(out, n, "[AI] mode %04o to %04o", was, now);
+}
+
+/** wpe_ckrec_bits_changed - The files whose two looks give other permission bits (we_ai_ckrec.h). */
+void wpe_ckrec_bits_changed(WpeCkRecord *r, WpeCkBitsSay say, void *data)
+{
+ CkSide *now = ck_side(r, WPE_CK_NOW);
+ int i;
+
+ for (i = 0; i < now->n; i++) {
+  const CkEntry *is = &now->e[i], *was;
+
+  if (is->hidden || is->is_folder || !is->path || is->state != CK_LISTED || !wpe_seen_known(&is->seen)) continue;
+  if (wpe_seen_kind(&is->seen) != S_IFREG) continue;      /* a link has no bits of its own */
+  was = ck_find(r, WPE_CK_THEN, is->path);
+  if (!was || (was->state != CK_LISTED && was->state != CK_HELD) || !wpe_seen_known(&was->seen)) continue;
+  if (wpe_seen_kind(&was->seen) != S_IFREG || wpe_seen_mode(&was->seen) == wpe_seen_mode(&is->seen)) continue;
+  say(is->path, wpe_seen_mode(&was->seen), wpe_seen_mode(&is->seen), data);
+ }
+}
 int wpe_ckrec_cut_off_line(char *out, size_t n, int files)
 {
  return ck_say(out, n, "[AI] the editor ended while the assistant worked: %d file%s changed", files, files == 1 ? "" : "s");
@@ -3384,6 +3418,8 @@ int wpe_ckrec_asks_question(char *out, size_t n, WpeCkVerdictKind kind, const ch
 {
  if (kind == WPE_CK_MISSING)
   return ck_say(out, n, "%s ?  y = gone  n = bring back  (removed by the run or by you)", shown);
+ if (kind == WPE_CK_BITS_DOUBT)
+  return ck_say(out, n, "%s ?  y = keep  n = revert  (its mode, by the run or by you)", shown);
  return ck_say(out, n, "%s ?  y = keep  n = revert  (changed by the run or by you)", shown);
 }
 

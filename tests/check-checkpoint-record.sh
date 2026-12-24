@@ -166,12 +166,12 @@ BLANK_C=$(cat "$HERE/blank-c.awk")
 # The names each clause looks for, in the one place that holds them.
 A_NAMES="unlink unlinkat remove rmdir rename renameat renameat2 system popen syscall"
 X_NAMES="execl execlp execle execv execvp execvpe execve fexecve posix_spawn posix_spawnp"
-KIND_CALLERS="ck_add_entry ck_walk_entry ck_folder_now"
+KIND_CALLERS="ck_add_entry ck_walk_entry ck_folder_now wpe_ckrec_bits_changed"      # the last: a link has no bits of its own
 WORDS_LAST="ALL changes reverted|no files changed|kept the change|not seen (the pane|removed by the run|moved by the run|cannot say what the run did"
 E_NAMES="readdir opendir fdopendir scandir nftw ftw fts_open glob wpe_read_folder wpe_read_entry_look wpe_read_entry_kind"
 C_NAMES="is_new ck_before ck_met ck_listed ck_unwatched ck_untracked ck_ignored ck_files"
 GIT_VERBS="ls-files ls-tree show checkout diff stash add commit rev-parse check-ignore update-index version"
-ROW_CALLERS="ws_rows_of_verdict ws_rows_of_edit ws_row_not_compared ws_changes_from_gitdiff ws_row_of_unread_git_edit ws_hash_rows_add ws_add_change"
+ROW_CALLERS="ws_rows_of_verdict ws_rows_of_edit ws_row_not_compared ws_changes_from_gitdiff ws_row_of_unread_git_edit ws_hash_rows_add ws_row_of_bits ws_add_change"
 CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of ck_note_is_kept ck_same_text ck_texts_find ck_kept_find ck_saves_find ck_bits_find ck_kept_is_of ck_in_tool_root"
 # Clause c, default deny.  A file-scope object of we_ai_ws.c that is a pointer, a table, a struct or a
 # type that is not a plain number, character or 1-D array of them may hold names, paths or texts of its
@@ -212,7 +212,11 @@ CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_obj
 #   ws_hook_files       the names of the hook files, one text for one box
 #   ws_projects         the repositories of the workspace git was asked about, for the question a write is put
 #                       by; it holds no file of the run, and no verdict, copy or revert reads it
-FILE_SCOPE_ALLOWED="ws_back ws_answered ck_aside ws_cut ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess"
+#   ck_bits             the permission bits of the files git tracked at the checkpoint (we_ai_bits.h owns the table): bits
+#                       alone, about names git's list gives; no verdict on a path is made from it
+#   ck_bits_rows        the files whose bits the review found changed: made anew by each look, read by its rows and r
+#   ck_bits_names       git's list of that look: which names the table is about
+FILE_SCOPE_ALLOWED="ck_bits ck_bits_rows ck_bits_names ws_back ws_answered ck_aside ws_cut ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess"
 # Clause t: no time in the decision.  The names of a clock or of a file's times, in the two files that
 # decide; and, in the functions that decide which copy holds a text, the identity judges that read times.
 T_NAMES="st_ctim st_mtim st_ctime st_mtime CLOCK_REALTIME CLOCK_REALTIME_COARSE"

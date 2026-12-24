@@ -841,7 +841,8 @@ static void write_mode_refresh_record(const WriteModeTarget *t, WpeSeen *rec)
 /** How a name's mode is to be made from the mode the file has now. */
 typedef enum {
  WRITE_CHANGE_NINE,  /* the nine permission bits are these; the special bits stay */
- WRITE_CHANGE_ADD    /* these bits are added to the twelve */
+ WRITE_CHANGE_ADD,   /* these bits are added to the twelve */
+ WRITE_CHANGE_TWELVE /* the twelve bits are these: what a revert puts back, and takes away a setuid the run gave */
 } WriteModeChange;
 
 /** write_mode_wanted - The twelve bits a change asks for.  Return: the mode. */
@@ -849,6 +850,8 @@ static mode_t write_mode_wanted(WriteModeChange how, mode_t current, mode_t bits
 {
  if (how == WRITE_CHANGE_NINE)
   return((current & WRITE_SPECIAL_BITS) | (bits & WRITE_NINE_BITS));
+ if (how == WRITE_CHANGE_TWELVE)
+  return(bits & WRITE_TWELVE_BITS);
  return((current & WRITE_TWELVE_BITS) | bits);
 }
 
@@ -935,6 +938,12 @@ int wpe_write_set_perm_seen(const char *path, const WpeSeen *shown, const WpeNam
                             mode_t nine, WpeModeKept *k)
 {
  return(write_mode_change(path, shown, seen, WRITE_CHANGE_NINE, nine, k, NULL));
+}
+
+/** wpe_write_put_bits_back - Give the file that was judged the twelve bits it had (we_write.h). */
+int wpe_write_put_bits_back(const char *path, const WpeSeen *judged, mode_t twelve, WpeModeKept *k)
+{
+ return(write_mode_change(path, judged, NULL, WRITE_CHANGE_TWELVE, twelve, k, NULL));
 }
 
 /**
