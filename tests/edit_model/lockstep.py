@@ -318,13 +318,9 @@ def screenless_disagreements(pred, ctx, says):
     return out
 
 
-# The keys that may still leave a wrapped line on other rows than the file reader makes of it, by the measure of
-# 2026-12-24 at random places: seldom (0 to 2 presses of 100), up to 8 of 40 at the first word of a row.  Their part of
-# the settle is not written (WORD-SPLIT-OVER-A-SOFT-BREAK).  Every other key that does fails the walk.
-ROWS_NOT_SETTLED_YET = ("type", "tab", "backspace", "delete", "delete_word", "delete_word_left", "kill_to_eol",
-                        "replace_all", "block_delete",
-                        "edit_cut", "unindent", "block_indent", "block_unindent", "comment_toggle", "comment_add",
-                        "comment_remove", "help_header", "help_button", "help_highlight", "help_end")
+# The keys that may leave a wrapped line on other rows than the file reader makes of it.  None: the settle at the end of
+# the key (e_buffer_key_settle) fills them for all, and a key that does not come through there fails the walk.
+ROWS_NOT_SETTLED_YET = ()
 FIELD_READER_ROWS = "reader_rows"
 
 

@@ -487,6 +487,7 @@ int    e_buffer_covered(BUFFER *b);
 int    e_buffer_covered_by_change_only(BUFFER *b);
 void   e_buffer_key_begin(BUFFER *b);
 void   e_buffer_key_end(BUFFER *b);
+int    e_buffer_key_settle(BUFFER *b);   /* before e_buffer_key_end; 1: rows changed, draw them */
 void   e_buffer_step_begin(BUFFER *b);
 void   e_buffer_step_end(BUFFER *b);
 void   e_buffer_step_keeps_same_text(BUFFER *b);

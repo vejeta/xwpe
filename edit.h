@@ -333,6 +333,10 @@ typedef struct BFF {
                           record linked or taken off: what a step token compares */
  int key_held;         /* a key of the user is being handled: key_at is the cursor as it began */
  POINT key_at;
+ int key_first, key_last;        /* the rows the key's changes left, for e_buffer_key_settle; -1: none */
+ POINT key_blk[WPE_BLOCK_ENDS];  /* the block and the markers as the key began */
+ int key_blk_kind;
+ POINT key_mk[E_MARKERS];
  POINT step_blk[WPE_BLOCK_ENDS]; /* the block when the open step began */
  int step_blk_kind;    /* what that block was: E_UNDO_BLOCK_SIGN, E_UNDO_BLOCK_LAST_LINE or 0 */
  POINT step_mk[E_MARKERS];  /* the markers when the open step began */

@@ -5679,19 +5679,22 @@ static void e_auto_indent_key_close(ECNT *e, EAutoIndentStep *step)
 
 /**
  * e_auto_indent_key_done - The key was handled: take the pending indent off
- * if the key left its line, then close the key's step.
- * Return: 1 when an indent went, so its row has to be drawn again (the end
- * mark of the now empty line moves to its first column); else 0.
+ * if the key left its line, fill the rows of the lines the key changed, then
+ * close the key's step.
+ * Return: 1 when an indent went (the end mark of the now empty line moves to its
+ * first column) or rows were wrapped again, so they have to be drawn; else 0.
  */
 static int e_auto_indent_key_done(ECNT *e, EAutoIndentStep *step)
 {
  FENSTER *f = e->f[e->mxedt];
- int taken = 0;
+ int taken = 0, filled = 0;
 
  if (step->b != NULL && e_window_text(f) == step->b)
   taken = e_auto_indent_take_off(step->b, e_window_screen(f));
+ if (step->keyed != NULL && e_window_text(f) == step->keyed && !e_paste_text_streams())
+  filled = e_buffer_key_settle(step->keyed);
  e_auto_indent_key_close(e, step);
- return(taken);
+ return(taken || filled);
 }
 
 /**

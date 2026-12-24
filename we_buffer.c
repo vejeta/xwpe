@@ -2511,6 +2511,28 @@ static void buffer_record_key_note(Undo *rec, int known, const POINT *at)
  rec->key_at = *at;
 }
 
+/* The key being handled left the rows of @rec: they join the ones its earlier
+   changes left, which moved by the rows this one added above their end. */
+static void buffer_key_rows_note(BUFFER *b, const Undo *rec)
+{
+ int last = rec->span + (rec->n_new > 0 ? rec->n_new : 1) - 1;
+
+ if (!b->key_held || b->replaying != E_BUFFER_REPLAY_NONE || rec->type != E_UNDO_LINES)
+  return;
+ if (b->key_first < 0)
+ {
+  b->key_first = rec->span;
+  b->key_last = last;
+  return;
+ }
+ if (b->key_last >= rec->span + rec->n_old)
+  b->key_last += rec->n_new - rec->n_old;
+ if (b->key_last < last)
+  b->key_last = last;
+ if (b->key_first > rec->span)
+  b->key_first = rec->span;
+}
+
 /* Link a record that must be kept: on the list the replay names, MORE
    inside an open step, the redo list cleared by a fresh record, the undo
    list bounded by the user's number of undo steps.  A record the user's key
@@ -2526,6 +2548,7 @@ static void buffer_record_link(BUFFER *b, Undo *rec)
 {
  const Undo *below = (b->step_depth > 0 && b->step_pushed > 0) ? b->ud : NULL;    /* of the same step */
 
+ buffer_key_rows_note(b, rec);
  buffer_paste_seal_before(b, rec);   /* a paste's record that stops growing is summed before the next stands on it */
  b->text_serial++;          /* a token handed out before is stale */
  if (b->step_depth > 0)
@@ -3738,68 +3761,209 @@ static void buffer_settle_trim(const BUFFER *b, BufferSettle *w)
 static const int BUFFER_SETTLE_MARKS[] = { E_BUFFER_MARK_BEGIN, E_BUFFER_MARK_END, E_BUFFER_MARK_FIND_A,
                                            E_BUFFER_MARK_FIND_E, E_BUFFER_MARK_ANCHOR,
                                            E_BUFFER_MARK_AUTO_INDENT };
-#define BUFFER_SETTLE_POINTS (sizeof BUFFER_SETTLE_MARKS / sizeof BUFFER_SETTLE_MARKS[0] + 1)
+#define BUFFER_SETTLE_WINDOW (sizeof BUFFER_SETTLE_MARKS / sizeof BUFFER_SETTLE_MARKS[0] + 1)
+/* The places the key's newest record says it left. */
+#define BUFFER_SETTLE_RECORD 8
+#define BUFFER_SETTLE_POINTS (BUFFER_SETTLE_WINDOW + BUFFER_SETTLE_RECORD)
 
-/* Put the new rows @w in for the old ones as one change of the open step.
-   The text is the same, so what stands on it stays on its byte, the modified
-   mark counts nothing, and the lines of the file have not moved. */
-static int buffer_settle_put(BUFFER *b, BufferSettle *w)
+/* One place a settle keeps on its byte. */
+typedef struct {
+ POINT *p, was;
+ int off;                 /* its byte from the settle's first row, -1 outside its rows */
+ int ends;                /* it stays behind the last letter of a row, and does not go to the next */
+ int spliced;             /* the splice moves it itself when it stands below the rows */
+} BufferSettlePoint;
+
+static void buffer_settle_point(BufferSettlePoint *at, POINT *p, int spliced)
 {
- BufferSpliceMem m;
- POINT *p[BUFFER_SETTLE_POINTS], was[BUFFER_SETTLE_POINTS], end = {BUFFER_POS_UNSET, BUFFER_POS_UNSET};
- int off[BUFFER_SETTLE_POINTS], ends[BUFFER_SETTLE_POINTS], save = 0, records;
- Undo *pocket;
- size_t i;
+ at->p = p;
+ at->off = -1;
+ at->ends = 0;
+ at->spliced = spliced;
+}
 
- records = buffer_splice_records(b, E_BUFFER_STEP_NEW);
- pocket = buffer_splice_pocket(b, records);
- if (buffer_splice_prepare(b, w->y, w->n_del, w->n, 0, records, 0, pocket, &m) != E_BUFFER_OK)
-  return(E_BUFFER_NOMEM);
- m.rewrap = 1;
- for (i = 0; i < BUFFER_SETTLE_POINTS - 1; i++)
-  p[i] = buffer_mark_at(b, BUFFER_SETTLE_MARKS[i]);
- p[i] = &b->b;
- if (p[1] != NULL)
-  end = *p[1];                      /* the end of the block, and the cursor there, stay behind its last letter */
- for (i = 0; i < BUFFER_SETTLE_POINTS; i++)
+/* The places to keep: those of the window, and those of @grown, the record the
+   settle's rows join (or NULL).  Return: how many. */
+static int buffer_settle_points(BUFFER *b, const BufferSettle *w, Undo *grown, BufferSettlePoint *at)
+{
+ POINT end = {BUFFER_POS_UNSET, BUFFER_POS_UNSET};
+ int i, k, n = 0;
+
+ for (i = 0; i < (int)BUFFER_SETTLE_WINDOW - 1; i++)
+  buffer_settle_point(&at[n++], buffer_mark_at(b, BUFFER_SETTLE_MARKS[i]),
+                      BUFFER_SETTLE_MARKS[i] != E_BUFFER_MARK_ANCHOR);
+ buffer_settle_point(&at[n++], &b->b, 0);
+ if (at[1].p != NULL)
+  end = *at[1].p;                   /* the end of the block, and the cursor there, stay behind its last letter */
+ for (i = 0; grown != NULL && i < WPE_BLOCK_ENDS; i++)
  {
-  off[i] = -1;
-  if (p[i] == NULL)
-   continue;
-  was[i] = *p[i];
-  if (p[i]->y < w->y || p[i]->y >= w->y + w->n_del)
-   continue;
-  off[i] = buffer_rows_offset(b->bf + w->y, p[i]->y - w->y, p[i]->x);
-  ends[i] = (p[i]->x > 0 && p[i]->y == end.y && p[i]->x == end.x);
+  buffer_settle_point(&at[n++], &grown->blk_left[i], 0);
+  buffer_settle_point(&at[n++], &grown->blk_after[i], 0);
  }
- if (b->f != NULL)
-  save = b->f->save;
- buffer_splice_commit(b, w->y, w->n_del, w->lines, w->n, NULL, 0, E_BUFFER_STEP_NEW, 0, NULL, NULL,
-                      NULL, pocket, BUFFER_ROWS_POSITIONAL, &m);
- if (b->f != NULL)
-  b->f->save = save;
- for (i = 0; i < BUFFER_SETTLE_POINTS; i++)
+ if (grown != NULL)
  {
-  if (off[i] >= 0)
+  buffer_settle_point(&at[n++], &grown->caret_left, 0);
+  buffer_settle_point(&at[n++], &grown->redo_at, 0);
+  buffer_settle_point(&at[n++], &grown->start_fwd, 0);
+  buffer_settle_point(&at[n++], &grown->end_fwd, 0);
+ }
+ for (k = 0; k < n; k++)
+ {
+  if (at[k].p == NULL)
+   continue;
+  at[k].was = *at[k].p;
+  if (at[k].p->y < w->y || at[k].p->y >= w->y + w->n_del)
+   continue;
+  at[k].off = buffer_rows_offset(b->bf + w->y, at[k].p->y - w->y, at[k].p->x);
+  at[k].ends = (at[k].p->x > 0 && ((at[k].p->y == end.y && at[k].p->x == end.x) ||
+                                   (grown != NULL && at[k].p == &grown->end_fwd)));
+ }
+ return(n);
+}
+
+/* The rows are in: each place onto its byte again. */
+static void buffer_settle_points_back(BUFFER *b, const BufferSettle *w, BufferSettlePoint *at, int n)
+{
+ int k;
+
+ for (k = 0; k < n; k++)
+ {
+  if (at[k].p == NULL)
+   continue;
+  if (at[k].off >= 0)
   {
-   *p[i] = buffer_rows_place(b->bf + w->y, w->n, b->mxlines - w->y - w->n, off[i], ends[i]);
-   p[i]->y += w->y;
+   *at[k].p = buffer_rows_place(b->bf + w->y, w->n, b->mxlines - w->y - w->n, at[k].off, at[k].ends);
+   at[k].p->y += w->y;
   }
-  else if (p[i] != NULL && (p[i] == &b->b || BUFFER_SETTLE_MARKS[i] == E_BUFFER_MARK_ANCHOR) &&
-           was[i].y >= w->y + w->n_del)
+  else if (!at[k].spliced && at[k].was.y >= w->y + w->n_del)
   {
-   *p[i] = was[i];                       /* a splice moves the other places below it, not these two */
-   p[i]->y += w->n - w->n_del;
+   *at[k].p = at[k].was;
+   at[k].p->y += w->n - w->n_del;
   }
+ }
+}
+
+/* The newest record of the key, when it is of the line the rows @w are on: the
+   settle is part of that change and no piece of its own, so an Undo and a Redo
+   mark the same text as after a key that leaves no row to fill.  Else NULL. */
+static Undo *buffer_settle_record(const BUFFER *b, const BufferSettle *w)
+{
+ Undo *rec = b->ud;
+ int y, from, to;
+
+ if (rec == NULL || rec->type != E_UNDO_LINES || rec->n_new <= 0)
+  return(NULL);
+ from = rec->span < w->y ? rec->span : w->y;
+ to = rec->span + rec->n_new > w->y + w->n_del ? rec->span + rec->n_new : w->y + w->n_del;
+ for (y = from; y < to - 1; y++)
+  if (wpe_row_ends_line(b, y))
+   return(NULL);
+ return(rec);
+}
+
+/* The rows of the text above and below those of @rec that the settle @w changes
+   too join the ones the record gives back, as they stand: the opposite of
+   buffer_change_trim.  Return: E_BUFFER_OK, or E_BUFFER_NOMEM with @rec as it was. */
+static int buffer_change_grow(BUFFER *b, Undo *rec, const BufferSettle *w)
+{
+ int above = rec->span > w->y ? rec->span - w->y : 0;
+ int under = rec->span + rec->n_new, below = w->y + w->n_del > under ? w->y + w->n_del - under : 0;
+ int i, y, bytes = 0, made = 0, n = above + below;
+ STRING *old = buffer_array(rec->n_old + n, sizeof(STRING));
+
+ if (old == NULL)
+  return(E_BUFFER_NOMEM);
+ for (; made < n; made++)
+ {
+  y = made < above ? w->y + made : under + made - above;
+  i = made < above ? made : rec->n_old + made;
+  if (e_buffer_row_copy(b, y, &old[i]) != E_BUFFER_OK)
+   break;
+  if (made < above)
+   bytes += old[i].nrc;
+ }
+ if (made < n)
+ {
+  while (--made >= 0)
+   free(old[made < above ? made : rec->n_old + made].s);
+  free(old);
+  return(E_BUFFER_NOMEM);
+ }
+ if (rec->n_old > 0)
+  memcpy(old + above, rec->old, (size_t)rec->n_old * sizeof(STRING));
+ free(rec->old);
+ rec->old = old;
+ rec->n_old += n;
+ rec->n_new += n;
+ rec->span -= above;
+ rec->at += bytes;
+ for (i = 0; i < rec->nbrk; i++)
+  rec->brk[i] += above;
+ for (i = 0; i < rec->nmk; i++)
+ {
+  rec->mk_off[i] += bytes;
+  if (rec->mk_to[i] != BUFFER_NO_PLACE)
+   rec->mk_to[i] += bytes;
  }
  return(E_BUFFER_OK);
 }
 
-/* Settle the rows from @first to @last, which are on one line. */
-static int buffer_settle_line(BUFFER *b, int first, int last)
+/* The settle's rows @w are in, and @rec covers them. */
+static void buffer_settle_record_close(BUFFER *b, Undo *rec, const BufferSettle *w)
+{
+ rec->n_new += w->n - w->n_del;
+ rec->rows_now = buffer_sum_rows(&b->bf[rec->span], rec->n_new);
+ rec->flags |= E_UNDO_SUMMED;
+ if (rec->mk_view != NULL)
+  buffer_markers_get(b, rec->mk_view->after);
+}
+
+/* Put the new rows @w in for the old ones: in the record @grown the key made, or
+   with NULL as one change of the open step.  The text is the same, so what stands
+   on it stays on its byte, the modified mark counts nothing, and the lines of the
+   file have not moved. */
+static int buffer_settle_put(BUFFER *b, BufferSettle *w, Undo *grown)
+{
+ BufferSpliceMem m;
+ BufferSettlePoint at[BUFFER_SETTLE_POINTS];
+ int n, r, save = 0, records;
+ Undo *pocket;
+
+ if (grown != NULL)
+  e_buffer_cover_begin(b, NULL);
+ records = buffer_splice_records(b, E_BUFFER_STEP_NEW);
+ pocket = buffer_splice_pocket(b, records);
+ r = buffer_splice_prepare(b, w->y, w->n_del, w->n, 0, records, 0, pocket, &m);
+ if (r == E_BUFFER_OK && grown != NULL && (r = buffer_change_grow(b, grown, w)) != E_BUFFER_OK)
+  buffer_splice_mem_free(&m);
+ if (r == E_BUFFER_OK)
+ {
+  m.rewrap = 1;
+  n = buffer_settle_points(b, w, grown, at);
+  if (b->f != NULL)
+   save = b->f->save;
+  buffer_splice_commit(b, w->y, w->n_del, w->lines, w->n, NULL, 0, E_BUFFER_STEP_NEW, 0, NULL, NULL,
+                       NULL, pocket, BUFFER_ROWS_POSITIONAL, &m);
+  if (b->f != NULL)
+   b->f->save = save;
+  buffer_settle_points_back(b, w, at, n);
+ }
+ if (grown != NULL)
+  e_buffer_cover_end(b);
+ if (r == E_BUFFER_OK && grown != NULL)
+  buffer_settle_record_close(b, grown, w);
+ return(r == E_BUFFER_OK ? E_BUFFER_OK : E_BUFFER_NOMEM);
+}
+
+static void buffer_key_step_open(BUFFER *b);
+
+/* Settle the rows from @first to @last, which are on one line.  @of_key: the key's
+   step may be closed already, and is opened again if there is a row to change. */
+static int buffer_settle_line(BUFFER *b, int first, int last, int of_key)
 {
  BufferSettle w;
  BufferSettleText t;
+ Undo *grown = NULL;
  int r;
 
  memset(&w, 0, sizeof w);
@@ -3810,8 +3974,12 @@ static int buffer_settle_line(BUFFER *b, int first, int last)
  if (r == E_BUFFER_OK)
  {
   buffer_settle_trim(b, &w);
+  if (w.n > 0 && of_key)
+   grown = buffer_settle_record(b, &w);
+  if (w.n > 0 && of_key && grown == NULL)
+   buffer_key_step_open(b);
   if (w.n > 0)
-   r = buffer_settle_put(b, &w);
+   r = buffer_settle_put(b, &w, grown);
  }
  if (r != E_BUFFER_OK)
   e_buffer_lines_free(w.lines, w.n);
@@ -3848,11 +4016,11 @@ int e_wrap_settle(BUFFER *b, int first, int last)
   ;
  if (line > first)
  {
-  r = buffer_settle_line(b, line, last);
+  r = buffer_settle_line(b, line, last, 0);
   for (last = first; !wpe_row_ends_line(b, last); last++)
    ;
  }
- r_first = buffer_settle_line(b, first, last);
+ r_first = buffer_settle_line(b, first, last, 0);
  return(r != E_BUFFER_OK ? r : r_first);
 }
 
@@ -8901,6 +9069,79 @@ void e_buffer_key_begin(BUFFER *b)
 {
  b->key_held = 1;
  b->key_at = b->b;
+ b->key_first = b->key_last = -1;
+ buffer_block_get(b, b->key_blk);
+ b->key_blk_kind = buffer_block_kind(b);
+ buffer_markers_get(b, b->key_mk);
+}
+
+/* Open the step the key has just closed again, for the rows its settle wraps anew:
+   nothing where it is still open. */
+static void buffer_key_step_open(BUFFER *b)
+{
+ if (b->step_depth > 0)
+  return;
+ memcpy(b->step_blk, b->key_blk, sizeof b->step_blk);
+ b->step_blk_kind = b->key_blk_kind;
+ memcpy(b->step_mk, b->key_mk, sizeof b->step_mk);
+ b->step_mk_named = 0;
+ b->step_pushed = 1;
+ b->step_refused = 0;
+ b->step_depth = 1;
+}
+
+/* How many records the newest step of the Undo list has. */
+static int buffer_newest_step_pieces(const BUFFER *b)
+{
+ const Undo *rec;
+ int n = 0;
+
+ for (rec = b->ud; rec != NULL; rec = rec->next)
+ {
+  n++;
+  if (!(rec->flags & E_UNDO_MORE))
+   break;
+ }
+ return(n);
+}
+
+/**
+ * e_buffer_key_settle - The key has made its changes: wrap the lines it touched
+ * again as the file reader would.
+ * @b: the user's text.
+ *
+ * What the user gets: a letter typed or deleted in a wrapped paragraph leaves no
+ * row that ends early, whatever the key, and the paragraph looks as it does when
+ * the file is opened again.  The rows are part of the key's one Undo step.  A key
+ * that leaves its rows as the reader makes them adds nothing to that step.
+ * Return: 1 when rows were wrapped again and have to be drawn, else 0.
+ */
+int e_buffer_key_settle(BUFFER *b)
+{
+ int first, line, last = b->key_last, was_open = b->step_depth > 0;
+ const Undo *newest = b->ud;
+ unsigned serial = b->text_serial;
+ POINT after;
+
+ if (b->key_first < 0 || newest == NULL)
+  return(0);
+ if (last >= b->mxlines)
+  last = b->mxlines - 1;
+ for (first = b->key_first; last >= first; last = line - 1)
+ {
+  for (line = last; line > first && !wpe_row_ends_line(b, line - 1); line--)
+   ;
+  if (line < last || !wpe_row_ends_line(b, line) || (line > 0 && !wpe_row_ends_line(b, line - 1)))
+   (void) buffer_settle_line(b, line, last, 1);
+ }
+ b->key_first = b->key_last = -1;
+ if (b->ud == newest)
+  return(b->text_serial != serial);
+ after = b->b;
+ e_buffer_cursor_view_keep(b, buffer_newest_step_pieces(b), &b->key_at, &after);
+ if (!was_open)
+  e_buffer_step_end(b);
+ return(1);
 }
 
 /** e_buffer_key_end - The key has been handled: see e_buffer_key_begin. */

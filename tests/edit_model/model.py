@@ -1603,7 +1603,7 @@ def apply(state, action):
             _markers_in_the_block_close_up(st, state)
     else:
         removed = {}
-    if name in ROWS_FILLED:
+    if name not in ("undo", "redo"):       # these give back the rows as they stood
         _fill_the_rows(st, state, name)
     _block_sign_ends(st)
     _after_key(st, name, pre)
@@ -1785,10 +1785,6 @@ def _markers_in_the_block_close_up(st, before):
     for n, (py, px) in enumerate(before.pt):
         if 0 <= py < len(starts) and a <= starts[py] + min(px, len(before.rows[py].data)) < b:
             st.pt[n] = _offset_point(st.rows, new_starts, a)
-
-
-# The keys that leave the lines they touch on the rows the file reader makes of them (e_wrap_settle).
-ROWS_FILLED = ("enter", "block_copy", "block_move", "edit_paste")
 
 
 def line_layouts(rows):

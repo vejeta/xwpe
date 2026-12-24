@@ -8,7 +8,6 @@ import pytest
 pytest.importorskip("pyte")
 
 from edit_model.oracle import BACKSPACE, DELETE, DOWN, HOME, INSERT, RIGHT, EditSession, ctrl  # noqa: E402
-from wpe_driver import incoherence  # noqa: E402
 
 WIDE = 500
 SHIFT_RIGHT = "\033[1;2C"
@@ -59,21 +58,8 @@ def _rows_of_text(folder, text, width):
         return _rows(s.last.win)
 
 
-# The cases that do not hold yet: the row above is not filled, and a word that a key made longer is not
-# moved down.  The pass that mends them takes the marker off (strict: a pass that mends one is not silent).
-OPEN = ("delete_the_wide_letter", "overwrite_the_wide_letter", "overwrite_the_wide_letter_before_a_long_word",
-        "backspace_on_the_blank_before_a_word", "delete_the_blank_before_a_word",
-        "backspace_in_the_first_word_of_a_row", "delete_in_the_first_word_of_a_row")
-
-
-def _param(case):
-    marks = [incoherence("the rows after the key are not the rows of the text typed wide", strict=True)] \
-        if case[0] in OPEN else []
-    return pytest.param(*case, marks=marks, id=case[0])
-
-
 # @scenario SC-edit-model-26
-@pytest.mark.parametrize("name,text,width,wide_steps,narrow,keys", [_param(c) for c in CASES])
+@pytest.mark.parametrize("name,text,width,wide_steps,narrow,keys", CASES, ids=[c[0] for c in CASES])
 def test_the_rows_a_key_leaves_are_those_of_the_text_typed_in_a_window_that_does_not_wrap(
         tmp_path, name, text, width, wide_steps, narrow, keys):
     wide = _run(tmp_path / "wide", text, WIDE, [RIGHT] * wide_steps, keys)
