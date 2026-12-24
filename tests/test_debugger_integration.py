@@ -2245,7 +2245,10 @@ def test_pdb_keys_reach_the_editor_while_the_program_runs(tmp_path):
             "no Stack window should open:\n%s" % _screen(w)
 
 
-TAKES_INPUT_LINE = "The program is running: type its input in Messages"
+# A program with no terminal of its own (a68g's) takes no input from the
+# editor: the status row offers only Quit.
+QUIT_ONLY_LINE = "The program is running: Debug > Quit ends the session"
+TAKES_INPUT_LINE ="The program is running: type its input in Messages"
 TYPED_WHILE_RUNNING = "QZQ"
 
 
@@ -2884,6 +2887,24 @@ def test_a68g_keys_reach_the_editor_while_the_program_runs(tmp_path):
                          A68_LONG_RUN_S), \
             "the stop should be marked once the program gets there " \
             "(mark on %s):\n%s" % (_mark_line(w), _screen(w))
+
+
+# @scenario SC-debug-48
+def test_text_typed_while_an_algol_program_runs_goes_into_the_file(tmp_path):
+    """a68g gives its program no terminal of its own: the refused key's line
+    offers only Debug > Quit, and what he types is text for his file."""
+    _need("a68g")
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), _a68_gated(gate, A68_LONG_PROG),
+                    filename="p.a68", wait=1.5) as w:
+        _start_a68_session_on(w, A68_LONG_FIRST_LINE, A68_LONG_AFTER_LINE)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert gate.arrived(w, 1), "the program never reached its gate"
+        w.key(CTRL_G, "k", delay=0.8)
+        assert _wait_for(w, lambda: QUIT_ONLY_LINE in _screen(w), STEP_TIMEOUT_S), \
+            "Ctrl-G K should be refused with %r:\n%s" % (QUIT_ONLY_LINE, _screen(w))
+        w.key(TYPED_WHILE_RUNNING, delay=0.3)
+        assert TYPED_WHILE_RUNNING in w.saved_text(), "his text is not in his file:\n" + _screen(w)
 
 
 # A procedure whose call waits at a gate until the row lets it go.
