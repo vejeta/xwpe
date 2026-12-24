@@ -27977,6 +27977,8 @@ static void host_say_engine_words(FENSTER *f)
 {
  char l[HOST_TALK_LINE_MAX + 40];
 
+ if (g_host)
+  wpe_host_drain_said(g_host);                /* an engine that ended at its start may have words still unread */
  g_host_unknown_session = g_host && wpe_host_said_unknown_session(g_host);
  if (!g_host || !wpe_host_said_bytes(g_host))
   return;

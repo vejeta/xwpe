@@ -14,7 +14,7 @@ import json
 import os
 
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_screen, wait_until
+from wpe_driver import WpeSession, ALT, wait_screen, wait_until, pane_text_with_history
 
 pytestmark = requires("enable-ai-agent-host")
 
@@ -324,13 +324,13 @@ def _failed_resume(tmp_path, mode, shown):
     _mode(ws, mode)
     with _editor(ws, env_extra=_env(ws, "one")) as s:
         _type_goal(s, RESUME)
-        if shown:
-            assert wait_screen(s, shown, tmo=WAIT_S), \
-                "the engine's words are not in the pane:\n" + "\n".join(s.display())
-        else:
-            assert wait_screen(s, "could not go on with the kept session", tmo=WAIT_S), \
-                "the pane does not say the engine could not go on:\n" + "\n".join(s.display())
-        screen = "\n".join(s.display())
+        assert wait_until(s, lambda: "host end notice" in (ws / "h_one.trace").read_text(), WAIT_S,
+                          what="the session to end"), "the session did not end:\n" + "\n".join(s.display())
+        needle = shown or "could not go on with the kept session"
+        # The lines come in one burst and scroll the first ones out of the small pane: read its history.
+        screen = "\n".join(pane_text_with_history(s, [needle]))
+        assert needle in " ".join(screen.split()), \
+            "the engine's words are not in the pane (%s):\n%s" % (needle, screen)
     (path, after), = _talk_of_the_engine(ws)
     assert after["messages"] == before["messages"], "a failed try added turns to the talk"
     return ws, before, after, screen
@@ -343,7 +343,7 @@ def test_an_engine_that_says_it_does_not_know_the_session_ends_the_talk(tmp_path
     assert "as ended" in screen, screen
     with _editor(ws, env_extra=_env(ws, "one")) as s:
         _type_goal(s, RESUME)
-        assert wait_screen(s, "has ended", tmo=WAIT_S), "/resume of an ended talk does not say so"
+        assert wait_screen(s, "no longer knows", tmo=WAIT_S), "/resume of an ended talk does not say so"
 
 
 # @scenario SC-ai-agent-51

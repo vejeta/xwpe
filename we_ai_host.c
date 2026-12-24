@@ -1910,6 +1910,13 @@ static void host_drain_said(wpe_host *h)
  }
 }
 
+/** wpe_host_drain_said - See we_ai_host.h. */
+void wpe_host_drain_said(wpe_host *h)
+{
+ if (h)
+  host_drain_said(h);
+}
+
 /** host_on_ended - The engine's end: the session sees it as its output's end. */
 static void host_on_ended(WpeChild *c, int status, int how, void *data)
 {
