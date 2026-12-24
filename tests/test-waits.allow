@@ -148,7 +148,6 @@ tests/test_file_manager_folder.py WS=20
 tests/test_find_regex_owner.py WS=2
 tests/test_ga68.py WS=2
 tests/test_ga68_debug.py WS=3
-tests/test_go_dap.py WS=4
 tests/test_gopls_lsp.py WS=4
 tests/test_gui_owner.py WS=9
 tests/test_hold_drag_ends.py WS=1
@@ -210,6 +209,7 @@ tests/wayland/test_resize_mouse.py WS=2
 tests/wayland/test_surface_bound.py WE=1 WS=6
 tests/x11/conftest.py WS=19
 tests/x11/test_ai_contain_d185_hooks.py WF=2 WS=4
+tests/x11/test_ai_contain_display.py WF=2 WS=2
 tests/x11/test_ai_resize.py WS=3
 tests/x11/test_box_layout.py WS=99
 tests/x11/test_box_layout_gaps.py WS=17
