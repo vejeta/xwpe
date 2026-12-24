@@ -385,7 +385,6 @@ FMT|we_bars.c|e_bar_name_entry|1|move
 FMT|we_debug.c|e_lsp_diag_show|2|move
 FMT|we_debug.c|e_lsp_edit_show|2|move
 FMT|we_debug.c|e_lsp_fetch_ticket_new|1|move
-FMT|we_debug.c|e_lsp_fit_row|2|move
 FMT|we_debug.c|e_lsp_hierarchy_show|1|move
 FMT|we_debug.c|e_lsp_inlay_told|1|move
 FMT|we_debug.c|e_lsp_jump_show|1|move

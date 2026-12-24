@@ -80,9 +80,6 @@ def test_a_symbol_longer_than_the_row_is_cut_on_a_whole_character(tmp_path, monk
 NAMES = ["plain_function", "\u65e5" * 12, "\u672c" * 12, "\u8a9e" * 12]
 
 
-@pytest.mark.xfail(strict=True, reason="the dialog engine counts a row's width by the bytes of its label "
-                   "(e_opt_glyph_hit_width, we_opt.c), so e_opt_element_visible leaves out a row of wide "
-                   "letters that the box, sized by cells, holds; the pass that counts by cells removes this mark")
 def test_every_symbol_is_listed_with_its_mark_before_any_key(tmp_path, monkeypatch):
     """Four symbols, three of them of wide letters whose bytes are more than
     their cells: the list opens with all four rows, each with its radio mark,
