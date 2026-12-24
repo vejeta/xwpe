@@ -939,7 +939,7 @@ def test_messages_keeps_the_first_corner():
     assert drv.pane_corners(MESSAGES_ROW, "Messages") == (0, len(MESSAGES_ROW) - 1)
 
 
-ASK_NO_SANDBOX = "taint asks command with no sandbox"
+ASK_NO_SANDBOX = drv.NO_SANDBOX_ASK
 OPEN = "approve question open"
 
 

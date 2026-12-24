@@ -24452,8 +24452,9 @@ static int ai_taint_settle(const char *host, int ok)
 #define AI_TAINT_COMMAND_CHANGED_FMT "%s has changed since you said yes."
 #define AI_TAINT_COMMAND_CHANGED_TYPED_FMT "%s has changed since you typed it."
 #define AI_TAINT_COMMAND_NO_SANDBOX  "xwpe cannot close the internet for a command on this system."
-/* The trace line that says the question that follows has those words: no sandbox holds the command. */
-#define AI_TAINT_NO_SANDBOX_TRACE    "taint asks command with no sandbox"
+/* The trace line that says the question that follows has those words.  It is no question of its own, so it does
+   not begin as the lines "taint asks ..." do: those are one for each question he gets. */
+#define AI_TAINT_NO_SANDBOX_TRACE    "no sandbox holds the command asked about"
 
 /**
  * ai_taint_command_suffix - The sentence that follows a command in its question.
