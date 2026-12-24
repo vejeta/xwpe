@@ -13234,6 +13234,12 @@ static void ai_wait_compose(const char *fmt, const char *label, int with_count)
   WPE_FMT_SHOWN(g_ai_wait_words, fmt, label);
 }
 
+/** ai_desk_empty - Has he closed every window?  There is nothing to leave with Esc then, and Alt-A works at once. */
+static int ai_desk_empty(void)
+{
+ return WpeEditor && !e_window_top(WpeEditor);
+}
+
 /**
  * ai_wait_words - The words of the line of a question that waits, for where the user stands now.
  *
@@ -13253,7 +13259,7 @@ static const char *ai_wait_words(void)
   return NULL;
  if (wpe_paint_box_row_keys() != NULL)
   return NULL;
- if (ai_screen_idle() || g_ai_question_line[0] || (g_ai_menu_open && wpe_paint_text_on_top())) {
+ if (ai_screen_idle() || ai_desk_empty() || g_ai_question_line[0] || (g_ai_menu_open && wpe_paint_text_on_top())) {
   ai_wait_compose(g_ai_wait_fmt, g_ai_wait_label, 1);
   said = strlen(g_ai_wait_words);
   if (g_ai_wait_age[0] && MAXSCOL >= AI_WAIT_AGE_COLS)
@@ -14393,9 +14399,16 @@ static void ai_review_key_turn(void *data)
  ai_net_key_drop(AI_REVIEW_GEN);
 }
 
-/** ai_review_opens_by_key - His key opens the owed review, at the key loop's turn. */
+/**
+ * ai_review_opens_by_key - His key opens the owed review, at the key loop's turn.
+ *
+ * What the user gets: with every window closed the pane opens for it, since he asked for the review and it has
+ * to stand somewhere.
+ */
 static void ai_review_opens_by_key(void)
 {
+ if (ai_desk_empty())
+  (void)e_window_pane_open_behind(WpeEditor, WPE_PANE_ASSISTANT);
  ai_question_unwait();
  g_ai_key_gen = AI_REVIEW_GEN;
  wpe_paint_at_turn(ai_review_key_turn, NULL, AI_REVIEW_WHAT);
