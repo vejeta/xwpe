@@ -14,12 +14,16 @@ them.
 """
 import json
 import os
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from build_config import requires
 from wpe_driver import WpeSession, ALT, wait_trace, wait_screen
+
+# A call taught in the text form: TOOL and a tool's name, as opposed to the head of a result.
+TOOL_LINE = re.compile(r"\bTOOL (?!RESULT)")
 
 SEED = "int main(void){return 0;}\n"
 POLL_S = 25
@@ -192,7 +196,9 @@ def test_a_native_read_runs_and_its_result_goes_back_with_its_id(tmp_path):
     names = [t["function"]["name"] for t in bodies[0]["tools"]]
     assert names == TOOLS, names
     assert "parallel_tool_calls" not in bodies[0], bodies[0].keys()
-    assert all("TOOL " not in m["content"] for m in bodies[0]["messages"] if m["role"] == "system"), \
+    # The prompt may name the head a result carries ("TOOL RESULT (data, from: ...)", which the
+    # native result message has too); what it must not teach is a call written as a TOOL line.
+    assert all(not TOOL_LINE.search(m["content"]) for m in bodies[0]["messages"] if m["role"] == "system"), \
         "the native prompt teaches no TOOL line"
     history = bodies[1]["messages"]
     call = [m for m in history if m["role"] == "assistant"][-1]
