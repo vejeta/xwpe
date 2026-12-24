@@ -354,6 +354,84 @@ def test_enter_on_a_library_frame_in_the_stack_window_never_runs_the_program(tmp
         assert PROGRAM_ENDED_WORDS not in _text(w), _text(w)
 
 
+# Every key of the Stack window, at a stop, leaves the stopped program stopped: looking at a frame
+# (a library's included) never runs it.
+STACK_KEYS = {
+    "enter": "\r", "up": "\033[A", "down": "\033[B", "pgup": "\033[5~", "pgdn": "\033[6~",
+    "home": "\033[H", "end": "\033[F", "space": " ", "tab": "\t", "delete": "\033[3~",
+}
+C_PLAIN = "int f(int x)\n{\n  return x + 1;\n}\n\nint main(void)\n{\n  return f(1);\n}\n"
+RUST_PLAIN = "fn f(x: i32) -> i32 {\n    x + 1\n}\n\nfn main() {\n    std::process::exit(f(1));\n}\n"
+GO_PLAIN = ("package main\n\nimport \"time\"\n\nfunc f(x int) int {\n\treturn x + 1\n}\n\n"
+            "func main() {\n\t_ = f(1)\n\ttime.Sleep(time.Hour)\n}\n")
+PY_PLAIN = "def f(x):\n    return x + 1\n\n\nr = f(1)\nprint(r)\n"
+# (id, file, text, start key, tools, env)
+STACK_BACKENDS = [
+    ("gdb-c", "p.c", C_PLAIN, (CTRL_G, "r"), ("gcc", "gdb"), {}),
+    ("lldb-rust", "main.rs", RUST_PLAIN, (CTRL_G, "r"), ("rustc", "lldb-dap"),
+     {"XWPE_DAP_ADAPTER": "lldb"}),
+    ("dlv-go", "main.go", GO_PLAIN, (CTRL_G, "r"), ("dlv", "go"), {}),
+    ("pdb-python", "p.py", PY_PLAIN, (F8,), ("python3",), {}),
+]
+STACK_ENDED_WORDS = ("Program exited", "terminated with", "End of Debugging")
+
+
+# @scenario SC-debug-45
+@pytest.mark.parametrize("name,filename,text,start,tools,env",
+                         [pytest.param(*b[0:], id=b[0]) for b in STACK_BACKENDS])
+def test_no_key_of_the_stack_window_runs_a_stopped_program(tmp_path, name, filename, text, start,
+                                                           tools, env):
+    require(*tools)
+    if filename == "main.go":
+        (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), text, filename=filename, wait=2.0, env_extra=env) as w:
+        w.key(*start, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        _every_stack_key_keeps_it_stopped(w)
+
+
+def _every_stack_key_keeps_it_stopped(w):
+    """Open the Stack window and press each of its keys: the stopped program stays stopped."""
+    w.key(CTRL_G, "k", delay=1.0)
+    assert wait_until(w, lambda: " Stack " in _text(w), PAUSE_STOP_S,
+                      what="the Stack window"), _text(w)
+    for key_name in sorted(STACK_KEYS):
+        w.key(STACK_KEYS[key_name], delay=0.6)
+        assert not any(words in _text(w) for words in STACK_ENDED_WORDS), \
+            "the key %s ended the program:\n%s" % (key_name, _text(w))
+        assert "Pause" not in w.display()[-1], \
+            "the key %s left the program running (the bar names Pause):\n%s" % (key_name, _text(w))
+
+
+# The same at a crash, where frame #0 is a library's and has no source here.
+CRASH_BACKENDS = [
+    ("gdb-c", "p.c", C_CRASH_IN_LIBC, ("gcc", "gdb"), {}),
+    ("gdb-rust", "main.rs", LIBC_CRASH, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
+    ("lldb-rust", "main.rs", LIBC_CRASH, ("rustc", "lldb-dap"), {"XWPE_DAP_ADAPTER": "lldb"}),
+]
+
+
+# @scenario SC-debug-45
+@pytest.mark.parametrize("name,filename,text,tools,env",
+                         [pytest.param(*b, id=b[0]) for b in CRASH_BACKENDS])
+def test_no_key_of_the_stack_window_runs_a_crashed_program(tmp_path, name, filename, text, tools,
+                                                           env):
+    require(*tools)
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), text, filename=filename, wait=2.0,
+                    env_extra=dict(env, XWPE_UI_TRACE=str(trace))) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: " OK " in _text(w), PAUSE_START_S,
+                          what="the box of the crash"), _text(w)
+        assert wait_trace(w, str(trace), QUIET_LINE, PAUSE_START_S), "the box's second never ended"
+        w.key("\r", delay=0.6)
+        _every_stack_key_keeps_it_stopped(w)
+
+
 # After a session through an adapter, Run starts the file on top, not the earlier Rust or Go one.
 OTHER_FIRST = {
     "rust-gdb": ("main.rs", RUST_SLEEP, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
