@@ -12913,11 +12913,7 @@ static struct {
  int first;                /* the run is the start's: its stop is the
                               program's start                          */
  int runtime_steps;        /* runtime stops F8 has run past so far       */
- int from_library;         /* the step starts inside a library, under the
-                              user's line that Pause marked: runtime stops
-                              are left by stepping out, not by running on */
 } g_dap_run;
-static int g_dap_above_library;   /* Pause marked a frame above the stopped one */
 
 /**
  * e_d_dap_answer_fd - The adapter's descriptor, as the run watches it.
@@ -13182,7 +13178,7 @@ static void e_d_dap_stopped(FENSTER *f)
  }
  if (!first && e_d_dap_runs_out_of_runtime())
  {
-  e_d_dap_run_on(f, g_dap_run.from_library ? "stepOut" : "continue");
+  e_d_dap_run_on(f, "stepOut");      /* out of the library, to his code (bounded) */
   return;
  }
  e_d_dap_stop_ask(f, 0);
@@ -13256,8 +13252,6 @@ static int e_d_dap_resume_run(FENSTER *f, const char *verb, int kind)
  g_dap_run.kind = kind;
  g_dap_run.first = 0;
  g_dap_run.runtime_steps = 0;
- g_dap_run.from_library = g_dap_above_library;
- g_dap_above_library = 0;
  if (e_dap_resume(g_dap, verb) != 0)
   return(e_d_quit(f));
  return(e_d_run_hand_over(f, e_d_dap_run_ops(), 0));
@@ -18119,7 +18113,7 @@ static void e_d_pdb_stop_shown(FENSTER *f)
 #define E_D_PDB_UNCAUGHT_PLAIN "Uncaught exception"
 #define E_D_PDB_CRASH_STATUS   "Exit status: 1"   /* what Python's own exit is for an exception */
 static char g_pdb_uncaught_words[E_D_LINE_MAX];  /* "Uncaught FileNotFoundError: ..." */
-#define E_D_PDB_MORE_LINES_MAX 3                 /* lines of the text after its first */
+#define E_D_PDB_MORE_LINES_MAX 5                 /* lines of the text besides its first */
 static char g_pdb_uncaught_more[E_D_PDB_MORE_LINES_MAX][E_D_LINE_MAX];
 static int g_pdb_uncaught_n_more;
 
@@ -18192,6 +18186,37 @@ static int e_d_gp_unrepr(const char *text, char *out, size_t n)
  * line) and the few lines after it, said in Messages.
  * @text: Python's text of the exception.
  */
+/**
+ * e_d_gp_add_place - A SyntaxError's file and line, as Python's own str()
+ * of it says them: "invalid syntax (hismod.py, line 1)".
+ * @row: the first row of the text, `  File "/path/hismod.py", line 1`.
+ */
+static void e_d_gp_add_place(const char *row)
+{
+ const char *file = strstr(row, "File \""), *end, *base, *ln;
+ char place[E_D_LINE_MAX], whole[E_D_LINE_MAX];
+ size_t len;
+
+ if (!file)
+  return;
+ file += strlen("File \"");
+ end = strchr(file, '"');
+ ln = end ? strstr(end, ", line ") : NULL;
+ if (!ln)
+  return;
+ base = file;
+ for (len = 0; file + len < end; len++)
+  if (file[len] == '/')
+   base = file + len + 1;
+ len = (size_t)(end - base);
+ if (len >= sizeof place)
+  len = sizeof place - 1;
+ memcpy(place, base, len);
+ place[len] = '\0';
+ (void)WPE_FMT_SHOWN(whole, "%s (%s%s)", g_pdb_uncaught_words, place, ln);
+ (void)WPE_FMT_SHOWN(g_pdb_uncaught_words, "%s", whole);
+}
+
 static void e_d_gp_keep_words(char *text)
 {
  char *line = text, *nl;
@@ -18201,11 +18226,18 @@ static void e_d_gp_keep_words(char *text)
  /* A SyntaxError begins with the file, line and caret rows, indented: the
     row says the line that begins with the class. */
  while (*line == ' ' && (nl = strchr(line, '\n')) != NULL && nl[1] != '\0')
+ {
+  *nl = '\0';                  /* the rows before the class stay, said after it */
+  if (g_pdb_uncaught_n_more < E_D_PDB_MORE_LINES_MAX)
+   (void)WPE_FMT_SHOWN(g_pdb_uncaught_more[g_pdb_uncaught_n_more++], "%s", line);
   line = nl + 1;
+ }
  if ((nl = strchr(line, '\n')) != NULL)
   *nl = '\0';
  (void)WPE_FMT_SHOWN(first, "%s", line);
  (void)WPE_FMT_SHOWN(g_pdb_uncaught_words, E_D_PDB_UNCAUGHT_FMT, first);
+ if (g_pdb_uncaught_n_more > 0)
+  e_d_gp_add_place(g_pdb_uncaught_more[0]);
  while (nl && g_pdb_uncaught_n_more < E_D_PDB_MORE_LINES_MAX)
  {
   line = nl + 1;
@@ -23778,7 +23810,6 @@ static int e_d_dap_pause_pick(int by_pause)
   snprintf(g_dap_stop_file, sizeof g_dap_stop_file, "%s", e_d_frames[i].file);
   g_dap_stop_line = e_d_frames[i].line;
   e_dap_select_frame(g_dap, e_d_frames[i].dap_id);
-  g_dap_above_library = (i > 0);       /* the next step starts below his line */
   return(i);
  }
  (void)by_pause;

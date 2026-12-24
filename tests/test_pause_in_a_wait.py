@@ -406,8 +406,11 @@ def test_a_module_of_his_that_does_not_parse_is_named_by_its_class(tmp_path):
     (tmp_path / "hismod.py").write_text("x = =\n")
     with WpeSession(str(tmp_path), "import hismod\n", filename="p.py", wait=1.5) as w:
         _run_pdb_to_its_end(w)
-        assert wait_until(w, lambda: "Uncaught SyntaxError" in _text(w), PAUSE_STOP_S,
-                          what="the class on the row"), _text(w)
+        assert wait_until(w, lambda: "Uncaught SyntaxError: invalid syntax (hismod.py, line 1)"
+                          in _text(w), PAUSE_STOP_S, what="the class and the place on the row"), \
+            _text(w)
+        assert wait_until(w, lambda: 'hismod.py", line 1' in _text(w), PAUSE_STOP_S,
+                          what="the file and line in Messages"), _text(w)
 
 
 # @scenario SC-debug-45
@@ -574,6 +577,52 @@ def test_a_step_from_a_pause_inside_a_library_stops_in_his_code(tmp_path, adapte
         assert wait_until(w, lambda: w.mark_line() in RUST_WORKER_LINES
                           and "Pause" not in w.display()[-1], PAUSE_STOP_S,
                           what="the step's own stop in the worker's code"), _text(w)
+
+
+# F8 off the end of his comparator, called by the library's sort, leaves the library and stands in
+# his code again; it never runs the program on.
+SORT_RUST = ("fn main() {\n    let mut v = vec![3, 1, 2];\n    v.sort_by(|a, b| {\n"
+             "        a.cmp(b)\n    });\n    println!(\"{:?}\", v);\n}\n")
+SORT_GO = ("package main\n\nimport \"sort\"\n\nfunc main() {\n\tv := []int{3, 1, 2}\n"
+           "\tsort.Slice(v, func(i, j int) bool {\n\t\treturn v[i] < v[j]\n\t})\n\tprintln(len(v))\n}\n")
+SORT_CASES = [
+    ("rust-gdb", "main.rs", SORT_RUST, 4, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
+    ("rust-lldb", "main.rs", SORT_RUST, 4, ("rustc", "lldb-dap"), {"XWPE_DAP_ADAPTER": "lldb"}),
+    ("go-dlv", "main.go", SORT_GO, 8, ("dlv", "go"), {}),
+]
+
+
+def _go_to_line(w, line):
+    w.key("\033s", delay=0.5)           # Search > Go to Line
+    w.key("g", delay=0.6)
+    w.key(str(line))
+    w.key("\r", delay=0.6)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("name,filename,text,line,tools,env",
+                         [pytest.param(*c, id=c[0]) for c in SORT_CASES])
+def test_f8_off_the_end_of_his_callback_stands_in_his_code(tmp_path, name, filename, text, line,
+                                                         tools, env):
+    require(*tools)
+    if filename == "main.go":
+        (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), text, filename=filename, wait=2.0, env_extra=env) as w:
+        _go_to_line(w, line)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        if w.mark_line() != line:
+            w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == line, PAUSE_START_S,
+                          what="the stop in his callback"), _text(w)
+        _go_to_line(w, line)
+        w.key(CTRL_G, "b", delay=0.5)    # no breakpoint left: only F8 decides where it stops
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() is not None and "Pause" not in w.display()[-1]
+                          and PY_EXIT_WORDS % 0 not in _text(w), PAUSE_STOP_S,
+                          what="a stop in his code after F8"), _text(w)
 
 
 # A Rust panic stops the program on the line that panicked, as a Go panic does, and Run goes on.
