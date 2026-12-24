@@ -456,6 +456,9 @@ int  wpe_contain_info_line(int index, char *buf, size_t n);
    afterwards (and for a session that already said it), and NULL when
    everything @engine needs is held (the status flash says it then). */
 const char *wpe_contain_notice_once(char *buf, size_t n, int engine);   /* @engine as for wpe_contain_word */
+/* The same for a session whose web switch is @web: an engine started while it is on has the open network and no
+   proxy, and the sentence says that and not that its network reaches only its provider. */
+const char *wpe_contain_notice_web_once(char *buf, size_t n, int engine, int web);
 /* The line the status row flashes at the first command of a session whose
    profile is held: "contained: namespaces, net off".  @buf, or NULL when the
    tool profile is not held; "not sandboxed" when @engine is the hosted command and it runs bare. */

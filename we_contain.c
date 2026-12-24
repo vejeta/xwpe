@@ -11764,6 +11764,21 @@ static const WpeContainProfile *contain_engine_profile(int engine)
 }
 
 /**
+ * contain_engine_profile_web - The profile the engine is really started under, the web switch counted.
+ * @engine: as for contain_engine_profile; @web: the web switch is on.
+ *
+ * What the user gets: what the pane says of the engine's network is what the start gives it.  The claude
+ * engines' start takes the open-network profile while the switch is on (no proxy, so no egress line), and the
+ * sentence read the endpoint profile whatever the switch said.
+ */
+static const WpeContainProfile *contain_engine_profile_web(int engine, int web)
+{
+ if (web && engine != WPE_CONTAIN_IN_USE_COMMAND)
+  return &wpe_contain_cli_text_web;
+ return contain_engine_profile(engine);
+}
+
+/**
  * contain_hosted_bare - Does the hosted command in use run with no sandbox here?
  * @engine: as for wpe_contain_word.
  *
@@ -12174,13 +12189,19 @@ static void contain_notice_unchecked(const WpeContainReport *tool, char *buf, si
  */
 const char *wpe_contain_notice_once(char *buf, size_t n, int engine)
 {
+ return wpe_contain_notice_web_once(buf, n, engine, 0);
+}
+
+/** wpe_contain_notice_web_once - See we_contain.h. */
+const char *wpe_contain_notice_web_once(char *buf, size_t n, int engine, int web)
+{
  char line[400];
  WpeContainReport tool, cli;
 
  if (contain_notice_said)
   return NULL;
  wpe_contain_report(&wpe_contain_tool, &tool);
- wpe_contain_report(contain_engine_profile(engine), &cli);
+ wpe_contain_report(contain_engine_profile_web(engine, web), &cli);
  if (tool.held && !tool.unchecked[0] && !contain_notice_engine_said(&tool, &cli, engine))
   return NULL;                 /* the user's own command not held is said by the note for a hosted program */
  contain_notice_said = 1;

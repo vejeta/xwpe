@@ -5008,7 +5008,7 @@ static void ai_contain_notice_once(FENSTER *f)
  ai_contain_home_once(f);
  ai_contain_credential_once(f);
  ai_contain_link_once(f);
- if (!wpe_contain_notice_once(line, sizeof line, ai_engine_in_use()))
+ if (!wpe_contain_notice_web_once(line, sizeof line, ai_engine_in_use(), wpe_ai_web_state() == WPE_AI_WEB_ON))
   return;
  ai_pane(f, line, AI_ROLE_ERROR, 1);
  wpe_ai_trace("agent containment notice said");

@@ -6607,6 +6607,32 @@ static void test_the_engine_notice_is_true_for_each_engine_where_the_program_is_
 	wpe_contain_notice_reset();
 }
 
+/* @scenario SC-ai-contain-engine-notice */
+static void test_the_engine_notice_says_the_open_network_while_the_web_switch_is_on(void)
+{
+	WpeContainSystem sys;
+	char notice[800];
+
+	clear_settings();
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	wpe_contain_system_forget();
+	wpe_contain_system(&sys);
+	if (!sys.namespaces || !sys.pasta) {
+		printf("SKIP: the engine notice with the web on: %s\n", sys.why);
+		setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+		return;
+	}
+	wpe_contain_notice_reset();
+	chk_true("with the web off the engine's network is its provider through the proxy, and it says so",
+	         wpe_contain_notice_web_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_ENGINE, 0) != NULL &&
+	         strstr(notice, "through the editor's proxy") != NULL);
+	wpe_contain_notice_reset();
+	chk_true("with the web on the engine has the open network (the profile the start uses) and it says that",
+	         wpe_contain_notice_web_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_ENGINE, 1) != NULL &&
+	         strstr(notice, "web switch is on") != NULL && strstr(notice, "through the editor's proxy") == NULL);
+	wpe_contain_notice_reset();
+}
+
 /* @scenario SC-ai-contain-hosted-bare-word */
 static void test_a_hosted_command_that_runs_bare_says_not_sandboxed_not_contained(void)
 {
@@ -11501,6 +11527,7 @@ int main(int argc, char **argv)
 	test_the_note_is_said_once_per_session_and_not_for_a_program_that_is_held_or_let_go();
 	test_off_in_the_environment_holds_a_hosted_program_and_off_in_the_file_lets_it_go();
 	test_the_engine_notice_is_true_for_each_engine_where_the_program_is_held_or_not();
+	test_the_engine_notice_says_the_open_network_while_the_web_switch_is_on();
 	test_a_hosted_command_that_runs_bare_says_not_sandboxed_not_contained();
 	test_the_seam_cannot_unhold_a_hosted_program_outside_a_test_run();
 	test_the_way_to_each_nested_place_inside_a_writable_place_is_bound_onto_itself();

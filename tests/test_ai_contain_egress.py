@@ -506,6 +506,35 @@ def test_while_the_web_switch_is_on_the_engine_has_the_open_network_and_no_proxy
     assert listener.accepted == 0
 
 
+def _notice_shown(tmp_path, web):
+    """The text of the screen after one chat turn of the stand-in engine, the web switch @web."""
+    listener = Listener()
+    env = _stub_session_env(tmp_path, "env", listener, XWPE_AI_WEB=web)
+    out = tmp_path / "stub.out"
+    try:
+        with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+            s.key(ALT.AI); s.key("a")
+            s.key("look something up"); s.key("\r", delay=1.0)
+            assert wait_until(s, lambda: "done=1" in _read(out), LIMIT_S, what="the stand-in engine's end")
+            s._drain(1.0)
+            return " ".join("\n".join(s.display()).split())
+    finally:
+        listener.close()
+
+
+# @scenario SC-ai-contain-p4b-web
+def test_the_pane_says_the_network_the_engine_was_started_with(tmp_path):
+    """The sentence of the pane about the engine's network is the one of the profile its start uses: the proxy
+    with the web switch off, the open network (no proxy, so no egress line) with it on."""
+    (tmp_path / "off").mkdir()
+    (tmp_path / "on").mkdir()
+    off = _notice_shown(tmp_path / "off", "0")
+    on = _notice_shown(tmp_path / "on", "1")
+    assert "through the editor's proxy" in off, "web off: the pane does not say the proxy:\n" + off
+    assert "web switch is on" in on and "through the editor's proxy" not in on, \
+        "web on: the pane says the proxy, and the start gives the open network:\n" + on
+
+
 def _listening_socket(folder):
     """A listening AF_UNIX socket in @folder; the socket, which keeps it open."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
