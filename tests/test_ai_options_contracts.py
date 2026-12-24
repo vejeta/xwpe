@@ -434,8 +434,8 @@ def test_a_field_of_the_ai_settings_takes_more_whatever_is_set(tmp_path, name, k
     assert xwperc_value(read_xwperc(home), name) == value + more
 
 
-# @scenario SC-ai-options-ollama-query
 HIS = "http://127.0.0.1:1"
+BEHIND_A_PROXY = "http://127.0.0.1:1/models-here"
 ASKED_AT = ": Ollama is asked at "
 
 
@@ -461,7 +461,7 @@ def _address_after_ok(tmp_path, backend, address, choose_ollama=False, typed="")
 # @scenario SC-ai-options-ollama-query
 @pytest.mark.parametrize("address", [
     HIS + "?team=7", HIS + "/?team=7", HIS + "/?team=" + "t" * 485, HIS + "/?team=" + "t" * 600,
-    HIS + "?team=" + "t" * 5000, HIS + "/ollama", HIS + "/ollama/v1", HIS + "/v1beta", "http://" + "h" * 300 + ":1",
+    HIS + "?team=" + "t" * 5000, BEHIND_A_PROXY, BEHIND_A_PROXY + "/v1", HIS + "/v1beta", "http://" + "h" * 300 + ":1",
     "127.0.0.1:1", "127.0.0.1:1/v1", "http://127.0.0.1:port"],
     ids=["query", "slash-query", "485", "600", "5000", "proxy", "proxy-v1", "v1beta", "long-host", "no-scheme",
          "no-scheme-v1", "bad-port"])
@@ -471,7 +471,7 @@ def test_ok_keeps_the_address_of_his_ollama(tmp_path, address):
     assert saved == address and ASKED_AT not in said, (saved, said)
 
 
-# @scenario SC-ai-options-ollama-query
+# @scenario SC-ai-options-ollama-root
 @pytest.mark.parametrize("tail,left", [("/v1", ""), ("/v1/", ""), ("/v1?team=7", "/?team=7")])
 @pytest.mark.parametrize("his,switches", [(HIS, False), ("http://127.0.0.2:11434", True)],
                          ids=["was-ollama", "ollamas-port"])
@@ -482,7 +482,7 @@ def test_the_root_of_another_kind_of_server_is_taken_off_and_said(tmp_path, tail
     assert "/v1 is taken off" + ASKED_AT + (his + left)[:20] in said, said
 
 
-# @scenario SC-ai-options-ollama-query
+# @scenario SC-ai-options-ollama-list
 def test_the_model_list_asks_his_host_and_the_field_shows_it(tmp_path):
     """Alt-M lists before Ok: the field shows the address that was asked, without the other servers' /v1."""
     home = str(tmp_path / "home")
@@ -496,7 +496,7 @@ def test_the_model_list_asks_his_host_and_the_field_shows_it(tmp_path):
     assert HIS in field and "/v1" not in field, field
 
 
-# @scenario SC-ai-options-ollama-query
+# @scenario SC-ai-options-ollama-chosen
 @pytest.mark.parametrize("address", [HIS + "/openai/v1", HIS + "/v1", "https://api.other.invalid/v1"],
                          ids=["longer-path", "root", "root-far-host"])
 def test_choosing_ollama_leaves_another_providers_address_and_says_so(tmp_path, address):
@@ -508,8 +508,8 @@ def test_choosing_ollama_leaves_another_providers_address_and_says_so(tmp_path, 
 
 # @scenario SC-ai-options-ollama-query
 def test_an_address_he_writes_while_he_chooses_ollama_is_his(tmp_path):
-    saved, said = _address_after_ok(tmp_path, 1, HIS + "/openai/v1", choose_ollama=True, typed=HIS + "/ollama")
-    assert saved == HIS + "/ollama" and ASKED_AT not in said, (saved, said)
+    saved, said = _address_after_ok(tmp_path, 1, HIS + "/openai/v1", choose_ollama=True, typed=BEHIND_A_PROXY)
+    assert saved == BEHIND_A_PROXY and ASKED_AT not in said, (saved, said)
 
 
 # @scenario SC-ai-options-33
