@@ -3123,7 +3123,10 @@ Changes
   your index, and a commit that went through was made twice.  Where the
   repository has no commit hook, `c` makes the one commit and a refusal leaves
   the index as it was; where it has one, the pane says the editor will not run
-  it there and to commit in your shell.
+  it there and to commit in your shell.  An Esc while the editor looks for a
+  hook stops the commit and says so; the pane no longer says that the
+  repository has a hook when it has none, and when git does not say, the pane
+  says that.
   Rows: tests/test_ai_changeset.py.
 * On OpenBSD the debugger starts egdb, the gdb that `pkg_add gdb` installs, when
   it is there, and gdb otherwise.  OpenBSD's base gdb is 6.3: it cannot be told

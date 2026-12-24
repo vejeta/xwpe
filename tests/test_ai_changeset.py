@@ -1158,6 +1158,49 @@ def test_a_commit_hook_is_never_run_on_the_users_files_where_there_is_no_private
         "the real index was staged:\n" + _git_out(tmp_path, "status", "--porcelain")
 
 
+HOOKS_QUESTION_START = 3       # the commit's third git after the review: its version, the stage, then the question about hooks
+
+
+# @scenario SC-ai-agent-63
+def test_an_esc_in_the_question_about_hooks_stops_the_commit_and_names_no_hook(tmp_path):
+    """Where no private copy can be made, the editor asks git whether the repository has a commit hook.  An Esc
+    in that question stops the commit and the pane says it was stopped; it does not say that the repository
+    has a commit hook when it has none."""
+    from git_standin import KthGit
+    t = tmp_path / "t.c"
+    _git_repo(tmp_path)
+    git = KthGit(tmp_path)
+    reply = "TOOL write_file %s\n%s@@END@@TURN@@DONE rewrote it" % (t, T_NEW)
+    env = {"XWPE_AI_CONTAIN_FORCE": "no-bwrap", "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
+           "XWPE_AI_MOCK_REPLY": reply, "XWPE_AI_POLICY": "auto",
+           "XDG_STATE_HOME": str(tmp_path.parent / (tmp_path.name + ".state")), "GIT_AUTHOR_NAME": "t",
+           "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    env.update(git.env())
+    trace = git.trace_path
+    with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("rewrite it")
+        s.key(ENTER_KEY, delay=1.0)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
+        git.arm(git.starts_so_far() + HOOKS_QUESTION_START)
+        s.key("c", delay=0.3)
+        assert wait_until(s, lambda: git.held_pids() or "Commit message" in "\n".join(s.display(drain=0)), 40,
+                          what="the hold or the message")
+        if not git.held_pids():
+            s.key(ENTER_KEY, delay=0.1)
+        assert wait_until(s, lambda: git.held_pids(), 60, what="the question about hooks held"), _trace_text(trace)
+        s._drain(1.6)                                   # past the quiet second: the box is up
+        s.key("\033", delay=2.0)
+        git.release()
+        assert wait_trace(s, trace, "changeset not committed", 60), _trace_text(trace)
+        pane = pane_text_with_history(s, ["commit stopped", "commit hook", "private copy"])
+    text = "\n".join(pane)
+    assert "commit stopped, nothing was committed" in text, text
+    assert "commit hook" not in text and "private copy" not in text, text
+    assert _git_out(tmp_path, "log", "--oneline").count("\n") == 1, "a commit was made"
+
+
 # --- the assistant's write is a Save; the revert puts back what the file was ---
 
 import contextlib

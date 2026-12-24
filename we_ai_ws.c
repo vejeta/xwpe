@@ -11413,11 +11413,38 @@ static int ws_commit_finish_held(FENSTER *f, WsStage *stage, const WsCommitWhere
  return ok;
 }
 
+/** What ws_hooks_present found out. */
+enum { WS_HOOKS_NONE, WS_HOOKS_THERE, WS_HOOKS_UNTOLD, WS_HOOKS_ASK_STOPPED };
+
 static int ws_hooks_present(void);
+static int ws_hooks_no_copy_say(FENSTER *f);
 
 /** What the pane says when the repository has a hook and this system has no private copy to run it in. */
 #define WS_HOOKS_NO_COPY_REASON \
  "your repository has a commit hook, and this system cannot run it in a private copy: it would run on your own files.  Commit in your shell"
+/** What the pane says when git did not say whether there is one. */
+#define WS_HOOKS_UNTOLD_REASON \
+ "git did not say whether your repository has a commit hook, and this system cannot run one in a private copy.  Commit in your shell"
+
+/**
+ * ws_hooks_no_copy_say - Where no private copy can be made, look for a hook and say why the commit is not made.
+ * @f: any window of the editor.
+ * Return: 1 when the commit must not be made (a hook is there, git did not say, or he stopped the question), 0 when
+ * the repository has none and the commit may go on as it is.
+ */
+static int ws_hooks_no_copy_say(FENSTER *f)
+{
+ switch (ws_hooks_present()) {
+ case WS_HOOKS_NONE: return 0;
+ case WS_HOOKS_ASK_STOPPED:
+  wpe_ai_message("[AI] commit stopped, nothing was committed", f);
+  wpe_ai_pane_note(f, "commit stopped, nothing was committed");
+  break;
+ case WS_HOOKS_UNTOLD: ws_say_failed(f, "commit", "the changeset", WS_HOOKS_UNTOLD_REASON); break;
+ default: ws_say_failed(f, "commit", "the changeset", WS_HOOKS_NO_COPY_REASON); break;
+ }
+ return 1;
+}
 
 /**
  * ws_commit_from_stage - Run the hooks, ask about their changes, and make the commit from the stage.
@@ -11439,10 +11466,7 @@ static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg
  if (!wpe_contain_hooks_copy_held()) {
   /* No private copy to run them in: the hooks, the staging and the commit would be done on the user's own
      files and index.  A repository with no hook needs no copy; one with a hook is not committed to. */
-  if (ws_hooks_present()) {
-   ws_say_failed(f, "commit", "the changeset", WS_HOOKS_NO_COPY_REASON);
-   goto end;
-  }
+  if (ws_hooks_no_copy_say(f)) goto end;
   ok = ws_commit_finish_held(f, stage, where, &run, msg, 0, &plan);
   ws_hook_run_free(&run);
   return ok;
@@ -11646,27 +11670,29 @@ static const char *const ws_commit_hook_names[] = { "pre-commit", "prepare-commi
 
 /**
  * ws_hooks_present - Does the repository hold a hook that its commit runs?
- * Return: 1 when one is there, or when that cannot be told (a hook cannot be ruled out); 0 when none is.
+ * Return: WS_HOOKS_THERE when one is there (or its folder's name is too long to look in), WS_HOOKS_NONE when none is,
+ * WS_HOOKS_ASK_STOPPED when he stopped the question to git with Esc, WS_HOOKS_UNTOLD when git gave no answer.
  *
  * What the user gets: where the hooks cannot run in a private copy, a repository with none is committed to
- * as it is, and one with a hook is not committed to by the editor, which would run it on his own files.
+ * as it is, and one with a hook is not committed to by the editor, which would run it on his own files.  An Esc in
+ * the question stops the commit and says so; git that does not answer is said as that, never as a hook that is there.
  */
 static int ws_hooks_present(void)
 {
  WpeAiWaitScope scope;
  size_t len, i;
  char *dir, path[WPE_PATH_SIZE];
- int found = 0;
+ int found = 0, outcome;
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);      /* a git is waited for inside a scope, as every wait is */
  dir = ws_git_answer(ck_dir, WS_GIT_FACTS_REPO_HOOKS, 0, &len);
- wpe_ai_wait_scope_leave(&scope);
- if (!dir) return 1;
+ outcome = wpe_ai_wait_scope_leave(&scope);
+ if (!dir) return outcome == WPE_AI_WAIT_STOPPED ? WS_HOOKS_ASK_STOPPED : WS_HOOKS_UNTOLD;
  dir[strcspn(dir, "\n")] = '\0';
  for (i = 0; i < sizeof ws_commit_hook_names / sizeof ws_commit_hook_names[0] && !found; i++)
   found = WPE_FMT_WHOLE(path, "%s/%s", dir, ws_commit_hook_names[i]) != WPE_FMT_OK || access(path, X_OK) == 0;
  free(dir);
- return found;
+ return found ? WS_HOOKS_THERE : WS_HOOKS_NONE;
 }
 
 /* The questions the watch asks about an index it cannot read itself (a split
