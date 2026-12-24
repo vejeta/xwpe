@@ -2596,7 +2596,8 @@ def _ai_take_off(st, before_state, action):
     if pushed:
         st.undo[-1].after = Snapshot(st)
         # the indent goes last, so a Redo ends there; a command that names its own places keeps them
-        named = st.undo[-1].keeps_block or st.undo[-1].redo_cursor is not None
+        named = (st.undo[-1].keeps_block or st.undo[-1].redo_cursor is not None
+                 or st.undo[-1].action.name in ROWS_RECORD_STEPS)
         st.undo[-1].redo_cursor = (st.y, st.x) if named else (y, 0)
         st.undo[-1].trims = True
     else:
@@ -2847,6 +2848,8 @@ def _delete(st, rows):
     if x < len(data):
         n = utf8_seq_len(data, x)
     rows.del_nchar(x, y, n)
+    if x == 0 and 0 < y and y >= rows.nlines:   # the last row went whole: the text ends at the row above
+        st.y, st.x = rows.nlines - 1, rows.str_len(rows.nlines - 1)
 
 
 def _delete_word(st, rows):
