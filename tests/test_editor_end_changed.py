@@ -491,13 +491,13 @@ ROWS_TO_THE_END = 4                        # more than the rows of the question 
 
 # @scenario SC-editor-end-56
 def test_a_question_too_long_for_the_screen_is_read_to_its_end_before_it_is_answered(tmp_path):
-    """At 80 by 11 the question about a file with a long name another program
+    """At 80 by 10 the question about a file with a long name another program
     wrote does not fit: its start is on the screen, Y does nothing, Down
     brings the end of the question ("anyway?"), and then Y answers words the
     user read."""
     name = "a" * 150 + ".c"
     (tmp_path / name).write_text("int a;\n")
-    with WpeSession(str(tmp_path), "int a;\n", filename=name, wait=1.5, cols=80, rows=11) as w:
+    with WpeSession(str(tmp_path), "int a;\n", filename=name, wait=1.5, cols=80, rows=10) as w:
         w.key("X", delay=0.4)
         (tmp_path / name).write_text("outside\n")
         path = str(tmp_path / name)
