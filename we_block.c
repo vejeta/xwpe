@@ -85,8 +85,7 @@ static void e_blk_end_at_line_front(WpeBlockOp *op);
 #define E_BLK_AT_END   1
 static POINT e_blk_point_on_rows(BUFFER *b, int y, int x, int which);
 
-static int e_copy_block_covered(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f, int kind,
-                                Undo **rec);
+static int e_blk_copy_into_empty(BUFFER *bs, BUFFER *bd);
 static int e_paste_over_selection(FENSTER *f, BUFFER *bs, const POINT *begin, const POINT *end);
 static int e_copy_block_as_rows(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f, int paste);
 static int e_blk_move_as_rows(FENSTER *f);
@@ -442,15 +441,10 @@ static char *e_block_to_text(BUFFER *b, SCHIRM *s)
  return t;
 }
 
-/** What a copy into the clipboard copies: the block window @f marks in @src. */
-typedef struct {
- BUFFER *src;
- FENSTER *f;
-} EClipCopy;
-
 /**
  * e_clip_copy_pieces - Empty the owner's copy of the clipboard @b0 and copy
  * the block into it.
+ * @plan: the buffer whose window marks the block.
  *
  * It keeps one empty line that ends with a line break, as it always did, so
  * the copied block lands on a line of its own.  Refused for want of memory,
@@ -458,7 +452,7 @@ typedef struct {
  */
 static void e_clip_copy_pieces(BUFFER *b0, SCHIRM *s, int top, void *plan)
 {
- EClipCopy *p = plan;
+ BUFFER *src = plan;
 
  if (e_buffer_clear(b0) != E_BUFFER_OK)
  {
@@ -466,7 +460,7 @@ static void e_clip_copy_pieces(BUFFER *b0, SCHIRM *s, int top, void *plan)
   return;
  }
  e_line_make_hard_empty(b0, 0);
- if (e_copy_block_covered(0, 0, p->src, b0, p->f, 0, NULL) == E_BLOCK_NOMEM)
+ if (e_blk_copy_into_empty(src, b0) == E_BLOCK_NOMEM)
   e_buffer_shell_refused(b0);
 }
 
@@ -517,7 +511,6 @@ int e_edt_copy_block(FENSTER *f)
 {
  BUFFER *b;
  BUFFER *b0 = e_window_text(f->ed->f[0]);
- EClipCopy copy;
  int save;
 
  f = e_blk_text_window(f, wpe_action_name(WPE_ACT_BLOCK_COPY));
@@ -535,12 +528,12 @@ int e_edt_copy_block(FENSTER *f)
  if (e_blk_marks_empty(f))
   return(E_COPY_NOTHING_MARKED);
  /* whole or not at all, said by the owner: a copy with no memory leaves the clipboard as it was */
- copy.src = b;
- copy.f = f;
  if (e_edit_action_run(b0, 0, b0->mxlines - 1, E_BUFFER_FAULT_CLIPBOARD, "the copy", e_clip_copy_pieces,
-                       &copy) != E_BUFFER_OK)
+                       b) != E_BUFFER_OK)
   return(E_COPY_NOT_DONE);
  e_buffer_block_all(b0);
+ e_cursor(f, 1);
+ e_schirm(f, 1);
  f->save = save;
  /* Export to the OS clipboard from the SOURCE selection, not the clip buffer:
     e_buffer_to_text splits a wrapped long line at every buffer segment, so the
@@ -1740,20 +1733,6 @@ static void e_blk_mark_moved(WpeBlockOp *op)
 }
 
 /**
- * e_blk_give_record - Hand the caller the undo record of an operation that
- * was made (it fills and pushes it); a refused one freed it already.
- * @r: what the operation returned; @rec: where the caller wants it, or NULL.
- */
-static void e_blk_give_record(const WpeBlockOp *op, int r, Undo **rec)
-{
- if (rec == NULL)
-  return;
- *rec = NULL;
- if (r == E_BLOCK_MOVED)
-  *rec = op->rec;
-}
-
-/**
  * e_blk_show_moved - Show a move that was made: the block marked where it
  * landed, the colours of both buffers recomputed, the window drawn.
  */
@@ -2158,53 +2137,25 @@ static void e_blk_mark_copied(WpeBlockOp *op)
   e_blk_mark_lines_landed(op);
 }
 
-/**
- * e_blk_copy_fault_point - The test fault point of a copy into @bd: a copy
- * or a paste into the user's text is one; a copy into the clipboard, a view
- * the editor writes, is not, so a test can fill the clipboard and then
- * starve the paste.
- */
-static int e_blk_copy_fault_point(BUFFER *bd)
-{
- if (bd->history == E_BUFFER_NO_HISTORY || e_buffer_is_shell(bd))
-  return(E_BUFFER_FAULT_NONE);  /* the clipboard, or its copy, has a point of its own */
- return(E_BUFFER_FAULT_BLOCK_COPY);
-}
 
 /**
- * e_copy_block_covered - Copy the block @bs's window marks to (@x, @y) of
- * @bd, as one action for Undo.
- * @f: the window the user works in; @kind: the undo record to take with
- * the copy ('c'), or 0; @rec: receives that record when the copy was made,
- * for the caller to fill and push (NULL with @kind 0).
+ * e_blk_copy_into_empty - Copy the block @bs's window marks into @bd, which
+ * holds one empty line: how Copy fills the clipboard.
  *
- * Block Copy (Ctrl-K C), Copy to the clipboard and Paste all copy this way.
- * Every line the copy builds, the copies of the block's lines and the
- * record are prepared before anything changes: a copy refused for want of
- * memory leaves the text, the line it was dropped into included, the
- * block, the breakpoints and Undo exactly as they were.  Nothing is said
- * here; the caller names the action.
+ * Every line the copy builds is prepared before anything changes, so a copy
+ * refused for want of memory leaves @bd as it was.  Nothing is recorded,
+ * said or drawn here.
  * Return: E_BLOCK_MOVED, E_BLOCK_NOT_MOVED or E_BLOCK_NOMEM.
  */
-static int e_copy_block_covered(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f, int kind,
-                                Undo **rec)
+static int e_blk_copy_into_empty(BUFFER *bs, BUFFER *bd)
 {
  WpeBlockOp op;
- int r, fault;
+ int r;
 
  e_blk_cover_begin(bs, bd);
- fault = e_buffer_test_fault_enter(e_blk_copy_fault_point(bd));
- r = e_blk_op_make(&op, e_copy_block_prepare(&op, x, y, bs, bd, kind));
- if (r == E_BLOCK_MOVED)
-  e_blk_mark_copied(&op);
- e_buffer_test_fault_leave(fault);
+ r = e_blk_op_make(&op, e_copy_block_prepare(&op, 0, 0, bs, bd, 0));
  e_blk_cover_end(bs, bd);
- e_blk_give_record(&op, r, rec);
- if (r != E_BLOCK_MOVED)
-  return(r);
- e_cursor(f, 1);
- e_schirm(f, 1);
- return(E_BLOCK_MOVED);
+ return(r);
 }
 
 /**
@@ -2224,7 +2175,7 @@ static int e_copy_block_as_rows(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f
  WpeBlockOp op;
  int r, fault, prepared;
 
- fault = e_buffer_test_fault_enter(e_blk_copy_fault_point(bd));
+ fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_COPY);
  prepared = e_copy_block_prepare(&op, x, y, bs, bd, E_BLK_KIND_ROWS);
  there = e_set_pnt(op.x, op.y);
  e_buffer_step_begin(bd);
