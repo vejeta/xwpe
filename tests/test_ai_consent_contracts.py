@@ -7,8 +7,11 @@ directory so the marker lands where the test can read it.
 """
 import os
 import stat
+
+import pytest
+
 from build_config import requires
-from wpe_driver import WpeSession, ALT
+from wpe_driver import WpeSession, ALT, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -64,6 +67,25 @@ def test_accepting_writes_the_marker_and_the_notice_does_not_return(tmp_path):
     mode = stat.S_IMODE(os.stat(str(marker.parent)).st_mode)
     assert mode == PRIVATE_DIR_MODE, "marker directory mode %o, expected %o" % (mode, PRIVATE_DIR_MODE)
     assert DROPDOWN_MARK in again, "the second Alt-A did not open the dropdown at once:\n" + again
+
+
+# @scenario SC-ai-menu-28
+@pytest.mark.parametrize("typed", ["y", "a", "\r", ALT.AI * 6], ids=["y", "menu_letter", "enter", "held_key"])
+def test_a_key_typed_before_the_notice_enables_nothing(tmp_path, typed):
+    """Alt-A and another key in the same write, or Alt-A held: the notice was
+    not on the screen yet, so no marker is written, no menu opens and the
+    notice waits; a y after it answers, behind Alt-A O when a letter was typed."""
+    with WpeSession(str(tmp_path), "hello\n", filename="t.txt", env_extra=_env(tmp_path)) as s:
+        _enable_in_options(s)
+        s.burst(ALT.AI + typed, delay=1.0)
+        early, enabled = _screen(s), _marker(tmp_path).exists()
+        if "Alt-A O to answer" in early:        # a letter was typed ahead: it waits for its key
+            s.key(ALT.AI, delay=0.4)
+            s.key("o", delay=0.6)
+        s.key("y", delay=0.8)
+        assert wait_until(s, _marker(tmp_path).exists, 10, what="the marker"), _screen(s)
+    assert not enabled, "a key typed before the notice enabled the assistant:\n" + early
+    assert "first use" in early and DROPDOWN_MARK not in early, early
 
 
 # @scenario SC-ai-menu-29
