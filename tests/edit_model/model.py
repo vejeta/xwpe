@@ -1560,7 +1560,7 @@ def apply(state, action):
                                               or (name == "tab" and not _tab_replaces_a_selection(state))))
         if name == "block_move" and not carried:
             _markers_go_with_the_block(st, state)
-        if name == "block_indent" and not carried:
+        if (name == "block_indent" or (name == "tab" and _tab_shifts_lines(state))) and not carried:
             _markers_on_shifted_lines(st, state)
         if carried:
             st.pt = saved_pt
@@ -2911,6 +2911,12 @@ def _tab_replaces_a_selection(st):
     """Does Tab take the place of the selection: one inside a row?  Over several rows it indents them."""
     sel = _selection_for(st, "tab")
     return sel is not None and sel[0][0] == sel[1][0]
+
+
+def _tab_shifts_lines(st):
+    """Does Tab indent the lines of the selection, as Ctrl-K I does: one over several rows?"""
+    sel = _selection_for(st, "tab")
+    return sel is not None and sel[0][0] != sel[1][0]
 
 
 def _put_text_in_at_the_cursor(step):
