@@ -2647,6 +2647,8 @@ static const char *e_test_says_text = E_TEST_SAYS_TEXT;
 #define E_TEST_SAYS_BURST_MANY 8     /* more than the store of kept notices holds */
 #define E_TEST_SAYS_STREAM    9      /* one more at every round, for ever         */
 #define E_TEST_SAYS_MIXED    10     /* four notices, the second and fourth Ok boxes, the others errors */
+#define E_TEST_SAYS_BREAK     13     /* an Ok notice of two lines, with a line break in it */
+#define E_TEST_SAYS_BREAK_TEXT "first line of a notice\nsecond line of it"
 #define E_TEST_SAYS_LONG      11     /* an Ok notice too wide for the screen, whose reason is at its end */
 #define E_TEST_SAYS_LONG_TEXT "The project file /home/someone/a-very-long-folder-name/and/another/folder/below/it/demo.prj " \
                               "could not be opened: Permission denied"
@@ -2804,7 +2806,7 @@ static void e_test_says_piece(int kind)
   e_test_says_mixed();
  else if (kind == E_TEST_SAYS_ERROR || kind == E_TEST_SAYS_HOSTILE)
   e_test_says_error();
- else if (kind == E_TEST_SAYS_MESSAGE || kind == E_TEST_SAYS_LONG)
+ else if (kind == E_TEST_SAYS_MESSAGE || kind == E_TEST_SAYS_LONG || kind == E_TEST_SAYS_BREAK)
   e_test_says_message();
  else if (kind == E_TEST_SAYS_QUESTION)
   e_test_says_question();
@@ -2830,6 +2832,8 @@ static void e_test_says_pick_text(WpeTestFault fault)
   e_test_says_text = E_TEST_SAYS_HOSTILE_TEXT;
  else if (wpe_test_fault_count(fault) == E_TEST_SAYS_LONG)
   e_test_says_text = E_TEST_SAYS_LONG_TEXT;
+ else if (wpe_test_fault_count(fault) == E_TEST_SAYS_BREAK)
+  e_test_says_text = E_TEST_SAYS_BREAK_TEXT;
  else
   e_test_says_text = E_TEST_SAYS_TEXT;
 }

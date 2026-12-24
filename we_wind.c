@@ -750,7 +750,7 @@ static WpeBoxDrawn e_error_box_draw(WpeBox *box)
              e->f->nt.fb);
   e_pr_str((xe + xa - 4)/2, ok, " OK ", e->f->nz.fb, 1, -1,
     e->f->ns.fb, e->f->nt.fb);
-  if (e->unasked)
+  if (e->unasked && wpe_fit_cells(E_ERROR_UNASKED_HINT) < xe - xa)     /* a box too narrow for it leaves the hint out */
    e_pr_text((xe + xa - wpe_fit_cells(E_ERROR_UNASKED_HINT))/2,
              ok + 1, E_ERROR_UNASKED_HINT, e->f->nt.fb, 0,
              E_ERROR_NO_HOT, e->f->nt.fb);
@@ -969,6 +969,41 @@ static int e_error_wait_notice(WpeBox *box)
 }
 
 /**
+ * e_notice_flat - The words of a notice as one line: the line breaks become blanks.
+ * @out, @n: where they go; @text: the notice.
+ *
+ * For what is kept apart from the box (the status row, Messages) and for a screen with room for one row.
+ */
+static void e_notice_flat(char *out, size_t n, const char *text)
+{
+ size_t i;
+
+ (void)wpe_fmt_shown(out, n, "%s", text);
+ for (i = 0; out[i] != '\0'; i++)
+  if (out[i] == '\n')
+   out[i] = ' ';
+}
+
+/**
+ * e_notice_head_and_end - Fit one line into @cells cells keeping both its start and its end.
+ * @out, @n: where it goes; @text: the line; @cells: the room.
+ *
+ * What the user gets: where the screen has room for one row only, a sentence that ends in its reason is
+ * read to the end; the middle is left out, with the mark.
+ */
+static void e_notice_head_and_end(char *out, size_t n, const char *text, int cells)
+{
+ char head[WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX)], tail[WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX)];
+ size_t mark = strlen(WPE_FMT_CUT_MARK), skip = 0;
+
+ (void)wpe_fit_start(head, sizeof head, text, cells / 2);
+ (void)wpe_fit_end(tail, sizeof tail, text, cells - cells / 2 + (int)mark);
+ if (strncmp(tail, WPE_FMT_CUT_MARK, mark) == 0)
+  skip = mark;                                   /* the head's mark stands for the cut: the tail's is the same one */
+ (void)wpe_fmt_shown(out, n, "%s%s", head, tail + skip);
+}
+
+/**
  * e_notice_rows - The words of a notice nobody asked for as the rows of its box.
  * @e: the box, whose lines and nlines receive them; @text: the notice; @len: receives the cells of the
  * widest row; @cut: receives 1 when rows were left out.
@@ -980,12 +1015,39 @@ static int e_error_wait_notice(WpeBox *box)
  */
 static void e_notice_rows(E_ERROR_BOX *e, char *text, int *len, int *cut)
 {
- int total;
+ int total, i, room = MAXSLNS - E_MESSAGE_FRAME_ROWS;      /* the screen's rows less the box's frame and its two bars */
+ char flat[WPE_PAINT_NOTICE_TEXT];
 
  e->lines = StringToStringArray(text, len, E_ERROR_MIN_TEXT, &e->nlines);
  total = e->nlines;
- (void)e_message_fit_rows(e->lines, &e->nlines, E_ERROR_FRAME_ROWS - 1 - E_MESSAGE_FRAME_ROWS);
- *cut = e->nlines < total;
+ if (room < 1)
+  room = 1;
+ *cut = total > room;
+ if (!*cut)
+  return;
+ if (room >= E_MESSAGE_READABLE_ROWS)
+ {
+  (void)e_message_fit_rows(e->lines, &e->nlines, 0);
+  return;
+ }
+ /* One or two rows of words: the message box would keep the start only, and the reason is at the end. */
+ if (room == 2)
+ {
+  for (i = 1; i < total - 1; i++)
+   FREE(e->lines[i]);
+  e->lines[1] = e->lines[total - 1];
+  e->nlines = 2;
+  return;
+ }
+ for (i = 0; i < total; i++)
+  FREE(e->lines[i]);
+ e_notice_flat(flat, sizeof flat, text);
+ e->lines[0] = MALLOC(WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX));
+ *len = MAXSCOL - E_ERROR_FRAME_COLS - E_ERROR_SIDE_COLS;
+ if (*len > E_ERROR_SHOWN_CELLS_MAX)
+  *len = E_ERROR_SHOWN_CELLS_MAX;
+ e_notice_head_and_end(e->lines[0], WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX), flat, *len);
+ e->nlines = 1;
 }
 
 /** e_notice_rows_free - Give back the rows of a notice's box. */
@@ -1008,6 +1070,7 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
  char shown[WPE_FIT_SIZE(E_ERROR_SHOWN_CELLS_MAX)];
  int len, i, aside = 0, room = MAXSCOL - E_ERROR_FRAME_COLS - E_ERROR_SIDE_COLS;
  char *whole = text;
+ char flat[WPE_PAINT_NOTICE_TEXT];
  int cut = 0;
 
  fk_cursor(0);
@@ -1020,7 +1083,11 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
  e.lines = NULL;
  e.nlines = 1;
  if (unasked && sw < 2)
+ {
   e_notice_rows(&e, text, &len, &cut);
+  e_notice_flat(flat, sizeof flat, text);
+  whole = flat;                    /* what the status row and Messages keep has no line break in it */
+ }
  else
  {
   if (room >= E_ERROR_MIN_TEXT && wpe_fit_cells(text) > room)
@@ -1032,6 +1099,8 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
  }
  if (unasked && sw < 2 && len < wpe_fit_cells(E_ERROR_UNASKED_HINT))
   len = wpe_fit_cells(E_ERROR_UNASKED_HINT);       /* the box is as wide as its words */
+ if (unasked && sw < 2 && len > room)
+  len = room;                                      /* but never wider than the screen holds */
  e.text = text;
  e.sw = sw;
  e.f = f;

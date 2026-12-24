@@ -57,13 +57,16 @@ class Says(Desk):
         return env
 
 
-def editor(tmp_path, fault, text=None, cols=None):
+def editor(tmp_path, fault, text=None, cols=None, rows=None):
     (tmp_path / "main.c").write_text("int main(void){return 0;}\n")
     (tmp_path / "demo.prj").write_text("CMP=\tgcc\nEXENAME=\tdemo\nFILES=\tmain.c\n")
     desk = Says(tmp_path)
-    if cols is None:
-        return WpeSession(str(tmp_path), SEED, env_extra=desk.env(fault, text)), desk
-    return WpeSession(str(tmp_path), SEED, env_extra=desk.env(fault, text), cols=cols), desk
+    size = {}
+    if cols is not None:
+        size["cols"] = cols
+    if rows is not None:
+        size["rows"] = rows
+    return WpeSession(str(tmp_path), SEED, env_extra=desk.env(fault, text), **size), desk
 
 
 QUIET = "a second of silence is over"
@@ -606,6 +609,52 @@ def test_quitting_in_the_burst_of_a_wide_ok_notice_keeps_its_reason(tmp_path):
         s.burst(ALT_X)
         assert wait_screen(s, LONG_START), shown(s)
         assert LONG_REASON in shown(s), "the reason was cut off at quit:\n" + shown(s)
+
+
+def _ok_is_inside_the_frame(rows):
+    """The OK button's row is followed by the box's bottom border before the status row."""
+    ok = [i for i, r in enumerate(rows) if " OK " in r and "F1 Help" not in r]
+    status = [i for i, r in enumerate(rows) if "F1 Help" in r]
+    if not ok or not status:
+        return False
+    border = [i for i, r in enumerate(rows) if i > ok[0] and "mqq" in r]
+    return bool(border) and border[0] < status[0]
+
+
+# The editor's grid is never narrower than 30 columns (a terminal of 20 gets a grid of 30, clipped by the
+# terminal), so 30x6 is the smallest screen a box can be read on.
+@pytest.mark.parametrize("size", [(40, 10), (30, 10), (30, 6)], ids=lambda z: "%dx%d" % z)
+def test_a_kept_ok_notice_on_a_small_screen_keeps_both_ends_and_its_buttons_inside(tmp_path, size):
+    """With room for one or two rows of words the start and the end stay (the
+    reason is at the end), the OK button and the hint are inside the frame, and
+    Esc leaves the whole notice in Messages."""
+    s, desk = editor(tmp_path, "callback-says:11@1", cols=size[0], rows=size[1])
+    with s:
+        desk.ask()
+        assert wait_until(s, lambda: BOX in desk.text(), 20, what="the box"), desk.text()
+        s._drain(0.6)
+        box = shown(s)
+        assert "The" in box and "denied" in box, "both ends are not shown:\n" + box
+        if size[1] >= 10:
+            assert _ok_is_inside_the_frame(s.display()), "OK is not inside the frame:\n" + box
+        s.key(ESC)
+        def messages_written_after_the_box():
+            text = desk.text()
+            return 'paint written "Messages"' in text[text.rfind("modal leave depth=0"):]
+        assert wait_until(s, messages_written_after_the_box, 10, what="the whole notice in Messages"), \
+            desk.text()[-900:]
+
+
+def test_a_kept_ok_notice_with_a_line_break_is_one_line_in_messages(tmp_path):
+    """A line break in a notice is a break of the box's rows; what the status row
+    and Messages keep is one line."""
+    s, desk = editor(tmp_path, "callback-says:13@1")
+    with s:
+        desk.ask()
+        assert wait_screen(s, "first line of a notice"), shown(s)
+        s.key("z")
+        assert wait_until(s, lambda: "first line of a notice second line of it" in shown(s), 20,
+                          what="the notice as one line"), shown(s)
 
 
 def test_a_kept_ok_notice_closed_by_a_letter_is_whole_in_messages(tmp_path):
