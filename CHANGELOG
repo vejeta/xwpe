@@ -71,6 +71,8 @@ Bugs fixed in 1.6.x:
   of a wrapped row showed an empty row that is not in the file.  Moving or
   copying a block inside such a line left short rows as well.  The rows are
   filled now as they are when the file is opened.
+* Cut and Delete of the text of a long line that wraps, not of the line itself,
+  took its breakpoint away.  The line is still there and keeps it.
 * Return over a selection that ended in front of a line with a breakpoint took
   the breakpoint away, though the line stood there as before.  It stays.
 * Return at the end of a wrapped row left a marker set there behind the text it

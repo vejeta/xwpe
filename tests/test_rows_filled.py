@@ -184,6 +184,24 @@ def test_a_breakpoint_near_the_rows_that_change_stays_on_its_line(tmp_path, comm
         _undo_and_redo(s, start, done)
 
 
+@pytest.mark.parametrize("command", ["edit_cut", "block_delete"])
+@pytest.mark.parametrize("upto", ["all", "a-part"])
+@pytest.mark.parametrize("columns", [40, 2000])
+def test_a_line_whose_text_is_cut_keeps_its_breakpoint(tmp_path, columns, upto, command):
+    """The line is there still, empty or with the rest of its text; its break was not in the block.  The program stops
+    there, whether the window wraps the line or not."""
+    line = "call(" + ", ".join("a%02d" % i for i in range(14)) + ");"
+    with _open(tmp_path / "s", "int a;\n" + line + "\nint b;\n", columns, "t.c") as s:
+        _press(s, "file_start", "down")
+        s.send(keymap.BREAKPOINT_KEYS[STYLE])
+        taken = len(line) if upto == "all" else 50
+        start = _press(s, "block_begin", *["right"] * taken, "block_end")
+        done = _press(s, command)
+        assert _text(done).split(b"\n")[1] == line.encode()[taken:]
+        assert done.brp == [1] and start.brp == [1]
+        _undo_and_redo(s, start, done)
+
+
 def test_one_letter_moved_in_two_hundred_rows_without_a_blank(tmp_path):
     """More rows than one splice takes in: also the row behind the last of those is full."""
     line = "x" * (5 * 40 + 3) + "y" + "x" * (195 * 40 - 4)

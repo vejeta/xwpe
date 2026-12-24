@@ -1191,12 +1191,31 @@ static void e_blk_cut_source_below_soft(WpeBlockOp *op, int above, int block_row
 }
 
 /**
+ * e_blk_is_text_of_one_line - Does the block start where a line starts and end
+ * on that same line, wrapped over the block's rows?
+ */
+static int e_blk_is_text_of_one_line(const WpeBlockOp *op)
+{
+ const WpeBlock *k = &op->k;
+ int r;
+
+ if (k->kax > 0 || wpe_row_is_continuation(op->bv, k->kay))
+  return(0);
+ for (r = k->kay; r < k->key; r++)
+  if (wpe_row_ends_line(op->bv, r))
+   return(0);
+ return(1);
+}
+
+/**
  * e_blk_cut_source - Add the splices that take a moved block's partial
  * lines out of the buffer it leaves, joining what is left of its first and
  * last line (the lines between have gone already).
  *
  * The joined line keeps the breakpoint of the block's first line.  A block
- * that starts at column 0 takes its first line away whole.
+ * that starts at column 0 takes its first line away whole; one that ends on
+ * the line it starts on takes only text of it, on however many rows, and the
+ * line stays with its breakpoint, empty when all of its text went.
  */
 static void e_blk_cut_source(WpeBlockOp *op)
 {
@@ -1204,7 +1223,7 @@ static void e_blk_cut_source(WpeBlockOp *op)
  WpeBufferPart parts[WPE_BLK_PARTS_MAX];
  int y;
 
- if (k->kax > 0)
+ if (k->kax > 0 || e_blk_is_text_of_one_line(op))
  {
   parts[0] = e_blk_part(op->bv, k->kay, 0, k->kax);
   parts[1] = e_blk_part(op->bv, k->key, k->kex, WPE_BLK_TO_END);
