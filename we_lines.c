@@ -435,26 +435,37 @@ static int e_lines_line_len(BUFFER *b, int y)
  return(n);
 }
 
+/**
+ * e_lines_len_at - The bytes of the line row @y belongs to, whichever of its
+ * rows that is.
+ */
+int e_lines_len_at(BUFFER *b, int y)
+{
+ return(e_lines_line_len(b, e_lines_first_row(b, y)));
+}
+
 /* ---- unindent ---- */
 
 /**
  * e_unindent_cursor_keep - Leave the cursor on the character it was on.
- * @b: the buffer; @at: the cursor before; @len: the length of its line before.
+ * @b: the buffer; @line, @byte: the cursor before (e_buffer_file_place);
+ * @len: the length of its line before (e_lines_len_at).
  *
- * What the user gets: after Shift-Tab the next typed character goes in front
- * of the same character as before, however many blanks the line lost and on
- * whichever of the line's rows the character stands now.
+ * What the user gets: after Shift-Tab or Ctrl-K U the next typed character
+ * goes in front of the same character as before, however many blanks the line
+ * lost, on whichever of the line's rows the character stands now, and however
+ * many rows the lines above it take.
  */
-static void e_unindent_cursor_keep(BUFFER *b, const WpeLinePlace *at, int len)
+void e_unindent_cursor_keep(BUFFER *b, int line, int byte, int len)
 {
  WpeLinePlace start, now;
  POINT p;
 
- start.line = at->line;
+ start.line = line;
  start.byte = 0;
  e_buffer_row_place(b, &start, &p);
- now.line = at->line;
- now.byte = at->byte - (len - e_lines_line_len(b, e_lines_first_row(b, p.y)));
+ now.line = line;
+ now.byte = byte - (len - e_lines_len_at(b, p.y));
  if (now.byte < 0)
   now.byte = 0;
  e_buffer_row_place(b, &now, &p);
@@ -513,12 +524,12 @@ int e_unindent(FENSTER *f)
  e_buffer_file_place(b, &at.cursor, &by_line.cursor);
  e_buffer_file_place(b, &at.begin, &by_line.begin);
  e_buffer_file_place(b, &at.end, &by_line.end);
- len = e_lines_line_len(b, e_lines_first_row(b, b->b.y));
+ len = e_lines_len_at(b, b->b.y);
  if (at.had_block && by_line.begin.line != by_line.end.line)
  {
   e_buffer_step_begin(b);
   e_blck_to_left(f);
-  e_unindent_cursor_keep(b, &by_line.cursor, len);
+  e_unindent_cursor_keep(b, by_line.cursor.line, by_line.cursor.byte, len);
   e_lines_place_keep(b, &at);
   e_buffer_step_end(b);
   return(0);
@@ -529,7 +540,7 @@ int e_unindent(FENSTER *f)
  e_buffer_step_begin(b);
  e_buffer_block_line(b);
  r = e_blck_shift_left(f);
- e_unindent_cursor_keep(b, &by_line.cursor, len);
+ e_unindent_cursor_keep(b, by_line.cursor.line, by_line.cursor.byte, len);
  if (r == E_BUFFER_OK)
  {
   e_unindent_block_back(b, at.had_block, &by_line);

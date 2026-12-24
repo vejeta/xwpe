@@ -62,6 +62,9 @@ Bugs fixed in 1.6.x:
 * Undo and Redo of Shift-Tab, Ctrl-K I and Ctrl-K U left the cursor and the
   block elsewhere than they were.  They come back as they were before the
   command, and with Redo as it left them.
+* Ctrl-K U moved a cursor below the block to the row right under the block
+  when a wrapped line in it took fewer rows after the shift.  The cursor stays
+  on its line.
 * An install line of a project longer than 255 characters lost two of them at
   every 255 when the project was written again.  It is kept whole.  A project
   file with a line that goes on into an empty one, or a very long indent, no

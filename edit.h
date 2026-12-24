@@ -682,6 +682,8 @@ int e_changecase_dialog(FENSTER *f);
 int e_blck_to_left(FENSTER *f);
 int e_blck_shift_left(FENSTER *f);
 int e_unindent(FENSTER *f);
+int e_lines_len_at(BUFFER *b, int y);
+void e_unindent_cursor_keep(BUFFER *b, int line, int byte, int len);
 int e_delete_to_eol_command(FENSTER *f);
 int e_delete_word_left_command(FENSTER *f);
 int e_delete_word_right_command(FENSTER *f);

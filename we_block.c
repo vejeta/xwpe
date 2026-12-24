@@ -2755,6 +2755,10 @@ int e_blck_to_left(FENSTER *f)
  * It is one command on lines for the user, however many pieces it is made of:
  * one Ctrl-U gives back the lines, the block and the cursor as they were, one
  * Ctrl-R as the command left them.
+ *
+ * The pieces work on a copy of the block's rows, which has no row for a cursor
+ * below them.  Ctrl-K U leaves such a cursor on its character here, when a line
+ * above it takes fewer rows; Ctrl-K I puts the cursor into the block itself.
  * Return: E_BUFFER_OK, or why the lines are as they were (told already).
  */
 static int e_shift_run(FENSTER *f, EEditPieces pieces, const char *what, EShift *shift)
@@ -2762,13 +2766,18 @@ static int e_shift_run(FENSTER *f, EEditPieces pieces, const char *what, EShift 
  BUFFER *b = e_window_text(f);
  SCHIRM *s = e_window_screen(f);
  POINT before = b->b, after;
- int r;
+ WpeLinePlace place;
+ int stays = (pieces == e_shift_left_pieces && before.y > e_shift_last_row(s));
+ int len = e_lines_len_at(b, before.y), r;
 
+ e_buffer_file_place(b, &before, &place);
  e_buffer_step_begin(b);
  r = e_edit_action_run(b, e_shift_first_row(s), e_shift_last_row(s), E_BUFFER_FAULT_SHIFT, what,
                        pieces, shift);
  if (r == E_BUFFER_OK)
  {
+  if (stays)
+   e_unindent_cursor_keep(b, place.line, place.byte, len);
   after = b->b;
   e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &before, &after);
  }

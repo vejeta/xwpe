@@ -68,6 +68,26 @@ def test_an_indent_that_also_takes_an_unused_indent_off_gives_the_cursor_back(tm
         assert (redone.lines, redone.cursor) == (done.lines, done.cursor), "Redo"
 
 
+@pytest.mark.parametrize("below", [0, 1, 5])
+def test_ctrl_k_u_leaves_a_cursor_below_the_block_on_its_line(tmp_path, below):
+    """The block is a line of 63 bytes on two rows at Max. Columns 60 and the line after it.  Without its four blanks it
+    fits one row, so every line below stands a row higher, and the cursor goes there with its line.  It went to the row
+    right under the block, wherever it was."""
+    style = keymap.STYLE_OLD
+    text = "top\n    " + ("ab " * 20)[:59] + "\nsecond\n" + "".join("below%d\n" % i for i in range(7))
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc="[General]\nMaxColumn : 60\n") as s:
+        for key in ("file_start", "down", "block_begin", "down", "down", "down", "block_end") + ("down",) * below:
+            start = s.send(keymap.keys_for(style, key)).win
+        assert _place(start) == (3 + below, 0) and start.lines[1][0] == "S", start.lines
+        done = s.send(keymap.keys_for(style, "block_unindent")).win
+        assert len(done.lines) == len(start.lines) - 1,"the wrapped line gave a row back"
+        assert _place(done) == _place(start)
+        undone = s.send(keymap.keys_for(style, "undo")).win
+        assert (undone.lines, undone.cursor) == (start.lines, start.cursor), "Undo"
+        redone = s.send(keymap.keys_for(style, "redo")).win
+        assert (redone.lines, redone.cursor) == (done.lines, done.cursor), "Redo"
+
+
 @pytest.mark.parametrize("ending", ["", "\n"], ids=["no-last-break", "last-break"])
 @pytest.mark.parametrize("columns", [40, 120, 2000])
 def test_delete_line_on_the_last_line_goes_to_the_line_above(tmp_path, columns, ending):
