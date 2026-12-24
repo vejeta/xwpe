@@ -1186,8 +1186,8 @@ ordinary session; it is removed only with the window reopened from it by
 
 However the editor ends (the quit command, an error, a signal or a
 crash), the terminal it ran in is handed back as the shell had it: the
-alternate screen is left, the mouse reports, bracketed paste and the
-keyboard protocols are switched off, and the pointer shape is the
+alternate screen is left, the mouse reports, bracketed paste, the focus
+reports and the keyboard protocols are switched off, and the pointer shape is the
 terminal's own.  The terminal is not reset, so what the shell showed
 before the editor started, and the lines that tell which @file{.ESV}
 files were written, stay on the screen.  On a terminal without an

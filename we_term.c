@@ -125,6 +125,7 @@ static void e_t_truecolor_detect(void);
 
 static void e_t_bracketed_paste_enable(void);
 static void e_t_bracketed_paste_disable(void);
+static void e_t_focus_learn(void);
 static void e_t_private_modes_on(void);
 static void e_t_private_modes_off(void);
 static void e_t_install_suspend_handler(void);
@@ -1455,6 +1456,7 @@ int e_t_initscr()
  mouseinterval(MOUSE_INTERVAL_MS);
  e_t_mouse_to_decoder();
 #endif
+ e_t_focus_learn();
  e_t_release_string_publish();   /* before the first mode goes on */
  e_t_private_modes_on();
  e_t_install_suspend_handler();
@@ -1571,6 +1573,60 @@ static void e_t_bracketed_paste_disable(void)
 #endif
 }
 
+static int e_t_is_linux_console(void);   /* with the keyboard protocols, below */
+
+/* Does the terminal tell when the keyboard comes to its window?  Asked once, before the modes go on. */
+static int s_t_focus_told = 0;
+
+#ifdef NCURSES
+/**
+ * e_t_focus_is_a_key - Does this terminal send @seq for one of its keys?
+ * @seq: the report of a window that got or lost the keyboard.
+ *
+ * On some consoles (SCO, FreeBSD's cons25) "ESC [ I" is Page Up.  A code past
+ * curses' own keys is only the terminfo entry's name for the report.
+ */
+static int e_t_focus_is_a_key(const char *seq)
+{
+ int code = key_defined(seq);
+
+ return(code != 0 && code <= KEY_MAX);
+}
+#endif
+
+/**
+ * e_t_focus_learn - Decide whether the terminal is asked about its focus, and have the decoder read the reports.
+ *
+ * What the user gets: Page Up stays Page Up on a console whose key it is.
+ */
+static void e_t_focus_learn(void)
+{
+#ifdef NCURSES
+ if (e_t_is_linux_console() || e_t_focus_is_a_key(E_T_FOCUS_IN_SEQ) || e_t_focus_is_a_key(E_T_FOCUS_OUT_SEQ))
+  return;
+ define_key(E_T_FOCUS_IN_SEQ, 0);          /* the bytes reach the decoder, as the mouse reports do */
+ define_key(E_T_FOCUS_OUT_SEQ, 0);
+ s_t_focus_told = 1;
+#endif
+}
+
+/**
+ * e_t_focus_reports - Switch the reports of the terminal window's focus on or off.
+ * @on: non-zero for on.
+ *
+ * What the user gets: a question of the assistant that came while he was in
+ * another window counts its second from when he is back, as in the graphical
+ * editor.  A program the editor starts gets no reports: it would read them
+ * as keys.
+ */
+static void e_t_focus_reports(int on)
+{
+ if (!s_t_focus_told)
+  return;
+ fputs(on ? E_T_FOCUS_ON_STR : E_T_FOCUS_OFF_STR, stdout);
+ fflush(stdout);
+}
+
 /* What the terminal said about its keyboard protocols, or
    E_T_KEYS_UNKNOWN until it does.  Kept for the key-codes view. */
 static int e_t_kitty_flags = E_T_KEYS_UNKNOWN;
@@ -1644,7 +1700,7 @@ static void e_t_keyboard_protocol_off(void)
  * e_t_private_modes_on - Switch on what the editor needs from the terminal.
  *
  * The one place the terminal's private modes are set: mouse tracking, then
- * bracketed paste, then the keyboard protocol, in the order a terminal that
+ * bracketed paste, the focus reports and the keyboard protocol, in the order a terminal that
  * resets one mode when another changes needs.  Used when the editor starts
  * and whenever it takes the terminal back from a program.  The terminal's
  * own screen switch must already be flushed.
@@ -1657,6 +1713,7 @@ static void e_t_private_modes_on(void)
  e_mouse_tracking_enable();
 #endif
  e_t_bracketed_paste_enable();
+ e_t_focus_reports(1);
  e_t_keyboard_protocol_on();
 #endif
 }
@@ -1679,6 +1736,7 @@ static void e_t_private_modes_off(void)
  s_t_private_modes_set = 0;
  e_t_keyboard_protocol_off();
  e_t_bracketed_paste_disable();
+ e_t_focus_reports(0);
 #if MOUSE
  e_mouse_tracking_disable();
 #endif
@@ -1711,6 +1769,8 @@ static void e_t_on_suspend(int sig)
  sigaction(SIGTSTP, &e_t_our_tstp, NULL);   /* ncurses put its own back */
  n = write(STDOUT_FILENO, E_T_MOUSE_PASTE_ON_STR,
            sizeof E_T_MOUSE_PASTE_ON_STR - 1);
+ if (s_t_focus_told)
+  n = write(STDOUT_FILENO, E_T_FOCUS_ON_STR, sizeof E_T_FOCUS_ON_STR - 1);
  if (!e_t_is_linux_console())
   n = write(STDOUT_FILENO, E_T_KEYS_ON_STR, sizeof E_T_KEYS_ON_STR - 1);
  (void)n;
@@ -4152,6 +4212,10 @@ static int e_t_event_key(const WpeKeyDecEvent *ev)
    break;
   case WPE_KEYDEC_REPLY:
    e_t_reply_noted(ev);
+   key = 0;
+   break;
+  case WPE_KEYDEC_FOCUS_IN:
+   wpe_paint_keyboard_came();  /* a question that opened while he was elsewhere has its second from now */
    key = 0;
    break;
   default:

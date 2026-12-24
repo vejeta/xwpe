@@ -69,6 +69,8 @@ enum {
 #define REPLY_MOK_FINAL     'm'
 #define REPLY_MOK_RESOURCE  4
 #define PASTE_TAIL_LENGTH   4
+#define FOCUS_IN_FINAL      'I'
+#define FOCUS_OUT_FINAL     'O'
 
 /**
  * keydec_put - Add an event at the end of the ring.
@@ -517,6 +519,25 @@ static WpeKeyDecKind keydec_paste_marker(const WpeKeyDec *d)
 }
 
 /**
+ * keydec_focus_report - Does the sequence say that the window got or lost the keyboard?
+ * @d: the machine.
+ *
+ * "ESC [ I" and "ESC [ O", with nothing between.  Where one of them is a key of
+ * the terminal, curses makes that key of it and it never comes here.
+ * Return: FOCUS_IN or FOCUS_OUT, or NONE.
+ */
+static WpeKeyDecKind keydec_focus_report(const WpeKeyDec *d)
+{
+ if (d->intro != INTRO_CSI || d->tail_n != 1)
+  return(WPE_KEYDEC_NONE);
+ if (d->tail[0] == FOCUS_IN_FINAL)
+  return(WPE_KEYDEC_FOCUS_IN);
+ if (d->tail[0] == FOCUS_OUT_FINAL)
+  return(WPE_KEYDEC_FOCUS_OUT);
+ return(WPE_KEYDEC_NONE);
+}
+
+/**
  * keydec_reply_numbers - Read the one or two numbers of a reply.
  * @d: the machine; @first, @second: out.
  * Return: non-zero when the tail between its first and last byte is only
@@ -605,6 +626,14 @@ static void keydec_finish_sequence(WpeKeyDec *d)
  }
  if (keydec_reply(d, &ev))
  {
+  keydec_put(d, &ev);
+  return;
+ }
+ ev.kind = keydec_focus_report(d);
+ if (ev.kind != WPE_KEYDEC_NONE)
+ {
+  if (mods == WPE_MOD_ALT)
+   keydec_push_decided(d, ESC_BYTE);     /* an Esc of his right before he left or came: both happened */
   keydec_put(d, &ev);
   return;
  }

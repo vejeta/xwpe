@@ -14,7 +14,7 @@
 #include "../we_termrelease.h"
 
 #define KEYS_OFF  "\033[<u\033[>4m"
-#define MODES_OFF "\033[?2004l\033[?1002l\033[?1006l\033[?1000l"
+#define MODES_OFF "\033[?2004l\033[?1004l\033[?1002l\033[?1006l\033[?1000l"
 #define POINTER   "\033]22;\a"
 
 #define XTERM_SGR0  "\033(B\033[m"
@@ -27,7 +27,7 @@
 
 #define ABSENT ((const char *)-1)
 
-#define XTERM_FULL_LEN 89
+#define XTERM_FULL_LEN 97
 
 static int fails;
 
@@ -50,7 +50,7 @@ static void chk_int(const char *what, size_t got, size_t want)
 }
 
 /* @scenario SC-term-05 */
-/* @c SC-term-05 xterm-256color: eighty-nine bytes, the alternate screen last. */
+/* @c SC-term-05 xterm-256color: ninety-seven bytes, the alternate screen last. */
 static void xterm_gives_all_of_it(void)
 {
 	char buf[E_T_RELEASE_MAX];

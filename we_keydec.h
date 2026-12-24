@@ -60,6 +60,8 @@ typedef enum {
  WPE_KEYDEC_MOUSE,       /* a raw SGR report: .button, .x, .y, .final */
  WPE_KEYDEC_PASTE_BEGIN, /* the terminal opened a bracketed paste */
  WPE_KEYDEC_PASTE_END,   /* the terminal closed it */
+ WPE_KEYDEC_FOCUS_IN,    /* the keyboard came to the terminal's window */
+ WPE_KEYDEC_FOCUS_OUT,   /* it left it */
  WPE_KEYDEC_REPLY        /* the terminal's answer: .reply_kind, .reply_value */
 } WpeKeyDecKind;
 

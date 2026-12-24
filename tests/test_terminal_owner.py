@@ -26,17 +26,18 @@ KEYS_ON = b"\x1b[>4;2m\x1b[>5u"
 KEYS_OFF = b"\x1b[<u\x1b[>4m"
 KITTY_POP = b"\x1b[<u"
 PASTE_OFF = b"\x1b[?2004l"
+FOCUS_OFF = b"\x1b[?1004l"
 MOUSE_OFF = b"\x1b[?1002l\x1b[?1006l\x1b[?1000l"
 POINTER_RESET = b"\x1b]22;\a"
-MODES_OFF = KEYS_OFF + PASTE_OFF
-CRASH_OFF = KEYS_OFF + PASTE_OFF + MOUSE_OFF
+MODES_OFF = KEYS_OFF + PASTE_OFF + FOCUS_OFF
+CRASH_OFF = KEYS_OFF + PASTE_OFF + FOCUS_OFF + MOUSE_OFF
 ALT_SCREEN_ON = b"\x1b[?1049h"
 ALT_SCREEN_OFF = b"\x1b[?1049l"
 RIS = b"\x1bc"
 # Switched on again after the editor has said goodbye: all of these are
 # defects when they follow the modes-off string.
 SWITCHED_ON = (ALT_SCREEN_ON, b"\x1b[?1000h", b"\x1b[?1002h", b"\x1b[?1006h",
-               b"\x1b[?2004h", b"\x1b[?1006;1000h", KEYS_ON, RIS)
+               b"\x1b[?2004h", b"\x1b[?1004h", b"\x1b[?1006;1000h", KEYS_ON, RIS)
 
 SEED = "AAAAA\nBBBBB\n"
 EXIT_WAIT_S = 8
@@ -192,7 +193,7 @@ def assert_nothing_reset_after(raw, mark, what):
     entry popped once, which is the shell's to keep."""
     after = raw[mark:]
     for seq in (KITTY_POP, ALT_SCREEN_OFF, ALT_SCREEN_ON, b"\x1b[?1002l",
-                b"\x1b[?2004l", RIS):
+                b"\x1b[?2004l", b"\x1b[?1004l", RIS):
         assert seq not in after, \
             "%s wrote %r after the terminal was handed over:\n%r" \
             % (what, seq, after[:300])

@@ -550,7 +550,9 @@ Bugs fixed in 1.6.x:
   never answers a question, and Alt-A Esc only takes Alt-A back.
 * A question of the assistant that opened while you worked in another window took a
   y you still held, or pressed as you came back.  Its second of silence now begins
-  when the keyboard comes to the editor's window.
+  when the keyboard comes to the editor's window.  The same holds in a terminal
+  that reports its focus (xterm, kitty, foot, GNOME Terminal; tmux with
+  "focus-events on").
 * Text pasted by a terminal that does not mark a paste answered a question of the
   assistant when it began with a y.  Keys that come in one piece answer nothing.
 * What a hosted engine, or a hook of its own, wrote as soon as it started was

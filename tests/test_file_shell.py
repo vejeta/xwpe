@@ -49,6 +49,7 @@ KEYPAD_OFF = b"\x1b[?1l\x1b>"             # ncurses rmkx, in endwin
 # switched on must be switched off again before the shell starts.
 MOUSE_MODES = (1000, 1002, 1003, 1006)
 BRACKETED_PASTE_MODE = 2004
+FOCUS_MODE = 1004
 ALT_SCREEN_MODE = 1049
 KEYPAD_MODE = 1
 
@@ -149,6 +150,8 @@ def test_shell_inherits_a_cooked_terminal_with_modes_off(tmp_path):
         restored = private_modes(after)
         assert BRACKETED_PASTE_ON in after and restored.get(BRACKETED_PASTE_MODE), \
             "bracketed paste was not switched back on after the shell:\n%r" % after
+        assert not inherited.get(FOCUS_MODE) and restored.get(FOCUS_MODE), \
+            "the reports of the window's focus are the editor's alone:\n%r" % raw
         assert MOUSE_BUTTON_ON in after and MOUSE_SGR_ON in after, \
             "mouse tracking was not switched back on after the shell:\n%r" % after
         for mode in startup_mouse:

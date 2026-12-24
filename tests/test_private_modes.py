@@ -30,11 +30,12 @@ KEYS_OFF = b"\x1b[<u\x1b[>4m"
 KITTY_QUERY = b"\x1b[?u"
 MOK_QUERY = b"\x1b[?4m"
 PASTE_OFF = b"\x1b[?2004l"
+FOCUS_OFF = b"\x1b[?1004l"
 MOUSE_OFF = b"\x1b[?1002l\x1b[?1006l\x1b[?1000l"
 # What the editor's own exit writes first, and the signal handlers' one
 # constant string (the same modes in a fixed order).
-MODES_OFF = KEYS_OFF + PASTE_OFF
-CRASH_OFF = KEYS_OFF + PASTE_OFF + MOUSE_OFF
+MODES_OFF = KEYS_OFF + PASTE_OFF + FOCUS_OFF
+CRASH_OFF = KEYS_OFF + PASTE_OFF + FOCUS_OFF + MOUSE_OFF
 ALT_SCREEN_ON = b"\x1b[?1049h"
 ALT_SCREEN_OFF = b"\x1b[?1049l"
 
