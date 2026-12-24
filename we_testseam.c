@@ -506,7 +506,7 @@ int wpe_test_seams_begin(const char *program)
 
  for (i = 0; i < SEAM_HOLD_COUNT; i++)          /* the held start's seams, as they were when the run began */
   seam_hold_value[i] = seam_guard_on ? getenv(seam_hold_vars[i]) : NULL;
- project = getenv(SEAM_HOME_PROJECT_VAR);
+ project = seam_guard_on ? getenv(SEAM_HOME_PROJECT_VAR) : NULL;      /* it takes a protection away: never in a user's run */
  seam_home_project = project && strcmp(project, "1") == 0;
  return rc;
 }
