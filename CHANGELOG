@@ -146,6 +146,9 @@ Bugs fixed in 1.6.x:
   room for the next word brings it up whole. A word that an earlier change
   left split over two rows, or that would fit on the row above, stays as it
   is until the file is opened again.
+* When a short command the editor runs beside itself (the check behind "checking
+  the sandbox..." in Options > AI) ended before its output was read, the editor
+  went on watching for that output with memory it had given back, and could crash.
 * With Show Endmark on, a window scrolled to the right no longer draws the end
   sign of a short line in its first column: the sign stands where the line
   ends, which is off the screen.

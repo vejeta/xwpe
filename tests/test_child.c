@@ -2371,6 +2371,56 @@ static void test_capture_reads_an_output_larger_than_a_pipe_buffer(void)
 	chk("the room, less its end", (long)strlen(small), CAPTURE_MAX - 1);
 }
 
+/* 24b: a command nobody waits for whose end the loop serves before its output.
+ * It has written and ended before the loop looks, so one look has both, and
+ * the end reads the output to its end.  Nothing may stay watched: the loop
+ * would call back into the record, which is gone by then. */
+#define WATCHED_FD_LOOK 256
+
+static int async_calls;
+static int async_said_all;
+
+static void async_ended(void *data, int status, const char *out, size_t len)
+{
+	(void)data;
+	async_calls++;
+	async_said_all = status == 0 && len == strlen("said\n") && !strcmp(out, "said\n");
+}
+
+/* How many descriptors the loop watches. */
+static int watched_count(void)
+{
+	int fd, events, n = 0;
+
+	for (fd = 0; fd < WATCHED_FD_LOOK; fd++) {
+		events = wpe_fd_mute(fd);
+		if (events < 0)
+			continue;
+		wpe_fd_unmute(fd, events);
+		n++;
+	}
+	return n;
+}
+
+static void test_an_async_command_that_ended_before_it_was_read_leaves_nothing_watched(void)
+{
+	char *quick[] = { "sh", "-c", "echo said", NULL };
+	siginfo_t info;
+	int before = watched_count();
+	long t0 = now_ms();
+
+	async_calls = 0;
+	async_said_all = 0;
+	chk("started", wpe_child_capture_async(NULL, quick, CAPTURE_MAX, "a quick one", async_ended, NULL), 0);
+	while (waitid(P_ALL, 0, &info, WEXITED | WNOWAIT) < 0 && errno == EINTR)
+		;
+	while (async_calls == 0 && now_ms() - t0 < FILE_CASE_DEADLINE)
+		wpe_fd_poll(LOOP_SLICE_MS);
+	chk("the caller was told once", async_calls, 1);
+	chk_true("with the whole output", async_said_all);
+	chk("and the loop watches what it watched before", watched_count(), before);
+}
+
 /* 25: a command that cannot be run is not started; one whose output goes to a
  * file leaves the file whole, with no shell in between: a name with a space
  * and a ';' is one argument. */
@@ -3177,6 +3227,7 @@ int main(int argc, char **argv)
 	run_row(test_the_owner_says_when_its_own_kill_ended_the_child);
 	run_row(test_capture_ends_a_command_at_its_deadline_with_a_status);
 	run_row(test_capture_reads_an_output_larger_than_a_pipe_buffer);
+	run_row(test_an_async_command_that_ended_before_it_was_read_leaves_nothing_watched);
 	run_row(test_a_command_into_a_file_takes_its_names_as_arguments);
 	run_row(test_a_slow_capture_is_named_with_its_deadline);
 	run_row(test_a_short_command_the_user_cancels_is_ended_at_once);

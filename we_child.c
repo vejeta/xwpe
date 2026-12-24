@@ -5723,7 +5723,9 @@ static int wpe_capture_wait(WpeCapture *cap, long deadline_ms)
  * @cap: the command, ended or given up on.
  *
  * One given up on is released, so the owner never calls back into a record
- * that is gone and still follows the command until it ends.
+ * that is gone and still follows the command until it ends.  Its output is
+ * unwatched even when it was read to its end: the report of the command's end
+ * reads it too, and the loop would call back into the record that is gone.
  */
 static void wpe_capture_finish(WpeCapture *cap)
 {
@@ -5731,8 +5733,7 @@ static void wpe_capture_finish(WpeCapture *cap)
   wpe_child_release(&cap->child);
  if (cap->child.out_fd >= 0)
  {
-  if (!cap->eof)
-   wpe_fd_del(cap->child.out_fd);
+  wpe_fd_del(cap->child.out_fd);
   close(cap->child.out_fd);
  }
  if (cap->out && cap->max)
