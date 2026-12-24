@@ -8252,8 +8252,8 @@ def test_a_signal_in_a_library_under_a_rust_adapter_is_named_and_marked(
         tmp_path, adapter, binary, marks):
     """The box names the signal first.  gdb gives the user's frame above the
     library's, so its line is marked; lldb-dap gives that frame no source
-    (a module and an address), so the missing source is said after the
-    signal's box, which it does not cover."""
+    (a module and an address), so nothing is marked and no second box names
+    a file that is not here."""
     _need("rustc", binary)
     with WpeSession(str(tmp_path), RUST_ABORTS, filename="main.rs", wait=2.0,
                     env_extra={"XWPE_DAP_ADAPTER": adapter}) as w:
@@ -8272,9 +8272,9 @@ def test_a_signal_in_a_library_under_a_rust_adapter_is_named_and_marked(
                 "the mark should be on the user's line %d (mark on %s):\n%s" \
                 % (RUST_ABORTS_LINE, _mark_line(w), _screen(w))
             return
-        assert _wait_for(w, lambda: "Can't find file" in _screen(w),
-                         STEP_TIMEOUT_S), \
-            "the missing source is said after the signal's box:\n%s" \
+        assert _wait_for(w, lambda: "F8 Step" in _bottom_bar(w)
+                         and "Can't find file" not in _screen(w), STEP_TIMEOUT_S), \
+            "the stopped program's bar is drawn and no box names a file that is not here:\n%s" \
             % _screen(w)
 
 

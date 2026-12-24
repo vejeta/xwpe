@@ -23403,8 +23403,10 @@ static void e_d_dap_pause_leave_unmarked(void)
  * of the stack that is in the user's program becomes the stop to mark and
  * the frame the watches are read in, so the user sees the line the program
  * is working on.  A stop already in the user's code is left alone.
- * @by_pause: 1 when the user's Pause caused the stop: with no frame of his
- * on the stack nothing is marked then (a crash keeps the adapter's stop).
+ * @by_pause: 1 when the user's Pause caused the stop, 0 for a crash or an
+ * exception.  With no frame of his on the stack nothing is marked in either
+ * case: the frame the adapter names is a library's, whose file the editor
+ * may not have, and no box is made for it.
  * Return: the index of the frame chosen, 0 when the stop stays as it is.
  */
 static int e_d_dap_pause_pick(int by_pause)
@@ -23424,8 +23426,8 @@ static int e_d_dap_pause_pick(int by_pause)
   e_dap_select_frame(g_dap, e_d_frames[i].dap_id);
   return(i);
  }
- if (by_pause)
-  e_d_dap_pause_leave_unmarked();       /* a crash keeps the adapter's stop and its words */
+ (void)by_pause;
+ e_d_dap_pause_leave_unmarked();        /* no line of his: no mark, and no box about a file that is not here */
  return(0);
 }
 
@@ -27899,6 +27901,72 @@ static const char *const e_d_pdb_library_parts[E_D_PDB_LIBRARY_PARTS_N] =
  "/lib/python", "/site-packages/", "/dist-packages/"
 };
 
+/* The folders the interpreter itself names for its library and its installed
+   packages, asked of it once (sysconfig and site), and what is asked. */
+#define E_D_PDB_LIBDIRS_N        8
+#define E_D_PDB_LIBDIRS_TEXT_MAX 4096
+#define E_D_PDB_LIBDIRS_DEADLINE_MS 5000
+#define E_D_PDB_LIBDIRS_WHAT     "the Python library folders"
+#define E_D_PDB_LIBDIRS_SCRIPT \
+ "import sysconfig, site\n" \
+ "p = sysconfig.get_paths()\n" \
+ "d = {p[k] for k in ('stdlib', 'platstdlib', 'purelib', 'platlib')}\n" \
+ "d.update(site.getsitepackages())\n" \
+ "print('\\n'.join(sorted(d)))\n"
+static char g_pdb_libdirs[E_D_PDB_LIBDIRS_N][WPE_PATH_SIZE];
+static int g_pdb_libdirs_n = -1;      /* -1: not asked yet, 0: could not be asked */
+
+/**
+ * e_d_pdb_library_dirs_ask - Ask Python for its library folders, once.
+ *
+ * What the user gets: a file of his below no such folder is his, whatever
+ * the interpreter's layout is on this machine (a venv, a distribution's
+ * dist-packages, a framework build).
+ */
+static void e_d_pdb_library_dirs_ask(void)
+{
+ char *argv[] = { "python3", "-c", E_D_PDB_LIBDIRS_SCRIPT, NULL };
+ char out[E_D_PDB_LIBDIRS_TEXT_MAX], *line, *save = NULL;
+ int status = 0, ret;
+
+ g_pdb_libdirs_n = 0;
+ ret = wpe_child_probe(argv, out, sizeof out, E_D_PDB_LIBDIRS_DEADLINE_MS, &status,
+                       E_D_PDB_LIBDIRS_WHAT);
+ if (!wpe_capture_succeeded(ret, status))
+  return;
+ for (line = strtok_r(out, "\n", &save);
+      line && g_pdb_libdirs_n < E_D_PDB_LIBDIRS_N; line = strtok_r(NULL, "\n", &save))
+  if (line[0] == '/' && !wpe_path_copy(g_pdb_libdirs[g_pdb_libdirs_n], WPE_PATH_SIZE, line))
+   g_pdb_libdirs_n++;
+}
+
+/**
+ * e_d_pdb_file_is_library - Does a file lie below the interpreter's library
+ * folders?  When the folders could not be asked, the usual names stand in.
+ * @file: a frame's file.
+ * Return: 1 for the library's file.
+ */
+static int e_d_pdb_file_is_library(const char *file)
+{
+ int i;
+ size_t len;
+
+ if (g_pdb_libdirs_n < 0)
+  e_d_pdb_library_dirs_ask();
+ for (i = 0; i < g_pdb_libdirs_n; i++)
+ {
+  len = strlen(g_pdb_libdirs[i]);
+  if (!strncmp(file, g_pdb_libdirs[i], len) && file[len] == '/')
+   return(1);
+ }
+ if (g_pdb_libdirs_n > 0)
+  return(0);
+ for (i = 0; i < E_D_PDB_LIBRARY_PARTS_N; i++)
+  if (strstr(file, e_d_pdb_library_parts[i]))
+   return(1);
+ return(0);
+}
+
 /**
  * e_d_pdb_frame_is_his - Is a frame of pdb's stack a line of the user's own
  * code, one the editor can open?
@@ -27908,13 +27976,10 @@ static const char *const e_d_pdb_library_parts[E_D_PDB_LIBRARY_PARTS_N] =
  */
 static int e_d_pdb_frame_is_his(const e_d_frame *fr)
 {
- int i;
-
  if (!fr->file[0] || fr->file[0] == E_D_PDB_NOT_A_FILE_LEAD || fr->line <= 0)
   return(0);
- for (i = 0; i < E_D_PDB_LIBRARY_PARTS_N; i++)
-  if (strstr(fr->file, e_d_pdb_library_parts[i]))
-   return(0);
+ if (e_d_pdb_file_is_library(fr->file))
+  return(0);
  return(access(fr->file, R_OK) == 0);
 }
 
@@ -27936,6 +28001,20 @@ static int e_d_gp_first_users_frame(int from)
 }
 
 /**
+ * e_d_gp_users_frame_under - The user's own deepest frame at a Pause.
+ * @handler: the SIGINT handler's index in the stack read, or the number of
+ * frames when the handler has returned (Python 3.13: only the script's own
+ * frames are then listed, and all of them are looked at).
+ * Return: its index, or -1 when none is his.
+ */
+static int e_d_gp_users_frame_under(int handler)
+{
+ if (handler < e_d_nframes)
+  return(e_d_gp_first_users_frame(handler + 1));
+ return(e_d_gp_first_users_frame(0));
+}
+
+/**
  * e_d_gp_pause_decide - After Pause, with pdb's stack read: what the stop
  * is to the user, and which frame pdb makes its current one.
  * @st: receives the script's place and the frames to go up.
@@ -27951,7 +28030,7 @@ static int e_d_gp_first_users_frame(int from)
 static int e_d_gp_pause_decide(E_D_GA_CTX *st)
 {
  int i = e_d_pdb_handler_index();
- int mine = e_d_gp_first_users_frame(i + 1);
+ int mine = e_d_gp_users_frame_under(i);
 
  if (mine >= 0 && !e_d_pdb_run.pause_seen)
   e_d_pdb_pause_note_script(&e_d_frames[mine]);
@@ -28116,13 +28195,14 @@ static int e_d_gp_sync_where_answered(E_D_REQ_END how, E_D_ANSWER *ans,
                                       void *ctx)
 {
  E_D_GA_CTX *st = ctx;
- int handler;
+ int handler, mine;
 
  (void)how;
  e_d_pdb_take_frames(ans->text);
  handler = e_d_pdb_handler_index();
- if (handler + 1 < e_d_nframes && !e_d_pdb_run.pause_seen)
-  e_d_pdb_pause_note_script(&e_d_frames[handler + 1]);
+ mine = e_d_gp_users_frame_under(handler);
+ if (mine >= 0 && !e_d_pdb_run.pause_seen)
+  e_d_pdb_pause_note_script(&e_d_frames[mine]);
  if (!e_d_pdb_sync_must_leave(handler))
   return(E_D_STEP_NEXT);
  st->leave = 1;

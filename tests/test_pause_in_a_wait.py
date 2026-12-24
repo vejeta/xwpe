@@ -245,6 +245,31 @@ def test_f7_into_a_line_that_runs_library_code_ends_on_the_scripts_own_line(
         assert "p.py" in _text(w).split("\n")[1], _text(w)
 
 
+PY_IN_SUBPROCESS = "import subprocess\nsubprocess.run(['sleep', '60'], timeout=90)\nprint('x')\n"
+
+
+def _run_pdb_to_its_end(w):
+    """F8 to the first stop, then Ctrl-G R."""
+    w.key(F8, delay=1.0)
+    assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                      what="the first stop"), _text(w)
+    w.key(CTRL_G, "r", delay=1.0)
+
+
+# @scenario SC-debug-45
+def test_pause_where_the_library_waits_marks_his_line_not_the_librarys(tmp_path):
+    """The script waits inside subprocess.run: the Pause marks the script's line
+    that called it, never a line of subprocess.py."""
+    require("python3")
+    with WpeSession(str(tmp_path), PY_IN_SUBPROCESS, filename="p.py", wait=1.5) as w:
+        _run_pdb_to_its_end(w)
+        w._drain(RUN_TO_THE_WAIT_S)
+        w.key(CTRL_G, "i", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 2, PAUSE_STOP_S,
+                          what="the mark on his line"), _text(w)
+        assert "subprocess.py" not in _text(w), _text(w)
+
+
 # After a session through an adapter, Run starts the file on top, not the earlier Rust or Go one.
 OTHER_FIRST = {
     "rust-gdb": ("main.rs", RUST_SLEEP, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
