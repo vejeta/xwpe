@@ -94,6 +94,7 @@ we_debug.c:e_lsp_cursor_popup:* 1 dialog field editing
 we_debug.c:e_d_pty_type:* 1 dialog field editing
 we_debug.c:e_lsp_after_bulk_edit:* 1 dialog field editing
 we_debug.c:e_lsp_on_edit:* 1 dialog field editing
+we_debug.c:e_d_dap_panic_entry_in_his_function:STR 1 not yet generated from the table, K-d1
 we_debug.c:e_lsp_pick_at:* 3 dialog field editing
 we_debug.c:e_lsp_ui_rename:* 1 dialog field editing
 we_debug.c:e_lsp_ui_workspace_symbols:* 1 dialog field editing
