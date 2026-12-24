@@ -20963,13 +20963,13 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
  * marker is taken whole.
  * Return: the malloc'd content, NULL out of memory.
  */
-static char *ai_tool_body_content(const char *firstnl)
+static char *ai_tool_body_content(const char *firstnl, int wrapped)
 {
  const char *body = firstnl + 1;
  const char *endm;
  size_t len;
  char *content;
- endm = wpe_tool_body_end(body);
+ endm = wpe_tool_body_end_in(body, wrapped);
  if (endm == body) len = 0;
  else if (endm) len = (size_t)(endm + 1 - body);    /* through the final newline */
  else len = strlen(body);
@@ -23303,6 +23303,10 @@ static void ai_agent_trace_unreadable(const ai_async_op *op, const char *reply, 
    unsigned char c = (unsigned char)reply[i];
    head[n] = c == '\n' ? '|' : (c < ' ' || c == 0x7f) ? ' ' : (char)c;
   }
+  if (reply[i] && ((unsigned char)reply[i] & 0xC0) == 0x80) {      /* the cut fell inside a character: leave it out */
+   while (n > 0 && ((unsigned char)head[n - 1] & 0xC0) == 0x80) n--;
+   if (n > 0) n--;
+  }
   head[n] = '\0';
  }
  wpe_ai_trace("agent unreadable n=%d kind=%s head=%s", op->unreadable, empty ? "empty" : "call", head ? head : "");
@@ -23900,7 +23904,7 @@ static int ai_agent_run_line(ai_async_op *op, WpeToolLine *tl)
  memset(&call, 0, sizeof call);
  call.tool = strdup(tl->tool);
  call.arg = strdup(tl->arg);
- call.body = tl->end ? ai_tool_body_content(tl->end) : NULL;
+ call.body = tl->end ? ai_tool_body_content(tl->end, tl->wrapped) : NULL;
  wpe_tool_line_free(tl);
  if (!call.tool || !call.arg) {
   wpe_toolcall_free(&call);

@@ -175,6 +175,48 @@ static void call_tag_lead_rows(void)
  check(!wpe_tool_line_at("x<tool_call>TOOL read_file x"), "a tag that is not at the start of the line", 6);
 }
 
+/** call_tag_close_rows - A call the model's wrapper both opens and closes on its own line reaches the tool without
+ * either tag, and the end line of a body it opened may carry the closing one. */
+static void call_tag_close_rows(void)
+{
+ static const struct { const char *line; const char *tool; const char *arg; } rows[] = {
+  { "<tool_call>TOOL run_command touch ran.txt</tool_call>", "run_command", "touch ran.txt" },
+  { "<tool_call>TOOL read_file TASK.md</tool_call>", "read_file", "TASK.md" },
+  { "<tool_call>TOOL write_file doc.md</tool_call>", "write_file", "doc.md" },
+  { "<tool_call>TOOL run_command touch ran.txt</tool_call>  ", "run_command", "touch ran.txt" },
+  { "TOOL run_command echo </tool_call>", "run_command", "echo </tool_call>" },       /* not the wrapper's line */
+ };
+ size_t i;
+ for (i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+  WpeToolLine tl;
+  const char *tool, *arg;
+  size_t tool_len, arg_len;
+  check(wpe_tool_line_take(rows[i].line, &tl) == WPE_TOOL_TAKE_WHOLE, "taken", i);
+  check(!strcmp(tl.tool, rows[i].tool) && !strcmp(tl.arg, rows[i].arg), "the tool and the argument without the tags", i);
+  wpe_tool_line_free(&tl);
+  wpe_tool_line_peek(rows[i].line, strlen(rows[i].line), &tool, &tool_len, &arg, &arg_len);
+  check(arg_len == strlen(rows[i].arg) && !strncmp(arg, rows[i].arg, arg_len), "the pane reads the same words", i);
+ }
+ {
+  const char *reply = "<tool_call>TOOL write_file doc.md\nhello\n@@END</tool_call>";
+  WpeToolLine tl;
+  const char *body;
+  check(wpe_tool_line_take(reply, &tl) == WPE_TOOL_TAKE_WHOLE && tl.wrapped && tl.end, "a wrapped opener", 0);
+  body = tl.end + 1;
+  check(wpe_tool_body_end_in(body, tl.wrapped) == body + strlen("hello"), "the end line carries the closing tag", 1);
+  check(wpe_tool_body_end(body) == NULL, "a body not opened by the wrapper does not end at it", 2);
+  check(wpe_reply_orphan_end(reply, WPE_READER_AGENT) == 0, "no stray end in a wrapped call", 3);
+  wpe_tool_line_free(&tl);
+  check(wpe_tool_line_take("TOOL write_file doc.md\nhello\n@@END</tool_call>", &tl) == WPE_TOOL_TAKE_WHOLE &&
+        !tl.wrapped, "an opener that did not begin with the tag", 4);
+  wpe_tool_line_free(&tl);
+  check(wpe_reply_orphan_end("TOOL write_file doc.md\nhello\n@@END</tool_call>", WPE_READER_AGENT) == 0,
+        "its @@END</tool_call> is no end: the body never ends and holds the rest", 5);
+  check(wpe_tool_body_opens("TOOL plan<tool_call>") && wpe_tool_body_opens("TOOL plan</tool_call>"),
+        "the plan's name before a tag", 6);
+ }
+}
+
 /** marker_row - The test of a tool line's start. */
 static void marker_row(void)
 {
@@ -502,6 +544,7 @@ int main(void)
  for (i = 0; i < sizeof shapes / sizeof shapes[0]; i++) shape_row(i);
  call_tag_rows();
  call_tag_lead_rows();
+ call_tag_close_rows();
  marker_row();
  words_row();
  memory_row();

@@ -53,6 +53,7 @@ static size_t tc_trimmed_len(const char *s, size_t len)
 }
 
 #define TC_CALL_TAG "<tool_call>"
+#define TC_CALL_CLOSE "</tool_call>"
 
 /**
  * tc_text_len - The length of a tool line's words: its trimmed length, less a call tag that ends it.
@@ -60,9 +61,11 @@ static size_t tc_trimmed_len(const char *s, size_t len)
  * end of turn leaked as text); the tool must get the line without it.  Only the end of the line is cut, and only
  * when words are left: the same words in the body of a file, or in the middle of a line, stay whole.
  */
-static size_t tc_text_len(const char *s, size_t len)
+static size_t tc_text_len(const char *s, size_t len, int wrapped)
 {
- size_t n = tc_trimmed_len(s, len), tag = strlen(TC_CALL_TAG);
+ size_t n = tc_trimmed_len(s, len), tag = strlen(TC_CALL_TAG), close = strlen(TC_CALL_CLOSE);
+ if (wrapped && n > close && !memcmp(s + n - close, TC_CALL_CLOSE, close))   /* a line the wrapper opened, it closes */
+  n = tc_trimmed_len(s, n - close);
  if (n > tag && !memcmp(s + n - tag, TC_CALL_TAG, tag)) n = tc_trimmed_len(s, n - tag);
  return n;
 }
@@ -105,7 +108,8 @@ static int tc_names(const char *at, const char *word)
  size_t n = strlen(word);
  const char *name = at + tc_lead_len(at) + WPE_TOOL_MARKER_LEN;
  return !strncmp(name, word, n) && (name[n] == ' ' || name[n] == '\t' || name[n] == '\r' || name[n] == '\n' ||
-                                    name[n] == '\0' || name[n] == ':');
+                                    name[n] == '\0' || name[n] == ':' || !strncmp(name + n, TC_CALL_TAG, strlen(TC_CALL_TAG)) ||
+                                    !strncmp(name + n, TC_CALL_CLOSE, strlen(TC_CALL_CLOSE)));
 }
 
 #define TC_PROPOSE "PROPOSE "     /* the plan's own opener of a file's text */
@@ -120,23 +124,33 @@ int wpe_plan_body_opens(const char *at)
  return !strncmp(at, TC_PROPOSE, strlen(TC_PROPOSE)) || wpe_tool_body_opens(at);
 }
 
-/** tc_end_line_at - Is the line at @at exactly the end mark, with at most blanks after it? */
-static int tc_end_line_at(const char *at)
+/**
+ * tc_end_line_at - Is the line at @at exactly the end mark, with at most blanks after it?
+ * @wrapped: the body was opened by a line that began with the model's call tag, so the same wrapper may close it
+ * on the end line ("@@END</tool_call>"): only then is the closing tag a part of the end.
+ */
+static int tc_end_line_at(const char *at, int wrapped)
 {
  size_t n = strlen(TC_END_MARK);
  if (strncmp(at, TC_END_MARK, n)) return 0;
  at += n;
+ if (wrapped && !strncmp(at, TC_CALL_CLOSE, strlen(TC_CALL_CLOSE))) at += strlen(TC_CALL_CLOSE);
  while (*at == ' ' || *at == '\t' || *at == '\r') at++;
  return !*at || *at == '\n';
 }
 
-const char *wpe_tool_body_end(const char *body)
+const char *wpe_tool_body_end_in(const char *body, int wrapped)
 {
  const char *nl;
- if (tc_end_line_at(body)) return body;
+ if (tc_end_line_at(body, wrapped)) return body;
  for (nl = strchr(body, '\n'); nl; nl = strchr(nl + 1, '\n'))
-  if (tc_end_line_at(nl + 1)) return nl;
+  if (tc_end_line_at(nl + 1, wrapped)) return nl;
  return NULL;
+}
+
+const char *wpe_tool_body_end(const char *body)
+{
+ return wpe_tool_body_end_in(body, 0);
 }
 
 /* The tags of the forms a model writes a call in, other than ours (a line opens with one, in any letter
@@ -185,7 +199,7 @@ static int tc_whole_call_before(const char *reply, const char *mark, enum wpe_re
  if (p >= mark || !wpe_tool_line_at(p)) return 0;
  next = tc_line_end(p);
  if (tc_reader_opens(who, p)) {
-  stop = wpe_tool_body_end(next);
+  stop = wpe_tool_body_end_in(next, tc_lead_len(p) > 0);
   if (!stop) return 0;
   next = tc_line_end(stop == next ? next : stop + 1);
  }
@@ -202,12 +216,12 @@ int wpe_reply_orphan_end(const char *reply, enum wpe_reader who)
   if (who == WPE_READER_PLAN && !strncmp(line, TC_PLAN_DONE, strlen(TC_PLAN_DONE))) return 0;
   if (tc_reader_opens(who, line)) {
    next = tc_line_end(line);
-   stop = wpe_tool_body_end(next);
+   stop = wpe_tool_body_end_in(next, tc_lead_len(line) > 0);
    if (!stop) return 0;                 /* a body that never ends holds the rest of the reply */
    line = tc_line_end(stop == next ? next : stop + 1);
    continue;
   }
-  if (tc_end_line_at(line))              /* harmless only as the needless last line of one complete call */
+  if (tc_end_line_at(line, 1))           /* harmless only as the needless last line of one complete call */
    return !(tc_rest_blank(tc_line_end(line)) && tc_whole_call_before(reply, line, who));
   line = tc_line_end(line);
  }
@@ -368,6 +382,7 @@ struct tc_lines {
  char   fence_mark;
  int    prev_blank;       /* an indented code block needs a blank line (or the start) before it */
  int    in_body;          /* between a write_file, apply_patch or plan line and its @@END */
+ int    wrapped;          /* that line began with the model's call tag: its end may carry the closing tag */
 };
 
 /** tc_lines_start - Begin reading the lines of a reply. */
@@ -377,6 +392,7 @@ static void tc_lines_start(struct tc_lines *s)
  s->fence_mark = 0;
  s->prev_blank = 1;
  s->in_body = 0;
+ s->wrapped = 0;
 }
 
 /**
@@ -415,11 +431,12 @@ static int tc_line_quoted(struct tc_lines *s, const char *line, const char **tex
 static int tc_body_line(struct tc_lines *s, const char *line)
 {
  if (s->in_body) {
-  if (tc_end_line_at(line)) s->in_body = 0;
+  if (tc_end_line_at(line, s->wrapped)) s->in_body = 0;
   return 1;
  }
  if (wpe_plan_body_opens(line)) {
   s->in_body = 1;
+  s->wrapped = tc_lead_len(line) > 0;
   return 1;
  }
  return 0;
@@ -572,8 +589,9 @@ static void tc_split(const char *s, size_t len, const char **tool,
 void wpe_tool_line_peek(const char *at, size_t len, const char **tool,
                         size_t *tool_len, const char **arg, size_t *arg_len)
 {
+ int wrapped = tc_lead_len(at) > 0;
  const char *s = tc_after_marker(at, &len);
- len = tc_text_len(s, len);
+ len = tc_text_len(s, len, wrapped);
  tc_split(s, len, tool, tool_len, arg, arg_len);
 }
 
@@ -603,11 +621,12 @@ enum wpe_tool_take wpe_tool_line_take(const char *at, WpeToolLine *tl)
  size_t len;
  memset(tl, 0, sizeof *tl);
  len = tc_line_len(at, &tl->end);
+ tl->wrapped = tc_lead_len(at) > 0;
  s = tc_after_marker(at, &len);
  len = tc_trimmed_len(s, len);
  tl->bytes = len + (size_t)(s - at);
  if (tl->bytes > WPE_TOOL_LINE_MAX) return WPE_TOOL_TAKE_TOO_LONG;
- len = tc_text_len(s, len);
+ len = tc_text_len(s, len, tl->wrapped);
  if (!tc_fill(s, len, tl)) return WPE_TOOL_TAKE_NO_MEMORY;
  return WPE_TOOL_TAKE_WHOLE;
 }

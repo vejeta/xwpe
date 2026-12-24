@@ -370,6 +370,21 @@ def test_a_call_tag_in_front_of_our_line_and_one_behind_it_reach_the_tool_withou
 
 
 # @scenario SC-ai-agent-161
+def test_a_call_the_wrapper_opens_and_closes_on_its_line_runs_without_either_tag(tmp_path, server):
+    """No command runs with a tag in it: the closing tag of a line the tag opened is cut, a read is for the file,
+    and the end line of a write may carry the closing tag."""
+    (tmp_path / "t.c").write_text(SEED)
+    srv = server(said("<tool_call>TOOL run_command touch ran.txt</tool_call>"),
+                 said("<tool_call>TOOL read_file t.c</tool_call>"),
+                 said("<tool_call>TOOL write_file doc.md\nhello\n@@END</tool_call>"), said("DONE ok"))
+    pane, trace = _go(tmp_path, srv)
+    assert (tmp_path / "ran.txt").exists() and not list(tmp_path.glob("*</tool_call>*")), sorted(tmp_path.iterdir())
+    assert "agent tool=read_file arg=t.c\n" in trace and "agent unreadable" not in trace, trace
+    assert (tmp_path / "doc.md").read_text() == "hello\n", (tmp_path / "doc.md").read_text()
+    assert "tool_calls=3 " in _end(trace), _end(trace)
+
+
+# @scenario SC-ai-agent-161
 @pytest.mark.parametrize("name", sorted(UNREAD))
 def test_the_replies_of_the_evaluation_never_end_a_run_as_done(tmp_path, server, name):
     srv = server(said(UNREAD[name]), said("DONE read it"))
