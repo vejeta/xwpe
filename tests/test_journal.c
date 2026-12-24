@@ -17,10 +17,12 @@
 #include <errno.h>
 #include <ftw.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -869,6 +871,60 @@ static void test_a_record_written_without_a_flush_is_whole_and_replaces_the_old_
 	free(text);
 }
 
+/** Is the record's text this one? */
+static int record_holds(const char *path, const char *want)
+{
+	char *text = NULL;
+	const char *why = "";
+	size_t len = 0;
+	int same = wpe_journal_read(path, &text, &len, &why) == 0 && len == strlen(want) && memcmp(text, want, len) == 0;
+
+	free(text);
+	return same;
+}
+
+/* @scenario SC-ai-open-run-U09 */
+static void test_lines_are_added_whole_or_not_at_all_and_only_to_the_users_own_record(void)
+{
+	char path[PATH_MAX], other[PATH_MAX], big[4096];
+	struct rlimit was, small;
+
+	snprintf(path, sizeof path, "%s/j-grows", base);
+	snprintf(other, sizeof other, "%s/j-grows-too", base);
+	chk("a record that is not there is not made", wpe_journal_add(path, "one\n", 4, 0), -1);
+	chk_true("and nothing is there", access(path, F_OK) != 0);
+	chk("the record", wpe_journal_write_whole(path, "head\n", 5), 0);
+	chk("a line", wpe_journal_add(path, "one\n", 4, 0), 0);
+	chk("two lines, on the disk at once", wpe_journal_add(path, "two\nthree\n", 10, 1), 0);
+	chk_true("they stand behind it", record_holds(path, "head\none\ntwo\nthree\n"));
+	chk("a text with no line break at its end is refused", wpe_journal_add(path, "cut", 3, 0), -1);
+	chk("nothing is refused too", wpe_journal_add(path, "", 0, 0), -1);
+
+	memset(big, 'x', sizeof big);
+	big[sizeof big - 1] = '\n';
+	signal(SIGXFSZ, SIG_IGN);                      /* a file that may not grow stands for a disk that is full */
+	getrlimit(RLIMIT_FSIZE, &was);
+	small = was;
+	small.rlim_cur = 1000;
+	setrlimit(RLIMIT_FSIZE, &small);
+	chk("a line that does not fit on the disk", wpe_journal_add(path, big, sizeof big, 0), -1);
+	setrlimit(RLIMIT_FSIZE, &was);
+	chk_true("leaves the record as it was", record_holds(path, "head\none\ntwo\nthree\n"));
+	chk("and the next line stands behind it", wpe_journal_add(path, "four\n", 5, 0), 0);
+	chk_true("whole", record_holds(path, "head\none\ntwo\nthree\nfour\n"));
+
+	chk("a second name for it", link(path, other), 0);
+	chk("a record with two names is not written into", wpe_journal_add(path, "x\n", 2, 0), -1);
+	unlink(other);
+	chk("a link to it", symlink(path, other), 0);
+	chk("nor one through a link", wpe_journal_add(other, "x\n", 2, 0), -1);
+	unlink(other);
+	chmod(path, 0622);
+	chk("nor one that others can write", wpe_journal_add(path, "x\n", 2, 0), -1);
+	chmod(path, 0600);
+	chk_true("none of them left anything", record_holds(path, "head\none\ntwo\nthree\nfour\n"));
+}
+
 int main(void)
 {
 	char tmpl[] = "/var/tmp/xwpe-jr-XXXXXX";
@@ -896,6 +952,7 @@ int main(void)
 	test_a_side_folder_is_never_read_as_a_record();
 	test_a_record_that_cannot_be_opened_is_kept_and_an_empty_one_goes();
 	test_a_record_written_without_a_flush_is_whole_and_replaces_the_old_one();
+	test_lines_are_added_whole_or_not_at_all_and_only_to_the_users_own_record();
 	nftw(base, rm_one, 16, FTW_DEPTH | FTW_PHYS);
 	if (fails)
 		printf("%d FAILED\n", fails);

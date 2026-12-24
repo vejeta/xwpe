@@ -5825,6 +5825,65 @@ static int write_record_whole(const char *path, const char *bytes, size_t len, W
  return(0);
 }
 
+/** write_record_may_grow - Is the open file a record of the user's own that only this name leads to?  Return: 0, or an errno. */
+static int write_record_may_grow(int fd, off_t *size)
+{
+ struct stat st;
+
+ if (fstat(fd, &st) != 0)
+  return(errno);
+ if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1 || (st.st_mode & (S_IWGRP | S_IWOTH)))
+  return(EPERM);
+ *size = st.st_size;
+ return(0);
+}
+
+/** write_record_add_bytes - Add the bytes with one write; what a short one left is taken away again.  Return: 0, or an errno. */
+static int write_record_add_bytes(int fd, const char *bytes, size_t len, off_t size)
+{
+ ssize_t put;
+ int err = 0;
+
+ do
+  put = write(fd, bytes, len);
+ while (put < 0 && errno == EINTR);
+ if (put == (ssize_t)len)
+  return(0);
+ err = put < 0 ? errno : ENOSPC;
+ if (put > 0 && ftruncate(fd, size) != 0)
+  return(errno);
+ return(err);
+}
+
+/**
+ * wpe_write_record_add - Add bytes behind a record that is there (we_write.h).
+ *
+ * What the user gets: what the editor learns while something of his is at work
+ * is on the disk at once, a line at a time, and an editor that is killed in
+ * between leaves every line it had written.
+ */
+int wpe_write_record_add(const char *path, const char *bytes, size_t len, int flush, WpeWriteOutcome *o)
+{
+ off_t size = 0;
+ int fd, err;
+
+ memset(o, 0, sizeof *o);
+ write_set_path(o, path);
+ fd = open(path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+ if (fd < 0)
+  return(write_own_failed(o, errno, 0));
+ err = write_record_may_grow(fd, &size);
+ if (err == 0)
+  err = write_record_add_bytes(fd, bytes, len, size);
+ if (err == 0 && flush && fsync(fd) != 0)
+  err = errno;
+ close(fd);
+ if (err != 0)
+  return(write_own_failed(o, err, 0));
+ o->status = WPE_WRITE_WRITTEN;
+ return(0);
+}
+
 /**
  * wpe_write_record_folder - Make the folder a record goes in, private to the user.
  * @path: the folder; its parent is a folder of the editor's own.

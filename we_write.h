@@ -562,6 +562,11 @@ WPE_WRITE_RESULT int wpe_write_record(const char *path, const char *bytes, size_
    and that is written at every start, where a flush is felt. */
 WPE_WRITE_RESULT int wpe_write_record_unflushed(const char *path, const char *bytes, size_t len,
                                                 WpeWriteOutcome *o);
+/* Add @bytes behind a record that is there: all of them, or none (a disk that is full leaves the record
+   as it was).  Never makes a record, and never writes into one that is a link, that has a second name or
+   that is not the user's own.  @flush: on the disk before this returns.  0, or -1. */
+WPE_WRITE_RESULT int wpe_write_record_add(const char *path, const char *bytes, size_t len, int flush,
+                                          WpeWriteOutcome *o);
 int  wpe_write_record_folder(const char *path);
 void wpe_write_record_remove(const char *path);
 int  wpe_write_record_is_leftover(const char *name);

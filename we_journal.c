@@ -55,6 +55,15 @@ int wpe_journal_write_unflushed(const char *path, const char *text, size_t len)
  return wpe_write_record_unflushed(path, text, len, &o);
 }
 
+/** wpe_journal_add - See we_journal.h. */
+int wpe_journal_add(const char *path, const char *text, size_t len, int flush)
+{
+ WpeWriteOutcome o;
+
+ if (len == 0 || text[len - 1] != '\n') return -1;
+ return wpe_write_record_add(path, text, len, flush, &o);
+}
+
 /** journal_why_not_read - The words for a record the read owner refused. */
 static const char *journal_why_not_read(const WpeReadOutcome *o)
 {

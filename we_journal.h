@@ -57,6 +57,10 @@ int  wpe_journal_write_whole(const char *path, const char *text, size_t len);
 /* The same without the flush to the disk, for a record written at every start whose loss only costs a
    leftover folder (the run folder's).  Whole against a kill; a power loss may lose it.  0 or -1. */
 int  wpe_journal_write_unflushed(const char *path, const char *text, size_t len);
+/* Add whole lines behind a record that is there, all of @text or nothing.  @flush: on the disk before
+   this returns (what is written next relies on it).  A power loss may cut the last one that was not
+   flushed, so a reader takes no line without its line break.  0 or -1. */
+int  wpe_journal_add(const char *path, const char *text, size_t len, int flush);
 /* Read a record whole: a regular file of the user's own that nobody else can write,
    not empty, not larger than WPE_JOURNAL_MAX.  0 with the malloc'd text, or -1 with @why. */
 int  wpe_journal_read(const char *path, char **text, size_t *len, const char **why);
