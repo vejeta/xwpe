@@ -30173,10 +30173,55 @@ static void host_end_by_the_box(FENSTER *f)
  host_end_session_notice();
 }
 
+/**
+ * host_session_opens - Take the checkpoint, then start the hosted engine.
+ * @f: the window the session is anchored to.
+ * Return: 1 when the session is live, 0 when it is not (the pane says why).
+ *
+ * What the user gets: whatever the engine writes is in the review, also what
+ * it or a hook of its own writes as soon as it runs, and r has the text that
+ * stood there before.  No process of the session exists until the checkpoint
+ * is whole; Esc in its box starts nothing.
+ */
+static int host_session_opens(FENSTER *f)
+{
+ char err[AI_START_WHY_MAX], stopped[AI_CK_SENTENCE_MAX], line[160];
+
+ err[0] = '\0';
+ ai_contain_notice_once(f);
+ ai_messages_start_run(f);        /* the session is the hosted engine's run */
+ wpe_ai_task_begins();
+ if (!host_checkpoint_lets_start(f, AI_CK_TAIL_HOST, stopped, sizeof stopped)) {
+  wpe_ai_trace("host start stopped");
+  if (stopped[0])
+   ai_pane(f, stopped, AI_ROLE_MACHINERY, 1);
+  return 0;
+ }
+ g_host = host_start_session(f, err, sizeof err);
+ if (!g_host) {
+  host_say_start_failed(f, err);
+  ai_review_owe();                /* a start that failed late may have written: the look says, and nothing is shown for nothing */
+  return 0;
+ }
+ g_host_win = f; g_host_cn = f->ed;
+ g_host_fd = wpe_host_fd(g_host);
+ ai_taint_new_host_session();
+ g_host_net_open = wpe_contain_net_open(wpe_host_profile_now());
+ if (e_fd_watch(g_host_fd, POLLIN, host_fd_cb, NULL, "the agent") < 0) {
+  e_ai_host_end(HOST_UNWATCHED_LINE);
+  return 0;
+ }
+ WPE_FMT_SHOWN(line, "[agent] engine: %.80s - session started (Esc at the prompt ends it)", host_engine_name());
+ ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ ai_contain_link_once(f);         /* the start's view is made: what it left out of the PATH links */
+ host_note_web_unenforceable(f);
+ wpe_ai_trace("host start policy=%s adapter=%d", wpe_ai_policy_name(e_ai_policy), e_ai_host_adapter);
+ return 1;
+}
+
 int e_ai_host(FENSTER *f)
 {
  static char task[AI_PROMPT_BUF];
- char err[AI_START_WHY_MAX], stopped[AI_CK_SENTENCE_MAX];
 
  if (!wpe_ai_enabled()) {
   ai_pane(f, AI_OFF_LINE, AI_ROLE_MACHINERY, 1);
@@ -30204,35 +30249,8 @@ int e_ai_host(FENSTER *f)
  if (!host_checkpoint_is_its_own() && ai_first_the_review(f, NULL, task))        /* after the box: he asked for it, and he gets it */
   return 0;
  if (!g_host) {
-  err[0] = '\0';
-  ai_contain_notice_once(f);
-  g_host = host_start_session(f, err, sizeof err);
-  if (!g_host) {
-   host_say_start_failed(f, err);
+  if (!host_session_opens(f))
    return 0;
-  }
-  g_host_win = f; g_host_cn = f->ed;
-  g_host_fd = wpe_host_fd(g_host);
-  ai_messages_start_run(f);        /* the session is the hosted engine's run */
-  ai_taint_new_host_session();
-  g_host_net_open = wpe_contain_net_open(wpe_host_profile_now());
-  wpe_ai_task_begins();
-  if (!host_checkpoint_lets_start(f, AI_CK_TAIL_HOST, stopped, sizeof stopped)) {   /* before the engine's descriptor is watched: the checkpoint waits on the loop, and nothing of the engine may run under that wait */
-   wpe_ai_trace("host start stopped");
-   e_ai_host_end(stopped[0] ? stopped : NULL);
-   return 0;
-  }
-  if (e_fd_watch(g_host_fd, POLLIN, host_fd_cb, NULL, "the agent") < 0) {
-   e_ai_host_end(HOST_UNWATCHED_LINE);
-   return 0;
-  }
-  { char l[160];
-    snprintf(l, sizeof l, "[agent] engine: %.80s - session started (Esc at the prompt ends it)",
-             host_engine_name());
-    ai_pane(f, l, AI_ROLE_MACHINERY, 1); }
-  ai_contain_link_once(f);         /* the start's view is made: what it left out of the PATH links */
-  host_note_web_unenforceable(f);
-  wpe_ai_trace("host start policy=%s adapter=%d", wpe_ai_policy_name(e_ai_policy), e_ai_host_adapter);
  } else if (!host_next_turn_covered(f))
   return 0;
  host_echo_task(f, task);

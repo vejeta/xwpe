@@ -405,6 +405,10 @@ Bugs fixed in 1.6.x:
   for good; now Alt-A O and r bring them back, new files too, until your next
   task.  A file you wrote since is left alone, and one too large to keep is named
   before you answer.
+* What a hosted engine, or a hook of its own, wrote as soon as it started was
+  taken for yours: a new file was not named in the review, and r could not bring
+  back your text of a changed one.  The checkpoint is now taken before the engine
+  runs.
 * Esc leaves every review of the assistant's changes for later.  It kept all of
   them when you had opened the review yourself, and r was gone.  Now only a keeps
   and only r reverts; Esc under f leaves the files not yet asked about, and your

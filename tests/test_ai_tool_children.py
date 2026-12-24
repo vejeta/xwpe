@@ -499,6 +499,8 @@ def test_ending_a_hosted_session_ends_an_engine_deaf_to_sigterm(tmp_path):
             if started:
                 pid, pgid = _host_engine(s.proc.pid)
             answered = wait_screen(s, "turn complete", 8)
+            looked = wait_trace(s, trace, "changeset looked n=", 20)
+            files = re.findall(r"changeset looked n=(\d+)", _trace(trace))
             s.key(ALT.AI); s.key("g", delay=0.8)
             s.key("\r", delay=0.8)                     # an empty task ends the session
             # The review came by itself: the user opens it, then keeps everything.
@@ -513,6 +515,7 @@ def test_ending_a_hosted_session_ends_an_engine_deaf_to_sigterm(tmp_path):
     assert started, "the hosted engine never started"
     assert pid is not None, "no descendant of the editor ran the hosted stand-in"
     assert answered, "the engine's turn never completed:\n" + txt
+    assert looked and int(files[0]) >= 2, "the two files it wrote at its start are not in the review:\n" + txt
     assert ended, "the pane never said the session ended:\n" + txt
     assert gone, "an engine deaf to SIGTERM (pid %d) outlived its session" % pid
 
