@@ -313,9 +313,11 @@ static void test_what_this_machine_cannot_tell_stays(void)
 static void test_another_boot_of_this_machine_is_gone_whatever_the_namespace_says(void)
 {
 	WpeCkfSummary s;
+	char boot[WPE_JOURNAL_BOOT_MAX];
 
-	if (!machine_has_id()) {
-		printf("SKIP: this system has no machine id: it asks about another editor's folder, as the row of a machine with no id says\n");
+	wpe_procid_boot(boot, sizeof boot);
+	if (!machine_has_id() || boot[0] == '\0') {
+		printf("SKIP: this system gives no machine id or no boot id: another boot cannot be told from this one here\n");
 		return;
 	}
 	folder("60-60");
