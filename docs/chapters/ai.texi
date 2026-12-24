@@ -1095,9 +1095,7 @@ machines will take each other's folders for their own.
 
 When the editor cannot tell which folder is the workspace (none, or a path
 too long for the system), nothing counts as inside it: each write is asked
-about, and the guards of the editor's own folders stay on.  With @file{/} as the
-workspace every file is inside it, and a write to a git hook, a git config or
-the editor's own files is asked about there too.
+about, and the guards of the editor's own folders stay on.
 
 When you stop the review's reading of the changes with @key{Esc}, the review
 and its notes say @samp{you stopped it}, never that git did not answer.  What
@@ -1633,8 +1631,7 @@ which asks you each time.  A commit that git work makes is made as you: the
 sandbox's home is empty, so the editor hands that command the name and address
 your own git uses in the project (@env{GIT_AUTHOR_NAME}, @env{GIT_AUTHOR_EMAIL},
 @env{GIT_COMMITTER_NAME}, @env{GIT_COMMITTER_EMAIL}), read from git itself with
-your config files and includes counted, and with @code{author.*} and
-@code{committer.*} before @code{user.*}, as git does.  Export one of them, not empty, to
+your config files and includes counted.  Export one of them, not empty, to
 choose another: yours wins for that name.  Nothing else gets them (not a plain
 command, a hook or an engine) and the editor writes them in no trace or report.
 The first git work in a project, and the first after a config file changed, asks
@@ -2188,35 +2185,7 @@ among them, and with bubblewrap the editor's own program too (without it that
 program is read-only, above); that is true of every file a command may write,
 and is no part of the sandbox's promise.
 
-@cindex AI, home folder
-@strong{Working in your home folder.}  Your home is not a project: the shell,
-the login and the desktop run files of it by themselves.  When the workspace is
-your home (or a folder such as @file{~/.config} or @file{~/bin}), a command is
-asked about at @code{auto} too, and the header shows @code{edits}, the dial that
-holds.  Whatever you answer, a command cannot write or make anything whose name
-begins with a dot at the top of your home, nor @file{~/bin},
-@file{~/Desktop} and @file{~/snap}, nor what your start files and settings lead
-to: the target of a link, a file they run or read, a folder of your @env{PATH}
-and variables like it, with the rest of that installation
-(@file{~/miniconda3}, a venv).  It cannot make a new entry at the top either
-(@command{mkdir ~/new}, @command{git clone} there); the assistant's own edit
-can.  Other folders and files are writable as in any project.  When such a file
-has a second name (a hard link), or your home has more than 1024 entries at its
-top, a command can write nothing there, and the pane says why.  An edit of one
-of those files is put to you at every dial.  Claude Code (@kbd{Alt-A g}) keeps
-its login at the top of your home, so its commands cannot be held there: each
-is asked about, at every dial, and the question says so.  The editor reads your
-start files and the small files below @file{~/.config} and @file{~/.ssh} to find
-what they name.  It cannot follow a name that a script puts together
-(@code{D=~/dots; . $D/x.sh}) or a line of your crontab: keep those in a dot
-folder, or look at them in the review.
-
-A project that holds a file one of your start files is a link to
-(@file{~/dotfiles} with your @file{~/.bashrc}) is a project like any other, but
-at @code{auto} a command is asked about there, with that file's name; a yes may
-write it.
-
-@strong{Engines and your home folder.}  An engine (the @command{claude}
+@strong{Starting in your home folder.}  An engine (the @command{claude}
 backend, a hosted engine) never runs a program from a @env{PATH} folder inside
 the workspace.  When the workspace is your home folder, @file{~/.local/bin} is
 inside it and is dropped; the pane then names the folder.  Name it in
@@ -2891,7 +2860,7 @@ give the server.
 
 On this model the agent reads and searches the folder, writes and edits files,
 runs @command{make} and other commands, and follows a plan step by step.  A
-smaller model, one quantised hard or one run with a short window will do less
+smaller model, one quantised hard or one run with a short window may do less
 well, and a task that needs a long chain of different tools or a very large
 file was not measured.  The agent asks again when a reply holds no readable
 call and stops after three such replies in a row.
