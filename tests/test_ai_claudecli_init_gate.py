@@ -13,6 +13,7 @@ one after it (so a row can tell that an engine ended at its record never went on
 import json
 import os
 
+import procinfo
 import pytest
 from build_config import requires
 from wpe_driver import WpeSession, ALT, wait_until, wait_screen
@@ -85,10 +86,10 @@ class Engine:
 
     def still_there(self):
         try:
-            os.kill(int(self.pid.read_text()), 0)
+            pid = int(self.pid.read_text())
         except (OSError, ValueError):
             return False
-        return True
+        return pid in procinfo.process_table()
 
 
 def _trace(tmp_path):

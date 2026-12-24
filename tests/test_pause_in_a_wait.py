@@ -10,6 +10,7 @@ import os
 
 import pytest
 
+import gui_owner
 from host_tools import require
 from wpe_driver import WpeSession, wait_trace, wait_until
 
@@ -19,6 +20,7 @@ CTRL_G = "\x07"
 PAUSE_START_S = 90         # a build, an adapter and the program's first words
 PAUSE_STOP_S = 15          # the stop after Pause
 RUN_TO_THE_WAIT_S = 4.0    # the program reaches the call it waits in by then
+PLAIN_PYTHON_S = 30        # a script of a few lines, run by python3 alone
 
 GO_SLEEP = (
     "package main\n\nimport (\n\t\"fmt\"\n\t\"time\"\n)\n\n"
@@ -367,14 +369,12 @@ PLAIN_FIRST_LINE = (
 def _plain_python_says(tmp_path, script):
     """The status of the script under plain python3, and the first line of the exception it dies
     of ('' when it exits by sys.exit)."""
-    import subprocess
-    import sys as _sys
     path = tmp_path / "plain.py"
     path.write_text(script)
-    status = subprocess.run([_sys.executable if False else "python3", str(path)],
-                            capture_output=True, cwd=str(tmp_path), check=False).returncode
-    first = subprocess.run(["python3", "-c", PLAIN_FIRST_LINE, str(path)], capture_output=True,
-                           text=True, cwd=str(tmp_path), check=False).stdout.strip()
+    status = gui_owner.run_tool(["python3", str(path)], PLAIN_PYTHON_S, cwd=str(tmp_path)).returncode
+    told = gui_owner.run_tool(["python3", "-c", PLAIN_FIRST_LINE, str(path)], PLAIN_PYTHON_S,
+                              cwd=str(tmp_path))
+    first = told.stdout.decode("utf-8", "replace").strip()
     (tmp_path / "his-print-ran").unlink(missing_ok=True)
     return status, first
 
