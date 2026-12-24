@@ -18,7 +18,7 @@ import pytest
 
 import gui_owner
 from build_config import requires
-from wpe_driver import WpeSession, ALT, home_beside, wait_screen, wait_trace, wait_until
+from wpe_driver import WpeSession, ALT, home_beside, open_the_waiting_question, wait_screen, wait_trace, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -81,6 +81,16 @@ def _let_go_the_stubborn_command(s, tmp_path):
         _text(trace)[-600:]
     s.key(ESC, delay=0.2)
     assert wait_trace(s, trace, CANCELLED_AGENT, 60), _text(trace)[-600:]
+    _keep_the_stopped_tasks_review(s, trace)
+
+
+def _keep_the_stopped_tasks_review(s, trace):
+    """The stopped task wrote a file (it said it was there), so its review is owed and the next request waits
+    for it: the row opens it (Alt-A O, as a key was pressed since the request) and keeps the change."""
+    open_the_waiting_question(s)
+    assert wait_trace(s, trace, "changeset review settled", 60), _text(trace)[-600:]
+    s.key("a", delay=0.8)
+    assert wait_trace(s, trace, "changeset keep all", 60), _text(trace)[-600:]
 
 
 def _ask_the_chat(s):
