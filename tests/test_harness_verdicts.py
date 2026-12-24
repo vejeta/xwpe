@@ -347,6 +347,92 @@ def test_a_c_unit_id_no_tag_of_its_file_carries_is_named(tmp_path):
     assert len(problems) == 1 and "SC-x-99" in problems[0], problems
 
 
+def planted_tests(tmp_path, **files):
+    """A root with a tests/ folder holding @files (name -> text) and an
+    empty Makefile.am."""
+    (tmp_path / "tests" / "x11").mkdir(parents=True)
+    (tmp_path / "tests" / "wayland").mkdir()
+    (tmp_path / "Makefile.am").write_text("")
+    for name, text in files.items():
+        (tmp_path / "tests" / name).write_text(text)
+    return str(tmp_path)
+
+
+def missing_of(root, **fields):
+    """The problems of one row of @fields."""
+    return harness.missing_test_problems(
+        {"cap": {"scenarios": [scenario(**fields)]}}, root=root)
+
+
+def test_a_row_whose_script_is_not_there_is_named(tmp_path):
+    """A c-unit row that names a shell checker nobody wrote is never
+    collected, so only this check can say the file is missing."""
+    root = planted_tests(tmp_path, **{"check-here.sh": "#!/bin/sh\n"})
+    gone = missing_of(root, id="SC-x-02", layer="c-unit", test="tests/check-gone.sh")
+    assert len(gone) == 1 and "SC-x-02" in gone[0] and "check-gone.sh" in gone[0], gone
+    assert missing_of(root, layer="c-unit", test="tests/check-here.sh") == []
+
+
+def test_a_row_whose_test_file_is_not_there_is_named_in_every_python_layer(tmp_path):
+    root = planted_tests(tmp_path)
+    for layer in ("ncurses", "x11", "wayland", "asan", "config-file", "console", "live"):
+        gone = missing_of(root, layer=layer, test="tests/test_gone.py::test_a")
+        assert len(gone) == 1 and "test_gone.py" in gone[0], (layer, gone)
+
+
+def test_a_row_whose_test_function_is_not_in_its_file_is_named(tmp_path):
+    root = planted_tests(tmp_path, **{"test_a.py": "def test_here():\n    pass\n"})
+    gone = missing_of(root, test="tests/test_a.py::test_gone")
+    assert len(gone) == 1 and "test_gone" in gone[0], gone
+    assert missing_of(root, test="tests/test_a.py::test_here") == []
+
+
+def test_a_parametrized_row_and_a_method_are_read_by_their_function(tmp_path):
+    root = planted_tests(tmp_path, **{
+        "test_a.py": "class TestA:\n    def test_here(self):\n        pass\n"})
+    assert missing_of(root, test="tests/test_a.py::TestA::test_here[a::b]") == []
+    gone = missing_of(root, test="tests/test_a.py::TestA::test_gone[a::b]")
+    assert len(gone) == 1, gone
+
+
+def test_a_row_of_a_wayland_twin_reads_the_function_of_the_module_it_runs(tmp_path):
+    """The twin defines nothing itself: it runs the body of the X11 module, so
+    the function is in that file."""
+    root = planted_tests(tmp_path, **{
+        "x11/test_b.py": "def test_here():\n    pass\n",
+        "wayland/test_b.py": "run_x11_module(__name__, \"test_b\")\n"})
+    assert missing_of(root, layer="wayland", test="tests/wayland/test_b.py::test_here") == []
+    gone = missing_of(root, layer="wayland", test="tests/wayland/test_b.py::test_gone")
+    assert len(gone) == 1 and "test_gone" in gone[0], gone
+
+
+def test_a_smoke_label_of_the_macos_layers_is_not_read_as_a_function(tmp_path):
+    root = planted_tests(tmp_path, **{"smoke.py": "def main():\n    pass\n"})
+    assert missing_of(root, layer="macos", test="tests/smoke.py::binary-exists") == []
+    gone = missing_of(root, layer="macos", test="tests/gone.py::binary-exists")
+    assert len(gone) == 1, gone
+
+
+def test_a_c_unit_program_without_its_source_is_named(tmp_path):
+    root = planted_tests(tmp_path, **{"test_there.c": "int main(void) { return 0; }\n"})
+    assert missing_of(root, layer="c-unit", test="test_there") == []
+    gone = missing_of(root, layer="c-unit", test="test_gone")
+    assert len(gone) == 1 and "test_gone" in gone[0], gone
+
+
+def test_the_prose_of_a_doc_row_is_not_read_as_a_path(tmp_path):
+    root = planted_tests(tmp_path)
+    assert missing_of(root, layer="doc", test="read by a person: the pane names y/n") == []
+    gone = missing_of(root, layer="doc", test="tests/docs/gone.md names all nine letters")
+    assert len(gone) == 1, gone
+
+
+def test_the_manifests_of_the_tree_name_no_missing_file_or_function():
+    manifests = {name: harness.load_manifest(name) for name in sorted(os.listdir(harness.HERE))
+                 if os.path.exists(harness.manifest_path(name))}
+    assert harness.missing_test_problems(manifests) == []
+
+
 def test_a_parametrized_node_is_covered_by_the_row_that_names_its_test():
     assert harness.row_covers("tests/t.py::t", "tests/t.py::t[a-b]")
     assert harness.row_covers("tests/t.py", "tests/t.py::t")

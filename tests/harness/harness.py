@@ -53,6 +53,9 @@ Sub-commands (all stdlib, no third-party imports, so CI can run it bare):
                                      balanced by the record of timings (a
                                      job that runs a layer in shares)
     check                            drift guard: every manifest id resolves,
+                                     the file, the function or the C source
+                                     each row names is there (a script no
+                                     collection reads included),
                                      every tests/**/test_ai_*.py is mapped or
                                      listed in tests/harness/UNMAPPED.txt,
                                      every scenario tag a row file carries is
@@ -128,6 +131,7 @@ reported as a problem, which reads like total drift and is only a missing
 import.
 """
 import ast
+import functools
 import json
 import os
 import re
@@ -1050,6 +1054,93 @@ def scenario_id_problems(manifests, allowed=None):
     return shared_id_problems(manifests) + split_text_problems(manifests, allowed)
 
 
+# The kinds of file a row's test id may name by path.  A prose ``test`` of a
+# doc row starts with its own words, and only a first word of one of these
+# kinds is read as a path.
+TEST_PATH_KINDS = (".py", ".sh", ".c", ".md", ".json")
+
+
+# The layers whose ``test`` is a label the standalone smoke prints, not a
+# function: only the file of it is there to find.
+SMOKE_LAYERS = ("macos", "macos-gui")
+# A Wayland module that runs the body of an X11 module: the functions it
+# collects are that module's.
+TWIN_CALL = re.compile(r"run_x11_module\(\s*__name__\s*,\s*[\"']([A-Za-z0-9_]+)[\"']\s*\)")
+
+
+@functools.lru_cache(maxsize=None)
+def python_function_names(path):
+    """The names of every function a Python file defines, read as text with
+    ast and never imported; those of the X11 module a Wayland twin runs are
+    added.  None when the file cannot be read or parsed."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        tree = ast.parse(text, filename=path)
+    except (OSError, SyntaxError):
+        return None
+    names = {node.name for node in ast.walk(tree)
+             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    for twin in TWIN_CALL.findall(text):
+        body = python_function_names(os.path.join(os.path.dirname(path), "..", "x11", twin + ".py"))
+        names |= body or set()
+    return names
+
+
+def node_function_name(test_id):
+    """``tests/x.py::Class::fn[a::b]`` -> ``fn``: the function of a node id,
+    without its class and without its parameters."""
+    node = test_id.split("[", 1)[0]
+    return node.split("::")[-1] if "::" in node else ""
+
+
+def row_test_problem(root, layer, test_id):
+    """What is missing for one row's @test_id, or "" when its file, its
+    function or its program is there.
+
+    A path names a file that must exist.  A ``file.py::fn`` must also define
+    ``fn``.  A bare c-unit name must have its C source.  Prose of a doc row
+    is not read."""
+    first = test_id.split(None, 1)[0]
+    if layer == "doc" and not first.endswith(TEST_PATH_KINDS):
+        return ""
+    if "/" in first and first.endswith(TEST_PATH_KINDS) or "::" in test_id:
+        path = test_file(first)
+        if not os.path.isfile(os.path.join(root, path)):
+            return "names %s, which is not there" % path
+        function = node_function_name(first)
+        if function and path.endswith(".py") and layer not in SMOKE_LAYERS:
+            names = python_function_names(os.path.join(root, path))
+            if names is None:
+                return "names %s, which cannot be read" % path
+            if function not in names:
+                return "names %s, which has no function %s" % (path, function)
+        return ""
+    if layer == "c-unit" and "/" not in test_id and " " not in test_id:
+        source = c_unit_test_source(test_id, root)
+        if not os.path.isfile(os.path.join(root, source)):
+            return "names the program %s, whose source %s is not there" % (test_id, source)
+    return ""
+
+
+def missing_test_problems(manifests, root=TOP):
+    """The rows whose test file, test function or C source does not exist.
+
+    The collection reads a Python row only in the layers it runs, and a
+    script or a C program is never collected at all, so a manifest could
+    name a file that was never written and still read as covered."""
+    problems = []
+    for capability, manifest in sorted(manifests.items()):
+        for scenario in manifest["scenarios"]:
+            test_id = scenario.get("test")
+            if not test_id:
+                continue
+            what = row_test_problem(root, scenario["layer"], test_id)
+            if what:
+                problems.append("%s: %s -> %s %s" % (capability, scenario["id"], test_id, what))
+    return problems
+
+
 def known_problems(manifests):
     """The rows whose ``known`` text is not one a skip may carry.
 
@@ -1212,6 +1303,7 @@ def cmd_check():
     problems.extend(needs_drift(manifests, node_needs, base_tools()))
     problems.extend(needs_stale(manifests, node_needs))
     problems.extend(known_problems(manifests))
+    problems.extend(missing_test_problems(manifests))
     problems.extend(layer_without_runner_problems(manifests))
     problems.extend(c_unit_scenario_tag_problems(manifests))
     problems.extend(unclaimed_tag_problems(manifests))
