@@ -142,6 +142,9 @@ tests/test_dap_adapter_end.py WF=1
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1
 tests/test_debugger_ends.py WS=2
+# The program that is resumed from a stop and goes on while a letter is typed:
+# its own pause between two rounds keeps it running, the row waits for nothing.
+tests/test_debugger_integration.py WF=1
 tests/test_debugger_watchdog.py WE=2
 tests/test_file_manager_copy.py WS=22
 tests/test_file_manager_folder.py WS=20
