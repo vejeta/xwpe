@@ -16,27 +16,30 @@ from wpe_driver import wait_until
 from build_config import requires
 from test_ai_changeset import _trace_text
 from test_ai_contain_round13 import _hooks, _head
-from test_ai_contain_d185_commit import RUN_EDIT, _session
-from test_ai_contain_d185_hooks import ESC, _wait_box
+from test_ai_contain_d185_commit import _env, _screen
+from test_ai_contain_d185_hooks import ESC
+from wpe_driver import ALT, WpeSession
+from test_ai_changeset import ORIG
 
 pytestmark = [
     requires("enable-ai"),
     needs("git", "fact:namespaces"),
 ]
 
-# A hook that ignores the polite end signals.  It runs until it is killed, so no program of the row names a time.
-STUBBORN = "#!/bin/sh\nulimit -t 60\ntrap '' TERM HUP INT\nwhile :; do :; done\n"
-# With no sandbox the hook's orphans stay in the command's group, and the editor's wait for them sets no timer
+# The assistant's command: it writes the file, leaves a busy loop that ignores the polite end signals in its
+# group (the loop runs until it is killed, so no program of the row names a time; the cpu limit ends it if the
+# row does not), says it is there and waits.
+STUBBORN = "printf 'int x;\\n' > t.c; ulimit -t 60; trap '' TERM HUP INT; (while :; do :; done) & echo r > ready; wait"
+# With no sandbox the command's orphans stay in its group, and the editor's wait for them sets no timer
 # for its bound (the test seam): it ends only when the group is empty.  The test process is the subreaper, so the
 # ended orphans stay in the group, as zombies, until the row reaps them.
 NO_SANDBOX = {"XWPE_AI_CONTAIN_FORCE": "none", "XWPE_TEST_FAULT": "lease-no-bound:1"}
-HOOKS_BOX_CLOSED = gui_owner.box_closed_line(gui_owner.HOOKS_BOX)
-STOPPED = "changeset hooks stopped"
+STOPPED = "agent tool cancelled"
 # The family whose box the waiting start speaks in: the review's round (the wait is a level inside it).
-BOX_OPEN = gui_owner.box_open_line(gui_owner.ROUND_BOX)
-BOX_CLOSED = gui_owner.box_closed_line(gui_owner.ROUND_BOX)
+BOX_OPEN = gui_owner.box_open_line(gui_owner.LEASE_BOX)
+BOX_CLOSED = gui_owner.box_closed_line(gui_owner.LEASE_BOX)
 WAITED = "contain start waited for a command let go"
-RELEASE = "keys release round-wait"
+RELEASE = "keys release lease-wait"
 
 
 def _ui(tmp_path):
@@ -55,13 +58,16 @@ def _after_the_stop(trace):
     return text.split(STOPPED, 1)[1] if STOPPED in text else ""
 
 
-def _stop_the_hooks(s, trace):
-    """c, the Enter of the message, the hooks' box, then Esc: the hook is let go and its orphans stay."""
-    s.key("c", delay=1.2)
-    s.key("\r", delay=0.2)
-    _wait_box(s, trace)
+def _stop_the_command(s, ws, trace):
+    """Ask for the run, wait until its command says it is there, then Esc: the command is let go and its orphans stay."""
+    s.key(ALT.AI)
+    s.key("g")
+    s.key("run it")
+    s.key("\r", delay=0.5)
+    assert wait_until(s, lambda: (ws / "ready").exists(), 60, what="the command to say it is there"), \
+        _trace_text(trace)[-600:]
     s.key(ESC, delay=0.1)
-    assert wait_until(s, lambda: HOOKS_BOX_CLOSED in _trace_text(trace), 60, what="the hooks' box closed"), \
+    assert wait_until(s, lambda: STOPPED in _trace_text(trace), 60, what="the task stopped"), \
         _trace_text(trace)[-600:]
 
 
@@ -79,24 +85,20 @@ def test_esc_during_the_wait_for_the_stopped_command_ends_the_start_as_stopped(t
     """The box of the wait opens after its second; Esc closes it and the start is answered as stopped, not as
     a command that could not run; the keys typed before the box are kept and given back."""
     ws = tmp_path / "ws"
-    _hooks(ws, {"pre-commit": STUBBORN})
-    before = _head(ws, tmp_path)
-
-    def steps(s, trace):
-        _stop_the_hooks(s, trace)
+    _hooks(ws, {})
+    env, trace_path = _env(tmp_path, STUBBORN, dict(NO_SANDBOX, XWPE_UI_TRACE=_ui(tmp_path)))
+    with WpeSession(str(ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
+        _stop_the_command(s, ws, trace_path)
         s.burst("ab", delay=0.1)                      # typed before the box of the wait is up
-        assert wait_until(s, lambda: BOX_OPEN in _after_the_stop(trace), 60, what="the waiting box"), \
-            _trace_text(trace)[-600:]
+        assert wait_until(s, lambda: BOX_OPEN in _after_the_stop(trace_path), 60, what="the waiting box"), \
+            _trace_text(trace_path)[-600:]
         s._drain(0.3)
         s.key(ESC, delay=0.1)
-        assert wait_until(s, lambda: BOX_CLOSED in _after_the_stop(trace), 60, what="the box closed"), \
-            _trace_text(trace)[-600:]
+        assert wait_until(s, lambda: BOX_CLOSED in _after_the_stop(trace_path), 60, what="the box closed"), \
+            _trace_text(trace_path)[-600:]
         _reap_orphans()
-
-    shown, trace = _session(tmp_path, ws, RUN_EDIT, steps, more=dict(NO_SANDBOX, XWPE_UI_TRACE=_ui(tmp_path)))
+    trace = _trace_text(trace_path)
     after = _after_the_stop_text(trace)
-    assert STOPPED in trace, trace[-600:]
-    assert _head(ws, tmp_path) == before
     assert any("back=2" in l for l in _ui_lines(tmp_path, RELEASE)), _ui_lines(tmp_path, "keys")
     unanswered = [l for l in after.splitlines() if "reply=unanswered" in l]
     assert unanswered and "status=143" in unanswered[0], unanswered      # stopped, not "could not run command"
