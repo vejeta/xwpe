@@ -3760,6 +3760,11 @@ def _run_to_the_program_end(w):
         "Messages should say the program exited with code 3:\n%s" % _screen(w)
 
 
+def _end_told_once_in_messages(w):
+    """Is the program's end once in the windows?  The status row says it too, until the next key."""
+    return "\n".join(w.display(drain=0)[:-1]).count("Program exited") == 1
+
+
 # @scenario SC-debug-05
 @pytest.mark.parametrize("mode", ["leave", "stay"])
 def test_a_normal_end_under_a_stdio_adapter_says_nothing_of_disconnect(
@@ -3769,8 +3774,7 @@ def test_a_normal_end_under_a_stdio_adapter_says_nothing_of_disconnect(
     line says the adapter did not answer `disconnect`."""
     with _fake_gdb_session(tmp_path, mode) as w:
         _run_to_the_program_end(w)
-        assert _wait_for(w, lambda: _screen(w).count("Program exited") == 1,
-                         STEP_TIMEOUT_S), \
+        assert _wait_for(w, lambda: _end_told_once_in_messages(w), STEP_TIMEOUT_S), \
             "the end is told once:\n%s" % _screen(w)
         assert not _wait_for(w, lambda: END_NOT_ANSWERED in _screen(w),
                              DAP_QUIET_S + 3), \
@@ -3832,8 +3836,7 @@ def test_an_adapter_that_hangs_after_the_program_end_is_told_within_the_bound(
                          START_TIMEOUT_S), \
             "the end should be told though the adapter never answers:\n%s" \
             % _screen(w)
-        assert _wait_for(w, lambda: _screen(w).count("Program exited") == 1,
-                         STEP_TIMEOUT_S), \
+        assert _wait_for(w, lambda: _end_told_once_in_messages(w), STEP_TIMEOUT_S), \
             "the end is told once:\n%s" % _screen(w)
         w.save()
         assert "Q" in w.text(), "the key typed during the wait was lost"
