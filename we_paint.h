@@ -263,6 +263,7 @@ int  wpe_paint_window_getch(void);
 int  wpe_paint_letter_getch(void);
 int  wpe_paint_ask_settle(WpeAsk *ask);
 void wpe_paint_ask_again(WpeAsk *ask);
+void wpe_paint_ask_drop_piece(WpeAsk *ask);
 int  wpe_paint_ask_key(WpeAsk *ask);
 int  wpe_paint_box_key(WpeAsk *ask);
 int  wpe_paint_ask_dropped(const WpeAsk *ask);

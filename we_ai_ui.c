@@ -14235,7 +14235,7 @@ void wpe_ai_question_settled(const WpeAsk *ask)
 static void ai_question_drops_piece(WpeAsk *ask, int c)
 {
  wpe_ai_trace("question dropped text that came in one piece");
- wpe_paint_ask_again(ask);
+ wpe_paint_ask_drop_piece(ask);
  ai_question_say_repeat(c);
 }
 

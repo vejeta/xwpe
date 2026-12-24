@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* In a review file by file, two letters that came together at one file were not
+  dropped whole: the question about the next file then named Alt-A O and took
+  no y or n until you pressed it.
 * On a screen of 8 rows, an arrow in a question that is longer than its box
   could show the buttons and no words.  A step passes over the blank row now.
 * A new screen size between Ctrl-K and its letter, while a question was up,

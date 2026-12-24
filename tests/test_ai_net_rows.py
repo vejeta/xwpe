@@ -197,6 +197,33 @@ def test_y_at_a_text_not_seen_to_its_end(tmp_path):
 RUNS = "TOOL write_file one.txt\nrun\n@@END@@@@TURN@@TOOL write_file two.txt\nrun\n@@END@@@@TURN@@DONE ok"
 
 
+# @scenario SC-ai-net-10
+def test_a_piece_typed_at_one_file_is_not_waiting_at_the_next(tmp_path):
+    """f, then "zz" in one piece at the first file, and n.  The second file's question is awake with its own
+    second and says its keys, an n reverts it, and no letter of the piece is in the file he edits."""
+    ws = Ws(tmp_path, builtin=RUNS, **PRODUCT)
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        in_his_file(s)
+        before = shown(s)
+        ws.open_it()
+        s.key("f", delay=0.3)
+        s._drain(SECOND_S)
+        s.key("zz", delay=0.5)
+        assert "keep one.txt ?" in shown(s), shown(s)
+        s._drain(SECOND_S)
+        s.key("n", delay=0.8)
+        assert "keep two.txt ?" in shown(s), shown(s)
+        assert "Alt-A O" not in shown(s).splitlines()[-1], "the second question sleeps:\n" + shown(s)
+        s._drain(SECOND_S)
+        s.key("n", delay=0.5)
+        assert wait_until(s, lambda: "file-by-file" in ws.trace(), 30, what="the end of the review"), shown(s)
+        assert [(ws.dir / n).exists() for n in ("one.txt", "two.txt")] == [False, False]
+        in_his_file(s)
+        assert "z" not in "".join(r for r in shown(s).splitlines()[1:6] if r not in before), shown(s)
+
+
 # @scenario SC-ai-net-07
 @pytest.mark.parametrize("key,gone", [("n", True), ("y", False)])
 def test_every_file_of_a_review_has_its_own_second(tmp_path, key, gone):

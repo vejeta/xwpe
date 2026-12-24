@@ -2593,8 +2593,8 @@ int wpe_paint_box_key(WpeAsk *ask)
  *
  * What the user gets: "yes" and a line end that come in one piece are text and
  * no answer, also from a terminal that does not mark a paste.  A finger gives
- * one key at a time.  The keys stay kept for the question to drop
- * (wpe_paint_ask_again).
+ * one key at a time.  The keys stay kept as the question's own, for it to drop
+ * (wpe_paint_ask_drop_piece).
  */
 int wpe_paint_keys_behind(void)
 {
@@ -2602,8 +2602,30 @@ int wpe_paint_keys_behind(void)
 
  if (!paint_desk_known || !paint_desk.typed_take || paint_hold_depth > 0)
   return 0;
- paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);
+ paint_question_keys_take();
  return paint_kept_n - before;
+}
+
+/**
+ * wpe_paint_ask_drop_piece - Drop the keys that were typed at this question, and let it settle again.
+ * @ask: the question.
+ *
+ * What the user gets: nothing of a text that came in one piece stays behind.
+ * Its last letters are not in his file later, and the next question of the
+ * series is not taken for one that came while he types.  What he typed for
+ * his window before the question stays kept.
+ */
+void wpe_paint_ask_drop_piece(WpeAsk *ask)
+{
+ int i, kept = 0;
+
+ for (i = 0; i < paint_kept_n; i++)
+  if (!paint_kept[paint_kept_head + i].for_question)
+   paint_kept[paint_kept_head + kept++] = paint_kept[paint_kept_head + i];
+ paint_kept_n = kept;
+ paint_ahead_n = paint_ahead_n > kept ? kept : paint_ahead_n;
+ paint_counted_n = paint_counted_n > kept ? kept : paint_counted_n;
+ wpe_paint_ask_again(ask);
 }
 
 /**
