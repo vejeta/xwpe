@@ -13,9 +13,11 @@ Requires `dlv` (delve) and `go`.  Skips otherwise.
 """
 import re
 from host_tools import needs
-import time
 
-from wpe_driver import WpeSession, wait_screen, wait_until
+from wpe_driver import WpeSession, expect_until, wait_screen, wait_until
+
+ENTRY_WAIT_S = 120  # dlv compiles Go's library and the package, then stops in main
+STEP_WAIT_S = 20    # dlv answers a step, or a watch, by then
 
 # Iterative factorial: `fact` grows 1 -> 1 -> 2 -> 6 -> 24 -> 120 as the loop
 # runs, so a watch on it shows several distinct values while stepping.
@@ -70,14 +72,30 @@ def _write_go_module(tmp_path):
     (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
 
 
+def _run_to_the_entry(w):
+    """Ctrl-G R, and wait until dlv has built the package and stopped in main.
+
+    Each row has a home of its own, so dlv compiles Go's own library for the
+    first time in it: seconds on an idle machine, much longer on a busy one.
+    The row waits for the stop itself, never for a time."""
+    w.key(CTRL_G, "r", delay=1.0)
+    expect_until(w, lambda: _mark_line(w) is not None, tmo=ENTRY_WAIT_S, what="the entry stop dlv reports")
+
+
+def _step(w):
+    """F8, and wait until the stop it makes is drawn.  Return: the line."""
+    before = _mark_line(w)
+    w.key(F8, delay=0.2)
+    expect_until(w, lambda: _mark_line(w) not in (None, before), tmo=STEP_WAIT_S, what="the stop after the step")
+    return _mark_line(w)
+
+
 # @scenario SC-debug-22
 def test_go_dap_run_and_step(tmp_path):
     """Ctrl-G R starts dlv on the Go package; F8 advances the source line."""
     _write_go_module(tmp_path)
     with WpeSession(str(tmp_path), PROG, filename="main.go", wait=2.0) as w:
-        w.key(CTRL_G, "r", delay=5.0)        # build + launch dlv dap, stop at main
-        time.sleep(2.0)
-        w._drain(1.5)
+        _run_to_the_entry(w)
         assert w.alive(), "wpe died starting dlv dap on the Go package"
         start = _status_line_no(w)
         # The cursor was still on line 1 when Run was pressed, so a stop
@@ -89,8 +107,7 @@ def test_go_dap_run_and_step(tmp_path):
             "the current-line mark should sit on the line dlv stopped at " \
             "(%d):\n%s" % (start, _text(w))
 
-        w.key(F8, delay=2.5)                 # step over one source line
-        w._drain(1.0)
+        _step(w)                             # step over one source line
         assert w.alive(), "wpe died stepping the Go program under dlv"
         stepped = _status_line_no(w)
         assert stepped > start, \
@@ -124,11 +141,11 @@ def test_go_dap_watch_before_run_uses_dap(tmp_path):
         for ch in "fact":
             w.key(ch, delay=0.05)
         w.key("\r", delay=1.0)
-        w.key(CTRL_G, "r", delay=6.0)         # run -> entry stop (DAP)
-        time.sleep(1.5)
-        w._drain(1.5)
+        _run_to_the_entry(w)                  # run -> entry stop (DAP)
         for _ in range(4):                    # step into main so fact is in scope
-            w.key(F8, delay=1.5)
+            _step(w)
+        shown = wait_until(w, lambda: _watch_val(w, "fact") is not None, tmo=STEP_WAIT_S,
+                           what="the watch's value")
         text = _text(w)
         assert w.alive(), "wpe died starting the Go DAP session"
         # The gdb fallback would show these; the DAP path must not.
@@ -136,7 +153,7 @@ def test_go_dap_watch_before_run_uses_dap(tmp_path):
             "watch-before-run fell through to the gdb path:\n%s" % text
         assert "proc.go" not in text and "/runtime/" not in text, \
             "did not stay in user code:\n%s" % text
-        assert _watch_val(w, "fact") is not None, \
+        assert shown, \
             "the watch on fact shows no value -- DAP path not taken:\n%s" % text
 
 
@@ -148,9 +165,7 @@ def test_go_dap_step_past_end_exits_cleanly(tmp_path):
     paints a non-user file."""
     _write_go_module(tmp_path)
     with WpeSession(str(tmp_path), PROG, filename="main.go", wait=2.0) as w:
-        w.key(CTRL_G, "r", delay=6.0)        # entry stop (no breakpoint)
-        time.sleep(1.5)
-        w._drain(1.5)
+        _run_to_the_entry(w)                 # entry stop (no breakpoint)
         exited = False
         for _ in range(20):
             w.key(F8, delay=1.6)
@@ -173,10 +188,7 @@ def test_go_dap_program_output_in_messages(tmp_path):
     entry), the second continues to the end, where the program prints."""
     _write_go_module(tmp_path)
     with WpeSession(str(tmp_path), PROG, filename="main.go", wait=2.0) as w:
-        w.key(CTRL_G, "r", delay=1.0)        # start: dlv builds, stops at main
-        assert wait_until(w, lambda: _mark_line(w) is not None, tmo=60,
-                          what="the entry stop dlv reports"), \
-            "the Go DAP session never stopped at its entry:\n%s" % _text(w)
+        _run_to_the_entry(w)                 # start: dlv builds, stops at main
         w.key(CTRL_G, "r", delay=1.0)        # continue to the program's end
         assert wait_screen(w, "result: 120", tmo=30), \
             "program stdout (result: 120) did not reach Messages:\n%s" \
@@ -193,9 +205,7 @@ def test_go_dap_watch_updates_on_step(tmp_path):
     watch-refresh regression, exercised through the DAP bridge."""
     _write_go_module(tmp_path)
     with WpeSession(str(tmp_path), PROG, filename="main.go", wait=2.0) as w:
-        w.key(CTRL_G, "r", delay=5.0)
-        time.sleep(1.5)
-        w._drain(1.5)
+        _run_to_the_entry(w)
         assert w.alive(), "wpe died starting dlv dap"
         w.key(CTRL_G, "w", delay=1.0)         # Make Watch dialog
         for ch in "fact":
