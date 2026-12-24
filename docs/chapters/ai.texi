@@ -1056,7 +1056,8 @@ before anything is written.
 
 Taking the checkpoint is a wait you can stop.  When git is slow, a box says
 @samp{taking the checkpoint} with the seconds after one second, and @key{Esc}
-stops it.  The run does not go on without its checkpoint: a launch is not
+stops it.  In a folder with many projects below it the box says how far it is:
+@samp{looking at project 33 of 101}.  The run does not go on without its checkpoint: a launch is not
 started, a hosted session is not started, and a write asked for in the middle
 of a run is not made and the run is cancelled.  The pane says @samp{[agent]
 stopped while the checkpoint was taken} and what was not done.  A git that

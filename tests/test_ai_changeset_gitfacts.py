@@ -11,10 +11,12 @@ config values with quotes, comments and continuations, the user's global
 files, a nested repository, and scripts a value names after its first word.
 """
 import os
+import re
 import shlex
 import subprocess
 
 import pytest
+import gui_owner
 import host_git
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until, pane_text_with_history
@@ -29,7 +31,8 @@ pytestmark = [
 
 WIDE_COLS = 160
 WIDE_ROWS = 40
-SCRIPT = "echo planted\n"          # no "#!" and not executable: only git's facts can mark it
+UNLISTED = "git did not answer, so what the run did"
+SCRIPT = "echo planted\n"         # no "#!" and not executable: only git's facts can mark it
 
 
 def _git(cwd, *args, env=None):
@@ -234,6 +237,58 @@ def _ignore(ws, *patterns):
     (ws / ".gitignore").write_text("".join(p + "\n" for p in patterns))
     _git(ws, "add", ".gitignore")
     _git(ws, "commit", "-q", "-m", "ignore")
+
+
+PROJECTS = 100
+
+
+def _projects(ws, n):
+    """@n repositories below the workspace; project 42 runs its hooks from a folder of its own."""
+    names = ["p%03d" % i for i in range(n)]
+    for name in names:
+        (ws / name).mkdir()
+        _git(ws / name, "init", "-q")
+    _git(ws / "p042", "config", "core.hooksPath", "tools")
+    return names
+
+
+def _starts(tmp_path, family):
+    return len(gui_owner.family_starts(tmp_path / "trace.txt", family))
+
+
+# @scenario SC-ai-contain-r5-facts-many
+def test_a_hundred_projects_are_asked_about_in_a_few_starts_of_git(tmp_path):
+    """The checkpoint, the review and the identity a commit is made with each ask git about every project
+    below the workspace: two questions each, many projects in one start.  What git says of one is still its
+    own: the hook of the project that moved its hooks folder is marked."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _projects(ws, PROJECTS)
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gitconfig").write_text("[user]\n\tname = A User\n\temail = a.user@example.org\n")
+    hook = "TOOL run_command mkdir -p p042/tools && printf 'echo x\\n' > p042/tools/pre-commit"
+    turns = [hook, "TOOL run_command [git] git status", "DONE wrote them"]
+    rows, trace, _ = _review_all(tmp_path, ws, [], env={"XWPE_AI_MOCK_REPLY": "@@TURN@@".join(turns), "HOME": str(home)})
+    _assert_mark(rows, "p042/tools/pre-commit", "git runs")
+    assert "commit identity handed" in trace, trace[-1500:]
+    starts = {name: _starts(tmp_path, box) for name, box in
+              (("checkpoint", gui_owner.CHECKPOINT_BOX), ("identity", gui_owner.WRITE_FACTS_BOX),
+               ("review", gui_owner.ROUND_BOX))}
+    assert all(0 < n < PROJECTS / 2 for n in starts.values()), starts
+    if "checkpoint wait open" in trace:      # a quick machine shows no box
+        assert re.search(r"checkpoint wait said looking at project \d+ of 101 ", trace), "the box does not say how many"
+
+
+# @scenario SC-ai-contain-r5-facts-broken
+def test_a_project_with_a_broken_config_costs_the_others_nothing(tmp_path):
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _projects(ws, 45)
+    (ws / "p041" / ".git" / "config").write_text("[core\n")
+    rows, trace, pane = _review_all(tmp_path, ws, [("p042/tools/pre-commit", SCRIPT)], pane_words=[UNLISTED])
+    _assert_mark(rows, "p042/tools/pre-commit", "git runs")
+    assert UNLISTED in " ".join(pane.replace("|", " ").split()), "the project git could not read is not said:\n" + pane
 
 
 # @scenario SC-ai-contain-r5-hash-husky

@@ -3593,6 +3593,7 @@ static int ws_line_value(const char *out, const char *prefix, char *value, size_
 #define WS_BATCH_UNTOUCHED '='     /* no text: the file's bytes are the ones the checkpoint holds */
 #define WS_BATCH_CONVERTED 'c'     /* a file's text through its line-end conversions */
 #define WS_BATCH_STORED    'r'     /* a file's text as git stores it: a filter is named for it */
+#define WS_BATCH_FACTS     'f'     /* a project's hooks folder, a NUL, and its config listing */
 
 /** What one start gave for its files: a text for each, malloc'd, or NULL for a file it gave none. */
 typedef struct {
@@ -3630,13 +3631,14 @@ static void ws_batch_free(WsBatchTexts *got)
 
 /**
  * ws_git_batch - Ask git one question about many files in one start.
- * @q: the question; @cmd: its line, which ends with WS_BATCH_RUN; @rel/@n: the files, relative to the
- * workspace, at most WS_BATCH_FILES; @got: receives the texts, for ws_batch_free.
+ * @q: the question; @cmd: its line, which ends with WS_BATCH_RUN; @kind: WS_GIT_KIND_*; @rel/@n: the files,
+ * relative to the workspace (or the projects' folders), at most WS_BATCH_FILES; @got: receives the texts, for
+ * ws_batch_free.
  * Return: YES when git was started and ended well, else REFUSED or UNANSWERED with no text.
  *
  * What the user gets: a review of fifty changed files is there about as soon as one of a single file.
  */
-static WsGitReply ws_git_batch(WsGitQ q, const char *cmd, const char *const *rel, int n, WsBatchTexts *got)
+static WsGitReply ws_git_batch(WsGitQ q, const char *cmd, int kind, const char *const *rel, int n, WsBatchTexts *got)
 {
  char leaf[WS_BATCH_FILES][WS_BATCH_LEAF_MAX], *names = ws_batch_names(rel, n);
  WsRoomInput in = { WS_BATCH_NAMES_LEAF, names, names ? strlen(names) : 0 };
@@ -3656,7 +3658,7 @@ static WsGitReply ws_git_batch(WsGitQ q, const char *cmd, const char *const *rel
  }
  use.in = &in; use.nin = 1;
  use.ans = ans; use.nans = (size_t)n;
- free(ws_git_run_with(q, cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE, &use));
+ free(ws_git_run_with(q, cmd, &status, kind, WPE_CONTAIN_SIGN_NONE, &use));
  free(names);
  for (i = 0; i < n; i++) {
   if (!ans[i].text || ans[i].len == 0) {
@@ -3874,7 +3876,7 @@ static int ws_diffs_ahead(char *const *names, int nn, int from, WsDiffAhead *d, 
  if (k < 2 || ws_quote_whole(q, sizeof q, ck_dir) != 0 ||
      ws_git_fmt(cmd, sizeof cmd, WS_DIFFS_LINE, q, wpe_contain_git_diff_flags(), ck_ref, ck_ref) != WPE_FMT_OK)
   return i;
- reply = ws_git_batch(WS_GITQ_DIFF, cmd, rel, k, &got);
+ reply = ws_git_batch(WS_GITQ_DIFF, cmd, WS_GIT_KIND_READ, rel, k, &got);
  if (reply == WS_GIT_REFUSED) *unread = reply;
  if (reply != WS_GIT_YES) return i;
  while (k-- > 0) {
@@ -6189,7 +6191,7 @@ static int ws_git_old_texts(const char *const *rel, int n, WsBatchTexts *got)
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 ||
      ws_git_fmt(cmd, sizeof cmd, WS_OLD_TEXTS_LINE, q, ck_ref) != WPE_FMT_OK)
   return -1;
- return ws_git_batch(WS_GITQ_KEPT_TEXTS, cmd, rel, n, got) == WS_GIT_YES ? 0 : -1;
+ return ws_git_batch(WS_GITQ_KEPT_TEXTS, cmd, WS_GIT_KIND_READ, rel, n, got) == WS_GIT_YES ? 0 : -1;
 }
 
 /** The old texts fetched for the next files of a revert of all of them. */
@@ -11704,6 +11706,8 @@ static int ws_marks_run(int op, const char *gitdir, const char *paths, size_t le
  return rc;
 }
 
+static void ws_facts_take_user_answer(WpeGitFacts *facts, const char *buf, size_t len, const char *dir);
+
 /**
  * ws_facts_take_user_files - Ask git which of the user's own config files it reads.
  * @facts: receives their places; @dir: the workspace a relative origin is read against.
@@ -11716,13 +11720,24 @@ static int ws_marks_run(int op, const char *gitdir, const char *paths, size_t le
  */
 static void ws_facts_take_user_files(WpeGitFacts *facts, const char *dir)
 {
- size_t len, i, n = 0;
- const char **files;
+ size_t len;
  char *buf = ws_git_answer("", WS_GIT_FACTS_USER_ARGS, 1, &len);
+
+ ws_facts_take_user_answer(facts, buf, len, dir);
+ free(buf);
+}
+
+/**
+ * ws_facts_take_user_answer - Take git's answer about the user's own files, and show them to the next question.
+ * @facts: receives their places; @buf/@len: the answer, or NULL when there was none; @dir: as above.
+ */
+static void ws_facts_take_user_answer(WpeGitFacts *facts, const char *buf, size_t len, const char *dir)
+{
+ size_t i, n = 0;
+ const char **files;
 
  if (!buf) { wpe_gitfacts_fail(facts); return; }
  if (wpe_gitfacts_take_config(facts, buf, len, dir) != 0 || wpe_gitfacts_user_files_done(facts) != 0) wpe_gitfacts_fail(facts);
- free(buf);
  files = calloc(facts->n + 1, sizeof *files);
  if (!files) { wpe_gitfacts_fail(facts); return; }
  for (i = 0; i < facts->n; i++)
@@ -11750,6 +11765,116 @@ static void ws_facts_take_repository(WpeGitFacts *facts, const char *dir, const 
  if (!buf) wpe_gitfacts_fail(facts);
  else if (wpe_gitfacts_take_config(facts, buf, len, top) != 0) wpe_gitfacts_fail(facts);
  free(buf);
+}
+
+/** One repository whose git is asked what it reads and runs. */
+typedef struct {
+ const char *dir;      /* where git is asked */
+ const char *top;      /* the work tree a relative path of the answer is read against */
+} WsFactsPlace;
+
+/** What git answered for one of them; its text may hold NUL bytes. */
+typedef struct {
+ const char *hooks;    /* the folder of its hooks */
+ const char *config;   /* its config listing */
+ size_t      len;
+} WsFactsAnswer;
+
+/** Takes the answer of place @i (NULL: ask for it alone).  Return: 0 to go on, else no more are wanted. */
+typedef int (*WsFactsEach)(void *data, const WsFactsPlace *place, const WsFactsAnswer *answer);
+
+/* Both questions of many repositories in one start. */
+#define WS_FACTS_LINE \
+ "O=\"$" WS_ROOM_OUT_VAR "\"; f() { (cd \"$2\" && " \
+ WS_GIT_WORD " " WS_GIT_FACTS_REPO_HOOKS " >\"$O/$1.hooks\" 2>/dev/null && " \
+ WS_GIT_WORD " " WS_GIT_FACTS_REPO_CONFIG " >\"$O/$1.config\" 2>/dev/null) || return 0; " \
+ "{ printf f && cat \"$O/$1.hooks\" && printf '\\0' && cat \"$O/$1.config\"; } >\"$O/$1\" || exit 3; }" WS_BATCH_RUN
+#define WS_FACTS_PART_FMT "looking at project %d of %d"
+
+/** ws_facts_batch - Ask about the next places in one start.  Return: 0, or -1 when git did not answer. */
+static int ws_facts_batch(const WsFactsPlace *place, int n, WsBatchTexts *got)
+{
+ const char *dir[WS_BATCH_FILES];
+ char cmd[WS_GIT_COMMAND_SIZE(1)];
+ int i;
+
+ for (i = 0; i < n; i++) dir[i] = place[i].dir;
+ if (ws_git_fmt(cmd, sizeof cmd, WS_FACTS_LINE) != WPE_FMT_OK) return -1;
+ return ws_git_batch(WS_GITQ_FACTS, cmd, WS_GIT_KIND_FACTS_REPO, dir, n, got) == WS_GIT_YES ? 0 : -1;
+}
+
+/** ws_facts_split - Find the two answers in what the batch gave for a place.  Return: 1, or 0 when they are not whole. */
+static int ws_facts_split(const WsBatchTexts *got, int i, WsFactsAnswer *a)
+{
+ const char *text = got->text[i], *nul = text ? memchr(text, '\0', got->len[i]) : NULL;
+
+ if (!nul || got->what[i] != WS_BATCH_FACTS) return 0;
+ a->hooks = text;
+ a->config = nul + 1;
+ a->len = got->len[i] - (size_t)(nul + 1 - text);
+ return 1;
+}
+
+/**
+ * ws_facts_each - Ask git what it reads and runs in each of these repositories: the one place that asks many.
+ * @place/@n: the repositories; @each/@data: takes the answers, one by one, in their order.
+ *
+ * What the user gets: a folder with a hundred projects below it is looked at in a few starts of git and not in
+ * two hundred, and a long look says which project it is at.  One that gave no answer beside the others is
+ * asked alone, so a project with a broken config costs the others nothing.
+ */
+static void ws_facts_each(const WsFactsPlace *place, int n, WsFactsEach each, void *data)
+{
+ WsBatchTexts got;
+ WsFactsAnswer a;
+ char part[48];
+ int from, i, k, stop = 0;
+
+ for (from = 0; !stop && from < n; from += k) {
+  k = n - from < WS_BATCH_FILES ? n - from : WS_BATCH_FILES;
+  if (n > WS_BATCH_FILES) {
+   WPE_FMT_SHOWN(part, WS_FACTS_PART_FMT, from + 1, n);
+   wpe_ai_wait_part(part);
+  }
+  memset(&got, 0, sizeof got);
+  if (k > 1) (void)ws_facts_batch(place + from, k, &got);
+  for (i = 0; !stop && i < k; i++) stop = each(data, &place[from + i], ws_facts_split(&got, i, &a) ? &a : NULL);
+  ws_batch_free(&got);
+ }
+ wpe_ai_wait_part(NULL);
+}
+
+/** ws_facts_take_answer - Put what git said of one repository into the facts; ask for it alone when a batch had no answer. */
+static void ws_facts_take_answer(WpeGitFacts *facts, const WsFactsPlace *place, const WsFactsAnswer *a)
+{
+ if (!a) {
+  ws_facts_take_repository(facts, place->dir, place->top);
+  return;
+ }
+ if (wpe_gitfacts_take_hooks(facts, a->hooks, place->dir) != 0) wpe_gitfacts_fail(facts);
+ if (wpe_gitfacts_take_config(facts, a->config, a->len, place->top) != 0) wpe_gitfacts_fail(facts);
+}
+
+/**
+ * ws_facts_places - The repositories of a scan whose git is asked.
+ * @s: the scan; @root: the workspace; @below: 1 for the ones below it only; @n: receives how many.
+ * Return: the malloc'd list (its texts are the scan's), or NULL out of memory.
+ */
+static WsFactsPlace *ws_facts_places(const WpeGitScan *s, const char *root, int below, int *n)
+{
+ WsFactsPlace *place = calloc(s->n + 1, sizeof *place);
+ size_t i;
+
+ *n = 0;
+ for (i = 0; place && i < s->n; i++) {
+  const WpeGitEntry *e = &s->v[i];
+
+  if (e->kind == WPE_GIT_LINK || e->kind == WPE_GIT_BARE || !e->top[0]) continue;
+  if (below && strcmp(e->top, root) == 0) continue;
+  place[*n].dir = e->outside && !below ? root : e->top;     /* the sandbox shows nothing above the workspace */
+  place[(*n)++].top = e->top;
+ }
+ return place;
 }
 
 /** The repository whose question to git was stopped (Esc, the tool limit, the editor's end) in this task: git is not asked about it again until the next task begins (wpe_ai_task_begins).  A task has one workspace, so one is enough. */
@@ -11885,25 +12010,29 @@ static int ws_identity_same(const char *const a[WPE_GIT_IDENTITY_VALUES], const 
  return 1;
 }
 
-/**
- * ws_identity_repository_agrees - Would git commit in the repository @top as @who?
- * @rroot: the workspace, whose user files are shown; @top: the repository; @who: the identity.
- * Return: 1 when it would, 0 when not or when git could not be asked.
- */
-static int ws_identity_repository_agrees(const char *rroot, const char *top, const char *const who[WPE_GIT_IDENTITY_VALUES])
+/** What each repository below the workspace is compared with. */
+typedef struct {
+ const char        *rroot;     /* the workspace */
+ const char *const *who;       /* the identity */
+ char              *user;      /* git's answer about the user's own files, asked once: each repository starts from it */
+ size_t             user_len;
+ int                agree;
+} WsIdentityAsk;
+
+/** ws_identity_repository_agrees - Would git commit in this repository as the identity asked about?  Return: 1 to ask no more: it would not, or git could not be asked. */
+static int ws_identity_repository_agrees(void *data, const WsFactsPlace *place, const WsFactsAnswer *answer)
 {
+ WsIdentityAsk *ask = data;
  WpeGitFacts f;
  const char *there[WPE_GIT_IDENTITY_VALUES];
- int agrees;
 
  wpe_gitfacts_init(&f);
- ws_facts_take_user_files(&f, rroot);
- ws_facts_take_repository(&f, top, top);
- wpe_contain_facts_files_set(NULL, 0);
+ ws_facts_take_user_answer(&f, ask->user, ask->user_len, ask->rroot);
+ ws_facts_take_answer(&f, place, answer);
  wpe_gitfacts_identity(&f, there);
- agrees = !f.failed && ws_identity_same((const char *const *)there, who);
+ ask->agree = !f.failed && ws_identity_same((const char *const *)there, ask->who);
  wpe_gitfacts_free(&f);
- return agrees;
+ return !ask->agree;
 }
 
 /**
@@ -11918,27 +12047,31 @@ static int ws_identity_nested_agree(const char *rroot, const char *const who[WPE
 {
  WpeGitScan s;
  WpeAiWaitScope scope;
- size_t i;
- int agree = 1, entered = 0, how;
+ WpeGitFacts shown;
+ WsFactsPlace *place;
+ WsIdentityAsk ask = { rroot, who, NULL, 0, 1 };
+ int n;
 
  if (wpe_git_scan(rroot, &s) != 0)
   return 0;
- for (i = 0; agree && i < s.n; i++) {
-  if (s.v[i].kind == WPE_GIT_LINK || s.v[i].kind == WPE_GIT_BARE || !s.v[i].top[0] || strcmp(s.v[i].top, rroot) == 0)
-   continue;
-  if (!entered) {
-   wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
-   entered = 1;
-  }
-  agree = ws_identity_repository_agrees(rroot, s.v[i].top, who);
+ place = ws_facts_places(&s, rroot, 1, &n);
+ if (!place || s.partial)
+  ask.agree = 0;
+ if (ask.agree && n > 0) {
+  wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
+  ask.user = ws_git_answer("", WS_GIT_FACTS_USER_ARGS, 1, &ask.user_len);
+  wpe_gitfacts_init(&shown);
+  ws_facts_take_user_answer(&shown, ask.user, ask.user_len, rroot);      /* the files are shown to the question below */
+  wpe_gitfacts_free(&shown);
+  ws_facts_each(place, n, ws_identity_repository_agrees, &ask);
+  wpe_contain_facts_files_set(NULL, 0);
+  free(ask.user);
+  if (wpe_ai_wait_scope_leave(&scope) != WPE_AI_WAIT_WHOLE)
+   ask.agree = 0;
  }
- if (s.partial)
-  agree = 0;
+ free(place);
  wpe_git_scan_free(&s);
- if (!entered)
-  return agree;
- how = wpe_ai_wait_scope_leave(&scope);
- return agree && how == WPE_AI_WAIT_WHOLE;
+ return ask.agree;
 }
 
 /**
@@ -12074,6 +12207,13 @@ static void ws_identity_hand(const char *root, int nested)
   wpe_ai_trace("commit identity handed: %d of %d values", found, WPE_GIT_IDENTITY_VALUES);
 }
 
+/** ws_facts_put - Put one repository's answer beside the others (WsFactsEach; @data: the facts).  Return: 0. */
+static int ws_facts_put(void *data, const WsFactsPlace *place, const WsFactsAnswer *answer)
+{
+ ws_facts_take_answer(data, place, answer);
+ return 0;
+}
+
 /**
  * ws_facts_collect - What git says it reads and runs, for every repository the review covers.
  * @facts: initialised; filled, and marked failed when any answer is missing.
@@ -12085,15 +12225,17 @@ static void ws_identity_hand(const char *root, int nested)
 static void ws_facts_collect(WpeGitFacts *facts)
 {
  WpeGitScan s;
- size_t i;
+ WsFactsPlace *place;
+ int n;
 
  wpe_gitfacts_init(facts);
  if (wpe_git_scan(ck_dir, &s) != 0) { wpe_gitfacts_fail(facts); return; }
  if (s.partial) wpe_gitfacts_fail(facts);
  ws_facts_take_user_files(facts, ck_dir);
- for (i = 0; i < s.n; i++)
-  if (s.v[i].kind != WPE_GIT_LINK && s.v[i].kind != WPE_GIT_BARE && s.v[i].top[0])
-   ws_facts_take_repository(facts, s.v[i].outside ? ck_dir : s.v[i].top, s.v[i].top);
+ place = ws_facts_places(&s, ck_dir, 0, &n);
+ if (place) ws_facts_each(place, n, ws_facts_put, facts);
+ else wpe_gitfacts_fail(facts);
+ free(place);
  wpe_git_scan_free(&s);
  wpe_contain_facts_files_set(NULL, 0);
 }

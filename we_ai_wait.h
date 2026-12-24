@@ -83,6 +83,15 @@ void wpe_ai_wait_scope_enter(WpeAiWaitScope *s, const WpeAiWaitWords *words, int
 /** wpe_ai_wait_scope_leave - Close the innermost level.  Return: how it ended, WPE_AI_WAIT_*. */
 int wpe_ai_wait_scope_leave(WpeAiWaitScope *s);
 
+/**
+ * wpe_ai_wait_part - Say what a long family is at now, in place of its words, until NULL or its end.
+ * @words: such as "looking at project 64 of 400"; it stands before the seconds.
+ *
+ * What the user gets: a wait that depends on how much he has says how much is left, so he can choose
+ * between waiting and Esc.
+ */
+void wpe_ai_wait_part(const char *words);
+
 /** wpe_ai_wait_scope_over - Is the level a start made now belongs to over (stopped, late or ending)? */
 int wpe_ai_wait_scope_over(void);
 

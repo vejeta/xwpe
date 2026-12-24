@@ -328,6 +328,14 @@ Bugs fixed in 1.6.x:
   the next start in the same folder: the status row names it, Alt-A O opens it,
   and r puts your files back, with or without git.  A file you or another
   program changed since is named and left alone.  It is there after a crash too.
+* A task you typed for the assistant while a review was not answered was lost.
+  Now the review comes first and the task box opens after it with your text.
+  With a review on the screen, Alt-A and another letter does what it says (Alt-A a
+  goes to the chat) and the review goes on waiting.
+* A run in a folder with many projects below it starts much sooner: git was
+  started twice for each project, now once for each 32.  The waiting box says
+  which project of how many it looks at.  The review and the first commit in
+  such a folder are as much quicker.
 * r in the review no longer puts an old text over what another program wrote to
   a file after the run had ended.  The review says "changed since" for such a
   file, and r leaves it; a new file of yours is not taken for the run's either.

@@ -203,6 +203,7 @@ int wpe_ai_wait_scope_leave(WpeAiWaitScope *s)
  if (ai_wait_box_owner == s) ai_wait_box_close_owned();
  if (ai_wait_box_refused == s) ai_wait_box_refused = NULL;
  if (ai_level_top == s) ai_level_top = s->under;
+ if (!ai_level_top) wpe_ai_wait_part(NULL);
  s->under = NULL;
  outcome = s->outcome;
  ai_wait_leave_deliver();
@@ -299,10 +300,24 @@ static int ai_wait_over(void)
 
 /* ---- the box ------------------------------------------------------------------------------------ */
 
+static char ai_wait_part[48];      /* what a long family is at now, said in place of its words; "" for none */
+
+/** wpe_ai_wait_part - See we_ai_wait.h. */
+void wpe_ai_wait_part(const char *words)
+{
+ WPE_FMT_SHOWN(ai_wait_part, "%s", words ? words : "");
+}
+
+/** ai_wait_words_said - What the box or the row says of a level: the part it is at, else its own words. */
+static const char *ai_wait_words_said(const WpeAiWaitWords *w)
+{
+ return ai_wait_part[0] ? ai_wait_part : w->words;
+}
+
 /** ai_wait_body - The box's body row: the words of the innermost level that speaks and the seconds since the box's clock began, never a count of slices. */
 static void ai_wait_body(char *out, size_t sz)
 {
- (void)wpe_fmt_shown(out, sz, "%s (%ld s)", ai_wait_words_in_use()->words, (ai_wait_now_ms() - ai_wait_box_start_ms) / 1000);
+ (void)wpe_fmt_shown(out, sz, "%s (%ld s)", ai_wait_words_said(ai_wait_words_in_use()), (ai_wait_now_ms() - ai_wait_box_start_ms) / 1000);
 }
 
 /**
@@ -447,7 +462,7 @@ static void ai_wait_row_say(void)
  if (!s || ai_wait_box_owner) return;
  ms = ai_wait_now_ms() - s->start_ms;
  if (ms < WPE_AI_WAIT_QUIET_MS) return;
- WPE_FMT_SHOWN(line, AI_WAIT_ROW_FMT, s->words->words, ms / 1000);
+ WPE_FMT_SHOWN(line, AI_WAIT_ROW_FMT, ai_wait_words_said(s->words), ms / 1000);
  if (strcmp(line, ai_wait_row_line) == 0) return;
  WPE_FMT_SHOWN(ai_wait_row_line, "%s", line);
  e_status_say_when_free(ai_wait_row_line);
