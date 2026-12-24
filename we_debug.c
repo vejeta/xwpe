@@ -2021,6 +2021,8 @@ static void e_d_exit_line_add_hint(char *msg, size_t n)
  wpe_fmt_add(&t, "%s", E_D_EXIT_OUTPUT_HINT);
 }
 
+#define E_D_SAY_AFTER_EXIT 0     /* the @sw of the line that says the program ended */
+
 /**
  * e_d_say_after_output - Say a line that comes after everything the program
  * printed: its exit, the end of the session.
@@ -2029,7 +2031,9 @@ static void e_d_exit_line_add_hint(char *msg, size_t n)
  * What the user sees: the program's last bytes, still in its terminal when
  * the debugger reports the end, come first; the program's unfinished row is
  * an ordinary row from then on, and the line is written below it, never
- * above the last thing the program printed.
+ * above the last thing the program printed.  The line that says the program
+ * ended is on the status row too, until a key: Messages may be behind the
+ * Watches or another window, and the user must know the session is over.
  */
 static void e_d_say_after_output(char *line, FENSTER *f, int sw)
 {
@@ -2037,6 +2041,8 @@ static void e_d_say_after_output(char *line, FENSTER *f, int sw)
  e_d_output_show(1);          /* the line opens Messages too: the text first */
  wpe_progrow_end();
  e_d_p_message(line, f, sw);
+ if (sw == E_D_SAY_AFTER_EXIT)
+  e_status_say_until_key(f, line);     /* Messages may be behind another window */
 }
 
 /**

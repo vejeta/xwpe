@@ -657,6 +657,25 @@ def test_watch_shows_its_value_and_refreshes_at_the_next_stop(tmp_path):
             "after int x = 3 ran, the watch should read 3:\n%s" % _screen(w)
 
 
+# @scenario SC-debug-14
+def test_the_end_of_the_program_is_said_on_the_status_row_with_the_watches_open(tmp_path):
+    """With the Watches window on top of Messages the end of the program is
+    written in Messages, out of sight: the status row says it too, so the user
+    knows the session is over."""
+    _need("gcc", "gdb")
+    with _c_session(tmp_path) as w:
+        _start_c_session(w)
+        w.key(CTRL_G, "w", delay=0.8)
+        w.key("x", delay=0.1)
+        w.key("\r", delay=0.5)
+        assert _wait_for(w, lambda: _watch_value(w, "x") is not None,
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "Program exited" in _bottom_bar(w),
+                         STEP_TIMEOUT_S), \
+            "the end should be said on the bottom row:\n%s" % _screen(w)
+
+
 # @scenario SC-debug-11
 def test_program_output_goes_to_messages_and_the_user_screen(tmp_path):
     """The program's printf lands in Messages, not in the source window, and
