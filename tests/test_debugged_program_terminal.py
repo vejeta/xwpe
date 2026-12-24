@@ -534,6 +534,38 @@ def test_nothing_is_sent_to_pdb_before_it_answered_the_hand_over(tmp_path):
         assert _sees(w, "ran"), _text(w)
 
 
+# How a forked child ends, and the exit status its parent must see.
+CHILD_ENDS = {"exits": ("    os._exit(0)\n", 0), "sys-exit": ("    sys.exit(3)\n", 3), "says-why": ("    sys.exit('no luck')\n", 1),
+              "raises": ("    raise ValueError('oops')\n", 1), "runs-out": ("    pass\n", 0),
+              "breakpoint": ("    breakpoint()\n    os._exit(4)\n", 4)}
+
+
+# @scenario SC-debug-177
+@pytest.mark.parametrize("how", list(CHILD_ENDS))
+def test_f8_steps_over_a_fork_and_the_child_runs_free(tmp_path, how):
+    """The child is not debugged: it runs to its end as in a terminal, and every F8 marks his next line in the parent."""
+    ends, status = CHILD_ENDS[how]
+    source = ("import atexit, os, sys\nx = 1\npid = os.fork()\nif pid == 0:\n    atexit.register(print, 'child is through')\n    print('from the child')\n" + ends +
+              "else:\n    end = os.waitpid(pid, 0)[1]\n    print('status', end >> 8)\n    y = 2\n")
+    lines = source.split("\n")
+    with _script(tmp_path, source) as w:
+        w.key("\033OB", delay=0.1)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=0.5)
+        for text in ("x = 1", "pid = os.fork()", "if pid == 0:", "    end = os.waitpid(pid, 0)[1]", "    print('status', end >> 8)", "    y = 2"):
+            line = lines.index(text) + 1
+            assert wait_until(w, lambda: w.mark_line() == line, START_S, what="line %d" % line), \
+                "mark on %s, not on %d:\n%s" % (w.mark_line(), line, _text(w))
+            if text != "    y = 2":
+                w.key(F8, delay=0.2)
+        shown = "\n".join(_user_screen(w))
+        assert "status %d" % status in shown and "from the child" in shown, shown
+        assert ("child is through" in shown) == ("os._exit" not in ends), shown
+        w.key(" ", delay=0.4)                       # back to the editor
+        w.key(CTRL_G, "r", delay=0.3)
+        assert wait_until(w, lambda: "Program exited with code 0" in _text(w), SHOW_S, what="the end"), _text(w)
+
+
 # @scenario SC-debug-175
 def test_a_script_that_does_not_parse_says_so(tmp_path):
     with _script(tmp_path, "x = 1\nprint('x'\n") as w:

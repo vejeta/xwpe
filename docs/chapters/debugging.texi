@@ -1435,6 +1435,12 @@ script print before the first stop stands there too, among pdb's words.  An
 session does not start and a box says so.
 
 @item
+@strong{Processes the script forks}: the debugger stays with the script.  A
+child made by @code{os.fork()} or a @code{multiprocessing} pool runs free, on
+the same terminal: no breakpoint and no @code{breakpoint()} stops it, and its
+parent sees the exit status it has outside the debugger.
+
+@item
 @strong{Breakpoints}: set with @kbd{Ctrl-G B}, before starting pdb or
 while it runs.  xwpe sends @code{break file:line} to set one and
 @code{clear file:line} to remove one.

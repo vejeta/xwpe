@@ -29542,6 +29542,11 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      and answers it with nothing: there sys.stdin stands on another descriptor
      of the terminal, which input() reads without it.  pdb puts sys.stdin back
      after each statement, hence postcmd.
+   - a child the script forks holds the same pipes and was debugged as well:
+     it took the editor's commands, and its parent waited for it for ever.
+     It runs free, as under gdb (child).  When its script is over it comes
+     back into pdb.py, whose first word there ends it with the status it has
+     in a terminal (over).
    - exec with a dictionary of its own leaves no name in the script's module.
    Nothing may be sent behind it before its answer: the old sys.stdin has read
    ahead, and that command would be lost. */
@@ -29557,6 +29562,21 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "def say(*a,**k): print(*a,**dict({'file':d.stdout,'flush':True},**k))\\n" \
  "def init(self,completekey='tab',stdin=None,stdout=None,*a,**k):" \
  " old(self,completekey,stdin or d.stdin,stdout or d.stdout,*a,**k)\\n" \
+ "def over(*a,**k):\\n" \
+ " e=sys.exc_info()[1]\\n" \
+ " c=e.code or 0 if isinstance(e,SystemExit) else e is not None\\n" \
+ " if not isinstance(c,int): c=sys.stderr.write(str(c)+chr(10))>0\\n" \
+ " t=sys.modules.get('threading')\\n" \
+ " if t: t._shutdown()\\n" \
+ " __import__('atexit')._run_exitfuncs()\\n" \
+ " sys.stdout.flush()\\n" \
+ " os._exit(c&255)\\n" \
+ "def child():\\n" \
+ " s=__import__('signal')\\n" \
+ " getattr(d,'stop_trace',lambda: sys.settrace(None))()\\n" \
+ " m.print=over\\n" \
+ " sys.breakpointhook=m.set_trace=lambda *a,**k: None\\n" \
+ " if getattr(s.getsignal(s.SIGINT),'__self__',0) is d: s.signal(s.SIGINT,s.default_int_handler)\\n" \
  "def after(stop,line):\\n" \
  " del d.postcmd\\n" \
  " sys.stdin=tty()\\n" \
@@ -29569,6 +29589,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " os.close(%d)\\n" \
  " o.reconfigure(line_buffering=True)\\n" \
  " m.print=say\\n" \
+ " if hasattr(os,'register_at_fork'): os.register_at_fork(after_in_child=child)\\n" \
  " old=m.Pdb.__init__\\n" \
  " m.Pdb.__init__=init\\n" \
  " r=sys.modules.get('readline')\\n" \

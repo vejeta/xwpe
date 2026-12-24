@@ -54,6 +54,11 @@ Bugs fixed in 1.6.x:
   no longer lost.  Ctrl-D in Messages ends the input of a program under gdb, jdb
   or pdb, as in a terminal.  The end line no longer says to look under Ctrl-G P,
   as the output is in Messages.  Rows: tests/test_debugged_program_terminal.py.
+* F8 over os.fork() in a Python script goes to the next line.  The session
+  stood still for ever, since the child was debugged too and took the editor's
+  commands.  The child runs free now, as under gdb: a breakpoint does not stop
+  it, and its parent sees the exit status it has in a terminal.  Row:
+  test_f8_steps_over_a_fork_and_the_child_runs_free.
 * A debugger that dies is named on the status row every time.  The key names
   were at times drawn over "gdb ended unexpectedly (exit status 137)" at once.
   Row: test_a_debugger_that_dies_is_named_with_its_exit_status.
