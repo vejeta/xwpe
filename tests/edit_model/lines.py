@@ -199,10 +199,13 @@ def _push(st, before, action, whole_lines=False):
 # ---- move and duplicate --------------------------------------------------------------
 
 def _end_the_last(st, last):
-    """A line goes below the last line of the text: a line each, so the last one gets the break it may not have."""
-    if last == len(st.rows) - 1 and st.rows[last].end != model.HARD:
-        r = st.rows[last]
-        st.rows = st.rows[:last] + [Row(r.data, model.HARD, r.ident)]
+    """A line goes below the last line of the text: a line each, so the last one gets the break it may not have.  Returns
+    whether it got one."""
+    if last < len(st.rows) - 1 or st.rows[last].end == model.HARD:
+        return False
+    r = st.rows[last]
+    st.rows = st.rows[:last] + [Row(r.data, model.HARD, r.ident)]
+    return True
 
 
 def _move(st, action, direction):
@@ -246,7 +249,8 @@ def _duplicate(st, action, down):
     noted = _note(st)
     before = Snapshot(st)
     at = last + 1 if down else first
-    _end_the_last(st, last)
+    if _end_the_last(st, last):
+        st.save += 2 * model.SAVE_PER_LINE      # the row goes out and comes in again with its break
     copy = []
     for r in st.rows[first:last + 1]:
         copy.append(Row(r.data, r.end, st.next_ident))

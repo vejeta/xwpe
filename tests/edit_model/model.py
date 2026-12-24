@@ -2150,6 +2150,13 @@ def marker_is_the_users(st, n):
     """Marker @n was set by the user now: no step has a place for it any more."""
     for step in st.undo + st.redo:
         step.pt_before[n] = step.pt_after[n] = None
+        for notes in (step.mk_undo, step.mk_redo):      # shared with the state before this key: changed in a copy
+            if notes and n in notes:
+                left = {k: v for k, v in notes.items() if k != n}
+                if notes is step.mk_undo:
+                    step.mk_undo = left
+                else:
+                    step.mk_redo = left
 
 
 def _markers_left_standing(st, notes):
@@ -2617,6 +2624,7 @@ def _ai_take_off(st, before_state, action):
     # by the step, not by the number of them: a full list drops its oldest for the new one
     pushed = bool(st.undo) and (not before_state.undo or st.undo[-1] is not before_state.undo[-1])
     snap = Snapshot(st)
+    snap.cursor = (before_state.y, before_state.x)      # an Undo puts the user back on the line the key left
     st.fired.extend(["trim_auto_indent", "trim_one_step"])
     rows = Rows(st)
     rows.del_nchar(0, y, st.ai[1])
@@ -3449,7 +3457,7 @@ def _markers_behind_text_put_in_go_back(st, step, live_rows, live_pt):
     began.  One at the start of the new row of an Enter lands on the end of the row above, not on the start of the row
     behind."""
     if (step.action.name not in ("enter", "block_copy", "edit_paste") or step.after.cursor <= step.before.cursor
-            or (step.action.name == "enter" and step.undo_marks is not None)):
+            or (step.action.name == "enter" and step.undo_marks is not None and not step.keeps_block)):
         return
     live, live_starts = _text_offsets(live_rows)
     now, _starts = _text_offsets(st.rows)
