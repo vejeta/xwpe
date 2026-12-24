@@ -3706,6 +3706,28 @@ def test_go_to_cursor_as_the_first_command_stops_at_the_cursor_under_dlv(
         assert _children(w, "dlv"), "dlv should still run the session"
 
 
+# @scenario SC-debug-05
+def test_go_to_cursor_as_the_first_command_gives_dlv_its_breakpoint_once(tmp_path, monkeypatch):
+    """The cursor's breakpoint goes with the start and not again while the
+    program runs to main: dlv halts it to take a list, and a halt just there
+    was told as a pause, one time in seven on a loaded machine."""
+    log, bindir = tmp_path / "dlv.log", tmp_path / "dlvbin"
+    _need(*DAP_CASES["dlv"]["need"])
+    bindir.mkdir()
+    (bindir / "dlv").write_text("#!/bin/sh\nexec '%s' \"$@\" --log --log-output=dap --log-dest='%s'\n"
+                                % (shutil.which("dlv"), log))
+    (bindir / "dlv").chmod(0o755)
+    monkeypatch.setitem(DAP_CASES["dlv"], "env", {"PATH": "%s:%s" % (bindir, os.environ["PATH"])})
+    run = DapRun(tmp_path, "dlv", how="hold")
+    with run.session as w:
+        _go_to_line(w, run.done)
+        w.key(CTRL_G, "u", delay=1.0)
+        assert _wait_for(w, lambda: log.exists() and '"event":"stopped"' in log.read_text(), run.case["start_s"]), _screen(w)
+        given = [line for line in log.read_text().split('"event":"stopped"')[0].splitlines()
+                 if "from client" in line and '"line":%d}' % run.done in line]
+    assert len(given) == 1, "\n".join(given)
+
+
 # ---- the end of a program under a stdio adapter ---------------------------
 #
 # A gdb stand-in: answers every request, and after configurationDone says

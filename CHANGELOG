@@ -32,6 +32,9 @@ Bugs fixed in 1.6.x:
   no longer lost.  Ctrl-D in Messages ends the input of a program under gdb, jdb
   or pdb, as in a terminal.  The end line no longer says to look under Ctrl-G P,
   as the output is in Messages.  Rows: tests/test_debugged_program_terminal.py.
+* Go to cursor as the first command in a Go program runs to your line every
+  time.  On a busy machine it at times stayed at the start of main.  Row:
+  test_go_to_cursor_as_the_first_command_gives_dlv_its_breakpoint_once.
 * What you type while a debugged program runs goes to the program only when you
   are in Messages.  Under gdb, jdb, sdb, dbx and xdb it went there from your
   file too, and to a password prompt unseen.  The bottom row says it all the

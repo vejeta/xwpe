@@ -21568,6 +21568,22 @@ static int e_d_ga_run_to_cursor(FENSTER *f, int line)
 }
 
 /**
+ * e_d_cursor_brk_went_with_start - Has the adapter had Go to cursor's
+ * breakpoint since its start (e_d_dap_add_start_cursor)?
+ * @line: the cursor's 1-based line.
+ *
+ * It is not sent again then.  The program runs already, and dlv halts it to
+ * take a list: a halt in the moment the program reaches main was told as a
+ * pause, and the user was left there and not on his line.
+ * Return: 1 when it has.
+ */
+static int e_d_cursor_brk_went_with_start(int line)
+{
+ return(e_d_cursor_brk.set && e_d_cursor_brk.line == line &&
+        !strcmp(e_d_cursor_brk.file, e_d_goto_target.file));
+}
+
+/**
  * e_d_run_to_cursor_line - Go to cursor for a debugger without "advance":
  * a breakpoint of its own on the line, continue, and the breakpoint gone
  * again at the next stop.
@@ -21586,10 +21602,13 @@ static int e_d_run_to_cursor_line(FENSTER *f, int line)
 
  if (e_d_user_brk_on(e_d_goto_target.file, line))
   return(e_deb_run(f));
- e_d_cursor_brk_aim(line);
- if (e_d_cursor_brk_send(1) < 0)
-  return(-1);
- e_d_cursor_brk.set = 1;
+ if (!e_d_cursor_brk_went_with_start(line))
+ {
+  e_d_cursor_brk_aim(line);
+  if (e_d_cursor_brk_send(1) < 0)
+   return(-1);
+  e_d_cursor_brk.set = 1;
+ }
  ret = e_deb_run(f);
  e_d_cursor_brk_clear();
  return(ret);

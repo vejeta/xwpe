@@ -35,6 +35,7 @@
    the program is where it was, and the host marks it there again. */
 #define DAP_REASON_REFUSED "refused"
 #define DAP_REASON_PAUSE   "pause"
+#define DAP_REASON_BREAKPOINT "breakpoint"
 /* The reason a stop at the entry function's breakpoint is reported with,
    whatever the adapter calls it: dlv and lldb-dap say it, gdb says
    "breakpoint" and names the breakpoint in hitBreakpointIds. */
@@ -1104,12 +1105,16 @@ static void dap_locate_answered(e_dap_session *s, struct json_object *m)
  * @s: the session; @why: the adapter's reason, or NULL.
  *
  * The stop that follows the user's pause is the pause, whatever the
- * adapter calls it: lldb-dap reports SIGSTOP as an "exception".
+ * adapter calls it: lldb-dap reports SIGSTOP as an "exception".  A pause he
+ * did not ask for is not his: dlv halts the program to take a breakpoint
+ * list and calls a breakpoint reached at that moment a "pause".
  */
 static void dap_note_stop_reason(e_dap_session *s, const char *why)
 {
  if (s->pause_pending)
   why = DAP_REASON_PAUSE;
+ else if (why && !strcmp(why, DAP_REASON_PAUSE))
+  why = DAP_REASON_BREAKPOINT;
  if (!why)
   why = "stopped";
  s->pause_pending = 0;

@@ -1462,6 +1462,11 @@ static void test_pause_stop_whatever_its_reason(void)
  CHECK(stop_at(conn, &rd, s, 9, "breakpoint", 3) == E_DAP_RUN_STOPPED,
        "the stop after a refused pause");
  CHECK(!strcmp(r.reason, "breakpoint"), "a refused pause still renamed");
+ /* dlv halted the program for a breakpoint list just as it reached one. */
+ resume(conn, &rd, s, "continue");
+ CHECK(stop_at(conn, &rd, s, 12, "pause", 3) == E_DAP_RUN_STOPPED,
+       "a stop called pause that nobody asked for was not told");
+ CHECK(!strcmp(r.reason, "breakpoint"), "a pause nobody asked for told as his");
  end_session(s, conn, lfd, &rd);
 }
 
