@@ -141,10 +141,13 @@ class Result:
         self.ud = self.rd = self.save = 0
         self.rows_check = self.rows_check2 = ROWS_FIT
         self.lists = ""          # what the two undo lists hold, summed
+        self.markers = ""        # where the ten markers stand
         for ln in lines:
             tag, _, rest = ln.partition(" ")
             if tag == "Q":
                 self.lists = rest
+            elif tag == "P":
+                self.markers = rest
             elif tag in ("K", "K2"):
                 n = int(rest.split("rows=")[1])
                 if tag == "K":
@@ -169,7 +172,8 @@ class Result:
     def state(self):
         """All the buffer holds, in one value to compare."""
         return {"text": self.rows, "breakpoints": self.brp, "block": self.marks, "undo steps": self.ud,
-                "redo steps": self.rd, "changed count": self.save, "undo records": self.lists}
+                "redo steps": self.rd, "changed count": self.save, "undo records": self.lists,
+                "markers": self.markers}
 
 
 class Driver:
@@ -489,6 +493,9 @@ def model_call(model, name, args):
     return table[name]()
 
 
+MARKERS = 10
+
+
 class OwnerWalk:
     """One seeded walk of owner operations on the driver and the model."""
 
@@ -498,6 +505,7 @@ class OwnerWalk:
         self.refusals = {}              # command -> how many were refused
         self.half_made = []             # (step, command, allocation, what a refusal changed)
         self.rng = random.Random("owner-%d-%d-%d" % (seed, width, numundo))
+        self.marker_rng = random.Random("markers-%d" % seed)     # its own, so the walks stay the same
         self.steps = steps
         self.model = OwnerModel(width, numundo)
         self.width, self.numundo = width, numundo
@@ -553,6 +561,11 @@ class OwnerWalk:
         line = " ".join(cmd)
         if not self.starve:
             return self.drv.run(line)
+        # the user sets a marker now and then, so that steps take text with one on it
+        rows = self.model.rows
+        y = self.marker_rng.randrange(len(rows))
+        self.drv.run("marker %d %d %d" % (self.marker_rng.randrange(MARKERS), y,
+                                          self.marker_rng.randint(0, len(rows[y][1]))))
         before = self.drv.run("dump").state()
         for k in range(1, ALLOCATIONS_MAX):
             self.drv.run("fail %d" % k)

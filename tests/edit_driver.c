@@ -26,12 +26,14 @@
  *                                 every later one fail; 0 gives memory back
  *   brp <row>...                  the breakpoint rows (none: clear them)
  *   mark <y1> <x1> <y2> <x2>      the block's begin and end
+ *   marker <n> <y> <x>            marker <n> of the ten
  *   dump                          print the state, change nothing
  *
  * A string <s> has no blanks: \n is a line break, \xHH a byte, \\ a backslash.
  * Each command prints  R <name> rc=<owner's return code>  then
  *   L <i> <H|S> <row>   B <rows|->   M <y>,<x> <y>,<x>   U ud=<n> rd=<n> save=<n>
  *   Q <sum of the undo list> <of the redo list>, every record with its rows
+ *   and the markers it holds;  P <y>,<x> of each marker
  *   K rows=<first row wider than the width or not ended as a row ends, or -1>
  * and, once buffer 2 is open, the same L and K lines as  L2  and  K2.  The
  * last line is E.
@@ -256,8 +258,31 @@ static unsigned long long sum_int(unsigned long long h, int v)
  return(sum_bytes(h, &v, sizeof v));
 }
 
-/* What an undo list holds, in one number: every record with its rows and
-   breakpoints, so a refused command that changed a record shows. */
+/* Mix what record @u knows of the markers into sum @h: the ones whose text it
+   took, and where each stood on both sides of its step. */
+static unsigned long long sum_markers(unsigned long long h, const Undo *u)
+{
+ const WpeMarkerView *v = u->mk_view;
+ int i;
+
+ h = sum_int(h, u->nmk);
+ for (i = 0; i < u->nmk; i++)
+  h = sum_int(sum_int(sum_int(h, u->mk_n[i]), u->mk_off[i]), u->mk_to[i]);
+ if (v == NULL)
+  return(sum_int(h, 0));
+ for (i = 0; i < E_MARKERS; i++)
+ {
+  h = sum_int(sum_int(h, v->before[i].y), v->before[i].x);
+  h = sum_int(sum_int(h, v->after[i].y), v->after[i].x);
+ }
+ h = sum_int(sum_int(sum_int(h, v->places.top), v->places.rows_before), v->places.rows_after);
+ h = sum_int(sum_int(sum_int(h, v->places.from), v->places.gone), v->places.at);
+ h = sum_int(sum_int(h, v->places.in), v->places.travel);
+ return(sum_int(sum_int(h, v->places.swap_first), v->places.swap_second));
+}
+
+/* What an undo list holds, in one number: every record with its rows,
+   breakpoints and markers, so a refused command that changed a record shows. */
 static unsigned long long list_sum(const Undo *u)
 {
  unsigned long long h = SUM_START;
@@ -272,6 +297,7 @@ static unsigned long long list_sum(const Undo *u)
    h = sum_int(h, u->brk[i]);
   for (i = 0; u->type == E_UNDO_LINES && i < u->n_old; i++)
    h = sum_bytes(sum_int(h, u->old[i].nrc), u->old[i].s, (size_t)u->old[i].nrc);
+  h = sum_markers(h, u);
  }
  return(h);
 }
@@ -293,6 +319,10 @@ static void print_state(const char *name, int rc)
  printf("U ud=%d rd=%d save=%d\n", list_len(first.buf.ud), list_len(first.buf.rd),
         first.win.save);
  printf("Q %llx %llx\n", list_sum(first.buf.ud), list_sum(first.buf.rd));
+ printf("P");
+ for (i = 0; i < E_MARKERS; i++)
+  printf(" %d,%d", first.scr.pt[i].y, first.scr.pt[i].x);
+ printf("\n");
  printf("K rows=%d\n", e_buffer_rows_check(&first.buf));
  if (second.open)
  {
@@ -457,6 +487,11 @@ static int run_command(int n, char **tok)
   first.scr.mark_begin.x = atoi(tok[2]);
   first.scr.mark_end.y = atoi(tok[3]);
   first.scr.mark_end.x = atoi(tok[4]);
+ }
+ else if (strcmp(name, "marker") == 0 && n == 4 && atoi(tok[1]) >= 0 && atoi(tok[1]) < E_MARKERS)
+ {
+  first.scr.pt[atoi(tok[1])].y = atoi(tok[2]);
+  first.scr.pt[atoi(tok[1])].x = atoi(tok[3]);
  }
  else if (strcmp(name, "dump") != 0)
   return(1);

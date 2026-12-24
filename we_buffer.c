@@ -9778,7 +9778,7 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  int r, fault, taken;
  int view, cursor_view;
  POINT view_at, cursor_before, cursor_after;
- WpeMarkerView *markers;
+ WpeMarkerView *markers, *made = NULL;
  POINT now[E_MARKERS];
  int since[E_MARKERS];
  unsigned standing;
@@ -9792,9 +9792,9 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  cursor_view = ((*list)->flags & E_UNDO_CURSOR_VIEW) != 0;
  cursor_before = (*list)->undo_at;
  cursor_after = (*list)->redo_at;
- if ((*list)->mk_view == NULL && buffer_markers_get(b, now) && buffer_markers_any(now))
-  (*list)->mk_view = buffer_marker_view_new();     /* no marker stood when the step was made */
  markers = (*list)->mk_view;
+ if (markers == NULL && buffer_markers_get(b, now) && buffer_markers_any(now))
+  markers = made = buffer_marker_view_new();     /* no marker stood when the step was made */
  standing = buffer_markers_standing(b, markers, replaying);
  buffer_markers_since_note(b, markers, replaying, standing, now, since);
  e_buffer_mark_unset(b, E_BUFFER_MARK_AUTO_INDENT);   /* a replay is not typing: no claim survives it */
@@ -9816,6 +9816,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
    buffer_replay_cursor_pass(b, replaying, &cursor_before, &cursor_after);
   buffer_replay_markers_pass(b, replaying, markers, standing, now, since);
  }
+ else
+  free(made);                /* refused: the record is as it was */
  e_buffer_step_end(b);
  if (b->step_depth > 0)
   b->step_pushed = 0;        /* the key's own step made none of these: its end must not write on the user's older one */
