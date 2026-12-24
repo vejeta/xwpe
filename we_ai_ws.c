@@ -5319,6 +5319,7 @@ static int ws_protect_home(int where, int access, const char *root, const char *
 }
 
 static int ws_ask_git_about_write(const char *rroot, const char *rpath);
+static int ws_protect_git_places(int where, int access, const char *root, const char *rpath);
 static void ws_facts_say_given_up(FENSTER *f);
 
 /* Which repositories the identity a git is handed must hold for. */
@@ -5407,6 +5408,7 @@ int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, siz
  where = ws_protect_own_places(where, access, resolved);
  where = ws_protect_start_folder(where, access, resolved);
  where = ws_protect_home(where, access, rp, resolved);
+ where = ws_protect_git_places(where, access, rp, resolved);
  ws_facts_say_given_up(f);                       /* a question to git this judgement gave up: the pane says what the mark means */
  lexical = wpe_path_absolute_folded(path, lexbuf, sizeof lexbuf);
  if (real && sz && resolved[0] && lexical && strcmp(resolved, lexical) != 0)
@@ -11888,9 +11890,21 @@ static int ws_marks_run(int op, const char *gitdir, const char *paths, size_t le
  return rc;
 }
 
+/** What git said once about the user's own config files, for every repository asked after it. */
+typedef struct { char *text; size_t len; } WsUserAnswer;
+
+/** ws_facts_give_user_files - Read the listing of the user's own files into @facts; @dir: as ws_facts_take_user_files. */
+static void ws_facts_give_user_files(WpeGitFacts *facts, const WsUserAnswer *user, const char *dir)
+{
+ if (!user->text || wpe_gitfacts_take_config(facts, user->text, user->len, dir) != 0 ||
+     wpe_gitfacts_user_files_done(facts) != 0)
+  wpe_gitfacts_fail(facts);
+}
+
 /**
  * ws_facts_take_user_files - Ask git which of the user's own config files it reads.
- * @facts: receives their places; @dir: the workspace a relative origin is read against.
+ * @facts: receives their places; @dir: the workspace a relative origin is read against;
+ * @user: receives the answer itself, the caller's to free.
  *
  * Asked first, outside any repository and with the editor's own GIT_CONFIG_*
  * variables, so the files ~/.gitconfig, the config folder's file, the system
@@ -11898,15 +11912,14 @@ static int ws_marks_run(int op, const char *gitdir, const char *paths, size_t le
  * read-only to the question asked inside each repository: the sandbox's own
  * empty home hides them from it otherwise.
  */
-static void ws_facts_take_user_files(WpeGitFacts *facts, const char *dir)
+static void ws_facts_take_user_files(WpeGitFacts *facts, const char *dir, WsUserAnswer *user)
 {
- size_t len, i, n = 0;
+ size_t i, n = 0;
  const char **files;
- char *buf = ws_git_answer("", WS_GIT_FACTS_USER_ARGS, 1, &len);
 
- if (!buf) { wpe_gitfacts_fail(facts); return; }
- if (wpe_gitfacts_take_config(facts, buf, len, dir) != 0 || wpe_gitfacts_user_files_done(facts) != 0) wpe_gitfacts_fail(facts);
- free(buf);
+ user->text = ws_git_answer("", WS_GIT_FACTS_USER_ARGS, 1, &user->len);
+ ws_facts_give_user_files(facts, user, dir);
+ if (!user->text) return;
  files = calloc(facts->n + 1, sizeof *files);
  if (!files) { wpe_gitfacts_fail(facts); return; }
  for (i = 0; i < facts->n; i++)
@@ -11918,22 +11931,24 @@ static void ws_facts_take_user_files(WpeGitFacts *facts, const char *dir)
 /**
  * ws_facts_take_repository - Ask git, inside one repository, where its hooks
  * are and what its config says.
- * @facts: receives the places; @dir: where git is asked (an outer repository
+ * @facts: receives the places; @own: facts of this repository alone that receive them too, or NULL;
+ * @dir: where git is asked (an outer repository
  * is asked from the workspace: the sandbox shows nothing above it); @top: the
  * work tree a relative path of the answer is read against.
  */
-static void ws_facts_take_repository(WpeGitFacts *facts, const char *dir, const char *top)
+static void ws_facts_take_repository(WpeGitFacts *facts, WpeGitFacts *own, const char *dir, const char *top)
 {
- size_t len;
- char *buf = ws_git_answer(dir, WS_GIT_FACTS_REPO_HOOKS, 0, &len);
+ WpeGitFacts *into[2] = { facts, own };
+ size_t len, unused, i;
+ char *hooks = ws_git_answer(dir, WS_GIT_FACTS_REPO_HOOKS, 0, &unused);
+ char *config = ws_git_answer(dir, WS_GIT_FACTS_REPO_CONFIG, 0, &len);
 
- if (!buf) wpe_gitfacts_fail(facts);
- else if (wpe_gitfacts_take_hooks(facts, buf, dir) != 0) wpe_gitfacts_fail(facts);
- free(buf);
- buf = ws_git_answer(dir, WS_GIT_FACTS_REPO_CONFIG, 0, &len);
- if (!buf) wpe_gitfacts_fail(facts);
- else if (wpe_gitfacts_take_config(facts, buf, len, top) != 0) wpe_gitfacts_fail(facts);
- free(buf);
+ for (i = 0; i < 2 && into[i]; i++)
+  if (!hooks || !config || wpe_gitfacts_take_hooks(into[i], hooks, dir) != 0 ||
+      wpe_gitfacts_take_config(into[i], config, len, top) != 0)
+   wpe_gitfacts_fail(into[i]);
+ free(hooks);
+ free(config);
 }
 
 /** The repository whose question to git was stopped (Esc, the tool limit, the editor's end) in this task: git is not asked about it again until the next task begins (wpe_ai_task_begins).  A task has one workspace, so one is enough. */
@@ -11951,10 +11966,11 @@ static void ws_facts_give_up(const char *rroot, int how)
  ws_facts_give_up_how = how;
 }
 
-/** ws_facts_is_given_up - Was the question to git about @rroot ended in this task? */
+/** ws_facts_is_given_up - Was the question to git about @rroot, or about a folder that holds it or that it holds, ended in this task? */
 static int ws_facts_is_given_up(const char *rroot)
 {
- return ws_facts_given_up[0] && strcmp(ws_facts_given_up, rroot) == 0;
+ return ws_facts_given_up[0] && (strcmp(ws_facts_given_up, rroot) == 0 || wpe_path_lies_in(ws_facts_given_up, rroot) ||
+                                 wpe_path_lies_in(rroot, ws_facts_given_up));
 }
 
 /**
@@ -12000,12 +12016,14 @@ static const WpeGitFacts *ws_facts_ask_for_write(const char *rroot)
  WpeAiWaitScope scope;
  WpeGitFacts f;
  const WpeGitFacts *kept = NULL;
+ WsUserAnswer user;
  int how;
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
  wpe_gitfacts_init(&f);
- ws_facts_take_user_files(&f, rroot);
- ws_facts_take_repository(&f, rroot, rroot);
+ ws_facts_take_user_files(&f, rroot, &user);
+ ws_facts_take_repository(&f, NULL, rroot, rroot);
+ free(user.text);
  wpe_contain_facts_files_set(NULL, 0);
  how = wpe_ai_wait_scope_leave(&scope);
  if (how == WPE_AI_WAIT_WHOLE)
@@ -12048,6 +12066,167 @@ static int ws_ask_git_about_write(const char *rroot, const char *rpath)
  return wpe_gitfacts_mark(kept, rpath) != NULL;
 }
 
+/* ---- what git runs or reads anywhere in the workspace ----------------------------------
+
+   A project's hooks folder, a script its config names and a config it includes can lie outside the project, and
+   his own ~/.gitconfig can name a place in the workspace.  Every repository the scan finds is asked once, its answer
+   is kept with the others (we_gitfacts.h), and a write is looked up in all of them.  The list of repositories holds
+   until a command ran: only a command, or a hosted engine at work, makes one. */
+
+/* The key the answer about the user's own files is kept under: no repository has it. */
+#define WS_PROJECTS_USER ""
+
+typedef struct { char *dir; int unanswered; } WsProject;   /* where git is asked; git gave no answer for it in this look */
+static struct {
+ char root[WPE_PATH_SIZE];                                  /* the workspace the list is of; "": none was made */
+ unsigned commands;                                         /* the commands watched when it was made */
+ WsProject *v;
+ size_t n;
+} ws_projects;
+
+/** ws_projects_forget - Drop the list of repositories: the next write looks for them again. */
+static void ws_projects_forget(void)
+{
+ size_t i;
+
+ for (i = 0; i < ws_projects.n; i++) free(ws_projects.v[i].dir);
+ free(ws_projects.v);
+ memset(&ws_projects, 0, sizeof ws_projects);
+}
+
+/** ws_projects_add - Put a repository at the end of the list, which has room for it.  Return: 1, or 0 out of memory. */
+static int ws_projects_add(const char *dir)
+{
+ char *copy = ws_strdup(dir);
+
+ if (!copy) return 0;
+ ws_projects.v[ws_projects.n++].dir = copy;
+ return 1;
+}
+
+/**
+ * ws_projects_find - Have the list of the workspace's repositories, looking for them when a command ran since.
+ * @rroot: the resolved workspace.  Return: 0, or -1 when the look could not be made.
+ *
+ * The first of the list is the user's own files, which name places whether there is a repository or not.
+ */
+static int ws_projects_find(const char *rroot)
+{
+ WpeGitScan s;
+ size_t i;
+ int running, whole;
+ unsigned commands = wpe_gitwatch_commands(&running);
+
+ if (!running && ws_projects.n && ws_projects.commands == commands && strcmp(ws_projects.root, rroot) == 0) return 0;
+ ws_projects_forget();
+ whole = wpe_git_scan(rroot, &s) == 0 && wpe_path_copy(ws_projects.root, sizeof ws_projects.root, rroot) == 0 &&
+         (ws_projects.v = calloc(s.n + 1, sizeof *ws_projects.v)) != NULL && ws_projects_add(WS_PROJECTS_USER);
+ for (i = 0; whole && i < s.n; i++)
+  whole = ws_projects_add(s.v[i].top[0] ? s.v[i].top : s.v[i].gitdir);
+ wpe_git_scan_free(&s);
+ ws_projects.commands = commands;
+ if (whole) return 0;
+ ws_projects_forget();
+ return -1;
+}
+
+/**
+ * ws_projects_ask_one - Ask git about one repository of the list, and keep its answer.
+ * @p: the repository, or the user's own files; @user: what git said about those.
+ *
+ * A git that cannot answer (a broken config) leaves the project marked: it is not asked about again until a
+ * command ran, and a write inside it asks the user by the project's own rule.
+ */
+static void ws_projects_ask_one(WsProject *p, const WsUserAnswer *user)
+{
+ const char *from = wpe_path_lies_in(ws_projects.root, p->dir) ? p->dir : ws_projects.root;   /* a repository above is asked from the workspace */
+ WpeGitFacts f;
+
+ wpe_gitfacts_init(&f);
+ ws_facts_give_user_files(&f, user, p->dir);
+ if (p->dir[0]) ws_facts_take_repository(&f, NULL, from, p->dir);
+ if (wpe_gitfacts_cache_put(p->dir, &f)) return;
+ p->unanswered = 1;
+ wpe_gitfacts_free(&f);
+}
+
+/**
+ * ws_projects_ask - Ask git about every repository of the list whose answer is not kept, or whose config changed.
+ * Return: 0, or -1 when Esc, the tool limit or the editor's end cut the questions.
+ *
+ * What the user gets: one box and one Esc for all of them, and only the first write after a change waits.
+ */
+static int ws_projects_ask(void)
+{
+ WpeAiWaitScope scope;
+ WpeGitFacts f;
+ WsUserAnswer user = { NULL, 0 };
+ size_t i, asked = 0;
+ int how;
+
+ for (i = 0; i < ws_projects.n; i++) {
+  WsProject *p = &ws_projects.v[i];
+
+  if (p->unanswered || wpe_gitfacts_cache_get(p->dir)) continue;
+  if (asked++ == 0) {
+   wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
+   wpe_gitfacts_init(&f);
+   ws_facts_take_user_files(&f, ws_projects.root, &user);
+   wpe_gitfacts_free(&f);
+  }
+  if (!wpe_ai_wait_scope_over()) ws_projects_ask_one(p, &user);
+ }
+ if (!asked) return 0;
+ free(user.text);
+ wpe_contain_facts_files_set(NULL, 0);
+ how = wpe_ai_wait_scope_leave(&scope);
+ wpe_ai_trace("gitfacts of the workspace's repositories asked=%d of=%d", (int)asked, (int)ws_projects.n);
+ if (how == WPE_AI_WAIT_WHOLE) return 0;
+ ws_facts_give_up(ws_projects.root, how);
+ ws_projects_forget();
+ return -1;
+}
+
+/** ws_in_a_git_folder - Does the file lie in a git folder of the workspace, whatever the folder's name is? */
+static int ws_in_a_git_folder(const char *rroot, const char *rpath)
+{
+ char dir[WPE_PATH_SIZE], *slash;
+ size_t n = strlen(rroot);
+
+ if (wpe_path_copy(dir, sizeof dir, rpath) != 0) return 1;                    /* it cannot be told: ask */
+ while ((slash = strrchr(dir, '/')) != NULL && slash != dir && (size_t)(slash - dir) >= n) {
+  *slash = '\0';
+  if (wpe_git_has_shape(dir)) return 1;
+ }
+ return 0;
+}
+
+/**
+ * ws_protect_git_places - Mark a write that lands where the git of any project of the workspace finds what it runs or reads.
+ * @where: the scope's answer; @access: the access judged; @root: the workspace; @rpath: where the write really
+ * lands, or an empty string when it could not be told.
+ *
+ * What the user gets: a hooks folder his projects share, a script his ~/.gitconfig names, a config a project
+ * includes, a bare repository or a git folder kept beside its project asks at every dial, wherever it lies.
+ * Return: WPE_SCOPE_PROTECTED for such a write, also when the questions to git were stopped; else @where unchanged.
+ */
+static int ws_protect_git_places(int where, int access, const char *root, const char *rpath)
+{
+ char rroot[WPE_PATH_RESOLVED_MAX];
+ size_t i;
+
+ if (access != WPE_SCOPE_WRITE || where != WPE_SCOPE_INSIDE || !rpath[0]) return where;
+ if (wpe_path_resolve(root, rroot, sizeof rroot) != WPE_PATH_RESOLVED) return WPE_SCOPE_PROTECTED;
+ if (ws_in_a_git_folder(rroot, rpath) || ws_facts_is_given_up(rroot)) return WPE_SCOPE_PROTECTED;
+ if (ws_projects_find(rroot) != 0 || ws_projects_ask() != 0) return WPE_SCOPE_PROTECTED;
+ for (i = 0; i < ws_projects.n; i++) {
+  const WpeGitFacts *kept = ws_projects.v[i].unanswered ? NULL : wpe_gitfacts_cache_get(ws_projects.v[i].dir);
+
+  if (kept && wpe_gitfacts_mark(kept, rpath)) return WPE_SCOPE_PROTECTED;
+ }
+ return where;
+}
+
 /** ws_text_same - Are two optional texts the same (both missing, or equal)? */
 static int ws_text_same(const char *a, const char *b)
 {
@@ -12078,11 +12257,13 @@ static int ws_identity_repository_agrees(const char *rroot, const char *top, con
 {
  WpeGitFacts f;
  const char *there[WPE_GIT_IDENTITY_VALUES];
+ WsUserAnswer user;
  int agrees;
 
  wpe_gitfacts_init(&f);
- ws_facts_take_user_files(&f, rroot);
- ws_facts_take_repository(&f, top, top);
+ ws_facts_take_user_files(&f, rroot, &user);
+ ws_facts_take_repository(&f, NULL, top, top);
+ free(user.text);
  wpe_contain_facts_files_set(NULL, 0);
  wpe_gitfacts_identity(&f, there);
  agrees = !f.failed && ws_identity_same((const char *const *)there, who);
@@ -12264,20 +12445,30 @@ static void ws_identity_hand(const char *root, int nested)
  *
  * What the user gets: the review marks a hook, a config file or a script that
  * git would run for the user, wherever git finds it (a hooks folder moved by
- * core.hooksPath, an include, an alias), as git itself reads it.
+ * core.hooksPath, an include, an alias), as git itself reads it.  Each project's
+ * answer is kept, too, so that the run's writes need not ask git again.
  */
 static void ws_facts_collect(WpeGitFacts *facts)
 {
  WpeGitScan s;
+ WpeGitFacts own;
+ WsUserAnswer user;
  size_t i;
 
  wpe_gitfacts_init(facts);
+ ws_projects_forget();
  if (wpe_git_scan(ck_dir, &s) != 0) { wpe_gitfacts_fail(facts); return; }
  if (s.partial) wpe_gitfacts_fail(facts);
- ws_facts_take_user_files(facts, ck_dir);
- for (i = 0; i < s.n; i++)
-  if (s.v[i].kind != WPE_GIT_LINK && s.v[i].kind != WPE_GIT_BARE && s.v[i].top[0])
-   ws_facts_take_repository(facts, s.v[i].outside ? ck_dir : s.v[i].top, s.v[i].top);
+ ws_facts_take_user_files(facts, ck_dir, &user);
+ for (i = 0; i < s.n; i++) {
+  if (s.v[i].kind == WPE_GIT_LINK || s.v[i].kind == WPE_GIT_BARE || !s.v[i].top[0]) continue;
+  wpe_gitfacts_init(&own);
+  ws_facts_give_user_files(&own, &user, s.v[i].top);
+  ws_facts_take_repository(facts, &own, s.v[i].outside ? ck_dir : s.v[i].top, s.v[i].top);
+  /* the workspace's own answer is kept by its first write: a command's sandbox holds what is kept for its folder */
+  if (strcmp(s.v[i].top, ck_dir) == 0 || !wpe_gitfacts_cache_put(s.v[i].top, &own)) wpe_gitfacts_free(&own);
+ }
+ free(user.text);
  wpe_git_scan_free(&s);
  wpe_contain_facts_files_set(NULL, 0);
 }

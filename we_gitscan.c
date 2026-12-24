@@ -230,6 +230,12 @@ static int gs_is_bare(const char *dir)
  return wpe_path_join(p, sizeof p, dir, GS_REFS) == 0 && gs_is_folder(p);
 }
 
+/** wpe_git_has_shape - See we_gitscan.h. */
+int wpe_git_has_shape(const char *dir)
+{
+ return gs_is_bare(dir);
+}
+
 /** gs_dotgit - The entry a folder's .git is, if any. */
 static int gs_dotgit(WpeGitScan *s, const char *top, int outside)
 {

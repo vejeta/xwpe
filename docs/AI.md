@@ -1428,7 +1428,10 @@ project that leads out counts as outside) and judges where a path really lands:
   git run); and your own config folder
   (`~/.config/xwpe/`, `~/.xwpe/`) when the workspace holds it, as it does when
   you edit a file in your home folder. The same names ask in every project (a
-  folder with a git repository) below the workspace. The box shows the diff under
+  folder with a git repository) below the workspace, and so does every place in
+  the workspace that git runs or reads for one of them or by your own
+  `~/.gitconfig` (a hooks folder your projects share, a script, an included
+  config), and any git folder whatever its name (a bare repository). The box shows the diff under
   `! changes how git, the editor or the engine runs code: <path>`, and `n`
   leaves the file as it was. The hosted engine's writes there ask the same way,
   and the Multi-file dialog marks such a file with the same words. Reading them

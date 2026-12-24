@@ -359,6 +359,21 @@ static int gf_key_is_include(const char *key)
 }
 
 /**
+ * gf_untilde - A path of a config with its "~/" put as the home git takes it for, $HOME.
+ * @out/@sz: receive it.  Return: 0, or -1 for another user's home ("~name") and a path that does not fit.
+ */
+static int gf_untilde(const char *word, char *out, size_t sz)
+{
+ char home[WPE_PATH_SIZE];
+
+ if (word[0] != '~')
+  return wpe_path_copy(out, sz, word);
+ if (word[1] != '/' || wpe_user_home(home, sizeof home) != 0)
+  return -1;
+ return wpe_path_join(out, sz, home, word + 2);
+}
+
+/**
  * gf_take_include - The file an include names is a place git reads, active or
  * not: an includeIf that is inactive now becomes active when the user's git
  * is on another branch, and git's own listing does not show it.
@@ -367,14 +382,11 @@ static int gf_key_is_include(const char *key)
  */
 static int gf_take_include(WpeGitFacts *f, const char *value, const char *dir, const char *origin_dir)
 {
- char path[WPE_PATH_SIZE], home[WPE_PATH_SIZE];
+ char path[WPE_PATH_SIZE];
 
  if (!value[0])
   return 0;
- if (strncmp(value, "~/", 2) == 0) {
-  if (wpe_user_home(home, sizeof home) != 0 || wpe_path_join(path, sizeof path, home, value + 2) != 0)
-   return 0;
- } else if (value[0] == '~' || wpe_path_copy(path, sizeof path, value) != 0)
+ if (gf_untilde(value, path, sizeof path) != 0)
   return 0;
  return gf_add_relative(f, origin_dir[0] ? origin_dir : dir, path, 0, 0);
 }
@@ -388,7 +400,7 @@ static int gf_take_include(WpeGitFacts *f, const char *value, const char *dir, c
 static int gf_take_value(WpeGitFacts *f, const char *key, const char *value, const char *dir,
                          const char *origin_dir)
 {
- char word[WPE_PATH_SIZE];
+ char word[WPE_PATH_SIZE], whole[WPE_PATH_SIZE];
  const char *p = value;
  int first = 1, folder = strcmp(key, GF_HOOKS_KEY) == 0;
 
@@ -402,8 +414,9 @@ static int gf_take_value(WpeGitFacts *f, const char *key, const char *value, con
   if (first && w[0] == '!')
    w++;                         /* an alias that runs a shell command */
   first = 0;
-  if (!w[0] || w[0] == '-' || w[0] == '$')
+  if (!w[0] || w[0] == '-' || w[0] == '$' || gf_untilde(w, whole, sizeof whole) != 0)
    continue;
+  w = whole;
   if (gf_add_relative(f, dir, w, folder, 1) != 0 ||
       (origin_dir[0] && w[0] != '/' && gf_add_relative(f, origin_dir, w, folder, 1) != 0))
    return -1;
@@ -552,9 +565,9 @@ const char *wpe_gitfacts_mark(const WpeGitFacts *f, const char *path)
 
 /* ---- the answers kept between questions ---------------------------------- */
 
-/* How many workspaces' answers are kept: the one the user works in, and a few
-   others the assistant visited. */
-#define GF_CACHE_MAX 8
+/* How many answers are kept: every repository the scan keeps of one workspace
+   (WPE_GIT_ENTRY_MAX, 512), and those of the workspaces visited before. */
+#define GF_CACHE_MAX 1024
 
 /* What identifies a config file's state is its content: the hash record's note
    of it (the kind of object, its size and the SHA-256 of what is in it).  A

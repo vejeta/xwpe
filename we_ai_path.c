@@ -356,15 +356,15 @@ static int path_gitdir_of_workspace(const char *rroot, char *out, size_t sz)
 /**
  * path_git_folder - The git folder of a repository whose top is the workspace.
  * @rroot: the resolved workspace; @out/@sz: receive the resolved git folder.
- * Return: 1 when the workspace has a .git folder, or a .git file that leads
- * to one, else 0.
+ * Return: 1 when the workspace has a .git folder, a link to one, or a .git
+ * file that leads to one, else 0.
  */
 static int path_git_folder(const char *rroot, char *out, size_t sz)
 {
  char dir[WPE_PATH_RESOLVED_MAX];
  struct stat st;
  if (path_join(dir, sizeof dir, rroot, PATH_GIT_NAME) < 0) return 0;
- if (lstat(dir, &st) == 0 && S_ISDIR(st.st_mode))
+ if (stat(dir, &st) == 0 && S_ISDIR(st.st_mode))          /* a link to the folder too: git follows it */
   return wpe_path_resolve(dir, out, sz) == WPE_PATH_RESOLVED;
  return path_gitdir_of_workspace(rroot, out, sz);
 }
