@@ -99,8 +99,9 @@ def commit_with(s, words):
     s.key("\r", delay=0.5)
 
 
-def boxes_inside_a_callback(ui):
-    return [l for l in gui_owner.trace_text(ui).splitlines() if UNDER_CALLBACK in l]
+def boxes_inside_a_callback(ui, since=0):
+    """The boxes the trace, from the character @since on, says a callback opened."""
+    return [l for l in gui_owner.trace_text(ui)[since:].splitlines() if UNDER_CALLBACK in l]
 
 
 class Deaf:
@@ -151,12 +152,14 @@ def test_the_commits_dialog_opens_at_the_turn(tmp_path):
     with Deaf(tmp_path) as e:
         s = e.s
         e.interrupted()
+        stopped = len(gui_owner.trace_text(e.ui))   # before it, the wait box of a slow git is the engine's own request's
         assert wait_trace(s, e.ai, GIVEN_UP, PAST_THE_DEADLINE_S), e.ai_trace()[-800:]
         open_the_review(s, e.ai)
         commit_with(s, "his words")
         assert wait_until(s, lambda: e.commits()[0] == "his words", 40, what="the commit"), shown(s)
         assert wait_trace(s, e.ai, "host end notice=", 20), e.ai_trace()[-800:]
-        assert not boxes_inside_a_callback(e.ui), "\n".join(boxes_inside_a_callback(e.ui))
+        strays = boxes_inside_a_callback(e.ui, stopped)
+        assert not strays, "\n".join(strays)
 
 
 def test_the_commits_dialog_after_an_agents_run_opens_at_the_turn(tmp_path):
