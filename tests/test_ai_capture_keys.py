@@ -8,6 +8,7 @@ After a commit whose hooks changed nothing, the next reader is the assistant's c
 is read from its prompt (the AI trace's "chat prompt=" line once Enter sends it).  The X11 and Wayland rows
 are in tests/x11/test_ai_capture_keys.py (the same module runs under Wayland).
 """
+import os
 import pathlib
 
 import pytest
@@ -66,6 +67,30 @@ def _commit_with(s, trace, typed, *after_box):
     _end_of_commit(s, trace)
 
 
+def _hooks_hold(tmp_path):
+    """(the editor's environment, the fifo that lets it go): the editor stops where the hooks' box would take
+    the keys typed before it.  An Esc typed before that box meets no other waiting box of the commit (the
+    check of git's settings, the staging), which would take it and stop only itself while the commit went on."""
+    fifo = tmp_path / "hooks.fifo"
+    os.mkfifo(str(fifo))
+    return {"XWPE_UI_HOLD": "hooks-wait=%s" % fifo}, fifo
+
+
+def _commit_typed_at_the_hold(s, trace, tmp_path, fifo, typed):
+    """c, the Enter of the message, then @typed while the editor stands where the hooks' box would take its
+    keys, then the box and the end of the commit."""
+    s.key("c", delay=1.2)
+    s.key("\r", delay=0.2)
+    assert wait_until(s, lambda: "hold hooks-wait" in "\n".join(_ui_lines(tmp_path, "hold hooks-wait")), 60,
+                      what="the editor to stand at the hooks' box")
+    s.burst(*typed, delay=0.2)
+    keeper = os.open(str(fifo), os.O_RDWR)
+    os.write(keeper, b"x")
+    os.close(keeper)
+    _wait_box(s, trace)
+    _end_of_commit(s, trace)
+
+
 # The hooks flow starts 48 sandboxed steps (counted in the row's trace).
 HOOKS_FLOW_STEPS = 48
 
@@ -78,11 +103,12 @@ def test_k2_an_esc_typed_before_the_hooks_box_stops_the_hooks_and_the_other_keys
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": SLOW})
     before = _head(ws, tmp_path)
+    hold, fifo = _hooks_hold(tmp_path)
 
     def steps(s, trace):
-        _commit_with(s, trace, ("abc", ESC))
+        _commit_typed_at_the_hold(s, trace, tmp_path, fifo, ("abc", ESC))
 
-    shown, trace = _run(tmp_path, ws, steps)
+    shown, trace = _run(tmp_path, ws, steps, more=hold)
     assert "changeset hooks stopped" in trace, trace[-600:]
     assert _head(ws, tmp_path) == before
     assert any("kept=3 refused=0 stop=1" in l for l in _ui_lines(tmp_path, HOLD)), _ui_lines(tmp_path, "keys")
@@ -95,13 +121,14 @@ def test_k2_the_early_esc_is_not_passed_on_to_the_next_reader(tmp_path):
     type-ahead is the three kept keys, never four (the Esc was not kept, so it was not given on)."""
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": SLOW})
+    hold, fifo = _hooks_hold(tmp_path)
 
     def steps(s, trace):
-        _commit_with(s, trace, ("abc", ESC))
+        _commit_typed_at_the_hold(s, trace, tmp_path, fifo, ("abc", ESC))
         assert wait_until(s, lambda: len(_ui_lines(tmp_path, "ask review dropped=")) >= 2, 60,
                           what="the review asked again")      # before the session's own closing key
 
-    shown, trace = _run(tmp_path, ws, steps)
+    shown, trace = _run(tmp_path, ws, steps, more=hold)
     assert "changeset hooks stopped" in trace, trace[-600:]
     asked = _ui_lines(tmp_path, "ask review dropped=")
     assert asked and asked[-1].startswith("ask review dropped=3 "), asked
