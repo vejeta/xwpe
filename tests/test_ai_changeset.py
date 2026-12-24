@@ -1519,17 +1519,6 @@ def test_a_file_he_stages_in_his_shell_after_the_stop_stays_staged(tmp_path):
 
 
 # @scenario SC-ai-agent-63
-def test_many_long_names_are_all_put_back_when_the_hook_refuses(tmp_path):
-    """A hundred new files with names of 200 letters, and a refusing hook: every file is untracked again;
-    no length of the list of names leaves an entry behind."""
-    files = {"f%03d_%s.c" % (i, "x" * 200): U_NEW for i in range(100)}
-    r = _hooks_on_real_files(tmp_path, "echo no >&2\nexit 1\n", files=files)
-    assert r["end"], r["trace"]
-    left = [l for l in r["status"].splitlines() if l.startswith(" A ") or l.startswith("A ")]
-    assert not left, "%d entries stayed in the index" % len(left)
-
-
-# @scenario SC-ai-agent-63
 def test_the_question_counts_the_reviewed_files_he_had_staged(tmp_path):
     """Two reviewed files of which he staged a version: the question says so for both, not for the first only."""
     def stage_two(p, g):

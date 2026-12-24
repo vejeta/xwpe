@@ -10197,7 +10197,7 @@ static void ws_hookcmt_reset(const WsHookCommit *a, int made)
     so no length of names stops it. */
  static const char not_made[] =
   "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && : > \"$" WS_ROOM_OUT_VAR "/fix\"; "
-  "if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only --diff-filter=A -- "
+  "if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only --diff-filter=AD -- "
   "< \"$" WS_ROOM_IN_VAR "/names\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
   "if [ -s \"$" WS_ROOM_IN_VAR "/gone\" ]; then xargs -0 " WS_GIT_WORD " diff-index -z --cached --name-only --diff-filter=D HEAD -- "
   "< \"$" WS_ROOM_IN_VAR "/gone\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
@@ -10414,8 +10414,8 @@ static int ws_hookcmt_agreed(FENSTER *f, WsStage *stage)
  if (staged_count == 1)
   WPE_FMT_SHOWN(question, "%s  Your staged version of %s is replaced by the reviewed file.", WS_HOOKS_ASK_REAL, staged);
  else if (staged_count > 1)
-  WPE_FMT_SHOWN(question, "%s  Your staged versions of %s and %d more files are replaced by the reviewed files.",
-                WS_HOOKS_ASK_REAL, staged, staged_count - 1);
+  WPE_FMT_SHOWN(question, "%s  Your staged versions of %s and %d more %s are replaced by the reviewed files.",
+                WS_HOOKS_ASK_REAL, staged, staged_count - 1, staged_count == 2 ? "file" : "files");
  else
   WPE_FMT_SHOWN(question, "%s", WS_HOOKS_ASK_REAL);
  wpe_ai_trace("changeset hooks asked");
