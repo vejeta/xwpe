@@ -18931,6 +18931,25 @@ static void ai_opt_lookups_apply(FENSTER *f, int chosen, int opened)
 /* What the bar says when the agent followed the user's pick of the Claude CLI. */
 #define AI_AGENT_FOLLOWS_SAY "AI: Alt-A g runs Claude Code now; Options > AI, Agent has Built-in"
 
+#ifdef WPE_AI_AGENT_HOST
+/**
+ * ai_opt_engine_apply - Take the agent the dialog's radio says, or the one the new backend asks for.
+ * @chosen: the radio, 1 for Claude Code; @new_be: the backend the dialog says; @was: what it opened with.
+ *
+ * What the user gets: who picks Claude for the chat expects Claude Code behind Alt-A g too.  The agent follows
+ * that pick once, and the bar says so; Built-in chosen in the dialog afterwards stays.
+ * Return: 1 when the agent followed the backend.
+ */
+static int ai_opt_engine_apply(int chosen, int new_be, const struct ai_opt_opened *was)
+{
+ int follows = chosen != 1 && new_be == WPE_AI_CLAUDECLI && new_be != was->backend &&
+               was->agent_engine == WPE_AI_ENGINE_BUILTIN;
+
+ e_ai_agent_engine = (chosen == 1 || follows) ? WPE_AI_ENGINE_CLAUDE_HOST : WPE_AI_ENGINE_BUILTIN;
+ return follows;
+}
+#endif
+
 int e_ai_options(FENSTER *f)
 {
  static const char *bklab[4] = { "Claude CLI (login)", "Ollama (local)   ",
@@ -19082,14 +19101,7 @@ int e_ai_options(FENSTER *f)
      one), so it survives the session; e_ai_key holds it meanwhile. */
   ai_opt_save_key(e_ai_provider, e_ai_key);
 #ifdef WPE_AI_AGENT_HOST
- e_ai_agent_engine = (o->pstr[2]->num == 1) ? WPE_AI_ENGINE_CLAUDE_HOST
-                                            : WPE_AI_ENGINE_BUILTIN;
- /* Who picks Claude for the chat expects Claude Code behind Alt-A g too.  The agent follows that pick once,
-    and the bar says so; Built-in chosen in the dialog afterwards stays. */
- agent_follows = new_be == WPE_AI_CLAUDECLI && new_be != opened.backend && e_ai_agent_engine == WPE_AI_ENGINE_BUILTIN
-                 && opened.agent_engine == WPE_AI_ENGINE_BUILTIN;
- if (agent_follows)
-  e_ai_agent_engine = WPE_AI_ENGINE_CLAUDE_HOST;
+ agent_follows = ai_opt_engine_apply(o->pstr[2]->num, new_be, &opened);
 #endif
  if (f->ed->edopt != edopt_before) {
   e_switch_blst(f->ed); e_refresh_editor_bars(f->ed); e_repaint_desk(f);
@@ -19115,8 +19127,7 @@ int e_ai_options(FENSTER *f)
  e_save_opt(f);              /* Ok persists the working mode -- no separate save */
  g_ai_opt_dlg = NULL;
  freeostr(o);
- if (agent_follows)
-  e_status_say_when_free(AI_AGENT_FOLLOWS_SAY);       /* the dialog's own repaint comes after this */
+ if (agent_follows) e_status_say_when_free(AI_AGENT_FOLLOWS_SAY);       /* the dialog's own repaint comes after this */
  return 0;
 }
 
