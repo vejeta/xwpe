@@ -278,7 +278,8 @@ static void protected_cases(void)
  expect("AGENTS.md, written", "ws/AGENTS.md", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_PROTECTED);
  expect("CLAUDE.md, written", "ws/CLAUDE.md", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_PROTECTED);
  expect("QWEN.md, written", "ws/QWEN.md", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_PROTECTED);
- expect("a CLAUDE.md below the top", "ws/sub/CLAUDE.md", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_INSIDE);
+ expect("a CLAUDE.md below the top", "ws/.github/CLAUDE.md", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_INSIDE);
+ expect("a CLAUDE.md of a repository below the top", "ws/sub/CLAUDE.md", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_PROTECTED);
  expect("the engine's settings, written", "ws/.claude/settings.json", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_PROTECTED);
  expect("the MCP servers, written", "ws/.mcp.json", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_PROTECTED);
  expect("a Qwen setting, written", "ws/.qwen/settings.json", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_PROTECTED);
@@ -286,7 +287,8 @@ static void protected_cases(void)
  expect("a nested repository's config", "ws/sub/.git/config", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_PROTECTED);
  expect("a link into git's folder", "ws/hooklink/post-checkout", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_PROTECTED);
  expect("a folder only named like git's", "ws/.github/workflow.yml", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_INSIDE);
- expect("an xwperc below the top", "ws/sub/xwperc", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_INSIDE);
+ expect("an xwperc below the top", "ws/.github/xwperc", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_INSIDE);
+ expect("an xwperc of a repository below the top", "ws/sub/xwperc", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_PROTECTED);
  expect("an ordinary file, written", "ws/inside.txt", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_INSIDE);
  expect_in("a worktree's git folder named by its .git file", "wt", "wt/inner/gd/hooks/pre-commit",
            WPE_SCOPE_WRITE, WPE_SCOPE_PROTECTED);
@@ -297,8 +299,10 @@ static void protected_cases(void)
  expect("husky's hook folder", "ws/.husky/pre-commit", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_PROTECTED);
  expect("the submodules git fetches", "ws/.gitmodules", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_PROTECTED);
  expect("an attributes file below the top", "ws/sub/.gitattributes", WPE_SCOPE_WRITE, NULL, NULL, WPE_SCOPE_PROTECTED);
- expect("a pre-commit config below the top", "ws/sub/.pre-commit-config.yaml", WPE_SCOPE_WRITE, NULL, NULL,
+ expect("a pre-commit config below the top", "ws/.github/.pre-commit-config.yaml", WPE_SCOPE_WRITE, NULL, NULL,
         WPE_SCOPE_INSIDE);
+ expect("a pre-commit config of a repository below the top", "ws/sub/.pre-commit-config.yaml", WPE_SCOPE_WRITE, NULL, NULL,
+        WPE_SCOPE_PROTECTED);
  lies_in_cases();
 }
 

@@ -201,7 +201,9 @@ CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_obj
 #                       record of one run on purpose, and decides one thing, whether g is offered; no verdict,
 #                       copy or revert reads it
 #   ws_hook_files       the names of the hook files, one text for one box
-FILE_SCOPE_ALLOWED="ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess"
+#   ws_projects         the repositories of the workspace git was asked about, for the question a write is put
+#                       by; it holds no file of the run, and no verdict, copy or revert reads it
+FILE_SCOPE_ALLOWED="ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess"
 # Clause t: no time in the decision.  The names of a clock or of a file's times, in the two files that
 # decide; and, in the functions that decide which copy holds a text, the identity judges that read times.
 T_NAMES="st_ctim st_mtim st_ctime st_mtime CLOCK_REALTIME CLOCK_REALTIME_COARSE"

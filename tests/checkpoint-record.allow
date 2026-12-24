@@ -82,6 +82,9 @@ we_ai_ws.c|e:ws_door_ask_git|2|keep|the door's question to git (is the file as t
 we_ai_ws.c|a:ws_facts_ask_for_write|2|keep|the question a write asks git as a level of the one wait (box and stop); it writes no checkpoint
 we_ai_ws.c|b:ws_facts_ask_for_write|2|keep|the question a write asks git as a level of the one wait (box and stop); it writes no checkpoint
 we_ai_ws.c|e:ws_facts_ask_for_write|2|keep|the question a write asks git as a level of the one wait (box and stop); it writes no checkpoint
+we_ai_ws.c|a:ws_projects_ask|2|keep|the questions a write asks git about the workspace's repositories, as one level of the one wait (box and stop); it writes no checkpoint
+we_ai_ws.c|b:ws_projects_ask|2|keep|the questions a write asks git about the workspace's repositories, as one level of the one wait (box and stop); it writes no checkpoint
+we_ai_ws.c|e:ws_projects_ask|2|keep|the questions a write asks git about the workspace's repositories, as one level of the one wait (box and stop); it writes no checkpoint
 we_ai_ws.c|a:ws_identity_nested_agree|2|keep|the question to git about the repositories below the workspace, asked as a level of the one wait (box and stop); it writes no checkpoint
 we_ai_ws.c|b:ws_identity_nested_agree|2|keep|the question to git about the repositories below the workspace, asked as a level of the one wait (box and stop); it writes no checkpoint
 we_ai_ws.c|e:ws_identity_nested_agree|2|keep|the question to git about the repositories below the workspace, asked as a level of the one wait (box and stop); it writes no checkpoint

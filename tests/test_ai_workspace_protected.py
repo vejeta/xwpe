@@ -513,7 +513,8 @@ def test_a_hooks_folder_named_by_a_project_the_run_made_asks(tmp_path):
         s.key(ALT.AI); s.key("g")
         s.key("go"); s.key("\r", delay=1.0)
         settled = gui_owner.box_settled("diff-box")
-        wait_until(s, lambda: settled in _trace(tmp_path) or _run_is_over(tmp_path), WAIT_RUN_SECONDS, what="the box")
+        assert wait_until(s, lambda: settled in _trace(tmp_path) or _run_is_over(tmp_path), WAIT_RUN_SECONDS,
+                          what="the box"), _trace(tmp_path)[-2000:]
         screen = "\n".join(s.display())
         if settled in _trace(tmp_path):
             s.key("n", delay=0.8)
