@@ -284,6 +284,10 @@ static int e_info_chunk_bytes(const char *str, int cells, int max)
  return(at);
 }
 
+/* How many rows the lines of the information box that is up are scrolled, and how many rows they take in all. */
+static int e_info_scroll;
+static int e_info_total;
+
 /**
  * e_info_line - Print one line of an information box, cut at its frame.
  * @box: the open box; @dx: @dy: the line's place from the box's corner;
@@ -297,10 +301,12 @@ static void e_info_line(WpeBox *box, int dx, int dy, const char *text, int col)
 {
  char cut[WPE_FIT_SIZE(E_INFO_LINE_CELLS)];
  int x = box->at.bx_left + dx;
- int y = box->at.bx_top + dy;
+ int y = box->at.bx_top + dy - e_info_scroll;
  int room = box->at.bx_right - x;
 
- if (y >= box->at.bx_bottom || room <= 0)
+ if (dy + 1 > e_info_total)
+  e_info_total = dy + 1;
+ if (dy - e_info_scroll < 1 || y >= box->at.bx_bottom || room <= 0)
   return;
  if (room > E_INFO_LINE_CELLS)
   room = E_INFO_LINE_CELLS;
@@ -310,6 +316,42 @@ static void e_info_line(WpeBox *box, int dx, int dy, const char *text, int col)
   text = cut;
  }
  e_pr_str(x, y, (char *)text, col, 0, 0, 0, 0);
+}
+
+/**
+ * e_info_scrolled - Scroll the lines of an information box the screen cuts, when the key asks for it.
+ * @box: the open box; @c: the key.
+ * Return: 1 when @c was a scroll key (Up, Down, PgUp, PgDn or the wheel) of a box with more lines than it
+ * shows, whether or not the lines moved; else 0.
+ *
+ * What the user gets: About and System Information can be read to the end on a small screen.
+ */
+static int e_info_scrolled(WpeBox *box, int c)
+{
+ int visible = box->at.bx_bottom - box->at.bx_top - 1;
+ int most = e_info_total - 1 - visible;
+ int step = visible > 1 ? visible - 1 : 1;
+ int want = e_info_scroll;
+
+ if (most <= 0)
+  return(0);
+ if (c == CUP || c == WPE_SCROLL_UP)
+  want--;
+ else if (c == CDO || c == WPE_SCROLL_DOWN)
+  want++;
+ else if (c == BUP)
+  want -= step;
+ else if (c == BDO)
+  want += step;
+ else
+  return(0);
+ want = want < 0 ? 0 : (want > most ? most : want);
+ if (want != e_info_scroll)
+ {
+  e_info_scroll = want;
+  wpe_box_redraw(box);
+ }
+ return(1);
 }
 
 /**
@@ -331,7 +373,7 @@ static int e_opt_box_wait_key(WpeBox *box, WpeAsk *ask)
 #if  MOUSE
  e_hold_until_release("a click that opened an information box");
 #endif
- while ((c = wpe_paint_ask_key(ask)) == WPE_RESIZE)
+ while ((c = wpe_paint_ask_key(ask)) == WPE_RESIZE || e_info_scrolled(box, c))
  {
   if (box->pic == NULL)
    return(WPE_ESC);
@@ -353,6 +395,8 @@ static int e_opt_box_show(WpeBox *box, FENSTER *f)
  WpeAsk ask = WPE_ASK(box->what);
 
  fk_cursor(0);
+ e_info_scroll = 0;
+ e_info_total = 0;
  if (wpe_box_open(box) != WPE_BOX_DRAWN)
  {
   e_error(e_msg[ERR_LOWMEM], 1, f->fb);

@@ -225,6 +225,28 @@ def test_the_compiler_list_follows_its_selection_on_a_small_screen(tmp_path, col
         assert "Add Compiler" not in _screen(s) and "int main" in _screen(s), _screen(s)
 
 
+PAGE_DOWN = "\033[6~"
+WHEEL_DOWN = "\033[<65;5;3M"
+
+
+@pytest.mark.parametrize("cols,rows,letter,last_line", [(40, 10, "a", "redistribute"), (30, 10, "a", "redistribute"),
+                                                       (40, 10, "s", "Number of Files"),
+                                                       (30, 10, "s", "Number of Files")])
+@pytest.mark.parametrize("key", [PAGE_DOWN, "\033[B", WHEEL_DOWN], ids=["PgDn", "Down", "wheel"])
+def test_the_about_and_information_boxes_scroll_to_their_last_line(tmp_path, cols, rows, letter, last_line, key):
+    with WpeSession(str(tmp_path), SEED, cols=cols, rows=rows) as s:
+        s.key("\033#", delay=0.4)
+        s.key(letter, delay=0.9)
+        assert last_line not in _screen(s), "the last line is on the screen already:\n" + _screen(s)
+        for _ in range(40):
+            if last_line in _screen(s):
+                break
+            s.key(key, delay=0.3)
+        assert last_line in _screen(s), "the last line never came into view:\n" + _screen(s)
+        s.key(ESC, delay=0.6)
+        assert last_line not in _screen(s) and "int main" in _screen(s), _screen(s)
+
+
 ALT_F2 = "\033\033OQ"            # Esc prefix + F2: the terminal's Alt-F2, the box's keyboard move
 
 
