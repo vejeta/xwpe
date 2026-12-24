@@ -26,12 +26,13 @@ def _text_area(xwpe):
 
 
 def _settled(xwpe):
-    """The picture once the editor has stopped drawing: two in a row alike (typed text arrives late)."""
-    seen = [_text_area(xwpe)]
+    """The picture once the editor has stopped drawing: two in a row alike, half a second between them
+    (typed text arrives late)."""
+    seen = []
 
     def still():
         seen.append(_text_area(xwpe))
-        return ImageChops.difference(seen[-2], seen[-1]).getbbox() is None
+        return len(seen) > 1 and ImageChops.difference(seen[-2], seen[-1]).getbbox() is None
 
     wait_for(still, "the picture to stop changing", SETTLE_S, poll=SETTLE_POLL_S)
     return seen[-1]
