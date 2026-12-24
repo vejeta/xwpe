@@ -12874,7 +12874,11 @@ static struct {
  int first;                /* the run is the start's: its stop is the
                               program's start                          */
  int runtime_steps;        /* runtime stops F8 has run past so far       */
+ int from_library;         /* the step starts inside a library, under the
+                              user's line that Pause marked: runtime stops
+                              are left by stepping out, not by running on */
 } g_dap_run;
+static int g_dap_above_library;   /* Pause marked a frame above the stopped one */
 
 /**
  * e_d_dap_answer_fd - The adapter's descriptor, as the run watches it.
@@ -13139,7 +13143,7 @@ static void e_d_dap_stopped(FENSTER *f)
  }
  if (!first && e_d_dap_runs_out_of_runtime())
  {
-  e_d_dap_run_on(f, "continue");
+  e_d_dap_run_on(f, g_dap_run.from_library ? "stepOut" : "continue");
   return;
  }
  e_d_dap_stop_ask(f, 0);
@@ -13213,6 +13217,8 @@ static int e_d_dap_resume_run(FENSTER *f, const char *verb, int kind)
  g_dap_run.kind = kind;
  g_dap_run.first = 0;
  g_dap_run.runtime_steps = 0;
+ g_dap_run.from_library = g_dap_above_library;
+ g_dap_above_library = 0;
  if (e_dap_resume(g_dap, verb) != 0)
   return(e_d_quit(f));
  return(e_d_run_hand_over(f, e_d_dap_run_ops(), 0));
@@ -23718,6 +23724,7 @@ static int e_d_dap_pause_pick(int by_pause)
   snprintf(g_dap_stop_file, sizeof g_dap_stop_file, "%s", e_d_frames[i].file);
   g_dap_stop_line = e_d_frames[i].line;
   e_dap_select_frame(g_dap, e_d_frames[i].dap_id);
+  g_dap_above_library = (i > 0);       /* the next step starts below his line */
   return(i);
  }
  (void)by_pause;

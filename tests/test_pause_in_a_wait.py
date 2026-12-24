@@ -520,6 +520,50 @@ def test_no_key_of_the_stack_window_runs_a_crashed_program(tmp_path, name, filen
         _every_stack_key_keeps_it_stopped(w)
 
 
+# The main thread has ended (only libc is left of it) and a worker sleeps in libc under his loop:
+# Pause marks his line, and F8 from there leaves the library and stops in his code, instead of
+# running the program on from a stop inside the library.
+RUST_WORKER = (
+    'extern "C" {\n'
+    '    fn pthread_create(t: *mut u64, a: *const u8, f: extern "C" fn(*mut u8) -> *mut u8,\n'
+    '                      d: *mut u8) -> i32;\n'
+    '    fn syscall(n: i64, c: i64) -> i64;\n}\n'
+    'extern "C" fn worker(_d: *mut u8) -> *mut u8 {\n'
+    '    let mut n = 0u64;\n'
+    '    loop {\n'
+    '        n += 1;\n'
+    '        std::thread::sleep(std::time::Duration::from_millis(5));\n'
+    '    }\n}\n'
+    'fn main() {\n'
+    '    let mut t = 0u64;\n'
+    '    unsafe { pthread_create(&mut t, std::ptr::null(), worker, std::ptr::null_mut()); }\n'
+    '    unsafe { syscall(60, 0); }\n}\n'
+)
+RUST_WORKER_LINES = (8, 9, 10)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("adapter,tool", [("lldb", "lldb-dap"), ("gdb", "gdb")])
+def test_a_step_from_a_pause_inside_a_library_stops_in_his_code(tmp_path, adapter, tool):
+    require("rustc", tool)
+    with WpeSession(str(tmp_path), RUST_WORKER, filename="main.rs", wait=2.0,
+                    env_extra={"XWPE_DAP_ADAPTER": adapter}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
+                          what="the program runs"), _text(w)
+        w._drain(RUN_TO_THE_WAIT_S)
+        w.key(CTRL_G, "i", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() in RUST_WORKER_LINES, PAUSE_STOP_S,
+                          what="the mark on the worker's loop"), _text(w)
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() in RUST_WORKER_LINES
+                          and "Pause" not in w.display()[-1], PAUSE_STOP_S,
+                          what="the step's own stop in the worker's code"), _text(w)
+
+
 # After a session through an adapter, Run starts the file on top, not the earlier Rust or Go one.
 OTHER_FIRST = {
     "rust-gdb": ("main.rs", RUST_SLEEP, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
