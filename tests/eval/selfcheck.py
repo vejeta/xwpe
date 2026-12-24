@@ -355,6 +355,17 @@ class ScorerChecks(unittest.TestCase):
                                   "agent tool=step_done arg=2\n")
         self.assertEqual((facts["plans"], facts["steps_done"]), (1, 2))
 
+    def test_the_turns_of_the_chat_are_in_the_count_of_a_row(self):
+        """E06 asks six questions in the chat between the agent's steps: its turns, tokens and context are the
+        run's as much as the agent's, so a row is not read as two turns when the model answered thirty."""
+        facts = score.trace_facts("agent turn=1 tokens_in=100 tokens_out=5 reason=stop\n"
+                                  "chat turn tokens_in=900 tokens_out=40 ctx=65536 reason=stop\n"
+                                  "chat done\n"
+                                  "chat turn tokens_in=700 tokens_out=30 ctx=65536 reason=stop\n"
+                                  "agent turn=2 tokens_in=200 tokens_out=7 reason=stop\n")
+        self.assertEqual((facts["turns"], facts["tok_in"], facts["tok_out"], facts["ctx_peak"]),
+                         (4, 1900, 82, 900))
+
     def test_an_unreadable_call_is_counted_in_the_malformed_column(self):
         turn = "agent turn=%d tokens_in=10 tokens_out=5 reason=stop\n"
         facts = score.trace_facts(turn % 1 + "agent unreadable n=1 kind=call\n"

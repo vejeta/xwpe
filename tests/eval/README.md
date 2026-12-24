@@ -143,7 +143,8 @@ denials cost_usd notes`
   the same as the reference one.
 - `tool_calls`, `denials`: counted from the editor's trace today.
 - `turns`, `tok_in`, `tok_out`, `ctx_peak`, `folds`, `loop_stops`,
-  `cut_retries`: read from `agent turn=` / `agent fold` / `agent cut` /
+  `cut_retries`: read from `agent turn=` and `chat turn ` (E06's questions in
+  the chat count as turns) / `agent fold` / `agent cut` /
   `agent end` trace lines once the editor writes them. Until then the cell is
   empty. Empty means not measured, never zero. `malformed` counts the
   `agent unreadable` trace lines: the replies the editor asked again because

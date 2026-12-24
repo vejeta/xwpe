@@ -414,7 +414,7 @@ def trace_facts(trace_text):
         "folds": None, "loop_stops": None, "cut_retries": None,
         "malformed": None, "end_reason": None,
     }
-    turn_lines = [ln for ln in lines if "agent turn=" in ln]
+    turn_lines = [ln for ln in lines if "agent turn=" in ln or ln.startswith("chat turn ")]
     if turn_lines:
         tin = _ints(turn_lines, "tokens_in")
         tout = _ints(turn_lines, "tokens_out")
