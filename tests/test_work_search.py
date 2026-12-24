@@ -124,6 +124,46 @@ def test_a_file_manager_tree_stopped_says_so_in_the_dirtree_label(tmp_path):
         assert s.alive()
 
 
+FOLDER_FIRST_LOOKS = 2           # the read of the folder asks twice before it ends whole
+CLOSED_S = 20.0                  # before XWPE_TEST_WAIT_SCALE: the File Manager answers Esc
+
+
+def test_a_file_manager_list_read_again_with_no_name_is_left_with_one_key(tmp_path):
+    """After Attributes on a file in the list the folder is read again, and
+    when that read finds no name (the files are gone, or Esc stopped it before
+    the first) the list is empty: Alt-F, the key that came back to it, goes to
+    the name field and Esc closes the File Manager, instead of the editor going
+    round for ever and hearing no key.  Red when the editor loops: Esc does not
+    close the File Manager within its own limit."""
+    wd = str(tmp_path)
+    fifo, trace, env = _held(tmp_path, "Folder")
+    _tree(wd)
+    with WpeSession(wd, "int main;\n", filename="t.c", env_extra=env) as s:
+        s.key(F3)
+        for look in range(1, FOLDER_FIRST_LOOKS + 1):
+            assert wait_trace(s, trace, "hold work Folder", count=look), gui_owner.trace_text(trace)
+            release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "work end Folder stopped=0"), gui_owner.trace_text(trace)
+        wait_until(s, lambda: "a.c" in _screen(s), BOX_GONE_S, what="the list read whole")
+        s.key("\033f")                                 # Alt-F: the file list
+        s.key("\033a")                                 # Alt-A: Attributes of the file the list stands on
+        for name in os.listdir(wd):                    # the files go while the question is up
+            if os.path.isfile(os.path.join(wd, name)):
+                os.remove(os.path.join(wd, name))
+        s.key(ENTER, delay=0.4)                        # accept: it cannot change the file, and says so
+        assert wait_until(s, lambda: "Cannot change the permissions" in _screen(s), BOX_GONE_S,
+                          what="the notice that nothing was changed"), _screen(s)
+        s.key(ENTER, delay=0.4)
+        for look in range(FOLDER_FIRST_LOOKS + 1, 2 * FOLDER_FIRST_LOOKS + 1):    # the folder is read again, empty
+            assert wait_trace(s, trace, "hold work Folder", count=look), gui_owner.trace_text(trace)
+            release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "work end Folder stopped=0", count=2), gui_owner.trace_text(trace)
+        s.key(ESC)
+        assert wait_until(s, lambda: "Files:" not in _screen(s) and "DirTree" not in _screen(s), CLOSED_S, what="the File Manager closed"), \
+            "Esc did not close the File Manager:\n" + _screen(s)
+        assert s.alive()
+
+
 def test_a_file_manager_list_not_stopped_has_its_plain_label(tmp_path):
     wd = str(tmp_path)
     _tree(wd)

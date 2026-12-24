@@ -1403,6 +1403,8 @@ int WpeHandleFileManager(ECNT * cn)
         if(b->df->anz < 1)
         {
           c = cold;
+          if(c == AltF)          /* the list is empty and was where the keys came from: the name field is next */
+            c = AltN;
           break;
         }
         cold = c;
