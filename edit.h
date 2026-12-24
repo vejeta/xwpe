@@ -596,7 +596,7 @@ typedef struct {
                           answers it only after a second of silence */
  int letters_off;      /* ... and whose yes starts a command: no plain letter
                           answers it at all, and Enter only behind his Tab */
- int focus_by_hand;    /* his Tab or arrow chose the button under the focus */
+ int focus_by_hand;    /* his Tab chose the button under the focus */
 } W_OPTSTR;
 
 typedef struct wpeOptionSection {

@@ -185,6 +185,26 @@ def test_a_box_that_opened_by_itself_is_answered_on_purpose(tmp_path, keys):
 
 # @scenario SC-debug-115
 @needs_gdb
+@pytest.mark.parametrize("arrow", ["\033[D", "\033[C", "\033[A", "\033[B"], ids=["left", "right", "up", "down"])
+def test_an_arrow_and_enter_answer_nothing(tmp_path, arrow):
+    """He moves in his text and breaks the line there, slowly: Left and Enter
+    were Run it, as the focus starts beside it.  Only Tab chooses a button."""
+    folder, session = _brought_by_the_build(tmp_path)
+    with session as s:
+        _start(s, "borland")
+        assert _asked(s, folder), folder.traced()
+        s._drain(SILENCE_S)
+        for key in (arrow, "\r"):
+            s.key(key, delay=SLOW_PACE_S)
+        answered, screen = _answers(folder), _screen(s)
+        s.key(ESC, delay=0.8)
+    assert answered == [], "an arrow and Enter answered the question: %s" % answered
+    assert ALT_LINE in screen, screen
+    assert folder.records() == [] and not folder.ran.exists(), folder.traced()
+
+
+# @scenario SC-debug-115
+@needs_gdb
 def test_a_letter_behind_a_tab_makes_enter_text_again(tmp_path):
     """Tab, a letter and Enter, slowly: an indented line of his text, no answer."""
     folder, session = _brought_by_the_build(tmp_path)

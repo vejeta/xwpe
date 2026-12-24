@@ -6102,11 +6102,14 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
 }
 
 /**
- * e_opt_key_moves - Does this key move the focus from button to button?
+ * e_opt_key_chooses - Does this key choose a button of a question that takes no plain letter?
+ *
+ * Tab and Shift-Tab only.  An arrow and then Enter is how he breaks a line of
+ * his text somewhere else, so an arrow moves nothing there.
  */
-static int e_opt_key_moves(int c)
+static int e_opt_key_chooses(int c)
 {
- return(c == WPE_TAB || c == WPE_BTAB || c == CUP || c == CDO || c == CLE || c == CRI);
+ return(c == WPE_TAB || c == WPE_BTAB);
 }
 
 /**
@@ -6115,18 +6118,18 @@ static int e_opt_key_moves(int c)
  *
  * What the user gets: a question that opened by itself while he typed, and
  * whose yes starts a command of the folder, is answered by nothing he types
- * for his file, at any pace.  Tab or an arrow after the quiet second moves
- * the focus, and Enter then presses that button; a letter in between makes
- * the Enter a line break of his text again.
+ * for his file, at any pace.  Tab after the quiet second moves the focus, and
+ * Enter then presses that button; any other key in between makes the Enter a
+ * line break of his text again.
  * Return: 1 when the key does nothing (the box says what does), 0 to use it.
  */
 static int e_opt_takes_no_letter(W_OPTSTR *o, int c)
 {
- int moves = e_opt_key_moves(c);
+ int chooses = e_opt_key_chooses(c);
 
- if (!moves && c != WPE_CR)
+ if (!chooses && c != WPE_CR)
   o->focus_by_hand = 0;
- if (!moves && !o->focus_by_hand)
+ if (!chooses && !o->focus_by_hand)
  {
   e_opt_say(o, E_OPT_ALT_WORDS);
   return(1);
