@@ -12,6 +12,8 @@ Run: tests/.venv/bin/python -m pytest -q tests/test_project_hold.py
 import os
 import stat
 
+import pytest
+
 from mode_premise import file_mode_is_obeyed
 from wpe_driver import (WpeSession, expect_until, pane_frame_drawn, wait_screen,
                         wait_settled, wait_settled_screen, wait_until)
@@ -209,6 +211,27 @@ def test_h1_a_project_swapped_between_two_reads_is_asked_about(tmp_path):
     assert _field(written, "CMP") == "gcc", written
     assert _field(written, "EXENAME") == "p", "the settings after No were not the project's:\n" + written
     assert "m.c" in _field(written, "FILES") and "e.c" in _field(written, "FILES"), written
+
+
+# @scenario SC-read-owner-H1
+@pytest.mark.parametrize("typed", ["y", "yy", "\r", KEY_OPTIONS * 6], ids=["y", "two_y", "enter", "held_key"])
+def test_h1b_a_key_typed_before_the_question_reads_no_other_file(tmp_path, typed):
+    """The key that opens the Options box and another in the same write, or the
+    key held: they come before the question, so the other file is not read as
+    the project and the question waits.  A y after it does read it; what he
+    typed before is then the Options box's, which he opened first."""
+    _files(tmp_path)
+    with _session(tmp_path) as s:
+        _open_project(s)
+        _swap_by_rename(tmp_path)
+        s.burst(KEY_OPTIONS + typed)
+        shown = _screen_with(s, READ_OTHER)
+        s._drain(1.0)
+        shown = _screen(s)
+        assert READ_OTHER in shown and OPTIONS_BOX not in shown, "a key typed before the question answered it:\n" + shown
+        s.key("y")
+        shown = _screen_without(s, READ_OTHER)
+        assert READ_OTHER not in shown, "the y after the question did not answer:\n" + shown
 
 
 # @scenario SC-read-owner-H2
