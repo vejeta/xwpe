@@ -71,7 +71,7 @@ def test_h_a_timeout_is_said_as_a_timeout(tmp_path):
     shown, trace = _session(tmp_path, ws, RUN_EDIT, steps, more={"XWPE_TEST_HOOK_TIME": "2"})
     assert _head(ws, tmp_path) == before
     assert "did not end in 2 s and were stopped: not committed." in _flat(shown), shown
-    assert "AIToolTimeout sets a longer limit." in _flat(shown), shown
+    assert "Command limit in Options > AI > Advanced sets a longer one." in _flat(shown), shown
     assert "changeset hooks refused" not in trace
 
 

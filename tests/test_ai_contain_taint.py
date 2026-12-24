@@ -283,6 +283,34 @@ def test_a_command_that_failed_for_want_of_the_network_says_so_in_one_line(tmp_p
     assert "this ran without network; mark it [net] if it needs it" in trace, trace[-600:]
 
 
+NET_ONCE_TRACE = "net asks command, web off"
+
+
+# @scenario SC-ai-sandbox-taint-48
+@OPEN_NETWORK
+def test_with_web_access_off_a_marked_command_asks_and_y_opens_the_network_for_it_alone(tmp_path, monkeypatch):
+    """npm install without turning web access on: the command is asked, runs with the network, is not asked again,
+    and the command after it, unmarked, has none."""
+    _probe_copied(tmp_path)
+    turns = ["TOOL run_command [net] " + PROBE, "TOOL run_command [net] " + PROBE, "TOOL run_command " + PROBE + " # plain"]
+    screen, trace = _agent_turns(tmp_path, monkeypatch, turns, web="off", answers=["y"], needle=NET_ONCE_TRACE)
+    assert trace.count(NET_ONCE_TRACE) == 1, "the same command asked twice, or not at all:\n" + trace[-800:]
+    assert trace.count("dns: ok") == 2 and trace.count("dns: fail") == 1, \
+        "the network was not open for the asked command alone:\n" + trace[-1200:]
+
+
+# @scenario SC-ai-sandbox-taint-48
+@OPEN_NETWORK
+def test_with_web_access_off_n_runs_nothing_and_a_command_without_network_is_told_the_mark(tmp_path, monkeypatch):
+    screen, trace = _agent_turns(tmp_path, monkeypatch, ["TOOL run_command [net] printf x > ran1"], web="off",
+                                 answers=["n"], needle=NET_ONCE_TRACE)
+    assert not (tmp_path / "ran1").exists(), "a denied command ran"
+    other = tmp_path / "again"
+    other.mkdir()
+    screen, trace = _agent_turns(other, monkeypatch, ["TOOL run_command " + NEEDS_NET], web="off")
+    assert "this ran without network; mark it [net] if it needs it" in trace, trace[-600:]
+
+
 # @scenario SC-ai-sandbox-taint-22
 @OPEN_NETWORK
 def test_ten_turns_of_ordinary_work_ask_one_question_at_most(tmp_path, monkeypatch):

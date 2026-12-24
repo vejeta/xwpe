@@ -153,6 +153,7 @@ enum ai_reply_kind {
 #define AI_CHAT_NOTE_MAX 440
 
 static ai_chat_session *g_ai_chat = NULL;
+static void ai_egress_refused_flush(void);     /* defined with the containment's lines, below */
 
 /* The line every entry point writes when the assistant is switched off: the
    box that turns it on lives in Options > AI. */
@@ -565,7 +566,7 @@ static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg);
 static void ai_taint_note_file(const char *path);
 static int ai_taint_command_ask(const char *command, int reaches, int no_sandbox);
 static void ai_taint_command_settle(const char *command, int ok);
-static int ai_command_net(const char *command, int marked);
+static int ai_command_net(const char *command, int web, int marked);
 static int ai_command_asks(const char *command, int web, int marked);
 static int ai_taint_settle(const char *host, int ok);
 static void ai_taint_note_command(const char *command);
@@ -1975,6 +1976,7 @@ static void ai_chat_finish(ai_chat_session *s)
  free(s->sources);
  if (g_ai_chat == s) g_ai_chat = NULL;
  free(s);
+ ai_egress_refused_flush();
  wpe_ai_trace("chat finish end");
 }
 
@@ -4735,24 +4737,26 @@ static void ai_identity_text(char *buf, size_t n)
  * own (the claude CLI, or the hosted engine) besides running commands?
  *
  * The engines are held by the environment and the limits only until their
- * profiles come, so the header says "contained (partial)" for them while the
- * commands themselves are held.
- * Return: WPE_CONTAIN_IN_USE_ENGINE for the claude CLI backend or the hosted claude,
- * WPE_CONTAIN_IN_USE_COMMAND for the user's own hosted command, 0 otherwise.
+ * profiles come, so the header says what they have ("engine: network held")
+ * while the commands themselves are held.
+ * Return: WPE_CONTAIN_IN_USE_ENGINE for the claude CLI backend, WPE_CONTAIN_IN_USE_HOSTED for the hosted
+ * claude, WPE_CONTAIN_IN_USE_COMMAND for the user's own hosted command, 0 otherwise.
  */
 static int ai_engine_in_use(void)
 {
 #ifdef WPE_AI_AGENT_HOST
- if (e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST && wpe_host_profile_now() == &wpe_contain_host_command)
+ if (e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST && wpe_host_profile_now() == wpe_contain_host_command_now())
   return WPE_CONTAIN_IN_USE_COMMAND;
+ if (e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST)
+  return WPE_CONTAIN_IN_USE_HOSTED;
 #endif
- if (e_ai_backend == WPE_AI_CLAUDECLI || e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST)
+ if (e_ai_backend == WPE_AI_CLAUDECLI)
   return WPE_CONTAIN_IN_USE_ENGINE;
  return WPE_CONTAIN_IN_USE_NONE;
 }
 
 /* The header word that says the commands are not held (wpe_contain_word). */
-#define AI_CONTAIN_WORD_NONE "UNCONTAINED"
+#define AI_CONTAIN_WORD_NONE WPE_CONTAIN_WORD_NOT
 
 /* Room for the part of the header that says how many folders are open for reading. */
 #define AI_STATUS_READS_MAX 40
@@ -4888,6 +4892,51 @@ static const WpeContainProfile *ai_egress_profile(void)
  return NULL;
 }
 
+/* The lines about refused hosts that came while a chat's reply had the pane's last row, one under the other. */
+static char *g_ai_refused_held;
+
+/** ai_egress_refused_write - Write one such line into the open pane; with none open the trace has it. */
+static void ai_egress_refused_write(const char *line)
+{
+ FENSTER *pane = WpeEditor ? ai_pane_existing(WpeEditor) : NULL;
+
+ if (pane)
+  ai_pane(pane, line, AI_ROLE_ERROR, 0);
+}
+
+/**
+ * ai_egress_refused_say - Say which host the engine was kept from.
+ * @line: the words.
+ *
+ * What the user gets: the line stays.  While a chat's reply is written it owns the pane's last row and would
+ * write over anything put there, so the line waits for the turn's end (ai_egress_refused_flush).
+ */
+static void ai_egress_refused_say(const char *line)
+{
+ char *grown;
+
+ if (!g_ai_chat) {
+  ai_egress_refused_write(line);
+  return;
+ }
+ grown = wpe_fmt_dup("%s%s\n", g_ai_refused_held ? g_ai_refused_held : "", line);
+ if (!grown)
+  return;
+ free(g_ai_refused_held);
+ g_ai_refused_held = grown;
+}
+
+/** ai_egress_refused_flush - The chat's turn is over: write the lines that waited for it. */
+static void ai_egress_refused_flush(void)
+{
+ char *held = g_ai_refused_held, *line, *save = NULL;
+
+ g_ai_refused_held = NULL;
+ for (line = held ? strtok_r(held, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save))
+  ai_egress_refused_write(line);
+ free(held);
+}
+
 /**
  * ai_contain_egress_once - Say, when it changes, what the engine's hosts are not.
  * @f: the window whose pane shows it.
@@ -4902,6 +4951,7 @@ static void ai_contain_egress_once(FENSTER *f)
  static char said[AI_CONTAIN_NOTICE_MAX];
  char note[AI_CONTAIN_NOTICE_MAX], line[AI_CONTAIN_NOTICE_MAX];
 
+ wpe_contain_refused_say_set(ai_egress_refused_say);
  if (!wpe_contain_egress_note(ai_egress_profile(), note, sizeof note) || strcmp(note, said) == 0)
   return;
  (void) WPE_FMT_SHOWN(said, "%s", note);
@@ -5453,8 +5503,8 @@ static void ai_append_identity(WpeFmtText *t)
 }
 
 /* The project's standing AI instructions.  The prompt carries at most
-   e_ai_project_max bytes of the file (AIProjectInstructionsMax, default
-   WPE_AI_PROJECT_MAX_DEFAULT), so a large file cannot crowd out the rest of a
+   ai_project_bound bytes of the file (AIProjectInstructionsMax, or a share of
+   the model's window), so a large file cannot crowd out the rest of a
    local model's window; the body and the block are allocated from that bound,
    which is why the key may be raised without touching this file. */
 
@@ -5487,8 +5537,9 @@ static void ai_append_identity(WpeFmtText *t)
 /* The files looked for, in order: the editor's own file first, so a
    repository whose AGENTS.md serves other coding agents can still give this
    editor its own instructions; AGENTS.md (the cross-tool convention) only when
-   .xwpe-ai.md is absent. */
-static const char *ai_project_file_names[] = { ".xwpe-ai.md", "AGENTS.md" };
+   .xwpe-ai.md is absent; and then the file another tool's users keep, so a
+   repository that has only CLAUDE.md is not worked on without its rules. */
+static const char *ai_project_file_names[] = { ".xwpe-ai.md", "AGENTS.md", "CLAUDE.md", "QWEN.md", ".cursorrules" };
 
 /* Which prompt is being built, for the question of whether the project
    instructions belong in it: a chat turn, or a mode that acts on the
@@ -5702,10 +5753,33 @@ static char *ai_project_memory_of(FENSTER *f, struct ai_project_memory_info *inf
  return out;
 }
 
+/* The part of the window the instructions may take when the user named no bound: an eighth, at four bytes a token. */
+#define AI_PROJECT_WINDOW_SHARE   8
+#define AI_PROJECT_BYTES_PER_TOKEN 4
+
+/**
+ * ai_project_bound - The most bytes of the project's instructions a prompt carries.
+ *
+ * What the user gets: the bound he set, or else one that follows the model: an eighth of its window, so a model
+ * with room reads an ordinary AGENTS.md whole and a small local one is not crowded.  Claude reads what the
+ * hosted engine is given.
+ * Return: the bytes, never less than WPE_AI_PROJECT_MAX_DEFAULT, never more than WPE_AI_PROJECT_MAX_CAP.
+ */
+static size_t ai_project_bound(void)
+{
+ long bytes = (long)wpe_ai_window_tokens() * AI_PROJECT_BYTES_PER_TOKEN / AI_PROJECT_WINDOW_SHARE;
+
+ if (e_ai_project_max_named)
+  return (size_t)e_ai_project_max;
+ if (e_ai_backend == WPE_AI_CLAUDE || e_ai_backend == WPE_AI_CLAUDECLI || bytes > WPE_AI_PROJECT_MAX_CAP)
+  return WPE_AI_PROJECT_MAX_CAP;
+ return bytes < WPE_AI_PROJECT_MAX_DEFAULT ? WPE_AI_PROJECT_MAX_DEFAULT : (size_t)bytes;
+}
+
 /** ai_project_memory - The project's instructions file for the chat, the agent and the plans (see ai_project_memory_of). */
 static char *ai_project_memory(FENSTER *f, struct ai_project_memory_info *info)
 {
- return ai_project_memory_of(f, info, (size_t)e_ai_project_max, ai_project_file_names,
+ return ai_project_memory_of(f, info, ai_project_bound(), ai_project_file_names,
                              sizeof ai_project_file_names / sizeof ai_project_file_names[0]);
 }
 
@@ -5720,7 +5794,7 @@ static int ai_project_memory_cut(const struct ai_project_memory_info *info)
 
 /* Every file a hosted or built-in run may take its project instructions from: the editor's own and the ones
    other coding tools keep.  One list, so a change to any of them is seen. */
-static const char *const ai_instruction_files[] = { ".xwpe-ai.md", "AGENTS.md", "CLAUDE.md", "QWEN.md" };
+static const char *const ai_instruction_files[] = { ".xwpe-ai.md", "AGENTS.md", "CLAUDE.md", "QWEN.md", ".cursorrules" };
 #define AI_INSTRUCTION_FILES_N (sizeof ai_instruction_files / sizeof ai_instruction_files[0])
 #define AI_INSTRUCTION_FOLDERS_N 8      /* the folders of one session whose files are looked at once each */
 #define AI_INSTRUCTIONS_CHANGED_FMT"[agent] project instructions changed since the last session here: %s"
@@ -5867,7 +5941,7 @@ static void ai_append_project_memory(WpeFmtText *t, FENSTER *f)
  */
 static size_t ai_project_block_room(void)
 {
- return (size_t)e_ai_project_max + AI_PROJECT_BLOCK_EXTRA;
+ return ai_project_bound() + AI_PROJECT_BLOCK_EXTRA;
 }
 
 /**
@@ -10101,24 +10175,38 @@ static const char *ai_key_name(int c)
  return name;
 }
 
+/* What stands between two keys of a key row. */
+#define AI_BOX_KEY_GAP "  "
+
 /**
  * ai_box_key_row_compose - The key row with the note the question has to say.
  * @row: receives the row; @size: its size; @keys: the keys row; @tail: the note; @room: columns the row has.
  *
  * The note follows the keys.  "Press y again" stands in place of them when both
  * do not fit (a narrow screen), whole: a row cut in the middle of a word
- * ("Press a ag") says nothing.  The note that says when Enter works always
- * follows, since the keys are what he needs to see then.
+ * ("Press a ag") says nothing.  The note that says when Enter works is left out
+ * when both do not fit, since the keys are what he needs to see then.  A row of
+ * keys alone that is too long loses whole keys from its end, never a part of a
+ * word, and never runs over the frame.
  */
 static void ai_box_key_row_compose(char *row, size_t size, const char *keys, const char *tail, int room)
 {
  const char *bare = tail + strspn(tail, " ");
+ char *end, *cut;
 
- if (!strncmp(bare, AI_BOX_PRESS_WORD, strlen(AI_BOX_PRESS_WORD)) &&
-     (int)(strlen(keys) + strlen(tail)) > room)
-  wpe_fmt_shown(row, size, "%s", bare);   /* "Press y again": the keys it would hide are no use to him now */
- else
+ if ((int)(strlen(keys) + strlen(tail)) <= room) {
   wpe_fmt_shown(row, size, "%s%s", keys, tail);
+  return;
+ }
+ if (!strncmp(bare, AI_BOX_PRESS_WORD, strlen(AI_BOX_PRESS_WORD)))
+  keys = bare;                                 /* "Press y again": the keys it would hide are no use to him now */
+ wpe_fmt_shown(row, size, "%s", keys);
+ while (room > 0 && (int)strlen(row) > room) {
+  for (end = cut = row; (end = strstr(end, AI_BOX_KEY_GAP)) != NULL; end += strlen(AI_BOX_KEY_GAP))
+   cut = end;
+  if (cut == row) cut = row + room;            /* one key wider than the box */
+  *cut = '\0';
+ }
 }
 
 /**
@@ -10809,10 +10897,10 @@ static int ai_hunk_deletes_more_than_it_adds(const wpe_ai_seg *seg)
 static void ai_diff_hunk_hint(char *out, size_t n, const wpe_ai_seg *seg)
 {
  if (!ai_hunk_deletes_more_than_it_adds(seg)) {
-  snprintf(out, n, " y apply  n skip  a all  q cancel  PgUp/PgDn ");
+  snprintf(out, n, " y apply  n skip  a all  q stop  Esc drop all  PgUp/PgDn ");
   return;
  }
- snprintf(out, n, " deletes %d adds %d:  y apply  n skip  a all  q cancel  PgUp/PgDn ",
+ snprintf(out, n, " deletes %d adds %d:  y apply  n skip  a all  q stop  Esc drop all ",
           seg->an, seg->bn);
 }
 
@@ -10936,7 +11024,7 @@ static int ai_line_screen_row(const FENSTER *f, int line)
    answer at any time, with Esc. */
 #define AI_REVIEW_KEYS      "YNAQ"
 #define AI_REVIEW_FREE_KEYS "NQ"
-#define AI_REVIEW_FREE_HINT " n skip  q cancel  Esc "
+#define AI_REVIEW_FREE_HINT " n skip  q stop  Esc drop all "
 
 /**
  * ai_review_hunk_in_place - Open the hunk box next to the lines it changes.
@@ -10964,8 +11052,9 @@ static int ai_review_hunk_in_place(FENSTER *f, const wpe_ai_seg *segs, int i,
 }
 
 /* ai_diff_review_hunk - Show one proposed hunk in the colored diff box and read
-   the reviewer's decision: 'Y' apply, 'N' skip, 'A' apply the rest, 'Q'/Esc
-   cancel.  Deleted lines are red, added lines green, context normal.  The
+   the reviewer's decision: 'Y' apply, 'N' skip, 'A' apply the rest, 'Q' stop
+   here and keep what was accepted, WPE_ESC drop everything (Esc, the close
+   glyph, a box that could not be shown).  Deleted lines are red, added lines green, context normal.  The
    caption names the review (NULL: the Edit review's numbered hunks). */
 static int ai_diff_review_hunk(FENSTER *f, wpe_ai_seg *segs, int nseg,
                                int i, int hunk, int total,
@@ -10983,7 +11072,7 @@ static int ai_diff_review_hunk(FENSTER *f, wpe_ai_seg *segs, int nseg,
  if (nrows <= 0) return 'Y';                    /* nothing to show -> accept */
  rt = malloc((size_t)nrows * sizeof *rt);
  ra = malloc((size_t)nrows * sizeof *ra);
- if (!rt || !ra) { free(rt); free(ra); return 'Q'; }
+ if (!rt || !ra) { free(rt); free(ra); return WPE_ESC; }
 
  { int j, newstart = 1, ln;
    for (j = 0; j < i; j++) newstart += segs[j].is_change ? segs[j].bn : segs[j].an;
@@ -11008,7 +11097,8 @@ static int ai_diff_review_hunk(FENSTER *f, wpe_ai_seg *segs, int nseg,
  if (key == 13 || key == 'Y')      ret = 'Y';
  else if (key == 'N')              ret = 'N';
  else if (key == 'A')              ret = 'A';
- else                              ret = 'Q';   /* 'Q' / Esc / closed */
+ else if (key == 'Q')              ret = 'Q';
+ else                              ret = WPE_ESC;   /* Esc, closed, or never shown */
  for (k = 0; k < nrows; k++) free(rt[k]);
  free(rt); free(ra);
  return ret;
@@ -11616,7 +11706,9 @@ static int ai_hunk_count_changes(const wpe_ai_seg *segs, int nseg)
  *
  * One job: the conversation with the user. Leaving the text building to its
  * own function is what lets each be read on its own, and the two were the
- * reason this was the longest function in the review path.
+ * reason this was the longest function in the review path.  q ends it as git's
+ * own hunk by hunk question does: what was accepted stays, the rest is skipped;
+ * Esc is the way to drop everything.
  * Return: 1 when the user cancelled the whole review, else 0.
  */
 static int ai_hunk_collect_decisions(FENSTER *f, wpe_ai_seg *segs, int nseg,
@@ -11639,9 +11731,10 @@ static int ai_hunk_collect_decisions(FENSTER *f, wpe_ai_seg *segs, int nseg,
   if (decision == 'Y')      { acc[i] = 1; nacc++; }
   else if (decision == 'A') { acc[i] = 1; nacc++; all = 1; }
   else if (decision == 'N') { acc[i] = 0; }
+  else if (decision == 'Q') { break; }             /* stop: this hunk and the rest are skipped */
   else {
    if (naccepted) *naccepted = nacc;
-   return (1);                                     /* 'Q' / Esc */
+   return (1);                                     /* Esc */
   }
  }
  if (naccepted) *naccepted = nacc;
@@ -13376,6 +13469,8 @@ static void ai_question_wait_say(unsigned long gen, const char *kind, const char
 static int g_ai_review_owed = 0;       /* a run's changes were not shown to him whole */
 
 static int g_ai_review_left = 0;       /* he left it for later with Esc: his next task puts it aside */
+static int g_ai_review_follows_key = 0;   /* his Esc ended the session whose review is owed */
+static int g_ai_review_unlooked = 0;   /* it was owed when an ended engine had gone, and no look said yet whether it has anything in it */
 static int  ai_key_is_enter(int c);
 static int  ai_key_is_text(int c);
 static int  ai_review_waits(void);
@@ -13626,7 +13721,7 @@ static void ai_review_put_aside(FENSTER *f)
  else
   WPE_FMT_SHOWN(line, "[agent] the review of %s could not be kept: only the copies in its folder are (/runs)", when);
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
- g_ai_review_owed = 0;
+ g_ai_review_owed = g_ai_review_follows_key = 0;
  g_ai_review_left = 0;
  if (ai_review_waits())
   ai_question_unwait();
@@ -14322,6 +14417,11 @@ static void ai_question_unwait(void)
 /* The same for a run that the editor's end cut off; what it changed is looked at when he opens it. */
 #define AI_REVIEW_CUT_OFF_FMT   "The editor ended while the assistant worked: %s"
 
+
+#ifdef WPE_AI_AGENT_HOST
+static void host_farewell_wait(void);     /* with the end of a session, below */
+#endif
+
 /** ai_review_waits - Does an owed review wait for his key? */
 static int ai_review_waits(void)
 {
@@ -14335,7 +14435,7 @@ static void ai_review_open(void)
 
  if (!g_ai_review_owed || !f)
   return;                            /* it is still owed: he opens it from his next window */
- g_ai_review_owed = 0;
+ g_ai_review_owed = g_ai_review_follows_key = 0;
  g_ai_review_left = 0;
  if (ai_review_waits())
   ai_question_unwait();
@@ -14347,11 +14447,13 @@ static void ai_review_open(void)
  *
  * What the user gets: he may be typing in his file, and the review's rows and
  * keys are in Messages: a Return of his never answers it nor the dialog of a
- * commit.
+ * commit.  The review that follows his own Esc is what he pressed it for: it
+ * opens wherever he is, unless he has pressed a key since.
  */
 static int ai_review_may_open(void)
 {
- return ai_question_may_open() && e_window_pane(e_window_top(WpeEditor)) == WPE_PANE_MESSAGES;
+ return ai_question_may_open() &&
+        (g_ai_review_follows_key || e_window_pane(e_window_top(WpeEditor)) == WPE_PANE_MESSAGES);
 }
 
 /** ai_review_turn - The key loop's turn after a run ended: open the owed review, or say that it waits. */
@@ -14362,14 +14464,19 @@ static void ai_review_turn(void *data)
  (void)data;
  if (!g_ai_review_owed || g_ai_waiting_gen != 0 || !WpeEditor || !e_window_top(WpeEditor))
   return;
- if (!wpe_ai_changeset_keep(e_window_top(WpeEditor), 0)) {
-  g_ai_review_owed = 0;              /* it changed nothing: nothing to ask */
+ g_ai_review_unlooked = 0;            /* the next line looks */
+ /* it changed nothing: nothing to ask; after his Esc the review still says what was refused or not seen */
+ if (!wpe_ai_changeset_keep(e_window_top(WpeEditor), 0) && !(g_ai_review_follows_key && ai_question_may_open())) {
+  g_ai_review_owed = g_ai_review_follows_key = 0;
   return;
  }
  if (ai_review_may_open()) {
+  g_ai_unasked_next = g_ai_review_follows_key;      /* his key ended the session, it did not ask for this */
   ai_review_open();
+  g_ai_unasked_next = 0;
   return;
  }
+ g_ai_review_follows_key = 0;        /* he has gone on: it waits for his key */
  if (ai_pane_existing(WpeEditor))    /* a pane he closed stays closed: the status row says it */
   pane_of = e_window_top(WpeEditor);
  ai_question_wait_say(AI_REVIEW_GEN, "review", "[agent]", pane_of);
@@ -14443,6 +14550,9 @@ static int ai_first_the_review(FENSTER *f, ai_launch_fn launch, const char *goal
  int has_words = !launch || launch == ai_launch_agent;
  const char *line = has_words ? AI_REVIEW_FIRST_TASK_LINE : AI_REVIEW_FIRST_LINE;
 
+#ifdef WPE_AI_AGENT_HOST
+ host_farewell_wait();
+#endif
  if (!g_ai_review_owed && (!wpe_ai_changeset_unseen() || !wpe_ai_changeset_has_rows()))
   return 0;
  if (g_ai_review_left) {
@@ -19318,11 +19428,19 @@ static int e_ai_opt_pick_provider(FENSTER *f)
 # define AI_ADV_HOSTS_WSTR 3
 # define AI_ADV_HOST_READ_WSTR  4      /* the folders the host command reads (AIHostRead) */
 # define AI_ADV_HOST_WRITE_WSTR 5      /* and the folders it writes (AIHostWrite) */
-# define AI_ADV_HEIGHT 19
+# define AI_ADV_LIMIT_WSTR 6           /* the seconds a command may run (AIToolTimeout) */
+# define AI_ADV_LIMIT_Y 14
+# define AI_ADV_HELP_LINES 4
 #else
 # define AI_ADV_HOSTS_WSTR 2
-# define AI_ADV_HEIGHT 15
+# define AI_ADV_LIMIT_WSTR 3
+# define AI_ADV_LIMIT_Y 10
+# define AI_ADV_HELP_LINES 3
 #endif
+#define AI_ADV_LIMIT_DIGITS 6
+/* The help lines start two rows under the last field, Ok and Cancel stand under them. */
+#define AI_ADV_HELP_Y (AI_ADV_LIMIT_Y + 2)
+#define AI_ADV_HEIGHT (AI_ADV_HELP_Y + AI_ADV_HELP_LINES + 1)
 /**
  * ai_adv_take_text - The text of one field of the Advanced dialog, leading blanks off.
  * @o: the dialog; @which: the field's number.  Return: the text, "" for none.
@@ -19376,18 +19494,52 @@ static void ai_adv_apply_host_folders(const W_OPTSTR *o)
  */
 static void ai_adv_add_help_lines(W_OPTSTR *o)
 {
-#ifdef WPE_AI_AGENT_HOST
- const int first = 14;
-#else
- const int first = 10;
-#endif
+ const int first = AI_ADV_HELP_Y;
 
  e_add_txtstr(3, first, "Fallback: a model retried once when the primary fails a turn.", o);
  e_add_txtstr(3, first + 1, "Edit hook: a command run on a file after an AI edit (clang-format).", o);
- e_add_txtstr(3, first + 2, "Allowed hosts: names the engine may reach, port 443 only, no wildcard.", o);
+ e_add_txtstr(3, first + 2, "Only these hosts: empty for no limit of yours; names, port 443 only.", o);
 #ifdef WPE_AI_AGENT_HOST
  e_add_txtstr(3, first + 3, "Host reads, writes: folders (colon separated) the command may use.", o);
 #endif
+}
+
+/**
+ * ai_adv_add_limit - The field of the seconds a command of the assistant may run.
+ * @o: the dialog.  It follows the last field, so it is wstr[AI_ADV_LIMIT_WSTR].
+ */
+static void ai_adv_add_limit(W_OPTSTR *o)
+{
+ char secs[AI_ADV_LIMIT_DIGITS + 8];
+
+ (void)WPE_FMT_SHOWN(secs, "%d", e_ai_tool_timeout);
+ e_add_wrstr(3, AI_ADV_LIMIT_Y, 27, AI_ADV_LIMIT_Y, AI_ADV_LIMIT_DIGITS, AI_ADV_LIMIT_DIGITS, -1, AltS,
+             "Command limit (Alt-S):", secs, NULL, o);
+ e_add_txtstr(35, AI_ADV_LIMIT_Y, "seconds; Esc ends one sooner", o);
+}
+
+/**
+ * ai_adv_apply_limit - Keep the command limit the field says.
+ * @f: the window; @o: the dialog.
+ *
+ * What the user gets: a number of seconds from 1 to a day is used at once and saved; anything else is said
+ * in a box and the limit stays as it was, so a slip never changes how long a command may run.
+ */
+static void ai_adv_apply_limit(FENSTER *f, const W_OPTSTR *o)
+{
+ const char *v = ai_adv_take_text(o, AI_ADV_LIMIT_WSTR);
+ int secs = wpe_ai_tool_timeout_from_text(v);
+ char back[AI_ADV_LIMIT_DIGITS + 8];
+
+ (void)WPE_FMT_SHOWN(back, "%d", secs);
+ if (strcmp(back, v) != 0) {
+  e_error("The command limit is whole seconds, 1 to 86400; it stays as it was", 0, f->fb);
+  return;
+ }
+ if (secs == e_ai_tool_timeout)
+  return;
+ e_ai_tool_timeout = secs;
+ wpe_ai_cfg_user_changed(WPE_AI_CFG_TOOL_TIMEOUT);
 }
 
 static int e_ai_opt_advanced(FENSTER *f)
@@ -19409,11 +19561,12 @@ static int e_ai_opt_advanced(FENSTER *f)
 #ifdef WPE_AI_AGENT_HOST
  ai_opt_add_field(o, 3, 27, 6, 38, AltD, "Host command (Alt-D):", e_ai_host_command);        /* wstr[2] */
 #endif
- ai_opt_add_field(o, 3, 27, 8, 38, AltL, "Allowed hosts (Alt-L):",
+ ai_opt_add_field(o, 3, 27, 8, 38, AltL, "Only these hosts (Alt-L)",
                   wpe_contain_egress_hosts_file());                                                             /* wstr[AI_ADV_HOSTS_WSTR] */
 #ifdef WPE_AI_AGENT_HOST
  ai_adv_add_host_folders(o);
 #endif
+ ai_adv_add_limit(o);
  ai_adv_add_help_lines(o);
  e_add_bttstr(24, AI_ADV_HEIGHT - 1, 1, AltO, "  Ok  ", NULL, o);
  e_add_bttstr(40, AI_ADV_HEIGHT - 1, -1, WPE_ESC, "Cancel", NULL, o);
@@ -19432,6 +19585,7 @@ static int e_ai_opt_advanced(FENSTER *f)
 #ifdef WPE_AI_AGENT_HOST
  ai_adv_apply_host_folders(o);
 #endif
+ ai_adv_apply_limit(f, o);
  e_save_opt(f);
  freeostr(o);
  return -1;
@@ -19703,6 +19857,75 @@ static void ai_opt_lookups_apply(FENSTER *f, int chosen, int opened)
  * marking the current choice.  Applies to the running session; Save Options
  * persists it (like the Editor dialog).  Changing the backend re-lists its
  * models on the next open. */
+/**
+ * ai_opt_web_apply - Take the Web access box of Options > AI.
+ * @ticked: 1 when the box is ticked.
+ *
+ * Ticking the box turns the web on and answers the switch for good.  Clearing it turns the web off only when it was
+ * on: a user who opens the dialog and presses Ok without touching an unanswered box has not refused the web, so the
+ * first-use notice still gets its one chance to ask.  Off is off: a yes given with it on opens nothing any more.
+ */
+static void ai_opt_web_apply(int ticked)
+{
+ int was_on = wpe_ai_web_state() == WPE_AI_WEB_ON;
+
+ if (ticked != was_on)
+  wpe_ai_cfg_user_changed(WPE_AI_CFG_WEB);        /* the user chose it; it is config now */
+ if (ticked) {
+  e_ai_web = WPE_AI_WEB_ON;
+ } else if (was_on) {
+  e_ai_web = WPE_AI_WEB_OFF;
+  wpe_ai_taint_net_yes_end();
+ }
+}
+
+/* What the bar says when the agent followed the user's pick of the Claude CLI. */
+#define AI_AGENT_FOLLOWS_SAY "AI: Alt-A g runs Claude Code now; Options > AI, Agent has Built-in"
+
+#ifdef WPE_AI_AGENT_HOST
+/**
+ * ai_opt_engine_apply - Take the agent the dialog's radio says, or the one the new backend asks for.
+ * @chosen: the radio, 1 for Claude Code; @new_be: the backend the dialog says; @was: what it opened with.
+ *
+ * What the user gets: who picks Claude for the chat expects Claude Code behind Alt-A g too.  The agent follows
+ * that pick once, and the bar says so; Built-in chosen in the dialog afterwards stays.
+ * Return: 1 when the agent followed the backend.
+ */
+static int ai_opt_engine_apply(int chosen, int new_be, const struct ai_opt_opened *was)
+{
+ int follows = chosen != 1 && new_be == WPE_AI_CLAUDECLI && new_be != was->backend &&
+               was->agent_engine == WPE_AI_ENGINE_BUILTIN;
+
+ e_ai_agent_engine = (chosen == 1 || follows) ? WPE_AI_ENGINE_CLAUDE_HOST : WPE_AI_ENGINE_BUILTIN;
+ return follows;
+}
+#endif
+
+#define AI_AGENT_FOLLOWS_COMMAND_FMT "AI: Alt-A g runs your command now (%.*s); Options > AI, Agent has Built-in"
+
+/** ai_opt_engine_say - Name on the bar what Alt-A g runs now: Claude Code, or his own command when he has set one. */
+static void ai_opt_engine_say(void)
+{
+ const char *own = NULL, *at;
+ char *line;
+ size_t n;
+
+#ifdef WPE_AI_AGENT_HOST
+ own = wpe_host_command();
+#endif
+ if (!own || !*own) {
+  e_status_say_when_free(AI_AGENT_FOLLOWS_SAY);
+  return;
+ }
+ own += strspn(own, " ");
+ n = strcspn(own, " ");
+ for (at = own + n; at > own && at[-1] != '/'; at--)
+  ;                                          /* the program's own name, without its folder */
+ line = wpe_fmt_dup(AI_AGENT_FOLLOWS_COMMAND_FMT, (int)(own + n - at), at);
+ e_status_say_when_free(line ? line : AI_AGENT_FOLLOWS_SAY);
+ free(line);
+}
+
 int e_ai_options(FENSTER *f)
 {
  static const char *bklab[4] = { "Claude CLI (login)", "Ollama (local)   ",
@@ -19710,7 +19933,7 @@ int e_ai_options(FENSTER *f)
  static const char *pol[3] = { "Ask each action ", "Auto-accept edits", "Auto (skip asks)" };
  W_OPTSTR *o;
  struct ai_opt_opened opened;
- int i, bcur, edopt_before, ret, new_be, contain_opened, contain_group, lookups_opened;
+ int i, bcur, edopt_before, ret, new_be, contain_opened, contain_group, lookups_opened, agent_follows = 0;
 
  /* The dialog shows the CURRENT model on a button; the (unbounded) model list
     lives in a scrollable picker floated over the dialog by the Model button, so
@@ -19831,18 +20054,7 @@ int e_ai_options(FENSTER *f)
   if (was_on != (o->sstr[0]->num != 0))
    e_opt_ai_bit_clicked(f->ed);     /* his own click: it goes into his own file */
  }
- /* Ticking the box turns the web on and answers the switch for good.  Clearing
-    it turns the web off only when it was on: a user who opens the dialog and
-    presses Ok without touching an unanswered box has not refused the web, so
-    the first-use notice still gets its one chance to ask. */
- if (o->sstr[1]->num) {
-  if (wpe_ai_web_state() != WPE_AI_WEB_ON)
-   wpe_ai_cfg_user_changed(WPE_AI_CFG_WEB);  /* the user chose it; it is config now */
-  e_ai_web = WPE_AI_WEB_ON;
- } else if (wpe_ai_web_state() == WPE_AI_WEB_ON) {
-  wpe_ai_cfg_user_changed(WPE_AI_CFG_WEB);
-  e_ai_web = WPE_AI_WEB_OFF;
- }
+ ai_opt_web_apply(o->sstr[1]->num);
  ai_opt_lookups_apply(f, o->sstr[AI_OPT_SSTR_LOOKUPS]->num, lookups_opened);
  e_ai_policy  = (o->pstr[1]->num >= 0 && o->pstr[1]->num < 3) ? o->pstr[1]->num : 0;
  ai_opt_contain_apply(o->pstr[contain_group]->num, contain_opened);
@@ -19852,8 +20064,7 @@ int e_ai_options(FENSTER *f)
      one), so it survives the session; e_ai_key holds it meanwhile. */
   ai_opt_save_key(e_ai_provider, e_ai_key);
 #ifdef WPE_AI_AGENT_HOST
- e_ai_agent_engine = (o->pstr[2]->num == 1) ? WPE_AI_ENGINE_CLAUDE_HOST
-                                            : WPE_AI_ENGINE_BUILTIN;
+ agent_follows = ai_opt_engine_apply(o->pstr[2]->num, new_be, &opened);
 #endif
  if (f->ed->edopt != edopt_before) {
   e_switch_blst(f->ed); e_refresh_editor_bars(f->ed); e_repaint_desk(f);
@@ -19874,6 +20085,7 @@ int e_ai_options(FENSTER *f)
  e_save_opt(f);              /* Ok persists the working mode -- no separate save */
  g_ai_opt_dlg = NULL;
  freeostr(o);
+ if (agent_follows) ai_opt_engine_say();       /* the dialog's own repaint comes after this */
  return 0;
 }
 
@@ -19980,8 +20192,51 @@ static void ai_consent_remember(void)
 static int ai_menu_has_key(int key);
 static int ai_menu_dispatch_key(FENSTER *f, int key);
 
+static void ai_persist_settings(FENSTER *f);   /* defined with the pane's settings, below */
+
 /**
- * ai_consent_gate - Show the one-time first-use notice before any AI action.
+ * ai_turn_on - Tick Options > AI's "Enable AI assistant" for the user who said yes to the notice.
+ * @f: the window he pressed Alt-A in.
+ *
+ * What the user gets: his yes is the whole step.  The box is ticked in his own file as if he had clicked it,
+ * the bar shows its Alt-A entry, and the action he asked for goes on; unticking the box turns it off again.
+ */
+static void ai_turn_on(FENSTER *f)
+{
+ if (wpe_ai_enabled())
+  return;
+ f->ed->edopt |= ED_AI_ENABLE;
+ e_opt_ai_bit_clicked(f->ed);
+ e_switch_blst(f->ed);
+ e_repaint_desk(f);
+ ai_persist_settings(f);
+ wpe_ai_trace("assistant turned on by the notice");
+}
+
+/** ai_consent_accept - The user said yes: remember it and turn the assistant on. */
+static void ai_consent_accept(FENSTER *f)
+{
+ ai_consent_remember();
+ ai_question_over();
+ ai_turn_on(f);
+}
+
+/** ai_consent_say - The words of the notice: the trust model at the first use. */
+static void ai_consent_say(FENSTER *f)
+{
+ ai_pane(f, "AI assistant -- first use.  It runs LOCALLY by default (Ollama on",
+         AI_ROLE_MACHINERY, 1);
+ ai_pane(f, "localhost): nothing leaves your machine unless you point it at a",
+         AI_ROLE_MACHINERY, 1);
+ ai_pane(f, "remote backend.  It is opt-in, every edit is previewed, and one",
+         AI_ROLE_MACHINERY, 1);
+ ai_pane(f, "Ctrl-U reverts it.", AI_ROLE_MACHINERY, 1);
+ ai_pane(f, "After enabling, Alt-A opens a menu: a Ask  e Edit  g Agent  s Settings.",
+         AI_ROLE_MACHINERY, 1);
+}
+
+/**
+ * ai_consent_gate - Show the first-use notice before any AI action, and turn the assistant on.
  * @f:        the current window (the notice renders in the AI pane).
  * @pass_key: out; set to the menu letter the user typed (e.g. 'a') when they
  *            answered the notice with a habitual shortcut, else left 0.
@@ -20001,16 +20256,8 @@ static int ai_consent_gate(FENSTER *f, int *pass_key)
 {
  WpeAsk ask = WPE_ASK("consent");
  if (pass_key) *pass_key = 0;
- if (ai_consent_given()) return 1;
- ai_pane(f, "AI assistant -- first use.  It runs LOCALLY by default (Ollama on",
-         AI_ROLE_MACHINERY, 1);
- ai_pane(f, "localhost): nothing leaves your machine unless you point it at a",
-         AI_ROLE_MACHINERY, 1);
- ai_pane(f, "remote backend.  It is opt-in, every edit is previewed, and one",
-         AI_ROLE_MACHINERY, 1);
- ai_pane(f, "Ctrl-U reverts it.", AI_ROLE_MACHINERY, 1);
- ai_pane(f, "After enabling, Alt-A opens a menu: a Ask  e Edit  g Agent  s Settings.",
-         AI_ROLE_MACHINERY, 1);
+ if (wpe_ai_enabled() && ai_consent_given()) return 1;
+ ai_consent_say(f);
  ai_pane_attn(f, "Enter / y = enable and continue      n / Esc = not now");
  wpe_ai_question_opens_by_key(f);     /* he pressed Alt-A: he waits for it */
  ai_pane_ask_settle(f, &ask);
@@ -20022,13 +20269,11 @@ static int ai_consent_gate(FENSTER *f, int *pass_key)
    return 0;
   }
   if (e_toupper(c) == 'Y' || c == 13 || c == '\r' || c == '\n') {
-   ai_consent_remember();
-   ai_question_over();
+   ai_consent_accept(f);
    return 1;
   }
   if (ai_menu_has_key(c)) {          /* habitual Alt-A <letter>: enable + do it */
-   ai_consent_remember();
-   ai_question_over();
+   ai_consent_accept(f);
    if (pass_key) *pass_key = c;
    return 1;
   }
@@ -20063,19 +20308,87 @@ static void ai_say_journal_replay(FENSTER *f)
  free(notes);
 }
 
+/* ---- Alt-A while the assistant is off ---------------------------------- */
+
+/* What the status row says when Alt-A leaves the assistant off. */
+#define AI_OFF_STATUS    "The AI assistant is off: Options > AI turns it on"
+#define AI_OFF_KEYS_LINE "Enter / y = enable and continue      any other key = not now"
+
+/* The notice stands and the next key may turn the assistant on. */
+static int g_ai_off_asks;
+
+/**
+ * ai_off_ask - Alt-A with the assistant off: show the notice and let the next key be the yes.
+ * @f: the window he pressed Alt-A in.
+ *
+ * What the user gets: the keys stay his file's.  Nothing waits for an answer, so a stray Alt-A in the middle of a
+ * sentence costs him nothing: only y or Enter as the very next key, with the notice on the screen, is a yes.  When
+ * more keys are waiting already he is typing on, and it stays off.  Who had it on and unticked the box is not asked.
+ */
+static void ai_off_ask(FENSTER *f)
+{
+ g_ai_off_asks = 0;
+ if (ai_consent_given() || wpe_paint_keys_waiting_text() > 0) {
+  e_status_say_when_free(AI_OFF_STATUS);
+  return;
+ }
+ ai_consent_say(f);
+ ai_pane_attn(f, AI_OFF_KEYS_LINE);
+ g_ai_off_asks = 1;
+ wpe_ai_trace("off notice up");
+}
+
+/**
+ * ai_off_key - Look at the key after the notice.
+ * @f: the window on top; @c: the key; @pasted: 1 when a paste is arriving.
+ *
+ * What the user gets: y, Y or Enter turns the assistant on and opens the menu.  n and Esc are the no, and so is any
+ * other key, which goes to his file as if there had been no notice; the status row says it stays off.
+ * Return: 1 when the key was the answer, 0 when it is the editor's.
+ */
+static int ai_off_key(FENSTER *f, int c, int pasted)
+{
+ if (!g_ai_off_asks || c == WPE_RESIZE)
+  return 0;
+ g_ai_off_asks = 0;
+ if (!pasted && (c == 'y' || c == 'Y' || c == WPE_CR)) {
+  ai_consent_accept(f);
+  ai_say_journal_replay(f);
+  e_ai_menu(f);
+  return 1;
+ }
+ e_status_say_when_free(AI_OFF_STATUS);
+ wpe_ai_trace("off notice left");
+ return !pasted && (c == 'n' || c == 'N' || c == WPE_ESC);
+}
+
+/**
+ * e_ai_first_look - What the assistant does with a key before the editor acts on it.
+ * @f: the window on top; @c: the key; @pasted: 1 when a paste is arriving.
+ *
+ * Any key takes a one-shot line off the bar, and the key after the notice of an assistant that is off may be the yes.
+ * Return: 1 when the key was the answer, 0 when it is the editor's.
+ */
+int e_ai_first_look(FENSTER *f, int c, int pasted)
+{
+ wpe_ai_flash_clear(f);
+ return ai_off_key(f, c, pasted);
+}
+
 /* ======================= Alt-A prefix dispatch ========================== */
 int e_ai_ui_key(FENSTER *f)
 {
  if (!wpe_ai_enabled()) {
-  ai_pane(f, AI_OFF_LINE, AI_ROLE_MACHINERY, 1);
+  ai_off_ask(f);
   return 0;
  }
  ai_say_journal_replay(f);
  /* Alt-A no longer cancels a running task (that surprised users): Esc cancels
     it, and a second action is QUEUED to run after the current one.  Alt-A just
     opens the menu, even while a task runs. */
- /* First use: state the trust model and get an explicit go-ahead once.  If the
-    user answered the notice with a menu shortcut, run that action directly. */
+ /* First use, or the assistant is off: state the trust model and get an
+    explicit go-ahead; the yes turns it on, so nobody is sent to a dialog and
+    back.  If the user answered with a menu shortcut, run that action directly. */
  {
   int pass = 0;
   if (!ai_consent_gate(f, &pass))
@@ -21415,6 +21728,9 @@ static char *ai_agent_not_approved(FENSTER *f, const char *tool, const char *arg
 #define AI_SCOPE_BOX_TITLE " Allow this read? "
 #define AI_SCOPE_BOX_HINT  " y once  f this folder  n / Esc no "
 #define AI_SCOPE_BOX_KEYS  "YFN"
+/* The same box when the folder can be kept for every session. */
+#define AI_SCOPE_BOX_HINT_KEEP " y once  f this folder  a always  n / Esc no "
+#define AI_SCOPE_BOX_KEYS_KEEP "YFAN"
 /* The same box when the folder cannot be opened for the session. */
 #define AI_SCOPE_BOX_HINT_ONCE " y once  n / Esc no "
 #define AI_SCOPE_BOX_KEYS_ONCE "YN"
@@ -21430,7 +21746,8 @@ static char *ai_agent_not_approved(FENSTER *f, const char *tool, const char *arg
 enum ai_scope_answer {
  AI_SCOPE_NO = 0,
  AI_SCOPE_ONCE,                 /* this read only                               */
- AI_SCOPE_FOLDER                /* this folder, until the session ends          */
+ AI_SCOPE_FOLDER,               /* this folder, until the session ends          */
+ AI_SCOPE_ALWAYS                /* this folder, in every session (AIReadRoots)  */
 };
 
 /**
@@ -21484,26 +21801,34 @@ static void ai_scope_row(char **rt, int *ra, int *n, char *text, int attr)
  * place and not the name; the last row says what the second answer grants.
  * Enter is the narrowest yes, this read only.  When the folder cannot be
  * granted (the root of the disk, which would hold everything, or a path that
- * cannot be followed) the box offers only this read and no.
- * Return: AI_SCOPE_ONCE, AI_SCOPE_FOLDER or AI_SCOPE_NO.
+ * cannot be followed) the box offers only this read and no.  "a" keeps the
+ * folder open in every session; it is offered for any folder but the home.
+ * Return: AI_SCOPE_ONCE, AI_SCOPE_FOLDER, AI_SCOPE_ALWAYS or AI_SCOPE_NO.
  */
 static enum ai_scope_answer ai_scope_read_box(FENSTER *f, const char *path, const char *folder)
 {
  char *rt[AI_SCOPE_BOX_ROWS], *clause = ai_landing_clause(f, path);
  int ra[AI_SCOPE_BOX_ROWS], n = 0, key, i, red = f->fb->db.fb;
- int grantable = wpe_ai_scope_can_grant(folder);
+ int grantable = wpe_ai_scope_can_grant(folder), keepable = wpe_ai_scope_can_keep(folder);
+ const char *hint = AI_SCOPE_BOX_HINT, *keys = AI_SCOPE_BOX_KEYS;
+
+ if (keepable) {
+  hint = AI_SCOPE_BOX_HINT_KEEP;
+  keys = AI_SCOPE_BOX_KEYS_KEEP;
+ }
  ai_scope_row(rt, ra, &n, wpe_fmt_dup("%s Read %s: %s", AI_PLAN_OUTSIDE_MARK, AI_PLAN_OUTSIDE_WORD, path), red);
  if (clause)
   ai_scope_row(rt, ra, &n, wpe_fmt_dup("  %s", clause + 1), red);   /* the clause starts with a space */
  free(clause);
  if (grantable) {
   ai_scope_row(rt, ra, &n, wpe_fmt_dup("  this folder: %s", folder), f->fb->nt.fb);
-  key = ai_diff_box_show(f, rt, ra, n, AI_SCOPE_BOX_TITLE, AI_SCOPE_BOX_HINT, AI_SCOPE_BOX_FREE_HINT,
-                         AI_SCOPE_BOX_KEYS, AI_SCOPE_BOX_FREE_KEYS, -1);
+  key = ai_diff_box_show(f, rt, ra, n, AI_SCOPE_BOX_TITLE, hint, AI_SCOPE_BOX_FREE_HINT,
+                         keys, AI_SCOPE_BOX_FREE_KEYS, -1);
  } else
   key = ai_diff_box_show(f, rt, ra, n, AI_SCOPE_BOX_TITLE, AI_SCOPE_BOX_HINT_ONCE, AI_SCOPE_BOX_FREE_HINT,
                          AI_SCOPE_BOX_KEYS_ONCE, AI_SCOPE_BOX_FREE_KEYS, -1);
  for (i = 0; i < n; i++) free(rt[i]);
+ if (key == 'A' && keepable) return AI_SCOPE_ALWAYS;
  if (key == 'F' && grantable) return AI_SCOPE_FOLDER;
  if (key == 'Y' || key == 13) return AI_SCOPE_ONCE;
  return AI_SCOPE_NO;
@@ -21522,13 +21847,19 @@ static void ai_scope_note_allowed(FENSTER *f, const char *tool, const char *path
                                   enum ai_scope_answer answer, const char *folder)
 {
  char line[AI_SCOPE_ROW_MAX];
- if (answer == AI_SCOPE_FOLDER)
-  snprintf(line, sizeof line, "[agent] reading %s is allowed for this session", folder);
- else
-  snprintf(line, sizeof line, "[agent] %s %s, %s", tool, path, AI_PLAN_OUTSIDE_WORD);
+ const char *word = "once";
+
+ if (answer == AI_SCOPE_ALWAYS) {
+  word = "always";
+  (void)WPE_FMT_SHOWN(line, "[agent] reading %s is allowed in every session (Alt-A r takes it back)", folder);
+ } else if (answer == AI_SCOPE_FOLDER) {
+  word = "folder";
+  (void)WPE_FMT_SHOWN(line, "[agent] reading %s is allowed for this session", folder);
+ } else {
+  (void)WPE_FMT_SHOWN(line, "[agent] %s %s, %s", tool, path, AI_PLAN_OUTSIDE_WORD);
+ }
  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
- wpe_ai_trace("agent read outside workspace %s %s -> %s", tool, path,
-              answer == AI_SCOPE_FOLDER ? "folder" : "once");
+ wpe_ai_trace("agent read outside workspace %s %s -> %s", tool, path, word);
 }
 
 /**
@@ -21571,7 +21902,8 @@ enum ai_scope_verdict {
  * session is not asked about, at any dial.  Any other path asks with the read
  * box, at any dial: "this read only" lets it through, "this folder" lets it
  * through and keeps the folder open for the session (the status shows it and
- * withdraws it), and "no" refuses it.
+ * withdraws it), "always" keeps it open in every session, in the user's own
+ * options file, and "no" refuses it.
  * Return: an ai_scope_verdict.
  */
 static enum ai_scope_verdict ai_scope_ask_read(FENSTER *f, const char *tool, const char *path,
@@ -21584,6 +21916,12 @@ static enum ai_scope_verdict ai_scope_ask_read(FENSTER *f, const char *tool, con
  wpe_ai_scope_folder_of(path, folder, sz);
  answer = ai_scope_read_box(f, path, folder);
  if (answer == AI_SCOPE_NO) return AI_SCOPE_USER_REFUSED;
+ if (answer == AI_SCOPE_ALWAYS) {
+  if (wpe_ai_scope_keep(folder) == 0)
+   ai_persist_settings(f);
+  else
+   answer = AI_SCOPE_FOLDER;                    /* it could not be kept: the session has it */
+ }
  if (answer == AI_SCOPE_FOLDER && wpe_ai_scope_grant(folder) != 0)
   answer = AI_SCOPE_ONCE;                       /* the list is full: this read only */
  ai_scope_note_allowed(f, tool, path, answer, folder);
@@ -21757,14 +22095,14 @@ static void ai_agent_show_git_running(FENSTER *f, const char *cmd)
  * @f: the window the pane belongs to; @tool: the tool that ran too long;
  * @result: the timeout result the model gets, traced so a test can read it.
  *
- * The pane names the limit (AIToolTimeout) so the user knows why the command
- * stopped and which key to raise for a command that legitimately needs longer.
+ * The pane names the limit where he can set it, so the user knows why the
+ * command stopped and what to raise for one that legitimately needs longer.
  */
 static void ai_agent_report_timeout(FENSTER *f, const char *tool, const char *result)
 {
  char line[200];
- snprintf(line, sizeof line, "[agent] %s timed out after %d s (AIToolTimeout) "
-          "and was ended", tool, e_ai_tool_timeout);
+ snprintf(line, sizeof line, "[agent] %s timed out after %d s and was ended (Command limit in "
+          "Options > AI > Advanced)", tool, e_ai_tool_timeout);
  ai_pane(f, line, AI_ROLE_ERROR, 0);
  wpe_ai_trace("agent tool timed out: %s", result);
 }
@@ -23969,7 +24307,7 @@ static enum ai_tool_step ai_agent_tool_run_command(ai_async_op *op, const char *
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_RUN_COMMAND, shown, refusal));
  if (!ai_agent_ensure_checkpoint(op, AI_CK_TAIL_COMMAND))
   return ai_step_result(text, ai_agent_step_stopped(op, AI_TOOL_CK_STOPPED_COMMAND));
- net = ai_command_net(arg, with_net);   /* judged before its own output counts as read */
+ net = ai_command_net(arg, web, with_net);  /* judged before its own output counts as read */
  ai_taint_note_command(arg);        /* whatever it prints is text read from here on */
  ai_result_from_command(arg);
  if (with_git) wpe_ai_git_identity_hand(f);
@@ -24514,8 +24852,9 @@ static enum ai_tool_step ai_tool_command_start(const char *cmd, int report_timeo
   return ai_step_result(text, strdup(AI_TOOL_NOT_STARTED_RESULT));
  g_ai_page.report_timeout = report_timeout;
  g_ai_page.with_git = with_git;
- g_ai_page.net_closed = !with_net && wpe_ai_web_state() == WPE_AI_WEB_ON;
  wpe_home_hold_note_forget();
+ g_ai_page.net_closed = with_net != WPE_AI_NET_THIS_COMMAND && (!with_net || wpe_ai_web_state() != WPE_AI_WEB_ON) &&
+                        wpe_contain_net_can_close() && wpe_contain_net_open(&wpe_contain_tool_web);
  g_ai_page.capture = wpe_ai_capture_start_tool(cmd, e_ai_tool_timeout, with_git, with_net,
                                                ai_page_command_done, NULL);
  g_ai_page.home_state = wpe_home_hold_note(g_ai_page.home_note, sizeof g_ai_page.home_note);
@@ -24707,33 +25046,68 @@ static void ai_taint_command_settle(const char *command, int ok)
  if (ai_taint_settle(NULL, ok)) ai_taint_command_answered(command, ok);
 }
 
+/* Why a [net] command asks while web access is off. */
+#define AI_NET_ONCE_SUFFIX "Web access is off. y opens the internet for this command and for nothing else."
+
+/**
+ * ai_net_command_known - Did the user already say what a [net] command may do in this conversation?
+ * Return: 1 when he allowed it, typed it himself, or answered a (all commands).
+ */
+static int ai_net_command_known(const char *command)
+{
+ return wpe_ai_taint_all_commands() || wpe_ai_taint_command_typed(command) || wpe_ai_taint_command_allowed(command);
+}
+
+/**
+ * ai_net_command_ask - The question of a [net] command while web access is off.
+ * @command: the command.
+ *
+ * What the user gets: npm install or git fetch can run without turning web access on for everything: the command
+ * is shown whole, one y opens the internet for it, and it is not asked again in this conversation.
+ * Return: as ai_taint_command_ask.
+ */
+static int ai_net_command_ask(const char *command)
+{
+ int owed = ai_taint_command_ask(command, 0, 0);          /* no words of an older question are left */
+
+ if (owed != 0 || ai_net_command_known(command)) return owed;
+ if (wpe_ai_taint_command_refused(command)) return AI_TAINT_COMMAND_REFUSED;
+ ai_taint_lead = strdup(AI_TAINT_COMMAND_LEAD);
+ ai_taint_suffix = strdup(AI_NET_ONCE_SUFFIX);         /* y or n: nothing wider is offered while web access is off */
+ wpe_ai_trace("net asks command, web off");
+ return ai_taint_lead && ai_taint_suffix ? 1 : -1;
+}
+
 /**
  * ai_command_asks - Put the words of the question the editor's own run_command owes, if it owes one.
  * @command: the command; @web: the web switch is on; @marked: the model marked it [net].
  * Return: as ai_taint_command_ask.
  *
- * With a sandbox that closes the network the question is for a [net] command, with the switch on and the network
- * open.  Without one, the network is the machine's whatever the switch says and every command asks.
+ * With a sandbox that closes the network the question is for a [net] command: after a read with the switch on,
+ * always with it off.  Without one, the network is the machine's whatever the switch says and every command asks.
  */
 static int ai_command_asks(const char *command, int web, int marked)
 {
  int closes = wpe_contain_net_can_close();
 
  if (!closes) return ai_taint_command_ask(command, 1, 1);
+ if (!web && marked && wpe_contain_net_open(&wpe_contain_tool_web)) return ai_net_command_ask(command);
  return ai_taint_command_ask(command, web && marked && wpe_contain_net_open(&wpe_contain_tool_web), 0);
 }
 
 /**
  * ai_command_net - Does the editor's own run_command get the network?
- * @command: the command; @marked: the model marked it [net].
- * Return: 1 when it runs as the web switch says (open with the switch on), 0 when its network is closed.
+ * @command: the command; @web: the web switch is on; @marked: the model marked it [net].
+ * Return: 1 when it runs as the web switch says (open with the switch on), 0 when its network is closed,
+ * WPE_AI_NET_THIS_COMMAND when the user opened it for this command though the switch is off.
  *
  * What the user gets: before anything was read a command runs as it always did.  After a read it runs with the
  * network closed and without a question, unless the model marked it [net] (it asks, in ai_taint_command_ask),
  * or the user typed that command himself.  So make, git status and ls never ask.
  */
-static int ai_command_net(const char *command, int marked)
+static int ai_command_net(const char *command, int web, int marked)
 {
+ if (!web && marked && wpe_contain_net_can_close() && ai_net_command_known(command)) return WPE_AI_NET_THIS_COMMAND;
  if (!wpe_ai_taint_source() || wpe_ai_taint_command_typed(command)) return 1;
  if (wpe_ai_taint_all_commands() || !wpe_contain_net_can_close()) return 1;   /* he said a, or nothing closes it */
  return marked;
@@ -25178,12 +25552,11 @@ static int ai_web_notice(FENSTER *f)
  snprintf(line, sizeof line,
           "web.  Your query is sent to the search engine set in Options > AI (now %s)", host);
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
- ai_pane(f, "and the pages it picks are fetched from there; nothing else leaves this",
+ ai_pane(f, "and the pages it picks are fetched.  The model stays where it is -- local",
          AI_ROLE_MACHINERY, 1);
- ai_pane(f, "machine, and the model stays where it is -- local stays local.  Every search",
+ ai_pane(f, "stays local.  Every search and every page is shown here, and Options > AI",
          AI_ROLE_MACHINERY, 1);
- ai_pane(f, "and every page is shown here, and Options > AI turns this off again.",
-         AI_ROLE_MACHINERY, 1);
+ ai_pane(f, "turns this off again.", AI_ROLE_MACHINERY, 1);
  ai_web_notice_commands(f);
  ai_pane_attn(f, AI_WEB_NOTICE_KEYS);
  wpe_ai_question_opens(f);
@@ -28157,8 +28530,105 @@ static void host_live_begin(void)
 
 static void host_end_deferred_clear(void);
 
+/* ---- the last moment of an engine that ended at rest ---- */
+
+#define HOST_FAREWELL_LOOK_MS 100
+/* The children's owner has killed it by then: its grace, and the time a kill may take. */
+#define HOST_FAREWELL_MAX_MS (WPE_CHILD_END_GRACE_MS + WPE_CHILD_END_KILL_MS)
+static int           g_host_farewell_timer = WPE_TIMER_NONE;
+static int           g_host_farewell_looks;    /* the looks at it still to make */
+static unsigned long g_host_farewell_serial;   /* the checkpoint its session wrote under */
+static WpeAiWaitRun *g_host_farewell_waited;   /* the wait of a new task for it, or NULL */
+
+/**
+ * host_session_over - The engine is gone and writes no more: what its session changed is shown.
+ *
+ * What the user gets: whatever ended it, he sees the review, and a review left from before it comes back after it.
+ * Until here the run's file on disk names the engine, so an editor that ends meanwhile leaves the review to the
+ * next one, which waits for the engine too.
+ */
+static void host_session_over(void)
+{
+ wpe_ai_checkpoint_engine(0);
+ wpe_ai_checkpoint_run_over();
+ ai_review_owe();
+ ai_review_next_after_a_task(0);
+}
+
+/**
+ * host_farewell_look - Is the engine gone?  Then what its session changed is shown.
+ *
+ * What the user gets: an engine at rest may write a file of the project in the moment it has to save its
+ * conversation.  The look is made when it can write no more, so the review names that file too, as one that was
+ * changed after the turn: he may have written there himself between two turns, and r leaves both.
+ * No new task takes its checkpoint before that look (host_farewell_wait).
+ */
+static void host_farewell_look(void *data)
+{
+ (void)data;
+ if (wpe_child_ending() > 0 && --g_host_farewell_looks > 0)
+  return;
+ wpe_timer_del(g_host_farewell_timer);
+ g_host_farewell_timer = WPE_TIMER_NONE;
+ if (g_host_farewell_serial == wpe_ai_checkpoint_serial()) {
+  wpe_ai_changeset_look_again();
+  host_session_over();
+  g_ai_review_unlooked = 1;
+ }
+ if (!g_ai_review_owed)
+  g_ai_review_follows_key = 0;
+ if (g_host_farewell_waited)
+  g_host_farewell_waited->done = 1;
+}
+
+/**
+ * host_farewell_wait - Before a new task: wait until the engine of the session that ended is gone.
+ *
+ * What the user gets: the new task takes a checkpoint of its own, and what the old engine writes until it is gone
+ * belongs to the review before that.  An engine that saves and goes is gone before he sees a wait; one that does
+ * not is killed, so it lasts three seconds at the most.  After one the status row says what it waits for, and
+ * what he types meanwhile is kept for the task.
+ */
+static void host_farewell_wait(void)
+{
+ static const WpeAiWaitWords words = {
+  "the last session's engine", " Waiting ", "the last session is ending", "", "host farewell", "host-farewell-wait"
+ };
+ WpeAiWaitScope scope;
+ WpeAiWaitRun run;
+
+ if (g_host_farewell_timer != WPE_TIMER_NONE) {
+  wpe_ai_wait_run_init(&run);
+  g_host_farewell_waited = &run;
+  wpe_ai_wait_scope_enter(&scope, &words, WPE_AI_WAIT_SILENT | WPE_AI_WAIT_ROW);
+  (void)wpe_ai_wait_run(&run);
+  wpe_ai_wait_scope_leave(&scope);
+  g_host_farewell_waited = NULL;
+ }
+ /* The engine may have gone while the task box was open, before a look could say that there is nothing to review.
+    Any other owed review was looked at when it was owed: a look here would only keep him waiting. */
+ if (g_ai_review_unlooked && g_ai_review_owed && !wpe_ai_changeset_has_rows())
+  g_ai_review_owed = g_ai_review_follows_key = 0;      /* it changed nothing: his new task starts */
+ g_ai_review_unlooked = 0;
+}
+
+/** host_farewell_begin - The engine reads the end of its input: look at what it changed when it is gone. */
+static void host_farewell_begin(void)
+{
+ wpe_timer_del(g_host_farewell_timer);
+ g_host_farewell_serial = wpe_ai_checkpoint_serial();
+ g_host_farewell_looks = HOST_FAREWELL_MAX_MS / HOST_FAREWELL_LOOK_MS + 1;
+ g_host_farewell_timer = wpe_timer_add(HOST_FAREWELL_LOOK_MS, 1, host_farewell_look, NULL);
+ if (g_host_farewell_timer >= 0)
+  return;
+ g_host_farewell_timer = WPE_TIMER_NONE;
+ host_session_over();                 /* no timer: what is there now is shown */
+}
+
 static void e_ai_host_end(const char *why)
 {
+ int at_rest = g_host && !g_host_turn;
+
  ai_run_news_shown();
  host_end_deferred_clear();
  host_deadline_disarm();
@@ -28168,7 +28638,7 @@ static void e_ai_host_end(const char *why)
  g_host_interrupting = 0;
  if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
  host_note_unheard_end();
- if (g_host) { wpe_host_free(g_host); g_host = NULL; }
+ if (g_host) { wpe_host_free(g_host, at_rest); g_host = NULL; }
  host_talk_end_session(g_host_win);    /* what a cut-off turn had said is kept, the talk let go */
  wpe_ai_taint_free(g_taint_host);      /* the engine's conversation ends with it */
  g_taint_host = NULL;
@@ -28181,10 +28651,10 @@ static void e_ai_host_end(const char *why)
   wpe_ai_changeset_stale();            /* it ended in the middle of a turn: it may have written since the last look */
  g_host_win = NULL; g_host_cn = NULL; g_host_turn = 0;
  free(g_host_root); g_host_root = NULL;
- wpe_ai_checkpoint_engine(0);
- wpe_ai_checkpoint_run_over();
- ai_review_owe();                    /* whatever ended it, what it changed is shown to him */
- ai_review_next_after_a_task(0);
+ if (at_rest)
+  host_farewell_begin();
+ else
+  host_session_over();
 }
 
 /**
@@ -30251,10 +30721,20 @@ static wpe_host *host_start_session(FENSTER *f, const char *resume, char *err, s
  return h;
 }
 
+/* The most seconds an engine that was told to stop is waited for: a command may run for minutes, a user who
+   pressed Esc does not wait for them. */
+#define HOST_INTERRUPT_MAX_S 60
+
+/** host_interrupt_bound - The seconds an interrupted engine has to end its turn. */
+static int host_interrupt_bound(void)
+{
+ return e_ai_tool_timeout < HOST_INTERRUPT_MAX_S ? e_ai_tool_timeout : HOST_INTERRUPT_MAX_S;
+}
+
 /**
  * host_end_interrupt_overdue - End a session whose engine ignored the interrupt.
  *
- * The user pressed Esc, AIToolTimeout seconds passed and the turn is still
+ * The user pressed Esc, a minute (or AIToolTimeout) passed and the turn is still
  * open: waiting longer would leave the editor tied to an engine that does not
  * listen.  The session ends here, as on a child exit, with the same pane line,
  * and changes no more files; the review of what it changed is owed, as at
@@ -30263,7 +30743,7 @@ static wpe_host *host_start_session(FENSTER *f, const char *resume, char *err, s
 static void host_end_interrupt_overdue(void)
 {
  if (!g_host || !g_host_interrupting) return;
- wpe_ai_trace("host interrupt deadline: session ended after %d s", e_ai_tool_timeout);
+ wpe_ai_trace("host interrupt deadline: session ended after %d s", host_interrupt_bound());
  host_end_session_notice();
 }
 
@@ -30289,29 +30769,38 @@ static void host_deadline_fire(void *data)
  host_end_interrupt_overdue();
 }
 
+/* How long the engine has to act on an answer that came after its time had run out. */
+#define HOST_ANSWER_HEARD_S 2
+
 /**
- * host_deadline_run_due - End the turn whose deadline passed under a modal.
+ * host_deadline_run_due - End the turn whose deadline passed under a modal, once the answer was heard.
  *
  * Called after the engine's event pump returns, the one point where the
  * session can be freed safely, so an engine that ignored Esc is still given
- * up even when its time ran out while the user was answering it.
+ * up even when its time ran out while the user was answering it.  What he
+ * answered goes to the engine first: ended in the same moment, it would be
+ * gone before it read the answer, and his y or n would have been for nothing.
  */
 static void host_deadline_run_due(void)
 {
  if (!g_host_deadline_due) return;
  g_host_deadline_due = 0;
- host_end_interrupt_overdue();
+ g_host_deadline = wpe_timer_add(HOST_ANSWER_HEARD_S * WPE_TIMER_MS_PER_S, 0, host_deadline_fire, NULL);
+ if (g_host_deadline < 0) {
+  g_host_deadline = WPE_TIMER_NONE;
+  host_end_interrupt_overdue();
+ }
 }
 
 /**
- * host_deadline_arm - Give the engine AIToolTimeout seconds to end the turn.
+ * host_deadline_arm - Give the engine a minute, or AIToolTimeout when that is less, to end the turn.
  *
  * A one-shot timer of the fd-loop, so the wait is an event, not a loop.
  */
 static void host_deadline_arm(void)
 {
  host_deadline_disarm();
- g_host_deadline = wpe_timer_add((long)e_ai_tool_timeout * WPE_TIMER_MS_PER_S, 0,
+ g_host_deadline = wpe_timer_add((long)host_interrupt_bound() * WPE_TIMER_MS_PER_S, 0,
                                  host_deadline_fire, NULL);
  if (g_host_deadline < 0)
   g_host_deadline = WPE_TIMER_NONE;
@@ -30414,7 +30903,7 @@ int wpe_ai_host_interrupt_pending(void)
  * wpe_ai_host_interrupt - Esc during a hosted turn: ask the engine to stop it.
  *
  * The pane says "[agent] interrupting ..." at once, the request goes out on the
- * stream-json channel, and the engine gets AIToolTimeout seconds to end the
+ * stream-json channel, and the engine gets a minute (host_interrupt_bound) to end the
  * turn; when it does, the pane shows "turn interrupted" and the session stays
  * alive for the next Alt-A g.  A second Esc while the first is pending changes
  * nothing.  A write failure (the CLI's stdin gone) is left to the same bound,
@@ -30432,7 +30921,7 @@ void wpe_ai_host_interrupt(void)
  if (!g_host) return;                /* its output could not be watched again: the session ended */
  rc = wpe_host_interrupt(g_host);
  ai_pane(g_host_win, "[agent] interrupting ...", AI_ROLE_MACHINERY, 0);
- wpe_ai_trace("host interrupt sent rc=%d bound=%d s", rc, e_ai_tool_timeout);
+ wpe_ai_trace("host interrupt sent rc=%d bound=%d s", rc, host_interrupt_bound());
  host_deadline_arm();
 }
 
@@ -30517,20 +31006,17 @@ static void host_say_start_failed(FENSTER *f, const char *err)
 
 /**
  * host_end_by_the_box - Esc or an empty text in the task box ends the live session.
- * @f: the window he is in.
  *
- * Safe to go modal here (the user's own key, not the fd callback): he sees
- * what the agent changed against the start-of-session checkpoint, then the
- * session is torn down.  He asked for the end of the session and not for the
- * review: it stands before him and takes no plain key.
+ * The engine goes first, and he sees what the agent changed against the
+ * start-of-session checkpoint when it is gone (host_farewell_look): it may
+ * write until then.  His Esc is his act, so the review opens for him and not
+ * behind a key he never presses.  He asked for the end of the session and not
+ * for the review: it stands before him and takes no plain key (ai_review_turn).
  */
-static void host_end_by_the_box(FENSTER *f)
+static void host_end_by_the_box(void)
 {
  ai_question_acted();
- g_ai_unasked_next = 1;
- if (wpe_ai_changeset_unseen())
-  ai_review_changes(f);
- g_ai_unasked_next = 0;
+ g_ai_review_follows_key = 1;
  host_end_session_notice();
 }
 
@@ -30683,7 +31169,7 @@ int e_ai_host(FENSTER *f)
             g_host ? "next (Esc ends)" : "task");
    if (!e_ai_prompt1(task, title, f) || !task[0]) {
     if (g_host)
-     host_end_by_the_box(f);             /* empty/Esc ends a live session */
+     host_end_by_the_box();              /* empty/Esc ends a live session */
     return 0;
    }
  }
@@ -30811,34 +31297,47 @@ static int e_ai_menu_divider(FENSTER *f) { (void)f; return 0; }
 /* The caption of the picker that withdraws a granted read folder, and the
    words of the flash that says one was withdrawn. */
 #define AI_GRANT_PICK_TITLE "Read folders (Enter withdraws)"
+#define AI_GRANT_KEPT_TAIL " (always)"      /* behind the folder: the picker cuts a long one at its start */
 #define AI_GRANT_WITHDRAWN_FLASH " AI: that folder is no longer open for reading"
 
 /**
  * e_ai_menu_read_folders - List the folders opened for reading and withdraw one.
  * @f: the current window.
  *
- * The row exists only while the session has a folder the user opened with
- * "this folder" in a read box.  The picker lists them; Enter on one takes it
- * back, so reads there ask again.  Esc leaves them as they are.
+ * The row exists only while the user has a folder open: for the session
+ * ("this folder" in a read box) or for every session ("always", or AIReadRoots
+ * in his options file; "(always)" stands behind its name).  The picker lists
+ * them; Enter on one takes it back, so reads there ask again.  Esc leaves them
+ * as they are.
  */
 static int e_ai_menu_read_folders(FENSTER *f)
 {
- const char *labels[WPE_AI_GRANTS_MAX];
  WpeConv *conv = g_chat_conv, *was = wpe_conv_use(conv);   /* the folders of the conversation the menu speaks for */
- int n = wpe_ai_scope_grant_count(), i, sel;
- if (n > WPE_AI_GRANTS_MAX) n = WPE_AI_GRANTS_MAX;
- if (n <= 0) {
-  (void)wpe_conv_use(was);
-  return 0;
+ int n = wpe_ai_scope_grant_count(), kept = wpe_ai_scope_kept_count(), i, sel = -1;
+ char **labels = calloc((size_t)(n + kept) + 1, sizeof *labels), *name;
+
+ for (i = 0; labels && i < n; i++)
+  labels[i] = wpe_fmt_dup("%s", wpe_ai_scope_grant_at(i));       /* the folder itself, at its own length */
+ for (i = 0; labels && i < kept; i++) {
+  name = wpe_ai_scope_kept_at(i);
+  labels[n + i] = wpe_fmt_dup("%s" AI_GRANT_KEPT_TAIL, name ? name : "");
+  free(name);
  }
- for (i = 0; i < n; i++)
-  labels[i] = wpe_ai_scope_grant_at(i);       /* the folder itself, at its own length */
- sel = e_ai_pick(f, AI_GRANT_PICK_TITLE, labels, n, 0, AI_PICKER_NO_FIELD, 1);
+ for (i = 0; labels && i < n + kept; i++)
+  if (!labels[i]) break;
+ if (labels && n + kept > 0 && i == n + kept)
+  sel = e_ai_pick(f, AI_GRANT_PICK_TITLE, (const char **)labels, n + kept, 0, AI_PICKER_NO_FIELD, 1);
  if (sel >= 0) {
   wpe_ai_trace("agent read folder withdrawn %s", labels[sel]);
-  wpe_ai_scope_grant_withdraw(sel);
+  if (sel < n)
+   wpe_ai_scope_grant_withdraw(sel);
+  else if (wpe_ai_scope_kept_remove(sel - n) == 0)
+   ai_persist_settings(f);
   wpe_ai_flash(f, AI_GRANT_WITHDRAWN_FLASH);
  }
+ for (i = 0; labels && i < n + kept; i++)
+  free(labels[i]);
+ free(labels);
  (void)wpe_conv_use(was);
  return 0;
 }
@@ -30911,7 +31410,7 @@ static const struct ai_menu_row {
  { "Agent (tools)",       WPE_ACT_AI_AGENT,        e_ai_agent            },
  { "Build & fix (agent)", WPE_ACT_AI_FIX_BUILD,    e_ai_fix_build        },
  { NULL,                  WPE_ACT_NONE,            NULL                  },   /* separator */
- { "Permissions",         WPE_ACT_AI_POLICY,       e_ai_menu_policy      },
+ { "Permission policy",   WPE_ACT_AI_POLICY,       e_ai_menu_policy      },
  { "Read folders",        WPE_ACT_AI_READ_FOLDERS, e_ai_menu_read_folders },  /* only while a folder is open */
  { "Containment info",    WPE_ACT_AI_CONTAIN_INFO, e_ai_menu_contain_info },
  { "Clear conversation",  WPE_ACT_AI_NEW_SESSION,  e_ai_menu_new_session },
@@ -30958,7 +31457,7 @@ static int ai_menu_row_key(const struct ai_menu_row *r)
  */
 static int ai_menu_row_shown(const struct ai_menu_row *r)
 {
- if (r->fkt == e_ai_menu_read_folders) return ai_chat_grant_count() > 0;
+ if (r->fkt == e_ai_menu_read_folders) return ai_chat_grant_count() + wpe_ai_scope_kept_count() > 0;
  if (r->fkt == e_ai_menu_keep_waiting) return ai_live_keep_offered();
  if (r->fkt == e_ai_menu_retry_shorter) return ai_live_retry_offered();
  if (r->fkt == e_ai_menu_open_question) return ai_question_waits() || ai_back_offered() || g_ai_engine_said;
@@ -31018,15 +31517,35 @@ static int ai_menu_dispatch_key(FENSTER *f, int key)
  return 0;
 }
 
+/**
+ * ai_menu_letter_in - Where a row's key letter stands in its name.
+ * @name: the row's name; @key: its letter, in upper case.
+ *
+ * What the user gets: the lit letter is one of the name's own, as in every other menu of the editor, a
+ * capital before a small one ("Agent" for g has only the small one).
+ * Return: the place counted from 0, or -1 when the name does not have it.
+ */
+static int ai_menu_letter_in(const char *name, int key)
+{
+ const char *p = strchr(name, key);
+ int i;
+
+ if (p && key) return (int)(p - name);
+ for (i = 0; name[i]; i++)
+  if (e_toupper(name[i]) == key) return i;
+ return -1;
+}
+
 static int e_ai_menu_items(OPTK *it)
 {
  static char label[AI_MENU_MAXROWS][AI_MENU_TEXTW_MAX + 4];
  static char perm_row[48], grants_row[48];
  int i, k = 0, textw = ai_menu_text_width();
 
- snprintf(perm_row, sizeof perm_row, "Permissions: %s",
+ snprintf(perm_row, sizeof perm_row, "Permission policy: %s",
           wpe_ai_policy_name(e_ai_policy));
- snprintf(grants_row, sizeof grants_row, "Read folders: %d", ai_chat_grant_count());
+ snprintf(grants_row, sizeof grants_row, "Read folders: %d",
+          ai_chat_grant_count() + wpe_ai_scope_kept_count());
  for (i = 0; i < AI_MENU_NROWS; i++) {
   const char *name = ai_menu_rows[i].name;
   char code[12];
@@ -31048,7 +31567,9 @@ static int e_ai_menu_items(OPTK *it)
   if (pad < 1)
    pad = 1;
   snprintf(label[k], sizeof label[k], "%s%*s%s", name, pad, "", code);
-  hl = (int)strlen(label[k]) - 1;               /* the letter in "Alt-A X" */
+  hl = ai_menu_letter_in(name, ai_menu_row_key(&ai_menu_rows[i]));
+  if (hl < 0)
+   hl = (int)strlen(label[k]) - 1;              /* a name without its letter: the one in "Alt-A X" */
   it[k] = WpeFillSubmenuItem(label[k], hl, (char)ai_menu_row_key(&ai_menu_rows[i]), ai_menu_rows[i].fkt);
   k++;
  }

@@ -187,7 +187,7 @@ typedef enum {
  X(AI_PLAN, "Multi-file edit", "Plan an edit over several files") \
  X(AI_AGENT, "Agent (tools)", "Let the assistant use its tools") \
  X(AI_FIX_BUILD, "Build and fix (agent)", "Let the assistant build and fix the errors") \
- X(AI_POLICY, "Permissions", "Change what the assistant may do") \
+ X(AI_POLICY, "Permission policy", "Change what the assistant may do") \
  X(AI_READ_FOLDERS, "Read folders", "Withdraw a folder the assistant may read") \
  X(AI_CONTAIN_INFO, "Containment info", "Show how far the assistant's commands are contained") \
  X(AI_NEW_SESSION, "Clear conversation", "Start a new conversation") \

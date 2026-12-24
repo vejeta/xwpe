@@ -203,7 +203,7 @@ def test_plan_review_file_by_file_uses_the_same_hunk_review_box(tmp_path):
         s.key("f", delay=0.8)
         assert wait_screen(s, "Proposed change"), "file-by-file review did not open hunk box"
         disp = "\n".join(s.display())
-        assert "y apply  n skip  a all  q cancel" in disp, \
+        assert "y apply  n skip  a all  q stop  Esc drop all" in disp, \
             "review hint differs from ordinary edit hunk review:\n" + disp
         s.key("q", delay=0.8)
         s._drain(0.5)
