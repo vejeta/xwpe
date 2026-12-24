@@ -118,7 +118,8 @@ def run_commands(tmp_path, commands, env_extra=None, workspace=None, session=Non
     # The outputs are in the workspace: it is the one place a sandboxed command can write.
     outs = [type(tmp_path)(str(workspace)) / ("cmd%d.out" % i) for i in range(len(commands))]
     turns = ["TOOL run_command %s(%s) > %s 2>&1" % (marked_command(c) + (o,)) for c, o in zip(commands, outs)]
-    trace, finished = run_turns(tmp_path, turns, env_extra, workspace, session, questions=questions_owed(commands))
+    trace, finished = run_turns(tmp_path, turns, env_extra, workspace, session, questions=questions_owed(commands),
+                                review_files=len(outs))
     return [read_text(o) for o in outs], trace, finished
 
 
@@ -142,7 +143,31 @@ def answer_net_questions(s, trace_path, expected):
     answer_yes_to_questions(s, trace_path, NET_QUESTION, expected, RUN_TIMEOUT_S)
 
 
-def run_turns(tmp_path, turns, env_extra, workspace, session=None, before=None, questions=0):
+REVIEW_KEYS = "a = keep all"        # the review's keys, on the screen while it is open
+
+
+def see_the_review(s, trace_path, files):
+    """Answer the review the run owes with `a` (keep every change), when the editor says it waits and it lists
+    at least the @files files the row's own commands write: a review nobody saw is shown at the next start in
+    the same workspace, ahead of the next task.  A review of fewer files than the row's outputs is not the
+    row's own and is not answered (the row meets it and fails); a run that left none leaves nothing to answer."""
+    from wpe_driver import open_the_waiting_question, wait_review_answerable
+    import re
+    if "question waits for the user" not in read_text(trace_path):
+        return
+    wait_review_answerable(s, trace_path)
+    listed = re.findall(r"changeset n=(\d+)", read_text(trace_path))
+    if not listed:
+        return                      # the review was empty: nothing waits to be answered
+    assert int(listed[-1]) >= files, \
+        "the run left a review of %s files where the row's commands change at least %d:\n%s" % (
+            listed[-1], files, read_text(trace_path)[-600:])
+    if REVIEW_KEYS not in "\n".join(s.display(drain=0.3)):
+        open_the_waiting_question(s)        # it waits for Alt-A O when a key was pressed since the request
+    s.key("a", delay=0.8)
+
+
+def run_turns(tmp_path, turns, env_extra, workspace, session=None, before=None, questions=0, review_files=None):
     """Run the mock agent through @turns (tool lines) and then DONE.
 
     @before: a callable run in the live session before the assistant is asked (a dialog the row
@@ -160,6 +185,8 @@ def run_turns(tmp_path, turns, env_extra, workspace, session=None, before=None, 
         finished = wait_until_done(s, trace)
         if session:
             session(s)
+        if finished and review_files is not None:
+            see_the_review(s, trace, review_files)
     return read_text(trace), finished
 
 
