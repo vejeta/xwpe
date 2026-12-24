@@ -364,9 +364,10 @@ def test_startplan_server_rows_answer_the_box_once(tmp_path):
                     answer_server_start=True) as s:
         s.key(ALT_Q, delay=0.4)
         s.key("e", delay=SERVER_WAIT)
-        started = _starts(marker)
+        _wait(s, lambda: _starts(marker) >= 1, SERVER_WAIT)
         s._drain(SETTLE)
-    assert started == 1, "the box was not answered, or answered twice"
+        started = _starts(marker)
+    assert started == 1, "the box was not answered, or answered twice: %d starts" % started
 
 
 # @scenario SC-compile-30

@@ -93,6 +93,7 @@ def test_typing_on_answers_nothing(tmp_path, what, keys):
             i += 1
             after += 1 if ASKED in folder.traced() else 0
         assert ASKED in folder.traced(), "the question never opened:\n" + folder.traced()
+        _wait(s, lambda: WAIT_WORDS in _screen(s), BOX_WAIT)     # the box may be painted after its last key was read
         screen = _screen(s)
         answered = _answers(folder)
         s.key(ESC, delay=0.8)
