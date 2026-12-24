@@ -901,6 +901,24 @@ def wait_settled(session, ready, tmo=12, what="the screen to settle"):
         return
 
 
+# The keys of a question that asks to run a command: a line of the pane for a command it shows in
+# its own rows, or the border of the box that shows a command whole.
+QUESTION_KEYS_IN_PANE = "y = allow"
+QUESTION_KEYS_IN_BOX = "y allow  n / Esc deny"
+
+
+def question_keys_shown(screen_text):
+    """True when the keys of a command's question are on the screen, in either place it draws them."""
+    return QUESTION_KEYS_IN_PANE in screen_text or QUESTION_KEYS_IN_BOX in screen_text
+
+
+def wait_question_keys(session, tmo=12):
+    """Wait until the keys of a command's question are on the screen (question_keys_shown); True
+    when they are, False when ``tmo`` seconds (stretched by the wait scale) run out."""
+    return wait_until(session, lambda: question_keys_shown("\n".join(session.display(drain=0))),
+                      tmo, what="the keys of the question")
+
+
 def wait_settled_screen(session, needle, tmo=12):
     """wait_settled for a needle on the screen; returns nothing."""
     wait_settled(session, lambda: needle in "\n".join(session.display(drain=0)), tmo,

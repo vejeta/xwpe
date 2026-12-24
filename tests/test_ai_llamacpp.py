@@ -151,13 +151,15 @@ def _data_file(tmp_path):
     (tmp_path / "data.txt").write_text("\n".join(lines) + "\n")
 
 
-def _run_agent(tmp_path, srv, task="read the data file", **more):
-    """One agent run against @srv, to its end; (trace, pane text as logical lines)."""
+def _run_agent(tmp_path, srv, task="read the data file", needles=(), **more):
+    """One agent run against @srv, to its end; (trace, pane text as logical lines).  The pane is
+    paged back until each of @needles is in it: a sentence the pane wrote near the top of a long
+    transcript is above the view otherwise."""
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, srv, **more)) as s:
         s.key(ALT.AI); s.key("g", delay=0.5)
         s.key(task); s.key("\r", delay=0.8)
         assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S), _trace(tmp_path)
-        pane = "\n".join(pane_text_with_history(s, []))
+        pane = "\n".join(pane_text_with_history(s, list(needles)))
     return _trace(tmp_path), pane
 
 
@@ -315,22 +317,23 @@ def test_a_task_that_cannot_fit_names_the_servers_own_setting(tmp_path, server):
     assert "llama-server -c" in pane and "AIContextTokens" not in pane, pane
 
 
-def _too_big_for(tmp_path, server, entry, **more):
+def _too_big_for(tmp_path, server, entry, needles=(), **more):
     (tmp_path / ".xwpe-ai.md").write_text("Keep the house style in every file you touch.\n" * 1200)
-    return _run_agent(tmp_path, server(entry=entry), **more)
+    return _run_agent(tmp_path, server(entry=entry), needles=needles, **more)
 
 
 # @scenario SC-ai-agent-150
 def test_the_advice_names_the_setting_that_caps(tmp_path, server):
     """What to raise is what holds the window: the user's own figure when it is the smaller, the server's own else."""
-    trace, pane = _too_big_for(tmp_path, server, vllm_entry(4096))
+    trace, pane = _too_big_for(tmp_path, server, vllm_entry(4096), needles=["the server's context size"])
     assert "agent end reason=window" in trace and "the server's context size" in pane, pane
     assert "llama-server -c" not in pane and "AIContextTokens" not in pane, pane
 
 
 # @scenario SC-ai-agent-150
 def test_the_advice_names_the_users_own_figure_when_it_is_the_smaller(tmp_path, server):
-    trace, pane = _too_big_for(tmp_path, server, LLAMA_ENTRY, XWPE_AI_CONTEXT_TOKENS="5200")
+    trace, pane = _too_big_for(tmp_path, server, LLAMA_ENTRY, needles=["Raise AIContextTokens"],
+                               XWPE_AI_CONTEXT_TOKENS="5200")
     assert "agent end reason=window" in trace and "Raise AIContextTokens" in pane, pane
     assert "llama-server -c" not in pane, pane
 

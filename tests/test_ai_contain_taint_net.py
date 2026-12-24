@@ -206,8 +206,11 @@ def test_a_command_cannot_speak_as_the_editor_at_80_columns(tmp_path):
     reason = "xwpe cannot close the internet for a command on this system"
     on_screen = "\n".join(screen)
     assert any("this is safe." in r for r in screen), "the command is not on the screen:\n" + on_screen
-    assert any(r.split(">>", 1)[-1].strip().startswith("echo hi") for r in screen), \
-        "the command does not stand alone on its row:\n" + on_screen
+    # The command stands alone on a row of its own and the row carries the mark of text the editor
+    # did not write, so it cannot pass for the editor speaking.
+    pane = wpe_driver.pane_rows_if_drawn(screen) or []
+    assert any(r.startswith(wpe_driver.ROW_MARK + "echo hi") for r in pane), \
+        "the command does not stand alone on a marked row:\n" + on_screen
     assert not any("this is safe." in r and reason in r for r in screen), \
         "the command runs into the reason:\n" + on_screen
     assert any(reason in r for r in screen), "the reason is not on the screen:\n" + on_screen

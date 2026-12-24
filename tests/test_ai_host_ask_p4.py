@@ -134,15 +134,16 @@ def test_box_control_bytes_of_a_write_are_shown_in_the_diff_box(tmp_path):
 
 
 # @scenario SC-ai-agent-51
-@pytest.mark.parametrize("cols", [52, 56, 64, 70, 76],
-                         ids=["52-columns", "56-columns", "64-columns", "70-columns", "76-columns"])
+@pytest.mark.parametrize("cols", [54, 56, 64, 70, 76],
+                         ids=["54-columns", "56-columns", "64-columns", "70-columns", "76-columns"])
 def test_p4_a_refusal_is_read_whole_in_a_narrow_pane(tmp_path, cols):
     """The sentence of a request the editor cannot show whole wraps at the pane's own width, so every
     word of it is on the screen in a terminal narrower than 80 columns.  Below the prompt box's own
     width the box is as wide as the terminal, so the prompt typed reaches its field and is sent.
     Mutation: the pane wraps at its widest measure whatever its width.  Mutation: the prompt box keeps
     its full width (as on e169ad65, red at 50, 56 and 64 columns): it is cut at the right, its field is
-    left out and no turn starts.  50 columns is not a row: there the quoted key and its comma fill a
+    left out and no turn starts.  The narrowest row is 54 columns since a row that goes on a line
+    carries a two-cell mark: at 52, and at 50 before the mark, the quoted key and its comma fill a
     pane row exactly, which the screen cannot tell from a word cut in two."""
     tool_input = {"command": "echo x", "a_rather_long_key_the_editor_has_no_name_for": 1}
     trace, answer, pane, seen, ws = _ask_fields(tmp_path, "Bash", tool_input, "auto", cols=cols)

@@ -14,7 +14,7 @@ Needs a build with --enable-ai-agent-host; skips otherwise.
 import json
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_screen, read_pane, pane_logical_lines
+from wpe_driver import WpeSession, ALT, wait_screen, wait_question_keys, read_pane, pane_logical_lines
 from test_ai_host_dial_and_interrupt import MOCK_PERM, _perm_env
 
 pytestmark = requires("enable-ai-agent-host")
@@ -195,11 +195,18 @@ def test_d1_a_question_refused_as_too_long_is_not_the_users_no(tmp_path):
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("use the tool"); s.key("\r", delay=0.8)
-        assert wait_screen(s, "y = allow", tmo=8), "the question was never asked"
+        assert wait_question_keys(s, tmo=8), "the question was never asked"
         s.resize(NARROW_COLS, 30)
+        screen = "\n".join(s.display(drain=0))
         s.key("y", delay=0.8)
         assert wait_screen(s, "PATH", tmo=8), "the engine never read the editor's answer"
     answer = json.loads((tmp_path / "perm_resp.txt").read_text())["response"]["response"]
+    # A command shown whole in its box (the box takes the narrower terminal) is allowed by y; one the
+    # question can no longer show is refused, in the refusal's own words and never as the user's no.
+    in_view = "printf A > seen" in screen and "ZQXTAIL" in screen
+    if answer["behavior"] == "allow":
+        assert in_view, "y allowed a command whose first or last rows were off the screen:\n" + screen
+        return
     assert answer["behavior"] == "deny", answer
     assert "more than the question can show" in answer["message"], answer
     assert "Denied by the user" not in answer["message"], answer
