@@ -17,6 +17,7 @@ R1|we_opt.c|e_opt_line_section|text|1|a parameter named like the file's global a
 R1|we_opt.c|e_opt_note_ignored_key|e_opt_ignored_keys|1|a position test at the start of the buffer, not an outcome
 R2|we_debug.c|e_d_contain_refusal_line|E_D_CONTAIN_TOO_MANY_LINE|1|a line of the debugger's pane, read and never freed
 R2|we_debug.c|e_d_gdbmi_pick|E_D_GDBMI_SWITCH|1|a word of the debugger's command, read and never freed
+R2|we_debug.c|e_d_gdb_program|E_D_GDB_PROGRAM|1|the name of gdb, the debugger's command word, read and never freed
 R2|we_debug.c|e_d_gdbmi_wanted|E_D_GDBMI_SWITCH|1|a word of the debugger's command, read and never freed
 R2|we_debug.c|e_d_pause_signal_line|e_d_pause_no_report|1|its own argument or an empty text, read and never freed
 R2|we_prog.c|e_prj_object_base|g_prj.ofile|1|the tail of the project's object path in its own buffer, read and never freed
