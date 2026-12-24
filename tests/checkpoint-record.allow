@@ -8,6 +8,7 @@
 # whose function names nothing any more, fails as stale, so the file only shrinks.
 # The pass says when the use goes: "keep" is a use that stays, "B" is a use the
 # revert actions of the next pass replace by a move to the wastebasket.
+we_ai_ws.c|e:wpe_conv_clear_hosted|2|keep|lists the files of the talks with hosted engines in the editor's own state folder (not the workspace the checkpoint walks) to clear each of them; it records nothing about a path of the workspace
 we_ai_ws.c|a:ws_take_away_snapshot|1|B|takes away a file the record proves the run made, in a snapshot checkpoint: through the folder the revert opened and judged it in
 we_ai_ws.c|a:ws_restore_link|1|keep|puts a tracked link back by an unlink and a symlink in the folder the revert opened and judged without following a link, so a folder swapped for a link after the judgement is not followed
 we_ai_ws.c|a:ws_take_link_away|1|keep|takes away the link the run put in a tracked file's place, in the folder the revert opened and judged without following a link, once the text that comes back is in hand

@@ -15377,15 +15377,6 @@ const char *wpe_conv_read(const WpeConv *c)
 /** The words that join the sources of a conversation's "read" (a set of places). */
 #define WS_READ_SEP "; "
 
-/** ws_wall_ms - The wall clock, in milliseconds: what the names of turns are made from. */
-static unsigned long long ws_wall_ms(void)
-{
- struct timespec ts;
-
- clock_gettime(CLOCK_REALTIME, &ts);
- return (unsigned long long)ts.tv_sec * 1000ULL + (unsigned long long)(ts.tv_nsec / 1000000);
-}
-
 /** conv_greatest_time - The greatest time any name this editor holds for the conversation has: its turns' and its record's. */
 static unsigned long long conv_greatest_time(const WpeConv *c)
 {
@@ -15406,7 +15397,15 @@ static unsigned long long conv_greatest_time(const WpeConv *c)
  */
 static void conv_name_new(WpeConv *c, char *out, size_t n)
 {
- wpe_rec_name_after(conv_greatest_time(c), ws_wall_ms(), (unsigned)getpid(), ++c->name_count, out, n);
+ wpe_rec_name_after(conv_greatest_time(c), wpe_rec_wall_ms(), (unsigned)getpid(), ++c->name_count, out, n);
+}
+
+/** conv_note_last_seen - The newest turn this editor holds is the newest it saw in the file (a file gone later is a clear after it). */
+static void conv_note_last_seen(WpeConv *c)
+{
+ c->last_seen[0] = '\0';
+ if (c->n > 0)
+  (void)WPE_FMT_SHOWN(c->last_seen, "%s", c->tid[c->n - 1]);
 }
 
 /** conv_refresh_read - Make the text of what was read (shown to the user, kept for older editors) from the record. */
@@ -15791,14 +15790,6 @@ int wpe_conv_message_at(const WpeConv *c, int index, wpe_ai_msg *m)
  return 1;
 }
 
-/** ws_file_ms - When the file was written, in milliseconds (0 if it cannot be told). */
-static unsigned long long ws_file_ms(const char *path)
-{
- struct stat st;
-
- if (stat(path, &st) != 0) return 0;
- return (unsigned long long)st.st_mtime * 1000ULL;
-}
 
 /**
  * ws_rec_from_in - Put the record's own parts of a judged file into @rec: its clear, the sources, the words, the refusals.
@@ -15834,7 +15825,7 @@ static void conv_note_legacy_record(WpeConv *c, WpeRec *rec, const ws_session_in
  char name[WPE_REC_NAME_MAX];
 
  wpe_rec_name_after(conv_greatest_time(c) > wpe_rec_greatest_time(rec) ? conv_greatest_time(c) : wpe_rec_greatest_time(rec),
-                    ws_wall_ms(), (unsigned)getpid(), ++c->name_count, name, sizeof name);
+                    wpe_rec_wall_ms(), (unsigned)getpid(), ++c->name_count, name, sizeof name);
  wpe_rec_note_reads(rec, in->read, name);
  if (in->id[0] && !wpe_rec_word(rec))
   wpe_rec_set_word(rec, in->id, name);
@@ -15890,8 +15881,7 @@ static void ws_session_take(WpeConv *c, const ws_session_in *in, unsigned long l
  free(c->program);
  c->program = in->program ? ws_strdup(in->program) : NULL;
  c->file_seen = 1;                              /* what the file holds now is what this editor holds */
- c->last_seen[0] = '\0';
- if (c->n) (void)WPE_FMT_SHOWN(c->last_seen, "%s", c->tid[c->n - 1]);
+ conv_note_last_seen(c);
 }
 
 /* The conversation whose resume word the editor's CLI word globals (e_ai_resume_session, e_ai_last_session_id) speak for
@@ -15930,7 +15920,7 @@ static void conv_load(WpeConv *c)
   wpe_ai_trace("session refused %s: %s", path, ws_session_verdict_words(v));
   return;
  }
- ws_session_take(c, &in, ws_file_ms(path));
+ ws_session_take(c, &in, wpe_rec_file_ms(path));
  ws_session_in_free(&in);
  wpe_ai_trace("session load %s cli=%zu n=%d", path, c->cli ? strlen(c->cli) : (size_t)0, c->n);   /* the word stays out of the trace */
 }
@@ -16108,14 +16098,14 @@ static int ws_clear_file(const char *leaf)
   return access(path, F_OK) == 0 ? -1 : 0;
  }
  free(text);
- seen = ws_file_ms(path);
+ seen = wpe_rec_file_ms(path);
  for (i = 0; i < in.n; i++) if (in.tid && in.tid[i] && strtoull(in.tid[i], NULL, 16) > seen) seen = strtoull(in.tid[i], NULL, 16);
  for (i = 0; i < in.read_items.n; i++) if (strtoull(in.read_items.at[i], NULL, 16) > seen) seen = strtoull(in.read_items.at[i], NULL, 16);
  for (i = 0; i < in.words.n; i++) if (strtoull(in.words.at[i], NULL, 16) > seen) seen = strtoull(in.words.at[i], NULL, 16);
  for (i = 0; i < in.refused.n; i++) if (strtoull(in.refused.at[i], NULL, 16) > seen) seen = strtoull(in.refused.at[i], NULL, 16);
  if (in.cleared && strtoull(in.cleared, NULL, 16) > seen) seen = strtoull(in.cleared, NULL, 16);
  had = in.n > 0 || in.words.n > 0 || in.id[0];
- wpe_rec_name_after(seen, ws_wall_ms(), (unsigned)getpid(), ++counter, name, sizeof name);
+ wpe_rec_name_after(seen, wpe_rec_wall_ms(), (unsigned)getpid(), ++counter, name, sizeof name);
  ws_session_in_free(&in);
  o = json_object_new_object();
  json_object_object_add(o, "cli_session", json_object_new_string(""));
@@ -16480,7 +16470,7 @@ static int conv_adopt_older(WpeConv *c, WpeRec *mine, const ws_session_in *in)
 
  if (!role) return -1;
  for (i = 0; i < in->n; i++) role[i] = (int)in->role[i];
- rc = wpe_rec_adopt(mine, in->n, role, in->content, ws_wall_ms(), (unsigned)getpid(), &c->name_count);
+ rc = wpe_rec_adopt(mine, in->n, role, in->content, wpe_rec_wall_ms(), (unsigned)getpid(), &c->name_count);
  conv_note_legacy_record(c, mine, in);
  free(role);
  return rc;
@@ -16541,7 +16531,7 @@ static void conv_merge_with_file(WpeConv *c, int clearing)
   return;
  }
  free(text);
- if (conv_join_file(c, &in, ws_file_ms(path), clearing) == 0)
+ if (conv_join_file(c, &in, wpe_rec_file_ms(path), clearing) == 0)
   wpe_ai_trace("session joined with the file: n=%d", c->n);
  if (!c->program && in.program && *in.program) c->program = ws_strdup(in.program);
  ws_session_in_free(&in);
@@ -16586,8 +16576,7 @@ static int conv_write_locked(WpeConv *c, int clearing, WpeWriteOutcome *wo)
  json_object_put(o);
  if (rc != 0) return rc;
  c->file_seen = 1;                              /* the file holds what this editor holds */
- c->last_seen[0] = '\0';
- if (c->n) (void)WPE_FMT_SHOWN(c->last_seen, "%s", c->tid[c->n - 1]);
+ conv_note_last_seen(c);
  return 0;
 }
 

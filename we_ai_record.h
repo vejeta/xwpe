@@ -61,6 +61,12 @@ int wpe_rec_note_reads(WpeRec *r, const char *text, const char *at);
 /** Room for a name. */
 #define WPE_REC_NAME_MAX 64
 
+/** The wall clock in milliseconds: what a name's time is made from (the one place the record reads a clock). */
+unsigned long long wpe_rec_wall_ms(void);
+
+/** When the file at @path was written, in milliseconds, 0 if it cannot be told: the time of the turns an older editor wrote. */
+unsigned long long wpe_rec_file_ms(const char *path);
+
 /** The greatest time any name of @r holds (turns, clear, sources, words, refusals), 0 for an empty record. */
 unsigned long long wpe_rec_greatest_time(const WpeRec *r);
 

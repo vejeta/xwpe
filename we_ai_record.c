@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 
 #include "we_ai_record.h"
 #include "we_fmt.h"
@@ -236,6 +238,22 @@ int wpe_rec_note_reads(WpeRec *r, const char *text, const char *at)
  }
  free(copy);
  return 0;
+}
+
+unsigned long long wpe_rec_wall_ms(void)
+{
+ struct timespec ts;
+
+ clock_gettime(CLOCK_REALTIME, &ts);
+ return (unsigned long long)ts.tv_sec * 1000ULL + (unsigned long long)(ts.tv_nsec / 1000000);
+}
+
+unsigned long long wpe_rec_file_ms(const char *path)
+{
+ struct stat st;
+
+ if (stat(path, &st) != 0) return 0;
+ return (unsigned long long)st.st_mtime * 1000ULL;
 }
 
 unsigned long long wpe_rec_greatest_time(const WpeRec *r)
