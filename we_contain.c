@@ -13739,6 +13739,30 @@ static void contain_refuse_own_stderr(WpeContainPlan *plan)
  plan->host_refused = 0;   /* the words are now this refusal's, not the host plan's */
 }
 
+/** contain_plan_refuse - The start is refused in the words @words. */
+static void contain_plan_refuse(WpeContainPlan *plan, const char *words)
+{
+ WPE_FMT_SHOWN(plan->refusal, "%s", words);
+ plan->child.refusal = plan->refusal;
+}
+
+/**
+ * contain_plan_refuse_what_is_not_held - Refuse a start whose profile asks for more than this system holds.
+ * @plan: the plan being made; @p: the profile; @in_sandbox: whether the child runs in a sandbox.
+ *
+ * What the user gets: AIContain strict starts nothing while the files and the network are not held, and the
+ * hooks of a commit never run on his own files where the private copy they run in cannot be made.
+ */
+static void contain_plan_refuse_what_is_not_held(WpeContainPlan *plan, const WpeContainProfile *p, int in_sandbox)
+{
+ if (contain_strict_refuses(p)) {
+  contain_plan_refuse(plan, CONTAIN_STRICT_REFUSAL);
+  plan->strict_refused = 1;
+ }
+ if (p->git_form == WPE_CONTAIN_FORM_HOOKS && !in_sandbox)    /* never run with less: the copy is the form */
+  contain_plan_refuse(plan, CONTAIN_HOOKS_COPY_REFUSAL);
+}
+
 /**
  * wpe_contain_plan_make - Prepare how the child of @spec is held.
  * @plan: receives it (to free with wpe_contain_plan_free); @p: the profile;
@@ -13804,15 +13828,7 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
   plan->child.refusal = plan->refusal;
  if (plan->wrap && !plan->child.words_apart)
   contain_refuse_own_stderr(plan);
- if (contain_strict_refuses(p)) {
-  snprintf(plan->refusal, sizeof plan->refusal, "%s", CONTAIN_STRICT_REFUSAL);
-  plan->child.refusal = plan->refusal;
-  plan->strict_refused = 1;
- }
- if (p->git_form == WPE_CONTAIN_FORM_HOOKS && !in_sandbox) {   /* never run with less: the copy is the form */
-  snprintf(plan->refusal, sizeof plan->refusal, "%s", CONTAIN_HOOKS_COPY_REFUSAL);
-  plan->child.refusal = plan->refusal;
- }
+ contain_plan_refuse_what_is_not_held(plan, p, in_sandbox);
  return 0;
 }
 
