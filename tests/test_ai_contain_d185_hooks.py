@@ -66,9 +66,7 @@ def test_h_a_timeout_is_said_as_a_timeout(tmp_path):
         _press_c(s)
         _wait_box(s, trace)
         assert wait_until(s, lambda: "changeset hooks timed out" in _trace_text(trace), 60, what="the timeout")
-        s._drain(0.8)
-        s.key(ESC, delay=0.8)            # the box with what they printed (nothing) closes
-        _end_of_commit(s, trace)
+        _end_of_commit(s, trace)         # they printed nothing: no box opens, and a key here is the review's
 
     shown, trace = _session(tmp_path, ws, RUN_EDIT, steps, more={"XWPE_TEST_HOOK_TIME": "2"})
     assert _head(ws, tmp_path) == before
