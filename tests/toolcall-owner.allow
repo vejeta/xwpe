@@ -108,7 +108,7 @@ T2|we_ai_ui.c|ai_task_type|g_ai_task_text|1|checked|Backspace ends the kept word
 T2|we_ai_ui.c|ai_task_type|u8|1|fixed|one byte of the character's own room
 T3|we_ai_ui.c|e_ai_compose|out|1|checked|a text as long as the room is refused before the copy (strlen(text) >= outsz)
 T2|we_ai_ui.c|e_ai_edit|instr|1|fixed|nothing typed yet is a NUL at 0
-T2|we_ai_ui.c|e_ai_host|err|1|fixed|no reason yet is a NUL at 0
+T2|we_ai_ui.c|host_session_opens|err|1|fixed|no reason yet is a NUL at 0
 T2|we_ai_ui.c|e_ai_plan|task|1|fixed|nothing typed yet is a NUL at 0
 T3|we_ai_ui.c|e_ai_prompt|out|1|fixed|a field that does not fit is a NUL at 0
 T2|we_ai_ui.c|wpe_ai_flash|msg|2|checked|shown: a line of the bottom row stops at the screen's width
