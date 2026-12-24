@@ -2920,6 +2920,20 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A command that needs the internet (npm install, git fetch) can have it without
+  turning web access on: the assistant asks, and y opens it for that command
+  only.
+
+* When your commit hooks fail at the review's c, the box with their words says
+  that they ran without network and with an empty home, and g runs them once more
+  with both, for this commit only.  Your project stays a copy for them.
+
+* Your own hosted command (AIHostCommand: aider, codex, a script) has the
+  network it has in your terminal, a model server on this machine included; it
+  had none until you named its hosts.  Its files stay held.  AIEgressHosts now
+  only narrows it (Options > AI > Advanced, Only these hosts), and a host the
+  list keeps an engine from is one line in the pane that names the setting.
+
 * A command of the assistant finds Maven's local repository and the modules of
   pip --user, read-only, so an offline mvn test works.  Your Maven settings stay
   hidden.

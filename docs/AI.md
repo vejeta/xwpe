@@ -1036,6 +1036,30 @@ task show that a result is not luck of one run, not how often it fails.
 
 ## Permission policy
 
+**At a glance.** What asks, what runs, and how to take it back:
+
+| | **ask** (default) | **edits** | **auto** |
+|---|---|---|---|
+| read a file of the project | runs | runs | runs |
+| read outside the project | asks | asks | asks |
+| change a file of the project | asks, with the diff | runs, reviewed at the end | runs, reviewed at the end |
+| change `.git`, hooks, `AGENTS.md`, `xwperc`, or a file outside | asks | asks | asks |
+| run a command | asks | asks | runs |
+| a command that wants the internet, web access off | asks | asks | asks |
+
+`Alt-A y` changes it at any time.
+
+- **What a command can touch:** your project, and to read the folders you
+  granted and your toolchains. Not your home, your passwords or your keys, and
+  not the internet unless you said so. That is the sandbox (Linux with
+  bubblewrap); `Alt-A i` says what holds here, and the pane's header says it in
+  one word.
+- **How to take it back:** the review at the end of a run lists every file:
+  `a` keep all, `r` put all back, `f` file by file, `c` commit just these.
+  `Ctrl-U` undoes one change in its window.
+
+The rest of this section is the detail, for when one of these is not enough.
+
 The dial governs what the assistant may do without asking. Its levels are
 **ask**, **edits** and **auto** (the radio buttons of Options > AI spell them
 out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):

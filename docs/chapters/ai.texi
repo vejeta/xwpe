@@ -1004,11 +1004,29 @@ writes go through automatically; commands still ask.
 @item @code{auto}
 everything inside the workspace runs unattended; you review the result
 afterwards.  Reads and writes beyond the workspace still ask, and so do writes
-to the files inside it that run code (below).  The commands it runs have your
-files and the network (not your environment's keys, @pxref{Containment}): the
-workspace limits what the
-editor's own tools write, not what a command can reach.
+to the files inside it that run code (below).  The commands it runs are held in
+a sandbox where the system gives one: your project, the folders you granted, no
+credentials, and no internet unless you said so (@pxref{Containment}).  Where it
+does not, they have your files and the network, and the pane's header says
+@samp{UNCONTAINED}.
 @end table
+
+At a glance:
+
+@multitable @columnfractions .40 .20 .20 .20
+@headitem What @tab @code{ask} @tab @code{edits} @tab @code{auto}
+@item read a file of the project @tab runs @tab runs @tab runs
+@item read outside the project @tab asks @tab asks @tab asks
+@item change a file of the project @tab asks @tab runs @tab runs
+@item change @file{.git}, a hook, @file{AGENTS.md}, @file{xwperc}, or a file outside @tab asks @tab asks @tab asks
+@item run a command @tab asks @tab asks @tab runs
+@item a command that wants the internet, web access off @tab asks @tab asks @tab asks
+@end multitable
+
+What ran without asking is in the review at the end of the run: @kbd{a} keeps
+all, @kbd{r} puts all back, @kbd{f} goes file by file, @kbd{c} commits just these
+files.  @kbd{Alt-A y} changes the level at any time, and @kbd{Alt-A i} says what
+the sandbox holds here.
 
 A @kbd{y} approves only what you were shown.  The question is put when all of
 it, with its keys line, is in view in the pane, and a @kbd{y} counts only while
