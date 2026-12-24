@@ -13,7 +13,8 @@ import subprocess
 import pytest
 from build_config import requires
 
-from wpe_driver import ALT, WPE_BIN, WpeSession, wait_screen, wait_trace, home_beside
+from gui_owner import box_settled
+from wpe_driver import ALT, WPE_BIN, WpeSession, wait_box_keys, wait_screen, wait_trace, home_beside
 
 
 pytestmark = requires("enable-ai")
@@ -39,6 +40,12 @@ def _start_edit(s, instr="do it"):
     s.key("\r", delay=0.8)
 
 
+def _accept(s, tmp_path):
+    """Yes to the proposed change, once its box reads keys: a y typed as the box opens is not an answer."""
+    wait_box_keys(s, tmp_path / "e.trace", box_settled("diff-box"))
+    s.key("y", delay=0.7)
+
+
 def _disk(tmp_path, name="t.c"):
     with open(os.path.join(str(tmp_path), name), "rb") as fh:
         return fh.read()
@@ -52,7 +59,7 @@ def _edit_whole_file(tmp_path, seed, reply):
         _start_edit(s)
         assert wait_screen(s, BOX), "no review box"
         shown = "\n".join(s.display())
-        s.key("y", delay=0.7)
+        _accept(s, tmp_path)
         s._drain(0.5)
         s.save()
     return shown, _disk(tmp_path)
@@ -92,7 +99,7 @@ def test_a_block_edit_keeps_the_carriage_returns_around_the_block(tmp_path):
         s.key(ALT.BLOCK, "e", delay=0.4)
         _start_edit(s, "edit line two")
         assert wait_screen(s, BOX), "no review box for the block edit"
-        s.key("y", delay=0.7)
+        _accept(s, tmp_path)
         s._drain(0.5)
         s.save()
     got = _disk(tmp_path)
@@ -112,7 +119,7 @@ def test_a_long_line_is_one_line_to_the_model(tmp_path):
         _start_edit(s)
         assert wait_screen(s, BOX), "no review box"
         shown = "\n".join(s.display())
-        s.key("y", delay=0.7)
+        _accept(s, tmp_path)
         s._drain(0.5)
         s.save()
     assert "Proposed change 1/1" in shown, shown
@@ -195,7 +202,7 @@ def test_the_hook_reads_the_copy_of_a_crlf_file_with_crlf_breaks(tmp_path):
     with WpeSession(str(tmp_path), seed, env_extra=env, filename="t.c") as s:
         _start_edit(s)
         assert wait_screen(s, BOX), "no review box"
-        s.key("y", delay=0.7)
+        _accept(s, tmp_path)
         s._drain(1.0)
     assert seen.exists(), "the hook did not run"
     assert seen.read_bytes() == b"int a = 1;\r\nint b = 22;\r\n", seen.read_bytes()
