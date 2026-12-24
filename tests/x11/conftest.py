@@ -880,7 +880,8 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     # filled in now; the row opens the gate through session.gate.
     # XWPE_TEST_SOURCE may be a callable that receives the gate and returns
     # the program text; this is needed for tickers whose text depends on the
-    # gate's folder before fill_markers runs.
+    # gate's folder before fill_markers runs.  Without a gate it receives
+    # None, for a text that depends on the server the row runs on.
     gate_lang = param.pop("XWPE_TEST_GATE", None)
     gate = None
     if gate_lang is not None:
@@ -888,7 +889,6 @@ def xwpe(xserver, gui_owner, tmp_path, request):
         gate = program_gate.ProgramGate(tmp_path)
     if source is not None:
         if callable(source):
-            assert gate is not None, "callable XWPE_TEST_SOURCE requires XWPE_TEST_GATE"
             source = source(gate)
         source = gate.fill_markers(source, gate_lang) if gate_lang is not None else source
         owner_api.write_source(src, source)

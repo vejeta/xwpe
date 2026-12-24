@@ -83,6 +83,49 @@ def test_a_big_copy_in_the_editor_arrives_whole_in_another_program(xwpe, size):
     assert xwpe.proc.poll() is None
 
 
+REQUEST_UNIT_BYTES = 4
+BIG_REQUEST_HEADER_BYTES = 28   # a ChangeProperty request: 24 bytes of fields, and 4 more for the length of a big request
+
+
+def _one_request_text_bytes():
+    """The most text one ChangeProperty request of this row's server carries,
+    from the server's own request size (XExtendedMaxRequestSize), not a number."""
+    import ctypes
+    import ctypes.util
+    from conftest import display_name
+
+    name = ctypes.util.find_library("X11")
+    assert name, "libX11 not found"
+    xlib = ctypes.CDLL(name)
+    xlib.XOpenDisplay.restype = ctypes.c_void_p
+    xlib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    xlib.XExtendedMaxRequestSize.restype = ctypes.c_long
+    xlib.XExtendedMaxRequestSize.argtypes = [ctypes.c_void_p]
+    xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    dpy = xlib.XOpenDisplay(display_name().encode())
+    assert dpy, "cannot open the row's display"
+    try:
+        units = xlib.XExtendedMaxRequestSize(dpy)
+    finally:
+        xlib.XCloseDisplay(dpy)
+    assert units > 0, "the row's server has no big requests extension"
+    return units * REQUEST_UNIT_BYTES - BIG_REQUEST_HEADER_BYTES
+
+
+EDGE_TEXTS = [({"XWPE_TEST_SOURCE": (lambda _gate, d=delta: _text(_one_request_text_bytes() + d))}, delta)
+              for delta in (-1, 0, 1)]     # one below the most one request carries, at it, one above
+
+
+@pytest.mark.parametrize("xwpe,delta", EDGE_TEXTS, indirect=["xwpe"])
+def test_a_copy_at_the_edge_of_one_request_arrives_whole(xwpe, delta):
+    size = _one_request_text_bytes() + delta
+    xwpe.key("ctrl+k")
+    xwpe.key("x")                                      # Mark Whole
+    xwpe.key("ctrl+c")
+    wait_for(lambda: len(_selection()) == size, "the whole copy to reach the other program", PASTE_WAIT_S)
+    assert xwpe.proc.poll() is None
+
+
 ASKER = os.path.join(os.path.dirname(__file__), "incr_asker.py")
 DIES_AT_BYTES = 20_000_000
 

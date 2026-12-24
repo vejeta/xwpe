@@ -2271,10 +2271,16 @@ static struct
    server allows (262140 bytes), so no piece fails for being too big. */
 #define E_X_INCR_PIECE_BYTES 250000
 
-/* The server counts a request in units of 4 bytes; ChangeProperty spends 24
-   of them on its header. */
+/* The server counts a request in units of 4 bytes.  A ChangeProperty request
+   puts before its data: opcode (1), mode (1), length (2), window (4),
+   property (4), type (4), format (1), padding (3), number of data items (4):
+   24 bytes.  A request longer than the plain length field holds (what the
+   BIG-REQUESTS extension allows, and what XExtendedMaxRequestSize counts)
+   has the length field 0 and a 4 byte length right after it: 28 bytes.  The
+   data is padded to a whole unit, so the most it carries is the request size
+   less those 28 bytes. */
 #define E_X_REQUEST_UNIT_BYTES 4L
-#define E_X_CHANGE_PROPERTY_HEADER_BYTES 24L
+#define E_X_CHANGE_PROPERTY_HEADER_BYTES 28L
 
 /**
  * e_x_one_request_bytes - The most text one request of the server carries.
