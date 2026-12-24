@@ -77,12 +77,12 @@ def test_an_ok_notice_said_by_a_callback_is_the_error_notices_box_and_an_early_e
     as it is up does not close it unread, and the editor is alive."""
     rig = _rig_of(request)
     rig.ask()
-    wait_for(lambda: ERROR_BOX in rig.text(), "the notice box to open", WAIT_S,
-             state_fn=rig.state)
+    # The editor traces the words once the box is open, so the box alone is not the end of the wait.
+    wait_for(lambda: BOX_WORDS in rig.text(), "the notice box to open and say what closes it",
+             WAIT_S, state_fn=rig.state)
     trace = rig.text()
     assert trace.index(KEPT) < trace.index(TURN_NOTICE) < trace.index(ERROR_BOX), trace
     assert UNDER_CALLBACK not in trace, trace
-    assert BOX_WORDS in trace, "the box does not say what closes it:\n" + trace
     xwpe.key("Return", delay=0.2)
     wait_for(lambda: "notice box kept open for an Enter inside its second" in rig.text(),
              "the early Enter to be kept out", WAIT_S, state_fn=rig.state)
