@@ -9908,6 +9908,8 @@ typedef struct {
    widest form, with Enter, is the width the key row keeps free for a note. */
 #define AI_BOX_PRESS_WORD       "Press "
 #define AI_BOX_PRESS_AGAIN_FMT  "  " AI_BOX_PRESS_WORD "%s again in a second"
+/* A yes came before every row it covers was on the screen: a second of waiting would not help. */
+#define AI_BOX_UNREAD_NOTE      "  Read to the end first: PgDn"
 /* Alt-A and a letter at a question that cannot be left for later: the key did nothing. */
 #define AI_BOX_NOT_NOW          AI_BOX_PRESS_WORD "that key after your answer"
 #define AI_BOX_NOTE_WIDTH       36
@@ -10218,9 +10220,10 @@ static void ai_box_key_row_compose(char *row, size_t size, const char *keys, con
  *
  * "Enter after a page or arrow key" while a question that opened by itself takes no
  * Enter; "Press y again in a second" once a key that was pressed again too soon
- * was ignored.  The second says what the user did and what to do.
+ * was ignored; "Read to the end first: PgDn" (@unshown rows are left) once a yes came
+ * too early for that.  Each says what helps: another y does not while a page is unread.
  */
-static const char *ai_box_key_note(void)
+static const char *ai_box_key_note(int unshown)
 {
  static char tail[AI_BOX_KEY_ROW_MAX];
  int again = wpe_ai_question_repeat_key();
@@ -10230,6 +10233,8 @@ static const char *ai_box_key_note(void)
   return tail;
  if (wpe_ai_question_not_now()) {
   WPE_FMT_SHOWN(tail, "  %s", AI_BOX_NOT_NOW);
+ } else if (unshown > 0 && wpe_ai_question_unread_said()) {
+  WPE_FMT_SHOWN(tail, "%s", AI_BOX_UNREAD_NOTE);
  } else if (again) {
   WPE_FMT_SHOWN(tail, AI_BOX_PRESS_AGAIN_FMT, ai_key_name(again));
  } else if (!wpe_ai_question_enter_ok()) {
@@ -10272,7 +10277,7 @@ static WpeBoxDrawn ai_ask_box_draw(WpeBox *box)
  if (!wpe_ai_question_armed()) ai_box_unarmed_row(keys, sizeof keys);
  else if (unshown == 0)        WPE_FMT_SHOWN(keys, "%s", s->spec->hint);
  else                          ai_box_closed_row(keys, sizeof keys, unshown, s->spec);
- ai_box_key_row_compose(with_note, sizeof with_note, keys, ai_box_key_note(), fr.xe - fr.xa - 1);
+ ai_box_key_row_compose(with_note, sizeof with_note, keys, ai_box_key_note(unshown), fr.xe - fr.xa - 1);
  ai_box_key_row_say(f, &fr, with_note);
  e_refresh();
  return WPE_BOX_DRAWN;
@@ -10562,9 +10567,9 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
   if (!settled_said) wpe_ai_trace("box %s settled", spec->what);   /* a key sent after this line is read */
   settled_said = 1;
   was_enter = wpe_ai_question_enter_ok();
-  had_note = wpe_ai_question_repeat_key();
+  had_note = wpe_ai_question_repeat_key() || wpe_ai_question_unread_said();
   wpe_ai_question_settled(&ask);       /* a key typed while it was drawn was dropped: say so */
-  if (!had_note && wpe_ai_question_repeat_key() && ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
+  if (!had_note && (wpe_ai_question_repeat_key() || wpe_ai_question_unread_said()) && ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
    break;                  /* the key row says to press it again */
   c = wpe_ai_question_key(&ask);
   if (c == WPE_RESIZE)
@@ -13297,6 +13302,7 @@ static unsigned long g_ai_key_gen = 0;
 static unsigned long g_ai_delivering_gen = 0;   /* the run whose reply is being delivered */
 static int g_ai_net_settle_pending = 0;   /* the keys dropped as it opened are not yet judged */
 static int g_ai_net_repeat_key = 0;       /* the key ignored as a repeat, said once per question */
+static int g_ai_net_unread_said = 0;      /* a yes came before all it covers was on the screen */
 static int g_ai_net_unasked = 0;          /* the review stands where he asked for a task, not armed: his keys are text */
 static int g_ai_unasked_next = 0;         /* the review that opens next is such a one */
 static int g_ai_net_can_wait = 0;         /* the open question may be left for later, not answered */
@@ -13425,6 +13431,7 @@ static void ai_net_end(void)
  g_ai_net_typing = 0;
  g_ai_net_settle_pending = 0;
  g_ai_net_repeat_key = 0;
+ g_ai_net_unread_said = 0;
  g_ai_net_in_pane = 0;
  g_ai_net_unasked = 0;
  g_ai_net_can_wait = 0;
@@ -14200,6 +14207,19 @@ int wpe_ai_question_repeat_key(void)
  return g_ai_net_repeat_key;
 }
 
+/** ai_question_say_unread - A yes came before all it covers was on the screen: the box's key row says what helps. */
+static void ai_question_say_unread(void)
+{
+ g_ai_net_unread_said = 1;
+ wpe_ai_trace("question ignored a yes before its last page");
+}
+
+/** wpe_ai_question_unread_said - See we_ai_box.h. */
+int wpe_ai_question_unread_said(void)
+{
+ return g_ai_net_unread_said;
+}
+
 /**
  * wpe_ai_question_settled - The question was shown and what was typed before it dropped.
  * @ask: the question, settled.
@@ -14212,6 +14232,8 @@ int wpe_ai_question_repeat_key(void)
  */
 void wpe_ai_question_settled(const WpeAsk *ask)
 {
+ WpeNetKeyFacts q;
+
  if (!g_ai_net_settle_pending)
   return;
  g_ai_net_settle_pending = 0;
@@ -14219,12 +14241,16 @@ void wpe_ai_question_settled(const WpeAsk *ask)
  if (g_ai_net_state == WPE_NET_ASLEEP || wpe_paint_ask_dropped_text(ask) == 0)
   return;
  wpe_ai_trace("question dropped a key typed while it was drawn");
- ai_question_say_repeat(wpe_paint_ask_dropped_key(ask));
+ q = ai_net_facts(wpe_paint_ask_dropped_key(ask));
+ if (wpe_net_step(&q, WPE_NET_KEY_EARLY, 0).act == WPE_NET_SAYS_UNREAD)
+  ai_question_say_unread();
+ else
+  ai_question_say_repeat(wpe_paint_ask_dropped_key(ask));
 }
 
 /**
  * ai_question_drops_piece - More came in one piece with this key: it is text, and none of it answers.
- * @ask: the question; @c: the first key of the piece.
+ * @ask: the question; @c: the first key of the piece; @act: what the question says to it.
  *
  * What the user gets: a text that begins with a y, pasted by a terminal that
  * does not mark a paste, runs nothing.  The rest of it is dropped as what was
@@ -14232,11 +14258,12 @@ void wpe_ai_question_settled(const WpeAsk *ask)
  * to press the key again.  Two keys that a slow line brings together have to
  * be pressed again too.
  */
-static void ai_question_drops_piece(WpeAsk *ask, int c)
+static void ai_question_drops_piece(WpeAsk *ask, int c, WpeNetAct act)
 {
  wpe_ai_trace("question dropped text that came in one piece");
  wpe_paint_ask_drop_piece(ask);
- ai_question_say_repeat(c);
+ if (act == WPE_NET_SAYS_PASTE)
+  ai_question_say_repeat(c);
 }
 
 /**
@@ -14267,6 +14294,8 @@ static void ai_question_names_keys(WpeNetKey key)
 /** ai_net_apply - Do what the key came to, all but its answer.  @ask: the question; @prefix: the first half before it. */
 static void ai_net_apply(WpeAsk *ask, WpeNetAct act, WpeNetKey key, int c, int prefix)
 {
+ if (key == WPE_NET_KEY_PASTE && (act == WPE_NET_SAYS_PASTE || act == WPE_NET_SAYS_UNREAD))
+  ai_question_drops_piece(ask, c, act);
  switch (act) {
  case WPE_NET_WAKES:       ai_question_arm(); break;
  case WPE_NET_MOVES:       g_ai_net_moved = 1; break;        /* he is looking at it */
@@ -14274,7 +14303,7 @@ static void ai_net_apply(WpeAsk *ask, WpeNetAct act, WpeNetKey key, int c, int p
  case WPE_NET_NAMES_KEYS:  ai_question_names_keys(key); break;
  case WPE_NET_SLEEPS:      ai_question_sleeps(); break;
  case WPE_NET_ELSEWHERE:   ai_question_goes_elsewhere(prefix, c); break;
- case WPE_NET_SAYS_PASTE:  ai_question_drops_piece(ask, c); break;
+ case WPE_NET_SAYS_UNREAD: ai_question_say_unread(); break;
  case WPE_NET_HIS_TEXT:    ai_task_type(c); break;
  case WPE_NET_NOTHING:
   if (g_ai_net_unasked) ai_task_type(c);                     /* a Backspace in his task */

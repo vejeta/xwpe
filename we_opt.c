@@ -6656,12 +6656,14 @@ static WpeNetKey e_opt_net_key(W_OPTSTR *o, int c)
 static WpeNetKeyFacts e_opt_net_facts(W_OPTSTR *o, WpeNetKey key, int c)
 {
  WpeNetKeyFacts q;
+ int at = key == WPE_NET_KEY_YES ? e_opt_find_button(o, c) : -1;
 
  memset(&q, 0, sizeof q);
  q.state = e_opt_keeps_typing(o) ? WPE_NET_ASLEEP : o->guarded || o->not_at_once ? WPE_NET_AWAKE : WPE_NET_OWN;
  q.prefix = o->prefix_waits != 0;
  q.quiet = wpe_paint_key_after_silence();
- q.his = q.moved = q.whole = q.enter_answers = 1;       /* a yes to words not all in view is refused by the box itself */
+ q.his = q.moved = q.enter_answers = 1;
+ q.whole = !(at >= 0 && o->bstr[at]->costs && e_opt_ask_scrolls(o) && e_opt_unseen(o));  /* the button refuses it and names PgDn */
  q.keeps_text = e_opt_keeps_typing(o);
  q.typing = o->after_foreign;
  q.held = key != WPE_NET_KEY_CLOSE && key != WPE_NET_KEY_NAMED && key != WPE_NET_KEY_RESIZE && !q.prefix &&

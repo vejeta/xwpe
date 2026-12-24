@@ -56,7 +56,8 @@ typedef enum {
  WPE_NET_PREFIX_BACK,       /* Alt-A is taken back */
  WPE_NET_ELSEWHERE,         /* Alt-A and a letter: used up, never an answer */
  WPE_NET_HIS_TEXT,          /* the key belongs to the task he is typing */
- WPE_NET_SAYS_EARLY,        /* dropped, and he is told */
+ WPE_NET_SAYS_UNREAD,       /* a part of what a yes covers was not on the screen: "read to the end first" */
+ WPE_NET_SAYS_EARLY,       /* dropped, and he is told */
  WPE_NET_SAYS_PASTE,        /* a paste is never an answer, and he is told */
  WPE_NET_DRAWS              /* the question is laid out again */
 } WpeNetAct;

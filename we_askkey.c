@@ -13,7 +13,7 @@ static int net_typed(WpeNetKey key)
 static WpeNetAct net_yes(const WpeNetKeyFacts *q)
 {
  if (!q->whole)
-  return WPE_NET_NAMES_KEYS;
+  return WPE_NET_SAYS_UNREAD;                  /* a second of waiting would not help him */
  if (q->state == WPE_NET_OWN || q->quiet)
   return WPE_NET_ANSWERS;
  return WPE_NET_WAITS;
@@ -82,7 +82,7 @@ static void net_awake(const WpeNetKeyFacts *q, WpeNetKey key, WpeNetStep *step)
   step->state = WPE_NET_AWAKE;
   break;
  case WPE_NET_KEY_PASTE:
-  step->act = WPE_NET_SAYS_PASTE;
+  step->act = q->whole ? WPE_NET_SAYS_PASTE : WPE_NET_SAYS_UNREAD;
   step->state = WPE_NET_AWAKE;
   break;
  default:
@@ -99,7 +99,7 @@ WpeNetStep wpe_net_step(const WpeNetKeyFacts *q, WpeNetKey key, int opens)
   step.act = WPE_NET_DRAWS;
   step.prefix = q->prefix;
  } else if (key == WPE_NET_KEY_EARLY)
-  step.act = q->state == WPE_NET_ASLEEP ? WPE_NET_NOTHING : WPE_NET_SAYS_EARLY;
+  step.act = q->state == WPE_NET_ASLEEP ? WPE_NET_NOTHING : q->whole ? WPE_NET_SAYS_EARLY : WPE_NET_SAYS_UNREAD;
  else if (q->prefix)
   net_after_prefix(key, opens, &step);
  else if (key == WPE_NET_KEY_PREFIX) {

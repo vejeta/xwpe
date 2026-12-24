@@ -206,7 +206,8 @@ second begins then; a terminal has to report its focus for that, as xterm, kitty
 foot and GNOME Terminal do, and tmux with @samp{focus-events on}.
 A busy editor does not count as silence.
 A key inside the second answers nothing and the question says
-@samp{Press y again}.  The @kbd{n} that refuses and changes nothing does not
+@samp{Press y again}; while a part of the text was not on the screen yet, it
+says @samp{Read to the end first: PgDn}.  The @kbd{n} that refuses and changes nothing does not
 wait for that second, unless a letter the question does not know came within
 it: the @kbd{n} of ``not'' is no answer.  The @kbd{n} that takes a file's
 change away, in the review file by file, waits like a @kbd{y}, and every file

@@ -124,6 +124,7 @@ def test_A1_the_tail_of_a_784_byte_command_is_on_the_screen_before_y(tmp_path):
     assert (tmp_path / TAIL).exists(), "y did not run the command that was shown whole"
 
 
+READ_FIRST = "Read to the end first: PgDn"
 KEY_ROW_CLOSED = "not shown: PgDn"       # the box's bottom row while a part of the command is not shown
 
 
@@ -146,6 +147,8 @@ def test_A2_y_before_the_last_page_runs_nothing_and_y_after_it_runs_all(tmp_path
         s.key("y" * Y_BURST, delay=0.8)
         s.key("\r", delay=0.8)
         after = _screen(s)
+        assert READ_FIRST in after, "the key row does not say what helps:\n" + after
+        assert "in a second" not in after, "another y in a second would not help:\n" + after
         assert _without_key_row(after) == _without_key_row(first), \
             "a y before the last page moved the box or closed it:\n" + after
         assert KEY_ROW_CLOSED in after, "the key row no longer says that the end is not shown:\n" + after

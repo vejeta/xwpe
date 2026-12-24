@@ -50,8 +50,11 @@ static const struct {
  { "y at his own answers at once",          OWN,   "whe",  WPE_NET_KEY_YES,   WPE_NET_ANSWERS,    OWN },
  { "y at the next part of his waits",       AWAKE, "wh",   WPE_NET_KEY_YES,   WPE_NET_WAITS,      AWAKE },
  { "y while he types elsewhere",            ASLEEP, "wqe", WPE_NET_KEY_YES,   WPE_NET_NOTHING,    ASLEEP },
- { "y before the last page",                AWAKE, "qe",   WPE_NET_KEY_YES,   WPE_NET_NAMES_KEYS, AWAKE },
- { "y before the last page of his own",     OWN,   "he",   WPE_NET_KEY_YES,   WPE_NET_NAMES_KEYS, OWN },
+ { "y before the last page",                AWAKE, "qe",   WPE_NET_KEY_YES,   WPE_NET_SAYS_UNREAD, AWAKE },
+ { "y before the last page, as it opens",   AWAKE, "e",    WPE_NET_KEY_YES,   WPE_NET_SAYS_UNREAD, AWAKE },
+ { "y before the last page of his own",     OWN,   "he",   WPE_NET_KEY_YES,   WPE_NET_SAYS_UNREAD, OWN },
+ { "yyy in one piece before the last page", AWAKE, "e",    WPE_NET_KEY_PASTE, WPE_NET_SAYS_UNREAD, AWAKE },
+ { "y before it was drawn, pages to read",  AWAKE, "e",    WPE_NET_KEY_EARLY, WPE_NET_SAYS_UNREAD, AWAKE },
  { "n refuses at once",                     AWAKE, "",     WPE_NET_KEY_NO,    WPE_NET_ANSWERS,    AWAKE },
  { "n refuses before the last page",        OWN,   "h",    WPE_NET_KEY_NO,    WPE_NET_ANSWERS,    OWN },
  { "the n of a word he types",              AWAKE, "why",  WPE_NET_KEY_NO,    WPE_NET_WAITS,      AWAKE },
@@ -61,8 +64,8 @@ static const struct {
  { "Enter after he moved, inside a second", AWAKE, "wem",  WPE_NET_KEY_ENTER, WPE_NET_WAITS,      AWAKE },
  { "Enter at his own",                      OWN,   "whe",  WPE_NET_KEY_ENTER, WPE_NET_ANSWERS,    OWN },
  { "Enter at a review of his own",          OWN,   "wh",   WPE_NET_KEY_ENTER, WPE_NET_NAMES_KEYS, OWN },
- { "Enter before the last page",            OWN,   "he",   WPE_NET_KEY_ENTER, WPE_NET_NAMES_KEYS, OWN },
- { "a page",                                AWAKE, "wq",   WPE_NET_KEY_MOVE,  WPE_NET_MOVES,      AWAKE },
+ { "Enter before the last page",            OWN,   "he",   WPE_NET_KEY_ENTER, WPE_NET_SAYS_UNREAD, OWN },
+ { "a page",                               AWAKE, "wq",   WPE_NET_KEY_MOVE,  WPE_NET_MOVES,      AWAKE },
  { "a page in his own",                     OWN,   "wh",   WPE_NET_KEY_MOVE,  WPE_NET_MOVES,      OWN },
  { "a page while it sleeps",                ASLEEP, "w",   WPE_NET_KEY_MOVE,  WPE_NET_NOTHING,    ASLEEP },
  { "Esc as it opens",                       AWAKE, "",     WPE_NET_KEY_CLOSE, WPE_NET_ANSWERS,    AWAKE },
@@ -142,6 +145,12 @@ static void one_cell(const WpeNetKeyFacts *q, WpeNetKey key, int opens)
 
  if (key == WPE_NET_KEY_YES || key == WPE_NET_KEY_ENTER)
   check("a yes only where it may be one", (step.act == WPE_NET_ANSWERS) == says_yes(q, key));
+ if (step.act == WPE_NET_WAITS && (key == WPE_NET_KEY_YES || key == WPE_NET_KEY_ENTER))
+  check("again in a second helps him then", q->whole);
+ if (step.act == WPE_NET_SAYS_EARLY || step.act == WPE_NET_SAYS_PASTE)
+  check("press it again helps him then", q->whole);
+ if (step.act == WPE_NET_SAYS_UNREAD)
+  check("read to the end only where something is left to read", !q->whole);
  if (key == WPE_NET_KEY_CLOSE && !q->prefix)
   check("Esc always answers", step.act == WPE_NET_ANSWERS);
  if (key == WPE_NET_KEY_NAMED && !q->prefix)

@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A y at a question of the assistant whose text goes on below the box says
+  "Read to the end first: PgDn".  It could say "Press y again in a second",
+  which did not help.
 * In a review file by file, two letters that came together at one file were not
   dropped whole: the question about the next file then named Alt-A O and took
   no y or n until you pressed it.
