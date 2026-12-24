@@ -150,7 +150,7 @@ void wpe_loop_owe(void);
 /* The wake a signal handler gives a wait.  A wait looks at its condition and
    then sleeps; a signal that sets the condition between the two would not
    end the sleep.  The handler calls wpe_loop_signal_wake() after it sets the
-   condition, and every sleep of the loop watches the pipe that call writes.
+   condition, and every wpe_fd_poll watches the pipe that call writes (not wpe_fd_poll_held with nothing registered, nor a line read's own wait).
    wpe_loop_signal_open() makes the pipe, once, before the handler is
    installed (0, or -1 when no pipe could be made: the window stays then).
    wpe_loop_signal_fd() is the read end, for a sleep outside the loop that
