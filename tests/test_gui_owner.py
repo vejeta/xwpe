@@ -789,7 +789,7 @@ def test_the_editor_gets_the_whitelist_and_the_owners_display(owner, tmp_path, r
     pinned = {"LC_ALL", "LANG", "SHELL", "HOME", "XDG_CONFIG_HOME",
               "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "DISPLAY", "XWPE_BACKEND",
               "XWPE_LIB", "XWPE_FONT_SIZE", "XWPE_LSP_NO_EAGER", "XWPE_X_DUMP",
-              "XWPE_KEYS", "XWPE_TEST_SEAMS"}
+              "XWPE_KEYS", "XWPE_TEST_SEAMS", "XWPE_TEST_HOME_IS_A_PROJECT"}
     # The interpreter may add its own (LC_CTYPE when it coerces a locale).
     interpreter_own = {"LC_CTYPE"}
     assert names - pinned - interpreter_own - set(gui_owner.PASS_THROUGH) == set()
@@ -1737,7 +1737,8 @@ CANARY_VALUES = {"DISPLAY": ":99", "WAYLAND_DISPLAY": "wayland-9",
 # of the stand-in's launcher adds by itself.
 EDITOR_PINNED = {"LC_ALL", "LANG", "SHELL", "HOME", "XDG_CONFIG_HOME",
                  "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XWPE_LIB",
-                 "XWPE_LSP_NO_EAGER", "XWPE_KEYS", "TERM", "XWPE_TEST_SEAMS"}
+                 "XWPE_LSP_NO_EAGER", "XWPE_KEYS", "TERM", "XWPE_TEST_SEAMS",
+                 "XWPE_TEST_HOME_IS_A_PROJECT"}
 LAUNCHER_OWN = {"LC_CTYPE", "PWD", "OLDPWD", "SHLVL", "_"} | set(
     gui_owner.TRACE_PASS_THROUGH)
 INNER_START_S = 90.0
