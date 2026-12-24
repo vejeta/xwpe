@@ -15539,7 +15539,7 @@ static int ws_revert_one_file(FENSTER *f, const char *path, WpeCkVerdictKind kin
 static int ws_read_kept_file_key(FENSTER *f)
 {
  WpeAsk ask = WPE_ASK("review-kept-file");
- WpeAiQuestion is = { NULL, NULL, 0, 1, NULL, NULL, NULL, NULL };
+ WpeAiQuestion is = { .any_key = 1, .part = 1 };
 
  ws_ask_settle(f, &ask);
  wpe_ai_question_opens_in_messages(f);
@@ -15564,7 +15564,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  int ns = 0, sc = 0, bad = 0, nk = 0, left = 0, kept = 0, i, named, bits;
  for (i = 0; i < n; i++) {
   WpeAsk ask = WPE_ASK("review-file");
-  WpeAiQuestion is = { "YN", NULL, 0, 0, NULL, NULL, ws_file_say_keys, f };      /* n takes the change away: it waits like y */
+  WpeAiQuestion is = { .yes = "YN", .part = 1, .say_keys = ws_file_say_keys, .self = f };      /* n takes the change away: it waits like y */
   bits = c[i].kind == WPE_CK_BITS || c[i].kind == WPE_CK_BITS_DOUBT;
   if (bits ? ws_bits_are_back(c[i].path) : ws_list_has(seen, ns, c[i].path)) continue;      /* his n for the text may have brought them */
   ws_list_push(&seen, &ns, &sc, ws_strdup(c[i].path));
@@ -15780,7 +15780,7 @@ static void ws_hook_touched_turn(const ws_change *c, int n, int brings_back)
 static void ws_back_review(FENSTER *f)
 {
  WpeAsk ask = WPE_ASK("review");
- WpeAiQuestion is = { "R", NULL, 0, 0, NULL, NULL, NULL, NULL };
+ WpeAiQuestion is = { .yes = "R" };
  ws_change *c = NULL;
  int n = 0, not_done = 0, brings_back;
 
@@ -15826,7 +15826,7 @@ static void ws_review_say_keys(void *self)
 static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *kept)
 {
  WpeAsk ask = WPE_ASK("review");
- WpeAiQuestion is = { ck_mode == WS_CK_GIT ? "ARFC" : "ARF", NULL, 0, 0, NULL, NULL, ws_review_say_keys, f };
+ WpeAiQuestion is = { .yes = ck_mode == WS_CK_GIT ? "ARFC" : "ARF", .say_keys = ws_review_say_keys, .self = f };
  *kept = 0;
  ask.series = wpe_ai_question_unasked();     /* what he typed before it was drawn is his task's: none is dropped */
  ws_ask_settle(f, &ask);

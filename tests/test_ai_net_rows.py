@@ -215,6 +215,8 @@ def test_every_file_of_a_review_has_its_own_second(tmp_path, key, gone):
         assert left == [True, True], "a held %s reverted a file he had just been asked about" % key
         for name in ("one.txt", "two.txt"):
             assert "keep %s ?" % name in shown(s), shown(s)
+            s.key("z", delay=0.5)             # a slip: he opened this himself, so it goes on waiting for y or n
+            assert "y = keep, n = revert" in shown(s).splitlines()[-1], shown(s)
             s._drain(SECOND_S)
             s.key(key, delay=0.5)
         assert wait_until(s, lambda: "file-by-file" in ws.trace(), 30, what="the end of the review"), shown(s)

@@ -14086,6 +14086,8 @@ static int ai_key_is_text(int c)
 void wpe_ai_question_is(const WpeAiQuestion *q)
 {
  g_ai_net_is = *q;
+ if (q->part)
+  g_ai_net_his = 1;                    /* its second is its own, though: the state stays as it opened */
 }
 
 /** ai_letter_in - Is this key one of @letters, in either case? */
@@ -20336,7 +20338,7 @@ static void ai_consent_say(FENSTER *f)
  */
 static int ai_consent_gate(FENSTER *f, int *pass_key)
 {
- WpeAiQuestion is = { NULL, "N", 1, 0, NULL, NULL, NULL, NULL };
+ WpeAiQuestion is = { .no = "N", .enter_answers = 1 };
  char yes['Z' - 'A' + 2] = "";
  int letter, n = 0;
  WpeAsk ask = WPE_ASK("consent");
@@ -21315,7 +21317,7 @@ static int ai_approval_after_resize(FENSTER *f)
  */
 static int ai_agent_read_yes_no(FENSTER *f, WpeAsk *ask)
 {
- WpeAiQuestion is = { g_ai_offer_all ? "YA" : "Y", "N", 1, 0, NULL, NULL, NULL, NULL };
+ WpeAiQuestion is = { .yes = g_ai_offer_all ? "YA" : "Y", .no = "N", .enter_answers = 1 };
 
  wpe_ai_question_opens(f);
  wpe_ai_question_is(&is);
@@ -25634,7 +25636,7 @@ static void ai_web_notice_commands(FENSTER *f)
 static int ai_web_notice(FENSTER *f)
 {
  char host[AI_URL_HOST_MAX], line[AI_CHAT_NOTE_MAX];
- WpeAiQuestion is = { "Y", "N", 1, 0, NULL, NULL, NULL, NULL };
+ WpeAiQuestion is = { .yes = "Y", .no = "N", .enter_answers = 1 };
  WpeAsk ask = WPE_ASK("web-notice");
  ai_url_host(ai_search_url_template(), host, sizeof host);
  ai_pane(f, "Web access -- first use.  To answer this the assistant wants to search the",

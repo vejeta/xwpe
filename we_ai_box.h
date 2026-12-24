@@ -108,6 +108,7 @@ typedef struct {
  const char *no;                  /* its letters that refuse and change nothing, upper case */
  int enter_answers;               /* Enter is a yes too */
  int any_key;                     /* it only informs: any letter and Enter go on */
+ int part;                        /* a part of a question he answered with his own key: no letter puts it to sleep */
  int (*whole)(int c, void *self);  /* was all that this key covers on the screen?  NULL: it always is */
  int (*closes)(void *self);       /* is this click on its close mark?  NULL: it has none */
  void (*say_keys)(void *self);    /* a key that answers nothing: say the ones that do.  NULL: they are in sight */
