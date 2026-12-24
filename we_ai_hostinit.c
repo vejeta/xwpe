@@ -58,22 +58,29 @@ static void init_shown(char *out, size_t n, const char *s)
 	out[len] = '\0';
 }
 
+/** init_name_of - The name of one entry of a list, a string or an object's "name"; NULL when it has none. */
+static const char *init_name_of(struct json_object *e)
+{
+	struct json_object *name;
+
+	if (e && json_object_is_type(e, json_type_string))
+		return json_object_get_string(e);
+	if (e && json_object_is_type(e, json_type_object) && json_object_object_get_ex(e, "name", &name)
+	    && json_object_is_type(name, json_type_string))
+		return json_object_get_string(name);
+	return NULL;
+}
+
 /** init_first_name -The name of the first entry of an array field (a string, or an object's "name"), in @out. */
 static void init_first_name(struct json_object *v, char *out, size_t n)
 {
-	struct json_object *e, *name;
-	const char *s = "";
+	const char *s;
 
 	out[0] = '\0';
 	if (!v || !json_object_is_type(v, json_type_array) || json_object_array_length(v) == 0)
 		return;
-	e = json_object_array_get_idx(v, 0);
-	if (e && json_object_is_type(e, json_type_string))
-		s = json_object_get_string(e);
-	else if (e && json_object_is_type(e, json_type_object) && json_object_object_get_ex(e, "name", &name)
-	         && json_object_is_type(name, json_type_string))
-		s = json_object_get_string(name);
-	init_shown(out, n, s);
+	s = init_name_of(json_object_array_get_idx(v, 0));
+	init_shown(out, n, s ? s : "");
 }
 
 /** init_end - Close a sentence builder; a sentence that could not be made is empty. */
@@ -146,6 +153,33 @@ static void init_refused_tool(struct json_object *tools, const char *const *refu
 	}
 }
 
+/* How the plug-ins that ship inside the engine are named.  It lists them at every start, whatever the settings
+   say (measured: four of them), so they are nothing of the user's to be told about. */
+#define INIT_SHIPPED_PLUGIN_PREFIX "cc-plugin-"
+
+/**
+ * init_users_plugins - The plug-ins of the event that did not ship inside the engine, as a list of their own.
+ * @plugins: the event's field.  Return: a new list for the caller to put; an entry without a name is kept, and a
+ * field that is no list comes back as it is.  NULL when there is none.
+ */
+static struct json_object *init_users_plugins(struct json_object *plugins)
+{
+	struct json_object *mine, *e;
+	const char *name;
+	size_t i;
+
+	if (!plugins || !json_object_is_type(plugins, json_type_array))
+		return plugins ? json_object_get(plugins) : NULL;
+	mine = json_object_new_array();
+	for (i = 0; mine && i < json_object_array_length(plugins); i++) {
+		e = json_object_array_get_idx(plugins, i);
+		name = init_name_of(e);
+		if (!name || strncmp(name, INIT_SHIPPED_PLUGIN_PREFIX, strlen(INIT_SHIPPED_PLUGIN_PREFIX)) != 0)
+			json_object_array_add(mine, json_object_get(e));
+	}
+	return mine;
+}
+
 /**
  * init_own_settings - Tell, in one sentence, which of an MCP server, a plug-in and a hook the engine started with.
  * The engine reads the user's own settings, so these are the user's own: told, never refused.
@@ -155,11 +189,14 @@ static int init_own_settings(struct json_object *o, char *why, size_t n)
 {
 	char what[2 * INIT_NAME_SHOWN_MAX + 96], tmp[INIT_NAME_SHOWN_MAX + 1];
 	WpeFmtText t;
-	int mcp = init_count(init_get(o, "mcp_servers")) > 0, plug = init_count(init_get(o, "plugins")) > 0;
+	struct json_object *plugins = init_users_plugins(init_get(o, "plugins"));
+	int mcp = init_count(init_get(o, "mcp_servers")) > 0, plug = init_count(plugins) > 0;
 	int hook = init_count(init_get(o, "hooks")) > 0;
 
-	if (!mcp && !plug && !hook)
+	if (!mcp && !plug && !hook) {
+		json_object_put(plugins);
 		return WPE_HOST_INIT_OK;
+	}
 	wpe_fmt_begin_shown(&t, what, sizeof what);
 	if (mcp) {                                       /* each name stands behind its own word */
 		init_first_name(init_get(o, "mcp_servers"), tmp, sizeof tmp);
@@ -170,7 +207,7 @@ static int init_own_settings(struct json_object *o, char *why, size_t n)
 	if (mcp && plug)
 		wpe_fmt_add(&t, ", ");
 	if (plug) {
-		init_first_name(init_get(o, "plugins"), tmp, sizeof tmp);
+		init_first_name(plugins, tmp, sizeof tmp);
 		wpe_fmt_add(&t, "a plug-in");
 		if (tmp[0])
 			wpe_fmt_add(&t, " (%s)", tmp);
@@ -180,6 +217,7 @@ static int init_own_settings(struct json_object *o, char *why, size_t n)
 	if (hook)
 		wpe_fmt_add(&t, "a hook");
 	init_end(&t, what);
+	json_object_put(plugins);
 	init_note(why, n, what, "");
 	return WPE_HOST_INIT_NOTE;
 }
