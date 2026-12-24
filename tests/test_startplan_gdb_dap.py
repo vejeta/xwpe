@@ -409,11 +409,12 @@ def test_gdb_dap_a_script_beside_a_library_the_program_loads_does_not_run(tmp_pa
         _debug_box(s, BOX_TITLE)
         s.key(RUN_IT, delay=0.8)
         started = _wait(s, folder.home_ran.exists, STOP_S)
+        stopped = _wait(s, lambda: s.mark_line() is not None, STOP_S)     # at main: until then Run is refused
         s.key(CTRL_G, "r", delay=1.0)
         ended = wait_screen(s, "Program exited", tmo=STOP_S)
         s._drain(SETTLE)
         screen = _screen(s)
-    assert started, "gdb never started:\n" + folder.traced()
+    assert started and stopped, "gdb never started, or never stopped at main:\n" + folder.traced()
     assert ended, "the program did not run to its end:\n" + screen
     assert not marker.exists(), "the library's script ran though no box listed it"
 
