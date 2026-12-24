@@ -9012,6 +9012,7 @@ def test_jdb_program_output_like_a_stop_is_not_taken_for_one(tmp_path):
                          STEP_TIMEOUT_S), \
             "the program still runs: Ctrl-G K should be refused:\n%s" \
             % _screen(w)
+        w.key(CTRL_G, "p", delay=0.4)
         w.key(JDB_FAKE_STOP_ANSWER, delay=0.4)
         w.key("\r", delay=0.3)
         assert _wait_for(w,

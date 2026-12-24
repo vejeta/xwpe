@@ -97,8 +97,8 @@ def test_pause_in_a_python_sleep_says_python_stops_at_its_next_line(tmp_path):
     require("python3")
     with WpeSession(str(tmp_path), PY_SLEEP, filename="p.py", wait=2.0) as w:
         w.key(CTRL_G, "r", delay=1.0)                     # the session opens
-        assert wait_until(w, lambda: "pdb" in _text(w), PAUSE_START_S,
-                          what="the session under pdb"), _text(w)
+        assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_START_S,
+                          what="the script's own words before its sleep"), _text(w)
         w._drain(RUN_TO_THE_WAIT_S)                       # the script is in its sleep
         w.key(CTRL_G, "i", delay=0.5)
         assert wait_until(w, lambda: PYTHON_ASKED in w.display()[-1] or w.mark_line() is not None,
