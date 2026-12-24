@@ -876,7 +876,7 @@ def test_a_very_long_tmpdir_as_the_second_line_keeps_its_reason(tmp_path, letter
         boxed = box_text(s.display(drain=0.2), "Message")
     assert "set TMPDIR to a folder you can write, with room." in boxed, boxed
     assert "..." in boxed, boxed
-    assert "\ufffd" not in boxed, boxed          # the cut never splits a letter
+    assert "\\x" not in boxed, boxed             # the cut never splits a letter: a broken byte shows as \xNN
 
 
 # @scenario SC-optline-34
