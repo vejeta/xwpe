@@ -2973,6 +2973,7 @@ EXTRA_DIST = \
   tests/check-sh-idiom.sh \
   tests/gnu-tool-options.table \
   tests/blank-c.awk \
+  tests/blank-py.awk \
   tests/strip-cache.sh \
   tests/check-strip-cache.sh \
   tests/child-wait.allow \
