@@ -21,7 +21,7 @@
 # wpe_x_dump_ppm.
 
 # --- WeXterm.c: the start-up path, which runs before a display can be lost ---
-WeXterm.c|WpeXInit|34|startup|opens the display, installs both handlers, maps the window
+WeXterm.c|WpeXInit|35|startup|opens the display, installs both handlers, maps the window
 WeXterm.c|WpeXFontGet|6|startup|the core and Xft fonts are loaded once, before the window is mapped
 WeXterm.c|WpeXGeometryGet|1|startup|the requested geometry is computed once from the font
 WeXterm.c|WpeXDefaults|1|startup|reads the resource database of the display just opened

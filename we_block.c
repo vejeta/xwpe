@@ -595,6 +595,24 @@ int e_edt_copy_block(FENSTER *f)
 }
 
 /**
+ * e_clip_say_unreadable - Say why another program's selection was not pasted.
+ *
+ * What the user gets: a selection that could not be read whole (its owner
+ * stopped half way, Esc, no answer) is told on the status row, never as an
+ * empty clipboard, and nothing of it is pasted.
+ */
+static void e_clip_say_unreadable(void)
+{
+ const char *why = e_clip_unreadable_take();
+
+ if (why != NULL && WpeEditor != NULL && WpeEditor->mxedt >= 1)
+ {
+  e_status_say_until_key(WpeEditor->f[WpeEditor->mxedt], why);
+  e_clip_unreadable_set(why);       /* the Paste that asked reads it again and pastes nothing */
+ }
+}
+
+/**
  * e_clip_pull_os_into_buffer - Before a paste, take what another application
  * copied into the editor's clipboard.
  * @w0: window 0, the editor's clipboard.
@@ -610,7 +628,13 @@ void e_clip_pull_os_into_buffer(FENSTER *w0)
  char *text;
  int len = 0;
 
+ e_clip_unreadable_set(NULL);
  text = e_clip_os_get(&len);
+ if (text == NULL && e_clip_unreadable_pending())
+ {
+  e_clip_say_unreadable();
+  return;
+ }
  if (e_clip_handover_own_stands(text, len))
  {
   /* Other programs never got the last copy and the selection holds what it held then: the editor's own copy is the newer. */
@@ -665,6 +689,8 @@ int e_edt_einf(FENSTER *f)
   return(0);
  b0 = e_window_text(f->ed->f[0]);
  e_clip_pull_os_into_buffer(f->ed->f[0]);   /* merge: ^V from the OS clipboard */
+ if (e_clip_unreadable_take() != NULL)
+  return(0);                                /* told already: nothing of it is pasted */
 
  b = e_window_text(f);
  if (e_clip_is_empty(f->ed->f[0]))

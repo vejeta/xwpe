@@ -70,6 +70,15 @@ extern int (*e_clip_os_set)(const char *utf8, int len);
 void e_clip_handover_note(int handed);
 int  e_clip_handover_own_stands(const char *text, int len);
 
+/* A selection another program holds that the reader could not take whole (its
+   owner stopped half way, Esc, no answer, too big): the reader says why in
+   one line with e_clip_unreadable_set, and the Paste that asked tells it and
+   pastes nothing, never "The clipboard is empty".  _take answers once: the
+   line, or NULL. */
+void e_clip_unreadable_set(const char *line);
+const char *e_clip_unreadable_take(void);
+int e_clip_unreadable_pending(void);     /* a line is kept, not yet taken */
+
 /* e_clip_os_get - fetch the OS clipboard for Paste.  Returns a malloc'd,
  * NUL-terminated UTF-8 string (caller frees) and sets *len to its byte length,
  * or NULL to mean "use xwpe's own internal clipboard" -- which is what the

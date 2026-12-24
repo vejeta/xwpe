@@ -3132,6 +3132,12 @@ Changes
   row shows the search, are not used, and the row says how many; a short
   search you do not stop hands them on. Rows: tests/test_work_search.py and,
   under X11 and Wayland, tests/x11/test_work_search.py.
+* A text over about a megabyte now pastes and copies between the editor and
+  other programs under X11. A big copy from another program was pasted as
+  nothing, with "The clipboard is empty"; now it arrives whole (Esc stops it,
+  and a program that stops sending half way ends it with nothing pasted and a
+  line that says how much came), and a big Cut or Copy in the editor arrives
+  whole in the other program.
 * A Copy or Cut that other programs could not take now says so. The status
   row tells that other programs did not get the copy, and the next Paste
   gives your own copy, not the text another program holds meanwhile.

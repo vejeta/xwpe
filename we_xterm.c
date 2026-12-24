@@ -11,6 +11,7 @@
 #include "we_render.h"
 #include "we_fdloop.h"
 #include "we_childsig.h"
+#include "we_cancel.h"
 #include "we_clip.h"
 #include "we_fmt.h"
 #include "we_keymap.h"
@@ -2256,6 +2257,94 @@ void e_x_tell_shim_alt_sides(void)
  wpe_ui_trace("x11 option as meta sides=%d", e_x_im_alt_sides());
 }
 
+/* The copy that goes to another program in pieces (INCR), one at a time: who
+   it goes to, where in the text it is, and whether one is under way. */
+static struct
+{
+ int      active;
+ Window   requestor;
+ Atom     property, target;
+ size_t   offset;
+} e_x_incr_out;
+
+/* The most one piece of an INCR copy carries: under the request size every
+   server allows (262140 bytes), so no copy fails for being too big for one. */
+#define E_X_INCR_PIECE_BYTES 250000
+
+/** e_x_incr_piece_bytes - The most one piece of an INCR copy carries. */
+static size_t e_x_incr_piece_bytes(void)
+{
+ return E_X_INCR_PIECE_BYTES;
+}
+
+/**
+ * e_x_give_text - Put the copied text in the asker's property, whole or by
+ * INCR.
+ * @se: the answer being built; its requestor, property and target are set.
+ *
+ * What the user gets: a big Cut or Copy (more than a request may carry)
+ * arrives in the other program whole, in pieces it asks for one by one,
+ * instead of an error and an empty paste.  A new copy ends one under way.
+ */
+static void e_x_give_text(XSelectionEvent *se)
+{
+ size_t len;
+
+ if (!e_x_conn_usable("the selection"))
+  return;
+ len = strlen((char *)WpeXInfo.selection);
+ if (len <= e_x_incr_piece_bytes())
+ {
+  XChangeProperty(se->display, se->requestor, se->property, se->target, 8,
+    PropModeReplace, WpeXInfo.selection, (int)len);
+  return;
+ }
+ XSelectInput(se->display, se->requestor, PropertyChangeMask);
+ {
+  long size = (long)len;
+
+  XChangeProperty(se->display, se->requestor, se->property, WpeXInfo.incr_atom, 32,
+    PropModeReplace, (unsigned char *)&size, 1);
+ }
+ e_x_incr_out.active = 1;
+ e_x_incr_out.requestor = se->requestor;
+ e_x_incr_out.property = se->property;
+ e_x_incr_out.target = se->target;
+ e_x_incr_out.offset = 0;
+}
+
+/**
+ * e_x_incr_next_piece - The asker took the last piece: give it the next, or
+ * the empty one that ends the copy.
+ * @ev: a PropertyNotify of the display.
+ */
+static void e_x_incr_next_piece(XPropertyEvent *ev)
+{
+ size_t len, piece;
+
+ if (!e_x_conn_usable("the selection"))
+  return;
+ if (!e_x_incr_out.active || ev->state != PropertyDelete ||
+     ev->window != e_x_incr_out.requestor || ev->atom != e_x_incr_out.property)
+  return;
+ if (!WpeXInfo.selection)
+ {
+  e_x_incr_out.active = 0;
+  return;
+ }
+ len = strlen((char *)WpeXInfo.selection);
+ piece = len - e_x_incr_out.offset;
+ if (piece > e_x_incr_piece_bytes())
+  piece = e_x_incr_piece_bytes();
+ XChangeProperty(WpeXInfo.display, e_x_incr_out.requestor, e_x_incr_out.property,
+   e_x_incr_out.target, 8, PropModeReplace,
+   WpeXInfo.selection + e_x_incr_out.offset, (int)piece);
+ e_x_incr_out.offset += piece;
+ if (piece == 0)
+  e_x_incr_out.active = 0;
+ XFlush(WpeXInfo.display);
+}
+
 /**
  * e_x_answer_selection_request - Give another application the text we copied.
  * @req: the SelectionRequest event.
@@ -2293,8 +2382,7 @@ static void e_x_answer_selection_request(XSelectionRequestEvent *req)
  }
  else if (req->target == WpeXInfo.utf8_atom ||
           req->target == WpeXInfo.text_atom)
-  XChangeProperty(se.display, se.requestor, se.property, req->target, 8,
-    PropModeReplace, WpeXInfo.selection, strlen(WpeXInfo.selection));
+  e_x_give_text(&se);
  else
   se.property = None;
  XSendEvent(WpeXInfo.display, se.requestor, False, 0, (XEvent *)&se);
@@ -2321,9 +2409,48 @@ static void e_x_answer_selection_clear(void)
      XGetSelectionOwner(WpeXInfo.display, WpeXInfo.clipboard_atom)
        != WpeXInfo.window)
  {
+  e_x_incr_out.active = 0;
   WpeFree(WpeXInfo.selection);
   WpeXInfo.selection = NULL;
  }
+}
+
+/**
+ * e_x_transfer_error - An X error while a copy goes to another program.
+ *
+ * What the user gets: a program that closes its window in the middle of a
+ * paste (or asks for what no longer exists) ends that transfer, never the
+ * editor with its unsaved text, which is what Xlib's own handler does.
+ * Return: 0, the error is dropped.
+ */
+static int e_x_transfer_error(Display *dpy, XErrorEvent *err)
+{
+ (void)dpy;
+ (void)err;
+ e_x_incr_out.active = 0;
+ return 0;
+}
+
+/**
+ * e_x_selection_event - Serve one event of the selections we own.
+ * @ev: a SelectionRequest, a SelectionClear or the PropertyNotify of a copy
+ * that goes out in pieces.
+ */
+static void e_x_selection_event(XEvent *ev)
+{
+ int (*kept)(Display *, XErrorEvent *);
+
+ if (!e_x_conn_usable("the selection"))
+  return;
+ kept = XSetErrorHandler(e_x_transfer_error);
+ if (ev->type == SelectionRequest)
+  e_x_answer_selection_request(&ev->xselectionrequest);
+ else if (ev->type == SelectionClear)
+  e_x_answer_selection_clear();
+ else
+  e_x_incr_next_piece(&ev->xproperty);
+ XSync(WpeXInfo.display, False);          /* an error of the asker's window comes here, not later */
+ XSetErrorHandler(kept);
 }
 
 /**
@@ -2549,10 +2676,9 @@ int e_x_getch()
     e_mouse.b = c;
     return(-c);
    case SelectionRequest:
-    e_x_answer_selection_request(&report.xselectionrequest);
-    break;
    case SelectionClear:
-    e_x_answer_selection_clear();
+   case PropertyNotify:
+    e_x_selection_event(&report);
     break;
    case KeyRelease:
     e_x_note_key_release(&report.xkey);
@@ -3153,6 +3279,7 @@ static Bool e_x_hold_serves(Display *dpy, XEvent *ev, XPointer arg)
  (void)arg;
  return (ev->type == Expose || ev->type == ConfigureNotify ||
          ev->type == SelectionRequest || ev->type == SelectionClear ||
+         ev->type == PropertyNotify ||
          ev->type == FocusIn || ev->type == FocusOut)
         ? True : False;
 }
@@ -3369,10 +3496,8 @@ static void e_x_hold_serve_queued(void)
     wakes the next probe and is served on the next turn. */
  while (XCheckIfEvent(WpeXInfo.display, &ev, e_x_hold_serves, NULL))
  {
-  if (ev.type == SelectionRequest)
-   e_x_answer_selection_request(&ev.xselectionrequest);
-  else if (ev.type == SelectionClear)
-   e_x_answer_selection_clear();
+  if (ev.type == SelectionRequest || ev.type == PropertyNotify || ev.type == SelectionClear)
+   e_x_selection_event(&ev);
   else if (ev.type == FocusIn || ev.type == FocusOut)
    e_x_im_focus_event(&ev.xfocus);
   else
@@ -3524,6 +3649,7 @@ static int e_clip_x_set(const char *utf8, int len)
   return(E_CLIP_REFUSED);
  if (len < 0)
   return(E_CLIP_REFUSED);
+ e_x_incr_out.active = 0;
  if (WpeXInfo.selection)
  {
   WpeFree(WpeXInfo.selection);
@@ -3540,6 +3666,252 @@ static int e_clip_x_set(const char *utf8, int len)
                     WpeXInfo.window, CurrentTime);
  XFlush(WpeXInfo.display);
  return(E_CLIP_HANDED);
+}
+
+/* The most a paste takes from another program, the silence allowed between
+   the pieces of a selection that comes in parts (INCR), and what the paste is
+   called on the status row. */
+#define E_CLIP_X_MAX_BYTES  (256L * 1024 * 1024)
+#define E_CLIP_X_IDLE_MS    3000L
+#define E_CLIP_X_PASTE_WORK "the paste"
+
+/* What one paste has read so far. */
+typedef struct
+{
+ char  *buf;
+ size_t used, cap;
+} EClipXBuf;
+
+/**
+ * e_clip_x_append - Add bytes the owner sent to what the paste has.
+ * Return: 0, or -1 when the paste would pass E_CLIP_X_MAX_BYTES or memory ran out.
+ */
+static int e_clip_x_append(EClipXBuf *b, const unsigned char *p, size_t n)
+{
+ size_t ncap = b->cap ? b->cap : 65536;
+ char  *nb;
+
+ if (b->used + n > (size_t)E_CLIP_X_MAX_BYTES)
+  return -1;
+ if (b->used + n + 1 > b->cap)
+ {
+  while (ncap < b->used + n + 1)
+   ncap *= 2;
+  if ((nb = realloc(b->buf, ncap)) == NULL)
+   return -1;
+  b->buf = nb;
+  b->cap = ncap;
+ }
+ memcpy(b->buf + b->used, p, n);
+ b->used += n;
+ return 0;
+}
+
+/**
+ * e_clip_x_take_property - Read what the owner left in our property, and
+ * delete it (which tells an INCR owner to send the next piece).
+ * @type: receives the property's type; @nitems: its bytes (format 8).
+ * Return: the bytes (XFree them), or NULL when there is none.
+ */
+static unsigned char *e_clip_x_take_property(Atom *type, unsigned long *nitems, Bool del)
+{
+ int format;
+ unsigned long bytes_left;
+ unsigned char *prop = NULL;
+
+ *nitems = 0;
+ *type = None;
+ if (!e_x_conn_usable("the selection"))
+  return NULL;
+ if (XGetWindowProperty(WpeXInfo.display, WpeXInfo.window,
+       WpeXInfo.property_atom, 0, E_CLIP_X_MAX_BYTES / 4, del, AnyPropertyType,
+       type, &format, nitems, &bytes_left, &prop) != Success)
+  return NULL;
+ if (format != 8 && *type != WpeXInfo.incr_atom)
+  *nitems = 0;
+ return prop;
+}
+
+static int e_clip_x_piece_seen;     /* a new piece of an INCR selection is in our property */
+
+/**
+ * e_clip_x_take_notice - Take the next notice that the owner wrote our property.
+ *
+ * Other property notices of the window (its title, say) are taken and dropped.
+ * Return: 1 for a write of the selection's property, 0 when none is queued.
+ */
+static int e_clip_x_take_notice(void)
+{
+ XEvent ev;
+
+ if (!e_x_conn_usable("the selection"))
+  return 0;
+ while (XCheckTypedWindowEvent(WpeXInfo.display, WpeXInfo.window, PropertyNotify, &ev))
+ {
+  if (ev.xproperty.atom == WpeXInfo.property_atom && ev.xproperty.state == PropertyNewValue)
+   return 1;
+ }
+ return 0;
+}
+
+/**
+ * e_clip_x_drop_announcement - Forget the notices that came before the first piece.
+ *
+ * The owner's INCR notice is itself a write of our property; it must not be
+ * read as the first piece.  Called before the notice is deleted, which is
+ * what asks the owner to send.
+ */
+static void e_clip_x_drop_announcement(void)
+{
+ if (!e_x_conn_usable("the selection"))
+  return;
+ XEventsQueued(WpeXInfo.display, QueuedAfterFlush);
+ while (e_clip_x_take_notice())
+  ;
+}
+
+/** e_clip_x_piece_arrived - The loop's condition: a piece came, or the connection is gone. */
+static int e_clip_x_piece_arrived(void)
+{
+ if (!e_x_conn_usable("the selection"))
+  return 1;
+ if (e_clip_x_take_notice())
+  e_clip_x_piece_seen = 1;
+ return e_clip_x_piece_seen;
+}
+
+/**
+ * e_clip_x_say_unreadable - Keep the line a paste tells when it took nothing.
+ * @how: what happened; @got: the bytes that came first.
+ */
+static void e_clip_x_say_unreadable(const char *how, size_t got)
+{
+ char line[160];
+
+ WPE_FMT_SHOWN(line, "%s after %lu bytes of the clipboard: nothing was pasted",
+               how, (unsigned long)got);
+ e_clip_unreadable_set(line);
+}
+
+/**
+ * e_clip_x_receive_pieces - Take a selection the owner hands over in pieces.
+ * @b: what came already (nothing); the owner starts when the first notice was deleted.
+ *
+ * What the user gets: a big copy from another program (over about 1 MB) is
+ * pasted whole, the editor keeps answering while it comes, Esc stops it, and
+ * an owner that goes silent for E_CLIP_X_IDLE_MS ends it.  In both nothing is
+ * pasted and the status row says how much came.
+ * Return: 1 when the last piece came, 0 when it was stopped or went silent.
+ */
+static int e_clip_x_receive_pieces(EClipXBuf *b)
+{
+ WpeWork work;
+ int64_t last = wpe_clock_ms();
+ int done = 0, stopped = 0, silent = 0, broken = 0;
+
+ e_work_begin(&work, E_CLIP_X_PASTE_WORK, 0);
+ e_fd_watch(ConnectionNumber(WpeXInfo.display), POLLIN, NULL, NULL, "the selection");
+ e_clip_x_piece_seen = 0;
+ while (!done && !stopped && !silent && !broken)
+ {
+  long left = E_CLIP_X_IDLE_MS - (long)(wpe_clock_ms() - last);
+  int how = wpe_fd_wait_for(e_clip_x_piece_arrived, left > 0 ? left : 0, E_CLIP_X_WAIT_WHAT);
+
+  wpe_ui_trace("clip pieces wait=%d have=%lu", how, (unsigned long)b->used);
+  if (how == WPE_WAIT_INPUT)
+   e_clip_x_serve();
+  else if (how != WPE_WAIT_DONE)
+   silent = 1;
+  else if (!e_x_conn_usable("the selection"))
+   broken = 1;
+  else
+  {
+   Atom type;
+   unsigned long n;
+   unsigned char *prop = e_clip_x_take_property(&type, &n, True);
+
+   e_clip_x_piece_seen = 0;
+   last = wpe_clock_ms();
+   if (n == 0)
+    done = 1;
+   else if (prop && e_clip_x_append(b, prop, n) != 0)
+    broken = 1;
+   if (prop)
+    XFree(prop);
+  }
+  if (!done && e_work_stop())
+   stopped = 1;
+ }
+ e_work_end(&work);
+ if (done)
+  return 1;
+ if (stopped)
+  e_clip_x_say_unreadable("The paste was stopped", b->used);
+ else if (broken && !e_x_conn_usable("the selection"))
+  e_clip_x_say_unreadable("The display went away", b->used);
+ else if (broken)
+  e_clip_x_say_unreadable("No room for the paste", b->used);
+ else
+  e_clip_x_say_unreadable("The program that holds it stopped sending", b->used);
+ return 0;
+}
+
+/**
+ * e_clip_x_read_selection - Ask the owner of @sel for its text and take it.
+ * @sel: PRIMARY or CLIPBOARD; @len: receives the bytes.
+ *
+ * What the user gets: the whole text, however big the owner's copy is (it
+ * comes in one piece or, over about 1 MB, in several), or a line that says
+ * why not (the owner never answered, stopped half way, Esc), never "empty".
+ * Return: the bytes, malloc'd and NUL-terminated, or NULL.
+ */
+static char *e_clip_x_read_selection(Atom sel, int *len)
+{
+ XEvent ev;
+ EClipXBuf b = { NULL, 0, 0 };
+ Atom type;
+ unsigned long n;
+ unsigned char *prop;
+ int whole = 1;
+
+ if (!e_x_conn_usable("the selection"))
+  return NULL;
+ XConvertSelection(WpeXInfo.display, sel, WpeXInfo.utf8_atom,
+                   WpeXInfo.property_atom, WpeXInfo.window, CurrentTime);
+ XFlush(WpeXInfo.display);
+ if (!e_clip_x_wait_notify(&ev))
+ {
+  if (e_x_conn_usable("the selection"))
+   e_clip_x_say_unreadable("The program that holds it said nothing", 0);
+  return NULL;
+ }
+ if (ev.xselection.property == None)
+  return NULL;                       /* the owner has no text: nothing to paste */
+ prop = e_clip_x_take_property(&type, &n, False);
+ if (type == WpeXInfo.incr_atom)
+ {
+  e_clip_x_drop_announcement();      /* the notice of the INCR property itself is not a piece */
+  XDeleteProperty(WpeXInfo.display, WpeXInfo.window, WpeXInfo.property_atom);
+  XFlush(WpeXInfo.display);
+  whole = e_clip_x_receive_pieces(&b);
+ }
+ else if (prop && n > 0 && e_clip_x_append(&b, prop, n) != 0)
+ {
+  e_clip_x_say_unreadable("No room for the paste", 0);
+  whole = 0;
+ }
+ else
+  XDeleteProperty(WpeXInfo.display, WpeXInfo.window, WpeXInfo.property_atom);
+ if (prop)
+  XFree(prop);
+ if (!whole || b.used == 0)
+ {
+  free(b.buf);
+  return NULL;
+ }
+ b.buf[b.used] = '\0';
+ *len = (int)b.used;
+ return b.buf;
 }
 
 /* e_clip_x_get - X11 OS-clipboard reader (the e_clip_os_get backend).
@@ -3571,34 +3943,10 @@ static char *e_clip_x_get(int *len)
                                                : WpeXInfo.selection_atom;
  for (si = 0; si < count; si++)
  {
-  XEvent ev;
-  Atom type;
-  int format;
-  unsigned long nitems, bytes_left;
-  unsigned char *prop = NULL;
+  char *out = e_clip_x_read_selection(sels[si], len);
 
-  XConvertSelection(WpeXInfo.display, sels[si], WpeXInfo.utf8_atom,
-                    WpeXInfo.property_atom, WpeXInfo.window, CurrentTime);
-  XFlush(WpeXInfo.display);
-  if (!e_clip_x_wait_notify(&ev) || ev.xselection.property == None)
-   continue;
-  if (XGetWindowProperty(WpeXInfo.display, WpeXInfo.window,
-        WpeXInfo.property_atom, 0, 1000000, True, AnyPropertyType,
-        &type, &format, &nitems, &bytes_left, &prop) == Success
-      && type != None && nitems > 0 && prop)
-  {
-   char *out = malloc((size_t)nitems + 1);
-   if (out)
-   {
-    memcpy(out, prop, (size_t)nitems);
-    out[nitems] = '\0';
-    *len = (int)nitems;
-   }
-   XFree(prop);
+  if (out != NULL || e_clip_unreadable_pending())
    return out;
-  }
-  if (prop)
-   XFree(prop);
  }
  return NULL;
 }

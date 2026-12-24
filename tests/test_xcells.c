@@ -36,6 +36,7 @@
 #include "../edit.h"
 #include "../we_render.h"
 #include "../we_fdloop.h"
+#include "../we_cancel.h"
 #include "../we_clip.h"
 #include "../we_keymap.h"
 #include "../we_layout.h"
@@ -259,6 +260,11 @@ void (*WpeMouseChangeShape)(WpeMouseShape new_shape);
 void (*WpeMouseRestoreShape)(void);
 int (*e_clip_os_set)(const char *utf8, int len);
 char *(*e_clip_os_get)(int *len);
+void e_clip_unreadable_set(const char *line) { (void)line; }
+int e_clip_unreadable_pending(void) { return 0; }
+void e_work_begin(WpeWork *w, const char *what, unsigned flags) { (void)w; (void)what; (void)flags; }
+int e_work_stop(void) { return 0; }
+int e_work_end(WpeWork *w) { (void)w; return 0; }
 void (*e_u_serve_display)(void);
 void (*e_u_focus_editor)(void);
 void (*e_u_raise_editor)(void);

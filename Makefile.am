@@ -3279,7 +3279,9 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_number_fields.py \
   tests/x11/test_block_marking.py \
   tests/x11/test_markers.py \
+  tests/x11/incr_owner.py \
   tests/x11/test_clipboard.py \
+  tests/x11/test_clipboard_incr.py \
   tests/x11/test_clip_handover.py \
   tests/x11/test_clipboard_slow_owner.py \
   tests/x11/test_menu_edit.py \

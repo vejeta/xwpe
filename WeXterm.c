@@ -1903,7 +1903,7 @@ void WpeXInit(int *argc, char **argv)
  XSelectInput(WpeXInfo.display, WpeXInfo.window, ExposureMask |
    KeyPressMask | ButtonPressMask | ButtonReleaseMask |
    Button1MotionMask | StructureNotifyMask | FocusChangeMask |
-   KeyReleaseMask);
+   KeyReleaseMask | PropertyChangeMask);
 
  if(!XGetWMProtocols(WpeXInfo.display, WpeXInfo.window, &atom_list, &atom_num))
  {
@@ -1927,6 +1927,7 @@ void WpeXInit(int *argc, char **argv)
  WpeXInfo.text_atom = XInternAtom(WpeXInfo.display, "STRING", False);
  WpeXInfo.utf8_atom = XInternAtom(WpeXInfo.display, "UTF8_STRING", False);
  WpeXInfo.targets_atom = XInternAtom(WpeXInfo.display, "TARGETS", False);
+ WpeXInfo.incr_atom = XInternAtom(WpeXInfo.display, "INCR", False);
  WpeXInfo.property_atom = XInternAtom(WpeXInfo.display, "XWPE_SELECTION", False);
  WpeXInfo.selection = NULL;
  WpeXGCSetup();

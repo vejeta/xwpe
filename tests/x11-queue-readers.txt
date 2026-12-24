@@ -28,6 +28,7 @@
 # no reader. The list may only fall, unless the pass that adds a reader names
 # its class here.
 e_clip_x_answer_arrived|no-focus|SelectionNotify|-
+e_clip_x_take_notice|no-focus|PropertyNotify|-
 e_x_answer_configure|no-focus|ConfigureNotify|-
 e_x_answer_expose|no-focus|Expose|-
 e_x_apply_configure|no-focus|ConfigureNotify|-

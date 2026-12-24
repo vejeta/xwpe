@@ -4,6 +4,7 @@
  * Released under the GNU General Public License, version 2.
  */
 #include <unistd.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -63,6 +64,38 @@ void e_clip_handover_note(int handed)
  text = e_clip_os_get(&len);
  e_clip_refused_digest = e_clip_digest(text, len);
  free(text);
+}
+
+static char e_clip_unreadable_line[160];
+
+/** e_clip_unreadable_set - Keep why the selection could not be read (NULL: it could). */
+void e_clip_unreadable_set(const char *line)
+{
+ size_t n = line ? strlen(line) : 0;
+
+ if (n >= sizeof e_clip_unreadable_line)
+  n = sizeof e_clip_unreadable_line - 1;
+ if (n > 0)
+  memcpy(e_clip_unreadable_line, line, n);
+ e_clip_unreadable_line[n] = '\0';
+}
+
+/** e_clip_unreadable_pending - Is a line kept, so the read must not go on to another selection? */
+int e_clip_unreadable_pending(void)
+{
+ return(e_clip_unreadable_line[0] != '\0');
+}
+
+/** e_clip_unreadable_take - The line kept by the last read, once; NULL when it was read. */
+const char *e_clip_unreadable_take(void)
+{
+ static char said[sizeof e_clip_unreadable_line];
+
+ if (!e_clip_unreadable_line[0])
+  return(NULL);
+ memcpy(said, e_clip_unreadable_line, sizeof said);
+ e_clip_unreadable_line[0] = '\0';
+ return(said);
 }
 
 /**

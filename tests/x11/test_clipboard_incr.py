@@ -1,0 +1,112 @@
+"""X11 copy and paste of a text over about a megabyte (INCR), both ways.
+
+A selection over about a megabyte is not handed over in one property but in
+pieces, announced by the INCR type.  The editor read the announcement as an
+empty text and said "The clipboard is empty", and gave nothing to another
+program for a text it held that was too big for one request.  Now a big copy
+from another program is pasted whole, an owner that goes silent half way ends
+the paste with nothing pasted (the status row says how much came), Esc stops
+it, and a big copy in the editor arrives whole in another program.
+
+The owners: xclip (real, big texts) and tests/x11/incr_owner.py (a stand-in
+that stops after some pieces), run by the system python-xlib.
+"""
+import os
+import subprocess
+
+import pytest
+from host_tools import needs
+
+from conftest import X_TOOL_S, launch_client, xtool, xtool_env
+import gui_owner
+from gui_owner import wait_for
+
+pytestmark = needs("xclip")
+
+SOURCE_BYTES = len(
+    "int main(){\n  int a = 1;\n  int b = 2;\n  int c = 3;\n  int d = 4;\n"
+    "  int e = 5;\n  int f = 6;\n  return 0;\n}\n")
+LINE = "a line of a big text %08d\n"
+PASTE_WAIT_S = 90.0
+READY_WAIT_S = 10.0
+SILENCE_S = 6.0             # longer than the silence the editor allows an owner
+INSIDE_SILENCE_S = 1.0      # shorter than it
+STAND_IN = os.path.join(os.path.dirname(__file__), "incr_owner.py")
+
+
+def _text(n):
+    out, i = "", 0
+    while len(out) < n:
+        out += LINE % i
+        i += 1
+    return out[:n - 1] + "x"            # not a line break last: a paste takes one off (a finding of its own)
+
+
+def _saved(xwpe):
+    xwpe.save()
+    with open(xwpe.srcfile, "rb") as fh:
+        return fh.read()
+
+
+def _pasted_bytes(xwpe, want):
+    """The bytes the paste added to the file, once it brought @want of them."""
+    return wait_for(lambda: (lambda n: n if n >= want else None)(len(_saved(xwpe)) - SOURCE_BYTES),
+                    "the paste to land", PASTE_WAIT_S)
+
+
+def _selection():
+    return xtool(["xclip", "-selection", "clipboard", "-o"]).stdout
+
+
+@pytest.mark.parametrize("size", [600_000, 1_100_000, 10_000_000])
+def test_a_big_copy_from_another_program_is_pasted_whole(xwpe, size):
+    text = _text(size)
+    subprocess.run(["xclip", "-selection", "clipboard"], input=text.encode(),
+                   env=xtool_env(), timeout=X_TOOL_S)
+    wait_for(lambda: len(_selection()) == size, "the other program to own the selection", PASTE_WAIT_S)
+    xwpe.key("ctrl+v")
+    got = _pasted_bytes(xwpe, size)
+    assert xwpe.proc.poll() is None, "xwpe died on a big paste"
+    assert got == size, "the paste brought %d bytes of %d" % (got, size)
+
+
+BIG_TEXTS = [({"XWPE_TEST_SOURCE": _text(n)}, n) for n in (600_000, 1_100_000, 10_000_000, 20_000_000)]   # 20 MB: more than the largest request of the server
+
+
+@pytest.mark.parametrize("xwpe,size", BIG_TEXTS, indirect=["xwpe"])
+def test_a_big_copy_in_the_editor_arrives_whole_in_another_program(xwpe, size):
+    xwpe.key("ctrl+k")
+    xwpe.key("x")                                      # Mark Whole
+    xwpe.key("ctrl+c")
+    wait_for(lambda: len(_selection()) == size, "the whole copy to reach the other program", PASTE_WAIT_S)
+    assert xwpe.proc.poll() is None
+
+
+def _start_stand_in(tmp_path, request, total, piece, pieces):
+    ready = tmp_path / "incr.ready"
+    launch_client(request.getfixturevalue("gui_owner"), tmp_path, request,
+                  ["/usr/bin/python3", STAND_IN, str(total), str(piece), str(pieces), str(ready)])
+    wait_for(ready.exists, "the stand-in owner to take the selection", READY_WAIT_S)
+
+
+def test_an_owner_that_stops_half_way_pastes_nothing_and_the_editor_goes_on(xwpe, tmp_path, request):
+    _start_stand_in(tmp_path, request, 3_000_000, 262_144, 3)
+    xwpe.key("ctrl+v")
+    gui_owner.hold_for(SILENCE_S, "the owner to stay silent past the limit the editor allows")
+    xwpe.key("z")
+    saved = wait_for(lambda: (lambda t: t if t.startswith(b"z") else None)(_saved(xwpe)),
+                     "the key after the stopped paste to reach the buffer", READY_WAIT_S)
+    assert xwpe.proc.poll() is None, "xwpe died on a paste from an owner that stopped"
+    assert len(saved) == SOURCE_BYTES + 1, "a half text was pasted: %d bytes" % len(saved)
+
+
+def test_esc_stops_a_paste_that_is_waiting_for_the_owner(xwpe, tmp_path, request):
+    _start_stand_in(tmp_path, request, 3_000_000, 262_144, 3)
+    xwpe.key("ctrl+v")
+    gui_owner.hold_for(INSIDE_SILENCE_S, "the owner to be silent, inside the limit")
+    xwpe.key("Escape")
+    xwpe.key("z")
+    saved = wait_for(lambda: (lambda t: t if t.startswith(b"z") else None)(_saved(xwpe)),
+                     "the key after the stopped paste to reach the buffer", READY_WAIT_S)
+    assert xwpe.proc.poll() is None
+    assert len(saved) == SOURCE_BYTES + 1, "a half text was pasted: %d bytes" % len(saved)
