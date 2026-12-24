@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The manual and docs/AI.md say how to use the agent with a model on your own
+  machine: the server and the steps in Options > AI, the window it was tried
+  with, what it did on 15 small tasks (all 45 runs right) and how far that
+  number goes.  An agent reply that ends its tool line with a stray closing tag
+  is read as the call it meant.
 * The question before a folder's command starts showed long Arguments cut, with
   Run it beside them: a folder could hide the end of what it runs behind a long
   start, a run of blanks or wide letters.  Every line is shown whole now, over

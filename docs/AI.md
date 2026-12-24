@@ -976,6 +976,54 @@ chat keeps its fixed 64 KiB of history and nothing is folded.
 - A model saved for another backend is not sent; one line says
   `[AI] model <x> is not <backend>'s; using <y>`.
 
+### The agent on a model of your own machine
+
+If you want the agent to work on a model that runs on your machine, with no
+account and nothing leaving it, this is what has been measured and how to
+set it up.
+
+**Measured with.** llama.cpp's `llama-server` and the model `qwen4-35b-a3b`
+(one request at a time), through the OpenAI-compatible backend, with the
+window at 65536 tokens and the permission set to Auto. On 15 small tasks
+(find a call chain, fix a failing `make test`, rename a function across three
+files, add a function with its declaration, fix a build, follow a three-step
+plan, run a command until it prints a word, read a long note and report one
+section), three runs each, all 45 runs ended with the task done and its files
+right. The agent read 2.3 percent of its replies as no tool call at all and
+asked again each time. The largest run used 14.6k tokens of the window.
+
+**Set up.**
+
+```sh
+llama-server -m model.gguf -c 65536 --port 8080
+```
+
+1. Open Options > AI. Tick **Enable AI assistant**.
+2. Under Backend choose **OpenAI-compatible**.
+3. In the Endpoint field (Alt-U) write `http://localhost:8080/v1`.
+4. Press Alt-M and pick the model the server lists.
+5. Under Permission choose what you want: **Ask each action** has the agent
+   ask before it writes or runs anything. The measure used **Auto (skip asks)**
+   with the review of changes afterwards (`r` puts everything back).
+6. Ok (Save Options keeps the choice), then Alt-A g, type the task, Enter.
+
+The server tells the editor its window, so there is nothing to set for it.
+The measure used a window of 65536 and no run needed more than 14.6k of it;
+smaller windows were not measured. A long task is folded to stay inside the
+window you give the server.
+
+**What it does and what not.** On this model the agent reads and searches the
+folder, writes and edits files, runs `make` and other commands, and follows a
+plan step by step. A model that is smaller, quantised hard or run with a
+short window will do less well, and a task that needs a long chain of
+different tools or a very large file was not measured. The agent asks again
+when a reply holds no readable call and stops after three such replies in a
+row.
+
+**How far to trust the number.** It is 15 tasks, three runs each, one model
+and one window: a measure of that setup, not a promise for another model.
+`tests/eval/README.md` tells how to run the same tasks on yours.
+
 ## Permission policy
 
 The dial governs what the assistant may do without asking. Its levels are

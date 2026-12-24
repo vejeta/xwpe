@@ -2836,6 +2836,72 @@ window is left as it is; nothing claims a revert that did not happen.  This
 makes trying a weaker local model in @code{auto} safe: if it makes a mess,
 one @kbd{r} puts you back.
 
+@section The agent on a model of your own machine
+
+@cindex AI, local model
+@cindex AI, llama.cpp
+If you want the agent to work on a model that runs on your machine, with no
+account and nothing leaving it, this is what has been measured and how to set
+it up.
+
+@subheading Measured with
+
+@command{llama-server} of llama.cpp and the model @code{qwen4-35b-a3b}, one
+request at a time, through the @code{openai} backend, with the window at 65536
+tokens and the permission set to @samp{Auto (skip asks)}.  On 15 small tasks
+(follow a call chain, fix a failing @command{make test}, rename a function
+across three files, add a function with its declaration, fix a build, follow a
+three-step plan, run a command until it prints a word, read a long note and
+report one section), three runs each, all 45 runs ended with the task done and
+its files right.  The agent read 2.3 percent of its replies as no tool call at
+all and asked again each time.  The largest run used 14.6k tokens of the
+window.
+
+@subheading Setting it up
+
+@example
+llama-server -m model.gguf -c 65536 --port 8080
+@end example
+
+@enumerate
+@item
+Open @samp{Options}, @samp{AI} and tick @samp{Enable AI assistant}.
+@item
+Under @samp{Backend} choose @samp{OpenAI-compatible}.
+@item
+Write @code{http://localhost:8080/v1} in the @samp{Endpoint} field
+(@kbd{Alt-U}).
+@item
+Press @kbd{Alt-M} and pick the model the server lists.
+@item
+Under @samp{Permission} choose @samp{Ask each action} to be asked before the
+agent writes or runs anything.  The measure used @samp{Auto (skip asks)} and
+the review of changes afterwards.
+@item
+Press Ok (@samp{Save Options} keeps the choice), then @kbd{Alt-A g}, type the
+task and press @key{Enter}.
+@end enumerate
+
+The server tells the editor its window, so there is nothing to set for it.  The
+measure used a window of 65536 and no run needed more than 14.6k of it; smaller
+windows were not measured.  A long task is folded to stay inside the window you
+give the server.
+
+@subheading What it does and what not
+
+On this model the agent reads and searches the folder, writes and edits files,
+runs @command{make} and other commands, and follows a plan step by step.  A
+smaller model, one quantised hard or one run with a short window will do less
+well, and a task that needs a long chain of different tools or a very large
+file was not measured.  The agent asks again when a reply holds no readable
+call and stops after three such replies in a row.
+
+@subheading How far to trust the number
+
+It is 15 tasks, three runs each, one model and one window: a measure of that
+setup, not a promise for another model.  @file{tests/eval/README.md} in the
+source tells how to run the same tasks on yours.
+
 @section Sessions
 
 @cindex AI, sessions
