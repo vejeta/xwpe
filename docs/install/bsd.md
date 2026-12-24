@@ -36,6 +36,12 @@ else leaves them out and says so on its `Xft:` and `Cairo:` lines. You get
 smooth fonts with the system's Xft and the core font where Cairo was left out.
 `--with-xft` or `--with-cairo` keeps what you asked for and only warns.
 
+The debugger needs gdb 7.5 or later: the editor tells gdb which folders it may
+load scripts from, and a folder's own gdb scripts never run behind your back.
+OpenBSD's base gdb is 6.3 and cannot take that setting, so the start stops and
+says the gdb is too old. `pkg_add gdb` installs the newer one as `egdb`, and the
+editor starts `egdb` before `gdb` on OpenBSD whenever it is there.
+
 The BSDs' own `make` cannot read the dependency files automake writes, so
 build with `gmake` and `--disable-dependency-tracking`.
 

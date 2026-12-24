@@ -29,6 +29,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 
 import pytest
 
@@ -500,8 +501,9 @@ while read line; do
 done
 """
 FAKE_GDBS = {"cli": FAKE_GDB_CLI, "mi": FAKE_GDB_MI}
-PIN_REFUSED_WORDS = "Debugger stopped: gdb refused"
-PIN_REFUSED_REASON = "Undefined set command"
+PIN_REFUSED_WORDS = "Debugger stopped: gdb is too old for the editor (7.5 or later)"
+PIN_REFUSED_REASON = "Undefined set command"      # gdb's own words, kept in the trace
+PIN_NEVER_SAID = "No symbol table"                # what a gdb 6 says of the pin: it names nothing
 PINS = {"cli": PIN, "mi": MI_PIN}
 
 
@@ -528,8 +530,66 @@ def test_gdb_a_refused_pin_stops_the_start_and_nothing_else_is_sent(tmp_path, in
     sends = _traced_sends(folder)
     assert said, "no message said why the start stopped:\n%s\n%s" % (folder.traced(), screen)
     stopped = [l for l in folder.traced().splitlines() if "startplan stop " in l]
-    assert stopped and PIN_REFUSED_REASON in stopped[0], "the box did not give gdb's reason: %s" % stopped
+    assert stopped and "too old for the editor" in stopped[0], "the box did not say gdb is too old: %s" % stopped
+    assert PIN_NEVER_SAID not in stopped[0]
+    kept = [l for l in folder.traced().splitlines() if "startplan old gdb: " in l]
+    assert kept and PIN_REFUSED_REASON in kept[0], "gdb's own reason is not in the trace: %s" % kept
     assert sends == [PINS[interface]], "lines were given to a gdb that refused the pin: %s" % sends
+
+
+# A gdb 6 reads the pin as an expression and answers with words that name nothing.
+OLD_GDB_CLI = """#!/bin/sh
+printf '(gdb) '
+while read line; do
+  case "$line" in
+    "set auto-load safe-path"*)
+      printf 'No symbol table is loaded.  Use the "file" command.\\n' >&2
+      printf '(gdb) ';;
+    *) printf '(gdb) ';;
+  esac
+done
+"""
+# The newer gdb the package gives, which takes every line.
+NEW_GDB_CLI = """#!/bin/sh
+printf '(gdb) '
+while read line; do
+  printf '(gdb) '
+done
+"""
+
+
+def _start_with_two_gdbs(tmp_path):
+    """Start a C file with an old gdb called gdb and a good one called egdb on the PATH: what the
+    editor sent, and the words of the box that stopped the start (None when none)."""
+    folder = GdbFolder(tmp_path, "cli")
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    for name, text in (("gdb", OLD_GDB_CLI), ("egdb", NEW_GDB_CLI)):
+        (fake / name).write_text(text)
+        (fake / name).chmod(stat.S_IRWXU)
+    env = folder.env()
+    env["PATH"] = "%s:%s" % (fake, os.environ.get("PATH", "/usr/bin:/bin"))
+    with WpeSession(str(folder.ws), SEED_C, filename="t.c", env_extra=env) as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        _wait(s, lambda: "startplan send " in folder.traced(), STOP_S)
+        s._drain(SETTLE * 2)
+        screen = _screen(s)
+    stopped = [l for l in folder.traced().splitlines() if "startplan stop " in l]
+    return screen, stopped
+
+
+# @scenario SC-debug-115
+@needs_gdb
+def test_an_old_gdb_is_told_apart_and_egdb_is_taken_where_the_system_has_one(tmp_path):
+    """On OpenBSD the package's gdb is egdb and the base gdb is 6.3: egdb is started when it is
+    there, so the old gdb is never asked.  Everywhere else the program is gdb, an old one is refused
+    with words that say it is too old, and the pin is never left out."""
+    screen, stopped = _start_with_two_gdbs(tmp_path)
+    if sys.platform.startswith("openbsd"):
+        assert not stopped, "the start stopped though egdb was on the PATH: %s\n%s" % (stopped, screen)
+    else:
+        assert stopped and "too old for the editor (7.5 or later)" in stopped[0], (stopped, screen)
+        assert PIN_NEVER_SAID not in stopped[0]
 
 
 REASON_HEAD = "Run it is not offered:"

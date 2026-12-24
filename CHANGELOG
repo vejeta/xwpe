@@ -3056,6 +3056,13 @@ Changes
   the index as it was; where it has one, the pane says the editor will not run
   it there and to commit in your shell.
   Rows: tests/test_ai_changeset.py.
+* On OpenBSD the debugger starts egdb, the gdb that `pkg_add gdb` installs, when
+  it is there, and gdb otherwise.  OpenBSD's base gdb is 6.3: it cannot be told
+  which folders it may load scripts from, and the start used to stop with "No
+  symbol table is loaded", which names nothing.  It now says the gdb is too old
+  for the editor (7.5 or later) and, on OpenBSD, that `pkg_add gdb` gives egdb.
+  The setting is still never left out: it keeps a folder's gdb scripts from
+  running.  Rows: tests/test_startplan_gdb_apart.py.
 
 * On NetBSD with pkgsrc's libraries installed, ./configure gives an editor
   that loads one copy of libfreetype and libfontconfig.  pkgsrc's Cairo and

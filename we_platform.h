@@ -771,4 +771,20 @@ static inline int wpe_platform_no_new_privs(void)
 #endif
 }
 
+/**
+ * WPE_PLATFORM_GDB_FIRST - The name the system's newer gdb goes by, looked for before "gdb".
+ *
+ * OpenBSD's base system has gdb 6.3, too old for the editor (it has no auto-load setting to pin),
+ * and the package of gdb installs the newer one as egdb.  A user who has the package means that
+ * one.  "" where gdb is gdb.
+ * WPE_PLATFORM_GDB_OLD_HINT - What an old gdb's user is told to do about it, or NULL.
+ */
+#if defined(__OpenBSD__)
+# define WPE_PLATFORM_GDB_FIRST    "egdb"
+# define WPE_PLATFORM_GDB_OLD_HINT "pkg_add gdb gives egdb"
+#else
+# define WPE_PLATFORM_GDB_FIRST    ""
+# define WPE_PLATFORM_GDB_OLD_HINT NULL
+#endif
+
 #endif /* WE_PLATFORM_H */

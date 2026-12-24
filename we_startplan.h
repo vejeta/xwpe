@@ -383,6 +383,8 @@ const char *wpe_startplan_last_refusal_file(void);
 const char *wpe_startplan_last_refusal_words(void);
 void wpe_startplan_last_refusal_clear(void);
 int wpe_startplan_word_is_guard(const WpeStartPlan *p, int index);
+/** Is @line the one that pins gdb's auto-load trust (CLI or MI)?  A gdb that refuses it is too old. */
+int wpe_startplan_is_gdb_pin(const char *line);
 int wpe_startplan_guarded(const WpeStartPlan *p);
 int wpe_startplan_env_count(const WpeStartPlan *p);
 const char *wpe_startplan_env_at(const WpeStartPlan *p, int index);

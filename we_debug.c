@@ -25,6 +25,7 @@
 #include "we_startcmd.h"
 #include "we_rundir.h"
 #include "we_startplan.h"
+#include "we_platform.h"
 #include "we_waitline.h"
 #include "we_progrow.h"
 #include "we_outtrim.h"
@@ -8523,6 +8524,34 @@ static void e_d_cl_stop_words(const E_D_STEP_END *end)
            end->words);
 }
 
+/** What a gdb that refuses the pin of its auto-load trust is told; the pin keeps a folder's gdb
+    scripts from running, so the start does not go on without it. */
+#define E_D_CL_OLD_GDB_FMT       "%s is too old for the editor (7.5 or later): it cannot be told which scripts it may run"
+#define E_D_CL_OLD_GDB_HINT_FMT  "%s: %s"
+
+/**
+ * e_d_cl_old_gdb_words - Say that a gdb which refused the pin of its auto-load trust is too old.
+ * @end: the record of the refusal; its words are replaced.
+ *
+ * What the user gets: a gdb of the 6 series (OpenBSD's base) reads the pin as an expression and
+ * answers "No symbol table is loaded", which says nothing about what is wrong.  The start says the
+ * gdb is too old for the editor and, where the system has a newer one under another name, how to
+ * get it.  The line is never left out: it is what keeps a folder's gdb scripts from running.
+ */
+static void e_d_cl_old_gdb_words(E_D_STEP_END *end)
+{
+ char said[sizeof end->words];
+
+ if (end->how != E_D_REQ_REFUSED || !wpe_startplan_is_gdb_pin(end->cmd))
+  return;
+ wpe_ui_trace("startplan old gdb: %s", end->reason);
+ (void)WPE_FMT_SHOWN(said, E_D_CL_OLD_GDB_FMT, e_d_cl_name());
+ if (WPE_PLATFORM_GDB_OLD_HINT)
+  (void)WPE_FMT_SHOWN(end->words, E_D_CL_OLD_GDB_HINT_FMT, said, WPE_PLATFORM_GDB_OLD_HINT);
+ else
+  (void)WPE_FMT_SHOWN(end->words, "%s", said);
+}
+
 /**
  * e_d_cl_words_of - The record of a line the debugger did not take or
  * refused, with the file it is a line of and the words that say it.
@@ -8540,6 +8569,7 @@ static void e_d_cl_words_of(E_D_STEP_END *end, E_D_REQ_END how, const char *cmd,
  if (reason)
   e_d_req_set_reason(end, reason);
  e_d_req_end_words(end, e_d_cl_name());
+ e_d_cl_old_gdb_words(end);
 }
 
 /**
@@ -8686,6 +8716,7 @@ static int e_d_cl_failed(const E_D_STEP_END *end, void *ctx)
  copy = *end;
  copy.where = e_d_cl_where();
  e_d_req_end_words(&copy, e_d_cl_name());
+ e_d_cl_old_gdb_words(&copy);
  e_d_cl_stop_words(&copy);
  return(E_D_STEP_STOP_SAID);
 }
@@ -15603,6 +15634,31 @@ static E_D_DEBUGGER_PROGRAM e_d_debugger_programs[] = {
 #define E_D_DEBUGGER_PROGRAMS \
  ((int)(sizeof e_d_debugger_programs / sizeof e_d_debugger_programs[0]))
 #define E_D_GDB_PROGRAM "gdb"
+#define E_D_GDB_FIRST_NAME WPE_PLATFORM_GDB_FIRST
+
+/**
+ * e_d_gdb_program - The program that is gdb on this system.
+ *
+ * What the user gets: where the system's newer gdb goes by another name (OpenBSD: base gdb is 6.3
+ * and the package installs egdb) that one is started when it is there, as the user who installed
+ * it means; else gdb.
+ * Return: the name.
+ */
+static char *e_d_gdb_program(void)
+{
+ static char first[] = E_D_GDB_FIRST_NAME;
+
+ if (first[0] && e_test_command(first) == 0)
+  return(first);
+ return(E_D_GDB_PROGRAM);
+}
+
+/** e_d_program_is_gdb - Is @program one of the names gdb goes by here? */
+static int e_d_program_is_gdb(const char *program)
+{
+ return(strcmp(program, E_D_GDB_PROGRAM) == 0 ||
+        (E_D_GDB_FIRST_NAME[0] && strcmp(program, E_D_GDB_FIRST_NAME) == 0));
+}
 
 /**
  * e_d_select_debugger - Make @type the debugger this start plans.
@@ -15627,7 +15683,7 @@ static void e_d_select_debugger(int type)
    e_deb_swtch = e_d_debugger_programs[i].swtch;
    return;
   }
- e_debugger = E_D_GDB_PROGRAM;
+ e_debugger = e_d_gdb_program();
  e_deb_swtch = e_d_gdbmi_wanted();
 }
 
@@ -15641,7 +15697,7 @@ static void e_d_select_debugger(int type)
  */
 static void e_d_debugger_commit(void)
 {
- if (strcmp(e_debugger, E_D_GDB_PROGRAM) == 0)
+ if (e_d_program_is_gdb(e_debugger))
   e_deb_swtch = e_d_gdbmi_pick();
 }
 

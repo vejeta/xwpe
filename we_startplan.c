@@ -4414,6 +4414,12 @@ typedef char startplan_file_line_fits_a_command[
 #define STARTPLAN_GDB_PIN           "set " STARTPLAN_GDB_SAFE_PATH
 #define STARTPLAN_MI_PIN            "-gdb-set " STARTPLAN_GDB_SAFE_PATH
 #define STARTPLAN_LLDB_PIN          "settings set target.load-script-from-symbol-file false"
+
+/** wpe_startplan_is_gdb_pin - See we_startplan.h. */
+int wpe_startplan_is_gdb_pin(const char *line)
+{
+ return line && (strcmp(line, STARTPLAN_GDB_PIN) == 0 || strcmp(line, STARTPLAN_MI_PIN) == 0);
+}
 /* gdb's history file, and the two commands of the history rule. */
 #define STARTPLAN_GDB_HISTORY_NAME  ".gdb_history"
 #define STARTPLAN_GDB_HISTORY_FIX_FMT "set history filename %s"
