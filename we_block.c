@@ -2677,34 +2677,46 @@ static void e_shift_left_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  */
 int e_blck_to_left(FENSTER *f)
 {
+ e_blck_shift_left(f);
+ return(0);
+}
+
+/**
+ * e_blck_shift_left - What Ctrl-K U does, with its result: Shift-Tab, which
+ * marks a line of its own for it, gives the user's block back as it was when
+ * the shift was refused.
+ * Return: E_BUFFER_OK, or why the lines are as they were (told already).
+ */
+int e_blck_shift_left(FENSTER *f)
+{
  BUFFER *b;
  SCHIRM *s;
- int n;
+ int n, r;
  char *tstr;
  EShift shift;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_BLOCK_UNINDENT));
  if (f == NULL)
-  return(0);
+  return(E_BUFFER_LOCKED);
  n = f->ed->tabn / 2;
  b = e_window_text(f);
  s = e_window_screen(f);
  if (e_blk_refuse_unmarked(f))
-  return(0);
+  return(E_BUFFER_RANGE);
  tstr = e_unindent_blanks(f->ed->tabn);
  if (tstr == NULL)
  {
   wpe_buffer_say_nomem(b, "the shift to the left");
-  return(0);
+  return(E_BUFFER_NOMEM);
  }
  shift.blanks = tstr;
  shift.n = n;
  shift.tabn = f->ed->tabn;
- e_edit_action_run(b, e_shift_first_row(s), e_shift_last_row(s), E_BUFFER_FAULT_SHIFT,
-                   "the shift to the left", e_shift_left_pieces, &shift);
+ r = e_edit_action_run(b, e_shift_first_row(s), e_shift_last_row(s), E_BUFFER_FAULT_SHIFT,
+                       "the shift to the left", e_shift_left_pieces, &shift);
  FREE(tstr);
  e_schirm(f, 1);
- return(0);
+ return(r);
 }
 
 /**

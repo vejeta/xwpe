@@ -469,7 +469,7 @@ int e_unindent(FENSTER *f)
  BUFFER *b;
  SCHIRM *s;
  ELinesPlace at;
- int len;
+ int len, r;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_UNINDENT));
  if (f == NULL)
@@ -489,8 +489,15 @@ int e_unindent(FENSTER *f)
  /* the block the shift works on is not the user's: the step begins and ends with theirs */
  e_buffer_step_begin(b);
  e_buffer_block_line(b);
- e_blck_to_left(f);
- e_unindent_block_back(b, &at);
+ r = e_blck_shift_left(f);
+ if (r == E_BUFFER_OK)
+  e_unindent_block_back(b, &at);
+ else
+ {
+  /* refused: nothing changes, nor does the block, its ends in the order they were marked */
+  e_buffer_mark_set(b, E_BUFFER_MARK_BEGIN, at.begin.y, at.begin.x);
+  e_buffer_mark_set(b, E_BUFFER_MARK_END, at.end.y, at.end.x);
+ }
  e_unindent_cursor_keep(b, &at, len);
  e_buffer_step_end(b);
  e_schirm(f, 1);

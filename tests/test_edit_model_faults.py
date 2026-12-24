@@ -31,8 +31,12 @@ SWEEP_BOUND = 60
 SELECTION_BLOCK = [("down", None), ("shift_down", None), ("shift_down", None)]
 MARK_THREE_ROWS = [("down", None), ("block_begin", None), ("down", None), ("down", None),
                    ("block_end", None)]
+# A point swept for a second action under a name of its own: the name after the colon only tells them apart.
 # point: (key style, xwperc, the keys before, the action under the fault)
 POINTS = {
+    # Shift-Tab marks its line for the shift: refused, it gives back the block the user had inside the line
+    "shift:unindent": (keymap.STYLE_MODERN, None, [("down", None), ("down", None), ("home", None), ("right", None),
+                                                   ("shift_right", None)], ("unindent", None)),
     "block-move": (keymap.STYLE_OLD, None, MARK_THREE_ROWS + [("down", None), ("down", None),
                                                                ("right", None)],
                    ("block_move", None)),
@@ -161,10 +165,10 @@ def test_an_action_is_made_whole_or_not_at_all_at_every_allocation(tmp_path, poi
     rc = rc if rc is not None else keymap.xwperc_for(style)
     refused = 0
     for n in range(1, SWEEP_BOUND + 1):
-        env = {"XWPE_TEST_FAULT": "%s:%d" % (point, n)}
+        env = {"XWPE_TEST_FAULT": "%s:%d" % (point.split(":")[0], n)}
         folder = tmp_path / ("n%d" % n)
         folder.mkdir()
-        with EditSession(str(folder), TEXT, filename="t.c", xwperc=rc,
+        with EditSession(str(folder), TEXT,filename="t.c", xwperc=rc,
                          env_extra=env) as s:
             st = model.state_from_window(s.last.win, model.Options.from_xwperc(rc),
                                          clip=s.last.windows.get(0))

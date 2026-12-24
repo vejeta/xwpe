@@ -34,6 +34,9 @@ Bugs fixed in 1.6.x:
   of the block now.
 * A block of blank lines moved among blank lines took an Undo step though
   nothing had changed.  It takes none now.
+* Ctrl-K C copied nothing when the cursor stood at the end of a wrapped row and
+  the block ended at the start of the next.
+* Shift-Tab let go of your block when there was no memory to move the line.
 * Ctrl-R of Duplicate Line, on a line that held only an unused indent, marked
   other text than the block you had.
 * Ctrl-U could lose a breakpoint after a Backspace that joined its line to a
