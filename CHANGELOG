@@ -3145,8 +3145,9 @@ Changes
   or its engine settings unasked at edits and auto.  It asks in every project
   below the folder now, as it does when you start in the project.  It also asks
   for a hooks folder your projects share, a script or hooks folder your own
-  ~/.gitconfig names, a config a project includes, a bare repository, and a
-  project whose .git is a link.
+  ~/.gitconfig names, a config a project includes, a bare repository, a
+  project whose .git is a link, and the file a linked .husky, hook or
+  AGENTS.md leads to.
 
 * A machine with only cc and c++ (FreeBSD and OpenBSD, whose compiler is
   clang under those names) now builds C and C++ files without a setting.  The

@@ -1286,7 +1286,8 @@ does when you edit a file in your home folder.  The same names ask in every
 project (a folder with a git repository) below the workspace, and so does every
 place in the workspace that git runs or reads for one of them or by your own
 @file{~/.gitconfig} (a hooks folder your projects share, a script, an included
-config), and any git folder whatever its name (a bare repository).  A
+config), and any git folder whatever its name (a bare repository).  When one of
+these is a link, the file it leads to asks too.  A
 @code{write_file} or @code{apply_patch} there asks at every dial, @code{auto}
 included: the box shows the diff under @samp{! changes how git, the editor or
 the engine runs code: @var{path}}, and @kbd{n} leaves the file as it was.  The

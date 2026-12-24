@@ -12201,6 +12201,16 @@ static int ws_in_a_git_folder(const char *rroot, const char *rpath)
  return 0;
 }
 
+/** ws_hooks_lead_to - Does a hooks folder of git's answer hold a hook that is a link to the file? */
+static int ws_hooks_lead_to(const WpeGitFacts *facts, const char *rpath)
+{
+ size_t i;
+
+ for (i = 0; i < facts->n; i++)
+  if (facts->v[i].folder && facts->v[i].runs && wpe_path_leads_to(facts->v[i].lex, rpath)) return 1;
+ return 0;
+}
+
 /**
  * ws_protect_git_places - Mark a write that lands where the git of any project of the workspace finds what it runs or reads.
  * @where: the scope's answer; @access: the access judged; @root: the workspace; @rpath: where the write really
@@ -12220,9 +12230,11 @@ static int ws_protect_git_places(int where, int access, const char *root, const 
  if (ws_in_a_git_folder(rroot, rpath) || ws_facts_is_given_up(rroot)) return WPE_SCOPE_PROTECTED;
  if (ws_projects_find(rroot) != 0 || ws_projects_ask() != 0) return WPE_SCOPE_PROTECTED;
  for (i = 0; i < ws_projects.n; i++) {
-  const WpeGitFacts *kept = ws_projects.v[i].unanswered ? NULL : wpe_gitfacts_cache_get(ws_projects.v[i].dir);
+  const WsProject *p = &ws_projects.v[i];
+  const WpeGitFacts *kept = p->unanswered ? NULL : wpe_gitfacts_cache_get(p->dir);
 
-  if (kept && wpe_gitfacts_mark(kept, rpath)) return WPE_SCOPE_PROTECTED;
+  if (p->dir[0] && wpe_path_protected_top_leads_to(p->dir, rpath)) return WPE_SCOPE_PROTECTED;
+  if (kept && (wpe_gitfacts_mark(kept, rpath) || ws_hooks_lead_to(kept, rpath))) return WPE_SCOPE_PROTECTED;
  }
  return where;
 }

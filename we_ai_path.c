@@ -491,7 +491,8 @@ int wpe_path_is_protected(const char *rroot, const char *rpath)
  if (path_names_a_protected_top(rel)) return 1;
  if (path_passes_a_git_folder(rel)) return 1;
  if (path_has_component(rel, PATH_GITATTRIBUTES_NAME)) return 1;
- return path_in_git_machinery(rroot, rpath) || path_protected_in_a_project_below(rroot, rpath);
+ return wpe_path_protected_top_leads_to(rroot, rpath) || path_in_git_machinery(rroot, rpath) ||
+        path_protected_in_a_project_below(rroot, rpath);
 }
 
 /**
@@ -851,6 +852,57 @@ static void path_scan_dir(wpe_path_scan *sc, const char *dir, int depth)
   if (kind != 0) path_scan_entry(sc, path, kind, depth);
  }
  closedir(d);
+}
+
+/** path_link_leads_to - Is @link a symbolic link whose end is @rpath, or a folder that holds it? */
+static int path_link_leads_to(const char *link, const char *rpath)
+{
+ struct stat st;
+
+ return lstat(link, &st) == 0 && S_ISLNK(st.st_mode) && wpe_path_lies_in(link, rpath);
+}
+
+/**
+ * wpe_path_leads_to - Does a place lead to a file: by being a link, or by a link among its own entries?
+ * @place: a file or a folder git or another program runs from, absolute; @rpath: the file a write lands on, resolved.
+ *
+ * What the user gets: a hooks folder that is a link, or a hook in it that is one, asks when the write lands on the
+ * link's end, by whichever name the file was reached.
+ * Return: 1 when it does.
+ */
+int wpe_path_leads_to(const char *place, const char *rpath)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(PATH_READ_WHAT);
+ WpeReadOutcome o;
+ struct dirent *e;
+ struct stat st;
+ char entry[WPE_PATH_RESOLVED_MAX];
+ DIR *d;
+ int leads = 0;
+
+ if (path_link_leads_to(place, rpath)) return 1;
+ if (stat(place, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
+ d = wpe_read_folder(place, &ask, &o);
+ if (!d) return 0;
+ while (!leads && (e = readdir(d)) != NULL)
+  if (WPE_FMT_WHOLE(entry, "%s/%s", place, e->d_name) == WPE_FMT_OK) leads = path_link_leads_to(entry, rpath);
+ closedir(d);
+ return leads;
+}
+
+/** wpe_path_protected_top_leads_to - Does one of the protected names of the folder @top lead to the file @rpath through a link? */
+int wpe_path_protected_top_leads_to(const char *top, const char *rpath)
+{
+ char place[WPE_PATH_RESOLVED_MAX];
+ const char *name;
+ int i;
+
+ for (i = 0; i < wpe_runmark_table_size(); i++) {
+  name = wpe_runmark_table_name(i);
+  if (!wpe_runmark_edit_asks(name, strlen(name))) continue;
+  if (path_join(place, sizeof place, top, name) >= 0 && wpe_path_leads_to(place, rpath)) return 1;
+ }
+ return 0;
 }
 
 /**

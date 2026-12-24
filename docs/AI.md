@@ -1431,7 +1431,8 @@ project that leads out counts as outside) and judges where a path really lands:
   folder with a git repository) below the workspace, and so does every place in
   the workspace that git runs or reads for one of them or by your own
   `~/.gitconfig` (a hooks folder your projects share, a script, an included
-  config), and any git folder whatever its name (a bare repository). The box shows the diff under
+  config), and any git folder whatever its name (a bare repository). When one of
+  these is a link, the file it leads to asks too. The box shows the diff under
   `! changes how git, the editor or the engine runs code: <path>`, and `n`
   leaves the file as it was. The hosted engine's writes there ask the same way,
   and the Multi-file dialog marks such a file with the same words. Reading them

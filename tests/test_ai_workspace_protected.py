@@ -500,6 +500,36 @@ def test_a_project_whose_git_folder_is_reached_by_a_link_asks(tmp_path, start, r
     _asks_for(tmp_path, tmp_path / start, rel, "a .git that is a link")
 
 
+# @scenario SC-ai-agent-105-links
+@pytest.mark.parametrize("start", ["ws", "ws/p"])
+@pytest.mark.parametrize("link,end,rel", [
+    (".husky", "store", ".husky/pre-commit"), (".husky", "store", "store/pre-commit"),
+    (".husky/pre-commit", "../tools/check.sh", "tools/check.sh"),
+    (".git/hooks/pre-commit", "../../tools/check.sh", "tools/check.sh"),
+    ("AGENTS.md", "docs/agents.md", "docs/agents.md")])
+def test_the_end_of_a_link_a_tool_runs_from_asks(tmp_path, start, link, end, rel):
+    """The hooks folder, a hook in it or the instructions are a link: the file that is written is the link's end,
+    by whichever of its names the assistant reached it."""
+    ws = _workspace_of_projects(tmp_path)
+    name = ws / "p" / link
+    name.parent.mkdir(exist_ok=True)
+    if link == ".husky":
+        (ws / "p" / end).mkdir()
+    os.symlink(end, name)
+    _asks_for(tmp_path, tmp_path / start, os.path.relpath(ws / "p" / rel, tmp_path / start), "the end of the link " + link)
+
+
+# @scenario SC-ai-agent-105-links
+def test_a_file_beside_the_end_of_a_link_lands_unasked(tmp_path):
+    ws = _workspace_of_projects(tmp_path)
+    (ws / "p" / "tools").mkdir()
+    (ws / "p" / ".husky").mkdir()
+    os.symlink("../tools/check.sh", ws / "p" / ".husky" / "pre-commit")
+    box, txt = _agent_write_from(tmp_path, ws, "t.c", ws / "p" / "tools" / "other.sh", "n")
+    assert not box, "an ordinary write asked:\n" + box
+    assert (ws / "p" / "tools" / "other.sh").exists()
+
+
 # @scenario SC-ai-agent-105-nested-outside
 def test_a_hooks_folder_named_by_a_project_the_run_made_asks(tmp_path):
     """The list of projects is looked for again after a command: the run makes one whose hooks lie beside it."""
