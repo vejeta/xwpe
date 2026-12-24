@@ -61,11 +61,11 @@ static size_t tc_trimmed_len(const char *s, size_t len)
  * end of turn leaked as text); the tool must get the line without it.  Only the end of the line is cut, and only
  * when words are left: the same words in the body of a file, or in the middle of a line, stay whole.
  */
-static size_t tc_text_len(const char *s, size_t len, int wrapped)
+static size_t tc_text_len(const char *s, size_t len)
 {
  size_t n = tc_trimmed_len(s, len), tag = strlen(TC_CALL_TAG), close = strlen(TC_CALL_CLOSE);
- if (wrapped && n > close && !memcmp(s + n - close, TC_CALL_CLOSE, close))   /* a line the wrapper opened, it closes */
-  n = tc_trimmed_len(s, n - close);
+ if (n > close && !memcmp(s + n - close, TC_CALL_CLOSE, close))   /* a closing tag that ends the line, opened or not */
+  n = tc_trimmed_len(s, n - close);                              /* (inside quotes the line ends with the quote) */
  if (n > tag && !memcmp(s + n - tag, TC_CALL_TAG, tag)) n = tc_trimmed_len(s, n - tag);
  return n;
 }
@@ -589,9 +589,8 @@ static void tc_split(const char *s, size_t len, const char **tool,
 void wpe_tool_line_peek(const char *at, size_t len, const char **tool,
                         size_t *tool_len, const char **arg, size_t *arg_len)
 {
- int wrapped = tc_lead_len(at) > 0;
  const char *s = tc_after_marker(at, &len);
- len = tc_text_len(s, len, wrapped);
+ len = tc_text_len(s, len);
  tc_split(s, len, tool, tool_len, arg, arg_len);
 }
 
@@ -626,7 +625,7 @@ enum wpe_tool_take wpe_tool_line_take(const char *at, WpeToolLine *tl)
  len = tc_trimmed_len(s, len);
  tl->bytes = len + (size_t)(s - at);
  if (tl->bytes > WPE_TOOL_LINE_MAX) return WPE_TOOL_TAKE_TOO_LONG;
- len = tc_text_len(s, len, tl->wrapped);
+ len = tc_text_len(s, len);
  if (!tc_fill(s, len, tl)) return WPE_TOOL_TAKE_NO_MEMORY;
  return WPE_TOOL_TAKE_WHOLE;
 }

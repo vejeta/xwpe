@@ -141,7 +141,8 @@ static void call_tag_rows(void)
   { "TOOL run_command echo <tool_call> hi", "run_command", "echo <tool_call> hi", "the same words in the middle" },
   { "TOOL read_file <tool_call>", "read_file", "", "nothing but the tag after the name" },
   { "TOOL read_file a<tool_call>b", "read_file", "a<tool_call>b", "a tag inside a name" },
-  { "TOOL read_file TASK.md</tool_call>", "read_file", "TASK.md</tool_call>", "the closing tag is not the leak" },
+  { "TOOL read_file TASK.md</tool_call>", "read_file", "TASK.md", "a closing tag that ends the line is cut too" },
+  { "TOOL read_file TASK.md</tool_call>x", "read_file", "TASK.md</tool_call>x", "a closing tag in the middle stays" },
  };
  size_t i;
  for (i = 0; i < sizeof rows / sizeof rows[0]; i++) {
@@ -184,7 +185,13 @@ static void call_tag_close_rows(void)
   { "<tool_call>TOOL read_file TASK.md</tool_call>", "read_file", "TASK.md" },
   { "<tool_call>TOOL write_file doc.md</tool_call>", "write_file", "doc.md" },
   { "<tool_call>TOOL run_command touch ran.txt</tool_call>  ", "run_command", "touch ran.txt" },
-  { "TOOL run_command echo </tool_call>", "run_command", "echo </tool_call>" },       /* not the wrapper's line */
+  /* a closing tag that ends a line the wrapper did not open is cut as well (the three rows of the coordinator) */
+  { "TOOL run_command touch ran.txt</tool_call>", "run_command", "touch ran.txt" },
+  { "TOOL read_file TASK.md</tool_call>", "read_file", "TASK.md" },
+  { "TOOL write_file doc.md</tool_call>", "write_file", "doc.md" },
+  { "TOOL run_command echo </tool_call>", "run_command", "echo" },       /* a dangling redirect is never meant */
+  { "TOOL run_command grep '</tool_call>' f", "run_command", "grep '</tool_call>' f" },    /* in quotes: whole */
+  { "TOOL run_command grep \"</tool_call>\"", "run_command", "grep \"</tool_call>\"" },    /* the line ends with the quote */
  };
  size_t i;
  for (i = 0; i < sizeof rows / sizeof rows[0]; i++) {

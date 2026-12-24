@@ -385,6 +385,16 @@ def test_a_call_the_wrapper_opens_and_closes_on_its_line_runs_without_either_tag
 
 
 # @scenario SC-ai-agent-161
+def test_a_closing_tag_that_ends_a_line_the_model_did_not_open_with_the_tag_is_cut_too(tmp_path, server):
+    (tmp_path / "t.c").write_text(SEED)
+    srv = server(said("TOOL run_command touch ran.txt</tool_call>"), said("TOOL read_file t.c</tool_call>"),
+                 said("TOOL write_file doc.md</tool_call>\nhello\n@@END"), said("DONE ok"))
+    pane, trace = _go(tmp_path, srv)
+    assert (tmp_path / "ran.txt").exists() and not list(tmp_path.glob("*tool_call*")), sorted(tmp_path.iterdir())
+    assert "agent tool=read_file arg=t.c\n" in trace and (tmp_path / "doc.md").read_text() == "hello\n", trace
+
+
+# @scenario SC-ai-agent-161
 @pytest.mark.parametrize("name", sorted(UNREAD))
 def test_the_replies_of_the_evaluation_never_end_a_run_as_done(tmp_path, server, name):
     srv = server(said(UNREAD[name]), said("DONE read it"))
