@@ -392,6 +392,7 @@ int wpe_startplan_word(WpeStartPlan *p, const char *text, int role, int from,
  if (!text || startplan_grow((void **)&p->word, p->nword, sizeof *p->word) < 0)
   return -1;
  w = &p->word[p->nword];
+ memset(w, 0, sizeof *w);               /* a word is the box's to show unless it is made a guard */
  w->text = startplan_dup(text);
  w->source = startplan_dup(startplan_or_empty(source));
  w->role = role;
@@ -2455,6 +2456,7 @@ int wpe_startplan_input(WpeStartPlan *p, const char *text, int from, const char 
  if (!p || !text || startplan_grow((void **)&p->input, p->ninput, sizeof *p->input) < 0)
   return -1;
  w = &p->input[p->ninput];
+ memset(w, 0, sizeof *w);
  w->text = startplan_dup(text);
  w->source = startplan_dup(startplan_or_empty(source));
  w->role = WPE_WORD_TEXT;
@@ -5144,6 +5146,7 @@ static int startplan_insert(WpeStartWord **list, int *n, int at, const char *tex
   return -1;
  memmove(*list + at + 1, *list + at, (size_t)(*n - at) * sizeof **list);
  w = &(*list)[at];
+ memset(w, 0, sizeof *w);
  w->text = startplan_dup(text);
  w->source = startplan_dup("");
  w->role = role;
