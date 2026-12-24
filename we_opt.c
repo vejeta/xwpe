@@ -6717,6 +6717,8 @@ static void e_opt_run_checkbox(W_OPTSTR *o, struct opt_run *r, int i)
  r->cold = r->c;
  e_opt_draw_checkbox_label(o, i, OPT_LOOK_FOCUSED);
  r->c = e_opt_read_key(o);
+ if (e_opt_leaving_for_restart(r))
+  return;
  e_opt_route_checkbox_key(o, r, i);
  if (e_opt_focus_moved_on(r))
   e_opt_draw_checkbox_label(o, i, OPT_LOOK_PLAIN);
@@ -6764,6 +6766,8 @@ static void e_opt_run_radio(W_OPTSTR *o, struct opt_run *r, int i, int j)
  r->cold = r->c;
  e_opt_draw_radio_label(o, i, j, OPT_LOOK_FOCUSED);
  r->c = e_opt_read_key(o);
+ if (e_opt_leaving_for_restart(r))
+  return;
  e_opt_route_radio_key(o, r, i, j);
  if (e_opt_focus_moved_on(r))
   e_opt_draw_radio_label(o, i, j, OPT_LOOK_PLAIN);
@@ -6833,6 +6837,8 @@ static int e_opt_run_button(W_OPTSTR *o, struct opt_run *r, int i)
   return e_opt_activate_button(o, r, i);
  r->cold = r->c;
  r->c = e_opt_read_key(o);
+ if (e_opt_leaving_for_restart(r))      /* the box may have been built again: this button's index means nothing now */
+  return OPT_CONTINUE;
  e_opt_route_button_key(o, r, i);
  if (e_opt_focus_moved_on(r))
   e_opt_draw_button(o, i, OPT_LOOK_PLAIN);
@@ -6980,6 +6986,44 @@ static int e_opt_wait_esc_or_resize(const W_OPTSTR *o)
 }
 
 /**
+ * e_opt_has_widget - Is there a widget in the dialog now that the code @c names?
+ * @o: the dialog; @c: a widget code (what the focus is kept by).
+ *
+ * Fields, switches, radio options and buttons are all asked: a dialog that builds its buttons again keeps its
+ * fields, and the focus on one of them is never taken for a button that went.
+ */
+static int e_opt_has_widget(W_OPTSTR *o, int c)
+{
+ int group, option;
+
+ return e_opt_find_text_field(o, c) >= 0 || e_opt_find_num_field(o, c) >= 0 ||
+        e_opt_find_checkbox(o, c) >= 0 || e_opt_find_radio(o, c, &group, &option) ||
+        e_opt_find_button(o, c) >= 0;
+}
+
+/**
+ * e_opt_settle_after_reflow - What the loop settles when the dialog built its words and buttons again.
+ * @o: the dialog; @r: the loop's state.
+ *
+ * The focus is kept by the widget's code: a widget that is gone gives it to the new layout's default (Cancel,
+ * or the button Enter is for), and it does not go back to a button that returns when the screen grows.  His
+ * Tab chose nothing in a layout he has not seen, and the quiet second of a question the program opened for
+ * him begins again: the words and the buttons are new to him, so a key typed before they were drawn answers
+ * nothing.  It runs after a size that fits and on the way out of a hold alike.
+ */
+static void e_opt_settle_after_reflow(W_OPTSTR *o, struct opt_run *r)
+{
+ o->reflowed = 0;
+ if (e_opt_has_focus(r) && !e_opt_has_widget(o, r->cold))
+ {
+  r->cold = o->crsw;
+  e_opt_refocus(r);
+ }
+ if (o->guarded)
+  wpe_paint_quiet_restart();
+}
+
+/**
  * e_opt_hold_clipped - Hold the dialog while the screen is too small for it.
  * @o: the dialog; @box: its box; @r: the loop's state.
  *
@@ -7007,35 +7051,10 @@ static int e_opt_hold_clipped(W_OPTSTR *o, WpeBox *box, struct opt_run *r)
    return(0);
   }
  }
+ if (o->reflowed)                          /* the dialog was built again while it was held */
+  e_opt_settle_after_reflow(o, r);
  e_opt_keep_focus(o, r);
  return(0);
-}
-
-/**
- * e_opt_settle_after_reflow - What the loop settles when the dialog built its words and buttons again.
- * @o: the dialog; @r: the loop's state.
- *
- * The focus is kept by the widget's code: a button that is gone gives it to the new layout's default (Cancel,
- * or the button Enter is for), and it does not go back to a button that returns when the screen grows.  His
- * Tab chose nothing in a layout he has not seen, and the quiet second of a question the program opened for
- * him begins again: the words and the buttons are new to him, so a key typed before they were drawn answers
- * nothing.
- */
-static void e_opt_settle_after_reflow(W_OPTSTR *o, struct opt_run *r)
-{
- int i, found = 0;
-
- o->reflowed = 0;
- for (i = 0; i < o->bn; i++)
-  if (o->bstr[i]->sw == r->cold)
-   found = 1;
- if (!found && e_opt_has_focus(r))
- {
-  r->cold = o->crsw;
-  e_opt_refocus(r);
- }
- if (o->guarded)
-  wpe_paint_quiet_restart();
 }
 
 /**

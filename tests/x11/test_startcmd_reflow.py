@@ -1,0 +1,72 @@
+"""The start question is built again when the window of the graphical editor changes size.
+
+The question shares its rows among the command and its buttons when it opens; a window that shrinks takes
+buttons out of the layout while the focused one waits for a key.  The editor must stay alive, the box must
+answer, and nothing runs that was not answered.  The terminal rows are in tests/test_startcmd_reflow.py and
+tests/test_startcmd_reflow_keys.py; this is the same box on the graphical display.
+"""
+import os
+import stat
+
+import pytest
+
+import gui_owner
+from conftest import display_name
+from display_state import door_on
+from gui_owner import holds_within
+
+TRACE = "ui.trace"
+SESSION = {"XWPE_UI_TRACE": TRACE, "XDG_STATE_HOME": ""}
+ASK_WAIT_S = 8
+SETTLE_S = 1.5
+LONG_ARGS = " ".join("-DWORD%03d=value%03d" % (i, i) for i in range(18))
+SIZES = [(1000, 750), (700, 330), (420, 250), (700, 330), (1000, 750)]
+
+FAKE = '''#!/bin/sh
+touch "%(marker)s"
+exit 1
+'''
+
+
+def _wait(predicate, timeout, event="the editor's start-command trace line"):
+    return holds_within(predicate, event, timeout, poll=0.2)
+
+
+def _trace(tmp_path):
+    try:
+        return (tmp_path / TRACE).read_text()
+    except OSError:
+        return ""
+
+
+@pytest.fixture
+def folder_long_command(tmp_path):
+    """The start folder's xwperc names ./fake-cc with a command too long to be shown whole when small."""
+    fake = tmp_path / "fake-cc"
+    fake.write_text(FAKE % {"marker": tmp_path / "ran-fake"})
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    (tmp_path / "xwperc").write_text("[Language/C]\nCompiler : ./fake-cc%s\n" % LONG_ARGS)
+    return tmp_path
+
+
+# @scenario SC-compile-28
+@pytest.mark.parametrize("xwpe", [SESSION], indirect=True)
+@pytest.mark.parametrize("tabs", [0, 1, 2], ids=["first-button", "second-button", "third-button"])
+def test_startcmd_box_lives_through_the_window_changing_size(folder_long_command, xwpe, tabs):
+    """The focus is on each of the buttons in turn when the window shrinks: the one that waits for a key
+    must not be read again after the box was built for the new size."""
+    xwpe.key("F9", delay=0.4)
+    assert _wait(lambda: "startcmd ask build/C" in _trace(folder_long_command), ASK_WAIT_S), \
+        _trace(folder_long_command)
+    gui_owner.hold_for(SETTLE_S, "the box to be drawn and its first second to pass")
+    for _ in range(tabs):
+        xwpe.key("Tab", delay=0.4)
+    for width, height in SIZES:
+        door_on(display_name()).resize(xwpe.win, width, height, wait=False)
+        gui_owner.hold_for(SETTLE_S, "the box to be built again for the new size")
+        assert xwpe.proc.poll() is None, "xwpe died when the window became %dx%d" % (width, height)
+    xwpe.key("Escape", delay=0.4)
+    assert _wait(lambda: "startcmd answer build/C cancel" in _trace(folder_long_command),
+                 ASK_WAIT_S), _trace(folder_long_command)
+    assert not os.path.exists(str(folder_long_command / "ran-fake")), "the command ran after Esc"
+    assert xwpe.proc.poll() is None

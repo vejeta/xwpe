@@ -3592,6 +3592,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_edit_fence_marks.py \
   tests/test_ai_edit_indent.py \
   tests/test_startcmd_reflow.py \
+  tests/test_startcmd_reflow_keys.py \
   tests/test_ai_edit_context_window.py \
   tests/test_ai_edit_contracts.py \
   tests/test_ai_edit_entry_contracts.py \
@@ -4231,6 +4232,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_stack_bottom_row.py \
   tests/x11/test_startcmd.py \
   tests/x11/test_start_whole.py \
+  tests/x11/test_startcmd_reflow.py \
   tests/x11/test_startplan_boxes.py \
   tests/x11/test_startplan_short.py \
   tests/x11/test_startplan_debug.py \
