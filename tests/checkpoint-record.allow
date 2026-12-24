@@ -32,6 +32,7 @@ we_ai_ws.c|a:ws_hooks_present|2|keep|waits for one question to git (where the re
 we_ai_ws.c|b:ws_hooks_present|2|keep|waits for one question to git (where the repository's hooks are) inside a level of the assistant's one wait, which closes its box and ends nothing of the checkpoint's record; the answer is only read
 we_ai_ws.c|e:ws_hooks_present|2|keep|waits for one question to git (where the repository's hooks are) inside a level of the assistant's one wait, which closes its box and ends nothing of the checkpoint's record; it walks no folder of the checkpoint
 we_ai_ws.c|a:ws_commit_from_stage|1|keep|asks the containment owner only whether the hooks' private copy can be made on this system (wpe_contain_hooks_copy_held reads what the system holds); it removes and moves nothing of the record or the files
+we_ai_ws.c|e:ws_commit_from_stage|1|keep|the same question starts a command to try the sandbox, and the children's owner reads the system's process table to say whether a stopped command is gone (wpe_procid_group_ended): no folder of the user's
 we_ai_ws.c|b:ws_commit_from_stage|1|keep|asks the containment owner only whether the hooks' private copy can be made on this system (wpe_contain_hooks_copy_held reads what the system holds); it removes and moves nothing of the record or the files
 we_ai_ws.c|a:ws_look_begin|1|keep|opens the level of a look in the assistant's one wait; no file or record is touched
 we_ai_ws.c|a:ws_look_end|1|keep|leaves the level of a look; no file or record is touched
