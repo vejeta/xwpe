@@ -4473,6 +4473,13 @@ static int wpe_child_prepare_words(const WpeChildSpec *spec, WpeChildWords *w,
  return(0);
 }
 
+#ifdef WPE_CHILD_MECHANICS_TEST
+/* Called by a start with the child's pid while the child has no slot yet: a C
+   test holds the start there until the child has ended, which is otherwise met
+   by chance only. */
+void (*wpe_child_forked_for_test)(pid_t pid);
+#endif
+
 /**
  * wpe_child_start - Start a program for the editor, its end watched.
  * @spec: what to run and how; @c: receives the process and its descriptors
@@ -4555,6 +4562,10 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
  wpe_child_places_keep(c, spec->contain);
  if (sv[1] != WPE_CHILD_NO_FD)
   close(sv[1]);
+#ifdef WPE_CHILD_MECHANICS_TEST
+ if (wpe_child_forked_for_test)
+  wpe_child_forked_for_test(pid);
+#endif
  w = wpe_child_slot_take(pid);
  if (!w || !wpe_child_start_rest(spec, pid))
  {

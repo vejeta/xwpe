@@ -71,7 +71,8 @@ extern char **environ;  /* the sandbox child's environment; macOS's unistd.h doe
 #define END_RETURNS_MS     50    /* wpe_child_end must not wait */
 #define TIMER_DUE_MS       100   /* a timer set before the end */
 #define QUICK_STARTS       20
-#define QUICK_FAILS        2000  /* enough to lose one end without the hold */
+#define HELD_STARTS        (2 * WPE_CHILD_MAX + 1)   /* one more than the owner has records: each is given back */
+#define CHANCE_MS          1000  /* how long starts are made with nothing holding them */
 #define NO_SUCH_PROGRAM    "/nonexistent/xwpe-test-no-such-program"
 #define EXEC_FAILED_EXIT   1     /* the child's exit when exec fails */
 #define EARLY_EXIT         7
@@ -130,6 +131,8 @@ void wpe_child_detached_fill_for_test(int fill);
 void wpe_child_rest_fill_for_test(int fill);
 /* The same, for groups of one policy that something was left running of, no end asked. */
 void wpe_child_rest_fill_left_for_test(int fill, int policy);
+/* Called by a start once its child runs and before the child has its slot. */
+extern void (*wpe_child_forked_for_test)(pid_t pid);
 /* Every open record of a group traced with where it is in its life (led, left,
  * ending, killed) when @say, and counted. */
 int wpe_child_rest_census_for_test(int say);
@@ -138,6 +141,7 @@ static int fails;
 static pid_t read_pid(int fd);
 static void until_gone(pid_t pid);
 static void reap_if_left(pid_t pid);
+static int open_fds(void);
 static void kill_known(pid_t pid);
 static void kill_group_known(pid_t id);
 
@@ -413,7 +417,7 @@ static void test_end_returns_at_once_and_the_loop_keeps_running(void)
 }
 
 /* One start of a program that does not exist: the child ends a moment after
- * the fork, often before the parent has given it its slot.  Its end is
+ * the fork, at times before the parent has given it its slot.  Its end is
  * reported all the same, with the exit code of a command that could not run. */
 static void start_one_that_cannot_run(Run *r)
 {
@@ -431,22 +435,46 @@ static void start_one_that_cannot_run(Run *r)
 	close_ends(r);
 }
 
+/* One start of a shell that ends at once with a code of its own. */
+static void start_one_that_ends_at_once(Run *r)
+{
+	chk("start", start_sh(r, "exit 7"), 0);
+	loop_until_ended(r, 1, SLACK_MS);
+	chk("called back", r->calls, 1);
+	chk("its exit code", exit_code(r->status), EARLY_EXIT);
+	close_ends(r);
+}
+
 /* 4: a child that ends before it could be watched still reports its end:
- * SIGCHLD is held across the start.  Without that hold, one or two of the
- * two thousand quick failures lose their end. */
-static void test_a_child_reaped_before_it_was_watched_cannot_happen(void)
+ * SIGCHLD is held across the start.  Each start waits between the fork and
+ * the slot until its child has ended, so without that hold every one of them
+ * loses its end.  There are more of them than the owner has records, and no
+ * descriptor is left open: each start gives back what it took. */
+static void test_a_child_that_ends_before_it_has_its_slot_reports_its_end(void)
 {
 	static Run r;
+	int i, before = open_fds();
+
+	wpe_child_forked_for_test = until_exited;
+	for (i = 0; i < HELD_STARTS; i++)
+		start_one_that_cannot_run(&r);
+	start_one_that_ends_at_once(&r);
+	wpe_child_forked_for_test = NULL;
+	chk("no descriptor is left open", open_fds(), before);
+}
+
+/* The same as the user has it, with nothing holding a start: the child ends
+ * in that gap or behind it, as it comes.  A second of them, so that a loaded
+ * machine makes fewer and does not take longer. */
+static void test_a_child_that_ends_at_once_reports_its_end(void)
+{
+	static Run r;
+	long until;
 	int i;
 
-	for (i = 0; i < QUICK_STARTS; i++) {
-		chk("start", start_sh(&r, "exit 7"), 0);
-		loop_until_ended(&r, 1, SLACK_MS);
-		chk("called back", r.calls, 1);
-		chk("its exit code", exit_code(r.status), EARLY_EXIT);
-		close_ends(&r);
-	}
-	for (i = 0; i < QUICK_FAILS; i++)
+	for (i = 0; i < QUICK_STARTS; i++)
+		start_one_that_ends_at_once(&r);
+	for (until = now_ms() + CHANCE_MS; now_ms() < until;)
 		start_one_that_cannot_run(&r);
 }
 
@@ -2774,11 +2802,10 @@ static void test_a_reaper_for_the_loop_wakes_it_when_a_child_ends(void)
  *
  * Where the owner closes a child's inherited descriptors with its loop
  * (macOS, or a system without close_range), every start walks the table up
- * to the hard limit, as far as 65536 closes; the two thousand quick starts
- * of row 4 would then take most of a minute, past the hang guard, and no
- * longer race the reaper.  These rows are about the start, the signal and
- * the end of a child; test_childfds owns the loop and its ceiling.  Every
- * descriptor a row plants or scans is below ROWS_FD_TABLE.
+ * to the hard limit, as far as 65536 closes; the quick starts of row 4 would
+ * then be slow, and no longer race the reaper.  These rows are about the
+ * start, the signal and the end of a child; test_childfds owns the loop and
+ * its ceiling.  Every descriptor a row plants or scans is below ROWS_FD_TABLE.
  */
 static void bound_the_descriptor_table(void)
 {
@@ -3268,7 +3295,8 @@ int main(int argc, char **argv)
 	run_row(test_the_ladder_traces_its_signals_on_the_editors_clock);
 	run_row(test_the_ladder_of_a_group_left_behind_traces_its_signals);
 	run_row(test_end_returns_at_once_and_the_loop_keeps_running);
-	run_row(test_a_child_reaped_before_it_was_watched_cannot_happen);
+	run_row(test_a_child_that_ends_before_it_has_its_slot_reports_its_end);
+	run_row(test_a_child_that_ends_at_once_reports_its_end);
 	run_row(test_signal_after_the_end_reaches_nobody);
 	run_row(test_signal_between_reap_and_report_reaches_nobody);
 	run_row(test_release_leaves_no_callback_and_the_owner_still_follows_the_child);
