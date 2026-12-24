@@ -295,10 +295,11 @@ int wpe_ckrec_kind_is_gone(WpeCkVerdictKind kind);
    comes last counts.  A name may hold any byte. */
 char *wpe_ckrec_then_lines(const WpeCkRecord *r);
 char *wpe_ckrec_path_lines(WpeCkRecord *r, const char *path);
-/* Take one such line, without its line break, into a record begun for the workspace @root.  The text is read
-   as foreign: a line that is not whole, a number out of its range, a name that is not @root or below it (or
-   that has ".." in it) is refused.  0, or -1 when the line was not taken. */
-WPE_CK_RESULT int wpe_ckrec_take_line(WpeCkRecord *r, const char *root, const char *line);
+/* Take one such line, without its line break, into a record begun for the workspace @root, which was opened as
+   @as (the same folder by another name, or NULL).  The text is read as foreign: a line that is not whole, a
+   number out of its range, a name that is not below one of the two (or that has ".." in it) is refused.  0, or
+   -1 when the line was not taken. */
+WPE_CK_RESULT int wpe_ckrec_take_line(WpeCkRecord *r, const char *root, const char *as, const char *line);
 /* After a restart the system may give a disk another number.  Every look of the checkpoint's side that was
    made on @from is from now on one made on @to; a look on any other device stays as it is. */
 void wpe_ckrec_change_device(WpeCkRecord *r, dev_t from, dev_t to);

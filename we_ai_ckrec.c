@@ -1913,12 +1913,12 @@ static int ck_take_words(WpeCkRecord *r, WpeLine *l)
 }
 
 /** wpe_ckrec_take_line - Take one line of the text back (we_ai_ckrec.h). */
-int wpe_ckrec_take_line(WpeCkRecord *r, const char *root, const char *line)
+int wpe_ckrec_take_line(WpeCkRecord *r, const char *root, const char *as, const char *line)
 {
  WpeLine l;
  int rc = -1;
 
- if (wpe_line_begin(&l, root, line) == 0) rc = ck_take_words(r, &l);
+ if (wpe_line_begin(&l, root, as, line) == 0) rc = ck_take_words(r, &l);
  wpe_line_end(&l);
  if (rc == 0) r->judged = 0;
  return rc;

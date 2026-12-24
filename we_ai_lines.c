@@ -71,12 +71,13 @@ static int line_plain(char *word)
 }
 
 /** wpe_line_begin - Cut a line into its words (we_ai_lines.h). */
-int wpe_line_begin(WpeLine *l, const char *root, const char *line)
+int wpe_line_begin(WpeLine *l, const char *root, const char *as, const char *line)
 {
  char *text, *next;
 
  memset(l, 0, sizeof *l);
  l->root = root;
+ l->as = as;
  l->own = strdup(line);
  for (text = l->own; text; text = next) {
   next = strchr(text, ' ');
@@ -150,7 +151,7 @@ const char *wpe_line_path(WpeLine *l)
 {
  const char *word = wpe_line_word(l);
 
- if (!wpe_line_path_below(word, l->root)) l->bad = 1;
+ if (!wpe_line_path_below(word, l->root) && !(l->as && wpe_line_path_below(word, l->as))) l->bad = 1;
  return word;
 }
 

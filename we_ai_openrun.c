@@ -33,6 +33,7 @@ static void openrun_add_head(WpeFmtText *t, const WpeOpenRun *o, long lines)
 {
  wpe_fmt_add(t, OPENRUN_NAME OPENRUN_VERSION "\nr");
  wpe_line_add_word(t, o->root);
+ wpe_line_add_word(t, o->as);
  wpe_line_add_look(t, &o->folder);
  wpe_fmt_add(t, "\n");
  if (o->ref) {
@@ -160,12 +161,12 @@ static int openrun_take_later(WpeOpenRun *o, const char *line, WpeCkRecord *r)
  const char *letter = "";
  int rc;
 
- if (wpe_line_begin(&l, o->root, line) == 0) letter = wpe_line_word(&l);
+ if (wpe_line_begin(&l, o->root, o->as, line) == 0) letter = wpe_line_word(&l);
  if (strcmp(letter, "w") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_WROTE);
  else if (strcmp(letter, "s") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_SAVED);
  else if (strcmp(letter, "y") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_KEPT);
  else if (strcmp(letter, "p") == 0) rc = openrun_take_engine(o, &l);
- else rc = wpe_ckrec_take_line(r, o->root, line);
+ else rc = wpe_ckrec_take_line(r, o->root, o->as, line);
  wpe_line_end(&l);
  return rc;
 }
@@ -192,13 +193,14 @@ static int openrun_take_git(WpeOpenRun *o, WpeLine *l)
 /** openrun_take_root - The head's line of the workspace. */
 static WpeOpenRunRead openrun_take_root(WpeOpenRun *o, WpeLine *l, const char *root)
 {
- const char *word = wpe_line_word(l);
+ const char *word = wpe_line_word(l), *as = wpe_line_word(l);
 
  wpe_line_look(l, &o->folder);
- if (!wpe_line_whole(l) || !o->folder.known || word[0] != '/') return WPE_OPENRUN_UNREADABLE;
+ if (!wpe_line_whole(l) || !o->folder.known || word[0] != '/' || !wpe_line_path_below(as, as)) return WPE_OPENRUN_UNREADABLE;
  if (strcmp(word, root) != 0) return WPE_OPENRUN_OTHER_FOLDER;
  o->root = strdup(word);
- return o->root ? WPE_OPENRUN_READ : WPE_OPENRUN_UNREADABLE;
+ o->as = strdup(as);
+ return o->root && o->as ? WPE_OPENRUN_READ : WPE_OPENRUN_UNREADABLE;
 }
 
 /** Where the reading of the text is. */
@@ -225,7 +227,7 @@ static WpeOpenRunRead openrun_read_head_line(WpeOpenRun *o, const char *line, co
  WpeOpenRunRead got = WPE_OPENRUN_UNREADABLE;
  const char *letter = "";
 
- if (wpe_line_begin(&l, root, line) == 0) letter = wpe_line_word(&l);
+ if (wpe_line_begin(&l, root, NULL, line) == 0) letter = wpe_line_word(&l);
  if (!o->root) {
   if (strcmp(letter, "r") == 0) got = openrun_take_root(o, &l, root);
  } else if (strcmp(letter, "g") == 0) {
@@ -258,7 +260,7 @@ static int openrun_read_record(const WpeOpenRun *o, WpeCkRecord *r, OpenRunAt *a
 
  for (; at->record > 0; at->record--) {
   line = openrun_next(at);
-  if (!line || wpe_ckrec_take_line(r, o->root, line) != 0) return -1;
+  if (!line || wpe_ckrec_take_line(r, o->root, o->as, line) != 0) return -1;
  }
  line = openrun_next(at);
  return line && strcmp(line, OPENRUN_HEAD_ENDS) == 0 ? 0 : -1;
@@ -337,6 +339,7 @@ void wpe_openrun_free(WpeOpenRun *o)
  for (i = 0; i < o->n; i++) free(o->file[i].path);
  free(o->file);
  free(o->root);
+ free(o->as);
  free(o->ref);
  free(o->alternate);
  free(o->engine_start);

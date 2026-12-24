@@ -36,7 +36,9 @@ typedef struct {
 
 /** An open run. */
 typedef struct {
- char           *root;          /* the workspace */
+ char           *root;          /* the workspace, its real name */
+ char           *as;            /* the name it was opened by: the same, or a link's.  The reader's caller asks
+                                   whether it still leads to @root before it believes a name below it */
  WpeSeen         folder;        /* its look at the checkpoint: is it still that folder? */
  char           *ref;           /* the checkpoint's commit; NULL for a checkpoint of copies */
  char           *alternate;     /* the repository's objects, with @ref */
@@ -73,7 +75,7 @@ char *wpe_openrun_line_engine(long pid, const char *start);
 /**
  * wpe_openrun_read - Read the file back.
  * @o: receives the run; free it with wpe_openrun_free, whatever this returns.
- * @text: the file; @root: the workspace the reader is in; @r: a new record begun for it, which receives what the
+ * @text: the file; @root: the workspace the reader is in, its real name; @r: a new record begun for it, which receives what the
  * checkpoint knew.
  */
 WpeOpenRunRead wpe_openrun_read(WpeOpenRun *o, const char *text, const char *root, WpeCkRecord *r);

@@ -12,6 +12,7 @@
 #include "../we_ai_openrun.h"
 
 #define ROOT  "/ws"
+#define LINK  "/home/me/ws"            /* the name the workspace was opened by */
 #define SHA_A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #define SHA_B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #define REF   "0123456789abcdef0123456789abcdef01234567"
@@ -56,6 +57,7 @@ static char *begun(int git)
  char *text;
  memset(&o, 0, sizeof o);
  o.root = (char *)ROOT;
+ o.as = (char *)LINK;
  o.folder = look(5, 10, 99);
  if (git) {
   o.ref = (char *)REF;
@@ -99,7 +101,7 @@ static void row_written_and_read(void)
  line[4] = wpe_openrun_line(WPE_OPENRUN_WROTE, ROOT "/again.c", SHA_B);
  line[5] = wpe_openrun_line(WPE_OPENRUN_KEPT, ROOT "/again.c", SHA_B);
  line[6] = wpe_openrun_line_engine(4711, "l:99");
- line[7] = strdup("e 1 0 0 0 0 0 0 -1 0 0 0 0 \\e - - /ws/later.c\n");
+ line[7] = strdup("e 1 0 0 0 0 0 0 -1 0 0 0 0 \\e - - " LINK "/later.c\n");
  behind(all, text, (const char *const *)line, 8);
  chk("read: a whole file", wpe_openrun_read(&o, all, ROOT, r) == WPE_OPENRUN_READ);
  chk("read: the commit", o.ref && strcmp(o.ref, REF) == 0 && strcmp(o.alternate, "/ws/.git/objects") == 0);

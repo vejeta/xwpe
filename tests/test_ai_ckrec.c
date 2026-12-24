@@ -2940,7 +2940,7 @@ static int take_lines(WpeCkRecord *r, const char *root, const char *text)
   next = strchr(line, '\n');
   if (!next) { refused++; break; }
   *next++ = '\0';
-  if (wpe_ckrec_take_line(r, root, line) != 0) { say_fail("lines", "refused: %s", line); refused++; }
+  if (wpe_ckrec_take_line(r, root, NULL, line) != 0) { say_fail("lines", "refused: %s", line); refused++; }
  }
  free(own);
  return refused;
@@ -3106,18 +3106,24 @@ static void row_lines_foreign_text(void)
  size_t i, head;
  for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
   rows++;
-  if (wpe_ckrec_take_line(r, "/ws", bad[i]) == 0) say_fail("foreign lines", "taken: %s", bad[i]);
+  if (wpe_ckrec_take_line(r, "/ws", "/home/me/link",bad[i]) == 0) say_fail("foreign lines", "taken: %s", bad[i]);
  }
  head = (size_t)snprintf(longpath, sizeof longpath, "%s", ENTRY_HEAD ENTRY_LOOK " - /ws/");
  memset(longpath + head, 'a', sizeof longpath - head - 1);
  longpath[sizeof longpath - 1] = '\0';
  rows++;
- if (wpe_ckrec_take_line(r, "/ws", longpath) == 0) say_fail("foreign lines", "a name longer than the system's was taken");
+ if (wpe_ckrec_take_line(r, "/ws", "/home/me/link",longpath) == 0) say_fail("foreign lines", "a name longer than the system's was taken");
  after = wpe_ckrec_then_lines(r);
  rows++;
  if (!before || !after || strcmp(before, after) != 0) say_fail("foreign lines", "a refused line left something:\n%s", after);
  rows++;
- if (wpe_ckrec_take_line(r, "/ws", ENTRY_HEAD ENTRY_LOOK " - /ws/a..b/c...c") != 0) say_fail("foreign lines", "dots inside a name were refused");
+ if (wpe_ckrec_take_line(r, "/ws", "/home/me/link",ENTRY_HEAD ENTRY_LOOK " - /ws/a..b/c...c") != 0) say_fail("foreign lines", "dots inside a name were refused");
+ rows++;
+ if (wpe_ckrec_take_line(r, "/ws", "/home/me/link", ENTRY_HEAD ENTRY_LOOK " - /home/me/link/a.c") != 0)
+  say_fail("foreign lines", "a name by the workspace's other name was refused");
+ rows++;
+ if (wpe_ckrec_take_line(r, "/ws", NULL, ENTRY_HEAD ENTRY_LOOK " - /home/me/link/a.c") == 0)
+  say_fail("foreign lines", "a name by another name nobody gave was taken");
  free(before);
  free(after);
  wpe_ckrec_free(r);

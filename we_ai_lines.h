@@ -34,15 +34,17 @@ typedef struct {
  char       *word[WPE_LINE_WORDS];
  int         n, at;
  int         bad;                    /* something was not what it should be */
- const char *root;                   /* the workspace: every name is it or below it */
+ const char *root;                   /* the workspace: every name is it or below it ... */
+ const char *as;                     /* ... or below this other name of it (it was opened through a link), or NULL */
 } WpeLine;
 
 /**
  * wpe_line_begin - Cut a line (without its line break) into its words.
  * @l: receives them; end it with wpe_line_end, whatever this returns.
+ * @root/@as: the workspace, and the other name it was opened by, or NULL.
  * Return: 0, or -1 when a word is empty or wrongly escaped, there are too many, or memory ran out.
  */
-int wpe_line_begin(WpeLine *l, const char *root, const char *line);
+int wpe_line_begin(WpeLine *l, const char *root, const char *as, const char *line);
 /** The next word; "" with @bad set when the line has no more. */
 const char *wpe_line_word(WpeLine *l);
 /** The next word as a whole decimal number between @least and @most; 0 with @bad set when it is none. */
