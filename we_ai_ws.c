@@ -7596,19 +7596,22 @@ static int ws_say_text_block(FENSTER *f, const char *text, int max)
    have them too, so g is not offered while such a file waits for a commit of his: he reads it first.  The files
    are noted when a review marks them ("git runs", "git reads") and forgotten when the review took them back or
    his commit has them. */
-static char **ws_hook_touched;
-static int ws_hook_ntouched, ws_hook_ctouched;
-/* What stands for the file when git could not say which files it runs. */
+static WpeContainList ws_hook_touched;
+static int ws_hook_touched_lost;             /* one could not be noted: memory was refused */
+/* What stands for the file when git could not say which files it runs, or there was no memory to keep its name. */
 #define WS_HOOK_TOUCHED_UNKNOWN "a file that git could not be asked about"
 
 /** ws_hook_touched_note - A run of the assistant changed @path, which git or a hook runs or reads. */
 static void ws_hook_touched_note(const char *path)
 {
- char *kept;
+ if (wpe_contain_list_add(&ws_hook_touched, path) != 0) ws_hook_touched_lost = 1;
+}
 
- if (ws_list_has(ws_hook_touched, ws_hook_ntouched, path)) return;
- kept = ws_strdup(path);
- if (kept) ws_list_push(&ws_hook_touched, &ws_hook_ntouched, &ws_hook_ctouched, kept);
+/** ws_hook_touched_name - The first such file as the box names it, or NULL when none waits. */
+static const char *ws_hook_touched_name(void)
+{
+ if (ws_hook_touched.n > 0) return ws_path_under_root(ws_hook_touched.v[0], ck_dir);
+ return ws_hook_touched_lost ? WS_HOOK_TOUCHED_UNKNOWN : NULL;
 }
 
 /** ws_hook_touched_marks - Note the rows of a review that git or a hook runs. */
@@ -7625,28 +7628,28 @@ static void ws_hook_touched_marks(const ws_change *c, const char *const *marks, 
 /** ws_hook_touched_forget_rows - His r took every row of this review back: those files are his again. */
 static void ws_hook_touched_forget_rows(const ws_change *c, int n)
 {
- int i, k;
+ size_t k, kept;
+ int i;
 
- for (i = 0; i < n; i++)
-  for (k = 0; k < ws_hook_ntouched; k++)
-   if (strcmp(ws_hook_touched[k], c[i].path) == 0) {
-    free(ws_hook_touched[k]);
-    ws_hook_touched[k--] = ws_hook_touched[--ws_hook_ntouched];
-   }
+ for (i = 0; i < n; i++) {
+  for (k = kept = 0; k < ws_hook_touched.n; k++)
+   if (strcmp(ws_hook_touched.v[k], c[i].path) == 0) free(ws_hook_touched.v[k]);
+   else ws_hook_touched.v[kept++] = ws_hook_touched.v[k];
+  ws_hook_touched.n = kept;
+ }
 }
 
 /** ws_hook_touched_forget - His commit has the changes: no file waits any more. */
 static void ws_hook_touched_forget(void)
 {
- wpe_ai_free_list(ws_hook_touched, ws_hook_ntouched);
- ws_hook_touched = NULL;
- ws_hook_ntouched = ws_hook_ctouched = 0;
+ wpe_contain_list_free(&ws_hook_touched);
+ ws_hook_touched_lost = 0;
 }
 
 /* The hooks a commit runs, by git's names. */
 static const char *const ws_commit_hooks[] = { "pre-commit", "prepare-commit-msg", "commit-msg", NULL };
 /* The hook files of a commit here, "a, b", as git named their folder for the review that is up; "" when it did not. */
-static char ws_hook_files[WPE_PATH_SIZE];
+static char *ws_hook_files;
 
 /** ws_hook_files_take - Keep the names of the hook files a commit runs, for the box that offers to run them again. */
 static void ws_hook_files_take(const WpeGitFacts *facts)
@@ -7656,12 +7659,13 @@ static void ws_hook_files_take(const WpeGitFacts *facts)
  size_t i;
  int k, said = 0;
 
- wpe_fmt_begin_shown(&t, ws_hook_files, sizeof ws_hook_files);
+ wpe_fmt_begin_heap(&t);
  for (i = 0; i < facts->n; i++)
   for (k = 0; facts->v[i].folder && facts->v[i].runs && ws_commit_hooks[k]; k++)
    if (wpe_path_join(path, sizeof path, facts->v[i].lex, ws_commit_hooks[k]) == 0 && access(path, X_OK) == 0)
     wpe_fmt_add(&t, "%s%s", said++ ? ", " : "", ws_path_under_root(path, ck_dir));
- if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED) ws_hook_files[0] = '\0';
+ free(ws_hook_files);
+ ws_hook_files = wpe_fmt_end_heap(&t, NULL);
 }
 
 /** The note the box ends with: what they ran without, and the key that gives it to them once. */
@@ -7686,14 +7690,17 @@ static void ws_hook_files_take(const WpeGitFacts *facts)
  */
 static char *ws_hook_report_note(int own, int *offer)
 {
+ const char *touched = ws_hook_touched_name();
+
  *offer = 0;
  if (own) return strdup(WS_HOOK_REPORT_NOTE_OWN);
- if (ws_hook_ntouched > 0) {
-  wpe_ai_trace("changeset hooks no g: %s", ws_hook_touched[0]);
-  return wpe_fmt_dup(WS_HOOK_REPORT_NOTE_TOUCHED_FMT, ws_path_under_root(ws_hook_touched[0], ck_dir));
+ if (touched) {
+  wpe_ai_trace("changeset hooks no g: %s", touched);
+  return wpe_fmt_dup(WS_HOOK_REPORT_NOTE_TOUCHED_FMT, touched);
  }
  *offer = 1;
- return wpe_fmt_dup(WS_HOOK_REPORT_NOTE_FMT, ws_hook_files[0] ? " (" : "", ws_hook_files, ws_hook_files[0] ? ")" : "");
+ if (!ws_hook_files || !ws_hook_files[0]) return wpe_fmt_dup(WS_HOOK_REPORT_NOTE_FMT, "", "", "");
+ return wpe_fmt_dup(WS_HOOK_REPORT_NOTE_FMT, " (", ws_hook_files, ")");
 }
 
 /**

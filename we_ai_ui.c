@@ -18986,14 +18986,14 @@ static int ai_opt_engine_apply(int chosen, int new_be, const struct ai_opt_opene
 }
 #endif
 
-#define AI_AGENT_FOLLOWS_COMMAND_FMT "AI: Alt-A g runs your command now (%s); Options > AI, Agent has Built-in"
-#define AI_AGENT_COMMAND_SHOWN_MAX 40
+#define AI_AGENT_FOLLOWS_COMMAND_FMT "AI: Alt-A g runs your command now (%.*s); Options > AI, Agent has Built-in"
 
 /** ai_opt_engine_say - Name on the bar what Alt-A g runs now: Claude Code, or his own command when he has set one. */
 static void ai_opt_engine_say(void)
 {
- char line[WPE_PATH_SIZE];
- const char *own = NULL;
+ const char *own = NULL, *at;
+ char *line;
+ size_t n;
 
 #ifdef WPE_AI_AGENT_HOST
  own = wpe_host_command();
@@ -19003,12 +19003,12 @@ static void ai_opt_engine_say(void)
   return;
  }
  own += strspn(own, " ");
- WPE_FMT_SHOWN(line, "%.*s", (int)strcspn(own, " "), own);
- if (strlen(line) > AI_AGENT_COMMAND_SHOWN_MAX && strrchr(line, '/'))
-  memmove(line, strrchr(line, '/') + 1, strlen(strrchr(line, '/')));
- own = wpe_fmt_dup(AI_AGENT_FOLLOWS_COMMAND_FMT, line);
- e_status_say_when_free(own ? own : AI_AGENT_FOLLOWS_SAY);
- free((char *)own);
+ n = strcspn(own, " ");
+ for (at = own + n; at > own && at[-1] != '/'; at--)
+  ;                                          /* the program's own name, without its folder */
+ line = wpe_fmt_dup(AI_AGENT_FOLLOWS_COMMAND_FMT, (int)(own + n - at), at);
+ e_status_say_when_free(line ? line : AI_AGENT_FOLLOWS_SAY);
+ free(line);
 }
 
 int e_ai_options(FENSTER *f)
