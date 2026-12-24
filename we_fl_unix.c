@@ -359,7 +359,7 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
   /* setup the drawing in the dir tree window */
   b->dw->df = WpeGraphicalDirTree(b->cd, b->dd, cn);
 
-  i = f->ed->flopt & FM_SHOW_HIDDEN_FILES ? 1 : 0;
+  i = wpe_fm_flopt(f) & FM_SHOW_HIDDEN_FILES ? 1 : 0;
   if(sw == 3)
     i |= 2;
 
@@ -367,7 +367,7 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
   if((sfile = wpe_path_join_dup(f->dirct, b->rdfile)) == NULL)
     e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
   /* setup the drawing in the file list window */
-  WpeFileListFill(&b->df, b->fw, sfile, i, f->ed->flopt >> 9, cn);
+  WpeFileListFill(&b->df, b->fw, sfile, i, wpe_fm_flopt(f) >> 9, cn);
 
   FREE(sfile);
 
@@ -901,20 +901,34 @@ static void fm_change_folder(ECNT *cn, FENSTER *f, const char *dir)
   fm_stand_at_home(cn);
 }
 
+/* The options the Save As window works with: hidden files and folders shown, an existing file overwritten
+   without a question, no wastebasket.  They belong to that window; the editor's own stay as the user set them. */
+#define FM_SAVE_MODE_OPTIONS (FM_SHOW_HIDDEN_FILES | FM_SHOW_HIDDEN_DIRS | FM_MOVE_OVERWRITE | FM_REKURSIVE_ACTIONS)
+
+/**
+ * wpe_fm_flopt - The file options a File Manager window works with.
+ * @f: the File Manager's window.
+ * Return: the save mode's options for the Save As window, else the editor's.
+ *
+ * What the user gets: Save As overwrites and shows hidden files as it always did, and no other window,
+ * question or quit sees those options: Remove still goes to the wastebasket and a copy still asks.
+ */
+int wpe_fm_flopt(const FENSTER *f)
+{
+  return((f->dtmd == DTMD_FILEMANAGER && f->save == 1) ? FM_SAVE_MODE_OPTIONS : f->ed->flopt);
+}
+
 /**
  * WpeFileManagerReturnHome - Put the editor back in the directory it was in.
- * @cn: the desktop; @svmode: the file-list options to restore, or -1;
- * @svdir: the saved directory (freed and cleared), or NULL.
+ * @cn: the desktop; @svdir: the saved directory (freed and cleared), or NULL.
  *
  * The file manager walks the directory tree with chdir; once it closes, the
  * user's relative paths must mean what they meant before it opened.
  */
-static void WpeFileManagerReturnHome(ECNT *cn, int svmode, char **svdir)
+static void WpeFileManagerReturnHome(ECNT *cn, char **svdir)
 {
   char *dirtmp;
 
-  if(svmode >= 0)
-    cn->flopt = svmode;
   if(*svdir == NULL)
     return;
   fm_change_folder(cn, NULL, *svdir);
@@ -927,21 +941,20 @@ static void WpeFileManagerReturnHome(ECNT *cn, int svmode, char **svdir)
 
 /**
  * WpeSaveAsTranscript - Write the AI pane's transcript under @filen and close.
- * @f: the file manager; @fe: the pane; @svmode, @svdir: what to restore.
+ * @f: the file manager; @fe: the pane; @svdir: what to restore.
  *
  * The transcript is written while the dialog's directory is still the
  * current one, so a relative name lands where the user was looking; the
  * dialog then closes and the status row says how the save went.
  */
-static int WpeSaveAsTranscript(FENSTER *f, FENSTER *fe, char *filen,
-                               int svmode, char **svdir)
+static int WpeSaveAsTranscript(FENSTER *f, FENSTER *fe, char *filen, char **svdir)
 {
   ECNT *cn = f->ed;
 
 #ifdef WPE_AI
   wpe_ai_pane_write_transcript(fe, filen);
 #endif
-  WpeFileManagerReturnHome(cn, svmode, svdir);
+  WpeFileManagerReturnHome(cn, svdir);
   (void)e_window_close(f);
 #ifdef WPE_AI
   wpe_ai_pane_report_save(fe);
@@ -1296,17 +1309,17 @@ static FILE *fm_open_block_source(const char *name, WpeReadOutcome *o)
 /**
  * fm_left_behind - The File Manager's window is no longer the one in front.
  * @cn: the editor's windows; @f: the manager's window, which may be gone;
- * @sw: the manager's mode, kept at entry; @svmode: the options saved at entry
- * or -1; @svdir: the folder saved at entry or NULL, freed here.
+ * @sw: the manager's mode, kept at entry; @svdir: the folder saved at entry
+ * or NULL, freed here.
  *
  * Work that needs no text window (a notice, what follows a build) can end the
  * window the manager holds or put another in front while it waits for a key.
  * The manager then leaves as it does when the user switches windows: the
- * folder and options it saved come back, and the add manager closes.  Nothing
- * of the window is read.
+ * folder it saved comes back, and the add manager closes.  Nothing of the
+ * window is read.
  * Return: 0, the manager's answer for a window left.
  */
-static int fm_left_behind(ECNT *cn, FENSTER *f, int sw, int svmode, char *svdir)
+static int fm_left_behind(ECNT *cn, FENSTER *f, int sw, char *svdir)
 {
   char *dirtmp;
 
@@ -1320,8 +1333,6 @@ static int fm_left_behind(ECNT *cn, FENSTER *f, int sw, int svmode, char *svdir)
   }
   if(sw == FM_MODE_ADD)
     (void)e_window_close(f);
-  if(svmode >= 0)
-    cn->flopt = svmode;
   return(0);
 }
 
@@ -1336,7 +1347,7 @@ int WpeHandleFileManager(ECNT * cn)
   SCHIRM         *se = NULL;
   int             c = AltC, i, j;
   char           *subdir;          /* the directory tree's selected subdirectory */
-  int             winnum = 0, nco, svmode = -1, fmode, len;
+  int             winnum = 0, nco, fmode, len;
   POINT           mark_end;
   int             g[4], cold = AltN;
   char            filen[WPE_NAME_SIZE], *ftmp, *dtp = NULL, *ftp = NULL, *svdir = NULL;
@@ -1353,13 +1364,6 @@ int WpeHandleFileManager(ECNT * cn)
     return(0);
   sw = b->sw;
 
-  if(f->save == 1)
-  {
-    svmode = f->ed->flopt;
-    f->ed->flopt = FM_SHOW_HIDDEN_FILES | FM_SHOW_HIDDEN_DIRS |
-      FM_MOVE_OVERWRITE | FM_REKURSIVE_ACTIONS;
-  }
-
   /* if it is project management or saving mode 
      save the current directory to return to it */
   if(f->save == 1 || b->sw == 5)
@@ -1371,7 +1375,7 @@ int WpeHandleFileManager(ECNT * cn)
 
   nco = b->cd->anz - 1;
   /* when searching among files, search hidden ones as well */
-  fmode = f->ed->flopt & FM_SHOW_HIDDEN_FILES ? 1 : 0;
+  fmode = wpe_fm_flopt(f) & FM_SHOW_HIDDEN_FILES ? 1 : 0;
   /* in execution mode show hidden dirs as well */
   if(b->sw == 3)
     fmode |= 2;
@@ -1409,7 +1413,7 @@ int WpeHandleFileManager(ECNT * cn)
         c = e_schr_lst_wsv(b->rdfile, f->a.x + b->xfa, f->a.y + 3, b->xfd + 1, WPE_PATH_FIELD_MAX,
                                f->fb->fr.fb, f->fb->fz.fb, &f->ed->fdf, f, &b->name_mem);
         if(c == WPE_TOP_CHANGED)
-          return(fm_left_behind(cn, f, sw, svmode, svdir));
+          return(fm_left_behind(cn, f, sw, svdir));
 
         /* determine the entered filename, going backward */
         for(i = strlen(b->rdfile); i >= 0 && b->rdfile[i] != DIRC; i--)
@@ -1466,7 +1470,7 @@ int WpeHandleFileManager(ECNT * cn)
           freedf(b->df);
           freedf(b->fw->df);
           /* find files according to the new pattern and set up the drawing */
-          WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, f->ed->flopt >> 9, cn);
+          WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, wpe_fm_flopt(f) >> 9, cn);
           b->fw->ia = b->fw->nf = 0;
           b->fw->ja = b->fw->srcha;
           /* jump to file list window */
@@ -1516,7 +1520,7 @@ int WpeHandleFileManager(ECNT * cn)
         if(c == WPE_TOP_CHANGED)
         {
           WpeFree(dirtmp);
-          return(fm_left_behind(cn, f, sw, svmode, svdir));
+          return(fm_left_behind(cn, f, sw, svdir));
         }
         FREE(f->dirct);
         f->dirct = WpeStrdup(dirtmp);
@@ -1546,7 +1550,7 @@ int WpeHandleFileManager(ECNT * cn)
         cold = c;
         c = e_file_window(1, b->dw, f->fb->ft.fb, f->fb->fz.fb);
         if(c == WPE_TOP_CHANGED)
-          return(fm_left_behind(cn, f, sw, svmode, svdir));
+          return(fm_left_behind(cn, f, sw, svdir));
 #if  MOUSE
         if(c == MBKEY)         /* handle mouse actions in the window */
           c = WpeMngMouseInFileManager(f);
@@ -1593,7 +1597,7 @@ int WpeHandleFileManager(ECNT * cn)
         cold = c;
         c = e_file_window(1, b->fw, f->fb->ft.fb, f->fb->fz.fb);
         if(c == WPE_TOP_CHANGED)
-          return(fm_left_behind(cn, f, sw, svmode, svdir));
+          return(fm_left_behind(cn, f, sw, svdir));
 #if  MOUSE
         if(c == MBKEY)
           c = WpeMngMouseInFileManager(f);
@@ -1694,7 +1698,7 @@ int WpeHandleFileManager(ECNT * cn)
         b->dw->ia = b->dw->ja = 0;
 
         /* finds all files matching the pattern and sets up the drawing */
-        WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, f->ed->flopt >> 9, cn);
+        WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, wpe_fm_flopt(f) >> 9, cn);
         b->fw->nf = b->fw->ia = 0;
         b->fw->ja = 12;
 
@@ -1732,7 +1736,7 @@ int WpeHandleFileManager(ECNT * cn)
           if(c == WPE_TOP_CHANGED)
           {
             FREE(ftmp);
-            return(fm_left_behind(cn, f, sw, svmode, svdir));
+            return(fm_left_behind(cn, f, sw, svdir));
           }
           if(c == WPE_CR)
           {
@@ -1748,7 +1752,7 @@ int WpeHandleFileManager(ECNT * cn)
             freedf(b->fw->df);
 
             /* generate the new file list and set up the drawing of it */
-            WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, f->ed->flopt >> 9, cn);
+            WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, wpe_fm_flopt(f) >> 9, cn);
             b->fw->ia = b->fw->nf = 0;
             b->fw->ja = b->fw->srcha;
           }
@@ -1781,7 +1785,7 @@ int WpeHandleFileManager(ECNT * cn)
           if(c == WPE_TOP_CHANGED)
           {
             FREE(ftmp);
-            return(fm_left_behind(cn, f, sw, svmode, svdir));
+            return(fm_left_behind(cn, f, sw, svdir));
           }
           if(c == WPE_CR)
           {
@@ -1833,7 +1837,7 @@ int WpeHandleFileManager(ECNT * cn)
             freedf(b->fw->df);
 
             /* find files according to the pattern and set up the drawing */
-            WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, f->ed->flopt >> 9, cn);
+            WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, wpe_fm_flopt(f) >> 9, cn);
             b->fw->ia = b->fw->nf = 0;
             b->fw->ja = b->fw->srcha;
           }
@@ -1939,7 +1943,7 @@ int WpeHandleFileManager(ECNT * cn)
           if(b->sw == 0 || !fe)
           {
             /* close on open request */
-            if(f->ed->flopt & FM_CLOSE_WINDOW)
+            if(wpe_fm_flopt(f) & FM_CLOSE_WINDOW)
             {
               (void)e_window_close(f);
             }
@@ -1986,9 +1990,6 @@ int WpeHandleFileManager(ECNT * cn)
           dirtmp = WpeGetCurrentDir(cn);
           FREE(cn->dirct);
           cn->dirct = dirtmp;
-
-          if (svmode >= 0)
-            cn->flopt = svmode;
 
           if (svdir != NULL)
           {
@@ -2040,7 +2041,7 @@ int WpeHandleFileManager(ECNT * cn)
           }
         }
         if(WpeSaveAsIsTranscript(b, fe))
-          return(WpeSaveAsTranscript(f, fe, filen, svmode, &svdir));
+          return(WpeSaveAsTranscript(f, fe, filen, &svdir));
         if(b->sw == 4) /* save as mode */
         {
           /* the window's own name, kept until the file is written */
@@ -2066,9 +2067,6 @@ int WpeHandleFileManager(ECNT * cn)
           }
           e_rep_win_tree(f->ed);
         }
-        if(svmode >= 0)
-          f->ed->flopt = svmode;
-
         if(svdir != NULL)
         {
           /* go back to the saved directory */
@@ -2146,7 +2144,7 @@ int WpeHandleFileManager(ECNT * cn)
             freedf(b->fw->df);
 
             /* create new file list and set up the drawing */
-            WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, f->ed->flopt >> 9, cn);
+            WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, wpe_fm_flopt(f) >> 9, cn);
           }
           else if(cold == AltT && (subdir = e_fm_tree_subdir(b)) != NULL) /* coming from dir tree */
           {
@@ -2201,12 +2199,6 @@ int WpeHandleFileManager(ECNT * cn)
         /* not project management */
         if(b->sw != 5)
         {
-          if(svmode >= 0)
-          {
-            /* restore options */
-            f->ed->flopt = svmode;
-          }
-
           if(svdir != NULL)
           {
             /* go back to the saved directory */
@@ -2235,10 +2227,6 @@ int WpeHandleFileManager(ECNT * cn)
 
             return(0);
           }
-          /* file manager is still active */
-          if(svmode >= 0)
-            f->ed->flopt = FM_SHOW_HIDDEN_FILES | FM_SHOW_HIDDEN_DIRS |
-              FM_MOVE_OVERWRITE | FM_REKURSIVE_ACTIONS;
         }
         else if(c == WPE_ESC || e_is_list_close_key(f, c))
         {
@@ -2260,10 +2248,6 @@ int WpeHandleFileManager(ECNT * cn)
           /* close file manager */
           (void)e_window_close(f);
 
-          /* restore options */
-          if(svmode >= 0)
-            cn->flopt = svmode;
-
           return(WPE_ESC);
         }
         /* A window/menu switch key (Alt-W, Alt-0..9, function key) was
@@ -2271,7 +2255,7 @@ int WpeHandleFileManager(ECNT * cn)
            like the non-project modes do above. Without this the add-to-
            project manager ignores such keys and spins. */
         else if(!e_tst_dfkt(f, c) || (WpeIsProg() && !e_prog_switch(f, c)))
-          return(fm_left_behind(cn, f, sw, svmode, svdir));
+          return(fm_left_behind(cn, f, sw, svdir));
         c = cold;
         break;
     }
@@ -2292,10 +2276,6 @@ int WpeHandleFileManager(ECNT * cn)
     FREE(svdir);
     svdir = NULL;
   }
-
-  /* restore options */
-  if(svmode >= 0)
-    cn->flopt = svmode;
 
   /* if in save mode or project management */
   if(f->save == 1 || b->sw == 5)
@@ -2790,7 +2770,7 @@ struct dirfile *WpeFolderTreeRead(FENSTER *f, FLBFFR *b, char *path)
  struct dirfile *dd;
  int             hidden = 0;
 
- if (f->ed->flopt & FM_SHOW_HIDDEN_DIRS)
+ if (wpe_fm_flopt(f) & FM_SHOW_HIDDEN_DIRS)
   hidden = 1;
  e_work_begin(&work, FM_TREE_WHAT, WPE_WORK_DROPS_KEYS);
  dd = e_find_dir(path, hidden);
@@ -3287,12 +3267,12 @@ int WpeRemove(char *file, FENSTER * f)
     return 1;
   }
 
-  into_wb = (f->ed->flopt & FM_REMOVE_INTO_WB) && !wpe_fileop_in_wastebasket(file);
+  into_wb = (wpe_fm_flopt(f) & FM_REMOVE_INTO_WB) && !wpe_fileop_in_wastebasket(file);
   WpeMouseChangeShape(WpeWorkingShape);
   if(S_ISDIR(lbuf.st_mode))
-    ret = fm_remove_dir(file, f, f->ed->flopt);
+    ret = fm_remove_dir(file, f, wpe_fm_flopt(f));
   else
-    ret = fm_run(f, WPE_FILEOP_REMOVE, file, NULL, f->ed->flopt);
+    ret = fm_run(f, WPE_FILEOP_REMOVE, file, NULL, wpe_fm_flopt(f));
   WpeMouseRestoreShape();
   /* 0 is also the answer No, which leaves the file: only what is gone is said to be. */
   if(ret == 0 && lstat(file, &lbuf) != 0 && errno == ENOENT)
@@ -3569,9 +3549,9 @@ static int fm_transfer(char *file, char *newname, FENSTER *f, int sw)
   if(sw == FM_TRANSFER_MOVE && lstat(file, &lbuf) == 0 && S_ISLNK(lbuf.st_mode))
     moved_link = 1;
   if((stat(file, &buf) == 0) && S_ISDIR(buf.st_mode) && !moved_link)
-    ret = fm_run_tree(f, fm_kind_of_transfer(sw), file, newname, f->ed->flopt);
+    ret = fm_run_tree(f, fm_kind_of_transfer(sw), file, newname, wpe_fm_flopt(f));
   else
-    ret = fm_run(f, fm_kind_of_transfer(sw), file, newname, f->ed->flopt);
+    ret = fm_run(f, fm_kind_of_transfer(sw), file, newname, wpe_fm_flopt(f));
   WpeMouseRestoreShape();
   return(ret);
 }

@@ -1141,6 +1141,7 @@ int e_opt_bs_mouse(void);
 void e_opt_eck_mouse(W_OPTSTR *o);
 void e_opt_button_costs(W_OPTSTR *o, int sw);
 void e_opt_view_reset(W_OPTSTR *o);
+int wpe_fm_flopt(const FENSTER *f);
 PIC *e_opt_drag_snapshot(W_OPTSTR *o);
 void e_opt_box_follow(W_OPTSTR *o);
 int e_opt_mouse(W_OPTSTR *o, int c);

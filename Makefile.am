@@ -3219,6 +3219,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_dialog_prefix_key.py \
   tests/test_fm_options_kept.py \
   tests/test_esc_key.py \
+  tests/test_fm_options_kept.py \
   tests/test_maxcol_paste.py \
   tests/test_mouse_tracking.py \
   tests/test_project_windows.py \
