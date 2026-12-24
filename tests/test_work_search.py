@@ -164,6 +164,47 @@ def test_a_file_manager_list_read_again_with_no_name_is_left_with_one_key(tmp_pa
         assert s.alive()
 
 
+def _attributes_of_the_file(s):
+    """Alt-F, Alt-A and Enter: the list's file keeps its bits and the folder is read again."""
+    s.key("\033f")
+    s.key("\033a")
+    s.key(ENTER, delay=0.4)
+
+
+def test_the_files_label_follows_each_read_of_the_list_after_attributes(tmp_path):
+    """The label of the list is drawn after every read, not only when the whole
+    File Manager is: a list read again and stopped says "Files (stopped):" at
+    once, and the next whole read says "Files:" again with nothing left of the
+    stopped words."""
+    wd = str(tmp_path)
+    fifo, trace, env = _held(tmp_path, "Folder")
+    _tree(wd)
+    with WpeSession(wd, "int main;\n", filename="t.c", env_extra=env) as s:
+        s.key(F3)
+        for look in range(1, FOLDER_FIRST_LOOKS + 1):
+            assert wait_trace(s, trace, "hold work Folder", count=look), gui_owner.trace_text(trace)
+            release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "work end Folder stopped=0"), gui_owner.trace_text(trace)
+        wait_until(s, lambda: "a.c" in _screen(s), BOX_GONE_S, what="the list read whole")
+        _attributes_of_the_file(s)
+        assert wait_trace(s, trace, "hold work Folder", count=FOLDER_FIRST_LOOKS + 1), gui_owner.trace_text(trace)
+        s.key(ESC)
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "hold work Folder", count=FOLDER_FIRST_LOOKS + 2), gui_owner.trace_text(trace)
+        s.key("")                                      # the Esc ages past the decoder's deadline
+        release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "work end Folder stopped=1"), gui_owner.trace_text(trace)
+        assert wait_until(s, lambda: "Files (stopped):" in _screen(s), BOX_GONE_S,
+                          what="the label of the list stopped by the read after Attributes"), _screen(s)
+        _attributes_of_the_file(s)
+        for look in range(2 * FOLDER_FIRST_LOOKS + 1, 3 * FOLDER_FIRST_LOOKS + 1):
+            assert wait_trace(s, trace, "hold work Folder", count=look), gui_owner.trace_text(trace)
+            release_fifo_hold(fifo)
+        assert wait_trace(s, trace, "work end Folder stopped=0", count=2), gui_owner.trace_text(trace)
+        assert wait_until(s, lambda: "Files:" in _screen(s) and "stopped" not in _screen(s), BOX_GONE_S,
+                          what="the plain label after a whole read"), _screen(s)
+
+
 def test_a_file_manager_list_not_stopped_has_its_plain_label(tmp_path):
     wd = str(tmp_path)
     _tree(wd)

@@ -420,6 +420,42 @@ static void e_fm_key_hint(FENSTER *f, int x, int y, char *text)
   e_pr_str(x, y, text, col, -1, -1, col, col);
 }
 
+#define FM_LABEL_ROW 5          /* the row, below the top of the window, of "Files:" and "DirTree:" */
+
+/**
+ * fm_label_draw - Put the label of one list at its place, after the old one is blanked.
+ * @f: the File Manager; @x: the column the label starts at; @plain, @stopped: its two words; @is_stopped: which
+ * the list's last read earned; @hot: the letter of the label that is its key.
+ *
+ * What the user gets: the label says "(stopped)" while the list is not whole and "Files:" again after a whole
+ * read; the stopped words are the longer, so they are blanked first and no end of them stays.
+ */
+static void fm_label_draw(FENSTER *f, int x, const char *plain, const char *stopped, int is_stopped, int hot)
+{
+  const char *label = plain;
+  size_t i, room = strlen(stopped);
+
+  if(is_stopped)
+    label = stopped;
+  for(i = 0; i < room; i++)
+    e_pr_char(x + (int)i, f->a.y + FM_LABEL_ROW, ' ', f->fb->nt.fb);
+  e_pr_str(x, f->a.y + FM_LABEL_ROW, (char *)label, f->fb->nt.fb, hot, 1,
+           f->fb->nsnt.fb, f->fb->nt.fb);
+}
+
+/**
+ * WpeDrawFileManagerLabels - Draw the labels of the file list and of the folder tree as their last read left them.
+ * @f: the File Manager; @b: its lists.
+ *
+ * The one place the labels are drawn: the whole File Manager draws them through it, and so does every pass of
+ * its loop, so a list read again (after Attributes, MKdir, Remove) says at once whether it is whole.
+ */
+static void WpeDrawFileManagerLabels(FENSTER *f, FLBFFR *b)
+{
+  fm_label_draw(f, f->a.x + b->xfa, FM_FILES_LABEL, FM_FILES_STOPPED, b->fw->stopped, 0);
+  fm_label_draw(f, f->a.x + b->xda, FM_TREE_LABEL, FM_TREE_STOPPED_LABEL, b->dw->stopped, 3);
+}
+
 /* drawing out the file-manager,
    first buttons, than the dir tree and file list */
 int WpeDrawFileManager(FENSTER * f)
@@ -427,7 +463,6 @@ int WpeDrawFileManager(FENSTER * f)
   FLBFFR         *b = e_window_files(f);
   int             i, j;
   int             bx1 = 1, bx2 = 1, bx3 = 1, by = 4;
-  const char     *files_label, *tree_label;
 
   for(j = f->a.y + 1; j < f->e.y; j++)
     for(i = f->a.x + 1; i < f->e.x; i++)
@@ -518,22 +553,12 @@ int WpeDrawFileManager(FENSTER * f)
 /*    e_schr_nchar(b->rdfile, f->a.x+b->xfa, f->a.y+3, 0, b->xfd+1, f->fb->fr.fb);   */
   e_schr_nchar_wsv(b->rdfile, f->a.x + b->xfa, f->a.y + 3, 0, b->xfd + 1,
                    f->fb->fr.fb, f->fb->fz.fb);
-  files_label = FM_FILES_LABEL;
-  if(b->fw->stopped)
-    files_label = FM_FILES_STOPPED;
-  e_pr_str((f->a.x + b->xfa), f->a.y + 5, files_label, f->fb->nt.fb, 0, 1,
-           f->fb->nsnt.fb, f->fb->nt.fb);
-
   e_pr_str((f->a.x + b->xda), f->a.y + 2, "Directory:", f->fb->nt.fb, 0, 1,
            f->fb->nsnt.fb, f->fb->nt.fb);
 /*    e_schr_nchar(f->dirct, f->a.x+b->xda, f->a.y+3, 0, b->xdd+1, f->fb->fr.fb);   */
   e_schr_nchar_wsv(f->dirct, f->a.x + b->xda, f->a.y + 3, 0, b->xdd + 1,
                    f->fb->fr.fb, f->fb->fz.fb);
-  tree_label = FM_TREE_LABEL;
-  if(b->dw->stopped)
-    tree_label = FM_TREE_STOPPED_LABEL;
-  e_pr_str((f->a.x + b->xda), f->a.y + 5, tree_label, f->fb->nt.fb, 3, 1,
-           f->fb->nsnt.fb, f->fb->nt.fb);
+  WpeDrawFileManagerLabels(f, b);
 
   b->fw->mxa = f->a.x;
   b->fw->mxe = f->e.x;
@@ -1214,6 +1239,7 @@ int WpeHandleFileManager(ECNT * cn)
     /* draw out dir tree and file list windows */
     e_pr_file_window(b->fw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
     e_pr_file_window(b->dw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
+    WpeDrawFileManagerLabels(f, b);
 
     switch(c)
     {
