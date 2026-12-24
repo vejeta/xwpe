@@ -70,7 +70,6 @@ Bugs fixed in 1.6.x:
   the breakpoint away, though the line stood there as before.  It stays.
 * Return at the end of a wrapped row left a marker set there behind the text it
   was on.  The marker goes down with the text, as in the middle of a row.
-* The keys that delete a word (Ctrl-T and Ctrl-O T, Ctrl-Del, Ctrl-Backspace and
 * The keys that delete the word to the left (Ctrl-O T; Ctrl-Backspace and
   Alt-Backspace in the Modern keys) stopped where a long line wraps, or did
   nothing there.  They delete all of it, on however many rows it stands.
