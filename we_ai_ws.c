@@ -4484,14 +4484,20 @@ static void ws_grants_clear(WpeConv *c)
  * The root of the disk holds every file, so opening it would switch the scope
  * off for reads rather than widen it; the classifier gives such a grant no
  * weight from any source, and the read box does not offer it.  A folder that
- * cannot be followed is not offered either.
+ * cannot be followed is not offered either, nor one that the sandbox hides as
+ * a place of credentials or that holds one: there each read is asked about.
  * Return: 1 when the folder can be granted.
  */
 int wpe_ai_scope_can_grant(const char *dir)
 {
- char real[WPE_PATH_RESOLVED_MAX];
+ char real[WPE_PATH_RESOLVED_MAX], home[WPE_PATH_RESOLVED_MAX];
+ const char *h = getenv("HOME");
+
  if (!dir || !dir[0]) return 0;
  if (wpe_path_resolve(dir, real, sizeof real) != WPE_PATH_RESOLVED) return 0;
+ if (h && *h && wpe_path_resolve(h, home, sizeof home) == WPE_PATH_RESOLVED && wpe_path_lies_in(real, home))
+  return 0;                                                /* his home, or a folder above it */
+ if (wpe_contain_holds_credentials(real)) return 0;        /* his home, ~/.config, ~/.ssh: this read only, or no */
  return strcmp(real, "/") != 0;
 }
 
@@ -4555,17 +4561,10 @@ void wpe_ai_scope_grant_withdraw(int i)
  */
 int wpe_ai_scope_can_keep(const char *dir)
 {
- char real[WPE_PATH_RESOLVED_MAX], home[WPE_PATH_RESOLVED_MAX];
- const char *h = getenv("HOME");
+ char real[WPE_PATH_RESOLVED_MAX];
 
  if (!wpe_ai_scope_can_grant(dir)) return 0;
- if (wpe_path_resolve(dir, real, sizeof real) != WPE_PATH_RESOLVED || strchr(real, ':')) return 0;
- if (h && *h && wpe_path_resolve(h, home, sizeof home) == WPE_PATH_RESOLVED) {
-  size_t n = strlen(real);
-
-  if (!strncmp(home, real, n) && (home[n] == '/' || home[n] == '\0')) return 0;     /* the home, or a folder above it */
- }
- return 1;
+ return wpe_path_resolve(dir, real, sizeof real) == WPE_PATH_RESOLVED && !strpbrk(real, ":\n\r");
 }
 
 /**
@@ -7592,15 +7591,114 @@ static int ws_say_text_block(FENSTER *f, const char *text, int max)
  return said;
 }
 
+/* ---- the files the hooks run that a run of the assistant changed ------------------------------------
+   With g the user's hooks have his network and can read his home.  A hook the assistant has just written would
+   have them too, so g is not offered while such a file waits for a commit of his: he reads it first.  The files
+   are noted when a review marks them ("git runs", "git reads") and forgotten when the review took them back or
+   his commit has them. */
+static char **ws_hook_touched;
+static int ws_hook_ntouched, ws_hook_ctouched;
+/* What stands for the file when git could not say which files it runs. */
+#define WS_HOOK_TOUCHED_UNKNOWN "a file that git could not be asked about"
+
+/** ws_hook_touched_note - A run of the assistant changed @path, which git or a hook runs or reads. */
+static void ws_hook_touched_note(const char *path)
+{
+ char *kept;
+
+ if (ws_list_has(ws_hook_touched, ws_hook_ntouched, path)) return;
+ kept = ws_strdup(path);
+ if (kept) ws_list_push(&ws_hook_touched, &ws_hook_ntouched, &ws_hook_ctouched, kept);
+}
+
+/** ws_hook_touched_marks - Note the rows of a review that git or a hook runs. */
+static void ws_hook_touched_marks(const ws_change *c, const char *const *marks, int n, int incomplete)
+{
+ int i;
+
+ for (i = 0; i < n; i++)
+  if (marks[i] && (!strcmp(marks[i], WPE_RUNMARK_GIT) || !strcmp(marks[i], WPE_RUNMARK_GITCFG)))
+   ws_hook_touched_note(c[i].path);
+ if (incomplete && n > 0) ws_hook_touched_note(WS_HOOK_TOUCHED_UNKNOWN);
+}
+
+/** ws_hook_touched_forget_rows - His r took every row of this review back: those files are his again. */
+static void ws_hook_touched_forget_rows(const ws_change *c, int n)
+{
+ int i, k;
+
+ for (i = 0; i < n; i++)
+  for (k = 0; k < ws_hook_ntouched; k++)
+   if (strcmp(ws_hook_touched[k], c[i].path) == 0) {
+    free(ws_hook_touched[k]);
+    ws_hook_touched[k--] = ws_hook_touched[--ws_hook_ntouched];
+   }
+}
+
+/** ws_hook_touched_forget - His commit has the changes: no file waits any more. */
+static void ws_hook_touched_forget(void)
+{
+ wpe_ai_free_list(ws_hook_touched, ws_hook_ntouched);
+ ws_hook_touched = NULL;
+ ws_hook_ntouched = ws_hook_ctouched = 0;
+}
+
+/* The hooks a commit runs, by git's names. */
+static const char *const ws_commit_hooks[] = { "pre-commit", "prepare-commit-msg", "commit-msg", NULL };
+/* The hook files of a commit here, "a, b", as git named their folder for the review that is up; "" when it did not. */
+static char ws_hook_files[WPE_PATH_SIZE];
+
+/** ws_hook_files_take - Keep the names of the hook files a commit runs, for the box that offers to run them again. */
+static void ws_hook_files_take(const WpeGitFacts *facts)
+{
+ char path[WPE_PATH_SIZE];
+ WpeFmtText t;
+ size_t i;
+ int k, said = 0;
+
+ wpe_fmt_begin_shown(&t, ws_hook_files, sizeof ws_hook_files);
+ for (i = 0; i < facts->n; i++)
+  for (k = 0; facts->v[i].folder && facts->v[i].runs && ws_commit_hooks[k]; k++)
+   if (wpe_path_join(path, sizeof path, facts->v[i].lex, ws_commit_hooks[k]) == 0 && access(path, X_OK) == 0)
+    wpe_fmt_add(&t, "%s%s", said++ ? ", " : "", ws_path_under_root(path, ck_dir));
+ if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED) ws_hook_files[0] = '\0';
+}
+
 /** The note the box ends with: what they ran without, and the key that gives it to them once. */
-#define WS_HOOK_REPORT_NOTE \
- "They ran without network and with an empty home. If that is why they failed, g runs them again with " \
- "your network and your home (to read), for this commit only. The project stays a copy either way."
+#define WS_HOOK_REPORT_NOTE_FMT \
+ "They%s%s%s ran without network and with an empty home. If that is why they failed, g runs them again with " \
+ "your network and your home (to read, your logins hidden), for this commit only. The project stays a copy either way."
+/** The same when the assistant changed what they run: there is no g. */
+#define WS_HOOK_REPORT_NOTE_TOUCHED_FMT \
+ "They ran without network and with an empty home. The assistant changed %s, which your hooks run, since your last " \
+ "commit here, so they are not given your network and home. Read it, and commit in your terminal if it is right."
+#define WS_HOOK_REPORT_NOTE_MAX (2 * WPE_PATH_SIZE)
 /** The same box after that second run: there is nothing more to give them here. */
 #define WS_HOOK_REPORT_NOTE_OWN \
  "They ran with your network and your home, but the places that keep your logins (~/.ssh, ~/.npmrc, ~/.netrc " \
  "and the like) stay hidden here. A hook that needs one of them fails: commit in your shell then."
 #define WS_HOOK_REPORT_KEY_OWN 'G'
+
+/**
+ * ws_hook_report_note - The words the box ends with, and whether it offers g.
+ * @own: the run had his network and home; @note, @n: receive the words.
+ * Return: 1 when g is offered.
+ */
+static int ws_hook_report_note(int own, char *note, size_t n)
+{
+ if (own) {
+  (void)wpe_fmt_shown(note, n, "%s", WS_HOOK_REPORT_NOTE_OWN);
+  return 0;
+ }
+ if (ws_hook_ntouched > 0) {
+  (void)wpe_fmt_shown(note, n, WS_HOOK_REPORT_NOTE_TOUCHED_FMT, ws_path_under_root(ws_hook_touched[0], ck_dir));
+  wpe_ai_trace("changeset hooks no g: %s", ws_hook_touched[0]);
+  return 0;
+ }
+ (void)wpe_fmt_shown(note, n, WS_HOOK_REPORT_NOTE_FMT, ws_hook_files[0] ? " (" : "", ws_hook_files,
+                      ws_hook_files[0] ? ")" : "");
+ return 1;
+}
 
 /**
  * ws_hook_report_output - Show everything the editor kept of what the hooks printed, in the one box.
@@ -7617,12 +7715,12 @@ static int ws_hook_report_output(FENSTER *f, const char *said, const char *title
 {
  WpeBoxRows *rows = wpe_box_rows_new();
  WpeBoxAsk ask = { "review-hook-output", " g run with your network and home  Esc closes ", NULL, "G", "G", 0, 1, WPE_BOX_ALL, 1 };
- const char *note = WS_HOOK_REPORT_NOTE;
+ char note[WS_HOOK_REPORT_NOTE_MAX];
  int sec = rows ? wpe_box_section(rows, NULL) : -1, key = WPE_ESC;
+ int offer = ws_hook_report_note(own, note, sizeof note);
  const char *p = said;
 
- if (own) {
-  note = WS_HOOK_REPORT_NOTE_OWN;
+ if (!offer) {
   ask.hint = " Esc closes ";
   ask.accept = ask.free_keys = "";
  }
@@ -7636,7 +7734,7 @@ static int ws_hook_report_output(FENSTER *f, const char *said, const char *title
  if (sec >= 0) sec = wpe_box_line(rows, sec, note, strlen(note), f->fb->db.fb) == 0 ? sec : -1;
  if (sec >= 0) key = wpe_ai_box_ask(f, rows, title, &ask);
  wpe_box_rows_free(rows);
- return !own && key == WS_HOOK_REPORT_KEY_OWN;
+ return offer && key == WS_HOOK_REPORT_KEY_OWN;
 }
 
 /**
@@ -10606,6 +10704,7 @@ static int ws_commit_finish_steps(FENSTER *f, WsStage *stage, const WsCommitWher
  if (made.index_lost)
   ws_say_notice(f, "[AI] committed, but your index could not be brought up to date: the commit is in your branch. Bring the index to it in your shell (the mixed reset).");
  wpe_ai_message("[AI] committed", f);
+ ws_hook_touched_forget();
  ws_apply_hold(WS_APPLY_HOLD_PUBLISHED);
  return 1;
 }
@@ -11858,7 +11957,9 @@ static const char **ws_mark_rows(const ws_change *c, int n, int *incomplete)
   marks[i] = wpe_gitfacts_mark(&facts, c[i].path);
   if (!marks[i]) marks[i] = wpe_runmark_of(ws_path_under_root(c[i].path, ck_dir), exec, shebang);
  }
+ ws_hook_files_take(&facts);
  wpe_gitfacts_free(&facts);
+ ws_hook_touched_marks(c, marks, n, *incomplete);
  return marks;
 }
 
@@ -12378,6 +12479,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
     return WS_REVIEW_AGAIN;
    }
    if (not_reverted == 0) ws_ck_settle();
+   if (not_reverted == 0) ws_hook_touched_forget_rows(c, n);
    return WS_REVIEW_DONE;
   }
   if (k == 'F') {

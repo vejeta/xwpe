@@ -777,6 +777,7 @@ int wpe_ai_replacement_expands(const char *new_text);
 /* ----- editor entry points (we_ai_ui.c) --------------------------------- */
 struct FNST;                        /* editor window (edit.h)                 */
 int  e_ai_ui_key(struct FNST *f);   /* Alt-B: open/prompt the AI assistant    */
+int  e_ai_first_look(struct FNST *f, int c, int pasted);   /* every key of the key loop, before anything else: 1 when it was the assistant's */
 int  e_ai_menu(struct FNST *f);     /* bottom-bar "Alt-B AI" click: action menu */
 int  wpe_ai_busy(void);             /* a background AI task (async Edit) is running */
 void wpe_ai_cancel(void);           /* tear down the running background task       */

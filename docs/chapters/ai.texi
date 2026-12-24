@@ -99,9 +99,11 @@ dialog exists in both modes of the editor.  @key{Alt-A} and the bar entry
 belong to programming mode (run as @command{wpe} or @command{xwpe}): under
 @command{we} @key{Alt-A} is not bound and the bottom bar keeps its classic
 Search Again slot.  @key{Alt-G} is Go to Line in every mode.  While the
-assistant is off @key{Alt-A} shows the notice, and @kbd{y} ticks the box, saves
-it and goes on to the menu; @kbd{n} leaves it off.  Untick the box to turn the
-assistant off again.  With it on
+assistant is off @key{Alt-A} shows the notice, and @kbd{y} or @key{Enter} as the
+next key ticks the box, saves it and goes on to the menu.  Any other key leaves
+it off and goes to your file, and the status row says so.  Untick the box to
+turn the assistant off again; @key{Alt-A} then says where it is turned on and
+asks nothing.  With it on
 a clickable @samp{Alt-A AI} entry appears on the bottom status bar and
 @key{Alt-A} opens the assistant's action menu -- the same way @key{Alt-F} opens
 the @samp{File} menu.  Pick an entry with the arrow keys and @key{Enter}, or
@@ -1321,6 +1323,8 @@ read belong to one conversation, the chat's and the agent's, which share the
 session, and each folder's own; Clear conversation takes them back.  @kbd{a} ends
 the network questions for commands until Clear conversation, and the pane's
 header says @samp{commands: internet open}; a web fetch's host is still asked.
+Turning web access off ends every such yes at once, in every conversation, and
+turning it on again brings none back.
 A command counts as typed by you only when it is your whole message (blank edges
 aside) with two words or more: no reading of prose can tell @samp{run this} from
 @samp{never run this}, so the same words among others, in quotes or in code marks
@@ -1377,7 +1381,8 @@ when a link is on the way, and offers @kbd{y} (this read only), @kbd{f} (this
 folder), @kbd{a} (always) and @kbd{n} or @key{Esc}.  @kbd{f} opens the folder,
 and everything below it, for reads until the session ends; @kbd{a} opens it in
 every session, by adding it to @code{AIReadRoots} in your own options file, and
-is not offered for your home folder or a folder above it.  @kbd{n} gives the model an error
+neither is offered for your home folder, a folder above it, or a place that keeps
+credentials or holds one (@file{~/.ssh}, @file{~/.config}).  @kbd{n} gives the model an error
 that names the path and says it is outside the workspace.  @code{apply_patch} reads the
 file it edits, so a file outside the workspace asks with the same box before
 anything is read, and @kbd{n} gives the model the same refusal whether or not
@@ -1512,9 +1517,19 @@ the shell and tool histories (@file{~/.bash_history}, @file{~/.zsh_history},
 @file{~/.mysql_history}, @file{~/.node_repl_history}), the browsers' profiles
 (@file{~/.mozilla}, @file{~/snap/firefox}, and under @file{~/.config}:
 @file{chromium}, @file{google-chrome}, @file{BraveSoftware}, @file{vivaldi}),
-the CLI logins under @file{~/.config} (@file{gh}, @file{glab-cli},
-@file{gcloud}, @file{rclone}) and the editor's own configuration and state
-folders.  A place on this list that you name yourself in @code{AIContainRead}
+the CLI logins under @file{~/.config} (@file{gh}, @file{hub}, @file{glab-cli},
+@file{gcloud}, @file{rclone}, @file{op}, @file{containers/auth.json}), the files
+of databases, build tools and the display that hold a password
+(@file{~/.pgpass}, @file{~/.my.cnf}, @file{~/.mylogin.cnf},
+@file{~/.gem/credentials}, @file{~/.m2/settings.xml},
+@file{~/.m2/settings-security.xml}, @file{~/.gradle/gradle.properties},
+@file{~/.Xauthority}), password databases (@file{*.kdbx} and @file{*.kdb} at the
+top of the home, @file{keepassxc} and @file{Bitwarden} under @file{~/.config}),
+mail (@file{~/.thunderbird}, @file{~/.claws-mail}, @file{~/.mail},
+@file{~/Mail}, @file{~/Maildir}, Evolution's folders, @file{~/.msmtprc},
+@file{~/.mbsyncrc}, @file{~/.fetchmailrc}, @file{~/.offlineimaprc}) and the
+editor's own configuration (@file{~/.xwperc} too) and state folders.  A login
+kept anywhere else in the home is not on this list.  A place on this list that you name yourself in @code{AIContainRead}
 (@file{~/.ssh}, say) stays shown, because you asked for it, and the pane says
 once, in one line, that it shows a place where credentials are kept.  It is
 never shown through a wider folder you list (your home, say): that is refused
@@ -1605,7 +1620,10 @@ words says so and offers @kbd{g}: it runs them once more with your terminal's
 network and your home to read, for this commit only.  The places that keep your
 logins (@file{~/.ssh}, @file{~/.npmrc}, @file{~/.netrc} and the like) stay
 hidden, so a hook that needs one still fails, and the box says so: commit in
-your shell then.  The project is a copy in that run too, and the next
+your shell then.  The box names your hook files, and @kbd{g} is not there when
+the assistant changed a file your hooks run (the hooks folder, @file{.husky},
+the config that names them) since your last commit here: it names that file, for
+you to read first.  The project is a copy in that run too, and the next
 commit starts closed again.  @kbd{g} typed before the box is no answer.  While they run a box shows the
 seconds: @kbd{Esc} stops them, other keys are ignored, and they are stopped
 after the tool limit or 600 seconds, whichever is longer

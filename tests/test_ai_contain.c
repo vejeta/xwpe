@@ -5417,9 +5417,10 @@ static void test_the_one_list_of_credential_places_holds_the_logins_and_the_hist
 	static const char *const home[] = {
 		".azure", ".vault-token", ".terraform.d", ".bash_history", ".zsh_history", ".python_history",
 		".local/share/fish/fish_history", ".psql_history", ".mysql_history", ".node_repl_history",
-		"snap/firefox", NULL
+		"snap/firefox", ".pgpass", ".my.cnf", ".Xauthority", ".gem/credentials", ".m2/settings.xml",
+		".gradle/gradle.properties", ".xwperc", ".netrc", ".thunderbird", "Mail", "Maildir", NULL
 	};
-	static const char *const cfg[] = { "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", NULL };
+	static const char *const cfg[] = { "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", "op", "keepassxc", NULL };
 	int i, all = 1;
 
 	for (i = 0; home[i]; i++)

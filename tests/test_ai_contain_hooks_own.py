@@ -61,7 +61,8 @@ class Service:
         self.sock.close()
 
 
-NEEDS_LOGIN = "#!/bin/sh\nsleep 8\ncat \"$HOME/.npmrc\" && exit 0\necho NO-LOGIN-HERE\nexit 1\n"
+# The same slow start as HOOK, then a file that keeps a login.
+NEEDS_LOGIN = HOOK.partition("cat ")[0] + "cat \"$HOME/.npmrc\" && exit 0\necho NO-LOGIN-HERE\nexit 1\n"
 
 
 def _flat(s):

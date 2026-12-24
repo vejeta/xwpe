@@ -350,12 +350,12 @@ def test_always_keeps_the_folder_for_the_next_sessions_and_the_menu_takes_it_bac
 
 # @scenario SC-ai-agent-80b
 def test_a_folder_that_holds_the_home_cannot_be_kept(tmp_path):
-    """The folder above the home holds the user's keys: the box offers the session, never always."""
+    """The folder above the home holds the user's keys: the box offers this read or no, nothing wider."""
     tree = Tree(tmp_path)
     (tmp_path / "f.txt").write_text("BESIDE\n")
     server, boxes, screen, trace, results = _agent_run(
         tree, ["TOOL read_file %s/f.txt" % tmp_path], "ask", ["n"])
-    assert "f this folder" in boxes[0] and "always" not in boxes[0], boxes[0]
+    assert "y once" in boxes[0] and "f this folder" not in boxes[0] and "always" not in boxes[0], boxes[0]
     assert _kept_line(tree) == [], _kept_line(tree)
 
 

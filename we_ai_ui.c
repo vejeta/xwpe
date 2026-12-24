@@ -18942,6 +18942,28 @@ static void ai_opt_lookups_apply(FENSTER *f, int chosen, int opened)
  * marking the current choice.  Applies to the running session; Save Options
  * persists it (like the Editor dialog).  Changing the backend re-lists its
  * models on the next open. */
+/**
+ * ai_opt_web_apply - Take the Web access box of Options > AI.
+ * @ticked: 1 when the box is ticked.
+ *
+ * Ticking the box turns the web on and answers the switch for good.  Clearing it turns the web off only when it was
+ * on: a user who opens the dialog and presses Ok without touching an unanswered box has not refused the web, so the
+ * first-use notice still gets its one chance to ask.  Off is off: a yes given with it on opens nothing any more.
+ */
+static void ai_opt_web_apply(int ticked)
+{
+ int was_on = wpe_ai_web_state() == WPE_AI_WEB_ON;
+
+ if (ticked != was_on)
+  wpe_ai_cfg_user_changed(WPE_AI_CFG_WEB);        /* the user chose it; it is config now */
+ if (ticked) {
+  e_ai_web = WPE_AI_WEB_ON;
+ } else if (was_on) {
+  e_ai_web = WPE_AI_WEB_OFF;
+  wpe_ai_taint_net_yes_end();
+ }
+}
+
 /* What the bar says when the agent followed the user's pick of the Claude CLI. */
 #define AI_AGENT_FOLLOWS_SAY "AI: Alt-A g runs Claude Code now; Options > AI, Agent has Built-in"
 
@@ -18963,6 +18985,31 @@ static int ai_opt_engine_apply(int chosen, int new_be, const struct ai_opt_opene
  return follows;
 }
 #endif
+
+#define AI_AGENT_FOLLOWS_COMMAND_FMT "AI: Alt-A g runs your command now (%s); Options > AI, Agent has Built-in"
+#define AI_AGENT_COMMAND_SHOWN_MAX 40
+
+/** ai_opt_engine_say - Name on the bar what Alt-A g runs now: Claude Code, or his own command when he has set one. */
+static void ai_opt_engine_say(void)
+{
+ char line[WPE_PATH_SIZE];
+ const char *own = NULL;
+
+#ifdef WPE_AI_AGENT_HOST
+ own = wpe_host_command();
+#endif
+ if (!own || !*own) {
+  e_status_say_when_free(AI_AGENT_FOLLOWS_SAY);
+  return;
+ }
+ own += strspn(own, " ");
+ WPE_FMT_SHOWN(line, "%.*s", (int)strcspn(own, " "), own);
+ if (strlen(line) > AI_AGENT_COMMAND_SHOWN_MAX && strrchr(line, '/'))
+  memmove(line, strrchr(line, '/') + 1, strlen(strrchr(line, '/')));
+ own = wpe_fmt_dup(AI_AGENT_FOLLOWS_COMMAND_FMT, line);
+ e_status_say_when_free(own ? own : AI_AGENT_FOLLOWS_SAY);
+ free((char *)own);
+}
 
 int e_ai_options(FENSTER *f)
 {
@@ -19094,18 +19141,7 @@ int e_ai_options(FENSTER *f)
   if (was_on != (o->sstr[0]->num != 0))
    e_opt_ai_bit_clicked(f->ed);     /* his own click: it goes into his own file */
  }
- /* Ticking the box turns the web on and answers the switch for good.  Clearing
-    it turns the web off only when it was on: a user who opens the dialog and
-    presses Ok without touching an unanswered box has not refused the web, so
-    the first-use notice still gets its one chance to ask. */
- if (o->sstr[1]->num) {
-  if (wpe_ai_web_state() != WPE_AI_WEB_ON)
-   wpe_ai_cfg_user_changed(WPE_AI_CFG_WEB);  /* the user chose it; it is config now */
-  e_ai_web = WPE_AI_WEB_ON;
- } else if (wpe_ai_web_state() == WPE_AI_WEB_ON) {
-  wpe_ai_cfg_user_changed(WPE_AI_CFG_WEB);
-  e_ai_web = WPE_AI_WEB_OFF;
- }
+ ai_opt_web_apply(o->sstr[1]->num);
  ai_opt_lookups_apply(f, o->sstr[AI_OPT_SSTR_LOOKUPS]->num, lookups_opened);
  e_ai_policy  = (o->pstr[1]->num >= 0 && o->pstr[1]->num < 3) ? o->pstr[1]->num : 0;
  ai_opt_contain_apply(o->pstr[contain_group]->num, contain_opened);
@@ -19141,7 +19177,7 @@ int e_ai_options(FENSTER *f)
  e_save_opt(f);              /* Ok persists the working mode -- no separate save */
  g_ai_opt_dlg = NULL;
  freeostr(o);
- if (agent_follows) e_status_say_when_free(AI_AGENT_FOLLOWS_SAY);       /* the dialog's own repaint comes after this */
+ if (agent_follows) ai_opt_engine_say();       /* the dialog's own repaint comes after this */
  return 0;
 }
 
@@ -19278,13 +19314,9 @@ static void ai_consent_accept(FENSTER *f)
  ai_turn_on(f);
 }
 
-/** ai_consent_say - The words of the notice: the trust model at the first use, one line when it is only off. */
+/** ai_consent_say - The words of the notice: the trust model at the first use. */
 static void ai_consent_say(FENSTER *f)
 {
- if (ai_consent_given()) {
-  ai_pane(f, "The AI assistant is off (the box in Options > AI).", AI_ROLE_MACHINERY, 1);
-  return;
- }
  ai_pane(f, "AI assistant -- first use.  It runs LOCALLY by default (Ollama on",
          AI_ROLE_MACHINERY, 1);
  ai_pane(f, "localhost): nothing leaves your machine unless you point it at a",
@@ -19369,11 +19401,81 @@ static void ai_say_journal_replay(FENSTER *f)
  free(notes);
 }
 
+/* ---- Alt-A while the assistant is off ---------------------------------- */
+
+/* What the status row says when Alt-A leaves the assistant off. */
+#define AI_OFF_STATUS    "The AI assistant is off: Options > AI turns it on"
+#define AI_OFF_KEYS_LINE "Enter / y = enable and continue      any other key = not now"
+
+/* The notice stands and the next key may turn the assistant on. */
+static int g_ai_off_asks;
+
+/**
+ * ai_off_ask - Alt-A with the assistant off: show the notice and let the next key be the yes.
+ * @f: the window he pressed Alt-A in.
+ *
+ * What the user gets: the keys stay his file's.  Nothing waits for an answer, so a stray Alt-A in the middle of a
+ * sentence costs him nothing: only y or Enter as the very next key, with the notice on the screen, is a yes.  When
+ * more keys are waiting already he is typing on, and it stays off.  Who had it on and unticked the box is not asked.
+ */
+static void ai_off_ask(FENSTER *f)
+{
+ g_ai_off_asks = 0;
+ if (ai_consent_given() || wpe_paint_keys_waiting_text() > 0) {
+  e_status_say_when_free(AI_OFF_STATUS);
+  return;
+ }
+ ai_consent_say(f);
+ ai_pane_attn(f, AI_OFF_KEYS_LINE);
+ g_ai_off_asks = 1;
+ wpe_ai_trace("off notice up");
+}
+
+/**
+ * ai_off_key - Look at the key after the notice.
+ * @f: the window on top; @c: the key; @pasted: 1 when a paste is arriving.
+ *
+ * What the user gets: y, Y or Enter turns the assistant on and opens the menu.  n and Esc are the no, and so is any
+ * other key, which goes to his file as if there had been no notice; the status row says it stays off.
+ * Return: 1 when the key was the answer, 0 when it is the editor's.
+ */
+static int ai_off_key(FENSTER *f, int c, int pasted)
+{
+ if (!g_ai_off_asks || c == WPE_RESIZE)
+  return 0;
+ g_ai_off_asks = 0;
+ if (!pasted && (c == 'y' || c == 'Y' || c == WPE_CR)) {
+  ai_consent_accept(f);
+  ai_say_journal_replay(f);
+  e_ai_menu(f);
+  return 1;
+ }
+ e_status_say_when_free(AI_OFF_STATUS);
+ wpe_ai_trace("off notice left");
+ return !pasted && (c == 'n' || c == 'N' || c == WPE_ESC);
+}
+
+/**
+ * e_ai_first_look - What the assistant does with a key before the editor acts on it.
+ * @f: the window on top; @c: the key; @pasted: 1 when a paste is arriving.
+ *
+ * Any key takes a one-shot line off the bar, and the key after the notice of an assistant that is off may be the yes.
+ * Return: 1 when the key was the answer, 0 when it is the editor's.
+ */
+int e_ai_first_look(FENSTER *f, int c, int pasted)
+{
+ wpe_ai_flash_clear(f);
+ return ai_off_key(f, c, pasted);
+}
+
 /* ======================= Alt-A prefix dispatch ========================== */
 int e_ai_ui_key(FENSTER *f)
 {
- if (wpe_ai_enabled())
-  ai_say_journal_replay(f);
+ if (!wpe_ai_enabled()) {
+  ai_off_ask(f);
+  return 0;
+ }
+ ai_say_journal_replay(f);
  /* Alt-A no longer cancels a running task (that surprised users): Esc cancels
     it, and a second action is QUEUED to run after the current one.  Alt-A just
     opens the menu, even while a task runs. */
@@ -19381,11 +19483,9 @@ int e_ai_ui_key(FENSTER *f)
     explicit go-ahead; the yes turns it on, so nobody is sent to a dialog and
     back.  If the user answered with a menu shortcut, run that action directly. */
  {
-  int pass = 0, was_off = !wpe_ai_enabled();
+  int pass = 0;
   if (!ai_consent_gate(f, &pass))
    return 0;
-  if (was_off)
-   ai_say_journal_replay(f);
   if (pass && ai_menu_dispatch_key(f, pass))
    return 0;
  }
@@ -23992,8 +24092,7 @@ static int ai_net_command_ask(const char *command)
  if (owed != 0 || ai_net_command_known(command)) return owed;
  if (wpe_ai_taint_command_refused(command)) return AI_TAINT_COMMAND_REFUSED;
  ai_taint_lead = strdup(AI_TAINT_COMMAND_LEAD);
- ai_taint_suffix = strdup(AI_NET_ONCE_SUFFIX);
- g_ai_offer_all = 1;
+ ai_taint_suffix = strdup(AI_NET_ONCE_SUFFIX);         /* y or n: nothing wider is offered while web access is off */
  wpe_ai_trace("net asks command, web off");
  return ai_taint_lead && ai_taint_suffix ? 1 : -1;
 }

@@ -33,7 +33,9 @@ what you are working on.
 slot. Alt-G is Go to Line in every mode. Options > AI exists in both modes. The first time you open the menu, by
 key or by a click on the bar entry, a one-time notice states the trust model;
 Enter or `y` accepts, `n` or Esc declines, and a menu letter both accepts and
-runs that action. The acceptance is kept in `$XDG_CONFIG_HOME/xwpe/ai_consented`
+runs that action. While the assistant is off, only `y` or Enter as the very next
+key turns it on; any other key goes to your file and leaves it off, and when you
+unticked its box yourself Alt-A only says where it is turned on. The acceptance is kept in `$XDG_CONFIG_HOME/xwpe/ai_consented`
 (else `~/.config/xwpe/ai_consented`); `XWPE_AI_ENABLE` or `XWPE_AI_CONSENTED=1`
 skips the notice. With no home folder known nothing is remembered and the
 notice comes back at every start; a marker in the folder you started in never
@@ -1436,7 +1438,8 @@ project that leads out counts as outside) and judges where a path really lands:
   every dial, *auto* included, because a read followed by a web fetch is a way to
   send a file out. The box offers `y` (this read), `f` (this folder, until the
   session ends), `a` (always: the folder goes into `AIReadRoots` of your own
-  xwperc; not offered for your home folder or one above it) and `n`/`Esc` (the
+  xwperc; `f` and `a` are not offered for your home folder, one above it, or a
+  place that keeps credentials or holds one, like `~/.config`) and `n`/`Esc` (the
   model reads an error naming the folder). The pane header shows
   `reads: N folder(s)` while one is open for the session, and `Alt-A r` lists
   both kinds; Enter takes one back. A session's grants end with
@@ -1531,9 +1534,17 @@ project that leads out counts as outside) and judges where a path really lands:
     the fish history, `~/.psql_history`, `~/.mysql_history`,
     `~/.node_repl_history`), the browsers' profiles (`~/.mozilla`,
     `~/snap/firefox`, and under `~/.config`: `chromium`, `google-chrome`,
-    `BraveSoftware`, `vivaldi`), the CLI logins under `~/.config` (`gh`,
-    `glab-cli`, `gcloud`, `rclone`) and the editor's own configuration and
-    state folders.  A place on this list that you name yourself in
+    `BraveSoftware`, `vivaldi`), the CLI logins under `~/.config` (`gh`, `hub`,
+    `glab-cli`, `gcloud`, `rclone`, `op`, `containers/auth.json`), the files of
+    databases, build tools and the display that hold a password (`~/.pgpass`,
+    `~/.my.cnf`, `~/.mylogin.cnf`, `~/.gem/credentials`, `~/.m2/settings.xml`,
+    `~/.m2/settings-security.xml`, `~/.gradle/gradle.properties`,
+    `~/.Xauthority`), password databases (`*.kdbx` and `*.kdb` at the top of the
+    home, `keepassxc` and `Bitwarden` under `~/.config`), mail
+    (`~/.thunderbird`, `~/.claws-mail`, `~/.mail`, `~/Mail`, `~/Maildir`,
+    Evolution's folders, `~/.msmtprc`, `~/.mbsyncrc`, `~/.fetchmailrc`,
+    `~/.offlineimaprc`) and the editor's own configuration (`~/.xwperc` too) and
+    state folders. A login kept anywhere else in the home is not on this list.  A place on this list that you name yourself in
     `AIContainRead` (`~/.ssh`, say) stays shown, because you asked for it, and
     the pane says once in one line that it shows a place where credentials are
     kept; it is never shown through a wider folder you list (your home, say),
@@ -1626,8 +1637,11 @@ project that leads out counts as outside) and judges where a path really lands:
   and offers `g`: it runs them once more with your terminal's network and your
   home to read, for this commit only. The places that keep your logins
   (`~/.ssh`, `~/.npmrc`, `~/.netrc` and the like) stay hidden, so a hook that
-  needs one still fails, and the box says so: commit in your shell then. The project is a copy in that run too, and the next commit starts closed
-  again. `g` typed before the box is no answer. While they run a box shows the seconds: Esc stops them,
+  needs one still fails, and the box says so: commit in your shell then. The
+  box names your hook files, and `g` is not there when the assistant changed a
+  file your hooks run (the hooks folder, `.husky`, the config that names them)
+  since your last commit here: it names that file, for you to read first. The
+  project is a copy in that run too, and the next commit starts closed again. `g` typed before the box is no answer. While they run a box shows the seconds: Esc stops them,
   other keys are ignored, and they are stopped after the tool limit or 600 s,
   whichever is longer (`AIToolTimeout` sets more). An Esc typed before the box
   was shown (with the Enter of the commit message) stops them too and is not

@@ -830,6 +830,8 @@ void wpe_contain_grants_set(WpeContainGrantsFn fn);
 /* The folder the checkpoint and the review work in, besides the one the editor
    was started in; NULL or "" for none. */
 void wpe_contain_root_set(const char *dir);
+/* Is this real path a place the sandbox hides as a credential, inside one, or a folder that holds one? */
+int wpe_contain_holds_credentials(const char *path);
 /* The name of the next record the editor keeps for a later editor to replay (we_journal.h), below the
    state folder's watch folder: "<prefix><pid>-<n>".  0, or -1 with no state folder or no room. */
 int wpe_contain_journal_path(const char *prefix, char *out, size_t n);

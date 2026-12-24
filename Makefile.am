@@ -2643,6 +2643,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_words.py \
   tests/test_ai_contain_caches.py \
   tests/test_ai_contain_hooks_own.py \
+  tests/test_ai_yes_covers.py \
   tests/test_ai_contain_names.py \
   tests/test_ai_contain_lookups.py \
   tests/test_ai_contain_identity.py \

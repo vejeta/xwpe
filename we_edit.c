@@ -3215,7 +3215,7 @@ int e_eingabe(ECNT *e)
    goto weiter;
   }
 #ifdef WPE_AI
-  wpe_ai_flash_clear(f);          /* any key clears a one-shot status-line flash */
+  if (e_ai_first_look(f, c, e_paint_paste_streaming())) continue;   /* a flash goes; the yes to an assistant that is off */
 #endif
   /* A new size is the display's notice and not a key: the loop goes round and
      lays the desk out again. */

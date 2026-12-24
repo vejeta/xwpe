@@ -1515,6 +1515,13 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-agent-80c",
+   "requirement": "One scope for every tool",
+   "layer": "ncurses",
+   "test": "tests/test_ai_yes_covers.py::test_always_is_not_offered_for_a_place_that_keeps_credentials",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-agent-81",
    "requirement": "One scope for every tool",
    "layer": "ncurses",

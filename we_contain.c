@@ -4392,11 +4392,16 @@ static const char *const contain_mask_home[] = {
  ".cargo/credentials", ".cargo/credentials.toml", ".qwen", ".codex",
  ".azure", ".vault-token", ".terraform.d", "snap/firefox",
  ".bash_history", ".zsh_history", ".python_history", ".local/share/fish/fish_history",
- ".psql_history", ".mysql_history", ".node_repl_history", NULL
+ ".psql_history", ".mysql_history", ".node_repl_history",
+ ".pgpass", ".my.cnf", ".mylogin.cnf", ".Xauthority", ".gem/credentials", ".m2/settings.xml", ".m2/settings-security.xml",
+ ".gradle/gradle.properties", ".xwperc",
+ ".thunderbird", ".claws-mail", ".local/share/evolution", ".mail", "Mail", "Maildir", ".msmtprc", ".mbsyncrc", ".fetchmailrc",
+ ".offlineimaprc", NULL
 };
 /* The same, relative to the configuration folder. */
 static const char *const contain_mask_config[] = {
- "gh", "chromium", "google-chrome", "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", NULL
+ "gh", "chromium", "google-chrome", "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", "op", "hub", "Bitwarden",
+ "Bitwarden CLI", "keepassxc", "evolution", "msmtp", "containers/auth.json", NULL
 };
 #define CONTAIN_MASK_CLAUDE_PREFIX ".claude"   /* ~/.claude, ~/.claude.json and what is kept beside them */
 #define CONTAIN_GNUPG_NAME ".gnupg"
@@ -4505,7 +4510,16 @@ static int contain_mask_home_entry(WpeContainView *v, const char *base, const ch
  return contain_mask_add(v, path);
 }
 
-/** contain_mask_claude - Hide every ~/.claude* the home holds (the login, the settings, the history). */
+/** contain_mask_by_name - Is this entry of a home a credential place by its name: ~/.claude*, or a password database? */
+static int contain_mask_by_name(const char *name)
+{
+ const char *end = strrchr(name, '.');
+
+ return strncmp(name, CONTAIN_MASK_CLAUDE_PREFIX, strlen(CONTAIN_MASK_CLAUDE_PREFIX)) == 0 ||
+        (end && (strcmp(end, ".kdbx") == 0 || strcmp(end, ".kdb") == 0));
+}
+
+/** contain_mask_claude - Hide every ~/.claude* the home holds (the login, the settings, the history) and each password database. */
 static int contain_mask_claude(WpeContainView *v, const char *home)
 {
  struct dirent *e;
@@ -4515,7 +4529,7 @@ static int contain_mask_claude(WpeContainView *v, const char *home)
  if (!d)
   return 0;
  while (rc == 0 && (e = readdir(d)) != NULL)
-  if (strncmp(e->d_name, CONTAIN_MASK_CLAUDE_PREFIX, strlen(CONTAIN_MASK_CLAUDE_PREFIX)) == 0)
+  if (contain_mask_by_name(e->d_name))
    rc = contain_mask_home_entry(v, home, e->d_name);
  closedir(d);
  return rc;
@@ -4833,8 +4847,7 @@ static void contain_mask_probe_home(WpeContainView *v, const char *home)
    contain_mask_probe_add(v, m);
  d = opendir(home);
  while (d && (e = readdir(d)) != NULL)
-  if (strncmp(e->d_name, CONTAIN_MASK_CLAUDE_PREFIX, strlen(CONTAIN_MASK_CLAUDE_PREFIX)) == 0 &&
-      wpe_path_join(m, sizeof m, home, e->d_name) == 0)
+  if (contain_mask_by_name(e->d_name) && wpe_path_join(m, sizeof m, home, e->d_name) == 0)
    contain_mask_probe_add(v, m);
  if (d)
   closedir(d);
@@ -9141,6 +9154,24 @@ void wpe_contain_test_gate_counts_reset(void)
 int wpe_contain_test_path_folder_add(WpeContainView *v, const char *folder)
 {
  return contain_path_folder_add(v, folder);
+}
+
+/**
+ * wpe_contain_holds_credentials - Is @path a place the sandbox hides as a credential, inside one, or a folder that holds one?
+ * @path: a real path.
+ * Return: 1 when it is.  The same list as the masks, so what a command never sees is never opened for good to a read.
+ */
+int wpe_contain_holds_credentials(const char *path)
+{
+ WpeContainView v;
+ char home[WPE_PATH_SIZE];
+ int hit;
+
+ memset(&v, 0, sizeof v);
+ contain_home_real(home, sizeof home);
+ hit = contain_mask_hit(&v, home, path);
+ wpe_contain_view_free(&v);
+ return hit;
 }
 
 /** wpe_contain_test_mask_home - The credential places below a home, as the masks hide them (NULL ended). */

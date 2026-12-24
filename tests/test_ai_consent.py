@@ -78,13 +78,14 @@ def test_alt_a_while_off_turns_the_assistant_on_with_one_yes_and_keeps_it(tmp_pa
 
 # @scenario SC-ai-menu-30b
 def test_n_while_off_leaves_the_assistant_off(tmp_path):
-    env = _off_env(tmp_path, XWPE_AI_CONSENTED="1")   # he had it once and unticked the box
+    env = _off_env(tmp_path)
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n", env_extra=dict(env)) as s:
         s.key(ALT.AI, delay=0.8)
-        notice = "\n".join(s.display())
-        assert "The AI assistant is off" in notice and "first use" not in notice, notice
+        assert "first use" in "\n".join(s.display()), "\n".join(s.display())
         s.key("n", delay=0.6)
-        assert "not enabled" in "\n".join(s.display())
+        assert "The AI assistant is off" in "\n".join(s.display())
+        s.save()
+        assert s.text().startswith("int main"), "the no went to the file"
         s.key(ALT.AI, delay=0.8)
         assert "Ask (chat)" not in "\n".join(s.display()), "n turned the assistant on"
 

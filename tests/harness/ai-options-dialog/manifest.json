@@ -129,6 +129,13 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-options-14c",
+   "requirement": "Backend selection",
+   "layer": "config-file",
+   "test": "tests/test_ai_yes_covers.py::test_with_a_command_of_his_own_the_bar_names_it",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-options-14b",
    "requirement": "Backend selection",
    "layer": "config-file",
