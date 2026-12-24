@@ -5692,6 +5692,16 @@ static void buffer_replay_eol_back(BUFFER *b, const Undo *rec, Undo *inverse)
  inverse->eol_back = found;
 }
 
+/** buffer_caret_inverse - The replay of @inverse ends where the change of @rec left the caret, and the other way round. */
+static void buffer_caret_inverse(Undo *inverse, const Undo *rec)
+{
+ if (!(rec->flags & E_UNDO_CARET_LEFT))
+  return;
+ inverse->b = rec->caret_left;
+ inverse->caret_left = rec->b;
+ inverse->flags |= E_UNDO_CARET_LEFT;
+}
+
 /* Commit a replay item: the record's lines are the buffer's, its inverse
    is on the other list, the cursor and the block are where it saw them
    (a plain line record) or where its kind of change puts them (a change
@@ -5740,6 +5750,7 @@ static void buffer_txn_commit_replay(WpeBufferTxnSplice *sp)
  }
  if (inverse == NULL)
   return;
+ buffer_caret_inverse(inverse, rec);
  if (rec->change != 0)
   buffer_change_markers_misplaced(b, inverse);
  else
@@ -5784,6 +5795,7 @@ static void buffer_record_from_shell(Undo *rec, int off)
  buffer_record_mark_from_shell(&rec->e, off);
  buffer_record_mark_from_shell(&rec->blk_left[0], off);
  buffer_record_mark_from_shell(&rec->blk_left[1], off);
+ buffer_record_mark_from_shell(&rec->caret_left, off);
  if (rec->change == 0)
   return;
  buffer_record_mark_from_shell(&rec->start_back, off);
@@ -6822,39 +6834,207 @@ int e_buffer_replace_all(BUFFER *b, const char *text, WpeBufferStep step)
 
 /* ---- the caret of a whole-buffer swap ---- */
 
-/* How far on both sides of a change the next bytes alike are looked for, and
-   how many of them say that the two texts go on together. */
-#define BUFFER_ALIKE_REACH 128
-#define BUFFER_ALIKE_BYTES 4
-
-/* The line the caret stands in before a swap: its text through all its rows,
-   the caret's byte in it, and where the line begins in the middle the swap
-   cuts into hunks. */
+/* A piece of a text cut into words: names, runs of blanks and line breaks,
+   and single signs.  What a rename or a format does is seen word by word. */
 typedef struct
 {
- char *text;                /* malloc'd, NULL when the caret is left to the rows */
- int   len, byte;
- int   row;                 /* its first row */
- int   nth;                 /* how many lines end in its hunk before it */
-} BufferCaretLine;
+ char   *text;              /* malloc'd */
+ int     len;
+ int     n;                 /* the words, */
+ STRING *word;              /* as the diff reads them: every run of blanks is one blank, */
+ int    *at;                /* and the byte each begins at, with the text's end behind the last */
+ unsigned long *hash;
+} BufferWords;
 
-/** buffer_line_copy - The bytes of the line that starts at row @y, on however many rows it stands; NULL for no memory. */
-static char *buffer_line_copy(const BUFFER *b, int y, int *len)
+/** buffer_rows_end_line - Does row @y of @rows end in a line break? */
+static int buffer_rows_end_line(const STRING *rows, int y)
 {
- int last = wpe_line_last_row(b, y), i, n = 0;
+ return(rows[y].s[rows[y].len] == WPE_WR);
+}
+
+/** buffer_is_name_byte - Is @c of a name: a letter, a digit, an underscore, or part of a letter beyond ASCII? */
+static int buffer_is_name_byte(unsigned char c)
+{
+ return(isalnum(c) || c == '_' || c >= 0x80);
+}
+
+/** buffer_is_gap_byte - Is @c a blank, a tab or a line break? */
+static int buffer_is_gap_byte(unsigned char c)
+{
+ return(buffer_is_blank(c) || c == WPE_WR);
+}
+
+/** buffer_word_len - How long the word at the start of @t is. */
+static int buffer_word_len(const char *t, int len)
+{
+ int (*same)(unsigned char) = NULL;
+ int n = 1;
+
+ if (buffer_is_name_byte((unsigned char)t[0]))
+  same = buffer_is_name_byte;
+ else if (buffer_is_gap_byte((unsigned char)t[0]))
+  same = buffer_is_gap_byte;
+ while (same != NULL && n < len && same((unsigned char)t[n]))
+  n++;
+ return(n);
+}
+
+static void buffer_words_free(BufferWords *w)
+{
+ free(w->text);
+ free(w->word);
+ free(w->at);
+ free(w->hash);
+ memset(w, 0, sizeof *w);
+}
+
+/** buffer_rows_join - The bytes of @n rows, a line break where a line ends.  NULL for no memory. */
+static char *buffer_rows_join(const STRING *rows, int n, int *len)
+{
+ int y, size = 0;
  char *text;
 
- for (i = y; i <= last; i++)
-  n += b->bf[i].len;
- text = buffer_malloc((size_t)n + 1);
+ for (y = 0; y < n; y++)
+  size += rows[y].len + 1;
+ text = buffer_malloc((size_t)size + 1);
  if (text == NULL)
   return(NULL);
- for (*len = 0, i = y; i <= last; i++)
+ for (*len = 0, y = 0; y < n; y++)
  {
-  memcpy(text + *len, b->bf[i].s, (size_t)b->bf[i].len);
-  *len += b->bf[i].len;
+  memcpy(text + *len, rows[y].s, (size_t)rows[y].len);
+  *len += rows[y].len;
+  if (buffer_rows_end_line(rows, y))
+   text[(*len)++] = WPE_WR;
  }
  return(text);
+}
+
+/** buffer_words_of - Cut @n rows into words.  Return: 1, or 0 for no memory (@w is then empty). */
+static int buffer_words_of(BufferWords *w, const STRING *rows, int n)
+{
+ static unsigned char blank[] = " ";
+ int at, k;
+
+ memset(w, 0, sizeof *w);
+ w->text = buffer_rows_join(rows, n, &w->len);
+ if (w->text == NULL)
+  return(0);
+ for (at = 0; at < w->len; at += buffer_word_len(w->text + at, w->len - at))
+  w->n++;
+ w->word = buffer_malloc((size_t)(w->n + 1) * sizeof *w->word);
+ w->at = buffer_malloc((size_t)(w->n + 1) * sizeof *w->at);
+ w->hash = buffer_malloc((size_t)(w->n + 1) * sizeof *w->hash);
+ if (w->word == NULL || w->at == NULL || w->hash == NULL)
+ {
+  buffer_words_free(w);
+  return(0);
+ }
+ memset(w->word, 0, (size_t)(w->n + 1) * sizeof *w->word);
+ for (at = 0, k = 0; k < w->n; at += w->word[k].len, k++)
+ {
+  w->at[k] = at;
+  w->word[k].s = (unsigned char *)w->text + at;
+  w->word[k].len = buffer_word_len(w->text + at, w->len - at);
+ }
+ w->at[w->n] = w->len;
+ for (k = 0; k < w->n; k++)
+ {
+  if (buffer_is_gap_byte(w->word[k].s[0]))
+  {
+   w->word[k].s = blank;
+   w->word[k].len = 1;
+  }
+  w->hash[k] = buffer_hash_line(&w->word[k], 1);
+ }
+ return(1);
+}
+
+/** buffer_word_is_gap - Is word @k a run of blanks and line breaks? */
+static int buffer_word_is_gap(const BufferWords *w, int k)
+{
+ return(buffer_is_gap_byte((unsigned char)w->text[w->at[k]]));
+}
+
+/**
+ * buffer_gap_place - Where a caret @off bytes into a run of blanks and line breaks stands in the run that takes its place.
+ * @a, @b: the two runs; @na, @nb: their lengths.
+ *
+ * The caret on an empty line or in an indent stays on the line it was on, counted from the run's start, at
+ * its column or that line's last one.
+ */
+static int buffer_gap_place(const char *a, const char *b, int nb, int off)
+{
+ int i, col = 0, lines = 0, at = 0;
+
+ for (i = 0; i < off; i++)
+ {
+  col++;
+  if (a[i] == WPE_WR)
+  {
+   lines++;
+   col = 0;
+  }
+ }
+ for (i = 0; i < nb && lines > 0; i++)
+  if (b[i] == WPE_WR)
+  {
+   lines--;
+   at = i + 1;
+  }
+ if (lines > 0)
+  return(nb);
+ while (col-- > 0 && at < nb && b[at] != WPE_WR)
+  at++;
+ return(at);
+}
+
+/** buffer_word_pair - The word of @b in the place of word @k of @a, which @b does not have: the one of the same turn
+ * between the words both have, when as many stand there.  Return: it, or -1; @end receives the byte that piece ends at. */
+static int buffer_word_pair(const BufferWords *a, const BufferWords *b, const int *match, int k, int *end)
+{
+ int lo = k, hi = k, from, to;
+
+ while (lo >= 0 && match[lo] < 0)
+  lo--;
+ while (hi < a->n && match[hi] < 0)
+  hi++;
+ from = lo < 0 ? 0 : match[lo] + 1;
+ to = hi == a->n ? b->n : match[hi];
+ *end = b->at[to];
+ if (to - from != hi - lo - 1)
+  return(-1);
+ return(from + k - lo - 1);
+}
+
+/**
+ * buffer_caret_through - Where byte @at of @a stands in @b, the text that takes its place.
+ * @match: for each word of @a its word in @b, or -1.
+ *
+ * What the user gets: the caret behind a name is behind the name it became, one in front of a word is in
+ * front of it still, and a line a formatter broke or joined takes the caret along with its word.
+ */
+static int buffer_caret_through(const BufferWords *a, const BufferWords *b, const int *match, int at)
+{
+ int k, off, pair, end;
+
+ for (k = 0; k < a->n && a->at[k + 1] < at; k++)
+  ;                                      /* the word the caret stands in or behind */
+ if (k == a->n)
+  return(b->len);
+ off = at - a->at[k];
+ if (off == 0)
+  return(match[k] >= 0 ? b->at[match[k]] : 0);         /* in front of all the words */
+ if (buffer_word_is_gap(a, k) && a->at[k + 1] == at && k + 1 < a->n && match[k + 1] >= 0)
+  return(b->at[match[k + 1]]);           /* in front of a word that is still there */
+ pair = match[k] >= 0 ? match[k] : buffer_word_pair(a, b, match, k, &end);
+ if (pair < 0)
+  return(end);
+ end = b->at[pair + 1] - b->at[pair];
+ if (a->at[k + 1] == at)
+  return(b->at[pair] + end);
+ if (buffer_word_is_gap(a, k) && buffer_word_is_gap(b, pair))
+  return(b->at[pair] + buffer_gap_place(a->text + a->at[k], b->text + b->at[pair], end, off));
+ return(b->at[pair] + (match[k] >= 0 && off < end ? off : end));
 }
 
 /** buffer_hunk_at - The hunk that takes out row @row of the middle, or NULL; @offset receives what the hunks above it add. */
@@ -6871,121 +7051,146 @@ static const BufferHunk *buffer_hunk_at(const BufferDiff *d, int row, int *offse
  return(NULL);
 }
 
-/** buffer_caret_note - Remember the caret by its line and byte, before the swap of hunks @d from row @head on. */
-static void buffer_caret_note(const BUFFER *b, const BufferDiff *d, int head, BufferCaretLine *c)
+/* Rows of the buffer and the rows that take their place: whole lines on both sides. */
+typedef struct
 {
- const BufferHunk *hk;
- int y, offset;
+ int old_at, n_old, new_at, n_new;
+} BufferRowsPair;
 
- memset(c, 0, sizeof *c);
+/**
+ * buffer_pair_whole_lines - Let a pair of rows begin and end where a line does, on both sides.
+ * @o, @mo: the rows of the buffer and how many; @w, @mw: the rows of the new text.
+ *
+ * The rows around the pair are the same in both, so each step takes one of each.
+ */
+static void buffer_pair_whole_lines(BufferRowsPair *p, const STRING *o, int mo, const STRING *w, int mw)
+{
+ while (p->old_at > 0 && p->new_at > 0 &&
+        (!buffer_rows_end_line(o, p->old_at - 1) || !buffer_rows_end_line(w, p->new_at - 1)))
+ {
+  p->old_at--;
+  p->new_at--;
+  p->n_old++;
+  p->n_new++;
+ }
+ while (p->old_at + p->n_old < mo && p->new_at + p->n_new < mw && p->n_old > 0 && p->n_new > 0 &&
+        (!buffer_rows_end_line(o, p->old_at + p->n_old - 1) || !buffer_rows_end_line(w, p->new_at + p->n_new - 1)))
+ {
+  p->n_old++;
+  p->n_new++;
+ }
+}
+
+/** buffer_rows_byte_place - The row and column of byte @at of rows joined by buffer_rows_join; the end of a row that
+ * goes on below is that row's first byte. */
+static void buffer_rows_byte_place(const STRING *rows, int n, int at, POINT *p)
+{
+ int y, size;
+
+ for (y = 0; y < n - 1; y++)
+ {
+  size = rows[y].len + (buffer_rows_end_line(rows, y) != 0);
+  if (at < size)
+   break;
+  at -= size;
+ }
+ p->y = y;
+ p->x = at < rows[y].len ? at : rows[y].len;
+}
+
+/** buffer_caret_in_pair - Find the caret's place in the rows that replace the ones it stands in.
+ * Return: 1 with @to set, or 0 when the two differ too much or memory ran out. */
+static int buffer_caret_in_pair(const BUFFER *b, const STRING *lines, int n, const BufferRowsPair *p, POINT *to)
+{
+ BufferWords a, w;
+ BufferSeq q;
+ int *match = NULL, at = b->b.x, y, ok;
+
+ if (p->n_new == 0)                      /* the lines went: the line below them, or the end */
+ {
+  to->y = p->new_at < n ? p->new_at : n - 1;
+  to->x = p->new_at < n ? 0 : lines[to->y].len;
+  return(1);
+ }
+ for (y = p->old_at; y < b->b.y; y++)
+  at += b->bf[y].len + (buffer_rows_end_line(b->bf, y) != 0);
+ ok = buffer_words_of(&a, b->bf + p->old_at, p->n_old);
+ ok = buffer_words_of(&w, lines + p->new_at, p->n_new) && ok;
+ if (ok)
+  match = buffer_malloc((size_t)(a.n + 1) * sizeof(int));
+ q.a = a.word;
+ q.b = w.word;
+ q.ha = a.hash;
+ q.hb = w.hash;
+ q.keyed = 1;
+ ok = match != NULL && buffer_myers(&q, a.n, w.n, E_BUFFER_DIFF_MAX, match);
+ if (ok)
+ {
+  buffer_rows_byte_place(lines + p->new_at, p->n_new, buffer_caret_through(&a, &w, match, at), to);
+  to->y += p->new_at;
+ }
+ free(match);
+ buffer_words_free(&a);
+ buffer_words_free(&w);
+ return(ok);
+}
+
+/**
+ * buffer_caret_aim - Where the caret stands in the text that is about to take the place of the buffer's.
+ * @lines, @n: the new rows; @d, @head, @tail: the swap's hunks and the rows alike at both ends; @to: receives the place.
+ *
+ * What the user gets: a rename, a format or a file read again leaves him at the character he was at,
+ * whatever Max. Columns is and however the lines around it wrap.  All that changed is read together, so
+ * the answer does not depend on where rows end; a change too large for that is read in the caret's own
+ * hunk.
+ * Return: 1, or 0 when the caret is left to the row arithmetic.
+ */
+static int buffer_caret_aim(const BUFFER *b, const STRING *lines, int n, const BufferDiff *d, int head, int tail,
+                            POINT *to)
+{
+ BufferRowsPair p = {head, b->mxlines - head - tail, head, n - head - tail};
+ const BufferHunk *hk;
+ int offset;
+
  if (b->b.y < 0 || b->b.y >= b->mxlines)
-  return;
- c->row = wpe_line_first_row(b, b->b.y);
- for (c->byte = b->b.x, y = c->row; y < b->b.y; y++)
-  c->byte += b->bf[y].len;
- hk = buffer_hunk_at(d, c->row - head, &offset);
- for (y = hk ? head + hk->old_at : c->row; y < c->row; y++)
-  c->nth += wpe_row_ends_line(b, y) != 0;
- c->text = buffer_line_copy(b, c->row, &c->len);
-}
-
-/** buffer_goes_on_alike - Do two texts have their next bytes, or their ends, alike? */
-static int buffer_goes_on_alike(const char *a, int na, const char *b, int nb)
-{
- int n = na < BUFFER_ALIKE_BYTES ? na : BUFFER_ALIKE_BYTES;
-
- if (n < BUFFER_ALIKE_BYTES && na != nb)
   return(0);
- return(nb >= n && memcmp(a, b, (size_t)n) == 0);
-}
-
-/** buffer_alike_next - The nearest place where @a and @b go on alike: @da and @db bytes on.  Return: 1 when there is one. */
-static int buffer_alike_next(const char *a, int na, const char *b, int nb, int *da, int *db)
-{
- int both;
-
- for (both = 1; both <= 2 * BUFFER_ALIKE_REACH; both++)
-  for (*da = both > BUFFER_ALIKE_REACH ? both - BUFFER_ALIKE_REACH : 0;
-       *da <= both && *da <= BUFFER_ALIKE_REACH; (*da)++)
-  {
-   *db = both - *da;
-   if (*da <= na && *db <= nb && buffer_goes_on_alike(a + *da, na - *da, b + *db, nb - *db))
-    return(1);
-  }
- return(0);
-}
-
-/**
- * buffer_caret_byte - Where byte @at of line @a stands in the line @b that takes its place.
- *
- * The two are read together, and at each difference the nearest place where
- * they go on alike is looked for, so a caret behind a renamed word is behind
- * it after the change, however many words of the line were renamed.  A caret
- * inside a piece that was replaced stands at the end of the new one.
- */
-static int buffer_caret_byte(const char *a, int na, const char *b, int nb, int at)
-{
- int i = 0, j = 0, da, db;
-
- while (i < at)
+ *to = b->b;
+ buffer_pair_whole_lines(&p, b->bf, b->mxlines, lines, n);
+ if (b->b.y < p.old_at)
+  return(1);
+ if (b->b.y >= p.old_at + p.n_old)
  {
-  if (i < na && j < nb && a[i] == b[j])
-  {
-   i++;
-   j++;
-   continue;
-  }
-  if (!buffer_alike_next(a + i, na - i, b + j, nb - j, &da, &db))
-   return(nb - (na - at) > j ? nb - (na - at) : j);
-  i += da;
-  j += db;
+  to->y += n - b->mxlines;
+  return(1);
  }
- return(j);
+ if (buffer_caret_in_pair(b, lines, n, &p, to))
+  return(1);
+ hk = buffer_hunk_at(d, b->b.y - head, &offset);
+ if (hk == NULL)
+ {
+  to->y = b->b.y + offset;
+  return(1);
+ }
+ p.old_at = head + hk->old_at;
+ p.n_old = hk->n_del;
+ p.new_at = head + hk->new_at;
+ p.n_new = hk->n_ins;
+ buffer_pair_whole_lines(&p, b->bf, b->mxlines, lines, n);
+ return(buffer_caret_in_pair(b, lines, n, &p, to));
 }
 
 /**
- * buffer_caret_put - Put the caret back on its text after a swap.
- * @c: what buffer_caret_note kept, freed here; the rest as there.
+ * buffer_caret_land - Put the caret where buffer_caret_aim said, and let the step's newest record know it.
  *
- * What the user gets: a rename, a format or a file read again leaves him at
- * the character he was at, whatever Max. Columns is and however the lines
- * around it wrap now.
+ * What the user gets: Undo gives him the place from before the change, and Redo this one.
  */
-static void buffer_caret_put(BUFFER *b, const BufferDiff *d, int head, BufferCaretLine *c)
+static void buffer_caret_land(BUFFER *b, const POINT *to, int recorded)
 {
- const BufferHunk *hk;
- WpeLinePlace at;
- POINT p;
- char *text;
- int offset, y, last, len;
-
- if (c->text == NULL)
+ e_buffer_cursor_set(b, to->y, to->x);
+ if (!recorded || b->ud == NULL || b->ud->type != E_UNDO_LINES)
   return;
- hk = buffer_hunk_at(d, c->row - head, &offset);
- y = c->row + offset;
- if (hk != NULL)
- {
-  y = head + hk->new_at;
-  last = y + (hk->n_ins > 0 ? hk->n_ins - 1 : 0);
-  for (; c->nth > 0 && y < last; y++)
-   c->nth -= wpe_row_ends_line(b, y) != 0;
- }
- if (y >= b->mxlines)
-  y = b->mxlines - 1;
- y = wpe_line_first_row(b, y);
- text = buffer_line_copy(b, y, &len);
- if (text != NULL)
- {
-  p.y = y;
-  p.x = 0;
-  e_buffer_file_place(b, &p, &at);
-  at.byte = buffer_caret_byte(c->text, c->len, text, len, c->byte);
-  e_buffer_row_place(b, &at, &p);
-  e_buffer_cursor_set(b, p.y, p.x);
- }
- free(text);
- free(c->text);
- c->text = NULL;
+ b->ud->caret_left = b->b;
+ b->ud->flags |= E_UNDO_CARET_LEFT;
 }
 
 /**
@@ -7001,10 +7206,11 @@ static void buffer_caret_put(BUFFER *b, const BufferDiff *d, int head, BufferCar
  */
 int e_buffer_replace_rows(BUFFER *b, STRING *lines, int n, WpeBufferStep step)
 {
- BufferCaretLine caret;
+ const Undo *before;
  BufferDiff d;
+ POINT caret;
  char *used;
- int head, tail, na, nb, r, i;
+ int head, tail, na, nb, r, i, aimed;
 
  if (n == 0)
  {
@@ -7034,11 +7240,11 @@ int e_buffer_replace_rows(BUFFER *b, STRING *lines, int n, WpeBufferStep step)
   free(used);
   return(E_BUFFER_NOMEM);
  }
- buffer_caret_note(b, &d, head, &caret);
+ before = b->ud;
+ aimed = d.nhunks > 0 && buffer_caret_aim(b, lines, n, &d, head, tail, &caret);
  r = buffer_swap_hunks(b, lines, used, head, &d, step);
- if (r == E_BUFFER_OK && d.nhunks > 0)
-  buffer_caret_put(b, &d, head, &caret);
- free(caret.text);
+ if (r == E_BUFFER_OK && aimed)
+  buffer_caret_land(b, &caret, b->ud != before);
  free(d.hunks);
  for (i = 0; i < n; i++)
   if (!used[i])

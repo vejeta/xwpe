@@ -74,15 +74,17 @@
                                         selection deleted or typed over) */
 #define E_UNDO_EOL             512   /* a change of the line break style: a replay gives back
                                         eol_back, with the rows as they were in that style */
+#define E_UNDO_CARET_LEFT     1024   /* caret_left holds the caret as the change left it: the
+                                        inverse record ends its replay there */
 
 /* No two flags of a record share a bit: a flag added on another branch with the same
    number is a build error, not a record that means two things. */
 #define E_UNDO_FLAGS_ALL (E_UNDO_MORE | E_UNDO_EMPTIED | E_UNDO_STEP_BLOCK | E_UNDO_REDO_VIEW | \
                           E_UNDO_CURSOR_VIEW | E_UNDO_SUMMED | E_UNDO_BLOCK_KEPT | \
-                          E_UNDO_JOINED | E_UNDO_BLOCK_AS_STEP | E_UNDO_EOL)
+                          E_UNDO_JOINED | E_UNDO_BLOCK_AS_STEP | E_UNDO_EOL | E_UNDO_CARET_LEFT)
 #define E_UNDO_FLAGS_SUM (E_UNDO_MORE + E_UNDO_EMPTIED + E_UNDO_STEP_BLOCK + E_UNDO_REDO_VIEW + \
                           E_UNDO_CURSOR_VIEW + E_UNDO_SUMMED + E_UNDO_BLOCK_KEPT + \
-                          E_UNDO_JOINED + E_UNDO_BLOCK_AS_STEP + E_UNDO_EOL)
+                          E_UNDO_JOINED + E_UNDO_BLOCK_AS_STEP + E_UNDO_EOL + E_UNDO_CARET_LEFT)
 _Static_assert(E_UNDO_FLAGS_ALL == E_UNDO_FLAGS_SUM, "two Undo flags share a bit");
 
 /* What e_buffer_change_end tells its caller. */

@@ -887,7 +887,19 @@ static void case_the_caret_stays_on_its_text_when_the_whole_text_is_replaced(voi
   {"in a line below a renamed one", "alpha " FILLER ";\n" FILLER "x|y\n", "b " FILLER ";\n" FILLER "x|y\n"},
   {"below lines that were put in", "one\n" FILLER "x|y\n", "zero\nhalf " FILLER "\none\n" FILLER "x|y\n"},
   {"in a line that was indented anew", "{\n\tfoo(" FILLER "a|);\n}\n", "{\n    foo(" FILLER "a|);\n}\n"},
-  {"inside a piece that was replaced", FILLER "old|word here\n", FILLER "new text| here\n"},
+  {"inside a word that was replaced by two", FILLER "old|word here\n", FILLER "new| text here\n"},
+  {"behind a name whose new one begins alike", "/* " FILLER "*/ for (i = 0; i| < n; i++)\n", "/* " FILLER "*/ for (index = 0; index| < n; index++)\n"},
+  {"in front of an arrow", FILLER "if (n && n|->a == n->b)\n", FILLER "if (node && node|->a == node->b)\n"},
+  {"behind a name that got a digit", FILLER "int omega| = 1;\n", FILLER "int omega2| = 1;\n"},
+  {"behind the first of names with a sign between", FILLER "x| = x * x + y;\n", FILLER "width| = width * width + y;\n"},
+  {"behind the last of them", FILLER "x = x * x| + y;\n", FILLER "width = width * width| + y;\n"},
+  {"in a line that was broken in front of it", "f(" FILLER "one, two|, three);\n", "f(" FILLER "one,\n    two|, three);\n"},
+  {"in a line that was joined to the one above", "f(" FILLER "one,\n  two|, three);\n", "f(" FILLER "one, two|, three);\n"},
+  {"at the end of a line, a line put in below", "one|\n" FILLER "\n", "one|\nnew\n" FILLER "\n"},
+  {"at the start of a line, a line put in above", "one\n|two " FILLER "\n", "one\nnew\n|two " FILLER "\n"},
+  {"on an empty line", "one " FILLER "\n|\ntwo\n", "uno " FILLER "\n|\ndos\n"},
+  {"in a line that went", "one\ntw|o " FILLER "\nthree\n", "one\n|three\n"},
+  {"at the end of a text with no last break", FILLER "alpha|", FILLER "b|"},
   {"in a line with nothing changed", FILLER "\nab|c\nlast\n", FILLER "\nab|c\nLAST " FILLER "\n"},
   {"behind letters of three bytes", FILLER "\xe6\xbc\xa2\xe5\xad\x97 alpha| \xe6\xbc\xa2\n", FILLER "\xe6\xbc\xa2\xe5\xad\x97 b| \xe6\xbc\xa2\n"},
  };
@@ -895,6 +907,7 @@ static void case_the_caret_stays_on_its_text_when_the_whole_text_is_replaced(voi
  char old_text[1024], new_text[1024], name[160];
  WpeLinePlace from, want, got;
  size_t i, w;
+ int turns;
  POINT p;
 
  for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
@@ -917,6 +930,18 @@ static void case_the_caret_stays_on_its_text_when_the_whole_text_is_replaced(voi
    p = buf.b;
    e_buffer_file_place(&buf, &p, &got);
    chk("11b Undo gives the caret back", got.line * 10000 + got.byte, from.line * 10000 + from.byte);
+   for (turns = 0; turns < 2; turns++)
+   {
+    e_buffer_redo(&buf, &scr);
+    p = buf.b;
+    e_buffer_file_place(&buf, &p, &got);
+    snprintf(name, sizeof name, "11b Redo: %s, at %d columns", rows[i].what, widths[w]);
+    chk(name, got.line * 10000 + got.byte, want.line * 10000 + want.byte);
+    e_buffer_undo(&buf, &scr);
+    p = buf.b;
+    e_buffer_file_place(&buf, &p, &got);
+    chk("11b Undo again", got.line * 10000 + got.byte, from.line * 10000 + from.byte);
+   }
    fixture_free();
   }
 }
