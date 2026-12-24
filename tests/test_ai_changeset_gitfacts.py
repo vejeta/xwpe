@@ -18,6 +18,7 @@ import subprocess
 import pytest
 import gui_owner
 import host_git
+import program_gate
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until, pane_text_with_history
 from gui_owner import REVIEW_SETTLED
@@ -290,7 +291,9 @@ def test_a_slow_git_takes_longer_and_does_not_refuse_the_run(tmp_path):
     _projects(ws, 45)
     slow = tmp_path / "bin"
     slow.mkdir()
-    (slow / "git").write_text('#!/bin/sh\nsleep 0.2\nexec %s "$@"\n' % shlex.quote(host_git.real_path()))
+    slow_git = program_gate.sleeping_program(
+        '#!/bin/sh\nsleep 0.2\nexec %s "$@"\n', "the row proves a git that answers slowly: its own sleep is the subject")
+    (slow / "git").write_text(slow_git % shlex.quote(host_git.real_path()))
     (slow / "git").chmod(0o755)
     env = {"PATH": "%s:%s" % (slow, os.environ["PATH"]), "XWPE_AI_CONTAIN_READ": str(slow)}
     rows, trace, _ = _review_all(tmp_path, ws, [("p042/tools/pre-commit", SCRIPT)], env=env)
