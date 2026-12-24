@@ -45,7 +45,7 @@ we_ai_ws.c|b:ws_look_enter|1|keep|opens the level in which the review's rows are
 we_ai_ws.c|e:ws_look_enter|1|keep|opens the level in which the review's rows are looked for; no file or record is touched
 we_ai_ws.c|a:ws_look|1|keep|leaves that level; the rows are read by the record's owner, and what is kept for the next start is added to the checkpoint's folder
 we_ai_ws.c|b:ws_look|1|keep|leaves that level; the rows are read by the record's owner, and what is kept for the next start is added to the checkpoint's folder
-we_ai_ws.c|e:ws_look|1|keep|leaves that level; the rows are read by the record's owner, and what is kept for the next start is added to the checkpoint's folder
+we_ai_ws.c|e:ws_look|2|keep|leaves that level; the rows are read by the record's owner, and what is kept for the next start is added to the checkpoint's folder; asks the owner of children whether a program of the run still lives, which walks the system's process list and no folder of the user's
 we_ai_ws.c|a:ws_kept_complete|1|keep|leaves the level in which the old texts still missing are added to the checkpoint's folder
 we_ai_ws.c|b:ws_kept_complete|1|keep|leaves the level in which the old texts still missing are added to the checkpoint's folder
 we_ai_ws.c|e:ws_kept_complete|1|keep|leaves the level in which the old texts still missing are added to the checkpoint's folder
