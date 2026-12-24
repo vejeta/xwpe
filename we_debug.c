@@ -38127,7 +38127,7 @@ static int e_lsp_replace_buffer(FENSTER *f, const char *newtext)
  {
   char m[E_LSP_WRAPPED_SAY];
 
-  snprintf(m, sizeof(m), E_LSP_WRAPPED_FMT, e_d_dap_basename(f->datnam));
+  WPE_FMT_SHOWN(m, E_LSP_WRAPPED_FMT,e_d_dap_basename(f->datnam));
   e_lsp_ui_trace("lsp change refused: wrapped lines");
   e_message(0, m, f);
   return(0);
