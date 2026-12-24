@@ -2201,18 +2201,14 @@ static char *ai_read_first_line(const char *path)
 {
  WpeReadAsk ask = WPE_READ_ASK_CONFIG(AI_KEY_FILE_WHAT);
  WpeReadOutcome o;
- FILE *fp = wpe_read_stream_open(path, &ask, &o);
- char *line = NULL;
- size_t room = 0;
- ssize_t l;
- if (!fp) return NULL;
- l = getline(&line, &room, fp);
- fclose(fp);
- while (l > 0 && (line[l-1] == '\n' || line[l-1] == '\r' ||
-                  line[l-1] == ' '  || line[l-1] == '\t')) line[--l] = '\0';
- if (l > 0) return line;
- free(line);
- return NULL;
+ size_t len = 0;
+ char *text = wpe_read_text(path, &ask, &len, &o), *line = NULL;
+ if (!text) return NULL;
+ len = strcspn(text, "\n");
+ while (len && (text[len-1] == '\r' || text[len-1] == ' ' || text[len-1] == '\t')) len--;
+ if (len) line = wpe_fmt_dup_bytes(text, len);
+ free(text);
+ return line;
 }
 
 /* Resolve an API key by the expectable convention: the standard env var first

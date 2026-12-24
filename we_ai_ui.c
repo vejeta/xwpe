@@ -18147,13 +18147,14 @@ static void ai_opt_add_field(W_OPTSTR *o, int lx, int x, int y, int w, int least
  */
 static void ai_opt_show_field(W_O_WRSTR *w, const char *value)
 {
- int room = ai_opt_field_room(value, w->wmx);
+ const char *text = value ? value : "";
+ int room = ai_opt_field_room(text, w->wmx);
  char *txt = w->txt;
  if (room > w->wmx) txt = realloc(w->txt, (size_t)room + 1);
  if (!txt) { w->txt[0] = '\0'; return; }
  w->txt = txt;
  w->wmx = room;
- snprintf(w->txt, (size_t)w->wmx + 1, "%s", value ? value : "");
+ memcpy(w->txt, text, strlen(text) + 1);      /* the room was made for it */
 }
 
 /** ai_opt_typed - What was typed in a field, without the blanks around it (free it); NULL when there is nothing. */

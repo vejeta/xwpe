@@ -9,12 +9,10 @@
 # The one format that is not a literal and is left as it is: we_fl_unix.c
 # (WpeHandleFileManager) printf(e_msg[ERR_EXEC], filen) writes to stdout, a
 # stream, which is out of this rule's class (the stream is the storage).
-FMT|we_ai.c|ai_add_workspace_header|1|move
 FMT|we_ai.c|ai_capture_timeout_result|1|move
 FMT|we_ai.c|ai_endpoint_hostport|1|move
 FMT|we_ai.c|ai_endpoint_prefix|1|move
 FMT|we_ai.c|ai_get_api_key|1|move
-FMT|we_ai.c|ai_headers|2|move
 FMT|we_ai.c|ai_listing_answer|1|move
 FMT|we_ai.c|ai_listing_http_error|2|move
 FMT|we_ai.c|ai_listing_names|1|move
@@ -90,7 +88,6 @@ FMT|we_ai_ui.c|ai_op_failure_line|2|move
 FMT|we_ai_ui.c|ai_op_hold_reply|1|move
 FMT|we_ai_ui.c|ai_op_note_window_gone|1|move
 FMT|we_ai_ui.c|ai_opt_refuse_provider_name|1|move
-FMT|we_ai_ui.c|ai_opt_sync_widgets|3|move
 FMT|we_ai_ui.c|ai_pane_attn|1|move
 FMT|we_ai_ui.c|ai_plan_finish|3|move
 FMT|we_ai_ui.c|ai_plan_register_rows|1|move
@@ -110,8 +107,6 @@ FMT|we_ai_ui.c|ai_say_history_cut|1|move
 FMT|we_ai_ui.c|ai_scope_note_allowed|2|move
 FMT|we_ai_ui.c|ai_scope_refuse|1|move
 FMT|we_ai_ui.c|ai_scope_skipped_note|1|move
-FMT|we_ai_ui.c|ai_set_endpoint|1|move
-FMT|we_ai_ui.c|ai_set_typed_key|1|move
 FMT|we_ai_ui.c|ai_slash_expand|2|move
 FMT|we_ai_ui.c|ai_spin_cb|1|move
 FMT|we_ai_ui.c|ai_sr_apply_block|1|move
@@ -129,7 +124,6 @@ FMT|we_ai_ui.c|e_ai_complete|1|move
 FMT|we_ai_ui.c|e_ai_fix_build|1|move
 FMT|we_ai_ui.c|e_ai_host|2|move
 FMT|we_ai_ui.c|e_ai_menu_items|4|move
-FMT|we_ai_ui.c|e_ai_opt_pick_model|1|move
 FMT|we_ai_ui.c|e_ai_prompt1|1|move
 FMT|we_ai_ui.c|e_ai_prompt|1|move
 FMT|we_ai_ui.c|host_end_session_notice|1|move
