@@ -710,6 +710,209 @@ def test_f8_off_a_long_sort_says_where_he_stands_and_goes_on(tmp_path):
                           what="the row that names Pause while the sort runs"), _text(w)
 
 
+# One state for his step: it begins at his F8, before the first request is sent, and ends where the
+# stop is shown to him.  A Pause pressed inside it while no request runs is kept, says "Pausing" at
+# once and the stop is shown as the Pause's; a Pause at the end of it says what a Pause at a stopped
+# program says.  The editor holds a stop it has read, before it is judged or shown, until the row
+# writes to the fifo (XWPE_UI_HOLD=debug-step-stop-quiet=<fifo>), so no clock decides the moment.
+HOLD_STEP = "debug-step-stop"
+PAUSING = "Pausing"
+NOTHING_TO_PAUSE = "Nothing to pause"
+
+
+class StepHold:
+    """The fifo that lets a held stop go, and the trace that says it is held."""
+
+    def __init__(self, tmp_path):
+        self.fifo = str(tmp_path.parent / (tmp_path.name + ".step"))
+        self.trace = str(tmp_path.parent / (tmp_path.name + ".trace"))
+        os.mkfifo(self.fifo)
+
+    def env(self, more=None):
+        return dict(more or {}, XWPE_UI_TRACE=self.trace,
+                    XWPE_UI_HOLD="%s-quiet=%s" % (HOLD_STEP, self.fifo))
+
+    def held(self, w, count=1):
+        return wait_trace(w, self.trace, "hold debug-step-stop", PAUSE_STOP_S, count=count)
+
+    def release(self):
+        fd = os.open(self.fifo, os.O_RDWR)
+        try:
+            os.write(fd, b"x")
+        finally:
+            os.close(fd)
+
+
+HOLDS_MAX = 6                 # the stops of one step the row lets go before it gives up
+
+
+def wait_trace_count(hold):
+    """How many stops the editor has held so far."""
+    return gui_owner.trace_text(hold.trace).count("hold debug-step-stop")
+
+
+def _gdb_to_the_comparator(w, text_line=C_QSORT_CMP_LINE):
+    """Run to the comparator's first line and leave no breakpoint, so only F8 decides where it stops."""
+    _go_to_line(w, text_line)
+    w.key(CTRL_G, "b", delay=0.5)
+    w.key(CTRL_G, "r", delay=1.0)
+    assert wait_until(w, lambda: w.mark_line() == text_line, PAUSE_START_S * 2,
+                      what="the stop in the comparator"), _text(w)
+    _go_to_line(w, text_line)
+    w.key(CTRL_G, "b", delay=0.5)
+
+
+def _pause_kept_then_shown(w, hold, line_ok):
+    """Pause while a stop is held: the row says Pausing, and once the stop goes the Pause's stop
+    stands on a line @line_ok accepts, under "Paused"."""
+    w.key(CTRL_G, "i")
+    assert wait_until(w, lambda: PAUSING in w.display()[-1], PAUSE_STOP_S,
+                      what="the row that says Pausing"), _text(w)
+    def shown():
+        return line_ok(w.mark_line()) and "Paused" in w.display()[-1]
+
+    let_go = [wait_trace_count(hold)]         # the stops let go so far: every one the step holds goes
+
+    def shown_or_let_go():
+        if shown():
+            return True
+        if wait_trace_count(hold) > let_go[0]:
+            let_go[0] += 1
+            hold.release()
+        return False
+
+    hold.release()
+    assert wait_until(w, shown_or_let_go, PAUSE_STOP_S * HOLDS_MAX,
+                      what="the Pause on his line"), _text(w)
+
+
+# @scenario SC-debug-172
+def test_pause_at_the_stop_of_his_f8_is_kept_under_gdb(tmp_path):
+    """The stop of the F8 itself, read and not judged: a Pause there is the stop's."""
+    require("gcc", "gdb")
+    hold = StepHold(tmp_path)
+    with WpeSession(str(tmp_path), C_QSORT, filename="p.c", wait=2.0,
+                    env_extra=hold.env({"XWPE_GDB_INTERFACE": "cli"})) as w:
+        _gdb_to_the_comparator(w)
+        w.key(F8)
+        assert hold.held(w), "the stop of F8 was not held"
+        _pause_kept_then_shown(w, hold, lambda line: line == C_QSORT_CMP_LINE + 1)
+
+
+# @scenario SC-debug-172
+def test_pause_at_the_stop_of_f8_in_a_library_is_kept_under_gdb(tmp_path):
+    """F8 off the comparator ends in the library; the Pause kept there shows his line, not the finish."""
+    require("gcc", "gdb")
+    hold = StepHold(tmp_path)
+    with WpeSession(str(tmp_path), C_QSORT_BIG, filename="p.c", wait=2.0,
+                    env_extra=hold.env({"XWPE_GDB_INTERFACE": "cli"})) as w:
+        _gdb_to_the_comparator(w)
+        w.key(F8)
+        assert hold.held(w), "the stop of the first F8 was not held"
+        hold.release()
+        assert wait_until(w, lambda: w.mark_line() == C_QSORT_CMP_LINE + 1, PAUSE_STOP_S,
+                          what="the end of the comparator"), _text(w)
+        w.key(F8)
+        assert hold.held(w, 2), "the library stop of the second F8 was not held"
+        _pause_kept_then_shown(w, hold, lambda line: line in AFTER_BIG_SORT)
+
+
+# @scenario SC-debug-172
+def test_pause_between_the_finishes_of_a_way_out_is_kept_under_gdb(tmp_path):
+    """Between two finishes of the way out the stop is judged and not shown: the Pause kept there wins."""
+    require("gcc", "gdb")
+    hold = StepHold(tmp_path)
+    with WpeSession(str(tmp_path), C_QSORT_BIG, filename="p.c", wait=2.0,
+                    env_extra=hold.env({"XWPE_GDB_INTERFACE": "cli"})) as w:
+        _gdb_to_the_comparator(w)
+        w.key(F8)
+        assert hold.held(w), "the stop of the first F8 was not held"
+        hold.release()
+        assert wait_until(w, lambda: w.mark_line() == C_QSORT_CMP_LINE + 1, PAUSE_STOP_S,
+                          what="the end of the comparator"), _text(w)
+        w.key(F8)
+        assert hold.held(w, 2), "the library stop was not held"
+        hold.release()
+        assert hold.held(w, 3), "the stop between two finishes was not held"
+        _pause_kept_then_shown(w, hold, lambda line: line in AFTER_BIG_SORT)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("name,filename,text,line,tools,env",
+                         [pytest.param(*c, id=c[0]) for c in SORT_CASES])
+def test_pause_at_the_stop_of_his_f8_is_kept_under_an_adapter(tmp_path, name, filename, text, line,
+                                                              tools, env):
+    require(*tools)
+    if filename == "main.go":
+        (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    hold = StepHold(tmp_path)
+    with WpeSession(str(tmp_path), text, filename=filename, wait=2.0,
+                    env_extra=hold.env(env)) as w:
+        _go_to_line(w, line)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        if w.mark_line() != line:
+            w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == line, PAUSE_START_S,
+                          what="the stop in his callback"), _text(w)
+        _go_to_line(w, line)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(F8)
+        assert hold.held(w), "the stop of F8 was not held"
+        _pause_kept_then_shown(w, hold, lambda mark: mark is not None)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_pause_after_a_step_ended_says_the_program_is_stopped_under_gdb(tmp_path, interface):
+    """The end of the step: a Pause at the stop says what it says at any stopped program, and the
+    next F8 is not turned into a Pause nobody asked for."""
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_QSORT, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        _gdb_to_the_comparator(w)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == C_QSORT_CMP_LINE + 1, PAUSE_STOP_S,
+                          what="the end of the comparator"), _text(w)
+        w.key(CTRL_G, "i")
+        assert wait_until(w, lambda: NOTHING_TO_PAUSE in w.display()[-1], PAUSE_STOP_S,
+                          what="the word of a Pause at a stopped program"), _text(w)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() in (11, 12), PAUSE_STOP_S,
+                          what="his line after the sort"), _text(w)
+        assert "Paused" not in w.display()[-1], _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("name,filename,text,line,tools,env",
+                         [pytest.param(*c, id=c[0]) for c in SORT_CASES])
+def test_pause_after_a_step_ended_says_the_program_is_stopped_under_an_adapter(
+        tmp_path, name, filename, text, line, tools, env):
+    require(*tools)
+    if filename == "main.go":
+        (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), text, filename=filename, wait=2.0, env_extra=env) as w:
+        _go_to_line(w, line)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        if w.mark_line() != line:
+            w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == line, PAUSE_START_S,
+                          what="the stop in his callback"), _text(w)
+        _go_to_line(w, line)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None and "Pause" not in w.display()[-1],
+                          PAUSE_STOP_S, what="a stop in his code after F8"), _text(w)
+        w.key(CTRL_G, "i")
+        assert wait_until(w, lambda: NOTHING_TO_PAUSE in w.display()[-1], PAUSE_STOP_S,
+                          what="the word of a Pause at a stopped program"), _text(w)
+
+
 # Where his mark stands above frame 0 (Pause in a sleep, a signal in raise()), the next F8 stops on
 # the very next line of his: it never passes one without a stop.
 C_SLEEPS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(10);\n"

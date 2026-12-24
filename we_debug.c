@@ -421,6 +421,33 @@ static int  e_d_ga_leave_unknown_source(ECNT *cn);
 static int e_d_leave_back_to_his_code(ECNT *cn);   /* (below) */
 static int e_d_leave_steps;          /* the finishes sent since his code was last shown */
 static int e_d_reached_his_code;     /* a stop in his code was shown this session */
+/* One state for a step of his (F7, F8): it begins at his key, before the first request is
+   sent, and ends where the stop is shown to him, whatever that stop is (his line, the bound
+   of the way out, an error, the program's end, a new session).  A Pause pressed while it is
+   open and no request runs has no program to interrupt: it is kept, and the stop that comes is
+   shown as the Pause's. */
+static int e_d_step_open;
+static int e_d_pause_kept;           /* Pause pressed inside an open step with no request running */
+
+/**
+ * e_d_step_begin - His step key (F7, F8) is about to send its first request.
+ */
+static void e_d_step_begin(void)
+{
+ e_d_step_open = 1;
+ e_d_pause_kept = 0;
+}
+
+/**
+ * e_d_step_close - The step has ended where he sees its stop (or the session
+ * ended): a Pause is a Pause at a stopped program again, and one kept for the
+ * step is forgotten.
+ */
+static void e_d_step_close(void)
+{
+ e_d_step_open = 0;
+ e_d_pause_kept = 0;
+}
 static int  e_d_gdb_finish_out_of_pause(FENSTER *f, int sw);
 static int  e_d_pdb_stop_parse(const char *p, char *file, size_t n, int *line);
 static void e_d_pdb_start_line(const char *line);
@@ -2669,6 +2696,19 @@ static void e_d_pause_taken(void)
 }
 
 /**
+ * e_d_pause_kept_is_taken - The stop about to be shown is the one a kept Pause
+ * asked for: the status row says "Paused" at its end, as for an interrupt.
+ */
+static void e_d_pause_kept_is_taken(void)
+{
+ if (!e_d_pause_kept)
+  return;
+ e_d_pause_kept = 0;
+ e_d_run.pause = E_D_PAUSE_ASKED;
+ e_d_pause_taken();
+}
+
+/**
  * e_d_line_says_sigint - Does this signal report name SIGINT?
  * @line: the debugger's report.
  * Return: 1 when it does, in gdb's, dbx's or sdb's words.
@@ -3178,7 +3218,9 @@ static void e_d_run_stop_tail(ECNT *cn, const E_D_RUN_OPS *ops)
  if (e_d_run_going())
   return;
  e_d_run_say_own_sigint(cn);
+ e_d_pause_kept_is_taken();
  e_d_pause_report(cn);
+ e_d_step_close();
 }
 
 /* A user who answers the program in Messages is taken to the source by a stop;
@@ -3338,11 +3380,32 @@ static void e_d_run_deliver_held_stop(void *data);
    the replay is kept once whatever the number of holds. */
 static unsigned long e_d_run_stop_serial = 0;
 
+static void e_d_run_hold_lifted(void);
+/* The test hold ($XWPE_UI_HOLD="debug-step-stop-quiet=<fifo>", with a trace on) that keeps a stop
+   read inside one of his steps, before it is judged or shown, until a test writes to the fifo. */
+#define E_D_HOLD_STEP_STOP "debug-step-stop"
+
 static void e_d_run_hold_stop(void)
 {
  wpe_fd_del(e_d_run.ops->answer_fd());
  e_d_run.stop_held = 1;
  e_d_run_stop_serial = e_d_session_serial;
+ if (e_d_step_open && wpe_paint_hold_watch(E_D_HOLD_STEP_STOP, e_d_run_hold_lifted))
+ {
+  wpe_ui_trace("hold " E_D_HOLD_STEP_STOP);
+  return;
+ }
+ e_d_run_hold_lifted();
+}
+
+/**
+ * e_d_run_hold_lifted - Hand the stop that was read to the screen's owner.
+ *
+ * Called at once for every stop, and, for a stop inside one of his steps,
+ * when a test that holds it lets it go.
+ */
+static void e_d_run_hold_lifted(void)
+{
  if (e_d_paint_stop(e_d_run_deliver_held_stop, NULL, E_D_STOP_WHAT)
      != WPE_PAINT_REFUSED)
   return;
@@ -4997,6 +5060,7 @@ static void e_d_session_end(FENSTER *f)
  int ran = e_d_session_opened(), end, terminal;
  char died[E_D_DIED_LINE_MAX];
 
+ e_d_step_close();                 /* the program's end is where its step is shown to end */
  jdb_trace("e_d_quit: CALLED, e_d_swtch=%d, e_deb_type=%d\n",
            e_d_swtch, e_deb_type);
  /* Quit while the program still compiles for its session: the compiler is
@@ -5192,6 +5256,7 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  e_d_leave_steps = 0;
  e_d_dialogue.in_messages = 0;     /* no stop of this session took him from Messages yet */
  e_d_dialogue.put_there = 1;
+ e_d_step_close();                 /* a step of the last session ends with it */
  if (!built_here)
   e_d_built_snap_drop();
  e_d_built_note_open(cn);
@@ -14051,6 +14116,29 @@ static int e_d_run_signal_is_safe(void)
 }
 
 /**
+ * e_d_pause_in_step - Pause pressed inside one of his steps while no request
+ * of it runs: before its first request is sent, or with a stop read and not
+ * shown yet, or between two requests of its way out of a library.  There is
+ * no program to interrupt then.
+ * @f: the window the key was pressed in.
+ *
+ * The row says "Pausing" at once; the stop of the step is shown as the Pause's
+ * (e_d_run_stop_tail), or on his line instead of the request that would have
+ * gone on from it.  While a request runs the interrupt reaches it as ever.
+ * Return: 1 when Pause was kept here.
+ */
+static int e_d_pause_in_step(FENSTER *f)
+{
+ if (!e_d_step_open)
+  return(0);
+ if (e_d_run_going() && !e_d_run.stop_held && !e_d_run.stop_on_loop)
+  return(0);
+ e_d_pause_kept = 1;
+ e_d_say_pausing(f);
+ return(1);
+}
+
+/**
  * e_d_pause - Debug > Interrupt (pause), Ctrl-Break, Ctrl-G I: stop the
  * program that runs under the debugger where it is.
  * @f: the window the key was pressed in.
@@ -14065,6 +14153,8 @@ static int e_d_run_signal_is_safe(void)
 int e_d_pause(FENSTER *f)
 {
  if (e_d_start_refused(f) || e_d_ga_pause_takes_sync(f))
+  return(0);
+ if (e_d_pause_in_step(f))
   return(0);
  if (e_d_pause_refused(f))
   return(0);
@@ -20525,6 +20615,20 @@ static void e_d_say_source_changed(ECNT *cn)
   e_status_say_until_key(cn->f[cn->mxedt], E_D_SOURCE_CHANGED_SAY);
 }
 
+/**
+ * e_d_step_prepare - His step key is about to send its request: say that the
+ * source changed since the build, take the breakpoints out of the way, show
+ * the program's window, and open the step (e_d_step_begin).
+ * @f: the source window.
+ */
+static void e_d_step_prepare(FENSTER *f)
+{
+ e_d_say_source_changed(f->ed);
+ e_d_delbreak(f);
+ e_d_switch_out(1);
+ e_d_step_begin();
+}
+
 int e_d_step_next(FENSTER *f, int sw)
 {
  int ret, main_brk = 0;
@@ -20571,9 +20675,7 @@ int e_d_step_next(FENSTER *f, int sw)
    e_mk_brk_main(f, main_brk);
   return(ret);
  }
- e_d_say_source_changed(f->ed);
- e_d_delbreak(f);
- e_d_switch_out(1);
+ e_d_step_prepare(f);
  if (e_deb_type == DEB_DAP)
   return e_d_dap_step(f, sw);        /* sw -> "next" (over), else "stepIn" */
  if (e_deb_type == DEB_A68G)
@@ -23175,6 +23277,7 @@ static void e_d_keys_say_unsaid(void)
  */
 static void e_d_keys_drop_say(E_D_KEYS_DROP_WHY why)
 {
+ e_d_step_close();                 /* an answer given up on ends the step: its stop is not coming */
  if (e_d_ga.act_timer != E_D_GA_NO_TIMER)
  {
   wpe_timer_del(e_d_ga.act_timer);
@@ -23888,6 +23991,7 @@ static int e_d_dap_panic_entry_in_his_function(void)
 static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 #define E_D_DAP_VERB_OUT        "stepOut"
 #define E_D_DAP_VERB_ON         "continue"
+#define E_D_DAP_VERB_MAX        16      /* the longest of the verbs above, with its end */
 #define E_D_AFTER_STEP_SHOW     0
 #define E_D_AFTER_STEP_OUT      1
 #define E_D_AFTER_STEP_GO_ON    2
@@ -24438,6 +24542,28 @@ static void e_d_dc_stop_show(void *data)
  e_d_dap_stop_tail(cn, 1);
 }
 
+static char e_d_dap_leave_verb[E_D_DAP_VERB_MAX];   /* the request that goes on from the stop being judged */
+
+/**
+ * e_d_dap_leave_lifted - The stop of a way out is judged and not his: send
+ * the request that goes on from it, or, when a Pause was kept for the step,
+ * show the stop as the Pause's on his line.
+ */
+static void e_d_dap_leave_lifted(void)
+{
+ ECNT *cn = e_d_run.cn;
+
+ e_d_run.stop_on_loop = 0;           /* the run goes on, and its next stop is judged anew */
+ if (e_d_pause_kept)
+ {
+  e_d_pause_kept = 0;
+  e_d_run.pause = E_D_PAUSE_ASKED;
+  e_d_dap_stopped_by_pause(e_d_run_window(cn));
+  return;
+ }
+ e_d_dap_run_on(e_d_run_window(cn), e_d_dap_leave_verb);
+}
+
 /**
  * e_d_dc_stop_finished - The adapter has answered everything the stop
  * asks: the user sees the stop marked and the windows filled.
@@ -24463,11 +24589,14 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
  }
  if (st->leave_verb)
  {
-  const char *verb = st->leave_verb;
-
+  (void)WPE_FMT_SHOWN(e_d_dap_leave_verb, "%s", st->leave_verb);
   e_d_dc_free(st);
-  e_d_run.stop_on_loop = 0;           /* the run goes on, and its next stop is judged anew */
-  e_d_dap_run_on(e_d_run_window(cn), verb);
+  if (e_d_step_open && wpe_paint_hold_watch(E_D_HOLD_STEP_STOP, e_d_dap_leave_lifted))
+  {
+   wpe_ui_trace("hold " E_D_HOLD_STEP_STOP);
+   return;
+  }
+  e_d_dap_leave_lifted();
   return;
  }
  e_d_stop_keep(E_D_STOP_KEPT_DAP, cn);
@@ -27136,6 +27265,24 @@ static void e_d_gs_leave_finished(const E_D_CHAIN_END *end, void *ctx)
 static int e_d_ga_go_step(FENSTER *f, const char *cmd, const char *follow);   /* (below) */
 
 /**
+ * e_d_gdb_pause_kept_instead - The request that would go on from gdb's stop
+ * is not sent when a Pause was kept for the step: the stop is shown as the
+ * Pause's, on his line.
+ * @cn: the editor.
+ * Return: 1 when the stop was shown instead, 0 when nothing was kept.
+ */
+static int e_d_gdb_pause_kept_instead(ECNT *cn)
+{
+ if (!e_d_pause_kept)
+  return(0);
+ e_d_pause_kept = 0;
+ e_d_leave_steps = 0;
+ e_d_ga.be->pause_instead(cn);
+ e_d_pause_taken();
+ return(1);
+}
+
+/**
  * e_d_leave_back_to_his_code - A step ended in a library, after his code was
  * shown: send the program out of it with "finish", bounded, so F8 off the end
  * of his comparator or callback stands on the line of his code that called
@@ -27148,9 +27295,12 @@ static int e_d_leave_back_to_his_code(ECNT *cn)
 {
  if (!e_d_reached_his_code)
   return(0);
+ if (e_d_gdb_pause_kept_instead(cn))
+  return(1);
  if (++e_d_leave_steps > E_D_LEAVE_STEPS_MAX)
  {
   e_d_leave_steps = 0;
+  e_d_step_close();
   e_status_say_until_key(cn->f[cn->mxedt], E_D_STANDS_IN_LIBRARY_LINE);
   return(1);
  }
@@ -28121,6 +28271,8 @@ static void e_d_gg_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_ga.be->pause_instead(go->cn);
   return;
  }
+ if ((go->how == E_D_GO_STEP || go->how == E_D_GO_FINISH) && e_d_gdb_pause_kept_instead(go->cn))
+  return;
  e_d_gg_hand_over(go);
  /* A kept watch edit behind a kept motion key may run while the program
     does: it does not wait for the next stop. */
