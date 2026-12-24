@@ -35,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if os.path.dirname(HERE) not in sys.path:
     sys.path.insert(0, os.path.dirname(HERE))
 
-from edit_model import covering, lockstep, model  # noqa: E402
+from edit_model import covering, keymap, lockstep, model  # noqa: E402
 from edit_model.oracle import EditSession  # noqa: E402
 
 BUDGET_ENV = "EDIT_MODEL_FAULT_BUDGET"
@@ -82,6 +82,31 @@ def differs(want, got):
     return [k for k in want if want[k] != got[k]]
 
 
+def _byte_of(lines, place):
+    return None if place[0] < 0 else lockstep.logical_offset(lines, *place)
+
+
+def _by_bytes(state):
+    """A state with its places as bytes of the text and its breakpoints as lines of the file: what does not depend on
+    the rows the editor wraps a line over."""
+    lines = state["text"]
+    out = {k: state[k] for k in ("line breaks", "undo steps", "redo steps", "clipboard")}
+    out["text"] = b"".join(data + (b"\n" if end == model.HARD else b"") for end, data in lines)
+    out["cursor"] = _byte_of(lines, state["cursor"])
+    out["block"] = [_byte_of(lines, p) for p in state["block"]]
+    out["markers"] = [_byte_of(lines, model._dump_marker(p)) for p in state["markers"]]
+    out["breakpoints"] = [sum(end == model.HARD for end, _d in lines[:y]) for y in state["breakpoints"]]
+    return out
+
+
+def made_but_for_the_rows(want, got):
+    """Is @got the state @want with a line wrapped over other rows?  A command that ran out of memory after it was made,
+    when only the rows at its seams were left to fill (e_wrap_settle), leaves this: all of the user's text and
+    everything that stands on it are right."""
+    return (want is not None and got is not None and want["text"] != got["text"]
+            and _by_bytes(want) == _by_bytes(got))
+
+
 class _Recorder(lockstep.Walk):
     """A walk that keeps the keys it typed, step by step."""
 
@@ -123,6 +148,9 @@ class Sweep:
         self.actions = collections.Counter()     # (point, action) -> how many were swept
         self.sampled = 0                         # actions with more allocations than PER_ACTION
         self.most = 0
+        self.style = row.style
+        self.whole = False                       # the last try made the action whole, its rows filled
+        self.rows_left = 0                       # tries where only the rows were left (made_but_for_the_rows)
         self.wrong = []
 
     @contextlib.contextmanager
@@ -177,7 +205,12 @@ class Sweep:
                 # a Cut whose delete is refused has copied already: the clipboard may hold the block
                 start["clipboard"] = state["clipboard"]
             if not differs(step.state, state) and differs(start, state):
+                self.whole = True
                 return False                     # made, whole
+            if made_but_for_the_rows(step.state, state):
+                self.rows_left += 1
+                self.undo_and_redo_are_right(s, t, n, start, state)
+                return False                     # made; only its rows were not filled
             said = model.STATUS_NOMEM in "\n".join(s.display()[-2:])
             bad = differs(start, state)
             if not said and not bad and not differs(step.state, start):
@@ -193,6 +226,19 @@ class Sweep:
             if bad:
                 self.note(t, n, "the same key after the refusal gave another", bad)
             return True
+
+    def undo_and_redo_are_right(self, s, t, n, start, made):
+        """The command was made and its rows were not filled: one Undo gives back the rows, the markers and the
+        breakpoints it found, one Redo what it left."""
+        for name, want, keys in (("undo", start, ("text", "markers", "breakpoints", "undo steps")),
+                                 ("redo", made, ("text", "cursor", "markers", "breakpoints", "undo steps"))):
+            got = state_of(s.send(keymap.keys_for(self.style, name)))
+            if name == "undo" and made["undo steps"] <= start["undo steps"]:
+                keys = keys[:-1]        # a full list dropped its oldest step for the new one
+            bad = ["the window"] if got is None else [k for k in keys if got[k] != want[k]]
+            if bad:
+                self.note(t, n, "made without its rows filled, and then the %s is wrong" % name, bad)
+                return
 
     def note(self, t, n, what, fields):
         self.wrong.append({"walk": self.name, "step": t.step, "action": self.steps[t.step].name, "point": t.point,
@@ -224,6 +270,12 @@ class Sweep:
         for n in wanted:
             if not refused(n):
                 self.note(t, n, "made with less memory than it was refused with", [])
+        # it is made with one allocation more: from there on each of those that fill its rows is refused in turn
+        for n in range(low + 1, low + 1 + PER_ACTION):
+            self.whole = False
+            self.refused(t, n)
+            if self.whole:
+                break
 
     def run(self):
         for t in self.targets():
@@ -233,7 +285,7 @@ class Sweep:
     def result(self):
         return {"walk": self.name, "steps": len(self.steps), "sessions": self.sessions, "refusals": self.refusals,
                 "actions": sorted([p, a, n] for (p, a), n in self.actions.items()), "sampled": self.sampled,
-                "most allocations": self.most, "lost": [list(x) for x in self.lost], "wrong": self.wrong}
+                "made, rows not filled": self.rows_left, "most allocations": self.most, "lost": [list(x) for x in self.lost], "wrong": self.wrong}
 
 
 def main():
