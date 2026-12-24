@@ -266,7 +266,7 @@ static int places_group_is_private(gid_t gid)
 #define PLACES_PROC_FILE_MAX     4096
 #define PLACES_NUMBER_BASE       10
 #define PLACES_MAP_FIELDS        3
-#define PLACES_EVERY_UID         4294967295ULL   /* how many accounts the one line of the first namespace maps */
+#define PLACES_EVERY_UID         4294967295ULL   /* how many accounts there are: what the first namespace maps */
 
 /**
  * places_read_overflow_uid - The uid the kernel shows for an owner this process cannot name.
@@ -288,36 +288,66 @@ static int places_read_overflow_uid(unsigned long long *out)
  return len > 0 ? 0 : -1;
 }
 
+/** places_line_end - Where the line that starts at @at ends: its line break, or the end of the text. */
+static const char *places_line_end(const char *at)
+{
+ while (*at && *at != '\n')
+  at++;
+ return at;
+}
+
+/**
+ * places_map_line_length - How many accounts one line of a map names.
+ * @at: the line; @stop: where it ends (places_line_end).
+ * Return: its third number, or 0 for a line that does not hold three.
+ */
+static unsigned long long places_map_line_length(const char *at, const char *stop)
+{
+ unsigned long long field = 0;
+ char *end;
+ int k;
+
+ for (k = 0; k < PLACES_MAP_FIELDS; k++) {
+  field = strtoull(at, &end, PLACES_NUMBER_BASE);
+  if (end == at || end > stop)
+   return 0;
+  at = end;
+ }
+ return field;
+}
+
+/** wpe_places_map_names_everybody - See we_places.h. */
+int wpe_places_map_names_everybody(const char *map)
+{
+ unsigned long long left = PLACES_EVERY_UID, length;
+ const char *at, *stop;
+
+ for (at = map; *at; at = *stop ? stop + 1 : stop) {
+  stop = places_line_end(at);
+  length = places_map_line_length(at, stop);
+  if (length >= left)
+   return 1;
+  left -= length;
+ }
+ return 0;
+}
+
 /**
  * places_every_uid_is_mapped - Can this process name every owner there is?
- * Return: 1 outside a user namespace, where one line of the map holds the whole range, and when the map cannot
- * be read (nothing is judged from it then); 0 in a namespace that maps only some accounts.
+ * Return: 1 outside a user namespace, in one that maps every account, and when the map cannot be read (nothing
+ * is judged from it then); 0 in a namespace that maps only some accounts.
  */
 static int places_every_uid_is_mapped(void)
 {
  WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT("uid map", PLACES_PROC_FILE_MAX);
  WpeReadOutcome o;
  size_t len = 0;
- char *text = wpe_read_text(PLACES_UID_MAP_FILE, &ask, &len, &o), *at, *end;
- unsigned long long field[PLACES_MAP_FIELDS];
- int whole = 0, k;
+ char *text = wpe_read_text(PLACES_UID_MAP_FILE, &ask, &len, &o);
+ int whole;
 
  if (!text)
   return 1;
- for (at = text; *at && !whole;) {
-  for (k = 0; k < PLACES_MAP_FIELDS; k++) {
-   field[k] = strtoull(at, &end, PLACES_NUMBER_BASE);
-   if (end == at)
-    break;
-   at = end;
-  }
-  if (k == PLACES_MAP_FIELDS && field[2] >= PLACES_EVERY_UID)
-   whole = 1;
-  while (*at && *at != '\n')
-   at++;
-  if (*at == '\n')
-   at++;
- }
+ whole = wpe_places_map_names_everybody(text);
  free(text);
  return whole;
 }

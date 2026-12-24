@@ -743,17 +743,49 @@ static int enter_user_namespace(void)
 /* What the child of the namespace row does: judge /var/tmp from inside the namespace and exit with the verdict. */
 static const char *namespace_dir = NAMESPACE_SHARED_DIR;   /* the folder the child offers as TMPDIR */
 
-static void namespace_child(void)
+/* Offer @dir as TMPDIR and end with the verdict. */
+static void judge_and_exit(const char *dir)
 {
 	char out[WPE_PATH_SIZE];
 	const char *why = NULL;
 
-	if (enter_user_namespace() != 0)
-		_exit(NAMESPACE_UNAVAILABLE);
-	setenv("TMPDIR", namespace_dir, 1);
+	setenv("TMPDIR", dir, 1);
 	if (wpe_tmp_base_why(out, sizeof out, &why) == WPE_TMP_BASE_REFUSED)
 		_exit(why != NULL && strcmp(why, WPE_TMP_WHY_OWNER) == 0 ? NAMESPACE_TAKEN_BAD : NAMESPACE_WRONG_WHY);
-	_exit(strcmp(out, namespace_dir) == 0 ? NAMESPACE_REFUSED_OK : NAMESPACE_WRONG_WHY);
+	_exit(strcmp(out, dir) == 0 ? NAMESPACE_REFUSED_OK : NAMESPACE_WRONG_WHY);
+}
+
+static void namespace_child(void)
+{
+	if (enter_user_namespace() != 0)
+		_exit(NAMESPACE_UNAVAILABLE);
+	judge_and_exit(namespace_dir);
+}
+
+/* A namespace that maps a whole range of accounts is made by the host's helper programs, so this program runs
+   itself behind unshare with this word and the folder to judge. */
+#define JUDGE_WORD       "judge-as-tmpdir"
+#define RANGE_COMMAND    "unshare --map-root-user --map-auto sh -c '%s' 2>/dev/null"
+#define RANGE_COMMAND_SIZE 256
+#define RANGE_JUDGE      "exec \"$ROW_SELF\" " JUDGE_WORD " \"$ROW_DIR\""
+
+/* Run the shell text @what in such a namespace, for the folder @dir.  Its exit code, or -1. */
+static int run_in_range_namespace(const char *what, const char *dir)
+{
+	char self[WPE_PATH_SIZE], command[RANGE_COMMAND_SIZE];
+	ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+	int status;
+
+	if (n <= 0)
+		return -1;
+	self[n] = '\0';
+	setenv("ROW_SELF", self, 1);
+	setenv("ROW_DIR", dir, 1);
+	if (snprintf(command, sizeof command, RANGE_COMMAND, what) >= (int)sizeof command)
+		return -1;
+	fflush(NULL);
+	status = system(command);
+	return status != -1 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
 /* Run namespace_child in a child process.  Its exit code, or -1 when it did not exit. */
@@ -823,6 +855,66 @@ static void test_a_folder_of_an_unknown_owner_that_is_not_a_system_place_is_refu
 #else
 	test_observation(0, "a TMPDIR of an unknown owner", "this platform has no user namespaces");
 #endif
+}
+
+/* @scenario SC-run-folder-65 */
+static void test_a_namespace_with_a_range_of_accounts_takes_tmp_and_refuses_a_strangers_folder(void)
+{
+#ifdef HAVE_USER_MOUNT_NAMESPACES
+	static const char row[] = "a namespace that maps 65536 accounts";
+	char dir[TEST_DIR_PATH_SIZE], real[WPE_PATH_SIZE];
+	struct stat st;
+
+	/* The number of nobody has to be one the namespace maps, which is what the row is for. */
+	if (!test_observation(geteuid() != 0 && run_in_range_namespace("test $(awk \"{n+=\\$3} END{print n}\" /proc/self/uid_map) -gt 65535", "") == 0,
+	                      row, "the host gives this user no range of accounts, or this user is root"))
+		return;
+	if (test_observation(stat("/tmp", &st) == 0 && st.st_uid == 0 && (st.st_mode & S_ISVTX) != 0, row,
+	                     "/tmp is not the sticky folder of root"))
+		chk("/tmp, shown as nobody's there, is the system's and is taken",
+		    run_in_range_namespace(RANGE_JUDGE, "/tmp"), NAMESPACE_REFUSED_OK);
+	if (make_sub(dir, sizeof dir, "range", OWNER_ONLY) != 0)
+		return;
+	real_of(dir, real, sizeof real);
+	if (test_observation(run_in_range_namespace(RANGE_JUDGE, real) == NAMESPACE_REFUSED_OK, row,
+	                     "the way to the test's own folder is not safe there")) {
+		chk("the same folder, given to another account of the namespace, is refused for its owner",
+		    run_in_range_namespace("chown 1000 \"$ROW_DIR\" && " RANGE_JUDGE, real), NAMESPACE_TAKEN_BAD);
+		chk("and given to nobody, whom the namespace maps, it is refused too",
+		    run_in_range_namespace("chown 65534 \"$ROW_DIR\" && chmod 1777 \"$ROW_DIR\" && " RANGE_JUDGE, real),
+		    NAMESPACE_TAKEN_BAD);
+	}
+	rmdir(dir);
+#else
+	test_observation(0, "a namespace that maps 65536 accounts", "this platform has no user namespaces");
+#endif
+}
+
+/* Which maps name everybody: what the first namespace has, the same in several lines, and everything less. */
+/* @scenario SC-run-folder-65 */
+static void test_a_map_names_everybody_by_the_sum_of_its_lines(void)
+{
+	static const struct {
+		const char *what, *map;
+		int everybody;
+	} rows[] = {
+		{"the first namespace, as the kernel writes it", "         0          0 4294967295\n", 1},
+		{"two lines", "0 0 1\n1 1 4294967294\n", 1},
+		{"three lines, the last with no line break", "0 1000 1\n1 0 1000\n1001 1001 4294966294", 1},
+		{"two lines, one account short", "0 0 1\n1 1 4294967293\n", 0},
+		{"one account", "0 1000 1\n", 0},
+		{"a range of 65536", "0 1000 1\n1 100000 65536\n", 0},
+		{"no line yet", "", 0},
+		{"empty lines only", "\n\n", 0},
+		{"a line cut after two numbers, never filled from the next", "0 0\n4294967295 1 1\n", 0},
+		{"words", "every account 4294967295\n", 0},
+		{"a number past every range", "0 0 99999999999999999999999\n", 1},
+		{"numbers whose sum would wrap", "0 0 4294967294\n0 0 18446744073709551615\n", 1},
+	};
+	size_t k;
+
+	for (k = 0; k < sizeof rows / sizeof rows[0]; k++)
+		chk(rows[k].what, wpe_places_map_names_everybody(rows[k].map), rows[k].everybody);
 }
 
 /* Make folders below @start until the path is @target bytes long; the leaf's path goes to @out.  0, or -1 (counted). */
@@ -1829,8 +1921,15 @@ static void run_rows_that_need_a_safe_chain(void)
 	test_a_safe_tmpdir_too_deep_for_the_folder_falls_back_and_says_so();
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+#ifdef HAVE_USER_MOUNT_NAMESPACES
+	if (argc == 3 && strcmp(argv[1], JUDGE_WORD) == 0)
+		judge_and_exit(argv[2]);
+#else
+	(void)argc;
+	(void)argv;
+#endif
 	test_watchdog_case("test_rundir (the editor's temporary folder): a row never finished", WATCHDOG_S);
 	if (test_dir_make(root, sizeof root, ROOT_PREFIX) != 0)
 		return 2;
@@ -1849,6 +1948,8 @@ int main(void)
 	test_a_tmpdir_that_is_a_file_is_refused();
 	test_a_tmpdir_owned_by_nobody_in_a_user_namespace_is_refused();
 	test_a_folder_of_an_unknown_owner_that_is_not_a_system_place_is_refused_in_a_user_namespace();
+	test_a_namespace_with_a_range_of_accounts_takes_tmp_and_refuses_a_strangers_folder();
+	test_a_map_names_everybody_by_the_sum_of_its_lines();
 	test_a_tmpdir_that_cannot_hold_it_falls_back_and_says_so();
 	test_a_begin_writes_a_record_and_the_end_takes_it_away();
 	test_the_next_start_removes_the_folder_of_a_killed_editor();
