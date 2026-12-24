@@ -22,7 +22,7 @@ import procinfo
 from build_config import requires
 from host_tools import needs
 from wpe_driver import OwnWaySession, WpeSession, ALT, WPE_BIN, picture_pane_rows, pane_rows_drawn, pane_text_with_history, \
-    pty_holds, wait_box_keys, wait_screen, wait_settled, wait_trace, wait_until, \
+    pty_holds, wait_box_keys, wait_command, wait_screen, wait_settled, wait_trace, wait_until, \
     without_own_paths
 from gui_owner import QUESTION_WAITS, REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, Stopwatch, set_pty_size, \
     trace_text, wait_for, wait_scale
@@ -1952,7 +1952,7 @@ def _swap_root_then_release(s, trace, tmp_path, out):
     """While the run's command waits: move the workspace folder aside and put a
     link to `out` at its name, then let the command end (the `go` file is made in
     the moved folder, which the command's mount still is)."""
-    assert wait_trace(s, trace, "agent tool=run_command", 60), \
+    assert wait_command(s, trace), \
         "the run's command never started:\n" + _trace_text(trace)
     aside = str(tmp_path) + ".x"
     os.rename(str(tmp_path), aside)
@@ -2035,7 +2035,7 @@ def test_snapshot_workspace_link_retargeted(tmp_path):
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=2.0)
-        assert wait_trace(s, trace, "agent tool=run_command", 60), \
+        assert wait_command(s, trace), \
             "the run's command never started:\n" + _trace_text(trace)
         # retarget ln from outside the run, as someone outside the sandbox would
         # (in it the folders above the workspace are not there to change)

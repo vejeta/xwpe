@@ -27,7 +27,7 @@ from test_ai_door_facts import (_write, _turns, _command, _doors, _asks_git, OLD
 from test_ai_agent_write import (OLD, NEW_REPLY, REPLACEMENT, REPLACED_BOX, _agent_env, _trace_of, _ask,
                                  _answer_and_finish, _replace_on_disk)
 from test_ai_door_facts import OLD_HELD
-from wpe_driver import WpeSession, wait_screen, wait_trace, wait_until
+from wpe_driver import WpeSession, wait_command, wait_screen
 
 pytestmark = [
     requires("enable-ai"),
@@ -50,7 +50,7 @@ def _leftovers(folder):
 def _edit_during(files):
     """The hook that edits files while the run's command waits, then lets the command end."""
     def during(trace, s):
-        assert wait_trace(s, trace, "agent tool=run_command", 60), _trace_text(trace)
+        assert wait_command(s, trace), _trace_text(trace)
         for path, text in files:
             path.write_text(text)
         (files[0][0].parent / HOLD_FILE).write_text("")
@@ -252,7 +252,7 @@ def test_a_write_that_cannot_keep_the_only_copy_of_a_text_is_refused(tmp_path, w
     u = tmp_path / "u.c"
 
     def during(trace, s):
-        assert wait_trace(s, trace, "agent tool=run_command", 60), _trace_text(trace)
+        assert wait_command(s, trace), _trace_text(trace)
         u.write_text(USER_EDIT)
         (tmp_path / HOLD_FILE).write_text("")
         os.chmod(tmp_path, stat.S_IRUSR | stat.S_IXUSR)
@@ -303,7 +303,7 @@ def test_a_folder_at_the_own_copy_name_before_the_write_is_a_row_of_the_review(t
     left_name = [None]
 
     def during(trace, s):
-        assert wait_trace(s, trace, "agent tool=run_command", 60), _trace_text(trace)
+        assert wait_command(s, trace), _trace_text(trace)
         left_name[0] = ".xwpe-old.%d-t.c" % s.proc.pid
         (tmp_path / left_name[0]).mkdir()
         (tmp_path / left_name[0] / "inner").write_text("what a killed write left\n")
@@ -353,7 +353,7 @@ def test_a_held_write_in_a_folder_that_takes_no_new_file_goes_on(tmp_path):
 
     Red on 916c4ed2: the safety copy cannot be made, so the write is refused."""
     def during(trace, s):
-        assert wait_trace(s, trace, "agent tool=run_command", 60), _trace_text(trace)
+        assert wait_command(s, trace), _trace_text(trace)
         (tmp_path / HOLD_FILE).write_text("")
         os.chmod(tmp_path, stat.S_IRUSR | stat.S_IXUSR)
     try:
@@ -373,7 +373,7 @@ def test_a_file_at_the_own_copy_name_is_never_removed_and_the_write_goes_on(tmp_
     name = [None]
 
     def during(trace, s):
-        assert wait_trace(s, trace, "agent tool=run_command", 60), _trace_text(trace)
+        assert wait_command(s, trace), _trace_text(trace)
         name[0] = ".xwpe-old.%d-t.c" % s.proc.pid
         (tmp_path / name[0]).write_text("A FILE OF THE USER'S\n")
         (tmp_path / HOLD_FILE).write_text("")
@@ -435,11 +435,10 @@ def test_two_edits_of_the_user_in_one_run_are_in_two_copies_and_the_review_row_n
     u = tmp_path / "u.c"
 
     def during(trace, s):
-        assert wait_trace(s, trace, "agent tool=run_command", 60), _trace_text(trace)
+        assert wait_command(s, trace), _trace_text(trace)
         u.write_text(USER_EDIT)
         (tmp_path / HOLD_FILE).write_text("")
-        assert wait_until(s, lambda: _trace_text(trace).count("agent tool=run_command") >= 2, 60,
-                          what="the second command"), _trace_text(trace)[-800:]
+        assert wait_command(s, trace, nth=2), _trace_text(trace)[-800:]
         u.write_text(USER_EDIT_2)
         (tmp_path / HOLD2_FILE).write_text("")
     with _auto_run(tmp_path, workspace, _turns(HOLD, _write("u.c", FIRST_TEXT), HOLD2, _write("u.c", SECOND_TEXT)),

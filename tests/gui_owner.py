@@ -1079,6 +1079,23 @@ def first_start_after(path, needle):
     return next((s for s in _pair_start_lines(lines) if s.at > seen), None)
 
 
+def command_start(path, nth=1):
+    """The start of the @nth command the model asked for, or None while it does not run.
+
+    The trace names a command (`agent tool=run_command`) before the checkpoint
+    is taken, and starts it after: a row that takes the name for the start
+    acts while the checkpoint's git still reads the folder."""
+    starts = [s for s in tool_starts(path) if s.family == UNSCOPED_FAMILY and s.pid is not None]
+    return starts[nth - 1] if len(starts) >= nth else None
+
+
+def after_command_start(path, nth=1):
+    """The trace from the start of the @nth command on, or "" while it does not run: a line such as
+    `agent tool done` in it is the command's, not the checkpoint's."""
+    start = command_start(path, nth)
+    return "\n".join(_trace_lines(path)[start.at:]) if start is not None else ""
+
+
 # ---------------------------------------------------------------------------
 # Where the editor is: the lines of a command's end
 #

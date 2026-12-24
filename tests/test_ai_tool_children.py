@@ -31,7 +31,7 @@ import gui_owner
 import procinfo
 import program_gate
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
-                        wait_review_answerable, wait_screen, wait_trace, wait_until)
+                        wait_command, wait_review_answerable, wait_screen, wait_trace, wait_until)
 
 pytestmark = requires("enable-ai")
 
@@ -94,9 +94,8 @@ def _host_engine(editor_pid):
 
 def _tool_pid(path):
     """The host PID of the process the editor started for the tool command: the
-    number in the trace line `agent tool pid=` that follows the command's own
-    `agent tool=run_command` line (the checkpoint's git is traced the same way,
-    earlier).
+    number in the trace line `agent tool pid=` of the command's own start (the
+    checkpoint's git is traced the same way, earlier).
 
     A tool command runs in a sandbox with a PID namespace of its own, so the
     `$$` it writes names another process (inside a namespace the shell is
@@ -104,7 +103,7 @@ def _tool_pid(path):
     signals or asks about a PID a sandbox wrote would be talking about the
     wrong process.  The editor's trace names the one it started, which leads
     the command's session and ends with it."""
-    start = gui_owner.first_start_after(path, "agent tool=run_command")
+    start = gui_owner.command_start(path)
     return start.pid if start is not None else None
 
 
@@ -290,18 +289,14 @@ FLOOD_S = TOOL_TIMEOUT_S
 FLOOD_READS_PER_WAKE = 16      # the capture's bound: chunks one wake may take
 
 
-FLOOD_APPROVED = "agent auto-approve yes"
 FLOOD_DONE = "agent tool done"
 
 
 def _after_flood_approval(trace):
-    """The trace from the flood command's approval on. The checkpoint's gits
+    """The trace from the flood command's start on. The checkpoint's gits
     ran as captures before it and left their own "agent tool done" lines, which
     say nothing about the flood."""
-    text = _trace(trace)
-    if FLOOD_APPROVED not in text:
-        return ""
-    return text.split(FLOOD_APPROVED, 1)[1]
+    return gui_owner.after_command_start(trace)
 
 
 def _flood_menu_before_end(s, trace):
@@ -337,7 +332,7 @@ def test_a_tool_command_that_floods_its_output_does_not_hold_the_editor(tmp_path
     with WpeSession(str(tmp_path), SEED, env_extra=_agent_env(tmp_path, reply)) as s:
         s.key(ALT.AI); s.key("g")
         s.key("flood"); s.key("\r", delay=0.2)
-        started = _wait_trace(s, trace, "agent auto-approve yes", START_LIMIT_S)
+        started = wait_command(s, trace, START_LIMIT_S)
         served = started and _flood_menu_before_end(s, trace)
         s.key(ESC, delay=0.4)                          # closes the menu, not the run
         ended = _wait_flood_end(s, trace, FLOOD_S + 6)

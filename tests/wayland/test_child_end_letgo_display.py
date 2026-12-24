@@ -80,7 +80,7 @@ def test_the_compositor_going_away_ends_a_kept_job(xserver, xwpe):
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
-    wait_for(lambda: DONE_TRACE in _text(os.path.join(folder, TRACE_NAME)),
+    wait_for(lambda: DONE_TRACE in owner_api.after_command_start(os.path.join(folder, TRACE_NAME)),
              "the tool step to be done", STEP_WAIT_S)
     words = _text(os.path.join(folder, JOB_PID_FILE)).split()
     assert words and words[0].isdigit(), "the stand-in wrote no job pid"

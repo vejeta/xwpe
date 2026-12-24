@@ -21,7 +21,7 @@ import gui_owner
 import host_git
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
                         contain_word, expect_screen, expect_until, wait_screen, wait_trace,
-                        open_the_waiting_question)
+                        wait_until, open_the_waiting_question)
 
 SEED = "int main(void){return 0;}\n"
 
@@ -220,10 +220,13 @@ def test_altg_y_flashes_persists_to_xwperc_and_shows_in_next_header(tmp_path):
 
 # @scenario SC-ai-agent-22
 def test_dial_lowered_mid_run_asks_for_the_next_write_and_still_reviews(tmp_path):
-    turns = "TOOL write_file out.txt\nhello\n@@END@@TURN@@DONE wrote"
+    """The first write went without asking, so the run has a checkpoint; a write after he lowered the dial asks, and
+    the review at the end has both."""
+    turns = ("TOOL write_file first.txt\nfirst\n@@END@@TURN@@TOOL write_file out.txt\nhello\n@@END@@TURN@@DONE wrote")
     env = _env(tmp_path, turns, "auto", XWPE_AI_MOCK_DELAY_MS=str(DIAL_SWITCH_DELAY_MS))
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _start_agent(s, "write", delay=0.3)
+        assert wait_until(s, (tmp_path / "first.txt").exists, 30, what="the first write"), _trace(tmp_path)
         s.key(ALT.AI); s.key("y")                  # auto -> ask
         assert _traced_within(s, tmp_path, "policy set ask", 6), _trace(tmp_path)
         open_the_waiting_question(s, 20)       # keys were pressed: the write's question waits for its key

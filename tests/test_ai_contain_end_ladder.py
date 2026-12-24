@@ -48,7 +48,7 @@ def _seed_timeout(tmp_path):
 
 def _tool_pid(trace_path):
     """The host PID of the process the editor started for the run_command."""
-    start = gui_owner.first_start_after(trace_path, "agent tool=run_command")
+    start = gui_owner.command_start(trace_path)
     return start.pid if start is not None else None
 
 
@@ -73,7 +73,7 @@ def _run_one(tmp_path, command, *, until=None, env_extra=None, after=None):
 
 
 def _status_of(trace_text):
-    m = re.search(r"agent tool done status=(\d+)", trace_text[trace_text.rfind("agent tool=run_command"):])
+    m = re.search(r"agent tool done status=(\d+)", trace_text[trace_text.rfind("family=" + gui_owner.UNSCOPED_FAMILY):])
     return int(m.group(1)) if m else None
 
 

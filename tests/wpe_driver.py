@@ -1044,6 +1044,11 @@ def wait_trace(session, path, needle, tmo=12, count=1):
                       what="%r in the trace" % needle)
 
 
+def wait_command(session, path, tmo=60, nth=1):
+    """True once the @nth command the model asked for runs (gui_owner.command_start), False when @tmo seconds run out."""
+    return wait_until(session, lambda: gui_owner.command_start(path, nth) is not None, tmo, what="the run's command to start")
+
+
 APPROVE_OPEN = "approve question open"
 NO_SANDBOX_ASK = "no sandbox holds the command asked about"      # the editor's line before the question it asks for that
 

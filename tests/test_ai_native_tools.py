@@ -629,7 +629,8 @@ def test_the_first_native_write_takes_the_checkpoint(tmp_path):
     turns = [call_turn("write_file", {"path": "made.txt", "content": "hello\n"}), text_turn("DONE ok")]
     _, trace, _ = _run(tmp_path, turns, XWPE_AI_POLICY="edits")
     assert "checkpoint snapshot" in trace, "no checkpoint was taken:\n" + trace
-    assert trace.index("checkpoint snapshot") < trace.index("agent tool=write_file"), trace
+    at = [trace.find(line) for line in ("agent tool=write_file", "checkpoint snapshot", "agent step covered by the checkpoint")]
+    assert min(at) >= 0 and at == sorted(at), trace
     assert (tmp_path / "made.txt").read_text() == "hello\n"
 
 

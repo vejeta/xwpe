@@ -39,7 +39,6 @@ KEPT_WATCH_S = GRACE_S + KILL_GRACE_S + 1   # longer than any ladder: a kept job
 EDITOR_END_BOUND_S = 5 + 3        # the editor's bound for the children it ends, and a margin
 START_S = 15
 GONE_S = 10
-COMMAND_TRACE = "agent tool=run_command"
 DONE_TRACE = "agent tool done status=0 timed_out=0"
 TIMEOUT_TRACE = "agent tool timed out:"
 KEEP_ALL_TRACE = "changeset keep all"
@@ -153,10 +152,14 @@ def _answer_review(s, tmp_path):
 
 
 def _quit_the_editor(s, tmp_path):
-    """Quit as a user does: answer the review, leave the pane, Alt-X."""
+    """Quit as a user does: answer the review, leave the pane, Alt-X, and Quit on the question that names the job."""
     _answer_review(s, tmp_path)
     s.key(ESC, delay=0.8)
-    s.key(KEY_ALT_X, delay=0.8)
+    s.key(KEY_ALT_X, delay=0.0)
+    ui = tmp_path / "ui.trace"
+    assert wait_until(s, lambda: gui_owner.QUESTION_READS_KEYS in _text(ui).partition(gui_owner.QUIT_ASKS_FOR_WORK)[2],
+                      START_S, what="the quit's question about the job"), _text(ui)[-800:]
+    s.key("q", delay=0.0)
 
 
 def _end_members(pids):
@@ -174,8 +177,7 @@ def _run_tool_step(s, tmp_path, pidf, members):
     every member wrote its pid."""
     _start_task(s)
     assert _wait_pids(s, pidf, members), "the stand-in never started its members"
-    # The checkpoint's git ends with the same line before: only what follows the command's own counts.
-    assert wait_until(s, lambda: DONE_TRACE in _text(tmp_path / "ai.trace").partition(COMMAND_TRACE)[2], START_S,
+    assert wait_until(s, lambda: DONE_TRACE in gui_owner.after_command_start(tmp_path / "ai.trace"), START_S,
                       what="the tool step's done line"), \
         "the step never finished:\n" + _text(tmp_path / "ai.trace")
 
