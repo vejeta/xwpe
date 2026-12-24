@@ -280,6 +280,26 @@ def test_a_hundred_projects_are_asked_about_in_a_few_starts_of_git(tmp_path):
         assert re.search(r"checkpoint wait said looking at project \d+ of 101 ", trace), "the box does not say how many"
 
 
+# @scenario SC-ai-contain-r5-facts-slow
+@pytest.mark.wpe_row_budget(150)
+def test_a_slow_git_takes_longer_and_does_not_refuse_the_run(tmp_path):
+    """Each call of git takes a fifth of a second more, as on a network disk: a start asks about fewer
+    projects, none runs into the limit that ends a git that hangs, and the run goes on."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _projects(ws, 45)
+    slow = tmp_path / "bin"
+    slow.mkdir()
+    (slow / "git").write_text('#!/bin/sh\nsleep 0.2\nexec %s "$@"\n' % shlex.quote(host_git.real_path()))
+    (slow / "git").chmod(0o755)
+    env = {"PATH": "%s:%s" % (slow, os.environ["PATH"]), "XWPE_AI_CONTAIN_READ": str(slow)}
+    rows, trace, _ = _review_all(tmp_path, ws, [("p042/tools/pre-commit", SCRIPT)], env=env)
+    assert "checkpoint stopped" not in trace, trace[-1500:]
+    _assert_mark(rows, "p042/tools/pre-commit", "git runs")
+    starts = _starts(tmp_path, gui_owner.CHECKPOINT_BOX)
+    assert 0 < starts < 45, "each project had a start of its own: %d" % starts
+
+
 # @scenario SC-ai-contain-r5-facts-broken
 def test_a_project_with_a_broken_config_costs_the_others_nothing(tmp_path):
     ws = tmp_path / "ws"

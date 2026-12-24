@@ -333,7 +333,7 @@ Bugs fixed in 1.6.x:
   With a review on the screen, Alt-A and another letter does what it says (Alt-A a
   goes to the chat) and the review goes on waiting.
 * A run in a folder with many projects below it starts much sooner: git was
-  started twice for each project, now once for each 32.  The waiting box says
+  started twice for each project, now once for up to 32.  The waiting box says
   which project of how many it looks at.  The review and the first commit in
   such a folder are as much quicker.
 * r in the review no longer puts an old text over what another program wrote to

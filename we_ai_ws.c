@@ -11815,29 +11815,49 @@ static int ws_facts_split(const WsBatchTexts *got, int i, WsFactsAnswer *a)
  return 1;
 }
 
+/* A start of many questions is meant to take a fifth of the time that ends one, so one slow project among
+ * them, or a machine that gets busy, does not end it; and it asks at most so many times what the last one did. */
+#define WS_FACTS_START_MS   (WPE_AI_FACTS_TIMEOUT_S * WS_MS_PER_SECOND / 5)
+#define WS_FACTS_GROWTH     8
+
+/** ws_facts_next - How many repositories the next start asks about, when @k of them took @ms. */
+static int ws_facts_next(int k, long ms)
+{
+ long most = (long)k * WS_FACTS_GROWTH, fit = ms > 0 ? (long)k * WS_FACTS_START_MS / ms : most;
+
+ if (fit > most) fit = most;
+ if (fit > WS_BATCH_FILES) fit = WS_BATCH_FILES;
+ return fit < 1 ? 1 : (int)fit;
+}
+
 /**
  * ws_facts_each - Ask git what it reads and runs in each of these repositories: the one place that asks many.
  * @place/@n: the repositories; @each/@data: takes the answers, one by one, in their order.
  *
  * What the user gets: a folder with a hundred projects below it is looked at in a few starts of git and not in
  * two hundred, and a long look says which project it is at.  One that gave no answer beside the others is
- * asked alone, so a project with a broken config costs the others nothing.
+ * asked alone, so a project with a broken config costs the others nothing.  The first is asked by itself, and
+ * the time each start took says how many the next one asks (ws_facts_next): on a slow disk or a busy machine a
+ * start asks fewer and does not run into the limit that ends a git that hangs.
  */
 static void ws_facts_each(const WsFactsPlace *place, int n, WsFactsEach each, void *data)
 {
  WsBatchTexts got;
  WsFactsAnswer a;
  char part[48];
- int from, i, k, stop = 0;
+ int from, i, k, next = 1, stop = 0;
+ long begun;
 
  for (from = 0; !stop && from < n; from += k) {
-  k = n - from < WS_BATCH_FILES ? n - from : WS_BATCH_FILES;
+  k = n - from < next ? n - from : next;
   if (n > WS_BATCH_FILES) {
    WPE_FMT_SHOWN(part, WS_FACTS_PART_FMT, from + 1, n);
    wpe_ai_wait_part(part);
   }
   memset(&got, 0, sizeof got);
-  if (k > 1) (void)ws_facts_batch(place + from, k, &got);
+  begun = ws_now_ms();
+  if (n > 1) (void)ws_facts_batch(place + from, k, &got);
+  next = ws_facts_next(k, ws_now_ms() - begun);
   for (i = 0; !stop && i < k; i++) stop = each(data, &place[from + i], ws_facts_split(&got, i, &a) ? &a : NULL);
   ws_batch_free(&got);
  }
