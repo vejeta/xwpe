@@ -2473,7 +2473,6 @@ static void e_paint_show_notice(const char *text, int kind)
  if (kind == E_NOTICE_OK_BOX)
   sw = E_NOTICE_MESSAGE_SW;
  e_error_notice((char *)text, sw, WpeEditor->fb);
- e_row_bar_after_box(WpeEditor);
 }
 
 /**

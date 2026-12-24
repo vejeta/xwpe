@@ -430,10 +430,6 @@ typedef enum
 WpeNoticeKept wpe_paint_notice_keep(const char *text, int kind);
 /* How many notices are kept. */
 int wpe_paint_notices_kept(void);
-/* Is a box owed to the user that a callback, a replay or the loop's own work has kept (a notice is kept and the
-   asker is not the user's key)?  No paint waits for it: a pane that is written to goes on.  Only the choice of
-   the bottom row's bar does (e_row_bar_take). */
-int wpe_paint_box_owed(void);
 /* The oldest notice kept, taken; then the count of what a full store refused.
    Return: 1 when @out was filled, 0 when nothing is owed. */
 int wpe_paint_notice_take(char *out, size_t n, int *kind);

@@ -869,12 +869,6 @@ int wpe_paint_notices_kept(void)
  return paint_notice_n;
 }
 
-/** wpe_paint_box_owed - See we_paint.h. */
-int wpe_paint_box_owed(void)
-{
- return paint_notice_n > 0 && (paint_callbacks > 0 || paint_loop_work > 0 || wpe_paint_in_own_replay());
-}
-
 /**
  * paint_notice_count_line - The line that says what a full store refused.
  * @out: receives it; @n: its bytes; @kind: receives its kind.

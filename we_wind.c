@@ -1196,6 +1196,7 @@ static void e_error_box_work(void *data)
  wpe_test_ctx_enter(WPE_TEST_CTX_MESSAGE, NULL);
  e_error_run(say->text, say->sw, say->f, say->unasked);
  wpe_test_ctx_leave();
+ e_row_bar_after_box(WpeEditor);      /* the one place a box of a kept notice ends, at the turn and at Alt-X alike */
 }
 
 /**
@@ -1278,6 +1279,7 @@ static void e_notice_show_kept(char *text, int kind)
  if (kind == E_NOTICE_OK_BOX)
  {
   (void)e_message(0, text, WpeEditor->f[WpeEditor->mxedt]);     /* the user's own key asked for it: the box that wraps, so the reason is read */
+  e_row_bar_after_box(WpeEditor);
   return;
  }
  (void)e_error(text, kind, WpeEditor->fb);
