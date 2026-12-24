@@ -96,7 +96,8 @@ def test_alt_x_in_the_hooks_box_stops_them_and_asks_the_quit(tmp_path):
 
 # @scenario SC-ai-wait-leave-no
 def test_alt_x_in_the_hooks_box_then_quit_without_saving_ends_the_editor(tmp_path):
-    """Alt-X in the box, then the quit question answered with No to saving: the editor ends and the run folder is gone."""
+    """Alt-X in the box, then "Quit without saving": the question names the unsaved file and the review he has not
+    answered, the editor ends and the run folder is gone."""
     ws, env, trace = _commit_with_a_hanging_hook(tmp_path)
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _hooks_box_up(s, tmp_path, trace)
@@ -108,7 +109,8 @@ def test_alt_x_in_the_hooks_box_then_quit_without_saving_ends_the_editor(tmp_pat
                 run_folder = os.path.dirname(os.path.dirname(words[1]))
         s.key(QUIT_KEYS, delay=1.0)
         assert _question(s, ASK_S), "Alt-X in the hooks box asked nothing:\n" + _blob(s)
-        s.key("n", delay=0.4)
+        assert "your review: kept for the next start" in _blob(s), _blob(s)
+        s.key("q", delay=0.4)
         assert s.ended_within(EDITOR_END_S) is not None, "the editor did not end"
     assert run_folder and not os.path.exists(run_folder), "the run folder stands: %s" % run_folder
 

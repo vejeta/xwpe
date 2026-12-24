@@ -1,0 +1,314 @@
+"""What the assistant changed is shown to him once, whatever ended the run, and leaving does not lose it.
+
+A hosted engine that exits by itself after it wrote files, the window it began
+in closed, Esc on a run of the editor's own agent, a new run started before he
+saw what the last one changed, and the editor left or killed while the review
+waits: each time the review comes, or is there at the next start in the same
+workspace, where r puts his files back from the editor's own copies.
+
+The engine is a stand-in.  At each of his turns it asks to write a file
+(made1.txt, made2.txt) and changes old.txt, which is committed.  What it does
+then is the row's.
+
+Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_review_kept.py
+"""
+import os
+import signal
+import textwrap
+
+import pytest
+
+import gui_owner
+from build_config import requires
+from host_tools import needs
+from test_ai_changeset import ORIG, _git_repo
+from test_ai_host_dial_and_interrupt import _host_env
+from test_ai_host_review_turn import CHANGES_READ_S, ESC, WAITS, in_his_file, shown
+from wpe_driver import ALT, OwnWaySession, wait_box_keys, wait_screen, wait_trace, wait_until
+
+pytestmark = [requires("enable-ai"), needs("git"), pytest.mark.wpe_row_budget(300)]
+
+ENGINE = textwrap.dedent('''\
+    import sys, json
+    MODE = "@MODE@"
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    def write(name, text, call):
+        put = {"file_path": name, "content": text}
+        emit({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": call, "name": "Write", "input": put}]}})
+        emit({"type": "control_request", "request_id": call, "request": {
+            "subtype": "can_use_tool", "tool_name": "Write", "input": put, "tool_use_id": call}})
+        sys.stdin.readline()
+        with open(name, "w") as fh:
+            fh.write(text)
+        emit({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": call, "is_error": False, "content": "done"}]}})
+    emit({"type": "system", "subtype": "init", "session_id": "k"})
+    turn = 0
+    while sys.stdin.readline():
+        turn += 1
+        write("made%d.txt" % turn, "made\\n", "m%d" % turn)
+        write("old.txt", "turn %d\\n" % turn, "o%d" % turn)
+        emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "WROTE%d" % turn}]}})
+        if MODE == "exits":
+            sys.exit(3)
+        if MODE == "busy":
+            continue                 # the turn goes on: nothing says it has ended
+        emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+''')
+
+ALT_X = "\033x"
+CTRL_W = "\x17"
+OLD = "as he wrote it\n"
+OWED_S = 90                                   # a look at the changes is a dozen git commands
+QUIT_KIND = "ai-review"
+AT_THE_START = "wait for your review"
+
+
+class Ws:
+    """A workspace with git or without, the state folder beside it, and the editor on t.c in it."""
+
+    def __init__(self, tmp_path, mode="ends-turns", git=True, builtin=None, **more):
+        self.dir = tmp_path / "ws"
+        self.dir.mkdir()
+        (self.dir / "old.txt").write_text(OLD)
+        (self.dir / "engine.py").write_text(ENGINE.replace("@MODE@", mode))
+        if git:
+            _git_repo(self.dir)
+            import host_git
+            host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "add", "old.txt", "engine.py"],
+                         cwd=self.dir, check=True)
+            host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "more"],
+                         cwd=self.dir, check=True)
+        self.top = tmp_path
+        self.starts = 0
+        self.env = {"HOME": str(tmp_path / "home"), "XDG_STATE_HOME": str(tmp_path / "state"),
+                    "XWPE_AI_POLICY": "auto", "XWPE_AI_ENABLE": "1"}
+        (tmp_path / "home").mkdir()
+        if builtin is None:
+            self.env.update(_host_env("engine.py", ""), XWPE_AI_POLICY="auto")
+        else:
+            self.env.update(XWPE_AI_BACKEND="mock", XWPE_AI_MOCK_REPLY=builtin)
+        self.env.update(more)
+
+    def start(self):
+        self.starts += 1
+        self.ai = self.top / ("ai%d.trace" % self.starts)
+        self.ui = self.top / ("ui%d.trace" % self.starts)
+        env = dict(self.env, XWPE_AI_TRACE=str(self.ai), XWPE_UI_TRACE=str(self.ui))
+        self.s = OwnWaySession(str(self.dir), ORIG, env_extra=env, filename="t.c", rows=50)
+        return self.s
+
+    def trace(self):
+        return gui_owner.trace_text(self.ai)
+
+    def ask(self, text="do it"):
+        s = self.s
+        s.key(ALT.AI, delay=0.5)
+        s.key("g", delay=0.6)
+        s.key(text, delay=0.2)
+        s.key("\r", delay=0.5)
+
+    def owed(self):
+        """The review came by itself: it is open, or waits for Alt-A O."""
+        def came():
+            return WAITS in self.trace() or gui_owner.REVIEW_SETTLED in self.trace()
+        assert wait_until(self.s, came, OWED_S, what="the review"), self.trace()[-1500:] + shown(self.s)
+
+    def open_it(self):
+        if gui_owner.REVIEW_SETTLED not in self.trace():
+            self.s.open_question_by_key()
+        self.opens()
+
+    def opens(self, count=1):
+        """The review of his own act opens with no key."""
+        s = self.s
+        wait_box_keys(s, self.ai, gui_owner.REVIEW_SETTLED, CHANGES_READ_S, count=count)
+
+    def answer(self, key):
+        self.s.key(key, delay=0.8)
+
+    def is_put_back(self, *made):
+        def back():
+            return (self.dir / "old.txt").read_text() == OLD and not any((self.dir / m).exists() for m in made)
+        assert wait_until(self.s, back, 40, what="his files back"), \
+            repr((self.dir / "old.txt").read_text()) + str(os.listdir(self.dir)) + self.trace()[-1500:]
+
+    def folders(self):
+        at = self.top / "state" / "xwpe" / "checkpoints"
+        return sorted(os.listdir(at)) if at.exists() else []
+
+
+# @scenario SC-ai-review-kept-01
+@requires("enable-ai-agent-host")
+def test_an_engine_that_exits_by_itself_leaves_its_review(tmp_path):
+    ws = Ws(tmp_path, "exits")
+    with ws.start() as s:
+        ws.ask()
+        assert wait_trace(s, ws.ai, "host end notice=", 60), ws.trace()[-1500:]
+        ws.owed()
+        ws.open_it()
+        assert "made1.txt" in shown(s) and "old.txt" in shown(s), shown(s)
+        ws.answer("r")
+        ws.is_put_back("made1.txt")
+
+
+# @scenario SC-ai-review-kept-02
+@requires("enable-ai-agent-host")
+def test_the_window_of_the_session_closed_between_turns_leaves_its_review(tmp_path):
+    ws = Ws(tmp_path)
+    with ws.start() as s:
+        ws.ask()
+        assert wait_trace(s, ws.ai, "host result", 60), ws.trace()[-1500:]
+        in_his_file(s)
+        s.key(CTRL_W, delay=1.0)
+        ws.owed()
+        ws.open_it()
+        ws.answer("r")
+        ws.is_put_back("made1.txt")
+
+
+# @scenario SC-ai-review-kept-03
+def test_esc_on_a_run_that_wrote_leaves_its_review(tmp_path):
+    ws = Ws(tmp_path, builtin="TOOL write_file old.txt\nthe run's\n@@END@@TURN@@DONE ok",
+            **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 4000))
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, lambda: (ws.dir / "old.txt").read_text() != OLD, 60, what="the write"), ws.trace()[-1500:]
+        s.key(ESC, delay=0.8)
+        ws.owed()
+        ws.open_it()
+        ws.answer("r")
+        ws.is_put_back()
+
+
+# @scenario SC-ai-review-kept-04
+@requires("enable-ai-agent-host")
+def test_a_run_between_two_turns_of_a_session_shows_the_sessions_changes_first(tmp_path):
+    """Build & fix would take a checkpoint of its own: the session's changes are shown before it, once,
+    and what the session writes in its next turn is in its next review alone."""
+    ws = Ws(tmp_path)
+    with ws.start() as s:
+        ws.ask()
+        assert wait_trace(s, ws.ai, "host result", 60), ws.trace()[-1500:]
+        in_his_file(s)
+        s.key(ALT.AI, delay=0.4)
+        s.key("b", delay=1.0)
+        ws.opens()
+        assert "made1.txt" in shown(s), shown(s)
+        assert "agent task=" not in ws.trace(), "the run started before the review was answered"
+        ws.answer("a")
+        assert wait_trace(s, ws.ai, "changeset keep all", 20), ws.trace()[-800:]
+        ws.ask("and again")
+        assert wait_trace(s, ws.ai, "host result", 60, count=2), ws.trace()[-1500:]
+        s.key(ALT.AI, delay=0.4)
+        s.key("g", delay=0.6)
+        s.key(ESC, delay=0.8)                 # the empty prompt ends the session
+        ws.opens(count=2)
+        second = shown(s).rsplit("=== AI changeset", 1)[1]
+        assert "made2.txt:1:" in second and "made1.txt:1:" not in second, shown(s)
+        ws.answer("r")
+        assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
+        assert not (ws.dir / "made2.txt").exists() and (ws.dir / "made1.txt").exists(), os.listdir(ws.dir)
+        assert (ws.dir / "old.txt").read_text() == "turn 1\n", (ws.dir / "old.txt").read_text()
+
+
+# @scenario SC-ai-review-kept-05
+@requires("enable-ai-agent-host")
+def test_no_run_of_the_editors_own_agent_starts_while_the_sessions_turn_runs(tmp_path):
+    """Two writers and one checkpoint: nobody could tell him who changed what."""
+    ws = Ws(tmp_path, "busy", XWPE_AI_BACKEND="mock", XWPE_AI_MOCK_REPLY="DONE ok")
+    with ws.start() as s:
+        ws.ask()
+        assert wait_screen(s, "WROTE1", 60), shown(s)
+        in_his_file(s)
+        s.key(ALT.AI, delay=0.4)
+        s.key("b", delay=0.5)
+        assert wait_screen(s, "still working on its turn", 20), shown(s) + ws.trace()[-800:]
+        assert "agent task=" not in ws.trace(), "a second writer started:\n" + ws.trace()[-800:]
+
+
+def _leave_with_the_review_waiting(ws, how):
+    """The engine wrote, and he has not seen it; he leaves the editor, or it is killed.
+
+    "left" and "killed": the engine is gone and the review waits; "live": he
+    leaves between two turns; "ended": the terminal's end comes while the
+    review is open."""
+    with ws.start() as s:
+        ws.ask()
+        if how == "live":
+            assert wait_trace(s, ws.ai, "host result", 60), ws.trace()[-1500:]
+        else:
+            assert wait_trace(s, ws.ai, "host end notice=", 60), ws.trace()[-1500:]
+            ws.owed()
+        if how in ("killed", "ended"):
+            assert wait_trace(s, ws.ai, "changeset kept", 60), ws.trace()[-800:]
+            if how == "ended":
+                ws.open_it()
+            s.kill_editor(signal.SIGKILL if how == "killed" else signal.SIGTERM)
+            assert s.ended_within(20) is not None
+            return ""
+        in_his_file(s)
+        s.key(ALT_X, delay=1.0)
+        assert wait_until(s, lambda: "endwork ask kinds=" in gui_owner.trace_text(ws.ui), OWED_S, what="the question")
+        asked = shown(s)
+        s.key("\r", delay=0.5)
+        assert s.ended_within(60) == 0, shown(s)
+        return asked
+
+
+# @scenario SC-ai-review-kept-06
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("how", ["left", "live", "killed", "ended"])
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_a_review_that_waits_is_there_at_the_next_start(tmp_path, git, how):
+    """Leaving says that files wait for his review; the next start in this
+    workspace names it, Alt-A O opens it, and r puts his files back."""
+    ws = Ws(tmp_path, "ends-turns" if how == "live" else "exits", git=git)
+    asked = _leave_with_the_review_waiting(ws, how)
+    if how in ("left", "live"):
+        assert QUIT_KIND in gui_owner.trace_text(ws.ui), gui_owner.trace_text(ws.ui)[-600:]
+        assert "review" in asked and "next start" in asked, asked
+    with ws.start() as s:
+        assert wait_screen(s, AT_THE_START, 20), shown(s)
+        ws.open_it()
+        assert "old.txt" in shown(s) and "made1.txt" in shown(s), shown(s)
+        ws.answer("r")
+        ws.is_put_back("made1.txt")
+        assert wait_until(s, lambda: ws.folders() == [], 20, what="the folder to go"), ws.folders()
+    with ws.start() as s:
+        s._drain(1.0)
+        assert AT_THE_START not in shown(s), "an answered review came back:\n" + shown(s)
+
+
+# @scenario SC-ai-review-kept-07
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("key", ["a", "r"])
+def test_a_file_he_changed_since_is_named_and_left_alone(tmp_path, key):
+    ws = Ws(tmp_path, "exits")
+    _leave_with_the_review_waiting(ws, "left")
+    (ws.dir / "old.txt").write_text("his later work\n")
+    with ws.start() as s:
+        assert wait_screen(s, AT_THE_START, 20), shown(s)
+        ws.open_it()
+        assert "changed since" in shown(s), shown(s)
+        ws.answer(key)
+        assert wait_until(s, lambda: "changeset keep all" in ws.trace() or "changeset revert all" in ws.trace(), 30,
+                          what="the answer"), ws.trace()[-800:]
+        assert (ws.dir / "old.txt").read_text() == "his later work\n"
+        assert (ws.dir / "made1.txt").exists() == (key == "a")
+
+
+# @scenario SC-ai-review-kept-08
+@requires("enable-ai-agent-host")
+def test_a_review_of_another_workspace_is_not_offered_here(tmp_path):
+    ws = Ws(tmp_path, "exits")
+    _leave_with_the_review_waiting(ws, "left")
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    ws.dir = other
+    with ws.start() as s:
+        s._drain(1.5)
+        assert AT_THE_START not in shown(s), shown(s)
+    assert ws.folders() != [], "the review he has not answered is gone"

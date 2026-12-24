@@ -800,6 +800,22 @@ int  wpe_ai_chat_pane_open(void);
 /* Look at what the run changed, without a box and without reading a key: 1 when
  * there is something to review (a change, or a place not seen), else 0. */
 int  wpe_ai_changeset_has_rows(void);
+/* The review he has not seen (we_ai_ws.c, who holds the checkpoint).  A checkpoint is unseen from the moment
+ * it is taken until a review of it was shown and answered; nothing takes its place before that. */
+int  wpe_ai_changeset_unseen(void);
+int  wpe_ai_changeset_seen(void);      /* its review was shown and answered (0 too when there is none) */
+/* The number of the checkpoint that is held: another number is another checkpoint, taken by another run. */
+unsigned long wpe_ai_checkpoint_serial(void);
+/* Look at what the run changed and keep the review on disk, for the next start.  Returns as
+ * wpe_ai_changeset_has_rows.  @whole: copy every old text; 0 copies what a short time allows. */
+int  wpe_ai_changeset_keep(struct FNST *f, int whole);
+/* How many files the unseen review names, from the last look when the run did not write since. */
+int  wpe_ai_changeset_files(void);
+/* The run may have written: the next question how many files looks again. */
+void wpe_ai_changeset_stale(void);
+/* At a start: take over the review an earlier editor left unanswered in this window's workspace.
+ * Returns how many files it names, 0 when there is none. */
+int  wpe_ai_changeset_load_kept(struct FNST *f);
 int  wpe_ai_chat_pane_in_front(const struct FNST *top);
 void wpe_ai_chat_pane_close(struct FNST *top);
 /* True while an Edit or a Complete started from `f` is waiting for its reply.
@@ -1010,6 +1026,10 @@ void  wpe_ai_checkpoint_end(void);
 /* At a start: the folders of editors that are gone and have nothing unreviewed are removed; the
  * pane names the ones that stay, once (wpe_ai_checkpoint_left_say). */
 void  wpe_ai_checkpoint_folders_sweep(void);
+/* At a start, with the windows open: the review an earlier editor left in this workspace waits for his key. */
+void  wpe_ai_review_left_say(struct CNT *cn);
+/* The assistant's part of the question before the editor ends (we_endwork.h): a review nobody answered. */
+void  wpe_ai_endwork_register(void);
 /* A task of the user's begins (an agent run, a Multi-file change, a hosted session), whatever the dial and
  * whether or not it takes a checkpoint: a question to git about writes that an earlier task's Esc or limit
  * ended is asked again. */

@@ -1069,6 +1069,21 @@ record of the editor that made it.  When you answer the review of a run, or it
 finds nothing, the folder is removed as the editor ends.  A revert that failed
 is not an answer.  The editor deletes only what you have answered: a run
 whose review you never answered keeps its folder, and no clock removes it.
+
+@cindex AI, review kept for the next start
+You can leave the editor with a review unanswered.  The question before the
+editor ends says @samp{2 files wait for your review: kept for the next start.},
+and the next start in the same folder or project says on the status row @samp{2
+files wait for your review: Alt-A O}.  @kbd{Alt-A O} opens it with the same
+keys, except @kbd{c}: @kbd{r} puts the old texts back from the editor's own
+copies, with or without git.  A file that is not as the run left it is listed as
+@samp{changed since}, and @kbd{r} leaves it alone.  The same review is there
+after the editor was killed, once it had begun to wait for you.  A file whose
+old text could not be copied (a link, a file too large) is listed as
+@samp{changed, no copy}; after a kill so are the last ones of a run that changed
+very many files in a git tree, whose old texts git still has.  An editor started in another folder does not open it,
+but its @code{/runs} names it.
+
 The next start says once in the assistant's pane how many such runs there
 are, how old the oldest is and how much space they take; type @code{/runs} to
 see each one, with the first three of your files a drop would take the copies
@@ -2572,7 +2587,18 @@ within @code{AIToolTimeout} seconds (default 60) is stopped.  When it wrote
 something the review of it comes next, and it waits for you like any question of
 the assistant: if you are typing in a file, or have a dialog open, the status row
 says so and @kbd{Alt-A O} (or @kbd{Alt-A g}) opens it, so nothing you type answers
-it.  After the review the pane says @samp{[agent] <engine> session ended}.
+it.  The pane says @samp{[agent] <engine> session ended} when the engine is
+stopped, before the review.
+
+What the assistant changed in your files is shown to you once, whatever ended
+the session or the run: you, @key{Esc} on a run that had written something, the
+engine's own exit, the time limit, or a closed window.  A new task never takes
+the place of a review you have not seen: it opens first, and the pane says
+@samp{[agent] first the review of what was changed before; then start the task
+again}.  Between two turns of a session you can still start a run of the
+editor's own agent (@kbd{Alt-A b}, say); the session's changes so far are
+reviewed first, and its next turn is covered by a new checkpoint.  While a turn
+of the session is running such a run does not start, and the pane says so.
 
 It is built as a generic host, so which CLI it runs, and how its output is read,
 are configurable (@code{AIHostCommand}, @code{AIHostAdapter}).  Two adapters

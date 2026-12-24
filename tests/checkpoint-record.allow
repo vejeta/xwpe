@@ -34,9 +34,12 @@ we_ai_ws.c|b:ws_look_begin|1|keep|opens the level of a look in the assistant's o
 we_ai_ws.c|b:ws_look_end|1|keep|leaves the level of a look; no file or record is touched
 we_ai_ws.c|e:ws_look_begin|1|keep|opens the level of a look in the assistant's one wait; no file or record is touched
 we_ai_ws.c|e:ws_look_end|1|keep|leaves the level of a look; no file or record is touched
-we_ai_ws.c|a:wpe_ai_changeset_has_rows|2|keep|asks whether the review has rows inside one level of the assistant's wait (opened and left here); the rows are read by the record's owner, nothing of the checkpoint is touched
-we_ai_ws.c|b:wpe_ai_changeset_has_rows|2|keep|asks whether the review has rows inside one level of the assistant's wait (opened and left here); the rows are read by the record's owner, nothing of the checkpoint is touched
-we_ai_ws.c|e:wpe_ai_changeset_has_rows|2|keep|asks whether the review has rows inside one level of the assistant's wait (opened and left here); the rows are read by the record's owner, nothing of the checkpoint is touched
+we_ai_ws.c|a:ws_look|2|keep|asks whether the review has rows inside one level of the assistant's wait (opened and left here); the rows are read by the record's owner, and what is kept for the next start is added to the checkpoint's folder
+we_ai_ws.c|b:ws_look|2|keep|asks whether the review has rows inside one level of the assistant's wait (opened and left here); the rows are read by the record's owner, and what is kept for the next start is added to the checkpoint's folder
+we_ai_ws.c|e:ws_look|2|keep|asks whether the review has rows inside one level of the assistant's wait (opened and left here); the rows are read by the record's owner, and what is kept for the next start is added to the checkpoint's folder
+we_ai_ws.c|a:ws_kept_take_away|1|keep|takes away a file a kept review says the run made, in the folder the revert opened and judged without following a link, only while its bytes are the ones the run left and it is the very file just read
+we_ai_ws.c|e:ws_kept_find_run|1|keep|asks the owner of the checkpoints' folders for the ones nobody answered: a walk of the state folder, not of the workspace
+we_ai_ws.c|e:wpe_ai_changeset_load_kept|1|keep|asks the same owner whether there is any, before anything is held
 we_ai_ws.c|a:ws_lease_wait|3|keep|the wait for the command the user stopped, as a level of the assistant's one wait (box and stop); no file or record is touched
 we_ai_ws.c|b:ws_lease_wait|2|keep|the wait for the command the user stopped, as a level of the assistant's one wait (box and stop); no file or record is touched
 we_ai_ws.c|e:ws_lease_wait|3|keep|the wait for the command the user stopped, as a level of the assistant's one wait (box and stop); no file or record is touched

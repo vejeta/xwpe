@@ -1,0 +1,125 @@
+/* test_ai_kept.c -- unit test for the list of a review that was not answered (we_ai_kept.c).
+ *
+ * Covers: a list with every kind of entry and names of any bytes reads back the same, the empty list,
+ * and what is no list: a text cut at any byte, another version, a relative name, a changed file with no
+ * copy, and numbers, bits and digests that are not whole.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../we_ai_kept.h"
+#include "linebuf.h"
+
+#define SHA "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+#define HEAD "xwpe-review 1\nroot /w\n"
+#define SETUID_PROGRAM 2541L       /* the number the octal digits 4755 write; no file gets it here */
+
+static int fails, rows;
+
+static void check(const char *row, int ok)
+{
+ rows++;
+ if (ok) return;
+ fails++;
+ fprintf(stderr, "FAIL: %s\n", row);
+}
+
+static const WpeKeptFile files[] = {
+ { WPE_KEPT_CHANGED, 0, 0644, SHA, "/w/a.c" },
+ { WPE_KEPT_MADE, WPE_KEPT_NO_IMAGE, WPE_KEPT_NO_MODE, SHA, "/w/with a space" },
+ { WPE_KEPT_REMOVED, 12, 0750, "", "/w/two\nlines\\n" },
+ { WPE_KEPT_ALONE, WPE_KEPT_NO_IMAGE, WPE_KEPT_NO_MODE, "", "/w/\xff\xfe" },
+};
+#define FILES ((int)(sizeof files / sizeof files[0]))
+
+static int same(const WpeKeptFile *a, const WpeKeptFile *b)
+{
+ return a->what == b->what && a->image == b->image && a->mode == b->mode &&
+        strcmp(a->after, b->after) == 0 && strcmp(a->path, b->path) == 0;
+}
+
+static char *whole_list(void)
+{
+ WpeKeptList l;
+ char *text;
+ int i;
+
+ if (wpe_kept_begin(&l, "/w\nx") != 0) exit(2);
+ for (i = 0; i < FILES; i++) if (wpe_kept_add(&l, &files[i]) != 0) exit(2);
+ text = wpe_kept_text(&l);
+ wpe_kept_free(&l);
+ if (!text) exit(2);
+ return text;
+}
+
+static void row_reads_back(void)
+{
+ WpeKeptList l;
+ char *text = whole_list();
+ int i;
+
+ check("a whole list is read", wpe_kept_read(&l, text) == 0);
+ check("the workspace reads back", l.root && strcmp(l.root, "/w\nx") == 0);
+ check("every file reads back", l.n == FILES);
+ for (i = 0; i < l.n && i < FILES; i++) check(files[i].path, same(&l.file[i], &files[i]));
+ check("a file is found by its name", wpe_kept_find(&l, "/w/a.c") == &l.file[0]);
+ check("a name that is not in it is not found", wpe_kept_find(&l, "/w/b.c") == NULL);
+ wpe_kept_free(&l);
+ free(text);
+}
+
+static void row_cut(void)
+{
+ char *text = whole_list();
+ size_t len = strlen(text), at;
+ int read = 0;
+ WpeKeptList l;
+
+ for (at = 0; at < len; at++) {
+  char kept = text[at];
+
+  text[at] = '\0';
+  if (wpe_kept_read(&l, text) == 0) { read++; wpe_kept_free(&l); }
+  text[at] = kept;
+ }
+ check("a list cut at any byte is no list", read == 0);
+ free(text);
+}
+
+static void row_no_list(const char *row, const char *text)
+{
+ WpeKeptList l;
+ int rc = wpe_kept_read(&l, text);
+
+ check(row, rc == -1 && l.n == 0 && l.root == NULL);
+ if (rc == 0) wpe_kept_free(&l);
+}
+
+int main(void)
+{
+ WpeKeptList l;
+
+ row_reads_back();
+ row_cut();
+ check("a list with no file", wpe_kept_read(&l, HEAD "end\n") == 0 && l.n == 0);
+ wpe_kept_free(&l);
+ check("a setuid program's bits are read whole",
+       wpe_kept_read(&l, HEAD "e 1 4755 " SHA " /w/a\nend\n") == 0 && l.n == 1 && l.file[0].mode == SETUID_PROGRAM);
+ wpe_kept_free(&l);
+ row_no_list("another version", "xwpe-review 2\nroot /w\nend\n");
+ row_no_list("a relative workspace", "xwpe-review 1\nroot w\nend\n");
+ row_no_list("a relative name", HEAD "n - - " SHA " a.c\nend\n");
+ row_no_list("no name", HEAD "n - - " SHA " \nend\n");
+ row_no_list("a kind nobody knows", HEAD "q - - " SHA " /w/a\nend\n");
+ row_no_list("changed, with no copy", HEAD "e - - " SHA " /w/a\nend\n");
+ row_no_list("removed, with no copy", HEAD "d - - - /w/a\nend\n");
+ row_no_list("a copy's number that is none", HEAD "e 1x - " SHA " /w/a\nend\n");
+ row_no_list("a negative number", HEAD "e -1 - " SHA " /w/a\nend\n");
+ row_no_list("bits past the twelve", HEAD "e 1 17777 " SHA " /w/a\nend\n");
+ row_no_list("a short digest", HEAD "e 1 - 0123 /w/a\nend\n");
+ row_no_list("a backslash that escapes nothing", HEAD "n - - " SHA " /w/\\q\nend\n");
+ row_no_list("words after the end", HEAD "end\nn - - " SHA " /w/a\n");
+ printf("test_ai_kept: %d rows, %d failed\n", rows, fails);
+ return fails ? 1 : 0;
+}

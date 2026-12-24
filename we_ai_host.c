@@ -2558,18 +2558,6 @@ int wpe_host_run_failure(wpe_host *h, char *why, size_t n)
 /* ------------------------------------------------------------------ teardown */
 
 /**
- * wpe_host_stop - Give the engine up and keep the session's handle.
- * @h: the session; wpe_host_free still frees it.
- *
- * What the user gets: an engine that does not listen is gone, on the ladder of
- * wpe_host_free, before the changes it made are shown to him.
- */
-void wpe_host_stop(wpe_host *h)
-{
- if (h) wpe_child_end_detached(&h->child, SIGTERM);     /* a child ended once is left alone by the next call */
-}
-
-/**
  * wpe_host_free - End the session: the engine is asked to quit, never waited for.
  * @h: the session, freed here.
  *

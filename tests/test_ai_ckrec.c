@@ -218,7 +218,8 @@ static int note_count(WpeCkRecord *r)
 static const char *kind_name(int kind)
 {
  static const char *names[] = { "STAYED", "CREATED", "REMOVED", "REMOVED_NO_COPY", "MOVED", "MOVED_HIDDEN", "LINKED",
-                                "MAYBE_COPY", "REPLACED", "CHANGED_NO_COPY", "NOT_READABLE_NOW", "CANNOT_SAY" };
+                                "MAYBE_COPY", "REPLACED", "CHANGED_NO_COPY", "NOT_READABLE_NOW", "CANNOT_SAY",
+                                "CHANGED_SINCE" };
  if (kind == ROW_NO_VERDICT) return "none";
  return names[kind];
 }
@@ -2374,7 +2375,7 @@ static void row_words(void)
  static const WpeCkVerdictKind kinds[] = { WPE_CK_STAYED, WPE_CK_CREATED, WPE_CK_REMOVED, WPE_CK_REMOVED_NO_COPY,
                                            WPE_CK_MOVED, WPE_CK_MOVED_HIDDEN, WPE_CK_LINKED, WPE_CK_MAYBE_COPY,
                                            WPE_CK_REPLACED, WPE_CK_CHANGED_NO_COPY,
-                                           WPE_CK_NOT_READABLE_NOW, WPE_CK_CANNOT_SAY };
+                                           WPE_CK_NOT_READABLE_NOW, WPE_CK_CANNOT_SAY, WPE_CK_CHANGED_SINCE };
  static const WpeCkWhy whys[] = { WPE_CK_WHY_REFUSED, WPE_CK_WHY_BOUND, WPE_CK_WHY_NOT_LISTED,
                                   WPE_CK_WHY_ROOT_REPLACED, WPE_CK_WHY_TOOL, WPE_CK_WHY_IMAGE_LOST,
                                   WPE_CK_WHY_LATE_COPY, WPE_CK_WHY_SANDBOX, WPE_CK_WHY_STOPPED };

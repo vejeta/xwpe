@@ -629,6 +629,7 @@ int main(int argc, char **argv)
 #ifdef WPE_AI
  wpe_ai_config_init();  /* bake defaults + apply XWPE_AI_* env over the config */
  wpe_write_set_user_saved_hook(wpe_ai_user_saved);   /* the review knows a Save of the user's own */
+ wpe_ai_endwork_register();
 #endif
  e_window_pane_open(cn, WPE_PANE_CLIPBOARD); /* Clipboard (must first read option file) */
  if ((tp = getenv("INFOPATH")) != NULL)
@@ -675,6 +676,9 @@ int main(int argc, char **argv)
   else e_open_named_arg(cn, argv[i], &as_messages);
  }
  if (cn->mxedt == 0) WpeManager(cn->f[cn->mxedt]);
+#ifdef WPE_AI
+ if (WpeIsProg()) wpe_ai_review_left_say(cn);   /* the workspace is known now: the project and the files are open */
+#endif
  do
  {
   e_window_reap(cn);   /* nothing below holds a window that ended before this turn */

@@ -1,0 +1,224 @@
+/* we_ai_kept.c -- the list of a review that was not answered, as it is kept on disk.  See we_ai_kept.h. */
+#include "config.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "we_ai_kept.h"
+#include "we_fmt.h"
+
+#define KEPT_FIRST_LINE "xwpe-review 1"
+#define KEPT_LAST_LINE  "end"
+#define KEPT_ROOT       "root "
+#define KEPT_NONE       "-"
+#define KEPT_CAP_FIRST  16
+#define KEPT_MODE_MAX   07777L
+#define KEPT_IMAGE_MAX  1000000L
+
+/** kept_escaped - A name on one line: a backslash and a line break are written with a backslash. */
+static char *kept_escaped(const char *name)
+{
+ char *out = malloc(2 * strlen(name) + 1), *to = out;
+
+ if (!out) return NULL;
+ for (; *name; name++) {
+  if (*name == '\\' || *name == '\n') *to++ = '\\';
+  *to++ = *name == '\n' ? 'n' : *name;
+ }
+ *to = '\0';
+ return out;
+}
+
+/** kept_plain - The name an escaped one stands for, malloc'd; NULL when it is not one, or out of memory. */
+static char *kept_plain(const char *line)
+{
+ char *out = malloc(strlen(line) + 1), *to = out;
+
+ if (!out) return NULL;
+ for (; *line; line++) {
+  if (*line != '\\') { *to++ = *line; continue; }
+  line++;
+  if (*line != '\\' && *line != 'n') { free(out); return NULL; }
+  *to++ = *line == 'n' ? '\n' : '\\';
+ }
+ *to = '\0';
+ return out;
+}
+
+int wpe_kept_begin(WpeKeptList *l, const char *root)
+{
+ memset(l, 0, sizeof *l);
+ l->root = strdup(root);
+ return l->root ? 0 : -1;
+}
+
+int wpe_kept_add(WpeKeptList *l, const WpeKeptFile *f)
+{
+ WpeKeptFile *grown;
+
+ if (l->n == l->cap) {
+  int cap = l->cap ? l->cap * 2 : KEPT_CAP_FIRST;
+
+  grown = realloc(l->file, (size_t)cap * sizeof *grown);
+  if (!grown) return -1;
+  l->file = grown;
+  l->cap = cap;
+ }
+ l->file[l->n] = *f;
+ l->file[l->n].path = strdup(f->path);
+ if (!l->file[l->n].path) return -1;
+ l->n++;
+ return 0;
+}
+
+WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path)
+{
+ int i;
+
+ for (i = 0; i < l->n; i++)
+  if (strcmp(l->file[i].path, path) == 0) return &l->file[i];
+ return NULL;
+}
+
+/** kept_add_file - One file's line. */
+static int kept_add_file(WpeFmtText *t, const WpeKeptFile *f)
+{
+ char *name = kept_escaped(f->path);
+
+ if (!name) return -1;
+ wpe_fmt_add(t, "%c ", (char)f->what);
+ if (f->image == WPE_KEPT_NO_IMAGE) wpe_fmt_add(t, KEPT_NONE " ");
+ else                               wpe_fmt_add(t, "%d ", f->image);
+ if (f->mode == WPE_KEPT_NO_MODE)   wpe_fmt_add(t, KEPT_NONE " ");
+ else                               wpe_fmt_add(t, "%lo ", (unsigned long)f->mode);
+ wpe_fmt_add(t, "%s ", f->after[0] ? f->after : KEPT_NONE);
+ wpe_fmt_add_bytes(t, name, strlen(name));
+ wpe_fmt_add_bytes(t, "\n", 1);
+ free(name);
+ return 0;
+}
+
+char *wpe_kept_text(const WpeKeptList *l)
+{
+ WpeFmtText t;
+ char *root = kept_escaped(l->root);
+ int i, failed = root == NULL;
+
+ wpe_fmt_begin_heap(&t);
+ if (!failed) {
+  wpe_fmt_add(&t, KEPT_FIRST_LINE "\n" KEPT_ROOT);
+  wpe_fmt_add_bytes(&t, root, strlen(root));
+  wpe_fmt_add_bytes(&t, "\n", 1);
+ }
+ for (i = 0; i < l->n && !failed; i++) failed = kept_add_file(&t, &l->file[i]) != 0;
+ wpe_fmt_add(&t, KEPT_LAST_LINE "\n");         /* a list cut short is no list */
+ free(root);
+ if (failed) {
+  free(wpe_fmt_end_heap(&t, NULL));
+  return NULL;
+ }
+ return wpe_fmt_end_heap(&t, NULL);
+}
+
+/** kept_word - The word at @*at, ended in place; @*at goes behind it.  NULL when the line has none. */
+static char *kept_word(char **at)
+{
+ char *word = *at, *end = strchr(word, ' ');
+
+ if (!end || end == word) return NULL;
+ *end = '\0';
+ *at = end + 1;
+ return word;
+}
+
+/** kept_number - A number in @base between 0 and @most, or -1 with @bad set. */
+static long kept_number(const char *word, int base, long most, int *bad)
+{
+ char *end;
+ long v = strtol(word, &end, base);
+
+ if (*word < '0' || *word > '9' || *end || v < 0 || v > most) {
+  *bad = 1;
+  return -1;
+ }
+ return v;
+}
+
+/** kept_digest_ok - Is the word a digest: hex digits, all of them? */
+static int kept_digest_ok(const char *word)
+{
+ return strlen(word) == WPE_KEPT_HEX - 1 && strspn(word, "0123456789abcdef") == WPE_KEPT_HEX - 1;
+}
+
+/** kept_read_file - One file from its line.  Return: 0, or -1 when the line is not whole. */
+static int kept_read_file(WpeKeptList *l, char *line)
+{
+ WpeKeptFile f;
+ char *what = kept_word(&line), *image = NULL, *mode = NULL, *after = NULL;
+ int bad = 0, rc;
+
+ if (what) image = kept_word(&line);
+ if (image) mode = kept_word(&line);
+ if (mode) after = kept_word(&line);
+ if (!after || !*line || strlen(what) != 1 || !strchr("endx", *what)) return -1;
+ memset(&f, 0, sizeof f);
+ f.what = (WpeKeptWhat)*what;
+ f.image = strcmp(image, KEPT_NONE) ? (int)kept_number(image, 10, KEPT_IMAGE_MAX, &bad) : WPE_KEPT_NO_IMAGE;
+ f.mode = strcmp(mode, KEPT_NONE) ? kept_number(mode, 8, KEPT_MODE_MAX, &bad) : WPE_KEPT_NO_MODE;
+ if (strcmp(after, KEPT_NONE)) {
+  if (!kept_digest_ok(after)) return -1;
+  memcpy(f.after, after, WPE_KEPT_HEX);
+ }
+ if (bad || ((f.what == WPE_KEPT_CHANGED || f.what == WPE_KEPT_REMOVED) && f.image == WPE_KEPT_NO_IMAGE)) return -1;
+ f.path = kept_plain(line);
+ if (!f.path) return -1;
+ rc = f.path[0] == '/' ? wpe_kept_add(l, &f) : -1;      /* a name is whole: nothing is resolved against a folder */
+ free(f.path);
+ return rc;
+}
+
+/** kept_read_lines - The whole text, whose line breaks are cut in place. */
+static int kept_read_lines(WpeKeptList *l, char *text)
+{
+ char *line, *next;
+ int at = 0;
+
+ for (line = text; *line; line = next, at++) {
+  next = strchr(line, '\n');
+  if (!next) return -1;
+  *next++ = '\0';
+  if (at == 0 && strcmp(line, KEPT_FIRST_LINE)) return -1;
+  if (at == 1) {
+   if (strncmp(line, KEPT_ROOT, sizeof KEPT_ROOT - 1)) return -1;
+   l->root = kept_plain(line + sizeof KEPT_ROOT - 1);
+   if (!l->root || l->root[0] != '/') return -1;
+  }
+  if (at < 2) continue;
+  if (!strcmp(line, KEPT_LAST_LINE)) return *next ? -1 : 0;
+  if (kept_read_file(l, line) != 0) return -1;
+ }
+ return -1;
+}
+
+int wpe_kept_read(WpeKeptList *l, const char *text)
+{
+ char *own = strdup(text);
+ int rc;
+
+ memset(l, 0, sizeof *l);
+ if (!own) return -1;
+ rc = kept_read_lines(l, own);
+ free(own);
+ if (rc != 0) wpe_kept_free(l);
+ return rc;
+}
+
+void wpe_kept_free(WpeKeptList *l)
+{
+ int i;
+
+ for (i = 0; i < l->n; i++) free(l->file[i].path);
+ free(l->file);
+ free(l->root);
+ memset(l, 0, sizeof *l);
+}

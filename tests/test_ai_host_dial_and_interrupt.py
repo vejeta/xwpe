@@ -34,7 +34,9 @@ def _pane_says(session, phrase):
 pytestmark = requires("enable-ai-agent-host")
 
 # The fake asks for one tool and records the editor's answer on disk, so the
-# test reads what the CLI received rather than what the pane claims.
+# test reads what the CLI received rather than what the pane claims.  It stays
+# for the next turn, as the CLI does: an exit would end the session, and the
+# review of the record it wrote in the workspace would come over the pane.
 MOCK_PERM = textwrap.dedent('''\
     import sys, json
     def emit(o):
@@ -50,6 +52,8 @@ MOCK_PERM = textwrap.dedent('''\
     emit({"type": "assistant", "message": {"content": [
         {"type": "text", "text": "ALLOWEDPATH" if allowed else "DENIEDPATH"}]}})
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+    while sys.stdin.readline():
+        pass
 ''')
 
 WEB_URL = "https://example.org/page"

@@ -48,6 +48,8 @@ MOCK_NAMES = textwrap.dedent('''\
     emit({"type": "assistant", "message": {"content": [
         {"type": "text", "text": "ALLOWEDPATH" if allowed else "DENIEDPATH"}]}})
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+    while sys.stdin.readline():                  # it stays for the next turn, as the CLI does
+        pass
 ''')
 
 

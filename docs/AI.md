@@ -273,7 +273,9 @@ cancels a built-in run: the pane says `[agent] interrupting ...`, the engine get
 its interrupt request, and the turn ends with `[agent] turn interrupted` while the
 session stays alive; an engine that has not ended the turn within `AIToolTimeout`
 seconds is stopped, and the review of what it wrote waits for `Alt-A O` when you
-are typing in a file. The permission dial gates its tools **per
+are typing in a file. Whatever ended the session or the run (you, `Esc`, the
+engine's own exit, a closed window), what it changed is shown to you once, and a
+new task opens that review first. The permission dial gates its tools **per
 tool**, classed like the editor's own: *Ask* pops a `y`/`n` for each gated tool
 call; *Edits* auto-accepts the file-editing tools (`Write`, `Edit`, `MultiEdit`,
 `NotebookEdit`) and asks for `Bash`, `WebFetch`, `WebSearch` and any other tool;
@@ -1269,7 +1271,10 @@ revert, commit, or every file one by one), or the review finds nothing, the
 folder is removed as the editor ends, or as the next checkpoint begins. A
 revert that failed is not an answer. The editor deletes only what you have
 answered: a run whose review you never answered keeps its folder, and no
-clock removes it. The next start says once in the assistant's pane how many
+clock removes it. Leaving the editor with such a review says so, and the next
+start in the same folder or project names it on the status row: `Alt-A O` opens
+it, `r` puts the old texts back from these copies (with or without git), and a
+file you changed since is listed as `changed since` and left alone. The next start says once in the assistant's pane how many
 such runs there are, how old the oldest is and how much space they take; type
 `/runs` to see each one, with the first three of your files a drop would take
 the copies of and how many more, and keep (`y`) or drop (`n`) it, eight at a

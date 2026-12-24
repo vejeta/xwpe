@@ -1,0 +1,70 @@
+/* we_ai_kept.h -- the list of a review that was not answered, as it is kept on disk.
+
+   What the assistant changed is shown to the user once.  When he leaves the
+   editor before he answered, or the editor is killed, the checkpoint's folder
+   (we_ai_ckfolder.h) keeps the old texts, and this list says what they are for:
+   the workspace, and for each file what the run did to it, the number of its old
+   text in the folder, the digest of what the run left, and its permission bits.
+   The next start in that workspace builds the review from it, with no git and
+   nothing of the editor that is gone.
+
+   The text is one line for the version, one for the workspace, one for each
+   file.  A name may hold any byte: a line break and a backslash are escaped.  A
+   text that is not whole, or of another version, is no list.
+
+   Plain C with the format owner, so a unit test links it with nothing of the
+   editor. */
+#ifndef WE_AI_KEPT_H
+#define WE_AI_KEPT_H
+
+/** The list's name inside a checkpoint's folder. */
+#define WPE_KEPT_LEAF      "review"
+/** The hex digits of a digest, and the NUL. */
+#define WPE_KEPT_HEX       65
+#define WPE_KEPT_NO_IMAGE  (-1)
+#define WPE_KEPT_NO_MODE   (-1L)
+
+/** What the run did to a file; the letter is the one in the list. */
+typedef enum {
+ WPE_KEPT_CHANGED = 'e',      /* its old text is kept: r puts it back */
+ WPE_KEPT_MADE    = 'n',      /* it was not there: r takes it away */
+ WPE_KEPT_REMOVED = 'd',      /* it is gone: r puts it back */
+ WPE_KEPT_ALONE   = 'x'       /* changed, and nothing holds the old text: named, r leaves it */
+} WpeKeptWhat;
+
+typedef struct {
+ WpeKeptWhat what;
+ int         image;               /* the old text's number in the folder, or WPE_KEPT_NO_IMAGE */
+ long        mode;                /* the recorded permission bits, or WPE_KEPT_NO_MODE */
+ char        after[WPE_KEPT_HEX]; /* the digest of the file as the run left it, "" when it is gone or was not read */
+ char       *path;
+} WpeKeptFile;
+
+typedef struct {
+ char        *root;               /* the workspace */
+ WpeKeptFile *file;
+ int          n, cap;
+} WpeKeptList;
+
+/** Begin a list for the workspace @root.  Return: 0, or -1 out of memory. */
+int wpe_kept_begin(WpeKeptList *l, const char *root);
+
+/** Add one file (its fields are copied).  Return: 0, or -1 out of memory. */
+int wpe_kept_add(WpeKeptList *l, const WpeKeptFile *f);
+
+/** The file of this path, or NULL. */
+WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path);
+
+/** The list as text, malloc'd; NULL out of memory. */
+char *wpe_kept_text(const WpeKeptList *l);
+
+/**
+ * wpe_kept_read - A list from its text.
+ * @l: receives it; free it with wpe_kept_free.
+ * Return: 0, or -1 when the text is no whole list of this version (@l is then empty).
+ */
+int wpe_kept_read(WpeKeptList *l, const char *text);
+
+void wpe_kept_free(WpeKeptList *l);
+
+#endif /* WE_AI_KEPT_H */

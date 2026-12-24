@@ -1185,7 +1185,9 @@ def test_esc_in_the_box_of_the_check_before_a_command_refuses_the_command_and_en
         standin.release()
     assert GIT_NOT_STARTED not in shown, "the pane gives a second reason for a command Esc had stopped:\n" + shown
     assert not (ws / "ran.txt").exists(), "the command ran after Esc stopped the check before it"
-    assert gui_owner.starts_after(trace, held_pid) == [], "a program was started after Esc:\n" + text[-600:]
+    # The run is over, so the editor looks at what it changed for the review it owes: that git is not the command's.
+    after = [st for st in gui_owner.starts_after(trace, held_pid) if st.family != gui_owner.ROUND_BOX.hold]
+    assert after == [], "a program was started after Esc:\n" + text[-600:]
     assert _turns(trace) == turns, "the run asked the model again after Esc:\n" + text[-600:]
 
 

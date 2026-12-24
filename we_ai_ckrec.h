@@ -80,7 +80,9 @@ typedef enum {
  WPE_CK_REPLACED,          /* listed then, another object under the name now */
  WPE_CK_CHANGED_NO_COPY,   /* listed then, the same object now, written since; no copy to put back */
  WPE_CK_NOT_READABLE_NOW,  /* held then, refused now: r puts the image back */
- WPE_CK_CANNOT_SAY         /* why says which place was not reached */
+ WPE_CK_CANNOT_SAY,        /* why says which place was not reached */
+ WPE_CK_CHANGED_SINCE      /* a review kept from an earlier start: not as the run left it, so r leaves it
+                              (the record never gives it, only the caller that reads the kept list) */
 } WpeCkVerdictKind;
 
 /** How a removed file's folder stands now: what r can do for it. */
@@ -280,6 +282,8 @@ WPE_CK_RESULT int wpe_ckrec_whole(WpeCkRecord *r);
 /* The files the checkpoint holds a before image of, in the order of the images, each once: the list the
    checkpoint's folder keeps for the question about dropping it.  @names is malloc'd with malloc'd names. */
 int wpe_ckrec_held_names(WpeCkRecord *r, char ***names);
+/* The verdict the list of a kept review gives a path (we_ai_kept.h): there is no record of that run to judge it. */
+WpeCkVerdict wpe_ckrec_verdict_kept(WpeCkVerdictKind kind, const char *path, int image);
 /* Is this a kind of verdict r leaves alone and says so (moved, linked, replaced ...)? */
 int wpe_ckrec_kind_is_kept(WpeCkVerdictKind kind);
 /* Is the path of a verdict of this kind not there now (so Alt-T has nothing to open)? */

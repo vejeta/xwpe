@@ -202,10 +202,6 @@ void        wpe_host_on_end(wpe_host *h, wpe_host_end_fn fn, void *ud);
 /* The session id the CLI reported (for --resume), or "" if none yet. */
 const char *wpe_host_session_id(wpe_host *h);
 
-/* Ask the engine to quit now, as wpe_host_free does, and keep the handle: nothing more of the session
-   runs, and what is known of it can still be read. */
-void        wpe_host_stop(wpe_host *h);
-
 /* Terminate the child (if alive), reap it without blocking the editor, and free
    the handle. */
 void        wpe_host_free(wpe_host *h);

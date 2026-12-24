@@ -2598,8 +2598,20 @@ int wpe_ckrec_whole(WpeCkRecord *r)
  return wpe_ckrec_unseen(r) == 0;
 }
 
+/** wpe_ckrec_verdict_kept - See we_ai_ckrec.h. */
+WpeCkVerdict wpe_ckrec_verdict_kept(WpeCkVerdictKind kind, const char *path, int image)
+{
+ WpeCkVerdict v;
+
+ memset(&v, 0, sizeof v);
+ v.kind = kind;
+ v.path = path;
+ v.image = image;
+ return v;
+}
+
 /**
- * wpe_ckrec_kind_is_kept - Is this a kind of verdict that r leaves where the run put it?
+ * wpe_ckrec_kind_is_kept -Is this a kind of verdict that r leaves where the run put it?
  * @kind: a verdict's kind.
  *
  * What the user gets: a file the run moved, linked, replaced or removed with no
@@ -2611,6 +2623,7 @@ int wpe_ckrec_kind_is_kept(WpeCkVerdictKind kind)
  switch (kind) {
  case WPE_CK_MOVED: case WPE_CK_MOVED_HIDDEN: case WPE_CK_LINKED: case WPE_CK_MAYBE_COPY:
  case WPE_CK_REPLACED: case WPE_CK_REMOVED_NO_COPY: case WPE_CK_CHANGED_NO_COPY:
+ case WPE_CK_CHANGED_SINCE:
   return 1;
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_REMOVED: case WPE_CK_NOT_READABLE_NOW:
  case WPE_CK_CANNOT_SAY:
@@ -2640,7 +2653,7 @@ int wpe_ckrec_kind_is_gone(WpeCkVerdictKind kind)
   return 1;
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_MOVED: case WPE_CK_LINKED:
  case WPE_CK_MAYBE_COPY: case WPE_CK_REPLACED: case WPE_CK_CHANGED_NO_COPY:
- case WPE_CK_NOT_READABLE_NOW: case WPE_CK_CANNOT_SAY:
+ case WPE_CK_NOT_READABLE_NOW: case WPE_CK_CANNOT_SAY: case WPE_CK_CHANGED_SINCE:
   return 0;
  }
  return 0;
@@ -2739,6 +2752,7 @@ const char *wpe_ckrec_row_text(const WpeCkVerdict *v)
  case WPE_CK_CHANGED_NO_COPY:  return "[AI] changed, no copy";
  case WPE_CK_NOT_READABLE_NOW: return "[AI] not readable now";
  case WPE_CK_CANNOT_SAY:       return NULL;
+ case WPE_CK_CHANGED_SINCE:    return "[AI] changed since";
  }
  return NULL;
 }
@@ -2831,6 +2845,7 @@ static int ck_sentence_replaced(char *out, size_t n, const WpeCkVerdict *v)
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_REMOVED: case WPE_CK_REMOVED_NO_COPY:
  case WPE_CK_MOVED_HIDDEN: case WPE_CK_MAYBE_COPY: case WPE_CK_REPLACED:
  case WPE_CK_CHANGED_NO_COPY: case WPE_CK_NOT_READABLE_NOW: case WPE_CK_CANNOT_SAY:
+ case WPE_CK_CHANGED_SINCE:
   break;
  }
  return ck_say(out, n,"%s was replaced by another file, and the checkpoint holds no copy of the "
@@ -2890,6 +2905,8 @@ int wpe_ckrec_sentence(char *out, size_t n, const WpeCkVerdict *v)
   return ck_say(out, n,"changed during the run: %s. The checkpoint holds no copy of it, so r cannot "
                   "put it back.", v->path);
  case WPE_CK_NOT_READABLE_NOW: return ck_sentence_unreadable(out, n, v);
+ case WPE_CK_CHANGED_SINCE:
+  return ck_say(out, n,"%s is not as the run left it: it was changed since. r leaves it.", v->path);
  case WPE_CK_CANNOT_SAY:
   if (!ck_unsaid_without_note(v)) {      /* the folder's note says it once for every path in it */
    if (n) out[0] = '\0';
