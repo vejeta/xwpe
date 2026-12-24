@@ -848,6 +848,14 @@ def test_the_model_deletes_and_gives_back_a_whole_selection(tmp_path, row_name, 
     ("r063", 5, 96, ("breakpoints",)),
     ("r036", 5, 29, ("markers",)), ("r053", 3, 123, ("markers",)), ("r059", 3, 74, ("markers",)),
     ("r075", 6, 45, ("markers",)),
+    # a block begun and not ended through Change All and the help marks; the cursor of a paste over a selection made
+    # backwards; a letter over a wide one; Enter at the end of a last line with no break; a Delete that makes an unused
+    # indent the user's; Num. Undo lowered before Ctrl-R; the breakpoints Ctrl-U of a move brings back; Tab over a
+    # selection; a letter typed over the same one
+    ("r054", 12, 112, ("marks",)), ("r010", 10, 55, ("marks",)), ("r008", 11, 93, ("marks", "steps")),
+    ("r008", 9, 43, ("cursor",)), ("r053", 12, 125, ("marks",)), ("r036", 4, 130, ("markers",)),
+    ("r034", 10, 125, ("text", "cursor")), ("r034", 12, 41, ("text",)), ("r000", 11, 64, ("steps",)),
+    ("r050", 12, 24, ("breakpoints",)), ("r072", 9, 53, ("markers",)), ("r049", 10, 116, ("markers",)),
 ])
 def test_the_model_follows_the_editor_where_the_text_alone_names_two_places(tmp_path, row_name, seed, steps, fields):
     """Walks where the model was wrong and the editor kept to the manual: the cursor at the end of the text after a last
@@ -1235,6 +1243,61 @@ def test_ctrl_r_of_an_indented_enter_marks_the_break_and_the_indent_it_put_in(tm
         w = _send_named(s, keymap.STYLE_MODERN, "file_start", "end", "enter", "undo", "redo")
     assert [d for _e, d in w.lines][:3] == [b"  ab", b"  ", b"  cd"], w.lines
     assert (w.mb, w.me, w.cursor) == ((0, 4), (1, 2), (1, 2)), "the block Ctrl-R marks"
+
+
+# @scenario SC-edit-model-28
+def test_change_all_leaves_a_marker_on_the_first_letter_of_what_took_its_place(tmp_path):
+    """Editor chapter, Markers: the marked letter is replaced, so the marker stands on the first byte of the new text."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "Zax main\n", filename="t.txt", xwperc=keymap.xwperc_for(style)) as s:
+        _send_named(s, style, "file_start", "right")
+        w = s.send([ctrl("k"), "6"]).win
+        assert w.pt[6][::-1] == (0, 1), w.pt[6]
+        _send_named(s, style, "file_start")
+        w = s.send(keymap.keys_for(style, "replace_all", (b"a", b"QQ"))).win
+    assert w.lines[0][1] == b"ZQQx mQQin", w.lines
+    assert w.pt[6][::-1] == (0, 1), "the marker: %r" % (w.pt[6],)
+
+
+# @scenario SC-edit-model-28
+def test_a_marker_set_on_the_empty_line_of_an_emptied_text_stays_there(tmp_path):
+    """The only line is deleted and the user sets a marker on the empty line that is left: Ctrl-U brings the line back
+    and leaves the marker where it was set."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "abcd\n", filename="t.txt", xwperc=keymap.xwperc_for(style)) as s:
+        _send_named(s, style, "file_start", "delete_line")
+        s.send([ctrl("k"), "6"])
+        w = _send_named(s, style, "undo")
+    assert w.lines == [("H", b"abcd")] and w.pt[6][::-1] == (0, 0), (w.lines, w.pt[6])
+
+
+# @scenario SC-edit-model-26
+def test_a_block_from_the_end_of_a_wrapped_row_to_the_next_one_is_empty(tmp_path):
+    """Max. Columns 20: the end of a wrapped row and the start of the next are one place of the text, so a block between
+    them holds nothing and Block > Copy puts nothing in, no empty row either."""
+    rc = "[General]\nMaxColumn : 20\n"
+    with EditSession(str(tmp_path), "one two three four five six seven\n", filename="t.txt", xwperc=rc) as s:
+        w = _send_named(s, keymap.STYLE_OLD, "file_start", "end", "block_begin", "down", "home", "block_end")
+        assert (w.mb[0], w.me) == (0, (1, 0)) and w.lines[0][0] == "S", (w.lines, w.mb, w.me)
+        lines = w.lines
+        w = _send_named(s, keymap.STYLE_OLD, "down", "home", "block_copy")
+    assert (w.lines, w.ud) == (lines, 0), w.lines
+
+
+# @scenario SC-edit-model-26
+def test_ctrl_u_of_an_indented_enter_leaves_the_step_below_it_alone(tmp_path):
+    """Always auto-indent and Trim: Backspace joins an empty line with "  x"; the line is then selected, Enter is pressed
+    and undone.  Undo and Redo of the Backspace mark nothing, whatever was selected for the Enter in between."""
+    rc = "[General]\nOptions2 : 2335\n"
+    style = keymap.STYLE_MODERN
+    with EditSession(str(tmp_path), "\n  x\n", filename="t.txt", xwperc=rc) as s:
+        w = _send_named(s, style, "file_start", "down", "home", "backspace", "shift_end")
+        assert (w.lines, w.mb, w.me) == ([("H", b"  x")], (0, 0), (0, 3)), (w.lines, w.mb, w.me)
+        w = _send_named(s, style, "enter")
+        assert len(w.lines) == 2, "Enter did not break the line: %r" % (w.lines,)
+        w = _send_named(s, style, "undo", "undo", "redo")
+    assert w.lines == [("H", b"  x")], w.lines
+    assert w.mb == w.me, "Ctrl-R of the Backspace marks a block: %r to %r" % (w.mb, w.me)
 
 
 # @scenario SC-edit-model-26

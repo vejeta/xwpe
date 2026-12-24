@@ -3150,6 +3150,11 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
     come back than went (a block over many rows deleted). */
  kept = n_del < n_ins ? n_del : n_ins;
  buffer_markers_map(b, y, n_del, lines, n_ins, kept, m->in_place, &marker_map);
+ if (no_changed && step == E_BUFFER_STEP_REPLAY && n_del == b->mxlines && n_del == 1 && b->bf[0].len == 0)
+  /* the text comes back over the owner's empty line: a marker set there since stays at the place */
+  for (i = 0; i < E_MARKERS; i++)
+   if (marker_map.set[i])
+    marker_map.to[i].y = marker_map.to[i].x = 0;
  if (m->rec != NULL && m->rec->change == 0)    /* a change record's replay notes its own */
   buffer_rec_markers_snapshot(b, m->rec, y, n_del);
  for (i = 0; i < n_del; i++)
@@ -5388,6 +5393,12 @@ static void buffer_span_point(BUFFER *b, int span, int offset, POINT *p)
 {
  int y = span;
 
+ if (offset >= 0 && span > 0 && span >= b->mxlines)
+ {
+  /* the row went and none stands after it: the text ends at the row above */
+  y = b->mxlines - 1;
+  offset = b->bf[y].len;
+ }
  /* A negative offset names a byte of the rows above the span (a change that
     began in a row the record cut off its head): the end of that row, where
     its line break stood, never the start of a row below it. */
@@ -5432,8 +5443,6 @@ static void buffer_carry_take(BUFFER *b, const Undo *rec, BufferCarry *c)
    continue;
   if (m[i]->y < rec->span || m[i]->y > rec->span + rec->n_new)
    continue;
-  if (i >= BUFFER_MARK_FIRST_MARKER && rec->n_out == 0 && rec->n_in == 0)
-   continue;       /* Backspace on an empty row counts no byte: the splice of the rows carries the marker */
   if (m[i]->y == rec->span + rec->n_new &&    /* only a marker at the start of the row below */
       (i < BUFFER_MARK_FIRST_MARKER || m[i]->x != 0))
    continue;
@@ -9471,6 +9480,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
   buffer_replay_markers_pass(b, replaying, markers, standing);
  }
  e_buffer_step_end(b);
+ if (b->step_depth > 0)
+  b->step_pushed = 0;        /* the key's own step made none of these: its end must not write on the user's older one */
  b->replaying = E_BUFFER_REPLAY_NONE;
  e_buffer_test_fault_leave(fault);
  if (r == E_BUFFER_NOMEM)

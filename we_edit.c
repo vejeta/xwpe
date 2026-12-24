@@ -7140,10 +7140,12 @@ static int e_replace_bracketed(BUFFER *b, SCHIRM *s, int x, int y, int sn,
                                unsigned char *text, int rn)
 {
  int done;
+ unsigned on_text = e_buffer_markers_between(b, y, x, y, x + sn);
 
  if (e_char_change_open(b, y, x, sn, rn, 's') != E_BUFFER_OK)
   return(0);
  done = e_replace_swap(b, s, x, y, sn, text, rn);
+ e_buffer_markers_put_at(b, on_text, y, x);     /* on the first letter of what took its place */
  e_buffer_change_end(b);
  return(done);
 }

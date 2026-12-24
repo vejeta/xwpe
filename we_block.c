@@ -104,11 +104,14 @@ static void e_blk_of(SCHIRM *s, WpeBlock *k)
 }
 
 /**
- * e_blk_is_empty - Does the block hold no character?
- * Return: 1 when its end is not after its start.
+ * e_blk_is_empty - Does the block of @b hold no character?
+ * Return: 1 when its end is not after its start, or when it only goes from
+ * the end of a wrapped row to the start of the next, which is one place.
  */
-static int e_blk_is_empty(const WpeBlock *k)
+static int e_blk_is_empty(BUFFER *b, const WpeBlock *k)
 {
+ if (k->key == k->kay + 1 && k->kex == 0 && wpe_row_has(b, k->key))
+  return(k->kax >= wpe_row_len(b, k->kay) && !wpe_row_ends_line(b, k->kay));
  return(k->key < k->kay || (k->kay == k->key && k->kex <= k->kax));
 }
 
@@ -164,12 +167,12 @@ static FENSTER *e_blk_text_window(FENSTER *f, const char *action)
  * e_blk_marks_empty - Does the window mark no block?
  * Return: 1 when its block holds no character.
  */
-static int e_blk_marks_empty(SCHIRM *s)
+static int e_blk_marks_empty(FENSTER *f)
 {
  WpeBlock k;
 
- e_blk_of(s, &k);
- return(e_blk_is_empty(&k));
+ e_blk_of(e_window_screen(f), &k);
+ return(e_blk_is_empty(e_window_text(f), &k));
 }
 
 /**
@@ -195,7 +198,7 @@ static void e_blk_say_nothing_marked(FENSTER *f)
  */
 static int e_blk_refuse_unmarked(FENSTER *f)
 {
- if (!e_blk_marks_empty(e_window_screen(f)))
+ if (!e_blk_marks_empty(f))
   return(0);
  e_blk_say_nothing_marked(f);
  return(1);
@@ -261,7 +264,7 @@ static int e_blk_delete_marked(FENSTER *f)
  SCHIRM *s = e_window_screen(f);
  int r = E_BLOCK_MOVED, in_line;
 
- if (e_blk_marks_empty(s))
+ if (e_blk_marks_empty(f))
   return(E_BLOCK_NOT_MOVED);
  in_line = (s->mark_begin.y == s->mark_end.y);
  if (in_line)
@@ -515,7 +518,7 @@ int e_edt_copy_block(FENSTER *f)
     their text uncopyable. */
  if (b == b0)
   return(E_COPY_NOT_DONE);
- if (e_blk_marks_empty(e_window_screen(f)))
+ if (e_blk_marks_empty(f))
   return(E_COPY_NOTHING_MARKED);
  if (e_clip_clear(b0) != 0 ||
      e_copy_block_covered(0, 0, b, b0, f, 0, NULL) == E_BLOCK_NOMEM)
@@ -1398,7 +1401,7 @@ static int e_move_block_prepare(WpeBlockOp *op, int x, int y, BUFFER *bv, BUFFER
                                 FENSTER *f, int kind)
 {
  e_blk_op_begin(op, e_window_screen(f->ed->f[f->ed->mxedt]), bv, bz, kind);
- if (e_blk_is_empty(&op->k) || e_blk_cursor_inside(op, x, y))
+ if (e_blk_is_empty(op->bv, &op->k) || e_blk_cursor_inside(op, x, y))
   return(E_BLOCK_NOT_MOVED);
  op->y = y;
  op->x = e_blk_column_on_line(bz, x, y);
@@ -1438,7 +1441,7 @@ static int e_blk_delete_prepare(WpeBlockOp *op, FENSTER *f, int rewrap)
 
  e_blk_op_begin(op, e_window_screen(f), b, b, rewrap ? E_BLK_KIND_REWRAP : 0);
  op->step = E_BUFFER_STEP_NEW;
- if (e_blk_is_empty(&op->k))
+ if (e_blk_is_empty(op->bv, &op->k))
   return(E_BLOCK_NOT_MOVED);
  op->middle = op->k.key - op->k.kay - 1;    /* they go with the first and the last line, in one splice */
  e_blk_cut_source(op);
@@ -1841,7 +1844,7 @@ static int e_copy_block_prepare(WpeBlockOp *op, int x, int y, BUFFER *bs, BUFFER
                                 int kind)
 {
  e_blk_op_begin(op, e_window_screen(bs->f), bs, bd, kind);
- if (e_blk_is_empty(&op->k) || e_blk_copy_lands_inside(op, x, y))
+ if (e_blk_is_empty(op->bv, &op->k) || e_blk_copy_lands_inside(op, x, y))
   return(E_BLOCK_NOT_MOVED);
  op->y = y;
  op->x = e_blk_column_on_line(bd, x, y);
@@ -1969,7 +1972,7 @@ static int e_paste_over_prepare(WpeBlockOp *op, BUFFER *bs, BUFFER *bd, const PO
 {
  e_blk_op_begin(op, e_window_screen(bs->f), bs, bd, 0);
  op->step = E_BUFFER_STEP_NEW;
- if (e_blk_is_empty(&op->k))
+ if (e_blk_is_empty(op->bv, &op->k))
   return(E_BLOCK_NOT_MOVED);
  op->replacing = 1;
  op->sel_y = end->y;

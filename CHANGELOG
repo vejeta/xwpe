@@ -25,6 +25,13 @@ Bugs fixed in 1.6.x:
   line breaks is now one undo step: Ctrl-U gives the old line breaks back, with
   each ^M where it was, and goes on to the changes before it; Ctrl-R does it
   all again.
+* Change All, and a letter typed over a wide one, left a marker behind the text
+  that took the place of its letter; it stands on the first letter of it now.
+* Block > Copy of a block that only went from the end of a wrapped row to the
+  start of the next put an empty row in the line on the screen.  There is
+  nothing in such a block, and nothing is copied.
+* Ctrl-U of an Enter that had indented could make a later Ctrl-R of the action
+  before it mark a block that action never had.
 * A marker on a block you move goes with the block, and Ctrl-U and Ctrl-R give
   it back.  Copy, Paste, Alt-Up and Alt-Down also keep a marker on its own
   letter when the same letters stand beside it: before, it could go to the

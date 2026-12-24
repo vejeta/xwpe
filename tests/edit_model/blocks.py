@@ -368,7 +368,10 @@ def _marks_in_text(st):
 
 
 def _block_empty(st):
-    return st.me <= st.mb or not _marks_in_text(st)
+    if st.me <= st.mb or not _marks_in_text(st):
+        return True
+    a, b = _block_span(st)
+    return a == b           # from the end of a wrapped row to the start of the next: one place
 
 
 def _block_span(st):
@@ -569,7 +572,7 @@ def _paste(st, action):
         st.mb = st.me = (st.y, st.x)
     if sel is not None:
         _commit(st, before, action, undo_marks=sel)
-        st.undo[-1].undo_cursor = model._selection_undo_cursor(before, sel)
+        st.undo[-1].undo_cursor = before.cursor     # at the end of the selection the user made, either one
         st.undo[-1].rewrap = any(r.end == model.SOFT for r in
                                  before.rows[sel[0][0]:sel[1][0] + 1])
     else:
