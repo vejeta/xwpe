@@ -172,6 +172,13 @@ Bugs fixed in 1.6.x:
   not run, and the bottom row says so instead of "Error in Process".  Another
   file you open meanwhile is no longer linked or run in its place.  Rows:
   tests/test_start_question.py.
+* Ok in the Compiler dialog no longer shortens your settings.  The dialog held
+  128 letters of a line, so a longer loader line, compiler option, error
+  pattern or list of file extensions lost its end when you pressed Ok, even
+  with nothing changed.  Project > Options did so when you added a letter
+  to a line over 256 letters, and Options > Editor (the print command) and Run >
+  Arguments did as the Compiler dialog.  The fields now hold a line whole,
+  however long, and take more.  Rows: tests/test_settings_long_values.py.
 * Text you type while a question that opened by itself is on the screen is no
   longer lost.  Opening a Scala file asks whether Metals may start; the
   question takes no plain letter as an answer, but the letters, digits,

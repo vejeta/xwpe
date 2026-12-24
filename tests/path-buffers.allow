@@ -160,7 +160,6 @@ COPY|we_prog.c|e_run_line|5|sized|the destination is allocated at its sources' l
 COPY|we_prog.c|e_comp_start|1|sized|the destination is allocated at its sources' length just before
 COPY|we_prog.c|e_p_scan_messages|2|sized|the destination is allocated at its sources' length just before
 COPY|we_prog.c|e_p_file_hit|1|sized|the destination is allocated at its sources' length just before
-COPY|we_prog.c|e_arguments|1|sized|the destination is allocated at its sources' length just before
 COPY|we_prog.c|e_cat_string|2|sized|the destination is allocated at its sources' length just before
 COPY|we_prog.c|e_make_arg|2|sized|the destination is allocated at its sources' length just before
 COPY|we_prog.c|e_add_arg|1|sized|the destination is allocated at its sources' length just before

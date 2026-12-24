@@ -191,8 +191,9 @@ static char *e_opt_user_file;
  "%s is a link, so the options were not saved there.\n" \
  "Options > Save lets you give another file name."
 
-/* The room of the print command's field in Options > Editor. */
-#define E_OPT_PRINT_FIELD_ROOM 128
+/* The longest print command of a folder that counts as read when the user
+   edits it in Options > Editor: of a longer one he saw only a part. */
+#define E_OPT_PRINT_SEEN_MAX 128
 
 /* Set by e_opt_read when the xwperc of the folder the editor was started in
    is the user's own file (started from ~/.config/xwpe, or from ~/.xwpe after
@@ -5084,30 +5085,48 @@ int e_opt_field_take(W_OPTSTR *o, int k, char *dst, size_t size)
 }
 
 /**
- * e_opt_field_result - The value a text field leaves the dialog with.
- * @o: the dialog, after OK; @k: the index of its text field; @opened: the
- * value the field was opened with (a path or a command from a project file
- * or an option file).
+ * e_opt_field_room - The bytes a text field holds when it opens with a value.
+ * @value: the value; @typing: the bytes it takes when typed into.
  *
- * A field holds only as many bytes as its capacity says, so a longer value
- * is shown cut (e_add_wrstr).  Saving that cut would shorten the user's file
- * behind his back: a value the field could not hold, and he did not touch,
- * stays what it was.  A value he edited, or one that fit, is the field's
- * text.
- * Return: @opened when the field was too small for it and still shows its
- * start unchanged, else the field's text; valid while @o and @opened are.
+ * What the user gets: a field never holds less than what is set already, and
+ * a long value has room for more.  Ok writes a dialog's fields back, so a
+ * field that cut a long loader line as it opened would save the cut one.
  */
-const char *e_opt_field_result(const W_OPTSTR *o, int k, const char *opened)
+static int e_opt_field_room(const char *value, int typing)
 {
- const W_O_WRSTR *w;
+ size_t have = strlen(value);
 
- if (!o || k < 0 || k >= o->wn || !o->wstr[k])
-  return("");
- w = o->wstr[k];
- if (opened && strlen(opened) > (size_t)w->wmx &&
-     strlen(w->txt) == (size_t)w->wmx && strncmp(opened, w->txt, (size_t)w->wmx) == 0)
-  return(opened);
- return(w->txt);
+ if (have > (size_t)typing)
+  return((int)have + typing);
+ return(typing);
+}
+
+/**
+ * e_opt_field_show - Put another value into a field of a dialog that is open.
+ * @w: the field; @value: the value, or NULL for none.
+ *
+ * What the user gets: a pick from a list (a provider, a key) stands in the
+ * field whole, however long.  Out of memory the field is left empty, which
+ * reads as "nothing typed", never with a part of the value.
+ */
+void e_opt_field_show(W_O_WRSTR *w, const char *value)
+{
+ const char *text = value ? value : "";
+ int room = e_opt_field_room(text, w->wmx);
+ char *grown;
+
+ if (room > w->wmx)
+ {
+  grown = REALLOC(w->txt, (size_t)room + 1);
+  if (!grown)
+  {
+   w->txt[0] = '\0';
+   return;
+  }
+  w->txt = grown;
+  w->wmx = room;
+ }
+ memcpy(w->txt, text, strlen(text) + 1);      /* the room was made for it */
 }
 
 /**
@@ -5128,33 +5147,62 @@ static int e_arguments_field_max(size_t size)
  return((int)size - 1);
 }
 
-/*  window for entering a text line; the answer goes into @str of @size bytes */
-int e_add_arguments(char *str, size_t size, char *head, FENSTER *f, int n, int sw,
-  struct dirfile **df)
+/**
+ * e_arguments_ask - The window for entering a text line.
+ * @opened: the text it opens with; @room: the bytes it takes when typed into;
+ * the rest: as e_add_arguments.
+ * Return: the text the user left (free it), or NULL for Esc or no memory.
+ */
+static char *e_arguments_ask(const char *opened, int room, char *head, FENSTER *f, int n, int sw,
+                             struct dirfile **df)
 {
- int ret;
- char *tmp;
- W_OPTSTR *o;
+ char *tmp = wpe_fmt_dup("%s:", head);
+ char *typed = NULL;
+ W_OPTSTR *o = tmp ? e_init_opt_kst(f) : NULL;
 
- if (!str || size < 2)
-  return(-1);
- tmp = wpe_fmt_dup("%s:", head);
- o = e_init_opt_kst(f);
- if (!o || !tmp)
-  return(-1);
+ if (!o)
+ {
+  FREE(tmp);
+  return(NULL);
+ }
  o->xa = 20;  o->ya = 4;  o->xe = 57;  o->ye = 11;
  o->bgsw = 0;
  o->name = head;
  o->crsw = AltO;
- e_add_wrstr(4, 2, 4, 3, 30, e_arguments_field_max(size), n, sw, tmp, str, df, o);
+ e_add_wrstr(4, 2, 4, 3, 30, room, n, sw, tmp, (char *)opened, df, o);
  e_add_bttstr(7, 5, 1, AltO, " Ok ", NULL, o);
  e_add_bttstr(24, 5, -1, WPE_ESC, "Cancel", NULL, o);
  FREE(tmp);
- ret = e_opt_kst(o);
- if (ret != WPE_ESC && e_opt_field_take(o, 0, str, size) != 0)
-  ret = WPE_ESC;
+ if (e_opt_kst(o) != WPE_ESC)
+  typed = WpeStrdup(o->wstr[0]->txt);
  freeostr(o);
- return(ret == WPE_ESC ? 0 : 1);
+ return(typed);
+}
+
+/** e_add_arguments_whole - See edit.h. */
+char *e_add_arguments_whole(const char *opened, char *head, FENSTER *f, int n, int sw,
+                            struct dirfile **df)
+{
+ return(e_arguments_ask(opened ? opened : "", E_SETTING_FIELD_ROOM, head, f, n, sw, df));
+}
+
+/*  window for entering a text line; the answer goes into @str of @size bytes */
+int e_add_arguments(char *str, size_t size, char *head, FENSTER *f, int n, int sw,
+  struct dirfile **df)
+{
+ char *text;
+ int taken;
+
+ if (!str || size < 2)
+  return(-1);
+ text = e_arguments_ask(str, e_arguments_field_max(size), head, f, n, sw, df);
+ if (!text)
+  return(0);
+ taken = wpe_field_take(text, str, size) == 0;
+ if (!taken)
+  e_input_limit_say((int)(size - 1));
+ WpeFree(text);
+ return(taken);
 }
 
 W_O_TXTSTR **e_add_txtstr(int x, int y, char *txt, W_OPTSTR *o)
@@ -5177,6 +5225,9 @@ W_O_TXTSTR **e_add_txtstr(int x, int y, char *txt, W_OPTSTR *o)
 W_O_WRSTR **e_add_wrstr(int xt, int yt, int xw, int yw, int nw, int wmx,
    int nc, int sw, const char *header, char *txt, struct dirfile **df, W_OPTSTR *o)
 {
+ if (!txt)
+  txt = "";
+ wmx = e_opt_field_room(txt, wmx);
  if (o->wn == 0)
   o->wstr = MALLOC(1);
  (o->wn)++;
@@ -5200,9 +5251,7 @@ W_O_WRSTR **e_add_wrstr(int xt, int yt, int xw, int yw, int nw, int wmx,
  o->wstr[o->wn-1]->df = df;
  wpe_field_memory_forget(&o->wstr[o->wn-1]->mem);
  strcpy(o->wstr[o->wn-1]->header, header);
- /* The field holds wmx bytes: a longer value (a deep option file's path, a
-    compiler line an xwperc made long) is cut to that, never copied past it. */
- snprintf(o->wstr[o->wn-1]->txt, wmx + 1, "%s", txt);
+ snprintf(o->wstr[o->wn-1]->txt, wmx + 1, "%s", txt);    /* the room is never less than the value */
  return(o->wstr);
 }
 
@@ -7122,12 +7171,12 @@ static int e_opt_kst_as(W_OPTSTR *o, WpeTestCtx kind)
  * @cn: the editor; @text: the field's text.
  *
  * A command he typed there is his own: printing does not ask about it.  A
- * field he left alone is not typed, and neither is a folder's command too
- * long for the field: it was cut to fit, so it is never approved here.
+ * field he left alone is not typed, and neither is one so long that he saw
+ * only a part of it: printing asks about it, with the whole of it shown.
  */
 static void e_opt_take_print_cmd(ECNT *cn, const char *text)
 {
- int typed = cn->print_cmd && strlen(cn->print_cmd) <= E_OPT_PRINT_FIELD_ROOM &&
+ int typed = cn->print_cmd && strlen(cn->print_cmd) <= E_OPT_PRINT_SEEN_MAX &&
              strcmp(cn->print_cmd, text) != 0;
 
  if (cn->print_cmd)
@@ -7320,7 +7369,7 @@ int e_edt_options(FENSTER *f)
  e_add_pswstr(1, 26, 13, 2, AltV,
    (f->ed->edopt & ED_ALWAYS_AUTO_INDENT ? 1 : f->ed->edopt & ED_SOURCE_AUTO_INDENT ? 0 : 2),
    "NeVer           ", o);
- e_add_wrstr(3, 14, 3, 15, 44, E_OPT_PRINT_FIELD_ROOM, 1, AltR, "PRint Command:",
+ e_add_wrstr(3, 14, 3, 15, 44, E_SETTING_FIELD_ROOM, 1, AltR, "PRint Command:",
    f->ed->print_cmd, NULL, o);
  e_add_bttstr(12, 17, 1, AltO, " Ok ", NULL, o);
  e_add_bttstr(31, 17, -1, WPE_ESC, "Cancel", NULL, o);

@@ -125,7 +125,7 @@ we_mouse.c:e_rahmen_mouse:* 1 dialog field editing
 we_opt.c:e_keys_ask_box:* 5 dialog field editing
 we_opt.c:e_ad_colors:* 1 dialog field editing
 we_opt.c:e_ad_colors_md:* 1 dialog field editing
-we_opt.c:e_add_arguments:* 6 dialog field editing
+we_opt.c:e_arguments_ask:* 4 dialog field editing
 we_opt.c:e_clear_desk:* 1 dialog field editing
 we_opt.c:e_color_entry_of_code:Alt1 3 dialog field editing
 we_opt.c:e_dif_colors:* 11 dialog field editing

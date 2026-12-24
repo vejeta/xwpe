@@ -97,7 +97,7 @@ we_prog.c e_p_scan_messages 78
 we_prog.c e_prj_parse_vars 79
 we_prog.c e_prj_setup 169
 we_prog.c e_prog_switch 72
-we_prog.c e_run_c_options 79
+we_prog.c e_run_c_options 70
 we_prog.c e_run_options 81
 we_prog.c e_show_error 86
 we_startplan.c wpe_startplan_free 65

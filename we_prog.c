@@ -5969,24 +5969,18 @@ int e_d_pane_takes_key(FENSTER *f, int c)
 
 int e_arguments(FENSTER *f)
 {
- char str[E_ARG_FIELD_MAX + 1];  /* the dialog's field writes back this much */
+ const char *before = e_prog.arguments ? e_prog.arguments : "";
+ char *typed = e_add_arguments_whole(before, "Arguments", f, 0, AltA, NULL);
 
- if (!e_prog.arguments)
- {
-  e_prog.arguments = MALLOC(1);
-  e_prog.arguments[0] = '\0';
- }
- /* An xwperc can make the arguments longer than the field: show what fits. */
- snprintf(str, sizeof str, "%s", e_prog.arguments);
- if (e_add_arguments(str, sizeof str, "Arguments", f, 0 , AltA, NULL))
- {
-  /* Only a value he changed is his: OK on a folder's value cut to the
-     field's room approves nothing. */
-  if (strcmp(str, e_prog.arguments) != 0)
-   e_opt_value_typed(E_OPT_SCOPE_PROGRAMMING, "Arguments", str);
-  e_prog.arguments = REALLOC(e_prog.arguments, strlen(str) + 1);
-  strcpy(e_prog.arguments, str);
- }
+ if (!typed)
+  return(0);
+ /* Only a value he changed is his, and not when it was so long that he saw a
+    part of it: a run then asks about a folder's arguments, whole. */
+ if (strcmp(typed, before) != 0 && strlen(before) <= E_ARG_FIELD_MAX)
+  e_opt_value_typed(E_OPT_SCOPE_PROGRAMMING, "Arguments", typed);
+ if (e_prog.arguments)
+  FREE(e_prog.arguments);
+ e_prog.arguments = typed;
  return(0);
 }
 
@@ -6991,39 +6985,27 @@ static int e_prj_fields_are_his(W_OPTSTR *o);
 
 /**
  * e_prj_options_take - Keep what Project-Options was left with.
- * @o: the dialog, after OK; @message: the Message-String it was opened with.
- *
- * Each field gives what the user left in it, except a project value too long
- * for its field that he did not touch: that stays whole (e_opt_field_result),
- * so Save does not shorten the .prj he wrote.  The values are taken before
- * any is replaced, because an untouched one is the value being replaced.
+ * @o: the dialog, after OK.  Each field holds its value whole (e_add_wrstr), so
+ * Save writes the .prj as the user left it.
  */
-static void e_prj_options_take(W_OPTSTR *o, const char *message)
+static void e_prj_options_take(W_OPTSTR *o)
 {
  int his = e_prj_fields_are_his(o);
- char *compiler = WpeStrdup(e_opt_field_result(o, 0, e_s_prog.compiler));
- char *options = WpeStrdup(e_opt_field_result(o, 1, e_s_prog.comp_str));
- char *loader = WpeStrdup(e_opt_field_result(o, 2, e_s_prog.libraries));
- char *program = WpeStrdup(e_opt_field_result(o, 3, e_s_prog.exe_name));
- char *symbol = WpeStrdup(e_opt_field_result(o, 5, e_s_prog.start_symbol ? e_s_prog.start_symbol : "main"));
- char *library = WpeStrdup(e_opt_field_result(o, 4, e_prj_library()));
- char *intstr = WpeValueToString((char *)e_opt_field_result(o, 6, message));
 
  if (e_s_prog.compiler) FREE(e_s_prog.compiler);
- e_s_prog.compiler = compiler;
+ e_s_prog.compiler = WpeStrdup(o->wstr[0]->txt);
  if (e_s_prog.comp_str) FREE(e_s_prog.comp_str);
- e_s_prog.comp_str = options;
+ e_s_prog.comp_str = WpeStrdup(o->wstr[1]->txt);
  if (e_s_prog.libraries) FREE(e_s_prog.libraries);
- e_s_prog.libraries = loader;
+ e_s_prog.libraries = WpeStrdup(o->wstr[2]->txt);
  e_prj_note_typed(his);
  if (e_s_prog.exe_name) FREE(e_s_prog.exe_name);
- e_s_prog.exe_name = program;
+ e_s_prog.exe_name = WpeStrdup(o->wstr[3]->txt);
+ e_prj_library_set(o->wstr[4]->txt);
  if (e_s_prog.start_symbol) FREE(e_s_prog.start_symbol);
- e_s_prog.start_symbol = symbol;
+ e_s_prog.start_symbol = WpeStrdup(o->wstr[5]->txt);
  if (e_s_prog.intstr) FREE(e_s_prog.intstr);
- e_s_prog.intstr = intstr;
- e_prj_library_set(library);
- if (library) FREE(library);
+ e_s_prog.intstr = WpeValueToString(o->wstr[6]->txt);
  e_s_prog.comp_sw = o->pstr[0]->num;
 }
 
@@ -7045,16 +7027,17 @@ int e_project_options(FENSTER *f)
  o->name = "Project-Options";
  o->crsw = AltS;
  e_add_txtstr(4, 14, "Compiler-Style:", o);
- e_add_wrstr(4, 2, 22, 2, 36, 128, 0, AltC, "Compiler:", e_s_prog.compiler, NULL, o);
- e_add_wrstr(4, 4, 22, 4, 36, 256, 3, AltP, "ComPiler-Options:", e_s_prog.comp_str, NULL, o);
- e_add_wrstr(4, 6, 22, 6, 36, 256, 0, AltL, "Loader-Options:", e_s_prog.libraries, NULL, o);
+ e_add_wrstr(4, 2, 22, 2, 36, E_SETTING_FIELD_ROOM, 0, AltC, "Compiler:", e_s_prog.compiler, NULL, o);
+ e_add_wrstr(4, 4, 22, 4, 36, E_SETTING_FIELD_ROOM, 3, AltP, "ComPiler-Options:", e_s_prog.comp_str, NULL, o);
+ e_add_wrstr(4, 6, 22, 6, 36, E_SETTING_FIELD_ROOM, 0, AltL, "Loader-Options:", e_s_prog.libraries, NULL, o);
  e_add_wrstr(4, 8, 22, 8, 36, WPE_PATH_FIELD_MAX, 0, AltE, "Executable:", e_s_prog.exe_name, NULL, o);
  e_add_wrstr(4, 10, 22, 10, 36, WPE_PATH_FIELD_MAX, 2, AltB, "LiBrary:", e_prj_library(), NULL, o);
  { const char *sym = e_s_prog.start_symbol ? e_s_prog.start_symbol : "main";
-   e_add_wrstr(4, 12, 22, 12, 36, 128, 0, AltY, "Start sYmbol:", (char *)sym, NULL, o);
+   e_add_wrstr(4, 12, 22, 12, 36, E_SETTING_FIELD_ROOM, 0, AltY, "Start sYmbol:", (char *)sym, NULL, o);
  }
  messagestring = WpeStringToValue(e_s_prog.intstr);
- e_add_wrstr(22, 14, 22, 15, 36, 256, 0, AltM, "Message-String:", messagestring, NULL, o);
+ e_add_wrstr(22, 14, 22, 15, 36, E_SETTING_FIELD_ROOM, 0, AltM, "Message-String:", messagestring, NULL, o);
+ WpeFree(messagestring);
  e_add_pswstr(0, 5, 15, 0, AltG, 0, "GNU       ", o);
  e_add_pswstr(0, 5, 16, 1, AltT, e_s_prog.comp_sw, "OTher     ", o);
  e_add_bttstr(9, 19, 0, AltS, "Save", NULL, o);
@@ -7065,32 +7048,33 @@ int e_project_options(FENSTER *f)
  ret = e_opt_kst(o);
  if (ret != WPE_ESC)
  {
-  e_prj_options_take(o, messagestring);
+  e_prj_options_take(o);
   /* A refusal was said by the writer; the settings stay in memory. */
   e_prj_persist(f);
  }
- WpeFree(messagestring);
  freeostr(o);
  if (f->ed->mxedt > 0)
   e_ed_rahmen(f, 1);
  return(0);
 }
 
-/* The room of the dialogs' command fields (e_add_wrstr's wmx). */
-#define E_PROG_FIELD_ROOM     128
-#define E_PROG_PRJ_FIELD_ROOM 256
+/* The longest value of a folder that counts as read when its line is changed in
+   the Compiler dialog, and in Project-Options: of a longer one the user saw
+   only a part. */
+#define E_PROG_SEEN_MAX     128
+#define E_PROG_PRJ_SEEN_MAX 256
 /* The fields a compile line is made of: compiler, options, libraries,
    program; a project's line has the first three. */
 #define E_PROG_LINE_FIELDS 4
 #define E_PRJ_LINE_FIELDS  3
 
 /* One command field of a dialog: as it opened, as the user left it, the
-   user's own value for it (or NULL) and the field's room. */
+   user's own value for it (or NULL) and the longest that counts as read. */
 typedef struct {
  const char *before;
  const char *after;
  const char *own;
- size_t room;
+ size_t read_max;
 } e_prog_field;
 
 /**
@@ -7098,9 +7082,10 @@ typedef struct {
  * @fld/@n: the line's fields.
  *
  * Only then does OK count it as his own.  A field he left alone counts only
- * when it already held his own value; a field whose value was cut to fit the
- * dialog never counts, so a folder's command that does not fit is never
- * approved through the dialog; and at least one field must have changed.
+ * when it already held his own value; a value that is not his own and so long
+ * that he saw only a part of it never counts, changed or not, so the end of a
+ * folder's command is never approved unread; and at least one field must have
+ * changed.
  * Return: 1 when the line is his.
  */
 static int e_prog_fields_are_his(const e_prog_field *fld, int n)
@@ -7110,11 +7095,13 @@ static int e_prog_fields_are_his(const e_prog_field *fld, int n)
  for (i = 0; i < n; i++)
  {
   const char *before = fld[i].before ? fld[i].before : "";
-  if (strlen(before) > fld[i].room)
+  int was_his = fld[i].own && strcmp(before, fld[i].own) == 0;
+
+  if (!was_his && strlen(before) > fld[i].read_max)
    return(0);
   if (strcmp(before, fld[i].after) != 0)
    changed = 1;
-  else if (!fld[i].own || strcmp(before, fld[i].own) != 0)
+  else if (!was_his)
    return(0);
  }
  return(changed);
@@ -7135,8 +7122,8 @@ static void e_prog_fields_of(e_prog_field fld[4], W_OPTSTR *o, const struct e_s_
  fld[1].own = own ? own->comp_str : NULL;
  fld[2].own = own ? own->libraries : NULL;
  fld[3].own = own ? own->exe_name : NULL;
- fld[0].room = fld[1].room = fld[2].room = E_PROG_FIELD_ROOM;
- fld[3].room = WPE_PATH_FIELD_MAX;   /* the program is a path */
+ fld[0].read_max = fld[1].read_max = fld[2].read_max = E_PROG_SEEN_MAX;
+ fld[3].read_max = WPE_PATH_FIELD_MAX;   /* the program is a path */
 }
 
 /**
@@ -7158,23 +7145,17 @@ static void e_prog_note_typed_compile(int his)
 
 /**
  * e_prog_postfix_list - A language's file extensions as one line, for its field.
- * @out/@sz: receive them, space separated, as many as fit.
+ * Return: all of them, space separated (free it), or NULL out of memory.
  */
-static void e_prog_postfix_list(char *out, size_t sz)
+static char *e_prog_postfix_list(void)
 {
  int i, j = WpeExpArrayGetSize(e_s_prog.filepostfix);
  WpeFmtText text;
 
- /* An extension that does not fit is left out whole, with every one after
-    it: a half extension would name a file the language does not have. */
- wpe_fmt_begin_block(&text, out, sz);
+ wpe_fmt_begin_heap(&text);
  for (i = 0; i < j; i++)
- {
-  if (i && !wpe_fmt_add_block(&text, " %s", e_s_prog.filepostfix[i]))
-   break;
-  if (!i && !wpe_fmt_add_block(&text, "%s", e_s_prog.filepostfix[i]))
-   break;
- }
+  wpe_fmt_add(&text, "%s%s", i ? " " : "", e_s_prog.filepostfix[i]);
+ return(wpe_fmt_end_heap(&text, NULL));
 }
 
 /**
@@ -7196,18 +7177,48 @@ static char *e_prog_postfix_word(const char *list, size_t len)
  return(word);
 }
 
+/**
+ * e_prog_postfix_take - Make the File-Postfix field's words the language's extensions.
+ * @list: the field's text; the extensions the language had are given up.
+ */
+static void e_prog_postfix_take(const char *list)
+{
+ int i, j = WpeExpArrayGetSize(e_s_prog.filepostfix);
+ char *word;
+
+ for (i = 0; i < j; i++)
+  WpeFree(e_s_prog.filepostfix[i]);
+ WpeExpArrayDestroy(e_s_prog.filepostfix);
+ e_s_prog.filepostfix = (char **)WpeExpArrayCreate(0, sizeof(char *), 1);
+ for (i = 0; list[i]; i++)
+ {
+  if (isspace((unsigned char)list[i]))
+   continue;
+  for (j = i; list[j] && !isspace((unsigned char)list[j]); j++)
+   ;
+  word = e_prog_postfix_word(list + i, j - i);
+  WpeExpArrayAdd((void **)&e_s_prog.filepostfix, &word);
+  i = j - 1;
+ }
+}
+
 int e_run_c_options(FENSTER *f)
 {
- int i, j, ret, his, has_base;
- W_OPTSTR *o = e_init_opt_kst(f);
- char filepostfix[E_PROG_FIELD_ROOM + 1];
- char *newpostfix;
+ int ret, his, has_base;
+ W_OPTSTR *o;
+ char *filepostfix = e_prog_postfix_list();
  char *messagestring;
  e_prog_field fld[E_PROG_LINE_FIELDS];
  struct e_s_prog base;
 
+ if (!filepostfix)
+  return(-1);                    /* a box without them would save a language with no files */
+ o = e_init_opt_kst(f);
  if (!o)
+ {
+  FREE(filepostfix);
   return(-1);
+ }
  o->xa = 8;  o->ya = 2;  o->xe = 68;  o->ye = 22;
  o->bgsw = 0;
  o->name = "Compiler-Options";
@@ -7217,18 +7228,17 @@ int e_run_c_options(FENSTER *f)
     over it. */
  e_add_txtstr(4, 15, "Compiler-Style:", o);
  e_add_wrstr(4, 2, 22, 2, 36, 128, 1, AltA, "LAnguage:", e_s_prog.language, NULL, o);
- e_add_wrstr(4, 4, 22, 4, 36, 128, 0, AltC, "Compiler:", e_s_prog.compiler, NULL, o);
- e_add_wrstr(4, 6, 22, 6, 36, 128, 3, AltP, "ComPiler-Options:", e_s_prog.comp_str, NULL, o);
- e_add_wrstr(4, 8, 22, 8, 36, 128, 0, AltL, "Loader-Options:", e_s_prog.libraries, NULL, o);
+ e_add_wrstr(4, 4, 22, 4, 36, E_SETTING_FIELD_ROOM, 0, AltC, "Compiler:", e_s_prog.compiler, NULL, o);
+ e_add_wrstr(4, 6, 22, 6, 36, E_SETTING_FIELD_ROOM, 3, AltP, "ComPiler-Options:", e_s_prog.comp_str, NULL, o);
+ e_add_wrstr(4, 8, 22, 8, 36, E_SETTING_FIELD_ROOM, 0, AltL, "Loader-Options:", e_s_prog.libraries, NULL, o);
  e_add_wrstr(4, 10, 22, 10, 36, WPE_PATH_FIELD_MAX, 0, AltE, "Executable:", e_s_prog.exe_name, NULL, o);
- j = WpeExpArrayGetSize(e_s_prog.filepostfix);
- e_prog_postfix_list(filepostfix, sizeof filepostfix);
- e_add_wrstr(4, 12, 22, 12, 36, 128, 0, AltF, "File-Postfix:", filepostfix, NULL, o);
+ e_add_wrstr(4, 12, 22, 12, 36, E_SETTING_FIELD_ROOM, 0, AltF, "File-Postfix:", filepostfix, NULL, o);
+ FREE(filepostfix);
  { const char *sym = e_s_prog.start_symbol ? e_s_prog.start_symbol : "main";
-   e_add_wrstr(4, 14, 22, 14, 36, 128, 7, AltY, "Start sYmbol:", (char *)sym, NULL, o);
+   e_add_wrstr(4, 14, 22, 14, 36, E_SETTING_FIELD_ROOM, 7, AltY, "Start sYmbol:", (char *)sym, NULL, o);
  }
  messagestring = WpeStringToValue(e_s_prog.intstr);
- e_add_wrstr(22, 15, 22, 16, 36, 128, 0, AltM, "Message-String:", messagestring, NULL, o);
+ e_add_wrstr(22, 15, 22, 16, 36, E_SETTING_FIELD_ROOM, 0, AltM, "Message-String:", messagestring, NULL, o);
  WpeFree(messagestring);
  e_add_pswstr(0, 5, 16, 0, AltG, 0, "GNU      ", o);
  e_add_pswstr(0, 5, 17, 1, AltT, e_s_prog.comp_sw, "OTher    ", o);
@@ -7253,20 +7263,7 @@ int e_run_c_options(FENSTER *f)
   e_s_prog.libraries = WpeStrdup(o->wstr[3]->txt);
   if (e_s_prog.exe_name) FREE(e_s_prog.exe_name);
   e_s_prog.exe_name = WpeStrdup(o->wstr[4]->txt);
-  for (i = 0; i < j; i++)
-   WpeFree(e_s_prog.filepostfix[i]);
-  WpeExpArrayDestroy(e_s_prog.filepostfix);
-  e_s_prog.filepostfix = (char **)WpeExpArrayCreate(0, sizeof(char *), 1);
-  for (i = 0; o->wstr[5]->txt[i]; i++)
-  {
-   if (isspace(o->wstr[5]->txt[i]))
-    continue;
-   for (j = i; (o->wstr[5]->txt[j]) && (!isspace(o->wstr[5]->txt[j])); j++)
-    ;
-   newpostfix = e_prog_postfix_word(o->wstr[5]->txt + i, j - i);
-   WpeExpArrayAdd((void **)&e_s_prog.filepostfix, &newpostfix);
-   i = j - 1;
-  }
+  e_prog_postfix_take(o->wstr[5]->txt);
   if (e_s_prog.start_symbol) FREE(e_s_prog.start_symbol);
   e_s_prog.start_symbol = WpeStrdup(o->wstr[6]->txt);
   if (e_s_prog.intstr) FREE(e_s_prog.intstr);
@@ -10552,8 +10549,8 @@ static int e_prj_fields_are_his(W_OPTSTR *o)
  fld[0].before = e_s_prog.compiler;  fld[0].after = o->wstr[0]->txt;
  fld[1].before = e_s_prog.comp_str;  fld[1].after = o->wstr[1]->txt;
  fld[2].before = e_s_prog.libraries; fld[2].after = o->wstr[2]->txt;
- fld[0].room = E_PROG_FIELD_ROOM;
- fld[1].room = fld[2].room = E_PROG_PRJ_FIELD_ROOM;
+ fld[0].read_max = E_PROG_SEEN_MAX;
+ fld[1].read_max = fld[2].read_max = E_PROG_PRJ_SEEN_MAX;
  fld[0].own = fld[1].own = fld[2].own = NULL;
  if (e_opt_own_language_for(E_PRJ_OWN_LANGUAGE, NULL, &base) == 0)
  {
@@ -12108,8 +12105,7 @@ int e_p_add_df(FLWND *fw, int kind)
 
 int e_p_edit_df(FLWND *fw, int kind)
 {
- char *title = NULL, str[WPE_PATH_SIZE];
- char *entry;
+ char *title = NULL, *typed;
  int row;
 
  if (kind == WPE_LISTKIND_PROJECT_FILES)
@@ -12118,25 +12114,13 @@ int e_p_edit_df(FLWND *fw, int kind)
   title = "Change Variable";
  else if (kind == WPE_LISTKIND_PROJECT_INSTALL)
   title = "Change Command";
- entry = wpe_listsel_name(fw->df, fw->nf, 1);
- if (entry)
- {
-  /* An entry the dialog's field cannot hold whole is not offered for
-     editing: a cut entry would be written back in its place. */
-  if (wpe_field_take(entry, str, sizeof str) != 0)
-  {
-   e_input_limit_say(WPE_PATH_FIELD_MAX);
-   return(0);
-  }
- }
- else
-  str[0] = '\0';
- if (e_add_arguments(str, sizeof str, title, fw->f, 0, AltA, NULL))
- {
-  row = wpe_listsel_set(fw->df, fw->nf, str);
-  if (row >= 0)
-   fw->nf = row;
- }
+ typed = e_add_arguments_whole(wpe_listsel_name(fw->df, fw->nf, 1), title, fw->f, 0, AltA, NULL);
+ if (!typed)
+  return(0);
+ row = wpe_listsel_set(fw->df, fw->nf, typed);
+ if (row >= 0)
+  fw->nf = row;
+ FREE(typed);
  return(0);
 }
 

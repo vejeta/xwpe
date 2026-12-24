@@ -568,12 +568,14 @@ def test_startcmd_another_dialog_field_is_not_a_yes(tmp_path):
 
 
 # @scenario SC-compile-28
-def test_startcmd_a_cut_dialog_value_is_never_a_yes(tmp_path):
-    """The folder's compiler is longer than the dialog's field: OK on the
-    untouched dialog does not approve the cut text, F9 still asks."""
+@pytest.mark.parametrize("keys", [[], ["\033c", "\033[F", "y"]], ids=["untouched", "a-letter-added"])
+def test_startcmd_a_cut_dialog_value_is_never_a_yes(tmp_path, keys):
+    """The folder's compiler is far longer than the part of it the field shows:
+    OK does not approve it, untouched or with a letter added at its end, for
+    he saw only a part; F9 still asks."""
     folder = Folder(tmp_path, "[Language/C]\nCompiler : ./fake-cc%s\n" % ("x" * 200))
-    asked, screen = _compiler_dialog_ok(folder, [])
-    assert asked, "an untouched OK approved a cut compiler line:\n" + screen
+    asked, screen = _compiler_dialog_ok(folder, keys)
+    assert asked, "OK approved a compiler line that was shown in part:\n" + screen
     assert not folder.marker.exists(), "the folder's compiler ran"
 
 

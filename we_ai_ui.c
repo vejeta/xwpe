@@ -18300,20 +18300,6 @@ static void ai_opt_plabel(void)
 #define AI_OPT_KEY_FIELD   4096      /* a login service's token is some thousand bytes */
 
 /**
- * ai_opt_field_room - The room of a field that opens with a value.
- * @value: the value, or NULL; @least: the room it has for typing.
- *
- * What the user gets: a field never holds less than what is set already.  Ok writes every field back, so a
- * field that cut a long key or a long list of folders as it opened would save the cut one.
- */
-static int ai_opt_field_room(const char *value, int least)
-{
- size_t have = value ? strlen(value) : 0;
- if (have > (size_t)least) return (int)have;
- return least;
-}
-
-/**
  * ai_opt_add_field - One text field of the settings dialogs, opened with the value that is set.
  * @o: the dialog; @lx, @x, @y, @w: the label's column, the field's, the row and the cells shown; @least: the room for
  * typing; @key: its accelerator; @label: its label; @value: the value or NULL.
@@ -18321,25 +18307,7 @@ static int ai_opt_field_room(const char *value, int least)
 static void ai_opt_add_field(W_OPTSTR *o, int lx, int x, int y, int w, int least, int key, const char *label,
                              const char *value)
 {
- e_add_wrstr(lx, y, x, y, w, ai_opt_field_room(value, least), -1, key, label, (char *)(value ? value : ""), NULL, o);
-}
-
-/**
- * ai_opt_show_field - Put another value in a field that is open.
- * @w: the field; @value: the value or NULL.
- *
- * Out of memory the field is left empty, which Ok reads as "nothing typed", never with a part of the value.
- */
-static void ai_opt_show_field(W_O_WRSTR *w, const char *value)
-{
- const char *text = value ? value : "";
- int room = ai_opt_field_room(text, w->wmx);
- char *txt = w->txt;
- if (room > w->wmx) txt = realloc(w->txt, (size_t)room + 1);
- if (!txt) { w->txt[0] = '\0'; return; }
- w->txt = txt;
- w->wmx = room;
- memcpy(w->txt, text, strlen(text) + 1);      /* the room was made for it */
+ e_add_wrstr(lx, y, x, y, w, least, -1, key, label, (char *)value, NULL, o);
 }
 
 /** ai_opt_typed - What was typed in a field, without the blanks around it (free it); NULL when there is nothing. */
@@ -18452,7 +18420,7 @@ static int e_ai_opt_pick_model(FENSTER *f)
   if (fix) {
    free(e_ai_endpoint); e_ai_endpoint = strdup(fix);
    if (g_ai_opt_dlg && g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
-    ai_opt_show_field(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], fix);
+    e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], fix);
   }
  }
  e_ai_pick_model_apply(f, 0);                    /* announce=0: do not raise the pane */
@@ -18479,12 +18447,12 @@ static void ai_opt_sync_widgets(void)
   for (i = 0; i < 4; i++)
    if (g_ai_bk_order[i] == e_ai_backend) { g_ai_opt_dlg->pstr[0]->num = i; break; }
  if (g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
-  ai_opt_show_field(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
+  e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
  if (g_ai_opt_dlg->wn > AI_OPT_CAFILE_WSTR)
-  ai_opt_show_field(g_ai_opt_dlg->wstr[AI_OPT_CAFILE_WSTR], e_ai_cafile);
+  e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_CAFILE_WSTR], e_ai_cafile);
  if (g_ai_opt_dlg->wn > AI_OPT_KEY_WSTR) {       /* show the loaded provider's key */
   char *k = wpe_ai_read_openai_key_file(e_ai_provider);
-  ai_opt_show_field(g_ai_opt_dlg->wstr[AI_OPT_KEY_WSTR], k);
+  e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_KEY_WSTR], k);
   free(k);
  }
  ai_opt_mlabel();

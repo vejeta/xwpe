@@ -2881,6 +2881,7 @@ EXTRA_DIST = \
   tests/test_optline.py \
   tests/test_settings_rows_runner.py \
   tests/test_settings_save.py \
+  tests/test_settings_long_values.py \
   tests/test_settings_files.py \
   tests/test_settings_project.py \
   tests/test_settings_folder.py \
@@ -4023,6 +4024,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_mouse_scroll.py \
   tests/wayland/test_option_reader.py \
   tests/wayland/test_path_cuts.py \
+  tests/wayland/test_settings_long_values.py \
   tests/wayland/test_path_length.py \
   tests/wayland/test_pointer_queue.py \
   tests/wayland/test_position_mouse.py \
@@ -4176,6 +4178,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_option_reader.py \
   tests/x11/test_palette_display.py \
   tests/x11/test_path_cuts.py \
+  tests/x11/test_settings_long_values.py \
   tests/x11/test_path_length.py \
   tests/x11/test_pcmap.py \
   tests/x11/test_pointer_queue.py \

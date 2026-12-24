@@ -194,7 +194,7 @@ K5|result|we_mouse.c|WpeMngMouseInFileManager|2|a click the reader reports as th
 K5|result|we_opt.c|e_ad_colors|1|returns the cancelled result code
 K5|result|we_opt.c|e_opt_dialog_answer|1|gives a dialog that was not drawn the cancelled result code
 K5|result|we_opt.c|e_ad_colors_md|1|returns the cancelled result code
-K5|result|we_opt.c|e_add_arguments|4|a dialog's Cancel button code and its result
+K5|result|we_opt.c|e_arguments_ask|2|a dialog's Cancel button code and its result
 K5|result|we_opt.c|e_clear_desk|1|reads a window close's result, not a key
 K5|loop|we_opt.c|e_dif_colors|3|a box of its own reads the key: Esc leaves it
 K5|result|we_opt.c|e_edt_options|2|a dialog's Cancel button code and its result
