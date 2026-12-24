@@ -117,10 +117,10 @@ static void host_word(char *out, size_t n)
     gone editor's folder to be removed are only for a system that has one. */
 static int machine_has_id(void)
 {
-	char h[WORD_ROOM];
+	char id[WPE_PROCID_MACHINE_MAX];
 
-	host_word(h, sizeof h);
-	return h[0] != '\0';
+	wpe_procid_machine(id, sizeof id);      /* the raw id: a record's word for none is not empty */
+	return id[0] != '\0';
 }
 
 static void pidns_word(char *out, size_t n)
@@ -316,7 +316,7 @@ static void test_another_boot_of_this_machine_is_gone_whatever_the_namespace_say
 	char boot[WPE_JOURNAL_BOOT_MAX];
 
 	wpe_procid_boot(boot, sizeof boot);
-	if (!machine_has_id() || boot[0] == '\0') {
+	if (!machine_has_id() || boot[0] == '\0' || strcmp(boot, WPE_PROCID_NO_BOOT) == 0) {
 		printf("SKIP: this system gives no machine id or no boot id: another boot cannot be told from this one here\n");
 		return;
 	}
