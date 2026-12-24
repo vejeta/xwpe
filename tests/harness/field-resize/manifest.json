@@ -1,6 +1,8 @@
 {
  "capability": "field-resize",
  "scenarios": [
+  {"id": "SC-dialog-field-long-01", "requirement": "The letters before the caret stay in sight in a text longer than its field: typing, Home, End, Backspace, Left", "layer": "ncurses", "test": "tests/test_dialog_field_long_text.py::test_the_letters_before_the_caret_stay_in_sight", "status": "new"},
+  {"id": "SC-dialog-field-long-02", "requirement": "A smaller screen keeps the letters before the caret of a long text in sight", "layer": "ncurses", "test": "tests/test_dialog_field_long_text.py::test_a_smaller_screen_keeps_the_letters_before_the_caret", "status": "new"},
   {"id": "SC-field-resize-01", "requirement": "A resize between two letters of a text field keeps the letters typed, in every dialog's text field and in the File Manager's entries", "layer": "ncurses", "test": "tests/test_field_resize.py::test_a_resize_between_two_letters_keeps_the_first", "status": "new", "needs": ["python3"], "note": "red on 5e7284bd: the next letters replaced them"},
   {"id": "SC-field-resize-02", "requirement": "A field the user has not touched stays fresh across a resize", "layer": "ncurses", "test": "tests/test_field_resize.py::test_a_field_not_yet_touched_stays_fresh_across_a_resize", "status": "new", "needs": ["python3"]},
   {"id": "SC-field-resize-03", "requirement": "The caret of a field stays where it was across a resize", "layer": "ncurses", "test": "tests/test_field_resize.py::test_the_caret_stays_where_it_was", "status": "new", "needs": ["python3"]},

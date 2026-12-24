@@ -501,6 +501,54 @@ static void wpe_field_memory_keep(WpeFieldMemory *m, int fresh, int caret, int s
  m->scroll = scroll;
 }
 
+/* The columns of a field that hold no text left of its caret: the two edge marks and the caret's own. */
+#define E_FIELD_EDGES_AND_CARET 3
+
+/**
+ * e_field_start_before - The first byte to show so that a place is the last one the field reaches.
+ * @t: the text; @l: its bytes; @at: the place, a byte offset; @width: the field's columns.
+ *
+ * Return: the earliest character from which @at still fits, 0 when the text fits from its start.
+ */
+static int e_field_start_before(unsigned char *t, int l, int at, int width)
+{
+ int from = at;
+
+ while (from > 0)
+ {
+  int prev = e_utf8_prev(t, from, l);
+
+  if (e_utf8_visual_width(t, prev, at) > width - E_FIELD_EDGES_AND_CARET)
+   break;
+  from = prev;
+ }
+ return(from);
+}
+
+/**
+ * e_field_first_shown - Which part of a long text a field shows.
+ * @t: the text; @l: its bytes; @from: the first byte shown until now; @caret: the caret's byte;
+ * @width: the field's columns.
+ *
+ * What the user gets: the text moves only as far as his caret needs, so End shows the end of what he
+ * typed and typing goes on beside the letters before it.  When the text gets shorter the hidden part
+ * comes back, and the field is never nearly empty while text stands left of it.
+ * Return: the first byte to show.
+ */
+static int e_field_first_shown(unsigned char *t, int l, int from, int caret, int width)
+{
+ int least = e_field_start_before(t, l, caret, width);
+ int most = e_field_start_before(t, l, l, width);
+
+ if (caret < from)
+  from = caret;
+ if (from < least)
+  from = least;
+ if (from > most)
+  from = most;
+ return(from);
+}
+
 /**
  * wpe_field_memory_go_on - The field opens with a text of the user's own, to go on with.
  * @m: the field's memory; @text: the text it opens with; @width: its columns.
@@ -512,12 +560,9 @@ static void wpe_field_memory_keep(WpeFieldMemory *m, int fresh, int caret, int s
  */
 void wpe_field_memory_go_on(WpeFieldMemory *m, const char *text, int width)
 {
- unsigned char *t = (unsigned char *)text;
- int l = (int)strlen(text), from = 0;
+ int l = (int)strlen(text);
 
- while (from < l && e_utf8_visual_width(t, from, l) > width - 3)
-  from = e_utf8_next(t, from, l);
- wpe_field_memory_keep(m, 0, l, from);
+ wpe_field_memory_keep(m, 0, l, e_field_start_before((unsigned char *)text, l, l, width));
 }
 
 /**
@@ -726,18 +771,16 @@ static int e_field_take_pasted_break(unsigned char *tmp, int *l, int *jc,
  * @tmp: the text; @x, @y: the field's place; @n: its width; @ja: the first
  * byte shown; @jc: the caret's byte; @l: the text's bytes; @ft, @fs: the
  * colours of text and of a prefilled text not yet changed; @first: non-zero
- * while the text is still the prefilled one; @more_from: the byte from which
- * the right edge mark is judged.
+ * while the text is still the prefilled one.
  *
  * The one drawing the field's loop and its return from desk work share, so the
  * field the user was typing in looks the same after a notice as before it.
  */
 static void e_field_show_text(unsigned char *tmp, int x, int y, int ja,
-                              int jc, int l, int n, int ft, int fs, int first,
-                              int more_from)
+                              int jc, int l, int n, int ft, int fs, int first)
 {
  int vcur = e_utf8_visual_width(tmp, ja, jc);
- int vtot = e_utf8_visual_width(tmp, more_from, l);
+ int vtot = e_utf8_visual_width(tmp, ja, l);
 
  e_schr_nchar(tmp, x, y, ja, n, first ? fs : ft);
  e_pr_char(x, y, ja > 0 ? MCL : ' ', ft);
@@ -824,7 +867,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
   {
    first = taken.fresh;           /* the edit a resize interrupted goes on */
    jc = taken.caret;
-   ja = taken.scroll;
+   ja = e_field_first_shown(tmp, l, taken.scroll, jc, n);     /* the field may be narrower now */
   }
  }
  e_schr_nchar(tmp, x, y, ja, n, first ? fs : ft);
@@ -849,7 +892,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
       included, so what was typed goes on and a prefilled text is still
       replaced by the first letter. */
    fk_cursor(1);
-   e_field_show_text(tmp, x, y, ja, jc, l, n, ft, fs, first, ja);
+   e_field_show_text(tmp, x, y, ja, jc, l, n, ft, fs, first);
    continue;
   }
   if (c == WPE_TOP_CHANGED)
@@ -1021,13 +1064,9 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
    else if (c == CtrlN) c = CDO;
    return(c);
   }
-  { int more_from = ja;
-    int vcur = e_utf8_visual_width(tmp, ja, jc);
-    if (vcur > n-3) ja = jc;
-    else if (jc < ja) ja = jc;
-    first = 0;
-    e_field_show_text(tmp, x, y, ja, jc, l, n, ft, fs, first, more_from);
-  }
+  ja = e_field_first_shown(tmp, l, ja, jc, n);
+  first = 0;
+  e_field_show_text(tmp, x, y, ja, jc, l, n, ft, fs, first);
  }
  /* Esc: the field is left as it was and its working copy goes, as on every
     other way out, so a dialog closed with Esc costs no memory. */

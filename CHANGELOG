@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* In a dialog's field you see the words you are adding to.  With a text longer
+  than the field, End showed an empty field, and typing on emptied it again at
+  every right edge.  Now the end of the text stands at the right edge, and typing
+  and Backspace move it a letter at a time.  Rows:
+  tests/test_dialog_field_long_text.py.
 * A Python script or an Algol 68 program under the debugger can write to stderr
   as much as in a terminal.  After some 64 KB, at times after 4 KB, a write
   failed with "write could not complete without blocking", an error the script

@@ -3786,6 +3786,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_procinfo_descendants.py \
   tests/test_dialog_field_paste.py \
   tests/test_dialog_field_utf8.py \
+  tests/test_dialog_field_long_text.py \
   tests/test_dialog_leaks.py \
   tests/test_dialog_text_utf8.py \
   tests/test_dump_key_count.py \

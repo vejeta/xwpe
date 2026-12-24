@@ -24,6 +24,10 @@ pasted past that is refused, and the status row reads @samp{Input at its limit
 (@var{N} bytes)} with the field's size, where the original editor dropped the
 character without a word.
 
+A text longer than its field moves only as far as the caret needs: @key{End}
+shows the end of the text up to the field's right edge, and the marks at the
+two edges say that there is more.
+
 @section The menu system
 
 @cindex System menu
