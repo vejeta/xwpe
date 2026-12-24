@@ -56,6 +56,12 @@ void e_status_say_when_free(const char *text)
 	snprintf(row_text, sizeof row_text, "%s", text);
 	snprintf(held_line, sizeof held_line, "%s", text);
 }
+int e_emergency_save_running(void) { return 0; }
+void e_status_say_until_key(struct FNST *f, const char *text)
+{
+	(void)f;
+	e_status_say_when_free(text);
+}
 int e_status_holds(void) { return held_line[0] != '\0'; }
 static int status_room = 78;                      /* the cells of the bottom row */
 int e_status_room(void) { return status_room; }
