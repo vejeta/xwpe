@@ -145,6 +145,12 @@ static ws_session_verdict session_take_hosted(struct json_object *top, ws_sessio
  struct json_object *v;
  const char *s;
 
+ if (json_object_object_get_ex(top, "clears", &v)) {     /* how often it was cleared: a plain count */
+  if (!json_object_is_type(v, json_type_int) || json_object_get_int64(v) < 0)
+   return WS_SESSION_BAD_CONTENT;
+  out->clears = (long)json_object_get_int64(v);
+ }
+
  if (json_object_object_get_ex(top, "program", &v)) {
   if (!json_object_is_type(v, json_type_string))
    return WS_SESSION_BAD_CONTENT;
@@ -205,6 +211,17 @@ static ws_session_verdict session_take_turn(struct json_object *m, ws_session_in
   return WS_SESSION_NO_MEMORY;
  out->role[out->n] = role;
  out->content[out->n] = text;
+ out->tid[out->n] = NULL;
+ if (json_object_object_get_ex(m, "tid", &r))            /* the turn's name: a string of a bounded length */
+ {
+  if (!json_object_is_type(r, json_type_string) ||
+      strlen(json_object_get_string(r)) >= WPE_AI_SESSION_TID_MAX)
+  {
+   out->n++;                                              /* the turn is held: it is freed with the others */
+   return WS_SESSION_BAD_CONTENT;
+  }
+  out->tid[out->n] = strdup(json_object_get_string(r));
+ }
  out->n++;
  return WS_SESSION_OK;
 }
@@ -229,7 +246,8 @@ static ws_session_verdict session_take_turns(struct json_object *top, ws_session
   return WS_SESSION_OK;
  out->role = calloc(count, sizeof *out->role);
  out->content = calloc(count, sizeof *out->content);
- if (out->role == NULL || out->content == NULL)
+ out->tid = calloc(count, sizeof *out->tid);
+ if (out->role == NULL || out->content == NULL || out->tid == NULL)
   return WS_SESSION_NO_MEMORY;
  for (i = 0; i < count; i++)
  {
@@ -246,9 +264,14 @@ void ws_session_in_free(ws_session_in *in)
  int i;
 
  for (i = 0; i < in->n; i++)
+ {
   free(in->content[i]);
+  if (in->tid)
+   free(in->tid[i]);
+ }
  free(in->role);
  free(in->content);
+ free(in->tid);
  free(in->read);
  free(in->program);
  memset(in, 0, sizeof *in);

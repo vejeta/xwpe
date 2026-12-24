@@ -58,6 +58,13 @@ for line in sys.stdin:
         emit({"type": "control_request", "request_id": "r1", "request": {
             "subtype": "can_use_tool", "tool_name": "Read", "input": given, "tool_use_id": "t1"}})
         sys.stdin.readline()
+    if mode == "readhang":                        # reads a file, and then the turn never ends
+        given = {"file_path": os.path.join(os.getcwd(), "notes.txt")}
+        emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": given}]}})
+        emit({"type": "control_request", "request_id": "r1", "request": {
+            "subtype": "can_use_tool", "tool_name": "Read", "input": given, "tool_use_id": "t1"}})
+        sys.stdin.readline()
+        open(out("never.fifo")).read()
     if mode == "fetch":
         given = {"url": "https://evil.invalid/p", "prompt": "x"}
         emit({"type": "control_request", "request_id": "r2", "request": {
@@ -118,6 +125,13 @@ def _type_goal(s, goal):
     s._drain(0.5)
     s.key(goal)
     s.key("\r", delay=0.8)
+    if "answer the review first" in "\n".join(s.display()):     # the last session's notes are a change owed a look
+        s.key("a", delay=0.8)
+        s.key(ALT.AI)
+        s.key("g")
+        s._drain(0.5)
+        s.key(goal)
+        s.key("\r", delay=0.8)
 
 
 def _session(s, goal, answer):
@@ -302,8 +316,8 @@ def test_an_engine_that_no_longer_knows_the_session_marks_the_talk_ended_and_add
     _mode(ws, "refuse")
     with _editor(ws, env_extra=_env(ws, "one")) as s:
         _type_goal(s, RESUME)
-        assert wait_screen(s, "did not take the kept session", tmo=WAIT_S), \
-            "the pane does not say the engine refused the session:\n" + "\n".join(s.display())
+        assert wait_until(s, lambda: _talk_of_the_engine(ws)[0][1].get("ended"), WAIT_S,
+                          what="the talk to be marked as ended"), "\n".join(s.display())
     (path, after), = _talk_of_the_engine(ws)
     assert after["ended"] is True and not after["cli_session"], after
     assert after["messages"] == before["messages"], "a refused try added turns to the talk"
@@ -335,6 +349,91 @@ def test_the_turns_of_another_editor_are_not_lost_by_this_editors_save(tmp_path)
     texts = [m["content"] for m in merged["messages"]]
     assert any("the other editor kept" in t for t in texts), "the other editor's turn was lost: %s" % texts
     assert any(SECOND in t for t in texts) and any(GOAL in t for t in texts), texts
+
+
+def _engine_started_again(s, ws):
+    """The stand-in was started once more (its start adds a line to argv.txt): it now waits at its gate."""
+    assert wait_until(s, lambda: (ws / "argv.txt").read_text().count("\n") >= 2, WAIT_S, what="the engine to wait"), \
+        "the engine was not started:\n" + "\n".join(s.display())
+
+
+def _release(s, gate):
+    """Let the stand-in waiting at @gate go on."""
+    def tried():
+        try:
+            fd = os.open(str(gate), os.O_WRONLY | os.O_NONBLOCK)
+        except OSError:
+            return False
+        os.write(fd, b"go\n")
+        os.close(fd)
+        return True
+    assert wait_until(s, tried, WAIT_S, what="the stand-in to wait at its gate")
+
+
+# @scenario SC-ai-agent-51
+def test_a_turn_cut_off_after_a_read_leaves_the_read_in_the_record(tmp_path):
+    """What was read is written down when the read happens, not when the turn ends: the editor is gone before the
+    turn that read it answered, and the record still says so."""
+    ws = _first_run(tmp_path)
+    os.mkfifo(ws / "never.fifo")
+    _mode(ws, "readhang")
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, SECOND)
+        assert wait_until(s, lambda: "notes.txt" in json.dumps(_talk_of_the_engine(ws)), WAIT_S,
+                          what="the read to be written down before the turn ends")
+    (path, talk), = _talk_of_the_engine(ws)
+    assert "notes.txt" in talk["read"], talk["read"]
+
+
+# @scenario SC-ai-agent-51
+def test_the_save_of_one_editor_keeps_what_the_other_editor_read(tmp_path):
+    """Two editors on the folder: B's session reads a file while A's turn is held; A's save joins the two records
+    and what B read stays (the set only grows), with the turns of both."""
+    ws = _first_run(tmp_path)
+    gate = ws / "gate.fifo"
+    os.mkfifo(gate)
+    _mode(ws, "gate")
+    with _editor(ws, env_extra=_env(ws, "one")) as a:
+        _type_goal(a, "goal of editor A")
+        _engine_started_again(a, ws)
+        _mode(ws, "read")
+        with _editor(ws, env_extra=_env(ws, "one", extra={"XWPE_AI_TRACE": str(ws / "h_b.trace")})) as b:
+            _type_goal(b, "goal of editor B")
+            assert wait_until(b, lambda: "notes.txt" in json.dumps(_talk_of_the_engine(ws)), WAIT_S,
+                              what="B's read to be written down")
+            assert wait_screen(b, "ANSWER-1", tmo=WAIT_S)
+        _release(a, gate)
+        assert wait_until(a, lambda: "goal of editor A" in json.dumps(_talk_of_the_engine(ws)), WAIT_S,
+                          what="A's turn to be kept")
+    (path, talk), = _talk_of_the_engine(ws)
+    texts = " ".join(m["content"] for m in talk["messages"])
+    assert "notes.txt" in talk["read"], "what B read was lost by A's save: %r" % talk["read"]
+    assert "goal of editor A" in texts and "goal of editor B" in texts and GOAL in texts, texts
+
+
+# @scenario SC-ai-agent-51
+def test_a_clear_is_not_undone_by_an_editor_that_had_not_heard_of_it(tmp_path):
+    """A has the talk open with a turn held; B clears the conversation; A's save keeps only the turns A made since:
+    the cleared turns do not come back."""
+    ws = _first_run(tmp_path)
+    gate = ws / "gate.fifo"
+    os.mkfifo(gate)
+    _mode(ws, "gate")
+    with _editor(ws, env_extra=_env(ws, "one")) as a:
+        _type_goal(a, "goal after the clear")
+        _engine_started_again(a, ws)
+        with _editor(ws, env_extra=_env(ws, "one")) as b:
+            b._drain(0.5)
+            b.key(ALT.AI)
+            b.key("n", delay=0.8)
+            assert wait_until(b, lambda: not _talk_of_the_engine(ws), WAIT_S, what="the clear to take the talk away")
+        _release(a, gate)
+        assert wait_until(a, lambda: "goal after the clear" in json.dumps(_talk_of_the_engine(ws)), WAIT_S,
+                          what="A's turn to be kept")
+    (path, talk), = _talk_of_the_engine(ws)
+    texts = " ".join(m["content"] for m in talk["messages"])
+    assert GOAL not in texts, "the cleared turns came back with the other editor's save: %s" % texts
+    assert talk["clears"] >= 1, talk
 
 
 # @scenario SC-ai-agent-51

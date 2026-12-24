@@ -27890,6 +27890,20 @@ static void host_talk_keep(FENSTER *f)
   wpe_conv_save(g_host_talk, f);
 }
 
+/**
+ * host_talk_note_read - What the session just read is written down at once, not when the turn ends.
+ *
+ * What the user gets: a turn that reads a file and is cut off (Esc, a kill, a crash) still leaves the record saying
+ * so, and a /resume after it asks about a fetch as the session did.  Called as the read is noted, before the engine
+ * has the content; the set only grows (the owner joins, it never replaces by an empty one).
+ */
+static void host_talk_note_read(void)
+{
+ if (!g_host_talk) return;
+ wpe_conv_set_read(g_host_talk, wpe_ai_taint_source());     /* the state of the host is in use: its caller just noted the read in it */
+ host_talk_keep(g_host_win);
+}
+
 /** host_talk_is_with_this_program - Was the kept talk with the program this session runs (or with none known)? */
 static int host_talk_is_with_this_program(void)
 {
@@ -28512,6 +28526,7 @@ static void host_ev_tool_result(const char *id, void *ud)
   if (strcmp(g_host_calls[i].id, id)) continue;
   ai_taint_use_host();
   ai_taint_note_command(g_host_calls[i].command);
+  host_talk_note_read();
   free(g_host_calls[i].command);
   g_host_calls[i] = g_host_calls[--g_host_ncalls];
   return;
@@ -29942,6 +29957,8 @@ static void host_taint_note_tool(const char *tool, const char *arg)
  if (!strcmp(tool, HOST_TOOL_READ)) ai_taint_note_file(arg);
  else if (!strcmp(tool, HOST_TOOL_GREP)) wpe_ai_taint_read(AI_TAINT_GREP_SOURCE);
  else if (!strcmp(tool, HOST_TOOL_BASH)) ai_taint_note_command(arg);
+ else return;
+ host_talk_note_read();                         /* written down as it happens */
 }
 
 /**
@@ -29957,6 +29974,7 @@ static void host_taint_learns(enum host_tool_class cls, const char *tool, const 
  if (!strcmp(tool, HOST_TOOL_WEBFETCH)) {
   ai_url_host(shown, host, sizeof host);
   ai_taint_note_web(host);
+  host_talk_note_read();
  }
 }
 
