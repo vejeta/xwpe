@@ -756,6 +756,19 @@ def test_redo_of_a_tab_typed_over_a_byte_leaves_the_block_as_it_is(tmp_path):
 
 
 # @scenario SC-edit-model-26
+def test_ctrl_u_of_delete_line_leaves_a_marker_where_the_line_comes_back(tmp_path):
+    """Editor chapter, Markers: a marker keeps its place.  One set at the start of a line stays at the start of the
+    file when Ctrl-Y takes that line and Ctrl-U gives it back (it does not move down behind the line).  The shrunk
+    list of a walk on row r075: Ctrl-K 6 at the start of the text, Ctrl-Y, Ctrl-U."""
+    from edit_model import covering, shrink
+    row = next(r for r in covering.load() if r.name == "r075")
+    steps = shrink.steps_from_json([["marker_set", 6], ["delete_line", None], ["undo", None]])
+    walked = shrink.fresh_session(row, 1, steps, str(tmp_path))
+    bad = [(d.field, d.model, d.editor) for d in walked.disagreements if d.field == "markers"]
+    assert bad == [], bad
+
+
+# @scenario SC-edit-model-26
 def test_a_delete_in_a_wrapped_line_takes_up_the_words_that_fit_as_the_reader_cuts_them(tmp_path):
     """Compatibility chapter, wrapping: the one wrap rule cuts a line after the last blank or dash that fits in Max.
     Columns, so after a delete the rows of this line are the rows the file reader makes of the same text: a word that

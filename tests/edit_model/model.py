@@ -1584,6 +1584,10 @@ def _marker_through_rows(blocks, old_rows, new_rows, py, px, stay=False):
     run alone.  Returns (point, True when its text went)."""
     row = old_rows[py]
     key = (row.ident, row.data, row.end)
+    if stay and px == 0:
+        for tag, i1, _i2, _j1, _j2 in blocks:
+            if tag == "insert" and i1 == py:
+                return (py, 0), False      # rows come back at the place the marker stands: it stays there
     where = [k for k, r in enumerate(new_rows) if (r.ident, r.data, r.end) == key]
     if len(where) == 1:                    # the row came back whole, wherever: a line that moved
         return (where[0], min(px, len(row.data))), False
@@ -2715,6 +2719,13 @@ def _record_view(pieces):
     return ((tuple(nums[12:14]), tuple(nums[14:16])), tuple(nums[16:18]))
 
 
+def _replay_leaves_markers(step):
+    """Does the Undo or Redo of @step leave a marker standing where text comes back?  It does for a character
+    record and for Delete Line: a marker set at the start of the deleted line is still at the start of that line
+    when Ctrl-U gives it back, and does not move down behind it.  Other line records move it behind the rows."""
+    return not step.line_record or step.action.name == "delete_line"
+
+
 def _is_plain_line_record(step):
     """Did the action make one line record that is no character change (the
     editor says so with change 0), whose replay gives back the block and the
@@ -2849,7 +2860,7 @@ def _undo(st):
     step.marks_at_undo = live_marks
     standing = _markers_left_standing(st, step.mk_undo)
     _restore(st, step.before)
-    removed = _follow_markers(st, live_rows, st.rows, stay=not step.line_record)
+    removed = _follow_markers(st, live_rows, st.rows, stay=_replay_leaves_markers(step))
     _bring_markers_back(st, standing)
     step.mk_redo = _marker_notes(st, removed)
     st.save_known = False
@@ -2969,7 +2980,7 @@ def _redo(st):
     step.marks_at_redo = live_marks
     standing = _markers_left_standing(st, step.mk_redo)
     _restore(st, step.after)
-    removed = _follow_markers(st, live_rows, st.rows, stay=not step.line_record)
+    removed = _follow_markers(st, live_rows, st.rows, stay=_replay_leaves_markers(step))
     _bring_markers_back(st, standing)
     step.mk_undo = _marker_notes(st, removed)
     if step.redo_keeps_cursor:
