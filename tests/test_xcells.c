@@ -260,6 +260,7 @@ void (*WpeMouseChangeShape)(WpeMouseShape new_shape);
 void (*WpeMouseRestoreShape)(void);
 int (*e_clip_os_set)(const char *utf8, int len);
 char *(*e_clip_os_get)(int *len);
+void wpe_paint_keyboard_came(void) { }                    /* the screen's owner is not linked: no question is open here */
 void e_clip_unreadable_set(const char *line) { (void)line; }
 int e_clip_unreadable_pending(void) { return 0; }
 void e_work_begin(WpeWork *w, const char *what, unsigned flags) { (void)w; (void)what; (void)flags; }
