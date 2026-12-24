@@ -206,7 +206,10 @@ Bugs fixed in 1.6.x:
   and $EMAIL were passed over, so the commit carried another address than your
   own git gives.  It carries the right one now, and so does the assistant's git
   work.  When the project's own configuration names another person or address
-  than you do, the question about git work and the c of the review show it.
+  than you do, the question about git work and the c of the review show it, the
+  name on a row of its own marked as text of the project.  With
+  user.useConfigOnly set and no address configured, git refuses the commit, as
+  in your terminal.
 * An API key longer than 588 characters (a token of a login service) was cut
   before it was sent, and the server refused it.  Ok in Options > AI also cut a
   saved key longer than 255 characters in its file, and a long address, CA file,

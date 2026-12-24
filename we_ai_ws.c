@@ -11104,13 +11104,14 @@ static int ws_identity_nested_agree(const char *rroot, const char *const who[WPE
  * ws_identity_mail_variable - The address git takes from $EMAIL, or NULL.
  * @who: the identity the configuration gives.
  *
- * git takes the variable when no user.email is set anywhere.  The sandbox does not pass it on.
+ * git takes the variable when no user.email is set anywhere, unless user.useConfigOnly forbids it: the commit is
+ * then refused, as in his own terminal.  The sandbox does not pass the variable on.
  */
 static const char *ws_identity_mail_variable(const char *const who[WPE_GIT_IDENTITY_VALUES])
 {
  const char *mail = getenv("EMAIL");
 
- if (who[WPE_GIT_USER_EMAIL] || !mail || !*mail)
+ if (!mail || !*mail || !wpe_git_identity_takes_mail_variable(who))
   return NULL;
  return mail;
 }

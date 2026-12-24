@@ -122,6 +122,46 @@ def test_with_no_address_configured_the_email_variable_is_the_address(tmp_path, 
     assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, EMAIL, NAME, EMAIL)
 
 
+CONFIG_ONLY = "[user]\n\tname = %s\n\tuseConfigOnly%s\n"
+GIT_REFUSES = "no email was given"
+C_REFUSED = "could not commit the changeset: Author identity unknown"     # git's first line
+
+
+# @scenario SC-ai-contain-identity-config-only
+@pytest.mark.parametrize("value,made", [(" = true", False), ("", False), (" = 1", False), (" = off", True)],
+                         ids=["true", "no-value", "one", "off"])
+def test_with_config_only_the_email_variable_is_no_address(tmp_path, request, value, made):
+    """user.useConfigOnly tells git to stop rather than take an address from outside the configuration: his own git
+    refuses with $EMAIL set, and so does the assistant's, in git's own words."""
+    home = user_home(tmp_path, request, CONFIG_ONLY % (NAME, value))
+    outs, trace, ws = run(tmp_path, home, [COMMIT], env=dict(EXPORTED_EMPTY, EMAIL=EMAIL))
+    assert ("commit=0" in outs[0]) == made, outs[0]
+    assert (GIT_REFUSES in outs[0]) == (not made), outs[0]
+
+
+# @scenario SC-ai-contain-identity-config-only-c
+def test_the_c_of_the_review_makes_no_commit_where_his_git_refuses(tmp_path, request):
+    ws = tmp_path / "ws"
+    _repo(ws)
+    before = _host(ws, tmp_path / "hosthome", "rev-parse", "HEAD")[1]
+    env = dict.fromkeys(EXPORTED_EMPTY)
+    env.update(HOME=user_home(tmp_path, request, CONFIG_ONLY % (NAME, " = true")), XDG_CONFIG_HOME="",
+               GIT_CONFIG_NOSYSTEM="1", EMAIL=EMAIL)
+    pane = []
+
+    def steps(s, trace):
+        _press_c(s)
+        _end_of_commit(s, trace)
+        s.key("a", delay=0.8)                         # the review that stayed open is answered: keep all
+        s.key(ALT.AI, delay=0.3)
+        s.key("a", delay=0.8)
+        pane.append(pane_text_with_history(s, [C_REFUSED]))
+
+    _session(tmp_path, ws, RUN_EDIT, steps, env)
+    assert _host(ws, tmp_path / "hosthome", "rev-parse", "HEAD")[1] == before, "a commit was made as $EMAIL"
+    assert C_REFUSED in pane[0],"git's reason is not shown:\n" + pane[0]
+
+
 def _include_for(home, ws, path):
     """The user's ~/.gitconfig names another address for the folder @ws, in a file of its own at @path."""
     with open(os.path.join(home, path.replace("~/", "")), "w") as fh:

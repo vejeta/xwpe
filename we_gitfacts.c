@@ -3,6 +3,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "we_runhash.h"
 #include "we_gitfacts.h"
 #include "we_places.h"
@@ -18,8 +19,11 @@
 #define GF_HOOKS_KEY  "core.hookspath"
 /* The keys whose last value is the identity git commits as.  git prints keys lower case. */
 const char *const wpe_git_identity_keys[WPE_GIT_IDENTITY_VALUES] = {
- "user.name", "user.email", "author.name", "author.email", "committer.name", "committer.email"
+ "user.name", "user.email", "author.name", "author.email", "committer.name", "committer.email",
+ "user.useconfigonly"
 };
+/* What git takes for a key written with no "=": a switch that is on. */
+#define GF_VALUE_ON "true"
 /* The origin prefix of a file, and the keys whose value is an include, not a program. */
 #define GF_ORIGIN_FILE "file:"
 
@@ -81,6 +85,28 @@ int wpe_gitfacts_identity(const WpeGitFacts *f, const char *who[WPE_GIT_IDENTITY
   found += who[i] != NULL;
  }
  return found;
+}
+
+/**
+ * gf_switch_is_on - Is a switch of git's configuration on, by the value @value (NULL or "": off)?
+ *
+ * As git reads it: false, no, off and a zero are off.  A word git cannot read counts as on: git refuses it itself.
+ */
+static int gf_switch_is_on(const char *value)
+{
+ char *end;
+
+ if (!value || !*value || strcasecmp(value, "false") == 0 || strcasecmp(value, "no") == 0 || strcasecmp(value, "off") == 0)
+  return 0;
+ return strtol(value, &end, 0) != 0 || end == value;
+}
+
+/** wpe_git_identity_takes_mail_variable - See we_gitfacts.h. */
+int wpe_git_identity_takes_mail_variable(const char *const who[WPE_GIT_IDENTITY_VALUES])
+{
+ if (who[WPE_GIT_USER_EMAIL])
+  return 0;
+ return who[WPE_GIT_AUTHOR_EMAIL] || who[WPE_GIT_COMMITTER_EMAIL] || !gf_switch_is_on(who[WPE_GIT_USER_CONFIG_ONLY]);
 }
 
 void wpe_gitfacts_fail(WpeGitFacts *f)
@@ -398,7 +424,8 @@ static int gf_is_users_file(const WpeGitFacts *f, const char *file)
 
 /**
  * gf_take_identity - Keep the value of a key of the identity: the listing is in git's order, so the last wins.
- * @f: the facts; @key, @value: one entry; @file: the file it stands in, or "".  Return: 0, or -1 out of memory.
+ * @f: the facts; @key, @value: one entry, NULL for a key with no "="; @file: the file it stands in, or "".
+ * Return: 0, or -1 out of memory.
  */
 static int gf_take_identity(WpeGitFacts *f, const char *key, const char *value, const char *file)
 {
@@ -409,6 +436,8 @@ static int gf_take_identity(WpeGitFacts *f, const char *key, const char *value, 
   i++;
  if (i == WPE_GIT_IDENTITY_VALUES)
   return 0;
+ if (!value)
+  value = i == WPE_GIT_USER_CONFIG_ONLY ? GF_VALUE_ON : "";
  copy = strdup(value);
  if (!copy)
   return -1;
@@ -445,7 +474,7 @@ static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const 
    return -1;
   gf_dir_of(file, origin_dir, sizeof origin_dir);
  }
- if (gf_take_identity(f, entry, value, file) != 0)
+ if (gf_take_identity(f, entry, nl ? value : NULL, file) != 0)
   return -1;
  return gf_take_value(f, entry, value, dir, origin_dir);
 }

@@ -31,9 +31,10 @@ typedef struct WpeGitPlace {
 } WpeGitPlace;
 
 /* The config keys git takes the author and the committer of a commit from: user.*, author.* and committer.*, a
-   name and an address each.  Git itself says which wins. */
+   name and an address each, and user.useConfigOnly, which forbids any that is not configured.  Git itself says
+   which wins. */
 enum { WPE_GIT_USER_NAME, WPE_GIT_USER_EMAIL, WPE_GIT_AUTHOR_NAME, WPE_GIT_AUTHOR_EMAIL, WPE_GIT_COMMITTER_NAME,
-       WPE_GIT_COMMITTER_EMAIL, WPE_GIT_IDENTITY_VALUES };
+       WPE_GIT_COMMITTER_EMAIL, WPE_GIT_USER_CONFIG_ONLY, WPE_GIT_IDENTITY_VALUES };
 extern const char *const wpe_git_identity_keys[WPE_GIT_IDENTITY_VALUES];
 
 typedef struct WpeGitFacts {
@@ -64,6 +65,10 @@ int wpe_gitfacts_user_files_done(WpeGitFacts *f);
    wpe_git_identity_keys, an empty one passed over as git does.  @who receives the texts or NULL, one per key.
    Return: how many were found.  The text lives in the facts and dies with them; it is personal data: no caller prints it. */
 int wpe_gitfacts_identity(const WpeGitFacts *f, const char *who[WPE_GIT_IDENTITY_VALUES]);
+
+/* Does git take $EMAIL as an address for the identity @who?  Not when user.email is set, and not when
+   user.useConfigOnly is on and no address is configured: git then refuses the commit. */
+int wpe_git_identity_takes_mail_variable(const char *const who[WPE_GIT_IDENTITY_VALUES]);
 
 void wpe_gitfacts_init(WpeGitFacts *f);
 void wpe_gitfacts_free(WpeGitFacts *f);

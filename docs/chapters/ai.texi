@@ -1637,7 +1637,8 @@ counted.  What a command says itself (@samp{git -c user.email=@dots{}}) wins,
 and so does @env{GIT_AUTHOR_NAME}, @env{GIT_AUTHOR_EMAIL},
 @env{GIT_COMMITTER_NAME} or @env{GIT_COMMITTER_EMAIL} when you export it, not
 empty: yours wins for that name.  With no @code{user.email} set, @env{EMAIL} is
-the address, as for your own git.  A file you include for some folders only
+the address, as for your own git; with @code{user.useConfigOnly} on, git
+refuses the commit instead.  A file you include for some folders only
 (@code{includeIf}) counts there.  The commit you make with @key{c} in the
 review, and the hooks it runs, use the same.  When the project's own
 configuration names another person or address than your files do, the question

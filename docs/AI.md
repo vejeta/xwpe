@@ -1677,7 +1677,8 @@ project that leads out counts as outside) and judges where a path really lands:
   includes counted. What a command says itself (`git -c user.email=...`) wins,
   and so does `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` or
   `GIT_COMMITTER_EMAIL` when you export it, not empty. With no `user.email`
-  set, `EMAIL` is the address, as for your own git. A file you include for some
+  set, `EMAIL` is the address, as for your own git; with `user.useConfigOnly`
+  on, git refuses the commit instead. A file you include for some
   folders only (`includeIf`) counts there. The commit you make with `c` in the
   review, and the hooks it runs, use the same. When the project's own
   configuration names another person or address than your files do, the question
