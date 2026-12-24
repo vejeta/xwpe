@@ -252,6 +252,31 @@ static void run_record_write(const char *path)
  }
 }
 
+/* The bytes of each path in the sentence: the whole line stays under what a kept notice holds, so the
+   words after the paths (the reason and what to do) are never what is cut. */
+#define RUN_TROUBLE_NAMED_MAX 110
+#define RUN_TROUBLE_USED_MAX  50
+#define RUN_TROUBLE_MARK      "..."
+
+/**
+ * run_path_middle - Copy @path, cut in its middle with a mark when it is longer than @max bytes.
+ * @out: room for @max bytes and the mark; @path: the path; @max: the most bytes of it that show.
+ *
+ * The start of a path says which folder it is under and its end which one it is, so the middle goes.
+ */
+static void run_path_middle(char *out, size_t n, const char *path, size_t max)
+{
+ size_t len = strlen(path), head, tail;
+
+ if (len <= max || n < max + sizeof RUN_TROUBLE_MARK) {
+  (void)wpe_fmt_shown(out, n, "%s", path);
+  return;
+ }
+ head = max / 2;
+ tail = max - head;
+ (void)wpe_fmt_shown(out, n, "%.*s%s%s", (int)head, path, RUN_TROUBLE_MARK, path + len - tail);
+}
+
 /**
  * run_trouble_note - Keep what the user has to be told when the folder is not made where TMPDIR names.
  * @named: the folder TMPDIR named (or the base that could not hold it); @why: the reason, in words;
@@ -259,8 +284,12 @@ static void run_record_write(const char *path)
  */
 static void run_trouble_note(const char *named, const char *why, const char *used)
 {
- if (WPE_FMT_WHOLE(run_trouble, RUN_TROUBLE_FMT, named ? named : "", why ? why : "",
-                    used ? used : "") != WPE_FMT_OK)
+ char named_shown[RUN_TROUBLE_NAMED_MAX + sizeof RUN_TROUBLE_MARK];
+ char used_shown[RUN_TROUBLE_USED_MAX + sizeof RUN_TROUBLE_MARK];
+
+ run_path_middle(named_shown, sizeof named_shown, named ? named : "", RUN_TROUBLE_NAMED_MAX);
+ run_path_middle(used_shown, sizeof used_shown, used ? used : "", RUN_TROUBLE_USED_MAX);
+ if (WPE_FMT_WHOLE(run_trouble, RUN_TROUBLE_FMT, named_shown, why ? why : "", used_shown) != WPE_FMT_OK)
   run_trouble[0] = '\0';
 }
 
