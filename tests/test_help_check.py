@@ -91,10 +91,12 @@ def test_a_switch_without_its_end_mark_puts_the_cursor_where_it_belongs(tmp_path
     try:
         assert "Error in Switch!" in _check(s)
         s.key(ENTER, delay=0.8)
-        # the page's own text starts on its second row, and the name is three
+        # the page's own text starts on the window's second row, but the first
+        # row has no line break of its own, so the frame, which counts the
+        # lines of the file, names the page's first line 1; the name is three
         # bytes after the mark: the end mark belongs four bytes into the row,
         # which the status line shows as column 4 once the mark takes no cell
-        assert _position(s) == (2, 4)
+        assert _position(s) == (1, 4)
     finally:
         s.close()
 
@@ -105,8 +107,9 @@ def test_a_header_without_its_end_mark_is_reported_at_its_row(tmp_path):
     try:
         assert "Error in Header!" in _check(s)
         s.key(ENTER, delay=0.8)
-        # the headline is the third row, its name five bytes after the mark
-        assert _position(s) == (3, 6)
+        # the headline is the second line of the page (the window's third row),
+        # its name five bytes after the mark
+        assert _position(s) == (2, 6)
     finally:
         s.close()
 
