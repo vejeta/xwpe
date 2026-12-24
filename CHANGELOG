@@ -3029,6 +3029,9 @@ Changes
   row shows the search, are not used, and the row says how many; a short
   search you do not stop hands them on. Rows: tests/test_work_search.py and,
   under X11 and Wayland, tests/x11/test_work_search.py.
+* A Copy or Cut that other programs could not take now says so. The status
+  row tells that other programs did not get the copy, and the next Paste
+  gives your own copy, not the text another program holds meanwhile.
 * A project you closed is no longer built. Close Project left the project's
   name known (the Project option remembers it), so the next F9 built the
   project you had just closed; it builds the file in front until you open a

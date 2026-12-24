@@ -3174,6 +3174,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_block_asan.py \
   tests/test_click_popup.py \
   tests/test_clipboard_osc52.py \
+  tests/test_clip_handover.py \
   tests/test_project_closed.py \
   tests/wpe_driver.py \
   tests/typed_keymap.py \
@@ -3250,6 +3251,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_menu_by_mode.py \
   tests/wayland/test_popup_close_button.py \
   tests/wayland/test_clipboard.py \
+  tests/wayland/test_clip_handover.py \
   tests/wayland/test_clipboard_slow_peer.py \
   tests/wayland/test_block_marking.py \
   tests/wayland/test_markers.py \
@@ -3269,6 +3271,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_block_marking.py \
   tests/x11/test_markers.py \
   tests/x11/test_clipboard.py \
+  tests/x11/test_clip_handover.py \
   tests/x11/test_clipboard_slow_owner.py \
   tests/x11/test_menu_edit.py \
   tests/x11/test_menu_by_mode.py \

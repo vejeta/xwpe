@@ -14,6 +14,7 @@
 #include "we_lineend.h"
 #include "we_numtext.h"
 #include "we_rowfind.h"
+#include "we_testseam.h"
 #include <ctype.h>
 
 /* The marked block of a window: from (kax, kay) up to, not including,
@@ -406,6 +407,8 @@ int e_show_clipboard(FENSTER *f)
    does not gain a spurious blank line in the OS clipboard.  The bytes go to the
    front-end's OS writer (OSC 52 in a terminal, the X selections under X11); a
    no-op when no front-end registered one (headless build). */
+static void e_clip_hand_over(const char *text, int len);
+
 static void e_clip_export_buffer(BUFFER *b0)
 {
  char *text;
@@ -418,8 +421,46 @@ static void e_clip_export_buffer(BUFFER *b0)
  len = (int)strlen(text);
  if (len > 0 && text[len - 1] == '\n')
   len--;
- e_clip_os_set(text, len);
+ e_clip_hand_over(text, len);
  free(text);
+}
+
+/**
+ * e_clip_hand_over_refused_by_test - Does a test ask this hand-over to fail?
+ *
+ * Only with the test guard and XWPE_TEST_FAULT=clip-handover:N: the Nth
+ * hand-over of the run is refused, as when the writer has no memory or the
+ * display is gone, so a row can show what the editor tells and pastes then.
+ */
+static int e_clip_hand_over_refused_by_test(void)
+{
+ static int handovers;
+ int nth = wpe_test_fault_count(WPE_TEST_FAULT_CLIP_HANDOVER);
+
+ if (nth == 0)
+  return(0);
+ handovers++;
+ return(handovers == nth);
+}
+
+/**
+ * e_clip_hand_over - Give the text of a Copy or a Cut to other programs, and
+ * tell the user when they did not get it.
+ * @text, @len: the UTF-8 bytes.
+ *
+ * What the user gets: a copy that other programs could not take is in the
+ * editor's clipboard, the status row says so, and the next Paste gives it
+ * back instead of the text another program holds on the selection.
+ */
+static void e_clip_hand_over(const char *text, int len)
+{
+ int handed = E_CLIP_REFUSED;
+
+ if (!e_clip_hand_over_refused_by_test())
+  handed = e_clip_os_set(text, len);
+ e_clip_handover_note(handed);
+ if (handed == E_CLIP_REFUSED && WpeEditor != NULL && WpeEditor->mxedt >= 1 && !e_emergency_save_running())
+  e_status_say_until_key(WpeEditor->f[WpeEditor->mxedt], E_SAY_CLIP_NOT_HANDED);
 }
 
 /* e_block_to_text - serialize the marked block straight from the SOURCE buffer.
@@ -544,7 +585,7 @@ int e_edt_copy_block(FENSTER *f)
   if (bt) {
    int L = (int)strlen(bt);
    if (L > 0 && bt[L - 1] == '\n') L--;
-   e_clip_os_set(bt, L);
+   e_clip_hand_over(bt, L);
    free(bt);
   } else {
    e_clip_export_buffer(b0);
@@ -569,6 +610,12 @@ void e_clip_pull_os_into_buffer(FENSTER *w0)
  char *text;
  int len = 0;
 
+ if (e_clip_handover_refused_take())
+ {
+  /* Other programs never got the last copy: what they hold now is not newer. */
+  e_status_say_until_key(WpeEditor->f[WpeEditor->mxedt], E_SAY_CLIP_OWN_PASTED);
+  return;
+ }
  if ((text = e_clip_os_get(&len)) == NULL)
   return;
  if (e_eol_replace_all(e_window_text(w0), text, E_BUFFER_STEP_NEW, E_EOL_NORMALIZE) == E_BUFFER_NOMEM)

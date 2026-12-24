@@ -1777,16 +1777,16 @@ static const struct zwp_primary_selection_device_v1_listener pdev_listener = {
 };
 
 /* e_clip_w_set - Copy: own the OS selection and cache the text (e_clip_os_set). */
-static void e_clip_w_set(const char *utf8, int len)
+static int e_clip_w_set(const char *utf8, int len)
 {
  if (!WpeWl.ddm || !WpeWl.ddev)
-  return;
+  return(E_CLIP_REFUSED);        /* the compositor gave no data device: no selection to own */
  free(g_clip_text);
  g_clip_text = malloc((size_t)len + 1);
  if (!g_clip_text)
  {
   g_clip_len = 0;
-  return;
+  return(E_CLIP_REFUSED);
  }
  memcpy(g_clip_text, utf8, len);
  g_clip_text[len] = 0;
@@ -1820,6 +1820,7 @@ static void e_clip_w_set(const char *utf8, int len)
   g_pclip_we_own = 1;
  }
  wl_conn_flush();
+ return(E_CLIP_HANDED);
 }
 
 /* How long a paste waits in silence for the owner's next bytes, and what the

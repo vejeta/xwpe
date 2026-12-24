@@ -49,9 +49,11 @@
    performs the real OS-clipboard write, so a plain ^C / ^Ins copies to the
    system clipboard locally AND over SSH.  Installed as e_clip_os_set at
    terminal start-up (below). */
-static void e_clip_t_os_set(const char *utf8, int len)
+static int e_clip_t_os_set(const char *utf8, int len)
 {
- e_clip_osc52_write(STDOUT_FILENO, utf8, len);
+ if (e_clip_osc52_write(STDOUT_FILENO, utf8, len) != 0)
+  return(E_CLIP_REFUSED);
+ return(E_CLIP_HANDED);
 }
 
 /*    we_term.c    */

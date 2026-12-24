@@ -12,13 +12,42 @@
 /* Default OS-clipboard writer: do nothing.  A UI front-end overrides this at
  * start-up (terminal -> OSC 52, X11 -> selections); until then "copy" stays
  * internal, which is also the right behaviour for a headless build. */
-static void e_clip_os_noop(const char *utf8, int len)
+static int e_clip_os_noop(const char *utf8, int len)
 {
  (void)utf8;
  (void)len;
+ return(E_CLIP_HANDED);          /* nobody to hand it to, nobody to tell */
 }
 
-void (*e_clip_os_set)(const char *utf8, int len) = e_clip_os_noop;
+int (*e_clip_os_set)(const char *utf8, int len) = e_clip_os_noop;
+
+/* The last hand-over was refused and no Paste has said so yet. */
+static int e_clip_refused_pending;
+
+/**
+ * e_clip_handover_note - Keep what the writer said of the last Copy or Cut.
+ * @handed: E_CLIP_HANDED or E_CLIP_REFUSED.
+ *
+ * What the user gets: when other programs did not get the copy, the next
+ * Paste gives the editor's own copy, never the text another program holds on
+ * the selection, and says so.  A copy that was handed over clears it.
+ */
+void e_clip_handover_note(int handed)
+{
+ e_clip_refused_pending = (handed == E_CLIP_REFUSED);
+}
+
+/**
+ * e_clip_handover_refused_take - Was the last hand-over refused?  Answers once.
+ * Return: 1 for the first Paste after a refused hand-over, else 0.
+ */
+int e_clip_handover_refused_take(void)
+{
+ int was = e_clip_refused_pending;
+
+ e_clip_refused_pending = 0;
+ return(was);
+}
 
 /**
  * e_clip_os_get_none - The OS-clipboard reader of a display that cannot read

@@ -92,6 +92,7 @@
  X(VIEW_IN_WALK, "view-in-walk", 0, WPE_SEAM_ALWAYS, "the Nth view made while the layout walk runs, that one only, as when no memory is there") \
  X(MESSAGE_NOT_DRAWN, "message-not-drawn", 0, WPE_SEAM_ALWAYS, "the Nth message box is not drawn, that one only, as when no memory is there for its background (we_wind.c)") \
  X(DIALOG_NOT_DRAWN, "dialog-not-drawn", 0, WPE_SEAM_ALWAYS, "the Nth option dialog is not drawn, that one only, as when no memory is there for its background (we_opt.c)") \
+ X(CLIP_HANDOVER, "clip-handover", 0, WPE_SEAM_ALWAYS, "the Nth hand-over of a Copy or Cut to other programs is refused, that one only, as when the writer has no memory or no connection (we_block.c)") \
  X(HOST_ANNOUNCE, "host-announce", 0, WPE_SEAM_ALWAYS, "the hosted engine's edit list: allocations refused from the Nth announced edit on, as when no memory is there") \
  X(DIFF, "diff", 0, WPE_SEAM_ALWAYS, "the diff of a change (we_ai_diff.c): its allocations refused from the Nth of the run on, in every diff after it, as when no memory is there") \
  X(GIT_REFUSED, "git-refused", 1, WPE_SEAM_ALWAYS, "a question of the editor's git, N its number in tests/git_questions.py: from its k-th start on no start is made and it ends as a sandbox that would not start does") \

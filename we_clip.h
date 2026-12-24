@@ -54,7 +54,20 @@ int e_clip_osc52_write(int fd, const char *utf8, int len);
  * --without-x build links and "copy" simply does not reach the OS.  The
  * editor's Copy/Cut call it right after filling the internal clipboard, which
  * is what makes a plain ^C / ^Ins also land on the OS clipboard. */
-extern void (*e_clip_os_set)(const char *utf8, int len);
+extern int (*e_clip_os_set)(const char *utf8, int len);
+
+/* Return of a writer: it took the text (or there is nothing to hand it to) /
+   it could not (no memory, the display gone, a text the terminal's sequence
+   cannot carry). */
+#define E_CLIP_HANDED   1
+#define E_CLIP_REFUSED  0
+
+/* What a Copy or a Cut learned from the writer, kept until the next Paste:
+   e_clip_handover_note(E_CLIP_REFUSED) says another program did not get the
+   copy; the next Paste then gives the editor's own copy and not what another
+   program put on the selection meanwhile (e_clip_handover_refused_take). */
+void e_clip_handover_note(int handed);
+int  e_clip_handover_refused_take(void);
 
 /* e_clip_os_get - fetch the OS clipboard for Paste.  Returns a malloc'd,
  * NUL-terminated UTF-8 string (caller frees) and sets *len to its byte length,

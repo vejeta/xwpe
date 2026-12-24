@@ -257,7 +257,7 @@ int (*e_u_typed_look)(int *key);
 unsigned long (*e_u_key_hold)(int key);
 void (*WpeMouseChangeShape)(WpeMouseShape new_shape);
 void (*WpeMouseRestoreShape)(void);
-void (*e_clip_os_set)(const char *utf8, int len);
+int (*e_clip_os_set)(const char *utf8, int len);
 char *(*e_clip_os_get)(int *len);
 void (*e_u_serve_display)(void);
 void (*e_u_focus_editor)(void);

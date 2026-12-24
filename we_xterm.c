@@ -52,7 +52,7 @@ int e_x_sys_end(void);
 int fk_x_putchar(int c);
 int e_x_system(struct WpeStartPlan *plan);
 int x_bioskey(void);
-static void e_clip_x_set(const char *utf8, int len);
+static int e_clip_x_set(const char *utf8, int len);
 static char *e_clip_x_get(int *len);
 static void e_x_serve_display(void);
 static void e_x_repaint_resized(void);
@@ -3518,18 +3518,20 @@ static int e_clip_x_wait_notify(XEvent *ev)
    so e_edt_copy's transparent export reaches the X selections.  A Copy asked
    for after the server went away (a debugger's callback, a box the emergency
    save opens) keeps the bytes and takes no selection. */
-static void e_clip_x_set(const char *utf8, int len)
+static int e_clip_x_set(const char *utf8, int len)
 {
  if (!e_x_conn_usable("the selection"))
-  return;
+  return(E_CLIP_REFUSED);
  if (len < 0)
-  return;
+  return(E_CLIP_REFUSED);
  if (WpeXInfo.selection)
  {
   WpeFree(WpeXInfo.selection);
   WpeXInfo.selection = NULL;
  }
  WpeXInfo.selection = WpeMalloc(len + 1);
+ if (WpeXInfo.selection == NULL)
+  return(E_CLIP_REFUSED);       /* no memory for the bytes: no selection is taken */
  memcpy(WpeXInfo.selection, utf8, (size_t)len);
  WpeXInfo.selection[len] = '\0';
  XSetSelectionOwner(WpeXInfo.display, WpeXInfo.selection_atom,
@@ -3537,6 +3539,7 @@ static void e_clip_x_set(const char *utf8, int len)
  XSetSelectionOwner(WpeXInfo.display, WpeXInfo.clipboard_atom,
                     WpeXInfo.window, CurrentTime);
  XFlush(WpeXInfo.display);
+ return(E_CLIP_HANDED);
 }
 
 /* e_clip_x_get - X11 OS-clipboard reader (the e_clip_os_get backend).

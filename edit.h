@@ -808,6 +808,8 @@ void e_thumb_draw(int x, int y, int n, int sw, int frb, int iold, int inew);
    the bottom row, the same from a key, a menu or the palette, never a box. */
 #define E_SAY_NOTHING_MARKED "Nothing is marked: the text is unchanged"
 #define E_SAY_CLIPBOARD_EMPTY "The clipboard is empty: nothing pasted"
+#define E_SAY_CLIP_NOT_HANDED "Other programs did not get the copy: it is in the editor's clipboard only"
+#define E_SAY_CLIP_OWN_PASTED "Other programs did not get the copy: the editor's own copy is pasted"
 #define E_SAY_NO_UNDO "No more Undo"
 #define E_SAY_NO_REDO "No more Redo"
 #define E_SAY_UNDO_STOPPED "Undo stopped: the text is unchanged."
