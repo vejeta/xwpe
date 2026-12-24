@@ -21,7 +21,7 @@ import shutil
 
 import gui_owner
 import procinfo
-from wpe_driver import WpeSession, ALT, wait_until, wait_screen, ui_trace_tail
+from wpe_driver import WpeSession, ALT, wait_until, wait_screen, wait_trace, ui_trace_tail
 from test_ai_async import _start_edit
 
 # Reuse the existing stub helpers from other test modules
@@ -732,6 +732,9 @@ def test_G12_esc_not_program_text(tmp_path):
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=0.2)
         assert wait_screen(w, "READY", tmo=15), "program not running and waiting on stdin"
+        # What is typed goes to the program once the editor says so, not once the program has printed
+        assert wait_trace(w, trace, "debugger run takes the program's keys", tmo=15), \
+            "the editor never handed the keys to the program:\n" + ui_trace_tail(trace)
         # The program is now blocked in read() waiting for stdin
         # Send "hello" and Enter: the line-buffered pty delivers it to the program
         w.key("h", "e", "l", "l", "o", delay=0.15)

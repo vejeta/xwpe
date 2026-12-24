@@ -1738,6 +1738,10 @@ static void e_d_out_keep(const char *line)
 #define E_D_RUN_IDLE      0
 #define E_D_RUN_GOING     1
 
+/* The line the trace gets when what the user types goes to the running
+   program (the debugger's counterpart of the Run loop's "the program's run"). */
+#define E_D_RUN_KEYS_TRACE "debugger run takes the program's keys"
+
 /* Where a Pause stands during a run. */
 #define E_D_PAUSE_NONE    0   /* the user has not asked */
 #define E_D_PAUSE_ASKED   1   /* the interrupt is sent; the next stop answers */
@@ -3322,6 +3326,8 @@ static void e_d_run_mark_going(const E_D_RUN_OPS *ops)
  e_d_async_pending = 1;
  if (!was_going)
   e_refresh_editor_bars(WpeEditor);   /* the bar names Pause while it runs */
+ if (!was_going && !ops->no_input && out >= 0)    /* the program has a terminal of its own */
+  wpe_ui_trace(E_D_RUN_KEYS_TRACE);
  if (out < 0)
   return;
  if (ops->on_output)
