@@ -58,7 +58,9 @@ int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_fi
 	return 0;
 }
 
-#define HANG_SECONDS       test_scaled_seconds(120)
+/* Only a run that hangs reaches this: 18 s alone, 65 s with eight at once, and
+   over 120 s once beside a build that filled the machine. */
+#define HANG_SECONDS       test_scaled_seconds(300)
 #define END_WAIT_MS        test_scaled_ms(20000)
 #define DEFAULT_SEED       7
 #define DEFAULT_ITERATIONS 60
