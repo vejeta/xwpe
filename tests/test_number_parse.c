@@ -312,6 +312,19 @@ static void written(ECNT *cn, const WpeNumberType *t, char *out, size_t n)
 	fclose(fp);
 }
 
+/* A line that names the five refused keys, in the form it chose (sentences, values or the keys alone). */
+static void names_every_key(const char *what, const char *line)
+{
+	static const char *const names[] = {"MaxColumn", "Tab", "MaxChanges", "NumUndo", "AutoIndent"};
+	size_t i;
+
+	for (i = 0; i < sizeof names / sizeof names[0]; i++)
+		if (!strstr(line, names[i])) {
+			printf("FAIL: %s: %s is missing from %s\n", what, names[i], line);
+			fails++;
+		}
+}
+
 /* Five refused numbers on a row too narrow for their values: the keys alone,
    then the end cut when not even they fit, the held line's head always whole. */
 static void narrow_rows(ECNT *cn)
@@ -329,11 +342,11 @@ static void narrow_rows(ECNT *cn)
 	room_columns = 40;
 	e_number_say_refused(cn);
 	chk_str("the row is not used when the keys do not fit", held_by_owner, "");
-	chk_str("every key is named in the notice", kept_notice, keys);
+	names_every_key("every key is named in the notice", kept_notice);
 	room_columns = 20;
 	kept_notice[0] = '\0';
 	e_number_say_refused(cn);
-	chk_str("no key is left out however narrow the row", kept_notice, keys);
+	names_every_key("no key is left out however narrow the row", kept_notice);
 
 	/* the line about keys a project may not set is a line of its own: the numbers' line is the same */
 	snprintf(held, sizeof held, "./xwperc may not set (only your own config may): AIBackend");

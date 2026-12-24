@@ -35,8 +35,6 @@
    are joined; how much of a value shows and what marks the cut. */
 #define E_NUMBER_COMPACT_LEAD "xwperc: not used, defaults kept, file unchanged: "
 #define E_NUMBER_SHORT_LEAD   "xwperc not used: "
-#define E_NUMBER_JOIN_LEAD    "not used: "
-#define E_NUMBER_COUNT_LEAD   "xwperc: "
 #define E_NUMBER_COMPACT_JOIN ", "
 #define E_NUMBER_COMPACT_VALUE_MAX 8
 
@@ -408,21 +406,19 @@ static int e_number_noted_count(void)
 /**
  * e_number_compact_line - Add every refused key, once, with its value or not.
  * @line: the line so far; @n: its size; @lead: what introduces the keys;
- * @with_values: 1 to give each key its value, short; @limit: how many keys
- * to name, the others being counted ("+2").
+ * @with_values: 1 to give each key its value, short.
  *
  * "xwperc not used: MaxColumn 0, NumUndo 100", or with no values
- * "xwperc not used: MaxColumn, NumUndo", or "xwperc not used: MaxColumn +1":
- * for a row too narrow for a sentence per number.  A key name is never cut.
+ * "xwperc not used: MaxColumn, NumUndo": for a row too narrow for a sentence
+ * per number.  A key name is never cut and none is left out.
  */
-static void e_number_compact_line(char *line, size_t n, const char *lead, int with_values,
-                                  int limit)
+static void e_number_compact_line(char *line, size_t n, const char *lead, int with_values)
 {
  char value[E_NUMBER_COMPACT_VALUE_MAX + sizeof WPE_FMT_CUT_MARK];
- int k, shown = 0, total = e_number_noted_count();
+ int k, shown = 0;
 
  e_number_append(line, n, "%s", lead);
- for (k = 0; k < WPE_NUM_KINDS && shown < limit; k++)
+ for (k = 0; k < WPE_NUM_KINDS; k++)
  {
   if (!e_number_refused_noted[k])
    continue;
@@ -434,50 +430,24 @@ static void e_number_compact_line(char *line, size_t n, const char *lead, int wi
   }
   shown++;
  }
- if (shown < total)
-  e_number_append(line, n, " +%d", total - shown);
-}
-
-/**
- * e_number_count_line - Say how many numbers were not used, without naming them.
- * @line: receives it; @n: its size; @lead: what introduces it ("" or "xwperc: ").
- *
- * The last resort of a row too narrow for even one whole key name.
- */
-static void e_number_count_line(char *line, size_t n, const char *lead)
-{
- int total = e_number_noted_count();
-
- (void)wpe_fmt_shown(line, n, "%s%d %s not used", lead, total, total == 1 ? "number" : "numbers");
 }
 
 /**
  * e_number_candidate - One form of the numbers part, the longest first.
- * @line: receives it; @n: its size; @cn: the editor's state; @joined: 1 when
- * it follows the keys line; @step: 0 sentences, 1 and 2 keys with values,
- * then the keys alone with one key fewer each step, then the count.
- * Return: 0 when @step is past the last form.
+ * @line: receives it; @n: its size; @cn: the editor's state; @step: 0 a
+ * sentence per number, 1 and 2 the keys with values, 3 the keys alone.
  */
-static int e_number_candidate(char *line, size_t n, ECNT *cn, int joined, int step)
+static void e_number_candidate(char *line, size_t n, ECNT *cn, int step)
 {
- int total = e_number_noted_count();
- const char *lead = joined ? E_NUMBER_JOIN_LEAD : E_NUMBER_COMPACT_LEAD;
-
  line[0] = '\0';
  if (step == 0)
   e_number_refusals_line(line, n, cn);
  else if (step == 1)
-  e_number_compact_line(line, n, lead, 1, total);
+  e_number_compact_line(line, n, E_NUMBER_COMPACT_LEAD, 1);
  else if (step == 2)
-  e_number_compact_line(line, n, joined ? E_NUMBER_JOIN_LEAD : E_NUMBER_SHORT_LEAD, 1, total);
- else if (step < 3 + total)
-  e_number_compact_line(line, n, joined ? E_NUMBER_JOIN_LEAD : E_NUMBER_SHORT_LEAD, 0,
-                        total - (step - 3));
- else if (step == 3 + total)
-  e_number_count_line(line, n, joined ? "" : E_NUMBER_COUNT_LEAD);
+  e_number_compact_line(line, n, E_NUMBER_SHORT_LEAD, 1);
  else
-  return 0;
- return 1;
+  e_number_compact_line(line, n, E_NUMBER_SHORT_LEAD, 0);
 }
 
 /* The step of e_number_candidate that names every key, with no value: the shortest form that loses none. */
@@ -491,14 +461,13 @@ static int e_number_candidate(char *line, size_t n, ECNT *cn, int joined, int st
  * The sentence for each number when it fits, else the keys with their values, else the keys alone.  A
  * form that leaves a key out ("+N", or only a count) is never chosen: the user must read every name.
  */
-static int e_number_fit_line(char *line, size_t n, ECNT *cn)
+static int e_number_fit_line(char *line, size_t n, ECNT *cn, int room)
 {
- int room = e_status_room();
  int step;
 
  for (step = 0; step <= E_NUMBER_STEP_ALL_KEYS; step++)
  {
-  (void)e_number_candidate(line, n, cn, 0, step);
+  e_number_candidate(line, n, cn, step);
   if ((int)strlen(line) <= room)
    return 1;
  }
@@ -521,10 +490,14 @@ void e_number_say_refused(ECNT *cn)
 
  if (e_number_noted_count() == 0 || !cn || !cn->f[0])
   return;
- if (e_number_fit_line(line, sizeof line, cn))
+ if (e_number_fit_line(line, sizeof line, cn, e_status_room()))
   e_status_say_at_start(cn->f[0], line);
  else
+ {
+  /* A box wraps: it takes the longest form the store holds, the keys alone when none does. */
+  (void)e_number_fit_line(line, sizeof line, cn, WPE_PAINT_NOTICE_TEXT - 1);
   (void)wpe_paint_notice_keep(line, E_NOTICE_OK_BOX);
+ }
 }
 
 /**
