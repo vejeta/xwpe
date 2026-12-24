@@ -10,7 +10,7 @@
 #include <unistd.h>
 /* A write in place of a file named .../xwperc, stopped at one step.
    VSET_AT is a list of words: full (another program takes the room when the
-   file is opened), nofall (no posix_fallocate), halfdie (half the bytes, then
+   file is opened to be written), nofall (no posix_fallocate), halfdie (half the bytes, then
    the process ends), halffail (half the bytes, then every write fails),
    resdie (ends when the room is reserved), cutdie (ends before the cut). */
 static int at(const char *w) { const char *e = getenv("VSET_AT"); return e && strstr(e, w) != NULL; }
@@ -30,7 +30,7 @@ static int go_open(const char *path, int flags, mode_t mode)
  int fd = real(path, flags, mode), t;
  size_t n = strlen(path);
  static char block[4096];
- if (fd >= 0 && at("full") && (flags & O_ACCMODE) == O_WRONLY && n > 7 && strcmp(path + n - 7, "/xwperc") == 0)
+ if (fd >= 0 && at("full") && (flags & O_ACCMODE) != O_RDONLY && n > 7 && strcmp(path + n - 7, "/xwperc") == 0)
  {
   t = real(getenv("VSET_THIEF"), O_WRONLY | O_CREAT | O_APPEND, 0600);
   while (t >= 0 && write(t, block, sizeof block) > 0) ;
