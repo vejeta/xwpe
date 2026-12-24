@@ -45,8 +45,8 @@ static const char *const hold_link_folders[] = {
  ".local/share/systemd", NULL
 };
 
-/* The folders of start files looked through for a link into a project (~/dotfiles). */
-static const char *const hold_feeds_folders[] = { ".config", ".ssh", NULL };
+/* Folders looked through for links that lead into a project: settings, with no programs in them. */
+static const char *const hold_settings_folders[] = { ".config", ".ssh", NULL };
 
 /* Start files that are read for the files and PATH folders they name. */
 static const char *const hold_start_files[] = {
@@ -875,8 +875,8 @@ static void hold_feeds_look(HoldLook *k)
  char path[WPE_PATH_SIZE];
  struct dirent *e;
  struct stat st;
- int i;
  DIR *d = opendir(k->root);
+ int i;
 
  while (d && !k->from[0] && (e = readdir(d)) != NULL) {
   if (e->d_name[0] != '.' || strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0 ||
@@ -887,8 +887,8 @@ static void hold_feeds_look(HoldLook *k)
  }
  if (d)
   closedir(d);
- for (i = 0; !k->from[0] && hold_feeds_folders[i]; i++)
-  if (wpe_path_join(path, sizeof path, k->root, hold_feeds_folders[i]) == 0)
+ for (i = 0; !k->from[0] && hold_settings_folders[i]; i++)
+  if (wpe_path_join(path, sizeof path, k->root, hold_settings_folders[i]) == 0)
    hold_links_below(k, path, 0, 1);
 }
 
