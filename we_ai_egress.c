@@ -125,6 +125,7 @@ struct wpe_egress {
  long         idle_ms, setup_ms;
  wpe_egress_trace_fn trace;
  void        *trace_ud;
+ wpe_egress_refused_fn refused;
  EgressConn   conns[WPE_EGRESS_CONN_MAX];
 };
 
@@ -984,10 +985,31 @@ static void egress_conn_close(EgressConn *c)
  c->cfd = c->ufd = c->rfd = -1;
 }
 
-/** egress_refuse - End a request that is not served: trace it, tell the client, close. */
+/**
+ * egress_tell_refused - Tell the editor which host its list, or the port rule, kept the engine from.
+ * @c: the request's connection; @reason: WPE_EGRESS_*.
+ *
+ * What the user gets: a line of the pane can name the host, instead of the engine's own connection error.
+ */
+static void egress_tell_refused(const EgressConn *c, int reason)
+{
+ const struct wpe_egress *e = c->srv;
+ char host[EGRESS_HOST_SHOWN + 1];
+ WpeFmtText text;
+
+ if (!e->refused || (reason != WPE_EGRESS_NOT_LISTED && reason != WPE_EGRESS_PORT))
+  return;
+ wpe_fmt_begin_shown(&text, host, sizeof host);
+ egress_trace_add_host(&text, c->host);
+ if (wpe_fmt_end(&text, NULL) != WPE_FMT_FAILED)
+  e->refused(host, c->port, reason, e->trace_ud);
+}
+
+/** egress_refuse - End a request that is not served: trace it, tell the editor and the client, close. */
 static void egress_refuse(EgressConn *c, int reason)
 {
  egress_trace(c->srv, c, reason);
+ egress_tell_refused(c, reason);
  egress_answer(c, reason);
  egress_conn_close(c);
 }
@@ -2394,6 +2416,7 @@ WpeEgress *wpe_egress_start(const WpeEgressOpts *o)
  if (o) {
   e->trace = o->trace;
   e->trace_ud = o->trace_ud;
+  e->refused = o->refused;
   if (o->hosts && WPE_FMT_WHOLE(e->hosts, "%s", o->hosts) != WPE_FMT_OK) {
    free(e);                 /* a list that does not fit is refused, never cut to a shorter one */
    return NULL;

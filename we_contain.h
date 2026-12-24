@@ -400,6 +400,10 @@ void wpe_contain_egress_stop(void);
    are dropped when the list is used (wpe_egress_hosts_clean) and wpe_contain_egress_note says so. */
 void wpe_contain_egress_hosts_set(const char *list);
 const char *wpe_contain_egress_hosts_file(void);   /* what the file said, for saving */
+/* Who writes the line that names a host an engine was kept from (the assistant's pane); NULL for nobody.  A
+   host is said once a session, and after eight of them one line says the rest are in the trace. */
+#define WPE_CONTAIN_REFUSED_LINE_MAX 200
+void wpe_contain_refused_say_set(void (*say)(const char *line));
 /* What the user needs to hear before an engine of profile @p runs: that no host is named for the
    hosted command (it then has no network), and which entries of AIEgressHosts were dropped and why.
    Return: @buf, or NULL when there is nothing to say. */

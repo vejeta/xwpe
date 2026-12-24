@@ -10065,6 +10065,54 @@ static void contain_egress_trace(const char *line, void *ud)
  wpe_child_trace_note(line);
 }
 
+/* The refused hosts that were said, so one that is asked for again and again is one line, and an engine that
+   tries many does not fill the pane. */
+#define CONTAIN_REFUSED_SAID_MAX 8
+#define CONTAIN_REFUSED_LIST_FMT "[AI] refused %s: not in AIEgressHosts (Options > AI > Advanced)"
+#define CONTAIN_REFUSED_PORT_FMT "[AI] refused %s port %d: only port 443 is let through to the hosts of AIEgressHosts"
+#define CONTAIN_REFUSED_MORE     "[AI] more refused connections are in the trace"
+static char contain_refused_said[CONTAIN_REFUSED_SAID_MAX][WPE_CONTAIN_REFUSED_LINE_MAX];
+static int contain_refused_n;
+static void (*contain_refused_say)(const char *line);
+
+/** wpe_contain_refused_say_set - See we_contain.h. */
+void wpe_contain_refused_say_set(void (*say)(const char *line))
+{
+ contain_refused_say = say;
+}
+
+/**
+ * contain_egress_refused - The proxy kept an engine from a host: say it once.
+ * @host, @port: where it wanted to go; @reason: WPE_EGRESS_NOT_LISTED or WPE_EGRESS_PORT; @ud: unused.
+ *
+ * What the user gets: one line per host and session that names the host and the setting that would let it
+ * through; after CONTAIN_REFUSED_SAID_MAX of them one line says that the rest are in the trace.
+ */
+static void contain_egress_refused(const char *host, int port, int reason, void *ud)
+{
+ char line[WPE_CONTAIN_REFUSED_LINE_MAX];
+ int i;
+
+ (void)ud;
+ if (!contain_refused_say || contain_refused_n > CONTAIN_REFUSED_SAID_MAX)
+  return;
+ if (reason == WPE_EGRESS_PORT)
+  (void)WPE_FMT_SHOWN(line, CONTAIN_REFUSED_PORT_FMT, host, port);
+ else
+  (void)WPE_FMT_SHOWN(line, CONTAIN_REFUSED_LIST_FMT, host);
+ for (i = 0; i < contain_refused_n; i++)
+  if (strcmp(contain_refused_said[i], line) == 0)
+   return;
+ if (contain_refused_n == CONTAIN_REFUSED_SAID_MAX) {
+  contain_refused_n++;
+  contain_refused_say(CONTAIN_REFUSED_MORE);
+  return;
+ }
+ (void)WPE_FMT_SHOWN(contain_refused_said[contain_refused_n], "%s", line);
+ contain_refused_n++;
+ contain_refused_say(line);
+}
+
 /** contain_egress_at_exit - The editor's end: close the proxy and every tunnel. */
 static void contain_egress_at_exit(void)
 {
@@ -10221,6 +10269,7 @@ int wpe_contain_egress_start(const WpeContainProfile *p)
  opts.idle_ms = contain_env_ms(WPE_CONTAIN_ENV_EGRESS_IDLE_MS);
  opts.setup_ms = contain_env_ms(WPE_CONTAIN_ENV_EGRESS_SETUP_MS);
  opts.trace = contain_egress_trace;
+ opts.refused = contain_egress_refused;
  contain_egress[slot] = wpe_egress_start(&opts);
  if (!contain_egress[slot])
   return -1;

@@ -152,6 +152,7 @@ enum ai_reply_kind {
 #define AI_CHAT_NOTE_MAX 440
 
 static ai_chat_session *g_ai_chat = NULL;
+static void ai_egress_refused_flush(void);     /* defined with the containment's lines, below */
 
 /* The line every entry point writes when the assistant is switched off: the
    box that turns it on lives in Options > AI. */
@@ -1974,6 +1975,7 @@ static void ai_chat_finish(ai_chat_session *s)
  free(s->sources);
  if (g_ai_chat == s) g_ai_chat = NULL;
  free(s);
+ ai_egress_refused_flush();
  wpe_ai_trace("chat finish end");
 }
 
@@ -4889,6 +4891,51 @@ static const WpeContainProfile *ai_egress_profile(void)
  return NULL;
 }
 
+/* The lines about refused hosts that came while a chat's reply had the pane's last row, one under the other. */
+static char *g_ai_refused_held;
+
+/** ai_egress_refused_write - Write one such line into the open pane; with none open the trace has it. */
+static void ai_egress_refused_write(const char *line)
+{
+ FENSTER *pane = WpeEditor ? ai_pane_existing(WpeEditor) : NULL;
+
+ if (pane)
+  ai_pane(pane, line, AI_ROLE_ERROR, 0);
+}
+
+/**
+ * ai_egress_refused_say - Say which host the engine was kept from.
+ * @line: the words.
+ *
+ * What the user gets: the line stays.  While a chat's reply is written it owns the pane's last row and would
+ * write over anything put there, so the line waits for the turn's end (ai_egress_refused_flush).
+ */
+static void ai_egress_refused_say(const char *line)
+{
+ char *grown;
+
+ if (!g_ai_chat) {
+  ai_egress_refused_write(line);
+  return;
+ }
+ grown = wpe_fmt_dup("%s%s\n", g_ai_refused_held ? g_ai_refused_held : "", line);
+ if (!grown)
+  return;
+ free(g_ai_refused_held);
+ g_ai_refused_held = grown;
+}
+
+/** ai_egress_refused_flush - The chat's turn is over: write the lines that waited for it. */
+static void ai_egress_refused_flush(void)
+{
+ char *held = g_ai_refused_held, *line, *save = NULL;
+
+ g_ai_refused_held = NULL;
+ for (line = held ? strtok_r(held, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save))
+  ai_egress_refused_write(line);
+ free(held);
+}
+
 /**
  * ai_contain_egress_once - Say, when it changes, what the engine's hosts are not.
  * @f: the window whose pane shows it.
@@ -4903,6 +4950,7 @@ static void ai_contain_egress_once(FENSTER *f)
  static char said[AI_CONTAIN_NOTICE_MAX];
  char note[AI_CONTAIN_NOTICE_MAX], line[AI_CONTAIN_NOTICE_MAX];
 
+ wpe_contain_refused_say_set(ai_egress_refused_say);
  if (!wpe_contain_egress_note(ai_egress_profile(), note, sizeof note) || strcmp(note, said) == 0)
   return;
  (void) WPE_FMT_SHOWN(said, "%s", note);

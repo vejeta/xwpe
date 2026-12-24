@@ -125,7 +125,6 @@ def test_where_no_sandbox_can_be_made_the_program_runs_as_in_a_terminal_and_the_
 
 
 # @scenario SC-ai-hosted-net-listed
-@known_red("EGRESS-REFUSAL-SILENT: a host the proxy refuses is a trace line and an HTTP answer, never a pane line")
 def test_with_hosts_listed_the_listed_one_answers_and_another_is_refused_with_a_line(tmp_path, monkeypatch):
     write_config(tmp_path, ["%s : stub.test" % KEY])
     host = net_host_for(tmp_path, monkeypatch)
@@ -152,7 +151,6 @@ def test_a_listed_network_stays_listed_when_the_web_switch_is_on(tmp_path, monke
 
 
 # @scenario SC-ai-hosted-net-nine-hosts
-@known_red("EGRESS-REFUSAL-SILENT: no refusal line reaches the pane")
 def test_nine_refused_hosts_make_eight_lines_then_one_that_says_the_rest_are_in_the_trace(tmp_path, monkeypatch):
     write_config(tmp_path, ["%s : stub.test" % KEY])
     net_host_for(tmp_path, monkeypatch)
