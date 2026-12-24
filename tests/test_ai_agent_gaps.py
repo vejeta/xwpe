@@ -46,7 +46,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import gui_owner
 from build_config import requires
-from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_rows, pane_logical_lines,
+from wpe_driver import (WpeSession, ALT, WPE_BIN, picture_pane_rows, pane_logical_lines,
                         wait_screen, wait_settled_screen, wait_trace, wait_until,
                         watch_for)
 
@@ -111,7 +111,7 @@ def _pane_text(disp):
     """The pane's logical lines on a screen snapshot, as one searchable
     text.  The review's Messages window halves the pane, so the server's
     message wraps over two rows; the rows are joined back first."""
-    return "\n".join(pane_logical_lines(pane_rows(disp)))
+    return "\n".join(pane_logical_lines(picture_pane_rows(disp)))
 
 
 def _pane_text_with_review(rows, review):

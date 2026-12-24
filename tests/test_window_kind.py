@@ -39,7 +39,7 @@ import pytest
 from build_config import requires
 from host_tools import require
 from wpe_driver import (ALT, FRAME_BOTTOM_LEFT, WPE_BIN, WpeSession,
-                        pane_frame, wait_screen, wait_until)
+                        picture_pane_frame, wait_screen, wait_until)
 
 F2 = "\033OQ"                # Modern: Rename
 F3 = "\033OR"                # the File Manager
@@ -1508,7 +1508,7 @@ def window_list_box_rows(rows):
     The list is a window over the others, so the whole screen also holds what
     they show: a manual page behind the list that names the same title as one
     of its entries would be counted as an entry of the list."""
-    y, x0, x1 = pane_frame(rows, WINDOW_LIST_TITLE)
+    y, x0, x1 = picture_pane_frame(rows, WINDOW_LIST_TITLE)
     inside = []
     for row in rows[y + 1:]:
         if row[x0:x0 + 1] == FRAME_BOTTOM_LEFT:

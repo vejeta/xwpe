@@ -17,7 +17,7 @@ import subprocess
 import pytest
 from build_config import requires
 from host_tools import needs
-from wpe_driver import (ALT, FRAME_HLINE_RUN, WPE_BIN, WpeSession, pane_rows,
+from wpe_driver import (ALT, FRAME_HLINE_RUN, WPE_BIN, WpeSession, picture_pane_rows,
                         pane_text_with_history, title_row, wait_box_keys,
                         wait_review_answerable, wait_screen, wait_trace,
                         wait_until, without_own_paths)
@@ -75,7 +75,7 @@ def _messages(rows):
     Messages row and a pane row side by side."""
     if title_row(rows, "Messages") < 0:
         return []
-    return [r.rstrip() for r in pane_rows(rows, "Messages")]
+    return [r.rstrip() for r in picture_pane_rows(rows, "Messages")]
 
 
 def _row_for(rows, rel):
@@ -436,7 +436,7 @@ def test_a_revert_leaves_the_cursor_and_the_viewport_where_they_were(tmp_path):
 
     txt = _trace_text(trace)
     assert "auto-approve write" in txt, "the run never wrote the file:\n" + txt
-    window_before = "\n".join(pane_rows(before, "t.c"))
+    window_before = "\n".join(picture_pane_rows(before, "t.c"))
     assert _file_cursor_line(before, "t.c") == CURSOR_AT, \
         "the test did not start with the cursor on line %d:\n%s" % (
             CURSOR_AT, window_before)
@@ -446,7 +446,7 @@ def test_a_revert_leaves_the_cursor_and_the_viewport_where_they_were(tmp_path):
 
     assert t.read_text() == FORTY, \
         "the revert did not restore the file:\n" + t.read_text()
-    window_after = "\n".join(pane_rows(after, "t.c"))
+    window_after = "\n".join(picture_pane_rows(after, "t.c"))
     at = _file_cursor_line(after, "t.c")
     assert at == CURSOR_AT, \
         "after the revert the status row reads %r, the cursor was on %d:\n%s" % (
@@ -513,7 +513,7 @@ def test_the_review_names_the_changed_file_whatever_window_is_active(tmp_path):
     assert CHANGED_LINE in [l for l, _c in _status_lines(jumped)], \
         "Alt-T did not open the changed file at line %d:\n%s" % (
             CHANGED_LINE, "\n".join(jumped))
-    assert "int l10 = 1010;" in "\n".join(pane_rows(jumped, "t.c")), \
+    assert "int l10 = 1010;" in "\n".join(picture_pane_rows(jumped, "t.c")), \
         "Alt-T did not leave the changed file showing its changed line:\n%s" % (
             "\n".join(jumped))
     assert alive, "stepping the changeset ended the editor"

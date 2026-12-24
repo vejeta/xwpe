@@ -21,7 +21,7 @@ import host_git
 import procinfo
 from build_config import requires
 from host_tools import needs
-from wpe_driver import OwnWaySession, WpeSession, ALT, WPE_BIN, pane_rows, pane_rows_drawn, pane_text_with_history, \
+from wpe_driver import OwnWaySession, WpeSession, ALT, WPE_BIN, picture_pane_rows, pane_rows_drawn, pane_text_with_history, \
     pty_holds, wait_box_keys, wait_screen, wait_trace, wait_until, \
     without_own_paths
 from gui_owner import QUESTION_WAITS, REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, Stopwatch, set_pty_size, \
@@ -128,7 +128,7 @@ def test_ai_changeset_revert_all(tmp_path):
     assert t.read_text() == ORIG, "revert did not restore the file:\n" + t.read_text()
     # the window the user is looking at is reloaded from the restored file, so
     # the screen says what the disk holds
-    window = "\n".join(pane_rows(shown, "t.c"))
+    window = "\n".join(picture_pane_rows(shown, "t.c"))
     assert ORIG.strip() in window, \
         "the open window still shows the text the revert took away:\n" + window
 
@@ -690,7 +690,7 @@ def _messages_rows(rows):
     row carries a Messages row and a pane row side by side, and the pane's text
     would answer a question asked of Messages.
     """
-    return [r.rstrip() for r in pane_rows(rows, "Messages")]
+    return [r.rstrip() for r in picture_pane_rows(rows, "Messages")]
 
 
 def _messages_now(s):

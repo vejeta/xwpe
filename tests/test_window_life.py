@@ -49,7 +49,7 @@ import pytest
 
 from build_config import requires
 from host_tools import needs
-from wpe_driver import (ALT, FRAME_BOTTOM_LEFT, WpeSession, pane_frame,
+from wpe_driver import (ALT, FRAME_BOTTOM_LEFT, WpeSession, picture_pane_frame,
                         wait_screen, wait_until)
 
 pytestmark = requires("enable-ai")
@@ -143,7 +143,7 @@ def list_box_rows(rows, title):
     """The rows inside the frame of the window @title, cut to the columns
     between its borders.  A list is a window over the others, so the whole
     screen also holds what they show and only the frame's inside is the list."""
-    y, x0, x1 = pane_frame(rows, title)
+    y, x0, x1 = picture_pane_frame(rows, title)
     inside = []
     for row in rows[y + 1:]:
         if row[x0:x0 + 1] == FRAME_BOTTOM_LEFT:

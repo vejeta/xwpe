@@ -39,7 +39,7 @@ import glob
 import os
 
 import build_config
-from wpe_driver import (ALT, WpeSession, active_window_title, box_text,
+from wpe_driver import (ALT, WpeSession, active_window_title, picture_box_text,
                         title_row, wait_settled, wait_until)
 
 TYPED_KEY = "z"        # a letter that goes into the window on top
@@ -338,7 +338,7 @@ def _list_open_windows(session, rec):
     listed = _wait_window(session, WINDOWS_LIST_TITLE)
     rec.note("Window > List All: the screen", listed)
     try:
-        names = box_text(listed.splitlines(), WINDOWS_LIST_TITLE)
+        names = picture_box_text(listed.splitlines(), WINDOWS_LIST_TITLE)
     except AssertionError as error:
         names = ""
         rec.note("Window > List All: the names", str(error))

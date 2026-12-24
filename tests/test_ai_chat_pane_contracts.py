@@ -39,9 +39,9 @@ from wpe_driver import (
     WpeSession,
     wait_screen,
     wait_trace,
-    pane_frame,
+    picture_pane_frame,
     pane_logical_lines,
-    pane_rows,
+    picture_pane_rows,
     title_row,
 )
 
@@ -122,10 +122,10 @@ def test_alt_g_a_opens_input_row_with_no_popup_and_ctrl_j_inserts_newline(tmp_pa
         "a popup box opened instead of the input row:\n" + "\n".join(fresh)
     assert not any("Alt-S=Send" in r for r in fresh), \
         "a popup box opened instead of the input row:\n" + "\n".join(fresh)
-    assert _exact_row(pane_rows(fresh), ">") >= 0, \
+    assert _exact_row(picture_pane_rows(fresh), ">") >= 0, \
         "the empty input row is not ready after Alt-A a:\n" + "\n".join(fresh)
 
-    cj_rows = pane_rows(after_cj)
+    cj_rows = picture_pane_rows(after_cj)
     idx = _exact_row(cj_rows, "> ab")
     assert idx >= 0 and idx + 1 < len(cj_rows) and cj_rows[idx + 1].rstrip() == "  cd", \
         "Ctrl-J did not insert a newline in the input row:\n" + "\n".join(after_cj)
@@ -194,11 +194,11 @@ def test_messages_already_open_shares_the_strip_with_the_pane(tmp_path):
         % (msg_y, ai_y, "\n".join(disp))
     assert disp[msg_y].index(" Messages ") < disp[ai_y].index(" AI "), \
         "Messages is not left of the pane:\n" + "\n".join(disp)
-    _, ai_x0, _ = pane_frame(disp)
+    _, ai_x0, _ = picture_pane_frame(disp)
     assert ai_x0 == 40, \
         "the pane's left border is not at the shared split column 40 (got %d):\n%s" \
         % (ai_x0, "\n".join(disp))
-    assert "SPLITREPLY" in "\n".join(pane_logical_lines(pane_rows(disp))), \
+    assert "SPLITREPLY" in "\n".join(pane_logical_lines(picture_pane_rows(disp))), \
         "the reply is not inside the pane:\n" + "\n".join(disp)
 
 
@@ -219,7 +219,7 @@ def test_blank_lines_and_fences_are_shown_verbatim(tmp_path):
         s._drain(1.0)
         disp = s.display()
 
-    rows = [r.rstrip() for r in pane_rows(disp)]
+    rows = [r.rstrip() for r in picture_pane_rows(disp)]
     one = _row_index(rows, "AI: line one")
     assert one >= 0, "the first reply line never painted:\n" + "\n".join(disp)
     assert rows[one + 1] == "", \
@@ -255,8 +255,8 @@ def test_caret_parks_in_the_input_row_after_a_focused_reply(tmp_path):
         disp = s.display()
         cy, cx = s.screen.cursor.y, s.screen.cursor.x
 
-    ai_y, x0, _ = pane_frame(disp)
-    rows = pane_rows(disp)
+    ai_y, x0, _ = picture_pane_frame(disp)
+    rows = picture_pane_rows(disp)
     idx = _exact_row(rows, ">")
     assert idx >= 0, \
         "the empty input row is not on screen:\n" + "\n".join(disp)
@@ -342,7 +342,7 @@ def test_esc_returns_the_caret_to_the_home_window(tmp_path):
     assert ai_y >= 0, "the chat never armed:\n" + "\n".join(armed)
     assert armed_cur[0] > ai_y, \
         "while armed the caret should be inside the pane: %r" % (armed_cur,)
-    closed_rows = [r.rstrip() for r in pane_rows(disp)]
+    closed_rows = [r.rstrip() for r in picture_pane_rows(disp)]
     assert not any(r == ">" for r in closed_rows), \
         "the input row is still open after Esc:\n" + "\n".join(disp)
     assert file_y >= 0 and cur == (file_y + 1, 1), \
