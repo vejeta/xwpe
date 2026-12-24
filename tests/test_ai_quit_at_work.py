@@ -237,6 +237,32 @@ def test_closing_the_window_of_a_task_asks_before_it_ends_it(tmp_path, kind):
             ws.owed()
 
 
+# @scenario SC-ai-quit-at-work-16
+@HOSTED
+@pytest.mark.parametrize("when", ["as-it-begins", "in-its-turn"])
+def test_the_pane_says_that_the_session_ended_with_its_window(tmp_path, when):
+    """He closes the window the hosted session was started from and lets the work go: the pane's last word is no
+    longer that the agent is working."""
+    if when == "as-it-begins":
+        ws, held = _checkpoint_held(tmp_path, "hosted")
+    else:
+        ws, held = Ws(tmp_path, "busy"), None
+    with ws.start() as s:
+        ws.ask()
+        if held:
+            assert wait_screen(s, CHECKPOINT, 30), shown(s)
+        else:
+            assert wait_trace(s, ws.ai, "host send", 30), ws.trace()[-800:]
+            in_his_file(s)
+        s.key(CTRL_W, delay=0.5)
+        if held:
+            held.release()
+        assert wait_screen(s, ENDS_WITH_WINDOW, 20), shown(s)
+        s.key("e", delay=0.5)
+        assert wait_screen(s, "its window was closed", 20), shown(s)
+        assert "working..." not in shown(s).rsplit("its window was closed", 1)[1], shown(s)
+
+
 # @scenario SC-ai-quit-at-work-15
 def test_closing_the_window_of_a_run_that_is_done_asks_nothing(tmp_path):
     """The assistant said its last word and its review waits: Ctrl-W ends no work, so nothing says it does.  The

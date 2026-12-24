@@ -31896,8 +31896,8 @@ static void ai_chat_input_drop_for_window(FENSTER *closing)
  * @closing: the window e_window_close is about to free.
  *
  * The host renders its events through its anchor window; ending the session
- * here (silently, the pane message would need the window) stops the child and
- * its fd-loop callback before the window is freed.  The review of what the
+ * here stops the child and its fd-loop callback before the window is freed.
+ * An open pane says that the session went with its window.  The review of what the
  * session changed needs no window of its own: it is owed as at every end.
  */
 static void ai_host_drop_for_window(FENSTER *closing)
@@ -31906,6 +31906,7 @@ static void ai_host_drop_for_window(FENSTER *closing)
   return;
  wpe_ai_trace("host target gone");
  e_ai_host_end(NULL);
+ ai_op_note_window_gone(closing->ed, closing, "agent session");   /* the pane's last word said that it works */
 }
 #endif
 
