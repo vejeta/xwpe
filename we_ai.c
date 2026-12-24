@@ -4785,9 +4785,12 @@ static void ai_parse_claudecli(const char *body, char **delta, int *had_error)
  if (had_error) *had_error = 0;
  o = json_tokener_parse(body ? body : "");
  /* No JSON at all means the CLI failed before producing a result envelope
-    (crash, or a bare error line): a failure, never file content. */
+    (crash, or a bare error line): a failure, never file content.  Its error
+    output is not read: in the sandbox a command has no error stream of its
+    own, and one shared with the answer could change the answer.  So the
+    likeliest reason is named, in the words of a hosted engine's end. */
  if (!o) {
-  *delta = ai_strdup("[claude-cli produced no output]");
+  *delta = ai_strdup("[claude-cli produced no output; its version may not know an option the editor gives it]");
   if (had_error) *had_error = 1;
   return;
  }

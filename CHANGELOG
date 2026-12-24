@@ -2817,6 +2817,8 @@ Changes
 * The built-in claude, in the chat and as a hosted engine, is started without
   the MCP servers, commands and skills of your own settings: what they do is
   not asked in the editor.
+* When claude ends without an answer to the chat, the line now adds the likely
+  reason: its version may not know an option the editor gives it.
 
 * A hosted engine is checked at its first event: a tool the editor refused or a
   looser permission mode ends the engine at once and the pane names it and what

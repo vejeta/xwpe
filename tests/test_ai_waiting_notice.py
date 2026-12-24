@@ -442,6 +442,37 @@ def test_a_command_line_backend_that_exits_silently_keeps_its_own_ending(tmp_pat
     assert "agent wait notice" not in _trace(tmp_path), _trace(tmp_path)
 
 
+# @scenario SC-ai-runtime-72
+def test_a_command_line_backend_that_ends_without_an_answer_names_the_likely_reason(tmp_path):
+    env = _claude_stub(tmp_path, "echo \"error: unknown option '--new-word'\" >&2\nexit 1\n")
+    with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
+        _chat(s, "hi")
+        assert _wait_screen_has(s, "claude-cli produced no output; its version may not know an option"), _screen(s)
+
+
+ANSWER_HEAD = '{"type":"result","is_error":false,"result":"GOOD start '
+ANSWER_TAIL = 'and end"}'
+
+
+# @scenario SC-ai-runtime-73
+@pytest.mark.parametrize("body", [
+    "printf 'warning: old' >&2\nprintf '%s%s\\n' \"$HEAD\" \"$TAIL\"\n",
+    "echo 'warning: old' >&2\nprintf '{\"type\":\"result\",\\n\"is_error\":false,\\n\"result\":\"GOOD start and end\"\\n}\\n'\n",
+    "printf '%s%s\\n' \"$HEAD\" \"$TAIL\"\necho '{\"level\":\"debug\",\"result\":\"FORGED\"}' >&2\n",
+    "printf '%s%s\\n' \"$HEAD\" \"$TAIL\"\necho '{\"level\":\"debug\",\"result\":0}' >&2\n",
+    "printf '%s' \"$HEAD\"\nprintf 'INJECTED ' >&2\nprintf '%s\\n' \"$TAIL\"\n"],
+    ids=["no-line-end-before", "answer-of-several-lines", "forged-result-behind", "number-behind", "inside"])
+def test_the_error_output_of_a_command_line_backend_never_changes_its_answer(tmp_path, body):
+    """Edit, Plan and Agent act on this answer: a word written on the error output, wherever it falls, is
+    neither the answer nor a part of it."""
+    env = _claude_stub(tmp_path, "HEAD='%s'\nTAIL='%s'\n%s" % (ANSWER_HEAD, ANSWER_TAIL, body))
+    with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
+        _chat(s, "hi")
+        assert _wait_screen_has(s, "AI: GOOD start and end"), _screen(s)
+        screen = _screen(s)
+    assert "FORGED" not in screen and "INJECTED" not in screen and "warning" not in screen, screen
+
+
 # @scenario SC-ai-runtime-51
 def test_esc_while_the_server_is_being_asked_leaves_nothing_behind(tmp_path):
     """Run under the sanitizer build (WPE_BIN=.../wpe-asan): the list of loaded
