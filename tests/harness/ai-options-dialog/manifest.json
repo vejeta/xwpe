@@ -777,9 +777,37 @@
   },
   {
    "id": "SC-ai-options-ollama-query",
-   "requirement": "Ok keeps an Ollama address with a query, and replaces one with the path of another kind of server",
+   "requirement": "Ok keeps the address of his Ollama, a proxy's path and a query included",
    "layer": "ncurses",
-   "test": "tests/test_ai_options_contracts.py::test_ok_keeps_an_ollama_address_with_a_query",
+   "test": "tests/test_ai_options_contracts.py::test_ok_keeps_the_address_of_his_ollama",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-ollama-query",
+   "requirement": "A path that is exactly /v1 is taken off an Ollama address, his host stays, and the bottom row says so",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options_contracts.py::test_the_root_of_another_kind_of_server_is_taken_off_and_said",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-ollama-query",
+   "requirement": "Choosing Ollama over another provider's address with a path asks the local server and says so",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options_contracts.py::test_choosing_ollama_leaves_another_providers_address_and_says_so",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-ollama-query",
+   "requirement": "The model list asks his host, and the field shows the address without /v1",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options_contracts.py::test_the_model_list_asks_his_host_and_the_field_shows_it",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-ollama-query",
+   "requirement": "An address he writes while he chooses Ollama stays",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options_contracts.py::test_an_address_he_writes_while_he_chooses_ollama_is_his",
    "status": "new"
   },
   {

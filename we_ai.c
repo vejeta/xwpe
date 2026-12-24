@@ -2067,29 +2067,51 @@ static char *ai_endpoint_prefix(void)
  return wpe_http_path_dup(e_ai_endpoint);
 }
 
-/* Ollama serves its API at the host ROOT (/api/tags, /api/chat); a URL that
- * carries a path segment (/v1, /openai/v1, /api/v1) is an OpenAI-compatible base,
- * not an Ollama one.  When the endpoint is such an OpenAI-style URL (as it is
- * right after switching the dialog's Backend radio from an OpenAI provider to
- * Ollama, since the endpoint field is shared) return the Ollama default so the
- * list/chat go to the local server; otherwise NULL to keep the current endpoint
- * (a bare host -- local or a remote Ollama -- is left as-is).  An address that
- * cannot be read here is the user's own and stays as he wrote it, so that the
- * connection names what is wrong with it; no length of it decides anything. */
-const char *wpe_ai_ollama_endpoint_fixup(const char *url)
+/* The path an OpenAI-compatible server has at its root.  Ollama has it too, beside its own API, but its own
+ * requests (/api/tags, /api/chat) go to the root itself. */
+#define AI_COMPATIBLE_ROOT "/v1"
+
+/** ai_without_path - @url without its path, its query kept (free it); NULL when memory was refused. */
+static char *ai_without_path(const char *url, const char *path)
 {
- char host[256], *path;
+ const char *host = strstr(url, "://") + strlen("://");      /* the caller has read a scheme */
+ int upto = (int)(host - url + strcspn(host, "/"));
+ const char *query = strchr(path, '?');
+
+ if (query) return wpe_fmt_dup("%.*s/%s", upto, url, query);
+ return wpe_fmt_dup("%.*s", upto, url);
+}
+
+/**
+ * wpe_ai_ollama_address - The address Ollama is asked at, when it is not the one in the field.
+ * @url: the address in the field; @left_over: it was there for another kind of server and he did not touch it;
+ * @why: receives what was done to it, the first half of the sentence that tells him.
+ *
+ * What the user gets: his host and his path stay, a proxy's http://box/ollama included.  Only a path that is
+ * exactly /v1, which another kind of server has at its root, is taken off.  Any other address with a path that
+ * another provider left in the field gives way to the local server.  An address that cannot be read here stays
+ * as he wrote it, so that the connection names what is wrong with it.
+ * Return: the address (free it), or NULL to keep the one there is.
+ */
+char *wpe_ai_ollama_address(const char *url, int left_over, const char **why)
+{
+ char host[256], *path, *instead = NULL;
  int port = 0, https = 0;
  size_t l;
- if (!url || !*url) return "http://localhost:11434";
- if (wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0) != 0) return NULL;
+ if (!url || wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0) != 0) return NULL;
  path = wpe_http_path_dup(url);
  if (!path) return NULL;
- l = strcspn(path, "?");                  /* a query names no API of another kind */
+ l = strcspn(path, "?");
  while (l && path[l - 1] == '/') l--;
+ if (l == strlen(AI_COMPATIBLE_ROOT) && strncmp(path, AI_COMPATIBLE_ROOT, l) == 0) {
+  *why = AI_COMPATIBLE_ROOT " is taken off";
+  instead = ai_without_path(url, path);
+ } else if (l && left_over) {
+  *why = "The address was another server's";
+  instead = strdup("http://localhost:11434");
+ }
  free(path);
- if (l) return "http://localhost:11434";
- return NULL;
+ return instead;
 }
 
 /* The key file's name in the configuration folder, without a provider. */

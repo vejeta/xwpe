@@ -3084,7 +3084,10 @@ not make the model refuse the editor's own @code{web_search}.
 @code{ollama} (0), @code{openai} (1), @code{claude} (2), @code{claudecli} (4).
 @item AIEndpoint
 Base URL for the HTTP backends (default @code{http://localhost:11434}); also
-editable in the @samp{Endpoint URL} field of @samp{Options}, @samp{AI}.
+editable in the @samp{Endpoint URL} field of @samp{Options}, @samp{AI}.  An
+Ollama address may have a path, as behind a proxy (@code{http://box/ollama}); a
+path that is just @code{/v1}, which other servers have, is taken off when you
+press Ok, and the bottom row says so.
 @item AIModel
 Model name; empty means ``pick the first the server offers''.
 @item AICAFile

@@ -18857,6 +18857,47 @@ static int ai_opt_commit_connection_fields(W_OPTSTR *o)
  return key_typed;
 }
 
+/* The address that is in the dialog for another kind of server than Ollama: the one it opened with, or that of a
+ * provider picked in it.  Is it still there, he has not written one for Ollama. */
+static char *g_ai_opt_left_address;
+
+/** ai_opt_leave_address - Remember @address as another provider's; NULL for none. */
+static void ai_opt_leave_address(const char *address)
+{
+ free(g_ai_opt_left_address);
+ g_ai_opt_left_address = address ? strdup(address) : NULL;
+}
+
+/* The columns the address gets in the sentence below: the longer of its two forms then fits a row of eighty. */
+#define AI_OPT_ADDRESS_COLS 26
+
+/**
+ * ai_opt_ollama_address - Make the address fit Ollama, and say so when it changes.
+ *
+ * The field is shared by the kinds of server, so choosing Ollama can leave another one's address in it
+ * (wpe_ai_ollama_address).  What the user gets: no address of his is changed without a word; the bottom row
+ * says what was done to it and which one is asked.
+ * Return: 1 when e_ai_endpoint is another one now.
+ */
+static int ai_opt_ollama_address(void)
+{
+ char now[WPE_FIT_SIZE(AI_OPT_ADDRESS_COLS)], line[WPE_FIT_SIZE(AI_OPT_ADDRESS_COLS) + 80];
+ const char *why = "";
+ int left_over;
+ char *instead;
+
+ if (e_ai_backend != WPE_AI_OLLAMA || !e_ai_endpoint) return 0;
+ left_over = g_ai_opt_left_address && strcmp(g_ai_opt_left_address, e_ai_endpoint) == 0;
+ instead = wpe_ai_ollama_address(e_ai_endpoint, left_over, &why);
+ if (!instead) return 0;
+ (void)wpe_fit_start(now, sizeof now, instead, AI_OPT_ADDRESS_COLS);
+ WPE_FMT_SHOWN(line, "%s: Ollama is asked at %s", why, now);
+ e_status_say_when_free(line);
+ free(e_ai_endpoint);
+ e_ai_endpoint = instead;
+ return 1;
+}
+
 /* Model button action.  The scrollable picker (e_ai_pick) saves the screen it
    covers and restores it on close, so it floats OVER the settings dialog and
    leaves it in place -- no blink to the editor, no re-centre.  Rewrite the Model
@@ -18882,18 +18923,8 @@ static int e_ai_opt_pick_model(FENSTER *f)
     previous Ok saved -- so Alt-M works before Ok, also against an authenticated
     endpoint (Groq, a Lumo bridge, ...) or a self-signed HTTPS bridge. */
  ai_opt_commit_connection_fields(g_ai_opt_dlg);
- /* Switching the Backend radio to Ollama leaves the shared endpoint field on the
-    previous (OpenAI) URL; Ollama serves /api/... at the host root, so an
-    OpenAI-style base would 404.  Fall back to the local Ollama server and show
-    that in the field. */
- if (e_ai_backend == WPE_AI_OLLAMA) {
-  const char *fix = wpe_ai_ollama_endpoint_fixup(e_ai_endpoint);
-  if (fix) {
-   free(e_ai_endpoint); e_ai_endpoint = strdup(fix);
-   if (g_ai_opt_dlg && g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
-    e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], fix);
-  }
- }
+ if (ai_opt_ollama_address() && g_ai_opt_dlg && g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
+  e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
  e_ai_pick_model_apply(f, 0);                    /* announce=0: do not raise the pane */
  ai_opt_mlabel();
  if (g_ai_opt_dlg)
@@ -18972,6 +19003,7 @@ static void ai_opt_switch_provider(const struct wpe_ai_provider *p, int key_type
   ai_opt_save_key(e_ai_provider, e_ai_key);
  e_ai_backend = WPE_AI_OPENAI;
  free(e_ai_endpoint); e_ai_endpoint = strdup(p->endpoint);
+ ai_opt_leave_address(p->endpoint);
  free(e_ai_model);    e_ai_model    = strdup((p->model && *p->model) ? p->model : "");
  free(e_ai_cafile);   e_ai_cafile   = (p->cafile && *p->cafile) ? strdup(p->cafile) : NULL;
  free(e_ai_provider); e_ai_provider = strdup(p->name);
@@ -19481,6 +19513,7 @@ int e_ai_options(FENSTER *f)
  if (!o) return 0;
  g_ai_opt_dlg = o;                              /* the Model button's fkt refreshes it */
  ai_opt_opened_take(&opened);
+ ai_opt_leave_address(e_ai_backend == WPE_AI_OLLAMA ? NULL : e_ai_endpoint);
  contain_opened = wpe_contain_mode();
  lookups_opened = wpe_contain_lookups() ? 1 : 0;
  bcur = ai_opt_backend_row(e_ai_backend);
@@ -19622,12 +19655,7 @@ int e_ai_options(FENSTER *f)
   e_ai_backend = new_be;
   free(e_ai_model); e_ai_model = NULL;
  }
- if (e_ai_backend == WPE_AI_OLLAMA) {
-  /* Keep Ollama on a root endpoint: a leftover OpenAI-style base (from the shared
-     field) would send /api/... under /v1 and fail. */
-  const char *fix = wpe_ai_ollama_endpoint_fixup(e_ai_endpoint);
-  if (fix) { free(e_ai_endpoint); e_ai_endpoint = strdup(fix); }
- }
+ (void)ai_opt_ollama_address();
  ai_opt_report_user_changes(&opened);
  ai_opt_opened_drop(&opened);
 

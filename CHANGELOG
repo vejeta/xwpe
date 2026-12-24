@@ -231,9 +231,11 @@ Bugs fixed in 1.6.x:
   in the endpoint (a gateway's version) stays at the end, also with no "/"
   before it (http://box:8080?version=7).  A new API key over 1022 letters is
   kept when you press Ok.
-* Ok in Options > AI keeps the address of your Ollama server when it has a query
-  (http://box:11434/?team=7) or cannot be read.  The local server was put in
-  its place without a word.
+* Ok in Options > AI keeps the address of your Ollama server.  The local server
+  was put in its place without a word when it had a path (http://box/ollama), a
+  query, or could not be read.  Only a path that is just /v1, which other
+  servers have, is taken off, and when you choose Ollama while the address is
+  still another provider's, the local server is asked; the bottom row says so.
 * The fields of Options > AI and of its Advanced dialog take a text of any
   length.  An endpoint stopped at 255 letters, and a CA file, a hook or a list
   of hosts at 511, so the end of a longer one was lost when you pasted it.

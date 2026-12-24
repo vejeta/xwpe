@@ -435,22 +435,77 @@ def test_a_field_of_the_ai_settings_takes_more_whatever_is_set(tmp_path, name, k
 
 
 # @scenario SC-ai-options-ollama-query
-@pytest.mark.parametrize("address,kept", [
-    ("http://127.0.0.1:1?team=7", True), ("http://127.0.0.1:1/?team=7", True), ("http://127.0.0.1:1/v1", False),
-    ("http://127.0.0.1:1/?team=" + "t" * 485, True), ("http://127.0.0.1:1/?team=" + "t" * 600, True),
-    ("http://127.0.0.1:1?team=" + "t" * 5000, True), ("http://127.0.0.1:1/" + "p" * 600 + "/v1", False),
-    ("http://" + "h" * 300 + ":1", True), ("127.0.0.1:1", True), ("http://127.0.0.1:port", True)],
-    ids=["query", "slash-query", "path", "485", "600", "5000", "long-path", "long-host", "no-scheme", "bad-port"])
-def test_ok_keeps_an_ollama_address_with_a_query(tmp_path, address, kept):
-    """Ollama is asked at the root of its server, so Ok puts the local server in place of an address with a
-    path, which is of another kind of server.  A query is no path, whatever its length, and an address the
-    editor cannot read is not one to replace: these are the user's."""
+HIS = "http://127.0.0.1:1"
+ASKED_AT = ": Ollama is asked at "
+
+
+def _address_after_ok(tmp_path, backend, address, choose_ollama=False, typed=""):
+    """Ok on a dialog that opens with @address: (the saved address, the bottom row)."""
     home = str(tmp_path / "home")
-    write_xwperc(home, ["AIBackend : 0", "AIEndpoint : " + address, "AIPolicy : ask"])
+    write_xwperc(home, ["AIBackend : %d" % backend, "AIEndpoint : " + address, "AIPolicy : ask"])
     with session(tmp_path, home) as s:
         open_dialog(s)
+        if typed:
+            s.key(alt("u"), delay=0.4)
+            s.key(typed, delay=0.4)                     # the first letter takes the place of what is there
+            s.key("\033[Z", delay=0.4)
+        if choose_ollama:
+            row, col = next((y, r.index("( ) Ollama")) for y, r in enumerate(s.display()) if "( ) Ollama" in r)
+            s.key("\033[<0;%d;%dM\033[<0;%d;%dm" % (col + 2, row + 1, col + 2, row + 1), delay=0.5)
+            assert radio_marked(s.display(), "Ollama"), "\n".join(s.display())
         press_ok(s)
-    assert (xwperc_value(read_xwperc(home), "AIEndpoint") == address) == kept, read_xwperc(home)
+        said = s.display()[-1]
+    return xwperc_value(read_xwperc(home), "AIEndpoint"), said
+
+
+# @scenario SC-ai-options-ollama-query
+@pytest.mark.parametrize("address", [
+    HIS + "?team=7", HIS + "/?team=7", HIS + "/?team=" + "t" * 485, HIS + "/?team=" + "t" * 600,
+    HIS + "?team=" + "t" * 5000, HIS + "/ollama", HIS + "/ollama/v1", HIS + "/v1beta", "http://" + "h" * 300 + ":1",
+    "127.0.0.1:1", "127.0.0.1:1/v1", "http://127.0.0.1:port"],
+    ids=["query", "slash-query", "485", "600", "5000", "proxy", "proxy-v1", "v1beta", "long-host", "no-scheme",
+         "no-scheme-v1", "bad-port"])
+def test_ok_keeps_the_address_of_his_ollama(tmp_path, address):
+    """A query, the path of a proxy, or an address the editor cannot read: whatever its length it is the user's."""
+    saved, said = _address_after_ok(tmp_path, 0, address)
+    assert saved == address and ASKED_AT not in said, (saved, said)
+
+
+# @scenario SC-ai-options-ollama-query
+@pytest.mark.parametrize("tail,left", [("/v1", ""), ("/v1/", ""), ("/v1?team=7", "/?team=7")])
+@pytest.mark.parametrize("switches", [False, True], ids=["was-ollama", "chooses-ollama"])
+def test_the_root_of_another_kind_of_server_is_taken_off_and_said(tmp_path, tail, left, switches):
+    """/v1 is what another kind of server has at its root: his host stays, and the bottom row says what is asked."""
+    saved, said = _address_after_ok(tmp_path, int(switches), HIS + tail, choose_ollama=switches)
+    assert saved == HIS + left, saved
+    assert "/v1 is taken off" + ASKED_AT + HIS + left in said, said
+
+
+# @scenario SC-ai-options-ollama-query
+def test_the_model_list_asks_his_host_and_the_field_shows_it(tmp_path):
+    """Alt-M lists before Ok: the field shows the address that was asked, without the other servers' /v1."""
+    home = str(tmp_path / "home")
+    write_xwperc(home, ["AIBackend : 0", "AIEndpoint : " + HIS + "/v1", "AIPolicy : ask"])
+    with session(tmp_path, home) as s:
+        open_dialog(s)
+        s.key(alt("m"), delay=1.5)
+        s.key(ESC, delay=0.6)                           # the box that says why there is no list
+        field = row_with(s, "Endpoint (Alt-U)")
+        press_cancel(s)
+    assert HIS in field and "/v1" not in field, field
+
+
+# @scenario SC-ai-options-ollama-query
+def test_choosing_ollama_leaves_another_providers_address_and_says_so(tmp_path):
+    saved, said = _address_after_ok(tmp_path, 1, HIS + "/openai/v1", choose_ollama=True)
+    assert saved == "http://localhost:11434", saved
+    assert "The address was another server's" + ASKED_AT + saved in said, said
+
+
+# @scenario SC-ai-options-ollama-query
+def test_an_address_he_writes_while_he_chooses_ollama_is_his(tmp_path):
+    saved, said = _address_after_ok(tmp_path, 1, HIS + "/openai/v1", choose_ollama=True, typed=HIS + "/ollama")
+    assert saved == HIS + "/ollama" and ASKED_AT not in said, (saved, said)
 
 
 # @scenario SC-ai-options-33
