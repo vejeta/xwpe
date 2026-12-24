@@ -2461,18 +2461,19 @@ static unsigned long e_paint_top_count(void)
  * The screen's owner calls this between two keys, with no callback running and
  * nothing over the screen, which is where the box of what a background task
  * reported belongs: e_error keeps the notice of an error a callback or a paint
- * replay told, and so does the test's desk-work seam.
+ * replay told, and so does the test's desk-work seam.  When the box has gone
+ * the bottom row names the keys that work now.
  */
 static void e_paint_show_notice(const char *text, int kind)
 {
+ int sw = kind;
+
+ /* The box nobody asked for: the notice's own reader, which gives every key
+    but Esc and a late Enter back to the editor.  Its words wrap as a message's. */
  if (kind == E_NOTICE_OK_BOX)
- {
-  /* The box nobody asked for: the notice's own reader, which gives every key
-     but Esc and a late Enter back to the editor.  Its words wrap as a message's. */
-  e_error_notice((char *)text, E_NOTICE_MESSAGE_SW, WpeEditor->fb);
-  return;
- }
- e_error_notice((char *)text, kind, WpeEditor->fb);
+  sw = E_NOTICE_MESSAGE_SW;
+ e_error_notice((char *)text, sw, WpeEditor->fb);
+ e_row_bar_after_box(WpeEditor);
 }
 
 /**

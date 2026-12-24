@@ -4031,8 +4031,7 @@ void e_ed_rahmen(FENSTER *f, int sw)
     /* File-manager dialogs (Open / Save As / search) are fixed-size: a close
        box only, no maximize, like a Borland TDialog. */
     e_draw_dialog_close_button(f);
-   blst = f->blst;
-   nblst = f->nblst;
+   e_row_bar_take(f);
    e_hlp = f->hlp_str;
    e_pr_uul(f->fb);
   }
@@ -4092,8 +4091,7 @@ void e_ed_rahmen(FENSTER *f, int sw)
   e_pr_filetype(f);
   e_zlsplt(f);
   e_lsp_bar_label(f);          /* name the LSP bar after the active server */
-  blst = f->blst;
-  nblst = f->nblst;
+  e_row_bar_take(f);
   e_hlp = f->hlp_str;
   e_pr_uul(f->fb);
  }

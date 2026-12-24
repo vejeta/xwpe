@@ -30,7 +30,7 @@ import program_gate
 import procinfo
 from host_tools import require, require_absent
 from mode_premise import file_mode_is_obeyed
-from wpe_driver import (WpeSession, ALT, WAIT_SCALE, wait_until,
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE, wait_until, wait_trace,
                         stop_waits_behind_notice, ui_trace_tail,
                         CURRENT_LINE_BG, BREAKPOINT_BG,
                         UNCONFIRMED_BREAKPOINT_FG, incoherence,
@@ -10582,14 +10582,17 @@ def test_a_crash_in_library_code_marks_the_users_own_line(tmp_path):
             % (GDB_LIBC_SEGV_CALL_LINE, _mark_line(w), _screen(w))
 
 
+NOTICE_QUIET_LINE = "a second of silence is over"      # the editor's line when a box has had its second
+
 # @scenario SC-debug-46
 def test_a_signal_box_leaves_the_bottom_row_as_it_was(tmp_path):
     """A program that dies of a signal shows its box; while the box is up the
     bottom row is not redrawn with the stepping keys, as it was not before
     the bar followed the run (the row changes once the box is gone)."""
     _need("gcc", "gdb")
+    trace = tmp_path / "ui.trace"
     with WpeSession(str(tmp_path), GDB_SEGV_PROG, filename="p.c",
-                    wait=1.5) as w:
+                    wait=1.5, env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
         _go_to_line(w, GDB_SEGV_BREAK_LINE)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
@@ -10599,9 +10602,14 @@ def test_a_signal_box_leaves_the_bottom_row_as_it_was(tmp_path):
         assert _wait_for(w, lambda: "SIGSEGV" in _screen(w),
                          START_TIMEOUT_S), \
             "the signal's box should appear:\n%s" % _screen(w)
-        assert "F8 Step" not in _bottom_bar(w), \
-            "under the box the row must not name the stepping keys:\n%r" \
-            % _bottom_bar(w)
+        under = _bottom_bar(w)
+        assert "F8 Step" not in under, \
+            "under the box the row must not name the stepping keys:\n%r" % under
+        assert under.strip(), "under the box the row is never empty"
+        # A box the editor raised at the turn takes its Enter only after its second: wait for the editor's line.
+        assert wait_trace(w, trace, NOTICE_QUIET_LINE, START_TIMEOUT_S), ui_trace_tail(trace)
+        assert _bottom_bar(w) == under, \
+            "the row changed while the box waited:\n%r\n%r" % (under, _bottom_bar(w))
         w.key("\r", delay=1.0)
         assert _wait_for(w, lambda: "F8 Step" in _bottom_bar(w),
                          STEP_TIMEOUT_S), \

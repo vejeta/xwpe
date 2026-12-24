@@ -631,6 +631,8 @@ int e_lsp_bar_wanted(FENSTER *f);
 void e_refresh_editor_bars(ECNT *cn);
 void e_pick_editor_bars(ECNT *cn);
 void e_bottom_bar_repaint(ECNT *cn);
+void e_row_bar_take(FENSTER *f);
+void e_row_bar_after_box(ECNT *cn);
 int e_give_debug_bar(FENSTER *f);
 int e_debug_bar_wanted(ECNT *cn);
 void e_free_find(FIND *fd);

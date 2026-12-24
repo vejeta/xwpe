@@ -902,8 +902,7 @@ void e_bottom_bar_repaint(ECNT *cn)
 
  if (!f || !f->fb)
   return;
- blst = f->blst;
- nblst = f->nblst;
+ e_row_bar_take(f);
  e_pr_uul(cn->fb);
  e_refresh();
 }
@@ -982,6 +981,38 @@ void e_refresh_editor_bars(ECNT *cn)
  e_pick_editor_bars(cn);
  e_status_stand_gives_way();
  e_bottom_bar_repaint(cn);
+}
+
+static int e_row_bar_waits;     /* the row names an older bar: a box is owed to the user first */
+
+/**
+ * e_row_bar_take - The one place where the bottom row's bar is chosen: the bar of window @f.
+ * @f: the window whose bar the row is to name.
+ *
+ * What the user gets: a stop whose box opens at the key loop's turn does not
+ * name the stepping keys under that box, where they do nothing.  While such a
+ * box is owed the choice stays the one from before; the row itself is drawn
+ * as always, so it is never empty.
+ */
+void e_row_bar_take(FENSTER *f)
+{
+ e_row_bar_waits = wpe_paint_box_owed();
+ if (e_row_bar_waits)
+  return;
+ blst = f->blst;
+ nblst = f->nblst;
+}
+
+/**
+ * e_row_bar_after_box - A box that was owed has gone: name the keys that work now.
+ * @cn: the editor.
+ *
+ * Does nothing when no choice of the row's bar waited for the box.
+ */
+void e_row_bar_after_box(ECNT *cn)
+{
+ if (e_row_bar_waits)
+  e_bottom_bar_repaint(cn);
 }
 
 /**
