@@ -364,15 +364,14 @@ def test_the_quit_asks_only_about_what_would_be_lost_and_names_it(tmp_path, why)
     now and could not at the next start.  The quit names the file; Esc and Enter stay, Quit leaves."""
     more = git_questions.unanswered("kept-texts") if why == "no-copy" else {}
     ws = Ws(tmp_path, "ends-turns", **more)     # nothing is at work: the quit has only the review to speak of
+    folder = tmp_path / "state" / "xwpe" / "checkpoints"
+    folder.mkdir(parents=True, mode=0o700)
+    if why == "no-list":
+        folder.chmod(0o500)                   # from the start: the review is kept as soon as it waits
     with ws.start() as s:
         ws.ask()
         assert wait_trace(s, ws.ai, "host result", 60), ws.trace()[-800:]
         in_his_file(s)
-        folder = tmp_path / "state"
-        while (folder / "xwpe").is_dir() or (folder / "checkpoints").is_dir():
-            folder = next(p for p in (folder / "xwpe", folder / "checkpoints") if p.is_dir())
-        if why == "no-list":
-            folder.chmod(0o500)               # the folder for the copies cannot be made in it
         try:
             s.key(ALT_X, delay=0.0)
             asked = " ".join(ws.quit_question().split())

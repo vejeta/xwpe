@@ -30930,8 +30930,8 @@ static int ai_work_has_changes(void)
    then cannot be saved is asked about by its name (ai_endwork_leave). */
 #define AI_WORK_CHANGES_LINE "Its changes are then saved for your review at the next start, as far as they can be."
 
-/* The most of a file's name that the quit box's line shows: its end tells the files apart. */
-#define AI_UNKEPT_NAME_MAX 60
+/* The columns a file's name gets in the quit box's line: its end tells the files apart. */
+#define AI_UNKEPT_NAME_COLS 60
 
 static int g_ai_leave_without = 0;   /* Esc in the box that kept the review: he leaves without it, and is not asked again */
 static int g_ai_leave_saved = 0;     /* the review was put on disk before the question: he has read what was not */
@@ -31019,14 +31019,14 @@ static int ai_endwork_count(void)
 /** ai_endwork_say - The quit box's line about files whose old text the next start would not have. */
 static void ai_endwork_say(char *out, size_t n, int count)
 {
- char first[WPE_PATH_SIZE], name[WPE_FIT_SIZE(AI_UNKEPT_NAME_MAX)];
+ char first[WPE_PATH_SIZE], name[WPE_FIT_SIZE(AI_UNKEPT_NAME_COLS)];
 
  if (!g_ai_leave_saved) {
   (void)wpe_fmt_shown(out, n, "%s", AI_WORK_CHANGES_LINE);
   return;
  }
  (void)wpe_ai_changeset_unkept(first, sizeof first);
- (void)wpe_fit_path(name, sizeof name, first, AI_UNKEPT_NAME_MAX, 0);
+ (void)wpe_fit_path(name, sizeof name, first, AI_UNKEPT_NAME_COLS, 0);
  if (!name[0])
   (void)wpe_fmt_shown(out, n, "Your review cannot be kept for the next start: r can put the files back only now.");
  else if (count == 1)
