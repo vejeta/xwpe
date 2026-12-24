@@ -459,9 +459,10 @@ static int e_lines_indent_at(BUFFER *b, int y)
 /** e_cursor_in_line_note - Note the cursor of @b before the indent of its line changes. */
 void e_cursor_in_line_note(BUFFER *b, ECursorInLine *c)
 {
+ POINT cursor = b->b;
  WpeLinePlace at;
 
- e_buffer_file_place(b, &b->b, &at);
+ e_buffer_file_place(b, &cursor, &at);
  c->line = at.line;
  c->byte = at.byte;
  c->len = e_lines_len_at(b, b->b.y);

@@ -1654,12 +1654,12 @@ static void e_mouse_select_line(BUFFER *b)
    before selected, on however many rows it is? */
 static int e_mouse_on_selected_word(BUFFER *b, const SCHIRM *s)
 {
- const POINT *at = &b->b, *begin = &s->mark_begin, *end = &s->mark_end;
+ POINT at = b->b, begin = s->mark_begin, end = s->mark_end;
 
- if (begin->y < wpe_line_first_row(b, at->y) || end->y > wpe_line_last_row(b, at->y))
+ if (begin.y < wpe_line_first_row(b, at.y) || end.y > wpe_line_last_row(b, at.y))
   return(0);
- return((begin->y < at->y || (begin->y == at->y && begin->x <= at->x)) &&
-        (at->y < end->y || (at->y == end->y && at->x < end->x)));
+ return((begin.y < at.y || (begin.y == at.y && begin.x <= at.x)) &&
+        (at.y < end.y || (at.y == end.y && at.x < end.x)));
 }
 
 /* The block runs from its end @kept (E_BUFFER_MARK_BEGIN or _END) to the

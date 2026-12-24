@@ -119,7 +119,8 @@ DISPLAY_LAYERS = (X11, WAYLAND)
 # min and nine to 53.5.  With the rows of the word keys, the line commands and
 # the block commands, each estimated until a run has timed it, nine come to 60.5
 # min.  The plan takes as few jobs as fit, so the ninth and the tenth are used
-# only while the layer needs them.
+# only while the layer needs them.  Back to nine once a run has timed the new
+# rows, if their times allow it: most take a tenth of a second.
 MAX_JOBS = 10
 SHARD_TARGET_MIN = 60
 # Each job runs this many test workers (pytest -n).

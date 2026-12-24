@@ -289,6 +289,25 @@ static void run_note(const char *sentence)
 /* ---- what the engine reads: a stand-in for each glyph that is no UTF-8 ---- */
 
 /**
+ * glyph_char - The character the glyph at @s is to the engine: its code point, or
+ * a stand-in when it is none (see glyph_for_engine).  This is the one place that
+ * says which glyph is which.
+ * @n: receives the bytes of the glyph.
+ */
+static int glyph_char(const unsigned char *s, int avail, int *n)
+{
+ int codepoint, cols;
+
+ *n = 1;
+ if (s[0] < ROWFIND_FIRST_NON_ASCII)
+  return(s[0]);
+ *n = e_utf8_glyph_at(s, avail, &codepoint, &cols);
+ if (codepoint != 0)
+  return(codepoint);
+ return(*n == 1 ? WPE_ROWFIND_STANDIN_BASE + s[0] : WPE_ROWFIND_STANDIN_BAD_GLYPH);
+}
+
+/**
  * glyph_for_engine - The bytes the engine reads for the glyph at @s.
  * @fold: 1 when the characters are read by their fold (Case sensitive off).
  * @s: the first byte; @avail: the bytes that may be read.
@@ -302,13 +321,12 @@ static void run_note(const char *sentence)
  * form, a surrogate, a lead above F4) becomes one
  * WPE_ROWFIND_STANDIN_BAD_GLYPH.  A character, and an ASCII letter, goes as
  * its fold when @fold is set, so that two spellings of one letter are one
- * text.  A stand-in is never folded.  This is the one place that says which
- * glyph is which and what the engine reads of it.
+ * text.  A stand-in is never folded.  Which glyph is which says glyph_char.
  */
 static int glyph_for_engine(int fold, const unsigned char *s, int avail, int *n,
                             unsigned char out[E_UTF8_MAX_BYTES])
 {
- int codepoint, cols, image;
+ int codepoint, image;
 
  if (s[0] < ROWFIND_FIRST_NON_ASCII)
  {
@@ -316,13 +334,9 @@ static int glyph_for_engine(int fold, const unsigned char *s, int avail, int *n,
   out[0] = fold ? (unsigned char)wpe_rowfind_fold(s[0]) : s[0];
   return(1);
  }
- *n = e_utf8_glyph_at(s, avail, &codepoint, &cols);
- if (codepoint == 0)
- {
-  if (*n == 1)
-   return(e_utf8_encode(WPE_ROWFIND_STANDIN_BASE + s[0], out));
-  return(e_utf8_encode(WPE_ROWFIND_STANDIN_BAD_GLYPH, out));
- }
+ codepoint = glyph_char(s, avail, n);
+ if (codepoint >= WPE_ROWFIND_STANDIN_BAD_GLYPH)
+  return(e_utf8_encode(codepoint, out));
  image = fold ? wpe_rowfind_fold(codepoint) : codepoint;
  if (image != codepoint)
   return(e_utf8_encode(image, out));
@@ -866,7 +880,7 @@ static int word_char_asks_engine(int cp)
   md = word != NULL ? pcre2_match_data_create_from_pattern(word, NULL) : NULL;
  }
  if (md == NULL)
-  return(1);                          /* no memory for the question: no letter of the user's is taken for a blank */
+  return(1);                          /* no memory for the question: no letter beyond ASCII is taken for a blank */
  return(bracket_holds(word, md, cp));
 }
 
@@ -882,8 +896,10 @@ int wpe_rowfind_word_char(int cp)
 {
  int byte = cp / WORD_BITS_PER_BYTE, bit = 1 << (cp % WORD_BITS_PER_BYTE);
 
- if (cp < 0 || cp >= WORD_ASKED_BELOW)
-  return(cp >= 0 && word_char_asks_engine(cp));
+ if (cp < ROWFIND_FIRST_NON_ASCII)                  /* a blank is one without memory for the engine too */
+  return((cp >= '0' && cp <= '9') || (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') || cp == '_');
+ if (cp >= WORD_ASKED_BELOW)
+  return(word_char_asks_engine(cp));
  if (!(word_asked[byte] & bit))
  {
   word_asked[byte] |= bit;
@@ -900,14 +916,9 @@ int wpe_rowfind_word_char(int cp)
  */
 int wpe_word_at(const unsigned char *s, int len, int x)
 {
- int cp;
+ int n;
 
- if (x < 0 || x >= len)
-  return(0);
- (void) e_utf8_scalar_at(s + x, len - x, &cp);
- if (cp == E_UTF8_NO_CHARACTER)
-  cp = e_utf8_seq_len(s + x, len - x) > 1 ? WPE_ROWFIND_STANDIN_BAD_GLYPH : WPE_ROWFIND_STANDIN_BASE + s[x];
- return(wpe_rowfind_word_char(cp));
+ return(x >= 0 && x < len && wpe_rowfind_word_char(glyph_char(s + x, len - x, &n)));
 }
 
 /**

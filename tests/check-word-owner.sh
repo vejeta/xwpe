@@ -17,8 +17,8 @@
 HERE=$(dirname "$0")
 SRCDIR=${srcdir:-$HERE/..}
 ALLOW=$HERE/word-owner.allow
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/word-owner.XXXXXX") || exit 1
-trap 'rm -rf "$WORK"' EXIT
+. "$HERE/workdir.sh"
+work_dir word-owner 1
 
 # scan DIR: "file count" for every source of DIR that tests a byte.
 scan() {

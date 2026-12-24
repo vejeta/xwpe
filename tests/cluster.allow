@@ -16,7 +16,7 @@ C1 we_fmt.c:fmt_keep_whole_chars  moves: a cut keeps a letter with its marks
 C1 we_helpbuf.c:help_keep_whole_glyphs  moves: a cut keeps a letter with its marks
 C1 we_lsp_pos.c:e_lsp_col_of  keeps: server columns are units per code point, so the reader is renamed to the scalar reader
 C1 we_lsp_pos.c:e_lsp_units_of  keeps: server columns are units per code point, so the reader is renamed to the scalar reader
-C1 we_rowfind.c:glyph_for_engine  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
+C1 we_rowfind.c:glyph_char  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
 C1 we_rowfind.c:wide_char_at  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
 
 # C2: wcwidth or the C library's decoder outside the owner.
