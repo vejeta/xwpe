@@ -336,6 +336,14 @@ Bugs fixed in 1.6.x:
   underline of a heading (reStructuredText), not a fence.  The assistant's
   tool-call judge and Edit read fences through one function.  Rows:
   tests/test_ai_edit_fence_marks.py.
+* A question or a message box is laid out again when the terminal changes size
+  (the start question of a folder's command, the quit box and the other boxes
+  that keep their words and buttons): its buttons stay on the screen, Run it is
+  offered only where the command is shown whole and the terminal is not under
+  30 columns by 6 rows, the page a long command is read on follows the place
+  in the text, what you ticked or typed is kept, and a key typed before the new
+  layout is drawn answers nothing.  Rows: tests/test_startcmd_reflow*.py,
+  tests/test_message_box_reflow*.py, tests/test_start_box_reflow_text.py.
 * The bottom row under an error or a question box no longer names keys of the
   window behind it (F8 Step, F7 Trace and the others did nothing there), also
   after the screen changed size.  The box names its own keys
