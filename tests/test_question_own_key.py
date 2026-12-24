@@ -107,5 +107,5 @@ def test_the_key_that_opened_the_box_still_held_does_not_answer_it(tmp_path):
             assert fh.read() == OLD_TEXT, "a held Enter replaced the file"
         os.write(s.master_fd, ENTER.encode())           # a new press
         _next_dump(s, lambda d: d.ctx != "message", "the question to close")
-        with open(target) as fh:
-            assert fh.read() == SEED_TEXT, "the new press did not answer"
+        wait_for(lambda: _read(target) == SEED_TEXT or None,
+                 "the file written by the new press that answered Yes", WAIT_S)
