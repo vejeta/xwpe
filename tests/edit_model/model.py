@@ -618,6 +618,9 @@ class Step:
         self.redo_pieces = None  # the records the Undo pushed for the Redo, once it ran
         self.pieces = None     # the records the editor says the action made, as
         #                         [(kind, numbers)] (oracle.Window.recs_ud), once it did
+        self.pt_before = [None] * MARKER_COUNT  # where each marker stood before the step and where it left it; None:
+        self.pt_after = [None] * MARKER_COUNT   # not set then, or set again by the user since
+        self.places = None      # the places its command named (_named_places), for a marker set since
         self.mk_undo = {}       # the markers that stood on text the action took out:
         #                         marker number -> (byte offset in the text before it,
         #                         byte offset where the action left it); Undo brings a
@@ -1452,10 +1455,13 @@ def apply(state, action):
         _toggle_mode(st, INS_LITERAL, "alt_j_toggle")
     elif name == "save":
         _save(st)
-    elif name == "undo":
-        _undo(st)
-    elif name == "redo":
-        _redo(st)
+    elif name in ("undo", "redo"):
+        if name == "undo":
+            _undo(st)
+        else:
+            _redo(st)
+        if 0 <= st.y < len(st.rows):        # a place a record names is brought onto a glyph of the text it finds
+            st.x = utf8_glyph_floor(st.rows[st.y].data, st.x)
     elif name == "toggle_breakpoint":
         _toggle_breakpoint(st)
     elif name == "eol_toggle":
@@ -1511,6 +1517,11 @@ def apply(state, action):
             st.undo[-1].before.mb, st.undo[-1].before.me = state.mb, state.me
     if removed and st.undo and (not state.undo or st.undo[-1] is not state.undo[-1]):
         st.undo[-1].mk_undo = _marker_notes(st, removed)       # a full list drops its oldest step
+    if name not in ("undo", "redo") and st.undo and (not state.undo or st.undo[-1] is not state.undo[-1]):
+        _joined_breakpoints_stay_gone(state, st)
+        st.undo[-1].pt_before, st.undo[-1].pt_after = _places(state.pt), _places(st.pt)
+        if not st.undo[-1].trims:
+            st.undo[-1].places = _named_places(state, st, name)
     if name not in POSITION_NEUTRAL:
         _assert_positions_on_glyphs(st, name)
     return st
@@ -1611,6 +1622,58 @@ def _place_of_change(before, st, name, pre):
     if name == "replace_all":
         return None                 # every hit of the text
     return pre
+
+
+def _named_places(before, st, name):
+    """The places a command names for its step (e_buffer_markers_carry_begin), in bytes of the text: ("moved", from,
+    gone, to) for Block > Move, ("replaced", from, gone, in) for text taken out, put in or put in place of other
+    text, ("lines",) for lines that trade places.  None for the other keys: their records carry the markers."""
+    if name in ("move_line_up", "move_line_down"):
+        return ("lines",)
+    text, starts = _text_offsets(before.rows)
+    grown = len(_text_offsets(st.rows)[0]) - len(text)
+
+    def byte(p):
+        return starts[p[0]] + min(p[1], len(before.rows[p[0]].data))
+
+    begin, end = before.mb, before.me
+    marked = 0 <= begin[0] and max(begin[0], end[0]) < len(before.rows) and byte(begin) < byte(end)
+    if name == "block_move" and marked:
+        return ("moved", byte(begin), byte(end) - byte(begin), byte((before.y, before.x)))
+    replaced = name in ("block_delete", "edit_cut") or (
+        before.options.selection and name in SELECTION_REPLACERS and st.undo[-1].undo_marks is not None)
+    if replaced and marked:
+        return ("replaced", byte(begin), byte(end) - byte(begin), grown + byte(end) - byte(begin))
+    if name in ("block_copy", "edit_paste"):
+        return ("replaced", byte((before.y, before.x)), 0, grown)
+    return None
+
+
+def _by_the_places(places, off, undo):
+    """The byte a marker the user set since on byte @off goes to when a replay takes the step back (@undo) or makes it
+    again (buffer_place_moved, buffer_place_replaced)."""
+    kind, start, gone, other = places
+    if kind == "moved":
+        landed = other if other < start else other - gone
+        at = other
+        if undo:
+            at = start + gone if other < start else start
+            start, landed = landed, start
+        if start <= off < start + gone:
+            return off - start + landed
+        if at <= off < start:
+            return off + gone
+        if start + gone <= off < at:
+            return off - gone
+        return off
+    out, put_in = (other, gone) if undo else (gone, other)
+    if not undo and gone == 0 and off == start:
+        return off + put_in             # text put in at a marker pushes it on, the second time too
+    if off <= start:
+        return off
+    if off < start + out:
+        return start
+    return off - out + put_in
 
 
 # The keys that delete the selection or put text in its place.
@@ -1817,6 +1880,74 @@ def _marker_notes(st, removed):
     byte: other text can stand there (a letter typed over a selected one), and
     the replay must not take the marker for one inside the text that goes."""
     return {n: (before, _marker_offset(st, n)) for n, before in removed.items()}
+
+
+def _joined_breakpoints_stay_gone(before, st):
+    """A line that joined the one above lost its breakpoint; only the Undo of that join gives it back.  When a later
+    key makes a line of its row again, the line is a new one."""
+    shown = set(before.brp_rows())
+    hidden = {r.ident for y, r in enumerate(before.rows) if r.ident in before.brp and y not in shown}
+    after = st.undo[-1].after.rows
+    for y in st.brp_rows():
+        row = st.rows[y]
+        if row.ident in hidden:
+            old, row.ident = row.ident, st.next_ident
+            st.next_ident += 1
+            for r in after:
+                if r.ident == old:
+                    r.ident = row.ident
+
+
+def _places(pt):
+    """The places of the markers that are set, None for the others."""
+    return [tuple(p) if p[0] >= 0 else None for p in pt]
+
+
+def same_place(rows, p, q):
+    """Do @p and @q name one byte of the text @rows?  The end of a wrapped row
+    is the start of the next."""
+    if tuple(p) == tuple(q):
+        return True
+    (y, x), (y1, x1) = sorted((tuple(p), tuple(q)))
+    return 0 <= y and y1 == y + 1 < len(rows) and x1 == 0 and rows[y].end == SOFT and x == len(rows[y].data)
+
+
+def _markers_as_the_step_left_them(st, left):
+    """The markers that stand where the step left them (@left): the replay
+    puts those back exactly, whatever equal text stands beside them."""
+    return [n for n, (now, p) in enumerate(zip(st.pt, left)) if p is not None and same_place(st.rows, now, p)]
+
+
+def _marker_since(st, step, live_rows, p, undo):
+    """Where the marker the user set since the step at @p of @live_rows goes by the places its command named."""
+    y, x = p
+    if step.places[0] == "lines":
+        now = [r for r, row in enumerate(st.rows) if row.ident == live_rows[y].ident]
+        return (now[0], x) if len(now) == 1 else None
+    _text, starts = _text_offsets(live_rows)
+    off = _by_the_places(step.places, starts[y] + min(x, len(live_rows[y].data)), undo)
+    return _offset_point(st.rows, _text_offsets(st.rows)[1], off)
+
+
+def _markers_replayed(st, step, standing, live_pt, live_rows, undo):
+    """After a replay: the markers of @standing go to the step's places on the
+    side it reached; where the others went is written down in the step, so
+    the replay the other way takes it back."""
+    there, here = (step.pt_before, step.pt_after) if undo else (step.pt_after, step.pt_before)
+    for n in range(len(st.pt)):         # a state read from a recording holds none
+        if n in standing:
+            if there[n] is not None:
+                st.pt[n] = there[n]
+        else:
+            if step.places is not None and 0 <= live_pt[n][0] < len(live_rows):
+                st.pt[n] = _marker_since(st, step, live_rows, live_pt[n], undo) or st.pt[n]
+            here[n], there[n] = _places([live_pt[n], st.pt[n]])
+
+
+def marker_is_the_users(st, n):
+    """Marker @n was set by the user now: no step has a place for it any more."""
+    for step in st.undo + st.redo:
+        step.pt_before[n] = step.pt_after[n] = None
 
 
 def _markers_left_standing(st, notes):
@@ -2027,7 +2158,8 @@ def _edit(st, action):
     recorded = False            # a step even when the text comes out the same
     if sel is not None:
         _replace_selection(st, rows, action, sel)
-        recorded = True
+        # from the end of a wrapped row to the start of the next no byte is selected: a deletion takes nothing
+        recorded = name not in ("delete", "backspace") or not same_place(before.rows, *sel)
     elif name == "type":
         _type(st, rows, action.arg)
     elif name == "enter":
@@ -3160,6 +3292,7 @@ def _undo(st):
     live_marks = (st.mb, st.me)
     step.marks_at_undo = live_marks
     standing = _markers_left_standing(st, step.mk_undo)
+    as_left = _markers_as_the_step_left_them(st, step.pt_after)
     live_pt = list(st.pt)
     _restore(st, step.before)
     if step.eol is not None:
@@ -3168,6 +3301,7 @@ def _undo(st):
     _markers_of_replaced_text_to_its_start(st, step, live_rows, live_pt)
     _markers_behind_text_put_in_go_back(st, step, live_rows, live_pt)
     _bring_markers_back(st, standing)
+    _markers_replayed(st, step, as_left, live_pt, live_rows, undo=True)
     step.mk_redo = _marker_notes(st, removed)
     st.save_known = False
     if step.undo_cursor is not None:
@@ -3306,11 +3440,14 @@ def _redo(st):
     live_marks = (st.mb, st.me)
     step.marks_at_redo = live_marks
     standing = _markers_left_standing(st, step.mk_redo)
+    as_left = _markers_as_the_step_left_them(st, step.pt_before)
+    live_pt = list(st.pt)
     _restore(st, step.after)
     if step.eol is not None:
         st.eol = step.eol[1]
     removed = _follow_markers(st, live_rows, st.rows, stay=_replay_leaves_markers(step))
     _bring_markers_back(st, standing)
+    _markers_replayed(st, step, as_left, live_pt, live_rows, undo=False)
     step.mk_undo = _marker_notes(st, removed)
     if step.redo_cursor is not None:
         st.y, st.x = step.redo_cursor

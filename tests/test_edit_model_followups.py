@@ -1262,7 +1262,7 @@ SINCE_CASES = [
     ("cut-behind-it", ("down", "block_begin", "down", "down", "block_end"), (), "edit_cut",
      ("file_start", "down", "right"), (1, 1), (3, 1), (1, 1)),
     ("copy-inside-it", ("block_begin", "down", "block_end"), ("down",), "block_copy",
-     ("file_start", "down", "down", "right"), (2, 1), (2, 0), (3, 0)),
+     ("file_start", "down", "down", "right"), (2, 1), (2, 0), (2, 1)),      # its letter comes back, and it with it
     ("move-on-the-block", ("block_begin", "down", "block_end"), ("down", "down"), "block_move",
      ("file_start", "down", "down", "right"), (2, 1), (0, 1), (2, 1)),
 ]
@@ -1286,6 +1286,56 @@ def test_a_marker_set_after_a_command_goes_by_its_places_through_undo_and_redo(
         assert (w.lines, w.pt[6][::-1]) == (before, back), "Ctrl-U"
         w = _send_named(s, style, "redo")
         assert w.pt[6][::-1] == again, "Ctrl-R in %r" % (w.lines,)
+
+
+# @scenario SC-edit-model-26
+def test_ctrl_r_of_a_key_that_empties_the_text_takes_the_breakpoint_off_again(tmp_path):
+    """Ctrl-T on the only word takes the line and its breakpoint.  Ctrl-U brings both back, and Ctrl-R takes both."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "ab\n", filename="t.c") as s:
+        s.send(keymap.keys_for(style, "file_start"))
+        assert s.send(keymap.BREAKPOINT_KEYS[style]).win.brp == [0]
+        w = _send_named(s, style, "delete_word")
+        assert (w.lines, w.brp) == ([("H", b"")], []), (w.lines, w.brp)
+        for _ in range(2):
+            w = _send_named(s, style, "undo")
+            assert (w.lines, w.brp) == ([("H", b"ab")], [0]), (w.lines, w.brp)
+            w = _send_named(s, style, "redo")
+            assert (w.lines, w.brp) == ([("H", b"")], []), (w.lines, w.brp)
+
+
+# @scenario SC-edit-model-28
+def test_a_marker_in_a_deleted_selection_of_equal_rows_comes_back_to_its_own_row(tmp_path):
+    """Three equal rows, a marker at the end of the third.  Delete takes the selection over all of them; Ctrl-U brings
+    the marker back to the third row, not to one that reads the same."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "ab\nab\nab\nend\n", filename="t.txt", xwperc="[General]\nOptions2 : 1048\n") as s:
+        _send_named(s, style, "file_start", "down", "down", "end")
+        w = s.send(keymap.keys_for(style, "marker_set", 6)).win
+        assert w.pt[6][::-1] == (2, 2), w.pt[6]
+        before = _send_named(s, style, "file_start", "end", "shift_down", "shift_down")
+        assert (before.mb, before.me) == ((0, 2), (2, 2)), (before.mb, before.me)
+        w = _send_named(s, style, "delete")
+        assert (len(w.lines), w.pt[6][::-1]) == (2, (0, 2)), (w.lines, w.pt[6])
+        w = _send_named(s, style, "undo")
+        assert (w.lines, w.pt[6][::-1]) == (before.lines, (2, 2)), w.pt[6]
+
+
+# @scenario SC-edit-model-28
+def test_a_marker_set_where_a_line_was_deleted_stays_in_front_of_it(tmp_path):
+    """Ctrl-Y takes a line out and the user sets a marker at its place.  Ctrl-U brings the line back behind the marker.
+    A marker that stood on the line below all along goes down with that line."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "one\ntwo\nsix\n", filename="t.txt") as s:
+        _send_named(s, style, "file_start", "down", "down")
+        s.send(keymap.keys_for(style, "marker_set", 1))
+        _send_named(s, style, "up", "delete_line")
+        w = s.send(keymap.keys_for(style, "marker_set", 2)).win
+        assert (w.pt[1][::-1], w.pt[2][::-1]) == ((1, 0), (1, 0)), w.pt[1:3]
+        w = _send_named(s, style, "undo")
+        assert (w.pt[1][::-1], w.pt[2][::-1]) == ((2, 0), (1, 0)), w.pt[1:3]
+        w = _send_named(s, style, "redo")
+        assert (w.pt[1][::-1], w.pt[2][::-1]) == ((1, 0), (1, 0)), w.pt[1:3]
 
 
 # @scenario SC-edit-model-28

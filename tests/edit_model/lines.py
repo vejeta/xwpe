@@ -605,6 +605,9 @@ def _unindent_block_back(st, noted):
 
 def _unindent_cursor_keep(st, noted, length):
     y = noted["cursor"][0]
+    if y >= len(st.rows):           # a last row with no line break went with its last blank
+        st.y, st.x = len(st.rows) - 1, len(st.rows[-1].data)
+        return
     x = noted["cursor"][1] - (length - len(st.rows[y].data))
     st.y, st.x = y, max(x, 0)
     st.x = model.utf8_glyph_floor(st.rows[y].data, st.x)

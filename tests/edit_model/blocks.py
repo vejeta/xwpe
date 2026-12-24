@@ -969,8 +969,12 @@ def _help_marker(st, action, marker):
     before = Snapshot(st)
     rows = Rows(st)
     markers = list(st.pt)     # the marks go in on a copy of the rows: the markers wait
+    at = _point_offset(st, kay, kax)
     rows.ins_nchar(bytes([HELP_END]), kex, key)
-    rows.ins_nchar(bytes([marker]), kax, key)
+    rows.commit()
+    y, x = _offset_point(st, at, POINT_AT_START)       # the end mark can wrap the row, the block's first word with it
+    rows = Rows(st)
+    rows.ins_nchar(bytes([marker]), x, y)
     rows.commit()
     st.pt = markers
     _commit(st, before, action)
@@ -1101,6 +1105,7 @@ def _marker(st, name, n):
     st.fired.extend(["marker_keys", "marker_place"])
     if name == "marker_set":
         st.pt[n] = (st.y, st.x)
+        model.marker_is_the_users(st, n)
     else:
         # an unset marker is (-1, -1); the cursor is put back inside the text
         st.y, st.x = max(st.pt[n][0], 0), max(st.pt[n][1], 0)

@@ -337,6 +337,7 @@ typedef struct BFF {
                                though the text reads the same after it: its record stays */
  int replaying;        /* the list a replay's inverses go to (E_BUFFER_REPLAY_*) */
  Undo *pocket;         /* the outermost cover's record: rows a covered deletion removes */
+ const void *change_newest; /* what buffer_lone_change_begin gave the open change bracket */
  Undo *change_rec;     /* the record the open change bracket keeps; NULL when it keeps none */
  int change_depth;     /* change bracket depth: only the outermost one keeps a record */
  int change_lost;      /* the outermost bracket could not take its record and the change

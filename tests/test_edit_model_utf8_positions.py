@@ -141,7 +141,8 @@ LIT = ("literal_toggle", None)
 # the factors added since stay at their old behaviour.
 FOUND_ON = {
     "r001": "old modern overwrite never 118 1 2 off on mixed.c two oneline on file one",
-    "r009": "modern modern overwrite always lowered 4 10 off on oneline.c none oneline on file one",
+    # in the Borland style, where Ctrl-Y deletes a line: in the Modern one it is Redo
+    "r009": "old modern overwrite always lowered 4 10 off on oneline.c none oneline on file one",
     "r012": "modern modern insert always 40 1 10 changes on empty.txt none empty on file one",
     "r019": "modern wordstar overwrite always raised 8 2 off on mixed.txt none empty on file one",
     "r020": "modern modern overwrite source 118 8 0 off off oneline.c none empty on file one",
@@ -224,12 +225,11 @@ def test_covering_row_r012_shift_down_on_the_last_row_selects_what_the_editor_se
 
 
 # @scenario SC-edit-model-utf8-13
-@still_open("a Ctrl-Y that deletes nothing still records an undo step")
 def test_covering_row_r009_a_second_ctrl_y_on_an_empty_file_is_no_step(tmp_path):
-    """Editor-attributed `delete_line steps`: Ctrl-Y twice on an empty file
-    records two undo steps in the editor, one in the model."""
-    found = _replay(tmp_path, "r009", [LIT, ("delete_line", None), ("delete_line", None)])
-    assert _found(found, "delete_line", "steps") == []
+    """Ctrl-Y twice on a file of one line: the first empties it, the second
+    deletes nothing and records no undo step."""
+    found = _replay(tmp_path, "r009", [LIT, ("delete_line", None), ("delete_line", None), ("undo", None)])
+    assert found == []
 
 
 # @scenario SC-edit-model-utf8-14
