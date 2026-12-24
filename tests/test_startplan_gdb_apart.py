@@ -558,7 +558,7 @@ def test_a_gdb_that_refuses_the_pin_for_another_reason_is_told_in_its_own_words(
     env["PATH"] = "%s:%s" % (fake, os.environ.get("PATH", "/usr/bin:/bin"))
     with WpeSession(str(folder.ws), SEED_C, filename="t.c", env_extra=env) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        wait_screen(s, "Debugger stopped: gdb refused", tmo=STOP_S)
+        assert wait_screen(s, "Debugger stopped: gdb refused", tmo=STOP_S), "\n".join(s.display(drain=0))
         s.key(ENTER, delay=0.8)
         s._drain(SETTLE)
     stopped = [l for l in folder.traced().splitlines() if "startplan stop " in l]
