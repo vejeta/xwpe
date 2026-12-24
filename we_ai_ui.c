@@ -10455,8 +10455,7 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
   if ((c == WPE_AI_QUESTION_NOTE || (!was_armed && wpe_ai_question_armed()) || (!was_enter && wpe_ai_question_enter_ok()))
       && ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
    break;                  /* armed: the key row is the box's own now */
-  if (c == WPE_AI_QUESTION_NOTE)
-   continue;
+  if (c == WPE_AI_QUESTION_NOTE) continue;
   fr = ai_ask_box_frame(&s);
   scrolled = ai_box_scroll_key(c, s.top, wpe_box_row_count(rows), fr.vis);
   if (scrolled >= 0) {
