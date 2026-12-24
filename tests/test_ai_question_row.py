@@ -134,14 +134,13 @@ def test_a_resize_leaves_no_letter_of_an_older_row(tmp_path):
         assert status_row(s).strip().startswith(AWAY_ROW), "a letter of an older row stays: %r" % status_row(s)
         s.key(ESC, delay=0.9)
         s.resize(NARROW_COLS, NARROW_ROWS)
-        wait_until(s, lambda: status_row(s).strip().startswith("The assistant asks"), 10, what="the row")
-        row = status_row(s).strip()
-        assert row in (HERE_ROW, "The assistant asks: Alt-A O"), "a stale letter or a cut row: %r" % row
+        _wait_for_row(s, HERE_ROW)
+        assert status_row(s).strip() == HERE_ROW, "a stale letter or a cut row: %r" % status_row(s)
         s.key(ESC + "OR", delay=0.9)
-        wait_until(s, lambda: status_row(s).strip().startswith("The assistant asks: Esc"), 10, what="the row")
+        _wait_for_row(s, AWAY_ROW)
         assert status_row(s).strip() == AWAY_ROW, status_row(s)
         s.key(ESC, delay=0.9)
-        wait_until(s, lambda: "Alt-A O to answer" in status_row(s), 10, what="the row")
+        _wait_for_row(s, HERE_ROW)
         assert status_row(s).strip() == HERE_ROW, status_row(s)
 
 
