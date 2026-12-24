@@ -155,10 +155,27 @@ static const struct {
  { stub_count_3, stub_say_3, stub_settle_3, stub_keep_3, stub_mark_3 }
 };
 
+/* A stand-in's prepare keeps all of slot 0's work but @prepare_leaves of it. */
+static int prepare_calls, prepare_leaves;
+
+static void stub_prepare_0(void) { prepare_calls++; stub_count[0] = prepare_leaves; }
+
+/* A stand-in's leave: slot 0's work is stopped and saved but @leave_leaves of it, which are other work than was asked. */
+static int leave_calls, leave_leaves;
+
+static void stub_leave_0(void)
+{
+ if (leave_calls++ == 0) {
+  stub_count[0] = leave_leaves;
+  stub_mark[0]++;
+ }
+}
+
 /* Which optional parts a stand-in kind has. */
 #define STUB_SETTLE   1
 #define STUB_KEEP     2
 #define STUB_ENDED_BY 4
+#define STUB_PREPARE  8
 
 /* ---- the stand-in box, voice and trace ---- */
 
@@ -355,6 +372,8 @@ static int stub_register(int slot, const char *id, WpeEndworkFate fate, int has)
   kind.keep = stub_fns[slot].keep;
  if (has & STUB_ENDED_BY)
   kind.ended_by = "e_stub_end_at_exit";
+ if (has & STUB_PREPARE)
+  kind.prepare = stub_prepare_0;
  return wpe_endwork_register(&kind);
 }
 
@@ -736,6 +755,84 @@ static void test_keep_all_runs_every_keep_once_and_again(void)
  row_end();
 }
 
+/* @scenario SC-editor-end-130 */
+static void test_work_that_was_kept_first_is_not_asked_about(void)
+{
+ /* All of it could be kept: he is asked nothing. */
+ row_start();
+ stub_register(0, "review", WPE_ENDWORK_KEPT, STUB_KEEP | STUB_PREPARE);
+ stub_count[0] = 3;
+ prepare_calls = prepare_leaves = 0;
+ wpe_endwork_box_set(stub_box);
+ chk_int("the editor may end", wpe_endwork_ask(), WPE_ENDWORK_GO);
+ chk_int("it was kept once", prepare_calls, 1);
+ chk_int("and nothing was asked", box_calls, 0);
+ row_end();
+
+ /* One could not: the question is about that one. */
+ row_start();
+ stub_register(0, "review", WPE_ENDWORK_KEPT, STUB_KEEP | STUB_PREPARE);
+ stub_count[0] = 3;
+ prepare_calls = 0;
+ prepare_leaves = 1;
+ wpe_endwork_box_set(stub_box);
+ (void)wpe_endwork_ask();
+ chk_int("it was tried once", prepare_calls, 1);
+ chk_int("he was asked", box_calls, 1);
+ chk_int("about what is left", stub_say_count[0], 1);
+ row_end();
+}
+
+/** leave_row - One kind with a leave: @leaves of its 2 stay unsaved, and the boxes answer @first and @second. */
+static int leave_row(int leaves, WpeEndworkAnswer first, WpeEndworkAnswer second)
+{
+ WpeEndworkKind kind;
+
+ row_start();
+ memset(&kind, 0, sizeof kind);
+ kind.id = "work";
+ kind.fate = WPE_ENDWORK_ENDED;
+ kind.count = stub_fns[0].count;
+ kind.say = stub_fns[0].say;
+ kind.mark = stub_fns[0].mark;
+ kind.keep = stub_fns[0].keep;
+ kind.ended_by = "e_stub_end_at_exit";
+ kind.leave = stub_leave_0;
+ chk_int("the kind is taken", wpe_endwork_register(&kind), 0);
+ stub_count[0] = 2;
+ leave_calls = 0;
+ leave_leaves = leaves;
+ box_answers[0] = first;
+ box_answers[1] = second;
+ wpe_endwork_box_set(stub_box);
+ return wpe_endwork_ask();
+}
+
+/* @scenario SC-editor-end-131 */
+static void test_what_leaving_could_not_save_is_asked_about_once(void)
+{
+ chk_int("all saved: the editor may end",
+         leave_row(0, WPE_ENDWORK_ANSWER_DROP, WPE_ENDWORK_ANSWER_STAY), WPE_ENDWORK_GO);
+ chk_int("with one question", box_calls, 1);
+ chk_int("and one leave", leave_calls, 1);
+ row_end();
+ chk_int("he stays: nothing was stopped",
+         leave_row(0, WPE_ENDWORK_ANSWER_STAY, WPE_ENDWORK_ANSWER_STAY), WPE_ENDWORK_STAY);
+ chk_int("no leave ran", leave_calls, 0);
+ row_end();
+ /* As many are lost as he was asked about: they are other work, and he is told. */
+ chk_int("two could not be saved, and he stays",
+         leave_row(2, WPE_ENDWORK_ANSWER_DROP, WPE_ENDWORK_ANSWER_STAY), WPE_ENDWORK_STAY);
+ chk_int("he was asked once more", box_calls, 2);
+ chk_int("Enter is Cancel there", box_default, WPE_ENDWORK_ANSWER_STAY);
+ chk_int("and nothing was kept for an end that did not come", stub_keep_calls[0], 0);
+ row_end();
+ chk_int("he leaves all the same",
+         leave_row(1, WPE_ENDWORK_ANSWER_DROP, WPE_ENDWORK_ANSWER_DROP), WPE_ENDWORK_GO);
+ chk_int("after two questions, not three", box_calls, 2);
+ row_end();
+}
+
 /* @scenario SC-editor-end-82 */
 static void test_the_place_hash_names_a_file_by_its_folder(void)
 {
@@ -919,6 +1016,8 @@ int main(void)
  test_a_full_table_refuses_and_says();
  test_an_incomplete_kind_is_refused();
  test_keep_all_runs_every_keep_once_and_again();
+ test_work_that_was_kept_first_is_not_asked_about();
+ test_what_leaving_could_not_save_is_asked_about_once();
  test_the_place_hash_names_a_file_by_its_folder();
  test_a_changed_set_is_asked_again();
  if (fails != 0) {

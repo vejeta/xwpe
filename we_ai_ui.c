@@ -13211,6 +13211,9 @@ static const char *g_ai_wait_fmt;           /* the line with the key, as it is i
 static const char *g_ai_wait_short_fmt;     /* the line when the full one does not fit away from a text window */
 static int g_ai_wait_count;                 /* the number the line says (files), 0 for none */
 static char g_ai_wait_label[AI_KEY_LABEL_MAX];
+#define AI_WAIT_AGE_MAX  32
+#define AI_WAIT_AGE_COLS 72                 /* a row narrower than this says the line without the age */
+static char g_ai_wait_age[AI_WAIT_AGE_MAX]; /* how long ago the review was left, "" when the line does not say it */
 static char g_ai_wait_words[AI_FINISHED_LINE_MAX];
 static int g_ai_menu_open;                  /* the assistant's own menu (Alt-A) is open: its O opens the question */
 
@@ -13239,12 +13242,17 @@ static void ai_wait_compose(const char *fmt, const char *label, int with_count)
  */
 static const char *ai_wait_words(void)
 {
+ size_t said;
+
  if (g_ai_wait_fmt == NULL)
   return NULL;
  if (wpe_paint_box_row_keys() != NULL)
   return NULL;
  if (ai_screen_idle() || g_ai_question_line[0] || (g_ai_menu_open && wpe_paint_text_on_top())) {
   ai_wait_compose(g_ai_wait_fmt, g_ai_wait_label, 1);
+  said = strlen(g_ai_wait_words);
+  if (g_ai_wait_age[0] && MAXSCOL >= AI_WAIT_AGE_COLS)
+   (void)wpe_fmt_shown(g_ai_wait_words + said, sizeof g_ai_wait_words - said, " (left %s ago)", g_ai_wait_age);
   return g_ai_wait_words;
  }
  ai_wait_compose(g_ai_wait_short_fmt, g_ai_wait_label, 0);
@@ -13254,10 +13262,11 @@ static const char *ai_wait_words(void)
 /**
  * ai_wait_stand - Keep the line of a waiting question on the status row.
  * @fmt, @short_fmt: the line with the key, and its short form; @count: the number it says, 0 for none;
- * @label: the key that opens the question.
+ * @label: the key that opens the question; @age: how long ago it was left, "" for one of this session.
  */
-static void ai_wait_stand(const char *fmt, const char *short_fmt, int count, const char *label)
+static void ai_wait_stand(const char *fmt, const char *short_fmt, int count, const char *label, const char *age)
 {
+ WPE_FMT_SHOWN(g_ai_wait_age, "%s", age);
  g_ai_wait_fmt = fmt;
  g_ai_wait_short_fmt = short_fmt;
  g_ai_wait_count = count;
@@ -13670,7 +13679,7 @@ static void ai_review_changes(FENSTER *f)
 static void ai_question_announce(const char *label)
 {
  WPE_FMT_SHOWN(g_ai_question_line, AI_ASKS_FMT, label);
- ai_wait_stand(AI_ASKS_FMT, AI_ASKS_SHORT_FMT, 0, label);
+ ai_wait_stand(AI_ASKS_FMT, AI_ASKS_SHORT_FMT, 0, label, "");
 }
 
 /**
@@ -13739,7 +13748,7 @@ static void ai_question_opens_unasked(FENSTER *f)
  WPE_FMT_SHOWN(line, AI_UNASKED_FMT, label);
  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
  WPE_FMT_SHOWN(g_ai_question_line, AI_UNASKED_FMT, label);
- ai_wait_stand(fmt, fmt, 0, label);
+ ai_wait_stand(fmt, fmt, 0, label, "");
 }
 
 /** wpe_ai_question_unasked - See we_ai_box.h.  True from the moment the review is asked for, before it opens. */
@@ -14207,7 +14216,7 @@ static void ai_question_wait_say(unsigned long gen, const char *kind, const char
  if (f)
   ai_pane(f, line, AI_ROLE_MACHINERY, 0);
  if (label)
-  ai_wait_stand(AI_ASKS_FMT, AI_ASKS_SHORT_FMT, 0, label);   /* stays on the status row through the user's keys */
+  ai_wait_stand(AI_ASKS_FMT, AI_ASKS_SHORT_FMT, 0, label, "");   /* stays on the status row through the user's keys */
  else
   e_status_stand(line);
  ai_run_news_shown();
@@ -14252,7 +14261,7 @@ static void ai_question_unwait(void)
 /* Said to a task of the editor's own agent while the hosted engine works in the same files. */
 #define AI_HOST_TURN_FIRST_LINE \
  "[agent] the agent's session is still working on its turn; Esc interrupts it, then start the task again"
-/* What the status row says at a start that finds a review; it fits forty columns. */
+/* What the status row says at a start that finds a review; without its age it fits forty columns. */
 #define AI_REVIEW_LEFT_ONE_FMT  "1 file waits for your review: %s"
 #define AI_REVIEW_LEFT_MANY_FMT "%d files wait for your review: %s"
 
@@ -14400,22 +14409,24 @@ static int ai_first_the_review(FENSTER *f, ai_launch_fn launch, const char *goal
  */
 void wpe_ai_review_left_say(ECNT *cn)
 {
- char key[AI_KEY_LABEL_MAX], line[AI_FINISHED_LINE_MAX];
+ char key[AI_KEY_LABEL_MAX], age[AI_WAIT_AGE_MAX];
  const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
+ long age_s;
  int files;
 
  if (!wpe_ai_enabled() || !label || !e_window_top(cn))
   return;                            /* no key opens it here: it stays where it is */
- files = wpe_ai_changeset_load_kept(e_window_top(cn));
+ files = wpe_ai_changeset_load_kept(e_window_top(cn), &age_s);
  if (files <= 0)
   return;
  g_ai_review_owed = 1;
  g_ai_waiting_gen = AI_REVIEW_GEN;
  wpe_ai_trace("review left files=%d", files);
+ ai_runs_age_words(age_s, age, sizeof age);
  if (files == 1)
-  ai_wait_stand(AI_REVIEW_LEFT_ONE_FMT, AI_REVIEW_SHORT_FMT, 0, label);
+  ai_wait_stand(AI_REVIEW_LEFT_ONE_FMT, AI_REVIEW_SHORT_FMT, 0, label, age);
  else
-  ai_wait_stand(AI_REVIEW_LEFT_MANY_FMT, AI_REVIEW_SHORT_FMT, files, label);
+  ai_wait_stand(AI_REVIEW_LEFT_MANY_FMT, AI_REVIEW_SHORT_FMT, files, label, age);
 }
 
 /**
@@ -30872,13 +30883,21 @@ static void ai_host_drop_for_window(FENSTER *closing)
 }
 #endif
 
-/**
- * ai_work_endwork_count - Is the assistant at work on something the editor's end would cut off?
- * Return: 1 while a task or a hosted turn runs, begins or waits for his answer, else 0.
- */
-static int ai_work_endwork_count(void)
+/** ai_run_waits_for_its_review - Has the run said its last word, and is only the review of its changes left? */
+static int ai_run_waits_for_its_review(void)
 {
- if (ai_turn_running() || wpe_ai_wait_work_begins())
+ return g_ai_op && g_ai_op->ready && g_ai_op->reply_kind == AI_REPLY_FINISH && g_ai_op->checkpointed;
+}
+
+/**
+ * ai_task_at_work - Does a task or a hosted turn run, begin or wait for his answer?
+ *
+ * A run that is done and waits for its review is no work: the review is kept
+ * (ai_endwork_prepare), and the quit cuts nothing off.
+ */
+static int ai_task_at_work(void)
+{
+ if ((ai_turn_running() && !ai_run_waits_for_its_review()) || wpe_ai_wait_work_begins())
   return 1;
 #ifdef WPE_AI_AGENT_HOST
  if (wpe_ai_host_turn_active())
@@ -30887,37 +30906,140 @@ static int ai_work_endwork_count(void)
  return 0;
 }
 
+/**
+ * ai_work_endwork_count - Is something of the assistant's at work that the editor's end would cut off?
+ * Return: 1 for a task at work, and for a program that a command of it left running, else 0.
+ */
+static int ai_work_endwork_count(void)
+{
+ return ai_task_at_work() || wpe_child_rest_of_commands() > 0;
+}
+
 /** ai_work_endwork_say - The quit box's line about a task that is running. */
 static void ai_work_endwork_say(char *out, size_t n, int count)
 {
  (void)count;
- (void)wpe_fmt_shown(out, n, "The assistant is at work: quitting ends it.");
+ (void)wpe_fmt_shown(out, n, "%s", ai_task_at_work() ? "The assistant is at work: quitting ends it."
+                                                    : "A program the assistant started still runs: quitting ends it.");
 }
 
-/* What the review counts as when its files could not be counted. */
-#define AI_REVIEW_UNCOUNTED INT_MAX
+/**
+ * ai_work_has_changes - Beside a task at work: has it changed files, or could nobody look?
+ * Return: 1 or 0, and no number: the task goes on writing under the question, and he is not asked again for that.
+ */
+static int ai_work_has_changes(void)
+{
+ return wpe_ai_changeset_uncounted() || wpe_ai_changeset_files() > 0;
+}
+
+/* Said beside a task at work.  Nothing is saved yet when he reads it, so it says what will be tried; a file that
+   then cannot be saved is asked about by its name (ai_endwork_leave). */
+#define AI_WORK_CHANGES_LINE "Its changes are then saved for your review at the next start, as far as they can be."
+
+/* The most of a file's name that the quit box's line shows: its end tells the files apart. */
+#define AI_UNKEPT_NAME_MAX 60
+
+static int g_ai_leave_without = 0;   /* Esc in the box that kept the review: he leaves without it, and is not asked again */
+static int g_ai_leave_saved = 0;     /* the review was put on disk before the question: he has read what was not */
+
+/** ai_leave_save - Put the review he has not answered on disk, whole.  Esc in its box leaves without it. */
+static void ai_leave_save(void)
+{
+ if (!wpe_ai_changeset_unseen() || !WpeEditor)
+  return;
+ g_ai_leave_saved = 1;
+ g_ai_leave_without = wpe_ai_changeset_keep(e_window_top(WpeEditor), 1) == WPE_AI_KEEP_CUT;
+}
 
 /**
- * ai_endwork_count - How many files wait for his review.
- * Return: their number, or AI_REVIEW_UNCOUNTED when the look could not see them: a review that could not be
- * looked at is not a review with nothing in it.
+ * ai_endwork_prepare - He asked to leave: put the review he has not answered on disk before anything is asked.
+ *
+ * What the user gets: leaving with a review open costs no answer, however he leaves (Alt-X, the window's close
+ * button, a log-out), because nothing of it is lost.  Only a file whose old text could not be kept is asked
+ * about (ai_endwork_count).  While a task works nothing is looked at here: the quit asks about the task, he may
+ * yet stay, and a git started under its command would be refused in the command's own output.  The list is
+ * made when he has said that the task may end (ai_endwork_leave).
+ */
+static void ai_endwork_prepare(void)
+{
+ g_ai_leave_without = 0;
+ g_ai_leave_saved = 0;
+ if (!ai_work_endwork_count())
+  ai_leave_save();
+}
+
+static void ai_end_runs(void);
+
+/* The longest he waits for what the assistant's commands left running: the owner asks, and kills after its grace. */
+#define AI_LEAVE_PROGRAMS_MS (WPE_CHILD_END_GRACE_MS + WPE_CHILD_END_KILL_MS)
+
+/** ai_programs_gone - Has every program the assistant's commands left running ended? */
+static int ai_programs_gone(void)
+{
+ return wpe_child_rest_of_commands() == 0;
+}
+
+/**
+ * ai_endwork_leave - He said that the task may end: stop it, and save what it changed.
+ *
+ * What the user gets: a file whose old text cannot be saved is named before the editor is gone, and not after.
+ * He can still stay then, with the review; the task he let go of is over.  Esc or a second Alt-X in the box that
+ * saves leaves without it, and nothing more is asked.
+ */
+static void ai_endwork_leave(void)
+{
+ if (g_ai_leave_saved)
+  return;                              /* a task that ended under the question is saved here too */
+ ai_end_runs();
+ if (wpe_child_rest_of_commands() > 0) {       /* first its programs end, then the look: what they wrote last is in the review */
+  wpe_child_rest_end_all(SIGTERM);
+  (void)wpe_fd_wait_for(ai_programs_gone, AI_LEAVE_PROGRAMS_MS, "the assistant's programs to end");
+  wpe_ai_changeset_stale();
+ }
+ ai_leave_save();
+}
+
+/** ai_endwork_mark - Files that wait beside a task at work are not the files that cannot be saved, however many. */
+static unsigned long ai_endwork_mark(void)
+{
+ return g_ai_leave_saved;
+}
+
+/**
+ * ai_endwork_count - What the quit says about the review.
+ * Return: with nothing at work, the files whose old text would be lost with the editor: he is asked about these
+ * only.  Before the review is saved (a task was at work when he pressed the key, and is asked about anyway), 1
+ * when there are changes.  The task may end under the question: that changes nothing of what he was told.
  */
 static int ai_endwork_count(void)
 {
- if (wpe_ai_changeset_uncounted())
-  return AI_REVIEW_UNCOUNTED;
- return wpe_ai_changeset_files();
+ char first[WPE_PATH_SIZE];
+
+ if (g_ai_leave_without)
+  return 0;
+ if (!g_ai_leave_saved)
+  return ai_work_has_changes();
+ return wpe_ai_changeset_unkept(first, sizeof first);
 }
 
-/** ai_endwork_say - The quit box's line about a review he has not answered. */
+/** ai_endwork_say - The quit box's line about files whose old text the next start would not have. */
 static void ai_endwork_say(char *out, size_t n, int count)
 {
- if (count == AI_REVIEW_UNCOUNTED)
-  (void)wpe_fmt_shown(out, n, "What it changed so far is kept for the next start.");
+ char first[WPE_PATH_SIZE], name[WPE_FIT_SIZE(AI_UNKEPT_NAME_MAX)];
+
+ if (!g_ai_leave_saved) {
+  (void)wpe_fmt_shown(out, n, "%s", AI_WORK_CHANGES_LINE);
+  return;
+ }
+ (void)wpe_ai_changeset_unkept(first, sizeof first);
+ (void)wpe_fit_path(name, sizeof name, first, AI_UNKEPT_NAME_MAX, 0);
+ if (!name[0])
+  (void)wpe_fmt_shown(out, n, "Your review cannot be kept for the next start: r can put the files back only now.");
  else if (count == 1)
-  (void)wpe_fmt_shown(out, n, "1 file waits for your review: kept for the next start.");
+  (void)wpe_fmt_shown(out, n, "%s cannot be kept for the next start: r can put it back only now.", name);
  else
-  (void)wpe_fmt_shown(out, n, "%d files wait for your review: kept for the next start.", count);
+  (void)wpe_fmt_shown(out, n, "%s and %d more cannot be kept for the next start: r can put them back only now.",
+                      name, count - 1);
 }
 
 /** ai_end_runs - End the assistant's run and its hosted session, if there are any. */
@@ -30934,16 +31056,18 @@ static void ai_end_runs(void)
 /**
  * ai_endwork_keep - The editor ends: the review he has not answered stays on disk.
  *
- * After the question the assistant's run is ended first, so the list names
- * the files as it left them.  At an end nobody was asked about (a signal)
- * there is no time for a look: what was written when the review began to wait
- * is what the next start finds.
+ * It is on disk already (ai_endwork_prepare).  A run that still works is ended
+ * first and looked at once more, so the list names the files as it left them.
+ * At an end nobody was asked about (a signal) there is no time for a look: what
+ * was written when the review began to wait is what the next start finds.
  */
 static void ai_endwork_keep(void)
 {
  if (!wpe_endwork_asking() || !wpe_ai_changeset_unseen() || !WpeEditor)
   return;
  ai_end_runs();
+ if (g_ai_leave_without)
+  return;
  (void)wpe_ai_changeset_keep(e_window_top(WpeEditor), 1);
 }
 
@@ -30964,10 +31088,14 @@ void wpe_ai_endwork_register(void)
  };
  static const WpeEndworkKind review = {
   .id = "ai-review",
-  .fate = WPE_ENDWORK_KEPT,
+  .fate = WPE_ENDWORK_ENDED,           /* what is saved is not asked about: what is, ends with the editor, and Enter is Cancel */
   .count = ai_endwork_count,
   .say = ai_endwork_say,
-  .keep = ai_endwork_keep
+  .keep = ai_endwork_keep,
+  .ended_by = "wpe_ai_window_closing",
+  .mark = ai_endwork_mark,
+  .prepare = ai_endwork_prepare,
+  .leave = ai_endwork_leave
  };
 
  (void)wpe_endwork_register(&work);

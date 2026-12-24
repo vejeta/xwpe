@@ -475,6 +475,16 @@ static int endwork_end_now(void)
  return(WPE_ENDWORK_GO);
 }
 
+/** endwork_leave_all - He said that the editor may go: let each kind stop its work and save what it leaves. */
+static void endwork_leave_all(void)
+{
+ int i;
+
+ for (i = 0; i < endwork_registered; i++)
+  if (endwork_kinds[i].leave)
+   endwork_kinds[i].leave();
+}
+
 /* What one round of the question answers besides GO and STAY: work that the
    user was not asked about appeared, so the box is shown again. */
 #define ENDWORK_AGAIN 2
@@ -488,7 +498,9 @@ static int endwork_end_now(void)
  * ask a question of its own and the loop runs under it, so work can appear
  * while a file is written.  New or changed work, or a SAVED kind that is
  * still pending after a "save", asks again before anything cannot be undone;
- * only then are the CHOICE kinds settled.
+ * only then are the CHOICE kinds settled.  Between the two each kind may stop
+ * what he agreed to end and save what it leaves (@leave): something that could
+ * not be saved is work he was not asked about.
  */
 static int endwork_answered(WpeEndworkAnswer answer, int choice)
 {
@@ -501,6 +513,10 @@ static int endwork_answered(WpeEndworkAnswer answer, int choice)
  if (endwork_work_new(&endwork_asked_set, &endwork_now_set))
   return(ENDWORK_AGAIN);
  if (answer == WPE_ENDWORK_ANSWER_SAVE && endwork_saved_left(&endwork_now_set))
+  return(ENDWORK_AGAIN);
+ endwork_leave_all();
+ endwork_set_read(&endwork_now_set);
+ if (endwork_work_new(&endwork_asked_set, &endwork_now_set))
   return(ENDWORK_AGAIN);
  if (endwork_settle(&endwork_now_set, WPE_ENDWORK_CHOICE, answer, choice) != 0)
   return(WPE_ENDWORK_STAY);
@@ -539,6 +555,16 @@ static int endwork_round(int *choice)
  return(endwork_answered(answer, *choice));
 }
 
+/** endwork_prepare_all - Let each kind put on disk what survives the editor, before anything is asked. */
+static void endwork_prepare_all(void)
+{
+ int i;
+
+ for (i = 0; i < endwork_registered; i++)
+  if (endwork_kinds[i].prepare)
+   endwork_kinds[i].prepare();
+}
+
 /**
  * wpe_endwork_ask - Ask the one question and settle the answer.
  * Return: WPE_ENDWORK_GO when the editor may end, WPE_ENDWORK_STAY when it
@@ -561,6 +587,7 @@ int wpe_endwork_ask(void)
  if (endwork_asking)
   return(WPE_ENDWORK_STAY);
  endwork_asking = 1;
+ endwork_prepare_all();
  do
   result = endwork_round(&choice);
  while (result == ENDWORK_AGAIN);

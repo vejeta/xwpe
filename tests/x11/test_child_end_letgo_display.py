@@ -27,11 +27,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import program_gate  # noqa: E402
 
 TRACE_NAME = "ai.trace"
+UI_TRACE_NAME = "ui.trace"
 STEP_WAIT_S = 30.0
 EXIT_WAIT_S = 20.0
 GONE_S = 10.0
-COMMAND_TRACE = "agent tool=run_command"
-DONE_TRACE = "agent tool done status=0 timed_out=0"
+REPLY_DONE = "agent done"                  # the assistant's last word, after its command's step
 JOB_PID_FILE = "members.pid"
 CLIENT_MESSAGE = 33              # X.h: ClientMessage
 NO_EVENT_MASK = 0
@@ -48,6 +48,7 @@ AGENT_ENV = {
     "XWPE_AI_CONTAIN": "off",
     "XWPE_AI_MOCK_REPLY": "TOOL run_command ./standin@@TURN@@DONE the command ran",
     "XWPE_AI_TRACE": TRACE_NAME,
+    "XWPE_UI_TRACE": UI_TRACE_NAME,
 }
 
 
@@ -83,9 +84,7 @@ def _start_kept_job(xwpe):
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
-    # The checkpoint's git ends with the same line before: only what follows the command's own counts.
-    wait_for(lambda: DONE_TRACE in _text(os.path.join(folder, TRACE_NAME)).partition(COMMAND_TRACE)[2],
-             "the tool step to be done", STEP_WAIT_S)
+    wait_for(lambda: REPLY_DONE in _text(os.path.join(folder, TRACE_NAME)), "the run to be over", STEP_WAIT_S)
     words =_text(os.path.join(folder, JOB_PID_FILE)).split()
     assert words and words[0].isdigit(), "the stand-in wrote no job pid"
     job = int(words[0])
@@ -149,7 +148,8 @@ def _close_as_the_window_manager(display_name, window):
 @pytest.mark.parametrize("xwpe", [AGENT_ENV], indirect=True)
 def test_a_window_closed_by_the_window_manager_ends_a_kept_job(xserver, xwpe):
     """The window manager closes the editor's window with a job kept: the
-    editor ends and the job, which ignores SIGTERM, is gone.  The review of
+    editor names it, he lets it go, the editor ends and the job, which ignores
+    SIGTERM, is gone.  The review of
     what the run made is answered first: a close asked under an open box waits
     for it (tests/x11/test_close_request.py), and a review left for later
     with Esc is asked about at the end."""
@@ -159,6 +159,8 @@ def test_a_window_closed_by_the_window_manager_ends_a_kept_job(xserver, xwpe):
         owner_api.go_to_the_review(xwpe, lambda: _text(trace), STEP_WAIT_S)
         xwpe.key("a", delay=0.6)
         _close_as_the_window_manager(xserver.name, int(xwpe.win))
+        ui = os.path.join(os.path.dirname(xwpe.srcfile), UI_TRACE_NAME)
+        owner_api.leave_and_end_the_work(xwpe, lambda: _text(ui), STEP_WAIT_S)
         xwpe.proc.wait(timeout=EXIT_WAIT_S)
         wait_for(lambda: not owner_api.process_running(job),
                  "the kept job to end with the editor", GONE_S)

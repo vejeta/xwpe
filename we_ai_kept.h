@@ -42,6 +42,7 @@ typedef struct {
  char       *path;
  int         gone;                /* not in the text: the run took the file away */
  int         link;                /* not in the text: the run left a link under the name */
+ int         lost;                /* not in the text: r can put the old text back now, and could not at the next start */
  int         pending;             /* not in the text: git holds the old text and it is not copied yet */
 } WpeKeptFile;
 

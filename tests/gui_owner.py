@@ -895,16 +895,17 @@ def go_to_the_review(editor, said, timeout, state_fn=None):
     wait_for(lambda: REVIEW_SETTLED in said(), "the review, with its question asked", timeout, state_fn=state_fn)
 
 
-QUIT_ASKS_FOR_THE_REVIEW = "endwork ask kinds=ai-review"
+QUIT_ASKS = "endwork ask kinds="          # the UI trace: the quit asks about work that would be lost
+QUIT_ASKS_FOR_WORK = QUIT_ASKS + "ai-work"
 QUESTION_READS_KEYS = "a second of silence is over"
 
 
-def leave_with_the_review_kept(editor, ui_said, timeout, state_fn=None):
-    """He asked to leave with a review not answered: the quit says that it is kept for the next start.  Wait
-    until that question reads keys and go on with Enter.  @ui_said reads the editor's UI trace."""
-    wait_for(lambda: QUESTION_READS_KEYS in ui_said().rpartition(QUIT_ASKS_FOR_THE_REVIEW)[2]
-             and QUIT_ASKS_FOR_THE_REVIEW in ui_said(), "the quit's question to read keys", timeout, state_fn=state_fn)
-    editor.key_now("Return")
+def leave_and_end_the_work(editor, ui_said, timeout, state_fn=None):
+    """He asked to leave while something of the assistant runs, a task or a program it left: wait until the quit's
+    question reads keys and press its Quit; Enter would be Cancel.  @ui_said reads the editor's UI trace."""
+    wait_for(lambda: QUESTION_READS_KEYS in ui_said().rpartition(QUIT_ASKS_FOR_WORK)[2]
+             and QUIT_ASKS_FOR_WORK in ui_said(), "the quit's question to read keys", timeout, state_fn=state_fn)
+    editor.key_now("q")
 
 
 # The waiting box of a family (the editor's one wait, we_ai_wait.c) writes its

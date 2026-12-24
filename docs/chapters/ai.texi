@@ -1086,18 +1086,24 @@ to it.  A file that is gone comes back.
 @cindex AI, quitting while the assistant works
 A quit while the assistant is at work (a request, a command it runs, Build &
 fix, a hosted engine in its turn) asks first: @samp{The assistant is at work:
-quitting ends it.}  @key{Enter} is Cancel, and the work goes on.  While a
-command runs the changed files cannot be counted, and the question says
-@samp{What it changed so far is kept for the next start.} in the place of
-their number.  Closing the window the task was started from asks too:
-@samp{closing it ends the work}.  @key{Enter} keeps the window and the work;
-after @samp{End the work} the changes wait for your review.
+quitting ends it.}  @key{Enter} is Cancel, and the work goes on.  A program that
+one of its commands left running in the background is work too, also when the
+task is done.  When files were changed the question also says @samp{Its changes are then saved for
+your review at the next start, as far as they can be.}  When you leave, the work
+is stopped and its changes are saved.  If the old text of a file cannot be saved, you are asked once
+more and the file is named: @key{Enter} is Cancel, and you stay with the review.
+Closing the window the task was started from asks too: @samp{closing it ends
+the work}.  @key{Enter} keeps the window and the work; after @samp{End the
+work} the changes wait for your review.
 
 @cindex AI, review kept for the next start
-You can leave the editor with a review unanswered.  The question before the
-editor ends says @samp{2 files wait for your review: kept for the next start.},
-and the next start in the same folder or project says on the status row @samp{2
-files wait for your review: Alt-A O}.  When keeping it takes longer than a
+You can leave the editor with a review unanswered, and nothing is asked: the
+review is kept, and the next start in the same folder or project says on the
+status row @samp{2 files wait for your review: Alt-A O (left 3 hours ago)}.  Only
+when the old text of a file cannot be kept (the disk is full, or the folder for
+the copies cannot be written) does the editor ask before it ends, and it names the
+file: @samp{main.c cannot be kept for the next start: r can put it back only now.}
+When keeping it takes longer than a
 second (you leave in the middle of a run), a box says so, and @key{Esc} or a
 second @kbd{Alt-X} leaves without it.  @kbd{Alt-A O} opens the review with the same
 keys, except @kbd{c}: @kbd{r} puts the old texts back from the editor's own

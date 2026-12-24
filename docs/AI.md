@@ -1278,8 +1278,10 @@ revert that failed is not an answer. The editor deletes only what you have
 answered: a run whose review you never answered keeps its folder, and no
 clock removes it. A quit while the assistant is at work (a request, a command,
 Build & fix, a hosted engine in its turn) asks first, and Enter is Cancel: the
-work goes on. Leaving the editor with such a review says so, and the next
-start in the same folder or project names it on the status row: `Alt-A O` opens
+work goes on. With nothing at work, leaving the editor with such a review asks
+nothing, unless the old text of a file could not be kept: then it names the file.
+The next start in the same folder or project says it on the status row, and from
+when: `Alt-A O` opens
 it, `r` puts the old texts back from these copies (with or without git), and a
 file you changed since is listed as `changed since` and left alone. The next start says once in the assistant's pane how many
 such runs there are, how old the oldest is and how much space they take; type

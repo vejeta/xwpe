@@ -33,9 +33,7 @@ EXIT_WAIT_S = 20.0
 GONE_S = 10.0
 KEPT_WATCH_S = 4.0            # longer than the grace and the kill grace together
 QUIT_BOUND_S = 8.0            # the editor's bound for the children it ends, and a margin
-COMMAND_TRACE = "agent tool=run_command"
-DONE_TRACE = "agent tool done status=0 timed_out=0"
-QUIT_ASKS_FOR_THE_WORK = "endwork ask kinds=ai-work"
+REPLY_DONE = "agent done"                  # the assistant's last word, after its command's step
 JOB_PID_FILE = "members.pid"
 RUN_PID_FILE = "job.pid"
 
@@ -126,22 +124,17 @@ def _run_kept_command(xwpe, folder, template, **extra):
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
-    # The checkpoint's git ends with the same line before: only what follows the command's own counts.
-    wait_for(lambda: DONE_TRACE in _text(os.path.join(folder, TRACE_NAME)).partition(COMMAND_TRACE)[2],
-             "the tool step to be done", STEP_WAIT_S)
-    job =_job_pid(os.path.join(folder, JOB_PID_FILE))
-    assert job > 0, "the stand-in wrote no job pid"
-    return job
+    # The checkpoint's git, before the command starts and after it is named, ends with the same line.
+    wait_for(lambda: _job_pid(os.path.join(folder, JOB_PID_FILE)) > 0, "the stand-in's job pid", STEP_WAIT_S)
+    wait_for(lambda: REPLY_DONE in _text(os.path.join(folder, TRACE_NAME)), "the run to be over", STEP_WAIT_S)
+    return _job_pid(os.path.join(folder, JOB_PID_FILE))
 
 
 def _quit(xwpe):
-    """Quit as a user does: Alt-X, and Quit on the question that says the assistant is still at work.  Enter
-    would be Cancel there: the jobs its command left run on."""
+    """Quit as a user does: Alt-X, and Quit on the question that names the programs still running."""
     ui = os.path.join(_folder(xwpe), UI_TRACE_NAME)
     xwpe.key("alt+x", delay=0.0)
-    wait_for(lambda: owner_api.QUESTION_READS_KEYS in _text(ui).partition(QUIT_ASKS_FOR_THE_WORK)[2],
-             "the quit's question about the work to read keys", STEP_WAIT_S)
-    xwpe.key_now("q")
+    owner_api.leave_and_end_the_work(xwpe, lambda: _text(ui), STEP_WAIT_S)
 
 
 def _end_job(pid):

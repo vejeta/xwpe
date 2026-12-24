@@ -623,6 +623,8 @@ static int           ck_look_files = WS_LOOK_NONE;   /* how many files the last 
 static int           ck_look_unknown;  /* how many places the last look could not see */
 static int           ck_places_said;   /* how many places it could not open the review he read last named */
 static int           ck_kept_current;  /* ck_kept was made since the run last wrote: it says how the run left the files */
+static int           ck_kept_unwritten;   /* the last try to put ck_kept on disk failed */
+static int           ws_look_was_cut;     /* the last look was stopped before its end (Esc, the editor's end) */
 static char   ck_ref[160];
 static char   ck_priv_objects[WPE_PATH_SIZE];   /* the checkpoint commit's own object folder (scratch), "" when none */
 static char   ck_alt_objects[WPE_PATH_SIZE];    /* the repository's object folder: its alternate */
@@ -6875,7 +6877,8 @@ static void ws_kept_store_copy(FENSTER *f, WpeKeptFile *k, const char *text, siz
  WpeCkText digest;
 
  WPE_FMT_SHOWN(leaf, "%d", ck_n);
- if (ws_image_store_ready(f) != 0 || ws_write_state_bytes(ck_leaf, leaf, text, len, &wo) != 0) return;
+ k->lost = ws_image_store_ready(f) != 0 || ws_write_state_bytes(ck_leaf, leaf, text, len, &wo) != 0;
+ if (k->lost) return;
  ws_text_of_bytes(&digest, text, len);
  WPE_FMT_SHOWN(k->copy, "%s", digest.hex);
  k->image = ck_n++;
@@ -6962,6 +6965,7 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
 {
  WsIdent now;
  size_t size;
+ int image;
 
  memset(k, 0, sizeof *k);
  k->path = c->path;
@@ -6971,6 +6975,8 @@ static void ws_kept_entry(const ws_change *c, WpeKeptFile *k)
  ws_ident_take(c->path, &now, &size);
  if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(k->after, "%s", now.sha);
  k->link = now.what == WS_ID_LINK;
+ if (k->link && c->kind != WPE_CK_CREATED)          /* the list cannot say yet what a link stands for */
+  k->lost = c->kind == WPE_CK_STAYED || wpe_ckrec_may_restore(ck_rec, c->path, &image);
  if (c->kind == WPE_CK_CREATED && now.what == WS_ID_FILE) k->what = WPE_KEPT_MADE;
  if (c->kind != WPE_CK_STAYED && c->kind != WPE_CK_REMOVED) return;
  if (now.what != WS_ID_FILE && now.what != WS_ID_GONE) return;
@@ -7016,6 +7022,7 @@ static void ws_kept_write(FENSTER *f, int keep)
  WpeWriteOutcome wo;
  char *text;
 
+ ck_kept_unwritten = 1;
  if (ws_image_store_ready(f) != 0) return;
  ws_kept_fetch(f, &ck_kept, keep);
  text = wpe_kept_text(&ck_kept);
@@ -7023,6 +7030,7 @@ static void ws_kept_write(FENSTER *f, int keep)
  if (ws_write_state_file(ck_leaf, WPE_KEPT_LEAF, text, &wo) != 0)
   ws_write_failed(f, "keep the review in", ck_snapdir, errno);
  else {
+  ck_kept_unwritten = 0;
   ws_ck_index_write();
   wpe_ai_trace("changeset kept files=%d pending=%d", ck_kept.n, ws_kept_pending());
  }
@@ -7034,6 +7042,7 @@ static void ws_kept_forget(void)
 {
  if (ck_kept.n > 0) wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WPE_KEPT_LEAF);
  wpe_kept_free(&ck_kept);
+ ck_kept_unwritten = 0;
 }
 
 /**
@@ -13930,9 +13939,10 @@ static int ws_kept_complete(FENSTER *f, int keep)
 {
  WpeAiWaitScope scope;
 
- if (ws_kept_pending() > 0) {
+ if (ws_kept_pending() > 0 || (ck_kept_unwritten && ck_kept.n > 0)) {
   ws_look_enter(&scope, keep);
   ws_kept_write(f, keep);
+  ws_look_was_cut = ws_look_cut(&scope);
   wpe_ai_wait_scope_leave(&scope);
  }
  return ck_kept.n > 0 || ck_look_unknown > 0;
@@ -14003,6 +14013,7 @@ static int ws_look(FENSTER *f, int keep)
  int n = 0, unseen;
 
  ws_looked_empty = 0;
+ ws_look_was_cut = 0;
  if (!ck_mode)
   return 0;
  if (keep != WS_LOOK_ONLY && ck_kept_current)
@@ -14015,8 +14026,10 @@ static int ws_look(FENSTER *f, int keep)
  if (keep != WS_LOOK_ONLY && ck_mode != WS_CK_KEPT && !ws_look_cut(&scope) &&        /* a kept review is on disk already */
      !(ws_round_git_silent() && ck_kept.n > 0)) {        /* what git did say before is more than its silence */
   ws_kept_take(f, c, n, keep);
-  if (ws_round_git_silent()) ck_kept_current = 0;        /* another look may see more */
+  if (ws_round_git_silent() || wpe_child_rest_of_commands() > 0)
+   ck_kept_current = 0;                                  /* another look may see more: a program of the run still writes */
  }
+ ws_look_was_cut = ws_look_cut(&scope);
  wpe_ai_wait_scope_leave(&scope);
  ck_look_files = ws_count_files(c, n);
  ck_look_unknown = unseen;
@@ -14062,7 +14075,8 @@ int wpe_ai_changeset_keep(FENSTER *f, int whole)
 {
  int rows = ws_look(f, whole ? WS_LOOK_KEEP_ALL : WS_LOOK_KEEP_SOON);
 
- if (!whole) ws_kept_rest_due();
+ if (whole) return ws_look_was_cut ? WPE_AI_KEEP_CUT : rows;
+ ws_kept_rest_due();
  return rows;
 }
 
@@ -14092,6 +14106,24 @@ int wpe_ai_changeset_uncounted(void)
  if (!wpe_ai_changeset_unseen()) return 0;
  if (ws_count_must_wait()) return 1;
  return wpe_ai_changeset_files() == 0 && ck_look_unknown > 0;
+}
+
+/** wpe_ai_changeset_unkept - See we_ai.h. */
+int wpe_ai_changeset_unkept(char *first, size_t sz)
+{
+ int i, n = 0;
+
+ (void)wpe_fmt_shown(first, sz, "%s", "");
+ if (!wpe_ai_changeset_unseen() || ck_mode == WS_CK_KEPT) return 0;
+ if (ck_kept.n == 0)                     /* no list at all: no memory for it, or git said nothing since the run */
+  return ck_look_files > 0 ? ck_look_files : ws_round_git_silent();
+ for (i = 0; i < ck_kept.n; i++) {
+  const WpeKeptFile *k = &ck_kept.file[i];
+
+  if (!k->lost && !k->pending && !(ck_kept_unwritten && k->what != WPE_KEPT_ALONE)) continue;
+  if (n++ == 0) (void)wpe_fmt_shown(first, sz, "%s", ws_path_under_root(k->path, ck_dir));
+ }
+ return n;
 }
 
 /** ws_kept_list_read - Read the kept list of a folder.  Return: 0, or -1 when there is none that is whole. */
@@ -14146,10 +14178,11 @@ static int ws_kept_next_image(void)
 }
 
 /** wpe_ai_changeset_load_kept - See we_ai.h. */
-int wpe_ai_changeset_load_kept(FENSTER *f)
+int wpe_ai_changeset_load_kept(FENSTER *f, long *age_s)
 {
  WpeCkfRun *run;
 
+ *age_s = 0;
  if (!f || ck_mode != WS_CK_NONE || wpe_ckf_runs(NULL, 0) <= 0) return 0;
  run = calloc(1, sizeof *run);
  if (!run) return 0;
@@ -14161,6 +14194,7 @@ int wpe_ai_changeset_load_kept(FENSTER *f)
  }
  WPE_FMT_SHOWN(ck_leaf, "%s", run->leaf);
  WPE_FMT_SHOWN(ck_snapdir, "%s", run->path);
+ *age_s = (long)(time(NULL) - run->made);
  free(run);
  ck_mode = WS_CK_KEPT;
  ck_serial++;

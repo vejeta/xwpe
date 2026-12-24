@@ -363,6 +363,7 @@ void wpe_child_end_detached(WpeChild *c, int polite_sig);
 void wpe_child_rest_end(int id, int polite_sig);
 void wpe_child_rest_end_all(int polite_sig);
 int  wpe_child_rest_gone(int id);
+int  wpe_child_rest_of_commands(void);
 void wpe_child_rest_look(void);
 int  wpe_child_group_gone(int pgid);
 int  wpe_child_report_owed(int pid, WpeChildEndedFn ended, void *data);

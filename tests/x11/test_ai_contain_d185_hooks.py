@@ -179,8 +179,7 @@ def test_h_a_window_covered_during_the_hooks_is_drawn_again(xwpe, request, tmp_p
     wait_for(lambda: "changeset hooks stopped" in _trace(folder), "the hooks stopped", 30)
 
 
-LEAVE_END_S = 30      # the most the editor takes to stop the hooks and ask
-AFTER_HIS_ANSWER_S = 5     # the review is on disk already: nothing is looked at again
+LEAVE_END_S = 30      # the most the editor takes to stop the hooks, keep the review and end
 # The fifo a row holds the hooks' box's quiet second on (XWPE_UI_HOLD): the keys typed meanwhile stay queued
 # and the box takes them as kept when the row lets it open.
 class QuietHold:
@@ -208,12 +207,11 @@ QUIET = QuietHold()
 
 
 def _hooks_are_stopped_and_the_editor_ended(xwpe, folder, head):
-    """The box took the wish to leave and stopped the hooks; the quit's one question says that the review he has
-    not answered is kept, and after it the editor ends at once.  Nothing was committed."""
+    """The box took the wish to leave and stopped the hooks; the review he has not answered is kept, so the
+    editor ends and asks him nothing.  Nothing was committed."""
     wait_for(lambda: "leave wished in the changeset hooks box" in _trace(folder), "the box to hear the wish to leave", LEAVE_END_S)
-    ui = pathlib.Path(UI_TRACE)
-    gui_owner.leave_with_the_review_kept(xwpe, lambda: ui.read_text(errors="replace") if ui.exists() else "", LEAVE_END_S)
-    wait_for(lambda: xwpe.proc.poll() is not None, "the editor to end at once after his answer", AFTER_HIS_ANSWER_S)
+    wait_for(lambda: xwpe.proc.poll() is not None, "the editor to end with no answer from him", LEAVE_END_S)
+    assert gui_owner.QUIT_ASKS not in gui_owner.trace_text(pathlib.Path(UI_TRACE)), "he was asked about work that is safe"
     assert _git(folder, "rev-parse", "HEAD").strip() == head
 
 

@@ -8,6 +8,7 @@ import os
 
 import pytest
 
+import git_questions
 import gui_owner
 from build_config import requires
 from git_standin import GitStandin
@@ -112,9 +113,9 @@ def test_a_quit_asks_before_it_cuts_a_task_off(tmp_path, kind, git):
 # @scenario SC-ai-quit-at-work-02
 @pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
 def test_a_task_that_ends_under_the_question_is_not_lost_in_it(tmp_path, git):
-    """The command ends while the box is up, and the assistant's last reply waits for the box to close.  The
-    files can be counted now, so he is asked again with their number, and the next start has the review.  The
-    command's own result says nothing of the quit's look at the files."""
+    """The command ends while the box is up, and the assistant's last reply waits for the box to close.  He has
+    said that he leaves: its changes are saved, he is asked nothing more, and the next start has the review.
+    The command's own result says nothing of the quit's look at the files."""
     ws, begin = _at_work(tmp_path, "command after a write", git)
     with ws.start() as s:
         begin(s)
@@ -123,10 +124,8 @@ def test_a_task_that_ends_under_the_question_is_not_lost_in_it(tmp_path, git):
         assert wait_until(s, lambda: "agent reply held" in ws.trace(), 60, what="the last reply"), ws.trace()[-800:]
         assert "not started" not in ws.trace(), "the quit wrote into the command's result"
         s.key(QUIT, delay=0.0)
-        assert wait_until(s, lambda: "files wait for your review" in shown(s), OWED_S, what="the new question"), shown(s)
-        ws.quit_question()
-        s.key(QUIT, delay=0.0)
-        assert s.ended_within(END_S) == 0
+        assert s.ended_within(END_S) == 0, shown(s)
+    assert _asked(ws) == 1, "he was asked again about work that is saved"
     with ws.start() as s:
         assert wait_screen(s, AT_THE_START, 20), shown(s)
 
@@ -237,14 +236,112 @@ def test_closing_the_window_of_a_task_asks_before_it_ends_it(tmp_path, kind):
             ws.owed()
 
 
+# @scenario SC-ai-quit-at-work-11
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_a_run_that_only_waits_for_its_review_is_not_at_work(tmp_path, git):
+    """The assistant said its last word and its review waits while he is in his file: he leaves without a question."""
+    ws = Ws(tmp_path, git=git, builtin=WRITES + "DONE ok")
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        in_his_file(s)
+        s.key(ALT_X, delay=0.0)
+        assert s.ended_within(END_S) == 0, shown(s)
+    assert _asked(ws) == 0, "he was asked about work that is safe"
+    with ws.start() as s:
+        assert wait_screen(s, "1 file waits for your review", 20), shown(s)
+
+
+# It writes once the row says so: after the review of the run was looked at and kept.
+# Then it holds at a pipe that nobody writes to.
+JOB = "(read x < go; echo late > job.txt; read x < hold) > /dev/null 2>&1 &"
+
+
+# @scenario SC-ai-quit-at-work-12
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_a_program_the_run_left_running_is_at_work_until_he_lets_it_go(tmp_path, git):
+    """With no sandbox a program that a command put in the background lives until the editor ends.  The run is done
+    and only its review waits: the quit asks all the same, once, and what the program wrote until it was ended is in
+    the review of the next start, where r takes it away."""
+    ws = Ws(tmp_path, git=git, builtin=WRITES + "TOOL run_command " + JOB + "@@TURN@@DONE ok",
+            XWPE_AI_CONTAIN_FORCE="none")
+    os.mkfifo(ws.dir / "go")
+    os.mkfifo(ws.dir / "hold")
+    late = ws.dir / "job.txt"
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        assert wait_trace(s, ws.ui, "with-editor -> kept", 30), "the program did not outlive its command"
+        assert wait_trace(s, ws.ai, "changeset kept files=", 60)
+        in_his_file(s)
+        (ws.dir / "go").write_text("x\n")
+        assert wait_until(s, lambda: late.exists() and late.read_text() == "late\n", 30, what="what the program wrote")
+        assert "A program the assistant started still runs" in _quit_question(ws, s), shown(s)
+        s.key(QUIT, delay=0.0)
+        assert s.ended_within(60) == 0, shown(s)
+    assert _asked(ws) == 1, "he was asked twice for one thing"
+    with ws.start() as s:
+        ws.open_it()
+        assert "job.txt" in shown(s), "what the program wrote last is in no review:\n" + shown(s)
+        ws.answer("r")
+        assert wait_until(s, lambda: not late.exists(), 20, what="r to take it away"), ws.trace()[-800:]
+
+
+# @scenario SC-ai-quit-at-work-10
+@pytest.mark.parametrize("then", ["he-stays", "he-leaves", "a-second-alt-x"])
+@pytest.mark.parametrize("why", ["no-copy", "no-folder"])
+def test_a_change_that_cannot_be_saved_is_named_before_the_editor_is_gone(tmp_path, why, then):
+    """He lets the task go, and then an old text cannot be copied: git gives none, or the folder takes no file.
+    He is asked once more with the file's name, and Enter is Cancel: the editor stays, with the review and r."""
+    more = git_questions.unanswered("kept-texts") if why == "no-copy" else {}
+    ws = Ws(tmp_path, builtin=WRITES + "TOOL run_command " + HOLDS + "@@TURN@@DONE ok", **more)
+    os.mkfifo(ws.dir / "go")
+    folder = tmp_path / "state" / "xwpe" / "checkpoints"
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, (ws.dir / "began").exists, 60, what="the command to run"), shown(s)
+        shut = [folder, *folder.iterdir()] if why == "no-folder" else []      # the run's own folder is in it
+        for place in shut:
+            place.chmod(0o500)
+        try:
+            box = " ".join(_quit_question(ws, s).split())
+            assert AT_WORK in box and "are kept" not in box and "is kept" not in box, shown(s)
+            before = _asked(ws)
+            s.key(QUIT, delay=0.0)
+            assert wait_until(s, lambda: _asked(ws) > before, OWED_S, what="the question about the file"), \
+                "the editor ended and did not say what is lost"
+            asked = " ".join(ws.quit_question().split())
+            assert "cannot be kept for the next start" in asked and AT_WORK not in asked, asked
+            if why == "no-copy":
+                assert "old.txt cannot" in asked, asked
+            if then == "he-stays":
+                s.key("\r", delay=1.0)
+                assert s.proc.poll() is None and "cannot be kept" not in shown(s), shown(s)
+                assert wait_until(s, lambda: "Alt-A O" in shown(s).splitlines()[-1], 30, what="the review's key"), shown(s)
+                ws.open_it()
+                assert "old.txt" in shown(s), shown(s)
+                return
+            s.key(QUIT if then == "he-leaves" else ALT_X, delay=0.5)
+            if then == "a-second-alt-x":      # it answers no question it did not see
+                assert s.proc.poll() is None and "cannot be kept" in shown(s), shown(s)
+                s.key(QUIT, delay=0.0)
+            assert s.ended_within(END_S) == 0, shown(s)
+            assert _asked(ws) == before + 1, "he was asked a third time"
+        finally:
+            for place in shut:
+                place.chmod(0o700)
+
+
 # @scenario SC-ai-quit-at-work-04
 @requires("enable-ai-agent-host")
 def test_a_hosted_session_between_two_turns_is_not_at_work(tmp_path):
-    """The engine waits for his next words: nothing is cut off, so the quit says only what waits for him."""
+    """The engine waits for his next words: nothing is cut off and its review is kept, so the quit asks nothing."""
     ws = Ws(tmp_path, "ends-turns")
     with ws.start() as s:
         ws.ask()
         assert wait_trace(s, ws.ai, "host result", 60), ws.trace()[-1500:]
-        assert AT_WORK not in _quit_question(ws, s), shown(s)
-        s.key(QUIT, delay=0.0)
-        assert s.ended_within(END_S) == 0
+        s.key(ALT_X, delay=0.0)
+        assert s.ended_within(END_S) == 0, shown(s)
+    assert _asked(ws) == 0, "he was asked about work that is safe"
+    with ws.start() as s:
+        assert wait_screen(s, AT_THE_START, 20), shown(s)

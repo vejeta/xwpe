@@ -5274,6 +5274,26 @@ void wpe_child_rest_end_all(int polite_sig)
 }
 
 /**
+ * wpe_child_rest_of_commands - How many programs did the assistant's ended commands leave running?
+ *
+ * What the user gets: a command that put something in the background is over,
+ * and what it left still writes in his folder until the editor ends.  Whoever
+ * says that the assistant is done, or lists what it changed, asks here first.
+ * Return: the number of groups that still live; what the user's own programs left is not counted.
+ */
+int wpe_child_rest_of_commands(void)
+{
+ int i, n = 0;
+
+ wpe_child_rest_look_all();
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+  if (wpe_child_rests[i].policy == WPE_CHILD_REST_WITH_EDITOR &&
+      (wpe_child_rest_ends_with_editor(&wpe_child_rests[i]) || wpe_child_rest_is_ending(&wpe_child_rests[i])))
+   n++;
+ return(n);
+}
+
+/**
  * wpe_child_rest_look - Close the record of every group that has emptied.
  *
  * Done by the editor's own end before it ends what is left: a group whose

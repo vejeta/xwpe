@@ -87,7 +87,7 @@ UNARMED = "question opens unarmed"
 UNASKED = gui_owner.QUESTION_UNASKED         # a review in the place of what he asked for
 QUIET = "a second of silence is over"          # the UI trace: from here a plain key answers the question
 OWED_S = 90                                  # a look at the changes is a dozen git commands
-QUIT_KIND = "ai-review"
+QUIT_ASKS = gui_owner.QUIT_ASKS
 AT_THE_START = "wait for your review"
 SINCE = "changed since"
 
@@ -300,13 +300,11 @@ def _leave_with_the_review_waiting(ws, how, before=None):
                 ws.open_it()
             s.kill_editor(signal.SIGKILL if how == "killed" else signal.SIGTERM)
             assert s.ended_within(20) is not None
-            return ""
+            return
         in_his_file(s)
         s.key(ALT_X, delay=0.0)
-        asked = ws.quit_question()
-        s.key("\r", delay=0.5)
-        assert s.ended_within(60) == 0, shown(s)
-        return asked
+        assert s.ended_within(60) == 0, "the editor did not leave:\n" + shown(s)
+        assert QUIT_ASKS not in gui_owner.trace_text(ws.ui), "he was asked about work that is safe"
 
 
 # @scenario SC-ai-review-kept-12
@@ -355,6 +353,45 @@ def test_he_can_leave_without_waiting_for_the_look(tmp_path, stop):
         assert s.ended_within(20) == 0, shown(s)
         held.release()
     assert "changeset kept" not in ws.trace(), "half a list was kept"
+    assert gui_owner.trace_text(ws.ui).count(QUIT_ASKS) == 1, "he said it already, and was asked again"
+
+
+# @scenario SC-ai-review-kept-17
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("why", ["no-copy", "no-list"])
+def test_the_quit_asks_only_about_what_would_be_lost_and_names_it(tmp_path, why):
+    """An old text that git does not hand over, or a folder that takes no more files: r can put the file back
+    now and could not at the next start.  The quit names the file; Esc and Enter stay, Quit leaves."""
+    more = git_questions.unanswered("kept-texts") if why == "no-copy" else {}
+    ws = Ws(tmp_path, "ends-turns", **more)     # nothing is at work: the quit has only the review to speak of
+    with ws.start() as s:
+        ws.ask()
+        assert wait_trace(s, ws.ai, "host result", 60), ws.trace()[-800:]
+        in_his_file(s)
+        folder = tmp_path / "state"
+        while (folder / "xwpe").is_dir() or (folder / "checkpoints").is_dir():
+            folder = next(p for p in (folder / "xwpe", folder / "checkpoints") if p.is_dir())
+        if why == "no-list":
+            folder.chmod(0o500)               # the folder for the copies cannot be made in it
+        try:
+            s.key(ALT_X, delay=0.0)
+            asked = " ".join(ws.quit_question().split())
+            assert "cannot be kept for the next start" in asked, asked
+            assert ("old.txt cannot" in asked) if why == "no-copy" else ("and 1 more cannot" in asked), asked
+            s.key(ESC, delay=0.8)
+            assert s.alive() and "cannot be kept" not in shown(s), shown(s)
+            s.key(ALT_X, delay=0.0)
+            assert wait_until(s, lambda: gui_owner.trace_text(ws.ui).count(QUIT_ASKS) >= 2, 30, what="the question again")
+            ws.quit_question()
+            s.key("\r", delay=0.8)            # Cancel: a hand that did not read loses nothing
+            assert s.alive() and "cannot be kept" not in shown(s), shown(s)
+            s.key(ALT_X, delay=0.0)
+            assert wait_until(s, lambda: gui_owner.trace_text(ws.ui).count(QUIT_ASKS) >= 3, 30, what="the question again")
+            ws.quit_question()
+            s.key("q", delay=0.5)
+            assert s.ended_within(30) == 0, shown(s)
+        finally:
+            folder.chmod(0o700)
 
 
 # @scenario SC-ai-review-kept-06
@@ -362,15 +399,13 @@ def test_he_can_leave_without_waiting_for_the_look(tmp_path, stop):
 @pytest.mark.parametrize("how", ["left", "live", "killed", "ended"])
 @pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
 def test_a_review_that_waits_is_there_at_the_next_start(tmp_path, git, how):
-    """Leaving says that files wait for his review; the next start in this
-    workspace names it, Alt-A O opens it, and r puts his files back."""
+    """Leaving asks nothing, for nothing is lost; the next start in this workspace says that files wait for his
+    review and from when, Alt-A O opens it, and r puts his files back."""
     ws = Ws(tmp_path, "ends-turns" if how == "live" else "exits", git=git)
-    asked = _leave_with_the_review_waiting(ws, how)
-    if how in ("left", "live"):
-        assert QUIT_KIND in gui_owner.trace_text(ws.ui), gui_owner.trace_text(ws.ui)[-600:]
-        assert "review" in asked and "next start" in asked, asked
+    _leave_with_the_review_waiting(ws, how)
     with ws.start() as s:
         assert wait_screen(s, AT_THE_START, 20), shown(s)
+        assert re.search(r"2 files wait for your review: \S+ \S+ \(left less than an hour ago\)", shown(s)), shown(s)
         ws.open_it()
         assert "old.txt" in shown(s) and "made1.txt" in shown(s), shown(s)
         ws.answer("r")

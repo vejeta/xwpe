@@ -808,18 +808,23 @@ int  wpe_ai_changeset_seen(void);      /* its review was shown and answered (0 t
 unsigned long wpe_ai_checkpoint_serial(void);
 /* Look at what the run changed and keep the review on disk, for the next start.  Returns as
  * wpe_ai_changeset_has_rows.  @whole: copy every old text, as the editor ends; 0 copies the
- * first ones now and the rest at the next turns of the key loop. */
+ * first ones now and the rest at the next turns of the key loop.  With @whole, WPE_AI_KEEP_CUT when
+ * he stopped it: he leaves without it. */
+#define WPE_AI_KEEP_CUT (-1)
 int  wpe_ai_changeset_keep(struct FNST *f, int whole);
 /* How many files the unseen review names, from the last look when the run did not write since. */
 int  wpe_ai_changeset_files(void);
 /* 1 when nobody could count them: a command of the run holds the workspace, so git is not asked now, or
  * the look found no file and could not see everything either. */
 int  wpe_ai_changeset_uncounted(void);
-/* The run may have written: the next question how many files looks again. */
+/* After a keep: the files r can put back now and could not at the next start (no room for a copy, no
+ * folder for them, a link in the file's place).  Only reads.  @first: receives the name of the first. */
+int  wpe_ai_changeset_unkept(char *first, size_t sz);
+/* The run may have written: the next keep, or question how many files, looks again. */
 void wpe_ai_changeset_stale(void);
 /* At a start: take over the review an earlier editor left unanswered in this window's workspace.
- * Returns how many files it names, 0 when there is none. */
-int  wpe_ai_changeset_load_kept(struct FNST *f);
+ * @age_s: receives how many seconds ago it was left.  Returns how many files it names, 0 when there is none. */
+int  wpe_ai_changeset_load_kept(struct FNST *f, long *age_s);
 int  wpe_ai_chat_pane_in_front(const struct FNST *top);
 void wpe_ai_chat_pane_close(struct FNST *top);
 /* True while an Edit or a Complete started from `f` is waiting for its reply.

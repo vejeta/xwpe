@@ -61,7 +61,13 @@ typedef enum {
    that ends it.  @mark is optional and only reads: a number that changes when
    the work itself changes at the same count (another file is unsaved, not the
    one the user saw), so the owner asks again about work and never about the
-   words that show it, which a resize cuts differently.
+   words that show it, which a resize cuts differently.  @prepare is optional
+   and is run once, before the question is thought of: it puts on disk what the
+   next start finds again, so @count can say only what would be lost, and a
+   user who loses nothing is asked nothing.  @leave is optional and is run once
+   he has answered that the editor may go: it stops the work he agreed to end
+   and puts on disk what it leaves behind.  The set is read again after it, so
+   he is asked once more only about what turned out to be lost.
    A kind is written with named fields, one kind per initializer: the static
    check (tests/check-session-end.sh, clause C10) reads the names. */
 typedef struct {
@@ -73,6 +79,8 @@ typedef struct {
  void (*keep)(void);
  const char *ended_by;
  unsigned long (*mark)(void);
+ void (*prepare)(void);
+ void (*leave)(void);
 } WpeEndworkKind;
 
 /* The id of the one kind whose single item keeps the box the editor has
