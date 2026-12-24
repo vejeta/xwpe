@@ -153,6 +153,14 @@ def test_alt_q_then_a_resize_opens_no_menu(xwpe):
 LONG_CONFIG_BYTES = 3500          # a configuration folder far over the window
 QUESTION_BOX_NAME = "a dialog"
 LONG_ENV = dict(TRACED, XWPE_TEST_LONG_CONFIG=LONG_CONFIG_BYTES)
+PAGE_DOWN_KEY = "Next"
+PAGES_OF_THE_PATH = 40            # more pages than the path has in the small window; PgDn stays at the end
+
+
+def _options_saved(xwpe):
+    """True once an options file is under the session's configuration folder."""
+    config = os.path.join(os.path.dirname(xwpe.srcfile), "cfg")
+    return any("xwperc" in files for _root, _dirs, files in os.walk(config))
 
 
 # @scenario SC-box-08
@@ -160,8 +168,9 @@ LONG_ENV = dict(TRACED, XWPE_TEST_LONG_CONFIG=LONG_CONFIG_BYTES)
 def test_a_question_longer_than_the_screen_still_shows_its_buttons(xwpe):
     """Save Options in a 3500 byte configuration folder asks "Save the options
     to <the path>?": the path is more lines than the window holds.  The box is
-    cut to the grid, so Yes, No and Cancel stay in the window and Y answers;
-    the buttons used to fall below the window and only Esc was left."""
+    cut to the grid, so Yes, No and Cancel stay in the window, and Y answers
+    once PgDn has brought the rest of the words; the buttons used to fall
+    below the window and only Esc was left."""
     _let_the_window_be_sized(xwpe)
     try:
         _size(xwpe, SMALL_W, SMALL_H)
@@ -172,9 +181,11 @@ def test_a_question_longer_than_the_screen_still_shows_its_buttons(xwpe):
         assert _inside_the_grid(placed[-1]), \
             "the question lies outside its grid: %r" % (placed[-1],)
         xwpe.key("y", delay=1.5)
+        unread = _options_saved(xwpe)
+        for _ in range(PAGES_OF_THE_PATH):
+            xwpe.key(PAGE_DOWN_KEY, delay=0.3)
+        xwpe.key("y", delay=1.5)
     finally:
         _size(xwpe, START_W, START_H)
-    config = os.path.join(os.path.dirname(xwpe.srcfile), "cfg")
-    saved = [root for root, _dirs, files in os.walk(config)
-             if "xwperc" in files]
-    assert saved, "Y did not save the options under the long folder"
+    assert not unread, "Y saved the options before the whole question was in view"
+    assert _options_saved(xwpe), "Y did not save the options under the long folder"
