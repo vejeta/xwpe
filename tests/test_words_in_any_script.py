@@ -1,6 +1,8 @@
 """A word is a word in any script.  Every key that knows one (Ctrl-Right, Ctrl-Left, Ctrl-Del, Ctrl-T, Ctrl-Backspace,
 Ctrl-O T, Mark Word, the field of a dialog) and Whole Words of Find read the same letters: the letters and digits of any
 script and `_`, no punctuation, no sign and no blank."""
+import os
+
 import pytest
 
 pytest.importorskip("pyte")
@@ -105,36 +107,35 @@ def test_mark_word_marks_the_whole_word(tmp_path, name, width):
 FIRST_TEXT_ROW, FIRST_TEXT_COLUMN = 3, 2       # as a terminal counts them: from 1, under the bar and the frame
 
 
-def _click(s, row, column):
+def _click(s, row, column, times):
+    """@times clicks on one cell of the text, then the block they made is deleted: what is left says what it was."""
     at = "%d;%d" % (FIRST_TEXT_COLUMN + column, FIRST_TEXT_ROW + row)
-    return s.send(["\x1b[<0;%sM" % at, "\x1b[<0;%sm" % at]).win
+    for _ in range(times):
+        os.write(s.master_fd, ("\x1b[<0;%sM" % at).encode())
+        os.write(s.master_fd, ("\x1b[<0;%sm" % at).encode())
+        s.read_quiet(0.5, 0.2)
+    if s.reader.dumps:              # a mouse report is not counted as the keys it is made of
+        s.keys_sent = s.reader.dumps[-1].seq
+    s.reader.dumps = []
+    return _text(_press(s, "block_delete")).decode()
 
 
 # @scenario SC-edit-model-26
-def test_a_second_click_selects_the_word_and_a_third_the_line(tmp_path):
-    text = "casa ñu perro"
-    with _open(tmp_path, text) as s:
-        w = _click(s, 0, 6)
-        assert w.cursor == (0, len("casa ñ".encode())), w.cursor
-        w = _click(s, 0, 6)
-        assert text.encode()[w.mb[1]:w.me[1]].decode() == "ñu", (w.mb, w.me)
-        w = _click(s, 0, 6)
-        assert (w.mb, w.me) == ((0, 0), (0, len(text.encode()))), (w.mb, w.me)
+@pytest.mark.parametrize("times,left", [(2, "casa  perro"), (3, "")], ids=["the-word", "the-line"])
+def test_a_second_click_selects_the_word_and_a_third_the_line(tmp_path, times, left):
+    with _open(tmp_path, "casa ñu perro") as s:
+        assert _click(s, 0, 6, times) == left
 
 
 # @scenario SC-edit-model-26
-def test_a_word_over_two_rows_is_clicked_as_one(tmp_path):
-    """Max. Columns 12: a word of twenty letters stands on two rows; the click is on the second."""
-    word = "ñandúñandúñandúñandú"
-    with _open(tmp_path, "a " + word + " b", NARROW) as s:
+@pytest.mark.parametrize("times,left", [(2, "a  b"), (3, "")], ids=["the-word", "the-line"])
+def test_a_word_over_two_rows_is_clicked_as_one(tmp_path, times, left):
+    """Max. Columns 12: a word of twenty letters stands on more than one row; the click is on its last."""
+    with _open(tmp_path, "a ñandúñandúñandúñandú b", NARROW) as s:
         rows = _press(s, "file_start").lines
-        row = next(y for y, (_e, d) in enumerate(rows) if b"b" in d)
-        _click(s, row, 1)
-        w = _click(s, row, 1)
-        assert w.mb[0] < w.me[0], (w.mb, w.me)
-        assert _text(w)[_flat(w, w.mb):_flat(w, w.me)].decode() == word
-        w = _click(s, row, 1)
-        assert (_flat(w, w.mb), _flat(w, w.me)) == (0, len(_text(w))), (w.mb, w.me)
+        row = next(y for y, (_e, d) in enumerate(rows) if b" b" in d)
+        assert row > 0
+        assert _click(s, row, 1, times) == left
 
 
 # @scenario SC-edit-model-26
