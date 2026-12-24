@@ -385,6 +385,9 @@ wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int wi
                                           wpe_ai_captured_fn done, void *ud);
 /* Esc or the task's end: the command is ended, @done never comes. */
 void  wpe_ai_capture_cancel(wpe_ai_capture *c);
+/* The process number of the command's leader, kept so the owner of the children can be asked
+   (wpe_child_rest_gone) whether it and its group have ended after the capture was cancelled; 0 for none. */
+int   wpe_ai_capture_leader(const wpe_ai_capture *c);
 
 /* The waiting box (we_ai_ui.c): the title, one body row and the key row on the border, three rows in all.
  * It reads no key.  The caller says the body again as it changes, lays the box out again after a resize

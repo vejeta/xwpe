@@ -1347,6 +1347,11 @@ wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int wi
  return ai_capture_start(cmd, timeout_s, done, ud, &wpe_contain_tool);
 }
 
+int wpe_ai_capture_leader(const wpe_ai_capture *c)
+{
+ return c ? c->leader : 0;
+}
+
 void wpe_ai_capture_cancel(wpe_ai_capture *c)
 {
  if (!c) return;
