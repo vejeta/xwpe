@@ -2486,6 +2486,15 @@ def _is_overwrite_step(step):
             and _typed_bytes_taken_back(step) <= 0)
 
 
+def _brings_its_block(step):
+    """Is the text the Undo of @step brings back the block that was marked, a
+    block deleted, cut or moved?  The end of that text is then the block's end;
+    a diff of the texts can name another place when the bytes beside the block
+    are the same as its own."""
+    return (step.action.name in ("block_delete", "edit_cut", "block_move")
+            and step.before.mb != step.before.me)
+
+
 def _cursor_follows_returned_text(step):
     """Does the Undo or Redo of @step leave the cursor behind the text it
     brings back?  Not for a deleted line (the manual: cursor and block as
@@ -2955,6 +2964,9 @@ def _undo(st):
         # last: the cursor stands where the block began
         st.y, st.x = step.before.mb
         st.x = utf8_glyph_floor(st.rows[st.y].data, st.x) if 0 <= st.y < len(st.rows) else 0
+    elif _brings_its_block(step):
+        st.fired.append("undo_cursor_behind_text")
+        st.y, st.x = step.before.me     # behind the block, wherever a diff of equal bytes would name its end
     elif _cursor_follows_returned_text(step):
         _put_cursor_behind_returned_text(st, step.after.rows, step.before.rows,
                                          _acted_at(step),
@@ -3079,6 +3091,9 @@ def _redo(st):
     elif _is_overwrite_step(step):
         st.y, st.x = step.before.cursor      # the byte goes back over where the cursor was
         st.x = utf8_glyph_floor(st.rows[st.y].data, st.x) if 0 <= st.y < len(st.rows) else 0
+    elif step.action.name == "block_move" and _brings_its_block(step):
+        st.fired.append("undo_cursor_behind_text")
+        st.y, st.x = step.after.me
     elif _cursor_follows_returned_text(step):
         _put_cursor_behind_returned_text(st, step.before.rows, step.after.rows,
                                          _acted_at(step), last_piece=True,

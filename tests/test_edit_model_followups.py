@@ -851,6 +851,19 @@ def test_the_model_gives_ctrl_u_after_ctrl_r_the_block_from_before_the_command(t
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("row_name,seed,steps", [("r025", 1, 118), ("r052", 1, 120)])
+def test_the_model_puts_the_cursor_behind_the_block_that_comes_back(tmp_path, row_name, seed, steps):
+    """Decision D283: after Ctrl-U of a block deleted or moved, and Ctrl-R of a move, the cursor stands behind the text
+    that came back, which is the block.  Walks on rows r025 (a move) and r052 (a delete), where the bytes beside the
+    block are the same as its own: a diff of the texts named another place."""
+    from edit_model import covering, lockstep
+    row = next(r for r in covering.load() if r.name == row_name)
+    walked = lockstep.Walk(str(tmp_path), None, seed, steps, row=row).run()
+    bad = [(d["step"], d["action"], d["model"], d["editor"]) for d in walked.disagreements if d["field"] == "cursor"]
+    assert bad == [], bad
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("command", ["move_line_down", "duplicate_line", "block_delete", "block_copy", "block_move"])
 def test_ctrl_u_after_ctrl_r_marks_the_block_from_before_the_command(tmp_path, command):
     """The editor's half of the row above, its block read from the window: a letter is typed, "two" is marked, the
