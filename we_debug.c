@@ -406,6 +406,7 @@ static int  e_d_ga_follow_frame(ECNT *cn, int frame, const char *file,
                                 int line);
 static int  e_d_ga_finish_from_frame(ECNT *cn, int below, int sw);
 static int  e_d_ga_leave_unknown_source(ECNT *cn);
+static int e_d_leave_back_to_his_code(ECNT *cn);   /* (below) */
 static int e_d_leave_steps;          /* the finishes sent since his code was last shown */
 static int e_d_reached_his_code;     /* a stop in his code was shown this session */
 static int  e_d_gdb_finish_out_of_pause(FENSTER *f, int sw);
@@ -26303,6 +26304,10 @@ static int e_d_gs_mark(char *file, int line, int asked)
 
  if (line < 0)
  {
+  /* A step that ends where gdb names no line (after the end of main): the
+     program is sent out of it, as for any library, and no box is made. */
+  if (asked == E_D_SOURCE_STOP && e_d_leave_back_to_his_code(f->ed))
+   return(1);
   e_d_error(e_d_msg[ERR_NOSOURCE]);
   return(0);
  }
@@ -32204,6 +32209,15 @@ static const E_D_CLI *e_d_cli_of(int type)
 #define E_D_GDBMI_FINISHED    "function-finished"
 #define E_D_GDBMI_REASON      "reason"
 #define E_D_GDBMI_MEANING     "signal-meaning"
+#define E_D_GDBMI_FRAME_ADDR  "frame.addr"
+#define E_D_GDBMI_ADDR_MAX    40
+/* Where the stop is (its frame's address), and whether that is the first
+   address of its source line: a finish that returns to the start of a line
+   is already the stop, a finish that returns into the middle of one needs
+   the step that follows it. */
+static char e_d_gm_addr[E_D_GDBMI_ADDR_MAX];
+static char e_d_gm_follow_cmd[E_D_RUN_AGAIN_MAX];
+static int e_d_gm_at_line_start;
 #define E_D_GDBMI_CLASS_DONE  "done"
 #define E_D_GDBMI_CLASS_ERROR "error"
 #define E_D_GDBMI_CLASS_RUN   "running"
@@ -33137,6 +33151,9 @@ static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
  e_d_gm.stop_seen = 1;
  e_d_gm.finished = reason && !strcmp(reason, E_D_GDBMI_FINISHED);
  snprintf(e_d_gm.meaning, sizeof e_d_gm.meaning, "%s", meaning ? meaning : "");
+ e_d_gm_addr[0] = '\0';
+ if (e_gdbmi_get(r, E_D_GDBMI_FRAME_ADDR))
+  (void)WPE_FMT_SHOWN(e_d_gm_addr, "%s", e_gdbmi_get(r, E_D_GDBMI_FRAME_ADDR));
 }
 
 /**

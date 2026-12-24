@@ -667,6 +667,29 @@ def test_f8_off_the_end_of_his_comparator_under_gdb_stands_in_his_code(tmp_path,
                           PAUSE_STOP_S, what="his next line"), _text(w)
 
 
+# F8 from the closing brace of main, under gdb's two interfaces: the program goes on to its end
+# with its words, and no box says that a source is missing.
+C_HELLO = "#include <stdio.h>\n\nint main(void)\n{\n  printf(\"hi\\n\");\n  return 0;\n}\n"
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_f8_off_the_closing_brace_of_main_under_gdb_goes_on_to_the_exit(tmp_path, interface):
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_HELLO, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        for _ in range(6):
+            if "Program exited" in _text(w):
+                break
+            w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_STOP_S,
+                          what="the end of the program"), _text(w)
+        assert "No Source-Code" not in _text(w), _text(w)
+
+
 # Esc while a watch is asked: the wait is given up with a line that names the expression, and the
 # session goes on once gdb has answered.
 SLOW_WATCH_S = 6.0       # the sleep of slow() in C_SLOW_WATCH
