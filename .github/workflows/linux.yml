@@ -177,6 +177,7 @@ jobs:
           tests/check-fmt-writes.sh tests/check-brk-bounds.sh"
 
       - name: C units under the sanitizers (AddressSanitizer + UBSan)
+        if: ${{ !cancelled() }}
         # The owner of a formatted text and its callers (the request header
         # of the assistant's HTTP client included) run with the sanitizers, so
         # a byte written past a size is a report here and not only a guard
@@ -209,6 +210,7 @@ jobs:
             tests/test_debugger_command_length.py
 
       - name: make check under the sanitizers (every C unit, leaks on)
+        if: ${{ !cancelled() }}
         # Every unit of make check, built with AddressSanitizer and UBSan and
         # run with leak detection on, in a copy of the sources (.asan-check):
         # a new leak, overflow or undefined behaviour fails the job.
@@ -221,9 +223,11 @@ jobs:
         run: tests/run-tests.sh --asan-check
 
       - name: Set up the pytest venv
+        if: ${{ !cancelled() }}
         run: sh tests/ci-venv.sh
 
       - name: The path-length sentinels (300 byte folder)
+        if: ${{ !cancelled() }}
         # A row must mean the same whatever the length of the folder pytest
         # gives it.  This runs the few rows that stand for each way a row came
         # to depend on it (tests/path-length-sentinels.txt) at a 300 byte
@@ -235,6 +239,7 @@ jobs:
         run: make -s check-path-lengths-quick
 
       - name: Reads outside a row (AddressSanitizer)
+        if: ${{ !cancelled() }}
         # A walk that reads the byte before a row or past its NUL is no failure
         # of a plain build: the byte belongs to the allocator, and the answer
         # changes only with what it left there.  Only a sanitizer sees it, so
@@ -259,6 +264,7 @@ jobs:
             tests/test_help_check.py tests/test_error_search_text.py -n 4
 
       - name: Collect the rows and plan the jobs
+        if: ${{ !cancelled() }}
         # Every layer's rows are collected once: the ncurses selection, plus
         # every ncurses row a manifest maps, plus every row of tests/x11 and of
         # tests/wayland.  The plan gives each row to a shard of its own layer,
@@ -287,6 +293,7 @@ jobs:
           echo "shards=$($PLAN shards plan/plan.json)" >> "$GITHUB_OUTPUT"
 
       - name: Capability drift guard (BLOCKING)
+        if: ${{ !cancelled() }}
         # Cheap, deterministic and nothing to do with a terminal: every manifest
         # id must resolve to a test that collects, every tests/**/test_ai_*.py
         # must be mapped or listed in tests/harness/UNMAPPED.txt, and the suite
@@ -300,11 +307,13 @@ jobs:
         run: /tmp/ptenv/bin/python tests/harness/harness.py check
 
       - name: Pack the built tree
+        if: ${{ !cancelled() }}
         # The tests need only the tree (XWPE_LIB is the checkout), unpacked at
         # the same path in every job.
         run: tar --exclude=.git --exclude=./plan --exclude=./.asan-build --exclude=./.asan-check -czf /tmp/tree.tar.gz .
 
       - name: Upload the built tree
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tree
@@ -312,6 +321,7 @@ jobs:
           retention-days: 3
 
       - name: Upload the plan
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: suite-plan
@@ -321,6 +331,9 @@ jobs:
   suite:
     name: ${{ matrix.layer }} suite, shard ${{ matrix.shard }}
     needs: build
+    # A red in the build's own checks does not hide the rows: they run on the
+    # tree and the plan the build still uploaded (the plan's shards are there).
+    if: ${{ !cancelled() && needs.build.outputs.shards != '' }}
     runs-on: ubuntu-26.04
     # The plan's own numbers: the shard is cut by tests/harness/job_cut.py
     # after its layer's minutes, the step's limit sits above that cut and its
@@ -433,6 +446,7 @@ jobs:
   asan-rows:
     name: asan layer rows, share ${{ matrix.share }}
     needs: build
+    if: ${{ !cancelled() && needs.build.outputs.shards != '' }}
     runs-on: ubuntu-26.04
     # The rows the manifests give to the asan layer, run on the sanitizer
     # build (wpe-asan, already in the tree the build job uploads) in four
