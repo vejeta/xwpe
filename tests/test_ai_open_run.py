@@ -19,6 +19,7 @@ import textwrap
 import pytest
 
 import gui_owner
+import procinfo
 from build_config import requires
 from test_ai_host_review_turn import shown
 from test_ai_review_kept import OWED_S, Ws
@@ -30,6 +31,7 @@ CUT_OFF = "The editor ended while the assistant worked"
 HEAD = "the editor ended while the assistant worked"
 HIS = {"old.txt": "his text\n", "cmd.txt": "his, for a command\n", "gone.txt": "his, to be removed\n"}
 RUNS = {"old.txt": "the run's text\n", "made.txt": "made by the run\n", "cmd.txt": "by a command\n"}
+IGNORED = "question ignored"        # the trace's line about a key a question did not take yet
 HOLDS = ": > began; read x < go"
 COMMAND = "echo by a command > cmd.txt; rm gone.txt; " + HOLDS
 
@@ -103,6 +105,14 @@ class Cut(Ws):
         assert len(found) == 1, self.folders()
         return found[0]
 
+    def engine_gone(self):
+        """The stand-in reads the end of its input and ends; while it lives the next start offers nothing yet."""
+        for file in [d / "open" for d in self.folder() if (d / "open").exists()]:
+            for pid in re.findall(r"^p (\d+) ", file.read_text(), re.M):
+                if pid != "0":
+                    gui_owner.wait_for(lambda: procinfo.run_state(int(pid)) in (procinfo.GONE, procinfo.ZOMBIE),
+                                       "the engine %s to end" % pid, 30)
+
     def end(self, how):
         """The editor is gone in the middle of the work."""
         s = self.s
@@ -111,6 +121,7 @@ class Cut(Ws):
             shutil.copytree(state, held)
         s.kill_editor(signal.SIGKILL if how == "power" else getattr(signal, how))
         assert s.ended_within(30) is not None, "the editor did not end"
+        self.engine_gone()
         if how == "power":                  # the disk as it was at that moment, the last line cut in half
             shutil.rmtree(state)
             held.rename(state)
@@ -176,11 +187,16 @@ def _says_no_to_each(ws):
         lines = [line[1:39].rstrip() for line in shown(s).splitlines() if line.startswith("x")]
         return [line for line in lines[lines.index("   Esc = later") + 1:] if line.strip()]
     for count in range(1, 20):
-        if not wait_until(s, lambda: len(asked()) >= count, 4):
+        assert wait_until(s, lambda: len(asked()) >= count, 40, what="question %d of f" % count), shown(s)
+        if asked()[count - 1].startswith("[AI]"):      # the last line: every file was asked about
             return
-        if "reverted" in asked()[count - 1]:
-            return
-        s.key("n" if " ?  y = " in asked()[count - 1] else "\r", delay=0.3)
+        key = "n" if " ?  y = " in asked()[count - 1] else "\r"
+        said = ws.trace().count(IGNORED)
+        s.key(key, delay=0.3)
+        while not wait_until(s, lambda: len(asked()) > count, 5):
+            assert ws.trace().count(IGNORED) > said, "a key was lost:\n" + shown(s)
+            said = ws.trace().count(IGNORED)       # it came in the question's first second: he presses it again
+            s.key(key, delay=0.3)
 
 
 # @scenario SC-ai-open-run-02

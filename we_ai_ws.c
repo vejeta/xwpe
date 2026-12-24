@@ -7315,6 +7315,21 @@ static int ws_kept_pending(void)
  return n;
 }
 
+static int ws_look_silent;           /* git did not say everything in the look the list is made from */
+
+/**
+ * ws_kept_tells_all - The list is of a whole look and is on disk with its old texts, or there is nothing to list.
+ *
+ * What the user gets: once the run is over the file of the open run goes, so the next start offers a review that
+ * waited and not an editor that ended in the middle.  While a session rests between two turns the file says so.
+ */
+static void ws_kept_tells_all(void)
+{
+ if (!ck_kept_current || ws_look_silent || ws_kept_pending() > 0 || (ck_kept_unwritten && ck_kept.n > 0)) return;
+ if (ws_open_run_over) ws_open_end();
+ else ws_open_rest_say();
+}
+
 /**
  * ws_kept_write - Write the list into the checkpoint's folder, with the old texts that are not there yet.
  * @f: any window of the editor; @keep: as ws_kept_fetch.
@@ -7339,10 +7354,7 @@ static void ws_kept_write(FENSTER *f, int keep)
   ck_kept_unwritten = 0;
   ws_ck_index_write();
   wpe_ai_trace("changeset kept files=%d pending=%d", ck_kept.n, ws_kept_pending());
-  if (ws_kept_pending() == 0) {       /* the list tells all of it from here on */
-   if (ws_open_run_over) ws_open_end();
-   else ws_open_rest_say();
-  }
+  ws_kept_tells_all();
  }
  free(text);
 }
@@ -7387,7 +7399,7 @@ static void ws_kept_take(FENSTER *f, const ws_change *c, int n, int keep)
  if (n == 0) {
   ws_kept_forget();
   ck_kept_current = 1;
-  ws_open_rest_say();                 /* at rest and nothing changed: the next editor offers nothing */
+  ws_kept_tells_all();                /* nothing was changed: the next editor offers nothing */
   return;
  }
  wpe_kept_free(&ck_kept);
@@ -14317,7 +14329,7 @@ static int ws_kept_complete(FENSTER *f, int keep)
   ws_kept_write(f, keep);
   ws_look_was_cut = ws_look_cut(&scope);
   wpe_ai_wait_scope_leave(&scope);
- }
+ } else ws_kept_tells_all();          /* the run may have ended since the list was written */
  return ck_kept.n > 0 || ck_look_unknown > 0;
 }
 
@@ -14398,7 +14410,8 @@ static int ws_look(FENSTER *f, int keep)
  ws_collect_changes(&c, &n);        /* built once: the review he opens reads the files until they stand still */
  unseen = wpe_ckrec_unseen(ck_rec);
  ws_round_unread();
- if (ws_round_git_silent() || unseen > 0) ws_open_rests = 0;      /* a look that did not see all says nothing for the next editor */
+ ws_look_silent = ws_round_git_silent();
+ if (ws_look_silent || unseen > 0) ws_open_rests = 0;      /* a look that did not see all says nothing for the next editor */
  if (keep != WS_LOOK_ONLY && ck_mode != WS_CK_KEPT && !ws_look_cut(&scope) &&        /* a kept review is on disk already */
      !(ws_round_git_silent() && ck_kept.n > 0)) {        /* what git did say before is more than its silence */
   ws_kept_take(f, c, n, keep);
@@ -14831,9 +14844,14 @@ static int ws_cut_whose(WpeKeptFile *k)
 {
  char real[WPE_PATH_SIZE];
  int known = k->after[0] && ws_open_real_name(k->path, real, sizeof real) == 0;
+ const WpeKeptFile *then = wpe_kept_find(&ws_cut.seen, k->path);
 
  if (known && wpe_openrun_is_kept(&ws_cut.run, real, k->after)) return 0;
  k->asks = !(known && wpe_openrun_is_the_runs(&ws_cut.run, real, k->after)) && !ws_cut_was_seen(k);
+ if (k->asks && k->after[0] && ws_cut.run.quiet && then && then->after[0] && !then->asks) {
+  memcpy(k->after, then->after, sizeof k->after);      /* the run was at rest and had left another text: "changed since" */
+  k->asks = 0;
+ }
  return 1;
 }
 
@@ -14930,6 +14948,7 @@ static int ws_cut_list_make(FENSTER *f, const ws_change *c, int n)
  }
  ck_kept = l;
  ck_kept_current = 1;
+ ws_look_silent = 0;
  if (ws_cut.by_name) ws_open_run_over = 0;      /* its file stays until he has answered: the pack may be readable then */
  if (ck_kept.n > 0) ws_kept_write(f, WS_LOOK_KEEP_ALL);
  if (ws_kept_pending() == 0) return 0;

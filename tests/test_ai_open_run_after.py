@@ -334,6 +334,33 @@ def test_a_session_at_rest_that_changed_nothing_leaves_nothing_to_answer(tmp_pat
         assert "review left" not in ws.trace() and "nobody answered" not in shown(s), shown(s)
 
 
+# @scenario SC-ai-open-run-17
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+@pytest.mark.parametrize("run", ["changed-nothing", "changed-a-file"])
+def test_a_run_that_ended_leaves_no_file_of_an_open_run(tmp_path, run, git):
+    """The run is over and he leaves in the usual way: the next start speaks of a review that waits, if there is one."""
+    write = "TOOL write_file old.txt\nthe run's\n@@END@@TURN@@" if run == "changed-a-file" else ""
+    ws = Ws(tmp_path, git=git, builtin=write + "TOOL run_command true@@TURN@@DONE ok")
+    if git:
+        (ws.dir / ".gitignore").write_text("*.log\n.xwpe/\n")
+        ws.commit(".gitignore")
+    with ws.start() as s:
+        ws.ask()
+        assert wait_trace(s, ws.ai, "agent done", 60), ws.trace()[-800:]
+        assert wait_trace(s, ws.ai, "changeset looked n=", 60), ws.trace()[-800:]
+        in_his_file(s)
+        s.key(ALT_X, delay=1.0)
+        assert s.ended_within(60) == 0, shown(s)
+    at = ws.top / "state" / "xwpe" / "checkpoints"
+    assert not [d for d in ws.folders() if (at / d / "open").exists()], ws.folders()
+    with ws.start() as s:
+        if run == "changed-a-file":
+            assert wait_screen(s, "1 file waits for your review", 20), shown(s)
+        else:
+            s._drain(3.0)
+            assert "review" not in shown(s) and "earlier run" not in shown(s), shown(s)
+
+
 # @scenario SC-ai-open-run-12
 def test_filters_and_line_ends_are_his(tmp_path):
     """His files have CRLF by his .gitattributes: a file the run did not touch is not named, and r writes CRLF."""
