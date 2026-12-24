@@ -5217,17 +5217,33 @@ typedef struct {
  * row when @plan says it is still only that, break the line at the cursor
  * and, when the break was made, indent the new line by the blanks @plan
  * counts.
+ *
+ * A last row with no line break goes with its last byte, and Enter would
+ * have no row to break: there the break is made first, and the indent comes
+ * off the row above the new one.
  */
 static void e_car_ret_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 {
  ECarRetPlan *p = plan;
+ int y = b->b.y, len = wpe_row_len(b, y);
+ int trims = p->trim_row >= 0 && len > 0;
+ int break_first = trims && y == b->mxlines - 1 && !wpe_row_ends_line(b, y);
 
- if (p->trim_row >= 0 && wpe_row_len(b, b->b.y) > 0)
+ if (trims && !break_first)
  {
-  e_del_nchar(b, s, 0, b->b.y, wpe_row_len(b, b->b.y));
-  e_buffer_cursor_set(b, b->b.y, 0);
+  e_del_nchar(b, s, 0, y, len);
+  e_buffer_cursor_set(b, y, 0);
  }
- if (e_car_ret_split_open(b, s, 1) != E_BUFFER_OK || p->indent <= 0)
+ if (break_first)
+  e_buffer_cursor_set(b, y, len);
+ if (e_car_ret_split_open(b, s, 1) != E_BUFFER_OK)
+  return;
+ if (break_first)
+ {
+  e_del_nchar(b, s, 0, y, len);
+  e_buffer_cursor_set(b, y + 1, 0);
+ }
+ if (p->indent <= 0)
   return;
  e_ins_blanks(b, s, 0, b->b.y, p->indent);
  e_buffer_cursor_set(b, b->b.y, p->indent);

@@ -2156,14 +2156,19 @@ def _enter(st, rows):
         # indent of this line goes, then this line is emptied and broken
         width = _indent_width_ahead(st, rows)
         st.fired.append("trim_auto_indent")
-        if rows.str_len(y) > 0:
-            rows.del_nchar(0, y, rows.str_len(y))
-        x = st.x = 0
+        if y == rows.nlines - 1 and not rows.hard(y):
+            x = st.x = rows.str_len(y)      # emptied, a last row with no break would go: it is broken first
+        else:
+            if rows.str_len(y) > 0:
+                rows.del_nchar(0, y, rows.str_len(y))
+            x = st.x = 0
     ln = rows.str_len(y)
     at_text_end = x == ln and not rows.hard(y) and y == rows.nlines - 1
     if x == ln and not rows.hard(y):
         st.fired.append("enter_soft_end_hardens")
     rows.split_line(y, x)
+    if trimming and rows.str_len(y) > 0:
+        rows.del_nchar(0, y, rows.str_len(y))
     rows.count(SAVE_PER_CHAR)
     if at_text_end:             # a last line with no break: it gets one, and the new line opens below it
         rows.insert_blank(y + 1)

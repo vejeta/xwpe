@@ -406,6 +406,12 @@ def _commit(st, before, action, undo_marks=None):
             st.fired.append("block_one_step")
 
 
+def _made_a_step(st, before):
+    """Is the newest step the one of the action that began at @before?  An action that changed no text made none, and
+    the newest step is then an older action's."""
+    return bool(st.undo) and st.undo[-1].before is before
+
+
 def _mark_actions(st, name):
     st.fired.append("block_marks_keys")
     rows = st.rows
@@ -578,9 +584,10 @@ def _paste(st, action):
         st.mb = st.me = (st.y, st.x)
     if sel is not None:
         _commit(st, before, action, undo_marks=sel)
-        st.undo[-1].undo_cursor = before.cursor     # at the end of the selection the user made, either one
-        st.undo[-1].rewrap = any(r.end == model.SOFT for r in
-                                 before.rows[sel[0][0]:sel[1][0] + 1])
+        if _made_a_step(st, before):
+            st.undo[-1].undo_cursor = before.cursor     # at the end of the selection the user made, either one
+            st.undo[-1].rewrap = any(r.end == model.SOFT for r in
+                                     before.rows[sel[0][0]:sel[1][0] + 1])
     else:
         _commit(st, before, action, undo_marks=None)
         _undo_marks_before(st, before)
@@ -589,7 +596,7 @@ def _paste(st, action):
 def _undo_marks_before(st, before):
     """Undo of a copy or a paste brings back no run of text: the block is the
     one the user had before the action (editor chapter)."""
-    if st.undo:
+    if _made_a_step(st, before):
         st.undo[-1].undo_marks = (before.mb, before.me)
         st.fired.append("block_undo_marks")
 

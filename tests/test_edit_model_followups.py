@@ -1413,6 +1413,32 @@ def test_enter_at_the_end_of_a_last_line_with_no_break_opens_the_line_below(tmp_
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("options2,indent,left", [(2328, b"  ", b""), (280, b"  ", b"  "), (24, b"", b"")],
+                         ids=["trim", "no-trim", "no-indent"])
+def test_enter_again_and_again_at_the_end_of_a_text_with_no_break_opens_a_line_each_time(
+        tmp_path, options2, indent, left):
+    """Three times Enter at the end of a last line with no line break: each opens a line, also when the line it is
+    pressed on holds only the indent the one before gave it, which goes when Trim is on.  Each is one step of Undo."""
+    style = keymap.STYLE_OLD
+    rc = "[General]\nOptions2 : %d\n" % options2
+    with EditSession(str(tmp_path), "one\n  ab cd\n", filename="t.txt", xwperc=rc) as s:
+        w = _send_named(s, style, "file_start", "down", "home", *(["right"] * 5 + ["delete_word"]))
+        assert w.lines[-1] == ("S", b"  ab "), w.lines
+        states = [(w.lines, w.cursor)]
+        for k in range(3):
+            w = s.send(["\r"]).win
+            want = [("H", b"one"), ("H", b"  ab ")] + [("H", left)] * k + [("S", indent)]
+            assert (w.lines, w.cursor) == (want, (2 + k, len(indent))), "Enter number %d" % (k + 1)
+            states.append((w.lines, w.cursor))
+        for k in (2, 1, 0):
+            w = _send_named(s, style, "undo")
+            assert (w.lines, w.cursor) == states[k], "Ctrl-U back to Enter number %d" % k
+        for k in (1, 2, 3):
+            w = _send_named(s, style, "redo")
+            assert w.lines == states[k][0], "Ctrl-R to Enter number %d" % k
+
+
+# @scenario SC-edit-model-26
 def test_a_line_deleted_from_an_empty_text_gives_its_breakpoint_back(tmp_path):
     """The only line is empty and has a breakpoint: Delete Line takes the breakpoint, and that is a change for Ctrl-U
     to take back."""
