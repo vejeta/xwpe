@@ -26,9 +26,10 @@ def _run(tmp_path, reply, want):
 
 # @scenario SC-ai-edit-71
 @pytest.mark.parametrize("opening,closing",
-                         [("~~~", "~~~"), ("~~~python", "~~~"), ("~~~~", "~~~~"), ("~~~~", "~~~~~"),
+                         [("~~~", "~~~"), ("~~~python", "~~~"), ("~~~~python", "~~~~"), ("~~~~", "~~~~~"),
                           ("```", "```"), ("```python", "```")],
-                         ids=["tildes", "tildes-language", "four-tildes", "longer-close", "ticks", "ticks-language"])
+                         ids=["tildes", "tildes-language", "four-tildes-language", "longer-close", "ticks",
+                              "ticks-language"])
 def test_the_fence_lines_are_not_code(tmp_path, opening, closing):
     reply = "Here it is:\n\n%s\nONE\n%s\nDone.\n" % (opening, closing)
     want = "head\nONE\ntail\n"
@@ -92,6 +93,23 @@ def test_a_reply_in_tildes_that_holds_such_a_heading_keeps_the_heading(tmp_path)
     want = "head\nPart\n~~~~\nbody2\ntail\n"
     out = _run_rst(tmp_path, "head\nbody\ntail\n", 2, "~~~~~~\nPart\n~~~~\nbody2\n~~~~~~\n", want)
     assert out == want, "the heading closed the fence or was lost"
+
+
+# @scenario SC-ai-edit-71
+@pytest.mark.parametrize("indent", ["    ", "\t"], ids=["blanks", "tab"])
+def test_a_backtick_fence_in_a_list_item_closes_where_it_was_indented(tmp_path, indent):
+    reply = "1. Here:\n\n%s```c\nONE\n%s```\n\nDone.\n" % (indent, indent)
+    want = "head\nONE\ntail\n"
+    out = _run(tmp_path, reply, want)
+    assert out == want, "the closing line or the words after it went into the file"
+
+
+# @scenario SC-ai-edit-71
+def test_a_reply_that_adds_a_heading_with_a_line_of_tildes_above_and_under_keeps_it(tmp_path):
+    reply = "~~~~~\nTitle\n~~~~~\n\nnew text\n"
+    want = "head\n~~~~~\nTitle\n~~~~~\n\nnew text\ntail\n"
+    out = _run_rst(tmp_path, "head\nbody\ntail\n", 2, reply, want)
+    assert out == want, "the heading was taken for a fenced block"
 
 
 # @scenario SC-ai-edit-71

@@ -9143,7 +9143,6 @@ static void e_ai_apply_text(FENSTER *f, const char *newtext)
 
 /* Reply bytes a fence may be wrapped in: blanks and line breaks around the
    fence are the fence's, the ones inside the reply belong to the user. */
-#define AI_FENCE "```"
 #define AI_FENCE_LEN 3
 #define AI_FENCE_CODE_INDENT 4      /* a line indented this far is code, never a closing fence */
 
@@ -9177,28 +9176,37 @@ static int ai_fence_run_len(const char *line, char *mark)
  return (int)wpe_fence_run(p, mark);
 }
 
+/** ai_fence_indent - The indentation of a line in cells: a blank is one, a tab is four. */
+static int ai_fence_indent(const char *line)
+{
+ int indent = 0;
+ while (*line == ' ' || *line == '\t') {
+  indent += *line == '\t' ? AI_FENCE_CODE_INDENT : 1;
+  line++;
+ }
+ return indent;
+}
+
 /**
  * ai_fence_closes - Does this line close a fence opened with @run marks of @mark?
  * @line: the first byte of a line; @mark, @run: the opening fence's mark and run length.
  *
  * A closing fence is a run of the same mark at least as long as the opening
- * one, indented by less than four blanks (a tab is four), with nothing but
- * blanks after it: "```c" opens, a bare "```" closes, a "```" met inside a
- * "````" block or inside a "~~~" one is content of the block, and so is a
- * run indented as code.
+ * one with nothing but blanks after it: "```c" opens, a bare "```" closes, a
+ * "```" met inside a "````" block or inside a "~~~" one is content of the
+ * block.  A fence of backticks closes at any indentation (a model writes one
+ * inside a list item, opener and closer both indented); a fence of tildes
+ * does not close at an indentation four or more blanks past its opener's,
+ * which is the reading the reply judge has of a run indented as code.
  *
  * Return: 1 when the line closes the fence, 0 otherwise.
  */
-static int ai_fence_closes(const char *line, char mark, int run)
+static int ai_fence_closes(const char *line, char mark, int run, int open_indent)
 {
- const char *p = line;
- int indent = 0;
- while (*p == ' ' || *p == '\t') {
-  indent += *p == '\t' ? AI_FENCE_CODE_INDENT : 1;
-  p++;
- }
- if (indent >= AI_FENCE_CODE_INDENT) return 0;
- return wpe_fence_closes(p, mark, (size_t)run);
+ int indent = ai_fence_indent(line);
+ if (mark == '~' && indent - open_indent >= AI_FENCE_CODE_INDENT) return 0;
+ while (*line == ' ' || *line == '\t') line++;
+ return wpe_fence_closes(line, mark, (size_t)run);
 }
 
 /**
@@ -9224,6 +9232,37 @@ static const char *ai_next_line(const char *p)
 }
 
 /**
+ * ai_tilde_overline - Is this run of tildes the top line of a heading that has a line of tildes above and
+ * under its title (reStructuredText)?
+ * @line: the run's line; @run: its length.
+ *
+ * It is one when the run is four tildes or more with no word after it, the next line is a title no longer
+ * than the run and the line after it is a run of the same length.  "~~~" round one line of code stays a fence.
+ *
+ * Return: 1 when it is a heading's overline.
+ */
+static int ai_tilde_overline(const char *line, int run)
+{
+ const char *title = ai_next_line(line), *under, *p = line;
+ char mark = 0;
+ int len = 0;
+
+ if (run < AI_FENCE_LEN + 1) return 0;
+ while (*p == ' ' || *p == '\t') p++;
+ p += run;
+ if (!ai_line_is_blank(p)) return 0;                 /* a word after it: a language, so a fence */
+ if (ai_line_is_blank(title)) return 0;
+ under = ai_next_line(title);
+ p = title;
+ while (*p == ' ' || *p == '\t') p++;
+ while (p[len] && p[len] != '\n' && p[len] != '\r') len++;
+ while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t')) len--;
+ if (len > run) return 0;
+ while (*under == ' ' || *under == '\t') under++;
+ return ai_fence_run_len(under, &mark) == run && mark == '~' && ai_line_is_blank(under + run);
+}
+
+/**
  * ai_find_opening_fence - The first fence line of a reply.
  * @reply: the whole reply.
  *
@@ -9240,7 +9279,8 @@ static const char *ai_find_opening_fence(const char *reply)
  int after_text = 0;
  while (*line) {
   char mark;
-  if (ai_fence_run_len(line, &mark) && !(mark == '~' && after_text)) return line;
+  int run = ai_fence_run_len(line, &mark);
+  if (run && !(mark == '~' && (after_text || ai_tilde_overline(line, run)))) return line;
   after_text = !ai_line_is_blank(line);
   line = ai_next_line(line);
  }
@@ -9258,9 +9298,10 @@ static const char *ai_find_closing_fence(const char *open)
 {
  char mark = 0;
  int run = ai_fence_run_len(open, &mark);
+ int open_indent = ai_fence_indent(open);
  const char *line = ai_next_line(open);
  while (*line) {
-  if (ai_fence_closes(line, mark, run)) return line;
+  if (ai_fence_closes(line, mark, run, open_indent)) return line;
   line = ai_next_line(line);
  }
  return NULL;
@@ -9493,13 +9534,16 @@ static const char *ai_after_opening_fence(const char *s)
 {
  const char *p = s;
  const char *nl;
+ char mark;
+ size_t run;
  while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t')
   p++;
- if (strncmp(p, AI_FENCE, AI_FENCE_LEN))
+ run = wpe_fence_run(p, &mark);                /* the reading every reply reader shares: ticks or tildes */
+ if (!run)
   return s;
  nl = strchr(p, '\n');
  if (!nl)
-  return p + AI_FENCE_LEN;
+  return p + run;
  return nl + 1;
 }
 
@@ -9516,12 +9560,23 @@ static const char *ai_after_opening_fence(const char *s)
  */
 static const char *ai_before_closing_fence(const char *start, const char *end)
 {
- const char *e = end;
+ const char *e = end, *run_start;
+ char mark;
  while (e > start && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t'))
   e--;
- if (e - start < AI_FENCE_LEN || strncmp(e - AI_FENCE_LEN, AI_FENCE, AI_FENCE_LEN))
+ if (e == start || (e[-1] != '`' && e[-1] != '~'))
   return end;
- e -= AI_FENCE_LEN;
+ mark = e[-1];
+ run_start = e;
+ while (run_start > start && run_start[-1] == mark)
+  run_start--;
+ if ((size_t)(e - run_start) < AI_FENCE_LEN)
+  return end;
+ /* A run of backticks closes where it stands; a run of tildes only on a line of its own, as a tilde may end a
+    line of code. */
+ if (mark == '~' && run_start > start && run_start[-1] != '\n')
+  return end;
+ e = run_start;
  if (e > start && e[-1] == '\n')
   e--;
  if (e > start && e[-1] == '\r')

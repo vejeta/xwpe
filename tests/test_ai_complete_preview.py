@@ -161,6 +161,34 @@ def test_midline_completion_adds_no_newline_and_one_undo_removes_it(tmp_path):
     assert after_undo == seed, "one Ctrl-U did not remove the completion:\n" + repr(after_undo)
 
 
+def _complete_foo_with(tmp_path, reply):
+    """Complete "foo(" at its end with @reply and take it; return the bytes on disk."""
+    with WpeSession(str(tmp_path), "foo(\n", env_extra=_env(tmp_path, reply), filename="t.c") as s:
+        for _ in range(4):
+            s.key(RIGHT, delay=0.1)
+        _start_complete(s, tmp_path)
+        assert wait_screen(s, BOX), "no review box:\n" + _screen(s)
+        s.key("y", delay=0.8)
+        assert _wait_trace(s, tmp_path, "complete applied", 8), _trace(tmp_path)
+        s.save()
+        assert s.alive(), "wpe died"
+        return s.text()
+
+
+# @scenario SC-ai-edit-38
+@pytest.mark.parametrize("reply", ["~~~\nbar)\n~~~\n", "~~~c\nbar)\n~~~\n", "~~~~\nbar)\n~~~~\n",
+                                   "```\nbar)\n```\n"],
+                         ids=["tildes", "tildes-language", "four-tildes", "ticks"])
+def test_the_fence_lines_of_a_completion_are_not_inserted(tmp_path, reply):
+    assert _complete_foo_with(tmp_path, reply) == "foo(bar)\n"
+
+
+# @scenario SC-ai-edit-38
+def test_a_tilde_ending_a_line_of_code_is_not_a_closing_fence(tmp_path):
+    """The completion is code that ends in tildes: only a run on a line of its own closes a fence."""
+    assert _complete_foo_with(tmp_path, "a ~~~") == "foo(a ~~~\n"
+
+
 # @scenario SC-ai-edit-41
 def test_completion_behind_task_prompt_waits_and_opens_its_box_after_esc(tmp_path):
     seed = "ZZZ\n"
