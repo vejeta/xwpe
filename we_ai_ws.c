@@ -13151,6 +13151,10 @@ static int ws_run_changed_a_hook(ws_change *c, int n, const char *hooks);
 static int ws_commit_with_hooks(FENSTER *f, WsStage *stage);
 static int ws_hooks_no_copy_say(FENSTER *f, ws_change *c, int n);
 
+/** What the pane says when git did not say where the hooks are (stopped, or no answer): nothing is run. */
+#define WS_HOOKS_UNKNOWN_REASON \
+ "git did not say where your commit hooks are (it was stopped, or gave no answer), and this system cannot run hooks in a private copy.  Nothing was committed"
+
 /** What the pane says when the review changed a hook and this system has no private copy to run it in. */
 #define WS_HOOKS_NO_COPY_REASON \
  "the run changed a commit hook of your repository, and this system cannot run hooks in a private copy: it would run it on your own files.  Commit in your shell"
@@ -13439,8 +13443,9 @@ static int ws_hooks_answer_is_path(const char *answer)
  return answer && answer[0] == '/';
 }
 
-/** The hooks a `git commit` runs. */
-static const char *const ws_commit_hook_names[] = { "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit" };
+/** The hooks a `git commit` runs (reference-transaction and post-index-change run at every commit). */
+static const char *const ws_commit_hook_names[] = { "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit",
+                                                    "reference-transaction", "post-index-change" };
 
 /**
  * ws_hooks_present - Does the repository hold a hook that its commit runs?
