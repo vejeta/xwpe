@@ -817,17 +817,44 @@ def test_continue_to_the_end_stops_the_debugger_and_frees_the_editor(tmp_path):
             "typing after the session should edit the source"
 
 
+def _gdb_dies_under_f8(w):
+    """gdb is killed and F8 typed while the editor is stopped, so it meets
+    both at once.  An editor that runs notices the death by itself, ends the
+    session, and an F8 that comes later starts a new one."""
+    pids = _children(w, "gdb")
+    assert len(pids) == 1, "expected one gdb child, saw %s" % pids
+    os.kill(w.proc.pid, signal.SIGSTOP)
+    try:
+        os.kill(pids[0], signal.SIGKILL)
+        os.write(w.master_fd, F8.encode())
+    finally:
+        os.kill(w.proc.pid, signal.SIGCONT)
+    w._drain(0.5)
+
+
+# @scenario SC-debug-15
+def test_a_debugger_killed_at_a_stop_ends_the_session_without_a_key(tmp_path):
+    """gdb killed while he reads his source: the mark goes, the status row
+    and Messages say how gdb ended, and no other gdb is started."""
+    _need("gcc", "gdb")
+    said = "gdb ended unexpectedly (exit status %d)" % (128 + signal.SIGKILL)
+    with _c_session(tmp_path) as w:
+        _start_c_session(w)
+        os.kill(_children(w, "gdb")[0], signal.SIGKILL)
+        assert _wait_for(w, lambda: _mark_line(w) is None, STEP_TIMEOUT_S), _screen(w)
+        assert _wait_for(w, lambda: said in w.display(drain=0)[-1], STEP_TIMEOUT_S), _screen(w)
+        assert any(said in row for row in _messages_lines(w)), _screen(w)
+        assert not _children(w, "gdb"), "a new gdb was started"
+
+
 # @scenario SC-debug-15
 def test_a_killed_debugger_leaves_the_editor_idle_and_usable(tmp_path):
-    """gdb killed while stopped: the next F8 ends the session, the editor does
-    not spin, and typing edits the source."""
+    """gdb killed while stopped, just as he presses F8: the session ends, the
+    editor does not spin, and typing edits the source."""
     _need("gcc", "gdb")
     with _c_session(tmp_path) as w:
         _start_c_session(w)
-        pids = _children(w, "gdb")
-        assert len(pids) == 1, "expected one gdb child, saw %s" % pids
-        os.kill(pids[0], signal.SIGKILL)
-        w.key(F8, delay=0.5)
+        _gdb_dies_under_f8(w)
         assert _wait_for(w, lambda: _mark_line(w) is None, STEP_TIMEOUT_S), \
             "the session should end once gdb is gone:\n%s" % _screen(w)
         before = _cpu_ticks(w.proc.pid)
@@ -6484,16 +6511,13 @@ def test_pdb_names_the_code_of_sys_exit(tmp_path):
 
 # @scenario SC-debug-16
 def test_a_debugger_that_dies_is_named_with_its_exit_status(tmp_path):
-    """gdb killed (SIGKILL) while stopped, then F8: Messages and the status
+    """gdb killed (SIGKILL) just as he presses F8: Messages and the status
     row say "gdb ended unexpectedly (exit status 137)", never "End of
     Debugging", and the session is gone."""
     _need("gcc", "gdb")
     with _c_session(tmp_path) as w:
         _start_c_session(w)
-        pids = _children(w, "gdb")
-        assert len(pids) == 1, "expected one gdb child, saw %s" % pids
-        os.kill(pids[0], signal.SIGKILL)
-        w.key(F8, delay=0.5)
+        _gdb_dies_under_f8(w)
         expected = "gdb ended unexpectedly (exit status %d)" \
             % (128 + signal.SIGKILL)
         assert _wait_for(w, lambda: expected in _screen(w), STEP_TIMEOUT_S), \
