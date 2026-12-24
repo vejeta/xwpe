@@ -44,7 +44,7 @@ C = {
 }
 GO = {
     "asks": 'package main\n\nimport "fmt"\n\nfunc main() {\n\tvar n string\n\tfmt.Print("name? ")\n\tfmt.Scanln(&n)\n\tfmt.Println("got", n)\n}\n',
-    "ticks": 'package main\n\nimport (\n\t"fmt"\n\t"os"\n\t"time"\n)\n\nfunc main() {\n\tfor n := 0; n < 3; n++ {\n\t\tfmt.Println("tick", n)\n' + program_gate.MARKER + '\n\t}\n\t_, _ = os.Args, time.Now\n}\n',
+    "ticks": 'package main\n\nimport (\n\t"fmt"\n\t"os"\n\t"time"\n)\n\nfunc main() {\n\tfor n := 0; n < 3; n++ {\n\t\tfmt.Println("tick", n)\n' + program_gate.MARKER + '\n\t}\n}\n',
     "draws": 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Print("\\033[2J\\033[3;10HDRAWN\\n")\n}\n',
     "ttys": 'package main\n\nimport (\n\t"fmt"\n\t"os"\n)\n\nfunc tty(f *os.File) int {\n\ts, _ := f.Stat()\n\tif s.Mode()&os.ModeCharDevice != 0 {\n\t\treturn 1\n\t}\n\treturn 0\n}\n\nfunc main() {\n\tfmt.Println("TTY", tty(os.Stdin), tty(os.Stdout), tty(os.Stderr))\n}\n',
 }

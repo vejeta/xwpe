@@ -3048,8 +3048,8 @@ static void dap_add_terminal_settings(e_dap_session *s, struct json_object *args
 
  for (i = 0; i < sizeof DAP_LLDB_STREAMS / sizeof DAP_LLDB_STREAMS[0]; i++)
  {
-  snprintf(line, sizeof line, "settings set target.%s %s", DAP_LLDB_STREAMS[i], s->program_tty);
-  json_object_array_add(cmds, json_object_new_string(line));
+  if (WPE_FMT_WHOLE(line, "settings set target.%s %s", DAP_LLDB_STREAMS[i], s->program_tty) == WPE_FMT_OK)
+   json_object_array_add(cmds, json_object_new_string(line));
  }
  json_object_object_add(args, "initCommands", cmds);
 }

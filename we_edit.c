@@ -827,6 +827,7 @@ static void e_edit_apply_pane(FENSTER *f, const EditPaneSpec *spec)
  f->hlp_str = e_hlp_str[spec->hlp];
  f->nblst = spec->nblst;
  f->blst = spec->blst ? *spec->blst : eblst;
+ e_give_pane_bar(f);          /* a debugged program that runs already: who gets the keys here */
 }
 
 /**
@@ -1201,8 +1202,6 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
     the window paints and takes clicks on as many entries as its bar has. */
  if (spec->plain == E_EDIT_PLAIN && !e_give_debug_bar(f))
   e_use_editor_bar(f, f->blst);
- if (spec->plain != E_EDIT_PLAIN)
-  e_give_pane_bar(f);                 /* a program that runs already: who gets the keys here */
  if (spec->is_view && !reads)
   e_buffer_mark_view(e_window_text(f));       /* a view the editor writes itself */
  if (reads)
