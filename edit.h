@@ -600,7 +600,7 @@ typedef struct {
  int x, y, nc, sw;
  char *header;
  int (*fkt)(FENSTER *f);
- int agrees;      /* pressing it says yes to what the box asks: refused until all its words were in view */
+ int costs;       /* its answer cannot be taken back or gives something away: refused until all the words were in view */
 } W_O_BTTSTR;
 
 typedef struct W_OPTSTR {
@@ -1132,7 +1132,7 @@ int e_opt_ck_mouse(int xa, int ya, int md);
 int e_opt_cw_mouse(int xa, int ya, int md);
 int e_opt_bs_mouse(void);
 void e_opt_eck_mouse(W_OPTSTR *o);
-void e_opt_button_agrees(W_OPTSTR *o, int sw);
+void e_opt_button_costs(W_OPTSTR *o, int sw);
 void e_opt_view_reset(W_OPTSTR *o);
 PIC *e_opt_drag_snapshot(W_OPTSTR *o);
 void e_opt_box_follow(W_OPTSTR *o);

@@ -143,7 +143,7 @@ we_opt.c:e_opt_box_show:* 1 dialog field editing
 we_opt.c:e_opt_box_wait_key:* 2 dialog field editing
 we_opt.c:e_opt_cancel:* 2 dialog field editing
 we_opt.c:e_opt_hold_clipped:* 7 dialog field editing
-we_opt.c:e_opt_text_scroll_rows:* 4 dialog field editing
+we_opt.c:e_opt_text_scroll_rows:* 6 dialog field editing
 we_opt.c:e_opt_answers_clipped:* 1 dialog field editing
 we_opt.c:e_opt_has_focus:WPE_RESIZE 1 dialog field editing
 we_opt.c:e_opt_turns_page:BDO 1 dialog field editing
@@ -230,6 +230,7 @@ we_wind.c:e_say_path_refused:* 18 dialog field editing
 we_wind.c:e_end_confirm_work:WPE_ESC 1 dialog field editing
 we_wind.c:e_message_build:WPE_ESC 1 dialog field editing
 we_wind.c:e_message_add_buttons:* 1 dialog field editing
+we_wind.c:e_message_mark_costing:WPE_ESC 1 dialog field editing
 we_wind.c:e_message_table_answer:* 2 dialog field editing
 we_wind.c:e_endwork_key_of:* 3 dialog field editing
 we_wind.c:e_endwork_box_list:* 1 dialog field editing

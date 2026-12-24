@@ -767,15 +767,41 @@ QUESTION_BUTTONS = ("Yes", "No", "Cancel")
 QUESTION_CUT = "..."
 
 
+PAGE_DOWN = "\033[6~"
+LAST_WORDS_ROW = "?"            # the question's own last row: "Save the options to / <path> / ?"
+PAGES_AT_MOST = 80
+
+
+def _last_row_in_view(rows):
+    """True when a row of the box holds only the question mark that ends the question."""
+    return any(row.replace("x", "").strip() == LAST_WORDS_ROW for row in rows)
+
+
+def _answer_yes_after_reading(w, xdg):
+    """The Yes of a question cut by the screen is not taken before its last row was in view: Y is refused,
+    PgDn brings the rows up, and then Y saves."""
+    saved = os.path.join(xdg, "xwpe", "xwperc")
+    w.key("y", delay=1.5)
+    assert not os.path.exists(saved), "Y was taken before the text was read"
+    for _ in range(PAGES_AT_MOST):
+        if _last_row_in_view(w.display()):
+            break
+        w.key(PAGE_DOWN, delay=0.4)
+    assert _last_row_in_view(w.display()), "the last row of the question never came into view:\n" + _screen(w.display())
+    w.key("y", delay=1.5)
+    assert os.path.exists(saved), "Y did not save the options under the folder"
+
+
 # @scenario SC-box-08
 def test_a_question_longer_than_the_screen_still_shows_its_buttons(tmp_path):
     """Save Options in a 3500 byte configuration folder asks "Save the options
     to <the path>?": the path is 55 lines on 80 columns, more than a 40 row
-    screen holds.  The text is cut and says so, and Yes, No and Cancel stay
-    on the screen, so Y answers.  The buttons used to fall below the screen
-    and only Esc was left.  A folder of 1000 bytes is 13 lines on 80 columns
-    and fits a 40 row screen, so a system that holds less than 3500 bytes of
-    path cannot show the defect and the row skips there."""
+    screen holds.  Yes, No and Cancel stay on the screen, the words scroll
+    above them, and the Yes is not taken until the last row of the words was
+    in view.  The buttons used to fall below the screen and only Esc was
+    left.  A folder of 1000 bytes is 13 lines on 80 columns and fits a 40 row
+    screen, so a system that holds less than 3500 bytes of path cannot show
+    the defect and the row skips there."""
     deep_folder.held(tmp_path, LONG_FOLDER_BYTES)
     xdg = deep_folder.folder_of_length(tmp_path / "cfg", LONG_FOLDER_BYTES)
     work = tmp_path / "work"
@@ -785,14 +811,11 @@ def test_a_question_longer_than_the_screen_still_shows_its_buttons(tmp_path):
         w.key(ALT.OPTIONS, delay=1.0)
         w.key("s", delay=1.5)
         shown = w.display()
-        w.key("y", delay=1.5)
-    text = _screen(shown)
-    assert "Save the options to" in text, text
-    for button in QUESTION_BUTTONS:
-        assert button in text, "%r is not on the screen:\n%s" % (button, text)
-    assert QUESTION_CUT in text, "the cut text does not say so:\n" + text
-    assert os.path.exists(os.path.join(xdg, "xwpe", "xwperc")), \
-        "Y did not save the options under the folder"
+        text = _screen(shown)
+        assert "Save the options to" in text, text
+        for button in QUESTION_BUTTONS:
+            assert button in text, "%r is not on the screen:\n%s" % (button, text)
+        _answer_yes_after_reading(w, xdg)
 
 
 SMALL_SCREEN_COLS = 80
@@ -862,14 +885,11 @@ def test_a_question_as_deep_as_the_system_allows_is_cut_on_a_small_screen(
         w.key(ALT.OPTIONS, delay=1.0)
         w.key("s", delay=1.5)
         shown = w.display()
-        w.key("y", delay=1.5)
-    text = _screen(shown)
-    assert "Save the options to" in text, text
-    for button in QUESTION_BUTTONS:
-        assert button in text, "%r is not on the screen:\n%s" % (button, text)
-    assert QUESTION_CUT in text, "the cut text does not say so:\n" + text
-    assert os.path.exists(os.path.join(xdg, "xwpe", "xwperc")), \
-        "Y did not save the options under the folder"
+        text = _screen(shown)
+        assert "Save the options to" in text, text
+        for button in QUESTION_BUTTONS:
+            assert button in text, "%r is not on the screen:\n%s" % (button, text)
+        _answer_yes_after_reading(w, xdg)
 
 
 QUESTION_LETTER = "ñ"      # two bytes, one cell

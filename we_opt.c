@@ -5373,7 +5373,7 @@ W_O_BTTSTR **e_add_bttstr(int x, int y, int nc, int sw, char *header,
  o->bstr[o->bn-1]->nc = nc;
  o->bstr[o->bn-1]->sw = sw;
  o->bstr[o->bn-1]->fkt = fkt;
- o->bstr[o->bn-1]->agrees = 0;
+ o->bstr[o->bn-1]->costs = 0;
  strcpy(o->bstr[o->bn-1]->header, header);
  return(o->bstr);
 }
@@ -5391,19 +5391,21 @@ void e_opt_view_reset(W_OPTSTR *o)
 }
 
 /**
- * e_opt_button_agrees - Say that the button with the code @sw answers yes to what the box asks.
+ * e_opt_button_costs - Say that the answer of the button with the code @sw cannot be taken back or gives
+ * something of the user's away.
  * @o: the box; @sw: the button's code.
  *
- * What the user gets: a box that asks for a yes and that the screen cuts takes the yes only after every
- * row of its words has been on the screen; No, Esc and the scrolling work at once.
+ * What the user gets: a question the screen cuts takes such an answer (a Yes that approves or overwrites,
+ * a No that throws away) only after every row of its words has been on the screen; Esc, Cancel and the
+ * scrolling work at once.  The owner of the question knows what each answer costs.
  */
-void e_opt_button_agrees(W_OPTSTR *o, int sw)
+void e_opt_button_costs(W_OPTSTR *o, int sw)
 {
  int i;
 
  for (i = 0; i < o->bn; i++)
   if (o->bstr[i]->sw == sw)
-   o->bstr[i]->agrees = 1;
+   o->bstr[i]->costs = 1;
 }
 
 /**
@@ -5903,6 +5905,10 @@ static void e_opt_box_refresh(WpeBox *box)
 #define E_OPT_NO_HOT (-1)
 
 static int e_opt_btn_top(const W_OPTSTR *o);
+static int e_opt_words_in_view(const W_OPTSTR *o);
+
+/* The rows of words one step of the mouse wheel moves. */
+#define E_OPT_WHEEL_ROWS 3
 
 /**
  * e_opt_element_visible - Decide whether a widget may be drawn in the frame.
@@ -6379,8 +6385,28 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
  e_refresh();
 }
 
-/* What a cut question says when a yes comes before the words were all in view. */
+/* What a cut question says when an answer that costs comes before the words were all in view. */
 #define E_OPT_UNSEEN_WORDS "Read it to the end first: PgDn shows the rest"
+/* ... and when the screen has no row for even one row of its words. */
+#define E_OPT_TOO_SMALL_FMT "Needs a screen of %d x %d; this one is %d x %d"
+
+/**
+ * e_opt_least_rows - The rows of screen a cut question needs to show one row of its words and its buttons.
+ * @o: the question, its buttons pinned.
+ * Return: the rows, counting the menu bar and the status row.
+ */
+static int e_opt_least_rows(const W_OPTSTR *o)
+{
+ int i, last = 0;
+
+ for (i = 0; i < o->bn; i++)
+  if (o->bstr[i]->y > last)
+   last = o->bstr[i]->y;
+ for (i = 0; i < o->sn; i++)
+  if (o->sstr[i]->y > last)
+   last = o->sstr[i]->y;
+ return(last - e_opt_btn_top(o) + 1 + 5 + 2);    /* the buttons, the frame with a row of words between blanks, bar and status */
+}
 
 /**
  * e_opt_refuse_unseen - Do not take a yes to words that were not all in view.
@@ -6392,17 +6418,24 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
 static void e_opt_refuse_unseen(W_OPTSTR *o, struct opt_run *r, int i)
 {
  char fitted[WPE_FIT_SIZE(E_OPT_ROW_CELLS)];
+ char small[E_OPT_ROW_CELLS];
+ const char *words = E_OPT_UNSEEN_WORDS;
  int inner = o->xe - o->xa - 3;
  WpeFit fit;
 
- wpe_ui_trace("yes refused: part of the question has not been in view");
+ wpe_ui_trace("answer refused: part of the question has not been in view");
  r->c = o->bstr[i]->sw;
  r->sw = OPT_FOCUS;
+ if (e_opt_words_in_view(o) < 1)       /* no row of the words fits: the words cannot be scrolled in */
+ {
+  WPE_FMT_SHOWN(small, E_OPT_TOO_SMALL_FMT, o->box->place.w, e_opt_least_rows(o), MAXSCOL, MAXSLNS);
+  words = small;
+ }
  if (inner < 1)
   return;
  if (inner > E_OPT_ROW_CELLS)
   inner = E_OPT_ROW_CELLS;
- fit = wpe_fit_start(fitted, sizeof fitted, E_OPT_UNSEEN_WORDS, inner);
+ fit = wpe_fit_start(fitted, sizeof fitted, words, inner);
  e_pr_text(o->xa + 2, o->ye - 1, fitted, o->ftt, inner > fit.cells ? inner : 0, E_OPT_NO_HOT, o->ftt);
  e_refresh();
 }
@@ -6889,7 +6922,7 @@ static int e_opt_activate_button(W_OPTSTR *o, struct opt_run *r, int i)
 {
  W_O_BTTSTR *b = o->bstr[i];
 
- if (b->agrees && e_opt_ask_scrolls(o) && e_opt_unseen(o))
+ if (b->costs && e_opt_ask_scrolls(o) && e_opt_unseen(o))
  {
   e_opt_refuse_unseen(o, r, i);
   return OPT_CONTINUE;
@@ -6921,7 +6954,7 @@ static int e_opt_activate_button(W_OPTSTR *o, struct opt_run *r, int i)
  */
 static int e_opt_text_scroll_rows(const W_OPTSTR *o, int c)
 {
- int page = o->ye - o->ya - 3;
+ int page = e_opt_words_in_view(o) - 1;   /* the rows of words in view, less one that stays for the eye */
 
  if (!e_opt_ask_scrolls(o) || o->box == NULL || o->box->fits)
   return(0);
@@ -6931,6 +6964,10 @@ static int e_opt_text_scroll_rows(const W_OPTSTR *o, int c)
   return(-1);
  if (c == CDO)
   return(1);
+ if (c == WPE_SCROLL_UP)
+  return(-E_OPT_WHEEL_ROWS);
+ if (c == WPE_SCROLL_DOWN)
+  return(E_OPT_WHEEL_ROWS);
  if (c == BUP)
   return(-page);
  if (c == BDO)
@@ -6997,8 +7034,6 @@ static int e_opt_is_move_key(W_OPTSTR *o, int c)
 }
 
 static int e_opt_only_ok(const W_OPTSTR *o);
-static int e_opt_btn_top(const W_OPTSTR *o);
-
 /**
  * e_opt_ask_scrolls - Is this a question that scrolls when the screen cuts it?
  * @o: the dialog.
@@ -7007,7 +7042,14 @@ static int e_opt_btn_top(const W_OPTSTR *o);
  */
 static int e_opt_ask_scrolls(const W_OPTSTR *o)
 {
- return(o->ask != NULL && !o->clipped_answers && !e_opt_only_ok(o));
+ int i;
+
+ if (o->ask == NULL || o->clipped_answers || e_opt_only_ok(o))
+  return(0);
+ for (i = 0; i < o->bn; i++)
+  if (o->bstr[i]->costs)
+   return(1);                      /* its owner named an answer that costs something: it scrolls */
+ return(0);
 }
 
 /**
@@ -7019,7 +7061,9 @@ static int e_opt_unseen(const W_OPTSTR *o)
 {
  int i;
 
- for (i = 0; i < o->tn && i < E_OPT_SEEN_MAX; i++)
+ if (o->tn > E_OPT_SEEN_MAX)
+  return(1);                       /* more rows than the table holds: not every one can have been in view */
+ for (i = 0; i < o->tn; i++)
   if (!o->seen_text[i])
    return(1);
  return(0);
@@ -7200,6 +7244,19 @@ static int e_opt_btn_top(const W_OPTSTR *o)
   if (o->sstr[i]->y < top)
    top = o->sstr[i]->y;
  return(top);
+}
+
+/**
+ * e_opt_words_in_view - How many rows of words a cut question shows above its pinned buttons.
+ * @o: the question, its buttons pinned.
+ * Return: the rows, 0 or less when none fits.
+ *
+ * The words stand from row 2; the row above the buttons stays blank.  The drawing, the scroll and the
+ * page all take their rows from here, so none of them can step over a row.
+ */
+static int e_opt_words_in_view(const W_OPTSTR *o)
+{
+ return(e_opt_btn_top(o) - 3);
 }
 
 /**

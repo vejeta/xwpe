@@ -1,20 +1,25 @@
-"""A question the screen cuts keeps its buttons in view, scrolls its words, and takes no yes before they were read.
+"""A question the screen cuts keeps its buttons in view, scrolls its words, and takes no answer that costs before they were read.
 
 Close window on a changed file asks "Do you want to save?" in a box of three rows of words and three buttons.
-On a screen with nine rows the frame holds fewer rows than that: the buttons stay at the bottom, Up, Down,
-PgUp and PgDn move the words above them, and the Yes waits until every row of the words was on the screen.
-No, Cancel and Esc answer at once.
+On a screen with few rows the frame holds fewer rows than that: the buttons stay at the bottom, Up, Down,
+PgUp, PgDn and the mouse wheel move the words above them, and the Yes and the No (which gives the file up)
+wait until every row of the words was on the screen.  Cancel and Esc answer at once.
 """
+import pytest
 from wpe_driver import WpeSession
 
 SEED = "int main(void){return 0;}\n" * 5
 CLOSE = "\x17"                      # Ctrl-W
 DOWN = "\033[B"
+PAGE_DOWN = "\033[6~"
+WHEEL_DOWN = "\033[<65;5;3M"        # SGR mouse: one step of the wheel down, over the box
 ALT_Y = "\033y"
 ALT_N = "\033n"
 ESC = "\033"
-COLS, ROWS = 40, 9
+COLS = 40
 BUTTONS = ("Yes", "No", "Cancel")
+LAST_ROW_WORD = "Do you want"       # the last row of the words: "Do you want to save File ?"
+PAGES_AT_MOST = 12
 
 
 def _screen(s):
@@ -33,28 +38,64 @@ def _open_question(s):
     assert _asking(s), "no question with its buttons in view:\n" + _screen(s)
 
 
+def _read_to_the_end(s, key):
+    for _ in range(PAGES_AT_MOST):
+        if LAST_ROW_WORD in _screen(s):
+            return
+        s.key(key, delay=0.5)
+    assert LAST_ROW_WORD in _screen(s), "the last row of the words never came into view:\n" + _screen(s)
+
+
 def test_the_buttons_of_a_cut_question_are_in_view(tmp_path):
-    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as s:
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=9) as s:
         _open_question(s)
 
 
 def test_a_yes_to_a_cut_question_waits_until_all_its_words_were_in_view(tmp_path):
-    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as s:
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=9) as s:
         _open_question(s)
         s.key(ALT_Y, delay=0.8)
         assert _asking(s), "a yes was taken to words that were not all in view:\n" + _screen(s)
-        s.key(DOWN, delay=0.8)
-        s.key(DOWN, delay=0.8)
-        assert "save" in _screen(s), "the last row of the words did not come into view:\n" + _screen(s)
+        _read_to_the_end(s, DOWN)
         s.key(ALT_Y, delay=1.0)
         assert not _asking(s), "the yes is not taken after all the words were in view:\n" + _screen(s)
 
 
-def test_no_and_esc_answer_a_cut_question_at_once(tmp_path):
-    for key in (ALT_N, ESC):
-        folder = tmp_path / ("k%d" % ord(key[-1]))
-        folder.mkdir()
-        with WpeSession(str(folder), SEED, cols=COLS, rows=ROWS) as s:
-            _open_question(s)
-            s.key(key, delay=1.0)
-            assert not _asking(s), "%r did not answer the question:\n%s" % (key, _screen(s))
+@pytest.mark.parametrize("rows", [8, 9, 10, 11, 12])
+def test_pages_down_reach_the_last_row_at_every_height_and_then_the_yes_comes(tmp_path, rows):
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=rows) as s:
+        _open_question(s)
+        _read_to_the_end(s, PAGE_DOWN)
+        s.key(ALT_Y, delay=1.0)
+        assert not _asking(s), "PgDn read the words to the end and the yes was still refused:\n" + _screen(s)
+
+
+def test_the_wheel_scrolls_the_words_of_a_cut_question(tmp_path):
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=9) as s:
+        _open_question(s)
+        before = _screen(s)
+        s.key(WHEEL_DOWN, delay=0.8)
+        assert _screen(s) != before, "the wheel moved no row:\n" + before
+
+
+def test_a_no_that_gives_the_file_up_waits_for_the_words_too(tmp_path):
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=9) as s:
+        _open_question(s)
+        s.key(ALT_N, delay=0.8)
+        assert _asking(s), "a No that gives the file up was taken before the words were read:\n" + _screen(s)
+
+
+def test_esc_answers_a_cut_question_at_once(tmp_path):
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=9) as s:
+        _open_question(s)
+        s.key(ESC, delay=1.0)
+        assert not _asking(s), "Esc did not answer the question:\n" + _screen(s)
+
+
+@pytest.mark.parametrize("rows", [6, 7])
+def test_where_no_row_of_the_words_fits_the_screen_says_what_it_needs(tmp_path, rows):
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=rows) as s:
+        s.key("zz", delay=0.3)
+        s.key(CLOSE, delay=1.6)
+        s.key(ALT_Y, delay=0.8)
+        assert "Needs a screen of" in _screen(s), "the screen says nothing of what it needs:\n" + _screen(s)

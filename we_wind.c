@@ -1502,7 +1502,7 @@ static const E_MsgTable e_msg_quit_only = E_MSG_QUIT_TABLE(e_msg_quit_only_butto
 static const E_MsgTable e_msg_end_work = E_MSG_ASKED_TABLE(e_msg_end_work_buttons, WPE_ESC);
 
 static int e_message_asks_to_scroll(const E_MsgTable *t);
-static void e_message_mark_agreeing(W_OPTSTR *o, const E_MsgTable *t);
+static void e_message_mark_costing(W_OPTSTR *o, const E_MsgTable *t);
 
 /* The columns around a row of buttons: the first starts this far in, the last
    ends this far from the frame, and two buttons leave this gap between. */
@@ -1829,7 +1829,7 @@ static int e_message_build(W_OPTSTR *o, void *ud)
  if (crsw != t->button[0].key || check != NULL)
   o->bgsw = crsw;         /* the focus starts there: Enter presses the focused button */
  e_message_add_buttons(o, t);
- e_message_mark_agreeing(o, t);
+ e_message_mark_costing(o, t);
  return(0);
 }
 
@@ -1844,18 +1844,21 @@ static int e_message_asks_to_scroll(const E_MsgTable *t)
 }
 
 /**
- * e_message_mark_agreeing - Tell the engine which button of a question is the yes.
+ * e_message_mark_costing - Tell the engine which answers of a question cost something.
  * @o: the box with its buttons; @t: the table.
+ *
+ * A Yes that approves or overwrites and a No that throws away cannot be taken back; only Cancel, which is
+ * Esc, changes nothing.  A question that says nothing has it so on every button but Cancel.
  */
-static void e_message_mark_agreeing(W_OPTSTR *o, const E_MsgTable *t)
+static void e_message_mark_costing(W_OPTSTR *o, const E_MsgTable *t)
 {
  int i;
 
  if (!e_message_asks_to_scroll(t))
   return;
  for (i = 0; i < t->count; i++)
-  if (t->button[i].answer == 'Y')
-   e_opt_button_agrees(o, t->button[i].key);
+  if (t->button[i].key != WPE_ESC)
+   e_opt_button_costs(o, t->button[i].key);
 }
 
 /**
