@@ -32,7 +32,7 @@ we_child.c|wpe_child_helper_stream_take|1|child||the children's owner reads the 
 we_contain_lock.c|lock_witness_wait|1|handshake||the witness process waits for end of file on the pipe its helper made: it reads no line and keeps no byte, and ends when the helper closes its end or dies
 we_contain_lock.c|lock_measure_twin|1|handshake||the helper reads the one answer of its own measuring child from a pipe it made, after the child is made; the child writes it whole and ends, and the read is not asked again
 we_ai.c|ai_capture_read_ready|1|loop|wpe_child_fd_private|a child's output pipe, made private and non-blocking by the children's owner
-we_ai.c|wpe_ai_stream_pump|1|loop|wpe_child_fd_private|a child's output pipe, as above
+we_ai.c|ai_claudecli_pump|1|loop|wpe_child_fd_private|a child's output pipe, as above
 we_ai_host.c|wpe_host_pump|1|loop|wpe_child_fd_private|the agent host's output pipe, as above
 we_contain_face.c|face_relay|1|loop|wpe_child_fd_private|a lane command's output pipe, as above, copied to the standard output
 we_fdloop.c|wpe_signal_serve|1|loop|wpe_signal_end_nonblocking|the loop's signal pipe (a handler's wake-up byte), made non-blocking and close-on-exec when it is made, read when poll says it is readable and thrown away
