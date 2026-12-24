@@ -171,7 +171,7 @@ jobs:
         run: >-
           make check
           TESTS="tests/check-build-config.sh test_checkheader test_syntax_def test_fdloop test_clipboard
-          test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor
+          test_lsp_doctor test_lsp_semantic test_lsp_truecolor
           test_dap test_ai_http test_ai_diff test_fmt test_numtext
           test_brkmatch test_rowread
           tests/check-fmt-writes.sh tests/check-brk-bounds.sh"

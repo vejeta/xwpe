@@ -33,7 +33,10 @@ base, image, absent:R, condition).  Three things must agree with it, offline:
   C7  a job that runs a display layer expects every tool of kind layer that
       a manifest row of that layer needs, so a tool dropped from the image
       fails here instead of the layer skipping whole on the runner;
-  F1  no foreign cut: `timeout` and `gtimeout` are not the command of any
+  C8  every program and script a workflow names in a TESTS="..." is one
+      Makefile.am knows: a name nothing builds ends the job red with no test
+      failed;
+  F1 no foreign cut: `timeout` and `gtimeout` are not the command of any
       line of a workflow or of tests/*.sh, nor the first word of an argument
       list in tests/**/*.py (tracked files only).  The cut program of an image
       differs from image to image, and one of them ended its grace at once;
@@ -105,6 +108,11 @@ STEP_START = re.compile(r"^      - ")
 STEP_NAME = re.compile(r"^(?:      - |        )name:\s*(.+?)\s*$")
 JOB_START = re.compile(r"^  [A-Za-z0-9_-]+:\s*$")
 PYTEST_RUN = re.compile(r"-m pytest\b")
+# The tests a `make check` of a workflow names, and a name as Makefile.am
+# writes one (rule C8).
+MAKEFILE = "Makefile.am"
+NAMED_TESTS = re.compile(r'\bTESTS="([^"$`]*)"')
+MAKE_WORD = re.compile(r"[A-Za-z0-9_./-]+")
 # Folders of tests/ that are not this tree's own tests.
 NOT_OURS = (os.path.join("tests", ".venv"), os.path.join("tests", "eval"),
             "__pycache__")
@@ -340,7 +348,25 @@ def check_tree(root):
     problems.extend(plan_findings(root))
     problems.extend(foreign_cut_findings(root))
     problems.extend(uncut_step_findings(root))
+    problems.extend(named_test_findings(root))
     return problems
+
+
+def named_test_findings(root):
+    """C8: the names a workflow hands to `make check` are in Makefile.am.  For
+    a test that was removed or renamed there make finds no result to put into
+    its summary, and the job is red with every other test passed."""
+    with open(os.path.join(root, MAKEFILE), encoding="utf-8") as fh:
+        known = set(MAKE_WORD.findall(without_comments(fh.read())))
+    findings = []
+    for path in sorted(glob.glob(os.path.join(root, ".github", "workflows", "*.yml"))):
+        with open(path, encoding="utf-8") as fh:
+            text = without_comments(fh.read())
+        for names in NAMED_TESTS.findall(text):
+            findings.extend("%s: `make check` names %s, which %s does not have"
+                            % (os.path.basename(path), name, MAKEFILE)
+                            for name in names.split() if name not in known)
+    return findings
 
 
 def gate_tool_choices(root, layer):
@@ -1073,6 +1099,8 @@ CANARIES = (
     ("cut-status-masked", SHARD_SCRIPT, "|| rc=$?", "|| true", "hide a cut"),
     ("gate-skipped", WORKFLOW, "    needs: [build, suite]\n", "    needs: [build]\n",
      "job gate:"),
+    ("test-gone-from-the-makefile", WORKFLOW, "test_lsp_doctor test_lsp_semantic",
+     "test_lsp_gone test_lsp_doctor test_lsp_semantic", "names test_lsp_gone, which"),
     ("unknown-kind", RECORD, "|apt|17.1", "|installed|17.1", "is none of"),
     ("no-package", RECORD, "gdb|gdb|apt|", "gdb|-|apt|", "needs a package"),
 )
@@ -1110,6 +1138,7 @@ def selftest(root):
         os.makedirs(os.path.join(base, "tests"))
         shutil.copytree(os.path.join(root, ".github", "workflows"),
                         os.path.join(base, ".github", "workflows"))
+        shutil.copy(os.path.join(root, MAKEFILE), os.path.join(base, MAKEFILE))
         shutil.copy(os.path.join(root, RECORD), os.path.join(base, RECORD))
         shutil.copy(os.path.join(root, INSTALL_SCRIPT), os.path.join(base, INSTALL_SCRIPT))
         shutil.copy(os.path.join(root, SHARD_SCRIPT), os.path.join(base, SHARD_SCRIPT))
