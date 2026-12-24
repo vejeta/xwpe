@@ -1469,7 +1469,14 @@ def apply(state, action):
         carried = st.pt != state.pt
         saved_pt = st.pt
         st.pt = list(state.pt)
-        removed = _follow_markers(st, state.rows, st.rows, apply=not carried)
+        # a line command takes the markers with their lines; every other change pushes only the markers behind it
+        if name in lines.LINE_ACTIONS:
+            where = BY_PLACE_NONE
+        elif name in blocks.BLOCK_ACTIONS and name != "edit_paste":     # a paste pushes a marker standing at its place
+            where = BY_PLACE_AT_IT
+        else:
+            where = BY_PLACE_BEFORE_IT
+        removed = _follow_markers(st, state.rows, st.rows, apply=not carried, by_place=where, place=pre)
         if carried:
             st.pt = saved_pt
     else:
@@ -1560,7 +1567,13 @@ def _marker_through(a, b, off, stay=False):
     return len(b), False
 
 
-def _follow_markers(st, old_rows, new_rows, stay=False, apply=True):
+# How _follow_markers matches a marker to the text by position: not at all (a line command takes its lines with it),
+# a marker before the first changed byte stays (typing pushes one standing on it), or one at the place stays too
+# (a block put in, a delete: the editor leaves it).
+BY_PLACE_NONE, BY_PLACE_BEFORE_IT, BY_PLACE_AT_IT = 0, 1, 2
+
+
+def _follow_markers(st, old_rows, new_rows, stay=False, apply=True, by_place=BY_PLACE_NONE, place=None):
     """The markers follow their text from @old_rows to @new_rows (SC-edit-model-28):
     each one that is set goes with the byte it stood on; a marker that was
     never set stays unset.  @stay: the replay of a character record, which
@@ -1577,9 +1590,38 @@ def _follow_markers(st, old_rows, new_rows, stay=False, apply=True):
                                                    autojunk=False).get_opcodes()]
     removed = {}
     moved = []
+    new_text, new_starts = _text_offsets(new_rows)
+    prefix = 0
+    while prefix < len(old_text) and prefix < len(new_text) and old_text[prefix] == new_text[prefix]:
+        prefix += 1
+    if place is not None and 0 <= place[0] < len(old_starts):
+        # text that goes in equal to the text that stands there makes a diff run on past the place it went in
+        # at: the cursor the key acted at is where it went in
+        prefix = min(prefix, old_starts[place[0]] + min(place[1], len(old_rows[place[0]].data)))
+    grown = len(new_text) - len(old_text)
+    pure_insertion = grown > 0 and old_text[prefix:] == new_text[prefix + grown:]
     for n, (py, px) in enumerate(st.pt):
         if py < 0 or py >= len(old_rows):
             moved.append((py, px))
+            continue
+        off = old_starts[py] + min(px, len(old_rows[py].data))
+        at_place = off == prefix and by_place and px > 0 and by_place == BY_PLACE_AT_IT
+        if by_place and (off < prefix or at_place):
+            # text put in or taken out pushes only the markers behind the place it goes in: one before it keeps
+            # its byte, whichever row the rows' identity makes of it
+            removed[n] = off
+            moved.append(_offset_point(new_rows, new_starts, off))
+            continue
+        if by_place and off == prefix and not pure_insertion and prefix < len(old_text):
+            # a change that starts at the marker's place (a selection replaced, text taken out from there) leaves
+            # it on the first byte of what comes in, or at the seam when nothing does
+            removed[n] = off
+            moved.append(_offset_point(new_rows, new_starts, min(off, len(new_text))))
+            continue
+        if by_place and off == prefix and pure_insertion:
+            # text put in at the very place of a marker pushes it behind the text, however the rows line up
+            removed[n] = off
+            moved.append(_offset_point(new_rows, new_starts, off + len(new_text) - len(old_text)))
             continue
         point, _gone = _marker_through_rows(blocks, old_rows, new_rows, py, px, stay)
         removed[n] = old_starts[py] + min(px, len(old_rows[py].data))

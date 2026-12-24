@@ -783,6 +783,21 @@ def test_a_marker_at_the_end_of_a_selection_a_break_replaces_goes_behind_the_bre
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("row_name,seed,steps", [("r040", 2, 46), ("r004", 1, 43), ("r081", 1, 84), ("r077", 2, 78),
+                                                  ("r072", 2, 44), ("r075", 1, 16)])
+def test_markers_go_by_their_place_when_text_goes_in_or_out(tmp_path, row_name, seed, steps):
+    """Editor chapter, Markers: text put in pushes only the markers behind the place it goes in; one before it, or at
+    the place inside a line, stays, and one at the start of a line the text goes in front of is pushed down with it;
+    a change that starts at a marker leaves it on the first byte of what comes in.  These are walks of the array that
+    a diff of the text lined up wrongly: copy, paste and move of a block, a break over a selection and Delete Line."""
+    from edit_model import covering, lockstep
+    row = next(r for r in covering.load() if r.name == row_name)
+    walked = lockstep.Walk(str(tmp_path), None, seed, steps, row=row).run()
+    bad = [(d.step, d.action, d.model, d.editor) for d in walked.disagreements if d.field == "markers"]
+    assert bad == [], bad
+
+
+# @scenario SC-edit-model-26
 def test_a_delete_in_a_wrapped_line_takes_up_the_words_that_fit_as_the_reader_cuts_them(tmp_path):
     """Compatibility chapter, wrapping: the one wrap rule cuts a line after the last blank or dash that fits in Max.
     Columns, so after a delete the rows of this line are the rows the file reader makes of the same text: a word that
