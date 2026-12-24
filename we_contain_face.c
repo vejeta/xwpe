@@ -385,66 +385,17 @@ static volatile sig_atomic_t face_interrupted;
 static int face_end_asked;
 static int face_output_lost;    /* a write to the standard output failed for good: some output is gone */
 
-/*
- * The stop pipe: a signal that asks the lane to stop also writes one byte here, and every wait of the
- * face (the loop's and the wait for room on the output) has its read end in the set it sleeps on.  A
- * signal that lands between a look at the flag and the sleep leaves a byte in the pipe, so the sleep
- * ends at once instead of missing the signal.  A pipe, not ppoll: ppoll is not on every system the
- * face builds for (macOS has none), and the loop's own wait is a poll the face does not own.
+/**
+ * face_on_signal - The lane itself was asked to stop: the command is ended in the loop, not here.
+ *
+ * The flag says a stop was asked; the loop's signal pipe ends the sleep of every wait of the face (the
+ * loop's and the wait for room on the output), also one that began after the flag was last looked at.
  */
-#define FACE_STOP_NONE (-1)
-static int face_stop_rd = FACE_STOP_NONE;
-static int face_stop_wr = FACE_STOP_NONE;
-
-/** face_on_signal - The lane itself was asked to stop: the command is ended in the loop, not here. */
 static void face_on_signal(int sig)
 {
- static const char wake = 1;
- int saved_errno = errno;
-
  (void)sig;
  face_interrupted = 1;
- if (face_stop_wr != FACE_STOP_NONE && write(face_stop_wr, &wake, 1) < 0)
-  ;     /* a full pipe already holds a wake-up */
- errno = saved_errno;
-}
-
-/**
- * face_on_stop_byte - The loop saw the stop pipe readable: empty it.
- * @fd: the read end; @data: unused.
- *
- * The flag is what says a stop was asked; the byte only woke the sleep, so it is thrown away and the
- * wait looks at the flag again.
- */
-static void face_on_stop_byte(int fd, void *data)
-{
- char buf[FACE_READ_CHUNK];
-
- (void)data;
- while (read(fd, buf, sizeof buf) > 0)
-  ;
-}
-
-/**
- * face_stop_open - Make the stop pipe and give its read end to the loop.
- *
- * Without a pipe (no descriptor left) the flag alone is kept, as before: the window between a look at
- * the flag and the sleep stays open then, and nothing else is lost.
- */
-static void face_stop_open(void)
-{
- int fds[2];
-
- if (pipe(fds) < 0)
-  return;
- if (wpe_child_fd_private(fds[0]) < 0 || wpe_child_fd_private(fds[1]) < 0) {
-  close(fds[0]);
-  close(fds[1]);
-  return;
- }
- face_stop_rd = fds[0];
- face_stop_wr = fds[1];
- wpe_fd_add(face_stop_rd, POLLIN, face_on_stop_byte, NULL);
+ wpe_loop_signal_wake();
 }
 
 /** face_on_ended - The owner reports the command's end. */
@@ -472,7 +423,7 @@ static void face_say(const char *line)
  * A reader that is slower than the command (a pipe on a non-blocking descriptor, a busy terminal) would
  * otherwise lose the bytes it had no room for.  The wait ends when the reader makes room or goes away,
  * and a signal that asks the lane to stop ends it at once, even one that landed just before the wait
- * began (its byte is in the stop pipe): the caller looks at the flag again.
+ * began (its byte is in the loop's signal pipe): the caller looks at the flag again.
  */
 static void face_wait_writable(void)
 {
@@ -482,8 +433,8 @@ static void face_wait_writable(void)
  memset(p, 0, sizeof p);
  p[0].fd = STDOUT_FILENO;
  p[0].events = POLLOUT;
- if (face_stop_rd != FACE_STOP_NONE) {
-  p[1].fd = face_stop_rd;
+ if (wpe_loop_signal_fd() >= 0) {
+  p[1].fd = wpe_loop_signal_fd();
   p[1].events = POLLIN;
   n = 2;
  }
@@ -574,7 +525,7 @@ static void face_install_signals(void)
 {
  struct sigaction sa;
 
- face_stop_open();
+ wpe_loop_signal_open();
  memset(&sa, 0, sizeof sa);
  sa.sa_handler = face_on_signal;
  sigemptyset(&sa.sa_mask);

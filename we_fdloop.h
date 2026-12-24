@@ -147,6 +147,18 @@ typedef void (*wpe_loop_owed_fn)(void);
 int  wpe_loop_owed_set(wpe_loop_owed_fn fn);
 void wpe_loop_owe(void);
 
+/* The wake a signal handler gives a wait.  A wait looks at its condition and
+   then sleeps; a signal that sets the condition between the two would not
+   end the sleep.  The handler calls wpe_loop_signal_wake() after it sets the
+   condition, and every sleep of the loop watches the pipe that call writes.
+   wpe_loop_signal_open() makes the pipe, once, before the handler is
+   installed (0, or -1 when no pipe could be made: the window stays then).
+   wpe_loop_signal_fd() is the read end, for a sleep outside the loop that
+   must end at once on the same signal, or a negative number without a pipe. */
+int  wpe_loop_signal_open(void);
+void wpe_loop_signal_wake(void);
+int  wpe_loop_signal_fd(void);
+
 /* The editor's side (we_hfkt.c): watch an fd and say so on the bottom row
    when the loop cannot; wait for a key whether or not the keyboard is
    watched.  Every callback consumes what made its fd ready, or stops

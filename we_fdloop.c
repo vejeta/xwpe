@@ -1704,6 +1704,123 @@ static void wpe_fd_run_ready(const int *map, int n)
  }
 }
 
+/* The signal pipe: a handler writes one byte, every sleep of the loop watches
+   the read end.  Not in fd_table: it is no source, so a wait with nothing else
+   to wait for still ends at once, as wpe_loop_has_sources says. */
+#define WPE_SIGNAL_NONE (-1)
+#define WPE_SIGNAL_DRAIN 64
+static int wpe_signal_rd = WPE_SIGNAL_NONE;
+static int wpe_signal_wr = WPE_SIGNAL_NONE;
+
+/**
+ * wpe_signal_end_nonblocking - Make one end of the signal pipe non-blocking
+ * and closed on exec.
+ * @fd: the end.  Return: 0, or -1 when the system refused.
+ *
+ * The handler's write must never block, and a command the editor starts must
+ * not inherit the pipe.
+ */
+static int wpe_signal_end_nonblocking(int fd)
+{
+ int flags = fcntl(fd, F_GETFL);
+
+ if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0)
+  return -1;
+ flags = fcntl(fd, F_GETFD);
+ if (flags < 0 || fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0)
+  return -1;
+ return 0;
+}
+
+/**
+ * wpe_loop_signal_open - Make the pipe a signal handler wakes the loop by.
+ *
+ * Called once before the handler is installed; calling it again changes
+ * nothing.  A handler that sets what a wait asks for and then calls
+ * wpe_loop_signal_wake() ends that wait at once, also when the signal came
+ * between the wait's look at its condition and its sleep.
+ * Return: 0, or -1 when no pipe could be made.
+ */
+int wpe_loop_signal_open(void)
+{
+ int fds[2];
+
+ if (wpe_signal_rd != WPE_SIGNAL_NONE)
+  return 0;
+ if (pipe(fds) < 0)
+  return -1;
+ if (wpe_signal_end_nonblocking(fds[0]) < 0 ||
+     wpe_signal_end_nonblocking(fds[1]) < 0)
+ {
+  wpe_fd_close(fds[0]);
+  wpe_fd_close(fds[1]);
+  return -1;
+ }
+ wpe_signal_wr = fds[1];
+ wpe_signal_rd = fds[0];
+ return 0;
+}
+
+/**
+ * wpe_loop_signal_wake - In a signal handler: end the sleep the loop is in,
+ * or is about to go into.
+ *
+ * One write() to a non-blocking pipe, safe in a handler; errno is kept.  A
+ * full pipe already holds a wake-up.  Without wpe_loop_signal_open it does
+ * nothing.
+ */
+void wpe_loop_signal_wake(void)
+{
+ static const char wake = 1;
+ int saved_errno = errno;
+
+ if (wpe_signal_wr != WPE_SIGNAL_NONE && write(wpe_signal_wr, &wake, 1) < 0)
+  ;
+ errno = saved_errno;
+}
+
+/**
+ * wpe_loop_signal_fd - The read end of the signal pipe.
+ *
+ * For a sleep outside the loop that a signal must end as well (a wait for
+ * room on the output).  Its bytes are the loop's to empty.
+ * Return: the descriptor, or a negative number when there is no pipe.
+ */
+int wpe_loop_signal_fd(void)
+{
+ return wpe_signal_rd;
+}
+
+/**
+ * wpe_signal_collect - Add the signal pipe to the poll() set.
+ * @pfd: the set, @n entries filled already.
+ * Return: 1 when it was added, else 0.
+ */
+static int wpe_signal_collect(struct pollfd *pfd, int n)
+{
+ if (wpe_signal_rd == WPE_SIGNAL_NONE)
+  return 0;
+ pfd[n].fd = wpe_signal_rd;
+ pfd[n].events = POLLIN;
+ pfd[n].revents = 0;
+ return 1;
+}
+
+/**
+ * wpe_signal_serve - Empty the signal pipe after it woke the loop.
+ *
+ * The bytes only woke the sleep: the flag the handler set is what says what
+ * happened.  Counted as work, so a wait asks its condition again.
+ */
+static void wpe_signal_serve(void)
+{
+ char buf[WPE_SIGNAL_DRAIN];
+
+ while (read(wpe_signal_rd, buf, sizeof buf) > 0)
+  ;
+ wpe_loop_work++;
+}
+
 /**
  * wpe_fd_poll - Wait for an fd or a timer, then run what is ready.
  * @timeout_ms: the longest wait, or -1 for no bound other than the timers.
@@ -1722,19 +1839,22 @@ static void wpe_fd_run_ready(const int *map, int n)
  */
 int wpe_fd_poll(int timeout_ms)
 {
- struct pollfd pfd[WPE_FD_MAX + WPE_FD_WRITERS_MAX];
+ struct pollfd pfd[WPE_FD_MAX + WPE_FD_WRITERS_MAX + 1];
  int map[WPE_FD_MAX];
  int wmap[WPE_FD_WRITERS_MAX];
- int n, nw, ready;
+ int n, nw, ns, ready;
 
  n = wpe_fd_collect(pfd, map);
  nw = wpe_fd_collect_writers(pfd, n, wmap);
  if (n + nw == 0 && !wpe_timer_pending() && !wpe_loop_owed_pending())
   return 0;
- ready = poll(pfd, n + nw, wpe_fd_poll_bound(timeout_ms));
+ ns = wpe_signal_collect(pfd, n + nw);
+ ready = poll(pfd, n + nw + ns, wpe_fd_poll_bound(timeout_ms));
  if (ready < 0)
   return ready;
  wpe_fd_note_ready(pfd, map, n);
+ if (ns && pfd[n + nw].revents)
+  wpe_signal_serve();
  if (ready > 0)
  {
   wpe_loop_work_begin();

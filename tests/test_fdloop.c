@@ -2893,6 +2893,74 @@ static int test_read_line_deadline_holds_under_a_storm_of_signals(void)
  return rc;
 }
 
+/* --- the signal pipe: a signal between the look at the condition and the sleep. */
+
+static volatile sig_atomic_t signal_seen;
+
+/* A handler as the face's: it sets what the wait asks for, then wakes the loop. */
+static void on_signal_that_sets_the_flag(int sig)
+{
+ (void)sig;
+ signal_seen = 1;
+ wpe_loop_signal_wake();
+}
+
+/* The condition as a wait asks it: the look comes first, the signal lands
+ * right after it and before the sleep, and the answer is the look's. */
+static int pred_signal_lands_after_the_look(void)
+{
+ int looked = signal_seen;
+
+ if (!looked)
+  raise(SIGUSR1);
+ return looked;
+}
+
+/* A signal that lands after the wait asked its condition and before it slept
+ * ends the wait at once, not at the deadline. */
+static int test_a_signal_between_the_look_and_the_sleep_ends_the_wait(void)
+{
+ struct sigaction act, before;
+ int p[2], r;
+ long t0, took;
+
+ if (wpe_loop_signal_open() != 0 || pipe(p) != 0) return 1;
+ memset(&act, 0, sizeof act);
+ act.sa_handler = on_signal_that_sets_the_flag;
+ sigemptyset(&act.sa_mask);
+ sigaction(SIGUSR1, &act, &before);
+ signal_seen = 0;
+ wpe_fd_add(p[0], POLLIN, NULL, NULL);
+ t0 = now_ms();
+ r = wpe_fd_wait_for(pred_signal_lands_after_the_look, WAIT_DEADLINE_MS, WAIT_LABEL);
+ took = now_ms() - t0;
+ wpe_fd_del(p[0]);
+ close(p[0]); close(p[1]);
+ sigaction(SIGUSR1, &before, NULL);
+ if (r != WPE_WAIT_DONE)
+ { printf("FAIL: the signal was lost, the wait gave %d after %ld ms\n", r, took); return 1; }
+ if (took >= WAIT_EARLY_MS)
+ { printf("FAIL: the signal ended the wait only after %ld ms\n", took); return 1; }
+ return 0;
+}
+
+/* The signal pipe is no source: with nothing else to wait for a wait still
+ * ends at once, as it does without the pipe. */
+static int test_the_signal_pipe_is_not_a_source(void)
+{
+ long t0 = now_ms(), took;
+ int r;
+
+ if (wpe_loop_signal_fd() < 0) { printf("FAIL: no signal pipe\n"); return 1; }
+ r = wpe_fd_wait_for(pred_never, WAIT_IDLE_DEADLINE_MS, WAIT_LABEL);
+ took = now_ms() - t0;
+ if (r != WPE_WAIT_TIMEOUT)
+ { printf("FAIL: the signal pipe made the idle wait give %d\n", r); return 1; }
+ if (took > NEVER_MS)
+ { printf("FAIL: the idle wait slept %ld ms on the signal pipe\n", took); return 1; }
+ return 0;
+}
+
 int main(void)
 {
  int rc = 0;
@@ -2973,6 +3041,8 @@ int main(void)
  rc |= test_a_queue_the_loop_closes_forgets_its_owner();
  rc |= test_the_failure_owner_is_refused_where_it_cannot_be_kept();
  rc |= test_a_queue_the_loop_closes_has_no_owner_when_its_number_is_lost();
+ rc |= test_a_signal_between_the_look_and_the_sleep_ends_the_wait();
+ rc |= test_the_signal_pipe_is_not_a_source();
  if (rc == 0) printf("test_fdloop: OK\n");
  return rc;
 }

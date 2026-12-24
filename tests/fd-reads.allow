@@ -35,7 +35,7 @@ we_ai.c|ai_capture_read_ready|1|loop|wpe_child_fd_private|a child's output pipe,
 we_ai.c|wpe_ai_stream_pump|1|loop|wpe_child_fd_private|a child's output pipe, as above
 we_ai_host.c|wpe_host_pump|1|loop|wpe_child_fd_private|the agent host's output pipe, as above
 we_contain_face.c|face_relay|1|loop|wpe_child_fd_private|a lane command's output pipe, as above, copied to the standard output
-we_contain_face.c|face_on_stop_byte|1|loop|wpe_child_fd_private|the face's own stop pipe (a signal's wake-up byte), made private and non-blocking when it is made, read when the loop says it is readable and thrown away
+we_fdloop.c|wpe_signal_serve|1|loop|wpe_signal_end_nonblocking|the loop's signal pipe (a handler's wake-up byte), made non-blocking and close-on-exec when it is made, read when poll says it is readable and thrown away
 we_testseam.c|hold_take_release|1|loop|wpe_test_hold_open|the test's release fifo, opened non-blocking by wpe_test_hold_open and read once after poll said it is readable; the bytes are thrown away, so one release byte opens one hold
 we_edit.c|e_paint_hold_watch_on_fifo|1|loop|wpe_test_hold_open|the test's release fifo, opened non-blocking by wpe_test_hold_open and read once when the loop says it is readable; the bytes are thrown away
 we_ai_http.c|wpe_http_read|1|loop|ai_http_set_nonblocking|a socket made non-blocking when it is connected
