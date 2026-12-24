@@ -71,3 +71,44 @@ def test_ctrl_u_and_ctrl_r_of_a_paste_give_back_what_the_user_had(tmp_path, case
         assert states["redo"][field] == pasted[field], "Ctrl-R: %s %r, pasted %r" % (
             field, states["redo"][field], pasted[field])
     assert states["redo2"] == states["redo"], "the second Ctrl-R differs from the first"
+
+
+# A walk of keys and pastes in the modern keys with Max. Columns 20 and a text with wide letters: at its last
+# paste the change's rows were counted too small and the editor threw away every earlier Undo step.
+WALK_SEED = ("int main(void)\n{\n\tint \u00e9t\u00e9 = 1;  // one two three four five six\n"
+             "\n\n  if (a) {\n    call(a, b);\n  }\n\n  return 0;\n}\nlast words here")
+WALK_RC = "[General]\nOptions2 : 153\nKeysNotice : 1\nMaxColumn : 20\n"
+WALK_UNDO = CTRL("z")
+WALK_TURNS = [
+    (["\033OC", "\033OH"], "bc \u00e9one two three \u00e9\U0001f600a\u4e2d\u6587\r\nword \r\n  a"),
+    (["x"], "x" * 25 + "\u00e9\n\none two three   bc \u4e2d\u6587\u00e9"),
+    (["\033[1;2C", "\033[1;2B"], "\r\n\r\n\n\U0001f600\t"),
+    (["\033[2~"], "}\nbc \U0001f600  "),
+    (["\033OA"], "}\nbc   \r\n}\na\r\n\U0001f600\u00e9"),
+    (["\033[3~"], "\n\nbc \n\n\na{\n\n\u00e9\u00e9"),
+    (["\033[20~", "\u00e9", "\033OA", "\033[1;2D"], "\r\n\n\nword \r\n\u00e9\u00e9\t{  "),
+    (["\x7f", "\033[20~", "\033OB"], "{\u00e9\n\r\n\u00e9\t\n"),
+    (["\033OF", "\033[1;3A", "\033[20~", "\033OB"],
+     "\none two three \u00e9{  }\n\r\n" + "x" * 50 + "\n\n\u00e9word "),
+    (["\033[1;2C", "x", "\033OH", "\033OB", "\033[3~"], "\t\r\nword \u4e2d\u6587word \U0001f600abc }\n"),
+    (["\033OB", CTRL("k") + "1", "\t", "\033[1;2D", "\t"], "\nword a\n\r\nbc \t\n\n\n"),
+]
+
+
+def test_a_paste_with_a_wide_letter_in_a_wrapped_text_keeps_the_undo_history(tmp_path):
+    """Every paste of the walk is one more step in the Undo list, and the editor says no change was too big
+    for its record: the steps taken before a paste are still there after it."""
+    with EditSession(str(tmp_path), WALK_SEED, xwperc=WALK_RC) as s:
+        for keys, text in WALK_TURNS:
+            for key in keys:
+                s.send([key[0], key[1]] if key.startswith("\x0b") else [key])
+            before = s.last.win.ud
+            os.write(s.master_fd, (START + text + END).encode())
+            settle(s)
+            assert s.last.win.ud >= before, "the paste of %r threw the Undo steps away (%d before)" % (text, before)
+        with open(s.trace_path, "rb") as fh:
+            overruns = [x for x in fh.read().decode("utf-8", "replace").splitlines() if "span overrun" in x]
+        assert not overruns, "a change was counted too small: %r" % overruns
+        for _ in range(3):
+            s.send([WALK_UNDO])
+        assert s.last.win.ud < before, "Ctrl-Z took no step back"
