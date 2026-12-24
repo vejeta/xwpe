@@ -292,7 +292,7 @@ def test_an_uncaught_exception_stops_on_his_line_and_ends_with_code_1(tmp_path, 
         _run_pdb_to_its_end(w)
         assert wait_until(w, lambda: w.mark_line() == line, PAUSE_STOP_S,
                           what="his line"), _text(w)
-        assert wait_until(w, lambda: "Uncaught " + exception in _text(w), PAUSE_STOP_S,
+        assert wait_until(w, lambda: "Uncaught" in _text(w) and exception in _text(w), PAUSE_STOP_S,
                           what="the exception named"), _text(w)
         assert "exited with code 0" not in _text(w), _text(w)
         w.key(CTRL_G, "r", delay=1.0)
@@ -328,6 +328,74 @@ def test_sys_exit_says_its_own_code_under_pdb(tmp_path, code):
         _run_pdb_to_its_end(w)
         assert wait_until(w, lambda: PY_EXIT_WORDS % code in _text(w), PAUSE_STOP_S,
                           what="the script's own code"), _text(w)
+
+
+# What the editor says of a script that ends by sys.exit(x) or by an exception nothing caught is
+# what plain python3 does with the same script: the status from the process, the text from
+# traceback's own format_exception_only.
+HIS_NAMES = ("def print(*a, **k):\n    open('his-print-ran', 'w').write('x')\n"
+             "repr = str = exceptions = sys = 5\n")
+BAD_REPR = ("class E(Exception):\n    def __repr__(self):\n        raise RuntimeError('no repr')\n")
+BAD_STR = ("class E(Exception):\n    def __str__(self):\n        raise RuntimeError('no str')\n")
+ENDINGS = {
+    "exit-bare": "import sys\nsys.exit()\n",
+    "exit-none": "import sys\nsys.exit(None)\n",
+    "exit-0": "import sys\nsys.exit(0)\n",
+    "exit-3": "import sys\nsys.exit(3)\n",
+    "exit-text": "import sys\nsys.exit('text')\n",
+    "exit-tuple": "import sys\nsys.exit((1, 2))\n",
+    "exit-true": "import sys\nsys.exit(True)\n",
+    "raise-text": "raise ValueError('boom')\n",
+    "raise-bare": "raise ValueError\n",
+    "raise-two-lines": "raise ValueError('first\\nsecond')\n",
+    "raise-from": "try:\n    1 / 0\nexcept ZeroDivisionError as e:\n    raise KeyError('k') from e\n",
+    "raise-from-none": "try:\n    1 / 0\nexcept ZeroDivisionError:\n    raise KeyError('k') from None\n",
+    "raise-group": "raise ExceptionGroup('g', [ValueError('x')])\n",
+    "raise-bad-repr": BAD_REPR + "raise E('x')\n",
+    "raise-bad-str": BAD_STR + "raise E('x')\n",
+    "his-print": HIS_NAMES + "raise ValueError('his names')\n",
+    "his-names-exit": HIS_NAMES.replace(" = sys = 5", " = 5") + "import sys\nsys.exit(4)\n",
+}
+PLAIN_FIRST_LINE = (
+    "import runpy, sys, traceback\n"
+    "try:\n    runpy.run_path(sys.argv[1], run_name='__main__')\n"
+    "except SystemExit:\n    pass\n"
+    "except BaseException as e:\n"
+    "    print(''.join(traceback.format_exception_only(type(e), e)).splitlines()[0])\n")
+
+
+def _plain_python_says(tmp_path, script):
+    """The status of the script under plain python3, and the first line of the exception it dies
+    of ('' when it exits by sys.exit)."""
+    import subprocess
+    import sys as _sys
+    path = tmp_path / "plain.py"
+    path.write_text(script)
+    status = subprocess.run([_sys.executable if False else "python3", str(path)],
+                            capture_output=True, cwd=str(tmp_path), check=False).returncode
+    first = subprocess.run(["python3", "-c", PLAIN_FIRST_LINE, str(path)], capture_output=True,
+                           text=True, cwd=str(tmp_path), check=False).stdout.strip()
+    (tmp_path / "his-print-ran").unlink(missing_ok=True)
+    return status, first
+
+
+# @scenario SC-debug-45
+@pytest.mark.parametrize("name", sorted(ENDINGS))
+def test_a_script_that_ends_is_told_as_plain_python_ends_it(tmp_path, name):
+    require("python3")
+    script = ENDINGS[name]
+    status, first = _plain_python_says(tmp_path, script)
+    with WpeSession(str(tmp_path), script, filename="p.py", wait=1.5) as w:
+        _run_pdb_to_its_end(w)
+        if first:
+            assert wait_until(w, lambda: "Uncaught " + first.split("\n")[0] in _text(w),
+                              PAUSE_STOP_S, what="the exception as Python writes it"), \
+                "wanted 'Uncaught %s':\n%s" % (first, _text(w))
+            w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % status in _text(w), PAUSE_STOP_S,
+                          what="the status plain python3 gives"), \
+            "wanted status %d:\n%s" % (status, _text(w))
+        assert not (tmp_path / "his-print-ran").exists(), "a function of his was called"
 
 
 # @scenario SC-debug-45

@@ -1902,6 +1902,7 @@ extern char *e_d_msg[];                        /* the debugger's words */
 #define E_D_PDB_EXIT_STATUS "Exit status: "
 /* The status Python gives when sys.exit() is given a text, not a number. */
 #define E_D_PDB_EXIT_TEXT_CODE 1
+static long e_d_pdb_exit_status_of(const char *word);
 /* What pdb prints when the script runs off its end: a normal end, code 0,
    as gdb's "exited normally" is. */
 #define E_D_PDB_FINISHED    "The program finished"
@@ -1970,9 +1971,7 @@ static int e_d_exit_code_of(const char *line, long *code)
   return(0);
  if ((p = strstr(line, E_D_PDB_EXIT_STATUS)) != NULL)
  {
-  *code = strtol(p + strlen(E_D_PDB_EXIT_STATUS), &end, 10);
-  if (end == p + strlen(E_D_PDB_EXIT_STATUS))
-   *code = E_D_PDB_EXIT_TEXT_CODE;   /* sys.exit("text"): Python's status is 1 */
+  *code = e_d_pdb_exit_status_of(p + strlen(E_D_PDB_EXIT_STATUS));
   return(1);
  }
  if (strstr(line, E_D_PDB_FINISHED))
@@ -17846,6 +17845,32 @@ static void e_d_pdb_send_on(const char *cmd)
 }
 
 /**
+ * e_d_pdb_exit_status_of - The process status of what pdb printed after
+ * "Exit status: ", by Python's own rule for sys.exit(x): None is 0, an int
+ * is itself (True is 1), anything else (a text, a tuple) is 1.
+ * @word: the rest of pdb's line.
+ * Return: the status.  pdb prints str(x), so the text '3' reads as the
+ * number 3: the one case Python tells apart and this cannot.
+ */
+static long e_d_pdb_exit_status_of(const char *word)
+{
+ char *end;
+ long code = strtol(word, &end, 10);
+
+ if (*word == '\n' || *word == '\r' || *word == '\0')
+  return(0);                   /* pdb prints str(SystemExit(None)), which is empty */
+ if (end != word && (*end == '\n' || *end == '\r' || *end == '\0'))
+  return(code);
+ if (!strncmp(word, "None", 4) && (word[4] == '\n' || word[4] == '\r' || word[4] == '\0'))
+  return(0);
+ if (!strncmp(word, "True", 4) && (word[4] == '\n' || word[4] == '\r' || word[4] == '\0'))
+  return(1);
+ if (!strncmp(word, "False", 5) && (word[5] == '\n' || word[5] == '\r' || word[5] == '\0'))
+  return(0);
+ return(E_D_PDB_EXIT_TEXT_CODE);
+}
+
+/**
  * e_d_pdb_say_exit_text - sys.exit("text"): the text is Messages' line, as
  * Python writes it on stderr, before the end line says the code.
  * @end: pdb's "Exit status: ..." line; @f: the window on top.
@@ -17858,7 +17883,8 @@ static void e_d_pdb_say_exit_text(const char *end, FENSTER *f)
  if (!p)
   return;
  p += strlen(E_D_PDB_EXIT_STATUS);
- if (*p >= '0' && *p <= '9')
+ if (*p == '-' || (*p >= '0' && *p <= '9') || !strncmp(p, "None", 4) ||
+     !strncmp(p, "True", 4) || !strncmp(p, "False", 5))
   return;
  if (wpe_path_copy(line, sizeof line, p))
   return;
@@ -17986,6 +18012,9 @@ static void e_d_pdb_stop_shown(FENSTER *f)
 #define E_D_PDB_UNCAUGHT_PLAIN "Uncaught exception"
 #define E_D_PDB_CRASH_STATUS   "Exit status: 1"   /* what Python's own exit is for an exception */
 static char g_pdb_uncaught_words[E_D_LINE_MAX];  /* "Uncaught FileNotFoundError: ..." */
+#define E_D_PDB_MORE_LINES_MAX 3                 /* lines of the text after its first */
+static char g_pdb_uncaught_more[E_D_PDB_MORE_LINES_MAX][E_D_LINE_MAX];
+static int g_pdb_uncaught_n_more;
 
 /**
  * e_d_pdb_take_uncaught_words - The plain words for an exception's stop,
@@ -17995,68 +18024,94 @@ static char g_pdb_uncaught_words[E_D_LINE_MAX];  /* "Uncaught FileNotFoundError:
 static void e_d_pdb_take_uncaught_words(void)
 {
  (void)WPE_FMT_SHOWN(g_pdb_uncaught_words, "%s", E_D_PDB_UNCAUGHT_PLAIN);
+ g_pdb_uncaught_n_more = 0;
 }
 
-/* step: the class of the exception that ended the script.  pdb enters its
-   post mortem from inside the handler of that exception, so sys.exc_info()
-   is it, whatever the chain behind it (`raise B from A` is B), on every pdb
-   that has a post mortem.  Only the class is asked: its repr or message may
-   fail, and pdb's own `exceptions` command dies of that. */
-#define E_D_PDB_EXCEPTIONS_CMD "!import sys; print(type(sys.exc_info()[1]).__name__)"
-#define E_D_PDB_NO_CLASS       "NoneType"
-
+/* step: what Python says of the exception that ended the script, in ONE
+   question whose every name comes from the interpreter and none from his
+   program (__import__ of builtins, sys and traceback inside one expression):
+   traceback's own format_exception_only of the exception pdb entered its post
+   mortem from (sys.exc_info(), so a chain is the exception that ended the
+   script), which stands a bad repr or str by itself.  The answer is read only
+   between two marks made for this question, so nothing he prints is taken
+   for it. */
+#define E_D_PDB_MARK "@@xwpe-uncaught@@"
+#define E_D_PDB_EXC_CMD \
+ "p '" E_D_PDB_MARK "' + ''.join(__import__('traceback').format_exception_only(" \
+ "__import__('builtins').type(__import__('sys').exc_info()[1]), " \
+ "__import__('sys').exc_info()[1])) + '" E_D_PDB_MARK "'"
 static int e_d_gp_exceptions_cmd(char *cmd, size_t n, void *ctx)
 {
  (void)ctx;
  if (!g_pdb_post_mortem)
   return(0);
- return(wpe_fmt_whole(cmd, n, "%s", E_D_PDB_EXCEPTIONS_CMD) == WPE_FMT_OK);
+ return(wpe_fmt_whole(cmd, n, "%s", E_D_PDB_EXC_CMD) == WPE_FMT_OK);
 }
 
 /**
- * e_d_gp_class_name - The class name pdb printed for the question above: a
- * line made only of a Python name (letters, digits, "_" and "."), not the
- * answer for "no exception".
- * @text: pdb's answer; @out, @n: receives the name.
- * Return: 1 when a name was found.
+ * e_d_gp_unrepr - Read what pdb's `p` printed of the question, a string's
+ * repr, between the marks, back into the text with its line breaks.
+ * @text: pdb's answer; @out, @n: receives it.
+ * Return: 1 when both marks were there.
  */
-static int e_d_gp_class_name(const char *text, char *out, size_t n)
+static int e_d_gp_unrepr(const char *text, char *out, size_t n)
 {
- const char *at = text;
- size_t len;
+ const char *from = strstr(text, E_D_PDB_MARK), *to;
+ size_t len = 0, mark = strlen(E_D_PDB_MARK);
 
- while (*at)
+ if (!from)
+  return(0);
+ from += mark;
+ to = strstr(from, E_D_PDB_MARK);
+ if (!to)
+  return(0);
+ while (from < to && len < n - 1)
  {
-  for (len = 0; at[len] && at[len] != '\n' && at[len] != '\r'; len++)
-   ;
-  if (len > 0 && len < n && (isalpha((unsigned char)at[0]) || at[0] == '_'))
+  if (*from == '\\' && from + 1 < to)
   {
-   size_t i;
-
-   for (i = 0; i < len; i++)
-    if (!isalnum((unsigned char)at[i]) && at[i] != '_' && at[i] != '.')
-     break;
-   if (i == len)
-   {
-    memcpy(out, at, len);
-    out[len] = '\0';
-    return(strcmp(out, E_D_PDB_NO_CLASS) != 0);
-   }
+   from++;
+   out[len++] = (*from == 'n') ? '\n' : (*from == 't') ? '\t' : *from;
+   from++;
   }
-  at += len;
-  while (*at == '\n' || *at == '\r')
-   at++;
+  else
+   out[len++] = *from++;
  }
- return(0);
+ out[len] = '\0';
+ return(1);
+}
+
+/**
+ * e_d_gp_keep_words - Split the text into the words of the stop (its first
+ * line) and the few lines after it, said in Messages.
+ * @text: Python's text of the exception.
+ */
+static void e_d_gp_keep_words(char *text)
+{
+ char *line = text, *nl;
+ char first[E_D_LINE_MAX];
+
+ g_pdb_uncaught_n_more = 0;
+ if ((nl = strchr(line, '\n')) != NULL)
+  *nl = '\0';
+ (void)WPE_FMT_SHOWN(first, "%s", line);
+ (void)WPE_FMT_SHOWN(g_pdb_uncaught_words, E_D_PDB_UNCAUGHT_FMT, first);
+ while (nl && g_pdb_uncaught_n_more < E_D_PDB_MORE_LINES_MAX)
+ {
+  line = nl + 1;
+  if ((nl = strchr(line, '\n')) != NULL)
+   *nl = '\0';
+  if (line[0])
+   (void)WPE_FMT_SHOWN(g_pdb_uncaught_more[g_pdb_uncaught_n_more++], "%s", line);
+ }
 }
 
 static int e_d_gp_exceptions_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
- char name[E_D_LINE_MAX];
+ char text[E_D_LINE_MAX * 2];
 
  (void)how; (void)ctx;
- if (e_d_gp_class_name(ans->text, name, sizeof name))
-  (void)WPE_FMT_SHOWN(g_pdb_uncaught_words, E_D_PDB_UNCAUGHT_FMT, name);
+ if (e_d_gp_unrepr(ans->text, text, sizeof text))
+  e_d_gp_keep_words(text);
  return(E_D_STEP_NEXT);
 }
 
@@ -18092,9 +18147,13 @@ static int e_d_pdb_uncaught_stop(FENSTER *f)
  */
 static void e_d_pdb_say_uncaught(FENSTER *f)
 {
+ int i;
+
  if (!g_pdb_post_mortem)
   return;
  e_d_p_message(g_pdb_uncaught_words, f, 0);
+ for (i = 0; i < g_pdb_uncaught_n_more; i++)
+  e_d_p_message(g_pdb_uncaught_more[i], f, 0);
  e_status_say_until_key(f, g_pdb_uncaught_words);
 }
 
