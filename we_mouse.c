@@ -2063,7 +2063,7 @@ static void e_opt_eck_step(void *ctx, int x, int y)
  o->xe = o->xe - o->xa + x; o->xa = x;
  o->ye = o->ye + y - o->ya;  o->ya = y;
  o->pic = e_change_pic(o->xa, o->ya, o->xe, o->ye, o->pic, 1, o->frt);
- e_repaint_desk_nopic(o->f->ed->f[o->f->ed->mxedt]);   /* what the old place covered is the windows', not a copy of the box */
+ e_repaint_windows(o->f->ed->f[o->f->ed->mxedt]);   /* what the old place covered is the windows', not a copy of the box */
  e_opt_box_follow(o);
  if(o->pic == NULL)  e_error(e_msg[ERR_LOWMEM], 1, o->f->fb);
  if(snap != NULL)

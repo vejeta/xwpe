@@ -187,6 +187,8 @@ site|we_wind.c|e_end_unshow|e_close_view|1|M5|reached from e_d_act_run_next and 
 site|we_wind.c|e_repaint_desk_nopic|e_ed_rahmen|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_repaint_desk_nopic|e_refresh|2|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_repaint_desk_nopic|e_schirm|1|M5|reached from e_prj_ob_svas
+site|we_wind.c|e_repaint_windows|e_ed_rahmen|1|keep|the frames of the windows under a dialog being moved, in the dialog's own key loop
+site|we_wind.c|e_repaint_windows|e_schirm|1|keep|the windows under a dialog being moved, in the dialog's own key loop; a question a callback opens is that box
 site|we_wind.c|e_repaint_desk_nopic|ini_repaint|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_size_move|e_ed_rahmen|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_size_move|e_schirm|1|M5|reached from e_prj_ob_svas

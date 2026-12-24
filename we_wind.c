@@ -79,6 +79,25 @@ void e_free_all_pics(ECNT *cn)
  }
 }
 
+/**
+ * e_repaint_windows - Draw the windows again from their text, without forgetting what the terminal shows.
+ * @f: a window of the editor.
+ *
+ * What the user gets: a dialog moved over the windows gives back what it covered, and the terminal is sent
+ * only the cells that differ, not the whole screen at each step of the move.
+ */
+void e_repaint_windows(FENSTER *f)
+{
+ ECNT *cn = f->ed;
+ int i;
+
+ for (i = 1; i <= cn->mxedt; i++)
+ {
+  e_ed_rahmen(cn->f[i], i == cn->mxedt);
+  e_schirm(cn->f[i], i == cn->mxedt);
+ }
+}
+
 void e_repaint_desk_nopic(FENSTER *f)
 {
  ECNT *cn = f->ed;

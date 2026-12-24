@@ -1168,6 +1168,7 @@ int e_d_pty_type(int key);
 void e_d_output_messages_opened(void);
 void e_free_all_pics(ECNT *cn);
 void e_repaint_desk_nopic(FENSTER *f);
+void e_repaint_windows(FENSTER *f);
 void e_relayout_windows(ECNT *cn, int old_scol, int old_slns);
 void e_lsp_window_closing(FENSTER *f);
 void e_lsp_after_save(FENSTER *f);
