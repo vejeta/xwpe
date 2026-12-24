@@ -48,7 +48,12 @@ def _run_state(pid):
 FAKE_PIDS = "fake-a68g.pids"
 ALT_X = "\033x"                 # quit the editor
 QUIT_TIMEOUT_S = 10
-RECOVERY_WAIT_S = 20       # how long the editor may take to leave the flood, idle machine
+# How long the editor may take to leave the flood, idle machine.  The watchdog
+# trips after a fixed number of lines, so the time grows with the build's speed:
+# about 7 s plain, 17 s of the flood under the sanitizer and 30 to 34 s with
+# other rows on the same cores.  The wait ends the moment the editor is back
+# in its input loop, so the room costs nothing when it is fast.
+RECOVERY_WAIT_S = 60
 # Under 0.2 s of CPU per wall second is "back in the input loop"; the wait
 # asks once per turn, so the bound is that rate over one turn (clock ticks).
 RECOVERED_TICKS_PER_TURN = int(20 * TURN_S)
