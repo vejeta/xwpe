@@ -6237,7 +6237,7 @@ static int e_selection_tab(FENSTER *f)
 
  if (!e_selection_bounds(f, &begin, &end))
   return(0);
- if (begin.y != end.y)
+ if (wpe_line_first_row(e_window_text(f), begin.y) != wpe_line_first_row(e_window_text(f), end.y))
  {
   e_blck_to_right(f);
   return(1);

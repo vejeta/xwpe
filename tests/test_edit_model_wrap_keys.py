@@ -164,6 +164,26 @@ def test_delete_to_the_end_of_the_line_goes_over_the_wraps(tmp_path, rows, right
             assert w.ud == 0, "nothing to delete"
 
 
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("at,letters", [(3, 4), (20, 10), (22, 1), (24, 40), (0, 70)])
+def test_tab_over_a_selection_inside_one_line_replaces_it_wherever_the_line_wraps(tmp_path, at, letters):
+    """Selection mode: inside one line a Tab is typed over the selection, on one row of the window or over several."""
+    texts = []
+    for width in (30, WIDE):
+        folder = tmp_path / str(width)
+        folder.mkdir()
+        rc = "[General]\nOptions2 : 1048\nMaxColumn : %d\n" % width
+        with EditSession(str(folder), AT_THE_WRAP, filename="t.txt", xwperc=rc) as s:
+            before = s.send([RIGHT] * at + [SHIFT_RIGHT] * letters).win
+            w = s.send(["\t"]).win
+            texts.append(_text(_rows(w)))
+            assert w.ud == 1
+            assert _rows(s.send([ctrl("u")]).win) == _rows(before)
+    line = AT_THE_WRAP.split("\n")[0]
+    assert texts[1] == (line[:at] + "\t" + line[at + letters:] + "\nend\n").encode()
+    assert texts[0] == texts[1]
+
+
 SHIFT_DOWN = "\033[1;2B"
 TWO_LINES = "a bbbbbb ccccc\n" * 2 + "end\n"
 # A key whose rows go into its own record, and keys that change two lines, so that their step is opened again.

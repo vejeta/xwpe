@@ -2365,7 +2365,7 @@ def _edit(st, action):
         return
     name = action.name
     sel = _selection_for(st, name)
-    if sel is not None and name == "tab" and sel[0][0] != sel[1][0]:
+    if sel is not None and name == "tab" and not _in_one_line(st, sel):
         # a Tab over several lines indents them, as Ctrl-K I does
         blocks.apply_action(st, Action("block_indent"))
         return
@@ -3080,15 +3080,20 @@ def _is_overwrite_step(step):
 
 
 def _tab_replaces_a_selection(st):
-    """Does Tab take the place of the selection: one inside a row?  Over several rows it indents them."""
+    """Does Tab take the place of the selection: one inside a line?  Over several lines it indents them."""
     sel = _selection_for(st, "tab")
-    return sel is not None and sel[0][0] == sel[1][0]
+    return sel is not None and _in_one_line(st, sel)
+
+
+def _in_one_line(st, sel):
+    """Does the selection begin and end in one line, on however many rows the window wraps it?"""
+    return all(r.end != HARD for r in st.rows[sel[0][0]:sel[1][0]])
 
 
 def _tab_shifts_lines(st):
-    """Does Tab indent the lines of the selection, as Ctrl-K I does: one over several rows?"""
+    """Does Tab indent the lines of the selection, as Ctrl-K I does: one over several lines?"""
     sel = _selection_for(st, "tab")
-    return sel is not None and sel[0][0] != sel[1][0]
+    return sel is not None and not _in_one_line(st, sel)
 
 
 def _put_text_in_at_the_cursor(step):

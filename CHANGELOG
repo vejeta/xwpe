@@ -159,7 +159,9 @@ Bugs fixed in 1.6.x:
   Delete did nothing and a letter typed over the text went in between.  Delete
   takes the first letter of the next row and the typed letter replaces it.
 * Delete to End of Line deleted only to where the window wraps a long line, and
-  nothing at the end of such a row.  It deletes to the end of the line.
+  nothing at the end of such a row.  It deletes to the end of the line.  Tab
+  over a selection inside one line indented the line when the selection went
+  over such a wrap.  It is typed over the selection, as anywhere in a line.
 * Undo and Redo of Shift-Tab, Ctrl-K I and Ctrl-K U left the cursor and the
   block elsewhere than they were.  They come back as they were before the
   command, and with Redo as it left them.
