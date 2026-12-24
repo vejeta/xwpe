@@ -1501,6 +1501,9 @@ static const E_MsgTable e_msg_quit = E_MSG_QUIT_TABLE(e_msg_quit_buttons);
 static const E_MsgTable e_msg_quit_only = E_MSG_QUIT_TABLE(e_msg_quit_only_buttons);
 static const E_MsgTable e_msg_end_work = E_MSG_ASKED_TABLE(e_msg_end_work_buttons, WPE_ESC);
 
+static int e_message_asks_to_scroll(const E_MsgTable *t);
+static void e_message_mark_agreeing(W_OPTSTR *o, const E_MsgTable *t);
+
 /* The columns around a row of buttons: the first starts this far in, the last
    ends this far from the frame, and two buttons leave this gap between. */
 #define E_MSG_BUTTONS_LEFT   4
@@ -1793,15 +1796,12 @@ static int e_message_build(W_OPTSTR *o, void *ud)
  if (!s)
   return(-1);
  e_opt_free_static(o);
- if (e_message_fit_rows(s, &anz, below))
- {
-  /* Words of the question are not on the screen: a question nobody can read
-     takes no answer but Esc, and Enter is never a yes.  Only the quit boxes
-     keep their letters, because the user asked for them. */
+ e_opt_view_reset(o);                /* the words are made again, at their first places and not yet seen */
+ /* A question with a choice keeps every row of its words: the box scrolls, and no yes comes before they
+    were read.  The words of the others that are not on the screen take no answer but Esc, and Enter is
+    never a yes; the quit boxes keep their letters, because the user asked for them. */
+ if (!e_message_asks_to_scroll(t) && e_message_fit_rows(s, &anz, below))
   crsw = WPE_ESC;
-  if (t->count > 1 && !t->letters_when_cut)
-   t = &e_msg_cancel;
- }
  b->table = t;
  o->clipped_answers = t->letters_when_cut;
  if (mxlen + E_MSG_FRAME_COLS < e_message_buttons_width(t))
@@ -1829,7 +1829,33 @@ static int e_message_build(W_OPTSTR *o, void *ud)
  if (crsw != t->button[0].key || check != NULL)
   o->bgsw = crsw;         /* the focus starts there: Enter presses the focused button */
  e_message_add_buttons(o, t);
+ e_message_mark_agreeing(o, t);
  return(0);
+}
+
+/**
+ * e_message_asks_to_scroll - Is this a question the screen may cut and the user scrolls?
+ * @t: the buttons.
+ * Return: 1 for a table with a choice that is not a quit box, else 0.
+ */
+static int e_message_asks_to_scroll(const E_MsgTable *t)
+{
+ return(t->count > 1 && !t->letters_when_cut);
+}
+
+/**
+ * e_message_mark_agreeing - Tell the engine which button of a question is the yes.
+ * @o: the box with its buttons; @t: the table.
+ */
+static void e_message_mark_agreeing(W_OPTSTR *o, const E_MsgTable *t)
+{
+ int i;
+
+ if (!e_message_asks_to_scroll(t))
+  return;
+ for (i = 0; i < t->count; i++)
+  if (t->button[i].answer == 'Y')
+   e_opt_button_agrees(o, t->button[i].key);
 }
 
 /**

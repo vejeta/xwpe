@@ -561,6 +561,9 @@ typedef struct {
  int old_cells;   /* ... and how many cells those take */
 } W_O_TXTSTR;
 
+/* The rows of words of a box that asks, of which the engine keeps whether each was drawn in view. */
+#define E_OPT_SEEN_MAX 512
+
 typedef struct {
  int xt, yt, xw, yw, nw, wmx, nc, sw;
  int nw_full;     /* the width its author gave the entry: nw is narrower while the frame is cut */
@@ -595,8 +598,9 @@ typedef struct {
 
 typedef struct {
  int x, y, nc, sw;
- char *header; 
+ char *header;
  int (*fkt)(FENSTER *f);
+ int agrees;      /* pressing it says yes to what the box asks: refused until all its words were in view */
 } W_O_BTTSTR;
 
 typedef struct W_OPTSTR {
@@ -638,6 +642,9 @@ typedef struct W_OPTSTR {
  int vx, vy;          /* how far the contents are scrolled left and up inside a frame the
                           screen cut: every widget's x and y already hold it (0: whole) */
  int focus_sw;         /* the code of the widget that has the focus, 0 before the first */
+ unsigned char seen_text[E_OPT_SEEN_MAX]; /* 1 for each row of words (tstr) the box has drawn in view */
+ int pin_y;            /* a question the screen cuts: the rows its buttons are moved up, so they stand in view */
+ int words_only;       /* 1 once a question's words scroll alone (vy) above its pinned buttons */
 } W_OPTSTR;
 
 typedef struct wpeOptionSection {
@@ -1125,6 +1132,8 @@ int e_opt_ck_mouse(int xa, int ya, int md);
 int e_opt_cw_mouse(int xa, int ya, int md);
 int e_opt_bs_mouse(void);
 void e_opt_eck_mouse(W_OPTSTR *o);
+void e_opt_button_agrees(W_OPTSTR *o, int sw);
+void e_opt_view_reset(W_OPTSTR *o);
 PIC *e_opt_drag_snapshot(W_OPTSTR *o);
 void e_opt_box_follow(W_OPTSTR *o);
 int e_opt_mouse(W_OPTSTR *o, int c);

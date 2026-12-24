@@ -5373,8 +5373,37 @@ W_O_BTTSTR **e_add_bttstr(int x, int y, int nc, int sw, char *header,
  o->bstr[o->bn-1]->nc = nc;
  o->bstr[o->bn-1]->sw = sw;
  o->bstr[o->bn-1]->fkt = fkt;
+ o->bstr[o->bn-1]->agrees = 0;
  strcpy(o->bstr[o->bn-1]->header, header);
  return(o->bstr);
+}
+
+/**
+ * e_opt_view_reset - Forget how far a question was scrolled and which rows of its words were in view.
+ * @o: the question, whose words and buttons were just made again at their first places.
+ */
+void e_opt_view_reset(W_OPTSTR *o)
+{
+ o->vy = 0;
+ o->pin_y = 0;
+ o->words_only = 0;
+ memset(o->seen_text, 0, sizeof o->seen_text);
+}
+
+/**
+ * e_opt_button_agrees - Say that the button with the code @sw answers yes to what the box asks.
+ * @o: the box; @sw: the button's code.
+ *
+ * What the user gets: a box that asks for a yes and that the screen cuts takes the yes only after every
+ * row of its words has been on the screen; No, Esc and the scrolling work at once.
+ */
+void e_opt_button_agrees(W_OPTSTR *o, int sw)
+{
+ int i;
+
+ for (i = 0; i < o->bn; i++)
+  if (o->bstr[i]->sw == sw)
+   o->bstr[i]->agrees = 1;
 }
 
 /**
@@ -5523,6 +5552,9 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  o->reflowed = 0;
  o->vx = o->vy = 0;
  o->focus_sw = 0;
+ memset(o->seen_text, 0, sizeof o->seen_text);
+ o->pin_y = 0;
+ o->words_only = 0;
  return(o);
 }
 
@@ -5661,11 +5693,27 @@ static int e_opt_glyph_hit_width(const char *header)
    return header ? OPT_GLYPH_WIDTH + wpe_fit_cells(header) : 2;     /* cells, not bytes: a wide letter is one cell */
 }
 
+/**
+ * e_opt_logical_width - The width of a dialog as its author made it, whatever the screen cut.
+ * @o: the dialog.
+ */
+static int e_opt_logical_width(const W_OPTSTR *o)
+{
+ return(o->box != NULL ? o->box->place.w : o->xe - o->xa + 1);
+}
+
+/** e_opt_logical_height - The height of a dialog as its author made it, whatever the screen cut. */
+static int e_opt_logical_height(const W_OPTSTR *o)
+{
+ return(o->box != NULL ? o->box->place.h : o->ye - o->ya + 1);
+}
+
 static int e_get_opt_sw_spatial(int c, int x, int y, W_OPTSTR *o)
 {
    int i, j, xmin, ymin, ret = 0;
-   xmin = (c == CRI || c == CCRI) ? o->xe : o->xa;
-   ymin = (c == CUP || c == BUP) ? o->ya : o->ye;
+   /* the widgets are looked for in the whole dialog, also where the screen cuts its frame */
+   xmin = (c == CRI || c == CCRI) ? o->xa + e_opt_logical_width(o) - 1 : o->xa;
+   ymin = (c == CUP || c == BUP) ? o->ya : o->ya + e_opt_logical_height(o) - 1;
    x -= o->xa;  xmin -= o->xa;
    y -= o->ya;  ymin -= o->ya;
    for(i = 0; i < o->wn; i++)
@@ -5721,7 +5769,7 @@ static int e_get_opt_sw_tab(int c, int x, int y, W_OPTSTR *o)
 {
  struct tab_entry tabs[128];
  int n = 0, i, cur = -1, best = -1;
- int mid = (o->xe - o->xa) / 2;
+ int mid = (e_opt_logical_width(o) - 1) / 2 - o->vx;  /* the middle of the whole dialog, in the places the widgets have now */
  int two_col = 0, has_left = 0, has_right = 0;
  int btn_y = 0;
 
@@ -5854,6 +5902,8 @@ static void e_opt_box_refresh(WpeBox *box)
 /* The text drawer's "no hot key": a plain text row of a dialog lights none. */
 #define E_OPT_NO_HOT (-1)
 
+static int e_opt_btn_top(const W_OPTSTR *o);
+
 /**
  * e_opt_element_visible - Decide whether a widget may be drawn in the frame.
  * @o:     the dialog
@@ -5984,7 +6034,11 @@ static void e_opt_draw_widgets(W_OPTSTR *o)
   t->owed = 0;
   if (!e_opt_element_visible(o, t->x, t->y, wpe_fit_cells(t->txt)))
    continue;
+  if (o->words_only && o->pin_y > 0 && t->y >= e_opt_btn_top(o) - 1)
+   continue;                 /* the words end above the pinned buttons */
   e_pr_text(o->xa + t->x, o->ya + t->y, t->txt, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
+  if (i < E_OPT_SEEN_MAX)
+   o->seen_text[i] = 1;
  }
  for (i = 0; i < o->wn; i++)
  {
@@ -6272,6 +6326,9 @@ static int e_opt_key_answers_at_once(int c)
 }
 
 static int e_opt_find_button(W_OPTSTR *o, int c);
+static int e_opt_ask_scrolls(const W_OPTSTR *o);
+static int e_opt_unseen(const W_OPTSTR *o);
+static int e_opt_scroll_text(W_OPTSTR *o, WpeBox *box, int dy);
 
 /**
  * e_opt_turns_page - Does this key turn a page of this dialog?
@@ -6312,6 +6369,34 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
  left = (inner - fit.cells) / 2;
  WPE_FMT_SHOWN(row, "%*s%s%*s", left, "", fitted, inner - fit.cells - left, "");
  e_pr_text(o->xa + 2, o->ya + o->guard_row, row, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
+ e_refresh();
+}
+
+/* What a cut question says when a yes comes before the words were all in view. */
+#define E_OPT_UNSEEN_WORDS "Read it to the end first: PgDn shows the rest"
+
+/**
+ * e_opt_refuse_unseen - Do not take a yes to words that were not all in view.
+ * @o: the question; @r: the loop's state; @i: the button he pressed.
+ *
+ * What the user gets: nothing is said yes to that he has not seen.  The line in the last row of the box
+ * says why and which key shows the rest, and the focus stays on the button.
+ */
+static void e_opt_refuse_unseen(W_OPTSTR *o, struct opt_run *r, int i)
+{
+ char fitted[WPE_FIT_SIZE(E_OPT_ROW_CELLS)];
+ int inner = o->xe - o->xa - 3;
+ WpeFit fit;
+
+ wpe_ui_trace("yes refused: part of the question has not been in view");
+ r->c = o->bstr[i]->sw;
+ r->sw = OPT_FOCUS;
+ if (inner < 1)
+  return;
+ if (inner > E_OPT_ROW_CELLS)
+  inner = E_OPT_ROW_CELLS;
+ fit = wpe_fit_start(fitted, sizeof fitted, E_OPT_UNSEEN_WORDS, inner);
+ e_pr_text(o->xa + 2, o->ye - 1, fitted, o->ftt, inner > fit.cells ? inner : 0, E_OPT_NO_HOT, o->ftt);
  e_refresh();
 }
 
@@ -6797,6 +6882,11 @@ static int e_opt_activate_button(W_OPTSTR *o, struct opt_run *r, int i)
 {
  W_O_BTTSTR *b = o->bstr[i];
 
+ if (b->agrees && e_opt_ask_scrolls(o) && e_opt_unseen(o))
+ {
+  e_opt_refuse_unseen(o, r, i);
+  return OPT_CONTINUE;
+ }
  if (b->fkt == NULL)
  {
   r->ret = b->sw;
@@ -6826,6 +6916,18 @@ static void e_opt_route_button_key(W_OPTSTR *o, struct opt_run *r, int i)
 {
  W_O_BTTSTR *b = o->bstr[i];
 
+ if (e_opt_ask_scrolls(o) && o->box != NULL && !o->box->fits
+     && (r->c == CUP || r->c == CDO || r->c == BUP || r->c == BDO))
+ {
+  int page = o->ye - o->ya - 3;
+
+  if (page < 1)
+   page = 1;
+  e_opt_scroll_text(o, o->box, r->c == CUP ? -1 : r->c == CDO ? 1 : r->c == BUP ? -page : page);
+  r->c = b->sw;
+  r->sw = OPT_FOCUS;
+  return;
+ }
  if (r->c == WPE_CR)
   e_opt_press_button(o, r, i);
  else if (r->c == WPE_ESC)
@@ -6864,6 +6966,35 @@ static int e_opt_is_move_key(W_OPTSTR *o, int c)
 {
  return wpe_binding_action(c, wpe_binding_style(o->f->ed->edopt),
                            WPE_CTX_DIALOG_MOVE) == WPE_ACT_SIZE_MOVE;
+}
+
+static int e_opt_only_ok(const W_OPTSTR *o);
+static int e_opt_btn_top(const W_OPTSTR *o);
+
+/**
+ * e_opt_ask_scrolls - Is this a question that scrolls when the screen cuts it?
+ * @o: the dialog.
+ * Return: 1 for a box that asks for a yes or a no (the quit boxes, which answer by letter unseen, and
+ * the messages with only an Ok are not), else 0.
+ */
+static int e_opt_ask_scrolls(const W_OPTSTR *o)
+{
+ return(o->ask != NULL && !o->clipped_answers && !e_opt_only_ok(o));
+}
+
+/**
+ * e_opt_unseen - Has a row of the words of this box not yet been in view?
+ * @o: the dialog.
+ * Return: 1 when a row was never drawn on the screen, else 0.
+ */
+static int e_opt_unseen(const W_OPTSTR *o)
+{
+ int i;
+
+ for (i = 0; i < o->tn && i < E_OPT_SEEN_MAX; i++)
+  if (!o->seen_text[i])
+   return(1);
+ return(0);
 }
 
 /**
@@ -7009,6 +7140,88 @@ static void e_opt_fit_entries(W_OPTSTR *o)
  }
 }
 
+/** e_opt_shift_words - Move the rows of words of a question by @dy rows. */
+static void e_opt_shift_words(W_OPTSTR *o, int dy)
+{
+ int i;
+
+ for (i = 0; i < o->tn; i++)
+  o->tstr[i]->y += dy;
+}
+
+/** e_opt_shift_pinned - Move the buttons and the check box of a question by @dy rows. */
+static void e_opt_shift_pinned(W_OPTSTR *o, int dy)
+{
+ int i;
+
+ for (i = 0; i < o->bn; i++)
+  o->bstr[i]->y += dy;
+ for (i = 0; i < o->sn; i++)
+  o->sstr[i]->y += dy;
+}
+
+/** e_opt_btn_top - The first row of the buttons and the check box of a question, now. */
+static int e_opt_btn_top(const W_OPTSTR *o)
+{
+ int i, top = 1 << 20;
+
+ for (i = 0; i < o->bn; i++)
+  if (o->bstr[i]->y < top)
+   top = o->bstr[i]->y;
+ for (i = 0; i < o->sn; i++)
+  if (o->sstr[i]->y < top)
+   top = o->sstr[i]->y;
+ return(top);
+}
+
+/**
+ * e_opt_words_most - How far the words of a cut question can scroll.
+ * @o: the question, its buttons pinned.
+ * Return: the rows, 0 when all its words fit above the buttons.
+ */
+static int e_opt_words_most(const W_OPTSTR *o)
+{
+ int i, last = 0, room = e_opt_btn_top(o) - 2;     /* a blank row stands above the buttons */
+
+ for (i = 0; i < o->tn; i++)
+  if (o->tstr[i]->y + o->vy > last)
+   last = o->tstr[i]->y + o->vy;
+ return(last > room ? last - room : 0);
+}
+
+/**
+ * e_opt_settle_ask - Pin the buttons of a cut question in view and keep its words where they scroll.
+ * @o: the question.
+ * Return: 1 when something moved.
+ *
+ * What the user gets: Yes, No and Cancel are always on the screen, and Up, Down, PgUp and PgDn move the
+ * words above them.
+ */
+static int e_opt_settle_ask(W_OPTSTR *o)
+{
+ int frame_h = o->ye - o->ya + 1;
+ int cut = o->box->place.h > frame_h ? o->box->place.h - frame_h : 0;
+ int vy, changed = 0;
+
+ o->words_only = 1;
+ if (cut != o->pin_y)
+ {
+  e_opt_shift_pinned(o, o->pin_y - cut);
+  o->pin_y = cut;
+  changed = 1;
+ }
+ vy = o->vy;
+ if (vy > e_opt_words_most(o))
+  vy = e_opt_words_most(o);
+ if (vy != o->vy)
+ {
+  e_opt_shift_words(o, o->vy - vy);
+  o->vy = vy;
+  changed = 1;
+ }
+ return(changed);
+}
+
 /**
  * e_opt_settle_view - Scroll the contents of a dialog so the widget that has the focus is in view.
  * @o: the dialog, its frame (xa..ye) as the layout owner placed it.
@@ -7023,8 +7236,10 @@ static int e_opt_settle_view(W_OPTSTR *o)
  int x, y, w, vx, vy;
  int frame_w, frame_h, most_x, most_y;
 
- if (o->box == NULL || o->ask != NULL)
+ if (o->box == NULL || (o->ask != NULL && !e_opt_ask_scrolls(o)))
   return(0);
+ if (e_opt_ask_scrolls(o))
+  return(e_opt_settle_ask(o));
  frame_w = o->xe - o->xa + 1;
  frame_h = o->ye - o->ya + 1;
  e_opt_fit_entries(o);
@@ -7062,9 +7277,17 @@ static void e_opt_unscroll(W_OPTSTR *o)
 {
  int i;
 
- e_opt_shift_contents(o, o->vx, o->vy);
+ if (o->words_only)
+ {
+  e_opt_shift_words(o, o->vy);
+  e_opt_shift_pinned(o, o->pin_y);
+ }
+ else
+  e_opt_shift_contents(o, o->vx, o->vy);
  o->vx = 0;
  o->vy = 0;
+ o->pin_y = 0;
+ o->words_only = 0;
  o->focus_sw = 0;
  for (i = 0; i < o->wn; i++)
   o->wstr[i]->nw = o->wstr[i]->nw_full;
@@ -7099,6 +7322,7 @@ static WpeBoxDrawn e_opt_box_draw(WpeBox *box)
  e_opt_draw_marks(o);
  if (o->letters_off)
   e_opt_say_how(o);                  /* before he presses anything: his keys are text here */
+ e_refresh();
  return(WPE_BOX_DRAWN);
 }
 
@@ -7212,11 +7436,41 @@ static void e_opt_follow_focus(W_OPTSTR *o, WpeBox *box, int c)
 
  if (!e_opt_widget_extent(o, c, &x, &y, &w))
   return;
+ if (e_opt_ask_scrolls(o))
+ {
+  o->focus_sw = c;       /* the buttons of a question are pinned in view: the focus moves nothing */
+  return;
+ }
  o->focus_sw = c;
- if (box->fits || o->ask != NULL)
+ if (box->fits || (o->ask != NULL && !e_opt_ask_scrolls(o)))
   return;
  if (e_opt_settle_view(o))
   wpe_box_redraw(box);
+}
+
+/**
+ * e_opt_scroll_text - Scroll the words of a cut question by rows.
+ * @o: the dialog; @box: its box; @dy: the rows to go on, negative to go back.
+ *
+ * What the user gets: Up, Down, PgUp and PgDn show the rest of a question the screen cuts, and the
+ * rows he sees are the rows the Yes waits for.
+ * Return: 1 when the contents moved, else 0.
+ */
+static int e_opt_scroll_text(W_OPTSTR *o, WpeBox *box, int dy)
+{
+ int most = e_opt_words_most(o);
+ int want = o->vy + dy;
+
+ if (want > most)
+  want = most;
+ if (want < 0)
+  want = 0;
+ if (want == o->vy)
+  return(0);
+ e_opt_shift_words(o, o->vy - want);
+ o->vy = want;
+ wpe_box_redraw(box);
+ return(1);
 }
 
 /**
@@ -7291,7 +7545,7 @@ static int e_opt_hold_clipped(W_OPTSTR *o, WpeBox *box, struct opt_run *r)
 {
  int c;
 
- if (o->ask == NULL)             /* a form the user fills in scrolls to the focus, it is never held */
+ if (o->ask == NULL || e_opt_ask_scrolls(o))     /* a form scrolls to the focus, a question is scrolled by hand */
  {
   e_opt_keep_focus(o, r);
   return(0);
