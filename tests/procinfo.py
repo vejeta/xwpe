@@ -1439,6 +1439,47 @@ def cpu_seconds(pid):
     return ticks / os.sysconf("SC_CLK_TCK")
 
 
+def waits_in(pid):
+    """What pid waits in, in the kernel's own word: the function of
+    /proc/<pid>/wchan, elsewhere the wait channel of ps(1); None when it waits
+    in none or the system does not say.
+
+    For the message of a wait that ran out: a process that sleeps on the disk
+    and one that waits for a key look the same from outside."""
+    if not has_procfs():
+        word = _ps_field(pid, "wchan")
+    else:
+        try:
+            with open(os.path.join(PROC_ROOT, str(pid), "wchan")) as f:
+                word = f.read().strip()
+        except OSError:
+            return None
+    return word if word and word not in ("0", "-") else None
+
+
+def machine_load():
+    """The machine in one line for the message of a wait that ran out: its load
+    and, where /proc says them, the memory and swap that are free and how long
+    processes stood still for want of memory, disk or processor."""
+    said = ["load %.1f %.1f %.1f" % os.getloadavg()]
+    if not has_procfs():
+        return said[0]
+    kept = {}
+    with open(os.path.join(PROC_ROOT, "meminfo")) as f:
+        for line in f:
+            name, value = line.split(":", 1)
+            kept[name] = int(value.split()[0]) // 1024
+    said.append("memory %d of %d MB available" % (kept.get("MemAvailable", -1), kept.get("MemTotal", -1)))
+    said.append("swap %d of %d MB free" % (kept.get("SwapFree", -1), kept.get("SwapTotal", -1)))
+    for what in ("memory", "io", "cpu"):
+        try:
+            with open(os.path.join(PROC_ROOT, "pressure", what)) as f:
+                said.append("%s stalls %s" % (what, " ".join(f.readline().split()[1:3])))
+        except OSError:
+            pass                # a kernel without pressure figures
+    return ", ".join(said)
+
+
 # --------------------------------------------------------- signal states
 
 SIGSTATE_IGNORED = "IGNORED"

@@ -10,12 +10,15 @@ them arrives: no fixed wait, no polling.  The screen of the same moment is
 already in the terminal by then (the editor refreshes before it dumps), so
 the session reads it at once.
 """
+import fcntl
 import os
 import pty
 import select
 import signal
+import struct
 import subprocess
 import sys
+import termios
 import time
 import unicodedata
 
@@ -85,6 +88,7 @@ OPTIONS2_WORDSTAR = 156
 ANSWER_TIMEOUT_S = 10.0
 START_TIMEOUT_S = 15.0
 READ_CHUNK = 65536
+TRACE_LINES_SAID = 8    # of the editor's trace, when it gave no answer
 # The context the editor reports while it waits for something other than a
 # key (a command, a program): a dump of that context is not an answer.
 CTX_WAIT = "wait"
@@ -407,6 +411,7 @@ class EditSession:
         self.trace_offset = 0
         self._fds_closed = False
         self.master_fd, slave_fd = pty.openpty()
+        self.terminal = os.ttyname(slave_fd)
         dump_r, dump_w = os.pipe()
         self.dump_fd = dump_r
         # The owner gives the editor its allow-list, no key of the machine's
@@ -514,7 +519,8 @@ class EditSession:
                 return d
             left = deadline - time.monotonic()
             if left <= 0 or not fds:
-                raise ChannelTimeout("no answer for key %d within %.0f s" % (seq, timeout))
+                raise ChannelTimeout("no answer for key %d within %.0f s (wait scale %.1f)\n%s"
+                                     % (seq, timeout, gui_owner.wait_scale(), self._why_no_answer()))
             r, _, _ = select.select(fds, [], [],
                                     min(left, gui_owner.TURN_READ_S))
             for fd in r:
@@ -553,6 +559,49 @@ class EditSession:
                              % (quiet_s, QUIET_LIMIT_S))
 
     # -- writing -------------------------------------------------------------
+    def _note_send(self):
+        """Note what processor time the editor has had when a key goes out, for
+        _why_no_answer.  Only where the figure is a read of /proc: a ps(1) for
+        every key would cost more than the key."""
+        self._sent_cpu = procinfo.cpu_seconds(self.proc.pid) if procinfo.has_procfs() else None
+
+    def _bytes_not_read(self):
+        """How many bytes of the keys the editor has not taken from its terminal, or None when that cannot be asked."""
+        try:
+            fd = os.open(self.terminal, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        except (AttributeError, OSError):
+            return None
+        try:
+            return struct.unpack("i", fcntl.ioctl(fd, termios.FIONREAD, b"\0" * 4))[0]
+        except OSError:
+            return None
+        finally:
+            os.close(fd)
+
+    def _why_no_answer(self):
+        """The facts that tell a slow editor from one that hangs, and both from a machine that let neither run: its run
+        state and what it waits in, the processor time it had since the key, whether it took the key from its terminal,
+        the machine's load and memory, and the last lines of its trace."""
+        proc = getattr(self, "proc", None)
+        said = []
+        if proc is not None:
+            cpu = procinfo.cpu_seconds(proc.pid)
+            sent = getattr(self, "_sent_cpu", None)
+            said.append("the editor: run state %s, waits in %s, processor time since the key %s"
+                        % (procinfo.run_state(proc.pid), procinfo.waits_in(proc.pid) or "nothing the system names",
+                           "not known" if cpu is None or sent is None else "%.2f s" % (cpu - sent)))
+        waiting = self._bytes_not_read()
+        said.append("its terminal: %s" % ("not known what it has read" if waiting is None
+                                          else "%d byte(s) of the keys not read yet" % waiting))
+        said.append("the machine: %s" % procinfo.machine_load())
+        try:
+            with open(self.trace_path, "rb") as fh:
+                last = fh.read().decode("utf-8", "replace").splitlines()[-TRACE_LINES_SAID:]
+        except (AttributeError, OSError):
+            last = []
+        said.append("the last lines of its trace:%s" % ("".join("\n    " + line for line in last) or " none"))
+        return "\n".join("  " + line for line in said)
+
     def send(self, keys, timeout=ANSWER_TIMEOUT_S, replay=None):
         """Type ``keys`` (a list, one entry per key) and return the dump
         that answers the last of them.  ``replay`` is "undo" or "redo" when the
@@ -567,6 +616,7 @@ class EditSession:
         # the key is something else, or says there is nothing
         owed = replay is not None and self._replay_owed(keys, replay == "undo")
         for seg in segments(keys):
+            self._note_send()
             os.write(self.master_fd, typed_bytes("".join(seg), self.typing_codec))
             self.keys_sent += len(seg)
             self.last = self._wait_for(self.keys_sent, timeout)

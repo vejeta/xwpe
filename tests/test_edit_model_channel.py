@@ -9,13 +9,16 @@ read, it reports what an autosave wrote, the trace tells a fresh change
 from a replay, and the self-checks built on it have teeth.
 """
 import os
+import signal
 
 import pytest
 
 pytest.importorskip("pyte")
 
+import gui_owner  # noqa: E402
+import procinfo  # noqa: E402
 from edit_model import inventory, probe, selfcheck  # noqa: E402
-from edit_model.oracle import (ESC, F2, F3, EditSession, Window,  # noqa: E402
+from edit_model.oracle import (ESC, F2, F3, ChannelTimeout, EditSession, Window,  # noqa: E402
                                alt, ctrl)
 
 SEED = "one\ntwo\nthree\n"
@@ -328,6 +331,33 @@ def test_a_dump_never_lands_on_the_terminal(tmp_path, fd):
         shown = "\n".join(s.display())
         assert saved == "k" + SEED
     assert "ctx=" not in shown, "a dump was drawn on the screen"
+
+
+# @scenario SC-edit-model-01
+@pytest.mark.parametrize("procfs", [True, False], ids=["as-the-system-has-it", "without-proc"])
+def test_a_key_with_no_answer_says_what_the_editor_was_doing(tmp_path, monkeypatch, procfs):
+    """The editor is stopped, so a key gets no answer: the message names its run state T, says that the key's bytes still
+    lie in its terminal and that it had no processor time, and has the machine's load and the last lines of the trace.
+    Let go on, the editor takes the key as if nothing had been."""
+    if not procfs:
+        monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
+    with _session(tmp_path) as s:
+        s.send(["a"])
+        os.kill(s.proc.pid, signal.SIGSTOP)
+        try:
+            gui_owner.wait_for(lambda: procinfo.run_state(s.proc.pid) == "T", "the editor to stand still", 5)
+            with pytest.raises(ChannelTimeout) as raised:
+                s.send(["b", "c", "d"], timeout=1)
+        finally:
+            os.kill(s.proc.pid, signal.SIGCONT)
+        said = str(raised.value)
+        assert said.startswith("no answer for key 4 within "), said
+        assert "run state T, waits in " in said, said
+        assert "its terminal: 3 byte(s) of the keys not read yet" in said, said
+        assert "the machine: load " in said and "the last lines of its trace:\n    " in said, said
+        if procinfo.has_procfs():
+            assert "processor time since the key 0.00 s\n" in said and " MB available, swap " in said, said
+        assert s._wait_for(4, 10).win.lines[0][1] == b"abcdone"
 
 
 # @scenario SC-edit-model-28
