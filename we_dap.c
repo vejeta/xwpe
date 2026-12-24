@@ -189,6 +189,7 @@ struct e_dap_session {
  e_dap_host    host;
  char         *program;
  char         *entry_func;    /* e.g. "main.main", or NULL          */
+ char         *panic_func;   /* the runtime's panic entry, a stop of the program's own, or NULL */
  int           thread_id;     /* current stopped thread             */
  int           frame_id;      /* current top frame (for evaluate)   */
  int           ended;
@@ -2402,6 +2403,14 @@ int e_dap_answer_threads(const E_D_ANSWER *ans, int *ids, int max)
  return n;
 }
 
+void e_dap_set_panic_function(e_dap_session *s, const char *name)
+{
+ if (!s || !name)
+  return;
+ free(s->panic_func);
+ s->panic_func = strdup(name);
+}
+
 void e_dap_select_thread(e_dap_session *s, int thread)
 {
  if (s)
@@ -2849,6 +2858,29 @@ static void dap_send_configuration_done(e_dap_session *s)
 }
 
 /**
+ * dap_add_panic_breakpoints - Add the runtime's panic entry to the start's
+ * function breakpoints, once for each name it goes by (a name list separated
+ * by ";": gdb takes the qualified one, lldb the bare one, and the one the
+ * adapter does not know costs nothing).
+ * @s: the session; @bps: the JSON array of the request.
+ */
+static void dap_add_panic_breakpoints(e_dap_session *s, struct json_object *bps)
+{
+ char *copy = strdup(s->panic_func), *name, *save = NULL;
+ struct json_object *b;
+
+ if (!copy)
+  return;
+ for (name = strtok_r(copy, ";", &save); name; name = strtok_r(NULL, ";", &save))
+ {
+  b = json_object_new_object();
+  json_object_object_add(b, "name", json_object_new_string(name));
+  json_object_array_add(bps, b);
+ }
+ free(copy);
+}
+
+/**
  * dap_send_entry_breakpoint - Set the stop at the entry function (Go's
  * main.main, like gdb's "break main"), or go straight to configurationDone.
  * @s: the session.
@@ -2857,16 +2889,21 @@ static void dap_send_entry_breakpoint(e_dap_session *s)
 {
  struct json_object *args, *bps, *b;
 
- if (!s->entry_func)
+ if (!s->entry_func && !s->panic_func)
  {
   dap_send_configuration_done(s);
   return;
  }
  args = json_object_new_object();
  bps = json_object_new_array();
- b = json_object_new_object();
- json_object_object_add(b, "name", json_object_new_string(s->entry_func));
- json_object_array_add(bps, b);
+ if (s->entry_func)                    /* first: its answer is the list's first */
+ {
+  b = json_object_new_object();
+  json_object_object_add(b, "name", json_object_new_string(s->entry_func));
+  json_object_array_add(bps, b);
+ }
+ if (s->panic_func)
+  dap_add_panic_breakpoints(s, bps);
  json_object_object_add(args, "breakpoints", bps);
  s->await_seq = dap_send(s, "setFunctionBreakpoints", args);
  s->step = DAP_STEP_ENTRY;
@@ -3107,7 +3144,7 @@ static void dap_start_note_breakpoints(e_dap_session *s, struct json_object *m)
  if (s->step == DAP_STEP_ENTRY)
  {
   body = obj_obj(m, "body");
-  if (body && json_object_object_get_ex(body, "breakpoints", &list) &&
+  if (body && s->entry_func && json_object_object_get_ex(body, "breakpoints", &list) &&
       json_object_array_length(list) > 0)
    s->entry_bp_id = obj_int(json_object_array_get_idx(list, 0), "id",
                             DAP_NO_BP_ID);
@@ -4091,6 +4128,7 @@ static void dap_free_now(e_dap_session *s)
  free(s->launch_refusal);
  free(s->program);
  free(s->entry_func);
+ free(s->panic_func);
  free(s->exit_query);
  free(s);
 }

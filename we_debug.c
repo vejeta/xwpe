@@ -10434,6 +10434,7 @@ typedef struct {
  int          bsp;          /* 1 = JVM/Scala: bootstrap via BSP (Bloop/scala-cli)
                                for the DAP endpoint, then connect TCP.  argv[0] is
                                the build tool that must be in PATH (scala-cli). */
+ const char  *panic_func;   /* the runtime's panic entry the program stops at, or NULL */
 } e_d_dap_lang;
 
 /* A language whose entry function is the crate's own main, named by the
@@ -10443,6 +10444,9 @@ typedef struct {
 #define E_D_DAP_GDB_NAME       "gdb"
 #define E_D_DAP_GDB_EXITSIGNAL "p $_exitsignal"
 #define E_D_DAP_ENTRY_CRATE   "<crate>::main"
+/* Where every Rust panic, caught or not, passes (what the Rust tools stop at). */
+#define E_D_DAP_RUST_PANIC    "rust_panic;std::panicking::rust_panic"
+#define E_D_DAP_RUST_PANIC_FRAME "rust_panic"   /* what the innermost frame's name holds */
 #define E_D_DAP_CRATE_MAIN_FMT "%s::main"
 #define E_D_DAP_CRATE_NAME_MAX (WPE_NAME_MAX + 8)   /* a file's stem and "::main" */
 
@@ -10456,7 +10460,7 @@ static const e_d_dap_lang DAP_LANGS[] = {
  /* Rust: gdb and lldb-dap both work over stdio.  Default to gdb (everywhere on
     Linux); fall back to lldb-dap when gdb is absent -- the macOS case, where
     lldb is native.  e_d_dap_choose_argv also honours XWPE_DAP_ADAPTER. */
- { ".rs", DAP_ARGV_RUST_GDB, DAP_ARGV_RUST_LLDB, E_D_DAP_ENTRY_CRATE, 1, 1, 0 },
+ { ".rs", DAP_ARGV_RUST_GDB, DAP_ARGV_RUST_LLDB, E_D_DAP_ENTRY_CRATE, 1, 1, 0, E_D_DAP_RUST_PANIC },
  /* Scala/JVM: no standalone DAP server exists; scala-cli (bundling Bloop) hosts
     scala-debug-adapter and hands back a tcp:// DAP endpoint over BSP.  xwpe runs
     the BSP bootstrap (we_bsp.c), then connects the DAP engine to the endpoint.
@@ -11927,6 +11931,8 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
   s = e_dap_start_stdio(adapter, program, entry_func, dir, &g_dap_host);
  else
   s = e_dap_start(adapter, program, entry_func, dir, &g_dap_host);
+ if (lang->panic_func)
+  e_dap_set_panic_function(s, lang->panic_func);
  e_dap_on_adapter_end(s, e_d_dap_adapter_ended, NULL);
  return(s);
 }
@@ -23626,6 +23632,17 @@ static int e_d_dr_chain_ended(void)
 /* What the box says when gdb did not name the signal (it was silent, or its
    answer was not the sentence read). */
 #define E_D_DAP_SIGNAL_PLAIN      "The program was stopped by a signal."
+#define E_D_DAP_PANICKED_LINE     "The program panicked."
+
+/**
+ * e_d_dap_stop_is_panic - Is the stop the one the program's panic entry
+ * (rust_panic) made, read from the innermost frame of its stack?
+ * Return: 1 when it is.
+ */
+static int e_d_dap_stop_is_panic(void)
+{
+ return(e_d_nframes > 0 && strstr(e_d_frames[0].func, E_D_DAP_RUST_PANIC_FRAME) != NULL);
+}
 
 /* What the steps of an adapter's stop or watches learn. */
 typedef struct
@@ -23783,6 +23800,11 @@ static int e_d_dc_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 
  (void)how;
  e_d_dap_take_frames(ans);
+ if (!st->pause && !st->signal && e_d_dap_stop_is_panic())
+ {
+  st->signal = 1;               /* the program's own stop: his line, and its words */
+  (void)WPE_FMT_SHOWN(st->words, "%s", E_D_DAP_PANICKED_LINE);
+ }
  if (st->pause || st->signal)
   st->pause_frame = e_d_dap_pause_pick(st->pause);
  return(E_D_STEP_NEXT);

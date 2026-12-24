@@ -576,6 +576,44 @@ def test_a_step_from_a_pause_inside_a_library_stops_in_his_code(tmp_path, adapte
                           what="the step's own stop in the worker's code"), _text(w)
 
 
+# A Rust panic stops the program on the line that panicked, as a Go panic does, and Run goes on.
+RUST_PANICS = ("fn main() {\n    let v: Vec<i32> = Vec::new();\n"
+               "    println!(\"{}\", v[3]);\n}\n")
+RUST_PANICS_LINE = 3
+RUST_CATCHES = ("fn main() {\n    let r = std::panic::catch_unwind(|| {\n"
+                "        panic!(\"caught\");\n    });\n    println!(\"{}\", r.is_err());\n}\n")
+RUST_CATCHES_LINE = 3
+PANIC_CASES = [("uncaught", RUST_PANICS, RUST_PANICS_LINE, 101),
+               ("caught", RUST_CATCHES, RUST_CATCHES_LINE, 0)]
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("adapter,tool", [("lldb", "lldb-dap"), ("gdb", "gdb")])
+@pytest.mark.parametrize("name,text,line,code", PANIC_CASES, ids=[c[0] for c in PANIC_CASES])
+def test_a_rust_panic_stops_on_the_line_that_panicked(tmp_path, adapter, tool, name, text, line,
+                                                      code):
+    require("rustc", tool)
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), text, filename="main.rs", wait=2.0,
+                    env_extra={"XWPE_DAP_ADAPTER": adapter, "XWPE_UI_TRACE": str(trace)}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "panicked" in _text(w), PAUSE_START_S,
+                          what="the words of the panic"), _text(w)
+        assert wait_trace(w, str(trace), QUIET_LINE, PAUSE_START_S), "the box's second never ended"
+        w.key("\r", delay=0.6)
+        # lldb-dap gives a closure's frame no source line: the call into it is then his deepest line.
+        lines = (line - 1, line) if (adapter == "lldb" and name == "caught") else (line,)
+        assert wait_until(w, lambda: w.mark_line() in lines, PAUSE_STOP_S,
+                          what="the mark on the line that panicked"), _text(w)
+        assert PY_EXIT_WORDS % code not in _text(w), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % code in _text(w), PAUSE_STOP_S,
+                          what="the end after the panic"), _text(w)
+
+
 # After a session through an adapter, Run starts the file on top, not the earlier Rust or Go one.
 OTHER_FIRST = {
     "rust-gdb": ("main.rs", RUST_SLEEP, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
