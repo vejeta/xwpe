@@ -16,7 +16,7 @@ import os
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import (ALT, OwnWaySession, WpeSession, WAIT_SCALE, typed_bytes, wait_screen,
+from wpe_driver import (ALT, OwnWaySession, WAIT_SCALE, typed_bytes, wait_screen,
                         wait_trace, wait_until)
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
@@ -84,7 +84,7 @@ def test_a_reply_opens_its_box_at_the_turn(tmp_path):
     opens, a turn ran before its box took the screen, and nothing was opened
     inside a callback or a paint replay."""
     ai_trace, ui_trace = tmp_path / "ai.trace", tmp_path / "ui.trace"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(ai_trace, ui_trace, 500),
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(ai_trace, ui_trace, 500),
                     filename="t.c") as s:
         _start_edit(s, ai_trace)
         assert wait_screen(s, BOX, 15), _screen(s)
@@ -104,7 +104,7 @@ def test_a_key_typed_before_the_turn_is_not_the_boxs_answer(tmp_path):
     open by itself (the user pressed keys since his request), nothing is
     applied, and the opening key brings the review whole."""
     ai_trace, ui_trace = tmp_path / "ai.trace", tmp_path / "ui.trace"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(ai_trace, ui_trace, MOCK_DELAY_MS),
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(ai_trace, ui_trace, MOCK_DELAY_MS),
                     filename="t.c") as s:
         _start_edit(s, ai_trace)
         _open_prompt_and_outlive_the_reply(s, ai_trace)
@@ -123,7 +123,7 @@ def test_esc_before_the_turn_cancels_the_task(tmp_path):
     """The same gap with Esc and Esc in one write: the first closes the
     prompt, the second cancels the task, and no box opens."""
     ai_trace, ui_trace = tmp_path / "ai.trace", tmp_path / "ui.trace"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(ai_trace, ui_trace, MOCK_DELAY_MS),
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(ai_trace, ui_trace, MOCK_DELAY_MS),
                     filename="t.c") as s:
         _start_edit(s, ai_trace)
         _open_prompt_and_outlive_the_reply(s, ai_trace)
@@ -138,7 +138,7 @@ def test_a_window_closed_before_the_turn_gets_no_box(tmp_path):
     """The same gap with Esc and Ctrl-W in one write: the window the reply is
     for is gone, no box opens, nothing crashes (run under wpe-asan too)."""
     ai_trace, ui_trace = tmp_path / "ai.trace", tmp_path / "ui.trace"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(ai_trace, ui_trace, MOCK_DELAY_MS),
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(ai_trace, ui_trace, MOCK_DELAY_MS),
                     filename="t.c") as s:
         _start_edit(s, ai_trace)
         _open_prompt_and_outlive_the_reply(s, ai_trace)

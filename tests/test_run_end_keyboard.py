@@ -158,6 +158,7 @@ def zoom(s):
 
 
 @needs("git")
+@pytest.mark.wpe_row_budget(120)      # a run with its checkpoint, a long line typed and a review
 def test_under_a_zoomed_file_the_status_row_speaks_and_the_review_waits_for_its_key(tmp_path):
     """Pane and Messages are hidden: the row says the run started, the review opens only with Alt-A O, which
     brings Messages in front."""
