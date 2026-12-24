@@ -12,6 +12,17 @@ DELETE = "\033[3~"
 SHIFT_DOWN = "\033[1;2B"
 
 
+def typing_replaces(tmp_path, columns=None):
+    """Options2 1177 makes a typed key replace the selection; @columns is
+    Max. Columns."""
+    config = tmp_path / ".config" / "xwpe"
+    config.mkdir(parents=True, exist_ok=True)
+    text = "[General]\nOptions2 : 1177\n"
+    if columns:
+        text += "MaxColumn : %d\n" % columns
+    (config / "xwperc").write_text(text)
+
+
 def goto(s, y, x):
     s.key(CTRL_K, "9", delay=0.1)
     for _ in range(9):
@@ -30,6 +41,7 @@ def mark(s, n, y, x):
 
 def where(s, n, base):
     """The offset in the text @base where marker n stands (Z typed there, then undone)."""
+    s.key(CTRL_K, "h", delay=0.2)        # no block: a typed Z must not replace a selection
     s.key(CTRL_O, str(n), delay=0.3)
     s.key("Z", delay=0.3)
     t = s.saved_text(F2)
@@ -166,11 +178,13 @@ def test_a_word_deleted_with_a_marker_in_it_and_undone(tmp_path):
 # @scenario SC-markers-follow-02
 @pytest.mark.parametrize("key", ["k", "\t", "zz"])
 def test_replaced_selection_undone_puts_the_marker_back(tmp_path, key):
+    typing_replaces(tmp_path)
     with WpeSession(str(tmp_path), SEED, filename="t.txt") as s:
         mark(s, 1, 2, 2)
         goto(s, 2, 2)
         s.key(SHIFT_RIGHT, SHIFT_RIGHT, delay=0.1)
         s.key(key, delay=0.3)
+        assert s.saved_text(F2) != SEED, "the key replaced nothing"
         s.key(CTRL_U, delay=0.4)
         for _ in range(3):
             if s.saved_text(F2) == SEED:
@@ -197,6 +211,7 @@ def test_enter_on_the_empty_last_row_leaves_a_marker_at_the_end_above(tmp_path):
 @pytest.mark.parametrize("name", ["t.txt", "t.c"])
 def test_enter_over_a_selected_line_break_keeps_the_marker_on_its_first_byte(tmp_path, name):
     text = "one\nx{\n\n"
+    typing_replaces(tmp_path)
     with WpeSession(str(tmp_path), text, filename=name) as s:
         mark(s, 1, 1, 2)
         goto(s, 1, 2)
@@ -225,6 +240,7 @@ def test_enter_on_an_empty_middle_row_leaves_a_marker_at_the_end_above(tmp_path)
                          ids=["ascii-end", "two-end", "wide-end", "wide-mid"])
 def test_a_selection_typed_over_keeps_the_marker_on_its_first_byte(tmp_path, row, count, key):
     seed = "one\n%s\nlast\n" % row
+    typing_replaces(tmp_path)
     with WpeSession(str(tmp_path), seed, filename="t.txt") as s:
         mark(s, 1, 1, 1)
         goto(s, 1, 1)
@@ -232,6 +248,7 @@ def test_a_selection_typed_over_keeps_the_marker_on_its_first_byte(tmp_path, row
             s.key(SHIFT_RIGHT, delay=0.1)
         s.key(key, delay=0.3)
         text = s.saved_text(F2)
+        assert text != seed, "the key replaced nothing"
         s.key(CTRL_O, "1", delay=0.3)
         s.key("Z", delay=0.3)
         t = s.saved_text(F2)
@@ -243,6 +260,7 @@ def test_a_selection_typed_over_keeps_the_marker_on_its_first_byte(tmp_path, row
 @pytest.mark.parametrize("rows", [1, 2], ids=["one-row", "two-rows"])
 def test_rows_selected_and_typed_over_keep_the_marker_on_their_first_byte(tmp_path, rows, key):
     seed = "aaa\nbbb\nccc\nddd\n"
+    typing_replaces(tmp_path)
     with WpeSession(str(tmp_path), seed, filename="t.txt") as s:
         mark(s, 1, 1, 0)
         goto(s, 1, 0)
@@ -250,6 +268,7 @@ def test_rows_selected_and_typed_over_keep_the_marker_on_their_first_byte(tmp_pa
             s.key(SHIFT_DOWN, delay=0.1)
         s.key(key, delay=0.3)
         text = s.saved_text(F2)
+        assert text != seed, "the key replaced nothing"
         s.key(CTRL_O, "1", delay=0.3)
         s.key("Z", delay=0.3)
         t = s.saved_text(F2)
@@ -261,9 +280,7 @@ def test_rows_selected_and_typed_over_keep_the_marker_on_their_first_byte(tmp_pa
 @pytest.mark.parametrize("key", ["k", "\t"], ids=["k", "tab"])
 @pytest.mark.parametrize("row", ["xy", "x\u00e9"], ids=["ascii", "wide"])
 def test_a_selection_typed_over_in_each_mode_keeps_the_marker(tmp_path, row, key, over):
-    config = tmp_path / ".config" / "xwpe"
-    config.mkdir(parents=True)
-    (config / "xwperc").write_text("[General]\nKeyStyle : modern\n")
+    typing_replaces(tmp_path)
     seed = "one\n%s\nlast\n" % row
     with WpeSession(str(tmp_path), seed, filename="t.txt") as s:
         mark(s, 1, 1, 1)
@@ -350,3 +367,52 @@ def test_undo_of_a_deleted_word_before_an_empty_row_keeps_the_marker(tmp_path):
         s.key(CTRL_U, delay=0.4)
         assert s.saved_text(F2) == text
         assert where(s, 1, text) == 0
+
+
+SHIFT_LEFT = "\033[1;2D"
+WRAPPED = "aa bbbb cccc dddd eeee\n"
+
+
+# @scenario SC-markers-follow-01
+@pytest.mark.parametrize("key", ["k", "\u00e9"], ids=["k", "e-acute"])
+def test_a_typed_key_that_wraps_the_row_leaves_the_marker_on_its_first_byte(tmp_path, key):
+    typing_replaces(tmp_path, columns=20)
+    with WpeSession(str(tmp_path), WRAPPED, filename="t.txt") as s:
+        mark(s, 1, 0, 15)
+        goto(s, 0, 15)
+        for _ in range(4):
+            s.key(SHIFT_RIGHT, delay=0.1)
+        s.key(key, delay=0.3)
+        after = s.saved_text(F2)
+        assert after != WRAPPED, "the key replaced nothing"
+        assert where(s, 1, after) == 15
+        s.key(CTRL_U, delay=0.4)
+        assert s.saved_text(F2) == WRAPPED
+        assert where(s, 1, WRAPPED) == 15
+
+
+# @scenario SC-markers-follow-01
+def test_typing_over_a_selection_that_starts_at_the_end_of_a_soft_row_goes_on(tmp_path):
+    typing_replaces(tmp_path, columns=20)
+    with WpeSession(str(tmp_path), WRAPPED, filename="t.txt") as s:
+        goto(s, 0, 18)
+        for _ in range(5):          # the first only crosses from the end of the row to the next
+            s.key(SHIFT_RIGHT, delay=0.1)
+        s.key("k", delay=0.3)
+        assert s.saved_text(F2) == WRAPPED[:18] + "k" + WRAPPED[22:]
+
+
+# @scenario SC-markers-follow-01
+@pytest.mark.parametrize("key", ["k", ENTER], ids=["k", "enter"])
+def test_a_selection_made_backwards_and_typed_over_keeps_the_marker(tmp_path, key):
+    seed = "abcdef\n"
+    typing_replaces(tmp_path)
+    with WpeSession(str(tmp_path), seed, filename="t.txt") as s:
+        mark(s, 1, 0, 3)
+        goto(s, 0, 5)
+        for _ in range(3):
+            s.key(SHIFT_LEFT, delay=0.1)
+        s.key(key, delay=0.3)
+        after = s.saved_text(F2)
+        assert after != seed, "the key replaced nothing"
+        assert where(s, 1, after) == 2

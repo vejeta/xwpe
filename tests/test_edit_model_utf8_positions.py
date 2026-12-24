@@ -424,12 +424,13 @@ def test_the_status_bar_arrow_steps_one_character(tmp_path):
 # @scenario SC-edit-model-53
 def test_a_marker_over_moved_text_lands_on_a_character(tmp_path):
     """Marker 1 is set between `b` and `é`; a `€` typed at the start of the
-    row covers that column.  The marker keeps its place, and going back to it
-    stands on the character that is there now, not between its bytes."""
+    row moves the text.  The marker goes with its text, so going back to it
+    stands between `b` and `é` (after the three bytes of `€`), on a character
+    boundary and not between the bytes of one."""
     with _session(tmp_path, "abé\n") as s:
         s.send([RIGHT, RIGHT, CK, "1", HOME, "€"])
         w = s.send([ctrl("o"), "1"]).win
-        assert w.cursor == (0, 0), "cursor %s: %s" % (w.cursor, _where(w))
+        assert w.cursor == (0, 5), "cursor %s: %s" % (w.cursor, _where(w))
         _assert_on_glyphs(w, s)
 
 

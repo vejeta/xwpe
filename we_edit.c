@@ -5376,9 +5376,15 @@ static void e_sel_replace_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  while (left > 0 && y < b->mxlines)
  {
   n = e_sel_row_bytes(b, y) - x;
+  if (n == 0)                  /* at the end of a soft row: the text goes on in the next */
+  {
+   y++;
+   x = 0;
+   continue;
+  }
   if (n > left)
    n = left;
-  if (n <= 0 || e_del_nchar(b, s, x, y, n) == E_CHAR_REFUSED)
+  if (n < 0 || e_del_nchar(b, s, x, y, n) == E_CHAR_REFUSED)
    break;
   left -= n;
  }

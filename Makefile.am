@@ -3694,6 +3694,7 @@ EXTRA_DIST = \
   tests/test_dialog_text_utf8.py \
   tests/test_dump_key_count.py \
   tests/test_editing_commands.py \
+  tests/test_markers_undo.py \
   tests/test_edit_model_blocks.py \
   tests/test_edit_model_cdriver.py \
   tests/test_edit_model_channel.py \

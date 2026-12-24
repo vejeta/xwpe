@@ -583,6 +583,11 @@ static int buffer_marks(BUFFER *b, POINT **m)
 #define BUFFER_POS_UNSET (-1)
 /* The marker whose highlight Ctrl-K and Ctrl-O n set: the numbers there are. */
 #define BUFFER_MARKER_COUNT E_MARKERS
+/* What buffer_marker_place gives for a marker that is not set. */
+#define BUFFER_NO_PLACE INT_MIN
+
+static int buffer_marker_place(BUFFER *b, int span, const POINT *p);
+static void buffer_span_point(BUFFER *b, int span, int offset, POINT *p);
 
 /**
  * buffer_glyph_floor - The first byte of the place (a letter with the
@@ -1411,16 +1416,19 @@ static void buffer_marker_highlight(BUFFER *b)
 unsigned e_buffer_markers_between(BUFFER *b, int y0, int x0, int y1, int x1)
 {
  SCHIRM *s;
+ POINT end;
  unsigned which = 0;
- int n, after_begin, before_end;
+ int n, place, end_place;
 
  if (b->f == NULL || (s = e_window_screen(b->f)) == NULL)
   return(0);
+ end.y = y1;
+ end.x = x1;
+ end_place = buffer_marker_place(b, y0, &end);
  for (n = 0; n < BUFFER_MARKER_COUNT; n++)
  {
-  after_begin = s->pt[n].y > y0 || (s->pt[n].y == y0 && s->pt[n].x >= x0);
-  before_end = s->pt[n].y < y1 || (s->pt[n].y == y1 && s->pt[n].x < x1);
-  if (s->pt[n].y >= 0 && after_begin && before_end)
+  place = buffer_marker_place(b, y0, &s->pt[n]);     /* bytes, so a soft row's end is its next row's start */
+  if (place != BUFFER_NO_PLACE && place >= x0 && place < end_place)
    which |= 1u << n;
  }
  return(which);
@@ -1428,7 +1436,8 @@ unsigned e_buffer_markers_between(BUFFER *b, int y0, int x0, int y1, int x1)
 
 /**
  * e_buffer_markers_put_at - Put the markers of @which (bit n for marker n)
- * back at column @x of row @y, where typed text had pushed them on.
+ * back on the byte @x bytes after the start of row @y, where typed text had
+ * pushed them on; the rows may have wrapped since, the byte is the same.
  */
 void e_buffer_markers_put_at(BUFFER *b, unsigned which, int y, int x)
 {
@@ -1439,7 +1448,7 @@ void e_buffer_markers_put_at(BUFFER *b, unsigned which, int y, int x)
   return;
  for (n = 0; n < BUFFER_MARKER_COUNT; n++)
   if (which & (1u << n))
-   e_buffer_pos_set(b, &s->pt[n], y, x);
+   buffer_span_point(b, y, x, &s->pt[n]);     /* @x bytes from row @y: the rows may have wrapped */
 }
 
 /* Marker @n is the user's own now, set on purpose: no record of @list brings it
@@ -2957,9 +2966,6 @@ static void buffer_markers_apply(BUFFER *b, const BufferMarkerMap *map)
    s->pt[n] = map->to[n];
 }
 
-/* What buffer_marker_place gives for a marker that is not set or stands
-   above the span. */
-#define BUFFER_NO_PLACE INT_MIN
 
 /* The byte marker point @p stands on once it is on a place of the text,
    counted from the first byte of row @span, a line break one byte: a byte,
