@@ -8,8 +8,8 @@ button is its answer, and the answer is kept for the folder.  That question
 takes a plain key, Enter included, only after a second in which no key of
 any kind was read, counted from its opening; a key that comes sooner is
 dropped and costs the wait, and the box says how to go on.  Esc and Alt with a
-letter answer at once, and so does a question with nothing to wait for behind
-it.  Rows are run with both key styles.  The graphical twins are
+letter answer at once.  Every kind of box has its row in
+tests/test_start_question_boxes.py.  Rows are run with both key styles.  The graphical twins are
 tests/x11/test_start_question_net.py and tests/wayland/test_start_question_net.py.
 """
 import os
@@ -244,10 +244,10 @@ def test_a_click_answers_at_once_while_he_types(tmp_path):
 
 # @scenario SC-debug-115
 @needs_gdb
-def test_a_question_opened_in_the_turn_of_his_own_key_answers_at_once(tmp_path):
+def test_a_question_opened_in_the_turn_of_his_own_key_takes_its_letter_after_a_second(tmp_path):
     """File > Print, Yes: the box that asks about the folder's print command
-    opens in the turn of his key, with nothing waited for, so its plain
-    letter answers at once."""
+    opens in the turn of his key, with nothing waited for.  Its plain letter
+    answers a user who has read it for a second, and not sooner."""
     folder = PrintFolder(tmp_path)
     (folder.ws / "xwperc").write_text("[General]\nPrintCmd : %s\n" % folder.fake)
     with folder.session() as s:
@@ -255,9 +255,10 @@ def test_a_question_opened_in_the_turn_of_his_own_key_answers_at_once(tmp_path):
         s.key("y", delay=0.8)
         assert wait_screen(s, PRINT_BOX_TITLE, tmo=BOX_WAIT), _screen(s)
         assert WAIT_WORDS not in _screen(s)
+        s._drain(SILENCE_S)
         s.key("r", delay=0.8)
         ran = _wait(s, folder.marker.exists, BOX_WAIT)
-    assert ran, "the plain letter of a box opened by his own key did not answer it"
+    assert ran, "the plain letter of a box he has read did not answer it"
 
 
 # @scenario SC-debug-115
