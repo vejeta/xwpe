@@ -13,6 +13,7 @@
 #include "we_buffer.h"
 #include "we_cancel.h"
 #include "we_fmt.h"
+#include "we_fit.h"
 #include "we_lineend.h"
 #include "we_rowfind.h"
 #include "we_child.h"
@@ -421,25 +422,35 @@ static void e_fm_key_hint(FENSTER *f, int x, int y, char *text)
 }
 
 #define FM_LABEL_ROW 5          /* the row, below the top of the window, of "Files:" and "DirTree:" */
+#define FM_LABEL_CELLS_MAX 24   /* the longest label, "DirTree (stopped):", with room to spare */
+#define FM_LABEL_GAP 1          /* the blank between the tree's label and the files' */
 
 /**
  * fm_label_draw - Put the label of one list at its place, after the old one is blanked.
- * @f: the File Manager; @x: the column the label starts at; @plain, @stopped: its two words; @is_stopped: which
- * the list's last read earned; @hot: the letter of the label that is its key.
+ * @f: the File Manager; @x: the column the label starts at; @limit: the cells it may use, up to the next list or
+ * the frame; @plain, @stopped: its two words; @is_stopped: which the list's last read earned; @hot: the letter of
+ * the label that is its key.
  *
  * What the user gets: the label says "(stopped)" while the list is not whole and "Files:" again after a whole
- * read; the stopped words are the longer, so they are blanked first and no end of them stays.
+ * read; the stopped words are the longer, so they are blanked first and no end of them stays.  On a narrow
+ * window a label stays inside its own cells: it was blanked and drawn past them, over the other list's label
+ * and the frame, so "Files:" came out as ":" and the right edge was gone.
  */
-static void fm_label_draw(FENSTER *f, int x, const char *plain, const char *stopped, int is_stopped, int hot)
+static void fm_label_draw(FENSTER *f, int x, int limit, const char *plain, const char *stopped, int is_stopped,
+                          int hot)
 {
+  char shown[WPE_FIT_SIZE(FM_LABEL_CELLS_MAX)];
   const char *label = plain;
-  size_t i, room = strlen(stopped);
+  int i, room = (int)strlen(stopped);
 
   if(is_stopped)
     label = stopped;
+  if(room > limit)
+    room = limit;
   for(i = 0; i < room; i++)
-    e_pr_char(x + (int)i, f->a.y + FM_LABEL_ROW, ' ', f->fb->nt.fb);
-  e_pr_str(x, f->a.y + FM_LABEL_ROW, (char *)label, f->fb->nt.fb, hot, 1,
+    e_pr_char(x + i, f->a.y + FM_LABEL_ROW, ' ', f->fb->nt.fb);
+  (void)wpe_fit_start(shown, sizeof shown, label, room);
+  e_pr_str(x, f->a.y + FM_LABEL_ROW, shown, f->fb->nt.fb, hot, 1,
            f->fb->nsnt.fb, f->fb->nt.fb);
 }
 
@@ -452,8 +463,9 @@ static void fm_label_draw(FENSTER *f, int x, const char *plain, const char *stop
  */
 static void WpeDrawFileManagerLabels(FENSTER *f, FLBFFR *b)
 {
-  fm_label_draw(f, f->a.x + b->xfa, FM_FILES_LABEL, FM_FILES_STOPPED, b->fw->stopped, 0);
-  fm_label_draw(f, f->a.x + b->xda, FM_TREE_LABEL, FM_TREE_STOPPED_LABEL, b->dw->stopped, 3);
+  fm_label_draw(f, f->a.x + b->xfa, f->e.x - f->a.x - b->xfa, FM_FILES_LABEL, FM_FILES_STOPPED, b->fw->stopped, 0);
+  fm_label_draw(f, f->a.x + b->xda, b->xfa - b->xda - FM_LABEL_GAP, FM_TREE_LABEL, FM_TREE_STOPPED_LABEL,
+                b->dw->stopped, 3);
 }
 
 #define FM_HINT_LEFT   4        /* the column of the first hint, from the window's left edge */

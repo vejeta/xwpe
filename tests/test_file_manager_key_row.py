@@ -42,6 +42,7 @@ def test_the_key_row_shows_what_fits_whole_and_keeps_cancel_and_the_action(tmp_p
         s.menu(menu, letter)
         assert wait_screen(s, "Directory:", tmo=10), _screen(s)
         shown = _screen(s)
+        assert "DirTree:" in shown and "Files:" in shown, "a label of the lists is cut:\n" + shown
         if cols >= CANCEL_FROM:
             assert CANCEL in shown, "no Cancel in the key row:\n" + shown
         if action is not None:
