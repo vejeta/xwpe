@@ -229,7 +229,7 @@ def _hosted_run(tmp_path, workspace, policy, edits, batch=False, prepare=None, a
         assert wait_trace(s, trace, HOST_TURN_ENDED, 30), "the engine never finished:\n" + _trace_text(trace)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key(chr(27), delay=1.0)                      # Esc at the prompt ends the session: the review
-        wait_review_answerable(s, trace, WAIT_S)
+        wait_review_answerable(s, trace, WAIT_S, he_opens_it=True)
         yield s, trace
 
 

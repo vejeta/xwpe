@@ -449,6 +449,7 @@ def _host_run(tmp_path, policy, end_session=False, web=None, files=None, more_en
                 # terminal widened, as a user with a long path would widen it.
                 s.resize(WIDE_COLS, WIDE_ROWS)
                 review = s.display()
+                s.open_question_by_key()       # he asked for the end of the session: the review takes no letter before
                 s.key("a", delay=1.0)
             assert _seen_within(s, "session ended", 8), _screen(s)
             ended = s.display()

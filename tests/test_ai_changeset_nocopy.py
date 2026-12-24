@@ -144,7 +144,7 @@ def test_a_hosted_engine_writing_without_asking_or_telling_is_a_row(tmp_path):
         assert wait_trace(s, trace, "host result", WAIT_S), _trace_text(trace)
         s.key(ALT.AI); s.key("g"); s._drain(0.8)
         s.key("\033", delay=0.8)                         # Esc at the prompt ends the session
-        wait_review_answerable(s, trace, WAIT_S)
+        wait_review_answerable(s, trace, WAIT_S, he_opens_it=True)
         rows = _messages(s)
         s.key("r", delay=0.8)
         assert wait_trace(s, trace, REVERT_ALL_DONE, WAIT_S), _trace_text(trace)
