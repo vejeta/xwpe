@@ -153,7 +153,8 @@ write_debugger_tools_log() {
 run_debugger_rows() {
   write_debugger_tools_log
   set -f
-  WPE_BIN="$PWD/wpe" WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 1500 $PY -m pytest -v -rs -p no:cacheprovider \
+  # 158 rows took 1540 s on a FreeBSD machine of 4 CPUs under load, so 1500 s cut a good run.
+  WPE_BIN="$PWD/wpe" WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 2400 $PY -m pytest -v -rs -p no:cacheprovider \
     $DEBUGGER_ROW_FILES > bsd-out/debugger.log 2>&1
   status=$?
   set +f
