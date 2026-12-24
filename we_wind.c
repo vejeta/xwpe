@@ -1159,12 +1159,9 @@ int e_error_notice(char *text, int sw, FARBE *f)
  */
 static void e_notice_show_kept(char *text, int kind)
 {
- char one_line[WPE_PAINT_NOTICE_TEXT];
-
  if (kind == E_NOTICE_OK_BOX)
  {
-  e_notice_one_line(one_line, sizeof one_line, text);
-  (void)e_error(one_line, E_NOTICE_MESSAGE_SW, WpeEditor->fb);
+  (void)e_message(0, text, WpeEditor->f[WpeEditor->mxedt]);     /* the user's own key asked for it: the box that wraps, so the reason is read */
   return;
  }
  (void)e_error(text, kind, WpeEditor->fb);

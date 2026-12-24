@@ -590,6 +590,18 @@ def test_a_kept_ok_notice_too_wide_for_the_screen_keeps_its_start_and_its_reason
         close_box(s, desk)
 
 
+def test_quitting_in_the_burst_of_a_wide_ok_notice_keeps_its_reason(tmp_path):
+    """Alt-X typed in the burst of an Ok notice too wide for the screen, with
+    nothing unsaved: the editor is left with the notice in its box, wrapped, so
+    the reason at its end is read."""
+    s, desk = editor(tmp_path, "callback-says:11@1")
+    with s:
+        desk.ask()
+        s.burst(ALT_X)
+        assert wait_screen(s, LONG_START), shown(s)
+        assert LONG_REASON in shown(s), "the reason was cut off at quit:\n" + shown(s)
+
+
 @pytest.mark.parametrize("how", ["esc", "letter"])
 def test_a_kept_ok_notice_that_left_words_out_is_whole_in_messages(tmp_path, how):
     """The box had no room for all of it: whatever closes it, Esc or a letter,
