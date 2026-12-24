@@ -6780,6 +6780,7 @@ static int contain_mounts_read(const char *text, FILE *stream, ContainMounts *t,
  return rc;
 }
 
+#ifdef O_PATH
 /** contain_mount_id_line - The number of the "mnt_id:" line of an open file's description.  Return: 0, or -1 when there is none. */
 static int contain_mount_id_line(FILE *fp, int *id)
 {
@@ -6792,6 +6793,7 @@ static int contain_mount_id_line(FILE *fp, int *id)
   }
  return -1;
 }
+#endif
 
 /**
  * contain_mount_id_of - The ID of the mount that serves @path, as field 1 of the table gives it.
