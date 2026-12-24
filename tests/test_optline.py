@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 import test_ai_options_persist as persist
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_until
+from wpe_driver import WpeSession, ALT, wait_until, box_text
 
 pytestmark = requires("enable-ai")
 
@@ -849,10 +849,11 @@ def test_two_lines_said_at_the_start_are_both_read(tmp_path):
         seen.append(_screen(s, drain=0.8))
         wait_until(s, lambda: "TMPDIR" in _screen(s, drain=0.2), tmo=12, what="the TMPDIR line")
         seen.append(_screen(s, drain=0.2))
+        boxed = box_text(s.display(drain=0.2), "Message")   # the rows inside the frame, joined: the wrap may fall anywhere
     everything = "\n".join(seen)
     assert "may not set" in seen[0], seen[0]
-    assert "Message" in everything and "TMPDIR" in everything, everything
-    assert "Using /tmp; set TMPDIR to a folder" in everything, everything   # the reason is not cut
+    assert "TMPDIR" in boxed, everything
+    assert "Using /tmp; set TMPDIR to a folder you can write" in boxed, boxed   # the reason is not cut
 
 
 # @scenario SC-optline-34
