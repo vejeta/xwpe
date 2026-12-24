@@ -22,7 +22,7 @@ import procinfo
 from build_config import requires
 from host_tools import needs
 from wpe_driver import OwnWaySession, WpeSession, ALT, WPE_BIN, picture_pane_rows, pane_rows_drawn, pane_text_with_history, \
-    pty_holds, wait_box_keys, wait_screen, wait_trace, wait_until, \
+    pty_holds, wait_box_keys, wait_screen, wait_settled, wait_trace, wait_until, \
     without_own_paths
 from gui_owner import QUESTION_WAITS, REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, Stopwatch, set_pty_size, \
     trace_text, wait_for, wait_scale
@@ -159,6 +159,31 @@ def test_ai_changeset_esc_at_the_top_keeps_all(tmp_path):
 
 def _trace_text(path):
     return trace_text(path)
+
+
+# A wait for a trace line that ends when the trace stops moving, not when one clock runs out: git's steps
+# after a commit key take long under load but write a line every few turns.
+STALLED_TURNS = 75           # turns of 0.4 s (30 s, stretched by the scale) the trace may stand still
+PROGRESS_LIMIT_S = 600       # the most the whole wait may take, so a trace that never ends still ends
+
+
+def _wait_trace_moving(s, trace, needle):
+    """True once the trace holds @needle; False when it stood still for STALLED_TURNS turns, or the
+    whole wait took PROGRESS_LIMIT_S.  Every new line gives the trace its turns again."""
+    seen = {"size": -1, "still": 0}
+
+    def ready():
+        text = _trace_text(trace)
+        if needle in text:
+            return True
+        if len(text) != seen["size"]:
+            seen["size"], seen["still"] = len(text), 0
+            return False
+        seen["still"] += 1
+        return seen["still"] >= STALLED_TURNS
+
+    wait_until(s, ready, PROGRESS_LIMIT_S, what="%r in the trace, while it moves" % needle)
+    return needle in _trace_text(trace)
 
 
 def test_ai_changeset_revert_reports_a_file_it_could_not_restore(tmp_path):
@@ -1063,7 +1088,10 @@ def test_a_refused_commit_stages_nothing_and_says_why(tmp_path):
         wait_box_keys(s, trace, REVIEW_SETTLED)
         s.key("c", delay=0.8)
         s.key("\r", delay=1.0)
-        refused = wait_trace(s, trace, "changeset not committed", 30)
+        refused = _wait_trace_moving(s, trace, "changeset not committed")
+        # The pane's last line says where the answer waits; read its history once that is there.
+        wait_settled(s, lambda: "to answer" in "\n".join(s.display(drain=0)), 10,
+                     what="the pane's last line")
         pane = pane_text_with_history(
             s, ["could not commit the changeset: ", "Unable to create",
                 STAY_STAGED_LINE])

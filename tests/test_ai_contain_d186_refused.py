@@ -283,7 +283,10 @@ def test_d186_a_stray_apply_hold_word_without_the_guard_does_not_hold_the_apply(
         s.key("a", delay=1.0)
         _end_of_commit(s, trace)
 
-    stray ={"XWPE_TEST_APPLY_HOLD": "done", TEST_SEAMS_GUARD_VAR: None}
+    # Without the guard the row's folder is not told to be a project: the editor holds a home as it does for
+    # a user, so the home is a folder of its own beside the project, as a user's is.
+    (tmp_path / "userhome").mkdir()
+    stray = {"XWPE_TEST_APPLY_HOLD": "done", TEST_SEAMS_GUARD_VAR: None, "HOME": str(tmp_path / "userhome")}
     shown, trace = _session(tmp_path, ws, RUN_EDIT, steps, stray)
     assert "apply hold done" not in trace, trace[-600:]
     assert (ws / "t.c").read_text() == "int  x ;\n", trace[-600:]
