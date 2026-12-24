@@ -445,6 +445,8 @@ void e_dap_select_thread(e_dap_session *s, int thread);
  * panicking, set with the start's function breakpoints and never listed as
  * one of the user's.  Call it before the start goes on. */
 void e_dap_set_panic_function(e_dap_session *s, const char *name);
+/* The last stop was a hit on the panic entry's breakpoint, by the adapter's id. */
+int  e_dap_stopped_at_panic(const e_dap_session *s);
 int  e_dap_thread(const e_dap_session *s);
 int  e_dap_stage_stack_trace(e_dap_session *s, int levels, char *cmd,
                              size_t n);

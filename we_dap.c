@@ -40,6 +40,7 @@
    "breakpoint" and names the breakpoint in hitBreakpointIds. */
 #define DAP_REASON_FUNCTION "function breakpoint"
 #define DAP_NO_BP_ID        0
+#define DAP_PANIC_IDS_MAX   4   /* names the panic entry goes by (see e_dap_set_panic_function) */
 
 /* Who owns the answer to a request: the dispatcher hands each response to
    the owner its seq was registered with.  A response whose seq has no
@@ -222,6 +223,9 @@ struct e_dap_session {
  char          stop_desc[DAP_STOP_WORDS_MAX]; /* the adapter's description of the stop */
  char          stop_text[DAP_STOP_WORDS_MAX]; /* and its text */
  int           entry_bp_id;   /* the adapter's id of the entry function's breakpoint */
+ int           panic_ids[DAP_PANIC_IDS_MAX]; /* its ids for the panic entry's breakpoints */
+ int           n_panic_ids;
+ int           stop_hit_panic; /* the last stopped event was a hit on one of them */
  dap_pending   pending[DAP_PENDING_MAX];
  dap_bp_id    *bp_ids;       /* adapter breakpoint ids, grown as they come */
  int           bp_ids_n;
@@ -1188,8 +1192,35 @@ const char *e_dap_stop_text(const e_dap_session *s)
  return s ? s->stop_text : "";
 }
 
+/**
+ * dap_note_panic_hit - Did the stopped event hit one of the panic entry's
+ * breakpoints?  Told by the adapter's ids, never by a function's name, so a
+ * function of his that goes by the same name is no panic.
+ * @s: the session; @body: the event's body.
+ */
+static void dap_note_panic_hit(e_dap_session *s, struct json_object *body)
+{
+ struct json_object *ids = NULL;
+ int i, k, n;
+
+ s->stop_hit_panic = 0;
+ if (s->n_panic_ids == 0 || !json_object_object_get_ex(body, "hitBreakpointIds", &ids))
+  return;
+ n = (int)json_object_array_length(ids);
+ for (i = 0; i < n; i++)
+  for (k = 0; k < s->n_panic_ids; k++)
+   if (json_object_get_int(json_object_array_get_idx(ids, i)) == s->panic_ids[k])
+    s->stop_hit_panic = 1;
+}
+
+int e_dap_stopped_at_panic(const e_dap_session *s)
+{
+ return s ? s->stop_hit_panic : 0;
+}
+
 static void dap_stop_event(e_dap_session *s, struct json_object *body)
 {
+ dap_note_panic_hit(s, body);
  s->thread_id = obj_int(body, "threadId", s->thread_id);
  if (s->run != DAP_RUN_STARTING && s->run != DAP_RUN_GOING)
   return;
@@ -3143,11 +3174,18 @@ static void dap_start_note_breakpoints(e_dap_session *s, struct json_object *m)
 
  if (s->step == DAP_STEP_ENTRY)
  {
+  int first_panic = s->entry_func ? 1 : 0, i, n;
+
   body = obj_obj(m, "body");
-  if (body && s->entry_func && json_object_object_get_ex(body, "breakpoints", &list) &&
-      json_object_array_length(list) > 0)
-   s->entry_bp_id = obj_int(json_object_array_get_idx(list, 0), "id",
-                            DAP_NO_BP_ID);
+  if (!body || !json_object_object_get_ex(body, "breakpoints", &list) ||
+      json_object_array_length(list) == 0)
+   return;
+  if (s->entry_func)
+   s->entry_bp_id = obj_int(json_object_array_get_idx(list, 0), "id", DAP_NO_BP_ID);
+  n = (int)json_object_array_length(list);
+  for (i = first_panic; i < n && s->n_panic_ids < DAP_PANIC_IDS_MAX; i++)
+   s->panic_ids[s->n_panic_ids++] = obj_int(json_object_array_get_idx(list, i), "id",
+                                            DAP_NO_BP_ID);
   return;
  }
  if (s->step != DAP_STEP_BREAKPOINTS)

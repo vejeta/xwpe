@@ -13082,26 +13082,6 @@ static int e_d_dap_runs_on_from_start(void)
  return(e_d_nbrpts > 0 || e_d_cursor_brk_pending());
 }
 
-/**
- * e_d_dap_runs_out_of_runtime - Does F8 go on from a stop in the language
- * runtime?
- *
- * Step-over must never wander into the language runtime: once main()
- * returns there is no user line left to step to, so "next" lands in
- * runtime/proc.go under GOROOT.  The program then runs on to the next user
- * line or to its end instead of showing runtime internals.  Step-into (F7)
- * is left alone: the user asked to descend.  The count bounds it, so an
- * adapter that never reaches user code cannot keep it for ever.
- * Return: 1 to continue.
- */
-static int e_d_dap_runs_out_of_runtime(void)
-{
- if (g_dap_run.kind != E_D_DAP_ON_STOP_OVER)
-  return(0);
- if (e_d_dap_in_user_code())
-  return(0);
- return(g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX);
-}
 
 /* The reason the engine gives the stop that follows Pause, whatever the
    adapter called it (lldb-dap says "exception" for SIGSTOP). */
@@ -13176,12 +13156,7 @@ static void e_d_dap_stopped(FENSTER *f)
   e_d_dap_run_on(f, "continue");
   return;
  }
- if (!first && e_d_dap_runs_out_of_runtime())
- {
-  e_d_dap_run_on(f, "stepOut");      /* out of the library, to his code (bounded) */
-  return;
- }
- e_d_dap_stop_ask(f, 0);
+ e_d_dap_stop_ask(f, 0);          /* a stop after a step is judged once its stack is read */
 }
 
 /* A debug adapter: its messages on one descriptor, the program's output on
@@ -23668,12 +23643,66 @@ static int e_d_dr_chain_ended(void)
 
 /**
  * e_d_dap_stop_is_panic - Is the stop the one the program's panic entry
- * (rust_panic) made, read from the innermost frame of its stack?
+ * made?  Told by the adapter's breakpoint ids, never by a name: a function
+ * of his own called rust_panic is no panic.
  * Return: 1 when it is.
  */
 static int e_d_dap_stop_is_panic(void)
 {
- return(e_d_nframes > 0 && strstr(e_d_frames[0].func, E_D_DAP_RUST_PANIC_FRAME) != NULL);
+ return(e_dap_stopped_at_panic(g_dap));
+}
+
+/* What a stop after a step means (F8, over): the one place that says it.
+ *
+ *   the stop is        | frame 0     | a frame of his below | it is
+ *   -------------------+-------------+----------------------+------------------
+ *   not the step's own | any         | any                  | SHOWN (a), always:
+ *   end (a breakpoint, |             |                      | a breakpoint, the
+ *   the panic, a       |             |                      | panic, a signal, an
+ *   signal, exception) |             |                      | exception
+ *   the step's end     | his         | -                    | SHOWN (b)
+ *   the step's end     | not his     | yes                  | STEP OUT (c), up to
+ *                      |             |                      | E_D_DAP_RUNTIME_STEPS_MAX;
+ *                      |             |                      | at the bound it is
+ *                      |             |                      | SHOWN and the row says
+ *                      |             |                      | where he stands
+ *   the step's end     | not his     | none                 | GO ON (d): after
+ *                      |             |                      | main, in the runtime:
+ *                      |             |                      | to the exit or to the
+ *                      |             |                      | next stop
+ */
+static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
+#define E_D_DAP_VERB_OUT        "stepOut"
+#define E_D_DAP_VERB_ON         "continue"
+#define E_D_AFTER_STEP_SHOW     0
+#define E_D_AFTER_STEP_OUT      1
+#define E_D_AFTER_STEP_GO_ON    2
+#define E_D_DAP_REASON_STEP     "step"
+#define E_D_STANDS_IN_LIBRARY_LINE " The step ended in code that is not yours and could not get back to yours"
+static int g_dap_say_stands;      /* the bound ended a step out: the row says where he stands */
+
+/**
+ * e_d_dap_after_step - Read the table above for the stop whose stack was
+ * just taken.
+ * Return: E_D_AFTER_STEP_SHOW, _OUT or _GO_ON.
+ */
+static int e_d_dap_after_step(void)
+{
+ int i;
+
+ if (g_dap_run.kind != E_D_DAP_ON_STOP_OVER || strcmp(g_dap_stop_reason, E_D_DAP_REASON_STEP))
+  return(E_D_AFTER_STEP_SHOW);                    /* (a) */
+ if (e_d_nframes == 0 || e_d_dap_frame_is_users(&e_d_frames[0]))
+  return(E_D_AFTER_STEP_SHOW);                    /* (b) */
+ for (i = 1; i < e_d_nframes; i++)
+  if (e_d_dap_frame_is_users(&e_d_frames[i]))
+  {
+   if (g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX)
+    return(E_D_AFTER_STEP_OUT);                   /* (c) */
+   g_dap_say_stands = 1;
+   return(E_D_AFTER_STEP_SHOW);
+  }
+ return(E_D_AFTER_STEP_GO_ON);                    /* (d) */
 }
 
 /* What the steps of an adapter's stop or watches learn. */
@@ -23698,6 +23727,7 @@ typedef struct
  int orig_thread;            /* the thread Pause stopped */
  int thread_found;           /* one of them runs his code and is shown */
  int thread_restore;         /* none does: the paused thread's stack is asked again */
+ const char *leave_verb;     /* the stop is left: the request that goes on from it, or NULL */
 } E_D_DAP_CTX;
 
 static E_D_DAP_CTX e_d_dc;
@@ -23838,6 +23868,16 @@ static int e_d_dc_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  }
  if (st->pause || st->signal)
   st->pause_frame = e_d_dap_pause_pick(st->pause);
+ if (!st->pause && !st->signal && st->stop)
+ {
+  int how = e_d_dap_after_step();
+
+  if (how != E_D_AFTER_STEP_SHOW)
+  {
+   st->leave_verb = (how == E_D_AFTER_STEP_OUT) ? E_D_DAP_VERB_OUT : E_D_DAP_VERB_ON;
+   return(E_D_STEP_STOP);          /* the stop is left, not shown */
+  }
+ }
  return(E_D_STEP_NEXT);
 }
 
@@ -24076,6 +24116,11 @@ static void e_d_dap_stop_tail(ECNT *cn, int shown)
  if (!shown)
   return;
  e_d_run_stop_tail(cn, e_d_run.ops);
+ if (g_dap_say_stands)
+ {
+  g_dap_say_stands = 0;
+  e_status_say_until_key(cn->f[cn->mxedt], E_D_STANDS_IN_LIBRARY_LINE);
+ }
  e_d_act_schedule();
 }
 
@@ -24122,6 +24167,15 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_dc_free(st);
   e_d_dap_stop_tail(cn, 0);
+  return;
+ }
+ if (st->leave_verb)
+ {
+  const char *verb = st->leave_verb;
+
+  e_d_dc_free(st);
+  e_d_run.stop_on_loop = 0;           /* the run goes on, and its next stop is judged anew */
+  e_d_dap_run_on(e_d_run_window(cn), verb);
   return;
  }
  e_d_stop_keep(E_D_STOP_KEPT_DAP, cn);

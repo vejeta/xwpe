@@ -625,6 +625,55 @@ def test_f8_off_the_end_of_his_callback_stands_in_his_code(tmp_path, name, filen
                           what="a stop in his code after F8"), _text(w)
 
 
+# What a stop after F8 means (see the table in we_debug.c): a panic is shown whatever command ran
+# (a), the end of main goes on to the exit (d).
+STEP_PANIC_RUST = ("fn boom() {\n    panic!(\"x\");\n}\n\nfn main() {\n    boom();\n"
+                   "    println!(\"after\");\n}\n")
+END_OF_MAIN = {
+    "main.rs": "fn main() {\n    let x = 1 + 1;\n    println!(\"{}\", x);\n}\n",
+    "main.go": "package main\n\nfunc main() {\n\tx := 1\n\tprintln(x)\n}\n",
+}
+STEP_CASES = [("rust-gdb", "main.rs", ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
+              ("rust-lldb", "main.rs", ("rustc", "lldb-dap"), {"XWPE_DAP_ADAPTER": "lldb"}),
+              ("go-dlv", "main.go", ("dlv", "go"), {})]
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("name,filename,tools,env", [pytest.param(*c, id=c[0]) for c in STEP_CASES])
+def test_f8_off_the_end_of_main_goes_on_to_the_exit(tmp_path, name, filename, tools, env):
+    require(*tools)
+    if filename == "main.go":
+        (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), END_OF_MAIN[filename], filename=filename, wait=2.0,
+                    env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        for _ in range(8):
+            if "Program exited" in _text(w):
+                break
+            w.key(F8, delay=1.2)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_STOP_S,
+                          what="the end of the program"), _text(w)
+        assert "Can't find file" not in _text(w), _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("name,filename,tools,env", [pytest.param(*c, id=c[0]) for c in STEP_CASES[:2]])
+def test_f8_over_a_call_that_panics_stops_at_the_panic(tmp_path, name, filename, tools, env):
+    require(*tools)
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), STEP_PANIC_RUST, filename=filename, wait=2.0,
+                    env_extra=dict(env, XWPE_UI_TRACE=str(trace))) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: "panicked" in _text(w), PAUSE_START_S,
+                          what="the words of the panic"), _text(w)
+        assert PY_EXIT_WORDS % 101 not in _text(w), _text(w)
+
+
 # A Rust panic stops the program on the line that panicked, as a Go panic does, and Run goes on.
 RUST_PANICS = ("fn main() {\n    let v: Vec<i32> = Vec::new();\n"
                "    println!(\"{}\", v[3]);\n}\n")
