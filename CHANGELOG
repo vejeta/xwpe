@@ -179,10 +179,14 @@ Bugs fixed in 1.6.x:
   to a line over 256 letters, and Options > Editor (the print command) and Run >
   Arguments did as the Compiler dialog.  The fields now hold a line whole,
   however long, and take more.  Rows: tests/test_settings_long_values.py.
+* Arguments over 128 letters that a folder's xwperc sets are shown and asked
+  about after Ok in Run > Arguments too.  Ok with nothing changed counted
+  the shortened line as typed by you, and Run started without a question.
 * The Name field of the file manager takes a path of any length; it stopped
   at 79 letters.
 * An AI endpoint whose path has 512 letters or more is asked at that path.  The
-  request went to /v1 of the same server without a word.  A new API key over
+  request went to /v1 of the same server without a word.  What follows a "?"
+  in the endpoint (a gateway's version) stays at the end.  A new API key over
   1022 letters is kept when you press Ok.
 * Text you type while a question that opened by itself is on the screen is no
   longer lost.  Opening a Scala file asks whether Metals may start; the

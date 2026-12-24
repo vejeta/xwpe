@@ -167,9 +167,9 @@ def test_the_editor_options_keep_a_long_print_command(tmp_path, letter):
 
 
 # @scenario SC-settings-long-06
-@pytest.mark.parametrize("letter", ["", ADDED], ids=["untouched", "one-letter"])
-def test_project_options_keep_a_long_loader_line(tmp_path, letter):
-    loader = _flags("lib", LONG)
+@pytest.mark.parametrize("size,letter", [(LONG, ""), (LONG, ADDED), (4095, ADDED), (4096, ADDED), (4097, ADDED)])
+def test_project_options_keep_a_long_loader_line(tmp_path, size, letter):
+    loader = _flags("lib", size)
     prj = tmp_path / "p.prj"
     prj.write_text("#\n# xwpe - project-file: p.prj\n#\n\nCMP=\tgcc\nCMPFLAGS=\t-g\nLDFLAGS=\t%s\nEXENAME=\tp\n"
                    "CMPSWTCH=\tgnu\n\nFILES=\tt.c \n" % loader)

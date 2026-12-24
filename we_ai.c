@@ -2176,9 +2176,17 @@ static char *ai_make_path(int backend, const char *suffix)
 {
  char *pfx = ai_endpoint_prefix(), *path;
  const char *base = pfx;
+ int len;
  if (!pfx) return NULL;
- if (!pfx[0] && (backend == WPE_AI_OPENAI || backend == WPE_AI_CLAUDE)) base = "/v1";
- path = wpe_fmt_dup("%s%s", base, suffix);
+ /* The suffix belongs to the path, and what the user wrote after a "?" (a gateway's version) stays behind it. */
+ len = (int)strcspn(pfx, "?");
+ path = pfx + len;
+ while (len && pfx[len - 1] == '/') len--;
+ if (!len && (backend == WPE_AI_OPENAI || backend == WPE_AI_CLAUDE)) {
+  base = "/v1";
+  len = (int)strlen(base);
+ }
+ path = wpe_fmt_dup("%.*s%s%s", len, base, suffix, path);
  free(pfx);
  return path;
 }

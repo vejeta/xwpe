@@ -1249,9 +1249,10 @@ char *e_add_arguments_whole(const char *opened, char *head, FENSTER *f, int n, i
 /* Put another value into a field of a dialog that is open, whole.  Out of
    memory the field is left empty, never with a part of the value. */
 void e_opt_field_show(W_O_WRSTR *w, const char *value);
-/* The room a settings field has for typing: a compiler or a loader line, a
-   list, a pattern may be some thousand letters long. */
-#define E_SETTING_FIELD_ROOM 4096
+/* As @wmx of e_add_wrstr: a setting of any length (a compiler or a loader line,
+   a list, a pattern).  The field holds the value and always some thousand
+   letters more.  Only for a field whose text is not copied into a fixed buffer. */
+#define E_SETTING_FIELD_ROOM 0
 W_O_TXTSTR **e_add_txtstr(int x, int y, char *txt, W_OPTSTR *o);
 /* A text field.  @wmx: the bytes it takes when typed into.  A value longer than
    that is opened whole, with @wmx more to type in: a field never holds less

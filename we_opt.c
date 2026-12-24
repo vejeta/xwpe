@@ -5084,9 +5084,13 @@ int e_opt_field_take(W_OPTSTR *o, int k, char *dst, size_t size)
  return(-1);
 }
 
+/* The bytes a setting's field takes beyond the value it opens with. */
+#define E_SETTING_TYPING_ROOM 4096
+
 /**
  * e_opt_field_room - The bytes a text field holds when it opens with a value.
- * @value: the value; @typing: the bytes it takes when typed into.
+ * @value: the value; @typing: the bytes it takes when typed into, or
+ * E_SETTING_FIELD_ROOM.
  *
  * What the user gets: a field never holds less than what is set already, and
  * a long value has room for more.  Ok writes a dialog's fields back, so a
@@ -5096,6 +5100,8 @@ static int e_opt_field_room(const char *value, int typing)
 {
  size_t have = strlen(value);
 
+ if (typing == E_SETTING_FIELD_ROOM)
+  return((int)have + E_SETTING_TYPING_ROOM);
  if (have > (size_t)typing)
   return((int)have + typing);
  return(typing);

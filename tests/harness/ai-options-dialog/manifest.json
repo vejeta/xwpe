@@ -762,6 +762,13 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-endpoint-query",
+   "requirement": "What the user wrote after a ? in the endpoint stays behind the request's path",
+   "layer": "ncurses",
+   "test": "tests/test_ai_endpoint_path.py::test_a_query_of_the_endpoint_stays_behind_the_path",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-endpoint-long-path",
    "requirement": "The path of the endpoint is asked whole, however long, and never /v1 in its place",
    "layer": "ncurses",

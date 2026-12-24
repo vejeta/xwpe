@@ -34,16 +34,13 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
         pass
 
 
-# @scenario SC-ai-endpoint-long-path
-@pytest.mark.parametrize("backend,last", [("openai", "/chat/completions"), ("claude", "/messages")])
-@pytest.mark.parametrize("size", [40, 511, 512, 3000])
-def test_the_path_of_the_endpoint_is_asked_whole(tmp_path, backend, last, size):
-    path = ("/" + "/".join("p%04d" % i for i in range(size // 6 + 1)))[:size - 1] + "z"
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Recorder)
+def _paths_asked(tmp_path, backend, tail, last):
+    """The paths of every request of one chat turn at the endpoint http://HOST@tail, once one holds @last."""
+    srv =http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Recorder)
     srv.paths = []
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": backend, "XWPE_AI_MODEL": "m",
-           "XWPE_AI_ENDPOINT": "http://127.0.0.1:%d%s/" % (srv.server_address[1], path),
+           "XWPE_AI_ENDPOINT": "http://127.0.0.1:%d%s" % (srv.server_address[1], tail),
            "ANTHROPIC_API_KEY": "test-key-not-real", "OPENAI_API_KEY": ""}
     try:
         with WpeSession(str(tmp_path), "int x;\n", filename="a.c", env_extra=env) as s:
@@ -51,10 +48,28 @@ def test_the_path_of_the_endpoint_is_asked_whole(tmp_path, backend, last, size):
             s.key("a")
             s.key("hi")
             s.key("\r", delay=1.0)
-            assert wait_until(s, lambda: any(p.endswith(last) for p in srv.paths), WAIT_S, what="the request"), srv.paths
+            assert wait_until(s, lambda: any(last in p for p in srv.paths), WAIT_S, what="the request"), srv.paths
     finally:
         srv.shutdown()
         srv.server_close()
-    wrong = [p[:60] for p in srv.paths if not p.startswith(path + "/")]
+    return srv.paths
+
+
+# @scenario SC-ai-endpoint-long-path
+@pytest.mark.parametrize("backend,last", [("openai", "/chat/completions"), ("claude", "/messages")])
+@pytest.mark.parametrize("size", [40, 511, 512, 3000])
+def test_the_path_of_the_endpoint_is_asked_whole(tmp_path, backend, last, size):
+    path = ("/" + "/".join("p%04d" % i for i in range(size // 6 + 1)))[:size - 1] + "z"
+    paths = _paths_asked(tmp_path, backend, path + "/", last)
+    wrong = [p[:60] for p in paths if not p.startswith(path + "/")]
     assert not wrong, "asked elsewhere: %r" % wrong
-    assert path + last in srv.paths, [len(p) for p in srv.paths]
+    assert path + last in paths, [len(p) for p in paths]
+
+
+# @scenario SC-ai-endpoint-query
+@pytest.mark.parametrize("tail,want", [("/gw/v2?version=7", "/gw/v2/chat/completions?version=7"),
+                                       ("/gw/v2/?version=7", "/gw/v2/chat/completions?version=7"),
+                                       ("/?version=7", "/v1/chat/completions?version=7")])
+def test_a_query_of_the_endpoint_stays_behind_the_path(tmp_path, tail, want):
+    """A gateway that wants its version after a "?": the request's own path goes before it."""
+    assert want in _paths_asked(tmp_path, "openai", tail, "chat/completions")
