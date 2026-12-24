@@ -66,6 +66,7 @@
 #define HELPER_PROBE_LINE_MAX 512       /* the probe's one line */
 #define HELPER_NULL_DEVICE "/dev/null"
 #define HELPER_SAY_CHANGED "xwpe-contain: a place was replaced after it was planned, so nothing is run: "
+#define HELPER_SAY_NO_ABSTRACT "xwpe-contain: the desktop's sockets could not be closed to the engine, so nothing is run\n"
 #define HELPER_SAY_NO_ROOM "xwpe-contain: the planned places cannot all be held open at once, so nothing is run\n"
 #define HELPER_FDS_SPARE 64             /* descriptors besides the places: standard ones, channel, ruleset, canaries */
 #define HELPER_PLACE_SAME    0          /* helper_place_open: the planned place, held open */
@@ -98,6 +99,7 @@ typedef struct {
  int raised;                            /* 1 when the soft limit was raised to hold the places */
  int hold;                              /* --hold: wait for the editor's order after the checks */
  int exec_only;                         /* --exec: after the checks, become the program (a hosted engine) */
+ int no_abstract;                       /* --no-abstract: it reaches no abstract socket made outside the sandbox */
 } HelperPlaces;
 
 static volatile sig_atomic_t helper_child_ended;
@@ -530,12 +532,17 @@ static int helper_same_option(HelperPlaces *places, char **argv, int argc, int *
 }
 
 /**
- * helper_exec_option - Read the --exec word: after the checks the helper becomes the program.
+ * helper_exec_option - Read the --exec word (after the checks the helper becomes the program) or --no-abstract.
  * @places: receives it; @argv: the command line; @i: where the word is, moved past it.
- * Return: 1 when the word was --exec, 0 when it is another.
+ * Return: 1 when the word was one of them, 0 when it is another.
  */
 static int helper_exec_option(HelperPlaces *places, char **argv, int *i)
 {
+ if (strcmp(argv[*i], WPE_CONTAIN_OPT_NO_ABSTRACT) == 0) {
+  places->no_abstract = 1;
+  *i += 1;
+  return 1;
+ }
  if (strcmp(argv[*i], WPE_CONTAIN_OPT_EXEC) != 0)
   return 0;
  places->exec_only = 1;
@@ -952,6 +959,10 @@ int main(int argc, char **argv)
   return helper_give_up_no_room(&places);
  if (changed >= 0)
   return helper_give_up_changed(&places, changed);
+ if (places.exec_only && places.no_abstract && wpe_lock_scope_abstract() < 0) {
+  helper_say(HELPER_SAY_NO_ABSTRACT);
+  return WPE_CONTAIN_HELPER_LOCK_FAILED;
+ }
  if (places.exec_only)
   return helper_become_program(&places, argv + first);
  /* An overlay's lower folder is held by the editor's watch until it says go: nothing is restricted

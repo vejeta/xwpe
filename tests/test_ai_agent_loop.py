@@ -230,9 +230,9 @@ def test_the_step_limit_is_set_by_the_environment_for_one_session(tmp_path):
     assert "agent end reason=step-limit" in trace, trace
 
 
-# The seconds a command the assistant runs is given: 60 is what AIToolTimeout
+# The seconds a command the assistant runs is given: 600 is what AIToolTimeout
 # defaults to, 86400 (a day) is the largest value the editor takes.
-TOOL_BOUND_DEFAULT_S = 60
+TOOL_BOUND_DEFAULT_S = 600
 TOOL_BOUND_MAX_S = 86400
 
 
@@ -259,7 +259,7 @@ def _armed_tool_bounds(tmp_path):
 def test_a_command_is_armed_with_the_bound_the_value_kept(tmp_path, value, want):
     """AIToolTimeout is read as whole seconds up to a day, and a value that is
     not one (a unit, a sign, an empty string, a number above the largest) keeps
-    the 60 s default.  So a mistyped key never leaves a command running for as
+    the 600 s default.  So a mistyped key never leaves a command running for as
     long as it likes, and a number too big for the editor's own arithmetic never
     becomes a deadline that wraps and never fires.  XWPE_AI_TOOL_TIMEOUT for one
     session goes through the same reader.  The values are the row's own text and

@@ -23,7 +23,8 @@ we_ai_ui.c ai_question_arm_step ai_question_go_to_place 1 the key that arms the 
 we_ai_ui.c ai_reply_turn ai_question_over 1 the end of the step whose question he answered
 we_ai_ui.c host_held_turn ai_question_over 1 the end of the hosted request he answered
 we_ai_ui.c ai_approval_ask_shown ai_question_over 1 the approval he answered
-we_ai_ui.c ai_consent_gate ai_question_over 3 the first-use notice his Alt-A opened, answered
+we_ai_ui.c ai_consent_gate ai_question_over 1 the first-use notice his Alt-A opened, answered no
+we_ai_ui.c ai_consent_accept ai_question_over 1 the same notice, answered yes
 we_ai_ui.c ai_review_changes ai_question_over 1 the review he answered
 # ---- commands that open a window or a menu of their own
 we_ai_ui.c e_ai_menu WpeHandleMainmenu 1 the menu bar, from the assistant's menu

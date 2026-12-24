@@ -76,6 +76,11 @@ static int contain_cover_reach(WpeContainView *v);
 static int contain_credential_listed_note(WpeContainView *v, const char *real);
 static void contain_reach_free(WpeContainView *v);
 static int contain_masked(const WpeContainView *v, const char *path);
+/* The resolver file the system's name servers are read from (contain_dns_system judges it, contain_dns_is_system names it). */
+#define CONTAIN_RESOLV_FILE "/etc/resolv.conf"
+static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys);
+static int contain_dns_is_system(const char *path);
+static void contain_dns_system_in_run(char *out, size_t n);
 static int contain_lane_places(WpeContainView *v);
 static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys);
 static int contain_in_landlock(const WpeContainProfile *p, const WpeContainSystem *sys);
@@ -183,6 +188,11 @@ const WpeContainProfile wpe_contain_git_hooks = {
  .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_NONE,
  .facts = WPE_CONTAIN_FACTS_NONE, .git_form = WPE_CONTAIN_FORM_HOOKS,
  .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
+const WpeContainProfile wpe_contain_git_hooks_own = {
+ .name = "git-hooks-own", .engine = WPE_CONTAIN_ENGINE_NONE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_USER, .signing = WPE_CONTAIN_SIGN_NONE,
+ .facts = WPE_CONTAIN_FACTS_NONE, .git_form = WPE_CONTAIN_FORM_HOOKS, .home_read = 1,
+ .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
 const WpeContainProfile wpe_contain_git_commit_ssh = {
  .name = "git-commit", .engine = WPE_CONTAIN_ENGINE_NONE, .keeps_ssh_agent = 1,
  .path_skips_workspace = 1,
@@ -228,6 +238,10 @@ const WpeContainProfile wpe_contain_host_claude_web = {
 const WpeContainProfile wpe_contain_host_command = {
  .name = "host-command", .engine = WPE_CONTAIN_ENGINE_COMMAND, .path_skips_workspace = 1,
  .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_ENDPOINT, .signing = WPE_CONTAIN_SIGN_NONE,
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+const WpeContainProfile wpe_contain_host_command_own = {
+ .name = "host-command", .engine = WPE_CONTAIN_ENGINE_COMMAND, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_HOST, .net = WPE_CONTAIN_NET_USER, .signing = WPE_CONTAIN_SIGN_NONE,
  .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
 /* An engine that talks to a model server on this machine: no login variable at all (it has no secret), and
    a network whose one port leads to the Ollama filter, not to the server. */
@@ -1940,6 +1954,8 @@ static int contain_argv_flags(ContainVec *a, const WpeContainView *v)
  */
 static int contain_argv_dns_bind(ContainVec *a, const WpeContainView *v)
 {
+ if (v->user_resolver[0])
+  return contain_vec_add3(a, CONTAIN_BW_RO, v->user_resolver, v->user_resolver);
  if (v->net != WPE_CONTAIN_NET_OPEN || !v->dns.file[0] || !v->dns.target[0])
   return 0;
  return contain_vec_add3(a, CONTAIN_BW_RO, v->dns.file, v->dns.target);
@@ -2727,7 +2743,9 @@ static int contain_argv_command(ContainVec *a, char *const *program)
 static int contain_argv_hosted_check(ContainVec *a, const WpeContainView *v)
 {
  return contain_vec_add(a, v->hosted_check) || contain_vec_add(a, WPE_CONTAIN_HELPER_STAGE2) ||
-        contain_vec_add(a, WPE_CONTAIN_OPT_EXEC) || contain_argv_same(a, v) ||
+        contain_vec_add(a, WPE_CONTAIN_OPT_EXEC) ||
+        (v->net == WPE_CONTAIN_NET_USER && contain_vec_add(a, WPE_CONTAIN_OPT_NO_ABSTRACT)) ||
+        contain_argv_same(a, v) ||
         contain_vec_add(a, WPE_CONTAIN_HELPER_SEP);
 }
 
@@ -4361,7 +4379,10 @@ unsigned wpe_contain_test_system_reads(void)
    interpreter or a module cache that cannot be found. */
 static const char *const contain_toolchain_homes[] = {
  ".cargo", ".rustup", ".sdkman", ".nvm", ".local/bin", ".local/share/pipx", ".local/share/uv/tools",
- ".local/share/uv/python", ".pyenv", "go", NULL
+ ".local/share/uv/python", ".pyenv", "go",
+ ".local/lib",            /* the modules of the tools in ~/.local/bin (pip --user) */
+ ".m2/repository",        /* Maven builds offline from it, read-only (measured); ~/.m2 keeps the settings and stays hidden */
+ NULL
 };
 
 /* Hidden in every sandbox whatever is bound over them: the places a home
@@ -4372,11 +4393,16 @@ static const char *const contain_mask_home[] = {
  ".cargo/credentials", ".cargo/credentials.toml", ".qwen", ".codex",
  ".azure", ".vault-token", ".terraform.d", "snap/firefox",
  ".bash_history", ".zsh_history", ".python_history", ".local/share/fish/fish_history",
- ".psql_history", ".mysql_history", ".node_repl_history", NULL
+ ".psql_history", ".mysql_history", ".node_repl_history",
+ ".pgpass", ".my.cnf", ".mylogin.cnf", ".Xauthority", ".gem/credentials", ".m2/settings.xml", ".m2/settings-security.xml",
+ ".gradle/gradle.properties", ".xwperc",
+ ".thunderbird", ".claws-mail", ".local/share/evolution", ".mail", "Mail", "Maildir", ".msmtprc", ".mbsyncrc", ".fetchmailrc",
+ ".offlineimaprc", NULL
 };
 /* The same, relative to the configuration folder. */
 static const char *const contain_mask_config[] = {
- "gh", "chromium", "google-chrome", "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", NULL
+ "gh", "chromium", "google-chrome", "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", "op", "hub", "Bitwarden",
+ "Bitwarden CLI", "keepassxc", "evolution", "msmtp", "containers/auth.json", NULL
 };
 #define CONTAIN_MASK_CLAUDE_PREFIX ".claude"   /* ~/.claude, ~/.claude.json and what is kept beside them */
 #define CONTAIN_GNUPG_NAME ".gnupg"
@@ -4485,7 +4511,16 @@ static int contain_mask_home_entry(WpeContainView *v, const char *base, const ch
  return contain_mask_add(v, path);
 }
 
-/** contain_mask_claude - Hide every ~/.claude* the home holds (the login, the settings, the history). */
+/** contain_mask_by_name - Is this entry of a home a credential place by its name: ~/.claude*, or a password database? */
+static int contain_mask_by_name(const char *name)
+{
+ const char *end = strrchr(name, '.');
+
+ return strncmp(name, CONTAIN_MASK_CLAUDE_PREFIX, strlen(CONTAIN_MASK_CLAUDE_PREFIX)) == 0 ||
+        (end && (strcmp(end, ".kdbx") == 0 || strcmp(end, ".kdb") == 0));
+}
+
+/** contain_mask_claude - Hide every ~/.claude* the home holds (the login, the settings, the history) and each password database. */
 static int contain_mask_claude(WpeContainView *v, const char *home)
 {
  struct dirent *e;
@@ -4495,7 +4530,7 @@ static int contain_mask_claude(WpeContainView *v, const char *home)
  if (!d)
   return 0;
  while (rc == 0 && (e = readdir(d)) != NULL)
-  if (strncmp(e->d_name, CONTAIN_MASK_CLAUDE_PREFIX, strlen(CONTAIN_MASK_CLAUDE_PREFIX)) == 0)
+  if (contain_mask_by_name(e->d_name))
    rc = contain_mask_home_entry(v, home, e->d_name);
  closedir(d);
  return rc;
@@ -4550,6 +4585,8 @@ static int contain_masks_make(WpeContainView *v, const WpeContainProfile *p)
  if (wpe_config_dir(own, sizeof own) == 0 && contain_mask_add(v, own))
   return -1;
  if (contain_state[0] && contain_mask_add(v, contain_state))
+  return -1;
+ if (wpe_home_state_dir(own, sizeof own) == 0 && contain_mask_add(v, own))
   return -1;
  if (run && run[0] == '/' && contain_mask_add(v, run))
   return -1;
@@ -4813,8 +4850,7 @@ static void contain_mask_probe_home(WpeContainView *v, const char *home)
    contain_mask_probe_add(v, m);
  d = opendir(home);
  while (d && (e = readdir(d)) != NULL)
-  if (strncmp(e->d_name, CONTAIN_MASK_CLAUDE_PREFIX, strlen(CONTAIN_MASK_CLAUDE_PREFIX)) == 0 &&
-      wpe_path_join(m, sizeof m, home, e->d_name) == 0)
+  if (contain_mask_by_name(e->d_name) && wpe_path_join(m, sizeof m, home, e->d_name) == 0)
    contain_mask_probe_add(v, m);
  if (d)
   closedir(d);
@@ -4842,6 +4878,8 @@ static void contain_mask_probe_make(WpeContainView *v, const char *home)
    if (wpe_path_join(m, sizeof m, cfg, contain_mask_config[i]) == 0)
     contain_mask_probe_add(v, m);
  if (wpe_config_dir(own, sizeof own) == 0)
+  contain_mask_probe_add(v, own);
+ if (wpe_home_state_dir(own, sizeof own) == 0)
   contain_mask_probe_add(v, own);
  contain_mask_probe_add(v, contain_state);
 }
@@ -5849,6 +5887,8 @@ static int contain_git_make(WpeContainView *v, const WpeContainProfile *p)
  }
  if (p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_hook_caches_show(v))
   return -1;
+ if (p->home_read && contain_read_folder_add(v, &v->ro, v->home, CONTAIN_KEY_READ))
+  return -1;
  if (contain_git_room_make(v))
   return -1;
  return contain_git_user_config(v);
@@ -6119,6 +6159,8 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
  pasta = contain_net_uses_pasta(v->net);
  if (v->net == WPE_CONTAIN_NET_ENDPOINT)
   v->forward_port = contain_endpoint_port(p);
+ if (v->net == WPE_CONTAIN_NET_USER)
+  contain_dns_system_in_run(v->user_resolver, sizeof v->user_resolver);
  v->profile_name = p->name;
  v->bwrap = sys->bwrap;
  v->pasta = pasta ? sys->pasta_path : NULL;
@@ -9121,6 +9163,24 @@ int wpe_contain_test_path_folder_add(WpeContainView *v, const char *folder)
  return contain_path_folder_add(v, folder);
 }
 
+/**
+ * wpe_contain_holds_credentials - Is @path a place the sandbox hides as a credential, inside one, or a folder that holds one?
+ * @path: a real path.
+ * Return: 1 when it is.  The same list as the masks, so what a command never sees is never opened for good to a read.
+ */
+int wpe_contain_holds_credentials(const char *path)
+{
+ WpeContainView v;
+ char home[WPE_PATH_SIZE];
+ int hit;
+
+ memset(&v, 0, sizeof v);
+ contain_home_real(home, sizeof home);
+ hit = contain_mask_hit(&v, home, path);
+ wpe_contain_view_free(&v);
+ return hit;
+}
+
 /** wpe_contain_test_mask_home - The credential places below a home, as the masks hide them (NULL ended). */
 const char *const *wpe_contain_test_mask_home(void)
 {
@@ -9566,6 +9626,8 @@ static int contain_masked(const WpeContainView *v, const char *path)
 
  if (v->net == WPE_CONTAIN_NET_OPEN && v->dns.file[0] && v->dns.target[0] && strcmp(v->dns.target, path) == 0)
   return 1;
+ if (v->net == WPE_CONTAIN_NET_USER && contain_dns_is_system(path))
+  return 1;              /* the user's own network has the user's own name servers: shown, though it is a mount of a hidden place */
  if (contain_under_any(&v->mask_dirs, path))
   return 1;
  for (i = 0; i < v->mask_files.n; i++)
@@ -10062,11 +10124,69 @@ static void contain_egress_user_list(char *list, size_t n, char *dropped, size_t
  wpe_egress_hosts_clean(raw, list, n, dropped, dn);
 }
 
+/** wpe_contain_host_command_now - See we_contain.h. */
+const WpeContainProfile *wpe_contain_host_command_now(void)
+{
+ const char *raw = contain_names_in_force(WPE_CONTAIN_ENV_EGRESS_HOSTS, contain_egress_hosts);
+
+ if (raw && raw[strspn(raw, " \t,")])
+  return &wpe_contain_host_command;
+ return &wpe_contain_host_command_own;
+}
+
 /** contain_egress_trace - One line of the proxy, in the child owner's trace beside the start it belongs to. */
 static void contain_egress_trace(const char *line, void *ud)
 {
  (void)ud;
  wpe_child_trace_note(line);
+}
+
+/* The refused hosts that were said, so one that is asked for again and again is one line, and an engine that
+   tries many does not fill the pane. */
+#define CONTAIN_REFUSED_SAID_MAX 8
+#define CONTAIN_REFUSED_LIST_FMT "[AI] refused %s: not in AIEgressHosts (Options > AI > Advanced)"
+#define CONTAIN_REFUSED_PORT_FMT "[AI] refused %s port %d: only port 443 is let through to the hosts of AIEgressHosts"
+#define CONTAIN_REFUSED_MORE     "[AI] more refused connections are in the trace"
+static char contain_refused_said[CONTAIN_REFUSED_SAID_MAX][WPE_CONTAIN_REFUSED_LINE_MAX];
+static int contain_refused_n;
+static void (*contain_refused_say)(const char *line);
+
+/** wpe_contain_refused_say_set - See we_contain.h. */
+void wpe_contain_refused_say_set(void (*say)(const char *line))
+{
+ contain_refused_say = say;
+}
+
+/**
+ * contain_egress_refused - The proxy kept an engine from a host: say it once.
+ * @host, @port: where it wanted to go; @reason: WPE_EGRESS_NOT_LISTED or WPE_EGRESS_PORT; @ud: unused.
+ *
+ * What the user gets: one line per host and session that names the host and the setting that would let it
+ * through; after CONTAIN_REFUSED_SAID_MAX of them one line says that the rest are in the trace.
+ */
+static void contain_egress_refused(const char *host, int port, int reason, void *ud)
+{
+ char line[WPE_CONTAIN_REFUSED_LINE_MAX];
+ int i;
+
+ (void)ud;
+ if (!contain_refused_say || contain_refused_n > CONTAIN_REFUSED_SAID_MAX)
+  return;
+ if (reason == WPE_EGRESS_PORT)
+  (void)WPE_FMT_SHOWN(line, CONTAIN_REFUSED_PORT_FMT, host, port);
+ else
+  (void)WPE_FMT_SHOWN(line, CONTAIN_REFUSED_LIST_FMT, host);
+ for (i = 0; i < contain_refused_n; i++)
+  if (strcmp(contain_refused_said[i], line) == 0)
+   return;
+ if (contain_refused_n == CONTAIN_REFUSED_SAID_MAX) {
+  contain_refused_n++;
+  contain_refused_say(CONTAIN_REFUSED_MORE);
+  return;
+ }
+ (void)WPE_FMT_SHOWN(contain_refused_said[contain_refused_n], "%s", line);
+ contain_refused_n++;
+ contain_refused_say(line);
 }
 
 /** contain_egress_at_exit - The editor's end: close the proxy and every tunnel. */
@@ -10225,6 +10345,7 @@ int wpe_contain_egress_start(const WpeContainProfile *p)
  opts.idle_ms = contain_env_ms(WPE_CONTAIN_ENV_EGRESS_IDLE_MS);
  opts.setup_ms = contain_env_ms(WPE_CONTAIN_ENV_EGRESS_SETUP_MS);
  opts.trace = contain_egress_trace;
+ opts.refused = contain_egress_refused;
  contain_egress[slot] = wpe_egress_start(&opts);
  if (!contain_egress[slot])
   return -1;
@@ -10679,6 +10800,8 @@ static int contain_in_namespaces(const WpeContainProfile *p, const WpeContainSys
 {
  if (p->view == WPE_CONTAIN_VIEW_NONE || contain_mode_of(p) == WPE_CONTAIN_MODE_OFF || !sys->namespaces)
   return 0;
+ if (contain_net_in_force(p, sys) == WPE_CONTAIN_NET_USER)
+  return 1;                             /* no network is made for it: bubblewrap alone holds its files */
  if (p->view == WPE_CONTAIN_VIEW_HOST)
   return contain_pasta_ready(p, sys);   /* an engine whose network cannot be made (no pasta) runs as it did, and the report says so: with none it would have no network at all */
  return 1;
@@ -10689,10 +10812,13 @@ static int contain_in_namespaces(const WpeContainProfile *p, const WpeContainSys
  * and the endpoint need pasta and the helper (pasta cannot start its command
  * once no_new_privs is set on it, so the helper sets the flag on the command
  * instead), and without them the command gets none (loopback only), never the
- * host's.
+ * host's.  Only the user's own hosted command has the host's, because its
+ * profile says so.
  */
 static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys)
 {
+ if (p->net == WPE_CONTAIN_NET_USER)
+  return WPE_CONTAIN_NET_USER;
  if (p->net == WPE_CONTAIN_NET_OPEN && contain_pasta_ready(p, sys))
   return WPE_CONTAIN_NET_OPEN;
  if (p->net == WPE_CONTAIN_NET_ENDPOINT && contain_pasta_ready(p, sys))
@@ -10700,8 +10826,6 @@ static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSyst
  return WPE_CONTAIN_NET_OFF;
 }
 
-/* The resolver file the system's name servers are read from. */
-#define CONTAIN_RESOLV_FILE "/etc/resolv.conf"
 #define CONTAIN_RESOLV_KEY  "nameserver"
 
 /* ---- names on the open network ---------------------------------------------------- */
@@ -11167,6 +11291,28 @@ static int contain_dns_file_ensure(const WpeContainDns *n)
  return contain_dns_file_holds(n->file, text) ? 0 : -1;
 }
 
+/** contain_dns_is_system - Is @path the system's resolver file by the name programs open? */
+static int contain_dns_is_system(const char *path)
+{
+ return strcmp(path, CONTAIN_RESOLV_FILE) == 0;
+}
+
+/**
+ * contain_dns_system_in_run - The system's resolver file, when it really lies in the /run the sandbox empties.
+ * @out, @n: receive its real path, "" when it is there without help.
+ *
+ * What the user gets: a program with his own network looks names up as his terminal does also where the file is a
+ * link to one that systemd-resolved or NetworkManager keeps in /run.
+ */
+static void contain_dns_system_in_run(char *out, size_t n)
+{
+ char real[WPE_PATH_SIZE];
+
+ out[0] = '\0';
+ if (realpath(CONTAIN_RESOLV_FILE, real) && strncmp(real, "/run/", 5) == 0 && wpe_path_copy(out, n, real) != 0)
+  out[0] = '\0';
+}
+
 /**
  * contain_dns_system - contain_dns_decide for this system: its resolver file and the place ours is made in.
  * @n: receives it; @lookups_on: the setting; @can_forward: this system's pasta takes the forward options.
@@ -11516,10 +11662,14 @@ static void contain_report_host_files(const WpeContainProfile *p, const WpeConta
   r->net = "open";
  else if (net == WPE_CONTAIN_NET_OFF)
   r->net = "off";
+ else if (net == WPE_CONTAIN_NET_USER)
+  r->net = "yours";
  else
   r->net = "endpoint";
  contain_report_dns(r, &d);
  r->ipc = "netns";
+ if (net == WPE_CONTAIN_NET_USER)           /* the helper keeps the desktop's abstract sockets out where it measured that it can */
+  r->ipc = sys->supervised && (sys->lock_held & WPE_HOLD_HOST_IPC) ? "scope" : "none";
  r->signal = "ns";
  r->dev = "own";
  r->pid = WPE_CONTAIN_PID_UNSUPERVISED;      /* no helper: bubblewrap's own first process */
@@ -11761,7 +11911,7 @@ static void contain_report_text(const WpeContainReport *rep, char *buf, size_t n
  */
 static const WpeContainProfile *contain_engine_profile(int engine)
 {
- return engine == WPE_CONTAIN_IN_USE_COMMAND ? &wpe_contain_host_command : &wpe_contain_cli_text;
+ return engine == WPE_CONTAIN_IN_USE_COMMAND ? wpe_contain_host_command_now() : &wpe_contain_cli_text;
 }
 
 /**
@@ -11782,36 +11932,43 @@ static const char *contain_engine_net_said(const WpeContainReport *cli, int engi
 }
 
 /**
- * contain_hosted_bare - Does the hosted command in use run with no sandbox here?
+ * contain_hosted_bare - Does the hosted agent in use run with no sandbox here?
  * @engine: as for wpe_contain_word.
  *
- * Judged by the hosted profile alone: the commands xwpe runs for a model are not what a hosted program
- * runs, so their containment says nothing of it.
- * Return: 1 for the user's own hosted command when its report says it is not held.
+ * What the user gets: a hosted agent that runs as it does in his terminal is said so in a plain word; the
+ * alarm is for the commands xwpe itself runs, which it promised to hold.  The user's own command is judged by
+ * its profile; the built-in one is bare where the system gives no sandbox at all, to a command either.
+ * Return: 1 when the hosted agent is not held.
  */
 static int contain_hosted_bare(int engine)
 {
  WpeContainReport r;
 
+ if (engine == WPE_CONTAIN_IN_USE_HOSTED) {
+  wpe_contain_report(&wpe_contain_tool, &r);
+  return !r.held;
+ }
  if (engine != WPE_CONTAIN_IN_USE_COMMAND)
   return 0;
- wpe_contain_report(&wpe_contain_host_command, &r);
+ wpe_contain_report(wpe_contain_host_command_now(), &r);
  return !r.held;
 }
 
 /**
  * wpe_contain_word - The word the pane header carries for the containment.
  * @engine: WPE_CONTAIN_IN_USE_ENGINE when the backend in use starts an engine with its login in the
- * user's home (the claude CLI or the hosted claude), whose files are not held; WPE_CONTAIN_IN_USE_COMMAND
- * for the user's own hosted command, held where it is sandboxed.
+ * user's home (the claude CLI), whose files are not held, WPE_CONTAIN_IN_USE_HOSTED when that engine is the
+ * agent itself; WPE_CONTAIN_IN_USE_COMMAND for the user's own hosted command, held where it is sandboxed.
  *
- * "not sandboxed" for the user's own hosted command where this system cannot
+ * "not sandboxed" for a hosted agent where this system cannot
  * sandbox it: it runs as it would in a terminal, which is what the user asked
  * for, so the word is plain and not the alarm.  "UNCONTAINED" while the
  * commands the assistant runs can still read the user's files and use the
- * network (and under the mode Off); "contained (partial)" when they are held
- * but the helper that ends them as they should is missing, or the engine in
- * use is not held; "contained" when everything in use is held.
+ * network (and under the mode Off); "contained (no helper)" when they are held
+ * but the helper that ends them as they should is missing; "contained (engine:
+ * network held)" when they are held and the engine in use has the user's files
+ * but only the network the editor gives it, "contained (engine: as in your
+ * terminal)" when it has both; "contained" when everything in use is held.
  */
 const char *wpe_contain_word(int engine)
 {
@@ -11823,11 +11980,15 @@ const char *wpe_contain_word(int engine)
  if (!r.held)
   return "UNCONTAINED";
  if (strcmp(r.pid, WPE_CONTAIN_PID_UNSUPERVISED) == 0)
-  return "contained (partial)";
+  return WPE_CONTAIN_WORD_NO_HELPER;
  if (!engine)
   return "contained";
  wpe_contain_report(contain_engine_profile(engine), &r);
- return r.held ? "contained" : "contained (partial)";
+ if (r.held)
+  return strcmp(r.net, "yours") == 0 ? WPE_CONTAIN_WORD_FILES : "contained";
+ if (strcmp(r.net, "endpoint") == 0 || strcmp(r.net, "open") == 0)
+  return WPE_CONTAIN_WORD_ENGINE_NET;
+ return WPE_CONTAIN_WORD_ENGINE_FREE;
 }
 
 /* The words of the line Options > AI shows under the Containment radio. */
@@ -12159,7 +12320,7 @@ static void contain_notice_for_commands(char *buf, size_t n)
  */
 static int contain_notice_engine_said(const WpeContainReport *tool, const WpeContainReport *cli, int engine)
 {
- return tool->held && engine == WPE_CONTAIN_IN_USE_ENGINE && !cli->held;
+ return tool->held && (engine == WPE_CONTAIN_IN_USE_ENGINE || engine == WPE_CONTAIN_IN_USE_HOSTED) && !cli->held;
 }
 
 /**
@@ -12305,6 +12466,8 @@ int wpe_contain_hosted_note_once(const WpeContainProfile *p, char *buf, size_t n
      contain_mode_of(p) == WPE_CONTAIN_MODE_OFF)
   return 0;
  contain_system_for(p, &sys);
+ if (contain_net_in_force(p, &sys) == WPE_CONTAIN_NET_USER && contain_in_namespaces(p, &sys))
+  return 0;                             /* it needs no passt: bubblewrap alone holds its files */
  if (uname(&un) != 0)
   un.sysname[0] = '\0';
  if (!wpe_contain_hosted_note_text(&sys, un.sysname, buf, n))

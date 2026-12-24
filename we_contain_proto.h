@@ -131,6 +131,10 @@
               on its standard error and exits with WPE_CONTAIN_HELPER_LOCK_FAILED, and the engine
               never starts. */
 #define WPE_CONTAIN_OPT_EXEC       "--exec"
+/*     --no-abstract   with --exec, for an engine in the user's own network: the helper first keeps itself from
+              the abstract sockets made outside the sandbox (the desktop's, a bus), where the kernel can;
+              where it can and fails, the engine does not start. */
+#define WPE_CONTAIN_OPT_NO_ABSTRACT "--no-abstract"
 #define WPE_CONTAIN_READY_FLAG     0x04000000
 #define WPE_CONTAIN_ORDER_GO       0xa1
 #define WPE_CONTAIN_ORDER_ABORT    0xa2

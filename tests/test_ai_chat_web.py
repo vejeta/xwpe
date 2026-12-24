@@ -301,6 +301,8 @@ def test_first_need_asks_once_and_the_answer_is_remembered(tmp_path):
         assert "127.0.0.1" in text and "Options > AI" in text, \
             "the notice does not name the engine and Options > AI:\n" + text
         assert "model stays where it is" in text, "the notice does not say the model stays:\n" + text
+        assert "nothing else leaves" not in text and "Commands the assistant runs can then reach the internet" in text, \
+            "the notice hides that commands get the internet too:\n" + text
         assert NOTICE_ENABLE in text and NOTICE_KEYS in text, "no attention line:\n" + text
         assert "[AI] web access not enabled" in text, "n was not acknowledged:\n" + text
         assert "AI: ANSWER AFTER NOTICE" in text, "the turn did not answer after n:\n" + text

@@ -120,6 +120,7 @@ we_contain.c|leaf:wpe_contain_room_write_in|0|keep|writes one file of the start'
 we_contain.c|leaf:wpe_contain_room_seal|0|keep|drops the layers of the room that became the checkpoint's store; the project's files are not below it
 we_contain.c|leaf:wpe_contain_room_drop|0|keep|removes the editor's own room by names below its descriptor, never through a link and never across a device; nothing of the project is below it
 we_ai.c|leaf:wpe_ai_run_capture_git_status|0|keep|runs the checkpoint's git in a sandbox; the sandbox's watch of a command's end sets aside, held and never deleted, what a command left in git's places (tests/test_ai_contain_watch.py, test_ai_contain_git_escapes.py)
+we_contain.c|leaf:wpe_contain_holds_credentials|0|keep|says whether a folder is a place the sandbox hides or holds one: it lists the home and resolves names, changes nothing
 we_ai.c|leaf:wpe_ai_run_capture_git_facts_status|0|keep|asks git what it reads and runs (a config listing and the hooks folder), in the git view or outside any repository; it changes nothing
 we_gitscan.c|leaf:wpe_git_scan|0|keep|the enumerator of git entries: it walks the workspace and opens no file, changes nothing
 we_homehold.c|leaf:wpe_home_hold_names|0|keep|says whether a place of a home is one that starts by itself: it lists the home and reads its start files, changes nothing

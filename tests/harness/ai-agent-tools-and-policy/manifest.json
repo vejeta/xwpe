@@ -794,6 +794,20 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-agent-38e",
+   "requirement": "Project instructions",
+   "layer": "ncurses",
+   "test": "tests/test_ai_agent_project_instructions.py::test_the_file_of_another_tool_is_read_when_the_editors_own_are_absent",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-38e",
+   "requirement": "Project instructions",
+   "layer": "ncurses",
+   "test": "tests/test_ai_agent_project_instructions.py::test_the_bound_follows_the_window_of_the_model",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-agent-38d",
    "requirement": "Project instructions",
    "layer": "ncurses",
@@ -1484,6 +1498,27 @@
    "requirement": "One scope for every tool",
    "layer": "ncurses",
    "test": "tests/test_ai_read_scope.py::test_yes_for_this_folder_opens_it_and_the_menu_withdraws_it",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-80b",
+   "requirement": "One scope for every tool",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_scope.py::test_always_keeps_the_folder_for_the_next_sessions_and_the_menu_takes_it_back",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-80b",
+   "requirement": "One scope for every tool",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_scope.py::test_a_folder_that_holds_the_home_cannot_be_kept",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-80c",
+   "requirement": "One scope for every tool",
+   "layer": "ncurses",
+   "test": "tests/test_ai_yes_covers.py::test_always_is_not_offered_for_a_place_that_keeps_credentials",
    "status": "new"
   },
   {
