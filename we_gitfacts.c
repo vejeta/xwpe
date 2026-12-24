@@ -26,6 +26,12 @@ const char *const wpe_git_identity_keys[WPE_GIT_IDENTITY_VALUES] = {
 #define GF_VALUE_ON "true"
 /* The origin prefix of a file, and the keys whose value is an include, not a program. */
 #define GF_ORIGIN_FILE "file:"
+/* Where git looks for the system's config and the user's own: the variable that names one in place of the two in his
+   home, their names there, and the system's usual place. */
+#define GF_GLOBAL_VARIABLE "GIT_CONFIG_GLOBAL"
+#define GF_HOME_CONFIG     ".gitconfig"
+#define GF_XDG_CONFIG      "git/config"
+#define GF_SYSTEM_CONFIG   "/etc/gitconfig"
 
 void wpe_gitfacts_init(WpeGitFacts *f)
 {
@@ -44,11 +50,50 @@ void wpe_gitfacts_free(WpeGitFacts *f)
  for (i = 0; i < f->nfiles; i++)
   free(f->files[i]);
  free(f->files);
+ for (i = 0; i < f->nstate; i++)
+  free(f->state[i]);
+ free(f->state);
  for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++) {
   free(f->git_identity[i]);
   free(f->user_git_identity[i]);
  }
  memset(f, 0, sizeof *f);
+}
+
+/** gf_add_state - Remember a file the answer hangs on, there or not.  Return: 0, or -1 out of memory. */
+static int gf_add_state(WpeGitFacts *f, const char *path)
+{
+ char **v = realloc(f->state, (f->nstate + 1) * sizeof *v);
+
+ if (!v)
+  return -1;
+ f->state = v;
+ v[f->nstate] = strdup(path);
+ return v[f->nstate] ? (f->nstate++, 0) : -1;
+}
+
+/**
+ * gf_add_user_state - The config files git would read for the user if they were there.
+ * One made while the answer is kept names hooks for every repository, and no origin of the listing told of it.
+ * Return: 0, or -1 out of memory.
+ */
+static int gf_add_user_state(WpeGitFacts *f)
+{
+ const char *named = getenv(GF_GLOBAL_VARIABLE);
+ char home[WPE_PATH_SIZE], base[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
+
+ if (gf_add_state(f, GF_SYSTEM_CONFIG) != 0)
+  return -1;
+ if (named && *named)
+  return gf_add_state(f, named);        /* git reads this one and neither of the two below */
+ if (wpe_user_home(home, sizeof home) != 0)
+  return 0;
+ if (wpe_path_join(path, sizeof path, home, GF_HOME_CONFIG) == 0 && gf_add_state(f, path) != 0)
+  return -1;
+ if (wpe_xdg_base(WPE_XDG_CONFIG, home, 1, base, sizeof base) != 0 ||
+     wpe_path_join(path, sizeof path, base, GF_XDG_CONFIG) != 0)
+  return 0;
+ return gf_add_state(f, path);
 }
 
 /** wpe_gitfacts_user_files_done - See we_gitfacts.h. */
@@ -64,7 +109,7 @@ int wpe_gitfacts_user_files_done(WpeGitFacts *f)
  }
  f->user_places = f->n;
  f->user_places_known = 1;
- return 0;
+ return gf_add_user_state(f);
 }
 
 /** wpe_gitfacts_read_file - See we_gitfacts.h. */
@@ -112,6 +157,13 @@ int wpe_git_identity_takes_mail_variable(const char *const who[WPE_GIT_IDENTITY_
 void wpe_gitfacts_fail(WpeGitFacts *f)
 {
  f->failed = 1;
+}
+
+/** wpe_gitfacts_refuse - See we_gitfacts.h. */
+void wpe_gitfacts_refuse(WpeGitFacts *f)
+{
+ f->failed = 1;
+ f->refused = 1;
 }
 
 /**
@@ -280,6 +332,27 @@ const char *wpe_gitfacts_file(const WpeGitFacts *f, size_t i)
  return i < f->nfiles ? f->files[i] : NULL;
 }
 
+/** gf_take_state_lines - The files git's answer hangs on, one a line, absolute.  Return: 0, or -1 out of memory. */
+static int gf_take_state_lines(WpeGitFacts *f, const char *lines)
+{
+ char path[WPE_PATH_SIZE];
+ size_t n;
+
+ for (lines += strspn(lines, "\r\n"); *lines; lines += strspn(lines, "\r\n")) {
+  n = strcspn(lines, "\r\n");
+  if (n >= sizeof path)
+   f->failed = 1;               /* it could not be watched */
+  else {
+   memcpy(path, lines, n);
+   path[n] = '\0';
+   if (gf_add_state(f, path) != 0)
+    return -1;
+  }
+  lines += n;
+ }
+ return 0;
+}
+
 /** wpe_gitfacts_take_hooks - See we_gitfacts.h. */
 int wpe_gitfacts_take_hooks(WpeGitFacts *f, const char *answer, const char *dir)
 {
@@ -292,7 +365,7 @@ int wpe_gitfacts_take_hooks(WpeGitFacts *f, const char *answer, const char *dir)
  }
  memcpy(word, answer, n);
  word[n] = '\0';
- return gf_add_relative(f, dir, word, 1, 1);
+ return gf_take_state_lines(f, answer + n) != 0 ? -1 : gf_add_relative(f, dir, word, 1, 1);
 }
 
 /**
@@ -649,10 +722,42 @@ const WpeGitFacts *wpe_gitfacts_cache_get(const char *dir)
 
  if (!e)
   return NULL;
- if (!gf_cache_fresh(e)) {
+ return gf_cache_fresh(e) ? &e->facts : NULL;
+}
+
+/** gf_cache_note - Take the state of every file the entry's answer hangs on, as it is now.  Return: 0, or -1 out of memory. */
+static int gf_cache_note(GfCacheEntry *e)
+{
+ const WpeGitFacts *f = &e->facts;
+ size_t i;
+
+ wpe_runhash_free(&e->ids);
+ wpe_runhash_init(&e->ids);
+ for (i = 0; i < f->n; i++)
+  if (gf_place_is_read_config(&f->v[i]) && wpe_runhash_note(&e->ids, f->v[i].lex, WPE_RUNHASH_STEERS) != 0)
+   return -1;
+ for (i = 0; i < f->nstate; i++)
+  if (wpe_runhash_note(&e->ids, f->state[i], WPE_RUNHASH_STEERS) != 0)
+   return -1;
+ return 0;
+}
+
+/**
+ * gf_cache_hold - Git refuses a repository now: hold its last answer until the files it hangs on change again.
+ * @f: the refusal, freed here when an answer is held.  Return: the answer, or NULL when there was none.
+ */
+static const WpeGitFacts *gf_cache_hold(const char *dir, WpeGitFacts *f)
+{
+ GfCacheEntry *e = gf_cache_find(dir);
+
+ if (!e)
+  return NULL;
+ if (gf_cache_note(e) != 0) {
   gf_cache_drop(e);
   return NULL;
  }
+ e->facts.held = 1;
+ wpe_gitfacts_free(f);
  return &e->facts;
 }
 
@@ -660,8 +765,9 @@ const WpeGitFacts *wpe_gitfacts_cache_get(const char *dir)
 const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f)
 {
  GfCacheEntry *e;
- size_t i;
 
+ if (f->failed && f->refused)
+  return gf_cache_hold(dir, f);
  if (f->failed)
   return NULL;                  /* an incomplete answer is asked again next time */
  e = gf_cache_slot(dir);
@@ -671,14 +777,12 @@ const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f)
   gf_cache_drop(e);
   return NULL;
  }
- wpe_runhash_init(&e->ids);
- for (i = 0; i < f->n; i++)
-  if (gf_place_is_read_config(&f->v[i]) && wpe_runhash_note(&e->ids, f->v[i].lex, WPE_RUNHASH_STEERS) != 0) {
-   gf_cache_drop(e);
-   return NULL;
-  }
  e->facts = *f;
  memset(f, 0, sizeof *f);
+ if (gf_cache_note(e) != 0) {
+  gf_cache_drop(e);
+  return NULL;
+ }
  return &e->facts;
 }
 

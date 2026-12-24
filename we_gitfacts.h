@@ -51,6 +51,11 @@ typedef struct WpeGitFacts {
                                    not in one of the user's or one they include */
  size_t user_places;            /* the places of @v that came from the user's own files, the first of them */
  int user_places_known;         /* their listing is taken whole */
+ char **state;                  /* files the answer hangs on that name no place: the user's config files that are not
+                                   there, the branch, the config of a worktree */
+ size_t nstate;
+ int refused;                   /* failed, because git itself said that it cannot read this (a broken config) */
+ int held;                      /* the last answer git gave: it cannot read the config files as they are now */
 } WpeGitFacts;
 
 /* The place @i of the facts (from 0 to n - 1) when it is a config file git reads or would read, an include that is
@@ -74,7 +79,9 @@ void wpe_gitfacts_init(WpeGitFacts *f);
 void wpe_gitfacts_free(WpeGitFacts *f);
 
 /* The answer of `git rev-parse --git-path hooks`, asked in @dir (the work tree):
-   the folder git runs the repository's hooks from.  0, or -1 out of memory. */
+   the folder git runs the repository's hooks from.  Each line after the first is a file git's answer hangs on
+   (WPE_GITFACTS_STATE_PATHS), there or not.  0, or -1 out of memory. */
+#define WPE_GITFACTS_STATE_PATHS "--git-path HEAD --git-path config.worktree --git-path reftable/tables.list"
 int wpe_gitfacts_take_hooks(WpeGitFacts *f, const char *answer, const char *dir);
 
 /* The answer of `git config --show-origin --list -z`, asked in @dir: every config
@@ -86,6 +93,9 @@ int wpe_gitfacts_take_config(WpeGitFacts *f, const char *buf, size_t len, const 
 
 /* Say that an answer could not be had: the facts are marked incomplete. */
 void wpe_gitfacts_fail(WpeGitFacts *f);
+
+/* The same, when git itself said that it cannot read what it was asked about. */
+void wpe_gitfacts_refuse(WpeGitFacts *f);
 
 /* The tool word for a changed file ("git runs", "git reads"), or NULL when no
    place of git holds it.  @path: absolute path of the changed file, present or not. */
@@ -100,18 +110,24 @@ const char *wpe_gitfacts_file(const WpeGitFacts *f, size_t i);
  * Asking git costs a sandboxed run, and the edit tool asks about every write.
  * An answer is kept for its workspace and is good while every config file it
  * came from (the origins git named, and every include, one that is not there
- * yet included) is in the state it was in: the same file, size and change
- * times, or still not there.  One config
- * edit, an include made, or a link swapped and the next question asks git
- * again. */
+ * yet included), every config file of the user's that git would read if it were
+ * there, and the branch (an include can hang on it) is in the state it was in:
+ * the same content, or still not there.  One config
+ * edit, an include made, a checkout, or a link swapped and the next question asks git
+ * again.
+ *
+ * "Git cannot read it" is no answer that names nothing: when git refuses a
+ * repository it answered for before, its last answer is held (@held) until those
+ * files change again. */
 
 /* The answer kept for @dir, when every file it came from is as it was; NULL
-   when there is none or it is stale (a stale one is forgotten). */
+   when there is none or it is stale. */
 const WpeGitFacts *wpe_gitfacts_cache_get(const char *dir);
 
 /* Keep @f as the answer for @dir.  It takes the facts over (@f is left empty)
    and returns the kept copy, or NULL when the answer is incomplete (it is not
-   kept, and @f stays the caller's) or memory ran out. */
+   kept, and @f stays the caller's) or memory ran out.  For a refusal of git's
+   (@f->refused) it returns the last answer, held, when there was one. */
 const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f);
 
 /* Forget every kept answer (for a test, and for a new session). */

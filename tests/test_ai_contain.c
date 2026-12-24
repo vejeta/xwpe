@@ -3336,6 +3336,27 @@ static void test_the_answer_kept_for_a_workspace_goes_stale_with_its_config_file
 	chk_true("and nothing is there for it", wpe_gitfacts_cache_get(ws) == NULL);
 	wpe_gitfacts_free(&f);
 	wpe_gitfacts_cache_clear();
+	snprintf(inc, sizeof inc, "%s/HEAD", root);
+	snprintf(big, sizeof big, "%s/hk\n%s\n", ws, inc);       /* the hooks folder, and a file the answer hangs on */
+	wpe_gitfacts_init(&f);
+	chk("the hooks folder and the file are taken", wpe_gitfacts_take_hooks(&f, big, ws), 0);
+	chk("that file is no place of git's", (long)f.n, 1);
+	chk_true("the answer is kept while the file is not there", wpe_gitfacts_cache_put(ws, &f) && wpe_gitfacts_cache_get(ws));
+	mk_file(inc, "ref: refs/heads/a\n");
+	chk_true("the file is made: the answer is stale", wpe_gitfacts_cache_get(ws) == NULL);
+	wpe_gitfacts_init(&f);
+	wpe_gitfacts_refuse(&f);
+	kept = wpe_gitfacts_cache_put(ws, &f);
+	chk_true("git refuses now: its last answer is held", kept && kept->held && kept->n == 1);
+	chk_true("a held answer is given back", wpe_gitfacts_cache_get(ws) == kept);
+	mk_file(inc, "ref: refs/heads/b\n");
+	chk_true("until a file changes again", wpe_gitfacts_cache_get(ws) == NULL);
+	wpe_gitfacts_cache_clear();
+	wpe_gitfacts_init(&f);
+	wpe_gitfacts_refuse(&f);
+	chk_true("a refusal with no answer before it holds nothing", wpe_gitfacts_cache_put(ws, &f) == NULL);
+	wpe_gitfacts_free(&f);
+	wpe_gitfacts_cache_clear();
 	rm_tree(root);
 }
 
