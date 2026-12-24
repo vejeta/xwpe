@@ -60,6 +60,7 @@
 #define WPE_CONTAIN_NET_NONE  0   /* not held (no namespaces) */
 #define WPE_CONTAIN_NET_OFF   1   /* only loopback, in a network namespace of its own */
 #define WPE_CONTAIN_NET_OPEN  2   /* the outside world through pasta; the host, the LAN and the link-local ranges blackholed */
+#define WPE_CONTAIN_NET_USER  4   /* the user's own network, as in his terminal: this machine, his LAN, the internet; its files are held all the same */
 #define WPE_CONTAIN_NET_ENDPOINT 3 /* one port of the host's loopback, the editor's egress proxy; every other route is a blackhole */
 
 /* Which agent a signed commit reaches. */
@@ -128,7 +129,11 @@ extern const WpeContainProfile wpe_contain_cli_text;      /* the `claude -p` bac
 extern const WpeContainProfile wpe_contain_host_claude;   /* the hosted engine, built-in argv */
 extern const WpeContainProfile wpe_contain_cli_text_web;  /* the `claude -p` backend while the web switch is on: the open network */
 extern const WpeContainProfile wpe_contain_host_claude_web; /* the hosted engine while the web switch is on */
-extern const WpeContainProfile wpe_contain_host_command;  /* the hosted engine, the user's command */
+extern const WpeContainProfile wpe_contain_host_command;  /* the hosted engine, the user's command, with AIEgressHosts set */
+extern const WpeContainProfile wpe_contain_host_command_own;  /* the same with no list: it has the user's own network */
+/* The one that applies now: the user's command has the network of his terminal until he writes something in
+   AIEgressHosts, which narrows it to those hosts (also when none of the words is a host: it is then closed). */
+const WpeContainProfile *wpe_contain_host_command_now(void);
 extern const WpeContainProfile wpe_contain_local_model;   /* an engine that talks to a model server on this machine: its network reaches only the Ollama filter */
 
 /* The names of the environment variables every profile drops, whatever the
@@ -435,6 +440,7 @@ void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n);
 #define WPE_CONTAIN_WORD_NO_HELPER   "contained (no helper)"
 #define WPE_CONTAIN_WORD_ENGINE_NET  "contained (engine: network held)"
 #define WPE_CONTAIN_WORD_ENGINE_FREE "contained (engine: as in your terminal)"
+#define WPE_CONTAIN_WORD_FILES       "contained (files; your network)"
 #define WPE_CONTAIN_IN_USE_HOSTED  3
 #define WPE_CONTAIN_IN_USE_NONE    0
 #define WPE_CONTAIN_IN_USE_ENGINE  1
@@ -542,7 +548,8 @@ typedef struct WpeContainView {
  char home[WPE_PATH_SIZE];      /* the user's home folder, emptied inside, or "" */
  char wide_home[WPE_PATH_SIZE]; /* the user's home at its real path in every view (the engines' too): what "holds your home" is judged against, or "" */
  char chdir[WPE_PATH_SIZE];      /* where the command starts, or "" */
- int net;                        /* WPE_CONTAIN_NET_OFF, _OPEN or _ENDPOINT */
+ int net;                        /* WPE_CONTAIN_NET_OFF, _OPEN, _ENDPOINT or _USER */
+ char user_resolver[WPE_PATH_SIZE]; /* _USER: the system's resolver file when it lies in /run, which the sandbox empties */
  int forward_port;               /* ENDPOINT: the one port of the host's loopback the command reaches (the egress proxy's) */
  int host_files;                 /* the files are the host's own, shown as they are (an engine until its own view): no
                                     system, home or place lists, only the processes, the devices and the network held */

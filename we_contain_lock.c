@@ -2154,9 +2154,30 @@ int wpe_lock_apply(const WpeLockProfile *p, WpeLockResult *r)
  return r->missing ? WPE_LOCK_NOT_HELD : 0;
 }
 
+/** wpe_lock_scope_abstract - See we_contain_lock.h. */
+int wpe_lock_scope_abstract(void)
+{
+ struct lock_ruleset_attr attr;
+ int ruleset, rc;
+
+ if (wpe_lock_kernel_abi() < WPE_LOCK_ABI_SCOPE)
+  return 1;
+ memset(&attr, 0, sizeof attr);
+ attr.scoped = LOCK_SCOPE_ABSTRACT;
+ if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
+  return -1;
+ ruleset = lock_sys_create(&attr, sizeof attr, 0);
+ if (ruleset < 0)
+  return -1;
+ rc = lock_sys_restrict(ruleset) == 0 ? 0 : -1;
+ close(ruleset);
+ return rc;
+}
+
 #else /* the system lacks the calls: nothing is applied and the report says so */
 
 int wpe_lock_kernel_abi(void) { return 0; }
+int wpe_lock_scope_abstract(void) { return 1; }
 const char *wpe_lock_seccomp_kind(void) { return WPE_LOCK_SECCOMP_NONE; }
 
 /** wpe_lock_apply - Nothing to apply here: the report says so (and a step that needs holds is not run). */

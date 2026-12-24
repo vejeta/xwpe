@@ -4744,7 +4744,7 @@ static void ai_identity_text(char *buf, size_t n)
 static int ai_engine_in_use(void)
 {
 #ifdef WPE_AI_AGENT_HOST
- if (e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST && wpe_host_profile_now() == &wpe_contain_host_command)
+ if (e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST && wpe_host_profile_now() == wpe_contain_host_command_now())
   return WPE_CONTAIN_IN_USE_COMMAND;
  if (e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST)
   return WPE_CONTAIN_IN_USE_HOSTED;
@@ -18566,7 +18566,7 @@ static void ai_adv_add_help_lines(W_OPTSTR *o)
 
  e_add_txtstr(3, first, "Fallback: a model retried once when the primary fails a turn.", o);
  e_add_txtstr(3, first + 1, "Edit hook: a command run on a file after an AI edit (clang-format).", o);
- e_add_txtstr(3, first + 2, "Allowed hosts: names the engine may reach, port 443 only, no wildcard.", o);
+ e_add_txtstr(3, first + 2, "Only these hosts: empty for no limit of yours; names, port 443 only.", o);
 #ifdef WPE_AI_AGENT_HOST
  e_add_txtstr(3, first + 3, "Host reads, writes: folders (colon separated) the command may use.", o);
 #endif
@@ -18632,7 +18632,7 @@ static int e_ai_opt_advanced(FENSTER *f)
  e_add_wrstr(3, 6, 27, 6, 38, 511, -1, AltD, "Host command (Alt-D):",
              e_ai_host_command ? e_ai_host_command : "", NULL, o);       /* wstr[2] */
 #endif
- e_add_wrstr(3, 8, 27, 8, 38, AI_OPT_HOSTS_MAX, -1, AltL, "Allowed hosts (Alt-L):",
+ e_add_wrstr(3, 8, 27, 8, 38, AI_OPT_HOSTS_MAX, -1, AltL, "Only these hosts (Alt-L)",
              wpe_contain_egress_hosts_file() ? wpe_contain_egress_hosts_file() : "", NULL, o);   /* wstr[AI_ADV_HOSTS_WSTR] */
 #ifdef WPE_AI_AGENT_HOST
  ai_adv_add_host_folders(o);

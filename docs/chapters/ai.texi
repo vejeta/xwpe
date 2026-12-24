@@ -2091,10 +2091,17 @@ runs as it did before and the report says @samp{net=uncontrolled}.  This does
 not yet hide your credentials from the engine (its login files are where they
 were), so the header says @samp{contained (engine: network held)} while one of
 them is in use, and @code{AIContain : strict} still refuses them.  Your own hosted
-command (@code{AIHostCommand}) is in the same kind of network, with a proxy of
-its own, and the editor cannot know its hosts: it reaches only the ones you
-name in @code{AIEgressHosts}, and with none named it has no network and the
-pane says @samp{[AI] no hosts named for this engine: set AIEgressHosts}.
+command (@code{AIHostCommand}) has the network it has in your terminal: the
+internet, your LAN and this machine, so an @command{aider} that talks to a model
+server on @samp{localhost} works, with your own proxy variables.  Its files are
+held as before, and the header says @samp{contained (files; your network)}.
+What no folder hides on that network, the sockets your desktop listens on by
+name (X11's), is closed to it where the kernel can (Landlock 6, Linux 6.12).
+To narrow it, name hosts in @code{AIEgressHosts}: it then reaches only those,
+through a proxy of its own; a list with no usable host in it closes the network
+and the pane says so.  A host the list keeps an engine from is one line in the
+pane, once a session: @samp{[AI] refused api.example.com: not in AIEgressHosts
+(Options > AI > Advanced)}.
 @code{AIEgressHosts} also adds hosts to the Claude engines' list, for example
 the connectors' host @samp{mcp-proxy.anthropic.com}, which is refused until you
 list it (see the @code{AIEgressHosts} key below).  On Linux with the
@@ -3242,13 +3249,13 @@ it; @env{XWPE_AI_HOST_WRITE} overrides it for one session.
 @item AIEgressHosts
 Host names added to what the engines' proxy tunnels to, separated by commas or
 spaces (@code{mcp-proxy.anthropic.com, api.example.com}).  For the Claude engines
-they are added to the built-in list; for the hosted command of your own
-(@code{AIHostCommand}) they are the whole list, and with none the command has no
-network.  Port 443 only, and a name that points at a private address is refused
+they are added to the built-in list; the hosted command of your own
+(@code{AIHostCommand}) has your terminal's network until you write a list, and
+then reaches only the hosts in it.  Port 443 only, and a name that points at a private address is refused
 whoever lists it.  An entry that would let through more than one host is dropped
 and the pane says which and why: a wildcard, a port, an address of your machine
 or network, anything that is not a host name.  Editable in @samp{Options},
-@samp{AI}, @samp{Advanced@dots{}}, field @samp{Allowed hosts} (@key{Alt-L}).
+@samp{AI}, @samp{Advanced@dots{}}, field @samp{Only these hosts} (@key{Alt-L}).
 Only your own file may set it; @env{XWPE_AI_EGRESS_HOSTS} overrides it for one
 session.
 @item AIModelFallback

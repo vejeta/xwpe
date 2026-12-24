@@ -6585,8 +6585,12 @@ static void test_the_engine_notice_is_true_for_each_engine_where_the_program_is_
 	wpe_contain_report(&wpe_contain_cli_text, &claude);
 	chk("the user's own hosted command is held where it is sandboxed", command.held, 1);
 	chk("an engine with its login in the home is not", claude.held, 0);
-	chk_true("the header says contained for the first",
+	wpe_contain_egress_hosts_set("a.example.test");
+	chk_true("the header says contained for the first, its network narrowed by a list",
 	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), "contained") == 0);
+	wpe_contain_egress_hosts_set(NULL);
+	chk_true("and that its files are, when the network is the user's own",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), "contained (files; your network)") == 0);
 	chk_true("and that its network is held for the second",
 	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_ENGINE), "contained (engine: network held)") == 0);
 	chk_true("the same for that engine as the hosted agent",
@@ -6627,11 +6631,17 @@ static void test_a_hosted_command_that_runs_bare_says_not_sandboxed_not_containe
 	wpe_contain_system_forget();
 	wpe_contain_system(&sys);
 	if (sys.namespaces) {
-		chk_true("bubblewrap without passt: the program is not sandboxed either",
+		chk_true("bubblewrap without passt: the user's command has his network, and its files are held",
+		         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), WPE_CONTAIN_WORD_FILES) == 0);
+		chk("so nothing says it is not sandboxed",
+		    wpe_contain_hosted_note_once(&wpe_contain_host_command_own, line, sizeof line), 0);
+		wpe_contain_egress_hosts_set("a.example.test");
+		chk_true("with a list its network cannot be made: the program is not sandboxed",
 		         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), WPE_CONTAIN_WORD_BARE) == 0);
 		chk_true("and the bar does not flash the tool profile's words for it",
 		         wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_COMMAND) &&
 		         strcmp(line, WPE_CONTAIN_WORD_BARE) == 0);
+		wpe_contain_egress_hosts_set(NULL);
 		chk_true("while the assistant's own commands are still said to be held",
 		         wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_NONE) != NULL);
 	}
@@ -6915,6 +6925,14 @@ static void test_the_user_is_told_when_the_hosted_command_has_no_hosts_and_what_
 	         strstr(note, "*.example.test (wildcard)") != NULL &&
 	         wpe_contain_egress_note(&wpe_contain_cli_text, note, sizeof note) != NULL &&
 	         strstr(note, "*.example.test (wildcard)") != NULL);
+	chk_true("a list, also one of dropped words only, narrows the user's command to the proxy",
+	         wpe_contain_host_command_now() == &wpe_contain_host_command);
+	wpe_contain_egress_hosts_set(" , ");
+	chk_true("no list leaves it the user's own network, with its files held as before",
+	         wpe_contain_host_command_now() == &wpe_contain_host_command_own &&
+	         wpe_contain_host_command_own.net == WPE_CONTAIN_NET_USER &&
+	         wpe_contain_host_command_own.view == wpe_contain_host_command.view &&
+	         wpe_contain_host_command_own.engine == wpe_contain_host_command.engine);
 	wpe_contain_egress_hosts_set(NULL);
 	setenv(WPE_CONTAIN_ENV_EGRESS_HOSTS, "b.example.test", 1);
 	chk_true("the environment's list counts as naming a host",

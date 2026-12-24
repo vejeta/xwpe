@@ -1885,7 +1885,7 @@ static void host_on_ended(WpeChild *c, int status, int how, void *data)
 static const WpeContainProfile *host_profile(const char *hostcmd)
 {
  if (hostcmd && hostcmd[0])
-  return &wpe_contain_host_command;
+  return wpe_contain_host_command_now();
  /* The engine's own WebFetch and WebSearch need the web while the switch is on: the open network. */
  if (wpe_ai_web_state() == WPE_AI_WEB_ON)
   return &wpe_contain_host_claude_web;

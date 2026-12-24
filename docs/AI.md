@@ -2088,11 +2088,17 @@ project that leads out counts as outside) and judges where a path really lands:
   `net=uncontrolled`. This does not yet hide your credentials from the engine
   (its login files are where they were), so the header says
   `contained (engine: network held)` while one of them is in use, and `AIContain : strict`
-  still refuses them. Your own hosted command (`AIHostCommand`) is in the
-  same kind of network, with a proxy of its own, and the editor cannot know
-  its hosts: it reaches only the ones you name in `AIEgressHosts` (below), and
-  with none named it has no network and the pane says `[AI] no hosts named for
-  this engine: set AIEgressHosts`. On Linux with the
+  still refuses them. **Your own hosted command (`AIHostCommand`)
+  has the network it has in your terminal**: the internet, your LAN and this
+  machine, so an `aider` that talks to a model server on `localhost` works, with
+  your own proxy variables. Its files are held as before, and the header says
+  `contained (files; your network)`. What no folder hides on that network, the
+  sockets your desktop listens on by name (X11's), is closed to it where the
+  kernel can (Landlock 6, Linux 6.12). To narrow it, name hosts in
+  `AIEgressHosts` (below): it then reaches only those, through a proxy of its
+  own. A host the list keeps an engine from is one line in the pane, once a
+  session: `[AI] refused api.example.com: not in AIEgressHosts (Options > AI >
+  Advanced)`. On Linux with the
   helper, a system that has neither the sandbox nor the floor of the step
   without bubblewrap does not run the assistant's commands at all (the row
   says what is missing). Where there is no helper (a system without Linux's
@@ -2376,14 +2382,15 @@ to what the engines' proxy tunnels to: names separated by commas or spaces, for
 example `AIEgressHosts : mcp-proxy.anthropic.com, api.example.com`. For the
 Claude engines the names are added to the built-in list (`api.anthropic.com` and
 `platform.claude.com`); `mcp-proxy.anthropic.com`, the connectors' host, is
-refused until you list it. For your own hosted command the list is the only one
-it has, because the editor cannot know its hosts. Port 443 only and the refusal
+refused until you list it. Your own hosted command has your terminal's network
+until you write a list; it then reaches only the hosts in it (none, when no
+word of the list is a host). Port 443 only and the refusal
 of private addresses hold for your hosts too. An entry that would let through
 more than one host is dropped, and the pane says which and why
 (`AIEgressHosts: dropped *.example.com (wildcard), 10.0.0.5 (private address)`):
 a wildcard, a port (`host:8443`), an address of your machine, your network or a
-special range, anything that is not a host name. The field is **Allowed hosts
-(Alt-L)** in Options > AI > Advanced. A start folder's `xwperc` cannot set it.
+special range, anything that is not a host name. The field is **Only these
+hosts (Alt-L)** in Options > AI > Advanced. A start folder's `xwperc` cannot set it.
 
 **Post-edit hook.** `AIEditHook` in the `[Programming]` section of `xwperc`
 (e.g. `clang-format -i`) runs on every file the assistant wrote, patched or
