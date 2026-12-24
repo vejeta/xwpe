@@ -16,7 +16,7 @@ number nobody reads.
 """
 import os
 
-from wpe_driver import WpeSession, ALT, wait_until, box_text, box_text_if_drawn
+from wpe_driver import WpeSession, ALT, wait_until, box_text_if_drawn
 
 NOTICE_TITLE = "Message"     # the box a line of the start that found the row taken is shown in
 
@@ -535,8 +535,9 @@ def test_a_refused_number_is_a_line_of_its_own_after_the_line_about_keys_a_proje
 
 def _notice(w):
     """The text of the message box a second line of the start is shown in, once it is up."""
-    wait_until(w, lambda: box_text_if_drawn(w.display(), NOTICE_TITLE), tmo=12, what="the notice box")
-    return box_text(w.display(), NOTICE_TITLE)
+    assert wait_until(w, lambda: box_text_if_drawn(w.display(), NOTICE_TITLE), tmo=12,
+                      what="the notice box")
+    return box_text_if_drawn(w.display(), NOTICE_TITLE)
 
 
 NARROW = 80                # the usual screen: a sentence per number does not fit

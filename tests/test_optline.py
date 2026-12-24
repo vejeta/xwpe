@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 import test_ai_options_persist as persist
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_until, box_text
+from wpe_driver import WpeSession, ALT, wait_until, box_text_if_drawn
 
 pytestmark = requires("enable-ai")
 
@@ -847,9 +847,9 @@ def test_two_lines_said_at_the_start_are_both_read(tmp_path):
     seen = []
     with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
         seen.append(_screen(s, drain=0.8))
-        wait_until(s, lambda: "TMPDIR" in _screen(s, drain=0.2), tmo=12, what="the TMPDIR line")
+        assert wait_until(s, lambda: "TMPDIR" in _screen(s, drain=0.2), tmo=12, what="the TMPDIR line")
         seen.append(_screen(s, drain=0.2))
-        boxed = box_text(s.display(drain=0.2), "Message")   # the rows inside the frame, joined: the wrap may fall anywhere
+        boxed = box_text_if_drawn(s.display(drain=0.2), "Message")   # the rows inside the frame, joined: the wrap may fall anywhere
     everything = "\n".join(seen)
     assert "may not set" in seen[0], seen[0]
     assert "TMPDIR" in boxed, everything
@@ -872,8 +872,8 @@ def test_a_very_long_tmpdir_as_the_second_line_keeps_its_reason(tmp_path, letter
     assert len(long_dir.encode()) > 1500, len(long_dir)
     env = {"HOME": home, "XDG_CONFIG_HOME": "", "TMPDIR": long_dir}
     with WpeSession(str(work), "int x;\n", filename="main.c", env_extra=env) as s:
-        wait_until(s, lambda: "TMPDIR" in _screen(s, drain=0.2), tmo=12, what="the TMPDIR line")
-        boxed = box_text(s.display(drain=0.2), "Message")
+        assert wait_until(s, lambda: "TMPDIR" in _screen(s, drain=0.2), tmo=12, what="the TMPDIR line")
+        boxed = box_text_if_drawn(s.display(drain=0.2), "Message")
     assert "set TMPDIR to a folder you can write, with room." in boxed, boxed
     assert "..." in boxed, boxed
     assert "\\x" not in boxed, boxed             # the cut never splits a letter: a broken byte shows as \xNN

@@ -26,6 +26,7 @@ CTRL_O = "\x0f"
 BOX_GONE_S = 5.0                 # before XWPE_TEST_WAIT_SCALE
 NEEDLE = "needle"
 FILES = ("a.c", "b.c", "c.c")
+LIST_ROW_PREFIX = 14             # the columns of a list row that always show: the folder's start
 
 
 def _held(tmp_path, name):
@@ -79,7 +80,7 @@ def test_a_search_stopped_lists_what_it_had_and_says_so(tmp_path, name):
     with WpeSession(wd, "int main;\n", filename="t.c", env_extra=env) as s:
         START[name](s)
         _stop_held_work(s, fifo, trace, name)
-        wait_until(s, lambda: "%s (stopped)" % name in _screen(s), BOX_GONE_S,
+        assert wait_until(s, lambda: "%s (stopped)" % name in _screen(s), BOX_GONE_S,
                    what="the list titled stopped")
         screen = _screen(s)
         assert "Stopped:" in screen, screen
@@ -98,8 +99,8 @@ def test_a_file_manager_list_stopped_says_so_in_the_files_label(tmp_path):
     with WpeSession(wd, "int main;\n", filename="t.c", env_extra=env) as s:
         s.key(F3)
         _stop_held_work(s, fifo, trace, "Folder")
-        wait_until(s, lambda: "Files (stopped):" in _screen(s), BOX_GONE_S,
-                   what="the Files label titled stopped")
+        assert wait_until(s, lambda: "Files (stopped):" in _screen(s), BOX_GONE_S,
+                          what="the Files label titled stopped")
         screen = _screen(s)
         assert "Stopped: the list holds only the names read so far." in screen, screen
         assert s.alive()
@@ -116,8 +117,8 @@ def test_a_file_manager_tree_stopped_says_so_in_the_dirtree_label(tmp_path):
     with WpeSession(wd, "int main;\n", filename="t.c", env_extra=env) as s:
         s.key(F3)
         _stop_held_work(s, fifo, trace, "Folders")
-        wait_until(s, lambda: "DirTree (stopped):" in _screen(s), BOX_GONE_S,
-                   what="the DirTree label titled stopped")
+        assert wait_until(s, lambda: "DirTree (stopped):" in _screen(s), BOX_GONE_S,
+                          what="the DirTree label titled stopped")
         screen = _screen(s)
         assert "Files:" in screen and "Files (stopped):" not in screen, \
             "the file list was read whole:\n" + screen
@@ -144,7 +145,7 @@ def test_a_file_manager_list_read_again_with_no_name_is_left_with_one_key(tmp_pa
             assert wait_trace(s, trace, "hold work Folder", count=look), gui_owner.trace_text(trace)
             release_fifo_hold(fifo)
         assert wait_trace(s, trace, "work end Folder stopped=0"), gui_owner.trace_text(trace)
-        wait_until(s, lambda: "a.c" in _screen(s), BOX_GONE_S, what="the list read whole")
+        assert wait_until(s, lambda: "a.c" in _screen(s), BOX_GONE_S, what="the list read whole")
         s.key("\033f")                                 # Alt-F: the file list
         s.key("\033a")                                 # Alt-A: Attributes of the file the list stands on
         for name in os.listdir(wd):                    # the files go while the question is up
@@ -185,7 +186,7 @@ def test_the_files_label_follows_each_read_of_the_list_after_attributes(tmp_path
             assert wait_trace(s, trace, "hold work Folder", count=look), gui_owner.trace_text(trace)
             release_fifo_hold(fifo)
         assert wait_trace(s, trace, "work end Folder stopped=0"), gui_owner.trace_text(trace)
-        wait_until(s, lambda: "a.c" in _screen(s), BOX_GONE_S, what="the list read whole")
+        assert wait_until(s, lambda: "a.c" in _screen(s), BOX_GONE_S, what="the list read whole")
         _attributes_of_the_file(s)
         assert wait_trace(s, trace, "hold work Folder", count=FOLDER_FIRST_LOOKS + 1), gui_owner.trace_text(trace)
         s.key(ESC)
@@ -210,7 +211,7 @@ def test_a_file_manager_list_not_stopped_has_its_plain_label(tmp_path):
     _tree(wd)
     with WpeSession(wd, "int main;\n", filename="t.c") as s:
         s.key(F3)
-        wait_until(s, lambda: "Files:" in _screen(s), BOX_GONE_S, what="the File Manager")
+        assert wait_until(s, lambda: "Files:" in _screen(s), BOX_GONE_S, what="the File Manager")
         assert "stopped" not in _screen(s), _screen(s)
 
 
@@ -223,8 +224,8 @@ def test_a_definition_search_stopped_opens_nothing_and_is_not_not_found(tmp_path
         s.key("nothing_like_it", delay=0.6)    # a name the file does not define: the search runs to its end
         s.key(ENTER, delay=0.2)
         _stop_held_work(s, fifo, trace, "Definition")
-        wait_until(s, lambda: "Definition search stopped" in _screen(s), BOX_GONE_S,
-                   what="the row that says the search was stopped")
+        assert wait_until(s, lambda: "Definition search stopped" in _screen(s), BOX_GONE_S,
+                          what="the row that says the search was stopped")
         screen = _screen(s)
         assert "not found" not in screen, screen
         assert s.alive()
@@ -244,7 +245,7 @@ def test_keys_typed_while_the_row_shows_an_unstopped_search_are_counted(tmp_path
         assert wait_trace(s, trace, "hold work Grep", count=2), gui_owner.trace_text(trace)
         release_fifo_hold(fifo)
         assert wait_trace(s, trace, "work end Grep stopped=0"), gui_owner.trace_text(trace)
-        wait_until(s, lambda: "not used." in _screen(s), BOX_GONE_S, what="the count of the keys")
+        assert wait_until(s, lambda: "not used." in _screen(s), BOX_GONE_S, what="the count of the keys")
         assert "Grep (stopped)" not in _screen(s), _screen(s)
 
 
@@ -262,7 +263,7 @@ def test_the_not_found_box_of_a_definition_is_not_under_the_work_row(tmp_path):
         release_fifo_hold(fifo)
         assert wait_trace(s, trace, "hold work Definition", count=2), gui_owner.trace_text(trace)
         release_fifo_hold(fifo)
-        wait_until(s, lambda: "not found" in _screen(s), BOX_GONE_S, what="the not found box")
+        assert wait_until(s, lambda: "not found" in _screen(s), BOX_GONE_S, what="the not found box")
         assert "Esc stops it" not in _screen(s), _screen(s)
 
 
@@ -271,6 +272,10 @@ def test_a_grep_not_stopped_lists_every_file_and_is_not_titled_stopped(tmp_path)
     _tree(wd)
     with WpeSession(wd, "int main;\n", filename="t.c") as s:
         _start_grep(s)
-        wait_until(s, lambda: "a.c" in _screen(s) and "c.c" in _screen(s), BOX_GONE_S,
-                   what="the three files listed")
+        # The list is as wide as its longest name allows, so a long folder cuts each name before
+        # its file's own name: the three rows are the three files, counted by the folder they
+        # start with.
+        folder = wd[:LIST_ROW_PREFIX]
+        assert wait_until(s, lambda: sum(folder in row for row in s.display()) >= len(FILES),
+                          BOX_GONE_S, what="the three files listed"), _screen(s)
         assert "stopped" not in _screen(s), _screen(s)
