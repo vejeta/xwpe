@@ -3591,6 +3591,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_edit_blocked_contracts.py \
   tests/test_ai_edit_fence_marks.py \
   tests/test_ai_edit_indent.py \
+  tests/test_startcmd_reflow.py \
   tests/test_ai_edit_context_window.py \
   tests/test_ai_edit_contracts.py \
   tests/test_ai_edit_entry_contracts.py \

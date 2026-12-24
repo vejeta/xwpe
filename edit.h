@@ -588,7 +588,7 @@ typedef struct {
  int (*fkt)(FENSTER *f);
 } W_O_BTTSTR;
 
-typedef struct {
+typedef struct W_OPTSTR {
  int xa, ya, xe, ye, bgsw, crsw;
  int frt, frs, ftt, fts, fst, fss, fsa, fbt;
  int fbs, fbz, fwt, fws;
@@ -618,6 +618,11 @@ typedef struct {
  int text_full;        /* the store of kept keys is nearly full: the box's line says what he types is lost */
  char text_file[96];   /* the name of the window that text goes to (the one he saw under the box),
                           copied when the box opens: the window itself may end while the box stands */
+ int (*reflow)(struct W_OPTSTR *o, void *ud);   /* builds the static parts (words, buttons, frame) again for
+                          the screen as it is now; NULL for a dialog of fixed size (we_opt.c: e_opt_box_refresh) */
+ void *reflow_ud;      /* what the hook builds from: the text and the table it was first built from */
+ int laid_cols, laid_rows;   /* the screen the contents were built for */
+ int reflowed;         /* the hook ran since the loop last looked: focus and quiet second are settled again */
 } W_OPTSTR;
 
 typedef struct wpeOptionSection {
@@ -1294,6 +1299,7 @@ int e_tree_name_at(const char *row);
 W_O_BTTSTR **e_add_bttstr(int x, int y, int nc, int sw, char *header,
   int (*fkt)(FENSTER *f), W_OPTSTR *o);
 int freeostr(W_OPTSTR *o);
+void e_opt_free_static(W_OPTSTR *o);
 W_OPTSTR *e_init_opt_kst(FENSTER *f);
 int e_opt_move(W_OPTSTR *o);
 int e_get_sw_cmp(int xin, int yin, int x, int y, int xmin, int ymin, int c);

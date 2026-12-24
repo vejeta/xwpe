@@ -5455,6 +5455,37 @@ int freeostr(W_OPTSTR *o)
  return(0);
 }
 
+/**
+ * e_opt_free_static - Give back the words and the buttons of a dialog, and nothing else.
+ * @o: the dialog.
+ *
+ * The parts a re-flow builds again (the rows of words, the buttons); the fields, switches and numbers
+ * that hold what the user typed or chose are not touched.
+ */
+void e_opt_free_static(W_OPTSTR *o)
+{
+ int i;
+
+ for (i = 0; i < o->tn; i++)
+ {
+  FREE(o->tstr[i]->txt);
+  FREE(o->tstr[i]);
+ }
+ if (o->tn)
+  FREE(o->tstr);
+ o->tn = 0;
+ o->tstr = NULL;
+ for (i = 0; i < o->bn; i++)
+ {
+  FREE(o->bstr[i]->header);
+  FREE(o->bstr[i]);
+ }
+ if (o->bn)
+  FREE(o->bstr);
+ o->bn = 0;
+ o->bstr = NULL;
+}
+
 W_OPTSTR *e_init_opt_kst(FENSTER *f)
 {
  W_OPTSTR *o = MALLOC(sizeof(W_OPTSTR));
@@ -5483,6 +5514,10 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  o->text_full = 0;
  o->text_file[0] = '\0';
  o->guard_row = 0;
+ o->reflow = NULL;
+ o->reflow_ud = NULL;
+ o->laid_cols = o->laid_rows = 0;
+ o->reflowed = 0;
  return(o);
 }
 
@@ -5792,6 +5827,18 @@ static void e_opt_box_refresh(WpeBox *box)
 {
    W_OPTSTR *o = box->self;
    FENSTER *ef = o->f->ed->f[o->f->ed->mxedt];
+
+   /* A dialog that can build its words and buttons again does so before the owner places it, for the
+      screen as it is now, so the frame it is given and the box's fit are those of the new size. */
+   if (o->reflow != NULL && (o->laid_cols != MAXSCOL || o->laid_rows != MAXSLNS))
+   {
+      o->reflow(o, o->reflow_ud);
+      o->laid_cols = MAXSCOL;
+      o->laid_rows = MAXSLNS;
+      box->place.w = o->xe - o->xa + 1;
+      box->place.h = o->ye - o->ya + 1;
+      o->reflowed = 1;
+   }
 
    wpe_box_within(&box->place, ef->a.x, ef->a.y, ef->e.x, ef->e.y,
                   e_window_is_dock_pane(ef));
@@ -6853,6 +6900,8 @@ static void e_opt_box_init(W_OPTSTR *o, WpeBox *box)
  box->place.w = o->xe - o->xa + 1;
  box->place.h = o->ye - o->ya + 1;
  o->box = box;
+ o->laid_cols = MAXSCOL;
+ o->laid_rows = MAXSLNS;
 }
 
 /**
@@ -6899,9 +6948,14 @@ static int e_opt_answers_clipped(const W_OPTSTR *o, int c)
  * Cancel: the redraw never moves it to the first button.  A dialog that has
  * not focused anything yet starts on its first widget.
  */
+static int e_opt_has_focus(const struct opt_run *r)
+{
+ return(r->cold != 0 && r->cold != WPE_RESIZE);
+}
+
 static void e_opt_keep_focus(W_OPTSTR *o, struct opt_run *r)
 {
- if (r->cold != 0 && r->cold != WPE_RESIZE)
+ if (e_opt_has_focus(r))
   e_opt_refocus(r);
  else
   e_opt_refocus_first(o, r);
@@ -6958,6 +7012,33 @@ static int e_opt_hold_clipped(W_OPTSTR *o, WpeBox *box, struct opt_run *r)
 }
 
 /**
+ * e_opt_settle_after_reflow - What the loop settles when the dialog built its words and buttons again.
+ * @o: the dialog; @r: the loop's state.
+ *
+ * The focus is kept by the widget's code: a button that is gone gives it to the new layout's default (Cancel,
+ * or the button Enter is for), and it does not go back to a button that returns when the screen grows.  His
+ * Tab chose nothing in a layout he has not seen, and the quiet second of a question the program opened for
+ * him begins again: the words and the buttons are new to him, so a key typed before they were drawn answers
+ * nothing.
+ */
+static void e_opt_settle_after_reflow(W_OPTSTR *o, struct opt_run *r)
+{
+ int i, found = 0;
+
+ o->reflowed = 0;
+ for (i = 0; i < o->bn; i++)
+  if (o->bstr[i]->sw == r->cold)
+   found = 1;
+ if (!found && e_opt_has_focus(r))
+ {
+  r->cold = o->crsw;
+  e_opt_refocus(r);
+ }
+ if (o->guarded)
+  wpe_paint_quiet_restart();
+}
+
+/**
  * e_opt_after_resize - The owner laid the dialog out again: go on.
  * @o: the dialog; @box: its box; @r: the loop's state.
  *
@@ -6969,6 +7050,8 @@ static int e_opt_hold_clipped(W_OPTSTR *o, WpeBox *box, struct opt_run *r)
 static int e_opt_after_resize(W_OPTSTR *o, WpeBox *box, struct opt_run *r)
 {
  e_opt_draw_widgets(o);
+ if (o->reflowed)
+  e_opt_settle_after_reflow(o, r);
  e_opt_keep_focus(o, r);
  if (!box->fits)
   return(e_opt_hold_clipped(o, box, r));

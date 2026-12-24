@@ -2241,11 +2241,12 @@ static void e_startcmd_title(char *title, size_t n, const char *source, int xa, 
 
 /* One drawing of the question's box: everything it says, or one page of it. */
 typedef struct {
- const e_startcmd_parts *parts;
- int gap;          /* 1 when the blank rows between the parts are kept, 0 on a short screen */
+ e_startcmd_parts *parts;
+ int gap;         /* 1 when the blank rows between the parts are kept, 0 on a short screen */
  int body;         /* the rows between the question and Folder:                             */
  int page, pages;  /* which page, from 0; one page is the whole box, with no page row        */
- int offer_run;    /* everything was read, and nothing withholds it                          */
+ int offer_run;    /* Run it is on this page: everything was read, and nothing withholds it   */
+ int run_ok;       /* Run it may be offered at all: something to run, and nothing withholds it */
  int letters_off;  /* it opened by itself: no plain letter answers it, on any page           */
 } e_startcmd_sheet;
 
@@ -2350,25 +2351,18 @@ static int e_startcmd_ask_for_window(FENSTER *f, W_OPTSTR *o)
 }
 
 /**
- * e_startcmd_sheet_ask - Draw the box, or one page of it, and ask.
- * @f: the window it was asked from; @v: the view; @s: the drawing.
+ * e_startcmd_sheet_fill - Put the box, or one page of it, in a dialog: frame, title, words and buttons.
+ * @o: the dialog; @v: the view; @s: the drawing; @title/@title_size: the storage the dialog keeps the title in.
  *
- * What the user gets: every question about something a folder brings (its
- * compiler, its Arguments, its install lines, a start-up file, a server) is
- * drawn here, and none takes a plain key before a second with no key.  He
- * presses F9 or Ctrl-F9 and goes on typing for his file: no letter of that
- * text is an answer, and an answer is kept for the folder.
- * Return: the key of the button pressed, WPE_ESC for Cancel.
+ * Run at the opening and by e_startcmd_rebuild when the screen changes size.
  */
-static int e_startcmd_sheet_ask(FENSTER *f, const e_startcmd_view *v, const e_startcmd_sheet *s)
+static void e_startcmd_sheet_fill(W_OPTSTR *o, const e_startcmd_view *v, const e_startcmd_sheet *s,
+                                  char *title, size_t title_size)
 {
- W_OPTSTR *o = e_init_opt_kst(f);
- char title[E_STARTCMD_LINE_MAX], line[E_STARTCMD_LINE_MAX];
- int width = e_startcmd_box_width(), text_w = width - 2 * E_STARTCMD_MARGIN, y, ret;
+ char line[E_STARTCMD_LINE_MAX];
+ int width = e_startcmd_box_width(), text_w = width - 2 * E_STARTCMD_MARGIN, y;
  int paged = s->pages > 1, height = E_STARTCMD_CHROME_ROWS + E_STARTCMD_GAP_ROWS * s->gap + s->body;
 
- if (!o)
-  return(WPE_ESC);
  if (paged)
   height += E_STARTCMD_PAGE_ROWS;
  o->xa = (MAXSCOL - width) / 2;
@@ -2378,7 +2372,7 @@ static int e_startcmd_sheet_ask(FENSTER *f, const e_startcmd_view *v, const e_st
   o->ya = 1;
  o->ye = o->ya + height - 1;
  o->bgsw = 0;
- e_startcmd_title(title, sizeof title, v->source, o->xa, o->xe);
+ e_startcmd_title(title, title_size, v->source, o->xa, o->xe);
  o->name = title;
  e_startcmd_add_line(o, 1 + s->gap, v->head, text_w, NULL);
  y = 2 + 2 * s->gap;
@@ -2389,12 +2383,110 @@ static int e_startcmd_sheet_ask(FENSTER *f, const e_startcmd_view *v, const e_st
  y = o->ye - o->ya - 3 - 2 * s->gap;      /* Folder:, the guard's row, the buttons and the frame end the box */
  WPE_FMT_SHOWN(line, E_STARTCMD_FOLDER_FMT, v->folder);
  e_startcmd_add_line(o, y, line, text_w, v->folder);
- o->guarded = 1;
- o->letters_off = s->letters_off;
  o->guard_row = y + 1;
  e_startcmd_add_buttons(o, y + 2 + 2 * s->gap, s->offer_run, v->offer_mine);
  if (paged)
   e_startcmd_add_page_row(o, 2, s);
+}
+
+/**
+ * e_startcmd_choose_layout - Choose how the question is drawn on the screen as it is.
+ * @s: the sheet; its parts are cut for the width now; receives the gap, the body, the pages, the page and
+ * whether Run it is on it.
+ *
+ * What the user gets: everything fits one box when the screen has the rows; the blank rows go first, and
+ * what still does not fit is read in pages.  The page the user is on is kept by its place in the text, not by
+ * its number, when the screen changes size, and Run it stands only on the last page, so a new size can take
+ * it away from the page he reads or bring it back.
+ */
+static void e_startcmd_choose_layout(e_startcmd_sheet *s)
+{
+ int avail = MAXSLNS - E_STARTCMD_SCREEN_ROWS - E_STARTCMD_CHROME_ROWS;
+ int first_row = s->pages > 1 ? s->page * s->body : 0;      /* where he is reading, counted in rows of text */
+ int rows;
+
+ s->pages = 1;
+ s->page = 0;
+ for (s->gap = 1; s->gap >= 0; s->gap--)     /* the blank rows go first */
+ {
+  s->body = e_startcmd_body_rows(s->parts, s->gap);
+  if (s->body + E_STARTCMD_GAP_ROWS * s->gap <= avail)
+  {
+   s->offer_run = s->run_ok;
+   return;
+  }
+ }
+ s->gap = 0;
+ rows = e_startcmd_body_rows(s->parts, 0);
+ s->body = MAXSLNS - E_STARTCMD_SCREEN_ROWS - E_STARTCMD_CHROME_ROWS - E_STARTCMD_PAGE_ROWS;
+ if (s->body < 1)
+  s->body = 1;                 /* the frame does not fit either: the dialog takes Esc alone */
+ s->pages = (rows + s->body - 1) / s->body;
+ s->page = first_row / s->body;
+ if (s->page >= s->pages)
+  s->page = s->pages - 1;
+ s->offer_run = s->run_ok && s->page + 1 == s->pages;
+}
+
+/* What the question is built from for as long as it is open, so the dialog's owner can build it again. */
+typedef struct {
+ const e_startcmd_view *view;
+ e_startcmd_sheet      *sheet;
+ e_startcmd_parts      *parts;
+ char                   title[E_STARTCMD_LINE_MAX];
+} e_startcmd_build_ctx;
+
+/**
+ * e_startcmd_rebuild - Build the question again for the screen as it is.
+ * @o: the dialog; @ud: the e_startcmd_build_ctx.
+ *
+ * The dialog's owner runs it before it places the box when the screen changed size: the parts are cut again
+ * for the new width, the layout is chosen again, the page is kept by its place in the text, and whether Run
+ * it is offered is decided again, so the answer is read against the layout the user last saw.  When no memory
+ * is there for the rows, what is missing is never offered to run.
+ */
+static int e_startcmd_rebuild(W_OPTSTR *o, void *ud)
+{
+ e_startcmd_build_ctx *c = ud;
+
+ e_startcmd_parts_free(c->parts);
+ if (e_startcmd_parts_make(c->parts, c->view, e_startcmd_box_width() - 2 * E_STARTCMD_MARGIN) != 0)
+  c->sheet->run_ok = 0;            /* a row that is missing is one he did not read */
+ e_startcmd_choose_layout(c->sheet);
+ e_opt_free_static(o);
+ e_startcmd_sheet_fill(o, c->view, c->sheet, c->title, sizeof c->title);
+ return(0);
+}
+
+/**
+ * e_startcmd_sheet_ask - Draw the box, or one page of it, and ask.
+ * @f: the window it was asked from; @v: the view; @s: the drawing.
+ *
+ * What the user gets: every question about something a folder brings (its
+ * compiler, its Arguments, its install lines, a start-up file, a server) is
+ * drawn here, and none takes a plain key before a second with no key.  He
+ * presses F9 or Ctrl-F9 and goes on typing for his file: no letter of that
+ * text is an answer, and an answer is kept for the folder.  When the screen
+ * changes size while it stands, it is built again (e_startcmd_rebuild) and @s
+ * says what the user last saw.
+ * Return: the key of the button pressed, WPE_ESC for Cancel.
+ */
+static int e_startcmd_sheet_ask(FENSTER *f, const e_startcmd_view *v, e_startcmd_sheet *s)
+{
+ W_OPTSTR *o = e_init_opt_kst(f);
+ e_startcmd_build_ctx ctx;
+ int ret;
+
+ if (!o)
+  return(WPE_ESC);
+ ctx.view = v;
+ ctx.sheet = s;
+ ctx.parts = s->parts;
+ e_startcmd_sheet_fill(o, v, s, ctx.title, sizeof ctx.title);
+ o->guarded = 1;
+ o->letters_off = s->letters_off;
+ o->reflow = e_startcmd_rebuild;
+ o->reflow_ud = &ctx;
  ret = e_startcmd_ask_for_window(f, o);
  freeostr(o);
  return(ret);
@@ -2412,39 +2504,31 @@ static int e_startcmd_sheet_ask(FENSTER *f, const e_startcmd_view *v, const e_st
  */
 static int e_startcmd_read_pages(FENSTER *f, const e_startcmd_view *v, e_startcmd_sheet *s)
 {
- int rows = e_startcmd_body_rows(s->parts, 0), offer_run = s->offer_run, ret;
+ int ret;
 
- s->gap = 0;
- s->body = MAXSLNS - E_STARTCMD_SCREEN_ROWS - E_STARTCMD_CHROME_ROWS - E_STARTCMD_PAGE_ROWS;
- if (s->body < 1)
-  s->body = 1;                 /* the frame does not fit either: the dialog takes Esc alone */
- s->pages = (rows + s->body - 1) / s->body;
  for (;;)
  {
-  s->offer_run = offer_run && s->page + 1 == s->pages;
   wpe_ui_trace("startcmd page %d/%d%s", s->page + 1, s->pages, s->offer_run ? " run" : "");
-  ret = e_startcmd_sheet_ask(f, v, s);
+  ret = e_startcmd_sheet_ask(f, v, s);     /* a new screen size may have changed s meanwhile */
   if (ret == E_STARTCMD_NEXT_KEY && s->page + 1 < s->pages)
    s->page++;
   else if (ret == E_STARTCMD_BACK_KEY && s->page > 0)
    s->page--;
   else
    return(ret);
+  s->offer_run = s->run_ok && s->page + 1 == s->pages;
  }
 }
 
-/** e_startcmd_ask_parts - Ask, in one box when everything fits it, else in pages.  Return: as e_startcmd_sheet_ask. */
+/**
+ * e_startcmd_ask_parts - Ask, in one box when everything fits it, else in pages.
+ * Return: as e_startcmd_sheet_ask.
+ *
+ * One loop serves both: a box that fits is a single page, with no key that turns it.
+ */
 static int e_startcmd_ask_parts(FENSTER *f, const e_startcmd_view *v, e_startcmd_sheet *s)
 {
- int avail = MAXSLNS - E_STARTCMD_SCREEN_ROWS - E_STARTCMD_CHROME_ROWS;
-
- s->pages = 1;
- for (s->gap = 1; s->gap >= 0; s->gap--)     /* the blank rows go first */
- {
-  s->body = e_startcmd_body_rows(s->parts, s->gap);
-  if (s->body + E_STARTCMD_GAP_ROWS * s->gap <= avail)
-   return(e_startcmd_sheet_ask(f, v, s));
- }
+ e_startcmd_choose_layout(s);
  return(e_startcmd_read_pages(f, v, s));
 }
 
@@ -2480,9 +2564,9 @@ static int e_startcmd_show(FENSTER *f, const e_startcmd_view *asked)
  s.letters_off = !wpe_paint_opens_in_key_turn();   /* not at his key: nothing he types for his file starts it */
  if (e_startcmd_parts_make(&parts, v, e_startcmd_box_width() - 2 * E_STARTCMD_MARGIN) == 0)
  {
-  s.offer_run = !v->withhold_run && parts.command.n > 0;
+  s.run_ok = !v->withhold_run && parts.command.n > 0;
   shown = e_startcmd_shown(v->text);
-  wpe_ui_trace("startcmd ask %s %s%s", v->key, shown ? shown : "", s.offer_run ? "" : " (no run)");
+  wpe_ui_trace("startcmd ask %s %s%s", v->key, shown ? shown : "", s.run_ok ? "" : " (no run)");
   if (shown)
    FREE(shown);
   ret = e_startcmd_ask_parts(f, v, &s);
