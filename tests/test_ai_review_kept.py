@@ -471,6 +471,66 @@ def test_a_review_of_many_files_starts_git_a_few_times_and_puts_each_back(tmp_pa
     assert rounds + reverts < 60, "%d starts of git for the look and the review, %d for the revert" % (rounds, reverts)
 
 
+# @scenario SC-ai-review-kept-15
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("when", ["waits", "open"])
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_r_in_the_same_session_leaves_what_was_written_after_the_run(tmp_path, git, when):
+    """Another program of his writes to files after the run ended, while its review waits or is open: one the
+    run changed, one the run made and one the run never touched.  They are named, and r leaves each."""
+    ws = Ws(tmp_path, "exits", git=git)
+    (ws.dir / "his.txt").write_text(OLD)
+    if git:
+        ws.git("add", "his.txt")
+        ws.git("commit", "-q", "-m", "his")
+
+    def another_program():
+        for name in ("old.txt", "made1.txt", "his.txt", "new.txt"):
+            (ws.dir / name).write_text(HIS)
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        assert wait_trace(s, ws.ai, "changeset kept", 60), ws.trace()[-800:]
+        if when == "waits":
+            another_program()
+        ws.open_it()
+        if when == "waits":
+            assert "changed since" in shown(s), shown(s)
+        else:
+            another_program()
+        ws.answer("r")
+        assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
+        assert wait_screen(s, "changed since", 20), shown(s)
+    left = {n: (ws.dir / n).read_text() if (ws.dir / n).exists() else None
+            for n in ("old.txt", "made1.txt", "his.txt", "new.txt")}
+    assert left == dict.fromkeys(left, HIS), left
+
+
+# @scenario SC-ai-review-kept-16
+@requires("enable-ai-agent-host")
+def test_a_list_that_names_a_file_outside_the_workspace_writes_nothing_there(tmp_path):
+    """The kept list is a file on his disk.  Whatever it says, r writes only below the workspace."""
+    ws = Ws(tmp_path, "exits")
+    _leave_with_the_review_waiting(ws, "left")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("turn 1\n")               # the bytes the run left, so only its place can refuse it
+    folder = tmp_path / "state" / "xwpe" / "checkpoints" / ws.folders()[0]
+    lists = [p for p in folder.iterdir() if p.read_bytes().startswith(b"xwpe-review ")]
+    assert len(lists) == 1, lists
+    text = lists[0].read_text()
+    assert str(ws.dir / "old.txt") in text, text
+    lists[0].write_text(text.replace(str(ws.dir / "old.txt"), str(outside)))
+    with ws.start() as s:
+        assert wait_screen(s, AT_THE_START, 20), shown(s)
+        ws.open_it()
+        ws.answer("r")
+        assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
+        assert "outside.txt: it is outside the workspace" in ws.trace(), ws.trace()[-800:]
+        assert wait_screen(s, "could not restore", 20), shown(s)
+    assert outside.read_text() == "turn 1\n"
+    assert not (ws.dir / "made1.txt").exists()
+
+
 # @scenario SC-ai-review-kept-11
 @requires("enable-ai-agent-host")
 def test_a_copy_that_was_damaged_is_never_written(tmp_path):

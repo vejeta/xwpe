@@ -3450,6 +3450,16 @@ void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
  if (o->bak_path[0]) wpe_ckrec_kept(ck_rec, o->bak_path, o->path, WPE_CK_OLD_MADE, WPE_CK_FROM_IMAGE, NULL);
 }
 
+static int ws_is_written_since(const char *path);
+
+/**
+ * ws_add_change - Add one row to the review.
+ * @c/@n/@cap: the rows; @path: the file; @line: where the row leads; @text: its words; @kind: what the
+ * record says of the file.
+ *
+ * What the user gets: a file he saved himself is no row, and a file that was written after the run ended has
+ * one row that says so in place of the hunks: what is in it now is not the run's alone, and r leaves it.
+ */
 static void ws_add_change(ws_change **c, int *n, int *cap, const char *path,
                           int line, const char *text, WpeCkVerdictKind kind)
 {
@@ -3457,6 +3467,15 @@ static void ws_add_change(ws_change **c, int *n, int *cap, const char *path,
  char row[WPE_PATH_SIZE * 2 + 80];
  int i;
  if (ws_is_run_backup(path) || ws_is_user_save(path)) { free(np); return; }
+ if (*n > 0 && (*c)[*n - 1].kind == WPE_CK_CHANGED_SINCE && strcmp((*c)[*n - 1].path, path) == 0) { free(np); return; }
+ if (ws_is_written_since(path)) {      /* one row, and no hunk of it is the run's to take back */
+  WpeCkVerdict v = wpe_ckrec_verdict_kept(WPE_CK_CHANGED_SINCE, path, WPE_CK_NO_IMAGE);
+
+  ws_keep_sentence(&v);
+  kind = v.kind;
+  text = wpe_ckrec_row_text(&v);
+  line = 1;
+ }
  text = ws_row_text(path, text, row, sizeof row);
  if (np) wpe_path_collapse_slashes(np);
  for (i = 0; i < *n; i++)                       /* drop a duplicate for the same spot */
@@ -5548,6 +5567,24 @@ static int ws_revert_failed(FENSTER *f, const char *what, const char *path, cons
  return -1;
 }
 
+/**
+ * ws_revert_left_since - Say that r left one file because it was written to after the run.
+ * @f: any window of the editor; @path: the file.
+ *
+ * What the user gets: the words the editor has for a file that is not the one it knew: what it could not do,
+ * why, and that nothing was changed.
+ * Return: -1, as ws_revert_failed.
+ */
+static int ws_revert_left_since(FENSTER *f, const char *path)
+{
+ char *line = wpe_fmt_dup("Cannot put back %s: it was changed since the run ended.  Nothing was changed.", path);
+
+ if (line) wpe_ai_pane_error(f, line);
+ free(line);
+ wpe_ai_trace("changeset revert left %s: changed since the run ended", path);
+ return -1;
+}
+
 /* Why a revert refused a path, in the words the pane shows. */
 #define WS_OUTSIDE_WORKSPACE "it is outside the workspace"
 #define WS_NOT_RUN_CREATED   "the run did not create it"
@@ -6535,8 +6572,8 @@ static int ws_revert_image(FENSTER *f, const char *path)
 #define WS_KEPT_SOON_STARTS 2
 /** How a look is made, and what it keeps for the next start. */
 enum { WS_LOOK_ONLY, WS_LOOK_KEEP_SOON, WS_LOOK_KEEP_ALL };
-/** Said by a revert of a file that changed after its row was shown. */
-#define WS_KEPT_NOT_AS_LEFT "it is not as the run left it"
+/** Said by a revert of a file the kept list names beyond the workspace: r writes only below it. */
+#define WS_KEPT_OUTSIDE     "it is outside the workspace, where a review of an earlier start writes nothing"
 
 /** How a file of the kept list stands now. */
 typedef enum {
@@ -6637,6 +6674,33 @@ static WpeCkVerdictKind ws_kept_kind(const WpeKeptFile *k, WsKeptNow stands, con
  return k->what == WPE_KEPT_REMOVED ? WPE_CK_REMOVED : WPE_CK_STAYED;
 }
 
+/**
+ * ws_is_written_since - Did somebody write this file after the run had ended, in this session?
+ * @path: a file as the review names it.
+ *
+ * What the user gets: another program of his, or he himself, may write to a file while its review waits or is
+ * open.  The list made when the run ended says how the run left each file, so what was written later is never
+ * taken for the run's work: the review names the file and r leaves it.  Only a file with bytes to lose is
+ * meant; one that is gone comes back.  While no list is current (a run works, or hooks' fixes were applied)
+ * nobody can tell, and the answer is no.
+ * Return: 1 when it was, else 0.
+ */
+static int ws_is_written_since(const char *path)
+{
+ const WpeKeptFile *k;
+ WsIdent now;
+ size_t size;
+
+ if (!ck_kept_current || ck_mode == WS_CK_KEPT) return 0;
+ k = wpe_kept_find(&ck_kept, path);
+ if (!k) {                                    /* the run had not touched it */
+  ws_ident_take(path, &now, &size);
+  return now.what == WS_ID_FILE;
+ }
+ if (k->what != WPE_KEPT_REMOVED && !k->after[0]) return 0;       /* it could not be read when the run ended */
+ return ws_kept_judge(k, &now) == WS_KEPT_SINCE && now.what == WS_ID_FILE;
+}
+
 /** ws_rows_of_kept_edit - A row per hunk of a file that is as the run left it; one row that says so when a text cannot be read. */
 static void ws_rows_of_kept_edit(ws_change **c, int *n, int *cap, const WpeKeptFile *k)
 {
@@ -6692,7 +6756,7 @@ static int ws_kept_take_away(FENSTER *f, const char *path, const WsIdent *judged
  if (!opened) return ws_revert_failed(f, "remove", path, WS_OUTSIDE_WORKSPACE);
  if (wpe_seen_look_at(dirfd, leaf, 0, &look) != 0 || !ws_ident_look_same(judged, &look)) {
   close(dirfd);
-  return ws_revert_failed(f, "remove", path, WS_KEPT_NOT_AS_LEFT);
+  return ws_revert_left_since(f, path);
  }
  rc = wpe_write_unlink_at(dirfd, leaf);
  close(dirfd);
@@ -6711,10 +6775,11 @@ static int ws_revert_kept(FENSTER *f, const char *path)
  WsKeptNow stands;
 
  if (!k) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
+ if (!ws_workspace_rel(path)) return ws_revert_failed(f, "restore", path, WS_KEPT_OUTSIDE);
  if (ws_revert_root_refused(f, "restore", path) != 0) return -1;
  stands = ws_kept_judge(k, &now);
  if (stands == WS_KEPT_BACK) return 0;
- if (stands != WS_KEPT_AS_LEFT) return ws_revert_failed(f, "restore", path, WS_KEPT_NOT_AS_LEFT);
+ if (stands != WS_KEPT_AS_LEFT) return ws_revert_left_since(f, path);
  if (k->what == WPE_KEPT_MADE) return ws_kept_take_away(f, path, &now);
  return ws_restore_snapshot(f, path);
 }
@@ -6937,6 +7002,8 @@ static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
  int rc = 0, take_away = kind == WPE_CK_CREATED, image;
  if (ws_is_run_backup(path)) return 0;       /* the price of a write, not the run's work */
  if (wpe_ckrec_kind_is_kept(kind)) return WS_REVERT_KEPT;
+ if (ws_is_written_since(path))              /* since its row was shown */
+  return ws_revert_left_since(f, path);
  if (!take_away && wpe_ckrec_may_restore(ck_rec, path, &image)) rc = ws_revert_image(f, path);
  else if (ck_mode == WS_CK_GIT) rc = ws_revert_git(f, path, take_away);
  else if (ck_mode == WS_CK_SNAPSHOT) rc = ws_revert_snapshot(f, path, take_away);
@@ -9590,6 +9657,7 @@ static int ws_apply_plan_write(FENSTER *f, WsApplyPlan *p)
 {
  int i;
 
+ wpe_ai_changeset_stale();                     /* he said yes to these writes: they are not "changed since" */
  for (i = 0; i < p->n; i++) {
   if (ws_apply_write_test_fails(i)) {
    wpe_ai_message("[AI] the apply write failed; the files were put back", f);
@@ -12927,6 +12995,7 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_r
   int rc, made_by_run = c[i].kind == WPE_CK_CREATED;
 
   if ((pass == 0) != made_by_run) continue;
+  if (i > 0 && c[i].kind == c[i - 1].kind && strcmp(c[i].path, c[i - 1].path) == 0) continue;     /* one row for each hunk: the file went back with the first */
   if (wpe_ai_wait_scope_over()) {
    left = ws_files_unreached(c, n, 0, seen, ns);
    break;

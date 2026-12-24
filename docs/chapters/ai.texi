@@ -1070,6 +1070,11 @@ finds nothing, the folder is removed as the editor ends.  A revert that failed
 is not an answer.  The editor deletes only what you have answered: a run
 whose review you never answered keeps its folder, and no clock removes it.
 
+A file that you or another program wrote to after the run ended, while its
+review waited or was open, is listed as @samp{changed since}.  What is in it now
+is not the run's alone, so @kbd{r} names it and leaves it, and the row takes you
+to it.  A file that is gone comes back.
+
 @cindex AI, review kept for the next start
 You can leave the editor with a review unanswered.  The question before the
 editor ends says @samp{2 files wait for your review: kept for the next start.},
