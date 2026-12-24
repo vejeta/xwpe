@@ -528,12 +528,10 @@ def test_an_owed_review_is_lost_at_the_end_and_the_changes_stay(tmp_path):
 
 # @scenario SC-editor-end-68
 @requires("enable-ai")
-@incoherence("a quit in the middle of a turn keeps no conversation", strict=True)
 def test_a_quit_in_a_turn_keeps_the_conversation(tmp_path):
     """Quit while the assistant works: the conversation is on disk and holds
-    the user's message, so the next start can go on from it.  Today the quit
-    ends the editor at once; once the quit asks, the row answers the box with
-    the quitting button."""
+    the user's message, so the next start can go on from it.  The quit asks;
+    the row answers the box with the quitting button."""
     env = _ai_env(tmp_path, LATE_REPLY,
                   **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 8000))
     with WpeSession(str(tmp_path), SEED_C, wait=1.5, env_extra=env) as w:
