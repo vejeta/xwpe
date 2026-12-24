@@ -15,7 +15,7 @@ from host_tools import needs
 
 from contain_support import home_outside_emptied
 from test_ai_contain_host_home import Run
-from wpe_driver import WpeSession, ALT, read_pane, wait_trace
+from wpe_driver import WpeSession, ALT, read_pane, strip_row_mark, wait_trace
 from test_ai_contain_host_names import _config_env, _credentials
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
@@ -87,13 +87,15 @@ def test_a_refusal_with_a_row_filled_to_the_width_is_read_from_its_first_column(
 
 WIDE_TERMINAL_COLS = 160
 CAPPED_ROW_COLS = 80    # the readable measure a row is wrapped to in a wide pane
+MARK_CELLS = 2          # the cells a row that is not the editor's gives to the pane's mark
 END_TRACE = "agent end reason=done"
 
 
 # @scenario SC-ai-chat-72
 def test_a_wide_pane_keeps_a_row_of_the_full_measure_and_its_break_space_together(tmp_path):
+    # the model's answer is drawn after the pane's mark, which takes two cells of the measure
     first = "a" * 39
-    second = "b" * (CAPPED_ROW_COLS - len(first) - 1)
+    second = "b" * (CAPPED_ROW_COLS - MARK_CELLS - len(first) - 1)
     trace = tmp_path / "w.trace"
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_TRACE": str(trace),
            "XWPE_AI_MOCK_REPLY": "%s %s tail" % (first, second)}
@@ -106,5 +108,5 @@ def test_a_wide_pane_keeps_a_row_of_the_full_measure_and_its_break_space_togethe
         assert wait_trace(s, trace, END_TRACE, 12), trace.read_text() if trace.exists() else ""
         s._drain(0.5)
         rows = read_pane(s)
-    assert any("%s %s" % (first, second) in r for r in rows), \
+    assert any("%s %s" % (first, second) in strip_row_mark(r) for r in rows), \
         "a row of exactly the measure was broken before its last word:\n" + "\n".join(rows)
