@@ -244,6 +244,27 @@ static int e_lines_swap_runs(BUFFER *b, int y, int n_first, int n_second)
 }
 
 /**
+ * e_lines_end_the_last - A line is about to go below the lines up to row @last:
+ * when that is the last row of the text and it has no line break, it gets one.
+ *
+ * What the user gets: Ctrl-Del on the last word of the text takes the line
+ * break too, and the line moved or copied below that line is still a line of
+ * its own, on the screen and in the file.  Part of the command's Undo step.
+ * Return: E_BUFFER_OK, or the owner's refusal (said) with the text as it was.
+ */
+static int e_lines_end_the_last(BUFFER *b, int last)
+{
+ int r;
+
+ if (last < b->mxlines - 1 || wpe_row_ends_line(b, last))
+  return(E_BUFFER_OK);
+ r = e_buffer_split_line(b, last, wpe_row_len(b, last), E_BUFFER_STEP_NEW, E_BUFFER_HEAD_WR);
+ if (r == E_BUFFER_NOMEM)
+  wpe_buffer_say_nomem(b, "the line break of the last line");
+ return(r);
+}
+
+/**
  * e_lines_swap - Let the lines trade places with their neighbour.
  * @f: the text window; @dir: -1 to go up, 1 to go down; @sh: out, where the
  * rows went.
@@ -265,6 +286,8 @@ static int e_lines_swap(FENSTER *f, int dir, ELinesShift *sh)
    return(0);
   }
   prev = e_lines_first_row(b, first - 1);
+  if (e_lines_end_the_last(b, last) != E_BUFFER_OK)
+   return(0);
   r = e_lines_swap_runs(b, prev, first - prev, last - first + 1);
   sh->run_rows = prev - first;
   sh->other_first = prev;
@@ -278,6 +301,8 @@ static int e_lines_swap(FENSTER *f, int dir, ELinesShift *sh)
   return(0);
  }
  next_last = e_lines_last_row(b, last + 1);
+ if (e_lines_end_the_last(b, next_last) != E_BUFFER_OK)
+  return(0);
  r = e_lines_swap_runs(b, first, last - first + 1, next_last - last);
  sh->run_rows = next_last - last;
  sh->other_first = last + 1;
@@ -383,7 +408,9 @@ static int e_line_duplicate(FENSTER *f, int down, int action)
  e_lines_rows(f, &first, &last);
  n = last - first + 1;
  e_buffer_step_begin(b);
- put = e_lines_copy_in(b, first, n, down ? last + 1 : first);
+ put = -1;
+ if (e_lines_end_the_last(b, last) == E_BUFFER_OK)
+  put = e_lines_copy_in(b, first, n, down ? last + 1 : first);
  if (put >= 0)
  {
   sh.first = first;

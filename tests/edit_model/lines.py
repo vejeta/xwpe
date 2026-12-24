@@ -198,6 +198,13 @@ def _push(st, before, action, whole_lines=False):
 
 # ---- move and duplicate --------------------------------------------------------------
 
+def _end_the_last(st, last):
+    """A line goes below the last line of the text: a line each, so the last one gets the break it may not have."""
+    if last == len(st.rows) - 1 and st.rows[last].end != model.HARD:
+        r = st.rows[last]
+        st.rows = st.rows[:last] + [Row(r.data, model.HARD, r.ident)]
+
+
 def _move(st, action, direction):
     if model._locked(st):
         # the key pages a window that cannot change, as the console always did
@@ -223,7 +230,8 @@ def _move(st, action, direction):
         sh = Shift(first, last, next_last - last, last + 1, next_last, -(last - first + 1))
         start, mid, end = first, last + 1, next_last + 1
     st.fired.append("move_line_swaps")
-    st.rows = st.rows[:start] + st.rows[mid:end] + st.rows[start:mid] + st.rows[end:]
+    _end_the_last(st, end - 1)
+    st.rows =st.rows[:start] + st.rows[mid:end] + st.rows[start:mid] + st.rows[end:]
     _marks_follow(st, start, end - start, end - start)
     _place_restore(st, noted, sh)
     _push(st, before, action, whole_lines=True)
@@ -238,6 +246,7 @@ def _duplicate(st, action, down):
     noted = _note(st)
     before = Snapshot(st)
     at = last + 1 if down else first
+    _end_the_last(st, last)
     copy = []
     for r in st.rows[first:last + 1]:
         copy.append(Row(r.data, r.end, st.next_ident))

@@ -68,6 +68,28 @@ def test_an_indent_that_also_takes_an_unused_indent_off_gives_the_cursor_back(tm
         assert (redone.lines, redone.cursor) == (done.lines, done.cursor), "Redo"
 
 
+@pytest.mark.parametrize("keys,want", [
+    (["file_start", "down", "move_line_down"], [b"aa", b"cc ", b"bb"]), (["file_end", "move_line_up"], [b"aa", b"cc ", b"bb"]),
+    (["file_end", "shift_up", "move_line_up"], [b"bb", b"cc ", b"aa"]),
+    (["file_end", "duplicate_line"], [b"aa", b"bb", b"cc ", b"cc "]),
+    (["file_end", "duplicate_line_up"], [b"aa", b"bb", b"cc ", b"cc "])],
+    ids=["a-line-down-below-it", "itself-up", "two-lines-up", "duplicate", "duplicate-up"])
+def test_a_line_that_goes_below_an_open_last_line_stays_a_line(tmp_path, keys, want):
+    """Ctrl-Del on the last word of the text takes the line's break along.  A line moved or copied below that line was
+    then one with it in the file, though the screen showed two rows."""
+    style = keymap.STYLE_MODERN
+    with EditSession(str(tmp_path), "aa\nbb\ncc dd\n", filename="t.txt",
+                     xwperc="[General]\nOptions2 : 2201\nKeysNotice : 1\n") as s:
+        for key in ["file_start", "down", "down"] + ["right"] * 3 + ["delete_word"]:
+            opened = s.send(keymap.keys_for(style, key)).win
+        assert opened.lines == [("H", b"aa"), ("H", b"bb"), ("S", b"cc ")]
+        for key in keys:
+            w = s.send(keymap.keys_for(style, key)).win
+        assert w.lines == [("H", line) for line in want]
+        assert s.send(keymap.keys_for(style, "undo")).win.lines == opened.lines, "one Undo"
+        assert s.send(keymap.keys_for(style, "redo")).win.lines == w.lines, "one Redo"
+
+
 SELECTION_RC = "[General]\nOptions2 : 1048\n"      # a typed key replaces what is selected
 
 
