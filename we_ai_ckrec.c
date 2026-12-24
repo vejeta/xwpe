@@ -1924,12 +1924,6 @@ int wpe_ckrec_take_line(WpeCkRecord *r, const char *root, const char *as, const 
  return rc;
 }
 
-/** ck_device - Give one look the disk's new number. */
-static void ck_device(WpeSeen *s, dev_t from, dev_t to)
-{
- if (s->known && s->seen_dev == from) s->seen_dev = to;
-}
-
 /** wpe_ckrec_change_device - The disk of the workspace has another number since the restart (we_ai_ckrec.h). */
 void wpe_ckrec_change_device(WpeCkRecord *r, dev_t from, dev_t to)
 {
@@ -1937,10 +1931,10 @@ void wpe_ckrec_change_device(WpeCkRecord *r, dev_t from, dev_t to)
  int i;
 
  for (i = 0; i < s->n; i++) {
-  ck_device(&s->e[i].seen, from, to);
-  ck_device(&s->e[i].declared_seen, from, to);
+  wpe_seen_disk_renumber(&s->e[i].seen, from, to);
+  wpe_seen_disk_renumber(&s->e[i].declared_seen, from, to);
  }
- for (i = 0; i < r->nsaves; i++) ck_device(&r->saves[i].seen, from, to);
+ for (i = 0; i < r->nsaves; i++) wpe_seen_disk_renumber(&r->saves[i].seen, from, to);
  r->judged = 0;
 }
 

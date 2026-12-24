@@ -9,11 +9,11 @@ import os
 import shutil
 import signal
 import subprocess
-from pathlib import Path
 
 import pytest
 
 import gui_owner
+import procinfo
 from build_config import requires
 from git_standin import GitStandin
 from test_ai_host_review_turn import in_his_file, shown
@@ -171,27 +171,22 @@ def test_without_what_git_needs_the_run_is_told_by_the_files_it_wrote(tmp_path, 
         ws.nothing_left()
 
 
-def _born(pid):
-    """When the process started, as Linux counts it."""
-    return Path("/proc/%d/stat" % pid).read_text().rpartition(")")[2].split()[19]
-
-
 # @scenario SC-ai-open-run-08
 @requires("enable-ai-agent-host")
-@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="the row reads a program's start from /proc")
+@pytest.mark.skipif(not procinfo.has_procfs(), reason="this system does not say when a program started")
 def test_while_the_engine_of_a_dead_editor_works_nothing_is_offered(tmp_path):
     """The file names a program that lives in the engine's place; when it has ended his key offers the run at once."""
     ws = Cut(tmp_path, "hosted")
     with ws.start():
         ws.works()
         _, pid, word = [line for line in ws.open_file().read_text().splitlines() if line.startswith("p ")][-1].split()
-        born = _born(int(pid))
+        born = procinfo.start_ticks(int(pid))
         assert born in word, word
         ws.end("SIGKILL")
     engine = subprocess.Popen(["sleep", "600"])
     try:
         with open(ws.open_file(), "a") as fh:
-            fh.write("p %d %s\n" % (engine.pid, word.replace(born, _born(engine.pid), 1)))
+            fh.write("p %d %s\n" % (engine.pid, word.replace(born, procinfo.start_ticks(engine.pid), 1)))
         with ws.start() as s:
             assert wait_trace(s, ws.ai, "engine %d still runs" % engine.pid, 20), ws.trace()
             assert CUT_OFF not in shown(s) and "still works" in shown(s), shown(s)
@@ -389,8 +384,18 @@ def test_a_run_that_changed_nothing_leaves_nothing(tmp_path):
     with ws.start() as s:
         ws.ask()
         assert wait_until(s, lambda: any((d / "open").exists() for d in ws.folder()), 60, what="the open run")
-        assert wait_trace(s, ws.ai, "agent tool start n=", 60)
+        held = []
+
+        def command_reads():
+            """A pipe opens for writing at once only when somebody reads it."""
+            try:
+                held.append(os.open(ws.dir / "go", os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                return False
+            return True
+        assert wait_until(s, command_reads, 60, what="the command at work"), ws.trace()[-800:]
         ws.end("SIGKILL")
+        os.close(held[0])
     with ws.start() as s:
         ws.offered()
         s.open_question_by_key()

@@ -886,6 +886,77 @@ int wpe_seen_ident_on_device(const struct stat *st, const WpeSeenIdent *dev)
  return(st->st_dev == dev->ident_dev);
 }
 
+/** wpe_seen_to_numbers - See we_seen.h. */
+void wpe_seen_to_numbers(const WpeSeen *s, long long v[WPE_SEEN_NUMBERS])
+{
+ v[0] = (long long)s->seen_kind;
+ v[1] = (long long)s->seen_dev;
+ v[2] = (long long)s->seen_ino;
+ v[3] = (long long)s->seen_uid;
+ v[4] = (long long)s->seen_gid;
+ v[5] = (long long)s->seen_mode;
+ v[6] = (long long)s->seen_size;
+ v[7] = (long long)s->seen_nlink;
+ v[8] = (long long)s->seen_ctime.tv_sec;
+ v[9] = (long long)s->seen_ctime.tv_nsec;
+ v[10] = (long long)s->seen_mtime.tv_sec;
+ v[11] = (long long)s->seen_mtime.tv_nsec;
+ v[12] = (long long)s->seen_has_birth;
+ v[13] = (long long)s->seen_birth_trust;
+ v[14] = (long long)s->seen_birth.tv_sec;
+ v[15] = (long long)s->seen_birth.tv_nsec;
+}
+
+/** seen_birth_trust_of - The trust in a birth time by its number; one that is not known is the weakest. */
+static WpeSeenBirthTrust seen_birth_trust_of(long long v)
+{
+ if (v < WPE_SEEN_BIRTH_KERNEL || v > WPE_SEEN_BIRTH_ANY_WAY)
+  return WPE_SEEN_BIRTH_ANY_WAY;
+ return (WpeSeenBirthTrust)v;
+}
+
+/** wpe_seen_from_numbers - See we_seen.h. */
+void wpe_seen_from_numbers(WpeSeen *s, const long long v[WPE_SEEN_NUMBERS])
+{
+ memset(s, 0, sizeof *s);
+ s->known = 1;
+ s->seen_kind = (mode_t)v[0];
+ s->seen_dev = (dev_t)v[1];
+ s->seen_ino = (ino_t)v[2];
+ s->seen_uid = (uid_t)v[3];
+ s->seen_gid = (gid_t)v[4];
+ s->seen_mode = (mode_t)v[5];
+ s->seen_size = (off_t)v[6];
+ s->seen_nlink = (nlink_t)v[7];
+ s->seen_ctime.tv_sec = (time_t)v[8];
+ s->seen_ctime.tv_nsec = (long)v[9];
+ s->seen_mtime.tv_sec = (time_t)v[10];
+ s->seen_mtime.tv_nsec = (long)v[11];
+ s->seen_has_birth = v[12] != 0;
+ s->seen_birth_trust = seen_birth_trust_of(v[13]);
+ s->seen_birth.tv_sec = (time_t)v[14];
+ s->seen_birth.tv_nsec = (long)v[15];
+}
+
+/** wpe_seen_same_but_disk - See we_seen.h. */
+int wpe_seen_same_but_disk(const WpeSeen *then, const WpeSeen *now, dev_t *was, dev_t *is)
+{
+ *was = then->seen_dev;
+ *is = now->seen_dev;
+ if (!then->known || !now->known || then->seen_kind != now->seen_kind || then->seen_ino != now->seen_ino)
+  return 0;
+ if (!then->seen_has_birth || !now->seen_has_birth)
+  return 1;
+ return then->seen_birth.tv_sec == now->seen_birth.tv_sec && then->seen_birth.tv_nsec == now->seen_birth.tv_nsec;
+}
+
+/** wpe_seen_disk_renumber - See we_seen.h. */
+void wpe_seen_disk_renumber(WpeSeen *s, dev_t was, dev_t is)
+{
+ if (s->known && s->seen_dev == was)
+  s->seen_dev = is;
+}
+
 /**
  * wpe_seen_ident_of_seen - Extract the identity (device and inode) from a WpeSeen record.
  * @s: a recorded WpeSeen; @id: receives the device and inode.

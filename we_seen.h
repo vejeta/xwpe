@@ -162,4 +162,21 @@ void wpe_seen_release(WpeSeenHeld *h);
  */
 void wpe_seen_ident_of_seen(const WpeSeen *s, WpeSeenIdent *id);
 
+/* ---- a look that is written down and read by another editor ----
+   The record of an open run (we_ai_openrun.h) keeps looks on disk.  Its numbers go in a fixed order, and only
+   here is it known which is which. */
+#define WPE_SEEN_NUMBERS 16
+void wpe_seen_to_numbers(const WpeSeen *s, long long v[WPE_SEEN_NUMBERS]);     /* of a known look */
+void wpe_seen_from_numbers(WpeSeen *s, const long long v[WPE_SEEN_NUMBERS]);   /* a known look from them */
+
+/**
+ * wpe_seen_same_but_disk - Is this the same folder, though its disk may have another number since a restart?
+ * @then/@now: the look that was written down and the look now; @was/@is: receive the two device numbers.
+ * Return: 1 when the kind, the inode and, where both looks have one, the time of birth agree.  Never by a name.
+ */
+int  wpe_seen_same_but_disk(const WpeSeen *then, const WpeSeen *now, dev_t *was, dev_t *is);
+
+/** wpe_seen_disk_renumber - Give a look that was made on the disk @was its number of now, @is; any other look stays. */
+void wpe_seen_disk_renumber(WpeSeen *s, dev_t was, dev_t is);
+
 #endif

@@ -376,23 +376,15 @@ int wpe_openrun_is_kept(const WpeOpenRun *o, const char *path, const char *sha)
  return f && f->kept[0] && strcmp(f->kept, sha) == 0;
 }
 
-/** openrun_birth_agrees - Do two looks give the same time of birth, where both have one? */
-static int openrun_birth_agrees(const WpeSeen *a, const WpeSeen *b)
-{
- if (!a->seen_has_birth || !b->seen_has_birth) return 1;
- return a->seen_birth.tv_sec == b->seen_birth.tv_sec && a->seen_birth.tv_nsec == b->seen_birth.tv_nsec;
-}
-
 /** wpe_openrun_same_folder - Is the workspace still that folder? (we_ai_openrun.h) */
 int wpe_openrun_same_folder(WpeOpenRun *o, const WpeSeen *now, WpeCkRecord *r)
 {
- dev_t was = o->folder.seen_dev;
+ dev_t was, is;
 
- if (!now->known || now->seen_ino != o->folder.seen_ino || now->seen_kind != o->folder.seen_kind) return 0;
- if (!openrun_birth_agrees(&o->folder, now)) return 0;
- if (now->seen_dev == was) return 1;
- wpe_ckrec_change_device(r, was, now->seen_dev);
- o->folder.seen_dev = now->seen_dev;
+ if (!wpe_seen_same_but_disk(&o->folder, now, &was, &is)) return 0;
+ if (was == is) return 1;
+ wpe_ckrec_change_device(r, was, is);
+ wpe_seen_disk_renumber(&o->folder, was, is);
  return 1;
 }
 

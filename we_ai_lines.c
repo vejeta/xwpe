@@ -9,8 +9,6 @@
 #include "we_path.h"
 #include "we_seen.h"
 
-/** The numbers of a look. */
-#define LINE_LOOK_NUMBERS 16
 /** A look that is not known. */
 #define LINE_NO_LOOK "-"
 
@@ -36,16 +34,15 @@ void wpe_line_add_number(WpeFmtText *t, long long v)
 /** wpe_line_add_look - Add a look as one word: its numbers with commas between. */
 void wpe_line_add_look(WpeFmtText *t, const WpeSeen *s)
 {
- if (!s->known) {
+ long long v[WPE_SEEN_NUMBERS];
+ int i;
+
+ if (!wpe_seen_known(s)) {
   wpe_fmt_add(t, " " LINE_NO_LOOK);
   return;
  }
- wpe_fmt_add(t, " %lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld", (long long)s->seen_kind, (long long)s->seen_dev,
-             (long long)s->seen_ino, (long long)s->seen_uid, (long long)s->seen_gid, (long long)s->seen_mode,
-             (long long)s->seen_size, (long long)s->seen_nlink);
- wpe_fmt_add(t, ",%lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld", (long long)s->seen_ctime.tv_sec, (long long)s->seen_ctime.tv_nsec,
-             (long long)s->seen_mtime.tv_sec, (long long)s->seen_mtime.tv_nsec, (long long)s->seen_has_birth,
-             (long long)s->seen_birth_trust, (long long)s->seen_birth.tv_sec, (long long)s->seen_birth.tv_nsec);
+ wpe_seen_to_numbers(s, v);
+ for (i = 0; i < WPE_SEEN_NUMBERS; i++) wpe_fmt_add(t, "%c%lld", i == 0 ? ' ' : ',', v[i]);
 }
 
 /** line_plain - Undo the escapes of a word, in place.  Return: 0, or -1 when it is not an escaped word. */
@@ -155,42 +152,18 @@ const char *wpe_line_path(WpeLine *l)
  return word;
 }
 
-/** line_birth_trust - The trust in a birth time by its number; one that is not known is the weakest. */
-static WpeSeenBirthTrust line_birth_trust(long long v)
-{
- if (v < WPE_SEEN_BIRTH_KERNEL || v > WPE_SEEN_BIRTH_ANY_WAY) return WPE_SEEN_BIRTH_ANY_WAY;
- return (WpeSeenBirthTrust)v;
-}
-
 /** wpe_line_look - The next word as a look (we_ai_lines.h). */
 void wpe_line_look(WpeLine *l, WpeSeen *s)
 {
  const char *word = wpe_line_word(l);
- long long v[LINE_LOOK_NUMBERS];
+ long long v[WPE_SEEN_NUMBERS];
  int i;
 
- memset(s, 0, sizeof *s);
+ wpe_seen_forget(s);
  if (strcmp(word, LINE_NO_LOOK) == 0) return;
- for (i = 0; i < LINE_LOOK_NUMBERS && !l->bad; i++)
-  v[i] = line_value(l, &word, i + 1 < LINE_LOOK_NUMBERS ? ',' : '\0', LLONG_MIN, LLONG_MAX);
- if (l->bad) return;
- s->known = 1;
- s->seen_kind = (mode_t)v[0];
- s->seen_dev = (dev_t)v[1];
- s->seen_ino = (ino_t)v[2];
- s->seen_uid = (uid_t)v[3];
- s->seen_gid = (gid_t)v[4];
- s->seen_mode = (mode_t)v[5];
- s->seen_size = (off_t)v[6];
- s->seen_nlink = (nlink_t)v[7];
- s->seen_ctime.tv_sec = (time_t)v[8];
- s->seen_ctime.tv_nsec = (long)v[9];
- s->seen_mtime.tv_sec = (time_t)v[10];
- s->seen_mtime.tv_nsec = (long)v[11];
- s->seen_has_birth = v[12] != 0;
- s->seen_birth_trust = line_birth_trust(v[13]);
- s->seen_birth.tv_sec = (time_t)v[14];
- s->seen_birth.tv_nsec = (long)v[15];
+ for (i = 0; i < WPE_SEEN_NUMBERS && !l->bad; i++)
+  v[i] = line_value(l, &word, i + 1 < WPE_SEEN_NUMBERS ? ',' : '\0', LLONG_MIN, LLONG_MAX);
+ if (!l->bad) wpe_seen_from_numbers(s, v);
 }
 
 /** wpe_line_digest - The next word as a digest, or as none (we_ai_lines.h). */
