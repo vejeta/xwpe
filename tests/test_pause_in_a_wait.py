@@ -400,6 +400,17 @@ def test_a_script_that_ends_is_told_as_plain_python_ends_it(tmp_path, name):
 
 
 # @scenario SC-debug-45
+def test_a_module_of_his_that_does_not_parse_is_named_by_its_class(tmp_path):
+    """A SyntaxError begins with the file and line rows: the row says the line with the class."""
+    require("python3")
+    (tmp_path / "hismod.py").write_text("x = =\n")
+    with WpeSession(str(tmp_path), "import hismod\n", filename="p.py", wait=1.5) as w:
+        _run_pdb_to_its_end(w)
+        assert wait_until(w, lambda: "Uncaught SyntaxError" in _text(w), PAUSE_STOP_S,
+                          what="the class on the row"), _text(w)
+
+
+# @scenario SC-debug-45
 def test_pause_where_the_library_waits_marks_his_line_not_the_librarys(tmp_path):
     """The script waits inside subprocess.run: the Pause marks the script's line
     that called it, never a line of subprocess.py."""

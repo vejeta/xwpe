@@ -18192,6 +18192,10 @@ static void e_d_gp_keep_words(char *text)
  char first[E_D_LINE_MAX];
 
  g_pdb_uncaught_n_more = 0;
+ /* A SyntaxError begins with the file, line and caret rows, indented: the
+    row says the line that begins with the class. */
+ while (*line == ' ' && (nl = strchr(line, '\n')) != NULL && nl[1] != '\0')
+  line = nl + 1;
  if ((nl = strchr(line, '\n')) != NULL)
   *nl = '\0';
  (void)WPE_FMT_SHOWN(first, "%s", line);
