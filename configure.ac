@@ -614,6 +614,43 @@ AS_IF([test "x$have_x11" != xyes], [
 ])
 AM_CONDITIONAL([HAVE_X11], [test "x$have_x11" = xyes])
 
+# --- One font stack ---
+# A library that brings its own libfreetype or libfontconfig beside the ones
+# in libX11's folder makes the editor load two copies of each, and an object
+# made by one copy and handed to the other crashes (tests/check-one-x-stack.sh).
+# NetBSD has it: X11R7 holds libX11, Xft, fontconfig and freetype, and pkgsrc
+# holds Cairo and Pango with fontconfig and freetype of their own.  So the
+# folder of libX11's .pc files is searched first, and a library found in
+# another folder that holds its own font libraries is left out (auto) or
+# warned about (asked for with --with-xft or --with-cairo).
+xwpe_x11_libdir=
+xwpe_note_xft=
+xwpe_note_cairo=
+AS_IF([test "x$xwpe_x11_from_pc" = xyes], [
+  xwpe_x11_libdir=`$PKG_CONFIG --variable=libdir x11 2>/dev/null`
+  AS_IF([test -n "$xwpe_x11_libdir" && test -d "$xwpe_x11_libdir/pkgconfig"], [
+    PKG_CONFIG_PATH="$xwpe_x11_libdir/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    export PKG_CONFIG_PATH])
+])
+
+# xwpe_dir_has_font_libs DIR -- DIR holds a libfreetype or a libfontconfig.
+xwpe_dir_has_font_libs() {
+  for xwpe_f in "$[1]"/libfreetype.* "$[1]"/libfontconfig.*; do
+    test -e "$xwpe_f" && return 0
+  done
+  return 1
+}
+
+# xwpe_second_font_stack MODULE -- MODULE (a pkg-config name) comes from a
+# folder other than libX11's, and both folders hold font libraries.
+xwpe_second_font_stack() {
+  test -n "$xwpe_x11_libdir" || return 1
+  xwpe_mod_libdir=`$PKG_CONFIG --variable=libdir "$[1]" 2>/dev/null`
+  test -n "$xwpe_mod_libdir" || return 1
+  test "x$xwpe_mod_libdir" != "x$xwpe_x11_libdir" || return 1
+  xwpe_dir_has_font_libs "$xwpe_mod_libdir" && xwpe_dir_has_font_libs "$xwpe_x11_libdir"
+}
+
 # --- Optional: Xft (antialiased font rendering, requires X11) ---
 # Default: auto (use it when found).  --without-xft skips the probe, and the
 # X11 side then runs the core font; --with-xft makes a missing library an
@@ -644,10 +681,19 @@ AS_IF([test "x$have_x11" = xyes && test "x$with_xft" != xno], [
   ], [
     PKG_CHECK_MODULES([XFT], [xft fontconfig], [
       have_xft=yes
-      AC_DEFINE([HAVE_XFT], [1], [Define if Xft is available])
     ], [have_xft=no
         AS_IF([test "x$with_xft" = xyes],
           [AC_MSG_ERROR([--with-xft given but the xft and fontconfig development files were not found])])])
+    AS_IF([test "x$have_xft" = xyes && xwpe_second_font_stack xft], [
+      AS_IF([test "x$with_xft" = xyes],
+        [AC_MSG_WARN([Xft in $xwpe_mod_libdir brings its own libfreetype and libfontconfig beside those of libX11 in $xwpe_x11_libdir: the editor will load two copies of each; put the folder of libX11's .pc files first in PKG_CONFIG_PATH, or use --without-xft])],
+        [have_xft=no
+         XFT_CFLAGS=
+         XFT_LIBS=
+         xwpe_note_xft=" (left out: the Xft in $xwpe_mod_libdir has its own libfreetype and libfontconfig beside those of libX11; core font)"])
+    ])
+    AS_IF([test "x$have_xft" = xyes],
+      [AC_DEFINE([HAVE_XFT], [1], [Define if Xft is available])])
   ])
 ])
 
@@ -666,10 +712,19 @@ AS_IF([test "x$with_cairo" = xyes && test "x$with_libx11_compat" != xno],
 AS_IF([test "x$have_x11" = xyes && test "x$with_libx11_compat" = xno && test "x$with_cairo" != xno], [
   PKG_CHECK_MODULES([CAIRO], [cairo cairo-xlib freetype2 fontconfig], [
     have_cairo=yes
-    AC_DEFINE([HAVE_CAIRO], [1], [Define if Cairo is available])
   ], [have_cairo=no
       AS_IF([test "x$with_cairo" = xyes],
         [AC_MSG_ERROR([--with-cairo given but the cairo, cairo-xlib, freetype2 and fontconfig development files were not found])])])
+  AS_IF([test "x$have_cairo" = xyes && xwpe_second_font_stack cairo], [
+    AS_IF([test "x$with_cairo" = xyes],
+      [AC_MSG_WARN([Cairo in $xwpe_mod_libdir brings its own libfreetype and libfontconfig beside those of libX11 in $xwpe_x11_libdir: the editor will load two copies of each; use --without-cairo])],
+      [have_cairo=no
+       CAIRO_CFLAGS=
+       CAIRO_LIBS=
+       xwpe_note_cairo=" (left out: the Cairo in $xwpe_mod_libdir has its own libfreetype and libfontconfig beside those of libX11)"])
+  ])
+  AS_IF([test "x$have_cairo" = xyes],
+    [AC_DEFINE([HAVE_CAIRO], [1], [Define if Cairo is available])])
 ])
 have_pango=no
 AS_IF([test "x$have_cairo" = xyes], [
@@ -1169,9 +1224,9 @@ AC_MSG_RESULT([
     X11:       $have_x11
     X11 backend: $x11_backend
     shim hooks:  $xwpe_say_shim_hooks
-    Xft:       $have_xft
-    Cairo:     $have_cairo
-    Pango:     $have_pango
+    Xft:       $have_xft$xwpe_note_xft
+    Cairo:     $have_cairo$xwpe_note_cairo
+    Pango:     $have_pango$xwpe_note_cairo
     Wayland:   $have_wayland
     libvterm:  $xwpe_say_vterm
     GPM:       $have_gpm

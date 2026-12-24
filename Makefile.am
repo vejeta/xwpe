@@ -195,10 +195,12 @@ if HAVE_VTERM
 we_SOURCES += $(VTERM_SOURCES)
 endif
 
+# The X libraries first: the -L of another library's folder (NetBSD's pkgsrc
+# beside X11R7) put before them makes -lXft resolve there, to a second copy.
 we_LDADD = \
-  $(NCURSESW_LIBS) \
   $(X_LIBS) \
   $(XFT_LIBS) \
+  $(NCURSESW_LIBS) \
   $(CAIRO_LIBS) \
   $(PANGO_LIBS) \
   $(VTERM_LIBS) \
