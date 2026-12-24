@@ -5528,7 +5528,8 @@ static int e_block_holds_text(const SCHIRM *s)
  * brings the indent back with the key's move.  A last row with no line break
  * goes with its indent; the cursor stays where the key put it.  When the key
  * changed the text too (Duplicate Line), a block marked then is the step's:
- * Ctrl-U and Ctrl-R give it back, not the run of text they bring.
+ * Ctrl-U and Ctrl-R give it back, not the run of text they bring.  So are the
+ * places of the cursor, when the key named them (Ctrl-K I).
  * Return: 1 when the row was emptied, else 0.
  */
 static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s)
@@ -5544,6 +5545,7 @@ static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s)
  e_del_nchar(b, s, 0, y, wpe_row_len(b, y));
  if (wpe_row_has(b, cursor_y))
   e_buffer_cursor_set(b, cursor_y, cursor_x);
+ e_buffer_cursor_view_grow(b);
  if (e_buffer_step_pieces(b) > 1 && e_block_holds_text(s))
   e_buffer_selection_block_keep(b, e_buffer_step_pieces(b));
  return(1);

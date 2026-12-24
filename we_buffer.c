@@ -9949,6 +9949,27 @@ void e_buffer_breakpoint_hand_down(BUFFER *b, int y)
 }
 
 /**
+ * e_buffer_cursor_view_grow - The open step got one more record after its
+ * command had named the cursor's places (e_buffer_cursor_view_keep): the step
+ * keeps them, with the cursor as it stands now for Ctrl-R.
+ *
+ * A replay reads the places from the newest record.  Without this, Ctrl-U of an
+ * indent that also took an unused auto-indent off left the cursor in the
+ * indented line and not where the user had it.  Nothing is done for a step
+ * whose command named no places.
+ */
+void e_buffer_cursor_view_grow(BUFFER *b)
+{
+ const Undo *named = b->ud != NULL ? b->ud->next : NULL;
+ POINT before, after = b->b;
+
+ if (b->step_pushed < 2 || named == NULL || !(named->flags & E_UNDO_CURSOR_VIEW))
+  return;
+ before = named->undo_at;
+ e_buffer_cursor_view_keep(b, b->step_pushed, &before, &after);
+}
+
+/**
  * e_buffer_selection_block_keep - Make Ctrl-U give back the block the open
  * step began with, and Ctrl-R the one it ends with.
  * @n: how many records the step has made.

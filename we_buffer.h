@@ -229,6 +229,7 @@ int    e_buffer_block_is_open(BUFFER *b);
 int    e_buffer_step_pieces(const BUFFER *b);
 void   e_buffer_redo_view_keep(BUFFER *b, int n);
 void   e_buffer_cursor_view_keep(BUFFER *b, int n, const POINT *before, const POINT *after);
+void   e_buffer_cursor_view_grow(BUFFER *b);
 void   e_buffer_selection_block_keep(BUFFER *b, int n);
 int    e_buffer_line_place(const BUFFER *b, const POINT *p, int *off);
 void   e_buffer_line_point(BUFFER *b, int row, int off, POINT *p);

@@ -2432,7 +2432,8 @@ def _ai_take_off(st, before_state, action):
     st.ai = None
     if pushed:
         st.undo[-1].after = Snapshot(st)
-        st.undo[-1].redo_cursor = (y, 0)    # the indent goes last, so a Redo ends there
+        # the indent goes last, so a Redo ends there; a command that names its own places keeps them
+        st.undo[-1].redo_cursor = (st.y, st.x) if st.undo[-1].keeps_block else (y, 0)
         st.undo[-1].trims = True
     else:
         st.undo.append(Step(snap, Snapshot(st), action, False, st.ins))
