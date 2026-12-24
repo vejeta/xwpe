@@ -9549,19 +9549,22 @@ static char *e_prj_line_skip(char *str, FILE *fp)
 static char *e_prj_line_whole(char *line, FILE *fp, int join)
 {
  char text[256], *more;
+ size_t have, add;
 
  while (e_prj_value_wants_more(line) && e_prj_fgets(text, sizeof text, fp))
  {
   if (join)
    e_prj_value_drop_continuation(line);
-  more = REALLOC(line, strlen(line) + strlen(text) + 1);
+  have = strlen(line);
+  add = strlen(text);
+  more = REALLOC(line, have + add + 1);
   if (more == NULL)
   {
    FREE(line);
    return(NULL);
   }
   line = more;
-  strcat(line, text);
+  memcpy(line + have, text, add + 1);
  }
  return(line);
 }
