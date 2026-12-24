@@ -56,7 +56,7 @@ static int start_by_the_rule(const unsigned char *t, int l, int at, int width)
  return from;
 }
 
-/* Every letter typed looks at no more characters than a few fields hold, at any length and at any place. */
+/* @scenario SC-dialog-field-long-U01: every letter typed looks at no more characters than a few fields hold, at any length and at any place. */
 static void test_the_cost_of_a_key_does_not_grow_with_the_text(void)
 {
  unsigned char *t = malloc(LONG_TEXT + 1);
