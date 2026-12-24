@@ -2955,6 +2955,10 @@ Changes
   your lines is on the stack (a runtime thread), nothing is marked and the
   status row says so; the Stack window shows where it stands.
 
+* Pause while a Python script runs a step, Finish or Go to cursor no longer
+  raises KeyboardInterrupt in your script: nothing is sent, the status row
+  says Python stops at its next line, and the command ends there.
+
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.
 

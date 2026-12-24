@@ -13746,6 +13746,22 @@ static void e_d_say_pausing(FENSTER *f)
 }
 
 /**
+ * e_d_run_signal_is_safe - May the editor send the interrupt signal to the
+ * session now?
+ *
+ * pdb takes SIGINT for itself only after a continue; while a step, Finish,
+ * Until or Go to cursor runs the user's code, the same signal reaches his
+ * program as a KeyboardInterrupt and can end it or run his handler.  Such a
+ * command stops at its next line anyway, so nothing is sent then.  Every
+ * other backend stops on its signal.
+ * Return: 1 when the signal may be sent.
+ */
+static int e_d_run_signal_is_safe(void)
+{
+ return(e_deb_type != DEB_PDB || e_d_run.cont != NULL);
+}
+
+/**
  * e_d_pause - Debug > Interrupt (pause), Ctrl-Break, Ctrl-G I: stop the
  * program that runs under the debugger where it is.
  * @f: the window the key was pressed in.
@@ -13766,6 +13782,11 @@ int e_d_pause(FENSTER *f)
  if (e_d_run.pause == E_D_PAUSE_ASKED)
  {
   e_d_say_pausing(f);
+  return(0);
+ }
+ if (!e_d_run_signal_is_safe())
+ {
+  e_d_say_pausing(f);              /* the command stops at its next line, which is the Pause */
   return(0);
  }
  if (e_d_run.interrupt_for == E_D_INT_SYNC)

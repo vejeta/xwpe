@@ -52,8 +52,6 @@ WAITS = [
     ("rust-sleep-gdb", "main.rs", RUST_SLEEP, 3, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
     ("rust-sleep-lldb-dap", "main.rs", RUST_SLEEP, 3, ("rustc", "lldb-dap"), {"XWPE_DAP_ADAPTER": "lldb"}),
 ]
-# Known and filed, not hidden: the row is red until the finding is closed, and strict, so the
-# day it passes the mark here is removed.
 PARAMS = [pytest.param(*w[1:], id=w[0]) for w in WAITS]
 
 
@@ -135,3 +133,76 @@ def test_a_stop_with_no_line_of_his_keeps_the_stepping_bar(tmp_path, adapter, to
         w.key("\r", delay=0.6)
         assert wait_until(w, lambda: STEPPING_KEYS in w.display()[-1], PAUSE_STOP_S,
                           what="the stepping bar of a stopped program"), _text(w)
+
+
+# Pause while pdb runs a step: nothing may reach the user's program as a KeyboardInterrupt.
+F7 = "\033[18~"
+F8 = "\033[19~"
+STEP_SCRIPT = (
+    "import time\n"                                    # 1
+    "def note(x):\n"                                   # 2
+    "    open('saw', 'a').write(x + '\\n')\n"          # 3
+    "def f():\n"                                       # 4
+    "    time.sleep(5)\n"                              # 5 the wait
+    "    note('after')\n"                              # 6
+    "%s"                                               # call of f, 7..
+    "note('end')\n"
+)
+CALLS = {
+    "bare": "f()\n",
+    "caught": "try:\n    f()\nexcept KeyboardInterrupt:\n    note('KI')\n",
+}
+STEP_WAIT_LINE = 5
+STEP_COMMANDS = {
+    "over": (F8,),
+    "into": (F7,),
+    "finish": (CTRL_G, "f"),
+    "to-cursor": (CTRL_G, "u"),      # after the cursor was put on the last line
+}
+LAST_LINE = 8
+
+
+def _walk_to_the_wait(w):
+    """Start under pdb and walk, by F8 and F7 into f, to the line of the wait."""
+    w.key(F8, delay=1.0)
+    assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the first stop")
+    for _ in range(12):
+        if w.mark_line() == STEP_WAIT_LINE:
+            return
+        was = w.mark_line()
+        w.key(F7, delay=0.3)
+        assert wait_until(w, lambda: w.mark_line() != was, PAUSE_STOP_S, what="a step")
+    assert w.mark_line() == STEP_WAIT_LINE, _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("command", sorted(STEP_COMMANDS))
+@pytest.mark.parametrize("call", sorted(CALLS))
+def test_pause_while_python_runs_a_step_sends_no_interrupt(tmp_path, call, command):
+    """Over, into, Finish or Go to cursor on a wait, then Pause: the script
+    lives on and never enters its own KeyboardInterrupt handler."""
+    text = STEP_SCRIPT % CALLS[call]
+    with WpeSession(str(tmp_path), text, filename="p.py", wait=1.5) as w:
+        _walk_to_the_wait(w)
+        if command == "to-cursor":
+            w.key("\033s", delay=0.5)           # Search > Go to Line
+            w.key("g", delay=0.6)
+            w.key(str(LAST_LINE))
+            w.key("\r", delay=0.6)
+        w.key(*STEP_COMMANDS[command], delay=1.0)
+        w.key(CTRL_G, "i", delay=0.8)
+        assert wait_until(w, lambda: PYTHON_ASKED in _text(w) or "Paused" in _text(w),
+                          PAUSE_STOP_S, what="the words of Pause"), _text(w)
+        # A step stops at its next line, as it would have; Go to cursor runs under a
+        # continue, which pdb stops for the Pause itself, so it says Paused.
+        assert wait_until(w, lambda: (w.mark_line() not in (None, STEP_WAIT_LINE)
+                                      or "Paused" in _text(w))
+                          and PYTHON_ASKED not in _text(w),
+                          PAUSE_STOP_S, what="the stop after the wait"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: (tmp_path / "saw").exists()
+                          and "end" in (tmp_path / "saw").read_text().split(),
+                          PAUSE_STOP_S, what="the script's own end"), _text(w)
+        saw = (tmp_path / "saw").read_text().split()
+        assert "KI" not in saw, saw
+        assert "after" in saw or command in ("finish", "to-cursor"), saw
