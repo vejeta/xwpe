@@ -4212,7 +4212,9 @@ static int e_help_mark_block_fits(SCHIRM *s)
  * @plan: the mark that opens it (HBG, HBB or HHD).
  *
  * Runs on the owner's copy of the block's row, so a wrap refused for want
- * of memory leaves no Ctrl-U behind for a mark that never went in.
+ * of memory leaves no Ctrl-U behind for a mark that never went in.  The end
+ * mark can wrap a full row and take the block's end to the next row, so the
+ * other mark goes in where the block begins, read after it.
  */
 static void e_help_mark_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 {
@@ -4220,7 +4222,7 @@ static void e_help_mark_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  unsigned char *start = plan;
 
  e_ins_nchar(b, s, &end, s->mark_end.x, s->mark_end.y, 1);
- e_ins_nchar(b, s, start, s->mark_begin.x, s->mark_end.y, 1);
+ e_ins_nchar(b, s, start, s->mark_begin.x, s->mark_begin.y, 1);
 }
 
 /**

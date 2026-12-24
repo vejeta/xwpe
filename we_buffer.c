@@ -7140,7 +7140,7 @@ static int buffer_change_row_parts_lines(const BUFFER *b, int y)
 }
 
 /* The last row a deletion of @n_out bytes from column @x of row @y can
-   change. It stays in row @y when that row ends its line and the deletion
+   change.  It stays in row @y when that row ends its line and the deletion
    keeps clear of its line break; it pulls words up through the soft rows
    below the last byte taken, and joins the next line when it takes the
    line break. */

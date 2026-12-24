@@ -29,6 +29,9 @@ Bugs fixed in 1.6.x:
   row, left an empty row on the screen when it was moved or copied.
 * Tab and Backspace in the indent of a last line with no line break said "Rows
   too wide" and did nothing.  They indent the line now.
+* Ctrl-O U, M and H on a block that is all of a full wrapped row put the first
+  help mark in front of the word that went to the next row.  It stands in front
+  of the block now.
 * Ctrl-U could lose a breakpoint after a Backspace that joined its line to a
   wrapped line above.
 * Ctrl-U of a cut, copied or moved block, and Ctrl-R, leave a marker you set

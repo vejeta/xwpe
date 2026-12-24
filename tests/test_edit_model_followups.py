@@ -1436,6 +1436,25 @@ def test_the_last_row_of_a_wrapped_line_moved_up_the_line_loses_no_text(tmp_path
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("command,mark", [("help_button", b"\x01"), ("help_highlight", b"\x0f"),
+                                          ("help_header", b"\x02")], ids=["U", "M", "H"])
+def test_the_help_marks_of_a_full_wrapped_row_stand_around_the_block(tmp_path, command, mark):
+    """Ctrl-O U, M or H with the block all of a full wrapped row: the end mark makes the row wrap.  The first mark
+    still stands in front of the block's first word, not of the word that went to the next row."""
+    words = "w000 w001 w002 w003 w004 w005 w006 w007 w008 w009"      # 20 columns: four words a row
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), words + "\n", filename="t.txt", xwperc="[General]\nMaxColumn : 20\n") as s:
+        w = _send_named(s, style, "file_start", "down", "home", "block_begin", "end", "block_end")
+        rows = w.lines
+        assert rows[1] == ("S", b"w004 w005 w006 w007 ") and (w.mb, w.me) == ((1, 0), (1, 20)), (rows, w.mb, w.me)
+        w = _send_named(s, style, command)
+        text = b"".join(d + (b"\n" if e == "H" else b"") for e, d in w.lines)
+        line = words.encode()
+        assert text == line[:20] + mark + line[20:40] + b"\x05" + line[40:] + b"\n", w.lines
+        assert _send_named(s, style, "undo").lines == rows
+
+
+# @scenario SC-edit-model-26
 def test_a_move_to_the_end_of_the_block_itself_changes_nothing(tmp_path):
     """Max. Columns 20: a block from the end of a wrapped row to the end of the next, the cursor at the block's end:
     there is nowhere to move it, so the text stays."""
