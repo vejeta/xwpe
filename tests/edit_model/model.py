@@ -3015,9 +3015,11 @@ def _undo(st):
                            (step.before.mb, step.before.me), _acted_at(step))
     _view_from_line_record(st, step.pieces, step)
     if (step.marks_at_redo is not None and _is_plain_line_record(step)
-            and step.action.name != "block_move"):
+            and step.action.name not in ROWS_RECORD_STEPS):
         # the record a Redo pushed keeps the block the window had when Ctrl-R
-        # was pressed (buffer_splice_commit), and this Undo gives it back
+        # was pressed (buffer_splice_commit), and this Undo gives it back; a
+        # command made as rows records keeps the block that stood before the
+        # command itself, through any number of Undos and Redos
         st.fired.append("redo_line_record_block")
         st.mb, st.me = step.marks_at_redo
 

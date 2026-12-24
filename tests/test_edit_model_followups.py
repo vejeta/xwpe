@@ -831,6 +831,56 @@ def test_ctrl_r_of_a_line_command_gives_back_the_block_it_left(tmp_path, row_nam
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("row_name,seed,steps", [
+    ("r082", 2, [["literal_toggle", None], ["delete", None], ["move_line_down", None], ["undo", None],
+                 ["undo", None], ["redo", None], ["redo", None], ["undo", None]]),
+    ("r024", 2, [["literal_toggle", None], ["end", None], ["enter", None], ["undo", None], ["redo", None],
+                 ["type", {"bytes": "20"}], ["block_delete", None], ["undo", None], ["undo", None], ["redo", None],
+                 ["redo", None], ["undo", None]]),
+])
+def test_the_model_gives_ctrl_u_after_ctrl_r_the_block_from_before_the_command(tmp_path, row_name, seed, steps):
+    """Editor chapter, Blocks: Ctrl-U gives the block you had before the action, also when the action was undone and
+    done again, whatever Ctrl-R of an older action marked in between.  The shrunk lists of walks on rows r082 (Alt-Down)
+    and r024 (Block > Delete): the model gave the block that stood when Ctrl-R was pressed."""
+    from edit_model import covering, shrink
+    row = next(r for r in covering.load() if r.name == row_name)
+    walked = shrink.fresh_session(row, seed, shrink.steps_from_json(steps), str(tmp_path))
+    assert walked.steps_run >= len(steps), "the list did not run to its end: %d" % walked.steps_run
+    bad = [(d["field"], d["model"], d["editor"]) for d in walked.disagreements if d["field"] == "marks"]
+    assert bad == [], bad
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("command", ["move_line_down", "duplicate_line", "block_delete", "block_copy", "block_move"])
+def test_ctrl_u_after_ctrl_r_marks_the_block_from_before_the_command(tmp_path, command):
+    """The editor's half of the row above, its block read from the window: a letter is typed, "two" is marked, the
+    command runs; then Ctrl-U twice, Ctrl-R twice (the first marks the letter) and Ctrl-U: "two" is marked again."""
+    rc = keymap.xwperc_for(keymap.STYLE_MODERN)
+
+    def press(s, name):
+        return s.send(keymap.keys_for(keymap.STYLE_MODERN, name)).win
+
+    with EditSession(str(tmp_path), "one\ntwo\nsix\nten\n", filename="t.txt", xwperc=rc) as s:
+        s.send(["x"])
+        for name in ("down", "home", "block_begin", "end"):
+            press(s, name)
+        marked = press(s, "block_end")
+        block = (marked.mb, marked.me)
+        assert block == ((1, 0), (1, 3)), block
+        if command in ("block_copy", "block_move"):
+            press(s, "down")
+        assert press(s, command).lines != marked.lines, "the command changed nothing"
+        press(s, "undo")
+        press(s, "undo")
+        letter = press(s, "redo")
+        assert (letter.mb, letter.me) != block, "Ctrl-R of the letter should mark the letter"
+        press(s, "redo")
+        back = press(s, "undo")
+        assert back.lines == marked.lines, back.lines
+        assert (back.mb, back.me) == block, (back.mb, back.me)
+
+
+# @scenario SC-edit-model-26
 def test_a_delete_in_a_wrapped_line_takes_up_the_words_that_fit_as_the_reader_cuts_them(tmp_path):
     """Compatibility chapter, wrapping: the one wrap rule cuts a line after the last blank or dash that fits in Max.
     Columns, so after a delete the rows of this line are the rows the file reader makes of the same text: a word that
