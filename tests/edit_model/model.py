@@ -796,6 +796,7 @@ def resync(st, w, vertical=False, clip=None, rebase_steps=False):
     st.mb, st.me, st.ks = w.mb, w.me, w.ks
     st.ins, st.flg, st.save = w.ins, w.flg, w.save
     st.view = w.view
+    st.eol = w.eol
     st.brp = set(st.rows[r].ident for r in w.brp if 0 <= r < len(st.rows))
     _align_steps(st, w.ud, w.rd)
     st.save_known = True
@@ -836,6 +837,8 @@ def take_the_wrap(was, st, name, known):
         return
     step, side = touched
     setattr(step, side, Snapshot(st))
+    if side == "after" and name == "enter" and step.undo_marks is None:
+        _step_keeps_its_places(st, was, step)
     if side == "after":
         step.pt_after = [None if p is None else st.pt[n] for n, p in enumerate(step.pt_after)]
         if step.redo_cursor is not None:
@@ -1569,6 +1572,8 @@ def apply(state, action):
             _markers_in_the_block_close_up(st, state)
     else:
         removed = {}
+    if name in ROWS_FILLED:
+        _fill_the_rows(st, state, name)
     _after_key(st, name, pre)
     if name in ("block_indent", "block_unindent", "unindent") and st.undo and (not state.undo or st.undo[-1] is not state.undo[-1]):
         st.undo[-1].after.mb, st.undo[-1].after.me = st.mb, st.me      # the block goes back on its rows last
@@ -1748,6 +1753,79 @@ def _markers_in_the_block_close_up(st, before):
     for n, (py, px) in enumerate(before.pt):
         if 0 <= py < len(starts) and a <= starts[py] + min(px, len(before.rows[py].data)) < b:
             st.pt[n] = _offset_point(st.rows, new_starts, a)
+
+
+# The keys that leave the lines they touch on the rows the file reader makes of them (e_wrap_settle).
+ROWS_FILLED = ("enter", "block_copy", "block_move", "edit_paste")
+
+
+def line_layouts(rows):
+    """[(first row, last row, the (bytes, end) of the rows)] of the lines the rows are wrapped over."""
+    out, first = [], 0
+    for y, r in enumerate(rows):
+        if r.end == HARD or y == len(rows) - 1:
+            out.append((first, y, tuple((x.data, x.end) for x in rows[first:y + 1])))
+            first = y + 1
+    return out
+
+
+def reader_layout(layout, width):
+    """The rows the file reader makes of the line with this layout: from its bytes alone."""
+    return tuple(blocks.wrap_reader(b"".join(data for data, _end in layout), width, layout[-1][1] == HARD))
+
+
+def _fill_the_rows(st, before, name):
+    """A line the key changed stands on the rows the file reader makes of it.  What stands on the text stays on its
+    byte: at a wrap that is the start of the row below, but the end of the block, and the cursor on it, stay behind the
+    last letter of the row above."""
+    old = set(layout for _first, _last, layout in line_layouts(before.rows))
+    rows, places, changed = [], {}, False
+    points = {"cursor": (st.y, st.x), "mb": st.mb, "me": st.me}
+    points.update((n, p) for n, p in enumerate(st.pt))
+    for first, last, layout in line_layouts(st.rows):
+        want = layout if layout in old else reader_layout(layout, st.width)
+        made = [Row(data, end, st.rows[first + k].ident if first + k <= last else 0) for k, (data, end) in enumerate(want)]
+        for k, row in enumerate(made):
+            if first + k > last:
+                row.ident = st.next_ident
+                st.next_ident += 1
+        _text, starts = _text_offsets(made)
+        for key, (y, x) in points.items():
+            if not first <= y <= last:
+                continue
+            if want == layout:
+                places[key] = (len(rows) + y - first, x)
+                continue
+            off = sum(len(r.data) for r in st.rows[first:y]) + min(x, len(st.rows[y].data))
+            is_end = x > 0 and st.me == (y, x) and key in ("me", "cursor")
+            row = len(made) - 1
+            while row > 0 and (starts[row] > off or (is_end and starts[row] == off)):
+                row -= 1
+            places[key] = (len(rows) + row, off - starts[row])
+        changed = changed or want != layout
+        rows.extend(made)
+    if not changed:
+        return
+    st.fired.append("block_rewrap")
+    st.rows = rows
+    st.y, st.x = places.get("cursor", (st.y, st.x))
+    st.mb, st.me = places.get("mb", st.mb), places.get("me", st.me)
+    st.pt = [places.get(n, p) for n, p in enumerate(st.pt)]
+    if st.undo and (not before.undo or st.undo[-1] is not before.undo[-1]):
+        step = st.undo[-1]
+        step.after = Snapshot(st)
+        if name == "enter" and step.undo_marks is None:
+            _step_keeps_its_places(st, before, step)
+        elif step.redo_cursor is not None:
+            step.redo_cursor = (st.y, st.x)
+
+
+def _step_keeps_its_places(st, before, step):
+    """Return changed rows the cursor is not on, or was pressed at the start of a wrapped row: Undo and Redo give the
+    cursor and the block back as they stood on each side of the key."""
+    step.undo_cursor, step.redo_cursor = (before.y, before.x), (st.y, st.x)
+    step.undo_marks = (before.mb, before.me)
+    step.keeps_block = True
 
 
 def _lines_of(rows):
@@ -2250,7 +2328,7 @@ def _edit(st, action):
         # a Tab over several lines indents them, as Ctrl-K I does
         blocks.apply_action(st, Action("block_indent"))
         return
-    before = Snapshot(st)
+    before, st_before = Snapshot(st), st.copy()
     rows = Rows(st)
     line_record = False
     recorded = False            # a step even when the text comes out the same
@@ -2261,6 +2339,9 @@ def _edit(st, action):
     elif name == "type":
         _type(st, rows, action.arg)
     elif name == "enter":
+        at_wrap = st.x == 0 and rows.goes_on(st.y)
+        if at_wrap:             # the end of the row above is the same place: it gets the break, no empty row comes
+            st.y, st.x = st.y - 1, rows.str_len(st.y - 1)
         _enter(st, rows)
     elif name == "tab":
         recorded = _tab(st, rows)
@@ -2284,6 +2365,8 @@ def _edit(st, action):
             st.undo[-1].undo_marks = sel
             st.undo[-1].rewrap = any(r.end == SOFT for r in before.rows[sel[0][0]:sel[1][0] + 1])
             st.undo[-1].undo_cursor = _selection_undo_cursor(before, sel)
+        elif name == "enter" and at_wrap:
+            _step_keeps_its_places(st, st_before, st.undo[-1])
         elif name == "tab" and getattr(st, "tab_erased_to", None) is not None:
             # the blanks Tab erased are its first piece, so the last one an
             # Undo puts back: the cursor stands behind them, text changed or not

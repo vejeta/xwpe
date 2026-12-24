@@ -58,6 +58,9 @@ def test_a_walk_on_a_row_of_the_array_lists_its_disagreements_by_class(
         if text:
             print(text)
     _leave("%s-s%d" % (row.name, seed), w, cov)
+    unsettled = [x for x in w.not_as_the_reader if x[1] not in lockstep.ROWS_NOT_SETTLED_YET]
+    assert not unsettled, "the key left a line on other rows than the file has when it is opened again: %r" % unsettled[:2]
+    assert w.reader_rule_wrong == [], "opened again, the text stands on other rows than the reader's rule says"
     assert not w.new_losses(), w.new_losses()
     assert w.start_mismatch == [], ("the row did not get its labels", w.start_mismatch)
     for x in w.disagreements:
@@ -187,7 +190,7 @@ def _editor_window(rows, ud, rd):
     return types.SimpleNamespace(
         lines=list(rows), y=0, x=0, mb=(0, 0), me=(0, 0), ks=(0, 0), ins=model.INS_INSERT,
         flg=0, save=0, view=(0, 0, 0, 0, 29, 79), pt=[(-1, -1)] * model.MARKER_COUNT, brp=[],
-        ud=ud, rd=rd, cursor=(0, 0))
+        ud=ud, rd=rd, cursor=(0, 0), eol=model.EOL_LF)
 
 
 # @scenario SC-edit-model-39

@@ -684,12 +684,16 @@ def _block_move(st, action):
     if _move_refused(st):
         st.fired.append("block_move_into_itself")
         return
+    a, b = _block_span(st)
+    p = _point_offset(st, st.y, st.x)
+    if p in (a, b):             # it is there already, whichever of the two names a wrap has the cursor stands on
+        st.fired.append("block_move_into_itself")
+        st.y, st.x = st.me
+        return
     st.fired.append("block_move_text")
     st.resync_fields.add(model.F_BREAKPOINTS)
     st.fired.append("block_move_breakpoints")
     before = Snapshot(st)
-    a, b = _block_span(st)
-    p = _point_offset(st, st.y, st.x)
     one_row = st.mb[0] == st.me[0]
     exclude = set(range(st.mb[0], st.me[0] + 1))
     # put a copy in where the cursor is (the rows between the block's ends

@@ -318,7 +318,60 @@ def screenless_disagreements(pred, ctx, says):
     return out
 
 
-def model_free_checks(before, w, seed_stray=frozenset(), clip=None, written=()):
+# The keys that may still leave a wrapped line on other rows than the file reader makes of it, by the measure of
+# 2026-12-24 at random places: seldom (0 to 2 presses of 100), up to 8 of 40 at the first word of a row.  Their part of
+# the settle is not written (WORD-SPLIT-OVER-A-SOFT-BREAK).  Every other key that does fails the walk.
+ROWS_NOT_SETTLED_YET = ("type", "tab", "backspace", "delete", "delete_word", "kill_to_eol", "replace_all", "block_delete",
+                        "edit_cut", "unindent", "block_indent", "block_unindent", "comment_toggle", "comment_add",
+                        "comment_remove", "help_header", "help_button", "help_highlight", "help_end")
+FIELD_READER_ROWS = "reader_rows"
+
+
+def same_place_on_other_rows(found, pred, w):
+    """Is the difference @found, of the cursor, the block or the markers, one of the rows only: every place on the same
+    byte of the text, which the two have wrapped elsewhere?"""
+    field, mine, theirs = found
+    if field == model.F_BREAKPOINTS:        # one is on the first row of its line
+        starts = [[first for first, _last, _rows in model.line_layouts(rows)]
+                  for rows in (pred.rows, [model.Row(data, end, 0) for end, data in w.lines])]
+        return ([starts[0].index(y) for y in mine if y in starts[0]] ==
+                [starts[1].index(y) for y in theirs if y in starts[1]] and len(mine) == len(theirs))
+    if field in (model.F_CURSOR, model.F_ANCHOR):
+        mine, theirs = [mine], [theirs]
+    elif field not in (model.F_MARKS, model.F_MARKERS):
+        return False
+    rows = pred.lines()
+    return all(tuple(a) == tuple(b) or (a[0] >= 0 and b[0] >= 0
+                                        and logical_offset(rows, *a) == logical_offset(list(w.lines), *b))
+               for a, b in zip(mine, theirs))
+
+
+def rows_the_reader_does_not_make(before, w, seen):
+    """The wrapped lines of the editor's window @w that the file reader would put on other rows, from their bytes alone
+    and not from the model's prediction: [(the reader's rows, the editor's)].  A line that stood so before the key, or
+    earlier in the walk (@seen, an Undo brings it back), is not the key's."""
+    now = [model.Row(data, end, 0) for end, data in w.lines]
+    old, left_before, out = set(), set(), []
+    for _first, _last, layout in model.line_layouts(before.rows):
+        old.add(layout)
+        want = model.reader_layout(layout, w.mx)
+        if want != layout:      # its rows from the first that is not the reader's on: an earlier key left them so
+            same = next((k for k, (a, b) in enumerate(zip(want, layout)) if a != b), 0)
+            left_before.update(layout[same:])
+    for _first, _last, layout in model.line_layouts(now):
+        if len(layout) < 2 or layout in old or layout in seen:
+            continue
+        want = model.reader_layout(layout, w.mx)
+        if want != layout:
+            seen.add(layout)
+            first_other = next((b for a, b in zip(want, layout) if a != b), layout[-1])
+            if first_other in left_before:
+                continue        # the key changed the line further down; that row stood so already
+            out.append(([list(r) for r in want], [list(r) for r in layout]))
+    return out
+
+
+def model_free_checks(before, w,seed_stray=frozenset(), clip=None, written=()):
     """What the editor's own dumps alone can say about one step, with no
     model: the cursor and the marks inside the text, and the soft rule that
     text which was valid UTF-8 stays valid, in the text, in the clipboard
@@ -399,6 +452,11 @@ class Walk:
         # (step, action, trace line): a position the editor found off a glyph
         # and put right; counted by action, and 0 once every writer is the owner
         self.position_traces = []
+        # (step, action, the reader's rows, the editor's): a line a key left wrapped otherwise than the file reader does
+        self.not_as_the_reader = []
+        self.other_rows = set()
+        self.reader_rule_wrong = []     # the lines of the walk's last text a real opening puts on other rows
+        self.filled_more = 0        # steps where the editor filled a row an earlier key had left short
         self.lost = []
         self.history = []
         self.steps_run = 0
@@ -439,10 +497,28 @@ class Walk:
                     if not self.step(s, self.state, i):
                         break
                     i += 1
+            if self.row is not None and self.session_factory is None:
+                self.open_the_text_again(rc)
         finally:
             if wd is not None:
                 shutil.rmtree(wd, ignore_errors=True)
         return self
+
+    def open_the_text_again(self, rc):
+        """The steps are held against the reader's rule as the model has it (model.reader_layout); here the rule is held
+        against the reader: the text the walk ended with, written to a file and opened by the editor."""
+        text = b"".join(r.data + (b"\n" if r.end == model.HARD else b"") for r in self.state.rows)
+        if b"\r" in text or not text:
+            return              # the reader would take the bytes for line breaks of another style
+        wd = tempfile.mkdtemp(dir=self.base)
+        try:
+            with EditSession(wd, text, filename=self.filename, xwperc=rc, binary=self.binary) as s:
+                w = s.last.win
+                now = [model.Row(data, end, 0) for end, data in w.lines]
+                self.reader_rule_wrong = [layout for _a, _b, layout in model.line_layouts(now)
+                                          if model.reader_layout(layout, w.mx) != layout]
+        finally:
+            shutil.rmtree(wd, ignore_errors=True)
 
     def open_session(self, wd, rc, mode):
         """The session this walk runs on: the factory's, or a terminal's."""
@@ -507,6 +583,17 @@ class Walk:
         found += model_free_checks(st, d.win, self.seed_stray,
                                    model.clipboard_rows(d.windows.get(0)),
                                    self.written_files(s, action, d))
+        other = rows_the_reader_does_not_make(st, d.win, self.other_rows)
+        self.not_as_the_reader.extend((i, action.name, want, rows) for want, rows in other)
+        if not other and model.only_the_wrap_differs(st, pred, d.win, action.name):
+            # no line the key made stands otherwise than the reader has it: the editor filled a row that an earlier
+            # key had left short, and the model leaves such a line alone.  What stands on the text is still compared
+            wrap_only = [x for x in found if x[0] == model.F_TEXT]
+            found = [x for x in found if x[0] != model.F_TEXT
+                     and not (wrap_only and same_place_on_other_rows(x, pred, d.win))]
+            if wrap_only:
+                self.filled_more += 1
+                pred.resync_fields.update((model.F_TEXT, model.F_CURSOR, model.F_MARKS, model.F_MARKERS))
         if screen:
             found += status_disagreements(pred, status, self.prev_status)
             self.prev_status = pred.status
@@ -605,6 +692,7 @@ class Walk:
                 "style": self.style, "seed": self.seed, "steps": self.steps_run,
                 "lost": [list(x) for x in self.lost],
                 "position_traces": [list(x) for x in self.position_traces],
+                "not_as_the_reader": [_jsonable(list(x)) for x in self.not_as_the_reader],
                 "disagreements": [dict((k, _jsonable(v)) for k, v in x.items())
                                   for x in self.disagreements]}
 
