@@ -1,6 +1,10 @@
 {
  "capability": "key-work",
  "scenarios": [
+  {"id": "SC-modifier-under-box-01", "requirement": "Shift, Ctrl or AltGr let go before a box reads: the chord reaches his text after the box, once, and the next letter is a plain one", "layer": "x11", "test": "tests/x11/test_modifier_under_box.py::test_a_modifier_let_go_before_the_box_reads_is_let_go", "status": "new"},
+  {"id": "SC-modifier-under-box-01", "requirement": "Shift, Ctrl or AltGr let go before a box reads: the chord reaches his text after the box, once, and the next letter is a plain one", "layer": "wayland", "test": "tests/wayland/test_modifier_under_box.py::test_a_modifier_let_go_before_the_box_reads_is_let_go", "status": "new", "needs": ["weston"]},
+  {"id": "SC-modifier-under-box-02", "requirement": "Shift, Ctrl or AltGr let go while a box stands: the same", "layer": "x11", "test": "tests/x11/test_modifier_under_box.py::test_a_modifier_let_go_while_the_box_stands_is_let_go", "status": "new"},
+  {"id": "SC-modifier-under-box-02", "requirement": "Shift, Ctrl or AltGr let go while a box stands: the same", "layer": "wayland", "test": "tests/wayland/test_modifier_under_box.py::test_a_modifier_let_go_while_the_box_stands_is_let_go", "status": "new", "needs": ["weston"]},
   {"id": "SC-key-work-u11", "requirement": "Work that reads keys runs from the user's key and at the key loop's turn, and is kept out inside a callback, a paint replay and the loop's own work", "layer": "c-unit", "test": "test_paint", "status": "new"},
   {"id": "SC-key-work-u12", "requirement": "A box opened by a callback is kept out whether or not a box is up; the box's own key path still runs", "layer": "c-unit", "test": "test_paint", "status": "new"},
   {"id": "SC-key-work-u13", "requirement": "A notice kept in a callback is shown at the key loop's turn, in the order kept, one per round", "layer": "c-unit", "test": "test_paint", "status": "new"},

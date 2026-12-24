@@ -2931,6 +2931,7 @@ EXTRA_DIST = \
   tests/x11/test_input_method.py \
   tests/x11/test_dead_keys.py \
   tests/x11/test_alt_side.py \
+  tests/x11/test_modifier_under_box.py \
   tests/test_xcells.c \
   tests/test_hold.c \
   tests/test_grid.c \
@@ -3963,6 +3964,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_hold_repeat.py \
   tests/wayland/test_key_repeat.py \
   tests/wayland/test_dead_keys.py \
+  tests/wayland/test_modifier_under_box.py \
   tests/wayland/test_input_method.py \
   tests/wayland/test_line_commands.py \
   tests/wayland/test_line_endings.py \

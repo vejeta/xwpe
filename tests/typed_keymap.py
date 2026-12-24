@@ -72,6 +72,15 @@ TYPED_CHARACTERS = (
 # pound sign, the one character no row types, gave its key to the Compose key.
 DEAD_KEYS = ("dead_acute", "dead_grave", "Multi_key")
 
+# Letter keys with a third level, as on the layouts whose programming
+# characters sit behind AltGr: (key, plain, shifted, with AltGr).  The plain
+# and the shifted levels are the US ones.  Each character's own US key has a
+# lower keycode than the letter here, so xdotool still types it from there.
+ALTGR_KEYS = (("AD01", "q", "Q", "at"),
+              ("AC03", "d", "D", "numbersign"),
+              ("AC07", "j", "J", "braceleft"))
+ALTGR_KEY = "ISO_Level3_Shift"
+
 # The first spare key (an evdev name, <I208>) and the last one an X server
 # can address.
 FIRST_SPARE_KEY = 208
@@ -211,6 +220,9 @@ def symbols_text():
     for offset, name in enumerate(DEAD_KEYS):
         lines.append('    key <I%d> { type="ONE_LEVEL", [ %s ] };'
                      % (first_dead + offset, name))
+    for key in ALTGR_KEYS:
+        lines.append('    key <%s> { type="FOUR_LEVEL_SEMIALPHABETIC", '
+                     '[ %s, %s, %s, NoSymbol ] };' % key)
     lines.append('};')
     return "\n".join(lines) + "\n"
 
