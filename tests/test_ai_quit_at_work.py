@@ -1,0 +1,154 @@
+"""He quits while the assistant is at work: the editor asks before it cuts the task off.
+
+The built-in assistant's request, a command it runs, Build & fix and a hosted engine in its turn all end with
+the editor.  Each is asked about, with git and without, whether a file of the run already waits for his review
+or not, and Enter is Cancel: the task goes on.  What the run changed so far is there at the next start.
+"""
+import os
+
+import pytest
+
+import gui_owner
+from build_config import requires
+from test_ai_review_kept import ALT_X, AT_THE_START, OLD, OWED_S, Ws
+from test_ai_host_review_turn import shown
+from wpe_driver import ALT, wait_screen, wait_trace, wait_until
+
+pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
+
+AT_WORK = "The assistant is at work: quitting ends it."
+QUIT = "q"
+END_S = 40
+ASKED = "endwork ask kinds="
+# The command says that it runs and waits at a pipe until the row writes to it.
+HOLDS = ": > began; read x < go"
+WRITES = "TOOL write_file old.txt\nthe run's text\n@@END@@TURN@@"
+REQUEST_OUT = "mock request bytes="          # the assistant's trace: the request is with the provider
+HOSTED = requires("enable-ai-agent-host")
+
+
+def _reply_never_comes():
+    return gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 200000)
+
+
+def _at_work(tmp_path, kind, git):
+    """The workspace of one kind of work, and what starts it and waits until it runs."""
+    if kind == "hosted":
+        ws = Ws(tmp_path, "busy", git=git)
+
+        def begin(s):
+            ws.ask()
+            assert wait_screen(s, "WROTE1", 60), shown(s)
+        return ws, begin
+    if kind == "request":
+        ws = Ws(tmp_path, git=git, builtin="DONE ok", **_reply_never_comes())
+
+        def begin(s):
+            ws.ask()
+            assert wait_until(s, lambda: REQUEST_OUT in ws.trace(), 60, what="the request"), shown(s)
+        return ws, begin
+    if kind == "build":
+        ws = Ws(tmp_path, git=git, builtin="DONE ok", **_reply_never_comes())
+        (ws.dir / "Makefile").write_text("all:\n\tfalse\n")
+
+        def begin(s):
+            s.key(ALT.AI, delay=0.5)
+            s.key("b", delay=0.6)
+            assert wait_until(s, lambda: REQUEST_OUT in ws.trace(), 60, what="Build & fix"), shown(s)
+        return ws, begin
+    writes = WRITES if kind == "command after a write" else ""
+    ws = Ws(tmp_path, git=git, builtin=writes + "TOOL run_command " + HOLDS + "@@TURN@@DONE ok")
+    os.mkfifo(ws.dir / "go")
+
+    def begin(s):
+        ws.ask()
+        assert wait_until(s, (ws.dir / "began").exists, 60, what="the command to run"), shown(s)
+    return ws, begin
+
+
+def _asked(ws):
+    return gui_owner.trace_text(ws.ui).count(ASKED)
+
+
+def _quit_question(ws, s):
+    """He presses Alt-X: the question reads keys."""
+    before = _asked(ws)
+    s.key(ALT_X, delay=0.0)
+    assert wait_until(s, lambda: _asked(ws) > before, OWED_S, what="the quit's question"), \
+        "the editor ended without a question, or asks none"
+    return ws.quit_question()
+
+
+KINDS = ["request", "command", "command after a write", "build", pytest.param("hosted", marks=HOSTED)]
+
+
+# @scenario SC-ai-quit-at-work-01
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_quit_asks_before_it_cuts_a_task_off(tmp_path, kind, git):
+    ws, begin = _at_work(tmp_path, kind, git)
+    with ws.start() as s:
+        begin(s)
+        assert AT_WORK in _quit_question(ws, s), shown(s)
+        s.key("\r", delay=0.5)                  # the answer of a hand that did not read: Cancel
+        assert wait_until(s, lambda: AT_WORK not in shown(s), 20, what="the box to close"), shown(s)
+        assert s.proc.poll() is None
+        assert "cancelled" not in ws.trace() and "host target gone" not in ws.trace(), "Enter ended the task"
+        assert AT_WORK in _quit_question(ws, s), "the task did not go on:\n" + shown(s)
+        s.key(QUIT, delay=0.0)
+        assert s.ended_within(END_S) == 0
+    if kind in ("command after a write", "hosted"):
+        assert (ws.dir / "old.txt").read_text() != OLD, "the row needs a change to review"
+        with ws.start() as s:
+            assert wait_screen(s, AT_THE_START, 20), shown(s)
+            ws.open_it()
+            assert "old.txt" in shown(s), shown(s)
+
+
+# @scenario SC-ai-quit-at-work-02
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_a_task_that_ends_under_the_question_is_not_lost_in_it(tmp_path, git):
+    """The command ends while the box is up, and the assistant's last reply waits for the box to close.  The
+    files can be counted now, so he is asked again with their number, and the next start has the review.  The
+    command's own result says nothing of the quit's look at the files."""
+    ws, begin = _at_work(tmp_path, "command after a write", git)
+    with ws.start() as s:
+        begin(s)
+        assert AT_WORK in _quit_question(ws, s), shown(s)
+        (ws.dir / "go").write_text("go on\n")
+        assert wait_until(s, lambda: "agent reply held" in ws.trace(), 60, what="the last reply"), ws.trace()[-800:]
+        assert "not started" not in ws.trace(), "the quit wrote into the command's result"
+        s.key(QUIT, delay=0.0)
+        assert wait_until(s, lambda: "files wait for your review" in shown(s), OWED_S, what="the new question"), shown(s)
+        ws.quit_question()
+        s.key(QUIT, delay=0.0)
+        assert s.ended_within(END_S) == 0
+    with ws.start() as s:
+        assert wait_screen(s, AT_THE_START, 20), shown(s)
+
+
+# @scenario SC-ai-quit-at-work-03
+def test_a_second_alt_x_does_not_answer_the_question(tmp_path):
+    ws, begin = _at_work(tmp_path, "command", True)
+    with ws.start() as s:
+        begin(s)
+        s.key(ALT_X, delay=0.0)
+        s.key(ALT_X, delay=0.0)
+        assert AT_WORK in ws.quit_question(), shown(s)
+        s.key(ALT_X, delay=1.5)
+        assert s.proc.poll() is None and AT_WORK in shown(s), "a second Alt-X ended the task"
+        s.key(QUIT, delay=0.0)
+        assert s.ended_within(END_S) == 0
+
+
+# @scenario SC-ai-quit-at-work-04
+@requires("enable-ai-agent-host")
+def test_a_hosted_session_between_two_turns_is_not_at_work(tmp_path):
+    """The engine waits for his next words: nothing is cut off, so the quit says only what waits for him."""
+    ws = Ws(tmp_path, "ends-turns")
+    with ws.start() as s:
+        ws.ask()
+        assert wait_trace(s, ws.ai, "host result", 60), ws.trace()[-1500:]
+        assert AT_WORK not in _quit_question(ws, s), shown(s)
+        s.key(QUIT, delay=0.0)
+        assert s.ended_within(END_S) == 0

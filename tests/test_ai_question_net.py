@@ -30,7 +30,6 @@ REPLY_DELAY_MS = 2000      # the owner stretches it
 UNARMED = "question opens unarmed"
 ARM_ROW = "Alt-A O to answer"
 WAITS = "a question waits for you"
-QUIT_ASKS = "NOT saved"                  # the quit question: "File t.c NOT saved! Do you want to save File ?"
 APPROVE = "APPROVE?"
 
 HOST_ENGINE = textwrap.dedent('''\
@@ -151,8 +150,8 @@ def test_the_waiting_line_is_back_on_the_status_row_when_a_quit_is_taken_back(tm
         _start(s)
         _type_on(s, "bcdefghijkl")
         assert wait_screen(s, WAITS), _screen(s)
-        s.key("\033x", delay=0.6)                      # Alt-X: the file has his letters in it
-        assert wait_screen(s, QUIT_ASKS), _screen(s)
+        s.key("\033x", delay=0.6)                      # Alt-X: the file has his letters in it, and the task waits
+        assert wait_screen(s, "Quit xwpe?") and "unsaved changes" in _screen(s), _screen(s)
         s.key("\033", delay=0.4)                       # Esc: the quit is taken back
         assert wait_until(s, lambda: "Alt-A O" in s.display(drain=0)[-1], what="the row to say the key again"), \
             _screen(s)

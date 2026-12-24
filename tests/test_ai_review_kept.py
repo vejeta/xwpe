@@ -348,7 +348,7 @@ def test_he_can_leave_without_waiting_for_the_look(tmp_path, stop):
         s.key(ALT_X, delay=0.0)
         ws.quit_question()
         held.hold_family(gui_owner.LEAVING_BOX)
-        s.key("\r", delay=0.5)
+        s.key("q", delay=0.5)                  # Quit: a turn runs, so Enter would be Cancel
         assert wait_screen(s, "Esc leaves without it", 30), shown(s)
         assert "keeping your review (" in shown(s), shown(s)
         s.key(stop, delay=0.2)
