@@ -13,6 +13,7 @@ import os
 import re
 
 import gui_owner
+import pytest
 from wpe_driver import WpeSession, release_fifo_hold, wait_trace
 
 CTRL_O = "\x0f"
@@ -105,8 +106,17 @@ def test_a_whole_beautify_leaves_the_breakpoint_the_cursor_and_the_block_and_und
         assert s.saved_text() == BEAUTIFIED, "and one Ctrl-R makes it again"
 
 
-def test_esc_stops_beautify_and_the_text_is_as_it_was(tmp_path):
-    fifo, trace, session = _session(tmp_path)
+# A line that wraps: the text is laid out on a copy with each line on one row.
+WRAPPED = SEED + "int g(int a) { if (a) { a = 1; } " + "a = a + 1; " * 30 + "return a; }\n"
+
+
+# The same with 80,000 lines above it, which take the copy a while to be filled and laid out.
+LONG_WRAPPED = SEED * 250 + WRAPPED
+
+
+@pytest.mark.parametrize("seed", [SEED, WRAPPED, LONG_WRAPPED], ids=["no-wrap", "a-line-wraps", "a-long-text"])
+def test_esc_stops_beautify_and_the_text_is_as_it_was(tmp_path, seed):
+    fifo, trace, session = _session(tmp_path, seed)
     with session as s:
         s.key(CTRL_O, "b", delay=0.8)
         s.key(ENTER, delay=0.3)
@@ -118,7 +128,7 @@ def test_esc_stops_beautify_and_the_text_is_as_it_was(tmp_path):
         release_fifo_hold(fifo)
         assert wait_trace(s, trace, END_STOPPED), gui_owner.trace_text(trace)
         assert SAID in "\n".join(s.display()), "\n".join(s.display())
-        assert s.saved_text(lands=False) == SEED, "the text is as it was"
+        assert s.saved_text(lands=False) == seed, "the text is as it was"
 
 
 def test_the_block_is_as_marked_after_undo_and_redo_of_a_beautify(tmp_path):
