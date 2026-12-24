@@ -1237,7 +1237,8 @@ def test_a_git_that_does_not_answer_the_question_about_hooks_is_not_called_a_hoo
         s.key("c", delay=0.8)
         s.key(ENTER_KEY, delay=1.0)
         assert wait_trace(s, trace, "changeset not committed", 60), _trace_text(trace)
-        pane = pane_text_with_history(s, ["did not say", "commit hook", "private copy"])
+        pane = pane_text_with_history(s, ["git did not say whether your repository has a commit hook",
+                                          "cannot run it in a private copy"])
     text = "\n".join(pane)
     assert "git did not say whether your repository has a commit hook" in text, text
     assert "cannot run it in a private copy" not in text, text      # what it says of a hook that is there
