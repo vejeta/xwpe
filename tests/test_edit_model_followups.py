@@ -927,6 +927,34 @@ def _send_named(s, style, *names):
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("key,rows,cursor", [
+    ("k", [("H", b"ab"), ("S", b"k")], (1, 1)),
+    ("\t", [("H", b"ab"), ("S", b"\t")], (1, 1)),
+    ("\r", [("H", b"ab"), ("H", b"")], (1, 0)),
+    ("\033[3~", [("H", b"ab")], (0, 2)),
+    ("\x7f", [("H", b"ab")], (0, 2)),
+], ids=["letter", "tab", "enter", "delete", "backspace"])
+def test_a_selection_of_the_whole_last_line_with_no_break_is_replaced(tmp_path, key, rows, cursor):
+    """Editor chapter, Blocks: typing replaces the selection.  Ctrl-T on the last word takes the break of the last line
+    too; Home and Shift-End then select the whole of that line, and the row goes with it.  The letter stands on a line
+    of its own again, Delete leaves the cursor at the end of the text, and Ctrl-U and Ctrl-R give each side back."""
+    from edit_model import covering
+    rc = next(r for r in covering.load() if r.name == "r010").xwperc()
+    with EditSession(str(tmp_path), "ab\ncd e\n", filename="t.txt", xwperc=rc) as s:
+        s.send(["\033OB", "\033OH", "\033OC", "\033OC", "\033OC", "\x14"])
+        s.send(["\033OH"])
+        w = s.send(["\033[1;2F"]).win
+        assert (w.lines, w.mb, w.me) == ([("H", b"ab"), ("S", b"cd ")], (1, 0), (1, 3)), "the selection before the key"
+        marked = (w.lines, w.mb, w.me)
+        w = s.send([key]).win
+        assert (w.lines, w.cursor) == (rows, cursor), "the text and the cursor after the key"
+        w = s.send([ctrl("u")]).win
+        assert (w.lines, w.mb, w.me) == marked, "Ctrl-U gives the line and its selection back"
+        w = s.send([ctrl("r")]).win
+        assert w.lines == rows, "Ctrl-R replaces it again"
+
+
+# @scenario SC-edit-model-26
 def test_a_wrapped_line_keeps_its_breakpoint_when_a_key_takes_its_whole_first_row(tmp_path):
     """Max. Columns 40: a line of 47 letters and more behind them is two rows or more, with a breakpoint on it.
     Ctrl-T takes the whole first row, the line goes on, and the breakpoint stands on the row that is now its first."""

@@ -5432,6 +5432,33 @@ static void e_sel_insert_piece(BUFFER *b, SCHIRM *s, int top, ESelReplacePlan *p
 }
 
 /**
+ * e_sel_past_last_row - The selection was the whole of a last line with no
+ * line break, and that row went with it: find where the action goes on.
+ * @b: the shell; @piece: what comes in; @y, @x: in and out, the place.
+ *
+ * What the user gets: a letter typed over that line stands on a line of its
+ * own again, as over any other line, and Delete leaves the cursor where the
+ * text now ends.  Returns E_BUFFER_OK, or what refused the new row.
+ */
+static int e_sel_past_last_row(BUFFER *b, int piece, int *y, int *x)
+{
+ int r;
+
+ if (piece != E_SEL_PIECE_NONE)
+ {
+  r = e_buffer_insert_blank(b, b->mxlines, E_BUFFER_STEP_NEW);
+  if (r != E_BUFFER_OK)
+   return(r);
+  *y = b->mxlines - 1;
+  *x = 0;
+  return(E_BUFFER_OK);
+ }
+ *y = b->mxlines - 1;
+ *x = wpe_row_len(b, *y);
+ return(E_BUFFER_OK);
+}
+
+/**
  * e_sel_replace_pieces - Delete the selection's bytes row by row, then put
  * the replacement in where it began.
  *
@@ -5464,6 +5491,11 @@ static void e_sel_replace_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
   left -= n;
  }
  if (left > 0)
+ {
+  e_buffer_shell_refused(b);
+  return;
+ }
+ if (y >= b->mxlines && e_sel_past_last_row(b, p->piece, &y, &x) != E_BUFFER_OK)
  {
   e_buffer_shell_refused(b);
   return;

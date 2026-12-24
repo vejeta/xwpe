@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* With the whole of a last line selected that has no line break behind it, a
+  typed letter, Enter or Tab was refused ("the replacement of the selection was
+  not made") and Delete put the cursor at the top of the text.  The letter now
+  takes the place of the line, and Delete leaves the cursor where the text ends.
 * Ctrl-U after Delete or a typed letter over a selection that began on an empty
   first row marked the selection from its second row, so Block > Copy after it
   copied one line break too few.  Ctrl-U now marks the selection as it was.
