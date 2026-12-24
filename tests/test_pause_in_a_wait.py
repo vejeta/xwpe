@@ -7,6 +7,7 @@ shows: the mark on the innermost line that is his own, and the Stack window for
 the rest.  When no frame is his, the status row says so and nothing is marked.
 """
 import os
+import shutil
 
 import pytest
 
@@ -969,6 +970,102 @@ def test_f8_after_pause_in_a_sleep_stops_on_the_next_line_of_his(tmp_path, inter
         w.key(F8, delay=1.0)
         assert wait_until(w, lambda: w.mark_line() == 7, PAUSE_START_S,   # the sleep goes on first
                           what="the next line, which is the first printf"), _text(w)
+
+
+# The call of sleep is not the last of its line: the finish out of it ends in the middle of line 6.
+C_SLEEP_MID = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n"
+               "  volatile unsigned left = sleep(10);\n"
+               "  printf(\"one %u\\n\", left);\n  printf(\"two\\n\");\n  return 0;\n}\n")
+C_SLEEP_MID = program_gate.sleeping_program(C_SLEEP_MID, "the sleep is what the Pause interrupts")
+
+# A stand-in gdb that speaks MI: it runs the real gdb behind pipes and holds back gdb's answer to
+# the first "info line" until the row creates the release file, and says it holds it by creating
+# a file of its own, so no clock decides the moment.  What the editor asks gdb after a finish that
+# ended in the middle of a line, before it sends the step that follows.
+HELD_INFO_LINE_SOURCE = r'''#!/usr/bin/env python3
+import os
+import select
+import signal
+import subprocess
+import sys
+
+REAL = os.environ["XWPE_REAL_GDB"]
+HELD = os.environ["XWPE_HOLD_MARK"]
+GO = os.environ["XWPE_HOLD_GO"]
+POLL_S = 0.05
+gdb = subprocess.Popen([REAL] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+signal.signal(signal.SIGINT, lambda sig, frame: os.kill(gdb.pid, signal.SIGINT))
+holding = False
+held = b""
+stdin_open = True
+out_fd = gdb.stdout.fileno()
+while True:
+    wanted = [out_fd] + ([0] if stdin_open else [])
+    ready = select.select(wanted, [], [], POLL_S)[0]
+    if holding and os.path.exists(GO):
+        os.write(1, held)
+        held = b""
+        holding = False
+    if 0 in ready:
+        data = os.read(0, 65536)
+        if not data:
+            stdin_open = False
+            gdb.stdin.close()
+        else:
+            if b"info line" in data and not os.path.exists(HELD):
+                holding = True
+                open(HELD, "w").close()
+            os.write(gdb.stdin.fileno(), data)
+    if out_fd in ready:
+        data = os.read(out_fd, 65536)
+        if not data:
+            break
+        if holding:
+            held += data
+        else:
+            os.write(1, data)
+sys.exit(gdb.wait())
+'''
+HELD_INFO_LINE_SOURCE = program_gate.sleeping_program(
+    HELD_INFO_LINE_SOURCE, "the stand-in polls for the row's release file, which is its subject")
+
+
+# @scenario SC-debug-172
+def test_pause_while_the_follow_up_after_a_finish_is_asked_stops_before_the_step(tmp_path):
+    """Pause, then F8: the finish runs out of the library and ends in the middle of his line, and
+    the editor asks gdb whether it stands at a line start before the step goes out.  A Pause
+    pressed while gdb has not answered is the stop's: it stands on that line under "Paused" and
+    the step does not run, so no line he has not seen is run."""
+    require("gcc", "gdb")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    stand_in = bindir / "gdb"
+    stand_in.write_text(HELD_INFO_LINE_SOURCE)
+    stand_in.chmod(0o755)
+    held, go = tmp_path / "held", tmp_path / "go"
+    env = {"XWPE_GDB_INTERFACE": "mi", "XWPE_REAL_GDB": shutil.which("gdb"),
+           "XWPE_HOLD_MARK": str(held), "XWPE_HOLD_GO": str(go),
+           "PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), C_SLEEP_MID, filename="p.c", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
+                          what="the program runs"), _text(w)
+        w._drain(1.5)                                # it is in sleep(10)
+        w.key(CTRL_G, "i", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 6, PAUSE_STOP_S,
+                          what="the mark on the sleep"), _text(w)
+        w.key(F8)
+        assert wait_until(w, held.exists, PAUSE_START_S,
+                          what="gdb asked where the finish ended"), _text(w)
+        w.key(CTRL_G, "i")                           # the row says what gdb is asked meanwhile
+        assert NOTHING_TO_PAUSE not in w.display()[-1], _text(w)
+        go.write_text("go")                          # gdb answers now
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S,
+                          what="the Pause's stop"), _text(w)
+        assert w.mark_line() == 6, "the step ran on to a line he did not see:\n" + _text(w)
 
 
 # @scenario SC-debug-172

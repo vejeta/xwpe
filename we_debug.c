@@ -33968,6 +33968,8 @@ static void e_d_gm_line_checked(const E_D_CHAIN_END *end, void *ctx)
   e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   return;
  }
+ if (e_d_gdb_pause_kept_instead(f->ed))
+  return;                          /* the finish's stop is the Pause's: the step does not run */
  if (e_d_gm_at_line_start)
   e_d_gdbmi_show_stop(f);
  else
