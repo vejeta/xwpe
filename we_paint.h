@@ -245,6 +245,7 @@ typedef struct WpeAsk
 void wpe_paint_desk_set(const WpePaintDesk *desk);
 
 int  wpe_paint_idle(void);
+int  wpe_paint_text_on_top(void);
 void wpe_paint_trace_say(const char *line);
 void wpe_ui_trace(const char *fmt, ...)
 #ifdef __GNUC__

@@ -235,9 +235,15 @@ void wpe_paint_desk_set(const WpePaintDesk *desk)
 }
 
 /**
- * wpe_paint_text_on_top - Is a text window on top of the desk?
+ * wpe_paint_text_on_top - Is a text window on top of the desk, whatever is
+ * drawn over it?
+ *
+ * What the user gets: a key that needs the user to be in a text window (Alt-A
+ * O opening the assistant's question) is not refused while he is in one, even
+ * when the key's own prefix or menu is on the screen at that moment.
+ * Return: non-zero when a text window is the top window.
  */
-static int wpe_paint_text_on_top(void)
+int wpe_paint_text_on_top(void)
 {
  if (!paint_desk_known || !paint_desk.text_on_top)
   return 0;

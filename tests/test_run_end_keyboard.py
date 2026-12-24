@@ -35,6 +35,7 @@ READ_S = 5.5                      # more than the time a line of news is kept th
 STOPPED = "The assistant has stopped: Alt-A A to go to it"
 REFUSED = "The assistant stopped: model m not found - Alt-A A to go to it"
 READING = "The assistant is reading the changes"
+BACK_IN_A_TEXT_WINDOW = "back in a text window"
 
 
 def run_ends(s, trace, count=1):
@@ -175,6 +176,26 @@ def test_under_a_zoomed_file_the_status_row_speaks_and_the_review_waits_for_its_
         s.open_question_by_key()
         assert wait_screen(s, "answer the review first", 20), shown(s)
         assert "Messages" in front(s), shown(s)
+
+
+@needs("git")
+def test_alt_a_o_in_a_text_window_never_says_to_go_back_to_one(tmp_path):
+    """He is in his file when Alt-A O opens the review: the editor never tells him to come back to a text
+    window, on any turn of the wait until the review has settled."""
+    _git_repo(tmp_path)
+    env, trace = environment(tmp_path, WRITE_THEN_DONE, AUTO)
+    said = []
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        _start_agent(s, "TASKONE")
+        assert wait_until(s, lambda: "question waits for the user" in trace(), 60, what="the review to wait"), shown(s)
+        s.open_question_by_key()
+
+        def settled():
+            said.append(BACK_IN_A_TEXT_WINDOW in shown(s))
+            return "changeset review settled" in trace()
+
+        assert wait_until(s, settled, 30, what="the review"), shown(s)
+    assert not any(said), "the editor told him to go back to a text window while he was in one"
 
 
 @needs("git")

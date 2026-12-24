@@ -16135,7 +16135,7 @@ static int e_ai_menu_open_question(FENSTER *f)
   g_ai_key_gen = g_ai_op->gen;
   wpe_paint_at_turn(ai_reply_turn, gen, "the assistant's question");
  }
- if (!ai_screen_idle())            /* the File Manager or a list is on top: it waits for a text window */
+ if (!wpe_paint_text_on_top())     /* the File Manager or a list is on top: it waits for a text window */
   wpe_ai_flash(f, AI_QUESTION_IN_TEXT_LINE);
  return 0;
 }
