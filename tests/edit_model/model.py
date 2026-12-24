@@ -3038,7 +3038,8 @@ def _view_from_line_record(st, pieces, step):
 
 
 # Copy, paste, delete, cut and move put their changes in the Undo list as rows records.
-ROWS_RECORD_STEPS = ("edit_paste", "block_copy", "block_delete", "edit_cut", "block_move")
+ROWS_RECORD_STEPS = ("edit_paste", "block_copy", "block_delete", "edit_cut", "block_move",
+                     "move_line_up", "move_line_down", "duplicate_line", "duplicate_line_up")
 
 
 def _redo(st):

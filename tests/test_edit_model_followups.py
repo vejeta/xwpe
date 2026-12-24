@@ -815,6 +815,22 @@ def test_ctrl_u_of_a_block_delete_marks_the_block_again_as_it_was(tmp_path):
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("row_name,seed,names", [
+    ("r077", 1, ("literal_toggle", "move_line_down", "delete", "undo", "undo", "redo")),
+    ("r000", 1, ("literal_toggle", "duplicate_line", "delete", "undo", "undo", "redo")),
+])
+def test_ctrl_r_of_a_line_command_gives_back_the_block_it_left(tmp_path, row_name, seed, names):
+    """Ctrl-R of Alt-Down, Alt-Up or Duplicate Line leaves the block as the command left it: its changes are rows
+    records, which keep the block the step left.  The shrunk lists of walks on rows r077 and r000: the command, a
+    Delete, Ctrl-U twice, Ctrl-R."""
+    from edit_model import covering, shrink
+    row = next(r for r in covering.load() if r.name == row_name)
+    walked = shrink.fresh_session(row, seed, shrink.steps_from_json([[n, None] for n in names]), str(tmp_path))
+    bad = [(d["field"], d["model"], d["editor"]) for d in walked.disagreements if d["field"] == "marks"]
+    assert bad == [], bad
+
+
+# @scenario SC-edit-model-26
 def test_a_delete_in_a_wrapped_line_takes_up_the_words_that_fit_as_the_reader_cuts_them(tmp_path):
     """Compatibility chapter, wrapping: the one wrap rule cuts a line after the last blank or dash that fits in Max.
     Columns, so after a delete the rows of this line are the rows the file reader makes of the same text: a word that
