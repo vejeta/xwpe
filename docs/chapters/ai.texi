@@ -2830,7 +2830,11 @@ as left out of the commit, and an edit of yours made before the run stays
 uncommitted where you left it.  The commit needs git 2.31 or later: with an
 older git the pane says @samp{git <version> is too old to commit from here
 (2.31 is needed); your changes are in your files: commit them in your shell},
-and nothing is staged.  When
+and nothing is staged.  Where this system cannot make the private copy the
+hooks run in (macOS, a Linux without bubblewrap, or containment set to Off),
+@kbd{c} commits only when the repository has no commit hook; with one, or when
+git does not say whether there is one, the pane says so and to commit in your
+shell, and nothing is staged.  @key{Esc} while it looks stops the commit.  When
 a hook refuses the commit and also changed files (e.g. a formatter that
 fixes and exits 1), the refusal is said in Messages with the hook's words and
 the view shows the diff of the fixes with keys @samp{ a apply all  f each

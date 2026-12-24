@@ -1097,6 +1097,11 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   `c` needs git 2.31 or later: with an older git the pane says "git <version> is
   too old to commit from here (2.31 is needed); your changes are in your files:
   commit them in your shell", and nothing is staged.
+  Where this system cannot make the private copy the hooks run in (macOS, a
+  Linux without bubblewrap, or containment set to Off), `c` commits only when
+  the repository has no commit hook; with one, or when git does not say whether
+  there is one, the pane says so and to commit in your shell, and nothing is
+  staged. Esc while it looks stops the commit.
   The checkpoint and the review keep one record of every path they saw,
   and judge a file by the object behind its name: a file of yours that the run
   renamed is `moved here` and `r` keeps it, a file the run removed is
