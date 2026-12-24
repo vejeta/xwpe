@@ -24,7 +24,7 @@ from build_config import requires
 from host_tools import needs
 from test_ai_changeset import ORIG, _git_repo
 from test_ai_host_dial_and_interrupt import _engine_home, _host_env
-from wpe_driver import (ALT, WpeSession, open_the_waiting_question, wait_box_keys, wait_screen,
+from wpe_driver import (ALT, OwnWaySession, WpeSession, open_the_waiting_question, wait_box_keys, wait_screen,
                         wait_trace, wait_until)
 
 pytestmark = [requires("enable-ai"), requires("enable-ai-agent-host"), needs("git")]
@@ -64,6 +64,7 @@ REVIEW_ROWS = "=== AI changeset: 1 change"
 WAITS = "question waits for the user"
 MESSAGE_BOX = "Commit message"
 PAST_THE_DEADLINE_S = TOOL_TIMEOUT_S + 20
+CHANGES_READ_S = 90                              # a dozen git commands, on a machine that builds beside
 LINES_AFTER = 4                                  # whole lines typed after the session was given up
 
 
@@ -89,7 +90,12 @@ def open_the_review(s, ai):
     assert wait_until(s, came, 60, what="the review"), shown(s)
     if WAITS in gui_owner.trace_text(ai):
         open_the_waiting_question(s, tmo=20)
-    wait_box_keys(s, ai, gui_owner.REVIEW_SETTLED, 30)
+    review_reads_keys(s, ai)
+
+
+def review_reads_keys(s, ai):
+    """The rows of the review are up and it reads his answer: git has read every change by then."""
+    wait_box_keys(s, ai, gui_owner.REVIEW_SETTLED, CHANGES_READ_S)
 
 
 def commit_with(s, words):
@@ -119,7 +125,7 @@ class Deaf:
         env = _host_env(engine, self.ai)
         env.update(HOME=str(_engine_home(tmp_path, [TOOL_LIMIT_LINE])), XWPE_AI_POLICY="auto",
                    XWPE_UI_TRACE=str(self.ui), XDG_STATE_HOME=str(side / (tmp_path.name + ".state")))
-        self.session = WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c")
+        self.session = OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c")
 
     def __enter__(self):
         self.s = self.session.__enter__()
@@ -225,7 +231,7 @@ def test_a_new_task_first_shows_the_review_that_waits(tmp_path):
         assert wait_trace(s, e.ai, WAITS, PAST_THE_DEADLINE_S), e.ai_trace()[-800:]
         s.key(ALT.AI, delay=0.3)
         s.key("g", delay=0.8)
-        wait_box_keys(s, e.ai, gui_owner.REVIEW_SETTLED, 30)
+        review_reads_keys(s, e.ai)
         s.key("a", delay=0.5)
         assert wait_trace(s, e.ai, "host end notice=", 20), e.ai_trace()[-800:]
         assert "session ended" in shown(s), shown(s)
@@ -243,7 +249,7 @@ def test_closing_his_file_does_not_lose_the_review_that_waits(tmp_path):
         s.key(CTRL_W, delay=0.8)
         assert not any("t.c" in r.split("✕")[0][-60:] for r in s.display() if "✕" in r), shown(s)
         s.open_question_by_key()
-        wait_box_keys(s, e.ai, gui_owner.REVIEW_SETTLED, 30)
+        review_reads_keys(s, e.ai)
         s.key("r", delay=0.5)
         assert wait_until(s, lambda: not (tmp_path / "made.txt").exists(), 30, what="the revert"), shown(s)
         assert wait_trace(s, e.ai, "host end notice=", 20), e.ai_trace()[-800:]
@@ -260,7 +266,7 @@ def test_build_and_fix_first_shows_the_review_that_waits(tmp_path):
         assert wait_trace(s, e.ai, WAITS, PAST_THE_DEADLINE_S), e.ai_trace()[-800:]
         s.key(ALT.AI, delay=0.3)
         s.key("b", delay=0.8)
-        wait_box_keys(s, e.ai, gui_owner.REVIEW_SETTLED, 30)
+        review_reads_keys(s, e.ai)
         assert REVIEW_ROWS in shown(s), shown(s)
         assert "agent task=" not in e.ai_trace(), e.ai_trace()[-800:]
 
