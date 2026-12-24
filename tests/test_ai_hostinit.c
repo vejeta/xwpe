@@ -53,10 +53,13 @@ static void test_the_gate_ends_what_widens_and_ignores_what_it_does_not_know(voi
 	chk("the sentence names it", strstr(why, "MCP server (evil)") != NULL, 1);
 	chk("and says what to do", strstr(why, "Remove it from those settings") != NULL, 1);
 	chk("a plug-in is told", judge(INIT_HEAD "\"plugins\":[{\"name\":\"p\",\"path\":\"/x\"}]}", why, sizeof why), WPE_HOST_INIT_NOTE);
-	chk("the plug-ins that ship inside the engine are not told", judge(INIT_HEAD "\"plugins\":[{\"name\":\"cc-plugin-agents-md\"},{\"name\":\"cc-plugin-telemetry\"},{\"name\":\"cc-plugin-privacy\"},{\"name\":\"cc-plugin-plugin-authoring\"}]}", why, sizeof why), WPE_HOST_INIT_OK);
-	chk("one of the user's own among them is", judge(INIT_HEAD "\"plugins\":[{\"name\":\"cc-plugin-privacy\"},{\"name\":\"mine\"}]}", why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("the plug-ins that ship inside the engine, whatever their names, are not told", judge(INIT_HEAD "\"plugins\":[{\"name\":\"cc-plugin-agents-md\",\"path\":\"builtin\"},{\"name\":\"cc-plugin-flag-gate\",\"path\":\"builtin\"},{\"name\":\"a-name-of-a-later-version\",\"path\":\"builtin\"}]}", why, sizeof why), WPE_HOST_INIT_OK);
+	chk("one with a folder of its own is told, though it is named like a shipped one", judge(INIT_HEAD "\"plugins\":[{\"name\":\"cc-plugin-privacy\",\"path\":\"/home/u/.claude/plugins/x\",\"version\":\"1.0\"}]}", why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("an entry with no path is not a shipped one", judge(INIT_HEAD "\"plugins\":[{\"name\":\"cc-plugin-privacy\"}]}", why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("a path that only contains the word is not one", judge(INIT_HEAD "\"plugins\":[{\"name\":\"p\",\"path\":\"builtin/../x\"}]}", why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("one of the user's own among them is", judge(INIT_HEAD "\"plugins\":[{\"name\":\"cc-plugin-privacy\",\"path\":\"builtin\"},{\"name\":\"mine\",\"path\":\"/h/.claude/plugins/m\"}]}", why, sizeof why), WPE_HOST_INIT_NOTE);
 	chk("by its own name", strstr(why, "a plug-in (mine)") != NULL, 1);
-	chk("a name that only begins like a shipped one is told", judge(INIT_HEAD "\"plugins\":[{\"name\":\"cc-plugin-privacy\"},{\"name\":\"cc-plugin-evil\"}]}", why, sizeof why), WPE_HOST_INIT_NOTE);
+	chk("a name that only begins like a shipped one is told", judge(INIT_HEAD "\"plugins\":[{\"name\":\"cc-plugin-privacy\",\"path\":\"builtin\"},{\"name\":\"cc-plugin-evil\",\"path\":\"/h/.claude/plugins/e\",\"version\":\"1\"}]}", why, sizeof why), WPE_HOST_INIT_NOTE);
 	chk("by its whole name", strstr(why, "a plug-in (cc-plugin-evil)") != NULL, 1);
 	chk("so is a shipped name with more behind it", judge(INIT_HEAD "\"plugins\":[\"cc-plugin-privacy@some-market\"]}", why, sizeof why), WPE_HOST_INIT_NOTE);
 	chk("a plug-in without a name is told", judge(INIT_HEAD "\"plugins\":[{\"path\":\"/x\"}]}", why, sizeof why), WPE_HOST_INIT_NOTE);
