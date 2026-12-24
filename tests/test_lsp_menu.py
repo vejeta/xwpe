@@ -442,7 +442,7 @@ PASTE_OPEN, PASTE_CLOSE = "\033[200~", "\033[201~"
 # the words the bottom row then says; the kept text is given back first.
 PASTE_TOO_LONG = 70000
 LOST_WORDS = "characters typed while the question was up were lost"
-FULL_WORDS = "Full: no more of your text is kept."
+FULL_WORDS = "Nearly full: soon no more of your text is kept."
 KEPT_GIVEN_BACK_S = 60
 
 def _fake_server(tmp_path, monkeypatch):

@@ -6279,7 +6279,7 @@ static void e_opt_text_words(const W_OPTSTR *o, char *words, size_t size)
  else
   WPE_FMT_SHOWN(how, "Esc closes this");
  if (o->text_full)
-  wpe_fmt_shown(words, size, "Full: no more of your text is kept. %s", how);
+  wpe_fmt_shown(words, size, "Nearly full: soon no more of your text is kept. %s", how);
  else if (o->text_typed)
   wpe_fmt_shown(words, size, "Your text goes to %s. %s", o->text_file, how);
  else
