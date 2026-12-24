@@ -42,6 +42,7 @@ and pointer event of the session helpers goes through the owner's door.
 import contextlib
 import os
 import pty
+import subprocess
 import sys
 import time
 
@@ -54,7 +55,7 @@ if TESTS_DIR not in sys.path:
 import gui_owner as owner_api  # noqa: E402
 import host_tools  # noqa: E402
 import procinfo  # noqa: E402
-from gui_owner import gui_owner, wait_for  # noqa: E402,F401  (the fixture)
+from gui_owner import gui_owner, trace_text, wait_for  # noqa: E402,F401  (the fixture)
 from gui_owner import PreviousRowLeft  # noqa: E402,F401  (rows import it from here)
 from display_state import DisplayState, Door  # noqa: E402
 
@@ -118,6 +119,7 @@ WL_WIDTH, WL_HEIGHT = int(owner_api.WL_WIDTH), int(owner_api.WL_HEIGHT)
 # the event takes: a wait ends the moment its event happens.
 WINDOW_S = 20.0
 TOOL_S = 30.0
+KEYBOARD_BACK_S = 10.0          # wl-copy's window closes in some milliseconds
 DUMP_STOP_S = 10.0
 # xdotool's pause between two typed keys (milliseconds) when a row types for
 # a seed: short, because the row waits on the editor's word, not on a time.
@@ -380,6 +382,31 @@ class WaylandSession(procinfo.ChildAsker):
         self.door.focus(self.wid)
         self.door.tool("windowactivate", self.wid)
         _sleep(0.3)
+
+    def _keyboard_turns(self):
+        """How often the editor's window has lost the keyboard and how often it got it, by its trace."""
+        said = trace_text(self.ui_trace)
+        return said.count("wl keyboard away"), said.count("wl keyboard here")
+
+    def clipboard_tool(self, *argv):
+        """Run wl-copy or wl-paste as another client and return its process, ended, once the editor has the keyboard
+        again.
+
+        A client may take or read the selection only while it has the keyboard, so the tool opens a window for a moment.
+        wl-copy is back before the compositor has given the keyboard to the editor again, and a key pressed then goes
+        nowhere: on a busy machine the first key of a row was lost.  A call that fails (this compositor has no primary
+        selection) may have taken no keyboard.
+
+        Its error output is not kept: the process wl-copy leaves behind, which holds the selection, keeps it open."""
+        before, _here = self._keyboard_turns()
+        done = subprocess.run(list(argv), env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=TOOL_S)
+
+        def back():
+            away, here = self._keyboard_turns()
+            return here > away and (away > before or done.returncode != 0)
+        wait_for(back, "the editor to have the keyboard again after %s" % argv[0], KEYBOARD_BACK_S,
+                 state_fn=lambda: "lost and got %s times, lost %d before" % (self._keyboard_turns(), before))
+        return done
 
     def key(self, *keys, delay=0.5):
         for k in keys:
@@ -778,6 +805,10 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     if env_for is not None:
         param.update(env_for(tmp_path))
         ui_trace = ui_trace or param.get("XWPE_UI_TRACE")
+    # Every row has a trace, beside its folder and not in it (a row may read the
+    # folder whole): clipboard_tool waits on it.
+    if ui_trace is None:
+        ui_trace = param.setdefault("XWPE_UI_TRACE", str(tmp_path.parent / (tmp_path.name + ".wl.trace")))
     # XWPE_TEST_ALSO: files of the user's, {name: text}, opened before the
     # program, so a row can name one after one of the editor's own windows.
     # They are window 1 up, and the program is on top of them.

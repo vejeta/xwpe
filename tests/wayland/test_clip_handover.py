@@ -10,8 +10,6 @@ tests/x11/test_clip_handover.py.
 Every wait is for the event: the client's text is the selection when wl-paste
 gives it, and a Paste has landed when the file holds what it brings.
 """
-import subprocess
-
 import pytest
 from host_tools import needs
 
@@ -26,14 +24,12 @@ EVENT_S = 10.0
 
 
 def _selection(xwpe):
-    out = subprocess.run(["wl-paste", "-n"], env=xwpe.env, stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL, timeout=5)
-    return out.stdout.decode("utf-8", "replace")
+    return xwpe.clipboard_tool("wl-paste", "-n").stdout.decode("utf-8", "replace")
 
 
 def _other_client_copies(xwpe, text):
     """Another client copies @text; returns once that text is the selection."""
-    subprocess.run(["wl-copy", text], env=xwpe.env, stderr=subprocess.DEVNULL, timeout=5)
+    xwpe.clipboard_tool("wl-copy", text)
     wait_for(lambda: _selection(xwpe) == text, "the other client's text to be the selection", EVENT_S)
 
 

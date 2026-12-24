@@ -1151,6 +1151,7 @@ static void kbd_enter(void *data, struct wl_keyboard *kbd, uint32_t serial,
  (void)data; (void)kbd; (void)serial; (void)surface; (void)keys;
  WpeWl.kbd_focus = 1;
  wpe_paint_keyboard_came();   /* a question that opened while he was elsewhere has its second from now */
+ wpe_ui_trace("wl keyboard here");      /* the keys go to the editor's window from here on */
 }
 
 static void kbd_leave(void *data, struct wl_keyboard *kbd, uint32_t serial,
@@ -1158,6 +1159,7 @@ static void kbd_leave(void *data, struct wl_keyboard *kbd, uint32_t serial,
 {
  (void)data; (void)kbd; (void)serial; (void)surface;
  WpeWl.kbd_focus = 0;
+ wpe_ui_trace("wl keyboard away");      /* another client has it, wl-copy for a moment */
  g_wl_hold_code = 0;          /* focus lost: no key is held here any more */
  wl_repeat_disarm();
  wpe_wl_im_focus_out();       /* and no accent is half typed here any more */

@@ -5,8 +5,6 @@ them without the last break, so the last pasted line was joined to the line
 the caret stood on.  Now the pasted text is in the file as it was copied
 (CR LF as one break), the caret is behind it, and one Undo takes it out.
 """
-import subprocess
-
 import pytest
 from host_tools import needs
 
@@ -31,8 +29,19 @@ SOURCES = [({"XWPE_TEST_SOURCE": r[2]}, r) for r in ROWS]
 TYPED = "z"                     # typed after the paste: it shows where the caret is
 
 
-def _copy_in_another_client(env, text):
-    subprocess.run(["wl-copy", text.decode()], env=env, stderr=subprocess.DEVNULL, timeout=5)
+def _copy_in_another_client(xwpe, text):
+    xwpe.clipboard_tool("wl-copy", text.decode())
+
+
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": BASE}], indirect=True)
+def test_the_first_key_after_another_clients_copy_reaches_the_editor(xwpe):
+    """wl-copy takes the keyboard for a moment; the helper is back only when the editor has it again, so the next key
+    is the editor's, pressed with no wait of the row's own."""
+    for _ in range(5):
+        _copy_in_another_client(xwpe, b"text")
+        xwpe.key_now("z")
+    xwpe.key("End")
+    assert _saved(xwpe) == "z" * 5 + BASE
 
 
 def _saved(xwpe):
@@ -50,7 +59,7 @@ def _caret_byte(place, base):
 def test_a_pasted_text_is_in_the_file_byte_for_byte_with_the_caret_behind_it(xwpe, row):
     name, place, base = row
     text = TEXTS[name]
-    _copy_in_another_client(xwpe.env, text)
+    _copy_in_another_client(xwpe, text)
     for key in PLACES[place][0]:
         xwpe.key(key)
     xwpe.key("ctrl+v")
@@ -80,7 +89,7 @@ def test_the_same_text_copied_in_another_program_is_pasted_as_that_program_gave_
     the selection are equal: who owns the selection says it, not what it holds.  The editor's next copy is a line again."""
     _copy_the_last_line(xwpe)
     assert _paste_at_the_top(xwpe) == "dd\naa\ndd\n"
-    _copy_in_another_client(xwpe.env, b"dd")
+    _copy_in_another_client(xwpe, b"dd")
     assert _paste_at_the_top(xwpe) == "dddd\naa\ndd\n"
     _copy_the_last_line(xwpe)
     assert _paste_at_the_top(xwpe) == "dd\ndddd\naa\ndd\n"
@@ -88,7 +97,7 @@ def test_the_same_text_copied_in_another_program_is_pasted_as_that_program_gave_
 
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": BASE}], indirect=True)
 def test_one_undo_takes_a_pasted_text_with_its_last_break_out(xwpe):
-    _copy_in_another_client(xwpe.env, b"ABC\nDEF\n")
+    _copy_in_another_client(xwpe, b"ABC\nDEF\n")
     xwpe.key("Down")
     xwpe.key("Home")
     xwpe.key("ctrl+v")
