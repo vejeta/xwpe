@@ -1068,6 +1068,24 @@ def test_a_command_that_leaves_the_text_as_it_was_takes_no_undo_step(tmp_path, s
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("key", ["\033OA", "\033OB", "\033[1;5H", "\033[1;2A"],
+                         ids=["up", "down", "ctrl-home", "shift-up"])
+def test_the_row_of_an_unused_indent_is_drawn_again_when_the_indent_goes(tmp_path, key):
+    """With the end of lines shown and Trim Auto-indent on: Enter behind "  ab" indents the new line, a cursor key leaves
+    it, the unused indent goes, and the end sign of the line now empty stands in its first column."""
+    from edit_model import covering, render
+    rc = next(r for r in covering.load() if r.name == "r066").xwperc()
+    with EditSession(str(tmp_path), "  ab\ncd\n", filename="t.c", xwperc=rc) as s:
+        s.send([END])
+        w = s.send(["\r"]).win
+        assert w.lines[1] == ("H", b"  "), "Enter did not indent the new line: %r" % (w.lines[:2],)
+        w = s.send([key]).win
+        assert w.lines[1] == ("H", b""), "the unused indent did not go: %r" % (w.lines[:2],)
+        bad = render.screen_disagreements(w.lines, w.view, 1, s.display(), True)
+    assert bad == [], bad
+
+
+# @scenario SC-edit-model-26
 def test_a_line_deleted_from_an_empty_text_gives_its_breakpoint_back(tmp_path):
     """The only line is empty and has a breakpoint: Delete Line takes the breakpoint, and that is a change for Ctrl-U
     to take back."""

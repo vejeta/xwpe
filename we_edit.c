@@ -301,7 +301,7 @@ static int e_selection_tab(FENSTER *f);
 static int e_key_is_delete_char_letter(int c, int edopt);
 extern int e_lsp_ui_direct(FENSTER *f, int action);   /* a language-server action on its own key (we_debug.c) */
 static int e_auto_indent_pending_row(BUFFER *b);
-static void e_auto_indent_take_off(BUFFER *b, SCHIRM *s);
+static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s);
 
 /* The buffer whose Undo step a key opened because an auto-indent is
    pending in it: the key and the taking off of the indent are that step. */
@@ -309,7 +309,7 @@ typedef struct {
  BUFFER *b;
 } EAutoIndentStep;
 static void e_auto_indent_key_begin(FENSTER *f, EAutoIndentStep *step);
-static void e_auto_indent_key_done(ECNT *e, EAutoIndentStep *step);
+static int e_auto_indent_key_done(ECNT *e, EAutoIndentStep *step);
 static void e_auto_indent_key_close(ECNT *e, EAutoIndentStep *step);
 static void e_backspace_a_ind(BUFFER *b, SCHIRM *s, POINT at_key);
 int e_help_next();
@@ -3096,6 +3096,7 @@ int e_eingabe(ECNT *e)
  unsigned char cc;
  int pasted_byte = -1;  /* the control byte of a paste this key is, else -1 */
  EAutoIndentStep indent_step;
+ int indent_taken;
 
  indent_step.b = NULL;
  fk_cursor(1);
@@ -3327,12 +3328,16 @@ weiter:
   {
    b = e_window_text(f);
    s = e_window_screen(f);
-   e_auto_indent_key_done(e, &indent_step);
+   indent_taken = e_auto_indent_key_done(e, &indent_step);
    e_buffer_mark_from(b, E_BUFFER_MARK_ANCHOR, E_BUFFER_POS_CURSOR);
    e_cursor(f, 1);
    if (!e_key_is_vertical_move(c)) b->clsv = b->cl;
    if (!e_paste_defers_paint(e, f))
+   {
+    if (indent_taken)
+     e_schirm(f, 1);
     e_key_row_paint(f);
+   }
   }
  }
  e_auto_indent_key_close(e, &indent_step);
@@ -5259,14 +5264,18 @@ static void e_auto_indent_key_close(ECNT *e, EAutoIndentStep *step)
 /**
  * e_auto_indent_key_done - The key was handled: take the pending indent off
  * if the key left its line, then close the key's step.
+ * Return: 1 when an indent went, so its row has to be drawn again (the end
+ * mark of the now empty line moves to its first column); else 0.
  */
-static void e_auto_indent_key_done(ECNT *e, EAutoIndentStep *step)
+static int e_auto_indent_key_done(ECNT *e, EAutoIndentStep *step)
 {
  FENSTER *f = e->f[e->mxedt];
+ int taken = 0;
 
  if (step->b != NULL && e_window_text(f) == step->b)
-  e_auto_indent_take_off(step->b, e_window_screen(f));
+  taken = e_auto_indent_take_off(step->b, e_window_screen(f));
  e_auto_indent_key_close(e, step);
+ return(taken);
 }
 
 /**
@@ -5278,16 +5287,19 @@ static void e_auto_indent_key_done(ECNT *e, EAutoIndentStep *step)
  * the row keeps the indent (the user may type there); once it stands on
  * another row the row is emptied, inside the key's own step, so one Ctrl-U
  * brings the indent back with the key's move.
+ * Return: 1 when the row was emptied, else 0.
  */
-static void e_auto_indent_take_off(BUFFER *b, SCHIRM *s)
+static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s)
 {
  int y = e_auto_indent_pending_row(b);
 
  if (y < 0 || b->b.y == y)
-  return;
+  return(0);
  e_buffer_mark_unset(b, E_BUFFER_MARK_AUTO_INDENT);
- if (wpe_row_len(b, y) > 0)
-  e_del_nchar(b, s, 0, y, wpe_row_len(b, y));
+ if (wpe_row_len(b, y) == 0)
+  return(0);
+ e_del_nchar(b, s, 0, y, wpe_row_len(b, y));
+ return(1);
 }
 
 /**
