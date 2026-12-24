@@ -188,6 +188,9 @@ Bugs fixed in 1.6.x:
   request went to /v1 of the same server without a word.  What follows a "?"
   in the endpoint (a gateway's version) stays at the end.  A new API key over
   1022 letters is kept when you press Ok.
+* The list of models, a message or Advanced opened from Options > AI stays whole.
+  When the check of the sandbox ended meanwhile, its line was written across
+  them.  The line now changes when they have gone.
 * Text you type while a question that opened by itself is on the screen is no
   longer lost.  Opening a Scala file asks whether Metals may start; the
   question takes no plain letter as an answer, but the letters, digits,

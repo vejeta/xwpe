@@ -14,6 +14,7 @@ import pytest
 
 import gui_owner
 from build_config import requires
+from test_ai_options import _fake_listing_server
 from wpe_driver import WpeSession, wait_trace, wait_until
 
 pytestmark = requires("enable-ai")
@@ -72,6 +73,41 @@ def test_the_dialog_is_there_while_the_probe_is_held_and_its_line_changes_when_l
         assert wait_trace(s, tmp_path / "ai.trace", WRITTEN, 30), _trace(tmp_path)[-400:]
         assert CHECKING not in _screen(s), _screen(s)
         assert TITLE in _screen(s)
+
+
+def _over_the_dialog(s, over):
+    """Put a box over the dialog's sandbox line: the model list, the reason there is none, or Advanced."""
+    s.key("\033a" if over == "advanced" else "\033m", delay=0.4)
+    shown = {"list": "PgUp/PgDn", "reason": "any key closes", "advanced": "Model fallback"}[over]
+    assert screen_shows(s, lambda d: shown in d, 15), _screen(s)
+
+
+# @scenario SC-ai-options-70
+@pytest.mark.parametrize("over", ["list", "reason", "advanced"])
+def test_an_answer_for_the_dialog_leaves_the_box_over_it_whole(tmp_path, over):
+    """The probe ends while a box lies over the sandbox line: the box stays as it was, and the line has the
+    answer when the box has gone.  The answer was written across the box."""
+    reply = {"models": [{"name": "model-%02d" % i} for i in range(30)]}
+    status = 200
+    if over == "reason":
+        status, reply = 401, {"error": {"message": " ".join("w%03d" % n for n in range(140))}}
+    srv, port = _fake_listing_server(status, reply)
+    env = dict(_env(tmp_path), XWPE_AI_BACKEND="ollama", XWPE_AI_MODEL="model-00",
+               XWPE_AI_ENDPOINT="http://127.0.0.1:%d" % port)
+    try:
+        with WpeSession(str(tmp_path), ORIG, rows=40 if over == "list" else 24, env_extra=env) as s:
+            _open_options(s)
+            assert screen_shows(s, lambda d: TITLE in d and CHECKING in d, 15), _screen(s)
+            _over_the_dialog(s, over)
+            before = _screen(s)
+            _release(tmp_path)
+            assert wait_trace(s, tmp_path / "ai.trace", WRITTEN, 30), _trace(tmp_path)[-400:]
+            assert _screen(s) == before, "the answer was written across the box:\n" + _screen(s)
+            s.key("\033", delay=0.5)
+            assert screen_shows(s, lambda d: TITLE in d and "this system: " in d, 10), _screen(s)
+            assert CHECKING not in _screen(s), _screen(s)
+    finally:
+        srv.shutdown()
 
 
 # @scenario SC-ai-options-66

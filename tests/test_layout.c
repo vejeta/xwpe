@@ -385,6 +385,45 @@ static void test_a_hidden_box(void)
 	chk("hidden-box test leaves no boxes", wpe_box_depth(), 0);
 }
 
+static int uncovered_count;
+
+static void count_uncovered(WpeBox *box)
+{
+	(void)box;
+	uncovered_count++;
+}
+
+/**
+ * test_a_covered_box - A box knows when another lies over it, and is told when that one has gone.
+ *
+ * A dialog's line that gets its answer under a list must neither be written
+ * across the list nor stay as it was when the list closes.
+ */
+static void test_a_covered_box(void)
+{
+	WpeBox a, b, c;
+
+	make_box(&a, "a", draw_log);
+	make_box(&b, "b", draw_log);
+	make_box(&c, "c", draw_log);
+	a.uncovered = count_uncovered;
+	uncovered_count = 0;
+	wpe_box_open(&a);
+	chk("the only box is on top", wpe_box_on_top(&a), 1);
+	wpe_box_open(&b);
+	wpe_box_open(&c);
+	chk("a box under two is not on top", wpe_box_on_top(&a), 0);
+	chk("the last one is", wpe_box_on_top(&c), 1);
+	wpe_box_close(&c);
+	chk("still covered: not told", uncovered_count, 0);
+	wpe_box_hide(&b);
+	chk("a hidden box covers nothing", wpe_box_on_top(&a), 1);
+	wpe_box_close(&b);
+	chk("told once when the last one has gone", uncovered_count, 1);
+	wpe_box_close(&a);
+	chk("its own end tells it nothing", uncovered_count, 1);
+}
+
 static void test_gone_and_no_memory(void)
 {
 	WpeBox a, d, m;
@@ -688,6 +727,7 @@ int main(void)
 	test_about_stays_above_the_status_row();
 	test_the_walk();
 	test_a_hidden_box();
+	test_a_covered_box();
 	test_gone_and_no_memory();
 	test_the_walk_without_a_graphical_display();
 	test_move_redraw_and_refresh();

@@ -406,15 +406,48 @@ WpeBoxDrawn wpe_box_open(WpeBox *box)
 }
 
 /**
+ * layout_top_box - The box the user sees over all others, or NULL.
+ *
+ * A hidden box (a menu that runs its row) covers nothing.
+ */
+static WpeBox *layout_top_box(void)
+{
+ int i;
+
+ for (i = WPE_LAYOUT_STACK_MAX - 1; i >= 0; i--)
+  if (layout_stack[i] != NULL && layout_stack[i]->open == WPE_BOX_OPEN)
+   return layout_stack[i];
+ return NULL;
+}
+
+/**
+ * wpe_box_on_top - Does no other box lie over this one?
+ * @box: an open box.
+ *
+ * What the user gets: an answer that arrives for a dialog while a list or a
+ * message lies over it is not written across that list; the dialog writes it
+ * in its uncovered hook, when the list has gone.
+ * Return: 1 when the box's cells are the ones on the screen.
+ */
+int wpe_box_on_top(const WpeBox *box)
+{
+ return layout_top_box() == box;
+}
+
+/**
  * wpe_box_close - The box is closed: leave the stack and the screen owner.
  * @box: a box wpe_box_open opened; a box that was never opened is ignored.
  *
  * The background the box saved is put back by its own loop with
  * e_close_view, which restores only a background saved at the current
- * size (see wpe_layout_generation).
+ * size (see wpe_layout_generation).  The loops do so before this call, so
+ * the box below is on the screen as it was when it was covered, and its
+ * uncovered hook draws what has changed since.
  */
 void wpe_box_close(WpeBox *box)
 {
+ WpeBox *below;
+
  if (box->open == 0)
   return;
  if (layout_stack[box->slot] == box)
@@ -425,6 +458,9 @@ void wpe_box_close(WpeBox *box)
  box->open = WPE_BOX_CLOSED;
  layout_closed++;
  wpe_paint_modal_leave();
+ below = layout_top_box();
+ if (below != NULL && below->uncovered != NULL)
+  below->uncovered(below);
 }
 
 /**

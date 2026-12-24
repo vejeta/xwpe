@@ -755,6 +755,13 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-options-70",
+   "requirement": "The probe's answer leaves a box over the dialog whole and is on its line when the box has gone",
+   "layer": "ncurses",
+   "test": "tests/test_options_probe.py::test_an_answer_for_the_dialog_leaves_the_box_over_it_whole",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-options-long-key-typed",
    "requirement": "A new key of some thousand bytes pasted in the field is written to its file whole",
    "layer": "ncurses",

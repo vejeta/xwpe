@@ -5225,6 +5225,8 @@ W_O_TXTSTR **e_add_txtstr(int x, int y, char *txt, W_OPTSTR *o)
  o->tstr[o->tn-1]->x = x;
  o->tstr[o->tn-1]->y = y;
  strcpy(o->tstr[o->tn-1]->txt, txt);
+ o->tstr[o->tn-1]->owed = 0;
+ o->tstr[o->tn-1]->old_cells = 0;
  return(o->tstr);
 }
 
@@ -5914,6 +5916,7 @@ static void e_opt_draw_widgets(W_OPTSTR *o)
  for (i = 0; i < o->tn; i++)
  {
   W_O_TXTSTR *t = o->tstr[i];
+  t->owed = 0;
   if (!e_opt_element_visible(o, t->x, t->y, wpe_fit_cells(t->txt)))
    continue;
   e_pr_text(o->xa + t->x, o->ya + t->y, t->txt, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
@@ -5968,21 +5971,48 @@ static void e_opt_draw_widgets(W_OPTSTR *o)
 }
 
 /**
+ * e_opt_text_show - Put a changed line of words on the screen in place of the old ones.
+ * @o: the dialog, with no box over it; @t: the line.
+ */
+static void e_opt_text_show(W_OPTSTR *o, W_O_TXTSTR *t)
+{
+ int i;
+
+ if (e_opt_element_visible(o, t->x, t->y, t->old_cells))
+  for (i = 0; i < t->old_cells; i++)
+   e_pr_char(o->xa + t->x + i, o->ya + t->y, ' ', o->ftt);
+ if (e_opt_element_visible(o, t->x, t->y, wpe_fit_cells(t->txt)))
+  e_pr_text(o->xa + t->x, o->ya + t->y, t->txt, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
+ t->owed = 0;
+ e_refresh();
+}
+
+/** e_opt_box_uncovered - The box over the dialog has gone: show the lines that changed under it. */
+static void e_opt_box_uncovered(WpeBox *box)
+{
+ W_OPTSTR *o = box->self;
+ int i;
+
+ for (i = 0; i < o->tn; i++)
+  if (o->tstr[i]->owed)
+   e_opt_text_show(o, o->tstr[i]);
+}
+
+/**
  * e_opt_text_set - Write a new text on a line of words the dialog shows.
  * @o: the dialog, open; @index: the line's number among the words added with e_add_txtstr;
  * @text: the new words.
- * Return: 0 when the line shows the new words, -1 when there is no such line or no memory.
+ * Return: 0 when the line has the new words, -1 when there is no such line or no memory.
  *
  * What the user gets: a line of a dialog that was "checking ..." says what it found when
  * the answer comes, while the dialog is up and whatever he is doing in it; the old words
- * are cleared first, so a shorter text leaves nothing of the longer one.
+ * are cleared first, so a shorter text leaves nothing of the longer one.  A list or a
+ * message over the dialog stays whole: the line changes on the screen when it has gone.
  */
 int e_opt_text_set(W_OPTSTR *o, int index, const char *text)
 {
  W_O_TXTSTR *t;
  char *copy;
- int width;
- int i;
 
  if (!o || index < 0 || index >= o->tn)
   return -1;
@@ -5990,15 +6020,13 @@ int e_opt_text_set(W_OPTSTR *o, int index, const char *text)
  copy = WpeStrdup(text);
  if (!copy)
   return -1;
- width = wpe_fit_cells(t->txt);
- if (e_opt_element_visible(o, t->x, t->y, width))
-  for (i = 0; i < width; i++)
-   e_pr_char(o->xa + t->x + i, o->ya + t->y, ' ', o->ftt);
+ if (!t->owed)
+  t->old_cells = wpe_fit_cells(t->txt);
  FREE(t->txt);
  t->txt = copy;
- if (e_opt_element_visible(o, t->x, t->y, wpe_fit_cells(t->txt)))
-  e_pr_text(o->xa + t->x, o->ya + t->y, t->txt, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
- e_refresh();
+ t->owed = 1;
+ if (o->box != NULL && wpe_box_on_top(o->box))
+  e_opt_text_show(o, t);
  return 0;
 }
 
@@ -6803,6 +6831,7 @@ static void e_opt_box_init(W_OPTSTR *o, WpeBox *box)
  box->self = o;
  box->draw = e_opt_box_draw;
  box->refresh = e_opt_box_refresh;
+ box->uncovered = e_opt_box_uncovered;
  box->place.anchor = WPE_BOX_CENTRED_WINDOW;
  box->place.w = o->xe - o->xa + 1;
  box->place.h = o->ye - o->ya + 1;

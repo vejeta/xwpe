@@ -547,6 +547,8 @@ typedef struct FLBFF {
 typedef struct {
  int x, y;
  char *txt;
+ int owed;        /* the words changed and the screen still shows older ones */
+ int old_cells;   /* ... and how many cells those take */
 } W_O_TXTSTR;
 
 typedef struct {

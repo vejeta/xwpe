@@ -82,6 +82,7 @@ typedef struct WpeBox
  const char *what;        /* for the trace: "the About box" */
  WpeBoxPlace place;
  void (*refresh)(struct WpeBox *box);  /* optional: brings place up to date (the window a dialog sits on, a size that follows the text) before each placement */
+ void (*uncovered)(struct WpeBox *box);  /* optional: the box over it has gone and its cells are back as they were covered: draw what changed since */
  WpeBoxDraw draw;         /* draws the box at box->at; the frame goes through wpe_box_frame */
  void *self;              /* the box's own state */
  WpeBoxRect at;           /* where the owner put it; a loop reads it on every paint */
@@ -119,6 +120,9 @@ void        wpe_box_hide(WpeBox *box);
    pressed after it was shown) or is a place to type or move
    (wpe_paint_modal_getch, keeping what was typed ahead). */
 int         wpe_box_depth(void);
+/* Does no other box lie over this one?  A box that writes on itself outside its
+   own keys (an answer that arrived) asks this first. */
+int         wpe_box_on_top(const WpeBox *box);
 unsigned long wpe_box_closed_count(void);
 unsigned long wpe_box_opened_count(void);
 /* A box the user moved keeps its new place across a resize, moved in only as
