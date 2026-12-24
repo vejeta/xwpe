@@ -104,6 +104,7 @@ int e_comp(FENSTER *f, e_build_cont done, void *data);
 char *e_build_dir(FENSTER *f);
 int e_print_arg(FILE *fp, char *s, char **argv, int n);
 int e_show_error(int n, FENSTER *f);
+int e_build_words_listed(FENSTER *f);
 int e_make_error_list(FENSTER *f);
 int e_set_error_list(int n, char **files, int *lines, int *ys, char **texts);
 int e_previous_error(FENSTER *f);

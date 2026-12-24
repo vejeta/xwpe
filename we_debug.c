@@ -10230,6 +10230,7 @@ static int            g_dap_entry_func = 0;      /* the editor set an entry
 static char           g_dap_adapter_name[64] = "";/* "dlv", "gdb", ...: what
                                                     the start's lines name   */
 #define E_D_DAP_START_FAILED_LINE "Could not start the debug adapter."
+#define E_D_DAP_BUILD_BOX "The program was not built, so it was not started.\nThe build's lines are in Messages: Alt-T goes to each one."
 #define E_D_DAP_BRK_NOMEM_LINE \
  "Not enough memory: some breakpoints were not given to the debug adapter."
 #define E_D_DAP_ERROR_MAX 2048
@@ -13953,6 +13954,8 @@ static void e_d_dap_say_start_error(FENSTER *f)
   line = nl ? nl + 1 : NULL;
  }
  g_dap_start_error[0] = '\0';
+ (void)e_build_words_listed(f);
+ e_error(E_D_DAP_BUILD_BOX, 0, f->fb);
 }
 
 /**

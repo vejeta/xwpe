@@ -12,6 +12,8 @@ advances it through the DWARF line table, and a watch RE-EVALUATES on each step
 Requires `dlv` (delve) and `go`.  Skips otherwise.
 """
 import re
+
+import pytest
 from host_tools import needs
 
 from wpe_driver import WpeSession, expect_until, wait_screen, wait_until
@@ -223,3 +225,64 @@ def test_go_dap_watch_updates_on_step(tmp_path):
         assert any(v > 1 for v in seen), \
             "watch on `fact` never updated past its initial value (saw %s) -- " \
             "the Watches window is not refreshing on Step via DAP" % sorted(seen)
+
+
+# A line the compiler refuses: nn is no name.  The breakpoint is on it.
+BROKEN = (
+    "package main\n"
+    "\n"
+    "func main() {\n"
+    "\tn := 1\n"
+    "\tprintln(n)\n"
+    "\tnn := 2\n"
+    "\tn = nn2 + 1\n"
+    "\tprintln(n)\n"
+    "}\n"
+)
+BROKEN_LINE = 7
+COMPILER_SAID = "undefined: nn2"
+ALT_T = "\033t"                 # Next Error
+BUILD_ANSWER_S = 60            # dlv builds, fails, and refuses the launch
+
+
+NO_GO_MOD_SAID = "go.mod file not found"
+BOX_SAID = "The program was not built, so it was not started"
+CTRL_HOME = "\033[1;5H"
+
+
+@pytest.mark.parametrize("module,said", [(True, COMPILER_SAID), (False, NO_GO_MOD_SAID)],
+                         ids=["go-mod", "no-go-mod"])
+def test_a_go_build_that_fails_is_told_in_messages(tmp_path, module, said):
+    """dlv says the compiler's words (or go's, when there is no go.mod) in an
+    output event and then refuses the launch with a pointer to a debug console
+    the editor has none of.  The user reads those words in Messages, as for C;
+    no word of a debug console is shown to him."""
+    if module:
+        _write_go_module(tmp_path)
+    with WpeSession(str(tmp_path), BROKEN, filename="main.go", wait=2.0) as w:
+        for _ in range(BROKEN_LINE - 1):
+            w.key("\033[B", delay=0.1)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: said in _text(w), BUILD_ANSWER_S,
+                          what="the build's words in Messages"), _text(w)
+        assert "debug console" not in _text(w), _text(w)
+        assert wait_until(w, lambda: BOX_SAID in _text(w), BUILD_ANSWER_S,
+                          what="the box that says what to do"), _text(w)
+
+
+def test_next_error_goes_to_the_line_a_go_build_refused(tmp_path):
+    """The compiler's line in Messages is one Next Error can read: from the top
+    of the file it goes to the line dlv's build refused."""
+    _write_go_module(tmp_path)
+    with WpeSession(str(tmp_path), BROKEN, filename="main.go", wait=2.0) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: COMPILER_SAID in _text(w), BUILD_ANSWER_S,
+                          what="the compiler's words in Messages"), _text(w)
+        assert wait_until(w, lambda: BOX_SAID in _text(w), BUILD_ANSWER_S,
+                          what="the box that says what to do"), _text(w)
+        w.key("\r", delay=0.6)                  # the box's Ok
+        w.key(CTRL_HOME, delay=0.4)
+        assert _status_line_no(w) == 1, _text(w)
+        w.key(ALT_T, delay=0.8)
+        assert _status_line_no(w) == BROKEN_LINE, _text(w)

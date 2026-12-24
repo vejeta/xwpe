@@ -4074,9 +4074,12 @@ def test_a_go_to_cursor_start_that_failed_leaves_the_next_run_alone_under_dlv(
                     wait=2.0) as w:
         _go_to_line(w, BROKEN_GO_CURSOR_LINE)
         w.key(CTRL_G, "u", delay=1.0)
-        assert _wait_for(w, lambda: "Failed to launch" in _screen(w),
+        assert _wait_for(w, lambda: "declared and not used: x" in _screen(w),
                          START_TIMEOUT_S), \
-            "the build error should be said:\n%s" % _screen(w)
+            "the compiler's words should be said:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: "was not built" in _screen(w),
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key("\r", delay=0.6)                  # the box that says what to do
         _go_to_line(w, BROKEN_GO_MEND_LINE)
         w.key("_ = x\r", delay=0.4)
         w.key(F2, delay=0.8)

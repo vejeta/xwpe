@@ -4655,6 +4655,25 @@ static void e_build_say_pattern(BUFFER *b)
 }
 
 /**
+ * e_build_words_listed - Make the lines a tool said in Messages walkable and
+ * go to the first one.
+ * @f: the window on top.
+ *
+ * What the user gets: when a debug adapter refuses to start because the
+ * program does not build, the compiler's lines it said are in Messages and
+ * Next Error (Alt-T) goes through them to the lines of the source, as after
+ * a build of the editor's own.
+ * Return: as e_show_error: 0 when it went to a line, else 1.
+ */
+int e_build_words_listed(FENSTER *f)
+{
+ FENSTER *mf = e_find_or_create_messages(f->ed);
+
+ e_make_error_list(mf);
+ return(e_show_error(0, f));
+}
+
+/**
  * e_build_tally - Read the whole build's rows again and end Messages with
  * their count, every warning row marked.
  * @mf: the Messages window, on top; @result: the build's result.

@@ -171,6 +171,9 @@ struct e_dap_session {
  int           start_failed;  /* the adapter hung up, never dialled in, or
                                  refused a request                              */
  char         *start_error;   /* why the adapter refused, or NULL                */
+ char         *start_words;  /* what the adapter wrote to stderr while the
+                                 start was not done (dlv's compiler lines)     */
+ size_t        start_words_n;/* its length                                      */
  int           spawned;       /* the adapter is this process's own child         */
  WpeChild      adapter;       /* its process, the owner's (we_child.c) to end    */
  int           adapter_end;   /* WPE_CHILD_RUNS until its end is reported        */
@@ -1354,6 +1357,33 @@ static int dap_is_mark_word(const char *txt)
  return strncmp(p, DAP_MARK_WORD_AT, strlen(DAP_MARK_WORD_AT)) == 0;
 }
 
+#define DAP_START_WORDS_MAX 8192   /* the most of the start's stderr that is kept */
+
+/**
+ * dap_keep_start_words - Keep what the adapter says on stderr before the
+ * program runs, for the refusal that may follow.
+ * @s: the session; @txt: the text of an output event.
+ *
+ * dlv says the compiler's lines in an output event and then refuses the
+ * launch with "Check the debug console for details": the lines are all
+ * the user can act on, so they are kept (up to a limit) and shown when the
+ * launch is refused.
+ */
+static void dap_keep_start_words(e_dap_session *s, const char *txt)
+{
+ size_t n = strlen(txt);
+ char *grown;
+
+ if (s->start_words_n + n > DAP_START_WORDS_MAX)
+  return;
+ grown = realloc(s->start_words, s->start_words_n + n + 1);
+ if (!grown)
+  return;
+ memcpy(grown + s->start_words_n, txt, n + 1);
+ s->start_words = grown;
+ s->start_words_n += n;
+}
+
 /**
  * dap_output_event - One "output" event: the program's words to the host.
  * @s: the session; @body: the event's body.
@@ -1374,7 +1404,10 @@ static int dap_is_mark_word(const char *txt)
 static void dap_output_event(e_dap_session *s, struct json_object *body)
 {
  const char *txt = obj_str(body, "output");
+ const char *cat = obj_str(body, "category");
 
+ if (!s->forward_output && txt && cat && strcmp(cat, DAP_OUT_STDERR) == 0)
+  dap_keep_start_words(s, txt);
  if (!s->forward_output || !txt || !s->host.on_output)
   return;
  if (!dap_output_is_programs(obj_str(body, "category")))
@@ -2817,6 +2850,31 @@ static int dap_start_is_awaited(e_dap_session *s, struct json_object *m)
  return ev && !strcmp(ev, "initialized");
 }
 
+#define DAP_CONSOLE_POINTER " Check the debug console for details."
+
+/**
+ * dap_cut_console_pointer - Take an adapter's pointer to its debug console
+ * out of a reason, and any line break the words end with.
+ * @text: the reason (changed in place), or NULL.
+ *
+ * The editor has no debug console: a sentence that sends the user there
+ * leaves him with nowhere to look.  What the adapter said before it is kept.
+ */
+static void dap_cut_console_pointer(char *text)
+{
+ char *at;
+ size_t n;
+
+ if (!text)
+  return;
+ at = strstr(text, DAP_CONSOLE_POINTER);
+ if (at)
+  *at = '\0';
+ n = strlen(text);
+ while (n > 0 && (text[n - 1] == '\n' || text[n - 1] == '\r'))
+  text[--n] = '\0';
+}
+
 /**
  * dap_start_refused - The adapter refused a step of the start: end it.
  * @s: the session; @m: the refusing response.
@@ -2828,7 +2886,11 @@ static int dap_start_is_awaited(e_dap_session *s, struct json_object *m)
 static void dap_start_refused(e_dap_session *s, struct json_object *m)
 {
  free(s->start_error);
- s->start_error = strdup(dap_refusal_text(m));
+ if (s->start_words_n > 0)
+  s->start_error = strdup(s->start_words);
+ else
+  s->start_error = strdup(dap_refusal_text(m));
+ dap_cut_console_pointer(s->start_error);
  s->start_failed = 1;
 }
 
@@ -3797,6 +3859,7 @@ static void dap_free_now(e_dap_session *s)
  dap_stage_clear(s);
  e_dap_reader_free(&s->rd);
  free(s->start_error);
+ free(s->start_words);
  free(s->program);
  free(s->entry_func);
  free(s->exit_query);
