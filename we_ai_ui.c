@@ -10452,11 +10452,9 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
    continue;               /* the owner laid the box out again at the new size */
   if (!was_armed && wpe_ai_question_armed())
    wpe_paint_ask_again(&ask);   /* nothing typed before is in front of the answer */
-  if ((!was_armed && wpe_ai_question_armed()) || (!was_enter && wpe_ai_question_enter_ok())) {
-   if (ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
-    break;                 /* armed: the key row is the box's own now */
-  } else if (c == WPE_AI_QUESTION_NOTE && ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
-   break;
+  if ((c == WPE_AI_QUESTION_NOTE || (!was_armed && wpe_ai_question_armed()) || (!was_enter && wpe_ai_question_enter_ok()))
+      && ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
+   break;                  /* armed: the key row is the box's own now */
   if (c == WPE_AI_QUESTION_NOTE)
    continue;
   fr = ai_ask_box_frame(&s);

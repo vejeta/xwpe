@@ -497,7 +497,7 @@ static int paint_key_can_answer(int c)
 static int paint_key_only_moves(int c)
 {
  return c < 0 || c == CUP || c == CDO || c == CLE || c == CRI || c == BUP || c == BDO || c == POS1 || c == ENDE ||
-        c == WPE_TAB;
+        c == WPE_TAB || c == WPE_SCROLL_UP || c == WPE_SCROLL_DOWN;
 }
 
 /**
