@@ -92,9 +92,7 @@ def _edit_and_accept(s, want, instr="change it"):
     s.key("y", delay=0.8)
     trace = os.path.join(os.path.dirname(s.path), "e.trace")
     assert wait_trace(s, trace, "edit applied"), _read(trace)
-    s.key("\033OQ", delay=0.3)                              # F2: save
-    wait_until(s, lambda: _read(s.path) == want, 12, what="the file to hold the edited text")
-    return _read(s.path)
+    return s.saved_text()                                   # F2, and the file once it is written
 
 
 def _expected(lo, hi, which):
