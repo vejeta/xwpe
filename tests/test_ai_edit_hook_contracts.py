@@ -227,7 +227,8 @@ def test_half_a_failed_hooks_work_is_never_shown_as_the_agents_text(tmp_path):
 # end, and more than the 4,000,000 bytes a reload reads.
 HOOK_RESULTS_NOT_HELD = {
     "zero-byte": 'printf "int a = 1;\\n\\000int LAST;\\n" > "$1"',
-    "too-long": '{ yes "int padding_of_one_line;" | head -c 4200000; echo "int LAST;"; } > "$1"',
+    "too-long": "awk 'BEGIN { for (i = 0; i < 170000; i++) print \"int padding_of_one_line;\"; "
+                "print \"int LAST;\" }' > \"$1\"",
 }
 
 
