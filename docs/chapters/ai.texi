@@ -2414,7 +2414,9 @@ tool loop, it hosts a real coding-agent CLI -- @strong{Claude Code} first -- tha
 runs @emph{its own} tools, with xwpe as the front-end.
 
 Choose the engine in @samp{Options}, @samp{AI} (the @samp{Agent engine} radio:
-@samp{Built-in} or @samp{Claude Code}).  With @samp{Claude Code} selected,
+@samp{Built-in} or @samp{Claude Code}).  When you change the backend there to
+@samp{Claude CLI}, the agent follows and the bar says so; choose @samp{Built-in}
+again to keep the editor's own loop.  With @samp{Claude Code} selected,
 @kbd{Alt-A g} starts a persistent @command{claude} session (a bidirectional
 stream-json subprocess on the fd-loop).  Its answer text and tool activity stream
 into the pane; when one of its tools writes a file, xwpe reloads that file into

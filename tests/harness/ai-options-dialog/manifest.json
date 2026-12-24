@@ -129,6 +129,13 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-options-14b",
+   "requirement": "Backend selection",
+   "layer": "config-file",
+   "test": "tests/test_ai_options_persist.py::test_the_agent_follows_the_pick_of_the_claude_cli_and_built_in_stays_selectable",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-options-14",
    "requirement": "Backend selection",
    "layer": "config-file",
