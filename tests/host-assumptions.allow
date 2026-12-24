@@ -6,7 +6,7 @@ tests/test_ai_contain_face.py 4 1 the row skips when the probe says the machine 
 tests/contain_lock_probe.py H2 2 clean-up of what the guarded call just made: os.close of the descriptor io_uring_setup returned and os.waitpid of the child the probe itself started; neither can be refused
 tests/test_debugger_chain_outcome.py 1 1 copies /usr/bin/true as t.e only for gdb to load as a file; gdb does not run it in that row (if it ever goes red, read renamed-tool-runs in the host facts first)
 tests/gui_owner.py 4 2 the real home folder of the account (the guard that keeps a row's HOME off it, and the shared server folder under it); the account's home is not a fact a row skips for
-tests/wpe_driver.py 4 3 contain_word and web_word build the pane header's words from the namespaces, open-network and resolver facts: they build a value, they do not decide a skip
+tests/wpe_driver.py 4 4 contain_word and web_word build the pane header's words from the namespaces, open-network and resolver facts: they build a value, they do not decide a skip
 tests/contain_support.py 4 1 sandbox_word_expected builds the same word for the rows that compare it: a value, not a skip
 tests/test_ai_contain_lookups.py 4 1 the lane's folder row skips where / belongs to an unknown user (a user namespace): there no $TMPDIR is taken and the folder cannot be counted under the row's own
 # The skips below are decided in the row (pytest.skip("this kernel/machine/host/system ...")).  Revisit trigger: each moves onto a declared fact when its pass comes; a control run in the row is the measurement for the io_uring and 32-bit ones.

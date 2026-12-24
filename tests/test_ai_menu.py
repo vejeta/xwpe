@@ -107,7 +107,7 @@ def test_menu_shows_clear_labels_and_state(tmp_path):
                     env_extra=env) as s:
         s.key(ALT.AI); s._drain(0.6)
         disp = "\n".join(s.display())
-    for want in ("Build & fix (agent)", "Permissions: edits",
+    for want in ("Build & fix (agent)", "Permission policy: edits",
                  "Clear conversation", "AI settings", "----"):
         assert want in disp, "menu missing %r:\n%s" % (want, disp)
     # the old jargon is gone, and the settings moved out of the action list

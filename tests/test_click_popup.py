@@ -172,7 +172,7 @@ TAP_ROWS = [
     ("\033f", r"Save As"),          # a bar dropdown, a row that opens a dialog
     ("\033o", r"AI "),              # a bar dropdown, a row below the first
     ("\033w", r"Tile"),             # a bar dropdown, a row that acts at once
-    ("\033a", r"Permissions"),      # the prefix dropdown
+    ("\033a", r"Permission policy"),   # the prefix dropdown
 ]
 
 

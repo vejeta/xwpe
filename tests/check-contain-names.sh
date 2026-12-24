@@ -67,7 +67,7 @@ literal() {
   grep -HnE "$2" "$1" 2>/dev/null | grep -vE '^[^:]*:[0-9]+:[[:space:]]*(/\*|//|\*([[:space:]/]|$))'
 }
 
-resolver_file()  { outside "$1" 'CONTAIN_RESOLV_FILE' contain_dns_system; }
+resolver_file()  { outside "$1" 'CONTAIN_RESOLV_FILE' 'contain_dns_system|contain_dns_system_in_run|contain_dns_is_system'; }
 option_macros()  { outside "$1" 'CONTAIN_DNS_OPT_(NONE|FORWARD|HOST)' contain_argv_dns_options; }
 # the option words spelled out anywhere but a #define: the quoted word alone
 option_spelled() { literal "$1" '"--dns(-forward|-host)?"' | grep -v '#[[:space:]]*define'; }

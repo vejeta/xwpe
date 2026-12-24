@@ -1,0 +1,224 @@
+"""Hosted engine: what it gets when its session ends.
+
+An engine keeps its conversation in files of its own and writes the last of it when its input ends.  At rest it
+gets that moment, whoever ends the session: Esc at the prompt, or the editor's own end.  One that does not go is
+killed, so the editor never waits long for it, and one in the middle of a turn is ended at once, so it changes no
+file after he ended it.
+"""
+import fcntl
+import os
+import signal
+import sys
+import textwrap
+
+import pytest
+
+import gui_owner
+from build_config import requires
+from wpe_driver import ALT, WpeSession, wait_screen, wait_trace, wait_until
+
+pytestmark = requires("enable-ai-agent-host")
+
+ESC = "\033"
+QUIT = "\033x"
+GRACE_S = 2                 # WPE_CHILD_END_GRACE_MS
+LEAVE_S = 3                 # what the editor's own end takes beside it
+
+# A turn that ends (or, with "busy", one that goes on), then the end of the input: a last line on the output, a
+# little work (three programs), and the note.  "deaf" stays after its input ended.  It holds a lock while it lives.
+ENGINE = textwrap.dedent('''\
+    import fcntl, json, os, signal, subprocess, sys
+    KIND, SIDE = %(kind)r, %(side)r
+    alive = open(os.path.join(SIDE, "alive"), "w")
+    fcntl.flock(alive, fcntl.LOCK_EX)
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    sys.stdin.readline()
+    emit({"type": "system", "subtype": "init", "session_id": "m"})
+    emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "FIRSTBLOCK"}]}})
+    if KIND != "busy":
+        emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+    while sys.stdin.readline():
+        pass
+    emit({"type": "system", "subtype": "bye"})
+    for i in range(3):
+        subprocess.run(["python3", "-c", "pass"])
+    with open(os.path.join(SIDE, "saved"), "w") as fh:
+        fh.write("conversation")
+    while KIND == "deaf":
+        signal.pause()
+''')
+
+
+def _session(tmp_path, kind):
+    ws, side = tmp_path / "ws", tmp_path / "side"
+    ws.mkdir()
+    side.mkdir()
+    (ws / "engine.py").write_text(ENGINE % {"kind": kind, "side": str(side)})
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "HOME": str(tmp_path / "home"),
+           "XWPE_AI_HOST_CMD": "python3 %s" % (ws / "engine.py"), "XWPE_AI_HOST_WRITE": str(side),
+           "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+    (tmp_path / "home").mkdir()
+    return WpeSession(str(ws), "x\n", env_extra=env, filename="t.c"), side
+
+
+def _start(s, trace, side, at_rest):
+    s.key(ALT.AI, delay=0.5)
+    s.key("g", delay=0.5)
+    s.key("go", "\r", delay=0.5)
+    assert wait_screen(s, "FIRSTBLOCK", tmo=20), "\n".join(s.display())
+    if at_rest:
+        assert wait_until(s, lambda: "host result is_error=0" in trace.read_text(), 20), trace.read_text()
+    assert not _is_gone(side), "the engine does not hold its lock: the row could not tell its end"
+
+
+def _is_gone(side):
+    """The engine holds its lock no more."""
+    with open(side / "alive") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+    return True
+
+
+def _wait_gone(side):
+    gui_owner.wait_for(lambda: _is_gone(side), "the engine's end", 5)
+
+
+# @scenario SC-ai-agent-53d
+@pytest.mark.parametrize("how", ["esc", "quit", "signal"])
+def test_an_engine_at_rest_writes_down_its_conversation(tmp_path, how):
+    session, side = _session(tmp_path, "polite")
+    with session as s:
+        _start(s, tmp_path / "ai.trace", side, True)
+        if how == "esc":
+            s.key(ALT.AI, delay=0.5)
+            s.key("g", delay=0.8)
+            s.key(ESC, delay=0.8)
+            assert wait_screen(s, "session ended", tmo=10), "\n".join(s.display())
+        elif how == "quit":
+            s.key(QUIT, delay=1.0)
+        else:
+            os.kill(s.proc.pid, signal.SIGTERM)
+        gui_owner.wait_for(lambda: _is_gone(side), "the engine's end", 10)
+        assert (side / "saved").exists(), "the engine was ended before it had saved anything"
+
+
+def _the_review_stands_before_him(s, trace):
+    """It came by itself, in the place of what he asked for: it takes no plain letter."""
+    assert wait_trace(s, trace, gui_owner.QUESTION_UNASKED, 30), trace.read_text()[-1500:]
+
+
+def _end_and_open_the_review(s, trace, side):
+    """Esc at the prompt ends the session; the engine goes, and the review comes by itself."""
+    s.key(ALT.AI, delay=0.5)
+    s.key("g", delay=0.8)
+    s.key(ESC, delay=0.8)
+    assert wait_screen(s, "session ended", tmo=10), "\n".join(s.display())
+    _wait_gone(side)
+
+    _the_review_stands_before_him(s, trace)       # his Esc is the act: it comes with no other key
+    return "\n".join(s.display())
+
+
+# @scenario SC-ai-agent-53g
+@pytest.mark.parametrize("before", ["", "early.txt"])
+def test_a_file_an_engine_writes_in_its_last_moment_is_in_the_review(tmp_path, monkeypatch, before):
+    """The review is made when the engine can write no more: also when its turn had changed nothing."""
+    source = ENGINE.replace("while KIND ==", "open('late.txt', 'w').write('late')\nwhile KIND ==")
+    if before:
+        source = source.replace('if KIND != "busy":', 'open(%r, "w").write("early")\nif KIND != "busy":' % before)
+    monkeypatch.setattr(sys.modules[__name__], "ENGINE", source)
+    session, side = _session(tmp_path, "polite")
+    trace = tmp_path / "ai.trace"
+    with session as s:
+        _start(s, trace, side, True)
+        screen = _end_and_open_the_review(s, trace, side)
+        assert (tmp_path / "ws" / "late.txt").exists()
+        assert "late.txt" in screen and before in screen, screen
+
+
+def _release(fifo):
+    """Let the engine that reads the fifo go on; False while it does not read it yet."""
+    try:
+        fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return False
+    os.close(fd)
+    return True
+
+
+# @scenario SC-ai-agent-53h
+@pytest.mark.parametrize("before,late", [("", True), ("early.txt", True), ("", False)])
+def test_a_new_task_waits_for_the_engine_that_still_ends(tmp_path, monkeypatch, before, late):
+    """He ends the session and asks for the next one at once, while the engine writes its last file: that file is in
+    the review he gets first.  When there is nothing to review, what he typed meanwhile is the new task."""
+    source = ENGINE.replace("while KIND ==", "open(os.path.join(SIDE, 'go')).read()\n%swhile KIND =="
+                            % ("open('late.txt', 'w').write('late')\n" if late else ""))
+    if before:
+        source = source.replace('if KIND != "busy":', 'open(%r, "w").write("early")\nif KIND != "busy":' % before)
+    monkeypatch.setattr(sys.modules[__name__], "ENGINE", source)
+    session, side = _session(tmp_path, "polite")
+    os.mkfifo(side / "go")
+    trace = tmp_path / "ai.trace"
+    with session as s:
+        _start(s, trace, side, True)
+        s.key(ALT.AI, delay=0.5)
+        s.key("g", delay=0.8)
+        s.key(ESC, delay=0.1)
+        s.key(ALT.AI, delay=0.1)
+        s.key("g", delay=0.1)
+        s.key("second task", delay=0.1)
+        s.key("\r", delay=0.1)
+        assert wait_until(s, lambda: _release(side / "go"), 5, what="the engine at its last file"), trace.read_text()[-900:]
+        if not late:
+            assert wait_until(s, lambda: trace.read_text().count("host send") == 2, 30), trace.read_text()[-1500:]
+            assert gui_owner.REVIEW_SETTLED not in trace.read_text()
+            return
+        _the_review_stands_before_him(s, trace)
+        screen = "\n".join(s.display())
+        assert (tmp_path / "ws" / "late.txt").exists(), "the engine was gone before it wrote"
+        assert "late.txt" in screen and before in screen, screen
+
+
+# @scenario SC-ai-agent-53g
+def test_what_he_wrote_between_the_turn_and_the_end_stays_his(tmp_path, monkeypatch):
+    """The turn wrote a file, he changed it in another program, and the session ended: r leaves his text."""
+    monkeypatch.setattr(sys.modules[__name__], "ENGINE", ENGINE.replace(
+        'if KIND != "busy":', 'open("early.txt", "w").write("early")\nif KIND != "busy":'))
+    session, side = _session(tmp_path, "polite")
+    trace, early = tmp_path / "ai.trace", tmp_path / "ws" / "early.txt"
+    with session as s:
+        _start(s, trace, side, True)
+        assert wait_until(s, lambda: "changeset looked n=" in trace.read_text(), 60), trace.read_text()[-1500:]
+        early.write_text("his own words\n")
+        screen = _end_and_open_the_review(s, trace, side)
+        assert "changed since" in screen, screen
+        s.open_question_by_key()
+        s.key("r", delay=0.8)
+        assert wait_trace(s, trace, "changeset revert", 30), trace.read_text()[-1500:]
+    assert early.read_text() == "his own words\n"
+
+
+# @scenario SC-ai-agent-53e
+def test_an_engine_that_stays_is_killed_and_the_editor_does_not_wait_long(tmp_path):
+    session, side = _session(tmp_path, "deaf")
+    with session as s:
+        _start(s, tmp_path / "ai.trace", side, True)
+        s.key(QUIT, delay=0.2)
+        s.ended_within(GRACE_S + LEAVE_S)
+    assert (side / "saved").exists()
+    _wait_gone(side)
+
+
+# @scenario SC-ai-agent-53f
+def test_an_engine_in_a_turn_is_ended_at_once(tmp_path):
+    """Its window is closed while it works: nothing of it goes on for a moment more."""
+    session, side = _session(tmp_path, "busy")
+    with session as s:
+        _start(s, tmp_path / "ai.trace", side, False)
+        s.key(QUIT, delay=0.2)
+        s.ended_within(GRACE_S + LEAVE_S)
+    _wait_gone(side)
+    assert not (side / "saved").exists(), "an engine at work went on after the end"

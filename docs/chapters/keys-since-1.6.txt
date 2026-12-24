@@ -14,7 +14,7 @@ After Alt-G | 67 | Alt-G C | Complete at cursor ==> After Alt-A | 67 | Alt-A C |
 After Alt-G | 70 | Alt-G F | Multi-file edit ==> After Alt-A | 70 | Alt-A F | Multi-file edit
 After Alt-G | 71 | Alt-G G | Agent (tools) ==> After Alt-A | 71 | Alt-A G | Agent (tools)
 After Alt-G | 66 | Alt-G B | Build and fix (agent) ==> After Alt-A | 66 | Alt-A B | Build and fix (agent)
-After Alt-G | 89 | Alt-G Y | Permissions ==> After Alt-A | 89 | Alt-A Y | Permissions
+After Alt-G | 89 | Alt-G Y | Permissions ==> After Alt-A | 89 | Alt-A Y | Permission policy
 After Alt-G | 82 | Alt-G R | Read folders ==> After Alt-A | 82 | Alt-A R | Read folders
 After Alt-G | 73 | Alt-G I | Containment info ==> After Alt-A | 73 | Alt-A I | Containment info
 After Alt-G | 78 | Alt-G N | Clear conversation ==> After Alt-A | 78 | Alt-A N | Clear conversation

@@ -65,6 +65,8 @@ int wpe_legacy_dir(char *buf, size_t n);
 /* $XDG_STATE_HOME/xwpe when that variable is absolute, else
    <home>/.local/state/xwpe.  Not made here.  0, or -1 when there is no place. */
 int wpe_state_dir(char *buf, size_t n);
+/* <home>/.local/state/xwpe, whatever that variable says: older conversations are still there. */
+int wpe_home_state_dir(char *buf, size_t n);
 
 /* $XDG_CONFIG_HOME/xwpe when that variable is absolute, else
    <home>/.config/xwpe.  Not made here.  0, or -1 when there is no place. */

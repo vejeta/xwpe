@@ -8,6 +8,7 @@ C1|wpe_contain_cli_text_web	HOSTCMD-NO-NETWORK: a profile names its own network
 C1|wpe_contain_host_claude	HOSTCMD-NO-NETWORK: a profile names its own network
 C1|wpe_contain_host_claude_web	HOSTCMD-NO-NETWORK: a profile names its own network
 C1|wpe_contain_host_command	HOSTCMD-NO-NETWORK: a profile names its own network
+C1|wpe_contain_host_command_own	the user's own command has the network of his terminal: the third answer the owner is to give, named by the profile until it lands
 C1|wpe_contain_local_model	HOSTCMD-NO-NETWORK: a profile names its own network
 C2b|contain_endpoint_of	HOSTCMD-NO-NETWORK: a second reader of the profile's net
 C2b|wpe_contain_egress_note	HOSTCMD-NO-NETWORK: a second reader of the profile's net

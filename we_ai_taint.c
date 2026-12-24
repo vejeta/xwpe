@@ -46,7 +46,13 @@ typedef struct {
  char *line;                               /* the command, as the model wrote it */
  TaintFile files[TAINT_FILES_MAX];
  int nfiles;
+ unsigned round;                           /* the round of taint_net_round the y was given in */
 } TaintCommand;
+
+/* Which round of the web switch is going: it goes up each time he turns web access off.  A yes that opened the
+   network holds in the round it was given in, so turning the switch off ends every one, in every conversation,
+   and turning it on again brings none back. */
+static unsigned taint_net_round = 1;
 
 /* One conversation's facts: what the user typed in it, the first thing read, and what he allowed after the read. */
 struct WpeAiTaint {
@@ -56,13 +62,14 @@ struct WpeAiTaint {
  char *source;                             /* the first thing read, NULL when none */
  char *hosts[WPE_AI_TAINT_HOSTS_MAX];      /* the hosts allowed, letters folded */
  int nhosts;
+ unsigned hosts_round;                     /* the round those hosts were allowed in */
  TaintCommand commands[WPE_AI_TAINT_COMMANDS_MAX]; /* the commands allowed, with the files they name at the y */
  int ncommands;
  TaintFile typed_files[TAINT_TYPED_FILES_MAX];      /* the files the user's own words name, as they were when he typed */
  int ntyped_files;
  char *refused[WPE_AI_TAINT_COMMANDS_MAX];  /* the commands he said no to since his last message */
  int nrefused;
- int all_commands;                         /* he said a: no more questions for commands in this conversation */
+ unsigned all_commands;                    /* he said a: no more questions for commands in this conversation; the round he said it in, 0 for never */
  char changed_file[TAINT_PATH_MAX];        /* the file that made the last command ask again, or "" */
  int changed_typed;                        /* that command was one he typed (the words say "since you typed it") */
 };
@@ -901,7 +908,7 @@ static int taint_host_allowed(const char *host)
  int i, found = 0;
 
  if (!folded) return 0;
- for (i = 0; i < taint_cur->nhosts && !found; i++)
+ for (i = 0; taint_cur->hosts_round == taint_net_round && i < taint_cur->nhosts && !found; i++)
   found = strcmp(taint_cur->hosts[i], folded) == 0;
  free(folded);
  return found;
@@ -918,6 +925,11 @@ void wpe_ai_taint_allow(const char *host)
 {
  char *kept;
 
+ if (taint_cur->hosts_round != taint_net_round) {       /* the hosts of a round that ended */
+  while (taint_cur->nhosts > 0)
+   free(taint_cur->hosts[--taint_cur->nhosts]);
+  taint_cur->hosts_round = taint_net_round;
+ }
  if (taint_cur->nhosts >= WPE_AI_TAINT_HOSTS_MAX || taint_host_allowed(host)) return;
  kept = taint_dup_folded(host);
  if (kept) taint_cur->hosts[taint_cur->nhosts++] = kept;
@@ -929,6 +941,7 @@ int wpe_ai_taint_command_allowed(const char *command)
 
  for (i = 0; i < taint_cur->ncommands; i++)
   if (strcmp(taint_cur->commands[i].line, command) == 0) {
+   if (taint_cur->commands[i].round != taint_net_round) return 0;
    memset(taint_cur->changed_file, 0, sizeof taint_cur->changed_file);
    taint_cur->changed_typed = 0;
    return taint_files_still(command, taint_cur->commands[i].files, taint_cur->commands[i].nfiles, 0);
@@ -950,6 +963,7 @@ void wpe_ai_taint_command_allow(const char *command)
   if (!c->line) return;
   taint_cur->ncommands++;
  }
+ c->round = taint_net_round;
  {
   int more;
 
@@ -959,17 +973,22 @@ void wpe_ai_taint_command_allow(const char *command)
 
 void wpe_ai_taint_all_commands_allow(void)
 {
- taint_cur->all_commands = 1;
+ taint_cur->all_commands = taint_net_round;
 }
 
 int wpe_ai_taint_all_commands(void)
 {
- return taint_cur->all_commands;
+ return wpe_ai_taint_all_commands_of(taint_cur);
 }
 
 int wpe_ai_taint_all_commands_of(const WpeAiTaint *t)
 {
- return t && t->all_commands;
+ return t && t->all_commands == taint_net_round;
+}
+
+void wpe_ai_taint_net_yes_end(void)
+{
+ taint_net_round++;
 }
 
 void wpe_ai_taint_command_refuse(const char *command)

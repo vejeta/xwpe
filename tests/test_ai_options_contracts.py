@@ -346,7 +346,7 @@ def test_ai_menu_has_no_model_row(tmp_path):
     last = next((i for i, ln in enumerate(disp) if "AI settings..." in ln), -1)
     assert 0 <= first < last, "the Alt-A menu did not open:\n" + "\n".join(disp)
     menu = disp[first:last + 1]
-    assert any("Permissions:" in ln for ln in menu), "no Permissions row:\n" + "\n".join(menu)
+    assert any("Permission policy:" in ln for ln in menu), "no Permission policy row:\n" + "\n".join(menu)
     assert not any("Model" in ln or "model" in ln for ln in menu), \
         "the Alt-A menu still has a Model row:\n" + "\n".join(menu)
 

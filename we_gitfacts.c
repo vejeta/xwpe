@@ -26,6 +26,16 @@ const char *const wpe_git_identity_keys[WPE_GIT_IDENTITY_VALUES] = {
 #define GF_VALUE_ON "true"
 /* The origin prefix of a file, and the keys whose value is an include, not a program. */
 #define GF_ORIGIN_FILE "file:"
+/* Where git looks for the system's config and the user's own: the variable that names one in place of the two in his
+   home, their names there, and the system's usual place. */
+#define GF_GLOBAL_VARIABLE "GIT_CONFIG_GLOBAL"
+#define GF_HOME_CONFIG     ".gitconfig"
+#define GF_XDG_CONFIG      "git/config"
+#define GF_SYSTEM_CONFIG   "/etc/gitconfig"
+/* The name a repository's git folder, or the file that names it, has in its work tree. */
+#define GF_DOTGIT          ".git"
+/* The key the answer about the user's own files alone is kept under: no repository has it. */
+#define GF_USERS_OWN       ""
 
 void wpe_gitfacts_init(WpeGitFacts *f)
 {
@@ -44,11 +54,50 @@ void wpe_gitfacts_free(WpeGitFacts *f)
  for (i = 0; i < f->nfiles; i++)
   free(f->files[i]);
  free(f->files);
+ for (i = 0; i < f->nstate; i++)
+  free(f->state[i]);
+ free(f->state);
  for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++) {
   free(f->git_identity[i]);
   free(f->user_git_identity[i]);
  }
  memset(f, 0, sizeof *f);
+}
+
+/** gf_add_state - Remember a file the answer hangs on, there or not.  Return: 0, or -1 out of memory. */
+static int gf_add_state(WpeGitFacts *f, const char *path)
+{
+ char **v = realloc(f->state, (f->nstate + 1) * sizeof *v);
+
+ if (!v)
+  return -1;
+ f->state = v;
+ v[f->nstate] = strdup(path);
+ return v[f->nstate] ? (f->nstate++, 0) : -1;
+}
+
+/**
+ * gf_add_user_state - The config files git would read for the user if they were there.
+ * One made while the answer is kept names hooks for every repository, and no origin of the listing told of it.
+ * Return: 0, or -1 out of memory.
+ */
+static int gf_add_user_state(WpeGitFacts *f)
+{
+ const char *named = getenv(GF_GLOBAL_VARIABLE);
+ char home[WPE_PATH_SIZE], base[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
+
+ if (gf_add_state(f, GF_SYSTEM_CONFIG) != 0)
+  return -1;
+ if (named && *named)
+  return gf_add_state(f, named);        /* git reads this one and neither of the two below */
+ if (wpe_user_home(home, sizeof home) != 0)
+  return 0;
+ if (wpe_path_join(path, sizeof path, home, GF_HOME_CONFIG) == 0 && gf_add_state(f, path) != 0)
+  return -1;
+ if (wpe_xdg_base(WPE_XDG_CONFIG, home, 1, base, sizeof base) != 0 ||
+     wpe_path_join(path, sizeof path, base, GF_XDG_CONFIG) != 0)
+  return 0;
+ return gf_add_state(f, path);
 }
 
 /** wpe_gitfacts_user_files_done - See we_gitfacts.h. */
@@ -64,7 +113,7 @@ int wpe_gitfacts_user_files_done(WpeGitFacts *f)
  }
  f->user_places = f->n;
  f->user_places_known = 1;
- return 0;
+ return gf_add_user_state(f);
 }
 
 /** wpe_gitfacts_read_file - See we_gitfacts.h. */
@@ -112,6 +161,13 @@ int wpe_git_identity_takes_mail_variable(const char *const who[WPE_GIT_IDENTITY_
 void wpe_gitfacts_fail(WpeGitFacts *f)
 {
  f->failed = 1;
+}
+
+/** wpe_gitfacts_refuse - See we_gitfacts.h. */
+void wpe_gitfacts_refuse(WpeGitFacts *f)
+{
+ f->failed = 1;
+ f->refused = 1;
 }
 
 /**
@@ -280,6 +336,27 @@ const char *wpe_gitfacts_file(const WpeGitFacts *f, size_t i)
  return i < f->nfiles ? f->files[i] : NULL;
 }
 
+/** gf_take_state_lines - The files git's answer hangs on, one a line, absolute.  Return: 0, or -1 out of memory. */
+static int gf_take_state_lines(WpeGitFacts *f, const char *lines)
+{
+ char path[WPE_PATH_SIZE];
+ size_t n;
+
+ for (lines += strspn(lines, "\r\n"); *lines; lines += strspn(lines, "\r\n")) {
+  n = strcspn(lines, "\r\n");
+  if (n >= sizeof path)
+   f->failed = 1;               /* it could not be watched */
+  else {
+   memcpy(path, lines, n);
+   path[n] = '\0';
+   if (gf_add_state(f, path) != 0)
+    return -1;
+  }
+  lines += n;
+ }
+ return 0;
+}
+
 /** wpe_gitfacts_take_hooks - See we_gitfacts.h. */
 int wpe_gitfacts_take_hooks(WpeGitFacts *f, const char *answer, const char *dir)
 {
@@ -292,7 +369,7 @@ int wpe_gitfacts_take_hooks(WpeGitFacts *f, const char *answer, const char *dir)
  }
  memcpy(word, answer, n);
  word[n] = '\0';
- return gf_add_relative(f, dir, word, 1, 1);
+ return gf_take_state_lines(f, answer + n) != 0 ? -1 : gf_add_relative(f, dir, word, 1, 1);
 }
 
 /**
@@ -359,6 +436,21 @@ static int gf_key_is_include(const char *key)
 }
 
 /**
+ * gf_untilde - A path of a config with its "~/" put as the home git takes it for, $HOME.
+ * @out/@sz: receive it.  Return: 0, or -1 for another user's home ("~name") and a path that does not fit.
+ */
+static int gf_untilde(const char *word, char *out, size_t sz)
+{
+ char home[WPE_PATH_SIZE];
+
+ if (word[0] != '~')
+  return wpe_path_copy(out, sz, word);
+ if (word[1] != '/' || wpe_user_home(home, sizeof home) != 0)
+  return -1;
+ return wpe_path_join(out, sz, home, word + 2);
+}
+
+/**
  * gf_take_include - The file an include names is a place git reads, active or
  * not: an includeIf that is inactive now becomes active when the user's git
  * is on another branch, and git's own listing does not show it.
@@ -367,14 +459,11 @@ static int gf_key_is_include(const char *key)
  */
 static int gf_take_include(WpeGitFacts *f, const char *value, const char *dir, const char *origin_dir)
 {
- char path[WPE_PATH_SIZE], home[WPE_PATH_SIZE];
+ char path[WPE_PATH_SIZE];
 
  if (!value[0])
   return 0;
- if (strncmp(value, "~/", 2) == 0) {
-  if (wpe_user_home(home, sizeof home) != 0 || wpe_path_join(path, sizeof path, home, value + 2) != 0)
-   return 0;
- } else if (value[0] == '~' || wpe_path_copy(path, sizeof path, value) != 0)
+ if (gf_untilde(value, path, sizeof path) != 0)
   return 0;
  return gf_add_relative(f, origin_dir[0] ? origin_dir : dir, path, 0, 0);
 }
@@ -388,7 +477,7 @@ static int gf_take_include(WpeGitFacts *f, const char *value, const char *dir, c
 static int gf_take_value(WpeGitFacts *f, const char *key, const char *value, const char *dir,
                          const char *origin_dir)
 {
- char word[WPE_PATH_SIZE];
+ char word[WPE_PATH_SIZE], whole[WPE_PATH_SIZE];
  const char *p = value;
  int first = 1, folder = strcmp(key, GF_HOOKS_KEY) == 0;
 
@@ -402,8 +491,9 @@ static int gf_take_value(WpeGitFacts *f, const char *key, const char *value, con
   if (first && w[0] == '!')
    w++;                         /* an alias that runs a shell command */
   first = 0;
-  if (!w[0] || w[0] == '-' || w[0] == '$')
+  if (!w[0] || w[0] == '-' || w[0] == '$' || gf_untilde(w, whole, sizeof whole) != 0)
    continue;
+  w = whole;
   if (gf_add_relative(f, dir, w, folder, 1) != 0 ||
       (origin_dir[0] && w[0] != '/' && gf_add_relative(f, origin_dir, w, folder, 1) != 0))
    return -1;
@@ -552,9 +642,9 @@ const char *wpe_gitfacts_mark(const WpeGitFacts *f, const char *path)
 
 /* ---- the answers kept between questions ---------------------------------- */
 
-/* How many workspaces' answers are kept: the one the user works in, and a few
-   others the assistant visited. */
-#define GF_CACHE_MAX 8
+/* How many answers are kept: every repository the scan keeps of one workspace
+   (WPE_GIT_ENTRY_MAX, 512), and those of the workspaces visited before. */
+#define GF_CACHE_MAX 1024
 
 /* What identifies a config file's state is its content: the hash record's note
    of it (the kind of object, its size and the SHA-256 of what is in it).  A
@@ -636,37 +726,214 @@ const WpeGitFacts *wpe_gitfacts_cache_get(const char *dir)
 
  if (!e)
   return NULL;
- if (!gf_cache_fresh(e)) {
-  gf_cache_drop(e);
+ return gf_cache_fresh(e) ? &e->facts : NULL;
+}
+
+/**
+ * gf_note - Note a file as it is now, and the file at its end when it is a link.
+ *
+ * The record knows a link by the name it holds.  A ~/.gitconfig that is a link into a folder of dotfiles changes
+ * with the file there, and git reads that one.  Return: 0, or -1 out of memory.
+ */
+static int gf_note(WpeRunHashes *ids, const char *path)
+{
+ char end[WPE_PATH_SIZE];
+
+ if (wpe_runhash_note(ids, path, WPE_RUNHASH_STEERS) != 0)
+  return -1;
+ if (wpe_runhash_find(ids, path)->state != WPE_RUNHASH_LINK || !realpath(path, end))
+  return 0;
+ return wpe_runhash_note(ids, end, WPE_RUNHASH_STEERS);
+}
+
+/** gf_note_answer - Note every file the answer @f hangs on, as it is now.  Return: 0, or -1 out of memory. */
+static int gf_note_answer(WpeRunHashes *ids, const WpeGitFacts *f)
+{
+ size_t i;
+
+ for (i = 0; i < f->n; i++)
+  if (gf_place_is_read_config(&f->v[i]) && gf_note(ids, f->v[i].lex) != 0)
+   return -1;
+ for (i = 0; i < f->nstate; i++)
+  if (gf_note(ids, f->state[i]) != 0)
+   return -1;
+ return 0;
+}
+
+/* ---- the look before the question ----
+
+   Memory that runs out here loses a note, and an answer whose file was not noted is not kept. */
+
+/** wpe_gitfacts_before_answer - See we_gitfacts.h. */
+void wpe_gitfacts_before_answer(WpeGitFactsBefore *b, const WpeGitFacts *f)
+{
+ (void)gf_note_answer(&b->ids, f);
+}
+
+/** gf_before_last - Note what the last answer kept for @dir hung on, stale or not. */
+static void gf_before_last(WpeGitFactsBefore *b, const char *dir)
+{
+ const GfCacheEntry *e = gf_cache_find(dir);
+
+ if (e)
+  wpe_gitfacts_before_answer(b, &e->facts);
+}
+
+/** wpe_gitfacts_before_user - See we_gitfacts.h. */
+void wpe_gitfacts_before_user(WpeGitFactsBefore *b)
+{
+ WpeGitFacts names;
+
+ wpe_gitfacts_init(&names);
+ (void)gf_add_user_state(&names);
+ wpe_gitfacts_before_answer(b, &names);
+ wpe_gitfacts_free(&names);
+ gf_before_last(b, GF_USERS_OWN);
+}
+
+/** gf_before_folder - Note the files of the git folder @gitdir an answer can hang on. */
+static void gf_before_folder(WpeGitFactsBefore *b, const char *gitdir)
+{
+ static const char *const names[] = { "config", "HEAD", "config.worktree", "reftable/tables.list" };
+ char path[WPE_PATH_SIZE];
+ size_t i;
+
+ for (i = 0; gitdir && gitdir[0] && i < sizeof names / sizeof names[0]; i++)
+  if (wpe_path_join(path, sizeof path, gitdir, names[i]) == 0)
+   (void)gf_note(&b->ids, path);
+}
+
+/** wpe_gitfacts_before_repository - See we_gitfacts.h. */
+void wpe_gitfacts_before_repository(WpeGitFactsBefore *b, const char *dir, const char *gitdir, const char *common)
+{
+ char below[WPE_PATH_SIZE];
+
+ if (wpe_path_join(below, sizeof below, dir, GF_DOTGIT) == 0)
+  gf_before_folder(b, below);
+ gf_before_folder(b, gitdir);
+ if (common && (!gitdir || strcmp(common, gitdir) != 0))
+  gf_before_folder(b, common);
+ gf_before_last(b, dir);
+}
+
+/** wpe_gitfacts_before_free - See we_gitfacts.h. */
+void wpe_gitfacts_before_free(WpeGitFactsBefore *b)
+{
+ wpe_runhash_free(&b->ids);
+ memset(b, 0, sizeof *b);
+}
+
+/** gf_noted_as - Did one of the two looks before note this file as it is now? */
+static int gf_noted_as(const WpeGitFactsBefore *user, const WpeGitFactsBefore *own, const WpeRunHash *now)
+{
+ const WpeGitFactsBefore *look = own && wpe_runhash_find(&own->ids, now->path) ? own : user;
+
+ return look && wpe_runhash_find(&look->ids, now->path) && wpe_runhash_judge(&look->ids, now) == WPE_RUNHASH_SAME;
+}
+
+/** gf_all_as_noted - Are the files of @now all as one of the looks before noted them? */
+static int gf_all_as_noted(const WpeRunHashes *now, const WpeGitFactsBefore *user, const WpeGitFactsBefore *own)
+{
+ size_t i;
+
+ for (i = 0; i < now->n; i++)
+  if (!gf_noted_as(user, own, &now->v[i]))
+   return 0;
+ return 1;
+}
+
+/** gf_note_again - Look again at every file a look before noted.  Return: 0, or -1 out of memory. */
+static int gf_note_again(WpeRunHashes *now, const WpeGitFactsBefore *before)
+{
+ size_t i;
+
+ for (i = 0; before && i < before->ids.n; i++)
+  if (gf_note(now, before->ids.v[i].path) != 0)
+   return -1;
+ return 0;
+}
+
+/**
+ * gf_look_after - The look when the answer is in, held against the ones before.
+ * @now: receives the files the answer hangs on, as they are; for a refusal, which names none, the files that were noted.
+ * Return: 1 when they all stood still, else 0.
+ */
+static int gf_look_after(WpeRunHashes *now, const WpeGitFacts *f, const WpeGitFactsBefore *user, const WpeGitFactsBefore *own)
+{
+ int noted;
+
+ if (f->refused)
+  noted = gf_note_again(now, user) == 0 && gf_note_again(now, own) == 0;
+ else
+  noted = gf_note_answer(now, f) == 0;
+ return noted && gf_all_as_noted(now, user, own);
+}
+
+/** wpe_gitfacts_stood_still - See we_gitfacts.h. */
+int wpe_gitfacts_stood_still(const WpeGitFacts *f, const WpeGitFactsBefore *user, const WpeGitFactsBefore *own)
+{
+ WpeRunHashes now;
+ int still;
+
+ wpe_runhash_init(&now);
+ still = gf_look_after(&now, f, user, own);
+ wpe_runhash_free(&now);
+ return still;
+}
+
+/**
+ * gf_cache_hold - Git refuses a repository now: hold its last answer until the files change again.
+ * @f: the refusal, freed here when an answer is held; @now: the files as they were when it refused, taken over then.
+ * Return: the answer, or NULL when there was none.
+ */
+static const WpeGitFacts *gf_cache_hold(const char *dir, WpeGitFacts *f, WpeRunHashes *now)
+{
+ GfCacheEntry *e = gf_cache_find(dir);
+
+ if (!e)
   return NULL;
- }
+ wpe_runhash_free(&e->ids);
+ e->ids = *now;
+ wpe_runhash_init(now);
+ e->facts.held = 1;
+ wpe_gitfacts_free(f);
+ return &e->facts;
+}
+
+/** gf_cache_take - Put the answer in the table.  @now: the files it hangs on, taken over.  Return: the kept copy, or NULL out of memory. */
+static const WpeGitFacts *gf_cache_take(const char *dir, WpeGitFacts *f, WpeRunHashes *now)
+{
+ GfCacheEntry *e = gf_cache_slot(dir);
+
+ gf_cache_drop(e);
+ e->dir = strdup(dir);
+ if (!e->dir)
+  return NULL;
+ e->facts = *f;
+ memset(f, 0, sizeof *f);
+ e->ids = *now;
+ wpe_runhash_init(now);
  return &e->facts;
 }
 
 /** wpe_gitfacts_cache_put - See we_gitfacts.h. */
-const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f)
+const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f, const WpeGitFactsBefore *user,
+                                          const WpeGitFactsBefore *own)
 {
- GfCacheEntry *e;
- size_t i;
+ const WpeGitFacts *kept = NULL;
+ WpeRunHashes now;
 
- if (f->failed)
+ if (f->failed && !f->refused)
   return NULL;                  /* an incomplete answer is asked again next time */
- e = gf_cache_slot(dir);
- gf_cache_drop(e);
- e->dir = strdup(dir);
- if (!e->dir) {
-  gf_cache_drop(e);
-  return NULL;
- }
- wpe_runhash_init(&e->ids);
- for (i = 0; i < f->n; i++)
-  if (gf_place_is_read_config(&f->v[i]) && wpe_runhash_note(&e->ids, f->v[i].lex, WPE_RUNHASH_STEERS) != 0) {
-   gf_cache_drop(e);
-   return NULL;
-  }
- e->facts = *f;
- memset(f, 0, sizeof *f);
- return &e->facts;
+ wpe_runhash_init(&now);
+ if (!gf_look_after(&now, f, user, own))
+  f->moved = 1;
+ else if (f->refused)
+  kept = gf_cache_hold(dir, f, &now);
+ else
+  kept = gf_cache_take(dir, f, &now);
+ wpe_runhash_free(&now);
+ return kept;
 }
 
 /** wpe_gitfacts_cache_clear - See we_gitfacts.h. */
