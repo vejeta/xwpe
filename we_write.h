@@ -352,6 +352,7 @@ void wpe_write_window_set_unnamed(struct FNST *f);
    and asks, or with wpe_write_many_set(1) leaves the window unwritten and
    marks it (FENSTER.write_refused). */
 void wpe_write_window_read_file(struct FNST *f, const WpeSeen *seen);
+void wpe_write_window_took_bytes(struct FNST *f, const WpeSeen *seen, const char *bytes, size_t len);
 void wpe_write_window_wrote_file(struct FNST *f, const WpeFileIdentity *written,
                                  unsigned long digest);
 unsigned long wpe_write_window_generation(const WpeFileIdentity *id);

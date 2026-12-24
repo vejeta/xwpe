@@ -141,9 +141,31 @@ def test_a_hook_that_writes_by_rename_does_not_make_the_next_save_ask_if_the_fil
         s.key(F2_KEY, delay=0.8)
         s._drain(0.6)
         shown = "\n".join(s.display())
-    assert "was replaced on disk" not in shown, "the editor's own hook was taken for somebody else:\n" + shown
+    assert "since this window read it" not in shown, \
+        "the editor's own hook was taken for somebody else:\n" + shown
     with open(os.path.join(str(tmp_path), "t.c")) as fh:
         assert "Z" in fh.read(), "the save did not land"
+
+
+# @scenario SC-ai-edit-48
+def test_a_file_written_after_the_hooks_reload_is_still_asked_about(tmp_path):
+    """The window knows the bytes the reload read and no later ones: another program that writes the file
+    after it is asked about, and the file keeps its text."""
+    hook = _hook_script(tmp_path, 'cp "$1" "$1.new" && printf %%s %s >> "$1.new" && mv "$1.new" "$1"' % MARK)
+    home = _home_with_hook(tmp_path, hook)
+    env = _agent_env(home, "t.c", AGENT_TEXT, tmp_path / "a.trace")
+    path = os.path.join(str(tmp_path), "t.c")
+    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        _run_agent_write(s, tmp_path, "a.trace")
+        with open(path, "a") as fh:
+            fh.write("\n/* SOMEBODY ELSE */\n")
+        s.key("Z", delay=0.3)
+        s.key(F2_KEY, delay=0.8)
+        assert wait_screen(s, "since this window read it"), \
+            "a text the window never showed was written over without a question:\n" + "\n".join(s.display())
+        s.key(ESC, delay=0.6)
+        with open(path) as fh:
+            assert "SOMEBODY ELSE" in fh.read(), "the other program's text is gone"
 
 
 # @scenario SC-ai-edit-48

@@ -2814,6 +2814,29 @@ void wpe_write_window_read_file(FENSTER *f, const WpeSeen *seen)
 }
 
 /**
+ * wpe_write_window_took_bytes - A window holds these bytes of a file now.
+ * @f: the window; @seen: the read's own look at the file; @bytes, @len: what
+ * the read gave, which is what the window shows.
+ *
+ * What the user gets: after the editor showed a file again in its window (a
+ * formatter rewrote it, a change was put back), the next Save asks nothing,
+ * and it asks when another program wrote the file since.  The digest is of
+ * the bytes read and never of a second look at the name, so a text the window
+ * has not shown is never taken for one it has.
+ */
+void wpe_write_window_took_bytes(FENSTER *f, const WpeSeen *seen, const char *bytes, size_t len)
+{
+ WpeByteSum sum;
+
+ wpe_write_identity_set(&f->file_id, seen);
+ f->file_gen = write_generation(seen);
+ f->write_refused = 0;
+ wpe_byte_sum_begin(&sum);
+ wpe_byte_sum_add(&sum, (const unsigned char *)bytes, len);
+ f->file_hash = wpe_byte_sum_value(&sum);
+}
+
+/**
  * wpe_write_window_wrote_file - A window has written a file: it knows it so.
  * @f: the window; @written: the look at the file after the text (the
  * outcome's written).

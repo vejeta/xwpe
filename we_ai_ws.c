@@ -4248,12 +4248,13 @@ static int ws_window_reload_undoable(FENSTER *w, const char *path, int on_disk)
 {
  char real[WPE_PATH_SIZE];
  WpeReadOutcome o;
+ size_t len = 0;
  char *text;
  if (wpe_path_resolve_for_read(path, real, sizeof real) != 0) {
   ws_window_file_unread(w, path);
   return 0;
  }
- text = wpe_path_read_judged(real, WS_RELOAD_MAX, WPE_READ_CUT, NULL, &o);
+ text = wpe_path_read_judged(real, WS_RELOAD_MAX, WPE_READ_CUT, &len, &o);
  if (!text) {
   ws_window_file_unread(w, path);
   return 0;
@@ -4265,9 +4266,9 @@ static int ws_window_reload_undoable(FENSTER *w, const char *path, int on_disk)
  }
  ws_window_take_text(w, text, on_disk);
  /* The window now holds what this read gave: a formatter that renamed a new file over the name put another
-    inode there.  The identity is the read's own, never a second look at the name, because another program
-    may have replaced the file since. */
- wpe_write_identity_set(&w->file_id, &o.seen);
+    inode there.  What the window knows of the file is the read's own, never a second look at the name,
+    because another program may have replaced the file since. */
+ wpe_write_window_took_bytes(w, &o.seen, text, len);
  e_window_show_replaced_text(w);
  free(text);
  return 1;
