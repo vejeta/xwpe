@@ -1419,6 +1419,19 @@ def test_an_esc_while_the_hooks_work_leaves_no_lock_and_says_what_git_did(tmp_pa
 
 
 # @scenario SC-ai-agent-63
+def test_the_users_own_intent_to_add_of_a_new_file_survives_a_refusing_hook(tmp_path):
+    """A new file the user had already staged is known to git, so the editor does not make it known and
+    does not take it away: after a refusing hook his staged entry is as he left it."""
+    def mine(p, g):
+        (p / "n.c").write_text("int mine;\n")
+        g("add", "n.c")
+    r = _hooks_on_real_files(tmp_path, "exit 1\n", files={"n.c": U_NEW}, setup=mine)
+    assert r["end"], r["trace"]
+    assert r["log"] == "seed\n", r["log"]
+    assert any(l.startswith("A") and l.endswith(" n.c") for l in r["status"].splitlines()), r["status"]
+
+
+# @scenario SC-ai-agent-63
 def test_a_merge_in_progress_is_refused_before_the_question(tmp_path):
     """git refuses a partial commit during a merge: the editor says so at once and asks nothing."""
     def merging(p, g):
