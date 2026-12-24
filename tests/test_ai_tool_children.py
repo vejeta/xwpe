@@ -144,19 +144,25 @@ def _end_group(pgid):
         procinfo.end_group(pgid, why="test_ai_tool_children cleanup")
 
 
-def _seconds_until_menu(s):
-    """Type Alt-A; the seconds until its menu is on the screen."""
+def _seconds_until_shown(s, key, words):
+    """Type @key; the seconds until @words are on the screen.  The wait looks often: the turns of a wait that
+    looks seldom would be counted as the editor's time, and at a wait scale of 3 they alone take 3.7 s."""
     s._drain(0.1)
     t0 = time.time()
-    os.write(s.master_fd, ALT.AI.encode())
-    def menu_is_shown():
-        return MENU_ROW in "\n".join(s.display(drain=0))
+    os.write(s.master_fd, key.encode())
+    def words_are_shown():
+        return words in "\n".join(s.display(drain=0))
 
-    shown = wait_until(s, menu_is_shown, MENU_WAIT_S,
-                       what="the Alt-A menu", turn_s=MENU_LOOK_S)
+    shown = wait_until(s, words_are_shown, MENU_WAIT_S,
+                       what="%r on the screen" % words, turn_s=MENU_LOOK_S)
     if shown:
         return time.time() - t0
     return MENU_WAIT_S
+
+
+def _seconds_until_menu(s):
+    """Type Alt-A; the seconds until its menu is on the screen."""
+    return _seconds_until_shown(s, ALT.AI, MENU_ROW)
 
 
 def _seed_xwperc(tmp_path, lines):
@@ -262,10 +268,7 @@ def test_esc_during_a_tool_command_ends_it_and_the_turn(tmp_path):
             menu_s = _seconds_until_menu(s)
             s.key(ESC, delay=0.4)                      # closes the menu
             s._drain(0.2)
-            t0 = time.time()
-            os.write(s.master_fd, ESC.encode())        # ends the run
-            cancelled = wait_screen(s, "[AI] cancelled", 4)
-            cancel_s = time.time() - t0
+            cancel_s = _seconds_until_shown(s, ESC, "[AI] cancelled")        # ends the run
             gone = pid is not None and _gone_within(s, pid, GONE_LIMIT_S)
             s._drain(1.0)
             txt = _trace(trace)
@@ -275,7 +278,7 @@ def test_esc_during_a_tool_command_ends_it_and_the_turn(tmp_path):
     assert started, "the command never ran:\n" + _trace(trace)
     assert menu_s < FROZEN_LIMIT_S, \
         "Alt-A took %.1fs to open while the tool command ran" % menu_s
-    assert cancelled and cancel_s < FROZEN_LIMIT_S + 1, \
+    assert cancel_s < FROZEN_LIMIT_S, \
         "Esc did not end the run while its command ran (%.1fs)" % cancel_s
     assert gone, "the command (pid %d) or its group outlived Esc" % pid
     assert "agent done" not in txt, "the run went on after Esc:\n" + txt
