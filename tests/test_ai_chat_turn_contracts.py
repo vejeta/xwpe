@@ -24,13 +24,12 @@ import time
 import pytest
 from build_config import requires
 import gui_owner
-from wpe_driver import (WpeSession, ALT, WPE_BIN, contain_word, wait_screen,
+from wpe_driver import (WpeSession, ALT, WPE_BIN, close_window_and_its_work, contain_word, wait_screen,
                         wait_trace, watch_for)
 from test_ai_agent_gaps import _fault_server, _seed_openai_xwperc, _openai_env
 
 SEED = "int main(void){return 0;}\n"
 ESC = "\033"
-CTRL_W = "\x17"
 
 CANCELLED_LINE = "[AI] cancelled"
 GATHERING = "gathering the answer"
@@ -215,7 +214,7 @@ def test_closing_the_pane_ends_the_stream(tmp_path):
         s.key(ALT.AI); s.key("a", delay=0.6)
         _ask(s, "hi")
         assert _seen_within(s, GATHERING, 3), _screen(s)
-        s.key(CTRL_W, delay=0.8)
+        close_window_and_its_work(s, delay=0.8)
         assert _traced_within(s, tmp_path, "chat target gone", 3), \
             "closing the pane did not end the stream:\n" + _trace(tmp_path)
         s._drain(SLOW_BASE_S + 1.5)               # the mock's reply would land now

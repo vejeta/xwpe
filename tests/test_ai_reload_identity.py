@@ -15,7 +15,7 @@ import pytest
 from build_config import requires
 from test_ai_edit_hook_contracts import _agent_env, _home_with_hook, _hook_script, _run_agent_write, MARK, SEED
 from test_ai_host_dial_and_interrupt import _perm_env
-from wpe_driver import ALT, F2_KEY, WpeSession, wait_screen, wait_trace, wait_until
+from wpe_driver import ALT, F2_KEY, WpeSession, close_window_and_its_work, wait_screen, wait_trace, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -215,7 +215,10 @@ def test_a_run_that_is_stopped_after_it_removed_the_file_leaves_the_notice(tmp_p
         s.key("rewrite it", "\r", delay=0.3)
         assert wait_trace(s, trace, "edit hook ran on", 30), trace.read_text()
         assert not _box_says("\n".join(s.display()), GONE), "a box holds the run up while it works"
-        s.key("\033" if end == "esc" else "\x17", delay=0.5)
+        if end == "esc":
+            s.key("\033", delay=0.5)
+        else:
+            close_window_and_its_work(s)
         assert wait_until(s, lambda: _box_says("\n".join(s.display()), GONE), 10, what="the notice"), "\n".join(s.display())
 
 

@@ -30735,6 +30735,27 @@ static int ai_op_targets_window(const ai_async_op *op, const FENSTER *closing)
  return e_window_pane(closing) == WPE_PANE_ASSISTANT;
 }
 
+/**
+ * wpe_ai_window_holds_work - Would closing this window end work of the assistant?
+ * @f: the window the user is about to close.
+ *
+ * What the user gets: closing a window says nothing about the task that was started from it, so he is asked
+ * first.  A task that belongs to another window goes on and is not asked about.
+ * Return: 1 when a running task, chat or hosted turn ends with the window, else 0.
+ */
+int wpe_ai_window_holds_work(const FENSTER *f)
+{
+ if (g_ai_op && ai_op_targets_window(g_ai_op, f))
+  return 1;
+ if (g_ai_chat && g_ai_chat->active && g_ai_chat->ref == f)
+  return 1;
+#ifdef WPE_AI_AGENT_HOST
+ if (wpe_ai_host_turn_active() && g_host_win == f)
+  return 1;
+#endif
+ return 0;
+}
+
 static void ai_op_drop_for_window(FENSTER *closing)
 {
  ai_async_op *op = g_ai_op;
@@ -30827,11 +30848,11 @@ static void ai_host_drop_for_window(FENSTER *closing)
 
 /**
  * ai_work_endwork_count - Is the assistant at work on something the editor's end would cut off?
- * Return: 1 while a task or a hosted turn runs or waits for his answer, else 0.
+ * Return: 1 while a task or a hosted turn runs, begins or waits for his answer, else 0.
  */
 static int ai_work_endwork_count(void)
 {
- if (ai_turn_running())
+ if (ai_turn_running() || wpe_ai_wait_work_begins())
   return 1;
 #ifdef WPE_AI_AGENT_HOST
  if (wpe_ai_host_turn_active())

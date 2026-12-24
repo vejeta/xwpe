@@ -2827,7 +2827,9 @@ static int ws_checkpoint_stopped(int how, long began)
  *
  * What the user gets: a git that is slow shows "taking the checkpoint" after a second and one Esc stops
  * it; a git that never answers is cut at the tool limit.  After either the checkpoint is not left half
- * made and the caller does not go on without one: the run is not started, the write is not made.
+ * made and the caller does not go on without one: the run is not started, the write is not made.  Alt-X
+ * meanwhile does not throw the task he typed away: the quit asks when the checkpoint is taken, and after
+ * Cancel the task starts.
  */
 int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
 {
@@ -2839,8 +2841,8 @@ int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
  wpe_ai_checkpoint_end();                      /* the run before is over: its folder goes unless changes wait in it */
  ck_clear();
  ck_serial++;
- wpe_ai_wait_scope_enter(&wait, &ws_words_checkpoint, 0);
- built = ws_checkpoint_build(f, scope, nscope);
+ wpe_ai_wait_scope_enter(&wait, &ws_words_checkpoint, WPE_AI_WAIT_LEAVE_AFTER);
+ built =ws_checkpoint_build(f, scope, nscope);
  how = wpe_ai_wait_scope_leave(&wait);
  if (how == WPE_AI_WAIT_WHOLE && built != 0) ws_ck_abandon();   /* nothing was taken, so nothing waits in its folder */
  if (how == WPE_AI_WAIT_WHOLE) return built == 0 ? WPE_AI_CK_TAKEN : WPE_AI_CK_NOT_TAKEN;
@@ -14145,8 +14147,8 @@ int wpe_ai_changeset_load_kept(FENSTER *f)
  ws_ck_claim();                          /* it is this editor's now: another start leaves it alone */
  wpe_ai_checkpoint_folders_sweep();      /* and it is not told again among the runs nobody answered */
  wpe_ai_trace("changeset loaded files=%d", ck_kept.n);
- if (ws_look(f, WS_LOOK_ONLY)) return ck_look_files;
- ws_ck_abandon();                        /* every file is as it was before the run: nothing to answer */
+ if (ws_look(f, WS_LOOK_ONLY)) return ck_look_files > 0 ? ck_look_files : ck_kept.n;   /* none could be read: the list's own number */
+ ws_ck_abandon();                       /* every file is as it was before the run: nothing to answer */
  ck_clear();
  return 0;
 }

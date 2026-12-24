@@ -1477,6 +1477,11 @@ static const E_MsgButton e_msg_quit_buttons[] = {
 static const E_MsgButton e_msg_quit_only_buttons[] = {
  { "Quit", AltQ, E_MSG_DROP }, { "Cancel", WPE_ESC, E_MSG_STAY }
 };
+/* The answer that ends the work the assistant does from a window. */
+#define E_MSG_END_WORK 'E'
+static const E_MsgButton e_msg_end_work_buttons[] = {
+ { "End the work", AltE, E_MSG_END_WORK }, { "Cancel", WPE_ESC, WPE_ESC }
+};
 
 /* What a question that is cut shows instead of its buttons. */
 static const E_MsgButton e_msg_cancel_buttons[] = {
@@ -1494,6 +1499,7 @@ static const E_MsgTable e_msg_ask = E_MSG_ASKED_TABLE(e_msg_ask_buttons, WPE_ESC
 static const E_MsgTable e_msg_cancel = E_MSG_TABLE(e_msg_cancel_buttons, WPE_ESC);
 static const E_MsgTable e_msg_quit = E_MSG_QUIT_TABLE(e_msg_quit_buttons);
 static const E_MsgTable e_msg_quit_only = E_MSG_QUIT_TABLE(e_msg_quit_only_buttons);
+static const E_MsgTable e_msg_end_work = E_MSG_ASKED_TABLE(e_msg_end_work_buttons, WPE_ESC);
 
 /* The columns around a row of buttons: the first starts this far in, the last
    ends this far from the frame, and two buttons leave this gap between. */
@@ -4605,6 +4611,37 @@ static void e_unsaved_question_text(char *text, size_t n, const FENSTER *f)
 }
 
 /**
+ * e_end_holds_work - Does the assistant work from this window?
+ * @f: the window.
+ * Return: 1 when ending it would end a running task.
+ */
+static int e_end_holds_work(FENSTER *f)
+{
+#ifdef WPE_AI
+ return(wpe_ai_window_holds_work(f));
+#else
+ (void)f;
+ return(0);
+#endif
+}
+
+/**
+ * e_end_confirm_work - Ask before he closes a window the assistant works from.
+ * @f: the window.
+ *
+ * Enter and Esc are Cancel: the window stays and the work goes on.  Work that
+ * ended while the box was up needs no more than the same answer.
+ * Return: 1 when the user kept the window, 0 to end it.
+ */
+static int e_end_confirm_work(FENSTER *f)
+{
+ static char question[] = "The assistant works from this window:\nclosing it ends the work.";
+
+ return(e_message_box(&e_msg_end_work, "Close the window?", question, f, WPE_ESC, E_MESSAGE_ONE_OFF, NULL, NULL)
+        != E_MSG_END_WORK);
+}
+
+/**
  * e_end_confirm - The questions asked before a window ends.
  * @f: the window about to end, still whole.
  *
@@ -5208,6 +5245,8 @@ void e_window_end_install(void)
 
  end.raise = e_end_raise;
  end.confirm = e_end_confirm;
+ end.holds_work = e_end_holds_work;
+ end.confirm_work = e_end_confirm_work;
  end.release = e_end_release;
  end.unshow = e_end_unshow;
  end.repaint_top = e_end_repaint_top;

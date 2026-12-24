@@ -1345,7 +1345,10 @@ the wish to leave: the key of your style that quits (Alt-X, and Ctrl-Q in the
 modern style) and the window's close button stop the step as Esc does, even when
 typed just before the box opened, then the quit asks what it always asks (unsaved
 files). Cancel there keeps the editor open with the step stopped, and the pane
-says so.
+says so. The checkpoint before a task is different, because the task you typed
+waits for it: the box says `the quit asks after this`, the question comes when
+the checkpoint is taken, and after Cancel the task starts. A second Alt-X leaves
+at once. Closing the window a task was started from asks before it ends the task.
 
 | Box | What Esc (or the limit) does |
 |---|---|

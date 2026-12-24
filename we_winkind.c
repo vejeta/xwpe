@@ -1232,6 +1232,43 @@ WpeCloseAnswer e_window_close_answered(FENSTER *f)
  return(window_close(f, 0));
 }
 
+/** window_holds_work - Would ending the window end work that is done from it? */
+static int window_holds_work(FENSTER *f)
+{
+ return(f != NULL && !window_is_ended(f) && winkind_end.holds_work != NULL && winkind_end.holds_work(f));
+}
+
+/**
+ * e_window_close_by_user - The user closes a window.
+ * @f: the window.
+ *
+ * What the user gets: closing a window says nothing about the task the
+ * assistant does from it, so he is asked whether that is to end too, and
+ * then what every close asks.  Only his own act asks: a window the editor
+ * ends for itself never opens this question.
+ * Return: as e_window_close.
+ */
+WpeCloseAnswer e_window_close_by_user(FENSTER *f)
+{
+ if (window_holds_work(f) && winkind_end.confirm_work != NULL && winkind_end.confirm_work(f))
+  return(WPE_CLOSE_KEPT);
+ return(window_close(f, 1));
+}
+
+/**
+ * e_window_put_away - The editor ends a window it opened for itself.
+ * @f: the window.
+ *
+ * What the user gets: the editor's own tidying never ends a task of his.
+ * Return: as e_window_close; WPE_CLOSE_KEPT when work is done from the window.
+ */
+WpeCloseAnswer e_window_put_away(FENSTER *f)
+{
+ if (window_holds_work(f))
+  return(WPE_CLOSE_KEPT);
+ return(window_close(f, 1));
+}
+
 /**
  * e_window_close_top - Close the window the user sees.
  * @f: a window on the desk; its identity does not choose what closes.
@@ -1247,7 +1284,7 @@ int e_window_close_top(FENSTER *f)
 
  if (top == NULL)
   return(0);
- if (e_window_close(top) == WPE_CLOSE_KEPT)
+ if (e_window_close_by_user(top) == WPE_CLOSE_KEPT)
   return(WPE_ESC);
  return(0);
 }

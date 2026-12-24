@@ -12161,7 +12161,8 @@ int e_p_mess_win(char *header, int argc, char **argv, PIC **pic, FENSTER *f)
  * @f, and reading the desktop through it afterwards was a use after free.
  * The old pane is found by what the editor opened and never by the title it
  * carries, so a file the user named "Messages" survives a build with its own
- * text in it.
+ * text in it.  A Messages the assistant's task was started from stays, emptied:
+ * a build ends no task.
  * Return: 0, or WPE_ESC when the new window could not be opened.
  */
 int e_new_message(FENSTER *f)
@@ -12172,7 +12173,7 @@ int e_new_message(FENSTER *f)
  if (e_p_m_buffer && wpe_wait_messages_clear(e_p_m_buffer) != E_BUFFER_OK)
   wpe_buffer_say_nomem(e_p_m_buffer, "the new build's messages");
  if (old != NULL)
-  e_window_close(old);
+  (void)e_window_put_away(old);
  if (e_window_pane_open(cn, WPE_PANE_MESSAGES) == NULL)
   return(WPE_ESC);
  return(0);

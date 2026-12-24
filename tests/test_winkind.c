@@ -752,8 +752,25 @@ static void end_notice(FENSTER *f)
  end_note("notice");
 }
 
+/* The window somebody works from, and what the user answers when he closes it. */
+static FENSTER *end_worked;
+static int end_work_kept;
+
+static int end_holds_work(FENSTER *f)
+{
+ return(f == end_worked);
+}
+
+static int end_confirm_work(FENSTER *f)
+{
+ (void)f;
+ end_note("confirm work");
+ return(end_work_kept);
+}
+
 static const WpeWindowEnd end_hooks = {
- end_raise, end_confirm, end_release, end_unshow, end_repaint_top
+ .raise = end_raise, .confirm = end_confirm, .release = end_release, .unshow = end_unshow,
+ .repaint_top = end_repaint_top, .holds_work = end_holds_work, .confirm_work = end_confirm_work
 };
 
 static FENSTER *end_clipboard;
@@ -908,6 +925,33 @@ static void check_end_a_kept_window(void)
  end_desk_free();
 }
 
+/* U8: work is done from the window on top.  The user's own close asks about
+   it before anything else, once; the editor's tidying leaves the window and
+   asks nobody; a plain end asks nothing about it. */
+static void check_end_a_window_work_is_done_from(void)
+{
+ end_desk_make();
+ end_worked = end_win[3];
+ end_work_kept = 1;
+ chk_int("U8 he keeps the work", e_window_close_top(end_win[1]), WPE_ESC);
+ chk_log("U8 he was asked about the work and nothing else", "confirm work;");
+ chk_int("U8 the window is open", e_window_is_open(&desk, end_win[3]), 1);
+ end_desk_free();
+ end_desk_make();
+ end_worked = end_win[3];
+ chk_int("U8 tidying leaves the window", e_window_put_away(end_win[3]), WPE_CLOSE_KEPT);
+ chk_log("U8 and asks nobody", "");
+ chk_int("U8 another window is put away", e_window_put_away(end_win[2]), WPE_CLOSE_GONE);
+ end_desk_free();
+ end_desk_make();
+ end_worked = end_win[3];
+ end_work_kept = 0;
+ chk_int("U8 he ends the work", e_window_close_by_user(end_win[3]), WPE_CLOSE_GONE);
+ chk_log("U8 the save question comes after it", "confirm work;confirm;notice;release;unshow;repaint;");
+ end_worked = NULL;
+ end_desk_free();
+}
+
 /* U7: the reap frees what ended and only that: a window still on the desk is
    whole after it, and a second reap does nothing. */
 static void check_reap_frees_only_the_ended(void)
@@ -959,6 +1003,7 @@ int main(void)
  check_end_the_clipboard_view();
  check_end_an_ended_window();
  check_end_a_kept_window();
+ check_end_a_window_work_is_done_from();
  check_reap_frees_only_the_ended();
 
  /* Nothing the checks built outlives them: the sanitizer run reports a leak

@@ -447,7 +447,7 @@ int e_clear_desk(FENSTER *f)
  for (i = cn->mxedt; i > 0; i--)
  {
   f = cn->f[cn->mxedt];
-  if( e_window_close(f) == WPE_CLOSE_KEPT )
+  if( e_window_close_by_user(f) == WPE_CLOSE_KEPT )
    return(WPE_ESC);
  }
  cn->mxedt = 0;

@@ -46,12 +46,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import gui_owner
 from build_config import requires
-from wpe_driver import (WpeSession, ALT, WPE_BIN, picture_pane_rows, pane_logical_lines,
+from wpe_driver import (WpeSession, ALT, WPE_BIN, close_window_and_its_work, picture_pane_rows, pane_logical_lines,
                         wait_screen, wait_settled_screen, wait_trace, wait_until,
                         watch_for)
 
 SEED = "int main(void){return 0;}\n"
-CTRL_W = "\x17"
 
 TRANSPORT_LINE = "[AI] transport error"
 BACKEND_ERROR_LINE = "[agent] working: backend error:"
@@ -418,8 +417,9 @@ def test_window_closed_during_run_repaints_at_once(tmp_path):
     timeline = []
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _start_agent(s, "slow", delay=0.5)
+        assert wait_trace(s, tmp_path / "ai.trace", "mock request bytes=", 20), _trace(tmp_path)
+        close_window_and_its_work(s, delay=0.0)
         t0 = time.time()
-        s.key(CTRL_W, delay=0.2)
 
         def sample_the_screen():
             rows = s.display(drain=0)
@@ -445,7 +445,8 @@ def test_window_closed_during_run_applies_nothing(tmp_path):
                XWPE_AI_MOCK_DELAY_MS=str(APPLY_NOTHING_DELAY_MS))
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _start_agent(s, "slow", delay=0.5)
-        s.key(CTRL_W, delay=1.0)
+        assert wait_trace(s, tmp_path / "ai.trace", "mock request bytes=", 20), _trace(tmp_path)
+        close_window_and_its_work(s, delay=1.0)
         s._drain(6.0)
         rows = s.display()
     txt = _trace(tmp_path)

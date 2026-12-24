@@ -20,8 +20,8 @@ from host_tools import needs
 import gui_owner
 from git_standin import GitStandin
 import host_git
-from wpe_driver import (OwnWaySession, WpeSession, ALT, wait_until, wait_box_keys, wait_trace, pane_logical_lines,
-                        read_pane, wait_pane_words)
+from wpe_driver import (OwnWaySession, WpeSession, ALT, ENDS_WITH_WINDOW, wait_until, wait_box_keys, wait_trace, pane_logical_lines,
+                        pane_rows_if_drawn, read_pane, wait_pane_words)
 from build_config import requires
 from test_ai_changeset import _trace_text, _messages_rows, ORIG
 from test_ai_contain_git_escapes import _repo, _host, _git
@@ -480,8 +480,8 @@ def test_a_debug_answer_held_behind_the_checkpoint_is_replayed_after_it_and_the_
     """The hold of a debug start's answer while a wait is up.  The task is launched from the Messages window
     while a debug adapter starts, and git is held at the checkpoint: the adapter's answer arrives during the
     wait, the screen's owner holds it ("debug start answered while the screen is held") and replays it after
-    the wait, when it closes the empty Messages window; the task, whose own window is gone, ends and says so,
-    and the editor is alive.  The mutation `e_d_start_answered` continues at once when the screen is not idle
+    the wait.  It would close the empty Messages window then, but the task works from it: the window stays,
+    nobody is asked, and the task goes on to its end.  The mutation `e_d_start_answered` continues at once when the screen is not idle
     (we_debug.c) removes the held line, and under wpe-asan Messages is closed inside the checkpoint."""
     ws = tmp_path / "ws"
     _go_repo(ws)
@@ -499,10 +499,11 @@ def test_a_debug_answer_held_behind_the_checkpoint_is_replayed_after_it_and_the_
         assert wait_until(s, lambda: _ui(tmp_path, "debug start answered while the screen is held"), 8,
                           what="the adapter's answer, kept behind the wait"), s.process_report()
         standin.release()
-        assert wait_until(s, lambda: _ui(tmp_path, "debug start closed its empty Messages window"), 30,
-                          what="the adapter's answer to close Messages"), s.process_report()
-        assert wait_until(s, lambda: "agent target gone" in _trace_text(trace), 30, what="the task to end"), \
+        assert wait_until(s, lambda: _ui(tmp_path, "debug start left its empty Messages window"), 30,
+                          what="the adapter's answer to leave Messages"), s.process_report()
+        assert wait_until(s, lambda: "agent done" in _trace_text(trace), 30, what="the task's own end"), \
             _trace_text(trace)[-400:]
+        assert "agent target gone" not in _trace_text(trace) and ENDS_WITH_WINDOW not in "\n".join(s.display())
         assert s.alive(), "the editor ended"
 
 

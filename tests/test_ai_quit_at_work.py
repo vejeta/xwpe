@@ -10,9 +10,10 @@ import pytest
 
 import gui_owner
 from build_config import requires
+from git_standin import GitStandin
 from test_ai_review_kept import ALT_X, AT_THE_START, OLD, OWED_S, Ws
-from test_ai_host_review_turn import shown
-from wpe_driver import ALT, wait_screen, wait_trace, wait_until
+from test_ai_host_review_turn import in_his_file, shown
+from wpe_driver import ALT, ENDS_WITH_WINDOW, wait_screen, wait_trace, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 
@@ -20,6 +21,9 @@ AT_WORK = "The assistant is at work: quitting ends it."
 QUIT = "q"
 END_S = 40
 ASKED = "endwork ask kinds="
+CHECKPOINT = "taking the checkpoint ("
+QUIT_AFTER = "the quit asks after this ("
+CTRL_W = "\x17"
 # The command says that it runs and waits at a pipe until the row writes to it.
 HOLDS = ": > began; read x < go"
 WRITES = "TOOL write_file old.txt\nthe run's text\n@@END@@TURN@@"
@@ -139,6 +143,73 @@ def test_a_second_alt_x_does_not_answer_the_question(tmp_path):
         assert s.proc.poll() is None and AT_WORK in shown(s), "a second Alt-X ended the task"
         s.key(QUIT, delay=0.0)
         assert s.ended_within(END_S) == 0
+
+
+def _checkpoint_held(tmp_path, kind):
+    """A workspace whose task waits for a git that does not answer: the checkpoint is being taken."""
+    held = GitStandin(tmp_path)
+    if kind == "hosted":
+        ws = Ws(tmp_path, "busy", standin=held)
+    else:
+        ws = Ws(tmp_path, builtin="TOOL write_file old.txt\nthe run's text\n@@END@@TURN@@DONE ok", standin=held)
+    held.hold_family(gui_owner.CHECKPOINT_BOX)
+    return ws, held
+
+
+# @scenario SC-ai-quit-at-work-05
+@pytest.mark.parametrize("kind", ["request", pytest.param("hosted", marks=HOSTED)])
+def test_a_quit_while_the_checkpoint_is_taken_keeps_the_task_he_typed(tmp_path, kind):
+    """The checkpoint is a part of the task's start: Alt-X is answered when it is taken, with the question
+    about the work, and after Cancel the task starts and does what he asked for."""
+    ws, held = _checkpoint_held(tmp_path, kind)
+    with ws.start() as s:
+        ws.ask()
+        assert wait_screen(s, CHECKPOINT, 30), shown(s)
+        s.key(ALT_X, delay=0.2)
+        assert wait_screen(s, QUIT_AFTER, 10), shown(s)
+        held.release()
+        assert AT_WORK in ws.quit_question(), shown(s)
+        s.key("\r", delay=0.3)
+        assert wait_until(s, lambda: (ws.dir / "old.txt").read_text() != OLD, 60, what="the task's work"), shown(s)
+        assert s.proc.poll() is None
+
+
+# @scenario SC-ai-quit-at-work-06
+def test_a_second_alt_x_leaves_without_waiting_for_the_checkpoint(tmp_path):
+    """Git does not answer: he need not wait for it to leave, and nothing was started."""
+    ws, held = _checkpoint_held(tmp_path, "request")
+    with ws.start() as s:
+        ws.ask()
+        assert wait_screen(s, CHECKPOINT, 30), shown(s)
+        s.key(ALT_X, delay=0.2)
+        assert wait_screen(s, QUIT_AFTER, 10), shown(s)
+        s.key(ALT_X, delay=0.0)
+        assert s.ended_within(END_S) == 0
+        held.release()
+    assert (ws.dir / "old.txt").read_text() == OLD
+
+
+# @scenario SC-ai-quit-at-work-07
+@pytest.mark.parametrize("kind", ["request", "command after a write", "build", pytest.param("hosted", marks=HOSTED)])
+def test_closing_the_window_of_a_task_asks_before_it_ends_it(tmp_path, kind):
+    """Ctrl-W says nothing about the task: he is asked, Enter keeps the window and the work, and the other
+    button ends both.  The editor stays, with what the task changed waiting for his review."""
+    ws, begin = _at_work(tmp_path, kind, True)
+    with ws.start() as s:
+        begin(s)
+        in_his_file(s)
+        s.key(CTRL_W, delay=0.5)
+        assert wait_screen(s, ENDS_WITH_WINDOW, 20), shown(s)
+        s.key("\r", delay=0.5)
+        assert wait_until(s, lambda: ENDS_WITH_WINDOW not in shown(s), 20, what="the box to close"), shown(s)
+        assert "target gone" not in ws.trace(), "Enter ended the task"
+        s.key(CTRL_W, delay=0.5)
+        assert wait_screen(s, ENDS_WITH_WINDOW, 20), "the window or its task is gone:\n" + shown(s)
+        s.key("e", delay=0.5)
+        assert wait_until(s, lambda: "target gone" in ws.trace(), 20, what="the task's end"), shown(s)
+        assert s.proc.poll() is None
+        if kind in ("command after a write", "hosted"):
+            ws.owed()
 
 
 # @scenario SC-ai-quit-at-work-04

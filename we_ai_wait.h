@@ -33,6 +33,7 @@ enum {
 #define WPE_AI_WAIT_LOOK      4   /* entered by the containment layer's waiter: the check of a command's leavings */
 #define WPE_AI_WAIT_SILENT    8   /* opens no box, reads no key of its own and lends its words to no box: the check made while the editor leaves */
 #define WPE_AI_WAIT_ROW       16  /* with SILENT: after the quiet time the words and the seconds are on the status row, since the editor draws nothing he types until it ends */
+#define WPE_AI_WAIT_LEAVE_AFTER 32 /* it begins work he asked for: the wish to leave stops nothing, the quit's question comes when the level is over and names that work; a second wish stops it */
 
 /** The quiet time: a wait shorter than this says nothing and reads no key. */
 #define WPE_AI_WAIT_QUIET_MS 1000
@@ -82,6 +83,9 @@ void wpe_ai_wait_scope_enter(WpeAiWaitScope *s, const WpeAiWaitWords *words, int
 
 /** wpe_ai_wait_scope_leave - Close the innermost level.  Return: how it ended, WPE_AI_WAIT_*. */
 int wpe_ai_wait_scope_leave(WpeAiWaitScope *s);
+
+/** wpe_ai_wait_work_begins - Is the quit's question asked between a level that begins work (LEAVE_AFTER) and that work? */
+int wpe_ai_wait_work_begins(void);
 
 /**
  * wpe_ai_wait_part - Say what a long family is at now, in place of its words, until NULL or its end.

@@ -110,6 +110,15 @@ static int ai_level_holding(void)
  return 0;
 }
 
+/** ai_level_begins_work - Is the outermost open level one that begins work he asked for? */
+static int ai_level_begins_work(void)
+{
+ WpeAiWaitScope *s = ai_level_top;
+
+ while (s && s->under) s = s->under;
+ return s && (s->flags & WPE_AI_WAIT_LEAVE_AFTER) != 0;
+}
+
 /**
  * ai_level_mark - Say how a level ended, once.
  * @s: the level; @outcome: WPE_AI_WAIT_*.
@@ -165,6 +174,12 @@ static void ai_wait_row_over(const WpeAiWaitScope *s);
 
 static int ai_wait_leave_asked;   /* the user typed Alt-X or closed the window while a box was up: the quit is owed when the last level ends */
 static int ai_wait_leave_queued;  /* the quit is on the paint owner's turn already */
+static int ai_wait_begins;        /* a level that begins work has just ended whole, and that work is not there yet */
+
+int wpe_ai_wait_work_begins(void)
+{
+ return ai_wait_begins;
+}
 
 /**
  * ai_wait_leave_run - At the paint owner's turn: the user's wish to leave, put to the quit's own question.
@@ -206,7 +221,9 @@ int wpe_ai_wait_scope_leave(WpeAiWaitScope *s)
  if (!ai_level_top) wpe_ai_wait_part(NULL);
  s->under = NULL;
  outcome = s->outcome;
+ ai_wait_begins = (s->flags & WPE_AI_WAIT_LEAVE_AFTER) && outcome == WPE_AI_WAIT_WHOLE;
  ai_wait_leave_deliver();
+ ai_wait_begins = 0;
  return outcome;
 }
 
@@ -314,10 +331,17 @@ static const char *ai_wait_words_said(const WpeAiWaitWords *w)
  return ai_wait_part[0] ? ai_wait_part : w->words;
 }
 
+/* What the box says once the user pressed Alt-X while work he asked for begins; it fits the box's 36 columns. */
+#define AI_WAIT_THEN_QUIT "the quit asks after this"
+
 /** ai_wait_body - The box's body row: the words of the innermost level that speaks and the seconds since the box's clock began, never a count of slices. */
 static void ai_wait_body(char *out, size_t sz)
 {
- (void)wpe_fmt_shown(out, sz, "%s (%ld s)", ai_wait_words_said(ai_wait_words_in_use()), (ai_wait_now_ms() - ai_wait_box_start_ms) / 1000);
+ const char *words = ai_wait_words_said(ai_wait_words_in_use());
+
+ if (ai_wait_leave_asked && ai_level_begins_work())
+  words = AI_WAIT_THEN_QUIT;
+ (void)wpe_fmt_shown(out, sz, "%s (%ld s)", words, (ai_wait_now_ms() - ai_wait_box_start_ms) / 1000);
 }
 
 /**
@@ -502,13 +526,18 @@ static void ai_wait_paint(void)
  * What the user gets: Alt-X and the close button are never swallowed.  The box stops what it waits for as Esc
  * does, and the quit goes on when the last level of waits is left (its box is closed and the keys are given
  * back), through its ordinary question (unsaved files, the review of the assistant's changes).  Answering No
- * there leaves the editor open with the work stopped.
+ * there leaves the editor open with the work stopped.  A level that begins work he asked for (the checkpoint
+ * before a task) is not stopped by the first wish: the box says that the question comes, and Cancel there lets
+ * the task start.  The second wish stops it.
+ * Return: 1 when the wish stops the wait, 0 when the wait goes on.
  */
-static void ai_wait_leave_wish(void)
+static int ai_wait_leave_wish(void)
 {
- if (ai_wait_leave_asked) return;
+ int again = ai_wait_leave_asked;
+
+ if (!again) wpe_ai_trace("leave wished in the %s box", ai_wait_words_in_use()->trace);
  ai_wait_leave_asked = 1;
- wpe_ai_trace("leave wished in the %s box", ai_wait_words_in_use()->trace);
+ return again || !ai_level_begins_work();
 }
 
 /**
@@ -534,8 +563,7 @@ static int ai_wait_keys(WpeAiWaitRun *r, int *resized, int *taken)
   (*taken)++;
   if (k == WPE_ESC && !held) return 1;
   if (k == WPE_RESULT_QUIT) {
-   ai_wait_leave_wish();
-   if (!held) return 1;
+   if (ai_wait_leave_wish() && !held) return 1;
   }
   if (k == WPE_RESIZE) *resized = 1;
   else ai_wait_box_ignored++;

@@ -834,6 +834,8 @@ void wpe_ai_report_window_locked(struct FNST *f);
  * stream or queued request that targets it is dropped so nothing paints or
  * applies through the freed window. */
 void wpe_ai_window_closing(struct FNST *closing);
+/* 1 while closing this window would end a running task, chat or hosted turn: the user is asked first. */
+int  wpe_ai_window_holds_work(const struct FNST *f);
 /* The row painter asks this for the colour of line `y` of window `f` before
  * it paints the line in the editor text colour `base`: in the AI pane the
  * answer is the scheme entry of the role that wrote the line (user,

@@ -1089,8 +1089,9 @@ fix, a hosted engine in its turn) asks first: @samp{The assistant is at work:
 quitting ends it.}  @key{Enter} is Cancel, and the work goes on.  While a
 command runs the changed files cannot be counted, and the question says
 @samp{What it changed so far is kept for the next start.} in the place of
-their number.  Closing the window the task was started from ends the task
-without a question; its changes wait for your review.
+their number.  Closing the window the task was started from asks too:
+@samp{closing it ends the work}.  @key{Enter} keeps the window and the work;
+after @samp{End the work} the changes wait for your review.
 
 @cindex AI, review kept for the next start
 You can leave the editor with a review unanswered.  The question before the
@@ -1180,6 +1181,10 @@ that quits (@kbd{Alt-X}, and @kbd{Ctrl-Q} in the modern style) and the window's
 close button.  They stop the step as @key{Esc} does, even when typed just before
 the box opened, and then the quit asks what it always asks (unsaved files).
 Cancel there keeps the editor open with the step stopped, and the pane says so.
+The checkpoint before a task is different, because the task you typed waits for
+it: the box says @samp{the quit asks after this}, the question comes when the
+checkpoint is taken, and after Cancel the task starts.  A second @kbd{Alt-X}
+leaves at once.
 
 @table @samp
 @item taking the checkpoint

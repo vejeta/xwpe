@@ -15222,7 +15222,8 @@ static int e_d_messages_empty(BUFFER *b)
  *
  * Messages and Watches share the bottom strip: an empty Messages left open
  * would hide the Watches a user added before Run, which the first stop
- * fills.  A Messages that received any output stays open.
+ * fills.  A Messages that received any output stays open, and so does one the
+ * assistant's task was started from: the editor's tidying ends no task.
  */
 static void e_d_dap_start_close_messages(ECNT *cn)
 {
@@ -15233,8 +15234,12 @@ static void e_d_dap_start_close_messages(ECNT *cn)
  if (!e_d_start.opened_messages || !mf || !e_d_messages_empty(e_window_text(mf)))
   return;
  e_d_start.opened_messages = 0;
+ if (e_window_put_away(mf) == WPE_CLOSE_KEPT)
+ {
+  wpe_ui_trace("debug start left its empty Messages window: work is done from it");
+  return;
+ }
  wpe_ui_trace("debug start closed its empty Messages window");
- e_window_close(mf);
  if (top == mf)
   return;
  i = e_window_slot(cn, top);

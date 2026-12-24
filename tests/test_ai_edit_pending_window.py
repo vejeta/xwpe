@@ -19,7 +19,7 @@ import os
 import subprocess
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE, wait_trace
+from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE, close_window_and_its_work, wait_trace
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
 NEW = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 55;\n"
@@ -27,7 +27,6 @@ NEW = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 55;\n"
 # the driver, or on a slow runner the reply beats the close it must follow.
 MOCK_DELAY_BASE_S = 3    # unscaled: _drain scales the wait that rides on it
 MOCK_DELAY_MS = int(MOCK_DELAY_BASE_S * 1000 * WAIT_SCALE)
-CTRL_W = "\x17"
 
 
 pytestmark = requires("enable-ai")
@@ -57,8 +56,8 @@ def test_close_window_during_pending_edit(tmp_path):
         assert _wait_trace(s, trace, "edit stream fd=", 10), \
             "the edit never started:\n" + _trace(trace)
 
-        # Close the file window while the spinner is still running on it.
-        s.key(CTRL_W, delay=0.8)
+        # Close the file window while the spinner is still running on it, and say that the edit is to end.
+        close_window_and_its_work(s, delay=0.8)
         s._drain(1.0)                       # several heartbeats' worth
         assert s.alive(), \
             "wpe died after closing the edit's window (exit %r):\n%s" \

@@ -256,6 +256,11 @@ typedef struct {
  /* The questions before the end: save the text? could the project be
     written?  Return nonzero when the user kept the window. */
  int (*confirm)(struct FNST *f);
+ /* Would ending this window end work somebody does from it (the assistant's
+    task)?  Only reads.  And the question that is asked before the user's own
+    close does: return nonzero when the user kept the window. */
+ int (*holds_work)(struct FNST *f);
+ int (*confirm_work)(struct FNST *f);
  /* Free what the kind's payload, names and copies hold.  Return nonzero when
     the window that is on top afterwards must paint its frame again. */
  int (*release)(struct FNST *f);
@@ -287,6 +292,15 @@ WpeCloseAnswer e_window_close(struct FNST *f);
 /* The same end without the save question: for the quit, after its one
    question said GO.  Nothing else calls it. */
 WpeCloseAnswer e_window_close_answered(struct FNST *f);
+
+/* The user closes this window: as e_window_close, and when work is done from
+   it (the assistant's task) he is asked first whether that is to end. */
+WpeCloseAnswer e_window_close_by_user(struct FNST *f);
+
+/* The editor puts a window away that it opened for itself (an empty Messages,
+   the one of the build before).  A window somebody works from is not put
+   away, and nobody is asked: it answers KEPT. */
+WpeCloseAnswer e_window_put_away(struct FNST *f);
 
 /* Close the window the user sees.  The argument supplies the desk; the
    visible top, not that argument, is the window that ends. */

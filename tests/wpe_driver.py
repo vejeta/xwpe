@@ -732,6 +732,16 @@ def wait_pane_words(session, words, tmo=12, name=None):
     return wait_until(session, words_are_shown, tmo, what="%r in the window %s" % (words, name or PANE_NAME))
 
 
+ENDS_WITH_WINDOW = "closing it ends the work"      # the question when he closes a window the assistant works from
+
+
+def close_window_and_its_work(session, delay=0.5):
+    """He closes the window a task was started from, and says that the task is to end with it."""
+    session.key("\x17", delay=0.3)
+    assert wait_screen(session, ENDS_WITH_WINDOW), "Ctrl-W did not ask about the work:\n" + "\n".join(session.display())
+    session.key("e", delay=delay)
+
+
 # One look at the screen: how long wait_until reads before it asks again.
 # Not scaled: the scale stretches the ceiling of a wait, never the grain.
 TURN_S = 0.4
