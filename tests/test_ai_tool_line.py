@@ -17,7 +17,7 @@ import pytest
 import deep_folder
 import program_gate
 from build_config import requires
-from wpe_driver import WpeSession, ALT, expect_until, wait_until, incoherence
+from wpe_driver import WpeSession, ALT, expect_until, wait_until
 
 SEED = "int main(void){return 0;}\n"
 TURN_POLL_S = 20          # seconds on an idle machine; the driver stretches it
@@ -287,22 +287,14 @@ def _words(total, last):
 
 
 # @scenario SC-ai-tool-line-D1
-@pytest.mark.parametrize("total", [
-    600,
-    pytest.param(1500, marks=incoherence(
-        "P2 (what is shown): an answer line is cut by the pane's line array")),
-], ids=["600", "1500"])
+@pytest.mark.parametrize("total", [600, 1500])
 def test_D1_an_answer_line_is_shown_to_its_end(tmp_path, total):
     _, screen = _agent(tmp_path, "DONE\n" + _words(total, "ZQXEND."), size=BIG_SCREEN)
     assert "ZQXEND." in _compact(screen), "finding 6: the answer's end is not shown"
 
 
 # @scenario SC-ai-tool-line-D3
-@pytest.mark.parametrize("total", [
-    600,
-    pytest.param(1500, marks=incoherence(
-        "P2 (what is shown): a thought before a tool line is cut by the preamble array")),
-], ids=["600", "1500"])
+@pytest.mark.parametrize("total", [600, 1500])
 def test_D3_a_thought_before_a_tool_line_is_shown_to_its_end(tmp_path, total):
     reply = _words(total, "ZQXEND.") + "\nTOOL run_command true@@TURN@@DONE ok"
     _, screen = _agent(tmp_path, reply, size=BIG_SCREEN)
@@ -310,7 +302,6 @@ def test_D3_a_thought_before_a_tool_line_is_shown_to_its_end(tmp_path, total):
 
 
 # @scenario SC-ai-tool-line-D4
-@incoherence("P2 (what is shown): a plain plan reply shows its first line only")
 def test_D4_a_plain_plan_reply_shows_its_second_line(tmp_path):
     _, screen = _run(tmp_path, "FIRSTLINE here\nSECONDLINE there", PLAN_KEY, "plan proposals",
                      size=BIG_SCREEN)
@@ -318,7 +309,6 @@ def test_D4_a_plain_plan_reply_shows_its_second_line(tmp_path):
 
 
 # @scenario SC-ai-tool-line-D5
-@incoherence("P2 (what is shown): the record line of a long command is cut with no mark")
 def test_D5_a_long_command_record_line_is_whole_or_marked(tmp_path):
     stay = program_gate.ProgramGate(tmp_path).stay_line("sh")
     cmd = "printf A > %s/a; %s printf B > %s/ZQXEND; %s" % (tmp_path, "true; " * 100, tmp_path, stay)
@@ -340,7 +330,6 @@ def test_D5_a_long_command_record_line_is_whole_or_marked(tmp_path):
 
 
 # @scenario SC-ai-tool-line-D6
-@incoherence("P2 (what is shown): the 33rd checklist step is dropped with no word")
 def test_D6_the_33rd_checklist_step_is_not_dropped_silently(tmp_path):
     steps = "\n".join("step%02d" % i for i in range(33))
     _, screen = _agent(tmp_path, "TOOL plan\n%s\n@@END@@TURN@@DONE ok" % steps, size=BIG_SCREEN)
@@ -516,11 +505,7 @@ def _web_run(tmp_path, tool, arg_for_port, mode_run):
 
 # @scenario SC-ai-tool-line-W1
 @pytest.mark.parametrize("path_bytes", [
-    511,
-    pytest.param(600, marks=incoherence(
-        "P4 (the web): a URL path over 512 bytes is refused as malformed")),
-    pytest.param(1200, marks=incoherence(
-        "P4 (the web): a URL path over 512 bytes is refused as malformed")),
+    511, 600, 1200,
 ], ids=["path511", "path600", "path1200"])
 def test_W1_a_search_whose_url_path_is_long_is_sent_whole(tmp_path, path_bytes):
     query = "q" * (path_bytes - len(SEARCH_PREFIX) - 4) + "TAIL"
@@ -531,7 +516,6 @@ def test_W1_a_search_whose_url_path_is_long_is_sent_whole(tmp_path, path_bytes):
 
 
 # @scenario SC-ai-tool-line-W2
-@incoherence("P4 (the web): a fetch with a 600-byte path is refused as malformed")
 def test_W2_a_fetch_of_a_600_byte_path_is_sent_whole(tmp_path):
     paths, log = _web_run(tmp_path, "web_fetch",
                           lambda port: "http://127.0.0.1:%d/%s" % (port, "p" * 600 + "TAIL"),
@@ -541,7 +525,6 @@ def test_W2_a_fetch_of_a_600_byte_path_is_sent_whole(tmp_path):
 
 
 # @scenario SC-ai-tool-line-W3
-@incoherence("P4 (the web): an over-long search URL is refused with the word malformed")
 def test_W3_a_search_over_the_url_bound_is_refused_in_the_right_words(tmp_path):
     query = "q" * 5000
     paths, log = _web_run(tmp_path, "web_search", lambda port: query, _agent)

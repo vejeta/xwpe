@@ -19,19 +19,22 @@ import os
 import subprocess
 
 import pytest
+import gui_owner
 import host_git
-from wpe_driver import WpeSession, ALT, WPE_BIN, box_says, wait_until
+from wpe_driver import WpeSession, ALT, WPE_BIN, box_says, wait_box_keys, wait_until
 from build_config import requires
 from test_ai_agent_tool_safety import _env, _trace, _wait_for
 from test_ai_read_scope import Tree as ScopeTree, _host_perm, needs_host
-
-pytestmark = requires("enable-ai")
 
 IGNORED_LINE = "./xwperc may not set"
 PROTECTED_WORD = "changes how git, the editor or the engine runs code"
 NOT_SAVED = "The options were not saved"
 RUN_DONE = "agent done"
-WAIT_RUN_SECONDS = 20
+# A run here makes up to 21 sandboxed steps (counted in its trace: the checkpoint's reads, what git
+# reads and runs, the review's), 1.5 s each beside other work; twice that, so a loaded machine is not cut.
+WAIT_RUN_SECONDS = 63
+START_AND_ANSWER_S = 27                     # the editor's start, the typing, the box and its quiet second
+pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(WAIT_RUN_SECONDS + START_AND_ANSWER_S)]
 SEED = "int main(void){return 0;}\n"
 EDIT_REPLY = ("TOOL write_file t.c\nint main(void){return 1;}\n@@END"
               "@@TURN@@DONE wrote it")
@@ -49,6 +52,15 @@ def _wait_run_done(s, tmp_path):
     assert wait_until(s, lambda: _run_is_over(tmp_path), WAIT_RUN_SECONDS,
                       what="the run's end in the trace"), _trace(tmp_path)
     return _trace(tmp_path)
+
+
+def _write_box(s, tmp_path):
+    """The screen with the write box once the box reads keys, or "" when none came.  A key typed
+    before the box settled is dropped, on purpose, and the run then waits for an answer for ever."""
+    if not _wait_for(s, " Write ", timeout=8):
+        return ""
+    wait_box_keys(s, tmp_path / "ai.trace", gui_owner.box_settled("diff-box"))
+    return "\n".join(s.display())
 
 
 def _project(tmp_path, xwperc_text):
@@ -243,9 +255,8 @@ def _agent_write_protected(tmp_path, rel, answer):
     with WpeSession(str(ws), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("g")
         s.key("write the file"); s.key("\r", delay=1.0)
-        boxed = _wait_for(s, " Write ", timeout=8)
-        box = "\n".join(s.display()) if boxed else ""
-        if boxed:
+        box = _write_box(s, tmp_path)
+        if box:
             s.key(answer, delay=0.8)
         s._drain(1.5)
         txt = _wait_run_done(s, tmp_path)
@@ -278,9 +289,8 @@ def _agent_write_from(tmp_path, start, filename, target, answer):
     with WpeSession(str(start), SEED, env_extra=env, filename=filename) as s:
         s.key(ALT.AI); s.key("g")
         s.key("write the file"); s.key("\r", delay=1.0)
-        boxed = _wait_for(s, " Write ", timeout=8)
-        box = "\n".join(s.display()) if boxed else ""
-        if boxed:
+        box = _write_box(s, tmp_path)
+        if box:
             s.key(answer, delay=0.8)
         s._drain(1.5)
         txt = _wait_run_done(s, tmp_path)
@@ -337,9 +347,8 @@ def test_the_start_folder_stays_protected_after_the_file_manager_moves_the_edito
         assert " u.c q" in opened, "u.c did not open:\n" + opened
         s.key(ALT.AI); s.key("g")
         s.key("write the file"); s.key("\r", delay=1.0)
-        boxed = _wait_for(s, " Write ", timeout=8)
-        box = "\n".join(s.display()) if boxed else ""
-        if boxed:
+        box = _write_box(s, tmp_path)
+        if box:
             s.key("n", delay=0.8)
         s._drain(1.5)
         _wait_run_done(s, tmp_path)
@@ -517,9 +526,8 @@ def _agent_write_state_store(tmp_path, with_git, force):
     with WpeSession(str(ws), SEED, env_extra=env, cols=WIDE_COLS) as s:
         s.key(ALT.AI); s.key("g")
         s.key("write the store"); s.key("\r", delay=1.0)
-        boxed = _wait_for(s, " Write ", timeout=8)
-        box = "\n".join(s.display()) if boxed else ""
-        if boxed:
+        box = _write_box(s, tmp_path)
+        if box:
             s.key("n", delay=0.8)
         s._drain(1.5)
         txt = _wait_run_done(s, tmp_path)
