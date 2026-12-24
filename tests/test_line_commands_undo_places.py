@@ -68,6 +68,59 @@ def test_an_indent_that_also_takes_an_unused_indent_off_gives_the_cursor_back(tm
         assert (redone.lines, redone.cursor) == (done.lines, done.cursor), "Redo"
 
 
+SELECTION_RC = "[General]\nOptions2 : 1048\n"      # a typed key replaces what is selected
+
+
+@pytest.mark.parametrize("keys", [["down", "down", "end", "shift_right"], ["down", "shift_down", "shift_down"]],
+                         ids=["the-break-alone", "two-whole-lines"])
+def test_enter_over_a_selection_up_to_a_line_start_keeps_that_line_s_breakpoint(tmp_path, keys):
+    """The breakpoint is on "four".  What is selected ends right in front of it, so after Enter "four" is a line of its
+    own as before, and its breakpoint is on it: also after one Undo and one Redo."""
+    style = keymap.STYLE_OLD
+    text = "one\ntwo\nthree\nfour\nfive\n"
+
+    def marked(w):
+        return [w.lines[y][1] for y in w.brp]
+
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc=SELECTION_RC) as s:
+        for key in ("file_start", "down", "down", "down"):
+            s.send(keymap.keys_for(style, key))
+        assert marked(s.send(keymap.BREAKPOINT_KEYS[style]).win) == [b"four"]
+        for key in ["file_start"] + keys:
+            s.send(keymap.keys_for(style, key))
+        w = s.send(keymap.keys_for(style, "enter")).win
+        assert b"four" in [data for _end, data in w.lines] and marked(w) == [b"four"], (w.lines, w.brp)
+        assert marked(s.send(keymap.keys_for(style, "undo")).win) == [b"four"]
+        assert marked(s.send(keymap.keys_for(style, "redo")).win) == [b"four"]
+
+
+@pytest.mark.parametrize("columns", [40, 2000])
+def test_enter_takes_a_marker_down_with_its_character_also_at_a_wrap(tmp_path, columns):
+    """The marker stands where Enter breaks the line: right behind the first row at 40 columns, in the middle of the row
+    at 2000.  It goes down with the character behind the break, and Undo and Redo take it along."""
+    style = keymap.STYLE_OLD
+    text = "ab " * 30 + "\nend\n"
+    for folder in ("narrow", "wide"):
+        (tmp_path / folder).mkdir()
+    with EditSession(str(tmp_path / "narrow"), text, filename="t.txt", xwperc="[General]\nMaxColumn : 40\n") as s:
+        at = len(s.send(keymap.keys_for(style, "file_start")).win.lines[0][1])
+    with EditSession(str(tmp_path / "wide"), text, filename="t.txt", xwperc="[General]\nMaxColumn : %d\n" % columns) as s:
+        s.send(keymap.keys_for(style, "file_start"))
+        for key in ["end"] if columns == 40 else ["right"] * at:
+            s.send(keymap.keys_for(style, key))
+        s.send(["\x0b", "1"])
+        w = s.send(keymap.keys_for(style, "enter")).win
+        assert w.cursor == (1, 0) and _place(w) == (1, 0)
+        s.send(keymap.keys_for(style, "file_end"))
+        assert _place(s.send(["\x0f", "1"]).win) == (1, 0)
+        s.send(keymap.keys_for(style, "undo"))
+        s.send(keymap.keys_for(style, "file_end"))
+        assert _place(s.send(["\x0f", "1"]).win) == (0, at)
+        s.send(keymap.keys_for(style, "redo"))
+        s.send(keymap.keys_for(style, "file_end"))
+        assert _place(s.send(["\x0f", "1"]).win) == (1, 0)
+
+
 @pytest.mark.parametrize("below", [0, 1, 5])
 def test_ctrl_k_u_leaves_a_cursor_below_the_block_on_its_line(tmp_path, below):
     """The block is a line of 63 bytes on two rows at Max. Columns 60 and the line after it.  Without its four blanks it

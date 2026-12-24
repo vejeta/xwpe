@@ -5364,8 +5364,8 @@ static int e_car_ret_split_open(BUFFER *b, SCHIRM *s, int opens)
  (void) s;
  if (opens)
   opens = e_car_ret_at_text_end(b);
- if (opens)
-  at_end = e_buffer_markers_at(b, y, x);
+ if (opens || (x == wpe_row_len(b, y) && wpe_row_is_continuation(b, y + 1)))
+  at_end = e_buffer_markers_at(b, y, x);      /* they go down with the character behind the break */
  if (e_buffer_change_refused(b))
   return(E_BUFFER_LOCKED);
  r = e_char_change_open(b, y, x, 0, 1 + opens, 'a');
@@ -5809,12 +5809,17 @@ static int e_sel_past_last_row(BUFFER *b, int piece, int *y, int *x)
  * the owner's deletion pulls the next row up into the place, so a selection
  * over many rows is a run of deletions at one place.  A piece the owner
  * refuses refuses the whole action.
+ *
+ * Enter over a selection that ends where a line starts leaves that line as it
+ * was, below the new break, so its breakpoint stays on it.
  */
 static void e_sel_replace_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 {
  ESelReplacePlan *p = plan;
  int y = p->begin.y - top, x = p->begin.x;
  int left = e_sel_span_bytes(b, p, top), n;
+ int line_stays = (p->piece == E_SEL_PIECE_BREAK && p->end.x == 0 &&
+                   e_buffer_row_has_breakpoint(b, p->end.y - top));
  unsigned on_first_byte = e_buffer_markers_between(b, y, x, p->end.y - top, p->end.x);
  unsigned behind = e_buffer_markers_at(b, p->end.y - top, p->end.x);
 
@@ -5846,6 +5851,8 @@ static void e_sel_replace_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  }
  e_buffer_cursor_set(b, y, x);
  e_sel_insert_piece(b, s, top, p);
+ if (line_stays)
+  e_buffer_breakpoint_hand_down(b, b->b.y);
  e_buffer_markers_put_at(b, on_first_byte, y, x);
  e_buffer_markers_put_at(b, behind, b->b.y, b->b.x);     /* what stood behind the selection stands behind the piece */
 }
