@@ -2355,7 +2355,9 @@ TESTS += tests/check-one-x-stack.sh
 # configure honours the user's PKG_CONFIG_PATH and keeps a second font stack
 # out: tests/check-configure-font-stack.sh runs its decision on stand-in .pc files.
 TESTS += tests/check-configure-font-stack.sh
-AM_TESTS_ENVIRONMENT = NM='$(NM)'; export NM; \
+# No test's go fetches a module or a toolchain (tests/gui_owner.py says the same to a row's).
+AM_TESTS_ENVIRONMENT = GOPROXY=off; export GOPROXY; GOTOOLCHAIN=local; export GOTOOLCHAIN; \
+  NM='$(NM)'; export NM; \
   CC='$(CC)'; export CC; NCURSESW_CFLAGS='$(NCURSESW_CFLAGS)'; export NCURSESW_CFLAGS; \
   KEYMAP_TEXI='$(top_builddir)/tools/keymap-texi$(EXEEXT)'; export KEYMAP_TEXI; \
   ONE_OWNER_OBJECTS='$(we_OBJECTS)'; export ONE_OWNER_OBJECTS; \

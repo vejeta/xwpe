@@ -1023,6 +1023,14 @@
    "status": "new"
   },
   {
+   "id": "SC-harness-owner-116",
+   "requirement": "The go tools a row starts fetch no module and no toolchain",
+   "layer": "ncurses",
+   "test": "tests/test_gopls_lsp.py::test_the_go_tools_a_row_starts_fetch_nothing",
+   "status": "new",
+   "needs": ["gopls", "go"]
+  },
+  {
    "id": "SC-harness-premise-1",
    "requirement": "A row asks the editor where its run folder is and reads its refusal",
    "layer": "ncurses",

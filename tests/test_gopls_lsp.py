@@ -10,9 +10,11 @@ A go.mod is written so gopls loads the file as a module (full features).
 Skips when gopls (or go) is absent.
 """
 from host_tools import needs
+import os
+import shutil
 import time
 
-from wpe_driver import WpeSession
+from wpe_driver import WpeSession, wait_until
 
 # `undefinedName` guarantees a gopls diagnostic.
 PROG = (
@@ -62,6 +64,35 @@ def test_gopls_lsp_bridge(tmp_path):
         text = _text(w)
         assert ("LSP:" in text or "error" in text or "Language server" in text), \
             "no gopls diagnostics/status in Messages:\n%s" % text
+
+
+def _go_that_notes(tmp_path):
+    """A `go` ahead of the real one on PATH that writes down what it was given
+    and lets nothing out, whatever that was.  Return: (PATH, the file)."""
+    calls = tmp_path / "go.calls"
+    bindir = tmp_path / "gobin"
+    bindir.mkdir()
+    (bindir / "go").write_text(
+        "#!/bin/sh\necho \"${GOPROXY-unset} ${GOTOOLCHAIN-unset} $*\" >> '%s'\n"
+        "GOPROXY=off GOTOOLCHAIN=local exec '%s' \"$@\"\n" % (calls, shutil.which("go")))
+    (bindir / "go").chmod(0o755)
+    return "%s:%s" % (bindir, os.environ.get("PATH", "")), calls
+
+
+# @scenario SC-harness-owner-116
+def test_the_go_tools_a_row_starts_fetch_nothing(tmp_path):
+    """gopls, first started in a new HOME, has go download a module of its own
+    telemetry; a row's go is told to stay offline and to bring no toolchain."""
+    (tmp_path / "go.mod").write_text("module demo\n\ngo 1.21\n")
+    path, calls = _go_that_notes(tmp_path)
+    with WpeSession(str(tmp_path), PROG, filename="main.go", wait=2.0,
+                    env_extra={"PATH": path}) as w:
+        w.key(ALT_Q, delay=0.4)
+        w.key("e", delay=0.4)
+        assert wait_until(w, lambda: calls.exists() and " list -e -json" in calls.read_text(), 60,
+                          what="gopls to load the program"), _text(w)
+    said = calls.read_text().splitlines()
+    assert all(line.startswith("off local ") for line in said), "\n".join(said)
 
 
 WIDE_PROG = PROG.replace("\t_ = undefinedName\n",

@@ -169,6 +169,9 @@ EDITOR_RUN_FOLDER_PREFIX = "xwpe_"
 PASS_THROUGH = ("PATH", "TMPDIR", "RUSTUP_HOME", "CARGO_HOME", "JAVA_HOME",
                 "GOPATH", "GOMODCACHE", "LD_LIBRARY_PATH", "ASAN_OPTIONS",
                 "UBSAN_OPTIONS", "LSAN_OPTIONS")
+# A row's HOME is new, and there gopls has go download its telemetry's module,
+# and a go.mod can ask for a newer toolchain: a row's go fetches neither.
+GO_STAYS_OFFLINE = {"GOPROXY": "off", "GOTOOLCHAIN": "local"}
 # The editor's trace files, passed to an editor on a terminal when set in the
 # machine's environment (CI and developers trace a whole run that way) and not
 # set by the row itself.
@@ -2438,7 +2441,7 @@ def _base_env(home, runtime_dir):
     env.setdefault("RUSTUP_HOME", os.path.join(real_home, ".rustup"))
     env.setdefault("CARGO_HOME", os.path.join(real_home, ".cargo"))
     env.update(LC_ALL=UTF8_LOCALE, LANG=UTF8_LOCALE, SHELL=TEST_SHELL,
-               HOME=home, XDG_CONFIG_HOME="", XDG_STATE_HOME="")
+               HOME=home, XDG_CONFIG_HOME="", XDG_STATE_HOME="", **GO_STAYS_OFFLINE)
     if runtime_dir is not None:
         env["XDG_RUNTIME_DIR"] = runtime_dir
     return env
