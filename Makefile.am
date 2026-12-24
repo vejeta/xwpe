@@ -1494,6 +1494,9 @@ TESTS += tests/check-ai-question-net.sh
 # tests/check-assistant-focus.sh names a function of the assistant that puts a
 # window in front outside the step of a user's key.
 TESTS += tests/check-assistant-focus.sh
+# tests/check-engine-start.sh names a start of the hosted engine that does not
+# stand behind the session's checkpoint.
+TESTS += tests/check-engine-start.sh
 
 # A text that does not fit its cells is fitted by we_fit.c and drawn by
 # e_pr_text, never cut by hand.  tests/check-path-fit.sh fails on a byte cut
@@ -2624,6 +2627,7 @@ EXTRA_DIST = \
   tests/check-ai-question-net.sh \
   tests/ai-question-net.allow \
   tests/check-assistant-focus.sh \
+  tests/check-engine-start.sh \
   tests/assistant-focus.allow \
   tests/callback-paints.allow \
   tests/check-path-fit.sh \
@@ -2728,6 +2732,7 @@ EXTRA_DIST = \
   tests/test_ai_quit_at_work.py \
   tests/test_ai_review_unread.py \
   tests/test_ai_review_asked_task.py \
+  tests/test_ai_review_engine_writes.py \
   tests/test_ai_revert_way_back.py \
   tests/test_ai_opgen.c \
   tests/test_ai_ownnames.c \
