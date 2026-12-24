@@ -131,7 +131,7 @@ def test_the_only_whole_copy_is_not_swept(tmp_path):
     p = persist.xwperc_path(home)
     os.link(p, home + "/other")
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", **_steal("/xwperc", "die")) as s:
-        s.owned.expect_exit(DIES_WITH)         # the shim ends the editor in the middle of the write, by design
+        s.owned.expect_cut_short(DIES_WITH)       # the shim ends the editor in the middle of the write, by design
         persist.open_dialog(s)
         s.key("\033o", delay=1.2)
     d = os.path.dirname(p)

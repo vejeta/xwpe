@@ -292,7 +292,7 @@ def test_interrupted_pair(tmp_path, nth, how):
     own = read(p)
     with folder_session(work, home, LD_PRELOAD=os.environ["VSET_SHIM"], VSET_NTH=nth, VSET_HOW=how) as s:
         if how == "die":
-            s.owned.expect_exit(DIES_WITH)     # the shim ends the editor in the middle of the write, by design
+            s.owned.expect_cut_short(DIES_WITH)     # the shim ends the editor in the middle of the write, by design
         persist.open_dialog(s)
         s.key("\033o", delay=1.0)
         shown = screen(s) if how == "fail" else ""

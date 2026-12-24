@@ -56,7 +56,7 @@ def test_in_place_stopped(tmp_path, at):
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", LD_PRELOAD=SHIM, VSET_AT=at,
                          VSET_THIEF=SMALL + "/thief") as s:
         if "die" in at:
-            s.owned.expect_exit(DIES_WITH)     # the shim ends the editor in the middle of the write, by design
+            s.owned.expect_cut_short(DIES_WITH)     # the shim ends the editor in the middle of the write, by design
         persist.open_dialog(s)
         s.key("\033o", delay=1.3)
         shown = "" if "die" in at else screen(s)

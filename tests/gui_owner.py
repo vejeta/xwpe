@@ -3066,7 +3066,7 @@ class Owner:
         language servers write their own files in the same TMPDIR.  An
         editor ended by SIGKILL, or one the row made crash, has no end to
         remove it, so it leaves nothing to report."""
-        if owned.abrupt or owned.crash_declared is not None:
+        if owned.abrupt or owned.cut_short or owned.crash_declared is not None:
             return []
         if self._tool_ends_editors:
             return []
@@ -3570,6 +3570,7 @@ class OwnedProcess:
         self.ladder_s = ladder_s
         self.ended = False
         self.abrupt = False
+        self.cut_short = False      # expect_cut_short: a tool of the row ends it in mid work
         self.env = None
         # Where each of the editor's own traces ended when it started (a
         # variable's name -> a size; a trace that was not named is not in
@@ -3624,6 +3625,15 @@ class OwnedProcess:
         that a crash or an exit nobody asked for still fails the row."""
         self.exit_declared = True
         self.exit_code_declared = code
+
+    def expect_cut_short(self, code):
+        """Declare that a tool of the row (a preloaded library) ends this
+        editor with exit @code in the middle of its work.
+
+        The editor's own end never runs, as after SIGKILL, so the temporary
+        folder it leaves is not judged; the other editors of the row are."""
+        self.expect_exit(code)
+        self.cut_short = True
 
     def judge_service_exit(self, server=None):
         """Have this display service's exit judged when the row ends it.

@@ -93,7 +93,7 @@ def test_in_place_write_and_the_room_is_taken(tmp_path, cut):
     before = read(p)
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", **_steal("/xwperc", cut)) as s:
         if cut:
-            s.owned.expect_exit(DIES_WITH)     # the shim ends the editor in the middle of the write, by design
+            s.owned.expect_cut_short(DIES_WITH)     # the shim ends the editor in the middle of the write, by design
         persist.open_dialog(s)
         s.key("\033o", delay=1.2)
         shown = "" if cut else screen(s)

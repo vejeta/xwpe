@@ -31,10 +31,6 @@ done
 printf '[General]\nTab : 4\n' > "$WORK/tmpl-xwperc"
 printf '#\nCMP=\tgcc\nFILES=\tb.c\n' > "$WORK/tmpl-prj"
 
-# test_the_user_is_told_which_keys_a_folder_may_not_set carries no skip: the plain suite runs it.  Here the editor's
-# own TMPDIR is a folder of the namespace's other owner, so the editor's notice about it covers the box the row
-# reads; the row is left to the plain run (--deselect below).
-#
 # VSET_ARGS=<file> is a file of node ids, one a line, run in place of the four files: the rows of the suite
 # each ask for a share of them, so the workers of a run share the rows.  Every run makes its own disk.
 if [ -n "$VSET_ARGS" ]; then
@@ -69,5 +65,4 @@ exec unshare -n -m --map-root-user --map-auto sh -c '
 		VSET_PLAIN=1 VSET_GRP="$small/stranger" VSET_SMALL="$small" VSET_SHIM="$WORK/shim1.so" VSET_SHIM2="$WORK/shim2.so" VSET_RAM="$WORK/ram" \
 		WPE_BIN="$bin" "$python" -m pytest -q -p no:cacheprovider -p no:xdist \
 		--basetemp="$WORK/pytest" \
-		--deselect tests/test_settings_save.py::test_the_user_is_told_which_keys_a_folder_may_not_set \
 		$targets "$@"' sh "$@"
