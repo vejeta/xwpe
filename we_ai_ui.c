@@ -12955,6 +12955,8 @@ static void ai_run_wrote_last(ai_async_op *op)
   return;
  op->wrote_last = 1;
  wpe_ai_changeset_stale();
+ if (op->checkpointed)
+  wpe_ai_checkpoint_run_over();
 }
 
 static void ai_op_free(ai_async_op *op)
@@ -27951,7 +27953,9 @@ static void e_ai_host_end(const char *why)
   wpe_ai_changeset_stale();            /* it ended in the middle of a turn: it may have written since the last look */
  g_host_win = NULL; g_host_cn = NULL; g_host_turn = 0;
  free(g_host_root); g_host_root = NULL;
- ai_review_owe();                     /* whatever ended it, what it changed is shown to him */
+ wpe_ai_checkpoint_engine(0);
+ wpe_ai_checkpoint_run_over();
+ ai_review_owe();                    /* whatever ended it, what it changed is shown to him */
  ai_review_next_after_a_task(0);
 }
 
@@ -30326,6 +30330,7 @@ static int host_session_opens(FENSTER *f)
  }
  g_host_win = f; g_host_cn = f->ed;
  g_host_fd = wpe_host_fd(g_host);
+ wpe_ai_checkpoint_engine(wpe_host_pid(g_host));
  ai_taint_new_host_session();
  g_host_net_open = wpe_contain_net_open(wpe_host_profile_now());
  if (e_fd_watch(g_host_fd, POLLIN, host_fd_cb, NULL, "the agent") < 0) {

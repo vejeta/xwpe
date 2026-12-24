@@ -43,7 +43,7 @@ typedef struct {
  char           *ref;           /* the checkpoint's commit; NULL for a checkpoint of copies */
  char           *alternate;     /* the repository's objects, with @ref */
  long            engine;        /* the pid of the hosted engine, 0 when none runs */
- char           *engine_start;  /* its start, as we_procid.h writes it */
+ char           *engine_start;  /* which process that is, as wpe_journal_program_put says it */
  WpeOpenRunFile *file;
  int             n, cap;
 } WpeOpenRun;

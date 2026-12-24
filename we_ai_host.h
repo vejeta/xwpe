@@ -148,6 +148,9 @@ const struct WpeContainProfile *wpe_host_profile_now(void);
 /* The child's stdout fd, to register with wpe_fd_add. */
 int         wpe_host_fd(wpe_host *h);
 
+/* The engine's pid, 0 when none runs. */
+long        wpe_host_pid(const wpe_host *h);
+
 /* The wpe_http_now_ms() clock at the engine's last byte this turn (the
    turn's start before the first one); 0 for no session. */
 long        wpe_host_last_output_ms(wpe_host *h);

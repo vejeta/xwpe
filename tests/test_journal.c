@@ -925,6 +925,38 @@ static void test_lines_are_added_whole_or_not_at_all_and_only_to_the_users_own_r
 	chk_true("none of them left anything", record_holds(path, "head\none\ntwo\nthree\nfour\n"));
 }
 
+/* @scenario SC-ai-open-run-U10 */
+static void test_a_program_is_known_again_by_its_word_and_no_other_is(void)
+{
+	char word[WPE_JOURNAL_OWNER_MAX], other[WPE_JOURNAL_OWNER_MAX], *at;
+	pid_t child = fork();
+
+	if (child == 0) {
+		pause();
+		_exit(0);
+	}
+	chk("the word of a program that runs", wpe_journal_program_put((long)child, word, sizeof word), 0);
+	chk("it is that one", wpe_journal_program_alive((long)child, word), 1);
+	chk("no pid", wpe_journal_program_alive(0, word), 0);
+	chk("a word that is none", wpe_journal_program_alive((long)child, "12"), 0);
+	chk("nothing at all", wpe_journal_program_alive((long)child, ""), 0);
+	chk("too little room for the word", wpe_journal_program_put((long)child, other, 3), -1);
+#ifdef __linux__
+	chk("another program's word", wpe_journal_program_put((long)getpid(), other, sizeof other), 0);
+	chk("is not the child's", strcmp(word, other) != 0 && wpe_journal_program_alive((long)child, other) == 0, 1);
+	snprintf(other, sizeof other, "%s", word);
+	at = strchr(other, '@');
+	if (at && at[1])
+		at[1] = at[1] == '0' ? '1' : '0';
+	chk("nor is one of another boot", wpe_journal_program_alive((long)child, other), 0);
+#else
+	(void)at;
+#endif
+	kill(child, SIGKILL);
+	waitpid(child, NULL, 0);
+	chk("and when it has ended", wpe_journal_program_alive((long)child, word), 0);
+}
+
 int main(void)
 {
 	char tmpl[] = "/var/tmp/xwpe-jr-XXXXXX";
@@ -953,6 +985,7 @@ int main(void)
 	test_a_record_that_cannot_be_opened_is_kept_and_an_empty_one_goes();
 	test_a_record_written_without_a_flush_is_whole_and_replaces_the_old_one();
 	test_lines_are_added_whole_or_not_at_all_and_only_to_the_users_own_record();
+	test_a_program_is_known_again_by_its_word_and_no_other_is();
 	nftw(base, rm_one, 16, FTW_DEPTH | FTW_PHYS);
 	if (fails)
 		printf("%d FAILED\n", fails);

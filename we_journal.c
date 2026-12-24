@@ -152,6 +152,37 @@ int wpe_journal_owner_other_boot(const char *boot)
  return wpe_procid_other_boot(boot, now) != 0;
 }
 
+/** What stands between the start and the boot in a program's word; neither holds it. */
+#define JOURNAL_PROGRAM_BOOT '@'
+
+/** wpe_journal_program_put - See we_journal.h. */
+int wpe_journal_program_put(long pid, char *word, size_t n)
+{
+ char start[WPE_PROCID_START_MAX], boot[WPE_JOURNAL_BOOT_MAX];
+ WpeProcid now;
+
+ wpe_procid_read(pid, &now);
+ if (wpe_procid_start_put(start, sizeof start, &now.start) != 0)
+  return -1;
+ wpe_procid_boot(boot, sizeof boot);
+ return wpe_fmt_whole(word, n, "%s%c%s", start, JOURNAL_PROGRAM_BOOT, boot) == WPE_FMT_OK ? 0 : -1;
+}
+
+/** wpe_journal_program_alive - See we_journal.h. */
+int wpe_journal_program_alive(long pid, const char *word)
+{
+ const char *boot = strchr(word, JOURNAL_PROGRAM_BOOT);
+ char start[WPE_PROCID_START_MAX];
+ WpeProcidStart was;
+
+ if (!boot || pid <= 0)
+  return 0;
+ if (wpe_fmt_whole(start, sizeof start, "%.*s", (int)(boot - word), word) != WPE_FMT_OK ||
+     wpe_procid_start_take(start, &was) != 0)
+  return 0;
+ return wpe_journal_owner_alive((unsigned long long)pid, &was, boot + 1);
+}
+
 /** wpe_journal_u - See we_journal.h. */
 int wpe_journal_u(const char *s, unsigned long long *out)
 {

@@ -1994,6 +1994,8 @@ wpe_host *wpe_host_start(const char *model, const char *resume, int policy,
 
 int wpe_host_fd(wpe_host *h) { return h ? h->out_fd : -1; }
 
+long wpe_host_pid(const wpe_host *h) { return h ? h->child.pid : 0; }
+
 /**
  * wpe_host_last_output_ms - When the engine last said anything this turn.
  * @h: the live session.

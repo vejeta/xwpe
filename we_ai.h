@@ -1083,6 +1083,13 @@ void  wpe_ai_checkpoint_wrote(struct FNST *f, const char *path, WpeAiWriter who,
 /* The same listing for a file whose new bytes are not known to be the writer's: nothing is noted
  * as the writer's own text, so a later write keeps the text it replaces in a .bak. */
 int   wpe_ai_checkpoint_changed(struct FNST *f, const char *path, WpeAiWriter who);
+/* The run the checkpoint covers (a task, a hosted session) writes no more: what stands on disk about an
+ * open run goes once its review is kept whole.  Until then an end of the editor, however it comes, leaves
+ * it for the next start. */
+void  wpe_ai_checkpoint_run_over(void);
+/* The hosted engine of that run has started with this pid (0: it has ended): a next start asks nothing
+ * about the run while an engine of a dead editor still writes. */
+void  wpe_ai_checkpoint_engine(long pid);
 /* After the run: compute what changed on disk, write it to Messages as
  * `path:line: [AI] ...` lines registered for Alt-T / Alt-V, and run the
  * review loop (a = keep all, r = revert all, f = file by file, c = commit).

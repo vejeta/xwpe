@@ -23,6 +23,8 @@
 #include "we_ai_ckrec.h"
 #include "we_ai_ckfolder.h"
 #include "we_ai_kept.h"
+#include "we_ai_lines.h"
+#include "we_ai_openrun.h"
 #include "we_ai_taint.h"
 #include "we_ai_budget.h"
 #include "we_ai_ownnames.h"
@@ -791,8 +793,14 @@ static void ws_ck_set_state(int settled)
  }
 }
 
+static void ws_open_end(void);
+
 /** ws_ck_settle - The review was answered, or found nothing to answer: the copies serve nothing more. */
-static void ws_ck_settle(void) { ws_ck_set_state(1); }
+static void ws_ck_settle(void)
+{
+ ws_ck_set_state(1);
+ ws_open_end();
+}
 
 /** ws_ck_unsettle - Something was written after the review: the folder waits for the user again. */
 static void ws_ck_unsettle(void)
@@ -1936,9 +1944,12 @@ static WsGitReply ws_git_tracks_workspace(const char *q)
    checkpoint itself runs can leave a thing in it.  When the start is over the
    room is sealed into the store the later reads are shown read-only.  The line
    prints the checkpoint commit and then the repository's object folder, which
-   every later read is told as the alternate. */
+   every later read is told as the alternate.  The commit's own objects, those
+   the repository has not, are written once more as one pack: the file an
+   editor that ends in the middle of the run leaves for the next one. */
 #define WS_CHECKPOINT_OBJECTS "ckobj"
 #define WS_CHECKPOINT_INDEX   "ckindex"
+#define WS_CHECKPOINT_BASE    "ckbase"
 #define WS_CHECKPOINT_IDENTITY \
  "GIT_AUTHOR_NAME=xwpe GIT_AUTHOR_EMAIL=xwpe@localhost GIT_COMMITTER_NAME=xwpe GIT_COMMITTER_EMAIL=xwpe@localhost"
 #define WS_CHECKPOINT_LINE \
@@ -1951,6 +1962,8 @@ static WsGitReply ws_git_tracks_workspace(const char *q)
  "{ " WS_GIT_WORD " update-index -q --refresh >/dev/null 2>&1; :; } && " \
  WS_GIT_WORD " add -u -- . >/dev/null 2>&1 && " \
  "T=$(" WS_GIT_WORD " write-tree) && C=$(" WS_GIT_WORD " commit-tree -p HEAD -m checkpoint \"$T\") && " \
+ "{ " WS_GIT_WORD " rev-list --objects --no-object-names \"$C\" ^HEAD 2>/dev/null | " \
+ WS_GIT_WORD " pack-objects -q --stdout > \"$S/" WS_CHECKPOINT_BASE "\" 2>/dev/null; :; } && " \
  "echo ref=\"$C\" && echo alt=\"$A\""
 #define WS_CHECKPOINT_REF_KEY "ref="     /* the line of the checkpoint's output that holds its commit */
 #define WS_CHECKPOINT_ALT_KEY "alt="     /* the line that holds the repository's object folder */
@@ -2469,6 +2482,157 @@ static int ws_image_store_ready(FENSTER *f)
  return 0;
 }
 
+/* ---- the run that is open, as it stands on disk ------------------------------------------
+   From the checkpoint until the run is over and its review is kept whole, the checkpoint's folder holds a
+   file (we_ai_openrun.h) that says what was there before and what the run is known to have done since.  An
+   editor that ends in the middle, however it ends, writes nothing more: the next one reads this. */
+
+/** The pack of the checkpoint's own objects in the folder, and the most of it that is kept. */
+#define WS_OPEN_BASE_LEAF "base"
+#define WS_OPEN_BASE_MAX  (64u * 1024u * 1024u)
+/** A line that the write after it relies on is on the disk before that write. */
+enum { WS_OPEN_LATER, WS_OPEN_NOW };
+
+static int ws_open_stands;           /* the file is there and says all that is known: lines are added to it */
+static int ws_open_run_over;         /* the run writes no more: the file goes once the review is kept whole */
+
+/** ws_open_path - The path of a file of the open run in the checkpoint's folder.  Return: 0, or -1. */
+static int ws_open_path(const char *leaf, char *out, size_t n)
+{
+ return ck_leaf[0] && ck_snapdir[0] ? wpe_path_join(out, n, ck_snapdir, leaf) : -1;
+}
+
+/**
+ * ws_open_add - Add lines to the file of the open run.
+ * @lines: malloc'd, freed here; NULL or "" adds nothing; @when: WS_OPEN_NOW or WS_OPEN_LATER.
+ *
+ * What the user gets: a line that cannot be written (a full disk) ends the adding, and what the file does not
+ * say is a doubt for the next editor, never a text it takes for the run's.
+ */
+static void ws_open_add(char *lines, int when)
+{
+ char path[WPE_PATH_SIZE];
+
+ if (ws_open_stands && lines && lines[0] &&
+     (ws_open_path(WPE_OPENRUN_LEAF, path, sizeof path) != 0 ||
+      wpe_journal_add(path, lines, strlen(lines), when == WS_OPEN_NOW) != 0)) {
+  ws_open_stands = 0;
+  wpe_ai_trace("open run: a line could not be added");
+ }
+ free(lines);
+}
+
+/** ws_open_say_path - Say again what the record knows of one path. */
+static void ws_open_say_path(const char *path, int when)
+{
+ if (ws_open_stands) ws_open_add(wpe_ckrec_path_lines(ck_rec, path), when);
+}
+
+/** ws_open_real_name - A file's name below the workspace's real one, however it was spelled.  Return: 0, or -1. */
+static int ws_open_real_name(const char *path, char *out, size_t n)
+{
+ const char *rel = ws_workspace_rel(path);
+
+ if (!rel) return wpe_line_path_below(path, ck_rdir) ? wpe_path_copy(out, n, path) : -1;
+ return wpe_path_join(out, n, ck_rdir, rel);
+}
+
+/** ws_open_say_text - Say what the text with this digest at @path is (WPE_OPENRUN_*). */
+static void ws_open_say_text(WpeOpenRunSays says, const char *path, const char *sha)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (ws_open_stands && sha[0] && ws_open_real_name(path, real, sizeof real) == 0)
+  ws_open_add(wpe_openrun_line(says, real, sha), WS_OPEN_LATER);
+}
+
+/**
+ * ws_open_base_write - Put the pack of the checkpoint's own objects into its folder.
+ * Return: 0 when it is there, -1 when it is not (the run is told without it).
+ */
+static int ws_open_base_write(void)
+{
+ char from[WPE_PATH_SIZE], to[WPE_PATH_SIZE], *pack;
+ WpeReadOutcome ro;
+ size_t len = 0;
+ int rc;
+
+ if (wpe_contain_room_out(&ws_store, WS_CHECKPOINT_BASE, from, sizeof from) != 0 ||
+     ws_open_path(WS_OPEN_BASE_LEAF, to, sizeof to) != 0) return -1;
+ pack = wpe_path_read_judged(from, WS_OPEN_BASE_MAX, WPE_READ_WHOLE_OR_REFUSE, &len, &ro);
+ if (!pack) return -1;
+ rc = len > 0 ? wpe_journal_write_whole(to, pack, len) : -1;
+ free(pack);
+ return rc;
+}
+
+/** ws_open_text - The file as it is first written, malloc'd, or NULL. */
+static char *ws_open_text(void)
+{
+ WpeOpenRun o;
+
+ memset(&o, 0, sizeof o);
+ if (wpe_seen_look_name(ck_rdir, 0, &o.folder) != 0) return NULL;
+ o.root = ck_rdir;
+ o.as = ck_dir;
+ if (ck_mode == WS_CK_GIT) {
+  o.ref = ck_ref;
+  o.alternate = ck_alt_objects;
+ }
+ return wpe_openrun_text(&o, ck_rec);
+}
+
+/**
+ * ws_open_begin - The checkpoint is taken: write the file of the run it covers.
+ * @f: any window of the editor.
+ *
+ * What the user gets: from here on no end of the editor, a logout, a kill, a crash or the power, loses the
+ * review of what the assistant did.  The file is written last, after what it speaks of.
+ */
+static void ws_open_begin(FENSTER *f)
+{
+ char path[WPE_PATH_SIZE], *text;
+ int base = 0;
+
+ ws_open_stands = ws_open_run_over = 0;
+ if (ws_image_store_ready(f) != 0 || ws_open_path(WPE_OPENRUN_LEAF, path, sizeof path) != 0) return;
+ if (ck_mode == WS_CK_GIT) base = ws_open_base_write();
+ text = ws_open_text();
+ ws_open_stands = text && wpe_journal_write_whole(path, text, strlen(text)) == 0;
+ free(text);
+ wpe_ai_trace("open run stands=%d base=%d", ws_open_stands, base == 0);
+}
+
+/**
+ * ws_open_end - The run is told in full by the kept list, or was answered: its file goes, and then the pack.
+ *
+ * In this order: a pack alone is swept with the folder, a file alone would tell of a run that is over.
+ */
+static void ws_open_end(void)
+{
+ if (!ck_leaf[0]) return;
+ if (ws_open_stands) wpe_ai_trace("open run over");
+ ws_open_stands = 0;
+ wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WPE_OPENRUN_LEAF);
+ wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_BASE_LEAF);
+}
+
+/** wpe_ai_checkpoint_run_over - See we_ai.h. */
+void wpe_ai_checkpoint_run_over(void)
+{
+ ws_open_run_over = 1;
+}
+
+/** wpe_ai_checkpoint_engine - See we_ai.h. */
+void wpe_ai_checkpoint_engine(long pid)
+{
+ char word[WPE_JOURNAL_OWNER_MAX];
+
+ if (!ws_open_stands) return;
+ if (pid && wpe_journal_program_put(pid, word, sizeof word) != 0) return;      /* nobody could tell it from another process later */
+ ws_open_add(wpe_openrun_line_engine(pid, word), WS_OPEN_LATER);
+}
+
 /** What the door knows of a file when it is about to be written, or was just written. */
 typedef struct {
  WpeCkThen then;   /* what the checkpoint knows of the path */
@@ -2514,13 +2678,16 @@ static WpeAiCover ws_door_copy(FENSTER *f, const char *real, const WsDoorFacts *
  memset(&taken_text, 0, sizeof taken_text);
  if (!wpe_seen_known(&x->now) || ws_image_store_ready(f) != 0) {
   wpe_ckrec_declare(ck_rec, real, &x->now);
+  ws_open_say_path(real, WS_OPEN_NOW);
   return WPE_AI_COVER_NO_COPY;
  }
  if (ws_take_before_image(f, real, &told, checkpoint_look, WS_IMAGE_AT_WRITE, &taken, &taken_text) != WS_IMAGE_SAVED) {
   wpe_ckrec_declare(ck_rec, real, &x->now);
+  ws_open_say_path(real, WS_OPEN_NOW);
   return WPE_AI_COVER_NO_COPY;
  }
  if (x->then == WPE_CK_THEN_UNREAD) wpe_ckrec_then_image_late(ck_rec, real, ck_n - 1, &taken, &taken_text, x->why);
+ ws_open_say_path(real, WS_OPEN_NOW);          /* the copy is on the disk, and so is its line, before the write */
  return WPE_AI_COVER_HELD;
 }
 
@@ -2668,6 +2835,7 @@ static void ws_note_file_as_written(const char *path, const char *sha)
   ws_door_text(path, &t, &size);
  }
  wpe_ckrec_wrote(ck_rec, path, &t);
+ ws_open_say_text(WPE_OPENRUN_WROTE, path, t.hex);
 }
 
 /**
@@ -2684,6 +2852,7 @@ static void ws_declare_changed(FENSTER *f, const char *path, WpeAiWriter who)
  if (x.then == WPE_CK_THEN_HELD || x.then == WPE_CK_THEN_ABSENT) return;
  if (wpe_ckrec_declared(ck_rec, path)) return;
  wpe_ckrec_declare(ck_rec, path, NULL);
+ ws_open_say_path(path, WS_OPEN_LATER);
  if (wpe_ckrec_wrote_sentence(line, sizeof line, path) > 0) wpe_ai_pane_error(f, line);
  wpe_ai_trace("checkpoint wrote %s writer=%d", path, (int)who);
 }
@@ -2766,11 +2935,13 @@ static int ws_checkpoint_build(FENSTER *f, char **scope, int nscope)
  if (ws_checkpoint_root_begin(f) != 0) return -1;
  if (ws_checkpoint_try_git(f, q, sizeof q)) {
   ws_hash_record_then();
+  if (!wpe_ai_wait_scope_over()) ws_open_begin(f);
   return 0;
  }
  if (wpe_ai_wait_scope_over()) return -1;     /* stopped or out of time: the snapshot is not taken in git's place */
  if (ws_checkpoint_snapshot(f, scope, nscope) != 0) return -1;
  ws_hash_record_then();
+ if (!wpe_ai_wait_scope_over()) ws_open_begin(f);
  return 0;
 }
 
@@ -3032,6 +3203,7 @@ static void ws_kept_copy_note(FENSTER *f, const char *real, const WpeWriteOutcom
 {
  if (!ck_mode || !ck_rec || !o->bak_path[0]) return;
  wpe_ckrec_kept(ck_rec, o->bak_path, real, p->old, d->from, d->reason);
+ ws_open_say_path(real, WS_OPEN_LATER);
  if (say && p->keeps) ws_say_kept_copy(f, real, o->bak_path, d);
 }
 
@@ -3050,6 +3222,7 @@ static void ws_note_written(const char *real, const WpeWriteOutcome *o)
  t.known = o->wrote.known;
  WPE_FMT_SHOWN(t.hex, "%s", o->wrote.hex);
  wpe_ckrec_wrote(ck_rec, real, &t);
+ ws_open_say_text(WPE_OPENRUN_WROTE, real, t.hex);
 }
 
 /**
@@ -3456,10 +3629,16 @@ static int ws_is_user_save(const char *path)
 void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
 {
  WpeSeen after;
+ WpeCkText now;
+ size_t size;
  (void)f;
  if (!ck_rec || !ck_mode || !o || !o->path[0] || wpe_seen_look_name(o->path, 0, &after) != 0) return;
  wpe_ckrec_user_saved(ck_rec, o->path, &after);
  if (o->bak_path[0]) wpe_ckrec_kept(ck_rec, o->bak_path, o->path, WPE_CK_OLD_MADE, WPE_CK_FROM_IMAGE, NULL);
+ if (!ws_open_stands) return;
+ ws_open_say_path(o->path, WS_OPEN_LATER);
+ ws_door_text(o->path, &now, &size);
+ ws_open_say_text(WPE_OPENRUN_SAVED, o->path, now.hex);
 }
 
 static int ws_is_written_since(const char *path);
@@ -4308,6 +4487,7 @@ static void ws_answered_add(const char *path)
  grown[ws_answered_n].path = strdup(path);
  if (!grown[ws_answered_n].path) return;
  ws_ident_take(path, &grown[ws_answered_n].id, &size);
+ if (grown[ws_answered_n].id.what == WS_ID_FILE) ws_open_say_text(WPE_OPENRUN_KEPT, path, grown[ws_answered_n].id.sha);
  ws_answered_n++;
 }
 
@@ -7033,8 +7213,22 @@ static void ws_kept_write(FENSTER *f, int keep)
   ck_kept_unwritten = 0;
   ws_ck_index_write();
   wpe_ai_trace("changeset kept files=%d pending=%d", ck_kept.n, ws_kept_pending());
+  if (ws_open_run_over && ws_kept_pending() == 0) ws_open_end();      /* the list tells all of it from here on */
  }
  free(text);
+}
+
+/**
+ * ws_kept_say_open - A look was made while the run goes on: say how it left each file until now.
+ *
+ * What the user gets: after an end of the editor later in the run, r still knows these texts for the run's.
+ */
+static void ws_kept_say_open(void)
+{
+ int i;
+
+ if (ws_open_run_over) return;
+ for (i = 0; i < ck_kept.n; i++) ws_open_say_text(WPE_OPENRUN_WROTE, ck_kept.file[i].path, ck_kept.file[i].after);
 }
 
 /** ws_kept_forget - No review is kept: it was shown and answered, or there is nothing to show. */
@@ -7069,6 +7263,7 @@ static void ws_kept_take(FENSTER *f, const ws_change *c, int n, int keep)
  wpe_kept_free(&ck_kept);
  ck_kept = l;
  ck_kept_current = 1;
+ ws_kept_say_open();
  ws_kept_write(f, keep);
 }
 

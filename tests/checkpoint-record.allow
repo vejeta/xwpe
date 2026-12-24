@@ -98,6 +98,8 @@ we_ai_ws.c|a:ws_stage_put_file|1|keep|copies a listed file into the stage of a h
 we_ai_ws.c|a:ws_apply_folders_make|1|keep|makes the folders a hook's new file goes into, beneath the workspace's open folder, through the write owner; the apply plan is not the checkpoint
 we_ai_ws.c|a:ws_apply_journal_write|3|keep|writes the apply's own record and the old bytes beside it, and takes them away when the record cannot be made; files of the editor's own state folder
 we_ai_ws.c|a:ws_apply_made_file_remove|1|keep|takes away a file the apply made, in the folder the plan holds open, only while it is still the file the plan wrote; the apply plan is not the checkpoint
+we_ai_ws.c|a:ws_open_base_write|1|keep|writes the pack of the checkpoint's own objects whole into the checkpoint's folder below the state folder, through the journal; the journal takes away only the half file of a write that failed
+we_ai_ws.c|a:ws_open_begin|1|keep|writes the file of the open run whole into the same folder, the same way; nothing of the user's is touched
 we_ai_ws.c|a:ws_apply_plan_done|1|keep|takes away the apply's own record when the apply is over
 we_ai_ws.c|a:ws_apply_plan_state|1|keep|rewrites the apply's own record whole in its new state (a refusing hook's fixes applied, nothing committed), through the journal primitive
 we_ai_ws.c|a:ws_apply_plan_make|1|keep|takes away the folders it made when the plan cannot be prepared, through the write owner
