@@ -405,6 +405,35 @@ def test_a_long_key_pasted_in_the_field_is_kept_whole(tmp_path):
         assert fh.read() == secret + "\n"
 
 
+def _words(prefix, size):
+    """@prefix and more letters, @size in all."""
+    return (prefix + "abcdefghi/" * (size // 10 + 1))[:size]
+
+
+# @scenario SC-ai-options-field-room
+@pytest.mark.parametrize("name,key,prefix,size,advanced", [
+    ("AIEndpoint", "u", "http://127.0.0.1:1/", 255, False), ("AICAFile", "c", "/ca/", 511, False),
+    ("AIModelFallback", "m", "m", 255, True), ("AIEditHook", "h", "true ", 511, True),
+    ("AIEgressHosts", "l", "h.example.org,", 511, True)])
+@pytest.mark.parametrize("more", ["Z", "Z" * 3000], ids=["one-letter", "3000-letters"])
+def test_a_field_of_the_ai_settings_takes_more_whatever_is_set(tmp_path, name, key, prefix, size, advanced, more):
+    """A value that filled its field to the last byte took no letter more, and none took a long paste."""
+    home = str(tmp_path / "home")
+    value = _words(prefix, size)
+    write_xwperc(home, ["AIBackend : 1", "AIPolicy : ask", "%s : %s" % (name, value)])
+    with session(tmp_path, home) as s:
+        open_dialog(s)
+        if advanced:
+            open_advanced(s)
+        s.key(alt(key), delay=0.4)
+        s.key("\033[F", delay=0.3)                       # End
+        s.key("\033[200~" + more + "\033[201~", delay=0.6)
+        press_ok(s)
+        if advanced:
+            press_ok(s)
+    assert xwperc_value(read_xwperc(home), name) == value + more
+
+
 # @scenario SC-ai-options-ollama-query
 @pytest.mark.parametrize("tail,kept", [("?team=7", True), ("/?team=7", True), ("/v1", False)])
 def test_ok_keeps_an_ollama_address_with_a_query(tmp_path, tail, kept):

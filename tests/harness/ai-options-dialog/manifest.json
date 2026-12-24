@@ -769,6 +769,13 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-options-field-room",
+   "requirement": "Every text field of the AI settings and of Advanced takes a letter and a long paste more, whatever is set",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options_contracts.py::test_a_field_of_the_ai_settings_takes_more_whatever_is_set",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-options-ollama-query",
    "requirement": "Ok keeps an Ollama address with a query, and replaces one with the path of another kind of server",
    "layer": "ncurses",

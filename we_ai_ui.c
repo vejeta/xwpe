@@ -18768,20 +18768,17 @@ static void ai_opt_plabel(void)
                     (e_ai_provider && *e_ai_provider) ? e_ai_provider : "(none - pick/save)");
 }
 
-/* The room a field of the settings has at least, for what is typed in it. */
-#define AI_OPT_SHORT_FIELD 255
-#define AI_OPT_LONG_FIELD  511
-#define AI_OPT_KEY_FIELD   4096      /* a login service's token is some thousand bytes */
-
 /**
  * ai_opt_add_field - One text field of the settings dialogs, opened with the value that is set.
- * @o: the dialog; @lx, @x, @y, @w: the label's column, the field's, the row and the cells shown; @least: the room for
- * typing; @key: its accelerator; @label: its label; @value: the value or NULL.
+ * @o: the dialog; @lx, @x, @y, @w: the label's column, the field's, the row and the cells shown;
+ * @key: its accelerator; @label: its label; @value: the value or NULL.
+ *
+ * What the user gets: an address, a list or a token of any length can be pasted, and one that is set can
+ * always be added to.  What Ok takes from these fields is kept at its own length, so none has a limit.
  */
-static void ai_opt_add_field(W_OPTSTR *o, int lx, int x, int y, int w, int least, int key, const char *label,
-                             const char *value)
+static void ai_opt_add_field(W_OPTSTR *o, int lx, int x, int y, int w, int key, const char *label, const char *value)
 {
- e_add_wrstr(lx, y, x, y, w, least, -1, key, label, (char *)value, NULL, o);
+ e_add_wrstr(lx, y, x, y, w, E_SETTING_FIELD_ROOM, -1, key, label, (char *)value, NULL, o);
 }
 
 /** ai_opt_typed - What was typed in a field, without the blanks around it (free it); NULL when there is nothing. */
@@ -19107,7 +19104,7 @@ static const char *ai_adv_take_text(const W_OPTSTR *o, int which)
  */
 static void ai_adv_add_folder_field(W_OPTSTR *o, int y, int key, char *header, const char *kept)
 {
- ai_opt_add_field(o, 3, 27, y, 38, AI_OPT_LONG_FIELD, key, header, kept);
+ ai_opt_add_field(o, 3, 27, y, 38, key, header, kept);
 }
 
 /**
@@ -19166,12 +19163,12 @@ static int e_ai_opt_advanced(FENSTER *f)
  o->ya = (MAXSLNS - h) / 2; if (o->ya < 1) o->ya = 1; o->ye = o->ya + h;
  o->bgsw = 0; o->crsw = AltO;
  o->name = "Advanced AI settings";
- ai_opt_add_field(o, 3, 27, 2, 38, AI_OPT_SHORT_FIELD, AltM, "Model fallback (Alt-M):", e_ai_model_fallback);   /* wstr[0] */
- ai_opt_add_field(o, 3, 27, 4, 38, AI_OPT_LONG_FIELD, AltH, "Edit hook (Alt-H):", e_ai_edit_hook);              /* wstr[1] */
+ ai_opt_add_field(o, 3, 27, 2, 38, AltM, "Model fallback (Alt-M):", e_ai_model_fallback);   /* wstr[0] */
+ ai_opt_add_field(o, 3, 27, 4, 38, AltH, "Edit hook (Alt-H):", e_ai_edit_hook);              /* wstr[1] */
 #ifdef WPE_AI_AGENT_HOST
- ai_opt_add_field(o, 3, 27, 6, 38, AI_OPT_LONG_FIELD, AltD, "Host command (Alt-D):", e_ai_host_command);        /* wstr[2] */
+ ai_opt_add_field(o, 3, 27, 6, 38, AltD, "Host command (Alt-D):", e_ai_host_command);        /* wstr[2] */
 #endif
- ai_opt_add_field(o, 3, 27, 8, 38, AI_OPT_LONG_FIELD, AltL, "Allowed hosts (Alt-L):",
+ ai_opt_add_field(o, 3, 27, 8, 38, AltL, "Allowed hosts (Alt-L):",
                   wpe_contain_egress_hosts_file());                                                             /* wstr[AI_ADV_HOSTS_WSTR] */
 #ifdef WPE_AI_AGENT_HOST
  ai_adv_add_host_folders(o);
@@ -19548,10 +19545,10 @@ int e_ai_options(FENSTER *f)
  e_add_txtstr(3, 10, "Connection - Ollama, OpenAI-compatible (llama.cpp, LM Studio, vLLM):", o);
  e_add_txtstr(5, 11, "Provider (Alt-V):", o);
  e_add_bttstr(22, 11, 0, AltV, g_ai_opt_plabel, e_ai_opt_pick_provider, o);
- ai_opt_add_field(o, 5, 22, 12, 40, AI_OPT_SHORT_FIELD, AltU, "Endpoint (Alt-U):", e_ai_endpoint);   /* wstr[0] */
- ai_opt_add_field(o, 5, 22, 13, 40, AI_OPT_LONG_FIELD, AltC, "CA file (Alt-C):", e_ai_cafile);       /* wstr[1] */
+ ai_opt_add_field(o, 5, 22, 12, 40, AltU, "Endpoint (Alt-U):", e_ai_endpoint);   /* wstr[0] */
+ ai_opt_add_field(o, 5, 22, 13, 40, AltC, "CA file (Alt-C):", e_ai_cafile);       /* wstr[1] */
  { char *k = wpe_ai_read_openai_key_file(e_ai_provider);      /* show the saved key */
-   ai_opt_add_field(o, 5, 22, 14, 40, AI_OPT_KEY_FIELD, AltK, "API key (Alt-K):", k);                /* wstr[2] */
+   ai_opt_add_field(o, 5, 22, 14, 40, AltK, "API key (Alt-K):", k);                /* wstr[2] */
    free(k); }
  e_add_bttstr(5, 15, 0, AltA, "Advanced (Alt-A)...", e_ai_opt_advanced, o);
 

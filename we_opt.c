@@ -5113,12 +5113,13 @@ static int e_opt_field_room(const char *value, int typing)
  *
  * What the user gets: a pick from a list (a provider, a key) stands in the
  * field whole, however long.  Out of memory the field is left empty, which
- * reads as "nothing typed", never with a part of the value.
+ * reads as "nothing typed", never with a part of the value.  The field is one
+ * of a setting of any length (E_SETTING_FIELD_ROOM), so it can be added to.
  */
 void e_opt_field_show(W_O_WRSTR *w, const char *value)
 {
  const char *text = value ? value : "";
- int room = e_opt_field_room(text, w->wmx);
+ int room = e_opt_field_room(text, E_SETTING_FIELD_ROOM);
  char *grown;
 
  if (room > w->wmx)
