@@ -1900,6 +1900,8 @@ extern char *e_d_msg[];                        /* the debugger's words */
 #define E_D_GDB_EXIT_BASE   8
 /* What pdb prints when the script calls sys.exit(N). */
 #define E_D_PDB_EXIT_STATUS "Exit status: "
+/* The status Python gives when sys.exit() is given a text, not a number. */
+#define E_D_PDB_EXIT_TEXT_CODE 1
 /* What pdb prints when the script runs off its end: a normal end, code 0,
    as gdb's "exited normally" is. */
 #define E_D_PDB_FINISHED    "The program finished"
@@ -1969,7 +1971,9 @@ static int e_d_exit_code_of(const char *line, long *code)
  if ((p = strstr(line, E_D_PDB_EXIT_STATUS)) != NULL)
  {
   *code = strtol(p + strlen(E_D_PDB_EXIT_STATUS), &end, 10);
-  return(end != p + strlen(E_D_PDB_EXIT_STATUS));
+  if (end == p + strlen(E_D_PDB_EXIT_STATUS))
+   *code = E_D_PDB_EXIT_TEXT_CODE;   /* sys.exit("text"): Python's status is 1 */
+  return(1);
  }
  if (strstr(line, E_D_PDB_FINISHED))
  {
@@ -17842,6 +17846,29 @@ static void e_d_pdb_send_on(const char *cmd)
 }
 
 /**
+ * e_d_pdb_say_exit_text - sys.exit("text"): the text is Messages' line, as
+ * Python writes it on stderr, before the end line says the code.
+ * @end: pdb's "Exit status: ..." line; @f: the window on top.
+ */
+static void e_d_pdb_say_exit_text(const char *end, FENSTER *f)
+{
+ const char *p = strstr(end, E_D_PDB_EXIT_STATUS);
+ char line[E_D_LINE_MAX], *nl;
+
+ if (!p)
+  return;
+ p += strlen(E_D_PDB_EXIT_STATUS);
+ if (*p >= '0' && *p <= '9')
+  return;
+ if (wpe_path_copy(line, sizeof line, p))
+  return;
+ if ((nl = strchr(line, '\n')) != NULL)
+  *nl = '\0';
+ if (line[0])
+  e_d_p_message(line, f, 0);
+}
+
+/**
  * e_d_pdb_say_end - Say that the program ended and close the session, when
  * pdb's answer is its end.
  * @f: the window on top; @text: pdb's answer.
@@ -17860,6 +17887,7 @@ static int e_d_pdb_say_end(FENSTER *f, const char *text)
  if (!end)
   return(0);
  e_d_switch_out(0);
+ e_d_pdb_say_exit_text(end, f);
  e_d_say_program_exited(end, f);
  e_d_quit(f);
  return(1);
@@ -17969,37 +17997,66 @@ static void e_d_pdb_take_uncaught_words(void)
  (void)WPE_FMT_SHOWN(g_pdb_uncaught_words, "%s", E_D_PDB_UNCAUGHT_PLAIN);
 }
 
-/* step: pdb's own list of the exception ("exceptions", Python 3.13 and later:
-   ">   0 FileNotFoundError(2, 'No such file or directory')"); an older pdb
-   answers with an error and the words stay plain. */
-#define E_D_PDB_EXCEPTIONS_CMD "exceptions"
+/* step: the class of the exception that ended the script.  pdb enters its
+   post mortem from inside the handler of that exception, so sys.exc_info()
+   is it, whatever the chain behind it (`raise B from A` is B), on every pdb
+   that has a post mortem.  Only the class is asked: its repr or message may
+   fail, and pdb's own `exceptions` command dies of that. */
+#define E_D_PDB_EXCEPTIONS_CMD "!import sys; print(type(sys.exc_info()[1]).__name__)"
+#define E_D_PDB_NO_CLASS       "NoneType"
 
 static int e_d_gp_exceptions_cmd(char *cmd, size_t n, void *ctx)
 {
  (void)ctx;
  if (!g_pdb_post_mortem)
   return(0);
- snprintf(cmd, n, "%s", E_D_PDB_EXCEPTIONS_CMD);
- return(1);
+ return(wpe_fmt_whole(cmd, n, "%s", E_D_PDB_EXCEPTIONS_CMD) == WPE_FMT_OK);
+}
+
+/**
+ * e_d_gp_class_name - The class name pdb printed for the question above: a
+ * line made only of a Python name (letters, digits, "_" and "."), not the
+ * answer for "no exception".
+ * @text: pdb's answer; @out, @n: receives the name.
+ * Return: 1 when a name was found.
+ */
+static int e_d_gp_class_name(const char *text, char *out, size_t n)
+{
+ const char *at = text;
+ size_t len;
+
+ while (*at)
+ {
+  for (len = 0; at[len] && at[len] != '\n' && at[len] != '\r'; len++)
+   ;
+  if (len > 0 && len < n && (isalpha((unsigned char)at[0]) || at[0] == '_'))
+  {
+   size_t i;
+
+   for (i = 0; i < len; i++)
+    if (!isalnum((unsigned char)at[i]) && at[i] != '_' && at[i] != '.')
+     break;
+   if (i == len)
+   {
+    memcpy(out, at, len);
+    out[len] = '\0';
+    return(strcmp(out, E_D_PDB_NO_CLASS) != 0);
+   }
+  }
+  at += len;
+  while (*at == '\n' || *at == '\r')
+   at++;
+ }
+ return(0);
 }
 
 static int e_d_gp_exceptions_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
- const char *at = strstr(ans->text, " 0 ");
- char line[E_D_LINE_MAX];
- size_t len = 0;
+ char name[E_D_LINE_MAX];
 
  (void)how; (void)ctx;
- if (!at || strstr(ans->text, "***"))
-  return(E_D_STEP_NEXT);
- at += strlen(" 0 ");
- while (at[len] && at[len] != '\n' && at[len] != '\r' && len < sizeof line - 1)
- {
-  line[len] = at[len];
-  len++;
- }
- line[len] = '\0';
- (void)WPE_FMT_SHOWN(g_pdb_uncaught_words, E_D_PDB_UNCAUGHT_FMT, line);
+ if (e_d_gp_class_name(ans->text, name, sizeof name))
+  (void)WPE_FMT_SHOWN(g_pdb_uncaught_words, E_D_PDB_UNCAUGHT_FMT, name);
  return(E_D_STEP_NEXT);
 }
 

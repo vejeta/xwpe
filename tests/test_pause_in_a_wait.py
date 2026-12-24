@@ -256,6 +256,16 @@ PY_RAISES = {
     "missing-import": ("import sys\nimport nosuchmodule\nprint('not reached')\n", 2,
                        "ModuleNotFoundError"),
     "json-library": ("import json\njson.loads('{')\nprint('not reached')\n", 2, "JSONDecodeError"),
+    # A chain is named by the exception that ended the script, not by its cause.
+    "chain-from": ("try:\n    1 / 0\nexcept ZeroDivisionError as e:\n"
+                   "    raise ValueError('the second') from e\n", 4, "ValueError"),
+    "chain-implicit": ("try:\n    1 / 0\nexcept ZeroDivisionError:\n"
+                       "    raise ValueError('the second')\n", 4, "ValueError"),
+    "chain-from-none": ("try:\n    1 / 0\nexcept ZeroDivisionError:\n"
+                        "    raise ValueError('the second') from None\n", 4, "ValueError"),
+    # An exception whose own repr fails still stops on his line and is named by its class.
+    "bad-repr": ("class E(Exception):\n    def __repr__(self):\n"
+                 "        raise RuntimeError('no repr')\nraise E()\n", 4, "E"),
 }
 PY_RAISES_CAUGHT = ("import codecs\ntry:\n    codecs.open('/no/such/file', encoding='utf-8')\n"
                     "except OSError:\n    pass\nprint('on')\n")
@@ -298,6 +308,16 @@ def test_an_exception_that_is_caught_is_no_stop(tmp_path):
         assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_STOP_S,
                           what="the end of the script"), _text(w)
         assert "Uncaught" not in _text(w), _text(w)
+
+
+# @scenario SC-debug-45
+def test_sys_exit_with_a_text_says_the_text_and_code_1(tmp_path):
+    require("python3")
+    with WpeSession(str(tmp_path), "import sys\nsys.exit('the reason')\n", filename="p.py",
+                    wait=1.5) as w:
+        _run_pdb_to_its_end(w)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 1 in _text(w) and "the reason" in _text(w),
+                          PAUSE_STOP_S, what="the text and the code"), _text(w)
 
 
 # @scenario SC-debug-45
