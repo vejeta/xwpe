@@ -9,7 +9,7 @@ import re
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT
+from wpe_driver import WpeSession, ALT, wait_until
 
 ESC = "\033"
 SEED = "int main(void){return 0;}\n" * 30
@@ -84,6 +84,7 @@ ENGINE_BOXES = [
 PLACED = re.compile(r"layout placed a dialog at (-?\d+),(-?\d+) (\d+)x(\d+)")
 MODAL = re.compile(r"modal (?:enter|leave) depth=(\d+)")
 TABS = 14
+TAB_REDRAW_S = 5          # seconds a Tab may take to show on the screen of the slowest box (AI settings)
 
 
 def _modal_depth(path):
@@ -131,8 +132,10 @@ def test_a_box_of_the_engine_takes_tab_with_its_focus_in_view_and_esc_closes_it(
         for tab in range(TABS):
             before = _look(s)
             s.key("\t", delay=0.2)
+            # the box draws again after the key: wait for the picture, not for a pause (the AI box is slow under load)
+            moved = wait_until(s, lambda: _look(s) != before, TAB_REDRAW_S, what="Tab %d to change the screen" % (tab + 1))
+            assert moved, "Tab %d changed nothing on the screen:\n%s" % (tab + 1, _screen(s))
             _cursor_in_frame(s, frame, "after Tab %d" % (tab + 1))
-            assert _look(s) != before, "Tab %d changed nothing on the screen:\n%s" % (tab + 1, _screen(s))
         s.key(ESC, delay=0.6)
         assert _modal_depth(trace) == 0, "Esc did not close the box:\n" + _screen(s)
 
