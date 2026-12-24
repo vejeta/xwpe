@@ -5655,7 +5655,7 @@ int e_get_sw_cmp(int xin, int yin, int x, int y, int xmin, int ymin, int c)
    (see e_opt_draw_widgets). */
 static int e_opt_glyph_hit_width(const char *header)
 {
-   return header ? OPT_GLYPH_WIDTH + (int)strlen(header) : 2;
+   return header ? OPT_GLYPH_WIDTH + wpe_fit_cells(header) : 2;     /* cells, not bytes: a wide letter is one cell */
 }
 
 static int e_get_opt_sw_spatial(int c, int x, int y, W_OPTSTR *o)
@@ -5696,7 +5696,7 @@ static int e_get_opt_sw_spatial(int c, int x, int y, W_OPTSTR *o)
       }
    for(i = 0; i < o->bn; i++)
    {  if(e_get_sw_cmp(o->bstr[i]->x, o->bstr[i]->y, x, y,
-         c ? xmin : strlen(o->bstr[i]->header), ymin, c))
+         c ? xmin : wpe_fit_cells(o->bstr[i]->header), ymin, c))
       {  xmin = o->bstr[i]->x;  ymin = o->bstr[i]->y;
          ret = o->bstr[i]->sw;
       }
@@ -5884,7 +5884,7 @@ static int e_opt_element_visible(W_OPTSTR *o, int ex, int ey, int width)
 static int e_opt_field_visible(W_OPTSTR *o, int xt, int yt, const char *header,
                                int xw, int yw, int nw)
 {
- if (!e_opt_element_visible(o, xt, yt, (int)strlen(header)))
+ if (!e_opt_element_visible(o, xt, yt, wpe_fit_cells(header)))
   return 0;
  return e_opt_element_visible(o, xw, yw, nw);
 }
@@ -6023,7 +6023,7 @@ static void e_opt_draw_widgets(W_OPTSTR *o)
  for (i = 0; i < o->bn; i++)
  {
   W_O_BTTSTR *b = o->bstr[i];
-  if (!e_opt_element_visible(o, b->x, b->y, (int)strlen(b->header)))
+  if (!e_opt_element_visible(o, b->x, b->y, wpe_fit_cells(b->header)))
    continue;
   e_opt_draw_button(o, i, OPT_LOOK_PLAIN);
  }
