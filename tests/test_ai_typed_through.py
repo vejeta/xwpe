@@ -275,10 +275,11 @@ def test_in_the_pane_a_question_opens_by_itself(tmp_path):
 
 @needs("git")
 def test_what_he_types_while_a_queued_task_takes_its_checkpoint_is_in_his_file(tmp_path):
-    """The first run ends, the second one's checkpoint waits on a git the row holds, with its box over his file."""
+    """The first run ends; the second one's checkpoint, before its first command, waits on a git the row holds,
+    with its box over his file."""
     _git_repo(tmp_path)
     standin = GitStandin(tmp_path)
-    env, _ = environment(tmp_path, "DONE ok", AUTO)
+    env, _ = environment(tmp_path, "DONE ok@@TURN@@TOOL run_command true@@TURN@@DONE ok", AUTO)
     env.update(standin.env())
     trace = reader(str(standin.trace_path))
     with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
@@ -289,7 +290,7 @@ def test_what_he_types_while_a_queued_task_takes_its_checkpoint_is_in_his_file(t
         he = Typist(s)
         he.until(lambda: "checkpoint wait open" in trace(), "the second task's box")
         standin.release()
-        assert wait_until(s, lambda: trace().count("mock question") == 2, 60, what="the second request"), shown(s)
+        assert wait_until(s, lambda: trace().count("mock question") == 3, 60, what="the request after the command"), shown(s)
         he.line()
         assert "t.c" in front(s), "he was taken out of his file:\n" + shown(s)
         s.saved_text(SAVE)
