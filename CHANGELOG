@@ -136,6 +136,11 @@ Bugs fixed in 1.6.x:
   task ends or asks.  The end of the task used to write over the line that said
   it.  A Save of a file that another program removed says "t.c was gone from the
   disk: Save made it again."
+* Edit of a marked block keeps the indentation of the block's first line when
+  the model gives the same block back without it (a Python block, a Makefile
+  recipe), and puts the blanks that ended the block's last line back only on
+  that line.  An indentation the model changed on purpose, or wrote in a code
+  fence, is the model's.  Rows: tests/test_ai_edit_indent.py.
 * A key you type in your file never answers a question of the assistant shown in
   another window.  A command to approve (in the pane) and a review (in Messages)
   used to open by themselves beside your file and take a plain key after a

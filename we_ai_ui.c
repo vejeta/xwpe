@@ -1517,11 +1517,52 @@ static size_t ai_blank_lines_len(const char *s, size_t n)
  }
 }
 
+/** ai_line_indent - The blanks and tabs that begin the first line of @s. */
+static size_t ai_line_indent(const char *s, size_t n)
+{
+ size_t i = 0;
+
+ while (i < n && (s[i] == ' ' || s[i] == '\t'))
+  i++;
+ return i;
+}
+
+/**
+ * ai_last_line_same - Is the last line of the text @o of @on bytes the last line of @r of @rn bytes?
+ *
+ * The text of the line is compared, not its indentation: a line the model gave back without its indentation
+ * is still the same line, and the blanks that ended it come back.
+ */
+static int ai_last_line_same(const char *o, size_t on, const char *r, size_t rn)
+{
+ const char *lo = memrchr(o, '\n', on), *lr = memrchr(r, '\n', rn);
+ const char *so = lo ? lo + 1 : o, *sr = lr ? lr + 1 : r;
+ size_t a = (size_t)(o + on - so), b = (size_t)(r + rn - sr), io = ai_line_indent(so, a), ir = ai_line_indent(sr, b);
+
+ return a - io == b - ir && memcmp(so + io, sr + ir, a - io) == 0;
+}
+
+/**
+ * ai_other_lines_stay - Do the lines of the reply after the first stand where the original's stood?
+ * @o, @on: the original's text; @r, @rn: the reply's.
+ * Return: 1 when the original is one line, or the reply is, or the second lines have the same indentation;
+ * 0 when the second line moved (the reply is the model's own indentation then).
+ */
+static int ai_other_lines_stay(const char *o, size_t on, const char *r, size_t rn)
+{
+ const char *no = memchr(o, '\n', on), *nr = memchr(r, '\n', rn);
+
+ if (!no || !nr)
+  return 1;
+ return ai_line_indent(no + 1, (size_t)(o + on - (no + 1))) == ai_line_indent(nr + 1, (size_t)(r + rn - (nr + 1)));
+}
+
 /**
  * ai_reply_with_ends - The reply of an Edit with the ends the user's own text had.
  * @orig: the text that was sent, whole, with a line break after each line; @reply: the reply, read as text
  * (ai_file_text trims its trailing breaks and blanks); @drop_last: how many of the last bytes of the
- * original's end are not given back (1 for a splice, whose join puts a break there).
+ * original's end are not given back (1 for a splice, whose join puts a break there); @fenced: the code came
+ * in a code fence, whose indentation is the model's exactly.
  * Return: malloc'd text, or NULL when memory ran out.
  *
  * What the user gets: the model's text stands between the ends the text had, whatever the model wrote
@@ -1529,7 +1570,7 @@ static size_t ai_blank_lines_len(const char *s, size_t n)
  * the file are measured against the user's own bytes, not against a trimmed copy.  A text of nothing but
  * blanks that the reply fills is replaced by it; one the reply leaves empty stays as it is.
  */
-static char *ai_reply_with_ends(const char *orig, const char *reply, size_t drop_last)
+static char *ai_reply_with_ends(const char *orig, const char *reply, size_t drop_last, int fenced)
 {
  size_t ol = strlen(orig), rl = strlen(reply), lead, trail, rlead, at;
  char *out;
@@ -1558,15 +1599,35 @@ static char *ai_reply_with_ends(const char *orig, const char *reply, size_t drop
  trail = ai_trailing_blanks(orig, ol);
  if (trail < drop_last)
   drop_last = trail;
- out = malloc(lead + (rl - rlead) + trail + 1);
- if (!out) return NULL;
- memcpy(out, orig, lead);
- at = lead;
- memcpy(out + at, reply + rlead, rl - rlead);
- at += rl - rlead;
- memcpy(out + at, orig + ol - trail, trail - drop_last);
- at += trail - drop_last;
- out[at] = '\0';
+ {
+  size_t text_end = ol - trail, eolb = 0, keep_eolb, give = 0, ind_o, ind_r;
+
+  while (eolb < trail && (orig[text_end + eolb] == ' ' || orig[text_end + eolb] == '\t'))
+   eolb++;
+  /* The blanks that end the last line of text belong to that line: they come back only when the reply
+     gives that line as it was. */
+  keep_eolb = ai_last_line_same(orig + lead, text_end - lead, reply + rlead, rl - rlead) ? eolb : 0;
+  /* The indentation of the first line: a reply without a fence that gives the line with none while its
+     other lines stand where they stood has lost it in the trimming, and it is given back.  A reply in a
+     fence says its indentation exactly, the first line's included: it is the model's. */
+  ind_o = ai_line_indent(orig + lead, text_end - lead);
+  ind_r = ai_line_indent(reply + rlead, rl - rlead);
+  if (!fenced && ind_o > 0 && ind_r == 0 && ai_other_lines_stay(orig + lead, text_end - lead, reply + rlead, rl - rlead))
+   give = ind_o;
+  out = malloc(lead + give + (rl - rlead) + keep_eolb + trail + 1);
+  if (!out) return NULL;
+  memcpy(out, orig, lead);
+  at = lead;
+  memcpy(out + at, orig + lead, give);
+  at += give;
+  memcpy(out + at, reply + rlead, rl - rlead);
+  at += rl - rlead;
+  memcpy(out + at, orig + text_end, keep_eolb);
+  at += keep_eolb;
+  memcpy(out + at, orig + text_end + eolb, trail - eolb - drop_last);
+  at += trail - eolb - drop_last;
+  out[at] = '\0';
+ }
  return out;
 }
 
@@ -1576,7 +1637,7 @@ static char *ai_reply_with_ends(const char *orig, const char *reply, size_t drop
    the join does not introduce a blank line.  The rows outside the region are
    the window's text as it stands, a carriage return kept as text included, so
    the lines the edit does not touch come back unchanged. */
-static char *ai_splice_lines(FENSTER *f, int y0, int y1, const char *snippet)
+static char *ai_splice_lines(FENSTER *f, int y0, int y1, const char *snippet, int fenced)
 {
  BUFFER *b = e_window_text(f);
  size_t sl;
@@ -1584,7 +1645,7 @@ static char *ai_splice_lines(FENSTER *f, int y0, int y1, const char *snippet)
  int join = (y0 > 0 && y0 <= b->mxlines && !ai_row_breaks_after(b, y0 - 1));
 
  if (!orig) return NULL;
- body = ai_reply_with_ends(orig, snippet, 1);       /* the last break of the block's text is the join's */
+ body = ai_reply_with_ends(orig, snippet, 1, fenced);      /* the last break of the block's text is the join's */
  free(orig);
  if (!body) return NULL;
  sl = strlen(body);
@@ -1608,7 +1669,7 @@ static char *ai_full_file_text(FENSTER *f);
  * What the user gets: a file that ends in three empty lines, or in a line of blanks, is not shown as
  * losing them when the model's reply (read trimmed) says nothing of them.
  */
-static char *ai_restore_file_end(FENSTER *f, char *clean)
+static char *ai_restore_file_end(FENSTER *f, char *clean, int fenced)
 {
  char *file = ai_full_file_text(f), *t;
 
@@ -1617,7 +1678,7 @@ static char *ai_restore_file_end(FENSTER *f, char *clean)
   free(file);
   return clean;
  }
- t = ai_reply_with_ends(file, clean, 0);
+ t = ai_reply_with_ends(file, clean, 0, fenced);
  free(file);
  if (!t) return clean;
  free(clean);
@@ -9164,15 +9225,25 @@ static const char *ai_find_closing_fence(const char *open)
 }
 
 /**
- * ai_skip_blanks - The first byte of a text that is not blank.
+ * ai_skip_blanks - The first byte of a text that is not on a blank line.
  * @s: the text.
  *
+ * Only whole blank lines go: the blanks that begin the first line of text are its indentation, and a block of
+ * Python or of a Makefile rule does not survive without them.
  * Return: a pointer into @s.
  */
 static const char *ai_skip_blanks(const char *s)
 {
- while (*s == ' ' || *s == '\n' || *s == '\r' || *s == '\t') s++;
- return s;
+ const char *line = s;
+
+ for (;;) {
+  const char *p = line;
+
+  while (*p == ' ' || *p == '\t' || *p == '\r') p++;
+  if (*p != '\n')
+   return line;
+  line = p + 1;
+ }
 }
 
 /**
@@ -9313,7 +9384,8 @@ static void ai_edit_show_commentary(FENSTER *f, const ai_reply_parts *parts)
 
 /**
  * ai_edit_file_from_reply - The file an Edit reply proposes; the rest to the pane.
- * @f: the file window the edit is for; @reply: the whole reply.
+ * @f: the file window the edit is for; @reply: the whole reply; @fenced: receives 1 when the code came in
+ * a code fence (its indentation is then exactly the model's).
  *
  * The one entry point of the Edit cleaner: the reply is split at its outermost
  * fence pair, the commentary is shown, and the code comes back as file text
@@ -9325,15 +9397,17 @@ static void ai_edit_show_commentary(FENSTER *f, const ai_reply_parts *parts)
  */
 static int ai_file_has_fence_lines(FENSTER *f);
 
-static char *ai_edit_file_from_reply(FENSTER *f, const char *reply)
+static char *ai_edit_file_from_reply(FENSTER *f, const char *reply, int *fenced)
 {
  ai_reply_parts parts;
+ *fenced = 0;
  /* A file that carries fence lines itself (Markdown, a README with code
     samples) must not be split at its own first fence: for such a file the
     reply is the file, whole, as every reply was before fences were cleaned. */
  if (ai_file_has_fence_lines(f))
   return ai_file_text(reply, strlen(reply));
  ai_reply_split(reply, &parts);
+ *fenced = parts.fenced;
  ai_edit_show_commentary(f, &parts);
  return ai_file_text(parts.code, parts.code_len);
 }
@@ -14706,7 +14780,7 @@ static void ai_edit_done(ai_async_op *op)
  FENSTER *f = op->f;
  char *clean;
  wpe_ai_seg *segs;
- int nseg, has_change = 0, i;
+ int nseg, has_change = 0, i, fenced = 0;
  char *now;
 
  ai_op_detach(op);                        /* leave the loop before going modal */
@@ -14740,7 +14814,7 @@ static void ai_edit_done(ai_async_op *op)
   ai_op_free(op);
   return;
  }
- clean = ai_edit_file_from_reply(f, op->acc);
+ clean = ai_edit_file_from_reply(f, op->acc, &fenced);
  if (!clean) { ai_op_free(op); return; }
 
  /* A block or window edit returns only the modified region; splice it back
@@ -14751,10 +14825,10 @@ static void ai_edit_done(ai_async_op *op)
   char *full;
   if (y0 > last) y0 = last;
   if (y1 > last) y1 = last;
-  full = ai_splice_lines(f, y0, y1, clean);
+  full = ai_splice_lines(f, y0, y1, clean, fenced);
   if (full) { free(clean); clean = full; }
  } else {
-  clean = ai_restore_file_end(f, clean);
+  clean = ai_restore_file_end(f, clean, fenced);
  }
 
  /* Diff against the complete file, never the capped copy sent to the model:
