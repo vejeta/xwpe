@@ -14313,6 +14313,8 @@ static void ai_question_unwait(void)
 /* What the status row says at a start that finds a review; without its age it fits forty columns. */
 #define AI_REVIEW_LEFT_ONE_FMT  "1 file waits for your review: %s"
 #define AI_REVIEW_LEFT_MANY_FMT "%d files wait for your review: %s"
+/* The same for a run that the editor's end cut off; what it changed is looked at when he opens it. */
+#define AI_REVIEW_CUT_OFF_FMT   "The editor ended while the assistant worked: %s"
 
 /** ai_review_waits - Does an owed review wait for his key? */
 static int ai_review_waits(void)
@@ -14449,6 +14451,22 @@ static int ai_first_the_review(FENSTER *f, ai_launch_fn launch, const char *goal
  return 1;
 }
 
+static int g_ai_engine_said;           /* the look that was just made named an engine that still writes */
+
+/** ai_review_engine_say - The editor is gone and its engine is not: what works, and when he can ask again. */
+static void ai_review_engine_say(FENSTER *f, long engine, const char *label)
+{
+ char line[AI_FINISHED_LINE_MAX + AI_KEY_LABEL_MAX];
+
+ g_ai_engine_said = 1;
+ wpe_ai_trace("review left: engine %ld still runs", engine);
+ WPE_FMT_SHOWN(line, "[agent] the editor ended while the assistant worked, and its engine (process %ld) still works. "
+                     "When it has ended, %s shows what it changed.", engine, label);
+ ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ WPE_FMT_SHOWN(line, " AI: the engine of an earlier run still works (process %ld)", engine);
+ wpe_ai_flash(f, line);
+}
+
 /**
  * wpe_ai_review_left_say - At a start: take up the review an earlier editor left in this workspace.
  * @cn: the desktop.
@@ -14460,22 +14478,43 @@ void wpe_ai_review_left_say(ECNT *cn)
 {
  char key[AI_KEY_LABEL_MAX], age[AI_WAIT_AGE_MAX];
  const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
- long age_s;
- int files;
+ WpeAiLeftReview left;
 
  if (!wpe_ai_enabled() || !label || !e_window_top(cn))
   return;                            /* no key opens it here: it stays where it is */
- files = wpe_ai_changeset_load_kept(e_window_top(cn), &age_s);
- if (files <= 0)
+ if (!wpe_ai_changeset_load_kept(e_window_top(cn), &left)) {
+  if (left.engine)
+   ai_review_engine_say(e_window_top(cn), left.engine, label);
   return;
+ }
  g_ai_review_owed = 1;
  g_ai_waiting_gen = AI_REVIEW_GEN;
- wpe_ai_trace("review left files=%d", files);
- ai_runs_age_words(age_s, age, sizeof age);
- if (files == 1)
+ wpe_ai_trace("review left files=%d cut_off=%d", left.files, left.cut_off);
+ ai_runs_age_words(left.age_s, age, sizeof age);
+ if (left.cut_off)
+  ai_wait_stand(AI_REVIEW_CUT_OFF_FMT, AI_REVIEW_SHORT_FMT, 0, label, "");      /* with its age it is wider than 80 columns */
+ else if (left.files == 1)
   ai_wait_stand(AI_REVIEW_LEFT_ONE_FMT, AI_REVIEW_SHORT_FMT, 0, label, age);
  else
-  ai_wait_stand(AI_REVIEW_LEFT_MANY_FMT, AI_REVIEW_SHORT_FMT, files, label, age);
+  ai_wait_stand(AI_REVIEW_LEFT_MANY_FMT, AI_REVIEW_SHORT_FMT, left.files, label, age);
+}
+
+/**
+ * ai_review_look_again - His key, with nothing waiting: is there a review of an editor that is gone now?
+ * Return: 1 when there is one, or an engine that still writes was named, else 0.
+ *
+ * What the user gets: a run whose engine outlived its editor is offered as soon as he asks and the engine has
+ * ended, without a new start.  It is the look of the start; nothing looks by itself.
+ */
+static int ai_review_look_again(void)
+{
+ if (wpe_ai_busy() || wpe_ai_host_active() || !WpeEditor)
+  return 0;                          /* the checkpoint is of the work that goes on */
+ g_ai_engine_said = 0;
+ wpe_ai_review_left_say(WpeEditor);
+ if (g_ai_review_owed)
+  ai_review_opens_by_key();
+ return g_ai_review_owed || g_ai_engine_said;
 }
 
 /**
@@ -16748,7 +16787,8 @@ static int e_ai_menu_open_question(FENSTER *f)
   return 0;
  }
  if (!ai_question_waits()) {
-  wpe_ai_flash(f, AI_NO_QUESTION_LINE);
+  if (!ai_review_look_again())
+   wpe_ai_flash(f, AI_NO_QUESTION_LINE);
   return 0;
  }
  ai_question_acted();
@@ -28399,6 +28439,7 @@ static void host_turn_look(void *data)
  (void)data;
  if (!g_host || g_host_turn || !WpeEditor || !wpe_ai_changeset_unseen() || !host_checkpoint_is_its_own())
   return;
+ wpe_ai_checkpoint_run_rests();
  (void)wpe_ai_changeset_keep(e_window_top(WpeEditor), 0);
 }
 
@@ -30618,7 +30659,7 @@ static int ai_menu_row_shown(const struct ai_menu_row *r)
  if (r->fkt == e_ai_menu_read_folders) return ai_chat_grant_count() > 0;
  if (r->fkt == e_ai_menu_keep_waiting) return ai_live_keep_offered();
  if (r->fkt == e_ai_menu_retry_shorter) return ai_live_retry_offered();
- if (r->fkt == e_ai_menu_open_question) return ai_question_waits() || ai_back_offered();
+ if (r->fkt == e_ai_menu_open_question) return ai_question_waits() || ai_back_offered() || g_ai_engine_said;
  return 1;
 }
 

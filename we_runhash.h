@@ -74,6 +74,9 @@ void wpe_runhash_free(WpeRunHashes *h);
    the stronger class, STEERS).  0, or -1 out of memory. */
 int wpe_runhash_note(WpeRunHashes *h, const char *path, WpeRunHashClass cls);
 
+/* Add a note that was made earlier and written down (its fields are copied).  0, or -1 out of memory. */
+int wpe_runhash_add(WpeRunHashes *h, const WpeRunHash *e);
+
 /* The note of @path, or NULL. */
 const WpeRunHash *wpe_runhash_find(const WpeRunHashes *h, const char *path);
 

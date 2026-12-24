@@ -1,0 +1,203 @@
+"""The editor ends while the assistant works, and the next start shows what the assistant had changed.
+
+A logout, a kill, a crash of the editor and a power cut are one case: nothing is written at the end, because what the
+next start needs is on the disk from the moment the checkpoint is taken.  In each row the assistant writes a file,
+makes one, and lets a command change a third and remove a fourth; then the editor is gone.
+
+What the run is known to have written goes back with r.  What only a command did may be the user's own doing since, so
+r leaves it, says how many files it left, and f asks for each.
+
+Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_open_run.py
+"""
+import json
+import os
+import re
+import shutil
+import signal
+import textwrap
+
+import pytest
+
+import gui_owner
+from build_config import requires
+from test_ai_host_review_turn import shown
+from test_ai_review_kept import OWED_S, Ws
+from wpe_driver import wait_screen, wait_until
+
+pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
+
+CUT_OFF = "The editor ended while the assistant worked"
+HEAD = "the editor ended while the assistant worked"
+HIS = {"old.txt": "his text\n", "cmd.txt": "his, for a command\n", "gone.txt": "his, to be removed\n"}
+RUNS = {"old.txt": "the run's text\n", "made.txt": "made by the run\n", "cmd.txt": "by a command\n"}
+HOLDS = ": > began; read x < go"
+COMMAND = "echo by a command > cmd.txt; rm gone.txt; " + HOLDS
+
+ENGINE = textwrap.dedent('''\
+    import sys, json, os
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    def write(name, text, call):
+        put = {"file_path": name, "content": text}
+        emit({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": call, "name": "Write", "input": put}]}})
+        emit({"type": "control_request", "request_id": call, "request": {
+            "subtype": "can_use_tool", "tool_name": "Write", "input": put, "tool_use_id": call}})
+        sys.stdin.readline()
+        with open(name, "w") as fh:
+            fh.write(text)
+        emit({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": call, "is_error": False, "content": "done"}]}})
+    emit({"type": "system", "subtype": "init", "session_id": "k"})
+    sys.stdin.readline()
+    for name, text in @WRITES@:
+        write(name, text, name)
+    with open("cmd.txt", "w") as fh:
+        fh.write("by a command\\n")
+    os.unlink("gone.txt")
+    emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "WROTE"}]}})
+    open("began", "w").close()
+    @THEN@
+''')
+TURN_ENDS = 'emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})\n'
+READS_ON = "while sys.stdin.readline(): pass\n"
+
+
+class Cut(Ws):
+    """A workspace whose run has done its four changes and still works."""
+
+    def __init__(self, tmp_path, kind="builtin", git=True, command=COMMAND, then=READS_ON, **more):
+        self.kind = kind
+        script = None
+        if kind == "builtin":
+            script = "".join("TOOL write_file %s\n%s@@END@@TURN@@" % (n, RUNS[n]) for n in ("old.txt", "made.txt"))
+            script += "TOOL run_command " + command + "@@TURN@@DONE ok"
+        super().__init__(tmp_path, git=git, builtin=script, **more)
+        for name, text in HIS.items():
+            (self.dir / name).write_text(text)
+        os.mkfifo(self.dir / "go")
+        if kind == "hosted":
+            writes = [(n, RUNS[n]) for n in ("old.txt", "made.txt")]
+            (self.dir / "engine.py").write_text(ENGINE.replace("@WRITES@", json.dumps(writes)).replace("@THEN@", then))
+        if git:
+            self.commit(*HIS, "engine.py")
+
+    def works(self):
+        """He asked; the four changes are made and the run goes on."""
+        s = self.s
+        self.ask()
+        assert wait_until(s, (self.dir / "began").exists, OWED_S, what="the run at work"), self.trace()[-1500:] + shown(s)
+        if self.kind == "hosted":
+            assert wait_screen(s, "WROTE", 60), shown(s)
+        assert self.now() == dict(RUNS)
+
+    def now(self):
+        return {n: (self.dir / n).read_text() for n in (*HIS, "made.txt") if (self.dir / n).exists()}
+
+    def folder(self):
+        at = self.top / "state" / "xwpe" / "checkpoints"
+        return [at / name for name in self.folders()]
+
+    def open_file(self):
+        found = [d / "open" for d in self.folder() if (d / "open").exists()]
+        assert len(found) == 1, self.folders()
+        return found[0]
+
+    def end(self, how):
+        """The editor is gone in the middle of the work."""
+        s = self.s
+        state, held = self.top / "state", self.top / "as-the-power-left-it"
+        if how == "power":
+            shutil.copytree(state, held)
+        s.kill_editor(signal.SIGKILL if how == "power" else getattr(signal, how))
+        assert s.ended_within(30) is not None, "the editor did not end"
+        if how == "power":                  # the disk as it was at that moment, the last line cut in half
+            shutil.rmtree(state)
+            held.rename(state)
+            file = self.open_file()
+            whole = file.read_bytes()
+            assert whole.endswith(b"\n")
+            file.write_bytes(whole[:len(whole) - max(2, len(whole.splitlines()[-1]) // 2)])
+
+    def offered(self):
+        assert wait_screen(self.s, CUT_OFF, 20), shown(self.s) + self.trace()[-800:]
+
+    def nothing_left(self):
+        def clean():
+            return not any((d / n).exists() for d in self.folder() for n in ("open", "base", "steer", "review"))
+        assert wait_until(self.s, clean, 20, what="the run's files to go"), \
+            {d.name: sorted(os.listdir(d)) for d in self.folder()}
+
+
+def _reverts(ws, *back):
+    """r: the named files are as they were before the run, the others as the run left them."""
+    ws.answer("r")
+    want = dict(RUNS)
+    for name in back:
+        if name in HIS:
+            want[name] = HIS[name]
+        else:
+            want.pop(name)
+    assert wait_until(ws.s, lambda: ws.now() == want, 40, what="his files back"), \
+        repr(ws.now()) + " and not " + repr(want) + ws.trace()[-1500:] + shown(ws.s)
+
+
+# @scenario SC-ai-open-run-01
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+@pytest.mark.parametrize("kind", ["builtin", pytest.param("hosted", marks=requires("enable-ai-agent-host"))])
+@pytest.mark.parametrize("how", ["SIGTERM", "SIGHUP", "SIGKILL", "SIGSEGV", "power"])
+def test_the_editor_ends_in_the_middle_and_the_next_start_shows_it(tmp_path, how, kind, git):
+    ws = Cut(tmp_path, kind, git)
+    with ws.start():
+        ws.works()
+        ws.end(how)
+    with ws.start() as s:
+        ws.offered()
+        ws.open_it()
+        screen = shown(s)
+        assert HEAD[:32] in screen, screen    # Messages cuts the line at its edge
+        assert "not seen" not in screen, screen
+        for name in (*HIS, "made.txt"):
+            assert name in screen, name + " is not named:\n" + screen
+        if how == "power":                    # the line that was cut is the one that said the run wrote made.txt
+            _reverts(ws, "old.txt")
+        else:
+            _reverts(ws, "old.txt", "made.txt")
+        assert re.search(r"reverted; [2-9] kept", shown(s)), shown(s)      # the two, and what the row itself put there
+        ws.nothing_left()
+
+
+def _says_no_to_each(ws):
+    """f stands: n for each file it asks about, Enter for one it only names."""
+    s = ws.s
+
+    def asked():
+        """The questions in Messages, which cuts a line at its edge: what is behind "Esc = later"."""
+        lines = [line[1:39].rstrip() for line in shown(s).splitlines() if line.startswith("x")]
+        return [line for line in lines[lines.index("   Esc = later") + 1:] if line.strip()]
+    for count in range(1, 20):
+        if not wait_until(s, lambda: len(asked()) >= count, 4):
+            return
+        if "reverted" in asked()[count - 1]:
+            return
+        s.key("n" if " ?  y = " in asked()[count - 1] else "\r", delay=0.3)
+
+
+# @scenario SC-ai-open-run-02
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_f_asks_for_what_nobody_can_tell_and_does_what_he_says(tmp_path, git):
+    ws = Cut(tmp_path, git=git)
+    with ws.start():
+        ws.works()
+        ws.end("SIGKILL")
+    with ws.start() as s:
+        ws.offered()
+        ws.open_it()
+        ws.answer("f")
+        _says_no_to_each(ws)
+        assert wait_until(s, lambda: ws.now() == HIS, 40, what="all four back"), repr(ws.now()) + shown(s)
+        reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
+        s.open_question_by_key()              # the way back from what he answered
+        ws.opens(count=reviews + 1)
+        ws.answer("r")
+        assert wait_until(s, lambda: ws.now() == RUNS, 40, what="the way back"), repr(ws.now()) + shown(s)

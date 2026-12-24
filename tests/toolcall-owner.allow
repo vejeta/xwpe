@@ -134,6 +134,8 @@ T2|we_ai_ws.c|ws_checkpoint_try_git|ck_ref|1|fixed|no git checkpoint is a NUL at
 T3|we_ai_ws.c|ws_commit_seam|buf|1|fixed|a test's text that could not be made is a NUL at 0
 T3|we_ai_ws.c|ws_git_expand|out|3|checked|a line that does not fit is refused (used + take + 1 > n) and no git runs
 T3|we_ai_ws.c|ws_git_fmt|cmd|1|fixed|a line that could not be made is a NUL at 0 and no git runs
+T2|we_ai_ws.c|ws_cut_store_close|ck_alt_objects|1|fixed|no store is a NUL at 0
+T2|we_ai_ws.c|ws_cut_store_close|ck_priv_index|1|fixed|no store is a NUL at 0
 T2|we_ai_ws.c|ws_git_stash_ref|ck_alt_objects|2|fixed|no git checkpoint is a NUL at 0
 T2|we_ai_ws.c|ws_git_stash_ref|ck_priv_index|2|fixed|no git checkpoint is a NUL at 0
 T2|we_ai_ws.c|ws_git_stash_ref|ck_priv_objects|2|fixed|no git checkpoint is a NUL at 0

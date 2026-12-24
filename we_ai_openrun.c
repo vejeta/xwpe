@@ -7,6 +7,7 @@
 #include "we_ai_lines.h"
 #include "we_ai_openrun.h"
 #include "we_fmt.h"
+#include "we_runhash.h"
 #include "we_seen.h"
 
 /** The first line: what the file is, and its version. */
@@ -18,6 +19,11 @@
 #define OPENRUN_CAP_FIRST 32
 /** The longest name of a commit: a SHA-256, in hex. */
 #define OPENRUN_REF_MAX 64
+/** FNV-1a, for the table of the files by their names. */
+#define OPENRUN_HASH_BEGIN 2166136261u
+#define OPENRUN_HASH_STEP  16777619u
+/** The list of what steers git: its first line, and how each entry's begins. */
+#define OPENRUN_STEER_NAME "xwpe open run steer 1"
 
 /** openrun_count_lines - How many line breaks a text has. */
 static long openrun_count_lines(const char *text)
@@ -47,6 +53,15 @@ static void openrun_add_head(WpeFmtText *t, const WpeOpenRun *o, long lines)
  wpe_fmt_add(t, "\n");
 }
 
+/** openrun_add_engine - The line about the hosted engine: its pid and its start, or 0 and nothing. */
+static void openrun_add_engine(WpeFmtText *t, long pid, const char *start)
+{
+ wpe_fmt_add(t, "p");
+ wpe_line_add_number(t, pid);
+ wpe_line_add_word(t, pid ? start : "");
+ wpe_fmt_add(t, "\n");
+}
+
 /** wpe_openrun_text - The file as it is first written (we_ai_openrun.h). */
 char *wpe_openrun_text(const WpeOpenRun *o, const WpeCkRecord *r)
 {
@@ -58,6 +73,7 @@ char *wpe_openrun_text(const WpeOpenRun *o, const WpeCkRecord *r)
  openrun_add_head(&t, o, openrun_count_lines(record));
  wpe_fmt_add_bytes(&t, record, strlen(record));
  wpe_fmt_add(&t, OPENRUN_HEAD_ENDS "\n");
+ if (o->engine) openrun_add_engine(&t, o->engine, o->engine_start);
  free(record);
  return wpe_fmt_end_heap(&t, NULL);
 }
@@ -81,21 +97,59 @@ char *wpe_openrun_line_engine(long pid, const char *start)
  WpeFmtText t;
 
  wpe_fmt_begin_heap(&t);
- wpe_fmt_add(&t, "p");
- wpe_line_add_number(&t, pid);
- wpe_line_add_word(&t, pid ? start : "");
+ openrun_add_engine(&t, pid, start);
+ return wpe_fmt_end_heap(&t, NULL);
+}
+
+/** wpe_openrun_line_quiet - The line about the run's rest (we_ai_openrun.h). */
+char *wpe_openrun_line_quiet(int quiet)
+{
+ WpeFmtText t;
+
+ wpe_fmt_begin_heap(&t);
+ wpe_fmt_add(&t, "q");
+ wpe_line_add_number(&t, quiet);
  wpe_fmt_add(&t, "\n");
  return wpe_fmt_end_heap(&t, NULL);
+}
+
+/** openrun_slot - Where a file's number stands in the table, or the free place it would get.  The table is never full. */
+static size_t openrun_slot(const WpeOpenRun *o, const char *path)
+{
+ size_t h = OPENRUN_HASH_BEGIN, at;
+ const char *p;
+
+ for (p = path; *p; p++) h = (h ^ (unsigned char)*p) * OPENRUN_HASH_STEP;
+ for (at = h % o->slots; o->slot[at]; at = (at + 1) % o->slots)
+  if (strcmp(o->file[o->slot[at] - 1].path, path) == 0) break;
+ return at;
 }
 
 /** openrun_find - What is known of a file's text, NULL when nothing is. */
 static WpeOpenRunFile *openrun_find(const WpeOpenRun *o, const char *path)
 {
- int i;
+ int number = o->slots ? o->slot[openrun_slot(o, path)] : 0;
 
- for (i = o->n - 1; i >= 0; i--)
-  if (strcmp(o->file[i].path, path) == 0) return &o->file[i];
- return NULL;
+ return number ? &o->file[number - 1] : NULL;
+}
+
+/** openrun_grow - Room for more files, and a table twice as large as they are.  Return: 0, or -1 out of memory. */
+static int openrun_grow(WpeOpenRun *o)
+{
+ int cap = o->cap ? o->cap * 2 : OPENRUN_CAP_FIRST, i;
+ WpeOpenRunFile *file = realloc(o->file, (size_t)cap * sizeof *file);
+ int *slot;
+
+ if (!file) return -1;
+ o->file = file;
+ slot = calloc((size_t)cap * 2, sizeof *slot);
+ if (!slot) return -1;
+ free(o->slot);
+ o->slot = slot;
+ o->slots = (size_t)cap * 2;
+ o->cap = cap;
+ for (i = 0; i < o->n; i++) slot[openrun_slot(o, file[i].path)] = i + 1;
+ return 0;
 }
 
 /** openrun_put - The entry of a file, made when it is new; NULL out of memory. */
@@ -104,23 +158,21 @@ static WpeOpenRunFile *openrun_put(WpeOpenRun *o, const char *path)
  WpeOpenRunFile *f = openrun_find(o, path);
 
  if (f) return f;
- if (o->n == o->cap) {
-  int cap = o->cap ? o->cap * 2 : OPENRUN_CAP_FIRST;
-  WpeOpenRunFile *grown = realloc(o->file, (size_t)cap * sizeof *grown);
-
-  if (!grown) return NULL;
-  o->file = grown;
-  o->cap = cap;
- }
+ if (o->n == o->cap && openrun_grow(o) != 0) return NULL;
  f = &o->file[o->n];
  memset(f, 0, sizeof *f);
  f->path = strdup(path);
  if (!f->path) return NULL;
- o->n++;
+ o->slot[openrun_slot(o, path)] = ++o->n;
  return f;
 }
 
-/** openrun_take_text - A line about a file's text.  A save of the user's ends what the run left, and the other way round. */
+/**
+ * openrun_take_text - A line about a file's text.
+ *
+ * A save of the user's ends what the run left, and the other way round.  The text he saved, seen again by a
+ * look at the end of a turn, is still his.
+ */
 static int openrun_take_text(WpeOpenRun *o, WpeLine *l, WpeOpenRunSays says)
 {
  char sha[WPE_LINE_HEX];
@@ -132,12 +184,24 @@ static int openrun_take_text(WpeOpenRun *o, WpeLine *l, WpeOpenRunSays says)
  if (!wpe_line_whole(l) || !sha[0]) return -1;
  f = openrun_put(o, path);
  if (!f) return -1;
+ if (says == WPE_OPENRUN_WROTE) o->quiet = 0;
  if (says == WPE_OPENRUN_KEPT) {
   memcpy(f->kept, sha, sizeof f->kept);
   return 0;
  }
+ if (says == WPE_OPENRUN_WROTE && strcmp(f->saved, sha) == 0) return 0;
  f->wrote[0] = f->saved[0] = '\0';
  memcpy(says == WPE_OPENRUN_WROTE ? f->wrote : f->saved, sha, sizeof sha);
+ return 0;
+}
+
+/** openrun_take_quiet - The line about the run's rest. */
+static int openrun_take_quiet(WpeOpenRun *o, WpeLine *l)
+{
+ int quiet = (int)wpe_line_number(l, 0, 1);
+
+ if (!wpe_line_whole(l)) return -1;
+ o->quiet = quiet;
  return 0;
 }
 
@@ -166,6 +230,7 @@ static int openrun_take_later(WpeOpenRun *o, const char *line, WpeCkRecord *r)
  else if (strcmp(letter, "s") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_SAVED);
  else if (strcmp(letter, "y") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_KEPT);
  else if (strcmp(letter, "p") == 0) rc = openrun_take_engine(o, &l);
+ else if (strcmp(letter, "q") == 0) rc = openrun_take_quiet(o, &l);
  else rc = wpe_ckrec_take_line(r, o->root, o->as, line);
  wpe_line_end(&l);
  return rc;
@@ -331,6 +396,67 @@ int wpe_openrun_same_folder(WpeOpenRun *o, const WpeSeen *now, WpeCkRecord *r)
  return 1;
 }
 
+/** wpe_openrun_steer_text - The digests of what steers git, as text (we_ai_openrun.h). */
+char *wpe_openrun_steer_text(const WpeRunHashes *h)
+{
+ WpeFmtText t;
+ size_t i;
+
+ wpe_fmt_begin_heap(&t);
+ wpe_fmt_add(&t, OPENRUN_STEER_NAME "\n");
+ for (i = 0; i < h->n; i++) {
+  wpe_fmt_add(&t, "h");
+  wpe_line_add_number(&t, h->v[i].cls);
+  wpe_line_add_number(&t, h->v[i].state);
+  wpe_line_add_number(&t, (long long)h->v[i].size);
+  wpe_line_add_word(&t, h->v[i].hex);
+  wpe_line_add_word(&t, h->v[i].path);
+  wpe_fmt_add(&t, "\n");
+ }
+ wpe_fmt_add(&t, OPENRUN_HEAD_ENDS "\n");
+ return wpe_fmt_end_heap(&t, NULL);
+}
+
+/** openrun_steer_line - One entry of that list.  Its name may lie anywhere: it is compared and never opened by it. */
+static int openrun_steer_line(WpeRunHashes *h, const char *line)
+{
+ WpeLine l;
+ WpeRunHash e;
+ int rc = -1;
+
+ memset(&e, 0, sizeof e);
+ if (wpe_line_begin(&l, "/", NULL, line) == 0 && strcmp(wpe_line_word(&l), "h") == 0) {
+  e.cls = (WpeRunHashClass)wpe_line_number(&l, WPE_RUNHASH_MARKED, WPE_RUNHASH_STEERS);
+  e.state = (WpeRunHashState)wpe_line_number(&l, WPE_RUNHASH_ABSENT, WPE_RUNHASH_UNCOMPARED);
+  e.size = (unsigned long long)wpe_line_number(&l, 0, LLONG_MAX);
+  wpe_line_digest(&l, e.hex);
+  e.path = (char *)wpe_line_word(&l);
+  if (wpe_line_whole(&l) && e.path[0] == '/') rc = wpe_runhash_add(h, &e);
+ }
+ wpe_line_end(&l);
+ return rc;
+}
+
+/** wpe_openrun_steer_read - That list read back (we_ai_openrun.h). */
+int wpe_openrun_steer_read(WpeRunHashes *h, const char *text)
+{
+ char *own = strdup(text), *line;
+ OpenRunAt at = { own, -1 };
+ int rc = -1;
+
+ wpe_runhash_init(h);
+ if (!own) return -1;
+ line = openrun_next(&at);
+ if (line && strcmp(line, OPENRUN_STEER_NAME) == 0) {
+  line = openrun_next(&at);
+  while (line && strcmp(line, OPENRUN_HEAD_ENDS) != 0 && openrun_steer_line(h, line) == 0) line = openrun_next(&at);
+  if (line && strcmp(line, OPENRUN_HEAD_ENDS) == 0) rc = 0;
+ }
+ free(own);
+ if (rc != 0) wpe_runhash_free(h);
+ return rc;
+}
+
 /** wpe_openrun_free - Let go of a run. */
 void wpe_openrun_free(WpeOpenRun *o)
 {
@@ -338,6 +464,7 @@ void wpe_openrun_free(WpeOpenRun *o)
 
  for (i = 0; i < o->n; i++) free(o->file[i].path);
  free(o->file);
+ free(o->slot);
  free(o->root);
  free(o->as);
  free(o->ref);

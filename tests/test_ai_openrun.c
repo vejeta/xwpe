@@ -10,6 +10,7 @@
 
 #include "../we_ai_ckrec.h"
 #include "../we_ai_openrun.h"
+#include "linebuf.h"
 
 #define ROOT  "/ws"
 #define LINK  "/home/me/ws"            /* the name the workspace was opened by */
@@ -213,8 +214,142 @@ static void row_the_same_folder(void)
  wpe_ckrec_free(r);
 }
 
+/* @scenario SC-ai-open-run-U13: a text he saved, seen again by the look at a turn's end, is still his; what the run
+   writes over it is the run's. */
+static void row_a_save_stays_his(void)
+{
+ static char all[TEXT_MAX];
+ char *text = begun(1);
+ char *line[3];
+ WpeOpenRun o;
+ int i;
+ line[0] = wpe_openrun_line(WPE_OPENRUN_SAVED, ROOT "/his.c", SHA_A);
+ line[1] = wpe_openrun_line(WPE_OPENRUN_WROTE, ROOT "/his.c", SHA_A);
+ line[2] = wpe_openrun_line(WPE_OPENRUN_WROTE, ROOT "/his.c", SHA_B);
+ behind(all, text, (const char *const *)line, 2);
+ chk("his save: read", read_text(&o, all) == WPE_OPENRUN_READ);
+ chk("his save: a look does not make it the run's", !wpe_openrun_is_the_runs(&o, ROOT "/his.c", SHA_A));
+ wpe_openrun_free(&o);
+ behind(all, text, (const char *const *)line, 3);
+ chk("his save: the run wrote over it", read_text(&o, all) == WPE_OPENRUN_READ && wpe_openrun_is_the_runs(&o, ROOT "/his.c", SHA_B));
+ wpe_openrun_free(&o);
+ for (i = 0; i < 3; i++) free(line[i]);
+ free(text);
+}
+
+/* @scenario SC-ai-open-run-U14: a checkpoint taken while an engine lives names it at once. */
+static void row_the_engine_from_the_start(void)
+{
+ WpeCkRecord *r = new_record();
+ WpeOpenRun o, back;
+ char *text;
+ memset(&o, 0, sizeof o);
+ o.root = o.as = (char *)ROOT;
+ o.folder = look(5, 10, 99);
+ o.engine = 4711;
+ o.engine_start = (char *)"l:99";
+ text = wpe_openrun_text(&o, r);
+ chk("engine: read", text && read_text(&back, text) == WPE_OPENRUN_READ);
+ chk("engine: named in the first text", back.engine == 4711 && back.engine_start && strcmp(back.engine_start, "l:99") == 0);
+ wpe_openrun_free(&back);
+ wpe_ckrec_free(r);
+ free(text);
+}
+
+/* @scenario SC-ai-open-run-U17: at rest the kept list tells all; a write of the run or the next turn ends that. */
+static void row_the_run_at_rest(void)
+{
+ static char all[TEXT_MAX];
+ char *text = begun(1);
+ char *line[3];
+ WpeOpenRun o;
+ int i;
+ line[0] = wpe_openrun_line_quiet(1);
+ line[1] = wpe_openrun_line(WPE_OPENRUN_SAVED, ROOT "/his.c", SHA_A);
+ line[2] = wpe_openrun_line(WPE_OPENRUN_WROTE, ROOT "/x.c", SHA_B);
+ for (i = 0; i <= 3; i++) {
+  behind(all, text, (const char *const *)line, i);
+  chk("rest: after each line", read_text(&o, all) == WPE_OPENRUN_READ && o.quiet == (i == 1 || i == 2));
+  wpe_openrun_free(&o);
+ }
+ free(line[2]);
+ line[2] = wpe_openrun_line_quiet(0);
+ behind(all, text, (const char *const *)line, 3);
+ chk("rest: the next turn", read_text(&o, all) == WPE_OPENRUN_READ && !o.quiet);
+ wpe_openrun_free(&o);
+ for (i = 0; i < 3; i++) free(line[i]);
+ free(text);
+}
+
+#define MANY 80000
+
+/* @scenario SC-ai-open-run-U15: a run that wrote very many files is read in one pass over its lines. */
+static void row_very_many_files(void)
+{
+ char *text = begun(1), *all, *at, name[64];
+ size_t room = strlen(text) + (size_t)MANY * 100;
+ WpeOpenRun o;
+ int i, right = 0;
+ all = malloc(room);
+ if (!all) { chk("many: memory", 0); free(text); return; }
+ at = all + snprintf(all, room, "%s", text);
+ for (i = 0; i < MANY; i++) at += snprintf(at, room - (size_t)(at - all), "w %s " ROOT "/f%d.c\n", i % 2 ? SHA_A : SHA_B, i);
+ chk("many: read", read_text(&o, all) == WPE_OPENRUN_READ && o.n == MANY);
+ for (i = 0; i < MANY; i++) {
+  snprintf(name, sizeof name, ROOT "/f%d.c", i);
+  right += wpe_openrun_is_the_runs(&o, name, i % 2 ? SHA_A : SHA_B) && !wpe_openrun_is_the_runs(&o, name, i % 2 ? SHA_B : SHA_A);
+ }
+ chk("many: each found by its name", right == MANY);
+ wpe_openrun_free(&o);
+ free(all);
+ free(text);
+}
+
+/* @scenario SC-ai-open-run-U16: what steers git is read back whole or not at all. */
+static void row_what_steers_git(void)
+{
+ WpeRunHashes h, back;
+ WpeRunHash e;
+ char *text;
+ size_t cut, whole;
+ int wrong = 0;
+ wpe_runhash_init(&h);
+ memset(&e, 0, sizeof e);
+ e.path = (char *)"/home/me/.git config\n";
+ e.cls = WPE_RUNHASH_STEERS;
+ e.state = WPE_RUNHASH_FILE;
+ e.size = 12;
+ snprintf(e.hex, sizeof e.hex, "%s", SHA_A);
+ chk("steer: added", wpe_runhash_add(&h, &e) == 0);
+ e.path = (char *)ROOT "/.gitattributes";
+ e.state = WPE_RUNHASH_ABSENT;
+ e.size = 0;
+ e.hex[0] = '\0';
+ chk("steer: added, a file that is not there", wpe_runhash_add(&h, &e) == 0);
+ text = wpe_openrun_steer_text(&h);
+ chk("steer: read back", text && wpe_openrun_steer_read(&back, text) == 0 && back.n == 2);
+ chk("steer: the same", back.n == 2 && wpe_runhash_judge(&h, &back.v[0]) == WPE_RUNHASH_SAME &&
+     strcmp(back.v[0].hex, SHA_A) == 0 && back.v[1].state == WPE_RUNHASH_ABSENT);
+ wpe_runhash_free(&back);
+ whole = text ? strlen(text) : 0;
+ for (cut = 0; cut < whole; cut++) {
+  char *part = strndup(text, cut);
+  wrong += !part || wpe_openrun_steer_read(&back, part) == 0;
+  free(part);
+ }
+ chk("steer: a cut list is none", wrong == 0);
+ chk("steer: a name that is no path", wpe_openrun_steer_read(&back, "xwpe open run steer 1\nh 1 0 0 \\e a.c\n=\n") != 0);
+ wpe_runhash_free(&h);
+ free(text);
+}
+
 int main(void)
 {
+ row_a_save_stays_his();
+ row_the_engine_from_the_start();
+ row_the_run_at_rest();
+ row_very_many_files();
+ row_what_steers_git();
  row_written_and_read();
  row_cut_anywhere();
  row_foreign_text();

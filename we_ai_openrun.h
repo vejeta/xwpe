@@ -21,6 +21,7 @@
 
 #include "we_ai_ckrec.h"
 #include "we_ai_lines.h"
+#include "we_runhash.h"
 #include "we_seen.h"
 
 /** The file's name inside a checkpoint's folder. */
@@ -44,8 +45,11 @@ typedef struct {
  char           *alternate;     /* the repository's objects, with @ref */
  long            engine;        /* the pid of the hosted engine, 0 when none runs */
  char           *engine_start;  /* which process that is, as wpe_journal_program_put says it */
+ int             quiet;         /* nothing of the run was at work, and the kept list beside the file told all */
  WpeOpenRunFile *file;
  int             n, cap;
+ int            *slot;          /* the files by their names: a file's number plus 1, 0 for a free place */
+ size_t          slots;
 } WpeOpenRun;
 
 /** What reading the file gave. */
@@ -72,6 +76,9 @@ char *wpe_openrun_line(WpeOpenRunSays says, const char *path, const char *sha);
 /** The line that says a hosted engine started (@pid and its @start), or with @pid 0 that it ended. */
 char *wpe_openrun_line_engine(long pid, const char *start);
 
+/** The line that says that nothing of the run is at work and the kept list tells all (@quiet 1), or that it works again. */
+char *wpe_openrun_line_quiet(int quiet);
+
 /**
  * wpe_openrun_read - Read the file back.
  * @o: receives the run; free it with wpe_openrun_free, whatever this returns.
@@ -96,6 +103,16 @@ int wpe_openrun_is_kept(const WpeOpenRun *o, const char *path, const char *sha);
  * number are then changed to the new one.
  */
 int wpe_openrun_same_folder(WpeOpenRun *o, const WpeSeen *now, WpeCkRecord *r);
+
+/**
+ * wpe_openrun_steer_text - The digests of the attributes and config files that steer git, as text, malloc'd.
+ * wpe_openrun_steer_read - They read back; 0, or -1 when the text is not whole (@h is then empty).
+ *
+ * What the user gets: the next editor's git reads his files with his filters and line ends, and not with ones the
+ * run put there.  Every editor whose git is steered by a file the run changed reads the files without filters.
+ */
+char *wpe_openrun_steer_text(const WpeRunHashes *h);
+int   wpe_openrun_steer_read(WpeRunHashes *h, const char *text);
 
 void wpe_openrun_free(WpeOpenRun *o);
 

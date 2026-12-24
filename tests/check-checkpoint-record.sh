@@ -204,7 +204,9 @@ CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_obj
 #   ws_answered         the files he said yes to in a review he left for later: his answer, not a record of the run
 #   ck_aside            the folders of the reviews put aside for another task: where each is on disk, and no path of a
 #                       run; the list in the folder is read by the one reader of a kept review
-FILE_SCOPE_ALLOWED="ws_back ws_answered ck_aside ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess"
+#   ws_cut              a run of an editor that ended in the middle: what its file says (we_ai_openrun.h owns the text) and the
+#                       list of its last look; the names are the record's, which is read back from the same file
+FILE_SCOPE_ALLOWED="ws_back ws_answered ck_aside ws_cutck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess"
 # Clause t: no time in the decision.  The names of a clock or of a file's times, in the two files that
 # decide; and, in the functions that decide which copy holds a text, the identity judges that read times.
 T_NAMES="st_ctim st_mtim st_ctime st_mtime CLOCK_REALTIME CLOCK_REALTIME_COARSE"

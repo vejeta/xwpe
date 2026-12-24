@@ -323,6 +323,8 @@ int wpe_ckrec_note_trace(char *out, size_t n, const WpeCkNote *note, const char 
 int wpe_ckrec_more_notes(char *out, size_t n, int more);
 int wpe_ckrec_more_sentences(char *out, size_t n, int more);
 int wpe_ckrec_header(char *out, size_t n, int changes, int unseen);
+/* The line above the header of a run that the editor's end cut off. */
+int wpe_ckrec_cut_off_line(char *out, size_t n, int files);
 int wpe_ckrec_unseen_line(char *out, size_t n, int unseen);
 int wpe_ckrec_last_line(char *out, size_t n, int failed, int kept, int unseen);
 int wpe_ckrec_snapshot_line(char *out, size_t n);

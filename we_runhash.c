@@ -349,6 +349,20 @@ static int rh_same_object(const WpeRunHash *a, const WpeRunHash *b)
  return 1;
 }
 
+/** wpe_runhash_add - See we_runhash.h. */
+int wpe_runhash_add(WpeRunHashes *h, const WpeRunHash *e)
+{
+ char *path = strdup(e->path);
+
+ if (!path || rh_grow(h) != 0) {
+  free(path);
+  return -1;
+ }
+ h->v[h->n] = *e;
+ h->v[h->n++].path = path;
+ return 0;
+}
+
 /** wpe_runhash_judge - See we_runhash.h. */
 WpeRunHashJudgement wpe_runhash_judge(const WpeRunHashes *then, const WpeRunHash *now)
 {

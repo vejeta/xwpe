@@ -3313,6 +3313,10 @@ int wpe_ckrec_more_notes(char *out, size_t n, int more)
  * wpe_ckrec_header - The line the review opens with.
  * @changes: the rows; @unseen: the places not seen.
  */
+int wpe_ckrec_cut_off_line(char *out, size_t n, int files)
+{
+ return ck_say(out, n, "[AI] the editor ended while the assistant worked: %d file%s changed", files, files == 1 ? "" : "s");
+}
 int wpe_ckrec_header(char *out, size_t n, int changes, int unseen)
 {
  if (changes == 0 && unseen == 0)
@@ -3385,8 +3389,8 @@ int wpe_ckrec_private_folder_line(char *out, size_t n, const char *path)
 int wpe_ckrec_asks_question(char *out, size_t n, WpeCkVerdictKind kind, const char *shown)
 {
  if (kind == WPE_CK_MISSING)
-  return ck_say(out, n, "%s is missing: removed by the run or by you.  y = leave it so  n = bring it back", shown);
- return ck_say(out, n, "%s: changed by the run or by you.  y = keep it  n = revert", shown);
+  return ck_say(out, n, "%s ?  y = gone  n = bring back  (removed by the run or by you)", shown);
+ return ck_say(out, n, "%s ?  y = keep  n = revert  (changed by the run or by you)", shown);
 }
 
 /** wpe_ckrec_kept_question - The question of the file-by-file review for a file r will not touch. */

@@ -133,7 +133,7 @@ FMT|we_ai_ws.c|ws_changes_from_gitdiff|2|move
 FMT|we_ai_ws.c|ws_checkpoint_sub|2|move
 FMT|we_ai_ws.c|ws_collect_git_edits|1|move
 FMT|we_ai_ws.c|ws_git_show_checked|3|move
-FMT|we_ai_ws.c|ws_mode_record|2|move
+FMT|we_ai_ws.c|ws_mode_record|1|move
 FMT|we_ai_ws.c|ws_mode_recorded|1|move
 FMT|we_ai_ws.c|ws_output_reason|1|move
 FMT|we_ai_ws.c|ws_say_kept_unseen|1|move

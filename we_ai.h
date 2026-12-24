@@ -823,9 +823,16 @@ int  wpe_ai_changeset_unkept(char *first, size_t sz);
 /* The run may have written: the next keep, or question how many files, looks again. */
 void wpe_ai_changeset_stale(void);
 /* At a start, and after each review he answered: take up the newest review of this window's workspace that
- * waits on disk, put aside by this editor or left unanswered by an earlier one.
- * @age_s: receives how many seconds ago it was left.  Returns how many files it names, 0 when there is none. */
-int  wpe_ai_changeset_load_kept(struct FNST *f, long *age_s);
+ * waits on disk, put aside by this editor or left by an earlier one, unanswered or cut off in the middle of the
+ * run.  @left: receives what is known of it.  Returns 1 when one is held and waits for him, else 0: @left->engine
+ * then names an engine that outlived its editor, whose run is offered once it has ended.  No git is asked. */
+typedef struct {
+ int  files;      /* how many files it names */
+ int  cut_off;    /* the editor ended while the assistant worked: how many files is not known before he opens it */
+ long engine;
+ long age_s;      /* how many seconds ago it was left */
+} WpeAiLeftReview;
+int  wpe_ai_changeset_load_kept(struct FNST *f, WpeAiLeftReview *left);
 int  wpe_ai_chat_pane_in_front(const struct FNST *top);
 void wpe_ai_chat_pane_close(struct FNST *top);
 /* True while an Edit or a Complete started from `f` is waiting for its reply.
@@ -1087,6 +1094,9 @@ int   wpe_ai_checkpoint_changed(struct FNST *f, const char *path, WpeAiWriter wh
  * open run goes once its review is kept whole.  Until then an end of the editor, however it comes, leaves
  * it for the next start. */
 void  wpe_ai_checkpoint_run_over(void);
+/* Nothing of the run is at work (a hosted session waits for his next words): the next look is of files that stand
+ * still, and after an end of the editor the review is that look's.  wpe_ai_changeset_stale ends it. */
+void  wpe_ai_checkpoint_run_rests(void);
 /* The hosted engine of that run has started with this pid (0: it has ended): a next start asks nothing
  * about the run while an engine of a dead editor still writes. */
 void  wpe_ai_checkpoint_engine(long pid);

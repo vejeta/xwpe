@@ -1285,7 +1285,14 @@ nothing, unless the old text of a file could not be kept: then it names the file
 The next start in the same folder or project says it on the status row, and from
 when: `Alt-A O` opens
 it, `r` puts the old texts back from these copies (with or without git), and a
-file you changed since is listed as `changed since` and left alone. The next start says once in the assistant's pane how many
+file you changed since is listed as `changed since` and left alone. An editor that
+ended in the middle of a run (a log-out, a kill, a crash, the power) is the same:
+the next start says `The editor ended while the assistant worked: Alt-A O`. There
+`r` puts back the files that are still as the run is known to have left them. Any
+other changed file is listed as `by it or by you`, or `missing` when it is gone:
+`r` leaves it, and `f` asks you about each. For this the folder (mode 0700) holds,
+from the start of a run until its review is answered, the text of every tracked
+file with changes you had not committed, or without git copies of your files. The next start says once in the assistant's pane how many
 such runs there are, how old the oldest is and how much space they take; type
 `/runs` to see each one, with the first three of your files a drop would take
 the copies of and how many more, and keep (`y`) or drop (`n`) it, eight at a

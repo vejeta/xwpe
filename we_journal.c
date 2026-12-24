@@ -59,8 +59,10 @@ int wpe_journal_write_unflushed(const char *path, const char *text, size_t len)
 int wpe_journal_add(const char *path, const char *text, size_t len, int flush)
 {
  WpeWriteOutcome o;
+ struct stat now;
 
  if (len == 0 || text[len - 1] != '\n') return -1;
+ if (stat(path, &now) != 0 || (unsigned long long)now.st_size + len > WPE_JOURNAL_MAX) return -1;      /* its reader would refuse it whole */
  return wpe_write_record_add(path, text, len, flush, &o);
 }
 
@@ -177,7 +179,7 @@ int wpe_journal_program_alive(long pid, const char *word)
 
  if (!boot || pid <= 0)
   return 0;
- if (wpe_fmt_whole(start, sizeof start, "%.*s", (int)(boot - word), word) != WPE_FMT_OK ||
+ if (WPE_FMT_WHOLE(start, "%.*s", (int)(boot - word), word) != WPE_FMT_OK ||
      wpe_procid_start_take(start, &was) != 0)
   return 0;
  return wpe_journal_owner_alive((unsigned long long)pid, &was, boot + 1);

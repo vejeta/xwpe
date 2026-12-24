@@ -2425,7 +2425,7 @@ test_ai_ckrec_CFLAGS = $(TEST_CFLAGS)
 # run's by its digest alone.
 check_PROGRAMS += test_ai_openrun
 TESTS += test_ai_openrun
-test_ai_openrun_SOURCES = tests/test_ai_openrun.c we_testseam.c we_ai_openrun.c we_ai_ckrec.c we_ai_lines.c we_ai_ownnames.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
+test_ai_openrun_SOURCES = tests/test_ai_openrun.c tests/linebuf.h we_testseam.c we_runhash.c we_ai_openrun.c we_ai_ckrec.c we_ai_lines.c we_ai_ownnames.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
 test_ai_openrun_CFLAGS = $(TEST_CFLAGS)
 # How long a checkpoint's folder lives (we_ai_ckfolder.c): its record, the sweep at a start and the
 # removal, on real folders the test makes below a state folder of its own.
@@ -2747,6 +2747,8 @@ EXTRA_DIST = \
   tests/test_ai_ckfolder.c \
   tests/test_ai_kept.c \
   tests/test_ai_openrun.c \
+  tests/test_ai_open_run.py \
+  tests/test_ai_open_run_after.py \
   tests/test_ai_review_kept.py \
   tests/test_ai_quit_at_work.py \
   tests/test_ai_review_unread.py \

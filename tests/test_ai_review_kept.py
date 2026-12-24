@@ -124,6 +124,10 @@ class Ws:
         host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args],
                      cwd=self.dir, check=True)
 
+    def commit(self, *names):
+        self.git("add", *names)
+        self.git("commit", "-q", "-m", "more")
+
     def start(self):
         self.starts += 1
         self.ai = self.standin.trace_path if self.standin else self.top / ("ai%d.trace" % self.starts)
