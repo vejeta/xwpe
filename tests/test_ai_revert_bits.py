@@ -16,6 +16,7 @@ import pytest
 import gui_owner
 import host_git
 from build_config import requires
+from mode_premise import folder_mode_is_obeyed
 from test_ai_host_review_turn import shown
 from test_ai_open_run import HOLDS, Cut, says_to_each
 from test_ai_review_kept import AT_THE_START, Ws
@@ -116,11 +117,137 @@ def test_one_unreadable_file_hides_no_other_change_and_its_text_goes_back(tmp_pa
 def test_a_setuid_the_run_gave_goes(tmp_path, git):
     ws = _workspace(tmp_path, git, "chmod u+s,a+x tool", {"tool": ("t\n", 0o644)})
     with ws.start() as s:
-        _reviewed(ws)
-        if not os.lstat(ws.dir / "tool").st_mode & stat.S_IXUSR:
-            pytest.skip("no command of the run may give a file setuid here")
+        assert "tool:1: [runs] [AI] mode 0644" in _reviewed(ws), shown(s)
         ws.answer("r")
         assert wait_until(s, lambda: _bits(ws.dir / "tool") == 0o644, 40, what="the bits"), oct(_bits(ws.dir / "tool"))
+
+
+# @scenario SC-ai-revert-bits-18
+@GIT
+def test_a_text_he_wrote_since_keeps_no_mode_of_the_run(tmp_path, git):
+    """A private file the run opened to all, and he wrote to it before the review: his text stays, the mode goes."""
+    ws = _workspace(tmp_path, git, "chmod 644 key.txt", {"key.txt": ("k\n", 0o600)})
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        (ws.dir / "key.txt").write_text("his new text\n")
+        ws.open_it()
+        screen = shown(s)
+        assert "key.txt:1: [AI] mode 0600 to 0644" in screen and "key.txt:1: [AI] changed since" in screen, screen
+        ws.answer("r")
+        assert wait_until(s, lambda: _bits(ws.dir / "key.txt") == 0o600, 40, what="the bits"), shown(s)
+        assert (ws.dir / "key.txt").read_text() == "his new text\n"
+
+
+CLOSES = "echo run > d/in.txt; echo run > d/deep/in.txt; chmod 000 d/deep; chmod 000 d"
+IN_D = ("d/in.txt", "d/deep/in.txt")
+
+
+def _with_folder(tmp_path, git, command=CLOSES):
+    """d and d/deep hold a file each; the run changes both files and closes the folders."""
+    ws = _workspace(tmp_path, git, command, {"b.txt": ("b\n", 0o644)})
+    (ws.dir / "d" / "deep").mkdir(parents=True)
+    for folder in ("d/deep", "d"):
+        (ws.dir / folder).chmod(0o755)
+    for name in IN_D:
+        (ws.dir / name).write_text("his\n")
+    if git:
+        ws.commit(*IN_D)
+    return ws
+
+
+def _open_folders(ws):
+    for folder in ("d", "d/deep"):
+        (ws.dir / folder).chmod(0o755)
+
+
+# @scenario SC-ai-revert-bits-19
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+@GIT
+def test_a_folder_the_run_closed_is_opened_and_what_is_in_it_judged(tmp_path, git):
+    """With git the texts go back and ALL is said; without it there is no copy of them, and ALL is not said."""
+    ws = _with_folder(tmp_path, git)
+    try:
+        with ws.start() as s:
+            screen = _reviewed(ws)
+            assert "d:1: [AI] folder mode 0755 to 0000" in screen and "in.txt" not in screen, screen
+            ws.answer("r")
+            assert wait_until(s, lambda: _bits(ws.dir / "d") == 0o755 and _bits(ws.dir / "d/deep") == 0o755, 60, what="the folders"), shown(s)
+            if not git:
+                assert wait_screen(s, "reverted; 2 kept", 40), shown(s)
+                assert ALL not in shown(s), shown(s)
+                return
+            assert wait_screen(s, ALL[:20], 40), shown(s)
+            assert [(ws.dir / name).read_text() for name in IN_D] == ["his\n", "his\n"]
+            _open_again(ws)                   # the way back closes them after the texts are in them
+            ws.answer("r")
+            assert wait_until(s, lambda: _bits(ws.dir / "d") == 0, 60, what="the way back"), shown(s)
+            _open_folders(ws)
+            assert [(ws.dir / name).read_text() for name in IN_D] == ["run\n", "run\n"]
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-20
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+@GIT
+def test_a_folder_that_stays_closed_is_named_in_the_last_line(tmp_path, git):
+    """He gave the folder other bits since, so r leaves them, and nobody can enter it."""
+    folder_mode_is_obeyed(str(tmp_path), 0)
+    ws = _with_folder(tmp_path, git, "chmod 000 d; echo run > b.txt")
+    try:
+        with ws.start() as s:
+            ws.ask()
+            ws.owed()
+            (ws.dir / "d").chmod(0o200)
+            ws.open_it()
+            ws.answer("r")
+            assert wait_screen(s, "[AI] d stays closed", 40), shown(s)
+            assert ALL not in shown(s) and _bits(ws.dir / "d") == 0o200, shown(s)
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-21
+@pytest.mark.skipif(os.getuid() == 0, reason="root enters every folder")
+def test_f_opens_a_folder_and_then_asks_about_what_is_in_it(tmp_path):
+    ws = _with_folder(tmp_path, True, "echo run > d/in.txt; chmod 000 d")
+    try:
+        with ws.start() as s:
+            reviews = 1
+            _reviewed(ws)
+            ws.answer("f")
+            assert wait_screen(s, "d ?  y = keep  n = revert", 20), shown(s)
+            s._drain(1.6)                     # past the quiet second of the question
+            s.key("n", delay=0.8)
+            ws.opens(count=reviews + 1)
+            assert "d/in.txt:1: [AI] +1 -1" in shown(s), shown(s)
+            ws.answer("r")
+            assert wait_until(s, lambda: (ws.dir / "d/in.txt").read_text() == "his\n", 40, what="the text"), shown(s)
+    finally:
+        _open_folders(ws)
+
+
+# @scenario SC-ai-revert-bits-22
+@pytest.mark.skipif(os.getuid() == 0, reason="root writes to every file")
+@pytest.mark.parametrize("how", ["git", "no-git", "opened-and-closed-by-the-run"])
+def test_a_read_only_file_has_its_text_back_and_stays_read_only(tmp_path, how):
+    """Without git only what the assistant wrote itself has a copy, so there the run writes with its own tool."""
+    git = how != "no-git"
+    if git:
+        was = 0o444 if how == "git" else 0o644
+        ws = _workspace(tmp_path, True, "chmod 644 a.txt; echo run > a.txt; chmod 444 a.txt", {"a.txt": ("his\n", was)})
+    else:
+        was = 0o644
+        ws = Ws(tmp_path, git=False, builtin="TOOL write_file a.txt\nrun\n@@END@@TURN@@TOOL run_command chmod 444 a.txt@@TURN@@DONE ok")
+        (ws.dir / "a.txt").write_text("his\n")
+        (ws.dir / "a.txt").chmod(was)
+    with ws.start() as s:
+        _reviewed(ws)
+        ws.answer("r")
+        assert wait_until(s, lambda: (ws.dir / "a.txt").read_text() == "his\n", 40, what="the text"), shown(s)
+        assert _bits(ws.dir / "a.txt") == was, oct(_bits(ws.dir / "a.txt"))
+        assert wait_screen(s, ALL[:20], 20), shown(s)
 
 
 # @scenario SC-ai-revert-bits-03

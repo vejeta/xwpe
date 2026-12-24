@@ -167,7 +167,7 @@ BLANK_C=$(cat "$HERE/blank-c.awk")
 A_NAMES="unlink unlinkat remove rmdir rename renameat renameat2 system popen syscall"
 X_NAMES="execl execlp execle execv execvp execvpe execve fexecve posix_spawn posix_spawnp"
 KIND_CALLERS="ck_add_entry ck_walk_entry ck_folder_now wpe_ckrec_bits_changed"      # the last: a link has no bits of its own
-WORDS_LAST="ALL changes reverted|no files changed|kept the change|not seen (the pane|removed by the run|moved by the run|cannot say what the run did"
+WORDS_LAST="ALL changes reverted|no files changed|not put back (the pane|not seen (the pane|removed by the run|moved by the run|cannot say what the run did"
 E_NAMES="readdir opendir fdopendir scandir nftw ftw fts_open glob wpe_read_folder wpe_read_entry_look wpe_read_entry_kind"
 C_NAMES="is_new ck_before ck_met ck_listed ck_unwatched ck_untracked ck_ignored ck_files"
 GIT_VERBS="ls-files ls-tree show checkout diff stash add commit rev-parse check-ignore update-index version"
@@ -216,13 +216,14 @@ CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_obj
 #                       alone, about names git's list gives; no verdict on a path is made from it
 #   ck_bits_rows        the files whose bits the review found changed: made anew by each look, read by its rows and r
 #   ck_bits_names       git's list of that look: which names the table is about
-FILE_SCOPE_ALLOWED="ck_bits ck_bits_rows ck_bits_names ws_back ws_answered ck_aside ws_cut ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess"
+#   ws_opened           the folders a revert has just opened, until the look that follows: no path of a run
+FILE_SCOPE_ALLOWED="ws_opened ck_bits ck_bits_rows ck_bits_names ws_back ws_answered ck_aside ws_cut ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess"
 # Clause t: no time in the decision.  The names of a clock or of a file's times, in the two files that
 # decide; and, in the functions that decide which copy holds a text, the identity judges that read times.
 T_NAMES="st_ctim st_mtim st_ctime st_mtime CLOCK_REALTIME CLOCK_REALTIME_COARSE"
 T_DECIDERS="wpe_ckrec_old_text ws_door_text ws_door_old_text ws_door_ask_git"
 T_DECIDER_BANNED="wpe_seen_mtime wpe_seen_ctime seen_ctime seen_mtime WPE_STAT_CTIM WPE_STAT_MTIM"
-WORDS="was changed during the run, not by|is not as git\047s checkpoint holds it|was not there under this name|the checkpoint has no copy of|could not be compared with the checkpoint|its text is in no copy and|[AI] new file|[AI] removed|[AI] moved|[AI] second name|[AI] new, kept|[AI] replaced|[AI] changed, no copy|[AI] not readable|not watched:|not seen after|is unseen|the snapshot watches|removed by the run|moved by the run|changed during the run|was written with no copy|the checkpoint did not look at|files the review does not list|ALL changes reverted|no files changed|not seen (the pane|kept the change|is new, and it is as large|cannot say what the run did|the review saw|git could not list"
+WORDS="was changed during the run, not by|is not as git\047s checkpoint holds it|was not there under this name|the checkpoint has no copy of|could not be compared with the checkpoint|its text is in no copy and|[AI] new file|[AI] removed|[AI] moved|[AI] second name|[AI] new, kept|[AI] replaced|[AI] changed, no copy|[AI] not readable|not watched:|not seen after|is unseen|the snapshot watches|removed by the run|moved by the run|changed during the run|was written with no copy|the checkpoint did not look at|files the review does not list|ALL changes reverted|no files changed|not seen (the pane|not put back (the pane|is new, and it is as large|cannot say what the run did|the review saw|git could not list"
 WS_STRUCT='typedef struct { char *path; int line; char *text; WpeCkVerdictKind kind; } ws_change;'
 
 # ---- the scanner ------------------------------------------------------------
@@ -1601,7 +1602,7 @@ selftest() {
   canary f-bound body ' say("the snapshot watches %d files");' "words the snapshot watches"
   canary f-in-header hdr2 '#define WS_ALL "ALL changes reverted"' "words ALL changes reverted"
   canary f-in-header-table hdr2 'static const char *words_row[] = { "[AI] moved here" };' "words [AI] moved"
-  canary f-define-in-ws fs '#define WS_LAST "kept the change"' "words kept the change"
+  canary f-define-in-ws fs '#define WS_LAST "not put back (the pane"' "words not put back (the pane"
   canary f-edited body ' say("x was changed during the run, not by the assistant");' "words was changed during the run, not by"
   canary f-edited-git body ' say("x is not as git'"'"'s checkpoint holds it");' "words is not as git"
   canary f-made body ' say("x was not there under this name when");' "words was not there under this name"

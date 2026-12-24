@@ -3319,9 +3319,21 @@ int wpe_ckrec_more_notes(char *out, size_t n, int more)
  * wpe_ckrec_header - The line the review opens with.
  * @changes: the rows; @unseen: the places not seen.
  */
-int wpe_ckrec_bits_row(char *out, size_t n, unsigned was, unsigned now)
+int wpe_ckrec_bits_row(char *out, size_t n, int folder, unsigned was, unsigned now)
 {
- return ck_say(out, n, "[AI] mode %04o to %04o", was, now);
+ return ck_say(out, n, "[AI] %smode %04o to %04o", folder ? "folder " : "", was, now);
+}
+
+/** wpe_ckrec_each_folder - Each folder whose bits the checkpoint saw (we_ai_ckrec.h). */
+void wpe_ckrec_each_folder(WpeCkRecord *r, WpeCkFolderSay say, void *data)
+{
+ CkSide *then = ck_side(r, WPE_CK_THEN);
+ int i;
+
+ for (i = 0; i < r->nbits; i++) say(r->bits[i].path, r->bits[i].bits, data);
+ for (i = 0; i < then->n; i++)
+  if (then->e[i].is_folder && !then->e[i].hidden && then->e[i].path && wpe_seen_known(&then->e[i].seen))
+   say(then->e[i].path, wpe_seen_mode(&then->e[i].seen) & 07777, data);
 }
 
 /** wpe_ckrec_bits_changed - The files whose two looks give other permission bits (we_ai_ckrec.h). */
@@ -3383,10 +3395,18 @@ int wpe_ckrec_last_line(char *out, size_t n, int failed, int kept, int unseen)
  if (failed == 0 && kept == 0 && unseen == 0)
   return ck_say(out, n,"[AI] ALL changes reverted to the checkpoint");
  if (kept == 0 && unseen == 0)
-  return ck_say(out, n,"[AI] %d file%s kept the change (the pane says why)", failed,
+  return ck_say(out, n,"[AI] %d file%s not put back (the pane says why)", failed,
                   failed == 1 ? "" : "s");
- return ck_say(out, n,"[AI] reverted; %d kept, %d not seen (the pane says why)", failed + kept,
-                 unseen);
+ if (failed > 0)
+  return ck_say(out, n,"[AI] reverted; %d not put back, %d kept, %d not seen (the pane says why)", failed, kept,
+                  unseen);
+ return ck_say(out, n,"[AI] reverted; %d kept, %d not seen (the pane says why)", kept, unseen);
+}
+
+int wpe_ckrec_last_line_closed(char *out, size_t n, const char *folder, int failed)
+{
+ if (failed == 0) return ck_say(out, n, "[AI] %s stays closed: what is in it was not put back", folder);
+ return ck_say(out, n, "[AI] %s stays closed; %d not put back (the pane says why)", folder, failed);
 }
 
 /**

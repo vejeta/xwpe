@@ -331,8 +331,13 @@ int wpe_ckrec_note_trace(char *out, size_t n, const WpeCkNote *note, const char 
 int wpe_ckrec_more_notes(char *out, size_t n, int more);
 int wpe_ckrec_more_sentences(char *out, size_t n, int more);
 int wpe_ckrec_header(char *out, size_t n, int changes, int unseen);
-/* The row of a file whose permission bits are others: "[AI] mode 0644 to 0755". */
-int wpe_ckrec_bits_row(char *out, size_t n, unsigned was, unsigned now);
+/* Each folder the checkpoint saw, with its bits then; one may be told twice. */
+typedef void (*WpeCkFolderSay)(const char *path, mode_t was, void *data);
+void wpe_ckrec_each_folder(WpeCkRecord *r, WpeCkFolderSay say, void *data);
+/* The row of a file or a folder whose permission bits are others: "[AI] mode 0644 to 0755". */
+int wpe_ckrec_bits_row(char *out, size_t n, int folder, unsigned was, unsigned now);
+/* The last line of a revert after which a folder can still not be entered: it names the folder, never "ALL". */
+int wpe_ckrec_last_line_closed(char *out, size_t n, const char *folder, int failed);
 /* The line above the header of a run that the editor's end cut off. */
 int wpe_ckrec_cut_off_line(char *out, size_t n, int files);
 int wpe_ckrec_unseen_line(char *out, size_t n, int unseen);

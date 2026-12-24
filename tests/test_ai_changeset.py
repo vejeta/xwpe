@@ -246,7 +246,7 @@ def test_ai_changeset_revert_reports_a_file_it_could_not_restore(tmp_path):
 
     assert "ALL changes reverted" not in disp, \
         "the review still says everything went back:\n" + disp
-    assert "kept the change" in disp, \
+    assert "1 file not put back" in disp, \
         "the review does not say the file kept the change:\n" + disp
 
 
@@ -347,7 +347,7 @@ def test_ai_changeset_revert_reports_a_git_restore_the_workspace_refused(tmp_pat
 
     assert "ALL changes reverted" not in disp, \
         "the review still says everything went back:\n" + disp
-    assert "kept the change" in disp, \
+    assert "1 file not put back" in disp, \
         "the review does not say the file kept the change:\n" + disp
     assert alive, "a restore the workspace refused ended the editor"
 
@@ -415,7 +415,7 @@ def test_ai_changeset_revert_reports_a_created_file_it_could_not_remove(tmp_path
 
     assert "ALL changes reverted" not in disp, \
         "the review still says everything went back:\n" + disp
-    assert "kept the change" in disp, \
+    assert "1 file not put back" in disp, \
         "the review does not say the file kept the change:\n" + disp
     assert alive, "a delete the directory refused ended the editor"
 

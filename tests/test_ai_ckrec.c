@@ -2419,6 +2419,12 @@ static void row_words(void)
  if (!strstr(line, "ALL changes reverted")) say_fail("words", "the full revert is not said when nothing is left: %s", line);
  wpe_ckrec_last_line(line, sizeof line, 0, 1, 0);
  if (strstr(line, "ALL changes reverted")) say_fail("words", "a kept file is said as a full revert: %s", line);
+ wpe_ckrec_last_line(line, sizeof line, 2, 1, 0);
+ if (!strstr(line, "2 not put back, 1 kept")) say_fail("words", "what was refused is counted as kept: %s", line);
+ wpe_ckrec_last_line(line, sizeof line, 1, 0, 0);
+ if (!strstr(line, "1 file not put back")) say_fail("words", "one refused file: %s", line);
+ wpe_ckrec_last_line_closed(line, sizeof line, "d", 1);
+ if (!strstr(line, "d stays closed")) say_fail("words", "a closed folder is not named: %s", line);
  wpe_ckrec_last_line(line, sizeof line, 0, 0, 1);
  if (strstr(line, "ALL changes reverted")) say_fail("words", "an unseen place is said as a full revert: %s", line);
  wpe_ckrec_header(line, sizeof line, 0, 0);
@@ -2985,7 +2991,7 @@ static void row_bits_changed(void)
  rows++;
  if (bits_said != 1 || strcmp(bits_path, other) != 0 || bits_was != 0640 || bits_now != 0750)
   say_fail("bits", "%d said, the last %s from %04o to %04o", bits_said, bits_path, (unsigned)bits_was, (unsigned)bits_now);
- wpe_ckrec_bits_row(line, sizeof line, (4u << 9) | 0755u, 0);      /* setuid, as a number: no file gets it */
+ wpe_ckrec_bits_row(line, sizeof line, 0, (4u << 9) | 0755u, 0);     /* setuid, as a number: no file gets it */
  expect_has("bits", line, "mode 4755 to 0000");
  wpe_ckrec_free(r);
 }

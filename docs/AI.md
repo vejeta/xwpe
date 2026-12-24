@@ -1354,8 +1354,9 @@ other changed file is listed as `by it or by you`, or `missing` when it is gone:
 from the start of a run until its review is answered, the text of every tracked
 file with changes you had not committed, or without git copies of your files.
 A run that changed the permission bits of a file has a row for it (`mode 0755 to
-0644`): `r` puts them back, and bits you changed after the run stay. The bits of
-folders, access control lists, extended attributes and owners are not looked at. The next start says once in the assistant's pane how many
+0644`): `r` puts them back, and bits you changed after the run stay. A folder has such a
+row too, and `r` opens one the run closed before it puts back what is in it.
+Access control lists, extended attributes and owners are not looked at. The next start says once in the assistant's pane how many
 such runs there are, how old the oldest is and how much space they take; type
 `/runs` to see each one, with the first three of your files a drop would take
 the copies of and how many more, and keep (`y`) or drop (`n`) it, eight at a

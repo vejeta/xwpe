@@ -496,6 +496,11 @@ Bugs fixed in 1.6.x:
   changes reverted".  Bits you changed after the run stay.  A file that the run made
   unreadable hid every other change in a git repository: git gave up at it.  Rows:
   tests/test_ai_revert_bits.py.
+* r opens a folder that a command of the assistant closed (chmod 000) and puts back
+  what is in it.  The review said nothing of such a folder in a git repository, and r
+  said "ALL changes reverted".  A folder that stays closed is named in the last line.
+  A read-only file that the run rewrote has its text back and stays read-only.  What
+  could not be put back is counted as "not put back", no longer as "kept".
 * In a review read file by file (f), Enter goes on past a file that is only named
   ("r leaves it. Enter = next").  From the second question on Enter did nothing there,
   and only Esc got you out.  Rows: tests/test_ai_open_run.py.
