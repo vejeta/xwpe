@@ -2082,8 +2082,8 @@ const char *wpe_ai_ollama_endpoint_fixup(const char *url)
  if (!url || !*url) return "http://localhost:11434";
  if (wpe_http_parse_url(url, host, sizeof host, &port, &https, path, sizeof path) != 0)
   return "http://localhost:11434";
- l = strlen(path);
- while (l && path[l - 1] == '/') path[--l] = '\0';
+ l = strcspn(path, "?");                  /* a query names no API of another kind */
+ while (l && path[l - 1] == '/') l--;
  return l ? "http://localhost:11434" : NULL;
 }
 

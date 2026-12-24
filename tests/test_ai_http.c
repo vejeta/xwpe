@@ -989,6 +989,15 @@ static void test_the_fragment_is_never_part_of_the_request_path(void)
   { "https://h.example/#top", "/" },
   { "http://h.example/a/b#x#y", "/a/b" },
   { "http://h.example/plain", "/plain" },
+  /* a query right behind the port is asked too; one behind a host with no port is part of that host */
+  { "http://h.example:8080?q=1", "/?q=1" },
+  { "http://h.example:8080?q=/a/b#x", "/?q=/a/b" },
+  { "http://[::1]:8080?q=1", "/?q=1" },
+  { "http://h.example:8080#top", "" },
+  { "http://h.example:8080#a/b", "" },
+  { "http://h.example:8080", "" },
+  { "http://h.example?q=1", "" },
+  { "http://h.example?q=1/a", "/a" },
  };
  char host[128], path[256];
  int port = 0, https = 0;

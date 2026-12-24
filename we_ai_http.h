@@ -76,7 +76,7 @@ int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
 
 /* The path of @url as the request line carries it (from the first '/' after the
  * authority, without the fragment), in memory of its own (free it); "" for a URL
- * with none.  NULL when memory was refused. */
+ * with none, "/?query" for one with a query right behind its port.  NULL when memory was refused. */
 char *wpe_http_path_dup(const char *url);
 
 /* "host:port" as a person reads it and as the Host: header carries it: an

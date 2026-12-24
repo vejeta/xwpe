@@ -70,7 +70,9 @@ def test_the_path_of_the_endpoint_is_asked_whole(tmp_path, backend, last, size):
 @pytest.mark.parametrize("tail,want", [("/gw/v2?version=7", "/gw/v2/chat/completions?version=7"),
                                        ("/gw/v2/?version=7", "/gw/v2/chat/completions?version=7"),
                                        ("/?version=7", "/v1/chat/completions?version=7"),
-                                       ("/gw/v2/?next=/a/", "/gw/v2/chat/completions?next=/a/")])
+                                       ("/gw/v2/?next=/a/", "/gw/v2/chat/completions?next=/a/"),
+                                       ("?version=7", "/v1/chat/completions?version=7"),
+                                       ("?next=/a/b", "/v1/chat/completions?next=/a/b")])
 def test_a_query_of_the_endpoint_stays_behind_the_path(tmp_path, tail, want):
     """A gateway that wants its version after a "?": the request's own path goes before it."""
     assert want in _paths_asked(tmp_path, "openai", tail, "chat/completions")

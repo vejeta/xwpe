@@ -86,10 +86,42 @@ static SSL_CTX *ai_ssl_ctx(void)
    read and written back by we_ai_authority.h, which the egress filter reads
    too: one endpoint names one host and one port wherever the editor reads it. */
 
+/**
+ * http_path_of - The path and query a URL asks for, as two pieces to write one after the other.
+ * @auth: the text after "scheme://"; @len: receives how much of the answer belongs to it.
+ * @root: receives "/" when the URL has a query and no path, else "".
+ *
+ * The fragment is for the reader of the page, never for the server: it is cut here, where the request's
+ * address is made, so no caller sends it (http://h/p#secret asks for /p).
+ * Return: where the path or the query begins.
+ */
+static const char *http_path_of(const char *auth, int *len, const char **root)
+{
+ const char *at = auth + wpe_authority_path_at(auth);
+
+ *len = (int)strcspn(at, "#");
+ *root = "";
+ if (*at == '?')
+  *root = "/";
+ return at;
+}
+
+/** http_path_after - Write that path into @path.  Return: 0, or -1 when it does not fit whole. */
+static int http_path_after(const char *auth, char *path, size_t pathsz)
+{
+ const char *root;
+ int len;
+ const char *at = http_path_of(auth, &len, &root);
+
+ if (wpe_fmt_whole(path, pathsz, "%s%.*s", root, len, at) != WPE_FMT_OK)
+  return -1;
+ return 0;
+}
+
 int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
                        int *port, int *is_https, char *path, size_t pathsz)
 {
- const char *p = url, *slash;
+ const char *p = url;
  int https = 0;
  size_t n;
 
@@ -99,33 +131,22 @@ int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
  if (is_https) *is_https = https;
 
  n = wpe_authority_length(p);
- slash = p[n] ? p + n : NULL;
  if (wpe_authority_read(p, n, https, host, hostsz, port) != 0)
   return -1;
-
- /* The fragment is for the reader of the page, never for the server: it is cut here, where the request's address is
-    made, so no caller sends it (http://h/p#secret asks for /p). */
- if (!path)
+ if (!path || !pathsz)
   return 0;
- if (slash) {
-  size_t plen = strcspn(slash, "#");
-
-  if (wpe_fmt_whole(path, pathsz, "%.*s", (int)plen, slash) != WPE_FMT_OK) return -1;
- } else if (pathsz) path[0] = '\0';
- return 0;
+ return http_path_after(p, path, pathsz);
 }
 
 char *wpe_http_path_dup(const char *url)
 {
- const char *p = url;
- size_t n;
+ const char *p = url, *root;
+ int len;
 
  if (!strncmp(p, "https://", 8)) p += 8;
  else if (!strncmp(p, "http://", 7)) p += 7;
- n = wpe_authority_length(p);
- if (!p[n])
-  return wpe_fmt_dup("%s", "");
- return wpe_fmt_dup("%.*s", (int)strcspn(p + n, "#"), p + n);
+ p = http_path_of(p, &len, &root);
+ return wpe_fmt_dup("%s%.*s", root, len, p);
 }
 
 /**

@@ -228,8 +228,9 @@ Bugs fixed in 1.6.x:
   at 79 letters.
 * An AI endpoint whose path has 512 letters or more is asked at that path.  The
   request went to /v1 of the same server without a word.  What follows a "?"
-  in the endpoint (a gateway's version) stays at the end.  A new API key over
-  1022 letters is kept when you press Ok.
+  in the endpoint (a gateway's version) stays at the end, also with no "/"
+  before it (http://box:8080?version=7).  A new API key over 1022 letters is
+  kept when you press Ok.
 * The list of models, a message or Advanced opened from Options > AI stays whole.
   When the check of the sandbox ended meanwhile, its line was written across
   them.  The line now changes when they have gone.

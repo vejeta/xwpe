@@ -242,7 +242,9 @@ the @samp{Endpoint URL} field of @samp{Options}, @samp{AI} (@key{Alt-U}), or wit
 is taken relative to the URL you give, so the endpoint may carry the version
 segment the provider documents -- @code{https://api.groq.com/openai/v1},
 @code{https://openrouter.ai/api/v1}, @code{https://api.openai.com/v1} -- while a
-bare host (@code{http://localhost:11434}) defaults to @code{/v1}.  The endpoint
+bare host (@code{http://localhost:11434}) defaults to @code{/v1}.  What follows a
+@samp{?} (@code{http://box:8080?version=7}) is sent behind the path of every
+request; name the port when no @samp{/} stands before it.  The endpoint
 defaults to the local Ollama port, which also answers @code{/v1/models}, so until
 you point it at your own server the model list (and the picker's title) shows
 that Ollama endpoint.

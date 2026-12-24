@@ -405,6 +405,20 @@ def test_a_long_key_pasted_in_the_field_is_kept_whole(tmp_path):
         assert fh.read() == secret + "\n"
 
 
+# @scenario SC-ai-options-ollama-query
+@pytest.mark.parametrize("tail,kept", [("?team=7", True), ("/?team=7", True), ("/v1", False)])
+def test_ok_keeps_an_ollama_address_with_a_query(tmp_path, tail, kept):
+    """Ollama is asked at the root of its server, so Ok puts the local server in place of an address with a
+    path, which is of another kind of server.  A query is no path: that address is the user's."""
+    home = str(tmp_path / "home")
+    address = "http://127.0.0.1:1" + tail
+    write_xwperc(home, ["AIBackend : 0", "AIEndpoint : " + address, "AIPolicy : ask"])
+    with session(tmp_path, home) as s:
+        open_dialog(s)
+        press_ok(s)
+    assert (xwperc_value(read_xwperc(home), "AIEndpoint") == address) == kept, read_xwperc(home)
+
+
 # @scenario SC-ai-options-33
 # @scenario SC-ai-runtime-11
 def test_key_file_written_with_mode_0600(tmp_path):

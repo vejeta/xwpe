@@ -769,6 +769,13 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-options-ollama-query",
+   "requirement": "Ok keeps an Ollama address with a query, and replaces one with the path of another kind of server",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options_contracts.py::test_ok_keeps_an_ollama_address_with_a_query",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-endpoint-query",
    "requirement": "What the user wrote after a ? in the endpoint stays behind the request's path",
    "layer": "ncurses",

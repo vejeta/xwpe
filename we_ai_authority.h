@@ -138,6 +138,38 @@ static inline size_t wpe_authority_length(const char *auth)
 }
 
 /**
+ * wpe_authority_path_at - Where the path of a URL begins: its first '/', or the
+ * query or fragment that follows the port when no '/' stands before it.
+ * @auth: the text after "scheme://".
+ *
+ * What the user gets: "http://box:8080?version=7" keeps its query.  The host is
+ * not judged here and none is made shorter: a '?' or a '#' in a host with no
+ * port before it is still part of that host (WPE_AUTHORITY_END).
+ * Return: the characters before it, or the whole length when there is none.
+ */
+static inline size_t wpe_authority_path_at(const char *auth)
+{
+ size_t n = wpe_authority_length(auth), i = 0;
+ const char *sep;
+
+ if (*auth == WPE_AUTHORITY_V6_OPEN) {
+  sep = memchr(auth, WPE_AUTHORITY_V6_CLOSE, n);
+  if (!sep)
+   return n;
+  i = (size_t)(sep - auth);
+ }
+ sep = memchr(auth + i, WPE_AUTHORITY_PORT_SEP, n - i);
+ if (!sep)
+  return n;
+ i = (size_t)(sep - auth) + 1;
+ while (i < n && isdigit((unsigned char)auth[i]))
+  i++;
+ if (i < n && strchr(WPE_AUTHORITY_PORT_TAIL, auth[i]) != NULL)
+  return i;
+ return n;
+}
+
+/**
  * wpe_authority_read_from - Read the host and the port of an authority, with
  * the port it names when it names none.
  * @auth, @n: the authority; @default_port: the port of an authority without
