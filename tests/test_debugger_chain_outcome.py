@@ -59,6 +59,11 @@ VERSION_PROBE_S = 20
 
 
 def _python_has_statement_continuation():
+    """True when the python3 the editor starts pdb with is 3.13 or later.  A host with no
+    command by that name (NetBSD's packages install only python3.N) answers False: the editor
+    finds no pdb there either, and a probe that raised would stop the collection of every row."""
+    if shutil.which("python3") is None:
+        return False
     out = subprocess.run(["python3", "--version"], capture_output=True, text=True,
                          timeout=VERSION_PROBE_S).stdout
     m = re.search(r"(\d+)\.(\d+)", out)
