@@ -40,7 +40,14 @@ we_cmdpal.c:palette_move:CUP 1 dialog field editing
 we_ai_ui.c:ai_agent_read_yes_no:* 3 dialog field editing
 we_ai_ui.c:ai_box_key_decision:* 2 dialog field editing
 we_ai_ui.c:ai_compose_run:* 1 dialog field editing
-we_ai_ui.c:ai_consent_gate:* 4 dialog field editing
+we_ai_ui.c:ai_consent_gate:* 2 dialog field editing
+we_ai_ui.c:ai_opt_lookups_apply:STR 1 not yet generated from the table, K-d1
+we_ai_ui.c:ai_consent_say:STR 2 not yet generated from the table, K-d1
+we_ai_ui.c:ai_diff_review_hunk:WPE_ESC 2 dialog field editing
+we_ai_ui.c:ai_adv_add_limit:AltS 1 dialog field editing
+we_ai_ui.c:ai_adv_add_limit:STR 1 dialog field editing
+we_ai_ui.c:ai_scope_note_allowed:STR 1 not yet generated from the table, K-d1
+we_ai_ws.c:ws_hook_report_output:WPE_ESC 1 dialog field editing
 we_ai_ui.c:ai_diff_box_show:* 1 dialog field editing
 we_ai_ui.c:ai_box_scroll_key:* 6 dialog field editing
 we_ai_ui.c:ai_box_answer_of:* 1 dialog field editing

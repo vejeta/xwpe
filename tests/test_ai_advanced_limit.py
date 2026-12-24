@@ -7,12 +7,14 @@ import os
 
 import pytest
 
+import gui_owner
 from build_config import requires
 from wpe_driver import WpeSession, wait_screen
 
 pytestmark = requires("enable-ai")
 
 FIELD_WIDTH = 6
+KEY = "AIToolTimeout"
 
 
 def _advanced(s):
@@ -51,5 +53,6 @@ def test_the_command_limit_is_a_field_of_the_advanced_dialog(tmp_path, typed, ke
             assert wait_screen(s, "whole seconds, 1 to 86400"), "\n".join(s.display())
             s.key("\r", delay=0.6)
         s.key("\033", delay=0.5)
-    lines = [ln for ln in rc.read_text().split("\n") if ln.startswith("AIToolTimeout")]
-    assert lines == ([] if said else ["AIToolTimeout : %s" % kept]), lines    # the default is never written
+    lines = [ln for ln in rc.read_text().split("\n") if KEY in ln]
+    # The number typed, as it is: it is no wait of the row.  The default is never written.
+    assert lines == ([] if said else [gui_owner.product_option_malformed(KEY, kept).strip()]), lines

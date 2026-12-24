@@ -76,8 +76,11 @@ static int contain_cover_reach(WpeContainView *v);
 static int contain_credential_listed_note(WpeContainView *v, const char *real);
 static void contain_reach_free(WpeContainView *v);
 static int contain_masked(const WpeContainView *v, const char *path);
-/* The resolver file the system's name servers are read from. */
+/* The resolver file the system's name servers are read from (contain_dns_system judges it, contain_dns_is_system names it). */
 #define CONTAIN_RESOLV_FILE "/etc/resolv.conf"
+static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys);
+static int contain_dns_is_system(const char *path);
+static void contain_dns_system_in_run(char *out, size_t n);
 static int contain_lane_places(WpeContainView *v);
 static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys);
 static int contain_in_landlock(const WpeContainProfile *p, const WpeContainSystem *sys);
@@ -6118,22 +6121,6 @@ static int contain_endpoint_port(const WpeContainProfile *p)
 }
 
 /**
- * contain_user_resolver - The system's resolver file, when it really lies in the /run the sandbox empties.
- * @out, @n: receive its real path, "" when /etc/resolv.conf is there without help.
- *
- * What the user gets: his hosted command looks names up as his terminal does also where /etc/resolv.conf is a
- * link to a file systemd-resolved or NetworkManager keeps in /run.
- */
-static void contain_user_resolver(char *out, size_t n)
-{
- char real[WPE_PATH_SIZE];
-
- out[0] = '\0';
- if (realpath(CONTAIN_RESOLV_FILE, real) && strncmp(real, "/run/", 5) == 0 && wpe_path_copy(out, n, real) != 0)
-  out[0] = '\0';
-}
-
-/**
  * contain_view_begin - The part of every view that does not depend on what is shown of the files:
  * the wrappers, the network, the helper and the command's standard error.
  * @v: receives the view; @p: the profile; @sys: what the system gives; @spec: the start.
@@ -6155,7 +6142,7 @@ static void contain_view_begin(WpeContainView *v, const WpeContainProfile *p,
  if (v->net == WPE_CONTAIN_NET_ENDPOINT)
   v->forward_port = contain_endpoint_port(p);
  if (v->net == WPE_CONTAIN_NET_USER)
-  contain_user_resolver(v->user_resolver, sizeof v->user_resolver);
+  contain_dns_system_in_run(v->user_resolver, sizeof v->user_resolver);
  v->profile_name = p->name;
  v->bwrap = sys->bwrap;
  v->pasta = pasta ? sys->pasta_path : NULL;
@@ -9601,7 +9588,7 @@ static int contain_masked(const WpeContainView *v, const char *path)
 
  if (v->net == WPE_CONTAIN_NET_OPEN && v->dns.file[0] && v->dns.target[0] && strcmp(v->dns.target, path) == 0)
   return 1;
- if (v->net == WPE_CONTAIN_NET_USER && strcmp(path, CONTAIN_RESOLV_FILE) == 0)
+ if (v->net == WPE_CONTAIN_NET_USER && contain_dns_is_system(path))
   return 1;              /* the user's own network has the user's own name servers: shown, though it is a mount of a hidden place */
  if (contain_under_any(&v->mask_dirs, path))
   return 1;
@@ -10747,7 +10734,7 @@ static int contain_in_namespaces(const WpeContainProfile *p, const WpeContainSys
 {
  if (p->view == WPE_CONTAIN_VIEW_NONE || contain_mode_of(p) == WPE_CONTAIN_MODE_OFF || !sys->namespaces)
   return 0;
- if (p->net == WPE_CONTAIN_NET_USER)
+ if (contain_net_in_force(p, sys) == WPE_CONTAIN_NET_USER)
   return 1;                             /* no network is made for it: bubblewrap alone holds its files */
  if (p->view == WPE_CONTAIN_VIEW_HOST)
   return contain_pasta_ready(p, sys);   /* an engine whose network cannot be made (no pasta) runs as it did, and the report says so: with none it would have no network at all */
@@ -11238,6 +11225,28 @@ static int contain_dns_file_ensure(const WpeContainDns *n)
  return contain_dns_file_holds(n->file, text) ? 0 : -1;
 }
 
+/** contain_dns_is_system - Is @path the system's resolver file by the name programs open? */
+static int contain_dns_is_system(const char *path)
+{
+ return strcmp(path, CONTAIN_RESOLV_FILE) == 0;
+}
+
+/**
+ * contain_dns_system_in_run - The system's resolver file, when it really lies in the /run the sandbox empties.
+ * @out, @n: receive its real path, "" when it is there without help.
+ *
+ * What the user gets: a program with his own network looks names up as his terminal does also where the file is a
+ * link to one that systemd-resolved or NetworkManager keeps in /run.
+ */
+static void contain_dns_system_in_run(char *out, size_t n)
+{
+ char real[WPE_PATH_SIZE];
+
+ out[0] = '\0';
+ if (realpath(CONTAIN_RESOLV_FILE, real) && strncmp(real, "/run/", 5) == 0 && wpe_path_copy(out, n, real) != 0)
+  out[0] = '\0';
+}
+
 /**
  * contain_dns_system - contain_dns_decide for this system: its resolver file and the place ours is made in.
  * @n: receives it; @lookups_on: the setting; @can_forward: this system's pasta takes the forward options.
@@ -11593,8 +11602,8 @@ static void contain_report_host_files(const WpeContainProfile *p, const WpeConta
   r->net = "endpoint";
  contain_report_dns(r, &d);
  r->ipc = "netns";
- if (net == WPE_CONTAIN_NET_USER)           /* the helper keeps the desktop's abstract sockets out, from Landlock 6 on */
-  r->ipc = sys->supervised && atoi(sys->lock_landlock) >= WPE_LOCK_ABI_SCOPE ? "scope" : "none";
+ if (net == WPE_CONTAIN_NET_USER)           /* the helper keeps the desktop's abstract sockets out where it measured that it can */
+  r->ipc = sys->supervised && (sys->lock_held & WPE_HOLD_HOST_IPC) ? "scope" : "none";
  r->signal = "ns";
  r->dev = "own";
  r->pid = WPE_CONTAIN_PID_UNSUPERVISED;      /* no helper: bubblewrap's own first process */
@@ -12361,7 +12370,7 @@ int wpe_contain_hosted_note_once(const WpeContainProfile *p, char *buf, size_t n
      contain_mode_of(p) == WPE_CONTAIN_MODE_OFF)
   return 0;
  contain_system_for(p, &sys);
- if (p->net == WPE_CONTAIN_NET_USER && contain_in_namespaces(p, &sys))
+ if (contain_net_in_force(p, &sys) == WPE_CONTAIN_NET_USER && contain_in_namespaces(p, &sys))
   return 0;                             /* it needs no passt: bubblewrap alone holds its files */
  if (uname(&un) != 0)
   un.sysname[0] = '\0';

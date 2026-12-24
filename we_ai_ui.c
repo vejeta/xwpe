@@ -18580,7 +18580,7 @@ static void ai_adv_add_limit(W_OPTSTR *o)
 {
  char secs[AI_ADV_LIMIT_DIGITS + 8];
 
- snprintf(secs, sizeof secs, "%d", e_ai_tool_timeout);
+ (void)WPE_FMT_SHOWN(secs, "%d", e_ai_tool_timeout);
  e_add_wrstr(3, AI_ADV_LIMIT_Y, 27, AI_ADV_LIMIT_Y, AI_ADV_LIMIT_DIGITS, AI_ADV_LIMIT_DIGITS, -1, AltS,
              "Command limit (Alt-S):", secs, NULL, o);
  e_add_txtstr(35, AI_ADV_LIMIT_Y, "seconds; Esc ends one sooner", o);
@@ -18599,7 +18599,7 @@ static void ai_adv_apply_limit(FENSTER *f, const W_OPTSTR *o)
  int secs = wpe_ai_tool_timeout_from_text(v);
  char back[AI_ADV_LIMIT_DIGITS + 8];
 
- snprintf(back, sizeof back, "%d", secs);
+ (void)WPE_FMT_SHOWN(back, "%d", secs);
  if (strcmp(back, v) != 0) {
   e_error("The command limit is whole seconds, 1 to 86400; it stays as it was", 0, f->fb);
   return;

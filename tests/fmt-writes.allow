@@ -107,7 +107,6 @@ FMT|we_ai_ui.c|ai_review_hint|1|move
 FMT|we_ai_ui.c|ai_review_title|2|move
 FMT|we_ai_ui.c|ai_say_file_cut|2|move
 FMT|we_ai_ui.c|ai_say_history_cut|1|move
-FMT|we_ai_ui.c|ai_scope_note_allowed|2|move
 FMT|we_ai_ui.c|ai_scope_refuse|1|move
 FMT|we_ai_ui.c|ai_scope_skipped_note|1|move
 FMT|we_ai_ui.c|ai_set_endpoint|1|move
