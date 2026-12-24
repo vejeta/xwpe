@@ -462,8 +462,9 @@ starts when the running turn ends.
 `web_search` and `web_fetch`, behind one saved switch, `AIWeb`, off until you
 say yes. The first turn that wants the web while the switch was never answered
 shows a notice in the pane -- your query goes to the engine set by
-`AISearchURL` (named there), the pages it picks are fetched, nothing else
-leaves the machine, the model stays where it is -- and the line
+`AISearchURL` (named there), the pages it picks are fetched, the model stays
+where it is, and the commands the assistant runs can then reach the internet
+too -- and the line
 `Enter / y = enable web access      n / Esc = not now`. A query or a page
 address is sent whole; one that makes an address longer than 4096 bytes is not
 sent, and the pane and the model read how long it is and how long the editor

@@ -600,8 +600,9 @@ the agent's @code{web_search} and @code{web_fetch} tools, but only behind one
 saved switch, @code{AIWeb}, which is off until you say yes.  The first turn
 that wants the web while the switch has never been answered shows a notice in
 the pane: your query is sent to the search engine set by @code{AISearchURL}
-(named in the notice), the pages it picks are fetched from there, nothing else
-leaves the machine and the model stays where it is; the attention line reads
+(named in the notice), the pages it picks are fetched, the model stays where it
+is, and the commands the assistant runs can then reach the internet too; the
+attention line reads
 @samp{Enter / y = enable web access      n / Esc = not now}.  A query or a
 page address is sent whole; one that makes an address longer than 4096 bytes
 is not sent, and the pane and the model read how long it is and how long the

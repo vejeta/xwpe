@@ -24256,12 +24256,11 @@ static int ai_web_notice(FENSTER *f)
  snprintf(line, sizeof line,
           "web.  Your query is sent to the search engine set in Options > AI (now %s)", host);
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
- ai_pane(f, "and the pages it picks are fetched from there; nothing else leaves this",
+ ai_pane(f, "and the pages it picks are fetched.  The model stays where it is -- local stays",
          AI_ROLE_MACHINERY, 1);
- ai_pane(f, "machine, and the model stays where it is -- local stays local.  Every search",
+ ai_pane(f, "local.  Every search and every page is shown here, and Options > AI turns this",
          AI_ROLE_MACHINERY, 1);
- ai_pane(f, "and every page is shown here, and Options > AI turns this off again.",
-         AI_ROLE_MACHINERY, 1);
+ ai_pane(f, "off again.", AI_ROLE_MACHINERY, 1);
  ai_web_notice_commands(f);
  ai_pane_attn(f, AI_WEB_NOTICE_KEYS);
  wpe_ai_question_opens(f);
