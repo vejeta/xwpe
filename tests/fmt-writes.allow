@@ -240,7 +240,6 @@ FMT|we_debug.c|e_d_dap_close_begin|1|move
 FMT|we_debug.c|e_d_dap_close_say_late|1|move
 FMT|we_debug.c|e_d_dap_compile_first|1|move
 FMT|we_debug.c|e_d_dap_died_line|2|move
-FMT|we_debug.c|e_d_dap_keep_start_error|1|move
 FMT|we_debug.c|e_d_dap_on_stopped|1|move
 FMT|we_debug.c|e_d_dap_pause_pick|1|move
 FMT|we_debug.c|e_d_dap_plan|1|move

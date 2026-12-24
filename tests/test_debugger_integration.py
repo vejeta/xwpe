@@ -35,7 +35,7 @@ from wpe_driver import (WpeSession, ALT, WAIT_SCALE, wait_until, wait_trace,
                         CURRENT_LINE_BG, BREAKPOINT_BG,
                         UNCONFIRMED_BREAKPOINT_FG, incoherence,
                         late_reader_c_program, paste_text, end_paste_until,
-                        PASTE_LINES,
+                        PASTE_LINES, window_buttons_on,
                         PASTE_BYTES_PER_LINE)
 
 CTRL_G = "\x07"         # debugger command prefix
@@ -695,7 +695,6 @@ LOOP_C = (
     "}\n"
 )
 LOOP_C_LINE = 11
-WINDOW_BUTTONS_DRAWN = "\u25a1 \u2715"      # the zoom and close buttons only the active window draws
 
 
 # @scenario SC-debug-02
@@ -716,7 +715,7 @@ def test_one_window_is_drawn_active_when_a_letter_is_typed_for_the_running_progr
         w.key("K", delay=0.6)
         assert _wait_for(w, lambda: "K" in "\n".join(w.display()[-9:]), STEP_TIMEOUT_S), \
             _screen(w)
-        drawn = sum(row.count(WINDOW_BUTTONS_DRAWN) for row in w.display())
+        drawn = sum(1 for row in w.display() if window_buttons_on(row))
         assert drawn == 1, "%d windows drawn as active:\n%s" % (drawn, _screen(w))
 
 

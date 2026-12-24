@@ -10242,7 +10242,6 @@ static char           g_dap_adapter_name[64] = "";/* "dlv", "gdb", ...: what
  "Not enough memory: some breakpoints were not given to the debug adapter."
 #define E_D_DAP_ERROR_MAX 9216    /* the adapter's words (8 KB), its reason and the marks */
 #define E_D_DAP_REASON_MAX 512
-#define E_D_DAP_CUT_MARK  "\n(... cut)"
 static char g_dap_start_error[E_D_DAP_ERROR_MAX] = ""; /* why the adapter
                                                     refused the start      */
 static char g_dap_start_reason[E_D_DAP_REASON_MAX] = ""; /* its own reason, alone */
@@ -12843,6 +12842,8 @@ static void e_d_dap_say_run_failed(void *data)
 
  (void)data;
  e_error(g_dap_launch_reason[0] ? g_dap_launch_reason : E_D_DAP_RUN_FAILED_LINE, 0, f->fb);
+ e_pick_editor_bars(WpeEditor);          /* the box may close after the run ended: draw the bar it left */
+ e_refresh_editor_bars(WpeEditor);
 }
 
 /**
@@ -12857,7 +12858,7 @@ static int e_d_dap_keep_launch_reason(void)
  g_dap_launch_reason[0] = '\0';
  if (!why)
   return(0);
- snprintf(g_dap_launch_reason, sizeof g_dap_launch_reason, "%s", why);
+ (void)WPE_FMT_SHOWN(g_dap_launch_reason, "%s", why);
  return(1);
 }
 
@@ -13961,21 +13962,14 @@ static void e_d_dap_keep_start_error(void)
 {
  const char *why = e_dap_start_error(g_dap);
  const char *reason = e_dap_start_refusal(g_dap);
- size_t at;
 
  g_dap_start_error[0] = '\0';
  g_dap_start_reason[0] = '\0';
  g_dap_start_build = e_dap_start_was_build(g_dap);
  if (reason)
-  snprintf(g_dap_start_reason, sizeof g_dap_start_reason, "%s", reason);
- if (!why)
-  return;
- if (snprintf(g_dap_start_error, sizeof g_dap_start_error, "%s", why) >=
-     (int)sizeof g_dap_start_error)
- {
-  at = sizeof g_dap_start_error - sizeof E_D_DAP_CUT_MARK;
-  snprintf(g_dap_start_error + at, sizeof g_dap_start_error - at, "%s", E_D_DAP_CUT_MARK);
- }
+  (void)WPE_FMT_SHOWN(g_dap_start_reason, "%s", reason);
+ if (why)
+  (void)WPE_FMT_SHOWN(g_dap_start_error, "%s", why);
 }
 
 /**

@@ -2949,20 +2949,14 @@ static int dap_start_is_awaited(e_dap_session *s, struct json_object *m)
  */
 static char *dap_start_text(const e_dap_session *s)
 {
- char mark[64] = "";
  const char *reason = s->start_refusal ? s->start_refusal : "";
- size_t words = s->start_words_n, need;
- char *out;
+ const char *words = s->start_words_n ? s->start_words : "";
+ const char *join = (s->start_words_n && s->start_words[s->start_words_n - 1] != '\n' && *reason)
+                    ? "\n" : "";
 
  if (s->start_words_left_out)
-  snprintf(mark, sizeof mark, DAP_LEFT_OUT_FMT, s->start_words_left_out);
- need = strlen(mark) + words + strlen(reason) + 2;
- out = malloc(need);
- if (!out)
-  return NULL;
- snprintf(out, need, "%s%s%s%s", mark, words ? s->start_words : "",
-          (words && s->start_words[words - 1] != '\n' && *reason) ? "\n" : "", reason);
- return out;
+  return wpe_fmt_dup(DAP_LEFT_OUT_FMT "%s%s%s", s->start_words_left_out, words, join, reason);
+ return wpe_fmt_dup("%s%s%s", words, join, reason);
 }
 
 /**
