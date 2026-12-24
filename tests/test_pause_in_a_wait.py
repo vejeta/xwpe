@@ -467,6 +467,9 @@ C_PLAIN = "int f(int x)\n{\n  return x + 1;\n}\n\nint main(void)\n{\n  return f(
 RUST_PLAIN = "fn f(x: i32) -> i32 {\n    x + 1\n}\n\nfn main() {\n    std::process::exit(f(1));\n}\n"
 GO_PLAIN = ("package main\n\nimport \"time\"\n\nfunc f(x int) int {\n\treturn x + 1\n}\n\n"
             "func main() {\n\t_ = f(1)\n\ttime.Sleep(time.Hour)\n}\n")
+JAVA_PLAIN = ("public class T {\n  static int f(int x) {\n    return x + 1;\n  }\n\n"
+              "  public static void main(String[] a) {\n    int r = f(1);\n"
+              "    System.out.println(r);\n  }\n}\n")
 PY_PLAIN = "def f(x):\n    return x + 1\n\n\nr = f(1)\nprint(r)\n"
 # (id, file, text, start key, tools, env)
 STACK_BACKENDS = [
@@ -475,6 +478,7 @@ STACK_BACKENDS = [
      {"XWPE_DAP_ADAPTER": "lldb"}),
     ("dlv-go", "main.go", GO_PLAIN, (CTRL_G, "r"), ("dlv", "go"), {}),
     ("pdb-python", "p.py", PY_PLAIN, (F8,), ("python3",), {}),
+    ("jdb-java", "T.java", JAVA_PLAIN, (F8,), ("javac", "jdb"), {}),
 ]
 STACK_ENDED_WORDS = ("Program exited", "terminated with", "End of Debugging")
 
@@ -661,6 +665,37 @@ def test_f8_off_the_end_of_his_comparator_under_gdb_stands_in_his_code(tmp_path,
         w.key(F8, delay=1.0)                       # and on: never one line of libc a press
         assert wait_until(w, lambda: w.mark_line() in (12, 13) and w.mark_line() != was,
                           PAUSE_STOP_S, what="his next line"), _text(w)
+
+
+# Esc while a watch is asked: the wait is given up with a line that names the expression, and the
+# session goes on once gdb has answered.
+SLOW_WATCH_S = 6.0       # the sleep of slow() in C_SLOW_WATCH
+C_SLOW_WATCH = ("#include <unistd.h>\n\nint slow(void)\n{\n  sleep(6);\n  return 1;\n}\n\n"
+                "int main(void)\n{\n  int x = 1;\n  x++;\n  return x;\n}\n")
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_esc_while_a_watch_is_asked_gives_up_the_wait_and_the_session_goes_on(tmp_path, interface):
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_SLOW_WATCH, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        w.key(CTRL_G, "w", delay=1.0)
+        w.key("slow()", delay=0.3)
+        w.key("\r", delay=0.5)
+        assert wait_until(w, lambda: "Esc cancels" in w.display()[-1], PAUSE_STOP_S,
+                          what="the wait for gdb's answer"), _text(w)
+        w.key("\033", delay=0.5)
+        assert wait_until(w, lambda: "slow()" in w.display()[-1] and "Esc cancels" not in
+                          w.display()[-1], PAUSE_STOP_S, what="the line that names the watch"), \
+            _text(w)
+        w._drain(SLOW_WATCH_S + 1.0)                 # gdb still answers what was given up on
+        w.key(F8, delay=0.5)                         # asks the watch again: six seconds
+        assert wait_until(w, lambda: w.mark_line() == 12 and "Esc cancels" not in w.display()[-1],
+                          PAUSE_START_S, what="the step after the wait"), _text(w)
 
 
 # What a stop after F8 means (see the table in we_debug.c): a panic is shown whatever command ran
