@@ -3165,6 +3165,30 @@ static void buffer_markers_hold_at(BUFFER *b, int y, BufferMarkerMap *map)
   }
 }
 
+/* Where each marker stands once the splice of @n_ins @lines for @n_del rows
+   at @y is made, for the markers the row arithmetic does not carry.
+   A marker goes with the text of the rows replaced, also when the splice
+   says the rows are not changed in place (@no_changed: a line moved) and when
+   fewer rows come back than went (a block over many rows deleted).  At a
+   replay, text that comes back at a marker stands behind it. */
+static void buffer_splice_markers(BUFFER *b, int y, int n_del, const STRING *lines, int n_ins,
+                                  WpeBufferStep step, int no_changed, int in_place,
+                                  BufferMarkerMap *map)
+{
+ int i, kept = n_del < n_ins ? n_del : n_ins;
+
+ buffer_markers_map(b, y, n_del, lines, n_ins, kept, in_place, map);
+ if (step != E_BUFFER_STEP_REPLAY)
+  return;
+ if (n_del == 0 && b->replaying == E_BUFFER_REPLAY_UNDO)
+  buffer_markers_hold_at(b, y, map);
+ if (!no_changed || n_del != b->mxlines || n_del != 1 || b->bf[0].len != 0)
+  return;
+ for (i = 0; i < E_MARKERS; i++)     /* over the owner's empty line */
+  if (map->set[i])
+   map->to[i].y = map->to[i].x = 0;
+}
+
 /* The second half of a splice, with its memory taken: it cannot fail, so a
    change made of several splices whose memory was all taken first is made
    whole or not at all.  Arguments as buffer_splice; rows: BUFFER_ROWS_*;
@@ -3176,7 +3200,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
                                  int no_changed, STRING *out, int *brk_out, int *nbrk_out,
                                  Undo *pocket, int rows, BufferSpliceMem *m)
 {
- int changed, brp_changed, old_mxlines, i, delta, ends_taken_out, kept;
+ int changed, brp_changed, old_mxlines, i, delta, ends_taken_out;
  int emptied = m->need_canon;       /* every row goes and the owner adds its empty one */
  BufferMarkerMap marker_map;
 
@@ -3210,18 +3234,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
   buffer_brp_move(b, y, n_del, n_ins, brp_changed, lines, brk, nbrk, m, pocket, brk_out,
                   nbrk_out, step == E_BUFFER_STEP_REPLAY);
  ends_taken_out = buffer_line_ends_in(b, y, n_del);
- /* A marker goes with the text of the rows replaced, also when the splice
-    says the rows are not changed in place (a line moved) and when fewer rows
-    come back than went (a block over many rows deleted). */
- kept = n_del < n_ins ? n_del : n_ins;
- buffer_markers_map(b, y, n_del, lines, n_ins, kept, m->in_place, &marker_map);
- if (no_changed && step == E_BUFFER_STEP_REPLAY && n_del == b->mxlines && n_del == 1 && b->bf[0].len == 0)
-  /* the text comes back over the owner's empty line: a marker set there since stays at the place */
-  for (i = 0; i < E_MARKERS; i++)
-   if (marker_map.set[i])
-    marker_map.to[i].y = marker_map.to[i].x = 0;
- if (step == E_BUFFER_STEP_REPLAY && b->replaying == E_BUFFER_REPLAY_UNDO && n_del == 0)
-  buffer_markers_hold_at(b, y, &marker_map);
+ buffer_splice_markers(b, y, n_del, lines, n_ins, step, no_changed, m->in_place, &marker_map);
  if (m->rec != NULL && m->rec->change == 0)    /* a change record's replay notes its own */
   buffer_rec_markers_snapshot(b, m->rec, y, n_del);
  for (i = 0; i < n_del; i++)
