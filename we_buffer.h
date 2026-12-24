@@ -80,6 +80,8 @@
                                         Undo: a replay that gives it back gives such a mark */
 #define E_UNDO_BLOCK_LAST_LINE 4096  /* the block the step began with was the last line marked as
                                         a line: an Undo that gives it back gives the line */
+#define E_UNDO_KEY_AT         8192   /* key_at holds the cursor as the key that made the step was
+                                        pressed: an Undo puts it back there */
 #define E_UNDO_BLOCK_KINDS (E_UNDO_BLOCK_SIGN | E_UNDO_BLOCK_LAST_LINE)
 
 /* No two flags of a record share a bit: a flag added on another branch with the same
@@ -87,11 +89,11 @@
 #define E_UNDO_FLAGS_ALL (E_UNDO_MORE | E_UNDO_EMPTIED | E_UNDO_STEP_BLOCK | E_UNDO_REDO_VIEW | \
                           E_UNDO_CURSOR_VIEW | E_UNDO_SUMMED | E_UNDO_BLOCK_KEPT | \
                           E_UNDO_JOINED | E_UNDO_BLOCK_AS_STEP | E_UNDO_EOL | E_UNDO_CARET_LEFT | \
-                          E_UNDO_BLOCK_SIGN | E_UNDO_BLOCK_LAST_LINE)
+                          E_UNDO_BLOCK_SIGN | E_UNDO_BLOCK_LAST_LINE | E_UNDO_KEY_AT)
 #define E_UNDO_FLAGS_SUM (E_UNDO_MORE + E_UNDO_EMPTIED + E_UNDO_STEP_BLOCK + E_UNDO_REDO_VIEW + \
                           E_UNDO_CURSOR_VIEW + E_UNDO_SUMMED + E_UNDO_BLOCK_KEPT + \
                           E_UNDO_JOINED + E_UNDO_BLOCK_AS_STEP + E_UNDO_EOL + E_UNDO_CARET_LEFT + \
-                          E_UNDO_BLOCK_SIGN + E_UNDO_BLOCK_LAST_LINE)
+                          E_UNDO_BLOCK_SIGN + E_UNDO_BLOCK_LAST_LINE + E_UNDO_KEY_AT)
 _Static_assert(E_UNDO_FLAGS_ALL == E_UNDO_FLAGS_SUM, "two Undo flags share a bit");
 
 /* What e_buffer_change_end tells its caller. */
@@ -483,6 +485,8 @@ int    e_buffer_change_end(BUFFER *b);
 void   e_buffer_change_cursor_after(BUFFER *b);
 int    e_buffer_covered(BUFFER *b);
 int    e_buffer_covered_by_change_only(BUFFER *b);
+void   e_buffer_key_begin(BUFFER *b);
+void   e_buffer_key_end(BUFFER *b);
 void   e_buffer_step_begin(BUFFER *b);
 void   e_buffer_step_end(BUFFER *b);
 void   e_buffer_step_keeps_same_text(BUFFER *b);

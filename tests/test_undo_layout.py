@@ -397,11 +397,11 @@ def test_enter_at_a_line_end_leaves_the_cursor_where_the_key_left_it(tmp_path):
 # @scenario SC-edit-model-17
 def test_delete_of_a_break_before_an_empty_line_gives_the_break_back_marked(tmp_path):
     """Delete at the end of a line that an empty line follows: the head row is
-    the same before and after, yet Ctrl-U still puts the cursor behind the
-    break it brought back and marks it, and Ctrl-R puts the cursor where the
-    key left it."""
+    the same before and after, yet Ctrl-U still marks the break it brought
+    back, with the cursor in front of it where it was, and Ctrl-R puts the
+    cursor where the key left it."""
     undone, redone = undo_redo_views(str(tmp_path), b"abc\n\ndef\n", [CTRL_HOME, END, DELETE])
-    assert undone == ((1, 0), ((0, 3), (1, 0))), undone
+    assert undone == ((0, 3), ((0, 3), (1, 0))), undone
     assert redone[0] == (0, 3), redone
 
 
@@ -422,12 +422,12 @@ def test_a_key_that_fills_a_soft_row_leaves_the_cursor_at_its_end_after_ctrl_r(t
 # @scenario SC-edit-model-17
 def test_backspace_in_a_soft_row_gives_the_byte_back_marked_where_it_stood(tmp_path):
     """Backspace at the start of the row below a soft row takes the last byte
-    of that row: Ctrl-U brings it back marked with the cursor behind it,
-    Ctrl-R puts the cursor on the place it left."""
+    of that row: Ctrl-U brings it back marked with the cursor where it was, at
+    the start of the row below, which is the place behind the byte; Ctrl-R puts the cursor on the place it left."""
     seed = (SOFT_ROW + "\nz\n").encode()
     keys = [CTRL_HOME, DOWN, HOME, BACKSPACE]
     undone, redone = undo_redo_views(str(tmp_path), seed, keys, RC_FORMAT % 40)
-    assert undone == ((0, 39), ((0, 38), (0, 39))), undone
+    assert undone == ((1, 0), ((0, 38), (0, 39))), undone
     assert redone == ((0, 38), None), redone
 
 

@@ -305,10 +305,12 @@ static int e_auto_indent_pending_row(BUFFER *b);
 static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s);
 static int e_car_ret_split_open(BUFFER *b, SCHIRM *s, int opens);
 
-/* The buffer whose Undo step a key opened because an auto-indent is
-   pending in it: the key and the taking off of the indent are that step. */
+/* The key being handled: the buffer whose Undo step it opened because an
+   auto-indent is pending in it (the key and the taking off of the indent are
+   that step), and the text it was pressed in, which holds the cursor as it was. */
 typedef struct {
  BUFFER *b;
+ BUFFER *keyed;
 } EAutoIndentStep;
 static void e_auto_indent_key_begin(FENSTER *f, EAutoIndentStep *step);
 static int e_auto_indent_key_done(ECNT *e, EAutoIndentStep *step);
@@ -3233,7 +3235,7 @@ int e_eingabe(ECNT *e)
  EAutoIndentStep indent_step;
  int redraw;
 
- indent_step.b = NULL;
+ indent_step.b = indent_step.keyed = NULL;
  fk_cursor(1);
  while (c != WPE_ESC)
  {
@@ -5569,14 +5571,17 @@ static void e_auto_indent_mark_new_line(BUFFER *b, int indent)
 }
 
 /**
- * e_auto_indent_key_begin - A key is about to be handled in window @f: open
- * the Undo step the key and the taking off of a pending indent share.
+ * e_auto_indent_key_begin - A key is about to be handled in window @f: note
+ * where the cursor is, for an Undo of what the key does, and open the Undo step
+ * the key and the taking off of a pending indent share.
  *
  * Nothing is opened when no auto-indent is pending, which is almost always.
  */
 static void e_auto_indent_key_begin(FENSTER *f, EAutoIndentStep *step)
 {
  step->b = NULL;
+ step->keyed = e_window_text(f);
+ e_buffer_key_begin(step->keyed);
  if (e_auto_indent_pending_row(e_window_text(f)) < 0)
   return;
  e_buffer_step_begin(e_window_text(f));
@@ -5607,6 +5612,9 @@ static void e_auto_indent_key_close(ECNT *e, EAutoIndentStep *step)
  if (step->b != NULL && e_auto_indent_window_has(e, step->b))
   e_buffer_step_end(step->b);
  step->b = NULL;
+ if (step->keyed != NULL && e_auto_indent_window_has(e, step->keyed))
+  e_buffer_key_end(step->keyed);
+ step->keyed = NULL;
 }
 
 /**

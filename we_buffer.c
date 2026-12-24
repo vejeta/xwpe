@@ -2500,9 +2500,22 @@ static void buffer_undo_bound_keep(BUFFER *b, const Undo *rec)
   buffer_list_trim(b, kept);
 }
 
+/* The record @rec knows where the cursor was as its key was pressed, @at; or, with
+   @known 0, no key of the user made it. */
+static void buffer_record_key_note(Undo *rec, int known, const POINT *at)
+{
+ rec->flags &= ~E_UNDO_KEY_AT;
+ if (!known)
+  return;
+ rec->flags |= E_UNDO_KEY_AT;
+ rec->key_at = *at;
+}
+
 /* Link a record that must be kept: on the list the replay names, MORE
    inside an open step, the redo list cleared by a fresh record, the undo
-   list bounded by the user's number of undo steps. */
+   list bounded by the user's number of undo steps.  A record the user's key
+   made says where the cursor was as the key was pressed; one of a step that has
+   begun already says what the step's first says. */
 static int buffer_paste_joins(const BUFFER *b, const Undo *rec);
 static int buffer_paste_join_rec(BUFFER *b, Undo *p, Undo *r);
 
@@ -2511,6 +2524,8 @@ static void buffer_paste_seal_before(BUFFER *b, const Undo *r);
 
 static void buffer_record_link(BUFFER *b, Undo *rec)
 {
+ const Undo *below = (b->step_depth > 0 && b->step_pushed > 0) ? b->ud : NULL;    /* of the same step */
+
  buffer_paste_seal_before(b, rec);   /* a paste's record that stops growing is summed before the next stands on it */
  b->text_serial++;          /* a token handed out before is stale */
  if (b->step_depth > 0)
@@ -2519,6 +2534,10 @@ static void buffer_record_link(BUFFER *b, Undo *rec)
    rec->flags |= E_UNDO_MORE;
   b->step_pushed++;
  }
+ if (b->replaying == E_BUFFER_REPLAY_NONE && below != NULL)
+  buffer_record_key_note(rec, (below->flags & E_UNDO_KEY_AT) != 0, &below->key_at);    /* its first key counts */
+ else if (b->replaying == E_BUFFER_REPLAY_NONE)
+  buffer_record_key_note(rec, b->key_held, &b->key_at);
  if (b->replaying == E_BUFFER_REPLAY_UNDO)
  {
   rec->next = b->rd;
@@ -6013,6 +6032,7 @@ static void buffer_replay_marks(BUFFER *b, const POINT *begin, const POINT *end)
 int e_buffer_block_sign_end(BUFFER *b)
 {
  SCHIRM *s = b->f != NULL ? e_window_screen(b->f) : NULL;
+ POINT begin, end;
 
  if (s == NULL || !s->block_sign)
   return(0);
@@ -6021,7 +6041,19 @@ int e_buffer_block_sign_end(BUFFER *b)
   s->block_sign = 0;                  /* its text is gone: nothing is marked */
   return(0);
  }
- if (!buffer_point_before(&b->b, &s->mark_begin) && !buffer_point_before(&s->mark_end, &b->b))
+ begin = s->mark_begin;
+ end = s->mark_end;
+ if (begin.x == 0 && begin.y > 0 && !buffer_row_ends_line(&b->bf[begin.y - 1]))
+ {
+  begin.y--;                          /* the end of a wrapped row and the start of the next */
+  begin.x = b->bf[begin.y].len;
+ }
+ if (end.y < b->mxlines - 1 && end.x >= b->bf[end.y].len && !buffer_row_ends_line(&b->bf[end.y]))
+ {
+  end.y++;                            /* are one place */
+  end.x = 0;
+ }
+ if (!buffer_point_before(&b->b, &begin) && !buffer_point_before(&end, &b->b))
   return(0);
  e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
  return(1);
@@ -8858,6 +8890,26 @@ int e_buffer_change_end(BUFFER *b)
 }
 
 /**
+ * e_buffer_key_begin - A key of the user is about to be handled in text @b.
+ *
+ * What the user gets: one Ctrl-U puts the cursor back where it was before the
+ * key, whatever the key did and however its command makes its change (a letter,
+ * a deletion to either side, a block, a line, Change All).  A change no key made,
+ * one a server's or the assistant's answer brings, has no such place.
+ */
+void e_buffer_key_begin(BUFFER *b)
+{
+ b->key_held = 1;
+ b->key_at = b->b;
+}
+
+/** e_buffer_key_end - The key has been handled: see e_buffer_key_begin. */
+void e_buffer_key_end(BUFFER *b)
+{
+ b->key_held = 0;
+}
+
+/**
  * e_buffer_step_begin - Every record pushed until step_end is one Ctrl-U.
  *
  * The bracket of one user action that changes the text in several pieces:
@@ -10781,8 +10833,22 @@ static void buffer_replay_cut(BUFFER *b, Undo **list, int replaying)
  wpe_buffer_say_undo(b, E_BUFFER_SAY_UNDO_MOVED);
 }
 
+/* The step a replay took back or made again was made by a key (@keyed) pressed
+   with the cursor at @key_at: an Undo puts the cursor there, and the records
+   made for the other way keep the place. */
+static void buffer_replay_key_pass(BUFFER *b, int replaying, int keyed, const POINT *key_at)
+{
+ Undo *rec = (replaying == E_BUFFER_REPLAY_UNDO) ? b->rd : b->ud;
+ int n = b->step_pushed;
+
+ for (; rec != NULL && n > 0; rec = rec->next, n--)
+  buffer_record_key_note(rec, keyed, key_at);
+ if (keyed && replaying == E_BUFFER_REPLAY_UNDO)
+  e_buffer_cursor_set(b, key_at->y, key_at->x);
+}
+
 /* A replay is done: is the block, when there is one, only a mark, not one of the
-   user's?  It is when the replay put it on the text it brought back (@marked),
+   user's? It is when the replay put it on the text it brought back (@marked),
    and when the step began with such a mark (@was, E_UNDO_BLOCK_KINDS).  The last
    line the user marked as a line is one again when an Undo gives it back.  The
    records the replay made for the other way are told what the block was. */
@@ -10809,8 +10875,8 @@ static void buffer_replay_block_kind(BUFFER *b, int replaying, int marked, int w
 static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
 {
  int r, fault, taken;
- int view, cursor_view, kind;
- POINT view_at, cursor_before, cursor_after;
+ int view, cursor_view, kind, keyed;
+ POINT view_at, cursor_before, cursor_after, key_at;
  WpeMarkerView *markers, *made = NULL;
  POINT now[E_MARKERS];
  int since[E_MARKERS];
@@ -10827,7 +10893,9 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  kind = (*list)->flags & E_UNDO_BLOCK_KINDS;
  cursor_before = (*list)->undo_at;
  cursor_after = (*list)->redo_at;
- markers = (*list)->mk_view;
+ keyed = ((*list)->flags & E_UNDO_KEY_AT) != 0;
+ key_at = (*list)->key_at;
+ markers =(*list)->mk_view;
  if (markers == NULL && buffer_markers_get(b, now) && buffer_markers_any(now))
   markers = made = buffer_marker_view_new();     /* no marker stood when the step was made */
  standing = buffer_markers_standing(b, markers, replaying);
@@ -10849,6 +10917,7 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
    buffer_replay_view_pass(b, replaying, &view_at);
   if (cursor_view)
    buffer_replay_cursor_pass(b, replaying, &cursor_before, &cursor_after);
+  buffer_replay_key_pass(b, replaying, keyed, &key_at);
   buffer_replay_markers_pass(b, replaying, markers, standing, now, since);
   buffer_replay_block_kind(b, replaying, b->replay_marked && !cursor_view,    /* such a step gave the block it saw */
                            kind);
