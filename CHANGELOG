@@ -2931,9 +2931,9 @@ Changes
   a refusal no longer hide it, and a build failure that said more than 8 KB is
   kept from its end with a line that says how much was left out.
 
-* When the program ends while the Watches window covers Messages, the status
-  row says "Program exited with code N" until the next key, so the end of the
-  session is seen whatever windows are open.
+* When the program ends while the Watches or another window covers Messages, the
+  status row says "Program exited with code N" until the next key, so the end of
+  the session is seen.  A line that waits there for you to read it stays.
 
 * A breakpoint set while a program is stopped under gdb, on a line with no
   code, no longer puts gdb's words ("No compiled code for line N",

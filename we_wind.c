@@ -4920,18 +4920,19 @@ static void e_ed_free_stack_views(ECNT *cn);
 /**
  * e_window_overlapped - Does a window nearer the front cover part of the
  * window in slot @at?
- * @cn: the desk; @at: the slot (1 to mxedt).
+ * @cn: the desk; @at: the slot (1 to mxedt); @panes: 1 to count a pane of the
+ * bottom strip over another one too.
  *
  * The panes of the bottom strip (Messages, Watches, the assistant) take
  * turns in it: the one written last is shown, as the strip always did, so
- * one never counts as covering another.  A file window over the strip, a
- * zoomed one, does.
+ * for a writer one never counts as covering another.  A file window over the
+ * strip, a zoomed one, does.
  * Return: 1 when one of the windows above it shares a cell with it.
  */
-static int e_window_overlapped(const ECNT *cn, int at)
+static int e_window_overlapped(const ECNT *cn, int at, int panes)
 {
  const FENSTER *f = cn->f[at];
- int docked = e_win_is_bottom_docked(f);
+ int docked = !panes && e_win_is_bottom_docked(f);
  int i;
 
  for (i = at + 1; i <= cn->mxedt; i++)
@@ -4961,7 +4962,22 @@ int e_window_covered(FENSTER *f)
 
  if (at < 1)
   return(0);
- return(e_window_overlapped(WpeEditor, at));
+ return(e_window_overlapped(WpeEditor, at, 0));
+}
+
+/**
+ * e_window_behind - Is a window behind another one, a pane of its own strip too?
+ * @f: the window; one that is not on the desk is not.
+ *
+ * For a line written in Messages that the user has to know of: with the
+ * Watches or a file over Messages the line is out of sight.
+ * Return: 1 when a window above it shares a cell with it.
+ */
+int e_window_behind(FENSTER *f)
+{
+ int at = e_window_slot(WpeEditor, f);
+
+ return(at >= 1 && e_window_overlapped(WpeEditor, at, 1));
 }
 
 /**
@@ -5019,7 +5035,7 @@ void e_window_show_written(FENSTER *f)
  if (at < 1)
   return;
  pair_moved =e_strip_pair_moved_take();
- if (pair_moved || e_window_overlapped(cn, at))
+ if (pair_moved || e_window_overlapped(cn, at, 0))
  {
   wpe_ui_trace("paint written \"%s\" slot=%d of %d: %s, the desk",
                e_window_title_text(f), at, cn->mxedt,

@@ -1389,6 +1389,7 @@ int e_schr_lst_wsv(char *str, int xa, int ya, int n, int strlen, int ft,
 int e_rep_win_tree(ECNT *cn);
 void e_window_show_written(FENSTER *f);
 int e_window_covered(FENSTER *f);
+int e_window_behind(FENSTER *f);
 int e_window_hidden(FENSTER *f);
 int e_opt_sec_box(int xa, int ya, int num, OPTK *opt, FENSTER *f, int sw);
 int e_close_buffer(BUFFER *b);

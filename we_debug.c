@@ -2031,18 +2031,23 @@ static void e_d_exit_line_add_hint(char *msg, size_t n)
  * What the user sees: the program's last bytes, still in its terminal when
  * the debugger reports the end, come first; the program's unfinished row is
  * an ordinary row from then on, and the line is written below it, never
- * above the last thing the program printed.  The line that says the program
- * ended is on the status row too, until a key: Messages may be behind the
- * Watches or another window, and the user must know the session is over.
+ * above the last thing the program printed.  When Messages is behind the
+ * Watches or another window, the line that says the program ended is on the
+ * status row too, until a key, so the user knows the session is over.  A line
+ * that waits there for a key stays: it is nowhere else, and this one is in
+ * Messages.
  */
 static void e_d_say_after_output(char *line, FENSTER *f, int sw)
 {
+ FENSTER *mf;
+
  e_d_pty_take(E_D_PTY_READS_ALL);
  e_d_output_show(1);          /* the line opens Messages too: the text first */
  wpe_progrow_end();
  e_d_p_message(line, f, sw);
- if (sw == E_D_SAY_AFTER_EXIT)
-  e_status_say_until_key(f, line);     /* Messages may be behind another window */
+ mf = e_d_find_messages_window();
+ if (sw == E_D_SAY_AFTER_EXIT && mf != NULL && e_window_behind(mf) && !e_status_holds())
+  e_status_say_until_key(f, line);
 }
 
 /**

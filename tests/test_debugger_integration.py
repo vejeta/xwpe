@@ -3760,11 +3760,6 @@ def _run_to_the_program_end(w):
         "Messages should say the program exited with code 3:\n%s" % _screen(w)
 
 
-def _end_told_once_in_messages(w):
-    """Is the program's end once in the windows?  The status row says it too, until the next key."""
-    return "\n".join(w.display(drain=0)[:-1]).count("Program exited") == 1
-
-
 # @scenario SC-debug-05
 @pytest.mark.parametrize("mode", ["leave", "stay"])
 def test_a_normal_end_under_a_stdio_adapter_says_nothing_of_disconnect(
@@ -3774,7 +3769,8 @@ def test_a_normal_end_under_a_stdio_adapter_says_nothing_of_disconnect(
     line says the adapter did not answer `disconnect`."""
     with _fake_gdb_session(tmp_path, mode) as w:
         _run_to_the_program_end(w)
-        assert _wait_for(w, lambda: _end_told_once_in_messages(w), STEP_TIMEOUT_S), \
+        assert _wait_for(w, lambda: _screen(w).count("Program exited") == 1,
+                         STEP_TIMEOUT_S), \
             "the end is told once:\n%s" % _screen(w)
         assert not _wait_for(w, lambda: END_NOT_ANSWERED in _screen(w),
                              DAP_QUIET_S + 3), \
@@ -3836,7 +3832,8 @@ def test_an_adapter_that_hangs_after_the_program_end_is_told_within_the_bound(
                          START_TIMEOUT_S), \
             "the end should be told though the adapter never answers:\n%s" \
             % _screen(w)
-        assert _wait_for(w, lambda: _end_told_once_in_messages(w), STEP_TIMEOUT_S), \
+        assert _wait_for(w, lambda: _screen(w).count("Program exited") == 1,
+                         STEP_TIMEOUT_S), \
             "the end is told once:\n%s" % _screen(w)
         w.save()
         assert "Q" in w.text(), "the key typed during the wait was lost"
@@ -16337,9 +16334,10 @@ A68G_EDITING_KEYS = "F4 Search"   # the source's bar once the session ended
 
 
 def _a68g_session_over(w):
-    """The session ended: the source window's bar names the editing keys
-    again (Messages, which says so too, may be under the Watches window)."""
-    return A68G_EDITING_KEYS in _bottom_bar(w)
+    """The session ended with the Watches over Messages: the status row says
+    the program ended, or, after a key, names the editing keys again."""
+    bar = _bottom_bar(w)
+    return "Program exited" in bar or A68G_EDITING_KEYS in bar
 
 
 # @scenario SC-debug-50
@@ -17350,6 +17348,32 @@ def test_a_stop_whose_file_is_not_here_and_frames_past_the_bound_is_said(
                     if "Program exited" in row and "with code" not in row], \
             "frames that were not read are no end of the program:\n%s" \
             % _screen(w)
+
+
+# @scenario SC-debug-68
+@pytest.mark.parametrize("covered", [False, True], ids=["messages-in-sight", "messages-covered"])
+def test_the_end_of_the_program_leaves_a_line_that_waits_on_the_status_row(tmp_path, covered):
+    """The size of an answer gdb gave is said on the status row and nowhere
+    else, and the program ends at once after it: the line stays until a key,
+    also with the zoomed source over Messages, where the end is on that row
+    too when nothing waits there."""
+    _need("gcc", "gdb")
+    env = _long_record_env(LONG_FRAMES_CMD, PAST_BOUND, elsewhere=True)
+    with WpeSession(str(tmp_path), DEEP_STACK_PROG, filename="p.c",
+                    cols=LONG_ROWS_COLS, wait=1.5, env_extra=env) as w:
+        _go_to_line(w, DEEP_STACK_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        if covered:
+            w.key(ZOOM_KEY, delay=0.8)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _status_row_says(w, PAST_BOUND_SAID, START_TIMEOUT_S), _screen(w)
+        assert _wait_for(w, lambda: not _children(w, "gdb"), START_TIMEOUT_S), \
+            "the session should be over:\n%s" % _screen(w)
+        assert (" Messages " not in _screen(w)) == covered, _screen(w)
+        assert PAST_BOUND_SAID in _bottom_bar(w), \
+            "the end took the row from a line nobody had read:\n%s" % _screen(w)
+        assert any("Program exited with code 0" in row for row in _messages_whole(w)), \
+            "the end is in Messages:\n%s" % _screen(w)
 
 
 def _close_messages(w):
