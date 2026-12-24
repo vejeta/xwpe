@@ -73,7 +73,6 @@ we_write.c|r22b:write_mode_open_descriptor|1|keep|the write owner's own judged o
 
 # an identifier called open, not the function (a pair that nests, a record's
 # offset): the scan cannot tell a variable from a function pointer
-we_ai_ui.c|r22z:ai_find_closing_fence|3|keep|a variable called open
 we_ai_ui.c|r22z:ai_reply_split|6|keep|a variable called open
 we_ai_ui.c|r22z:wpe_ai_pane_save|1|keep|a variable called open
 we_debsess.c|r22z:e_ds_jdb_frame_parse|8|keep|a variable called open

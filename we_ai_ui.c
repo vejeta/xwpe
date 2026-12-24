@@ -9288,18 +9288,18 @@ static const char *ai_find_opening_fence(const char *reply)
 }
 
 /**
- * ai_find_closing_fence - The line that closes the fence opened at @open.
- * @open: the opening fence line.
+ * ai_find_closing_fence - The line that closes the fence opened at @first.
+ * @first: the opening fence line.
  *
  * Return: that line's first byte, or NULL when the model never closed the
  * fence (the code then runs to the end of the reply).
  */
-static const char *ai_find_closing_fence(const char *open)
+static const char *ai_find_closing_fence(const char *first)
 {
  char mark = 0;
- int run = ai_fence_run_len(open, &mark);
- int open_indent = ai_fence_indent(open);
- const char *line = ai_next_line(open);
+ int run = ai_fence_run_len(first, &mark);
+ int open_indent = ai_fence_indent(first);
+ const char *line = ai_next_line(first);
  while (*line) {
   if (ai_fence_closes(line, mark, run, open_indent)) return line;
   line = ai_next_line(line);
@@ -9520,25 +9520,25 @@ static int ai_file_has_fence_lines(FENSTER *f)
 }
 
 /**
- * ai_tilde_pair - Does a reply that opens with a run of tildes at @open close that same fence on its last line?
- * @open: the opening line; @run: its run.
+ * ai_tilde_pair - Does a reply that opens with a run of tildes at @first close that same fence on its last line?
+ * @first: the opening line; @run: its run.
  *
  * In a completion a run of tildes is a fence only as a pair, the first and the last line both the fence: a
  * lone run is the underline of a heading and stays in the text, as does a heading with its overline.
  *
  * Return: 1 for a pair.
  */
-static int ai_tilde_pair(const char *open, int run)
+static int ai_tilde_pair(const char *first, int run)
 {
- const char *e = open + strlen(open), *last;
- const char *line_end = ai_next_line(open);
+ const char *e = first + strlen(first), *last;
+ const char *line_end = ai_next_line(first);
 
- if (ai_tilde_overline(open, run))
+ if (ai_tilde_overline(first, run))
   return 0;
- while (e > open && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t'))
+ while (e > first && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t'))
   e--;
  last = e;
- while (last > open && last[-1] != '\n')
+ while (last > first && last[-1] != '\n')
   last--;
  if (last < line_end)
   return 0;                                    /* the opening line is the last: nothing between */
