@@ -2816,6 +2816,7 @@ EXTRA_DIST = \
   tests/test_field_resize.py \
   tests/x11/test_dialog_moved_restores.py \
   tests/x11/test_dialog_move_one_flush.py \
+  tests/x11/test_dialog_prefix_overwrite.py \
   tests/x11/test_field_resize.py \
   tests/test_ai_session.c \
   tests/test_fileop.c \
@@ -3997,6 +3998,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_editor_end.py \
   tests/wayland/test_dialog_moved_restores.py \
   tests/wayland/test_dialog_move_one_flush.py \
+  tests/wayland/test_dialog_prefix_overwrite.py \
   tests/wayland/test_field_resize.py \
   tests/wayland/test_ai_host_ask_write.py \
   tests/wayland/test_ai_approval_in_view.py \
