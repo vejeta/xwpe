@@ -145,6 +145,10 @@ void wpe_endwork_trace_set(WpeEndworkTrace trace);
    kind is incomplete (said on the terminal through the voice). */
 int  wpe_endwork_register(const WpeEndworkKind *kind);
 
+/* One kind's sentence made again, for the screen as it is now (a question that stays open while the terminal
+   changes size).  Return: 0, or -1 when no kind of that name is registered. */
+int  wpe_endwork_say_line(const char *id, char *out, size_t n);
+
 /* How many kinds have work pending: the number of items the question is
    about, 0 when there is nothing to ask. */
 int  wpe_endwork_pending(void);

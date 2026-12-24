@@ -116,6 +116,28 @@ static void endwork_kind_line(const WpeEndworkKind *kind, int count,
 /* ---- the registry ---- */
 
 /**
+ * wpe_endwork_say_line - One kind's sentence again, for the screen as it is now.
+ * @id: the kind's name (as the question holds it); @out/@n: the storage.
+ * Return: 0, or -1 when no kind of that name is registered.
+ *
+ * What the user gets: a question that stays open while the terminal changes size says its lines for
+ * the new width (the names of the unsaved files that now fit), instead of the copy that was cut for
+ * the size it opened at.
+ */
+int wpe_endwork_say_line(const char *id, char *out, size_t n)
+{
+ int i;
+
+ for (i = 0; i < endwork_registered; i++)
+  if (strcmp(endwork_kinds[i].id, id) == 0)
+  {
+   endwork_kind_line(&endwork_kinds[i], endwork_kinds[i].count(), out, n);
+   return(0);
+  }
+ return(-1);
+}
+
+/**
  * endwork_kind_complete - Does this kind hold everything its fate needs?
  * @kind: the kind to register.
  * Return: 1 when it may be registered, else 0.

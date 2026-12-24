@@ -1713,6 +1713,18 @@ static void e_message_add_buttons(W_OPTSTR *o, const E_MsgTable *t)
 
 /* What a message box is built from for as long as it is open: what the caller asked for (kept, so each new
    screen size decides again from it), and the table of the layout the screen has now. */
+/* Words a box makes again for each screen size: its text and the label of its check box are cut for the width
+   the screen has, so they cannot be kept as the copy that was cut at the opening. */
+typedef struct
+{
+ void  (*make)(void *ud, char *text, size_t text_size, char *label, size_t label_size);
+ void   *ud;
+ char   *text;               /* the storage the words are made into */
+ size_t  text_size;
+ char   *label;              /* ... and the check box's label, which the check box points at */
+ size_t  label_size;
+} E_MsgWords;
+
 typedef struct
 {
  const E_MsgTable *given;    /* the caller's table */
@@ -1721,7 +1733,31 @@ typedef struct
  char             *text;
  int               crsw;     /* the caller's key for Enter */
  E_MsgCheck       *check;
+ const E_MsgWords *words;    /* the words made again at each build, or NULL: @text stays as it was given */
 } E_MsgBuild;
+
+/**
+ * e_message_put_check - Put the check box of a message box on its row, made once.
+ * @o: the box; @check: the caller's check box, or NULL; @anz: the rows of words above it.
+ *
+ * The first build makes the check box; a later one keeps the state the user gave it and moves its row and
+ * its words, which follow the width the screen has now.
+ */
+static void e_message_put_check(W_OPTSTR *o, const E_MsgCheck *check, int anz)
+{
+ if (check == NULL)
+  return;
+ if (o->sn == 0)
+ {
+  e_add_sswstr(E_MSG_BUTTONS_LEFT, 2 + anz, 0, check->key, check->on, (char *)check->label, o);
+  return;
+ }
+ o->sstr[0]->y = 2 + anz;
+ FREE(o->sstr[0]->header);
+ o->sstr[0]->header = MALLOC(strlen(check->label) + 1);
+ if (o->sstr[0]->header != NULL)
+  strcpy(o->sstr[0]->header, check->label);
+}
 
 /**
  * e_message_build - Cut the message box's words and put its buttons for the screen as it is.
@@ -1740,6 +1776,11 @@ static int e_message_build(W_OPTSTR *o, void *ud)
  int i, mxlen = 0, anz = 0, rows, below = 0, crsw = b->crsw;
  char **s;
 
+ if (b->words != NULL)               /* cut for the width the screen has now */
+ {
+  b->words->make(b->words->ud, b->words->text, b->words->text_size, b->words->label, b->words->label_size);
+  b->text = b->words->text;
+ }
  if (e_message_stacked(t))
   below = t->count - 1;               /* the buttons stand one under the other */
  if (check != NULL)
@@ -1779,11 +1820,7 @@ static int e_message_build(W_OPTSTR *o, void *ud)
   FREE(s[i]);
  }
  FREE(s);
- if (check != NULL && o->sn == 0)
-  e_add_sswstr(E_MSG_BUTTONS_LEFT, 2 + anz, 0, check->key, check->on,
-               (char *)check->label, o);
- else if (check != NULL)
-  o->sstr[0]->y = 2 + anz;        /* the state he gave it stays; only its row moves */
+ e_message_put_check(o, check, anz);
  o->crsw = crsw;
  if (crsw != t->button[0].key || check != NULL)
   o->bgsw = crsw;         /* the focus starts there: Enter presses the focused button */
@@ -1829,7 +1866,7 @@ static int e_message_run(W_OPTSTR *o, const E_MsgTable *t, const E_MsgCheck *che
  * the text.
  */
 static int e_message_box(const E_MsgTable *t, const char *title, char *str,
-                         FENSTER *f, int crsw, int series, E_MsgCheck *check)
+                         FENSTER *f, int crsw, int series, E_MsgCheck *check, const E_MsgWords *words)
 {
  int ret;
  E_MsgBuild b;
@@ -1843,6 +1880,7 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
  b.text = str;
  b.crsw = crsw;
  b.check = check;
+ b.words = words;
  /* A question that the program may open for the user (the Yes/No/Cancel question, the quit question
     of a close request) waits for a quiet second; the quit question of Alt-X is opened in the user's
     own key turn, and his next press answers it at once. */
@@ -1888,7 +1926,7 @@ static void e_message_notice_work(void *data)
 {
  EMessageSay *say = (EMessageSay *)data;
 
- (void)e_message_box(&e_msg_ok, NULL, say->text, say->f, AltO, E_MESSAGE_ONE_OFF, NULL);
+ (void)e_message_box(&e_msg_ok, NULL, say->text, say->f, AltO, E_MESSAGE_ONE_OFF, NULL, NULL);
 }
 
 /**
@@ -1909,7 +1947,7 @@ int e_message(int sw, char *str, FENSTER *f)
  EMessageSay say;
 
  if (sw)
-  return(e_message_box(&e_msg_ask, NULL, str, f, AltY, E_MESSAGE_ONE_OFF, NULL));
+  return(e_message_box(&e_msg_ask, NULL, str, f, AltY, E_MESSAGE_ONE_OFF, NULL, NULL));
  say.text = str;
  say.f = f;
  if (wpe_paint_key_work(e_message_notice_work, &say, E_MESSAGE_NOTICE_WHAT) ==
@@ -1930,7 +1968,7 @@ int e_message(int sw, char *str, FENSTER *f)
  */
 int e_message_series(char *str, FENSTER *f)
 {
- return(e_message_box(&e_msg_ask, NULL, str, f, AltY, E_MESSAGE_SERIES, NULL));
+ return(e_message_box(&e_msg_ask, NULL, str, f, AltY, E_MESSAGE_SERIES, NULL, NULL));
 }
 
 /**
@@ -1944,7 +1982,7 @@ int e_message_series(char *str, FENSTER *f)
  */
 int e_message_default_no(char *str, FENSTER *f)
 {
- return(e_message_box(&e_msg_ask, NULL, str, f, AltN, E_MESSAGE_ONE_OFF, NULL));
+ return(e_message_box(&e_msg_ask, NULL, str, f, AltN, E_MESSAGE_ONE_OFF, NULL, NULL));
 }
 
 /* The question a folder's command gets: its frame, and the room it takes. */
@@ -5038,6 +5076,39 @@ static int e_endwork_key_of(const WpeEndworkQuestion *q)
 }
 
 /**
+ * e_endwork_make_words - The quit box's lines and its check box's label, cut for the screen as it is.
+ * @ud: the question; @text/@text_size: the lines, one a kind, joined; @label/@label_size: the check box's words.
+ *
+ * Run at the opening and at every new screen size, so the names of the unsaved files and the wastebasket's
+ * words follow the width the box has now.
+ */
+static void e_endwork_make_words(void *ud, char *text, size_t text_size, char *label, size_t label_size)
+{
+ const WpeEndworkQuestion *q = ud;
+ char line[WPE_FIT_SIZE(E_QUIT_LINE_CELLS_MAX)], said[WPE_FIT_SIZE(E_QUIT_LINE_CELLS_MAX)];
+ WpeFmtText joined;
+ int i, lines = 0;
+
+ wpe_fmt_begin_shown(&joined, text, text_size);
+ for (i = 0; i < q->count; i++)
+ {
+  /* The sentence is made again for the screen as it is: the owner's copy was cut for the size it opened at. */
+  if (wpe_endwork_say_line(q->ids[i], said, sizeof said) != 0)
+   WPE_FMT_SHOWN(said, "%s", q->lines[i]);
+  (void)wpe_fit_start(line, sizeof line, said, e_quit_line_cells());
+  if (i == q->choice_at)
+  {
+   (void)wpe_fit_start(label, label_size, line, e_quit_check_cells());
+   continue;
+  }
+  wpe_fmt_add(&joined, "%s%s", lines ? "\n" : "", line);
+  lines++;
+ }
+ if (wpe_fmt_end(&joined, NULL) == WPE_FMT_FAILED)
+  text[0] = '\0';
+}
+
+/**
  * e_endwork_box_list - The box that says what is pending, one line a kind.
  * @q: the question; @over: the window it is shown over.
  * Return: the button pressed: "Save all and quit", "Quit without saving",
@@ -5047,30 +5118,15 @@ static WpeEndworkAnswer e_endwork_box_list(WpeEndworkQuestion *q, FENSTER *over)
 {
  static char text[WPE_ENDWORK_KINDS_MAX * (WPE_FIT_SIZE(E_QUIT_LINE_CELLS_MAX) + 1)];
  static char check_label[WPE_FIT_SIZE(E_QUIT_LINE_CELLS_MAX)];
- char line[WPE_FIT_SIZE(E_QUIT_LINE_CELLS_MAX)];
  const E_MsgTable *table = q->save_shown ? &e_msg_quit : &e_msg_quit_only;
  E_MsgCheck check = { check_label, AltE, q->choice };
- E_MsgCheck *check_arg = NULL;
- WpeFmtText joined;
- int i, answer, lines = 0;
+ E_MsgCheck *check_arg = q->choice_at >= 0 ? &check : NULL;
+ E_MsgWords words = { e_endwork_make_words, q, text, sizeof text, check_label, sizeof check_label };
+ int answer;
 
- wpe_fmt_begin_shown(&joined, text, sizeof text);
- for (i = 0; i < q->count; i++)
- {
-  (void)wpe_fit_start(line, sizeof line, q->lines[i], e_quit_line_cells());
-  if (i == q->choice_at)
-  {
-   (void)wpe_fit_start(check_label, sizeof check_label, line, e_quit_check_cells());
-   check_arg = &check;
-   continue;
-  }
-  wpe_fmt_add(&joined, "%s%s", lines ? "\n" : "", line);
-  lines++;
- }
- if (wpe_fmt_end(&joined, NULL) == WPE_FMT_FAILED)
-  return(WPE_ENDWORK_ANSWER_STAY);
+ e_endwork_make_words(q, text, sizeof text, check_label, sizeof check_label);
  answer = e_message_box(table, q->title, text, over, e_endwork_key_of(q),
-                        E_MESSAGE_ONE_OFF, check_arg);
+                        E_MESSAGE_ONE_OFF, check_arg, &words);
  if (check_arg != NULL)
   q->choice = check.on;
  if (answer == E_MSG_SAVE_ALL)

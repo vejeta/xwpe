@@ -5,6 +5,8 @@ cut for the screen as it is: at a size where the words do not show it takes no a
 never a yes (the quit letters stay, the user asked for them), and when the screen grows the buttons are back.
 The check box he ticked before the resize is still ticked after it.
 """
+import pytest
+
 from test_editor_end import BASKET_LINE, QUIT_NOW, SAVE_ALL, _basket, _entries
 from test_editor_end_evidence import ASK_S, EDITOR_END_S, ENTER, ESC, _blob
 from wpe_driver import ALT, WpeSession, wait_until
@@ -16,6 +18,32 @@ def _open_quit_box(w):
     w.key("X", delay=0.4)                       # a changed file: the one box names it and the wastebasket
     w.menu(ALT.FILE, "q", delay=0.0)
     assert wait_until(w, lambda: BASKET_LINE in _blob(w), ASK_S, what="the quit box"), _blob(w)
+
+
+def _quit_box_screen(tmp_path, cols, rows, then=None):
+    """The screen with the quit box open on a terminal of @cols x @rows, after it was resized to @then."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    _basket(tmp_path)
+    with WpeSession(str(tmp_path), "int a;\n", cols=cols, rows=rows, wait=1.5) as w:
+        w.key("X", delay=0.4)
+        w.menu(ALT.FILE, "q", delay=0.0)
+        assert wait_until(w, lambda: "Empty waste" in _blob(w), ASK_S, what="the quit box"), _blob(w)
+        if then is not None:
+            w.resize(*then)
+            assert wait_until(w, lambda: w.display()[0].strip() != "", ASK_S, what="the screen at the new size")
+        return list(w.display()[1:-1])
+
+
+# @scenario SC-editor-end-121
+@pytest.mark.parametrize("first,then", [((30, 24), (80, 24)), ((80, 24), (30, 24)), ((60, 15), (80, 24))],
+                         ids=["30-to-80", "80-to-30", "60x15-to-80"])
+def test_the_quit_box_after_a_resize_is_the_box_a_screen_of_that_size_opens(tmp_path, first, then):
+    """The names of the unsaved files and the check box's words are made again for the width: the box
+    holds the rows a box opened at the new size holds, not the words that were cut at the old size."""
+    after = _quit_box_screen(tmp_path / "a", *first, then=then)
+    fresh = _quit_box_screen(tmp_path / "b", *then)
+    assert after == fresh, "the resized box is not the box of its size:\n%s\n---\n%s" % ("\n".join(after),
+                                                                                     "\n".join(fresh))
 
 
 # @scenario SC-editor-end-121
