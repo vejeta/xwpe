@@ -35,6 +35,7 @@ KEPT_WATCH_S = 4.0            # longer than the grace and the kill grace togethe
 QUIT_BOUND_S = 8.0            # the editor's bound for the children it ends, and a margin
 COMMAND_TRACE = "agent tool=run_command"
 DONE_TRACE = "agent tool done status=0 timed_out=0"
+QUIT_ASKS_FOR_THE_WORK = "endwork ask kinds=ai-work"
 JOB_PID_FILE = "members.pid"
 RUN_PID_FILE = "job.pid"
 
@@ -134,10 +135,13 @@ def _run_kept_command(xwpe, folder, template, **extra):
 
 
 def _quit(xwpe):
-    """Quit as a user does: Alt-X, and Enter on the question that says the run's review is kept."""
+    """Quit as a user does: Alt-X, and Quit on the question that says the assistant is still at work.  Enter
+    would be Cancel there: the jobs its command left run on."""
     ui = os.path.join(_folder(xwpe), UI_TRACE_NAME)
     xwpe.key("alt+x", delay=0.0)
-    owner_api.leave_with_the_review_kept(xwpe, lambda: _text(ui), STEP_WAIT_S)
+    wait_for(lambda: owner_api.QUESTION_READS_KEYS in _text(ui).partition(QUIT_ASKS_FOR_THE_WORK)[2],
+             "the quit's question about the work to read keys", STEP_WAIT_S)
+    xwpe.key_now("q")
 
 
 def _end_job(pid):
