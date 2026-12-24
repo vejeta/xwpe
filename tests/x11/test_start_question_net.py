@@ -11,9 +11,9 @@ bodies; the terminal rows are in tests/test_start_question_net.py.
 import os
 
 import pytest
+import gui_owner
 from host_tools import needs
 
-from conftest import _sleep
 from test_startplan_debug import (ASK_WAIT_S, RAN_WAIT_S, SESSION, SETTLE_S, _trace, _wait,
                                   folder_arguments)  # noqa: F401
 
@@ -60,7 +60,7 @@ def _answered(folder, what):
                          ids=["letters", "enter", "tab", "arrow", "held_r", "backspace"])
 def test_typing_on_answers_nothing(folder_arguments, xwpe, typing):
     """The user types through the build and two seconds after the box opens."""
-    _sleep(SETTLE_S)
+    gui_owner.hold_for(SETTLE_S, "the editor to settle after its start")
     _command_key(xwpe, _is_modern())
     # Keys are sent with no settle wait between them: a loaded host reads two
     # keys sent "50 ms" apart a second apart, and a second is an answer.  A first
@@ -76,7 +76,7 @@ def test_typing_on_answers_nothing(folder_arguments, xwpe, typing):
     xwpe.key("Escape", delay=0.4)
     assert _wait(lambda: _answered(folder_arguments, "cancel"), ASK_WAIT_S), \
         _trace(folder_arguments)
-    _sleep(RAN_WAIT_S)
+    gui_owner.hold_for(RAN_WAIT_S, "the time a program run by the typed text would take")
     assert not (folder_arguments / "ran").exists(), "the typed text ran the program"
     assert xwpe.proc.poll() is None, "xwpe died answering the question"
 
@@ -97,11 +97,11 @@ BROUGHT = dict(BORLAND, SLOWBUILD_GDBINIT="shell touch ran", XWPE_TEST_ENV_FOR=_
 @pytest.mark.parametrize("xwpe", [BROUGHT], indirect=True, ids=["borland"])
 def test_a_box_that_opened_by_itself_takes_no_plain_letter(tmp_path, xwpe):
     """After a second of silence too, r and Enter answer nothing; Alt-R does."""
-    _sleep(SETTLE_S)
+    gui_owner.hold_for(SETTLE_S, "the editor to settle after its start")
     _command_key(xwpe, False)
     assert _asked(tmp_path), _trace(tmp_path)
     for key in ("r", "Return"):
-        _sleep(SILENCE_S)
+        gui_owner.hold_for(SILENCE_S, "a second in which no key is read")
         xwpe.key(key, delay=0.4)
     assert not any(_answered(tmp_path, w) for w in ("run", "use", "cancel")), _trace(tmp_path)
     assert not (tmp_path / "ran").exists()
@@ -114,7 +114,7 @@ def test_a_box_that_opened_by_itself_takes_no_plain_letter(tmp_path, xwpe):
 @pytest.mark.parametrize("xwpe", [BORLAND], indirect=True, ids=["borland"])
 def test_alt_answers_at_once_while_he_types(folder_arguments, xwpe):
     """Alt-R answers Run it at once, whatever he typed before."""
-    _sleep(SETTLE_S)
+    gui_owner.hold_for(SETTLE_S, "the editor to settle after its start")
     _command_key(xwpe, False)
     for letter in "here":
         xwpe.key_now(letter)
@@ -129,10 +129,10 @@ def test_alt_answers_at_once_while_he_types(folder_arguments, xwpe):
 @pytest.mark.parametrize("xwpe", BOTH, indirect=True, ids=STYLES)
 def test_a_user_who_waits_answers_with_his_first_key(folder_arguments, xwpe):
     """Nothing typed: after a second of silence the plain letter answers."""
-    _sleep(SETTLE_S)
+    gui_owner.hold_for(SETTLE_S, "the editor to settle after its start")
     _command_key(xwpe, _is_modern())
     assert _asked(folder_arguments), _trace(folder_arguments)
-    _sleep(SILENCE_S)
+    gui_owner.hold_for(SILENCE_S, "a second in which no key is read")
     xwpe.key("r", delay=0.4)
     assert _wait(lambda: _answered(folder_arguments, "run"), ASK_WAIT_S), \
         _trace(folder_arguments)

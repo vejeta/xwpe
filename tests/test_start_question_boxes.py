@@ -157,7 +157,6 @@ def test_every_box_has_its_row():
     """The places that ask are counted in the sources: a new one gets its row here."""
     calls = re.compile(rb"\be_start(?:plan_approve|plan_approve_headed|cmd_approve)\([a-zA-Z]")
     sources = [c for c in TOP.glob("we_*.c") if c.name not in ("we_wind.c", "we_edit.c")]   # the owner, the test seam
-    if not sources:
-        pytest.skip("the sources are not beside the tests")
+    assert sources, "the sources are not beside the tests: this row counts the places that ask in them"
     places = sum(len(calls.findall(c.read_bytes())) for c in sources)
     assert places == PLACES == len(BOXES) + 1, places
