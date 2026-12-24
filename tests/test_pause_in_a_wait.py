@@ -11,6 +11,7 @@ import os
 import pytest
 
 import gui_owner
+import program_gate
 from host_tools import require
 from wpe_driver import WpeSession, wait_trace, wait_until
 
@@ -576,6 +577,11 @@ RAN_GO = ('package main\n\nimport (\n\t"os"\n\t"time"\n)\n\nfunc main() {\n'
 RAN_PY = "import time\nopen('ran', 'w').write('python')\ntime.sleep(30)\n"
 RAN_C = ('#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n'
          '  FILE *f = fopen("ran", "w");\n  fputs("c", f);\n  fclose(f);\n  sleep(30);\n  return 0;\n}\n')
+_RAN_WHY = "the program stays alive after it wrote its mark: the row proves which file Run started"
+RAN_RS = program_gate.sleeping_program(RAN_RS, _RAN_WHY)
+RAN_GO = program_gate.sleeping_program(RAN_GO, _RAN_WHY)
+RAN_PY = program_gate.sleeping_program(RAN_PY, _RAN_WHY)
+RAN_C = program_gate.sleeping_program(RAN_C, _RAN_WHY)
 # (id, the first file, the files opened over it in order, the one that must run, tools, env)
 # The fifth is the debugger's own program that must be running: the adapter of the
 # language's session, or none for Python (pdb under the editor's own python).
