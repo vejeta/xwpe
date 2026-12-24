@@ -1127,6 +1127,9 @@ int   wpe_ai_changeset_review(struct FNST *f);
 /* How many files the way back from his last revert holds, 0 when there is none.  @brought: receives 1 when they
  * were brought back already and the way back reverts them again. */
 int   wpe_ai_changeset_back(int *brought);
+/* The engine a checkpoint was taken for never ran: the checkpoint goes and nothing is reviewed.  What changed
+ * meanwhile is the user's, or another program's. */
+void  wpe_ai_changeset_no_run(void);
 /* The next task is over: the revert can no longer be taken back. */
 void  wpe_ai_changeset_back_over(void);
 /* He left the last review for later with Esc: it is not over (wpe_ai_changeset_unseen). */

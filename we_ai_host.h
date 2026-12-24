@@ -193,6 +193,11 @@ int         wpe_host_run_failure(wpe_host *h, char *why, size_t n);
    @folder, else 0; never waits.  Checked before wpe_host_run_failure: 126 can also be the engine's own. */
 int         wpe_host_replaced_folder(wpe_host *h, char *folder, size_t n);
 
+/* Is it certain that not one instruction of the engine ran: its sandbox was refused, or the built-in engine's
+   program is not there or cannot be run?  A command of the user's own is a line of a shell, which may have done
+   something before the program it did not find: that is not certain.  Return: 1 when it is; never waits. */
+int         wpe_host_never_ran(wpe_host *h);
+
 /* Has the engine said nothing so far and its end not been reported yet?  Then a hang-up or a failed send
    cannot tell yet why it ended: the owner asks again when the end is reported (wpe_host_on_end). */
 int         wpe_host_end_awaited(wpe_host *h);

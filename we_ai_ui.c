@@ -28873,6 +28873,8 @@ static void host_end_replaced_line(char *line, size_t n, const char *folder)
  (void)wpe_fit_line(line, n, HOST_END_CELLS, parts, HOST_END_REPLACED_PARTS);
 }
 
+static int host_checkpoint_is_its_own(void);   /* with the checkpoint, below */
+
 /**
  * host_end_judged - End the session, saying why when the engine's command could not be run.
  * @fallback: the line to say when the engine ended in the ordinary way.
@@ -28885,6 +28887,8 @@ static void host_end_judged(const char *fallback)
  g_host_end_deferred = 0;
  if (!g_host)
   return;
+ if (wpe_host_never_ran(g_host) && host_checkpoint_is_its_own())
+  wpe_ai_changeset_no_run();           /* what changed since the checkpoint is his, or another program's */
  if (wpe_host_replaced_folder(g_host, folder, sizeof folder)) {
   host_end_replaced_line(line, sizeof line, folder);
   e_ai_host_end(line);
@@ -31129,7 +31133,7 @@ static int host_session_opens(FENSTER *f, const char *resume)
  g_host = host_start_session(f, resume, err, sizeof err);
  if (!g_host) {
   host_say_start_failed(f, err);
-  ai_review_owe();                /* a start that failed late may have written: the look says, and nothing is shown for nothing */
+  wpe_ai_changeset_no_run();      /* no process of the engine ever was */
   return 0;
  }
  g_host_win = f; g_host_cn = f->ed;

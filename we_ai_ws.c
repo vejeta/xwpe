@@ -8380,6 +8380,15 @@ int wpe_ai_changeset_back(int *brought)
  return ck_back_way ? ck_kept.n : 0;
 }
 
+/** wpe_ai_changeset_no_run - See we_ai.h. */
+void wpe_ai_changeset_no_run(void)
+{
+ if (!ck_mode || ck_mode == WS_CK_KEPT) return;
+ wpe_ai_trace("changeset dropped: nothing of the assistant ran");
+ ws_ck_abandon();
+ ck_clear();
+}
+
 /** wpe_ai_changeset_back_over - See we_ai.h. */
 void wpe_ai_changeset_back_over(void)
 {

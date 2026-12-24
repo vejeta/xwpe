@@ -77,6 +77,19 @@ def _session(tmp_path, kind, cols):
     return ended, base._read(out), trace, pane, listed
 
 
+# @scenario SC-ai-review-engine-03
+@pytest.mark.parametrize("kind,reason", [("itself", BY_MOUNT), ("folder", BY_HELPER)])
+def test_an_engine_that_never_ran_has_nothing_to_review(tmp_path, kind, reason):
+    """The folder is swapped between the checkpoint and the start, so something did change; the engine never ran, so
+    it is not the assistant's.  Nothing asks him for a review, now or at the quit, and no copies are left."""
+    _, _, trace, _, _ = _session(tmp_path, kind, 80)
+    assert reason in trace, trace[-1500:]
+    assert "changeset dropped: nothing of the assistant ran" in trace, trace[-1500:]
+    assert "review owed" not in trace and "review question waits" not in trace, trace[-1500:]
+    kept = tmp_path / ".local/state/xwpe/checkpoints"
+    assert not kept.exists() or not list(kept.iterdir()), list(kept.iterdir())
+
+
 def _says(pane, words):
     """Whether the pane says @words, blanks aside: the length of the folder's path moves the wrap, and a
     row that ends exactly at a blank is joined to the next one without it."""

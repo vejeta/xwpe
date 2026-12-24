@@ -2541,6 +2541,18 @@ int wpe_host_replaced_folder(wpe_host *h, char *folder, size_t n)
  return wpe_contain_changed_folder(&h->child, folder, n);
 }
 
+/** wpe_host_never_ran - See we_ai_host.h. */
+int wpe_host_never_ran(wpe_host *h)
+{
+ char folder[WPE_PATH_SIZE];
+
+ if (wpe_host_replaced_folder(h, folder, sizeof folder))
+  return 1;
+ if (!h || h->heard || !h->exit_known || !WIFEXITED(h->exit_status) || wpe_host_command())
+  return 0;
+ return WEXITSTATUS(h->exit_status) == HOST_EXIT_NOT_FOUND || WEXITSTATUS(h->exit_status) == HOST_EXIT_NOT_EXECUTABLE;
+}
+
 /** wpe_host_run_failure - See we_ai_host.h. */
 int wpe_host_run_failure(wpe_host *h, char *why, size_t n)
 {
