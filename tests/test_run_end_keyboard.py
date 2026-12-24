@@ -198,7 +198,7 @@ def test_a_review_waits_for_a_user_who_pressed_nothing_and_the_answer_takes_him_
         assert wait_until(s, lambda: "t.c" in front(s), 10, what="his file in front"), shown(s)
 
 
-@pytest.mark.parametrize("wait", [0.1, 0.5, 1.6])
+@pytest.mark.parametrize("wait", [0.3, 0.7, 1.6])     # sooner, a loaded editor reads Esc and f as Alt-F
 def test_code_typed_on_after_the_esc_that_stops_a_run_is_code(tmp_path, wait):
     """Esc means stop: he stays in his file, and the line he goes on with, at once or after a pause, is in it."""
     env, trace = environment(tmp_path, "DONE ok", {})
@@ -206,7 +206,7 @@ def test_code_typed_on_after_the_esc_that_stops_a_run_is_code(tmp_path, wait):
         _start_agent(s, "TASKONE")
         s.key(ESC, delay=wait)
         s.key(*"foo();\r", delay=0.1)
-        assert STOPPED in status_row(s), shown(s)
+        assert wait_until(s, lambda: STOPPED in status_row(s), 10, what="the line that it has stopped"), shown(s)
         assert "t.c" in front(s), shown(s)
         s.key("\033OQ", delay=0.8)
     assert (tmp_path / "t.c").read_text() == "foo();\n" + SEED

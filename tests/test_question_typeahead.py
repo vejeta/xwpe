@@ -496,6 +496,7 @@ def test_scrolling_the_write_box_says_the_ignored_keys_once(tmp_path):
         h.press("y")
         h.wait(lambda: h.made("w.txt"), "the allowed write to land")
         assert h.ui().count("ask diff-box dropped=") == 2, h.ui()
+        assert h.ui().count("ask diff-box dropped=2") == 1, "the keys typed before it were counted twice:\n" + h.ui()
         assert h.screen().count(IGNORED_KEYS[0]) <= 1, h.screen()
 
 

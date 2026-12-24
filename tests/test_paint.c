@@ -1470,6 +1470,8 @@ static void test_k4_a_question_drops_released_keys_as_type_ahead(void)
 	chk("the question dropped the display's three and the two kept", dropped, DROPPED_BY_THE_DISPLAY + 2);
 	chk("it saw the paste", wpe_paint_ask_pasted(&ask), 1);
 	chk("nothing the question ignored is thrown away", wpe_paint_keys_kept(), 4);
+	wpe_paint_ask_again(&ask);
+	chk("the box that settles again counts them no more", wpe_paint_ask_settle(&ask), DROPPED_BY_THE_DISPLAY);
 	chk("the resize is first", wpe_paint_keys_next(&k) && k.key == WPE_RESIZE, 1);
 	chk("then a, still pasted", wpe_paint_keys_next(&k) && k.key == 'a' && k.pasted, 1);
 	chk("then b", wpe_paint_keys_next(&k) && k.key == 'b', 1);

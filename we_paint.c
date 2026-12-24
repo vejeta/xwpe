@@ -1273,6 +1273,8 @@ static int          paint_kept_head;
 static int          paint_kept_n;
 /* How many of the kept keys were typed before the work that runs began. */
 static int          paint_ahead_n;
+/* How many of the oldest kept keys a question has already counted as typed before it. */
+static int          paint_counted_n;
 /* A resize was taken while the keys were kept: it is the first thing given back. */
 static int          paint_kept_resize;
 /* Holds made and not released; the keys are readable only at zero. */
@@ -1384,6 +1386,8 @@ static int paint_kept_pop(WpeTypedKey *out)
  paint_kept_n--;
  if (paint_ahead_n > 0)
   paint_ahead_n--;
+ if (paint_counted_n > 0)
+  paint_counted_n--;
  if (paint_kept_n == 0)
   paint_kept_head = 0;
  return 1;
@@ -1849,6 +1853,8 @@ static int paint_keys_drop_typed_during(void)
    dropped++;
  }
  paint_kept_n = keep;
+ if (paint_counted_n > keep)
+  paint_counted_n = keep;
  if (keep == 0)
   paint_kept_head = 0;
  return dropped;
@@ -1880,6 +1886,8 @@ int wpe_paint_keys_hand_back(int drop_all)
    q[kept++] = q[i];
  }
  paint_kept_n = kept;
+ if (paint_counted_n > kept)
+  paint_counted_n = kept;
  if (kept == 0)
   paint_kept_head = 0;
  return 0;
@@ -1893,7 +1901,9 @@ int wpe_paint_keys_hand_back(int drop_all)
  * was shown, and what he typed before it is not thrown away: it stays in the
  * queue, in order, and reaches his window when the question has closed.  The
  * question only learns that it was there (its note, and whether he is typing).
- * The keys were counted as the user's acts when they were kept.
+ * The keys were counted as the user's acts when they were kept.  Each is
+ * counted once: a box that settles again at another page, and the question
+ * after this one, do not say it a second time.
  * Return: how many presses were ignored by the question.
  */
 static int paint_keys_count_kept(int *pasted)
@@ -1903,7 +1913,9 @@ static int paint_keys_count_kept(int *pasted)
 
  if (paint_hold_depth > 0)
   return 0;
- for (i = 0; i < paint_kept_n; i++)
+ i = paint_counted_n < paint_kept_n ? paint_counted_n : paint_kept_n;
+ paint_counted_n = paint_kept_n;
+ for (; i < paint_kept_n; i++)
  {
   if (q[i].paste_end)
    continue;
@@ -3248,7 +3260,7 @@ int wpe_paint_wait_notice(const WpeWaitMark *before)
 
  if (round)
   return round;
- if (paint_hold_depth == 0 && wpe_paint_keys_kept() > 0)
+ if (paint_hold_depth == 0 && paint_asking == 0 && wpe_paint_keys_kept() > 0)   /* a question reads no kept key */
  {
   wpe_paint_trace("wait notice kept key");
   return WPE_KEYS_KEPT;
