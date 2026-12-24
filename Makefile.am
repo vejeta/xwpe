@@ -2324,6 +2324,7 @@ check-path-lengths-quick:
 # same script holds the flag rows: an implicit declaration is an error, the
 # -Wno- flags are known to the compiler, nm -u is read in every system's format.
 TESTS += tests/check-platform.sh
+TESTS += tests/check-gnu-libc.sh
 
 # The macos and macos-gui layers of tests/harness/run.sh never read a skip as
 # a pass: tests/check-macos-layer.sh drives them with scratch smokes (a
@@ -2677,6 +2678,7 @@ EXTRA_DIST = \
   tests/syntax-row.allow \
   tests/test_lineend.c \
   tests/check-platform.sh \
+  tests/check-gnu-libc.sh \
   tests/check-macos-layer.sh \
   tests/check-shim-hooks.sh \
   tests/check-one-x-stack.sh \

@@ -9,7 +9,7 @@ reply's last line is that line.  Every row reads the bytes on disk after the rep
 """
 import pytest
 from build_config import requires
-from test_ai_edit_wrapped_lines import _edit_and_accept
+from test_ai_edit_wrapped_lines import _edit_and_accept, _goto_line, CTRL_K
 from test_ai_edit_block_blanks import _env, _mark_lines
 from wpe_driver import WpeSession
 
@@ -99,6 +99,47 @@ def test_the_blanks_ending_the_last_line_stay_off_a_line_that_changed(tmp_path):
     want = "head\none\nTWO;\ntail\n"
     out = _run(tmp_path, seed, 2, 2, "one\nTWO;\n", want)
     assert out == want, "the blanks were put on a line that is not the one they ended"
+
+
+END = "\033[F"
+DOWN = "\033[B"
+WRAP_RC = "[General]\nMaxColumn : 40\n"
+
+
+def _run_marked(tmp_path, seed, steps, reply, want, rc=None):
+    """Mark from column 0 of line 2 by the keys in @steps, then Edit with @reply and accept."""
+    if rc:
+        config = tmp_path / ".config" / "xwpe"
+        config.mkdir(parents=True)
+        (config / "xwperc").write_text(rc)
+    with WpeSession(str(tmp_path), seed, env_extra=_env(tmp_path, reply), wait=1.5) as s:
+        _goto_line(s, 2)
+        s.key(CTRL_K, "b", delay=0.2)
+        for key in steps:
+            s.key(key, delay=0.3)
+        s.key(CTRL_K, "k", delay=0.2)
+        out = _edit_and_accept(s, want)
+        assert s.alive()
+    return out
+
+
+# @scenario SC-ai-edit-71
+def test_a_block_that_is_the_last_line_with_no_break_and_blanks_behind_its_text(tmp_path):
+    """The file ends in "one" and two blanks with no line break; the block is that line.  Its reply
+    has no such blanks to give back, and nothing is read past the text."""
+    out = _run_marked(tmp_path, "head\none  ", [END], "ONE\n", "head\nONE\n")
+    assert out.startswith("head\nONE"), out
+    assert out.strip(" \n") == "head\nONE", out
+
+
+# @scenario SC-ai-edit-71
+def test_a_block_that_ends_in_the_middle_of_a_wrapped_line_is_the_whole_line(tmp_path):
+    """The mark ends on the second row of a line the editor folded: the line goes whole, its blanks stay
+    behind it only when the reply gives the line back."""
+    long = "word " * 20 + "  "
+    seed = "head\n%s\ntail\n" % long
+    out = _run_marked(tmp_path, seed, [DOWN], "NEW\n", "head\nNEW\ntail\n", rc=WRAP_RC)
+    assert out == "head\nNEW\ntail\n", out
 
 
 # @scenario SC-ai-edit-71

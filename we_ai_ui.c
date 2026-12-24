@@ -1527,6 +1527,14 @@ static size_t ai_line_indent(const char *s, size_t n)
  return i;
 }
 
+/** ai_last_line_start - The first byte of the last line of the @n bytes of @s (a walk back, no GNU memrchr). */
+static const char *ai_last_line_start(const char *s, size_t n)
+{
+ while (n > 0 && s[n - 1] != '\n')
+  n--;
+ return s + n;
+}
+
 /**
  * ai_last_line_same - Is the last line of the text @o of @on bytes the last line of @r of @rn bytes?
  *
@@ -1535,11 +1543,56 @@ static size_t ai_line_indent(const char *s, size_t n)
  */
 static int ai_last_line_same(const char *o, size_t on, const char *r, size_t rn)
 {
- const char *lo = memrchr(o, '\n', on), *lr = memrchr(r, '\n', rn);
- const char *so = lo ? lo + 1 : o, *sr = lr ? lr + 1 : r;
+ const char *so = ai_last_line_start(o, on), *sr = ai_last_line_start(r, rn);
  size_t a = (size_t)(o + on - so), b = (size_t)(r + rn - sr), io = ai_line_indent(so, a), ir = ai_line_indent(sr, b);
 
  return a - io == b - ir && memcmp(so + io, sr + ir, a - io) == 0;
+}
+
+static int ai_other_lines_stay(const char *o, size_t on, const char *r, size_t rn);
+
+/**
+ * ai_reply_between_ends - Put the model's text between the ends the user's own text had.
+ * @orig, @ol: the text that was sent; @lead: how many bytes of it begin with empty lines; @trail: how many
+ * end in blanks and breaks; @code, @cl: the reply's text without its empty lines and trailing blanks;
+ * @drop_last: how many of the breaks that end @orig are not given back; @fenced: the reply came in a fence.
+ * Return: malloc'd text, or NULL when memory ran out.
+ *
+ * The blanks that end the last line of text belong to that line and come back only when the reply gives that
+ * line as it was.  The first line's indentation is given back when a reply without a fence gives the line
+ * with none while its other lines stand where they stood (the trimming lost it); a reply in a fence is
+ * exact.  @drop_last is taken from the breaks only, never from the blanks of the last line, so a text that
+ * ends in blanks with no break gives back what it had.
+ */
+static char *ai_reply_between_ends(const char *orig, size_t ol, size_t lead, size_t trail,
+                                   const char *code, size_t cl, size_t drop_last, int fenced)
+{
+ size_t text_end = ol - trail, eolb = 0, rest, keep_eolb, give = 0, at = lead;
+ const char *text = orig + lead;
+ size_t tl = text_end - lead;
+ char *out;
+
+ while (eolb < trail && (orig[text_end + eolb] == ' ' || orig[text_end + eolb] == '\t'))
+  eolb++;
+ rest = trail - eolb;                              /* the breaks and the empty lines after the last text */
+ if (drop_last > rest)
+  drop_last = rest;
+ keep_eolb = ai_last_line_same(text, tl, code, cl) ? eolb : 0;
+ if (!fenced && ai_line_indent(code, cl) == 0 && ai_other_lines_stay(text, tl, code, cl))
+  give = ai_line_indent(text, tl);
+ out = malloc(lead + give + cl + keep_eolb + rest + 1);
+ if (!out) return NULL;
+ memcpy(out, orig, lead);
+ memcpy(out + at, text, give);
+ at += give;
+ memcpy(out + at, code, cl);
+ at += cl;
+ memcpy(out + at, orig + text_end, keep_eolb);
+ at += keep_eolb;
+ memcpy(out + at, orig + text_end + eolb, rest - drop_last);
+ at += rest - drop_last;
+ out[at] = '\0';
+ return out;
 }
 
 /**
@@ -1572,7 +1625,7 @@ static int ai_other_lines_stay(const char *o, size_t on, const char *r, size_t r
  */
 static char *ai_reply_with_ends(const char *orig, const char *reply, size_t drop_last, int fenced)
 {
- size_t ol = strlen(orig), rl = strlen(reply), lead, trail, rlead, at;
+ size_t ol = strlen(orig), rl = strlen(reply), lead, trail, rlead;
  char *out;
 
  rl -= ai_trailing_blanks(reply, rl);
@@ -1597,38 +1650,7 @@ static char *ai_reply_with_ends(const char *orig, const char *reply, size_t drop
  }
  lead = ai_blank_lines_len(orig, ol);
  trail = ai_trailing_blanks(orig, ol);
- if (trail < drop_last)
-  drop_last = trail;
- {
-  size_t text_end = ol - trail, eolb = 0, keep_eolb, give = 0, ind_o, ind_r;
-
-  while (eolb < trail && (orig[text_end + eolb] == ' ' || orig[text_end + eolb] == '\t'))
-   eolb++;
-  /* The blanks that end the last line of text belong to that line: they come back only when the reply
-     gives that line as it was. */
-  keep_eolb = ai_last_line_same(orig + lead, text_end - lead, reply + rlead, rl - rlead) ? eolb : 0;
-  /* The indentation of the first line: a reply without a fence that gives the line with none while its
-     other lines stand where they stood has lost it in the trimming, and it is given back.  A reply in a
-     fence says its indentation exactly, the first line's included: it is the model's. */
-  ind_o = ai_line_indent(orig + lead, text_end - lead);
-  ind_r = ai_line_indent(reply + rlead, rl - rlead);
-  if (!fenced && ind_o > 0 && ind_r == 0 && ai_other_lines_stay(orig + lead, text_end - lead, reply + rlead, rl - rlead))
-   give = ind_o;
-  out = malloc(lead + give + (rl - rlead) + keep_eolb + trail + 1);
-  if (!out) return NULL;
-  memcpy(out, orig, lead);
-  at = lead;
-  memcpy(out + at, orig + lead, give);
-  at += give;
-  memcpy(out + at, reply + rlead, rl - rlead);
-  at += rl - rlead;
-  memcpy(out + at, orig + text_end, keep_eolb);
-  at += keep_eolb;
-  memcpy(out + at, orig + text_end + eolb, trail - eolb - drop_last);
-  at += trail - eolb - drop_last;
-  out[at] = '\0';
- }
- return out;
+ return ai_reply_between_ends(orig, ol, lead, trail, reply + rlead, rl - rlead, drop_last, fenced);
 }
 
 /* ai_splice_lines - the whole file with lines [y0..y1] replaced by `snippet`, so
