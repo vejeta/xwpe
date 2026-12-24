@@ -266,6 +266,7 @@ static int places_group_is_private(gid_t gid)
 #define PLACES_PROC_FILE_MAX     4096
 #define PLACES_NUMBER_BASE       10
 #define PLACES_MAP_FIELDS        3
+#define PLACES_EVERY_UID         4294967295ULL   /* how many accounts the one line of the first namespace maps */
 
 /**
  * places_read_overflow_uid - The uid the kernel shows for an owner this process cannot name.
@@ -288,52 +289,53 @@ static int places_read_overflow_uid(unsigned long long *out)
 }
 
 /**
- * places_uid_is_mapped - Does this process's user namespace map @uid to an account?
- * @uid: a uid as this process sees it.  Return: 1 when it is mapped, 0 when it is not or the map cannot be read.
- * Outside a user namespace the map is the whole range, so every uid is mapped.
+ * places_every_uid_is_mapped - Can this process name every owner there is?
+ * Return: 1 outside a user namespace, where one line of the map holds the whole range, and when the map cannot
+ * be read (nothing is judged from it then); 0 in a namespace that maps only some accounts.
  */
-static int places_uid_is_mapped(unsigned long long uid)
+static int places_every_uid_is_mapped(void)
 {
  WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT("uid map", PLACES_PROC_FILE_MAX);
  WpeReadOutcome o;
  size_t len = 0;
  char *text = wpe_read_text(PLACES_UID_MAP_FILE, &ask, &len, &o), *at, *end;
  unsigned long long field[PLACES_MAP_FIELDS];
- int mapped = 0, k;
+ int whole = 0, k;
 
  if (!text)
-  return 1;                                  /* not known: nothing is judged from it */
- for (at = text; *at && !mapped;) {
+  return 1;
+ for (at = text; *at && !whole;) {
   for (k = 0; k < PLACES_MAP_FIELDS; k++) {
    field[k] = strtoull(at, &end, PLACES_NUMBER_BASE);
    if (end == at)
     break;
    at = end;
   }
-  if (k == PLACES_MAP_FIELDS && uid >= field[0] && uid - field[0] < field[2])
-   mapped = 1;
+  if (k == PLACES_MAP_FIELDS && field[2] >= PLACES_EVERY_UID)
+   whole = 1;
   while (*at && *at != '\n')
    at++;
   if (*at == '\n')
    at++;
  }
  free(text);
- return mapped;
+ return whole;
 }
 
 /**
- * places_owner_is_the_system - Is this owner one that a user namespace shows as nobody because it is not mapped?
+ * places_owner_is_the_system - Is this owner the one a user namespace shows for every account outside it?
  * @uid: the owner of a folder.
- * Return: 1 when @uid is the kernel's overflow uid and this process lives in a user namespace that does not map
- * it: the folder belongs to an account outside the namespace, which is the system's (the root of a distribution
- * seen from distrobox, toolbox or a rootless container).  0 outside a user namespace, and for any other owner.
+ * Return: 1 when @uid is the kernel's overflow uid and this process lives in a user namespace: the folder can
+ * belong to an account outside it, such as the root of a distribution seen from distrobox, toolbox or a rootless
+ * container.  A namespace that maps 65536 accounts has one of its own under that number too, so the caller asks
+ * this only at the system's own folders.  0 outside a user namespace, and for any other owner.
  */
 static int places_owner_is_the_system(uid_t uid)
 {
  unsigned long long overflow;
 
  return places_read_overflow_uid(&overflow) == 0 && (unsigned long long)uid == overflow &&
-        !places_uid_is_mapped(overflow);
+        !places_every_uid_is_mapped();
 }
 
 /* The folders of the system that a user namespace shows as owned by nobody.  Every account outside the
