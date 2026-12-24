@@ -9949,7 +9949,7 @@ static char *ws_hook_report_note(int own, int *offer)
 }
 
 /* The one commit with the user's hooks, on his own files, where no private copy can be made: plain
-   `git commit --only` of the reviewed files (.delegation/DESIGN-commit-with-hooks.md).  Git itself holds the
+   `git commit --only` of the reviewed files.  Git itself holds the
    index, the lock, the temporary index the hooks see, the head and the order of the hooks through every stop;
    the line adds only what `--only` does not do: the disk must still be what the review showed, the branch
    must be the review's, and a new file is made known to git with `add -N` first.  Nothing of the editor's is
@@ -10272,7 +10272,7 @@ static void ws_hookcmt_look(void *data)
 
  /* A turn inside another wait (the review's own reads after the stop) starts no git of ours: the look comes
     back when the editor waits for nothing. */
- if ((wpe_ai_wait_depth() > 0 || wpe_ai_wait_scope_over() || !wpe_child_group_gone(a->leader)) &&
+ if ((wpe_ai_wait_depth() > 0 || wpe_ai_wait_scope_over() || !wpe_child_rest_gone(a->leader)) &&
      wpe_timer_add(WS_STOPPED_LOOK_MS, 0, ws_hookcmt_look, a) > 0)
   return;                                          /* looks again at the next turn */
  if (f) (void)ws_hookcmt_settle(f, a, WS_HOOKS_STOPPED, -1, NULL);
@@ -10395,7 +10395,7 @@ static int ws_commit_with_hooks(FENSTER *f, WsStage *stage, const WsCommitWhere 
     the words say a hook is still running, and the look is made again at the next turn (ws_hookcmt_look). */
  if (how != WS_HOOKS_ENDED) {
   /* The questions to git are asked outside the wait the user stopped, when the group has ended. */
-  if (!wpe_child_group_gone(w.leader)) {
+  if (!wpe_child_rest_gone(w.leader)) {
    WPE_FMT_SHOWN(q, "[AI] your hooks were %s, but a hook is still running: whether the commit was made is not known yet; this says when it is.", a->why);
    ws_say_notice(f, q);
    wpe_ai_trace("changeset hooks still running after the stop");

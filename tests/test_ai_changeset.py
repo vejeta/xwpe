@@ -1314,11 +1314,7 @@ def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", aft
                 assert wait_until(s, lambda: esc_on.exists(), 30, what="the hook to start")
                 s.owned.refresh_tree()                   # note the hooks' processes while they run
                 s.key(chr(27), delay=1.0)
-                # pytest is the subreaper of what the editor's command left: it collects the ended ones, as the
-                # login shell or init does for a user, so the editor's look at the group can find it empty.
-                out["end"] = wait_until(s, lambda: (s.owned.reap_zombies(),
-                                                    "changeset hooks end" in gui_owner.trace_text(trace))[1],
-                                        60, what="the hooks' group to end")
+                out["end"] = wait_trace(s, trace, "changeset hooks end", 60)
             else:
                 out["end"] = wait_trace(s, trace, wait_for or "changeset commit end", 60)
         if after_question:
