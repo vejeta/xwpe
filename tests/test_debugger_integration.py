@@ -1225,7 +1225,19 @@ def _answering_dlv_env(tmp_path, mode, timeout_s):
         "python": sys.executable, "mode": mode, "error": DLV_BUILD_ERROR,
         "pidfile": str(tmp_path / DLV_PIDFILE)})
     return {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
+            "XWPE_UI_TRACE": str(tmp_path / BOX_TRACE_NAME),
             **gui_owner.product_env("XWPE_DEBUG_START_TIMEOUT", timeout_s)}
+
+
+BOX_TRACE_NAME = "ui.trace"
+
+
+def _box_takes_enter(w, tmp_path):
+    """Press Enter on the box that is up once the editor says its second of
+    silence is over (it takes no key before), never after a pause of the row's."""
+    trace = tmp_path / BOX_TRACE_NAME
+    assert wait_trace(w, str(trace), NOTICE_QUIET_LINE, START_TIMEOUT_S), ui_trace_tail(trace)
+    w.key("\r", delay=0.6)
 
 
 def _answering_dlv_session(tmp_path, mode, timeout_s):
@@ -1298,7 +1310,7 @@ def test_a_failed_dlv_launch_is_reported_and_ended(tmp_path):
             "the build error should be shown in Messages:\n%s" % _screen(w)
         assert _wait_for(w, lambda: _process_gone(pid), STEP_TIMEOUT_S), \
             "dlv (pid %d) should be gone" % pid
-        w.key("\r", delay=0.6)                  # the box that says what was refused
+        _box_takes_enter(w, tmp_path)           # the box that says what was refused
         _type_in_source(w)
 
 
@@ -1328,7 +1340,7 @@ def test_a_long_word_of_the_adapter_is_kept_from_its_end_with_a_mark(tmp_path):
     with _answering_dlv_session(tmp_path, "refuse-big", LONG_START_TIMEOUT_S) as w:
         _run_go(w)
         assert _wait_for(w, lambda: REFUSAL in _screen(w), START_TIMEOUT_S), _screen(w)
-        w.key("\r", delay=0.6)
+        _box_takes_enter(w, tmp_path)
         from wpe_driver import read_pane
         pane = "\n".join(r.rstrip() for r in read_pane(w, name="Messages"))
         assert "bytes of the adapter's words" in pane, pane[-600:]
@@ -1344,7 +1356,7 @@ def test_one_long_line_of_the_adapter_is_cut_at_the_byte_not_dropped(tmp_path):
     with _answering_dlv_session(tmp_path, "refuse-line", LONG_START_TIMEOUT_S) as w:
         _run_go(w)
         assert _wait_for(w, lambda: REFUSAL in _screen(w), START_TIMEOUT_S), _screen(w)
-        w.key("\r", delay=0.6)
+        _box_takes_enter(w, tmp_path)
         from wpe_driver import read_pane
         pane = "\n".join(r.rstrip() for r in read_pane(w, name="Messages"))
         assert "qqqq" in pane, pane[-600:]
@@ -4196,8 +4208,8 @@ def test_a_go_to_cursor_start_that_failed_leaves_the_next_run_alone_under_dlv(
     breakpoint of the failed start must not make it run on past that stop."""
     _need("dlv", "go")
     (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
-    with WpeSession(str(tmp_path), BROKEN_GO, filename="main.go",
-                    wait=2.0) as w:
+    with WpeSession(str(tmp_path), BROKEN_GO, filename="main.go", wait=2.0,
+                    env_extra={"XWPE_UI_TRACE": str(tmp_path / BOX_TRACE_NAME)}) as w:
         _go_to_line(w, BROKEN_GO_CURSOR_LINE)
         w.key(CTRL_G, "u", delay=1.0)
         assert _wait_for(w, lambda: "declared and not used: x" in _screen(w),
@@ -4205,7 +4217,7 @@ def test_a_go_to_cursor_start_that_failed_leaves_the_next_run_alone_under_dlv(
             "the compiler's words should be said:\n%s" % _screen(w)
         assert _wait_for(w, lambda: "was not built" in _screen(w),
                          STEP_TIMEOUT_S), _screen(w)
-        w.key("\r", delay=0.6)                  # the box that says what to do
+        _box_takes_enter(w, tmp_path)           # the box that says what to do
         _go_to_line(w, BROKEN_GO_MEND_LINE)
         w.key("_ = x\r", delay=0.4)
         w.key(F2, delay=0.8)
