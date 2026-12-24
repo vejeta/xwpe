@@ -1068,6 +1068,19 @@ static void e_notice_rows_free(E_ERROR_BOX *e)
  e->lines = NULL;
 }
 
+/**
+ * e_error_box_open - Open the error box, and say what keys it takes to the bottom row.
+ * @box: the box; @unasked: nobody asked for it (it takes Enter only after its second).
+ */
+static void e_error_box_open(WpeBox *box, int unasked)
+{
+ wpe_box_open(box);
+ if (unasked)
+  wpe_paint_box_keys(E_ERROR_UNASKED_ROW_KEYS);
+ else
+  wpe_paint_box_keys(E_ERROR_ASKED_ROW_KEYS);
+}
+
 /*
       Print error message        */
 static int e_error_run(char *text, int sw, FARBE *f, int unasked)
@@ -1119,8 +1132,7 @@ static int e_error_run(char *text, int sw, FARBE *f, int unasked)
  else if (sw == 2) e.header = "Fatal Error";
 
  e_error_box_init(&box, &e, len);
- wpe_box_open(&box);
- wpe_paint_box_keys(unasked ? E_ERROR_UNASKED_ROW_KEYS : E_ERROR_ASKED_ROW_KEYS);
+ e_error_box_open(&box, unasked);
  if (unasked)
  {
   wpe_ui_trace("notice box says: %s", E_ERROR_UNASKED_HINT);
@@ -1700,6 +1712,27 @@ static void e_message_add_buttons(W_OPTSTR *o, const E_MsgTable *t)
 }
 
 /**
+ * e_message_run - Run the box @o of a table, with the bottom row naming the keys it takes.
+ * @o: the box; @t: its buttons; @check: its check box, or NULL; @series: as e_message_box.
+ *
+ * What the user gets: under the box the row names Tab only when there is a second place to go to.  Words
+ * said for a box that was not drawn are forgotten, so no later box gets them.
+ * Return: what the box's reader answered.
+ */
+static int e_message_run(W_OPTSTR *o, const E_MsgTable *t, const E_MsgCheck *check, int series)
+{
+ int ret;
+
+ if (t->count > 1 || check != NULL)
+  wpe_paint_box_keys_next(E_MESSAGE_ROW_KEYS);
+ else
+  wpe_paint_box_keys_next(E_MESSAGE_OK_ROW_KEYS);
+ ret = series == E_MESSAGE_SERIES ? e_opt_kst_series(o) : e_opt_kst_message(o);
+ wpe_paint_box_keys_next(NULL);
+ return ret;
+}
+
+/**
  * e_message_box - The message box: its text and the buttons of a table.
  * @t: the buttons; @title: the frame's title, NULL for "Message"; @str: the
  * text; @f: the window it is shown over; @crsw: the key Enter answers with,
@@ -1715,23 +1748,6 @@ static void e_message_add_buttons(W_OPTSTR *o, const E_MsgTable *t)
  * table differs.  The frame is widened when the buttons need more room than
  * the text.
  */
-static int e_message_box(const E_MsgTable *t, const char *title, char *str,
-                         FENSTER *f, int crsw, int series, E_MsgCheck *check);
-
-/**
- * e_message_say_row_keys - Tell the screen's owner the keys a question box takes.
- * @t: its buttons; @check: its check box, or NULL.
- *
- * What the user gets: the bottom row under the box names Tab only when there is a second place to go to.
- */
-static void e_message_say_row_keys(const E_MsgTable *t, const E_MsgCheck *check)
-{
- if (t->count > 1 || check != NULL)
-  wpe_paint_box_keys_next(E_MESSAGE_ROW_KEYS);
- else
-  wpe_paint_box_keys_next(E_MESSAGE_OK_ROW_KEYS);
-}
-
 static int e_message_box(const E_MsgTable *t, const char *title, char *str,
                          FENSTER *f, int crsw, int series, E_MsgCheck *check)
 {
@@ -1793,18 +1809,8 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
   e_error(e_msg[ERR_LOWMEM], 0, f->fb);
   ret = E_MESSAGE_NOT_DRAWN;
  }
- else if (series == E_MESSAGE_SERIES)
- {
-  e_message_say_row_keys(t, check);
-  ret = e_opt_kst_series(o);
-  wpe_paint_box_keys_next(NULL);      /* a box that was not drawn leaves its words to no later box */
- }
  else
- {
-  e_message_say_row_keys(t, check);
-  ret = e_opt_kst_message(o);
-  wpe_paint_box_keys_next(NULL);
- }
+  ret = e_message_run(o, t, check, series);
  if (check != NULL && ret != E_MESSAGE_NOT_DRAWN)
   check->on = o->sstr[0]->num;
  freeostr(o);
