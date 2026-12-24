@@ -3,14 +3,14 @@
 Pressing Alt-A while a task runs cancels it (a one-key escape).  After that:
   - re-opening an AI action shows its prompt centred on the SCREEN, not squashed
     onto the small AI pane that happened to be the active window;
-  - the pane is armed for input, so you can keep working (type a follow-up) right
-    there instead of a dead "cancelled" pane.
+  - the pane is armed for input, so you can go there (Alt-A A) and type a
+    follow-up instead of a dead "cancelled" pane.
 """
 import os
 import subprocess
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE
+from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE, go_to_the_pane
 
 # The reply is late on purpose, so the task is still running when Esc comes.
 # Scaled like every wait of the driver, or on a slow runner it arrives first.
@@ -46,7 +46,8 @@ def test_pane_typeable_after_cancel(tmp_path):
                     env_extra=dict(SLOW), filename="t.c") as s:
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("task one"); s.key("\r", delay=0.8); s._drain(0.6)   # working
-        s.key("\033"); s._drain(1.0)                                # Esc cancels -> arms input
+        s.key("\033"); s._drain(1.0)                                # Esc stops it, he stays in his file
+        go_to_the_pane(s)                                           # the row says how; its input is armed
         s.key("CONTINUEHERE"); s._drain(0.4)                        # type in the pane
         s.key("\r", delay=0.6)                                      # send it as a chat turn
         s._drain(0.5)

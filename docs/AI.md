@@ -135,8 +135,10 @@ the model works):
 work as usual, and `Esc` cancels. This holds for a chat reply as it does for
 an Edit or an agent run: the waiting line `AI: (gathering the answer...)`
 carries the same spinner, seconds count and `(Esc cancels)`, and Esc while the
-reply streams cancels that turn. Esc leaves the pane armed: the pane says
-`[AI] cancelled`, its input line is ready for a follow-up, and a second Esc
+reply streams cancels that turn. Esc means stop and moves nothing: the pane says
+`[AI] cancelled` and its input line is ready for a follow-up. Pressed in your file
+it leaves you in the file, and the status row says `The assistant has stopped:
+Alt-A A to go to it`; pressed in the pane it leaves you there, and a second Esc
 returns to the file window. The text of the window that is waiting is
 locked, and its status row says so: the reply is written back over the lines
 that were sent, so a keystroke accepted meanwhile would be offered back to you
@@ -157,13 +159,13 @@ at once, before the server has answered: what you type after it is in the input
 row, Enter waits for the server, and Esc gives the chat up with what you typed.
 When a task ends, its window is updated where it stands and the status row says
 `The assistant has finished: Alt-A A to go to it` until you go there or start
-the next task. A question in the pane or in Messages is named on the status row
-too. Under a zoomed file, which hides both, the row repeats what the pane says,
-an approval comes in a box, and a review waits for `Alt-A O`, which brings it in
-front. What you type while a waiting box is up (the checkpoint, your commit
-hooks) goes to your window in order when it closes. When you close the window
-you type in and the pane is the next one, an Enter there is not sent until a
-second has passed with no key.
+the next task; once you have had it before you for a few seconds your next key
+takes it away. A question that waits is named there too, with its key. Under a
+zoomed file, which hides both, the row repeats what the pane says and an approval
+comes in a box. What you type while a waiting box is up (the checkpoint, your
+commit hooks) goes to your window in order when it closes. When you close the
+window you type in and the pane is the next one, the first Enter there sends only
+after a second with no key.
 
 **Pasting into the chat** is literal: a terminal paste of several lines goes
 into the input row as it was copied, every line break a line break (a CR LF
@@ -777,16 +779,22 @@ key that sets the wait.
 A question or review of the assistant (a command or a write to approve, an edit
 or a changeset to review, a web or hosted-engine permission) opens by itself only
 when no key and no mouse button was pressed since the request or the answer
-before it. If the user went on typing, the step waits, the pane and the status
-row say a question waits and `Alt-A O` opens it, and that key is never the answer.
+before it. If the user went on typing, the step waits, the status row says
+`The assistant asks: Alt-A O to answer`, and that key is never the answer. A
+question in the pane and a review in Messages wait in the same way whenever another
+window is in front, however long he had pressed nothing: a line of code that begins
+with `y` never runs a command. `Alt-A O` takes him to the question and the answer
+takes him back; in the pane itself (`Alt-A a`) its questions open by themselves, and
+a box over his window (a write, a Multi-file edit) does as before.
 A question nothing foresaw still opens, but unarmed: its last row says
 `Alt-A O to answer`, nothing answers it but that key, and Esc refuses. In a
 question that opened by itself a letter that means nothing to it makes it unarmed,
 and Enter answers nothing until a key that moves in it was pressed (arrows, Tab,
 PgUp, PgDn, Home, End), because a held Enter cannot be told from a new one; y, n, a,
 Esc and a click answer as before, and a question opened with `Alt-A O` stays armed
-and takes Enter as before. A user who pressed nothing and starts a text with the
-letter of an answer in the instant the box appears is not told apart. A question
+and takes Enter as before. A user who pressed nothing and, with a box over his
+file, types a text that begins with the letter of an answer more than a second after
+it appeared is not told apart. A question
 takes a plain key (y, n, Enter) as its answer only after it has been on the screen
 for a full second with no key at all, because a terminal cannot tell a held key, a
 key pressed twice or one typed as the question was drawn from a new press. Any

@@ -159,10 +159,17 @@ A question or review of the assistant (a command or a write to approve, an
 edit to review) opens by itself only when you have pressed no key and no
 mouse button since you sent the request or answered the question before,
 because then you are waiting for it.  If you went on typing, it does not
-open: the pane says that a question waits and which key opens it
-(@kbd{Alt-A o}), the run stands still, and a @kbd{y} or @key{Enter} you
-typed for your text answers nothing.  The key that opens it is never its
-answer.  A question the assistant could not foresee opens all the same, but
+open: the run stands still, the status row says
+@samp{The assistant asks: Alt-A O to answer}, and a @kbd{y} or @key{Enter}
+you typed for your text answers nothing.  A question shown in the pane and a
+review shown in Messages wait in the same way whenever another window is in
+front, however long you had pressed nothing: a key you type in your file is
+your file's, so a line that begins with @kbd{y} never runs a command.
+@kbd{Alt-A o} takes you to the question, and when you have answered it you are
+back in the window you came from.  To work from the pane, go there with
+@kbd{Alt-A a}: its questions then open by themselves.  A question that comes in
+a box over your window (a write with its changes, a Multi-file edit) opens by
+itself as before.  The key that opens a question is never its answer.  A question the assistant could not foresee opens all the same, but
 unarmed: its last row says @samp{Alt-A O to answer}, no letter, @key{Enter}
 or click answers it until that key comes, and @key{Esc} refuses it.  In a
 question that opened by itself a key that means nothing to it (a letter that
@@ -172,8 +179,9 @@ is none of its answers) makes it unarmed as if it had opened so, and
 (the one that sent the request) from a new one; @kbd{y}, @kbd{n}, @kbd{a},
 @key{Esc} and a click answer as always, and a question you opened with
 @kbd{Alt-A o} takes @key{Enter} as always.  What this cannot tell is a user
-who pressed nothing and starts to type a text that begins with the very
-letter of an answer (a @kbd{y} or an @kbd{n}) in the instant the box appears.
+who pressed nothing and, with a box over his file, types a text that begins with
+the very letter of an answer (a @kbd{y} or an @kbd{n}) more than a second after
+the box appeared.
 A question takes a plain key (@kbd{y}, @kbd{n}, @key{Enter} and the like) as
 its answer only after it has been on the screen for a full second with no key
 at all, because a terminal cannot tell a held key, a key pressed twice in a
@@ -770,9 +778,11 @@ Chat streams token by token.  @emph{Edit}, @emph{Multi-file edit} and
 need the whole reply before they can act.  Whichever action is waiting on the
 model, the @samp{AI} pane shows a rotating @samp{-\|/} indicator and the
 seconds elapsed on its waiting line -- a slow local model looks busy, not
-frozen -- and @key{Esc} aborts the wait at any time.  @key{Esc} leaves the
-pane armed: the pane says @samp{[AI] cancelled}, its input line is ready for a
-follow-up, and a second @key{Esc}
+frozen -- and @key{Esc} aborts the wait at any time.  @key{Esc} means stop
+and moves nothing: the pane says @samp{[AI] cancelled} and its input line is
+ready for a follow-up.  Pressed in your file it leaves you in the file, and the
+status row says @samp{The assistant has stopped: Alt-A A to go to it}; pressed
+in the pane it leaves you there, and a second @key{Esc}
 returns to the file window.  Edit, Complete and Multi-file edit work on a file
 window only: asked from the pane itself, from Messages or from a read-only
 viewer they send nothing and the pane says @samp{[AI] no file here - Edit,
@@ -790,19 +800,20 @@ pane's input row, @key{Enter} waits for the server, and @key{Esc} gives the
 chat up with what you typed for it.  When a task ends, a review is listed in
 Messages or a hosted session closes, its window is updated where it stands and
 the status row says so with the key: @samp{The assistant has finished: Alt-A A
-to go to it}.  The line stays while you type and goes when you are in the pane
-or the next task starts.  A question in the pane or in Messages is named on the
-status row too.  Under a zoomed file, which hides both, the row repeats what
-the pane says, a request for approval comes in a box, and a review waits for
-@kbd{Alt-A o}, which brings it in front.
+to go to it}.  The line stays through what you are typing, goes with your next
+key once you have had it before you for a few seconds, and goes when you are in
+the pane or the next task starts.  A question that waits is named on the
+status row too, with its key.  Under a zoomed file, which hides both windows,
+the row repeats what the pane says and a request for approval comes in a box.
 
 What you type while a waiting box is up (@samp{taking the checkpoint}, your
 commit hooks) goes to your window in order when the box closes; only @key{Esc}
 and Quit are the box's.  A look at the changes that takes longer than a second
 at the end of a run opens no box: the status row says what is read and that
 your keys are kept.  When you close the window you type in and the pane is the
-next one, an @key{Enter} in its input row is not sent until a second has passed
-with no key.
+next one, the first @key{Enter} in its input row sends only after a second with
+no key, and the status row says so: what stands there may be a line meant for
+your file.
 
 The editor stays live while a request is out: the menus answer, the cursor
 moves, and your other windows are editable as always.The @emph{text} of the

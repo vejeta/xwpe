@@ -62,7 +62,7 @@ def test_esc_in_the_hooks_box_is_taken_at_once_under_x11(xwpe):
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
-    wait_for(lambda: "changeset review settled" in ai(), "the review, with its question asked", WAIT_S)
+    gui_owner.go_to_the_review(xwpe, ai, WAIT_S)
     xwpe.key("c", delay=1.5)
     xwpe.key("Return", delay=0.5)
     wait_for(lambda: gui_owner.box_open_line(gui_owner.HOOKS_BOX) in ai(), "the hooks' box", WAIT_S)

@@ -107,7 +107,14 @@ struct wpe_host {
  int             adapter;               /* WPE_AI_HOST_ADAPTER_* : how to read stdout */
  int             interrupts;            /* interrupt requests sent, for fresh ids */
  long            last_output_ms;        /* wpe_http_now_ms() at the last byte of the engine, or the turn's start */
+ char           *held;                  /* the line of a request that waits for the user, or NULL */
+ int             letting_go;            /* HOST_GO_*: the held line is being handled now */
 };
+
+/* What becomes of a request that was held. */
+#define HOST_GO_NONE  0                 /* no held request is being handled */
+#define HOST_GO_ASK   1                 /* it is put to the user */
+#define HOST_GO_DENY  2                 /* it is answered no, unasked */
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -2388,12 +2395,18 @@ static void host_handle_line(wpe_host *h, const char *line,
   if (!strcmp(subt, "can_use_tool")) {
    char why[HOST_DENY_WHY_MAX] = "";
    host_act_cx cx;
-   int allow;
+   int allow = 0;
    memset(&cx, 0, sizeof cx);
    host_act_read(tool, inp, &cx);
    cx.act.tool_use_id = useid;
-   allow = ev->on_permission
-     ? ev->on_permission(tool, host_tool_arg(tool, inp), &cx.act, why, sizeof why, ud) : 0;
+   if (h->letting_go == HOST_GO_NONE && ev->holds_request && ev->holds_request(tool, &cx.act, ud) &&
+       (h->held = strdup(line)) != NULL) {       /* without memory it is asked now */
+    host_act_free(&cx);
+    json_object_put(o);
+    return;
+   }
+   if (h->letting_go != HOST_GO_DENY && ev->on_permission)
+    allow = ev->on_permission(tool, host_tool_arg(tool, inp), &cx.act, why, sizeof why, ud);
    host_act_free(&cx);
    if (!allow && host_is_edit_tool(tool))
     host_announced_denied(h, useid, host_tool_path(inp), why[0] ? HOST_DENIED_BY_EDITOR : HOST_DENIED_BY_USER);
@@ -2408,12 +2421,47 @@ static void host_handle_line(wpe_host *h, const char *line,
  json_object_put(o);
 }
 
+/**
+ * host_handle_lines - Handle the complete lines that have come, up to a request that waits.
+ *
+ * What the user gets: nothing the engine said after a request is shown or
+ * done before he has answered it.
+ */
+static void host_handle_lines(wpe_host *h, const wpe_host_events *ev, void *ud, int *turn_done)
+{
+ char *line;
+ size_t llen;
+
+ while (!h->held && wpe_http_stream_next_line(&h->hs, &line, &llen))
+  host_handle_line(h, line, ev, ud, turn_done);
+}
+
+/** wpe_host_holds - See we_ai_host.h. */
+int wpe_host_holds(const wpe_host *h)
+{
+ return h && h->held;
+}
+
+/** wpe_host_go_on - See we_ai_host.h. */
+void wpe_host_go_on(wpe_host *h, const wpe_host_events *ev, void *ud, int asks, int *turn_done)
+{
+ char *line;
+
+ if (turn_done) *turn_done = 0;
+ if (!wpe_host_holds(h)) return;
+ line = h->held;
+ h->held = NULL;
+ h->letting_go = asks ? HOST_GO_ASK : HOST_GO_DENY;
+ host_handle_line(h, line, ev, ud, turn_done);
+ h->letting_go = HOST_GO_NONE;
+ free(line);
+ host_handle_lines(h, ev, ud, turn_done);
+}
+
 void wpe_host_pump(wpe_host *h, const wpe_host_events *ev, void *ud,
                    int *turn_done, int *hup)
 {
  char buf[8192];
- char *line;
- size_t llen;
 
  if (turn_done) *turn_done = 0;
  if (hup) *hup = 0;
@@ -2433,8 +2481,7 @@ void wpe_host_pump(wpe_host *h, const wpe_host_events *ev, void *ud,
    wpe_http_stream_eof(&h->hs); if (hup) *hup = 1; break;
   }
  }
- while (wpe_http_stream_next_line(&h->hs, &line, &llen))
-  host_handle_line(h, line, ev, ud, turn_done);
+ host_handle_lines(h, ev, ud, turn_done);
 }
 
 /* The statuses a shell leaves for a command it could not run. */
@@ -2527,6 +2574,7 @@ void wpe_host_free(wpe_host *h)
  wpe_http_stream_free(&h->hs);
  host_announced_discard(h);
  free(h->announced);
+ free(h->held);
  free(h);
 }
 

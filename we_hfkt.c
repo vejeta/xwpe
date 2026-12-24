@@ -136,6 +136,8 @@ POINT e_set_pnt(int x, int y)
 static char *e_status_held_line;
 static char *e_status_stood_line;   /* a line that stays through the user's keys, until ended */
 static int (*e_status_stood_still)(void);   /* is it still true?  NULL: until ended */
+static int64_t e_status_stood_since;        /* when it was first drawn, 0 before */
+#define E_STATUS_NEWS_MS 5000             /* how long news stays in sight before a key takes it away */
 static int e_status_stand_look(void);
 
 /**
@@ -193,6 +195,8 @@ void e_status_paint(FARBE *fb, const char *text)
   return;
  if ((shown = MALLOC(size)) == NULL)
   return;
+ if (e_status_stood_since == 0 && e_status_stood_line && strcmp(text, e_status_stood_line) == 0)
+  e_status_stood_since = wpe_clock_ms();         /* the standing line is in sight from now on */
  /* A line too long for the screen keeps its end, where the part of a long
     file name the user knows is, and starts with "...". */
  fit = wpe_fit_end(shown, size, text, room);
@@ -391,7 +395,21 @@ void e_status_take_back(const char *text)
 }
 
 /**
- * e_status_key_pressed - The user pressed a key: put the key hints back.
+ * e_status_news_was_read - A key came: end news that has been in sight long enough.
+ *
+ * Return: 1 when the line ended here.
+ */
+static int e_status_news_was_read(void)
+{
+ if (e_status_stood_line == NULL || e_status_stood_still == NULL || e_status_stood_since == 0 ||
+     wpe_clock_ms() - e_status_stood_since < E_STATUS_NEWS_MS || (*e_status_stood_still)() != E_STATUS_NEWS)
+  return(0);
+ e_status_stand_end();
+ return(1);
+}
+
+/**
+ * e_status_key_pressed -The user pressed a key: put the key hints back.
  * @f: the window on top.
  *
  * The kept status line has been read once the user acts, so the bottom row
@@ -399,7 +417,7 @@ void e_status_take_back(const char *text)
  */
 void e_status_key_pressed(FENSTER *f)
 {
- int ended = e_status_stand_look();
+ int ended = e_status_stand_look() || e_status_news_was_read();
  int dropped = e_status_drop_held() || ended;
 
  if (e_status_stood_line)
@@ -433,12 +451,14 @@ void e_status_stand(const char *text)
 
 /**
  * e_status_stand_while - Keep a line on the bottom row for as long as it is true.
- * @text: the line; @still: answers 0 once it is not (NULL: until it is ended).
+ * @text: the line; @still: answers E_STATUS_OVER once it is not (NULL: until it is ended).
  *
  * What the user gets: a line that says where to go ("Alt-A A to go to it") is
  * off the row as soon as he is there, by a key, a click or the close of the
  * window above, and none of those ways has to know about the line.  The row
- * asks before it draws the line again.
+ * asks before it draws the line again.  While the answer is E_STATUS_NEWS, his
+ * next key gives the row back to the key hints once the line has been in sight
+ * for E_STATUS_NEWS_MS; a burst of typing before that does not take it away.
  */
 void e_status_stand_while(const char *text, int (*still)(void))
 {
@@ -447,6 +467,7 @@ void e_status_stand_while(const char *text, int (*still)(void))
  if (copy == NULL)
   return;
  e_status_stood_still = still;
+ e_status_stood_since = 0;             /* counted from when it is first drawn */
  WpeFree(e_status_stood_line);
  e_status_stood_line = copy;
  e_status_hold(e_status_stood_line);

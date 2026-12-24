@@ -24,6 +24,7 @@ root|e_lsp_ui_workspace_symbols|an action of the Alt-Q menu
 root|e_lsp_ui_outline|an action of the Alt-Q menu
 root|wpe_ai_chat_pane_close|the close action of the chat pane, run by the user's key
 root|e_cancel_assistant_task|the claim of Esc on a running task, run by the user's key
+root|e_cancel_assistant_turn|the claim of Esc on a hosted turn, run by the user's key
 root|e_lsp_ui_rename|an action of the Alt-Q menu
 root|e_lsp_ui_prev_problem|an action of the Alt-Q menu
 root|e_lsp_ui_semantic|an action of the Alt-Q menu
@@ -76,6 +77,7 @@ site|we_ai_ui.c|ai_mp_paint|e_refresh|1|keep|the model picker draws itself when 
 site|we_ai_ui.c|ai_scroll_line_into_view|e_zlsplt|1|keep|the file window scrolls to the hunk before its review box opens and when the box's own refresh hook lays it out again: the box's own drawing, never under another box
 site|we_ai_ui.c|ai_wait_box_body_paint|e_pr_str|1|keep|the waiting box's own body row, written inside wpe_paint_owner_draws by wpe_ai_wait_box_say and by the box's draw
 site|we_ai_ui.c|wpe_ai_box_ask|e_close_view|1|keep|the question box takes its own picture off when its answer is read: the box's own drawing
+site|we_ai_ui.c|ai_question_over|e_switch_window|1|keep|he has just answered the question he went to with his key: back to the window he left, with no box on the screen
 site|we_ai_ui.c|wpe_ai_wait_box_close|e_close_view|1|keep|the waiting box takes itself off the screen, inside wpe_paint_owner_draws: it is the box's own drawing, and no other box is above it while it waits
 site|we_ai_ui.c|wpe_ai_wait_box_say|e_refresh|1|keep|the waiting box says its seconds again, inside wpe_paint_owner_draws: the box's own drawing
 site|we_closed.c|wpe_closed_reason_over|e_pr_uul|1|M5|reached from ai_complete_fd_cb

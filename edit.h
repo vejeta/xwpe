@@ -970,6 +970,10 @@ int e_status_room(void);
 int e_status_keep_until_free(const char *text);
 void e_status_say_when_free(const char *text);
 void e_status_stand(const char *text);
+/* What the question "is the line still true?" answers. */
+#define E_STATUS_OVER  0   /* no: it leaves the row */
+#define E_STATUS_NEWS  1   /* yes, and his next key takes it away once he has had time to read it */
+#define E_STATUS_STAYS 2   /* yes, and no key takes it away */
 void e_status_stand_while(const char *text, int (*still)(void));
 void e_status_stand_end(void);
 void e_status_stand_gives_way(void);

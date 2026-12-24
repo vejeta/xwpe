@@ -100,6 +100,7 @@ typedef struct {
  int            thought;       /* the turn is only a thought: shown whole, no tool line taken from it */
  int            fell_back;     /* this chat already retried with the fallback model */
  size_t         shown;         /* bytes of `full` already painted (decided==1)   */
+ int            failed;        /* the turn ended with an error, not an answer      */
  int            web_declined;  /* the user answered the web notice with "not now":
                                   this question does not ask again              */
  char          *sources;       /* the URLs this question's web tools read, for
@@ -1623,15 +1624,17 @@ static FENSTER *ai_top_window(const FENSTER *f)
 
 /* ---- the assistant never changes the window the user types in ----------------
  * The pane and Messages are opened behind that window and written where they
- * stand.  Only his own command brings the pane forward (Alt-A A, Esc on a
- * running task, Alt-A O on a question under a zoomed file), in the step of
- * that key.  What he would want to know in another window is one line on the
+ * stand.  Only his own command brings one forward (Alt-A A the pane, Alt-A O
+ * the window of a question that waits), in the step of that key.  What he would want to know in another window is one line on the
  * status row with the key that takes him there. */
 
 /* What the status row says when a task ends while he is in another window. */
 #define AI_FINISHED_WORDS      "The assistant has finished"
 #define AI_ANSWERED_WORDS      "The assistant has answered"
-#define AI_FAILED_WORDS        "The assistant stopped on an error"
+#define AI_FAILED_WORDS        "The assistant stopped on an error"   /* no reason was given */
+#define AI_FAILED_FMT          "The assistant stopped: %s - %s to go to it"
+#define AI_FAILED_WHY_MAX      120     /* the reason kept for the row; the pane has it whole */
+#define AI_FAILED_WHY_LEAST    12
 #define AI_STOPPED_WORDS       "The assistant has stopped"
 #define AI_NOT_STARTED_WORDS   "The assistant could not start"
 #define AI_SESSION_ENDED_WORDS "The assistant's session has ended"
@@ -1641,6 +1644,7 @@ static FENSTER *ai_top_window(const FENSTER *f)
 #define AI_HIDDEN_LINE_MAX     400
 
 static const char *ai_live_key_label(int action, char *buf, size_t n);
+static char g_ai_failed_why[AI_FAILED_WHY_MAX];   /* why the task that is ending failed, "" when nothing says */
 static int g_ai_finished_stands = 0;   /* the status row's standing line is one of the words above */
 
 /**
@@ -1649,21 +1653,54 @@ static int g_ai_finished_stands = 0;   /* the status row's standing line is one 
  * Asked by the status row before it draws the line again, so the line goes as
  * soon as he is in the pane (Alt-A A, F6, a click, the close of the window
  * above it) or the pane is closed.
- * Return: 1 while the pane is open behind the window he is in.
+ * Return: E_STATUS_NEWS while the pane is open behind the window he is in,
+ * E_STATUS_STAYS when a zoomed file hides it, else E_STATUS_OVER.
  */
 static int ai_finished_still(void)
 {
  FENSTER *pane = WpeEditor ? ai_pane_existing(WpeEditor) : NULL;
 
  if (pane && e_window_top(WpeEditor) != pane)
-  return 1;
+  return e_window_hidden(pane) ? E_STATUS_STAYS : E_STATUS_NEWS;   /* under a zoomed file nothing else tells him */
  g_ai_finished_stands = 0;
- return 0;
+ return E_STATUS_OVER;
+}
+
+/**
+ * ai_failed_note - Keep the reason a task failed, for the status row's line at its end.
+ * @why: the words of the server or of the connection, as the pane has them.
+ */
+static void ai_failed_note(const char *why)
+{
+ const char *from = why ? why : "";
+
+ if (from[0] == '[' && strstr(from, "] "))
+  from = strstr(from, "] ") + 2;                 /* the pane's own mark ("[AI] ") says nothing here */
+ WPE_FMT_SHOWN(g_ai_failed_why, "%.*s", (int)strcspn(from, "\r\n"), from);
+}
+
+/**
+ * ai_failed_line - The line for a task that failed, its reason cut to what the row has room for.
+ * @line/@n: receive it; @key: the key that goes to the pane.
+ *
+ * What the user gets: why it failed and the key, both whole on a row of
+ * eighty columns when the reason is a few words; a longer reason is cut and
+ * marked, and the pane has it whole.
+ */
+static void ai_failed_line(char *line, size_t n, const char *key)
+{
+ char why[AI_FAILED_WHY_MAX];
+ int room = e_status_room() - (int)strlen(AI_FAILED_FMT) - (int)strlen(key);
+
+ if (room < AI_FAILED_WHY_LEAST) room = AI_FAILED_WHY_LEAST;
+ if (room > (int)sizeof why) room = (int)sizeof why;
+ wpe_fmt_shown(why, (size_t)room, "%s", g_ai_failed_why);
+ wpe_fmt_shown(line, n, AI_FAILED_FMT, why, key);
 }
 
 /**
  * ai_finished_say - A task ended: say it on the status row to a user who is in another window.
- * @words: what happened (AI_FINISHED_WORDS and its kin).
+ * @words: what happened (AI_FINISHED_WORDS and its kin); NULL when it failed: the reason is said.
  *
  * What the user gets: his window and his keyboard stay his, and the row names
  * the key that shows the answer.  The line stays through his keys until he
@@ -1677,7 +1714,11 @@ static void ai_finished_say(const char *words)
 
  if (!ai_finished_still() || !ai_live_key_label(WPE_ACT_AI_ASK, key, sizeof key))
   return;
- WPE_FMT_SHOWN(line, "%s: %s to go to it", words, key);
+ if (!words && g_ai_failed_why[0])
+  ai_failed_line(line, sizeof line, key);
+ else
+  WPE_FMT_SHOWN(line, "%s: %s to go to it", words ? words : AI_FAILED_WORDS, key);
+ WPE_FMT_SHOWN(g_ai_failed_why, "%s", "");
  wpe_ai_trace("status row says %s", line);
  if (e_debug_bar_wanted(WpeEditor)) {
   e_status_say_when_free(line);            /* until his next key: the row names the stepping keys he works with */
@@ -3617,6 +3658,7 @@ static void ai_chat_report_transport_error(ai_chat_session *s)
     says host:port and why instead of the bare transport line. */
  if (!line)
   line = AI_CHAT_TRANSPORT_LINE;
+ ai_failed_note(line);
  if (wf && ai_chat_waiting_line_stands(s)) {
   ai_pane_set_last_as(wf, line, AI_ROLE_ERROR);
   return;
@@ -3638,6 +3680,7 @@ static void ai_chat_end_on_transport_error(ai_chat_session *s)
  FENSTER *wf = ai_pane_win(s->ref);
  ai_chat_report_transport_error(s);
  wpe_ai_trace("chat transport error");
+ s->failed = 1;
  ai_chat_turn_over(s);
  if (wf)
   ai_pane_paint(wf);
@@ -3920,6 +3963,10 @@ static int ai_chat_end_empty_reply(ai_chat_session *s)
  }
  if (wf)
   ai_chat_show_empty_reply(wf, emsg);
+ if (emsg) {
+  ai_failed_note(emsg);
+  s->failed = 1;
+ }
  free(emsg);
  return 0;
 }
@@ -4068,9 +4115,11 @@ static int ai_chat_end_cut_reply(ai_chat_session *s)
  ai_pane(s->ref, line, AI_ROLE_ERROR, 0);
  if (!s->thought)                      /* a thought is never kept as what the assistant said */
   ai_chat_save_cut_reply(s, emsg);
+ ai_failed_note(emsg);
  free(emsg);
  ai_chat_session_save(s->ref);
  wpe_ai_trace("chat cut by an error");
+ s->failed = 1;
  ai_chat_turn_over(s);
  return 1;
 }
@@ -6434,6 +6483,7 @@ static void ai_chat_next_turn(ai_chat_session *s)
  if (!msgs) {
   free(sys);
   ai_pane(f, "[AI error] out of memory", AI_ROLE_ERROR, 0);
+  s->failed = 1;
   ai_chat_turn_over(s);
   return;
  }
@@ -6451,6 +6501,8 @@ static void ai_chat_next_turn(ai_chat_session *s)
  free(msgs);
  if (!s->st) {
   ai_pane(f, err[0] ? err : "[AI error] could not start", AI_ROLE_ERROR, 0);
+  ai_failed_note(err);
+  s->failed = 1;
   ai_chat_turn_over(s);
   return;
  }
@@ -7501,8 +7553,7 @@ static void ai_chat_remember_home(FENSTER *f)
  * @f: the window the request came from.
  *
  * The one place the pane comes forward, and only in the step of his key
- * (Alt-A A, Esc on a running task, Alt-A O): what he types next is in its
- * input row.  Work the assistant does by itself never calls it.
+ * (Alt-A A): what he types next is in its input row.  Work the assistant does by itself never calls it.
  */
 static void ai_chat_go_to_pane(FENSTER *f)
 {
@@ -7558,18 +7609,16 @@ static void e_ai_chat_arm(FENSTER *f, int greets)
 }
 
 /**
- * ai_chat_offer_input - Leave the pane ready to type in after his Esc on a task.
+ * ai_chat_offer_input - Leave the pane ready to type in after a task was stopped.
  * @f: the window the cancelled task belonged to.
  *
- * The user can continue right there (ask a follow-up, a new question)
- * instead of facing a dead pane; the Esc is his key, so the pane comes in
- * front.  A chat that is already armed keeps its input row and its home
- * window; arming it again would leave a second input row in the transcript
- * and forget the file Esc returns to.
+ * The user can continue in the pane (a follow-up, a new question) instead of
+ * facing a dead one; no window changes its place.  A chat that is already
+ * armed keeps its input row and its home window; arming it again would leave
+ * a second input row in the transcript and forget the file Esc returns to.
  */
 static void ai_chat_offer_input(FENSTER *f)
 {
- ai_chat_go_to_pane(f);
  if (!g_ai_chat_pane || !g_ai_chat_focus)
   e_ai_chat_arm(f, 1);
 }
@@ -7768,7 +7817,7 @@ static enum ai_chat_key_action ai_chat_key_action(int c)
 }
 
 /* What the status row says to an Enter that is not taken for a send. */
-#define AI_UNCOVERED_LINE "Not sent: the assistant's pane came in front. Enter again in a second sends it"
+#define AI_UNCOVERED_LINE "Not sent: you are in the assistant's pane. Enter again in a second sends it"
 
 /**
  * ai_pane_uncovered_by - The window @closing goes: is the chat's pane the next in front?
@@ -7797,22 +7846,24 @@ static void ai_pane_uncovered_by(const FENSTER *closing)
 }
 
 /**
- * ai_pane_key_after_close - A key in the pane that a close brought in front: has he paused yet?
+ * ai_pane_key_too_soon - A key in a pane he did not ask for: may it send?
+ * @is_enter: the key is the Enter that sends.
  *
- * Once a second has passed with no key he has seen the pane, and every key
- * is his chat's from then on, the one just read included.
- * Return: 1 while he has not.
+ * The first Enter sends only after a second with no key: until then the row
+ * may hold code he typed on for his file.  From that Enter on the pane is a
+ * chat like any other.
+ * Return: 1 for an Enter that must not send.
  */
-static int ai_pane_key_after_close(void)
+static int ai_pane_key_too_soon(int is_enter)
 {
  if (!g_ai_pane_uncovered)
   return 0;
- if (wpe_paint_key_after_silence()) {
+ if (is_enter && wpe_paint_key_after_silence()) {
   g_ai_pane_uncovered = 0;
   return 0;
  }
- wpe_paint_quiet_restart();
- return 1;
+ wpe_paint_quiet_restart();                       /* the second begins again at every key */
+ return is_enter;
 }
 
 /**
@@ -7870,7 +7921,7 @@ static void ai_chat_type_char(FENSTER *wf, int c)
  */
 static void ai_chat_input_act(FENSTER *wf, enum ai_chat_key_action action, int c)
 {
- int too_soon = ai_pane_key_after_close();
+ int too_soon = ai_pane_key_too_soon(action == AI_KEY_SEND);
 
  switch (action) {
  case AI_KEY_PASTE_BREAK:                /* pasted text is literal */
@@ -11455,6 +11506,7 @@ static void ai_op_make_current(ai_async_op *op)
  op->gen = ++g_ai_op_gen;
  g_ai_op = op;
  ai_finished_line_ends();           /* the next task starts: the last one's line is old */
+ WPE_FMT_SHOWN(g_ai_failed_why, "%s", "");
 }
 
 /** ai_op_of_gen - The running task of generation @gen, or NULL when it has ended. */
@@ -12452,6 +12504,7 @@ static void ai_op_deliver_held(ai_async_op *op)
 static unsigned long g_ai_acted = 0;        /* the user's events at his last act  */
 static int           g_ai_question_asked = 0;  /* a box opened in the step that ran */
 static unsigned long g_ai_waiting_gen = 0;  /* the task whose question waits, or 0 */
+#define AI_HOST_GEN (~0UL)                  /* the hosted engine in the place of a task's number */
 
 /**
  * ai_question_acted - The user acted: the next question may open by itself.
@@ -12516,8 +12569,11 @@ static void ai_net_key_drop(unsigned long gen)
   g_ai_key_gen = 0;
 }
 
+/* What the status row says while a question waits for him; it fits forty columns. */
+#define AI_ASKS_FMT "The assistant asks: %s to answer"
 /* The line on the status row that says the open question is asked, "" when none is. */
 static char g_ai_question_line[AI_FINISHED_LINE_MAX];
+static int g_ai_question_from = -1;       /* the number of the window he left to answer, or -1 */
 
 /** ai_question_line_over - The question is answered: its line leaves the status row. */
 static void ai_question_line_over(void)
@@ -12563,40 +12619,71 @@ static FENSTER *ai_question_place_window(void)
 }
 
 /**
- * ai_question_go_to_place - His key opened the question: he sees it.
+ * ai_question_go_to_place - His key opened the question: he goes to it.
  *
- * What the user gets: Alt-A O under a zoomed file brings the pane, or the
- * Messages window with the review, in front.  One he can already see stays
- * where it stands, and his file stays in front.
+ * What the user gets: Alt-A O brings the pane, or the Messages window with
+ * the review, in front, so the keys he types are the question's, and
+ * ai_question_over brings him back to where he was.
  */
 static void ai_question_go_to_place(void)
 {
- FENSTER *place = ai_question_place_window();
+ FENSTER *place = ai_question_place_window(), *front = e_window_top(WpeEditor);
 
- if (place && e_window_hidden(place))
-  e_window_raise(WpeEditor, place);
+ if (!place || place == front)
+  return;
+ if (g_ai_question_from < 0)
+  g_ai_question_from = WpeEditor->edt[WpeEditor->mxedt];
+ e_window_raise(WpeEditor, place);
 }
 
 /**
- * ai_question_announce - Say on the status row that the assistant asks something.
- * @label: the key that arms an unarmed question, or NULL for one that takes its answer now.
+ * ai_question_over - The question is answered: he goes back to the window he came from.
  *
- * What the user gets: a run goes on beside his file, so he may not be looking
- * at the pane when it asks; the row he reads in any window says it, with the
- * key.  Nothing is said to a user who is in that window already.
+ * What the user gets: he left his file with Alt-A O to answer, so his next key
+ * after the answer is in his file again and the run goes on beside it.  A user
+ * who was in the question's window all the time stays there.
+ */
+static void ai_question_over(void)
+{
+ int from = g_ai_question_from;
+
+ ai_question_line_over();
+ g_ai_question_from = -1;
+ if (from >= 0 && e_window_top(WpeEditor))
+  e_switch_window(from, e_window_top(WpeEditor));
+}
+
+/**
+ * ai_review_changes - Review what a run changed, then take him back to where he was.
+ * @f: any window of the editor.
+ */
+static void ai_review_changes(FENSTER *f)
+{
+ wpe_ai_changeset_review(f);
+ ai_question_over();
+}
+
+/**
+ * ai_question_announce - Say on the status row that an open question waits for his key.
+ * @label: the key that opens it to his answer.
  */
 static void ai_question_announce(const char *label)
 {
+ WPE_FMT_SHOWN(g_ai_question_line, AI_ASKS_FMT, label);
+ e_status_say_when_free(g_ai_question_line);
+}
+
+/**
+ * ai_question_place_is_front - Is the window that shows the question's rows the one he types in?
+ *
+ * A key belongs to the window in front, so a question shown in another one
+ * never takes it.
+ */
+static int ai_question_place_is_front(void)
+{
  FENSTER *place = ai_question_place_window();
 
- if (!place || e_window_top(WpeEditor) == place)
-  return;
- if (label)
-  WPE_FMT_SHOWN(g_ai_question_line, "The assistant asks: %s to answer, Esc to refuse", label);
- else
-  WPE_FMT_SHOWN(g_ai_question_line, "The assistant asks: answer in %s",
-                g_ai_net_place == WPE_PANE_MESSAGES ? "Messages" : "its pane");
- e_status_say_when_free(g_ai_question_line);
+ return place && e_window_top(WpeEditor) == place;
 }
 
 /**
@@ -12629,15 +12716,14 @@ static void ai_question_quiet_need(void)
  * (NULL for a box, which says it on its own last row); @place: the window
  * that shows its rows.
  *
- * Return: 1 when it is armed (the user is waiting for it and sees it), 0 when
- * keys were pressed since his last act, or it is under a zoomed file, and it
- * waits for the arming key.
+ * Return: 1 when it is armed (the user is waiting for it, in the window that
+ * shows it or before its box), 0 when keys were pressed since his last act or
+ * he types in another window, and it waits for the arming key.
  */
 static int ai_question_opens_in(FENSTER *f, WpePane place)
 {
  char key[AI_KEY_LABEL_MAX], line[120];
  const char *label;
- FENSTER *shown_in;
 
  g_ai_question_asked = 1;
  wpe_paint_quiet_hook(ai_question_quiet);
@@ -12656,14 +12742,10 @@ static int ai_question_opens_in(FENSTER *f, WpePane place)
  g_ai_net_place = place;
  if (f && (g_ai_net_by_key || wpe_paint_opens_in_key_turn()))
   ai_question_go_to_place();
- shown_in = f ? ai_question_place_window() : NULL;
- if (shown_in && e_window_hidden(shown_in))
-  g_ai_net_armed = 0;                        /* he cannot read it: no key of his is its answer */
- if (g_ai_net_armed) {
-  if (f)
-   ai_question_announce(NULL);
+ if (f && !ai_question_place_is_front())
+  g_ai_net_armed = 0;                        /* his keys are another window's: none of them is its answer */
+ if (g_ai_net_armed)
   return 1;
- }
  wpe_ai_trace("question opens unarmed (events %lu, acted %lu)", wpe_paint_user_events(), g_ai_acted);
  label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
  if (f && label && e_window_is_open(WpeEditor, f)) {
@@ -12707,7 +12789,7 @@ static int ai_question_arm_step(int c)
    g_ai_net_by_key = 1;
    wpe_ai_trace("question armed");
    if (g_ai_net_in_pane)
-    ai_question_go_to_place();    /* under a zoomed file: his key shows it */
+    ai_question_go_to_place();    /* his key takes him to it */
    ai_question_acted();
   }
   return 1;
@@ -12925,21 +13007,25 @@ static int ai_dial_passes(int is_run);   /* the dial's owner, below */
  * ai_step_will_ask - Does delivering this kept reply open a question or review?
  * @op: the task whose reply is kept.
  *
- * An Edit and a Complete always review their reply, the end of an agent's or a
- * plan's run reviews what it changed when a look at it (no box, no key read)
- * finds something: a run that changed nothing is over, with no question to
- * open.  A turn that names a tool the dial does not pass asks first.  Every other reply goes on at once.  This is
+ * An Edit and a Complete always review their reply, a Multi-file run that
+ * proposes files asks whether to apply them, and the end of an agent's run
+ * reviews what it changed when a look at it (no box, no key read) finds
+ * something: a run that changed nothing is over, with no question to open.  A turn that names a tool the dial does not pass asks first.  Every other reply goes on at once.  This is
  * the comfortable case: the step waits and says so.  A question it does not
  * foresee still opens unarmed (wpe_ai_question_opens), so a wrong guess costs
  * a keystroke and never an approval.
  * Return: 1 when it may.
  */
+static int ai_plan_proposes(const ai_async_op *op);   /* with Multi-file */
+
 static int ai_step_will_ask(const ai_async_op *op)
 {
  int i;
 
  if (op->reply_kind == AI_REPLY_EDIT || op->reply_kind == AI_REPLY_COMPLETE)
   return 1;
+ if (op->reply_kind == AI_REPLY_FINISH && op->kind && strcmp(op->kind, AI_KIND_PLAN) == 0)
+  return ai_plan_proposes(op);
  if (op->reply_kind == AI_REPLY_FINISH)
   return op->checkpointed && wpe_ai_changeset_has_rows();
  if (op->reply_kind != AI_REPLY_CONV || !op->acc)
@@ -12954,28 +13040,38 @@ static int ai_step_will_ask(const ai_async_op *op)
 static const char *ai_live_key_label(int action, char *buf, size_t n);
 
 /**
- * ai_question_wait - Say that a question waits, and keep the step.
- * @op: the task.
+ * ai_question_wait_say - Say that a question waits for him, in the pane and on the status row.
+ * @gen: the run it belongs to; @kind: its name in the trace; @who: the words the line begins with;
+ * @f: the window the pane belongs to, NULL when it is gone.
  *
- * The run stands still, as it does under an open question; the pane says in
- * one line which key opens it.  The line stays until the question is
- * answered or the run ends.
+ * The run stands still, as it does under an open question; the line says
+ * which key opens it and stays until the question is answered or the run
+ * ends.
  */
-static void ai_question_wait(ai_async_op *op)
+static void ai_question_wait_say(unsigned long gen, const char *kind, const char *who, FENSTER *f)
 {
  char key[AI_KEY_LABEL_MAX], line[160];
  const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
 
- if (g_ai_waiting_gen == op->gen)
+ if (g_ai_waiting_gen == gen)
   return;
- g_ai_waiting_gen = op->gen;
+ g_ai_waiting_gen = gen;
  ai_finished_line_ends();       /* the question's line takes the row */
- wpe_ai_trace("%s question waits for the user", op->kind ? op->kind : "task");
- WPE_FMT_SHOWN(line, "%s: a question waits for you%s%s%s", op->label ? op->label : "[AI]",
+ wpe_ai_trace("%s question waits for the user", kind);
+ WPE_FMT_SHOWN(line, "%s: a question waits for you%s%s%s", who,
                label ? " - " : "", label ? label : "", label ? " opens it" : "");
- if (e_window_is_open(op->cn, op->f))
-  ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
+ if (f)
+  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ if (label)
+  WPE_FMT_SHOWN(line, AI_ASKS_FMT, label);
  e_status_stand(line);          /* stays on the status row through the user's keys */
+}
+
+/** ai_question_wait - The task's question waits for him (ai_question_wait_say). */
+static void ai_question_wait(ai_async_op *op)
+{
+ ai_question_wait_say(op->gen, op->kind ? op->kind : "task", op->label ? op->label : "[AI]",
+                      e_window_is_open(op->cn, op->f) ? op->f : NULL);
 }
 
 /**
@@ -13003,22 +13099,44 @@ static void ai_question_forget(ai_async_op *op)
 }
 
 /**
- * ai_review_is_hidden - Would the review at this run's end open where he cannot see it?
- * @op: the run whose reply is kept.
+ * ai_pane_question_is_elsewhere - Would a question in the pane open beside the window he types in?
+ * @cn: the desktop.
  *
- * What the user gets: the rows and keys of a review are in Messages, beside
- * the pane.  Under a zoomed file they are not on the screen, so the review
- * waits, the status row names its key, and that key brings Messages forward.
+ * Under a zoomed file, which hides the pane, the question comes in its box
+ * over the file instead.
+ * Return: 1 when the pane is open, in sight and not in front.
+ */
+static int ai_pane_question_is_elsewhere(ECNT *cn)
+{
+ FENSTER *pane = ai_pane_existing(cn);
+
+ return pane && e_window_top(cn) != pane && !e_window_hidden(pane);
+}
+
+/**
+ * ai_step_asks_elsewhere - Would this step's question open in a window that is not in front?
+ * @op: the task whose reply is kept.
+ *
+ * What the user gets: a review is in Messages and a command's approval in the
+ * pane.  While he types in another window they wait and the status row names
+ * the key: "yield x;" in his file never runs a command by its y, however long
+ * he had paused.  A box over his window opens as before.
  * Return: 1 when it has to wait for the key.
  */
-static int ai_review_is_hidden(const ai_async_op *op)
+static int ai_step_asks_elsewhere(const ai_async_op *op)
 {
- FENSTER *pane;
+ int i;
 
- if (op->reply_kind != AI_REPLY_FINISH || g_ai_key_gen == op->gen)
+ if (g_ai_key_gen == op->gen)
+  return 0;                          /* Alt-A O: he goes to it */
+ if (op->reply_kind == AI_REPLY_FINISH)
+  return op->checkpointed && e_window_pane(e_window_top(op->cn)) != WPE_PANE_MESSAGES;
+ if (op->reply_kind != AI_REPLY_CONV || !op->acc || !ai_pane_question_is_elsewhere(op->cn))
   return 0;
- pane = ai_pane_existing(op->cn);
- return pane && e_window_hidden(pane);
+ for (i = 0; i < AI_TOOLS_THAT_ASK; i++)
+  if (ai_tools_that_ask[i].is_run && strstr(op->acc, ai_tools_that_ask[i].name))
+   return 1;
+ return 0;
 }
 
 /**
@@ -13040,7 +13158,7 @@ static void ai_reply_turn(void *data)
   ai_net_key_drop(gen);                 /* the run is gone: nobody has Alt-A O's key */
   return;
  }
- if ((!ai_question_may_open() || ai_review_is_hidden(op)) && ai_step_will_ask(op)) {   /* the look at the changes only when it decides */
+ if ((!ai_question_may_open() || ai_step_asks_elsewhere(op)) && ai_step_will_ask(op)) {   /* the look at the changes only when it decides */
   ai_net_key_drop(gen);                 /* it waits again: that key was for a question that did not open */
   ai_question_wait(op);
   return;
@@ -13049,7 +13167,7 @@ static void ai_reply_turn(void *data)
  g_ai_question_asked = 0;
  g_ai_delivering_gen = gen;
  ai_op_deliver_held(op);
- ai_question_line_over();
+ ai_question_over();
  g_ai_delivering_gen = 0;
  ai_net_key_drop(gen);
 }
@@ -13364,10 +13482,10 @@ static void ai_give_up_task(void)
 /**
  * wpe_ai_cancel - His Esc: end the running task, or the hook of an accepted change.
  *
- * The pane comes in front ready to type in, so he can continue right there
- * (a follow-up, a new question).  A check before a task is the exception: no
- * model may be chosen yet, so he stays in the window he asked from; and the
- * check before the chat gives the chat up, with what he typed for it.
+ * Esc means stop: he stays in the window he pressed it in, so the code he
+ * types on is code, and the status row says that the task has stopped and
+ * which key goes to the pane, whose input row is ready.  The check before the
+ * chat gives the chat up, with what he typed for it.
  */
 void wpe_ai_cancel(void)
 {
@@ -13377,6 +13495,10 @@ void wpe_ai_cancel(void)
  switch (ai_drop_task(&f)) {
  case AI_DROPPED_TASK:
   ai_chat_offer_input(f);
+  ai_finished_say(AI_STOPPED_WORDS);
+  break;
+ case AI_DROPPED_CHECK:                 /* no model may be chosen yet: no input row that would send without one */
+  ai_finished_say(AI_STOPPED_WORDS);
   break;
  case AI_DROPPED_CHAT_CHECK:
   ai_input_clear();
@@ -13954,12 +14076,13 @@ static void ai_chat_op_end(ai_chat_session *s)
 static void ai_chat_turn_over(ai_chat_session *s)
 {
  FENSTER *began_in = s->ref;
+ const char *words = s->failed ? NULL : AI_ANSWERED_WORDS;
 
  s->active = 0;
  ai_chat_op_end(s);
  ai_chat_finish(s);
  ai_pane_paint(began_in);
- ai_finished_say(AI_ANSWERED_WORDS);
+ ai_finished_say(words);
  ai_queue_run();
 }
 
@@ -14839,6 +14962,7 @@ static void ai_conv_next_turn(ai_async_op *op)
    ai_pane(op->f, l, AI_ROLE_ERROR, 0);
   }
   op->end_reason = AI_END_ERROR;
+  ai_failed_note(err);
   ai_conv_end(op);
   return;
  }
@@ -15177,13 +15301,20 @@ static int e_ai_menu_retry_shorter(FENSTER *f)
  return 0;
 }
 
+/** ai_question_waits_in_host - Does a request of the hosted engine wait for the user? */
+static int ai_question_waits_in_host(void)
+{
+ return g_ai_waiting_gen == AI_HOST_GEN;
+}
+
 /**
- * ai_question_waits - Does a question of the running task wait for the user?
+ * ai_question_waits - Does a question of the running task, or a request of the hosted engine, wait for the user?
  * Return: 1 while it does.
  */
 static int ai_question_waits(void)
 {
- return g_ai_op && g_ai_waiting_gen == g_ai_op->gen && g_ai_op->ready;
+ return ai_question_waits_in_host() ||
+        (g_ai_op && g_ai_waiting_gen == g_ai_op->gen && g_ai_op->ready);
 }
 
 /**
@@ -15194,6 +15325,10 @@ static int ai_question_waits(void)
  * is never its answer: it is the user's act, and the question opens at the
  * key loop's turn, whole, with nothing typed since in front of it.
  */
+#ifdef WPE_AI_AGENT_HOST
+static void host_held_turn(void *data);   /* with the hosted engine, below */
+#endif
+
 static int e_ai_menu_open_question(FENSTER *f)
 {
  void *gen;
@@ -15202,11 +15337,20 @@ static int e_ai_menu_open_question(FENSTER *f)
   wpe_ai_flash(f, AI_NO_QUESTION_LINE);
   return 0;
  }
- gen = (void *)(uintptr_t)g_ai_op->gen;
- ai_question_unwait();
  ai_question_acted();
- g_ai_key_gen = g_ai_op->gen;
- wpe_paint_at_turn(ai_reply_turn, gen, "the assistant's question");
+#ifdef WPE_AI_AGENT_HOST
+ if (ai_question_waits_in_host()) {
+  ai_question_unwait();
+  g_ai_key_gen = AI_HOST_GEN;
+  wpe_paint_at_turn(host_held_turn, NULL, "the hosted engine's request");
+ } else
+#endif
+ {
+  gen = (void *)(uintptr_t)g_ai_op->gen;
+  ai_question_unwait();
+  g_ai_key_gen = g_ai_op->gen;
+  wpe_paint_at_turn(ai_reply_turn, gen, "the assistant's question");
+ }
  if (!ai_screen_idle())            /* the File Manager or a list is on top: it waits for a text window */
   wpe_ai_flash(f, AI_QUESTION_IN_TEXT_LINE);
  return 0;
@@ -15223,6 +15367,7 @@ static int e_ai_menu_open_question(FENSTER *f)
 static void ai_conv_report_backend_error(ai_async_op *op)
 {
  char l[360];
+ ai_failed_note(ai_op_backend_error_text(op, ""));
  if (!e_window_is_open(op->cn, op->f)) return;
  snprintf(l, sizeof l, "%s: backend error: %.300s", op->label,
           ai_op_backend_error_text(op, "no result"));
@@ -15505,6 +15650,7 @@ static void ai_conv_fd_cb(int fd, void *data)
   ai_op_stream_close(op);
   ai_spin_end(&op->spin, cn);       /* the error line takes the waiting line's place */
   if (e_window_is_open(cn, f)) ai_pane(f, line, AI_ROLE_ERROR, 0);
+  ai_failed_note(line);
   op->transport_failed = 1;         /* the run stops on this line, no follow-up */
   wpe_ai_trace("conv transport error (stopped)");
   op->end_reason = reason;
@@ -15522,6 +15668,24 @@ static void ai_conv_fd_cb(int fd, void *data)
  ai_stream_watch(op->fd, op->st, ai_conv_fd_cb, op);
 }
 
+/**
+ * ai_end_words - What the status row says of a run that has ended.
+ *
+ * What the user gets: a run that did its work has finished; one the server or
+ * the connection failed stopped on an error; one the editor ended (the step
+ * limit, going round, a reply cut at its limit) has stopped.  The pane says
+ * the rest.
+ * Return: the words for ai_finished_say, NULL when it failed.
+ */
+static const char *ai_end_words(const ai_async_op *op)
+{
+ const char *why = op->end_reason;
+
+ if (op->transport_failed || (why && strcmp(why, AI_END_ERROR) == 0))
+  return NULL;
+ return why && strcmp(why, AI_END_DONE) != 0 ? AI_STOPPED_WORDS : AI_FINISHED_WORDS;
+}
+
 static void ai_conv_finish(ai_async_op *op)
 {
  ai_op_trace_end(op, op->end_reason ? op->end_reason : AI_END_DONE);
@@ -15534,7 +15698,7 @@ static void ai_conv_finish(ai_async_op *op)
  }
  if (op->finish && e_window_is_open(op->cn, op->f)) {
   op->finish(op);
-  ai_finished_say(op->transport_failed ? AI_FAILED_WORDS : AI_FINISHED_WORDS);
+  ai_finished_say(ai_end_words(op));
  }
  ai_op_free(op);
  ai_queue_run();                    /* start the next queued request, if any */
@@ -18354,14 +18518,17 @@ static int ai_consent_gate(FENSTER *f, int *pass_key)
   int c = wpe_ai_question_key(&ask);
   if (c == WPE_ESC || e_toupper(c) == 'N') {
    ai_pane(f, "[AI] not enabled - press Alt-A again when you want it", AI_ROLE_MACHINERY, 0);
+   ai_question_over();
    return 0;
   }
   if (e_toupper(c) == 'Y' || c == 13 || c == '\r' || c == '\n') {
    ai_consent_remember();
+   ai_question_over();
    return 1;
   }
   if (ai_menu_has_key(c)) {          /* habitual Alt-A <letter>: enable + do it */
    ai_consent_remember();
+   ai_question_over();
    if (pass_key) *pass_key = c;
    return 1;
   }
@@ -19508,6 +19675,7 @@ static int ai_approval_ask_shown(FENSTER *f, char *shown, const char *what, cons
  ai_pane_ask_settle(f, &ask);
  answer = AI_ANSWER_LOST;
  if (ai_approval_in_view(f)) answer = ai_agent_read_yes_no(f, &ask);
+ ai_question_over();
  if (answer == AI_ANSWER_LOST) {
   ai_approval_too_big(f, what, noun, refusal);
   return 0;
@@ -24575,7 +24743,7 @@ static void ai_agent_finish(ai_async_op *op)
     dial may have been lowered again after the writes it allowed. */
  if (op->checkpointed && wpe_ai_checkpoint_active()) {
   wpe_ai_mock_hold("review");
-  wpe_ai_changeset_review(op->f);
+  ai_review_changes(op->f);
  }
  ai_agent_offer_follow_up(op);
 }
@@ -25109,6 +25277,14 @@ typedef struct {
  int    nsc;
  int    strays;     /* replies in a row that held an @@END no call opens */
 } ai_plan_data;
+
+/** ai_plan_proposes - Does this Multi-file run end with files to apply, so its box will ask? */
+static int ai_plan_proposes(const ai_async_op *op)
+{
+ const ai_plan_data *pd = op->ud;
+
+ return pd && pd->np > 0;
+}
 
 static void ai_plan_free_data(void *ud)
 {
@@ -26017,8 +26193,8 @@ static void host_live_tick(void *data)
 {
  wpe_ai_live_in in;
  (void)data;
- if (!g_host || !g_host_turn || g_host_in_prompt || !g_host_win)
-  return;
+ if (!g_host || !g_host_turn || g_host_in_prompt || wpe_host_holds(g_host) || !g_host_win)
+  return;                              /* a request that waits for him is no silence of the engine */
  if (!e_window_is_open(g_host_cn, g_host_win))
   return;
  host_live_read_session(&in);
@@ -26054,6 +26230,8 @@ static void e_ai_host_end(const char *why)
  host_end_deferred_clear();
  host_deadline_disarm();
  host_live_end();
+ if (ai_question_waits_in_host())
+  ai_question_unwait();                /* its request goes with the session */
  g_host_interrupting = 0;
  if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
  if (g_host) { wpe_host_free(g_host); g_host = NULL; }
@@ -26491,7 +26669,9 @@ static void host_ev_result(const char *summary, int is_error, void *ud)
  host_turn_end_notice(f, summary, is_error);
  wpe_ai_trace("host result is_error=%d interrupted=%d", is_error, g_host_interrupting);
  host_turn_finish();
- ai_finished_say(is_error ? AI_FAILED_WORDS : AI_FINISHED_WORDS);
+ if (is_error)
+  ai_failed_note(summary);
+ ai_finished_say(is_error ? NULL : AI_FINISHED_WORDS);
 }
 
 /**
@@ -27942,10 +28122,35 @@ static void host_ev_denied_written(const char *path, int by_user, void *ud)
   wpe_ai_pane_error(f, line);
 }
 
+/**
+ * host_ev_holds_request - Does this request wait until he opens its question?
+ *
+ * What the user gets: he types in his file while the engine works, and a
+ * request that would ask him waits as a question of the built-in agent does:
+ * no box takes his letters, the status row names the key.  A read, and a
+ * request the dial passes, go on at once; a question this does not foresee
+ * opens unarmed.
+ * Return: 1 when it waits.
+ */
+static int host_ev_holds_request(const char *tool, const wpe_host_act *act, void *ud)
+{
+ enum host_tool_class cls = ai_host_tool_class(tool);
+
+ (void)act;
+ (void)ud;
+ if (cls == HOST_TOOL_CLASS_READ)
+  return 0;
+ if (ai_question_may_open() && (cls == HOST_TOOL_CLASS_WRITE || !ai_pane_question_is_elsewhere(g_host_cn)))
+  return 0;                             /* he waits for it: a write's box, or a question in the window he is in */
+ if (ai_host_tool_is_web(tool) && ai_web_is_off())
+  return 0;
+ return !ai_dial_passes(ai_host_tool_asks_under_edits(cls));
+}
+
 static const wpe_host_events g_host_ev = {
  host_ev_text, host_ev_tool, host_ev_file, host_ev_notice, host_ev_result,
  host_ev_permission, host_ev_written, host_ev_denied_written, host_ev_call,
- host_ev_tool_id, host_ev_tool_result
+ host_ev_tool_id, host_ev_tool_result, host_ev_holds_request
 };
 
 /* The files the built-in engine is given as the project's instructions, in order: the editor's own,
@@ -28057,7 +28262,7 @@ static void host_end_interrupt_overdue(void)
  if (!g_host || !g_host_interrupting) return;
  wpe_ai_trace("host interrupt deadline: session ended after %d s", e_ai_tool_timeout);
  if (wpe_ai_checkpoint_active() && ai_screen_idle())
-  wpe_ai_changeset_review(g_host_win);
+  ai_review_changes(g_host_win);
  host_end_session_notice();
 }
 
@@ -28111,6 +28316,58 @@ static void host_deadline_arm(void)
   g_host_deadline = WPE_TIMER_NONE;
 }
 
+/* The pane line when the editor's loop has no room to read the agent: its
+   output would never arrive, so the session ends. */
+#define HOST_UNWATCHED_LINE \
+ "[agent] could not watch the agent: too many open streams - session ended"
+
+static void host_fd_cb(int fd, void *data);
+
+/**
+ * host_wait_if_held - A request of the engine was held: say so, and read no more of its stream.
+ */
+static void host_wait_if_held(void)
+{
+ if (!g_host || !wpe_host_holds(g_host))
+  return;
+ if (g_host_fd >= 0) wpe_fd_del(g_host_fd);
+ ai_question_wait_say(AI_HOST_GEN, "host", "[agent]", g_host_win);
+}
+
+/**
+ * host_let_go - Handle the held request and what the engine said after it.
+ * @asks: 1 to put it to the user, 0 to answer it no (he stopped the turn).
+ */
+static void host_let_go(int asks)
+{
+ int turn_done = 0;
+
+ if (!g_host || !wpe_host_holds(g_host))
+  return;
+ if (!e_window_is_open(g_host_cn, g_host_win)) { e_ai_host_end(NULL); return; }
+ wpe_host_go_on(g_host, &g_host_ev, g_host_win, asks, &turn_done);
+ host_deadline_run_due();
+ if (!g_host)
+  return;
+ if (wpe_host_holds(g_host)) {
+  ai_question_wait_say(AI_HOST_GEN, "host", "[agent]", g_host_win);
+  return;
+ }
+ if (e_fd_watch(g_host_fd, POLLIN, host_fd_cb, NULL, "the agent") < 0)
+  e_ai_host_end(HOST_UNWATCHED_LINE);
+}
+
+/** host_held_turn - At the key loop's turn after Alt-A O: put the held request to him. */
+static void host_held_turn(void *data)
+{
+ (void)data;
+ g_ai_delivering_gen = AI_HOST_GEN;       /* the question it opens is the one his key asked for */
+ host_let_go(1);
+ ai_question_over();
+ g_ai_delivering_gen = 0;
+ ai_net_key_drop(AI_HOST_GEN);
+}
+
 /* fd-loop callback: drain and render the session's stream-json events. */
 static void host_fd_cb(int fd, void *data)
 {
@@ -28120,6 +28377,7 @@ static void host_fd_cb(int fd, void *data)
  if (!e_window_is_open(g_host_cn, g_host_win)) { e_ai_host_end(NULL); return; }
  wpe_host_pump(g_host, &g_host_ev, g_host_win, &turn_done, &hup);
  if (hup) host_end_hung_up();
+ else host_wait_if_held();
  host_deadline_run_due();
 }
 
@@ -28167,6 +28425,10 @@ void wpe_ai_host_interrupt(void)
  if (!wpe_ai_host_turn_active()) return;
  if (g_host_interrupting) { wpe_ai_trace("host interrupt already pending"); return; }
  g_host_interrupting = 1;
+ if (ai_question_waits_in_host())
+  ai_question_unwait();
+ host_let_go(0);                     /* a request that waited for him is answered no: he stops the turn */
+ if (!g_host) return;                /* its output could not be watched again: the session ended */
  rc = wpe_host_interrupt(g_host);
  ai_pane(g_host_win, "[agent] interrupting ...", AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("host interrupt sent rc=%d bound=%d s", rc, e_ai_tool_timeout);
@@ -28177,11 +28439,6 @@ void wpe_ai_host_interrupt(void)
 #define HOST_ECHO_LINE_MAX 1100
 /* What a start that gave no reason is said with. */
 #define AI_HOST_NO_REASON "?"
-/* The pane line when the editor's loop has no room to read the agent: its
-   output would never arrive, so the session ends before the task is sent. */
-#define HOST_UNWATCHED_LINE \
- "[agent] could not watch the agent: too many open streams - session ended"
-
 /**
  * host_echo_task - Show the task the user sent to the hosted engine.
  * @f: the window the pane belongs to; @task: the whole task.
@@ -28257,7 +28514,7 @@ int e_ai_host(FENSTER *f)
         checkpoint, then tear down.  His Esc is his act: the review it brings
         opens for him, not behind a key he never presses. */
      ai_question_acted();
-     if (wpe_ai_checkpoint_active()) wpe_ai_changeset_review(f);
+     if (wpe_ai_checkpoint_active()) ai_review_changes(f);
      host_end_session_notice();
     }
     return 0;

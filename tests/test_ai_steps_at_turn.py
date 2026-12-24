@@ -16,7 +16,7 @@ import os
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import (ALT, WpeSession, WAIT_SCALE, typed_bytes, wait_screen,
+from wpe_driver import (ALT, OwnWaySession, WpeSession, WAIT_SCALE, typed_bytes, wait_screen,
                         wait_trace, wait_until)
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
@@ -196,7 +196,7 @@ def test_a_key_typed_for_the_text_does_not_approve_a_command(tmp_path, probe):
     says a question waits and which key opens it."""
     marker = tmp_path / "PWNED"
     env = _ask_env(tmp_path, "TOOL run_command touch %s" % marker)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start_agent(s, "touch it")
         _type_on(s, "bc" + probe + "defghijklmn")
         assert not marker.exists(), "the command ran on a key typed for the text"
@@ -212,7 +212,7 @@ def test_the_opening_key_opens_the_question_and_n_refuses(tmp_path):
     not its answer; n refuses and the command never runs."""
     marker = tmp_path / "PWNED"
     env = _ask_env(tmp_path, "TOOL run_command touch %s" % marker)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start_agent(s, "touch it")
         _type_on(s, "bcdefghijkl")
         assert wait_screen(s, WAITS), _screen(s)
@@ -227,7 +227,7 @@ def test_the_opening_key_opens_the_question_and_n_refuses(tmp_path):
 def test_the_opening_key_opens_the_question_and_y_runs_it(tmp_path):
     marker = tmp_path / "PWNED"
     env = _ask_env(tmp_path, "TOOL run_command touch %s@@TURN@@DONE done" % marker)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start_agent(s, "touch it")
         _type_on(s, "bcdefghijkl")
         assert wait_screen(s, WAITS), _screen(s)
@@ -242,7 +242,7 @@ def test_a_key_typed_for_the_text_does_not_approve_a_write(tmp_path):
     """The same for write_file: the file is not made."""
     target = tmp_path / "out.txt"
     env = _ask_env(tmp_path, "TOOL write_file out.txt\nhello\n@@END")
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start_agent(s, "write it")
         _type_on(s, "bcydefghijklmn")
         assert not target.exists(), "the file was written on a key typed for the text"
@@ -260,7 +260,7 @@ def test_an_edit_review_is_not_applied_by_keys_typed_in_another_window(tmp_path)
     key brings the review whole, and y applies it once."""
     ai_trace, ui_trace = tmp_path / "ai.trace", tmp_path / "ui.trace"
     env = _env(ai_trace, ui_trace, ASK_REPLY_DELAY_MS)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start_edit(s, ai_trace)
         s.key("\033OR", delay=0.5)           # the File Manager: his own act
         _type_on(s, "ayq" + "wxyz")

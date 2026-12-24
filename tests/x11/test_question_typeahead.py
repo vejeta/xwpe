@@ -29,6 +29,7 @@ Self-skips if the graphical harness is missing; the assistant rows also need
 import os
 import re
 
+import gui_owner
 import pytest
 from build_config import requires_gui
 from conftest import wait_for
@@ -93,8 +94,18 @@ class Held:
         self.x.key("g", delay=0.6)
         self.x.type(request)
         self.x.key("Return", delay=0.2)
+        self.go_to_a_question_elsewhere(point)
         wait_for(lambda: "mock hold %s" % point in self.ai(),
                  "the editor to stop at the %s hold" % point, WAIT_S)
+
+    def go_to_a_question_elsewhere(self, point):
+        """The run was started from the file: a question in the pane or in
+        Messages waits, and he goes to it with Alt-A O.  A box opens by itself."""
+        wait_for(lambda: gui_owner.QUESTION_WAITS in self.ai() or "mock hold %s" % point in self.ai(),
+                 "the question to wait, or the %s hold" % point, WAIT_S)
+        if "mock hold %s" % point not in self.ai():
+            self.x.key("alt+a")
+            self.x.key("o", delay=0.2)
 
     def release(self):
         release_fifo_hold(self.fifo, WAIT_S)

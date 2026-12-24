@@ -67,6 +67,8 @@ def test_the_write_box_waits_for_its_second(xwpe):
                          indirect=True, ids=["review"])
 def test_the_review_waits_for_its_second(xwpe):
     h = Held(xwpe)
+    xwpe.key("F9", delay=3.0)              # a build opens Messages, where a review shows
+    xwpe.key("F6")                         # he goes there, so the review opens by itself
     _start(xwpe, "g")
     _held_then_after_the_second(xwpe, h, "a", lambda: "changeset keep all" in h.ai(), "the review")
 

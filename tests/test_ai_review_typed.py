@@ -17,8 +17,8 @@ import host_git
 import gui_owner
 from build_config import requires
 from host_tools import needs
-from wpe_driver import (ALT, WpeSession, typed_bytes, wait_box_keys, wait_trace,
-                        open_the_waiting_question)
+from wpe_driver import (ALT, OwnWaySession, typed_bytes, wait_box_keys, wait_trace,
+                        wait_until, open_the_waiting_question)
 from gui_owner import REVIEW_SETTLED
 
 pytestmark = [requires("enable-ai"), needs("git")]
@@ -79,19 +79,37 @@ def _env(work, delay_ms=0):
             "XWPE_AI_TRACE": str(_trace_path(work))}
 
 
+def _in_messages(s):
+    """A build opens Messages, and he goes there with F6."""
+    def there():
+        return any("✕" in row and "Messages" in row for row in s.display(drain=0))
+
+    s.key("\033[20~", delay=1.0)
+    assert wait_until(s, lambda: "Messages" in _screen(s), 30, what="the build's Messages"), _screen(s)
+
+    def one_window_on():
+        if not there():
+            s.key("\033[17~", delay=0.4)
+        return there()
+
+    assert wait_until(s, one_window_on, 15, what="Messages in front"), _screen(s)
+
+
 @pytest.mark.parametrize("with_git,word", [
     (False, "here"), (False, "error"), (False, "char c"),
     (True, "here"), (True, "error"), (True, "hear c")])
 # @scenario SC-ai-turn-23
 def test_a_word_typed_into_the_review_answers_nothing(tmp_path, with_git, word):
-    """The words contain r, a, f and c, the review's own letters.  The first
+    """He is in Messages, the window that shows the review, so it opens by itself.
+    The words contain r, a, f and c, the review's own letters.  The first
     letter that is none of them makes the review unarmed; both files stay as the
     run wrote them and nothing is reverted or kept by the word."""
     work = tmp_path / "ws"
     work.mkdir()
     _workspace(work, with_git)
     trace = _trace_path(work)
-    with WpeSession(str(work), T_ORIG, env_extra=_env(work), filename="t.c") as s:
+    with OwnWaySession(str(work), T_ORIG, env_extra=_env(work), filename="t.c") as s:
+        _in_messages(s)
         s.key(ALT.AI)
         s.key("g")
         s.key("change two files")
@@ -114,7 +132,7 @@ def test_a_review_the_user_opened_stays_armed_through_a_wrong_letter(tmp_path):
     work.mkdir()
     _workspace(work, False)
     trace = _trace_path(work)
-    with WpeSession(str(work), T_ORIG, env_extra=_env(work, REPLY_DELAY_MS), filename="t.c") as s:
+    with OwnWaySession(str(work), T_ORIG, env_extra=_env(work, REPLY_DELAY_MS), filename="t.c") as s:
         s.key(ALT.AI)
         s.key("g")
         s.key("change two files")

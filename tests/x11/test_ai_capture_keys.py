@@ -96,8 +96,7 @@ def _repo_with_hook(xwpe, hook, from_pane=False):
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
-    wait_for(lambda: "changeset review settled" in row.ai(), "the review, with its question asked", WAIT_S,
-             state_fn=row.state)
+    gui_owner.go_to_the_review(xwpe, row.ai, WAIT_S, row.state)
     return row
 
 

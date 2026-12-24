@@ -144,12 +144,17 @@ def _launch(xwpe):
 
 
 def _round_held(xwpe, rig):
-    """The review round's first git is held, armed before the editor starts by its family; returns the pid
-    the editor named for that start."""
+    """The first git of the review he goes to with Alt-A O is held, by its family; returns the pid the editor
+    named for that start.  The look at the end of the run is over by then: it says so on the status row, with no
+    box, for a user who is in his file."""
     _seed_repo(xwpe)
-    rig.standin.hold_family(gui_owner.ROUND_BOX)
     _launch(xwpe)
-    return gui_owner.family_started(rig.ai_path, gui_owner.ROUND_BOX, WAIT_S)
+    wait_for(lambda: gui_owner.QUESTION_WAITS in rig.ai(), "the review to wait for its key", WAIT_S, state_fn=rig.state)
+    before = len(gui_owner.family_starts(rig.ai_path, gui_owner.ROUND_BOX))
+    rig.standin.hold_family(gui_owner.ROUND_BOX)
+    xwpe.key("alt+a")
+    xwpe.key("o", delay=0.0)
+    return gui_owner.family_started(rig.ai_path, gui_owner.ROUND_BOX, WAIT_S, nth=before + 1)
 
 
 def _release_and_settle(xwpe, rig):
@@ -234,7 +239,7 @@ def test_esc_does_not_cut_the_end_of_a_commit_under_x11(xwpe, request):
     folder = _seed_repo(xwpe)
     before = _host(folder, "rev-parse", "HEAD").strip()
     _launch(xwpe)
-    wait_for(lambda: gui_owner.REVIEW_SETTLED in rig.ai(), "the review, with its question asked", WAIT_S, state_fn=rig.state)
+    gui_owner.go_to_the_review(xwpe, rig.ai, WAIT_S, rig.state)
     xwpe.key_now("c")
     wait_for(rig.dialog_after_review_question, "the commit message's dialog", WAIT_S, state_fn=rig.state)
     rig.standin.hold_family(gui_owner.FINISH_BOX, "commit-tree")   # the commit line itself, by its family and subcommand

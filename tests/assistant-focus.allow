@@ -1,24 +1,36 @@
-# The functions of the assistant's files that put a window in front, or go to
-# the pane, each in the step of a user's key (tests/check-assistant-focus.sh).
+# The places of the assistant's files that put a window in front, each in the
+# step of a user's key, or that open one behind the window he types in
+# (tests/check-assistant-focus.sh collects them; --list prints them).
 #
-#   file function called count reason
+#   file function names count reason
 #
 # A line that matches nothing is stale and fails.
 #
+# ---- opened behind his window, by the assistant itself
+we_ai_ui.c ai_pane_win e_window_pane_open_behind 1 the pane, docked behind the window in front
+we_ai_ui.c wpe_ai_message e_d_p_message 1 a line for Messages, opened behind the window in front (E_MESSAGES_BEHIND)
 # ---- the doors, and what they do
-we_ai_ui.c ai_chat_go_to_pane e_window_raise 1 the one place the pane comes forward, called by the two commands below
-we_ai_ui.c ai_question_go_to_place e_window_raise 1 the pane or Messages under a zoomed file, when his key opened the question
+we_ai_ui.c ai_chat_go_to_pane e_window_raise 1 the one place the pane comes forward for the chat
+we_ai_ui.c ai_question_go_to_place e_window_raise 1 the pane or Messages with the question his key (Alt-A O) opened
+we_ai_ui.c ai_question_over e_switch_window 1 he answered: back to the window he left by that key; nothing when he left none
 we_ai_ui.c e_ai_chat_close e_switch_window 1 Esc in the pane goes back to the window he came from
-# ---- who may use them
+# ---- who uses them
 we_ai_ui.c e_ai_chat ai_chat_go_to_pane 1 Alt-A A
-we_ai_ui.c ai_chat_offer_input ai_chat_go_to_pane 1 after his Esc on a running task
-we_ai_ui.c wpe_ai_cancel ai_chat_offer_input 1 his Esc on a running task (a task the assistant gives up goes through ai_give_up_task)
 we_ai_ui.c wpe_ai_cancel e_ai_chat_close 1 Esc while the server is asked gives the chat up
 we_ai_ui.c wpe_ai_chat_pane_close e_ai_chat_close 1 Esc in the pane, from the owner of the key
 we_ai_ui.c ai_question_opens_in ai_question_go_to_place 1 Alt-A O, or a command of his that asks in its own step
 we_ai_ui.c ai_question_arm_step ai_question_go_to_place 1 the key that arms the open question
-# ---- commands that open a window of their own
+we_ai_ui.c ai_reply_turn ai_question_over 1 the end of the step whose question he answered
+we_ai_ui.c host_held_turn ai_question_over 1 the end of the hosted request he answered
+we_ai_ui.c ai_approval_ask_shown ai_question_over 1 the approval he answered
+we_ai_ui.c ai_consent_gate ai_question_over 3 the first-use notice his Alt-A opened, answered
+we_ai_ui.c ai_review_changes ai_question_over 1 the review he answered
+# ---- commands that open a window or a menu of their own
+we_ai_ui.c e_ai_menu WpeHandleMainmenu 1 the menu bar, from the assistant's menu
+we_ai_ui.c ai_menu_run_dropdown WpeHandleSubmenuFromPrefix 1 the assistant's own dropdown
 we_ai_ui.c e_ai_compose e_window_view_open 1 the composer, from his menu row
+we_ai_ui.c ai_compose_run e_eingabe 1 the composer's own key loop
+we_ai_ui.c ai_compose_run_dialog e_data_eingabe 1 a list he opened from the composer
+we_ai_ui.c ai_compose_run_dialog WpeHandleFileManager 1 the File Manager he opened from the composer
 we_ai_ui.c ai_plan_finish e_edit_outcome 1 his yes to a Multi-file edit opens the files it changes
-# ---- the assistant's one writer of Messages
-we_ai_ui.c wpe_ai_message e_d_p_message 1 opens Messages behind his window (E_MESSAGES_BEHIND)
+we_ai_ui.c wpe_ai_pane_save_as WpeSaveAsManagerTitled 1 his Save As of the transcript

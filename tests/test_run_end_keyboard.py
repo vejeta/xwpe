@@ -9,7 +9,12 @@ keys that take him to the pane, a zoomed file, and the pane a close uncovers.
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_run_end_keyboard.py
 """
+import json
 import os
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
 
 import gui_owner
 from build_config import requires
@@ -17,26 +22,24 @@ from git_standin import GitStandin
 from host_tools import needs
 from test_ai_changeset import _git_repo
 from test_ai_queue import SLOW, _start_agent
-from test_ai_typed_through import (AUTO, CLOSE_WINDOW, F6, FINISHED, SEED, WRITE_THEN_DONE, environment, front,
-                                   goto, reader, shown, status_row)
-from wpe_driver import ALT, WpeSession, wait_screen, wait_until
+from test_ai_typed_through import (AUTO, CLOSE_WINDOW, F6, FINISHED, QUESTION, SEED, WRITE_THEN_DONE,
+                                   environment, front, goto, reader, shown, status_row)
+from wpe_driver import ALT, OwnWaySession, go_to_the_pane, wait_screen, wait_until
 
 pytestmark = requires("enable-ai")
 
 ENDED = "agent end reason="
 ESC = "\033"
 PAUSE_S = 1.4                     # more than the quiet second
+READ_S = 5.5                      # more than the time a line of news is kept through his keys
+STOPPED = "The assistant has stopped: Alt-A A to go to it"
+REFUSED = "The assistant stopped: model m not found - Alt-A A to go to it"
 READING = "The assistant is reading the changes"
 
 
 def run_ends(s, trace, count=1):
     assert wait_until(s, lambda: trace().count(ENDED) >= count, 60, what="the run's end"), shown(s)
     s._read_for(0.5, 1.5)
-
-
-def go_to_the_pane(s):
-    s.key(ALT.AI, delay=0.3)
-    s.key("a", delay=0.8)
 
 
 def click_on(s, needle):
@@ -53,7 +56,7 @@ def click_on(s, needle):
 def test_a_run_nobody_typed_during_leaves_him_in_his_file_and_says_where_the_pane_is(tmp_path):
     """He pressed nothing since the launch: his window stays too, and his next letters are in his file."""
     env, trace = environment(tmp_path, "DONE ok", {})
-    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
         _start_agent(s, "TASKONE")
         assert "t.c" in front(s), "the start took him out of his file:\n" + shown(s)
         assert "task: TASKONE" in shown(s), "he cannot see that the run started:\n" + shown(s)
@@ -67,7 +70,7 @@ def test_a_run_nobody_typed_during_leaves_him_in_his_file_and_says_where_the_pan
 
 def test_the_line_stands_through_his_keys_and_goes_with_each_way_to_the_pane(tmp_path):
     env, trace = environment(tmp_path, "DONE ok", {})
-    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
         ways = [lambda: go_to_the_pane(s), lambda: s.key(F6, delay=0.8), lambda: click_on(s, "[agent] task"),
                 lambda: s.key(CLOSE_WINDOW, delay=0.8)]
         for n, way in enumerate(ways, 1):
@@ -85,7 +88,7 @@ def test_the_line_stands_through_his_keys_and_goes_with_each_way_to_the_pane(tmp
 
 def test_a_run_started_from_the_pane_leaves_him_in_the_pane(tmp_path):
     env, trace = environment(tmp_path, "DONE ok", {})
-    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
         go_to_the_pane(s)
         _start_agent(s, "TASKONE")
         assert "t.c" not in front(s), "the start took him out of the pane:\n" + shown(s)
@@ -94,14 +97,20 @@ def test_a_run_started_from_the_pane_leaves_him_in_the_pane(tmp_path):
         assert FINISHED not in status_row(s), "he is told to go where he is:\n" + shown(s)
 
 
-def test_esc_during_the_run_goes_to_the_pane_as_the_manual_says(tmp_path):
-    """Esc cancels the run: it is his key, and the pane's input row is ready."""
-    env, _ = environment(tmp_path, "DONE ok", {})
-    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+def test_esc_in_the_pane_stops_the_run_and_leaves_him_in_the_pane(tmp_path):
+    """The input row is ready there, and a second Esc goes back to his file."""
+    env, trace = environment(tmp_path, "DONE ok", {})
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        go_to_the_pane(s)
         _start_agent(s, "TASKONE")
         s.key(ESC, delay=1.0)
         assert wait_screen(s, "cancelled"), shown(s)
         assert "t.c" not in front(s), shown(s)
+        assert STOPPED not in status_row(s), "he is told to go where he is:\n" + shown(s)
+        s.key("more", delay=0.4)
+        s.key("\r", delay=0.8)
+        assert wait_until(s, lambda: "chat prompt=more" in trace(), 15, what="the follow-up"), shown(s)
+        assert wait_until(s, lambda: "chat finish end" in trace(), 30, what="its answer"), shown(s)
         s.key(ESC, delay=0.8)
         assert "t.c" in front(s), "a second Esc did not take him back to his file:\n" + shown(s)
 
@@ -110,7 +119,7 @@ def test_esc_after_the_pane_was_reached_goes_back_to_the_file_he_came_from(tmp_p
     """The run was started from t.c and he went to u.c meanwhile: Alt-A A and Esc bring him back to u.c."""
     (tmp_path / "u.c").write_text("int u;\n")
     env, trace = environment(tmp_path, "DONE ok", {})
-    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
         _start_agent(s, "TASKONE")
         s.key("\033OR")
         assert wait_screen(s, "File-Manager", 15), shown(s)
@@ -128,7 +137,7 @@ def test_an_enter_in_the_pane_a_close_uncovered_sends_only_after_a_second_with_n
     """He closes the file he types in and types on: the letters stand in the pane's row and nothing is sent
     until he has paused."""
     env, trace = environment(tmp_path, "DONE ok", {})
-    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
         _start_agent(s, "TASKONE")
         run_ends(s, trace)
         s.burst(CLOSE_WINDOW, *"call_a();\r", delay=0.8)
@@ -153,31 +162,109 @@ def test_under_a_zoomed_file_the_status_row_speaks_and_the_review_waits_for_its_
     brings Messages in front."""
     _git_repo(tmp_path)
     env, trace = environment(tmp_path, WRITE_THEN_DONE, AUTO)
-    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
         zoom(s)
         _start_agent(s, "TASKONE")
         assert "t.c" in front(s), shown(s)
         assert "Alt-A A shows the pane" in status_row(s), "nothing says the run started:\n" + shown(s)
         assert wait_until(s, lambda: "question waits for the user" in trace(), 60, what="the review to wait"), shown(s)
         assert "t.c" in front(s), shown(s)
-        assert "Alt-A O opens it" in status_row(s), shown(s)
-        s.key(ALT.AI, delay=0.3)
-        s.key("o", delay=1.0)
+        assert QUESTION in status_row(s), shown(s)
+        s.open_question_by_key()
         assert wait_screen(s, "answer the review first", 20), shown(s)
         assert "Messages" in front(s), shown(s)
 
 
 @needs("git")
-def test_an_open_review_is_named_on_the_status_row(tmp_path):
-    """He pressed nothing, so the review opens by itself beside his file: the row says where to answer."""
+def test_a_review_waits_for_a_user_who_pressed_nothing_and_the_answer_takes_him_back(tmp_path):
+    """The review is in Messages and he is in his file: no key of his is its answer until Alt-A O takes him
+    there; the answer takes him back."""
     _git_repo(tmp_path)
     env, trace = environment(tmp_path, WRITE_THEN_DONE, AUTO)
-    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
         _start_agent(s, "TASKONE")
-        assert wait_until(s, lambda: "changeset review settled" in trace(), 60, what="the review"), shown(s)
-        assert wait_until(s, lambda: "The assistant asks: answer in Messages" in status_row(s), 10,
-                          what="the status row"), shown(s)
+        assert wait_until(s, lambda: "question waits for the user" in trace(), 60, what="the review to wait"), shown(s)
+        s._read_for(2.5, 2.5)
+        assert QUESTION in status_row(s) and "t.c" in front(s), shown(s)
+        s.key("r", delay=0.8)
+        assert (tmp_path / "ONE").exists(), "a letter typed in his file reverted the run"
+        s.open_question_by_key()
+        assert wait_until(s, lambda: "changeset review settled" in trace(), 30, what="the review"), shown(s)
+        assert "Messages" in front(s), shown(s)
+        s.key("a", delay=1.0)
+        assert wait_until(s, lambda: "changeset keep all" in trace(), 10, what="the answer"), shown(s)
+        assert wait_until(s, lambda: "t.c" in front(s), 10, what="his file in front"), shown(s)
+
+
+@pytest.mark.parametrize("wait", [0.1, 0.5, 1.6])
+def test_code_typed_on_after_the_esc_that_stops_a_run_is_code(tmp_path, wait):
+    """Esc means stop: he stays in his file, and the line he goes on with, at once or after a pause, is in it."""
+    env, trace = environment(tmp_path, "DONE ok", {})
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        _start_agent(s, "TASKONE")
+        s.key(ESC, delay=wait)
+        s.key(*"foo();\r", delay=0.1)
+        assert STOPPED in status_row(s), shown(s)
         assert "t.c" in front(s), shown(s)
+        s.key("\033OQ", delay=0.8)
+    assert (tmp_path / "t.c").read_text() == "foo();\n" + SEED
+    assert "chat prompt=" not in trace(), "his line of code was sent:\n" + trace()[-500:]
+
+
+class Refusing(BaseHTTPRequestHandler):
+    """A model server that lists the model and refuses every request with its reason."""
+
+    def _send(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self._send(200, {"data": [{"id": "m"}]})
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self._send(404, {"error": {"message": "model m not found"}})
+
+
+@pytest.mark.parametrize("letter", ["g", "f", "a"])
+def test_a_task_the_server_refused_says_why_on_the_status_row(tmp_path, letter):
+    """An agent, a Multi-file edit and a chat whose server answers with an error: the row has the server's words."""
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Refusing)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "openai", "XWPE_AI_MODEL": "m",
+           "XWPE_AI_ENDPOINT": "http://127.0.0.1:%d/v1" % srv.server_address[1]}
+    try:
+        with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+            s.key(ALT.AI, delay=0.5)
+            s.key(letter, delay=0.6)
+            if letter == "a":
+                s.burst(*"TASKONE", "\r", F6, delay=0.5)  # the question is sent from the pane; he goes back to his file
+            else:
+                s.key("TASKONE", "\r", delay=0.5)
+            assert "t.c" in front(s), shown(s)
+            assert wait_until(s, lambda: REFUSED in status_row(s), 30, what="the reason on the row"), shown(s)
+            assert "has finished" not in shown(s) and "has answered" not in shown(s), shown(s)
+    finally:
+        srv.shutdown()
+
+
+def test_the_line_gives_way_to_the_key_hints_once_it_was_read(tmp_path):
+    """He has had the line before him for some seconds: his next key in the file brings the key hints back."""
+    env, trace = environment(tmp_path, "DONE ok", {})
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        _start_agent(s, "TASKONE")
+        run_ends(s, trace)
+        assert FINISHED in status_row(s), shown(s)
+        s._read_for(READ_S, READ_S)
+        assert FINISHED in status_row(s), "it went with no key:\n" + shown(s)
+        s.key("\033[C", delay=0.5)
+        assert "F1 Help" in status_row(s), "the key hints did not come back:\n" + shown(s)
 
 
 @needs("git")
@@ -189,7 +276,7 @@ def test_a_long_look_at_the_changes_says_so_on_the_status_row(tmp_path):
     env, _ = environment(tmp_path, "DONE ok", AUTO)
     env.update(standin.env())
     trace = reader(str(standin.trace_path))
-    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
         _start_agent(s, "TASKONE")
         assert wait_until(s, lambda: "mock question" in trace(), 60, what="the request"), shown(s)
         standin.hold_family(gui_owner.ROUND_BOX)

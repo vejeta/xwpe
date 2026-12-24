@@ -112,6 +112,8 @@ def test_a_wheel_a_click_or_a_page_key_between_two_ys_is_not_silence_on_a_displa
     with open(os.path.join(h.folder, "engine.py"), "w") as fh:
         fh.write(HOST_ENGINE)
     os.mkfifo(os.path.join(h.folder, "hold.fifo"))
+    xwpe.key("alt+a")                  # he works in the pane, where each question opens by itself
+    xwpe.key("a", delay=0.8)
     xwpe.key("alt+a")
     xwpe.key("g", delay=0.6)
     xwpe.type("go")

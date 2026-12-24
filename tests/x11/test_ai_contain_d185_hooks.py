@@ -65,7 +65,7 @@ def _repo_with_hook(xwpe, hook):
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
-    wait_for(lambda: _settled(folder) >= 1, "the review, with its question asked", 60)
+    gui_owner.go_to_the_review(xwpe, lambda: _trace(folder), 60)
     return folder
 
 

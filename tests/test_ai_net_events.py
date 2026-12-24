@@ -17,7 +17,7 @@ import textwrap
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import (ALT, WpeSession, typed_bytes, wait_question_readable,
+from wpe_driver import (ALT, OwnWaySession, go_to_the_pane, typed_bytes, wait_question_readable,
                         wait_screen, wait_trace, wait_until)
 
 pytestmark = requires("enable-ai")
@@ -78,7 +78,9 @@ def _answers(tmp_path):
 
 
 def _first_question(s, tmp_path):
-    """Send the request, let the engine ask, and see its first question."""
+    """Send the request from the pane, where a question opens by itself, let the engine ask, and see its
+    first question."""
+    go_to_the_pane(s)
     s.key(ALT.AI)
     s.key("g")
     s.key("go")
@@ -96,7 +98,7 @@ def test_a_busy_editor_is_not_the_users_silence(tmp_path, stop_s, first_gap):
     y keeps coming (held, or pressed again 0.25 s after the first); it runs on and
     asks the second: the y that piled up answers nothing.  A y after a real second
     of silence answers it."""
-    with WpeSession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 2), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 2), filename="t.c") as s:
         _first_question(s, tmp_path)
         _write(s, "y", first_gap)
         os.kill(s.proc.pid, signal.SIGSTOP)
@@ -120,7 +122,7 @@ def test_a_y_pressed_every_so_often_says_what_to_do(tmp_path, pace):
     """y, y, y at 0.6 or 0.9 s: the second and third answer nothing and the
     question says "Press y again in a second"; the fourth press, after a second
     of silence, answers."""
-    with WpeSession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 2), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 2), filename="t.c") as s:
         _first_question(s, tmp_path)
         _write(s, "y", pace)
         _write(s, "y", pace)
@@ -142,7 +144,7 @@ def test_a_wheel_a_click_or_a_page_key_between_two_ys_is_not_silence(tmp_path, b
     """y answers the first request; a wheel step, a click or PgDn comes; y again
     at once: it is the same held or doubled y, and answers nothing.  The silence
     is the question's own, whatever came between."""
-    with WpeSession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 2), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 2), filename="t.c") as s:
         _first_question(s, tmp_path)
         _write(s, "y", 0.2)
         _write(s, between, 0.2)
@@ -157,7 +159,7 @@ def test_a_wheel_a_click_or_a_page_key_between_two_ys_is_not_silence(tmp_path, b
 def test_y_enter_y_enter_in_half_a_second_allows_one(tmp_path):
     """y, Enter, y, Enter at 0.12 s: the first answers the first request, the
     others come inside the second of the next question and answer nothing."""
-    with WpeSession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 2), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 2), filename="t.c") as s:
         _first_question(s, tmp_path)
         for key in ("y", RETURN, "y", RETURN):
             _write(s, key, 0.12)
@@ -181,11 +183,8 @@ def test_a_key_that_moves_after_the_second_does_not_start_it_again(tmp_path, mov
     """Once the full second has passed, PgDn, PgUp, an arrow, Tab and the wheel
     are how a long diff is read: the y that follows answers.  Before the second
     has passed, the same key starts it again and the y after it answers nothing."""
-    with WpeSession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 2), filename="t.c") as s:
-        s.key(ALT.AI)
-        s.key("g")
-        s.key("go")
-        s.key(RETURN, delay=0.3)
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 2), filename="t.c") as s:
+        _request(s)
         os.close(os.open(str(tmp_path / "hold.fifo"), os.O_WRONLY))
         trace = tmp_path / "ai.trace"
         assert wait_trace(s, trace, gui_owner.QUESTION_SETTLED, 30), _read(trace)
@@ -205,7 +204,7 @@ def test_a_key_that_moves_after_the_second_does_not_start_it_again(tmp_path, mov
 # @scenario SC-ai-turn-30
 def test_three_questions_answered_by_a_user_who_reads(tmp_path):
     """y, y, y at a reader's pace (1.3 s) answer all three questions."""
-    with WpeSession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 3), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 3), filename="t.c") as s:
         _first_question(s, tmp_path)
         for n in range(3):
             _write(s, "y", 1.3)
@@ -226,6 +225,8 @@ def _env(tmp_path):
 
 
 def _request(s, text="go"):
+    """A request from the pane, where its question opens by itself for a user who pressed nothing."""
+    go_to_the_pane(s)
     s.key(ALT.AI)
     s.key("g")
     s.key(text)
@@ -253,7 +254,7 @@ def test_text_typed_while_the_question_settles_answers_nothing(tmp_path, typed, 
     if held:
         os.mkfifo(str(fifo))
         env["XWPE_UI_HOLD"] = "approve=%s" % fifo
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _request(s)
         assert wait_screen(s, "APPROVE?"), _screen(s)
         if held:
@@ -290,7 +291,7 @@ def test_the_key_alt_a_o_leaves_is_good_for_its_run_only(tmp_path, after, probe)
     answers nothing and typed letters unarm it, as for any question that opened
     by itself."""
     marker = tmp_path / "PWNED"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(tmp_path), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(tmp_path), filename="t.c") as s:
         _request(s)
         _type(s, "bcdefgh")
         assert wait_trace(s, tmp_path / "ai.trace", "waits for the user", 10), _screen(s)
@@ -319,7 +320,7 @@ def test_alt_a_o_with_no_question_waiting_leaves_nothing(tmp_path):
     """Alt-A O with no question waiting says so; the next request's question
     opens by itself and a held Enter answers nothing."""
     marker = tmp_path / "PWNED"
-    with WpeSession(str(tmp_path), ORIG, env_extra=_env(tmp_path), filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(tmp_path), filename="t.c") as s:
         s.key(ALT.AI)
         s.key("o", delay=0.6)
         _request(s)

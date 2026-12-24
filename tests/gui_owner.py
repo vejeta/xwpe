@@ -806,6 +806,20 @@ def review_opened(trace):
     return any(line in trace for line in REVIEW_OPENED)
 
 
+# The question or the review a run brings while the user is in another window.
+QUESTION_WAITS = "question waits for the user"
+
+
+def go_to_the_review(editor, said, timeout, state_fn=None):
+    """The review of a run started from a file waits there: wait for it, go to
+    it with Alt-A O as a user does, and wait until it asks for keys.  @editor
+    is the graphical editor's fixture, @said reads its assistant trace."""
+    wait_for(lambda: QUESTION_WAITS in said(), "the review to wait for its key", timeout, state_fn=state_fn)
+    editor.key("alt+a")
+    editor.key_now("o")
+    wait_for(lambda: REVIEW_SETTLED in said(), "the review, with its question asked", timeout, state_fn=state_fn)
+
+
 # The waiting box of a family (the editor's one wait, we_ai_wait.c) writes its
 # own lines: `<trace> wait open after=N` when the box opens, `<trace> wait
 # ignored=N` when it closes, `<trace> wait relaid` when it is laid out again,

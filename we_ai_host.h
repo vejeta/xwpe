@@ -106,6 +106,9 @@ typedef struct {
  void (*on_tool_id)(const char *id, void *ud);
  /* A tool's result came back (an error one too): the call that id names has run, and the engine holds its output. */
  void (*on_tool_result)(const char *id, void *ud);
+ /* Must this request wait before the user is asked (he is typing elsewhere)?  1 holds the
+    request and every line after it: on_permission is called when wpe_host_go_on lets it go. */
+ int  (*holds_request)(const char *tool, const wpe_host_act *act, void *ud);
 } wpe_host_events;
 
 /* An Edit or MultiEdit of `path` was allowed, and `text` is the whole file it will leave, as the
@@ -160,6 +163,16 @@ int         wpe_host_send(wpe_host *h, const char *user_text);
    turn; sets *hup non-zero when the child closed stdout / exited. */
 void        wpe_host_pump(wpe_host *h, const wpe_host_events *ev, void *ud,
                           int *turn_done, int *hup);
+
+/* Is a request of the engine held (holds_request said so)?  Its stream is not to be
+   read until wpe_host_go_on. */
+int         wpe_host_holds(const wpe_host *h);
+
+/* Let the held request go, then the lines kept behind it: @asks 1 puts it to
+   on_permission, 0 answers it no without asking (the user stopped the turn).
+   Another request behind it may be held in its turn. */
+void        wpe_host_go_on(wpe_host *h, const wpe_host_events *ev, void *ud,
+                           int asks, int *turn_done);
 
 /* Ask the CLI to stop the turn it is in (the protocol's interrupt control
    request).  The turn ends with the CLI's usual result and the session stays

@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from test_ai_contain_round13 import _hooks                                # noqa: E402
 from test_ai_contain_round11 import IDENT_ENV                             # noqa: E402
-from gui_owner import REVIEW_SETTLED, box_settled                         # noqa: E402
+from gui_owner import box_settled, go_to_the_review                       # noqa: E402
 
 pytestmark = needs("git")
 
@@ -94,7 +94,7 @@ def _to_the_question(xwpe, folder):
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
-    _wait_trace(folder, REVIEW_SETTLED)      # `changeset n=` comes before the question settles: a key sent then is dropped
+    go_to_the_review(xwpe, lambda: _trace(folder), TRACE_WAIT_S)
     xwpe.key("c", delay=1.5)
     xwpe.key("Return", delay=1.5)
     _wait_trace(folder, BOX_SETTLED)         # a key sent at `box ... open` is dropped as well

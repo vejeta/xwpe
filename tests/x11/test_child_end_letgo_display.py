@@ -32,7 +32,6 @@ EXIT_WAIT_S = 20.0
 GONE_S = 10.0
 COMMAND_TRACE = "agent tool=run_command"
 DONE_TRACE = "agent tool done status=0 timed_out=0"
-REVIEW_TRACE = "changeset review settled"
 JOB_PID_FILE = "members.pid"
 CLIENT_MESSAGE = 33              # X.h: ClientMessage
 NO_EVENT_MASK = 0
@@ -156,7 +155,7 @@ def test_a_window_closed_by_the_window_manager_ends_a_kept_job(xserver, xwpe):
     job = _start_kept_job(xwpe)
     try:
         trace = os.path.join(os.path.dirname(xwpe.srcfile), TRACE_NAME)
-        wait_for(lambda: REVIEW_TRACE in _text(trace), "the run's review", STEP_WAIT_S)
+        owner_api.go_to_the_review(xwpe, lambda: _text(trace), STEP_WAIT_S)
         xwpe.key("Escape", delay=0.6)
         _close_as_the_window_manager(xserver.name, int(xwpe.win))
         xwpe.proc.wait(timeout=EXIT_WAIT_S)

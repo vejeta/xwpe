@@ -19,6 +19,7 @@ Self-skips if the graphical harness or --enable-ai is missing.
 """
 import re
 
+import gui_owner
 import pytest
 from build_config import requires_gui
 from conftest import wait_for
@@ -113,6 +114,10 @@ def test_a_size_fills_the_pane_exactly(xwpe):
     h.start_run("run them", "approve")
     h.release()
     for asked in range(1, len(SIZES) + 1):
+        if asked > 1:                  # his answer took him back to the file: the next question waits for his key
+            wait_for(lambda: h.ai().count(gui_owner.QUESTION_WAITS) >= asked, "question %d to wait" % asked, WAIT_S)
+            xwpe.key("alt+a")
+            xwpe.key("o", delay=0.2)
         wait_for(lambda: len(re.findall(r"ask approve dropped=", h.ui())) >= asked,
                  "question %d to be shown" % asked, WAIT_S)
         xwpe.key("n", delay=0.4)

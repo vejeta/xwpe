@@ -72,7 +72,7 @@ def test_v12_the_review_comes_back_under_x11(xwpe):
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
-    wait_for(lambda: _settled(folder) >= 1, "the review, with its question asked", 60)
+    gui_owner.go_to_the_review(xwpe, lambda: _trace(folder), 60)
     xwpe.key("c", delay=1.5)
     xwpe.key("Escape", delay=1.5)
     wait_for(lambda: _settled(folder) >= 2, "the review again after Esc", 30)

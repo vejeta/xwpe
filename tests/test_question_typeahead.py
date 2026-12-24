@@ -47,7 +47,7 @@ from build_config import requires
 pytest.importorskip("pyte")
 
 from edit_model.oracle import ENTER, F2, EditSession, alt, ctrl  # noqa: E402
-from gui_owner import wait_for  # noqa: E402
+from gui_owner import QUESTION_QUIET, QUESTION_WAITS, wait_for  # noqa: E402
 import host_git  # noqa: E402
 from host_tools import needs  # noqa: E402
 from wpe_driver import WPE_BIN, release_fifo_hold  # noqa: E402
@@ -173,8 +173,20 @@ class Held:
         self.s.send(["g"])
         self.s.send(list(request))
         os.write(self.s.master_fd, b"\r")
-        self.wait(lambda: "mock hold %s" % self.point in self.ai(),
-                  "the editor to stop at the %s hold" % self.point)
+        self.go_to_a_question_elsewhere()
+        self.wait(self.is_held, "the editor to stop at the %s hold" % self.point)
+
+    def is_held(self):
+        return "mock hold %s" % self.point in self.ai()
+
+    def go_to_a_question_elsewhere(self):
+        """The run was started from the file: a question in the pane or in
+        Messages waits, and he goes to it with Alt-A O.  A box opens by itself."""
+        self.wait(lambda: self.is_held() or QUESTION_WAITS in self.ai(),
+                  "the question to wait, or the %s hold" % self.point)
+        if not self.is_held():
+            self.press("\033a")
+            self.press("o")
 
     def type_ahead(self, text):
         """Type while the editor is held: queued, not read."""
@@ -339,7 +351,9 @@ def test_a_y_typed_before_a_command_approval_box_does_not_allow_it(tmp_path):
                "the box to drop the typed y")
         h.wait(lambda: "Allow this command?" in h.screen(), "the box on the screen")
         assert not h.made("ran.txt"), "the typed y allowed the command"
-        h.arm()                     # the y typed as it opened made it unarmed
+        # His Alt-A O opened it, so it takes a y once it has been quiet for its second.
+        h.wait(lambda: QUESTION_QUIET in h.ai().split("question dropped a key", 1)[-1],
+               "the box to be quiet after the dropped y")
         h.press("y")
         h.wait(lambda: h.made("ran.txt"), "the allowed command to run")
 

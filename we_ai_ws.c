@@ -12293,16 +12293,21 @@ int wpe_ai_changeset_has_rows(void)
  *
  * What the user gets: a slow git shows "reading the changes" after a second, and one Esc stops the whole
  * round; the review then says the changes could not be read, as it does when git fails.  The box is gone
- * before the first line of the review is shown.  Right after a look that found nothing no box opens: he
- * types in his file, and a box would take his letters.
+ * before the first line of the review is shown.  Right after a look that found nothing, in the same turn, that
+ * answer is the review's: git is not asked twice while he waits to see his letters.
  */
 static void ws_review_rows_read(FENSTER *f, ws_change **c, int *n, int *unseen, const char ***marks, int *facts_incomplete)
 {
  WpeAiWaitScope scope;
- unsigned level = ws_looked_empty ? WPE_AI_WAIT_SILENT | WPE_AI_WAIT_ROW : 0;
 
- ws_looked_empty = 0;
- wpe_ai_wait_scope_enter(&scope, &ws_words_round, level);
+ if (ws_looked_empty) {
+  ws_looked_empty = 0;
+  *c = NULL;
+  *n = *unseen = 0;
+  *marks = NULL;
+  return;
+ }
+ wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0);
  ws_review_rows_settled(c, n, unseen, marks, facts_incomplete);
  if (ck_mode == WS_CK_GIT) ws_review_note_where();
  if (*n > 0 && !*marks) *marks = ws_mark_rows(*c, *n, facts_incomplete);

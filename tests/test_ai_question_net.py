@@ -17,7 +17,7 @@ import textwrap
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import (ALT, WpeSession, WAIT_SCALE, typed_bytes, wait_screen,
+from wpe_driver import (ALT, OwnWaySession, go_to_the_pane, WAIT_SCALE, typed_bytes, wait_screen,
                         wait_trace, wait_until)
 
 pytestmark = requires("enable-ai")
@@ -99,7 +99,7 @@ def test_a_tool_the_dial_passes_runs_while_the_user_types(tmp_path, policy, repl
     it goes on and finishes while the user types, no question waits."""
     target = tmp_path / name
     env = _env(tmp_path, (reply % target) + "@@TURN@@DONE ok", policy)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start(s)
         _type_on(s, "bcydefghijklmn")
         assert wait_until(s, target.exists, what="the tool the dial passes"), _screen(s)
@@ -116,7 +116,7 @@ def test_a_command_the_dial_asks_about_waits_under_edits(tmp_path):
     """Under edits a command still asks: it waits for the user who types."""
     marker = tmp_path / "PWNED"
     env = _env(tmp_path, "TOOL run_command touch %s" % marker, "edits")
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start(s)
         _type_on(s, "bcydefghijklmn")
         assert wait_screen(s, WAITS), _screen(s)
@@ -131,7 +131,7 @@ def test_the_waiting_line_stays_on_the_status_row_through_typed_letters(tmp_path
     says it, not the key hints."""
     marker = tmp_path / "PWNED"
     env = _env(tmp_path, "TOOL run_command touch %s" % marker)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start(s)
         _type_on(s, "bcdefghijkl")
         assert wait_screen(s, WAITS), _screen(s)
@@ -147,7 +147,7 @@ def test_the_waiting_line_leaves_the_status_row_when_esc_cancels_the_run(tmp_pat
     status row does not go on saying Alt-A O opens it."""
     marker = tmp_path / "PWNED"
     env = _env(tmp_path, "TOOL run_command touch %s" % marker)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start(s)
         _type_on(s, "bcdefghijkl")
         assert wait_screen(s, WAITS), _screen(s)
@@ -173,7 +173,7 @@ def test_a_read_outside_the_folder_is_not_approved_by_a_typed_key(tmp_path, prob
     work = tmp_path / "ws"
     work.mkdir()
     env = _env(tmp_path, "TOOL read_file %s/secret.txt@@TURN@@DONE ok" % outside)
-    with WpeSession(str(work), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(work), ORIG, env_extra=env, filename="t.c") as s:
         _start(s)
         _type_on(s, "bc" + probe + "defghijklmn")
         assert wait_trace(s, tmp_path / "ai.trace", "agent tool=read_file", 8), \
@@ -194,7 +194,8 @@ def test_the_held_enter_that_sent_the_request_answers_nothing(tmp_path):
     what works there.  A y does."""
     marker = tmp_path / "PWNED"
     env = _env(tmp_path, "TOOL run_command touch %s" % marker, delay_ms=250)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+        go_to_the_pane(s)                       # where a question opens by itself
         s.key(ALT.AI)
         s.key("g")
         s.key("go")
@@ -209,7 +210,9 @@ def test_the_held_enter_that_sent_the_request_answers_nothing(tmp_path):
 # ---- a user who pressed nothing and begins to type into the question ----------
 
 def _command_question(tmp_path, s):
-    """Send a command request and wait, with no key pressed, for its question."""
+    """Send a command request from the pane, where its question opens by itself, and wait for it with no key
+    pressed."""
+    go_to_the_pane(s)
     _start(s)
     assert wait_screen(s, APPROVE), _screen(s)
 
@@ -222,7 +225,7 @@ def test_text_typed_into_a_question_that_opened_by_itself_approves_nothing(tmp_p
     to the question makes it unarmed, so nothing is approved."""
     marker = tmp_path / "PWNED"
     env = _env(tmp_path, "TOOL run_command touch %s@@TURN@@DONE ok" % marker, delay_ms=300)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _command_question(tmp_path, s)
         _type_on(s, typed + RETURN + "y", gap=0.1)
         s._read_for(1.0, 1.0)
@@ -238,7 +241,7 @@ def test_page_down_then_enter_answers_a_question_that_opened_by_itself(tmp_path)
     only after a second of the question's own silence."""
     marker = tmp_path / "RAN"
     env = _env(tmp_path, "TOOL run_command touch %s@@TURN@@DONE ok" % marker, delay_ms=300)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _command_question(tmp_path, s)
         s.key(RETURN)
         assert not marker.exists(), "Enter answered before a key that moves"
@@ -253,7 +256,7 @@ def test_a_question_the_user_opened_stays_armed_through_a_wrong_letter(tmp_path)
     then a y: the command runs.  Enter answers it as before."""
     marker = tmp_path / "RAN"
     env = _env(tmp_path, "TOOL run_command touch %s@@TURN@@DONE ok" % marker)
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start(s)
         _type_on(s, "bcdefghijkl")
         assert wait_screen(s, WAITS), _screen(s)
@@ -270,19 +273,21 @@ def test_a_question_the_user_opened_stays_armed_through_a_wrong_letter(tmp_path)
 @pytest.mark.parametrize("probe", ["y", RETURN])
 # @scenario SC-ai-turn-16
 def test_a_hosted_permission_is_not_allowed_by_a_typed_key(tmp_path, probe):
-    """The engine asks to run a command while the user types: the question opens
-    unarmed, the engine is not answered, and a typed y or Enter allows nothing."""
+    """The engine asks to run a command while the user types: the request waits,
+    the engine is not answered, and a typed y or Enter allows nothing.  Esc stops
+    the turn, and the engine reads a no."""
     pytest.importorskip("json")
     (tmp_path / "engine.py").write_text(HOST_ENGINE)
     os.mkfifo(str(tmp_path / "hold.fifo"))
     env = _env(tmp_path, "")
     env.update({"XWPE_AI_AGENT_ENGINE": "claude-code",
                 "XWPE_AI_HOST_CMD": "python3 %s" % (tmp_path / "engine.py")})
-    with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         _start(s)
         _type_on(s, "bc" + probe + "defghijkl")
         _release(tmp_path)                    # the engine asks now, after he typed
-        assert wait_trace(s, tmp_path / "ai.trace", UNARMED, 10), _read(tmp_path / "ai.trace")
+        assert wait_trace(s, tmp_path / "ai.trace", "host question waits for the user", 10), \
+            _read(tmp_path / "ai.trace")
         assert not (tmp_path / "answer.txt").exists(), "the engine was answered"
         assert ARM_ROW in _screen(s) or WAITS in _screen(s), _screen(s)
         s.key(ESC)

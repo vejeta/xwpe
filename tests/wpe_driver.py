@@ -831,6 +831,9 @@ def wait_until(session, ready, tmo=12, what="the awaited state",
         gui_owner.read_waited_sources()
         if ready():
             return True
+        go = getattr(session, "go_to_a_waiting_question", None)   # a terminal session's user; the graphical ones say it in the row
+        if go:
+            go(typed_on=False)            # who waits for the assistant is not typing
         _rest_of_turn(session, started, turn_s)
     return False
 
@@ -917,12 +920,12 @@ def open_the_waiting_question(session, tmo=6):
     """
     def line_is_up():
         shown = "\n".join(session.display(drain=0.2))
-        return WAITING_QUESTION in shown or "to answer" in shown
+        return session.went_to_question or WAITING_QUESTION in shown or "to answer" in shown
 
     if not wait_until(session, line_is_up, tmo, what="the line of a waiting question"):
         raise AssertionError("no question waits for the user:\n" + "\n".join(session.display(drain=0)))
-    session.key(ALT.AI)
-    session.key("o", delay=0.8)
+    if not session.went_to_question:
+        session.open_question_by_key()
 
 
 SANDBOX_CHECKING = "checking the sandbox..."
@@ -1959,6 +1962,16 @@ class WpeSession(procinfo.ChildAsker):
         starts it, and these rows answer that box with Run it, as the user
         would once.  The box itself is tested by test_startplan_run.py."""
         self.answer_server_start = answer_server_start
+        # The user of most rows waits for the assistant: when it asks in a
+        # window he is not in, he goes to the question with the key the status
+        # row names (go_to_a_waiting_question).  A row about the waiting
+        # itself sets this to False.
+        self.goes_to_questions = True
+        self._pressed_since_act = False
+        self._answer_is_next = False
+        self.went_to_question = False       # his last key was the one that goes to a question
+        self._going_to_question = False
+        self._last_key = ""
         self._fds_closed = False
         self.workdir = workdir
         self.path = os.path.join(workdir, filename)
@@ -2235,11 +2248,53 @@ class WpeSession(procinfo.ChildAsker):
             return None
 
     # -- input ---------------------------------------------------------------
+    def _note_pressed(self, k):
+        """Keep whether he has pressed keys since his last act (the Enter or
+        Alt-S that sent a request, a key of the assistant's menu, the answer
+        to a question), as the editor counts them."""
+        act = k in ("\r", "\033s", ALT.AI) or self._last_key == ALT.AI or self._answer_is_next
+        self._pressed_since_act = not act
+        self._answer_is_next = False
+        self.went_to_question = False
+        self._last_key = k
+
+    def open_question_by_key(self):
+        """Alt-A O: go to the assistant's question that waits.  The next key
+        answers it."""
+        self._going_to_question = True
+        try:
+            self.key(ALT.AI, delay=0.3)
+            self.key("o", delay=0.8)
+        finally:
+            self._going_to_question = False
+        self._pressed_since_act = False
+        self._answer_is_next = True
+        self.went_to_question = True
+
+    def go_to_a_waiting_question(self, typed_on=None):
+        """What a user who waits for the assistant does when the status row
+        says that it asks: he goes to the question with the key it names.
+
+        A question whose window is not in front never takes a key typed in
+        his file, so a row that starts a run from a file and answers its
+        questions needs this step; it is made here, once, by the words on the
+        screen.  Nothing is pressed for a user who has typed on since his last
+        act, until the row waits for something (@typed_on, by default what his
+        keys say)."""
+        if typed_on is None:
+            typed_on = self._pressed_since_act
+        if not self.goes_to_questions or self._going_to_question or typed_on:
+            return
+        row = self.screen.display[-1]
+        if row.strip().startswith("The assistant asks: ") and row.rstrip().endswith(" to answer"):
+            self.open_question_by_key()
+
     def key(self, *keys, delay=0.45):
         """Send raw key strings, draining wpe output after each. Every key is
         written to the pty as given: no keyboard layer lies between the
         harness and the editor, on any system."""
         for k in keys:
+            self._note_pressed(k)
             data = typed_bytes(k, self.typing_codec)
             done = 0
             deadline = time.time() + PASTE_TIMEOUT_S * WAIT_SCALE
@@ -2263,6 +2318,7 @@ class WpeSession(procinfo.ChildAsker):
                 raise TypedTextError("the terminal took %d of the %d bytes of a key "
                                      "within %d s" % (done, len(data), PASTE_TIMEOUT_S))
             self._drain(delay)
+            self.go_to_a_waiting_question()
         return self
 
     def burst(self, *keys, delay=0.45):
@@ -2287,8 +2343,11 @@ class WpeSession(procinfo.ChildAsker):
             if k == "\033" and position != len(keys) - 1:
                 raise ValueError("a lone Esc may only end a burst: with the "
                                  "next key in the same write it reads as Alt")
+        for k in keys:
+            self._note_pressed(k)
         os.write(self.input_fd, typed_bytes("".join(keys), self.typing_codec))
         self._drain(delay)
+        self.go_to_a_waiting_question()
         return self
 
     def paste(self, text, when_stalled):
@@ -2469,6 +2528,7 @@ class WpeSession(procinfo.ChildAsker):
         and the display showed the pre-run snapshot."""
         if drain > 0:
             self._drain(drain)
+            self.go_to_a_waiting_question()
         return self.screen.display
 
     def cell_bg(self, y, x):
@@ -2720,6 +2780,22 @@ FitResult = collections.namedtuple("FitResult", "text cells cut")
 
 _fit_home = b""
 _fit_wcwidth = None
+
+
+class OwnWaySession(WpeSession):
+    """The session of a row about the assistant's questions themselves: no
+    step goes to a question for it (WpeSession.go_to_a_waiting_question)."""
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        self.goes_to_questions = False
+
+
+def go_to_the_pane(session):
+    """Alt-A A: the user works in the assistant's pane, so a question shown
+    there opens by itself for him."""
+    session.key(ALT.AI, delay=0.3)
+    session.key("a", delay=0.8)
 
 
 def _fit_libc_wcwidth():
