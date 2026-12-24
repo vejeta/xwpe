@@ -153,11 +153,11 @@ static int kept_digest_ok(const char *word)
 /** kept_digest_read - A digest's word, "" for none.  Return: 0, or 1 when it is no digest. */
 static int kept_digest_read(char out[WPE_KEPT_HEX], const char *word)
 {
- out[0] = '\0';
- if (strcmp(word, KEPT_NONE) == 0) return 0;
- if (!kept_digest_ok(word)) return 1;
- memcpy(out, word, WPE_KEPT_HEX);
- return 0;
+ int none = strcmp(word, KEPT_NONE) == 0, ok = none || kept_digest_ok(word);
+ const char *digest = ok && !none ? word : "";
+
+ (void)wpe_fmt_shown(out, WPE_KEPT_HEX, "%s", digest);
+ return !ok;
 }
 
 /** kept_read_file - One file from its line. Return: 0, or -1 when the line is not whole. */

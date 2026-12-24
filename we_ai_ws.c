@@ -3576,7 +3576,7 @@ static int ws_line_value(const char *out, const char *prefix, char *value, size_
 
 /** What one start gave for its files: a text for each, malloc'd, or NULL for a file it gave none. */
 typedef struct {
- char   what[WS_BATCH_FILES];      /* WS_BATCH_* */
+ int    what[WS_BATCH_FILES];      /* WS_BATCH_* */
  char  *text[WS_BATCH_FILES];
  size_t len[WS_BATCH_FILES];
 } WsBatchTexts;
@@ -6575,15 +6575,16 @@ static int ws_kept_is_the_copy(const WpeKeptFile *k, const WsIdent *now)
 static int ws_kept_copy_digest(int image, char out[WPE_KEPT_HEX])
 {
  char copy[WPE_PATH_SIZE];
+ const char *digest = "";
  WsIdent id;
  size_t size;
 
- out[0] = '\0';
- if (ws_snapshot_path(copy, sizeof copy, image) != 0) return -1;
- ws_ident_take(copy, &id, &size);
- if (id.what != WS_ID_FILE) return -1;
- (void)wpe_fmt_shown(out, WPE_KEPT_HEX, "%s", id.sha);
- return 0;
+ if (ws_snapshot_path(copy, sizeof copy, image) == 0) {
+  ws_ident_take(copy, &id, &size);
+  if (id.what == WS_ID_FILE) digest = id.sha;
+ }
+ (void)wpe_fmt_shown(out, WPE_KEPT_HEX, "%s", digest);
+ return *digest ? 0 : -1;
 }
 
 /** ws_kept_copy_is_whole - Is the entry's copy the text that was put there? */
