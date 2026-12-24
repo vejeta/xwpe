@@ -2920,6 +2920,9 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* In the review of an Edit, q stops and keeps the hunks you accepted, as it
+  does in git add -p; Esc drops them all, as before.
+
 * Debugging a Go file that does not build now says why.  Run used to say only
   "Failed to launch: Build error: Check the debug console for details", and
   the editor has no debug console.  The compiler's own lines (or go's, for a

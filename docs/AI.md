@@ -84,11 +84,11 @@ the model works):
   ends in `>` at the clip column, so a change past the edge is never two rows
   that read the same. Review keys are `y` or Enter to apply,
   `n` to skip, `a` to apply the rest (it stops at a hunk that deletes more lines
-  than it adds and shows that one instead), `q` or Esc to cancel the review and
-  keep the file exactly as it was before the review -- hunks already accepted
-  are dropped too, and the pane says how many, so press `n` on the remaining
-  hunks when you want to keep them -- and PgUp or PgDn to scroll a hunk taller
-  than the popup. The close glyph on the popup's title row cancels like `q`.
+  than it adds and shows that one instead), `q` to stop and keep what you
+  accepted (this hunk and the rest are skipped), Esc to drop everything and
+  keep the file exactly as it was before the review (the pane says how many
+  accepted hunks went), and PgUp or PgDn to scroll a hunk taller than the
+  popup. The close glyph on the popup's title row does the same as Esc.
   After Esc the keyboard is the editor's again: a letter typed next goes into
   the file as text, not to the review. Resizing the terminal while the popup is
   open lays it out again for the new size, next to the same hunk. Accepted

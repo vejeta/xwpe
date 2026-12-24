@@ -156,8 +156,31 @@ def test_apply_rest_stops_at_a_hunk_that_only_deletes(tmp_path):
         "the deletion hunk was applied although it was skipped:\n" + out
 
 
+# @scenario SC-ai-edit-21b
+def test_q_stops_the_review_and_keeps_the_accepted_hunks(tmp_path):
+    """q is git's own q: the hunk accepted before it lands, the one shown and the rest are skipped, and one
+    Ctrl-U takes the change back."""
+    seed = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
+    reply = "int a = 11;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 55;\n"
+    with WpeSession(str(tmp_path), seed, env_extra=_env(tmp_path, reply),
+                    filename="t.c") as s:
+        _start_edit(s, "bump a and e")
+        assert wait_screen(s, "Proposed change 1/2"), "first hunk not shown"
+        assert "q stop  Esc drop all" in "\n".join(s.display()), "the key row does not tell q from Esc"
+        s.key("y", delay=0.8)
+        assert wait_screen(s, "Proposed change 2/2"), "second hunk not shown"
+        s.key("q", delay=0.8)
+        assert _wait_trace(s, tmp_path, "edit applied 1/2"), _trace(tmp_path)
+        assert "applied 1 of 2 hunks" in "\n".join(s.display()), "the pane does not say what was kept"
+        s.save()
+        assert s.text() == seed.replace("int a = 1;", "int a = 11;")
+        s.key("\x15", delay=0.8)
+        s.save()
+        assert s.text() == seed, "one Ctrl-U did not take the kept hunk back"
+
+
 # @scenario SC-ai-edit-21
-def test_quit_after_accepting_drops_the_accepted_hunks_and_says_how_many(tmp_path):
+def test_esc_after_accepting_drops_the_accepted_hunks_and_says_how_many(tmp_path):
     seed = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
     reply = "int a = 11;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 55;\n"
     with WpeSession(str(tmp_path), seed, env_extra=_env(tmp_path, reply),
@@ -166,7 +189,7 @@ def test_quit_after_accepting_drops_the_accepted_hunks_and_says_how_many(tmp_pat
         assert wait_screen(s, "Proposed change 1/2"), "first hunk not shown"
         s.key("y", delay=0.8)                         # accept hunk 1
         assert wait_screen(s, "Proposed change 2/2"), "second hunk not shown"
-        s.key("q", delay=0.8)                         # quit the review
+        s.key("\033", delay=0.8)                      # drop everything
         assert _wait_trace(s, tmp_path, "edit discarded"), _trace(tmp_path)
         disp = "\n".join(s.display())
         assert "1 accepted hunk dropped" in disp, \

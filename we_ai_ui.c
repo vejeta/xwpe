@@ -10801,10 +10801,10 @@ static int ai_hunk_deletes_more_than_it_adds(const wpe_ai_seg *seg)
 static void ai_diff_hunk_hint(char *out, size_t n, const wpe_ai_seg *seg)
 {
  if (!ai_hunk_deletes_more_than_it_adds(seg)) {
-  snprintf(out, n, " y apply  n skip  a all  q cancel  PgUp/PgDn ");
+  snprintf(out, n, " y apply  n skip  a all  q stop  Esc drop all  PgUp/PgDn ");
   return;
  }
- snprintf(out, n, " deletes %d adds %d:  y apply  n skip  a all  q cancel  PgUp/PgDn ",
+ snprintf(out, n, " deletes %d adds %d:  y apply  n skip  a all  q stop  Esc drop all ",
           seg->an, seg->bn);
 }
 
@@ -10928,7 +10928,7 @@ static int ai_line_screen_row(const FENSTER *f, int line)
    answer at any time, with Esc. */
 #define AI_REVIEW_KEYS      "YNAQ"
 #define AI_REVIEW_FREE_KEYS "NQ"
-#define AI_REVIEW_FREE_HINT " n skip  q cancel  Esc "
+#define AI_REVIEW_FREE_HINT " n skip  q stop  Esc drop all "
 
 /**
  * ai_review_hunk_in_place - Open the hunk box next to the lines it changes.
@@ -10956,8 +10956,9 @@ static int ai_review_hunk_in_place(FENSTER *f, const wpe_ai_seg *segs, int i,
 }
 
 /* ai_diff_review_hunk - Show one proposed hunk in the colored diff box and read
-   the reviewer's decision: 'Y' apply, 'N' skip, 'A' apply the rest, 'Q'/Esc
-   cancel.  Deleted lines are red, added lines green, context normal.  The
+   the reviewer's decision: 'Y' apply, 'N' skip, 'A' apply the rest, 'Q' stop
+   here and keep what was accepted, WPE_ESC drop everything (Esc, the close
+   glyph, a box that could not be shown).  Deleted lines are red, added lines green, context normal.  The
    caption names the review (NULL: the Edit review's numbered hunks). */
 static int ai_diff_review_hunk(FENSTER *f, wpe_ai_seg *segs, int nseg,
                                int i, int hunk, int total,
@@ -10975,7 +10976,7 @@ static int ai_diff_review_hunk(FENSTER *f, wpe_ai_seg *segs, int nseg,
  if (nrows <= 0) return 'Y';                    /* nothing to show -> accept */
  rt = malloc((size_t)nrows * sizeof *rt);
  ra = malloc((size_t)nrows * sizeof *ra);
- if (!rt || !ra) { free(rt); free(ra); return 'Q'; }
+ if (!rt || !ra) { free(rt); free(ra); return WPE_ESC; }
 
  { int j, newstart = 1, ln;
    for (j = 0; j < i; j++) newstart += segs[j].is_change ? segs[j].bn : segs[j].an;
@@ -11000,7 +11001,8 @@ static int ai_diff_review_hunk(FENSTER *f, wpe_ai_seg *segs, int nseg,
  if (key == 13 || key == 'Y')      ret = 'Y';
  else if (key == 'N')              ret = 'N';
  else if (key == 'A')              ret = 'A';
- else                              ret = 'Q';   /* 'Q' / Esc / closed */
+ else if (key == 'Q')              ret = 'Q';
+ else                              ret = WPE_ESC;   /* Esc, closed, or never shown */
  for (k = 0; k < nrows; k++) free(rt[k]);
  free(rt); free(ra);
  return ret;
@@ -11608,7 +11610,9 @@ static int ai_hunk_count_changes(const wpe_ai_seg *segs, int nseg)
  *
  * One job: the conversation with the user. Leaving the text building to its
  * own function is what lets each be read on its own, and the two were the
- * reason this was the longest function in the review path.
+ * reason this was the longest function in the review path.  q ends it as git's
+ * own hunk by hunk question does: what was accepted stays, the rest is skipped;
+ * Esc is the way to drop everything.
  * Return: 1 when the user cancelled the whole review, else 0.
  */
 static int ai_hunk_collect_decisions(FENSTER *f, wpe_ai_seg *segs, int nseg,
@@ -11631,9 +11635,10 @@ static int ai_hunk_collect_decisions(FENSTER *f, wpe_ai_seg *segs, int nseg,
   if (decision == 'Y')      { acc[i] = 1; nacc++; }
   else if (decision == 'A') { acc[i] = 1; nacc++; all = 1; }
   else if (decision == 'N') { acc[i] = 0; }
+  else if (decision == 'Q') { break; }             /* stop: this hunk and the rest are skipped */
   else {
    if (naccepted) *naccepted = nacc;
-   return (1);                                     /* 'Q' / Esc */
+   return (1);                                     /* Esc */
   }
  }
  if (naccepted) *naccepted = nacc;
