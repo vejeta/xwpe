@@ -4271,33 +4271,45 @@ static int ws_name_is_a_line(const char *rel)
 }
 
 /**
- * ws_same_texts_ask - Ask git which files hold the bytes the checkpoint held, in one start.
- * @list: the files, relative to the workspace, one to a line; @k: how many; @same: an array of @k, set to 1 for each.
+ * ws_same_texts_read - Compare the two halves of git's answer: @k raw hashes, then @k objects of the checkpoint.
+ * @text: the answer, cut into its lines here; @same: set to 1 for each file whose two lines are the same.
+ * An answer with another number of lines says nothing of any file.
  */
-static void ws_same_texts_ask(const char *list, int k, char *same)
+static void ws_same_texts_read(char *text, int k, int *same)
 {
- WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, (size_t)WS_GIT_LIST_MAX);
- WsRoomInput in = { WS_BATCH_NAMES_LEAF, list, strlen(list) };
- char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(1)], **line, *at;
- WsGitRoom use;
- WsRoomAnswer ans;
- int status = 0, i, nl = 0;
+ char **line = calloc((size_t)k * 2, sizeof *line), *at = text;
+ int i, nl = 0;
 
- if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_SAME_TEXTS_LINE, q, ck_ref) != WPE_FMT_OK) return;
- line = calloc((size_t)k * 2, sizeof *line);
  if (!line) return;
- ws_git_answer_use(&use, &ans, &ask);
- use.in = &in;
- use.nin = 1;
- free(ws_git_run_with(WS_GITQ_HASH, cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE, &use));
- for (at = ans.text; at && *at && nl < k * 2; nl++) {
+ for (; *at && nl < k * 2; nl++) {
   line[nl] = at;
   at += strcspn(at, "\n");
   if (*at) *at++ = '\0';
  }
- if (ws_git_reply_of_done(status) == WS_GIT_YES && nl == k * 2)      /* else each file is asked as any other */
+ if (nl == k * 2 && !*at)
   for (i = 0; i < k; i++) same[i] = strcmp(line[i], line[k + i]) == 0;
  free(line);
+}
+
+/**
+ * ws_same_texts_ask - Ask git which files hold the bytes the checkpoint held, in one start.
+ * @list: the files, relative to the workspace, one to a line; @k: how many; @same: an array of @k, set to 1 for each.
+ */
+static void ws_same_texts_ask(const char *list, int k, int *same)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, (size_t)WS_GIT_LIST_MAX);
+ WsRoomInput in = { WS_BATCH_NAMES_LEAF, list, strlen(list) };
+ char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(1)];
+ WsGitRoom use;
+ WsRoomAnswer ans;
+ int status = 0;
+
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_SAME_TEXTS_LINE, q, ck_ref) != WPE_FMT_OK) return;
+ ws_git_answer_use(&use, &ans, &ask);
+ use.in = &in;
+ use.nin = 1;
+ free(ws_git_run_with(WS_GITQ_HASH, cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE, &use));
+ if (ws_git_reply_of_done(status) == WS_GIT_YES && ans.text) ws_same_texts_read(ans.text, k, same);      /* else each file is asked as any other */
  free(ans.text);
 }
 
@@ -4310,8 +4322,9 @@ static void ws_same_texts_ask(const char *list, int k, char *same)
  */
 static void ws_drop_same_texts(char **names, int *nn)
 {
- int *at = malloc(((size_t)*nn + 1) * sizeof *at), i, k = 0, asked = 0, to = 0;
- char *same = calloc((size_t)*nn + 1, 1), *list;
+ int *at = malloc(((size_t)*nn + 1) * sizeof *at), *same = calloc((size_t)*nn + 1, sizeof *same);
+ int i, k = 0, asked = 0, to = 0;
+ char *list;
  WpeFmtText t;
 
  wpe_fmt_begin_heap(&t);

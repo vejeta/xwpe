@@ -111,6 +111,18 @@ def test_one_unreadable_file_hides_no_other_change_and_its_text_goes_back(tmp_pa
         assert (ws.dir / "key.txt").read_text() == "theirs\n"
 
 
+# @scenario SC-ai-revert-bits-17
+@GIT
+def test_a_setuid_the_run_gave_goes(tmp_path, git):
+    ws = _workspace(tmp_path, git, "chmod u+s,a+x tool", {"tool": ("t\n", 0o644)})
+    with ws.start() as s:
+        _reviewed(ws)
+        if not os.lstat(ws.dir / "tool").st_mode & stat.S_IXUSR:
+            pytest.skip("no command of the run may give a file setuid here")
+        ws.answer("r")
+        assert wait_until(s, lambda: _bits(ws.dir / "tool") == 0o644, 40, what="the bits"), oct(_bits(ws.dir / "tool"))
+
+
 # @scenario SC-ai-revert-bits-03
 @GIT
 def test_a_text_and_its_bits_go_back_together(tmp_path, git):
