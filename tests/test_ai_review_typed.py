@@ -17,8 +17,8 @@ import host_git
 import gui_owner
 from build_config import requires
 from host_tools import needs
-from wpe_driver import (ALT, OwnWaySession, typed_bytes, wait_box_keys, wait_trace,
-                        wait_until, open_the_waiting_question)
+from wpe_driver import (ALT, OwnWaySession, go_to_messages, typed_bytes, wait_box_keys, wait_trace,
+                        open_the_waiting_question)
 from gui_owner import REVIEW_SETTLED
 
 pytestmark = [requires("enable-ai"), needs("git")]
@@ -79,22 +79,6 @@ def _env(work, delay_ms=0):
             "XWPE_AI_TRACE": str(_trace_path(work))}
 
 
-def _in_messages(s):
-    """A build opens Messages, and he goes there with F6."""
-    def there():
-        return any("✕" in row and "Messages" in row for row in s.display(drain=0))
-
-    s.key("\033[20~", delay=1.0)
-    assert wait_until(s, lambda: "Messages" in _screen(s), 30, what="the build's Messages"), _screen(s)
-
-    def one_window_on():
-        if not there():
-            s.key("\033[17~", delay=0.4)
-        return there()
-
-    assert wait_until(s, one_window_on, 15, what="Messages in front"), _screen(s)
-
-
 @pytest.mark.parametrize("with_git,word", [
     (False, "here"), (False, "error"), (False, "char c"),
     (True, "here"), (True, "error"), (True, "hear c")])
@@ -109,7 +93,7 @@ def test_a_word_typed_into_the_review_answers_nothing(tmp_path, with_git, word):
     _workspace(work, with_git)
     trace = _trace_path(work)
     with OwnWaySession(str(work), T_ORIG, env_extra=_env(work), filename="t.c") as s:
-        _in_messages(s)
+        go_to_messages(s)
         s.key(ALT.AI)
         s.key("g")
         s.key("change two files")

@@ -16,7 +16,7 @@ import textwrap
 import pytest
 import gui_owner
 from build_config import requires
-from wpe_driver import ALT, WpeSession, wait_until
+from wpe_driver import ALT, WpeSession, go_to_messages, go_to_the_pane, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -139,6 +139,11 @@ def test_every_kind_waits_for_its_second(tmp_path, kind):
     after the editor's own line that the second is over, one press answers it."""
     r = Run(tmp_path, kind)
     with r.s as s:
+        # He is in the window that shows the question, so it opens by itself; a box opens over any window.
+        if kind in ("run", "hosted"):
+            go_to_the_pane(s)
+        elif kind in ("review", "revert"):
+            go_to_messages(s)
         r.ask()
         assert wait_until(s, lambda: SETTLED in r.ai(), 40, what="the question"), r.ai()[-600:]
         for _ in range(HELD_PRESSES + 1):

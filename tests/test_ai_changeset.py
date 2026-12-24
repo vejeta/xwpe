@@ -21,10 +21,10 @@ import host_git
 import procinfo
 from build_config import requires
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_rows_drawn, pane_text_with_history, \
+from wpe_driver import OwnWaySession, WpeSession, ALT, WPE_BIN, pane_rows, pane_rows_drawn, pane_text_with_history, \
     pty_holds, wait_box_keys, wait_screen, wait_trace, wait_until, \
     without_own_paths
-from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, Stopwatch, trace_text, \
+from gui_owner import QUESTION_WAITS, REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, Stopwatch, trace_text, \
     wait_for, wait_scale
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
@@ -2037,11 +2037,14 @@ def _full_pty_repo(tmp_path):
     return names, "@@TURN@@".join(turns + ["DONE changed the files"])
 
 
+FULL_PTY_BUDGET_S = 180       # forty files are read at the run's end and twice for the review he opens
+
+
 def _full_pty_review(tmp_path, wait):
     """Run a review that writes more than a pty holds, and wait for its
     `changeset n=` line with @wait(session, trace).
 
-    The Enter is sent with no read after it, so the editor writes the review
+    The key that opens the review is sent with no read after it, so the editor writes the review
     into a terminal nobody reads.  A wait that only sleeps leaves the editor
     blocked in its own write, before the line it waits for; a wait that reads,
     as a user's terminal does, lets it go on.  @wait returns when the line is
@@ -2057,12 +2060,15 @@ def _full_pty_review(tmp_path, wait):
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
            "XWPE_AI_MOCK_REPLY": reply, "XWPE_AI_POLICY": "auto",
            "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(state)}
-    with WpeSession(str(tmp_path), ORIG, env_extra=env,
-                    cols=FULL_PTY_COLS, rows=FULL_PTY_ROWS) as s:
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env,
+                       cols=FULL_PTY_COLS, rows=FULL_PTY_ROWS) as s:
         s.key(ALT.AI)
         s.key("g")
         s.key("change the files")
-        s.burst("\r", delay=0)               # no read after the Enter
+        s.key("\r")
+        assert wait_trace(s, trace, QUESTION_WAITS, 60), trace_text(trace)[-500:]
+        s.key(ALT.AI)
+        s.burst("o", delay=0)                # he goes to the review: no read after the key
         before = len(s.raw)
         error = None
         try:
@@ -2133,6 +2139,7 @@ def _wait_for_the_review_with_the_owner(s, trace):
 
 
 # @scenario SC-harness-trace-wait-W1
+@pytest.mark.wpe_row_budget(FULL_PTY_BUDGET_S)
 def test_a_wait_for_the_review_reads_the_terminal_the_review_fills(tmp_path):
     """The row waits for `changeset n=` while the review writes more than a
     pty holds, and the editor reaches that line.  The row measures what its
@@ -2148,6 +2155,7 @@ def test_a_wait_for_the_review_reads_the_terminal_the_review_fills(tmp_path):
 
 
 # @scenario SC-harness-trace-wait-W3
+@pytest.mark.wpe_row_budget(FULL_PTY_BUDGET_S)
 def test_the_owners_wait_reads_the_terminal_the_review_fills(tmp_path):
     """The same review, waited for with `gui_owner.wait_for`: the owner reads
     the editor's terminal while it waits, so the editor is not left blocked

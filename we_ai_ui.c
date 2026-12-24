@@ -12788,6 +12788,7 @@ static int ai_question_arm_step(int c)
    g_ai_net_enter_ok = 1;         /* he opened it with his own key */
    g_ai_net_by_key = 1;
    wpe_ai_trace("question armed");
+   ai_question_line_over();       /* the status row no longer asks for the key he has pressed */
    if (g_ai_net_in_pane)
     ai_question_go_to_place();    /* his key takes him to it */
    ai_question_acted();

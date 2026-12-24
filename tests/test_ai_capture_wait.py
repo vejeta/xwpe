@@ -20,7 +20,7 @@ from host_tools import needs
 import gui_owner
 from git_standin import GitStandin
 import host_git
-from wpe_driver import (WpeSession, ALT, wait_until, wait_box_keys, pane_logical_lines,
+from wpe_driver import (OwnWaySession, WpeSession, ALT, wait_until, wait_box_keys, wait_trace, pane_logical_lines,
                         pane_rows_if_drawn, read_pane)
 from build_config import requires
 from test_ai_changeset import _trace_text, _messages_rows, ORIG
@@ -122,10 +122,10 @@ def quiet_release(fifo):
 
 
 class Held:
-    """A session whose review round is held: the stand-in holds the round's family and is armed before the
-    editor starts, so the round's first git is the one held whatever the editor starts before it, and no
-    moment of the row is picked by a count or a clock.  `round_started` waits at the editor's own start line
-    and returns the pid the editor named."""
+    """A session whose review round is held.  The look at the run's end is over and the review waits for its
+    key when the stand-in is armed with the round's family; then he goes to it with Alt-A O, so the first git
+    of the review he opened is the one held and no moment of the row is picked by a clock.  `round_started`
+    waits at the editor's own start line and returns the pid the editor named."""
 
     def __init__(self, tmp_path, command=RUN_EDIT, repo=_repo, more=None, quiet_hold=False):
         self.tmp_path = tmp_path
@@ -137,18 +137,23 @@ class Held:
             self.quiet_fifo = quiet_hold_fifo(tmp_path)
             more = dict(more or {}, XWPE_UI_HOLD=quiet_hold_spec(self.quiet_fifo))
         self.env, self.trace = _env(tmp_path, self.standin, command, more, late=True)
-        self.standin.hold_family(gui_owner.ROUND_BOX)
+        self.looks = 0                       # the round's starts of the look at the run's end
         self.s = None
 
     def __enter__(self):
-        self.s = WpeSession(str(self.ws), ORIG, env_extra=self.env, cols=160, rows=40).__enter__()
+        self.s = OwnWaySession(str(self.ws), ORIG, env_extra=self.env, cols=160, rows=40).__enter__()
         _launch(self.s)
+        assert wait_trace(self.s, self.trace, gui_owner.QUESTION_WAITS, 60), _trace_text(self.trace)[-400:]
+        self.looks = len(gui_owner.family_starts(self.trace, gui_owner.ROUND_BOX))
+        self.standin.hold_family(gui_owner.ROUND_BOX)
+        self.s.key(ALT.AI, delay=0.3)
+        self.s.key("o", delay=0.0)
         return self
 
     def round_started(self):
         """Wait until the review round's first git has started and is the git the stand-in holds, and return
         the pid the editor named for it."""
-        held = gui_owner.family_started(self.trace, gui_owner.ROUND_BOX, 60)
+        held = gui_owner.family_started(self.trace, gui_owner.ROUND_BOX, 60, nth=self.looks + 1)
         gui_owner.wait_for(self.standin.held_pids, "the round's git to wait on the hold", 30,
                            state_fn=lambda: _trace_text(self.trace)[-400:])
         self.standin.assert_held_under(held)

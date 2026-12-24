@@ -181,7 +181,7 @@ def test_what_he_types_in_his_file_through_the_end_of_a_run_is_in_his_file(tmp_p
         assert "t.c" in front(s), "he was taken out of his file:\n" + shown(s)
         if not queued:
             assert says in status_row(s), "the status row does not say %r:\n%s" % (says, shown(s))
-        s.key(SAVE, delay=1.0)
+        s.saved_text(SAVE)
     assert not sent_of_his(trace()), "what he typed went to the model:\n" + "\n".join(sent_of_his(trace()))
     in_his_file(tmp_path, he)
 
@@ -203,7 +203,7 @@ def test_what_he_types_through_the_end_of_a_hosted_turn_is_in_his_file(tmp_path)
         he.until(lambda: "host result is_error=0" in trace(), "the turn's end")
         assert "t.c" in front(s), "he was taken out of his file:\n" + shown(s)
         assert FINISHED in status_row(s), shown(s)
-        s.key(SAVE, delay=1.0)
+        s.saved_text(SAVE)
     in_his_file(tmp_path, he)
 
 
@@ -235,7 +235,7 @@ def test_a_request_of_the_hosted_engine_waits_while_he_types(tmp_path, answer, t
         assert wait_until(s, told_file.exists, 20, what="the answer"), shown(s)
         assert wait_until(s, lambda: told_file.read_text() == told, 10, what=told), told_file.read_text()
         assert "t.c" in front(s), "the answer did not leave him in his file:\n" + shown(s)
-        s.key(SAVE, delay=1.0)
+        s.saved_text(SAVE)
     in_his_file(tmp_path, he)
 
 
@@ -250,7 +250,7 @@ def test_a_line_of_code_typed_after_a_pause_answers_nothing(tmp_path, first):
         s._read_for(2.5, 2.5)
         assert QUESTION in status_row(s), shown(s)
         s.key(*first, delay=0.2)
-        s.key(SAVE, delay=1.0)
+        s.saved_text(SAVE)
         assert not (tmp_path / "ONE").exists(), "his first letter ran the command:\n" + shown(s)
         s.open_question_by_key()
         assert "t.c" not in front(s), "Alt-A O did not take him to the question:\n" + shown(s)
@@ -292,7 +292,7 @@ def test_what_he_types_while_a_queued_task_takes_its_checkpoint_is_in_his_file(t
         assert wait_until(s, lambda: trace().count("mock question") == 2, 60, what="the second request"), shown(s)
         he.line()
         assert "t.c" in front(s), "he was taken out of his file:\n" + shown(s)
-        s.key(SAVE, delay=1.0)
+        s.saved_text(SAVE)
     assert not sent_of_his(trace()), "\n".join(sent_of_his(trace()))
     in_his_file(tmp_path, he)
 

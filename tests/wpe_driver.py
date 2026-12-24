@@ -829,11 +829,12 @@ def wait_until(session, ready, tmo=12, what="the awaited state",
         started = time.time()
         session._read_for(turn_s, SETTLE_S * WAIT_SCALE)
         gui_owner.read_waited_sources()
-        if ready():
-            return True
+        done = ready()
         go = getattr(session, "go_to_a_waiting_question", None)   # a terminal session's user; the graphical ones say it in the row
         if go:
-            go(typed_on=False)            # who waits for the assistant is not typing
+            go(typed_on=False)            # who waits for the assistant is not typing; the row's next key may be the answer
+        if done:
+            return True
         _rest_of_turn(session, started, turn_s)
     return False
 
@@ -1889,6 +1890,8 @@ class WpeSession(procinfo.ChildAsker):
     credentials, settings and transcripts.  A test with a stub CLI never needs
     it."""
 
+    goes_to_questions = False   # a session made without a start has no editor to go to
+
     # Set once a read of the terminal found its end (the editor left, or
     # closed its side); a wait then lets its turn go by (_rest_of_turn).
     master_closed = False
@@ -2796,6 +2799,22 @@ def go_to_the_pane(session):
     there opens by itself for him."""
     session.key(ALT.AI, delay=0.3)
     session.key("a", delay=0.8)
+
+
+def go_to_messages(session):
+    """A build (F9) opens Messages and he goes there with F6, so a review
+    shown there opens by itself for him."""
+    def there():
+        return any("✕" in row and "Messages" in row for row in session.display(drain=0))
+
+    def one_window_on():
+        if not there():
+            session.key("\033[17~", delay=0.4)
+        return there()
+
+    session.key("\033[20~", delay=1.0)
+    expect_screen(session, "Messages", 30)
+    expect_until(session, one_window_on, 15, what="Messages in front")
 
 
 def _fit_libc_wcwidth():

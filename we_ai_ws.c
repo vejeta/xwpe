@@ -12270,16 +12270,16 @@ int wpe_ai_changeset_has_rows(void)
 {
  WpeAiWaitScope scope;
  ws_change *c = NULL;
- const char **marks = NULL;
- int n = 0, unseen = 0, facts_incomplete = 0;
+ int n = 0, unseen;
 
  ws_looked_empty = 0;
  if (!ck_mode)
   return 0;
  wpe_ai_wait_scope_enter(&scope, &ws_words_round, WPE_AI_WAIT_SILENT | WPE_AI_WAIT_ROW);
- ws_review_rows_settled(&c, &n, &unseen, &marks, &facts_incomplete);
+ ws_ids_forget();
+ ws_collect_changes(&c, &n);        /* built once: the review he opens reads the files until they stand still */
+ unseen = wpe_ckrec_unseen(ck_rec);
  wpe_ai_wait_scope_leave(&scope);
- free(marks);
  ws_free_changes(c, n);
  wpe_ai_trace("changeset looked n=%d unknown=%d", n, unseen);
  ws_looked_empty = (n == 0 && unseen == 0);

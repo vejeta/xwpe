@@ -68,6 +68,7 @@ def test_a_run_nobody_typed_during_leaves_him_in_his_file_and_says_where_the_pan
     assert (tmp_path / "t.c").read_text().startswith("zq")
 
 
+@pytest.mark.wpe_row_budget(120)      # several runs one after the other, each with its pause
 def test_the_line_stands_through_his_keys_and_goes_with_each_way_to_the_pane(tmp_path):
     env, trace = environment(tmp_path, "DONE ok", {})
     with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
