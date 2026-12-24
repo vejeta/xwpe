@@ -233,6 +233,19 @@ static void wlf_grid_of(int w, int h, int *cols, int *rows)
 }
 
 /**
+ * wlf_under_floor - Does a buffer of this size hold fewer cells than the editor's least grid?
+ * @w: @h: the buffer's size in pixels.
+ *
+ * The least grid is brought up to by wlf_grid_of, so the grid is the same at the floor and under it; this is
+ * the one place that says the window is under it, at the start and at every configure.
+ */
+static int wlf_under_floor(int w, int h)
+{
+ return F.cell_w > 0 && F.cell_h > 0 &&
+        (w / F.cell_w < WPE_GRID_MIN_COLS || h / F.cell_h < WPE_GRID_MIN_ROWS);
+}
+
+/**
  * wpe_wlframe_keep_grid - Tell the frame the grid the editor really uses.
  * @cols: @rows: the grid in use.
  *
@@ -926,8 +939,7 @@ int wpe_wlframe_apply(int *cols, int *rows)
  /* A window smaller than the least grid carries the least grid, so the grid is the same at the floor and
     under it.  The editor is told the cells the window really has (its grid owner applies the floor and
     knows the display is cut), and a change of that alone is a change. */
- cut = F.cell_w > 0 && F.cell_h > 0 &&
-       (F.w / F.cell_w < WPE_GRID_MIN_COLS || F.h / F.cell_h < WPE_GRID_MIN_ROWS);
+ cut = wlf_under_floor(F.w, F.h);
  changed = (new_cols != F.cols || new_rows != F.rows || cut != F.cut);
  F.cols = new_cols;
  F.rows = new_rows;
@@ -1076,7 +1088,15 @@ void wpe_wlframe_present(int x, int y, int w, int h)
  */
 void wpe_wlframe_grid(int *cols, int *rows)
 {
- wlf_grid_of(F.w > 0 ? F.w : F.own_w, F.h > 0 ? F.h : F.own_h, cols, rows);
+ int w = F.w > 0 ? F.w : F.own_w, h = F.h > 0 ? F.h : F.own_h;
+
+ wlf_grid_of(w, h, cols, rows);
+ F.cut = wlf_under_floor(w, h);
+ if (F.cut)                      /* a window that starts under the least grid is told as such, as at a change */
+ {
+  *cols = w / F.cell_w;
+  *rows = h / F.cell_h;
+ }
 }
 
 /**

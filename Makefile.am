@@ -4073,6 +4073,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_stack_bottom_row.py \
   tests/wayland/test_startcmd.py \
   tests/wayland/test_startcmd_floor.py \
+  tests/wayland/test_startcmd_floor_start.py \
   tests/wayland/test_start_whole.py \
   tests/wayland/test_startplan_boxes.py \
   tests/wayland/test_startplan_debug.py \
