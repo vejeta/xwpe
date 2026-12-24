@@ -259,8 +259,9 @@ on in the next row, after a @samp{\} at the row's end.  What does not fit the
 screen is read in pages.  The box says @samp{Page 1 of 3}; @key{PgDn} or
 @samp{Next} goes on, @key{PgUp} or @samp{Back} goes back, and @samp{Run it} is on
 the last page only, so you have been shown all that would run when it is
-offered.  When @samp{Run it} is not offered at all, the sentence that says why
-is on the first page.
+offered.  When @samp{Run it} is not offered at all (a file that could not be
+read, a screen under 30 columns or 6 rows), the sentence that says why is on
+the first page.
 
 Run, Install and a debugger that need a build first ask before the build
 starts, at your key: @samp{Cancel} builds nothing, and nothing is asked when

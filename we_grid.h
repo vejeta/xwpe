@@ -100,6 +100,7 @@ typedef struct {
 
 void        wpe_grid_fit(int *cols, int *rows);
 WpeGridTake wpe_grid_take(int cols, int rows);
+int         wpe_grid_is_cut(void);
 size_t      wpe_grid_cells(void);
 int         wpe_grid_ready(void);
 void        wpe_grid_wipe(void);

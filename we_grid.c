@@ -50,6 +50,7 @@ typedef struct {
 static WpeGrid grid = { WPE_GRID_START_COLS, WPE_GRID_START_ROWS,
                         NULL, NULL, NULL, NULL };
 const WpeGrid *const wpe_grid_now = &grid;
+static int display_is_small;      /* the last size asked for was under the floor: the display cuts the grid */
 
 /* Cells written and terminal bytes sent so far; see we_grid.h. */
 unsigned long wpe_paint_cells = 0;
@@ -283,6 +284,19 @@ static WpeGridTake wpe_grid_refused(int cols, int rows,
 }
 
 /**
+ * wpe_grid_is_cut - Is the display smaller than the least grid?
+ *
+ * What the user gets: a question about something that runs can tell that the
+ * right side or the last rows of what it draws are off his screen, and then
+ * offers nothing he could not read.
+ * Return: 1 when the last size asked for was under the floor, else 0.
+ */
+int wpe_grid_is_cut(void)
+{
+ return display_is_small;
+}
+
+/**
  * wpe_grid_take - Give the grid a size, and the planes that go with it.
  * @cols: @rows: the size asked for; the floor and the ceiling are applied.
  *
@@ -303,6 +317,7 @@ WpeGridTake wpe_grid_take(int cols, int rows)
  int asked_cols = cols;
  int asked_rows = rows;
 
+ display_is_small = cols < WPE_GRID_MIN_COLS || rows < WPE_GRID_MIN_ROWS;
  wpe_grid_fit(&cols, &rows);
  if (wpe_grid_has(cols, rows))
  {

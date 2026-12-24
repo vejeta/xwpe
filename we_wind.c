@@ -1867,6 +1867,7 @@ int e_message_default_no(char *str, FENSTER *f)
 #define E_STARTCMD_PAGE_SHORT_FMT "%d/%d"
 #define E_STARTCMD_PAGE_SPACE   2    /* columns between those words and a button */
 #define E_STARTCMD_BOX_MAX_W   76   /* the widest the box gets            */
+#define E_STARTCMD_CUT         "Run it is not offered: the screen is too small to show what it runs."
 #define E_STARTCMD_MARGIN       3    /* columns from the frame to the text */
 #define E_STARTCMD_INDENT       2    /* the command's own indent           */
 #define E_STARTCMD_CHROME_ROWS  6    /* frame twice, the question, the folder, the row that says
@@ -2388,21 +2389,31 @@ static int e_startcmd_ask_parts(FENSTER *f, const e_startcmd_view *v, e_startcmd
 
 /**
  * e_startcmd_show - Show a folder's command, or a start plan, and ask.
- * @f: the window it was asked from; @v: what to show.
+ * @f: the window it was asked from; @asked: what to show.
  *
  * The command and every line of the plan are shown whole, every control byte
  * written out, so what the user approves is what runs.  What does not fit
  * the screen is read in pages (e_startcmd_read_pages).  A question that
- * names nothing to run, or that could not be made whole, offers no Run it.
+ * names nothing to run, that could not be made whole, or that a very small
+ * screen cuts, offers no Run it.
  * Return: WPE_STARTCMD_RUN, WPE_STARTCMD_USE_OWN or WPE_STARTCMD_CANCEL.
  */
-static int e_startcmd_show(FENSTER *f, const e_startcmd_view *v)
+static int e_startcmd_show(FENSTER *f, const e_startcmd_view *asked)
 {
+ e_startcmd_view cut = *asked;
+ const e_startcmd_view *v = asked;
  e_startcmd_parts parts;
  e_startcmd_sheet s;
  char *shown;
  int ret = WPE_ESC;
 
+ if (wpe_grid_is_cut())
+ {
+  cut.withhold_run = 1;
+  if (!cut.reason || !*cut.reason)
+   cut.reason = E_STARTCMD_CUT;
+  v = &cut;
+ }
  memset(&s, 0, sizeof s);
  s.parts = &parts;
  s.letters_off = !wpe_paint_opens_in_key_turn();   /* not at his key: nothing he types for his file starts it */

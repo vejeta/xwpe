@@ -220,6 +220,21 @@ static void row_zero(void)
   chk_int("U-zero frames kept", extbyte[3], 1);
 }
 
+/* U-cut: a display under the floor in either direction cuts the grid, until
+   it is large enough again, whatever the grid itself had to do. */
+static void row_cut(void)
+{
+  arm(0, 0);
+  (void)wpe_grid_take(WPE_GRID_MIN_COLS - 1, 40);
+  chk_int("U-cut too narrow", wpe_grid_is_cut(), 1);
+  (void)wpe_grid_take(WPE_GRID_MIN_COLS, 40);
+  chk_int("U-cut the least width, no change of grid", wpe_grid_is_cut(), 0);
+  (void)wpe_grid_take(100, WPE_GRID_MIN_ROWS - 1);
+  chk_int("U-cut too low", wpe_grid_is_cut(), 1);
+  (void)wpe_grid_take(100, 40);
+  chk_int("U-cut large again", wpe_grid_is_cut(), 0);
+}
+
 /* U-same: a take of the size the grid has asks for nothing. */
 static void row_same(void)
 {
@@ -441,6 +456,7 @@ int main(void)
   row_count();
   row_clamp_notice();
   row_zero();
+  row_cut();
   row_same();
   row_refuse_grow();
   row_refuse_repeat();

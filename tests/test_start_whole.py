@@ -286,6 +286,30 @@ def test_the_page_words_give_way_to_the_buttons(tmp_path, cols):
     assert re.search(r"x\s+Run it\s{2,}Use mine\s{2,}Cancel\s*x", answers), repr(answers)
 
 
+# @scenario SC-start-whole-11
+@needs("gcc")
+@pytest.mark.parametrize("cols", [27, 22])
+def test_a_screen_that_cuts_the_box_offers_no_run_it(tmp_path, cols):
+    """The right side of the rows is off the screen there: nothing he was not shown is offered, and Alt-R
+    on the last page starts nothing."""
+    folder = Folder(tmp_path)
+    press = _compiler(folder, "one two; touch " + str(folder.ws / "ran"))
+    with _session(folder, cols=cols) as s:
+        press(s)
+
+        def asked():
+            return folder.trace.exists() and "startcmd ask" in folder.trace.read_text()
+        assert wait_until(s, asked, 20, what="the question"), _screen(s)
+        s._drain(1.2)
+        first = _screen(s)
+        for _ in range(PAGES_MAX):
+            s.key(PGDN, delay=0.05)
+        s.key(RUN_IT, delay=0.8)
+        s.key(ESC, delay=0.5)
+    assert not (folder.ws / "ran").exists(), "a command he could not read whole was started"
+    assert "Run it is not" in first, first
+
+
 # @scenario SC-start-whole-10
 @needs("gcc", "gdb")
 def test_a_plan_line_with_no_memory_says_why_run_it_is_missing(tmp_path):
