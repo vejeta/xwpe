@@ -23892,7 +23892,10 @@ static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 #define E_D_AFTER_STEP_OUT      1
 #define E_D_AFTER_STEP_GO_ON    2
 #define E_D_DAP_REASON_STEP     "step"
-#define E_D_STANDS_IN_LIBRARY_LINE " The step ended in code that is not yours and could not get back to yours"
+/* The bound of a step out of a library is a word, not an end: where he stands and the key
+   that goes on (the line interface of gdb and the adapters say the same). */
+#define E_D_STANDS_IN_LIBRARY_LINE \
+ " Still in code that is not yours: F8 steps on, F4 runs to a line of yours"
 static int g_dap_say_stands;      /* the bound ended a step out: the row says where he stands */
 
 /**
@@ -27130,7 +27133,6 @@ static void e_d_gs_leave_finished(const E_D_CHAIN_END *end, void *ctx)
 /* How many times a step that ended in a library is sent out of it ("finish")
    before the stop is left where it is and said. */
 #define E_D_LEAVE_STEPS_MAX 20
-#define E_D_LEFT_LIBRARY_LINE " Stepped into code that is not yours and could not get out of it"
 static int e_d_ga_go_step(FENSTER *f, const char *cmd, const char *follow);   /* (below) */
 
 /**
@@ -27149,7 +27151,7 @@ static int e_d_leave_back_to_his_code(ECNT *cn)
  if (++e_d_leave_steps > E_D_LEAVE_STEPS_MAX)
  {
   e_d_leave_steps = 0;
-  e_status_say(cn->f[cn->mxedt], E_D_LEFT_LIBRARY_LINE);
+  e_status_say_until_key(cn->f[cn->mxedt], E_D_STANDS_IN_LIBRARY_LINE);
   return(1);
  }
  (void)e_d_ga_go_step(cn->f[cn->mxedt], E_D_GDB_FINISH, NULL);

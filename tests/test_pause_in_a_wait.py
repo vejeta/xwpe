@@ -673,6 +673,43 @@ def test_f8_off_the_end_of_his_comparator_under_gdb_stands_in_his_code(tmp_path,
         assert 12 in seen, "the line after the sort was passed without a stop: %r" % seen
 
 
+# A sort so long that the leave out of the library reaches its bound under gdb's line interface:
+# the row says where he stands and which key goes on (not a dead end), and the key the row names
+# starts the run on, whose row names Pause.
+C_QSORT_BIG = C_QSORT.replace("int v[3] = {3, 1, 2};", "static int v[1000000];\n  int i;\n"
+                              "  for (i = 0; i < 1000000; i++)\n    v[i] = (i * 7919) % 1000003;"
+                              ).replace("qsort(v, 3,", "qsort(v, 1000000,")
+STILL_OUTSIDE = "Still in code that is not yours: F8 steps on"
+AFTER_BIG_SORT = (14, 15)  # the line of the qsort call, or the one after it
+BIG_SORT_ROW_S = 120      # the leave out of a sort of a million, in a few presses
+
+
+# @scenario SC-debug-172
+def test_f8_off_a_long_sort_says_where_he_stands_and_goes_on(tmp_path):
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_QSORT_BIG, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": "cli"}) as w:
+        _go_to_line(w, C_QSORT_CMP_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == C_QSORT_CMP_LINE, PAUSE_START_S * 2,
+                          what="the stop in the comparator"), _text(w)
+        _go_to_line(w, C_QSORT_CMP_LINE)
+        w.key(CTRL_G, "b", delay=0.5)             # no breakpoint left
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == C_QSORT_CMP_LINE + 1, PAUSE_STOP_S,
+                          what="the end of the comparator"), _text(w)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: STILL_OUTSIDE in w.display()[-1]
+                          or w.mark_line() in AFTER_BIG_SORT, BIG_SORT_ROW_S,
+                          what="the row that says where he stands"), _text(w)
+        if w.mark_line() in AFTER_BIG_SORT:
+            return                                # a fast machine: the sort ended in the bound
+        w.key(F8, delay=1.0)                      # the key the row names: the sort runs on
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_STOP_S,
+                          what="the row that names Pause while the sort runs"), _text(w)
+
+
 # Where his mark stands above frame 0 (Pause in a sleep, a signal in raise()), the next F8 stops on
 # the very next line of his: it never passes one without a stop.
 C_SLEEPS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(10);\n"

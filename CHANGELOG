@@ -3224,7 +3224,10 @@ Changes
   your call into the code that panicked, since lldb gives that code no line),
   and an uncaught exception of a Python script stops on your line and ends
   with the code Python gives.  A file you entered with F7 counts as yours
-  until the session ends, wherever it lies.
+  until the session ends, wherever it lies.  When the step out of a very long
+  sort reaches its bound, the status row says "Still in code that is not
+  yours: F8 steps on, F4 runs to a line of yours" and stays until a key, in
+  place of a dead-end line.
 
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.
