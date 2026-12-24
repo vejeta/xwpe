@@ -2342,7 +2342,7 @@ static int e_startcmd_ask_for_window(FENSTER *f, W_OPTSTR *o)
  FENSTER *seen = (cn && cn->mxedt >= 1) ? cn->f[cn->mxedt] : f;
  int ret;
 
- o->text_to = seen;
+ WPE_FMT_SHOWN(o->text_file, "%s", e_window_file_name(seen));
  wpe_paint_question_window(seen);     /* he types into the window he sees under the box */
  ret = e_opt_kst_message(o);
  wpe_paint_question_window(NULL);
@@ -4607,6 +4607,7 @@ static void e_end_notices(FENSTER *f)
 #endif
  e_msg_window_closing(f);
  wpe_pmsg_window_closing(f);
+ wpe_paint_window_closing(f);
 #ifdef DEBUGGER
  /* The Stack window's kept rows end with its listing. */
  e_d_stack_window_closing(f);

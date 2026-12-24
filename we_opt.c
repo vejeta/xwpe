@@ -5422,7 +5422,7 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  o->guarded = 0;     /* until its opener says the program opened it for him */
  o->letters_off = 0;
  o->text_typed = 0;
- o->text_to = NULL;
+ o->text_file[0] = '\0';
  o->guard_row = 0;
  return(o);
 }
@@ -6176,18 +6176,18 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
  */
 static void e_opt_text_words(const W_OPTSTR *o, char *words, size_t size)
 {
- const char *name = o->text_to ? e_window_file_name(o->text_to) : "";
  const W_O_BTTSTR *run = o->bn > 0 ? o->bstr[0] : NULL;
- int letter = (run && run->sw != WPE_ESC && run->nc >= 0) ? toupper((unsigned char)run->header[run->nc]) : 0;
- const char *does = (run && strcmp(run->header, "Use mine") == 0) ? "uses yours" : "runs it";
+ int has_run = run && strcmp(run->header, "Cancel") != 0 && run->nc >= 0;
+ int letter = has_run ? toupper((unsigned char)run->header[run->nc]) : 0;
+ const char *does = (has_run && strcmp(run->header, "Use mine") == 0) ? "uses yours" : "runs it";
  char how[E_OPT_TEXT_WORDS_MAX];
 
  if (letter)
-  wpe_fmt_shown(how, sizeof how, "Alt-%c %s, Esc closes this", letter, does);
+  WPE_FMT_SHOWN(how, "Alt-%c %s, Esc closes this", letter, does);
  else
-  wpe_fmt_shown(how, sizeof how, "Esc closes this");
+  WPE_FMT_SHOWN(how, "Esc closes this");
  if (o->text_typed)
-  wpe_fmt_shown(words, size, "Your text goes to %s. %s", name, how);
+  wpe_fmt_shown(words, size, "Your text goes to %s. %s", o->text_file, how);
  else
   wpe_fmt_shown(words, size, "%s", how);
 }

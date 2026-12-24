@@ -475,7 +475,6 @@ FMT|we_lsp.c|lsp_text_pos|1|move
 FMT|we_lsp.c|lsp_typed_at|2|move
 FMT|we_lsp_sync.c|lsp_sync_location_told|1|move
 FMT|we_opt.c|e_add_wrstr|1|move
-FMT|we_opt.c|e_info_line|1|move
 FMT|we_opt.c|e_info_wrap|1|move
 FMT|we_opt.c|e_keys_ask_box|10|move
 FMT|we_opt.c|e_keys_notice_shown|2|move

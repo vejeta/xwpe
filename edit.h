@@ -612,7 +612,8 @@ typedef struct {
  int letters_off;      /* ... and whose yes starts a command: no plain letter
                           answers it at all, and Enter only behind his Tab */
  int text_typed;       /* he typed text under it: the box's line names the file it goes to */
- FENSTER *text_to;     /* the window that text goes to: the one he saw under the box */
+ char text_file[96];   /* the name of the window that text goes to (the one he saw under the box),
+                          copied when the box opens: the window itself may end while the box stands */
 } W_OPTSTR;
 
 typedef struct wpeOptionSection {

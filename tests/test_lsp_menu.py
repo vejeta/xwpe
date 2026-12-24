@@ -529,6 +529,8 @@ def test_a_return_and_a_paste_typed_while_the_start_box_is_up_reach_the_file(tmp
 
 TAB = "\t"
 F3_KEY = "\033OR"
+CTRL_W = "\x17"
+DROPPED_WORDS = "typed to a window that is gone were dropped"
 # The box's line once he has typed text: the file it goes to, and what answers.
 HOW_WORDS = "Alt-R runs it, Esc closes this"
 TEXT_WORDS = "Your text goes to Demo.scala. " + HOW_WORDS
@@ -663,6 +665,25 @@ def test_a_command_key_typed_under_the_start_box_does_what_it_would_without_it(t
         w.key("\033", delay=0.4)
         assert wait_until(w, lambda: path.read_text() == "abcobject Demo\n", tmo=SERVER_ENDS_S,
                           what="the file to be saved with abc"), (path.read_text(), w.text())
+    finally:
+        w.close()
+
+
+def test_keys_kept_for_a_window_that_ends_in_between_are_dropped_and_counted(tmp_path, monkeypatch):
+    """Ctrl-W, then z, typed under the box: the first closes the window he was
+    typing in, so the z has no window.  It is dropped and the bottom row says
+    so; it never reaches a window that took the place of the closed one, and
+    the editor stands (under the sanitizer, no use of the freed window)."""
+    w, trace, release = _held_start_box(tmp_path, monkeypatch)
+    try:
+        release()
+        assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
+        for key in (CTRL_W, "z"):
+            w.key(key, delay=0.2)
+        _answer_start_box(w, trace)
+        assert wait_until(w, lambda: DROPPED_WORDS in "\n".join(w.display()), tmo=SERVER_ENDS_S,
+                          what="the bottom row to say the key was dropped"), w.text()
+        assert w.alive(), w.text()
     finally:
         w.close()
 

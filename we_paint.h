@@ -95,6 +95,7 @@ typedef struct WpeTypedKey
  unsigned char for_question;      /* typed to the open question: its reader takes it, not his window's */
  void *window;                    /* the window a question kept it for (an opaque FENSTER), NULL
                                      for any: the window he was in is the one that gets it */
+ unsigned char window_gone;       /* that window ended after the key was kept (wpe_paint_window_closing) */
  unsigned long hold;              /* the hold of the key when it was taken (key_hold), 0 for none:
                                      it travels with the key, so a repeat read after its release
                                      is still a repeat */
@@ -278,6 +279,7 @@ int  wpe_paint_keys_next(WpeTypedKey *out);
 int  wpe_paint_keys_kept(void);
 int  wpe_paint_question_keep(int c);
 void wpe_paint_question_window(void *window);
+void wpe_paint_window_closing(void *window);
 int  wpe_paint_question_lost_take(void);
 int  wpe_paint_take_is_hold(void);
 /* A long work looks at the keys (we_cancel.c only): what is typed is kept in

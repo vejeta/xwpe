@@ -2359,6 +2359,32 @@ int wpe_paint_ask_key(WpeAsk *ask)
 
 /* The window the open question was asked from: what it keeps goes to that one. */
 static void *paint_question_for;
+/**
+ * wpe_paint_window_closing - A window ends: the keys kept for it have no window.
+ * @window: the window, still whole.
+ *
+ * What the user gets: text he typed under a question for a window that is
+ * closed before it is given back (Ctrl-W among the kept keys, a server that
+ * closes its Messages) is dropped and counted, never given to a window that
+ * took its place at the same address.
+ */
+void wpe_paint_window_closing(void *window)
+{
+ int i;
+
+ if (paint_question_for == window)
+  paint_question_for = NULL;
+ for (i = 0; i < paint_kept_n; i++)
+ {
+  WpeTypedKey *k = paint_kept + paint_kept_head + i;
+
+  if (k->window == window)
+  {
+   k->window = NULL;
+   k->window_gone = 1;
+  }
+ }
+}
 /* How many keys the full store refused while a question stood. */
 static int paint_question_lost;
 
@@ -2411,7 +2437,7 @@ int wpe_paint_question_keep(int c)
  int before = paint_hold_refused;
  int ends = paint_question_ends_paste;
 
- if (c <= 0 || c == WPE_RESIZE || c == WPE_TOP_CHANGED || c == WPE_KEYS_KEPT)
+ if (c <= 0 || wpe_key_is_notice(c))
   return 0;
  if (paint_question_last_set)
   k = paint_question_last;

@@ -1663,14 +1663,12 @@ static int e_key_run_fronted;
 static int e_key_window_takes(const WpeTypedKey *k)
 {
  ECNT *cn = WpeEditor;
- int i;
+ int slot;
 
- if (k->window == NULL)
+ if (k->window == NULL && !k->window_gone)
   return(1);
- for (i = 1; cn != NULL && i <= cn->mxedt; i++)
-  if (cn->f[i] == k->window)
-   break;
- if (cn == NULL || i > cn->mxedt)
+ slot = e_window_slot(cn, (const FENSTER *)k->window);   /* 0 for NULL: the window ended */
+ if (slot == 0)
  {
   if (!k->paste_end)
    e_key_dropped_for_window++;
@@ -1679,10 +1677,10 @@ static int e_key_window_takes(const WpeTypedKey *k)
  if (e_key_run_fronted || k->paste_end)
   return(1);                  /* the keys behind the first go where the ones before them led */
  e_key_run_fronted = 1;
- if (i != cn->mxedt)
+ if (slot != cn->mxedt)
  {
   wpe_ui_trace("kept keys bring their window to the front");
-  e_switch_window(cn->edt[i], cn->f[i]);
+  e_window_raise(cn, (FENSTER *)k->window);
  }
  return(1);
 }
