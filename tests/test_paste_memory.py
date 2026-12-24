@@ -13,7 +13,7 @@ import os
 import pytest
 
 import procinfo
-from wpe_driver import WpeSession
+from wpe_driver import WPE_BIN, WpeSession
 
 ESC = "\033"
 PASTE_BEG = ESC + "[200~"
@@ -36,6 +36,9 @@ def resident_kb(session):
     return kb
 
 
+@pytest.mark.skipif(
+    "asan" in os.path.basename(WPE_BIN),
+    reason="the row weighs the editor, and the sanitizer keeps freed memory and its own notes: the plain layers run it")
 @pytest.mark.wpe_row_budget(1500)
 def test_a_paste_holds_a_few_times_its_size_through_undo_and_redo(tmp_path):
     megabytes = float(os.environ.get("XWPE_PASTE_MEMORY_MB", "1"))
