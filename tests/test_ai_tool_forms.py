@@ -395,6 +395,17 @@ def test_a_closing_tag_that_ends_a_line_the_model_did_not_open_with_the_tag_is_c
 
 
 # @scenario SC-ai-agent-161
+def test_a_write_no_tag_opened_that_ends_in_the_closing_tag_gets_the_text_only(tmp_path, server):
+    """The end line of a write may carry the closing tag whatever opened the write: the file is its text and
+    the tag is no line of it."""
+    (tmp_path / "t.c").write_text(SEED)
+    srv = server(said("TOOL write_file doc.md\nhello\n@@END</tool_call>"), said("DONE ok"))
+    pane, trace = _go(tmp_path, srv)
+    assert (tmp_path / "doc.md").read_text() == "hello\n", (tmp_path / "doc.md").read_text()
+    assert "agent unreadable" not in trace and "tool_calls=1 " in _end(trace), trace
+
+
+# @scenario SC-ai-agent-161
 @pytest.mark.parametrize("name", sorted(UNREAD))
 def test_the_replies_of_the_evaluation_never_end_a_run_as_done(tmp_path, server, name):
     srv = server(said(UNREAD[name]), said("DONE read it"))

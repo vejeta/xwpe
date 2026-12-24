@@ -50,7 +50,6 @@ typedef struct {
   char       *arg;    /* the argument, inside text; "" when there is none     */
   size_t      bytes;  /* the line's bytes in the reply, also when refused     */
   const char *end;    /* the newline that ended it in the reply, or NULL      */
-  int         wrapped; /* it began with the model's call tag: so may its body's end line carry the closing tag */
 } WpeToolLine;
 
 /* One call to a tool, whatever form the model made it in: the name, the
@@ -124,18 +123,11 @@ int wpe_plan_body_opens(const char *at);
  * wpe_tool_body_end - Where the text of a tool body ends: its @@END line, and only a line that is exactly that.
  * @body: the text after the TOOL line.  The one reader of the end: the tool that takes the text, the reader
  * that judges the reply and the pane that shows it end a body at the same line ("  @@END" and "@@ENDING
- * soon" are the file's own text).
+ * soon" are the file's own text).  A closing call tag after the mark ("@@END</tool_call>") is a part of the line.
  * Return: @body itself when it opens with the line (an empty body), the newline before the line otherwise,
  * NULL when the body never ends.
  */
 const char *wpe_tool_body_end(const char *body);
-
-/**
- * wpe_tool_body_end_in - wpe_tool_body_end for a body whose opening line began with the model's call tag
- * (@wrapped is the line's `wrapped` flag): the wrapper may close on the end line ("@@END</tool_call>"), and only
- * then is that closing tag a part of the end mark.
- */
-const char *wpe_tool_body_end_in(const char *body, int wrapped);
 
 /* The loops that read a reply for calls.  Each is taught its own openers (the agent and the chat TOOL write_file,
    apply_patch and plan; the plan those and PROPOSE), and the owner takes the set from the loop's name, so no loop

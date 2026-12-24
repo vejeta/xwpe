@@ -22372,13 +22372,13 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
  * marker is taken whole.
  * Return: the malloc'd content, NULL out of memory.
  */
-static char *ai_tool_body_content(const char *firstnl, int wrapped)
+static char *ai_tool_body_content(const char *firstnl)
 {
  const char *body = firstnl + 1;
  const char *endm;
  size_t len;
  char *content;
- endm = wpe_tool_body_end_in(body, wrapped);
+ endm = wpe_tool_body_end(body);
  if (endm == body) len = 0;
  else if (endm) len = (size_t)(endm + 1 - body);    /* through the final newline */
  else len = strlen(body);
@@ -25466,7 +25466,7 @@ static int ai_agent_run_line(ai_async_op *op, WpeToolLine *tl)
  memset(&call, 0, sizeof call);
  call.tool = strdup(tl->tool);
  call.arg = strdup(tl->arg);
- call.body = tl->end ? ai_tool_body_content(tl->end, tl->wrapped) : NULL;
+ call.body = tl->end ? ai_tool_body_content(tl->end) : NULL;
  wpe_tool_line_free(tl);
  if (!call.tool || !call.arg) {
   wpe_toolcall_free(&call);

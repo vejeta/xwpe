@@ -208,17 +208,17 @@ static void call_tag_close_rows(void)
   const char *reply = "<tool_call>TOOL write_file doc.md\nhello\n@@END</tool_call>";
   WpeToolLine tl;
   const char *body;
-  check(wpe_tool_line_take(reply, &tl) == WPE_TOOL_TAKE_WHOLE && tl.wrapped && tl.end, "a wrapped opener", 0);
+  check(wpe_tool_line_take(reply, &tl) == WPE_TOOL_TAKE_WHOLE && tl.end, "a wrapped opener", 0);
   body = tl.end + 1;
-  check(wpe_tool_body_end_in(body, tl.wrapped) == body + strlen("hello"), "the end line carries the closing tag", 1);
-  check(wpe_tool_body_end(body) == NULL, "a body not opened by the wrapper does not end at it", 2);
+  check(wpe_tool_body_end(body) == body + strlen("hello"), "the end line carries the closing tag", 1);
   check(wpe_reply_orphan_end(reply, WPE_READER_AGENT) == 0, "no stray end in a wrapped call", 3);
   wpe_tool_line_free(&tl);
   check(wpe_tool_line_take("TOOL write_file doc.md\nhello\n@@END</tool_call>", &tl) == WPE_TOOL_TAKE_WHOLE &&
-        !tl.wrapped, "an opener that did not begin with the tag", 4);
+        tl.end && wpe_tool_body_end(tl.end + 1) == tl.end + 1 + strlen("hello"),
+        "an opener that did not begin with the tag ends at the same line", 4);
   wpe_tool_line_free(&tl);
   check(wpe_reply_orphan_end("TOOL write_file doc.md\nhello\n@@END</tool_call>", WPE_READER_AGENT) == 0,
-        "its @@END</tool_call> is no end: the body never ends and holds the rest", 5);
+        "its @@END</tool_call> is its end: no stray end", 5);
   check(wpe_tool_body_opens("TOOL plan<tool_call>") && wpe_tool_body_opens("TOOL plan</tool_call>"),
         "the plan's name before a tag", 6);
  }
