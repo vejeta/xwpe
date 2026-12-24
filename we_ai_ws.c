@@ -13139,6 +13139,7 @@ static void ws_ask_settle(FENSTER *f, WpeAsk *ask)
 static int ws_review_key(FENSTER *f, WpeAsk *ask)
 {
  for (;;) {  int raw = wpe_ai_question_key(ask);
+  if (raw == WPE_AI_KEY_ELSEWHERE) return raw;
   if (!wpe_ai_pane_browse_key(f, raw)) return e_toupper(raw);
  }
 }
@@ -13329,6 +13330,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
 /* What the review's answer came to: the review is over, or the keys wait for another answer. */
 #define WS_REVIEW_DONE   0
 #define WS_REVIEW_AGAIN  1
+#define WS_REVIEW_LATER  2       /* he left it for later: nothing is answered */
 
 /**
  * ws_review_commit - Ask for the commit message and commit what the review listed.
@@ -13393,20 +13395,24 @@ static int ws_review_commit_asked(FENSTER *f, ws_change *c, int n)
 /**
  * ws_review_answer - Wait for the user's answer to the review and carry it out.
  * @f: any window of the editor; @c/@n: the rows; @unseen: the places not seen; @kept: receives how many were kept.
- * Return: WS_REVIEW_DONE, or WS_REVIEW_AGAIN when the review is to be built and shown again.
+ * Return: WS_REVIEW_DONE, WS_REVIEW_AGAIN when the review is to be built and shown again, or WS_REVIEW_LATER.
  */
 static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *kept)
 {
  WpeAsk ask = WPE_ASK("review");
  *kept = 0;
+ ask.series = wpe_ai_question_unasked();     /* what he typed before it was drawn is his task's: none is dropped */
  ws_ask_settle(f, &ask);
  wpe_ai_trace("changeset review settled");   /* a key typed after this line is read as the answer */
  wpe_ai_question_opens_in_messages(f);
+ wpe_ai_question_can_wait();
  for (;;) {
-  int k = ws_review_key(f, &ask);
+  int k = ws_review_key(f, &ask), esc = k == WPE_ESC;
+  if (k == WPE_AI_KEY_ELSEWHERE) return WS_REVIEW_LATER;
+  if (esc && wpe_ai_question_unasked()) return WS_REVIEW_LATER;        /* he did not ask for it: Esc keeps nothing */
   if (ws_review_answer_waits(k) && !wpe_ai_question_may_answer(k))
    continue;                        /* inside the second: "Press y again", still armed */
-  if (k == 'A' || k == WPE_ESC || k == 13 || k == '\r' || k == '\n') {
+  if (k == 'A' || esc || k == 13|| k == '\r' || k == '\n') {
    *kept = n;
    wpe_ai_message("[AI] changes kept", f);
    wpe_ai_trace("changeset keep all");
@@ -13934,6 +13940,7 @@ int wpe_ai_changeset_review(FENSTER *f)
   }
   answer = ws_review_answer(f, c, n, unseen, &kept);
   ws_free_changes(c, n);
+  if (answer == WS_REVIEW_LATER) return 0;       /* not seen yet: it is owed, and kept on disk, as before */
   if (answer != WS_REVIEW_AGAIN) {
    if (ws_round_git_silent()) ws_review_stays(f);                 /* he answered what he saw */
    else ws_review_over();

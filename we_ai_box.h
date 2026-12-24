@@ -102,6 +102,12 @@ int wpe_ai_box_wrap_width(void);
 struct WpeAsk;
 int wpe_ai_question_opens(struct FNST *f);       /* 1: armed; 0: unarmed (the pane says which key arms it) */
 int wpe_ai_question_key(struct WpeAsk *ask);     /* the key that answers: wpe_paint_ask_key behind the net */
+/* The review stands where he asked for a task, and nobody opened or armed it: every plain key is his text. */
+int wpe_ai_question_unasked(void);
+/* The open question can wait: Alt-A and another letter leaves it, not answered, and does what that key does.
+   wpe_ai_question_key then returns WPE_AI_KEY_ELSEWHERE, which is no key's code. */
+#define WPE_AI_KEY_ELSEWHERE (-2)
+void wpe_ai_question_can_wait(void);
 int wpe_ai_question_armed(void);                 /* does the open question take answers now? */
 void wpe_ai_question_settled(const struct WpeAsk *ask); /* the question was shown and what was typed before it dropped: text typed unarms it */
 int wpe_ai_question_may_answer(int c);           /* may this answer key answer now (a full second with no key)? says "Press y again" if not */

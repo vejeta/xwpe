@@ -7292,7 +7292,8 @@ static int ai_prompt_button_x(int full_x, int w)
 /* A roomier prompt than e_add_arguments, which caps input at 128 characters.
  * xwpe's dialog widgets are single-line, so the field holds up to AI_PROMPT_MAX
  * and scrolls; a @samp{Multi-line} button opens the full editor composer for a
- * long, multi-line prompt.  Returns 1 and fills `out` on Send, 0 on Cancel. */
+ * long, multi-line prompt.  The field opens with the text in `out`, the cursor
+ * behind it.  Returns 1 and fills `out` on Send, 0 on Cancel. */
 static int e_ai_prompt(char *out, const char *title, FENSTER *f)
 {
  W_OPTSTR *o = e_init_opt_kst(f);
@@ -7306,7 +7307,6 @@ static int e_ai_prompt(char *out, const char *title, FENSTER *f)
  snprintf(head, sizeof head, "%.70s", title);
  o->name = head;
  o->crsw = AltS;   /* Enter confirms via the Send button (sw=AltS), same as Alt-S */
- out[0] = '\0';
  /* The label must end before the frame's right border (the dialog engine
     paints a field only when its label fits whole); its underlined P is the
     key that brings the focus back to the field from a button, Alt-P. */
@@ -7315,6 +7315,8 @@ static int e_ai_prompt(char *out, const char *title, FENSTER *f)
  /* The field holds one line; a paste with line breaks goes to the composer
     whole, as if Multi-line had been pressed, instead of running together. */
  o->wstr[0]->lines_key = AltM;
+ if (out[0])                         /* his own words came back: he goes on behind them */
+  wpe_field_memory_go_on(&o->wstr[0]->mem, out, o->wstr[0]->nw);
  /* Each button's underlined letter (nc) must match the key that fires it (sw)
     so the accelerator shown is the accelerator that works: Alt-S sends, Alt-M
     opens the multi-line composer, Alt-C cancels.  Enter still sends via crsw
@@ -7345,7 +7347,8 @@ static void ai_question_acted(void);   /* with the questions' rule, below */
 
 static int e_ai_prompt1(char *out, const char *title, FENSTER *f)
 {
- int r = e_ai_prompt(out, title, f);
+ int several_lines = strchr(out, '\n') != NULL;        /* the field holds one line; the composer shows the text as it was */
+ int r = several_lines ? 2 : e_ai_prompt(out, title, f);
  if (r == 2) {
   char ct[96];
   char *seed = strdup(out);
@@ -13172,6 +13175,10 @@ static unsigned long g_ai_delivering_gen = 0;   /* the run whose reply is being 
 static int g_ai_net_settle_pending = 0;   /* the keys dropped as it opened are not yet judged */
 static int g_ai_net_repeat_key = 0;       /* the key ignored as a repeat, said once per question */
 static int g_ai_net_held_key = 0;         /* the key just ignored as a repeat, for a box to judge */
+static int g_ai_net_unasked = 0;          /* the review stands where he asked for a task, not armed: his keys are text */
+static int g_ai_unasked_next = 0;         /* the review that opens next is such a one */
+static int g_ai_net_can_wait = 0;         /* the open question may be left for later, not answered */
+static int g_ai_net_elsewhere = 0;        /* the letter after Alt-A that left it, or 0 */
 static int g_ai_net_in_pane = 0;          /* the question speaks in the pane (a box says it on its key row) */
 
 /**
@@ -13280,6 +13287,9 @@ static void ai_net_end(void)
  g_ai_net_repeat_key = 0;
  g_ai_net_held_key = 0;
  g_ai_net_in_pane = 0;
+ g_ai_net_unasked = 0;
+ g_ai_net_can_wait = 0;
+ g_ai_net_elsewhere = 0;
  ai_question_line_over();
 }
 
@@ -13339,13 +13349,109 @@ static void ai_question_wait_say(unsigned long gen, const char *kind, const char
 
 static int g_ai_review_owed = 0;       /* a run's changes were not shown to him whole */
 
+static int g_ai_review_left = 0;       /* he left it for later with Esc: his next task puts it aside */
+static int  ai_key_is_enter(int c);
+static int  ai_key_is_text(int c);
+static int  ai_review_waits(void);
+static void ai_question_unwait(void);
+int e_ai_agent(FENSTER *f);            /* the task box of either engine, below */
+static void ai_launch_agent(FENSTER *f, const char *goal);
+
+/* ---- the task that waits for the review -----------------------------------
+ * A task he asked for while an earlier run's review was not answered is kept
+ * here with everything he types while that review is up, and the task box
+ * opens with it (ai_task_take).  It is not started for him: the review may
+ * have changed his mind. */
+static char g_ai_task_text[AI_PROMPT_BUF];
+static int  g_ai_task_gap;             /* his Enter ended the words so far: what follows begins behind a blank */
+
+/** ai_task_wait - Begin the kept text with the task he had typed, "" for a task without words. */
+static void ai_task_wait(const char *goal)
+{
+ WPE_FMT_SHOWN(g_ai_task_text, "%s", goal);
+ g_ai_task_gap = goal[0] != '\0';
+}
+
+/** ai_task_put - Add bytes to the kept text; at its limit the status row says so, as in the task box. */
+static void ai_task_put(const char *bytes, size_t n)
+{
+ size_t at = strlen(g_ai_task_text);
+
+ if (at + n > AI_PROMPT_MAX) {
+  ai_say_input_limit(e_window_top(WpeEditor));
+  return;
+ }
+ memcpy(g_ai_task_text + at, bytes, n);
+ g_ai_task_text[at + n] = '\0';
+}
+
+/**
+ * ai_task_type - A key he typed while the review was up is his task's.
+ * @c: the key.
+ *
+ * What the user gets: the words stand in the task box after the review, as he
+ * typed them.  Backspace takes the last character back.  An Enter ends the
+ * words and starts nothing; words after it are separated by a blank.
+ */
+static void ai_task_type(int c)
+{
+ unsigned char u8[AI_UTF8_MAX];
+ int at = (int)strlen(g_ai_task_text), n = 1;
+
+ if (ai_key_is_enter(c)) {
+  g_ai_task_gap = at > 0;
+  return;
+ }
+ if (c == WPE_DC) {
+  if (at > 0) g_ai_task_text[e_utf8_cluster_before((const unsigned char *)g_ai_task_text, at, at)] = '\0';
+  return;
+ }
+ if (!ai_key_is_text(c))
+  return;
+ if (g_ai_task_gap && c != ' ')
+  ai_task_put(" ", 1);
+ g_ai_task_gap = 0;
+ u8[0] = (unsigned char)c;
+ if (c >= AI_ASCII_END) n = e_codepoint_to_utf8(c, u8);
+ ai_task_put((const char *)u8, (size_t)n);
+}
+
+/**
+ * ai_task_take - Hand the kept text to the box that opens now, "" when none was kept.
+ * @out, @n: the box's text.  The box owns it from here: what he sends or cancels there does not come back.
+ */
+static void ai_task_take(char *out, size_t n)
+{
+ if (wpe_fmt_whole(out, n, "%s", g_ai_task_text) != WPE_FMT_OK)
+  wpe_ai_trace("kept task larger than its box");        /* both hold AI_PROMPT_MAX: it fits */
+ ai_task_wait("");
+}
+
+/** ai_task_box_turn - At the key loop's turn after the review: the task box opens with his text in it. */
+static void ai_task_box_turn(void *data)
+{
+ FENSTER *f = WpeEditor ? e_window_top(WpeEditor) : NULL;
+
+ (void)data;
+ if (!f || !g_ai_task_text[0])
+  return;
+ wpe_ai_trace("agent task box with the kept task");
+ e_ai_agent(f);
+}
+
+/** ai_task_box_due - The review is over or left: his words come back in the task box, when there are any. */
+static void ai_task_box_due(void)
+{
+ if (g_ai_task_text[0])
+  (void)wpe_paint_at_turn(ai_task_box_turn, NULL, "the task you typed");
+}
+
 /* The task he asked for before a review he owed: it starts when that review cannot be read. */
 static struct {
  int           waits;
- ai_launch_fn  launch;                 /* NULL: the task box of the hosted engine, which has no goal yet */
+ ai_launch_fn  launch;                 /* NULL: the hosted engine's, which begins in its box */
  char         *goal;
 } g_ai_behind_review;
-int e_ai_host(FENSTER *f);             /* the hosted engine, below */
 
 /** ai_behind_review_set - Remember the task that waits behind the review (@waits 0: none does). */
 static void ai_behind_review_set(int waits, ai_launch_fn launch, const char *goal)
@@ -13353,18 +13459,22 @@ static void ai_behind_review_set(int waits, ai_launch_fn launch, const char *goa
  free(g_ai_behind_review.goal);
  g_ai_behind_review.waits = waits;
  g_ai_behind_review.launch = launch;
- g_ai_behind_review.goal = launch ? strdup(goal) : NULL;
+ g_ai_behind_review.goal = goal ? strdup(goal) : NULL;
 }
 
-/** ai_behind_review_start - Start the task that waited: its launch with its goal, or the hosted engine's box. */
-static void ai_behind_review_start(FENSTER *f, ai_launch_fn launch, const char *goal)
+/**
+ * ai_behind_review_as_it_was - Can the task behind the review start by itself?
+ *
+ * A task of the editor's own agent does, when he typed nothing more.  The
+ * hosted engine's task and words he added go to the box.
+ */
+static int ai_behind_review_as_it_was(void)
 {
- if (launch && goal)
-  launch(f, goal);
-#ifdef WPE_AI_AGENT_HOST
- else if (!launch)
-  e_ai_host(f);
-#endif
+ if (!g_ai_behind_review.launch || !g_ai_behind_review.goal)
+  return 0;
+ if (g_ai_behind_review.launch != ai_launch_agent)
+  return !g_ai_task_text[0];
+ return strcmp(g_ai_task_text, g_ai_behind_review.goal) == 0;
 }
 
 /** ai_behind_review_turn - At the key loop's turn: the task that waited behind the review starts. */
@@ -13379,8 +13489,10 @@ static void ai_behind_review_turn(void *data)
  g_ai_behind_review.waits = 0;
  g_ai_behind_review.launch = NULL;
  g_ai_behind_review.goal = NULL;
- if (f && waits)
-  ai_behind_review_start(f, launch, goal);
+ if (f && waits && launch && goal) {
+  ai_task_wait("");                    /* it starts now: its words do not come back too */
+  launch(f, goal);
+ }
  free(goal);
 }
 
@@ -13410,7 +13522,73 @@ static void ai_review_not_read(FENSTER *f)
  else
   WPE_FMT_SHOWN(line, "[agent] the review of %s was never read, %s: only the copies in its folder are kept (/runs)", when, why);
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
- (void)wpe_paint_at_turn(ai_behind_review_turn, NULL, "the task you asked for");
+ if (ai_behind_review_as_it_was()) {
+  (void)wpe_paint_at_turn(ai_behind_review_turn, NULL, "the task you asked for");
+  return;
+ }
+ ai_behind_review_set(0, NULL, NULL);
+ ai_task_box_due();
+}
+
+/**
+ * ai_review_for_later - He left the review that stood where he asked for a task.
+ *
+ * What the user gets: nothing is kept or reverted.  The review waits on the
+ * bottom row, his words are in the task box, and starting the task does not
+ * ask for the review again: it is put aside then (ai_review_put_aside).
+ */
+static void ai_review_for_later(void)
+{
+ g_ai_review_owed = 1;
+ g_ai_review_left = 1;
+ ai_behind_review_set(0, NULL, NULL);
+ wpe_ai_trace("review left for later");
+ ai_question_wait_say(AI_REVIEW_GEN, "review", "[agent]", NULL);
+ ai_task_box_due();
+}
+
+/** ai_review_put_aside - His task starts with the review left for later: it is kept on disk, whole. */
+static void ai_review_put_aside(FENSTER *f)
+{
+ char when[AI_CLOCK_MAX], line[AI_FINISHED_LINE_MAX];
+
+ (void)wpe_ai_changeset_keep(f, 1);
+ if (wpe_ai_changeset_put_aside(when, sizeof when))
+  WPE_FMT_SHOWN(line, "[agent] the review of %s is kept for later: the next start offers it", when);
+ else
+  WPE_FMT_SHOWN(line, "[agent] the review of %s could not be kept: only the copies in its folder are (/runs)", when);
+ ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ g_ai_review_owed = 0;
+ g_ai_review_left = 0;
+ if (ai_review_waits())
+  ai_question_unwait();
+}
+
+static int ai_menu_dispatch_key(FENSTER *f, int key);
+
+/** ai_put_off_turn - At the key loop's turn: do what the key that left the review does. */
+static void ai_put_off_turn(void *letter)
+{
+ FENSTER *f = WpeEditor ? e_window_top(WpeEditor) : NULL;
+
+ if (f)
+  (void)ai_menu_dispatch_key(f, (int)(intptr_t)letter);
+}
+
+/**
+ * ai_review_put_off - He left the review for another key of the assistant: it goes on waiting.
+ * @letter: the letter he pressed after Alt-A.
+ *
+ * What the user gets: with the review on the screen he can still ask for a
+ * task or the chat, and the letter of that key answers nothing.  The bottom
+ * row says that the review waits and Alt-A O opens it again, whole.
+ */
+static void ai_review_put_off(int letter)
+{
+ g_ai_review_owed = 1;
+ ai_behind_review_set(0, NULL, NULL);
+ ai_question_wait_say(AI_REVIEW_GEN, "review", "[agent]", NULL);
+ (void)wpe_paint_at_turn(ai_put_off_turn, (void *)(intptr_t)letter, "what your key does");
 }
 
 /**
@@ -13419,12 +13597,29 @@ static void ai_review_not_read(FENSTER *f)
  */
 static void ai_review_changes(FENSTER *f)
 {
+ int left, letter;
+
  wpe_ai_changeset_review(f);
+ left = g_ai_net_unasked;              /* it closed without being armed: by his Esc */
+ letter = g_ai_net_elsewhere;          /* or he went elsewhere with Alt-A and a letter */
+ g_ai_net_unasked = 0;
+ g_ai_net_elsewhere = 0;
+ g_ai_unasked_next = 0;                /* there was nothing to show */
  ai_question_over();
- if (wpe_ai_changeset_unseen())
+ if (letter) {
+  ai_review_put_off(letter);
+  return;
+ }
+ if (left) {
+  ai_review_for_later();
+  return;
+ }
+ if (wpe_ai_changeset_unseen()) {
   ai_review_not_read(f);
- else
-  ai_behind_review_set(0, NULL, NULL);
+  return;
+ }
+ ai_behind_review_set(0, NULL, NULL);
+ ai_task_box_due();
 }
 
 /**
@@ -13474,6 +13669,44 @@ static void ai_question_quiet_need(void)
  wpe_paint_quiet_need(armed > 0 ? armed - 1 : WPE_PAINT_QUIET_TICKS);
 }
 
+/* What the rows say of a review that stands where he asked for a task: the key that answers it and the one
+   that leaves it.  The short form fits forty columns. */
+#define AI_UNASKED_FMT       "The review: %s answers it, Esc leaves it for later"
+#define AI_UNASKED_SHORT_FMT "Review: %s answers, Esc: later"
+#define AI_UNASKED_COLS      60
+
+/**
+ * ai_question_opens_unasked - The review opens where he asked for a task: it takes no plain key.
+ * @f: the window the pane belongs to.
+ *
+ * What the user gets: he asked for a task and types it, or types on, so no
+ * letter and no Enter of his keeps or reverts anything, from the first one.
+ * Alt-A O or a click on the review arms it, Esc leaves it for later, and what
+ * he types stands in the task box after it.  Both rows say the two keys.
+ */
+static void ai_question_opens_unasked(FENSTER *f)
+{
+ const char *fmt = MAXSCOL >= AI_UNASKED_COLS ? AI_UNASKED_FMT : AI_UNASKED_SHORT_FMT;
+ char key[AI_KEY_LABEL_MAX], line[120];
+ const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
+
+ g_ai_net_armed = 0;
+ g_ai_net_unasked = 1;
+ wpe_ai_trace("question opens unarmed: he asked for something else, plain keys are his text");
+ if (!label || !f || !e_window_is_open(WpeEditor, f))
+  return;
+ WPE_FMT_SHOWN(line, AI_UNASKED_FMT, label);
+ ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ WPE_FMT_SHOWN(g_ai_question_line, AI_UNASKED_FMT, label);
+ ai_wait_stand(fmt, fmt, 0, label);
+}
+
+/** wpe_ai_question_unasked - See we_ai_box.h.  True from the moment the review is asked for, before it opens. */
+int wpe_ai_question_unasked(void)
+{
+ return g_ai_net_unasked || g_ai_unasked_next;
+}
+
 /**
  * ai_question_opens_in - A question of the assistant opens now.
  * @f: the window the pane belongs to, for the line that says how to answer
@@ -13504,10 +13737,15 @@ static int ai_question_opens_in(FENSTER *f, WpePane place)
  g_ai_net_armed = ai_question_may_open() &&
                   (g_ai_net_by_key || wpe_paint_keys_waiting_text() == 0);
  g_ai_net_place = place;
- if (f && (g_ai_net_by_key || wpe_paint_opens_in_key_turn()))
+ if (f && (g_ai_net_by_key || g_ai_unasked_next || wpe_paint_opens_in_key_turn()))
   ai_question_go_to_place();
  if (f && !ai_question_place_is_front())
   g_ai_net_armed = 0;                        /* his keys are another window's: none of them is its answer */
+ if (g_ai_unasked_next) {
+  g_ai_unasked_next = 0;
+  ai_question_opens_unasked(f);
+  return 0;
+ }
  if (g_ai_net_armed)
   return 1;
  wpe_ai_trace("question opens unarmed (events %lu, acted %lu)", wpe_paint_user_events(), g_ai_acted);
@@ -13532,6 +13770,47 @@ int wpe_ai_question_opens_in_messages(FENSTER *f)
  return ai_question_opens_in(f, WPE_PANE_MESSAGES);
 }
 
+/** ai_question_arm - He opened the question himself (his key, or a click on it): from now on its keys answer. */
+static void ai_question_arm(void)
+{
+ g_ai_net_armed = 1;
+ g_ai_net_enter_ok = 1;         /* he opened it with his own key */
+ g_ai_net_by_key = 1;
+ g_ai_net_unasked = 0;
+ wpe_ai_trace("question armed");
+ ai_question_line_over();       /* the status row no longer asks for the key he has pressed */
+ if (g_ai_net_in_pane)
+  ai_question_go_to_place();    /* his key takes him to it */
+ ai_question_acted();
+}
+
+/** ai_unasked_click - Is this a click on the review's own window? */
+static int ai_unasked_click(int c)
+{
+#if MOUSE
+ extern struct mouse e_mouse;
+ FENSTER *place = ai_question_place_window();
+
+ return c < 0 && place && (e_mouse.b & AI_MOUSE_LEFT) &&
+        e_mouse.x >= place->a.x && e_mouse.x <= place->e.x &&
+        e_mouse.y >= place->a.y && e_mouse.y <= place->e.y;
+#else
+ (void)c;
+ return 0;
+#endif
+}
+
+static void ai_task_type(int c);   /* with the task that waits for the review */
+
+/** ai_unasked_key - A key at a review he did not ask for: a click on it arms it, anything he types is his task's. */
+static void ai_unasked_key(int c)
+{
+ if (ai_unasked_click(c))
+  ai_question_arm();
+ else
+  ai_task_type(c);
+}
+
 /**
  * ai_question_arm_step - Does this key arm the open question?
  * @c: the key the unarmed question read.
@@ -13547,16 +13826,10 @@ static int ai_question_arm_step(int c)
 
  if (g_ai_net_prefix) {
   g_ai_net_prefix = 0;
-  if (letter > 0 && e_toupper(c) == letter) {
-   g_ai_net_armed = 1;
-   g_ai_net_enter_ok = 1;         /* he opened it with his own key */
-   g_ai_net_by_key = 1;
-   wpe_ai_trace("question armed");
-   ai_question_line_over();       /* the status row no longer asks for the key he has pressed */
-   if (g_ai_net_in_pane)
-    ai_question_go_to_place();    /* his key takes him to it */
-   ai_question_acted();
-  }
+  if (letter > 0 && e_toupper(c) == letter)
+   ai_question_arm();
+  else if (g_ai_net_can_wait && ai_key_is_text(c))
+   g_ai_net_elsewhere = e_toupper(c);
   return 1;
  }
  if (prefix > 0 && c == prefix) {
@@ -13735,10 +14008,26 @@ int wpe_ai_question_key(WpeAsk *ask)
    g_ai_net_enter_ok = 1;         /* a key that moves in the box: he is looking at it */
   if (g_ai_net_armed)
    ai_question_acted();           /* his key at an armed question is his act */
-  if (g_ai_net_armed || c == WPE_ESC || c == WPE_RESIZE)
+  if ((c == WPE_ESC && !g_ai_net_prefix) || c == WPE_RESIZE || (g_ai_net_armed && !g_ai_net_can_wait))
+   return c;                      /* an Esc after the prefix takes the prefix back, as everywhere, and answers nothing */
+  if (ai_question_arm_step(c)) {  /* the arming key is used up; the box asks again itself */
+   if (g_ai_net_elsewhere) {
+    wpe_ai_trace("question left for later by the letter %c", g_ai_net_elsewhere);
+    return WPE_AI_KEY_ELSEWHERE;
+   }
+   continue;
+  }
+  if (g_ai_net_armed)
    return c;
-  ai_question_arm_step(c);        /* the arming key is used up; the box asks again itself */
+  if (g_ai_net_unasked)
+   ai_unasked_key(c);
  }
+}
+
+/** wpe_ai_question_can_wait - See we_ai_box.h. */
+void wpe_ai_question_can_wait(void)
+{
+ g_ai_net_can_wait = 1;
 }
 
 /**
@@ -13871,6 +14160,9 @@ static void ai_question_unwait(void)
 /* Said to a new task that comes before the review. */
 #define AI_REVIEW_FIRST_LINE \
  "[agent] first the review of what was changed before; then start the task again"
+/* The same, to a task he typed: he does not type it again. */
+#define AI_REVIEW_FIRST_TASK_LINE \
+ "[agent] first the review of what was changed before; your task comes back in its box after it"
 /* Said to a task of the editor's own agent while the hosted engine works in the same files. */
 #define AI_HOST_TURN_FIRST_LINE \
  "[agent] the agent's session is still working on its turn; Esc interrupts it, then start the task again"
@@ -13892,6 +14184,7 @@ static void ai_review_open(void)
  if (!g_ai_review_owed || !f)
   return;                            /* it is still owed: he opens it from his next window */
  g_ai_review_owed = 0;
+ g_ai_review_left = 0;
  if (ai_review_waits())
   ai_question_unwait();
  ai_review_changes(f);
@@ -13962,24 +14255,53 @@ static void ai_review_opens_by_key(void)
  wpe_paint_at_turn(ai_review_key_turn, NULL, AI_REVIEW_WHAT);
 }
 
+/** ai_review_first_turn - At the key loop's turn: the review that comes before his task opens, unarmed. */
+static void ai_review_first_turn(void *data)
+{
+ (void)data;
+ ai_review_open();
+ g_ai_unasked_next = 0;
+}
+
+static int g_ai_queue_starts;          /* a queued request is being started, at no key of his */
+
 /**
  * ai_first_the_review - Before a new task: open the review of what was changed before, when he has not seen it.
- * @f: the window he asked for the task in; @launch, @goal: how the task starts, for a review that cannot be read.
+ * @f: the window he asked for the task in; @launch: how the task starts, NULL for the hosted engine's;
+ * @goal: the task.
  *
  * What the user gets: a new task takes a checkpoint of its own, in the place
  * of the one the review reads, so what the last run changed is shown to him
- * first and the pane says to start the task again.
- * Return: 1 when the review opens and the task does not start.
+ * first.  He asked for a task and not for the review, so it opens unarmed
+ * (ai_question_opens_unasked), and his task comes back in its box after it.
+ * A queued task starts at no key of his: the review waits on the bottom row,
+ * and what he types goes on into the window he is in.  A review he left for
+ * later is put aside, and the task starts.
+ * Return: 1 when the review comes first and the task does not start.
  */
 static int ai_first_the_review(FENSTER *f, ai_launch_fn launch, const char *goal)
 {
+ int has_words = !launch || launch == ai_launch_agent;
+ const char *line = has_words ? AI_REVIEW_FIRST_TASK_LINE : AI_REVIEW_FIRST_LINE;
+
  if (!g_ai_review_owed && (!wpe_ai_changeset_unseen() || !wpe_ai_changeset_has_rows()))
   return 0;
+ if (g_ai_review_left) {
+  ai_review_put_aside(f);
+  return 0;
+ }
  g_ai_review_owed = 1;
  ai_behind_review_set(1, launch, goal);
- ai_pane(f, AI_REVIEW_FIRST_LINE, AI_ROLE_MACHINERY, 1);
+ ai_task_wait(has_words ? goal : "");
+ ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ if (g_ai_queue_starts) {
+  ai_question_wait_say(AI_REVIEW_GEN, "review", "[agent]", NULL);
+  return 1;
+ }
  ai_question_acted();
- ai_review_opens_by_key();
+ ai_question_unwait();
+ g_ai_unasked_next = 1;
+ (void)wpe_paint_at_turn(ai_review_first_turn, NULL, AI_REVIEW_WHAT);
  return 1;
 }
 
@@ -14086,7 +14408,8 @@ static void ai_reply_turn(void *data)
   ai_question_wait(op);
   return;
  }
- ai_question_unwait();
+ if (g_ai_waiting_gen == gen)
+  ai_question_unwait();                 /* an owed review goes on waiting while a chat or its check is answered */
  g_ai_question_asked = 0;
  g_ai_delivering_gen = gen;
  ai_op_deliver_held(op);
@@ -14324,8 +14647,11 @@ static void ai_queue_launch(void *data)
    ai_pane(f, line, AI_ROLE_MACHINERY, 0);
   }
  }
- if (launch && e_window_is_open(g_ai_queue.cn, f))
+ if (launch && e_window_is_open(g_ai_queue.cn, f)) {
+  g_ai_queue_starts = 1;
   launch(f, g_ai_queue.goal);
+  g_ai_queue_starts = 0;
+ }
 }
 
 /**
@@ -26202,7 +26528,7 @@ int e_ai_agent(FENSTER *f)
 #endif
  /* Prompt first, then decide: if a task is already running, queue this one to
     start when that finishes (instead of cancelling it or refusing). */
- goal[0] = '\0';
+ ai_task_take(goal, sizeof goal);
  if (!e_ai_prompt1(goal, "AI agent task", f) || !goal[0])
   return 0;
 #ifdef WPE_AI_AGENT_HOST
@@ -29755,6 +30081,25 @@ static void host_say_start_failed(FENSTER *f, const char *err)
  free(line);
 }
 
+/**
+ * host_end_by_the_box - Esc or an empty text in the task box ends the live session.
+ * @f: the window he is in.
+ *
+ * Safe to go modal here (the user's own key, not the fd callback): he sees
+ * what the agent changed against the start-of-session checkpoint, then the
+ * session is torn down.  He asked for the end of the session and not for the
+ * review: it stands before him and takes no plain key.
+ */
+static void host_end_by_the_box(FENSTER *f)
+{
+ ai_question_acted();
+ g_ai_unasked_next = 1;
+ if (wpe_ai_changeset_unseen())
+  ai_review_changes(f);
+ g_ai_unasked_next = 0;
+ host_end_session_notice();
+}
+
 int e_ai_host(FENSTER *f)
 {
  static char task[AI_PROMPT_BUF];
@@ -29773,25 +30118,18 @@ int e_ai_host(FENSTER *f)
   ai_pane(f, "[agent] still working on the previous turn", AI_ROLE_MACHINERY, 1);
   return 0;
  }
- if (!host_checkpoint_is_its_own() && ai_first_the_review(f, NULL, NULL))
-  return 0;
- task[0] = '\0';
+ ai_task_take(task, sizeof task);
  { char title[120];
    snprintf(title, sizeof title, "%.80s: %s", host_engine_name(),
             g_host ? "next (Esc ends)" : "task");
    if (!e_ai_prompt1(task, title, f) || !task[0]) {
-    if (g_host) {                        /* empty/Esc ends a live session */
-     /* Safe to go modal here (user context, not the fd callback): let the user
-        review/revert what the agent changed against the start-of-session
-        checkpoint, then tear down.  His Esc is his act: the review it brings
-        opens for him, not behind a key he never presses. */
-     ai_question_acted();
-     if (wpe_ai_changeset_unseen()) ai_review_changes(f);
-     host_end_session_notice();
-    }
+    if (g_host)
+     host_end_by_the_box(f);             /* empty/Esc ends a live session */
     return 0;
    }
  }
+ if (!host_checkpoint_is_its_own() && ai_first_the_review(f, NULL, task))        /* after the box: he asked for it, and he gets it */
+  return 0;
  if (!g_host) {
   err[0] = '\0';
   ai_contain_notice_once(f);

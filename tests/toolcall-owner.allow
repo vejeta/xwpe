@@ -104,13 +104,14 @@ T3|we_ai_ui.c|ai_strip_blanks|s|2|sized|takes blanks off both ends of a text, in
 T2|we_ai_ui.c|ai_trace_history_heads|head|2|checked|the first bytes of a message for the trace a test reads
 T3|we_ai_ui.c|ai_url_host|out|2|checked|shown: the host in a question. A host too long for the room is told apart by ai_taint_host_whole, and no yes is kept for it
 T2|we_ai_ui.c|ai_wait_box_body_paint|row|2|checked|shown: the row of the waiting box, as wide as the box
-T2|we_ai_ui.c|e_ai_agent|goal|1|fixed|nothing typed yet is a NUL at 0
+T2|we_ai_ui.c|ai_task_put|g_ai_task_text|2|checked|the length is compared with AI_PROMPT_MAX just above, and the room is one more
+T2|we_ai_ui.c|ai_task_type|g_ai_task_text|1|checked|Backspace ends the kept words at an earlier cluster of their own
+T2|we_ai_ui.c|ai_task_type|u8|1|fixed|one byte of the character's own room
 T3|we_ai_ui.c|e_ai_compose|out|1|checked|a text as long as the room is refused before the copy (strlen(text) >= outsz)
 T2|we_ai_ui.c|e_ai_edit|instr|1|fixed|nothing typed yet is a NUL at 0
 T2|we_ai_ui.c|e_ai_host|err|1|fixed|no reason yet is a NUL at 0
-T2|we_ai_ui.c|e_ai_host|task|1|fixed|nothing typed yet is a NUL at 0
 T2|we_ai_ui.c|e_ai_plan|task|1|fixed|nothing typed yet is a NUL at 0
-T3|we_ai_ui.c|e_ai_prompt|out|2|fixed|nothing typed, or a field that does not fit, is a NUL at 0
+T3|we_ai_ui.c|e_ai_prompt|out|1|fixed|a field that does not fit is a NUL at 0
 T2|we_ai_ui.c|wpe_ai_flash|msg|2|checked|shown: a line of the bottom row stops at the screen's width
 T2|we_ai_ws.c|ck_clear|ck_alt_objects|1|fixed|no checkpoint is a NUL at 0
 T2|we_ai_ws.c|ck_clear|ck_leaf|1|fixed|no checkpoint is a NUL at 0

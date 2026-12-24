@@ -195,6 +195,7 @@ we_unix.c:e_frb_t_menue:* 7 dialog field editing
 we_wind.c:e_ed_zoom:* 1 dialog field editing
 we_wind.c:e_end_confirm:* 1 dialog field editing
 we_ai_ui.c:ai_key_is_enter:WPE_CR 1 dialog field editing
+we_ai_ui.c:ai_task_type:WPE_DC 1 dialog field editing
 we_ai_ui.c:wpe_ai_question_key:WPE_RESIZE 1 the screen owner reads for a loop
 we_ai_ui.c:ai_box_answer_is_held_back:WPE_ESC 1 the cancel key has its own owner
 we_ai_ui.c:ai_key_name:WPE_CR 1 dialog field editing

@@ -876,6 +876,7 @@ int e_schr_nchar(char *s, int x, int y, int n, int max, int frb);
 void e_pr_nstr(int x, int y, int n, char *str, int col, int col2);
 void e_pr_nstr_cut(int x, int y, int n, char *str, int col, int col2, int cut);
 void wpe_field_memory_forget(WpeFieldMemory *m);
+void wpe_field_memory_go_on(WpeFieldMemory *m, const char *text, int width);
 int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs, WpeFieldMemory *m);
 int e_schreib_leiste(char *s, int x, int y, int n, int max, int ft, int fs);
 int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft, int fs,

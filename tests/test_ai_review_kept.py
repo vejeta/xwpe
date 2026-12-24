@@ -249,6 +249,7 @@ def test_a_run_between_two_turns_of_a_session_shows_the_sessions_changes_first(t
         ws.opens()
         assert "made1.txt" in shown(s), shown(s)
         assert "agent task=" not in ws.trace(), "the run started before the review was answered"
+        s.open_question_by_key()              # he asked for the run and not for the review: it takes no letter before
         ws.answer("a")
         assert wait_trace(s, ws.ai, "changeset keep all", 20), ws.trace()[-800:]
         ws.ask("and again")

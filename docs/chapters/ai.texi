@@ -2600,16 +2600,25 @@ there ends} with the session still alive.  An engine that has not ended the turn
 within @code{AIToolTimeout} seconds (default 60) is stopped.  When it wrote
 something the review of it comes next, and it waits for you like any question of
 the assistant: if you are typing in a file, or have a dialog open, the status row
-says so and @kbd{Alt-A O} (or @kbd{Alt-A g}) opens it, so nothing you type answers
+says so and @kbd{Alt-A O} opens it, so nothing you type answers
 it.  The pane says @samp{[agent] <engine> session ended} when the engine is
 stopped, before the review.
 
 What the assistant changed in your files is shown to you once, whatever ended
 the session or the run: you, @key{Esc} on a run that had written something, the
 engine's own exit, the time limit, or a closed window.  A new task never takes
-the place of a review you have not seen: it opens first, and the pane says
-@samp{[agent] first the review of what was changed before; then start the task
-again}.  Only a review that was read whole is over: when you stop the reading
+the place of a review you have not seen.  @kbd{Alt-A g} opens the task box as
+always; when you send the task the review comes first, and the pane says
+@samp{[agent] first the review of what was changed before; your task comes back
+in its box after it}.  You did not open this review, so it takes no plain key: a
+letter or @key{Enter} you type on goes to your task.  @kbd{Alt-A O} or a click on
+the review opens it to your answer, and @key{Esc} leaves it for later, with
+nothing kept or reverted; the task you start then puts it aside for the next
+start.  In every review @kbd{Alt-A} and another letter answers nothing: it does
+what that key does (@kbd{Alt-A a} goes to the chat), and the review goes on
+waiting.
+
+Only a review that was read whole is over: when you stop the reading
 with @key{Esc}, or git does not answer, the review says so and goes on waiting
 for @kbd{Alt-A O}, and @kbd{r} keeps its texts.  When you had asked for a task,
 the task starts then, and the review stays on disk for the next start:

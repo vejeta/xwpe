@@ -502,6 +502,25 @@ static void wpe_field_memory_keep(WpeFieldMemory *m, int fresh, int caret, int s
 }
 
 /**
+ * wpe_field_memory_go_on - The field opens with a text of the user's own, to go on with.
+ * @m: the field's memory; @text: the text it opens with; @width: its columns.
+ *
+ * What the user gets: words that come back to him (a task he typed before
+ * something else had to come first) stand in the field with the caret behind
+ * them, and the first letter is added to them.  Text the editor offers is
+ * replaced by the first letter instead, which is what a field does unasked.
+ */
+void wpe_field_memory_go_on(WpeFieldMemory *m, const char *text, int width)
+{
+ unsigned char *t = (unsigned char *)text;
+ int l = (int)strlen(text), from = 0;
+
+ while (from < l && e_utf8_visual_width(t, from, l) > width - 3)
+  from = e_utf8_next(t, from, l);
+ wpe_field_memory_keep(m, 0, l, from);
+}
+
+/**
  * e_schreib_zif - Let the user type the digits of a number field.
  * @text: the field's digits, @max places and a terminator, edited in place.
  * @x, @y: where the field is on screen; @max: its places.

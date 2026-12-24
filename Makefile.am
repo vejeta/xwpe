@@ -2720,6 +2720,7 @@ EXTRA_DIST = \
   tests/test_ai_kept.c \
   tests/test_ai_review_kept.py \
   tests/test_ai_review_unread.py \
+  tests/test_ai_review_asked_task.py \
   tests/test_ai_opgen.c \
   tests/test_ai_ownnames.c \
   tests/dot_name_cases.h \

@@ -2408,7 +2408,9 @@ class WpeSession(procinfo.ChildAsker):
         if not self.goes_to_questions or self._going_to_question or typed_on:
             return
         row = self.screen.display[-1]
-        if row.strip().startswith("The assistant asks: ") and row.rstrip().endswith(" to answer"):
+        asks = row.strip().startswith("The assistant asks: ") and row.rstrip().endswith(" to answer")
+        review = row.strip().startswith(("The review: ", "Review: ")) and " answers" in row
+        if asks or review:
             self.open_question_by_key()
 
     def key(self, *keys, delay=0.45):
