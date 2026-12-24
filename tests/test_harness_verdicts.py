@@ -692,18 +692,21 @@ def test_a_failing_scenario_of_the_x11_layer_or_of_the_ncurses_one_is_never_show
         assert "SHOWN" not in seen.err, (layer, seen.err)
 
 
-def declared_gap_rows(capability):
-    """The rows of a capability's manifest that declare a recorded gap."""
-    rows = harness.load_manifest(capability)["scenarios"]
-    return [row for row in rows if (row.get("known") or "").startswith(harness.KNOWN_XFAIL_PREFIX)]
+def declared_gap_rows():
+    """Rows that declare a recorded gap, as a manifest writes one.  They are the row's own: a
+    manifest of the tree has one only while a gap is open, and the verdict rule is the same
+    whichever row it is read for."""
+    return [scenario(id="SC-gap-01", test="tests/test_gap.py::test_a_gap",
+                     known=harness.KNOWN_XFAIL_PREFIX + " a recorded gap"),
+            scenario(id="SC-gap-02", layer="x11", test="tests/x11/test_gap.py::test_a_gap",
+                     known=harness.KNOWN_XFAIL_PREFIX + " another recorded gap")]
 
 
 def test_a_scenario_of_declared_gaps_reads_known_and_any_other_reason_stays_red():
-    """The rows of the long tool line that fail as they are expected to read
-    KNOWN, as the xfail they are.  The same row skipped, or failed, for any
-    other reason is FAIL, and a row no shard ran is not read as known."""
-    rows = declared_gap_rows("ai-agent-tools-and-policy")
-    assert rows, "the manifest declares no recorded gap"
+    """The rows that fail as they are expected to read KNOWN, as the xfail they are.  The same
+    row skipped, or failed, for any other reason is FAIL, and a row no shard ran is not read as
+    known."""
+    rows = declared_gap_rows()
     for row in rows:
         gap = [row["known"]]
         assert harness.verdict(row, "SKIP", gap, [XFAIL]) == "KNOWN", row["test"]
