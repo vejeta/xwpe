@@ -12939,6 +12939,7 @@ static void ai_op_detach(ai_async_op *op)
 static void ai_question_forget(ai_async_op *op);   /* with the questions' rule, below */
 
 static void ai_review_owe(void);      /* with the questions, below */
+static void ai_review_next_after_a_task(int run);
 
 /**
  * ai_run_wrote_last - The run writes no more: the next look says how it left the files.
@@ -12963,6 +12964,8 @@ static void ai_op_free(ai_async_op *op)
   ai_run_wrote_last(op);
   ai_review_owe();
  }
+ /* a run with a checkpoint of its own took the place of an earlier way back already: the one that is held is of its own review */
+ ai_review_next_after_a_task(op->kind && strcmp(op->kind, "agent") == 0 && !op->checkpointed);
  ai_question_forget(op);
  ai_live_cancel_probe(op);
  if (op->free_ud && op->ud) op->free_ud(op->ud);
@@ -13511,6 +13514,46 @@ static void ai_behind_review_turn(void *data)
  free(goal);
 }
 
+static int g_ai_back_ends = 0;   /* a run is over: at the turn that offers the older review a revert can no longer be taken back */
+
+/** ai_review_next_turn - At the key loop's turn: offer the older review that waits on disk, when nothing else does. */
+static void ai_review_next_turn(void *data)
+{
+ (void)data;
+ if (g_ai_back_ends)
+  wpe_ai_changeset_back_over();
+ g_ai_back_ends = 0;
+ if (g_ai_review_owed || g_ai_waiting_gen != 0 || !WpeEditor || wpe_ai_busy() || wpe_ai_host_active())
+  return;                              /* the end of the task that runs asks again */
+ wpe_ai_review_left_say(WpeEditor);
+}
+
+/**
+ * ai_review_next_due - A review or a task is over: an older review may be offered now.
+ *
+ * What the user gets: a review he could not read before another task comes
+ * back on the bottom row once the newer one is answered, without a new start.
+ */
+static void ai_review_next_due(void)
+{
+ (void)wpe_paint_at_turn(ai_review_next_turn, NULL, "an older review");
+}
+
+/**
+ * ai_review_next_after_a_task - A task ended, perhaps with nothing to review: an older review may come now.
+ * @run: 1 when it was a run of the editor's own agent.
+ *
+ * A revert can be taken back until the next task, as Messages says: a run that
+ * wrote nothing ends the offer too, whether an older review waits or not.  The
+ * turn looks for one, put aside here or left by an editor that is gone.
+ */
+static void ai_review_next_after_a_task(int run)
+{
+ if (run)
+  g_ai_back_ends = 1;
+ ai_review_next_due();
+}
+
 /**
  * ai_review_not_read - The review did not see everything, so it is not over.
  * @f: any window of the editor.
@@ -13533,9 +13576,9 @@ static void ai_review_not_read(FENSTER *f)
  }
  kept = wpe_ai_changeset_put_aside(when, sizeof when);
  if (kept)
-  WPE_FMT_SHOWN(line, "[agent] the review of %s is kept, %s: the next start offers it", when, why);
+  WPE_FMT_SHOWN(line, "[agent] the review of %s is kept, %s: your task starts now, and the review comes back after it", when, why);
  else
-  WPE_FMT_SHOWN(line, "[agent] the review of %s was never read, %s: only the copies in its folder are kept (/runs)", when, why);
+  WPE_FMT_SHOWN(line, "[agent] the review of %s was never read, %s: your task starts now, and only the copies in its folder are kept (/runs)", when, why);
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
  if (ai_behind_review_as_it_was()) {
   (void)wpe_paint_at_turn(ai_behind_review_turn, NULL, "the task you asked for");
@@ -13571,7 +13614,7 @@ static void ai_review_put_aside(FENSTER *f)
 
  (void)wpe_ai_changeset_keep(f, 1);
  if (wpe_ai_changeset_put_aside(when, sizeof when))
-  WPE_FMT_SHOWN(line, "[agent] the review of %s is kept for later: the next start offers it", when);
+  WPE_FMT_SHOWN(line, "[agent] the review of %s is kept for later: it comes back after your task", when);
  else
   WPE_FMT_SHOWN(line, "[agent] the review of %s could not be kept: only the copies in its folder are (/runs)", when);
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
@@ -13599,6 +13642,8 @@ static void ai_back_say(FENSTER *f)
  WPE_FMT_SHOWN(line, "[AI] %s, then r: %s", label, brought ? "reverts again" : "brings it back");
  wpe_ai_message(line, f);
  wpe_ai_message("   until your next task or you quit", f);
+ if (wpe_ai_changeset_older_waits())
+  wpe_ai_message("   an older review comes after that", f);
 }
 
 /** ai_back_offered - Is there a revert to take back, and nothing at work that could hold other changes? */
@@ -13669,6 +13714,8 @@ static void ai_review_changes(FENSTER *f)
  }
  ai_behind_review_set(0, NULL, NULL);
  ai_back_say(f);
+ if (!g_ai_task_text[0])
+  ai_review_next_due();                /* else his task comes first, and its end asks again */
  ai_task_box_due();
 }
 
@@ -14254,7 +14301,7 @@ static void ai_question_unwait(void)
 #define AI_REVIEW_WHAT "the review of what the assistant changed"
 /* Said to a new task that comes before the review. */
 #define AI_REVIEW_FIRST_LINE \
- "[agent] first the review of what was changed before; then start the task again"
+ "[agent] first the review of what was changed before; start the task again when you have answered it"
 /* The same, to a task he typed: he does not type it again. */
 #define AI_REVIEW_FIRST_TASK_LINE \
  "[agent] first the review of what was changed before; your task comes back in its box after it"
@@ -27886,6 +27933,7 @@ static void e_ai_host_end(const char *why)
  g_host_win = NULL; g_host_cn = NULL; g_host_turn = 0;
  free(g_host_root); g_host_root = NULL;
  ai_review_owe();                     /* whatever ended it, what it changed is shown to him */
+ ai_review_next_after_a_task(0);
 }
 
 /**

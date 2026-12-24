@@ -7209,6 +7209,15 @@ int wpe_ai_changeset_back(int *brought)
  return ck_back_way ? ck_kept.n : 0;
 }
 
+/** wpe_ai_changeset_back_over - See we_ai.h. */
+void wpe_ai_changeset_back_over(void)
+{
+ if (!ck_back_way) return;
+ wpe_ai_trace("changeset way back over");
+ wpe_ai_checkpoint_end();
+ ck_clear();
+}
+
 /**
  * ws_revert_path - Put one file back the way the checkpoint found it.
  * @f: any window of the editor; @path: the file to put back;
@@ -14142,12 +14151,58 @@ static int ws_kept_list_read(const char *folder, WpeKeptList *l)
  return rc;
 }
 
+/* The folders of the reviews this editor put aside, oldest first.  One more than there is room for waits for the
+   next start, which reads the folders themselves. */
+#define WS_ASIDE_MAX 8
+static struct {
+ char leaf[WS_LEAF_MAX];
+ char path[WPE_PATH_SIZE];
+ time_t left;                        /* when it was put aside */
+} ck_aside[WS_ASIDE_MAX];
+static int ck_aside_n;
+
+/** ws_aside_add - Remember the folder of the checkpoint that is held as one put aside. */
+static void ws_aside_add(void)
+{
+ if (ck_aside_n >= WS_ASIDE_MAX) return;
+ WPE_FMT_SHOWN(ck_aside[ck_aside_n].leaf, "%s", ck_leaf);
+ WPE_FMT_SHOWN(ck_aside[ck_aside_n].path, "%s", ck_snapdir);
+ ck_aside[ck_aside_n].left = time(NULL);
+ ck_aside_n++;
+}
+
+
+/**
+ * ws_kept_find_aside - The newest review this editor put aside that is of this workspace.
+ * @run: receives the folder; ck_kept receives its list.
+ * Return: 1 when there is one; it is no longer among those put aside.
+ */
+static int ws_kept_find_aside(WpeCkfRun *run)
+{
+ int i = ck_aside_n;
+
+ while (i-- > 0) {
+  WpeKeptList l;
+
+  if (ws_kept_list_read(ck_aside[i].path, &l) != 0) continue;
+  if (strcmp(l.root, ck_rdir) != 0) { wpe_kept_free(&l); continue; }
+  ck_kept = l;
+  WPE_FMT_SHOWN(run->leaf, "%s", ck_aside[i].leaf);
+  WPE_FMT_SHOWN(run->path, "%s", ck_aside[i].path);
+  run->made = ck_aside[i].left;
+  ck_aside_n--;
+  memmove(&ck_aside[i], &ck_aside[i + 1], (size_t)(ck_aside_n - i) * sizeof ck_aside[0]);
+  return 1;
+ }
+ return 0;
+}
+
 /**
  * ws_kept_find_run - The newest folder of an editor that is gone whose kept review is of this workspace.
- * @run: receives the folder; ck_kept receives its list.
+ * @run: receives the folder; @list: receives its list, the caller's to free.
  * Return: 1 when there is one.
  */
-static int ws_kept_find_run(WpeCkfRun *run)
+static int ws_kept_find_run(WpeCkfRun *run, WpeKeptList *list)
 {
  int n = wpe_ckf_runs(NULL, 0), i, found = 0;
  WpeCkfRun *runs = n > 0 ? calloc((size_t)n, sizeof *runs) : NULL;
@@ -14160,11 +14215,33 @@ static int ws_kept_find_run(WpeCkfRun *run)
 
   if (runs[i].unsure || ws_kept_list_read(runs[i].path, &l) != 0) continue;
   if (strcmp(l.root, ck_rdir) != 0) { wpe_kept_free(&l); continue; }
-  ck_kept = l;
+  *list = l;
   *run = runs[i];
   found = 1;
  }
  free(runs);
+ return found;
+}
+
+/** wpe_ai_changeset_older_waits - See we_ai.h. */
+int wpe_ai_changeset_older_waits(void)
+{
+ WpeCkfRun *run;
+ WpeKeptList l;
+ int i, found;
+
+ for (i = 0; i < ck_aside_n; i++) {
+  if (ws_kept_list_read(ck_aside[i].path, &l) != 0) continue;
+  found = strcmp(l.root, ck_rdir) == 0;
+  wpe_kept_free(&l);
+  if (found) return 1;
+ }
+ run = calloc(1, sizeof *run);
+ if (!run) return 0;
+ memset(&l, 0, sizeof l);
+ found = ws_kept_find_run(run, &l);
+ wpe_kept_free(&l);
+ free(run);
  return found;
 }
 
@@ -14183,11 +14260,13 @@ int wpe_ai_changeset_load_kept(FENSTER *f, long *age_s)
  WpeCkfRun *run;
 
  *age_s = 0;
- if (!f || ck_mode != WS_CK_NONE || wpe_ckf_runs(NULL, 0) <= 0) return 0;
+ if (!f || wpe_ai_changeset_unseen() || ck_back_way) return 0;     /* the older one waits: its place still holds a revert he can take back */
+ if (ck_aside_n == 0 && wpe_ckf_runs(NULL, 0) <= 0) return 0;
  run = calloc(1, sizeof *run);
  if (!run) return 0;
+ wpe_ai_checkpoint_end();                /* a review he has answered makes room for the older one */
  ck_clear();
- if (ws_checkpoint_root_begin(f) != 0 || !ws_kept_find_run(run)) {
+ if (ws_checkpoint_root_begin(f) != 0 || !(ws_kept_find_aside(run) || ws_kept_find_run(run, &ck_kept))) {
   free(run);
   ck_clear();
   return 0;
@@ -14329,6 +14408,7 @@ int wpe_ai_changeset_put_aside(char *when, size_t n)
  if (ck_kept.n == 0) kept = 0;
  wpe_ai_trace("changeset put aside kept=%d leaf=%s", kept, ck_leaf);
  ws_ck_unsettle();
+ if (kept) ws_aside_add();
  ck_claimed = 0;                     /* it is nobody's now: no end of a checkpoint drops it */
  ck_clear();
  return kept;

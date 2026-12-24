@@ -822,7 +822,8 @@ int  wpe_ai_changeset_uncounted(void);
 int  wpe_ai_changeset_unkept(char *first, size_t sz);
 /* The run may have written: the next keep, or question how many files, looks again. */
 void wpe_ai_changeset_stale(void);
-/* At a start: take over the review an earlier editor left unanswered in this window's workspace.
+/* At a start, and after each review he answered: take up the newest review of this window's workspace that
+ * waits on disk, put aside by this editor or left unanswered by an earlier one.
  * @age_s: receives how many seconds ago it was left.  Returns how many files it names, 0 when there is none. */
 int  wpe_ai_changeset_load_kept(struct FNST *f, long *age_s);
 int  wpe_ai_chat_pane_in_front(const struct FNST *top);
@@ -1092,6 +1093,8 @@ int   wpe_ai_changeset_review(struct FNST *f);
 /* How many files the way back from his last revert holds, 0 when there is none.  @brought: receives 1 when they
  * were brought back already and the way back reverts them again. */
 int   wpe_ai_changeset_back(int *brought);
+/* The next task is over: the revert can no longer be taken back. */
+void  wpe_ai_changeset_back_over(void);
 /* He left the last review for later with Esc: it is not over (wpe_ai_changeset_unseen). */
 int   wpe_ai_changeset_left(void);
 /* Why the last round of the review did not see everything ("git did not answer"), "" when it did. */
@@ -1099,6 +1102,9 @@ const char *wpe_ai_changeset_unread_words(void);
 /* Another task begins with the review not read: let go of the checkpoint, and leave its list and copies on
  * disk.  @when: receives its time ("14:05").  Returns 1 when the list is there to be offered again. */
 int   wpe_ai_changeset_put_aside(char *when, size_t n);
+/* Does an older review of this workspace wait on disk, put aside by this editor or left by one that is gone (what
+ * wpe_ai_changeset_load_kept would find)?  Only reads. */
+int   wpe_ai_changeset_older_waits(void);
 /* What a question says when it ignored what was typed before it.  Each
  * sentence is also given in two halves, for the 38-column Messages window
  * the docked pane leaves at 80 columns. */

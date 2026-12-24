@@ -27,7 +27,7 @@ ASKS = "The assistant asks: "
 LIMIT_S = 4                        # AIToolTimeout: a git that hangs is ended after it
 WRITES = "TOOL write_file old.txt\nthe run's\n@@END@@TURN@@DONE ok"
 SECOND = "his second\n"
-TWO_RUNS = WRITES + "@@TURN@@TOOL write_file second.txt\nthe second run's\n@@END@@TURN@@DONE ok"
+TWO_RUNS = WRITES + "@@TURN@@TOOL write_file second.txt\nthe second run's\n@@END@@TURN@@DONE ok@@TURN@@DONE ok"
 
 
 def _workspace(tmp_path, copy, reply=WRITES):
@@ -113,10 +113,12 @@ def test_the_bottom_row_goes_on_naming_the_key_of_a_review_that_stays(tmp_path, 
 
 
 # @scenario SC-ai-review-unread-02
-def test_a_git_that_hangs_does_not_keep_him_from_a_new_task(tmp_path):
+@pytest.mark.parametrize("leaves", ["he-leaves", "he-stays", "he-reverts"])
+def test_a_git_that_hangs_does_not_keep_him_from_a_new_task(tmp_path, leaves):
     """He asks for a task while a review is owed and git hangs: one sentence, and the task starts.  The review
-    is not lost, nor is it mixed with the new run's: the next starts offer both, and r in each puts back
-    its own run's file alone."""
+    is not lost, nor is it mixed with the new run's: the older one is offered once the newer is answered, in
+    the same session or at the next starts, and r in each puts back its own run's file alone.  After a revert
+    he can still take back, the older one waits for the end of his next task, and Messages says so."""
     ws, held = _workspace(tmp_path, "private-copy", reply=TWO_RUNS)
     second = ws.dir / "second.txt"
     second.write_text(SECOND)                 # git does not track it: its old text is a copy of the editor's
@@ -135,18 +137,96 @@ def test_a_git_that_hangs_does_not_keep_him_from_a_new_task(tmp_path):
         assert wait_until(s, lambda: second.read_text() != SECOND, 60, what="the second run's write"), ws.trace()[-1500:]
         assert wait_until(s, lambda: ws.trace().count("changeset kept files=1 pending=0") >= 2, 60, what="its review"), \
             ws.trace()[-1500:]
+        if leaves == "he-stays":
+            _keep_the_newer_and_revert_the_older(ws, second)
+            return
+        if leaves == "he-reverts":
+            _open_review(ws)
+            ws.answer("r")
+            assert wait_until(s, lambda: second.read_text() == SECOND, 40, what="his second file"), ws.trace()[-1500:]
+            assert (ws.dir / "old.txt").read_text() == "the run's\n", "r put back a file of the other run"
+            assert "an older review comes after that" in shown(s), shown(s)
+            _open_review(ws)                  # the way back is still there, and the older review did not take its place
+            ws.answer("r")
+            assert wait_until(s, lambda: second.read_text() != SECOND, 40, what="the way back"), ws.trace()[-1500:]
+            s._drain(2.0)
+            assert "review left files=" not in ws.trace(), "the older review came before his next task:\n" + shown(s)
+            in_his_file(s)
+            ws.ask()                          # it only reads: its end brings the older review all the same
+            assert wait_until(s, lambda: "review left files=" in ws.trace(), 60, what="the older review"), ws.trace()[-1500:]
+            _open_review(ws)
+            ws.answer("r")
+            ws.is_put_back()
+            assert second.read_text() != SECOND, "r put back a file of the other run"
+            return
         s.kill_editor(signal.SIGKILL)
         assert s.ended_within(20) is not None
-    with _next_start(ws, held) as s:          # the newest first
-        ws.open_it()
-        ws.answer("r")
-        assert wait_until(s, lambda: second.read_text() == SECOND, 40, what="his second file"), ws.trace()[-1500:]
-        assert (ws.dir / "old.txt").read_text() == "the run's\n", "r put back a file of the other run"
     with _next_start(ws, held):
-        ws.open_it()
-        ws.answer("r")
-        ws.is_put_back()
-        assert second.read_text() == SECOND
+        _keep_the_newer_and_revert_the_older(ws, second)
+
+
+def _open_review(ws):
+    reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
+    ws.s.open_question_by_key()
+    ws.opens(count=reviews + 1)
+
+
+def _keep_the_newer_and_revert_the_older(ws, second):
+    """The newer review is answered with a; then the older one is offered, and r in it puts back its own file."""
+    s, seconds = ws.s, second.read_text()
+    _open_review(ws)
+    ws.answer("a")
+    assert wait_screen(s, "for your review", 30), "the older review is not offered:\n" + shown(s) + ws.trace()[-1200:]
+    _open_review(ws)
+    ws.answer("r")
+    ws.is_put_back()
+    assert second.read_text() == seconds, "r put back a file of the other run"
+
+
+# @scenario SC-ai-review-unread-05
+@pytest.mark.parametrize("ends", ["left", "killed"])
+def test_older_reviews_of_an_editor_that_is_gone_come_one_by_one(tmp_path, ends):
+    """Three runs, two reviews left for later and one unanswered, and the editor ends.  At the next start he
+    reverts the newest and gives a task that writes nothing: the revert is final then, and the next review comes."""
+    turns = "@@TURN@@".join("TOOL write_file f%d.txt\nrun %d\n@@END@@TURN@@DONE ok" % (i, i) for i in (1, 2, 3))
+    ws = Ws(tmp_path, builtin=turns)
+    names = [ws.dir / ("f%d.txt" % i) for i in (1, 2, 3)]
+    for name in names:
+        name.write_text("his\n")              # git does not track them: the old texts are the editor's copies
+    with ws.start() as s:
+        for i in (1, 2, 3):
+            in_his_file(s)
+            ws.ask("task %d" % i)
+            assert wait_until(s, lambda: ws.trace().count("agent done") >= i
+                              and "question waits for the user" in ws.trace().rpartition("agent done")[2], 90,
+                              what="review %d" % i), ws.trace()[-1500:]
+            if i < 3:
+                _open_review(ws)
+                s.key(ESC, delay=1.0)
+        if ends == "left":
+            in_his_file(s)
+            s.key("\033x", delay=0.0)
+            assert s.ended_within(60) == 0, shown(s)
+        else:
+            s.kill_editor(signal.SIGKILL)
+            assert s.ended_within(20) is not None
+    ws.env["XWPE_AI_MOCK_REPLY"] = "@@TURN@@".join(["DONE ok"] * 3)
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 20), shown(s)
+        for i in (3, 2, 1):
+            _open_review(ws)
+            ws.answer("r")
+            assert wait_until(s, lambda: names[i - 1].read_text() == "his\n", 40, what="his file %d" % i), ws.trace()[-1200:]
+            assert [n.read_text() for n in names[:i - 1]] == ["run %d\n" % k for k in range(1, i)], "r put back another run's file"
+            assert ("an older review comes after that" in shown(s).rsplit("Alt-A O, then r", 1)[1]) == (i > 1), shown(s)
+            offers = ws.trace().count("review left files=")
+            in_his_file(s)
+            ws.ask("only reads")
+            if i > 1:
+                assert wait_until(s, lambda: ws.trace().count("review left files=") > offers, 60, what="the next older review"), \
+                    ws.trace()[-1200:]
+        assert wait_trace(s, ws.ai, "changeset way back over", 60, count=3), ws.trace()[-800:]
+        assert "Alt-A O" not in shown(s).splitlines()[-1], "something still waits:\n" + shown(s)
 
 
 # @scenario SC-ai-review-unread-03

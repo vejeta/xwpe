@@ -478,7 +478,7 @@ Bugs fixed in 1.6.x:
 * Esc while the assistant's changes were read, or a git that hung, ended the review
   for good: no rows, no r, and nothing at the next start.  Now the review goes on
   waiting for Alt-A O, and says why it was not read.  A git that hangs does not
-  keep you from a new task: the older review is kept for the next start.
+  keep you from a new task: the older review comes back after the new one's.
 * A task you typed for the assistant while a review was not answered was lost.
   Now the review comes first and the task box opens after it with your text.  The
   letters you type meanwhile are your task's: they keep and revert nothing until

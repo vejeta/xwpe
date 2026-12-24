@@ -181,7 +181,7 @@ def test_a_queued_task_opens_no_review_over_the_file_he_types_in(tmp_path, words
 @pytest.mark.parametrize("engine", ["built-in", "hosted"])
 def test_esc_leaves_the_review_for_later_and_his_task_can_start(tmp_path, engine):
     """He is never locked in: Esc keeps and reverts nothing, his task is in its box, and one Enter starts it with
-    one sentence about the review, which the next start offers."""
+    one sentence about the review, which comes back when that task is over."""
     ws, s = _owed(tmp_path, engine)
     with s:
         _ask_for_a_task(s)
@@ -197,6 +197,8 @@ def test_esc_leaves_the_review_for_later_and_his_task_can_start(tmp_path, engine
         assert wait_trace(s, ws.ai, started, 60, count=n), shown(s) + ws.trace()[-1200:]
         assert "changeset put aside kept=1" in ws.trace(), ws.trace()[-1200:]
         assert not re.search("changeset (keep all|revert)", ws.trace()), ws.trace()[-1200:]
+        if engine == "built-in":              # a hosted session goes on, and is reviewed first
+            assert wait_until(s, lambda: "review left files=" in ws.trace(), 60, what="the older review"), ws.trace()[-1200:]
 
 
 # @scenario SC-ai-review-asked-08
