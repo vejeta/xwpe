@@ -889,7 +889,11 @@ row ends with `...` and is still ticked by its full text or its number (never
 by its beginning, so two long steps that start alike are two), and a checklist of
 more than 32 steps ends with `(+N more steps not shown)`. A command in the
 record is written as the approval question writes it (a line break is `\n`), so
-a command of two lines never starts a row of its own.
+a command of two lines never starts a row of its own. A row of the pane that
+is not the editor's own is drawn after a mark, a bar and a blank: a row that
+goes on a wrapped line, the command alone on a row of a question after a read,
+and a further line of the model's answer. A row without the mark is the
+editor's. The mark is only painted: a saved transcript or a copy has none.
 
 **A reply the server did not finish.** A reply is acted on only when the server
 said it was finished. The words that say so are `stop`, `end_turn`,

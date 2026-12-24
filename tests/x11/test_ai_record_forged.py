@@ -35,8 +35,6 @@ def _pane_rows(dump):
 
 
 # @scenario SC-ai-record-forged-07
-@pytest.mark.xfail(strict=False, reason="a wrapped row can begin with the editor's head until the wrap marks "
-                                        "continuation rows")
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_a_wrapped_command_never_begins_a_row_with_an_editor_head_under_x11(xwpe):
@@ -50,3 +48,4 @@ def test_a_wrapped_command_never_begins_a_row_with_an_editor_head_under_x11(xwpe
     assert xwpe.proc.poll() is None, "xwpe died on the long command"
     assert any("FORGED" in row for row in rows), "the record never reached the pane: %r" % rows[-8:]
     assert [r for r in rows if r.lstrip().startswith(FORGED)] == [], rows
+    assert any(row.startswith("| ") for row in rows), "no row that goes on a line carries the mark: %r" % rows[-8:]

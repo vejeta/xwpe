@@ -5838,6 +5838,23 @@ void e_pr_empty_row_cell(int sx, int sy, int mark, int endmark, int ends_line)
  e_pr_char(sx, sy, glyph, mark);
 }
 
+#ifdef WPE_AI
+/**
+ * e_pr_row_lead - Paint the mark that heads a row of the assistant's pane that goes on a line.
+ * @f: the window; @y: the buffer line; @lead: the cells of the mark (0: none); @frb: its colour.
+ *
+ * What the user gets: a row that continues a line is told from one the editor wrote by a bar in its first
+ * cell, on every backend (the one painter draws them all).  The row's text starts after the mark.
+ */
+static void e_pr_row_lead(FENSTER *f, int y, int lead, int frb)
+{
+ int k, sx = f->a.x + 1, sy = y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1;
+
+ for (k = 0; k < lead; k++)
+  e_pr_char(sx + k, sy, k == 0 ? WPE_AI_PANE_LEAD_GLYPH : ' ', frb);
+}
+#endif
+
 /*   write a line (screen content)     */
 void e_pr_line(int y, FENSTER *f)
 {
@@ -5868,7 +5885,11 @@ void e_pr_line(int y, FENSTER *f)
  int diag_on = e_lsp_decor_active_for(f);
 #endif
 #ifdef WPE_AI
+ int lead = wpe_ai_pane_row_lead(f, y);   /* the cells of the mark at the head of a row that goes on a line */
  text_frb = wpe_ai_pane_line_attr(f, y, text_frb);
+ e_pr_row_lead(f, y, lead, wpe_ai_pane_lead_attr(f, text_frb));
+#else
+ int lead = 0;
 #endif
 
  i = wpe_row_edge(b, y, NUM_COLS_OFF_SCREEN_LEFT, f->ed->tabn, &cut);
@@ -5877,7 +5898,7 @@ void e_pr_line(int y, FENSTER *f)
   if (s->brp[j] == y) {  fsw = 1;  break;  }
  if (fsw)
   hollow = e_d_brk_drawn_hollow(f->datnam, y + 1);
- for (j = NUM_COLS_OFF_SCREEN_LEFT; i < wpe_row_len(b, y) && j < COL_NUM_ON_SCREEN_RIGHT; i++, j++)
+ for (j = NUM_COLS_OFF_SCREEN_LEFT + lead; i < wpe_row_len(b, y) && j < COL_NUM_ON_SCREEN_RIGHT; i++, j++)
  {
   if (y == s->da.y && i >= s->da.x && i < s->de.x )
    frb = s->fb->dy.fb;
@@ -5887,7 +5908,7 @@ void e_pr_line(int y, FENSTER *f)
   else if (y == s->fa.y && i >= s->fa.x && i < s->fe.x )
    frb = s->fb->ek.fb;
 #else
- for (j = NUM_COLS_OFF_SCREEN_LEFT; i < wpe_row_len(b, y) && j < COL_NUM_ON_SCREEN_RIGHT; i++, j++)
+ for (j = NUM_COLS_OFF_SCREEN_LEFT + lead; i < wpe_row_len(b, y) && j < COL_NUM_ON_SCREEN_RIGHT; i++, j++)
  {
   if (y == s->fa.y && i >= s->fa.x && i < s->fe.x )
    frb = s->fb->ek.fb;
@@ -5936,7 +5957,7 @@ void e_pr_line(int y, FENSTER *f)
    }
    else if (mark == HED) {  j--;  continue;  }
   }
-  wpe_row_unit_at(b, y, i, j - hidden, f->ed->tabn, &u);
+  wpe_row_unit_at(b, y, i, j - hidden - lead, f->ed->tabn, &u);
   painted = e_pr_row_unit(f, y, j, &u, hidden, frb);
   if (painted == E_PR_ROW_ENDS)
    return;

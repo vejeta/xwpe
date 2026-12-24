@@ -20,7 +20,7 @@ import deep_folder
 import gui_owner
 import premise
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
+from wpe_driver import WpeSession, ALT, read_pane, strip_row_mark, wait_box_keys, wait_until
 from gui_owner import REVIEW_SETTLED
 from build_config import requires
 from test_ai_changeset import (_git, _git_commit, _trace_text, _messages_rows,
@@ -171,9 +171,10 @@ def test_c_in_a_workspace_whose_copy_of_git_cannot_be_mounted_says_the_path_is_t
         _press_c(s)
         _end_of_commit(s, trace)
         seen["screen"] = "\n".join(r.rstrip() for r in s.display(drain=0))
+        seen["pane"] = " ".join(" ".join(strip_row_mark(r) for r in read_pane(s)).split())
 
     _session(tmp_path, ws, RUN_EDIT, press_c, more=more)
     ui = _trace_text(tmp_path / "ui-trace.txt")
-    for words in PATH_TOO_DEEP_PANE:      # the pane wraps the sentence; each line of it is whole on one row
-        assert words in seen["screen"], seen["screen"][-1200:]
+    sentence = " ".join(PATH_TOO_DEEP_PANE)       # the pane wraps the sentence: it is read across its rows
+    assert sentence in seen["pane"], seen["screen"][-1200:]
     assert PATH_TOO_DEEP_TRACE in ui, "no note in the trace:\n" + ui[-800:]

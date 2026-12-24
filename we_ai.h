@@ -820,6 +820,15 @@ void wpe_ai_window_closing(struct FNST *closing);
  * machinery, attention, error), so the pane tells who said what on every
  * repaint, under every backend; any other window gets `base` back. */
 int  wpe_ai_pane_line_attr(struct FNST *f, int y, int base);
+/* The row painter leaves this many cells at the head of line `y` of window
+ * `f` for a mark (0: none), and paints the mark in the colour of
+ * wpe_ai_pane_lead_attr: in the AI pane a row that goes on a line carries it,
+ * so text that wraps onto a row cannot pass for a row the editor wrote.  Any
+ * other window has none.  The cells are not in the row's text. */
+int  wpe_ai_pane_row_lead(struct FNST *f, int y);
+int  wpe_ai_pane_lead_attr(struct FNST *f, int base);
+/* What the mark's first cell shows; the second is a blank. */
+#define WPE_AI_PANE_LEAD_GLYPH '|'
 /* The window painter calls this before it paints the rows of window `f`: in
  * the AI pane the transcript is laid out again at the pane's present width
  * when that width changed (Messages opened beside it, a resize), so the user

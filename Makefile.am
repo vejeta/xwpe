@@ -2737,6 +2737,7 @@ EXTRA_DIST = \
   tests/test_ai_reply_end.py \
   tests/test_ai_tool_line_shown.py \
   tests/test_ai_record_forged.py \
+  tests/test_ai_foreign_rows.py \
   tests/check-brk-bounds.sh \
   tests/row-reads.allow \
   tests/test_rowread.c \
@@ -3354,6 +3355,7 @@ tests/stubs/slowbuild/gcc \
   tests/harness/ai-reply-end/manifest.json \
   tests/harness/ai-tool-line-shown/manifest.json \
   tests/harness/ai-record-forged/manifest.json \
+  tests/harness/ai-foreign-rows/manifest.json \
   tests/harness/ai-web-url-long/manifest.json \
   tests/harness/ai-runtime/manifest.json \
   tests/harness/box-layout/manifest.json \

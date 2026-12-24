@@ -43,7 +43,7 @@ import time
 import pytest
 from build_config import requires
 import gui_owner
-from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
+from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history, strip_row_mark,
                         contain_word, wait_screen, wait_trace,
                         open_the_waiting_question)
 
@@ -428,7 +428,7 @@ def _pane_line(rows, start, count=2):
     row, and the window frame takes the first and last column of every row;
     the rows are stripped of the frame and joined with the space the wrap
     replaced, so an assertion can read the line as the editor wrote it."""
-    return " ".join(r[1:-1].strip() for r in rows[start:start + count])
+    return " ".join(strip_row_mark(r[1:-1].strip()) for r in rows[start:start + count])
 
 
 def _ask_rows_after_reply(tmp_path, env, prompt, reply):

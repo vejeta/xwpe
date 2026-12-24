@@ -224,15 +224,16 @@ def test_blank_lines_and_fences_are_shown_verbatim(tmp_path):
     assert one >= 0, "the first reply line never painted:\n" + "\n".join(disp)
     assert rows[one + 1] == "", \
         "the empty line between the first and third was not kept: %r" % rows[one + 1]
-    assert rows[one + 2] == "line three", \
+    # a further line of the answer is the model's text, drawn after the pane's mark ("| ")
+    assert rows[one + 2] == "| line three", \
         "the third line is not where expected: %r" % rows[one + 2]
-    assert rows[one + 3] == "```c", \
+    assert rows[one + 3] == "| ```c", \
         "the opening fence is not verbatim: %r" % rows[one + 3]
-    assert rows[one + 4] == "int x;", \
+    assert rows[one + 4] == "| int x;", \
         "the fenced code is not verbatim: %r" % rows[one + 4]
-    assert rows[one + 5] == "```", \
+    assert rows[one + 5] == "| ```", \
         "the closing fence is not verbatim: %r" % rows[one + 5]
-    assert rows[one + 6] == "end", \
+    assert rows[one + 6] == "| end", \
         "the \\r was not dropped (the line after it reads wrong): %r" % rows[one + 6]
     assert rows[one + 7] == ">", \
         "the input row does not follow the reply: %r" % rows[one + 7]

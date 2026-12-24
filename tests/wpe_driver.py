@@ -1386,6 +1386,16 @@ def pane_wrap_width(rows):
     return width
 
 
+ROW_MARK = "| "      # what the pane paints at the head of a row that goes on a line (WPE_AI_PANE_LEAD_GLYPH, a blank)
+
+
+def strip_row_mark(row):
+    """The row without the mark the pane paints at the head of a row that goes on a line."""
+    if row.startswith(ROW_MARK):
+        return row[len(ROW_MARK):]
+    return row
+
+
 def first_word(row):
     """The first word of a row, "" for a blank one."""
     words = row.split()
@@ -1411,7 +1421,7 @@ def row_continues(row, next_row, width):
     neighbours, it never loses or reorders text, so a phrase searched with
     ``in`` and an order of lines both hold."""
     text = row.rstrip()
-    following = first_word(next_row)
+    following = first_word(strip_row_mark(next_row))
     if not text or not following:
         return False
     if len(text) >= width:
@@ -1423,8 +1433,8 @@ def row_is_hard_cut(row, width):
     """Was ``row`` cut inside one word longer than the pane (no space the
     wrapper could break after)?  Its continuation then glues on without a
     space, as the wrapper took none away."""
-    text = row.rstrip()
-    return len(text) >= width and " " not in text.strip()
+    text = strip_row_mark(row.rstrip())
+    return len(row.rstrip()) >= width and " " not in text.strip()
 
 
 def pane_logical_lines(rows):
@@ -1439,6 +1449,8 @@ def pane_logical_lines(rows):
     hard = False
     for i, row in enumerate(rows):
         text = row.rstrip()
+        if open_line:
+            text = strip_row_mark(text)
         if open_line and hard:
             current = current + text
         elif open_line:

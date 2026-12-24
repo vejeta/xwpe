@@ -183,6 +183,11 @@ enum ai_role {
 #define AI_ROW_ROLE_MASK  0x0F
 #define AI_ROW_CONTINUES  0x10
 #define AI_ROW_QUESTION   0x20   /* the first row of an approval question */
+/* The cells at the head of a row that goes on a line: the painter draws the mark there (a bar and a blank), so a
+   row that is not the editor's own is told from one that is, and the text of the row starts after them.  The
+   first row of a line has none, so a row without the mark is the editor's. */
+#define AI_LEAD_CELLS     2
+#define AI_ROW_FOREIGN    0x40   /* the line is not the editor's from its first cell: its first row has the mark too */
 static unsigned char *g_ai_roles = NULL;   /* one role per pane line          */
 static int g_ai_roles_n = 0;               /* lines the table covers          */
 static int g_ai_roles_cap = 0;
@@ -297,6 +302,26 @@ static int ai_row_continues(int y)
 {
  if (y <= 0 || y >= g_ai_roles_n) return 0;
  return (g_ai_roles[y] & AI_ROW_CONTINUES) != 0;
+}
+
+/**
+ * ai_row_has_lead - Does row `y` head with the mark: it goes on a line, or its line is foreign text from its
+ * first cell (a command alone on a row of a question, a further line of a text of several lines).
+ */
+static int ai_row_has_lead(int y)
+{
+ if (y < 0 || y >= g_ai_roles_n) return 0;
+ return ai_row_continues(y) || (g_ai_roles[y] & AI_ROW_FOREIGN) != 0;
+}
+
+/**
+ * ai_pane_mark_foreign - Row `y` is the first row of a line that is foreign text from its first cell.
+ */
+static void ai_pane_mark_foreign(BUFFER *b, int y)
+{
+ ai_roles_sync(b);
+ if (y >= 0 && y < g_ai_roles_n)
+  g_ai_roles[y] |= AI_ROW_FOREIGN;
 }
 
 /**
@@ -423,6 +448,34 @@ int wpe_ai_pane_line_attr(FENSTER *f, int y, int base)
 {
  if (!ai_is_pane(f)) return base;
  return ai_role_attr(f, ai_role_of(y), base);
+}
+
+/**
+ * wpe_ai_pane_row_lead - The cells the row painter leaves at the head of row `y` for the mark.
+ * @f: the window being painted; @y: the buffer line.
+ *
+ * What the user gets: a row that goes on a line the editor wrote is drawn after a mark (a bar and a blank), so
+ * text that wraps onto a row cannot pass for a row of the editor's own: a row without the mark is the
+ * editor's.  The mark is painted, not stored: copy, save and search read the row's own text.
+ * Return: 0 for any other window and for the first row of a line, AI_LEAD_CELLS otherwise.
+ */
+int wpe_ai_pane_row_lead(FENSTER *f, int y)
+{
+ if (!ai_is_pane(f)) return 0;
+ ai_roles_sync(e_window_text(f));       /* a row the writer has just added is known before it is painted */
+ if (!ai_row_has_lead(y)) return 0;
+ if (wpe_row_len(e_window_text(f), y) == 0) return 0;      /* an empty row holds no text to tell from the editor's */
+ return AI_LEAD_CELLS;
+}
+
+/**
+ * wpe_ai_pane_lead_attr - The colour of the mark of row `y`.
+ * @f: the pane; @base: the row's text colour.
+ */
+int wpe_ai_pane_lead_attr(FENSTER *f, int base)
+{
+ (void)base;
+ return f->fb->aim.fb;
 }
 
 /* Chat "focus mode": the pane keeps a live "> " input row as its LAST line, and
@@ -1126,6 +1179,18 @@ static int ai_wrap_cut(const char *p, int width, int max_bytes, int *cut)
  return ai_wrap_cut_n(p, INT_MAX, width, max_bytes, cut);
 }
 
+/**
+ * ai_wrap_cut_row - ai_wrap_cut for row number @row of a line: a row after the first has the lead's cells less.
+ * @p: the rest of the line; @width/@max_bytes: as ai_wrap_cut; @row: 0 for the first row; @cut: the row's end.
+ *
+ * What the user gets: the rows counted, drawn and joined again are the same rows at every width, with the mark.
+ * Return: as ai_wrap_cut.
+ */
+static int ai_wrap_cut_row(const char *p, int width, int max_bytes, int row, int *cut)
+{
+ return ai_wrap_cut(p, row > 0 ? width - AI_LEAD_CELLS : width, max_bytes, cut);
+}
+
 /* A task or a question longer than the room its pane line has is written with
    wpe_fmt_shown: the line ends in the owner's "..." where a character ends, so
    the user sees that it was cut while the request itself still carries the
@@ -1145,6 +1210,17 @@ static int ai_wrap_cut(const char *p, int width, int max_bytes, int *cut)
  * touches a source file.  The rows after the first are recorded as the
  * line's continuations, so the line survives a later change of width whole.
  */
+static int g_ai_foreign_line;   /* the line ai_pane writes is foreign text from its first cell (ai_pane_foreign) */
+
+static void ai_pane_first_row(FENSTER *f, const char *seg, int role, int surface)
+{
+ FENSTER *wf = ai_pane_win(f);
+
+ ai_pane_put1(f, seg, role, surface);
+ if (g_ai_foreign_line && wf)
+  ai_pane_mark_foreign(e_window_text(wf), ai_pane_last_transcript_row(wf));
+}
+
 static void ai_pane(FENSTER *f, const char *line, int role, int surface)
 {
  FENSTER *wf = ai_pane_win(f);
@@ -1157,22 +1233,38 @@ static void ai_pane(FENSTER *f, const char *line, int role, int surface)
   ai_pane_reflow(wf);          /* the rows above at the width this line gets */
   width = ai_pane_width(wf);
  }
- if (!line || !*line) { ai_pane_put1(f, "", role, surface); return; }
+ if (!line || !*line) { ai_pane_first_row(f, "", role, surface); return; }
  while (*p) {
   int cut;
   char seg[AI_WRAP_SEG_MAX];
-  if (!ai_wrap_cut(p, width, ai_pane_row_bytes(wf), &cut)) {
-   if (first) ai_pane_put1(f, p, role, surface);
+  if (!ai_wrap_cut_row(p, width, ai_pane_row_bytes(wf), !first || g_ai_foreign_line, &cut)) {
+   if (first) ai_pane_first_row(f, p, role, surface);
    else       ai_pane_put_continuation(f, p, role);
    break;
   }
   if (cut >= (int)sizeof seg) cut = (int)sizeof seg - 1;
   memcpy(seg, p, (size_t)cut); seg[cut] = '\0';
-  if (first) ai_pane_put1(f, seg, role, surface);
+  if (first) ai_pane_first_row(f, seg, role, surface);
   else       ai_pane_put_continuation(f, seg, role);
   p += cut;
   first = 0;
  }
+ if (wf && (g_ai_foreign_line || !first))
+  ai_pane_show(wf);               /* rows were painted before they were known to carry the mark: paint them again, once */
+}
+
+/**
+ * ai_pane_foreign - Append a line whose text is not the editor's from its first cell, as `role`.
+ * @f: the window the pane belongs to; @line: the text; @role: the line's colour; @surface: raise the pane.
+ *
+ * What the user gets: every row of the line, the first included, is drawn after the mark, so a command alone
+ * on a row of a question, or a further line of a text of several lines, cannot read as a row the editor wrote.
+ */
+static void ai_pane_foreign(FENSTER *f, const char *line, int role, int surface)
+{
+ g_ai_foreign_line = 1;
+ ai_pane(f, line, role, surface);
+ g_ai_foreign_line = 0;
 }
 
 /* Lines that ASK the user to act (approve a step, the first-use notice, "type a
@@ -1226,6 +1318,7 @@ static void ai_pane_ask_settle(FENSTER *f, WpeAsk *ask)
 static void ai_pane_multiline_n(FENSTER *f, const char *text, size_t n, int role, int surface)
 {
  const char *p = text, *end = text + n;
+ int first = 1;
  if (!p) return;
  while (p < end && *p) {
   const char *nl = memchr(p, '\n', (size_t)(end - p));
@@ -1235,7 +1328,11 @@ static void ai_pane_multiline_n(FENSTER *f, const char *text, size_t n, int role
    ai_pane(f, AI_PANE_NO_MEMORY_LINE, AI_ROLE_ERROR, 0);
    return;
   }
-  ai_pane(f, line, role, surface);
+  if (first)
+   ai_pane(f, line, role, surface);
+  else
+   ai_pane_foreign(f, line, role, surface);       /* a further line of a text of several lines: foreign */
+  first = 0;
   free(line);
   if (!nl) break;
   p = nl + 1;
@@ -2749,7 +2846,8 @@ static void ai_stream_wrap(ai_chat_session *s, FENSTER *wf)
 {
  int brk, rem;
  if (!ai_pending_ends_whole(s)) return;
- if (!ai_wrap_cut(s->pending, ai_pane_width(wf), ai_pane_row_bytes(wf), &brk)) return;
+ if (!ai_wrap_cut_row(s->pending, ai_pane_width(wf), ai_pane_row_bytes(wf), ai_row_has_lead(ai_stream_y(wf)), &brk))
+  return;
  { char saved = s->pending[brk];         /* emit pending[0..brk) as one line */
    int r;
    s->pending[brk] = '\0';
@@ -2885,14 +2983,14 @@ static char *ai_pane_join_line(BUFFER *b, int y0, int limit, int *rows)
  * ai_wrap_rows - How many rows `text` takes when wrapped at `width` columns
  * and `max_bytes` bytes.
  */
-static int ai_wrap_rows(const char *text, int width, int max_bytes)
+static int ai_wrap_rows(const char *text, int width, int max_bytes, int first_lead)
 {
  const char *p = text;
  int n = 0, cut;
  if (!*p) return 1;
  while (*p) {
   n++;
-  if (!ai_wrap_cut(p, width, max_bytes, &cut)) break;
+  if (!ai_wrap_cut_row(p, width, max_bytes, n > 1 || first_lead, &cut)) break;
   p += cut;
  }
  return n;
@@ -2916,7 +3014,7 @@ static int ai_pane_rewrap_line(FENSTER *wf, int y0, int limit, int width)
  char *text = ai_pane_join_line(b, y0, limit, &old_rows);
  if (!text) return old_rows;
  role = ai_role_of(y0);
- new_rows = ai_wrap_rows(text, width, ai_pane_row_bytes(wf));
+ new_rows = ai_wrap_rows(text, width, ai_pane_row_bytes(wf), ai_row_has_lead(y0));
  if (old_rows < new_rows &&
      ai_pane_rows_insert(b, y0 + old_rows, new_rows - old_rows, role) != E_BUFFER_OK) {
   free(text);                      /* the line stays laid out as it was */
@@ -2930,7 +3028,7 @@ static int ai_pane_rewrap_line(FENSTER *wf, int y0, int limit, int width)
  p = text;
  for (y = y0; y < y0 + new_rows; y++) {
   int cut;
-  int more = ai_wrap_cut(p, width, ai_pane_row_bytes(wf), &cut);
+  int more = ai_wrap_cut_row(p, width, ai_pane_row_bytes(wf), y > y0 || ai_row_has_lead(y0), &cut);
   ai_pane_set_row_bytes(b, y, p, (size_t)cut);
   ai_roles_set(b, y, role);
   if (y > y0) ai_pane_mark_continuation(b, y);
@@ -3621,6 +3719,7 @@ static void ai_chat_commit_stream_line(ai_chat_session *s, FENSTER *wf)
  ai_pane_set_last(wf, ai_chat_pending_text(s));
  if (ai_pane_commit(wf) != E_BUFFER_OK)
   return;                       /* no fresh row: the line stays pending, none is lost */
+ ai_pane_mark_foreign(e_window_text(wf), ai_stream_y(wf));   /* a further line of the answer: the model's text */
  ai_chat_pending_reset(s);
 }
 
@@ -19217,6 +19316,28 @@ static char *ai_approval_text(const char *what)
  return shown;
 }
 
+/* The rows of the question just built whose text is the request's, not the editor's (bit i: row i, the first is
+   0): they are written with the mark from their first cell, so a command alone on a row cannot read as the
+   editor's own row ("APPROVE?  ls ;curl ...").  The builder of the rows sets it after ai_approval_rows_text. */
+static unsigned g_ai_question_foreign;
+#define AI_QUESTION_ROW(i) (1u << (i))
+
+/**
+ * ai_approval_rows_foreign - Say which rows of the question just built are the request's own text.
+ * @rows: the row count; @suffix: 1 when the last row is a sentence of the editor's.
+ *
+ * The first row is the editor's own (the sentence about what was read, or the first field) and so is the last
+ * when @suffix; every row between them carries the request (a command, a URL, a field's value) and is foreign.
+ */
+static void ai_approval_rows_foreign(int rows, int suffix)
+{
+ int i;
+
+ g_ai_question_foreign = 0;
+ for (i = 1; i < rows - (suffix ? 1 : 0); i++)
+  g_ai_question_foreign |= AI_QUESTION_ROW(i);
+}
+
 /**
  * ai_approval_rows_text - The text of an approval question made of several rows, one per field.
  * @rows: the rows as the caller built them; @n: how many.
@@ -19230,6 +19351,7 @@ static char *ai_approval_rows_text(const char *const *rows, int n)
 {
  WpeFmtText t;
  int i;
+ g_ai_question_foreign = 0;
  wpe_fmt_begin_heap(&t);
  for (i = 0; i < n; i++) {
   char *one = ai_approval_text(rows[i]);
@@ -19252,11 +19374,11 @@ static char *ai_approval_rows_text(const char *const *rows, int n)
  * the user sees are the same.
  * Return: the rows, at least 1.
  */
-static int ai_wrapped_rows(int width, int max_bytes, const char *text)
+static int ai_wrapped_rows(int width, int max_bytes, const char *text, int first_lead)
 {
  const char *p = text;
  int rows = 1, cut;
- while (ai_wrap_cut(p, width, max_bytes, &cut)) {
+ while (ai_wrap_cut_row(p, width, max_bytes, rows > 1 || first_lead, &cut)) {
   rows++;
   p += cut;
  }
@@ -19304,23 +19426,26 @@ static int ai_approval_fits_pane(FENSTER *f, const char *shown)
  rows = 0;
  {
   const char *line = shown;
-  int first = 1;
+  int first = 1, row = 0;
 
   for (;;) {                                   /* each row of the question is a line of the pane's own */
    const char *end = strchr(line, '\n');
    size_t len = end ? (size_t)(end - line) : strlen(line);
-   char *one = wpe_fmt_dup(first ? AI_ATTN_MARK AI_APPROVAL_LEAD "%.*s" : AI_ATTN_MARK "%.*s", (int)len, line);
+   int foreign = (g_ai_question_foreign & AI_QUESTION_ROW(row)) != 0;
+   char *one = wpe_fmt_dup(first ? AI_ATTN_MARK AI_APPROVAL_LEAD "%.*s" : (foreign ? "%.*s" : AI_ATTN_MARK "%.*s"),
+                           (int)len, line);
 
    if (!one) return 0;
-   rows += ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), one);
+   rows += ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), one, foreign);
    free(one);
    first = 0;
+   row++;
    if (!end) break;
    line = end + 1;
   }
  }
  question = wpe_fmt_dup(AI_ATTN_MARK "%s", ai_approval_keys());
- rows += question ? ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), question) : 1;
+ rows += question ? ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), question, 0) : 1;
  free(question);
  room = ai_approval_room(wf);
  wpe_ai_trace("approval fit rows=%d room=%d", rows, room);
@@ -19476,12 +19601,13 @@ static void ai_approval_too_big(FENSTER *f, const char *what, const char *noun, 
 static int ai_approval_put_question(FENSTER *f, const char *shown)
 {
  const char *rest = shown;
- int first = 1;
+ int first = 1, row = 0;
 
  ai_pane_release_browsed_view();
  for (;;) {                                    /* one pane line for each row of the question */
   const char *end = strchr(rest, '\n');
   size_t len = end ? (size_t)(end - rest) : strlen(rest);
+  int foreign = (g_ai_question_foreign & AI_QUESTION_ROW(row)) != 0;
   char *line = wpe_fmt_dup_bytes(rest, len);
 
   if (line && first) {
@@ -19491,9 +19617,13 @@ static int ai_approval_put_question(FENSTER *f, const char *shown)
   }
   if (!line) return 0;
   if (first) g_ai_question_head_next = 1;
-  ai_pane_attn(f, line);
+  if (foreign)
+   ai_pane_foreign(f, line, AI_ROLE_ATTENTION, 1);   /* the request alone on a row: the mark, no ">> " of the editor's */
+  else
+   ai_pane_attn(f, line);
   free(line);
   first = 0;
+  row++;
   if (!end) break;
   rest = end + 1;
  }
@@ -19678,6 +19808,7 @@ static int ai_agent_approve_fields(FENSTER *f, const char *what, const char *con
    memcpy(all + 1, rows, (size_t)nrows * sizeof *all);
    if (suffix) all[nrows + 1] = suffix;
    shown = ai_approval_rows_text(all, nrows + 1 + (suffix ? 1 : 0));
+   ai_approval_rows_foreign(nrows + 1 + (suffix ? 1 : 0), suffix != NULL);
   } else
    shown = NULL;
   free(all);
@@ -19694,6 +19825,7 @@ static int ai_agent_approve_fields(FENSTER *f, const char *what, const char *con
   return 1;
  }
  shown = ai_approval_rows_text(rows, nrows);
+ ai_approval_rows_foreign(nrows, 0);
  if (!shown) {
   ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
   return 0;
@@ -19734,6 +19866,7 @@ static int ai_agent_approve(FENSTER *f, const char *what, int is_run, const char
   const char *rows[3] = { lead, what, suffix };
   char *shown = ai_approval_rows_text(rows, suffix ? 3 : 2);
   int ok = 0;
+  ai_approval_rows_foreign(suffix ? 3 : 2, suffix != NULL);
   free(lead);
   if (shown) ok = ai_approval_ask_shown(f, shown, what, noun, refusal);   /* the pane when it fits, else the box */
   else ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
@@ -19759,6 +19892,7 @@ static int ai_approval_ask_text(FENSTER *f, const char *what, const char *noun, 
 {
  char *shown = ai_approval_text(what);
 
+ g_ai_question_foreign = 0;                    /* one row, headed: only the rows it wraps onto carry the mark */
  if (!shown) {
   ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
   return 0;
@@ -23120,6 +23254,8 @@ static int ai_taint_ask_alone(FENSTER *f, const char *lead, const char *tool, co
  const char *rows[3] = { lead, request, suffix };
  char *shown = request ? ai_approval_rows_text(rows, suffix ? 3 : 2) : NULL;
  int ok = 0;
+
+ ai_approval_rows_foreign(suffix ? 3 : 2, suffix != NULL);
 
  if (shown) ok = ai_approval_ask_shown(f, shown, request, AI_NOUN_REQUEST, refusal);
  else ai_approval_refuse(f, AI_TAINT_NO_MEMORY, refusal);

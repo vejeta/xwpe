@@ -1,0 +1,8 @@
+{
+ "capability": "ai-foreign-rows",
+ "scenarios": [
+  {"id": "SC-ai-foreign-rows-01", "requirement": "The command alone on a row of an approval question after a read carries the mark and not the editor's head, at 80 and 110 columns", "layer": "ncurses", "test": "tests/test_ai_foreign_rows.py::test_fr1_a_command_alone_on_a_row_of_the_question_carries_the_mark", "status": "new"},
+  {"id": "SC-ai-foreign-rows-02", "requirement": "A further line of the model's answer carries the mark; the first row does not", "layer": "ncurses", "test": "tests/test_ai_foreign_rows.py::test_fr2_a_further_line_of_the_answer_carries_the_mark", "status": "new"},
+  {"id": "SC-ai-foreign-rows-03", "requirement": "The saved transcript has no mark", "layer": "ncurses", "test": "tests/test_ai_foreign_rows.py::test_fr3_the_saved_transcript_has_no_mark", "status": "new"}
+ ]
+}

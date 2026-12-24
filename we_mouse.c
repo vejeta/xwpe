@@ -1595,7 +1595,14 @@ int e_mouse_cursor(BUFFER *b, SCHIRM *s, FENSTER *f)
      (e_gt_flags(mx, e_mouse.y) & CELL_WIDE_SPACER) && mx > 0)
   mx--;
 
- e_buffer_cursor_set_col(b, e_mouse.y-f->a.y+s->c.y-1, mx-f->a.x+s->c.x-1);
+ {
+  int row = e_mouse.y-f->a.y+s->c.y-1, col = mx-f->a.x+s->c.x-1;
+#ifdef WPE_AI
+  col -= wpe_ai_pane_row_lead(f, row);   /* the pane's mark is not a column of the text */
+  if (col < 0) col = 0;
+#endif
+  e_buffer_cursor_set_col(b, row, col);
+ }
 #ifdef WPE_AI
  wpe_ai_input_clicked(f);        /* a click in the assistant's prompt places its caret */
 #endif

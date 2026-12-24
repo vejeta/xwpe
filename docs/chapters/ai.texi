@@ -379,7 +379,11 @@ with @samp{... (N bytes)}.  A checklist step too long for its row ends with
 beginning, so two long steps that start alike are two), and a checklist of more than
 32 steps ends with @samp{(+N more steps not shown)}.  A command in the record
 is written as the approval question writes it (a line break is @samp{\n}), so
-a command of two lines never starts a row of its own.
+a command of two lines never starts a row of its own.  A row of the pane that
+is not the editor's own is drawn after a mark, a bar and a blank: a row that
+goes on a wrapped line, the command alone on a row of a question after a read,
+and a further line of the model's answer.  A row without the mark is the
+editor's.  The mark is only painted: a saved transcript or a copy has none.
 
 @cindex AI, reply the server did not finish
 A reply is acted on only when the server said it was finished.  The words that

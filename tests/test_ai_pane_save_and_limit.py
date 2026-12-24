@@ -23,7 +23,7 @@ import subprocess
 
 import pytest
 from build_config import requires
-from wpe_driver import (ALT, WPE_BIN, WpeSession, read_pane, wait_screen,
+from wpe_driver import (ALT, WPE_BIN, WpeSession, read_pane, strip_row_mark, wait_screen,
                         wait_trace, window_buttons_on)
 
 SEED = "int main(void){return 0;}\n"
@@ -135,7 +135,7 @@ def _transcript_shown(s):
     for row in read_pane(s):
         if row.startswith(">"):
             break
-        out.append(row.rstrip())
+        out.append(strip_row_mark(row).rstrip())    # the mark is painted, not in the text a file holds
     return out
 
 

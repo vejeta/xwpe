@@ -20,7 +20,7 @@ import time
 import pytest
 from build_config import requires
 import gui_owner
-from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_rows_if_drawn,
+from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_rows_if_drawn, strip_row_mark,
                         wait_screen)
 
 SEED = "int main(void){return 0;}\n"
@@ -85,7 +85,7 @@ def _top_line(s):
     rows = pane_rows_if_drawn(s.display(drain=0))
     if rows is None:
         return None
-    return rows[0].rstrip()
+    return strip_row_mark(rows[0].rstrip())     # the mark of a row that goes on a line is painted, not text
 
 
 def _line_number(top):

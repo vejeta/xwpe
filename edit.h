@@ -1107,6 +1107,7 @@ int e_ai_chat_key(FENSTER *f, int c);
 int e_ai_chat_focused(FENSTER *f);
 int e_ai_chat_wheel(FENSTER *f, int c);
 void wpe_ai_input_clicked(FENSTER *f);
+int wpe_ai_pane_row_lead(FENSTER *f, int y);   /* the cells of the pane's mark at the head of row y (we_ai.h) */
 int e_ai_window_full(FENSTER *f, int n);
 int e_ai_options(FENSTER *f);
 int e_repaint_desk(FENSTER *f);
