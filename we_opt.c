@@ -6252,7 +6252,7 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
   words = E_OPT_WAIT_SHORT;
  fit = wpe_fit_start(fitted, sizeof fitted, words, inner);   /* a narrow box shows what fits, whole letters */
  left = (inner - fit.cells) / 2;
- snprintf(row, sizeof row, "%*s%s%*s", left, "", fitted, inner - fit.cells - left, "");
+ WPE_FMT_SHOWN(row, "%*s%s%*s", left, "", fitted, inner - fit.cells - left, "");
  e_pr_text(o->xa + 2, o->ya + o->guard_row, row, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
  e_refresh();
 }
