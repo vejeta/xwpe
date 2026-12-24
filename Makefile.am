@@ -2350,7 +2350,7 @@ AM_TESTS_ENVIRONMENT = NM='$(NM)'; export NM; \
   KEYMAP_TEXI='$(top_builddir)/tools/keymap-texi$(EXEEXT)'; export KEYMAP_TEXI; \
   ONE_OWNER_OBJECTS='$(we_OBJECTS)'; export ONE_OWNER_OBJECTS; \
   WINDOW_CLOSED_OBJECTS='$(we_OBJECTS)'; export WINDOW_CLOSED_OBJECTS; \
-  CHILD_WAIT_OBJECTS='test_dap-we_dap_sync.$(OBJEXT) test_lsp_doctor-we_lsp_sync.$(OBJEXT)test_bsp_close-we_bsp_sync.$(OBJEXT)'; export CHILD_WAIT_OBJECTS; \
+  CHILD_WAIT_OBJECTS='test_dap-we_dap_sync.$(OBJEXT) test_lsp_doctor-we_lsp_sync.$(OBJEXT) test_bsp_close-we_bsp_sync.$(OBJEXT)'; export CHILD_WAIT_OBJECTS; \
   MAINT_CC='$(CC)'; export MAINT_CC; \
   MAINT_FLAGS='$(DEFS) $(DEFAULT_INCLUDES) -I$(srcdir) $(AM_CPPFLAGS) $(CPPFLAGS) $(AM_CFLAGS) $(CFLAGS)'; export MAINT_FLAGS; \
   MAINT_SOURCES='$(we_SOURCES)'; export MAINT_SOURCES; \

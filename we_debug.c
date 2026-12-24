@@ -37459,10 +37459,10 @@ static int e_lsp_ui_jump_diag(FENSTER *f, int dir)
  {
   const char *kind;
   WpeLinePlace at;
-  POINT p;
+  POINT p = b->b;
   int idx, c;
 
-  e_buffer_file_place(b, &b->b, &at);
+  e_buffer_file_place(b, &p, &at);
   idx = e_lsp_diag_pick(at.line, at.byte, dir);
   if (idx < 0)
    break;
@@ -37709,12 +37709,13 @@ static int e_lsp_range_is(const e_lsp_ask_range *r, int sl, int sc, int el, int 
  */
 static int e_lsp_selection_pick(const e_lsp_ask_t *a, const BUFFER *b, SCHIRM *s)
 {
+ POINT begin = s->mark_begin, end = s->mark_end;
  WpeLinePlace from, to;
  int sl, sc, el, ec;
  int i;
 
- e_buffer_file_place(b, &s->mark_begin, &from);
- e_buffer_file_place(b, &s->mark_end, &to);
+ e_buffer_file_place(b, &begin, &from);
+ e_buffer_file_place(b, &end, &to);
  sl = from.line;  sc = from.byte;
  el = to.line;  ec = to.byte;
 
