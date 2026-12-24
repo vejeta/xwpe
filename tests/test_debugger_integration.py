@@ -1204,10 +1204,12 @@ while True:
     elif request.get("command") == "launch" and MODE == "fail":
         answer(request, False, message="Failed to launch",
                body={"error": {"id": 3000, "format": BUILD_ERROR}})
-    elif request.get("command") == "launch" and MODE in ("refuse", "refuse-big"):
+    elif request.get("command") == "launch" and MODE in ("refuse", "refuse-big", "refuse-line"):
         say("warning: symbols are old\n")
         if MODE == "refuse-big":
             say("FIRSTLINE\n" + "z" * 9000 + "\nLASTLINE\n")
+        if MODE == "refuse-line":
+            say("q" * 9000 + "\n")
         answer(request, False, message="Failed to launch",
                body={"error": {"id": 3000, "format": "Cannot run the program: permission denied"
                                " Check the debug console for details."}})
@@ -1331,6 +1333,21 @@ def test_a_long_word_of_the_adapter_is_kept_from_its_end_with_a_mark(tmp_path):
         pane = "\n".join(r.rstrip() for r in read_pane(w, name="Messages"))
         assert "bytes of the adapter's words" in pane, pane[-600:]
         assert "LASTLINE" in pane and "FIRSTLINE" not in pane, pane[-600:]
+        assert pane.rstrip().endswith(REFUSAL), pane[-300:]
+
+
+# @scenario SC-debug-17
+def test_one_long_line_of_the_adapter_is_cut_at_the_byte_not_dropped(tmp_path):
+    """One line of more than 8 KB that ends in a line break, before the
+    refusal: the end of it is kept (it used to be dropped whole, leaving only
+    the mark), and the reason is still last."""
+    with _answering_dlv_session(tmp_path, "refuse-line", LONG_START_TIMEOUT_S) as w:
+        _run_go(w)
+        assert _wait_for(w, lambda: REFUSAL in _screen(w), START_TIMEOUT_S), _screen(w)
+        w.key("\r", delay=0.6)
+        from wpe_driver import read_pane
+        pane = "\n".join(r.rstrip() for r in read_pane(w, name="Messages"))
+        assert "qqqq" in pane, pane[-600:]
         assert pane.rstrip().endswith(REFUSAL), pane[-300:]
 
 

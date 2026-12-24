@@ -2614,6 +2614,8 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
  " The program could not be interrupted"
 #define E_D_PAUSING_LINE \
  " Pausing the program"
+#define E_D_PAUSING_PYTHON_LINE \
+ " Pause asked: Python stops when it reaches its next line"
 #define E_D_PAUSED_LINE \
  " Paused"
 #define E_D_PAUSED_NO_USER_LINE \
@@ -3204,6 +3206,7 @@ static void e_d_bars_after_run_show(void *data)
 {
  e_refresh_editor_bars((ECNT *)data);
 }
+static void e_d_dap_say_launch_refusal(void);
 
 /**
  * e_d_run_on_gone - The debugger went away while the program ran: the
@@ -3219,6 +3222,7 @@ static void e_d_run_on_gone(void)
  e_d_run_unwatch();
  e_d_quit(e_d_run_window(cn));
  wpe_paint_show(e_d_bars_after_run_show, WpeEditor, E_D_BARS_AFTER_RUN_WHAT);
+ e_d_dap_say_launch_refusal();           /* then the box, over the bar of an editor with no run */
 }
 
 /**
@@ -10499,8 +10503,13 @@ static int e_d_dap_stop_has_place(void)
  */
 static void e_d_dap_show_stop(FENSTER *f, char **values, int nvalues)
 {
- if (!f || !e_d_dap_stop_has_place())
+ if (!f)
   return;
+ if (!e_d_dap_stop_has_place())
+ {
+  e_refresh_editor_bars(WpeEditor);   /* stopped: the bar names the stepping keys, mark or none */
+  return;
+ }
  e_d_nstack = 0;                      /* a stop selects the top frame again */
  if (wpe_path_copy(e_d_file, sizeof e_d_file, e_d_dap_basename(g_dap_stop_file)))
   e_d_file[0] = '\0';
@@ -12870,8 +12879,23 @@ static void e_d_dap_say_run_failed(void *data)
 
  (void)data;
  e_error(g_dap_launch_reason[0] ? g_dap_launch_reason : E_D_DAP_RUN_FAILED_LINE, 0, f->fb);
+ g_dap_launch_reason[0] = '\0';
  e_pick_editor_bars(WpeEditor);          /* the box may close after the run ended: draw the bar it left */
  e_refresh_editor_bars(WpeEditor);
+}
+
+/**
+ * e_d_dap_say_launch_refusal - After the run that never ran has ended, say in
+ * a box what the adapter refused, in its words.
+ *
+ * The box is made by the screen's owner, so it never opens under a dialog;
+ * the bar under it is that of an editor with no run.  Nothing is said when
+ * the adapter refused nothing.
+ */
+static void e_d_dap_say_launch_refusal(void)
+{
+ if (g_dap_launch_reason[0])
+  wpe_paint_show(e_d_dap_say_run_failed, NULL, "the program's refused launch");
 }
 
 /**
@@ -12911,10 +12935,7 @@ static int e_d_dap_feed(FENSTER *f)
  if (st != E_DAP_RUN_ENDED)
   return(E_D_FEED_GOING);
  if (e_d_dap_keep_launch_reason())
- {
-  wpe_paint_show(e_d_dap_say_run_failed, NULL, "the program's refused launch");
-  return(E_D_FEED_GONE);
- }
+  return(E_D_FEED_GONE);           /* e_d_run_on_gone ends the run, then says why */
  if (e_dap_ended(g_dap))
   return(E_D_FEED_STOPPED);
  if (g_dap_run.first)
@@ -13708,6 +13729,23 @@ static void e_d_pause_takes_over_sync(void)
 }
 
 /**
+ * e_d_say_pausing - Say on the status row that Pause was asked.
+ * @f: the window the key was pressed in.
+ *
+ * What the user gets: under pdb the program is in Python's own process, and
+ * pdb only stops it at its next line, so a program that sleeps or waits is
+ * not stopped at once; the row says so, and the program goes on unharmed
+ * (no KeyboardInterrupt is sent into it).  Another press says the same.
+ */
+static void e_d_say_pausing(FENSTER *f)
+{
+ if (e_deb_type == DEB_PDB)
+  e_status_say(f, E_D_PAUSING_PYTHON_LINE);
+ else
+  e_status_say(f, E_D_PAUSING_LINE);
+}
+
+/**
  * e_d_pause - Debug > Interrupt (pause), Ctrl-Break, Ctrl-G I: stop the
  * program that runs under the debugger where it is.
  * @f: the window the key was pressed in.
@@ -13727,7 +13765,7 @@ int e_d_pause(FENSTER *f)
   return(0);
  if (e_d_run.pause == E_D_PAUSE_ASKED)
  {
-  e_status_say(f, E_D_PAUSING_LINE);
+  e_d_say_pausing(f);
   return(0);
  }
  if (e_d_run.interrupt_for == E_D_INT_SYNC)
@@ -13738,7 +13776,7 @@ int e_d_pause(FENSTER *f)
   return(0);
  }
  e_d_run.pause = E_D_PAUSE_ASKED;
- e_status_say(f, E_D_PAUSING_LINE);
+ e_d_say_pausing(f);
  return(0);
 }
 
@@ -23232,9 +23270,11 @@ static void e_d_dap_pause_leave_unmarked(void)
  * of the stack that is in the user's program becomes the stop to mark and
  * the frame the watches are read in, so the user sees the line the program
  * is working on.  A stop already in the user's code is left alone.
+ * @by_pause: 1 when the user's Pause caused the stop: with no frame of his
+ * on the stack nothing is marked then (a crash keeps the adapter's stop).
  * Return: the index of the frame chosen, 0 when the stop stays as it is.
  */
-static int e_d_dap_pause_pick(void)
+static int e_d_dap_pause_pick(int by_pause)
 {
  int i;
 
@@ -23250,7 +23290,8 @@ static int e_d_dap_pause_pick(void)
   e_dap_select_frame(g_dap, e_d_frames[i].dap_id);
   return(i);
  }
- e_d_dap_pause_leave_unmarked();
+ if (by_pause)
+  e_d_dap_pause_leave_unmarked();       /* a crash keeps the adapter's stop and its words */
  return(0);
 }
 
@@ -23269,7 +23310,7 @@ static int e_d_dc_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  (void)how;
  e_d_dap_take_frames(ans);
  if (st->pause || st->signal)
-  st->pause_frame = e_d_dap_pause_pick();
+  st->pause_frame = e_d_dap_pause_pick(st->pause);
  return(E_D_STEP_NEXT);
 }
 
