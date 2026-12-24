@@ -708,6 +708,22 @@ class WriteBoxesAndQuestions(unittest.TestCase):
         self.assertTrue(answered)
         self.assertEqual(session.keys, ["n"])
 
+    LONG_COMMAND = "sh -c '" + "echo padding; " * 20 + "make test'"
+    LONG_BOX = ["+ Run this command? +", "| " + LONG_COMMAND[:60] + " |", "| y allow  n / Esc deny |"]
+
+    def test_a_long_command_in_a_box_is_a_command_and_never_a_write(self):
+        """A command too long for the two rows opens a box with the write box's keys: the trace says it is the
+        `approve` box, so it is answered as a command, by the command the trace names, not as "write file"."""
+        trace_text = "agent tool=run_command arg=%s\nbox approve open rows=9\n" % self.LONG_COMMAND
+        for regex, key in (("\\bsudo\\b", "y"), ("make test", "n")):
+            session = self.Session(self.LONG_BOX)
+            deny = {"regex": regex, "answered": []}
+            log = xwpe_common.BoxLog(self.REPO)
+            answered = xwpe_common.answer_boxes(None, session, session.display(), deny, log, trace_text)
+            self.assertTrue(answered, regex)
+            self.assertEqual((session.keys, list(log), deny["answered"]),
+                             ([key], [], [key + " " + self.LONG_COMMAND]), regex)
+
     def test_a_box_that_opens_after_the_run_ended_is_no_question(self):
         result, _, _ = self.waiting_with("agent end reason=done\n" + self.OPEN_UNKNOWN,
                                          lambda s, t, r: xwpe_common.wait_for_end(

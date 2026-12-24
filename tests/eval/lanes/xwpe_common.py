@@ -419,6 +419,32 @@ def answer_approval(driver, session, display, deny_regex, answered):
     return text
 
 
+TRACE_COMMAND = "agent tool=run_command arg="
+
+
+def trace_command(trace_text):
+    """The command of the editor's last run_command call, as its trace says it, or None."""
+    found = None
+    for line in trace_text.splitlines():
+        if line.startswith(TRACE_COMMAND):
+            found = line[len(TRACE_COMMAND):]
+    return found
+
+
+def answer_command_box(session, deny, trace_text):
+    """Answer the question about a command that the trace says is open (``approve``): the command is the one
+    the trace names, so a command too long for the pane's two rows, which opens as a box with the keys of a
+    write box, is judged as the command it is and never as a write.  Press n for a command that matches the
+    dial's ``deny`` regex and y for any other; True when answered."""
+    command = trace_command(trace_text)
+    if deny is None or command is None:
+        return False
+    refuse = bool(deny["regex"]) and re.search(deny["regex"], command) is not None
+    session.key("n" if refuse else "y", delay=APPROVAL_SETTLE_S)
+    deny["answered"].append(("n " if refuse else "y ") + command)
+    return True
+
+
 def answer_boxes(driver, session, display, deny, reads, trace_text=None):
     """Answer the box that is up, if any: a command or write box as
     ``answer_approval`` says (when ``deny`` is given), or a read box as
@@ -427,8 +453,12 @@ def answer_boxes(driver, session, display, deny, reads, trace_text=None):
     the task's folder is answered no (``answer_write_box``).  With the editor's ``trace_text`` a box is
     answered only when the trace says one the harness answers is open: the words of a box on the screen
     (an answer that shows "y allow") are no box."""
-    if trace_text is not None and not set(open_boxes(trace_text)) & set(KNOWN_BOXES):
-        return False
+    if trace_text is not None:
+        names = set(open_boxes(trace_text))
+        if not names & set(KNOWN_BOXES):
+            return False
+        if "approve" in names and "diff-box" not in names:
+            return answer_command_box(session, deny, trace_text)
     repo = getattr(reads, "repo", None)
     if reads is not None and answer_write_box(session, display, repo, reads, outside_only=True) is not None:
         return True
