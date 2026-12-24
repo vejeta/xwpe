@@ -76,14 +76,14 @@ def test_a_line_and_ctrl_c_typed_for_a_running_program_reach_it(xwpe):
     assert _wait(lambda: os.path.exists(_in_dir(xwpe, "ready.txt")),
                  BUILD_RUN_S), "Ctrl-F9 should build and start the program"
     wait_run_loop_has_keys(xwpe)
-    xwpe.type(TYPED, delay=0.3)
-    xwpe.key("Return", delay=0.5)
+    xwpe.type_now(TYPED)
+    xwpe.key_now("Return")
     assert _wait(lambda: os.path.exists(_in_dir(xwpe, "line.txt")), ANSWER_S), \
         "the program should have read the line typed for it"
     assert _read(_in_dir(xwpe, "line.txt")).rstrip("\r\n") == TYPED, \
         "the program read %r, not the line typed" \
         % _read(_in_dir(xwpe, "line.txt"))
-    xwpe.key("ctrl+c", delay=0.5)
+    xwpe.key_now("ctrl+c")
     assert _wait(lambda: os.path.exists(_in_dir(xwpe, "sigint.txt")), ANSWER_S), \
         "Ctrl-C typed in the window should reach the program as SIGINT"
     assert xwpe.proc.poll() is None, "xwpe died running the program"
@@ -133,7 +133,8 @@ def test_the_cursor_and_function_keys_reach_a_running_program(xwpe):
     assert _wait(lambda: os.path.exists(_in_dir(xwpe, "ready.txt")),
                  BUILD_RUN_S), "Ctrl-F9 should build and start the program"
     wait_run_loop_has_keys(xwpe)
-    xwpe.key("Up", "F5", "Delete", "q", delay=0.4)
+    for key in ("Up", "F5", "Delete", "q"):
+        xwpe.key_now(key)
     assert _wait(lambda: os.path.exists(_in_dir(xwpe, "bytes.txt")), ANSWER_S), \
         "the program never read its q"
     got = _read(_in_dir(xwpe, "bytes.txt")).strip()
