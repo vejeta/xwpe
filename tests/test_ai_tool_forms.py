@@ -330,8 +330,8 @@ UNREAD = {
     "tag-lines": "<tool_call>read_file\n/var/tmp/x\n</tool_call>",
     "tag-then-name": "<tool_call>\nread_file\nTASK.md\n</tool_call>",
     "function-parameter": "<tool_call>\n<function=read_files>\n<parameter=textkit.h\n</parameter>\n</function>\n</tool_call>",
-    "tag-then-our-line": "<tool_call>TOOL read_file TASK.md",
-    "function": "<function=read_file>\n<parameter=path>TASK.md</parameter>\n</function>",
+    "tag-blank-our-line": "<tool_call> TOOL read_file TASK.md",     # (the tag at once before our line is read: see below)
+    "function":"<function=read_file>\n<parameter=path>TASK.md</parameter>\n</function>",
     "json": "{\"name\": \"read_file\", \"arguments\": {\"path\": \"TASK.md\"}}",
     "capitals": "TOOL: read_file TASK.md",
     "gpt-oss": "<|channel|>commentary to=functions.read_file<|message|>{\"path\":\"TASK.md\"}",
@@ -351,7 +351,7 @@ def test_a_tagged_call_is_asked_again_and_the_run_goes_on(tmp_path, server):
     assert len(srv.bodies) == 3, len(srv.bodies)
     assert "reason=done" in _end(trace) and "tool_calls=1 " in _end(trace), _end(trace)
     assert "agent unreadable n=1 kind=call" in trace, trace
-    assert "head=<tool_call>|read_file|ZQXMARK|</tool_call>" in trace, trace      # the trace keeps how it began
+    assert "head=<tool_call>read_file|ZQXMARK|</tool_call>" in trace, trace      # the trace keeps how it began
     assert LATE_ERROR in srv.bodies[1], srv.bodies[1]
 
 
@@ -381,7 +381,7 @@ def test_the_replies_of_the_evaluation_never_end_a_run_as_done(tmp_path, server,
 
 # @scenario SC-ai-agent-161
 def test_nothing_runs_from_a_call_that_could_not_be_read(tmp_path, server):
-    srv = server(said("<tool_call>TOOL run_command touch ran.txt"), said("DONE no"))
+    srv = server(said("<tool_call> TOOL run_command touch ran.txt"), said("DONE no"))     # a blank after the tag
     _go(tmp_path, srv)
     assert not (tmp_path / "ran.txt").exists()
 
