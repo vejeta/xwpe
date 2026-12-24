@@ -47,6 +47,7 @@
 #include "we_fdloop.h"   /* the mock's delay is a timer on the editor's loop */
 #include "we_startplan.h"
 #include "we_ai_budget.h"
+#include "we_ai_hostinit.h"  /* what an engine says it started with, judged for the one-shot request too */
 #include "we_ai_live.h"  /* the phases and verdicts of a wait */
 
 static char *ai_strdup(const char *s);            /* defined below; used early */
@@ -4654,13 +4655,17 @@ static int ai_cli_deny_web(char **argv, int a)
 #define AI_CLI_WHAT "the claude CLI"
 #define AI_CLI_ENDS "Esc cancels the request"
 /* Room for the CLI's argument vector.  The longest build today is 21 words
-   (claude -p --output-format json, the four of wpe_ai_cli_user_settings,
+   (claude -p --output-format stream-json --verbose, the four of wpe_ai_cli_user_settings,
    --model m, --resume r, the three words of --allowedTools with the web on,
    and the six of the text-only deny list); the isolation flags still to come
    (the user's hooks off) bring two more, and the list ends with NULL.  The
    rest is margin. */
-#define AI_CLI_WORDS_LONGEST 21
+#define AI_CLI_WORDS_LONGEST 22
 #define AI_CLI_ISOLATION_WORDS 2
+/* The one-shot request asks for the event stream, not the single object: the stream opens with the engine's
+   start-up record, which tells what it really started with (see ai_claudecli_gate). */
+#define AI_CLI_OUTPUT_STREAM "stream-json"
+#define AI_CLI_VERBOSE_FLAG "--verbose"
 #define AI_CLI_ARGV_MAX 40
 _Static_assert(AI_CLI_ARGV_MAX > AI_CLI_WORDS_LONGEST + AI_CLI_ISOLATION_WORDS + 1,
                "the CLI's argument vector must hold the longest build, the isolation flags and the NULL");
@@ -4707,7 +4712,8 @@ static void ai_claudecli_argv(char **argv)
   argv[a++] = "claude";
   argv[a++] = "-p";
   argv[a++] = "--output-format";
-  argv[a++] = "json";
+  argv[a++] = AI_CLI_OUTPUT_STREAM;
+  argv[a++] = AI_CLI_VERBOSE_FLAG;       /* stream-json with -p is refused without it */
   a = wpe_ai_cli_user_settings(argv, a);
   /* "default" (or empty) = let the Claude Code login pick; otherwise pass the
      chosen alias (sonnet/opus/haiku/...).  Never forward a non-Claude model
@@ -4817,8 +4823,8 @@ static int ai_claudecli_hand_prompt(struct wpe_ai_stream *st, const char *prompt
  return 0;
 }
 
-/* Spawn `claude -p --output-format json`, feeding the prompt on stdin and
- * reading the single JSON result off the child's stdout.  Uses the user's own
+/* Spawn `claude -p --output-format stream-json --verbose`, feeding the prompt on stdin and
+ * reading its records (the start-up record, then the result) off the child's stdout.  Uses the user's own
  * Claude Code login -- no API key, no extra dependency. */
 static int ai_claudecli_open(struct wpe_ai_stream *st, const wpe_ai_req *req)
 {
@@ -4846,13 +4852,108 @@ static int ai_claudecli_open(struct wpe_ai_stream *st, const wpe_ai_req *req)
  return 0;
 }
 
-/* Parse the `claude -p --output-format json` object: the reply is in .result. */
+/**
+ * ai_claudecli_events - Split the event stream of one `claude -p` request.
+ * @body: the lines it wrote; @init: receives the start-up record (type system, subtype init), NULL when none came.
+ *
+ * What the user gets: the one-shot chat, edit and completion are judged by what the engine says it started with,
+ * as the hosted agent is, and not by the answer alone.
+ * Return: the last result record, for the caller to put, or NULL when no line is one.
+ */
+static struct json_object *ai_claudecli_events(const char *body, struct json_object **init)
+{
+ const char *line = body;
+ struct json_object *result = NULL;
+
+ *init = NULL;
+ while (line && *line) {
+  const char *nl = strchr(line, '\n');
+  size_t len = nl ? (size_t)(nl - line) : strlen(line);
+  char *copy = len > 1 && line[0] == '{' ? malloc(len + 1) : NULL;
+  struct json_object *e = NULL, *type = NULL, *sub = NULL;
+
+  if (copy) {
+   memcpy(copy, line, len);
+   copy[len] = '\0';
+   e = json_tokener_parse(copy);
+   free(copy);
+  }
+  if (e && json_object_object_get_ex(e, "type", &type) && json_object_is_type(type, json_type_string)) {
+   if (!strcmp(json_object_get_string(type), "result")) {
+    json_object_put(result);
+    result = e;
+    e = NULL;
+   } else if (!*init && !strcmp(json_object_get_string(type), "system") &&
+              json_object_object_get_ex(e, "subtype", &sub) && json_object_is_type(sub, json_type_string) &&
+              !strcmp(json_object_get_string(sub), "init")) {
+    *init = e;
+    e = NULL;
+   }
+  }
+  json_object_put(e);
+  line = nl ? nl + 1 : NULL;
+ }
+ return result;
+}
+
+/**
+ * ai_claudecli_ask - What the one-shot request asked the engine for, as the gate reads it.
+ * @ask: receives the permission mode its dial passes and the web tools it refused.
+ */
+static void ai_claudecli_ask(WpeHostInitAsk *ask)
+{
+ static const char *const web_tools[] = { "WebSearch", "WebFetch", NULL };
+
+ ask->permission_mode = "default";
+ if (e_ai_cli_mode == WPE_AI_CLI_AUTO)
+  ask->permission_mode = "bypassPermissions";
+ else if (e_ai_cli_mode == WPE_AI_CLI_EDITS)
+  ask->permission_mode = "acceptEdits";
+ ask->refused_tools = wpe_ai_web_state() == WPE_AI_WEB_ON ? NULL : web_tools;
+}
+
+/**
+ * ai_claudecli_refused - Does the engine's start-up record show something the request did not ask for?
+ * @init: the record, NULL when none came; @delta: receives the sentence when it does.
+ * The engine's own settings (a server, a hook, a plug-in) are told in the trace only: the one-shot has no pane
+ * line to put them in.
+ * Return: 1 when the answer must not be used.
+ */
+static int ai_claudecli_refused(struct json_object *init, char **delta)
+{
+ WpeHostInitAsk ask;
+ char why[WPE_HOST_INIT_WHY_MAX];
+ int verdict;
+
+ if (!init)
+  return 0;
+ ai_claudecli_ask(&ask);
+ verdict = wpe_host_init_gate(init, &ask, why, sizeof why);
+ if (verdict == WPE_HOST_INIT_NOTE)
+  wpe_ai_trace("claudecli init note: %s", why);
+ if (verdict != WPE_HOST_INIT_REFUSED)
+  return 0;
+ wpe_ai_trace("claudecli init refused: %s", why);
+ *delta = ai_strdup(why);
+ return 1;
+}
+
+/* Parse what `claude -p --output-format stream-json` wrote: the reply is in the result's .result. */
 static void ai_parse_claudecli(const char *body, char **delta, int *had_error)
 {
- struct json_object *o, *r, *ie;
+ struct json_object *o, *r, *ie, *init;
  *delta = NULL;
  if (had_error) *had_error = 0;
- o = json_tokener_parse(body ? body : "");
+ o = ai_claudecli_events(body ? body : "", &init);
+ if (ai_claudecli_refused(init, delta)) {
+  if (had_error) *had_error = 1;
+  json_object_put(init);
+  json_object_put(o);
+  return;
+ }
+ json_object_put(init);
+ if (!o)                                   /* the single object an older request or a stand-in writes */
+  o = json_tokener_parse(body ? body : "");
  /* No JSON at all means the CLI failed before producing a result envelope
     (crash, or a bare error line): a failure, never file content.  Its error
     output is not read: in the sandbox a command has no error stream of its
