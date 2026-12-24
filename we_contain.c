@@ -13181,6 +13181,16 @@ void wpe_contain_notice_reset(void)
 #define CONTAIN_STRICT_REFUSAL \
  "AIContain strict: not started, the files and the network are not held yet (fs=none net=uncontrolled)"
 
+/* The user said, in a question that named it, that the hooks run on his own files: the hooks form is then
+   started with no copy.  Set by the review's commit for the one start it asked about. */
+static int contain_hooks_real;
+
+/** wpe_contain_hooks_real_files - See we_contain.h. */
+void wpe_contain_hooks_real_files(int on)
+{
+ contain_hooks_real = on != 0;
+}
+
 /* The hooks form is a private copy of the work tree and the git folder: a start that cannot make the
    copy would run the hooks, the staging and the commit on the user's own files. */
 #define CONTAIN_HOOKS_COPY_REFUSAL \
@@ -14298,7 +14308,7 @@ static void contain_plan_refuse_what_is_not_held(WpeContainPlan *plan, const Wpe
   contain_plan_refuse(plan, CONTAIN_STRICT_REFUSAL);
   plan->strict_refused = 1;
  }
- if (p->git_form == WPE_CONTAIN_FORM_HOOKS && !in_sandbox)    /* never run with less: the copy is the form */
+ if (p->git_form == WPE_CONTAIN_FORM_HOOKS && !in_sandbox && !contain_hooks_real)    /* never run with less: the copy is the form */
   contain_plan_refuse(plan, CONTAIN_HOOKS_COPY_REFUSAL);
 }
 

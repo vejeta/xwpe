@@ -1127,16 +1127,18 @@ def test_a_refused_commit_stages_nothing_and_says_why(tmp_path, held):
 
 
 # @scenario SC-ai-agent-63
-def test_a_commit_hook_is_never_run_on_the_users_files_where_there_is_no_private_copy(tmp_path):
+@pytest.mark.parametrize("answer,hook_exit", [("y", 0), ("y", 1), ("n", 0)],
+                         ids=["yes-hook-passes", "yes-hook-refuses", "no"])
+def test_a_commit_hook_runs_once_on_the_users_files_only_when_he_says_so(tmp_path, answer, hook_exit):
     """Where the system cannot make the private copy the hooks run in (macOS, a Linux without
-    bubblewrap), a repository with a commit hook is not committed to by the editor: the hook, and the
-    staging and the commit it would do first, would be done on the user's own files and index.  The
-    pane says why, no commit is made, nothing is staged and the hook did not run."""
+    bubblewrap), `c` in a repository with a commit hook asks once what will happen.  On yes it makes one
+    commit with the hook, and the hook ran once; a hook that refuses leaves no commit and nothing staged
+    in the real index; on no the hook never runs and nothing is staged."""
     t = tmp_path / "t.c"
     _git_repo(tmp_path)
     ran = tmp_path / "hook-ran"
     hook = tmp_path / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\ntouch '%s'\nexit 0\n" % ran)
+    hook.write_text("#!/bin/sh\necho ran >> '%s'\necho 'hook said no' >&2\nexit %d\n" % (ran, hook_exit))
     hook.chmod(0o755)
     trace = tmp_path.parent / (tmp_path.name + ".trace")
     state = tmp_path.parent / (tmp_path.name + ".state")
@@ -1153,16 +1155,27 @@ def test_a_commit_hook_is_never_run_on_the_users_files_where_there_is_no_private
         wait_box_keys(s, trace, REVIEW_SETTLED)
         s.key("c", delay=0.8)
         s.key(ENTER_KEY, delay=1.0)
-        refused = wait_trace(s, trace, "changeset not committed", 30)
-        pane = pane_text_with_history(s, ["could not commit the changeset: ", "your repository has a commit hook",
-                                          "private copy"])
-    assert refused, "the refusal never reached the trace:\n" + _trace_text(trace)
-    text = "\n".join(pane)
-    assert "your repository has a commit hook" in text and "private copy" in text, text
-    assert not ran.exists(), "the hook ran on the user's own files"
-    assert _git_out(tmp_path, "log", "--oneline").count("\n") == 1, "a commit was made"
-    assert "M  t.c" not in _git_out(tmp_path, "status", "--porcelain"), \
-        "the real index was staged:\n" + _git_out(tmp_path, "status", "--porcelain")
+        asked = wait_screen(s, "This repository's hooks run at a commit", tmo=30)
+        screen = " ".join(" ".join(r.strip(" x") for r in s.display()).split())
+        s.key(answer, delay=1.0)
+        end = wait_trace(s, trace, "changeset commit end", 60)
+    assert asked, "the question about the hooks never came:\n" + _trace_text(trace)
+    assert "run on your own files" in screen, screen
+    assert end, "the commit never ended:\n" + _trace_text(trace)
+    status = _git_out(tmp_path, "status", "--porcelain")
+    commits = _git_out(tmp_path, "log", "--oneline").count("\n")
+    if answer == "y" and hook_exit == 0:
+        assert ran.read_text() == "ran\n", "the hook did not run exactly once: %r" % ran.read_text()
+        assert commits == 2, "no commit was made:\n" + _git_out(tmp_path, "log", "--oneline")
+        assert not any(l[3:] == "t.c" for l in status.splitlines()), "t.c is not committed whole:\n" + status
+    elif answer == "y":
+        assert ran.read_text() == "ran\n"
+        assert commits == 1, "a commit was made past a hook that refused"
+    else:
+        assert not ran.exists(), "the hook ran though the user said no"
+        assert commits == 1
+    if not (answer == "y" and hook_exit == 0):
+        assert "M  t.c" not in status, "the real index was staged:\n" + status
 
 
 HOOKS_QUESTION_START = 3      # the commit's third git after the review: its version, the stage, then the question about hooks

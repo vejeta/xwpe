@@ -9944,6 +9944,89 @@ static char *ws_hook_report_note(int own, int *offer)
  return wpe_fmt_dup(WS_HOOK_REPORT_NOTE_FMT, " (", ws_hook_files, ")");
 }
 
+/* The one commit with the user's hooks, on his own files, where no private copy can be made.  The user
+   was asked and said yes.  The reviewed files must still be what the review showed (the stage's tree
+   against the disk); the index is taken as git takes it (index.lock), the commit is made in a copy of it
+   (the hooks see that one, and git adds what a hook adds to it), and the copy is put in the index's place
+   only when git has made the commit: a hook that refuses leaves the index as it was. */
+/** The question where there is no private copy and the repository has hooks: what will happen, in words. */
+#define WS_HOOKS_ASK_REAL \
+ "This repository's hooks run at a commit, and here they run on your own files, not in a private copy. Commit with them?"
+
+#define WS_HOOKREAL_FMT \
+ "cd %s || exit 1; T=$(" WS_GIT_WORD " rev-parse --show-toplevel) || exit 1; cd \"$T\" || exit 1; " \
+ "I=$(" WS_GIT_WORD " rev-parse --path-format=absolute --git-path index) || exit 1; " \
+ "( cd \"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_TREE "\" && find . -type f -exec sh -c " \
+ "'for f; do cmp -s \"$f\" \"$0/$f\" || exit 1; done' \"$T\" {} + ) || " \
+ "{ echo 'a listed file is not what the review showed: nothing was committed'; exit 95; }; " \
+ "NX=\"$I.xwpe-new\"; rm -f \"$NX\"; " \
+ "if ! ( set -C; : > \"$I.lock\" ) 2>/dev/null; then echo 'another git is using your index (index.lock)'; exit 94; fi; " \
+ "if [ -e \"$I\" ]; then cp \"$I\" \"$NX\" || { rm -f \"$NX\" \"$I.lock\"; exit 93; }; fi; " \
+ "export GIT_INDEX_FILE=\"$NX\"; " \
+ "{ [ ! -s " WS_STAGE_FILE(WS_STAGE_ADD_LIT) " ] || " WS_GIT_WORD " add --pathspec-from-file=" \
+ WS_STAGE_FILE(WS_STAGE_ADD_LIT) " --pathspec-file-nul 2>&1; } && " \
+ WS_GIT_WORD " commit -q -F " WS_STAGE_FILE(WS_STAGE_MSG_LEAF) " --pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_LIST_LIT) \
+ " --pathspec-file-nul 2>&1; R=$?; unset GIT_INDEX_FILE; " \
+ "if [ $R -eq 0 ]; then mv \"$NX\" \"$I\" || R=93; fi; rm -f \"$NX\" \"$I.lock\"; exit $R"
+
+/**
+ * ws_commit_with_hooks - Ask once, then make the one commit with the user's hooks on his own files.
+ * @f: any window of the editor; @stage: the stage, published (its lists and its message).
+ * Return: 1 when the commit was made.
+ *
+ * What the user gets: where the system cannot keep the hooks in a private copy (macOS), `c` still
+ * commits in a repository that has husky or pre-commit: it says what will happen, and on yes makes one
+ * commit with the hooks, of the reviewed files only.  A hook or git that refuses leaves the index as it
+ * was, and what it printed is in Messages.
+ */
+static int ws_commit_with_hooks(FENSTER *f, WsStage *stage)
+{
+ char cmd[WS_GIT_TEMPLATE_MAX + 12 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], ask[sizeof WS_HOOKS_ASK_REAL];
+ WpeReadAsk readask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, WS_HOOK_RESULT_MAX);
+ WsRoomAnswer answers[HOOK_ANSWERS];
+ WsGitRoom use;
+ WsHookWait w;
+ int how, status, made;
+
+ memcpy(ask, WS_HOOKS_ASK_REAL, sizeof ask);
+ if (e_message_default_no(ask, f) != 'Y') {
+  ws_say_notice(f, "[AI] not committed: you chose not to run the hooks on your files.");
+  return 0;
+ }
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_HOOKREAL_FMT, q) != WPE_FMT_OK) {
+  ws_say_failed(f, "run", "your hooks", WS_NAME_TOO_LONG);
+  return 0;
+ }
+ ws_hook_room_use(&use, answers, &readask, stage);
+ wpe_contain_hooks_real_files(1);
+ how = ws_hook_wait_begin(&w, cmd, stage, &use);
+ wpe_contain_hooks_real_files(0);
+ if (how != 0) {
+  ws_say_failed(f, "run", "your hooks", "they could not be started");
+  return 0;
+ }
+ how = ws_hook_wait_run(&w);
+ ws_hook_wait_end(&w, how);
+ status = w.run.status;
+ made = how == WS_HOOKS_ENDED && status == 0;
+ if (!made && how != WS_HOOKS_ENDED) {
+  ws_say_notice(f, how == WS_HOOKS_STOPPED ? "[AI] your hooks were stopped: nothing was committed."
+                                           : "[AI] your hooks ran out of time: nothing was committed.");
+  free(w.run.result);
+  return 0;
+ }
+ if (w.run.result && ws_say_text_block(f, w.run.result, WS_HOOK_SAID_LINES) == 0 && made)
+  wpe_ai_message("[AI] your hooks ran", f);
+ free(w.run.result);
+ if (!made) {
+  ws_say_failed(f, "commit", "the changeset", "git or a hook refused it; your index was not changed, and what it said is in Messages");
+  return 0;
+ }
+ wpe_ai_trace("changeset committed with hooks on the real files");
+ wpe_ai_message("[AI] committed", f);
+ return 1;
+}
+
 /**
  * ws_hook_report_output - Show everything the editor kept of what the hooks printed, in the one box.
  * @f: any window of the editor; @said: the kept tail of the output; @title: the box's caption;
@@ -13063,12 +13146,14 @@ static int ws_commit_finish_held(FENSTER *f, WsStage *stage, const WsCommitWhere
 /** What ws_hooks_present found out. */
 enum { WS_HOOKS_NONE, WS_HOOKS_THERE, WS_HOOKS_UNTOLD, WS_HOOKS_ASK_STOPPED };
 
-static int ws_hooks_present(void);
-static int ws_hooks_no_copy_say(FENSTER *f);
+static int ws_hooks_present(char **dir_out);
+static int ws_run_changed_a_hook(ws_change *c, int n, const char *hooks);
+static int ws_commit_with_hooks(FENSTER *f, WsStage *stage);
+static int ws_hooks_no_copy_say(FENSTER *f, ws_change *c, int n);
 
-/** What the pane says when the repository has a hook and this system has no private copy to run it in. */
+/** What the pane says when the review changed a hook and this system has no private copy to run it in. */
 #define WS_HOOKS_NO_COPY_REASON \
- "your repository has a commit hook, and this system cannot run it in a private copy: it would run on your own files.  Commit in your shell"
+ "the run changed a commit hook of your repository, and this system cannot run hooks in a private copy: it would run it on your own files.  Commit in your shell"
 /** What the pane says when git did not say whether there is one. */
 #define WS_HOOKS_UNTOLD_REASON \
  "git did not say whether your repository has a commit hook, and this system cannot run one in a private copy.  Commit in your shell"
@@ -13076,21 +13161,32 @@ static int ws_hooks_no_copy_say(FENSTER *f);
 /**
  * ws_hooks_no_copy_say - Where no private copy can be made, look for a hook and say why the commit is not made.
  * @f: any window of the editor.
- * Return: 1 when the commit must not be made (a hook is there, git did not say, or he stopped the question), 0 when
- * the repository has none and the commit may go on as it is.
+ * @c/@n: the rows of the review.
+ * Return: 1 when the commit must not be made (git did not say, he stopped the question, or the run changed a hook),
+ * 0 when the repository has no hook and the commit may go on as it is, 2 when it has hooks that the run did not
+ * change: the commit goes on with a question about them.
  */
-static int ws_hooks_no_copy_say(FENSTER *f)
+static int ws_hooks_no_copy_say(FENSTER *f, ws_change *c, int n)
 {
- switch (ws_hooks_present()) {
+ char *hooks = NULL;
+ int found = ws_hooks_present(&hooks);
+
+ switch (found) {
  case WS_HOOKS_NONE: return 0;
  case WS_HOOKS_ASK_STOPPED:
   wpe_ai_message("[AI] commit stopped, nothing was committed", f);
   wpe_ai_pane_note(f, "commit stopped, nothing was committed");
-  break;
- case WS_HOOKS_UNTOLD: ws_say_failed(f, "commit", "the changeset", WS_HOOKS_UNTOLD_REASON); break;
- default: ws_say_failed(f, "commit", "the changeset", WS_HOOKS_NO_COPY_REASON); break;
+  return 1;
+ case WS_HOOKS_UNTOLD: ws_say_failed(f, "commit", "the changeset", WS_HOOKS_UNTOLD_REASON); return 1;
+ default: break;
  }
- return 1;
+ if (!hooks || ws_run_changed_a_hook(c, n, hooks)) {
+  ws_say_failed(f, "commit", "the changeset", WS_HOOKS_NO_COPY_REASON);
+  free(hooks);
+  return 1;
+ }
+ free(hooks);
+ return 2;
 }
 
 /**
@@ -13117,7 +13213,15 @@ static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg
  if (!wpe_contain_hooks_copy_held()) {
   /* No private copy to run them in: the hooks, the staging and the commit would be done on the user's own
      files and index.  A repository with no hook needs no copy; one with a hook is not committed to. */
-  if (ws_hooks_no_copy_say(f)) goto end;
+  int hooks_way = ws_hooks_no_copy_say(f, c, n);
+
+  if (hooks_way == 1) goto end;
+  if (hooks_way == 2) {
+   ok = ws_commit_with_hooks(f, stage);       /* one question, then one commit with the hooks, on the real files */
+   ws_hook_run_free(&run);
+   ws_apply_plan_end(f, &plan, 0);
+   return ok;
+  }
   ok = ws_commit_finish_held(f, stage, where, &run, msg, 0, &plan);
   ws_hook_run_free(&run);
   return ok;
@@ -13347,13 +13451,14 @@ static const char *const ws_commit_hook_names[] = { "pre-commit", "prepare-commi
  * as it is, and one with a hook is not committed to by the editor, which would run it on his own files.  An Esc in
  * the question stops the commit and says so; git that does not answer is said as that, never as a hook that is there.
  */
-static int ws_hooks_present(void)
+static int ws_hooks_present(char **dir_out)
 {
  WpeAiWaitScope scope;
  size_t len, i;
  char *dir, path[WPE_PATH_SIZE];
  int found = 0, outcome;
 
+ if (dir_out) *dir_out = NULL;
  wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);      /* a git is waited for inside a scope, as every wait is */
  dir = ws_git_answer(ck_dir, WS_GIT_FACTS_REPO_HOOKS, 0, &len);
  outcome = wpe_ai_wait_scope_leave(&scope);
@@ -13369,8 +13474,28 @@ static int ws_hooks_present(void)
  }
  for (i = 0; i < sizeof ws_commit_hook_names / sizeof ws_commit_hook_names[0] && !found; i++)
   found = WPE_FMT_WHOLE(path, "%s/%s", dir, ws_commit_hook_names[i]) != WPE_FMT_OK || access(path, X_OK) == 0;
- free(dir);
+ if (dir_out) *dir_out = dir;
+ else free(dir);
  return found ? WS_HOOKS_THERE : WS_HOOKS_NONE;
+}
+
+/**
+ * ws_run_changed_a_hook - Is a file of the review a file in the folder the hooks are run from?
+ * @c/@n: the rows; @hooks: that folder, absolute.
+ * Return: 1 when one is, which a question about the hooks alone must not run.
+ *
+ * What the user gets: a hook the assistant wrote or changed is code the assistant chose to run at his
+ * commit; "run my hooks" does not cover it.
+ */
+static int ws_run_changed_a_hook(ws_change *c, int n, const char *hooks)
+{
+ size_t len = strlen(hooks);
+ int i;
+
+ for (i = 0; i < n; i++)
+  if (c[i].path && strncmp(c[i].path, hooks, len) == 0 && c[i].path[len] == '/')
+   return 1;
+ return 0;
 }
 
 /* The questions the watch asks about an index it cannot read itself (a split

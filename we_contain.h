@@ -126,6 +126,9 @@ extern const WpeContainProfile wpe_contain_git_hooks_own; /* the same, asked for
    a Linux without bubblewrap or with containment off) the hooks are not run, and no start of that form is
    made: they would run on the user's own files. */
 int wpe_contain_hooks_copy_held(void);
+/* Allow (1) or stop allowing (0) the hooks form to start with no copy, on the user's own files.  Only the
+   review's commit sets it, around the one start the user answered a question about. */
+void wpe_contain_hooks_real_files(int on);
 extern const WpeContainProfile wpe_contain_git_commit_ssh;/* the same, signing with ssh: the agent's socket is kept */
 extern const WpeContainProfile wpe_contain_git_commit_gpg;/* the same, signing with gpg: its folder and agent are kept */
 extern const WpeContainProfile wpe_contain_git_facts;     /* the review's question to git inside a repository */

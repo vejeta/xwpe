@@ -3365,11 +3365,13 @@ Changes
   that git refused (a locked branch) used to leave the listed files staged in
   your index, and a commit that went through was made twice.  Where the
   repository has no commit hook, `c` makes the one commit and a refusal leaves
-  the index as it was; where it has one, the pane says the editor will not run
-  it there and to commit in your shell.  An Esc while the editor looks for a
-  hook stops the commit and says so; the pane no longer says that the
-  repository has a hook when it has none, and when git does not say, the pane
-  says that.
+  the index as it was.  Where it has one (husky, pre-commit), `c` asks once, in
+  words, that the hooks run on your own files there; on yes it makes one commit
+  with them, of the reviewed files, and a hook that refuses leaves your index as
+  it was and its words are in Messages.  A hook the run itself wrote or changed
+  is never run on that question: commit in your shell.  An Esc while the editor
+  looks for a hook stops the commit and says so, and when git does not say
+  whether there is a hook, the pane says that.
   Rows: tests/test_ai_changeset.py.
 * On OpenBSD the debugger starts egdb, the gdb that `pkg_add gdb` installs, when
   it is there, and gdb otherwise.  OpenBSD's base gdb is 6.3: it cannot be told
