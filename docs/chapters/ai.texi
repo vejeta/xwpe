@@ -2513,14 +2513,22 @@ either, and the pane says which program the talk was with.  What the engine says
 on its error stream (its last line, cleaned of control characters) is shown in the
 pane when its session ends, so @samp{No conversation found @dots{}} and
 @samp{Please run /login} are seen.  The talk ends (marked as ended) only when the
-engine says it does not know the session, or when you clear it; any other failure
-(no network, a login that ran out, a quota, silence) leaves it as it was, and
-@kbd{/resume} is offered again.  Two editors on one folder keep each other's turns
-and what each of them read, and a clear is not undone by an editor that had not
-heard of it.  An answer longer than 64 KiB is kept cut, with a line that says so.
+engine says it does not know that one session, or when you clear it; a session
+of another word is not ended by it.  Any other failure (no network, a login that
+ran out, a quota, silence) leaves the talk as it was, and @kbd{/resume} is offered
+again.  Two editors on one folder keep each other's turns, and what a session
+read stays read for as long as it lives, also after the other editor cleared.
+A clear is a note with a name of its own in the file (no turns, no words), so an
+editor that had not heard of it cannot write the old talk back, however often it
+was made; a busy file is tried again for a moment, and if it still cannot be
+written the line says that the talk is @strong{not} cleared on the disk.  A
+version of the editor from before this one, open at the same time, loses none of
+its turns nor yours; it may bring back a turn you had cleared.  An answer longer
+than 64 KiB is kept cut, with a line that says so.
 @samp{Clear conversation} (@kbd{Alt-A N}) clears these talks too, for every
-engine of the folder, the file and the session word with it, and its line says
-so.  With no state folder (no @env{HOME}) nothing is kept and the pane says so.
+engine of the folder, the saved turns and the session word with them, and its
+line says so.  With no state folder (no @env{HOME}) nothing is kept and the
+pane says so.
 
 Choose the engine in @samp{Options}, @samp{AI} (the @samp{Agent engine} radio:
 @samp{Built-in} or @samp{Claude Code}).  With @samp{Claude Code} selected,

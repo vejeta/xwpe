@@ -522,10 +522,17 @@ about as it was), any other task starts a new one. A command of your own
 so; another program of the same name gets none either. What the engine says on its
 error stream (its last line, cleaned) is shown in the pane when its session ends:
 "No conversation found ...", "Please run /login". The talk ends only when the engine
-says it does not know the session (or you clear it); any other failure (no network, a
-login that ran out, a quota, silence) leaves it as it was and `/resume` is offered
-again. Two editors on one folder keep each other's turns, what each read, and a
-clear is not undone by the editor that had not heard of it. An answer longer than
+says it does not know that one session (or you clear it); a session of another word
+is not ended by it. Any other failure (no network, a login that ran out, a quota,
+silence) leaves the talk as it was and `/resume` is offered again. Two editors on
+one folder keep each other's turns, and what a session read stays read for as long
+as it lives, also after the other editor cleared; a clear is a note with its own
+name in the file (no turns, no words), so an editor that had not heard of it cannot
+write the old talk back, whatever number of times it was made. If the file is busy
+for a moment the clear is tried again, and if it still cannot be written the line
+says the talk is NOT cleared on the disk. A version of the editor from before this
+one, open at the same time, loses none of its turns nor yours; it may bring back a
+turn you had cleared, and its own words after a clear are kept. An answer longer than
 64 KiB is kept cut, with a line that says so. Clear conversation (Alt-A N) clears
 these talks too, for every engine of the folder, and its line says so. With no
 state folder nothing is kept, and the pane says so.
