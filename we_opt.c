@@ -1714,11 +1714,17 @@ int WpeReadGeneral(ECNT *cn, char *section, char *option, char *value)
  else if (WpeStrccmp("KeysNotice", option) == 0)
   e_keys_notice_seen = atoi(value) != 0;
  else if (WpeStrccmp("InfoDir", option) == 0)
+ {
+  WpeFree(info_file);
   info_file = WpeStrdup(value);
+ }
  else if (WpeStrccmp("AutoIndent", option) == 0)
   e_number_load(cn, WPE_NUM(WPE_NUM_AUTOINDENT), value);
  else if (WpeStrccmp("PrintCmd", option) == 0)
+ {
+  WpeFree(cn->print_cmd);       /* the start's own command, or the one of a file read before */
   cn->print_cmd = WpeStrdup(value);
+ }
  else if (WpeStrccmp("Version", option) == 0)
  {
   sscanf(value, "%d.%d.%d", &cn->major, &cn->minor, &cn->patch);
