@@ -645,6 +645,7 @@ typedef struct W_OPTSTR {
  unsigned char words_viewed[E_OPT_SEEN_MAX]; /* 1 for each row of words (tstr) the box has drawn in view */
  int pin_y;            /* a question the screen cuts: the rows its buttons are moved up, so they stand in view */
  int words_only;       /* 1 once a question's words scroll alone (vy) above its pinned buttons */
+ int after_foreign;    /* the last key was one this question does not know: the next waits for a quiet second */
 } W_OPTSTR;
 
 typedef struct wpeOptionSection {

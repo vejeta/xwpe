@@ -5601,6 +5601,7 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  memset(o->words_viewed, 0, sizeof o->words_viewed);
  o->pin_y = 0;
  o->words_only = 0;
+ o->after_foreign = 0;
  return(o);
 }
 
@@ -6573,6 +6574,27 @@ static int e_opt_alt_is_his_key(W_OPTSTR *o, int c)
  return(o->guarded && o->letters_off && wpe_key_is_alt_letter(c) && e_opt_find_button(o, c) < 0);
 }
 
+/** e_opt_could_answer - Is this a key that can say yes or no to a question: Enter, a letter or digit, an Alt letter? */
+static int e_opt_could_answer(int c)
+{
+ return(c == WPE_CR || (c >= 32 && c < 256) || wpe_key_is_alt_letter(c));
+}
+
+/**
+ * e_opt_foreign_key - Is this a key the question does not know and takes no answer from?
+ * @o: the question; @c: what the reader returned.
+ * Return: 1 for a control key other than Enter, Tab and Esc, and for an Alt letter that is no button's.
+ *
+ * What the user gets: Ctrl-Q or Alt-Q pressed by hand or by habit before a letter is not part of an answer:
+ * the box waits for a second without keys, so a letter that comes with it is not taken as Yes.
+ */
+static int e_opt_foreign_key(W_OPTSTR *o, int c)
+{
+ if (c > 0 && c < 32)
+  return(c != WPE_CR && c != WPE_TAB && c != WPE_ESC);
+ return(wpe_key_is_alt_letter(c) && e_opt_find_button(o, c) < 0);
+}
+
 /**
  * e_opt_read_key - Wait for the focused widget's next key or mouse action.
  *
@@ -6587,6 +6609,22 @@ static int e_opt_read_key(W_OPTSTR *o)
  for (;;)
  {
   c = e_opt_getch(o);
+  if (wpe_binding_prefix(c, wpe_binding_style(o->f->ed->edopt)) != WPE_ACT_NONE)
+  {
+   (void)e_opt_getch(o);               /* a prefix and the key behind it are one key of two presses, never an answer */
+   continue;
+  }
+  if (o->ask != NULL && e_opt_foreign_key(o, c))
+  {
+   o->after_foreign = 1;               /* a key this question does not know: no answer until a second without keys */
+   return(c);
+  }
+  if (o->after_foreign && e_opt_could_answer(c) && !wpe_paint_key_after_silence())
+  {
+   e_opt_say(o, E_OPT_WAIT_WORDS);
+   continue;
+  }
+  o->after_foreign = 0;
   if (e_opt_alt_is_his_key(o, c))
   {
    e_opt_takes_no_letter(o, c);        /* Alt-F: a key of his, kept in its place among the others */
