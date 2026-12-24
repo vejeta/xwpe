@@ -35,6 +35,7 @@ BUILD_WAIT_S = 30          # the build has run (or failed to start) by then
 SETTLE_S = 1.5
 RAN_LINE = "child ran the build"
 REPORT_LINE = "child report the build exec 2"      # exec failed with ENOENT
+ERROR_BOX_LINE = "modal enter depth=1 an error box"   # the editor's box that says no compiler was found
 # The kernel cuts a thread's name to 15 characters.
 COMM_MAX = 15
 FONT_THREAD = "[pango] fontconfig"[:COMM_MAX]
@@ -97,16 +98,19 @@ def test_x11_f9_starts_the_compiler_and_the_build_links(xwpe, tmp_path):
                          indirect=True)
 def test_x11_a_missing_compiler_is_traced_and_the_editor_takes_keys(xwpe,
                                                                     tmp_path):
-    """F9 with no compiler to be found: the owner traces why nothing ran (the
-    exec failed with "no such file", error 2), and the editor goes on taking
-    keys.  This is the row that runs the failed-start path next to the font
-    thread."""
+    """F9 with no compiler to be found: the editor says so at once, in a box
+    that names what it looked for, starts nothing, and goes on taking keys
+    once the box is closed.  (The start is refused before any program is
+    run, so no exec fails: the failed-start path of the owner is the row
+    above's.)"""
     xwpe.key("F9", delay=0.5)
-    wait_for(lambda: REPORT_LINE in _trace_lines(tmp_path),
-             "the owner to trace the failed start", BUILD_WAIT_S,
+    wait_for(lambda: ERROR_BOX_LINE in _trace_lines(tmp_path),
+             "the editor to say that no compiler was found", BUILD_WAIT_S,
              state_fn=lambda: "%s; trace %r" % (_editor_state(xwpe),
                                                 _trace_lines(tmp_path)))
-    assert xwpe.proc.poll() is None, "xwpe died on the failed start"
+    assert xwpe.proc.poll() is None, "xwpe died on the refused start"
+    assert REPORT_LINE not in _trace_lines(tmp_path), "a program was started with no compiler"
+    xwpe.key("Escape", delay=0.5)         # the box is closed by Esc at once
     xwpe.key("F6", delay=0.5)
     xwpe.key("Z", delay=0.5)
     xwpe.save()
