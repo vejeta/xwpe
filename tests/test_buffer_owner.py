@@ -1131,7 +1131,10 @@ def _assert_fault_fired(tmp_path, point):
 
 
 def _said_out_of_memory(s, tmp_path, what):
-    """The status row says the action was not made, and the trace agrees."""
+    """The status row says the action was not made, and the trace agrees.
+
+    Asked right after the action: the line goes with the next key, a Save's
+    too."""
     line = "Out of memory: %s was not made" % what
     return line in "\n".join(s.display(drain=0.3)) and \
         ("buffer nomem %s" % what) in _ui_trace(tmp_path)
@@ -1161,14 +1164,16 @@ FAULT_SEED_BREAKPOINTS = [BAR_ROW + 1, BAZ_ROW + 1]
 FAULT_SWEEP_MAX = 64
 
 
-def _block_move_with_fault(s):
+def _block_move_with_fault(s, tmp_path):
     """Breakpoints on bar and baz, the two lines marked, the cursor at
-    column 2 of "  int a = 1;", Ctrl-K V."""
+    column 2 of "  int a = 1;", Ctrl-K V.
+    Return: True when the status row says the move was not made."""
     _breakpoints_at(s, [BAR_ROW, BAZ_ROW])
     _mark_whole_lines(s, BAR_ROW, RETURN_ROW)
     _down(s, INT_A_ROW)
     s.key(RIGHT, RIGHT, delay=0.2)
     s.key(CTRL_K, "v", delay=0.8)
+    return _said_out_of_memory(s, tmp_path, "the block move")
 
 
 def _moved_whole(s):
@@ -1182,13 +1187,13 @@ def _assert_undone_by_ctrl_u(s, what):
     assert _saved(s) == SEED, "Ctrl-U did not take the %s back: %r" % (what, s.text())
 
 
-def _assert_nothing_moved(s, tmp_path):
-    """A refused move: the file, the breakpoints and the status row."""
+def _assert_nothing_moved(s, said):
+    """A refused move: the file, the breakpoints and what the status row
+    @said right after it."""
     assert _saved(s) == SEED, "a refused move changed the text: %r" % s.text()
     assert s.breakpoint_lines(drain=0.3) == FAULT_SEED_BREAKPOINTS, \
         "a refused move left the breakpoints on %s" % s.breakpoint_lines()
-    assert _said_out_of_memory(s, tmp_path, "the block move"), \
-        "the status row does not say the move was refused:\n" + "\n".join(s.display())
+    assert said, "the status row did not say the move was refused"
 
 
 def _assert_block_still_marked(s):
@@ -1207,12 +1212,12 @@ def test_a_block_move_refused_for_memory_changes_nothing(tmp_path, n):
     are as they were and the status row says so; then, with memory, the
     same Ctrl-K V moves the block."""
     with WpeSession(str(tmp_path), SEED, env_extra=_fault_env(tmp_path, "block-move:%d" % n)) as s:
-        _block_move_with_fault(s)
+        said = _block_move_with_fault(s, tmp_path)
         _assert_fault_fired(tmp_path, "block-move")
         if _moved_whole(s):
             _assert_undone_by_ctrl_u(s, "move")
             return
-        _assert_nothing_moved(s, tmp_path)
+        _assert_nothing_moved(s, said)
         _assert_block_still_marked(s)
         assert s.alive(), "wpe died"
 
@@ -1223,12 +1228,12 @@ def _one_faulted_move(tmp_path, n):
     work = tmp_path / ("n%02d" % n)
     work.mkdir()
     with WpeSession(str(work), SEED, env_extra=_fault_env(work, "block-move:%d" % n)) as s:
-        _block_move_with_fault(s)
+        said = _block_move_with_fault(s, work)
         _assert_fault_fired(work, "block-move")
         if _moved_whole(s):
             _assert_undone_by_ctrl_u(s, "move")
             return "whole"
-        _assert_nothing_moved(s, work)
+        _assert_nothing_moved(s, said)
         assert s.alive(), "wpe died at n=%d" % n
         return "nothing"
 
@@ -1261,6 +1266,7 @@ def test_a_block_delete_refused_for_memory_changes_nothing(tmp_path, n):
         _breakpoints_at(s, [BAR_ROW, BAZ_ROW])
         _mark_whole_lines(s, BAR_ROW, RETURN_ROW)
         s.key(CTRL_K, "y", delay=0.8)
+        said = _said_out_of_memory(s, tmp_path, "the block deletion")
         _assert_fault_fired(tmp_path, "block-move")
         if _saved(s) == FAULT_DELETED:
             assert s.breakpoint_lines(drain=0.3) == [], "the deleted lines left a breakpoint"
@@ -1271,8 +1277,7 @@ def test_a_block_delete_refused_for_memory_changes_nothing(tmp_path, n):
         assert s.text() == SEED, "a refused delete changed the text: %r" % s.text()
         assert s.breakpoint_lines(drain=0.3) == FAULT_SEED_BREAKPOINTS, \
             "a refused delete left the breakpoints on %s" % s.breakpoint_lines()
-        assert _said_out_of_memory(s, tmp_path, "the block deletion"), \
-            "the status row does not say the delete was refused:\n" + "\n".join(s.display())
+        assert said, "the status row did not say the delete was refused"
         s.key(CTRL_K, "y", delay=0.8)
         assert _saved(s) == FAULT_DELETED, \
             "after the refusal Ctrl-K Y did not delete the block: %r" % s.text()
@@ -1298,10 +1303,10 @@ def test_an_undo_of_a_block_move_refused_for_memory_keeps_its_record(tmp_path):
         s.key(CTRL_K, "v", delay=0.8)
         assert _saved(s) == UNDO_FAULT_MOVED, "the block did not move: %r" % s.text()
         s.key(CTRL_U, delay=0.8)
-        _assert_fault_fired(tmp_path, "undo")
-        assert _saved(s) == UNDO_FAULT_MOVED, "a refused Ctrl-U changed the text: %r" % s.text()
         assert _said_out_of_memory(s, tmp_path, "Undo"), \
             "the status row does not say Undo was refused:\n" + "\n".join(s.display())
+        _assert_fault_fired(tmp_path, "undo")
+        assert _saved(s) == UNDO_FAULT_MOVED, "a refused Ctrl-U changed the text: %r" % s.text()
         s.key(CTRL_U, delay=0.8)
         assert _saved(s) == SEED, \
             "the second Ctrl-U did not take the move back: %r" % s.text()
@@ -1323,10 +1328,10 @@ def test_an_undo_of_a_block_copy_refused_for_memory_keeps_its_record(tmp_path):
         s.key(CTRL_K, "c", delay=0.8)
         assert _saved(s) == UNDO_FAULT_COPIED, "the block was not copied: %r" % s.text()
         s.key(CTRL_U, delay=0.8)
-        _assert_fault_fired(tmp_path, "undo")
-        assert _saved(s) == UNDO_FAULT_COPIED, "a refused Ctrl-U changed the text: %r" % s.text()
         assert _said_out_of_memory(s, tmp_path, "Undo"), \
             "the status row does not say Undo was refused:\n" + "\n".join(s.display())
+        _assert_fault_fired(tmp_path, "undo")
+        assert _saved(s) == UNDO_FAULT_COPIED, "a refused Ctrl-U changed the text: %r" % s.text()
         s.key(CTRL_U, delay=0.8)
         assert _saved(s) == SEED, "the second Ctrl-U did not take the copy back: %r" % s.text()
         assert s.alive(), "wpe died"
@@ -1376,6 +1381,7 @@ def _assert_copy_whole_or_nothing(s, tmp_path, key, what):
     """After @key with its memory cut: the copy is whole and Ctrl-U takes it
     back, or the file, the line it was dropped into and the breakpoints are
     as they were and the status row says so; then @key, with memory, copies."""
+    said = _said_out_of_memory(s, tmp_path, "the " + what)
     if _saved(s) == WRAP_COPIED:
         s.key(CTRL_U, delay=0.8)
         assert _saved(s) == WRAP_SEED, "Ctrl-U did not take the %s back: %r" % (what, s.text())
@@ -1383,8 +1389,7 @@ def _assert_copy_whole_or_nothing(s, tmp_path, key, what):
     assert s.text() == WRAP_SEED, "a refused %s changed the text: %r" % (what, s.text())
     assert s.breakpoint_lines(drain=0.3) == WRAP_BREAKPOINTS, \
         "a refused %s left the breakpoints on %s" % (what, s.breakpoint_lines())
-    assert _said_out_of_memory(s, tmp_path, "the " + what), \
-        "the status row does not say the %s was refused:\n%s" % (what, "\n".join(s.display()))
+    assert said, "the status row did not say the %s was refused" % what
     s.key(key, delay=0.8)
     assert _saved(s) == WRAP_COPIED, \
         "after the refusal the %s did not land: %r" % (what, s.text())
@@ -2490,13 +2495,13 @@ def test_an_in_line_block_delete_refused_for_memory_changes_nothing(tmp_path, n)
     with WpeSession(str(tmp_path), SEED, env_extra=_fault_env(tmp_path, "block-move:%d" % n)) as s:
         _mark_in_line(s, BAR_ROW, 2, 4)
         s.key(CTRL_K, "y", delay=0.8)
+        said = _said_out_of_memory(s, tmp_path, "the block deletion")
         _assert_fault_fired(tmp_path, "block-move")
         if _saved(s) == IN_LINE_DELETED:
             _assert_undo_and_redo_on_disk(s, SEED, IN_LINE_DELETED, "the in-line delete")
             return
         assert s.text() == SEED, "a refused delete changed the text: %r" % s.text()
-        assert _said_out_of_memory(s, tmp_path, "the block deletion"), \
-            "the status row does not say the delete was refused:\n" + "\n".join(s.display())
+        assert said, "the status row did not say the delete was refused"
         s.key(CTRL_K, "y", delay=0.8)
         _assert_undo_and_redo_on_disk(s, SEED, IN_LINE_DELETED, "the delete after the refusal")
         assert s.alive(), "wpe died"
@@ -2528,14 +2533,14 @@ def test_an_undo_of_an_in_line_block_copy_refused_for_memory_keeps_its_record(tm
         s.key(CTRL_K, "c", delay=0.8)
         assert _saved(s) == IN_LINE_COPIED, "the block was not copied: %r" % s.text()
         s.key(CTRL_U, delay=0.8)
+        said = _said_out_of_memory(s, tmp_path, "Undo")
         _assert_fault_fired(tmp_path, "undo")
         if _saved(s) == SEED:
             s.key(CTRL_R, delay=0.8)
             assert _saved(s) == IN_LINE_COPIED, "Ctrl-R of the copy gave %r" % s.text()
             return
         assert s.text() == IN_LINE_COPIED, "a refused Ctrl-U changed the text: %r" % s.text()
-        assert _said_out_of_memory(s, tmp_path, "Undo"), \
-            "the status row does not say Undo was refused:\n" + "\n".join(s.display())
+        assert said, "the status row did not say Undo was refused"
         s.key(CTRL_U, delay=0.8)
         assert _saved(s) == SEED, "the Ctrl-U after the refusal gave %r" % s.text()
         s.key(CTRL_R, delay=0.8)
