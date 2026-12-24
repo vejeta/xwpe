@@ -19,7 +19,7 @@ import pytest
 pytest.importorskip("pyte")
 
 import gui_owner  # noqa: E402
-from edit_model.oracle import ENTER, ESC, F2, EditSession, alt, ctrl  # noqa: E402
+from edit_model.oracle import DOWN, ENTER, ESC, F2, HOME, RIGHT, UP, EditSession, alt, ctrl  # noqa: E402
 from wpe_driver import XWPE_LIB_DIR  # noqa: E402
 
 BLOCK_READ = [ctrl("k"), "r"]
@@ -464,6 +464,7 @@ LETTER_CRLF = "D"
 FILE_MENU = alt("f")
 LINE_BREAKS_KEY = "b"       # File > Line Breaks
 UNDO = ctrl("u")
+REDO = ctrl("r")
 SGR_PRESS = "\033[<0;%d;%dM"
 SGR_RELEASE = "\033[<0;%d;%dm"
 
@@ -518,21 +519,74 @@ def test_file_line_breaks_changes_the_style_and_marks_the_window(tmp_path):
 
 
 # @scenario SC-line-endings-42
-def test_the_style_change_is_not_an_undo_step_and_toggles_back(tmp_path):
-    """Ctrl-U takes back the last text change and leaves the style; the
-    command again gives the first style back."""
+def test_the_style_change_is_one_undo_step_and_toggles_back(tmp_path):
+    """Ctrl-U gives the first style back and leaves the letter typed before;
+    Ctrl-R gives the new style again, and so does the command.  The frame
+    letter and the bytes of the Save follow each time."""
     with EditSession(str(tmp_path), b"a\nb\n", filename="t.txt") as s:
         s.send(["x"])
+
+        def shows(letter, eol, disk):
+            assert _frame_cell(s, FRAME_LETTER_COL) == letter, s.display()
+            assert s.last.win.eol == eol
+            s.send([F2])
+            assert s.disk("t.txt") == disk, s.disk("t.txt")
+
         s.send([FILE_MENU, LINE_BREAKS_KEY])
+        shows(LETTER_CRLF, "crlf", b"xa\r\nb\r\n")
         s.send([UNDO])
-        assert _frame_cell(s, FRAME_LETTER_COL) == LETTER_CRLF, s.display()
-        assert s.last.win.eol == "crlf"
-        s.send([F2])
-        assert s.disk("t.txt") == b"a\r\nb\r\n", s.disk("t.txt")
+        shows(LETTER_LF, "lf", b"xa\nb\n")
+        s.send([REDO])
+        shows(LETTER_CRLF, "crlf", b"xa\r\nb\r\n")
         s.send([FILE_MENU, LINE_BREAKS_KEY])
-        assert _frame_cell(s, FRAME_LETTER_COL) == LETTER_LF, s.display()
-        s.send([F2])
-        assert s.disk("t.txt") == b"a\nb\n", s.disk("t.txt")
+        shows(LETTER_LF, "lf", b"xa\nb\n")
+
+
+# What each step of the row below leaves: the lines of the window, the style and the file a Save writes.
+MIXED = b"one\r\ntwo\nsix\r\nten\n"
+MIXED_STEPS = [
+    ([b"one\r", b"two", b"six\r", b"ten"], "lf", MIXED),
+    ([b"Aone\r", b"two", b"six\r", b"ten"], "lf", b"Aone\r\ntwo\nsix\r\nten\n"),
+    ([b"Aone\r", b"Btwo", b"six\r", b"ten"], "lf", b"Aone\r\nBtwo\nsix\r\nten\n"),
+    ([b"Aone", b"Btwo", b"six", b"ten"], "crlf", b"Aone\r\nBtwo\r\nsix\r\nten\r\n"),
+    ([b"Aone", b"Btwo", b"Csix", b"ten"], "crlf", b"Aone\r\nBtwo\r\nCsix\r\nten\r\n"),
+    ([b"Aone", b"Btwo", b"Csix", b"ten"], "lf", b"Aone\nBtwo\nCsix\nten\n"),
+    ([b"Aone", b"Btwo", b"Csix", b"Dten"], "lf", b"Aone\nBtwo\nCsix\nDten\n"),
+]
+
+
+# @scenario SC-line-endings-42
+def test_undo_and_redo_go_through_the_changes_of_style_to_both_ends(tmp_path):
+    """A mixed file: letters typed before, between and after a change to CR LF and one to LF.  Ctrl-U goes through every
+    step to the first, Ctrl-R to the last and Ctrl-U back again; at each step the lines, their ^M, the style, the frame
+    letter and the bytes a Save writes are those of that step, and markers on a line with a CR and on one without
+    stay on their letters."""
+    with EditSession(str(tmp_path), MIXED, filename="t.txt") as s:
+        def shows(k):
+            lines, eol, disk = MIXED_STEPS[k]
+            w = s.last.win
+            assert [bytes(d) for _e, d in w.lines] == lines, "step %d: %r" % (k, w.lines)
+            assert w.eol == eol, "step %d" % k
+            assert _frame_cell(s, FRAME_LETTER_COL) == (LETTER_CRLF if eol == "crlf" else LETTER_LF), "step %d" % k
+            assert ("^M" in "\n".join(s.display())) == any(d.endswith(b"\r") for d in lines), "step %d" % k
+            assert (w.ud, w.rd) == (k, last - k), "step %d: the lists" % k
+            at = [w.lines[w.pt[n][1]][1][w.pt[n][0]:w.pt[n][0] + 1] for n in (1, 2)]
+            assert at == [b"x", b"w"], "step %d: the marked letters are %r" % (k, at)
+            s.send([F2])
+            assert s.disk("t.txt") == disk, "step %d: %r" % (k, s.disk("t.txt"))
+
+        last = 0
+        s.send([DOWN, DOWN, RIGHT, RIGHT, ctrl("k"), "1", HOME, UP, RIGHT, ctrl("k"), "2", HOME, UP])
+        shows(0)
+        for k, keys in enumerate((["A"], [DOWN, HOME, "B"], [FILE_MENU, LINE_BREAKS_KEY], [DOWN, HOME, "C"],
+                                  [FILE_MENU, LINE_BREAKS_KEY], [DOWN, HOME, "D"]), 1):
+            s.send(keys)
+            last = k
+            shows(k)
+        for ks, key in ((range(last - 1, -1, -1), UNDO), (range(1, last + 1), REDO), (range(last - 1, -1, -1), UNDO)):
+            for k in ks:
+                s.send([key])
+                shows(k)
 
 
 # @scenario SC-line-endings-43
@@ -571,11 +625,15 @@ def test_a_mixed_file_toggled_to_crlf_writes_crlf_not_double_cr(tmp_path):
         s.send([FILE_MENU, LINE_BREAKS_KEY])
         assert s.last.win.eol == "crlf"
         shown = "\n".join(s.display())
-        s.send([UNDO])                       # the fold is not an undo step
         s.send([F2])
         got = s.disk("t.txt")
+        s.send([UNDO])
+        assert "a^M" in "\n".join(s.display()), s.display()
+        s.send([F2])
+        back = s.disk("t.txt")
     assert "^M" not in shown, shown
     assert got == b"a\r\nb\r\n", f"got {got!r}"
+    assert back == b"a\r\nb\n", f"Ctrl-U gives the file as it was read: {back!r}"
 
 
 # @scenario SC-line-endings-45

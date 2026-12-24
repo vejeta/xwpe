@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* In a file with mixed line breaks, Ctrl-U after File > Line Breaks to CR LF
+  could say "Undo refused" and forget every change made before.  The change of
+  line breaks is now one undo step: Ctrl-U gives the old line breaks back, with
+  each ^M where it was, and goes on to the changes before it; Ctrl-R does it
+  all again.
 * File > Line Breaks to CR LF left the ^M of lines that had held a CR on the
   screen until the window was drawn again, though the text no longer had it.
 * Block > Delete that joined two lines into one that wraps left the cursor some

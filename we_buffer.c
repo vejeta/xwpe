@@ -2917,7 +2917,7 @@ static int buffer_row_moved_to(const STRING *old, int n_old, const STRING *new, 
    row below takes.  A map with nothing set when memory is short or no marker
    is there. */
 static void buffer_markers_map(BUFFER *b, int y, int n_del, const STRING *lines, int n_ins,
-                               int changed, BufferMarkerMap *map)
+                               int changed, int in_place, BufferMarkerMap *map)
 {
  SCHIRM *s;
  unsigned char *old, *new;
@@ -2931,6 +2931,18 @@ static void buffer_markers_map(BUFFER *b, int y, int n_del, const STRING *lines,
    break;
  if (n == BUFFER_MARKER_COUNT)
   return;
+ if (in_place)
+ {
+  for (; n < BUFFER_MARKER_COUNT; n++)
+   if (s->pt[n].y >= y && s->pt[n].y < y + n_del)
+   {
+    map->set[n] = 1;
+    map->to[n] = s->pt[n];
+    if (map->to[n].x > lines[s->pt[n].y - y].len)
+     map->to[n].x = lines[s->pt[n].y - y].len;
+   }
+  return;
+ }
  so = malloc(sizeof(int) * (size_t)(n_del + n_ins + 2));
  if (so == NULL)
   return;
@@ -3134,7 +3146,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
     says the rows are not changed in place (a line moved) and when fewer rows
     come back than went (a block over many rows deleted). */
  kept = n_del < n_ins ? n_del : n_ins;
- buffer_markers_map(b, y, n_del, lines, n_ins, kept, &marker_map);
+ buffer_markers_map(b, y, n_del, lines, n_ins, kept, m->in_place, &marker_map);
  if (m->rec != NULL && m->rec->change == 0)    /* a change record's replay notes its own */
   buffer_rec_markers_snapshot(b, m->rec, y, n_del);
  for (i = 0; i < n_del; i++)
@@ -3170,7 +3182,8 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
  {
   /* the rows this record leaves: a replay finds out whether they are still
      there, so it never puts its old rows over other text */
-  if (step == E_BUFFER_STEP_NEW && (!no_changed || emptied) && buffer_splice_changed_nothing(b, m))
+  if (step == E_BUFFER_STEP_NEW && (!no_changed || emptied) && !(m->rec->flags & E_UNDO_EOL) &&
+      buffer_splice_changed_nothing(b, m))
   {
    /* nothing for Ctrl-U to give back, so no step, and Ctrl-R keeps what it had;
       lines that trade places come with no_changed and keep theirs */
@@ -5473,6 +5486,21 @@ static void buffer_change_markers_misplaced(BUFFER *b, Undo *rec)
  rec->nmk = kept;
 }
 
+/* The rows of record @rec are back: a record of a change of the line break
+   style gives the style back too, and its inverse keeps the one it found. */
+static void buffer_replay_eol_back(BUFFER *b, const Undo *rec, Undo *inverse)
+{
+ int found = b->eol;
+
+ if (!(rec->flags & E_UNDO_EOL))
+  return;
+ b->eol = rec->eol_back;
+ if (inverse == NULL)
+  return;
+ inverse->flags |= E_UNDO_EOL;
+ inverse->eol_back = found;
+}
+
 /* Commit a replay item: the record's lines are the buffer's, its inverse
    is on the other list, the cursor and the block are where it saw them
    (a plain line record) or where its kind of change puts them (a change
@@ -5500,9 +5528,11 @@ static void buffer_txn_commit_replay(WpeBufferTxnSplice *sp)
   if (inverse != NULL)
    buffer_rec_markers_snapshot(b, inverse, rec->span, rec->n_new);
  }
+ sp->m.in_place = (rec->flags & E_UNDO_EOL) != 0;
  buffer_splice_commit(b, sp->y, sp->n_del, sp->lines, sp->n_ins, sp->brk, sp->nbrk,
                       E_BUFFER_STEP_REPLAY, sp->no_changed, NULL, NULL, NULL, sp->pocket,
                       BUFFER_ROWS_POSITIONAL, &sp->m);
+ buffer_replay_eol_back(b, rec, inverse);
  free(rec->old);
  rec->old = NULL;
  rec->n_old = 0;
@@ -6788,6 +6818,86 @@ int e_buffer_append_rows(BUFFER *b, const char *text)
 int e_buffer_clear(BUFFER *b)
 {
  return(buffer_editor_splice(b, 0, b->mxlines, NULL, 0, E_BUFFER_STEP_NEW));
+}
+
+/* Does row @l keep a CR right before its line break? */
+static int buffer_row_break_cr(const STRING *l)
+{
+ return(l->len > 0 && l->s[l->len - 1] == '\r' && buffer_row_ends_line(l));
+}
+
+/* Take the CR before the break out of row @l, a row of the caller's own. */
+static void buffer_row_fold_cr(STRING *l)
+{
+ l->s[l->len - 1] = WPE_WR;
+ l->s[l->len] = '\0';
+ l->len--;
+ buffer_line_measure(l);
+}
+
+/**
+ * e_buffer_eol_set - Give the buffer line break style @eol, as one step.
+ * @b: the buffer; @eol: the style its next Save writes; @fold_cr: the CR a
+ * line keeps right before its break becomes part of the new break.
+ *
+ * What the user gets: Ctrl-U takes the change of style back, with the CRs
+ * where they were, and goes on to the changes before it; Ctrl-R gives the
+ * style again.  The rows are one record from the first to the last that
+ * loses a CR (one row as it is when none does), so every other record finds
+ * the text it knows.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM with style and text as they were.
+ */
+int e_buffer_eol_set(BUFFER *b, int eol, int fold_cr)
+{
+ BufferSpliceMem m;
+ STRING *lines;
+ POINT *mark[BUFFER_MARKS_MAX];
+ int first = -1, last = 0, n, i, folded = 0, save = 0;
+
+ for (i = 0; fold_cr && i < b->mxlines; i++)
+  if (buffer_row_break_cr(&b->bf[i]))
+  {
+   if (first < 0)
+    first = i;
+   last = i;
+   folded++;
+  }
+ if (first < 0)
+  first = 0;
+ n = last - first + 1;
+ lines = buffer_lines_copy_as_they_are(b, first, n, b);
+ if (lines == NULL)
+  return(E_BUFFER_NOMEM);
+ for (i = 0; folded > 0 && i < n; i++)
+  if (buffer_row_break_cr(&lines[i]))
+   buffer_row_fold_cr(&lines[i]);
+ if (buffer_splice_prepare(b, first, n, n, 0, buffer_splice_records(b, E_BUFFER_STEP_NEW), 0,
+                           buffer_splice_pocket(b, buffer_splice_records(b, E_BUFFER_STEP_NEW)),
+                           &m) != E_BUFFER_OK)
+ {
+  e_buffer_lines_free(lines, n);
+  return(E_BUFFER_NOMEM);
+ }
+ if (m.rec != NULL)
+ {
+  m.rec->flags |= E_UNDO_EOL;
+  m.rec->eol_back = b->eol;
+ }
+ m.in_place = 1;
+ if (b->f != NULL)
+  save = b->f->save;
+ buffer_splice_commit(b, first, n, lines, n, NULL, 0, E_BUFFER_STEP_NEW, 0, NULL, NULL, NULL,
+                      buffer_splice_pocket(b, buffer_splice_records(b, E_BUFFER_STEP_NEW)),
+                      BUFFER_ROWS_POSITIONAL, &m);
+ free(lines);
+ b->eol = eol;
+ for (i = 0, n = buffer_marks(b, mark); i < n; i++)     /* one behind a CR that went stays on its line */
+  if (mark[i]->y >= first && mark[i]->y <= last && mark[i]->x > b->bf[mark[i]->y].len)
+   mark[i]->x = b->bf[mark[i]->y].len;
+ e_buffer_cursor_set(b, b->b.y, b->b.x);
+ if (b->f != NULL)                /* the rows between them did not change */
+  b->f->save = save + E_BUFFER_SAVE_PER_LINE * (1 + 2 * folded);
+ return(E_BUFFER_OK);
 }
 
 /**

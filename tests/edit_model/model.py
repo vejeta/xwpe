@@ -336,9 +336,9 @@ _rule("eol_kept_on_save", SOURCE_CHAPTER, COMPAT + " Line endings and the frame 
       "was.", (F_DISK,))
 _rule("eol_toggle_marks_modified", SOURCE_MANUAL, EDITOR + " Line breaks",
       "File > Line Breaks gives the file the other style and counts as one "
-      "changed line, so the window shows the modified star at once; it is not "
-      "an undo step.", (F_EOL, F_SAVE, F_STEPS))
-_rule("eol_fold_break_cr", SOURCE_CODE, "we_lineend.c:1223-1245",
+      "changed line, so the window shows the modified star at once; it is one "
+      "undo step, and Ctrl-U gives the style back with each CR where it was.", (F_EOL, F_SAVE, F_STEPS))
+_rule("eol_fold_break_cr", SOURCE_CODE, "we_buffer.c e_buffer_eol_set",
       "Giving a file CR LF breaks drops the CR a line keeps right before its "
       "break, so Save writes one CR per break and not two; a CR inside a line, "
       "or at the end of a row that wraps into the next, is text and stays.",
@@ -605,6 +605,7 @@ class Step:
         self.action = action
         self.line_record = line_record
         self.ins = ins          # the mode the action was typed in
+        self.eol = None         # (before, after) a change of the line break style
         self.undo_marks = None  # (begin, end) Undo leaves, when the action says
         self.undo_cursor = None  # where Undo leaves the cursor, when the action says
         self.rewrap = False     # Undo puts the bytes back through the wrap, so the
@@ -3052,6 +3053,8 @@ def _undo(st):
     standing = _markers_left_standing(st, step.mk_undo)
     live_pt = list(st.pt)
     _restore(st, step.before)
+    if step.eol is not None:
+        st.eol = step.eol[0]
     removed = _follow_markers(st, live_rows, st.rows, stay=_replay_leaves_markers(step))
     _markers_of_replaced_text_to_its_start(st, step, live_rows, live_pt)
     _markers_behind_text_put_in_go_back(st, step, live_rows, live_pt)
@@ -3192,6 +3195,8 @@ def _redo(st):
     step.marks_at_redo = live_marks
     standing = _markers_left_standing(st, step.mk_redo)
     _restore(st, step.after)
+    if step.eol is not None:
+        st.eol = step.eol[1]
     removed = _follow_markers(st, live_rows, st.rows, stay=_replay_leaves_markers(step))
     _bring_markers_back(st, standing)
     step.mk_undo = _marker_notes(st, removed)
@@ -3295,34 +3300,29 @@ def _eol_toggle(st):
         st.status = STATUS_READ_ONLY
         return
     st.fired.extend(["eol_toggle_marks_modified", "modified_count"])
+    before, was = Snapshot(st), st.eol
     if st.eol == EOL_CRLF:
         st.eol = EOL_LF
     else:
         st.eol = EOL_CRLF
         _fold_break_cr(st)
     st.save += SAVE_PER_LINE
+    _push_step(st, before, Action("eol_toggle"), True)
+    st.undo[-1].eol = (was, st.eol)
 
 
 def _fold_break_cr(st):
     """Giving a file CR LF breaks: the CR a line keeps right before its break
-    was half of the old CR LF break, and the new break supplies it (we_lineend.c
-    eol_fold_break_cr).  A CR inside a line, or at the end of a row that wraps
+    was half of the old CR LF break, and the new break supplies it (we_buffer.c
+    e_buffer_eol_set).  A CR inside a line, or at the end of a row that wraps
     into the next, is text and stays."""
     st.fired.append("eol_fold_break_cr")
-    for step in st.undo + st.redo:
-        # a row the step did not touch is the same row in both its texts: Ctrl-U gives it as it is now, folded
-        after = {r.ident: r for r in step.after.rows}
-        for row in step.before.rows:
-            other = after.get(row.ident)
-            if (other is not None and other.data == row.data and row.end == other.end == HARD
-                    and row.data.endswith(b"\r")):
-                row.data = other.data = row.data[:-1]
     for row in st.rows:
         if row.end == HARD and row.data.endswith(b"\r"):
             row.data = row.data[:-1]
             st.mb, st.me = [(y, min(x, len(row.data))) if 0 <= y < len(st.rows) and st.rows[y] is row else (y, x)
                             for y, x in (st.mb, st.me)]     # a mark behind the CR stays on its line
-            st.save += 2 * SAVE_PER_LINE      # e_buffer_set_line counts a replaced line as two changes
+            st.save += 2 * SAVE_PER_LINE      # a replaced line counts as two changes
 
 
 def _toggle_breakpoint(st):

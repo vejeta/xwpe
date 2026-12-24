@@ -277,6 +277,7 @@ typedef struct undo {
                           so a replay finds out whether they are still there */
  POINT blk_left[WPE_BLOCK_ENDS]; /* E_UNDO_BLOCK_KEPT: the block as the change left it;
                           a and e hold the block as the change found it */
+ int eol_back;            /* E_UNDO_EOL: the line break style a replay of the record gives back */
 }  Undo;
 
 typedef struct STR {

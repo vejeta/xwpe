@@ -7384,7 +7384,7 @@ int e_make_rudo(FENSTER *f, int sw)
  const char *action;
  WpeWork work;
  char said[E_SAY_STOPPED_ROOM];
- int i, r;
+ int i, r, eol;
 
  /* Undo and Redo act on the window the user is looking at, or say why not:
     they used to reach down to the first text window and undo a change in a
@@ -7397,6 +7397,7 @@ int e_make_rudo(FENSTER *f, int sw)
  if (f == NULL)
   return(0);
  b = e_window_text(f);  s = e_window_screen(f);
+ eol = b->eol;
  e_work_begin(&work, action, 0);
  if (!sw)
   r = e_buffer_undo(b, s);
@@ -7418,8 +7419,10 @@ int e_make_rudo(FENSTER *f, int sw)
   return(-1);
  }
  e_schirm(f, 1);
+ if (b->eol != eol)
+  e_pr_filetype(f);           /* the step was a change of the line breaks: the frame letter follows */
  e_cursor(f, 1);
- wpe_test_replay_done();      /* the step is replayed and drawn: a test may read it now */
+ wpe_test_replay_done();     /* the step is replayed and drawn: a test may read it now */
 #ifdef DEBUGGER
  {
   /* The buffer just changed wholesale (undo or redo).  The per-keystroke LSP

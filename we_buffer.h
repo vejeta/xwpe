@@ -72,15 +72,17 @@
 #define E_UNDO_BLOCK_AS_STEP   256   /* with E_UNDO_STEP_BLOCK: a replay of the step marks the
                                         step's own block, not the text it brought back (a
                                         selection deleted or typed over) */
+#define E_UNDO_EOL             512   /* a change of the line break style: a replay gives back
+                                        eol_back, with the rows as they were in that style */
 
 /* No two flags of a record share a bit: a flag added on another branch with the same
    number is a build error, not a record that means two things. */
 #define E_UNDO_FLAGS_ALL (E_UNDO_MORE | E_UNDO_EMPTIED | E_UNDO_STEP_BLOCK | E_UNDO_REDO_VIEW | \
                           E_UNDO_CURSOR_VIEW | E_UNDO_SUMMED | E_UNDO_BLOCK_KEPT | \
-                          E_UNDO_JOINED | E_UNDO_BLOCK_AS_STEP)
+                          E_UNDO_JOINED | E_UNDO_BLOCK_AS_STEP | E_UNDO_EOL)
 #define E_UNDO_FLAGS_SUM (E_UNDO_MORE + E_UNDO_EMPTIED + E_UNDO_STEP_BLOCK + E_UNDO_REDO_VIEW + \
                           E_UNDO_CURSOR_VIEW + E_UNDO_SUMMED + E_UNDO_BLOCK_KEPT + \
-                          E_UNDO_JOINED + E_UNDO_BLOCK_AS_STEP)
+                          E_UNDO_JOINED + E_UNDO_BLOCK_AS_STEP + E_UNDO_EOL)
 _Static_assert(E_UNDO_FLAGS_ALL == E_UNDO_FLAGS_SUM, "two Undo flags share a bit");
 
 /* What e_buffer_change_end tells its caller. */
@@ -123,6 +125,7 @@ int    e_buffer_clear(BUFFER *b);
    refused with E_BUFFER_RANGE and nothing changes. */
 int    e_buffer_set_line(BUFFER *b, int y, const char *text, int n);
 int    e_buffer_set_line_ended(BUFFER *b, int y, const char *text, int n, int term);
+int    e_buffer_eol_set(BUFFER *b, int eol, int fold_cr);
 char  *e_buffer_to_text(BUFFER *b);
 STRING *e_buffer_lines_from_text(const char *text, int mx_x, int *n);
 void   e_buffer_lines_free(STRING *lines, int n);
@@ -269,6 +272,8 @@ typedef struct {
  int keep;
  unsigned char *goes; /* an item of a transaction: one flag for each row it changes in place,
                          set when that row stops being a line (decided when it is prepared) */
+ int in_place;        /* every row stays the row it was, with a byte more or less at its end (a
+                         change of the line break style): a marker stays on its own row */
 } BufferSpliceMem;
 
 #define E_BUFFER_TXN_SPLICES  12   /* splices held in the transaction itself; more

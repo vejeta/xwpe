@@ -1203,70 +1203,30 @@ int e_eol_other(const BUFFER *b)
 }
 
 /**
- * eol_row_drop_last - Give row @y its own text less its last byte.
- * @b: the buffer; @y: the row; @len: the row's length now.
- *
- * The row owner hands a copy of the row and takes the shorter text back,
- * so the line break, the marks and the breakpoint on the row stay.
- */
-static void eol_row_drop_last(BUFFER *b, int y, int len)
-{
- STRING copy;
-
- if (e_buffer_row_copy(b, y, &copy) != E_BUFFER_OK)
-  return;
- e_buffer_set_line(b, y, (const char *)copy.s, len - 1);
- free(copy.s);
-}
-
-/**
- * eol_fold_break_cr - Drop the CR a line keeps right before its break.
- * @b: the buffer about to get CR LF breaks.
- *
- * Used when the user gives a mixed file CR LF: the ^M at the end of a line
- * was half of that line's old CR LF break, and the new break supplies it, so
- * the window stops showing ^M and Save writes one CR per break.  A CR inside
- * a line, or at the end of a row that wraps into the next, is text and stays.
- * Covered, like the style change it belongs to: not an undo step.
- */
-static void eol_fold_break_cr(BUFFER *b)
-{
- int y;
-
- e_buffer_cover_begin(b, NULL);
- for (y = 0; wpe_row_has(b, y); y++)
- {
-  int len = wpe_row_len(b, y);
-
-  if (len > 0 && wpe_row_byte(b, y, len - 1) == '\r' && wpe_row_ends_line(b, y))
-   eol_row_drop_last(b, y, len);
- }
- e_buffer_cover_end(b);
-}
-
-/**
  * e_eol_change - Give a buffer's file another line-ending style.
  * @b: the buffer; @eol: E_EOL_LF or E_EOL_CRLF.
  *
  * The next Save writes every line break the new way, so the buffer's window
  * counts as modified at once (the star on the frame and the question on
- * close).  It is not an undo step: Ctrl-U takes back the last change of the
- * text and leaves the style, and the command again gives the first style
- * back.  The window layer repaints the frame letter.
+ * close).  It is one undo step: Ctrl-U gives the first style back, and goes
+ * on from there to the changes before it.  The window layer repaints the
+ * frame letter.
  * A file read as LF that held some CR LF breaks keeps their CR as text (^M at
- * the line's end); giving it CR LF folds that CR into the new break, so Save
- * writes CR LF and not CR CR LF (eol_fold_break_cr).
- * Return: 1 when the style changed, else 0.
+ * the line's end); giving it CR LF makes that CR part of the new break, so the
+ * window stops showing ^M and Save writes CR LF and not CR CR LF.  A CR inside
+ * a line, or at the end of a row that wraps into the next, is text and stays.
+ * Return: 1 when the style changed; 0 when the file has it already, or when
+ * memory ran out (nothing changed, and the status row says so).
  */
 int e_eol_change(BUFFER *b, int eol)
 {
  if (b->eol == eol)
   return(0);
- if (eol == E_EOL_CRLF)
-  eol_fold_break_cr(b);
- b->eol = eol;
- if (b->f != NULL)
-  b->f->save += E_BUFFER_SAVE_PER_LINE;
+ if (e_buffer_eol_set(b, eol, eol == E_EOL_CRLF) != E_BUFFER_OK)
+ {
+  wpe_buffer_say_nomem(b, "the change of the line breaks");
+  return(0);
+ }
  return(1);
 }
 

@@ -334,9 +334,9 @@
   },
   {
    "id": "SC-line-endings-42",
-   "requirement": "The style change is not an undo step and the command toggles back",
+   "requirement": "The style change is one undo step: Ctrl-U and Ctrl-R go through it to both ends, and the command toggles back",
    "layer": "ncurses",
-   "test": "tests/test_line_endings.py::test_the_style_change_is_not_an_undo_step_and_toggles_back",
+   "test": "tests/test_line_endings.py::test_the_style_change_is_one_undo_step_and_toggles_back",
    "status": "new"
   },
   {

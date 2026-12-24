@@ -237,9 +237,9 @@ the options file asks for (LF unless it says 109).  The letter at the left
 of the window's bottom frame shows the style: @samp{A} for LF, @samp{D} for
 CRLF.  @samp{File @result{} Line Breaks} (@kbd{Alt-F B}), or a click on that
 letter, gives the file the other style; the window counts as modified and the
-next Save writes every line break the new way.  The change is not an undo
-step: @kbd{Ctrl-U} takes back the last change of the text and leaves the
-style, and the command again gives the first style back.  A read-only window
+next Save writes every line break the new way.  The change is one undo step:
+@kbd{Ctrl-U} gives the style back, with each @samp{^M} where it was, and then
+goes on to the changes you made before it.  A read-only window
 keeps its style.  Text put into the window from another file, the clipboard
 or the assistant takes the style of the window it lands in.
 

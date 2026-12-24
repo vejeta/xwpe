@@ -1005,7 +1005,7 @@ endings the next Save writes are in view.  @samp{File @result{} Line Breaks},
 or a click on the letter, gives the file the other style: the window counts
 as modified and the next Save rewrites every line break, the one case where
 Save changes lines you did not edit, because you asked for it.  The change is
-not an undo step.
+one undo step.
 
 @item A NUL byte in a file
 @cindex NUL byte
