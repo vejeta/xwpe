@@ -258,6 +258,8 @@ def test_the_pane_says_that_the_session_ended_with_its_window(tmp_path, when):
         if held:
             held.release()
         assert wait_screen(s, ENDS_WITH_WINDOW, 20), shown(s)
+        assert wait_until(s, lambda: gui_owner.QUESTION_READS_KEYS in
+                          gui_owner.trace_text(ws.ui).rpartition("ask Close the window?")[2], 20, what="the box to read keys")
         s.key("e", delay=0.5)
         assert wait_screen(s, "its window was closed", 20), shown(s)
         assert "working..." not in shown(s).rsplit("its window was closed", 1)[1], shown(s)
