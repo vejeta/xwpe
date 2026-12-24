@@ -132,6 +132,37 @@ def test_the_help_marks_taken_off(tmp_path, place):
     assert undone == MARKED, "one Undo"
 
 
+CODE = {
+    "braces": 'int %s(int a) { if (a) { a = 1; } else { a  =  2; } do { a++; } while (a < 9); return a; }\nint b;\n',
+    "labels": 'int %s(int c) { switch (c) { case 1: c = 2; break; default: return "a  }"[0]; } other: return 0; }\n',
+    "strings": 'int %s(void) { printf("a  b  }  { ; case 1:  /* c  */ d"); g(\'}\', \' \', \'{\'); return 1; /* x  }  y */ }\n',
+    "two-lines": 'int %s(int a) {\nif (a > 1 && a < 100 && a != 50) { a = a + 1; }\nwhile (a < 10) { a++; }\nreturn a;\n}\n',
+}
+
+
+@pytest.mark.parametrize("scope", ["all", "a-part"])
+@pytest.mark.parametrize("letters", [1, 8, 17, 26])
+@pytest.mark.parametrize("name", sorted(CODE))
+def test_beautify(tmp_path, name, letters, scope):
+    """Ctrl-K F over all of the text, and over a block that begins and ends inside it.  The name of the function has
+    @letters letters, so the line wraps at another place of the code each time."""
+    text = CODE[name] % ("f" * letters)
+
+    def keys(w):
+        if scope == "all":
+            w.key(CTRL_K, "x", delay=0.05)
+        else:
+            _mark(w, 5, len(text) - 12)
+        w.key(CTRL_K, "f", delay=0.5)
+
+    narrow, undone = _after(tmp_path, 40, text, keys, name="t.c")
+    wide, wide_undone = _after(tmp_path, 2000, text, keys, name="t.c")
+    assert narrow == wide
+    assert (undone, wide_undone) == (text, text), "one Undo"
+    if scope == "all":
+        assert wide != text
+
+
 @requires("enable-ai")
 @pytest.mark.parametrize("name", ["a-word", "a-line-more", "two-places"])
 def test_a_change_of_the_assistant(tmp_path, name):

@@ -37,3 +37,57 @@ def test_beautify_of_wrapped_wide_letters_keeps_its_record(tmp_path, typed):
         assert after.ud > steps, "Beautify left no step to undo"
         s.send(keymap.keys_for(keymap.STYLE_OLD, "undo"))
         assert list(_window(s).lines) == text
+
+
+CODE = ("int x;\nint f(int a) { if (a) { a = 1; } else { a  =  2; } do { a++; } while (a < 9); return a; }\n"
+        "int b;\nint c;\n")
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("columns", [40, 2000])
+@pytest.mark.parametrize("letter", [18, 20, 46, 80])
+def test_what_stands_on_the_text_stays_on_its_character(tmp_path, letter, columns):
+    """A marker on a character of the long line, a breakpoint below it, all of the text marked: they stand where they
+    stood after Beautify, as before it after Ctrl-U, and as Beautify left them after Ctrl-R, the cursor too."""
+    style = keymap.STYLE_OLD
+
+    def press(s, name, arg=None):
+        return s.send(keymap.keys_for(style, name, arg)).win
+
+    def character(w):
+        x, y = w.pt[3]
+        return w.lines[y][1][x:x + 1], b"".join(b"".join(d for _e, d in w.lines[:y]).split()) + w.lines[y][1][:x].replace(b" ", b"")
+
+    with EditSession(str(tmp_path), CODE, filename="t.c", xwperc="[General]\nMaxColumn : %d\n" % columns) as s:
+        press(s, "file_start")
+        press(s, "down")
+        s.send(["\033[H"] + [RIGHT] * letter)
+        press(s, "marker_set", 3)
+        press(s, "file_end")
+        s.send(keymap.BREAKPOINT_KEYS[style])
+        before = press(s, "block_all")
+        assert character(before)[0].strip(), "the marker is on a character"
+        done = s.send(["\x0b", "f"]).win
+        assert done.lines != before.lines and done.ud == 1
+        assert [a.replace(b" ", b"") for a in character(done)] == [a.replace(b" ", b"") for a in character(before)]
+        assert [done.lines[y][1] for y in done.brp] == [b"int c;"]
+        w = press(s, "undo")
+        assert (w.lines, w.cursor, w.pt, w.brp, w.mb, w.me) == (
+            before.lines, before.cursor, before.pt, before.brp, before.mb, before.me)
+        w = press(s, "redo")
+        assert (w.lines, w.cursor, w.pt, w.brp) == (done.lines, done.cursor, done.pt, done.brp)
+
+
+# @scenario SC-edit-model-26
+def test_a_very_long_line_in_a_long_text_asks_for_little_memory(tmp_path):
+    """The text is laid out on a copy with room for its longest line in every row: a line of 300,000 letters below 3,000
+    others would need 900 MB that way.  The copy is held to 64 MB."""
+    text = "int f(int a) { if (a) { a = 1; } return a; }\n" * 3000 + 'char s[] = "' + "w" * 300000 + '";\n'
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc="[General]\nMaxColumn : 118\n") as s:
+        before = s.send(keymap.keys_for(keymap.STYLE_OLD, "block_all", None)).win
+        done = s.send(["\x0b", "f"], timeout=60).win
+        with open("/proc/%d/status" % s.proc.pid) as fh:
+            peak = next(int(line.split()[1]) for line in fh if line.startswith("VmHWM"))
+        assert done.lines[0][1] == b"int f(int a) {  if (a) {  a = 1;  } return a;  }" and done.ud == 1
+        assert peak < 300 * 1024, "%d MB" % (peak // 1024)
+        assert s.send(keymap.keys_for(keymap.STYLE_OLD, "undo", None), timeout=60).win.lines == before.lines

@@ -185,6 +185,9 @@ Bugs fixed in 1.6.x:
 * At the end of a row that a long line wraps at, where End puts the cursor,
   Delete did nothing and a letter typed over the text went in between.  Delete
   takes the first letter of the next row and the typed letter replaces it.
+* Beautify put one blank less in front of a brace or a label where a long line
+  wraps, so its result hung on Max. Columns.  It lays out lines and not rows.
+  Redo of it leaves the cursor where Beautify had left it.
 * Delete to End of Line deleted only to where the window wraps a long line, and
   nothing at the end of such a row.  It deletes to the end of the line.  Tab
   over a selection inside one line indented the line when the selection went

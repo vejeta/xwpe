@@ -1929,6 +1929,183 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
  e_mk_beauty_place(b, plan_);
 }
 
+/* Room a line may gain on the copy Beautify lays out unwrapped: its new indent, and a
+   few blanks at each brace and label.  A line that gains more wraps there. */
+#define E_BEAUTY_ROOM 1024
+/* Each row of that copy has room for its width, so one very long line in a text of many
+   lines would ask for gigabytes.  Over this many bytes the copy is narrower than the
+   line, which is laid out by rows then; how wide hangs on the size of the text and never
+   on Max. Columns. */
+#define E_BEAUTY_COPY_MAX (64 * 1024 * 1024)
+
+/* The bytes of the longest line of @b when one of them wraps, else 0. */
+static int e_beauty_longest_line(const BUFFER *b)
+{
+ int y, len = 0, longest = 0, wraps = 0;
+
+ for (y = 0; y < b->mxlines; y++)
+ {
+  len += wpe_row_len(b, y);
+  if (longest < len)
+   longest = len;
+  if (wpe_row_ends_line(b, y))
+   len = 0;
+  else if (y < b->mxlines - 1)
+   wraps = 1;
+ }
+ return(wraps ? longest : 0);
+}
+
+/* How wide the copy of @b is whose longest line has @longest bytes. */
+static int e_beauty_copy_width(const BUFFER *b, int longest)
+{
+ int lines = e_buffer_line_of_row(b, b->mxlines - 1) + 1, width = longest + E_BEAUTY_ROOM;
+
+ if (width > E_BEAUTY_COPY_MAX / lines)
+  width = E_BEAUTY_COPY_MAX / lines;
+ return(width > b->mx.x ? width : b->mx.x);
+}
+
+/* The place @p of @from as a place of @to, where the same lines stand on other rows. */
+static POINT e_beauty_place(const BUFFER *from, POINT p, const BUFFER *to)
+{
+ WpeLinePlace lp;
+ POINT out = p;
+
+ if (p.y < 0)
+  return(p);
+ e_buffer_file_place(from, &p, &lp);
+ e_buffer_row_place(to, &lp, &out);
+ return(out);
+}
+
+/* Where a marker stands, in words the layout does not change: its line, and the
+   characters that are no blanks in front of it there. */
+typedef struct
+{
+ int line;                      /* -1: not set */
+ int solid;
+} EBeautyMark;
+
+static int e_beauty_blank(int c)
+{
+ return(c == ' ' || c == '\t');
+}
+
+/* Note the markers of @b in @at. */
+static void e_beauty_marks_note(BUFFER *b, EBeautyMark *at)
+{
+ const POINT *pt = e_window_screen(b->f)->pt;
+ int n, y, x;
+
+ for (n = 0; n < E_MARKERS; n++)
+ {
+  at[n].line = -1;
+  at[n].solid = 0;
+  if (pt[n].y < 0 || pt[n].y >= b->mxlines)
+   continue;
+  at[n].line = e_buffer_line_of_row(b, pt[n].y);
+  for (y = wpe_line_first_row(b, pt[n].y); y <= pt[n].y; y++)
+   for (x = 0; x < wpe_row_len(b, y) && (y < pt[n].y || x < pt[n].x); x++)
+    at[n].solid += !e_beauty_blank(wpe_row_byte(b, y, x));
+ }
+}
+
+/* Put the markers noted in @at on their characters in the text laid out. */
+static void e_beauty_marks_back(BUFFER *b, const EBeautyMark *at)
+{
+ int n, y, x, last, left;
+
+ for (n = 0; n < E_MARKERS; n++)
+ {
+  if (at[n].line < 0)
+   continue;
+  y = e_buffer_row_of_line(b, at[n].line);
+  last = wpe_line_last_row(b, y);
+  for (x = 0, left = at[n].solid; ; x++)
+  {
+   while (x >= wpe_row_len(b, y) && y < last)
+   {
+    y++;
+    x = 0;
+   }
+   if (x >= wpe_row_len(b, y))
+    break;
+   if (e_beauty_blank(wpe_row_byte(b, y, x)))
+    continue;
+   if (left == 0)
+    break;
+   left--;
+  }
+  e_buffer_markers_put_at(b, 1U << n, y, x);
+ }
+}
+
+/* Lay the text of @b out on @wide, whose rows are its lines, and put the result into
+   the user's text as one change.  Return: as e_edit_action_run. */
+static int e_beauty_on_lines(BUFFER *b, BUFFER *wide, EBeautyPlan *plan)
+{
+ EBeautyPlan on_lines = *plan;
+ EBeautyMark marks[E_MARKERS];
+ char *text = e_eol_buffer_text(b);
+ int r = E_BUFFER_NOMEM;
+
+ if (text != NULL)
+  r = e_eol_replace_all(wide, text, E_BUFFER_STEP_COVERED, E_EOL_ROWS);
+ free(text);
+ if (r != E_BUFFER_OK)
+  return(E_BUFFER_NOMEM);
+ on_lines.sa = e_beauty_place(b, plan->sa, wide);
+ on_lines.se = e_beauty_place(b, plan->se, wide);
+ on_lines.sb = e_beauty_place(b, plan->sb, wide);
+ e_mk_beauty_pieces(wide, e_window_screen(wide->f), 0, &on_lines);
+ if (wide->refusals > 0)
+  return(E_BUFFER_NOMEM);
+ if (e_work_finish())
+  return(E_BUFFER_STOPPED);
+ if ((text = e_eol_buffer_text(wide)) == NULL)
+  return(E_BUFFER_NOMEM);
+ e_beauty_marks_note(b, marks);
+ r = e_eol_replace_all(b, text, E_BUFFER_STEP_NEW, E_EOL_ROWS);
+ free(text);
+ if (r != E_BUFFER_OK)
+  return(r);
+ e_beauty_marks_back(b, marks);
+ plan->sa = e_beauty_place(wide, on_lines.sa, b);
+ plan->se = e_beauty_place(wide, on_lines.se, b);
+ plan->sb = e_beauty_place(wide, on_lines.sb, b);
+ return(r);
+}
+
+/**
+ * e_beauty_run - Lay the text of @b out as @plan says, as one change made whole or
+ * not at all.
+ *
+ * What the user gets: the layout does not hang on Max. Columns.  Where a line wraps,
+ * the text is laid out on a copy with each line on one row; the layout reads rows,
+ * and a row's start in the middle of a line is no start for it.
+ * Return: as e_edit_action_run; @plan has the block and the cursor on the new rows.
+ */
+static int e_beauty_run(BUFFER *b, EBeautyPlan *plan)
+{
+ BUFFER *wide;
+ int r, longest = e_beauty_longest_line(b);
+
+ if (longest == 0)
+  /* The copy holds the text from its first row to its last: the layout runs past a string or
+     a comment to the end of it, so no row below the block may be left out. */
+  return(e_edit_action_run(b, 0, b->mxlines - 1, E_BUFFER_FAULT_NONE, E_BEAUTIFY_WORK,
+                           e_mk_beauty_pieces, plan));
+ wide = e_buffer_shell_new(b, e_beauty_copy_width(b, longest));
+ if (wide == NULL)
+  return(E_BUFFER_NOMEM);
+ e_buffer_step_begin(b);
+ r = e_beauty_on_lines(b, wide, plan);
+ e_buffer_step_end(b);
+ e_buffer_shell_free(wide);
+ return(r);
+}
+
 /**
  * e_mk_beauty - Beautify the text of window @f: the whole file, the block or
  * the part below the cursor, with indents of @ndif columns.
@@ -1946,6 +2123,7 @@ int e_mk_beauty(int sw, int ndif, FENSTER *f)
  EBeautyPlan plan;
  WpeWork work;
  char said[E_SAY_STOPPED_ROOM];
+ POINT before, left;
  int made;
 
  /* Beautify asks before reserving memory, so a closed window only says why. */
@@ -1953,21 +2131,23 @@ int e_mk_beauty(int sw, int ndif, FENSTER *f)
  if (f == NULL)
   return(0);
  b = e_window_text(f);
+ before = b->b;
  s = e_window_screen(f);
  plan.tabn = f->ed->tabn;  plan.sw = sw;  plan.ndif = ndif;
  plan.sa = s->mark_begin;  plan.se = s->mark_end;  plan.sb = b->b;
  WpeMouseChangeShape(WpeWorkingShape);
  e_work_begin(&work, E_BEAUTIFY_WORK, 0);
- /* The copy holds the text from its first row to its last: the layout runs past a string or
-    a comment to the end of it, so no row below the block may be left out. */
- made = e_edit_action_run(b, 0, b->mxlines - 1, E_BUFFER_FAULT_NONE, E_BEAUTIFY_WORK,
-                          e_mk_beauty_pieces, &plan);
+ e_buffer_step_begin(b);
+ made = e_beauty_run(b, &plan);
  e_work_end(&work);
  if (made == E_BUFFER_OK)
  {
   e_buffer_block_carry(b, &plan.sa, &plan.se);          /* the user's block and cursor, as before it */
   e_buffer_cursor_set(b, plan.sb.y, plan.sb.x);
+  left = b->b;
+  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &before, &left);
  }
+ e_buffer_step_end(b);
  if (made == E_BUFFER_STOPPED)
  {
   e_work_stopped_line(said, sizeof said, E_BEAUTIFY_STOPPED);
