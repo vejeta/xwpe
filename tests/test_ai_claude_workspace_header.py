@@ -70,10 +70,12 @@ def _ask_once(tmp_path, env_more):
 
 
 # @scenario SC-ai-options-long-key-sent
+@pytest.mark.parametrize("fives", [600, 6000], ids=["3000-bytes", "30000-bytes"])
 @pytest.mark.parametrize("kept", ["environment", "file"])
-def test_a_long_key_and_workspace_id_are_sent_whole(tmp_path, kept):
-    """A token of a login service is some thousand bytes: a cut one is refused by the server with no reason."""
-    key = "".join("k%04d" % i for i in range(600))
+def test_a_long_key_and_workspace_id_are_sent_whole(tmp_path, kept, fives):
+    """A token of a login service is some thousand bytes: a cut one is refused by the server with no reason.  The
+    request is as long as the key needs."""
+    key = "".join("k%04d" % i for i in range(fives))
     space = "wrkspc_" + "".join("w%04d" % i for i in range(300))
     env = {"ANTHROPIC_API_KEY": key, "ANTHROPIC_WORKSPACE_ID": space}
     if kept == "file":

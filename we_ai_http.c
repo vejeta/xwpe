@@ -1084,29 +1084,24 @@ ssize_t wpe_http_read(wpe_http_conn *c, void *buf, size_t n)
  * retried with the same buffer and length (both libraries require that),
  * which the buffer held here guarantees; no write ever waits. */
 
-/* Room for the request line and the headers of any request the assistant sends. */
-#define AI_HTTP_HEADER_MAX 8192
-
 /**
- * wpe_http_header_text - Write the request line and the headers into @hdr.
- * @c: the connection (Host); @method, @path: the request; @headers: the
+ * wpe_http_header_text - The request line and the headers of a request, in memory of their own (free it).
+ * @len: receives the bytes; @c: the connection (Host); @method, @path: the request; @headers: the
  * caller's extra headers, NULL-terminated, or NULL; @body: the body or NULL.
  *
- * A request whose line or headers do not fit is not built at all (a request
- * with a header missing would reach the server as a different request), and
- * nothing is written past @sz.
- * Return: the header's length, or 0 when it does not fit.
+ * What the user gets: a key of any length is sent whole.  How long a header may be is the server's to say, and
+ * its answer reaches the pane.
+ * Return: the text, or NULL out of memory (a request with a header missing would be a different request).
  */
-size_t wpe_http_header_text(char *hdr, size_t sz, const wpe_http_conn *c,
-                            const char *method, const char *path,
-                            const char *const *headers, const char *body)
+char *wpe_http_header_text(size_t *len, const wpe_http_conn *c,
+                           const char *method, const char *path,
+                           const char *const *headers, const char *body)
 {
  WpeFmtText t;
  char at[HTTP_AT_MAX];
- size_t len;
  int i;
  http_conn_name(c, at, sizeof at);
- wpe_fmt_begin_whole(&t, hdr, sz);
+ wpe_fmt_begin_heap(&t);
  wpe_fmt_add(&t, "%s %s HTTP/1.1\r\n", method, (path && *path) ? path : "/");
  wpe_fmt_add(&t, "Host: %s\r\n", at);
  wpe_fmt_add(&t, "User-Agent: xwpe\r\n");
@@ -1117,24 +1112,23 @@ size_t wpe_http_header_text(char *hdr, size_t sz, const wpe_http_conn *c,
  if (body)
   wpe_fmt_add(&t, "Content-Length: %zu\r\n", strlen(body));
  wpe_fmt_add(&t, "\r\n");
- if (wpe_fmt_end(&t, &len) != WPE_FMT_OK)
-  return 0;
- return len;
+ return wpe_fmt_end_heap(&t, len);
 }
 
 int wpe_http_send_begin(wpe_http_conn *c, const char *method, const char *path,
                         const char *const *headers, const char *body)
 {
- char hdr[AI_HTTP_HEADER_MAX];
- size_t hlen = wpe_http_header_text(hdr, sizeof hdr, c, method, path, headers, body);
- size_t blen = body ? strlen(body) : 0;
- if (hlen == 0)
+ size_t hlen = 0, blen = body ? strlen(body) : 0;
+ char *whole = NULL, *hdr = wpe_http_header_text(&hlen, c, method, path, headers, body);
+ if (!hdr)
   return -1;
+ whole = realloc(hdr, hlen + blen + 1);
+ if (!whole) {
+  free(hdr);
+  return -1;
+ }
  free(c->out);
- c->out = malloc(hlen + blen + 1);
- if (!c->out)
-  return -1;
- memcpy(c->out, hdr, hlen);
+ c->out = whole;
  if (blen)
   memcpy(c->out + hlen, body, blen);
  c->out_len = hlen + blen;
