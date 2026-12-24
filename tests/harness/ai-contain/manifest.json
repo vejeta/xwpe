@@ -727,6 +727,7 @@
   {"id": "SC-ai-contain-p4c-save-user-only", "needs": ["fact:namespaces", "fact:open-network"], "requirement": "A save from a start folder puts the hosts in the user's own file and not in the project's", "layer": "ncurses", "test": "tests/test_ai_contain_egress_hosts.py::test_a_save_from_a_start_folder_puts_the_hosts_in_the_users_file", "status": "new"},
   {"id": "SC-ai-contain-p4c-unit-note", "requirement": "The user is told when the hosted command has no hosts and which entries were dropped", "layer": "c-unit", "test": "test_ai_contain", "status": "new"},
   {"id": "SC-ai-contain-p4c-unit-slots", "requirement": "The hosted command has a proxy of its own with its own port and credential", "layer": "c-unit", "test": "test_ai_contain", "status": "new"},
+  {"id": "SC-ai-contain-egress-early-answer", "requirement": "An answer the host gave before it closed reaches the client, though the client was still sending", "layer": "c-unit", "test": "test_ai_egress", "status": "new"},
   {"id": "SC-ai-contain-p4c-unit-own-list", "requirement": "The user's own list has no built-in host", "layer": "c-unit", "test": "test_ai_egress", "status": "new"},
   {"id": "SC-ai-contain-p4c-unit-clean", "requirement": "The user's list keeps host names and names every dropped entry with its reason", "layer": "c-unit", "test": "test_ai_egress", "status": "new"},
   {"id": "SC-ai-contain-p4c-unit-room", "requirement": "A list that does not fit drops the entries that do not fit, whole", "layer": "c-unit", "test": "test_ai_egress", "status": "new"},

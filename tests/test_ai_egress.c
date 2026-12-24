@@ -95,7 +95,7 @@ int getaddrinfo(const char *node, const char *service, const struct addrinfo *hi
 /* ---- the test's own place the proxy may reach: an echo server that upper-cases ---- */
 
 typedef struct { int fd; char *buf; size_t len; } Echo;
-static struct { int listen_fd, port, accepted; Echo conns[ECHO_MAX]; } up;
+static struct { int listen_fd, port, accepted, hold, held_fd; Echo conns[ECHO_MAX]; } up;
 
 static void nonblock(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK); }
 
@@ -142,6 +142,7 @@ static void echo_on_accept(int fd, void *data)
  (void)data;
  if (c < 0) return;
  up.accepted++;
+ if (up.hold) { up.held_fd = c; return; }      /* the row speaks for the host itself */
  for (i = 0; i < ECHO_MAX; i++)
   if (up.conns[i].fd < 0) {
    nonblock(c);
@@ -322,6 +323,39 @@ static void test_a_listed_host_on_443_with_the_credential_is_tunnelled(void)
  check(strstr(got, "PING") != NULL, "bytes go to the host and its answer comes back");
  check(up.accepted == 1, "exactly one connection reached the host");
  check(traced("egress allow host=api.anthropic.com port=443"), "the allowed request is traced");
+ close(fd);
+ wpe_egress_stop(e);
+ upstream_stop();
+}
+
+#define UPLOAD_BYTES 131072   /* more than one buffer of the proxy, so it writes again after the host is gone */
+
+/* @scenario SC-ai-contain-egress-early-answer */
+static void test_an_answer_the_host_gave_before_it_closed_reaches_the_client(void)
+{
+ static char upload[UPLOAD_BYTES];
+ WpeEgress *e;
+ int fd = -1, eof = 0;
+ char got[ANSWER_MAX];
+ size_t have = 0;
+ ssize_t w;
+ long left;
+ test_watchdog_case("an early answer", CASE_SECS);
+ upstream_start();
+ up.hold = 1;
+ up.held_fd = -1;
+ e = proxy(NULL, HOST_LISTED, 0);
+ check(ask(e, HOST_LISTED ":443", wpe_egress_credential(e), 1, &fd) == 200, "the tunnel opens");
+ for (left = test_scaled_ms(ANSWER_LIMIT_MS); left > 0 && up.held_fd < 0; left -= LOOP_SLICE_MS)
+  wpe_fd_poll(LOOP_SLICE_MS);
+ memset(upload, 'u', sizeof upload);
+ w = write(fd, upload, sizeof upload);          /* he is still sending ... */
+ send_text(up.held_fd, "TOO LARGE");            /* ... and the host has said its word */
+ close(up.held_fd);
+ got[0] = '\0';
+ for (left = test_scaled_ms(ANSWER_LIMIT_MS); left > 0 && !eof && !strstr(got, "TOO LARGE"); left -= LOOP_SLICE_MS)
+  eof = pump(fd, got, &have, sizeof got);
+ check(w > 0 && strstr(got, "TOO LARGE") != NULL, "the client reads why the host closed, though its own bytes had nowhere to go");
  close(fd);
  wpe_egress_stop(e);
  upstream_stop();
@@ -808,6 +842,7 @@ int main(void)
 {
  main_thread = pthread_self();
  test_a_listed_host_on_443_with_the_credential_is_tunnelled();
+ test_an_answer_the_host_gave_before_it_closed_reaches_the_client();
  test_no_credential_or_a_wrong_one_gets_407_and_connects_nothing();
  test_a_port_other_than_443_is_refused();
  test_a_host_the_list_does_not_name_is_refused();

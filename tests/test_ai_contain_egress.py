@@ -113,11 +113,12 @@ def proxy_address():
 
 
 def read_status(sock):
-    """The status code of the proxy's answer, 0 when it closed with none."""
+    """The status code of the proxy's answer, 0 when it closed with none.  Read to the blank line and not
+    past it: under load the host's first words can come in the same piece."""
     head = b""
     while b"\r\n\r\n" not in head:
         try:
-            chunk = sock.recv(512)
+            chunk = sock.recv(1)
         except OSError:
             return 0
         if not chunk:

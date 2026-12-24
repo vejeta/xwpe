@@ -66,6 +66,7 @@ typedef struct {
  size_t len, off;
  int    eof;         /* the source said it has no more */
  int    shut;        /* the destination was told */
+ int    sink;        /* the destination takes no more: what the source still sends is dropped */
  int    bounded;     /* only @left more bytes are read from the source (a request body) */
  long long left;
  int    keep_open;   /* the end of this direction is not sent on: a server that sees the
@@ -1359,6 +1360,10 @@ static long egress_drain(EgressDir *d, int to)
 {
  long moved = 0;
 
+ if (d->sink) {
+  moved = (long)(d->len - d->off);
+  d->off = d->len;
+ }
  while (d->off < d->len) {
   ssize_t n = send(to, d->buf + d->off, d->len - d->off, MSG_NOSIGNAL);
 
@@ -1376,6 +1381,23 @@ static long egress_drain(EgressDir *d, int to)
 }
 
 /**
+ * egress_host_takes_no_more - The host closed while the client still sends.
+ * @c: the tunnel; @d: the direction whose write failed.
+ * Return: 1 when the tunnel goes on without that direction, 0 when it must close.
+ *
+ * What the user gets: a host that refuses an upload says why and closes.  The client's further bytes are read and
+ * dropped, and the answer still reaches it, so the engine reports the host's reason and not a broken connection.
+ */
+static int egress_host_takes_no_more(const EgressConn *c, EgressDir *d)
+{
+ if (d != &c->up)
+  return 0;                        /* the client is gone: nobody is left to hear anything */
+ d->sink = 1;
+ d->len = d->off = 0;
+ return 1;
+}
+
+/**
  * egress_pump_dir - Move one direction as far as the sockets allow.
  * @d: the direction; @from, @to: its source and destination.
  * Return: 0, or -1 when the tunnel must close.
@@ -1389,9 +1411,15 @@ static int egress_pump_dir(EgressConn *c, EgressDir *d, int from, int to)
   int got;
 
   got = egress_fill(d, from);
+  if (got < 0 && d == &c->down && c->up.sink) {
+   d->eof = 1;                     /* the host's reset after its last word is the end of its answer */
+   got = 0;
+  }
   if (got < 0)
    return -1;
   moved = egress_drain(d, to);
+  if (moved < 0 && egress_host_takes_no_more(c, d))
+   moved = 0;
   if (moved < 0)
    return -1;
   if (moved > 0 || got > 0)
