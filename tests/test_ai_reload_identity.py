@@ -75,6 +75,9 @@ def _asked(screen):
 
 
 # @scenario SC-ai-edit-66
+@pytest.mark.skipif(not hasattr(LIBC, "inotify_init"),
+                    reason="the other program of the row watches the folder with inotify, which "
+                           "this system does not have")
 def test_a_file_another_program_replaced_after_the_reload_read_it_is_not_overwritten_unasked(tmp_path):
     """The window holds the hook's text; a program replaces the file right after that read.  The save asks."""
     hook = _hook_script(tmp_path, RENAME)

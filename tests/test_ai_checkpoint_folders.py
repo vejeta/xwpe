@@ -16,6 +16,7 @@ import os
 import pytest
 
 import gui_owner
+import procinfo
 from build_config import requires
 from host_tools import needs
 from wpe_driver import (WpeSession, ALT, wait_trace, wait_until, wait_screen, wait_box_keys,
@@ -29,6 +30,12 @@ pytestmark = [
     requires("enable-ai"),
     needs("git"),
     pytest.mark.wpe_row_budget(ROW_BUDGET_S),
+    # The rows write the record of an editor that is gone in the form this system's readers take:
+    # Linux's boot id, process start ticks, pid namespace and /etc/machine-id.  Another system gives
+    # these in its own words (a sysctl, a kernel start time), which the C unit test_ai_ckfolder
+    # writes through the editor's own readers on every system.
+    pytest.mark.skipif(not procinfo.IS_LINUX,
+                       reason="the rows write Linux's boot id, start ticks and machine id by hand"),
 ]
 
 NO_SUCH_PID = 2147483646

@@ -9,12 +9,20 @@ file is compared too, a link at a place is refused, more places than the helper'
 descriptors are all compared, and a folder that changed legitimately between two starts is not refused.
 """
 import os
+import sys
 
 import pytest
 from build_config import requires
 from gui_owner import run_tool
 
-pytestmark = [requires("enable-ai")]
+pytestmark = [
+    requires("enable-ai"),
+    # The places a hosted engine is shown are pinned with O_PATH descriptors (we_pin.h): without
+    # them (macOS, the BSDs) nothing is pinned and the helper takes no --same entry, so there is
+    # no check to run.
+    pytest.mark.skipif(not sys.platform.startswith("linux"),
+                       reason="the places are pinned with O_PATH, which this system does not have"),
+]
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 HELPER = os.environ.get("XWPE_CONTAIN_BIN") or os.path.join(ROOT, "xwpe-contain")
