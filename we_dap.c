@@ -1357,6 +1357,45 @@ static int dap_is_mark_word(const char *txt)
  return strncmp(p, DAP_MARK_WORD_AT, strlen(DAP_MARK_WORD_AT)) == 0;
 }
 
+/* gdb's words when a mark it was asked for has no code to sit on: "No
+   compiled code for line N in file ...", and "Breakpoint N (...) pending.",
+   each after a warning sign and a blank. */
+#define DAP_NO_CODE_WORD   "No compiled code for line "
+#define DAP_PENDING_WORD   " pending"
+
+/**
+ * dap_is_refused_mark_word - Is @txt gdb's own word for a mark it could not
+ * place (no code at that line), or left pending?
+ * @txt: the text of an output event.
+ *
+ * What the user gets: a mark set on an empty line while the program is
+ * stopped is told on the status row, as it always was, and Messages does not
+ * open with words that the program never printed.
+ * Return: 1 for "No compiled code for line N ..." and for "Breakpoint N (...)
+ * pending.", else 0.
+ */
+static int dap_is_refused_mark_word(const char *txt)
+{
+ const char *p = txt;
+ size_t n;
+
+ while (*p && !isalpha((unsigned char)*p))
+  p++;                                 /* the sign gdb puts before a warning */
+ if (strncmp(p, DAP_NO_CODE_WORD, strlen(DAP_NO_CODE_WORD)) == 0)
+  return 1;
+ if (strncmp(p, DAP_MARK_WORD, strlen(DAP_MARK_WORD)) != 0)
+  return 0;
+ p += strlen(DAP_MARK_WORD);
+ if (!isdigit((unsigned char)*p))
+  return 0;
+ n = strlen(p);
+ while (n > 0 && (p[n - 1] == '\n' || p[n - 1] == '.'))
+  n--;
+ return n >= strlen(DAP_PENDING_WORD) &&
+        strncmp(p + n - strlen(DAP_PENDING_WORD), DAP_PENDING_WORD,
+                strlen(DAP_PENDING_WORD)) == 0;
+}
+
 #define DAP_START_WORDS_MAX 8192   /* the most of the start's stderr that is kept */
 
 /**
@@ -1412,8 +1451,9 @@ static void dap_output_event(e_dap_session *s, struct json_object *body)
   return;
  if (!dap_output_is_programs(obj_str(body, "category")))
   return;
- if (s->run == DAP_RUN_STOPPED && dap_is_mark_word(txt))
-  return;      /* gdb's word for the mark it set at this stop */
+ if (s->run == DAP_RUN_STOPPED &&
+     (dap_is_mark_word(txt) || dap_is_refused_mark_word(txt)))
+  return;      /* gdb's word for the mark it set, or could not set, at this stop */
  s->host.on_output(txt, s->host.ud);
 }
 

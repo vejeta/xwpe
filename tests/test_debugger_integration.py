@@ -7815,6 +7815,43 @@ def test_a_breakpoint_set_at_a_stop_under_gdb_adds_no_program_output(tmp_path):
             "gdb's word for the mark is not program output:\n%s" % _screen(w)
 
 
+EMPTY_LINE_RUST = (
+    "fn main() {\n"
+    "    let x = 3;\n"
+    "\n"
+    "    println!(\"END {}\", x);\n"
+    "}\n"
+    "\n"
+    "\n"
+)
+EMPTY_LINE = 7     # past the last line of code: gdb has no code to bind it to
+GDB_REFUSAL_WORDS = ("No compiled code", "(-source")
+
+
+# @scenario SC-debug-164
+def test_a_breakpoint_on_an_empty_line_at_a_stop_under_gdb_adds_no_program_output(tmp_path):
+    """gdb answers a mark on a line with no code with words of its own ("No
+    compiled code for line 3", "Breakpoint 2 ... pending"): they are not the
+    program's, so Messages does not show them; the status row says that the
+    mark is not placed."""
+    _need("rustc", "gdb")
+    with WpeSession(str(tmp_path), EMPTY_LINE_RUST, filename="main.rs", wait=2.0,
+                    env_extra={"XWPE_DAP_ADAPTER": "gdb"}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) is not None,
+                         RUST_START_TIMEOUT_S), \
+            _wait_failed(w, "gdb should stop at the start of main")
+        _go_to_line(w, EMPTY_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+        w._drain(NOTHING_MORE_S)
+        screen = _screen(w)
+        for words in GDB_REFUSAL_WORDS:
+            assert words not in screen, \
+                "gdb's word %r is not program output:\n%s" % (words, screen)
+        assert "not confirmed" in _bottom_bar(w), \
+            "the status row says the mark is not placed:\n%s" % screen
+
+
 GDB_C_MARK_WORDS = ("Breakpoint 2 at", "Breakpoint 2,")
 
 
