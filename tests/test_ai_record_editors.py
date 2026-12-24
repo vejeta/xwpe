@@ -1,12 +1,14 @@
 """Two editors on one folder share the conversation's record by its rules.
 
 Every turn has a name of its own, so two records join by name in the order of the turns' birth; a clear is an event
-with a number, so an editor that had not heard of it drops the turns it had from before and keeps the ones it made
-since; what was read only grows.  Here the built-in chat of two editors with the scripted backend; the hosted talk's
-rows are in test_ai_host_talk.py.
+with a name of its own, so an editor that had not heard of it drops the turns it had from before and keeps the ones
+it made since; what was read only grows.  Here the built-in chat of two editors with the scripted backend; the
+hosted talk's rows are in test_ai_host_talk.py, and every order of the events is played by test_ai_record.c.
 """
+import fcntl
 import glob
 import json
+import os
 
 from build_config import requires
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until
@@ -94,6 +96,31 @@ def test_two_clears_in_a_row_do_not_take_what_the_other_editor_says_next(tmp_pat
     turns = " ".join(_turns(ws))
     assert "question one" not in turns, "a cleared turn came back: %s" % turns
     assert "question two" in turns and "question three" in turns, "what was said after the clears was lost: %s" % turns
+
+
+# @scenario SC-ai-agent-186
+def test_a_clear_that_cannot_reach_the_disk_says_so(tmp_path):
+    """Another editor holds the record for longer than a clear waits: the clear is made here, the line says that it is
+    NOT on the disk, and nothing was written; the next try, with the record free, writes it."""
+    ws = tmp_path
+    with WpeSession(str(ws), TEXT, env_extra=ENV) as a:
+        _ask(a, "question one", True, 1)
+        assert wait_until(a, lambda: "question one" in " ".join(_turns(ws)), WAIT_S, what="the first turn to be kept")
+        folder = ws / ".local" / "state" / "xwpe" / "ai"
+        fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            a.key(ALT.AI)
+            a.key("n", delay=0.8)
+            assert wait_until(a, lambda: "NOT on the disk" in "\n".join(a.display()), WAIT_S,
+                              what="the line that says the clear is not on the disk")
+            assert "question one" in " ".join(_turns(ws)), "the record was written while it was locked"
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+        a.key(ALT.AI)
+        a.key("n", delay=0.8)                           # the record is free: the clear reaches the disk
+        assert wait_until(a, lambda: _record(ws) is None, WAIT_S, what="the clear to reach the disk")
 
 
 # @scenario SC-ai-agent-186
