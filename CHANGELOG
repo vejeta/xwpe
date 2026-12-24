@@ -415,6 +415,10 @@ Bugs fixed in 1.6.x:
   for good; now Alt-A O and r bring them back, new files too, until your next
   task.  A file you wrote since is left alone, and one too large to keep is named
   before you answer.
+* Alt-A Y, the permission dial, pressed while the assistant asked you something was
+  read as a yes: the command ran, the file was written, the engine was allowed.
+  Alt-A N refused.  The letter behind Alt-A, Alt-Q, Ctrl-G, Ctrl-K or Ctrl-O now
+  never answers a question, and Alt-A Esc only takes Alt-A back.
 * What a hosted engine, or a hook of its own, wrote as soon as it started was
   taken for yours: a new file was not named in the review, and r could not bring
   back your text of a changed one.  The checkpoint is now taken before the engine

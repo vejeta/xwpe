@@ -566,6 +566,28 @@ int wpe_binding_prefix_folds_control(int style)
  return(style == WPE_STYLE_BORLAND);
 }
 
+/* The action that starts each context of a second key: one for each WPE_CTX_PREFIX_*, which the unit test counts. */
+static const struct { int context; WpeAction action; } wpe_prefixes[] = {
+ { WPE_CTX_PREFIX_K, WPE_ACT_K_PREFIX }, { WPE_CTX_PREFIX_O, WPE_ACT_O_PREFIX },
+ { WPE_CTX_PREFIX_DEBUG, WPE_ACT_DEBUG_PREFIX }, { WPE_CTX_PREFIX_LSP, WPE_ACT_LSP_PREFIX },
+ { WPE_CTX_PREFIX_AI, WPE_ACT_AI_PREFIX }
+};
+
+/** wpe_binding_prefix - See we_bindings.h. */
+WpeAction wpe_binding_prefix(int code, int style)
+{
+ size_t i, k;
+
+ for (i = 0; i < WPE_BINDING_COUNT; i++) {
+  const WpeBinding *row = &wpe_bindings[i];
+
+  if (row->code != code || !(row->styles & WPE_STYLE_BIT(style))) continue;
+  for (k = 0; k < sizeof wpe_prefixes / sizeof wpe_prefixes[0]; k++)
+   if (row->action == wpe_prefixes[k].action) return(row->action);
+ }
+ return(WPE_ACT_NONE);
+}
+
 int wpe_binding_first_code(WpeAction action, int style, int context)
 {
  size_t i;

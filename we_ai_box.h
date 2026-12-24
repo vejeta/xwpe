@@ -112,7 +112,8 @@ int wpe_ai_question_armed(void);                 /* does the open question take 
 void wpe_ai_question_settled(const struct WpeAsk *ask); /* the question was shown and what was typed before it dropped: text typed unarms it */
 int wpe_ai_question_may_answer(int c);           /* may this answer key answer now (a full second with no key)? says "Press y again" if not */
 int wpe_ai_question_repeat_key(void);           /* the key said to be pressed again in a second, or 0 */
-#define WPE_AI_QUESTION_NOTE (-2)                /* wpe_ai_question_key: a box has a note to draw on its key row */
+int wpe_ai_question_not_now(void);              /* did Alt-A and a letter just do nothing here? */
+#define WPE_AI_QUESTION_NOTE (-2)                /* wpe_ai_question_key, to a box: draw the key row again, no key came */
 void wpe_ai_question_acted(void);                /* the user confirmed a dialog of the assistant's: the next question follows it */
 void wpe_ai_question_not_mine(int c);          /* the owner ignored a key: the user is typing, the question is unarmed */
 int wpe_ai_question_enter_ok(void);             /* does Enter answer it (not while it waits for another key)? */

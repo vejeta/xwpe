@@ -754,6 +754,28 @@ static void test_dispatch(void)
 		fail("list close code", 0, "?", "Ctrl-F4");
 }
 
+/* The first half of a key of two presses is told from a key that stands alone, and no context of a second key is
+   without the key that leads to it: a new one is seen here before it is an answer to a question. */
+static void test_prefixes(void)
+{
+	unsigned long contexts = WPE_CTXM_PREFIX;
+	int c, keys = 0, wanted = 0;
+
+	for (; contexts; contexts &= contexts - 1) wanted++;
+	for (c = CODE_LOW; c != CODE_END; c = next_code(c))
+		if (wpe_binding_prefix(c, WPE_STYLE_BORLAND) != WPE_ACT_NONE) keys++;
+	if (keys != wanted)
+		fail("prefix keys", keys, "one for each context of a second key", "another number");
+	if (wpe_binding_prefix(AltA, WPE_STYLE_BORLAND) != WPE_ACT_AI_PREFIX ||
+	    wpe_binding_prefix(CtrlK, WPE_STYLE_MODERN) != WPE_ACT_K_PREFIX)
+		fail("prefix", AltA, "its action", "another");
+	if (wpe_binding_prefix(CtrlO, WPE_STYLE_BORLAND) != WPE_ACT_O_PREFIX ||
+	    wpe_binding_prefix(CtrlO, WPE_STYLE_MODERN) != WPE_ACT_NONE)
+		fail("Ctrl-O", CtrlO, "a prefix in the Borland keys alone", "the other");
+	if (wpe_binding_prefix('y', WPE_STYLE_BORLAND) != WPE_ACT_NONE || wpe_binding_prefix(0, WPE_STYLE_BORLAND) != WPE_ACT_NONE)
+		fail("prefix", 'y', "stands alone", "a prefix");
+}
+
 /* ------------------------------------------------------------------ */
 /* the Modern style's own rows                                         */
 
@@ -1674,6 +1696,7 @@ int main(void)
 	test_menu_key_shadowing();
 	test_shadowing_in_a_table_of_its_own();
 	test_dispatch();
+	test_prefixes();
 	test_modern_table();
 	test_delivery();
 	test_bars();

@@ -172,7 +172,9 @@ says @samp{The assistant asks: Esc, then Alt-A O}: leave with @key{Esc} first.
 To work from the pane, go there with
 @kbd{Alt-A a}: its questions then open by themselves.  A question that comes in
 a box over your window (a write with its changes, a Multi-file edit) opens by
-itself as before.  The key that opens a question is never its answer.  A question the assistant could not foresee opens all the same, but
+itself as before.  The key that opens a question is never its answer, and
+neither is the letter behind a prefix: @kbd{Alt-A Y} at a question is not a
+@kbd{y}, and @kbd{Alt-A} @key{Esc} only takes @kbd{Alt-A} back.  A question the assistant could not foresee opens all the same, but
 unarmed: its last row says @samp{Alt-A O to answer}, no letter, @key{Enter}
 or click answers it until that key comes, and @key{Esc} refuses it.  In a
 question that opened by itself a key that means nothing to it (a letter that

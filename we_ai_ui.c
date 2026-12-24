@@ -9830,6 +9830,8 @@ typedef struct {
    widest form, with Enter, is the width the key row keeps free for a note. */
 #define AI_BOX_PRESS_WORD       "Press "
 #define AI_BOX_PRESS_AGAIN_FMT  "  " AI_BOX_PRESS_WORD "%s again in a second"
+/* Alt-A and a letter at a question that cannot be left for later: the key did nothing. */
+#define AI_BOX_NOT_NOW          AI_BOX_PRESS_WORD "that key after your answer"
 #define AI_BOX_NOTE_WIDTH       36
 #define AI_KEY_WORD_MAX         16
 /* What a key of the box decided besides an answer: nothing, or "closed for now". */
@@ -10134,7 +10136,9 @@ static const char *ai_box_key_note(void)
  WPE_FMT_SHOWN(tail, "%s", "");
  if (!wpe_ai_question_armed())
   return tail;
- if (again) {
+ if (wpe_ai_question_not_now()) {
+  WPE_FMT_SHOWN(tail, "  %s", AI_BOX_NOT_NOW);
+ } else if (again) {
   WPE_FMT_SHOWN(tail, AI_BOX_PRESS_AGAIN_FMT, ai_key_name(again));
  } else if (!wpe_ai_question_enter_ok()) {
   WPE_FMT_SHOWN(tail, "%s", AI_BOX_ENTER_LOCKED);
@@ -10451,7 +10455,10 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
   if ((!was_armed && wpe_ai_question_armed()) || (!was_enter && wpe_ai_question_enter_ok())) {
    if (ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
     break;                 /* armed: the key row is the box's own now */
-  }
+  } else if (c == WPE_AI_QUESTION_NOTE && ai_ask_box_scroll_to(&s, s.top) != WPE_BOX_DRAWN)
+   break;
+  if (c == WPE_AI_QUESTION_NOTE)
+   continue;
   fr = ai_ask_box_frame(&s);
   scrolled = ai_box_scroll_key(c, s.top, wpe_box_row_count(rows), fr.vis);
   if (scrolled >= 0) {
@@ -13160,7 +13167,8 @@ static int ai_question_may_open(void)
  * that key comes, and Esc is a no.  The step that asked is known when it
  * ends, and the answer counts as the user's act. */
 static int g_ai_net_armed = 1;     /* the open question takes answers      */
-static int g_ai_net_prefix = 0;    /* the assistant's prefix key was seen  */
+static int g_ai_net_prefix = 0;    /* the first half of a key of two presses was seen: its action, or 0 */
+static int g_ai_net_not_now = 0;   /* Alt-A and a letter did nothing here: the box's key row says so */
 /* Enter answers a question the user opened with his own key; a question that
    opened by itself takes no Enter until he has pressed another key in it: a
    terminal cannot tell a held key (the Enter that sent the request) from a
@@ -13281,6 +13289,7 @@ static void ai_net_end(void)
 {
  g_ai_net_armed = 1;
  g_ai_net_prefix = 0;
+ g_ai_net_not_now = 0;
  g_ai_net_enter_ok = 1;
  g_ai_net_by_key = 0;
  g_ai_net_settle_pending = 0;
@@ -13849,32 +13858,46 @@ static void ai_unasked_key(int c)
   ai_task_type(c);
 }
 
+/** wpe_ai_question_not_now - See we_ai_box.h. */
+int wpe_ai_question_not_now(void)
+{
+ return g_ai_net_not_now;
+}
+
 /**
- * ai_question_arm_step - Does this key arm the open question?
- * @c: the key the unarmed question read.
+ * ai_question_arm_step - Is this key one half of a key of two presses?  At the open question it answers nothing.
+ * @c: the key the question read, whether it takes answers now or not.
  *
- * The arming key is the assistant's prefix and its letter for "open the
- * question", as the key table binds them.
- * Return: 1 when the key was part of the arming sequence and is used up.
+ * What the user gets: Alt-A Y is the permission dial and Ctrl-K A a place in
+ * his text, wherever he presses them; the letter behind the prefix is no yes,
+ * however long he waits between the two.  Alt-A O, as the key table binds it,
+ * makes the question his; Esc after the prefix takes the prefix back.
+ * Return: 1 when the key is used up.
  */
 static int ai_question_arm_step(int c)
 {
- int prefix = wpe_binding_first_code(WPE_ACT_AI_PREFIX, ai_menu_style(), WPE_CTX_PROGRAM);
  int letter = wpe_binding_first_code(WPE_ACT_AI_OPEN_QUESTION, ai_menu_style(), WPE_CTX_PREFIX_AI);
+ int prefix = g_ai_net_prefix;
 
- if (g_ai_net_prefix) {
-  g_ai_net_prefix = 0;
-  if (letter > 0 && e_toupper(c) == letter)
-   ai_question_arm();
-  else if (g_ai_net_can_wait && ai_key_is_text(c))
+ g_ai_net_not_now = 0;
+ if (!prefix) {
+  g_ai_net_prefix = wpe_binding_prefix(c, ai_menu_style());
+  return g_ai_net_prefix != WPE_ACT_NONE;
+ }
+ g_ai_net_prefix = 0;
+ if (c < 0)
+  return 0;                     /* a click is no key of the prefix: it does what a click does */
+ if (prefix == WPE_ACT_AI_PREFIX && letter > 0 && e_toupper(c) == letter)
+  ai_question_arm();
+ else if (prefix == WPE_ACT_AI_PREFIX && ai_key_is_text(c)) {
+  if (g_ai_net_can_wait)
    g_ai_net_elsewhere = e_toupper(c);
-  return 1;
+  else if (g_ai_net_in_pane)
+   wpe_ai_flash(ai_wait_box_window(), AI_BOX_NOT_NOW);
+  else
+   g_ai_net_not_now = 1;        /* the box says it on its key row */
  }
- if (prefix > 0 && c == prefix) {
-  g_ai_net_prefix = 1;
-  return 1;
- }
- return 0;
+ return 1;
 }
 
 /**
@@ -14038,6 +14061,17 @@ int wpe_ai_question_key(WpeAsk *ask)
  wpe_ai_question_settled(ask);
  for (;;) {
   c = wpe_paint_ask_key(ask);
+  if (c == WPE_RESIZE)
+   return c;
+  if (ai_question_arm_step(c)) {  /* used up, awake or not; the box asks again itself */
+   if (g_ai_net_elsewhere) {
+    wpe_ai_trace("question left for later by the letter %c", g_ai_net_elsewhere);
+    return WPE_AI_KEY_ELSEWHERE;
+   }
+   if (!g_ai_net_in_pane && !g_ai_net_prefix)
+    return WPE_AI_QUESTION_NOTE;  /* the box draws its key row again: it is awake now, or that key did nothing */
+   continue;
+  }
   if (g_ai_net_armed && !g_ai_net_enter_ok && !g_ai_net_can_wait && ai_key_is_enter(c)) {        /* a review takes no Enter at all, and says so */
    wpe_ai_trace("question ignored an Enter");
    continue;                      /* may be the held key that sent the request */
@@ -14046,16 +14080,7 @@ int wpe_ai_question_key(WpeAsk *ask)
    g_ai_net_enter_ok = 1;         /* a key that moves in the box: he is looking at it */
   if (g_ai_net_armed)
    ai_question_acted();           /* his key at an armed question is his act */
-  if ((c == WPE_ESC && !g_ai_net_prefix) || c == WPE_RESIZE || (g_ai_net_armed && !g_ai_net_can_wait))
-   return c;                      /* an Esc after the prefix takes the prefix back, as everywhere, and answers nothing */
-  if (ai_question_arm_step(c)) {  /* the arming key is used up; the box asks again itself */
-   if (g_ai_net_elsewhere) {
-    wpe_ai_trace("question left for later by the letter %c", g_ai_net_elsewhere);
-    return WPE_AI_KEY_ELSEWHERE;
-   }
-   continue;
-  }
-  if (g_ai_net_armed)
+  if (c == WPE_ESC || g_ai_net_armed)
    return c;
   if (g_ai_net_unasked)
    ai_unasked_key(c);

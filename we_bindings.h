@@ -355,6 +355,16 @@ int wpe_binding_prefix_folds_control(int style);
 int wpe_binding_first_code(WpeAction action, int style, int context);
 
 /**
+ * wpe_binding_prefix - Is this key the first half of a key of two presses?
+ * @code: the key as the reader gives it; @style: the key style.
+ * Return: the prefix's action (WPE_ACT_AI_PREFIX for Alt-A), WPE_ACT_NONE when the key stands alone.
+ *
+ * What the user gets: whoever reads keys itself, a question for one, knows
+ * that the next key belongs to this one and is not a key of its own.
+ */
+WpeAction wpe_binding_prefix(int code, int style);
+
+/**
  * wpe_binding_window_number - The window a window-switch key brings up.
  * Return: 1 to 35, 0 when @code is not a window-switch key.
  */

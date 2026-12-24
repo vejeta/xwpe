@@ -493,6 +493,13 @@ static int paint_key_can_answer(int c)
  return paint_key_is_text(c) || c == WPE_CR || c == WPE_WR;
 }
 
+/** paint_key_only_moves - An arrow, a page key, Home, End, Tab, the wheel or a click: he reads the question with it. */
+static int paint_key_only_moves(int c)
+{
+ return c < 0 || c == CUP || c == CDO || c == CLE || c == CRI || c == BUP || c == BDO || c == POS1 || c == ENDE ||
+        c == WPE_TAB;
+}
+
 /**
  * paint_key_noted - The user did this thing (a key read, or dropped): note it.
  * @c: the key.
@@ -517,9 +524,10 @@ static void paint_key_noted(int c, int reads)
  if (paint_key_can_answer(c))
   paint_last_key = c;
  /* Once the second has passed, a key that only moves (an arrow, a page key, Tab,
-    the wheel) does not start it again: that is how a long diff is read.  A
-    letter, Enter and any text do; before the second has passed, every key does. */
- if (!silent || paint_key_can_answer(c))
+    the wheel) does not start it again: that is how a long diff is read.  Any
+    other key does, a Ctrl letter too, which may be the first half of a key from
+    another editor (Ctrl-Q Y); before the second has passed, every key does. */
+ if (!silent || !paint_key_only_moves(c))
   paint_quiet_ticks = 0;
  paint_key_seen();
 }

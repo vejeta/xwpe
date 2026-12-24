@@ -3697,6 +3697,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_net_events.py \
   tests/test_ai_pending_lock.py \
   tests/test_ai_question_net.py \
+  tests/test_ai_question_two_keys.py \
   tests/test_ai_review_typed.py \
   tests/test_ai_second_kinds.py \
   tests/test_ai_persist.py \
@@ -4010,6 +4011,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_prefix_key.py \
   tests/wayland/test_ai_resize.py \
   tests/wayland/test_ai_question_net.py \
+  tests/wayland/test_ai_question_two_keys.py \
   tests/wayland/test_ai_second_kinds.py \
   tests/wayland/test_ai_tool_line_asked.py \
   tests/wayland/test_bounded_end.py \
@@ -4162,6 +4164,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_prefix_key.py \
   tests/x11/test_ai_resize.py \
   tests/x11/test_ai_question_net.py \
+  tests/x11/test_ai_question_two_keys.py \
   tests/x11/test_ai_second_kinds.py \
   tests/x11/test_ai_tool_line_asked.py \
   tests/x11/test_bounded_end.py \
