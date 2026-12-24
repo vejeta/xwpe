@@ -7324,6 +7324,41 @@ static void contain_roots_gate(WpeContainView *v)
  }
 }
 
+/** contain_home_opens - Does what is open of a held home include the place @path? */
+static int contain_home_opens(const WpeHomeHold *h, const char *path)
+{
+ size_t i;
+
+ for (i = 1; i < h->held.n; i++)             /* the first is the top itself */
+  if (contain_inside(path, h->held.v[i]))
+   return 0;
+ return contain_under_any(&h->writable, path);
+}
+
+/**
+ * contain_home_close - Take back every writable place below a held home that is not open.
+ * @v: the view; @h: what is held and what is open.
+ *
+ * Whoever added it: the folders on the way down to a git repository are writable places of their own in a project,
+ * and would open ~/.config for a repository in ~/.config/nvim.  The editor's own state folder stays, it is not the
+ * user's.
+ */
+static void contain_home_close(WpeContainView *v, const WpeHomeHold *h)
+{
+ size_t i, kept = 0;
+
+ for (i = 0; i < v->rw.n; i++) {
+  char *place = v->rw.v[i];
+
+  if (!contain_inside(place, h->held.v[0]) || contain_home_opens(h, place) ||
+      (contain_state[0] && contain_inside(place, contain_state)))
+   v->rw.v[kept++] = place;
+  else
+   free(place);
+ }
+ v->rw.n = kept;
+}
+
 /**
  * contain_home_hold - Hold what runs by itself when the workspace is the user's home.
  * @v: the view, its roots and places made; @p: the profile.
@@ -7347,6 +7382,8 @@ static int contain_home_hold(WpeContainView *v, const WpeContainProfile *p)
    continue;
   if (wpe_home_hold_make(v->roots.v[i], &h) != 0)
    return -1;
+  if (h.held.n)
+   contain_home_close(v, &h);
   for (k = 0; k < h.held.n && rc == 0; k++)
    rc = wpe_contain_list_add(&v->ro, h.held.v[k]);
   for (k = 0; k < h.writable.n && rc == 0; k++)

@@ -217,7 +217,7 @@ static void hold_close(HoldLook *k, const char *what, const char *path)
  if (wpe_path_copy(k->shown, sizeof k->shown, rel ? "~/" : "") != 0 ||
      wpe_path_cat(k->shown, sizeof k->shown, rel ? rel : path) != 0)
   k->shown[0] = '\0';
- (void)wpe_fmt_shown(k->h->why, sizeof k->h->why, what, k->shown);
+ WPE_FMT_SHOWN(k->h->why, what, k->shown);
 }
 
 /** hold_add - Keep @path, at its real path, read-only, when the open part of the home could hold it. */
@@ -369,7 +369,7 @@ static void hold_settings_file(HoldLook *k, const char *path)
  }
  if (st.st_size == 0 || st.st_size > HOLD_SETTINGS_MAX)
   return;
- k->settings = 1;
+ k->settings = !(st.st_mode & S_IXUSR) && strcmp(strrchr(path, '/'), "/autostart") != 0;     /* a script is a start file */
  hold_start_file(k, path);
  k->settings = 0;
 }
@@ -436,7 +436,7 @@ static int hold_line_reads(const char *line)
 /** hold_line_folders - Does this line name folders programs are found in (or the desktop's folder)? */
 static int hold_line_folders(const char *line)
 {
- return (strstr(line, "PATH") && !strstr(line, "CDPATH")) || strstr(line, "hooks") ||
+ return (strstr(line, "PATH") && !strstr(line, "CDPATH")) || strstr(line, "fpath") || strstr(line, "hooks") ||
         strstr(line, "XDG_DESKTOP_DIR");
 }
 
@@ -605,6 +605,8 @@ static void hold_read_file(HoldLook *k, const char *path, int depth)
  text = wpe_read_text(path, &ask, &len, &o);
  if (!text)
   return;
+ if (text[0] == '#' && text[1] == '!')
+  k->settings = 0;                           /* a script: every line of it runs */
  for (line = text; line; line = end ? end + 1 : NULL) {
   end = strchr(line, '\n');
   if (end)

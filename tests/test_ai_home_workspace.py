@@ -186,7 +186,8 @@ SETTINGS_THAT_RUN = {
     ".bashrc": 'source "$HOME/My Scripts/spaced.sh"\n. "%(home)s/miniconda3/etc/profile.d/conda.sh"\n'
                'export PATH="%(home)s/miniconda3/bin:$PATH"\n. ~/venv/bin/activate\n',
     ".config/i3/config": "exec --no-startup-id ~/wm/i3start.sh\n",
-    ".config/openbox/autostart": "~/wm/ob.sh &\n",
+    ".config/openbox/autostart": "~/wm/ob.sh &\nsh ~/wm/plain.sh &\n",
+    ".zshrc": "fpath=(~/zfun $fpath)\n",
     ".config/nvim/init.vim": "source ~/vimstuff/init.vim\n",
     ".config/app/recent.json": '{"files": ["%(home)s/projects/seen.c"]}\n',
     ".ssh/config": "Include ~/sshx/config\nProxyCommand %(home)s/sshx/proxy.sh\n",
@@ -195,7 +196,7 @@ SETTINGS_THAT_RUN = {
 SETTINGS_LEAD_TO = [
     "My Scripts/spaced.sh", "miniconda3/etc/profile.d/conda.sh", "miniconda3/bin/conda",
     "miniconda3/lib/python3/site-packages/conda/__init__.py", "venv/bin/activate", "venv/lib/python3/sitecustomize.py",
-    "wm/i3start.sh", "wm/ob.sh", "vimstuff/init.vim", "sshx/config", "sshx/proxy.sh", "Apps/foo.AppImage",
+    "wm/i3start.sh", "wm/ob.sh", "wm/plain.sh", "zfun/f", "vimstuff/init.vim", "sshx/config", "sshx/proxy.sh", "Apps/foo.AppImage",
     "snap/app/current/.config/autostart/x.desktop"]
 
 
@@ -234,6 +235,34 @@ def test_a_start_file_with_a_second_name_is_not_written_by_that_name(tmp_path, n
     seen = _run(tmp_path, home, reply="TOOL run_command echo %s >> dots/second" % MARK)
     assert (home / name).read_text() == "mine\n"
     assert "has a second name (a hard link)" in _flat(seen["end"]), seen["end"]
+
+
+def _repository(folder):
+    """A git folder as far as the sandbox looks: enough to be found and protected."""
+    _write(folder / ".git" / "HEAD", "ref: refs/heads/main\n")
+    _write(folder / ".git" / "config", "")
+    (folder / ".git" / "objects").mkdir()
+    (folder / ".git" / "refs").mkdir()
+
+
+# @scenario SC-ai-contain-home-repositories
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed"])
+def test_a_repository_below_the_home_opens_nothing_that_is_held(tmp_path, closed):
+    """The way down to a git folder is writable in a project.  In a home it opens no settings folder, and no
+    folder of a home that a second name closed."""
+    home = _home(tmp_path)
+    for rel in (".config/nvim", "dots", "projects/r"):
+        _repository(home / rel)
+    _write(home / ".profile", "mine\n")
+    if closed:
+        os.link(home / ".profile", home / "dots" / "profile")
+    held = [".config/nvim/init.lua", ".config/x", ".config/nvim/.git/hooks/post-commit"]
+    plain = ["dots/new", "projects/r/main.c", "projects/new"]
+    lines = [_plant(n) for n in held + plain + ["dots/profile"]]
+    seen = _run(tmp_path, home, reply="TOOL run_command " + "; ".join("(%s)" % line for line in lines))
+    assert seen["asked"], seen["screen"]
+    assert _planted(home, held + [".profile"]) == []
+    assert _planted(home, plain) == ([] if closed else plain)
 
 
 # @scenario SC-ai-contain-home-many
