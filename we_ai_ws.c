@@ -6222,6 +6222,7 @@ static void ws_git_restored_text(const char *path, const char *rel, WsRestoredTe
   rt->what = WS_RTEXT_REFUSED;
   return;
  }
+ if (ws_restore_ahead_take(path, rt)) return;     /* a revert of many files asked git for it already */
  reply = ws_git_entry_is_link(rel);
  rt->reply = reply;
  if (ws_git_reply_is_none(reply)) {
@@ -6284,8 +6285,7 @@ static int ws_restore_git(FENSTER *f, const char *path, const char *rel)
 {
  WsRestoredText rt;
  int rc;
- if (!ws_folders_stay_in_tree(path) || !ws_restore_ahead_take(path, &rt))
-  ws_git_restored_text(path, rel, &rt);
+ ws_git_restored_text(path, rel, &rt);
  switch (rt.what) {
  case WS_RTEXT_REFUSED:
   return ws_revert_failed(f, "restore", path, WS_FOLDER_LINK);
