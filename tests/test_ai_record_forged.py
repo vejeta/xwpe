@@ -10,7 +10,8 @@ import pytest
 
 from build_config import requires
 from test_ai_native_tools import Stand, _env, _trace, call_turn, text_turn
-from wpe_driver import ALT, WpeSession, pane_rows_with_history, pane_text_with_history, wait_trace
+from wpe_driver import (ALT, WpeSession, pane_rows_with_history, pane_text_with_history, wait_review_answerable,
+                        wait_trace)
 
 pytestmark = requires("enable-ai")
 
@@ -32,6 +33,9 @@ def _record(tmp_path, command, needles, rows=False):
             s.key("do it")
             s.key("\r", delay=0.8)
             assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S), _trace(tmp_path)
+            # The end of the run opens its review, which takes the pane's width: the pane is read once
+            # the review is there (a list or the empty line), not while it is being laid out again.
+            wait_review_answerable(s, tmp_path / "ai.trace")
             if rows:
                 return pane_rows_with_history(s, list(needles))
             return pane_text_with_history(s, list(needles))
