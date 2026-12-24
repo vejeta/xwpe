@@ -120,7 +120,6 @@ we_wind.c e_error_run 76
 we_wind.c e_message_box 67
 we_wind.c e_relayout_windows 110
 we_wind.c e_size_move 69
-we_wind.c e_startcmd_show_rows 76
 we_write.c wpe_write_aside_commit 64
 we_write.c write_failed_head 77
 we_xterm.c WpeDllInit 65
