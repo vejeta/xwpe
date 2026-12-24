@@ -36,7 +36,7 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
 
 def _paths_asked(tmp_path, backend, tail, last):
     """The paths of every request of one chat turn at the endpoint http://HOST@tail, once one holds @last."""
-    srv =http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Recorder)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Recorder)
     srv.paths = []
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": backend, "XWPE_AI_MODEL": "m",
@@ -69,7 +69,8 @@ def test_the_path_of_the_endpoint_is_asked_whole(tmp_path, backend, last, size):
 # @scenario SC-ai-endpoint-query
 @pytest.mark.parametrize("tail,want", [("/gw/v2?version=7", "/gw/v2/chat/completions?version=7"),
                                        ("/gw/v2/?version=7", "/gw/v2/chat/completions?version=7"),
-                                       ("/?version=7", "/v1/chat/completions?version=7")])
+                                       ("/?version=7", "/v1/chat/completions?version=7"),
+                                       ("/gw/v2/?next=/a/", "/gw/v2/chat/completions?next=/a/")])
 def test_a_query_of_the_endpoint_stays_behind_the_path(tmp_path, tail, want):
     """A gateway that wants its version after a "?": the request's own path goes before it."""
     assert want in _paths_asked(tmp_path, "openai", tail, "chat/completions")

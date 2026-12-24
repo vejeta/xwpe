@@ -2050,7 +2050,7 @@ void wpe_ai_trace(const char *fmt, ...)
 /* ===================== backend request/response shaping =================== */
 
 /* The path prefix carried by the configured endpoint URL (e.g. "/v1",
- * "/openai/v1", "/api/v1"), trailing slash removed; empty for a bare host.
+ * "/openai/v1", "/api/v1") and the query behind it, as written; empty for a bare host.
  * Lets the OpenAI-compatible endpoint include the version segment the way Groq
  * (/openai/v1) and OpenRouter (/api/v1) do, instead of assuming /v1 at the root.
  * However long it is, it is whole: with a part of it, or with /v1 in its place, the
@@ -2058,17 +2058,12 @@ void wpe_ai_trace(const char *fmt, ...)
  * Return: the prefix (free it), or NULL out of memory. */
 static char *ai_endpoint_prefix(void)
 {
- char host[256], *path;
+ char host[256];
  int port = 0, https = 0;
- size_t len;
  if (!e_ai_endpoint ||
      wpe_http_parse_url(e_ai_endpoint, host, sizeof host, &port, &https, NULL, 0) != 0)
   return strdup("");
- path = wpe_http_path_dup(e_ai_endpoint);
- if (!path) return NULL;
- len = strlen(path);
- while (len && path[len - 1] == '/') path[--len] = '\0';   /* drop trailing '/' */
- return path;
+ return wpe_http_path_dup(e_ai_endpoint);
 }
 
 /* Ollama serves its API at the host ROOT (/api/tags, /api/chat); a URL that
