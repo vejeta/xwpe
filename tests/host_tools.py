@@ -425,7 +425,7 @@ FACT_TIMEOUT_S = 20
 SYSTEM_PATH = "/usr/bin:/bin"     # the one PATH a fact's program needs
 # The programs the facts start by their name on PATH, besides the stub host's
 # (STUB_PROGRAMS); FACT_TOOLS, below them, is the whole list.
-FACT_NAMED_TOOLS = ("unshare", "sleep", "git", "make", "cc")
+FACT_NAMED_TOOLS = ("unshare", "sleep", "git", "make", "cc", "gcc")
 YES = "yes"
 NO = "no"
 GIT_VERSION_LINE = re.compile(r"git version \S+")
@@ -878,6 +878,29 @@ def _ask_ld_preload():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+# The flags of a build with both checkers, where a fault ends the program.
+SANITIZER_FLAGS = ("-g", "-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
+                   "-fno-sanitize-recover=undefined")
+
+
+def _ask_sanitizers():
+    """`yes` when gcc builds a program with both checkers and it runs, else `no` and why."""
+    cc = shutil.which("gcc")
+    if not cc:
+        return "no: no gcc on this host"
+    folder = tempfile.mkdtemp(prefix="xwpe-fact-")
+    try:
+        source = os.path.join(folder, "nothing.c")
+        program = os.path.join(folder, "nothing")
+        with open(source, "w") as fh:
+            fh.write("int main(void) { return 0; }\n")
+        if _run_status([cc] + list(SANITIZER_FLAGS) + ["-o", program, source]) != 0:
+            return "no: gcc did not build a program with its sanitizer libraries"
+        return YES if _run_status([program]) == 0 else "no: a program built with them does not run"
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _ask_plain_userns():
     """`yes` or `no`: `unshare -Ur true`, which a runner may refuse while bubblewrap works."""
     unshare = shutil.which("unshare")
@@ -1247,6 +1270,7 @@ FACTS = collections.OrderedDict([
     ("bind-mount", Fact(_ask_bind_mount, "a bind mount made in own mounts, then a command run as the user")),
     ("address-space-limit", Fact(_ask_address_space_limit, "this system enforces an address-space limit (RLIMIT_AS)")),
     ("ld-preload", Fact(_ask_ld_preload, "a program started with LD_PRELOAD loads the library it names")),
+    ("sanitizers", Fact(_ask_sanitizers, "gcc builds a program with the address and undefined-behaviour checkers")),
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
     ("make-names-its-line", Fact(_ask_make_names_its_line, "make names the makefile's line of a failed recipe")),
     ("file-holders", Fact(_ask_file_holders, "the host can say which processes hold a file open (procfs or lsof)")),
@@ -1271,6 +1295,7 @@ DECLARABLE = {
     "bind-mount": "this host cannot make a bind mount in own mounts and run a command as the user: %s",
     "address-space-limit": "this system does not enforce an address-space limit: %s",
     "ld-preload": "this host's loader does not honour LD_PRELOAD (a row that interposes a library cannot run): %s",
+    "sanitizers": "this host's gcc cannot build and run a program with the sanitizers: %s",
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
     "make-names-its-line": "this make does not name the line of a failed recipe (GNU make 4.0 or later needed): %s",
     "file-holders": "this host cannot say which processes hold a file open: %s",

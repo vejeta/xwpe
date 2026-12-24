@@ -9,16 +9,14 @@ the editor on a terminal, and read what the owner says of its end.
 """
 import os
 import pty
-import shutil
-import subprocess
 
 import pytest
 
 import gui_owner
+from host_tools import SANITIZER_FLAGS, needs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FLAGS = ["-g", "-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
-         "-fno-sanitize-recover=undefined"]
+BUILD_S = 60
 PROGRAM = """
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,17 +48,12 @@ READY_S = 20
 @pytest.fixture(scope="module")
 def program(tmp_path_factory):
     """The small program, built as the sanitizer build of the editor is."""
-    cc = shutil.which("gcc")
-    if cc is None:
-        pytest.skip("not built here: no gcc")
     folder = tmp_path_factory.mktemp("sanitized")
     source = folder / "small.c"
     source.write_text(PROGRAM)
     built = folder / "wpe-small"
-    made = subprocess.run([cc] + FLAGS + ["-o", str(built), str(source), os.path.join(HERE, "sanitizer_defaults.c")],
-                          capture_output=True, text=True, check=False)
-    if made.returncode:
-        pytest.skip("not built here: no sanitizer libraries: " + made.stderr[-200:])
+    gui_owner.run_tool(["gcc", *SANITIZER_FLAGS, "-o", str(built), str(source),
+                        os.path.join(HERE, "sanitizer_defaults.c")], BUILD_S, check=True)
     return str(built)
 
 
@@ -83,6 +76,7 @@ def _end_of(program, folder, what, options=None):
             os.close(slave)
 
 
+@needs("gcc", "fact:sanitizers")
 @pytest.mark.parametrize("what,words", [
     ("undefined", ["hift exponent 41 is too large", "small.c:12", "in main"]),
     ("address", ["heap-buffer-overflow", "small.c:17"]),
@@ -95,10 +89,12 @@ def test_the_row_reads_what_the_sanitizer_reported(program, tmp_path, what, word
         assert word in str(error), "%r is not in what the row reads:\n%s" % (word, error)
 
 
+@needs("gcc", "fact:sanitizers")
 def test_a_run_with_no_fault_is_no_error(program, tmp_path):
     assert _end_of(program, tmp_path, "nothing") is None
 
 
+@needs("gcc", "fact:sanitizers")
 def test_a_row_that_names_its_own_report_file_keeps_it(program, tmp_path):
     """Undefined behaviour is written beside the address reports of the file the row named."""
     mine = tmp_path / "mine"
