@@ -13230,7 +13230,7 @@ static const char *ai_wait_words(void)
   return NULL;
  if (wpe_paint_box_row_keys() != NULL)
   return NULL;
- if (wpe_paint_idle() || (g_ai_menu_open && wpe_paint_text_on_top())) {
+ if (ai_screen_idle() || (g_ai_menu_open && wpe_paint_text_on_top())) {
   ai_wait_compose(g_ai_wait_fmt, g_ai_wait_label, 1);
   return g_ai_wait_words;
  }
