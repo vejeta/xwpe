@@ -13,6 +13,7 @@ import signal
 
 import pytest
 
+import gui_owner
 from conftest import _sleep
 from gui_owner import holds_within
 
@@ -82,10 +83,10 @@ def test_a_held_return_that_opened_a_question_leaves_no_empty_lines(folder_print
     os.kill(xwpe.proc.pid, signal.SIGSTOP)
     try:
         with xwpe.door.held_key(ENTER):
-            _sleep(HOLD_S)
+            gui_owner.hold_for(HOLD_S, "the server to queue the repeats of the held key")
     finally:
         os.kill(xwpe.proc.pid, signal.SIGCONT)
-    _sleep(SETTLE_S)
+    gui_owner.hold_for(SETTLE_S, "the editor to read what was queued and draw the question")
     xwpe.key("alt+n", delay=0.6)             # No: keep x.c
     xwpe.key("Escape", delay=0.6)            # leave the manager
     xwpe.save()
