@@ -33922,11 +33922,6 @@ static void e_d_gm_say_signal(void)
  e_d_error(line);
 }
 
-/**
- * e_d_gm_follow_up_after_finish - A step pressed after Pause first ran out
- * of the library call; the finish ended there: send the step itself.
- * Return: 1 when the step goes out and the run goes on.
- */
 static void e_d_gdbmi_show_stop(FENSTER *f);   /* (below) */
 
 /* step: gdb says where the line the finish returned into starts */
