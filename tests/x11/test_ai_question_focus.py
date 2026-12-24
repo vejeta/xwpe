@@ -19,6 +19,11 @@ QUIET = "question quiet for a second"
 REPEATS_S = 1.5                       # the held key repeats some thirty times in it
 
 
+def _window(xwpe):
+    """The X window that has the keyboard for the editor: its own, or the Wayland compositor's."""
+    return xwpe.win if hasattr(xwpe, "win") else xwpe.wid
+
+
 def _question_while_he_is_away(xwpe, request, tmp_path):
     """The question about the command opens in the editor's pane while the other window has the keyboard."""
     h = Held(xwpe)
@@ -54,12 +59,12 @@ def test_a_y_from_another_window_runs_nothing(xwpe, request, tmp_path, held):
     if held:
         with door.held_key("y"):
             wait_for(lambda: QUIET in h.ai(), "a second with the question open and nobody there", WAIT_S)
-            door.focus(xwpe.win)
+            door.focus(_window(xwpe))
             assert not holds_within(lambda: h.made("ranword"), "the command", REPEATS_S), \
                 "a y held since another window ran the command"
     else:
         wait_for(lambda: QUIET in h.ai(), "a second with the question open and nobody there", WAIT_S)
-        door.tool("windowfocus", xwpe.win, "key", "y")
+        door.tool("windowfocus", _window(xwpe), "key", "y")
         assert not holds_within(lambda: h.made("ranword"), "the command", REPEATS_S), \
             "a y pressed as he came back ran the command"
     _still_there_and_answers(xwpe, h)
