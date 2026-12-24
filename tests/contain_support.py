@@ -167,6 +167,19 @@ def run_turns(tmp_path, turns, env_extra, workspace, session=None, before=None, 
 MOCK_REQUEST_HEAD = "mock request bytes="
 
 
+# The row clock's budget is by the number of sandboxed steps a row makes: every
+# tool start of the trace is a sandbox start, 0.14 s alone and 1.5 s beside
+# other work (four rows at once, read in the traces of a loaded run), and the
+# budget is twice that so a loaded machine is not cut.
+SANDBOX_STEP_S = 1.5
+BUDGET_HEADROOM = 2
+
+
+def steps_budget(steps):
+    """The row clock's seconds at wait scale 1 for a row of @steps sandboxed steps."""
+    return steps * SANDBOX_STEP_S * BUDGET_HEADROOM
+
+
 def unescape_trace(text):
     """Undo the trace's one-line escaping ("\\\\" and "\\n")."""
     out = []

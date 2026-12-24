@@ -19,7 +19,7 @@ from host_tools import needs
 from wpe_driver import (WpeSession, ALT, expect_trace, wait_box_keys, wait_trace,
                         wait_until)
 from gui_owner import box_settled
-from contain_support import SEED
+from contain_support import SEED, steps_budget
 from build_config import requires
 from test_ai_changeset import _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _host, _repo
@@ -27,24 +27,15 @@ from test_ai_contain_round13 import _hooks, _show, _head
 from test_ai_contain_d185_commit import (RUN_EDIT, _env, _screen, _session, _run_c, _press_c, _end_of_commit,
                                          _out, _porcelain, _review_again)
 
-# The row clock's budget by the number of sandboxed steps a row makes: every
-# tool start of the trace is a sandbox start, 0.14 s alone and 1.5 s beside
-# other work (four rows at once, read in the traces of a loaded run), and the
-# budget is twice that so a loaded machine is not cut.  A commit row starts
-# 34 (the checkpoint's reads and the commit's own); the ones that read a
-# file again and again start more (counted in their traces: 80, 56, 48, 47).
-SANDBOX_STEP_S = 1.5
-BUDGET_HEADROOM = 2
+# The row clock's budget is by the number of sandboxed steps a row makes
+# (contain_support.steps_budget).  A commit row starts 34 (the checkpoint's
+# reads and the commit's own); the ones that read a file again and again
+# start more (counted in their traces: 80, 56, 48, 47).
 COMMIT_STEPS = 34
 REWRITTEN_FILE_STEPS = 80
 WRITTEN_BEFORE_READ_STEPS = 56
 CLEANUP_STEPS = 48
 FILTER_STEPS = 47
-
-
-def steps_budget(steps):
-    """The row clock's seconds at wait scale 1 for a row of @steps sandboxed steps."""
-    return steps * SANDBOX_STEP_S * BUDGET_HEADROOM
 
 
 pytestmark = [

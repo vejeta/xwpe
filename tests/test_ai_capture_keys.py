@@ -14,6 +14,7 @@ import pytest
 from host_tools import needs
 from wpe_driver import wait_until, arm_the_open_question
 from build_config import requires
+from contain_support import steps_budget
 from test_ai_changeset import _trace_text
 from test_ai_contain_round13 import _hooks, _show, _head
 from test_ai_contain_d185_commit import RUN_EDIT, FORMAT_T, _session, _end_of_commit
@@ -63,7 +64,12 @@ def _commit_with(s, trace, typed, *after_box):
     _end_of_commit(s, trace)
 
 
+# The hooks flow starts 48 sandboxed steps (counted in the row's trace).
+HOOKS_FLOW_STEPS = 48
+
+
 # @scenario SC-ai-capture-wait-k2-keys-kept
+@pytest.mark.wpe_row_budget(steps_budget(HOOKS_FLOW_STEPS))
 def test_k2_an_esc_typed_before_the_hooks_box_stops_the_hooks_and_the_other_keys_are_kept(tmp_path):
     """abc and an Esc typed with the Enter, before the box: Esc always means stop, so the hooks are stopped and
     nothing is committed; the Esc is not kept (three keys are), and abc is given back."""
