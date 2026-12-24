@@ -73,6 +73,7 @@
     {"id": "SC-ai-edit-38", "requirement": "Complete at cursor", "layer": "ncurses", "test": "tests/test_ai_complete_preview.py::test_midline_completion_adds_no_newline_and_one_undo_removes_it", "status": "new"},
     {"id": "SC-ai-edit-38", "requirement": "Complete at cursor", "layer": "ncurses", "test": "tests/test_ai_complete_preview.py::test_the_fence_lines_of_a_completion_are_not_inserted", "status": "new"},
     {"id": "SC-ai-edit-38", "requirement": "Complete at cursor", "layer": "ncurses", "test": "tests/test_ai_complete_preview.py::test_a_tilde_ending_a_line_of_code_is_not_a_closing_fence", "status": "new"},
+    {"id": "SC-ai-edit-38", "requirement": "Complete at cursor", "layer": "ncurses", "test": "tests/test_ai_complete_preview.py::test_a_completion_cuts_a_fence_only_as_a_pair", "status": "new"},
     {"id": "SC-ai-edit-38", "requirement": "Complete at cursor", "layer": "ncurses", "test": "tests/test_ai_complete.py::test_complete_inserts_at_cursor", "status": "covered"},
     {"id": "SC-ai-edit-39", "requirement": "Complete at cursor", "layer": "ncurses", "test": "tests/test_ai_pending_lock.py::test_completion_is_not_raced_by_typing", "status": "new"},
     {"id": "SC-ai-edit-40", "requirement": "Complete at cursor", "layer": "ncurses", "test": "tests/test_ai_edit_entry_contracts.py::test_complete_no_suggestion_on_empty_reply", "status": "new"},

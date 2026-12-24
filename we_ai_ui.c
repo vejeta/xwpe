@@ -9520,8 +9520,36 @@ static int ai_file_has_fence_lines(FENSTER *f)
 }
 
 /**
+ * ai_tilde_pair - Does a reply that opens with a run of tildes at @open close that same fence on its last line?
+ * @open: the opening line; @run: its run.
+ *
+ * In a completion a run of tildes is a fence only as a pair, the first and the last line both the fence: a
+ * lone run is the underline of a heading and stays in the text, as does a heading with its overline.
+ *
+ * Return: 1 for a pair.
+ */
+static int ai_tilde_pair(const char *open, int run)
+{
+ const char *e = open + strlen(open), *last;
+ const char *line_end = ai_next_line(open);
+
+ if (ai_tilde_overline(open, run))
+  return 0;
+ while (e > open && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t'))
+  e--;
+ last = e;
+ while (last > open && last[-1] != '\n')
+  last--;
+ if (last < line_end)
+  return 0;                                    /* the opening line is the last: nothing between */
+ while (*last == ' ' || *last == '\t')
+  last++;
+ return wpe_fence_closes(last, '~', (size_t)run);
+}
+
+/**
  * ai_after_opening_fence - Where a reply's text starts once a leading fence is skipped.
- * @s: the whole reply.
+ * @s: the whole reply; @closer: receives the mark of the closing fence to cut ('`', or '~' for a pair).
  *
  * A model told not to use fences sometimes does anyway ("```c" on a line of
  * its own); the user wants the code, not the fence line.  A reply with no
@@ -9530,17 +9558,24 @@ static int ai_file_has_fence_lines(FENSTER *f)
  *
  * Return: a pointer into @s.
  */
-static const char *ai_after_opening_fence(const char *s)
+static const char *ai_after_opening_fence(const char *s, char *closer)
 {
  const char *p = s;
  const char *nl;
  char mark;
  size_t run;
+ *closer = '`';
  while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t')
   p++;
  run = wpe_fence_run(p, &mark);                /* the reading every reply reader shares: ticks or tildes */
  if (!run)
   return s;
+ if (mark == '~')
+ {
+  if (!ai_tilde_pair(p, (int)run))
+   return s;                                   /* tildes with no partner are his own text (an underline) */
+  *closer = '~';
+ }
  nl = strchr(p, '\n');
  if (!nl)
   return p + run;
@@ -9558,15 +9593,13 @@ static const char *ai_after_opening_fence(const char *s)
  *
  * Return: the new end, a pointer into the text.
  */
-static const char *ai_before_closing_fence(const char *start, const char *end)
+static const char *ai_before_closing_fence(const char *start, const char *end, char mark)
 {
  const char *e = end, *run_start;
- char mark;
  while (e > start && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t'))
   e--;
- if (e == start || (e[-1] != '`' && e[-1] != '~'))
+ if (e == start || e[-1] != mark)
   return end;
- mark = e[-1];
  run_start = e;
  while (run_start > start && run_start[-1] == mark)
   run_start--;
@@ -9603,8 +9636,9 @@ static const char *ai_before_closing_fence(const char *start, const char *end)
  */
 static char *ai_completion_text(const char *reply)
 {
- const char *start = ai_after_opening_fence(reply);
- const char *end = ai_before_closing_fence(start, start + strlen(start));
+ char closer;
+ const char *start = ai_after_opening_fence(reply, &closer);
+ const char *end = ai_before_closing_fence(start, start + strlen(start), closer);
  size_t len = (size_t)(end - start);
  size_t n;
  char *out = malloc(len + 1);

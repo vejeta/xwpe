@@ -176,11 +176,30 @@ def _complete_foo_with(tmp_path, reply):
 
 
 # @scenario SC-ai-edit-38
-@pytest.mark.parametrize("reply", ["~~~\nbar)\n~~~\n", "~~~c\nbar)\n~~~\n", "~~~~\nbar)\n~~~~\n",
+@pytest.mark.parametrize("reply", ["~~~\nbar)\n~~~\n", "~~~c\nbar)\n~~~\n", "~~~~c\nbar)\n~~~~\n",
                                    "```\nbar)\n```\n"],
-                         ids=["tildes", "tildes-language", "four-tildes", "ticks"])
+                         ids=["tildes", "tildes-language", "four-tildes-language", "ticks"])
 def test_the_fence_lines_of_a_completion_are_not_inserted(tmp_path, reply):
     assert _complete_foo_with(tmp_path, reply) == "foo(bar)\n"
+
+
+COMPLETION_FENCES = {
+    "heading-underline-last": ("Part\n~~~~", "foo(Part\n~~~~\n"),
+    "heading-underline-first": ("~~~~\n\ntext", "foo(~~~~\n\ntext\n"),
+    "heading-in-ticks": ("```rst\nPart\n~~~~\n```\n", "foo(Part\n~~~~\n"),
+    "long-ticks": ("````\nbar)\n````\n", "foo(bar)\n"),
+    "tick-inside": ("```\nbar) `x`\n```", "foo(bar) `x`\n"),
+    "tildes-hold-ticks": ("~~~\n```\nbar)\n```\n~~~", "foo(```\nbar)\n```\n"),
+    "heading-with-overline": ("~~~~\nPart\n~~~~", "foo(~~~~\nPart\n~~~~\n"),
+}
+
+
+# @scenario SC-ai-edit-38
+@pytest.mark.parametrize("name", list(COMPLETION_FENCES))
+def test_a_completion_cuts_a_fence_only_as_a_pair(tmp_path, name):
+    """A run of tildes with no partner is the user's own text (a heading's underline); a pair is a fence."""
+    reply, want = COMPLETION_FENCES[name]
+    assert _complete_foo_with(tmp_path, reply) == want
 
 
 # @scenario SC-ai-edit-38
