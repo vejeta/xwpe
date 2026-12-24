@@ -1050,27 +1050,33 @@ def test_the_review_keys_fit_the_messages_window(tmp_path, git):
 
 HOOK_SAYS_NO = "#!/bin/sh\necho 'pre-commit hook says no' >&2\nexit 1\n"
 STAY_STAGED_LINE = "the listed files stay staged"
+ENTER_KEY = chr(13)
 
 
 # @scenario SC-ai-agent-63
-def test_a_refused_commit_stages_nothing_and_says_why(tmp_path):
+@pytest.mark.parametrize("held", ["", "no-bwrap"], ids=["private-copy", "no-private-copy"])
+def test_a_refused_commit_stages_nothing_and_says_why(tmp_path, held):
     """When git refuses the commit, the pane gives git's line and nothing is staged.
 
     The commit is first made in a private copy (where the user's hooks run),
     so a refusal there (here a locked branch: the lock file of the ref the
     commit must move) stops before anything touches the real index: the pane
     gives git's line, Messages says no commit was made, and the listed file
-    is not staged.
+    is not staged.  Where the system cannot make the copy (macOS, a Linux
+    without bubblewrap: held is "no-bwrap") the repository has no hook to run,
+    so the editor makes the one commit on the real repository, which git
+    refuses at the ref in the same way and leaves the index as it was.
     """
     t = tmp_path / "t.c"
     _git_repo(tmp_path)                       # commits t.c holding ORIG
     branch = _git_out(tmp_path, "symbolic-ref", "HEAD").strip()
     lock = tmp_path / ".git" / (branch + ".lock")
     lock.write_text("")
+    force = {"XWPE_AI_CONTAIN_FORCE": held} if held else {}
     trace = tmp_path.parent / (tmp_path.name + ".trace")
     state = tmp_path.parent / (tmp_path.name + ".state")
     reply = "TOOL write_file %s\n%s@@END@@TURN@@DONE rewrote it" % (t, T_NEW)
-    env = {
+    env = {**force,
         "XWPE_AI_ENABLE": "1",
         "XWPE_AI_BACKEND": "mock",
         "XWPE_AI_MOCK_REPLY": reply,
@@ -1112,6 +1118,44 @@ def test_a_refused_commit_stages_nothing_and_says_why(tmp_path):
         "the real index was staged by a commit that was refused in the copy:\n" + \
         _git_out(tmp_path, "status", "--porcelain")
     assert alive, "a refused commit ended the editor"
+
+
+# @scenario SC-ai-agent-63
+def test_a_commit_hook_is_never_run_on_the_users_files_where_there_is_no_private_copy(tmp_path):
+    """Where the system cannot make the private copy the hooks run in (macOS, a Linux without
+    bubblewrap), a repository with a commit hook is not committed to by the editor: the hook, and the
+    staging and the commit it would do first, would be done on the user's own files and index.  The
+    pane says why, no commit is made, nothing is staged and the hook did not run."""
+    t = tmp_path / "t.c"
+    _git_repo(tmp_path)
+    ran = tmp_path / "hook-ran"
+    hook = tmp_path / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\ntouch '%s'\nexit 0\n" % ran)
+    hook.chmod(0o755)
+    trace = tmp_path.parent / (tmp_path.name + ".trace")
+    state = tmp_path.parent / (tmp_path.name + ".state")
+    reply = "TOOL write_file %s\n%s@@END@@TURN@@DONE rewrote it" % (t, T_NEW)
+    env = {"XWPE_AI_CONTAIN_FORCE": "no-bwrap", "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
+           "XWPE_AI_MOCK_REPLY": reply, "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace),
+           "XDG_STATE_HOME": str(state), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("rewrite it")
+        s.key(ENTER_KEY, delay=1.0)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
+        s.key("c", delay=0.8)
+        s.key(ENTER_KEY, delay=1.0)
+        refused = wait_trace(s, trace, "changeset not committed", 30)
+        pane = pane_text_with_history(s, ["could not commit the changeset: ", "private copy"])
+    assert refused, "the refusal never reached the trace:\n" + _trace_text(trace)
+    text = "\n".join(pane)
+    assert "your repository has a commit hook" in text and "private copy" in text, text
+    assert not ran.exists(), "the hook ran on the user's own files"
+    assert _git_out(tmp_path, "log", "--oneline").count("\n") == 1, "a commit was made"
+    assert "M  t.c" not in _git_out(tmp_path, "status", "--porcelain"), \
+        "the real index was staged:\n" + _git_out(tmp_path, "status", "--porcelain")
 
 
 # --- the assistant's write is a Save; the revert puts back what the file was ---

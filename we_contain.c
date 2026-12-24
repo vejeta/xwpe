@@ -12680,6 +12680,11 @@ void wpe_contain_notice_reset(void)
 #define CONTAIN_STRICT_REFUSAL \
  "AIContain strict: not started, the files and the network are not held yet (fs=none net=uncontrolled)"
 
+/* The hooks form is a private copy of the work tree and the git folder: a start that cannot make the
+   copy would run the hooks, the staging and the commit on the user's own files. */
+#define CONTAIN_HOOKS_COPY_REFUSAL \
+ "not started: this system cannot make the private copy the hooks run in, and they would run on your files"
+
 /**
  * contain_workspace_of - The folder the child works in.
  * @spec: the start; @buf: storage when the editor's own folder is used.
@@ -13804,7 +13809,20 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
   plan->child.refusal = plan->refusal;
   plan->strict_refused = 1;
  }
+ if (p->git_form == WPE_CONTAIN_FORM_HOOKS && !in_sandbox) {   /* never run with less: the copy is the form */
+  snprintf(plan->refusal, sizeof plan->refusal, "%s", CONTAIN_HOOKS_COPY_REFUSAL);
+  plan->child.refusal = plan->refusal;
+ }
  return 0;
+}
+
+/** wpe_contain_hooks_copy_held - See we_contain.h. */
+int wpe_contain_hooks_copy_held(void)
+{
+ WpeContainSystem sys;
+
+ contain_system_for(&wpe_contain_git_hooks, &sys);
+ return contain_in_namespaces(&wpe_contain_git_hooks, &sys);
 }
 
 /** wpe_contain_plan_free - Free what wpe_contain_plan_make made. */

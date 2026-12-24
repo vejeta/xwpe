@@ -11337,6 +11337,12 @@ static int ws_commit_finish_held(FENSTER *f, WsStage *stage, const WsCommitWhere
  return ok;
 }
 
+static int ws_hooks_present(void);
+
+/** What the pane says when the repository has a hook and this system has no private copy to run it in. */
+#define WS_HOOKS_NO_COPY_REASON \
+ "your repository has a commit hook, and this system cannot run it in a private copy: it would run on your own files.  Commit in your shell"
+
 /**
  * ws_commit_from_stage - Run the hooks, ask about their changes, and make the commit from the stage.
  * @f: any window of the editor; @c/@n: the rows; @msg: the commit message; @stage/@where: the stage and the head.
@@ -11353,6 +11359,17 @@ static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg
  if (ws_stage_publish(stage, msg) != 0) {          /* the hooks start from the stage: its lists and the message first */
   ws_say_failed(f, "stage", "the commit message", "it could not be written");
   goto end;
+ }
+ if (!wpe_contain_hooks_copy_held()) {
+  /* No private copy to run them in: the hooks, the staging and the commit would be done on the user's own
+     files and index.  A repository with no hook needs no copy; one with a hook is not committed to. */
+  if (ws_hooks_present()) {
+   ws_say_failed(f, "commit", "the changeset", WS_HOOKS_NO_COPY_REASON);
+   goto end;
+  }
+  ok = ws_commit_finish_held(f, stage, where, &run, msg, 0, &plan);
+  ws_hook_run_free(&run);
+  return ok;
  }
  if (ws_hook_run(f, c, n, stage, msg, &run) != 0) {
   ws_say_hooks_outcome(f, &run);
@@ -11546,6 +11563,34 @@ static char *ws_git_answer(const char *dir, const char *git_args, int user_files
  }
  *len = ans.len;
  return ans.text;
+}
+
+/** The hooks a `git commit` runs. */
+static const char *const ws_commit_hook_names[] = { "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit" };
+
+/**
+ * ws_hooks_present - Does the repository hold a hook that its commit runs?
+ * Return: 1 when one is there, or when that cannot be told (a hook cannot be ruled out); 0 when none is.
+ *
+ * What the user gets: where the hooks cannot run in a private copy, a repository with none is committed to
+ * as it is, and one with a hook is not committed to by the editor, which would run it on his own files.
+ */
+static int ws_hooks_present(void)
+{
+ WpeAiWaitScope scope;
+ size_t len, i;
+ char *dir, path[WPE_PATH_SIZE];
+ int found = 0;
+
+ wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);      /* a git is waited for inside a scope, as every wait is */
+ dir = ws_git_answer(ck_dir, WS_GIT_FACTS_REPO_HOOKS, 0, &len);
+ wpe_ai_wait_scope_leave(&scope);
+ if (!dir) return 1;
+ dir[strcspn(dir, "\n")] = '\0';
+ for (i = 0; i < sizeof ws_commit_hook_names / sizeof ws_commit_hook_names[0] && !found; i++)
+  found = WPE_FMT_WHOLE(path, "%s/%s", dir, ws_commit_hook_names[i]) != WPE_FMT_OK || access(path, X_OK) == 0;
+ free(dir);
+ return found;
 }
 
 /* The questions the watch asks about an index it cannot read itself (a split

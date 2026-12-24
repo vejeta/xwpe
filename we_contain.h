@@ -119,6 +119,10 @@ extern const WpeContainProfile wpe_contain_hook;          /* the post-edit hook 
 extern const WpeContainProfile wpe_contain_git;           /* the checkpoint and the review's git reads */
 extern const WpeContainProfile wpe_contain_git_commit;    /* the review's stage and commit, with hooks off */
 extern const WpeContainProfile wpe_contain_git_hooks;     /* the user's hooks at `c`, in a private copy of the workspace and the git folder */
+/* Can this system make the private copy the hooks form runs in?  1 when it can.  Where it cannot (macOS,
+   a Linux without bubblewrap or with containment off) the hooks are not run, and no start of that form is
+   made: they would run on the user's own files. */
+int wpe_contain_hooks_copy_held(void);
 extern const WpeContainProfile wpe_contain_git_commit_ssh;/* the same, signing with ssh: the agent's socket is kept */
 extern const WpeContainProfile wpe_contain_git_commit_gpg;/* the same, signing with gpg: its folder and agent are kept */
 extern const WpeContainProfile wpe_contain_git_facts;     /* the review's question to git inside a repository */
