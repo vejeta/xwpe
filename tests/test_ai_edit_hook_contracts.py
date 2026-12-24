@@ -169,6 +169,25 @@ def test_a_file_written_after_the_hooks_reload_is_still_asked_about(tmp_path):
 
 
 # @scenario SC-ai-edit-48
+def test_a_file_with_a_zero_byte_after_the_hook_is_not_cut_by_the_next_save(tmp_path):
+    """A window ends a text at a zero byte.  When a hook leaves one in the file, the window does not take the
+    part before it for the file: the next Save asks, and the lines behind the byte stay on the disk."""
+    hook = _hook_script(tmp_path, 'printf "int zero;\\n\\000TAIL one\\nTAIL two\\n" > "$1"')
+    home = _home_with_hook(tmp_path, hook)
+    env = _agent_env(home, "t.c", AGENT_TEXT, tmp_path / "a.trace")
+    path = os.path.join(str(tmp_path), "t.c")
+    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        _run_agent_write(s, tmp_path, "a.trace")
+        s.key("Z", delay=0.3)
+        s.key(F2_KEY, delay=0.8)
+        assert wait_screen(s, "since this window read it"), \
+            "a Save would cut the file at its zero byte without a question:\n" + "\n".join(s.display())
+        s.key(ESC, delay=0.6)
+        with open(path, "rb") as fh:
+            assert b"TAIL two" in fh.read(), "the lines behind the zero byte are gone"
+
+
+# @scenario SC-ai-edit-48
 def test_agent_write_pane_says_the_undo_is_buffer_only(tmp_path):
     hook = _hook_script(tmp_path, 'printf %s >> "$1"' % MARK)
     home = _home_with_hook(tmp_path, hook)

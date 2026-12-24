@@ -4199,19 +4199,24 @@ static int ws_review_idents_differ(int final)
  * and its next save writes the file's byte order mark only when the disk's
  * bytes have one.  The undo step is kept either way.  The caller shows the
  * window.
+ * Return: 1 when the window holds the text, 0 when there was no memory for it:
+ * the window keeps the text it had and stays as saved or unsaved as it was.
  */
-static void ws_window_take_text(FENSTER *w, const char *text, int on_disk)
+static int ws_window_take_text(FENSTER *w, const char *text, int on_disk)
 {
  BUFFER *b = e_window_text(w);
  WpeEolFileBytes kind = E_EOL_FILE_TAKEN;
 
  if (on_disk)
   kind = E_EOL_FILE_SAVED;
- if (e_eol_replace_with_file(b, text, E_BUFFER_STEP_NEW, E_EOL_ROWS, kind) == E_BUFFER_NOMEM)
+ if (e_eol_replace_with_file(b, text, E_BUFFER_STEP_NEW, E_EOL_ROWS, kind) == E_BUFFER_NOMEM) {
   wpe_buffer_say_nomem(b, "the new text");
+  return 0;
+ }
  e_buffer_cursor_set(b, b->b.y, b->b.x);
  if (on_disk) w->save = 0;
  else         w->save++;
+ return 1;
 }
 
 /**
@@ -4260,12 +4265,18 @@ static int ws_window_reload_undoable(FENSTER *w, const char *path, int on_disk)
   ws_window_file_unread(w, path);
   return 0;
  }
- if (o.cut) {                         /* half a file is never taken for the file: the window keeps its text */
+ /* Half a file is never taken for the file: the window keeps its text.  A zero byte would end the text
+    there, and a Save of what the window shows would drop the rest of the file. */
+ if (o.cut || memchr(text, '\0', len) != NULL) {
   free(text);
   ws_window_file_unread(w, path);
   return 0;
  }
- ws_window_take_text(w, text, on_disk);
+ if (!ws_window_take_text(w, text, on_disk)) {
+  free(text);
+  wpe_write_identity_stale(&w->file_id);   /* the window does not hold the file: the next Save asks */
+  return 0;
+ }
  /* The window now holds what this read gave: a formatter that renamed a new file over the name put another
     inode there.  What the window knows of the file is the read's own, never a second look at the name,
     because another program may have replaced the file since. */
