@@ -6601,6 +6601,20 @@ static void e_opt_takes_no_letter(W_OPTSTR *o, int c)
 }
 
 /**
+ * e_opt_keeps_typing - Is every key typed under this question kept for the user's window?
+ * @o: the question.
+ *
+ * What the user gets: a question that opened by itself while he typed takes nothing from him.  His
+ * letters, his Backspace and his commands wait in their order and reach his file when the box is gone;
+ * only Alt with the letter of a button, a click and Esc answer, at any pace.
+ * Return: 1 for such a question, else 0.
+ */
+static int e_opt_keeps_typing(const W_OPTSTR *o)
+{
+ return(o->guarded && o->letters_off);
+}
+
+/**
  * e_opt_alt_is_his_key - Is this an Alt letter that no button of the box owns?
  * @o: the question; @c: what the reader returned.
  *
@@ -6613,7 +6627,7 @@ static void e_opt_takes_no_letter(W_OPTSTR *o, int c)
  */
 static int e_opt_alt_is_his_key(W_OPTSTR *o, int c)
 {
- return(o->guarded && o->letters_off && wpe_key_is_alt_letter(c) && e_opt_find_button(o, c) < 0);
+ return(e_opt_keeps_typing(o) && wpe_key_is_alt_letter(c) && e_opt_find_button(o, c) < 0);
 }
 
 /** e_opt_could_answer - Is this a key that can say yes or no to a question: Enter, a character of any script, an Alt letter? */
@@ -6638,6 +6652,36 @@ static int e_opt_foreign_key(W_OPTSTR *o, int c)
 }
 
 /**
+ * e_opt_takes_a_key_of_two - Read the second half of a prefix (Alt-A, Alt-Q, Ctrl-K, ...) and take both.
+ * @o: the dialog; @c: in, what the reader returned; out, what came behind the prefix when that is its own.
+ *
+ * What the user gets: a prefix and the key behind it are one key of two presses, never an answer.  Under a
+ * question that opened by itself while he typed they are his command and wait for his window, as his text
+ * does; under one that asks him to wait the box says how to go on.
+ * Return: 1 when both halves are taken, 0 when @c is to be read as a key of its own (no prefix, or a click
+ * or a new size behind one).
+ */
+static int e_opt_takes_a_key_of_two(W_OPTSTR *o, int *c)
+{
+ int first = *c;
+
+ if (first <= 0 || e_opt_find_button(o, first) >= 0
+     || wpe_binding_prefix(first, wpe_binding_style(o->f->ed->edopt)) == WPE_ACT_NONE)
+  return(0);
+ *c = e_opt_getch(o);
+ if (*c <= 0 || *c == WPE_RESIZE)
+  return(0);
+ if (e_opt_keeps_typing(o))
+ {
+  e_opt_keeps_text(o, first);
+  e_opt_keeps_text(o, *c);
+ }
+ else if (o->guarded)
+  e_opt_say(o, E_OPT_WAIT_WORDS);
+ return(1);
+}
+
+/**
  * e_opt_read_key - Wait for the focused widget's next key or mouse action.
  *
  * A mouse report is resolved by the mouse layer into the code of the widget
@@ -6651,24 +6695,22 @@ static int e_opt_read_key(W_OPTSTR *o)
  for (;;)
  {
   c = e_opt_getch(o);
-  if (c > 0 && e_opt_find_button(o, c) < 0
-      && wpe_binding_prefix(c, wpe_binding_style(o->f->ed->edopt)) != WPE_ACT_NONE)
-  {
-   c = e_opt_getch(o);                 /* a prefix and the key behind it are one key of two presses, never an answer */
-   if (c > 0 && c != WPE_RESIZE)       /* a click or a new size behind it is its own */
-    continue;
-  }
-  if (o->ask != NULL && e_opt_foreign_key(o, c))
+  if (e_opt_takes_a_key_of_two(o, &c))
+   continue;
+  if (o->ask != NULL && !e_opt_keeps_typing(o) && e_opt_foreign_key(o, c))
   {
    o->after_foreign = 1;               /* a key this question does not know: no answer until a second without keys */
-   return(c);
+   if (!o->guarded)
+    return(c);
+   /* a question that opened by itself: his key is told to wait below, as any key he types on with */
   }
-  if (o->after_foreign && e_opt_could_answer(c) && !wpe_paint_key_after_silence())
+  else if (o->after_foreign && e_opt_could_answer(c) && !wpe_paint_key_after_silence())
   {
    e_opt_say(o, E_OPT_WAIT_WORDS);
    continue;
   }
-  o->after_foreign = 0;
+  else
+   o->after_foreign = 0;
   if (e_opt_alt_is_his_key(o, c))
   {
    e_opt_takes_no_letter(o, c);        /* Alt-F: a key of his, kept in its place among the others */

@@ -145,7 +145,7 @@ we_opt.c:e_opt_cancel:* 2 dialog field editing
 we_opt.c:e_opt_hold_clipped:* 7 dialog field editing
 we_opt.c:e_opt_text_scroll_rows:* 7 dialog field editing
 we_opt.c:e_opt_could_answer:* 1 dialog field editing
-we_opt.c:e_opt_read_key:WPE_RESIZE 1 dialog field editing
+we_opt.c:e_opt_takes_a_key_of_two:WPE_RESIZE 1 dialog field editing
 we_opt.c:e_opt_foreign_key:* 3 dialog field editing
 we_opt.c:e_info_scrolled:* 6 dialog field editing
 we_opt.c:e_opt_answers_clipped:* 1 dialog field editing

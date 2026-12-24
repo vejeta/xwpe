@@ -168,6 +168,28 @@ def test_a_box_that_opened_by_itself_takes_no_letter_at_any_pace(tmp_path, text)
     assert refused and folder.records() == [] and not folder.ran.exists(), folder.traced()
 
 
+CTRL_K, CTRL_Y, BACKSPACE = "\x0b", "\x19", "\x7f"
+
+
+# @scenario SC-debug-115
+@needs_gdb
+def test_the_commands_typed_under_a_box_that_opened_by_itself_reach_his_file(tmp_path):
+    """Ctrl-K L and Ctrl-K Y (mark the line, delete it), Ctrl-Y, a letter,
+    Backspace and a letter, typed for his file as the box opens: none answers
+    it, and when it is gone each does in the file what it does without a box."""
+    folder, session = _brought_by_the_build(tmp_path)
+    with session as s:
+        _start(s, "borland")
+        assert _asked(s, folder), folder.traced()
+        for key in (CTRL_K, "l", CTRL_K, "y", CTRL_Y, "z", BACKSPACE, "q"):
+            s.key(key, delay=0.1)
+        answered = _answers(folder)
+        s.key(ESC, delay=1.0)
+        text = s.save().text()
+    assert answered == [], "a command of his answered the question: %s" % answered
+    assert text == "q\n", "not all his keys reached the file:\n" + text
+
+
 # @scenario SC-debug-115
 @needs_gdb
 def test_a_box_that_opened_by_itself_is_answered_by_alt_and_its_letter(tmp_path):
