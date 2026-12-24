@@ -710,6 +710,34 @@ def test_f8_off_a_long_sort_says_where_he_stands_and_goes_on(tmp_path):
                           what="the row that names Pause while the sort runs"), _text(w)
 
 
+# The usual size: F8 off the end of the comparator of a sort of a thousand stands on his line in one
+# press, under gdb's line interface, without the bound of the finishes ever being reached.
+C_QSORT_USUAL = C_QSORT_BIG.replace("1000000", "1000").replace("1000003", "1003")
+
+
+# @scenario SC-debug-172
+def test_f8_off_the_comparator_of_a_usual_sort_stands_in_his_code_in_one_press(tmp_path):
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_QSORT_USUAL, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": "cli"}) as w:
+        _go_to_line(w, C_QSORT_CMP_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == C_QSORT_CMP_LINE, PAUSE_START_S,
+                          what="the stop in the comparator"), _text(w)
+        _go_to_line(w, C_QSORT_CMP_LINE)
+        w.key(CTRL_G, "b", delay=0.5)             # no breakpoint left
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == C_QSORT_CMP_LINE + 1, PAUSE_STOP_S,
+                          what="the end of the comparator"), _text(w)
+        w.key(F8, delay=1.0)                      # one press: out of the sort
+        assert wait_until(w, lambda: w.mark_line() in AFTER_BIG_SORT
+                          or STILL_OUTSIDE in w.display()[-1], PAUSE_STOP_S * 2,
+                          what="his line, or the word of the bound"), _text(w)
+        assert STILL_OUTSIDE not in w.display()[-1], _text(w)
+        assert w.mark_line() in AFTER_BIG_SORT, _text(w)
+
+
 # One state for his step: it begins at his F8, before the first request is sent, and ends where the
 # stop is shown to him.  A Pause pressed inside it while no request runs is kept, says "Pausing" at
 # once and the stop is shown as the Pause's; a Pause at the end of it says what a Pause at a stopped

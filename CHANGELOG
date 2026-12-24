@@ -3323,7 +3323,9 @@ Changes
   shown yet, or between two requests of its way out of a library, says
   "Pausing" at once and stops on your line; it used to be lost or refused.
   After the step has ended a Pause says, as for any stopped program, that
-  there is nothing to pause.
+  there is nothing to pause.  Under gdb's line interface F8 off the end of a
+  callback of a sort of any size leaves the library in one press (one finish
+  from the frame below yours), not one finish per library frame.
 
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.

@@ -420,6 +420,8 @@ static int  e_d_ga_finish_from_frame(ECNT *cn, int below, int sw);
 static int  e_d_ga_leave_unknown_source(ECNT *cn);
 static int e_d_leave_back_to_his_code(ECNT *cn);   /* (below) */
 static int e_d_leave_steps;          /* the finishes sent since his code was last shown */
+static int e_d_leaving_walk;         /* the stack is read to find the frame of his that called
+                                        the library the step is in */
 static int e_d_reached_his_code;     /* a stop in his code was shown this session */
 /* One state for a step of his (F7, F8): it begins at his key, before the first request is
    sent, and ends where the stop is shown to him, whatever that stop is (his line, the bound
@@ -21946,7 +21948,7 @@ static int e_d_stop_signalled;
  */
 static int e_d_stop_marks_user_frame(void)
 {
- return(e_d_run.pause != E_D_PAUSE_NONE || e_d_stop_signalled);
+ return(e_d_run.pause != E_D_PAUSE_NONE || e_d_stop_signalled || e_d_leaving_walk);
 }
 
 /**
@@ -27325,6 +27327,63 @@ static void e_d_gs_leave_finished(const E_D_CHAIN_END *end, void *ctx)
 #define E_D_LEAVE_STEPS_MAX 20
 static int e_d_ga_go_step(FENSTER *f, const char *cmd, const char *follow);   /* (below) */
 
+/* step: the frame below his, from which one finish leaves every library frame at once */
+
+static int e_d_gs_way_below_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ if (st->pause_frame <= 1)
+  return(0);                       /* his frame is next to the stop: nothing to select */
+ if (wpe_fmt_whole(cmd, n, E_D_GDB_FRAME_SELECT_FMT, st->pause_frame - 1) != WPE_FMT_OK)
+  return(0);
+ return(1);
+}
+
+static const E_D_STEP e_d_gdb_way_steps[] =
+{
+ { e_d_gs_where_cmd, e_d_gs_where_answered },
+ { e_d_gs_way_below_cmd, e_d_gs_ignore_answer },
+ { NULL, NULL }
+};
+
+/**
+ * e_d_gs_way_finished - The frame below his is selected (or his frame is the
+ * next one): send the finish that leaves the library.
+ * @end: how the chain ended; @ctx: the context.
+ */
+static void e_d_gs_way_finished(const E_D_CHAIN_END *end, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ e_d_leaving_walk = 0;
+ e_d_gs_free(st);
+ if (!e_d_ga_chain_ended() || !end->ok)
+ {
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
+  return;
+ }
+ (void)e_d_ga_go_step(e_d_ga_window(), E_D_GDB_FINISH, NULL);
+}
+
+/**
+ * e_d_leave_by_frame - Leave the library the step is in with one finish, from
+ * the frame just below the first frame of his: a sort's callback needs one
+ * press whatever the depth of the sort, not one finish per library frame.
+ * @cn: the editor.
+ *
+ * With no frame of his in the stack the plain finish goes out, as before.
+ */
+static void e_d_leave_by_frame(ECNT *cn)
+{
+ E_D_GA_CTX *st = &e_d_gs;
+
+ e_d_gs_reset(st, cn);
+ st->need_where = 1;
+ e_d_leaving_walk = 1;
+ e_d_ga_chain_start(cn, e_d_gdb_way_steps, st, e_d_gs_way_finished, E_D_GA_ASK);
+}
+
 /**
  * e_d_gdb_pause_kept_instead - The request that would go on from gdb's stop
  * is not sent when a Pause was kept for the step: the stop is shown as the
@@ -27365,7 +27424,10 @@ static int e_d_leave_back_to_his_code(ECNT *cn)
   e_status_say_until_key(cn->f[cn->mxedt], E_D_STANDS_IN_LIBRARY_LINE);
   return(1);
  }
- (void)e_d_ga_go_step(cn->f[cn->mxedt], E_D_GDB_FINISH, NULL);
+ if (e_d_gdbmi_on())
+  (void)e_d_ga_go_step(cn->f[cn->mxedt], E_D_GDB_FINISH, NULL);
+ else
+  e_d_leave_by_frame(cn);
  return(1);
 }
 
