@@ -471,7 +471,7 @@ class TickingPane(FakePane):
     """A pane that fits in its window, with a status line the run rewrites at
     every look: the glyph and the seconds change, nothing else moves."""
 
-    TICK_ROW = "[agent] working %s %2ds  (Esc cancels)  model reading"
+    TICK_ROW = "[agent] working %s  %ds  (Esc cancels)  model reading"
 
     def __init__(self, transcript, height=8):
         super().__init__(transcript + ["", self.TICK_ROW % ("|", 0)], height)
@@ -536,6 +536,41 @@ def test_rows_that_arrive_between_two_pages_are_read_again_from_the_bottom():
     lines = drv.pane_text_with_history(fake, ["Cannot write", "arrived 027"])
     text = "\n".join(lines)
     assert "Cannot write" in text and "arrived 027" in text, lines
+
+
+class SkippingAndGrowingPane(SkippingPane):
+    """A pane whose PgUp passes over a row (the editor's fault) and gets one row at the bottom in that same
+    step: fewer rows than a page arrived, so the arrival cannot be why the pages share no row."""
+
+    def key(self, *keys, delay=0.0):
+        for key in keys:
+            if key == drv.KEY_PGUP and not getattr(self, "grown", False):
+                self.grown = True
+                self.transcript.append("arrived".ljust(WIDTH))
+                self.top += 1
+            super().key(key)
+
+
+# @scenario SC-test-paths-04
+def test_a_skip_in_the_step_that_gets_a_row_is_still_a_gap():
+    """One row arrives in the very PgUp that passes over a row: the reader reads the bottom again and finds
+    it changed, but a single row cannot make a page's gap, so the editor's skip is named, not read over."""
+    transcript = ["line %02d" % i for i in range(9)] + ["Cannot write "] \
+        + ["row %02d of the path" % i for i in range(8)]
+    fake = SkippingAndGrowingPane(transcript)
+    with pytest.raises(drv.PaneHistoryGap):
+        drv.pane_text_with_history(fake, ["Cannot write"])
+
+
+# @scenario SC-test-paths-04
+def test_rows_that_look_like_a_tick_are_given_as_drawn_and_never_blanked():
+    """A text of the transcript that has a number of seconds ("tests - 12s", "build | 3s") is its own text:
+    it is found whole, and a long run of such rows is not taken for one page."""
+    transcript = ["head"] + ["step - %ds" % i for i in range(60)] + ["tests - 12s, build | 3s"]
+    fake = FakePane(transcript)
+    lines = drv.pane_text_with_history(fake, ["head", "tests - 12s, build | 3s"])
+    text = "\n".join(lines)
+    assert "head" in text and "tests - 12s, build | 3s" in text and "step - 30s" in text, lines
 
 
 # @scenario SC-test-paths-04
