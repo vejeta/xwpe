@@ -1173,7 +1173,8 @@ Cancel there keeps the editor open with the step stopped, and the pane says so.
 Esc: the run, the hosted session or the write does not go on, and the pane says
 what was not done.
 @item reading the changes
-Esc: the review says the changes could not be read, as when git fails.
+Esc: the review is not over.  It says that you stopped the reading, and goes on
+waiting for @kbd{Alt-A O}; a git that does not answer leaves it the same way.
 @item reverting
 Esc: the files after the one being reverted stay as the run wrote them, and one
 line says how many (@samp{[AI] stopped: N files not reverted}).
@@ -2608,7 +2609,12 @@ the session or the run: you, @key{Esc} on a run that had written something, the
 engine's own exit, the time limit, or a closed window.  A new task never takes
 the place of a review you have not seen: it opens first, and the pane says
 @samp{[agent] first the review of what was changed before; then start the task
-again}.  Between two turns of a session you can still start a run of the
+again}.  Only a review that was read whole is over: when you stop the reading
+with @key{Esc}, or git does not answer, the review says so and goes on waiting
+for @kbd{Alt-A O}, and @kbd{r} keeps its texts.  When you had asked for a task,
+the task starts then, and the review stays on disk for the next start:
+@samp{[agent] the review of 14:05 is kept, git did not answer: the next start
+offers it}.  Between two turns of a session you can still start a run of the
 editor's own agent (@kbd{Alt-A b}, say); the session's changes so far are
 reviewed first, and its next turn is covered by a new checkpoint.  While a turn
 of the session is running such a run does not start, and the pane says so.

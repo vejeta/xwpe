@@ -13332,6 +13332,71 @@ static void ai_question_over(void)
   e_switch_window(from, e_window_top(WpeEditor));
 }
 
+static void ai_question_wait_say(unsigned long gen, const char *kind, const char *who, FENSTER *f);
+
+/* The room of a review's time, "14:05" or the words in its place. */
+#define AI_CLOCK_MAX 32
+
+static int g_ai_review_owed = 0;       /* a run's changes were not shown to him whole */
+
+/* The task he asked for before a review he owed: it starts when that review cannot be read. */
+static struct {
+ ai_launch_fn  launch;                 /* NULL when no task waits */
+ char         *goal;
+} g_ai_behind_review;
+
+/** ai_behind_review_set - Remember the task that waits behind the review (@launch NULL: none does). */
+static void ai_behind_review_set(ai_launch_fn launch, const char *goal)
+{
+ free(g_ai_behind_review.goal);
+ g_ai_behind_review.launch = launch;
+ g_ai_behind_review.goal = launch ? strdup(goal) : NULL;
+}
+
+/** ai_behind_review_turn - At the key loop's turn: the task that waited behind the review starts. */
+static void ai_behind_review_turn(void *data)
+{
+ FENSTER *f = WpeEditor ? e_window_top(WpeEditor) : NULL;
+ ai_launch_fn launch = g_ai_behind_review.launch;
+ char *goal = g_ai_behind_review.goal;
+
+ (void)data;
+ g_ai_behind_review.launch = NULL;
+ g_ai_behind_review.goal = NULL;
+ if (f && launch && goal)
+  launch(f, goal);
+ free(goal);
+}
+
+/**
+ * ai_review_not_read - The review did not see everything, so it is not over.
+ * @f: any window of the editor.
+ *
+ * What the user gets: the review stays owed, and the bottom row says which key
+ * reads it again; it does not open again by itself.  When he had asked for a
+ * task, a git that hangs does not keep him from it: the review is put aside on
+ * disk with one sentence, and the task starts.
+ */
+static void ai_review_not_read(FENSTER *f)
+{
+ char when[AI_CLOCK_MAX], line[AI_FINISHED_LINE_MAX * 2];
+ const char *why = wpe_ai_changeset_unread_words();
+ int kept;
+
+ if (!g_ai_behind_review.launch) {
+  g_ai_review_owed = 1;
+  ai_question_wait_say(AI_REVIEW_GEN, "review", "[agent]", NULL);
+  return;
+ }
+ kept = wpe_ai_changeset_put_aside(when, sizeof when);
+ if (kept)
+  WPE_FMT_SHOWN(line, "[agent] the review of %s is kept, %s: the next start offers it", when, why);
+ else
+  WPE_FMT_SHOWN(line, "[agent] the review of %s was never read, %s: only the copies in its folder are kept (/runs)", when, why);
+ ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ (void)wpe_paint_at_turn(ai_behind_review_turn, NULL, "the task you asked for");
+}
+
 /**
  * ai_review_changes - Review what a run changed, then take him back to where he was.
  * @f: any window of the editor.
@@ -13340,6 +13405,10 @@ static void ai_review_changes(FENSTER *f)
 {
  wpe_ai_changeset_review(f);
  ai_question_over();
+ if (wpe_ai_changeset_unseen())
+  ai_review_not_read(f);
+ else
+  ai_behind_review_set(NULL, NULL);
 }
 
 /**
@@ -13793,8 +13862,6 @@ static void ai_question_unwait(void)
 #define AI_REVIEW_LEFT_ONE_FMT  "1 file waits for your review: %s"
 #define AI_REVIEW_LEFT_MANY_FMT "%d files wait for your review: %s"
 
-static int g_ai_review_owed = 0;
-
 /** ai_review_waits - Does an owed review wait for his key? */
 static int ai_review_waits(void)
 {
@@ -13881,18 +13948,19 @@ static void ai_review_opens_by_key(void)
 
 /**
  * ai_first_the_review - Before a new task: open the review of what was changed before, when he has not seen it.
- * @f: the window he asked for the task in.
+ * @f: the window he asked for the task in; @launch, @goal: how the task starts, for a review that cannot be read.
  *
  * What the user gets: a new task takes a checkpoint of its own, in the place
  * of the one the review reads, so what the last run changed is shown to him
  * first and the pane says to start the task again.
  * Return: 1 when the review opens and the task does not start.
  */
-static int ai_first_the_review(FENSTER *f)
+static int ai_first_the_review(FENSTER *f, ai_launch_fn launch, const char *goal)
 {
  if (!g_ai_review_owed && (!wpe_ai_changeset_unseen() || !wpe_ai_changeset_has_rows()))
   return 0;
  g_ai_review_owed = 1;
+ ai_behind_review_set(launch, goal);
  ai_pane(f, AI_REVIEW_FIRST_LINE, AI_ROLE_MACHINERY, 1);
  ai_question_acted();
  ai_review_opens_by_key();
@@ -26078,7 +26146,7 @@ static int ai_agent_launch(FENSTER *f, const char *goal, const char *extra,
   ai_pane(f, AI_HOST_TURN_FIRST_LINE, AI_ROLE_MACHINERY, 1);
   return 0;
  }
- if (ai_first_the_review(f)) return 0;
+ if (ai_first_the_review(f, resume, goal)) return 0;
  if (!ai_agent_ready(f, resume, goal)) return 0;
  ai_messages_start_run(f);          /* one run per Messages window, as F9 does */
  ai_agent_announce_task(f, goal);
@@ -29671,6 +29739,13 @@ static void host_say_start_failed(FENSTER *f, const char *err)
  free(line);
 }
 
+/** ai_launch_host - The task box of the hosted engine, for a review that came first and could not be read. */
+static void ai_launch_host(FENSTER *f, const char *goal)
+{
+ (void)goal;
+ e_ai_host(f);
+}
+
 int e_ai_host(FENSTER *f)
 {
  static char task[AI_PROMPT_BUF];
@@ -29689,7 +29764,7 @@ int e_ai_host(FENSTER *f)
   ai_pane(f, "[agent] still working on the previous turn", AI_ROLE_MACHINERY, 1);
   return 0;
  }
- if (!host_checkpoint_is_its_own() && ai_first_the_review(f))
+ if (!host_checkpoint_is_its_own() && ai_first_the_review(f, ai_launch_host, ""))
   return 0;
  task[0] = '\0';
  { char title[120];

@@ -1348,7 +1348,7 @@ says so.
 | Box | What Esc (or the limit) does |
 |---|---|
 | `taking the checkpoint` | the run, the hosted session or the write does not go on; the pane says what was not done |
-| `reading the changes` | the review is not built from that round: it says the changes could not be read, as when git fails |
+| `reading the changes` | the review is not over: it says that you stopped the reading (or that git did not answer), and `Alt-A O` reads it again; `r` keeps its texts |
 | `reverting` | the files after the one being reverted stay as the run wrote them; one line says how many (`[AI] stopped: N files not reverted`) |
 | `preparing the commit` | nothing is committed |
 | `your hooks are running` | the hooks are stopped; nothing is committed |

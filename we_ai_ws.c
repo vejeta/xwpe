@@ -13551,6 +13551,58 @@ static int ws_kept_complete(FENSTER *f, int keep)
  return ck_kept.n > 0 || ck_look_unknown > 0;
 }
 
+/* Why the last round or look did not see everything, or WPE_CK_WHY_NONE; how many places it could not open; and
+   how many the review he read last named. */
+static WpeCkWhy ck_unread_why = WPE_CK_WHY_NONE;
+static int      ck_unread_places, ck_places_said;
+
+/** ws_note_was_there - Did the checkpoint already fail to reach this place? */
+static int ws_note_was_there(const WpeCkNote *now)
+{
+ const WpeCkNote *then;
+ int i, n = wpe_ckrec_notes(ck_rec, WPE_CK_THEN, &then);
+
+ for (i = 0; i < n; i++)
+  if (then[i].where && now->where && strcmp(then[i].where, now->where) == 0) return 1;
+ return 0;
+}
+
+/**
+ * ws_round_unread - Judge the round just built: is there something it did not see and another round may see?
+ *
+ * A git that was stopped, did not answer or did not start says nothing about
+ * the files, so its silence is never "nothing changed".  A place that cannot
+ * be opened now and could at the checkpoint is the run's doing, and he may
+ * open it.  A place the checkpoint could not reach either is as it always was.
+ */
+static void ws_round_unread(void)
+{
+ const WpeCkNote *now;
+ int i, n = ck_rec ? wpe_ckrec_notes(ck_rec, WPE_CK_NOW, &now) : 0;
+
+ ck_unread_why = WPE_CK_WHY_NONE;
+ ck_unread_places = 0;
+ for (i = 0; i < n; i++) {
+  WpeCkWhy why = now[i].why;
+
+  if (why == WPE_CK_WHY_STOPPED || why == WPE_CK_WHY_TOOL || why == WPE_CK_WHY_SANDBOX) {
+   ck_unread_why = why;
+   ck_unread_places = 0;
+   return;
+  }
+  if ((why == WPE_CK_WHY_REFUSED || why == WPE_CK_WHY_ROOT_REPLACED) && !ws_note_was_there(&now[i])) {
+   ck_unread_why = why;
+   ck_unread_places++;
+  }
+ }
+}
+
+/** ws_round_git_silent - Did git not say everything in the round just built? */
+static int ws_round_git_silent(void)
+{
+ return ck_unread_why != WPE_CK_WHY_NONE && ck_unread_places == 0;
+}
+
 /**
  * ws_look - Look at what the run changed, without a box and without reading a key.
  * @f: any window of the editor; @keep: whether to keep the review on disk for the next start too, and how
@@ -13572,8 +13624,12 @@ static int ws_look(FENSTER *f, int keep)
  ws_ids_forget();
  ws_collect_changes(&c, &n);        /* built once: the review he opens reads the files until they stand still */
  unseen = wpe_ckrec_unseen(ck_rec);
- if (keep != WS_LOOK_ONLY && ck_mode != WS_CK_KEPT && !ws_look_cut(&scope))        /* a kept review is on disk already */
+ ws_round_unread();
+ if (keep != WS_LOOK_ONLY && ck_mode != WS_CK_KEPT && !ws_look_cut(&scope) &&        /* a kept review is on disk already */
+     !(ws_round_git_silent() && ck_kept.n > 0)) {        /* what git did say before is more than its silence */
   ws_kept_take(f, c, n, keep);
+  if (ws_round_git_silent()) ck_kept_current = 0;        /* another look may see more */
+ }
  wpe_ai_wait_scope_leave(&scope);
  ck_look_files = ws_count_files(c, n);
  ck_look_unknown = unseen;
@@ -13730,10 +13786,13 @@ static void ws_review_rows_read(FENSTER *f, ws_change **c, int *n, int *unseen, 
   *c = NULL;
   *n = *unseen = 0;
   *marks = NULL;
+  ck_unread_why = WPE_CK_WHY_NONE;
+  ck_unread_places = 0;
   return;
  }
  wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0);
  ws_review_rows_settled(c, n, unseen, marks, facts_incomplete);
+ ws_round_unread();
  if (ck_mode == WS_CK_GIT) ws_review_note_where();
  if (*n > 0 && !*marks) *marks = ws_mark_rows(*c, *n, facts_incomplete);
  wpe_ai_wait_scope_leave(&scope);
@@ -13774,6 +13833,65 @@ static int ws_review_build_and_show(FENSTER *f, ws_change **c, int *n, int *unse
  return *n;
 }
 
+/** wpe_ai_changeset_unread_words - See we_ai.h. */
+const char *wpe_ai_changeset_unread_words(void)
+{
+ if (ck_unread_why == WPE_CK_WHY_NONE) return "";
+ if (ck_unread_why == WPE_CK_WHY_STOPPED) return "you stopped the reading";
+ if (ck_unread_why == WPE_CK_WHY_SANDBOX) return ws_git_reply_words(WS_GIT_REFUSED);
+ if (ck_unread_why == WPE_CK_WHY_TOOL) return "git did not answer";
+ return "a place in it could not be opened";
+}
+
+/**
+ * ws_review_stays - The round did not see everything: the review is not over.
+ * @f: any window of the editor.
+ *
+ * What the user gets: an Esc while the changes are read, or a git that hangs,
+ * costs him nothing.  The review stays owed and on disk, r keeps its texts,
+ * and the line says why and which key reads it again.
+ */
+static void ws_review_stays(FENSTER *f)
+{
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+ const char *why = wpe_ai_changeset_unread_words();
+
+ ws_ck_unsettle();
+ WPE_FMT_SHOWN(line, "[AI] this review is not over: %s.", why);
+ wpe_ai_message(line, f);
+ wpe_ai_message("[AI] It is kept; the bottom row names the key that reads it again.", f);
+ wpe_ai_trace("changeset review stays: %s", why);
+}
+
+/**
+ * wpe_ai_changeset_put_aside - See we_ai.h.
+ *
+ * The folder is let go of and not dropped, so its list and its copies wait as
+ * those of an editor that is gone do, and come back the same way.  The
+ * checkpoint's private copy of git ends here: a text git never handed over is
+ * named without a copy then.  Two checkpoints held whole in memory would keep
+ * that too, at the price of a second set of everything a review reads.
+ */
+int wpe_ai_changeset_put_aside(char *when, size_t n)
+{
+ const char *name = strrchr(ck_leaf, '/');
+ time_t made = name ? (time_t)strtoll(name + 1, NULL, 10) : 0;
+ struct tm at;
+ WpeKeptList l;
+ int kept;
+
+ (void)wpe_fmt_shown(when, n, "%s", "an earlier run");
+ if (made > 0 && localtime_r(&made, &at)) (void)wpe_fmt_shown(when, n, "%02d:%02d", at.tm_hour, at.tm_min);
+ kept = ck_snapdir[0] && ws_kept_list_read(ck_snapdir, &l) == 0;
+ if (kept) wpe_kept_free(&l);
+ if (ck_kept.n == 0) kept = 0;
+ wpe_ai_trace("changeset put aside kept=%d leaf=%s", kept, ck_leaf);
+ ws_ck_unsettle();
+ ck_claimed = 0;                     /* it is nobody's now: no end of a checkpoint drops it */
+ ck_clear();
+ return kept;
+}
+
 /**
  * ws_review_over - The review was shown and he answered it.
  *
@@ -13783,6 +13901,7 @@ static int ws_review_build_and_show(FENSTER *f, ws_change **c, int *n, int *unse
 static void ws_review_over(void)
 {
  ck_seen = 1;
+ ck_places_said = 0;
  ws_kept_forget();
  if (ck_mode != WS_CK_KEPT || !ck_settled) return;
  wpe_ai_checkpoint_end();
@@ -13801,15 +13920,21 @@ int wpe_ai_changeset_review(FENSTER *f)
 
   if (round > 0) wpe_ai_message("[AI] the review, again:", f);
   if (ws_review_build_and_show(f, &c, &n, &unseen) == 0) {
-   if (unseen == 0) ws_ck_settle();      /* nothing to answer; a place not seen is not "nothing" */
    ws_free_changes(c, n);
+   if (ws_round_git_silent() || ck_unread_places > ck_places_said) {      /* the same places twice: he has read it */
+    ck_places_said = ck_unread_places;
+    ws_review_stays(f);
+    return 0;
+   }
+   if (unseen == 0) ws_ck_settle();      /* nothing to answer; a place not seen is not "nothing" */
    ws_review_over();
    return 0;
   }
   answer = ws_review_answer(f, c, n, unseen, &kept);
   ws_free_changes(c, n);
   if (answer != WS_REVIEW_AGAIN) {
-   ws_review_over();
+   if (ws_round_git_silent()) ws_review_stays(f);                 /* he answered what he saw */
+   else ws_review_over();
    return kept;
   }
  }

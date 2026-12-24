@@ -1074,8 +1074,16 @@ void  wpe_ai_checkpoint_wrote(struct FNST *f, const char *path, WpeAiWriter who,
 int   wpe_ai_checkpoint_changed(struct FNST *f, const char *path, WpeAiWriter who);
 /* After the run: compute what changed on disk, write it to Messages as
  * `path:line: [AI] ...` lines registered for Alt-T / Alt-V, and run the
- * review loop (a = keep all, r = revert all, f = file by file, c = commit). */
+ * review loop (a = keep all, r = revert all, f = file by file, c = commit).
+ * wpe_ai_changeset_unseen stays true after it when git did not say everything
+ * (it was stopped, or did not answer) or a place could not be opened: only a
+ * review that was seen whole is over. */
 int   wpe_ai_changeset_review(struct FNST *f);
+/* Why the last round of the review did not see everything ("git did not answer"), "" when it did. */
+const char *wpe_ai_changeset_unread_words(void);
+/* Another task begins with the review not read: let go of the checkpoint, and leave its list and copies on
+ * disk.  @when: receives its time ("14:05").  Returns 1 when the list is there to be offered again. */
+int   wpe_ai_changeset_put_aside(char *when, size_t n);
 /* What a question says when it ignored what was typed before it.  Each
  * sentence is also given in two halves, for the 38-column Messages window
  * the docked pane leaves at 80 columns. */
