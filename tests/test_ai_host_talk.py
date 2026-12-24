@@ -162,6 +162,23 @@ def test_another_engine_never_gets_the_kept_session_whatever_the_task_says(tmp_p
 
 
 # @scenario SC-ai-agent-51
+def test_with_no_state_folder_nothing_is_kept_and_the_pane_says_so(tmp_path):
+    """The owner that keeps the built-in conversation keeps this one: where it cannot make its folder (the state
+    folder would be below a regular file) it keeps nothing and says so."""
+    ws = tmp_path
+    blocker = ws / "blocker"
+    blocker.write_text("a file, not a folder\n")
+    env = _env(ws, "one")
+    env["XDG_STATE_HOME"] = str(blocker / "state")
+    with WpeSession(str(ws), TEXT, filename="t.c", env_extra=env) as s:
+        _session(s, GOAL, "ANSWER-1")
+        assert wait_screen(s, "conversation", tmo=WAIT_S), \
+            "the pane does not say that nothing is kept:\n" + "\n".join(s.display())
+    assert not glob.glob(str(blocker / "**" / "*.session"), recursive=True)
+    assert not _talk_of_the_engine(ws)
+
+
+# @scenario SC-ai-agent-51
 def test_the_next_start_of_the_same_engine_says_a_talk_is_kept(tmp_path):
     ws = _first_run(tmp_path)
     (ws / "argv.txt").unlink()
