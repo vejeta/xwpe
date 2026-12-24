@@ -90,6 +90,17 @@ WpeFit wpe_fit_path(char *out, size_t n, const char *path, int cells,
 int wpe_fit_tail_apart(const char *path, const char *other);
 
 /**
+ * wpe_fit_pack_by_rank - Choose which of several words a row has room for, whole or not at all.
+ * @cells: each word's width; @rank: each word's rank, 0 the last to go; @n: how many words; @room: the cells
+ * the row has; @gap: the blanks between two words; @shown: receives 1 for a word that stays, 0 for one that goes.
+ * Return: how many words stay.
+ *
+ * The words of a row of keys (the File Manager's, the bottom bar's) stay in the order they have; a word that
+ * does not fit goes as a whole, never cut, and the lowest ranks go first.  Equal ranks go from the right.
+ */
+int wpe_fit_pack_by_rank(const int *cells, const int *rank, int n, int room, int gap, int *shown);
+
+/**
  * wpe_fit_start - Fit words or a name that is not a path: whole, else its
  * start and the mark.
  */

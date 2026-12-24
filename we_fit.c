@@ -786,6 +786,30 @@ int wpe_fit_tail_apart(const char *path, const char *other)
  }
 }
 
+int wpe_fit_pack_by_rank(const int *cells, const int *rank, int n, int room, int gap, int *shown)
+{
+ int i, r, used = 0, kept = 0, top = 0;
+
+ for (i = 0; i < n; i++)
+ {
+  shown[i] = 0;
+  if (rank[i] > top)
+   top = rank[i];
+ }
+ for (r = 0; r <= top; r++)
+  for (i = 0; i < n; i++)
+  {
+   int need = cells[i] + (kept > 0 ? gap : 0);
+
+   if (rank[i] != r || used + need > room)
+    continue;
+   shown[i] = 1;
+   used += need;
+   kept++;
+  }
+ return(kept);
+}
+
 void wpe_fit_set_home(const char *home)
 {
  size_t len;

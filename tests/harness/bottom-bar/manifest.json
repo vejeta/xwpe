@@ -1,0 +1,6 @@
+{
+ "capability": "bottom-bar",
+ "scenarios": [
+  {"id": "SC-bar-fit-04", "requirement": "A row of key words keeps what fits whole, the lowest ranks go first", "layer": "c-unit", "test": "test_fit", "status": "new"}
+ ]
+}

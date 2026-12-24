@@ -731,6 +731,26 @@ static WpeFit run_case(char *col[], int lineno)
 }
 
 /* Every line of the shared table: the C fit equals its expected text. */
+/* @scenario SC-bar-fit-04 */
+/* A row of key words keeps what fits whole, the lowest ranks go first, and equal ranks go from the right. */
+static void pack_by_rank_keeps_whole_words_and_the_best_ranks(void)
+{
+ const int cells[5] = { 7, 7, 8, 8, 10 };           /* F1 Help, F2 Save, F3 Files, Close, Alt-X Quit */
+ const int rank[5] = { 1, 2, 3, 3, 0 };
+ int shown[5];
+
+ chk_int("all five fit in 45", wpe_fit_pack_by_rank(cells, rank, 5, 45, 1, shown), 5);
+ chk_int("one of two Close words goes in 36: the right one", wpe_fit_pack_by_rank(cells, rank, 5, 36, 1, shown), 4);
+ chk_true("the left of the equal ranks stays", shown[2] == 1 && shown[3] == 0);
+ chk_int("only Quit and Help in 18", wpe_fit_pack_by_rank(cells, rank, 5, 18, 1, shown), 2);
+ chk_true("Quit and Help are the two", shown[4] == 1 && shown[0] == 1);
+ chk_int("Quit alone in 10", wpe_fit_pack_by_rank(cells, rank, 5, 10, 1, shown), 1);
+ chk_true("it is Quit", shown[4] == 1);
+ chk_int("Quit does not fit in 9, so Help goes first", wpe_fit_pack_by_rank(cells, rank, 5, 9, 1, shown), 1);
+ chk_true("it is Help", shown[0] == 1 && shown[4] == 0);
+ chk_int("nothing fits in 6", wpe_fit_pack_by_rank(cells, rank, 5, 6, 1, shown), 0);
+}
+
 static void shared_case_table_holds(void)
 {
  const char *srcdir = getenv("srcdir") ? getenv("srcdir") : ".";
@@ -812,6 +832,7 @@ int main(void)
   ROW(reordering_characters_are_written_out),
   ROW(joiners_stay_raw),
   ROW(around_keeps_the_words_and_fits_the_path),
+  ROW(pack_by_rank_keeps_whole_words_and_the_best_ranks),
   ROW(shared_case_table_holds)
  };
  int i, before;

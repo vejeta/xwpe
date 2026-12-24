@@ -547,21 +547,16 @@ static int fm_hints_collect(const FLBFFR *b, FmHint *h)
  */
 static void fm_hints_pack(FmHint *h, int n, int room)
 {
-  int rank, i, used = 0;
+  int cells[FM_HINTS_MAX], ranks[FM_HINTS_MAX], shown[FM_HINTS_MAX], i;
 
   for(i = 0; i < n; i++)
-    h[i].shown = 0;
-  for(rank = 0; rank < FM_HINTS_MAX; rank++)
-    for(i = 0; i < n; i++)
-    {
-      int need = (int)strlen(h[i].text) + (used > 0 ? FM_HINT_GAP : 0);
-
-      if(h[i].rank == rank && used + need <= room)
-      {
-        h[i].shown = 1;
-        used += need;
-      }
-    }
+  {
+    cells[i] = (int)strlen(h[i].text);
+    ranks[i] = h[i].rank;
+  }
+  (void)wpe_fit_pack_by_rank(cells, ranks, n, room, FM_HINT_GAP, shown);
+  for(i = 0; i < n; i++)
+    h[i].shown = shown[i];
 }
 
 /**
