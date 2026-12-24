@@ -6,6 +6,7 @@ import os
 import re
 
 import pytest
+from gui_owner import KEEP_ANSWER_SILENCE
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
 from build_config import requires
@@ -27,6 +28,7 @@ pytestmark = [
 ]
 
 EACH_OPEN_TRACE = "box review-hook-each open"
+IN_ONE_PIECE = "question dropped text that came in one piece"
 EACH_OPEN_HINT = "y apply"
 FORMATTED_T = "int  x ;\n"
 FORMATTED_S = "int  s ;\n"
@@ -176,14 +178,19 @@ def test_v33b_f_and_y_typed_at_once_answer_only_f(tmp_path):
     seen = {}
 
     def steps(s, trace):
-        s.key("fy", delay=1.5)
-        _wait_each(s, trace, 1)
+        s.key("fy", delay=0.5)                  # in one piece: neither letter is an answer
+        assert wait_until(s, lambda: IN_ONE_PIECE in _trace_text(trace), 20, what="the piece to be dropped")
+        s._drain(1.5)
+        assert _each_boxes(trace) == 0, "an f that came with a y opened the files:\n" + _trace_text(trace)[-400:]
+        s.key("f", delay=0.0)
+        assert wait_until(s, lambda: _each_boxes(trace) >= 1, 30, what="the first file"), _trace_text(trace)[-400:]
+        s.key("y", delay=1.5)                   # at once behind the f: before the file's own second is over
         seen["text"] = (ws / "t.c").read_text()
         seen["open"] = "apply this file" in _screen_whole(s)
         s.key("\033", delay=1.0)
         _end_of_commit(s, trace)
 
-    trace = _hook_session(tmp_path, ws, RUN_EDIT, steps)
+    trace = _hook_session(tmp_path, ws, RUN_EDIT, steps, more={KEEP_ANSWER_SILENCE: "1"})
     assert seen["open"], "the file's box closed: the y typed with f answered it:\n" + trace[-600:]
     assert seen["text"] == "int x;\n" and (ws / "t.c").read_text() == "int x;\n", "the y typed with f applied the file"
 
