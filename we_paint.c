@@ -930,6 +930,16 @@ int wpe_paint_notice_take(char *out, size_t n, int *kind)
  *        or the mouse (a drag, a wait); such a slot is told of a resize.
  *        PAINT_SLOT_READ for the read of one key by the box below.
  */
+/**
+ * paint_row_words - What the user stands in changed: a line on the bottom row whose words follow
+ * where he stands asks for its words again.
+ */
+static void paint_row_words(void)
+{
+ if (paint_desk_known && paint_desk.row_words)
+  paint_desk.row_words();
+}
+
 static void wpe_paint_depth_up(const char *what, PaintSlotKind kind)
 {
  if (kind != PAINT_SLOT_READ)
@@ -947,6 +957,7 @@ static void wpe_paint_depth_up(const char *what, PaintSlotKind kind)
  }
  wpe_paint_trace("modal enter depth=%d %s", paint_depth,
                  wpe_paint_label(what));
+ paint_row_words();
 }
 
 /**
@@ -1123,6 +1134,7 @@ void wpe_paint_modal_leave(void)
   if (paint_desk_known && paint_desk.box_row_back)
    paint_desk.box_row_back();     /* the last box is gone: the row names the keys of the state the user is in */
  }
+ paint_row_words();
 }
 
 /**

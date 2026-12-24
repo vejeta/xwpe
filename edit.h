@@ -1022,6 +1022,9 @@ void e_status_stand(const char *text);
 #define E_STATUS_STAYS 2   /* yes, and no key takes it away */
 void e_status_stand_while(const char *text, int (*still)(void));
 void e_status_stand_end(void);
+void e_status_stand_words(const char *(*words)(void));
+void e_status_stand_words_end(const char *(*words)(void));
+void e_status_words_changed(void);
 void e_status_stand_gives_way(void);
 int e_status_holds(void);
 void e_status_say_at_start(FENSTER *f, const char *text);

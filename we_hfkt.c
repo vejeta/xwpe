@@ -136,6 +136,8 @@ POINT e_set_pnt(int x, int y)
 static char *e_status_held_line;
 static char *e_status_stood_line;   /* a line that stays through the user's keys, until ended */
 static int (*e_status_stood_still)(void);   /* is it still true?  NULL: until ended */
+static const char *(*e_status_stood_words)(void);   /* the words now, or NULL for none now; NULL here: fixed words */
+static int e_status_stood_hidden;           /* the words function said none: the line is off the row for now */
 static int64_t e_status_stood_since;        /* when it was first drawn, 0 before */
 #define E_STATUS_NEWS_MS 5000             /* how long news stays in sight before a key takes it away */
 static int e_status_stand_look(void);
@@ -421,7 +423,7 @@ void e_status_key_pressed(FENSTER *f)
  int ended = e_status_stand_look() || e_status_news_was_read();
  int dropped = e_status_drop_held() || ended;
 
- if (e_status_stood_line)
+ if (e_status_stood_line && !e_status_stood_hidden)
  {
   e_status_hold(e_status_stood_line);   /* a standing line outlives the keys */
   if (f && f->fb)
@@ -484,6 +486,31 @@ static void e_status_stand_drop(void)
  WpeFree(e_status_stood_line);
  e_status_stood_line = NULL;
  e_status_stood_still = NULL;
+ e_status_stood_words = NULL;
+ e_status_stood_hidden = 0;
+}
+
+/**
+ * e_status_stand_words - Keep a line on the bottom row whose words follow where the user stands.
+ * @words: gives the words now (valid until its next call), or NULL for none now.
+ *
+ * What the user gets: a state that waits for him names the key that works
+ * where he stands.  The row asks @words again at every key, every repaint of
+ * the bar and every box that opens, and puts the new words on the row; with
+ * none (a box that names its own keys is up) the line leaves the row until
+ * there are words again.  It stays until e_status_stand_words_end.
+ */
+void e_status_stand_words(const char *(*words)(void))
+{
+ const char *now = (*words)();
+
+ e_status_stand_while(now ? now : "", NULL);
+ e_status_stood_words = words;
+ e_status_stood_hidden = (now == NULL);
+ if (e_status_stood_hidden)
+  e_status_drop_held_line(e_status_stood_line);
+ else
+  wpe_ui_trace("status row words: %s", e_status_stood_line);
 }
 
 /**
@@ -502,6 +529,51 @@ void e_status_stand_end(void)
 }
 
 /**
+ * e_status_stand_words_end - The state a line of e_status_stand_words told of is over.
+ * @words: the function the line was stood with; another standing line stays.
+ */
+void e_status_stand_words_end(const char *(*words)(void))
+{
+ if (e_status_stood_words == words)
+  e_status_stand_end();
+}
+
+/**
+ * e_status_words_look - Ask the standing line for its words, and put them on the row.
+ *
+ * Return: 1 when the row is to be drawn again, 0 when nothing changed.
+ */
+static int e_status_words_look(void)
+{
+ const char *now;
+ char *copy;
+
+ if (e_status_stood_line == NULL || e_status_stood_words == NULL)
+  return(0);
+ now = (*e_status_stood_words)();
+ if (now == NULL)
+ {
+  if (e_status_stood_hidden)
+   return(0);
+  e_status_stood_hidden = 1;
+  e_status_drop_held_line(e_status_stood_line);
+  return(1);
+ }
+ if (!e_status_stood_hidden && strcmp(now, e_status_stood_line) == 0)
+  return(0);
+ copy = WpeStrdup(now);
+ if (copy == NULL)
+  return(0);
+ WpeFree(e_status_stood_line);
+ e_status_stood_line = copy;
+ e_status_stood_hidden = 0;
+ e_status_stood_since = 0;
+ e_status_hold(e_status_stood_line);
+ wpe_ui_trace("status row words: %s", e_status_stood_line);
+ return(1);
+}
+
+/**
  * e_status_stand_gives_way - The bar has new keys to name: a line that only says where to go leaves the row.
  *
  * What the user gets: when his program stops in the debugger, the stepping
@@ -515,12 +587,31 @@ void e_status_stand_gives_way(void)
 }
 
 /**
+ * e_status_words_changed - Where the user stands changed: the standing line takes the words that fit it.
+ *
+ * Called by the screen's owner when a box opens or closes and before a key is read.  The row is drawn
+ * again at once when the words changed, over a box that names no keys too.
+ */
+void e_status_words_changed(void)
+{
+ if (!e_status_words_look() || e_status_stood_line == NULL || e_status_stood_hidden)
+  return;
+ if (WpeEditor && WpeEditor->fb)
+ {
+  e_status_paint(WpeEditor->fb, e_status_stood_line);
+  e_refresh();
+ }
+}
+
+/**
  * e_status_stand_look -End the standing line when it is not true any more.
  *
  * Return: 1 when it ended here, and the row is to be drawn again.
  */
 static int e_status_stand_look(void)
 {
+ if (e_status_words_look())
+  return(1);
  if (e_status_stood_line == NULL || e_status_stood_still == NULL || (*e_status_stood_still)())
   return(0);
  e_status_stand_drop();

@@ -13190,12 +13190,79 @@ static void ai_net_key_drop(unsigned long gen)
 static char g_ai_question_line[AI_FINISHED_LINE_MAX];
 static int g_ai_question_from = -1;       /* the number of the window he left to answer, or -1 */
 
+/* The words of the line that says a question waits, and the key that opens it.  The key works in a text
+   window; with a list, the File Manager, a dialog or the palette on top Alt-A is another key's, so the row
+   says to leave first.  The row asks ai_wait_words again whenever the user's place changes. */
+#define AI_ASKS_SHORT_FMT "The assistant asks: Esc, then %s"
+#define AI_REVIEW_SHORT_FMT "Review waits: Esc, then %s"
+#define AI_WAIT_AWAY_FMT "Esc, then %s"
+static const char *g_ai_wait_fmt;           /* the line with the key, as it is in a text window */
+static const char *g_ai_wait_short_fmt;     /* the line when the full one does not fit away from a text window */
+static int g_ai_wait_count;                 /* the number the line says (files), 0 for none */
+static char g_ai_wait_label[AI_KEY_LABEL_MAX];
+static char g_ai_wait_words[AI_FINISHED_LINE_MAX];
+
+/**
+ * ai_wait_compose - Put the line with @label in the words buffer.
+ * @fmt: AI_ASKS_FMT or a review's; it takes the key (and the count first when the review says files).
+ */
+static void ai_wait_compose(const char *fmt, const char *label, int with_count)
+{
+ if (with_count && g_ai_wait_count > 0)
+  WPE_FMT_SHOWN(g_ai_wait_words, fmt, g_ai_wait_count, label);
+ else
+  WPE_FMT_SHOWN(g_ai_wait_words, fmt, label);
+}
+
+/**
+ * ai_wait_words - The words of the line of a question that waits, for where the user stands now.
+ *
+ * What the user gets: the row tells him a key only where the key works.  In a text window the line names
+ * Alt-A O; with a list, the File Manager, a dialog or the palette on top, where Alt-A is the box's own
+ * key, it says to leave with Esc first, in the short form when the long one does not fit the row.  A box
+ * that names its own keys keeps the row to itself.
+ * Return: the words, or NULL while a box that names its keys is up.
+ */
+static const char *ai_wait_words(void)
+{
+ char away[AI_KEY_LABEL_MAX + 16];
+
+ if (g_ai_wait_fmt == NULL)
+  return NULL;
+ if (wpe_paint_box_row_keys() != NULL)
+  return NULL;
+ if (wpe_paint_idle()) {
+  ai_wait_compose(g_ai_wait_fmt, g_ai_wait_label, 1);
+  return g_ai_wait_words;
+ }
+ WPE_FMT_SHOWN(away, AI_WAIT_AWAY_FMT, g_ai_wait_label);
+ ai_wait_compose(g_ai_wait_fmt, away, 1);
+ if ((int)strlen(g_ai_wait_words) > e_status_room())
+  ai_wait_compose(g_ai_wait_short_fmt, g_ai_wait_label, 0);
+ return g_ai_wait_words;
+}
+
+/**
+ * ai_wait_stand - Keep the line of a waiting question on the status row.
+ * @fmt, @short_fmt: the line with the key, and its short form; @count: the number it says, 0 for none;
+ * @label: the key that opens the question.
+ */
+static void ai_wait_stand(const char *fmt, const char *short_fmt, int count, const char *label)
+{
+ g_ai_wait_fmt = fmt;
+ g_ai_wait_short_fmt = short_fmt;
+ g_ai_wait_count = count;
+ WPE_FMT_SHOWN(g_ai_wait_label, "%s", label);
+ e_status_stand_words(ai_wait_words);
+}
+
 /** ai_question_line_over - The question is answered: its line leaves the status row. */
 static void ai_question_line_over(void)
 {
  if (!g_ai_question_line[0])
   return;
- e_status_take_back(g_ai_question_line);
+ e_status_stand_words_end(ai_wait_words);
+ g_ai_wait_fmt = NULL;
  WPE_FMT_SHOWN(g_ai_question_line, "%s", "");
 }
 
@@ -13285,7 +13352,7 @@ static void ai_review_changes(FENSTER *f)
 static void ai_question_announce(const char *label)
 {
  WPE_FMT_SHOWN(g_ai_question_line, AI_ASKS_FMT, label);
- e_status_say_when_free(g_ai_question_line);
+ ai_wait_stand(AI_ASKS_FMT, AI_ASKS_SHORT_FMT, 0, label);
 }
 
 /**
@@ -13683,8 +13750,9 @@ static void ai_question_wait_say(unsigned long gen, const char *kind, const char
  if (f)
   ai_pane(f, line, AI_ROLE_MACHINERY, 0);
  if (label)
-  WPE_FMT_SHOWN(line, AI_ASKS_FMT, label);
- e_status_stand(line);          /* stays on the status row through the user's keys */
+  ai_wait_stand(AI_ASKS_FMT, AI_ASKS_SHORT_FMT, 0, label);   /* stays on the status row through the user's keys */
+ else
+  e_status_stand(line);
  ai_run_news_shown();
 }
 
@@ -13854,12 +13922,11 @@ void wpe_ai_review_left_say(ECNT *cn)
   return;
  g_ai_review_owed = 1;
  g_ai_waiting_gen = AI_REVIEW_GEN;
- if (files == 1)
-  WPE_FMT_SHOWN(line, AI_REVIEW_LEFT_ONE_FMT, label);
- else
-  WPE_FMT_SHOWN(line, AI_REVIEW_LEFT_MANY_FMT, files, label);
  wpe_ai_trace("review left files=%d", files);
- e_status_stand(line);
+ if (files == 1)
+  ai_wait_stand(AI_REVIEW_LEFT_ONE_FMT, AI_REVIEW_SHORT_FMT, 0, label);
+ else
+  ai_wait_stand(AI_REVIEW_LEFT_MANY_FMT, AI_REVIEW_SHORT_FMT, files, label);
 }
 
 /**

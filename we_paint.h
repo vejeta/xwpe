@@ -195,6 +195,9 @@ typedef struct
  void (*box_row_back)(void);
  /* The outermost box opens: what the row noted for an earlier box is over (a line on the row that stays). */
  void (*box_row_new)(void);
+ /* What the user stands in changed (a box opened or closed, a key is about to be read): a line on the bottom row
+    whose words follow where he stands asks for its words again.  NULL where the display has no bottom row. */
+ void (*row_words)(void);
 } WpePaintDesk;
 /* What key_hold answers for a display that follows no release (the terminal):
    the owner then tells a held key by its series. */

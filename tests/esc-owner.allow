@@ -34,6 +34,9 @@
 K4|loop|e_error_wait_notice|we_wind.c|E_ERROR_UNASKED_HINT|1|says what the box nobody asked for takes: Esc closes it at once and Enter after its second, which is what its reader does (e_error_wait_notice)
 K4|loop|ws_hook_words|we_ai_ws.c|WS_HOOK_WAIT_KEYS|1|the waiting box's key row: Esc stops the hooks
 K4|loop|ws_look_begin|we_ai_ws.c|WS_WAIT_KEYS|1|the key row of the review's families (a round, a revert, the commit's steps, a look): Esc stops the family
+K4|word|ai_wait_words|we_ai_ui.c|AI_ASKS_SHORT_FMT|1|the row of a waiting question away from a text window names the key that closes the File Manager, dialog or palette that has Alt-A as its own; it promises no more than that window's own Esc
+K4|word|ai_wait_words|we_ai_ui.c|AI_REVIEW_SHORT_FMT|1|the same row for the review that waits, short form
+K4|word|ai_wait_words|we_ai_ui.c|AI_WAIT_AWAY_FMT|1|the words put in front of the key away from a text window: the key that closes the window that has Alt-A
 K4|loop|ai_wait_open|we_ai_wait.c|AI_WAIT_KEYS_HELD|1|the waiting box's key row while a stretch holds Esc off: an Esc typed then is dropped, not read
 K4|loop|ws_look_enter|we_ai_ws.c|WS_LEAVING_KEYS|1|the key row of the box shown while the editor ends: Esc leaves without the review
 K4|loop|ws_hook_present|we_ai_ws.c|ws_hook_report_output|1|the output box's key row: Esc closes it

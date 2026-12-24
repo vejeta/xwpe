@@ -2990,7 +2990,8 @@ void e_paint_desk_ready(void)
   e_paint_show_notice, e_paint_top_window, e_paint_layout_serial,
   e_paint_typed_look, e_paint_key_to_window, e_paint_wait_input,
   e_paint_key_hold, e_paint_is_quit_key, e_paint_half_key_ms,
-  e_paint_box_row_off, e_paint_box_row_back, e_bottom_row_box_gone
+  e_paint_box_row_off, e_paint_box_row_back, e_bottom_row_box_gone,
+  e_status_words_changed
  };
 
  wpe_paint_desk_set(&desk);

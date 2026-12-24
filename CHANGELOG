@@ -309,6 +309,9 @@ Bugs fixed in 1.6.x:
   questions open as before, and so does a box over your window.  A request of a
   hosted engine and a Multi-file edit that arrive while you type wait as well,
   where their box took your letters.
+  With the File Manager, a dialog or the command palette on top, where Alt-A
+  is that window's own key, the row says "The assistant asks: Esc, then Alt-A
+  O" instead, and the words above come back when you are in your file again.
 * What the assistant changed in your files is shown to you once, whatever ended
   its work.  An engine that exited by itself, a closed window, and Esc on a run
   that had already written something ended with no review.  Build & fix between

@@ -166,7 +166,10 @@ review shown in Messages wait in the same way whenever another window is in
 front, however long you had pressed nothing: a key you type in your file is
 your file's, so a line that begins with @kbd{y} never runs a command.
 @kbd{Alt-A o} takes you to the question, and when you have answered it you are
-back in the window you came from.  To work from the pane, go there with
+back in the window you came from.  With the File Manager, a dialog or the
+command palette in front, where @kbd{Alt-A} is that window's own key, the row
+says @samp{The assistant asks: Esc, then Alt-A O}: leave with @key{Esc} first.
+To work from the pane, go there with
 @kbd{Alt-A a}: its questions then open by themselves.  A question that comes in
 a box over your window (a write with its changes, a Multi-file edit) opens by
 itself as before.  The key that opens a question is never its answer.  A question the assistant could not foresee opens all the same, but

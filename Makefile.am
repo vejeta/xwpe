@@ -3687,6 +3687,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_prompt.py \
   tests/test_ai_provider_key.py \
   tests/test_ai_queue.py \
+  tests/test_ai_question_row.py \
   tests/test_ai_read_scope.py \
   tests/test_ai_read_windows.py \
   tests/test_ai_reload_identity.py \
@@ -3967,6 +3968,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_model_list_fit.py \
   tests/wayland/test_ai_picker.py \
   tests/wayland/test_ai_picker_mouse.py \
+  tests/wayland/test_ai_question_row.py \
   tests/wayland/test_click_popup_gui.py \
   tests/wayland/test_ai_prefix_key.py \
   tests/wayland/test_ai_resize.py \
@@ -4113,6 +4115,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_model_list_fit.py \
   tests/x11/test_ai_picker.py \
   tests/x11/test_ai_picker_mouse.py \
+  tests/x11/test_ai_question_row.py \
   tests/x11/test_click_popup_gui.py \
   tests/x11/test_ai_prefix_key.py \
   tests/x11/test_ai_resize.py \
