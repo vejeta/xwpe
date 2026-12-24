@@ -447,7 +447,20 @@ def test_a_command_line_backend_that_ends_without_an_answer_names_the_likely_rea
     env = _claude_stub(tmp_path, "echo \"error: unknown option '--new-word'\" >&2\nexit 1\n")
     with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
         _chat(s, "hi")
-        assert _wait_screen_has(s, "claude-cli produced no output; its version may not know an option"), _screen(s)
+        assert _wait_screen_has(s, "claude-cli produced no output; if it does so every time, its version may"), _screen(s)
+
+
+# @scenario SC-ai-runtime-74
+@pytest.mark.parametrize("body", [
+    "printf '{\"type\":\"result\",\"is_error\":false,\"result\":\"half an ans'\nkill -9 $$\n",
+    "echo 'Please log in with the login command.'\nexit 1\n"], ids=["half-an-answer", "a-sentence"])
+def test_a_command_line_backend_that_wrote_something_is_not_told_as_an_old_version(tmp_path, body):
+    env = _claude_stub(tmp_path, body)
+    with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
+        _chat(s, "hi")
+        assert _wait_screen_has(s, "[claude-cli gave no answer]"), _screen(s)
+        screen = _screen(s)
+    assert "its version may" not in screen and "half an ans" not in screen, screen
 
 
 ANSWER_HEAD = '{"type":"result","is_error":false,"result":"GOOD start '

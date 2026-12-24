@@ -4787,10 +4787,19 @@ static void ai_parse_claudecli(const char *body, char **delta, int *had_error)
  /* No JSON at all means the CLI failed before producing a result envelope
     (crash, or a bare error line): a failure, never file content.  Its error
     output is not read: in the sandbox a command has no error stream of its
-    own, and one shared with the answer could change the answer.  So the
-    likeliest reason is named, in the words of a hosted engine's end. */
+    own, and one shared with the answer could change the answer.  A version
+    that does not know an option writes only there, so that reason is named
+    when nothing came at all, and as one that shows by happening every time:
+    how the CLI ended is not known here, and it can have been killed.  Half an
+    answer, or a sentence of its own, has another reason. */
+ if (!o && body && body[strspn(body, " \t\r\n")]) {
+  *delta = ai_strdup("[claude-cli gave no answer]");
+  if (had_error) *had_error = 1;
+  return;
+ }
  if (!o) {
-  *delta = ai_strdup("[claude-cli produced no output; its version may not know an option the editor gives it]");
+  *delta = ai_strdup("[claude-cli produced no output; if it does so every time, its version may not know an "
+                     "option the editor gives it]");
   if (had_error) *had_error = 1;
   return;
  }
