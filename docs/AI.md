@@ -1403,14 +1403,15 @@ project that leads out counts as outside) and judges where a path really lands:
   a project folder counts; one a folder's xwperc sets, or one typed into
   Options > Programming while a folder's values are in force, does not),
   below the roots in
-  `AIReadRoots` (xwperc, colon separated, written by hand, never added by the
-  editor) and below folders opened in this session. Anywhere else they ask, at
+  `AIReadRoots` (xwperc, colon separated) and below folders opened in this session. Anywhere else they ask, at
   every dial, *auto* included, because a read followed by a web fetch is a way to
   send a file out. The box offers `y` (this read), `f` (this folder, until the
-  session ends) and `n`/`Esc` (the model reads an error naming the folder). The
-  pane header shows `reads: N folder(s)` while one is open and `Alt-A r` lists
-  them; Enter withdraws one. Grants end with *Clear conversation* and never
-  allow a write. The root folder `/` is never a grant, from the box, the include
+  session ends), `a` (always: the folder goes into `AIReadRoots` of your own
+  xwperc; not offered for your home folder or one above it) and `n`/`Esc` (the
+  model reads an error naming the folder). The pane header shows
+  `reads: N folder(s)` while one is open for the session, and `Alt-A r` lists
+  both kinds; Enter takes one back. A session's grants end with
+  *Clear conversation*, and no grant allows a write. The root folder `/` is never a grant, from the box, the include
   path or `AIReadRoots`: it would switch the scope off.
 - `apply_patch` reads the file it edits, so a file outside the workspace asks
   with the same read box before anything is read; `n` gives the model the

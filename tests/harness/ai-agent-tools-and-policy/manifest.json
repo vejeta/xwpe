@@ -1487,6 +1487,20 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-agent-80b",
+   "requirement": "One scope for every tool",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_scope.py::test_always_keeps_the_folder_for_the_next_sessions_and_the_menu_takes_it_back",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-80b",
+   "requirement": "One scope for every tool",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_scope.py::test_a_folder_that_holds_the_home_cannot_be_kept",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-agent-81",
    "requirement": "One scope for every tool",
    "layer": "ncurses",

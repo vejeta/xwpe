@@ -20558,6 +20558,9 @@ static char *ai_agent_not_approved(FENSTER *f, const char *tool, const char *arg
 #define AI_SCOPE_BOX_TITLE " Allow this read? "
 #define AI_SCOPE_BOX_HINT  " y once  f this folder  n / Esc no "
 #define AI_SCOPE_BOX_KEYS  "YFN"
+/* The same box when the folder can be kept for every session. */
+#define AI_SCOPE_BOX_HINT_KEEP " y once  f this folder  a always  n / Esc no "
+#define AI_SCOPE_BOX_KEYS_KEEP "YFAN"
 /* The same box when the folder cannot be opened for the session. */
 #define AI_SCOPE_BOX_HINT_ONCE " y once  n / Esc no "
 #define AI_SCOPE_BOX_KEYS_ONCE "YN"
@@ -20573,7 +20576,8 @@ static char *ai_agent_not_approved(FENSTER *f, const char *tool, const char *arg
 enum ai_scope_answer {
  AI_SCOPE_NO = 0,
  AI_SCOPE_ONCE,                 /* this read only                               */
- AI_SCOPE_FOLDER                /* this folder, until the session ends          */
+ AI_SCOPE_FOLDER,               /* this folder, until the session ends          */
+ AI_SCOPE_ALWAYS                /* this folder, in every session (AIReadRoots)  */
 };
 
 /**
@@ -20627,26 +20631,34 @@ static void ai_scope_row(char **rt, int *ra, int *n, char *text, int attr)
  * place and not the name; the last row says what the second answer grants.
  * Enter is the narrowest yes, this read only.  When the folder cannot be
  * granted (the root of the disk, which would hold everything, or a path that
- * cannot be followed) the box offers only this read and no.
- * Return: AI_SCOPE_ONCE, AI_SCOPE_FOLDER or AI_SCOPE_NO.
+ * cannot be followed) the box offers only this read and no.  "a" keeps the
+ * folder open in every session; it is offered for any folder but the home.
+ * Return: AI_SCOPE_ONCE, AI_SCOPE_FOLDER, AI_SCOPE_ALWAYS or AI_SCOPE_NO.
  */
 static enum ai_scope_answer ai_scope_read_box(FENSTER *f, const char *path, const char *folder)
 {
  char *rt[AI_SCOPE_BOX_ROWS], *clause = ai_landing_clause(f, path);
  int ra[AI_SCOPE_BOX_ROWS], n = 0, key, i, red = f->fb->db.fb;
- int grantable = wpe_ai_scope_can_grant(folder);
+ int grantable = wpe_ai_scope_can_grant(folder), keepable = wpe_ai_scope_can_keep(folder);
+ const char *hint = AI_SCOPE_BOX_HINT, *keys = AI_SCOPE_BOX_KEYS;
+
+ if (keepable) {
+  hint = AI_SCOPE_BOX_HINT_KEEP;
+  keys = AI_SCOPE_BOX_KEYS_KEEP;
+ }
  ai_scope_row(rt, ra, &n, wpe_fmt_dup("%s Read %s: %s", AI_PLAN_OUTSIDE_MARK, AI_PLAN_OUTSIDE_WORD, path), red);
  if (clause)
   ai_scope_row(rt, ra, &n, wpe_fmt_dup("  %s", clause + 1), red);   /* the clause starts with a space */
  free(clause);
  if (grantable) {
   ai_scope_row(rt, ra, &n, wpe_fmt_dup("  this folder: %s", folder), f->fb->nt.fb);
-  key = ai_diff_box_show(f, rt, ra, n, AI_SCOPE_BOX_TITLE, AI_SCOPE_BOX_HINT, AI_SCOPE_BOX_FREE_HINT,
-                         AI_SCOPE_BOX_KEYS, AI_SCOPE_BOX_FREE_KEYS, -1);
+  key = ai_diff_box_show(f, rt, ra, n, AI_SCOPE_BOX_TITLE, hint, AI_SCOPE_BOX_FREE_HINT,
+                         keys, AI_SCOPE_BOX_FREE_KEYS, -1);
  } else
   key = ai_diff_box_show(f, rt, ra, n, AI_SCOPE_BOX_TITLE, AI_SCOPE_BOX_HINT_ONCE, AI_SCOPE_BOX_FREE_HINT,
                          AI_SCOPE_BOX_KEYS_ONCE, AI_SCOPE_BOX_FREE_KEYS, -1);
  for (i = 0; i < n; i++) free(rt[i]);
+ if (key == 'A' && keepable) return AI_SCOPE_ALWAYS;
  if (key == 'F' && grantable) return AI_SCOPE_FOLDER;
  if (key == 'Y' || key == 13) return AI_SCOPE_ONCE;
  return AI_SCOPE_NO;
@@ -20665,13 +20677,19 @@ static void ai_scope_note_allowed(FENSTER *f, const char *tool, const char *path
                                   enum ai_scope_answer answer, const char *folder)
 {
  char line[AI_SCOPE_ROW_MAX];
- if (answer == AI_SCOPE_FOLDER)
-  snprintf(line, sizeof line, "[agent] reading %s is allowed for this session", folder);
- else
-  snprintf(line, sizeof line, "[agent] %s %s, %s", tool, path, AI_PLAN_OUTSIDE_WORD);
+ const char *word = "once";
+
+ if (answer == AI_SCOPE_ALWAYS) {
+  word = "always";
+  (void)WPE_FMT_SHOWN(line, "[agent] reading %s is allowed in every session (Alt-A r takes it back)", folder);
+ } else if (answer == AI_SCOPE_FOLDER) {
+  word = "folder";
+  (void)WPE_FMT_SHOWN(line, "[agent] reading %s is allowed for this session", folder);
+ } else {
+  (void)WPE_FMT_SHOWN(line, "[agent] %s %s, %s", tool, path, AI_PLAN_OUTSIDE_WORD);
+ }
  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
- wpe_ai_trace("agent read outside workspace %s %s -> %s", tool, path,
-              answer == AI_SCOPE_FOLDER ? "folder" : "once");
+ wpe_ai_trace("agent read outside workspace %s %s -> %s", tool, path, word);
 }
 
 /**
@@ -20714,7 +20732,8 @@ enum ai_scope_verdict {
  * session is not asked about, at any dial.  Any other path asks with the read
  * box, at any dial: "this read only" lets it through, "this folder" lets it
  * through and keeps the folder open for the session (the status shows it and
- * withdraws it), and "no" refuses it.
+ * withdraws it), "always" keeps it open in every session, in the user's own
+ * options file, and "no" refuses it.
  * Return: an ai_scope_verdict.
  */
 static enum ai_scope_verdict ai_scope_ask_read(FENSTER *f, const char *tool, const char *path,
@@ -20727,6 +20746,12 @@ static enum ai_scope_verdict ai_scope_ask_read(FENSTER *f, const char *tool, con
  wpe_ai_scope_folder_of(path, folder, sz);
  answer = ai_scope_read_box(f, path, folder);
  if (answer == AI_SCOPE_NO) return AI_SCOPE_USER_REFUSED;
+ if (answer == AI_SCOPE_ALWAYS) {
+  if (wpe_ai_scope_keep(folder) == 0)
+   ai_persist_settings(f);
+  else
+   answer = AI_SCOPE_FOLDER;                    /* it could not be kept: the session has it */
+ }
  if (answer == AI_SCOPE_FOLDER && wpe_ai_scope_grant(folder) != 0)
   answer = AI_SCOPE_ONCE;                       /* the list is full: this read only */
  ai_scope_note_allowed(f, tool, path, answer, folder);
@@ -29655,34 +29680,47 @@ static int e_ai_menu_divider(FENSTER *f) { (void)f; return 0; }
 /* The caption of the picker that withdraws a granted read folder, and the
    words of the flash that says one was withdrawn. */
 #define AI_GRANT_PICK_TITLE "Read folders (Enter withdraws)"
+#define AI_GRANT_KEPT_TAIL " (always)"      /* behind the folder: the picker cuts a long one at its start */
 #define AI_GRANT_WITHDRAWN_FLASH " AI: that folder is no longer open for reading"
 
 /**
  * e_ai_menu_read_folders - List the folders opened for reading and withdraw one.
  * @f: the current window.
  *
- * The row exists only while the session has a folder the user opened with
- * "this folder" in a read box.  The picker lists them; Enter on one takes it
- * back, so reads there ask again.  Esc leaves them as they are.
+ * The row exists only while the user has a folder open: for the session
+ * ("this folder" in a read box) or for every session ("always", or AIReadRoots
+ * in his options file; "(always)" stands behind its name).  The picker lists
+ * them; Enter on one takes it back, so reads there ask again.  Esc leaves them
+ * as they are.
  */
 static int e_ai_menu_read_folders(FENSTER *f)
 {
- const char *labels[WPE_AI_GRANTS_MAX];
  WpeConv *conv = g_chat_conv, *was = wpe_conv_use(conv);   /* the folders of the conversation the menu speaks for */
- int n = wpe_ai_scope_grant_count(), i, sel;
- if (n > WPE_AI_GRANTS_MAX) n = WPE_AI_GRANTS_MAX;
- if (n <= 0) {
-  (void)wpe_conv_use(was);
-  return 0;
+ int n = wpe_ai_scope_grant_count(), kept = wpe_ai_scope_kept_count(), i, sel = -1;
+ char **labels = calloc((size_t)(n + kept) + 1, sizeof *labels), *name;
+
+ for (i = 0; labels && i < n; i++)
+  labels[i] = wpe_fmt_dup("%s", wpe_ai_scope_grant_at(i));       /* the folder itself, at its own length */
+ for (i = 0; labels && i < kept; i++) {
+  name = wpe_ai_scope_kept_at(i);
+  labels[n + i] = wpe_fmt_dup("%s" AI_GRANT_KEPT_TAIL, name ? name : "");
+  free(name);
  }
- for (i = 0; i < n; i++)
-  labels[i] = wpe_ai_scope_grant_at(i);       /* the folder itself, at its own length */
- sel = e_ai_pick(f, AI_GRANT_PICK_TITLE, labels, n, 0, AI_PICKER_NO_FIELD, 1);
+ for (i = 0; labels && i < n + kept; i++)
+  if (!labels[i]) break;
+ if (labels && n + kept > 0 && i == n + kept)
+  sel = e_ai_pick(f, AI_GRANT_PICK_TITLE, (const char **)labels, n + kept, 0, AI_PICKER_NO_FIELD, 1);
  if (sel >= 0) {
   wpe_ai_trace("agent read folder withdrawn %s", labels[sel]);
-  wpe_ai_scope_grant_withdraw(sel);
+  if (sel < n)
+   wpe_ai_scope_grant_withdraw(sel);
+  else if (wpe_ai_scope_kept_remove(sel - n) == 0)
+   ai_persist_settings(f);
   wpe_ai_flash(f, AI_GRANT_WITHDRAWN_FLASH);
  }
+ for (i = 0; labels && i < n + kept; i++)
+  free(labels[i]);
+ free(labels);
  (void)wpe_conv_use(was);
  return 0;
 }
@@ -29802,7 +29840,7 @@ static int ai_menu_row_key(const struct ai_menu_row *r)
  */
 static int ai_menu_row_shown(const struct ai_menu_row *r)
 {
- if (r->fkt == e_ai_menu_read_folders) return ai_chat_grant_count() > 0;
+ if (r->fkt == e_ai_menu_read_folders) return ai_chat_grant_count() + wpe_ai_scope_kept_count() > 0;
  if (r->fkt == e_ai_menu_keep_waiting) return ai_live_keep_offered();
  if (r->fkt == e_ai_menu_retry_shorter) return ai_live_retry_offered();
  if (r->fkt == e_ai_menu_open_question) return ai_question_waits();
@@ -29870,7 +29908,8 @@ static int e_ai_menu_items(OPTK *it)
 
  snprintf(perm_row, sizeof perm_row, "Permissions: %s",
           wpe_ai_policy_name(e_ai_policy));
- snprintf(grants_row, sizeof grants_row, "Read folders: %d", ai_chat_grant_count());
+ snprintf(grants_row, sizeof grants_row, "Read folders: %d",
+          ai_chat_grant_count() + wpe_ai_scope_kept_count());
  for (i = 0; i < AI_MENU_NROWS; i++) {
   const char *name = ai_menu_rows[i].name;
   char code[12];

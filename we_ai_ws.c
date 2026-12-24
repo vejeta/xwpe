@@ -4350,8 +4350,8 @@ static const char *ws_absolute_unfolded(const char *path, char *buf, size_t sz)
  * user's own options (an IncludePath he set before a folder's xwperc was
  * applied; a folder's own IncludePath only feeds the build and is never a read
  * grant, so opening a stranger's folder cannot widen what the assistant reads),
- * the roots the user wrote into xwperc (AIReadRoots, never written by the
- * editor on its own), and the folders the user answered "Yes for this folder"
+ * the roots the user keeps in xwperc (AIReadRoots: he writes them there, or
+ * answers "always" in a read box), and the folders the user answered "Yes for this folder"
  * for in this session.  Only the last kind is kept here; it ends with the
  * session. */
 #define WS_GRANT_MAX WPE_AI_GRANTS_MAX
@@ -4543,6 +4543,116 @@ void wpe_ai_scope_grant_withdraw(int i)
  memmove(c->grants + i, c->grants + i + 1, (size_t)(c->ngrants - i - 1) * sizeof *c->grants);
  c->ngrants--;
  c->grants[c->ngrants] = NULL;
+}
+
+/**
+ * wpe_ai_scope_can_keep - May this folder be opened for reading in every session?
+ * @dir: the folder a read box would offer, absolute.
+ *
+ * What the user gets: "always" is offered for a folder, never for his whole home (it holds his keys and his
+ * mail) or for a name with a colon, which the key's list cannot hold.
+ * Return: 1 when it can be kept.
+ */
+int wpe_ai_scope_can_keep(const char *dir)
+{
+ char real[WPE_PATH_RESOLVED_MAX], home[WPE_PATH_RESOLVED_MAX];
+ const char *h = getenv("HOME");
+
+ if (!wpe_ai_scope_can_grant(dir)) return 0;
+ if (wpe_path_resolve(dir, real, sizeof real) != WPE_PATH_RESOLVED || strchr(real, ':')) return 0;
+ if (h && *h && wpe_path_resolve(h, home, sizeof home) == WPE_PATH_RESOLVED) {
+  size_t n = strlen(real);
+
+  if (!strncmp(home, real, n) && (home[n] == '/' || home[n] == '\0')) return 0;     /* the home, or a folder above it */
+ }
+ return 1;
+}
+
+/**
+ * ws_kept_nth - Where the @i-th folder of AIReadRoots starts.
+ * @len: receives its length.  Return: its first byte, NULL when there is none.
+ */
+static const char *ws_kept_nth(int i, size_t *len)
+{
+ const char *p = e_ai_read_roots;
+
+ while (p && *p) {
+  size_t n = strcspn(p, ":");
+
+  if (n > 0 && i-- == 0) {
+   *len = n;
+   return p;
+  }
+  p += n + (p[n] == ':');
+ }
+ return NULL;
+}
+
+int wpe_ai_scope_kept_count(void)
+{
+ size_t len;
+ int n = 0;
+
+ while (ws_kept_nth(n, &len))
+  n++;
+ return n;
+}
+
+char *wpe_ai_scope_kept_at(int i)
+{
+ size_t len;
+ const char *p = ws_kept_nth(i, &len);
+
+ return p ? wpe_fmt_dup_bytes(p, len) : NULL;
+}
+
+/**
+ * wpe_ai_scope_keep - Add a folder to the ones the assistant may read in every session.
+ * @dir: the folder, absolute, as the user was shown it.
+ *
+ * The place the folder leads to is what is kept, as for a session's grant.  The caller saves the options.
+ * Return: 0 when it is in the list, -1 when it cannot be.
+ */
+int wpe_ai_scope_keep(const char *dir)
+{
+ char real[WPE_PATH_RESOLVED_MAX], *grown;
+ size_t len;
+ const char *p;
+ int i;
+
+ if (!wpe_ai_scope_can_keep(dir) || wpe_path_resolve(dir, real, sizeof real) != WPE_PATH_RESOLVED) return -1;
+ for (i = 0; (p = ws_kept_nth(i, &len)) != NULL; i++)
+  if (strlen(real) == len && !strncmp(p, real, len)) return 0;
+ if (e_ai_read_roots && *e_ai_read_roots)
+  grown = wpe_fmt_dup("%s:%s", e_ai_read_roots, real);
+ else
+  grown = wpe_fmt_dup("%s", real);
+ if (!grown) return -1;
+ free(e_ai_read_roots);
+ e_ai_read_roots = grown;
+ return 0;
+}
+
+/**
+ * wpe_ai_scope_kept_remove - Take one folder out of the ones kept for every session.
+ * @i: its position.  Return: 0 when it is gone, -1 when there is none or memory is out.
+ */
+int wpe_ai_scope_kept_remove(int i)
+{
+ size_t len, head;
+ const char *p = ws_kept_nth(i, &len), *rest;
+ char *left;
+
+ if (!p) return -1;
+ head = (size_t)(p - e_ai_read_roots);
+ rest = p + len + (p[len] == ':');
+ while (!*rest && head > 0 && e_ai_read_roots[head - 1] == ':')
+  head--;                                          /* the last one takes the colon before it along */
+ left = wpe_fmt_dup("%.*s%s", (int)head, e_ai_read_roots, rest);
+ if (!left) return -1;
+ free(e_ai_read_roots);
+ e_ai_read_roots = left;
+ return 0;
 }
 
 /**

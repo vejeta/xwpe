@@ -88,6 +88,9 @@ class Tree:
         cfg.mkdir(parents=True, exist_ok=True)
         (cfg / "xwperc").write_text("[Programming]\n" + "".join(l + "\n" for l in lines))
 
+    def xwperc(self):
+        return (self.ws / ".config" / "xwpe" / "xwperc").read_text()
+
     def trace(self):
         t = self.root / "ai.trace"
         return t.read_text() if t.exists() else ""
@@ -310,6 +313,50 @@ def test_a_withdrawn_folder_asks_again(tmp_path):
     assert len(boxes) == 1, boxes
     assert getattr(withdraw_then_read, "boxes", []), \
         "after the folder was withdrawn a read in it did not ask:\n" + screen
+
+
+# --- a folder kept for every session ---------------------------------------------
+
+def _kept_line(tree):
+    return [ln for ln in tree.xwperc().split("\n") if ln.startswith("AIReadRoots")]
+
+
+# @scenario SC-ai-agent-80b
+def test_always_keeps_the_folder_for_the_next_sessions_and_the_menu_takes_it_back(tmp_path):
+    """a in the read box: the next file there is not asked about, the folder is in the user's own options file, a
+    new editor asks nothing, and Alt-A r takes it out of the file again."""
+    tree = Tree(tmp_path)
+    a, b = str(tree.out / "a.txt"), str(tree.out / "b.txt")
+    server, boxes, screen, trace, results = _agent_run(
+        tree, ["TOOL read_file %s" % a, "TOOL read_file %s" % b], "ask", ["a"])
+    assert len(boxes) == 1 and "a always" in boxes[0], boxes
+    assert SECRET in results[-1] and SECRET in results[-2], results
+    assert "agent read outside workspace read_file %s -> always" % a in trace, trace
+    kept = _kept_line(tree)
+    assert kept == ["AIReadRoots : %s" % tree.out], kept
+    state = {}
+
+    def withdraw(s, server):
+        s.key(ALT.AI, delay=0.6); s.key("r", delay=0.8)
+        state["picker"] = read_box(s, PICKER_TITLE)
+        s.key("\r", delay=0.8)
+
+    server, boxes, screen, trace, results = _agent_run(
+        tree, ["TOOL read_file %s" % b], "auto", [], extra_lines=kept, then=withdraw)
+    assert boxes == [] and SECRET in results[-1], "the next session asked:\n%s" % boxes
+    assert "(always)" in state["picker"], state["picker"]
+    assert _kept_line(tree) in ([], ["AIReadRoots :"]), "the folder is still kept: %s" % _kept_line(tree)
+
+
+# @scenario SC-ai-agent-80b
+def test_a_folder_that_holds_the_home_cannot_be_kept(tmp_path):
+    """The folder above the home holds the user's keys: the box offers the session, never always."""
+    tree = Tree(tmp_path)
+    (tmp_path / "f.txt").write_text("BESIDE\n")
+    server, boxes, screen, trace, results = _agent_run(
+        tree, ["TOOL read_file %s/f.txt" % tmp_path], "ask", ["n"])
+    assert "f this folder" in boxes[0] and "always" not in boxes[0], boxes[0]
+    assert _kept_line(tree) == [], _kept_line(tree)
 
 
 # --- No gives the model the error -----------------------------------------------

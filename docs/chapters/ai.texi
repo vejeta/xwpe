@@ -1345,14 +1345,16 @@ one that a project folder's @file{xwperc} sets does not, and neither does one
 you type into Options @result{} Programming while a folder's values are in
 force), below the roots you wrote into
 @file{xwperc} as @code{AIReadRoots} (colon separated, in the
-@samp{[Programming]} section; the editor keeps the line when it rewrites the
-file and never adds a root itself), and below folders you opened in this
+@samp{[Programming]} section, or added by your @kbd{a} in the box below), and
+below folders you opened in this
 session.  Anywhere else the read asks, at every dial, @code{auto} included,
 because a read followed by a @code{web_fetch} is a way to send a file out.  The
 box reads @samp{! Read outside the workspace: @var{path}}, adds the real place
 when a link is on the way, and offers @kbd{y} (this read only), @kbd{f} (this
-folder) and @kbd{n} or @key{Esc}.  @kbd{f} opens the folder, and everything
-below it, for reads until the session ends.  @kbd{n} gives the model an error
+folder), @kbd{a} (always) and @kbd{n} or @key{Esc}.  @kbd{f} opens the folder,
+and everything below it, for reads until the session ends; @kbd{a} opens it in
+every session, by adding it to @code{AIReadRoots} in your own options file, and
+is not offered for your home folder or a folder above it.  @kbd{n} gives the model an error
 that names the path and says it is outside the workspace.  @code{apply_patch} reads the
 file it edits, so a file outside the workspace asks with the same box before
 anything is read, and @kbd{n} gives the model the same refusal whether or not
@@ -1364,10 +1366,11 @@ dial.
 
 A grant is shown, not hidden: the pane header says @samp{reads: 1 folder}
 while one is open, and @kbd{Alt-A} then has a @samp{Read folders} row (also
-@kbd{Alt-A r}) that lists them; @key{Enter} on one takes it back.  A folder
+@kbd{Alt-A r}) that lists them, and the ones you keep for every session with
+@samp{(always)} behind the name; @key{Enter} on one takes it back.  A folder
 the screen is too narrow for is shown by its end, with @samp{...} for what is
-left out, so two folders that start alike still read differently.  Grants end
-with the conversation (@samp{Clear conversation}) and when you leave the
+left out, so two folders that start alike still read differently.  The grants
+of a session end with the conversation (@samp{Clear conversation}) and when you leave the
 editor, and a grant never allows a write.  The root folder @file{/} is never a
 grant, whether from the box, the include path or @code{AIReadRoots}: it holds
 every file, so it would switch the scope off; a read box about a path directly
@@ -3176,9 +3179,8 @@ The active profile's name (empty for an ad-hoc endpoint typed into the field).
 @item AIReadRoots
 Folders the assistant may read beyond the workspace, colon separated, for
 example @code{AIReadRoots : /usr/share/doc:/home/me/notes}.  Written by hand
-in the @samp{[Programming]} section; the editor keeps the line when it rewrites
-the file and never adds to it (a folder opened from a read box lasts for the
-session only).  Reads there are not asked about; writes are never widened.
+in the @samp{[Programming]} section, or by @kbd{a} in a read box; @kbd{Alt-A r}
+takes a folder out again.  Reads there are not asked about; writes are never widened.
 @item AIContain
 @code{strict}, @code{standard} (default) or @code{off}: how the assistant's
 commands are held (@pxref{Containment}).  Only your own file may set it; the

@@ -935,6 +935,15 @@ int   wpe_ai_scope_grant(const char *dir);
 int   wpe_ai_scope_grant_count(void);
 const char *wpe_ai_scope_grant_at(int i);
 void  wpe_ai_scope_grant_withdraw(int i);
+/* The folders the user keeps open for reading in every session (AIReadRoots):
+ * his "always" in a read box adds one, the Read folders menu takes one back.
+ * wpe_ai_scope_can_keep is 0 for his home folder, for "/" and for a name the
+ * colon separated key cannot hold. */
+int   wpe_ai_scope_can_keep(const char *dir);
+int   wpe_ai_scope_keep(const char *dir);
+int   wpe_ai_scope_kept_count(void);
+char *wpe_ai_scope_kept_at(int i);               /* malloc'd, NULL when there is none */
+int   wpe_ai_scope_kept_remove(int i);
 /* The directories the hosted engine is told it may read (the session's
  * grants and the persistent roots), as a NULL-terminated malloc'd array of
  * malloc'd paths (free with wpe_ai_free_list(list, n)); returns the count. */
