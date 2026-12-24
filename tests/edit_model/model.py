@@ -870,6 +870,11 @@ class Rows:
     def hard(self, y):
         return self.bufs[y][self.str_len(y)] == WR
 
+    def goes_on(self, y):
+        """Row @y is the rest of the line the row above begins: what stands
+        at its start is the middle of a line, never an indent."""
+        return 0 < y < self.nlines and not self.hard(y - 1)
+
     def content(self, y):
         return bytes(self.bufs[y][:self.str_len(y)])
 
@@ -965,21 +970,33 @@ class Rows:
         self._splice_marks(y, 0, 1, 0)
         self.count(SAVE_PER_LINE)
 
-    def delete_line(self, y):
-        """e_buffer_delete_lines(y, 1): the only line becomes one empty line
-        with its break."""
+    def line_first(self, y):
+        """The first row of the line row @y belongs to."""
+        while self.goes_on(y):
+            y -= 1
+        return y
+
+    def line_last(self, y):
+        """The last row of the line row @y belongs to."""
+        while y < self.nlines - 1 and not self.hard(y):
+            y += 1
+        return y
+
+    def delete_line(self, y, n=1):
+        """e_buffer_delete_lines(y, n), @n rows: when no row is left the text
+        is one empty line with its break."""
         self.st.fired.append("owner_marks_rows")
-        if self.nlines == 1:
-            self.bufs[0] = self._buf(b"", True)
-            self.ids[0] = self.new_ident()
+        if self.nlines == n:
+            self.bufs[:] = [self._buf(b"", True)]
+            self.ids[:] = [self.new_ident()]
             self.st.fired.append("only_line_emptied")
-            self._splice_marks(0, 1, 1, 0)
-            self.count(2 * SAVE_PER_LINE)
+            self._splice_marks(0, n, 1, 0)
+            self.count((n + 1) * SAVE_PER_LINE)
             return
-        del self.bufs[y]
-        del self.ids[y]
-        self._splice_marks(y, 1, 0, 0)
-        self.count(SAVE_PER_LINE)
+        del self.bufs[y:y + n]
+        del self.ids[y:y + n]
+        self._splice_marks(y, n, 0, 0)
+        self.count(n * SAVE_PER_LINE)
 
     def split_line(self, y, x):
         """e_buffer_split_line(y, x, HEAD_WR)."""
@@ -2431,6 +2448,8 @@ def _enter_indent(st, rows):
     j = y
     while True:
         j -= 1
+        while rows.goes_on(j):          # the line's indent, not that of the row it wrapped to
+            j -= 1
         s = rows.content(j)
         i = k = 0
         while k < len(s) and (_isspace(s[k]) or (i < len(s) and s[i] == BRACE_OPEN)):
@@ -2458,10 +2477,12 @@ def _first_nospace(s):
 
 
 def _above_indent_col(rows, line, tabn):
-    """The screen column where the nearest row above @line that has text
-    starts it; every row above counts, the first too, and a row of blanks
-    does not.  0 when no row above has text."""
+    """The screen column where the nearest line above row @line that has text
+    starts it; every line above counts, the first too, and one of blanks
+    does not.  0 when no line above has text."""
     for ln in range(line - 1, -1, -1):
+        if rows.goes_on(ln):
+            continue
         t = rows.content(ln)
         k = _first_nospace(t)
         if k > -1:
@@ -2503,9 +2524,10 @@ def _tab(st, rows):
     do_ai = False
     n_out = 0
     st.tab_erased_to = None
+    line_ends = rows.hard(line) or line == rows.nlines - 1
     if fk > -1:
         if st.x > fk:
-            do_ai = all(_isspace(c) for c in s[st.x:])
+            do_ai = line_ends and all(_isspace(c) for c in s[st.x:])
             if do_ai:
                 n_out = len(s) - st.x
                 st.tab_erased_to = (line, len(s))
@@ -2513,10 +2535,10 @@ def _tab(st, rows):
             do_ai = True
     else:
         do_ai = True
-        if len(s) > 0:
+        if len(s) > 0 and line_ends:
             n_out = len(s) - st.x
             st.tab_erased_to = (line, len(s))
-    if not do_ai:
+    if not do_ai or rows.goes_on(line):
         ins = b"\t"
     else:
         x = _above_indent_col(rows, st.y, tabn)
@@ -2563,7 +2585,7 @@ def _backspace(st, rows):
     if x > 0:
         nx = _back_over_char(data, x)
         st.x = nx
-        if autoindent and all(_isspace(c) for c in data[:x]) and y > 0:
+        if autoindent and all(_isspace(c) for c in data[:x]) and y > 0 and not rows.goes_on(y):
             _backspace_reindent(st, rows, x)
         else:
             rows.del_nchar(nx, y, x - nx)
@@ -2589,7 +2611,7 @@ def _indent_through_cursor(st, rows):
     last line above, and the join is part of it (e_backspace_at_row_start
     runs e_del_a_ind_plan there: see e_backspace_at_row_start and
     e_del_a_ind_plan in we_edit.c)."""
-    if st.y <= 0:
+    if st.y <= 0 or rows.goes_on(st.y):
         return False
     data = rows.content(st.y)
     if not all(_isspace(c) for c in data[:st.x]):
@@ -2618,6 +2640,8 @@ def _backspace_reindent(st, rows, x0):
         bx = col - 1
     found = False
     for jj in range(y - 1, -1, -1):
+        if rows.goes_on(jj):
+            continue
         t = rows.content(jj)
         i = k = 0
         while k < len(t) and _isspace(t[k]):
@@ -2685,12 +2709,13 @@ def _kill_to_eol(st, rows):
 
 def _delete_line(st, rows):
     st.fired.extend(["ctrl_y_line", "ctrl_y_cursor"])
-    if rows.nlines == 1:
+    first = rows.line_first(st.y)           # the whole line, on however many rows it stands
+    n = rows.line_last(st.y) - first + 1
+    if rows.nlines == n:
         st.fired.append("ctrl_y_only_line")
-    rows.delete_line(st.y)
-    if st.y > rows.nlines - 1:
-        st.y -= 1
-    # the key's landing: the row that came up, on the column the user chose
+    rows.delete_line(first, n)
+    st.y = min(first, rows.nlines - 1)
+    # the key's landing: the line that came up, on the column the user chose
     st.x = byte_at_col(rows.content(st.y), st.clsv, st.options.tabn)
 
 

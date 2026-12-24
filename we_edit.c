@@ -3622,14 +3622,25 @@ static void e_cursor_screen_bottom_end(FENSTER *f)
 }
 
 /**
- * e_delete_line_key - Ctrl-Y: the row goes and the cursor stands on the
- * column the user last chose, on the row that came up under it (the new
- * last row, when the last one went).
+ * e_delete_line_key - Ctrl-Y: the cursor's line goes, all the rows it stands
+ * on, and the cursor stands on the column the user last chose, on the line
+ * that came up under it (the new last row, when the last line went).
+ *
+ * Without memory for the record nothing goes and the cursor stays.
  */
-static void e_delete_line_key(BUFFER *b, SCHIRM *s)
+static void e_delete_line_key(BUFFER *b)
 {
- e_del_line(b->b.y, b, s);
- e_buffer_cursor_set_col(b, b->b.y, b->clsv);
+ int first = wpe_line_first_row(b, b->b.y);
+ int rows = wpe_line_last_row(b, b->b.y) - first + 1;
+
+ if (e_buffer_delete_lines(b, first, rows, E_BUFFER_STEP_NEW) == E_BUFFER_NOMEM)
+ {
+  wpe_buffer_say_nomem(b, "the line deletion");
+  return;
+ }
+ if (first >= b->mxlines)
+  first = b->mxlines - 1;
+ e_buffer_cursor_set_col(b, first, b->clsv);
 }
 
 /**
@@ -3698,7 +3709,7 @@ static int e_cursor_letter_deletes(FENSTER *f, int action)
  else if (action == WPE_ACT_DELETE_TO_EOL)
   e_delete_to_end_of_row(b, s);
  else
-  e_delete_line_key(b, s);
+  e_delete_line_key(b);
  e_schirm(f, 1);
  return(1);
 }
@@ -4719,9 +4730,10 @@ int FindFirstNospaceChar(BUFFER *b, int line)
  * e_tab_a_ind_above_col - The screen column where the nearest line above
  * row @line that has text starts its text.
  *
- * What Tab with auto-indent lines up with: every row above counts, the
- * first row of the text too, and a row of blanks does not.
- * Return: the column, 0 when no row above has text.
+ * What Tab with auto-indent lines up with: every line above counts, the
+ * first line of the text too, and one of blanks does not, nor does a row
+ * that goes on with the line of the row above it.
+ * Return: the column, 0 when no line above has text.
  */
 static int e_tab_a_ind_above_col(BUFFER *b, int line)
 {
@@ -4730,7 +4742,7 @@ static int e_tab_a_ind_above_col(BUFFER *b, int line)
  for (row = line - 1; row >= 0; row--)
  {
   k = FindFirstNospaceChar(b, row);
-  if (k > -1)
+  if (k > -1 && !wpe_row_is_continuation(b, row))
    return(e_buffer_col_of(b, row, k));
  }
  return(0);
@@ -4821,6 +4833,7 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
  int line, x, cursor_col, k;
  int do_auto_indent = 0;
  int first_nospace_k;
+ int line_ends;       /* the line ends with this row: blanks at its end are the line's last */
 
  p->erase = 0;
  p->erase_n = 0;
@@ -4833,9 +4846,12 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
     If left current pos there are only spaces and even if there
     are nospaces at the right, tab up to auto-indent pos.
     Otherwise, insert TAB char.
+    A line that runs over several rows has its indent on the first and its
+    tail spaces on the last: blanks where it wraps are in its middle.
  */
 
  line = b->b.y; /* current line */
+ line_ends = wpe_row_ends_line(b, line) || line >= b->mxlines - 1;
 
  first_nospace_k = FindFirstNospaceChar(b, line);
  if (first_nospace_k > -1)
@@ -4847,7 +4863,7 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
    /* nospace char before curr pos */
 
    /* are there nospace chars under and after cursor pos */
-   do_auto_indent = 1;
+   do_auto_indent = line_ends;
    for (k = b->b.x; k < wpe_row_len(b, line); k++)
    {
     if (!isspace(wpe_row_byte(b, line, k)))
@@ -4874,7 +4890,7 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
  {
   /* there are only space chars in the line */
   do_auto_indent = 1;
-  if (wpe_row_len(b, line) > 0)
+  if (wpe_row_len(b, line) > 0 && line_ends)
   {
    /* erase all tail spaces */
    p->erase = 1;
@@ -4882,7 +4898,7 @@ static void e_tab_a_ind_plan(BUFFER *b, ETabPlan *p)
   }
  }
 
- if (!do_auto_indent)
+ if (!do_auto_indent || wpe_row_is_continuation(b, line))
   return;                       /* insert TAB char */
 
  /* the columns, not the bytes, are compared: a tab in the indent covers
@@ -5013,7 +5029,9 @@ typedef struct {
  *
  * The pieces change only the cursor's row, so the rows above read here are
  * the rows the line is indented like, a '#' line or a far indent between
- * them included.
+ * them included.  Only a line's first row holds its indent: on a row that
+ * goes on with the line above, Backspace takes one character, and such a row
+ * is no line to indent like.
  */
 static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
 {
@@ -5022,7 +5040,7 @@ static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
  p->reindent = 0;
  p->del0 = 0;
  p->blanks = 0;
- if (y > 0)
+ if (y > 0 && !wpe_row_is_continuation(b, y))
  {
   for (i = 0; i < wpe_row_len(b, y) && i < x && isspace(wpe_row_byte(b, y, i)); i++)
    ;
@@ -5039,6 +5057,8 @@ static void e_del_a_ind_plan(BUFFER *b, EDelAIndPlan *p)
    }
    for (j = y - 1; j >= 0; j--)
    {
+    if (wpe_row_is_continuation(b, j))
+     continue;
     for (i = 0, k = 0; k < wpe_row_len(b, j) && isspace(wpe_row_byte(b, j, k)); k++)
      i = wpe_row_byte(b, j, k) == '\t' ? (i / b->cn->tabn + 1) * b->cn->tabn : i + 1;
     if (k < wpe_row_len(b, j) && wpe_row_byte(b, j, k) != '#' && i <= x)
@@ -5132,10 +5152,12 @@ static int e_row_byte_within(BUFFER *b, int y, int k, int len)
  * e_car_a_ind_width - How far Enter indents the line it makes when it
  * breaks row @y at byte @head_len.
  *
- * The line above the new one is row @y's first @head_len bytes, the head
- * the break leaves; a '#' line takes the indent from the line above it, and
- * a '{' that ends the line gives one column less.  Read on the user's text
- * before the break, so every line above counts, however far up.
+ * The line above the new one is the head the break leaves: row @y's first
+ * @head_len bytes, and the rows above it when the line runs over several,
+ * whose first row holds the indent.  A '#' line takes the indent from the
+ * line above it, and a '{' that ends the line gives one column less.  Read on
+ * the user's text before the break, so every line above counts, however far
+ * up.
  * Return: the blanks to put in, 0 for none.
  */
 static int e_car_a_ind_width(BUFFER *b, int y, int head_len)
@@ -5145,6 +5167,8 @@ static int e_car_a_ind_width(BUFFER *b, int y, int head_len)
  do
  {
   j--;
+  while (wpe_row_is_continuation(b, j))
+   j--;
   len = wpe_row_len(b, j);
   if (j == y)
    len = head_len;
@@ -6151,7 +6175,8 @@ void e_cursor(FENSTER *f, int sw)
 }
 
 /**
- * e_del_line - Delete line @yd (Ctrl-Y, Backspace on an empty line).
+ * e_del_line - Delete row @yd (Backspace on an empty line, a row a deletion
+ * emptied).  Ctrl-Y, which takes a whole line, is e_delete_line_key.
  * @b: the buffer; @s: its screen (the owner keeps the window's own marks).
  *
  * One Ctrl-U brings the line back with its breakpoint, the cursor and the

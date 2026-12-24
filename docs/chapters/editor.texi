@@ -74,6 +74,13 @@ opens the file manager (there is no @kbd{Ctrl-O} prefix) and @kbd{Ctrl-Shift-K}
 deletes the line; the generated tables of the Reference chapter give every
 key of both styles.
 
+@cindex wrapped line
+A line longer than Max.@: Columns is shown on several rows and is still one
+line: a command that deletes, marks, indents, comments, moves or copies a line
+takes all its rows, and a new line is indented like the line, not like the row
+the cursor was on.  Only @kbd{Ctrl-O Y} works on the row: it deletes up to
+where @key{End} goes.
+
 @kbd{Ctrl-T} at the end of a line joins the next line to it; at the end
 of the text there is nothing to its right, so it deletes nothing, and
 @kbd{Ctrl-Right} stays there, as in the Borland editors.  @kbd{Ctrl-O Y}

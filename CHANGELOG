@@ -41,6 +41,12 @@ Bugs fixed in 1.6.x:
 * A rename, a format or a code action of a language server put a line break
   into every line of the file longer than Max. Columns, where the editor wraps
   it.  Such a file is left as it is now, and a box says what to do.
+* On a line longer than Max. Columns, some commands took the row the cursor was
+  on for the line.  Ctrl-K I put blanks into the middle of the line, Ctrl-K U
+  and Shift-Tab took some out of it, Ctrl-Y (Ctrl-Shift-K in the Modern keys)
+  deleted one row and could join the next line to the rest, and Mark Line and a
+  second click on a word marked one row.  They work on the whole line now.
+  Return, Tab and Backspace take the indent of the line, not of the row.
 * An install line of a project longer than 255 characters lost two of them at
   every 255 when the project was written again.  It is kept whole.  A project
   file with a line that goes on into an empty one, or a very long indent, no

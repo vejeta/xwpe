@@ -2636,7 +2636,9 @@ static int e_shift_last_row(SCHIRM *s)
  * character of every line of the block of @s.
  *
  * The lines are read from the block as the pieces leave it: a line that
- * wraps moves the end of the block down with it, as on the user's text.
+ * wraps moves the end of the block down with it, as on the user's text.  A
+ * row that goes on with the line of the row above holds no indent: blanks
+ * there would come into the middle of the user's line.
  */
 static void e_shift_right_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 {
@@ -2645,6 +2647,8 @@ static void e_shift_right_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 
  for (i = e_shift_first_row(s); i <= e_shift_last_row(s); i++)
  {
+  if (wpe_row_is_continuation(b, i))
+   continue;
   for (j = 0; j < wpe_row_len(b, i) && isspace(wpe_row_byte(b, i, j)); j++)
    ;                              /* a row of blanks stops at its end, before its line break */
   if (sh->n > 0)                 /* Tabstops 1 shifts no column: no change, no cursor move */
@@ -2657,6 +2661,8 @@ static void e_shift_right_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 /**
  * e_shift_left_pieces - Take Tabstops / 2 columns of indent from every line
  * of the block of @s; a tab that spans more gives back blanks for the rest.
+ * The blanks a row that goes on with the line above starts with are text of
+ * that line, not its indent, and stay.
  */
 static void e_shift_left_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 {
@@ -2666,6 +2672,8 @@ static void e_shift_left_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 
  for (i = e_shift_first_row(s); i <= e_shift_last_row(s); i++)
  {
+  if (wpe_row_is_continuation(b, i))
+   continue;
   for(j = 0; j < wpe_row_len(b, i) && isspace(wpe_row_byte(b, i, j)); j++);
   for(l = j - 1, k = 0; l >= 0 && k < n; l--)
   {

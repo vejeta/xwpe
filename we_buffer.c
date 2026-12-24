@@ -1204,8 +1204,8 @@ void e_buffer_block_all(BUFFER *b)
 }
 
 /**
- * e_buffer_block_line - Mark the row the cursor is on as the block, with its
- * line break; on the last row, up to the row's end.
+ * e_buffer_block_line - Mark the line the cursor is on as the block, all the
+ * rows it stands on, with its line break; on the last line, up to its end.
  */
 void e_buffer_block_line(BUFFER *b)
 {
@@ -1213,17 +1213,14 @@ void e_buffer_block_line(BUFFER *b)
 
  if (b->mxlines == 0)
   return;
- first.y = b->b.y;
+ first.y = wpe_line_first_row(b, b->b.y);
  first.x = 0;
- if (b->b.y < b->mxlines - 1)
+ last.y = wpe_line_last_row(b, b->b.y);
+ last.x = wpe_row_len(b, last.y);
+ if (last.y < b->mxlines - 1)
  {
-  last.y = b->b.y + 1;
+  last.y++;
   last.x = 0;
- }
- else
- {
-  last.y = b->b.y;
-  last.x = b->bf[b->b.y].len;
  }
  e_buffer_block_set(b, &first, &last);
 }

@@ -586,6 +586,19 @@ re-indented a line with auto-indent (its tabs turned into blanks, the
 blanks put in, the indent shortened).  One @kbd{Ctrl-U} now gives the line
 back as it was, because one key is one action.
 
+@item Commands on a line longer than Max. Columns
+@cindex wrapped line, commands on lines
+@cindex Max. Columns, commands on lines
+The original took each row of such a line for a line of its own.
+@kbd{Ctrl-K I} put blanks into the middle of the line where it wrapped and
+@kbd{Ctrl-K U} took blanks out of it, @kbd{Ctrl-Y} deleted one row, with the
+line break when it was the last one, @kbd{Ctrl-K L} marked one row, and
+@key{Return}, @key{Tab} and @key{Backspace} with auto-indent read the indent
+of the row.  They all work on the whole line now, because where the editor
+wraps a line is not in the file, and what a command does to the file must not
+depend on Max.@: Columns.  @kbd{Ctrl-O Y} still deletes to the end of the row,
+as @key{End} goes there.
+
 @item Ctrl-K I and Ctrl-K U
 @cindex undo, block indent
 The original took a block's indent or unindent back one line per

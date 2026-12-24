@@ -434,11 +434,13 @@ def _mark_actions(st, name):
         st.y, st.x = st.me
     elif name == "block_line":
         st.fired.append("block_line_end")
-        st.mb = (st.y, 0)
-        if st.y < len(rows) - 1:
-            st.me = (st.y + 1, 0)
+        line = Rows(st)                 # the whole line, on however many rows it stands
+        st.mb = (line.line_first(st.y), 0)
+        last = line.line_last(st.y)
+        if last < len(rows) - 1:
+            st.me = (last + 1, 0)
         else:
-            st.me = (st.y, len(rows[st.y].data))
+            st.me = (last, len(rows[last].data))
     elif name == "block_all":
         st.mb = (0, 0)
         st.me = (len(rows) - 1, len(rows[-1].data))
@@ -827,15 +829,16 @@ def _block_rows(st):
 
 
 def _block_rows_as_they_go(st, rows):
-    """The rows a shift to the left visits, as the editor's loop reads them
-    (we_block.c e_blck_to_left): from the first row that starts in the
-    block, up to the row holding its end read again after every row.  A
-    soft row of blanks the shift empties goes, and the block's end moves up
-    with the rows below it, so the rows are never counted in advance."""
+    """The first row of every line a shift of the block visits: the lines
+    that start in the block, up to the row holding its end read again after
+    every line.  A line that takes more or fewer rows after its shift moves
+    the block's end with it, so the rows are never counted in advance.  A
+    row that goes on with the line above has no indent of its own."""
     (kay, kax) = st.mb
     i = kay if kax == 0 else kay + 1
     while i < rows.nlines and (i < st.me[0] or (i == st.me[0] and st.me[1] > 0)):
-        yield i
+        if not rows.goes_on(i):
+            yield i
         i += 1
 
 

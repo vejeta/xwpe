@@ -52,9 +52,7 @@
  */
 static int e_lines_first_row(BUFFER *b, int y)
 {
- while (y > 0 && !wpe_row_ends_line(b, y - 1))
-  y--;
- return(y);
+ return(wpe_line_first_row(b, y));
 }
 
 /**
@@ -63,9 +61,7 @@ static int e_lines_first_row(BUFFER *b, int y)
  */
 static int e_lines_last_row(BUFFER *b, int y)
 {
- while (y < b->mxlines - 1 && !wpe_row_ends_line(b, y))
-  y++;
- return(y);
+ return(wpe_line_last_row(b, y));
 }
 
 /**
@@ -416,41 +412,143 @@ int e_line_duplicate_up(FENSTER *f)
  return(e_line_duplicate(f, 0, WPE_ACT_DUPLICATE_LINE_UP));
 }
 
+/* ---- places of the text by line ---- */
+
+/* A place of the text that rows the command adds do not move: the number of
+   its line, and its byte offset from the first byte of that line, counted
+   through every row the line runs over.  A place below the last row has the
+   line numbers after the last line. */
+typedef struct {
+ int line, flat;
+} ELinePoint;
+
+/* Where the cursor and the block will stand once the command has been made. */
+typedef struct {
+ ELinePoint cursor, begin, end;
+} ELineCarry;
+
+/**
+ * e_lines_point_note - Name the place (@p) of the text as a line and an
+ * offset in it.
+ * @b: the text; @p: a row and a byte column; @lp: out.
+ */
+static void e_lines_point_note(BUFFER *b, const POINT *p, ELinePoint *lp)
+{
+ int y, line = 0, flat = 0;
+
+ for (y = 0; y < p->y && y < b->mxlines; y++)
+ {
+  if (wpe_row_ends_line(b, y))
+  {
+   line++;
+   flat = 0;
+  }
+  else
+   flat += wpe_row_len(b, y);
+ }
+ if (p->y > b->mxlines)
+  line += p->y - b->mxlines;
+ lp->line = line;
+ lp->flat = (p->y >= b->mxlines) ? p->x : flat + p->x;
+}
+
+/**
+ * e_lines_point_place - The row and byte column a line and an offset in it
+ * stand at in the text as it is now.
+ * @b: the text; @lp: the place; @p: out.
+ *
+ * An offset at the end of a row that goes on in the row below is that row's
+ * first byte.
+ */
+static void e_lines_point_place(BUFFER *b, const ELinePoint *lp, POINT *p)
+{
+ int y = 0, line = 0, left = lp->flat, len;
+
+ while (y < b->mxlines && line < lp->line)
+ {
+  if (wpe_row_ends_line(b, y))
+   line++;
+  y++;
+ }
+ if (y >= b->mxlines)
+ {
+  p->y = b->mxlines + (lp->line - line);
+  p->x = lp->flat;
+  return;
+ }
+ for (len = wpe_row_len(b, y); left >= len && !wpe_row_ends_line(b, y) && y < b->mxlines - 1;
+      len = wpe_row_len(b, y))
+ {
+  left -= len;
+  y++;
+ }
+ p->y = y;
+ p->x = (left < len) ? left : len;
+}
+
+/**
+ * e_lines_line_len - The bytes of the line that starts at row @y, on however
+ * many rows it stands, its line break not counted; 0 for a row past the text.
+ */
+static int e_lines_line_len(BUFFER *b, int y)
+{
+ int last, n = 0;
+
+ if (y >= b->mxlines)
+  return(0);
+ for (last = e_lines_last_row(b, y); y <= last; y++)
+  n += wpe_row_len(b, y);
+ return(n);
+}
+
 /* ---- unindent ---- */
 
 /**
  * e_unindent_cursor_keep - Leave the cursor on the character it was on.
- * @b: the buffer; @at: the cursor before; @len: the length of its row before.
+ * @b: the buffer; @at: the cursor before; @len: the length of its line before.
  *
  * What the user gets: after Shift-Tab the next typed character goes in front
- * of the same character as before, however many blanks the line lost.
+ * of the same character as before, however many blanks the line lost and on
+ * whichever of the line's rows the character stands now.
  */
-static void e_unindent_cursor_keep(BUFFER *b, const ELinesPlace *at, int len)
+static void e_unindent_cursor_keep(BUFFER *b, const ELinePoint *at, int len)
 {
- int x = at->cursor.x - (len - wpe_row_len(b, at->cursor.y));
+ ELinePoint start, now;
+ POINT p;
 
- if (x < 0)
-  x = 0;
- e_buffer_cursor_set(b, at->cursor.y, x);
+ start.line = at->line;
+ start.flat = 0;
+ e_lines_point_place(b, &start, &p);
+ now.line = at->line;
+ now.flat = at->flat - (len - e_lines_line_len(b, e_lines_first_row(b, p.y)));
+ if (now.flat < 0)
+  now.flat = 0;
+ e_lines_point_place(b, &now, &p);
+ e_buffer_cursor_set(b, p.y, p.x);
 }
 
 /**
  * e_unindent_block_back - After the cursor's line was unindented through a
  * block of its own, give the user's block back, or leave none.
- * @b: the buffer; @at: the cursor and block before.
+ * @b: the buffer, its cursor back on its character; @had_block: whether a
+ * block was marked; @at: the cursor and the block before.
  *
  * What the user gets: a block marked on another line (Ctrl-K Y still deletes
  * it) survives Shift-Tab; a selection inside the line itself is let go, as
  * the line is what the key worked on.
  */
-static void e_unindent_block_back(BUFFER *b, const ELinesPlace *at)
+static void e_unindent_block_back(BUFFER *b, int had_block, const ELineCarry *at)
 {
- int y = at->cursor.y;
+ POINT begin, end;
 
- if (!at->had_block || (at->begin.y <= y && at->end.y >= y))
+ if (!had_block || (at->begin.line <= at->cursor.line && at->end.line >= at->cursor.line))
+ {
   e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
- else
-  e_buffer_block_set(b, &at->begin, &at->end);
+  return;
+ }
+ e_lines_point_place(b, &at->begin, &begin);
+ e_lines_point_place(b, &at->end, &end);
+ e_buffer_block_set(b, &begin, &end);
 }
 
 /**
@@ -469,6 +567,7 @@ int e_unindent(FENSTER *f)
  BUFFER *b;
  SCHIRM *s;
  ELinesPlace at;
+ ELineCarry by_line;
  int len, r;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_UNINDENT));
@@ -477,11 +576,14 @@ int e_unindent(FENSTER *f)
  b = e_window_text(f);
  s = e_window_screen(f);
  e_lines_place_note(f, &at);
- len = wpe_row_len(b, b->b.y);
- if (e_lines_block_marked(s) && s->mark_begin.y != s->mark_end.y)
+ e_lines_point_note(b, &at.cursor, &by_line.cursor);
+ e_lines_point_note(b, &at.begin, &by_line.begin);
+ e_lines_point_note(b, &at.end, &by_line.end);
+ len = e_lines_line_len(b, e_lines_first_row(b, b->b.y));
+ if (at.had_block && by_line.begin.line != by_line.end.line)
  {
   e_blck_to_left(f);
-  e_unindent_cursor_keep(b, &at, len);
+  e_unindent_cursor_keep(b, &by_line.cursor, len);
   return(0);
  }
  if (len == 0)
@@ -490,15 +592,15 @@ int e_unindent(FENSTER *f)
  e_buffer_step_begin(b);
  e_buffer_block_line(b);
  r = e_blck_shift_left(f);
+ e_unindent_cursor_keep(b, &by_line.cursor, len);
  if (r == E_BUFFER_OK)
-  e_unindent_block_back(b, &at);
+  e_unindent_block_back(b, at.had_block, &by_line);
  else
  {
   /* refused: nothing changes, nor does the block, its ends in the order they were marked */
   e_buffer_mark_set(b, E_BUFFER_MARK_BEGIN, at.begin.y, at.begin.x);
   e_buffer_mark_set(b, E_BUFFER_MARK_END, at.end.y, at.end.x);
  }
- e_unindent_cursor_keep(b, &at, len);
  e_buffer_step_end(b);
  e_schirm(f, 1);
  return(0);
@@ -868,78 +970,6 @@ static int e_comment_line_is_touched(BUFFER *b, const EComment *plan, int ls, in
  if (plan->mode == E_COMMENT_ADD)
   return(!(e_comment_line_blank(b, ls) && plan->skip_blank));
  return(e_comment_line_commented(b, ls, le, &plan->marks));
-}
-
-/* A place of the text that rows the command adds do not move: the number of
-   its line, and its byte offset from the first byte of that line, counted
-   through every row the line runs over.  A place below the last row has the
-   line numbers after the last line. */
-typedef struct {
- int line, flat;
-} ELinePoint;
-
-/* Where the cursor and the block will stand once the command has been made. */
-typedef struct {
- ELinePoint cursor, begin, end;
-} ELineCarry;
-
-/**
- * e_lines_point_note - Name the place (@p) of the text as a line and an
- * offset in it.
- * @b: the text; @p: a row and a byte column; @lp: out.
- */
-static void e_lines_point_note(BUFFER *b, const POINT *p, ELinePoint *lp)
-{
- int y, line = 0, flat = 0;
-
- for (y = 0; y < p->y && y < b->mxlines; y++)
- {
-  if (wpe_row_ends_line(b, y))
-  {
-   line++;
-   flat = 0;
-  }
-  else
-   flat += wpe_row_len(b, y);
- }
- if (p->y > b->mxlines)
-  line += p->y - b->mxlines;
- lp->line = line;
- lp->flat = (p->y >= b->mxlines) ? p->x : flat + p->x;
-}
-
-/**
- * e_lines_point_place - The row and byte column a line and an offset in it
- * stand at in the text as it is now.
- * @b: the text; @lp: the place; @p: out.
- *
- * An offset at the end of a row that goes on in the row below is that row's
- * first byte.
- */
-static void e_lines_point_place(BUFFER *b, const ELinePoint *lp, POINT *p)
-{
- int y = 0, line = 0, left = lp->flat, len;
-
- while (y < b->mxlines && line < lp->line)
- {
-  if (wpe_row_ends_line(b, y))
-   line++;
-  y++;
- }
- if (y >= b->mxlines)
- {
-  p->y = b->mxlines + (lp->line - line);
-  p->x = lp->flat;
-  return;
- }
- for (len = wpe_row_len(b, y); left >= len && !wpe_row_ends_line(b, y) && y < b->mxlines - 1;
-      len = wpe_row_len(b, y))
- {
-  left -= len;
-  y++;
- }
- p->y = y;
- p->x = (left < len) ? left : len;
 }
 
 /**

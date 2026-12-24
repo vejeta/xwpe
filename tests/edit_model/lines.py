@@ -284,15 +284,11 @@ def _line_blank(rows, y):
 
 
 def _line_first(rows, y):
-    while y > 0 and not rows.hard(y - 1):
-        y -= 1
-    return y
+    return rows.line_first(y)
 
 
 def _line_last(rows, y):
-    while y < rows.nlines - 1 and not rows.hard(y):
-        y += 1
-    return y
+    return rows.line_last(y)
 
 
 def _close_marks(rows, ls, le, close):
@@ -579,38 +575,47 @@ def _unindent(st, action):
         _refuse_locked(st)
         return
     noted = _note(st)
-    y = st.y
-    length = len(st.rows[y].data)
+    rows = Rows(st)
+    places = {name: _point_note(rows, noted[name]) for name in ("cursor", "begin", "end")}
+    line = places["cursor"][0]
+    length = _line_length(st, line)
     st.fired.append("unindent_step")
-    if block_marked(st) and st.mb[0] != st.me[0]:
+    if block_marked(st) and places["begin"][0] != places["end"][0]:
         blocks.apply_action(st, model.Action("block_unindent"))
-        _unindent_cursor_keep(st, noted, length)
+        _unindent_cursor_keep(st, places["cursor"], length)
         return
     if length == 0:
         return
     blocks.apply_action(st, model.Action("block_line"))
     blocks.apply_action(st, model.Action("block_unindent"))
-    _unindent_block_back(st, noted)
-    _unindent_cursor_keep(st, noted, length)
-
-
-def _unindent_block_back(st, noted):
-    y = noted["cursor"][0]
-    if not noted["had_block"] or (noted["begin"][0] <= y <= noted["end"][0]):
+    _unindent_cursor_keep(st, places["cursor"], length)
+    if not noted["had_block"] or places["begin"][0] <= line <= places["end"][0]:
         st.mb = st.me = (st.y, st.x)
     else:
-        st.mb, st.me = noted["begin"], noted["end"]
+        st.mb, st.me = _point_place(st, places["begin"]), _point_place(st, places["end"])
     st.block_open = False           # e_buffer_block_between and _set write the ends
 
 
-def _unindent_cursor_keep(st, noted, length):
-    y = noted["cursor"][0]
+def _line_length(st, line):
+    """The bytes of line @line of the text, its break not counted."""
+    n = seen = 0
+    for row in st.rows:
+        if seen == line:
+            n += len(row.data)
+        if row.end == HARD:
+            seen += 1
+    return n
+
+
+def _unindent_cursor_keep(st, place, length):
+    """The cursor on the character it was on: it keeps its distance to the
+    end of its line, which lost @length less what it has now."""
+    line, flat = place
+    y, x = _point_place(st, (line, max(0, flat - (length - _line_length(st, line)))))
     if y >= len(st.rows):           # a last row with no line break went with its last blank
         st.y, st.x = len(st.rows) - 1, len(st.rows[-1].data)
         return
-    x = noted["cursor"][1] - (length - len(st.rows[y].data))
-    st.y, st.x = y, max(x, 0)
-    st.x = model.utf8_glyph_floor(st.rows[y].data, st.x)
+    st.y, st.x = y, model.utf8_glyph_floor(st.rows[y].data, x)
 
 
 def apply_action(st, action):

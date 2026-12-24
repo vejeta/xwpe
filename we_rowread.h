@@ -250,6 +250,32 @@ static inline int wpe_row_is_continuation(const BUFFER *b, int y)
 }
 
 /**
+ * wpe_line_first_row - The first row of the line row @y belongs to; a row the
+ * text does not have is its own.
+ *
+ * A line wider than Max. Columns goes on over the rows below its first.  A
+ * command the user knows as one on lines (Delete Line, Mark Line, an indent, a
+ * comment, a breakpoint) asks here where the line begins, and
+ * wpe_line_last_row where it ends, and never takes a row for a line.
+ */
+static inline int wpe_line_first_row(const BUFFER *b, int y)
+{
+ while (wpe_row_is_continuation(b, y))
+  y--;
+ return y;
+}
+
+/**
+ * wpe_line_last_row - The last row of the line row @y belongs to.
+ */
+static inline int wpe_line_last_row(const BUFFER *b, int y)
+{
+ while (y < b->mxlines - 1 && !wpe_row_ends_line(b, y))
+  y++;
+ return y;
+}
+
+/**
  * The kinds of unit a walk of a row meets.  A cluster is the character one
  * cell holds; the others are what a row holds that is no character.
  */

@@ -1637,15 +1637,16 @@ static int e_mouse_not_after(int ay, int ax, int zy, int zx)
 
 /**
  * e_mouse_select_line - A second click on a selected word selects the whole
- * row the cursor is on.
+ * line the cursor is on, all the rows it stands on, without its line break.
  */
 static void e_mouse_select_line(BUFFER *b)
 {
  POINT first, last;
 
- first.y = last.y = b->b.y;
+ first.y = wpe_line_first_row(b, b->b.y);
  first.x = 0;
- last.x = wpe_row_len(b, b->b.y);
+ last.y = wpe_line_last_row(b, b->b.y);
+ last.x = wpe_row_len(b, last.y);
  e_buffer_block_set(b, &first, &last);
 }
 

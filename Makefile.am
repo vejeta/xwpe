@@ -3824,6 +3824,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_legacy_debuggers.py \
   tests/test_line_commands.py \
   tests/test_line_endings.py \
+  tests/test_line_is_one_line.py \
   tests/test_project_gone.py \
   tests/test_lsp_doctor_icons.py \
   tests/test_lsp_doctor_paint.py \
