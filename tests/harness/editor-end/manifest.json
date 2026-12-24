@@ -131,6 +131,10 @@
   {"id": "SC-editor-end-80", "requirement": "An incomplete kind is refused", "layer": "c-unit", "test": "test_endwork", "status": "new"},
   {"id": "SC-editor-end-81", "requirement": "Keep all runs every keep once, and again", "layer": "c-unit", "test": "test_endwork", "status": "new"},
   {"id": "SC-editor-end-82", "requirement": "The place hash names a file by its folder", "layer": "c-unit", "test": "test_endwork", "status": "new"},
-  {"id": "SC-editor-end-88", "requirement": "A set that changed under the box is asked again", "layer": "c-unit", "test": "test_endwork", "status": "new"}
+  {"id": "SC-editor-end-88", "requirement": "A set that changed under the box is asked again", "layer": "c-unit", "test": "test_endwork", "status": "new"},
+  {"id": "SC-editor-end-121", "requirement": "A message box is cut again when the screen changes size", "layer": "ncurses", "test": "tests/test_message_box_reflow.py::test_a_ticked_check_box_is_still_ticked_after_the_screen_changed_size", "status": "new"},
+  {"id": "SC-editor-end-121", "requirement": "A message box is cut again when the screen changes size", "layer": "ncurses", "test": "tests/test_message_box_reflow.py::test_a_box_is_cut_again_to_a_narrower_screen_and_keeps_its_buttons", "status": "new"},
+  {"id": "SC-editor-end-121", "requirement": "A message box is cut again when the screen changes size", "layer": "ncurses", "test": "tests/test_message_box_reflow.py::test_enter_on_a_box_the_screen_cut_is_a_cancel_never_a_yes", "status": "new"},
+  {"id": "SC-editor-end-121", "requirement": "A message box is cut again when the screen changes size", "layer": "ncurses", "test": "tests/test_message_box_reflow.py::test_a_box_the_screen_cut_has_its_buttons_back_when_it_grows", "status": "new"}
  ]
 }

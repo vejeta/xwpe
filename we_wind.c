@@ -1711,6 +1711,86 @@ static void e_message_add_buttons(W_OPTSTR *o, const E_MsgTable *t)
  }
 }
 
+/* What a message box is built from for as long as it is open: what the caller asked for (kept, so each new
+   screen size decides again from it), and the table of the layout the screen has now. */
+typedef struct
+{
+ const E_MsgTable *given;    /* the caller's table */
+ const E_MsgTable *table;    /* the table of the layout now: the Cancel table when the words are cut */
+ const char       *title;
+ char             *text;
+ int               crsw;     /* the caller's key for Enter */
+ E_MsgCheck       *check;
+} E_MsgBuild;
+
+/**
+ * e_message_build - Cut the message box's words and put its buttons for the screen as it is.
+ * @o: the box; @ud: the E_MsgBuild.
+ * Return: 0, or -1 when memory ran out (the box keeps what it had).
+ *
+ * Run at the opening and by the dialog's owner at every new screen size.  What the user chose stays: the
+ * check box is made once and only moved to its row.  When the words no longer fit the box takes no answer
+ * but Esc, Enter is never a yes, and when they fit again the buttons are back.
+ */
+static int e_message_build(W_OPTSTR *o, void *ud)
+{
+ E_MsgBuild *b = ud;
+ const E_MsgTable *t = b->given;
+ E_MsgCheck *check = b->check;
+ int i, mxlen = 0, anz = 0, rows, below = 0, crsw = b->crsw;
+ char **s;
+
+ if (e_message_stacked(t))
+  below = t->count - 1;               /* the buttons stand one under the other */
+ if (check != NULL)
+  below++;                            /* and a check box has its own row */
+ s = StringToStringArray(b->text, &mxlen, e_message_box_min_width(o->guarded), &anz);
+ if (!s)
+  return(-1);
+ e_opt_free_static(o);
+ if (e_message_fit_rows(s, &anz, below))
+ {
+  /* Words of the question are not on the screen: a question nobody can read
+     takes no answer but Esc, and Enter is never a yes.  Only the quit boxes
+     keep their letters, because the user asked for them. */
+  crsw = WPE_ESC;
+  if (t->count > 1 && !t->letters_when_cut)
+   t = &e_msg_cancel;
+ }
+ b->table = t;
+ o->clipped_answers = t->letters_when_cut;
+ if (mxlen + E_MSG_FRAME_COLS < e_message_buttons_width(t))
+  mxlen = e_message_buttons_width(t) - E_MSG_FRAME_COLS;
+ rows = anz + below;
+ if (check != NULL && mxlen < wpe_fit_cells(check->label) + E_MSG_CHECK_COLS)
+  mxlen = wpe_fit_cells(check->label) + E_MSG_CHECK_COLS;
+
+ o->ye = MAXSLNS - 6;
+ o->ya = o->ye - rows - 5;
+ o->xa = (MAXSCOL - mxlen - 6)/2;
+ o->xe = o->xa + mxlen + 6;
+ o->guard_row = anz + 2;          /* the blank row above the buttons */
+
+ o->bgsw = 0;
+ o->name = b->title ? (char *)b->title : "Message";
+ for (i = 0; i < anz; i++)
+ {
+  e_add_txtstr((o->xe-o->xa-wpe_fit_cells(s[i]))/2, 2+i, s[i], o);
+  FREE(s[i]);
+ }
+ FREE(s);
+ if (check != NULL && o->sn == 0)
+  e_add_sswstr(E_MSG_BUTTONS_LEFT, 2 + anz, 0, check->key, check->on,
+               (char *)check->label, o);
+ else if (check != NULL)
+  o->sstr[0]->y = 2 + anz;        /* the state he gave it stays; only its row moves */
+ o->crsw = crsw;
+ if (crsw != t->button[0].key || check != NULL)
+  o->bgsw = crsw;         /* the focus starts there: Enter presses the focused button */
+ e_message_add_buttons(o, t);
+ return(0);
+}
+
 /**
  * e_message_run - Run the box @o of a table, with the bottom row naming the keys it takes.
  * @o: the box; @t: its buttons; @check: its check box, or NULL; @series: as e_message_box.
@@ -1751,59 +1831,29 @@ static int e_message_run(W_OPTSTR *o, const E_MsgTable *t, const E_MsgCheck *che
 static int e_message_box(const E_MsgTable *t, const char *title, char *str,
                          FENSTER *f, int crsw, int series, E_MsgCheck *check)
 {
- int i, ret, mxlen = 0, anz = 0, rows, below = 0;
- char **s;
+ int ret;
+ E_MsgBuild b;
  W_OPTSTR *o = e_init_opt_kst(f);
 
  if (!o)
   return(e_message_table_answer(t, E_MESSAGE_NOT_DRAWN));
 
+ b.given = b.table = t;
+ b.title = title;
+ b.text = str;
+ b.crsw = crsw;
+ b.check = check;
  /* A question that the program may open for the user (the Yes/No/Cancel question, the quit question
     of a close request) waits for a quiet second; the quit question of Alt-X is opened in the user's
     own key turn, and his next press answers it at once. */
  o->guarded = e_message_box_guarded(t->program_asked, series);
- if (e_message_stacked(t))
-  below = t->count - 1;               /* the buttons stand one under the other */
- if (check != NULL)
-  below++;                            /* and a check box has its own row */
- s = StringToStringArray(str, &mxlen, e_message_box_min_width(o->guarded), &anz);
- if (e_message_fit_rows(s, &anz, below))
+ if (e_message_build(o, &b) != 0)
  {
-  /* Words of the question are not on the screen: a question nobody can read
-     takes no answer but Esc, and Enter is never a yes.  Only the quit boxes
-     keep their letters, because the user asked for them. */
-  crsw = WPE_ESC;
-  if (t->count > 1 && !t->letters_when_cut)
-   t = &e_msg_cancel;
+  freeostr(o);
+  return(e_message_table_answer(t, E_MESSAGE_NOT_DRAWN));
  }
- o->clipped_answers = t->letters_when_cut;
- if (mxlen + E_MSG_FRAME_COLS < e_message_buttons_width(t))
-  mxlen = e_message_buttons_width(t) - E_MSG_FRAME_COLS;
- rows = anz + below;
- if (check != NULL && mxlen < wpe_fit_cells(check->label) + E_MSG_CHECK_COLS)
-  mxlen = wpe_fit_cells(check->label) + E_MSG_CHECK_COLS;
-
- o->ye = MAXSLNS - 6;
- o->ya = o->ye - rows - 5;
- o->xa = (MAXSCOL - mxlen - 6)/2;
- o->xe = o->xa + mxlen + 6;
- o->guard_row = anz + 2;          /* the blank row above the buttons */
-
- o->bgsw = 0;
- o->name = title ? (char *)title : "Message";
- for (i = 0; i < anz; i++)
- {
-  e_add_txtstr((o->xe-o->xa-wpe_fit_cells(s[i]))/2, 2+i, s[i], o);
-  FREE(s[i]);
- }
- FREE(s);
- if (check != NULL)
-  e_add_sswstr(E_MSG_BUTTONS_LEFT, 2 + anz, 0, check->key, check->on,
-               (char *)check->label, o);
- o->crsw = crsw;
- if (crsw != t->button[0].key || check != NULL)
-  o->bgsw = crsw;         /* the focus starts there: Enter presses the focused button */
- e_message_add_buttons(o, t);
+ o->reflow = e_message_build;           /* the screen changing size: its words and buttons are cut again */
+ o->reflow_ud = &b;
  if (e_message_box_refused_by_test())
  {
   e_error(e_msg[ERR_LOWMEM], 0, f->fb);
@@ -1814,7 +1864,7 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
  if (check != NULL && ret != E_MESSAGE_NOT_DRAWN)
   check->on = o->sstr[0]->num;
  freeostr(o);
- return(e_message_table_answer(t, ret));
+ return(e_message_table_answer(b.table, ret));       /* read against the layout the screen had last */
 }
 
 /* What the box of a notice says it is to the screen's owner. */
