@@ -108,6 +108,37 @@ def test_a_paste_into_the_terminal_fills_its_rows_once_in_its_one_step(tmp_path,
     assert after == _rows_of_text(tmp_path / "reader", text, 20)
 
 
+AT_THE_WRAP = "alpha beta gamma delta epsilon zeta eta \u4e2d\u6587 iota kappa lambda mu nu xi omicron\nend\n"
+# From the end of a row that goes on: what the keys do to the text a window of 2,000 columns shows, at the same byte.
+ROW_END_KEYS = [("delete", ["delete"]), ("delete-twice", ["delete", "delete"]),
+                ("overwrite", ["insert_toggle", "type", "type"]),
+                ("blank-then-delete", ["blank", "delete"]), ("letter-then-delete", ["type", "delete"])]
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("style", [keymap.STYLE_OLD, keymap.STYLE_MODERN], ids=["old", "modern"])
+@pytest.mark.parametrize("from_below", [False, True], ids=["row-end", "next-row-start"])
+@pytest.mark.parametrize("name,keys", ROW_END_KEYS, ids=[k[0] for k in ROW_END_KEYS])
+def test_the_end_of_a_wrapped_row_is_the_start_of_the_next_for_the_keys_that_take_a_letter(
+        tmp_path, name, keys, from_below, style):
+    """The cursor at the end of the first row, or at the start of the second: Delete takes the letter behind it and an
+    overwriting letter replaces it, whichever row the letter stands on, also when the key before moved the wrap."""
+    sent = [k for name in keys
+            for k in ([" "] if name == "blank" else keymap.keys_for(style, name, b"Q" if name == "type" else None))]
+    texts = []
+    for width in (30, WIDE):
+        folder = tmp_path / str(width)
+        folder.mkdir()
+        rc = (keymap.xwperc_for(style) or "[General]\n") + "MaxColumn : %d\n" % width
+        with EditSession(str(folder), AT_THE_WRAP, filename="t.txt", xwperc=rc) as s:
+            before = len(s.last.win.lines[0][1]) if width == 30 else before
+            go = [RIGHT] * before if width == WIDE else [DOWN, HOME] if from_below else keymap.keys_for(style, "end", None)
+            s.send(go)
+            texts.append(_text(_rows(s.send(sent).win)))
+    assert texts[0] == texts[1]
+    assert texts[0] != AT_THE_WRAP.encode()
+
+
 SHIFT_DOWN = "\033[1;2B"
 TWO_LINES = "a bbbbbb ccccc\n" * 2 + "end\n"
 # A key whose rows go into its own record, and keys that change two lines, so that their step is opened again.

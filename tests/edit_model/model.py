@@ -242,7 +242,7 @@ _rule("delete_char", SOURCE_MANUAL, HELP + ":596-597",
       "Delete deletes the character the cursor is on (the line break at the "
       "end of a line).", (F_TEXT, F_CURSOR))
 _rule("delete_edges", SOURCE_CODE, "we_edit.c:1006-1007",
-      "Delete does nothing at the end of a soft row or of the last row.",
+      "Delete does nothing at the end of the text; at the end of a soft row it takes the first character of the next.",
       (F_TEXT,))
 _rule("reflow_after_delete", SOURCE_CODE, "we_edit.c e_del_nchar, e_del_pull_bytes",
       "A row left soft pulls up from the row below the words that fit the room the delete left, cut after the "
@@ -936,6 +936,11 @@ class Rows:
         at its start is the middle of a line, never an indent."""
         return 0 < y < self.nlines and not self.hard(y - 1)
 
+    def cursor_off_wrap(self):
+        """e_cursor_off_wrap: the end of a row that goes on is the start of the next."""
+        while self.st.x >= self.str_len(self.st.y) and self.goes_on(self.st.y + 1):
+            self.st.y, self.st.x = self.st.y + 1, 0
+
     def content(self, y):
         return bytes(self.bufs[y][:self.str_len(y)])
 
@@ -1290,6 +1295,7 @@ class Rows:
     def put_char(self, c):
         """e_put_char: overwrite the character at the cursor, whole (insert
         at the end, the cursor then behind what went in)."""
+        self.cursor_off_wrap()
         y, x = self.st.y, self.st.x
         if x == self.str_len(y):
             self.st.fired.append("overwrite_at_end_inserts")
@@ -2869,6 +2875,7 @@ def _backspace_reindent(st, rows, x0):
 
 def _delete(st, rows):
     st.fired.append("delete_char")
+    rows.cursor_off_wrap()
     y, x = st.y, st.x
     buf = rows.bufs[y]
     if buf[x] == NUL or (y >= rows.nlines - 1 and buf[x] == WR):

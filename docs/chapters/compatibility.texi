@@ -937,7 +937,10 @@ the end of the row and at the start of the row below, and the word keys also
 stopped there inside a word.  Both are one place of the text, so
 @kbd{Shift-Right} marked fewer characters than it was pressed.  The keys stop
 there once now, and the word keys only where a word starts, because where the
-window wraps a line should not change what a key does.
+window wraps a line should not change what a key does.  For the same reason
+@key{Delete} at the end of such a row, where the original did nothing, takes
+the first letter of the next row, and a letter typed in overwrite mode there
+replaces it.
 
 @item A word with letters beyond ASCII
 @cindex word, letters beyond ASCII

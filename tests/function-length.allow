@@ -42,7 +42,7 @@ we_edit.c e_ctrl_o 61
 we_edit.c e_del_nchar 72
 we_edit.c e_edit_open 287
 we_edit.c e_edit_place_window 63
-we_edit.c e_eingabe 256
+we_edit.c e_eingabe 247
 we_edit.c e_tab_a_ind_plan 79
 we_edit.c e_tst_dfkt 89
 we_edit.c e_tst_fkt 128

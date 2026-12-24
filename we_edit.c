@@ -328,6 +328,7 @@ typedef struct {
 static void e_auto_indent_key_begin(FENSTER *f, EAutoIndentStep *step);
 static int e_auto_indent_key_done(ECNT *e, EAutoIndentStep *step);
 static int e_key_leaves(ECNT *e, BUFFER *b, EAutoIndentStep *step);
+static int e_delete_key(FENSTER *f, BUFFER *b, SCHIRM *s);
 static void e_auto_indent_key_close(ECNT *e, EAutoIndentStep *step);
 static void e_backspace_a_ind(BUFFER *b, SCHIRM *s, POINT at_key);
 int e_help_next();
@@ -3444,17 +3445,8 @@ int e_eingabe(ECNT *e)
   }
   else if (c == ENTF || e_key_is_delete_char_letter(c, e->edopt))
   {
-   if (e_selection_active(f))
-   {
-    e_selection_delete(f);
+   if (e_delete_key(f, b, s))
     e_schirm(f, 1);
-   }
-   else if (wpe_row_byte(b, b->b.y, b->b.x) != '\0' &&
-     (b->b.y < b->mxlines-1 || wpe_row_byte(b, b->b.y, b->b.x) != WPE_WR))
-   {
-    e_del_nchar(b, s, b->b.x, b->b.y, e_char_bytes_at(b, b->b.x, b->b.y));
-    e_schirm(f, 1);
-   }
   }
   else if (c == WPE_CR)
   {
@@ -3639,6 +3631,29 @@ static void e_cursor_off_wrap(BUFFER *b)
 {
  while (b->b.x >= wpe_row_len(b, b->b.y) && wpe_row_is_continuation(b, b->b.y + 1))
   e_buffer_cursor_set(b, b->b.y + 1, 0);
+}
+
+/**
+ * e_delete_key - Delete: the selection goes, or the character behind the cursor.
+ *
+ * What the user gets: a line that wraps is one line, so at the end of one of its
+ * rows, where End and a letter typed beside the wrap leave the cursor, the first
+ * letter of the next row goes.  At the end of the text nothing does.
+ * Return: 1 when the window has to be drawn, else 0.
+ */
+static int e_delete_key(FENSTER *f, BUFFER *b, SCHIRM *s)
+{
+ if (e_selection_active(f))
+ {
+  e_selection_delete(f);
+  return(1);
+ }
+ e_cursor_off_wrap(b);
+ if (wpe_row_byte(b, b->b.y, b->b.x) == '\0' ||
+     (b->b.y >= b->mxlines - 1 && wpe_row_byte(b, b->b.y, b->b.x) == WPE_WR))
+  return(0);
+ e_del_nchar(b, s, b->b.x, b->b.y, e_char_bytes_at(b, b->b.x, b->b.y));
+ return(1);
 }
 
 /**
@@ -7222,6 +7237,7 @@ int e_put_char(int c, BUFFER *b, SCHIRM *s)
 
  if (e_buffer_change_refused(b))
   return(E_CHAR_REFUSED);
+ e_cursor_off_wrap(b);          /* the letter to replace is the first of the next row */
  if (!e_buffer_change_fits(b, b->b.y, b->b.x, 0, "overwrite"))
   return(E_CHAR_REFUSED);
  if (b->b.x == wpe_row_len(b, b->b.y))
