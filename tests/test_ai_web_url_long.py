@@ -24,6 +24,8 @@ MID_QUERY = 600
 LONG_PATH = 600
 BLANKS = 1500                        # blanks encode to three bytes each: 4500 bytes of address
 END_MARK = "ENDQ"
+BLANK_RUN = 14000                    # more blanks than the 12000 bytes of text a page may give
+BLANK_RUN_ENTITY = 9000              # "&nbsp;" is six bytes: still inside the 64 KB a fetch reads
 
 
 def _server():
@@ -145,6 +147,38 @@ def _model_reads(tmp_path, srv, page):
         return json.dumps(model.bodies[-1]["messages"])
     finally:
         model.stop()
+
+
+def _page_server(body):
+    """A loopback server whose every page is @body."""
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+# @scenario SC-ai-web-url-long-09
+@pytest.mark.parametrize("white", ["\t", "\u00a0", "&nbsp;", " ", "\n"])
+def test_w9_a_page_that_begins_with_a_screenful_of_blanks_still_gives_its_words(tmp_path, white):
+    count = BLANK_RUN if len(white) == 1 else BLANK_RUN_ENTITY
+    body = ("<html><body>" + white * count + "<p>WORDS_AFTER_THE_BLANKS</p></body></html>").encode()
+    srv = _page_server(body)
+    try:
+        told = _model_reads(tmp_path, srv, "http://127.0.0.1:%d/p" % srv.server_address[1])
+    finally:
+        _stop(srv)
+    assert "WORDS_AFTER_THE_BLANKS" in told, told[-400:]
 
 
 # @scenario SC-ai-web-url-long-08

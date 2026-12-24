@@ -88,7 +88,7 @@ T2|we_ai_ui.c|ai_enqueue|goal|2|open|unclassified
 T2|we_ai_ui.c|ai_header_text_shown|g_ai_header_shown|2|open|unclassified
 T3|we_ai_ui.c|ai_hook_command|cmd|2|open|unclassified
 T3|we_ai_ui.c|ai_html_add_space|out|1|open|unclassified
-T3|we_ai_ui.c|ai_html_decode_entity|out|1|open|unclassified
+T3|we_ai_ui.c|ai_html_put_char|out|3|open|unclassified
 T3|we_ai_ui.c|ai_html_mark_cut|out|1|open|unclassified
 T2|we_ai_ui.c|ai_in_cut|g_ai_input|2|open|unclassified
 T2|we_ai_ui.c|ai_in_insert|g_ai_input|3|open|unclassified

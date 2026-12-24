@@ -21376,6 +21376,48 @@ static int ai_apply_search_replace(const char *old, const char *body,
 #define AI_HTML_TAG_LETTER_1 1
 #define AI_HTML_TAG_LETTER_3 3
 
+/* The most line breaks in a row a page's text keeps: a paragraph break, not a screenful of them. */
+#define AI_HTML_BREAKS_MAX 2
+
+/**
+ * ai_html_put_char - Add one character of a page's text, folding the blanks as it goes.
+ * @out: the text so far; @o: its length, advanced; @c: the byte.
+ *
+ * What the model gets: a run of blanks, tabs and no-break blanks is one blank and a run of line breaks is at
+ * most two, folded here, before the text is cut to its room, so a page that begins with 12 KB of white space
+ * still gives the model its words instead of the room.
+ */
+static void ai_html_put_char(char *out, size_t *o, char c)
+{
+ size_t breaks = 0;
+
+ if (c == '\n') {
+  while (*o && out[*o - 1] == ' ')
+   (*o)--;
+  while (breaks < *o && out[*o - 1 - breaks] == '\n')
+   breaks++;
+  if (breaks >= AI_HTML_BREAKS_MAX)
+   return;
+  out[(*o)++] = c;
+  return;
+ }
+ if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v') {
+  if (*o == 0 || out[*o - 1] == ' ' || out[*o - 1] == '\n')
+   return;
+  out[(*o)++] = ' ';
+  return;
+ }
+ out[(*o)++] = c;
+}
+
+/**
+ * ai_html_is_nbsp - Is the no-break blank (the two bytes of U+00A0) at @p?
+ */
+static int ai_html_is_nbsp(const char *p)
+{
+ return (unsigned char)p[0] == 0xC2 && (unsigned char)p[1] == 0xA0;
+}
+
 /**
  * ai_html_skip_tag - Step past one tag.
  * @html: the page; @i: at the tag's '<'.
@@ -21478,7 +21520,7 @@ static int ai_html_decode_entity(const char *html, size_t *i, char *out, size_t 
  for (k = 0; k < (int)(sizeof ent / sizeof ent[0]); k++) {
   size_t el = strlen(ent[k].e);
   if (strncmp(html + *i, ent[k].e, el)) continue;
-  out[(*o)++] = ent[k].c;
+  ai_html_put_char(out, o, ent[k].c);
   *i += el;
   return 1;
  }
@@ -21516,8 +21558,14 @@ static char *ai_html_to_text(const char *html)
  char *out = malloc(n + 1);
  if (!out) return NULL;
  while (html[i] && o < AI_HTML_TEXT_CAP) {
-  if (html[i] == '<') i = ai_html_skip_markup(html, i, out, &o);
-  else if (!ai_html_decode_entity(html, &i, out, &o)) out[o++] = html[i++];
+  if (html[i] == '<') {
+   i = ai_html_skip_markup(html, i, out, &o);
+  } else if (ai_html_is_nbsp(html + i)) {
+   ai_html_put_char(out, &o, ' ');
+   i += 2;
+  } else if (!ai_html_decode_entity(html, &i, out, &o)) {
+   ai_html_put_char(out, &o, html[i++]);
+  }
  }
  if (o >= AI_HTML_TEXT_CAP) o = ai_html_mark_cut(out, o, n + 1);
  out[o] = '\0';
