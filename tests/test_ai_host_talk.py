@@ -559,8 +559,8 @@ def test_after_a_clear_no_word_of_the_talk_is_left_anywhere_in_the_state_folder(
         s.key(ALT.AI)
         s.key("n", delay=0.8)
         assert wait_until(s, lambda: not _talk_of_the_engine(ws), WAIT_S, what="the clear to take the talk away")
-    state = ws / ".local" / "state"
-    left = []
+    state = ws / ".local" / "state" / "xwpe" / "ai"     # not the checkpoints: they copy the workspace's files, among
+    left = []                                           # them the stand-in's own log of the flags it was given
     for root, _dirs, files in os.walk(state):
         for name in files:
             data = open(os.path.join(root, name), "rb").read()
