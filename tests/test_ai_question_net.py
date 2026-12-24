@@ -30,6 +30,7 @@ REPLY_DELAY_MS = 2000      # the owner stretches it
 UNARMED = "question opens unarmed"
 ARM_ROW = "Alt-A O to answer"
 WAITS = "a question waits for you"
+QUIT_ASKS = "NOT saved"                  # the quit question: "File t.c NOT saved! Do you want to save File ?"
 APPROVE = "APPROVE?"
 
 HOST_ENGINE = textwrap.dedent('''\
@@ -139,6 +140,41 @@ def test_the_waiting_line_stays_on_the_status_row_through_typed_letters(tmp_path
         last = s.display(drain=0)[-1]
         assert "Alt-A O" in last, "the status row lost the line:\n%s" % _screen(s)
         assert not marker.exists()
+
+
+def test_the_waiting_line_is_back_on_the_status_row_when_a_quit_is_taken_back(tmp_path):
+    """A question waits, the file he typed in is unsaved, Alt-X asks about it and Esc takes the quit back: the
+    status row names the key that opens the question again when the box is gone, not only after his next key."""
+    marker = tmp_path / "PWNED"
+    env = _env(tmp_path, "TOOL run_command touch %s" % marker)
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+        _start(s)
+        _type_on(s, "bcdefghijkl")
+        assert wait_screen(s, WAITS), _screen(s)
+        s.key("\033x", delay=0.6)                      # Alt-X: the file has his letters in it
+        assert wait_screen(s, QUIT_ASKS), _screen(s)
+        s.key("\033", delay=0.4)                       # Esc: the quit is taken back
+        assert wait_until(s, lambda: "Alt-A O" in s.display(drain=0)[-1], what="the row to say the key again"), \
+            _screen(s)
+        assert not marker.exists()
+
+
+def test_the_reviews_line_is_back_on_the_status_row_when_a_quit_is_taken_back(tmp_path):
+    """The run wrote a file while he typed, so its review waits for his key and the row names the key; Alt-X asks
+    about his unsaved letters, Esc takes the quit back: the row names the key again when the box is gone."""
+    target = tmp_path / "WROTE"
+    env = _env(tmp_path, "TOOL write_file %s\nhello\n@@END" % target, "edits")
+    env["XWPE_AI_MOCK_REPLY"] += "@@TURN@@DONE ok"
+    with OwnWaySession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
+        _start(s)
+        _type_on(s, "bcdefghijklmn")
+        assert wait_until(s, target.exists, what="the run's write"), _screen(s)
+        assert wait_until(s, lambda: "Alt-A O" in s.display(drain=0)[-1], what="the row to name the key"), _screen(s)
+        s.key("\033x", delay=0.6)
+        assert wait_screen(s, "Quit xwpe?"), _screen(s)      # unsaved letters, and the review kept for the next start
+        s.key("\033", delay=0.4)
+        assert wait_until(s, lambda: "Alt-A O" in s.display(drain=0)[-1], what="the row to name the key again"), \
+            _screen(s)
 
 
 # @scenario SC-ai-turn-27
