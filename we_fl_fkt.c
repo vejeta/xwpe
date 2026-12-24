@@ -308,6 +308,50 @@ static int e_file_window_key(FLWND *fw)
    return(wpe_paint_modal_getch());
 }
 
+#define E_FL_NO_NAME_FMT "No name here begins with %s"
+#define E_FL_NO_NAME_TEXT 160
+
+/**
+ * e_fl_say_no_name - Say that what was typed in a list begins no name of it.
+ * @fw: the list; @typed: the letters typed so far, one search.
+ *
+ * What the user gets: a letter typed in a list jumps to the first name that begins with the letters; when no
+ * name does, the list stood on the next one or the last, and the bottom row says "No name here begins with Q"
+ * until the next key, instead of leaving him to wonder why nothing he typed shows.  There is no bell.
+ */
+static void e_fl_say_no_name(FLWND *fw, const char *typed)
+{
+   char line[E_FL_NO_NAME_TEXT];
+
+   if(WPE_FMT_SHOWN(line, E_FL_NO_NAME_FMT, typed) >= 0)
+      e_status_say_until_key(fw->f, line);
+}
+
+/**
+ * e_fl_type_to - Put the list's selection on the first name that begins with what was typed.
+ * @fw: the list; @sustr: the letters typed so far; @nsu: how many.
+ *
+ * What the user gets: a letter typed in a list jumps to the name that begins with it (the tree looks on from
+ * the selection, the files from the top).  When no name begins with the letters the selection stands on the
+ * next name or the last, and the bottom row says so.
+ */
+static void e_fl_type_to(FLWND *fw, const char *sustr, int nsu)
+{
+   int i;
+
+   if(fw->srcha < 0)
+   {  for(i = nsu > 1 ? fw->nf : fw->nf+1; i < fw->df->anz; i++)
+         if(strncmp(e_fl_typed_name(fw, i), sustr, nsu) >= 0) break;
+   }
+   else
+   {  for(i = 0; i < fw->df->anz
+            && strncmp(e_fl_typed_name(fw, i), sustr, nsu) < 0; i++);
+   }
+   fw->nf = i < fw->df->anz ? i : fw->df->anz-1;
+   if(strncmp(e_fl_typed_name(fw, fw->nf), sustr, nsu) != 0)
+      e_fl_say_no_name(fw, sustr);
+}
+
 int e_file_window(int sw, FLWND *fw, int ft, int fz)
 {
    int i, c, nsu = 0;
@@ -377,15 +421,7 @@ int e_file_window(int sw, FLWND *fw, int ft, int fz)
       {  /* buffer full: keep what is typed, ignore the key */  }
       else if (c >= 32 && c < 127)
       {  sustr[nsu] = c;  sustr[++nsu] = '\0';
-	 if(fw->srcha < 0)
-	 {  for(i = nsu > 1 ? fw->nf : fw->nf+1; i < fw->df->anz; i++)
-	       if(strncmp(e_fl_typed_name(fw, i), sustr, nsu) >= 0) break;
-	 }
-	 else
-	 {  for(i = 0; i < fw->df->anz
-		  && strncmp(e_fl_typed_name(fw, i), sustr, nsu) < 0; i++);
-	 }
-	 fw->nf = i < fw->df->anz ? i : fw->df->anz-1;
+	 e_fl_type_to(fw, sustr, nsu);
       }
       else if (c == CCLE) return(c);
       else if (c == CCRI) return(c);

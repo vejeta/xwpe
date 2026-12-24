@@ -46,7 +46,7 @@ we_edit.c e_eingabe 247
 we_edit.c e_tab_a_ind_plan 79
 we_edit.c e_tst_dfkt 89
 we_edit.c e_tst_fkt 128
-we_fl_fkt.c e_file_window 89
+we_fl_fkt.c e_file_window 81
 we_fl_fkt.c e_help_ret 62
 we_fl_fkt.c e_i_fopen 84
 we_fl_fkt.c e_read_help 79

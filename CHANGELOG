@@ -43,6 +43,12 @@ Bugs fixed in 1.6.x:
   window.  A megabyte of text took half a minute.
 * A debugger that could not be started is told in one box.  A second one,
   "Can't start Debugger", came behind it.
+* A letter typed in a list of the File Manager that begins no name of the list
+  (typing Q where nothing starts with Q) is said on the bottom row, "No name
+  here begins with Q", until the next key.  The list moved to the next name and
+  said nothing.  On a window of 30 columns the label "Files:" came out as ":"
+  and the frame's right edge was gone; both are whole now.  Rows:
+  tests/test_list_no_name.py and tests/test_file_manager_key_row.py.
 * The File Manager windows (File Manager, Save As, Execute, Read Block, New
   Project, Open Project) name their keys on a short screen.  On 17 rows or fewer
   the row with Esc:Cancel, Alt-C:ChDir and the window's own key (Alt-S:Save,
