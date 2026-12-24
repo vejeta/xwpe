@@ -49,6 +49,7 @@ TRACE_NAME = "ui.trace"
 # The driver's terminal is 80 x 30 until a row says otherwise.
 NOTICE_REFUSED = "Not Enough Memory for 1000 x 500, keeping 80 x 30"
 NOTICE_CLAMP_TEXT = "Screen cut to"
+NOTICE_REFUSED_WORDS = "Not Enough Memory"
 # The clamp of a start too large for curses is read from the trace, not from
 # the screen: the editor paints a 750 x 750 desk there, and pyte has not read
 # the bytes of the box, which come last, by the time the row looks.
@@ -156,6 +157,12 @@ def _dismiss_notice_and_save(session):
     """Answer the notice box (Esc), type a character and save: the text the
     editor still holds must reach the disk."""
     session.key(ESC)
+    # The box drops the keys typed while it is up, and an Esc followed at once by a
+    # letter is one Alt key: the next key waits until the box is gone.
+    assert wpe_driver.wait_until(
+        session, lambda: not any(words in _screen_text(session)
+                                 for words in (NOTICE_CLAMP_TEXT, NOTICE_REFUSED_WORDS)),
+        10, what="the notice box to close"), _screen_text(session)
     _type_and_save(session)
 
 

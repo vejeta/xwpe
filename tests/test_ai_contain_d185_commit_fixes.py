@@ -27,9 +27,30 @@ from test_ai_contain_round13 import _hooks, _show, _head
 from test_ai_contain_d185_commit import (RUN_EDIT, _env, _screen, _session, _run_c, _press_c, _end_of_commit,
                                          _out, _porcelain, _review_again)
 
+# The row clock's budget by the number of sandboxed steps a row makes: every
+# tool start of the trace is a sandbox start, 0.14 s alone and 1.5 s beside
+# other work (four rows at once, read in the traces of a loaded run), and the
+# budget is twice that so a loaded machine is not cut.  A commit row starts
+# 34 (the checkpoint's reads and the commit's own); the ones that read a
+# file again and again start more (counted in their traces: 80, 56, 48, 47).
+SANDBOX_STEP_S = 1.5
+BUDGET_HEADROOM = 2
+COMMIT_STEPS = 34
+REWRITTEN_FILE_STEPS = 80
+WRITTEN_BEFORE_READ_STEPS = 56
+CLEANUP_STEPS = 48
+FILTER_STEPS = 47
+
+
+def steps_budget(steps):
+    """The row clock's seconds at wait scale 1 for a row of @steps sandboxed steps."""
+    return steps * SANDBOX_STEP_S * BUDGET_HEADROOM
+
+
 pytestmark = [
     requires("enable-ai"),
     needs("git", "fact:namespaces"),
+    pytest.mark.wpe_row_budget(steps_budget(COMMIT_STEPS)),
 ]
 
 SNEAKY = "int s1;\nint s2;\nint s3;\n"
@@ -115,6 +136,7 @@ def test_v1_a_write_between_the_diff_and_the_first_read_is_not_committed_unseen(
 
 
 # @scenario SC-ai-contain-d185-c-keeps-changing
+@pytest.mark.wpe_row_budget(steps_budget(WRITTEN_BEFORE_READ_STEPS))
 def test_v11b_a_file_written_before_every_read_keeps_changing(tmp_path, monkeypatch):
     """Every read of the review differs from the one before, so after WS_ROW_READ_TRIES builds the
     row is 'keeps changing' and `c` says so.  Red when the retry bound is removed (the review never ends)."""
@@ -173,6 +195,7 @@ class _ReadWriter(threading.Thread):
 
 
 # @scenario SC-ai-contain-d185-c-keeps-changing-at-read
+@pytest.mark.wpe_row_budget(steps_budget(REWRITTEN_FILE_STEPS))
 def test_v11_a_file_rewritten_at_every_read_keeps_changing(tmp_path):
     """A writer that appends after every read the editor makes, with no clock: the review's reads
     now come around the diff, so one of them sees the append and the review says 'keeps changing'."""
@@ -256,6 +279,7 @@ def _filter_repo(ws, clean, driver="up"):
 
 
 # @scenario SC-ai-contain-d185-c-filter-required
+@pytest.mark.wpe_row_budget(steps_budget(FILTER_STEPS))
 def test_v4_a_clean_filter_that_cannot_run_in_the_stage_is_not_committed_unfiltered(tmp_path):
     """The filter is named by a path relative to the work tree, so it is not found from the stage.
     `git add` on the real tree stores 'ABC'; the commit must not store the unfiltered 'abc' and say
@@ -517,6 +541,7 @@ def test_v7a_a_subject_that_starts_with_a_hash_is_kept(tmp_path):
 
 
 # @scenario SC-ai-contain-d185-c-cleanup-strip
+@pytest.mark.wpe_row_budget(steps_budget(CLEANUP_STEPS))
 def test_v7b_cleanup_strip_empties_a_comment_message_and_the_review_comes_back(tmp_path):
     """commit.cleanup=strip and the message '#only': git commit aborts on an empty message; the
     editor makes no commit and shows the review again."""
