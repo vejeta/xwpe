@@ -84,12 +84,14 @@ class Engine:
             return True
         return wait_until(session, tried, GATE_WAIT_S, what="the stand-in to wait at its gate")
 
-    def still_there(self):
-        try:
-            pid = int(self.pid.read_text())
-        except (OSError, ValueError):
+    def still_there(self, editor_pid):
+        """Does the stand-in still run below the editor?  The number it wrote is its own in the sandbox's
+        process space, not the host's, so it is looked for by its command line among the editor's
+        descendants: the number says only that it started."""
+        if not self.pid.exists():
             return False
-        return pid in procinfo.process_table()
+        return any(str(self.bin / "claude") in (procinfo.command_line(pid) or "")
+                   for pid in procinfo.descendants(editor_pid))
 
 
 def _trace(tmp_path):
@@ -199,7 +201,8 @@ def test_an_engine_with_a_refused_tool_is_ended_at_its_first_record(tmp_path):
     with WpeSession(str(tmp_path), SEED, env_extra=eng.env(XWPE_AI_WEB="0")) as s:
         _start_chat(s)
         assert wait_screen(s, "WebSearch", GATE_WAIT_S), "the refusal never came:\n" + "\n".join(s.display())
-        assert wait_until(s, lambda: not eng.still_there(), GATE_WAIT_S, what="the engine to be ended"), \
+        assert eng.pid.exists(), "the engine never started"
+        assert wait_until(s, lambda: not eng.still_there(s.proc.pid), GATE_WAIT_S, what="the engine to be ended"), \
             "the engine was left running after its start-up record"
     assert not eng.did_more.exists(), "the engine went on after its start-up record"
 
