@@ -422,6 +422,7 @@ Three mechanisms prevent crashes and artifacts:
 | `we_menue.c` | Menu system |
 | `we_opt.c` | Options dialogs |
 | `WeSyntax.c` | Syntax highlighting engine |
+| `we_homehold.c` | What a command of the assistant may not write when the workspace is the user's home |
 | `we_testdump.c` | The state channel tests read (`XWPE_TEST_DUMP_FD`) |
 | `we_testseam.c` | The one reader of the fault and crash a test asks for (`XWPE_TEST_FAULT`, `XWPE_TEST_CRASH`, guard `XWPE_TEST_SEAMS`) |
 

@@ -2538,6 +2538,9 @@ def _common_editor_env(env):
     # it wants; nobody answers there, so rows run the Borland keys unless the
     # row's own environment names another style (or removes this variable).
     env.setdefault("XWPE_KEYS", "borland")
+    # The row's folder is its HOME and its project at once, which no user has.
+    # It counts as a project; a row about the home folder sets this to 0.
+    env.setdefault("XWPE_TEST_HOME_IS_A_PROJECT", "1")
     return env
 
 

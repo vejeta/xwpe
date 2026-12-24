@@ -2125,7 +2125,22 @@ project that leads out counts as outside) and judges where a path really lands:
   them, and with bubblewrap the editor's own program too (without it that
   program is read-only, above); that is true of every file a command may write,
   and is no part of the sandbox's promise.
-- **Starting in your home folder.** An engine (the `claude` backend, a hosted
+- **Working in your home folder.** Your home is not a project: the shell, the
+  login and the desktop run files of it by themselves. When the workspace is
+  your home (or a folder such as `~/.config` or `~/bin`), a command is asked
+  about at `auto` too, and the header shows `edits`, the dial that holds.
+  Whatever you answer, a command cannot write or make anything whose name
+  begins with a dot at the top of your home, nor `~/bin` and `~/Desktop`, nor
+  what your start files lead to: the target of a link, a file they name, a
+  folder of your `PATH` and variables like it. It cannot make a new entry at
+  the top either (`mkdir ~/new`, `git clone` there); the assistant's own edit
+  can. Other folders and files are writable as in any project. An edit of one
+  of those files is put to you at every dial. Claude Code (`Alt-A g`) keeps its
+  login in the same place, so its commands are refused there and it says why;
+  it still reads and edits. The editor reads your start files to find what they
+  name. It cannot follow a name that a script builds while it runs, or a line of
+  your crontab: keep those in a dot folder, or look at them in the review.
+- **Engines and your home folder.** An engine (the `claude` backend, a hosted
   engine) never runs a program from a `PATH` folder inside the workspace. When
   the workspace is your home folder, `~/.local/bin` is inside it and is
   dropped; the pane then names the folder. Name it in `AIContainPathAllow`

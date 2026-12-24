@@ -26,6 +26,7 @@
 #include "we_ai_budget.h"
 #include "we_ai_ownnames.h"
 #include "we_contain.h"
+#include "we_homehold.h"
 #include "we_startcmd.h"
 #include "we_contain_face.h"    /* WPE_FACE_EXIT_REFUSED */
 #include "we_runmark.h"
@@ -4951,6 +4952,22 @@ static int ws_protect_own_places(int where, int access, const char *rpath)
  return where;
 }
 
+/**
+ * ws_protect_home - Mark a write inside the workspace that lands on what the user's shell, login or desktop runs.
+ * @where: the scope's answer; @access: the access judged; @root: the workspace; @rpath: where the write really
+ * lands, or an empty string when it could not be told.
+ *
+ * It matters when the workspace is his home or ~/.config: an edit of ~/.bashrc is put to him at every dial, as an
+ * edit of a git hook is.  Which places those are is we_homehold.c's answer, the one a command's sandbox is built by.
+ * Return: WPE_SCOPE_PROTECTED for such a write, else @where unchanged.
+ */
+static int ws_protect_home(int where, int access, const char *root, const char *rpath)
+{
+ if (access != WPE_SCOPE_WRITE || where != WPE_SCOPE_INSIDE || !rpath[0]) return where;
+ if (wpe_home_hold_names(root, rpath)) return WPE_SCOPE_PROTECTED;
+ return where;
+}
+
 static int ws_ask_git_about_write(const char *rroot, const char *rpath);
 static void ws_facts_say_given_up(FENSTER *f);
 
@@ -5001,7 +5018,8 @@ int wpe_ai_scope_unplaced_too_long(const char *path)
  * WPE_SCOPE_PROTECTED for a write inside the workspace to a file that
  * changes how git, the editor or the engine runs code, the user's own config
  * folder (ws_protect_user_config) and the protected files of the folder the
- * editor was started in (ws_protect_start_folder) included, and
+ * editor was started in (ws_protect_start_folder) and what the shell or the
+ * desktop runs of a home (ws_protect_home) included, and
  * WPE_SCOPE_OWN_PLACE for a write into the editor's own state and run folders
  * (ws_protect_own_places, in a run that took a checkpoint).  A path
  * that cannot be made absolute (too long, no working directory) is outside:
@@ -5033,6 +5051,7 @@ int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, siz
  where = ws_protect_user_config(where, access, resolved);
  where = ws_protect_own_places(where, access, resolved);
  where = ws_protect_start_folder(where, access, resolved);
+ where = ws_protect_home(where, access, rp, resolved);
  ws_facts_say_given_up(f);                       /* a question to git this judgement gave up: the pane says what the mark means */
  lexical = wpe_path_absolute_folded(path, lexbuf, sizeof lexbuf);
  if (real && sz && resolved[0] && lexical && strcmp(resolved, lexical) != 0)

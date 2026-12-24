@@ -45,6 +45,7 @@
 #include "we_testseam.h"
 #include "we_treedrop.h"
 #include "we_contain.h"
+#include "we_homehold.h"
 #include "we_contain_lock.h"
 #include "we_contain_proto.h"
 
@@ -7323,6 +7324,39 @@ static void contain_roots_gate(WpeContainView *v)
  }
 }
 
+/**
+ * contain_home_hold - Hold what runs by itself when the workspace is the user's home.
+ * @v: the view, its roots and places made; @p: the profile.
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a command that works in his home changes his documents and projects, and nothing his next
+ * shell, login or desktop starts, there already or not (we_homehold.c says which).  The top of such a workspace is
+ * read-only and its ordinary entries are writable places of their own.  A view that shows the workspace read-only
+ * already stays as it is, and so does the user's own formatter (the hook's view).
+ */
+static int contain_home_hold(WpeContainView *v, const WpeContainProfile *p)
+{
+ WpeHomeHold h;
+ size_t i, k;
+ int rc = 0;
+
+ if (p->view == WPE_CONTAIN_VIEW_HOOK)
+  return 0;
+ for (i = 0; i < v->roots.n && rc == 0; i++) {
+  if (contain_chain_has(&v->ro, v->roots.v[i]))
+   continue;
+  if (wpe_home_hold_make(v->roots.v[i], &h) != 0)
+   return -1;
+  for (k = 0; k < h.held.n && rc == 0; k++)
+   rc = wpe_contain_list_add(&v->ro, h.held.v[k]);
+  for (k = 0; k < h.writable.n && rc == 0; k++)
+   if (!contain_chain_has(&v->ro, h.writable.v[k]))
+    rc = wpe_contain_list_add(&v->rw, h.writable.v[k]);
+  wpe_home_hold_free(&h);
+ }
+ return rc;
+}
+
 /** wpe_contain_test_root_why_wide - contain_root_why_wide for the unit tests: 1 when the workspace is refused. */
 int wpe_contain_test_root_why_wide(const char *home, const char *path)
 {
@@ -8313,7 +8347,7 @@ static int contain_view_host_command(WpeContainView *v, const WpeContainProfile 
  if (contain_view_home(v) || contain_roots_make(v, spec) || contain_view_workspace_name(v, spec) ||
      (v->home_name[0] && contain_name_ask(v, v->home_name, WPE_CONTAIN_NAME_EDITOR, NULL)) ||
      contain_host_grants_make(v) || contain_view_show_programs(v, in) ||
-     contain_view_show_command(v, spec->argv) || contain_view_cover(v, p) ||
+     contain_view_show_command(v, spec->argv) || contain_home_hold(v, p) || contain_view_cover(v, p) ||
      wpe_contain_view_host_runtime(v) || contain_names_lay(v))
   return -1;
  contain_view_host_verify(v, 1);
@@ -8859,7 +8893,8 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
  if (contain_view_home(v) || contain_view_system(v) || contain_roots_make(v, spec) || contain_grants_make(v) ||
      contain_user_reads_make(v) ||
      contain_lane_places(v) || contain_toolchains_make(v, getenv("PATH")) ||
-     contain_git_protect_make(v, p) || contain_profile_places(v, p, spec) || contain_view_cover(v, p))
+     contain_git_protect_make(v, p) || contain_profile_places(v, p, spec) || contain_home_hold(v, p) ||
+     contain_view_cover(v, p))
   return -1;
  made = contain_links_make(v, spec);
  made = made ? made : contain_view_verify(v, p);
@@ -13120,6 +13155,26 @@ static int contain_additive_dir(WpeContainView *v, const char *dir, const WpeCon
  return rc;
 }
 
+/** contain_additive_place - Open one writable place up entry by entry when it holds a place to protect. */
+static int contain_additive_place(WpeContainView *v, const char *place)
+{
+ WpeContainList prot;
+ size_t k, entries = 0;
+ int rc;
+
+ memset(&prot, 0, sizeof prot);
+ rc = contain_protect_collect(v, place, &prot);
+ if (rc == CONTAIN_ADD_OK && prot.n > 0)
+  rc = contain_additive_dir(v, place, &prot, &entries);
+ if (rc == CONTAIN_ADD_OK && prot.n > 0 && wpe_contain_list_add(&v->additive_roots, place) != 0)
+  rc = CONTAIN_ADD_MEMORY;
+ for (k = 0; rc == CONTAIN_ADD_OK && k < prot.n; k++)
+  if (wpe_contain_list_add(&v->protect, prot.v[k]) != 0)
+   rc = CONTAIN_ADD_MEMORY;
+ wpe_contain_list_free(&prot);
+ return rc;
+}
+
 /**
  * contain_view_additive - Make the writable places of a view that hold a place to protect
  * into folders opened up entry by entry (the one decision, called where the
@@ -13133,24 +13188,15 @@ static int contain_additive_dir(WpeContainView *v, const char *dir, const WpeCon
  */
 static int contain_view_additive(WpeContainView *v)
 {
- size_t i, k, entries;
+ size_t i;
  int rc = CONTAIN_ADD_OK;
 
- for (i = 0; i < v->roots.n && rc == CONTAIN_ADD_OK; i++) {
-  WpeContainList prot;
-
-  memset(&prot, 0, sizeof prot);
-  rc = contain_protect_collect(v, v->roots.v[i], &prot);
-  entries = 0;
-  if (rc == CONTAIN_ADD_OK && prot.n > 0)
-   rc = contain_additive_dir(v, v->roots.v[i], &prot, &entries);
-  if (rc == CONTAIN_ADD_OK && prot.n > 0 && wpe_contain_list_add(&v->additive_roots, v->roots.v[i]) != 0)
-   rc = CONTAIN_ADD_MEMORY;
-  for (k = 0; rc == CONTAIN_ADD_OK && k < prot.n; k++)
-   if (wpe_contain_list_add(&v->protect, prot.v[k]) != 0)
-    rc = CONTAIN_ADD_MEMORY;
-  wpe_contain_list_free(&prot);
- }
+ for (i = 0; i < v->roots.n && rc == CONTAIN_ADD_OK; i++)
+  if (!contain_chain_has(&v->ro, v->roots.v[i]))        /* the home is not granted itself, only its open entries are */
+   rc = contain_additive_place(v, v->roots.v[i]);
+ for (i = 0; i < v->rw.n && rc == CONTAIN_ADD_OK; i++)
+  if (contain_under_any(&v->roots, v->rw.v[i]))
+   rc = contain_additive_place(v, v->rw.v[i]);
  return rc;
 }
 

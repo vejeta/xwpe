@@ -212,6 +212,12 @@ int  wpe_test_fault_entry(WpeTestFault id);
     editor accepts the value and does nothing. */
 int  wpe_test_crash_wanted(void);
 
+/** 1 when the harness says that the home of this run counts as a project folder
+    (XWPE_TEST_HOME_IS_A_PROJECT=1).  The harness gives a row one folder that is
+    both its HOME and its project, which no user has; a row about the home sets
+    it to 0.  Without the guard it is 0: the home is a home. */
+int  wpe_test_home_is_a_project(void);
+
 /** The name of a fault, as the table writes it ("grid"), or "none" for an id
     out of range.  The buffer's trace lines print it byte for byte. */
 const char *wpe_test_fault_name(WpeTestFault id);

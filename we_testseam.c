@@ -20,6 +20,7 @@
 #define SEAM_GUARD_VAR "XWPE_TEST_SEAMS"
 #define SEAM_FAULT_VAR "XWPE_TEST_FAULT"
 #define SEAM_CRASH_VAR "XWPE_TEST_CRASH"
+#define SEAM_HOME_PROJECT_VAR "XWPE_TEST_HOME_IS_A_PROJECT"
 #define SEAM_GUARD_ON "1"
 #define SEAM_CRASH_ON "1"
 
@@ -48,6 +49,7 @@ static int seam_guard_on;
 static int seam_fault_count;                       /* how many faults are armed */
 static WpeTestFaultSpec seam_faults[WPE_TEST_FAULT_COUNT];   /* by id; count 0 = not armed */
 static int seam_crash_wanted;
+static int seam_home_project;                      /* the row's folder is its home and its project: count it as a project */
 static char seam_notes[SEAM_NOTE_MAX][SEAM_NOTE_SIZE];
 static int seam_note_count;
 
@@ -499,10 +501,13 @@ int wpe_test_seams_begin(const char *program)
 {
  int rc = wpe_test_seams_begin_from(program, getenv(SEAM_GUARD_VAR),
                                     getenv(SEAM_FAULT_VAR), getenv(SEAM_CRASH_VAR));
+ const char *project;
  int i;
 
  for (i = 0; i < SEAM_HOLD_COUNT; i++)          /* the held start's seams, as they were when the run began */
   seam_hold_value[i] = seam_guard_on ? getenv(seam_hold_vars[i]) : NULL;
+ project = getenv(SEAM_HOME_PROJECT_VAR);
+ seam_home_project = project && strcmp(project, "1") == 0;
  return rc;
 }
 
@@ -551,6 +556,12 @@ int wpe_test_fault_entry(WpeTestFault id)
 int wpe_test_crash_wanted(void)
 {
  return seam_guard_on && seam_crash_wanted;
+}
+
+/** wpe_test_home_is_a_project - 1 when the harness says that the home of this run counts as a project folder. */
+int wpe_test_home_is_a_project(void)
+{
+ return seam_guard_on && seam_home_project;
 }
 
 /**

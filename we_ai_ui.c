@@ -34,6 +34,7 @@
 #include "we_ai_instr.h"
 #include "we_ai_toolread.h"
 #include "we_contain.h"
+#include "we_homehold.h"
 #include "we_waitline.h"
 #include "we_pmsg.h"
 #include "we_layout.h"
@@ -4813,10 +4814,12 @@ static int ai_chat_grant_count(void)
  return n;
 }
 
+static int ai_policy_in_force(void);   /* the dial's owner, below */
+
 static void ai_status_text(char *buf, size_t n)
 {
  const char *be = wpe_ai_backend_name(e_ai_backend);
- const char *pol = wpe_ai_policy_name(e_ai_policy);
+ const char *pol = wpe_ai_policy_name(ai_policy_in_force());
  const char *model = (e_ai_model && *e_ai_model) ? e_ai_model : "(default)";
  const char *word = wpe_contain_word(ai_engine_in_use());
  char reads[AI_STATUS_READS_MAX], ctx[AI_STATUS_CTX_MAX];
@@ -19633,6 +19636,38 @@ static void ai_pane_record(FENSTER *f, int role, const char *arg, const char *he
 #define AI_AGENT_PANE_LINE_MAX 640
 
 /**
+ * ai_workspace_is_home - Do commands here work in the user's home, or in a part of it that starts by itself?
+ *
+ * Asked of the folder the editor works in, where a command starts, and of the workspace of the window on top, which
+ * a command may write as well.
+ * Return: 1 when one of them is (we_homehold.h).
+ */
+static int ai_workspace_is_home(void)
+{
+ char *root;
+ int kind = wpe_home_hold_kind(".");
+
+ if (kind != WPE_HOME_HOLD_NONE || !WpeEditor || WpeEditor->mxedt < 1) return kind != WPE_HOME_HOLD_NONE;
+ root = wpe_ai_workspace_root(WpeEditor->f[WpeEditor->mxedt]);
+ kind = wpe_home_hold_kind(root);
+ free(root);
+ return kind != WPE_HOME_HOLD_NONE;
+}
+
+/**
+ * ai_policy_in_force - The dial as it holds in this folder.
+ *
+ * What the user gets: he sets auto for his projects, and in his home folder a command is asked about all the same.
+ * The header, the question and the engine's requests read the dial here, so what is shown is what holds.
+ * Return: WPE_AI_POLICY_*: the dial, with edits in the place of auto in the home.
+ */
+static int ai_policy_in_force(void)
+{
+ if (e_ai_policy == WPE_AI_POLICY_AUTO && ai_workspace_is_home()) return WPE_AI_POLICY_EDITS;
+ return e_ai_policy;
+}
+
+/**
  * ai_dial_passes - Does the permission dial let this tool run without asking?
  * @is_run: 1 for a command or a web tool, 0 for a write.
  *
@@ -19643,9 +19678,22 @@ static void ai_pane_record(FENSTER *f, int role, const char *arg, const char *he
  */
 static int ai_dial_passes(int is_run)
 {
- if (e_ai_policy == WPE_AI_POLICY_AUTO) return 1;
- if (e_ai_policy == WPE_AI_POLICY_EDITS && !is_run) return 1;
+ int policy = ai_policy_in_force();
+
+ if (policy == WPE_AI_POLICY_AUTO) return 1;
+ if (policy == WPE_AI_POLICY_EDITS && !is_run) return 1;
  return 0;
+}
+
+/* Why a command is asked about at auto. */
+#define AI_HOME_ASK_LEAD "This is your home folder, so auto asks about each command. It cannot change what your " \
+ "shell or desktop starts from."
+
+/** ai_home_lead - The words a command's question begins with when the home is why it is asked, or NULL (malloc'd). */
+static char *ai_home_lead(int is_run)
+{
+ if (!is_run || e_ai_policy != WPE_AI_POLICY_AUTO || ai_policy_in_force() == WPE_AI_POLICY_AUTO) return NULL;
+ return strdup(AI_HOME_ASK_LEAD);
 }
 
 /**
@@ -20199,6 +20247,7 @@ static int ai_agent_approve_fields(FENSTER *f, const char *what, const char *con
                                    int is_run, const char *noun, char **refusal)
 {
  char *shown, *lead = ai_taint_lead_take(), *suffix = ai_taint_suffix_take();
+ if (!lead) lead = ai_home_lead(is_run);
  if (refusal) *refusal = NULL;
  if (lead) {                /* the question that follows text it read: the first row, one box and one y for both */
   const char **all = malloc(((size_t)nrows + 2) * sizeof *all);
@@ -20258,6 +20307,7 @@ static int ai_agent_approve(FENSTER *f, const char *what, int is_run, const char
                             char **refusal)
 {
  char *lead = ai_taint_lead_take(), *suffix = ai_taint_suffix_take();
+ if (!lead) lead = ai_home_lead(is_run);
  if (refusal) *refusal = NULL;
  if (lead) {                /* the question that follows text it read, at every dial: one question, one y */
   /* The request alone on its own row between what the question is and why: a command can then never speak as
@@ -20916,6 +20966,8 @@ static const char *ai_policy_desc[AI_POLICY_COUNT] = {
   "auto-accept edits, ask before commands",
   "run edits and commands unattended"
 };
+/* What auto does in the home folder. */
+#define AI_POLICY_DESC_HOME "your home folder: commands ask"
 /* The bar's layout: the label, one blank after it, two blanks between the
    positions, one before the description. */
 #define AI_POLICY_BAR_LABEL "Permissions:"
@@ -20965,6 +21017,7 @@ static int ai_policy_bar_words(int col, int act, int base, int hi)
 static void ai_policy_flash_bar(FENSTER *f)
 {
  char seg[AI_POLICY_SEG_MAX];
+ const char *desc;
  int col, act = e_ai_policy;
  int base = f->fb->mt.fb;                               /* bar normal             */
  int hi   = f->fb->ms.fb;                               /* bar shortcut highlight */
@@ -20973,7 +21026,9 @@ static void ai_policy_flash_bar(FENSTER *f)
  e_pr_str(col, MAXSLNS - 1, AI_POLICY_BAR_LABEL, base, -1, -1, base, base);
  col += (int)strlen(AI_POLICY_BAR_LABEL) + AI_POLICY_LABEL_GAP;
  col = ai_policy_bar_words(col, act, base, hi);
- snprintf(seg, sizeof seg, "-- %s", ai_policy_desc[act]);
+ desc = ai_policy_desc[act];
+ if (ai_policy_in_force() != act) desc = AI_POLICY_DESC_HOME;
+ snprintf(seg, sizeof seg, "-- %s", desc);
  e_pr_str(col + AI_POLICY_DESC_GAP, MAXSLNS - 1, seg, base, -1, -1, base, base);
  e_refresh();
  wpe_ai_flash_mark();                                   /* next key restores the bar */
@@ -27682,6 +27737,24 @@ static void host_refusal_to_why(const char *sentence, char *why, size_t whysz)
  (void)wpe_fmt_shown(why, whysz, "%s", HOST_REFUSAL_FALLBACK);
 }
 
+/* Why a command of Claude Code is not run in the home, at every dial. */
+#define HOST_HOME_REFUSAL "not run: this is your home folder, and this engine works on your real files, so a command " \
+ "could change what your shell or desktop starts from. Open the editor in a project folder for its commands."
+
+/**
+ * host_home_refuses - Is this a command of an engine that the editor cannot hold in the user's home?
+ * @name: the CLI's tool.
+ *
+ * Claude Code keeps its login and settings at the top of the home, so the top cannot be held from it, and a start
+ * file that does not exist yet could be made.  It reads and edits there as always, each edit judged by the scope.  The
+ * user's own hosted command is held as the assistant's commands are, so its requests go to the dial.
+ * Return: 1 when the command is refused.
+ */
+static int host_home_refuses(const char *name)
+{
+ return !strcmp(name, HOST_TOOL_BASH) && !wpe_host_command() && ai_workspace_is_home();
+}
+
 /* What the box shows for a request that carries no field at all. */
 #define HOST_NO_FIELDS "(no fields)"
 
@@ -27780,6 +27853,11 @@ static int host_dial_decides(FENSTER *f, enum host_tool_class cls, const char *n
  char *what, *refusal;
  int allowed;
  if (cls == HOST_TOOL_CLASS_READ) return 1;
+ if (host_home_refuses(name)) {
+  ai_pane(f, HOST_HOME_REFUSAL, AI_ROLE_ERROR, 1);
+  (void)wpe_fmt_shown(why, whysz, "%s", HOST_HOME_REFUSAL);
+  return 0;
+ }
  what = wpe_fmt_dup("%s %s", name, shown);
  if (!what) return 0;
  if (host_fields_need_rows(act, shown))

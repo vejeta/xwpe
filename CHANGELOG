@@ -2939,6 +2939,12 @@ Changes
   code, no longer puts gdb's words ("No compiled code for line N",
   "Breakpoint N pending") in Messages as if the program had printed them; the
   status row says the mark is not placed.
+* With the editor started in your home folder and the dial at auto, a command of
+  the assistant ran unasked and could write what your next shell or login runs:
+  .bashrc, .profile, .config/autostart, ~/bin.  There a command is asked about
+  now, and whatever the answer it cannot change those places, there already or
+  not.  An edit of one by the assistant asks too.  Commands of Claude Code are
+  refused in the home folder; start in a project for them.
 
 * A machine with only cc and c++ (FreeBSD and OpenBSD, whose compiler is
   clang under those names) now builds C and C++ files without a setting.  The

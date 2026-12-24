@@ -112,6 +112,7 @@ we_contain.c|leaf:wpe_contain_room_drop|0|keep|removes the editor's own room by 
 we_ai.c|leaf:wpe_ai_run_capture_git_status|0|keep|runs the checkpoint's git in a sandbox; the sandbox's watch of a command's end sets aside, held and never deleted, what a command left in git's places (tests/test_ai_contain_watch.py, test_ai_contain_git_escapes.py)
 we_ai.c|leaf:wpe_ai_run_capture_git_facts_status|0|keep|asks git what it reads and runs (a config listing and the hooks folder), in the git view or outside any repository; it changes nothing
 we_gitscan.c|leaf:wpe_git_scan|0|keep|the enumerator of git entries: it walks the workspace and opens no file, changes nothing
+we_homehold.c|leaf:wpe_home_hold_names|0|keep|says whether a place of a home is one that starts by itself: it lists the home and reads its start files, changes nothing
 we_ai.c|leaf:wpe_ai_run_capture_git_commit_status|0|keep|the same, for the review's commit
 we_ai_ui.c|leaf:wpe_ai_box_ask|0|keep|shows rows in the one box and returns a key; same chain as a Messages line
 we_ai_ui.c|leaf:wpe_ai_pane_error|0|keep|puts a line in the pane; same chain as a Messages line
