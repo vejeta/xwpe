@@ -118,7 +118,7 @@ we_wind.c e_size_move 69
 we_write.c wpe_write_aside_commit 64
 we_write.c write_failed_head 77
 we_xterm.c WpeDllInit 65
-we_xterm.c e_x_getch 164
+we_xterm.c e_x_getch 162
 we_xterm.c e_x_refresh 131
 we_xterm.c e_xft_fallback_font 68
 we_xterm.c fk_show_cursor 70

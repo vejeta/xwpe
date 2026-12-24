@@ -10,7 +10,7 @@ import pytest
 import conftest
 from build_config import requires_gui
 from conftest import wait_for
-from gui_owner import hold_for
+from gui_owner import holds_within
 from test_ai_question_net import ENV
 from test_question_typeahead import WAIT_S, Held
 
@@ -55,11 +55,11 @@ def test_a_y_from_another_window_runs_nothing(xwpe, request, tmp_path, held):
         with door.held_key("y"):
             wait_for(lambda: QUIET in h.ai(), "a second with the question open and nobody there", WAIT_S)
             door.focus(xwpe.win)
-            hold_for(REPEATS_S, "the key goes on repeating")
-            assert not h.made("ranword"), "a y held since another window ran the command"
+            assert not holds_within(lambda: h.made("ranword"), "the command", REPEATS_S), \
+                "a y held since another window ran the command"
     else:
         wait_for(lambda: QUIET in h.ai(), "a second with the question open and nobody there", WAIT_S)
         door.tool("windowfocus", xwpe.win, "key", "y")
-        hold_for(REPEATS_S, "the command, if one runs")
-        assert not h.made("ranword"), "a y pressed as he came back ran the command"
+        assert not holds_within(lambda: h.made("ranword"), "the command", REPEATS_S), \
+            "a y pressed as he came back ran the command"
     _still_there_and_answers(xwpe, h)
