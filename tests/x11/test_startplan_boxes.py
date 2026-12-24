@@ -70,17 +70,22 @@ def test_the_start_question_is_drawn_says_what_it_keeps_out_and_takes_every_answ
 @needs("gcc", "gdb")
 @pytest.mark.parametrize("xwpe", [SUB_SESSION], indirect=True)
 def test_a_script_changed_while_the_question_is_open_is_not_run(program_script, xwpe):
-    """The question showed t.e-gdb.py; the file is edited while it is open and
-    Run it is answered: the start is refused, said in the trace, and the
-    edited script never runs."""
+    """The question, asked before the build, showed t.e-gdb.py; the file is
+    edited while it is open and Run it is answered.  After the build the
+    question comes again, with the new line; edited under that one, the start
+    is refused, said in the trace.  The edited script never runs."""
     script = program_script / "sub" / "t.e-gdb.py"
     _sleep(SETTLE_S)
     xwpe.key("ctrl+g", "r", delay=0.6)
-    assert _wait(lambda: "startcmd ask debug/gdb" in _trace(program_script), ASK_WAIT_S), \
-        _trace(program_script)
-    _sleep(SETTLE_S)
-    script.write_text(script.read_text() + "# edited while the question was open\n")
-    xwpe.key("alt+r", delay=0.6)
+    for asked, line in ((1, "# edited before the build"), (2, "# edited after it")):
+        assert _wait(lambda: _trace(program_script).count("startcmd ask debug/gdb") == asked, ASK_WAIT_S), \
+            _trace(program_script)
+        _sleep(SETTLE_S)
+        shown = _trace(program_script).rsplit("startplan judge debug/gdb", 1)[1]
+        assert ("# edited before the build" in shown) == (asked == 2), shown
+        assert not (program_script / "ran").exists(), "the script ran before the answer"
+        script.write_text(script.read_text() + line + "\n")
+        xwpe.key("alt+r", delay=0.6)
     assert _wait(lambda: "a start-up file changed after the box showed it" in
                  _trace(program_script), ASK_WAIT_S), _trace(program_script)
     _sleep(RAN_WAIT_S)
