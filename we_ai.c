@@ -2070,6 +2070,8 @@ static char *ai_endpoint_prefix(void)
 /* The path an OpenAI-compatible server has at its root.  Ollama has it too, beside its own API, but its own
  * requests (/api/tags, /api/chat) go to the root itself. */
 #define AI_COMPATIBLE_ROOT "/v1"
+/* The port Ollama listens on unless it is told another. */
+#define AI_OLLAMA_PORT 11434
 
 /** ai_without_path - @url without its path, its query kept (free it); NULL when memory was refused. */
 static char *ai_without_path(const char *url, const char *path)
@@ -2088,22 +2090,26 @@ static char *ai_without_path(const char *url, const char *path)
  * @why: receives what was done to it, the first half of the sentence that tells him.
  *
  * What the user gets: his host and his path stay, a proxy's http://box/ollama included.  Only a path that is
- * exactly /v1, which another kind of server has at its root, is taken off.  Any other address with a path that
- * another provider left in the field gives way to the local server.  An address that cannot be read here stays
- * as he wrote it, so that the connection names what is wrong with it.
+ * exactly /v1, which another kind of server has at its root, is taken off.  An address with a path that another
+ * provider left in the field gives way to the local server, so that what he asks Ollama never goes to that
+ * provider; at Ollama's own port it was an Ollama already, and its host stays.  An address that cannot be read
+ * here stays as he wrote it, so that the connection names what is wrong with it.
  * Return: the address (free it), or NULL to keep the one there is.
  */
 char *wpe_ai_ollama_address(const char *url, int left_over, const char **why)
 {
  char host[256], *path, *instead = NULL;
  int port = 0, https = 0;
+ int compatible_root, is_ollamas;
  size_t l;
  if (!url || wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0) != 0) return NULL;
  path = wpe_http_path_dup(url);
  if (!path) return NULL;
  l = strcspn(path, "?");
  while (l && path[l - 1] == '/') l--;
- if (l == strlen(AI_COMPATIBLE_ROOT) && strncmp(path, AI_COMPATIBLE_ROOT, l) == 0) {
+ compatible_root = l == strlen(AI_COMPATIBLE_ROOT) && strncmp(path, AI_COMPATIBLE_ROOT, l) == 0;
+ is_ollamas = !left_over || port == AI_OLLAMA_PORT;
+ if (compatible_root && is_ollamas) {
   *why = AI_COMPATIBLE_ROOT " is taken off";
   instead = ai_without_path(url, path);
  } else if (l && left_over) {

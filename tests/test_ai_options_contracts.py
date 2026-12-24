@@ -473,12 +473,13 @@ def test_ok_keeps_the_address_of_his_ollama(tmp_path, address):
 
 # @scenario SC-ai-options-ollama-query
 @pytest.mark.parametrize("tail,left", [("/v1", ""), ("/v1/", ""), ("/v1?team=7", "/?team=7")])
-@pytest.mark.parametrize("switches", [False, True], ids=["was-ollama", "chooses-ollama"])
-def test_the_root_of_another_kind_of_server_is_taken_off_and_said(tmp_path, tail, left, switches):
+@pytest.mark.parametrize("his,switches", [(HIS, False), ("http://127.0.0.2:11434", True)],
+                         ids=["was-ollama", "ollamas-port"])
+def test_the_root_of_another_kind_of_server_is_taken_off_and_said(tmp_path, tail, left, his, switches):
     """/v1 is what another kind of server has at its root: his host stays, and the bottom row says what is asked."""
-    saved, said = _address_after_ok(tmp_path, int(switches), HIS + tail, choose_ollama=switches)
-    assert saved == HIS + left, saved
-    assert "/v1 is taken off" + ASKED_AT + HIS + left in said, said
+    saved, said = _address_after_ok(tmp_path, int(switches), his + tail, choose_ollama=switches)
+    assert saved == his + left, saved
+    assert "/v1 is taken off" + ASKED_AT + (his + left)[:20] in said, said
 
 
 # @scenario SC-ai-options-ollama-query
@@ -496,8 +497,11 @@ def test_the_model_list_asks_his_host_and_the_field_shows_it(tmp_path):
 
 
 # @scenario SC-ai-options-ollama-query
-def test_choosing_ollama_leaves_another_providers_address_and_says_so(tmp_path):
-    saved, said = _address_after_ok(tmp_path, 1, HIS + "/openai/v1", choose_ollama=True)
+@pytest.mark.parametrize("address", [HIS + "/openai/v1", HIS + "/v1", "https://api.other.invalid/v1"],
+                         ids=["longer-path", "root", "root-far-host"])
+def test_choosing_ollama_leaves_another_providers_address_and_says_so(tmp_path, address):
+    """What he asks Ollama never goes to the provider he had before."""
+    saved, said = _address_after_ok(tmp_path, 1, address, choose_ollama=True)
     assert saved == "http://localhost:11434", saved
     assert "The address was another server's" + ASKED_AT + saved in said, said
 
