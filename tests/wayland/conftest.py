@@ -197,9 +197,17 @@ def _frame_digest(path):
         return None
 
 
-def wait_frame_quiet(dump, floor, quiet=0.3, cap=3.0, streaming=False):
+# When a frame that should come to rest is given up.  It costs nothing while the
+# frame rests: a software compositor on a machine with other work took more than
+# three seconds for a large window.
+FRAME_QUIET_CAP_S = 12.0
+# ... and how long a row is held whose frame never rests on purpose.
+FRAME_STREAMING_CAP_S = 3.0
+
+
+def wait_frame_quiet(dump, floor, quiet=0.3, streaming=False):
     """Adaptive settle: let xwpe begin reacting (the `floor`), then return once
-    the painted frame has stopped changing for `quiet` seconds, capped at `cap`.
+    the painted frame has stopped changing for `quiet` seconds, up to a cap.
 
     This replaces a fixed post-key sleep.  On a CPU-starved CI runner xwpe paints
     late, so a flat wait samples the screen before the paint ("0 px" / "dialog
@@ -214,6 +222,7 @@ def wait_frame_quiet(dump, floor, quiet=0.3, cap=3.0, streaming=False):
     printing never lets the frame rest) is let off: it asserts what it came
     to see itself."""
     _real_sleep(floor * _WAIT_SCALE)
+    cap = FRAME_STREAMING_CAP_S if streaming else FRAME_QUIET_CAP_S
     try:
         wait_for(_frame_quiet_probe(dump, quiet), "the painted frame to stop changing", cap,
                  poll=FRAME_POLL_S)
