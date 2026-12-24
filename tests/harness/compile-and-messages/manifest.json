@@ -187,6 +187,8 @@
   {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "ncurses", "test": "tests/test_startcmd_reflow.py::test_a_screen_too_small_holds_the_box_and_enter_is_never_a_yes", "status": "new"},
   {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "ncurses", "test": "tests/test_startcmd_reflow_keys.py::test_a_plain_letter_just_after_the_box_grew_answers_nothing", "status": "new"},
   {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "ncurses", "test": "tests/test_startcmd_reflow_keys.py::test_the_focus_of_a_button_that_went_does_not_come_back_with_it", "status": "new"},
-  {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "x11", "test": "tests/x11/test_startcmd_reflow.py::test_startcmd_box_lives_through_the_window_changing_size", "status": "new"}
+  {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "x11", "test": "tests/x11/test_startcmd_reflow.py::test_startcmd_box_lives_through_the_window_changing_size", "status": "new"},
+  {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "ncurses", "test": "tests/test_startcmd_reflow_pages.py::test_the_page_is_chosen_again_by_the_place_in_the_text", "status": "new"},
+  {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "ncurses", "test": "tests/test_startcmd_reflow_pages.py::test_run_it_stands_on_the_last_page_and_is_judged_again_for_a_new_size", "status": "new"}
  ]
 }

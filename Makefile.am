@@ -3592,7 +3592,9 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_edit_fence_marks.py \
   tests/test_ai_edit_indent.py \
   tests/test_message_box_reflow.py \
+  tests/test_message_box_reflow_net.py \
   tests/test_startcmd_reflow.py \
+  tests/test_startcmd_reflow_pages.py \
   tests/test_startcmd_reflow_keys.py \
   tests/test_ai_edit_context_window.py \
   tests/test_ai_edit_contracts.py \

@@ -156,6 +156,7 @@
     {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_fence_marks.py::test_a_reply_that_adds_a_heading_underlined_with_tildes_keeps_it", "status": "new"},
     {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_fence_marks.py::test_a_reply_in_backticks_for_a_file_with_such_a_heading_has_no_fence_lines", "status": "new"},
     {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_fence_marks.py::test_a_reply_in_tildes_that_holds_such_a_heading_keeps_the_heading", "status": "new"},
+    {"id": "SC-ai-edit-72", "requirement": "A late question waits a quiet second again after a new size", "layer": "ncurses", "test": "tests/test_message_box_reflow_net.py::test_a_key_typed_just_after_the_late_box_was_built_again_answers_nothing", "status": "new"},
     {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_fence_marks.py::test_a_backtick_fence_in_a_list_item_closes_where_it_was_indented", "status": "new"},
     {"id": "SC-ai-edit-71", "requirement": "Size limits never lose text", "layer": "ncurses", "test": "tests/test_ai_edit_fence_marks.py::test_a_reply_that_adds_a_heading_with_a_line_of_tildes_above_and_under_keeps_it", "status": "new"}
   ]
