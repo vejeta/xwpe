@@ -23513,7 +23513,7 @@ static void ai_agent_trace_unreadable(const ai_async_op *op, const char *reply, 
  size_t i;
  if (head) {
   wpe_fmt_begin_shown(&t, head, AI_UNREADABLE_HEAD_MAX + 1);       /* a cut at a character's end, with the mark */
-  for (i = 0; reply[i] && wpe_fmt_room(&t) > 0; i++) {
+  for (i = 0; reply[i] && i <= AI_UNREADABLE_HEAD_MAX; i++) {      /* one byte past the room, so the builder cuts and marks */
    unsigned char c = (unsigned char)reply[i];
    if (c == '\n')
     wpe_fmt_add(&t, "|");

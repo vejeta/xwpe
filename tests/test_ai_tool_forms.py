@@ -606,3 +606,16 @@ def test_plain_prose_is_still_an_answer(tmp_path, server):
     srv = server(said("The file has three lines and no bug."))
     pane, trace = _go(tmp_path, srv)
     assert len(srv.bodies) == 1 and "reason=done" in _end(trace), trace
+
+
+@pytest.mark.parametrize("pad", [0, 1])
+def test_the_head_of_an_unreadable_reply_in_the_trace_is_whole_characters(tmp_path, server, pad):
+    """The trace keeps the first bytes of a reply that is asked again.  Whichever
+    byte of a two-byte letter the cut falls on, the head holds whole letters and
+    ends in the mark: the trace reads as text, never a lone half of a letter."""
+    srv = server(said("<tool_call>read_file\n" + "a" * pad + "\u00e9" * 200 + "\n</tool_call>"),
+                 said("TOOL read_file t.c"), said("DONE read it"))
+    (tmp_path / "t.c").write_text(SEED)
+    pane, trace = _go(tmp_path, srv)
+    head = [l for l in trace.splitlines() if "agent unreadable" in l][0].split("head=", 1)[1]
+    assert head.endswith("..."), head
