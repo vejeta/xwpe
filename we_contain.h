@@ -422,12 +422,16 @@ int wpe_contain_ollama_port(void);
 void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r);
 void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n);
 /* The pane header's word: "contained" when every command the assistant starts
-   is held, "contained (partial)" when the tools, hook and git are held and the
-   engine in use is not (@engine: 0 for none, 1 for an engine with its login in
+   is held; with what the engine in use has behind it when the tools, hook and git are held and the
+   engine is not (@engine: 0 for none, 1 for an engine with its login in
    the user's home, 2 for the user's own hosted command, which is held where it
-   is sandboxed), "UNCONTAINED" when the commands are not held.  The hosted command on a system that
-   cannot sandbox it (no bubblewrap or no passt) runs as in a terminal: "not sandboxed". */
-#define WPE_CONTAIN_WORD_BARE      "not sandboxed"
+   is sandboxed, 3 for such an engine as the hosted agent), "UNCONTAINED" when the commands are not held.
+   A hosted agent on a system that cannot sandbox it runs as in a terminal: "not sandboxed". */
+#define WPE_CONTAIN_WORD_BARE        "not sandboxed"
+#define WPE_CONTAIN_WORD_NO_HELPER   "contained (no helper)"
+#define WPE_CONTAIN_WORD_ENGINE_NET  "contained (engine: network held)"
+#define WPE_CONTAIN_WORD_ENGINE_FREE "contained (engine: as in your terminal)"
+#define WPE_CONTAIN_IN_USE_HOSTED  3
 #define WPE_CONTAIN_IN_USE_NONE    0
 #define WPE_CONTAIN_IN_USE_ENGINE  1
 #define WPE_CONTAIN_IN_USE_COMMAND 2

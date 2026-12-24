@@ -11737,17 +11737,22 @@ static const WpeContainProfile *contain_engine_profile(int engine)
 }
 
 /**
- * contain_hosted_bare - Does the hosted command in use run with no sandbox here?
+ * contain_hosted_bare - Does the hosted agent in use run with no sandbox here?
  * @engine: as for wpe_contain_word.
  *
- * Judged by the hosted profile alone: the commands xwpe runs for a model are not what a hosted program
- * runs, so their containment says nothing of it.
- * Return: 1 for the user's own hosted command when its report says it is not held.
+ * What the user gets: a hosted agent that runs as it does in his terminal is said so in a plain word; the
+ * alarm is for the commands xwpe itself runs, which it promised to hold.  The user's own command is judged by
+ * its profile; the built-in one is bare where the system gives no sandbox at all, to a command either.
+ * Return: 1 when the hosted agent is not held.
  */
 static int contain_hosted_bare(int engine)
 {
  WpeContainReport r;
 
+ if (engine == WPE_CONTAIN_IN_USE_HOSTED) {
+  wpe_contain_report(&wpe_contain_tool, &r);
+  return !r.held;
+ }
  if (engine != WPE_CONTAIN_IN_USE_COMMAND)
   return 0;
  wpe_contain_report(&wpe_contain_host_command, &r);
@@ -11757,16 +11762,18 @@ static int contain_hosted_bare(int engine)
 /**
  * wpe_contain_word - The word the pane header carries for the containment.
  * @engine: WPE_CONTAIN_IN_USE_ENGINE when the backend in use starts an engine with its login in the
- * user's home (the claude CLI or the hosted claude), whose files are not held; WPE_CONTAIN_IN_USE_COMMAND
- * for the user's own hosted command, held where it is sandboxed.
+ * user's home (the claude CLI), whose files are not held, WPE_CONTAIN_IN_USE_HOSTED when that engine is the
+ * agent itself; WPE_CONTAIN_IN_USE_COMMAND for the user's own hosted command, held where it is sandboxed.
  *
- * "not sandboxed" for the user's own hosted command where this system cannot
+ * "not sandboxed" for a hosted agent where this system cannot
  * sandbox it: it runs as it would in a terminal, which is what the user asked
  * for, so the word is plain and not the alarm.  "UNCONTAINED" while the
  * commands the assistant runs can still read the user's files and use the
- * network (and under the mode Off); "contained (partial)" when they are held
- * but the helper that ends them as they should is missing, or the engine in
- * use is not held; "contained" when everything in use is held.
+ * network (and under the mode Off); "contained (no helper)" when they are held
+ * but the helper that ends them as they should is missing; "contained (engine:
+ * network held)" when they are held and the engine in use has the user's files
+ * but only the network the editor gives it, "contained (engine: as in your
+ * terminal)" when it has both; "contained" when everything in use is held.
  */
 const char *wpe_contain_word(int engine)
 {
@@ -11778,11 +11785,15 @@ const char *wpe_contain_word(int engine)
  if (!r.held)
   return "UNCONTAINED";
  if (strcmp(r.pid, WPE_CONTAIN_PID_UNSUPERVISED) == 0)
-  return "contained (partial)";
+  return WPE_CONTAIN_WORD_NO_HELPER;
  if (!engine)
   return "contained";
  wpe_contain_report(contain_engine_profile(engine), &r);
- return r.held ? "contained" : "contained (partial)";
+ if (r.held)
+  return "contained";
+ if (strcmp(r.net, "endpoint") == 0 || strcmp(r.net, "open") == 0)
+  return WPE_CONTAIN_WORD_ENGINE_NET;
+ return WPE_CONTAIN_WORD_ENGINE_FREE;
 }
 
 /* The words of the line Options > AI shows under the Containment radio. */
@@ -12114,7 +12125,7 @@ static void contain_notice_for_commands(char *buf, size_t n)
  */
 static int contain_notice_engine_said(const WpeContainReport *tool, const WpeContainReport *cli, int engine)
 {
- return tool->held && engine == WPE_CONTAIN_IN_USE_ENGINE && !cli->held;
+ return tool->held && (engine == WPE_CONTAIN_IN_USE_ENGINE || engine == WPE_CONTAIN_IN_USE_HOSTED) && !cli->held;
 }
 
 /**

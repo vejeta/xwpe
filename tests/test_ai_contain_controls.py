@@ -234,8 +234,8 @@ def _run_once(tmp_path, env_extra):
 @needs("fact:namespaces")
 def test_a_sandbox_without_its_helper_says_partial_not_contained(tmp_path):
     text, _, trace = _run_once(tmp_path, {"XWPE_AI_CONTAIN_FORCE": "naive-pid1"})
-    assert "| contained (partial)]" in text, text
-    assert "agent containment=contained (partial)" in trace, trace
+    assert "| contained (no helper)]" in text, text
+    assert "agent containment=contained (no helper)" in trace, trace
 
 
 # @scenario SC-ai-contain-p9-header-off

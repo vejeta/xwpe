@@ -6587,8 +6587,10 @@ static void test_the_engine_notice_is_true_for_each_engine_where_the_program_is_
 	chk("an engine with its login in the home is not", claude.held, 0);
 	chk_true("the header says contained for the first",
 	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), "contained") == 0);
-	chk_true("and partial for the second",
-	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_ENGINE), "contained (partial)") == 0);
+	chk_true("and that its network is held for the second",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_ENGINE), "contained (engine: network held)") == 0);
+	chk_true("the same for that engine as the hosted agent",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_HOSTED), "contained (engine: network held)") == 0);
 	wpe_contain_notice_reset();
 	chk_true("a held hosted command gets no 'not held yet' notice",
 	         wpe_contain_notice_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_COMMAND) == NULL);
@@ -7003,8 +7005,8 @@ static void test_the_header_word_flash_and_notice_follow_what_is_held(void)
 		return;
 	}
 	chk_true("the commands are held: contained", strcmp(wpe_contain_word(0), "contained") == 0);
-	chk_true("with an engine in use that is not held: partial",
-	         strcmp(wpe_contain_word(1), "contained (partial)") == 0);
+	chk_true("with an engine in use that is not held: what it has",
+	         strcmp(wpe_contain_word(1), sys.pasta ? "contained (engine: network held)" : "contained (engine: as in your terminal)") == 0);
 	chk_true("the bar says the namespaces and the network",
 	         wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_NONE) &&
 	         strcmp(line, "contained: namespaces, net off") == 0);
@@ -7033,9 +7035,11 @@ static void test_the_header_word_flash_and_notice_follow_what_is_held(void)
 	         strstr(line, "net=off") && strstr(line, "pid=ns") && strstr(line, "credentials=none"));
 	wpe_contain_notice_reset();
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NAIVE_PID1, 1);
-	chk_true("a sandbox without its helper is only partly contained",
-	         strcmp(wpe_contain_word(0), "contained (partial)") == 0);
+	chk_true("a sandbox without its helper says so",
+	         strcmp(wpe_contain_word(0), "contained (no helper)") == 0);
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	chk_true("a hosted agent there runs as in a terminal: a plain word, no alarm",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_HOSTED), "not sandboxed") == 0);
 	chk_true("a system that cannot hold them says UNCONTAINED", strcmp(wpe_contain_word(0), "UNCONTAINED") == 0);
 	chk_true("and no flash", wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_NONE) == NULL);
 	wpe_contain_notice_reset();

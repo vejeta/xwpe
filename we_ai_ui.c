@@ -4734,18 +4734,20 @@ static void ai_identity_text(char *buf, size_t n)
  * own (the claude CLI, or the hosted engine) besides running commands?
  *
  * The engines are held by the environment and the limits only until their
- * profiles come, so the header says "contained (partial)" for them while the
- * commands themselves are held.
- * Return: WPE_CONTAIN_IN_USE_ENGINE for the claude CLI backend or the hosted claude,
- * WPE_CONTAIN_IN_USE_COMMAND for the user's own hosted command, 0 otherwise.
+ * profiles come, so the header says what they have ("engine: network held")
+ * while the commands themselves are held.
+ * Return: WPE_CONTAIN_IN_USE_ENGINE for the claude CLI backend, WPE_CONTAIN_IN_USE_HOSTED for the hosted
+ * claude, WPE_CONTAIN_IN_USE_COMMAND for the user's own hosted command, 0 otherwise.
  */
 static int ai_engine_in_use(void)
 {
 #ifdef WPE_AI_AGENT_HOST
  if (e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST && wpe_host_profile_now() == &wpe_contain_host_command)
   return WPE_CONTAIN_IN_USE_COMMAND;
+ if (e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST)
+  return WPE_CONTAIN_IN_USE_HOSTED;
 #endif
- if (e_ai_backend == WPE_AI_CLAUDECLI || e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST)
+ if (e_ai_backend == WPE_AI_CLAUDECLI)
   return WPE_CONTAIN_IN_USE_ENGINE;
  return WPE_CONTAIN_IN_USE_NONE;
 }

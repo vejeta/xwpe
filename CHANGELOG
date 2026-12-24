@@ -2920,6 +2920,20 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A command of the assistant finds Maven's local repository and the modules of
+  pip --user, read-only, so an offline mvn test works.  Your Maven settings stay
+  hidden.
+
+* Choosing Claude CLI as the backend in Options > AI also makes Claude Code the
+  agent of Alt-A g, and the bar says so; Built-in is still there to choose.
+
+* The assistant's header says what the engine in use has: "engine: network held"
+  or "engine: as in your terminal", not "partial".  A hosted engine on a system
+  without a sandbox reads "not sandboxed", as your own command did.
+
+* The letter lit in a row of the Alt-A menu is one of the row's own name, and
+  Permissions is called Permission policy, which has its y.
+
 * A repository that has only CLAUDE.md, QWEN.md or .cursorrules gives the
   assistant its instructions from there, after .xwpe-ai.md and AGENTS.md.  The
   part a prompt carries follows the model's window (an eighth, at least the 4095

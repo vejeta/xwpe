@@ -680,11 +680,13 @@ ctx: <window> | policy: <dial>]} (the @samp{ctx:} field, for instance
 @samp{ctx: 32k}, names the window every request is sized for; it is shown for
 Ollama, and for another backend once @code{AIContextTokens} is set; @samp{| web} is appended while web access is on, and
 ending with @samp{| contained} while the commands run in a sandbox,
-@samp{| contained (partial)} while the engine in use is not fully held yet (its
-network is, its files are not) or the helper that ends the commands as they should is missing, and
+@samp{| contained (engine: network held)} while the engine in use sees your files
+but has only the network the editor gives it, @samp{| contained (engine: as in
+your terminal)} where it has your network too, @samp{| contained (no helper)}
+when the helper that ends the commands as they should is missing, and
 @samp{| UNCONTAINED}, in the error colour, while the commands are not held or
 @code{AIContain} is @code{off}, and @samp{| not sandboxed}, in plain colour,
-for your own hosted command on a system that cannot sandbox it,
+for a hosted engine on a system that cannot sandbox it,
 @pxref{Containment}), and
 two hint lines naming the input keys and the slash
 shortcuts; they appear the first time the chat is opened in a session, even
@@ -2087,8 +2089,8 @@ engine's own web tools need the web, so it gets the open network (the machine
 and your LAN stay refused) and no proxy.  Where pasta is missing the engine
 runs as it did before and the report says @samp{net=uncontrolled}.  This does
 not yet hide your credentials from the engine (its login files are where they
-were), so the header says @samp{contained (partial)} while one of them is in
-use, and @code{AIContain : strict} still refuses them.  Your own hosted
+were), so the header says @samp{contained (engine: network held)} while one of
+them is in use, and @code{AIContain : strict} still refuses them.  Your own hosted
 command (@code{AIHostCommand}) is in the same kind of network, with a proxy of
 its own, and the editor cannot know its hosts: it reaches only the ones you
 name in @code{AIEgressHosts}, and with none named it has no network and the

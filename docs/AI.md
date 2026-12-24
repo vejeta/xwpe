@@ -443,12 +443,13 @@ first lines are a header,
 names the window every request is sized for; it shows for Ollama, and for
 another backend once `AIContextTokens` is set; `| web` is appended
 while web access is on, and the line ends with `| contained` while the
-commands run in a sandbox, `| contained (partial)` while the engine in use (the
-`claude` backend, a hosted engine) is not fully held yet (its network is, its
-files are not) or the helper that ends
+commands run in a sandbox, `| contained (engine: network held)` while the engine
+in use (the `claude` backend, a hosted engine) sees your files but has only the
+network the editor gives it, `| contained (engine: as in your terminal)` where it
+has your network too, `| contained (no helper)` when the helper that ends
 the commands as they should is missing, `| UNCONTAINED`, in the error
 colour, while the commands are not held or `AIContain` is `off`, and
-`| not sandboxed`, in plain colour, for your own hosted command on a system
+`| not sandboxed`, in plain colour, for a hosted engine on a system
 that cannot sandbox it; see Permission
 policy), and two hint lines; when
 the backend, the model or the permission dial change while the chat is open, a
@@ -2086,7 +2087,7 @@ project that leads out counts as outside) and judges where a path really lands:
   pasta is missing the engine runs as it did before and the report says
   `net=uncontrolled`. This does not yet hide your credentials from the engine
   (its login files are where they were), so the header says
-  `contained (partial)` while one of them is in use, and `AIContain : strict`
+  `contained (engine: network held)` while one of them is in use, and `AIContain : strict`
   still refuses them. Your own hosted command (`AIHostCommand`) is in the
   same kind of network, with a proxy of its own, and the editor cannot know
   its hosts: it reaches only the ones you name in `AIEgressHosts` (below), and
@@ -2477,7 +2478,7 @@ connections") does not make the model refuse the editor's own web search.
   `contained`. The `claude` backend and the built-in hosted engine run in a
   network of their own that reaches only their provider through the editor's
   proxy (see Containment below), but still see your files, so the header says
-  `contained (partial)` while one of them is in use. Without
+  `contained (engine: network held)` while one of them is in use. Without
   bubblewrap, a kernel with Landlock still holds a tool's command and the
   hook (files, network, sockets, signals; not the git of the checkpoint), and
   where neither can be had the commands have your files and your network and
