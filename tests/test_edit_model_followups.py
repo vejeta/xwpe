@@ -783,19 +783,58 @@ def test_a_marker_at_the_end_of_a_selection_a_break_replaces_goes_behind_the_bre
 
 
 # @scenario SC-edit-model-26
-@pytest.mark.parametrize("row_name,seed,steps", [("r040", 2, 46), ("r004", 1, 43), ("r081", 1, 84), ("r077", 2, 78),
-                                                  ("r072", 2, 44), ("r075", 1, 16), ("r066", 2, 20),
-                                                  ("r037", 2, 85)])
+@pytest.mark.parametrize("row_name,seed,steps", [
+    ("r004", 1, 43), ("r081", 1, 84), ("r072", 2, 44), ("r075", 1, 16), ("r066", 2, 20), ("r037", 2, 85),
+    # Delete, Tab, Delete Block, Move, Duplicate Line up and Copy, and the Ctrl-U and Ctrl-R of them and of an Enter
+    ("r017", 1, 118), ("r017", 2, 108), ("r022", 1, 116), ("r027", 2, 112), ("r030", 2, 118), ("r036", 1, 115),
+    ("r047", 1, 112), ("r074", 2, 119), ("r075", 1, 39),
+    # MARKERS-BLOCK-COMMANDS-GUESS-THE-PLACE: the editor compares the text before and after a block command, so text
+    # equal to what stands beside its place makes it take the place for another one
+    pytest.param("r040", 2, 46, marks=pytest.mark.xfail(strict=True, reason="a copy at a marker does not push it")),
+    pytest.param("r077", 2, 78, marks=pytest.mark.xfail(strict=True, reason="a marker in a moved block stays")),
+])
 def test_markers_go_by_their_place_when_text_goes_in_or_out(tmp_path, row_name, seed, steps):
-    """Editor chapter, Markers: text put in pushes only the markers behind the place it goes in; one before it, or at
-    the place inside a line, stays, and one at the start of a line the text goes in front of is pushed down with it;
-    a change that starts at a marker leaves it on the first byte of what comes in.  These are walks of the array that
-    a diff of the text lined up wrongly: copy, paste and move of a block, a break over a selection and Delete Line."""
+    """Editor chapter, Markers: a marker stays with its character.  Text put in pushes the markers behind the place it
+    goes in and one standing at it; one before it stays; a change that starts at a marker leaves it on the first byte
+    of what comes in; a moved block takes its markers along.  These are walks of the array where a diff of the text
+    named another place, since equal bytes stand beside it."""
     from edit_model import covering, lockstep
     row = next(r for r in covering.load() if r.name == row_name)
     walked = lockstep.Walk(str(tmp_path), None, seed, steps, row=row).run()
     bad = [(d["step"], d["action"], d["model"], d["editor"]) for d in walked.disagreements
            if d["field"] == "markers"]
+    assert bad == [], bad
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("last", [["type", {"bytes": "6b"}], ["enter", None], ["tab", None], ["delete", None],
+                                  ["backspace", None]], ids=lambda s: s[0])
+def test_the_model_replaces_a_selected_last_line_with_no_break(tmp_path, last):
+    """The model's half of the row on the selected last line: two lines, Ctrl-T on the blank and the word at the end
+    of the second leaves it with no line break; it is selected, a key acts on it, then Ctrl-U and Ctrl-R."""
+    from edit_model import covering, shrink
+    row = next(r for r in covering.load() if r.name == "r010")
+    names = ("file_end", "enter", ("type", "61"), ("type", "20"), ("type", "63"), "left", "delete_word", "home",
+             "shift_end")
+    steps = [[n, None] if isinstance(n, str) else [n[0], {"bytes": n[1]}] for n in names]
+    steps += [last, ["undo", None], ["redo", None]]
+    walked = shrink.fresh_session(row, 1, shrink.steps_from_json(steps), str(tmp_path))
+    assert walked.steps_run >= len(steps), "the list did not run to its end: %d" % walked.steps_run
+    bad = [(d["step"], d["action"], d["field"], d["model"], d["editor"]) for d in walked.disagreements]
+    assert bad == [], bad
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("row_name,seed,steps,fields", [("r035", 2, 65, ("marks",)), ("r080", 1, 20, ("marks",))])
+def test_the_model_deletes_and_gives_back_a_whole_selection(tmp_path, row_name, seed, steps, fields):
+    """Editor chapter, Blocks: Ctrl-U of a key over a selection marks the whole selection again, from its first byte,
+    also where it began at a line's end or on an empty line."""
+    from edit_model import covering, lockstep
+    row = next(r for r in covering.load() if r.name == row_name)
+    walked = lockstep.Walk(str(tmp_path), None, seed, steps, row=row).run()
+    assert walked.steps_run >= steps, "the walk did not run to its end: %d" % walked.steps_run
+    bad = [(d["step"], d["action"], d["field"], d["model"], d["editor"]) for d in walked.disagreements
+           if d["field"] in fields]
     assert bad == [], bad
 
 
@@ -837,6 +876,9 @@ def test_ctrl_r_of_a_line_command_gives_back_the_block_it_left(tmp_path, row_nam
     ("r024", 2, [["literal_toggle", None], ["end", None], ["enter", None], ["undo", None], ["redo", None],
                  ["type", {"bytes": "20"}], ["block_delete", None], ["undo", None], ["undo", None], ["redo", None],
                  ["redo", None], ["undo", None]]),
+    ("r024", 2, [["literal_toggle", None], ["end", None], ["enter", None], ["undo", None], ["redo", None],
+                 ["type", {"bytes": "20"}], ["block_delete", None], ["type", {"bytes": "23"}], ["undo", None],
+                 ["undo", None], ["undo", None], ["redo", None], ["redo", None], ["undo", None]]),
 ])
 def test_the_model_gives_ctrl_u_after_ctrl_r_the_block_from_before_the_command(tmp_path, row_name, seed, steps):
     """Editor chapter, Blocks: Ctrl-U gives the block you had before the action, also when the action was undone and

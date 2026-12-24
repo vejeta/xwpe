@@ -1470,13 +1470,16 @@ def apply(state, action):
         saved_pt = st.pt
         st.pt = list(state.pt)
         # a line command takes the markers with their lines; every other change pushes only the markers behind it
-        if name in lines.LINE_ACTIONS:
+        # (a Change All has many places: each row's marker goes by the row's own bytes)
+        if name in lines.LINE_ACTIONS or name == "replace_all":
             where = BY_PLACE_NONE
-        elif name in blocks.BLOCK_ACTIONS and name != "edit_paste":     # a paste pushes a marker standing at its place
-            where = BY_PLACE_AT_IT
         else:
             where = BY_PLACE_BEFORE_IT
-        removed = _follow_markers(st, state.rows, st.rows, apply=not carried, by_place=where, place=pre)
+        removed = _follow_markers(st, state.rows, st.rows, apply=not carried, by_place=where,
+                                  place=_place_of_change(state, st, name, pre),
+                                  row_by_row=name in ("tab", "block_indent") or where == BY_PLACE_NONE)
+        if name == "block_move" and not carried:
+            _markers_go_with_the_block(st, state)
         if carried:
             st.pt = saved_pt
     else:
@@ -1567,13 +1570,60 @@ def _marker_through(a, b, off, stay=False):
     return len(b), False
 
 
+def _place_of_change(before, st, name, pre):
+    """Where the text of the action @name went out or in, a row and a column of @before: the block's begin for a
+    block taken out, the selection's for one deleted or replaced, else the cursor the key acted at (@pre).  Known
+    from the action, so no diff of equal bytes has to guess it.  None when the action changes many places."""
+    if name in ("block_delete", "edit_cut"):
+        return before.mb
+    if name in blocks.BLOCK_ACTIONS and name not in ("block_copy", "block_move", "edit_paste"):
+        return None                 # a shift or a Change Case: every row of the block, not one place
+    pushed = st.undo and (not before.undo or st.undo[-1] is not before.undo[-1])
+    if (pushed and st.options.selection and name in SELECTION_REPLACERS
+            and st.undo[-1].undo_marks is not None):
+        return st.undo[-1].undo_marks[0]
+    if name == "replace_all":
+        return None                 # every hit of the text
+    return pre
+
+
+# The keys that delete the selection or put text in its place.
+SELECTION_REPLACERS = ("type", "enter", "tab", "edit_paste", "delete", "backspace")
+
+
+def _markers_go_with_the_block(st, before):
+    """Block > Move: a marker on the block's text goes with it, one between the block and its new place moves by
+    the block's length, any other stays on its byte; a marker at the very place the block goes in is pushed behind
+    it.  From the block and the cursor of the state @before, not from the texts."""
+    text, starts = _text_offsets(before.rows)
+    new_text, new_starts = _text_offsets(st.rows)
+    if text == new_text or before.mb[0] < 0:
+        return
+    a, b = (starts[y] + x for y, x in (before.mb, before.me))
+    y, x = before.y, min(before.x, len(before.rows[before.y].data))
+    to = starts[y] + x
+    if a <= to <= b:
+        return
+    for n, (py, px) in enumerate(before.pt):
+        if not 0 <= py < len(starts):
+            continue
+        off = starts[py] + min(px, len(before.rows[py].data))
+        if a <= off < b:
+            off += to - a if to < a else to - b
+        elif to <= off < a:
+            off += b - a
+        elif b <= off < to:
+            off -= b - a
+        st.pt[n] = _offset_point(st.rows, new_starts, off)
+
+
 # How _follow_markers matches a marker to the text by position: not at all (a line command takes its lines with it),
-# a marker before the first changed byte stays (typing pushes one standing on it), or one at the place stays too
-# (a block put in, a delete: the editor leaves it).
-BY_PLACE_NONE, BY_PLACE_BEFORE_IT, BY_PLACE_AT_IT = 0, 1, 2
+# or a marker before the first changed byte stays and one at the place text goes in is pushed behind it.
+BY_PLACE_NONE, BY_PLACE_BEFORE_IT = 0, 1
 
 
-def _follow_markers(st, old_rows, new_rows, stay=False, apply=True, by_place=BY_PLACE_NONE, place=None):
+def _follow_markers(st, old_rows, new_rows, stay=False, apply=True, by_place=BY_PLACE_NONE, place=None,
+                    row_by_row=False):
     """The markers follow their text from @old_rows to @new_rows (SC-edit-model-28):
     each one that is set goes with the byte it stood on; a marker that was
     never set stays unset.  @stay: the replay of a character record, which
@@ -1604,13 +1654,22 @@ def _follow_markers(st, old_rows, new_rows, stay=False, apply=True, by_place=BY_
     while (common_suffix < len(old_text) - prefix and common_suffix < len(new_text) - prefix
            and old_text[len(old_text) - 1 - common_suffix] == new_text[len(new_text) - 1 - common_suffix]):
         common_suffix += 1
+    # @row_by_row: a block of rows indented, or a line command.  A row that is still there, by its identity, takes its
+    # marker along by its own bytes, wherever it stands now (not a row that wraps: its bytes can be in the next).
+    now_at = {r.ident: y for y, r in enumerate(new_rows)} if row_by_row else {}
     for n, (py, px) in enumerate(st.pt):
         if py < 0 or py >= len(old_rows):
             moved.append((py, px))
             continue
         off = old_starts[py] + min(px, len(old_rows[py].data))
-        at_place = off == prefix and by_place and px > 0 and by_place == BY_PLACE_AT_IT
-        if by_place and (off < prefix or at_place):
+        there = now_at.get(old_rows[py].ident)
+        if (there is not None and old_rows[py].end == HARD and new_rows[there].end == HARD
+                and old_rows[py].data != new_rows[there].data):
+            col, _gone = _marker_through(old_rows[py].data, new_rows[there].data, min(px, len(old_rows[py].data)))
+            removed[n] = off
+            moved.append((there, col))
+            continue
+        if by_place and off < prefix:
             # text put in or taken out pushes only the markers behind the place it goes in: one before it keeps
             # its byte, whichever row the rows' identity makes of it
             removed[n] = off
@@ -1628,6 +1687,11 @@ def _follow_markers(st, old_rows, new_rows, stay=False, apply=True, by_place=BY_
             # it on the first byte of what comes in, or at the seam when nothing does
             removed[n] = off
             moved.append(_offset_point(new_rows, new_starts, min(off, len(new_text))))
+            continue
+        if by_place and place is not None and off >= replaced_end and common_suffix:
+            # behind the text that went: the marker's byte is as far from the end of the text as it was
+            removed[n] = off
+            moved.append(_offset_point(new_rows, new_starts, off + grown))
             continue
         if by_place and off == prefix and pure_insertion:
             # text put in at the very place of a marker pushes it behind the text, however the rows line up
@@ -1694,14 +1758,10 @@ def _marker_offset(st, n):
 
 def _marker_notes(st, removed):
     """@removed {marker: byte it stood on before}: each the step moved or took,
-    with the byte the step left it on, now.  A marker the step left on the
-    byte it stood on has nothing to bring back."""
-    notes = {}
-    for n, before in removed.items():
-        left = _marker_offset(st, n)
-        if left != before:
-            notes[n] = (before, left)
-    return notes
+    with the byte the step left it on, now.  Also a marker left on the same
+    byte: other text can stand there (a letter typed over a selected one), and
+    the replay must not take the marker for one inside the text that goes."""
+    return {n: (before, _marker_offset(st, n)) for n, before in removed.items()}
 
 
 def _markers_left_standing(st, notes):
@@ -1991,12 +2051,17 @@ def _replace_selection(st, rows, action, sel):
                      else "sel_delete_keys", "sel_one_step", "sel_undo_marks"])
     markers = list(st.pt)
     delete_selection_bytes(st, rows, sel)
+    if by >= rows.nlines and name in ("type", "tab", "enter"):
+        # the selection was the whole of a last row with no line break: what
+        # comes in stands on a row of its own (e_sel_past_last_row)
+        rows.insert_blank(rows.nlines)
+        st.y, st.x = rows.nlines - 1, 0
     if name == "type":
         if not st.ins & INS_INSERT:
             st.fired.append("sel_overwrite")
-        rows.ins_nchar(action.arg, bx, by)
+        rows.ins_nchar(action.arg, st.x, st.y)
     elif name == "tab":
-        rows.ins_nchar(b"\t", bx, by)
+        rows.ins_nchar(b"\t", st.x, st.y)
     elif name == "enter":
         _enter(st, rows)
     # a bookmark goes with its text from the rows the key began with to the
@@ -2017,14 +2082,20 @@ def delete_selection_bytes(st, rows, sel):
         for y in range(by + 1, ey):
             left += _row_bytes(rows, y)
         left += ex
-    y = by
+    y, x = by, bx
     while left > 0 and y < rows.nlines:
-        n = min(left, _row_bytes(rows, y) - bx)
-        if n <= 0:
+        n = min(left, _row_bytes(rows, y) - x)
+        if n < 0:
             break
-        rows.del_nchar(bx, y, n)
+        if n == 0:                      # the end of a soft row: the text goes on in the next one
+            y, x = y + 1, 0
+            continue
+        rows.del_nchar(x, y, n)
         left -= n
-    st.y, st.x = by, bx
+    if y >= rows.nlines:                # the last row went whole: the text ends at the row above
+        y = rows.nlines - 1
+        x = rows.str_len(y)
+    st.y, st.x = y, x
 
 
 def _type(st, rows, data):
@@ -2807,6 +2878,24 @@ def _markers_of_replaced_text_to_its_start(st, step, live_rows, live_pt):
             st.pt[n] = _offset_point(st.rows, starts, a)
 
 
+def _markers_behind_an_enter_go_back(st, step, live_rows, live_pt):
+    """Ctrl-U of an Enter takes out the line break it put in, and its indent: a marker behind them stays with its
+    character and goes back by those bytes.  One at the start of the new row lands on the end of the row above, not on
+    the start of the row behind."""
+    if step.action.name != "enter" or step.undo_marks is not None or step.after.cursor <= step.before.cursor:
+        return
+    live, live_starts = _text_offsets(live_rows)
+    now, _starts = _text_offsets(st.rows)
+    (y0, x0), (y1, x1) = step.before.cursor, step.after.cursor
+    if not (y0 < len(live_starts) and y1 < len(live_starts)):
+        return
+    first, last = live_starts[y0] + x0, live_starts[y1] + x1
+    if live[:first] + live[last:] != now:
+        return          # the Enter took something away too (an unused indent)
+    there = _marks_after_taking_out(live_rows, live_pt, st.rows, step.before.cursor, step.after.cursor)
+    st.pt = [there[n] if live_pt[n][0] >= 0 else st.pt[n] for n in range(len(st.pt))]
+
+
 def _replay_leaves_markers(step):
     """Does the Undo or Redo of @step leave a marker standing where text comes back?  It does for a character
     record and for Delete Line: a marker set at the start of the deleted line is still at the start of that line
@@ -2838,6 +2927,8 @@ def _replay_rule(step, redo=False):
     if len(step.pieces) > 1:
         if step.undo_marks is not None and step.action.name.startswith("comment"):
             return None    # the comment commands keep the block as they found it
+        if step.undo_marks is not None and not redo and step.action.name in SELECTION_REPLACERS:
+            return None    # a selection deleted or typed over is marked again whole, from its first byte
         return "span"      # the action's own block (undo_marks) is what the run falls back to
     if step.undo_marks is not None or step.line_record:
         return None
@@ -2951,6 +3042,7 @@ def _undo(st):
     _restore(st, step.before)
     removed = _follow_markers(st, live_rows, st.rows, stay=_replay_leaves_markers(step))
     _markers_of_replaced_text_to_its_start(st, step, live_rows, live_pt)
+    _markers_behind_an_enter_go_back(st, step, live_rows, live_pt)
     _bring_markers_back(st, standing)
     step.mk_redo = _marker_notes(st, removed)
     st.save_known = False

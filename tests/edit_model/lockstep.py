@@ -238,7 +238,8 @@ def compare(pred, d, session, action, check_screen, filename=FILENAME):
     differ(model.F_TEXT, pred.lines(), list(w.lines))
     differ(model.F_CURSOR, (pred.y, pred.x), w.cursor)
     differ(model.F_MARKS, (pred.mb, pred.me), (w.mb, w.me))
-    differ(model.F_ANCHOR, pred.ks, w.ks)
+    # the anchor is the cursor after the key: where the model leaves the cursor to the editor, it is that cursor
+    differ(model.F_ANCHOR, w.cursor if model.F_CURSOR in pred.resync_fields else pred.ks, w.ks)
     differ(model.F_MODE, (pred.ins, pred.flg), (w.ins, w.flg))
     if pred.save_known:
         differ(model.F_SAVE, pred.save, w.save)
