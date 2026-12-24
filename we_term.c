@@ -1456,7 +1456,6 @@ int e_t_initscr()
  mouseinterval(MOUSE_INTERVAL_MS);
  e_t_mouse_to_decoder();
 #endif
- e_t_focus_learn();
  e_t_release_string_publish();   /* before the first mode goes on */
  e_t_private_modes_on();
  e_t_install_suspend_handler();
@@ -1602,6 +1601,11 @@ static int e_t_focus_is_a_key(const char *seq)
 static void e_t_focus_learn(void)
 {
 #ifdef NCURSES
+ static int asked = 0;
+
+ if (asked)
+  return;
+ asked = 1;
  if (e_t_is_linux_console() || e_t_focus_is_a_key(E_T_FOCUS_IN_SEQ) || e_t_focus_is_a_key(E_T_FOCUS_OUT_SEQ))
   return;
  define_key(E_T_FOCUS_IN_SEQ, 0);          /* the bytes reach the decoder, as the mouse reports do */
@@ -1713,6 +1717,7 @@ static void e_t_private_modes_on(void)
  e_mouse_tracking_enable();
 #endif
  e_t_bracketed_paste_enable();
+ e_t_focus_learn();
  e_t_focus_reports(1);
  e_t_keyboard_protocol_on();
 #endif
