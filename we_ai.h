@@ -1184,6 +1184,14 @@ typedef struct WpeConv WpeConv;
 /* The conversation of this window's folder or project, loaded from its file when it was not in memory, and held for
    the caller.  NULL when its place does not fit or every one of the six slots is held. */
 WpeConv *wpe_conv_open(struct FNST *f);
+/* The talk with a hosted engine in this window's folder or project: a conversation of its own, with the engine's name
+   and its session word in its record, never the built-in chat's or another engine's.  NULL for no name, no place or no
+   free slot; give it back with wpe_conv_close.  Kept by wpe_conv_save as every conversation is. */
+WpeConv *wpe_conv_open_hosted(struct FNST *f, const char *engine);
+const char *wpe_conv_engine(const WpeConv *c);            /* "" for the built-in conversation */
+int   wpe_conv_count(const WpeConv *c);                   /* the turns it holds */
+const char *wpe_conv_engine_session(const WpeConv *c);    /* the engine's own session word, "" when none */
+void  wpe_conv_set_engine_session(WpeConv *c, const char *id);   /* only a hosted talk takes one; only an id is kept */
 /* The tools that run from here speak for this conversation: the folders granted for reading and the long results kept for
    the model are its own, so another folder's run or chat never reads them.  Returns the one that was in use, to put back. */
 WpeConv *wpe_conv_use(WpeConv *c);

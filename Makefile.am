@@ -3672,6 +3672,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_fix_build_quoting.py \
   tests/test_ai_glob.py \
   tests/test_ai_host_ask_box.py \
+  tests/test_ai_host_talk.py \
   tests/test_ai_host_ask_next.py \
   tests/test_ai_host_ask_p4.py \
   tests/test_ai_host_ask_write.py \

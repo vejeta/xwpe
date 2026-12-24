@@ -655,6 +655,7 @@ static WpeCkRecord *ck_rec;
    are the price of a write being a Save, not the run's work, so the review
    never lists them and a revert never removes them. */
 #define WS_LEAF_MAX 96
+#define WS_ENGINE_MAX 96          /* the bytes of a hosted engine's name kept in its talk's record */
 static char   ck_leaf[WS_LEAF_MAX];
 static char **ck_mode_paths; static int ck_mode_n, ck_mode_cap;
 
@@ -4980,6 +4981,7 @@ static const char *ws_absolute_unfolded(const char *path, char *buf, size_t sz)
 struct WpeConv {
  char   place[WPE_PATH_SIZE]; /* the project file or folder this conversation is kept for, "" for a free slot */
  char   leaf[WS_LEAF_MAX];   /* the name of its file in the state folder */
+ char   engine[WS_ENGINE_MAX]; /* the hosted engine whose talk this is, "" for the built-in conversation */
  int    held;                /* holders that began in it: a chat pane, a run, a plan; one that is held is never let go */
  unsigned long used;         /* when it was last opened: the oldest one at rest is the one let go */
  int    in_use;              /* the slot holds a conversation */
@@ -15812,6 +15814,31 @@ static WpeConv *conv_slot_for(const char *place)
 }
 
 /**
+ * conv_open_at - The conversation kept for @place in the file @leaf, held for the caller.
+ * @place, @leaf: its key and the name of its file; @engine: the hosted engine's name, "" for the built-in one.
+ * Return: the conversation, loaded from its file when it was not in memory; NULL when every slot is held.
+ */
+static WpeConv *conv_open_at(const char *place, const char *leaf, const char *engine)
+{
+ WpeConv *c = conv_slot_for(place);
+ int fresh;
+
+ if (!c) return NULL;
+ fresh = !c->in_use;
+ if (fresh) {
+  (void)WPE_FMT_SHOWN(c->place, "%s", place);
+  (void)WPE_FMT_SHOWN(c->leaf, "%s", leaf);
+  (void)WPE_FMT_SHOWN(c->engine, "%s", engine);
+  c->in_use = 1;
+  c->came_back = conv_take_let_go(place);
+  conv_load(c);
+ }
+ c->held++;
+ c->used = ++ws_conv_clock;
+ return c;
+}
+
+/**
  * wpe_conv_open - The conversation of this window's folder or project, held for the caller.
  * @f: the window.
  * Return: the conversation, loaded from its file when it was not in memory; NULL when its place does not fit or
@@ -15826,23 +15853,64 @@ static WpeConv *conv_slot_for(const char *place)
 WpeConv *wpe_conv_open(FENSTER *f)
 {
  char leaf[WS_LEAF_MAX], place[WPE_PATH_SIZE];
- WpeConv *c;
- int fresh;
 
  if (ws_session_place(f, leaf, sizeof leaf, place, sizeof place) != 0) return NULL;
- c = conv_slot_for(place);
- if (!c) return NULL;
- fresh = !c->in_use;
- if (fresh) {
-  (void)WPE_FMT_SHOWN(c->place, "%s", place);
-  (void)WPE_FMT_SHOWN(c->leaf, "%s", leaf);
-  c->in_use = 1;
-  c->came_back = conv_take_let_go(place);
-  conv_load(c);
- }
- c->held++;
- c->used = ++ws_conv_clock;
- return c;
+ return conv_open_at(place, leaf, "");
+}
+
+/** The word that heads the place of a hosted engine's talk: no built-in conversation's place begins with it. */
+#define WS_HOSTED_PLACE_HEAD "hosted engine "
+#define WS_HOSTED_LEAF_PREFIX "hosted-"
+
+/**
+ * wpe_conv_open_hosted - The talk with a hosted engine in this window's folder or project, held for the caller.
+ * @f: the window; @engine: the engine's name (the command it runs).
+ * Return: the talk, loaded from its file when it was not in memory; NULL when the place does not fit, no name was
+ * given or every slot is held.  Give it back with wpe_conv_close.
+ *
+ * What the user gets: what he said to a hosted engine and what it answered stay with the folder, in a record of
+ * their own with the engine's name and its own session word; they are never the turns of the built-in chat or
+ * agent of the same folder, nor another engine's.  It is the same owner as the built-in conversation, so it is kept
+ * in the same state folder with the same mode and the same limit of turns.
+ */
+WpeConv *wpe_conv_open_hosted(FENSTER *f, const char *engine)
+{
+ char leaf[WS_LEAF_MAX], place[WPE_PATH_SIZE], key[WPE_PATH_SIZE], name[WS_ENGINE_MAX], folder_leaf[WS_LEAF_MAX];
+ size_t i;
+
+ if (!engine || !*engine) return NULL;
+ if (ws_session_place(f, folder_leaf, sizeof folder_leaf, place, sizeof place) != 0) return NULL;
+ (void)WPE_FMT_SHOWN(name, "%s", engine);
+ for (i = 0; name[i]; i++)                       /* a name is one line: no control byte reaches the record */
+  if ((unsigned char)name[i] < ' ') name[i] = '?';
+ if (WPE_FMT_WHOLE(key, WS_HOSTED_PLACE_HEAD "%s\n%s", name, place) != WPE_FMT_OK) return NULL;
+ if (WPE_FMT_WHOLE(leaf, WS_HOSTED_LEAF_PREFIX "%lu.session", wpe_place_hash(key)) != WPE_FMT_OK)
+  return NULL;
+ return conv_open_at(key, leaf, name);
+}
+
+/** wpe_conv_engine - See we_ai.h. */
+const char *wpe_conv_engine(const WpeConv *c)
+{
+ return c ? c->engine : "";
+}
+
+/** wpe_conv_count - See we_ai.h. */
+int wpe_conv_count(const WpeConv *c)
+{
+ return c ? c->n : 0;
+}
+
+/** wpe_conv_engine_session - See we_ai.h. */
+const char *wpe_conv_engine_session(const WpeConv *c)
+{
+ return c && c->cli ? c->cli : "";
+}
+
+/** wpe_conv_set_engine_session - See we_ai.h. */
+void wpe_conv_set_engine_session(WpeConv *c, const char *id)
+{
+ if (c && c->engine[0]) wpe_ai_resume_id_take(&c->cli, id);
 }
 
 /**
@@ -15881,6 +15949,7 @@ static struct json_object *ws_session_json(const WpeConv *c)
 
  json_object_object_add(o, "cli_session", json_object_new_string(c->cli ? c->cli : ""));
  json_object_object_add(o, "place", json_object_new_string(c->place));
+ if (c->engine[0]) json_object_object_add(o, "engine", json_object_new_string(c->engine));
  /* Always written: a file with no "read" is an older editor's, and what it read is unknown (counts as read). */
  json_object_object_add(o, "read", json_object_new_string(c->read ? c->read : ""));
  for (i = 0; i < c->n; i++) {

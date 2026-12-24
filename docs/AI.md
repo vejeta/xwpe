@@ -508,6 +508,14 @@ from what they held at the last session there, the pane names the changed files
 once before the first run (`project instructions changed since the last session
 here: AGENTS.md`); it is a line, not a question, and the first session in a
 folder says nothing.
+
+What you say to a hosted engine and what it answers are kept for the folder or
+project in a record of their own (the engine's name, its own session word, the
+turns), in the state folder with the same mode as the built-in conversation. The
+built-in chat and agent of the folder never receive those turns, and another
+engine never reads them. The next start of that engine says a talk is kept; type
+`/resume` as the task to go on with the engine's own session, any other task
+starts a new one. With no state folder nothing is kept, and the pane says so.
 `y` covers that host until the conversation ends (the chat and a
 hosted session keep it from task to task until Clear conversation or the
 session's end), `n` / Esc denies it, and an address you typed yourself (in any

@@ -2496,6 +2496,16 @@ the @strong{Agent} run on a different @dfn{engine}: instead of the editor's own
 tool loop, it hosts a real coding-agent CLI -- @strong{Claude Code} first -- that
 runs @emph{its own} tools, with xwpe as the front-end.
 
+@cindex AI, hosted talk kept
+What you say to a hosted engine, and what it answers, stay with the folder or
+project, as the built-in conversation does: they are kept in a record of their
+own that holds the engine's name and its own session word, in the same state
+folder and with the same mode.  They are never turns of the built-in chat or
+agent of that folder, and never another engine's.  The next time you start that
+engine in the folder the pane says a talk is kept; type @kbd{/resume} as the
+task to go on with the engine's own session, and any other task starts a new
+one.  With no state folder (no @env{HOME}) nothing is kept and the pane says so.
+
 Choose the engine in @samp{Options}, @samp{AI} (the @samp{Agent engine} radio:
 @samp{Built-in} or @samp{Claude Code}).  With @samp{Claude Code} selected,
 @kbd{Alt-A g} starts a persistent @command{claude} session (a bidirectional

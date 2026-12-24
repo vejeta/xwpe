@@ -27832,6 +27832,95 @@ static const char *host_engine_name(void)
  return cmd ? cmd : "Claude Code";
 }
 
+/* The talk with the hosted engine, kept for its folder: its own record (the engine's name, its session word, the goals
+   and the answers), never the built-in conversation's turns.  Every helper does nothing when there is no talk (no place
+   for it, or every slot held): the engine runs as it did. */
+static WpeConv *g_host_talk;            /* the talk of the session that runs, held until it ends */
+static char    *g_host_answer;          /* what the engine said in the turn that runs, malloc'd, or NULL */
+#define HOST_TALK_LINE_MAX 200
+#define HOST_RESUME_WORD "/resume"      /* typed as the task: go on with the kept session of this engine */
+#define HOST_RESUME_TASK "Go on from where we left off."
+#define HOST_TALK_KEPT_FMT \
+ "[agent] a talk with this engine is kept for this folder (%d turns): type " HOST_RESUME_WORD " as the task to go on with it"
+#define HOST_TALK_NONE_LINE "[agent] no talk with this engine is kept for this folder: nothing to " HOST_RESUME_WORD
+
+/**
+ * host_talk_open - Hold the talk with this engine in this window's folder; the one held before is let go.
+ * @f: the pane's window.
+ */
+static void host_talk_open(FENSTER *f)
+{
+ wpe_conv_close(g_host_talk);
+ g_host_talk = wpe_conv_open_hosted(f, host_engine_name());
+}
+
+/** host_talk_keep - Write the talk to its file (the same owner and care as the built-in conversation's). */
+static void host_talk_keep(FENSTER *f)
+{
+ if (g_host_talk && wpe_conv_count(g_host_talk) > 0)
+  wpe_conv_save(g_host_talk, f);
+}
+
+/**
+ * host_talk_say_kept - Tell, once per session start, that a talk with this engine is kept and how to go on with it.
+ * @f: the pane's window.
+ */
+static void host_talk_say_kept(FENSTER *f)
+{
+ char l[HOST_TALK_LINE_MAX];
+
+ if (wpe_conv_count(g_host_talk) == 0 || !*wpe_conv_engine_session(g_host_talk))
+  return;
+ (void) WPE_FMT_SHOWN(l, HOST_TALK_KEPT_FMT, wpe_conv_count(g_host_talk));
+ ai_pane(f, l, AI_ROLE_MACHINERY, 0);
+}
+
+/** host_answer_add - Collect what the engine says in the turn that runs, to keep it when the turn ends. */
+static void host_answer_add(const char *text)
+{
+ size_t old = g_host_answer ? strlen(g_host_answer) : 0, add = text ? strlen(text) : 0;
+ char *grown;
+
+ if (!add)
+  return;
+ grown = realloc(g_host_answer, old + add + 2);
+ if (!grown)
+  return;
+ if (old)
+  grown[old++] = '\n';
+ memcpy(grown + old, text, add + 1);
+ g_host_answer = grown;
+}
+
+/**
+ * host_talk_end_turn - The turn is over: keep its answer, the engine's session word and the talk.
+ * @f: the pane's window.
+ * Not held up by anything the turn's end waits for: the key loop's look at the changes comes later.
+ */
+static void host_talk_end_turn(FENSTER *f)
+{
+ if (g_host_answer && *g_host_answer)
+  wpe_conv_append(g_host_talk, WPE_AI_TURN_ASSISTANT, g_host_answer);
+ free(g_host_answer);
+ g_host_answer = NULL;
+ if (g_host)
+  wpe_conv_set_engine_session(g_host_talk, wpe_host_session_id(g_host));
+ host_talk_keep(f);
+}
+
+/** host_talk_end_session - The session ends: what the turn that was cut off had said is kept, and the talk is let go. */
+static void host_talk_end_session(FENSTER *f)
+{
+ if (g_host_answer && *g_host_answer)
+  wpe_conv_append(g_host_talk, WPE_AI_TURN_ASSISTANT, g_host_answer);
+ free(g_host_answer);
+ g_host_answer = NULL;
+ if (f)                                    /* a save that fails says so in the pane: with no window the turns' own saves stand */
+  host_talk_keep(f);
+ wpe_conv_close(g_host_talk);
+ g_host_talk = NULL;
+}
+
 /**
  * host_note_web_unenforceable - Say when the web switch cannot reach this CLI.
  * @f: the window the pane belongs to.
@@ -27995,6 +28084,7 @@ static void e_ai_host_end(const char *why)
  g_host_interrupting = 0;
  if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
  if (g_host) { wpe_host_free(g_host); g_host = NULL; }
+ host_talk_end_session(g_host_win);    /* what a cut-off turn had said is kept, the talk let go */
  wpe_ai_taint_free(g_taint_host);      /* the engine's conversation ends with it */
  g_taint_host = NULL;
  wpe_ai_trace("host end notice=%s", why ? why : "(none)");
@@ -28376,6 +28466,7 @@ static void host_ev_tool_result(const char *id, void *ud)
 
 static void host_ev_text(const char *text, void *ud)
 {
+ host_answer_add(text);
  ai_pane_multiline((FENSTER *)ud, text, AI_ROLE_ASSISTANT, 0);
 }
 
@@ -28463,6 +28554,7 @@ static void host_ev_result(const char *summary, int is_error, void *ud)
  host_turn_end_notice(f, summary, is_error);
  wpe_ai_trace("host result is_error=%d interrupted=%d", is_error, g_host_interrupting);
  host_turn_finish();
+ host_talk_end_turn(f);                     /* kept now: nothing the key loop does later is waited for */
  (void)wpe_paint_at_every_turn(host_turn_look, NULL, "the look at what the agent's turn changed");
  if (is_error)
   ai_failed_note(summary);
@@ -30040,6 +30132,7 @@ static int host_instructions_file(FENSTER *f, char *path, size_t n)
 
 /**
  * host_start_session - Start the hosted engine, told which folders it may already read.
+ * @resume: the engine's own session word to go on with (the user typed /resume), "" for a new session.
  * @err/@errsz: receive the reason when it cannot start.
  *
  * The folders the user allowed (the include directories of his own options,
@@ -30052,7 +30145,7 @@ static int host_instructions_file(FENSTER *f, char *path, size_t n)
  * @f: the pane's window, whose workspace the session works in.
  * Return: the session, or NULL.
  */
-static wpe_host *host_start_session(FENSTER *f, char *err, size_t errsz)
+static wpe_host *host_start_session(FENSTER *f, const char *resume, char *err, size_t errsz)
 {
  const char *dirs[WPE_HOST_ADD_DIR_MAX + 1];
  char **list;
@@ -30064,7 +30157,7 @@ static wpe_host *host_start_session(FENSTER *f, char *err, size_t errsz)
  free(g_host_root);
  g_host_root = wpe_ai_workspace_dir(f);
  (void)host_instructions_file(f, instructions, sizeof instructions);   /* leaves the path empty when there is none */
- h = wpe_host_start(e_ai_model, "", e_ai_policy, g_host_root, dirs, instructions, err, errsz);
+ h = wpe_host_start(e_ai_model, resume, e_ai_policy, g_host_root, dirs, instructions, err, errsz);
  wpe_ai_free_list(list, n);
  return h;
 }
@@ -30354,7 +30447,7 @@ static void host_end_by_the_box(FENSTER *f)
 
 /**
  * host_session_opens - Take the checkpoint, then start the hosted engine.
- * @f: the window the session is anchored to.
+ * @f: the window the session is anchored to; @resume: the kept session's word to go on with, "" for a new session.
  * Return: 1 when the session is live, 0 when it is not (the pane says why).
  *
  * What the user gets: whatever the engine writes is in the review, also what
@@ -30362,7 +30455,7 @@ static void host_end_by_the_box(FENSTER *f)
  * stood there before.  No process of the session exists until the checkpoint
  * is whole; Esc in its box starts nothing.
  */
-static int host_session_opens(FENSTER *f)
+static int host_session_opens(FENSTER *f, const char *resume)
 {
  char err[AI_START_WHY_MAX], stopped[AI_CK_SENTENCE_MAX], line[160];
 
@@ -30376,7 +30469,7 @@ static int host_session_opens(FENSTER *f)
    ai_pane(f, stopped, AI_ROLE_MACHINERY, 1);
   return 0;
  }
- g_host = host_start_session(f, err, sizeof err);
+ g_host = host_start_session(f, resume, err, sizeof err);
  if (!g_host) {
   host_say_start_failed(f, err);
   ai_review_owe();                /* a start that failed late may have written: the look says, and nothing is shown for nothing */
@@ -30393,10 +30486,40 @@ static int host_session_opens(FENSTER *f)
  }
  WPE_FMT_SHOWN(line, "[agent] engine: %.80s - session started (Esc at the prompt ends it)", host_engine_name());
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ if (!resume[0])
+  host_talk_say_kept(f);          /* a new session: say that the kept talk is there and how to go on with it */
  ai_contain_link_once(f);         /* the start's view is made: what it left out of the PATH links */
  host_note_web_unenforceable(f);
  wpe_ai_trace("host start policy=%s adapter=%d", wpe_ai_policy_name(e_ai_policy), e_ai_host_adapter);
  return 1;
+}
+
+/**
+ * host_begin_session - Open the hosted engine's session for the task the user typed, or say why it did not open.
+ * @f: the pane's window; @task: what he typed; typing /resume there goes on with the kept session of this engine
+ * and turns the task into HOST_RESUME_TASK.
+ * Return: 1 when the session runs and the task is to be sent, 0 when it was not started (or ended at its start).
+ *
+ * The opening itself is host_session_opens, the one place that does it (checkpoint, start, descriptor).
+ */
+static int host_begin_session(FENSTER *f, char *task)
+{
+ char resume[WPE_AI_SESSION_ID_LEN + 1] = "";
+
+ host_talk_open(f);
+ if (!strcmp(task, HOST_RESUME_WORD)) {            /* his own word: this engine's kept session goes on, no other's */
+  (void) WPE_FMT_SHOWN(resume, "%s", wpe_conv_engine_session(g_host_talk));
+  if (!resume[0]) {
+   ai_pane(f, HOST_TALK_NONE_LINE, AI_ROLE_MACHINERY, 1);
+   host_talk_end_session(NULL);
+   return 0;
+  }
+  (void) wpe_fmt_shown(task, AI_PROMPT_BUF, "%s", HOST_RESUME_TASK);
+ }
+ if (host_session_opens(f, resume))
+  return 1;
+ host_talk_end_session(NULL);
+ return 0;
 }
 
 int e_ai_host(FENSTER *f)
@@ -30429,11 +30552,12 @@ int e_ai_host(FENSTER *f)
  if (!host_checkpoint_is_its_own() && ai_first_the_review(f, NULL, task))        /* after the box: he asked for it, and he gets it */
   return 0;
  if (!g_host) {
-  if (!host_session_opens(f))
+  if (!host_begin_session(f, task))
    return 0;
  } else if (!host_next_turn_covered(f))
   return 0;
  host_echo_task(f, task);
+ wpe_conv_append(g_host_talk, WPE_AI_TURN_USER, task);   /* his goal, as the engine is sent it */
  ai_taint_use_host();
  wpe_ai_taint_typed_add(task);      /* the engine's session is one conversation: what it read stays read until it ends */
  if (wpe_host_send(g_host, task) != 0) {

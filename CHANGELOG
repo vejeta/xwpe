@@ -98,6 +98,10 @@ Bugs fixed in 1.6.x:
   was made.  Now no commit is made, the pane says "commit stopped, nothing was
   committed" and the review stands with c still there.  Once git has moved the
   branch Esc comes too late, as before.  Rows: tests/test_ai_commit_family_esc.py.
+* What you say to a hosted engine and what it answers are kept for the folder, as
+  the built-in conversation is, and never mixed with it or with another engine's:
+  the next start says the talk is kept, and typing /resume as the task goes on
+  with the engine's own session.
 * A long symbol in the language server's list (workspace symbols, outline,
   completion) is cut by the cells it takes, on a whole letter, with "..." at
   its end.  A symbol of wide letters was cut inside a letter and the box was
