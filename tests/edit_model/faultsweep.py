@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""The fault sweep over walks: every block command, Undo and Redo of a seeded
+walk runs out of memory at its own place in the walk, and is made whole or
+not at all.
+
+A walk on a row of the array is run once and its keys are kept, with the
+state of the window after each step.  Then, for each step that enters one of
+the owner's fault points (``POINTS``), its keys up to that step are typed in
+a fresh session with ``XWPE_TEST_FAULT=<point>:<n>@<k>``: the k-th action
+that enters the point has every allocation from its n-th on refused.  After
+a refusal the window is what it was before the key, down to the records of
+both undo lists, and the status row says so; the same key typed again then
+does what it did in the walk.
+
+How many allocations an action takes is found by doubling n until it goes
+through and halving back.  Up to ``PER_ACTION`` of them each get a session;
+of more, that many are taken evenly, the first and the last among them.
+
+No model is asked: what is right is what the walk itself showed.
+
+Run as a script::
+
+    WPE_BIN=$PWD/wpe tests/.venv/bin/python tests/edit_model/faultsweep.py \\
+        --row r003 --seed 1 --steps 150 --tmp <run folder>
+"""
+import argparse
+import collections
+import json
+import os
+import shutil
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if os.path.dirname(HERE) not in sys.path:
+    sys.path.insert(0, os.path.dirname(HERE))
+
+from edit_model import covering, lockstep, model  # noqa: E402
+from edit_model.oracle import EditSession  # noqa: E402
+
+BUDGET_ENV = "EDIT_MODEL_FAULT_BUDGET"
+SHORT_BUDGET = (1, 1, 25)
+# The points of the block commands, of a paste over a selection, and of the
+# two replays.
+POINTS = ("block-move", "block-copy", "shift", "help-marks", "replace", "undo", "redo")
+PER_ACTION = 12
+# An action still refused with this many allocations granted never goes through.
+ALLOCATIONS_MAX = 1 << 16
+# More entries of a point than a walk has: the fault never fires, and the
+# trace counts the entries.  It is the most the seam takes
+# (WPE_TEST_FAULT_COUNT_MAX).
+NEVER = 1000000
+
+Step = collections.namedtuple("Step", "name keys state")
+Target = collections.namedtuple("Target", "step point entry")
+
+
+def budget():
+    """(rows, seeds, steps) of a run, from ``EDIT_MODEL_FAULT_BUDGET``."""
+    text = os.environ.get(BUDGET_ENV, "")
+    given = [int(x) for x in text.split(",") if x.strip()]
+    return tuple(given + list(SHORT_BUDGET[len(given):]))
+
+
+def state_of(d):
+    """What the user has in the window: a refusal leaves all of it, and the
+    records of both undo lists with it."""
+    w = d.win
+    if w is None or d.ctx != "edit":
+        return None
+    return {"text": list(w.lines), "line breaks": w.eol, "cursor": w.cursor, "block": (w.mb, w.me),
+            "markers": list(w.pt), "breakpoints": sorted(w.brp), "undo steps": w.ud, "redo steps": w.rd,
+            "undo records": list(w.recs_ud), "redo records": list(w.recs_rd)}
+
+
+def differs(want, got):
+    """The names of what is not the same in two states."""
+    if want is None or got is None:
+        return ["the window"] if want is not got else []
+    return [k for k in want if want[k] != got[k]]
+
+
+class _Recorder(lockstep.Walk):
+    """A walk that keeps the keys it typed, step by step."""
+
+    def open_session(self, wd, rc, mode):
+        session = super().open_session(wd, rc, mode)
+        self.setup = {"seed": self.seed_text, "filename": self.filename, "xwperc": rc, "file_mode": mode}
+        self.sent = []
+        real = session.send
+
+        def send(keys, *args, **kwargs):
+            self.sent.append([keys] if isinstance(keys, str) else list(keys))
+            return real(keys, *args, **kwargs)
+
+        session.send = send
+        return session
+
+    def step(self, s, st, i, forced=None):
+        if i == 0:
+            self.steps = []
+        self.sent = []
+        ok = super().step(s, st, i, forced)
+        if ok:
+            self.steps.append(Step(self.history[-1], self.sent, state_of(s.last)))
+        return ok
+
+
+class Sweep:
+    """The sweep of one walk."""
+
+    def __init__(self, base, row, seed, n_steps, binary=None):
+        self.base, self.binary = base, binary
+        self.name = "%s-s%d" % (row.name, seed)
+        walk = _Recorder(base, None, seed, n_steps, binary=binary, row=row)
+        walk.run()
+        self.lost = walk.lost
+        self.steps, self.setup = walk.steps, walk.setup
+        self.sessions = 0
+        self.refusals = 0
+        self.actions = collections.Counter()     # (point, action) -> how many were swept
+        self.sampled = 0                         # actions with more allocations than PER_ACTION
+        self.most = 0
+        self.wrong = []
+
+    def session(self, point, n, k):
+        """A fresh editor on the walk's file with the refusal armed."""
+        self.sessions += 1
+        folder = tempfile.mkdtemp(dir=self.base)
+        s = EditSession(folder, self.setup["seed"], filename=self.setup["filename"], xwperc=self.setup["xwperc"],
+                        binary=self.binary, file_mode=self.setup["file_mode"],
+                        env_extra={"XWPE_TEST_FAULT": "%s:%d@%d" % (point, n, k)})
+        s.folder = folder
+        return s
+
+    @staticmethod
+    def type(s, step):
+        for keys in step.keys:
+            d = s.send(keys)
+        return d
+
+    def targets(self):
+        """Each entry of a fault point in the walk: its step, and which entry
+        of that point it is.  A step that enters a point more than once is
+        one action, taken at its first entry."""
+        found = []
+        for point in POINTS:
+            s = self.session(point, 1, NEVER)
+            try:
+                entries = 0
+                for i, step in enumerate(self.steps):
+                    self.type(s, step)
+                    here = sum("buffer fault %s passed" % point in line for line in s.trace_since_last())
+                    if here:
+                        found.append(Target(i, point, entries + 1))
+                    entries += here
+            finally:
+                s.close()
+                shutil.rmtree(s.folder, ignore_errors=True)
+        return sorted(found)
+
+    def refused(self, t, n):
+        """Run the walk up to @t with its allocations from the @n-th on
+        refused.  True when the action was refused, False when it was made;
+        what is wrong goes to ``wrong``."""
+        step = self.steps[t.step]
+        s = self.session(t.point, n, t.entry)
+        try:
+            for before in self.steps[:t.step]:
+                self.type(s, before)
+            start = state_of(s.last)
+            s.trace_since_last()
+            got = self.type(s, step)
+            fired = any("buffer fault %s armed" % t.point in line for line in s.trace_since_last())
+            if not fired:
+                self.note(t, n, "the refusal did not reach the action", [])
+                return False
+            state = state_of(got)
+            if not differs(step.state, state) and differs(start, state):
+                return False                     # made, whole
+            said = model.STATUS_NOMEM in "\n".join(s.display()[-2:])
+            bad = differs(start, state)
+            if not said and not bad and not differs(step.state, start):
+                return False                     # a key that changes nothing has nothing to refuse
+            if not said:
+                self.note(t, n, "neither made nor told as refused", bad)
+                return bool(not bad)
+            self.refusals += 1
+            if bad:
+                self.note(t, n, "told as refused, but changed", bad)
+                return True
+            bad = differs(step.state, state_of(self.type(s, step)))
+            if bad:
+                self.note(t, n, "the same key after the refusal gave another", bad)
+            return True
+        finally:
+            s.close()
+            shutil.rmtree(s.folder, ignore_errors=True)
+
+    def note(self, t, n, what, fields):
+        self.wrong.append({"walk": self.name, "step": t.step, "action": self.steps[t.step].name, "point": t.point,
+                           "entry": t.entry, "n": n, "what": what, "fields": fields})
+
+    def sweep(self, t):
+        """Every refusal of the action @t, or PER_ACTION of them taken evenly."""
+        self.actions[t.point, self.steps[t.step].name.split()[0]] += 1
+        seen = {}
+
+        def refused(n):
+            if n not in seen:
+                seen[n] = self.refused(t, n)
+            return seen[n]
+
+        top = 1
+        while refused(top):
+            top *= 2
+            if top > ALLOCATIONS_MAX:
+                self.note(t, top, "it is refused however much memory it gets", [])
+                return
+        low = top // 2                           # refused there (or 0), made at top
+        while top - low > 1:
+            mid = (low + top) // 2
+            if refused(mid):
+                low = mid
+            else:
+                top = mid
+        self.most = max(self.most, low)
+        wanted = range(1, low + 1)
+        if low > PER_ACTION:
+            self.sampled += 1
+            wanted = sorted({1 + round(i * (low - 1) / (PER_ACTION - 1)) for i in range(PER_ACTION)})
+        for n in wanted:
+            if not refused(n):
+                self.note(t, n, "made with less memory than it was refused with", [])
+
+    def run(self):
+        for t in self.targets():
+            self.sweep(t)
+        return self
+
+    def result(self):
+        return {"walk": self.name, "steps": len(self.steps), "sessions": self.sessions, "refusals": self.refusals,
+                "actions": sorted([p, a, n] for (p, a), n in self.actions.items()), "sampled": self.sampled,
+                "most allocations": self.most, "lost": [list(x) for x in self.lost], "wrong": self.wrong}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--row", required=True)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--steps", type=int, default=150)
+    ap.add_argument("--tmp", required=True, help="the run's folder, outside the tree")
+    args = ap.parse_args()
+    row = next(r for r in covering.load() if r.name == args.row)
+    result = Sweep(args.tmp, row, args.seed, args.steps).run().result()
+    print(json.dumps(result, indent=1))
+    return 1 if result["wrong"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
