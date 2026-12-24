@@ -158,3 +158,54 @@ def test_a_mark_inside_a_wrapped_line_takes_that_line_whole(tmp_path):
         out = _edit_and_accept(s, want)
         assert s.alive()
     assert out == want, "the block was not taken as whole lines"
+
+
+ONE_LINE_BYTES = 60000          # one line, many times the cap
+TOO_LONG_WORDS = "nothing was sent"
+
+
+def _nothing_is_sent(tmp_path, s, trace_name="e.trace"):
+    """The pane says nothing was sent, no prompt is open, and no request was made."""
+    assert wait_screen(s, TOO_LONG_WORDS), "the pane did not say why:\n" + "\n".join(s.display())
+    shown = "\n".join(s.display())
+    assert "AI edit instruction" not in shown, "the prompt opened for an Edit that sends nothing:\n" + shown
+    trace = tmp_path / trace_name
+    text = trace.read_text() if trace.exists() else ""
+    assert "mock request" not in text and "edit stream" not in text, text
+
+
+def test_one_line_over_the_cap_is_never_sent_whole(tmp_path):
+    """A file of one minified line, many times the cap, nothing marked: nothing
+    is sent (the model is not given the whole line, nor a cut of it) and the pane
+    says why in words."""
+    text = "x" * ONE_LINE_BYTES + "\n"
+    with _session(tmp_path, text, "unused") as s:
+        s.key(ALT.AI)
+        s.key("e", delay=0.8)
+        _nothing_is_sent(tmp_path, s)
+        assert s.alive()
+
+
+def test_a_mark_inside_a_line_over_the_cap_sends_nothing_either(tmp_path):
+    """A mark smaller than the cap inside a line over the cap is widened to its
+    line, and the line is too long: the same words, nothing sent."""
+    text = "x" * ONE_LINE_BYTES + "\n"
+    with _session(tmp_path, text, "unused") as s:
+        s.key(CTRL_K, "b", delay=0.2)
+        s.key("\033[B" * 3, delay=0.2)
+        s.key(CTRL_K, "k", delay=0.2)
+        s.key(ALT.AI)
+        s.key("e", delay=0.8)
+        _nothing_is_sent(tmp_path, s)
+        assert s.alive()
+
+
+def test_the_cursor_on_a_line_over_the_cap_among_short_lines_sends_nothing(tmp_path):
+    """Short lines and one over the cap, the cursor on it: nothing is sent."""
+    text = "int a;\n" * 3 + "y" * ONE_LINE_BYTES + "\n" + "int b;\n" * 3
+    with _session(tmp_path, text, "unused") as s:
+        _goto_line(s, 4)
+        s.key(ALT.AI)
+        s.key("e", delay=0.8)
+        _nothing_is_sent(tmp_path, s)
+        assert s.alive()

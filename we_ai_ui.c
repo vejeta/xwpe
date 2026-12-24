@@ -1542,8 +1542,32 @@ static void ai_context_window(FENSTER *f, int *y0, int *y1)
 enum ai_edit_scope {
  AI_SCOPE_FILE,     /* the whole file: it fits the cap, the reply is the whole file */
  AI_SCOPE_BLOCK,    /* the marked block: the reply replaces those lines            */
- AI_SCOPE_WINDOW    /* a window around the cursor: the file is over the cap        */
+ AI_SCOPE_WINDOW,   /* a window around the cursor: the file is over the cap        */
+ AI_SCOPE_TOO_LONG  /* a line alone is over the cap: nothing is sent, the pane says so */
 };
+
+/**
+ * ai_range_long_line - The size of the first line of rows @y0..@y1 that alone is over the cap.
+ * @b: the buffer; @y0, @y1: the rows, from a line's first row to a line's last.
+ * Return: its bytes (with its line break), or 0 when no line is over AI_CTX_MAX.
+ *
+ * What the user gets: a line longer than the assistant is sent at once (a minified file) is never sent
+ * whole and never cut: the Edit says so and sends nothing.
+ */
+static size_t ai_range_long_line(BUFFER *b, int y0, int y1)
+{
+ int y = y0, last;
+ size_t used;
+
+ while (y <= y1) {
+  last = ai_line_last_row(b, y);
+  used = ai_rows_bytes(b, y, last);
+  if (used > AI_CTX_MAX)
+   return used;
+  y = last + 1;
+ }
+ return 0;
+}
 
 /**
  * ai_edit_scope_pick - Decide how much of the file an Edit sends.
@@ -1558,14 +1582,35 @@ enum ai_edit_scope {
  */
 static enum ai_edit_scope ai_edit_scope_pick(FENSTER *f, int *y0, int *y1)
 {
- if (ai_block_range(f, y0, y1)) return AI_SCOPE_BLOCK;
+ BUFFER *b = e_window_text(f);
+
+ if (ai_block_range(f, y0, y1))
+  return ai_range_long_line(b, *y0, *y1) ? AI_SCOPE_TOO_LONG : AI_SCOPE_BLOCK;
  if (ai_file_fits_cap(f)) {
   *y0 = -1;
   *y1 = -1;
   return AI_SCOPE_FILE;
  }
  ai_context_window(f, y0, y1);
- return AI_SCOPE_WINDOW;
+ return ai_range_long_line(b, *y0, *y1) ? AI_SCOPE_TOO_LONG : AI_SCOPE_WINDOW;
+}
+
+/**
+ * ai_edit_say_too_long - Tell the user an Edit sent nothing because a line is too long.
+ * @f: the file window; @y0, @y1: the rows the Edit would have sent.
+ *
+ * The words name the size and say what to do.  A mark inside the line does not help: an Edit works on
+ * whole lines, so the line is the unit and must be split first.
+ */
+static void ai_edit_say_too_long(FENSTER *f, int y0, int y1)
+{
+ char line[200];
+ size_t bytes = ai_range_long_line(e_window_text(f), y0, y1);
+
+ (void)WPE_FMT_SHOWN(line, "[AI edit] nothing was sent: a line here is %zu bytes long, more than the assistant "
+                     "is sent at once (%d). Split the line first; Edit works on whole lines.",
+                     bytes, AI_CTX_MAX);
+ ai_pane(f, line, AI_ROLE_ERROR, 1);
 }
 
 /* ai_edit_scope_header - the line that introduces the text in the prompt, so
@@ -15812,6 +15857,10 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
  /* Pick the scope now, not when the instruction was typed: a queued request
     sends the block that is marked when it actually starts. */
  scope = ai_edit_scope_pick(f, &sy0, &sy1);
+ if (scope == AI_SCOPE_TOO_LONG) {      /* queued behind a task, the lines may have changed since the prompt */
+  ai_edit_say_too_long(f, sy0, sy1);
+  return;
+ }
  if (ai_task_ready(f, ai_edit_launch, instr, &ai_ready_words_task) != AI_READY_NOW)
   return;
 
@@ -15910,10 +15959,16 @@ static int e_ai_edit(FENSTER *f)
  static char instr[AI_PROMPT_BUF];
  int sy0 = -1, sy1 = -1;
  int have_sel;
+ enum ai_edit_scope scope;
 
  if (ai_refuse_non_file_window(f))
   return 0;
- have_sel = (ai_edit_scope_pick(f, &sy0, &sy1) == AI_SCOPE_BLOCK);
+ scope = ai_edit_scope_pick(f, &sy0, &sy1);
+ if (scope == AI_SCOPE_TOO_LONG) {      /* no prompt for an Edit that would send nothing */
+  ai_edit_say_too_long(f, sy0, sy1);
+  return 0;
+ }
+ have_sel = (scope == AI_SCOPE_BLOCK);
  instr[0] = '\0';
  if (!e_ai_prompt1(instr, have_sel ? "AI edit instruction (selection)"
                                    : "AI edit instruction", f) || !instr[0])
