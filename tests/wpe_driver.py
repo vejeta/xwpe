@@ -1035,7 +1035,7 @@ def wait_trace(session, path, needle, tmo=12, count=1):
 
 
 APPROVE_OPEN = "approve question open"
-NO_SANDBOX_ASK = "taint asks command with no sandbox"      # the editor's line before the question it asks for that
+NO_SANDBOX_ASK = "no sandbox holds the command asked about"      # the editor's line before the question it asks for that
 
 
 def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
