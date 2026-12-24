@@ -81,6 +81,13 @@ takes all its rows, and a new line is indented like the line, not like the row
 the cursor was on.  Only @kbd{Ctrl-O Y} works on the row: it deletes up to
 where @key{End} goes.
 
+After @key{Return}, and after a block is moved, copied or pasted, the rows of
+such a line are filled as they are when the file is opened: each takes as many
+words as it holds.  One @kbd{Ctrl-U} takes that back with the rest of the
+command.  The lines of a paste into a terminal are the exception: a row that the
+paste leaves short stays short until the line is broken or moved there, or
+the file is opened again.
+
 @kbd{Ctrl-T} at the end of a line joins the next line to it; at the end
 of the text there is nothing to its right, so it deletes nothing, and
 @kbd{Ctrl-Right} stays there, as in the Borland editors.  @kbd{Ctrl-O Y}

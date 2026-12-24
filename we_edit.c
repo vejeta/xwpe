@@ -5614,6 +5614,26 @@ static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s)
 }
 
 /**
+ * e_break_settle - A break was put in in front of the cursor's line: fill the
+ * rows of the new line, and then those at the end of the line above, whose
+ * last word may have become short enough for the row before it.
+ *
+ * What the user gets: Return inside a wrapped paragraph leaves no row that
+ * ends early.  The lines of a paste into the terminal come through here one by
+ * one, and are left alone: each would wrap the rest of the paragraph again.
+ */
+static void e_break_settle(BUFFER *b)
+{
+ int y = b->b.y;
+
+ if (e_paste_text_streams())
+  return;
+ (void) e_wrap_settle(b, y, y);
+ if (y > 0)
+  (void) e_wrap_settle(b, y - 1, y - 1);
+}
+
+/**
  * e_car_ret - Enter: break the line at the cursor, then auto-indent.
  * @b: the buffer; @s: its screen.
  *
@@ -5621,22 +5641,40 @@ static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s)
  * When memory runs out for either, the line stays as it was and the status
  * row says so.  Whether the new line is indented is the user's window's
  * setting, and how far is read from the lines above before the break.
+ *
+ * The start of a wrapped row is the end of the row above it, and the break
+ * goes in there: no empty row shows that the file does not have.
  * Return: the cursor's new line.
  */
 int e_car_ret(BUFFER *b, SCHIRM *s)
 {
  ECarRetPlan plan;
- int y = e_edit_action_row(b, b->b.y);
+ POINT before = b->b, after;
+ int y, pieces, at_wrap = (before.x == 0 && wpe_row_is_continuation(b, before.y));
 
+ if (at_wrap)
+  e_buffer_cursor_set(b, before.y - 1, wpe_row_len(b, before.y - 1));
+ y = e_edit_action_row(b, b->b.y);
  plan.indent = 0;
  plan.trim_row = -1;
  if (e_window_auto_indents(b->f) && !e_paste_text_streams() && b->b.y < b->mxlines)
   plan.indent = e_car_a_ind_width(b, b->b.y, e_car_ret_head_len(b));
  if (e_auto_indent_pending_row(b) == b->b.y)
   plan.trim_row = b->b.y;
+ e_buffer_step_begin(b);
  if (e_edit_action_run(b, y, y, E_BUFFER_FAULT_ENTER, "a line break", e_car_ret_pieces,
                        &plan) == E_BUFFER_OK)
+ {
+  pieces = e_buffer_step_pieces(b);
+  e_break_settle(b);
+  after = b->b;
+  if (at_wrap || e_buffer_step_pieces(b) > pieces)     /* rows changed that the cursor is not on */
+   e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &before, &after);
   e_auto_indent_mark_new_line(b, plan.indent);
+ }
+ else if (at_wrap)
+  e_buffer_cursor_set(b, before.y, before.x);
+ e_buffer_step_end(b);
  return(b->b.y);
 }
 
@@ -5952,6 +5990,14 @@ static void e_selection_run(FENSTER *f, int piece, const unsigned char *text, in
  e_buffer_step_begin(b);
  if (e_span_replace(b, &p, what))
  {
+  if (piece == E_SEL_PIECE_BREAK)
+  {
+   int pieces = e_buffer_step_pieces(b);
+
+   e_break_settle(b);
+   if (e_buffer_step_pieces(b) > pieces)
+    e_selection_redo_ends_here(f, e_buffer_step_pieces(b));
+  }
   e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
   e_buffer_selection_block_keep(b, e_buffer_step_pieces(b));   /* Ctrl-U marks what was selected */
   if (piece == E_SEL_PIECE_BREAK)

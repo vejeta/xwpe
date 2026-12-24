@@ -66,6 +66,11 @@ Bugs fixed in 1.6.x:
 * Left and Right stopped twice where a long line wraps, so Shift-Right marked
   fewer characters than you pressed it, and the word keys stopped inside a word
   there.  They go along the line now, wherever the window wraps it.
+* Return inside a long line that wraps left the first row of the new line short,
+  often by half a row, until the file was opened again, and Return at the start
+  of a wrapped row showed an empty row that is not in the file.  Moving or
+  copying a block inside such a line left short rows as well.  The rows are
+  filled now as they are when the file is opened.
 * Return over a selection that ended in front of a line with a breakpoint took
   the breakpoint away, though the line stood there as before.  It stays.
 * Return at the end of a wrapped row left a marker set there behind the text it
