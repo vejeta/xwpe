@@ -285,13 +285,18 @@ static void close_ends(Run *r)
 	r->c.out_fd = WPE_CHILD_NO_FD;
 }
 
-static void until_exited(pid_t pid)
+/* Wait, reaping nothing, until the child @type and @id name has ended. */
+static void until_one_exited(idtype_t type, id_t id)
 {
 	siginfo_t info;
 
-	while (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT) < 0 &&
-	       errno == EINTR)
+	while (waitid(type, id, &info, WEXITED | WNOWAIT) < 0 && errno == EINTR)
 		;
+}
+
+static void until_exited(pid_t pid)
+{
+	until_one_exited(P_PID, (id_t)pid);
 }
 
 static int exit_code(int status)
@@ -2405,15 +2410,13 @@ static int watched_count(void)
 static void test_an_async_command_that_ended_before_it_was_read_leaves_nothing_watched(void)
 {
 	char *quick[] = { "sh", "-c", "echo said", NULL };
-	siginfo_t info;
 	int before = watched_count();
 	long t0 = now_ms();
 
 	async_calls = 0;
 	async_said_all = 0;
 	chk("started", wpe_child_capture_async(NULL, quick, CAPTURE_MAX, "a quick one", async_ended, NULL), 0);
-	while (waitid(P_ALL, 0, &info, WEXITED | WNOWAIT) < 0 && errno == EINTR)
-		;
+	until_one_exited(P_ALL, 0);
 	while (async_calls == 0 && now_ms() - t0 < FILE_CASE_DEADLINE)
 		wpe_fd_poll(LOOP_SLICE_MS);
 	chk("the caller was told once", async_calls, 1);
