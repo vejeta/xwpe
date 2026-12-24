@@ -2328,7 +2328,7 @@ fixed setup:
 | `XWPE_AI_TOOL_FORM` | how the agent asks for its calls (`AIToolForm`): `text` (default) uses the `TOOL` line, which every server reads; `native` sends the tools to a server of the OpenAI shape and reads its calls, falling back to the `TOOL` line when the server refuses or ignores them or its window is too small for them. Take `native` for a model that writes its calls in a form of its own. A llama-server needs `--jinja` to take tools |
 | `XWPE_AI_STALL_LIMIT` | whole seconds a reply that has begun may go without a byte before the request ends, naming `AIStallLimit` (`AIStallLimit`, default 0 = never; HTTP backends only) |
 | `XWPE_AI_PROJECT_INSTRUCTIONS` | where the project instructions file is folded in: `agent` (default), `all` or `off` (`AIProjectInstructions`) |
-| `XWPE_AI_PROJECT_INSTRUCTIONS_MAX` | bytes of the project instructions file the prompt carries (`AIProjectInstructionsMax`, default 4095, at most 65536) |
+| `XWPE_AI_PROJECT_INSTRUCTIONS_MAX` | bytes of the project instructions file the prompt carries (`AIProjectInstructionsMax`; without it an eighth of the model's window, at least 4095; at most 65536) |
 | `XWPE_AI_CONTEXT_TOKENS` | the window, in tokens, every request is sized for (`AIContextTokens`; digits or digits and `k`, `32k` = 32768; below 2048, or leaving no room beside `AIMaxOutputTokens` and 1024, it is ignored). Unset: the Modelfile's `num_ctx`, else 32768, never above what the model reports; a server that does not tell the model's window within a quarter of a second leaves the model on the default window for the whole session, so the window never changes between tasks. Ollama's own default of 4096 cuts a longer prompt silently, so xwpe sends this value with every request (and turns the server's cutting off); the header shows `ctx: 32k`; a model held partly on the CPU is named after its first reply |
 | `XWPE_AI_MAX_OUTPUT_TOKENS` | most tokens one chat or agent reply may run to (`AIMaxOutputTokens`, default 4096); an Edit or a completion gets what the window leaves |
 | `XWPE_AI_KEEP_ALIVE` | how long Ollama keeps the model loaded after the last request (`AIKeepAlive`, default `30m`; a duration like `5m` or `1h30m`, or seconds: `300`, `0` unloads, `-1` keeps; anything else means the default) |
@@ -2420,7 +2420,7 @@ shorter name: the pane says `[fix-build] the file's path is too long to put in
 a command; nothing ran`.
 
 **Project instructions.** A `.xwpe-ai.md` (or, when it is absent, an
-`AGENTS.md`) in the working directory is folded into the prompt under a
+`AGENTS.md`, else `CLAUDE.md`, `QWEN.md` or `.cursorrules`) in the working directory is folded into the prompt under a
 `PROJECT INSTRUCTIONS` heading, so a repository's standing rules are followed
 without restating them. The editor's own file wins, so a repository whose
 `AGENTS.md` serves other coding agents can still give this editor its own
@@ -2443,8 +2443,9 @@ Edit and Complete never carry it: their prompts ask for file text only. The
 pane says so: an agent run shows
 `[agent] project instructions: .xwpe-ai.md (N bytes)` right after its task
 line, and the chat shows the same line once per session, on the first turn
-that carries the block. The prompt carries at most `AIProjectInstructionsMax`
-bytes of the file (`XWPE_AI_PROJECT_INSTRUCTIONS_MAX`; default 4095, at most
+that carries the block. The prompt carries at most an eighth of the model's
+window of the file (16384 bytes for 32768 tokens, never less than 4095; 65536
+for Claude), or `AIProjectInstructionsMax` bytes when you set it (at most
 65536); a longer one is cut and the line names the key:
 `(N bytes, cut at M; AIProjectInstructionsMax raises it)`. The instructions
 govern how the tools are used, never

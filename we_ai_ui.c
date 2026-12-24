@@ -5452,8 +5452,8 @@ static void ai_append_identity(WpeFmtText *t)
 }
 
 /* The project's standing AI instructions.  The prompt carries at most
-   e_ai_project_max bytes of the file (AIProjectInstructionsMax, default
-   WPE_AI_PROJECT_MAX_DEFAULT), so a large file cannot crowd out the rest of a
+   ai_project_bound bytes of the file (AIProjectInstructionsMax, or a share of
+   the model's window), so a large file cannot crowd out the rest of a
    local model's window; the body and the block are allocated from that bound,
    which is why the key may be raised without touching this file. */
 
@@ -5486,8 +5486,9 @@ static void ai_append_identity(WpeFmtText *t)
 /* The files looked for, in order: the editor's own file first, so a
    repository whose AGENTS.md serves other coding agents can still give this
    editor its own instructions; AGENTS.md (the cross-tool convention) only when
-   .xwpe-ai.md is absent. */
-static const char *ai_project_file_names[] = { ".xwpe-ai.md", "AGENTS.md" };
+   .xwpe-ai.md is absent; and then the file another tool's users keep, so a
+   repository that has only CLAUDE.md is not worked on without its rules. */
+static const char *ai_project_file_names[] = { ".xwpe-ai.md", "AGENTS.md", "CLAUDE.md", "QWEN.md", ".cursorrules" };
 
 /* Which prompt is being built, for the question of whether the project
    instructions belong in it: a chat turn, or a mode that acts on the
@@ -5701,10 +5702,33 @@ static char *ai_project_memory_of(FENSTER *f, struct ai_project_memory_info *inf
  return out;
 }
 
+/* The part of the window the instructions may take when the user named no bound: an eighth, at four bytes a token. */
+#define AI_PROJECT_WINDOW_SHARE   8
+#define AI_PROJECT_BYTES_PER_TOKEN 4
+
+/**
+ * ai_project_bound - The most bytes of the project's instructions a prompt carries.
+ *
+ * What the user gets: the bound he set, or else one that follows the model: an eighth of its window, so a model
+ * with room reads an ordinary AGENTS.md whole and a small local one is not crowded.  Claude reads what the
+ * hosted engine is given.
+ * Return: the bytes, never less than WPE_AI_PROJECT_MAX_DEFAULT, never more than WPE_AI_PROJECT_MAX_CAP.
+ */
+static size_t ai_project_bound(void)
+{
+ long bytes = (long)wpe_ai_window_tokens() * AI_PROJECT_BYTES_PER_TOKEN / AI_PROJECT_WINDOW_SHARE;
+
+ if (e_ai_project_max_named)
+  return (size_t)e_ai_project_max;
+ if (e_ai_backend == WPE_AI_CLAUDE || e_ai_backend == WPE_AI_CLAUDECLI || bytes > WPE_AI_PROJECT_MAX_CAP)
+  return WPE_AI_PROJECT_MAX_CAP;
+ return bytes < WPE_AI_PROJECT_MAX_DEFAULT ? WPE_AI_PROJECT_MAX_DEFAULT : (size_t)bytes;
+}
+
 /** ai_project_memory - The project's instructions file for the chat, the agent and the plans (see ai_project_memory_of). */
 static char *ai_project_memory(FENSTER *f, struct ai_project_memory_info *info)
 {
- return ai_project_memory_of(f, info, (size_t)e_ai_project_max, ai_project_file_names,
+ return ai_project_memory_of(f, info, ai_project_bound(), ai_project_file_names,
                              sizeof ai_project_file_names / sizeof ai_project_file_names[0]);
 }
 
@@ -5719,7 +5743,7 @@ static int ai_project_memory_cut(const struct ai_project_memory_info *info)
 
 /* Every file a hosted or built-in run may take its project instructions from: the editor's own and the ones
    other coding tools keep.  One list, so a change to any of them is seen. */
-static const char *const ai_instruction_files[] = { ".xwpe-ai.md", "AGENTS.md", "CLAUDE.md", "QWEN.md" };
+static const char *const ai_instruction_files[] = { ".xwpe-ai.md", "AGENTS.md", "CLAUDE.md", "QWEN.md", ".cursorrules" };
 #define AI_INSTRUCTION_FILES_N (sizeof ai_instruction_files / sizeof ai_instruction_files[0])
 #define AI_INSTRUCTION_FOLDERS_N 8      /* the folders of one session whose files are looked at once each */
 #define AI_INSTRUCTIONS_CHANGED_FMT"[agent] project instructions changed since the last session here: %s"
@@ -5866,7 +5890,7 @@ static void ai_append_project_memory(WpeFmtText *t, FENSTER *f)
  */
 static size_t ai_project_block_room(void)
 {
- return (size_t)e_ai_project_max + AI_PROJECT_BLOCK_EXTRA;
+ return ai_project_bound() + AI_PROJECT_BLOCK_EXTRA;
 }
 
 /**

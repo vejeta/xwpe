@@ -2920,6 +2920,14 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A repository that has only CLAUDE.md, QWEN.md or .cursorrules gives the
+  assistant its instructions from there, after .xwpe-ai.md and AGENTS.md.  The
+  part a prompt carries follows the model's window (an eighth, at least the 4095
+  bytes of before) unless AIProjectInstructionsMax names it.
+
+* The question about a read outside the workspace has a third answer: a keeps
+  the folder open in every session, and Alt-A r takes it back.
+
 * A command the assistant runs may take ten minutes, not one, before it is
   ended, so a cold build or a test suite finishes; Esc ends it at any time.
   Options > AI > Advanced has the limit (Command limit).

@@ -292,8 +292,8 @@ const char  *wpe_ai_project_scope_name(int scope);
 
 /* How many bytes of the instructions file the prompt carries: the
  * AIProjectInstructionsMax key, overridable with
- * XWPE_AI_PROJECT_INSTRUCTIONS_MAX.  The default stays small so the file cannot
- * crowd a local model's window; the pane line that reports a cut names the
+ * XWPE_AI_PROJECT_INSTRUCTIONS_MAX.  Unnamed, the bound is an eighth of the
+ * model's window and never less than the number below; the pane line that reports a cut names the
  * key.  The buffers are allocated from the bound, so the cap only keeps a
  * mistyped value from asking for memory no instructions file needs. */
 #define WPE_AI_PROJECT_MAX_DEFAULT 4095

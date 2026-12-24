@@ -23,7 +23,7 @@ into every chat turn as well; off never folds it.  When both files exist,
 .xwpe-ai.md wins, so a repository whose AGENTS.md serves other coding agents
 can still give this editor its own instructions.  The bound is
 AIProjectInstructionsMax (environment XWPE_AI_PROJECT_INSTRUCTIONS_MAX,
-default 4095), and the cut line names the key.
+else an eighth of the model's window), and the cut line names the key.
 
 The permission dial is read live at each approval and Alt-A y cycles it while
 a run waits for the model, but the checkpoint was decided once at launch, so a
@@ -49,9 +49,9 @@ from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history, strip_
 
 SEED = "int main(void){return 0;}\n"
 
-MEMORY_USABLE = 4095                      # bytes of AGENTS.md the prompt keeps
+MEMORY_USABLE = 16384                     # bytes of AGENTS.md the prompt keeps for the default window (32768 tokens)
 SMALL_SIZE = 200
-LARGE_SIZE = 6000
+LARGE_SIZE = 18000
 
 ANNOUNCE = "[agent] project instructions: AGENTS.md"
 ANNOUNCE_ANY = "[agent] project instructions:"
@@ -568,6 +568,28 @@ def test_specific_file_wins_over_agents_md(tmp_path):
     assert ANNOUNCE_SPECIFIC in rows[ann_row], \
         "the announcement does not name .xwpe-ai.md: " + rows[ann_row]
     assert "project memory .xwpe-ai.md" in _trace(tmp_path), _trace(tmp_path)
+
+
+# @scenario SC-ai-agent-38e
+@pytest.mark.parametrize("name", ["CLAUDE.md", "QWEN.md", ".cursorrules"])
+def test_the_file_of_another_tool_is_read_when_the_editors_own_are_absent(tmp_path, name):
+    (tmp_path / name).write_text("# Rules\n" + GENERIC_SENTENCE + "\n")
+    capture = str(tmp_path / "request.txt")
+    bindir = _stub_claude_capturing(str(tmp_path), capture, "DONE looked")
+    rows = _agent_rows_with_stub(tmp_path, _claudecli_env(tmp_path, bindir))
+    assert GENERIC_SENTENCE in open(capture).read(), "%s was not folded in" % name
+    assert _row_index(rows, "%s %s" % (ANNOUNCE_ANY, name)) >= 0, "\n".join(rows)
+
+
+# @scenario SC-ai-agent-38e
+@pytest.mark.parametrize("window, bound", [(32768, 16384), (8192, 4096), (7000, 4095)])
+def test_the_bound_follows_the_window_of_the_model(tmp_path, window, bound):
+    """An eighth of the window at four bytes a token, and never less than the 4095 bytes of before."""
+    _write_agents_md(tmp_path, 20000)
+    env = dict(_env(tmp_path, "DONE looked"), XWPE_AI_CONTEXT_TOKENS="%d" % window)
+    rows = _agent_screen_after_done(tmp_path, env, "look")
+    ann_row = _row_index(rows, ANNOUNCE)
+    assert ann_row >= 0 and "cut at %d" % bound in _pane_line(rows, ann_row), "\n".join(rows)
 
 
 # @scenario SC-ai-agent-38d

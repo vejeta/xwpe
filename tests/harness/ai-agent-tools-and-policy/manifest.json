@@ -794,6 +794,20 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-agent-38e",
+   "requirement": "Project instructions",
+   "layer": "ncurses",
+   "test": "tests/test_ai_agent_project_instructions.py::test_the_file_of_another_tool_is_read_when_the_editors_own_are_absent",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-38e",
+   "requirement": "Project instructions",
+   "layer": "ncurses",
+   "test": "tests/test_ai_agent_project_instructions.py::test_the_bound_follows_the_window_of_the_model",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-agent-38d",
    "requirement": "Project instructions",
    "layer": "ncurses",

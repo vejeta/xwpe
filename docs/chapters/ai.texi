@@ -2610,7 +2610,7 @@ the file that gets them:
 @item @samp{[VS Code runs]} @tab @file{.vscode/tasks.json}, @file{launch.json}, @file{settings.json}
 @item @samp{[build runs]} @tab @file{CMakeLists.txt}, @file{*.cmake}, @file{configure}, @file{configure.ac}, @file{meson.build}, @file{build.rs}, @file{setup.py}, @file{tox.ini}, @file{Justfile}, @file{Taskfile.yml}, @file{Dockerfile}, @file{build.gradle*}
 @item @samp{[assistant engine runs]} @tab @file{.claude}, @file{.qwen}, @file{.mcp.json}
-@item @samp{[AI reads]} @tab @file{AGENTS.md}, @file{CLAUDE.md}, @file{QWEN.md}, @file{.xwpe-ai.md}
+@item @samp{[AI reads]} @tab @file{AGENTS.md}, @file{CLAUDE.md}, @file{QWEN.md}, @file{.cursorrules}, @file{.xwpe-ai.md}
 @item @samp{[runs]} @tab any other file that is executable or starts with @samp{#!}
 @end multitable
 
@@ -2987,7 +2987,8 @@ are asked about before they first run (@pxref{Folder commands}).
 @cindex AGENTS.md
 @cindex .xwpe-ai.md
 If the working directory (the project root) holds a @file{.xwpe-ai.md} -- or,
-when that file is absent, an @file{AGENTS.md} -- its contents are folded into
+when that file is absent, an @file{AGENTS.md}, else @file{CLAUDE.md},
+@file{QWEN.md} or @file{.cursorrules} -- its contents are folded into
 the prompt under a @samp{PROJECT INSTRUCTIONS} heading, so a repo's standing
 rules (the build command, code style, ``do not touch @file{vendor/}'') are
 followed without restating them.  The editor's own file wins, so a repository
@@ -3007,8 +3008,9 @@ folds it.  Edit and Complete never carry it: their prompts ask for file text
 only.  The pane says so: an agent run shows @samp{[agent] project instructions:
 .xwpe-ai.md (@var{N} bytes)} right after its task line, and the chat shows the
 same line once per session, on the first turn that carries the block.  The
-prompt carries at most @code{AIProjectInstructionsMax} bytes of the file
-(default 4095) so it cannot crowd out the prompt; a longer file is cut and the
+prompt carries at most an eighth of the model's window of the file (16384 bytes
+for a window of 32768 tokens, never less than 4095 bytes, 65536 for Claude), or
+@code{AIProjectInstructionsMax} bytes when you set it; a longer file is cut and the
 line says so, @samp{(@var{N} bytes, cut at @var{M}; AIProjectInstructionsMax
 raises it)}, so a rule near its end that the model never saw is not a mystery
 and the key that shows all of it is on the same line.
@@ -3153,8 +3155,8 @@ edit, Build & fix, and the chat from the turn in which it first uses a tool),
 reads as @code{agent}.  Also settable with @env{XWPE_AI_PROJECT_INSTRUCTIONS},
 for one session; written to @file{xwperc} only when it differs from the default.
 @item AIProjectInstructionsMax
-Bytes of the project instructions file the prompt carries; default 4095, kept
-small so the file cannot crowd a local model's window.  A longer file is cut
+Bytes of the project instructions file the prompt carries; without it, an eighth
+of the model's window, never less than 4095 bytes.  A longer file is cut
 and the pane line names this key.  A value above 65536 is capped there; a
 value that is not a positive number means the default.  Also settable with
 @env{XWPE_AI_PROJECT_INSTRUCTIONS_MAX}, for one session; written to
