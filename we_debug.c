@@ -17913,6 +17913,7 @@ static void e_d_pdb_note_return(E_D_PDB_RUN *r)
 #define E_D_PDB_PAUSE_MARKED   1   /* the script's line is to be marked */
 #define E_D_PDB_PAUSE_GOING    2   /* "return" is to be sent: pdb runs on */
 #define E_D_PDB_PAUSE_LOST     3   /* bound reached: nothing marked, said */
+#define E_D_PDB_PAUSE_NO_USER  4   /* no frame of the stack is his: nothing marked, said */
 
 /**
  * e_d_pdb_stop_shown - The rest of a stop of pdb's that is no Pause in its
@@ -27889,6 +27890,51 @@ static int e_d_gp_pause_leave_or_lose(E_D_GA_CTX *st, int handler)
  return(E_D_PDB_PAUSE_LOST);
 }
 
+/* What a file under the interpreter's library folders looks like, and the
+   first character of a name that is no file (<frozen codecs>, <string>). */
+#define E_D_PDB_NOT_A_FILE_LEAD '<'
+#define E_D_PDB_LIBRARY_PARTS_N 3
+static const char *const e_d_pdb_library_parts[E_D_PDB_LIBRARY_PARTS_N] =
+{
+ "/lib/python", "/site-packages/", "/dist-packages/"
+};
+
+/**
+ * e_d_pdb_frame_is_his - Is a frame of pdb's stack a line of the user's own
+ * code, one the editor can open?
+ * @fr: the frame.
+ * Return: 1 for a file that exists, is no <...> name and is not below the
+ * interpreter's library folders.
+ */
+static int e_d_pdb_frame_is_his(const e_d_frame *fr)
+{
+ int i;
+
+ if (!fr->file[0] || fr->file[0] == E_D_PDB_NOT_A_FILE_LEAD || fr->line <= 0)
+  return(0);
+ for (i = 0; i < E_D_PDB_LIBRARY_PARTS_N; i++)
+  if (strstr(fr->file, e_d_pdb_library_parts[i]))
+   return(0);
+ return(access(fr->file, R_OK) == 0);
+}
+
+/**
+ * e_d_gp_first_users_frame - The innermost frame, from @from outward, that
+ * is the user's own line: what a Pause that lands inside a library call
+ * marks (the line that called into it), and never a frozen or library file.
+ * @from: the first frame to look at.
+ * Return: its index in the frames read, or -1 when none is his.
+ */
+static int e_d_gp_first_users_frame(int from)
+{
+ int k;
+
+ for (k = from; k < e_d_nframes; k++)
+  if (e_d_pdb_frame_is_his(&e_d_frames[k]))
+   return(k);
+ return(-1);
+}
+
 /**
  * e_d_gp_pause_decide - After Pause, with pdb's stack read: what the stop
  * is to the user, and which frame pdb makes its current one.
@@ -27905,15 +27951,18 @@ static int e_d_gp_pause_leave_or_lose(E_D_GA_CTX *st, int handler)
 static int e_d_gp_pause_decide(E_D_GA_CTX *st)
 {
  int i = e_d_pdb_handler_index();
+ int mine = e_d_gp_first_users_frame(i + 1);
 
- if (i + 1 < e_d_nframes && !e_d_pdb_run.pause_seen)
-  e_d_pdb_pause_note_script(&e_d_frames[i + 1]);
+ if (mine >= 0 && !e_d_pdb_run.pause_seen)
+  e_d_pdb_pause_note_script(&e_d_frames[mine]);
  if (e_d_pdb_pause_needs_return(i))
   return(e_d_gp_pause_leave_or_lose(st, i));
  if (i + 1 >= e_d_nframes)
   return(e_d_gp_pause_saved_place(st));
- st->up = i + 1;
- e_d_gp_place_from_frame(st, &e_d_frames[i + 1]);
+ if (mine < 0)
+  return(E_D_PDB_PAUSE_NO_USER);
+ st->up = mine;
+ e_d_gp_place_from_frame(st, &e_d_frames[mine]);
  return(E_D_PDB_PAUSE_MARKED);
 }
 
@@ -27991,10 +28040,13 @@ static void e_d_gp_pause_shown(ECNT *cn, int how, char *file, int line)
  }
  e_d_pdb_run.finish_up = 0;
  e_d_switch_out(0);
- if (how == E_D_PDB_PAUSE_LOST)
+ if (how == E_D_PDB_PAUSE_LOST || how == E_D_PDB_PAUSE_NO_USER)
  {
   e_d_run.pause = E_D_PAUSE_NONE;
-  e_status_say_until_key(f, E_D_PDB_PAUSE_LOST_LINE);
+  if (how == E_D_PDB_PAUSE_LOST)
+   e_status_say_until_key(f, E_D_PDB_PAUSE_LOST_LINE);
+  else
+   e_status_say_until_key(f, E_D_PAUSED_NO_USER_LINE);
   e_d_gp_stop_ask(cn, "", 0);
   return;
  }
