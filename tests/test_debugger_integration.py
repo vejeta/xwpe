@@ -10134,11 +10134,10 @@ def test_pause_under_pdb_in_a_library_frame_marks_the_scripts_own_line(tmp_path)
         assert _wait_for(w, lambda: PAUSED_LINE in _bottom_row(w),
                          PAUSE_TIMEOUT_S), \
             "Ctrl-G I should stop the script:\n%s" % _screen(w)
-        assert FROZEN_FILE_REFUSAL not in _screen(w), \
-            "the Pause told of a file of the library the editor cannot open:\n%s" % _screen(w)
-        assert _mark_line(w) == PY_FROZEN_READ_LINE, \
-            "the Pause should mark the script's line that called the read (mark on %s):\n%s" \
-            % (_mark_line(w), _screen(w))
+        assert _wait_for(w, lambda: _mark_line(w) == PY_FROZEN_READ_LINE
+                         and FROZEN_FILE_REFUSAL not in _screen(w), PAUSE_TIMEOUT_S), \
+            "the Pause should mark the script's line that called the read, with no word of a library " \
+            "file the editor cannot open (mark on %s):\n%s" % (_mark_line(w), _screen(w))
 
 
 # @scenario SC-debug-45
