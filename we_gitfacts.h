@@ -22,6 +22,7 @@
 
 #include <stddef.h>
 #include "we_path.h"
+#include "we_runhash.h"
 
 typedef struct WpeGitPlace {
  char *lex;                     /* the place as git's answer names it, made absolute and without "." and ".." */
@@ -56,6 +57,8 @@ typedef struct WpeGitFacts {
  size_t nstate;
  int refused;                   /* failed, because git itself said that it cannot read this (a broken config) */
  int held;                      /* the last answer git gave: it cannot read the config files as they are now */
+ int moved;                     /* wpe_gitfacts_cache_put did not keep it: a file it hangs on changed while git was
+                                   asked, or was not known of before; it is to be asked again */
 } WpeGitFacts;
 
 /* The place @i of the facts (from 0 to n - 1) when it is a config file git reads or would read, an include that is
@@ -124,11 +127,33 @@ const char *wpe_gitfacts_file(const WpeGitFacts *f, size_t i);
    when there is none or it is stale. */
 const WpeGitFacts *wpe_gitfacts_cache_get(const char *dir);
 
-/* Keep @f as the answer for @dir.  It takes the facts over (@f is left empty)
+/* The files an answer can hang on, as they were before git was asked.  A config that changes while git reads it
+   leaves an answer that is true of neither text, and nothing in the answer shows it: so the files are looked at
+   before the question and again when the answer is in, and only an answer both looks agree on is kept.  Note all
+   that is known to matter, then ask.  Zeroed is empty; wpe_gitfacts_before_free gives it back. */
+typedef struct WpeGitFactsBefore { WpeRunHashes ids; } WpeGitFactsBefore;
+
+/* The user's own config files, there or not, and what they included when git last answered. */
+void wpe_gitfacts_before_user(WpeGitFactsBefore *b);
+/* The files of the repository @dir (its work tree, or a bare one's folder) in its git folder @gitdir and the
+   shared one @common (either may be NULL), and all its last answer hung on. */
+void wpe_gitfacts_before_repository(WpeGitFactsBefore *b, const char *dir, const char *gitdir, const char *common);
+/* All that the answer @f hangs on: for asking again after one that was not kept. */
+void wpe_gitfacts_before_answer(WpeGitFactsBefore *b, const WpeGitFacts *f);
+void wpe_gitfacts_before_free(WpeGitFactsBefore *b);
+
+/* Was every file @f hangs on noted in @user or @own (either may be NULL), and is it unchanged?  For a refusal:
+   is everything that was noted unchanged? */
+int wpe_gitfacts_stood_still(const WpeGitFacts *f, const WpeGitFactsBefore *user, const WpeGitFactsBefore *own);
+
+/* Keep @f as the answer for @dir, asked after @user and @own were noted.  It
+   takes the facts over (@f is left empty)
    and returns the kept copy, or NULL when the answer is incomplete (it is not
-   kept, and @f stays the caller's) or memory ran out.  For a refusal of git's
+   kept, and @f stays the caller's), when a file it hangs on did not stand still
+   (@f->moved: ask again) or memory ran out.  For a refusal of git's
    (@f->refused) it returns the last answer, held, when there was one. */
-const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f);
+const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f, const WpeGitFactsBefore *user,
+                                          const WpeGitFactsBefore *own);
 
 /* Forget every kept answer (for a test, and for a new session). */
 void wpe_gitfacts_cache_clear(void);

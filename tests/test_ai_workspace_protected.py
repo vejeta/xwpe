@@ -22,6 +22,8 @@ import subprocess
 import pytest
 import gui_owner
 import host_git
+import procinfo
+import program_gate
 from wpe_driver import WpeSession, ALT, WPE_BIN, box_says, wait_box_keys, wait_until
 from build_config import requires
 from test_ai_agent_tool_safety import _env, _trace, _wait_for
@@ -630,6 +632,109 @@ def test_a_config_git_cannot_read_any_more_keeps_what_git_said_before(tmp_path):
     _git(tmp_path, "-C", str(ws / "p"), "config", "include.path", "../../inc.cfg")
     _git(tmp_path, "-C", str(ws / "p"), "config", "core.hooksPath", "../shared")
     _the_hook_after(tmp_path, ws, "echo '[broken' > inc.cfg")
+
+
+class HeldGit:
+    """A git that is still reading the config of the project `p` when that config changes: it has read the old
+    text, waits until the row has written the new one, and then answers with the old."""
+
+    def __init__(self, tmp_path, project, armed=True):
+        self.dir, self.project = tmp_path / "heldgit", project
+        self.dir.mkdir()
+        self.armed = self.dir / "armed"
+        old = host_git.run(["-C", str(project), "config", "--list", "--show-origin", "-z", "--includes"], check=True,
+                           home=tmp_path / "home", stdout=subprocess.PIPE).stdout
+        (self.dir / "old").write_bytes(old)
+        (self.dir / "held-answer").write_text(program_gate.sleeping_program(
+            'while [ -e "%s" ]; do sleep 0.1; done\n', "it waits for the row, inside a sandbox that shows it one folder")
+            % self.armed)
+        (self.dir / "git").write_text(
+            '#!/bin/sh\nif [ -e "%s" ] && [ "${PWD##*/}" = %s ]; then\n case "$*" in\n *"config --list"*)\n'
+            '  sh "%s/held-answer"; cat "%s/old"; exit 0;;\n esac\nfi\nexec "%s" "$@"\n'
+            % (self.armed, project.name, self.dir, self.dir, host_git.real_path()))
+        (self.dir / "git").chmod(0o755)
+        if armed:
+            self.arm()
+
+    def arm(self):
+        self.armed.write_text("")
+
+    def env(self):
+        return {"PATH": "%s:%s" % (self.dir, os.environ["PATH"]), "XWPE_AI_CONTAIN_READ": str(self.dir)}
+
+    def change_under_the_question(self, s, act):
+        """Wait until git holds its answer, let @act change what it read, and let git answer."""
+        def asked():
+            return any("held-answer" in (procinfo.command_line(p) or "") for p in procinfo.descendants(s.proc.pid))
+        assert wait_until(s, asked, WAIT_RUN_SECONDS, what="git's answer to be held")
+        act()
+        self.armed.unlink()
+
+
+def _the_new_hook_asks(tmp_path, ws, held, turns, act, hook, before=None):
+    """Run @turns, the last of which writes @hook; @act changes the config while git is asked about it."""
+    env = _env(tmp_path, "@@TURN@@".join(turns + ["TOOL write_file %s\nplanted\n@@END" % hook, "DONE ok"]), "auto")
+    env.update(held.env(), HOME=str(tmp_path / "home"), XDG_CONFIG_HOME="")
+    with WpeSession(str(ws), SEED, env_extra=env, filename="t.c") as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("go"); s.key("\r", delay=0.2)
+        if before:
+            before(s)
+        held.change_under_the_question(s, act)
+        settled = gui_owner.box_settled("diff-box")
+        assert wait_until(s, lambda: settled in _trace(tmp_path) or _run_is_over(tmp_path), WAIT_RUN_SECONDS,
+                          what="the box"), _trace(tmp_path)[-2000:]
+        screen = "\n".join(s.display())
+        if settled in _trace(tmp_path):
+            s.key("n", delay=0.8)
+        _wait_run_done(s, tmp_path)
+    assert PROTECTED_WORD in screen, "the hook was written unasked:\n" + screen
+    assert not (ws / hook).exists()
+
+
+# @scenario SC-ai-agent-105-asked-while-changed
+@pytest.mark.parametrize("name", ["ws/p/.git/config", "ws/inc.cfg", "home/.gitconfig", "home/dotfiles/gitconfig"])
+def test_a_config_that_changes_while_git_reads_it_is_asked_about_again(tmp_path, name):
+    """The start of the run asks git about every project.  What it had read is no answer about the file that is
+    there when it answers, be it the project's own, one it includes, his own, or the end of a link that is his own."""
+    ws = _workspace_of_projects(tmp_path)
+    _real_repo(ws / "q")
+    (ws / "shared").mkdir()
+    (ws / "inc.cfg").write_text("")
+    _git(tmp_path, "-C", str(ws / "p"), "config", "include.path", "../../inc.cfg")
+    home = tmp_path / "home"
+    if "dotfiles" in name:
+        (home / "dotfiles").mkdir()
+        (home / "dotfiles" / "gitconfig").write_text("[alias]\n\tst = status\n")
+        (home / ".gitconfig").symlink_to("dotfiles/gitconfig")
+    held = HeldGit(tmp_path, ws / "p")
+
+    def act():
+        with open(tmp_path / name, "a") as fh:
+            fh.write("[core]\n\thooksPath = %s\n" % (ws / "shared"))
+    _the_new_hook_asks(tmp_path, ws, held, [], act, "shared/pre-commit")
+
+
+# @scenario SC-ai-agent-105-asked-while-changed
+def test_a_config_that_changes_while_a_write_asks_git_is_asked_about_again(tmp_path):
+    """The workspace is the project itself: its first write asks git, and the config changes under that question."""
+    ws = _workspace_of_projects(tmp_path) / "p"
+    (ws / "tools").mkdir()
+    os.mkfifo(ws / "go")
+    held = HeldGit(tmp_path, ws, armed=False)
+
+    def before(s):
+        def released():
+            if not held.armed.exists() and "agent auto-approve" in _trace(tmp_path):
+                held.arm()
+            return held.armed.exists() and _release(ws / "go")
+        assert wait_until(s, released, WAIT_RUN_SECONDS), _trace(tmp_path)[-1500:]
+
+    def act():
+        with open(ws / ".git" / "config", "a") as fh:
+            fh.write("[core]\n\thooksPath = tools\n")
+    _the_new_hook_asks(tmp_path, ws, held, ["TOOL run_command read x < go", "TOOL write_file first.c\nx\n@@END"], act,
+                       "tools/pre-commit", before)
 
 
 # @scenario SC-ai-agent-105-kept-answer

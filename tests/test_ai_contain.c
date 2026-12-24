@@ -3293,6 +3293,82 @@ static void test_the_facts_git_gave_name_what_it_reads_and_runs(void)
 	rm_tree(root);
 }
 
+/* Keep @f as asked while nothing moved: its files are noted now, just before. */
+static const WpeGitFacts *put_still(const char *dir, WpeGitFacts *f)
+{
+	WpeGitFactsBefore before;
+	const WpeGitFacts *kept;
+
+	memset(&before, 0, sizeof before);
+	wpe_gitfacts_before_repository(&before, dir, NULL, NULL);
+	wpe_gitfacts_before_answer(&before, f);
+	kept = wpe_gitfacts_cache_put(dir, f, NULL, &before);
+	wpe_gitfacts_before_free(&before);
+	return kept;
+}
+
+/* @scenario SC-ai-contain-facts-stood-still */
+static void test_an_answer_is_kept_only_when_its_files_stood_still_under_the_question(void)
+{
+	char root[] = "/var/tmp/xwpe-gs-XXXXXX", cfg[PATH_MAX], org[PATH_MAX + 8], inc[PATH_MAX], end[PATH_MAX], big[2048];
+	WpeGitFactsBefore before;
+	WpeGitFacts f;
+	size_t at;
+
+	if (!mkdtemp(root)) {
+		printf("FAIL: mkdtemp: %s\n", strerror(errno));
+		return;
+	}
+	snprintf(cfg, sizeof cfg, "%s/.git", root);          mk_dir(cfg);
+	snprintf(cfg, sizeof cfg, "%s/.git/config", root);   mk_file(cfg, "[core]\n");
+	snprintf(org, sizeof org, "file:%s", cfg);
+	snprintf(inc, sizeof inc, "%s/inc.cfg", root);
+	snprintf(end, sizeof end, "%s/end.cfg", root);
+	wpe_gitfacts_cache_clear();
+	memset(&before, 0, sizeof before);
+	wpe_gitfacts_before_repository(&before, root, NULL, NULL);
+	wpe_gitfacts_init(&f);
+	at = facts_add(big, 0, org, "core.hookspath", "old");
+	chk("the old text's listing", wpe_gitfacts_take_config(&f, big, at, root), 0);
+	mk_file(cfg, "[core]\n\thooksPath = new\n");
+	chk_true("the config changed under the question: not kept", wpe_gitfacts_cache_put(root, &f, NULL, &before) == NULL);
+	chk("and it is to be asked again", f.moved, 1);
+	chk_true("nothing is there for it", wpe_gitfacts_cache_get(root) == NULL);
+	wpe_gitfacts_free(&f);
+	wpe_gitfacts_before_free(&before);
+
+	wpe_gitfacts_before_repository(&before, root, NULL, NULL);
+	at = facts_add(big, 0, org, "include.path", inc);
+	chk("a listing that names an include nobody knew of", wpe_gitfacts_take_config(&f, big, at, root), 0);
+	chk_true("a file that was not looked at before proves nothing", wpe_gitfacts_cache_put(root, &f, NULL, &before) == NULL && f.moved);
+	wpe_gitfacts_before_free(&before);
+	wpe_gitfacts_before_repository(&before, root, NULL, NULL);
+	wpe_gitfacts_before_answer(&before, &f);
+	wpe_gitfacts_free(&f);
+	chk("the same listing, asked again", wpe_gitfacts_take_config(&f, big, at, root), 0);
+	chk_true("now it was: kept", wpe_gitfacts_cache_put(root, &f, NULL, &before) != NULL);
+	wpe_gitfacts_before_free(&before);
+
+	chk("the include becomes a link", symlink("end.cfg", inc), 0);
+	mk_file(end, "[core]\n");
+	at = facts_add(big, 0, org, "include.path", inc);
+	chk("a listing with it", wpe_gitfacts_take_config(&f, big, at, root), 0);
+	chk_true("kept", put_still(root, &f) && wpe_gitfacts_cache_get(root));
+	mk_file(end, "[core]\n\thooksPath = made\n");
+	chk_true("the file at the link's end changed: stale", wpe_gitfacts_cache_get(root) == NULL);
+
+	wpe_gitfacts_before_repository(&before, root, NULL, NULL);
+	wpe_gitfacts_init(&f);
+	wpe_gitfacts_refuse(&f);
+	mk_file(cfg, "[core]\n\thooksPath = mended\n");
+	chk_true("git refused a text that is there no more: the last answer is not held for it",
+	         wpe_gitfacts_cache_put(root, &f, NULL, &before) == NULL && f.moved);
+	wpe_gitfacts_free(&f);
+	wpe_gitfacts_before_free(&before);
+	wpe_gitfacts_cache_clear();
+	rm_tree(root);
+}
+
 /* @scenario SC-ai-contain-r5-facts-cache */
 static void test_the_answer_kept_for_a_workspace_goes_stale_with_its_config_files(void)
 {
@@ -3316,7 +3392,7 @@ static void test_the_answer_kept_for_a_workspace_goes_stale_with_its_config_file
 	at = facts_add(big, at, org, "core.hookspath", "hk");
 	at = facts_add(big, at, org, "include.path", inc);
 	chk("the listing is taken", wpe_gitfacts_take_config(&f, big, at, ws), 0);
-	chk("the answer is kept", (kept = wpe_gitfacts_cache_put(ws, &f)) != NULL, 1);
+	chk("the answer is kept", (kept = put_still(ws, &f)) != NULL, 1);
 	chk("the facts moved into the cache", (long)f.n, 0);
 	chk_true("a fresh answer is given back", wpe_gitfacts_cache_get(ws) == kept);
 	mk_file(cfg, "[core]\n\thooksPath = elsewhere\n");
@@ -3326,13 +3402,13 @@ static void test_the_answer_kept_for_a_workspace_goes_stale_with_its_config_file
 	at = 0;
 	at = facts_add(big, at, org, "include.path", inc);
 	chk("the second listing is taken", wpe_gitfacts_take_config(&f, big, at, ws), 0);
-	chk("the second answer is kept", wpe_gitfacts_cache_put(ws, &f) != NULL, 1);
+	chk("the second answer is kept", put_still(ws, &f) != NULL, 1);
 	chk_true("fresh again", wpe_gitfacts_cache_get(ws) != NULL);
 	mk_file(inc, "[core]\n\thooksPath = made\n");
 	chk_true("an include that is made after the answer makes it stale", wpe_gitfacts_cache_get(ws) == NULL);
 	wpe_gitfacts_init(&f);
 	wpe_gitfacts_fail(&f);
-	chk_true("an incomplete answer is not kept", wpe_gitfacts_cache_put(ws, &f) == NULL);
+	chk_true("an incomplete answer is not kept", put_still(ws, &f) == NULL);
 	chk_true("and nothing is there for it", wpe_gitfacts_cache_get(ws) == NULL);
 	wpe_gitfacts_free(&f);
 	wpe_gitfacts_cache_clear();
@@ -3341,12 +3417,12 @@ static void test_the_answer_kept_for_a_workspace_goes_stale_with_its_config_file
 	wpe_gitfacts_init(&f);
 	chk("the hooks folder and the file are taken", wpe_gitfacts_take_hooks(&f, big, ws), 0);
 	chk("that file is no place of git's", (long)f.n, 1);
-	chk_true("the answer is kept while the file is not there", wpe_gitfacts_cache_put(ws, &f) && wpe_gitfacts_cache_get(ws));
+	chk_true("the answer is kept while the file is not there", put_still(ws, &f) && wpe_gitfacts_cache_get(ws));
 	mk_file(inc, "ref: refs/heads/a\n");
 	chk_true("the file is made: the answer is stale", wpe_gitfacts_cache_get(ws) == NULL);
 	wpe_gitfacts_init(&f);
 	wpe_gitfacts_refuse(&f);
-	kept = wpe_gitfacts_cache_put(ws, &f);
+	kept = put_still(ws, &f);
 	chk_true("git refuses now: its last answer is held", kept && kept->held && kept->n == 1);
 	chk_true("a held answer is given back", wpe_gitfacts_cache_get(ws) == kept);
 	mk_file(inc, "ref: refs/heads/b\n");
@@ -3354,7 +3430,7 @@ static void test_the_answer_kept_for_a_workspace_goes_stale_with_its_config_file
 	wpe_gitfacts_cache_clear();
 	wpe_gitfacts_init(&f);
 	wpe_gitfacts_refuse(&f);
-	chk_true("a refusal with no answer before it holds nothing", wpe_gitfacts_cache_put(ws, &f) == NULL);
+	chk_true("a refusal with no answer before it holds nothing", put_still(ws, &f) == NULL);
 	wpe_gitfacts_free(&f);
 	wpe_gitfacts_cache_clear();
 	rm_tree(root);
@@ -11460,6 +11536,7 @@ int main(int argc, char **argv)
 	test_the_review_marks_what_your_tools_run();
 	test_the_facts_git_gave_name_what_it_reads_and_runs();
 	test_the_answer_kept_for_a_workspace_goes_stale_with_its_config_files();
+	test_an_answer_is_kept_only_when_its_files_stood_still_under_the_question();
 	test_the_names_the_edit_tool_asks_about_are_entries_of_the_review_table();
 	test_the_hash_record_judges_a_file_by_what_is_in_it();
 	test_the_open_network_runs_bwrap_inside_pasta_with_the_blackholes();

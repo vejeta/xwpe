@@ -11964,7 +11964,23 @@ static int ws_marks_run(int op, const char *gitdir, const char *paths, size_t le
 }
 
 /** What git said once about the user's own config files, for every repository asked after it. */
-typedef struct { char *text; size_t len; int refused; } WsUserAnswer;
+typedef struct {
+ char             *text;
+ size_t            len;
+ int               refused;
+ WpeGitFactsBefore before;   /* those files, as they were before the question */
+} WsUserAnswer;
+
+/* How often git is asked again when a config changed under the question.  After the last, what it runs is not known. */
+#define WS_FACTS_ASKS 3
+
+/** ws_user_answer_free - Give back what git said about the user's own files. */
+static void ws_user_answer_free(WsUserAnswer *user)
+{
+ free(user->text);
+ wpe_gitfacts_before_free(&user->before);
+ memset(user, 0, sizeof *user);
+}
 
 /** ws_facts_give_user_files - Read the listing of the user's own files into @facts; @dir: as ws_facts_take_user_files. */
 static void ws_facts_give_user_files(WpeGitFacts *facts, const WsUserAnswer *user, const char *dir)
@@ -11973,6 +11989,38 @@ static void ws_facts_give_user_files(WpeGitFacts *facts, const WsUserAnswer *use
  else if (!user->text || wpe_gitfacts_take_config(facts, user->text, user->len, dir) != 0 ||
           wpe_gitfacts_user_files_done(facts) != 0)
   wpe_gitfacts_fail(facts);
+}
+
+/**
+ * ws_user_ask_until_still - Ask git about the user's own files until they stood still while it was asked.
+ * @user: receives the answer, and the files as they were before it; without its text when they never did.
+ *
+ * What the user gets: a config he saves in this very moment is read whole, before or after his change.
+ */
+static void ws_user_ask_until_still(WsUserAnswer *user, const char *dir)
+{
+ WpeGitFacts got;
+ int asks, still = 0;
+
+ memset(user, 0, sizeof *user);
+ wpe_gitfacts_init(&got);
+ for (asks = 0; !still && asks < WS_FACTS_ASKS && !wpe_ai_wait_scope_over(); asks++) {
+  ws_user_answer_free(user);
+  wpe_gitfacts_before_user(&user->before);
+  wpe_gitfacts_before_answer(&user->before, &got);        /* what the answer before this one named */
+  user->text = ws_git_answer("", WS_GIT_FACTS_USER_ARGS, 1, &user->len);
+  user->refused = ws_git_answer_refused;
+  wpe_gitfacts_free(&got);
+  ws_facts_give_user_files(&got, user, dir);
+  if (got.failed && !got.refused) break;                  /* no answer: asking again is the next write's */
+  still = wpe_gitfacts_stood_still(&got, &user->before, NULL);
+ }
+ wpe_gitfacts_free(&got);
+ if (still) return;
+ wpe_ai_trace("gitfacts of the user's own files: no answer that stood still");
+ free(user->text);
+ user->text = NULL;
+ user->refused = 0;
 }
 
 /**
@@ -11991,8 +12039,7 @@ static void ws_facts_take_user_files(WpeGitFacts *facts, const char *dir, WsUser
  size_t i, n = 0;
  const char **files;
 
- user->text = ws_git_answer("", WS_GIT_FACTS_USER_ARGS, 1, &user->len);
- user->refused = ws_git_answer_refused;
+ ws_user_ask_until_still(user, dir);
  ws_facts_give_user_files(facts, user, dir);
  if (!user->text) return;
  files = calloc(facts->n + 1, sizeof *files);
@@ -12033,6 +12080,9 @@ static void ws_facts_take_repository(WpeGitFacts *facts, WpeGitFacts *own, const
 typedef struct {
  const char *dir;      /* where git is asked */
  const char *top;      /* the work tree a relative path of the answer is read against */
+ const char *gitdir;   /* its git folder and the shared one, as the scan found them, or NULL */
+ const char *common;
+ WpeGitFactsBefore before;   /* its files as they were before the question (ws_facts_each's) */
 } WsFactsPlace;
 
 /** What git answered for one of them; its text may hold NUL bytes. */
@@ -12052,6 +12102,14 @@ typedef int (*WsFactsEach)(void *data, const WsFactsPlace *place, const WsFactsA
  WS_GIT_WORD " " WS_GIT_FACTS_REPO_CONFIG " >\"$O/$1.config\" 2>/dev/null) || return 0; " \
  "{ printf f && cat \"$O/$1.hooks\" && printf '\\0' && cat \"$O/$1.config\"; } >\"$O/$1\" || exit 3; }" WS_BATCH_RUN
 #define WS_FACTS_PART_FMT "looking at project %d of %d"
+
+/** ws_facts_before - Note the files of a repository before git is asked about it.  @last: the answer that was not kept, or NULL. */
+static void ws_facts_before(WsFactsPlace *place, const WpeGitFacts *last)
+{
+ wpe_gitfacts_before_free(&place->before);
+ wpe_gitfacts_before_repository(&place->before, place->top, place->gitdir, place->common);
+ if (last) wpe_gitfacts_before_answer(&place->before, last);
+}
 
 /** ws_facts_batch - Ask about the next places in one start.  Return: 0, or -1 when git did not answer. */
 static int ws_facts_batch(const WsFactsPlace *place, int n, WsBatchTexts *got)
@@ -12102,7 +12160,7 @@ static int ws_facts_next(int k, long ms)
  * the time each start took says how many the next one asks (ws_facts_next): on a slow disk or a busy machine a
  * start asks fewer and does not run into the limit that ends a git that hangs.
  */
-static void ws_facts_each(const WsFactsPlace *place, int n, WsFactsEach each, void *data)
+static void ws_facts_each(WsFactsPlace *place, int n, WsFactsEach each, void *data)
 {
  WsBatchTexts got;
  WsFactsAnswer a;
@@ -12117,10 +12175,12 @@ static void ws_facts_each(const WsFactsPlace *place, int n, WsFactsEach each, vo
    wpe_ai_wait_part(part);
   }
   memset(&got, 0, sizeof got);
+  for (i = from; i < from + k; i++) ws_facts_before(&place[i], NULL);
   begun = ws_now_ms();
   if (n > 1) (void)ws_facts_batch(place + from, k, &got);
   next = ws_facts_next(k, ws_now_ms() - begun);
   for (i = 0; !stop && i < k; i++) stop = each(data, &place[from + i], ws_facts_split(&got, i, &a) ? &a : NULL);
+  for (i = from; i < from + k; i++) wpe_gitfacts_before_free(&place[i].before);
   ws_batch_free(&got);
  }
  wpe_ai_wait_part(NULL);
@@ -12162,9 +12222,48 @@ static WsFactsPlace *ws_facts_places(const WpeGitScan *s, const char *root, int 
   if (e->kind == WPE_GIT_LINK || e->kind == WPE_GIT_BARE || !e->top[0]) continue;
   if (below && strcmp(e->top, root) == 0) continue;
   place[*n].dir = e->outside && !below ? root : e->top;     /* the sandbox shows nothing above the workspace */
+  place[*n].gitdir = e->gitdir;
+  place[*n].common = e->common;
   place[(*n)++].top = e->top;
  }
  return place;
+}
+
+/** ws_user_files_stand - Are the user's own files still as they were when git was asked about them?  If not, asking a project again helps nobody. */
+static int ws_user_files_stand(const WsUserAnswer *user)
+{
+ WpeGitFacts all;
+
+ wpe_gitfacts_init(&all);
+ wpe_gitfacts_refuse(&all);           /* names no file of its own: every noted one is looked at */
+ return wpe_gitfacts_stood_still(&all, &user->before, NULL);
+}
+
+/**
+ * ws_facts_keep - Keep a repository's answer for the writes of the run, asking again when a config changed under the question.
+ * @facts: the facts of many it was put into, or NULL; what a second question says goes there too, and they are
+ * marked failed when no answer stood still; @own: its own, taken over when it is kept; @place: the repository;
+ * @user: what git said about the user's own files.
+ * Return: the kept answer, or NULL (@own is the caller's then).
+ */
+static const WpeGitFacts *ws_facts_keep(WpeGitFacts *facts, WpeGitFacts *own, const WsFactsPlace *place, const WsUserAnswer *user)
+{
+ const WpeGitFacts *kept = wpe_gitfacts_cache_put(place->top, own, &user->before, &place->before);
+ WsFactsPlace again = *place;
+ int asks;
+
+ for (asks = 1; !kept && own->moved && asks < WS_FACTS_ASKS && !wpe_ai_wait_scope_over() && ws_user_files_stand(user); asks++) {
+  memset(&again.before, 0, sizeof again.before);
+  ws_facts_before(&again, own);
+  wpe_gitfacts_free(own);
+  ws_facts_give_user_files(own, user, place->top);
+  ws_facts_take_repository(own, facts, place->dir, place->top);
+  kept = wpe_gitfacts_cache_put(place->top, own, &user->before, &again.before);
+  wpe_gitfacts_before_free(&again.before);
+  wpe_ai_trace("gitfacts asked again: a config changed or was new kept=%d dir=%s", kept != NULL, place->top);
+ }
+ if (!kept && own->moved && facts) wpe_gitfacts_fail(facts);
+ return kept;
 }
 
 /** The repository whose question to git was stopped (Esc, the tool limit, the editor's end) in this task: git is not asked about it again until the next task begins (wpe_ai_task_begins).  A task has one workspace, so one is enough. */
@@ -12246,21 +12345,25 @@ static const WpeGitFacts *ws_facts_ask_for_write(const char *rroot)
 {
  WpeAiWaitScope scope;
  WpeGitFacts f;
- const WpeGitFacts *kept = NULL;
+ const WpeGitFacts *kept;
  WsUserAnswer user;
+ WsFactsPlace place = { rroot, rroot, NULL, NULL, { { NULL, 0, 0 } } };
  int how;
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
  wpe_gitfacts_init(&f);
  ws_facts_take_user_files(&f, rroot, &user);
+ ws_facts_before(&place, NULL);
  ws_facts_take_repository(&f, NULL, rroot, rroot);
- free(user.text);
+ kept = ws_facts_keep(NULL, &f, &place, &user);
+ wpe_gitfacts_before_free(&place.before);
+ ws_user_answer_free(&user);
  wpe_contain_facts_files_set(NULL, 0);
  how = wpe_ai_wait_scope_leave(&scope);
- if (how == WPE_AI_WAIT_WHOLE)
-  kept = wpe_gitfacts_cache_put(rroot, &f);
- else
+ if (how != WPE_AI_WAIT_WHOLE) {
   ws_facts_give_up(rroot, how);
+  kept = NULL;
+ }
  if (!kept) {
   wpe_ai_trace("gitfacts for the edit tool: git could not be asked");
   wpe_gitfacts_free(&f);
@@ -12313,7 +12416,11 @@ typedef enum {
  WS_PROJECT_REFUSED,   /* git never could read it: it runs nothing there, for the user neither */
  WS_PROJECT_UNHEARD    /* the answer was lost (a limit, a sandbox that did not start): what git runs there is not known */
 } WsProjectState;
-typedef struct { char *dir; WsProjectState state; } WsProject;   /* where git is asked, and what came of it */
+typedef struct {
+ char          *dir;                 /* where git is asked */
+ char          *gitdir, *common;     /* its git folder and the shared one, or NULL */
+ WsProjectState state;               /* what came of it */
+} WsProject;
 static struct {
  char root[WPE_PATH_SIZE];                                  /* the workspace the list is of; "": none was made */
  unsigned commands;                                         /* the commands watched when it was made */
@@ -12326,18 +12433,25 @@ static void ws_projects_forget(void)
 {
  size_t i;
 
- for (i = 0; i < ws_projects.n; i++) free(ws_projects.v[i].dir);
+ for (i = 0; i < ws_projects.n; i++) {
+  free(ws_projects.v[i].dir);
+  free(ws_projects.v[i].gitdir);
+  free(ws_projects.v[i].common);
+ }
  free(ws_projects.v);
  memset(&ws_projects, 0, sizeof ws_projects);
 }
 
 /** ws_projects_add - Put a repository at the end of the list, which has room for it.  Return: 1, or 0 out of memory. */
-static int ws_projects_add(const char *dir)
+static int ws_projects_add(const char *dir, const char *gitdir, const char *common)
 {
- char *copy = ws_strdup(dir);
+ WsProject *p = &ws_projects.v[ws_projects.n];
 
- if (!copy) return 0;
- ws_projects.v[ws_projects.n++].dir = copy;
+ p->dir = ws_strdup(dir);
+ if (!p->dir) return 0;
+ p->gitdir = ws_strdup(gitdir);       /* without them git is asked twice, no more */
+ p->common = ws_strdup(common);
+ ws_projects.n++;
  return 1;
 }
 
@@ -12357,9 +12471,9 @@ static int ws_projects_find(const char *rroot)
  if (!running && ws_projects.n && ws_projects.commands == commands && strcmp(ws_projects.root, rroot) == 0) return 0;
  ws_projects_forget();
  whole = wpe_git_scan(rroot, &s) == 0 && wpe_path_copy(ws_projects.root, sizeof ws_projects.root, rroot) == 0 &&
-         (ws_projects.v = calloc(s.n + 1, sizeof *ws_projects.v)) != NULL && ws_projects_add(WS_PROJECTS_USER);
+         (ws_projects.v = calloc(s.n + 1, sizeof *ws_projects.v)) != NULL && ws_projects_add(WS_PROJECTS_USER, "", "");
  for (i = 0; whole && i < s.n; i++)
-  whole = ws_projects_add(s.v[i].top[0] ? s.v[i].top : s.v[i].gitdir);
+  whole = ws_projects_add(s.v[i].top[0] ? s.v[i].top : s.v[i].gitdir, s.v[i].gitdir, s.v[i].common);
  if (s.partial && ws_projects_partial != WS_PARTIAL_SAID) ws_projects_partial = WS_PARTIAL_TO_SAY;
  wpe_git_scan_free(&s);
  ws_projects.commands = commands;
@@ -12370,15 +12484,20 @@ static int ws_projects_find(const char *rroot)
 
 /**
  * ws_projects_keep - Keep what git said of one repository of the list.
- * @p: the repository, or the user's own files; @f: the facts, taken over here.
+ * @p: the repository, or the user's own files; @f: the facts, taken over here; @place: where it was asked, NULL
+ * for the user's own files; @user: what git said about those.
  *
  * A repository git cannot read (a broken config) keeps the last answer it gave.  One that never gave any is not
  * asked about again until a command ran, and a write inside it asks the user by the project's own rule.  An
  * answer that was lost is no "nothing there": every write of the workspace asks until a command ran.
  */
-static void ws_projects_keep(WsProject *p, WpeGitFacts *f)
+static void ws_projects_keep(WsProject *p, WpeGitFacts *f, const WsFactsPlace *place, const WsUserAnswer *user)
 {
- if (wpe_gitfacts_cache_put(p->dir, f)) return;
+ int kept = place ? ws_facts_keep(NULL, f, place, user) != NULL
+                  : wpe_gitfacts_cache_put(p->dir, f, &user->before, NULL) != NULL;
+
+ if (kept) return;
+ if (f->moved) f->refused = 0;        /* what git refused was not there any more: nobody knows */
  p->state = f->refused ? WS_PROJECT_REFUSED : WS_PROJECT_UNHEARD;
  wpe_ai_trace("gitfacts of a repository %s dir=%s", f->refused ? "refused" : "lost", p->dir);
  wpe_gitfacts_free(f);
@@ -12402,7 +12521,7 @@ static int ws_projects_take(void *data, const WsFactsPlace *place, const WsFacts
  wpe_gitfacts_init(&f);
  ws_facts_give_user_files(&f, ask->user, place->top);
  ws_facts_take_answer(&f, NULL, place, answer);
- ws_projects_keep(ask->project[place - ask->place], &f);
+ ws_projects_keep(ask->project[place - ask->place], &f, place, ask->user);
  return 0;
 }
 
@@ -12421,6 +12540,8 @@ static int ws_projects_stale(WsProjectsAsk *ask)
   /* a repository above is asked from the workspace: the sandbox shows nothing above it */
   ask->place[ask->n].dir = wpe_path_lies_in(ws_projects.root, p->dir) ? p->dir : ws_projects.root;
   ask->place[ask->n].top = p->dir;
+  ask->place[ask->n].gitdir = p->gitdir;
+  ask->place[ask->n].common = p->common;
   ask->project[ask->n++] = p;
  }
  return 0;
@@ -12436,7 +12557,7 @@ static int ws_projects_ask(void)
 {
  WpeAiWaitScope scope;
  WpeGitFacts f;
- WsUserAnswer user = { NULL, 0, 0 };
+ WsUserAnswer user = { NULL, 0, 0, { { NULL, 0, 0 } } };
  WsProjectsAsk ask = { &user, NULL, NULL, 0 };
  int how, users, known = ws_projects_stale(&ask);
 
@@ -12449,10 +12570,10 @@ static int ws_projects_ask(void)
  wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
  wpe_gitfacts_init(&f);
  ws_facts_take_user_files(&f, WS_PROJECTS_USER, &user);
- if (users && !wpe_ai_wait_scope_over()) ws_projects_keep(ask.project[0], &f);
+ if (users && !wpe_ai_wait_scope_over()) ws_projects_keep(ask.project[0], &f, NULL, &user);
  else wpe_gitfacts_free(&f);
  ws_facts_each(ask.place + users, ask.n - users, ws_projects_take, &ask);
- free(user.text);
+ ws_user_answer_free(&user);
  wpe_contain_facts_files_set(NULL, 0);
  how = wpe_ai_wait_scope_leave(&scope);
  wpe_ai_trace("gitfacts of the workspace's repositories asked=%d of=%d", ask.n, (int)ws_projects.n);
@@ -12484,7 +12605,8 @@ static int ws_hooks_lead_to(const WpeGitFacts *facts, const char *rpath)
  size_t i;
 
  for (i = 0; i < facts->n; i++)
-  if (facts->v[i].folder && facts->v[i].runs && wpe_path_leads_to(facts->v[i].lex, rpath)) return 1;
+  if (facts->v[i].folder && facts->v[i].runs &&       /* where the folder is now: a link on the way may lead elsewhere since git answered */
+      (wpe_path_lies_in(facts->v[i].lex, rpath) || wpe_path_leads_to(facts->v[i].lex, rpath))) return 1;
  return 0;
 }
 
@@ -12577,7 +12699,7 @@ static int ws_identity_nested_agree(const char *rroot, const char *const who[WPE
  WpeAiWaitScope scope;
  WpeGitFacts shown;
  WsFactsPlace *place;
- WsUserAnswer user = { NULL, 0, 0 };
+ WsUserAnswer user = { NULL, 0, 0, { { NULL, 0, 0 } } };
  WsIdentityAsk ask = { rroot, who, &user, 1 };
  int n;
 
@@ -12593,7 +12715,7 @@ static int ws_identity_nested_agree(const char *rroot, const char *const who[WPE
   wpe_gitfacts_free(&shown);
   ws_facts_each(place, n, ws_identity_repository_agrees, &ask);
   wpe_contain_facts_files_set(NULL, 0);
-  free(user.text);
+  ws_user_answer_free(&user);
   if (wpe_ai_wait_scope_leave(&scope) != WPE_AI_WAIT_WHOLE)
    ask.agree = 0;
  }
@@ -12748,7 +12870,7 @@ static int ws_facts_put(void *data, const WsFactsPlace *place, const WsFactsAnsw
  ws_facts_give_user_files(&own, to->user, place->top);
  ws_facts_take_answer(to->facts, &own, place, answer);
  /* the workspace's own answer is kept by its first write: a command's sandbox holds what is kept for its folder */
- if (strcmp(place->top, ck_dir) == 0 || !wpe_gitfacts_cache_put(place->top, &own)) wpe_gitfacts_free(&own);
+ if (strcmp(place->top, ck_dir) == 0 || !ws_facts_keep(to->facts, &own, place, to->user)) wpe_gitfacts_free(&own);
  return 0;
 }
 
@@ -12778,7 +12900,7 @@ static void ws_facts_collect(WpeGitFacts *facts)
  if (place) ws_facts_each(place, n, ws_facts_put, &to);
  else wpe_gitfacts_fail(facts);
  free(place);
- free(user.text);
+ ws_user_answer_free(&user);
  wpe_git_scan_free(&s);
  wpe_contain_facts_files_set(NULL, 0);
 }
