@@ -5763,6 +5763,22 @@ static void e_cursor_keep_on_text(BUFFER *b)
  e_buffer_cursor_set(b, b->b.y, b->b.x);
 }
 
+/**
+ * e_row_lead - The cells the painter leaves at the head of row @y of window @f (the assistant pane's mark).
+ *
+ * The caret is drawn after them, on the letter the text has there.  0 for every other window.
+ */
+static int e_row_lead(FENSTER *f, int y)
+{
+#ifdef WPE_AI
+ return wpe_ai_pane_row_lead(f, y);
+#else
+ (void)f;
+ (void)y;
+ return 0;
+#endif
+}
+
 void e_cursor_pos_only(FENSTER *f)
 {
  BUFFER *b = e_window_text(f);
@@ -5775,7 +5791,7 @@ void e_cursor_pos_only(FENSTER *f)
 
  j = e_cursor_visual_adjust(f);
  b->cl = b->b.x + j;
- sx = f->a.x + b->b.x - s->c.x + j + 1;
+ sx = f->a.x + b->b.x - s->c.x + j + 1 + e_row_lead(f, b->b.y);
  sy = f->a.y + b->b.y - s->c.y + 1;
 
  if (e_cursor_in_viewport(f, sx, sy))
@@ -5786,7 +5802,7 @@ void e_cursor_pos_only(FENSTER *f)
   e_buffer_cursor_set(b, s->c.y + visible / 2, 0);
   j = e_cursor_visual_adjust(f);
   b->cl = b->b.x + j;
-  fk_locate(f->a.x + b->b.x - s->c.x + j + 1,
+  fk_locate(f->a.x + b->b.x - s->c.x + j + 1 + e_row_lead(f, b->b.y),
     f->a.y + b->b.y - s->c.y + 1);
  }
 }
@@ -5936,7 +5952,7 @@ void e_cursor(FENSTER *f, int sw)
  if (sw != 0)
   e_window_thumbs_show(f);
  b->cl = b->b.x+j;
- fk_locate(f->a.x+b->b.x-s->c.x+j+1, f->a.y+b->b.y-s->c.y+1);
+ fk_locate(f->a.x+b->b.x-s->c.x+j+1+e_row_lead(f, b->b.y), f->a.y+b->b.y-s->c.y+1);
 }
 
 /**

@@ -3,6 +3,9 @@
  "scenarios": [
   {"id": "SC-ai-foreign-rows-01", "requirement": "The command alone on a row of an approval question after a read carries the mark and not the editor's head, at 80 and 110 columns", "layer": "ncurses", "test": "tests/test_ai_foreign_rows.py::test_fr1_a_command_alone_on_a_row_of_the_question_carries_the_mark", "status": "new"},
   {"id": "SC-ai-foreign-rows-02", "requirement": "A further line of the model's answer carries the mark; the first row does not", "layer": "ncurses", "test": "tests/test_ai_foreign_rows.py::test_fr2_a_further_line_of_the_answer_carries_the_mark", "status": "new"},
+  {"id": "SC-ai-foreign-rows-04", "requirement": "The first line of a hosted engine's text carries the mark", "layer": "ncurses", "test": "tests/test_ai_foreign_rows.py::test_fr4_the_first_line_of_a_hosted_engines_text_carries_the_mark", "status": "new"},
+  {"id": "SC-ai-foreign-rows-05", "requirement": "The second line of a server's error in the agent carries the mark", "layer": "ncurses", "test": "tests/test_ai_foreign_rows.py::test_fr5_the_second_line_of_a_servers_error_carries_the_mark", "status": "new"},
+  {"id": "SC-ai-foreign-rows-06", "requirement": "A click on a marked row puts the caret on the letter under the pointer", "layer": "ncurses", "test": "tests/test_ai_foreign_rows.py::test_fr6_a_click_on_a_marked_row_puts_the_caret_on_the_letter_under_the_pointer", "status": "new"},
   {"id": "SC-ai-foreign-rows-03", "requirement": "The saved transcript has no mark", "layer": "ncurses", "test": "tests/test_ai_foreign_rows.py::test_fr3_the_saved_transcript_has_no_mark", "status": "new"}
  ]
 }

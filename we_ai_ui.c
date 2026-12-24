@@ -946,9 +946,13 @@ static void ai_pane_put1(FENSTER *f, const char *line, int role, int surface)
     before appending -- the same placement as the chat pane.  Without this the
     Edit/Plan/Agent output opened as a full window over the file being edited. */
  if (!ai_pane_take_first_row(wf, line, role)) {
+  int y;
+
   before = e_window_text(wf)->mxlines;
   e_view_append_line(wf, (char *)line, surface != 0);
   ai_roles_set_appended(e_window_text(wf), before, role);
+  for (y = before + 1; y < e_window_text(wf)->mxlines; y++)
+   ai_pane_mark_foreign(e_window_text(wf), y);     /* a '\n' in the text made this row: it is not the editor's */
  }
  ai_pane_note_question_head(wf, head);
  ai_pane_show(wf);
@@ -1313,12 +1317,12 @@ static void ai_pane_ask_settle(FENSTER *f, WpeAsk *ask)
  * ai_pane_multiline - Append a possibly multi-line string as `role`, one pane
  * line per '\n', so a multi-line answer or summary is shown in full instead
  * of only its first line, and each line to its end: the model's own words are
- * never cut at a fixed size.
+ * never cut at a fixed size.  The text is not the editor's (an answer, a thought, a tool's or an engine's
+ * words): every line, the first too, is drawn after the mark.  The editor's own sentence goes through ai_pane.
  */
 static void ai_pane_multiline_n(FENSTER *f, const char *text, size_t n, int role, int surface)
 {
  const char *p = text, *end = text + n;
- int first = 1;
  if (!p) return;
  while (p < end && *p) {
   const char *nl = memchr(p, '\n', (size_t)(end - p));
@@ -1328,11 +1332,7 @@ static void ai_pane_multiline_n(FENSTER *f, const char *text, size_t n, int role
    ai_pane(f, AI_PANE_NO_MEMORY_LINE, AI_ROLE_ERROR, 0);
    return;
   }
-  if (first)
-   ai_pane(f, line, role, surface);
-  else
-   ai_pane_foreign(f, line, role, surface);       /* a further line of a text of several lines: foreign */
-  first = 0;
+  ai_pane_foreign(f, line, role, surface);    /* the text is the model's, a tool's or an engine's: every line has the mark */
   free(line);
   if (!nl) break;
   p = nl + 1;
@@ -2744,6 +2744,7 @@ static int ai_pane_commit(FENSTER *wf)
 static void ai_pane_append_lines(BUFFER *b, const char *text, int role)
 {
  const char *p = text;
+ int first = 1;
  while (*p) {
   const char *nl = strchr(p, '\n');
   int len;
@@ -2756,6 +2757,9 @@ static void ai_pane_append_lines(BUFFER *b, const char *text, int role)
    if (ai_pane_rows_insert(b, at, 1, role) != E_BUFFER_OK)
     return;
    ai_pane_set_row_bytes(b, at, p, (size_t)len);
+   if (!first)
+    ai_pane_mark_foreign(b, at);     /* a further line of a text of several lines is not the editor's */
+   first = 0;
   }
   if (!nl)
    break;
@@ -19320,7 +19324,11 @@ static char *ai_approval_text(const char *what)
    0): they are written with the mark from their first cell, so a command alone on a row cannot read as the
    editor's own row ("APPROVE?  ls ;curl ...").  The builder of the rows sets it after ai_approval_rows_text. */
 static unsigned g_ai_question_foreign;
-#define AI_QUESTION_ROW(i) (1u << (i))
+#define AI_QUESTION_ROW_BITS 31      /* the rows the mask holds */
+#define AI_QUESTION_ROW(i) ((i) < AI_QUESTION_ROW_BITS ? (1u << (i)) : 0u)
+/* Is row @row of the question the request's own text?  A row past the mask is, so a question of more fields than
+   the mask holds marks the rest rather than leave them unmarked. */
+#define AI_QUESTION_ROW_IS_FOREIGN(row) ((row) >= AI_QUESTION_ROW_BITS || (g_ai_question_foreign & AI_QUESTION_ROW(row)) != 0)
 
 /**
  * ai_approval_rows_foreign - Say which rows of the question just built are the request's own text.
@@ -19431,7 +19439,7 @@ static int ai_approval_fits_pane(FENSTER *f, const char *shown)
   for (;;) {                                   /* each row of the question is a line of the pane's own */
    const char *end = strchr(line, '\n');
    size_t len = end ? (size_t)(end - line) : strlen(line);
-   int foreign = (g_ai_question_foreign & AI_QUESTION_ROW(row)) != 0;
+   int foreign = AI_QUESTION_ROW_IS_FOREIGN(row);
    char *one = wpe_fmt_dup(first ? AI_ATTN_MARK AI_APPROVAL_LEAD "%.*s" : (foreign ? "%.*s" : AI_ATTN_MARK "%.*s"),
                            (int)len, line);
 
@@ -19607,7 +19615,7 @@ static int ai_approval_put_question(FENSTER *f, const char *shown)
  for (;;) {                                    /* one pane line for each row of the question */
   const char *end = strchr(rest, '\n');
   size_t len = end ? (size_t)(end - rest) : strlen(rest);
-  int foreign = (g_ai_question_foreign & AI_QUESTION_ROW(row)) != 0;
+  int foreign = AI_QUESTION_ROW_IS_FOREIGN(row);
   char *line = wpe_fmt_dup_bytes(rest, len);
 
   if (line && first) {
@@ -23950,7 +23958,7 @@ static char *ai_agent_find_marker(char *reply, enum ai_agent_marker *kind)
 static int ai_agent_end_with_answer(FENSTER *f, const char *reply, enum ai_agent_marker kind)
 {
  if (reply[0]) ai_pane_multiline(f, reply, AI_ROLE_ASSISTANT, 0);
- else ai_pane_multiline(f, AI_AGENT_DONE_LINE, AI_ROLE_ASSISTANT, 0);
+ else ai_pane(f, AI_AGENT_DONE_LINE, AI_ROLE_ASSISTANT, 0);        /* the editor's own sentence: no mark */
  if (kind == AI_MARK_DONE) wpe_ai_trace("agent done");
  else wpe_ai_trace("agent answer (no marker)");
  return 1;
