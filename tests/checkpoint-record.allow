@@ -28,6 +28,11 @@ we_ai_ws.c|e:ws_hook_wait_begin|1|keep|starts the user's hooks on the loop throu
 we_ai_ws.c|e:ws_hook_wait_run|3|keep|waits for the hooks in the assistant's shared wait, which closes the waiting box (putting back the screen it saved) and cancels the run on Esc; the screen and the run are not the checkpoint's record
 # The families the user waits for are levels of the assistant's one wait: entering and leaving one closes
 # its box (putting back the screen it saved) and ends nothing of the checkpoint's record.
+we_ai_ws.c|a:ws_hooks_present|2|keep|waits for one question to git (where the repository's hooks are) inside a level of the assistant's one wait, which closes its box and ends nothing of the checkpoint's record; the answer is only read (access on the hook names)
+we_ai_ws.c|b:ws_hooks_present|2|keep|waits for one question to git (where the repository's hooks are) inside a level of the assistant's one wait, which closes its box and ends nothing of the checkpoint's record; the answer is only read
+we_ai_ws.c|e:ws_hooks_present|2|keep|waits for one question to git (where the repository's hooks are) inside a level of the assistant's one wait, which closes its box and ends nothing of the checkpoint's record; it walks no folder of the checkpoint
+we_ai_ws.c|a:ws_commit_from_stage|1|keep|asks the containment owner only whether the hooks' private copy can be made on this system (wpe_contain_hooks_copy_held reads what the system holds); it removes and moves nothing of the record or the files
+we_ai_ws.c|b:ws_commit_from_stage|1|keep|asks the containment owner only whether the hooks' private copy can be made on this system (wpe_contain_hooks_copy_held reads what the system holds); it removes and moves nothing of the record or the files
 we_ai_ws.c|a:ws_look_begin|1|keep|opens the level of a look in the assistant's one wait; no file or record is touched
 we_ai_ws.c|a:ws_look_end|1|keep|leaves the level of a look; no file or record is touched
 we_ai_ws.c|b:ws_look_begin|1|keep|opens the level of a look in the assistant's one wait; no file or record is touched
