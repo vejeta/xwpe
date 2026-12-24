@@ -25,7 +25,9 @@ PLACES = {"first": 10, "middle": 60, "last": len(LONG) - 3}
 
 MODERN_COMMANDS = ["comment_toggle", "comment_add", "move_line_up", "move_line_down", "duplicate_line",
                    "duplicate_line_up", "unindent", "delete_line"]
-OLD_COMMANDS = ["delete_line"]
+# Ctrl-K I and Ctrl-K U shift the lines of the block: here all of them.
+SHIFTS = ["block_indent", "block_unindent"]
+OLD_COMMANDS = ["delete_line"] + SHIFTS
 DELETE_LINE_MODERN = ["\x1b[27;6;75~"]
 
 
@@ -58,12 +60,15 @@ def test_redo_puts_the_cursor_where_the_command_had_put_it(tmp_path, style, name
         w = s.send(keymap.keys_for(style, "down")).win
         while _place(w) < (CURSOR_LINE, PLACES[at]):
             w = s.send(keymap.keys_for(style, "right")).win
+        if name in SHIFTS:
+            w = s.send(keymap.keys_for(style, "block_all")).win
         start = w
         assert _place(start) == (CURSOR_LINE, PLACES[at])
         done = s.send(_keys(style, name)).win
         assert done.lines != start.lines, "the command changed the text"
         undone = s.send(keymap.keys_for(style, "undo")).win
         assert (undone.lines, undone.cursor) == (start.lines, start.cursor), "Undo"
+        assert (undone.mb, undone.me) == (start.mb, start.me), "the block after Undo"
         redone = s.send(keymap.keys_for(style, "redo")).win
         assert redone.lines == done.lines
         assert (redone.cursor, _place(redone)) == (done.cursor, _place(done)), "Redo"

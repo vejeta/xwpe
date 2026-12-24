@@ -3341,11 +3341,6 @@ def _undo(st):
     elif _replay_cursor(step) is not None:
         st.fired.append("replay_cursor_from_records")
         st.y, st.x = _replay_cursor(step)
-    elif step.action.name in ("block_indent", "block_unindent"):
-        # the shift took blanks out of every row of the block, the first row
-        # last: the cursor stands where the block began
-        st.y, st.x = step.before.mb
-        st.x = utf8_glyph_floor(st.rows[st.y].data, st.x) if 0 <= st.y < len(st.rows) else 0
     elif step.action.name == "block_copy" or (step.action.name == "edit_paste" and (
             not st.options.selection or step.before.mb == step.before.me)):
         st.fired.append("undo_cursor_behind_text")

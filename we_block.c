@@ -2721,6 +2721,35 @@ int e_blck_to_left(FENSTER *f)
 }
 
 /**
+ * e_shift_run - Shift the lines of the block of window @f by @pieces, as one
+ * Undo step that is made whole or not at all.
+ * @what: the change in the user's words, for the status row when it is refused.
+ *
+ * It is one command on lines for the user, however many pieces it is made of:
+ * one Ctrl-U gives back the lines, the block and the cursor as they were, one
+ * Ctrl-R as the command left them.
+ * Return: E_BUFFER_OK, or why the lines are as they were (told already).
+ */
+static int e_shift_run(FENSTER *f, EEditPieces pieces, const char *what, EShift *shift)
+{
+ BUFFER *b = e_window_text(f);
+ SCHIRM *s = e_window_screen(f);
+ POINT before = b->b, after;
+ int r;
+
+ e_buffer_step_begin(b);
+ r = e_edit_action_run(b, e_shift_first_row(s), e_shift_last_row(s), E_BUFFER_FAULT_SHIFT, what,
+                       pieces, shift);
+ if (r == E_BUFFER_OK)
+ {
+  after = b->b;
+  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &before, &after);
+ }
+ e_buffer_step_end(b);
+ return(r);
+}
+
+/**
  * e_blck_shift_left - What Ctrl-K U does, with its result: Shift-Tab, which
  * marks a line of its own for it, gives the user's block back as it was when
  * the shift was refused.
@@ -2729,28 +2758,23 @@ int e_blck_to_left(FENSTER *f)
  */
 int e_blck_shift_left(FENSTER *f)
 {
- BUFFER *b;
- SCHIRM *s;
  int n, r;
  char *tstr;
  EShift shift;
 
  n = f->ed->tabn / 2;
- b = e_window_text(f);
- s = e_window_screen(f);
  if (e_blk_refuse_unmarked(f))
   return(E_BUFFER_RANGE);
  tstr = e_unindent_blanks(f->ed->tabn);
  if (tstr == NULL)
  {
-  wpe_buffer_say_nomem(b, "the shift to the left");
+  wpe_buffer_say_nomem(e_window_text(f), "the shift to the left");
   return(E_BUFFER_NOMEM);
  }
  shift.blanks = tstr;
  shift.n = n;
  shift.tabn = f->ed->tabn;
- r = e_edit_action_run(b, e_shift_first_row(s), e_shift_last_row(s), E_BUFFER_FAULT_SHIFT,
-                       "the shift to the left", e_shift_left_pieces, &shift);
+ r = e_shift_run(f, e_shift_left_pieces, "the shift to the left", &shift);
  FREE(tstr);
  e_schirm(f, 1);
  return(r);
@@ -2768,8 +2792,6 @@ int e_blck_shift_left(FENSTER *f)
  */
 int e_blck_to_right(FENSTER *f)
 {
- BUFFER *b;
- SCHIRM *s;
  int n, i;
  char *tstr;
  EShift shift;
@@ -2778,8 +2800,6 @@ int e_blck_to_right(FENSTER *f)
  if (f == NULL)
   return(0);
  n = f->ed->tabn / 2;
- b = e_window_text(f);
- s = e_window_screen(f);
  if (e_blk_refuse_unmarked(f))
   return(0);
  tstr = MALLOC((n+1)*sizeof(char));
@@ -2789,8 +2809,7 @@ int e_blck_to_right(FENSTER *f)
  shift.blanks = tstr;
  shift.n = n;
  shift.tabn = f->ed->tabn;
- e_edit_action_run(b, e_shift_first_row(s), e_shift_last_row(s), E_BUFFER_FAULT_SHIFT,
-                   "the shift to the right", e_shift_right_pieces, &shift);
+ e_shift_run(f, e_shift_right_pieces, "the shift to the right", &shift);
  FREE(tstr);
  e_schirm(f, 1);
  return(0);

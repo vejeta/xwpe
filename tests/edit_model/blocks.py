@@ -871,6 +871,20 @@ def _block_indent(st, action):
     rows.commit()
     st.pt = markers
     _commit(st, before, action)
+    _shift_places(st, action, before)
+
+
+def _shift_places(st, action, before):
+    """Ctrl-K I and Ctrl-K U are one command on lines for the user, so Undo gives the cursor and the block back as they
+    were and Redo as the command left them, as after the other line commands.  Decision D283 (the cursor behind the
+    text that came back) is for actions whose pieces the user sees as text put in."""
+    if not st.undo or st.undo[-1].action is not action:
+        return
+    step = st.undo[-1]
+    step.undo_cursor, step.redo_cursor = before.cursor, (st.y, st.x)
+    step.undo_marks = (before.mb, before.me)
+    step.after.mb, step.after.me = st.mb, st.me
+    step.keeps_block = True
 
 
 def _tab_stops_before(rows, i, l, tabn):
@@ -926,7 +940,6 @@ def _block_unindent(st, action):
     before = Snapshot(st)
     rows = Rows(st)
     markers = list(st.pt)     # the shift works on a copy of the rows: the markers wait
-    shifted = []              # (row, blanks before, bytes taken, columns put back)
     for i in _block_rows_as_they_go(st, rows):
         j, k, l = _unindent_scan(rows, i, tabn, n)
         if l > 0:
@@ -936,32 +949,10 @@ def _block_unindent(st, action):
             if put_back:
                 _put_back_columns(st, rows, put_back, j - l, i)
             st.mb = (st.mb[0], keep)
-            shifted.append((i, j, l, put_back))
     rows.commit()
     st.pt = markers
     _commit(st, before, action)
-    _unindent_replay_places(st, action, shifted)
-
-
-def _unindent_replay_places(st, action, shifted):
-    """Where Ctrl-U and Ctrl-R leave the cursor after a shift to the left.
-
-    The shift is replayed row by row, first row first.  Ctrl-U undoes the
-    last row first, so it ends where the first row's blanks went back: at
-    the end of them.  Ctrl-R ends where the last row's blanks came off, after
-    the columns put back there.  When one row changed, the block after Ctrl-U
-    is the blanks that came back and after Ctrl-R it is the cursor."""
-    if not shifted or not st.undo or st.undo[-1].action is not action:
-        return
-    step = st.undo[-1]
-    row, blanks, taken, _put = shifted[0]
-    step.undo_cursor = (row, blanks)
-    row, blanks, taken, put = shifted[-1]
-    step.redo_cursor = (row, blanks - taken + put)
-    if len(shifted) == 1:
-        first_row, first_blanks, first_taken, _put = shifted[0]
-        step.undo_marks = ((first_row, first_blanks - first_taken), (first_row, first_blanks))
-        step.after.mb = step.after.me = step.redo_cursor
+    _shift_places(st, action, before)
 
 
 def _help_marker(st, action, marker):

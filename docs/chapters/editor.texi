@@ -173,7 +173,9 @@ deleted.  After any Undo or Redo the block lies inside the text.  After
 the Undo or Redo of an action of several pieces the block marks all the
 text it brought back; when it brought back no single run of text, the
 block is the one you had before the action (Undo) or the one it left
-(Redo).  Breakpoints stay on their code when lines are added or
+(Redo).  A command on lines (@kbd{Ctrl-K I}, @kbd{Ctrl-K U}, a comment, a line
+moved, copied or deleted) always gives your block and the cursor back so.
+Breakpoints stay on their code when lines are added or
 removed above them as you type (@key{Return}, a wrapped line, @kbd{Ctrl-Y},
 @key{Backspace} joining two lines), by a block operation (a moved line
 takes its breakpoint along) or by a tool's rewrite of the file, and

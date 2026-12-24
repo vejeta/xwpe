@@ -47,8 +47,9 @@ Bugs fixed in 1.6.x:
   deleted one row and could join the next line to the rest, and Mark Line and a
   second click on a word marked one row.  They work on the whole line now.
   Return, Tab and Backspace take the indent of the line, not of the row.
-* Undo and Redo of Shift-Tab left the cursor and the block elsewhere than they
-  were.  They come back as they were before it, and as it left them.
+* Undo and Redo of Shift-Tab, Ctrl-K I and Ctrl-K U left the cursor and the
+  block elsewhere than they were.  They come back as they were before the
+  command, and with Redo as it left them.
 * An install line of a project longer than 255 characters lost two of them at
   every 255 when the project was written again.  It is kept whole.  A project
   file with a line that goes on into an empty one, or a very long indent, no

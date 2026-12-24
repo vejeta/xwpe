@@ -605,7 +605,9 @@ The original took a block's indent or unindent back one line per
 @kbd{Ctrl-U}, so a block of thirty lines needed thirty, and a small Num.@:
 Undo kept only the last few lines.  One @kbd{Ctrl-U} now gives the whole
 block back and one @kbd{Ctrl-R} shifts it again, because one command is
-one action.
+one action.  @kbd{Ctrl-U} puts the cursor and the block back where they were
+before the command and @kbd{Ctrl-R} where the command left them, as for the
+other commands on lines.
 
 @item Ctrl-O U, M and H
 @cindex undo, help file marks
@@ -630,7 +632,10 @@ that piece gave back.  One @kbd{Ctrl-U} or @kbd{Ctrl-R} of the whole action
 now marks all the text it brought, from its first byte to its last; when
 it brought no single run of text, @kbd{Ctrl-U} gives back the block you
 had before the action and @kbd{Ctrl-R} the block the action left, because
-the block should show what the key did, never only its last piece.
+the block should show what the key did, never only its last piece.  A command
+on lines (a comment, an indent, a line moved, copied or deleted) keeps your
+block: it comes back as the command found it, and with @kbd{Ctrl-R} as the
+command left it.
 
 @item Undo of Ctrl-Y
 The original marked the restored line as a block and left the cursor at
