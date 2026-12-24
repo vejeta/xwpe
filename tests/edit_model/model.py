@@ -2721,8 +2721,8 @@ def _delete_line(st, rows):
     if rows.nlines == n:
         st.fired.append("ctrl_y_only_line")
     rows.delete_line(first, n)
-    st.y = min(first, rows.nlines - 1)
-    # the key's landing: the line that came up, on the column the user chose
+    st.y = first if first < rows.nlines else rows.line_first(rows.nlines - 1)
+    # the key's landing: the line that came up, or the one above the last, on the column the user chose
     st.x = byte_at_col(rows.content(st.y), st.clsv, st.options.tabn)
 
 

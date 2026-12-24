@@ -48,6 +48,24 @@ def _keys(style, name):
     return keymap.keys_for(style, name)
 
 
+@pytest.mark.parametrize("ending", ["", "\n"], ids=["no-last-break", "last-break"])
+@pytest.mark.parametrize("columns", [40, 120, 2000])
+def test_delete_line_on_the_last_line_goes_to_the_line_above(tmp_path, columns, ending):
+    """The line above wraps: the cursor stands in its first row, at every width, and comes back there with Redo."""
+    style = keymap.STYLE_OLD
+    text = " ".join(["xxxx"] * 60) + "\nint zeta = alpha + omega;" + ending
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc="[General]\nMaxColumn : %d\n" % columns) as s:
+        w = s.send(keymap.keys_for(style, "file_end")).win
+        while w.lines[w.cursor[0]][1] == b"":
+            w = s.send(keymap.keys_for(style, "up")).win
+        w = s.send(keymap.keys_for(style, "home")).win
+        assert w.lines[w.cursor[0]][1].startswith(b"int zeta") and w.cursor[0] == len(w.lines) - 1, w.lines[-2:]
+        done = s.send(keymap.keys_for(style, "delete_line")).win
+        assert _place(done) == (0, 0)
+        s.send(keymap.keys_for(style, "undo"))
+        assert s.send(keymap.keys_for(style, "redo")).win.cursor == done.cursor
+
+
 @pytest.mark.parametrize("columns", [40, 120, 2000])
 @pytest.mark.parametrize("at", list(PLACES))
 @pytest.mark.parametrize("style,name", [(keymap.STYLE_MODERN, n) for n in MODERN_COMMANDS]
