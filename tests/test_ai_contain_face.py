@@ -1105,6 +1105,14 @@ def test_net_off_is_refused_with_its_reason_where_the_kernel_cannot_hold_it(face
 
 
 # @scenario SC-ai-contain-face-helper-alone
+def test_net_off_for_the_cli_shape_is_told_it_has_no_view_not_that_the_kernel_cannot(face, workspace):
+    done = face(["--workspace", str(workspace), "--shape", "cli", "--net", "off", "--", "/bin/true"],
+                env={"XWPE_AI_CONTAIN_FORCE": "none"})
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert "gives no sandbox view" in done.stderr and "kernel" not in done.stderr, done.stderr
+
+
+# @scenario SC-ai-contain-face-helper-alone
 def test_a_mask_is_still_refused_where_only_the_helper_holds(face, workspace):
     ran = workspace / "ran"
     done = face(["--workspace", str(workspace), "--mask", str(workspace / "contain_probe.py"), "--",

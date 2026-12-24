@@ -15960,8 +15960,13 @@ static int contain_lane_check_view(WpeContainLane *lane, char *why, size_t n)
  else if (lane->mask.n)
   named = WPE_LANE_OPT_MASK;
  else if (lane->net_asked && lane->net == WPE_CONTAIN_LANE_NET_OFF && !helper_alone) {
-  wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_NET_KERNEL, WPE_LANE_OPT_NET " off");
-  return WPE_CONTAIN_LANE_UNAVAILABLE;
+  /* The kernel is the reason only for a tool command the mode allows: the cli shape and the mode Off
+     never had a view, whatever the kernel holds. */
+  if (lane->shape != WPE_CONTAIN_SHAPE_CLI && wpe_contain_mode() != WPE_CONTAIN_MODE_OFF) {
+   wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_NET_KERNEL, WPE_LANE_OPT_NET " off");
+   return WPE_CONTAIN_LANE_UNAVAILABLE;
+  }
+  named = WPE_LANE_OPT_NET " off";
  }
  if (!named)
   return WPE_CONTAIN_LANE_OK;

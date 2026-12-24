@@ -1771,9 +1771,11 @@ project that leads out counts as outside) and judges where a path really lands:
   the pane's words: `xwpe-contain: [AI] shown to the command because you
   listed it: /home/you/.ssh (a place where credentials are kept).` Where bubblewrap is missing and
   only the helper holds the command, `--rw`, `--ro` and `--net off` are held by
-  the helper (`fs=landlock` in the report); on a kernel where the helper cannot
-  hold the network either (Landlock missing or too old), `--net off` is refused
-  and says that this kernel cannot hold the network without namespaces; `--mask` needs a mount and is
+  the helper (`fs=landlock` in the report); on a system that
+  gives neither namespaces nor the helper's hold, a tool command that asks for
+  `--net off` is refused and told that this kernel cannot hold the network
+  without namespaces (the cli shape and the mode Off are told that the shape or
+  system gives no sandbox view); `--mask` needs a mount and is
   refused there, and so is a `--ro` or `--rw` folder that holds a credential
   place (your home, for example), because only a mount can hide that place
   inside it. `tests/contain_probe.py proof ...` is the check a lane runs
