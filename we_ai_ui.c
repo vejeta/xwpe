@@ -13487,6 +13487,7 @@ static void ai_question_wait_say(unsigned long gen, const char *kind, const char
 #define AI_CLOCK_MAX 32
 
 static int g_ai_review_owed = 0;       /* a run's changes were not shown to him whole */
+static int g_ai_review_of_no_run = 0;  /* the engine never ran: what changed since the checkpoint is his, or another program's */
 
 static int g_ai_review_left = 0;       /* he left it for later with Esc: his next task puts it aside */
 static int g_ai_review_follows_key = 0;   /* his Esc ended the session whose review is owed */
@@ -14538,7 +14539,13 @@ static void ai_review_turn(void *data)
  (void)data;
  if (!g_ai_review_owed || g_ai_waiting_gen != 0 || !WpeEditor || !e_window_top(WpeEditor))
   return;
- g_ai_review_unlooked = 0;            /* the next line looks */
+ g_ai_review_unlooked = 0;            /* the next lines look */
+ if (g_ai_review_of_no_run) {
+  g_ai_review_of_no_run = 0;
+  g_ai_review_owed = g_ai_review_follows_key = 0;
+  wpe_ai_changeset_no_run();
+  return;
+ }
  /* it changed nothing: nothing to ask; after his Esc the review still says what was refused or not seen */
  if (!wpe_ai_changeset_keep(e_window_top(WpeEditor), 0) && !(g_ai_review_follows_key && ai_question_may_open())) {
   g_ai_review_owed = g_ai_review_follows_key = 0;
@@ -14563,8 +14570,10 @@ static void ai_review_turn(void *data)
  */
 static void ai_review_owe(void)
 {
- if (!wpe_ai_changeset_unseen() || g_ai_review_owed)
+ if (!wpe_ai_changeset_unseen() || g_ai_review_owed) {
+  g_ai_review_of_no_run = 0;           /* it speaks of this end alone */
   return;
+ }
  g_ai_review_owed = 1;
  wpe_ai_trace("review owed");
  (void)wpe_paint_at_turn(ai_review_turn, NULL, AI_REVIEW_WHAT);   /* refused: the next task or start shows it */
@@ -28888,8 +28897,7 @@ static void host_end_judged(const char *fallback)
  g_host_end_deferred = 0;
  if (!g_host)
   return;
- if (wpe_host_never_ran(g_host) && host_checkpoint_is_its_own())
-  wpe_ai_changeset_no_run();           /* what changed since the checkpoint is his, or another program's */
+ g_ai_review_of_no_run = wpe_host_never_ran(g_host) && host_checkpoint_is_its_own();
  if (wpe_host_replaced_folder(g_host, folder, sizeof folder)) {
   host_end_replaced_line(line, sizeof line, folder);
   e_ai_host_end(line);
@@ -31134,7 +31142,8 @@ static int host_session_opens(FENSTER *f, const char *resume)
  g_host = host_start_session(f, resume, err, sizeof err);
  if (!g_host) {
   host_say_start_failed(f, err);
-  wpe_ai_changeset_no_run();      /* no process of the engine ever was */
+  g_ai_review_of_no_run = 1;      /* no process of the engine ever was */
+  ai_review_owe();
   return 0;
  }
  g_host_win = f; g_host_cn = f->ed;

@@ -85,7 +85,7 @@ def test_an_engine_that_never_ran_has_nothing_to_review(tmp_path, kind, reason):
     _, _, trace, _, _ = _session(tmp_path, kind, 80)
     assert reason in trace, trace[-1500:]
     assert "changeset dropped: nothing of the assistant ran" in trace, trace[-1500:]
-    assert "review owed" not in trace and "review question waits" not in trace, trace[-1500:]
+    assert "changeset looked" not in trace and "review question waits" not in trace, trace[-1500:]
     kept = tmp_path / ".local/state/xwpe/checkpoints"
     assert not kept.exists() or not list(kept.iterdir()), list(kept.iterdir())
 
