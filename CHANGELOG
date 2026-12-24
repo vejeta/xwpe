@@ -20,10 +20,19 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Ctrl-U after Delete or a typed letter over a selection that began on an empty
+  first row marked the selection from its second row, so Block > Copy after it
+  copied one line break too few.  Ctrl-U now marks the selection as it was.
+* A wrapped line lost its breakpoint when Ctrl-T or Delete took the whole of
+  its first row though the line went on; the breakpoint now stands on the
+  row that became the line's first.  Ctrl-T that takes the whole last row now
+  leaves the cursor where the text ends, behind it, not at the start of the
+  row above.
 * Ctrl-Y (Redo) after Alt-Up, Alt-Down or Duplicate Line put the cursor where
   Ctrl-U had left it, not where the command had left it with the moved or
   copied line.  Ctrl-U puts the cursor back where it was before the command,
-  and Ctrl-Y where the command left it.
+  and Ctrl-Y where the command left it; Ctrl-U also gives back the block you
+  had marked.
 * Block > Copy, Edit > Paste, Block > Move and Block > Delete through a wrapped
   line could take the breakpoint off the line below, or off the line that
   became the first of the file.  A line keeps its breakpoint when it is still

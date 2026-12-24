@@ -69,6 +69,9 @@
 #define E_UNDO_BLOCK_KEPT       64  /* a, e and blk_left hold the block before and after the
                                         change: a replay that finds the block as the change
                                         left it gives back the block as it found it */
+#define E_UNDO_BLOCK_AS_STEP   128   /* with E_UNDO_STEP_BLOCK: a replay of the step marks the
+                                        step's own block, not the text it brought back (a
+                                        selection deleted or typed over) */
 
 /* What e_buffer_change_end tells its caller. */
 #define E_BUFFER_CHANGE_NONE     0   /* the bracket judged that the text did not change: no
@@ -200,6 +203,9 @@ int    e_buffer_block_is_open(BUFFER *b);
 int    e_buffer_step_pieces(const BUFFER *b);
 void   e_buffer_redo_view_keep(BUFFER *b, int n);
 void   e_buffer_cursor_view_keep(BUFFER *b, int n, const POINT *before, const POINT *after);
+void   e_buffer_selection_block_keep(BUFFER *b, int n);
+int    e_buffer_row_has_breakpoint(const BUFFER *b, int y);
+void   e_buffer_breakpoint_hand_down(BUFFER *b, int y);
 void   e_buffer_find_set(BUFFER *b, int y, int xa, int xe);
 int    e_buffer_find_mark_erase_due(BUFFER *b);
 void   e_buffer_find_mark_erased(BUFFER *b);

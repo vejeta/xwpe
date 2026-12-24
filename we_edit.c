@@ -5463,6 +5463,7 @@ static void e_selection_run(FENSTER *f, int piece, const unsigned char *text, in
  if (r == E_BUFFER_OK)
  {
   e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
+  e_buffer_selection_block_keep(b, e_buffer_step_pieces(b));   /* Ctrl-U marks what was selected */
   if (piece == E_SEL_PIECE_BREAK)
    e_auto_indent_mark_new_line(b, p.indent);
  }
@@ -5870,7 +5871,7 @@ static int e_del_pull_bytes(BUFFER *b, int y, int kept)
  */
 int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
 {
- int len, i, j, ended_line;
+ int len, i, j, ended_line, hands;
 
  if (e_buffer_change_refused(b))
   return(E_CHAR_REFUSED);
@@ -5881,6 +5882,8 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
  len = wpe_row_len(b, y);
  ended_line = wpe_row_ends_line(b, y);
  if (ended_line) len++;
+ hands = (len <= n && !ended_line && e_buffer_row_has_breakpoint(b, y) &&
+          (y == 0 || wpe_row_ends_line(b, y - 1)));
  for (j = x; j <= len - n; ++j) *(b->bf[y].s+j) = wpe_row_byte(b, y, j+n)
   ;
  if (len > n)
@@ -5890,6 +5893,15 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
  if (len <= n)
  {
   e_del_line(y, b, s);
+  if (hands)
+   e_buffer_breakpoint_hand_down(b, y);       /* the line goes on: its next row is now its first */
+  if (b->change_depth == 1 && x == 0 && y > 0 && y >= b->mxlines)
+  {
+   /* The last row went: the text now ends at the end of the row above, and that is where the
+      cursor stands after the key, and after Ctrl-R. */
+   e_buffer_cursor_set(b, b->mxlines - 1, wpe_row_len(b, b->mxlines - 1));
+   e_buffer_change_cursor_after(b);
+  }
   /* The line break of a wrapped line's last row went with it: the line below
      now goes on that line, so its first row is no line and keeps no
      breakpoint. */

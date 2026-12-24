@@ -919,6 +919,65 @@ def test_a_delete_in_a_wrapped_line_takes_up_the_words_that_fit_as_the_reader_cu
     assert bad == [], "the editor's rows differ from the reader's rows of the same text: %r" % bad
 
 
+def _send_named(s, style, *names):
+    got = None
+    for n in names:
+        got = s.send(keymap.keys_for(style, n)).win
+    return got
+
+
+# @scenario SC-edit-model-26
+def test_a_wrapped_line_keeps_its_breakpoint_when_a_key_takes_its_whole_first_row(tmp_path):
+    """Max. Columns 40: a line of 47 letters and more behind them is two rows or more, with a breakpoint on it.
+    Ctrl-T takes the whole first row, the line goes on, and the breakpoint stands on the row that is now its first."""
+    rc = "[General]\nMaxColumn : 40\n"
+    text = "Z" * 47 + "be \u8a9e  seven77  seven77\n"
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc=rc) as s:
+        got = _send_named(s, keymap.STYLE_OLD, "file_start", "toggle_breakpoint")
+        assert sorted(got.brp) == [0] and got.lines[0][0] == "S", (got.brp, got.lines)
+        got = _send_named(s, keymap.STYLE_OLD, "delete_word")
+        assert got.lines[0][1].startswith(b"ZZZZZZZbe"), got.lines
+        assert sorted(got.brp) == [0], "the breakpoint of the line after the key: %s" % sorted(got.brp)
+
+
+# @scenario SC-edit-model-26
+def test_delete_word_over_the_whole_last_row_leaves_the_cursor_where_the_text_ends(tmp_path):
+    """Max. Columns 40: the last row of the file, a word of nine letters behind a dash, is taken whole by Ctrl-T.
+    The row goes and the cursor stands where the text now ends, behind the dash, not at the start of that row."""
+    rc = "[General]\nMaxColumn : 40\n"
+    text = "aaaa bbbb cccc dddd eeee ffff gg x-LLLLLLLLL\n"
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc=rc) as s:
+        got = _send_named(s, keymap.STYLE_OLD, "file_end")
+        last = len(got.lines) - 1
+        assert got.lines[last][1] == b"LLLLLLLLL" and last > 0, got.lines
+        got = _send_named(s, keymap.STYLE_OLD, "home", "delete_word")
+        assert len(got.lines) == last
+        assert got.cursor == (last - 1, len(got.lines[last - 1][1])), (got.cursor, got.lines)
+
+
+# @scenario SC-edit-model-26
+def test_a_selection_deleted_from_a_leading_empty_row_comes_back_marked_from_it(tmp_path):
+    """Selection block mode, a text with an empty first row marked whole with Ctrl-K X and deleted by Delete: Ctrl-U
+    brings the text back and marks it as it was marked, from the empty first row, so Ctrl-K C after it copies the
+    line break too.  The keys are those a shrunk walk left."""
+    from edit_model import option_row
+    from edit_model.oracle import CTRL_RIGHT, CTRL_U_KEY, DELETE, ENTER, SHIFT_RIGHT, alt
+    rc = "[General]\nOptions2 : 1176\nMaxColumn : 118\nTab : 8\nNumUndo : 10\n"
+    with EditSession(str(tmp_path), option_row.FILE_TEXT["mixed"], filename="t.c", xwperc=rc) as s:
+        s.send([ENTER])
+        s.send([alt("s"), "r", "l", "i", "n", "e", alt("n"), "Z", "Z", alt("p"), alt("g"), alt("a")])
+        if s.last.ctx != "edit":
+            s.send([ESC])
+        s.send([SHIFT_RIGHT])
+        s.send([CTRL_RIGHT])
+        got = s.send([ctrl("k"), "x"]).win
+        before = (got.mb, got.me)
+        assert before[0] == (0, 0), before
+        s.send([DELETE])
+        got = s.send([CTRL_U_KEY]).win
+    assert (got.mb, got.me) == before, "the block after Ctrl-U: %s, it was %s" % ((got.mb, got.me), before)
+
+
 # @scenario SC-edit-model-26
 def test_a_window_scrolled_right_shows_no_end_sign_for_a_row_that_ends_left_of_it(tmp_path):
     """Options > Show Endmark: the sign stands where the row ends.  A window scrolled to the right shows nothing of

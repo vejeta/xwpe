@@ -1947,7 +1947,7 @@ static void buffer_step_block_pass(const Undo *from, Undo *to)
   to->blk_before[i] = from->blk_before[i];
   to->blk_after[i] = from->blk_after[i];
  }
- to->flags |= E_UNDO_STEP_BLOCK;
+ to->flags |= E_UNDO_STEP_BLOCK | (from->flags & E_UNDO_BLOCK_AS_STEP);
 }
 
 /**
@@ -5560,7 +5560,7 @@ static void buffer_shell_records_move(BUFFER *shell, BUFFER *b, int off)
  {
   next = rec->next;
   rec->next = NULL;
-  rec->flags &= ~(E_UNDO_MORE | E_UNDO_STEP_BLOCK);
+  rec->flags &= ~(E_UNDO_MORE | E_UNDO_STEP_BLOCK | E_UNDO_BLOCK_AS_STEP);
   buffer_record_from_shell(rec, off);
   e_buffer_record_push(b, rec);
  }
@@ -8501,7 +8501,7 @@ static int buffer_replay_step(BUFFER *b, Undo *top, int *taken)
  buffer_step_block_pass(top, pushed);
  if (*taken == 1)
   buffer_replay_block_pass(top, pushed);   /* one record: its inverse is the one pushed */
- if (top->flags & E_UNDO_CURSOR_VIEW)
+ if (top->flags & (E_UNDO_CURSOR_VIEW | E_UNDO_BLOCK_AS_STEP))
  {
   buffer_step_block_after_replay(b, top, NULL);   /* the step's own block, not the text it brought */
   return(r);
@@ -8876,6 +8876,60 @@ void e_buffer_cursor_view_keep(BUFFER *b, int n, const POINT *before, const POIN
   rec->blk_after[0] = blk_after[0];
   rec->blk_after[1] = blk_after[1];
   rec->flags |= E_UNDO_STEP_BLOCK;
+ }
+}
+
+/**
+ * e_buffer_row_has_breakpoint - Does row @y of @b carry a breakpoint?
+ */
+int e_buffer_row_has_breakpoint(const BUFFER *b, int y)
+{
+ const int *brp = buffer_brp((BUFFER *) b);
+
+ return(brp != NULL && y >= 0 && brp_has(brp, y));
+}
+
+/**
+ * e_buffer_breakpoint_hand_down - The first row of a line that goes on was
+ * taken away and the next row of the line now stands at row @y: the line
+ * keeps its breakpoint, which stands on that row.
+ *
+ * The row taken away left a place in the margin, so no memory is asked.
+ */
+void e_buffer_breakpoint_hand_down(BUFFER *b, int y)
+{
+ int *brp = buffer_brp(b);
+
+ if (brp == NULL || y < 0 || y >= b->mxlines || brp_has(brp, y))
+  return;
+ brp[++brp[0]] = y;
+ if (buffer_keeps_history(b))
+  wpe_buffer_lines_moved(b, y, 1, 1, 0, NULL, 0, &y, 1);
+}
+
+/**
+ * e_buffer_selection_block_keep - Make Ctrl-U give back the block the open
+ * step began with, and Ctrl-R the one it ends with.
+ * @n: how many records the step has made.
+ *
+ * What the user gets: a selection deleted or typed over comes back selected
+ * as it was, from its first byte to its last, whatever bytes the text before
+ * and after the change share.  The cursor places are not touched.
+ */
+void e_buffer_selection_block_keep(BUFFER *b, int n)
+{
+ Undo *rec;
+ POINT blk_after[BUFFER_BLOCK_MARKS];
+
+ if (!buffer_block_get(b, blk_after))
+  return;
+ for (rec = b->ud; rec != NULL && n > 0; rec = rec->next, n--)
+ {
+  rec->blk_before[0] = b->step_blk[0];
+  rec->blk_before[1] = b->step_blk[1];
+  rec->blk_after[0] = blk_after[0];
+  rec->blk_after[1] = blk_after[1];
+  rec->flags |= E_UNDO_STEP_BLOCK | E_UNDO_BLOCK_AS_STEP;
  }
 }
 
