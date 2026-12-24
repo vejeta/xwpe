@@ -1419,10 +1419,10 @@ def test_the_last_row_of_a_wrapped_line_moved_up_the_line_loses_no_text(tmp_path
     style = keymap.STYLE_OLD
     with EditSession(str(tmp_path), line.decode() + "\nend\n", filename="t.txt",
                      xwperc="[General]\nMaxColumn : %d\n" % width) as s:
-        w = _send_named(s, style, "file_end", "up", "up", "home")
-        while w.lines[w.cursor[0]][0] != "H" or w.lines[w.cursor[0]][1] == b"end":
-            w = _send_named(s, style, "down" if w.lines[w.cursor[0]][0] == "S" else "up")
-        last = bytes(w.lines[w.cursor[0]][1])
+        w = _send_named(s, style, "file_start")
+        end = [e for e, _d in w.lines].index("H")       # the wrapped line's last row
+        w = _send_named(s, style, *(["down"] * end))
+        last = bytes(w.lines[end][1])
         assert w.cursor[0] >= 3 and line.endswith(last), (w.cursor, last)
         w = _send_named(s, style, "home", "block_begin", "end", "block_end", "file_start", *(["right"] * column))
         rows = w.lines

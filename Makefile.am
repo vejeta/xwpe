@@ -3325,6 +3325,7 @@ tests/stubs/slowbuild/gcc \
   tests/edit_model/lines.py \
   tests/edit_model/cdriver.py \
   tests/edit_model/covering.py \
+  tests/edit_model/faultsweep.py \
   tests/edit_model/golden.py \
   tests/edit_model/gui_session.py \
   tests/edit_model/__init__.py \
@@ -3754,6 +3755,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_edit_model_beautify_record.py \
   tests/test_edit_model_undo_places.py \
   tests/test_edit_model_followups.py \
+  tests/test_edit_model_fault_prefix.py \
+  tests/test_edit_model_whole_rows.py \
   tests/test_edit_model_line_places.py \
   tests/test_edit_model_letters_kept.py \
   tests/test_edit_model_paste.py \

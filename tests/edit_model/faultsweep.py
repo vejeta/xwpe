@@ -25,9 +25,9 @@ Run as a script::
 """
 import argparse
 import collections
+import contextlib
 import json
 import os
-import shutil
 import sys
 import tempfile
 
@@ -44,8 +44,9 @@ SHORT_BUDGET = (1, 1, 25)
 # two replays.
 POINTS = ("block-move", "block-copy", "shift", "help-marks", "replace", "undo", "redo")
 PER_ACTION = 12
-# An action still refused with this many allocations granted never goes through.
-ALLOCATIONS_MAX = 1 << 16
+# An action still refused with 2 to this power allocations granted never goes
+# through.
+DOUBLINGS_MAX = 16
 # More entries of a point than a walk has: the fault never fires, and the
 # trace counts the entries.  It is the most the seam takes
 # (WPE_TEST_FAULT_COUNT_MAX).
@@ -123,15 +124,15 @@ class Sweep:
         self.most = 0
         self.wrong = []
 
+    @contextlib.contextmanager
     def session(self, point, n, k):
-        """A fresh editor on the walk's file with the refusal armed."""
+        """A fresh editor on the walk's file with the refusal armed, in a folder that goes with it."""
         self.sessions += 1
-        folder = tempfile.mkdtemp(dir=self.base)
-        s = EditSession(folder, self.setup["seed"], filename=self.setup["filename"], xwperc=self.setup["xwperc"],
-                        binary=self.binary, file_mode=self.setup["file_mode"],
-                        env_extra={"XWPE_TEST_FAULT": "%s:%d@%d" % (point, n, k)})
-        s.folder = folder
-        return s
+        with tempfile.TemporaryDirectory(dir=self.base) as folder, EditSession(
+                folder, self.setup["seed"], filename=self.setup["filename"], xwperc=self.setup["xwperc"],
+                binary=self.binary, file_mode=self.setup["file_mode"],
+                env_extra={"XWPE_TEST_FAULT": "%s:%d@%d" % (point, n, k)}) as s:
+            yield s
 
     @staticmethod
     def type(s, step):
@@ -145,8 +146,7 @@ class Sweep:
         one action, taken at its first entry."""
         found = []
         for point in POINTS:
-            s = self.session(point, 1, NEVER)
-            try:
+            with self.session(point, 1, NEVER) as s:
                 entries = 0
                 for i, step in enumerate(self.steps):
                     self.type(s, step)
@@ -154,9 +154,6 @@ class Sweep:
                     if here:
                         found.append(Target(i, point, entries + 1))
                     entries += here
-            finally:
-                s.close()
-                shutil.rmtree(s.folder, ignore_errors=True)
         return sorted(found)
 
     def refused(self, t, n):
@@ -164,8 +161,7 @@ class Sweep:
         refused.  True when the action was refused, False when it was made;
         what is wrong goes to ``wrong``."""
         step = self.steps[t.step]
-        s = self.session(t.point, n, t.entry)
-        try:
+        with self.session(t.point, n, t.entry) as s:
             for before in self.steps[:t.step]:
                 self.type(s, before)
             start = state_of(s.last)
@@ -193,9 +189,6 @@ class Sweep:
             if bad:
                 self.note(t, n, "the same key after the refusal gave another", bad)
             return True
-        finally:
-            s.close()
-            shutil.rmtree(s.folder, ignore_errors=True)
 
     def note(self, t, n, what, fields):
         self.wrong.append({"walk": self.name, "step": t.step, "action": self.steps[t.step].name, "point": t.point,
@@ -211,19 +204,14 @@ class Sweep:
                 seen[n] = self.refused(t, n)
             return seen[n]
 
-        top = 1
-        while refused(top):
-            top *= 2
-            if top > ALLOCATIONS_MAX:
-                self.note(t, top, "it is refused however much memory it gets", [])
-                return
-        low = top // 2                           # refused there (or 0), made at top
-        while top - low > 1:
-            mid = (low + top) // 2
-            if refused(mid):
-                low = mid
-            else:
-                top = mid
+        doublings = next((e for e in range(DOUBLINGS_MAX + 1) if not refused(1 << e)), None)
+        if doublings is None:
+            self.note(t, 1 << DOUBLINGS_MAX, "it is refused however much memory it gets", [])
+            return
+        low = (1 << doublings) // 2              # refused there (or 0), made at twice that
+        for e in range(doublings - 2, -1, -1):   # each half the step of the one before
+            if refused(low + (1 << e)):
+                low += 1 << e
         self.most = max(self.most, low)
         wanted = range(1, low + 1)
         if low > PER_ACTION:
