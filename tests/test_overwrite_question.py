@@ -237,3 +237,37 @@ def test_no_and_esc_write_nothing(tmp_path, answer):
         assert s.alive()
     assert _read(target) == OLD
     assert stat.S_IMODE(os.stat(target).st_mode) == 0o2755
+
+
+def _question_names(shown, name):
+    """The question about overwriting is on screen and the line before its words names @name."""
+    lines = shown.splitlines()
+    for i, line in enumerate(lines):
+        if QUESTION in line:
+            return any(name in l for l in lines[max(0, i - 2):i + 1])
+    return False
+
+
+# @scenario SC-unsaved-text-72
+def test_enter_after_no_acts_on_the_name_the_field_shows(tmp_path):
+    """Save As onto x.c asks about overwriting it; No leaves the Name field
+    holding x.c, and Enter then acts on that name: it asks about x.c again
+    (it used to ask about t.c, the first file of the list, which the field did
+    not show) and writes nothing to t.c."""
+    work, env = _setup(tmp_path)
+    target = _put(work, "x.c", OLD, 0o644)
+    own = os.path.join(work, "t.c")
+    with WpeSession(work, SEED, env_extra=env) as s:
+        _save_as(s, "x.c")
+        assert _question_names(_screen(s), "x.c"), _screen(s)
+        s.key("n")
+        time.sleep(SETTLE_S)
+        s.key("\r")
+        time.sleep(SETTLE_S)
+        shown = _screen(s)
+        assert _question_names(shown, "x.c"), "Enter asked about another file than the field shows:\n" + shown
+        s.key("n")
+        time.sleep(SETTLE_S)
+        assert s.alive()
+    assert _read(target) == OLD
+    assert _read(own) == SEED

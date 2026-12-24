@@ -1878,7 +1878,7 @@ int WpeHandleFileManager(ECNT * cn)
           }
           else if(i == 'N')
           {
-            c = AltF;
+            c = AltN;            /* back to the name field, which still shows the name asked about */
             break;
           }
         }
