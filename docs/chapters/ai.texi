@@ -1319,7 +1319,10 @@ sandbox, macOS, the BSDs), every command asks after a read, with
 @samp{xwpe cannot close the internet for a command on this system}, and
 @kbd{a} makes it one question.  A command that fails for want of the network
 tells the model in one line (@samp{this ran without network; mark it [net] if
-it needs it}).  A command you typed yourself, as a whole line, is not held,
+it needs it}).  With web access off a command marked @samp{[net]} is asked at
+every dial, also before a read: @kbd{y} opens the internet for that command and
+nothing else, so one @command{npm install} or @command{git fetch} does not mean
+turning web access on.  A command you typed yourself, as a whole line, is not held,
 unless a file it names changed since you typed it.  The engine's @code{Bash} cannot be closed command by
 command: when its session started with the open network it asks, and one
 @kbd{y} covers the same command.  The engine keeps the network it started

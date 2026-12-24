@@ -1335,7 +1335,7 @@ wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int wi
                                           wpe_ai_captured_fn done, void *ud)
 {
  /* the web switch opens the network of the command, behind the blackholes, unless the caller closes it */
- int web = with_net && wpe_ai_web_state() == WPE_AI_WEB_ON;
+ int web = with_net == WPE_AI_NET_THIS_COMMAND || (with_net && wpe_ai_web_state() == WPE_AI_WEB_ON);
 
  if (with_git && web)
   return ai_capture_start(cmd, timeout_s, done, ud, &wpe_contain_tool_web_git);

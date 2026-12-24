@@ -521,7 +521,10 @@ network *closed*, without a question, so `make`, `git status` and `ls` never
 ask. A command that needs the network is marked `[net]` by the model (as git
 work is `[git]`): that one asks, shown whole, and one `y` covers that same
 command for the conversation; a command that fails for want of the network
-tells the model so in one line, so `npm install` asks once. The engine's Bash,
+tells the model so in one line, so `npm install` asks once. **With web access
+off** a `[net]` command is asked too, at every dial and also before a read: `y`
+opens the internet for that command and nothing else, so one `npm install` or
+`git fetch` does not mean turning web access on. The engine's Bash,
 which cannot be closed command by command, asks when its session started with
 the open network, and one `y` covers the same command. The question reads
 "This command wants the internet:", the command alone on the next row, one

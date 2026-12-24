@@ -379,7 +379,8 @@ char *wpe_ai_shell_quote_dup(const char *src);
 typedef struct wpe_ai_capture wpe_ai_capture;
 typedef void (*wpe_ai_captured_fn)(char *result, int status, int timed_out, void *ud);
 /* @with_net: the command has the network the web switch gives (the open one with the switch on); 0 closes it, as it
-   is when the switch is off. */
+   is when the switch is off; WPE_AI_NET_THIS_COMMAND opens it for this command, whatever the switch says. */
+#define WPE_AI_NET_THIS_COMMAND 2
 wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int with_git, int with_net,
                                           wpe_ai_captured_fn done, void *ud);
 /* Esc or the task's end: the command is ended, @done never comes. */

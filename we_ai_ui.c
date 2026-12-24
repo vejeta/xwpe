@@ -565,7 +565,7 @@ static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg);
 static void ai_taint_note_file(const char *path);
 static int ai_taint_command_ask(const char *command, int reaches, int no_sandbox);
 static void ai_taint_command_settle(const char *command, int ok);
-static int ai_command_net(const char *command, int marked);
+static int ai_command_net(const char *command, int web, int marked);
 static int ai_command_asks(const char *command, int web, int marked);
 static int ai_taint_settle(const char *host, int ok);
 static void ai_taint_note_command(const char *command);
@@ -23206,7 +23206,7 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
  }
  if (!approved)
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_RUN_COMMAND, shown, refusal));
- net = ai_command_net(arg, with_net);   /* judged before its own output counts as read */
+ net = ai_command_net(arg, web, with_net);  /* judged before its own output counts as read */
  ai_taint_note_command(arg);        /* whatever it prints is text read from here on */
  ai_result_from_command(arg);
  if (with_git) wpe_ai_git_identity_hand(f);
@@ -23751,8 +23751,9 @@ static enum ai_tool_step ai_tool_command_start(const char *cmd, int report_timeo
   return ai_step_result(text, strdup(AI_TOOL_NOT_STARTED_RESULT));
  g_ai_page.report_timeout = report_timeout;
  g_ai_page.with_git = with_git;
- g_ai_page.net_closed = !with_net && wpe_ai_web_state() == WPE_AI_WEB_ON;
  wpe_home_hold_note_forget();
+ g_ai_page.net_closed = with_net != WPE_AI_NET_THIS_COMMAND && (!with_net || wpe_ai_web_state() != WPE_AI_WEB_ON) &&
+                        wpe_contain_net_can_close() && wpe_contain_net_open(&wpe_contain_tool_web);
  g_ai_page.capture = wpe_ai_capture_start_tool(cmd, e_ai_tool_timeout, with_git, with_net,
                                                ai_page_command_done, NULL);
  g_ai_page.home_state = wpe_home_hold_note(g_ai_page.home_note, sizeof g_ai_page.home_note);
@@ -23939,33 +23940,69 @@ static void ai_taint_command_settle(const char *command, int ok)
  if (ai_taint_settle(NULL, ok)) ai_taint_command_answered(command, ok);
 }
 
+/* Why a [net] command asks while web access is off. */
+#define AI_NET_ONCE_SUFFIX "Web access is off. y opens the internet for this command and for nothing else."
+
+/**
+ * ai_net_command_known - Did the user already say what a [net] command may do in this conversation?
+ * Return: 1 when he allowed it, typed it himself, or answered a (all commands).
+ */
+static int ai_net_command_known(const char *command)
+{
+ return wpe_ai_taint_all_commands() || wpe_ai_taint_command_typed(command) || wpe_ai_taint_command_allowed(command);
+}
+
+/**
+ * ai_net_command_ask - The question of a [net] command while web access is off.
+ * @command: the command.
+ *
+ * What the user gets: npm install or git fetch can run without turning web access on for everything: the command
+ * is shown whole, one y opens the internet for it, and it is not asked again in this conversation.
+ * Return: as ai_taint_command_ask.
+ */
+static int ai_net_command_ask(const char *command)
+{
+ int owed = ai_taint_command_ask(command, 0, 0);          /* no words of an older question are left */
+
+ if (owed != 0 || ai_net_command_known(command)) return owed;
+ if (wpe_ai_taint_command_refused(command)) return AI_TAINT_COMMAND_REFUSED;
+ ai_taint_lead = strdup(AI_TAINT_COMMAND_LEAD);
+ ai_taint_suffix = strdup(AI_NET_ONCE_SUFFIX);
+ g_ai_offer_all = 1;
+ wpe_ai_trace("net asks command, web off");
+ return ai_taint_lead && ai_taint_suffix ? 1 : -1;
+}
+
 /**
  * ai_command_asks - Put the words of the question the editor's own run_command owes, if it owes one.
  * @command: the command; @web: the web switch is on; @marked: the model marked it [net].
  * Return: as ai_taint_command_ask.
  *
- * With a sandbox that closes the network the question is for a [net] command, with the switch on and the network
- * open.  Without one, the network is the machine's whatever the switch says and every command asks.
+ * With a sandbox that closes the network the question is for a [net] command: after a read with the switch on,
+ * always with it off.  Without one, the network is the machine's whatever the switch says and every command asks.
  */
 static int ai_command_asks(const char *command, int web, int marked)
 {
  int closes = wpe_contain_net_can_close();
 
  if (!closes) return ai_taint_command_ask(command, 1, 1);
+ if (!web && marked && wpe_contain_net_open(&wpe_contain_tool_web)) return ai_net_command_ask(command);
  return ai_taint_command_ask(command, web && marked && wpe_contain_net_open(&wpe_contain_tool_web), 0);
 }
 
 /**
  * ai_command_net - Does the editor's own run_command get the network?
- * @command: the command; @marked: the model marked it [net].
- * Return: 1 when it runs as the web switch says (open with the switch on), 0 when its network is closed.
+ * @command: the command; @web: the web switch is on; @marked: the model marked it [net].
+ * Return: 1 when it runs as the web switch says (open with the switch on), 0 when its network is closed,
+ * WPE_AI_NET_THIS_COMMAND when the user opened it for this command though the switch is off.
  *
  * What the user gets: before anything was read a command runs as it always did.  After a read it runs with the
  * network closed and without a question, unless the model marked it [net] (it asks, in ai_taint_command_ask),
  * or the user typed that command himself.  So make, git status and ls never ask.
  */
-static int ai_command_net(const char *command, int marked)
+static int ai_command_net(const char *command, int web, int marked)
 {
+ if (!web && marked && wpe_contain_net_can_close() && ai_net_command_known(command)) return WPE_AI_NET_THIS_COMMAND;
  if (!wpe_ai_taint_source() || wpe_ai_taint_command_typed(command)) return 1;
  if (wpe_ai_taint_all_commands() || !wpe_contain_net_can_close()) return 1;   /* he said a, or nothing closes it */
  return marked;
