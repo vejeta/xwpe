@@ -21463,8 +21463,8 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
    /* Source file not found -- stepped into system/library code.
       Set a temporary breakpoint at the next user function (main)
       and continue, skipping all libc frames. */
-   if (e_deb_type == DEB_GDB && !e_d_source_is_users(file))
-    return(e_d_ga_leave_unknown_source(cn));
+   if (asked == E_D_SOURCE_STOP && e_deb_type == DEB_GDB && !e_d_source_is_users(file))
+    return(e_d_ga_leave_unknown_source(cn));   /* looking at a frame never runs the program */
    WPE_FMT_SHOWN(str, E_D_CANTFILE_FMT, file);     /* the table's entry, which the compiler checks here */
    return(e_error_around(str, file, 0, f->fb));
   }

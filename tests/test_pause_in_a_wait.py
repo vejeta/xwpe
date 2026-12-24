@@ -270,6 +270,36 @@ def test_pause_where_the_library_waits_marks_his_line_not_the_librarys(tmp_path)
         assert "subprocess.py" not in _text(w), _text(w)
 
 
+C_CRASH_IN_LIBC = ('#include <string.h>\n\nint main(void)\n{\n  const char *p = 0;\n'
+                   '  return (int)strlen(p);\n}\n')
+PROGRAM_ENDED_WORDS = "terminated with signal"
+
+
+# @scenario SC-debug-45
+def test_enter_on_a_library_frame_in_the_stack_window_never_runs_the_program(tmp_path):
+    """C under gdb crashes in strlen (libc, no source here).  Enter on that frame in the Stack
+    window only selects it and says its source is not here; the crashed program stays."""
+    require("gcc", "gdb")
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), C_CRASH_IN_LIBC, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "SIGSEGV" in _text(w), PAUSE_START_S,
+                          what="the box that names the signal"), _text(w)
+        assert wait_trace(w, str(trace), QUIET_LINE, PAUSE_START_S), "the box's second never ended"
+        w.key("\r", delay=0.6)
+        w.key(CTRL_G, "k", delay=1.0)
+        assert wait_until(w, lambda: " Stack " in _text(w), PAUSE_STOP_S,
+                          what="the Stack window"), _text(w)
+        w.key("\r", delay=0.5)
+        assert wait_until(w, lambda: "Can't find file" in _text(w) or "no source" in _text(w).lower(),
+                          PAUSE_STOP_S, what="the words about the missing source"), _text(w)
+        assert PROGRAM_ENDED_WORDS not in _text(w), _text(w)
+
+
 # After a session through an adapter, Run starts the file on top, not the earlier Rust or Go one.
 OTHER_FIRST = {
     "rust-gdb": ("main.rs", RUST_SLEEP, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
