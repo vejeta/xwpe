@@ -263,10 +263,11 @@ def _long_state(length, y, x):
 
 # @scenario SC-edit-model-68
 def test_a_comment_keeps_the_cursor_on_its_character_in_a_line_of_two_rows():
-    """Two rows already: the cursor on the f stays before the f, two bytes on."""
+    """Two rows already: the cursor on the f stays before the f.  The line has no blank but the one behind the mark, so
+    the mark stands on a row of its own, as when the file is opened."""
     st = _long_state(200, 0, 5)
     done = _do(st, "comment_toggle")
-    assert done.rows[0].data.startswith(b"# abcdef") and (done.y, done.x) == (0, 7)
+    assert [r.data[:6] for r in done.rows[:2]] == [b"# ", b"abcdef"] and (done.y, done.x) == (1, 5)
     assert (_do(done, "undo").y, _do(done, "undo").x) == (0, 5)
 
 
@@ -285,16 +286,16 @@ def test_a_comment_keeps_a_cursor_on_the_second_row_of_a_line_on_its_character()
 
 # @scenario SC-edit-model-68
 def test_a_comment_keeps_the_cursor_on_its_character_in_a_line_the_mark_makes_wrap():
-    """119 bytes and a two byte mark make the line wrap: the line has an added
-    row, and the cursor is still before the f, back where it was after Ctrl-U
-    and where it was left after Ctrl-R."""
+    """119 bytes and a two byte mark make the line wrap behind the blank of the
+    mark: the line has an added row, and the cursor is still before the f, back
+    where it was after Ctrl-U and where it was left after Ctrl-R."""
     st = _long_state(119, 0, 5)
     done = _do(st, "comment_toggle")
-    assert len(done.rows) == 2 and (done.y, done.x) == (0, 7)
+    assert len(done.rows) == 2 and (done.y, done.x) == (1, 5)
     undone = _do(done, "undo")
     assert (undone.y, undone.x) == (0, 5)
     redone = _do(undone, "redo")
-    assert (redone.y, redone.x) == (0, 7)
+    assert (redone.y, redone.x) == (1, 5)
 
 
 # @scenario SC-edit-model-68

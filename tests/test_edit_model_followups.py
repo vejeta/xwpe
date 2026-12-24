@@ -1695,9 +1695,9 @@ def test_the_indent_of_a_last_line_with_no_break_is_made_again(tmp_path, last, k
 
 # @scenario SC-edit-model-26
 def test_a_line_joined_to_a_wrapped_row_gives_its_breakpoint_up_and_ctrl_u_brings_it_back(tmp_path):
-    """Max. Columns 20.  Delete to End of Line at the start of a wrapped line's last row leaves an empty row there;
-    Backspace on it makes the next line, which has a breakpoint, go on that row.  The breakpoint goes with it, so no
-    later Undo can lose it, and Ctrl-U of the Backspace brings it back."""
+    """Max. Columns 20.  Delete to End of Line at the start of a wrapped line's last row leaves no empty row there, since
+    the file has none; Backspace at the start of the next line, which has a breakpoint, joins it to that row.  The
+    breakpoint goes with it, so no later Undo can lose it, and Ctrl-U of the Backspace brings it back."""
     style = keymap.STYLE_OLD
     with EditSession(str(tmp_path), "top\na line of some words that wraps\none\nend\n", filename="t.c",
                      xwperc="[General]\nMaxColumn : 20\n") as s:
@@ -1705,12 +1705,12 @@ def test_a_line_joined_to_a_wrapped_row_gives_its_breakpoint_up_and_ctrl_u_bring
         w = s.send(keymap.BREAKPOINT_KEYS[style]).win
         assert (w.lines[3], w.brp) == (("H", b"one"), [3]), (w.lines, w.brp)
         w = _send_named(s, style, "file_start", "down", "down", "home", "kill_to_eol")
-        assert w.lines[1:4] == [("S", b"a line of some "), ("H", b""), ("H", b"one")], w.lines
-        assert w.brp == [3], w.brp
-        w = _send_named(s, style, "home", "backspace")
-        assert (w.lines[1:3], w.brp) == ([("S", b"a line of some "), ("H", b"one")], []), (w.lines, w.brp)
+        assert w.lines[1:3] == [("H", b"a line of some "), ("H", b"one")], w.lines
+        assert w.brp == [2], w.brp
+        w = _send_named(s, style, "file_start", "down", "down", "home", "backspace")
+        assert (w.lines[1:3], w.brp) == ([("H", b"a line of some one"), ("H", b"end")], []), (w.lines, w.brp)
         w = _send_named(s, style, "undo")
-        assert (w.lines[2:4], w.brp) == ([("H", b""), ("H", b"one")], [3]), (w.lines, w.brp)
+        assert (w.lines[1:3], w.brp) == ([("H", b"a line of some "), ("H", b"one")], [2]), (w.lines, w.brp)
         w = _send_named(s, style, "redo")
         assert w.brp == [], w.brp
 

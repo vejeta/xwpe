@@ -410,13 +410,23 @@ SOFT_ROW = "a" * 38 + " " + "b" * 10      # at 40 columns: a soft row of 39 byte
 
 # @scenario SC-edit-model-17
 def test_a_key_that_fills_a_soft_row_leaves_the_cursor_at_its_end_after_ctrl_r(tmp_path):
-    """A key typed at the end of a soft row of 39 bytes fills it to 40: Ctrl-R
+    """A blank typed at the end of a soft row of 39 bytes fills it to 40: Ctrl-R
     puts the cursor at the end of that row, not at the start of the next."""
     seed = ("up\n" + SOFT_ROW + "\nz\n").encode()
-    keys = [CTRL_HOME, DOWN, END, "x"]
+    keys = [CTRL_HOME, DOWN, END, " "]
     undone, redone = undo_redo_views(str(tmp_path), seed, keys, RC_FORMAT % 40)
     assert undone == ((1, 39), None), undone
     assert redone == ((1, 40), ((1, 39), (1, 40))), redone
+
+
+# @scenario SC-edit-model-17
+def test_a_letter_that_begins_the_next_rows_word_is_marked_there_after_ctrl_r(tmp_path):
+    """A letter typed at the end of a soft row belongs to the word below and stands on its row: Ctrl-U goes back to the
+    end of the soft row, Ctrl-R marks the letter where it is, with the cursor behind it."""
+    seed = ("up\n" + SOFT_ROW + "\nz\n").encode()
+    undone, redone = undo_redo_views(str(tmp_path), seed, [CTRL_HOME, DOWN, END, "x"], RC_FORMAT % 40)
+    assert undone == ((1, 39), None), undone
+    assert redone == ((2, 1), ((2, 0), (2, 1))), redone
 
 
 # @scenario SC-edit-model-17
