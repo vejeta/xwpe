@@ -11946,6 +11946,24 @@ static ai_async_op *g_ai_op = NULL;
 static unsigned long g_ai_op_gen = 0;
 
 /**
+ * ai_op_new - A task with nothing in it and no stream.
+ *
+ * What the user gets: a task that ends before it has sent anything (it does
+ * not fit the model's window) lets go of no descriptor.  One born with
+ * descriptor 0, the terminal's, took the keyboard out of the event loop as it
+ * ended: the editor drew on and read no key.
+ * Return: the calloc'd task, NULL out of memory.
+ */
+static ai_async_op *ai_op_new(void)
+{
+ ai_async_op *op = calloc(1, sizeof *op);
+
+ if (op)
+  op->fd = -1;
+ return op;
+}
+
+/**
  * ai_op_make_current - The task that runs now: give it its own number.
  * @op: the task.
  *
@@ -14334,7 +14352,7 @@ static void ai_ready_reached(int ok, const char *why, void *ud)
 static ai_async_op *ai_ready_new(FENSTER *f, ai_launch_fn launch, const char *goal,
                                  const ai_ready_words *words)
 {
- ai_async_op *op = calloc(1, sizeof *op);
+ ai_async_op *op = ai_op_new();
  ai_ready_wait *w = calloc(1, sizeof *w);
  if (w) w->goal = strdup(goal ? goal : "");
  if (!op || !w || !w->goal) {
@@ -14344,7 +14362,7 @@ static ai_async_op *ai_ready_new(FENSTER *f, ai_launch_fn launch, const char *go
  }
  w->launch = launch;
  w->words = words;
- op->f = f; op->cn = f->ed; op->fd = -1;
+ op->f = f; op->cn = f->ed;
  op->kind = AI_KIND_READY;
  op->ud = w; op->free_ud = ai_ready_wait_free;
  return op;
@@ -14482,12 +14500,11 @@ static void ai_chat_op_release(void *ud)
  */
 static void ai_chat_op_begin(ai_chat_session *s)
 {
- ai_async_op *op = calloc(1, sizeof *op);
+ ai_async_op *op = ai_op_new();
  if (!op) return;                     /* the turn still streams, just not as a task */
  op->f = s->ref;
  op->cn = s->ref->ed;
  op->kind = AI_KIND_CHAT;
- op->fd = -1;
  op->start = time(NULL);
  op->spin.f = s->ref;
  op->spin.label = AI_CHAT_WAIT_LABEL;
@@ -16250,7 +16267,7 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
 
  wpe_ai_trace("edit instr=%s", instr);
  err[0] = '\0';
- op = calloc(1, sizeof *op);
+ op = ai_op_new();
  if (!op) { free(user); free(cur); return; }
  op->st = wpe_ai_stream_start(&req, err, sizeof err);
  free(user);
@@ -16810,7 +16827,7 @@ static int e_ai_complete(FENSTER *f)
  req.max_output = 0;
  req.parts = NULL; req.tools = 0;
 
- op = calloc(1, sizeof *op);
+ op = ai_op_new();
  ud = calloc(1, sizeof *ud);
  if (!op || !ud) { free(op); free(ud); free(before); free(after); free(user); return 0; }
  ud->before = before; ud->after = after;
@@ -25416,7 +25433,7 @@ static void ai_agent_announce_task(FENSTER *f, const char *goal)
  */
 static ai_async_op *ai_agent_op_new(FENSTER *f)
 {
- ai_async_op *op = calloc(1, sizeof *op);
+ ai_async_op *op = ai_op_new();
  if (!op) return NULL;
  op->f = f;
  op->cn = f->ed;
@@ -26499,7 +26516,7 @@ static void ai_plan_launch(FENSTER *f, const char *task)
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
  wpe_ai_trace("plan task=%s scope=%d", task, pd->nsc);
 
- op = calloc(1, sizeof *op);
+ op = ai_op_new();
  if (!op) { ai_plan_free_data(pd); wpe_conv_close(conv); return; }
  op->f = f; op->cn = f->ed;
  op->conv = conv;

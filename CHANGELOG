@@ -141,6 +141,8 @@ Bugs fixed in 1.6.x:
   recipe), and puts the blanks that ended the block's last line back only on
   that line.  An indentation the model changed on purpose, or wrote in a code
   fence, is the model's.  Rows: tests/test_ai_edit_indent.py.
+* A task refused because it does not fit the model's window no longer leaves the
+  terminal editor deaf: it drew on and read no key or click until it was killed.
 * A key you type in your file never answers a question of the assistant shown in
   another window.  A command to approve (in the pane) and a review (in Messages)
   used to open by themselves beside your file and take a plain key after a

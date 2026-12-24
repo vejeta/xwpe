@@ -14,10 +14,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_trace, pane_text_with_history
+from wpe_driver import (WpeSession, ALT, click_into_pane, go_to_the_pane, pane_text_with_history, read_pane,
+                        wait_trace)
 
 SEED = "int main(void){return 0;}\n"
 POLL_S = 40
+WHOLE_TRANSCRIPT = ["words no pane shows"]     # never found, so the pane is read up to its top
 MODEL = "qwen4-35b-a3b"
 WINDOW = 65536
 SLIDE = 100
@@ -151,15 +153,13 @@ def _data_file(tmp_path):
     (tmp_path / "data.txt").write_text("\n".join(lines) + "\n")
 
 
-def _run_agent(tmp_path, srv, task="read the data file", needles=(), **more):
-    """One agent run against @srv, to its end; (trace, pane text as logical lines).  The pane is
-    paged back until each of @needles is in it: a sentence the pane wrote near the top of a long
-    transcript is above the view otherwise."""
+def _run_agent(tmp_path, srv, task="read the data file", **more):
+    """One agent run against @srv, to its end; (trace, pane text as logical lines)."""
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, srv, **more)) as s:
         s.key(ALT.AI); s.key("g", delay=0.5)
         s.key(task); s.key("\r", delay=0.8)
         assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S), _trace(tmp_path)
-        pane = "\n".join(pane_text_with_history(s, list(needles)))
+        pane = "\n".join(pane_text_with_history(s, WHOLE_TRANSCRIPT))
     return _trace(tmp_path), pane
 
 
@@ -317,23 +317,45 @@ def test_a_task_that_cannot_fit_names_the_servers_own_setting(tmp_path, server):
     assert "llama-server -c" in pane and "AIContextTokens" not in pane, pane
 
 
-def _too_big_for(tmp_path, server, entry, needles=(), **more):
+def _too_big_for(tmp_path, server, entry, **more):
     (tmp_path / ".xwpe-ai.md").write_text("Keep the house style in every file you touch.\n" * 1200)
-    return _run_agent(tmp_path, server(entry=entry), needles=needles, **more)
+    return _run_agent(tmp_path, server(entry=entry), **more)
 
 
 # @scenario SC-ai-agent-150
 def test_the_advice_names_the_setting_that_caps(tmp_path, server):
     """What to raise is what holds the window: the user's own figure when it is the smaller, the server's own else."""
-    trace, pane = _too_big_for(tmp_path, server, vllm_entry(4096), needles=["the server's context size"])
+    trace, pane = _too_big_for(tmp_path, server, vllm_entry(4096))
     assert "agent end reason=window" in trace and "the server's context size" in pane, pane
     assert "llama-server -c" not in pane and "AIContextTokens" not in pane, pane
 
 
 # @scenario SC-ai-agent-150
+@pytest.mark.parametrize("letter", ["g", "f"])
+def test_the_editor_reads_keys_after_a_task_that_did_not_fit(tmp_path, server, letter):
+    """Nothing was sent, so there was no stream to let go of: the keyboard is still the editor's.  He types in his
+    file, a click and Alt-A A take him to the pane, and PgUp scrolls it."""
+    (tmp_path / ".xwpe-ai.md").write_text("Keep the house style in every file you touch.\n" * 1200)
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, server(entry=vllm_entry(4096)))) as s:
+        s.key(ALT.AI); s.key(letter, delay=0.5)
+        s.key("read the data file"); s.key("\r", delay=0.8)
+        assert wait_trace(s, tmp_path / "ai.trace", "refuse reason=window", POLL_S), _trace(tmp_path)
+        s._drain(1.0)
+        s.key("Zq", delay=0.5)
+        assert "Zq" + SEED.split("\n")[0] in "\n".join(s.display()), "no key is read:\n" + "\n".join(s.display())
+        for go in (lambda: click_into_pane(s), lambda: go_to_the_pane(s)):
+            go()
+            assert " AI " in next(r for r in s.display() if "✕" in r), "not in the pane:\n" + "\n".join(s.display())
+            below = read_pane(s)
+            s.key("\033[5~", delay=0.5)
+            if letter == "g":                      # beside Messages the pane is narrow and longer than its window
+                assert read_pane(s) != below, "PgUp does not scroll the pane:\n" + "\n".join(s.display())
+            s.key("\033[17~", delay=0.5)           # F6: on to another window
+
+
+# @scenario SC-ai-agent-150
 def test_the_advice_names_the_users_own_figure_when_it_is_the_smaller(tmp_path, server):
-    trace, pane = _too_big_for(tmp_path, server, LLAMA_ENTRY, needles=["Raise AIContextTokens"],
-                               XWPE_AI_CONTEXT_TOKENS="5200")
+    trace, pane = _too_big_for(tmp_path, server, LLAMA_ENTRY, XWPE_AI_CONTEXT_TOKENS="5200")
     assert "agent end reason=window" in trace and "Raise AIContextTokens" in pane, pane
     assert "llama-server -c" not in pane, pane
 
