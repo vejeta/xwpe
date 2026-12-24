@@ -355,6 +355,14 @@ class ScorerChecks(unittest.TestCase):
                                   "agent tool=step_done arg=2\n")
         self.assertEqual((facts["plans"], facts["steps_done"]), (1, 2))
 
+    def test_a_smaller_window_for_the_editor_is_asked_with_one_variable(self):
+        """XWPE_EVAL_CONTEXT_TOKENS sets the window the editor sizes a task for (the server's own is not the
+        runner's to change); unset, the editor reads the server's."""
+        from lanes import xwpe_openai
+        env = xwpe_openai.backend_env("m", "http://127.0.0.1:1/v1", {"XWPE_EVAL_CONTEXT_TOKENS": "16384"})
+        self.assertEqual(env["XWPE_AI_CONTEXT_TOKENS"], "16384")
+        self.assertNotIn("XWPE_AI_CONTEXT_TOKENS", xwpe_openai.backend_env("m", "http://127.0.0.1:1/v1", {}))
+
     def test_the_turns_of_the_chat_are_in_the_count_of_a_row(self):
         """E06 asks six questions in the chat between the agent's steps: its turns, tokens and context are the
         run's as much as the agent's, so a row is not read as two turns when the model answered thirty."""

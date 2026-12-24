@@ -161,7 +161,9 @@ denials cost_usd notes`
 - `xwpe-openai` (`lanes/xwpe_openai.py`, `--lanes openai`): the editor against
   a server of the OpenAI shape (llama.cpp's). `XWPE_EVAL_TOOL_FORM=native`
   asks the server's own tool calls instead of the editor's default, the TOOL
-  line, to measure the two against each other.
+  line, to measure the two against each other. `XWPE_EVAL_CONTEXT_TOKENS=16384`
+  has the editor size a task for that window though the server holds more
+  (the server's own window is never changed by the runner), to see a task fold.
 
 Both share `lanes/xwpe_common.py`. The runner unloads only a model it loaded
 itself, through `/api/generate` with `keep_alive: 0`. If a model it did not
