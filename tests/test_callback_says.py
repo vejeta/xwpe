@@ -185,6 +185,22 @@ def test_a_question_box_with_one_button_names_no_tab_on_the_row(tmp_path):
         s.key(ESC)
 
 
+def test_a_question_opened_from_a_menu_names_its_keys_through_a_resize(tmp_path):
+    """T-row-7: File > Quit over a changed file asks to save; the row names the question's keys, also after
+    the screen changed size, and the window's keys are back once it is answered."""
+    s, desk = editor(tmp_path, "callback-says:1@1", cols=80, rows=24)
+    with s:
+        s.key("x", delay=0.5)
+        s.menu("\033f", "q", delay=1.0)
+        assert wait_screen(s, SAVE_QUESTION), shown(s)
+        assert "Esc Cancel" in bottom_row(s), "under the question the row says %r" % bottom_row(s)
+        s.resize(100, 30, delay=1.0)
+        row = bottom_row(s)
+        assert "Esc Cancel" in row and BAR_WORDS not in row, "after the resize the row says %r" % row
+        s.key(ESC, delay=1.0)
+        assert wait_until(s, lambda: BAR_WORDS in bottom_row(s), 10, what="the bar to come back"), shown(s)
+
+
 def test_the_bar_is_back_after_a_notice_shown_when_a_quit_was_cancelled(tmp_path):
     """T-row-3: Alt-X typed in the burst of a kept notice asks to save, Esc cancels the quit and the notice's
     box opens; once it is closed the bar of the state the user is in is back at once."""

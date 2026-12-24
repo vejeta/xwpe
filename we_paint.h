@@ -441,6 +441,8 @@ int wpe_paint_notices_kept(void);
 /* The box that is open says the keys it takes ("Enter Ok  Esc Close"): the bottom row under it names them.  A
    box that does not say leaves the row empty. */
 void wpe_paint_box_keys(const char *keys);
+/* The same for the box that opens next, said before it opens (its reader opens it); NULL forgets what was said. */
+void wpe_paint_box_keys_next(const char *keys);
 /* The keys the open box said it takes (wpe_paint_box_keys), for whoever draws the bottom row, or NULL when no box
    that said its keys is open: a repaint of the row, a resize's among them, names these and not the window's. */
 const char *wpe_paint_box_row_keys(void);

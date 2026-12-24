@@ -952,17 +952,22 @@ static void wpe_paint_depth_up(const char *what, PaintSlotKind kind)
  */
 /* A box said the keys it takes and the bottom row names them: the row is given back when the last box is gone. */
 static int paint_box_row_named;
-/* The words the row names while the box of each depth is up (a literal of the box), or NULL for a box that
-   said none.  Deeper boxes than this table share its last slot. */
-#define PAINT_BOX_KEYS_DEPTH 8
-static const char *paint_box_row_keys[PAINT_BOX_KEYS_DEPTH];
+/* The words the row names while the box of each slot is up (a literal of the box), or NULL for a box that
+   said none.  Indexed like paint_slot_kind. */
+static const char *paint_box_row_keys[WPE_PAINT_DEPTH_MAX + 1];
 
-/** paint_box_keys_slot - The table's slot of the box at the top, or -1 with no box. */
+/**
+ * paint_box_keys_slot - The slot of the box that is on top, or -1 with no box.
+ *
+ * The read of one key by a box is a slot of its own over the box; the words belong to the box under it.
+ */
 static int paint_box_keys_slot(void)
 {
- if (paint_depth <= 0)
-  return -1;
- return paint_depth < PAINT_BOX_KEYS_DEPTH ? paint_depth - 1 : PAINT_BOX_KEYS_DEPTH - 1;
+ int slot = paint_depth > WPE_PAINT_DEPTH_MAX ? WPE_PAINT_DEPTH_MAX : paint_depth;
+
+ while (slot > 0 && paint_slot_kind[slot] == PAINT_SLOT_READ)
+  slot--;
+ return slot > 0 ? slot : -1;
 }
 
 /** wpe_paint_box_row_keys - See we_paint.h. */
@@ -993,6 +998,8 @@ void wpe_paint_modal_enter(const char *what)
  if (paint_desk_known && paint_desk.box_opens)
   paint_desk.box_opens();
  wpe_paint_depth_up(what, PAINT_SLOT_BOX);
+ if (paint_depth <= WPE_PAINT_DEPTH_MAX)
+  paint_box_row_keys[paint_depth] = NULL;
  if (paint_box_keys_next)
  {
   const char *keys = paint_box_keys_next;
@@ -1006,18 +1013,25 @@ void wpe_paint_modal_enter(const char *what)
  * wpe_paint_box_keys - A box says the keys it takes; the bottom row names them while it is up.
  * @keys: the words ("Enter Ok  Esc Close"); they stay valid (a literal).
  *
- * Said when the box is open the row names them now; said before, the box that opens next does.  A box that
- * does not say leaves the row as it is (a menu, a picker and a dialog have their own bar or none): the owner
- * names no key it does not know.
+ * Said by a box that is open: the row names them now.  A box that does not say leaves the row as it is (a
+ * menu, a picker and a dialog have their own bar or none): the owner names no key it does not know.
  */
 void wpe_paint_box_keys(const char *keys)
 {
- if (!keys)
-  return;
- if (paint_depth == 0)
-  paint_box_keys_next = keys;
- else
+ if (keys)
   paint_box_row_name(keys);
+}
+
+/**
+ * wpe_paint_box_keys_next - The box that opens next takes these keys; NULL forgets what was said.
+ * @keys: the words, as wpe_paint_box_keys, or NULL.
+ *
+ * For a box whose own reader opens it, so it cannot say its keys after it is open.  Whatever depth the
+ * screen is at (a menu may be open), the next box to open gets them; a caller whose box was not drawn says NULL.
+ */
+void wpe_paint_box_keys_next(const char *keys)
+{
+ paint_box_keys_next = keys;
 }
 
 /**
@@ -1083,15 +1097,19 @@ static void wpe_paint_loop_check_read(void)
  */
 void wpe_paint_modal_leave(void)
 {
+ int leaving_box;
+
  if (paint_depth == 0)
  {
   wpe_paint_trace("modal leave unbalanced");
   return;
  }
- paint_box_row_keys[paint_box_keys_slot()] = NULL;
+ leaving_box = paint_depth <= WPE_PAINT_DEPTH_MAX && paint_slot_kind[paint_depth] != PAINT_SLOT_READ;
+ if (paint_depth <= WPE_PAINT_DEPTH_MAX)
+  paint_box_row_keys[paint_depth] = NULL;
  paint_depth--;
  wpe_paint_trace("modal leave depth=%d", paint_depth);
- if (paint_depth > 0 && wpe_paint_box_row_keys() && paint_desk_known && paint_desk.box_row_off)
+ if (leaving_box && paint_depth > 0 && wpe_paint_box_row_keys() && paint_desk_known && paint_desk.box_row_off)
   paint_desk.box_row_off(wpe_paint_box_row_keys());   /* a box that named its keys is the top again: its words are back */
  if (paint_depth == 0 && paint_box_row_named)
  {

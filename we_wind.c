@@ -1727,9 +1727,9 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
 static void e_message_say_row_keys(const E_MsgTable *t, const E_MsgCheck *check)
 {
  if (t->count > 1 || check != NULL)
-  wpe_paint_box_keys(E_MESSAGE_ROW_KEYS);
+  wpe_paint_box_keys_next(E_MESSAGE_ROW_KEYS);
  else
-  wpe_paint_box_keys(E_MESSAGE_OK_ROW_KEYS);
+  wpe_paint_box_keys_next(E_MESSAGE_OK_ROW_KEYS);
 }
 
 static int e_message_box(const E_MsgTable *t, const char *title, char *str,
@@ -1797,11 +1797,13 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
  {
   e_message_say_row_keys(t, check);
   ret = e_opt_kst_series(o);
+  wpe_paint_box_keys_next(NULL);      /* a box that was not drawn leaves its words to no later box */
  }
  else
  {
   e_message_say_row_keys(t, check);
   ret = e_opt_kst_message(o);
+  wpe_paint_box_keys_next(NULL);
  }
  if (check != NULL && ret != E_MESSAGE_NOT_DRAWN)
   check->on = o->sstr[0]->num;
