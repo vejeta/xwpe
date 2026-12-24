@@ -9,6 +9,7 @@ The Wayland twin runs the body of this module (tests/wayland/test_dialog_moved_r
 
 Run: XWPE_BIN=$PWD/xwpe tests/.venv/bin/python -m pytest -q tests/x11/test_dialog_moved_restores.py
 """
+import pytest
 from PIL import ImageChops
 
 from conftest import wait_for
@@ -26,8 +27,7 @@ def _text_area(xwpe):
 
 
 def _settled(xwpe):
-    """The picture once the editor has stopped drawing: two in a row alike, half a second between them
-    (typed text arrives late)."""
+    """The picture once the editor has stopped drawing: two in a row alike, half a second between them."""
     seen = []
 
     def still():
@@ -44,9 +44,8 @@ def _move(xwpe, direction):
     xwpe.key("Return", delay=MOVE_SETTLE_S)
 
 
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": BODY}], indirect=True)
 def test_a_dialog_moved_down_and_up_leaves_nothing_of_its_places(xwpe):
-    xwpe.type(BODY)
-    xwpe.key("ctrl+Home")
     wait_for(lambda: xwpe.proc.poll() is None, "the editor to be alive", 3.0)
     before = _settled(xwpe)
     xwpe.menu("s", "f")
