@@ -182,8 +182,8 @@ def _wait_trace_moving(s, trace, needle):
         seen["still"] += 1
         return seen["still"] >= STALLED_TURNS
 
-    wait_until(s, ready, PROGRESS_LIMIT_S, what="%r in the trace, while it moves" % needle)
-    return needle in _trace_text(trace)
+    ended = wait_until(s, ready, PROGRESS_LIMIT_S, what="%r in the trace, while it moves" % needle)
+    return bool(ended) and needle in _trace_text(trace)
 
 
 def test_ai_changeset_revert_reports_a_file_it_could_not_restore(tmp_path):
