@@ -455,8 +455,15 @@ static void test_below_the_floor(void)
 	wpe_wlframe_finish();
 	chk("a drag below the floor: the buffer is the window, width", WpeWl.width, 200);
 	chk("a drag below the floor: the buffer is the window, height", WpeWl.height, 100);
-	chk("the grid keeps its floor, columns", cols, WPE_WLFRAME_MIN_COLS);
-	chk("the grid keeps its floor, rows", rows, WPE_WLFRAME_MIN_ROWS);
+	/* The editor is told the cells the window has; its grid owner brings them up to the floor and knows the cut. */
+	chk("under the floor the window's own cells are told, columns", cols, 200 / CELL_W);
+	chk("under the floor the window's own cells are told, rows", rows, 100 / CELL_H);
+
+	queue_configure(WPE_WLFRAME_MIN_COLS * CELL_W, WPE_WLFRAME_MIN_ROWS * CELL_H, DRAGGING, 2);
+	chk("back at the floor is a change", wpe_wlframe_apply(&cols, &rows), 1);
+	wpe_wlframe_finish();
+	chk("at the floor, columns", cols, WPE_WLFRAME_MIN_COLS);
+	chk("at the floor, rows", rows, WPE_WLFRAME_MIN_ROWS);
 }
 
 /* ---- a buffer the wire protocol cannot carry ---- */
