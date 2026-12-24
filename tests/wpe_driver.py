@@ -985,7 +985,7 @@ def wait_trace(session, path, needle, tmo=12, count=1):
                       what="%r in the trace" % needle)
 
 
-def wait_box_keys(session, path, line, tmo=60, count=1):
+def wait_box_keys(session, path, line, tmo=60, count=1, he_opens_it=False):
     """Wait until the box reads keys: the trace at @path holds the settle
     @line @count times.  Raises AssertionError, with the trace's tail, when it
     does not.
@@ -997,7 +997,11 @@ def wait_box_keys(session, path, line, tmo=60, count=1):
     correctly, because it was typed before the question; a row that answers
     the box waits here and not on the open line.  A wait that fails raises
     instead of returning False, so a row that forgets to read the answer
-    cannot send its key anyway."""
+    cannot send its key anyway.
+
+    @he_opens_it: the user opens the review with Alt-A O before he answers it.  A
+    review that came by itself takes no plain key, and a row that answers one
+    must say so here."""
     if not gui_owner.is_settle_line(line):
         raise ValueError("%r is not a settle line (REVIEW_SETTLED, "
                          "box_settled(what), asked(what))" % line)
@@ -1005,6 +1009,28 @@ def wait_box_keys(session, path, line, tmo=60, count=1):
         raise AssertionError("%r never came %d time(s):\n%s"
                              % (line, count, trace_tail_lines(gui_owner.trace_text(path))))
     wait_question_readable(session, path, tmo)
+    _he_opens_the_review(session, path, tmo, he_opens_it)
+
+
+def review_he_did_not_ask_for(text):
+    """Is the question the trace @text last settled a review in the place of what the user asked for, not armed yet?
+    It takes no plain key and counts no second of silence."""
+    at = text.rfind(gui_owner.QUESTION_SETTLED)
+    opened = text.rfind("question opens", 0, at) if at >= 0 else -1
+    return opened >= 0 and text.startswith(gui_owner.QUESTION_UNASKED, opened) and gui_owner.QUESTION_ARMED not in text[at:]
+
+
+def _he_opens_the_review(session, path, tmo, he_opens_it):
+    """A row that will answer a review its user did not ask for says that he opens it; no key of the driver's own
+    ever does, or a letter that answers such a review by itself would not be seen."""
+    if not review_he_did_not_ask_for(gui_owner.trace_text(path)):
+        return
+    if he_opens_it:
+        session.open_question_by_key()
+        assert wait_trace(session, path, gui_owner.QUESTION_ARMED, tmo), trace_tail_lines(gui_owner.trace_text(path))
+    elif getattr(session, "goes_to_questions", False):
+        raise AssertionError("this review came by itself and takes no plain key: a row that answers it says that the "
+                             "user opens it (he_opens_it=True)")
 
 
 def wait_question_readable(session, path, tmo=60):
@@ -1015,7 +1041,9 @@ def wait_question_readable(session, path, tmo=60):
     def readable():
         text = gui_owner.trace_text(path)
         at = text.rfind(gui_owner.QUESTION_SETTLED)
-        return at < 0 or gui_owner.QUESTION_QUIET in text[at:]
+        if at < 0 or gui_owner.QUESTION_QUIET in text[at:]:
+            return True
+        return review_he_did_not_ask_for(text)
     if not wait_until(session, readable, tmo, what="the question to be quiet for a second"):
         raise AssertionError("the question never counted its second:\n%s"
                              % trace_tail_lines(gui_owner.trace_text(path)))
@@ -2408,9 +2436,9 @@ class WpeSession(procinfo.ChildAsker):
         if not self.goes_to_questions or self._going_to_question or typed_on:
             return
         row = self.screen.display[-1]
-        asks = row.strip().startswith("The assistant asks: ") and row.rstrip().endswith(" to answer")
-        review = row.strip().startswith(("The review: ", "Review: ")) and " answers" in row
-        if asks or review:
+        # A review that stands where he asked for something else has words of its own there and is never opened
+        # here: the row says that the user opens it (wait_box_keys, he_opens_it).
+        if row.strip().startswith("The assistant asks: ") and row.rstrip().endswith(" to answer"):
             self.open_question_by_key()
 
     def key(self, *keys, delay=0.45):

@@ -15,11 +15,10 @@ import pytest
 import gui_owner
 from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
-from test_ai_review_kept import OLD, Ws
+from test_ai_review_kept import OLD, UNASKED, Ws
 from wpe_driver import ALT, wait_screen, wait_trace, wait_until
 
 ESC = "\x1b"
-UNASKED = "question opens unarmed: he asked for something else"
 REVIEW_WAITS = "review question waits for the user"
 PROMPT = "Prompt ("
 WRITES = "TOOL write_file old.txt\nthe run's\n@@END@@TURN@@DONE ok"

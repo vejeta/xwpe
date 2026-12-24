@@ -856,6 +856,10 @@ def answer_silence_seam(extra):
 # later with no key at all, the editor says it takes a plain key as an answer.
 QUESTION_SETTLED = "question settled"
 QUESTION_QUIET = "question quiet for a second"
+# A review that stands where the user asked for something else takes no plain key and counts no second: it reads
+# answers once he armed it (Alt-A O, a click).
+QUESTION_UNASKED = "question opens unarmed: he asked for something else"
+QUESTION_ARMED = "question armed"
 
 # The trace lines that say the review has its answer: a list of changed files,
 # or none.  A bare "changeset" is NOT such a line: the review's own waiting box

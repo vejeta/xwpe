@@ -19,7 +19,7 @@ we_ai_ui.c e_ai_chat ai_chat_go_to_pane 1 Alt-A A
 we_ai_ui.c wpe_ai_cancel e_ai_chat_close 1 Esc while the server is asked gives the chat up
 we_ai_ui.c wpe_ai_chat_pane_close e_ai_chat_close 1 Esc in the pane, from the owner of the key
 we_ai_ui.c ai_question_opens_in ai_question_go_to_place 1 Alt-A O, or a command of his that asks in its own step
-we_ai_ui.c ai_question_arm_step ai_question_go_to_place 1 the key that arms the open question
+we_ai_ui.c ai_question_arm ai_question_go_to_place 1 his key (Alt-A O) or his click on the review arms the open question; nothing else calls it
 we_ai_ui.c ai_reply_turn ai_question_over 1 the end of the step whose question he answered
 we_ai_ui.c host_held_turn ai_question_over 1 the end of the hosted request he answered
 we_ai_ui.c ai_approval_ask_shown ai_question_over 1 the approval he answered

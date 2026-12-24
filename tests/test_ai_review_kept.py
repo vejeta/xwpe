@@ -84,6 +84,7 @@ ALT_X = "\033x"
 CTRL_W = "\x17"
 OLD = "as he wrote it\n"
 UNARMED = "question opens unarmed"
+UNASKED = gui_owner.QUESTION_UNASKED         # a review in the place of what he asked for
 QUIET = "a second of silence is over"          # the UI trace: from here a plain key answers the question
 OWED_S = 90                                  # a look at the changes is a dozen git commands
 QUIT_KIND = "ai-review"
@@ -166,8 +167,10 @@ class Ws:
 
         def its_question_reads_keys():
             """The question of this review, not of the one before: it settles after its review."""
-            text = self.trace().rsplit(gui_owner.REVIEW_SETTLED, 1)[1]
-            return gui_owner.QUESTION_QUIET in text.partition(gui_owner.QUESTION_SETTLED)[2]
+            text, _, after = self.trace().rsplit(gui_owner.REVIEW_SETTLED, 1)[1].partition(gui_owner.QUESTION_SETTLED)
+            if UNASKED in text:
+                return True                   # it takes no plain key, so it counts no second of silence
+            return gui_owner.QUESTION_QUIET in after
         assert wait_until(s, its_question_reads_keys, 60, what="the review's question"), self.trace()[-800:]
 
     def quit_question(self):
