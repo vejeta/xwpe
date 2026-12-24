@@ -13,6 +13,7 @@ read:
 Without a swap the same start runs.
 """
 import pytest
+import gui_owner
 from build_config import requires
 from host_tools import needs
 from hosted_net_support import hosted_env, write_config, NET_WAIT_S, SEED
@@ -30,6 +31,19 @@ NEEDLES = [NOTHING_RUN, REPLACED]
 BY_MOUNT = "Can't mount on symlink destination"
 BY_HELPER = "a place was replaced after it was planned"
 WIDTHS = [80, 40]
+KEEP = "a"                     # the review's answer
+PANE_WINDOW = "\0332"          # Alt-2: the pane is the second window, his file the first
+ZOOM = "\033[15~"              # F5
+
+
+def _look_at_the_pane(s, trace):
+    """He answers a review and gives the pane the whole screen.  The link that stands where the listed folder was
+    is a change below the workspace, so its review may be open beside the pane; at 40 columns the two share the
+    width, and neither has room for its title."""
+    if gui_owner.REVIEW_SETTLED in base._read(trace):
+        s.key(KEEP, delay=0.8)
+    s.key(PANE_WINDOW, delay=0.8)       # not Alt-A A: that is a task, and the review stands before it
+    s.key(ZOOM, delay=0.8)
 
 
 def _session(tmp_path, kind, cols):
@@ -54,7 +68,11 @@ def _session(tmp_path, kind, cols):
         s.key("look something up"); s.key("\r", delay=1.0)
         ended = wait_until(s, lambda: "done=1" in base._read(out), NET_WAIT_S, what="the stand-in engine's end")
         s._drain(0.5)
-        pane = "\n".join(pane_text_with_history(s, NEEDLES)) if kind != "none" else ""
+        if kind != "none":
+            _look_at_the_pane(s, tmp_path / "ai.trace")
+            pane = "\n".join(pane_text_with_history(s, NEEDLES))
+        else:
+            pane = ""
     trace = base._read(tmp_path / "ai.trace") + base._read(tmp_path / "ui.trace")
     return ended, base._read(out), trace, pane, listed
 
