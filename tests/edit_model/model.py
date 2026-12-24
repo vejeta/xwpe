@@ -2420,7 +2420,7 @@ def _is_overwrite_step(step):
     """Is the step a character typed over another (the editor's 'p' record)?
     A key typed in overwrite mode at the end of a row inserts (an 'a'
     record), so the text decides, not the mode."""
-    return (step.action.name == "type" and step.undo_marks is None
+    return (step.action.name in ("type", "tab") and step.undo_marks is None
             and _typed_bytes_taken_back(step) <= 0)
 
 

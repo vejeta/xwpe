@@ -742,6 +742,20 @@ def test_top_of_file_on_the_first_row_goes_to_the_first_column_in_both_styles(tm
 
 
 # @scenario SC-edit-model-26
+def test_redo_of_a_tab_typed_over_a_byte_leaves_the_block_as_it_is(tmp_path):
+    """A Tab typed in overwrite mode writes over the byte under the cursor as a character does; Ctrl-U and Ctrl-R
+    of it leave the block where it was.  The shrunk list of a walk on row r070: Alt-J twice, Insert, Tab, Shift-Right,
+    Ctrl-U, Ctrl-R, replayed with the model beside the editor."""
+    from edit_model import covering, shrink
+    row = next(r for r in covering.load() if r.name == "r070")
+    steps = shrink.steps_from_json([[n, None] for n in ("literal_toggle", "insert_toggle", "tab", "shift_right",
+                                                         "undo", "redo")])
+    walked = shrink.fresh_session(row, 1, steps, str(tmp_path))
+    marks = [(d.field, d.model, d.editor) for d in walked.disagreements if d.field == "marks"]
+    assert marks == [], marks
+
+
+# @scenario SC-edit-model-26
 def test_a_delete_in_a_wrapped_line_takes_up_the_words_that_fit_as_the_reader_cuts_them(tmp_path):
     """Compatibility chapter, wrapping: the one wrap rule cuts a line after the last blank or dash that fits in Max.
     Columns, so after a delete the rows of this line are the rows the file reader makes of the same text: a word that
