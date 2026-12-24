@@ -183,6 +183,8 @@ typedef struct {
  WpeFileIdentity asked;          /* with ask_overwrite: the file the user is asked about */
  WpeFileIdentity written;        /* the file that holds the text after WRITTEN, new
                                     or old: the window's file from now on */
+ int created;                    /* with WRITTEN: nothing was at the name, the write made the file */
+ int made_again;                 /* a plain Save made the file its window had read: it was gone */
  char path[WPE_PATH_SIZE];       /* where the text went, or the file that refused it */
  int backup_err;                 /* the .bak could not be opened; the write went on */
  int backup_stopped;             /* the .bak was opened and not completed: the save was refused */

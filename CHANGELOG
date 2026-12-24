@@ -131,6 +131,11 @@ Bugs fixed in 1.6.x:
   and when it ends the status row says "The assistant has finished: Alt-A A to
   go to it" until you go there, start the next one, or press a key after a few
   seconds.  So to type a follow-up after a run you now press Alt-A A first.
+* When a task removes or replaces a file you have open and the window cannot show
+  it again, the pane says so at once and a notice box names the file when the
+  task ends or asks.  The end of the task used to write over the line that said
+  it.  A Save of a file that another program removed says "t.c was gone from the
+  disk: Save made it again."
 * A key you type in your file never answers a question of the assistant shown in
   another window.  A command to approve (in the pane) and a review (in Messages)
   used to open by themselves beside your file and take a plain key after a

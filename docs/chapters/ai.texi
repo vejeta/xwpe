@@ -806,8 +806,12 @@ Messages or a hosted session closes, its window is updated where it stands and
 the status row says so with the key: @samp{The assistant has finished: Alt-A A
 to go to it}.  The line stays through what you are typing, goes with your next
 key once you have had it before you for a few seconds, and goes when you are in
-the pane or the next task starts.  A question that waits is named on the
-status row too, with its key.  Under a zoomed file, which hides both windows,
+the pane or the next task starts.  When the task removed a file you have open,
+or left one the window cannot show, the pane says so at once and a notice box
+tells you when the task ends or asks (@samp{t.c was removed from disk.  Its
+window keeps the text, and Save writes it again.}); the Save then says
+@samp{t.c was gone from the disk: Save made it again.}  A
+question that waits is named on the status row too, with its key.  Under a zoomed file, which hides both windows,
 the row repeats what the pane says and a request for approval comes in a box.
 
 What you type while a waiting box is up (@samp{taking the checkpoint}, your

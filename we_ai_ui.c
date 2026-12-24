@@ -1919,6 +1919,41 @@ static void ai_failed_line(char *line, size_t n, const char *key)
  wpe_fmt_shown(line, n, AI_FAILED_FMT, why, key);
 }
 
+/* What the running task did to files the user has open, kept for him until it stands still. */
+static char g_ai_run_news[WPE_PAINT_NOTICE_MAX][WPE_PAINT_NOTICE_TEXT];
+static int  g_ai_run_news_n;
+
+/** ai_run_news_shown - The task has ended or waits for him: its news become notices, a box when he pauses. */
+static void ai_run_news_shown(void)
+{
+ int i;
+
+ for (i = 0; i < g_ai_run_news_n; i++)
+  (void)wpe_paint_notice_keep(g_ai_run_news[i], E_NOTICE_OK_BOX);
+ g_ai_run_news_n = 0;
+}
+
+/**
+ * wpe_ai_run_news - Tell the user something that happened to a file he has open.
+ * @f: any window of the editor; @text: the sentence.
+ *
+ * What the user gets: the sentence is in the pane at once, and a notice box
+ * tells him when the task that did it ends or waits for him: neither the line
+ * of its end or of its question, nor an open dialog, nor his next letter takes
+ * it away.  While the task works no box opens, which would hold it up until he
+ * is back.
+ */
+void wpe_ai_run_news(FENSTER *f, const char *text)
+{
+ if (!wpe_ai_busy() && !wpe_ai_host_turn_active()) {
+  (void)wpe_paint_notice_keep(text, E_NOTICE_OK_BOX);
+  return;
+ }
+ ai_pane(f, text, AI_ROLE_ATTENTION, 0);
+ if (g_ai_run_news_n < WPE_PAINT_NOTICE_MAX)
+  WPE_FMT_SHOWN(g_ai_run_news[g_ai_run_news_n++], "%s", text);
+}
+
 /**
  * ai_finished_say - A task ended: say it on the status row to a user who is in another window.
  * @words: what happened (AI_FINISHED_WORDS and its kin); NULL when it failed: the reason is said.
@@ -1933,6 +1968,7 @@ static void ai_finished_say(const char *words)
 {
  char key[AI_FINISHED_KEY_MAX], line[AI_FINISHED_LINE_MAX];
 
+ ai_run_news_shown();
  if (!ai_finished_still() || !ai_live_key_label(WPE_ACT_AI_ASK, key, sizeof key))
   return;
  if (!words && g_ai_failed_why[0])
@@ -13294,6 +13330,7 @@ static void ai_question_wait_say(unsigned long gen, const char *kind, const char
  if (label)
   WPE_FMT_SHOWN(line, AI_ASKS_FMT, label);
  e_status_stand(line);          /* stays on the status row through the user's keys */
+ ai_run_news_shown();
 }
 
 /** ai_question_wait - The task's question waits for him (ai_question_wait_say). */

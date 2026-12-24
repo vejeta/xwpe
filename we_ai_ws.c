@@ -4179,8 +4179,8 @@ static int ws_review_idents_differ(int final)
 /* The most a file reloaded into a window may hold, in bytes. */
 #define WS_RELOAD_MAX 4000000
 /* What the user reads when a file is too large to show again after a change made outside the window. */
-#define WS_RELOAD_CUT_NOTE " The file changed on disk and could not be shown again: the window keeps the text it had"
-#define WS_RELOAD_GONE_NOTE " The file was removed from disk: the window keeps its text, and Save writes it again"
+#define WS_RELOAD_CUT_FMT  "%s changed on disk and could not be shown again.  Its window keeps the text it had."
+#define WS_RELOAD_GONE_FMT "%s was removed from disk.  Its window keeps the text, and Save writes it again."
 
 /**
  * ws_read_for_window - A file's whole text, for a window that will hold it as its own.
@@ -4250,16 +4250,21 @@ static int ws_window_take_text(FENSTER *w, const char *text, int on_disk)
  *
  * The window keeps the text it had, which is no longer the file's.  Its idea of the file is marked out of
  * date, so the next Save asks as it does for any change made outside, whether the file was renamed over,
- * written into, or is too large to show; a file that is gone is said to be gone.
+ * written into, or is too large to show; a file that is gone is said to be gone.  He did not ask for it, so
+ * it is news of the run (wpe_ai_run_news).
  */
 static void ws_window_file_unread(FENSTER *w, const char *path)
 {
  struct stat st;
+ char line[WPE_PATH_SIZE + sizeof WS_RELOAD_GONE_FMT];
+ const char *name = e_window_file_name(w);
+
  wpe_write_identity_stale(&w->file_id);
  if (lstat(path, &st) != 0 && errno == ENOENT)
-  wpe_ai_flash(w, WS_RELOAD_GONE_NOTE);
+  WPE_FMT_SHOWN(line, WS_RELOAD_GONE_FMT, name);
  else
-  wpe_ai_flash(w, WS_RELOAD_CUT_NOTE);
+  WPE_FMT_SHOWN(line, WS_RELOAD_CUT_FMT, name);
+ wpe_ai_run_news(w, line);
 }
 
 /**

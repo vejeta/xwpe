@@ -160,7 +160,10 @@ row, Enter waits for the server, and Esc gives the chat up with what you typed.
 When a task ends, its window is updated where it stands and the status row says
 `The assistant has finished: Alt-A A to go to it` until you go there or start
 the next task; once you have had it before you for a few seconds your next key
-takes it away. A question that waits is named there too, with its key. Under a
+takes it away. When the task removed a file you have open, or left one the
+window cannot show, the pane says so at once and a notice box tells you when the
+task ends or asks; a Save of a file that is gone says that it made it again.
+A question that waits is named there too, with its key. Under a
 zoomed file, which hides both, the row repeats what the pane says and an approval
 comes in a box. What you type while a waiting box is up (the checkpoint, your
 commit hooks) goes to your window in order when it closes. When you close the

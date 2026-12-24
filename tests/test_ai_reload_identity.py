@@ -13,7 +13,8 @@ import threading
 import pytest
 from build_config import requires
 from test_ai_edit_hook_contracts import _agent_env, _home_with_hook, _hook_script, _run_agent_write, MARK, SEED
-from wpe_driver import F2_KEY, WpeSession
+from test_ai_host_dial_and_interrupt import _perm_env
+from wpe_driver import ALT, F2_KEY, WpeSession, wait_screen, wait_trace, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -25,6 +26,8 @@ PAD_LINE = "int v%07d = 1; /* padding padding padding */\n"
 FIRST_PAD = PAD_LINE % 0
 HUNDRED_KB = 100000
 OVER_RELOAD_LINES = 95000          # 4.56 MB, over the 4 MB a reload takes
+GONE = "t.c was removed from disk"
+MADE_AGAIN = "t.c was gone from the disk: Save made it again."
 ASKED = ("on disk since", "since this window read")
 
 
@@ -57,6 +60,13 @@ class Other(threading.Thread):
                         fh.write(THEIRS)
                     os.rename(path + ".o", path)
                     self.did = True
+
+
+def _box_says(screen, words):
+    """A notice box is up and holds @words (the pane has them too, so the words alone prove nothing)."""
+    rows = screen.split("\n")
+    top = next((i for i, row in enumerate(rows) if " Message " in row and "Messages" not in row), None)
+    return top is not None and any(words in row for row in rows[top + 1:top + 5])
 
 
 def _asked(screen):
@@ -114,8 +124,6 @@ REMOVED = 'os.remove("t.c")'
 def _engine_changes_a_large_file(tmp_path, change):
     """A file over what a reload takes is open; the hosted engine changes it as @change says; the user types a
     letter and presses F2.  Return (the file as it was, the screen after F2, the file after)."""
-    from test_ai_host_dial_and_interrupt import _perm_env
-    from wpe_driver import ALT, wait_screen
     big = "".join(PAD_LINE % i for i in range(OVER_RELOAD_LINES))
     mock = tmp_path / "engine.py"
     mock.write_text(ENGINE_EDITS_BY_RENAME.replace("@@CHANGE@@", change))
@@ -163,4 +171,108 @@ def test_a_file_the_engine_removed_is_made_again_and_the_save_says_so(tmp_path):
     big, screen, disk = _engine_changes_a_large_file(tmp_path, REMOVED)
     assert disk is not None and disk.startswith("Z"), "the save did not write the window's text again"
     said = _engine_changes_a_large_file.after_engine
-    assert "was removed" in said or "was removed" in screen, "the file was gone and nobody said so:\n" + said
+    assert _box_says(said, GONE), "the file was gone and no box says so when the run ends:\n" + said
+    assert "The assistant has finished" in said.split("\n")[-1], "the notice took the line of the run's end:\n" + said
+    assert MADE_AGAIN in screen.split("\n")[-1], "the save does not say that it made the file again:\n" + screen
+
+
+# @scenario SC-ai-edit-66
+def test_a_save_over_a_file_another_program_removed_says_that_it_made_it_again(tmp_path):
+    """No assistant is at work: the window read t.c, a program removes it, he types and saves."""
+    with WpeSession(str(tmp_path), SEED, filename="t.c") as s:
+        (tmp_path / "t.c").unlink()
+        s.key("Z", delay=0.3)
+        s.key(F2_KEY, delay=0.8)
+        assert wait_until(s, lambda: MADE_AGAIN in s.display()[-1], 10, what="the sentence of the save"), \
+            "\n".join(s.display())
+        s.key("Y", delay=0.3)
+        s.saved_text(F2_KEY)
+        assert "Save made" not in "\n".join(s.display()), "a plain save of a file that is there says it too"
+    assert (tmp_path / "t.c").read_text() == "ZY" + SEED
+
+
+# @scenario SC-ai-edit-66
+def test_two_files_removed_in_one_run_are_both_said(tmp_path):
+    """One box after the other: he closes the first and reads the second."""
+    (tmp_path / "u.c").write_text(SEED)
+    head, one_edit = ENGINE_EDITS_BY_RENAME.replace("@@CHANGE@@", REMOVED).split("given = ", 1)
+    one_edit, tail = one_edit.split('emit({"type": "assistant", "message": {"content": [{"type": "text"', 1)
+    one_edit = "given = " + one_edit
+    mock = tmp_path / "engine.py"
+    mock.write_text(head + one_edit + one_edit.replace("t.c", "u.c").replace('"t1"', '"t2"').replace('"r1"', '"r2"')
+                    + 'emit({"type": "assistant", "message": {"content": [{"type": "text"' + tail)
+    env = _perm_env(tmp_path, mock, tmp_path / "h.trace", policy="auto")
+    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        s.key("\033OR", delay=0.8)
+        s.key("u.c", "\r", delay=0.8)
+        for _ in range(3):
+            if "File-Manager" in "\n".join(s.display()):
+                s.key("\033", delay=0.5)
+        s.key(ALT.AI, delay=0.3)
+        s.key("g", delay=0.6)
+        s.key("edit them", "\r", delay=0.3)
+        for name in ("t.c", "u.c"):
+            assert wait_until(s, lambda: _box_says("\n".join(s.display()), name + " was removed from disk"), 20,
+                              what="the box of " + name), "\n".join(s.display())
+            s.key("\033", delay=0.5)
+
+
+# @scenario SC-ai-edit-66
+def test_a_file_removed_under_an_open_dialog_is_said_when_it_closes(tmp_path):
+    """Find is open when the engine removes t.c: the letter typed in Find does not take the news away unread."""
+    mock = tmp_path / "engine.py"
+    mock.write_text(ENGINE_EDITS_BY_RENAME.replace("@@CHANGE@@", "open('go.fifo').read()\n" + REMOVED))
+    os.mkfifo(str(tmp_path / "go.fifo"))
+    trace = tmp_path / "h.trace"
+    with WpeSession(str(tmp_path), SEED, env_extra=_perm_env(tmp_path, mock, trace, policy="auto"), filename="t.c") as s:
+        s.key(ALT.AI, delay=0.3)
+        s.key("g", delay=0.6)
+        s.key("edit it", "\r", delay=0.8)
+        assert wait_trace(s, trace, "host permission", 20), trace.read_text()
+        s.key("\033OS", delay=0.8)              # F4: Find
+        with open(tmp_path / "go.fifo", "w"):
+            pass
+        assert wait_trace(s, trace, "host result", 20), trace.read_text()
+        s.key("z", delay=0.5)
+        s.key("\033", delay=0.8)
+        assert wait_until(s, lambda: _box_says("\n".join(s.display()), GONE), 10,
+                          what="the notice once Find is closed"), "\n".join(s.display())
+
+
+# @scenario SC-ai-edit-66
+def test_a_user_who_types_on_when_the_file_is_removed_reads_it_when_he_pauses(tmp_path):
+    """No letter of his answers the notice or is lost to it, and what a letter closed is in Messages."""
+    mock = tmp_path / "engine.py"
+    mock.write_text(ENGINE_EDITS_BY_RENAME.replace("@@CHANGE@@", "open('go.fifo').read()\n" + REMOVED))
+    os.mkfifo(str(tmp_path / "go.fifo"))
+    trace = tmp_path / "h.trace"
+    typed = "call_one();call_two();"
+    with WpeSession(str(tmp_path), SEED, env_extra=_perm_env(tmp_path, mock, trace, policy="auto"), filename="t.c") as s:
+        s.key(ALT.AI, delay=0.3)
+        s.key("g", delay=0.6)
+        s.key("edit it", "\r", delay=0.8)
+        assert wait_trace(s, trace, "host permission", 20), trace.read_text()
+        s.key(*typed[:8], delay=0.1)
+        with open(tmp_path / "go.fifo", "w"):
+            pass
+        s.key(*typed[8:], delay=0.1)
+        assert wait_until(s, lambda: "host result" in trace.read_text() and GONE in "\n".join(s.display()), 20,
+                          what="the notice"), "\n".join(s.display())
+        said = wait_until(s, lambda: _box_says("\n".join(s.display()), GONE) or
+                          "Messages" in "\n".join(s.display()), 10, what="the box, or its text in Messages")
+        assert said, "\n".join(s.display())
+        s.key("\033", delay=0.6)
+        assert typed in "\n".join(s.display()), "a letter was lost to the notice:\n" + "\n".join(s.display())
+
+
+# @scenario SC-ai-edit-66
+def test_a_save_that_makes_a_new_file_does_not_say_it_was_gone(tmp_path):
+    with WpeSession(str(tmp_path), SEED, filename="t.c") as s:
+        s.key("\033OR", delay=0.8)              # F3: a name no file has
+        s.key("n.c", "\r", delay=0.8)
+        if "File-Manager" in "\n".join(s.display()):
+            s.key("\033", delay=0.5)
+        s.key("Z", delay=0.3)
+        s.key(F2_KEY, delay=0.8)
+        assert wait_until(s, (tmp_path / "n.c").exists, 10, what="the new file"), "\n".join(s.display())
+        assert "was gone" not in "\n".join(s.display()), "\n".join(s.display())

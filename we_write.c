@@ -3783,6 +3783,7 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
  write_backup_release(bk);
  if (copy_id >= 0)
   close(copy_id);
+ o->created = t->created;
  o->status = WPE_WRITE_WRITTEN;
 }
 
@@ -5185,6 +5186,7 @@ static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
  FREE(path);
  if (o->status == WPE_WRITE_WRITTEN)
  {
+  o->made_again = plain_save && o->created && f->file_id.known;   /* it had read a file, and the name was free */
   wpe_write_window_state_forget(f);      /* a Save As gave the window a file */
   wpe_write_window_wrote_file(f, &o->written, o->byte_sum);
   f->save = 0;
@@ -7415,8 +7417,9 @@ static const char *write_backup_why(int err)
  * saved from the editor learns at once that it no longer is one, instead of
  * when it stops working) or, for a copy, one it could not take off (it keeps
  * the sticky bit of a file the user does not own), and the backup that could
- * not be made.  A save with neither says nothing, and a copy that went
- * elsewhere says where.
+ * not be made.  A save with neither says nothing, a copy that went
+ * elsewhere says where, and a Save that had to make the file again (another
+ * program removed it) says so.
  */
 static void write_written_sentence(char *out, size_t n, const WpeWriteOutcome *o)
 {
@@ -7429,6 +7432,8 @@ static void write_written_sentence(char *out, size_t n, const WpeWriteOutcome *o
   if (o->kept)
    snprintf(out, n, "%s's copy could not go beside the file (%s); it is in %s.", base,
             strerror(o->err), o->kept_path);
+  else if (o->made_again)
+   wpe_fmt_shown(out, n, "%s was gone from the disk: Save made it again.", base);
   return;
  }
  if (bits[0] == '\0')
