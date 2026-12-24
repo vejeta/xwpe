@@ -392,6 +392,15 @@ struct wpe_ai_capture {
  int    deadline_owed;     /* the limit passed while the shell's end was known but not yet reported */
  wpe_ai_captured_fn done;  /* the continuation                                  */
  void  *ud;
+ void (*gone)(void *ud);   /* asked for: called once, when a cancelled run's output reaches end of file */
+ void  *gone_ud;
+};
+
+/** What watches a cancelled run's output until the last holder of it is gone. */
+struct ai_gone_watch {
+ int    fd;
+ void (*fn)(void *ud);
+ void  *ud;
 };
 
 /** The bytes the last finished run of the tail mode pushed out of its ring (valid inside its done). */
@@ -845,6 +854,62 @@ static void ai_capture_end_command(struct wpe_ai_capture *c)
 }
 
 /**
+ * ai_gone_on_output - The output of a cancelled run: drain it, and tell when the last holder is gone.
+ * @fd: the output; @data: the watch, freed here at end of file.
+ */
+static void ai_gone_on_output(int fd, void *data)
+{
+ struct ai_gone_watch *w = data;
+ char buf[AI_CAPTURE_CHUNK];
+
+ for (;;) {
+  ssize_t n = read(fd, buf, sizeof buf);
+
+  if (n > 0) continue;
+  if (n < 0 && errno == EINTR) continue;
+  if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+  break;                                   /* end of file, or the pipe failed */
+ }
+ wpe_fd_close(fd);
+ w->fn(w->ud);
+ free(w);
+}
+
+/**
+ * ai_capture_watch_until_gone - Keep a cancelled run's output watched until nothing holds it, if asked.
+ * @c: the run, about to be handed over.
+ *
+ * Every program the command started holds the pipe its output goes through, so its end of file says that the
+ * last of them is gone, with no clock and no signal of the editor's own child.  A program that closed its
+ * output lets go early; the caller asks the group once when this tells it.  A run whose output already ended
+ * tells at once.
+ */
+static void ai_capture_watch_until_gone(struct wpe_ai_capture *c)
+{
+ struct ai_gone_watch *w;
+
+ if (!c->gone) return;
+ wpe_ai_trace("agent tool output watched until gone open=%d", c->out_open);
+ if (!c->out_open) {
+  c->gone(c->gone_ud);
+  return;
+ }
+ w = malloc(sizeof *w);
+ if (!w) { c->gone(c->gone_ud); return; }
+ w->fd = c->child.out_fd;
+ w->fn = c->gone;
+ w->ud = c->gone_ud;
+ wpe_fd_del(w->fd);
+ if (wpe_fd_add(w->fd, POLLIN, ai_gone_on_output, w) != 0) {
+  wpe_fd_close(w->fd);
+  c->gone(c->gone_ud);
+  free(w);
+ }
+ c->child.out_fd = WPE_CHILD_NO_FD;      /* the watch owns it now */
+ c->out_open = 0;
+}
+
+/**
  * ai_capture_let_go - Hand a command still running over to the owner.
  * @c: the run, about to be freed.
  *
@@ -859,6 +924,7 @@ static void ai_capture_let_go(struct wpe_ai_capture *c)
 {
  if (c->timer != WPE_TIMER_NONE) wpe_timer_del(c->timer);
  c->timer = WPE_TIMER_NONE;
+ ai_capture_watch_until_gone(c);
  if (c->child.pid > 0) {
   wpe_contain_run_let_go(c->child.pid);
   wpe_child_end_detached(&c->child, SIGTERM);
@@ -1350,6 +1416,13 @@ wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int wi
 int wpe_ai_capture_leader(const wpe_ai_capture *c)
 {
  return c ? c->leader : 0;
+}
+
+void wpe_ai_capture_on_gone(wpe_ai_capture *c, void (*fn)(void *ud), void *ud)
+{
+ if (!c) return;
+ c->gone = fn;
+ c->gone_ud = ud;
 }
 
 void wpe_ai_capture_cancel(wpe_ai_capture *c)
