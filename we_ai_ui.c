@@ -13865,8 +13865,9 @@ static void ai_review_turn(void *data)
  (void)data;
  if (!g_ai_review_owed || g_ai_waiting_gen != 0 || !WpeEditor || !e_window_top(WpeEditor))
   return;
- if (!wpe_ai_changeset_keep(e_window_top(WpeEditor), 0)) {
-  g_ai_review_owed = g_ai_review_follows_key = 0;              /* it changed nothing: nothing to ask */
+ /* it changed nothing: nothing to ask; after his Esc the review still says what was refused or not seen */
+ if (!wpe_ai_changeset_keep(e_window_top(WpeEditor), 0) && !(g_ai_review_follows_key && ai_question_may_open())) {
+  g_ai_review_owed = g_ai_review_follows_key = 0;
   return;
  }
  if (ai_review_may_open()) {
