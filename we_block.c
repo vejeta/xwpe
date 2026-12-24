@@ -90,6 +90,9 @@ static int e_blk_copy_into_empty(BUFFER *bs, BUFFER *bd);
 static int e_paste_over_selection(FENSTER *f, BUFFER *bs, const POINT *begin, const POINT *end);
 static int e_copy_block_as_rows(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f, int paste);
 static int e_blk_move_as_rows(FENSTER *f);
+static void e_blk_last_line(FENSTER *f, int move);
+static int e_copy_block_prepare(WpeBlockOp *op, int x, int y, BUFFER *bs, BUFFER *bd, int kind);
+static void e_blk_mark_copied(WpeBlockOp *op);
 
 /**
  * e_blk_of - The block a window has marked.
@@ -726,6 +729,11 @@ int e_blck_move(FENSTER *f)
  f = e_edit_window(f, wpe_action_name(WPE_ACT_BLOCK_MOVE));
  if (f == NULL || e_blk_refuse_unmarked(f))
   return(0);
+ if (e_buffer_block_is_last_line(e_window_text(f)))
+ {
+  e_blk_last_line(f, 1);
+  return(0);
+ }
  if (e_blk_move_as_rows(f) == E_BLOCK_NOMEM)
   wpe_buffer_say_nomem(e_window_text(f), "the block move");
  return(0);
@@ -1588,15 +1596,14 @@ static int e_blk_plan_move(WpeBlockOp *op, int x)
  * e_move_block_prepare - Check a block move and prepare every splice of it;
  * nothing moves yet.
  * @x, @y: the cursor in @bz; @bv: the buffer the block leaves; @bz: the one
- * it reaches; @f: the window the user works in (its marks are the block);
- * @kind: the undo record to reserve with the move ('v', 'c'), or 0.
+ * it reaches; the marks of @bv's window are the block; @kind: the undo record to reserve with the move ('v', 'c'), or 0.
  * Return: E_BLOCK_MOVED (ready to make), E_BLOCK_NOT_MOVED (nothing to move,
  * the cursor is inside the block) or E_BLOCK_NOMEM.
  */
 static int e_move_block_prepare(WpeBlockOp *op, int x, int y, BUFFER *bv, BUFFER *bz,
-                                FENSTER *f, int kind)
+                                int kind)
 {
- e_blk_op_begin(op, e_window_screen(f->ed->f[f->ed->mxedt]), bv, bz, kind);
+ e_blk_op_begin(op, e_window_screen(bv->f), bv, bz, kind);
  if (e_blk_is_empty(op->bv, &op->k) || e_blk_cursor_inside(op, x, y))
   return(E_BLOCK_NOT_MOVED);
  e_blk_begin_on_its_row(op);
@@ -2036,7 +2043,7 @@ static int e_blk_move_as_rows(FENSTER *f)
  int r, fault, prepared, changes = E_BLK_MOVE_TEXT;
 
  fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_MOVE);
- prepared = e_move_block_prepare(&op, b->b.x, b->b.y, b, b, f, E_BLK_KIND_ROWS);
+ prepared = e_move_block_prepare(&op, b->b.x, b->b.y, b, b, E_BLK_KIND_ROWS);
  if (prepared == E_BLOCK_MOVED)
   changes = e_blk_move_changes(&op, landed_at);
  if (changes == E_BLK_MOVE_NOTHING)
@@ -2071,6 +2078,128 @@ static int e_blk_move_as_rows(FENSTER *f)
  return(r);
 }
 
+/* What a copy or move of the last line, marked as a line, read of the text. */
+typedef struct EBlkLastLine {
+ POINT begin;       /* where the line begins */
+ POINT drop;        /* the cursor, where it goes */
+ int move;          /* 1: it moves there, 0: a copy does */
+} EBlkLastLine;
+
+/* Copy or move the last line of @b, whose row 0 is row @top of the user's text.
+   A block of a whole line ends at the row below it: the last line gets such a
+   row, empty, while the command runs. */
+static void e_blk_last_line_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
+{
+ const EBlkLastLine *p = plan;
+ POINT begin = e_set_pnt(0, p->begin.y - top), below;
+ WpeBlockOp op;
+ int r;
+
+ (void) s;
+ if (e_buffer_row_below_last(b) != E_BUFFER_OK)
+ {
+  e_buffer_shell_refused(b);
+  return;
+ }
+ below = e_set_pnt(0, b->mxlines - 1);
+ e_buffer_block_set(b, &begin, &below);
+ if (p->move)
+  r = e_move_block_prepare(&op, p->drop.x, p->drop.y - top, b, b, E_BLK_KIND_ROWS);
+ else
+  r = e_copy_block_prepare(&op, p->drop.x, p->drop.y - top, b, b, E_BLK_KIND_ROWS);
+ if (e_blk_op_make(&op, r) != E_BLOCK_MOVED)
+ {
+  e_buffer_shell_refused(b);
+  return;
+ }
+ if (p->move)
+  e_blk_mark_moved(&op);
+ else
+  e_blk_mark_copied(&op);
+ e_blk_settle(&op);
+ e_buffer_row_below_last_drop(b);
+}
+
+/* Do the rows from the cursor's to the last line, which begins at @begin, all
+   read as that line, so that it moved there changes nothing? */
+static int e_blk_last_line_repeats(BUFFER *b, const POINT *drop, const POINT *begin)
+{
+ int n = b->mxlines - begin->y, i, len, y;
+
+ if (drop->x != 0 || wpe_row_is_continuation(b, drop->y) || (begin->y - drop->y) % n != 0 ||
+     !wpe_row_ends_line(b, b->mxlines - 1))
+  return(0);
+ for (y = drop->y; y < begin->y; y++)
+ {
+  i = begin->y + (y - drop->y) % n;
+  len = wpe_row_len(b, i);
+  if (wpe_row_len(b, y) != len || wpe_row_ends_line(b, y) != wpe_row_ends_line(b, i) ||
+      memcmp(wpe_row_bytes(b, y, NULL), wpe_row_bytes(b, i, NULL), (size_t)len) != 0)
+   return(0);
+ }
+ return(1);
+}
+
+/**
+ * e_blk_last_line - Copy or move the last line of the text, marked with Ctrl-K L,
+ * to the cursor of window @f.
+ * @move: 1 for Ctrl-K V, 0 for Ctrl-K C.
+ *
+ * What the user gets: above another line it is a line, as every other line
+ * marked that way is, though the text has no row below it for the block to end
+ * at.  Made whole or not at all, and one Undo step.  With the cursor on the
+ * line itself nothing happens, as inside any other block.
+ */
+static void e_blk_last_line(FENSTER *f, int move)
+{
+ BUFFER *b = e_window_text(f);
+ POINT end = e_window_screen(f)->mark_end, before = b->b, after;
+ WpeMarkerCarry markers;
+ EBlkLastLine plan;
+ const char *what = "the block copy";
+ int point = E_BUFFER_FAULT_BLOCK_COPY;
+
+ plan.begin = e_window_screen(f)->mark_begin;
+ plan.drop = b->b;
+ plan.move = move;
+ if (plan.drop.y >= plan.begin.y)
+  return;
+ if (move && e_blk_last_line_repeats(b, &plan.drop, &plan.begin) &&
+     !e_blk_way_carries(b, plan.drop, end))
+ {
+  POINT landed[WPE_BLOCK_ENDS] = { plan.drop, plan.drop };
+
+  landed[1].y += b->mxlines - plan.begin.y;
+  e_blk_show_kept(f, landed);
+  return;
+ }
+ e_buffer_step_begin(b);
+ if (move)
+ {
+  what = "the block move";
+  point = E_BUFFER_FAULT_BLOCK_MOVE;
+  before = end;                       /* Ctrl-U: the cursor behind the line, where it was */
+  e_buffer_markers_carry_begin(b, &plan.begin, &end, &plan.drop, E_BUFFER_MARKERS_TRAVEL, &markers);
+  markers.to++;                       /* the line break goes with the line */
+ }
+ else
+  e_buffer_markers_carry_begin(b, NULL, NULL, &plan.drop, E_BUFFER_MARKERS_CLOSE_UP, &markers);
+ if (e_edit_action_run(b, plan.drop.y, b->mxlines - 1, point, what, e_blk_last_line_pieces,
+                       &plan) == E_BUFFER_OK)
+ {
+  e_buffer_markers_carry_end(b, &markers);
+  after = b->b;
+  if (e_buffer_step_pieces(b) > 0)
+  {
+   e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &before, &after);
+   f->save = b->cn->maxchg + 1;
+  }
+ }
+ e_buffer_step_end(b);
+ e_cursor(f, 1);
+ e_schirm(f, 1);
+}
+
 /*   copy block within window   */
 int e_blck_copy(FENSTER *f)
 {
@@ -2092,6 +2221,11 @@ int e_blck_copy(FENSTER *f)
  if (wpe_window_closed(f))
  {
   e_edt_copy_block(f);
+  return(0);
+ }
+ if (e_buffer_block_is_last_line(b))
+ {
+  e_blk_last_line(f, 0);
   return(0);
  }
  i = e_copy_block_as_rows(b->b.x, b->b.y, b, b, f, 0);

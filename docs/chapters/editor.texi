@@ -371,6 +371,11 @@ Mark word is in the Block menu with the Modern keys and in the Selection
 block mode.  A block command with nothing marked says @samp{Nothing is marked}
 on the status row.
 
+Mark line marks the line with its line break, so a copy or a move puts a line
+above the line the cursor is at the start of.  That is so for the last line of
+the text too, also when it has no line break.  Letters you mark one by one up to
+the end of the text are letters, and go into the line at the cursor.
+
 @cindex text window, block commands
 A block command works on the text of a file, so it works on the window you
 are looking at.  With the File Manager, the project list or the window list on

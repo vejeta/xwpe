@@ -370,8 +370,10 @@ typedef struct SCHRM {
  POINT ai;             /* the end of the indent auto-indent just put on a line (unset: none) */
  int block_open;       /* 1: Ctrl-K B started the block and Ctrl-K K has not ended it, so
                           a plain move does not collapse it (Selection mode) */
- int block_sign;       /* 1: the user marked no block, an Undo or Redo marked the text it brought
+ int block_sign;      /* 1: the user marked no block, an Undo or Redo marked the text it brought
                           back: it ends when the cursor leaves that text */
+ int block_last_line;  /* 1: Ctrl-K L marked the last line of the text, so the block means its line break
+                          too, though there is no row below it to end at */
  POINT pt[E_MARKERS];
  POINT fa;
  POINT fe;

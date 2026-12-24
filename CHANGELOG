@@ -99,6 +99,8 @@ Bugs fixed in 1.6.x:
   so Duplicate Line, Move Line and the Ctrl-K commands took that text and not
   the line you were on.  The mark ends when the cursor leaves the text; a block
   you marked yourself stays.
+* The last line of the text, marked with Ctrl-K L and copied or moved above
+  another line, made one line of the two.  They stay two lines.
 * Undo and Redo of Shift-Tab, Ctrl-K I and Ctrl-K U left the cursor and the
   block elsewhere than they were.  They come back as they were before the
   command, and with Redo as it left them.

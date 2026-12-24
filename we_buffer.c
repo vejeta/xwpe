@@ -1143,15 +1143,18 @@ static void buffer_mark_pull_inside(BUFFER *b, POINT *p)
  buffer_point_settle(b, p);
 }
 
-/* Any write of a block end ends the "block started by Ctrl-K B" state (only
-   e_buffer_block_open sets it, after its own write) and makes a block that was
-   only the mark of an Undo the user's own (only a replay sets that, at its end). */
+/* Any write of a block end ends the "block started by Ctrl-K B" state and the
+   "last line marked as a line" one (only e_buffer_block_open and
+   e_buffer_block_line set them, after their own write), and makes a block that
+   was only the mark of an Undo the user's own (only a replay sets that, at its
+   end). */
 static void buffer_block_close(BUFFER *b)
 {
  if (b->f == NULL || e_window_screen(b->f) == NULL)
   return;
  e_window_screen(b->f)->block_open = 0;
  e_window_screen(b->f)->block_sign = 0;
+ e_window_screen(b->f)->block_last_line = 0;
 }
 
 /**
@@ -1261,10 +1264,14 @@ static int buffer_block_sign(const BUFFER *b)
  return(b->f != NULL && e_window_screen(b->f) != NULL && e_window_screen(b->f)->block_sign);
 }
 
-/* The new record @rec has noted the block.  When that block was only the mark of
-   an Undo as the user's action began, the record says so. */
-static void buffer_rec_sign_note(BUFFER *b, Undo *rec)
+/* The new record @rec notes the block.  When that block was only the mark of an
+   Undo as the user's action began, the record says so. */
+static void buffer_rec_block_note(BUFFER *b, Undo *rec)
 {
+ if (b->f == NULL || e_window_screen(b->f) == NULL)
+  return;
+ rec->a = e_window_screen(b->f)->mark_begin;
+ rec->e = e_window_screen(b->f)->mark_end;
  if (b->step_depth > 0 ? b->step_sign : buffer_block_sign(b))
   rec->flags |= E_UNDO_BLOCK_SIGN;
 }
@@ -1333,8 +1340,57 @@ void e_buffer_block_line(BUFFER *b)
  {
   last.y++;
   last.x = 0;
+  e_buffer_block_set(b, &first, &last);
+  return;
  }
  e_buffer_block_set(b, &first, &last);
+ if (b->f != NULL && e_window_screen(b->f) != NULL)
+  e_window_screen(b->f)->block_last_line = 1;
+}
+
+/**
+ * e_buffer_block_is_last_line - Is the block the whole last line of the text, as
+ * Ctrl-K L marked it?
+ *
+ * Its line break belongs to the block, though no row below shows it.  Letters
+ * selected one by one up to the end of the text are letters: this says no.
+ */
+int e_buffer_block_is_last_line(BUFFER *b)
+{
+ const SCHIRM *s = b->f != NULL ? e_window_screen(b->f) : NULL;
+
+ return(s != NULL && s->block_last_line && s->mark_begin.x == 0 &&
+        !wpe_row_is_continuation(b, s->mark_begin.y) && s->mark_end.y == b->mxlines - 1 &&
+        s->mark_end.x == wpe_row_len(b, s->mark_end.y));
+}
+
+/**
+ * e_buffer_row_below_last - Put an empty row below the last line for the time
+ * of one command, the last line ended by a line break: every line of the text
+ * then has a line below it.  Part of the command's Undo step; the command takes
+ * the row away again (e_buffer_row_below_last_drop).
+ * Return: E_BUFFER_OK, or the refusal, with no row added.
+ */
+int e_buffer_row_below_last(BUFFER *b)
+{
+ int last = b->mxlines - 1, r = E_BUFFER_OK;
+
+ if (!wpe_row_ends_line(b, last))
+  r = e_buffer_split_line(b, last, wpe_row_len(b, last), E_BUFFER_STEP_NEW, E_BUFFER_HEAD_WR);
+ if (r == E_BUFFER_OK && wpe_row_ends_line(b, b->mxlines - 1))
+  r = e_buffer_insert_blank(b, b->mxlines, E_BUFFER_STEP_NEW);
+ return(r);
+}
+
+/**
+ * e_buffer_row_below_last_drop - Take the row of e_buffer_row_below_last away.
+ * When memory does not allow it the row stays: it is empty and ends the text,
+ * so the file is the same with it.
+ */
+void e_buffer_row_below_last_drop(BUFFER *b)
+{
+ if (b->mxlines > 1 && wpe_row_len(b, b->mxlines - 1) == 0)
+  e_buffer_delete_lines(b, b->mxlines - 1, 1, E_BUFFER_STEP_NEW);
 }
 
 /* A position of the window of @b read by name: the cursor or one of its
@@ -3382,12 +3438,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
   m->rec->n_new = n_ins;
   if (no_changed)
    m->rec->flags |= E_UNDO_EMPTIED;
-  if (b->f != NULL && e_window_screen(b->f) != NULL)
-  {
-   m->rec->a = e_window_screen(b->f)->mark_begin;
-   m->rec->e = e_window_screen(b->f)->mark_end;
-   buffer_rec_sign_note(b, m->rec);
-  }
+  buffer_rec_block_note(b, m->rec);
  }
  if (out != NULL && nbrk_out != NULL)
   *nbrk_out = 0;
@@ -3512,6 +3563,7 @@ static int buffer_splice(BUFFER *b, int y, int n_del, STRING *lines, int n_ins,
 static int buffer_line_from_bytes(BUFFER *b, const unsigned char *src, int n, int term,
                                   STRING *out);
 static int buffer_copy_ends_line(BUFFER *b, int y, STRING *copy);
+static void buffer_block_sign_pass(const BUFFER *from, BUFFER *to);
 
 /* The rows of a part of a line as the file reader would cut them, and the
    rows of the buffer they stand for. */
@@ -6345,6 +6397,7 @@ static void buffer_txn_commit_rewrite(WpeBufferTxnSplice *sp)
  buffer_shell_lines_given(shell, sp->g_top, sp->n_ins, adopted);
  buffer_shell_records_move(shell, b, off);
  buffer_shell_marks_back(shell, b, off);
+ buffer_block_sign_pass(shell, b);
  e_buffer_shell_free(shell);
  sp->shell = NULL;
  free((void *) sp->brk);
@@ -8272,12 +8325,7 @@ static int buffer_change_open(BUFFER *b, int y, int x, int n_out, int n_in, int 
  buffer_rec_markers_snapshot(b, rec, y, n);
  buffer_change_back_note(b, rec, y, x);
  rec->b = b->b;
- if (b->f != NULL && e_window_screen(b->f) != NULL)
- {
-  rec->a = e_window_screen(b->f)->mark_begin;
-  rec->e = e_window_screen(b->f)->mark_end;
-  buffer_rec_sign_note(b, rec);
- }
+ buffer_rec_block_note(b, rec);
  buffer_change_guards_note(b, y, n);
  b->change_rec = rec;
  return(E_BUFFER_OK);
@@ -9338,6 +9386,14 @@ static void buffer_shell_seed(BUFFER *shell, const BufferRunView *v, const POINT
   }
 }
 
+/* What the block of @from is, the user's own or only the mark of an Undo
+   (buffer_block_sign), @to's block is: an action runs on a copy of the rows. */
+static void buffer_block_sign_pass(const BUFFER *from, BUFFER *to)
+{
+ if (to->f != NULL && e_window_screen(to->f) != NULL)
+  e_window_screen(to->f)->block_sign = buffer_block_sign(from);
+}
+
 /* The running cursor and marks once a rewrite commits: those the shell held
    come back from it, the others below its span move with the lines. */
 static void buffer_run_view_after_shell(BufferRunView *v, BUFFER *shell, int top, int n,
@@ -10102,6 +10158,7 @@ static int buffer_action_shell(WpeBufferAction *a)
  }
  buffer_run_view_start(a->b, &v);
  buffer_shell_seed(shell, &v, &v.cursor, top, n);
+ buffer_block_sign_pass(a->b, shell);
  e_buffer_step_begin(shell);
  a->shell = shell;
  return(E_BUFFER_OK);

@@ -654,9 +654,10 @@ class State:
         self.me = (0, 0)
         self.ks = (0, 0)
         self.block_open = False   # Ctrl-K B started the block, nothing has ended it
-        self.block_sign = False   # no block of the user's: the mark an Undo or Redo put on the text it brought back
+        self.block_sign = False  # no block of the user's: the mark an Undo or Redo put on the text it brought back
         self.sign_was = False     # as this key began
         self.replay_run = None    # the text the replay of this key brought back and marked
+        self.block_last_line = False    # Ctrl-K L marked the last line, whose line break the block means too
         self.ins = INS_INSERT
         self.flg = 0
         self.save = 0
@@ -1506,11 +1507,12 @@ def apply(state, action):
     st.status = None
     name = action.name
     pre = (st.y, st.x)
-    was_open, was_sign = st.block_open, st.block_sign
+    was_open, was_sign, was_last_line = st.block_open, st.block_sign, st.block_last_line
     st.sign_was = was_sign
     st.replay_run = None
     if _writes_block_ends(st, name):
         st.block_open = False
+        st.block_last_line = st.block_last_line and name in ("block_copy", "block_move")     # which read it first
         if name not in HELP_MARK_STEPS + ("tab", "block_indent", "block_unindent"):
             st.block_sign = False           # those take the block along and mark none
     if name in MOVES or name in SHIFT_MOVES:
@@ -1541,6 +1543,9 @@ def apply(state, action):
     if any(r in st.fired for r in NO_BLOCK_END_WRITTEN):
         st.block_open = was_open        # a refused action, or an Undo with nothing to undo, wrote no block end
         st.block_sign = was_sign
+        st.block_last_line = was_last_line
+    elif name in ("block_copy", "block_move"):
+        st.block_last_line = False
     if name == "tab" and _ai_pending_row(state) == state.y and st.lines() == state.lines():
         st.ai = None            # the same blanks, but now the user's own
     if name in ("edit_paste", "block_copy", "block_move") and st.ai is not None and (
@@ -1949,7 +1954,8 @@ def _follow_markers(st, old_rows, new_rows, stay=False, apply=True, by_place=BY_
             moved.append((0, 0))
             continue
         there = now_at.get(old_rows[py].ident)
-        if (there is not None and old_rows[py].end == HARD and new_rows[there].end == SOFT
+        ended = old_rows[py].end == HARD or (py == len(old_rows) - 1 and (py == 0 or old_rows[py - 1].end == HARD))
+        if (there is not None and ended and new_rows[there].end == SOFT and there < len(new_rows) - 1
                 and (py == 0 or old_rows[py - 1].end == HARD)):
             # the line wraps now: the marker goes by the bytes of the whole line
             last = there
@@ -1960,7 +1966,7 @@ def _follow_markers(st, old_rows, new_rows, stay=False, apply=True, by_place=BY_
             removed[n] = off
             moved.append(_offset_point(new_rows, new_starts, new_starts[there] + col))
             continue
-        if there is not None and old_rows[py].end == HARD and new_rows[there].end == HARD:
+        if there is not None and ended and new_rows[there].end == HARD:
             col, _gone = _marker_through(old_rows[py].data, new_rows[there].data, min(px, len(old_rows[py].data)),
                                          on_row=True)
             removed[n] = off
@@ -3252,6 +3258,9 @@ def _replay_sign(st, step, his):
 
 
 def _block_sign_ends(st):
+    last = len(st.rows) - 1
+    if st.me[0] > last >= 0:
+        st.me = (last, len(st.rows[last].data))
     if st.mb == st.me:
         st.block_sign = False       # its text is gone: nothing is marked
     if st.block_sign and not st.mb <= (st.y, st.x) <= st.me:

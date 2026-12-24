@@ -611,6 +611,12 @@ wraps a line is not in the file, and what a command does to the file must not
 depend on Max.@: Columns.  @kbd{Ctrl-O Y} still deletes to the end of the row,
 as @key{End} goes there.
 
+@item Ctrl-K L on the last line
+The original marked the last line of the text without its line break, as there
+is no row below it for the block to end at, so @kbd{Ctrl-K C} or @kbd{Ctrl-K V}
+above another line made one line of the two.  It is a line now like any other
+that @kbd{Ctrl-K L} marks.
+
 @item Ctrl-K I and Ctrl-K U
 @cindex undo, block indent
 The original took a block's indent or unindent back one line per

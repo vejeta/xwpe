@@ -311,6 +311,7 @@ typedef struct {
 } EAutoIndentStep;
 static void e_auto_indent_key_begin(FENSTER *f, EAutoIndentStep *step);
 static int e_auto_indent_key_done(ECNT *e, EAutoIndentStep *step);
+static int e_key_leaves(ECNT *e, BUFFER *b, EAutoIndentStep *step);
 static void e_auto_indent_key_close(ECNT *e, EAutoIndentStep *step);
 static void e_backspace_a_ind(BUFFER *b, SCHIRM *s, POINT at_key);
 int e_help_next();
@@ -1073,8 +1074,7 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
   e_error(e_msg[ERR_LOWMEM], 1, f->fb);
  if (!e_window_hold_text(f, new_text, new_screen))
   e_error(e_msg[ERR_LOWMEM], 1, f->fb);
- e_window_screen(f)->block_open = 0;
- e_window_screen(f)->block_sign = 0;
+ new_screen->block_open = new_screen->block_sign = new_screen->block_last_line = 0;
 #ifdef DEBUGGER
  e_window_screen(f)->brp = NULL;
 #endif
@@ -3230,7 +3230,7 @@ int e_eingabe(ECNT *e)
  unsigned char cc;
  int pasted_byte = -1;  /* the control byte of a paste this key is, else -1 */
  EAutoIndentStep indent_step;
- int indent_taken;
+ int redraw;
 
  indent_step.b = NULL;
  fk_cursor(1);
@@ -3462,14 +3462,13 @@ weiter:
   {
    b = e_window_text(f);
    s = e_window_screen(f);
-   indent_taken = e_auto_indent_key_done(e, &indent_step);
-   indent_taken |= e_buffer_block_sign_end(b);
+   redraw = e_key_leaves(e, b, &indent_step);
    e_buffer_mark_from(b, E_BUFFER_MARK_ANCHOR, E_BUFFER_POS_CURSOR);
    e_cursor(f, 1);
    if (!e_key_is_vertical_move(c)) b->clsv = b->cl;
    if (!e_paste_defers_paint(e, f))
    {
-    if (indent_taken)
+    if (redraw)
      e_schirm(f, 1);
     e_key_row_paint(f);
    }
@@ -5601,6 +5600,20 @@ static int e_auto_indent_key_done(ECNT *e, EAutoIndentStep *step)
   taken = e_auto_indent_take_off(step->b, e_window_screen(f));
  e_auto_indent_key_close(e, step);
  return(taken);
+}
+
+/**
+ * e_key_leaves - The key was handled: what stood only as long as the cursor was
+ * there goes when it has left, the unused indent of its line and the mark an
+ * Undo put on the text it brought back.
+ * Return: 1 when something went, so the window has to be drawn; else 0.
+ */
+static int e_key_leaves(ECNT *e, BUFFER *b, EAutoIndentStep *step)
+{
+ int indent = e_auto_indent_key_done(e, step);
+ int sign = e_buffer_block_sign_end(b);
+
+ return(indent || sign);
 }
 
 /** e_block_holds_text - Is a block marked on @s that is not empty? */

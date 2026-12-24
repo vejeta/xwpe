@@ -441,6 +441,7 @@ def _mark_actions(st, name):
             st.me = (last + 1, 0)
         else:
             st.me = (last, len(rows[last].data))
+            st.block_last_line = True
     elif name == "block_all":
         st.mb = (0, 0)
         st.me = (len(rows) - 1, len(rows[-1].data))
@@ -654,6 +655,35 @@ def _block_copy(st, action):
     if (y, x) != before.cursor and _made_a_step(st, before):
         st.undo[-1].undo_cursor = (y, x)        # the same byte, on the row the copy went in at
     _undo_marks_before(st, before)
+
+
+def _is_last_line(st):
+    """Is the block the whole last line of the text, as Ctrl-K L marked it?"""
+    last = len(st.rows) - 1
+    return (st.block_last_line and st.mb[1] == 0 and st.me == (last, len(st.rows[last].data)) and st.mb < st.me
+            and (st.mb[0] == 0 or st.rows[st.mb[0] - 1].end == HARD))
+
+
+def _last_line(st, action, run):
+    """A copy or move of the last line marked as a line: its line break belongs to it, so it goes as any other line
+    does, which has a row below it to end at.  On the line itself nothing happens."""
+    if st.y >= st.mb[0]:
+        st.fired.append("block_copy_lands_inside" if run is _block_copy else "block_move_into_itself")
+        return
+    before, n, held = Snapshot(st), len(st.undo), st.undo[-1] if st.undo else None
+    last = st.rows[-1]
+    st.rows[-1] = Row(last.data, HARD, last.ident)
+    st.rows.append(Row(b"", SOFT, st.next_ident))
+    st.next_ident += 1
+    st.me = (len(st.rows) - 1, 0)
+    run(st, action)
+    if not st.rows[-1].data:
+        st.rows.pop()
+    if st.undo and (len(st.undo) != n or st.undo[-1] is not held):
+        step = st.undo[-1]
+        step.before = before
+        step.after.rows = [Row(r.data, r.end, r.ident) for r in st.rows]
+        step.undo_marks = (before.mb, before.me)
 
 
 def _cursor_inside(st):
@@ -1161,10 +1191,12 @@ def apply_action(st, action):
     name = action.name
     if name in BLOCK_MARKS:
         _mark_actions(st, name)
-    elif name == "block_copy":
-        _block_copy(st, action)
-    elif name == "block_move":
-        _block_move(st, action)
+    elif name in ("block_copy", "block_move"):
+        run = _block_copy if name == "block_copy" else _block_move
+        if _is_last_line(st) and not model._locked(st):
+            _last_line(st, action, run)
+        else:
+            run(st, action)
     elif name == "block_delete":
         _block_delete(st, action)
     elif name == "block_indent":
