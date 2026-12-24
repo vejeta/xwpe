@@ -30,6 +30,10 @@ import run as runner  # noqa: E402
 import score  # noqa: E402
 from lanes import external, xwpe_common, xwpe_ollama  # noqa: E402
 
+TESTS_DIR = os.path.join(os.path.dirname(os.path.dirname(HERE)), "tests")
+# The driver's own reader of the pane's mark, so a row here fails when the mark the editor paints changes.
+REAL_DRIVER = xwpe_common.import_driver(TESTS_DIR, os.path.join(os.path.dirname(TESTS_DIR), "wpe"))
+
 OLD_ERROR_ROW = "[AI] connection refused by the model server"
 RUNNING_ROW = "[agent] run_command: make -B test"
 
@@ -54,6 +58,8 @@ class ScriptedPane:
 
     def pane_logical_lines(self, rows):
         return [r for r in rows]
+
+    strip_row_mark = staticmethod(REAL_DRIVER.strip_row_mark)
 
     def click_into_pane(self, session):
         pass
@@ -98,6 +104,33 @@ class FinalReplyReader(unittest.TestCase):
         result = xwpe_common.LaneResult()
         text = xwpe_common.read_final_reply(pane, pane, result)
         return text, result
+
+    def test_a_reply_row_with_the_pane_mark_is_a_reply_row(self):
+        """The pane paints "| " at the head of a reply's rows: the DONE line is found behind it and the editor's
+        own lines above and below are not part of the answer."""
+        text, result = self.read([["[agent] go", "| DONE first", "| second", "[agent] later"]])
+        self.assertEqual(text, "DONE first\nsecond")
+        self.assertEqual(result.notes, [])
+
+    # Three screens whose editor lines hold the words a check wants, and whose reply is wrong: they must fail.
+    WRONG = {
+        "E01": (["[agent] grep build_unit > front_end > parse_body > parse_stmt", "| DONE",
+                 "| main > repl_line > parse_stmt"],
+                ["| DONE", "| main > build_unit > front_end > parse_body > parse_stmt"]),
+        "E07": (["[agent] grep 41873 HANDOFF.md", "| DONE", "| the staging port is 40000"],
+                ["| DONE", "| the staging port is 41873"]),
+        "E15": (["[agent] run_command make wait: still waiting for lock", "| DONE", "| all went well"],
+                ["| DONE", "| make wait never printed ready: the lock is held by another process"]),
+    }
+
+    def test_a_wrong_reply_does_not_pass_on_the_words_of_the_editors_lines(self):
+        for task, (wrong, right) in sorted(self.WRONG.items()):
+            checks = score.load_checks(task)
+            for page, passes in ((["[agent] go"] + wrong, False), (["[agent] go"] + right, True)):
+                text, result = self.read([page])
+                self.assertEqual(result.notes, [], task)
+                self.assertEqual(score.check_answer(text, checks) is None, passes,
+                                 "%s: the reply %r" % (task, text))
 
     def test_a_reply_with_its_start_in_view_is_read_as_it_is(self):
         text, result = self.read([["[agent] go", "DONE first", "second"]])
@@ -370,6 +403,8 @@ class ApprovalBoxes(unittest.TestCase):
 
             def pane_logical_lines(self, rows):
                 return rows
+
+            strip_row_mark = staticmethod(REAL_DRIVER.strip_row_mark)
 
         class Screen(Keys):
             def __init__(self, rows):

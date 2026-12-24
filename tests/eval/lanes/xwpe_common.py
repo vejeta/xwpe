@@ -122,11 +122,18 @@ def error_row(display):
     return None
 
 
+def reply_lines(driver, rows):
+    """The pane's rows as the lines the editor wrote, without the mark the pane paints at the head of a reply row
+    ("| DONE ..."): the driver's reader of the pane knows the mark and takes it off, so a line starts with its
+    own first word."""
+    return [driver.strip_row_mark(line) for line in driver.pane_logical_lines(rows)]
+
+
 def pane_lines(driver, session):
     """The pane's lines as the user reads them; empty if it is closed."""
     try:
         rows = driver.pane_rows(session.display())
-        return driver.pane_logical_lines(rows)
+        return reply_lines(driver, rows)
     except AssertionError:
         return []
 
@@ -178,16 +185,16 @@ def read_final_reply(driver, session, result):
     still cannot be seen is not scored: the text is empty and ``notes`` says
     so, so a long reply never passes or fails on half its text."""
     rows = pane_rows_now(driver, session)
-    text, complete = final_reply(driver.pane_logical_lines(rows))
+    text, complete = final_reply(reply_lines(driver, rows))
     pages = 0
     while not complete and pages < HISTORY_PAGES:
         if pages == 0:
             driver.click_into_pane(session)
         session.key(driver.KEY_PGUP, delay=0.4)
         rows = pane_rows_now(driver, session) + rows
-        text, complete = final_reply(driver.pane_logical_lines(rows))
+        text, complete = final_reply(reply_lines(driver, rows))
         pages += 1
-    result.pane_text = "\n".join(driver.pane_logical_lines(rows))
+    result.pane_text = "\n".join(reply_lines(driver, rows))
     if not complete:
         result.notes.append("final reply start not visible after %d pages "
                             "of history; answer not scored" % pages)

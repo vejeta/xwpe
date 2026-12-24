@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Score the answers a run kept again, with the scorer as it is now, without asking the model.
 
-    tests/.venv/bin/python tests/eval/rescore.py out/<stamp>.jsonl [--out PREFIX]
+    tests/.venv/bin/python tests/eval/rescore.py out/<stamp>.jsonl [--out PREFIX] [--panes]
+
+``--panes`` reads each answer again from the screen the run kept (``<label>.pane``) with the runner's present
+reader of the pane, and not from the kept answer.
 
 A run keeps, for every row, the model's last reply (``out/<stamp>/traces/<label>.answer``) and, for a row that
 did not pass, the folder it worked in (``out/<stamp>/keep/<label>``).  The rows are read from the ``.jsonl``;
@@ -41,10 +44,25 @@ def read_text(path):
         return None
 
 
-def rescored_row(row, run_dir):
-    """The row as the scorer of today reads it; the row itself when its answer or folder was not kept."""
+def answer_from_pane(pane_text):
+    """The final reply of a kept screen (``.pane``), read as the runner reads it today: the pane's mark taken off
+    each line, the reply the lines around the last DONE line up to the editor's own lines."""
+    import lanes.xwpe_common as common
+    driver = common.import_driver(os.path.join(os.path.dirname(HERE), ""), os.path.join(HERE, "wpe"))
+    lines = [driver.strip_row_mark(line) for line in pane_text.split("\n")]
+    text, complete = common.final_reply(lines)
+    return text if complete else ""
+
+
+def rescored_row(row, run_dir, from_pane=False):
+    """The row as the scorer of today reads it; the row itself when its answer or folder was not kept.
+    With ``from_pane`` the answer is read again from the kept screen, not taken from the kept answer."""
     label = label_of(row)
     answer = read_text(os.path.join(run_dir, "traces", label + ".answer"))
+    if from_pane:
+        pane = read_text(os.path.join(run_dir, "traces", label + ".pane"))
+        if pane is not None:
+            answer = answer_from_pane(pane)
     kept = os.path.join(run_dir, "keep", label)
     if answer is None or row["lane"] == "xwpe-mock" or not row["task"].startswith("E"):
         return row
@@ -94,7 +112,7 @@ def main(argv):
     run_dir = os.path.splitext(jsonl)[0]
     with open(jsonl) as fh:
         before = [json.loads(line) for line in fh if line.strip()]
-    after = [rescored_row(row, run_dir) for row in before]
+    after = [rescored_row(row, run_dir, "--panes" in argv) for row in before]
     with open(prefix + ".jsonl", "w") as fh:
         for row in after:
             fh.write(json.dumps(row) + "\n")
