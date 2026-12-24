@@ -2279,8 +2279,10 @@ def test_pdb_text_typed_while_the_program_runs_goes_to_the_program(tmp_path):
         assert _wait_for(w, lambda: any(TYPED_WHILE_RUNNING in row for row in
                                         _messages_lines(w)), STEP_TIMEOUT_S), \
             "the letters should be on the program's terminal:\n%s" % _screen(w)
-        assert w.text() == spec["text"], \
-            "the letters typed for the program are in the file:\n%s" % w.text()
+        w.key("\0331", delay=0.4)                   # Alt-1: his file, which the save key writes
+        saved = w.saved_text()
+        assert saved == spec["text"], \
+            "the letters typed for the program are in the file:\n%s" % saved
 
 
 # A breakpoint whose gdb commands print a million-element array, about 8 MB

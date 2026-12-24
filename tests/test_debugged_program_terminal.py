@@ -99,7 +99,8 @@ def test_what_he_types_answers_the_programs_question(tmp_path, name):
         w.key("bob\r", delay=0.3)
         assert _sees(w, "got bob"), "the answer did not reach the program:\n" + _text(w)
         assert _sees(w, "Program exited"), _text(w)
-        assert w.text() == DEBUGGERS[name][1]["asks"], "the answer went into the file"
+        w.key(ALT_1, delay=0.4)
+        assert w.saved_text() == DEBUGGERS[name][1]["asks"], "the answer went into the file"
 
 
 # @scenario SC-debug-176
@@ -185,7 +186,8 @@ def test_ctrl_d_in_messages_ends_the_programs_input(tmp_path, name):
         w.key(CTRL_D, delay=0.3)
         assert _sees(w, "read 4"), _text(w)
         assert _sees(w, "Program exited"), _text(w)
-        assert w.text() == ENDS[name][1], "Ctrl-D changed the file"
+        w.key(ALT_1, delay=0.4)
+        assert w.saved_text() == ENDS[name][1], "Ctrl-D changed the file"
 
 
 # @scenario SC-debug-174
@@ -328,9 +330,11 @@ def test_a_stop_does_not_take_him_from_the_middle_of_a_line(tmp_path):
         assert _top_window(w) == "Messages", "the stop took the window from under his line:\n" + _text(w)
         assert "Enter ends it" in _bottom(w), _text(w)
         w.key(" done\r", delay=0.4)
-        assert w.text() == source and "done" not in "\n".join(w.display()[1:12]), "the rest is in his file:\n" + _text(w)
+        assert "done" not in "\n".join(w.display()[1:12]), "the rest is in his file:\n" + _text(w)
         w.key(CTRL_G, "r", delay=0.3)
         assert _sees(w, "got half done"), _text(w)
+        w.key(ALT_1, delay=0.4)
+        assert w.saved_text() == source, "the rest is in his file:\n" + w.text()
 
 
 # @scenario SC-debug-176

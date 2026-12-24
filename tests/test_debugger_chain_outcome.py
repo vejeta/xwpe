@@ -135,7 +135,8 @@ def test_pdb_interact_of_a_pdbrc_asks_the_user_and_ctrl_d_goes_on(tmp_path):
         assert "Debugger stopped" not in _text(_screen(s)), _screen(s)
         s.key("\x04", delay=0.3)
         assert _wait(s, lambda: _stopped(s), STOP_S), "Ctrl-D did not give pdb its prompt back:\n" + _screen(s)
-        assert s.text() == before, "the answer went into the file"
+        s.key("\0331", delay=0.4)                   # Alt-1: his file, which the save key writes
+        assert s.saved_text() == before, "the answer went into the file"
 
 
 # @scenario SC-debug-138
