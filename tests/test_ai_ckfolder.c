@@ -112,6 +112,17 @@ static void host_word(char *out, size_t n)
 	word_of(id, out, n);
 }
 
+/** machine_has_id - Does this system say an id for itself?  Without one the editor asks about a record of
+    another editor and removes none (the row of a machine with no id says so), so the rows that expect a
+    gone editor's folder to be removed are only for a system that has one. */
+static int machine_has_id(void)
+{
+	char h[WORD_ROOM];
+
+	host_word(h, sizeof h);
+	return h[0] != '\0';
+}
+
 static void pidns_word(char *out, size_t n)
 {
 	char ns[128];
@@ -232,6 +243,10 @@ static void test_a_settled_folder_goes_and_an_unanswered_one_never_goes_by_a_clo
 {
 	WpeCkfSummary s;
 
+	if (!machine_has_id()) {
+		printf("SKIP: this system has no machine id: it asks about another editor's folder, as the row of a machine with no id says\n");
+		return;
+	}
 	folder("10-10");
 	dead_record("10-10", "settled");
 	folder("11-11");
@@ -254,6 +269,10 @@ static void test_what_this_machine_cannot_tell_stays(void)
 	char link[PATH_MAX], target[PATH_MAX], listed[4][WPE_PATH_SIZE];
 	WpeCkfSummary s;
 
+	if (!machine_has_id()) {
+		printf("SKIP: this system has no machine id: it asks about another editor's folder, as the row of a machine with no id says\n");
+		return;
+	}
 	(void)wpe_ckf_drop(WPE_CKF_SUB "/11-11");      /* what the test before kept is not this test's count */
 	(void)wpe_ckf_drop(WPE_CKF_SUB "/12-12-modes");
 	folder("20-20");
@@ -295,6 +314,10 @@ static void test_another_boot_of_this_machine_is_gone_whatever_the_namespace_say
 {
 	WpeCkfSummary s;
 
+	if (!machine_has_id()) {
+		printf("SKIP: this system has no machine id: it asks about another editor's folder, as the row of a machine with no id says\n");
+		return;
+	}
 	folder("60-60");
 	bent_boot = "00000000-another-boot";
 	record_for("60-60", "60-60", NULL, "pid:[1]", "settled", WPE_CKF_VERSION);
