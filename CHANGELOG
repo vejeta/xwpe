@@ -54,6 +54,9 @@ Bugs fixed in 1.6.x:
   no longer lost.  Ctrl-D in Messages ends the input of a program under gdb, jdb
   or pdb, as in a terminal.  The end line no longer says to look under Ctrl-G P,
   as the output is in Messages.  Rows: tests/test_debugged_program_terminal.py.
+* A debugger that dies is named on the status row every time.  The key names
+  were at times drawn over "gdb ended unexpectedly (exit status 137)" at once.
+  Row: test_a_debugger_that_dies_is_named_with_its_exit_status.
 * A Rust program under the debugger has a terminal, as a C program has: what you
   type in Messages answers it, Ctrl-D there ends its input, and it finds a
   terminal on its three streams.  Rows: tests/test_debugged_program_terminal.py.
