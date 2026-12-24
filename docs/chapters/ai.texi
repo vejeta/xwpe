@@ -1620,7 +1620,8 @@ words says so and offers @kbd{g}: it runs them once more with your terminal's
 network and your home to read, for this commit only.  The places that keep your
 logins (@file{~/.ssh}, @file{~/.npmrc}, @file{~/.netrc} and the like) stay
 hidden, so a hook that needs one still fails, and the box says so: commit in
-your shell then.  The box names your hook files, and @kbd{g} is not there when
+your shell then.  The hooks run the project with the assistant's changes in it,
+as the box says.  The box names your hook files, and @kbd{g} is not there when
 the assistant changed a file your hooks run (the hooks folder, @file{.husky},
 the config that names them) since your last commit here: it names that file, for
 you to read first.  The project is a copy in that run too, and the next

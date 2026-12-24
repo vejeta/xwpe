@@ -7667,12 +7667,12 @@ static void ws_hook_files_take(const WpeGitFacts *facts)
 /** The note the box ends with: what they ran without, and the key that gives it to them once. */
 #define WS_HOOK_REPORT_NOTE_FMT \
  "They%s%s%s ran without network and with an empty home. If that is why they failed, g runs them again with " \
- "your network and your home (to read, your logins hidden), for this commit only. The project stays a copy either way."
+ "your network and your home (to read, your logins hidden), for this commit only. The project stays a copy either way. " \
+ "The hooks run the project with the assistant's changes in it."
 /** The same when the assistant changed what they run: there is no g. */
 #define WS_HOOK_REPORT_NOTE_TOUCHED_FMT \
  "They ran without network and with an empty home. The assistant changed %s, which your hooks run, since your last " \
  "commit here, so they are not given your network and home. Read it, and commit in your terminal if it is right."
-#define WS_HOOK_REPORT_NOTE_MAX (2 * WPE_PATH_SIZE)
 /** The same box after that second run: there is nothing more to give them here. */
 #define WS_HOOK_REPORT_NOTE_OWN \
  "They ran with your network and your home, but the places that keep your logins (~/.ssh, ~/.npmrc, ~/.netrc " \
@@ -7681,23 +7681,19 @@ static void ws_hook_files_take(const WpeGitFacts *facts)
 
 /**
  * ws_hook_report_note - The words the box ends with, and whether it offers g.
- * @own: the run had his network and home; @note, @n: receive the words.
- * Return: 1 when g is offered.
+ * @own: the run had his network and home; @offer: receives 1 when g is offered.
+ * Return: the malloc'd words, or NULL out of memory (then there is no box, and no g).
  */
-static int ws_hook_report_note(int own, char *note, size_t n)
+static char *ws_hook_report_note(int own, int *offer)
 {
- if (own) {
-  (void)wpe_fmt_shown(note, n, "%s", WS_HOOK_REPORT_NOTE_OWN);
-  return 0;
- }
+ *offer = 0;
+ if (own) return strdup(WS_HOOK_REPORT_NOTE_OWN);
  if (ws_hook_ntouched > 0) {
-  (void)wpe_fmt_shown(note, n, WS_HOOK_REPORT_NOTE_TOUCHED_FMT, ws_path_under_root(ws_hook_touched[0], ck_dir));
   wpe_ai_trace("changeset hooks no g: %s", ws_hook_touched[0]);
-  return 0;
+  return wpe_fmt_dup(WS_HOOK_REPORT_NOTE_TOUCHED_FMT, ws_path_under_root(ws_hook_touched[0], ck_dir));
  }
- (void)wpe_fmt_shown(note, n, WS_HOOK_REPORT_NOTE_FMT, ws_hook_files[0] ? " (" : "", ws_hook_files,
-                      ws_hook_files[0] ? ")" : "");
- return 1;
+ *offer = 1;
+ return wpe_fmt_dup(WS_HOOK_REPORT_NOTE_FMT, ws_hook_files[0] ? " (" : "", ws_hook_files, ws_hook_files[0] ? ")" : "");
 }
 
 /**
@@ -7715,9 +7711,8 @@ static int ws_hook_report_output(FENSTER *f, const char *said, const char *title
 {
  WpeBoxRows *rows = wpe_box_rows_new();
  WpeBoxAsk ask = { "review-hook-output", " g run with your network and home  Esc closes ", NULL, "G", "G", 0, 1, WPE_BOX_ALL, 1 };
- char note[WS_HOOK_REPORT_NOTE_MAX];
- int sec = rows ? wpe_box_section(rows, NULL) : -1, key = WPE_ESC;
- int offer = ws_hook_report_note(own, note, sizeof note);
+ int sec = rows ? wpe_box_section(rows, NULL) : -1, key = WPE_ESC, offer;
+ char *note = ws_hook_report_note(own, &offer);
  const char *p = said;
 
  if (!offer) {
@@ -7731,9 +7726,10 @@ static int ws_hook_report_output(FENSTER *f, const char *said, const char *title
   p += len;
   if (*p == '\n') p++;
  }
- if (sec >= 0) sec = wpe_box_line(rows, sec, note, strlen(note), f->fb->db.fb) == 0 ? sec : -1;
+ if (sec >= 0) sec = note && wpe_box_line(rows, sec, note, strlen(note), f->fb->db.fb) == 0 ? sec : -1;
  if (sec >= 0) key = wpe_ai_box_ask(f, rows, title, &ask);
  wpe_box_rows_free(rows);
+ free(note);
  return offer && key == WS_HOOK_REPORT_KEY_OWN;
 }
 

@@ -4585,6 +4585,8 @@ static int contain_masks_make(WpeContainView *v, const WpeContainProfile *p)
   return -1;
  if (contain_state[0] && contain_mask_add(v, contain_state))
   return -1;
+ if (wpe_home_state_dir(own, sizeof own) == 0 && contain_mask_add(v, own))
+  return -1;
  if (run && run[0] == '/' && contain_mask_add(v, run))
   return -1;
  return 0;
@@ -4875,6 +4877,8 @@ static void contain_mask_probe_make(WpeContainView *v, const char *home)
    if (wpe_path_join(m, sizeof m, cfg, contain_mask_config[i]) == 0)
     contain_mask_probe_add(v, m);
  if (wpe_config_dir(own, sizeof own) == 0)
+  contain_mask_probe_add(v, own);
+ if (wpe_home_state_dir(own, sizeof own) == 0)
   contain_mask_probe_add(v, own);
  contain_mask_probe_add(v, contain_state);
 }

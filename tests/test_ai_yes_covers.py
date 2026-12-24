@@ -174,6 +174,7 @@ def test_a_hook_the_run_wrote_is_not_given_the_network_and_the_home(tmp_path):
 def test_where_g_is_offered_the_box_names_the_hook_file(tmp_path):
     told = _hooks_box(tmp_path, "printf 'int x;\\n' > t.c")
     assert "g run with" in told["box"] and "pre-commit" in told["box"], told["box"]
+    assert "The hooks run the project with the assistant's changes in it." in told["box"], told["box"]
 
 
 # --- a folder opened for reading --------------------------------------------------------

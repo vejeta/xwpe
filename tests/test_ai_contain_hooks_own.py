@@ -61,8 +61,9 @@ class Service:
         self.sock.close()
 
 
-# The same slow start as HOOK, then a file that keeps a login.
-NEEDS_LOGIN = HOOK.partition("cat ")[0] + "cat \"$HOME/.npmrc\" && exit 0\necho NO-LOGIN-HERE\nexit 1\n"
+# The same slow start as HOOK, then a file that keeps a login and an old conversation of the editor's.
+TALK = ".local/state/xwpe/ai/1.session"
+NEEDS_LOGIN = HOOK.partition("cat ")[0] + "cat \"$HOME/.npmrc\" \"$HOME/" + TALK + "\" | grep SECRET && exit 0\necho NO-LOGIN-HERE\nexit 1\n"
 
 
 def _flat(s):
@@ -81,6 +82,8 @@ def _commit(tmp_path, answer, hook=HOOK):
     home.mkdir(parents=True)
     (home / "needed.txt").write_text("a file of mine\n")
     (home / ".npmrc").write_text("//registry/:_authToken=SECRET\n")
+    (home / TALK).parent.mkdir(parents=True)
+    (home / TALK).write_text("SECRET: what he asked\n")
     _hooks(ws, {"pre-commit": hook % service.port if "%d" in hook else hook})
     seen = {"before": _head(ws, tmp_path)}
 
@@ -116,7 +119,7 @@ def test_g_runs_the_hooks_once_with_the_users_network_and_home(tmp_path):
         s.key("w", delay=1.0)
 
     seen = _commit(tmp_path, answer)
-    assert "They ran without network and with an empty home" in seen["box"], seen["box"]
+    assert "ran without network and with an empty home" in seen["box"], seen["box"]
     assert OWN_TRACE in seen["trace"], seen["trace"][-600:]
     assert seen["taken"] == 1, "the second run did not reach the user's service, or the first one did"
     assert seen["after"] != seen["before"], "no commit was made:\n" + seen["shown"]
