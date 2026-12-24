@@ -1074,6 +1074,7 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
  if (!e_window_hold_text(f, new_text, new_screen))
   e_error(e_msg[ERR_LOWMEM], 1, f->fb);
  e_window_screen(f)->block_open = 0;
+ e_window_screen(f)->block_sign = 0;
 #ifdef DEBUGGER
  e_window_screen(f)->brp = NULL;
 #endif
@@ -3462,6 +3463,7 @@ weiter:
    b = e_window_text(f);
    s = e_window_screen(f);
    indent_taken = e_auto_indent_key_done(e, &indent_step);
+   indent_taken |= e_buffer_block_sign_end(b);
    e_buffer_mark_from(b, E_BUFFER_MARK_ANCHOR, E_BUFFER_POS_CURSOR);
    e_cursor(f, 1);
    if (!e_key_is_vertical_move(c)) b->clsv = b->cl;

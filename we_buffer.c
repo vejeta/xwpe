@@ -1143,12 +1143,15 @@ static void buffer_mark_pull_inside(BUFFER *b, POINT *p)
  buffer_point_settle(b, p);
 }
 
-/* Any write of a block end ends the "block started by Ctrl-K B" state:
-   only e_buffer_block_open sets it, after its own write. */
+/* Any write of a block end ends the "block started by Ctrl-K B" state (only
+   e_buffer_block_open sets it, after its own write) and makes a block that was
+   only the mark of an Undo the user's own (only a replay sets that, at its end). */
 static void buffer_block_close(BUFFER *b)
 {
- if (b->f != NULL && e_window_screen(b->f) != NULL)
-  e_window_screen(b->f)->block_open = 0;
+ if (b->f == NULL || e_window_screen(b->f) == NULL)
+  return;
+ e_window_screen(b->f)->block_open = 0;
+ e_window_screen(b->f)->block_sign = 0;
 }
 
 /**
@@ -1250,6 +1253,50 @@ void e_buffer_block_set(BUFFER *b, const POINT *begin, const POINT *end)
   *mb = *me;
   *me = swap;
  }
+}
+
+/* Is the block only the mark an Undo put on the text it brought back? */
+static int buffer_block_sign(const BUFFER *b)
+{
+ return(b->f != NULL && e_window_screen(b->f) != NULL && e_window_screen(b->f)->block_sign);
+}
+
+/* The new record @rec has noted the block.  When that block was only the mark of
+   an Undo as the user's action began, the record says so. */
+static void buffer_rec_sign_note(BUFFER *b, Undo *rec)
+{
+ if (b->step_depth > 0 ? b->step_sign : buffer_block_sign(b))
+  rec->flags |= E_UNDO_BLOCK_SIGN;
+}
+
+/**
+ * e_buffer_mark_carry - Put a block end at row @y, column @x because the text
+ * it stood on moved there: the command took the block along and marked none.
+ *
+ * As e_buffer_mark_set, but the block stays what it was: the user's own, or the
+ * mark of an Undo that ends when the cursor leaves it.
+ */
+void e_buffer_mark_carry(BUFFER *b, int which, int y, int x)
+{
+ int sign = buffer_block_sign(b);
+
+ e_buffer_mark_set(b, which, y, x);
+ if (sign)
+  e_window_screen(b->f)->block_sign = 1;
+}
+
+/**
+ * e_buffer_block_carry - Put the block from @begin to @end because its lines
+ * moved there (Move Line, Tab over the lines): e_buffer_block_set for a command
+ * that took the block along, with the rule of e_buffer_mark_carry.
+ */
+void e_buffer_block_carry(BUFFER *b, const POINT *begin, const POINT *end)
+{
+ int sign = buffer_block_sign(b);
+
+ e_buffer_block_set(b, begin, end);
+ if (sign)
+  e_window_screen(b->f)->block_sign = 1;
 }
 
 /**
@@ -3339,6 +3386,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
   {
    m->rec->a = e_window_screen(b->f)->mark_begin;
    m->rec->e = e_window_screen(b->f)->mark_end;
+   buffer_rec_sign_note(b, m->rec);
   }
  }
  if (out != NULL && nbrk_out != NULL)
@@ -5879,6 +5927,46 @@ static int buffer_change_block_untouched(BUFFER *b, const Undo *rec)
         buffer_block_same(now, rec->blk_left));
 }
 
+/* The replay has marked the text it brought back.  Was that the block the user
+   had, from @begin to @end, before the change (Ctrl-K Y on it, a letter typed
+   over it)?  Then he has it back.  Else the mark only shows what came back. */
+static void buffer_replay_marks(BUFFER *b, const POINT *begin, const POINT *end)
+{
+ POINT now[WPE_BLOCK_ENDS], had[WPE_BLOCK_ENDS];
+
+ had[0] = *begin;
+ had[1] = *end;
+ b->replay_marked = (buffer_block_get(b, now) && !buffer_block_same(now, had));
+}
+
+/**
+ * e_buffer_block_sign_end - A key is done: when the block is only the mark an
+ * Undo or Redo put on the text it brought back, and the cursor has left that
+ * text, the mark ends.
+ *
+ * What the user gets: a block command works on a block they marked, or on what
+ * just came back under the cursor, never on text far away that they did not
+ * mark: Ctrl-U, Down, Duplicate Line copies the line the cursor is on.  Any block
+ * the user sets is theirs and stays (buffer_block_close).
+ * Return: 1 when the mark ended and the window is to be drawn, else 0.
+ */
+int e_buffer_block_sign_end(BUFFER *b)
+{
+ SCHIRM *s = b->f != NULL ? e_window_screen(b->f) : NULL;
+
+ if (s == NULL || !s->block_sign)
+  return(0);
+ if (!buffer_point_before(&s->mark_begin, &s->mark_end))
+ {
+  s->block_sign = 0;                  /* its text is gone: nothing is marked */
+  return(0);
+ }
+ if (!buffer_point_before(&b->b, &s->mark_begin) && !buffer_point_before(&s->mark_end, &b->b))
+  return(0);
+ e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
+ return(1);
+}
+
 /* Put the block the change found back, when the replay found it as the change
    left it. */
 static void buffer_change_block_restore(BUFFER *b, const Undo *rec, const BufferCarry *c)
@@ -6029,6 +6117,7 @@ static void buffer_change_view_back(BUFFER *b, const Undo *rec, const BufferCarr
   blk[0] = rec->start_back;
   blk[1] = rec->end_back;
   buffer_block_set(b, blk);
+  buffer_replay_marks(b, &rec->a, &rec->e);
   return;
  }
  buffer_change_rows_block_back(b, rec);
@@ -8187,6 +8276,7 @@ static int buffer_change_open(BUFFER *b, int y, int x, int n_out, int n_in, int 
  {
   rec->a = e_window_screen(b->f)->mark_begin;
   rec->e = e_window_screen(b->f)->mark_end;
+  buffer_rec_sign_note(b, rec);
  }
  buffer_change_guards_note(b, y, n);
  b->change_rec = rec;
@@ -8730,6 +8820,7 @@ void e_buffer_step_begin(BUFFER *b)
   b->step_pushed = 0;
   b->step_refused = 0;
   buffer_block_get(b, b->step_blk);
+  b->step_sign = buffer_block_sign(b);
   b->step_mk_named = 0;
   buffer_markers_get(b, b->step_mk);
  }
@@ -9820,8 +9911,15 @@ static void buffer_step_block_after_replay(BUFFER *b, const Undo *top, const POI
  if (inserted != NULL)
  {
   buffer_block_set(b, inserted);
+  if (!(top->flags & E_UNDO_STEP_BLOCK))
+   buffer_replay_marks(b, &top->a, &top->e);
+  else if (b->replaying == E_BUFFER_REPLAY_UNDO)
+   buffer_replay_marks(b, &top->blk_before[0], &top->blk_before[1]);
+  else
+   buffer_replay_marks(b, &top->blk_after[0], &top->blk_after[1]);
   return;
  }
+ b->replay_marked = 0;               /* from here on the block is the user's, not that of a piece */
  if (!(top->flags & E_UNDO_STEP_BLOCK))
  {
   wpe_buffer_trace("buffer step without its block");
@@ -10614,6 +10712,28 @@ static void buffer_replay_cut(BUFFER *b, Undo **list, int replaying)
  wpe_buffer_say_undo(b, E_BUFFER_SAY_UNDO_MOVED);
 }
 
+/* A replay is done: is the block, when there is one, only a mark, not one of the
+   user's?  It is when the replay put it on the text it brought back (@marked),
+   and when the step saw only such a mark (@was_sign), which the records the
+   replay made for the other way are told. */
+static void buffer_replay_sign(BUFFER *b, int replaying, int marked, int was_sign)
+{
+ Undo *rec = (replaying == E_BUFFER_REPLAY_UNDO) ? b->rd : b->ud;
+ POINT now[WPE_BLOCK_ENDS];
+ int n;
+
+ for (n = b->step_pushed; rec != NULL && n > 0; rec = rec->next, n--)
+ {
+  rec->flags &= ~E_UNDO_BLOCK_SIGN;
+  if (was_sign)
+   rec->flags |= E_UNDO_BLOCK_SIGN;
+ }
+ if (b->f == NULL || e_window_screen(b->f) == NULL)
+  return;
+ e_window_screen(b->f)->block_sign = ((marked || was_sign) && buffer_block_get(b, now) &&
+                                      buffer_point_before(&now[0], &now[1]));
+}
+
 /* One step back (Undo) or forward (Redo), whole or not at all.  Its
    records are taken off their list only once the step was made: a step
    refused for want of memory leaves them, the user's lines, marks,
@@ -10622,7 +10742,7 @@ static void buffer_replay_cut(BUFFER *b, Undo **list, int replaying)
 static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
 {
  int r, fault, taken;
- int view, cursor_view;
+ int view, cursor_view, was_sign;
  POINT view_at, cursor_before, cursor_after;
  WpeMarkerView *markers, *made = NULL;
  POINT now[E_MARKERS];
@@ -10633,9 +10753,11 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
   return(E_BUFFER_NOTHING);
  buffer_paste_seal(b);
  b->replay_moved = 0;
- view = ((*list)->flags & E_UNDO_REDO_VIEW) != 0;
+ b->replay_marked = 0;
+ view =((*list)->flags & E_UNDO_REDO_VIEW) != 0;
  view_at = (*list)->redo_at;
  cursor_view = ((*list)->flags & E_UNDO_CURSOR_VIEW) != 0;
+ was_sign = ((*list)->flags & E_UNDO_BLOCK_SIGN) != 0;
  cursor_before = (*list)->undo_at;
  cursor_after = (*list)->redo_at;
  markers = (*list)->mk_view;
@@ -10661,6 +10783,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
   if (cursor_view)
    buffer_replay_cursor_pass(b, replaying, &cursor_before, &cursor_after);
   buffer_replay_markers_pass(b, replaying, markers, standing, now, since);
+  buffer_replay_sign(b, replaying, b->replay_marked && !cursor_view,    /* such a step gave the block it saw */
+                     was_sign);
  }
  else
   free(made);                /* refused: the record is as it was */

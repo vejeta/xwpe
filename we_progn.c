@@ -1965,7 +1965,7 @@ int e_mk_beauty(int sw, int ndif, FENSTER *f)
  e_work_end(&work);
  if (made == E_BUFFER_OK)
  {
-  e_buffer_block_set(b, &plan.sa, &plan.se);            /* the user's block and cursor, as before it */
+  e_buffer_block_carry(b, &plan.sa, &plan.se);          /* the user's block and cursor, as before it */
   e_buffer_cursor_set(b, plan.sb.y, plan.sb.x);
  }
  if (made == E_BUFFER_STOPPED)

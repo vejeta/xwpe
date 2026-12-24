@@ -191,7 +191,7 @@ static void e_lines_place_restore(FENSTER *f, const ELinesPlace *p, const ELines
    cursor_y = p->cursor.y + sh->run_rows;
   begin.y += sh->run_rows;
   end.y += sh->run_rows;
-  e_buffer_block_set(b, &begin, &end);
+  e_buffer_block_carry(b, &begin, &end);
  }
  e_buffer_cursor_set(b, cursor_y, p->cursor.x);
 }
@@ -1023,7 +1023,7 @@ static void e_comment_place_put(BUFFER *b, const ELinesPlace *at, const ELineCar
  {
   e_buffer_row_place(b, &carry->begin, &after.begin);
   e_buffer_row_place(b, &carry->end, &after.end);
-  e_buffer_block_set(b, &after.begin, &after.end);
+  e_buffer_block_carry(b, &after.begin, &after.end);
  }
  e_buffer_cursor_set(b, after.cursor.y, after.cursor.x);
  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &at->cursor, &after.cursor);

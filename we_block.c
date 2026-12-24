@@ -2733,7 +2733,7 @@ static void e_shift_right_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
   if (sh->n > 0)                 /* Tabstops 1 shifts no column: no change, no cursor move */
    e_ins_nchar(b, s, (unsigned char *)sh->blanks, j, i, sh->n);
   if (i == s->mark_begin.y)
-   e_buffer_mark_set(b, E_BUFFER_MARK_BEGIN, i, 0);
+   e_buffer_mark_carry(b, E_BUFFER_MARK_BEGIN, i, 0);
  }
 }
 
@@ -2776,7 +2776,7 @@ static void e_shift_left_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
    e_del_nchar(b, s, j - l, i, l);
    if (k > n) e_ins_nchar(b, s, (unsigned char *)sh->blanks, j-l, i, k-n);
    e_buffer_markers_put_at(b, on_blanks, i, j - l);   /* the first of what stands for the blanks that went */
-   e_buffer_mark_set(b, E_BUFFER_MARK_BEGIN, s->mark_begin.y, nn);
+   e_buffer_mark_carry(b, E_BUFFER_MARK_BEGIN, s->mark_begin.y, nn);
   }
  }
 }

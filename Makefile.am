@@ -3936,6 +3936,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_terminfo.py \
   tests/test_trace_size_limit.py \
   tests/test_undo_layout.py \
+  tests/test_undo_mark_ends.py \
   tests/test_user_screen.py \
   tests/test_utf8_truncated_lead.py \
   tests/test_utf8_typing.py \

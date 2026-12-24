@@ -607,6 +607,7 @@ class Step:
         self.line_record = line_record
         self.ins = ins          # the mode the action was typed in
         self.eol = None         # (before, after) a change of the line break style
+        self.sign = False       # the block it began with was only the mark of an Undo
         self.undo_marks = None  # (begin, end) Undo leaves, when the action says
         self.undo_cursor = None  # where Undo leaves the cursor, when the action says
         self.rewrap = False     # Undo puts the bytes back through the wrap, so the
@@ -653,6 +654,9 @@ class State:
         self.me = (0, 0)
         self.ks = (0, 0)
         self.block_open = False   # Ctrl-K B started the block, nothing has ended it
+        self.block_sign = False   # no block of the user's: the mark an Undo or Redo put on the text it brought back
+        self.sign_was = False     # as this key began
+        self.replay_run = None    # the text the replay of this key brought back and marked
         self.ins = INS_INSERT
         self.flg = 0
         self.save = 0
@@ -1456,7 +1460,7 @@ REFUSED_BEFORE_COLUMN = ("type", "enter", "tab", "backspace", "delete")
 # Rules that say an action did nothing to the text: the open block it found
 # is still open after it.
 NO_BLOCK_END_WRITTEN = ("block_locked", "locked_keeps_text", "undo_empty_says_so",
-                        "block_empty", "block_move_into_itself")
+                        "block_empty", "block_move_into_itself", "block_copy_lands_inside")
 MODES = ("insert_toggle", "literal_toggle")
 OTHERS = ("save", "undo", "redo", "toggle_breakpoint", "eol_toggle")
 ACTIONS = EDITS + MOVES + SHIFT_MOVES + MODES + OTHERS
@@ -1502,9 +1506,13 @@ def apply(state, action):
     st.status = None
     name = action.name
     pre = (st.y, st.x)
-    was_open = st.block_open
+    was_open, was_sign = st.block_open, st.block_sign
+    st.sign_was = was_sign
+    st.replay_run = None
     if _writes_block_ends(st, name):
         st.block_open = False
+        if name not in HELP_MARK_STEPS + ("tab", "block_indent", "block_unindent"):
+            st.block_sign = False           # those take the block along and mark none
     if name in MOVES or name in SHIFT_MOVES:
         _move(st, name)
     elif name in EDITS:
@@ -1532,6 +1540,7 @@ def apply(state, action):
         lines.apply_action(st, action)
     if any(r in st.fired for r in NO_BLOCK_END_WRITTEN):
         st.block_open = was_open        # a refused action, or an Undo with nothing to undo, wrote no block end
+        st.block_sign = was_sign
     if name == "tab" and _ai_pending_row(state) == state.y and st.lines() == state.lines():
         st.ai = None            # the same blanks, but now the user's own
     if name in ("edit_paste", "block_copy", "block_move") and st.ai is not None and (
@@ -1574,6 +1583,7 @@ def apply(state, action):
         removed = {}
     if name in ROWS_FILLED:
         _fill_the_rows(st, state, name)
+    _block_sign_ends(st)
     _after_key(st, name, pre)
     if name in ("block_indent", "block_unindent", "unindent") and st.undo and (not state.undo or st.undo[-1] is not state.undo[-1]):
         st.undo[-1].after.mb, st.undo[-1].after.me = st.mb, st.me      # the block goes back on its rows last
@@ -2965,6 +2975,7 @@ def _push_step(st, before, action, line_record):
     st.fired.extend(["undo_bound", "undo_bound_extra", "fresh_change_clears_redo",
                      "line_identity"])
     st.undo.append(Step(before, Snapshot(st), action, line_record, st.ins))
+    st.undo[-1].sign = st.sign_was
     st.redo = []
     st.opaque_redo = 0
     _undo_list_bound(st)
@@ -3227,6 +3238,25 @@ def _marks_on_inserted(st, short_rows, long_rows, fallback, at=None):
     _text, starts = _text_offsets(long_rows)
     st.mb = _offset_point(long_rows, starts, sp[0])
     st.me = _offset_point_behind(long_rows, starts, sp[1])
+    st.replay_run = (st.mb, st.me)
+
+
+def _replay_sign(st, step, his):
+    """The block after a replay is only a mark when it is the text the replay brought back and not a block the user had
+    there (@his: before the action for an Undo, as it left it for a Redo); a step that says its own places gives the
+    user's.  Such a mark ends when the cursor leaves it (_block_sign_ends).  A step that began with only such a mark
+    gives one back."""
+    marked = (st.replay_run is not None and st.replay_run == (st.mb, st.me) and not step.keeps_block
+              and (st.mb, st.me) != his)
+    st.block_sign = (marked or step.sign) and st.mb < st.me
+
+
+def _block_sign_ends(st):
+    if st.mb == st.me:
+        st.block_sign = False       # its text is gone: nothing is marked
+    if st.block_sign and not st.mb <= (st.y, st.x) <= st.me:
+        st.mb = st.me = (st.y, st.x)
+        st.block_sign = False
 
 
 def _typed_bytes_taken_back(step):
@@ -3606,7 +3636,7 @@ def _undo(st):
         st.fired.extend(["undo_marks_span"])
         run = _record_run(step)
         if run is not None:
-            st.mb, st.me = run
+            st.mb, st.me = st.replay_run = tuple(run)
         else:
             _marks_on_inserted(st, step.after.rows, step.before.rows,
                                (step.before.mb, step.before.me), _acted_at(step))
@@ -3657,6 +3687,7 @@ def _undo(st):
         st.mb, st.me = step.marks_at_redo
     if step.action.name == "block_move":
         st.resync_fields.add(F_BREAKPOINTS)      # the move did not say where they went
+    _replay_sign(st, step, (step.before.mb, step.before.me))
 
 
 def _view_from_line_record(st, pieces, step):
@@ -3754,7 +3785,7 @@ def _redo(st):
     elif _replay_rule(step, redo=True) == "span" and step.action.name != "enter":
         run = _record_run(step, redo=True)
         if run is not None:
-            st.mb, st.me = run
+            st.mb, st.me = st.replay_run = tuple(run)
         else:
             _marks_on_inserted(st, step.before.rows, step.after.rows,
                                (step.after.mb, step.after.me), _acted_at(step))
@@ -3767,7 +3798,7 @@ def _redo(st):
         # before to the cursor after, wherever among equal breaks or blanks
         # the diff of the text would put it; so is a break the diff cannot
         # name as one run (blanks of a row that went with it)
-        st.mb, st.me = step.before.cursor, step.after.cursor
+        st.mb, st.me = st.replay_run = (step.before.cursor, step.after.cursor)
     elif step.action.name == "enter" and step.undo_marks is None and len(step.pieces or ()) > 1:
         # it took an unused indent away too: the one run of text that is new, or the block the action left
         _marks_on_inserted(st, step.before.rows, step.after.rows, (step.after.mb, step.after.me))
@@ -3802,6 +3833,7 @@ def _redo(st):
     if step.action.name == "block_move":
         st.resync_fields.add(F_BREAKPOINTS)
     step.redo_marks = (st.mb, st.me)     # the block this Redo left, for the Undo after it
+    _replay_sign(st, step, (step.after.mb, step.after.me))
     _undo_list_bound(st)
 
 

@@ -649,6 +649,13 @@ on lines (a comment, an indent, a line moved, copied or deleted) keeps your
 block: it comes back as the command found it, and with @kbd{Ctrl-R} as the
 command left it.
 
+@item The mark Undo leaves
+@cindex undo, mark of the returned text
+The original kept the text an Undo brought back marked as the block until you
+marked another, so @kbd{Ctrl-K Y} much later deleted it, wherever you were.
+The mark now ends when the cursor leaves that text.  A block you marked stays,
+as it always did.
+
 @item Undo of Ctrl-Y
 The original marked the restored line as a block and left the cursor at
 its start.  Undo now puts the cursor and the block back where they were

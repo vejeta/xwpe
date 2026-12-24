@@ -189,6 +189,10 @@ text it brought back; when it brought back no single run of text, the
 block is the one you had before the action (Undo) or the one it left
 (Redo).  A command on lines (@kbd{Ctrl-K I}, @kbd{Ctrl-K U}, a comment, a line
 moved, copied or deleted) always gives your block and the cursor back so.
+The mark on text that Undo or Redo brought back shows what came back.  A block
+command right after it works on that text; when the cursor leaves the text, the
+mark ends, so a later command works where you are.  A block you marked yourself
+stays, also when an Undo gave it back.
 Breakpoints stay on their code when lines are added or
 removed above them as you type (@key{Return}, a wrapped line, @kbd{Ctrl-Y},
 @key{Backspace} joining two lines), by a block operation (a moved line

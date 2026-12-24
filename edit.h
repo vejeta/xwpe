@@ -330,6 +330,7 @@ typedef struct BFF {
  unsigned text_serial; /* counts every change of the text, recorded or not, and every
                           record linked or taken off: what a step token compares */
  POINT step_blk[WPE_BLOCK_ENDS]; /* the block when the open step began */
+ int step_sign;        /* that block was only the mark of an Undo (SCHIRM block_sign) */
  POINT step_mk[E_MARKERS];  /* the markers when the open step began */
  int step_mk_named;         /* its command named the places of its change, so the step keeps
                                the markers' places on both sides */
@@ -348,6 +349,7 @@ typedef struct BFF {
  int change_has_top, change_has_bot;   /* a row above / below the span stood then */
  unsigned long long change_top, change_bot;   /* the sums of those two rows */
  int replay_moved;     /* a replay was refused because its rows were no longer there */
+ int replay_marked;    /* the replay marked the text it brought back, which the user had not marked */
  int syn_lo, syn_hi;   /* rows whose syntax state waits for depth 0; -1 when none */
  int shell;            /* 1: a private copy the owner made (e_buffer_shell_new) */
  int refusals;         /* a shell: how many changes in it were refused for memory */
@@ -368,6 +370,8 @@ typedef struct SCHRM {
  POINT ai;             /* the end of the indent auto-indent just put on a line (unset: none) */
  int block_open;       /* 1: Ctrl-K B started the block and Ctrl-K K has not ended it, so
                           a plain move does not collapse it (Selection mode) */
+ int block_sign;       /* 1: the user marked no block, an Undo or Redo marked the text it brought
+                          back: it ends when the cursor leaves that text */
  POINT pt[E_MARKERS];
  POINT fa;
  POINT fe;
