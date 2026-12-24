@@ -1004,7 +1004,8 @@ def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
     question opened; one @key is sent for each, but only for a question the editor said is that one (the line
     NO_SANDBOX_ASK before it).  Any other question fails the row with the trace: where a sandbox holds the command
     no question may open, and a fault of the consent rule must stay red.  Where a sandbox holds the command and
-    none opens, this is wait_until."""
+    none opens, this is wait_until, except that a wait that runs out raises with the trace's tail and does not
+    return False: a row that forgets to read the answer cannot go on."""
     answered = [0]
 
     def ready():
@@ -1018,7 +1019,10 @@ def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
             answered[0] += 1
             session.key(key, delay=0.3)
         return predicate()
-    return wait_until(session, ready, tmo, what=what)
+    if not wait_until(session, ready, tmo, what=what):
+        raise AssertionError("%s did not come within %s s:\n%s"
+                             % (what, tmo, trace_tail_lines(gui_owner.trace_text(path))))
+    return True
 
 
 def questions_opened(trace_text):

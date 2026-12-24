@@ -947,6 +947,14 @@ def test_any_other_question_fails_the_row_with_the_trace_and_is_not_answered(tmp
     assert s.keys == [] and OPEN in str(why.value), str(why.value)
 
 
+def test_a_wait_that_runs_out_raises_with_the_trace_and_does_not_return_false(tmp_path):
+    path = tmp_path / "ai.trace"
+    path.write_text("agent started\n")
+    with pytest.raises(AssertionError) as why:
+        drv.wait_answering_asks(FakeAsked(), path, lambda: False, 0.2, what="the turn to end")
+    assert "the turn to end" in str(why.value) and "agent started" in str(why.value), str(why.value)
+
+
 def test_where_a_sandbox_holds_the_command_no_question_is_waited_for(tmp_path):
     s, wait = _answering(tmp_path, "agent started\nagent end reason=done\n")
     assert wait()
