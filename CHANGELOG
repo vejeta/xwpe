@@ -3432,6 +3432,12 @@ Changes
   callback of a sort of any size leaves the library in one press (one finish
   from the frame below yours), not one finish per library frame.
 
+* gdb is started with its messages in C, whatever language the locale names:
+  the editor tells the end of the program, a signal and where a line starts
+  by gdb's English words, and a translated gdb made it miss them.  Your
+  program keeps your own language: it gets your LC_ALL, LC_MESSAGES and
+  LC_CTYPE as you have them, or none where you set none.
+
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.
 

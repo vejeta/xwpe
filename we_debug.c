@@ -27556,6 +27556,57 @@ static int e_d_gu_height_cmd(char *cmd, size_t n, void *ctx)
  return(1);
 }
 
+/* gdb is started with its messages in C, because the editor reads them in English; the program
+   gdb starts takes gdb's environment, so the user's own values of these three are given back to
+   it (or taken away, where he set none): his program keeps his language. */
+#define E_D_GDB_SETENV_FMT    "set environment %s %s"
+#define E_D_GDB_UNSETENV_FMT  "unset environment %s"
+#define E_D_GDBMI_SETENV_FMT   "-interpreter-exec console \"set environment %s %s\""
+#define E_D_GDBMI_UNSETENV_FMT "-interpreter-exec console \"unset environment %s\""
+#define E_D_GDBMI_NOT_QUOTED   "\"\\"    /* a quote or a backslash in the value */
+#define E_D_LC_ALL            "LC_ALL"
+#define E_D_LC_MESSAGES       "LC_MESSAGES"
+#define E_D_LC_CTYPE          "LC_CTYPE"
+
+/**
+ * e_d_gu_program_env_cmd - The command that gives his program his own value of
+ * a locale variable.
+ * @cmd, @n: the buffer; @name: the variable.
+ * Return: 1, or 0 for a command the buffer would not hold whole.
+ */
+static int e_d_gu_program_env_cmd(char *cmd, size_t n, const char *name)
+{
+ const char *value = getenv(name);
+
+ if (value && strpbrk(value, E_D_GDBMI_NOT_QUOTED))
+  return(0);                       /* a value MI's quotes could not carry: his own is left */
+ if (e_d_gdbmi_on() && value)
+  return(wpe_fmt_whole(cmd, n, E_D_GDBMI_SETENV_FMT, name, value) == WPE_FMT_OK);
+ if (e_d_gdbmi_on())
+  return(wpe_fmt_whole(cmd, n, E_D_GDBMI_UNSETENV_FMT, name) == WPE_FMT_OK);
+ if (value)
+  return(wpe_fmt_whole(cmd, n, E_D_GDB_SETENV_FMT, name, value) == WPE_FMT_OK);
+ return(wpe_fmt_whole(cmd, n, E_D_GDB_UNSETENV_FMT, name) == WPE_FMT_OK);
+}
+
+static int e_d_gu_env_all_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ return(e_d_gu_program_env_cmd(cmd, n, E_D_LC_ALL));
+}
+
+static int e_d_gu_env_messages_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ return(e_d_gu_program_env_cmd(cmd, n, E_D_LC_MESSAGES));
+}
+
+static int e_d_gu_env_ctype_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ return(e_d_gu_program_env_cmd(cmd, n, E_D_LC_CTYPE));
+}
+
 /* gdb's settings, then every breakpoint of the user's.  A set-up given up
    on and asked again first clears a line gdb may have set unanswered. */
 static const E_D_STEP e_d_gdb_set_up_steps[] =
@@ -27565,6 +27616,9 @@ static const E_D_STEP e_d_gdb_set_up_steps[] =
  { e_d_gu_width_cmd,   e_d_gs_ignore_answer },
  { e_d_gu_height_cmd,  e_d_gs_ignore_answer },
  { e_d_gu_tty_cmd,     e_d_gs_ignore_answer },
+ { e_d_gu_env_all_cmd, e_d_gs_ignore_answer },
+ { e_d_gu_env_messages_cmd, e_d_gs_ignore_answer },
+ { e_d_gu_env_ctype_cmd, e_d_gs_ignore_answer },
  { e_d_gb_remove_cmd,  e_d_gb_remove_answered },
  { e_d_gb_add_cmd,     e_d_gu_add_answered, e_d_gu_add_failed },
  { NULL, NULL }
@@ -33285,6 +33339,9 @@ static const E_D_STEP e_d_gdbmi_set_up_steps[] =
  { e_d_gm_width_cmd,    e_d_gs_ignore_answer },
  { e_d_gm_height_cmd,   e_d_gs_ignore_answer },
  { e_d_gm_tty_cmd,      e_d_gs_ignore_answer },
+ { e_d_gu_env_all_cmd,  e_d_gs_ignore_answer },
+ { e_d_gu_env_messages_cmd, e_d_gs_ignore_answer },
+ { e_d_gu_env_ctype_cmd, e_d_gs_ignore_answer },
  { e_d_gb_remove_cmd,   e_d_gb_remove_answered },
  { e_d_gb_add_cmd,      e_d_gu_add_answered, e_d_gu_add_failed },
  { NULL, NULL }

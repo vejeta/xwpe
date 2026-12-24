@@ -1068,6 +1068,88 @@ def test_pause_while_the_follow_up_after_a_finish_is_asked_stops_before_the_step
         assert w.mark_line() == 6, "the step ran on to a line he did not see:\n" + _text(w)
 
 
+# A stand-in gdb that answers in German unless the language of its messages is C: it runs the real gdb
+# behind pipes and, when LC_ALL (which wins), else LC_MESSAGES, else LANG names another language,
+# says "exited normally" and "exited with code" in other words, as a translated gdb does.
+TRANSLATING_GDB_SOURCE = r'''#!/usr/bin/env python3
+import os
+import select
+import signal
+import subprocess
+import sys
+
+REAL = os.environ["XWPE_REAL_GDB"]
+TABLE = ((b"exited normally", b"wurde normal beendet"), (b"exited with code", b"beendet mit Code"))
+ENGLISH = ("C", "POSIX")
+
+
+def messages_are_english():
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        value = os.environ.get(name)
+        if value:
+            return value in ENGLISH
+    return True
+
+
+def translated(data):
+    if messages_are_english():
+        return data
+    for english, other in TABLE:
+        data = data.replace(english, other)
+    return data
+
+
+gdb = subprocess.Popen([REAL] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+signal.signal(signal.SIGINT, lambda sig, frame: os.kill(gdb.pid, signal.SIGINT))
+out_fd = gdb.stdout.fileno()
+stdin_open = True
+while True:
+    ready = select.select([out_fd] + ([0] if stdin_open else []), [], [])[0]
+    if 0 in ready:
+        data = os.read(0, 65536)
+        if data:
+            os.write(gdb.stdin.fileno(), data)
+        else:
+            stdin_open = False
+            gdb.stdin.close()
+    if out_fd in ready:
+        data = os.read(out_fd, 65536)
+        if not data:
+            break
+        os.write(1, translated(data))
+sys.exit(gdb.wait())
+'''
+C_LOCALE_PRINT = ("#include <stdio.h>\n#include <stdlib.h>\n\nstatic const char *v(const char *n)\n{\n"
+                  "  const char *s = getenv(n);\n  return s ? s : \"-\";\n}\n\nint main(void)\n{\n"
+                  "  printf(\"LC=%s|%s|%s\\n\", v(\"LC_ALL\"), v(\"LC_MESSAGES\"), v(\"LC_CTYPE\"));\n"
+                  "  return 0;\n}\n")
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_gdb_speaks_c_and_his_program_keeps_his_language(tmp_path, interface):
+    """gdb is started with its messages in C, whatever his locale says, so the editor reads its
+    words; the program gdb starts gets his own LC_ALL and LC_MESSAGES back, and none he did not set."""
+    require("gcc", "gdb")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    stand_in = bindir / "gdb"
+    stand_in.write_text(TRANSLATING_GDB_SOURCE)
+    stand_in.chmod(0o755)
+    env = {"XWPE_GDB_INTERFACE": interface, "XWPE_REAL_GDB": shutil.which("gdb"),
+           "LC_ALL": "de_DE.UTF-8", "LC_MESSAGES": "fr_FR.UTF-8", "LC_CTYPE": None,
+           "PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), C_LOCALE_PRINT, filename="p.c", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)             # on to the end of the program
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_START_S,
+                          what="the end of the program, read in gdb's words"), _text(w)
+        assert "LC=de_DE.UTF-8|fr_FR.UTF-8|-" in _text(w), \
+            "his program should see his own locale variables:\n" + _text(w)
+
+
 # @scenario SC-debug-172
 @pytest.mark.parametrize("interface", ["mi", "cli"])
 def test_f8_after_a_signal_in_raise_stops_on_the_next_line_of_his(tmp_path, interface):

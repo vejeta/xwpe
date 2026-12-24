@@ -1772,6 +1772,88 @@ static void startplan_spec(WpeChildSpec *spec, const WpeStartIo *io, char *const
 
 extern char **environ;
 
+/* gdb's words are read by the editor in English (the end of the program, a signal, where a line
+   starts): gdb answers in its messages' language, which the user's locale names.  Its own
+   environment says C for its messages; his program, started by gdb, is given his own values
+   back by the debugger's set-up (e_d_gu_env_*), so it keeps his language. */
+#define STARTPLAN_LC_ALL        "LC_ALL"
+#define STARTPLAN_LC_MESSAGES   "LC_MESSAGES"
+#define STARTPLAN_LC_CTYPE      "LC_CTYPE"
+#define STARTPLAN_GDB           "gdb"
+#define STARTPLAN_MESSAGES_C    "LC_MESSAGES=C"
+#define STARTPLAN_ENGLISH_VARS  2    /* LC_MESSAGES and LC_CTYPE */
+#define STARTPLAN_LC_CTYPE_MAX  128
+
+static char startplan_lc_ctype_entry[STARTPLAN_LC_CTYPE_MAX];
+
+/**
+ * startplan_reads_english - Does the editor read the words of this child?
+ * @run: the plan.
+ * Return: 1 for gdb, whose answers the editor tells by their English words.
+ */
+static int startplan_reads_english(const WpeStartPlan *run)
+{
+ return run->kind == WPE_START_DEBUGGER && run->name &&
+        strcmp(run->name, STARTPLAN_GDB) == 0;
+}
+
+/**
+ * startplan_env_is - Is this environment entry the variable @name?
+ */
+static int startplan_env_is(const char *entry, const char *name)
+{
+ size_t len = strlen(name);
+
+ return strncmp(entry, name, len) == 0 && entry[len] == '=';
+}
+
+/**
+ * startplan_env_dropped - Is this entry of the editor's environment left out
+ * of the child's: one the plan sets, and, for gdb, the three that decide the
+ * language of its messages (LC_ALL wins over LC_MESSAGES, so it goes too and
+ * its value is kept for the character set).
+ */
+static int startplan_env_dropped(const WpeStartPlan *run, const char *entry)
+{
+ size_t len;
+ int k;
+
+ for (k = 0; k < run->nenv; k++)
+ {
+  len = (size_t)(strchr(run->env[k], '=') - run->env[k]) + 1;
+  if (strncmp(entry, run->env[k], len) == 0)
+   return 1;
+ }
+ if (!startplan_reads_english(run))
+  return 0;
+ return startplan_env_is(entry, STARTPLAN_LC_ALL) ||
+        startplan_env_is(entry, STARTPLAN_LC_MESSAGES) ||
+        startplan_env_is(entry, STARTPLAN_LC_CTYPE);
+}
+
+/**
+ * startplan_env_english - Put gdb's messages in C and keep its character set.
+ * @out: the child's vector; @n: its length so far.
+ * Return: the new length.
+ *
+ * The character set is the one the editor's locale has (LC_ALL, which decided
+ * it, else LC_CTYPE), so what gdb prints of his program's text is written as before.
+ */
+static size_t startplan_env_english(char **out, size_t n)
+{
+ const char *ctype = getenv(STARTPLAN_LC_ALL);
+
+ out[n++] = (char *)STARTPLAN_MESSAGES_C;
+ if (!ctype || !*ctype)
+  ctype = getenv(STARTPLAN_LC_CTYPE);
+ if (!ctype || !*ctype)
+  return n;
+ if (WPE_FMT_WHOLE(startplan_lc_ctype_entry, "%s=%s", STARTPLAN_LC_CTYPE, ctype) != WPE_FMT_OK)
+  return n;
+ out[n++] = startplan_lc_ctype_entry;
+ return n;
+}
+
 /**
  * startplan_env_make - The environment a plan's child gets: the editor's own
  * with the plan's list put in, a name the plan sets replacing the editor's.
@@ -1782,28 +1864,22 @@ extern char **environ;
 static char **startplan_env_make(const WpeStartPlan *run)
 {
  char **out;
- size_t have = 0, n = 0, len;
- int i, k, replaced;
+ size_t have = 0, n = 0;
+ int i, k;
 
- if (run->nenv == 0)
+ if (run->nenv == 0 && !startplan_reads_english(run))
   return NULL;
  while (environ && environ[have])
   have++;
- if (!(out = calloc(have + (size_t)run->nenv + 1, sizeof *out)))
+ if (!(out = calloc(have + (size_t)run->nenv + STARTPLAN_ENGLISH_VARS + 1, sizeof *out)))
   return NULL;
  for (i = 0; (size_t)i < have; i++)
- {
-  replaced = 0;
-  for (k = 0; k < run->nenv && !replaced; k++)
-  {
-   len = (size_t)(strchr(run->env[k], '=') - run->env[k]) + 1;
-   replaced = strncmp(environ[i], run->env[k], len) == 0;
-  }
-  if (!replaced)
+  if (!startplan_env_dropped(run, environ[i]))
    out[n++] = environ[i];
- }
  for (k = 0; k < run->nenv; k++)
   out[n++] = run->env[k];
+ if (startplan_reads_english(run))
+  n = startplan_env_english(out, n);
  return out;
 }
 
@@ -1947,7 +2023,7 @@ int wpe_startplan_start(WpeStartPlan *p, char *const argv[], const WpeStartIo *i
  if (!(words = calloc((size_t)n + 1, sizeof *words)))
   return -1;
  env = startplan_env_make(run);
- if (run->nenv > 0 && !env)
+ if ((run->nenv > 0 || startplan_reads_english(run)) && !env)
  {
   free(words);
   return -1;
