@@ -3039,8 +3039,9 @@ static void ai_parse_line(int backend, const char *line, size_t len,
 
 /* ===================== a web page for the agent ========================== */
 
-/* The first HTTP status that is a refusal rather than an answer. */
+/* The first HTTP status that is a refusal rather than an answer, and the first that points elsewhere. */
 #define AI_HTTP_STATUS_ERROR_MIN 400
+#define AI_HTTP_STATUS_REDIRECT_MIN 300
 
 /* What a fetched page is handed over with: room for "(HTTP nnn)\n". */
 #define AI_WEB_STATUS_ROOM 32
@@ -3070,6 +3071,9 @@ static char *ai_web_page_text(const wpe_http_got *got, size_t maxbytes)
   if (out) snprintf(out, n + AI_WEB_STATUS_ROOM, "(HTTP %d)\n%.*s", got->status, (int)n, got->body);
   return out;
  }
+ if (got->status >= AI_HTTP_STATUS_REDIRECT_MIN && got->status < AI_HTTP_STATUS_ERROR_MIN && got->location[0])
+  return wpe_fmt_dup("(HTTP %d: the page moved to %s; the editor does not follow it, so ask for that address)\n%.*s",
+                     got->status, got->location, (int)n, got->body);
  out = malloc(n + 1);
  if (out) { memcpy(out, got->body, n); out[n] = '\0'; }
  return out;

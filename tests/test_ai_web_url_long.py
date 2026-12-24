@@ -5,6 +5,7 @@ never cut to a fixed size: the request reaches the server with the whole query a
 longer than the most the editor sends (4096 bytes) is not sent at all, and the answer says how long it is and how
 long the editor sends.  The model is the mock backend and the server is a loopback one that records every request.
 """
+import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -107,6 +108,55 @@ def test_w3_an_address_over_the_limit_is_not_sent_and_the_answer_says_both_numbe
     assert len(url) == URL_MAX + 1
     assert hits == [], hits
     assert sentence in pane, pane[-800:]
+
+
+def _moved_server(target):
+    """A loopback server whose every page is a 302 to @target with no body."""
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def _model_reads(tmp_path, srv, page):
+    """A native web_fetch of @page by a stand-in model; the tool result the model was sent back."""
+    from test_ai_native_tools import Stand, call_turn, text_turn, _env as native_env
+
+    model = Stand([call_turn("web_fetch", {"url": page}), text_turn("DONE ok")])
+    model.start()
+    try:
+        env = native_env(tmp_path, model, XWPE_AI_WEB="1")
+        with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+            s.key(ALT.AI)
+            s.key("g", delay=0.5)
+            s.key("read it")
+            s.key("\r", delay=0.8)
+            assert wait_until(s, lambda: "agent end" in _trace(tmp_path), POLL_S, what="the run's end")
+        return json.dumps(model.bodies[-1]["messages"])
+    finally:
+        model.stop()
+
+
+# @scenario SC-ai-web-url-long-08
+def test_w8_a_page_that_moved_tells_the_model_where_to(tmp_path):
+    target = "http://127.0.0.1:1/the/new/place?x=1"
+    srv = _moved_server(target)
+    try:
+        told = _model_reads(tmp_path, srv, "http://127.0.0.1:%d/old" % srv.server_address[1])
+    finally:
+        _stop(srv)
+    assert "HTTP 302" in told and target in told, told[-600:]
+    assert "nothing matched" not in told, told[-600:]
 
 
 # @scenario SC-ai-web-url-long-06

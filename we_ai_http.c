@@ -1299,6 +1299,7 @@ static void ai_http_get_end(wpe_http_get *g, int how)
  got.body = g->hs.body ? g->hs.body : "";
  got.body_len = g->hs.body_len;
  got.phrase = phrase;
+ got.location = g->hs.location ? g->hs.location : "";
  got.why = g->why;
  g->done(&got, g->ud);
  ai_http_get_free(g);
@@ -1564,6 +1565,7 @@ void wpe_http_stream_free(wpe_http_stream *s)
 {
  free(s->raw);
  free(s->body);
+ free(s->location);
  memset(s, 0, sizeof *s);
 }
 
@@ -1615,6 +1617,25 @@ static void ai_parse_status_line(wpe_http_stream *s, size_t n)
  if (j < n) s->status = atoi(h + j + 1);
 }
 
+/**
+ * ai_read_location - Keep the value of a Location header, without its blanks, in memory of its own.
+ * @s: the stream; @value/@len: the header's text after "Location:".
+ *
+ * What the user gets: a page that moved is told to the model with where it moved to, whole, so a long
+ * address is not cut; the editor does not follow it.
+ */
+static void ai_read_location(wpe_http_stream *s, const char *value, size_t len)
+{
+ while (len && (*value == ' ' || *value == '\t')) {
+  value++;
+  len--;
+ }
+ while (len && (value[len - 1] == ' ' || value[len - 1] == '\t'))
+  len--;
+ free(s->location);
+ s->location = wpe_fmt_dup_bytes(value, len);
+}
+
 /* Parse the HTTP status line + headers.  Scans by index over raw[0..hdr_end)
  * without mutating the buffer, so the trailing body bytes stay intact. */
 static void ai_parse_headers(wpe_http_stream *s, size_t hdr_end)
@@ -1634,6 +1655,8 @@ static void ai_parse_headers(wpe_http_stream *s, size_t hdr_end)
    if (ai_line_has(h + i, linelen, "chunked")) s->chunked = 1;
   } else if (linelen > 15 && !strncasecmp(h + i, "Content-Length:", 15)) {
    s->content_length = atol(h + i + 15);
+  } else if (linelen > 9 && !strncasecmp(h + i, "Location:", 9)) {
+   ai_read_location(s, h + i + 9, linelen - 9);
   }
   i = j + 1;
  }

@@ -170,6 +170,7 @@ typedef struct {
  const char *body;      /* the body ('\0'-terminated), "" when none           */
  size_t      body_len;
  const char *phrase;    /* the status line's reason phrase, or ""             */
+ const char *location;  /* the Location header of the answer, or ""           */
  const char *why;       /* FAILED / TIMED_OUT: host:port and the reason       */
 } wpe_http_got;
 
@@ -209,7 +210,8 @@ typedef struct {
  size_t raw_consumed;                     /* raw bytes already turned to body */
  int    header_done;                      /* seen end of HTTP headers         */
  int    status;                           /* HTTP status code                 */
- int    chunked;                          /* Transfer-Encoding: chunked       */
+ char  *location;                         /* the Location header, or NULL     */
+ int    chunked;                         /* Transfer-Encoding: chunked       */
  long   content_length;                   /* Content-Length, or -1 if absent  */
  long   chunk_left;                       /* bytes left in current chunk, or  */
                                           /* -1 when a chunk-size line is due  */

@@ -1857,6 +1857,9 @@ Bugs fixed in 1.6.x:
   open, such as the note that keys typed before the question were ignored, now
   waits and is drawn when the box closes, so it no longer paints over the box
   you are reading.
+* A page that has moved no longer reads "nothing matched" to the assistant:
+  it is told the status and the address the page points to, which the editor
+  does not follow by itself.
 * A page address with a blank or a control byte in it is refused before it is
   sent, and the pane and the model read which byte it is; it is not listed
   under the sources of the answer, where its text could pass for the editor's.
