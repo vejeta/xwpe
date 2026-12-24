@@ -22,6 +22,8 @@ GUARD_LINE = "No other file of the folder, nor one your ~/.gdbinit trusts, runs.
 PLACED = re.compile(r"layout placed a dialog at (\d+),(\d+) (\d+)x(\d+)")
 USE_MINE_FROM_LEFT = 4         # the middle of "Use mine", from the middle of the box
 BUTTONS_FROM_BOTTOM = 2        # the buttons' row, from the row after the box's last
+# The answer starts the build, whose waiting line keeps the frame moving.
+BUILDS_AT_THE_ANSWER = dict(SUB_SESSION, XWPE_TEST_STREAMING=True)
 
 
 def _use_mine_pixel(tmp_path):
@@ -38,7 +40,7 @@ def _use_mine_pixel(tmp_path):
 # @scenario SC-debug-116
 @needs("gcc", "gdb")
 @pytest.mark.parametrize("answer", ["alt+u", "click", "Escape"])
-@pytest.mark.parametrize("xwpe", [SUB_SESSION], indirect=True)
+@pytest.mark.parametrize("xwpe", [BUILDS_AT_THE_ANSWER], indirect=True)
 def test_the_start_question_is_drawn_says_what_it_keeps_out_and_takes_every_answer(
         program_script, xwpe, answer):
     """Ctrl-G R draws the question for the script beside the program, with
@@ -68,7 +70,7 @@ def test_the_start_question_is_drawn_says_what_it_keeps_out_and_takes_every_answ
 
 # @scenario SC-debug-116
 @needs("gcc", "gdb")
-@pytest.mark.parametrize("xwpe", [SUB_SESSION], indirect=True)
+@pytest.mark.parametrize("xwpe", [BUILDS_AT_THE_ANSWER], indirect=True)
 def test_a_script_changed_while_the_question_is_open_is_not_run(program_script, xwpe):
     """The question, asked before the build, showed t.e-gdb.py; the file is
     edited while it is open and Run it is answered.  After the build the
