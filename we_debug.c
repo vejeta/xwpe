@@ -37097,7 +37097,7 @@ static int e_lsp_symbol_col(FENSTER *f)
 }
 
 /* Defined further down; used by the workspace-symbol and code-action actions. */
-static void e_lsp_replace_buffer(FENSTER *f, const char *newtext);
+static int e_lsp_replace_buffer(FENSTER *f, const char *newtext);
 static void e_lsp_word_at_cursor(FENSTER *f, char *out, size_t osz);
 
 /* Copy `src` into `dst` (capacity `sz`), clipping past `maxw` columns with an
@@ -38077,8 +38077,8 @@ static void e_lsp_edit_show(FENSTER *f, const e_lsp_ask_t *a)
   e_error("Could not apply that action.", 0, f->fb);
   return;
  }
- if (a->text && strcmp(a->text, a->base) != 0)
-  e_lsp_replace_buffer(f, a->text);
+ if (a->text && strcmp(a->text, a->base) != 0 && !e_lsp_replace_buffer(f, a->text))
+  return;
  if (a->others <= 0)
   return;
  if (rename)
@@ -38086,6 +38086,23 @@ static void e_lsp_edit_show(FENSTER *f, const e_lsp_ask_t *a)
  else
   snprintf(m, sizeof(m), E_LSP_OTHERS_ACTION_FMT, a->others);
  e_error(m, -1, f->fb);
+}
+
+#define E_LSP_WRAPPED_SAY 320
+#define E_LSP_WRAPPED_FMT \
+ "Not applied: %.80s has lines longer than Max. Columns, and the change would " \
+ "break them.  Raise Max. Columns (Options, Editor), save and close the file, " \
+ "open it again and repeat the command."
+
+/** e_lsp_has_wrapped_line - Does a line of @b stand on more than one row? */
+static int e_lsp_has_wrapped_line(const BUFFER *b)
+{
+ int y;
+
+ for (y = 1; y < b->mxlines; y++)
+  if (wpe_row_is_continuation(b, y))
+   return(1);
+ return(0);
 }
 
 /**
@@ -38097,15 +38114,31 @@ static void e_lsp_edit_show(FENSTER *f, const e_lsp_ask_t *a)
  * colours of the lines the server left alone stay on them, and one Ctrl-U
  * takes the whole change back.  The edited spot is shown at once, not on the
  * next key.
+ *
+ * The server was sent a line for each row (e_lsp_buffer_text), so in a file
+ * with a wrapped line its text has a line break at every wrap, and nothing
+ * tells those from the file's own.  Such a change is refused, and the user is
+ * told what to do.
+ * Return: 1 when the change was made, 0 when it was refused.
  */
-static void e_lsp_replace_buffer(FENSTER *f, const char *newtext)
+static int e_lsp_replace_buffer(FENSTER *f, const char *newtext)
 {
+ if (e_lsp_has_wrapped_line(e_window_text(f)))
+ {
+  char m[E_LSP_WRAPPED_SAY];
+
+  snprintf(m, sizeof(m), E_LSP_WRAPPED_FMT, e_d_dap_basename(f->datnam));
+  e_lsp_ui_trace("lsp change refused: wrapped lines");
+  e_message(0, m, f);
+  return(0);
+ }
  if (e_eol_replace_all(e_window_text(f), newtext, E_BUFFER_STEP_NEW, E_EOL_ROWS) == E_BUFFER_NOMEM)
   wpe_buffer_say_nomem(e_window_text(f), "the new text");
  e_window_show_replaced_text(f);
  e_lsp_after_bulk_edit(f);          /* tell the server the buffer changed, so its
                                        diagnostics re-publish for the fixed text
                                        (e.g. the error a quick-fix removed clears) */
+ return(1);
 }
 
 /* The identifier under the cursor (for the rename default), or "" . */

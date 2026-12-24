@@ -3828,6 +3828,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_lsp_doctor_icons.py \
   tests/test_lsp_doctor_paint.py \
   tests/test_lsp_late_answer.py \
+  tests/test_lsp_long_lines.py \
   tests/test_lsp_menu.py \
   tests/test_lsp_on_the_loop.py \
   tests/test_system_info_fit.py \

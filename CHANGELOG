@@ -38,6 +38,9 @@ Bugs fixed in 1.6.x:
   as many rows as it needs, and what does not fit the screen is read in pages
   with PgDn and PgUp.  Run it is on the last page only.  The debugger's own name
   was missing from its question at times; it is always there.
+* A rename, a format or a code action of a language server put a line break
+  into every line of the file longer than Max. Columns, where the editor wraps
+  it.  Such a file is left as it is now, and a box says what to do.
 * An install line of a project longer than 255 characters lost two of them at
   every 255 when the project was written again.  It is kept whole.  A project
   file with a line that goes on into an empty one, or a very long indent, no
