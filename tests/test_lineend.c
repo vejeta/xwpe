@@ -466,6 +466,27 @@ static void test_the_normalize_policy_reads_a_cr_lf_as_one_break(void)
  chk("empty text", (int) n, 0);
 }
 
+static void test_the_clipboard_policy_keeps_the_last_break_as_an_empty_row(void)
+{
+ static const struct { const char *text; int rows; } cases[] = {
+  { "a\nb\n", 3 }, { "a\nb", 2 }, { "a\r\nb\r\n", 3 }, { "\n", 2 }, { "a\n\n", 3 }, { "", 0 }
+ };
+ size_t i;
+
+ for (i = 0; i < sizeof cases / sizeof cases[0]; i++)
+ {
+  int count;
+  STRING *rows = e_eol_lines((const unsigned char *) cases[i].text, strlen(cases[i].text), WIDTH,
+                             E_EOL_CLIPBOARD, NULL, &count);
+
+  chk(cases[i].text, count, cases[i].rows);
+  if (count > 0)
+   chk("the last row of a text with a final break is empty",
+       rows[count - 1].len == 0, cases[i].text[strlen(cases[i].text) - 1] == '\n');
+  e_buffer_lines_free(rows, count);
+ }
+}
+
 static void test_appended_program_output_has_no_carriage_returns(void)
 {
  WpeEolInfo info;
@@ -885,6 +906,7 @@ int main(void)
  test_the_rows_policy_splits_on_lf_only();
  test_the_buffer_remembers_the_nul_bytes_the_reader_left_out();
  test_the_normalize_policy_reads_a_cr_lf_as_one_break();
+ test_the_clipboard_policy_keeps_the_last_break_as_an_empty_row();
  test_appended_program_output_has_no_carriage_returns();
  test_a_text_the_buffer_made_is_not_normalized();
  test_the_manual_page_filter_is_the_readers_own();

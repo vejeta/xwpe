@@ -3162,6 +3162,10 @@ Changes
   Several programs may take a big copy at the same time, each gets all of
   it, and a new Copy in the editor while one is pasting does not cut it.
   A paste you stopped can no longer leave half a text in the next one.
+* Lines copied in another program under X11 or Wayland now paste with their
+  last line break.  Pasted in front of a line, the last pasted line was joined
+  to it; now the text is in the file as it was copied, the caret is behind it
+  at the start of that line, and one Undo takes it out.
 * A Copy or Cut that other programs could not take now says so. The status
   row tells that other programs did not get the copy, and the next Paste
   gives your own copy, not the text another program holds meanwhile.

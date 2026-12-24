@@ -80,7 +80,7 @@ def test_paste_of_windows_line_breaks_leaves_no_carriage_returns(xwpe):
     xwpe.save()
     with open(xwpe.srcfile, "rb") as fh:
         saved = fh.read()
-    assert saved.startswith(b"X\nYint main"), saved[:20]
+    assert saved.startswith(b"X\nY\nint main"), saved[:20]
     assert b"\r" not in saved[:12], saved[:20]
 
 

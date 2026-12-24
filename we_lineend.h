@@ -38,9 +38,13 @@ typedef enum {
                   text unless it is part of a CR LF break of an all-CRLF file */
  E_EOL_ROWS,   /* text the buffer's own rows made (e_eol_text with E_EOL_LF):
                   split on LF only, every CR kept; the exact inverse */
- E_EOL_NORMALIZE /* text that never came from the buffer (the system
-                  clipboard, a program's output): a CR before an LF is part
-                  of the break, a CR anywhere else is text */
+ E_EOL_NORMALIZE, /* text that never came from the buffer (a program's
+                  output): a CR before an LF is part of the break, a CR
+                  anywhere else is text */
+ E_EOL_CLIPBOARD /* text another program copied, to be pasted as a block:
+                  as E_EOL_NORMALIZE, and a line break that ends the text
+                  is kept, as the empty row after it, which is where the
+                  editor's own copy of whole lines ends its block */
 } WpeEolPolicy;
 
 /* What the bytes of a file said about themselves. */

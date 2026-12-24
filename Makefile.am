@@ -2923,6 +2923,7 @@ EXTRA_DIST = \
   tests/test_refused_terminal.py \
   tests/test_mouse_order.py \
   tests/test_paste_end_lost.py \
+  tests/test_paste_final_break.py \
   tests/test_term_key_reader.py \
   tests/wayland/test_test_seams.py \
   tests/test_key_burst.py \
@@ -3263,6 +3264,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_menu_by_mode.py \
   tests/wayland/test_popup_close_button.py \
   tests/wayland/test_clipboard.py \
+  tests/wayland/test_clipboard_final_break.py \
   tests/wayland/test_clip_handover.py \
   tests/wayland/test_clipboard_slow_peer.py \
   tests/wayland/test_block_marking.py \
@@ -3286,6 +3288,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/incr_owner.py \
   tests/x11/incr_reader.py \
   tests/x11/test_clipboard.py \
+  tests/x11/test_clipboard_final_break.py \
   tests/x11/test_clipboard_incr.py \
   tests/x11/test_clip_handover.py \
   tests/x11/test_clipboard_slow_owner.py \

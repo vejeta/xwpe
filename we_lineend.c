@@ -556,16 +556,19 @@ size_t e_eol_normalize(char *out, const char *in, size_t len)
 /**
  * eol_rows_from_text - The lines of some text, split on LF only.
  * @bytes, @n: the text; @mx_x: Max. Columns; @normalize: leave out the CR of
- * each CR LF first (E_EOL_NORMALIZE); @count: receives the number of lines.
+ * each CR LF first (E_EOL_NORMALIZE); @block: a line break that ends the
+ * text is kept as an empty last row (E_EOL_CLIPBOARD); @count: receives the
+ * number of lines.
  *
  * The first NUL ends the text, as it ends a row.  Return: as
  * e_buffer_lines_from_text.
  */
 static STRING *eol_rows_from_text(const unsigned char *bytes, size_t n, int mx_x, int normalize,
-                                  int *count)
+                                  int block, int *count)
 {
  STRING *lines;
  char *text = malloc(n + 1);
+ int cap;
 
  if (text == NULL)
  {
@@ -578,6 +581,16 @@ static STRING *eol_rows_from_text(const unsigned char *bytes, size_t n, int mx_x
   memcpy(text, bytes, n);
  text[n] = '\0';
  lines = e_buffer_lines_from_text(text, mx_x, count);
+ if (block && *count > 0 && strlen(text) > 0 && text[strlen(text) - 1] == '\n')
+ {
+  cap = *count;
+  if (e_buffer_rows_push(&lines, count, &cap, mx_x, (const unsigned char *) "", 0, WPE_WR) != E_BUFFER_OK)
+  {
+   e_buffer_lines_free(lines, *count);
+   lines = NULL;
+   *count = -1;
+  }
+ }
  free(text);
  return(lines);
 }
@@ -586,7 +599,9 @@ static STRING *eol_rows_from_text(const unsigned char *bytes, size_t n, int mx_x
  * e_eol_lines - Make the rows of some bytes.
  * @bytes, @n: the bytes; @mx_x: Max. Columns, how wide a row is; @policy: how
  * the bytes were made (E_EOL_KEEP for a file's bytes, E_EOL_ROWS for text
- * the buffer's rows made, E_EOL_NORMALIZE for text from outside); @info:
+ * the buffer's rows made, E_EOL_NORMALIZE for text from outside,
+ * E_EOL_CLIPBOARD for text another program copied that is going to be
+ * pasted: its last line break stays, as an empty row after it); @info:
  * receives what E_EOL_KEEP found (may be NULL); @count: receives the number
  * of rows.
  *
@@ -606,9 +621,11 @@ STRING *e_eol_lines(const unsigned char *bytes, size_t n, int mx_x, WpeEolPolicy
 
  *count = 0;
  if (policy == E_EOL_ROWS)
-  return(eol_rows_from_text(bytes, n, mx_x, 0, count));
+  return(eol_rows_from_text(bytes, n, mx_x, 0, 0, count));
  if (policy == E_EOL_NORMALIZE)
-  return(eol_rows_from_text(bytes, n, mx_x, 1, count));
+  return(eol_rows_from_text(bytes, n, mx_x, 1, 0, count));
+ if (policy == E_EOL_CLIPBOARD)
+  return(eol_rows_from_text(bytes, n, mx_x, 1, 1, count));
  if (info == NULL)
   info = &mine;
  memset(&rl, 0, sizeof(rl));
@@ -633,7 +650,8 @@ STRING *e_eol_lines(const unsigned char *bytes, size_t n, int mx_x, WpeEolPolicy
  * that differ.
  * @b: the buffer; @text: the whole new text; @step: how the change counts
  * for Ctrl-U; @policy: where the text came from (E_EOL_ROWS for text the
- * buffer's own rows made, E_EOL_NORMALIZE for text from outside).
+ * buffer's own rows made, E_EOL_NORMALIZE for text from outside,
+ * E_EOL_CLIPBOARD for another program's copy that will be pasted).
  *
  * What the user gains: a tool's rewrite of a file (an accepted Edit, a
  * server's reformat) leaves every line it did not touch as it was, a

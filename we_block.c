@@ -644,7 +644,7 @@ void e_clip_pull_os_into_buffer(FENSTER *w0)
  }
  if (text == NULL)
   return;
- if (e_eol_replace_all(e_window_text(w0), text, E_BUFFER_STEP_NEW, E_EOL_NORMALIZE) == E_BUFFER_NOMEM)
+ if (e_eol_replace_all(e_window_text(w0), text, E_BUFFER_STEP_NEW, E_EOL_CLIPBOARD) == E_BUFFER_NOMEM)
   wpe_buffer_say_nomem(e_window_text(w0), "the pasted text");
  free(text);
  e_buffer_block_all(e_window_text(w0));
