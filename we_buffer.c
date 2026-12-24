@@ -213,7 +213,7 @@ int e_str_len(const unsigned char *s)
 
 /* The buffer keeps a window's state in step: a file window, not a view and
    not a buffer whose window has closed. */
-static int buffer_keeps_history(BUFFER *b)
+static int buffer_keeps_history(const BUFFER *b)
 {
  return(b->f != NULL && b->history == E_BUFFER_HISTORY_FULL);
 }
@@ -293,7 +293,7 @@ int e_buffer_change_refused(BUFFER *b)
  return(1);
 }
 
-static int *buffer_brp(BUFFER *b)
+static int *buffer_brp(const BUFFER *b)
 {
 #ifdef DEBUGGER
  if (buffer_keeps_history(b) && e_window_screen(b->f) != NULL)
@@ -8942,7 +8942,7 @@ void e_buffer_line_point(BUFFER *b, int row, int off, POINT *p)
  */
 int e_buffer_row_has_breakpoint(const BUFFER *b, int y)
 {
- const int *brp = buffer_brp((BUFFER *) b);
+ const int *brp = buffer_brp(b);
 
  return(brp != NULL && y >= 0 && brp_has(brp, y));
 }
