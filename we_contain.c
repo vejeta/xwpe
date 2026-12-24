@@ -11931,13 +11931,19 @@ static const char *contain_engine_net_said(const WpeContainReport *cli, int engi
  return cli->net;
 }
 
+/** contain_net_word_is_held - Is the network a report names the editor's to give (its provider's, or the open one behind the sandbox)? */
+static int contain_net_word_is_held(const char *net)
+{
+ return strcmp(net, "endpoint") == 0 || strcmp(net, "open") == 0;
+}
+
 /**
  * contain_hosted_bare - Does the hosted agent in use run with no sandbox here?
  * @engine: as for wpe_contain_word.
  *
  * What the user gets: a hosted agent that runs as it does in his terminal is said so in a plain word; the
  * alarm is for the commands xwpe itself runs, which it promised to hold.  The user's own command is judged by
- * its profile; the built-in one is bare where the system gives no sandbox at all, to a command either.
+ * its profile; the built-in one is bare where neither his files nor his network are kept from it.
  * Return: 1 when the hosted agent is not held.
  */
 static int contain_hosted_bare(int engine)
@@ -11945,8 +11951,8 @@ static int contain_hosted_bare(int engine)
  WpeContainReport r;
 
  if (engine == WPE_CONTAIN_IN_USE_HOSTED) {
-  wpe_contain_report(&wpe_contain_tool, &r);
-  return !r.held;
+  wpe_contain_report(contain_engine_profile(engine), &r);
+  return !r.held && !contain_net_word_is_held(r.net);
  }
  if (engine != WPE_CONTAIN_IN_USE_COMMAND)
   return 0;
@@ -11978,7 +11984,7 @@ const char *wpe_contain_word(int engine)
   return WPE_CONTAIN_WORD_BARE;
  wpe_contain_report(&wpe_contain_tool, &r);
  if (!r.held)
-  return "UNCONTAINED";
+  return WPE_CONTAIN_WORD_NOT;
  if (strcmp(r.pid, WPE_CONTAIN_PID_UNSUPERVISED) == 0)
   return WPE_CONTAIN_WORD_NO_HELPER;
  if (!engine)
@@ -11986,7 +11992,7 @@ const char *wpe_contain_word(int engine)
  wpe_contain_report(contain_engine_profile(engine), &r);
  if (r.held)
   return strcmp(r.net, "yours") == 0 ? WPE_CONTAIN_WORD_FILES : "contained";
- if (strcmp(r.net, "endpoint") == 0 || strcmp(r.net, "open") == 0)
+ if (contain_net_word_is_held(r.net))
   return WPE_CONTAIN_WORD_ENGINE_NET;
  return WPE_CONTAIN_WORD_ENGINE_FREE;
 }
@@ -12394,16 +12400,20 @@ const char *wpe_contain_notice_web_once(char *buf, size_t n, int engine, int web
  * session whose commands are held.
  * @buf, @n: where it goes; @web: the web switch is on, so the commands get the
  * open network; @engine: as for wpe_contain_word.
- * Return: @buf ("contained: namespaces, net off"), or NULL when they are not held.  A hosted command
- * that runs bare is not said to be contained because the commands of the assistant are: the bar says
- * "not sandboxed", the same plain word the header carries.
+ * Return: @buf ("contained: namespaces, net off"), or NULL when they are not held.  With an engine or a hosted
+ * command in use the bar is about that program, not about the assistant's own commands: it carries the
+ * header's words ("not sandboxed", "contained (files; your network)").
  */
 const char *wpe_contain_flash_line(char *buf, size_t n, int web, int engine)
 {
  WpeContainReport r;
 
- if (contain_hosted_bare(engine)) {
-  wpe_fmt_shown(buf, n, "%s", WPE_CONTAIN_WORD_BARE);
+ if (engine != WPE_CONTAIN_IN_USE_NONE) {
+  const char *word = wpe_contain_word(engine);
+
+  if (strcmp(word, WPE_CONTAIN_WORD_NOT) == 0)
+   return NULL;
+  wpe_fmt_shown(buf, n, "%s", word);
   return buf;
  }
  wpe_contain_report(web ? &wpe_contain_tool_web : &wpe_contain_tool, &r);

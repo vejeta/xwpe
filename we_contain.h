@@ -439,6 +439,7 @@ void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n);
    is sandboxed, 3 for such an engine as the hosted agent), "UNCONTAINED" when the commands are not held.
    A hosted agent on a system that cannot sandbox it runs as in a terminal: "not sandboxed". */
 #define WPE_CONTAIN_WORD_BARE        "not sandboxed"
+#define WPE_CONTAIN_WORD_NOT         "UNCONTAINED"
 #define WPE_CONTAIN_WORD_NO_HELPER   "contained (no helper)"
 #define WPE_CONTAIN_WORD_ENGINE_NET  "contained (engine: network held)"
 #define WPE_CONTAIN_WORD_ENGINE_FREE "contained (engine: as in your terminal)"

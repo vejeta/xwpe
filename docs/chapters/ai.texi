@@ -1857,7 +1857,9 @@ sees only the folder of your configuration named like its program (and
 @file{~/.clang-format}, @file{~/.editorconfig}, @file{~/.prettierrc*}), not the
 rest of it; a formatter that keeps its settings elsewhere formats in its
 default style, and @code{AIContainRead} shows more.  The first command of a session
-flashes what holds it on the bar (@samp{contained: namespaces, net off}).  The
+flashes what holds it on the bar (@samp{contained: namespaces, net off}); with the
+claude engine or your own hosted command the bar is about that program, in the
+header's words (@samp{not sandboxed}, @samp{contained (files; your network)}).  The
 sandbox's first process is a small helper, @command{xwpe-contain}, found in
 the editor's libexec folder or beside the editor: it passes the editor's polite
 end to the command, reaps what it leaves, and reports how it ended.  A helper

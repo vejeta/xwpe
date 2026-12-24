@@ -6679,6 +6679,37 @@ static void test_the_engine_notice_says_the_open_network_while_the_web_switch_is
 	wpe_contain_notice_reset();
 }
 
+/* @scenario SC-ai-contain-bar-of-the-engine */
+static void test_the_bar_speaks_of_the_program_that_starts(void)
+{
+	static const char *const forces[] = { "", WPE_CONTAIN_FORCE_NO_BWRAP, WPE_CONTAIN_FORCE_NO_PASTA, WPE_CONTAIN_FORCE_NONE };
+	static const int engines[] = { WPE_CONTAIN_IN_USE_ENGINE, WPE_CONTAIN_IN_USE_HOSTED, WPE_CONTAIN_IN_USE_COMMAND };
+	char line[300], what[120];
+	size_t i, k;
+	int web;
+
+	clear_settings();
+	for (i = 0; i < sizeof forces / sizeof forces[0]; i++) {
+		setenv(WPE_CONTAIN_ENV_FORCE, forces[i], 1);
+		wpe_contain_system_forget();
+		wpe_contain_notice_reset();
+		for (k = 0; k < sizeof engines / sizeof engines[0]; k++)
+			for (web = 0; web < 2; web++) {
+				const char *bar = wpe_contain_flash_line(line, sizeof line, web, engines[k]);
+
+				snprintf(what, sizeof what, "force=%s engine=%d web=%d", forces[i], engines[k], web);
+				chk_true(what, !bar || (strcmp(bar, wpe_contain_word(engines[k])) == 0 && !strstr(bar, "net off")));
+			}
+	}
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NO_BWRAP, 1);
+	wpe_contain_system_forget();
+	chk_true("a hosted engine without bubblewrap runs bare, and the word says so",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_HOSTED), WPE_CONTAIN_WORD_BARE) == 0);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	wpe_contain_system_forget();
+	wpe_contain_notice_reset();
+}
+
 /* @scenario SC-ai-contain-hosted-bare-word */
 static void test_a_hosted_command_that_runs_bare_says_not_sandboxed_not_contained(void)
 {
@@ -11591,6 +11622,7 @@ int main(int argc, char **argv)
 	test_the_engine_notice_is_true_for_each_engine_where_the_program_is_held_or_not();
 	test_the_engine_notice_says_the_open_network_while_the_web_switch_is_on();
 	test_a_hosted_command_that_runs_bare_says_not_sandboxed_not_contained();
+	test_the_bar_speaks_of_the_program_that_starts();
 	test_the_seam_cannot_unhold_a_hosted_program_outside_a_test_run();
 	test_the_way_to_each_nested_place_inside_a_writable_place_is_bound_onto_itself();
 	test_a_changed_word_is_its_own_outcome_and_forgets_nothing();

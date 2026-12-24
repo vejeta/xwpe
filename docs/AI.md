@@ -273,8 +273,8 @@ empty prompt (or `Esc` at that prompt) ends it and offers the changeset
 review. `Esc` while a turn is streaming interrupts that turn instead, as it
 cancels a built-in run: the pane says `[agent] interrupting ...`, the engine gets
 its interrupt request, and the turn ends with `[agent] turn interrupted` while the
-session stays alive; an engine that has not ended the turn within `AIToolTimeout`
-seconds is stopped, and the review of what it wrote waits for `Alt-A O` when you
+session stays alive; an engine that has not ended the turn within a minute
+(`AIToolTimeout` seconds when that is less) is stopped, and the review of what it wrote waits for `Alt-A O` when you
 are typing in a file. Whatever ended the session or the run (you, `Esc`, the
 engine's own exit, a closed window), what it changed is shown to you once, and a
 new task opens that review first. The permission dial gates its tools **per
@@ -1873,7 +1873,9 @@ project that leads out counts as outside) and judges where a path really lands:
   keeps its settings elsewhere formats in its default style, and
   `AIContainRead` shows more.
   The first command of a session flashes what holds it on the bar
-  (`contained: namespaces, net off`). The sandbox's first process is a small
+  (`contained: namespaces, net off`); with the claude engine or your own hosted
+  command the bar is about that program, in the header's words (`not sandboxed`,
+  `contained (files; your network)`). The sandbox's first process is a small
   helper, `xwpe-contain`, found in the editor's libexec folder or beside the
   editor: it passes the editor's polite end to the command, reaps what it
   leaves, and reports how it ended. A helper that lies where a command can
