@@ -1265,6 +1265,140 @@ def test_a_git_that_does_not_answer_the_question_about_hooks_is_not_called_a_hoo
     assert _git_out(tmp_path, "log", "--oneline").count("\n") == 1, "a commit was made"
 
 
+def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", after_question=None, wait_for=None):
+    """Drive `c` where there is no private copy, with @hook as the repository's pre-commit.
+    @files: {name: text} the assistant writes (default t.c); @setup(tmp_path, g): prepare the repository after the
+    seed commit; returns what the question said, the pane and Messages text, git's status and its log."""
+    _git_repo(tmp_path)
+    g = lambda *a: host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", *a], cwd=tmp_path,
+                                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if setup:
+        setup(tmp_path, g)
+    hk = tmp_path / ".git" / "hooks" / "pre-commit"
+    hk.write_text("#!/bin/sh\n" + hook)
+    hk.chmod(0o755)
+    files = files or {"t.c": T_NEW}
+    trace = tmp_path.parent / (tmp_path.name + ".trace")
+    state = tmp_path.parent / (tmp_path.name + ".state")
+    turns = ["TOOL write_file %s\n%s@@END" % (tmp_path / n, text) for n, text in files.items()]
+    reply = "@@TURN@@".join(turns + ["DONE rewrote it"])
+    env = {"XWPE_AI_CONTAIN_FORCE": "no-bwrap", "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
+           "XWPE_AI_MOCK_REPLY": reply, "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace),
+           "XDG_STATE_HOME": str(state), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    out = {}
+    with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("rewrite it")
+        s.key(ENTER_KEY, delay=1.0)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
+        s.key("c", delay=0.8)
+        s.key(ENTER_KEY, delay=1.0)
+        if answer is None:
+            out["asked"] = False
+            out["end"] = wait_trace(s, trace, wait_for or "changeset not committed", 30)
+        else:
+            out["asked"] = wait_screen(s, "This repository's hooks run at a commit", tmo=30)
+            out["question"] = " ".join(" ".join(r.strip(" x") for r in s.display()).split())
+            s.key(answer, delay=1.0)
+            out["end"] = wait_trace(s, trace, wait_for or "changeset commit end", 60)
+        if after_question:
+            after_question(s)
+        s._drain(0.5)
+        out["pane"] = "\n".join(pane_text_with_history(s, ["not committed", "branch moved", "committed", "refused"]))
+        out["messages"] = "\n".join(_messages_now(s))
+    noise = ("?? .xwpe/", "?? wpe.log", "?? t.c.ESV")        # what the editor itself leaves in the folder
+    out["status"] = "".join(l + "\n" for l in _git_out(tmp_path, "status", "--porcelain").splitlines()
+                            if l not in noise)
+    out["log"] = _git_out(tmp_path, "log", "--format=%s")
+    out["trace"] = _trace_text(trace)
+    return out
+
+
+# @scenario SC-ai-agent-63
+def test_a_formatter_hook_that_stages_its_work_leaves_no_second_version_staged(tmp_path):
+    """A hook that formats the file and runs `git add` leaves the index at the bytes before it; after
+    the commit only the user's own staged files may remain staged."""
+    r = _hooks_on_real_files(
+        tmp_path, "echo '/* fmt */' >> t.c\ngit add t.c\nexit 0\n",
+        setup=lambda p, g: ((p / "other.c").write_text("int o;\n"), g("add", "other.c")))
+    assert r["end"], r["trace"]
+    assert r["log"].splitlines()[0] != "seed", "no commit was made:\n" + r["log"]
+    assert r["status"] == "A  other.c\n", "the index is not as the user had it:\n" + r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_a_new_file_stays_new_and_unstaged_when_the_hook_refuses(tmp_path):
+    """A file the assistant created is made known to git for the commit (`add -N`); when a hook refuses,
+    it is put back as it was: untracked, not an intent-to-add entry."""
+    r = _hooks_on_real_files(tmp_path, "echo no >&2\nexit 1\n", files={"t.c": T_NEW, "n.c": U_NEW})
+    assert r["end"], r["trace"]
+    assert r["log"] == "seed\n", "a commit was made past a refusing hook:\n" + r["log"]
+    assert "?? n.c" in r["status"] and " A n.c" not in r["status"], "n.c is not back as it was:\n" + r["status"]
+
+
+# @scenario SC-ai-agent-63
+def test_the_users_other_staged_files_stay_staged_through_the_commit(tmp_path):
+    """`git commit --only` takes the reviewed files and leaves what the user staged himself."""
+    r = _hooks_on_real_files(
+        tmp_path, "exit 0\n", setup=lambda p, g: ((p / "other.c").write_text("int o;\n"), g("add", "other.c")))
+    assert r["log"].splitlines()[0] != "seed", r["log"]
+    assert r["status"] == "A  other.c\n", r["status"]
+    assert "other.c" not in _git_out(tmp_path, "show", "--name-only", "--format=").split()
+
+
+# @scenario SC-ai-agent-63
+def test_the_question_names_a_reviewed_file_the_user_had_staged_another_version_of(tmp_path):
+    """The commit takes the disk's bytes of a reviewed file; the staged version of it is gone.  The
+    question says which file that is."""
+    def stage_mine(p, g):
+        (p / "t.c").write_text("int main(void){return 5;}\n")
+        g("add", "t.c")
+        (p / "t.c").write_text(ORIG)
+    r = _hooks_on_real_files(tmp_path, "exit 0\n", setup=stage_mine)
+    assert r["asked"], r["trace"]
+    assert "staged version of t.c" in r["question"], r["question"]
+
+
+# @scenario SC-ai-agent-63
+def test_a_head_moved_by_another_git_during_the_hooks_is_said_and_nothing_is_ours(tmp_path):
+    """A `reset --soft` during the hooks moves the branch; no commit of ours is in it, and the editor says
+    so in its own words, not that git refused."""
+    def two_commits(p, g):
+        (p / "x.c").write_text("int x;\n")
+        g("add", "x.c")
+        g("commit", "-q", "-m", "second")
+    r = _hooks_on_real_files(tmp_path, "git update-ref HEAD HEAD~1\nexit 0\n", setup=two_commits)
+    assert r["end"], r["trace"]
+    assert "branch moved while the hooks ran" in (r["pane"] + r["messages"]), r["pane"] + r["messages"]
+
+
+# @scenario SC-ai-agent-63
+def test_a_merge_in_progress_is_refused_before_the_question(tmp_path):
+    """git refuses a partial commit during a merge: the editor says so at once and asks nothing."""
+    def merging(p, g):
+        (p / ".git" / "MERGE_HEAD").write_text(_git_out(p, "rev-parse", "HEAD"))
+    r = _hooks_on_real_files(tmp_path, "exit 0\n", setup=merging, answer=None)
+    assert not r["asked"]
+    assert "finish or abort it first" in (r["pane"] + r["messages"]), r["pane"] + r["messages"]
+    assert r["log"] == "seed\n"
+
+
+# @scenario SC-ai-agent-63
+def test_names_that_look_like_patterns_are_committed_exactly(tmp_path):
+    """A listed file called `a[b].c` is one file, not a pattern; the user's `ab.c` is left alone."""
+    def friend(p, g):
+        (p / "ab.c").write_text("int ab;\n")
+        g("add", "ab.c")
+        g("commit", "-q", "-m", "ab")
+        (p / "ab.c").write_text("int ab2;\n")        # his own unstaged edit
+    r = _hooks_on_real_files(tmp_path, "exit 0\n", files={"a[b].c": U_NEW}, setup=friend)
+    shown = _git_out(tmp_path, "show", "--name-only", "--format=").split()
+    assert shown == ["a[b].c"], shown
+    assert " M ab.c" in r["status"], r["status"]
+
+
 # --- the assistant's write is a Save; the revert puts back what the file was ---
 
 import contextlib

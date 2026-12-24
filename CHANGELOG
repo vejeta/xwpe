@@ -3371,7 +3371,15 @@ Changes
   it was and its words are in Messages.  A hook the run itself wrote or changed
   is never run on that question: commit in your shell.  An Esc while the editor
   looks for a hook stops the commit and says so, and when git does not say
-  whether there is a hook, the pane says that.
+  whether there is a hook, the pane says that.  The commit is a plain
+  `git commit --only` of the reviewed files: what you had staged of other files
+  stays staged, a new file the assistant made is put back as untracked when a
+  hook refuses, a formatter hook that stages its work leaves nothing staged
+  twice, and when you had staged another version of a reviewed file the
+  question names it.  A merge, cherry-pick or revert in progress is refused
+  before the question.  After Esc the editor says whether the commit was made
+  once git and its hooks have ended, and says so when another git moved your
+  branch meanwhile.
   Rows: tests/test_ai_changeset.py.
 * On OpenBSD the debugger starts egdb, the gdb that `pkg_add gdb` installs, when
   it is there, and gdb otherwise.  OpenBSD's base gdb is 6.3: it cannot be told

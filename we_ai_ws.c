@@ -1307,6 +1307,8 @@ static void ws_parse_nul_list(const char *buf, size_t len, char ***l, int *n)
 #define WS_STAGE_LIST_LIT     "list.lit"
 #define WS_STAGE_GONE_LIT     "gone.lit"
 #define WS_STAGE_ADD_LIT      "add.lit"    /* the listed paths that are not removals, for the hooks' own `git add` */
+#define WS_STAGE_LIST_TOP     "list.top"   /* the commit with the hooks on his own files: `:(top,literal)` names, no folder
+                                              that a listed file now lies below */
 #define WS_STAGE_MSG_LEAF     "msg"
 #define WS_ROOM_OBJECTS  "obj"      /* where a read's own git writes an object, in its `out/` */
 #define WS_GIT_ROOM_REFUSED 127     /* the status of a start that could not be made: no room, no line */
@@ -9600,6 +9602,7 @@ typedef struct {
  WsGitRoom              *use;       /* what its line reads and leaves */
  WpeAiWaitWords          words;     /* what the run's box says */
  WpeAiWaitRun            run;       /* the command, and how its wait went */
+ int                     leader;    /* the command's leader, to ask the children's owner whether it ended after a stop */
 } WsHookWait;
 
 /**
@@ -9628,13 +9631,13 @@ static int ws_hook_time_limit(void)
  */
 static int ws_hook_wait_begin(WsHookWait *w, const char *cmd, const WsStage *stage, WsGitRoom *use, int own)
 {
- const WpeContainRoom *read_only[3] = { &stage->room, NULL, NULL };
+ const WpeContainRoom *read_only[3] = { stage ? &stage->room : NULL, NULL, NULL };
  char *line;
 
  memset(w, 0, sizeof *w);
  w->use = use;
  if (wpe_contain_room_make(&w->room, WPE_ROOM_START) != 0) return -1;
- line = ws_git_room_prepare(&w->room, use, 0) == 0 ? ws_git_line_make(&w->room, &stage->room, cmd, 0) : NULL;
+ line = ws_git_room_prepare(&w->room, use, 0) == 0 ? ws_git_line_make(&w->room, stage ? &stage->room : NULL, cmd, 0) : NULL;
  if (!line) {
   ws_git_room_finish(&w->room, use, 0);          /* the room goes by its one function */
   return -1;
@@ -9649,6 +9652,7 @@ static int ws_hook_wait_begin(WsHookWait *w, const char *cmd, const WsStage *sta
   ws_git_room_finish(&w->room, use, 0);
   return -1;
  }
+ w->leader = wpe_ai_capture_leader(w->run.cap);
  return 0;
 }
 
@@ -9944,87 +9948,451 @@ static char *ws_hook_report_note(int own, int *offer)
  return wpe_fmt_dup(WS_HOOK_REPORT_NOTE_FMT, " (", ws_hook_files, ")");
 }
 
-/* The one commit with the user's hooks, on his own files, where no private copy can be made.  The user
-   was asked and said yes.  The reviewed files must still be what the review showed (the stage's tree
-   against the disk); the index is taken as git takes it (index.lock), the commit is made in a copy of it
-   (the hooks see that one, and git adds what a hook adds to it), and the copy is put in the index's place
-   only when git has made the commit: a hook that refuses leaves the index as it was. */
+/* The one commit with the user's hooks, on his own files, where no private copy can be made: plain
+   `git commit --only` of the reviewed files (.delegation/DESIGN-commit-with-hooks.md).  Git itself holds the
+   index, the lock, the temporary index the hooks see, the head and the order of the hooks through every stop;
+   the line adds only what `--only` does not do: the disk must still be what the review showed, the branch
+   must be the review's, and a new file is made known to git with `add -N` first.  Nothing of the editor's is
+   written in the git folder.  The line is nothing but this chain; what follows a stop is the editor's. */
 /** The question where there is no private copy and the repository has hooks: what will happen, in words. */
 #define WS_HOOKS_ASK_REAL \
- "This repository's hooks run at a commit, and here they run on your own files, not in a private copy. Commit with them?"
+ "This repository's hooks run at a commit, and here they run on your own files, not in a private copy. " \
+ "The hooks run the project with the assistant's changes in it. Commit with them?"
 
-#define WS_HOOKREAL_FMT \
- "cd %s || exit 1; T=$(" WS_GIT_WORD " rev-parse --show-toplevel) || exit 1; cd \"$T\" || exit 1; " \
- "I=$(" WS_GIT_WORD " rev-parse --path-format=absolute --git-path index) || exit 1; " \
+#define WS_HOOKCMT_NEW_LEAF "new"      /* in the line's `out/`: the new files it made known to git, NUL separated */
+
+#define WS_HOOKCMT_FMT \
+ "cd %s || exit 1; O=%s; Y=%s; T=$(" WS_GIT_WORD " rev-parse --show-toplevel) || exit 1; cd \"$T\" || exit 1; " \
  "( cd \"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_TREE "\" && find . -type f -exec sh -c " \
  "'for f; do cmp -s \"$f\" \"$0/$f\" || exit 1; done' \"$T\" {} + ) || " \
  "{ echo 'a listed file is not what the review showed: nothing was committed'; exit 95; }; " \
- "NX=\"$I.xwpe-new\"; rm -f \"$NX\"; " \
- "if ! ( set -C; : > \"$I.lock\" ) 2>/dev/null; then echo 'another git is using your index (index.lock)'; exit 94; fi; " \
- "if [ -e \"$I\" ]; then cp \"$I\" \"$NX\" || { rm -f \"$NX\" \"$I.lock\"; exit 93; }; fi; " \
- "export GIT_INDEX_FILE=\"$NX\"; " \
- "{ [ ! -s " WS_STAGE_FILE(WS_STAGE_ADD_LIT) " ] || " WS_GIT_WORD " add --pathspec-from-file=" \
- WS_STAGE_FILE(WS_STAGE_ADD_LIT) " --pathspec-file-nul 2>&1; } && " \
- WS_GIT_WORD " commit -q -F " WS_STAGE_FILE(WS_STAGE_MSG_LEAF) " --pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_LIST_LIT) \
- " --pathspec-file-nul 2>&1; R=$?; unset GIT_INDEX_FILE; " \
- "if [ $R -eq 0 ]; then mv \"$NX\" \"$I\" || R=93; fi; rm -f \"$NX\" \"$I.lock\"; exit $R"
+ "if [ \"$(" WS_GIT_WORD " rev-parse -q --verify HEAD)\" != \"$O\" ] || " \
+ "[ \"$(" WS_GIT_WORD " symbolic-ref -q HEAD)\" != \"$Y\" ]; then " \
+ "echo 'your branch moved while you were asked: nothing was committed'; exit 96; fi; " \
+ /* the listed files git does not know: asked of git, never taken from the review's marks */ \
+ "xargs -0 -n 1 sh -c '" WS_GIT_WORD " ls-files --error-unmatch -- \"$1\" >/dev/null 2>&1 || printf \"%%s\\0\" \"$1\"' sh < " \
+ WS_STAGE_FILE(WS_STAGE_LIST_TOP) " > \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\"; " \
+ "{ [ ! -s \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" ] || " WS_GIT_WORD " add -N -f --pathspec-from-file=\"$" \
+ WS_ROOM_OUT_VAR "/" WS_HOOKCMT_NEW_LEAF "\" --pathspec-file-nul 2>&1; } && " \
+ WS_GIT_WORD " commit -q -F " WS_STAGE_FILE(WS_STAGE_MSG_LEAF) " --only --pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_LIST_TOP) \
+ " --pathspec-file-nul 2>&1"
+
+static char *ws_git_answer(const char *dir, const char *git_args, int user_files, size_t *len);
+
+/** Which of the stage's paths a list holds. */
+enum { WS_LIST_ALL, WS_LIST_GONE, WS_LIST_PRESENT };
+#define WS_STAGE_LITERAL_TOP  ":(top,literal)"   /* a path from the repository's top, whatever the folder git runs in */
+#define WS_LITERAL_TOP        2                  /* ws_stage_write_list's @literal: write each with WS_STAGE_LITERAL_TOP */
+static int ws_stage_listed(const WsStageEntry *e, int which);
+static int ws_stage_replaced_by_folder(const WsStage *s, int i);
+
+/** ws_git_dir - The repository's git folder, absolute, malloc'd; NULL when git did not say. */
+static char *ws_git_dir(void)
+{
+ WpeAiWaitScope scope;
+ size_t len;
+ char *dir;
+
+ wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);
+ dir = ws_git_answer(ck_dir, "rev-parse --absolute-git-dir", 0, &len);
+ wpe_ai_wait_scope_leave(&scope);
+ if (dir) dir[strcspn(dir, "\n")] = '\0';
+ return dir;
+}
+
+/** The listed paths from the repository's top, kept for after the line has ended (the stage may be gone then). */
+typedef struct {
+ char **listed;  int nlisted;       /* every listed path */
+ char **extra;   int nextra;        /* a removed path that a listed path now lies below: reset with the rest, never committed */
+} WsHookNames;
+
+static void ws_hookcmt_names_free(WsHookNames *nm)
+{
+ int i;
+
+ for (i = 0; i < nm->nlisted; i++) free(nm->listed[i]);
+ for (i = 0; i < nm->nextra; i++) free(nm->extra[i]);
+ free(nm->listed);
+ free(nm->extra);
+ memset(nm, 0, sizeof *nm);
+}
+
+/** ws_hookcmt_names_take - Copy the stage's listed paths out of it.  Return: 0, or -1 out of memory. */
+static int ws_hookcmt_names_take(const WsStage *s, WsHookNames *nm)
+{
+ int i;
+
+ memset(nm, 0, sizeof *nm);
+ nm->listed = calloc((size_t)s->n + 1, sizeof *nm->listed);
+ nm->extra = calloc((size_t)s->n + 1, sizeof *nm->extra);
+ if (!nm->listed || !nm->extra) goto fail;
+ for (i = 0; i < s->n; i++) {
+  if (!ws_stage_listed(&s->e[i], WS_LIST_ALL)) continue;
+  if (ws_stage_replaced_by_folder(s, i)) {
+   if (!(nm->extra[nm->nextra] = strdup(s->e[i].top))) goto fail;
+   nm->nextra++;
+  }
+  if (!(nm->listed[nm->nlisted] = strdup(s->e[i].top))) goto fail;
+  nm->nlisted++;
+ }
+ return 0;
+fail:
+ ws_hookcmt_names_free(nm);
+ return -1;
+}
+
+#define WS_HOOKCMT_ARGS_MAX 24000      /* the longest list of paths one git line is given as words */
 
 /**
- * ws_commit_with_hooks - Ask once, then make the one commit with the user's hooks on his own files.
- * @f: any window of the editor; @stage: the stage, published (its lists and its message).
- * Return: 1 when the commit was made.
- *
- * What the user gets: where the system cannot keep the hooks in a private copy (macOS), `c` still
- * commits in a repository that has husky or pre-commit: it says what will happen, and on yes makes one
- * commit with the hooks, of the reviewed files only.  A hook or git that refuses leaves the index as it
- * was, and what it printed is in Messages.
+ * ws_hookcmt_quoted - The words of a git line that name paths, each quoted, as `:(top,literal)path`.
+ * @names/@n: the paths (when @prefixed is 0); @nul/@nul_len: or one NUL separated text whose names already carry it.
+ * Return: the malloc'd words, or NULL when there are none or they do not fit.
  */
-static int ws_commit_with_hooks(FENSTER *f, WsStage *stage)
+static char *ws_hookcmt_quoted(char *const *names, int n, const char *nul, size_t nul_len)
 {
- char cmd[WS_GIT_TEMPLATE_MAX + 12 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], ask[sizeof WS_HOOKS_ASK_REAL];
- WpeReadAsk readask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, WS_HOOK_RESULT_MAX);
- WsRoomAnswer answers[HOOK_ANSWERS];
+ char *out = malloc(WS_HOOKCMT_ARGS_MAX + 1), q[WS_QUOTED_PATH_SIZE], full[WPE_PATH_SIZE + 32];
+ size_t len = 0, at;
+ int i, any = 0;
+
+ if (!out) return NULL;
+ out[0] = '\0';
+ for (i = 0; i < n; i++) {
+  if (WPE_FMT_WHOLE(full, WS_STAGE_LITERAL_TOP "%s", names[i]) != WPE_FMT_OK || wpe_ai_shell_quote_whole(q, sizeof q, full) != 0 ||
+      len + strlen(q) + 2 > WS_HOOKCMT_ARGS_MAX) goto fail;
+  len += (size_t)snprintf(out + len, WS_HOOKCMT_ARGS_MAX + 1 - len, " %s", q);
+  any = 1;
+ }
+ for (at = 0; nul && at < nul_len; at += strlen(nul + at) + 1) {
+  if (!nul[at]) continue;
+  if (wpe_ai_shell_quote_whole(q, sizeof q, nul + at) != 0 || len + strlen(q) + 2 > WS_HOOKCMT_ARGS_MAX) goto fail;
+  len += (size_t)snprintf(out + len, WS_HOOKCMT_ARGS_MAX + 1 - len, " %s", q);
+  any = 1;
+ }
+ if (any) return out;
+fail:
+ free(out);
+ return NULL;
+}
+
+/** What the editor keeps of one run of the commit line from its start to what is told after its end. */
+typedef struct {
+ WsHookNames     names;
+ WpeContainRoom  room;            /* the line's start room: its `out/new` names the files it made known to git */
+ WsGitRoom       use;
+ WsRoomAnswer    answers[1];
+ WpeReadAsk      ask;
+ char            old_head[WS_OBJECT_ID_ROOM];
+ int             leader;
+ int             moved;           /* the branch is not at the review's head any more (set by ws_hookcmt_ours) */
+ const char     *why;            /* "stopped" or "out of time", for the look after a stop */
+} WsHookCommit;
+
+static void ws_hookcmt_use(WsHookCommit *a)
+{
+ memset(&a->use, 0, sizeof a->use);
+ memset(a->answers, 0, sizeof a->answers);
+ a->answers[0].leaf = WS_HOOKCMT_NEW_LEAF;
+ a->answers[0].ask = &a->ask;
+ a->use.ans = a->answers;
+ a->use.nans = 1;
+}
+
+/**
+ * ws_hookcmt_ours - Is a commit of the listed files, made on the head the review saw, in the branch now?
+ * @a: the run.  Return: 1 when one is, 0 when none is, -1 when git did not say.
+ *
+ * Ours is the oldest first-parent commit after the review's head whose parent IS that head and which changes at
+ * least one listed path: nothing about its message, which a hook may rewrite.  A commit of another git that
+ * moved the head during the hooks is not ours.
+ */
+static int ws_hookcmt_ours(WsHookCommit *a)
+{
+ WpeAiWaitScope scope;
+ char args[WS_OBJECT_ID_ROOM + 96], sha[WS_OBJECT_ID_ROOM], *out, *names, *p;
+ size_t len, at;
+ int i, ours = 0;
+
+ if (WPE_FMT_WHOLE(args, "rev-list --first-parent --reverse --parents %s%s", a->old_head[0] ? a->old_head : "", a->old_head[0] ? "..HEAD" : "HEAD") != WPE_FMT_OK)
+  return -1;
+ wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);
+ out = ws_git_answer(ck_dir, "rev-parse -q --verify HEAD", 0, &len);
+ a->moved = out && strncmp(out, a->old_head, strlen(a->old_head)) != 0;
+ free(out);
+ out = ws_git_answer(ck_dir, args, 0, &len);
+ if (!out) { wpe_ai_wait_scope_leave(&scope); return -1; }
+ sha[0] = '\0';
+ if (out[0]) {
+  p = out + strcspn(out, " \n");
+  if (a->old_head[0] ? (*p == ' ' && strncmp(p + 1, a->old_head, strlen(a->old_head)) == 0) : (*p != ' ')) {
+   size_t l = (size_t)(p - out);
+
+   if (l < sizeof sha) { memcpy(sha, out, l); sha[l] = '\0'; }
+  }
+ }
+ free(out);
+ if (sha[0] && WPE_FMT_WHOLE(args, "diff-tree -r --name-only -z --no-commit-id --root %s", sha) == WPE_FMT_OK) {
+  names = ws_git_answer(ck_dir, args, 0, &len);
+  if (!names) { wpe_ai_wait_scope_leave(&scope); return -1; }
+  for (at = 0; at < len && !ours; at += strlen(names + at) + 1)
+   for (i = 0; i < a->names.nlisted; i++)
+    if (strcmp(names + at, a->names.listed[i]) == 0) { ours = 1; break; }
+  free(names);
+ }
+ wpe_ai_wait_scope_leave(&scope);
+ return ours;
+}
+
+/**
+ * ws_hookcmt_git - Run one git line that changes the index (a reset), in the way the commit line is run.
+ * @git_args: the words after `git`.  Return: the line's status, or -1 when it could not be run.
+ */
+static int ws_hookcmt_git(const char *git_args)
+{
+ char cmd[WS_GIT_TEMPLATE_MAX + WS_HOOKCMT_ARGS_MAX], q[WS_QUOTED_PATH_SIZE];
  WsGitRoom use;
  WsHookWait w;
- int how, status, made;
+ int how, status;
 
- memcpy(ask, WS_HOOKS_ASK_REAL, sizeof ask);
- if (e_message_default_no(ask, f) != 'Y') {
-  ws_say_notice(f, "[AI] not committed: you chose not to run the hooks on your files.");
-  return 0;
- }
- if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_HOOKREAL_FMT, q) != WPE_FMT_OK) {
-  ws_say_failed(f, "run", "your hooks", WS_NAME_TOO_LONG);
-  return 0;
- }
- ws_hook_room_use(&use, answers, &readask, stage);
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 ||
+     ws_git_fmt(cmd, sizeof cmd, "cd %s && " WS_GIT_WORD " %s 2>&1", q, git_args) != WPE_FMT_OK)
+  return -1;
+ memset(&use, 0, sizeof use);
  wpe_contain_hooks_real_files(1);
- how = ws_hook_wait_begin(&w, cmd, stage, &use);
+ how = ws_hook_wait_begin(&w, cmd, NULL, &use);
  wpe_contain_hooks_real_files(0);
- if (how != 0) {
-  ws_say_failed(f, "run", "your hooks", "they could not be started");
-  return 0;
- }
+ if (how != 0) return -1;
  how = ws_hook_wait_run(&w);
  ws_hook_wait_end(&w, how);
- status = w.run.status;
- made = how == WS_HOOKS_ENDED && status == 0;
- if (!made && how != WS_HOOKS_ENDED) {
-  ws_say_notice(f, how == WS_HOOKS_STOPPED ? "[AI] your hooks were stopped: nothing was committed."
-                                           : "[AI] your hooks ran out of time: nothing was committed.");
-  free(w.run.result);
+ status = how == WS_HOOKS_ENDED ? w.run.status : -1;
+ free(w.run.result);
+ return status;
+}
+
+/**
+ * ws_hookcmt_reset - Put the index right after the line: his own staged files stay, ours are as git left them.
+ * @a: the run; @made: the commit is ours (reset the listed paths, so a formatter hook's `git add` does not leave
+ * the index at the bytes before it) or it is not (take away the intent-to-add entries and the removals the line made).
+ */
+static void ws_hookcmt_reset(const WsHookCommit *a, int made)
+{
+ char *words, args[WS_HOOKCMT_ARGS_MAX + 32];
+ int rc;
+
+ words = made ? ws_hookcmt_quoted(a->names.listed, a->names.nlisted, NULL, 0)
+              : ws_hookcmt_quoted(a->names.extra, a->names.nextra, a->answers[0].text, a->answers[0].len);
+ if (!words) return;
+ if (WPE_FMT_WHOLE(args, "reset -q --%s", words) == WPE_FMT_OK) {
+  rc = ws_hookcmt_git(args);
+  wpe_ai_trace("changeset hooks reset made=%d status=%d", made, rc);
+ }
+ free(words);
+}
+
+/** The words of the end of a run that did not end by itself: what the head says. */
+static void ws_hookcmt_say_stop(FENSTER *f, const char *why, int ours, int moved)
+{
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+
+ if (ours == 1)
+  WPE_FMT_SHOWN(line, "[AI] your hooks were %s after the commit was made: it is in your branch, and your index is in step with it.", why);
+ else if (ours == 0 && moved)
+  WPE_FMT_SHOWN(line, "[AI] your hooks were %s; your branch moved while they ran (another git): nothing was committed by the editor.", why);
+ else if (ours == 0)
+  WPE_FMT_SHOWN(line, "[AI] your hooks were %s: nothing was committed by the editor.", why);
+ else
+  WPE_FMT_SHOWN(line, "[AI] your hooks were %s; whether the commit was made is not known: look at git log.", why);
+ ws_say_notice(f, line);
+}
+
+/**
+ * ws_hookcmt_settle - The line has ended (the children's owner says so): read what it left, put the index right, tell.
+ * @f: any window of the editor; @a: the run; @how: how the wait ended; @status/@said: the line's status and words.
+ * Return: 1 when the commit was made.
+ */
+static int ws_hookcmt_settle(FENSTER *f, WsHookCommit *a, int how, int status, const char *said)
+{
+ int ours, made;
+
+ ws_git_room_finish(&a->room, &a->use, 1);                  /* reads `new`, drops the room */
+ a->room.path[0] = '\0';
+ ours = ws_hookcmt_ours(a);
+ if (ours == 1) ws_hookcmt_reset(a, 1);
+ else if (ours == 0) ws_hookcmt_reset(a, 0);
+ wpe_ai_trace("changeset hooks end ours=%d status=%d", ours, status);
+ made = ours == 1 && how == WS_HOOKS_ENDED;
+ if (how != WS_HOOKS_ENDED) {
+  ws_hookcmt_say_stop(f, a->why, ours, a->moved);
   return 0;
  }
- if (w.run.result && ws_say_text_block(f, w.run.result, WS_HOOK_SAID_LINES) == 0 && made)
+ if (said && ws_say_text_block(f, said, WS_HOOK_SAID_LINES) == 0 && made)
   wpe_ai_message("[AI] your hooks ran", f);
- free(w.run.result);
  if (!made) {
-  ws_say_failed(f, "commit", "the changeset", "git or a hook refused it; your index was not changed, and what it said is in Messages");
+  if (ours == 0 && a->moved)
+   ws_say_failed(f, "commit", "the changeset", "your branch moved while the hooks ran (another git): nothing was committed by the editor");
+  else
+   ws_say_failed(f, "commit", "the changeset", "git or a hook refused it; your index was not changed, and what it said is in Messages");
   return 0;
  }
  wpe_ai_trace("changeset committed with hooks on the real files");
  wpe_ai_message("[AI] committed", f);
  return 1;
+}
+
+/** How often the editor looks again, after a stop, whether the shell of the commit line has ended. */
+#define WS_STOPPED_LOOK_MS 250
+
+static void ws_hookcmt_free(WsHookCommit *a)
+{
+ if (a->room.path[0]) wpe_contain_room_drop(&a->room);     /* a run that was never settled */
+ free(a->answers[0].text);
+ ws_hookcmt_names_free(&a->names);
+ free(a);
+}
+
+/**
+ * ws_hookcmt_look - The group of the commit line was still running after the stop: look again at the next turn.
+ * @data: a WsHookCommit, freed here when the look is over.
+ */
+static void ws_hookcmt_look(void *data)
+{
+ WsHookCommit *a = data;
+ ECNT *cn = WpeEditor;
+ FENSTER *f = cn && cn->mxedt > 0 ? cn->f[cn->mxedt] : NULL;
+
+ if (!wpe_child_rest_gone(a->leader) && wpe_timer_add(WS_STOPPED_LOOK_MS, 0, ws_hookcmt_look, a) > 0)
+  return;                                          /* looks again at the next turn */
+ if (f) (void)ws_hookcmt_settle(f, a, WS_HOOKS_STOPPED, -1, NULL);
+ ws_hookcmt_free(a);
+}
+
+/** The git state files of a commit in progress that a partial commit cannot take or would forget. */
+static const char *const ws_hookcmt_busy[] = { "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD" };
+
+/**
+ * ws_hookcmt_busy_say - Is a merge, a cherry-pick or a revert in progress?  Say so and return 1.
+ * What the user gets: said at once, before the question: git refuses a partial commit in a merge or a
+ * cherry-pick, and in a revert it would commit and forget the revert with its conflict still open.
+ */
+static int ws_hookcmt_busy_say(FENSTER *f, const char *gitdir)
+{
+ char path[WPE_PATH_SIZE];
+ size_t i;
+
+ for (i = 0; gitdir && i < sizeof ws_hookcmt_busy / sizeof ws_hookcmt_busy[0]; i++)
+  if (WPE_FMT_WHOLE(path, "%s/%s", gitdir, ws_hookcmt_busy[i]) == WPE_FMT_OK && access(path, F_OK) == 0) {
+   ws_say_failed(f, "commit", "the changeset", "a merge, a cherry-pick or a revert is in progress: finish or abort it first");
+   return 1;
+  }
+ return 0;
+}
+
+/**
+ * ws_hookcmt_staged_other - Name a listed file of which the user has staged a version of his own.
+ * @stage: the stage; @out/@n: receives the first such path ("" when none).  Return: 0, or -1 when git did not say.
+ *
+ * What the user gets: `--only` commits the disk's bytes of a listed file and his staged version of it is gone
+ * (it stays when the hooks refuse), so the question says which file this is about.
+ */
+static int ws_hookcmt_staged_other(const WsStage *stage, char *out, size_t n)
+{
+ WsHookNames nm;
+ WpeAiWaitScope scope;
+ char args[WS_HOOKCMT_ARGS_MAX + 64], *words, *text;
+ size_t len;
+
+ out[0] = '\0';
+ if (ws_hookcmt_names_take(stage, &nm) != 0) return -1;
+ words = ws_hookcmt_quoted(nm.listed, nm.nlisted, NULL, 0);
+ ws_hookcmt_names_free(&nm);
+ if (!words) return -1;
+ if (WPE_FMT_WHOLE(args, "diff --cached --name-only --%s", words) != WPE_FMT_OK) { free(words); return -1; }
+ free(words);
+ wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);
+ text = ws_git_answer(ck_dir, args, 0, &len);
+ wpe_ai_wait_scope_leave(&scope);
+ if (!text) return -1;
+ text[strcspn(text, "\n")] = '\0';
+ (void)wpe_fmt_shown(out, n, "%s", text);
+ free(text);
+ return 0;
+}
+
+/**
+ * ws_commit_with_hooks - Ask once, then make the one commit with the user's hooks on his own files.
+ * @f: any window of the editor; @stage: the stage, published (its lists and its message); @where: the head seen.
+ * Return: 1 when the commit was made.
+ *
+ * What the user gets: where the system cannot keep the hooks in a private copy (macOS), `c` still commits in a
+ * repository that has husky or pre-commit: it says what will happen, and on yes makes one plain
+ * `git commit --only` of the reviewed files with the hooks.  A hook or git that refuses leaves the index as it
+ * was, and what it printed is in Messages.  After an Esc the words wait for the group to end and come from git.
+ */
+static int ws_commit_with_hooks(FENSTER *f, WsStage *stage, const WsCommitWhere *where)
+{
+ char cmd[WS_GIT_TEMPLATE_MAX + 12 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], qh[WS_QUOTED_PATH_SIZE], qs[WS_QUOTED_PATH_SIZE];
+ char ask[sizeof WS_HOOKS_ASK_REAL + 2 * WPE_PATH_SIZE], staged[WPE_PATH_SIZE];
+ WpeReadAsk readask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, WS_HOOK_RESULT_MAX);
+ WsHookCommit *a;
+ WsHookWait w;
+ char *gitdir;
+ int how, ended, made;
+
+ gitdir = ws_git_dir();
+ if (ws_hookcmt_busy_say(f, gitdir)) {
+  free(gitdir);
+  return 0;
+ }
+ free(gitdir);
+ if (ws_hookcmt_staged_other(stage, staged, sizeof staged) == 0 && staged[0])
+  WPE_FMT_SHOWN(ask, "%s  Your staged version of %s is replaced by the reviewed file.", WS_HOOKS_ASK_REAL, staged);
+ else
+  memcpy(ask, WS_HOOKS_ASK_REAL, sizeof WS_HOOKS_ASK_REAL);
+ if (e_message_default_no(ask, f) != 'Y') {
+  ws_say_notice(f, "[AI] not committed: you chose not to run the hooks on your files.");
+  return 0;
+ }
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(qh, sizeof qh, where->head) != 0 ||
+     ws_quote_whole(qs, sizeof qs, where->sym) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_HOOKCMT_FMT, q, qh, qs) != WPE_FMT_OK) {
+  ws_say_failed(f, "run", "your hooks", WS_NAME_TOO_LONG);
+  return 0;
+ }
+ a = calloc(1, sizeof *a);
+ if (!a || ws_hookcmt_names_take(stage, &a->names) != 0) {
+  free(a);
+  ws_say_failed(f, "run", "your hooks", "there is no memory for it");
+  return 0;
+ }
+ a->ask = readask;
+ WPE_FMT_SHOWN(a->old_head, "%s", where->head);
+ ws_hookcmt_use(a);
+ wpe_contain_hooks_real_files(1);
+ how = ws_hook_wait_begin(&w, cmd, stage, &a->use);
+ wpe_contain_hooks_real_files(0);
+ if (how != 0) {
+  ws_hookcmt_free(a);
+  ws_say_failed(f, "run", "your hooks", "they could not be started");
+  return 0;
+ }
+ how = ws_hook_wait_run(&w);
+ a->room = w.room;
+ a->leader = w.leader;
+ a->why = how == WS_HOOKS_STOPPED ? "stopped" : "out of time";
+ /* The end is the children's owner's to say: the shell and the git and hooks under it.  Before it nothing is guessed:
+    the words say a hook is still running, and the look is made again at the next turn (ws_hookcmt_look). */
+ ended = how == WS_HOOKS_ENDED || wpe_child_rest_gone(w.leader);
+ if (!ended) {
+  WPE_FMT_SHOWN(q, "[AI] your hooks were %s, but a hook is still running: whether the commit was made is not known yet; this says when it is.", a->why);
+  ws_say_notice(f, q);
+  wpe_ai_trace("changeset hooks still running after the stop");
+  free(w.run.result);
+  if (wpe_timer_add(WS_STOPPED_LOOK_MS, 0, ws_hookcmt_look, a) > 0) return 0;
+  ws_hookcmt_free(a);                                 /* nothing could be armed */
+  return 0;
+ }
+ made = ws_hookcmt_settle(f, a, how, w.run.status, w.run.result);
+ free(w.run.result);
+ ws_hookcmt_free(a);
+ return made;
 }
 
 /**
@@ -12437,9 +12805,6 @@ static void ws_stage_say_left_out(FENSTER *f, const WsStage *s)
  wpe_ai_message(line, f);
 }
 
-/** Which of the stage's paths a list holds. */
-enum { WS_LIST_ALL, WS_LIST_GONE, WS_LIST_PRESENT };
-
 /** ws_stage_listed - Does a list of kind @which hold this entry?  An entry left out of the commit is in none. */
 static int ws_stage_listed(const WsStageEntry *e, int which)
 {
@@ -12471,28 +12836,44 @@ static char *ws_stage_bytes(WsStage *s, const char *rel, size_t *len, int *exec)
  return ws_read_before_image(mine, len, &ro);
 }
 
+/** ws_stage_replaced_by_folder - Is entry @i a removed path that another listed path now lies below (a file that became a folder)? */
+static int ws_stage_replaced_by_folder(const WsStage *s, int i)
+{
+ size_t len = strlen(s->e[i].top);
+ int j;
+
+ if (!s->e[i].gone || s->e[i].left_out) return 0;
+ for (j = 0; j < s->n; j++)
+  if (j != i && !s->e[j].left_out && !s->e[j].gone && strncmp(s->e[j].top, s->e[i].top, len) == 0 && s->e[j].top[len] == '/')
+   return 1;
+ return 0;
+}
+
 /**
  * ws_stage_write_list - Write one NUL separated list of the stage's paths.
- * @s: the stage; @leaf: the file of `in/`; @literal: write each as a literal pathspec;
+ * @s: the stage; @leaf: the file of `in/`; @literal: 0, 1 (write each as a literal pathspec) or WS_LITERAL_TOP
+ * (each as a literal pathspec from the repository's top, a removed path under a new folder left out);
  * @which: WS_LIST_ALL, WS_LIST_GONE (the removed paths only) or WS_LIST_PRESENT (all but the removed).
  * Return: 0, or -1.
  */
 static int ws_stage_write_list(WsStage *s, const char *leaf, int literal, int which)
 {
- size_t total = 0, off = 0, lit = literal ? strlen(WS_STAGE_LITERAL) : 0;
+ const char *prefix = literal == WS_LITERAL_TOP ? WS_STAGE_LITERAL_TOP : WS_STAGE_LITERAL;
+ size_t total = 0, off = 0, lit = literal ? strlen(prefix) : 0;
  char *buf;
  int i, rc;
 
  for (i = 0; i < s->n; i++)
-  if (ws_stage_listed(&s->e[i], which)) total += lit + strlen(s->e[i].top) + 1;
+  if (ws_stage_listed(&s->e[i], which) && !(literal == WS_LITERAL_TOP && ws_stage_replaced_by_folder(s, i)))
+   total += lit + strlen(s->e[i].top) + 1;
  buf = malloc(total ? total : 1);
  if (!buf) return -1;
  for (i = 0; i < s->n; i++) {
   size_t l;
 
-  if (!ws_stage_listed(&s->e[i], which)) continue;
+  if (!ws_stage_listed(&s->e[i], which) || (literal == WS_LITERAL_TOP && ws_stage_replaced_by_folder(s, i))) continue;
   l = strlen(s->e[i].top) + 1;
-  memcpy(buf + off, WS_STAGE_LITERAL, lit);
+  memcpy(buf + off, prefix, lit);
   memcpy(buf + off + lit, s->e[i].top, l);
   off += lit + l;
  }
@@ -12552,6 +12933,7 @@ static int ws_stage_publish(WsStage *s, const char *msg)
  return ws_stage_write_list(s, WS_STAGE_LIST_LEAF, 0, WS_LIST_ALL) == 0 && ws_stage_write_list(s, WS_STAGE_GONE_LEAF, 0, WS_LIST_GONE) == 0 &&
         ws_stage_write_list(s, WS_STAGE_LIST_LIT, 1, WS_LIST_ALL) == 0 && ws_stage_write_list(s, WS_STAGE_GONE_LIT, 1, WS_LIST_GONE) == 0 &&
         ws_stage_write_list(s, WS_STAGE_ADD_LIT, 1, WS_LIST_PRESENT) == 0 &&
+        ws_stage_write_list(s, WS_STAGE_LIST_TOP, WS_LITERAL_TOP, WS_LIST_ALL) == 0 &&
         wpe_contain_room_write_in(&s->room, WS_STAGE_MSG_LEAF, msg, strlen(msg)) == 0 ? 0 : -1;
 }
 
@@ -13148,7 +13530,6 @@ enum { WS_HOOKS_NONE, WS_HOOKS_THERE, WS_HOOKS_UNTOLD, WS_HOOKS_ASK_STOPPED };
 
 static int ws_hooks_present(char **dir_out);
 static int ws_run_changed_a_hook(ws_change *c, int n, const char *hooks);
-static int ws_commit_with_hooks(FENSTER *f, WsStage *stage);
 static int ws_hooks_no_copy_say(FENSTER *f, ws_change *c, int n);
 
 /** What the pane says when git did not say where the hooks are (stopped, or no answer): nothing is run. */
@@ -13221,7 +13602,7 @@ static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg
 
   if (hooks_way == 1) goto end;
   if (hooks_way == 2) {
-   ok = ws_commit_with_hooks(f, stage);       /* one question, then one commit with the hooks, on the real files */
+   ok = ws_commit_with_hooks(f, stage, where);     /* one question, then one commit with the hooks, on the real files */
    ws_hook_run_free(&run);
    ws_apply_plan_end(f, &plan, 0);
    return ok;
