@@ -307,8 +307,8 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
      and the window has no view state to read either. */
   if(!e_window_hold_files(f, b))
     e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
-  /* the find pattern can only be 79 see FIND structure */
-  if((b->rdfile = MALLOC(80)) == NULL)
+  /* the Name field takes a whole path, as the FIND structure's file does */
+  if((b->rdfile = MALLOC(WPE_PATH_SIZE)) == NULL)
     e_error(e_msg[ERR_LOWMEM], 1, cn->fb);
   strcpy(b->rdfile, f->fd.file);               /* find file pattern */
 
@@ -1248,8 +1248,8 @@ int WpeHandleFileManager(ECNT * cn)
         cold = c;
         fk_cursor(1);
         /* get some answer from the name entry box, 
-           result file copied into b->rdfile, max 79 char + '\0' */
-        c = e_schr_lst_wsv(b->rdfile, f->a.x + b->xfa, f->a.y + 3, b->xfd + 1, 79,
+           result file copied into b->rdfile */
+        c = e_schr_lst_wsv(b->rdfile, f->a.x + b->xfa, f->a.y + 3, b->xfd + 1, WPE_PATH_FIELD_MAX,
                                f->fb->fr.fb, f->fb->fz.fb, &f->ed->fdf, f, &b->name_mem);
         if(c == WPE_TOP_CHANGED)
           return(fm_left_behind(cn, f, sw, svmode, svdir));

@@ -278,6 +278,26 @@ def test_file_manager_directory_field_keeps_a_deep_folder(tmp_path):
     assert "deepmarker.c" in text, text
 
 
+# The file manager's Name field takes a whole path.
+# @scenario SC-path-cuts-20
+def test_the_name_field_takes_a_path_of_any_length(tmp_path):
+    """F3 and the pasted path of a file below deep folders: Enter takes the
+    manager to its folder with the name in the field, and Enter opens it, as
+    for a short path.  The field took 79 bytes, so a longer path lost its end."""
+    folder = tmp_path / ("d" * 90) / ("e" * 90)
+    folder.mkdir(parents=True)
+    (folder / "far.c").write_text("int faraway;\n")
+    with WpeSession(str(tmp_path), "int x;\n", filename="t.c", wait=2.0, cols=150,
+                    rows=40, env_extra=ASAN_ENV) as w:
+        w.key(F3, delay=1.5)
+        w.key("\033[200~" + str(folder / "far.c") + "\033[201~", delay=0.8)
+        w.key(ENTER, delay=1.5)
+        w.key(ENTER, delay=1.5)
+        text = _text(w)
+        _intact(w, "a long path in the Name field")
+    assert "int faraway;" in text, text
+
+
 # Move offers the whole name.
 # @scenario SC-path-cuts-07
 def test_move_offers_a_long_file_name_whole(tmp_path):
