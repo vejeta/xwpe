@@ -1455,6 +1455,41 @@ def test_the_help_marks_of_a_full_wrapped_row_stand_around_the_block(tmp_path, c
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("down", [0, 5], ids=["up", "down"])
+def test_blank_lines_moved_among_equal_ones_take_no_undo_step(tmp_path, down):
+    """Num. Undo 1, which keeps two steps.  Two blank lines moved up or down among blank lines leave the text as it
+    was: the block is marked where they went, Ctrl-U takes back the typing before the move, and Ctrl-R types it
+    again."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "a\n\n\n\n\n\nb\n", filename="t.txt", xwperc="[General]\nNumUndo : 1\n") as s:
+        s.send(keymap.keys_for(style, "file_start"))
+        typed = s.send(["k"]).win
+        w = _send_named(s, style, "down", "down", "home", "block_begin", "down", "down", "home", "block_end",
+                        "file_start", "down", *(["down"] * (down - 1)), "home")
+        assert ((w.mb, w.me), w.cursor[0]) == (((2, 0), (4, 0)), max(1, down)), (w.mb, w.me, w.cursor)
+        moved = _send_named(s, style, "block_move")
+        assert (moved.lines, moved.ud) == (typed.lines, typed.ud), (moved.lines, moved.ud)
+        assert (moved.mb, moved.me) == (((3, 0), (5, 0)) if down else ((1, 0), (3, 0))), (moved.mb, moved.me)
+        assert moved.cursor == moved.me
+        assert _send_named(s, style, "undo").lines[0] == ("H", b"a")
+        assert _send_named(s, style, "redo").lines == typed.lines
+
+
+# @scenario SC-edit-model-26
+def test_a_line_moved_among_equal_ones_with_a_breakpoint_takes_its_breakpoint_along(tmp_path):
+    """The text stays as it was, but the breakpoint goes with its line: that is a change, and Ctrl-U gives it back."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "a\nx\nx\nx\nb\n", filename="t.c") as s:
+        _send_named(s, style, "file_start", "down")
+        w = s.send(keymap.BREAKPOINT_KEYS[style]).win
+        assert w.brp == [1]
+        w = _send_named(s, style, "home", "block_begin", "down", "home", "block_end", "down", "down", "home",
+                        "block_move")
+        assert (w.ud, w.brp) == (1, [3]), (w.ud, w.brp)
+        assert _send_named(s, style, "undo").brp == [1]
+
+
+# @scenario SC-edit-model-26
 def test_a_move_to_the_end_of_the_block_itself_changes_nothing(tmp_path):
     """Max. Columns 20: a block from the end of a wrapped row to the end of the next, the cursor at the block's end:
     there is nowhere to move it, so the text stays."""

@@ -1753,7 +1753,124 @@ static void e_blk_show_moved(WpeBlockOp *op, FENSTER *f)
 }
 
 /**
- * e_blk_move_as_rows - Move the block window @f marks to its cursor with the
+ * e_blk_onto_byte - The place @p on the byte that stands there: the end of a
+ * wrapped row is the start of the next.
+ */
+static POINT e_blk_onto_byte(BUFFER *b, POINT p)
+{
+ while (p.x >= wpe_row_len(b, p.y) && !wpe_row_ends_line(b, p.y) && wpe_row_has(b, p.y + 1))
+ {
+  p.y++;
+  p.x = 0;
+ }
+ return(p);
+}
+
+/**
+ * e_blk_byte_step - The byte of the text at @p, a line break one byte, and
+ * @p behind it.
+ */
+static int e_blk_byte_step(BUFFER *b, POINT *p)
+{
+ *p = e_blk_onto_byte(b, *p);
+ if (p->x < wpe_row_len(b, p->y))
+  return(wpe_row_byte(b, p->y, p->x++));
+ p->y++;
+ p->x = 0;
+ return(WPE_WR);
+}
+
+/** e_blk_point_before - Does place @p stand in front of place @q? */
+static int e_blk_point_before(POINT p, POINT q)
+{
+ return(p.y < q.y || (p.y == q.y && p.x < q.x));
+}
+
+/** e_blk_bytes_between - How many bytes of the text stand from @from to @to. */
+static int e_blk_bytes_between(BUFFER *b, POINT from, POINT to)
+{
+ int n = 0;
+
+ to = e_blk_onto_byte(b, to);
+ for (from = e_blk_onto_byte(b, from); e_blk_point_before(from, to); from = e_blk_onto_byte(b, from))
+ {
+  e_blk_byte_step(b, &from);
+  n++;
+ }
+ return(n);
+}
+
+/**
+ * e_blk_move_keeps_text - Would the prepared move of a block over several
+ * rows leave the text as it is (blank lines moved among blank lines), with
+ * no breakpoint on the way?  Then there is nothing for Ctrl-U to give back.
+ * @landed: gets the two ends of the block where the move would put it.
+ *
+ * The block and the text it moves over change places; the text stays the
+ * same when it reads the same from the place where the two meet, its first
+ * part put behind its second.
+ */
+static int e_blk_move_keeps_text(const WpeBlockOp *op, POINT landed[WPE_BLOCK_ENDS])
+{
+ BUFFER *b = op->bv;
+ POINT begin = e_set_pnt(op->k.kax, op->k.kay), end = e_set_pnt(op->k.kex, op->k.key);
+ POINT drop = e_set_pnt(op->x, op->y), first = drop, meet = begin, last = end, p, q;
+ int down = e_blk_point_before(begin, drop);
+ int i, y, n_first, n_second, block, skip = 0;
+
+ if (op->bv != op->bz || op->k.kay == op->k.key)
+  return(0);
+ if (down)
+ {
+  first = begin;
+  meet = end;
+  last = drop;
+ }
+ for (y = first.y; y <= last.y; y++)
+  if (e_buffer_row_has_breakpoint(b, y))
+   return(0);
+ n_first = e_blk_bytes_between(b, first, meet);
+ n_second = e_blk_bytes_between(b, meet, last);
+ for (i = 0, p = first, q = meet; i < n_first + n_second; i++)
+ {
+  if (i == n_second)
+   q = first;
+  if (e_blk_byte_step(b, &p) != e_blk_byte_step(b, &q))
+   return(0);
+ }
+ block = n_second;
+ if (down)
+ {
+  block = n_first;
+  skip = n_second;
+ }
+ for (i = 0, p = first; i < skip; i++)
+  e_blk_byte_step(b, &p);
+ landed[0] = e_blk_onto_byte(b, p);
+ for (i = 0; i < block; i++)
+  e_blk_byte_step(b, &p);
+ landed[1] = p;
+ if (op->k.kex == 0)
+  landed[1] = e_blk_onto_byte(b, p);
+ return(1);
+}
+
+/**
+ * e_blk_show_kept - A move that leaves the text as it is: mark the block
+ * where it would have landed, the cursor behind it, and take no Undo step.
+ */
+static void e_blk_show_kept(FENSTER *f, const POINT landed[WPE_BLOCK_ENDS])
+{
+ BUFFER *b = e_window_text(f);
+
+ e_buffer_block_set(b, &landed[0], &landed[1]);
+ e_buffer_cursor_from(b, E_BUFFER_MARK_END);
+ e_cursor(f, 1);
+ e_schirm(f, 1);
+}
+
+/**
+ * e_blk_move_as_rows -Move the block window @f marks to its cursor with the
  * records every other key makes: the copies of the lines go in with their
  * breakpoints and the originals leave, each half keeping the rows it
  * replaced, so one Ctrl-U gives the block back where it was and one Ctrl-R
@@ -1765,13 +1882,20 @@ static void e_blk_show_moved(WpeBlockOp *op, FENSTER *f)
 static int e_blk_move_as_rows(FENSTER *f)
 {
  BUFFER *b = e_window_text(f);
- POINT end = e_window_screen(f)->mark_end, there;
+ POINT end = e_window_screen(f)->mark_end, there, landed_at[WPE_BLOCK_ENDS];
  WpeMarkerCarry markers;
  WpeBlockOp op;
  int r, fault, prepared;
 
  fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_MOVE);
  prepared = e_move_block_prepare(&op, b->b.x, b->b.y, b, b, f, E_BLK_KIND_ROWS);
+ if (prepared == E_BLOCK_MOVED && e_blk_move_keeps_text(&op, landed_at))
+ {
+  e_buffer_txn_abort(&op.t);
+  e_buffer_test_fault_leave(fault);
+  e_blk_show_kept(f, landed_at);
+  return(E_BLOCK_MOVED);
+ }
  there = b->b;
  e_buffer_step_begin(b);
  e_buffer_markers_carry_begin(b, &e_window_screen(f)->mark_begin, &end, &there,

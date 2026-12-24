@@ -688,7 +688,8 @@ def _block_move(st, action):
         _take_out_old_block(st, a, b, one_row)
         dest = p - length
     _land(st, dest, length, _ends_at_a_row_start(before.mb, before.me))
-    st.save = st.options.maxchg + 1
+    if one_row or [(r.end, r.data) for r in before.rows] != st.lines():
+        st.save = st.options.maxchg + 1     # not for a block over rows that leaves the text as it is
     st.fired.append("block_save_count")
     _commit(st, before, action)
 
