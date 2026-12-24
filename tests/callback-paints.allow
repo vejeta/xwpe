@@ -253,7 +253,7 @@ reader|we_ai_wait.c|ai_wait_keys|wpe_paint_keys_wait_key|1|37|M4|the capture wai
 reader|we_prog.c|e_run_serve_key|wpe_paint_loop_user_key|1|1|M5|the Run loop's key, started by the build's end
 reader|we_prog.c|e_run_text_serve_key|wpe_paint_loop_user_key|1|1|M5|the text Run loop's key, started by the build's end
 # The dialog engine and the message box in front of it: roots counted by the owner of that class.
-reader|we_opt.c|e_opt_getch|wpe_paint_box_key|1|*|M5|a dialog's key, reached through the dialog engine and the message box
+reader|we_opt.c|e_opt_getch|wpe_paint_box_key|1|*|M5|a dialog's key, reached through the dialog engine and the message box; the paths through e_unsaved_settle and fm_wastebasket_settle are the user's own answer to the quit's question, not a callback; the questions of e_startplan_ask and the assistant's review are the ones that are
 reader|we_e_aus.c|e_schreib_leiste_lines|wpe_paint_panel_getch|1|*|M5|the input line, reached through the dialog engine
 reader|we_e_aus.c|e_schreib_leiste_lines|wpe_paint_letter_getch|1|*|M5|the input line's prefix letter, reached through the dialog engine
 reader|we_e_aus.c|e_schreib_zif|wpe_paint_modal_getch|1|*|M5|a number field, reached through the dialog engine
@@ -264,7 +264,7 @@ reader|we_wind.c|e_size_move|wpe_paint_modal_getch|1|*|M5|the move/size loop, re
 
 # ---- K2: a function a paint replay reaches calls a key reader ---------------------------
 # replay|file|function|reader|count|roots|pass|reason   (roots: distinct replay roots)
-replay|we_opt.c|e_opt_getch|wpe_paint_box_key|1|*|M5|a dialog's key, reached through the dialog engine and the message box
+replay|we_opt.c|e_opt_getch|wpe_paint_box_key|1|*|M5|a dialog's key, reached through the dialog engine and the message box; the path from e_d_run_deliver_held_stop to WpeDelWastebasket goes through fm_wastebasket_settle, the user's own answer to the quit's question, not a replay of a background job
 replay|we_e_aus.c|e_schreib_leiste_lines|wpe_paint_panel_getch|1|*|M5|the input line, reached through the dialog engine
 replay|we_e_aus.c|e_schreib_leiste_lines|wpe_paint_letter_getch|1|*|M5|the input line's prefix letter, reached through the dialog engine
 replay|we_e_aus.c|e_schreib_zif|wpe_paint_modal_getch|1|*|M5|a number field, reached through the dialog engine
