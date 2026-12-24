@@ -2524,7 +2524,8 @@ def _type(st, rows, data):
 def _enter(st, rows):
     st.fired.extend(["enter_splits", "enter_cursor_next_row", "enter_one_step"])
     y, x = st.y, st.x
-    trimming = _ai_pending_row(st) == y
+    # a selection this Return replaces has gone from @rows already, and its row may hold the text of the line below now
+    trimming = _ai_pending_row(st) == y and rows.content(y) == b" " * st.ai[1]
     width = 0
     if trimming:
         # e_car_ret: the new line's indent is read from the text before the
