@@ -12657,6 +12657,7 @@ static int e_d_dap_start(FENSTER *f)
  g_dap_stop_file[0] = '\0';
  g_dap_stop_line = -1;
  g_dap_stop_reason[0] = '\0';
+ g_dap_pause_no_user = 0;             /* what the last session's Pause said is not this one's */
  g_dap_entry_func = (lang->entry_func != NULL);
  /* Compile-first (Rust): build the binary now and debug it.  Adapter-builds
     (Go): the directory itself is the "program" dlv compiles. */
@@ -15727,6 +15728,26 @@ static int e_d_start_dap_session(FENSTER *f)
  return(e_d_dap_start(f));
 }
 
+/**
+ * e_d_top_file_window - The file on top that Run debugs.
+ * @cn: the editor.
+ *
+ * What the user gets: Run starts the program of the file in front, as the
+ * title says, and never another file's that was opened earlier (a Rust or Go
+ * file left behind a Python or C one).  The Messages, Watches, Stack and
+ * other panes are not files of his and are skipped.
+ * Return: the window's index in @cn, or 0 when no file is open.
+ */
+static int e_d_top_file_window(ECNT *cn)
+{
+ int i;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_window_pane(cn->f[i]) == WPE_PANE_FILE && DTMD_ISTEXT(cn->f[i]->dtmd))
+   return(i);
+ return(0);
+}
+
 int e_start_debug(FENSTER *f)
 {
  ECNT *cn = f->ed;
@@ -15755,9 +15776,9 @@ int e_start_debug(FENSTER *f)
     windows are DTMD_ISTEXT too, and one of them is topmost when the user adds a
     watch before pressing Run), so trusting the focused window would mis-route a
     .go session into the gdb path.  Find a .go window explicitly and debug it. */
- for (i = cn->mxedt; i > 0; i--)
-  if (e_d_dap_lang_for(cn->f[i]))
-   return(e_d_start_dap_session(cn->f[i]));
+ i = e_d_top_file_window(cn);
+ if (i > 0 && e_d_dap_lang_for(cn->f[i]))
+  return(e_d_start_dap_session(cn->f[i]));
  if (!e_d_build_done)
   return(e_d_build_first(f));
  e_d_build_done = 0;

@@ -206,3 +206,35 @@ def test_pause_while_python_runs_a_step_sends_no_interrupt(tmp_path, call, comma
         saw = (tmp_path / "saw").read_text().split()
         assert "KI" not in saw, saw
         assert "after" in saw or command in ("finish", "to-cursor"), saw
+
+
+# After a session through an adapter, Run starts the file on top, not the earlier Rust or Go one.
+OTHER_FIRST = {
+    "rust-gdb": ("main.rs", RUST_SLEEP, ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
+    "go": ("main.go", GO_SLEEP, ("dlv", "go"), {}),
+}
+SECOND_PY = "import time\nopen('ran_python', 'w').write('x')\ntime.sleep(30)\n"
+F3_FILES = "\033OR"
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("first", sorted(OTHER_FIRST))
+def test_run_after_an_adapter_session_starts_the_file_on_top(tmp_path, first):
+    """A Rust or Go session, ended; a Python file opened and on top; Run: the
+    Python script runs, not the program of the older file."""
+    name, source, tools, env = OTHER_FIRST[first]
+    require(*tools)
+    (tmp_path / "p.py").write_text(SECOND_PY)
+    if first == "go":
+        (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), source, filename=name, wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first session's stop"), _text(w)
+        w.key(CTRL_G, "q", delay=2.5)
+        w.key(F3_FILES, delay=0.5)
+        w.key("p.py", delay=0.6)
+        w.key("\r", delay=1.2)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: (tmp_path / "ran_python").exists(), PAUSE_START_S,
+                          what="the Python file on top running"), _text(w)
