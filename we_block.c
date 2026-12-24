@@ -53,6 +53,8 @@ typedef struct
  WpeBlockSplice done[E_BUFFER_TXN_SPLICES];
  int ndone;
  WpeBlock k;            /* the block, where it is now */
+ int from_row, from_off;   /* its begin as a place of its line: the row the line starts on,
+                           the byte from there (the rows wrap again when it has gone) */
  BUFFER *bv, *bz;       /* the buffer it leaves (or is copied from), the one it reaches */
  int x, y;              /* the cursor in bz: its column on the line, its line */
  int shape;             /* E_BLK_SHAPE_* */
@@ -721,6 +723,12 @@ static void e_blk_op_begin(WpeBlockOp *op, SCHIRM *s, BUFFER *bv, BUFFER *bz, in
   op->t.refused = E_BUFFER_RANGE;
  op->bv = bv;
  op->bz = bz;
+ if (wpe_row_has(bv, op->k.kay))
+ {
+  POINT begin = e_set_pnt(op->k.kax, op->k.kay);
+
+  op->from_row = e_buffer_line_place(bv, &begin, &op->from_off);
+ }
  if (kind != 0)
   op->rec = e_buffer_txn_record(&op->t, kind);
 }
@@ -1404,22 +1412,14 @@ static int e_move_block_prepare(WpeBlockOp *op, int x, int y, BUFFER *bv, BUFFER
 /**
  * e_blk_mark_source_left - The block has left its buffer: that buffer's
  * marks close up where the block began, and so does its cursor: on the row
- * that place is on now, when the line the cut left wrapped before it.
+ * that place is on now, above or below the old one when the line the cut
+ * left wraps elsewhere.
  */
 static void e_blk_mark_source_left(WpeBlockOp *op)
 {
- POINT at = e_set_pnt(op->k.kax, op->k.kay);
+ POINT at;
 
- if (at.y >= op->bv->mxlines)
- {
-  /* the block began on a row the rows left after it no longer have (the
-     start of a wrapped line's last row, which the cut joined back): it
-     began where the text now ends */
-  at.y = op->bv->mxlines - 1;
-  at.x = wpe_row_len(op->bv, at.y);
- }
- else
-  at = e_blk_point_on_rows(op->bv, at.y, at.x, E_BLK_AT_START);
+ e_buffer_line_point(op->bv, op->from_row, op->from_off, &at);
  e_buffer_cursor_set(op->bv, at.y, at.x);
  e_buffer_mark_from(op->bv, E_BUFFER_MARK_BEGIN, E_BUFFER_POS_CURSOR);
  e_buffer_mark_from(op->bv, E_BUFFER_MARK_END, E_BUFFER_POS_CURSOR);

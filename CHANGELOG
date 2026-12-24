@@ -30,7 +30,8 @@ Bugs fixed in 1.6.x:
   stayed where the indent had ended until the window was drawn again.
 * A command that leaves the text as it was took a step of Undo all the same, and
   Ctrl-R lost what it could bring back: a block moved among equal blanks, a
-  paste over the same text, Delete Line in an empty file.  It takes none now.
+  paste over the same text on one line, Delete Line in an empty file.  These take
+  none now.
 * With the whole of a last line selected that has no line break behind it, a
   typed letter, Enter or Tab was refused ("the replacement of the selection was
   not made") and Delete put the cursor at the top of the text.  The letter now

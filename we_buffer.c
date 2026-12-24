@@ -3069,27 +3069,18 @@ static void buffer_rec_markers_put(BUFFER *b, const Undo *rec, int y, unsigned s
    buffer_span_point(b, y, rec->mk_off[i], &s->pt[rec->mk_n[i]]);
 }
 
-/* Did the splice record @rec names leave the rows, and the breakpoints on them,
-   as it found them (a block moved among equal blanks, a paste of the text it
+/* Did the splice that took memory @m leave the rows as it found them and move
+   no breakpoint (a block moved among equal blanks, a paste of the text it
    takes the place of, the only line deleted when it is empty)? */
-static int buffer_splice_changed_nothing(BUFFER *b, const Undo *rec)
+static int buffer_splice_changed_nothing(const BUFFER *b, const BufferSpliceMem *m)
 {
- const int *brp = buffer_brp(b);
- int i, now = 0;
+ const Undo *rec = m->rec;
+ int i;
 
- if (rec->n_old != rec->n_new)
+ if (rec->n_old != rec->n_new || m->nremoved > 0 || m->nadded > 0)
   return(0);
  for (i = 0; i < rec->n_old; i++)
- {
   if (!buffer_lines_equal(&rec->old[i], &b->bf[rec->span+i]))
-   return(0);
-  if (brp != NULL && brp_has(brp, rec->span + i))
-   now++;
- }
- if (now != rec->nbrk)
-  return(0);
- for (i = 0; i < rec->nbrk; i++)
-  if (!brp_has(brp, rec->span + rec->brk[i]))
    return(0);
  return(1);
 }
@@ -3179,7 +3170,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
  {
   /* the rows this record leaves: a replay finds out whether they are still
      there, so it never puts its old rows over other text */
-  if (step == E_BUFFER_STEP_NEW && (!no_changed || emptied) && buffer_splice_changed_nothing(b, m->rec))
+  if (step == E_BUFFER_STEP_NEW && (!no_changed || emptied) && buffer_splice_changed_nothing(b, m))
   {
    /* nothing for Ctrl-U to give back, so no step, and Ctrl-R keeps what it had;
       lines that trade places come with no_changed and keep theirs */
@@ -8915,6 +8906,35 @@ void e_buffer_cursor_view_keep(BUFFER *b, int n, const POINT *before, const POIN
   rec->blk_after[1] = blk_after[1];
   rec->flags |= E_UNDO_STEP_BLOCK;
  }
+}
+
+/**
+ * e_buffer_line_place - Where place @p is on its line, whatever rows the
+ * line wraps to: the row the line starts on, and in @off the byte from there.
+ *
+ * A change that makes the line wrap elsewhere leaves both as they were for
+ * the text in front of it, so e_buffer_line_point finds the place again.
+ */
+int e_buffer_line_place(const BUFFER *b, const POINT *p, int *off)
+{
+ int y = p->y;
+
+ while (y > 0 && y <= b->mxlines && !buffer_row_ends_line(&b->bf[y - 1]))
+  y--;
+ *off = buffer_span_offset(b, y, p);
+ return(y);
+}
+
+/**
+ * e_buffer_line_point - The place @off bytes behind the start of row @row,
+ * on the row it stands on now; the end of the text when that row is gone.
+ */
+void e_buffer_line_point(BUFFER *b, int row, int off, POINT *p)
+{
+ if (row >= b->mxlines)
+  e_buffer_pos_set(b, p, b->mxlines - 1, b->bf[b->mxlines - 1].len);
+ else
+  buffer_span_point(b, row, off, p);
 }
 
 /**

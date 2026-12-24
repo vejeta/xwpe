@@ -214,6 +214,8 @@ int    e_buffer_step_pieces(const BUFFER *b);
 void   e_buffer_redo_view_keep(BUFFER *b, int n);
 void   e_buffer_cursor_view_keep(BUFFER *b, int n, const POINT *before, const POINT *after);
 void   e_buffer_selection_block_keep(BUFFER *b, int n);
+int    e_buffer_line_place(const BUFFER *b, const POINT *p, int *off);
+void   e_buffer_line_point(BUFFER *b, int row, int off, POINT *p);
 int    e_buffer_row_has_breakpoint(const BUFFER *b, int y);
 void   e_buffer_breakpoint_hand_down(BUFFER *b, int y);
 void   e_buffer_find_set(BUFFER *b, int y, int xa, int xe);

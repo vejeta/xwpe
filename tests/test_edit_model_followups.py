@@ -1102,6 +1102,38 @@ def test_a_block_delete_that_makes_the_line_wrap_leaves_the_cursor_where_the_tex
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("command", ["block_delete", "edit_cut"])
+@pytest.mark.parametrize("text,ends,left", [
+    ("one two threethreethreet four five six seven eight nine\n", 5, "one two Qfive six seven eight nine"),
+    ("one two threethreethreet four\nfive six\n", 0, "one two Qfour"),
+], ids=["inside-one-line", "a-whole-row"])
+def test_a_block_that_starts_a_wrapped_row_leaves_the_cursor_where_the_rest_joined(tmp_path, command, text, ends, left):
+    """Max. Columns 20: the block starts at the first column of a row that goes on a wrapped line.  What is left fits
+    on the row above and goes up there, and the cursor with it, so a letter typed goes in where the block was."""
+    rc = "[General]\nMaxColumn : 20\n"
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc=rc) as s:
+        w = _send_named(s, keymap.STYLE_OLD, "file_start", "down", "home", "block_begin", "down", "home",
+                        *(["right"] * ends + ["block_end", command]))
+        assert (w.mb, w.me, w.cursor) == ((0, 8), (0, 8), (0, 8)), "the cursor and the block: %r" % (w.lines,)
+        w = s.send(["Q"]).win
+    line = b""
+    for end, data in w.lines:
+        line += data
+        if end == "H":
+            break
+    assert line.decode() == left, "the letter typed after it: %r" % (w.lines,)
+
+
+# @scenario SC-edit-model-26
+def test_a_block_moved_among_blanks_on_a_line_with_a_breakpoint_takes_no_undo_step(tmp_path):
+    """The breakpoint stays on its line, so the move among equal blanks changes nothing there either."""
+    with EditSession(str(tmp_path), "     \nx\n", filename="t.c", xwperc=keymap.xwperc_for(keymap.STYLE_OLD)) as s:
+        w = _send_named(s, keymap.STYLE_OLD, "file_start", "toggle_breakpoint", "block_begin", "right", "block_end",
+                        "right", "block_move")
+    assert (w.ud, sorted(w.brp)) == (0, [0]), (w.ud, w.brp)
+
+
+# @scenario SC-edit-model-26
 def test_a_block_of_lines_moved_back_in_its_first_line_leaves_the_cursor_at_its_end(tmp_path):
     """Block > Move leaves the cursor at the end of the block, wherever it goes: also when a block of several lines
     goes back past one letter of its first line."""
