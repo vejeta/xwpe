@@ -17,7 +17,7 @@
 #
 #  K1 key loop.  In the body of e_eingabe (we_edit.c): WPE_ESC appears once,
 #     in the loop head; CtrlC appears nowhere; e_cancel_key( is called exactly
-#     once, on a line after the calls of e_debug_console_input and
+#     once, on a line after the calls of e_program_input and
 #     e_lsp_on_edit and before the call of e_ai_chat_key; its third argument
 #     is the local that e_key_is_mouse( sets where the mouse is read; and
 #     e_key_cancels_answer is nowhere in the tree.
@@ -562,7 +562,7 @@ END {
       cancel_n++
       if (!cancel_line) cancel_line = i
     }
-    if (line ~ /e_debug_console_input[ \t]*\(/ && !console_line) console_line = i
+    if (line ~ /e_program_input[ \t]*\(/ && !console_line) console_line = i
     if (line ~ /e_lsp_on_edit[ \t]*\(/ && !lsp_line) lsp_line = i
     if (line ~ /e_ai_chat_key[ \t]*\(/ && !chat_line) chat_line = i
     if (line ~ /[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*e_key_is_mouse[ \t]*\(/) {
@@ -581,7 +581,7 @@ END {
     printf "K1: we_edit.c:%d: CtrlC appears in e_eingabe: the table alone says which claim takes it\n",
            ctrlc_line
   if (!console_line)
-    print "K1: we_edit.c: e_debug_console_input is not called in e_eingabe (the scan is blind)"
+    print "K1: we_edit.c: e_program_input is not called in e_eingabe (the scan is blind)"
   if (!lsp_line)
     print "K1: we_edit.c: e_lsp_on_edit is not called in e_eingabe (the scan is blind)"
   if (!chat_line)
@@ -592,7 +592,7 @@ END {
     printf "K1: we_edit.c:%d: e_cancel_key is called %d times in e_eingabe: once, where the chain started\n",
            cancel_line, cancel_n
   if (cancel_line && console_line && cancel_line < console_line)
-    printf "K1: we_edit.c:%d: e_cancel_key is called above e_debug_console_input: typed text for a running program comes first\n",
+    printf "K1: we_edit.c:%d: e_cancel_key is called above e_program_input: typed text for a running program comes first\n",
            cancel_line
   if (cancel_line && lsp_line && cancel_line < lsp_line)
     printf "K1: we_edit.c:%d: e_cancel_key is called above e_lsp_on_edit\n", cancel_line
@@ -1078,7 +1078,7 @@ int e_eingabe(ECNT *e)
   /*PLANT:loop_top*/
   c = e_getch();
   by_click = e_key_is_mouse(c); /*PLANT:click_local*/
-  if (e_debug_console_input(c, f))
+  if (e_program_input(c, f))
    continue;
   e_lsp_on_edit(f, c);
   if (e_cancel_key(f, c, by_click)) /*PLANT:cancel_call*/
@@ -1296,7 +1296,7 @@ selftest() {
     "called 2 times"
   canary k1-no-call cancel_call '' "e_cancel_key is not called"
   canary k1-call-above loop_top ' if (e_cancel_key(f, c, by_click)) c = 0;' \
-    "above e_debug_console_input"
+    "above e_program_input"
   canary k1-third-argument cancel_call ' if (e_cancel_key(f, c, 0)) c = 0;' \
     "not the click local"
   canary k1-no-click-local click_local ' by_click = 0;' \
