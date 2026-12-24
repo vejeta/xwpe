@@ -9,9 +9,5 @@
 # its lines, so the file ends empty.  Sites 2, 7, 16, 17 and 19 have no line:
 # none holds a construct the script reads (its header says why for each).
 
-# Site 12: completion, outline and symbol rows.
-F1|we_debug.c|"%.*s...", maxw - 3, src|1|site 12
-F4|we_debug.c|"%.*s...", maxw - 3, src|1|site 12
-
 # Site 15: the language server's name on the bottom bar.
 F4|we_bars.c|keep, server, mark|1|site 15

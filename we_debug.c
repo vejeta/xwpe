@@ -37803,15 +37803,22 @@ static int e_lsp_symbol_col(FENSTER *f)
 static void e_lsp_replace_buffer(FENSTER *f, const char *newtext);
 static void e_lsp_word_at_cursor(FENSTER *f, char *out, size_t osz);
 
-/* Copy `src` into `dst` (capacity `sz`), clipping past `maxw` columns with an
-   ellipsis so an over-long row never spills past the pick dialog's border
-   (workspace-symbol results carry file paths and can be very long). */
-static void e_lsp_fit_row(char *dst, size_t sz, const char *src, int maxw)
+/* The most cells a row of the pick dialog takes. */
+#define E_LSP_PICK_ROW_CELLS 56
+
+/* Copy `src` into `dst` (capacity `sz`), clipping past `maxw` cells with the
+   cut mark so an over-long row never spills past the pick dialog's border
+   (workspace-symbol results carry file paths and can be very long).  The row
+   is cut on a whole character; the cells it takes are returned. */
+static int e_lsp_fit_row(char *dst, size_t sz, const char *src, int maxw)
 {
- if ((int)strlen(src) <= maxw)
-  snprintf(dst, sz, "%s", src);
- else
-  snprintf(dst, sz, "%.*s...", maxw - 3, src);
+ return(wpe_fit_start(dst, sz, src, maxw).cells);
+}
+
+/* The wider of two row widths, in cells. */
+static int e_lsp_widest(int a, int b)
+{
+ return(a > b ? a : b);
 }
 
 /* Compose the pick dialog's window title into `dst`: the action title, plus a
@@ -37839,8 +37846,8 @@ static int e_lsp_pick_at(FENSTER *f, const char *title, const char *const *label
 {
  W_OPTSTR *o;
  char name[80];
- static char rows[16][64];     /* truncated rows, persist through e_opt_kst */
- const int maxw = 56;          /* longest row we render; longer is ...-clipped */
+ static char rows[16][WPE_FIT_SIZE(E_LSP_PICK_ROW_CELLS)];   /* fitted rows, persist through e_opt_kst */
+ const int maxw = E_LSP_PICK_ROW_CELLS;   /* longest row we render, in cells; longer is cut with the mark */
  int i, sel = -1, vis, mxlen = 0, titlen, w, bw, bh;
 
  vis = n < 16 ? n : 16;
@@ -37858,15 +37865,11 @@ static int e_lsp_pick_at(FENSTER *f, const char *title, const char *const *label
  }
  e_lsp_pick_title(name, sizeof(name), title, vis, n);
  for (i = 0; i < vis; i++)
- {
-  e_lsp_fit_row(rows[i], sizeof(rows[i]), labels[i], maxw);
-  if ((int)strlen(rows[i]) > mxlen)
-   mxlen = strlen(rows[i]);
- }
+  mxlen = e_lsp_widest(mxlen, e_lsp_fit_row(rows[i], sizeof(rows[i]), labels[i], maxw));
  /* Width must hold BOTH the widest row (label + the "( ) " radio prefix) AND
     the title drawn in the top border -- otherwise a longer title is clipped
     ("Code lenses" -> "Code ...").  Take the larger. */
- titlen = strlen(name);
+ titlen = wpe_fit_cells(name);
  w = mxlen + 4;
  if (titlen + 2 > w)
   w = titlen + 2;

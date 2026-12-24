@@ -35,7 +35,7 @@ we_debug.c e_d_step_next 63
 we_debug.c e_deb_options 64
 we_debug.c e_deb_run 71
 we_debug.c e_lsp_ensure 92
-we_debug.c e_lsp_pick_at 77
+we_debug.c e_lsp_pick_at 73
 we_e_aus.c e_schreib_leiste_lines 245
 we_e_aus.c e_schreib_zif 110
 we_edit.c WpeFilenameToPathFile 70
