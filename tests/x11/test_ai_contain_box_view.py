@@ -15,6 +15,7 @@ from host_tools import needs
 from build_config import requires_gui
 from conftest import wait_for
 from test_box_layout import _door
+from resize_owner import resize_window
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -126,17 +127,22 @@ def test_a_resize_keeps_what_was_shown_under_x11(repo, xwpe):
     """The window is made narrower than the box, so the box lays its rows out again at a new width.
 
     Under the native Wayland backend the resize reaches the editor and the row asserts it did (the trace says
-    `layout resized`).  Under X11 the window manager of the harness owns the window's size and keeps it, so
-    the editor never sees a resize there: the row still runs the same steps, but it cannot prove the relayout
-    on that display, and the Wayland twin and the terminal row are its guards."""
+    `layout resized`).  Under X11 the window is made one the harness's window manager leaves to its size, and
+    the row fails unless the editor's grid took the new size (resize_window), so the resize it makes is real."""
     _to_the_question(xwpe, repo)
     _page_through(xwpe)
     window = getattr(xwpe, "win", None) or xwpe.wid         # the X11 window, or the weston one under Wayland
-    # The X11 window is managed, so the size is a request and not one to wait for.
-    _door(xwpe).resize(window, NARROW_W, NARROW_H, wait=False)
+    if getattr(xwpe, "win", None) is not None:       # X11: a window the manager leaves to its size, and a grid that follows
+        trace = os.path.join(str(repo), UI_TRACE_NAME)
+        resize_window(xwpe, NARROW_W, NARROW_H, trace)
+    else:
+        _door(xwpe).resize(window, NARROW_W, NARROW_H, wait=False)
     xwpe.key("Next", delay=1.0)
     reached = RESIZED in _ui_trace(repo)
-    _door(xwpe).resize(window, 1000, 750, wait=False)
+    if getattr(xwpe, "win", None) is not None:
+        resize_window(xwpe, 1000, 750, trace)
+    else:
+        _door(xwpe).resize(window, 1000, 750, wait=False)
     xwpe.key("a", delay=1.0)
     _wait_trace(repo, COMMIT_END)
     if getattr(xwpe, "win", None) is None:

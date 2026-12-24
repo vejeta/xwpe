@@ -12,14 +12,14 @@ import pytest
 
 import gui_owner
 from gui_owner import holds_within
-from test_box_layout import _let_the_window_be_sized, _size
+from resize_owner import make_the_window_sizeable, resize_window
 
 TRACE = "ui.trace"
 SESSION = {"XWPE_UI_TRACE": TRACE, "XDG_STATE_HOME": ""}
 ASK_WAIT_S = 8
 SETTLE_S = 1.5
 LONG_ARGS = " ".join("-DWORD%03d=value%03d" % (i, i) for i in range(18))
-SIZES = [(1000, 750), (700, 330), (420, 250), (700, 330), (1000, 750)]
+SIZES = [(700, 330), (420, 250), (700, 330), (1000, 750)]
 
 FAKE = '''#!/bin/sh
 touch "%(marker)s"
@@ -68,17 +68,18 @@ UNDER_FLOOR_WIDTH_PX = 150
 def test_startcmd_run_it_is_gone_under_the_floor_after_a_stop_at_the_floor(folder_short_command, xwpe):
     """The window shrinks to exactly the least grid and then under it: nothing is laid out again for the
     same grid, yet Run it must go and Alt-R must start nothing."""
-    _let_the_window_be_sized(xwpe)
+    make_the_window_sizeable(xwpe)
     xwpe.key("F9", delay=0.4)
     assert _wait(lambda: "startcmd ask build/C" in _trace(folder_short_command), ASK_WAIT_S), \
         _trace(folder_short_command)
     gui_owner.hold_for(SETTLE_S, "the box to be drawn and its first second to pass")
+    trace = str(folder_short_command / TRACE)
     for width in (FLOOR_WIDTH_PX, UNDER_FLOOR_WIDTH_PX):
-        _size(xwpe, width, 640)
+        resize_window(xwpe, width, 640, trace)
     xwpe.key("alt+r", delay=0.6)
     assert not os.path.exists(str(folder_short_command / "ran-fake")), \
         "Alt-R ran a command nobody could read\n" + _trace(folder_short_command)
-    _size(xwpe, 1000, 640)
+    resize_window(xwpe, 1000, 640, trace)
     xwpe.key("Escape", delay=0.4)
     assert xwpe.proc.poll() is None
     assert not os.path.exists(str(folder_short_command / "ran-fake"))
@@ -90,15 +91,16 @@ def test_startcmd_run_it_is_gone_under_the_floor_after_a_stop_at_the_floor(folde
 def test_startcmd_box_lives_through_the_window_changing_size(folder_long_command, xwpe, tabs):
     """The focus is on each of the buttons in turn when the window shrinks: the one that waits for a key
     must not be read again after the box was built for the new size."""
-    _let_the_window_be_sized(xwpe)
+    make_the_window_sizeable(xwpe)
     xwpe.key("F9", delay=0.4)
     assert _wait(lambda: "startcmd ask build/C" in _trace(folder_long_command), ASK_WAIT_S), \
         _trace(folder_long_command)
     gui_owner.hold_for(SETTLE_S, "the box to be drawn and its first second to pass")
     for _ in range(tabs):
         xwpe.key("Tab", delay=0.4)
+    trace = str(folder_long_command / TRACE)
     for width, height in SIZES:
-        _size(xwpe, width, height)
+        resize_window(xwpe, width, height, trace)
         assert xwpe.proc.poll() is None, "xwpe died when the window became %dx%d" % (width, height)
     xwpe.key("Escape", delay=0.4)
     assert _wait(lambda: "startcmd answer build/C cancel" in _trace(folder_long_command),

@@ -18,8 +18,8 @@ import time
 
 import pytest
 
-from conftest import HERE, display_name, wait_for
-from display_state import door_on
+from conftest import HERE, wait_for
+from resize_owner import assert_grids_moved, make_the_window_sizeable, send_size
 
 # A fontconfig configuration with no font directory: Xft finds nothing, and
 # the editor falls back to the core font.  Given to the editor only (the
@@ -36,26 +36,27 @@ PAINTED_MIN_PIXELS = 2000
 BLACK_LEVEL = 24
 
 
-def _size(win, w, h):
-    # The window manager keeps a managed window full-screen: the request is
-    # what the row sends, not a size to wait for.
-    door_on(display_name()).resize(win, w, h, wait=False)
+TRACE = "ui.trace"
+# The sweep goes through many sizes of the grid; far fewer than that means the editor did not take them.
+SWEEP_GRIDS_MIN = 8
 
 
-def _sweep(xwpe):
-    """Shrink deep and grow again twice, then settle at 1000x750."""
+def _sweep(xwpe, tmp_path):
+    """Shrink deep and grow again twice, then settle at 1000x750, with a window the manager leaves to its size."""
+    make_the_window_sizeable(xwpe)
     xwpe.key("i")  # ensure the editor has focus / is interactive
     for rep in range(2):
         for w in range(1000, 360, -24):        # shrink deep (bottom bar overflows)
-            _size(xwpe.win, w, int(w * 0.75))
+            send_size(xwpe, w, int(w * 0.75))
             time.sleep(0.03)
         for w in range(360, 1000, 24):
-            _size(xwpe.win, w, int(w * 0.75))
+            send_size(xwpe, w, int(w * 0.75))
             time.sleep(0.03)
         assert xwpe.proc.poll() is None, "xwpe died during X11 resize (rep %d)" % rep
-    _size(xwpe.win, 1000, 750)
+    send_size(xwpe, 1000, 750)
     time.sleep(0.4)
     assert xwpe.proc.poll() is None, "xwpe died after X11 resize sweep"
+    assert_grids_moved(str(tmp_path / TRACE), SWEEP_GRIDS_MIN)
 
 
 def _painted_pixels(image):
@@ -63,13 +64,14 @@ def _painted_pixels(image):
     return sum(image.convert("L").histogram()[BLACK_LEVEL + 1:])
 
 
-def test_x11_resize_sweep_survives(xwpe):
-    _sweep(xwpe)
+@pytest.mark.parametrize("xwpe", [{"XWPE_UI_TRACE": TRACE}], indirect=True)
+def test_x11_resize_sweep_survives(xwpe, tmp_path):
+    _sweep(xwpe, tmp_path)
 
 
 # @scenario SC-x11-backbuf-01
-@pytest.mark.parametrize("xwpe", [NO_FONT_ENV], indirect=True)
-def test_x11_starts_and_survives_resize_without_an_xft_font(xwpe):
+@pytest.mark.parametrize("xwpe", [dict(NO_FONT_ENV, XWPE_UI_TRACE=TRACE)], indirect=True)
+def test_x11_starts_and_survives_resize_without_an_xft_font(xwpe, tmp_path):
     """Xft finds no font, so the editor draws with the core font and has no
     back buffer.  It used to end at start-up with BadDrawable (a copy from
     pixmap 0) at the first size the window manager gave it, and on the first
@@ -80,4 +82,4 @@ def test_x11_starts_and_survives_resize_without_an_xft_font(xwpe):
         "xwpe ended within %.0f s of its window being mapped" % ALIVE_AFTER_MAP_S
     wait_for(lambda: _painted_pixels(xwpe.screenshot()) > PAINTED_MIN_PIXELS,
              "the core-font editor to paint its window", 10.0)
-    _sweep(xwpe)
+    _sweep(xwpe, tmp_path)

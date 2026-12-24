@@ -24,6 +24,8 @@ import pytest
 from conftest import wait_for
 import gui_owner
 import test_lsp_on_the_loop as L
+from gui_owner import holds_within
+from resize_owner import grids_taken, make_the_window_sizeable
 from test_lsp_on_the_loop import lsp_modal_stray_guard  # noqa: F401 (autouse: every row)
 
 REFS = "textDocument/references"
@@ -342,6 +344,7 @@ def test_a_wheel_step_typed_in_the_gap_scrolls(xwpe, tmp_path):
 
 
 RESIZE_TO = (640, 400)            # a size the compositor gives the window
+GRID_S = 10                       # the editor's grid has followed the size by then
 
 
 def _window_of(xwpe):
@@ -349,13 +352,19 @@ def _window_of(xwpe):
     return getattr(xwpe, "wid", None) or xwpe.win
 
 
-def _resized_in_the_gap(xwpe):
+def _resized_in_the_gap(xwpe, tmp_path):
     """Close the prefix and ask for another window size while the editor is
     stopped, then let it run: it meets the closing key, the resize and the
-    answer it has already read in one go."""
+    answer it has already read in one go.  On X11 the window is one the manager
+    leaves to its size, and the editor's grid is shown to have followed."""
+    if not hasattr(xwpe, "wid"):
+        make_the_window_sizeable(xwpe)
     with gui_owner.held(xwpe, keys=1):
         xwpe.key_now(PREFIX_CLOSER)
         xwpe.door.resize(_window_of(xwpe), RESIZE_TO[0], RESIZE_TO[1], wait=False)
+    if not hasattr(xwpe, "wid"):
+        assert holds_within(lambda: len(set(grids_taken(_ui(tmp_path)))) >= 2, "the grid to follow the resize",
+                            GRID_S, poll=0.2), "the resize asked in the gap was not taken:\n" + _ui(tmp_path)[-800:]
 
 
 # @scenario SC-lsp-turn-03
@@ -373,7 +382,7 @@ def test_an_answer_kept_for_the_turn_is_shown_once_after_a_resize(xwpe, tmp_path
     inside a callback (the guard's stray lines)."""
     _hover_read_behind_the_prefix(xwpe, tmp_path)
     before = xwpe.screenshot()
-    _resized_in_the_gap(xwpe)
+    _resized_in_the_gap(xwpe, tmp_path)
     _wait(tmp_path, "the tooltip to open once the resize settled",
           lambda: _tooltips(tmp_path) == 1, TIP_S)
     if hasattr(xwpe, "wid"):

@@ -11,31 +11,36 @@ The Wayland twin runs the body of this module (tests/wayland/test_field_resize.p
 
 Run: XWPE_BIN=$PWD/xwpe tests/.venv/bin/python -m pytest -q tests/x11/test_field_resize.py
 """
+import pytest
+
 from conftest import wait_for
 
 BIGGER = (1000, 700)
 FIRST_BYTE_OF_THE_MATCH = 3
 
 
-def _resize(xwpe, width, height):
-    """The resize request of this backend's own door."""
+TRACE = "ui.trace"
+
+
+def _resize(xwpe, width, height, trace):
+    """The resize request of this backend's own door; on X11 the editor's grid must follow."""
     if hasattr(xwpe, "wid"):
         xwpe.door.resize(xwpe.wid, width, height)
         return
-    from conftest import display_name
-    from display_state import door_on
-    door_on(display_name()).resize(xwpe.win, width, height, wait=False)
+    from resize_owner import resize_window
+    resize_window(xwpe, width, height, trace)
 
 
 # @scenario SC-field-resize-09
-def test_find_keeps_ab_across_a_resize(xwpe):
+@pytest.mark.parametrize("xwpe", [{"XWPE_UI_TRACE": TRACE}], indirect=True)
+def test_find_keeps_ab_across_a_resize(xwpe, tmp_path):
     """Search > Find, ab, a resize, cd, Enter: the match is abcd (the next
     letter lands at or after byte 3), not the cd at the start of the line."""
     xwpe.type("cd abcd")
     xwpe.key("Home")
     xwpe.menu("s", "f")
     xwpe.type("ab")
-    _resize(xwpe, *BIGGER)       # the editor takes it in order, before the keys typed next
+    _resize(xwpe, *BIGGER, str(tmp_path / TRACE))       # the editor takes it in order, before the keys typed next
     wait_for(lambda: xwpe.proc.poll() is None, "the editor to be alive", 3.0)
     xwpe.type("cd")
     xwpe.key("Return", delay=1.0)
