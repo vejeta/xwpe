@@ -2,16 +2,16 @@
 # check-gnu-libc.sh -- no product source calls a libc function that only glibc has.
 #
 # memrchr, strchrnul, rawmemchr, mempcpy, strndupa, qsort_r (the glibc order of
-# its arguments), canonicalize_file_name and get_current_dir_name are not on macOS
-# or on the BSDs, and an undeclared function is an error in this build there.  A
-# source walks back or forward with a loop of its own, or with the POSIX call.
+# its arguments), canonicalize_file_name and get_current_dir_name are missing on
+# macOS or on one of the BSDs, and an undeclared function is an error in this
+# build there.  A source walks back or forward with a loop of its own, or with the POSIX call.
 #
 #   check-gnu-libc.sh [--srcdir DIR]
 #
 # Lines that are comments (a line that begins with a comment mark or a star) are
 # not read.  Exit 1 and the hits when a call is found.
 
-srcdir=.
+srcdir=${srcdir:-.}
 if [ "$1" = --srcdir ]; then
     srcdir=$2
 fi
