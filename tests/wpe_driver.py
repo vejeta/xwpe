@@ -1643,6 +1643,33 @@ class PaneHistoryGap(AssertionError):
     and not of the row reading it."""
 
 
+class PaneNeverStill(AssertionError):
+    """Rows kept arriving in the pane each time the reader went back to its
+    bottom to read it again: the transcript was never at rest long enough to
+    be read whole.  A run that is still going is waited for first."""
+
+
+PANE_GROWTH_REREADS = 3         # times the pane is read again after rows arrived between two pages
+
+# The live part of a status line a run keeps rewriting while nothing else
+# moves: a spinner glyph, then the seconds elapsed ("working /  4s").
+PANE_LIVE_TICK = re.compile(r"[|/\\-] +\d+s\b")
+
+
+def pane_still(rows):
+    """``rows`` with the live tick of a status line blanked, cell for cell,
+    so two reads of a pane that did not move are equal though the line that
+    counts seconds was rewritten between them.  What is returned to a row
+    keeps the length of every row; only the glyph and the seconds go."""
+    return [PANE_LIVE_TICK.sub(lambda m: " " * len(m.group()), row) for row in rows]
+
+
+def pane_view(session, name=PANE_NAME):
+    """The pane's rows as the history reader compares them: drawn whole, and
+    with the live tick of a status line blanked (pane_still)."""
+    return pane_still(pane_rows_drawn(session, name))
+
+
 class PaneLaidOutAgain(AssertionError):
     """The pane took another width each time the reader went back to its
     bottom to read it again: it never held still long enough to be read."""
@@ -1716,13 +1743,13 @@ def pane_page_after(session, key, last_page, name=PANE_NAME):
                            or pane_pages_by_editor(session) > moved,
                            "the pane to say where its view is", PANE_VIEW_WAIT_S)
         if len(pane_views(session)) > said:
-            return pane_rows_drawn(session, name)
+            return pane_view(session, name)
     else:
         session.key(key, delay=0.4)
-    page = pane_rows_drawn(session, name)
+    page = pane_view(session, name)
     rereads = 1
     while page == last_page and rereads < PANE_TOP_CONFIRMATIONS:
-        page = pane_rows_drawn(session, name)
+        page = pane_view(session, name)
         rereads += 1
     return page
 
@@ -1731,7 +1758,7 @@ def pane_to_bottom(session, name=PANE_NAME):
     """PgDn until the pane shows the same page twice, and the rows of that
     page: the bottom of the transcript, where a read starts again after the
     pane was laid out at another width."""
-    page = pane_rows_drawn(session, name)
+    page = pane_view(session, name)
     for _ in range(PANE_HISTORY_CEILING):
         below = pane_page_after(session, KEY_PGDN, page, name)
         views = pane_views(session)
@@ -1791,7 +1818,13 @@ def pane_rows_with_history(session, needle_words, *, name=PANE_NAME):
     back at another width (the pane was laid out again between two reads)
     drops the rows of the old layout: the pane is paged to its bottom and
     read again from there, PANE_RELAYOUT_REREADS times at most
-    (PaneLaidOutAgain after).  The needles are the phrases the row asserts.
+    (PaneLaidOutAgain after).  Rows that arrived between two pages (a gap
+    that is gone when the pane is read again from its bottom) are read again
+    from the new bottom, PANE_GROWTH_REREADS times at most (PaneNeverStill
+    after); a gap that is still there with the pane at rest is the editor's
+    and stays PaneHistoryGap.  The live tick of a status line ("working /  4s")
+    is not a change of the page (pane_still).  The needles are the phrases the
+    row asserts.
     The pane is clicked into first; see click_into_pane for the focus
     after."""
     rows = pane_rows_drawn(session, name)
@@ -1801,17 +1834,34 @@ def pane_rows_with_history(session, needle_words, *, name=PANE_NAME):
     # The click gives the pane the focus, which can lay it out again (another
     # width beside a neighbour, the view pinned to its input row): the pages
     # PgUp brings are merged with the rows as they are after it.
-    rows = pane_rows_drawn(session, name)
-    for _ in range(PANE_RELAYOUT_REREADS + 1):
-        seen = pane_read_up(session, needle_words, rows, name)
+    rows = pane_view(session, name)
+    relayouts = grown = 0
+    while True:
+        try:
+            seen = pane_read_up(session, needle_words, rows, name)
+        except PaneHistoryGap:
+            bottom = pane_to_bottom(session, name)
+            if bottom == rows:
+                raise           # the pane stood still: the rows were passed over by the editor
+            grown += 1          # rows arrived between two pages: read from the new bottom
+            if grown > PANE_GROWTH_REREADS:
+                raise PaneNeverStill(
+                    "rows arrived in the pane each of the %d times it was read again from its "
+                    "bottom:\n%s" % (PANE_GROWTH_REREADS + 1, "\n".join(bottom)))
+            rows = bottom
+            if not needs_older_rows(rows, needle_words):
+                return rows
+            continue
         if seen is not None:
             return seen
+        relayouts += 1
+        if relayouts > PANE_RELAYOUT_REREADS:
+            raise PaneLaidOutAgain(
+                "the pane was laid out at another width each of the %d times it was "
+                "read again from its bottom" % (PANE_RELAYOUT_REREADS + 1))
         rows = pane_to_bottom(session, name)
         if not needs_older_rows(rows, needle_words):
             return rows
-    raise PaneLaidOutAgain(
-        "the pane was laid out at another width each of the %d times it was "
-        "read again from its bottom" % (PANE_RELAYOUT_REREADS + 1))
 
 
 def pane_text_with_history(session, needle_words, *, name=PANE_NAME):

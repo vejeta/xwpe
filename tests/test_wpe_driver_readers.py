@@ -62,6 +62,10 @@ class FakePane:
 
     def key(self, *keys, delay=0.0):
         for key in keys:
+            if key == drv.KEY_PGDN:
+                self.top = min(max(0, len(self.transcript) - self.height),
+                               self.top + self.height - KEEP)
+                continue
             if key != drv.KEY_PGUP:
                 continue
             self.pgups += 1
@@ -453,10 +457,96 @@ class SkippingPane(FakePane):
 
     def key(self, *keys, delay=0.0):
         for key in keys:
+            if key == drv.KEY_PGDN:
+                self.top = min(max(0, len(self.transcript) - self.height),
+                               self.top + self.height - KEEP)
+                continue
             if key != drv.KEY_PGUP:
                 continue
             self.pgups += 1
             self.top = max(0, self.top - (self.height + 1))
+
+
+class TickingPane(FakePane):
+    """A pane that fits in its window, with a status line the run rewrites at
+    every look: the glyph and the seconds change, nothing else moves."""
+
+    TICK_ROW = "[agent] working %s %2ds  (Esc cancels)  model reading"
+
+    def __init__(self, transcript, height=8):
+        super().__init__(transcript + ["", self.TICK_ROW % ("|", 0)], height)
+        self.looks = 0
+
+    def _screen(self):
+        self.looks += 1
+        glyph = "|/-\\"[self.looks % 4]
+        self.transcript[-1] = (self.TICK_ROW % (glyph, self.looks)).ljust(WIDTH)
+        return super()._screen()
+
+
+class GrowingPane(FakePane):
+    """A pane that gets ``arrive`` rows at the bottom just as the first PgUp
+    is pressed, while it shows the bottom: a line the run wrote between the
+    reader's two looks.  It is at rest after that."""
+
+    def __init__(self, transcript, arrive, height=8):
+        super().__init__(transcript, height)
+        self.arrive = arrive
+
+    def key(self, *keys, delay=0.0):
+        for key in keys:
+            if key == drv.KEY_PGUP and self.arrive:
+                at_bottom = self.top == max(0, len(self.transcript) - self.height)
+                first = len(self.transcript)
+                self.transcript += [("arrived %03d" % n).ljust(WIDTH) for n in range(first, first + self.arrive)]
+                self.arrive = 0
+                if at_bottom:
+                    self.top = len(self.transcript) - self.height
+            super().key(key)
+
+
+class KeepsGrowingPane(GrowingPane):
+    """A pane that gets rows again at every PgUp: it never stands still."""
+
+    def key(self, *keys, delay=0.0):
+        for key in keys:
+            self.arrive = 3 * self.height
+            super().key(key)
+
+
+# @scenario SC-test-paths-04
+def test_a_status_line_that_ticks_is_not_a_page_that_moved():
+    """The pane fits its window and the run's line counts seconds: the page PgUp
+    shows is the page shown before, with one line rewritten.  The reader reads
+    it as the same page (the top) and does not call it a gap."""
+    fake = TickingPane(["line %02d" % i for i in range(3)])
+    lines = drv.pane_text_with_history(fake, ["a phrase that is nowhere"])
+    assert any("line 00" in line for line in lines), lines
+    assert fake.pgups >= 1, fake.pgups
+
+
+# @scenario SC-test-paths-04
+def test_rows_that_arrive_between_two_pages_are_read_again_from_the_bottom():
+    """Ten rows arrive as the first PgUp is pressed: the page above then shares no row with the view read
+    before it, only because the pane moved.  The reader goes back to the bottom, reads it again and finds
+    the phrase, with the rows that arrived in the transcript."""
+    transcript = ["line %02d" % i for i in range(9)] + ["Cannot write "] \
+        + ["row %02d of the path" % i for i in range(8)]
+    fake = GrowingPane(transcript, arrive=10)
+    lines = drv.pane_text_with_history(fake, ["Cannot write", "arrived 027"])
+    text = "\n".join(lines)
+    assert "Cannot write" in text and "arrived 027" in text, lines
+
+
+# @scenario SC-test-paths-04
+def test_a_pane_that_never_stands_still_is_said_so():
+    """Rows arrive at every PgUp: after a bounded number of reads from the bottom the reader says the pane
+    never stood still, and does not call it a gap in the editor's paging."""
+    transcript = ["line %02d" % i for i in range(9)] + ["Cannot write "] \
+        + ["row %02d of the path" % i for i in range(8)]
+    fake = KeepsGrowingPane(transcript, arrive=0)
+    with pytest.raises(drv.PaneNeverStill):
+        drv.pane_text_with_history(fake, ["Cannot write"])
 
 
 # @scenario SC-test-paths-04
