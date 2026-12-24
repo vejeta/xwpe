@@ -8528,6 +8528,10 @@ static void e_d_cl_stop_words(const E_D_STEP_END *end)
     scripts from running, so the start does not go on without it. */
 #define E_D_CL_OLD_GDB_FMT       "%s is too old for the editor (7.5 or later): it cannot be told which scripts it may run"
 #define E_D_CL_OLD_GDB_HINT_FMT  "%s: %s"
+/* What an old gdb answers the pin with: it has no such setting ("Undefined set command", the 7 series), or
+   reads the line as an expression and wants symbols (the 6 series). */
+#define E_D_CL_OLD_GDB_SAYS_NO_SET "Undefined set command"
+#define E_D_CL_OLD_GDB_SAYS_EXPR   "No symbol table is loaded"
 
 /**
  * e_d_cl_old_gdb_words - Say that a gdb which refused the pin of its auto-load trust is too old.
@@ -8544,6 +8548,8 @@ static void e_d_cl_old_gdb_words(E_D_STEP_END *end)
 
  if (end->how != E_D_REQ_REFUSED || !wpe_startplan_is_gdb_pin(end->cmd))
   return;
+ if (!strstr(end->reason, E_D_CL_OLD_GDB_SAYS_NO_SET) && !strstr(end->reason, E_D_CL_OLD_GDB_SAYS_EXPR))
+  return;                 /* any other refusal is gdb's own words, as before */
  wpe_ui_trace("startplan old gdb: %s", end->reason);
  (void)WPE_FMT_SHOWN(said, E_D_CL_OLD_GDB_FMT, e_d_cl_name());
  if (WPE_PLATFORM_GDB_OLD_HINT)

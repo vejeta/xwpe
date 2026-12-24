@@ -537,6 +537,35 @@ def test_gdb_a_refused_pin_stops_the_start_and_nothing_else_is_sent(tmp_path, in
     assert sends == [PINS[interface]], "lines were given to a gdb that refused the pin: %s" % sends
 
 
+# A gdb that refuses the pin for a reason of its own (not that it is old) is told in its own words.
+OTHER_REASON = "Cannot allocate memory for the safe path."
+FAKE_GDB_OTHER_CLI = FAKE_GDB_CLI.replace("Undefined set command: \"auto-load\".  Try \"help set\".", OTHER_REASON)
+FAKE_GDB_OTHER_MI = FAKE_GDB_MI.replace("Undefined set command: \\\\\"auto-load\\\\\".", OTHER_REASON)
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_a_gdb_that_refuses_the_pin_for_another_reason_is_told_in_its_own_words(tmp_path, interface):
+    """Only a gdb that has no such setting is said to be too old; a refusal for any other reason is
+    gdb's own sentence, as before, and the start still stops."""
+    folder = GdbFolder(tmp_path, interface)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "gdb").write_text({"cli": FAKE_GDB_OTHER_CLI, "mi": FAKE_GDB_OTHER_MI}[interface])
+    (fake / "gdb").chmod(stat.S_IRWXU)
+    env = folder.env()
+    env["PATH"] = "%s:%s" % (fake, os.environ.get("PATH", "/usr/bin:/bin"))
+    with WpeSession(str(folder.ws), SEED_C, filename="t.c", env_extra=env) as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        wait_screen(s, "Debugger stopped: gdb refused", tmo=STOP_S)
+        s.key(ENTER, delay=0.8)
+        s._drain(SETTLE)
+    stopped = [l for l in folder.traced().splitlines() if "startplan stop " in l]
+    assert stopped and OTHER_REASON in stopped[0] and "too old" not in stopped[0], stopped
+    assert _traced_sends(folder) == [PINS[interface]]
+
+
 # A gdb 6 reads the pin as an expression and answers with words that name nothing.
 OLD_GDB_CLI = """#!/bin/sh
 printf '(gdb) '
