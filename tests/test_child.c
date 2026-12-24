@@ -71,7 +71,7 @@ extern char **environ;  /* the sandbox child's environment; macOS's unistd.h doe
 #define END_RETURNS_MS     50    /* wpe_child_end must not wait */
 #define TIMER_DUE_MS       100   /* a timer set before the end */
 #define QUICK_STARTS       20
-#define HELD_STARTS        (2 * WPE_CHILD_MAX + 1)   /* one more than the owner has records: each is given back */
+#define HELD_STARTS        (2 * WPE_CHILD_MAX + 1)   /* one more than the owner has records */
 #define CHANCE_MS          1000  /* how long starts are made with nothing holding them */
 #define NO_SUCH_PROGRAM    "/nonexistent/xwpe-test-no-such-program"
 #define EXEC_FAILED_EXIT   1     /* the child's exit when exec fails */
@@ -448,8 +448,7 @@ static void start_one_that_ends_at_once(Run *r)
 /* 4: a child that ends before it could be watched still reports its end:
  * SIGCHLD is held across the start.  Each start waits between the fork and
  * the slot until its child has ended, so without that hold every one of them
- * loses its end.  There are more of them than the owner has records, and no
- * descriptor is left open: each start gives back what it took. */
+ * loses its end.  No descriptor is left open by any of them. */
 static void test_a_child_that_ends_before_it_has_its_slot_reports_its_end(void)
 {
 	static Run r;
@@ -3217,14 +3216,19 @@ static void test_a_group_it_may_not_signal_is_not_empty(void)
 	wpe_child_rest_open_for_test(g, 0);
 }
 
-/** run_row - Run one row under the hang guard of its case, armed afresh: a
+/** run_named_row - Run one row under a hang guard of its own, armed afresh: a
  * row that waits out the end ladder several times on a loaded machine is
- * given the case's whole time, never what the rows before it left over. */
-static void run_row(void (*row)(void))
+ * given the whole time, never what the rows before it left over, and a row
+ * that hangs is named. */
+static void run_named_row(const char *name, void (*row)(void))
 {
-	test_watchdog_rearm_case();
+	char what[TEST_WATCHDOG_LINE_MAX / 2];
+
+	snprintf(what, sizeof what, "test_child, %s: a child's end never came", name);
+	test_watchdog_case(what, HANG_SECONDS);
 	row();
 }
+#define run_row(row) run_named_row(#row, row)
 
 /* A program named by a fifo is never opened to look for its interpreter: a
    plain open of a fifo with no writer waits for ever, and the editor looks at
@@ -3256,10 +3260,6 @@ static void test_a_fifo_named_as_a_program_is_not_opened_to_look_for_its_interpr
 
 static void test_what_a_start_leaves_follows_its_policy(void)
 {
-	/* The rows wait out the grace several times: the group has its own
-	   bound, as the reaper's has. */
-	test_watchdog_case("test_child (what a start's policy makes of what its "
-	                   "group leaves): a child's end never came", HANG_SECONDS);
 	run_row(test_a_start_that_says_nothing_of_what_it_leaves_is_refused);
 	run_row(test_what_a_helper_leaves_is_ended_at_its_leaders_end);
 	run_row(test_a_job_an_assistant_command_left_is_kept_until_the_editor_ends);
@@ -3279,16 +3279,12 @@ int main(int argc, char **argv)
 		return tty_probe_main();
 	self_path = realpath(argv[0], resolved) ? strdup(resolved) : argv[0];
 	bound_the_descriptor_table();
-	test_watchdog_case("test_child (the owner's start, signal and end of a "
-	                   "child): a child's end never came", HANG_SECONDS);
 	WpeChildWakeOpen();
 	wpe_child_say_set(on_say);
 	/* First, before anything installs a SIGCHLD handler: the reaper row
 	   installs the owner's reaper (wpe_child_reap_install refuses where a
 	   handler exists), and every row after it relies on that one. */
-	test_a_reaper_for_the_loop_wakes_it_when_a_child_ends();
-	test_watchdog_case("test_child (the owner's start, signal and end of a "
-	                   "child): a child's end never came", HANG_SECONDS);
+	run_row(test_a_reaper_for_the_loop_wakes_it_when_a_child_ends);
 
 	run_row(test_twenty_children_ending_at_once_each_report_their_status);
 	run_row(test_a_child_that_ignores_sigterm_is_killed_after_the_grace);
@@ -3301,8 +3297,6 @@ int main(int argc, char **argv)
 	run_row(test_signal_between_reap_and_report_reaches_nobody);
 	run_row(test_release_leaves_no_callback_and_the_owner_still_follows_the_child);
 	run_row(test_a_released_child_is_still_ended_by_the_editors_end);
-	test_watchdog_case("test_child (a sandbox child let go of or ended detached): "
-	                   "a child's end never came", HANG_SECONDS);
 	run_row(test_a_released_sandbox_child_leaves_no_descriptor_to_its_record);
 	run_row(test_a_released_sandbox_child_nobody_follows_closes_its_descriptors);
 	run_row(test_an_ended_detached_sandbox_child_moves_its_descriptors_to_the_follower);
