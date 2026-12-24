@@ -9,15 +9,13 @@ The Wayland twin runs the body of this module (tests/wayland/test_dialog_moved_r
 
 Run: XWPE_BIN=$PWD/xwpe tests/.venv/bin/python -m pytest -q tests/x11/test_dialog_moved_restores.py
 """
-import time
-
 from PIL import ImageChops
 
 from conftest import wait_for
 
 BODY = "".join("int f%d(int x) { return x * %d; }\n" % (i, i) for i in range(12))
 MOVE_SETTLE_S = 1.0
-SETTLE_TRIES = 20
+SETTLE_S = 10.0
 SETTLE_POLL_S = 0.5
 TEXT_AREA_BOTTOM_PX = 500       # the picture above the bar under the text: the compared rows
 
@@ -29,14 +27,14 @@ def _text_area(xwpe):
 
 def _settled(xwpe):
     """The picture once the editor has stopped drawing: two in a row alike (typed text arrives late)."""
-    last = _text_area(xwpe)
-    for _ in range(SETTLE_TRIES):
-        time.sleep(SETTLE_POLL_S)
-        now = _text_area(xwpe)
-        if ImageChops.difference(last, now).getbbox() is None:
-            return now
-        last = now
-    return last
+    seen = [_text_area(xwpe)]
+
+    def still():
+        seen.append(_text_area(xwpe))
+        return ImageChops.difference(seen[-2], seen[-1]).getbbox() is None
+
+    wait_for(still, "the picture to stop changing", SETTLE_S, poll=SETTLE_POLL_S)
+    return seen[-1]
 
 
 def _move(xwpe, direction):

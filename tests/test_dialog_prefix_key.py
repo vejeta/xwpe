@@ -13,6 +13,7 @@ SEED = "int main(void){return 0;}\n" * 5
 CLOSE = "\x17"                      # Ctrl-W
 BUTTONS = ("Yes", "No", "Cancel")
 ALT_Y = "\033y"
+QUIT_S = 20
 QUIET_S = 1.4                       # more than the second the question waits for after a key it does not know
 
 PREFIXES = [("Alt-A", "\033a"), ("Alt-Q", "\033q"), ("Ctrl-K", "\x0b"), ("Ctrl-Q", "\x11")]
@@ -64,8 +65,8 @@ def test_the_alt_letter_of_a_button_is_the_button_even_where_it_is_a_prefix_else
         _two_changed_files(s)
         s.key("\033x", delay=1.6)
         assert "Quit without saving" in _screen(s), "no quit question:\n" + _screen(s)
-        s.key("\033q", delay=1.5)
-        assert not s.alive(), "Alt-Q did not take the button:\n" + _screen(s)
+        s.key("\033q", delay=0.0)
+        assert s.ended_within(QUIT_S) == 0, "Alt-Q did not take the button"
 
 
 def test_an_esc_behind_a_prefix_is_the_end_of_the_prefix_and_the_next_esc_is_cancel(tmp_path):

@@ -9,7 +9,6 @@ The terminal rows are tests/test_dialog_prefix_key.py.  The Wayland twin runs th
 Run: XWPE_BIN=$PWD/xwpe tests/.venv/bin/python -m pytest -q tests/x11/test_dialog_prefix_overwrite.py
 """
 import os
-import time
 
 import pytest
 
@@ -29,8 +28,7 @@ def test_the_key_behind_a_prefix_does_not_overwrite_a_file(xwpe, prefix):
     xwpe.type("other.txt")
     xwpe.key("Return", delay=SETTLE_S)             # the question about the file that exists
     xwpe.key(prefix, delay=0.3)
-    xwpe.key("y", delay=SETTLE_S)
-    time.sleep(SETTLE_S)
+    xwpe.key("y", delay=2 * SETTLE_S)              # a file that is replaced is replaced by then
     with open(other) as fh:
         assert fh.read() == OLD, "%s y overwrote the file" % prefix
     xwpe.key("Escape", delay=0.5)
