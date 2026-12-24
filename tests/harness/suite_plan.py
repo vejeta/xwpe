@@ -116,9 +116,11 @@ DISPLAY_LAYERS = (X11, WAYLAND)
 # The layer has grown by the rows of the debugger and the buffer owner (one
 # file of the first is more than an hour of row time and the fault sweeps of
 # the second are forty minutes), so the eight jobs that held it came to 60.2
-# min; nine come to 53.5.  The plan takes as few jobs as fit, so the ninth is
-# used only while the layer needs it.
-MAX_JOBS = 9
+# min and nine to 53.5.  With the rows of the word keys, the line commands and
+# the block commands, each estimated until a run has timed it, nine come to 60.5
+# min.  The plan takes as few jobs as fit, so the ninth and the tenth are used
+# only while the layer needs them.
+MAX_JOBS = 10
 SHARD_TARGET_MIN = 60
 # Each job runs this many test workers (pytest -n).
 SHARD_WORKERS = 4
