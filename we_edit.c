@@ -7507,6 +7507,10 @@ void wpe_buffer_syntax_changed(BUFFER *b, int y)
  * wpe_buffer_say_nomem - Say on the status row that a change was refused
  * for want of memory; the text is as it was.
  * @what: the change, in the user's words.
+ *
+ * It stays until the next key: a command picked from a menu says it before
+ * the menu closes, and the closing draws the function keys over a line that
+ * does not stay.
  */
 void wpe_buffer_say_nomem(BUFFER *b, const char *what)
 {
@@ -7521,7 +7525,7 @@ void wpe_buffer_say_nomem(BUFFER *b, const char *what)
  snprintf(line, sizeof line, E_BUFFER_SAY_FMT, what);
  wpe_buffer_trace("buffer nomem %s", what);
  if (WpeEditor != NULL && WpeEditor->mxedt >= 0)
-  e_status_say(WpeEditor->f[WpeEditor->mxedt], line);
+  e_status_say_until_key(WpeEditor->f[WpeEditor->mxedt], line);
 }
 
 /**
@@ -7546,7 +7550,7 @@ void wpe_buffer_say_shape(BUFFER *b, const char *what)
  snprintf(line, sizeof line, E_BUFFER_SAY_SHAPE_FMT, what);
  wpe_buffer_trace("buffer shape %s", what);
  if (WpeEditor != NULL && WpeEditor->mxedt >= 0)
-  e_status_say(WpeEditor->f[WpeEditor->mxedt], line);
+  e_status_say_until_key(WpeEditor->f[WpeEditor->mxedt], line);
 }
 
 /**

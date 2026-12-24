@@ -589,6 +589,18 @@ def test_undo_and_redo_go_through_the_changes_of_style_to_both_ends(tmp_path):
                 shows(k)
 
 
+# @scenario SC-line-endings-42
+def test_a_marker_set_on_a_line_break_stays_on_it_when_its_cr_comes_back(tmp_path):
+    """The CR of a line became part of the break; the user then sets a marker at the end of that line.  Ctrl-U brings the
+    CR back in front of the break, and the marker stays on the break, behind it."""
+    with EditSession(str(tmp_path), MIXED, filename="t.txt") as s:
+        s.send([FILE_MENU, LINE_BREAKS_KEY])
+        w = s.send([HOME, RIGHT, RIGHT, RIGHT, ctrl("k"), "1"]).win
+        assert w.lines[0][1] == b"one" and tuple(w.pt[1]) == (3, 0), (w.lines, w.pt[1])
+        w = s.send([UNDO]).win
+    assert w.lines[0][1] == b"one\r" and tuple(w.pt[1]) == (4, 0), (w.lines, w.pt[1])
+
+
 # @scenario SC-line-endings-43
 def test_a_click_on_the_frame_letter_changes_the_style(tmp_path):
     with EditSession(str(tmp_path), b"a\nb\n", filename="t.txt") as s:

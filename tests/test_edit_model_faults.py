@@ -57,6 +57,8 @@ POINTS = {
                 ("comment_toggle", None)),
     "change-all": (keymap.STYLE_OLD, None, [],
                    ("replace_all", (b"a", b"Q"))),
+    # from the menu: the refusal is still on the status row when the menu has closed
+    "line-breaks": (keymap.STYLE_OLD, None, [("down", None), ("type", b"x")], ("eol_toggle", None)),
 }
 
 
@@ -65,8 +67,8 @@ def _send(s, style, name, arg):
 
 
 def _same_state(a, b):
-    return (list(a.lines), a.cursor, a.mb, a.me, a.ud, a.rd) == \
-        (list(b.lines), b.cursor, b.mb, b.me, b.ud, b.rd)
+    return (list(a.lines), a.cursor, a.mb, a.me, a.ud, a.rd, a.eol) == \
+        (list(b.lines), b.cursor, b.mb, b.me, b.ud, b.rd, b.eol)
 
 
 WRAPPED = "w" * 45 + "\nnext line here\nend\n"

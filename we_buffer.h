@@ -537,7 +537,8 @@ long   e_buffer_test_trim_walked(int reset);
 #define E_BUFFER_FAULT_CHANGE_ALL 10   /* "change-all": Search > Replace */
 #define E_BUFFER_FAULT_REPLACE    11   /* "replace": typing, Enter, Tab, Delete or Backspace over a selection */
 #define E_BUFFER_FAULT_COMMENT    12   /* "comment": Ctrl-/ and the other comment commands */
-#define E_BUFFER_FAULT_FIRED       1   /* the token of the action that fired it */
+#define E_BUFFER_FAULT_EOL        13   /* "line-breaks": File > Line Breaks */
+#define E_BUFFER_FAULT_FIRED       1  /* the token of the action that fired it */
 
 void   e_buffer_test_fault_arm_from_owner(void);
 void   e_buffer_test_fault_arm(int point, int n);

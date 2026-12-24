@@ -47,7 +47,7 @@ static int buffer_fault_skip = 0;
    (we_testseam.h), in the order of E_BUFFER_FAULT_*, NONE excluded: the
    table's id is the point minus one.  The names a trace prints come from
    the table. */
-#define BUFFER_FAULT_POINTS (E_BUFFER_FAULT_COMMENT + 1)
+#define BUFFER_FAULT_POINTS (E_BUFFER_FAULT_EOL + 1)
 #define BUFFER_FAULT_TIE(point, id) \
  _Static_assert((point) == (int)(id) + 1, "buffer fault point and test seam id differ")
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_BLOCK_MOVE, WPE_TEST_FAULT_BLOCK_MOVE);
@@ -62,6 +62,7 @@ BUFFER_FAULT_TIE(E_BUFFER_FAULT_HELP_MARKS, WPE_TEST_FAULT_HELP_MARKS);
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_CHANGE_ALL, WPE_TEST_FAULT_CHANGE_ALL);
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_REPLACE, WPE_TEST_FAULT_REPLACE);
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_COMMENT, WPE_TEST_FAULT_COMMENT);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_EOL, WPE_TEST_FAULT_LINE_BREAKS);
 
 /**
  * buffer_fault_name - The name a trace line gives a fault point.
@@ -2941,7 +2942,8 @@ static void buffer_markers_map(BUFFER *b, int y, int n_del, const STRING *lines,
    {
     map->set[n] = 1;
     map->to[n] = s->pt[n];
-    if (map->to[n].x > lines[s->pt[n].y - y].len)
+    if (map->to[n].x >= b->bf[s->pt[n].y].len ||      /* on the line break: it stays on it */
+        map->to[n].x > lines[s->pt[n].y - y].len)
      map->to[n].x = lines[s->pt[n].y - y].len;
    }
   return;
@@ -6875,19 +6877,8 @@ static void buffer_row_fold_cr(STRING *l)
  buffer_line_measure(l);
 }
 
-/**
- * e_buffer_eol_set - Give the buffer line break style @eol, as one step.
- * @b: the buffer; @eol: the style its next Save writes; @fold_cr: the CR a
- * line keeps right before its break becomes part of the new break.
- *
- * What the user gets: Ctrl-U takes the change of style back, with the CRs
- * where they were, and goes on to the changes before it; Ctrl-R gives the
- * style again.  The rows are one record from the first to the last that
- * loses a CR (one row as it is when none does), so every other record finds
- * the text it knows.
- * Return: E_BUFFER_OK, or E_BUFFER_NOMEM with style and text as they were.
- */
-int e_buffer_eol_set(BUFFER *b, int eol, int fold_cr)
+/* e_buffer_eol_set, whole or not at all. */
+static int buffer_eol_set(BUFFER *b, int eol, int fold_cr)
 {
  BufferSpliceMem m;
  STRING *lines;
@@ -6938,6 +6929,27 @@ int e_buffer_eol_set(BUFFER *b, int eol, int fold_cr)
  if (b->f != NULL)                /* the rows between them did not change */
   b->f->save = save + E_BUFFER_SAVE_PER_LINE * (1 + 2 * folded);
  return(E_BUFFER_OK);
+}
+
+/**
+ * e_buffer_eol_set - Give the buffer line break style @eol, as one step.
+ * @b: the buffer; @eol: the style its next Save writes; @fold_cr: the CR a
+ * line keeps right before its break becomes part of the new break.
+ *
+ * What the user gets: Ctrl-U takes the change of style back, with the CRs
+ * where they were, and goes on to the changes before it; Ctrl-R gives the
+ * style again.  The rows are one record from the first to the last that
+ * loses a CR (one row as it is when none does), so every other record finds
+ * the text it knows.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM with style and text as they were.
+ */
+int e_buffer_eol_set(BUFFER *b, int eol, int fold_cr)
+{
+ int fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_EOL);
+ int r = buffer_eol_set(b, eol, fold_cr);
+
+ e_buffer_test_fault_leave(fault);
+ return(r);
 }
 
 /**
