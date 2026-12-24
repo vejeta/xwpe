@@ -3119,16 +3119,26 @@ static char *ai_web_resolve_path(const char *base, const char *loc)
  return out;
 }
 
-/**
- * ai_web_has_scheme - Does a Location begin with a scheme of its own ("https:", "mailto:")?
- */
+/** ai_web_scheme_letter - Is this byte an ASCII letter, the first of a scheme? */
+static int ai_web_scheme_letter(char ch)
+{
+ return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+}
+
+/** ai_web_scheme_char - May this byte stand after the first letter of a scheme (RFC 3986: letter, digit, + - .)? */
+static int ai_web_scheme_char(char ch)
+{
+ return ai_web_scheme_letter(ch) || (ch >= '0' && ch <= '9') || ch == '+' || ch == '-' || ch == '.';
+}
+
+/** ai_web_has_scheme - Does a Location begin with a scheme of its own ("https:", "mailto:")? */
 static int ai_web_has_scheme(const char *loc)
 {
  size_t i = 0;
 
- if (!isalpha((unsigned char)loc[0]))
+ if (!ai_web_scheme_letter(loc[0]))
   return 0;
- while (isalnum((unsigned char)loc[i]) || loc[i] == '+' || loc[i] == '-' || loc[i] == '.')
+ while (ai_web_scheme_char(loc[i]))
   i++;
  return loc[i] == ':';
 }
