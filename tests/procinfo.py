@@ -178,6 +178,20 @@ def resident_kb(pid):
     return int(text)
 
 
+def peak_resident_kb(pid):
+    """The most resident memory pid ever had, in kB, or None where the system does not say (only /proc does) or pid is
+    gone.
+
+    A test needs it to say what a command took for a moment and gave back: resident_kb no longer shows it."""
+    if not has_procfs():
+        return None
+    try:
+        with open(os.path.join(PROC_ROOT, str(pid), "status")) as f:
+            return next((int(line.split()[1]) for line in f if line.startswith("VmHWM:")), None)
+    except OSError:
+        return None
+
+
 START_FIELD = 19       # the start time's index among the fields _proc_stat_fields returns
 
 

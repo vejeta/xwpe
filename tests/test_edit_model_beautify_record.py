@@ -4,6 +4,7 @@ import pytest
 
 pytest.importorskip("pyte")
 
+import procinfo  # noqa: E402
 from edit_model import keymap  # noqa: E402
 from edit_model.oracle import DOWN, RIGHT, EditSession, alt  # noqa: E402
 
@@ -85,19 +86,25 @@ def test_beautify_with_no_memory_changes_nothing(tmp_path, columns):
     cursor, the markers, the breakpoint and the Undo list are as before and the status row says so; else it is whole."""
     style = keymap.STYLE_OLD
     refused = 0
-    for n in range(1, 400):
+    whole = None                    # what Beautify makes when nothing is refused
+    for n in range(0, 400):
         folder = tmp_path / ("n%d" % n)
         folder.mkdir()
         with EditSession(str(folder), CODE, filename="t.c", xwperc="[General]\nMaxColumn : %d\n" % columns,
-                         env_extra={"XWPE_TEST_FAULT": "beautify:%d" % n}) as s:
+                         env_extra={"XWPE_TEST_FAULT": "beautify:%d" % n} if n else {}) as s:
             s.send(keymap.keys_for(style, "down", None) + [RIGHT] * 20)
             s.send(keymap.keys_for(style, "marker_set", 3))
             s.send(keymap.BREAKPOINT_KEYS[style])
             before = s.send(keymap.keys_for(style, "block_all", None)).win
             w = s.send(["\x0b", "f"]).win
             says = "memory" in "\n".join(s.display()[-2:])
+            made = (w.lines, w.cursor, w.mb, w.me, w.pt, w.brp, w.ud)
+            if n == 0:
+                assert w.lines != before.lines and not says
+                whole = made
+                continue
             if w.lines != before.lines:
-                assert not says and w.ud == 1, "made at %d" % n
+                assert made == whole and not says, "made at %d, and not as with memory" % n
                 break
             refused += 1
             assert says, "refused at %d and nothing said" % n
@@ -106,7 +113,6 @@ def test_beautify_with_no_memory_changes_nothing(tmp_path, columns):
     else:
         pytest.fail("Beautify was never made")
     assert refused, "no refusal reached Beautify"
-    assert b"".join(d for _e, d in w.lines).replace(b" ", b"") == "".join(CODE.split()).encode()
 
 
 # @scenario SC-edit-model-26
@@ -117,8 +123,7 @@ def test_a_very_long_line_in_a_long_text_asks_for_little_memory(tmp_path):
     with EditSession(str(tmp_path), text, filename="t.c", xwperc="[General]\nMaxColumn : 118\n") as s:
         before = s.send(keymap.keys_for(keymap.STYLE_OLD, "block_all", None)).win
         done = s.send(["\x0b", "f"], timeout=60).win
-        with open("/proc/%d/status" % s.proc.pid) as fh:
-            peak = next(int(line.split()[1]) for line in fh if line.startswith("VmHWM"))
+        peak = procinfo.peak_resident_kb(s.proc.pid)
         assert done.lines[0][1] == b"int f(int a) {  if (a) {  a = 1;  } return a;  }" and done.ud == 1
-        assert peak < 300 * 1024, "%d MB" % (peak // 1024)
+        assert peak is None or peak < 300 * 1024, "%d MB" % (peak // 1024)      # None: only Linux says it
         assert s.send(keymap.keys_for(keymap.STYLE_OLD, "undo", None), timeout=60).win.lines == before.lines
