@@ -34,6 +34,7 @@ KEYS = "y = allow"
 BOX_KEYS = "y allow  n / Esc deny"
 BOX_TITLE = "Allow this command?"
 FIRST_ROWS = "printf A > seen"          # what _command's text begins with
+LAST_WORDS = "ZQXTAIL"                  # ... and a word of its last part
 
 
 def _keys_shown(screen):
@@ -44,6 +45,13 @@ def _keys_shown(screen):
 def _question_in_view(screen):
     """The question is in view: its line in the pane, or the box that shows the command's first rows."""
     return "APPROVE?" in screen or (BOX_TITLE in screen and FIRST_ROWS in screen)
+
+
+def _end_in_view(screen):
+    """The command's last words are on the screen too: a box that has them on a later page does not show the command."""
+    return LAST_WORDS in screen
+
+
 SENTENCE_START = "more than the question can show"
 
 
@@ -102,7 +110,8 @@ def test_keys_typed_ahead_do_not_push_the_question_out_before_y(tmp_path):
     shown = _question_in_view(screen)
     assert not (tmp_path / "seen").exists() or shown, \
         "y ran a command whose first rows were off the screen:\n" + screen
-    assert not (tmp_path / "tail").exists() or shown, screen
+    assert not (tmp_path / "tail").exists() or (shown and _end_in_view(screen)), \
+        "y ran a command whose end was off the screen:\n" + screen
 
 
 # @scenario SC-ai-agent-17
@@ -137,7 +146,8 @@ def test_a_resize_that_pushes_the_question_out_ends_it_unanswered(tmp_path):
     shown = _question_in_view(screen)
     assert not (tmp_path / "seen").exists() or shown, \
         "y ran a command whose first rows were off the screen:\n" + screen
-    assert not (tmp_path / "tail").exists() or shown, screen
+    assert not (tmp_path / "tail").exists() or (shown and _end_in_view(screen)), \
+        "y ran a command whose end was off the screen:\n" + screen
     assert shown or SENTENCE_START in _trace(tmp_path), _trace(tmp_path)
 
 
