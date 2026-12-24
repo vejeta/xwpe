@@ -10,6 +10,7 @@ import os
 import struct
 import threading
 
+import gui_owner
 import pytest
 from build_config import requires
 from test_ai_edit_hook_contracts import _agent_env, _home_with_hook, _hook_script, _run_agent_write, MARK, SEED
@@ -189,6 +190,30 @@ def test_a_save_over_a_file_another_program_removed_says_that_it_made_it_again(t
         s.saved_text(F2_KEY)
         assert "Save made" not in "\n".join(s.display()), "a plain save of a file that is there says it too"
     assert (tmp_path / "t.c").read_text() == "ZY" + SEED
+
+
+# @scenario SC-ai-edit-66
+@pytest.mark.parametrize("end", ["esc", "its-window-closed"])
+def test_a_run_that_is_stopped_after_it_removed_the_file_leaves_the_notice(tmp_path, end):
+    """The run was started from u.c, wrote t.c, whose hook removes it, and waits for the model when it ends."""
+    (tmp_path / "u.c").write_text(SEED)
+    home = _home_with_hook(tmp_path, _hook_script(tmp_path, 'case "$1" in *t.c) rm -f "$1";; esac'))
+    trace = tmp_path / "a.trace"
+    env = _agent_env(home, "t.c", "int x;\n", trace)
+    env.update(gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 5000))
+    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        s.key("\033OR", delay=0.8)
+        s.key("u.c", "\r", delay=0.8)
+        for _ in range(3):
+            if "File-Manager" in "\n".join(s.display()):
+                s.key("\033", delay=0.5)
+        s.key(ALT.AI, delay=0.3)
+        s.key("g", delay=0.6)
+        s.key("rewrite it", "\r", delay=0.3)
+        assert wait_trace(s, trace, "edit hook ran on", 30), trace.read_text()
+        assert not _box_says("\n".join(s.display()), GONE), "a box holds the run up while it works"
+        s.key("\033" if end == "esc" else "\x17", delay=0.5)
+        assert wait_until(s, lambda: _box_says("\n".join(s.display()), GONE), 10, what="the notice"), "\n".join(s.display())
 
 
 # @scenario SC-ai-edit-66

@@ -12606,6 +12606,7 @@ static void ai_question_forget(ai_async_op *op);   /* with the questions' rule, 
 
 static void ai_op_free(ai_async_op *op)
 {
+ ai_run_news_shown();                 /* however it ended, its window closed or not */
  ai_question_forget(op);
  ai_live_cancel_probe(op);
  if (op->free_ud && op->ud) op->free_ud(op->ud);
@@ -26567,6 +26568,7 @@ static void host_end_deferred_clear(void);
 
 static void e_ai_host_end(const char *why)
 {
+ ai_run_news_shown();
  host_end_deferred_clear();
  host_deadline_disarm();
  host_live_end();
