@@ -9001,6 +9001,7 @@ static int e_d_child_errors_nonblocking(void)
  return(e_deb_type != DEB_JDB && !e_d_program_shares_errors());
 }
 
+#ifndef NO_XWINDOWS
 /**
  * e_d_fd_nonblocking - Make writes to @fd return at once instead of waiting.
  */
@@ -9008,6 +9009,7 @@ static void e_d_fd_nonblocking(int fd)
 {
  fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
 }
+#endif
 
 /* How jdb is started: it waits on loopback, on a port the system picks, for
    the program's VM to connect to it, and the editor starts that VM itself
