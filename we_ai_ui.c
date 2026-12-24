@@ -29566,18 +29566,27 @@ static void host_deadline_fire(void *data)
  host_end_interrupt_overdue();
 }
 
+/* How long the engine has to act on an answer that came after its time had run out. */
+#define HOST_ANSWER_HEARD_S 2
+
 /**
- * host_deadline_run_due - End the turn whose deadline passed under a modal.
+ * host_deadline_run_due - End the turn whose deadline passed under a modal, once the answer was heard.
  *
  * Called after the engine's event pump returns, the one point where the
  * session can be freed safely, so an engine that ignored Esc is still given
- * up even when its time ran out while the user was answering it.
+ * up even when its time ran out while the user was answering it.  What he
+ * answered goes to the engine first: ended in the same moment, it would be
+ * gone before it read the answer, and his y or n would have been for nothing.
  */
 static void host_deadline_run_due(void)
 {
  if (!g_host_deadline_due) return;
  g_host_deadline_due = 0;
- host_end_interrupt_overdue();
+ g_host_deadline = wpe_timer_add(HOST_ANSWER_HEARD_S * WPE_TIMER_MS_PER_S, 0, host_deadline_fire, NULL);
+ if (g_host_deadline < 0) {
+  g_host_deadline = WPE_TIMER_NONE;
+  host_end_interrupt_overdue();
+ }
 }
 
 /**
