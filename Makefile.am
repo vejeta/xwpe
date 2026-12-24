@@ -3592,6 +3592,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_edit_fence_marks.py \
   tests/test_ai_edit_indent.py \
   tests/test_message_box_reflow.py \
+  tests/test_start_box_reflow_text.py \
   tests/test_message_box_reflow_net.py \
   tests/test_startcmd_reflow.py \
   tests/test_startcmd_reflow_pages.py \
@@ -4236,6 +4237,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_startcmd.py \
   tests/x11/test_start_whole.py \
   tests/x11/resize_owner.py \
+  tests/x11/test_start_box_reflow_text.py \
   tests/x11/test_startcmd_reflow.py \
   tests/x11/test_startplan_boxes.py \
   tests/x11/test_startplan_short.py \
