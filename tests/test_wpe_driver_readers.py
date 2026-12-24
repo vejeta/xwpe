@@ -306,6 +306,26 @@ def test_a_box_whose_title_is_half_painted_says_so_with_the_screen():
     assert "Message" in str(raised.value) and half in str(raised.value)
 
 
+# @scenario SC-rows-observe-c4-1
+def test_a_picture_taken_whole_is_read_and_one_taken_half_painted_says_so():
+    """A row that asks a picture it took earlier reads the pane, the frame
+    and the box out of it through the picture readers; a picture whose frame
+    was half painted when it was taken fails with that picture instead of
+    giving rows cut through the neighbouring window."""
+    whole = FakePane(["alpha", "beta"], height=2)._screen()
+    assert [r.rstrip() for r in drv.picture_pane_rows(whole, "AI")] == ["alpha", "beta"]
+    assert drv.picture_pane_frame(whole, "AI")[0] == 0
+    boxed = ["lqqqq Message qqqk", "x  Cannot write  x", "mqqqqqqqqqqqqqqqqj"]
+    assert "Cannot write" in drv.picture_box_text(boxed, "Message")
+    half = ["lqqqq AI qqq"] + whole[1:]
+    for read in (drv.picture_pane_rows, drv.picture_pane_frame):
+        with pytest.raises(drv.PaneFrameNotWhole) as raised:
+            read(half, "AI")
+        assert half[0] in str(raised.value)
+    with pytest.raises(drv.PaneFrameNotWhole):
+        drv.picture_box_text(half, "AI")
+
+
 # --- pane_rows_with_history driven through a fake session -----------------
 
 def _long_path_transcript():

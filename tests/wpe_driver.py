@@ -1338,6 +1338,36 @@ def screen_with_frame_drawn(session, name=PANE_NAME):
     return disp
 
 
+def _whole_or_fail(picture, name):
+    """@picture, which a row took earlier and asks again later (the screen
+    before a revert against the one after it), once its frame of @name is whole;
+    PaneFrameNotWhole with the picture otherwise.  A row that compares two
+    pictures cannot read a fresh one, but it must not cut rows out of a
+    picture that was half painted when it was taken."""
+    if not pane_frame_drawn(picture, name):
+        raise PaneFrameNotWhole("the picture has no whole frame of %s:\n%s"
+                                % (name, "\n".join(picture)))
+    return picture
+
+
+def picture_pane_rows(picture, name=PANE_NAME):
+    """The rows of pane @name in a picture taken earlier (see _whole_or_fail);
+    the reader of a row that compares moments, in place of pane_rows (P6)."""
+    return pane_rows(_whole_or_fail(picture, name), name)
+
+
+def picture_pane_frame(picture, name=PANE_NAME):
+    """(row, left column, right column) of pane @name in a picture taken
+    earlier (see _whole_or_fail), in place of pane_frame (P6)."""
+    return pane_frame(_whole_or_fail(picture, name), name)
+
+
+def picture_box_text(picture, title):
+    """The text of box @title in a picture taken earlier (see _whole_or_fail),
+    in place of box_text (P6)."""
+    return box_text(_whole_or_fail(picture, title), title)
+
+
 def pane_rows_drawn(session, name=PANE_NAME):
     """The pane's rows as the session shows them, once its frame is drawn
     whole (see screen_with_frame_drawn)."""

@@ -1058,6 +1058,13 @@
    "status": "new"
   },
   {
+   "id": "SC-rows-observe-c4-1",
+   "requirement": "A row that asks a picture it took earlier reads it through the picture readers, which name a picture whose frame was half painted",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_readers.py::test_a_picture_taken_whole_is_read_and_one_taken_half_painted_says_so",
+   "status": "new"
+  },
+  {
    "id": "SC-rows-observe-c5-1",
    "requirement": "A graphical save that never rewrites the file is named at its deadline",
    "layer": "ncurses",
