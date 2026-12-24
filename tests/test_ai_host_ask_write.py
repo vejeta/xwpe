@@ -177,15 +177,17 @@ def test_a_request_that_fits_its_table_is_passed_on_as_it_came(tmp_path, tool, t
 
 LARGEST_ASKED_BYTES = 610      # the most the 80x30 pane asks about when nothing is written under the question
 NARROW_COLS = 60
+SMALL_COMMAND_BYTES = 300       # asked in the pane, not in a box
+TOO_NARROW_COLS = 30            # the pane cannot show a 300-byte question in this width (40 still can)
 ASKED_NAME_ROOM = 40           # the tool's name and the words round the command in the hosted question
 
 
-# @scenario SC-ai-agent-51
-def test_d1_a_question_refused_as_too_long_is_not_the_users_no(tmp_path):
-    """D1: the pane was made narrower while the question waited, so the question was refused unanswered.
-    The engine reads the refusal's sentence, not "Denied by the user", which would say the user refused."""
+def _narrowed_question(tmp_path, size, cols, asked=True):
+    """A hosted Bash question of @size bytes, asked at 80x30, the terminal made @cols wide while it waits,
+    then y.  Returns (the screen after the narrowing, the engine's answer).  With @asked false the size
+    is one the question cannot show even at 80x30: nothing is asked, and the engine's answer is read."""
     head, end = "printf A > seen;", " printf ZQXTAIL > tail"
-    filler = LARGEST_ASKED_BYTES - ASKED_NAME_ROOM - len(head) - len(end)
+    filler = size - ASKED_NAME_ROOM - len(head) - len(end)
     command = head + " true;" * (filler // 6) + " " * (filler % 6) + end
     mock = tmp_path / "mock_perm.py"
     mock.write_text(MOCK_PERM % {"tool": "Bash", "input": repr({"command": command})})
@@ -195,19 +197,35 @@ def test_d1_a_question_refused_as_too_long_is_not_the_users_no(tmp_path):
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("use the tool"); s.key("\r", delay=0.8)
-        assert wait_question_keys(s, tmo=8), "the question was never asked"
-        s.resize(NARROW_COLS, 30)
-        screen = "\n".join(s.display(drain=0))
-        s.key("y", delay=0.8)
+        if asked:
+            assert wait_question_keys(s, tmo=8), "the question was never asked:\n" + "\n".join(s.display(drain=0))
+            s.resize(cols, 30)
+            screen = "\n".join(s.display(drain=0))
+            s.key("y", delay=0.8)
+        else:
+            screen = ""
         assert wait_screen(s, "PATH", tmo=8), "the engine never read the editor's answer"
     answer = json.loads((tmp_path / "perm_resp.txt").read_text())["response"]["response"]
-    # A command shown whole in its box (the box takes the narrower terminal) is allowed by y; one the
-    # question can no longer show is refused, in the refusal's own words and never as the user's no.
-    in_view = "printf A > seen" in screen and "ZQXTAIL" in screen
-    if answer["behavior"] == "allow":
-        assert in_view, "y allowed a command whose first or last rows were off the screen:\n" + screen
-        return
-    assert answer["behavior"] == "deny", answer
+    return screen, answer
+
+
+# @scenario SC-ai-agent-51
+def test_d1_a_command_shown_whole_after_the_pane_narrows_is_allowed_by_y(tmp_path):
+    """D1: a command asked in a box that takes the narrower terminal is shown whole, first and last
+    rows, so y allows it."""
+    screen, answer = _narrowed_question(tmp_path, LARGEST_ASKED_BYTES, NARROW_COLS)
+    assert "printf A > seen" in screen and "ZQXTAIL" in screen, \
+        "the command's first or last rows are off the screen:\n" + screen
+    assert answer["behavior"] == "allow", answer
+
+
+# @scenario SC-ai-agent-51
+def test_d1_a_question_refused_as_too_long_is_not_the_users_no(tmp_path):
+    """D1: the terminal was made so narrow while the question waited that it can no longer show the
+    request, so it is refused unanswered.  The engine reads the refusal's sentence, not "Denied by the
+    user", which would say the user refused."""
+    screen, answer = _narrowed_question(tmp_path, SMALL_COMMAND_BYTES, TOO_NARROW_COLS)
+    assert answer["behavior"] == "deny", (answer, screen)
     assert "more than the question can show" in answer["message"], answer
     assert "Denied by the user" not in answer["message"], answer
     assert not (tmp_path / "seen").exists(), "the command ran"
