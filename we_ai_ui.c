@@ -2136,6 +2136,8 @@ int wpe_ai_run_news(const char *text)
  return 1;
 }
 
+static int ai_question_has_the_row(void);   /* with the questions that wait, below */
+
 /**
  * ai_finished_say - A task ended: say it on the status row to a user who is in another window.
  * @words: what happened (AI_FINISHED_WORDS and its kin); NULL when it failed: the reason is said.
@@ -2144,14 +2146,15 @@ int wpe_ai_run_news(const char *text)
  * the key that shows the answer.  The line stays through his keys until he
  * goes to the pane, the next task starts or the bar has other keys to name; in
  * a debugging session it goes with his next key, which brings the stepping
- * keys back.
+ * keys back.  A question or a review that waits for him keeps the row: he may
+ * have left the review for later just now, and its key is the one he needs.
  */
 static void ai_finished_say(const char *words)
 {
  char key[AI_FINISHED_KEY_MAX], line[AI_FINISHED_LINE_MAX];
 
  ai_run_news_shown();
- if (!ai_finished_still() || !ai_live_key_label(WPE_ACT_AI_ASK, key, sizeof key))
+ if (ai_question_has_the_row() || !ai_finished_still() || !ai_live_key_label(WPE_ACT_AI_ASK, key, sizeof key))
   return;
  if (!words && g_ai_failed_why[0])
   ai_failed_line(line, sizeof line, key);
@@ -14450,6 +14453,12 @@ static void ai_question_wait(ai_async_op *op)
 {
  ai_question_wait_say(op->gen, op->kind ? op->kind : "task", op->label ? op->label : "[AI]",
                       e_window_is_open(op->cn, op->f) ? op->f : NULL);
+}
+
+/** ai_question_has_the_row - Does the bottom row name the key of a question or a review that waits? */
+static int ai_question_has_the_row(void)
+{
+ return g_ai_waiting_gen != 0;
 }
 
 /**

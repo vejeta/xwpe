@@ -26,6 +26,7 @@ STAYS = "changeset review stays"
 ASKS = "The assistant asks: "
 LIMIT_S = 4                        # AIToolTimeout: a git that hangs is ended after it
 WRITES = "TOOL write_file old.txt\nthe run's\n@@END@@TURN@@DONE ok"
+PGDN = "\x1b[6~"
 SECOND = "his second\n"
 TWO_RUNS = WRITES + "@@TURN@@TOOL write_file second.txt\nthe second run's\n@@END@@TURN@@DONE ok@@TURN@@DONE ok"
 
@@ -110,6 +111,28 @@ def test_the_bottom_row_goes_on_naming_the_key_of_a_review_that_stays(tmp_path, 
         assert wait_trace(s, ws.ai, STAYS, 40), ws.trace()[-1200:]
         s._drain(6.0)                          # the line "The assistant has finished" stands for a few seconds
         assert ASKS in shown(s).splitlines()[-1], shown(s)
+        assert ws.trace().count(gui_owner.REVIEW_SETTLED) == 1, "it opened again by itself"
+
+
+# @scenario SC-ai-review-unread-06
+def test_a_review_left_for_later_waits_for_his_key_in_every_window(tmp_path):
+    """Esc leaves it.  He goes to the assistant's pane, to his file and to Messages: it opens in none of them, his
+    keys are the window's, and the bottom row names the key that opens it."""
+    ws = Ws(tmp_path, builtin=WRITES)
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        ws.open_it()
+        s.key(ESC, delay=1.0)
+        assert "changeset review left" in ws.trace(), ws.trace()[-800:]
+        for window in ("\x1b2", "\x1b1", "\x1b3"):
+            s.key(window, delay=0.8)
+            s.key(PGDN, delay=1.2)
+            assert ASKS in shown(s).splitlines()[-1], shown(s)
+        assert ws.trace().count(gui_owner.REVIEW_SETTLED) == 1, "it opened by itself:\n" + ws.trace()[-1200:]
+        ws.open_it()
+        ws.answer("r")
+        ws.is_put_back()
 
 
 # @scenario SC-ai-review-unread-02
