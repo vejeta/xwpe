@@ -14,6 +14,8 @@ WeSyntax.c | r6 | while (c != EOF && !isspace(c)) | a byte of the syntax file, f
 WeSyntax.c | r6 | while (c != EOF && isspace(c)); | a byte of the syntax file, from getc
 we_ai_path.c | r6 | kept[n++] = (char)tolower(c); | a byte of a path, not a key
 we_ai_ui.c | r4 | if (!list || c <= 0 || c > 0xff) return 0; | a letter of a list: a byte compared with the byte range
+we_buffer.c | r4 | return(isalnum(c) || c == '' || c >= 0x80); | buffer_is_name_byte: a byte of the buffer's text (a name's letter, or a byte of a letter beyond ASCII), not a key; the argument is an unsigned char
+we_buffer.c | r6 | return(isalnum(c) || c == '' || c >= 0x80); | buffer_is_name_byte: a byte of the buffer's text, not a key; the argument is an unsigned char
 we_commands.c | r6 | c = (unsigned char)tolower(c); | a byte of a command name, not a key
 we_commands.c | r6 | if (isalpha(c) && prev_letter) | a byte of a command name, not a key
 we_commands.c | r6 | prev_letter = isalpha(c) != 0; | a byte of a command name, not a key
