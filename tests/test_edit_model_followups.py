@@ -1408,6 +1408,34 @@ def test_a_wrapped_row_moved_away_whole_leaves_no_empty_row_and_keeps_the_break(
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("words,width,column", [(12, 20, 0), (12, 20, 3), (400, 20, 0)],
+                         ids=["to-the-start", "inside-the-first-row", "more-rows-than-one-splice-takes"])
+def test_the_last_row_of_a_wrapped_line_moved_up_the_line_loses_no_text(tmp_path, words, width, column):
+    """The block is all of the last row of a wrapped line, the cursor on its first row with rows in between.  The move
+    puts the block's bytes at the cursor, takes them from the end, and changes no other byte; the file saved is that
+    text, and Ctrl-U gives the rows back."""
+    names = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+    line = " ".join(names[i % 12] for i in range(words)).encode()
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), line.decode() + "\nend\n", filename="t.txt",
+                     xwperc="[General]\nMaxColumn : %d\n" % width) as s:
+        w = _send_named(s, style, "file_end", "up", "up", "home")
+        while w.lines[w.cursor[0]][0] != "H" or w.lines[w.cursor[0]][1] == b"end":
+            w = _send_named(s, style, "down" if w.lines[w.cursor[0]][0] == "S" else "up")
+        last = bytes(w.lines[w.cursor[0]][1])
+        assert w.cursor[0] >= 3 and line.endswith(last), (w.cursor, last)
+        w = _send_named(s, style, "home", "block_begin", "end", "block_end", "file_start", *(["right"] * column))
+        rows = w.lines
+        w = _send_named(s, style, "block_move", "save")
+        rest = line[:-len(last)]
+        want = rest[:column] + last + rest[column:] + b"\nend\n"
+        assert b"".join(d + (b"\n" if e == "H" else b"") for e, d in w.lines) == want
+        with open(s.path, "rb") as fh:
+            assert fh.read() == want
+        assert _send_named(s, style, "undo").lines == rows
+
+
+# @scenario SC-edit-model-26
 def test_a_move_to_the_end_of_the_block_itself_changes_nothing(tmp_path):
     """Max. Columns 20: a block from the end of a wrapped row to the end of the next, the cursor at the block's end:
     there is nowhere to move it, so the text stays."""

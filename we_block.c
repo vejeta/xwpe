@@ -879,7 +879,9 @@ static void e_blk_set_end_at_line(WpeBlockOp *op, int row)
    row taken in has no line break, so the rebuilt line goes on into them and
    the file written is the same. */
 #define WPE_BLK_PARAGRAPH_MAX 64
-#define WPE_BLK_PARTS_MAX (4 + WPE_BLK_PARAGRAPH_MAX)
+/* Four runs of a move inside one line, the rows between the place it is
+   dropped at and the block, and the rows the line goes on to. */
+#define WPE_BLK_PARTS_MAX (4 + 2 * WPE_BLK_PARAGRAPH_MAX)
 
 /**
  * e_blk_part - A run of the bytes of line @y of @b, from column @from up to
@@ -1314,6 +1316,40 @@ static int e_blk_empties_wrapped_row(const WpeBlockOp *op)
 }
 
 /**
+ * e_blk_line_runs_to_block - Is the block of @op dropped on a row above it
+ * whose line goes on, row after row, into the block's row?  Then the place
+ * it lands and the place it leaves are one line, made again in one splice.
+ */
+static int e_blk_line_runs_to_block(const WpeBlockOp *op)
+{
+ int r;
+
+ if (op->bv != op->bz || op->y >= op->k.kay)
+  return(0);
+ for (r = op->y; r < op->k.kay; r++)
+  if (wpe_row_ends_line(op->bv, r))
+   return(0);
+ return(1);
+}
+
+/**
+ * e_blk_plan_row_up_its_line - The move of a whole wrapped row to a row above
+ * it of the same line: the line is made again from the row it lands on, the
+ * rows between the two places included, up to its own end.
+ * @parts: the first three hold the row it lands on, with the block in it.
+ */
+static void e_blk_plan_row_up_its_line(WpeBlockOp *op, WpeBufferPart *parts)
+{
+ const WpeBlock *k = &op->k;
+ int n = 3, r;
+
+ for (r = op->y + 1; r < k->kay; r++)
+  parts[n++] = e_blk_part(op->bv, r, 0, WPE_BLK_TO_END);
+ parts[n++] = e_blk_part(op->bv, k->kay, k->kex, WPE_BLK_TO_END);   /* the line's own end */
+ e_blk_set_landed(op, e_blk_put_line(op, op->bz, op->y, k->kay - op->y + 1, parts, n, k->kay));
+}
+
+/**
  * e_blk_plan_chars_move - Prepare the move of a block inside one line to
  * the cursor on another line (or in another buffer): the characters go in
  * at the cursor and out of their line.
@@ -1322,6 +1358,7 @@ static void e_blk_plan_chars_move(WpeBlockOp *op)
 {
  const WpeBlock *k = &op->k;
  WpeBufferPart parts[WPE_BLK_PARTS_MAX];
+ int empties = e_blk_empties_wrapped_row(op);
 
  op->n = k->kex - k->kax;
  if (op->bv == op->bz && op->y == k->kay)
@@ -1334,14 +1371,17 @@ static void e_blk_plan_chars_move(WpeBlockOp *op)
  parts[0] = e_blk_part(op->bz, op->y, 0, op->x);
  parts[1] = e_blk_part(op->bv, k->kay, k->kax, k->kex);
  parts[2] = e_blk_part(op->bz, op->y, op->x, WPE_BLK_TO_END);
- if (e_blk_empties_wrapped_row(op) && op->bv == op->bz && op->y == k->kay - 1)
+ if (empties && e_blk_line_runs_to_block(op))
  {
-  parts[3] = e_blk_part(op->bv, k->kay, k->kex, WPE_BLK_TO_END);   /* the line's own end */
-  e_blk_set_landed(op, e_blk_put_line(op, op->bz, op->y, 2, parts, 4, k->kay));
-  return;
+  if (k->kay - op->y <= WPE_BLK_PARAGRAPH_MAX)
+  {
+   e_blk_plan_row_up_its_line(op, parts);
+   return;
+  }
+  empties = 0;                  /* a line longer than one splice holds: its rows stay apart, an empty one with them */
  }
  e_blk_set_landed(op, e_blk_put_line(op, op->bz, op->y, 1, parts, 3, op->y));
- if (e_blk_empties_wrapped_row(op))
+ if (empties)
  {
   parts[0] = e_blk_part(op->bv, k->kay - 1, 0, WPE_BLK_TO_END);
   parts[1] = e_blk_part(op->bv, k->kay, k->kex, WPE_BLK_TO_END);   /* the line's own end */
