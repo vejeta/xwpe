@@ -2915,6 +2915,21 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* Debugging a Go file that does not build now says why.  Run used to say only
+  "Failed to launch: Build error: Check the debug console for details", and
+  the editor has no debug console.  The compiler's own lines (or go's, for a
+  file with no go.mod) are in Messages, Next Error (Alt-T) goes to each line
+  of the source, and a box says what to do.  Rows: tests/test_go_dap.py.
+
+* When the program ends while the Watches window covers Messages, the status
+  row says "Program exited with code N" until the next key, so the end of the
+  session is seen whatever windows are open.
+
+* A breakpoint set while a program is stopped under gdb, on a line with no
+  code, no longer puts gdb's words ("No compiled code for line N",
+  "Breakpoint N pending") in Messages as if the program had printed them; the
+  status row says the mark is not placed.
+
 * A machine with only cc and c++ (FreeBSD and OpenBSD, whose compiler is
   clang under those names) now builds C and C++ files without a setting.  The
   default compiler of each is found once per session: gcc if it is on the PATH,
