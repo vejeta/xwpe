@@ -10009,6 +10009,9 @@ def test_pause_under_pdb_with_a_breakpoint_shows_the_scripts_line_not_pdbs(
                     wait=1.5, cols=STACK_COLS) as w:
         _stop_then_run_on(w, PY_TICK_BREAK_LINE, START_TIMEOUT_S,
                           in_messages=False)
+        # The Pause is sent once the loop runs, which its ticks say, not after a time.
+        assert _wait_for(w, lambda: _ticks(ticks) >= PY_TICK_MORE, START_TIMEOUT_S), \
+            "the loop should be running before the pause:\n%s" % _screen(w)
         w.key(*CTRL_G_I, delay=0.5)
         assert _wait_for(w, lambda: PAUSED_LINE in _bottom_row(w),
                          PAUSE_TIMEOUT_S), \
