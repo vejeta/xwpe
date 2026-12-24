@@ -1,19 +1,21 @@
 """A stand-in selection owner that hands its text over in pieces (INCR) and can stop half way.
 
 Run with the system python (python-xlib), not the test venv:
-  python3 incr_owner.py <bytes> <piece-bytes> <pieces-before-stopping|all> <ready-file>
+  python3 incr_owner.py <bytes> <piece-bytes> <pieces-before-stopping|all> <ready-file> [<seconds-per-piece>]
 
 It owns CLIPBOARD with <bytes> bytes of numbered lines, answers a request for
 UTF8_STRING with the INCR protocol, sends <piece-bytes> per piece, and after
 <pieces-before-stopping> pieces goes silent for good (or sends them all).  It
 writes <ready-file> once it owns the selection.
 """
+import select
 import sys
 
 from Xlib import X, display
 from Xlib.protocol import event
 
 TOTAL, PIECE, STOP_AFTER, READY = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
+DELAY = float(sys.argv[5]) if len(sys.argv) > 5 else 0.0   # seconds before each piece
 LINE = b"line of the stand-in owner's text %08d\n"
 
 
@@ -56,6 +58,8 @@ def main():
             if STOP_AFTER != "all" and sent >= int(STOP_AFTER):
                 continue                            # the owner stops answering, half way
             chunk = text[off:off + PIECE]
+            if DELAY:
+                select.select([], [], [], DELAY)     # a slow program: each piece takes its time
             req.change_property(prop, utf8, 8, chunk)
             sending[2], sending[3] = off + len(chunk), sent + 1
             d.flush()

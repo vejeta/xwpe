@@ -1,7 +1,8 @@
 """X11 copy and paste of a text over about a megabyte (INCR), both ways.
 
-A selection over about a megabyte is not handed over in one property but in
-pieces, announced by the INCR type.  The editor read the announcement as an
+A selection over about a megabyte may be handed over not in one property but
+in pieces, announced by the INCR type (the editor sends in pieces only what
+one request of the server cannot carry).  The editor read the announcement as an
 empty text and said "The clipboard is empty", and gave nothing to another
 program for a text it held that was too big for one request.  Now a big copy
 from another program is pasted whole, an owner that goes silent half way ends
@@ -103,10 +104,10 @@ def test_a_program_that_dies_half_way_through_a_paste_does_not_end_the_editor(xw
     assert saved.startswith(b"z")
 
 
-def _start_stand_in(tmp_path, request, total, piece, pieces):
-    ready = tmp_path / "incr.ready"
+def _start_stand_in(tmp_path, request, total, piece, pieces, delay=0.0, name="incr"):
+    ready = tmp_path / (name + ".ready")
     launch_client(request.getfixturevalue("gui_owner"), tmp_path, request,
-                  ["/usr/bin/python3", STAND_IN, str(total), str(piece), str(pieces), str(ready)])
+                  ["/usr/bin/python3", STAND_IN, str(total), str(piece), str(pieces), str(ready), str(delay)])
     wait_for(ready.exists, "the stand-in owner to take the selection", READY_WAIT_S)
 
 
@@ -131,3 +132,28 @@ def test_esc_stops_a_paste_that_is_waiting_for_the_owner(xwpe, tmp_path, request
                      "the key after the stopped paste to reach the buffer", READY_WAIT_S)
     assert xwpe.proc.poll() is None
     assert len(saved) == SOURCE_BYTES + 1, "a half text was pasted: %d bytes" % len(saved)
+
+
+SLOW_TEXT_BYTES = 2_000_000
+SLOW_PIECE_BYTES = 65_536
+SLOW_PIECE_S = 0.25
+BEFORE_ESC_S = 1.2
+BEFORE_PASTE_S = 1.0
+SECOND_PASTE_S = 14.0       # the second owner needs about 8 s for its pieces
+
+
+def test_a_stopped_paste_never_leaves_half_a_text_in_the_next_one(xwpe, tmp_path, request):
+    _start_stand_in(tmp_path, request, SLOW_TEXT_BYTES, SLOW_PIECE_BYTES, "all", SLOW_PIECE_S, "first")
+    xwpe.key("ctrl+v")
+    gui_owner.hold_for(BEFORE_ESC_S, "the first slow owner to give a piece or two")
+    xwpe.key("Escape")                                  # the paste is stopped; its owner still watches
+    _start_stand_in(tmp_path, request, SLOW_TEXT_BYTES, SLOW_PIECE_BYTES, "all", SLOW_PIECE_S, "second")
+    gui_owner.hold_for(BEFORE_PASTE_S, "the second owner to hold the clipboard")
+    xwpe.key("ctrl+v")
+    gui_owner.hold_for(SECOND_PASTE_S, "the second slow paste to end")
+    xwpe.key("z")
+    saved = wait_for(lambda: (lambda t: t if b"z" in t else None)(_saved(xwpe)),
+                     "the key after the paste to reach the buffer", READY_WAIT_S)
+    assert xwpe.proc.poll() is None
+    added = len(saved) - SOURCE_BYTES - 1
+    assert added in (0, SLOW_TEXT_BYTES), "part of a text was pasted as whole: %d of %d bytes" % (added, SLOW_TEXT_BYTES)

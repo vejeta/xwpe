@@ -2268,13 +2268,47 @@ static struct
 } e_x_incr_out;
 
 /* The most one piece of an INCR copy carries: under the request size every
-   server allows (262140 bytes), so no copy fails for being too big for one. */
+   server allows (262140 bytes), so no piece fails for being too big. */
 #define E_X_INCR_PIECE_BYTES 250000
 
-/** e_x_incr_piece_bytes - The most one piece of an INCR copy carries. */
+/* The server counts a request in units of 4 bytes; ChangeProperty spends 24
+   of them on its header. */
+#define E_X_REQUEST_UNIT_BYTES 4L
+#define E_X_CHANGE_PROPERTY_HEADER_BYTES 24L
+
+/**
+ * e_x_one_request_bytes - The most text one request of the server carries.
+ *
+ * What the user gets: a copy that fits in one request goes to the other
+ * program as one property, as every program expects; only a bigger one is
+ * cut in pieces.  The size is what the server says it takes, the extended
+ * size when the big-requests extension is there.
+ * Return: bytes of text; 0 when the server's size is not a usable one.
+ */
+static size_t e_x_one_request_bytes(void)
+{
+ long units;
+ long bytes;
+
+ if (!e_x_conn_usable("the selection"))
+  return 0;
+ units = XExtendedMaxRequestSize(WpeXInfo.display);
+ if (units <= 0)
+  units = XMaxRequestSize(WpeXInfo.display);
+ bytes = units * E_X_REQUEST_UNIT_BYTES - E_X_CHANGE_PROPERTY_HEADER_BYTES;
+ return bytes > 0 ? (size_t)bytes : 0;
+}
+
+/**
+ * e_x_incr_piece_bytes - The most one piece of an INCR copy carries.
+ *
+ * Return: E_X_INCR_PIECE_BYTES, or less when the server takes less.
+ */
 static size_t e_x_incr_piece_bytes(void)
 {
- return E_X_INCR_PIECE_BYTES;
+ size_t one = e_x_one_request_bytes();
+
+ return one < E_X_INCR_PIECE_BYTES ? one : E_X_INCR_PIECE_BYTES;
 }
 
 /**
@@ -2293,7 +2327,7 @@ static void e_x_give_text(XSelectionEvent *se)
  if (!e_x_conn_usable("the selection"))
   return;
  len = strlen((char *)WpeXInfo.selection);
- if (len <= e_x_incr_piece_bytes())
+ if (len <= e_x_one_request_bytes())
  {
   XChangeProperty(se->display, se->requestor, se->property, se->target, 8,
     PropModeReplace, WpeXInfo.selection, (int)len);
@@ -3574,20 +3608,90 @@ static EHoldWake fk_x_hold_wait(int bound_ms)
 static XEvent e_clip_x_answer;     /* the SelectionNotify that came */
 static int    e_clip_x_answer_seen;
 
+/* The property of the paste under way: one of its own for each paste, so the
+   late pieces of a paste that was given up (Esc, silence, another owner)
+   land in a property nobody reads and are never taken for this one. */
+static Atom          e_clip_x_prop = None;
+static unsigned long e_clip_x_paste_count;
+#define E_CLIP_X_PROP_NAME_BYTES 48
+
+/**
+ * e_clip_x_begin_paste - Give the paste about to start a property of its own.
+ *
+ * What the user gets: a paste is never mixed with the leftovers of an earlier
+ * one that was stopped, and never ends half a text taken as whole.  The
+ * property of the last paste is emptied, which frees a late piece it holds.
+ * Return: 1 when the property is ready, 0 when the server is gone.
+ */
+static int e_clip_x_begin_paste(void)
+{
+ char name[E_CLIP_X_PROP_NAME_BYTES];
+
+ if (!e_x_conn_usable("the selection"))
+  return 0;
+ if (e_clip_x_prop != None)
+  XDeleteProperty(WpeXInfo.display, WpeXInfo.window, e_clip_x_prop);
+ e_clip_x_paste_count++;
+ WPE_FMT_SHOWN(name, "XWPE_SELECTION_%lu", e_clip_x_paste_count);
+ e_clip_x_prop = XInternAtom(WpeXInfo.display, name, False);
+ return 1;
+}
+
+/**
+ * e_clip_x_is_our_answer - Is this SelectionNotify the answer to the paste
+ * under way?
+ * @ev: the event.
+ * Return: non-zero for the answer of this paste (its own property, or None
+ * for "no such text"); zero for the late answer of a paste given up.
+ */
+static int e_clip_x_is_our_answer(const XEvent *ev)
+{
+ return ev->xselection.requestor == WpeXInfo.window &&
+        (ev->xselection.property == e_clip_x_prop ||
+         ev->xselection.property == None);
+}
+
+/**
+ * e_clip_x_drop_late_answers - Forget the answers that came before the request.
+ *
+ * What the user gets: the late answer of a paste that was given up is not
+ * read as the answer of the next one.
+ */
+static void e_clip_x_drop_late_answers(void)
+{
+ XEvent ev;
+
+ if (!e_x_conn_usable("the selection"))
+  return;
+ XEventsQueued(WpeXInfo.display, QueuedAfterFlush);
+ while (XCheckTypedEvent(WpeXInfo.display, SelectionNotify, &ev))
+  ;
+}
+
 /**
  * e_clip_x_answer_arrived - Has the selection's owner answered, or is the
  * connection gone?
  *
  * Asked by the loop's wait, so a paste from a slow owner ends as soon as the
- * answer is queued and a lost server ends it at once.
+ * answer is queued and a lost server ends it at once.  The answer of a
+ * paste that was given up is dropped.
  * Return: non-zero when the wait is over.
  */
 static int e_clip_x_answer_arrived(void)
 {
+ XEvent ev;
+
  if (!e_x_conn_usable("the selection"))
   return 1;
- if (XCheckTypedEvent(WpeXInfo.display, SelectionNotify, &e_clip_x_answer))
-  e_clip_x_answer_seen = 1;
+ while (!e_clip_x_answer_seen &&
+        XCheckTypedEvent(WpeXInfo.display, SelectionNotify, &ev))
+ {
+  if (e_clip_x_is_our_answer(&ev))
+  {
+   e_clip_x_answer = ev;
+   e_clip_x_answer_seen = 1;
+  }
+ }
  return e_clip_x_answer_seen;
 }
 
@@ -3724,11 +3828,14 @@ static unsigned char *e_clip_x_take_property(Atom *type, unsigned long *nitems, 
  if (!e_x_conn_usable("the selection"))
   return NULL;
  if (XGetWindowProperty(WpeXInfo.display, WpeXInfo.window,
-       WpeXInfo.property_atom, 0, E_CLIP_X_MAX_BYTES / 4, del, AnyPropertyType,
+       e_clip_x_prop, 0, E_CLIP_X_MAX_BYTES / 4, del, AnyPropertyType,
        type, &format, nitems, &bytes_left, &prop) != Success)
   return NULL;
  if (format != 8 && *type != WpeXInfo.incr_atom)
+ {
   *nitems = 0;
+  *type = None;             /* not a text piece: not there, and never an end */
+ }
  return prop;
 }
 
@@ -3748,7 +3855,7 @@ static int e_clip_x_take_notice(void)
   return 0;
  while (XCheckTypedWindowEvent(WpeXInfo.display, WpeXInfo.window, PropertyNotify, &ev))
  {
-  if (ev.xproperty.atom == WpeXInfo.property_atom && ev.xproperty.state == PropertyNewValue)
+  if (ev.xproperty.atom == e_clip_x_prop && ev.xproperty.state == PropertyNewValue)
    return 1;
  }
  return 0;
@@ -3793,6 +3900,43 @@ static void e_clip_x_say_unreadable(const char *how, size_t got)
  e_clip_unreadable_set(line);
 }
 
+/* What taking the property of the paste found. */
+enum
+{
+ E_CLIP_X_PIECE_NONE,           /* nothing of this paste is there (yet) */
+ E_CLIP_X_PIECE_TEXT,           /* a piece, added to the text */
+ E_CLIP_X_PIECE_END,            /* the empty piece the owner ends with */
+ E_CLIP_X_PIECE_NO_ROOM         /* a piece that does not fit */
+};
+
+/**
+ * e_clip_x_take_piece - Take the piece the owner wrote in the paste's property.
+ * @b: what came already.
+ *
+ * What the user gets: only the owner's own empty piece ends a paste.  A
+ * property that is not there (a late notice, a piece of another paste) is
+ * waited for, and never read as the end of a half text.
+ * Return: an E_CLIP_X_PIECE_* value.
+ */
+static int e_clip_x_take_piece(EClipXBuf *b)
+{
+ Atom type;
+ unsigned long n;
+ unsigned char *prop = e_clip_x_take_property(&type, &n, True);
+ int got = E_CLIP_X_PIECE_TEXT;
+
+ e_clip_x_piece_seen = 0;
+ if (type == None)
+  got = E_CLIP_X_PIECE_NONE;
+ else if (n == 0)
+  got = E_CLIP_X_PIECE_END;
+ else if (prop && e_clip_x_append(b, prop, n) != 0)
+  got = E_CLIP_X_PIECE_NO_ROOM;
+ if (prop)
+  XFree(prop);
+ return got;
+}
+
 /**
  * e_clip_x_receive_pieces - Take a selection the owner hands over in pieces.
  * @b: what came already (nothing); the owner starts when the first notice was deleted.
@@ -3826,18 +3970,12 @@ static int e_clip_x_receive_pieces(EClipXBuf *b)
    broken = 1;
   else
   {
-   Atom type;
-   unsigned long n;
-   unsigned char *prop = e_clip_x_take_property(&type, &n, True);
+   int got = e_clip_x_take_piece(b);
 
-   e_clip_x_piece_seen = 0;
-   last = wpe_clock_ms();
-   if (n == 0)
-    done = 1;
-   else if (prop && e_clip_x_append(b, prop, n) != 0)
-    broken = 1;
-   if (prop)
-    XFree(prop);
+   done = got == E_CLIP_X_PIECE_END;
+   broken = got == E_CLIP_X_PIECE_NO_ROOM;
+   if (got != E_CLIP_X_PIECE_NONE)
+    last = wpe_clock_ms();
   }
   if (!done && e_work_stop())
    stopped = 1;
@@ -3876,8 +4014,11 @@ static char *e_clip_x_read_selection(Atom sel, int *len)
 
  if (!e_x_conn_usable("the selection"))
   return NULL;
+ if (!e_clip_x_begin_paste())
+  return NULL;
+ e_clip_x_drop_late_answers();
  XConvertSelection(WpeXInfo.display, sel, WpeXInfo.utf8_atom,
-                   WpeXInfo.property_atom, WpeXInfo.window, CurrentTime);
+                   e_clip_x_prop, WpeXInfo.window, CurrentTime);
  XFlush(WpeXInfo.display);
  if (!e_clip_x_wait_notify(&ev))
  {
@@ -3891,7 +4032,7 @@ static char *e_clip_x_read_selection(Atom sel, int *len)
  if (type == WpeXInfo.incr_atom)
  {
   e_clip_x_drop_announcement();      /* the notice of the INCR property itself is not a piece */
-  XDeleteProperty(WpeXInfo.display, WpeXInfo.window, WpeXInfo.property_atom);
+  XDeleteProperty(WpeXInfo.display, WpeXInfo.window, e_clip_x_prop);
   XFlush(WpeXInfo.display);
   whole = e_clip_x_receive_pieces(&b);
  }
@@ -3901,7 +4042,7 @@ static char *e_clip_x_read_selection(Atom sel, int *len)
   whole = 0;
  }
  else
-  XDeleteProperty(WpeXInfo.display, WpeXInfo.window, WpeXInfo.property_atom);
+  XDeleteProperty(WpeXInfo.display, WpeXInfo.window, e_clip_x_prop);
  if (prop)
   XFree(prop);
  if (!whole || b.used == 0)
