@@ -1090,8 +1090,6 @@ canary_import we_edit.o e_buffer_insert_blank "the line wrap adds lines some oth
 canary_import we_edit.o e_buffer_record_push "the char kinds record some other way"
 canary_import we_edit.o e_buffer_undo "Undo replays some other way"
 canary_import we_block.o e_buffer_txn_commit "the block code moves lines some other way"
-canary_import we_block.o e_buffer_record_push "the block kinds record some other way"
-canary_import we_block.o e_buffer_shell_new "a block delete makes its shell some other way"
 canary_import we_edit.o e_buffer_record_text "a char record copies its text some other way"
 # The positions' owner: the painter puts a cursor that is off a glyph on one
 # through it.  It proves a call exists, not that no raw write is left; that

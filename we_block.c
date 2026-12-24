@@ -1459,7 +1459,9 @@ static int e_blk_delete_as_rows(FENSTER *f, int rewrap)
  {
   e_blk_mark_source_left(&op);
   /* Ctrl-U marks the block again, the cursor behind it; Ctrl-R leaves the cursor where the text began */
-  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &end, &b->b);
+  POINT left = b->b;
+
+  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &end, &left);
  }
  else
   e_buffer_cursor_set(b, cursor.y, cursor.x);
@@ -1656,9 +1658,12 @@ static int e_blk_move_as_rows(FENSTER *f)
  r = e_blk_op_make(&op, prepared);
  if (r == E_BLOCK_MOVED)
  {
+  POINT landed;
+
   e_blk_show_moved(&op, f);
+  landed = b->b;
   /* Ctrl-U marks the block where it was, the cursor behind it; Ctrl-R marks it where it landed */
-  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &end, &b->b);
+  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &end, &landed);
  }
  e_buffer_test_fault_leave(fault);
  e_buffer_step_end(b);
@@ -1918,7 +1923,9 @@ static int e_copy_block_as_rows(int x, int y, BUFFER *bs, BUFFER *bd, FENSTER *f
    e_selection_end(f);      /* Selection mode: the pasted text is not selected, nor after Redo */
   /* Ctrl-U ends where the copy began with the block the user had (it brings back no
      text); Ctrl-R behind the copy, with it marked */
-  e_buffer_cursor_view_keep(bd, e_buffer_step_pieces(bd), &there, &bd->b);
+  POINT behind = bd->b;
+
+  e_buffer_cursor_view_keep(bd, e_buffer_step_pieces(bd), &there, &behind);
  }
  e_buffer_test_fault_leave(fault);
  e_buffer_step_end(bd);
