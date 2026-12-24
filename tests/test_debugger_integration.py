@@ -1597,6 +1597,7 @@ LONG_NAME_BREAK_LINE = 3          # return v * v; in leaf
 LONG_NAME_END = "z" * 10          # the name's end, never on a source line
 PGDN = "\033[6~"
 PGDN_MAX = 400                    # more pages than the longest row fills
+PGDN_SAME_MAX = 60                # more pages than the name's one repeated letter fills
 
 
 def _start_long_name_session(w):
@@ -1613,11 +1614,15 @@ def _start_long_name_session(w):
 def _page_down_to(w, text):
     """Page the active window down until @text is on the screen or the window
     ends, and say whether it is.  The Watches and Stack windows take PgDn,
-    not Ctrl-PgDn, so the paging stops where the screen stops changing."""
+    not Ctrl-PgDn, so the paging stops where the screen stops changing.  One
+    unchanged screen is not the end: the pages of one long name all look the
+    same, and the frame names the line of the text, which is one line there."""
     before = None
+    same = 0
     for _ in range(PGDN_MAX):
         screen = _screen(w)
-        if text in screen or screen == before:
+        same = same + 1 if screen == before else 0
+        if text in screen or same > PGDN_SAME_MAX:
             break
         before = screen
         w.key(PGDN, delay=0.1)
