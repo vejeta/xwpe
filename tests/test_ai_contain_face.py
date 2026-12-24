@@ -422,6 +422,14 @@ def test_a_mask_with_a_place_it_would_hide_is_refused_naming_both(face, workspac
     assert not ran.exists(), "the command ran with the mask dropped"
 
 
+SLOW_PROBE = "xwpe-contain: Waiting for the sandbox probe"
+
+
+def _without_the_wait(said):
+    """What a run said, less the line it adds when the machine is slow to answer the look at the sandbox."""
+    return "".join(line for line in said.splitlines(keepends=True) if not line.startswith(SLOW_PROBE))
+
+
 # @scenario SC-ai-contain-face-swap-closed
 @needs("fact:namespaces")
 @pytest.mark.parametrize("name", [".ssh", ".netrc"])
@@ -435,8 +443,9 @@ def test_a_swapped_credential_place_says_so_as_a_listed_one_does(face, workspace
     target.mkdir() if name == ".ssh" else target.write_text("")
     listed = face(["--workspace", str(workspace), "--rw", str(credential), "--", "/bin/true"])
     swapped = face(["--workspace", str(workspace), "--swap", "%s:%s" % (credential, target), "--", "/bin/true"])
-    assert "credentials are kept" in listed.stderr, listed.stderr
-    assert swapped.stderr == listed.stderr, "the swap said %r, a listed place says %r" % (swapped.stderr, listed.stderr)
+    says, as_listed = _without_the_wait(swapped.stderr), _without_the_wait(listed.stderr)
+    assert "credentials are kept" in as_listed, listed.stderr
+    assert says == as_listed, "the swap said %r, a listed place says %r" % (says, as_listed)
 
 
 SWAP_SEAM = "XWPE_AI_CONTAIN_SWAP"
