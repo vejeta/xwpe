@@ -450,8 +450,7 @@ static void fm_label_draw(FENSTER *f, int x, int limit, const char *plain, const
   for(i = 0; i < room; i++)
     e_pr_char(x + i, f->a.y + FM_LABEL_ROW, ' ', f->fb->nt.fb);
   (void)wpe_fit_start(shown, sizeof shown, label, room);
-  e_pr_str(x, f->a.y + FM_LABEL_ROW, shown, f->fb->nt.fb, hot, 1,
-           f->fb->nsnt.fb, f->fb->nt.fb);
+  (void)e_pr_text(x, f->a.y + FM_LABEL_ROW, shown, f->fb->nt.fb, 0, hot, f->fb->nsnt.fb);
 }
 
 /**
