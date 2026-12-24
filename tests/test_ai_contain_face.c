@@ -519,6 +519,17 @@ static int put_text(const char *path, const char *text)
 	return fclose(fp) == 0 && ok;
 }
 
+/** window_free - Give back what window_of made: the held block, the desktop and the window itself. */
+static void window_free(FENSTER *f)
+{
+	BUFFER *text = e_window_text(f);
+
+	e_window_drop(f);
+	free(text);
+	free(f->ed);
+	free(f);
+}
+
 /** window_of - A window of the owner's kind that holds the file @name of @folder, as a Save sees it. */
 static FENSTER *window_of(const char *folder, const char *name)
 {
@@ -578,12 +589,12 @@ static void test_a_question_nobody_sees_is_answered_no(void)
 	f = window_of(folder, "t.c");
 	e_window_text(f)->nul_dropped = NUL_DROPPED;
 	check_declined("nul question", f, path, KEPT_TEXT);
-	e_window_drop(f);
+	window_free(f);
 	f = window_of(folder, "t.c");
 	if (!put_text(other, REPLACER_TEXT) || rename(other, path) != 0)
 		fail("replacer", "the file could not be replaced");
 	check_declined("replaced question", f, path, REPLACER_TEXT);
-	e_window_drop(f);
+	window_free(f);
 	test_dir_remove_tree(folder);
 }
 
