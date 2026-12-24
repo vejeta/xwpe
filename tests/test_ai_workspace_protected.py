@@ -398,6 +398,52 @@ def _asks_for(tmp_path, ws, rel, why):
     assert not target.exists(), "a refused write to %s landed (%s)" % (rel, why)
 
 
+# @scenario SC-ai-agent-105-nested
+@pytest.mark.parametrize("rel", ["AGENTS.md", ".husky/pre-commit", ".claude/settings.json", "tools/hooks/pre-commit"])
+@pytest.mark.parametrize("project", ["p", "group/p"])
+def test_a_project_below_the_workspace_is_protected_as_a_workspace_is(tmp_path, project, rel):
+    """The editor is started in the folder that holds his projects: what git, the editor or the engine runs of
+    one of them asks all the same."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _real_repo(ws / project)
+    host_git.run(["-C", str(ws / project), "config", "core.hooksPath", "tools/hooks"], check=True,
+                 home=tmp_path / "home", stdout=subprocess.DEVNULL)
+    _asks_for(tmp_path, ws, "%s/%s" % (project, rel), "a project below the workspace")
+
+
+# @scenario SC-ai-agent-105-nested
+@pytest.mark.parametrize("rel", ["p/src/main.c", "loose/AGENTS.md"])
+def test_an_ordinary_file_below_the_workspace_lands_unasked(tmp_path, rel):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _real_repo(ws / "p")
+    box, txt = _agent_write_from(tmp_path, ws, "t.c", ws / rel, "n")
+    assert not box, "an ordinary write asked:\n" + box
+    assert (ws / rel).exists()
+
+
+# @scenario SC-ai-agent-105-home-below
+@pytest.mark.parametrize("rel", [".gitconfig", ".ssh/authorized_keys", "bin/tool"])
+def test_what_starts_by_itself_in_a_home_below_the_workspace_asks(tmp_path, rel):
+    ws = tmp_path / "ws"
+    home = ws / "someone"
+    (home / rel).parent.mkdir(parents=True)
+    reply = "TOOL write_file %s\nplanted\n@@END@@TURN@@DONE wrote it" % (home / rel)
+    env = _env(tmp_path, reply, "auto")
+    env.update(HOME=str(home), XWPE_TEST_HOME_IS_A_PROJECT="0")
+    with WpeSession(str(ws), SEED, env_extra=env, filename="t.c") as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("write the file"); s.key("\r", delay=1.0)
+        box = _write_box(s, tmp_path)
+        if box:
+            s.key("n", delay=0.8)
+        s._drain(1.5)
+        _wait_run_done(s, tmp_path)
+    assert PROTECTED_WORD in box, "a start file of the home was written unasked:\n" + box
+    assert not (home / rel).exists()
+
+
 # @scenario SC-ai-agent-105-hooks-global
 def test_under_auto_a_hooks_folder_the_users_own_gitconfig_names_asks(tmp_path):
     """core.hooksPath set in ~/.gitconfig, not in the repository: git runs the

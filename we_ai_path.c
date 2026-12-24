@@ -436,6 +436,30 @@ static int path_in_git_machinery(const char *rroot, const char *rpath)
 }
 
 /**
+ * path_protected_in_a_project_below - Does a project below the workspace protect this file?
+ * @rroot: the workspace, resolved; @rpath: the file below it, resolved.
+ *
+ * What the user gains: started in the folder that holds his projects (or in his home), the assistant asks before it
+ * changes the hooks, the instructions or the engine's settings of one of them, as it does when he starts in that
+ * project.  A project is a folder with a git repository of its own; each one on the way to the file is asked.
+ * Return: 1 when one of them protects it.
+ */
+static int path_protected_in_a_project_below(const char *rroot, const char *rpath)
+{
+ char dir[WPE_PATH_RESOLVED_MAX], gitdir[WPE_PATH_RESOLVED_MAX], *slash;
+ size_t n = strlen(rroot);
+
+ if (wpe_path_copy(dir, sizeof dir, rpath) != 0) return 1;                    /* it cannot be told: ask */
+ while ((slash = strrchr(dir, '/')) != NULL && slash != dir) {
+  *slash = '\0';
+  if (strlen(dir) <= n) return 0;                                             /* the workspace was asked already */
+  if (!path_git_folder(dir, gitdir, sizeof gitdir)) continue;
+  if (path_names_a_protected_top(rpath + strlen(dir) + 1) || path_in_git_machinery(dir, rpath)) return 1;
+ }
+ return 0;
+}
+
+/**
  * wpe_path_is_protected - Is a place under the workspace one whose content runs code?
  * @rroot: the workspace, resolved; @rpath: the file, resolved.
  *
@@ -451,8 +475,8 @@ static int path_in_git_machinery(const char *rroot, const char *rpath)
  * ".gitattributes" component at any depth, lies in the folder a top-level
  * .git file names, lies in a place git itself says it runs or reads (the
  * hooks folder core.hooksPath names, a config file, a script a value names),
- * or is any file of a repository whose git could not be asked; 0 otherwise,
- * and for a path that is not under @rroot at all.
+ * or is any file of a repository whose git could not be asked; the same for
+ * each project below the workspace that holds it; 0 otherwise, and for a path that is not under @rroot at all.
  */
 int wpe_path_is_protected(const char *rroot, const char *rpath)
 {
@@ -467,7 +491,7 @@ int wpe_path_is_protected(const char *rroot, const char *rpath)
  if (path_names_a_protected_top(rel)) return 1;
  if (path_passes_a_git_folder(rel)) return 1;
  if (path_has_component(rel, PATH_GITATTRIBUTES_NAME)) return 1;
- return path_in_git_machinery(rroot, rpath);
+ return path_in_git_machinery(rroot, rpath) || path_protected_in_a_project_below(rroot, rpath);
 }
 
 /**

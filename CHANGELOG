@@ -3140,6 +3140,11 @@ Changes
   command of Claude Code is asked about there, and in a dotfiles project auto
   asks about commands too.
 
+* With the editor started in a folder that holds your projects, the assistant
+  changed a project's hooks (.husky, what core.hooksPath names), its AGENTS.md
+  or its engine settings unasked at edits and auto.  It asks in every project
+  below the folder now, as it does when you start in the project.
+
 * A machine with only cc and c++ (FreeBSD and OpenBSD, whose compiler is
   clang under those names) now builds C and C++ files without a setting.  The
   default compiler of each is found once per session: gcc if it is on the PATH,
