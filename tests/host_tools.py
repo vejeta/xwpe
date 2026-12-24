@@ -901,6 +901,29 @@ def _ask_sanitizers():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+LONG_PROGRAM_STEM = 250     # a program named by this many bytes and ".e": the longest a source's name can make
+
+
+def _ask_long_program_name():
+    """`yes` when the system's own cc writes a program named by LONG_PROGRAM_STEM bytes and ".e", else `no`
+    and why (FreeBSD's and OpenBSD's linker makes a temporary name beside the output, and a name that long
+    leaves no room for it)."""
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc:
+        return "no: no cc on this host"
+    folder = tempfile.mkdtemp(prefix="xwpe-fact-")
+    try:
+        source = os.path.join(folder, "probe.c")
+        program = os.path.join(folder, "p" * LONG_PROGRAM_STEM + ".e")
+        with open(source, "w") as fh:
+            fh.write("int main(void)\n{\n return 0;\n}\n")
+        if _run_status([cc, "-o", program, source]) != 0 or not os.path.exists(program):
+            return "no: the cc cannot write a program with a name of that length"
+        return YES
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _ask_plain_userns():
     """`yes` or `no`: `unshare -Ur true`, which a runner may refuse while bubblewrap works."""
     unshare = shutil.which("unshare")
@@ -1271,6 +1294,7 @@ FACTS = collections.OrderedDict([
     ("address-space-limit", Fact(_ask_address_space_limit, "this system enforces an address-space limit (RLIMIT_AS)")),
     ("ld-preload", Fact(_ask_ld_preload, "a program started with LD_PRELOAD loads the library it names")),
     ("sanitizers", Fact(_ask_sanitizers, "gcc builds a program with the address and undefined-behaviour checkers")),
+    ("long-program-name", Fact(_ask_long_program_name, "the system's cc writes a program named by 252 bytes")),
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
     ("make-names-its-line", Fact(_ask_make_names_its_line, "make names the makefile's line of a failed recipe")),
     ("file-holders", Fact(_ask_file_holders, "the host can say which processes hold a file open (procfs or lsof)")),
@@ -1296,6 +1320,7 @@ DECLARABLE = {
     "address-space-limit": "this system does not enforce an address-space limit: %s",
     "ld-preload": "this host's loader does not honour LD_PRELOAD (a row that interposes a library cannot run): %s",
     "sanitizers": "this host's gcc cannot build and run a program with the sanitizers: %s",
+    "long-program-name": "this system's cc cannot write a program named by 252 bytes: %s",
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
     "make-names-its-line": "this make does not name the line of a failed recipe (GNU make 4.0 or later needed): %s",
     "file-holders": "this host cannot say which processes hold a file open: %s",

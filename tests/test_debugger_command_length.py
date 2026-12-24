@@ -294,28 +294,12 @@ def test_pdb_go_to_cursor_in_a_script_under_a_very_deep_folder_stops_there(tmp_p
 
 F9 = "\033[20~"                     # Make: compile and link
 STEM_BYTES = [80, 200, 250]        # a source's name before ".c": the link used to cut it at 79
+# The longest stem asks the host whether its cc writes a program with a name that long (FreeBSD's and
+# OpenBSD's linker makes a temporary name beside the output and a name that long leaves no room for it).
+LONG_NAME = needs("fact:long-program-name")
+STEM_PARAMS = [pytest.param(n, marks=LONG_NAME if n == 250 else (), id="%d-byte-stem" % n) for n in STEM_BYTES]
 HELLO_C = '#include <stdio.h>\nint main(void)\n{\n puts("linked");\n return 0;\n}\n'
 BUILD_WAIT = 30                    # a compile and a link of a small file
-LINKER_PROBE_C = "int main(void)\n{\n return 0;\n}\n"
-
-
-def _skip_where_the_linker_refuses_the_name(tmp_path, stem):
-    """Skip a row whose program is named by @stem + ".e" bytes where the system's own
-    cc cannot write a program of that name (FreeBSD's and OpenBSD's linker makes a
-    temporary name beside the output and a name that long leaves no room for it).  The
-    probe is the build the editor would run, so a name the cc takes is never skipped."""
-    folder = tmp_path / "linker-probe"
-    folder.mkdir(exist_ok=True)
-    (folder / "probe.c").write_text(LINKER_PROBE_C)
-    program = folder / ("p" * stem + ".e")
-    try:
-        done = subprocess.run(["cc", "-o", str(program), str(folder / "probe.c")],
-                              capture_output=True, timeout=CANARY_S)
-    except (OSError, subprocess.TimeoutExpired):
-        return
-    if done.returncode != 0 or not program.exists():
-        pytest.skip("this system's cc cannot write a program named by %d bytes: %s"
-                    % (stem + 2, done.stderr.decode(errors="replace").strip()[:120]))
 
 
 def _program_prints(path):
@@ -326,14 +310,13 @@ def _program_prints(path):
 
 # @scenario SC-debug-130
 @needs("gcc|cc")
-@pytest.mark.parametrize("stem", STEM_BYTES, ids=["%d-byte-stem" % n for n in STEM_BYTES])
+@pytest.mark.parametrize("stem", STEM_PARAMS)
 def test_a_source_with_a_long_name_builds_and_the_program_runs(tmp_path, stem):
     """The link names the program from the source's name without its
     extension, as the build's plan does.  The link kept that name in 80
     bytes, so a source over 79 bytes was compiled and then refused at the
     link ("a word the plan did not show").  Both now take the one name the
     plan judged: F9 makes the program and it runs."""
-    _skip_where_the_linker_refuses_the_name(tmp_path, stem)
     folder = LongFolder(tmp_path, tmp_path / "ws")
     name = "s" * stem
     program = folder.ws / (name + ".e")
@@ -353,7 +336,8 @@ LONG_SOURCE_STEM = 250             # a source name of 252 bytes, as long as a na
 # @scenario SC-debug-131
 @needs_gdb
 @pytest.mark.parametrize("interface", INTERFACES)
-@pytest.mark.parametrize("stem", [10, LONG_SOURCE_STEM], ids=["short-name-control", "250-byte-name"])
+@pytest.mark.parametrize("stem", [pytest.param(10, id="short-name-control"),
+                                  pytest.param(LONG_SOURCE_STEM, marks=LONG_NAME, id="250-byte-name")])
 def test_gdb_a_breakpoint_in_a_source_with_a_long_name_stops_there(tmp_path, stem, interface):
     """gdb names a breakpoint by the source's file name, so a source whose
     name is 252 bytes makes a break command over 255 (a console command or
@@ -362,7 +346,6 @@ def test_gdb_a_breakpoint_in_a_source_with_a_long_name_stops_there(tmp_path, ste
     The breakpoint is set before the start and the program stops on its line
     instead of running to its end.  The short name is the control: the same
     keys with a name that never made a long command."""
-    _skip_where_the_linker_refuses_the_name(tmp_path, stem)
     ws = tmp_path / "ws"
     ws.mkdir()
     folder = LongFolder(tmp_path, ws)

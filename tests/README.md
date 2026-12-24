@@ -116,7 +116,8 @@ enforced, measured by mapping past it; `ld-preload`: a program started with
 `LD_PRELOAD` loads the library, measured with one that speaks when loaded (the
 rows that put a library in front of the editor, as tests/x11/test_macos_resize.py
 does, skip on macOS, whose loader asks for another variable); `sanitizers`: gcc
-builds and runs a program with the address and undefined-behaviour checkers; `stub-host`; `file-holders`: /proc or
+builds and runs a program with the address and undefined-behaviour checkers; `long-program-name`: the
+system's cc writes a program named by 252 bytes; `stub-host`; `file-holders`: /proc or
 lsof can say which processes hold a file open; `read-count`: /proc/<pid>/io
 counts the read calls of a process; `make-names-its-line`: make
 writes `[Makefile:2: all]`, which GNU make 3.81 on macOS does not).  The
