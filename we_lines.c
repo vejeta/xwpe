@@ -414,77 +414,11 @@ int e_line_duplicate_up(FENSTER *f)
 
 /* ---- places of the text by line ---- */
 
-/* A place of the text that rows the command adds do not move: the number of
-   its line, and its byte offset from the first byte of that line, counted
-   through every row the line runs over.  A place below the last row has the
-   line numbers after the last line. */
+/* Where the cursor and the block will stand once the command has been made:
+   by line, so rows the command adds do not move them. */
 typedef struct {
- int line, flat;
-} ELinePoint;
-
-/* Where the cursor and the block will stand once the command has been made. */
-typedef struct {
- ELinePoint cursor, begin, end;
+ WpeLinePlace cursor, begin, end;
 } ELineCarry;
-
-/**
- * e_lines_point_note - Name the place (@p) of the text as a line and an
- * offset in it.
- * @b: the text; @p: a row and a byte column; @lp: out.
- */
-static void e_lines_point_note(BUFFER *b, const POINT *p, ELinePoint *lp)
-{
- int y, line = 0, flat = 0;
-
- for (y = 0; y < p->y && y < b->mxlines; y++)
- {
-  if (wpe_row_ends_line(b, y))
-  {
-   line++;
-   flat = 0;
-  }
-  else
-   flat += wpe_row_len(b, y);
- }
- if (p->y > b->mxlines)
-  line += p->y - b->mxlines;
- lp->line = line;
- lp->flat = (p->y >= b->mxlines) ? p->x : flat + p->x;
-}
-
-/**
- * e_lines_point_place - The row and byte column a line and an offset in it
- * stand at in the text as it is now.
- * @b: the text; @lp: the place; @p: out.
- *
- * An offset at the end of a row that goes on in the row below is that row's
- * first byte.
- */
-static void e_lines_point_place(BUFFER *b, const ELinePoint *lp, POINT *p)
-{
- int y = 0, line = 0, left = lp->flat, len;
-
- while (y < b->mxlines && line < lp->line)
- {
-  if (wpe_row_ends_line(b, y))
-   line++;
-  y++;
- }
- if (y >= b->mxlines)
- {
-  p->y = b->mxlines + (lp->line - line);
-  p->x = lp->flat;
-  return;
- }
- for (len = wpe_row_len(b, y); left >= len && !wpe_row_ends_line(b, y) && y < b->mxlines - 1;
-      len = wpe_row_len(b, y))
- {
-  left -= len;
-  y++;
- }
- p->y = y;
- p->x = (left < len) ? left : len;
-}
 
 /**
  * e_lines_line_len - The bytes of the line that starts at row @y, on however
@@ -511,19 +445,19 @@ static int e_lines_line_len(BUFFER *b, int y)
  * of the same character as before, however many blanks the line lost and on
  * whichever of the line's rows the character stands now.
  */
-static void e_unindent_cursor_keep(BUFFER *b, const ELinePoint *at, int len)
+static void e_unindent_cursor_keep(BUFFER *b, const WpeLinePlace *at, int len)
 {
- ELinePoint start, now;
+ WpeLinePlace start, now;
  POINT p;
 
  start.line = at->line;
- start.flat = 0;
- e_lines_point_place(b, &start, &p);
+ start.byte = 0;
+ e_buffer_row_place(b, &start, &p);
  now.line = at->line;
- now.flat = at->flat - (len - e_lines_line_len(b, e_lines_first_row(b, p.y)));
- if (now.flat < 0)
-  now.flat = 0;
- e_lines_point_place(b, &now, &p);
+ now.byte = at->byte - (len - e_lines_line_len(b, e_lines_first_row(b, p.y)));
+ if (now.byte < 0)
+  now.byte = 0;
+ e_buffer_row_place(b, &now, &p);
  e_buffer_cursor_set(b, p.y, p.x);
 }
 
@@ -546,8 +480,8 @@ static void e_unindent_block_back(BUFFER *b, int had_block, const ELineCarry *at
   e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
   return;
  }
- e_lines_point_place(b, &at->begin, &begin);
- e_lines_point_place(b, &at->end, &end);
+ e_buffer_row_place(b, &at->begin, &begin);
+ e_buffer_row_place(b, &at->end, &end);
  e_buffer_block_set(b, &begin, &end);
 }
 
@@ -576,9 +510,9 @@ int e_unindent(FENSTER *f)
  b = e_window_text(f);
  s = e_window_screen(f);
  e_lines_place_note(f, &at);
- e_lines_point_note(b, &at.cursor, &by_line.cursor);
- e_lines_point_note(b, &at.begin, &by_line.begin);
- e_lines_point_note(b, &at.end, &by_line.end);
+ e_buffer_line_place(b, &at.cursor, &by_line.cursor);
+ e_buffer_line_place(b, &at.begin, &by_line.begin);
+ e_buffer_line_place(b, &at.end, &by_line.end);
  len = e_lines_line_len(b, e_lines_first_row(b, b->b.y));
  if (at.had_block && by_line.begin.line != by_line.end.line)
  {
@@ -1020,13 +954,13 @@ static int e_comment_edit_at(const ECommentEdit *ed, const int *pre, int i)
  * marks make the line wrap.  Any other place stays on its line.
  */
 static void e_comment_carry_point(BUFFER *b, const EComment *plan, const POINT *p, int is_cursor,
-                                  ELinePoint *lp)
+                                  WpeLinePlace *lp)
 {
  ECommentEdit ed[E_COMMENT_EDITS];
  int pre[E_COMMENT_EDITS];
  int ls, le, n, i;
 
- e_lines_point_note(b, p, lp);
+ e_buffer_line_place(b, p, lp);
  if (p->y < plan->y0 || p->y > plan->y1 || p->y >= b->mxlines)
   return;
  ls = e_lines_first_row(b, p->y);
@@ -1037,7 +971,7 @@ static void e_comment_carry_point(BUFFER *b, const EComment *plan, const POINT *
  for (i = 0; i < n; i++)
   pre[i] = e_lines_flat_in_line(b, ls, ed[i].y, ed[i].x);
  for (i = 0; i < n; i++)
-  e_comment_edit_carry(&ed[i], e_comment_edit_at(ed, pre, i), &lp->flat, is_cursor);
+  e_comment_edit_carry(&ed[i], e_comment_edit_at(ed, pre, i), &lp->byte, is_cursor);
 }
 
 /**
@@ -1073,11 +1007,11 @@ static void e_comment_place_put(BUFFER *b, const ELinesPlace *at, const ELineCar
 {
  ELinesPlace after;
 
- e_lines_point_place(b, &carry->cursor, &after.cursor);
+ e_buffer_row_place(b, &carry->cursor, &after.cursor);
  if (at->had_block)
  {
-  e_lines_point_place(b, &carry->begin, &after.begin);
-  e_lines_point_place(b, &carry->end, &after.end);
+  e_buffer_row_place(b, &carry->begin, &after.begin);
+  e_buffer_row_place(b, &carry->end, &after.end);
   e_buffer_block_set(b, &after.begin, &after.end);
  }
  e_buffer_cursor_set(b, after.cursor.y, after.cursor.x);

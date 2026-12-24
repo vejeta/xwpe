@@ -195,6 +195,17 @@ void   e_buffer_pos_step(BUFFER *b, POINT *p, int dir);
 int    e_buffer_line_of_row(const BUFFER *b, int row);   /* the file's line of a row */
 int    e_buffer_row_of_line(const BUFFER *b, int line);  /* the first row of a file's line */
 int   *e_buffer_line_table(const BUFFER *b, int *nrows);  /* the line of every row, one walk */
+
+/* A place of the text that does not depend on where its line wraps: the line
+   of the file, counted from 0, and the byte of that line, counted through
+   every row the line stands on. */
+typedef struct
+{
+ int line, byte;
+} WpeLinePlace;
+
+void   e_buffer_line_place(const BUFFER *b, const POINT *p, WpeLinePlace *lp);
+void   e_buffer_row_place(const BUFFER *b, const WpeLinePlace *lp, POINT *p);
 void   e_buffer_cursor_set(BUFFER *b, int y, int x);
 void   e_buffer_cursor_set_col(BUFFER *b, int y, int col);
 void   e_buffer_cursor_step(BUFFER *b, int dir);

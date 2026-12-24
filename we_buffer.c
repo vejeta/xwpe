@@ -934,6 +934,71 @@ int e_buffer_row_of_line(const BUFFER *b, int line)
 }
 
 /**
+ * e_buffer_line_place - The place @p of the text as a line of the file and a
+ * byte of that line.
+ * @b: the text; @p: a row and a byte column; @lp: out.
+ *
+ * Whatever leaves the editor or outlives a change of the rows (a request to a
+ * language server, a mark kept from its answer, the cursor over a command that
+ * makes a line wrap) names its place this way, since where the editor wraps a
+ * line is nobody else's business.  A place below the last row has the line
+ * numbers after the last line.
+ */
+void e_buffer_line_place(const BUFFER *b, const POINT *p, WpeLinePlace *lp)
+{
+ int y, line = 0, byte = 0;
+
+ for (y = 0; y < p->y && y < b->mxlines; y++)
+ {
+  if (wpe_row_ends_line(b, y))
+  {
+   line++;
+   byte = 0;
+  }
+  else
+   byte += wpe_row_len(b, y);
+ }
+ if (p->y > b->mxlines)
+  line += p->y - b->mxlines;
+ lp->line = line;
+ lp->byte = (p->y >= b->mxlines) ? p->x : byte + p->x;
+}
+
+/**
+ * e_buffer_row_place - The row and byte column the place @lp stands at in the
+ * text as it is now: the other direction of e_buffer_line_place.
+ * @b: the text; @lp: the place; @p: out.
+ *
+ * A byte at the end of a row that goes on in the row below is that row's
+ * first one; a byte past the end of its line is the line's end.
+ */
+void e_buffer_row_place(const BUFFER *b, const WpeLinePlace *lp, POINT *p)
+{
+ int y = 0, line = 0, left = lp->byte, len;
+
+ while (y < b->mxlines && line < lp->line)
+ {
+  if (wpe_row_ends_line(b, y))
+   line++;
+  y++;
+ }
+ if (y >= b->mxlines)
+ {
+  p->y = b->mxlines + (lp->line - line);
+  p->x = lp->byte;
+  return;
+ }
+ for (len = wpe_row_len(b, y); left >= len && !wpe_row_ends_line(b, y) && y < b->mxlines - 1;
+      len = wpe_row_len(b, y))
+ {
+  left -= len;
+  y++;
+ }
+ p->y = y;
+ p->x = (left < len) ? left : len;
+}
+
+/**
  * e_buffer_line_table - The line of the file of every row of @b, made in one
  * walk of the rows.
  * @b: the text; @nrows: receives the number of rows.
