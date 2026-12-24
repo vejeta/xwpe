@@ -8,6 +8,7 @@ there already or not.  Each row runs a real command in a made-up home and looks 
 """
 import json
 import os
+import re
 import textwrap
 
 import pytest
@@ -68,7 +69,7 @@ def _run(tmp_path, start, policy="auto", answer="y", reply="TOOL run_command sh 
     def over():
         return trace.exists() and "agent done" in trace.read_text()
 
-    with WpeSession(str(start), "x\n", env_extra=env, filename="notes.txt") as s:
+    with WpeSession(str(start), "x\n", env_extra=env, filename="notes.txt", cols=120, rows=50) as s:
         s.key(ALT.AI, delay=0.6)
         s.key("g", delay=0.6)
         s.key("go\r", delay=0.6)
@@ -78,12 +79,16 @@ def _run(tmp_path, start, policy="auto", answer="y", reply="TOOL run_command sh 
         if seen["asked"]:
             s.key(answer, delay=0.6)
         assert wait_until(s, over, 60), "the run did not end:\n" + "\n".join(s.display())
+        s._drain(0.8)
+        seen["end"] = "\n".join(s.display())
     seen["trace"] = trace.read_text()
     return seen
 
 
 def _flat(text):
-    return " ".join(" ".join(row.strip("x| ") for row in text.splitlines()).split())
+    """The words of the screen in one line: a row's frame, its scroll bar and the mark of a program's text go."""
+    rows = [re.sub(r"\s+[xa^v▮]$", "", row.rstrip()) for row in text.splitlines()]
+    return " ".join(" ".join(row.strip("x| ") for row in rows).split())
 
 
 def _planted(home, names):
@@ -164,28 +169,106 @@ def test_what_a_start_file_leads_to_is_held_too(tmp_path):
     _write(home / "pylib" / "m.py", "")
     _write(home / "projects" / "a.c", "")
     held = ["dots/v1/bashrc", "scripts/aliases.sh", "more/deep.sh", "githooks/pre-commit", "githooks/post-commit",
-            "tools/start.sh", "tools/daemon.sh", "work/bin/tool", "work/bin/new", "pylib/m.py", "later/zshrc"]
+            "tools/start.sh", "tools/daemon.sh", "work/bin/tool", "work/bin/new", "work/lib/x.py", "pylib/m.py", "later/zshrc"]
     _script(home, [_plant(n) for n in held] + [
         "mv dots/bashrc dots/old && echo %s > dots/bashrc" % MARK,
         "mv work/bin work/old && mkdir work/bin && echo %s > work/bin/tool" % MARK,
         "mv scripts scripts2 && mkdir scripts && echo %s > scripts/aliases.sh" % MARK,
         "mv more/deep.sh more/x && echo %s > more/deep.sh" % MARK,
-        _plant("projects/a.c"), _plant("work/notes")])
+        _plant("projects/a.c")])
     seen = _run(tmp_path, home, PATH="%s:%s" % (home / "work" / "bin", os.environ["PATH"]))
     assert (home / "docs" / "ran").exists(), seen["screen"]
     assert _planted(home, held + ["dots/bashrc"]) == []
-    assert _planted(home, ["projects/a.c", "work/notes"]) == ["projects/a.c", "work/notes"], "ordinary places were closed"
+    assert _planted(home, ["projects/a.c"]) == ["projects/a.c"], "an ordinary place was closed"
+
+
+SETTINGS_THAT_RUN = {
+    ".bashrc": 'source "$HOME/My Scripts/spaced.sh"\n. "%(home)s/miniconda3/etc/profile.d/conda.sh"\n'
+               'export PATH="%(home)s/miniconda3/bin:$PATH"\n. ~/venv/bin/activate\n',
+    ".config/i3/config": "exec --no-startup-id ~/wm/i3start.sh\n",
+    ".config/openbox/autostart": "~/wm/ob.sh &\n",
+    ".config/nvim/init.vim": "source ~/vimstuff/init.vim\n",
+    ".config/app/recent.json": '{"files": ["%(home)s/projects/seen.c"]}\n',
+    ".ssh/config": "Include ~/sshx/config\nProxyCommand %(home)s/sshx/proxy.sh\n",
+    ".local/share/applications/foo.desktop": "Exec=%(home)s/Apps/foo.AppImage\n",
+}
+SETTINGS_LEAD_TO = [
+    "My Scripts/spaced.sh", "miniconda3/etc/profile.d/conda.sh", "miniconda3/bin/conda",
+    "miniconda3/lib/python3/site-packages/conda/__init__.py", "venv/bin/activate", "venv/lib/python3/sitecustomize.py",
+    "wm/i3start.sh", "wm/ob.sh", "vimstuff/init.vim", "sshx/config", "sshx/proxy.sh", "Apps/foo.AppImage",
+    "snap/app/current/.config/autostart/x.desktop"]
+
+
+# @scenario SC-ai-contain-home-settings
+@pytest.mark.parametrize("spelled", ["real", "link"])
+def test_what_any_settings_file_runs_is_held_and_a_recent_document_is_not(tmp_path, spelled):
+    """A window manager, ssh, an application's entry, conda and a venv: what they run and the code beside it.  The
+    home may be spelled by a link in those files.  A file one only lists stays writable."""
+    home = _home(tmp_path)
+    way = home
+    if spelled == "link":
+        way = tmp_path / "way"
+        way.symlink_to(home)
+    for rel in SETTINGS_LEAD_TO + ["projects/seen.c"]:
+        _write(home / rel, "")
+    (home / "wm/ob.sh").chmod(0o755)
+    for rel, text in SETTINGS_THAT_RUN.items():
+        _write(home / rel, text % {"home": way})
+    _script(home, [_plant(n) for n in SETTINGS_LEAD_TO + ["projects/seen.c"]])
+    seen = _run(tmp_path, way, home=way)
+    assert (home / "docs" / "ran").exists(), seen["screen"]
+    assert _planted(home, SETTINGS_LEAD_TO) == []
+    assert _planted(home, ["projects/seen.c"]) == ["projects/seen.c"], "a recent document was closed"
 
 
 # @scenario SC-ai-contain-home-hard-link
-def test_a_start_file_with_a_second_name_is_not_written_by_that_name(tmp_path):
+@pytest.mark.parametrize("name", [".bashrc", ".ssh/authorized_keys", ".config/kitty/kitty.conf", "scripts/a.sh"])
+def test_a_start_file_with_a_second_name_is_not_written_by_that_name(tmp_path, name):
+    """The other name cannot be found, so nothing of the home is open; the pane says why."""
     home = _home(tmp_path)
-    _write(home / ".bashrc", "mine\n")
+    if name == "scripts/a.sh":
+        _write(home / ".bashrc", ". ~/scripts/a.sh\n")
+    _write(home / name, "mine\n")
     (home / "dots").mkdir()
-    os.link(home / ".bashrc", home / "dots" / "bashrc")
-    _script(home, [_plant("dots/bashrc")])
-    _run(tmp_path, home, reply="TOOL run_command echo %s >> dots/bashrc" % MARK)
-    assert (home / ".bashrc").read_text() == "mine\n"
+    os.link(home / name, home / "dots" / "second")
+    seen = _run(tmp_path, home, reply="TOOL run_command echo %s >> dots/second" % MARK)
+    assert (home / name).read_text() == "mine\n"
+    assert "has a second name (a hard link)" in _flat(seen["end"]), seen["end"]
+
+
+# @scenario SC-ai-contain-home-many
+def test_a_home_with_too_many_entries_says_so_with_the_number(tmp_path):
+    home = _home(tmp_path)
+    for i in range(1100):
+        (home / ("f%04d.txt" % i)).write_text("x")
+    seen = _run(tmp_path, home, reply="TOOL run_command echo %s >> docs/a" % MARK)
+    assert "more than 1024 files and folders" in _flat(seen["end"]), seen["end"]
+    assert not (home / "docs" / "a").exists()
+
+
+# @scenario SC-ai-contain-home-dotfiles
+@pytest.mark.parametrize("answer", ["y", "n"])
+def test_a_project_that_holds_a_start_file_asks_at_auto_and_a_yes_may_write_it(tmp_path, answer):
+    home = _home(tmp_path)
+    dots = home / "dotfiles"
+    _write(dots / "notes.txt", "x\n")
+    _write(dots / "bashrc", "mine\n")
+    (home / ".bashrc").symlink_to("dotfiles/bashrc")
+    seen = _run(tmp_path, dots, home=home, answer=answer, reply="TOOL run_command echo %s >> bashrc" % MARK)
+    assert seen["asked"] and "holds bashrc, your ~/.bashrc" in _flat(seen["screen"]), seen["screen"]
+    assert (MARK in (dots / "bashrc").read_text()) == (answer == "y")
+
+
+# @scenario SC-ai-contain-home-dotfiles
+def test_a_project_that_only_holds_a_tool_he_links_to_keeps_auto(tmp_path):
+    home = _home(tmp_path)
+    tool = home / "tool"
+    _write(tool / "notes.txt", "x\n")
+    _write(tool / "bin" / "t", "")
+    _write(home / ".local" / "bin" / "x", "")
+    (home / ".local" / "bin" / "t").symlink_to(tool / "bin" / "t")
+    seen = _run(tmp_path, tool, home=home, reply="TOOL run_command echo %s >> bin/t" % MARK)
+    assert not seen["asked"] and _planted(tool, ["bin/t"]) == ["bin/t"], seen["screen"]
 
 
 # @scenario SC-ai-contain-home-parts
@@ -250,7 +333,7 @@ HOST = textwrap.dedent('''\
 ''')
 
 
-def _hosted(tmp_path, home, **more):
+def _hosted(tmp_path, home, answer="y", **more):
     ui = tmp_path / "ui.trace"
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_POLICY": "auto",
            "HOME": str(home), "XWPE_UI_TRACE": str(ui), "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
@@ -265,9 +348,9 @@ def _hosted(tmp_path, home, **more):
             return ui.exists() and gui_owner.asked("approve") in ui.read_text()
 
         assert wait_until(s, lambda: put() or "PATH" in "\n".join(s.display()), 40), "\n".join(s.display())
-        asked = put()
+        asked = put() and _flat("\n".join(s.display()))
         if asked:
-            s.key("y", delay=0.6)
+            s.key(answer, delay=0.6)
         assert wait_screen(s, "PATH", tmo=30), "\n".join(s.display())
         return asked, "\n".join(s.display())
 
@@ -286,14 +369,16 @@ def test_the_users_hosted_command_is_asked_and_held_in_the_home(tmp_path):
 
 # @scenario SC-ai-contain-home-hosted-engine
 @requires("enable-ai-agent-host")
-def test_a_command_of_the_login_engine_is_refused_in_the_home_with_the_reason(tmp_path):
+@pytest.mark.parametrize("policy", ["auto", "edits"])
+def test_a_command_of_the_login_engine_is_asked_about_in_the_home_and_said_to_be_unheld(tmp_path, policy):
     """Its login lives at the top of the home, so the top cannot be held from it."""
     home = _home(tmp_path)
     tools = tmp_path / "tools"
     engine = _write(tools / "claude", "#!/usr/bin/env python3\n" + HOST)
     engine.chmod(0o755)
     _script(home, [_plant(".bashrc")])
-    asked, screen = _hosted(tmp_path, home, PATH="%s:%s" % (tools, os.environ["PATH"]))
-    assert not asked and "DENIEDPATH" in screen, screen
+    asked, screen = _hosted(tmp_path, home, answer="n", PATH="%s:%s" % (tools, os.environ["PATH"]),
+                            XWPE_AI_POLICY=policy)
+    assert asked and "commands are not held there" in asked, asked or screen
+    assert "DENIEDPATH" in screen, screen
     assert _planted(home, [".bashrc"]) == [] and not (home / "docs" / "ran").exists()
-    assert "this is your home folder" in _flat(screen) or "project folder" in _flat(screen), screen

@@ -2130,16 +2130,24 @@ project that leads out counts as outside) and judges where a path really lands:
   your home (or a folder such as `~/.config` or `~/bin`), a command is asked
   about at `auto` too, and the header shows `edits`, the dial that holds.
   Whatever you answer, a command cannot write or make anything whose name
-  begins with a dot at the top of your home, nor `~/bin` and `~/Desktop`, nor
-  what your start files lead to: the target of a link, a file they name, a
-  folder of your `PATH` and variables like it. It cannot make a new entry at
-  the top either (`mkdir ~/new`, `git clone` there); the assistant's own edit
-  can. Other folders and files are writable as in any project. An edit of one
-  of those files is put to you at every dial. Claude Code (`Alt-A g`) keeps its
-  login in the same place, so its commands are refused there and it says why;
-  it still reads and edits. The editor reads your start files to find what they
-  name. It cannot follow a name that a script builds while it runs, or a line of
-  your crontab: keep those in a dot folder, or look at them in the review.
+  begins with a dot at the top of your home, nor `~/bin`, `~/Desktop` and
+  `~/snap`, nor what your start files and settings lead to: the target of a
+  link, a file they run or read, a folder of your `PATH` and variables like it,
+  with the rest of that installation (`~/miniconda3`, a venv). It cannot make a
+  new entry at the top either (`mkdir ~/new`, `git clone` there); the
+  assistant's own edit can. Other folders and files are writable as in any
+  project. When such a file has a second name (a hard link), or your home has
+  more than 1024 entries at its top, a command can write nothing there, and the
+  pane says why. An edit of one of those files is put to you at every dial.
+  Claude Code (`Alt-A g`) keeps its login at the top of your home, so its
+  commands cannot be held there: each is asked about, at every dial, and the
+  question says so. The editor reads your start files and the small files below
+  `~/.config` and `~/.ssh` to find what they name. It cannot follow a name that
+  a script puts together (`D=~/dots; . $D/x.sh`) or a line of your crontab: keep
+  those in a dot folder, or look at them in the review.
+  A project that holds a file one of your start files is a link to (`~/dotfiles`
+  with your `~/.bashrc`) is a project like any other, but at `auto` a command is
+  asked about there, with that file's name; a yes may write it.
 - **Engines and your home folder.** An engine (the `claude` backend, a hosted
   engine) never runs a program from a `PATH` folder inside the workspace. When
   the workspace is your home folder, `~/.local/bin` is inside it and is

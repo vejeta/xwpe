@@ -2943,8 +2943,9 @@ Changes
   the assistant ran unasked and could write what your next shell or login runs:
   .bashrc, .profile, .config/autostart, ~/bin.  There a command is asked about
   now, and whatever the answer it cannot change those places, there already or
-  not.  An edit of one by the assistant asks too.  Commands of Claude Code are
-  refused in the home folder; start in a project for them.
+  not, nor what they lead to.  An edit of one by the assistant asks too.  Each
+  command of Claude Code is asked about there, and in a dotfiles project auto
+  asks about commands too.
 
 * A machine with only cc and c++ (FreeBSD and OpenBSD, whose compiler is
   clang under those names) now builds C and C++ files without a setting.  The

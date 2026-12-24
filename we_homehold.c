@@ -18,22 +18,24 @@ extern char **environ;
 
 /* The bounds of the look.  Past one of them nothing of the home is open, so a bound never lets a place out. */
 #define HOLD_ENTRIES_MAX  1024      /* entries of the top that are opened one by one: each is a mount */
+#define HOLD_ENTRIES_MAX_TEXT "1024"
+#define HOLD_SETTINGS_MAX (64 * 1024)   /* a larger file of a settings folder is data */
 #define HOLD_WALK_MAX     200000    /* names looked at for links below the folders of start files */
 #define HOLD_WALK_DEPTH   24
 #define HOLD_LINKS_MAX    40        /* links followed on one way, as the system does */
 #define HOLD_READ_DEPTH   4         /* a start file that reads a file that reads a file ... */
-#define HOLD_READ_FILES   2000
+#define HOLD_READ_FILES   100000    /* about 15 microseconds each */
 #define HOLD_START_DEPTH  2         /* folders below a folder of start files */
 #define HOLD_READ_MAX     ((size_t)1 << 20)
 
 /* The entries of the top with no dot whose files run by themselves: the login shells put ~/bin in the PATH, and the
    desktop starts what lies on it. */
-static const char *const hold_plain_names[] = { "bin", "Desktop", NULL };
+static const char *const hold_plain_names[] = { "bin", "Desktop", "snap", NULL };     /* snap: each application's own .config */
 
 /* Folders of the home whose files start by themselves.  A workspace that is one, lies in one or holds one is held
    whole; a project somewhere else below a dot folder (~/.local/src/x) is a project. */
 static const char *const hold_start_folders[] = {
- "bin", "Desktop", ".config", ".ssh", ".vim", ".emacs.d", ".bashrc.d", ".zsh", ".oh-my-zsh", ".cargo/bin",
+ "bin", "Desktop", "snap", ".config", ".ssh", ".vim", ".emacs.d", ".bashrc.d", ".zsh", ".oh-my-zsh", ".cargo/bin",
  ".local/bin", ".local/lib", ".local/share/applications", ".local/share/systemd", ".local/share/dbus-1", NULL
 };
 
@@ -59,8 +61,14 @@ static const char *const hold_start_file_folders[] = {
 typedef struct {
  WpeHomeHold *h;
  const char *root;       /* the home, at its real path */
+ char spelled[2][WPE_PATH_SIZE];   /* the home as HOME and the account spell it, "" when that is the real path */
+ char shown[WPE_PATH_SIZE];        /* a path as a sentence shows it */
  size_t walked;          /* names looked at for links */
  int files;              /* start files read */
+ const char *project;    /* a project below the home: only whether a link leads into it is asked, or NULL */
+ char from[WPE_PATH_SIZE], into[WPE_PATH_SIZE];   /* with @project: the first such link, and where it leads */
+ const char *link;       /* the link that is followed now */
+ int settings;           /* 1 while a file is read that is any file of a settings folder, not a start file by name */
  int memory;             /* 1 when memory was refused */
 } HoldLook;
 
@@ -196,11 +204,34 @@ static const char *hold_below_root(const HoldLook *k, const char *path)
  return hold_inside(path, k->root) && path[n] == '/' ? path + n + 1 : NULL;
 }
 
+/** hold_close - Open nothing of the home: @what, a sentence's subject with one %s for @path, is the reason. */
+static void hold_close(HoldLook *k, const char *what, const char *path)
+{
+ const char *rel = hold_below_root(k, path);
+
+ if (k->h->whole)
+  return;                                    /* the first reason is the one said */
+ k->h->whole = 1;
+ if (strcmp(path, k->root) == 0)
+  path = "your home";
+ if (wpe_path_copy(k->shown, sizeof k->shown, rel ? "~/" : "") != 0 ||
+     wpe_path_cat(k->shown, sizeof k->shown, rel ? rel : path) != 0)
+  k->shown[0] = '\0';
+ (void)wpe_fmt_shown(k->h->why, sizeof k->h->why, what, k->shown);
+}
+
 /** hold_add - Keep @path, at its real path, read-only, when the open part of the home could hold it. */
 static void hold_add(HoldLook *k, const char *path)
 {
  const char *rel = hold_below_root(k, path);
 
+ if (k->project) {
+  if (rel && k->link && (!k->from[0] || strcmp(k->from, k->link) == 0) &&     /* the last place of a way is where it ends */
+      (hold_inside(path, k->project) || hold_inside(k->project, path)) &&
+      wpe_path_copy(k->into, sizeof k->into, path) == 0 && wpe_path_copy(k->from, sizeof k->from, k->link) != 0)
+   k->from[0] = '\0';
+  return;
+ }
  if (!rel || rel[0] == '.')
   return;                                    /* outside the home, or held by the top already */
  if (wpe_contain_list_add(&k->h->held, path) != 0)
@@ -228,6 +259,12 @@ static int hold_way_link(const char *done, const char *link, const char *rest, c
   return 0;
  return wpe_path_cat(next, sizeof next, rest) == 0 && wpe_path_copy(way, n, next) == 0;
 }
+
+/* Why nothing of a home is open. */
+#define HOLD_WHY_WAY    "the link %s cannot be followed to its end"
+#define HOLD_WHY_NAMES  "%s has a second name (a hard link), which would let a command write it"
+#define HOLD_WHY_WALK   "%s holds more files than can be looked through"
+#define HOLD_WHY_READ   "%s cannot be listed"
 
 /* What the next name of a way comes to. */
 #define HOLD_STEP_END  0     /* there is no next name */
@@ -277,10 +314,10 @@ static void hold_way(HoldLook *k, const char *path)
 
  done[0] = here[0] = '\0';
  if (wpe_path_copy(way, sizeof way, path) != 0)
-  k->h->whole = 1;
+  hold_close(k, HOLD_WHY_WAY, path);
  while (!k->h->whole && (step = hold_way_step(done, &p, here, sizeof here)) != HOLD_STEP_END) {
   if (step == HOLD_STEP_LONG) {
-   k->h->whole = 1;
+   hold_close(k, HOLD_WHY_WAY, path);
   } else if (lstat(here, &st) != 0) {
    break;                                    /* not there: it would be made in the folder reached so far */
   } else if (!S_ISLNK(st.st_mode)) {
@@ -288,7 +325,7 @@ static void hold_way(HoldLook *k, const char *path)
   } else {
    hold_add(k, done);
    if (++links > HOLD_LINKS_MAX || !hold_way_link(done, here, p, way, sizeof way))
-    k->h->whole = 1;
+    hold_close(k, HOLD_WHY_WAY, path);
    done[0] = '\0';
    p = way;
   }
@@ -308,8 +345,40 @@ static void hold_way_home(HoldLook *k, const char *rel)
 
 /* ---- links below the folders of start files ----------------------------------------------- */
 
-/** hold_links_below - Hold what each link below @dir leads to; the links themselves are never entered. */
-static void hold_links_below(HoldLook *k, const char *dir, int depth)
+static void hold_start_file(HoldLook *k, const char *path);
+
+/** hold_is_cache - Is a folder of this name one a program keeps copies in (Cache, Code Cache, blob_cache)? */
+static int hold_is_cache(const char *name)
+{
+ return strstr(name, "Cache") || strstr(name, "cache");
+}
+
+/**
+ * hold_settings_file - Hold what one file of a settings folder names (a window manager's exec, an Include).
+ * @path: the file, or a link to it.  A large file and one that is not text are no settings to follow.
+ */
+static void hold_settings_file(HoldLook *k, const char *path)
+{
+ struct stat st;
+
+ if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+  return;
+ if (st.st_nlink > 1) {
+  hold_close(k, HOLD_WHY_NAMES, path);
+  return;
+ }
+ if (st.st_size == 0 || st.st_size > HOLD_SETTINGS_MAX)
+  return;
+ k->settings = 1;
+ hold_start_file(k, path);
+ k->settings = 0;
+}
+
+/**
+ * hold_links_below - Hold what the files and the links below a settings folder lead to; a link is never entered.
+ * @dir: the folder; @depth: how deep it is; @cache: it lies in a program's cache, whose files are not read.
+ */
+static void hold_links_below(HoldLook *k, const char *dir, int depth, int cache)
 {
  char path[WPE_PATH_SIZE];
  struct dirent *e;
@@ -317,7 +386,7 @@ static void hold_links_below(HoldLook *k, const char *dir, int depth)
  DIR *d;
 
  if (depth > HOLD_WALK_DEPTH) {
-  k->h->whole = 1;
+  hold_close(k, HOLD_WHY_WALK, dir);
   return;
  }
  d = opendir(dir);
@@ -325,15 +394,19 @@ static void hold_links_below(HoldLook *k, const char *dir, int depth)
   if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
    continue;
   if (++k->walked > HOLD_WALK_MAX || wpe_path_join(path, sizeof path, dir, e->d_name) != 0) {
-   k->h->whole = 1;
+   hold_close(k, HOLD_WHY_WALK, dir);
    break;
   }
   if (lstat(path, &st) != 0)
    continue;
+  k->link = path;
   if (S_ISLNK(st.st_mode))
    hold_way(k, path);
-  else if (S_ISDIR(st.st_mode))
-   hold_links_below(k, path, depth + 1);
+  k->link = NULL;
+  if (S_ISDIR(st.st_mode))
+   hold_links_below(k, path, depth + 1, cache || hold_is_cache(e->d_name));
+  else if (!cache)
+   hold_settings_file(k, path);
  }
  if (d)
   closedir(d);
@@ -345,6 +418,13 @@ static void hold_links_below(HoldLook *k, const char *dir, int depth)
 static const char *const hold_home_words[] = { "~/", "$HOME/", "${HOME}/", "$HOME\"/", "${HOME}\"/", "%h/", NULL };
 #define HOLD_WORD_ENDS " \t\r\"'`;:,|&<>()"
 #define HOLD_GLOB      "*?[$"
+
+/** hold_settings_line_runs - Does this line of a settings file run or read what it names (exec, source, Include, ProxyCommand)? */
+static int hold_settings_line_runs(const char *line)
+{
+ return strstr(line, "xec") || strstr(line, "ource") || strstr(line, "nclude") || strstr(line, "ommand") ||
+        strstr(line, "ofile") || strncmp(line, ". ", 2) == 0;
+}
 
 /** hold_line_reads - Does this line read or start a file it names, so that a missing one matters too? */
 static int hold_line_reads(const char *line)
@@ -362,65 +442,150 @@ static int hold_line_folders(const char *line)
 
 static void hold_read_file(HoldLook *k, const char *path, int depth);
 
+/* Names of the folder of an installation that its programs lie in: the rest of it is code they load. */
+static const char *const hold_program_folders[] = { "bin", ".bin", "sbin", "condabin", "Scripts", NULL };
+
+/** hold_is_program_folder - Is the last name of @path one an installation keeps its programs in? */
+static int hold_is_program_folder(const char *path)
+{
+ const char *name = strrchr(path, '/');
+ int i;
+
+ for (i = 0; name && hold_program_folders[i]; i++)
+  if (strcmp(name + 1, hold_program_folders[i]) == 0)
+   return 1;
+ return 0;
+}
+
+/**
+ * hold_installation - Hold the installation a program or its folder belongs to (~/miniconda3 for ~/miniconda3/bin).
+ * @path: the folder, or a file in it.  ~/bin belongs to none.
+ */
+static void hold_installation(HoldLook *k, const char *path)
+{
+ char real[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (!realpath(path, real) || stat(real, &st) != 0)
+  return;
+ if (!S_ISDIR(st.st_mode))
+  *strrchr(real, '/') = '\0';
+ if (!hold_is_program_folder(real))
+  return;
+ *strrchr(real, '/') = '\0';
+ hold_add(k, real);
+}
+
+/**
+ * hold_word_take - Copy one word of a line, a quoted one to its closing quote.
+ * @tail: where it begins; @quote: the quote it stands in, or 0; @list: it may be one of a list, "a:b".
+ * @word: receives it, a blank after a backslash kept as the shell keeps it.  Return: 1, or 0 for none that fits.
+ */
+static int hold_word_take(const char *tail, int quote, int list, char *word, size_t size)
+{
+ size_t n = 0;
+
+ for (; *tail && n + 1 < size; tail++) {
+  if (*tail == '\\' && tail[1] == ' ')
+   tail++;
+  else if (quote ? (*tail == quote || (list && *tail == ':')) : strchr(HOLD_WORD_ENDS, *tail) != NULL)
+   break;
+  word[n++] = *tail;
+ }
+ word[n] = '\0';
+ return n > 0 && n + 1 < size;
+}
+
+/** hold_runs - Is this an executable file? */
+static int hold_runs(const struct stat *st)
+{
+ return S_ISREG(st->st_mode) && (st->st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0;
+}
+
 /**
  * hold_word - Hold the place one word of a start file names.
- * @tail: the word after the home's spelling, not ended; @reads, @folders: what its line does with it.
+ * @tail: the word after the home's spelling, not ended; @quote: the quote it stands in, or 0;
+ * @reads, @folders: what its line does with it.
+ * Return: 1 when the place is there.
  *
- * A file it names is held whatever the line does.  A folder is held only where programs are looked for in it, so
- * an alias that goes to ~/projects leaves ~/projects open.
+ * A file a start file names is held whatever the line does; in any other settings file only one its line runs or
+ * reads, or a program, so a list of recent documents holds none.  A folder is held only where programs are looked
+ * for in it, so an alias that goes to ~/projects leaves ~/projects open.
  */
-static void hold_word(HoldLook *k, const char *tail, int reads, int folders, int depth)
+static int hold_word(HoldLook *k, const char *tail, int quote, int reads, int folders, int depth)
 {
  char word[WPE_PATH_SIZE], path[WPE_PATH_SIZE], *cut;
- size_t n = strcspn(tail, HOLD_WORD_ENDS), glob = strcspn(tail, HOLD_GLOB);
+ size_t glob;
  struct stat st;
  int there;
 
- if (n == 0 || n >= sizeof word)
-  return;
- memcpy(word, tail, n);
- word[n] = '\0';
- if (glob < n) {                             /* ~/scripts/<any>.sh: the folder decides what is read */
+ if (!hold_word_take(tail, quote, folders, word, sizeof word))
+  return 0;
+ glob = strcspn(word, HOLD_GLOB);
+ if (word[glob]) {                           /* ~/scripts/<any>.sh: the folder decides what is read */
   if (!reads && !folders)
-   return;
+   return 1;
   word[glob] = '\0';
   cut = strrchr(word, '/');
   if (!cut)
-   return;
+   return 1;
   *cut = '\0';
   folders = 1;
  }
  if (wpe_path_join(path, sizeof path, k->root, word) != 0)
-  return;
+  return 0;
  there = stat(path, &st) == 0;
  if (there && S_ISDIR(st.st_mode) && !folders)
-  return;
- if (!there && !reads && !folders)
-  return;
+  return 1;
+ if (!reads && !folders && (!there || (k->settings && !hold_runs(&st))))
+  return there;
  hold_way(k, path);
+ if (there)
+  hold_installation(k, path);
+ if (there && S_ISREG(st.st_mode) && st.st_nlink > 1)
+  hold_close(k, HOLD_WHY_NAMES, path);
  if (there && S_ISREG(st.st_mode) && reads)
   hold_read_file(k, path, depth + 1);
+ return there;
+}
+
+/**
+ * hold_line_words - Hold what the words of a line name that begin with one spelling of the home.
+ * @word: the spelling, with its slash.  A quoted name ends at its quote; when there is no such place the word up to
+ * the first blank is looked at too (sh -c "~/x.sh --all").
+ */
+static void hold_line_words(HoldLook *k, const char *line, const char *word, int reads, int folders, int depth)
+{
+ const char *at, *tail;
+ int quote;
+
+ for (at = strstr(line, word); at; at = strstr(at + 1, word)) {
+  tail = at + strlen(word);
+  quote = at > line && (at[-1] == '"' || at[-1] == '\'') && !strchr(word, '"') ? at[-1] : 0;
+  if (!hold_word(k, tail, quote, reads, folders, depth) && quote)
+   hold_word(k, tail, 0, reads, folders, depth);
+ }
 }
 
 /** hold_line - Hold what one line of a start file names below the home. */
 static void hold_line(HoldLook *k, char *line, int depth)
 {
+ const char *spelled[] = { k->root, k->spelled[0], k->spelled[1] };
  char absolute[WPE_PATH_SIZE];
- const char *at, *word;
- int i, reads, folders;
+ size_t i;
+ int reads, folders;
 
  line += strspn(line, " \t");
  if (line[0] == '#')
   return;
- reads = hold_line_reads(line);
+ reads = k->settings ? hold_settings_line_runs(line) : hold_line_reads(line);
  folders = hold_line_folders(line);
  for (i = 0; hold_home_words[i]; i++)
-  for (word = hold_home_words[i], at = strstr(line, word); at; at = strstr(at + 1, word))
-   hold_word(k, at + strlen(word), reads, folders, depth);
- if (wpe_path_copy(absolute, sizeof absolute, k->root) != 0 || wpe_path_cat(absolute, sizeof absolute, "/") != 0)
-  return;
- for (at = strstr(line, absolute); at; at = strstr(at + 1, absolute))
-  hold_word(k, at + strlen(absolute), reads, folders, depth);
+  hold_line_words(k, line, hold_home_words[i], reads, folders, depth);
+ for (i = 0; i < sizeof spelled / sizeof spelled[0]; i++)
+  if (spelled[i][0] && wpe_path_copy(absolute, sizeof absolute, spelled[i]) == 0 &&
+      wpe_path_cat(absolute, sizeof absolute, "/") == 0)
+   hold_line_words(k, line, absolute, reads, folders, depth);
 }
 
 /** hold_read_file - Hold what the start file @path names, and what the files it reads name. */
@@ -434,7 +599,7 @@ static void hold_read_file(HoldLook *k, const char *path, int depth)
  if (depth > HOLD_READ_DEPTH)
   return;                                    /* a file that reads itself ends here; what it names is held already */
  if (++k->files > HOLD_READ_FILES) {
-  k->h->whole = 1;
+  hold_close(k, HOLD_WHY_WALK, k->root);
   return;
  }
  text = wpe_read_text(path, &ask, &len, &o);
@@ -463,7 +628,7 @@ static void hold_start_file(HoldLook *k, const char *path)
  if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
   return;
  if (st.st_nlink > 1)
-  k->h->whole = 1;
+  hold_close(k, HOLD_WHY_NAMES, path);
  else
   hold_read_file(k, path, 0);
 }
@@ -536,6 +701,7 @@ static void hold_environment(HoldLook *k)
    if (realpath(folder, real) && strcmp(real, k->root) == 0)
     continue;                                /* the home itself: its top is held already */
    hold_way(k, folder);
+   hold_installation(k, folder);
   }
  }
 }
@@ -571,7 +737,7 @@ static void hold_top_entry(HoldLook *k, const char *name)
  if (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode))
   return;
  if (k->h->writable.n >= HOLD_ENTRIES_MAX)
-  k->h->whole = 1;
+  hold_close(k, "%s holds more than " HOLD_ENTRIES_MAX_TEXT " files and folders at its top", k->root);
  else if (wpe_contain_list_add(&k->h->writable, path) != 0)
   k->memory = 1;
 }
@@ -583,7 +749,7 @@ static void hold_top(HoldLook *k)
  DIR *d = opendir(k->root);
 
  if (!d)
-  k->h->whole = 1;
+  hold_close(k, HOLD_WHY_READ, k->root);
  while (d && (e = readdir(d)) != NULL)
   if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
    hold_top_entry(k, e->d_name);
@@ -592,6 +758,10 @@ static void hold_top(HoldLook *k)
 }
 
 static int hold_home_look(const char *real, WpeHomeHold *h);
+
+/* What the last look said (wpe_home_hold_note). */
+static int hold_last;
+static char hold_last_why[WPE_HOME_HOLD_WHY_MAX];
 
 /** wpe_home_hold_free - Give back the lists of @h. */
 void wpe_home_hold_free(WpeHomeHold *h)
@@ -612,21 +782,45 @@ void wpe_home_hold_free(WpeHomeHold *h)
 int wpe_home_hold_make(const char *root, WpeHomeHold *h)
 {
  char real[WPE_PATH_SIZE], home[WPE_PATH_SIZE];
- int kind = wpe_home_hold_kind(root);
+ int kind = wpe_home_hold_kind(root), rc = 0;
 
  memset(h, 0, sizeof *h);
  if (kind == WPE_HOME_HOLD_NONE || !realpath(root, real))
   return 0;
  if (wpe_contain_list_add(&h->held, real) != 0)
   return -1;
- if (kind == WPE_HOME_HOLD_PART)
-  return 0;
  hold_home_below(real, home, sizeof home);
- if (strcmp(home, real) != 0) {              /* it holds the home and more: nothing is open */
+ if (kind == WPE_HOME_HOLD_PART || strcmp(home, real) != 0) {     /* or it holds the home and more */
   h->whole = 1;
-  return 0;
+  WPE_FMT_SHOWN(h->why, "%s", "what is in this folder starts by itself");
+ } else {
+  rc = hold_home_look(real, h);
  }
- return hold_home_look(real, h);
+ hold_last = h->whole ? WPE_HOME_HOLD_SAY_CLOSED : WPE_HOME_HOLD_SAY_TOP;
+ WPE_FMT_SHOWN(hold_last_why, "%s", h->why);
+ return rc;
+}
+
+/** wpe_home_hold_note_forget - A command is about to be started: what an earlier look said is not about it. */
+void wpe_home_hold_note_forget(void)
+{
+ hold_last = WPE_HOME_HOLD_SAY_NOTHING;
+}
+
+/**
+ * wpe_home_hold_note - What the last look means for a command, in words for the user and the model.
+ * @buf, @n: receive one sentence.  Return: WPE_HOME_HOLD_SAY_*; NOTHING leaves the buffer empty.
+ */
+int wpe_home_hold_note(char *buf, size_t n)
+{
+ buf[0] = '\0';
+ if (hold_last == WPE_HOME_HOLD_SAY_CLOSED)
+  (void)wpe_fmt_shown(buf, n, "a command can write nothing in this folder: %s. The assistant's own edits still can, "
+                      "or start the editor in a project folder.", hold_last_why);
+ else if (hold_last == WPE_HOME_HOLD_SAY_TOP)
+  (void)wpe_fmt_shown(buf, n, "%s", "this is the user's home folder: a command cannot make a new file or folder at its "
+                      "top, nor change what his shell or desktop starts from. write_file can make one.");
+ return hold_last;
 }
 
 /**
@@ -642,13 +836,18 @@ static int hold_home_look(const char *real, WpeHomeHold *h)
  memset(&k, 0, sizeof k);
  k.h = h;
  k.root = real;
+ if (wpe_user_home(k.spelled[0], sizeof k.spelled[0]) != 0 || strcmp(k.spelled[0], real) == 0)
+  k.spelled[0][0] = '\0';
+ if (wpe_user_database_home(k.spelled[1], sizeof k.spelled[1]) != 0 || strcmp(k.spelled[1], real) == 0 ||
+     !hold_same_folder(k.spelled[1], real))
+  k.spelled[1][0] = '\0';
  hold_top(&k);
  for (i = 0; hold_start_files[i]; i++)
   hold_way_home(&k, hold_start_files[i]);
  for (i = 0; hold_link_folders[i]; i++) {
   hold_way_home(&k, hold_link_folders[i]);
   if (wpe_path_join(path, sizeof path, real, hold_link_folders[i]) == 0)
-   hold_links_below(&k, path, 0);
+   hold_links_below(&k, path, 0, 0);
  }
  hold_start_files_read(&k);
  hold_environment(&k);
@@ -659,6 +858,67 @@ static int hold_home_look(const char *real, WpeHomeHold *h)
   return -1;
  }
  return 0;
+}
+
+/**
+ * hold_feeds_look - Look for a link of the home's start files that leads into a project.
+ * @k: the look, with its project.  Programs (~/.local/bin, the desktop's entries) are no start files here: a link to
+ * a tool under development is what a project is for.
+ */
+static void hold_feeds_look(HoldLook *k)
+{
+ char path[WPE_PATH_SIZE];
+ struct dirent *e;
+ struct stat st;
+ DIR *d = opendir(k->root);
+
+ while (d && !k->from[0] && (e = readdir(d)) != NULL) {
+  if (e->d_name[0] != '.' || strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0 ||
+      wpe_path_join(path, sizeof path, k->root, e->d_name) != 0 || lstat(path, &st) != 0 || !S_ISLNK(st.st_mode))
+   continue;
+  k->link = path;
+  hold_way(k, path);
+ }
+ if (d)
+  closedir(d);
+ if (!k->from[0] && wpe_path_join(path, sizeof path, k->root, ".config") == 0)
+  hold_links_below(k, path, 0, 1);
+ if (!k->from[0] && wpe_path_join(path, sizeof path, k->root, ".ssh") == 0)
+  hold_links_below(k, path, 0, 1);
+}
+
+/**
+ * wpe_home_hold_feeds - Does this project hold a file that a start file of the home is a link to?
+ * @root: the project; @which, @n: receive "This folder holds bashrc, your ~/.bashrc".
+ * Return: 1 when it does.
+ *
+ * What the user gets: his ~/dotfiles is a project of his, and a command there is asked about at auto too, because
+ * what it writes is run by his next shell.
+ */
+int wpe_home_hold_feeds(const char *root, char *which, size_t n)
+{
+ char real[WPE_PATH_SIZE], home[WPE_PATH_SIZE];
+ const char *rel;
+ HoldLook k;
+ WpeHomeHold none;
+
+ which[0] = '\0';
+ if (!root || !realpath(root, real) || wpe_test_home_is_a_project() || wpe_home_hold_kind(real) != WPE_HOME_HOLD_NONE)
+  return 0;
+ hold_env_home(home, sizeof home);
+ if (!home[0])
+  return 0;
+ memset(&k, 0, sizeof k);
+ memset(&none, 0, sizeof none);
+ k.h = &none;
+ k.root = home;
+ k.project = real;
+ hold_feeds_look(&k);
+ if (!k.from[0])
+  return 0;
+ rel = hold_inside(k.into, real) && k.into[strlen(real)] ? k.into + strlen(real) + 1 : ".";
+ (void)wpe_fmt_shown(which, n, "This folder holds %s, your ~/%s", rel, k.from + strlen(home) + 1);
+ return 1;
 }
 
 /** hold_list_has - Does @path lie at or below a place of @l? */
@@ -701,8 +961,10 @@ int wpe_home_hold_names(const char *root, const char *path)
  if (!hold_inside(path, h.held.v[0]) || rel[0] == '.' || hold_list_has(&h.held, 1, path))
   names = 1;
  else
-  names = h.whole || (!hold_list_has(&h.writable, 0, path) && access(path, F_OK) == 0) ||
-          strncmp(rel, "bin/", 4) == 0 || strncmp(rel, "Desktop/", 8) == 0;
+ {
+  WPE_FMT_SHOWN(home, "%.*s", (int)strcspn(rel, "/"), rel);       /* the entry of the top it lies in */
+  names = h.whole || hold_plain_name(home) || (!hold_list_has(&h.writable, 0, path) && access(path, F_OK) == 0);
+ }
  wpe_home_hold_free(&h);
  return names;
 }

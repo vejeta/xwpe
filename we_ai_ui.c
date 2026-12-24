@@ -19632,26 +19632,56 @@ static void ai_pane_record(FENSTER *f, int role, const char *arg, const char *he
  free(line);
 }
 
+/* Room for the sentence that says what a command may not write in the home. */
+#define AI_HOME_HINT_MAX 640
 /* Room for a pane line that names a tool and its argument. */
 #define AI_AGENT_PANE_LINE_MAX 640
 
+/* What the workspace is to the user's home, when auto does not hold in it. */
+#define AI_WORKSPACE_PROJECT 0   /* a project: every dial holds */
+#define AI_WORKSPACE_HOME    1   /* the home, or a part of it that starts by itself */
+#define AI_WORKSPACE_FEEDS   2   /* a project that holds a start file of the home (~/dotfiles) */
+
+/* The start file such a project holds, as a question names it. */
+static char g_ai_home_feeds[AI_AGENT_PANE_LINE_MAX];
+/* The command that is asked about is one of an engine that is not held in the home. */
+static int g_ai_home_unheld;
+
 /**
- * ai_workspace_is_home - Do commands here work in the user's home, or in a part of it that starts by itself?
+ * ai_folder_home - What one folder is to the home.
+ * @root: the folder; @fresh: 1 to look for the start files it holds, 0 to take the last answer for it.
+ */
+static int ai_folder_home(const char *root, int fresh)
+{
+ static char last[WPE_PATH_SIZE];
+ static int feeds;
+
+ if (wpe_home_hold_kind(root) != WPE_HOME_HOLD_NONE) return AI_WORKSPACE_HOME;
+ if (fresh || strcmp(last, root) != 0) {
+  feeds = wpe_home_hold_feeds(root, g_ai_home_feeds, sizeof g_ai_home_feeds);
+  WPE_FMT_SHOWN(last, "%s", root);
+ }
+ return feeds ? AI_WORKSPACE_FEEDS : AI_WORKSPACE_PROJECT;
+}
+
+/**
+ * ai_workspace_home - What the workspace commands work in is to the user's home.
+ * @fresh: 1 when a command is judged now; 0 for the header, which is written often.
  *
  * Asked of the folder the editor works in, where a command starts, and of the workspace of the window on top, which
  * a command may write as well.
- * Return: 1 when one of them is (we_homehold.h).
+ * Return: AI_WORKSPACE_*.
  */
-static int ai_workspace_is_home(void)
+static int ai_workspace_home(int fresh)
 {
- char *root;
- int kind = wpe_home_hold_kind(".");
+ char here[WPE_PATH_SIZE], *root;
+ int what = getcwd(here, sizeof here) ? ai_folder_home(here, fresh) : AI_WORKSPACE_PROJECT;
 
- if (kind != WPE_HOME_HOLD_NONE || !WpeEditor || WpeEditor->mxedt < 1) return kind != WPE_HOME_HOLD_NONE;
- root = wpe_ai_workspace_root(WpeEditor->f[WpeEditor->mxedt]);
- kind = wpe_home_hold_kind(root);
+ if (what != AI_WORKSPACE_PROJECT || !WpeEditor || WpeEditor->mxedt < 1) return what;
+ root = wpe_ai_workspace_dir(WpeEditor->f[WpeEditor->mxedt]);
+ if (root && strcmp(root, here) != 0) what = ai_folder_home(root, fresh);
  free(root);
- return kind != WPE_HOME_HOLD_NONE;
+ return what;
 }
 
 /**
@@ -19659,11 +19689,12 @@ static int ai_workspace_is_home(void)
  *
  * What the user gets: he sets auto for his projects, and in his home folder a command is asked about all the same.
  * The header, the question and the engine's requests read the dial here, so what is shown is what holds.
- * Return: WPE_AI_POLICY_*: the dial, with edits in the place of auto in the home.
+ * Return: WPE_AI_POLICY_*: the dial, with edits in the place of auto in the home and in a project that holds a start
+ * file of it.
  */
 static int ai_policy_in_force(void)
 {
- if (e_ai_policy == WPE_AI_POLICY_AUTO && ai_workspace_is_home()) return WPE_AI_POLICY_EDITS;
+ if (e_ai_policy == WPE_AI_POLICY_AUTO && ai_workspace_home(0) != AI_WORKSPACE_PROJECT) return WPE_AI_POLICY_EDITS;
  return e_ai_policy;
 }
 
@@ -19678,8 +19709,10 @@ static int ai_policy_in_force(void)
  */
 static int ai_dial_passes(int is_run)
 {
- int policy = ai_policy_in_force();
+ int policy;
 
+ if (is_run && e_ai_policy == WPE_AI_POLICY_AUTO) (void)ai_workspace_home(1);
+ policy = ai_policy_in_force();
  if (policy == WPE_AI_POLICY_AUTO) return 1;
  if (policy == WPE_AI_POLICY_EDITS && !is_run) return 1;
  return 0;
@@ -19688,12 +19721,22 @@ static int ai_dial_passes(int is_run)
 /* Why a command is asked about at auto. */
 #define AI_HOME_ASK_LEAD "This is your home folder, so auto asks about each command. It cannot change what your " \
  "shell or desktop starts from."
+/* The same for an engine the editor cannot hold there, at every dial. */
+#define AI_HOME_UNHELD_LEAD "This is your home folder, and this engine's commands are not held there: one can change " \
+ "what your shell or desktop starts from. Each is asked about."
+/* The same for a project that holds a start file of the home: a yes may write it. */
+#define AI_HOME_FEEDS_LEAD_FMT "%s, so auto asks about each command here. A command can change it."
 
 /** ai_home_lead - The words a command's question begins with when the home is why it is asked, or NULL (malloc'd). */
 static char *ai_home_lead(int is_run)
 {
- if (!is_run || e_ai_policy != WPE_AI_POLICY_AUTO || ai_policy_in_force() == WPE_AI_POLICY_AUTO) return NULL;
- return strdup(AI_HOME_ASK_LEAD);
+ int what;
+
+ if (is_run && g_ai_home_unheld) return strdup(AI_HOME_UNHELD_LEAD);
+ if (!is_run || e_ai_policy != WPE_AI_POLICY_AUTO) return NULL;
+ what = ai_workspace_home(1);
+ if (what == AI_WORKSPACE_FEEDS) return wpe_fmt_dup(AI_HOME_FEEDS_LEAD_FMT, g_ai_home_feeds);
+ return what == AI_WORKSPACE_HOME ? strdup(AI_HOME_ASK_LEAD) : NULL;
 }
 
 /**
@@ -20967,7 +21010,7 @@ static const char *ai_policy_desc[AI_POLICY_COUNT] = {
   "run edits and commands unattended"
 };
 /* What auto does in the home folder. */
-#define AI_POLICY_DESC_HOME "your home folder: commands ask"
+#define AI_POLICY_DESC_HOME "your home's files: commands ask"
 /* The bar's layout: the label, one blank after it, two blanks between the
    positions, one before the description. */
 #define AI_POLICY_BAR_LABEL "Permissions:"
@@ -23008,6 +23051,8 @@ static struct {
  wpe_ai_capture *capture;    /* running while a tool step waits for its command */
  int             report_timeout; /* run_command: the pane says when it timed out or failed */
  int             with_git;   /* run_command: the command was marked as git work */
+ int             home_state; /* run_command: what is held from it in the user's home (WPE_HOME_HOLD_SAY_*) */
+ char            home_note[AI_HOME_HINT_MAX];   /* ... and in words */
  int             net_closed; /* run_command: it ran with the network closed though the web switch is on */
  ai_async_op    *op;         /* the task the page is for                       */
  ai_page_done_fn done;       /* how that task goes on                          */
@@ -23321,6 +23366,33 @@ static char *ai_result_with_net_hint(char *result, int status, int closed)
  return result;
 }
 
+/* What a program prints when a place is held from it. */
+#define AI_HOME_HELD_WORDS "Read-only file system"
+
+/**
+ * ai_result_with_home_hint - Say why a command could not write in the user's home.
+ * @op: the task; @result: the result, taken over; @state, @note: what its start said (wpe_home_hold_note).
+ * Return: the result, with one line after it when one applies.
+ *
+ * What the user gets: a home whose files a command cannot write at all is said once in the pane, with the reason
+ * and its number, and to the model, so neither looks for the fault in the command.  In any other home the model is
+ * told when a program met the held top.
+ */
+static char *ai_result_with_home_hint(ai_async_op *op, char *result, int state, const char *note)
+{
+ static char said[AI_HOME_HINT_MAX];
+ int held = result && strstr(result, AI_HOME_HELD_WORDS) != NULL, news;
+
+ news = state == WPE_HOME_HOLD_SAY_CLOSED && strcmp(note, said) != 0;
+ if (state == WPE_HOME_HOLD_SAY_NOTHING || (!held && !news)) return result;
+ if (news) {
+  WPE_FMT_SHOWN(said, "%s", note);
+  if (op && e_window_is_open(op->cn, op->f))
+   ai_pane_record(op->f, AI_ROLE_MACHINERY, note, "[AI] ");
+ }
+ return ai_result_end_with(result, wpe_fmt_dup("(%s)", note));
+}
+
 /**
  * ai_page_forget_for - The task's wait is over without an answer: drop what
  * was kept for it.
@@ -23373,10 +23445,11 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  char *note = g_ai_page.note;
  int report = g_ai_page.report_timeout;
  int with_git = g_ai_page.with_git;
- int closed = g_ai_page.net_closed;
- char first[AI_TOOL_FAILED_LINE_MAX];
+ int closed = g_ai_page.net_closed, home_state = g_ai_page.home_state;
+ char first[AI_TOOL_FAILED_LINE_MAX], home_note[AI_HOME_HINT_MAX];
 
  (void)ud;
+ WPE_FMT_SHOWN(home_note, "%s", g_ai_page.home_note);
  g_ai_page.tool = g_ai_page.arg = NULL;
  g_ai_page.note = NULL;
  ai_page_forget();
@@ -23384,6 +23457,7 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  result = ai_result_end_with(result, note);
  result = ai_result_with_git_hint(op, result, status, with_git);
  result = ai_result_with_net_hint(result, status, closed);
+ result = ai_result_with_home_hint(op, result, home_state, home_note);
  result = ai_result_with_watch_notes(op, result);
  wpe_ai_trace("tool command read status=%d", status);
  if (timed_out && report && op && e_window_is_open(op->cn, op->f))
@@ -23482,8 +23556,10 @@ static enum ai_tool_step ai_tool_command_start(const char *cmd, int report_timeo
  g_ai_page.report_timeout = report_timeout;
  g_ai_page.with_git = with_git;
  g_ai_page.net_closed = !with_net && wpe_ai_web_state() == WPE_AI_WEB_ON;
+ wpe_home_hold_note_forget();
  g_ai_page.capture = wpe_ai_capture_start_tool(cmd, e_ai_tool_timeout, with_git, with_net,
                                                ai_page_command_done, NULL);
+ g_ai_page.home_state = wpe_home_hold_note(g_ai_page.home_note, sizeof g_ai_page.home_note);
  if (g_ai_page.capture)
   return ai_step_waits(text);
  return ai_tool_command_refused(text);
@@ -27737,22 +27813,18 @@ static void host_refusal_to_why(const char *sentence, char *why, size_t whysz)
  (void)wpe_fmt_shown(why, whysz, "%s", HOST_REFUSAL_FALLBACK);
 }
 
-/* Why a command of Claude Code is not run in the home, at every dial. */
-#define HOST_HOME_REFUSAL "not run: this is your home folder, and this engine works on your real files, so a command " \
- "could change what your shell or desktop starts from. Open the editor in a project folder for its commands."
-
 /**
- * host_home_refuses - Is this a command of an engine that the editor cannot hold in the user's home?
+ * host_home_unheld - Is this a command of an engine that the editor cannot hold in the user's home?
  * @name: the CLI's tool.
  *
- * Claude Code keeps its login and settings at the top of the home, so the top cannot be held from it, and a start
- * file that does not exist yet could be made.  It reads and edits there as always, each edit judged by the scope.  The
- * user's own hosted command is held as the assistant's commands are, so its requests go to the dial.
- * Return: 1 when the command is refused.
+ * Claude Code keeps its login and settings at the top of the home, so the top cannot be held from it.  Its commands
+ * are asked about one by one there, at every dial, and the question says that they are not held.  The user's own
+ * hosted command is held as the assistant's commands are.
+ * Return: 1 when it is.
  */
-static int host_home_refuses(const char *name)
+static int host_home_unheld(const char *name)
 {
- return !strcmp(name, HOST_TOOL_BASH) && !wpe_host_command() && ai_workspace_is_home();
+ return !strcmp(name, HOST_TOOL_BASH) && !wpe_host_command() && ai_workspace_home(1) == AI_WORKSPACE_HOME;
 }
 
 /* What the box shows for a request that carries no field at all. */
@@ -27853,17 +27925,14 @@ static int host_dial_decides(FENSTER *f, enum host_tool_class cls, const char *n
  char *what, *refusal;
  int allowed;
  if (cls == HOST_TOOL_CLASS_READ) return 1;
- if (host_home_refuses(name)) {
-  ai_pane(f, HOST_HOME_REFUSAL, AI_ROLE_ERROR, 1);
-  (void)wpe_fmt_shown(why, whysz, "%s", HOST_HOME_REFUSAL);
-  return 0;
- }
+ g_ai_home_unheld = host_home_unheld(name);
  what = wpe_fmt_dup("%s %s", name, shown);
  if (!what) return 0;
  if (host_fields_need_rows(act, shown))
   allowed = host_dial_asks_fields(f, cls, what, act, &refusal);
  else
   allowed = ai_agent_approve(f, what, ai_host_tool_asks_under_edits(cls), AI_NOUN_REQUEST, &refusal);
+ g_ai_home_unheld = 0;
  if (refusal) host_refusal_to_why(refusal, why, whysz);
  free(refusal);
  free(what);
