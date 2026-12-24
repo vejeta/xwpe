@@ -7,7 +7,8 @@ import pytest
 
 pytest.importorskip("pyte")
 
-from wpe_driver import WpeSession  # noqa: E402
+from build_config import requires  # noqa: E402
+from wpe_driver import ALT, WpeSession, wait_screen, wait_until  # noqa: E402
 
 CTRL_K, CTRL_O, CTRL_U, ENTER, RIGHT = "\x0b", "\x0f", "\x15", "\r", "\x1b[C"
 ALT_S, ALT_N, ALT_U, ALT_H, ALT_E, ALT_D, ALT_A, ALT_O = ("\x1b" + c for c in "snuhedao")
@@ -33,14 +34,14 @@ def _mark(w, begin, end):
     w.key(CTRL_K, "k", delay=0.05)
 
 
-def _after(tmp_path, columns, text, keys, name="t.txt", setup=None):
+def _after(tmp_path, columns, text, keys, name="t.txt", env=None):
     """(the file after @keys, the file after one Undo)."""
     folder = tmp_path / str(columns)
     config = folder / ".config" / "xwpe"
     config.mkdir(parents=True)
     (config / "xwperc").write_text("[General]\nMaxColumn : %d\n" % columns)
     (folder / "part.txt").write_text(READ_IN)
-    with WpeSession(str(folder), text, filename=name) as w:
+    with WpeSession(str(folder), text, filename=name, env_extra=env or {}) as w:
         keys(w)
         w.save()
         after = w.text()
@@ -129,6 +130,32 @@ def test_the_help_marks_taken_off(tmp_path, place):
     assert narrow == wide
     assert wide == (MARKED if place < 6 else "".join(c for c in MARKED if c not in "\x01\x02\x05\x0f"))
     assert undone == MARKED, "one Undo"
+
+
+@requires("enable-ai")
+@pytest.mark.parametrize("name", ["a-word", "a-line-more", "two-places"])
+def test_a_change_of_the_assistant(tmp_path, name):
+    """An Edit accepted in its review: a word far behind the wrap, a line put in, one line changed in two places."""
+    reply = {"a-word": TEXT.replace("sleep", "sleep well and long"),
+             "a-line-more": TEXT.replace("Last the line", "one more line, longer than forty columns are wide\nLast the line"),
+             "two-places": TEXT.replace("quick", "very quick").replace("some hours", "a while")}[name]
+    trace = tmp_path / "trace"
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply, "XWPE_AI_TRACE": str(trace)}
+
+    def keys(w):
+        w.key(ALT.AI, delay=0.1)
+        w.key("e", delay=0.4)
+        w.key("do it", delay=0.1)
+        w.key(ENTER, delay=0.8)
+        assert wait_screen(w, "Proposed change"), "no review"
+        w.key("a", delay=0.5)
+        assert wait_until(w, lambda: "edit applied" in trace.read_text(), 8, what="the review to say what it did")
+
+    narrow, undone = _after(tmp_path, 40, TEXT, keys, env=env)
+    trace.unlink()
+    wide, wide_undone = _after(tmp_path, 2000, TEXT, keys, env=env)
+    assert narrow == wide == reply
+    assert (undone, wide_undone) == (TEXT, TEXT), "one Undo"
 
 
 @pytest.mark.parametrize("place", PLACES)
