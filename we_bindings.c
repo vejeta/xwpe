@@ -662,8 +662,12 @@ static int wpe_bound_in_list_window(int code, int style)
 
 int wpe_binding_fold_in(int code, int style, int context, int text_fixed)
 {
- int bound;
+ int bound, legacy = wpe_legacy_key(code);
 
+ /* Text, and every key a legacy terminal sends as itself: nothing to look up.
+    Each character of a paste comes here. */
+ if (legacy == code)
+  return(code);
  if (context == WPE_CTX_EDIT) {
   bound = wpe_bound_in_editor(code, style, text_fixed);
  } else if (context == WPE_CTX_LIST) {
@@ -671,7 +675,7 @@ int wpe_binding_fold_in(int code, int style, int context, int text_fixed)
  } else {
   bound = wpe_action_in(code, style, context, 0) != WPE_ACT_NONE;
  }
- return(bound ? code : wpe_legacy_key(code));
+ return(bound ? code : legacy);
 }
 
 int wpe_binding_fold(int code, int style, int context)
