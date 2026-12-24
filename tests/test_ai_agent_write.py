@@ -448,7 +448,10 @@ def test_write_after_the_windows_file_was_touched_in_place(tmp_path, hook):
     trace = _trace_of(tmp_path)
     env = _birth_env(_agent_env(trace, NEW_REPLY + "@@TURN@@DONE ok"), hook)
     with WpeSession(str(tmp_path), OLD, env_extra=env, filename="t.c") as s:
-        os.utime(t, (1000000000, 1000000000))
+        # A time after the file was made, as touch gives: on macOS and the BSDs a modification time
+        # before the birth time moves the birth back to it, which is another birth, not a touch.
+        later = os.stat(t).st_mtime + 3600
+        os.utime(t, (later, later))
         _ask(s, "change the return value in t.c")
         if not reports_birth_time(tmp_path.parent, env):
             assert _wait_screen(s, CHANGED_BOX), "no question for a file that may be another:\n" + \
