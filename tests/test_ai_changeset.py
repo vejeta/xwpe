@@ -23,7 +23,7 @@ from build_config import requires
 from host_tools import needs
 from wpe_driver import OwnWaySession, WpeSession, ALT, WPE_BIN, picture_pane_rows, pane_rows_drawn, pane_text_with_history, \
     pty_holds, wait_box_keys, wait_command, wait_screen, wait_settled, wait_trace, wait_until, \
-    without_own_paths
+    without_own_paths, PaneFrameNotWhole
 from gui_owner import QUESTION_WAITS, REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, Stopwatch, set_pty_size, \
     trace_text, wait_for, wait_scale
 import gui_owner
@@ -1336,7 +1336,11 @@ def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", aft
                     s.key("c", delay=1.5)                 # his next act: a commit settles first what they left
                     s.key(ENTER_KEY, delay=1.0)
                     out["end"] = wait_trace(s, trace, "changeset hooks end", 60)
-                    s.key("n", delay=1.0)                 # and he declines the question about the hooks
+                    try:
+                        s.key("n", delay=1.0)             # and he declines the question about the hooks
+                    except PaneFrameNotWhole:             # its box covers a corner of the pane's frame: the key was sent
+                        pass
+                    s._drain(1.0)
             else:
                 out["end"] = wait_trace(s, trace, wait_for or "changeset commit end", 60)
         if after_question:
