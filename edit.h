@@ -594,6 +594,9 @@ typedef struct {
                           to answer a key that came too soon */
  int guarded;          /* a question the program opened for him: a plain key
                           answers it only after a second of silence */
+ int letters_off;      /* ... and whose yes starts a command: no plain letter
+                          answers it at all, and Enter only behind his Tab */
+ int focus_by_hand;    /* his Tab or arrow chose the button under the focus */
 } W_OPTSTR;
 
 typedef struct wpeOptionSection {

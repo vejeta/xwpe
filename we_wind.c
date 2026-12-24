@@ -2442,6 +2442,7 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
  snprintf(line, sizeof line, E_STARTCMD_FOLDER_FMT, v->folder);
  e_startcmd_add_line(o, y + own_shown, line, text_w, v->folder);
  o->guarded = 1;
+ o->letters_off = !wpe_paint_opens_in_key_turn();   /* not at his key: nothing he types for his file starts it */
  o->guard_row = y + own_shown + 1;       /* the row under Folder: */
  e_startcmd_add_buttons(o, y + own_shown + 2 + 2 * gap, whole, v->offer_mine);
  wpe_ui_trace("startcmd ask %s %s%s", v->key, shown, whole ? "" : " (too long)");

@@ -81,6 +81,34 @@ def test_typing_on_answers_nothing(folder_arguments, xwpe, typing):
     assert xwpe.proc.poll() is None, "xwpe died answering the question"
 
 
+def _own_home(folder):
+    """A home of the user's own: a .gdbinit in it is his, one in the folder is not."""
+    home = folder / "home"
+    home.mkdir()
+    return {"HOME": str(home)}
+
+
+# The build brings the start-up file gdb would read: nothing could be asked at the key.
+BROUGHT = dict(BORLAND, SLOWBUILD_GDBINIT="shell touch ran", XWPE_TEST_ENV_FOR=_own_home)
+
+
+# @scenario SC-debug-115
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("xwpe", [BROUGHT], indirect=True, ids=["borland"])
+def test_a_box_that_opened_by_itself_takes_no_plain_letter(tmp_path, xwpe):
+    """After a second of silence too, r and Enter answer nothing; Alt-R does."""
+    _sleep(SETTLE_S)
+    _command_key(xwpe, False)
+    assert _asked(tmp_path), _trace(tmp_path)
+    for key in ("r", "Return"):
+        _sleep(SILENCE_S)
+        xwpe.key(key, delay=0.4)
+    assert not any(_answered(tmp_path, w) for w in ("run", "use", "cancel")), _trace(tmp_path)
+    assert not (tmp_path / "ran").exists()
+    xwpe.key("alt+r", delay=0.4)
+    assert _wait(lambda: _answered(tmp_path, "run"), ASK_WAIT_S), _trace(tmp_path)
+
+
 # @scenario SC-debug-115
 @needs("gcc", "gdb")
 @pytest.mark.parametrize("xwpe", [BORLAND], indirect=True, ids=["borland"])

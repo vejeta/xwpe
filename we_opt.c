@@ -5371,6 +5371,8 @@ W_OPTSTR *e_init_opt_kst(FENSTER *f)
  o->pic = NULL;
  o->ask = NULL;      /* a box the user types or moves in, until it asks */
  o->guarded = 0;     /* until its opener says the program opened it for him */
+ o->letters_off = 0;
+ o->focus_by_hand = 0;
  o->guard_row = 0;
  return(o);
 }
@@ -6046,6 +6048,9 @@ static void e_opt_focus_by_key(W_OPTSTR *o, struct opt_run *r, int x, int y)
 #define E_OPT_WAIT_SHORT "Wait a second, press again"
 /* ... and for a key he still holds from before it opened. */
 #define E_OPT_HELD_WORDS "Let go of the key first"
+/* What a question that takes no plain letter says from its opening, and in a narrow box. */
+#define E_OPT_ALT_WORDS "Answer: Alt and its letter, a click, or Tab then Enter"
+#define E_OPT_ALT_SHORT "Alt and its letter, or Tab, Enter"
 
 /**
  * e_opt_key_answers_at_once - Does this key answer a guarded question with no wait?
@@ -6081,6 +6086,8 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
   return;
  if (len > inner && strcmp(words, E_OPT_WAIT_WORDS) == 0)
   words = E_OPT_WAIT_SHORT;
+ else if (len > inner && strcmp(words, E_OPT_ALT_WORDS) == 0)
+  words = E_OPT_ALT_SHORT;
  len = (int)strlen(words);
  if (inner > MAXSCOL)
   inner = MAXSCOL;
@@ -6092,6 +6099,46 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
  row[inner] = '\0';
  e_pr_text(o->xa + 2, o->ya + o->guard_row, row, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
  e_refresh();
+}
+
+/**
+ * e_opt_key_moves - Does this key move the focus from button to button?
+ */
+static int e_opt_key_moves(int c)
+{
+ return(c == WPE_TAB || c == WPE_BTAB || c == CUP || c == CDO || c == CLE || c == CRI);
+}
+
+/**
+ * e_opt_takes_no_letter - Is this key kept from a question that takes no plain letter?
+ * @o: the question; @c: a key that is no Esc, no Alt with a letter and no click.
+ *
+ * What the user gets: a question that opened by itself while he typed, and
+ * whose yes starts a command of the folder, is answered by nothing he types
+ * for his file, at any pace.  Tab or an arrow after the quiet second moves
+ * the focus, and Enter then presses that button; a letter in between makes
+ * the Enter a line break of his text again.
+ * Return: 1 when the key does nothing (the box says what does), 0 to use it.
+ */
+static int e_opt_takes_no_letter(W_OPTSTR *o, int c)
+{
+ int moves = e_opt_key_moves(c);
+
+ if (!moves && c != WPE_CR)
+  o->focus_by_hand = 0;
+ if (!moves && !o->focus_by_hand)
+ {
+  e_opt_say(o, E_OPT_ALT_WORDS);
+  return(1);
+ }
+ if (!wpe_paint_key_after_silence())
+ {
+  o->focus_by_hand = 0;
+  e_opt_say(o, E_OPT_WAIT_WORDS);
+  return(1);
+ }
+ o->focus_by_hand = 1;
+ return(0);
 }
 
 /**
@@ -6118,6 +6165,12 @@ static int e_opt_read_key(W_OPTSTR *o)
     break;
    e_opt_say(o, E_OPT_HELD_WORDS);
    continue;
+  }
+  if (o->letters_off)
+  {
+   if (e_opt_takes_no_letter(o, c))
+    continue;
+   break;
   }
   if (wpe_paint_key_after_silence())
    break;
@@ -6567,6 +6620,8 @@ static WpeBoxDrawn e_opt_box_draw(WpeBox *box)
  o->pic = box->pic;
  e_opt_draw_widgets(o);
  e_opt_draw_marks(o);
+ if (o->letters_off)
+  e_opt_say(o, E_OPT_ALT_WORDS);     /* before he presses anything: his letters do nothing here */
  return(WPE_BOX_DRAWN);
 }
 

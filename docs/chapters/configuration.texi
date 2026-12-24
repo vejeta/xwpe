@@ -274,6 +274,12 @@ answers it.  A key that comes sooner is dropped and the box says to wait a
 second and press it again.  @key{Esc}, @key{Alt} with a letter and a click
 answer at once.
 
+One that opens by itself (a build ended and the question follows) takes no
+plain letter at all, so nothing you type for the file answers it, at any
+pace.  Its line says what does: @key{Alt} with the letter (@kbd{Alt-R}), a
+click, or @key{Tab} to the button and then @key{Enter}; @key{Enter} alone
+does nothing, and @key{Esc} is @samp{Cancel}.
+
 For a build (@kbd{Alt-M}, @kbd{Alt-C}, and a project's build) the question
 is about the whole build at once, not only the compiler: where the
 object and the program are written (@code{Exedir}, @code{Executable},

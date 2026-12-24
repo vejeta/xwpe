@@ -126,6 +126,93 @@ def test_code_typed_right_after_the_key_approves_nothing(tmp_path, command):
     assert not (folder.ws / "t.e").exists() and not folder.ran.exists()
 
 
+ALT_LINE = "Answer: Alt and its letter, a click, or Tab then Enter"
+ALT_SHORT = "Alt and its letter, or Tab, Enter"
+BACK_TAB = "\033[Z"
+SLOW_PACE_S = 1.3          # a slow typist: every key comes after a second of silence
+
+
+def _brought_by_the_build(tmp_path, rows=30, cols=80):
+    """(folder, session): the build writes a .gdbinit that touches the
+    folder's "ran", so the question can only open by itself, after the build."""
+    folder = Folder(tmp_path)
+    env = {"HOME": str(folder.home), "XWPE_UI_TRACE": str(folder.trace), "XWPE_KEYS": "borland",
+           "PATH": _slow_build_path(tmp_path), "SLOWBUILD_GDBINIT": "shell touch %s" % folder.ran}
+    return folder, WpeSession(str(folder.ws), SEED_C, filename="t.c", env_extra=env, rows=rows, cols=cols)
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("text", ["or yes\r", "run\r\r", "u c \r"], ids=["r_and_enter", "enters", "u_and_c"])
+def test_a_box_that_opened_by_itself_takes_no_letter_at_any_pace(tmp_path, text):
+    """The build brings the question while he types a key every 1.3 s: no
+    letter and no Enter answers it, and its line says what does."""
+    folder, session = _brought_by_the_build(tmp_path)
+    with session as s:
+        _start(s, "borland")
+        assert _asked(s, folder), folder.traced()
+        opened = _screen(s)
+        for letter in text:
+            s.key(letter, delay=SLOW_PACE_S)
+        screen = _screen(s)
+        answered = _answers(folder)
+        s.key(ESC, delay=0.8)
+        refused = _wait(s, lambda: "cancel" in _answers(folder), BOX_WAIT)
+    assert ALT_LINE in opened, "the box does not say how it is answered:\n" + opened
+    assert answered == [], "his text answered the question: %s" % answered
+    assert ALT_LINE in screen, screen
+    assert refused and folder.records() == [] and not folder.ran.exists(), folder.traced()
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("keys", [[RUN_IT], [BACK_TAB, "\r"]], ids=["alt_letter", "back_tab_enter"])
+def test_a_box_that_opened_by_itself_is_answered_on_purpose(tmp_path, keys):
+    """Alt-R at once, and Shift-Tab to Run it and Enter after a second, start
+    the debugger with the file the build brought."""
+    folder, session = _brought_by_the_build(tmp_path)
+    with session as s:
+        _start(s, "borland")
+        assert _asked(s, folder), folder.traced()
+        if keys != [RUN_IT]:
+            s._drain(SILENCE_S)
+        for key in keys:
+            s.key(key, delay=0.3)
+        done = _wait(s, lambda: "run" in _answers(folder), BOX_WAIT)
+        ran = _wait(s, folder.ran.exists, BOX_WAIT)
+    assert done and ran, folder.traced()
+
+
+# @scenario SC-debug-115
+@needs_gdb
+def test_a_letter_behind_a_tab_makes_enter_text_again(tmp_path):
+    """Tab, a letter and Enter, slowly: an indented line of his text, no answer."""
+    folder, session = _brought_by_the_build(tmp_path)
+    with session as s:
+        _start(s, "borland")
+        assert _asked(s, folder), folder.traced()
+        s._drain(SILENCE_S)
+        for key in "\tx\r":
+            s.key(key, delay=SLOW_PACE_S)
+        answered = _answers(folder)
+        s.key(ESC, delay=0.8)
+    assert answered == [], answered
+
+
+# @scenario SC-debug-115
+@needs_gdb
+@pytest.mark.parametrize("size", [(80, 24), (60, 15), (40, 12)])
+def test_the_line_of_a_box_that_opened_by_itself_is_whole_on_a_small_screen(tmp_path, size):
+    cols, rows = size
+    folder, session = _brought_by_the_build(tmp_path, rows=rows, cols=cols)
+    with session as s:
+        _start(s, "borland")
+        assert _asked(s, folder), folder.traced()
+        screen = _screen(s)
+        s.key(ESC, delay=0.6)
+    assert ALT_LINE in screen or ALT_SHORT in screen, screen
+
+
 # @scenario SC-debug-115
 @needs_gdb
 def test_an_answer_that_was_kept_can_be_taken_back(tmp_path):

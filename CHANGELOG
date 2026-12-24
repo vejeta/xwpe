@@ -76,7 +76,9 @@ Bugs fixed in 1.6.x:
   folder's command before the build, at your key, and Cancel builds nothing.
   The question used to open when the build ended, while you were typing
   something else.  What only the build brings is asked after it, between two
-  keys and never over a dialog.  A file or a project closed during its build is
+  keys and never over a dialog; that box opened by itself, so no plain letter
+  answers it, and Enter alone does nothing: its line says to use Alt and the
+  letter, a click, or Tab and then Enter.  A file or a project closed during its build is
   not run, and the bottom row says so instead of "Error in Process".  Another
   file you open meanwhile is no longer linked or run in its place.  Rows:
   tests/test_start_question.py.

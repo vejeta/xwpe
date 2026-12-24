@@ -1,6 +1,9 @@
 #!/bin/sh
 # A compiler that takes three seconds before it builds, so a row can type while
-# the program is built and the question that follows opens late.
+# the program is built and the question that follows opens late.  A build that
+# brings a start-up file for gdb is one with SLOWBUILD_GDBINIT, the file's line:
+# nothing could be asked about it before the build.
 sleep 3
+[ -z "$SLOWBUILD_GDBINIT" ] || printf '%s\n' "$SLOWBUILD_GDBINIT" > .gdbinit
 real=$(PATH=/usr/local/bin:/usr/bin:/bin command -v gcc)
 exec "$real" "$@"
