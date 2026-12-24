@@ -13927,6 +13927,7 @@ static int ws_read_kept_file_key(FENSTER *f)
 
  ws_ask_settle(f, &ask);
  wpe_ai_question_opens_in_messages(f);
+ wpe_ai_question_can_wait();          /* as the questions about the other files; and Enter, the key it names, answers it */
  return ws_review_key(f, &ask);
 }
 
@@ -13938,7 +13939,7 @@ static int ws_read_kept_file_key(FENSTER *f)
 static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int *never_asked, int *later)
 {
  char **seen = NULL, line[1400];
- int ns = 0, sc = 0, bad = 0, nk = 0, left = 0, kept = 0, i;
+ int ns = 0, sc = 0, bad = 0, nk = 0, left = 0, kept = 0, i, named;
  for (i = 0; i < n; i++) {
   WpeAsk ask = WPE_ASK("review-file");
   if (ws_list_has(seen, ns, c[i].path)) continue;
@@ -13947,7 +13948,8 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
    wpe_ckrec_kept_question(line, sizeof line, c[i].kind, ws_path_under_root(c[i].path, ck_dir));
    wpe_ai_message(line, f);
    nk++;
-   if (ws_read_kept_file_key(f) == WPE_ESC) { left = ws_files_left(c, n, i, seen, ns); break; }
+   named = ws_read_kept_file_key(f);
+   if (named == WPE_ESC || named == WPE_AI_KEY_ELSEWHERE) { left = ws_files_left(c, n, i, seen, ns); break; }
    ws_answered_add(c[i].path);
    continue;
   }

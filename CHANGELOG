@@ -475,6 +475,9 @@ Bugs fixed in 1.6.x:
   the next start in the same folder: the status row says from when, Alt-A O opens it,
   and r puts your files back, with or without git.  A file you or another
   program changed since is named and left alone.  It is there after a crash too.
+* In a review read file by file (f), Enter goes on past a file that is only named
+  ("r leaves it. Enter = next").  From the second question on Enter did nothing there,
+  and only Esc got you out.  Rows: tests/test_ai_open_run.py.
 * With every window closed, Alt-A O opens the review that waits: the assistant's pane
   opens for it.  The key took the line off the bottom row and opened nothing, and the
   review was out of sight until the next start.  Rows:
