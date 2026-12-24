@@ -3152,7 +3152,10 @@ static char *ai_web_resolve(const char *base, const char *loc)
   return wpe_fmt_dup("%s", loc);
  if (plen == 0) {                                    /* "?x=1" or "#sec": the page itself, with its own tail */
   keep = base + (loc[0] == '?' ? strcspn(base, "?#") : strcspn(base, "#"));
-  return wpe_fmt_dup("%.*s%s", (int)(keep - base), base, loc);
+  path = wpe_fmt_dup_bytes(base, (size_t)(keep - base));
+  out = path ? wpe_fmt_dup("%s%s", path, loc) : NULL;
+  free(path);
+  return out;
  }
  path = wpe_fmt_dup_bytes(loc, plen);
  whole = path ? ai_web_resolve_path(base, path) : NULL;
