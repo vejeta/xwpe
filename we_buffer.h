@@ -69,9 +69,19 @@
 #define E_UNDO_BLOCK_KEPT       64  /* a, e and blk_left hold the block before and after the
                                         change: a replay that finds the block as the change
                                         left it gives back the block as it found it */
-#define E_UNDO_BLOCK_AS_STEP   128   /* with E_UNDO_STEP_BLOCK: a replay of the step marks the
+#define E_UNDO_BLOCK_AS_STEP   256   /* with E_UNDO_STEP_BLOCK: a replay of the step marks the
                                         step's own block, not the text it brought back (a
                                         selection deleted or typed over) */
+
+/* No two flags of a record share a bit: a flag added on another branch with the same
+   number is a build error, not a record that means two things. */
+#define E_UNDO_FLAGS_ALL (E_UNDO_MORE | E_UNDO_EMPTIED | E_UNDO_STEP_BLOCK | E_UNDO_REDO_VIEW | \
+                          E_UNDO_CURSOR_VIEW | E_UNDO_SUMMED | E_UNDO_BLOCK_KEPT | \
+                          E_UNDO_JOINED | E_UNDO_BLOCK_AS_STEP)
+#define E_UNDO_FLAGS_SUM (E_UNDO_MORE + E_UNDO_EMPTIED + E_UNDO_STEP_BLOCK + E_UNDO_REDO_VIEW + \
+                          E_UNDO_CURSOR_VIEW + E_UNDO_SUMMED + E_UNDO_BLOCK_KEPT + \
+                          E_UNDO_JOINED + E_UNDO_BLOCK_AS_STEP)
+_Static_assert(E_UNDO_FLAGS_ALL == E_UNDO_FLAGS_SUM, "two Undo flags share a bit");
 
 /* What e_buffer_change_end tells its caller. */
 #define E_BUFFER_CHANGE_NONE     0   /* the bracket judged that the text did not change: no
