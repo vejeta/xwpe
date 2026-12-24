@@ -398,6 +398,22 @@ static int e_debug_console_input(int c, FENSTER *f)
 }
 #endif
 
+/**
+ * e_program_input - Is this key typed in Messages for a program, one that
+ * runs under the debugger or one that has just ended?
+ * Return: 1 when it was taken, 0 when it is the editor's.
+ */
+static int e_program_input(int c, FENSTER *f)
+{
+ if (e_told_program_input(c, f))
+  return(1);
+#ifdef DEBUGGER
+ return(e_debug_console_input(c, f));
+#else
+ return(0);
+#endif
+}
+
 int e_del_a_ind();
 int e_tab_a_ind();
 static int e_window_auto_indents(FENSTER *f);
@@ -3473,11 +3489,9 @@ int e_eingabe(ECNT *e)
    e_refresh();
    continue;
   }
-  if (e_told_program_input(c, f))
+  if (e_program_input(c, f))
    continue;
 #ifdef DEBUGGER
-  if (e_debug_console_input(c, f))
-   continue;
   {
    extern void e_lsp_on_edit(FENSTER *f, int c);  /* in we_debug.c */
    e_lsp_on_edit(f, c);          /* live LSP diagnostics + didChange */
