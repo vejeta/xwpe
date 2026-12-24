@@ -26,6 +26,7 @@ import gui_owner as owner_api  # noqa: E402
 import program_gate  # noqa: E402
 
 TRACE_NAME = "ai.trace"        # relative: the editor runs in the row's folder
+UI_TRACE_NAME = "ui.trace"
 STEP_WAIT_S = 30.0
 PID_WAIT_S = 40.0
 EXIT_WAIT_S = 20.0
@@ -89,6 +90,7 @@ AGENT_ENV = {
     "XWPE_AI_CONTAIN": "off",
     "XWPE_AI_MOCK_REPLY": "TOOL run_command ./standin@@TURN@@DONE the command ran",
     "XWPE_AI_TRACE": TRACE_NAME,
+    "XWPE_UI_TRACE": UI_TRACE_NAME,
 }
 RUN_ENV = {"XWPE_TEST_SOURCE": SRC_LEAVES_A_JOB, "XWPE_TEST_GATE": "c"}
 
@@ -132,13 +134,10 @@ def _run_kept_command(xwpe, folder, template, **extra):
 
 
 def _quit(xwpe):
-    """Quit as a user does: Alt-X; if the run's review holds the keys, keep
-    all, leave the pane and quit again."""
-    xwpe.key("alt+x", delay=1.0)
-    if xwpe.proc.poll() is None:
-        xwpe.key("a", delay=1.0)
-        xwpe.key("Escape", delay=0.5)
-        xwpe.key("alt+x", delay=1.0)
+    """Quit as a user does: Alt-X, and Enter on the question that says the run's review is kept."""
+    ui = os.path.join(_folder(xwpe), UI_TRACE_NAME)
+    xwpe.key("alt+x", delay=0.0)
+    owner_api.leave_with_the_review_kept(xwpe, lambda: _text(ui), STEP_WAIT_S)
 
 
 def _end_job(pid):

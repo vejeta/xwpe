@@ -888,6 +888,18 @@ def go_to_the_review(editor, said, timeout, state_fn=None):
     wait_for(lambda: REVIEW_SETTLED in said(), "the review, with its question asked", timeout, state_fn=state_fn)
 
 
+QUIT_ASKS_FOR_THE_REVIEW = "endwork ask kinds=ai-review"
+QUESTION_READS_KEYS = "a second of silence is over"
+
+
+def leave_with_the_review_kept(editor, ui_said, timeout, state_fn=None):
+    """He asked to leave with a review not answered: the quit says that it is kept for the next start.  Wait
+    until that question reads keys and go on with Enter.  @ui_said reads the editor's UI trace."""
+    wait_for(lambda: QUESTION_READS_KEYS in ui_said().rpartition(QUIT_ASKS_FOR_THE_REVIEW)[2]
+             and QUIT_ASKS_FOR_THE_REVIEW in ui_said(), "the quit's question to read keys", timeout, state_fn=state_fn)
+    editor.key_now("Return")
+
+
 # The waiting box of a family (the editor's one wait, we_ai_wait.c) writes its
 # own lines: `<trace> wait open after=N` when the box opens, `<trace> wait
 # ignored=N` when it closes, `<trace> wait relaid` when it is laid out again,

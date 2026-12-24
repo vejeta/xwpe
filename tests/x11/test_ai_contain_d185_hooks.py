@@ -23,6 +23,8 @@ IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME"
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": TRACE,
        "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && echo ok@@TURN@@DONE ran it"}
 ENV.update(IDENT)
+UI_TRACE = TRACE + ".ui"
+ENV["XWPE_UI_TRACE"] = UI_TRACE
 HANG = "#!/bin/sh\nexec tail -f /dev/null\n"      # stays until it is stopped, with no clock
 # SLOW must scale with XWPE_TEST_WAIT_SCALE the same way row delays do
 # (base 3 s * scale, at least 3 s) so the hooks box is still up when
@@ -52,7 +54,8 @@ def _settled(folder):
 def _repo_with_hook(xwpe, hook):
     """The row's repository with @hook as its pre-commit; the review is opened and settled."""
     folder = pathlib.Path(os.path.dirname(xwpe.srcfile))
-    pathlib.Path(TRACE).unlink(missing_ok=True)       # one trace for the module: a row reads only its own editor's lines
+    for name in (TRACE, UI_TRACE):
+        pathlib.Path(name).unlink(missing_ok=True)       # one trace for the module: a row reads only its own editor's lines
     (folder.parent / "hosthome").mkdir(exist_ok=True)
     _git(folder, "init", "-q")
     (folder / ".husky").mkdir()
@@ -176,7 +179,8 @@ def test_h_a_window_covered_during_the_hooks_is_drawn_again(xwpe, request, tmp_p
     wait_for(lambda: "changeset hooks stopped" in _trace(folder), "the hooks stopped", 30)
 
 
-LEAVE_END_S = 30      # the most the editor takes to stop the hooks and end
+LEAVE_END_S = 30      # the most the editor takes to stop the hooks and ask
+AFTER_HIS_ANSWER_S = 5     # the review is on disk already: nothing is looked at again
 # The fifo a row holds the hooks' box's quiet second on (XWPE_UI_HOLD): the keys typed meanwhile stay queued
 # and the box takes them as kept when the row lets it open.
 class QuietHold:
@@ -189,7 +193,7 @@ class QuietHold:
     def __call__(self, tmp_path):
         self.fifo = str(tmp_path.parent / (tmp_path.name + ".quiet"))
         os.mkfifo(self.fifo)
-        return dict(ENV, XWPE_UI_HOLD="hooks-wait-quiet=%s" % self.fifo, XWPE_UI_TRACE=TRACE + ".ui")
+        return dict(ENV, XWPE_UI_HOLD="hooks-wait-quiet=%s" % self.fifo)
 
     def release(self):
         """Let the held quiet second end: write to the fifo the editor watches."""
@@ -204,10 +208,12 @@ QUIET = QuietHold()
 
 
 def _hooks_are_stopped_and_the_editor_ended(xwpe, folder, head):
-    """The box took the wish to leave and stopped the hooks, the editor ended on its own with nothing unsaved to ask,
-    and nothing was committed."""
+    """The box took the wish to leave and stopped the hooks; the quit's one question says that the review he has
+    not answered is kept, and after it the editor ends at once.  Nothing was committed."""
     wait_for(lambda: "leave wished in the changeset hooks box" in _trace(folder), "the box to hear the wish to leave", LEAVE_END_S)
-    wait_for(lambda: xwpe.proc.poll() is not None, "the editor to end", LEAVE_END_S)
+    ui = pathlib.Path(UI_TRACE)
+    gui_owner.leave_with_the_review_kept(xwpe, lambda: ui.read_text(errors="replace") if ui.exists() else "", LEAVE_END_S)
+    wait_for(lambda: xwpe.proc.poll() is not None, "the editor to end at once after his answer", AFTER_HIS_ANSWER_S)
     assert _git(folder, "rev-parse", "HEAD").strip() == head
 
 
