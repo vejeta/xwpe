@@ -5864,6 +5864,27 @@ static void e_sel_replace_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 }
 
 /**
+ * e_span_replace - Replace the text between the two places of @p by its piece,
+ * whole or not at all, inside the Undo step its caller has begun.
+ * @what: the change in the user's words, for the status row when it is refused.
+ *
+ * The user's markers go with their text, and Ctrl-U knows their places,
+ * whatever equal text stands beside them.
+ * Return: 1 when it was made, 0 when it was refused and nothing changed.
+ */
+static int e_span_replace(BUFFER *b, ESelReplacePlan *p, const char *what)
+{
+ WpeMarkerCarry markers;
+
+ e_buffer_markers_carry_begin(b, &p->begin, &p->end, &p->begin, E_BUFFER_MARKERS_CLOSE_UP, &markers);
+ if (e_edit_action_run(b, p->begin.y, p->end.y, E_BUFFER_FAULT_REPLACE, what,
+                       e_sel_replace_pieces, p) != E_BUFFER_OK)
+  return(0);
+ e_buffer_markers_carry_end(b, &markers);
+ return(1);
+}
+
+/**
  * e_delete_from_cursor - Delete the text from the cursor of @b to @end, a later
  * place of its line, on however many rows it stands.
  * @was: where the cursor was when the key came.
@@ -5876,7 +5897,6 @@ static void e_sel_replace_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *was)
 {
  ESelReplacePlan p;
- WpeMarkerCarry markers;
  POINT behind = end, after;
 
  while (end.x == 0 && end.y > b->b.y)
@@ -5895,11 +5915,8 @@ static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *w
  p.end = end;
  p.piece = E_SEL_PIECE_NONE;
  e_buffer_step_begin(b);
- e_buffer_markers_carry_begin(b, &p.begin, &p.end, &p.begin, E_BUFFER_MARKERS_CLOSE_UP, &markers);
- if (e_edit_action_run(b, p.begin.y, p.end.y, E_BUFFER_FAULT_REPLACE, "the deletion of the word",
-                       e_sel_replace_pieces, &p) == E_BUFFER_OK)
+ if (e_span_replace(b, &p, "the deletion of the word"))
  {
-  e_buffer_markers_carry_end(b, &markers);
   after = b->b;
   e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &behind, &after);
  }
@@ -5922,8 +5939,6 @@ static void e_selection_run(FENSTER *f, int piece, const unsigned char *text, in
 {
  BUFFER *b = e_window_text(f);
  ESelReplacePlan p;
- WpeMarkerCarry markers;
- int r;
 
  if (!e_selection_bounds(f, &p.begin, &p.end))
   return;
@@ -5935,12 +5950,8 @@ static void e_selection_run(FENSTER *f, int piece, const unsigned char *text, in
  if (piece == E_SEL_PIECE_BREAK && e_window_auto_indents(f))
   p.indent = e_car_a_ind_width(b, p.begin.y, p.begin.x);
  e_buffer_step_begin(b);
- e_buffer_markers_carry_begin(b, &p.begin, &p.end, &p.begin, E_BUFFER_MARKERS_CLOSE_UP, &markers);
- r = e_edit_action_run(b, p.begin.y, p.end.y, E_BUFFER_FAULT_REPLACE, what,
-                       e_sel_replace_pieces, &p);
- if (r == E_BUFFER_OK)
+ if (e_span_replace(b, &p, what))
  {
-  e_buffer_markers_carry_end(b, &markers);     /* Ctrl-U knows the places, whatever equal text stands beside them */
   e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
   e_buffer_selection_block_keep(b, e_buffer_step_pieces(b));   /* Ctrl-U marks what was selected */
   if (piece == E_SEL_PIECE_BREAK)

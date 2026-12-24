@@ -18,9 +18,10 @@
 #  1. The pending auto-indent mark is written only by the buffer owner: no
 #     source but we_buffer.c assigns to the window's ai position.
 #  2. A selection is replaced in two places, one per kind of replacement:
-#     E_BUFFER_FAULT_REPLACE is named once in we_edit.c (e_selection_run,
-#     what is typed) and once in we_block.c (e_paste_over_selection, what is
-#     pasted), and nowhere else but the owner's table in we_buffer.[ch].
+#     E_BUFFER_FAULT_REPLACE is named once in we_edit.c (e_span_replace, what
+#     is typed or a word deleted over rows) and once in we_block.c
+#     (e_paste_over_selection, what is pasted), and nowhere else but the
+#     owner's table in we_buffer.[ch].
 #  3. The selection bit has its readers: ED_BLOCK_SELECTION appears in
 #     options.h, we_edit.c and we_opt.c and nowhere else.
 #  4. The final line break has one writer: write_source_fill in we_write.c gives
