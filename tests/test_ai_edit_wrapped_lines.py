@@ -164,6 +164,23 @@ def test_a_mark_inside_a_wrapped_line_takes_that_line_whole(tmp_path):
     assert out == want, "the block was not taken as whole lines"
 
 
+def test_the_pane_names_the_lines_of_the_file_not_the_rows_of_the_screen(tmp_path):
+    """A window of a file over the cap: the pane says which lines were sent, as
+    the file counts them (a line of eight rows is one line), the way Go to Line
+    and the frame do."""
+    lo, hi = _lines_that_fit(LINES, 0)
+    reply, want = _expected(lo, hi, 10)
+    sent = "lines %d-%d of %d sent" % (lo + 1, hi + 1, len(LINES))
+    with _session(tmp_path, BIG, reply) as s:
+        s.key(ALT.AI)
+        s.key("e")
+        s._drain(0.5)
+        s.key("change it")
+        s.key("\r", delay=0.8)
+        assert wait_screen(s, sent), "the pane does not say %r:\n%s" % (sent, "\n".join(s.display()))
+        assert s.alive()
+
+
 ONE_LINE_BYTES = 60000          # one line, many times the cap
 TOO_LONG_WORDS = "nothing was sent"
 

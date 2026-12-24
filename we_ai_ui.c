@@ -1714,12 +1714,13 @@ static void ai_edit_say_too_long(FENSTER *f, int y0, int y1)
    the model knows whether it sees the file, a marked region or a window and,
    for a window, where in the file that window sits. */
 static void ai_edit_scope_header(enum ai_edit_scope scope, int y0, int y1,
-                                 int nlines, char *hdr, size_t size)
+                                 BUFFER *b, char *hdr, size_t size)
 {
  if (scope == AI_SCOPE_BLOCK)
   snprintf(hdr, size, "--- selected region ---");
  else if (scope == AI_SCOPE_WINDOW)
-  snprintf(hdr, size, "--- lines %d-%d of %d ---", y0 + 1, y1 + 1, nlines);
+  snprintf(hdr, size, "--- lines %d-%d of %d ---", e_buffer_line_of_row(b, y0), e_buffer_line_of_row(b, y1),
+           e_buffer_line_of_row(b, b->mxlines - 1));
  else
   snprintf(hdr, size, "--- file ---");
 }
@@ -1746,8 +1747,10 @@ static const char *ai_edit_spin_label(enum ai_edit_scope scope)
 static void ai_edit_announce_window(FENSTER *f, int y0, int y1)
 {
  char line[120];
+ BUFFER *b = e_window_text(f);
+
  snprintf(line, sizeof line, "[AI edit] lines %d-%d of %d sent",
-          y0 + 1, y1 + 1, e_window_text(f)->mxlines);
+          e_buffer_line_of_row(b, y0), e_buffer_line_of_row(b, y1), e_buffer_line_of_row(b, b->mxlines - 1));
  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
 }
 
@@ -5710,7 +5713,8 @@ static void ai_append_selection(WpeFmtText *t, FENSTER *ctx)
  if (wpe_fmt_room(t) >= AI_PROMPT_SELECTION_ROOM) {
   /* The bytes the prompt still has, less the margin kept for what follows. */
   limit = wpe_fmt_room(t) + 1 - AI_PROMPT_SELECTION_MARGIN;
-  if (wpe_fmt_add_block(t, "\n--- selection (lines %d-%d) ---\n", y0 + 1, y1 + 1))
+  if (wpe_fmt_add_block(t, "\n--- selection (lines %d-%d) ---\n", e_buffer_line_of_row(e_window_text(ctx), y0),
+                        e_buffer_line_of_row(e_window_text(ctx), y1)))
    wpe_fmt_add_bytes(t, sel, (size_t)wpe_fmt_cut_len(sel, limit));
  }
  free(sel);
@@ -15973,7 +15977,7 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
  if (scope == AI_SCOPE_FILE)       { cur = ai_current_file_text(f);   sys = sys_file;   }
  else if (scope == AI_SCOPE_BLOCK) { cur = ai_lines_text(f, sy0, sy1); sys = sys_sel;    }
  else                              { cur = ai_lines_text(f, sy0, sy1); sys = sys_window; }
- ai_edit_scope_header(scope, sy0, sy1, e_window_text(f)->mxlines, hdr, sizeof hdr);
+ ai_edit_scope_header(scope, sy0, sy1, e_window_text(f), hdr, sizeof hdr);
  if (scope == AI_SCOPE_WINDOW) ai_edit_announce_window(f, sy0, sy1);
  { char diag[1700], ow[1400]; ai_diag_block(diag, sizeof diag);
    wpe_ai_open_windows_block(f, ow, sizeof ow);
