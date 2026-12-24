@@ -2396,7 +2396,8 @@ def _edit(st, action):
         if sel is not None:
             st.undo[-1].undo_marks = sel
             st.undo[-1].rewrap = any(r.end == SOFT for r in before.rows[sel[0][0]:sel[1][0] + 1])
-            st.undo[-1].undo_cursor = _selection_undo_cursor(before, sel)
+            # the cursor at the end of the selection it was at; where the key left it after Redo
+            st.undo[-1].undo_cursor, st.undo[-1].redo_cursor = before.cursor, (st.y, st.x)
         elif name == "enter" and at_wrap:
             _step_keeps_its_places(st, st_before, st.undo[-1])
         elif name == "tab" and getattr(st, "tab_erased_to", None) is not None:
@@ -2435,20 +2436,6 @@ def _selection_for(st, name):
     if e <= b:
         return None
     return (b, e)
-
-
-def _selection_undo_cursor(before, sel):
-    """Where Ctrl-U leaves the cursor after a replacement: the owner puts the
-    deleted bytes back chunk by chunk, the first deletion last, and the cursor
-    stands behind what the last chunk brought back.  Known for a selection
-    inside one row (its end) and for one that starts at a hard row's start
-    (the start of the next row); None where the first chunk is not that."""
-    (by, bx), (ey, ex) = sel
-    if by == ey:
-        return (by, ex)
-    if bx == 0 and before.rows[by].end == HARD:
-        return (by + 1, 0)
-    return None
 
 
 def _row_bytes(rows, y):

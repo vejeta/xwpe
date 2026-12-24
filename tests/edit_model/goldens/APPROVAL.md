@@ -138,8 +138,13 @@ is 38 in both). Since 9b76f6f2 (9 December, "Undo typing by the rows it
 changed") an Undo adds only the bytes it brings back: 38 plus the 18 bytes
 of the text. The window shows its modified mark for either count; only the
 number of changes before an autosave differs. The golden was recorded again
-with the tree's generator. The cursor (behind the text that came back, as
-the editor does it, D283) and the block agree with the model.
+with the tree's generator.
+
+Decided 2026-12-24, by the coordinator: Undo of a replaced selection puts the
+cursor back where it was before the key. Ctrl-K X had left it at the start of
+the text, so it is there after Ctrl-U (`y=0 x=0`). The recording approved on
+2026-12-22 had it at the start of the second line (`y=1 x=0`), behind the first
+piece of the text that came back. Only that cursor changed.
 
 ## sel_block_line_then_type
 
@@ -171,6 +176,11 @@ Pascal.
 Decided: as recorded again, for the reason given under
 sel_block_all_then_type: the modified count after Ctrl-U is `save=50` (it
 was 90) and after Ctrl-R `save=65` (it was 137).
+
+Decided 2026-12-24, by the coordinator: after Ctrl-U the cursor is at the end
+of the selection it was at (`y=1 x=2`), so a Shift key goes on from there. The
+recording approved on 2026-12-22 had it inside the selection (`y=1 x=0`). Only
+that cursor changed.
 
 ## sel_tab_one_line_replaces
 
