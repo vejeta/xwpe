@@ -1553,9 +1553,7 @@ void e_keys_notice_shown(ECNT *cn)
  snprintf(debug_key, sizeof debug_key, "%s", name ? name : "Debug");
  name = wpe_binding_key_name(WPE_ACT_RUN, WPE_STYLE_MODERN);
  snprintf(line, sizeof line, E_KEYS_NOTICE_FMT, debug_key, name ? name : "Run");
- e_status_hold(line);
- e_status_paint(cn->fb, line);
- e_refresh();
+ e_status_say_at_start(cn->f[0], line);
 }
 
 /* ---- The first-run question: which keys does a new profile want? ---- */
@@ -1692,9 +1690,7 @@ void e_keys_first_run(ECNT *cn)
  e_switch_blst(cn);
  e_opt_save_unasked(cn->f[0]);
  e_keys_chosen_line(line, sizeof line, style);
- e_status_hold(line);
- e_status_paint(cn->fb, line);
- e_refresh();
+ e_status_say_at_start(cn->f[0], line);
 }
 
 int WpeReadGeneral(ECNT *cn, char *section, char *option, char *value)
@@ -2488,7 +2484,7 @@ int e_opt_say_file_missing(ECNT *cn, const char *what)
  else
   wpe_path_say_too_long(sentence, sizeof sentence, "configuration folder");
  snprintf(line, sizeof line, "%s: %s", what, sentence);
- if (strcmp(what, E_OPT_NOT_READ) == 0 && cn->f[0] && e_status_holds())
+ if (strcmp(what, E_OPT_NOT_READ) == 0 && cn->f[0])
  {
   e_status_say_at_start(cn->f[0], line);     /* at start: after another start line, not over it */
   return(1);
@@ -5014,9 +5010,7 @@ void e_opt_say_ignored_keys(ECNT *cn)
  e_opt_say_project_refused(cn);
  if (!e_opt_ignored_keys[0] || !cn || !cn->fb) return;
  e_opt_ignored_line(line, sizeof line, e_status_room());
- e_status_hold(line);
- e_status_paint(cn->fb, line);
- e_refresh();
+ e_status_say_at_start(cn->f[0], line);
 }
 
 /**

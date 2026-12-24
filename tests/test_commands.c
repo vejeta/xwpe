@@ -35,6 +35,12 @@ void e_status_say_until_key(FENSTER *f, const char *text)
 	(void)text;
 }
 
+void e_status_say_at_start(FENSTER *f, const char *text)
+{
+	(void)f;
+	(void)text;
+}
+
 int e_status_room(void)
 {
 	return 78;

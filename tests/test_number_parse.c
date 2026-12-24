@@ -68,6 +68,12 @@ void e_status_say_until_key(FENSTER *f, const char *text)
 	snprintf(held_by_owner, sizeof held_by_owner, "%s", text);
 }
 
+/* No line is held before the number line in this unit: the door says it as the row does. */
+void e_status_say_at_start(FENSTER *f, const char *text)
+{
+	e_status_say_until_key(f, text);
+}
+
 static void chk_int(const char *what, long got, long want)
 {
 	if (got != want) {

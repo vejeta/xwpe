@@ -550,11 +550,15 @@ static void e_number_fit_line(char *line, size_t n, ECNT *cn)
 void e_number_say_refused(ECNT *cn)
 {
  char line[E_NUMBER_SAY_MAX];
+ char joined[E_NUMBER_SAY_MAX];
 
  if (e_number_noted_count() == 0 || !cn || !cn->f[0])
   return;
  e_number_fit_line(line, sizeof line, cn);
- e_status_say_until_key(cn->f[0], line);
+ if (e_opt_ignored_line(joined, sizeof joined, e_status_room()) != E_OPT_IGNORED_NONE)
+  e_status_say_until_key(cn->f[0], line);   /* the line holds the keys' words too: it replaces theirs */
+ else
+  e_status_say_at_start(cn->f[0], line);
 }
 
 /**
