@@ -3815,8 +3815,7 @@ static int buffer_settle_points(BUFFER *b, const BufferSettle *w, Undo *grown, B
   if (at[k].p->y < w->y || at[k].p->y >= w->y + w->n_del)
    continue;
   at[k].off = buffer_rows_offset(b->bf + w->y, at[k].p->y - w->y, at[k].p->x);
-  at[k].ends = (at[k].p->x > 0 && ((at[k].p->y == end.y && at[k].p->x == end.x) ||
-                                   (grown != NULL && at[k].p == &grown->end_fwd)));
+  at[k].ends = (at[k].p->x > 0 && at[k].p->y == end.y && at[k].p->x == end.x);
  }
  return(n);
 }
@@ -8835,6 +8834,7 @@ static int buffer_paste_join_rec(BUFFER *b, Undo *p, Undo *r)
 {
  int i, was = r->n_old, inside = p->span + p->n_new - r->span;
  int kept, tail, add = 0;
+ Undo rows = *r;               /* its rows as it made them, for the settle at the paste's end */
 
  if (inside > was)
   inside = was;
@@ -8844,6 +8844,7 @@ static int buffer_paste_join_rec(BUFFER *b, Undo *p, Undo *r)
    add++;
  if (!buffer_paste_room(p, kept, add))
   return(0);
+ buffer_key_rows_note(b, &rows);
  memcpy(p->old + p->n_old, r->old + inside, (size_t)kept * sizeof(STRING));
  for (i = 0; i < r->nbrk; i++)
   if (r->brk[i] >= inside)
@@ -9069,7 +9070,8 @@ void e_buffer_key_begin(BUFFER *b)
 {
  b->key_held = 1;
  b->key_at = b->b;
- b->key_first = b->key_last = -1;
+ if (!b->paste_join)            /* the rows of a paste's keys are filled once, at its end */
+  b->key_first = b->key_last = -1;
  buffer_block_get(b, b->key_blk);
  b->key_blk_kind = buffer_block_kind(b);
  buffer_markers_get(b, b->key_mk);
@@ -9121,7 +9123,7 @@ int e_buffer_key_settle(BUFFER *b)
  int first, line, last = b->key_last, was_open = b->step_depth > 0;
  const Undo *newest = b->ud;
  unsigned serial = b->text_serial;
- POINT after;
+ POINT before, after;
 
  if (b->key_first < 0 || newest == NULL)
   return(0);
@@ -9138,7 +9140,8 @@ int e_buffer_key_settle(BUFFER *b)
  if (b->ud == newest)
   return(b->text_serial != serial);
  after = b->b;
- e_buffer_cursor_view_keep(b, buffer_newest_step_pieces(b), &b->key_at, &after);
+ before = (newest->flags & E_UNDO_KEY_AT) ? newest->key_at : b->key_at;    /* a paste's first key */
+ e_buffer_cursor_view_keep(b, buffer_newest_step_pieces(b), &before, &after);
  if (!was_open)
   e_buffer_step_end(b);
  return(1);

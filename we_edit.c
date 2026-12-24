@@ -2431,8 +2431,26 @@ static void e_paste_step_open(ECNT *e, FENSTER *f)
 }
 
 /**
- * e_paste_ended - The paste's end marker arrived: close its Undo step and
- * ask for the owed paint.
+ * e_paste_settle - The paste is in: fill the rows of the lines it touched, as
+ * part of its one Undo step.
+ *
+ * Once for the whole paste: after each pasted key it would wrap the rest of the
+ * paragraph again and again.  Nothing is done when the window was closed or its
+ * text has changed since the paste's last key.
+ */
+static void e_paste_settle(void)
+{
+ BUFFER *b = e_paste_token_buffer;
+
+ if (e_paste_window_of(e_paste_open_cn, b) == NULL || !e_buffer_step_resume(b, &e_paste_token))
+  return;
+ e_buffer_key_settle(b);
+ e_buffer_step_end(b);
+}
+
+/**
+ * e_paste_ended - The paste's end marker arrived: close its Undo step, fill the
+ * rows of the lines it touched and ask for the owed paint.
  *
  * Runs from the terminal reader, which then takes the loop round once, so
  * the paint is made at the turn and no key has to be typed for it.
@@ -2441,6 +2459,7 @@ static void e_paste_ended(void)
 {
  e_paste_step_close();
  e_paste_join_off();
+ e_paste_settle();
  e_paste_token_buffer = NULL;
  wpe_paint_at_turn(e_paste_paint_owed, NULL, "the paint a paste owes");
 }
