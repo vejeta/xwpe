@@ -10252,7 +10252,10 @@ static int            g_dap_entry_func = 0;      /* the editor set an entry
 static char           g_dap_adapter_name[64] = "";/* "dlv", "gdb", ...: what
                                                     the start's lines name   */
 #define E_D_DAP_START_FAILED_LINE "Could not start the debug adapter."
-#define E_D_DAP_BUILD_BOX "The program was not built, so it was not started.\nThe build's lines are in Messages: Alt-T goes to each one."
+/* The %s is the key of Next error in the user's key style. */
+#define E_D_DAP_BUILD_BOX_FMT \
+ "The program was not built, so it was not started.\nThe build's lines are in Messages: %s goes to each one."
+#define E_D_DAP_BUILD_BOX_MAX 160
 #define E_D_DAP_BRK_NOMEM_LINE \
  "Not enough memory: some breakpoints were not given to the debug adapter."
 #define E_D_DAP_ERROR_MAX 9216    /* the adapter's words (8 KB), its reason and the marks */
@@ -13994,8 +13997,14 @@ static void e_d_dap_keep_start_error(void)
  */
 static void e_d_dap_say_start_box(FENSTER *f)
 {
+ char box[E_D_DAP_BUILD_BOX_MAX];
+ const char *key = wpe_binding_key_name(WPE_ACT_NEXT_ERROR, wpe_binding_style(f->ed->edopt));
+
  if (g_dap_start_build)
-  e_error(E_D_DAP_BUILD_BOX, 0, f->fb);
+ {
+  (void)WPE_FMT_SHOWN(box, E_D_DAP_BUILD_BOX_FMT, key ? key : "Next error");
+  e_error(box, 0, f->fb);
+ }
  else if (g_dap_start_reason[0])
   e_error(g_dap_start_reason, 0, f->fb);
 }
