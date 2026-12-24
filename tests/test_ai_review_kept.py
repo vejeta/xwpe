@@ -28,7 +28,7 @@ from host_tools import needs
 from test_ai_changeset import ORIG, _git_repo
 from test_ai_host_dial_and_interrupt import _host_env
 from test_ai_host_review_turn import CHANGES_READ_S, ESC, WAITS, in_his_file, shown
-from wpe_driver import (ALT, OwnWaySession, pane_logical_lines, read_pane, wait_box_keys, wait_screen, wait_trace,
+from wpe_driver import (ALT, OwnWaySession, wait_box_keys, wait_pane_words, wait_screen, wait_trace,
                         wait_until)
 
 pytestmark = [requires("enable-ai"), needs("git"), pytest.mark.wpe_row_budget(300)]
@@ -90,13 +90,6 @@ OWED_S = 90                                  # a look at the changes is a dozen 
 QUIT_KIND = "ai-review"
 AT_THE_START = "wait for your review"
 SINCE = "changed since"
-
-
-def pane_says(s, words):
-    """The pane says @words within a while, on one row or on two: the line names a file by its whole path, and
-    the length of that path decides where the pane breaks the line."""
-    return wait_until(s, lambda: any(words in line for line in pane_logical_lines(read_pane(s))), 20,
-                      what="%r in the pane" % words)
 
 
 class Ws:
@@ -401,7 +394,7 @@ def test_a_file_he_changed_since_is_named_and_left_alone(tmp_path, key):
     with ws.start() as s:
         assert wait_screen(s, AT_THE_START, 20), shown(s)
         ws.open_it()
-        assert pane_says(s, SINCE), shown(s)
+        assert wait_pane_words(s, SINCE, 20), shown(s)
         ws.answer(key)
         assert wait_until(s, lambda: "changeset keep all" in ws.trace() or "changeset revert all" in ws.trace(), 30,
                           what="the answer"), ws.trace()[-800:]
@@ -429,7 +422,7 @@ def test_what_he_did_to_a_file_after_the_run_is_his_however_he_leaves(tmp_path, 
     with ws.start() as s:
         assert wait_screen(s, AT_THE_START, 20), shown(s)
         ws.open_it()
-        assert pane_says(s, SINCE), shown(s)
+        assert wait_pane_words(s, SINCE, 20), shown(s)
         ws.answer("r")
         assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
         assert (ws.dir / "old.txt").read_text() == HIS
@@ -522,12 +515,12 @@ def test_r_in_the_same_session_leaves_what_was_written_after_the_run(tmp_path, g
             another_program()
         ws.open_it()
         if when == "waits":
-            assert pane_says(s, SINCE), shown(s)
+            assert wait_pane_words(s, SINCE, 20), shown(s)
         else:
             another_program()
         ws.answer("r")
         assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
-        assert pane_says(s, SINCE), shown(s)
+        assert wait_pane_words(s, SINCE, 20), shown(s)
     left = {n: (ws.dir / n).read_text() if (ws.dir / n).exists() else None
             for n in ("old.txt", "made1.txt", "his.txt", "new.txt")}
     assert left == dict.fromkeys(left, HIS), left
@@ -575,7 +568,7 @@ def test_r_leaves_a_link_he_put_in_the_place_of_a_file(tmp_path, git):
             (ws.dir / name).unlink()
             (ws.dir / name).symlink_to(outside)
         ws.open_it()
-        assert pane_says(s, SINCE), shown(s)
+        assert wait_pane_words(s, SINCE, 20), shown(s)
         ws.answer("r")
         assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
     assert [(ws.dir / n).is_symlink() for n in ("old.txt", "made1.txt")] == [True, True]
@@ -638,7 +631,7 @@ def test_a_list_that_names_a_file_outside_the_workspace_writes_nothing_there(tmp
         ws.answer("r")
         assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
         assert "outside.txt: it is outside the workspace" in ws.trace(), ws.trace()[-800:]
-        assert pane_says(s, "could not restore"), shown(s)
+        assert wait_pane_words(s, "could not restore", 20), shown(s)
     assert outside.read_text() == "turn 1\n"
     assert not (ws.dir / "made1.txt").exists()
 

@@ -43,6 +43,7 @@ import tty
 import pytest
 import pyte
 
+import build_config
 import gui_owner
 import procinfo
 from test_utf8_border import SafeScreen
@@ -114,6 +115,8 @@ def sweep_cuts(one, last_cut, whole="whole"):
     return outcomes
 
 
+if build_config.plain_editor_named(os.environ):       # a script that uses the driver; pytest says it in conftest.py
+    raise SystemExit(build_config.plain_editor_named(os.environ))
 WPE_BIN = os.environ.get("WPE_BIN") or os.path.join(os.path.dirname(__file__), "..", "wpe")
 
 # The data files xwpe loads at runtime (the in-app help, syntax_def) live under
@@ -681,12 +684,52 @@ def wait_screen(session, needle, tmo=12):
 
     Fourteen test files grew their own copy of this, ten of them with the
     coarse grid, and one of those missed a 1.5 s spinner for a whole release.
-    Every test uses this one; a file that needs another needle shape (the
-    pane's words, a trace line) asks wait_until with its own reading.
-    """
+    Every test uses this one; a file that needs another needle shape (a
+    trace line) asks wait_until with its own reading.
+
+    The needle is looked for on one row of the screen, so words that are
+    broken over two rows are not found, and a row about a break stays red.
+    Where the break is the pane's own wrap, wait_pane_words reads over it; a
+    wait that ran out for that reason says so in the row's output."""
     def needle_is_shown():
         return needle in "\n".join(session.display(drain=0))
-    return wait_until(session, needle_is_shown, tmo, what="%r on the screen" % needle)
+    if wait_until(session, needle_is_shown, tmo, what="%r on the screen" % needle):
+        return True
+    _say_words_are_wrapped(session.display(drain=0), needle)
+    return False
+
+
+# The windows whose lines the editor wraps to the window's width.
+WRAPPING_WINDOWS = ("AI", "Messages")
+
+
+def _say_words_are_wrapped(disp, needle):
+    """Print where a needle nobody found on one row stands over two: pytest shows it with the failure."""
+    for name in WRAPPING_WINDOWS:
+        if pane_words_shown(disp, needle, name):
+            print("wait_screen: %r is on no row of the screen, but the window %s has it broken over its rows: where "
+                  "the break falls depends on what stands before it (a path, a port).  wait_pane_words reads over it."
+                  % (needle, name))
+
+
+def pane_words_shown(disp, words, name=None):
+    """Does a line of the pane @name hold @words on the screen @disp, on one row or wrapped over several?  False
+    while the pane is not open or its frame is half drawn."""
+    rows = pane_rows_if_drawn(disp, name or PANE_NAME)
+    return rows is not None and any(words in line for line in pane_logical_lines(rows))
+
+
+def wait_pane_words(session, words, tmo=12, name=None):
+    """Wait until a line of the pane holds @words, wherever the pane broke it; False when @tmo seconds
+    (stretched by the wait scale) run out.  @name: the window, the assistant's pane when none is given.
+
+    For words that stand behind something whose length is the machine's or the row's folder's (a path, a user's
+    name): the pane wraps the line where that length puts it, so in one folder the words are on one row and in
+    another on two (four of thirty-six lengths, measured).  For words that must stand unbroken on the screen, in a
+    box or on the status row, the reader is wait_screen."""
+    def words_are_shown():
+        return pane_words_shown(session.display(drain=0), words, name)
+    return wait_until(session, words_are_shown, tmo, what="%r in the window %s" % (words, name or PANE_NAME))
 
 
 # One look at the screen: how long wait_until reads before it asks again.
