@@ -3742,6 +3742,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_compile_and_messages.py \
   tests/test_console_layer.py \
   tests/test_crash_file.py \
+  tests/test_cursor_keys_over_a_wrap.py \
   tests/test_debugger_chain_outcome.py \
   tests/test_debugger_command_length.py \
   tests/test_default_compiler.py \

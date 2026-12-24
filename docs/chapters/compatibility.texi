@@ -880,6 +880,15 @@ typed over an @samp{é} or a euro sign it left the rest of that character
 behind as bytes that are no text.  It now replaces the whole character
 under the cursor, and @kbd{Ctrl-U} gives that character back whole.
 
+@item Left, Right and the word keys where a line wraps
+@cindex wrapped line, cursor keys
+The original stopped twice where a line longer than Max.@: Columns wraps, at
+the end of the row and at the start of the row below, and the word keys also
+stopped there inside a word.  Both are one place of the text, so
+@kbd{Shift-Right} marked fewer characters than it was pressed.  The keys stop
+there once now, and the word keys only where a word starts, because where the
+window wraps a line should not change what a key does.
+
 @item The cursor between the bytes of a character
 @cindex cursor, between the bytes of a character
 @cindex Page Up, Page Down, Goto Line, Ctrl-Y, screen column

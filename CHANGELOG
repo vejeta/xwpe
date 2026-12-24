@@ -56,6 +56,9 @@ Bugs fixed in 1.6.x:
   deleted one row and could join the next line to the rest, and Mark Line and a
   second click on a word marked one row.  They work on the whole line now.
   Return, Tab and Backspace take the indent of the line, not of the row.
+* Left and Right stopped twice where a long line wraps, so Shift-Right marked
+  fewer characters than you pressed it, and the word keys stopped inside a word
+  there.  They go along the line now, wherever the window wraps it.
 * Undo and Redo of Shift-Tab, Ctrl-K I and Ctrl-K U left the cursor and the
   block elsewhere than they were.  They come back as they were before the
   command, and with Redo as it left them.

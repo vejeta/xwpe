@@ -2043,6 +2043,22 @@ def _toggle_mode(st, bit, rule):
 
 # -- moves
 
+def _wrap_starts_no_word(rows, y):
+    """Row @y goes on with the line of the row above in the middle of a word, or of the signs between two: the wrap is
+    in the window and not in the text, so no word starts there for the word keys."""
+    if y <= 0 or rows[y - 1].end != SOFT or not rows[y].data or not rows[y - 1].data:
+        return y > 0 and rows[y - 1].end == SOFT
+    return not _isalnum1(rows[y].data[0]) or _isalnum1(rows[y - 1].data[-1])
+
+
+def _word_left_over_wraps(rows, y, x):
+    """Ctrl-Left came to the start of row @y: on over the wraps while no word starts there."""
+    while x <= 0 and _wrap_starts_no_word(rows, y):
+        y -= 1
+        x = su_rblk(len(rows[y].data), rows[y].data)
+    return y, x
+
+
 def _move(st, name):
     shift = name.startswith("shift_")
     base = name[len("shift_"):] if shift else name
@@ -2080,11 +2096,16 @@ def _move(st, name):
             if y > 0:
                 y -= 1
                 x = len(rows[y].data)
+                if rows[y].end == SOFT and x > 0:       # the same place as the row's start: over the character before it
+                    x = utf8_char_before(rows[y].data, x)
             else:
                 x = 0
     elif base == "right":
         if x < len(data):
             x += utf8_seq_len(data, x)
+            if x >= len(data) and rows[y].end == SOFT and y < last:
+                y, x = y + 1, 0     # the end of a wrapped row is the start of the next: one place, one stop
+                data = rows[y].data
         else:
             x += 1
         if x > len(data):
@@ -2097,14 +2118,22 @@ def _move(st, name):
         if x <= 0 and y > 0:
             y -= 1
             x = len(rows[y].data)
+            if rows[y].end == SOFT and x > 0:
+                x = su_rblk(x - 1, rows[y].data)
+                y, x = _word_left_over_wraps(rows, y, x)
         elif x > 0:
-            x = su_rblk(x - 1, cstr)
+            y, x = _word_left_over_wraps(rows, y, su_rblk(x - 1, cstr))
     elif base == "word_right":
         if x >= len(data) and y < last:
             x = 0
             y += 1
         elif x < len(data):
             x = su_lblk(x, cstr)
+            while x >= len(rows[y].data) and rows[y].end == SOFT and y < last:
+                y, x = y + 1, 0
+                if not _wrap_starts_no_word(rows, y):
+                    break
+                x = su_lblk(0, rows[y].data + (b"\n" if rows[y].end == HARD else b""))
         else:
             st.fired.append("end_of_text_stays")
     elif base == "home":

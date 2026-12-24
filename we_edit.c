@@ -3550,17 +3550,39 @@ static void e_cursor_down(BUFFER *b)
 }
 
 /**
- * e_cursor_left - Left: one character left; at the start of a row, the end
- * of the row above.
+ * e_cursor_off_wrap - After a step to the right: the cursor does not stop at
+ * the end of a row that goes on in the row below, since that is the same place
+ * of the text as the start of the row below.
+ *
+ * What the user gets: each press of Right goes over one character and each
+ * press of Shift-Right selects one, wherever the window wraps the line.  End
+ * still goes to the row's end.
+ */
+static void e_cursor_off_wrap(BUFFER *b)
+{
+ int y = b->b.y;
+
+ if (b->b.x >= wpe_row_len(b, y) && wpe_row_is_continuation(b, y + 1))
+  e_buffer_cursor_set(b, y + 1, 0);
+}
+
+/**
+ * e_cursor_left - Left: one character left; at the start of a line, the end
+ * of the line above.  From a row that goes on with the row above, over that
+ * row's last character.
  */
 static void e_cursor_left(BUFFER *b)
 {
- int y = b->b.y;
+ int y = b->b.y, wrapped = wpe_row_is_continuation(b, y);
 
  if (b->b.x > 0)
   e_buffer_cursor_step(b, -1);
  else if (y > 0)
+ {
   e_buffer_cursor_set(b, y - 1, wpe_row_len(b, y - 1));
+  if (wrapped)
+   e_buffer_cursor_step(b, -1);
+ }
 }
 
 /**
@@ -3572,37 +3594,84 @@ static void e_cursor_right(BUFFER *b)
  int y = b->b.y;
 
  if (b->b.x < wpe_row_len(b, y))
+ {
   e_buffer_cursor_step(b, 1);
+  e_cursor_off_wrap(b);
+ }
  else if (y < b->mxlines - 1)
   e_buffer_cursor_set(b, y + 1, 0);
 }
 
 /**
- * e_cursor_word_left - Ctrl-Left: to the start of the word before the
- * cursor; at the start of a row, the end of the row above.
+ * e_wrap_starts_no_word - Does row @y go on with the line of the row above in
+ * the middle of a word, or of the signs between two words?
+ *
+ * The word keys do not stop at such a wrap: where the window wraps the line
+ * starts no word.
  */
-static void e_cursor_word_left(BUFFER *b)
+static int e_wrap_starts_no_word(BUFFER *b, int y)
 {
- int y = b->b.y;
+ int first, last;
 
- if (b->b.x <= 0 && y > 0)
-  e_buffer_cursor_set(b, y - 1, wpe_row_len(b, y - 1));
- else if (b->b.x > 0)
-  e_buffer_cursor_set(b, y, e_su_rblk(b->b.x - 1, (char *)wpe_row_bytes(b, y, NULL)));
+ if (!wpe_row_is_continuation(b, y))
+  return(0);
+ first = wpe_row_byte(b, y, 0);
+ last = wpe_row_byte(b, y - 1, wpe_row_len(b, y - 1) - 1);
+ return(!isalnum1(first) || isalnum1(last));
 }
 
 /**
- * e_cursor_word_right - Ctrl-Right: to the start of the next word; at the
- * end of a row, the start of the row below.
+ * e_cursor_word_left - Ctrl-Left: to the start of the word before the
+ * cursor, on whichever row of the line it is; at the start of a line, the end
+ * of the line above.
+ */
+static void e_cursor_word_left(BUFFER *b)
+{
+ int y = b->b.y, x = b->b.x;
+
+ if (x <= 0 && y > 0)
+ {
+  x = wpe_row_len(b, y - 1);
+  if (!wpe_row_is_continuation(b, y))
+  {
+   e_buffer_cursor_set(b, y - 1, x);
+   return;
+  }
+  y--;
+ }
+ if (x > 0)
+  x = e_su_rblk(x - 1, (char *)wpe_row_bytes(b, y, NULL));
+ while (x <= 0 && e_wrap_starts_no_word(b, y))
+ {
+  y--;
+  x = e_su_rblk(wpe_row_len(b, y), (char *)wpe_row_bytes(b, y, NULL));
+ }
+ e_buffer_cursor_set(b, y, x);
+}
+
+/**
+ * e_cursor_word_right - Ctrl-Right: to the start of the next word, on
+ * whichever row of the line it is; at the end of a row, the start of the row
+ * below.
  */
 static void e_cursor_word_right(BUFFER *b)
 {
  int y = b->b.y;
 
- if (b->b.x >= wpe_row_len(b, y) && y < b->mxlines - 1)
-  e_buffer_cursor_set(b, y + 1, 0);
- else if (b->b.x < wpe_row_len(b, y))
-  e_buffer_cursor_set(b, y, e_su_lblk(b->b.x, (char *)wpe_row_bytes(b, y, NULL)));
+ if (b->b.x >= wpe_row_len(b, y))
+ {
+  if (y < b->mxlines - 1)
+   e_buffer_cursor_set(b, y + 1, 0);
+  return;
+ }
+ e_buffer_cursor_set(b, y, e_su_lblk(b->b.x, (char *)wpe_row_bytes(b, y, NULL)));
+ e_cursor_off_wrap(b);
+ while (b->b.y > y && e_wrap_starts_no_word(b, b->b.y))
+ {
+  y = b->b.y;
+  e_buffer_cursor_set(b, y, e_su_lblk(0, (char *)wpe_row_bytes(b, y, NULL)));
+  e_cursor_off_wrap(b);
+ }
 }
 
 /**
