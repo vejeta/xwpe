@@ -125,6 +125,11 @@ def test_a_stray_wrapper_word_in_the_environment_leaves_the_sandbox_starting(tmp
     more = dict(STRAY_WRAPPER_WORD)
     if guard == "without the guard":
         more[gui_owner.TEST_SEAMS_GUARD_VAR] = None
+        # Without the guard the row's folder is not told to be a project: the editor holds a home as it
+        # does for a user, so the home is a folder of its own beside the project, as a user's is.
+        user_home = tmp_path / "userhome"
+        user_home.mkdir()
+        more["HOME"] = str(user_home)
     pane, trace = _pane_after_checkpoint(tmp_path, "stray", more)
     assert SANDBOX_REFUSED_PANE not in pane, pane[-800:]
     assert CHECKPOINT_IS_GIT in trace, "the sandbox was refused:\n" + trace[-800:]

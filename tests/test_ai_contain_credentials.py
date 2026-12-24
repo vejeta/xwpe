@@ -387,15 +387,17 @@ def test_the_header_says_uncontained_and_the_line_is_said_once(tmp_path):
         assert wait_until(s, lambda: pane_frame_drawn(s.display(drain=0)), 8,
                           what="the pane's frame to be drawn to its right corner"), \
             "the pane's frame was never drawn whole:\n" + "\n".join(s.display())
-        text = "\n".join(pane_text_with_history(
-            s, ["containment on this system", "fs=none", "net=uncontrolled",
-                "NOT held", "files you can read"]))
-        # The first run ends after the mock's delay.  Paging the pane back pressed
-        # keys, so its review waits to be opened, empty as it is; the second
-        # request starts when it is over.
+        # The first run ends after the mock's delay.  The pane is read back once the run
+        # has ended: while it works, its status line ticks and its rows arrive, and a page
+        # read at one moment is not the page below it read at another.
         assert wait_until(s, lambda: "changeset empty" in _read(tmp_path / "ai.trace")
                           or "question waits for the user" in _read(tmp_path / "ai.trace"), 20,
                           what="the end of the first run"), _read(tmp_path / "ai.trace")
+        text = "\n".join(pane_text_with_history(
+            s, ["containment on this system", "fs=none", "net=uncontrolled",
+                "NOT held", "files you can read"]))
+        # Paging the pane back pressed keys, so its review waits to be opened, empty as
+        # it is; the second request starts when it is over.
         if "changeset empty" not in _read(tmp_path / "ai.trace"):
             open_the_waiting_question(s)
         _run_agent(s, "second task")
