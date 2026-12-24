@@ -193,15 +193,19 @@ int wpe_rec_clear(WpeRec *r, const char *name)
 /** read_add - Put a source in; when they no longer fit, all of them become the unknown mark: none is dropped quietly. */
 static int read_add(WpeRec *r, const char *source, const char *at)
 {
- int i, have = 0;
+ int i, have = 0, unknown = !strcmp(source, WPE_AI_SESSION_READ_UNKNOWN);
 
- for (i = 0; i < r->nread; i++)
+ for (i = 0; i < r->nread; i++) {
   if (!strcmp(r->read[i], source)) have = 1;
- if (!have && r->nread >= WPE_REC_READ_MAX) {
+  if (!strcmp(r->read[i], WPE_AI_SESSION_READ_UNKNOWN)) unknown = 1;
+ }
+ /* The unknown mark absorbs: once it is in the set, nothing but its stamp changes (the newest of all that it took in),
+    so the result is the same in whatever order sources and marks come, and when joined twice. */
+ if (unknown || (!have && r->nread >= WPE_REC_READ_MAX)) {
   char *newest = NULL;
   for (i = 0; i < r->nread; i++)
    if (!newest || wpe_rec_name_cmp(r->read_at[i], newest) > 0) newest = r->read_at[i];
-  if (wpe_rec_name_cmp(at, newest) > 0) newest = (char *)at;
+  if (!newest || wpe_rec_name_cmp(at, newest) > 0) newest = (char *)at;
   at = rec_dup(newest);
   if (!at) return -1;
   set_free(r->read, r->read_at, &r->nread);

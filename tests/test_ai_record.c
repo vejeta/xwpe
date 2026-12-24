@@ -347,6 +347,41 @@ static void walk(int *run, int at, int len)
 
 #define EV(kind, ed) ((kind) * 2 + (ed))
 
+/** fill_sources - @n sources named from @tag, stamped from @base, put into @r. */
+static void fill_sources(WpeRec *r, char tag, int n, int base)
+{
+ char src[64], at[WPE_REC_NAME_MAX];
+ int i;
+
+ for (i = 0; i < n; i++) {
+  snprintf(src, sizeof src, "file %c%03d", tag, i);
+  snprintf(at, sizeof at, "%x-0-%c", base + i, tag);
+  wpe_rec_note_read(r, src, at);
+ }
+}
+
+/** Past the bound of sources the join gives the same record in either order and when done twice. */
+static void check_bound_orders(void)
+{
+ static const int sizes[][2] = { { 30, 30 }, { 40, 40 }, { 64, 64 }, { 64, 1 }, { 1, 64 } };
+ int k, run[1] = { 0 };
+
+ for (k = 0; k < 5; k++) {
+  WpeRec a, b, ab, ba, again;
+  memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
+  fill_sources(&a, 'a', sizes[k][0], 100);
+  fill_sources(&b, 'b', sizes[k][1], 300);
+  copy_rec(&ab, &a); wpe_rec_join(&ab, &b, MAXTURNS);
+  copy_rec(&ba, &b); wpe_rec_join(&ba, &a, MAXTURNS);
+  if (!wpe_rec_equal(&ab, &ba)) { fprintf(stderr, "sizes %d+%d: the order matters\n", sizes[k][0], sizes[k][1]); say("sources", run, 0); }
+  copy_rec(&again, &ab); wpe_rec_join(&again, &a, MAXTURNS);
+  if (!wpe_rec_equal(&again, &ab)) { fprintf(stderr, "sizes %d+%d: twice is not the same\n", sizes[k][0], sizes[k][1]); say("sources", run, 0); }
+  wpe_rec_join(&again, &b, MAXTURNS);
+  if (!wpe_rec_equal(&again, &ab)) { fprintf(stderr, "sizes %d+%d: joined with b again differs\n", sizes[k][0], sizes[k][1]); say("sources", run, 0); }
+  wpe_rec_free(&a); wpe_rec_free(&b); wpe_rec_free(&ab); wpe_rec_free(&ba); wpe_rec_free(&again);
+ }
+}
+
 /** The sources that do not fit are not dropped quietly: the set becomes the unknown mark, whichever way they came. */
 static void check_bounds(void)
 {
@@ -384,6 +419,7 @@ static void check_bounds(void)
 int main(void)
 {
  check_bounds();
+ check_bound_orders();
  int run[MAXRUN], len, max = 5;
  const char *env = getenv("XWPE_REC_LEN");
 
