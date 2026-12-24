@@ -61,6 +61,9 @@ we_ai_ws.c|e:ws_review_rows_read|2|keep|the round's level of the one wait; the r
 we_ai_ws.c|a:ws_commit_stage_open|2|keep|the staging's level of the one wait (box and stop)
 we_ai_ws.c|b:ws_commit_stage_open|2|keep|the staging's level of the one wait (box and stop)
 we_ai_ws.c|e:ws_commit_stage_open|2|keep|the staging's level of the one wait (box and stop)
+we_ai_ws.c|a:ws_review_commit|2|keep|the commit as one family of the one wait (one Esc stops all its steps); the commit itself is made by ws_commit_changeset and writes no checkpoint
+we_ai_ws.c|b:ws_review_commit|2|keep|the commit as one family of the one wait (one Esc stops all its steps); the commit itself is made by ws_commit_changeset and writes no checkpoint
+we_ai_ws.c|e:ws_review_commit|2|keep|the commit as one family of the one wait (one Esc stops all its steps); the commit itself is made by ws_commit_changeset and writes no checkpoint
 we_ai_ws.c|a:ws_git_new_enough|2|keep|the question which git commits as a level of the one wait (box and stop); it writes no checkpoint
 we_ai_ws.c|b:ws_git_new_enough|2|keep|the question which git commits as a level of the one wait (box and stop); it writes no checkpoint
 we_ai_ws.c|e:ws_git_new_enough|2|keep|the question which git commits as a level of the one wait (box and stop); it writes no checkpoint
