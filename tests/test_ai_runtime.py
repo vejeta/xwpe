@@ -894,7 +894,7 @@ def test_rewritten_key_file_is_made_private(tmp_path):
 # @scenario SC-ai-runtime-14
 def test_cut_current_file_is_marked_in_prompt_and_said_in_pane(tmp_path):
     lines = ["/* line %05d xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx */" % i
-             for i in range(250)]
+             for i in range(2500)]       # more than any model's prompt has room for
     srv = OpenAIServer()
     try:
         with WpeSession(str(tmp_path), "\n".join(lines) + "\n",
