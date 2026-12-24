@@ -952,13 +952,25 @@ static void wpe_paint_depth_up(const char *what, PaintSlotKind kind)
  */
 /* A box said the keys it takes and the bottom row names them: the row is given back when the last box is gone. */
 static int paint_box_row_named;
-/* The words the row names while that box is up (a literal of the box), or NULL. */
-static const char *paint_box_row_keys;
+/* The words the row names while the box of each depth is up (a literal of the box), or NULL for a box that
+   said none.  Deeper boxes than this table share its last slot. */
+#define PAINT_BOX_KEYS_DEPTH 8
+static const char *paint_box_row_keys[PAINT_BOX_KEYS_DEPTH];
+
+/** paint_box_keys_slot - The table's slot of the box at the top, or -1 with no box. */
+static int paint_box_keys_slot(void)
+{
+ if (paint_depth <= 0)
+  return -1;
+ return paint_depth < PAINT_BOX_KEYS_DEPTH ? paint_depth - 1 : PAINT_BOX_KEYS_DEPTH - 1;
+}
 
 /** wpe_paint_box_row_keys - See we_paint.h. */
 const char *wpe_paint_box_row_keys(void)
 {
- return paint_depth > 0 ? paint_box_row_keys : NULL;
+ int slot = paint_box_keys_slot();
+
+ return slot < 0 ? NULL : paint_box_row_keys[slot];
 }
 /* The keys the box that opens next takes, said before it opened. */
 static const char *paint_box_keys_next;
@@ -969,7 +981,8 @@ static void paint_box_row_name(const char *keys)
  if (!paint_desk_known || !paint_desk.box_row_off)
   return;
  paint_box_row_named = 1;
- paint_box_row_keys = keys;
+ if (paint_box_keys_slot() >= 0)
+  paint_box_row_keys[paint_box_keys_slot()] = keys;
  paint_desk.box_row_off(keys);
 }
 
@@ -1075,12 +1088,14 @@ void wpe_paint_modal_leave(void)
   wpe_paint_trace("modal leave unbalanced");
   return;
  }
+ paint_box_row_keys[paint_box_keys_slot()] = NULL;
  paint_depth--;
  wpe_paint_trace("modal leave depth=%d", paint_depth);
+ if (paint_depth > 0 && wpe_paint_box_row_keys() && paint_desk_known && paint_desk.box_row_off)
+  paint_desk.box_row_off(wpe_paint_box_row_keys());   /* a box that named its keys is the top again: its words are back */
  if (paint_depth == 0 && paint_box_row_named)
  {
   paint_box_row_named = 0;
-  paint_box_row_keys = NULL;
   if (paint_desk_known && paint_desk.box_row_back)
    paint_desk.box_row_back();     /* the last box is gone: the row names the keys of the state the user is in */
  }

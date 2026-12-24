@@ -171,6 +171,20 @@ def test_the_row_under_a_box_still_names_the_boxs_keys_after_the_screen_changed_
         s.key(ESC, delay=1.0)
 
 
+def test_a_question_box_with_one_button_names_no_tab_on_the_row(tmp_path):
+    """T-row-6: the box of a search that found nothing has only Ok: its row names Enter and Esc and no Tab,
+    which has nowhere to go there."""
+    s, desk = editor(tmp_path, "callback-says:1@1")
+    with s:
+        s.key(F4)
+        assert wait_screen(s, "Find"), shown(s)
+        s.key("zzqq")
+        s.key("\r", delay=1.0)
+        assert wait_until(s, lambda: "Enter Ok" in bottom_row(s), 10, what="the box's own keys"), shown(s)
+        assert "Tab" not in bottom_row(s), "the row says %r" % bottom_row(s)
+        s.key(ESC)
+
+
 def test_the_bar_is_back_after_a_notice_shown_when_a_quit_was_cancelled(tmp_path):
     """T-row-3: Alt-X typed in the burst of a kept notice asks to save, Esc cancels the quit and the notice's
     box opens; once it is closed the bar of the state the user is in is back at once."""

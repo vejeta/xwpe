@@ -694,6 +694,8 @@ static int e_error_ok_row(const E_ERROR_BOX *e)
 #define E_ERROR_UNASKED_HINT "Esc closes this; Enter, after a second"
 /* What the bottom row names under a question box: the keys the box takes (the letters are on its buttons). */
 #define E_MESSAGE_ROW_KEYS " Enter Choose  Tab Next  Esc Cancel"
+/* The same for a question box that has one button only: Tab has nowhere to go. */
+#define E_MESSAGE_OK_ROW_KEYS " Enter Ok  Esc Close"
 /* What the bottom row names under an error box: the keys the box takes. */
 #define E_ERROR_ASKED_ROW_KEYS   " Enter Ok  Esc Close"
 #define E_ERROR_UNASKED_ROW_KEYS " Esc Close  Enter Ok, after a second"
@@ -1714,6 +1716,23 @@ static void e_message_add_buttons(W_OPTSTR *o, const E_MsgTable *t)
  * the text.
  */
 static int e_message_box(const E_MsgTable *t, const char *title, char *str,
+                         FENSTER *f, int crsw, int series, E_MsgCheck *check);
+
+/**
+ * e_message_say_row_keys - Tell the screen's owner the keys a question box takes.
+ * @t: its buttons; @check: its check box, or NULL.
+ *
+ * What the user gets: the bottom row under the box names Tab only when there is a second place to go to.
+ */
+static void e_message_say_row_keys(const E_MsgTable *t, const E_MsgCheck *check)
+{
+ if (t->count > 1 || check != NULL)
+  wpe_paint_box_keys(E_MESSAGE_ROW_KEYS);
+ else
+  wpe_paint_box_keys(E_MESSAGE_OK_ROW_KEYS);
+}
+
+static int e_message_box(const E_MsgTable *t, const char *title, char *str,
                          FENSTER *f, int crsw, int series, E_MsgCheck *check)
 {
  int i, ret, mxlen = 0, anz = 0, rows, below = 0;
@@ -1776,12 +1795,12 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
  }
  else if (series == E_MESSAGE_SERIES)
  {
-  wpe_paint_box_keys(E_MESSAGE_ROW_KEYS);
+  e_message_say_row_keys(t, check);
   ret = e_opt_kst_series(o);
  }
  else
  {
-  wpe_paint_box_keys(E_MESSAGE_ROW_KEYS);
+  e_message_say_row_keys(t, check);
   ret = e_opt_kst_message(o);
  }
  if (check != NULL && ret != E_MESSAGE_NOT_DRAWN)
