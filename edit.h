@@ -1720,6 +1720,7 @@ int e_d_bsp_busy(void);
 void e_d_bsp_cancel(void);
 void e_d_run_flush_live_sync(void);
 int e_d_run_takes_typed_text(void);
+int e_d_line_goes_on(void);
 int e_deb_run(FENSTER *f);
 int e_deb_trace(FENSTER *f);
 int e_deb_next(FENSTER *f);

@@ -284,12 +284,15 @@ static int e_key_is_program_text(int c)
  * Messages is where the program asks, so what is typed there is its input,
  * and Ctrl-D ends it, as in a terminal.  What the user types in his file is
  * text for the file, whatever runs: a program that asks for a password shows
- * nothing, and he would not see that his text went there.
+ * nothing, and he would not see that his text went there.  A line begun
+ * while it ran is typed to its end, also when it has stopped meanwhile.
  * Return: 1 when the program got it, 0 when it is the editor's.
  */
 static int e_debug_console_input(int c, FENSTER *f)
 {
- if (e_window_pane(f) != WPE_PANE_MESSAGES || !e_d_run_takes_typed_text())
+ if (e_window_pane(f) != WPE_PANE_MESSAGES)
+  return 0;
+ if (!e_d_run_takes_typed_text() && !e_d_line_goes_on())
   return 0;
  if (e_key_is_program_text(c) || c == CtrlD)
  {

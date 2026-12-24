@@ -903,8 +903,10 @@ its input).  In your file it is text for the file, also while the program
 waits: a password prompt shows nothing, and you would not see your text go
 there.  @kbd{Ctrl-G P} takes you to Messages.  When you answered there and a
 stop took you to the source, you are taken back when the program goes on
-and does not stop again at once; from your file, Run and Continue leave you
-in it.  The menus,
+and does not stop again at once, unless you press a key first; from your
+file, Run and Continue leave you in it.  A stop in the middle of a line you
+type to the program marks the source and leaves you in Messages until you
+press @key{Enter}.  The menus,
 the function keys and @kbd{Ctrl-F2} stay with the editor, so
 @samp{Debug @result{} Quit} still works while the program waits.  sdb,
 dbx and xdb leave the editor its keys in the same way while the program

@@ -172,8 +172,8 @@ def test_gdb_alt_g_after_continue_is_a_prefix(tmp_path):
 @pytest.mark.parametrize("name", sorted(EDITOR_SEQUENCES))
 def test_gdb_key_sequence_after_continue_arrives_whole(tmp_path, name):
     """An arrow key or a mouse click typed with Ctrl-G R reaches the editor
-    whole, and the line typed after it still reaches the program waiting
-    for input, in order.  If the wait took the Escape, the rest of the
+    whole, and the line typed after it in Messages (Ctrl-G P in the same
+    burst) still reaches the program waiting for input, in order. If the wait took the Escape, the rest of the
     sequence was typed into the program's input; if it went on reading
     after leaving the Escape, the line overtook it the same way."""
     _need("gcc", "gdb")
@@ -181,7 +181,7 @@ def test_gdb_key_sequence_after_continue_arrives_whole(tmp_path, name):
                     wait=1.5) as w:
         _stop_on(w, READ_STOP_LINE)
         w.key(CTRL_G, "r", delay=0.0)
-        w.key(EDITOR_SEQUENCES[name] + TYPED_FOR_PROGRAM + "\r", delay=0.3)
+        w.key(EDITOR_SEQUENCES[name] + CTRL_G + "p" + TYPED_FOR_PROGRAM + "\r", delay=0.3)
         assert _wait_for(w, lambda: "GOT:" in _screen(w), END_TIMEOUT_S), \
             "the program never read its line:\n%s" % _screen(w)
         assert "GOT:" + TYPED_FOR_PROGRAM in _screen(w), \

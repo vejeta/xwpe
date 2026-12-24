@@ -340,6 +340,8 @@ static struct
  int in_messages;               /* the last stop came while he was in Messages */
  int put_there;                 /* the session's start put Messages on top, not he */
  int timer;                     /* until he is taken back, or 0 */
+ unsigned long acts;            /* what he had pressed when the program went on */
+ int line;                      /* characters typed to the program since its last line end */
 } e_d_dialogue;
 /* The program's side of the pty was closed by everyone who held it: the
    program and whatever it started have ended.  Set by the readers of the
@@ -746,6 +748,32 @@ static int e_d_pipe_write(const char *s, size_t len)
 #define E_D_PROGRAM_WHAT "the program"
 
 /**
+ * e_d_dialogue_typed - Count the line the user is typing to the program.
+ * @key: what he typed.  Enter and Ctrl-D hand the line over.
+ */
+static void e_d_dialogue_typed(int key)
+{
+ if (key == WPE_CR || key == CtrlD)
+  e_d_dialogue.line = 0;
+ else if (key != WPE_DC)
+  e_d_dialogue.line++;
+ else if (e_d_dialogue.line > 0)
+  e_d_dialogue.line--;
+}
+
+/**
+ * e_d_line_goes_on - Is the user in the middle of a line to the program?
+ *
+ * A stop that comes then does not take him from Messages, and the rest of
+ * the line still goes where its beginning went.
+ * Return: 1 while he is.
+ */
+int e_d_line_goes_on(void)
+{
+ return(e_d_pty_master >= 0 && e_d_dialogue.line > 0);
+}
+
+/**
  * e_d_pty_type - Type @key into the debugged program's terminal while it
  * runs: Backspace as the terminal's own erase byte, Enter as a line end,
  * text as UTF-8.
@@ -765,6 +793,7 @@ int e_d_pty_type(int key)
  if (e_d_pty_master < 0)
   return(-1);
  e_d_dialogue.put_there = 0;    /* he answers the program: he is in Messages of his own */
+ e_d_dialogue_typed(key);
  if (key == WPE_DC)
  {
   buf[0] = (unsigned char)e_d_pty_verase();
@@ -3155,9 +3184,25 @@ static void e_d_run_stop_tail(ECNT *cn, const E_D_RUN_OPS *ops)
 /* A user who answers the program in Messages is taken to the source by a stop;
    when the program goes on he is taken back, so the dialogue is not broken at
    each stop.  Not at once: a step that is over in no time would show Messages
-   for a moment only. */
+   for a moment only.  It is a time because nothing else tells a step from a
+   program that asks: no system tells the editor that a program waits for its
+   terminal, and output says nothing (a loop prints and asks nothing, a program
+   may ask without a word).  The way back belongs to the key that let the
+   program go on: anything he presses after it, read or still waiting, gives it
+   up, so the window never changes under what he types. */
 #define E_D_BACK_TO_MESSAGES_MS 150
 #define E_D_BACK_TO_MESSAGES_WHAT "Messages, where the program asks"
+
+/**
+ * e_d_dialogue_acted - Has he pressed anything since the program went on?
+ * The keys still unread are looked at first, clicks among them.
+ */
+static int e_d_dialogue_acted(void)
+{
+ if (wpe_paint_keys_waiting_text() > 0 || wpe_paint_keys_kept() > 0)
+  return(1);
+ return(wpe_paint_user_events() != e_d_dialogue.acts);
+}
 
 /** e_d_dialogue_show - The program still runs: Messages on top again. */
 static void e_d_dialogue_show(void *data)
@@ -3165,8 +3210,11 @@ static void e_d_dialogue_show(void *data)
  ECNT *cn = WpeEditor;
 
  (void)data;
- if (e_d_run_going() && e_window_pane(cn->f[cn->mxedt]) == WPE_PANE_FILE && e_d_find_messages_window())
-  e_p_show_program_output(cn->f[cn->mxedt]);
+ if (!e_d_run_going() || e_window_pane(cn->f[cn->mxedt]) != WPE_PANE_FILE || !e_d_find_messages_window())
+  return;
+ if (e_d_dialogue_acted())
+  return;
+ e_p_show_program_output(cn->f[cn->mxedt]);
 }
 
 /** e_d_dialogue_on_timer - The run is no step that is over in no time. */
@@ -3183,7 +3231,8 @@ static void e_d_dialogue_on_timer(void *data)
  * @cn: the editor.
  *
  * A step that was over before he was taken back changes nothing: he is in
- * the source because the last stop took him there, not of his own.  Until the
+ * the source because the last stop took him there, not of his own; unless he
+ * pressed something there meanwhile.  Until the
  * first stop Messages is on top because the session's start put it there;
  * then only what he typed to the program says that he is in a dialogue.
  */
@@ -3193,6 +3242,7 @@ static void e_d_dialogue_stopped(ECNT *cn)
  {
   wpe_timer_del(e_d_dialogue.timer);
   e_d_dialogue.timer = 0;
+  e_d_dialogue.in_messages = !e_d_dialogue_acted();
   return;
  }
  e_d_dialogue.in_messages = !e_d_dialogue.put_there && e_window_pane(cn->f[cn->mxedt]) == WPE_PANE_MESSAGES;
@@ -3208,6 +3258,7 @@ static void e_d_dialogue_goes_on(void)
 {
  if (!e_d_dialogue.in_messages || e_d_dialogue.timer > 0 || !e_d_run_takes_typed_text())
   return;
+ e_d_dialogue.acts = wpe_paint_user_events();
  e_d_dialogue.timer = wpe_timer_add(E_D_BACK_TO_MESSAGES_MS, 0, e_d_dialogue_on_timer, NULL);
 }
 
@@ -9941,6 +9992,7 @@ static void e_d_pty_open(void)
   e_d_pty_slave_name[0] = '\0';
  e_d_pty_child_fd = e_d_pty_slave;
  e_d_pty_hung = 0;
+ e_d_dialogue.line = 0;
 }
 
 /**
@@ -21858,6 +21910,38 @@ static int e_d_source_is_users(const char *file)
  return(!strncmp(file, here, n) && file[n] == DIRC);
 }
 
+#define E_D_STOPPED_IN_LINE " Stopped at the mark. Your line to the program goes on here, Enter ends it"
+
+/**
+ * e_d_stop_leaves_his_line - A stop came while he types a line to the
+ * program: the source shows the mark, and Messages is on top again, so his
+ * next letter goes where the line began and not into his file.
+ * @f: the source window with the mark.
+ */
+static void e_d_stop_leaves_his_line(FENSTER *f)
+{
+ ECNT *cn = f->ed;
+
+ if (!e_d_find_messages_window())
+  return;
+ e_p_show_program_output(f);
+ e_status_say_until_key(cn->f[cn->mxedt], E_D_STOPPED_IN_LINE);
+}
+
+/**
+ * e_d_source_shown - What follows once the source line is on the screen: the
+ * program's text up to the stop, and the window he types in.
+ * @f: the source window; @line, @asked: as e_d_show_source.
+ */
+static void e_d_source_shown(FENSTER *f, int line, int asked)
+{
+ e_d_stop_shown_trace(line, asked);
+ e_d_drain_pty_to_messages(asked == E_D_SOURCE_STOP);
+ if (asked == E_D_SOURCE_STOP && e_d_line_goes_on())
+  e_d_stop_leaves_his_line(f);
+ e_raise_editor();
+}
+
 /**
  * e_d_note_his_code_shown - A stop in his code is shown: the text it was
  * built from is noted, and a step that later ends in a library has his code
@@ -21938,9 +22022,7 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  e_schirm(f, 1);
  e_cursor(f, 1);
  e_d_show_stop_position(f);
- e_d_stop_shown_trace(line, asked);
- e_d_drain_pty_to_messages(asked == E_D_SOURCE_STOP);
- e_raise_editor();
+ e_d_source_shown(f, line, asked);
  return(0);
 }
 

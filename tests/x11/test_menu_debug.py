@@ -90,11 +90,12 @@ def test_debug_quit_from_the_menu_while_the_program_runs(xwpe):
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": BLOCKED_PROG}],
                          indirect=True)
 def test_text_typed_while_the_program_runs_reaches_the_program(xwpe):
-    """The line typed and Enter go to the program, which writes it to a file.
+    """The line typed in Messages and Enter go to the program, which writes it to a file.
     The g with a breve (U+011F) has the same number as Alt-D's key code, so
     it reaches the program only because the key reader marks it as a typed
     character."""
     _run_until_blocked(xwpe)
+    xwpe.key("ctrl+g", "p", delay=0.4)
     xwpe.type("hiğ")
     xwpe.key("Return")
     got = os.path.join(os.path.dirname(xwpe.srcfile), "got.txt")

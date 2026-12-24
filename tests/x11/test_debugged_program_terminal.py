@@ -47,6 +47,7 @@ def test_a_script_under_pdb_asks_and_is_answered(xwpe):
     assert holds_within(lambda: _read(xwpe, "asked.txt") != "", "the script to ask", START_WAIT_S, poll=0.2), \
         "the script never ran"
     assert _read(xwpe, "asked.txt") == "1 1 1", "its streams are not a terminal"
+    xwpe.key("ctrl+g", "p", delay=0.4)              # Messages, where the program asks
     xwpe.type("bob")
     xwpe.key("Return")
     assert holds_within(lambda: _read(xwpe, "answer.txt") == "bob", "the answer to reach the script", ANSWER_WAIT_S,

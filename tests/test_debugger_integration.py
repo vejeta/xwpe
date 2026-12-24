@@ -699,9 +699,9 @@ LOOP_C_LINE = 11
 
 # @scenario SC-debug-02
 def test_one_window_is_drawn_active_when_a_letter_is_typed_for_the_running_program(tmp_path):
-    """The program runs, resumed from a stop with the source on top, and the
-    user types a letter for it: the program's echo comes up in Messages, and
-    only the source, where the keys go, is drawn as the active window."""
+    """The program runs, resumed from a stop, and the user types a letter for
+    it in Messages: the program's echo comes up there, and only Messages,
+    where the keys go, is drawn as the active window."""
     _need("gcc", "gdb")
     with WpeSession(str(tmp_path), LOOP_C, filename="p.c", wait=1.5) as w:
         _go_to_line(w, LOOP_C_LINE)
@@ -712,6 +712,7 @@ def test_one_window_is_drawn_active_when_a_letter_is_typed_for_the_running_progr
         w.key(CTRL_G, "m", delay=0.8)
         w.key(CTRL_G, "r", delay=1.0)
         assert _wait_for(w, lambda: "Pause" in _bottom_bar(w), STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "p", delay=0.4)
         w.key("K", delay=0.6)
         assert _wait_for(w, lambda: "K" in "\n".join(w.display()[-9:]), STEP_TIMEOUT_S), \
             _screen(w)
@@ -2252,7 +2253,7 @@ TYPED_WHILE_RUNNING = "QZQ"
 
 # @scenario SC-debug-35
 def test_pdb_text_typed_while_the_program_runs_goes_to_the_program(tmp_path):
-    """While the Python program runs, letters typed in the editor are its
+    """While the Python program runs, letters typed in Messages are its
     input, as under gdb, and not text for the file: its terminal echoes them
     in Messages, and Ctrl-G K's status row says where to type."""
     _need("python3")
@@ -2273,6 +2274,7 @@ def test_pdb_text_typed_while_the_program_runs_goes_to_the_program(tmp_path):
                          STEP_TIMEOUT_S), \
             "Ctrl-G K should say %r under pdb:\n%s" \
             % (JDB_RUNNING_LINE, _screen(w))
+        w.key(CTRL_G, "p", delay=0.4)
         w.key(TYPED_WHILE_RUNNING, delay=0.8)
         assert _wait_for(w, lambda: any(TYPED_WHILE_RUNNING in row for row in
                                         _messages_lines(w)), STEP_TIMEOUT_S), \
@@ -2421,13 +2423,14 @@ def test_ctrl_g_q_while_the_program_runs_ends_the_session(tmp_path):
 
 # @scenario SC-debug-35
 def test_text_typed_while_the_program_runs_reaches_the_program(tmp_path):
-    """The user types a line, including a character above Latin-1, and
-    Enter while the program waits for input: the program reads and prints
+    """The user types a line in Messages, including a character above Latin-1,
+    and Enter while the program waits for input: the program reads and prints
     it back. Only the editor's own keys stay with the editor."""
     _need("gcc", "gdb")
     with WpeSession(str(tmp_path), BLOCKED_C_PROG, filename="p.c",
                     wait=1.5) as w:
         _start_blocked_run(w)
+        w.key(CTRL_G, "p", delay=0.4)
         w.key("h", "i", "ğ", delay=0.15)
         w.key("\r", delay=0.3)
         assert _wait_for(w, lambda: "GOT:hiğ" in _screen(w),
@@ -2491,7 +2494,9 @@ def _gdb_stub_steps(tmp_path):
 
 
 def _answer_the_blocked_program(w):
-    """Type the line the blocked program waits for and wait for its stop."""
+    """Type the line the blocked program waits for, in Messages, and wait for
+    its stop."""
+    w.key(CTRL_G, "p", delay=0.4)
     w.key("x", delay=0.15)
     w.key("\r", delay=0.3)
     assert _wait_for(w, lambda: _mark_line(w) == BLOCKED_BREAK_LINE,
@@ -8788,6 +8793,7 @@ def test_jdb_text_typed_while_the_program_runs_reaches_it(tmp_path):
                          STEP_TIMEOUT_S), \
             "Ctrl-G K should say %r under jdb:\n%s" \
             % (JDB_RUNNING_LINE, _screen(w))
+        w.key(CTRL_G, "p", delay=0.4)
         w.key(JDB_TYPED_LINE, delay=0.4)
         w.key("\r", delay=0.3)
         assert _wait_for(w, lambda: _messages_hold(w, "GOT:" + JDB_TYPED_LINE),

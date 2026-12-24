@@ -263,6 +263,54 @@ def test_a_dialogue_in_messages_goes_on_after_a_stop(tmp_path, name):
 
 
 # @scenario SC-debug-176
+@pytest.mark.parametrize("after_ms", [0, 100, 200], ids=["at-once", "100-ms", "200-ms"])
+def test_letters_typed_after_a_continue_all_go_where_they_began(tmp_path, after_ms):
+    """He was in a dialogue, a stop took him to his file, he continues and types there: the way back to Messages is
+    given up by his first letter, read or still waiting, so his text never splits between file and program.  Letters
+    that begin after he was taken back are all the program's."""
+    filename, source, line, tools = DIALOGUES["pdb"]
+    require(*tools)
+    with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
+        _stopped_after_the_first_question(w, "pdb")
+        w.key(CTRL_G, "r", delay=after_ms / 1000.0)
+        for letter in "abcdefgh":
+            w.key(letter, delay=0.04)
+        w._drain(1.0)
+        in_file = "abcdefgh" in "\n".join(w.display()[1:line + 3])
+        in_messages = "abcdefgh" in _messages(w)
+        assert in_file != in_messages, "his text is split or lost:\n" + _text(w)
+        assert in_file == (_top_window(w) == "his file"), _text(w)
+        if after_ms < 150:
+            assert in_file, "the window changed under his letters:\n" + _text(w)
+
+
+# @scenario SC-debug-176
+def test_a_stop_does_not_take_him_from_the_middle_of_a_line(tmp_path):
+    """The script stops by itself while he types ahead: the rest of the line goes where its beginning went."""
+    require("python3")
+    gate = program_gate.ProgramGate(tmp_path)
+    source = gate.fill("import os, time\nprint('ready')\n" + program_gate.MARKER + "\nx = 1\nname = input()\nprint('got', name)\n",
+                       "py", fixed_pass=1).replace("\n    open(", "\nif 1:\n    open(")
+    line = source.split("\n").index("x = 1") + 1
+    with _script(tmp_path, source) as w:
+        for _ in range(line - 1):
+            w.key("\033OB", delay=0.05)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _sees(w, "ready", START_S), _text(w)
+        w.key(CTRL_G, "p", delay=0.4)
+        w.key("half", delay=0.4)
+        gate.open(1)
+        assert wait_until(w, lambda: w.mark_line() == line, SHOW_S, what="the stop"), _text(w)
+        assert _top_window(w) == "Messages", "the stop took the window from under his line:\n" + _text(w)
+        assert "Enter ends it" in _bottom(w), _text(w)
+        w.key(" done\r", delay=0.4)
+        assert w.text() == source and "done" not in "\n".join(w.display()[1:12]), "the rest is in his file:\n" + _text(w)
+        w.key(CTRL_G, "r", delay=0.3)
+        assert _sees(w, "got half done"), _text(w)
+
+
+# @scenario SC-debug-176
 @pytest.mark.parametrize("name", list(DIALOGUES))
 def test_running_on_from_his_file_leaves_him_in_it(tmp_path, name):
     filename, source, line, tools = DIALOGUES[name]
