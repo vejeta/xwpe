@@ -46,6 +46,34 @@ class SafeScreen(pyte.Screen):
         for y in range(first_row, self.cursor.y + 1):
             self._mend_wide_halves(y)
 
+    @staticmethod
+    def _sixteen_colours(attrs):
+        """@attrs with each 38;5;N or 48;5;N (N below 16) as its 16-colour code.
+
+        A colour of the 16 first is the same colour whichever way the terminal's
+        description makes the editor say it, so a row that names "brightgreen"
+        sees it on a system whose description (FreeBSD's, from its termcap)
+        always uses the 256-colour form.  Colours of the 256 palette past 16 and
+        24-bit colours stay as sent."""
+        out = []
+        k = 0
+        while k < len(attrs):
+            a = attrs[k]
+            if a in (38, 48) and k + 1 < len(attrs):
+                kind = attrs[k + 1]
+                span = {5: 3, 2: 5}.get(kind, 2)
+                if kind == 5 and k + 2 < len(attrs) and 0 <= attrs[k + 2] < 16:
+                    n = attrs[k + 2]
+                    base = (30 if a == 38 else 40) if n < 8 else (90 if a == 38 else 100)
+                    out.append(base + n % 8)
+                else:
+                    out.extend(attrs[k:k + span])
+                k += span
+                continue
+            out.append(a)
+            k += 1
+        return out
+
     @property
     def display(self):
         """The rows as text, after every row is mended as a terminal keeps
@@ -88,7 +116,7 @@ class SafeScreen(pyte.Screen):
         with a plain pyte Stream must drop it."""
         if kwargs.pop('private', None):
             return
-        super().select_graphic_rendition(*attrs, **kwargs)
+        super().select_graphic_rendition(*self._sixteen_colours(attrs), **kwargs)
 
     def repeat_last(self, count=1):
         """ECMA-48 REP (CSI Pn b): repeat the last printed character Pn times.
