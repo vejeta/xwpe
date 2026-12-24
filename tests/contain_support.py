@@ -12,6 +12,7 @@ its own folder with a marker file) and asserts the command cannot reach it.
 import os
 import shutil
 
+import tool_result
 from host_tools import fact_holds   # the host facts' owner asks, once
 from wpe_driver import WpeSession, ALT, wait_until, answer_yes_to_questions
 
@@ -162,7 +163,7 @@ def run_turns(tmp_path, turns, env_extra, workspace, session=None, before=None, 
     return read_text(trace), finished
 
 
-TOOL_RESULT_HEAD = "last=TOOL RESULT:"
+# The head of a result, labelled or plain, is tests/tool_result.py's.
 MOCK_REQUEST_HEAD = "mock request bytes="
 
 
@@ -188,8 +189,12 @@ def tool_results(trace):
     it: the sentence after "TOOL RESULT:", in the order the commands ran."""
     results = []
     for line in trace.splitlines():
-        if MOCK_REQUEST_HEAD in line and TOOL_RESULT_HEAD in line:
-            body = unescape_trace(line.split(TOOL_RESULT_HEAD, 1)[1])
+        if MOCK_REQUEST_HEAD not in line or tool_result.TRACE_HEAD not in line:
+            continue
+        message = line.split("last=", 1)[1]
+        head = tool_result.HEAD.match(message)
+        if head:
+            body = unescape_trace(message[head.end():])
             results.append(body[1:] if body.startswith("\n") else body)
     return results
 
