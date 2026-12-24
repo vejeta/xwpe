@@ -112,7 +112,13 @@ DISPLAY_LAYERS = (X11, WAYLAND)
 
 # The ncurses layer: the most jobs of one run, and how long one may take (the
 # plan's target).
-MAX_JOBS = 8
+#
+# The layer has grown by the rows of the debugger and the buffer owner (one
+# file of the first is more than an hour of row time and the fault sweeps of
+# the second are forty minutes), so the eight jobs that held it came to 60.2
+# min; nine come to 53.5.  The plan takes as few jobs as fit, so the ninth is
+# used only while the layer needs it.
+MAX_JOBS = 9
 SHARD_TARGET_MIN = 60
 # Each job runs this many test workers (pytest -n).
 SHARD_WORKERS = 4
