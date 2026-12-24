@@ -1,6 +1,15 @@
 {
  "capability": "compile-and-messages",
  "scenarios": [
+  {"id": "SC-start-whole-01", "requirement": "A start question offers Run it only when the end of what runs was read, whatever hides it", "layer": "ncurses", "test": "tests/test_start_whole.py::test_run_it_is_offered_only_when_the_end_was_read", "status": "new", "needs": ["gcc", "gdb", "make"]},
+  {"id": "SC-start-whole-02", "requirement": "Alt-R before the last page of a start question starts nothing, and on it does", "layer": "ncurses", "test": "tests/test_start_whole.py::test_alt_r_before_the_last_page_starts_nothing", "status": "new", "needs": ["gcc", "gdb"]},
+  {"id": "SC-start-whole-03", "requirement": "The pages of a start question skip nothing and repeat nothing", "layer": "ncurses", "test": "tests/test_start_whole.py::test_the_words_of_the_pages_are_the_command", "status": "new", "needs": ["gcc"]},
+  {"id": "SC-start-whole-04", "requirement": "The debugger is named in its question whatever the memory held", "layer": "ncurses", "test": "tests/test_start_whole.py::test_the_debugger_is_named_whatever_the_memory_held", "status": "new", "needs": ["gcc", "gdb"]},
+  {"id": "SC-start-whole-05", "requirement": "The pages of a start question on a graphical display", "layer": "x11", "test": "tests/x11/test_start_whole.py::test_the_pages_of_a_question_are_turned_and_run_it_is_on_the_last", "status": "new", "needs": ["gcc", "gdb"]},
+  {"id": "SC-start-whole-05", "requirement": "The pages of a start question on a graphical display", "layer": "wayland", "test": "tests/wayland/test_start_whole.py::test_the_pages_of_a_question_are_turned_and_run_it_is_on_the_last", "status": "new", "needs": ["gcc", "gdb", "weston"]},
+  {"id": "SC-start-whole-06", "requirement": "A project's build server is named to the end of its command", "layer": "ncurses", "test": "tests/test_start_whole.py::test_a_build_server_is_named_to_its_end", "status": "new"},
+  {"id": "SC-start-whole-07", "requirement": "A project's install lines are named to their end", "layer": "ncurses", "test": "tests/test_start_whole.py::test_install_lines_are_named_to_their_end", "status": "new", "needs": ["gcc"]},
+  {"id": "SC-start-whole-08", "requirement": "A control byte in the debugger's Arguments starts nothing and says so", "layer": "ncurses", "test": "tests/test_start_whole.py::test_a_control_byte_in_the_debuggers_arguments_starts_nothing", "status": "new", "needs": ["gcc", "gdb"]},
   {"id": "SC-compile-01", "requirement": "Compile and see the result", "layer": "ncurses", "test": "tests/test_compile_and_messages.py::test_one_error_lands_on_its_column_and_messages_counts_it", "status": "new", "needs": ["gcc"]},
   {"id": "SC-compile-02", "requirement": "Compile and see the result", "layer": "ncurses", "test": "tests/test_compile_and_messages.py::test_a_fixed_error_rebuilds_and_messages_says_success", "status": "covered", "needs": ["gcc"]},
   {"id": "SC-compile-03", "requirement": "Run the program", "layer": "ncurses", "test": "tests/test_compile_and_messages.py::test_ctrl_f9_runs_the_program_and_messages_shows_its_output", "status": "covered", "needs": ["gcc"]},

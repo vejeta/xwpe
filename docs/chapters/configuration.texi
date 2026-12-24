@@ -242,21 +242,25 @@ command instead, and remembers that.
 again.
 @end table
 
-A folder wider than the box keeps the words of its row (@samp{Folder:},
-@samp{not removed:}) and its own name, and shows @samp{...} for the folders
-in between; it is cut by the cells the letters take, never inside a letter.
+The row that names the folder of the question keeps its word (@samp{Folder:})
+and the folder's own name when it is wider than the box, and shows @samp{...}
+for the folders in between; it is cut by the cells the letters take, never
+inside a letter.
 
 Control characters in the command are written out (@samp{\x1b},
 @samp{\n}, @samp{\t}), and so are the characters that reorder or hide
 text (bidirectional controls, zero-width characters, the byte order
 mark, as @samp{\@w{}u202e}), so it cannot paint over the question or read
 in another order than it runs.  The build server and the install lines
-have no command of yours to run instead: @samp{Use mine} runs nothing.  A command
-too long for the screen is shown in part with its length, and
-@samp{Run it} is not offered: read it in the file first.  When the plan
-has more lines than the screen holds, the list is cut with a mark and a
-count; the sentence that says why @samp{Run it} is not offered stays
-whole below it.
+have no command of yours to run instead: @samp{Use mine} runs nothing.
+
+Nothing the folder sets is ever shortened in the box: a line wider than it goes
+on in the next row, after a @samp{\} at the row's end.  What does not fit the
+screen is read in pages.  The box says @samp{Page 1 of 3}; @key{PgDn} or
+@samp{Next} goes on, @key{PgUp} or @samp{Back} goes back, and @samp{Run it} is on
+the last page only, so you have been shown all that would run when it is
+offered.  When @samp{Run it} is not offered at all, the sentence that says why
+is on the first page.
 
 Run, Install and a debugger that need a build first ask before the build
 starts, at your key: @samp{Cancel} builds nothing, and nothing is asked when

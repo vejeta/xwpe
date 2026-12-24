@@ -6036,11 +6036,14 @@ static void e_opt_press_button(W_OPTSTR *o, struct opt_run *r, int i)
  * letter presses the widget whose hot letter it is) and, when nothing
  * matches, the focus simply returns to where it was.
  */
+static int e_opt_turns_page(W_OPTSTR *o, int c);
+
 static void e_opt_focus_by_key(W_OPTSTR *o, struct opt_run *r, int x, int y)
 {
  int key = r->c;
 
- r->c = e_get_opt_sw(key, x, y, o);
+ if (!e_opt_turns_page(o, key))          /* a page's own key is no move of the focus */
+  r->c = e_get_opt_sw(key, x, y, o);
  if (r->c != key)
   r->sw = OPT_FOCUS;
  else
@@ -6070,6 +6073,20 @@ static void e_opt_focus_by_key(W_OPTSTR *o, struct opt_run *r, int x, int y)
 static int e_opt_key_answers_at_once(int c)
 {
  return wpe_paint_key_answers_at_once(c) || wpe_key_is_alt_letter(c);
+}
+
+static int e_opt_find_button(W_OPTSTR *o, int c);
+
+/**
+ * e_opt_turns_page - Does this key turn a page of this dialog?
+ * @o: the dialog; @c: what the reader returned.
+ *
+ * What the user gets: a question read in pages is paged at the pace he reads
+ * it: PgDn and PgUp answer nothing, so they wait for no silence.
+ */
+static int e_opt_turns_page(W_OPTSTR *o, int c)
+{
+ return (c == BDO || c == BUP) && e_opt_find_button(o, c) >= 0;
 }
 
 /**
@@ -6164,7 +6181,7 @@ static int e_opt_read_key(W_OPTSTR *o)
  for (;;)
  {
   c = e_opt_getch(o);
-  if (e_opt_key_answers_at_once(c))
+  if (e_opt_key_answers_at_once(c) || e_opt_turns_page(o, c))
    break;
   if (!o->guarded)
   {

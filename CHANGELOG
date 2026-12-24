@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The question before a folder's command starts showed long Arguments cut, with
+  Run it beside them: a folder could hide the end of what it runs behind a long
+  start, a run of blanks or wide letters.  Every line is shown whole now, over
+  as many rows as it needs, and what does not fit the screen is read in pages
+  with PgDn and PgUp.  Run it is on the last page only.  The debugger's own name
+  was missing from its question at times; it is always there.
 * An install line of a project longer than 255 characters lost two of them at
   every 255 when the project was written again.  It is kept whole.  A project
   file with a line that goes on into an empty one, or a very long indent, no

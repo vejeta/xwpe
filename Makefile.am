@@ -3871,6 +3871,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_show_definition.py \
   tests/test_signal_save.py \
   tests/test_startcmd.py \
+  tests/test_start_whole.py \
   tests/test_startplan_debug.py \
   tests/test_startplan_gdb_apart.py \
   tests/test_startplan_gdb_dap.py \
@@ -4015,6 +4016,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_signal_threads.py \
   tests/wayland/test_stack_bottom_row.py \
   tests/wayland/test_startcmd.py \
+  tests/wayland/test_start_whole.py \
   tests/wayland/test_startplan_boxes.py \
   tests/wayland/test_startplan_debug.py \
   tests/wayland/test_startplan.py \
@@ -4174,6 +4176,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_signal_threads.py \
   tests/x11/test_stack_bottom_row.py \
   tests/x11/test_startcmd.py \
+  tests/x11/test_start_whole.py \
   tests/x11/test_startplan_boxes.py \
   tests/x11/test_startplan_short.py \
   tests/x11/test_startplan_debug.py \

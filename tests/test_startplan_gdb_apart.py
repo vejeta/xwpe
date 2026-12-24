@@ -589,8 +589,9 @@ def test_gdb_the_box_on_a_short_screen_keeps_its_reason_and_its_buttons(tmp_path
 @needs_gdb
 def test_gdb_the_reason_run_it_is_missing_is_whole_when_the_box_overflows(tmp_path):
     """A folder gdb cannot be given, and a script beside the program longer
-    than the screen: the list of lines gives way, with a mark and a count, and
-    the sentence that says why Run it is missing is still there whole."""
+    than the screen: the lines are read in pages, the sentence that says why
+    Run it is missing is whole on the first one, and no page offers Run it."""
+    from test_start_whole import read_to_run_it
     folder = GdbFolder(tmp_path, "cli")
     folder.ws = tmp_path / "a:b"
     folder.ws.mkdir()
@@ -602,10 +603,14 @@ def test_gdb_the_reason_run_it_is_missing_is_whole_when_the_box_overflows(tmp_pa
     with folder.session(seed) as s:
         box = _debug_box(s, title)
         rows = s.display()
+        read, offered = read_to_run_it(s)
         s.key(ESC, delay=0.8)
         s._drain(SETTLE)
-    assert "more lines (not all of the plan fits)" in box, box
+    assert "Page 1 of " in box, box
     assert _reason_joined(rows) == REASON_WHOLE, box
+    assert not offered, "Run it is offered for a script gdb cannot be given"
+    assert any("# line %d of the script" % (LONG_SCRIPT_LINES - 1) in r for r in read), \
+        "the script's end is on no page:\n" + "\n".join(read)
     assert not folder.ran.exists(), "gdb ran the script beside the program"
 
 

@@ -36365,15 +36365,19 @@ static int e_lsp_plan_approve(FENSTER *f, const e_lsp_server *srv, const char *d
 {
  WpeStartPlan *plan = e_lsp_plan_make(srv, dir);
  E_STARTPLAN_SHOW show;
+ char *shown;
  int verdict;
 
  if (!plan)
   return(-1);
+ shown = e_d_plan_shown(plan);           /* with its options: the box names all that starts */
  show.who = E_LSP_PLAN_FILE;
  show.what = E_LSP_PLAN_WHAT;
- show.shown = srv->argv[0];
+ show.shown = shown ? shown : "";
  show.own = NULL;
  verdict = e_startplan_approve_headed(f, plan, &show, E_LSP_PLAN_HEAD);
+ if (shown)
+  FREE(shown);
  if (verdict == WPE_STARTCMD_CANCEL || !wpe_startplan_running(plan))
  {
   snprintf(g_lsp_declined, sizeof g_lsp_declined, "%s", dir);

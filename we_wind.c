@@ -1863,24 +1863,18 @@ int e_message_default_no(char *str, FENSTER *f)
 #define E_STARTCMD_OWN_FMT      "Your own setting: %s"
 #define E_STARTCMD_OWN_NONE     "Your own setting: (none)"
 #define E_STARTCMD_FOLDER_FMT   "Folder: %s"
-#define E_STARTCMD_LONG_FMT     "the command is %lu characters; read it in %s"
-#define E_STARTCMD_BOX_MAX_W    76   /* the widest the box gets            */
+#define E_STARTCMD_PAGE_FMT     "Page %d of %d"
+#define E_STARTCMD_BOX_MAX_W   76   /* the widest the box gets            */
 #define E_STARTCMD_MARGIN       3    /* columns from the frame to the text */
 #define E_STARTCMD_INDENT       2    /* the command's own indent           */
 #define E_STARTCMD_CHROME_ROWS  6    /* frame twice, the question, the folder, the row that says
                                         how to answer a key that came too soon, the buttons */
-#define E_STARTCMD_GAP_ROWS     5    /* the blank rows between the parts, when kept */
-#define E_STARTCMD_LEAST_BODY_ROWS 2 /* a row of the command and one of the user's own */
+#define E_STARTCMD_GAP_ROWS     4    /* the blank rows between the parts, when kept; one more
+                                        after the command and one after the plan's lines */
+#define E_STARTCMD_PAGE_ROWS    1    /* the row that says which page is shown, with its buttons */
 #define E_STARTCMD_SCREEN_ROWS  2    /* the menu bar and the status row    */
 #define E_STARTCMD_LINE_MAX     1024 /* a sentence of the box             */
-#define E_STARTCMD_OWN_ROWS_MAX 6    /* the most rows the user's own setting takes */
 #define E_STARTCMD_STATUS_MAX   512  /* a status line about the answer    */
-
-/* How a line below the command is cut when it is wider than the box. */
-#define E_STARTCMD_EXTRA_START  0    /* keep its start                     */
-#define E_STARTCMD_EXTRA_END    1    /* keep its end, where a path's file is */
-#define E_STARTCMD_EXTRA_WHOLE  2    /* a command that runs: cut, Run it is
-                                        not offered                        */
 
 /* What the status row says after each answer. */
 #define E_STARTCMD_RAN_FMT      "running %s's %s (remembered for this folder)"
@@ -1892,6 +1886,8 @@ int e_message_default_no(char *str, FENSTER *f)
 /* The question's buttons, and what each one answers. */
 #define E_STARTCMD_RUN_KEY  AltR
 #define E_STARTCMD_MINE_KEY AltU
+#define E_STARTCMD_NEXT_KEY BDO      /* PgDn: on to the next page          */
+#define E_STARTCMD_BACK_KEY BUP      /* PgUp: back to the page before      */
 
 /* The store could not be read: said once a session. */
 static int e_startcmd_store_said;
@@ -1900,62 +1896,111 @@ static int e_startcmd_store_said;
 #define E_STARTCMD_WRAP_MARK "\\"
 #define E_STARTCMD_WRAP_ROOM 1
 
-/**
- * e_startcmd_rows - Cut a shown command into rows of the box's width.
- * @shown: the command in its printable form; @width: characters per row;
- * @rows: receives the malloc'd rows (the caller frees each and the list).
- *
- * The cut is by characters, not words, so every byte of the command is on
- * screen in the order it runs, a long option included.  A row the command
- * goes on after ends with E_STARTCMD_WRAP_MARK, so a blank right at the
- * cut is seen before the mark and not lost at the row's end (the printable
- * form doubles every backslash of the command, so a single one is never
- * part of it).
- * Return: the number of rows, 0 out of memory.
- */
-static int e_startcmd_rows(const char *shown, int width, char ***rows)
-{
- const char *p = shown;
- int n = 0, chars, len, room = width - E_STARTCMD_WRAP_ROOM;
- size_t take;
- char **grown;
+static char *e_startcmd_shown(const char *text);
 
- *rows = NULL;
- if (room < 1)
-  room = 1;
- while (*p)
- {
-  const char *start = p;
-  for (chars = 0; *p && chars < room; chars++)
-  {
-   len = mblen(p, MB_CUR_MAX);
-   if (len < 1) len = 1;
-   p += len;
-  }
-  if (!(grown = REALLOC(*rows, (n + 1) * sizeof(char *))))
-   return(n);
-  *rows = grown;
-  take = p - start;
-  if (!((*rows)[n] = MALLOC(take + E_STARTCMD_WRAP_ROOM + 1)))
-   return(n);
-  memcpy((*rows)[n], start, take);
-  (*rows)[n][take] = '\0';
-  if (*p)
-   strcat((*rows)[n], E_STARTCMD_WRAP_MARK);
-  n++;
- }
- return(n);
-}
+/* Rows of the box: a text, or several, cut to its width and never shortened. */
+typedef struct {
+ char **row;
+ int *x;         /* per row: its column from the frame */
+ int n;
+} e_startcmd_rows;
 
-/** e_startcmd_free_rows - Free what e_startcmd_rows made. */
-static void e_startcmd_free_rows(char **rows, int n)
+/** e_startcmd_rows_free - Free the rows of a part. */
+static void e_startcmd_rows_free(e_startcmd_rows *r)
 {
  int i;
 
- for (i = 0; i < n; i++)
-  FREE(rows[i]);
- if (rows)
-  FREE(rows);
+ for (i = 0; i < r->n; i++)
+  free(r->row[i]);
+ free(r->row);
+ free(r->x);
+ memset(r, 0, sizeof *r);
+}
+
+/** e_startcmd_rows_push - Append one row, taken (freed on failure).  Return: 0, or -1 out of memory. */
+static int e_startcmd_rows_push(e_startcmd_rows *r, char *row, int x)
+{
+ char **grown = realloc(r->row, (size_t)(r->n + 1) * sizeof *grown);
+ int *grown_x;
+
+ if (grown)
+  r->row = grown;
+ grown_x = realloc(r->x, (size_t)(r->n + 1) * sizeof *grown_x);
+ if (grown_x)
+  r->x = grown_x;
+ if (!row || !grown || !grown_x)
+ {
+  free(row);
+  return(-1);
+ }
+ r->row[r->n] = row;
+ r->x[r->n++] = x;
+ return(0);
+}
+
+/**
+ * e_startcmd_row_bytes - How many bytes of a shown text one row takes.
+ * @p/@len: the text in its printable form, @len bytes; @cells: the row's room.
+ *
+ * Counted in the cells the letters are drawn in, so a letter two cells wide
+ * is never drawn past the frame; at least one letter is always taken.
+ */
+static int e_startcmd_row_bytes(const char *p, int len, int cells)
+{
+ EUtf8Cluster c;
+ int take = 0, used = 0, letter;
+
+ while (take < len)
+ {
+  letter = e_utf8_cluster_at((const unsigned char *)p + take, len - take, &c);
+  used += wpe_fit_span_cells(p + take, letter);
+  if (used > cells && take > 0)
+   break;
+  take += letter;
+ }
+ return(take);
+}
+
+/**
+ * e_startcmd_rows_add - Append a text to the rows, cut into rows of the box's width.
+ * @r: the rows; @text: the text, as it is; @x: the column its rows start in;
+ * @width: the cells from the box's margin to its other margin.
+ *
+ * The text is shown in its printable form and never shortened.  The cut is by
+ * letters, not words, so every byte of a command is on screen in the order it
+ * runs, a long option and a run of blanks included.  A row the text goes on
+ * after ends with E_STARTCMD_WRAP_MARK, so a blank right at the cut is seen
+ * before the mark and not lost at the row's end (the printable form doubles
+ * every backslash of the text, so a single one is never part of it).
+ * Return: 0, or -1 out of memory.
+ */
+static int e_startcmd_rows_add(e_startcmd_rows *r, const char *text, int x, int width)
+{
+ char *shown = e_startcmd_shown(text);
+ const char *p = shown, *mark;
+ int rc = shown ? 0 : -1, room = width - (x - E_STARTCMD_MARGIN) - E_STARTCMD_WRAP_ROOM;
+ int left = shown ? (int)strlen(shown) : 0, take;
+
+ while (rc == 0 && left > 0)
+ {
+  take = e_startcmd_row_bytes(p, left, room);
+  mark = take < left ? E_STARTCMD_WRAP_MARK : "";
+  rc = e_startcmd_rows_push(r, wpe_fmt_dup("%.*s%s", take, p, mark), x);
+  p += take;
+  left -= take;
+ }
+ if (shown)
+  FREE(shown);
+ return(rc);
+}
+
+/** e_startcmd_rows_draw - Put rows @from up to @to of a part in the box, the first on row @y. */
+static void e_startcmd_rows_draw(W_OPTSTR *o, int y, const e_startcmd_rows *r, int from, int to)
+{
+ int i;
+
+ for (i = from; i < to && i < r->n; i++)
+  e_add_txtstr(r->x[i], y + i - from, r->row[i], o);
 }
 
 /**
@@ -1964,9 +2009,10 @@ static void e_startcmd_free_rows(char **rows, int n)
  * @path: the folder or file the sentence names, as it stands in @text, or
  * NULL for a sentence that keeps its start.
  *
- * What the user gets: a row that names a folder keeps its words ("Folder:",
- * "not removed:") and the folder's own name; the folders in between give
- * way, and a letter is never cut in the middle.
+ * Only for the box's own words, never for what a folder sets.  What the user
+ * gets: the row that names the folder keeps its word ("Folder:") and the
+ * folder's own name; the folders in between give way, and a letter is never
+ * cut in the middle.
  */
 static void e_startcmd_fit(const char *text, int width, char *out, size_t sz,
                            const char *path)
@@ -2007,93 +2053,6 @@ static void e_startcmd_add_line(W_OPTSTR *o, int y, const char *text, int width,
 }
 
 /**
- * e_startcmd_own_rows - The user's own setting as the rows the box draws.
- * @own: the user's own command, or NULL; @width: characters per row;
- * @rows: receives the malloc'd rows (e_startcmd_free_rows frees them).
- *
- * What "Use mine" starts is read whole, like the command: a line wider than
- * the box goes on in the next row instead of being cut at the edge.
- * Return: the number of rows, 0 out of memory.
- */
-static int e_startcmd_own_rows(const char *own, int width, char ***rows)
-{
- char line[E_STARTCMD_LINE_MAX];
- char *shown;
-
- *rows = NULL;
- if (!own || !*own)
-  return(e_startcmd_rows(E_STARTCMD_OWN_NONE, width, rows));
- shown = e_startcmd_shown(own);
- if (!shown)
-  return(0);
- snprintf(line, sizeof line, E_STARTCMD_OWN_FMT, shown);
- FREE(shown);
- return(e_startcmd_rows(line, width, rows));
-}
-
-/**
- * e_startcmd_add_own - The user's own setting, as the box names it.
- * @o: the box; @y: its first row; @rows/@n: the rows e_startcmd_own_rows made.
- */
-static void e_startcmd_add_own(W_OPTSTR *o, int y, char **rows, int n)
-{
- int i;
-
- for (i = 0; i < n; i++)
-  e_add_txtstr(E_STARTCMD_MARGIN, y + i, rows[i], o);
-}
-
-/**
- * e_startcmd_reason_rows - The sentence that says why an answer is missing,
- * as the rows the box draws.
- * @reason: the sentence, or NULL; @width: characters per row; @shown:
- * receives the printable form the rows were cut from (the caller frees it);
- * @rows: receives the malloc'd rows (e_startcmd_free_rows frees them).
- *
- * What the user gets: the reason Run it is not offered is read whole.  It
- * goes on in the next row when it is wider than the box and keeps its place
- * when the plan's lines are many; the lines give way to it, not it to them.
- * Return: the number of rows, 0 for no reason or out of memory.
- */
-static int e_startcmd_reason_rows(const char *reason, int width, char **shown, char ***rows)
-{
- *shown = NULL;
- *rows = NULL;
- if (!reason || !*reason)
-  return(0);
- if (!(*shown = e_startcmd_shown(reason)))
-  return(0);
- return(e_startcmd_rows(*shown, width, rows));
-}
-
-/**
- * e_startcmd_add_command - The command's rows, or as many as fit.
- * @o: the box; @y: the first row; @rows/@nrows: the cut command;
- * @room: the rows the screen leaves; @c: the command; @width: the room.
- * Return: 1 when the whole command is shown, 0 when it was cut and the
- * last row says so.
- */
-static int e_startcmd_add_command(W_OPTSTR *o, int y, char **rows, int nrows,
-                                  int room, const E_STARTCMD *c, int width)
-{
- char line[E_STARTCMD_LINE_MAX];
- int i;
-
- if (nrows <= room)
- {
-  for (i = 0; i < nrows; i++)
-   e_add_txtstr(E_STARTCMD_MARGIN + E_STARTCMD_INDENT, y + i, rows[i], o);
-  return(1);
- }
- for (i = 0; i < room - 1; i++)
-  e_add_txtstr(E_STARTCMD_MARGIN + E_STARTCMD_INDENT, y + i, rows[i], o);
- snprintf(line, sizeof line, E_STARTCMD_LONG_FMT,
-          (unsigned long)strlen(c->text), c->source);
- e_startcmd_add_line(o, y + room - 1, line, width, NULL);
- return(0);
-}
-
-/**
  * e_startcmd_add_buttons - Run it (when everything is shown), Use mine (when
  * the user has his own), Cancel; the focus starts on Use mine, else on
  * Cancel, never on Run it.
@@ -2128,226 +2087,64 @@ typedef struct {
  const char *folder;   /* the folder the answer is kept for                    */
  const char *key;      /* the trace's key                                      */
  char **extra;         /* the plan's lines below the command, or NULL          */
- const int *extra_end; /* per line: E_STARTCMD_EXTRA_*, how it is cut        */
- char **extra_path;    /* per line: the path an EXTRA_END line names, or NULL  */
  int nextra;
  int offer_mine;       /* the user has a plan of his own "Use mine" can start  */
  int withhold_run;     /* something the plan runs is not shown whole            */
- const char *reason;   /* why Run it is missing, or NULL: kept whole, below the lines */
+ const char *reason;   /* why Run it is missing, or NULL                       */
 } e_startcmd_view;
 
-/* The fewest rows the command keeps when the plan's lines are many. */
-#define E_STARTCMD_CMD_MIN_ROWS 2
-#define E_STARTCMD_MORE_FMT "... %d more lines (not all of the plan fits)"
+/* The parts of the box that say what a start is, each cut into rows: none of
+   them is ever shortened.  What does not fit the screen is read in pages. */
+typedef struct {
+ e_startcmd_rows command;
+ e_startcmd_rows lines;       /* the plan's                                        */
+ e_startcmd_rows reason;      /* why Run it is missing                             */
+ e_startcmd_rows own;         /* what "Use mine" starts, or that there is none     */
+} e_startcmd_parts;
 
-/**
- * e_startcmd_extra_rows - How many of the plan's lines the screen can show.
- * @v: the view; @avail: the rows left for the command and the lines;
- * @gap: 1 when the row between the lines and what follows is kept.
- * Return: the lines shown (all, or as many as leave the command its rows,
- * none when not one fits); fewer than all withholds Run it, as a command
- * that does not fit does.
- */
-static int e_startcmd_extra_rows(const e_startcmd_view *v, int avail, int gap)
+/** e_startcmd_parts_free - Free the rows of the parts. */
+static void e_startcmd_parts_free(e_startcmd_parts *p)
 {
- int fit;
-
- if (v->nextra == 0)
-  return(0);
- fit = avail - E_STARTCMD_CMD_MIN_ROWS - gap;
- if (fit < 1)
-  return(0);
- if (v->nextra <= fit)
-  return(v->nextra);
- return(fit);
+ e_startcmd_rows_free(&p->command);
+ e_startcmd_rows_free(&p->lines);
+ e_startcmd_rows_free(&p->reason);
+ e_startcmd_rows_free(&p->own);
 }
 
-/**
- * e_startcmd_extra_path - The path plan line @i names, when the line keeps
- * its words and gives way in its path; NULL for a line that keeps its start.
- */
-static const char *e_startcmd_extra_path(const e_startcmd_view *v, int i)
+/** e_startcmd_own_add - The user's own setting, as the box names it.  Return: 0, or -1 out of memory. */
+static int e_startcmd_own_add(e_startcmd_rows *r, const char *own, int width)
 {
- if (!v->extra_end || v->extra_end[i] != E_STARTCMD_EXTRA_END)
-  return(NULL);
- if (!v->extra_path)
-  return(NULL);
- return(v->extra_path[i]);
-}
+ char *line;
+ int rc;
 
-/**
- * e_startcmd_add_extra - The plan's lines: where each folder value came
- * from, what lies outside the folder, what was not removed.
- * @o: the box; @y: the first row; @v: the view, its lines already box rows
- * in their printable form (e_startcmd_wrap_extra); @shown: how many fit;
- * @width: the room.
- */
-static void e_startcmd_add_extra(W_OPTSTR *o, int y, const e_startcmd_view *v, int shown,
-                                 int width)
-{
- char line[E_STARTCMD_LINE_MAX];
- int i;
-
- for (i = 0; i < shown; i++)
- {
-  if (shown < v->nextra && i == shown - 1)
-  {
-   snprintf(line, sizeof line, E_STARTCMD_MORE_FMT, v->nextra - i);
-   e_startcmd_add_line(o, y + i, line, width, NULL);
-   break;
-  }
-  e_startcmd_add_line(o, y + i, v->extra[i], width, e_startcmd_extra_path(v, i));
- }
-}
-
-/**
- * e_startcmd_extra_push - Append one box row to the wrapped lines.
- * @w: the view being filled; @row: the row, taken (freed on failure);
- * @keep: its E_STARTCMD_EXTRA_*; @path: the path the row names, in the
- * row's printable form, taken (freed on failure), or NULL.
- * Return: 0, or -1 out of memory.
- */
-static int e_startcmd_extra_push(e_startcmd_view *w, char *row, int keep, char *path)
-{
- char **grown, **grown_path;
- int *grown_keep;
-
- if (!(grown = REALLOC(w->extra, (w->nextra + 1) * sizeof(char *))))
-  goto fail;
- w->extra = grown;
- if (!(grown_keep = REALLOC((int *)w->extra_end, (w->nextra + 1) * sizeof(int))))
-  goto fail;
- w->extra_end = grown_keep;
- if (!(grown_path = REALLOC(w->extra_path, (w->nextra + 1) * sizeof(char *))))
-  goto fail;
- w->extra_path = grown_path;
- w->extra[w->nextra] = row;
- grown_keep[w->nextra] = keep;
- grown_path[w->nextra] = path;
- w->nextra++;
- return(0);
-fail:
- FREE(row);
- if (path)
-  FREE(path);
- return(-1);
-}
-
-/**
- * e_startcmd_extra_push_wrapped - Append a line the user must read whole,
- * cut into rows of the box's width, each row but the last ending with the
- * wrap mark.
- * @w: the view being filled; @shown: the line in its printable form;
- * @width: characters per row.
- * Return: 0, or -1 out of memory.
- */
-static int e_startcmd_extra_push_wrapped(e_startcmd_view *w, const char *shown, int width)
-{
- char **rows;
- int i, n = e_startcmd_rows(shown, width, &rows), rc = 0;
-
- if (n == 0 && *shown)
+ if (!own || !*own)
+  return(e_startcmd_rows_add(r, E_STARTCMD_OWN_NONE, E_STARTCMD_MARGIN, width));
+ if (!(line = wpe_fmt_dup(E_STARTCMD_OWN_FMT, own)))
   return(-1);
- for (i = 0; i < n; i++)
- {
-  if (rc == 0)
-   rc = e_startcmd_extra_push(w, rows[i], E_STARTCMD_EXTRA_START, NULL);
-  else
-   FREE(rows[i]);
- }
- if (rows)
-  FREE(rows);
+ rc = e_startcmd_rows_add(r, line, E_STARTCMD_MARGIN, width);
+ free(line);
  return(rc);
 }
 
 /**
- * e_startcmd_extra_push_line - Append plan line @i as one row, with the path
- * it names in the same printable form as the row, so the row's fit finds it.
- * @w: the view being filled; @v: the view as built; @shown: the row, taken.
- * @keep: its E_STARTCMD_EXTRA_*.
- * Return: 0, or -1 out of memory.
+ * e_startcmd_parts_make - Cut everything the box has to say into rows.
+ * @p: receives them (e_startcmd_parts_free); @v: the view; @width: the room.
+ * Return: 0, or -1 out of memory: nothing may then be asked, because a row
+ * that is missing would be one the user did not read.
  */
-static int e_startcmd_extra_push_line(e_startcmd_view *w, const e_startcmd_view *v,
-                                      int i, char *shown, int keep)
+static int e_startcmd_parts_make(e_startcmd_parts *p, const e_startcmd_view *v, int width)
 {
- const char *path = e_startcmd_extra_path(v, i);
- char *shown_path = NULL;
+ int i, rc;
 
- if (path && !(shown_path = e_startcmd_shown(path)))
- {
-  FREE(shown);
-  return(-1);
- }
- return(e_startcmd_extra_push(w, shown, keep, shown_path));
-}
-
-/**
- * e_startcmd_wrap_extra - The plan's lines as the rows the box draws.
- * @v: the view as built; @width: characters per row; @w: receives @v with
- * its lines replaced by rows in their printable form.
- *
- * A line of a file the tool runs at its start (E_STARTCMD_EXTRA_WHOLE) is
- * wrapped like the command, never cut: a command past the box's edge
- * would otherwise run with the user having seen only its harmless start.
- * When the wrapped rows do not all fit, Run it is withheld as for any plan
- * that does not fit.  Other lines stay one row each, cut at the box's edge.
- * Return: 0, or -1 out of memory (the rows made so far are in @w).
- */
-static int e_startcmd_wrap_extra(const e_startcmd_view *v, int width, e_startcmd_view *w)
-{
- char *shown;
- int i, keep;
-
- *w = *v;
- w->extra = NULL;
- w->extra_end = NULL;
- w->extra_path = NULL;
- w->nextra = 0;
- for (i = 0; i < v->nextra; i++)
- {
-  if (!(shown = e_startcmd_shown(v->extra[i])))
-   return(-1);
-  keep = E_STARTCMD_EXTRA_START;
-  if (v->extra_end)
-   keep = v->extra_end[i];
-  if (keep == E_STARTCMD_EXTRA_WHOLE)
-  {
-   if (e_startcmd_extra_push_wrapped(w, shown, width) < 0)
-   {
-    FREE(shown);
-    return(-1);
-   }
-   FREE(shown);
-  }
-  else if (e_startcmd_extra_push_line(w, v, i, shown, keep) < 0)
-   return(-1);
- }
- return(0);
-}
-
-/**
- * e_startcmd_wrap_free - Free the rows e_startcmd_wrap_extra made.
- */
-static void e_startcmd_wrap_free(e_startcmd_view *w)
-{
- int i;
-
- for (i = 0; i < w->nextra; i++)
- {
-  FREE(w->extra[i]);
-  if (w->extra_path && w->extra_path[i])
-   FREE(w->extra_path[i]);
- }
- if (w->extra)
-  FREE(w->extra);
- if (w->extra_end)
-  FREE((int *)w->extra_end);
- if (w->extra_path)
-  FREE(w->extra_path);
- w->extra = NULL;
- w->extra_end = NULL;
- w->extra_path = NULL;
- w->nextra = 0;
+ memset(p, 0, sizeof *p);
+ rc = e_startcmd_rows_add(&p->command, v->text, E_STARTCMD_MARGIN + E_STARTCMD_INDENT, width);
+ for (i = 0; i < v->nextra && rc == 0; i++)
+  rc = e_startcmd_rows_add(&p->lines, v->extra[i], E_STARTCMD_MARGIN, width);
+ if (rc == 0 && v->reason)
+  rc = e_startcmd_rows_add(&p->reason, v->reason, E_STARTCMD_MARGIN, width);
+ if (rc == 0)
+  rc = e_startcmd_own_add(&p->own, v->own, width);
+ return(rc);
 }
 
 /**
@@ -2385,124 +2182,105 @@ static void e_startcmd_title(char *title, size_t n, const char *source, int xa, 
  (void)wpe_fit_line(title, n, room, parts, E_STARTCMD_TITLE_PARTS);
 }
 
-/* How the screen's rows are shared among the parts of the question's box. */
+/* One drawing of the question's box: everything it says, or one page of it. */
 typedef struct {
- int gap;        /* 1 when the blank rows between the parts are kept, 0 on a short screen */
- int reason;     /* rows of the sentence that says why Run it is missing                  */
- int own;        /* rows of the user's own setting                                        */
- int lines;      /* the plan's lines shown, the mark row among them                       */
- int command;    /* rows the command may take                                             */
-} e_startcmd_share;
+ const e_startcmd_parts *parts;
+ int gap;          /* 1 when the blank rows between the parts are kept, 0 on a short screen */
+ int body;         /* the rows between the question and Folder:                             */
+ int page, pages;  /* which page, from 0; one page is the whole box, with no page row        */
+ int offer_run;    /* everything was read, and nothing withholds it                          */
+ int letters_off;  /* it opened by itself: no plain letter answers it, on any page           */
+} e_startcmd_sheet;
 
-static void e_startcmd_share_with_gap(const e_startcmd_view *v, int nrows, int own_rows,
-                                      int reason_rows, int gap, e_startcmd_share *share);
+/** e_startcmd_body_rows - The rows everything the box says takes, with the blanks between the parts when @gap is 1. */
+static int e_startcmd_body_rows(const e_startcmd_parts *p, int gap)
+{
+ int rows = p->command.n + p->lines.n + p->reason.n + p->own.n;
+
+ if (p->command.n)
+  rows += gap;
+ if (p->lines.n)
+  rows += gap;
+ return(rows);
+}
+
+/** e_startcmd_body_draw - Draw everything the box says from row @y on. */
+static void e_startcmd_body_draw(W_OPTSTR *o, int y, const e_startcmd_parts *p, int gap)
+{
+ e_startcmd_rows_draw(o, y, &p->command, 0, p->command.n);
+ y += p->command.n;
+ if (p->command.n)
+  y += gap;
+ e_startcmd_rows_draw(o, y, &p->lines, 0, p->lines.n);
+ y += p->lines.n;
+ if (p->lines.n)
+  y += gap;
+ e_startcmd_rows_draw(o, y, &p->reason, 0, p->reason.n);
+ e_startcmd_rows_draw(o, y + p->reason.n, &p->own, 0, p->own.n);
+}
 
 /**
- * e_startcmd_share_rows - Share the screen's rows among the box's parts.
- * @v: the view; @own_rows, @reason_rows: the rows those parts would take;
- * @share: receives the shares.
+ * e_startcmd_page_draw - Draw one page of what the box says from row @y on.
+ * @from: the first row of the page, counted over all the parts; @rows: its rows.
  *
- * What the user gets on a short screen: the frame, the question and the
- * buttons always have their rows, then the sentence that says why Run it is
- * missing, then the user's own setting, then the plan's lines (cut with a
- * mark and a count), and the command takes what is left.  The blank rows
- * between the parts go first: they are kept only while the sentence that
- * says why Run it is missing keeps all its rows beside them and the plan's
- * lines are all shown, so a plan that fits once the blanks are gone keeps
- * Run it.  No share is ever negative, so the box is never taller than the
- * screen.
+ * The sentence that says why Run it is missing comes first, so a user who
+ * does not read on has seen it.
  */
-static void e_startcmd_share_rows(const e_startcmd_view *v, int nrows, int own_rows,
-                                  int reason_rows, e_startcmd_share *share)
+static void e_startcmd_page_draw(W_OPTSTR *o, int y, const e_startcmd_parts *p, int from, int rows)
 {
- int avail = MAXSLNS - E_STARTCMD_SCREEN_ROWS;
- int least = E_STARTCMD_CHROME_ROWS + E_STARTCMD_LEAST_BODY_ROWS;
+ const e_startcmd_rows *part[] = { &p->reason, &p->command, &p->lines, &p->own };
+ int i, to = from + rows, first;
 
- if (least + reason_rows + E_STARTCMD_GAP_ROWS <= avail)
+ for (i = 0; i < (int)(sizeof part / sizeof part[0]); i++)
  {
-  e_startcmd_share_with_gap(v, nrows, own_rows, reason_rows, 1, share);
-  if (share->lines >= v->nextra)
-   return;
+  first = from > 0 ? from : 0;
+  if (to > first)
+   e_startcmd_rows_draw(o, y + first - from, part[i], first, to);
+  from -= part[i]->n;
+  to -= part[i]->n;
  }
- e_startcmd_share_with_gap(v, nrows, own_rows, reason_rows, 0, share);
 }
 
-/**
- * e_startcmd_share_with_gap - The shares of e_startcmd_share_rows for one
- * choice of the blank rows.
- * @v/@nrows/@own_rows/@reason_rows/@share: as e_startcmd_share_rows;
- * @gap: 1 to keep the blank rows between the parts, 0 to drop them.
- */
-static void e_startcmd_share_with_gap(const e_startcmd_view *v, int nrows, int own_rows,
-                                      int reason_rows, int gap, e_startcmd_share *share)
+/** e_startcmd_add_page_row - The row that says which page this is, with the buttons that turn it. */
+static void e_startcmd_add_page_row(W_OPTSTR *o, int y, const e_startcmd_sheet *s)
 {
- int avail = MAXSLNS - E_STARTCMD_SCREEN_ROWS;
- int least = E_STARTCMD_CHROME_ROWS + E_STARTCMD_LEAST_BODY_ROWS;
- int own_wanted = own_rows < E_STARTCMD_OWN_ROWS_MAX ? own_rows : E_STARTCMD_OWN_ROWS_MAX;
- int spare;
+ char line[E_STARTCMD_LINE_MAX];
+ int w = o->xe - o->xa;
 
- share->gap = gap;
- spare = avail - least - E_STARTCMD_GAP_ROWS * share->gap;
- if (spare < 0)
-  spare = 0;
- share->reason = reason_rows < spare ? reason_rows : spare;
- spare -= share->reason;
- if (own_wanted < 1)
-  own_wanted = 1;
- share->own = 1 + (own_wanted - 1 < spare ? own_wanted - 1 : spare);
- spare -= share->own - 1;
- share->lines = e_startcmd_extra_rows(v, spare + 1, share->gap);
- share->command = spare + 1;
- if (share->lines)
-  share->command -= share->lines + share->gap;
- if (nrows < 1)
-  share->command = 1;
+ WPE_FMT_SHOWN(line, E_STARTCMD_PAGE_FMT, s->page + 1, s->pages);
+ e_add_txtstr(E_STARTCMD_MARGIN, y, line, o);
+ if (s->page > 0)
+  e_add_bttstr(w - 17, y, 0, E_STARTCMD_BACK_KEY, "Back", NULL, o);
+ if (s->page + 1 < s->pages)
+ {
+  e_add_bttstr(w - 9, y, 0, E_STARTCMD_NEXT_KEY, "Next", NULL, o);
+  o->crsw = E_STARTCMD_NEXT_KEY;      /* Enter reads on: it answers nothing */
+  o->bgsw = E_STARTCMD_NEXT_KEY;
+ }
 }
 
 /**
- * e_startcmd_show_rows - Draw the box and ask, the plan's lines already rows.
+ * e_startcmd_sheet_ask - Draw the box, or one page of it, and ask.
+ * @f: the window it was asked from; @v: the view; @s: the drawing.
  *
  * What the user gets: every question about something a folder brings (its
  * compiler, its Arguments, its install lines, a start-up file, a server) is
  * drawn here, and none takes a plain key before a second with no key.  He
  * presses F9 or Ctrl-F9 and goes on typing for his file: no letter of that
  * text is an answer, and an answer is kept for the folder.
- * @f: the window it was asked from; @v: what to show, as
- * e_startcmd_wrap_extra made it.
- * Return: as e_startcmd_show.
+ * Return: the key of the button pressed, WPE_ESC for Cancel.
  */
-static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
+static int e_startcmd_sheet_ask(FENSTER *f, const e_startcmd_view *v, const e_startcmd_sheet *s)
 {
- W_OPTSTR *o;
+ W_OPTSTR *o = e_init_opt_kst(f);
  char title[E_STARTCMD_LINE_MAX], line[E_STARTCMD_LINE_MAX];
- char *shown, *reason_shown = NULL, **rows = NULL, **own_text = NULL, **reason_text = NULL;
- int width, text_w, nrows, room, shown_rows, whole, y, ret, nextra, extra_rows;
- int own_rows, own_shown, own_drawn, reason_rows, gap, height;
- e_startcmd_share share;
- E_STARTCMD c;
+ int width = e_startcmd_box_width(), text_w = width - 2 * E_STARTCMD_MARGIN, y, ret;
+ int paged = s->pages > 1, height = E_STARTCMD_CHROME_ROWS + E_STARTCMD_GAP_ROWS * s->gap + s->body;
 
- if (!(shown = e_startcmd_shown(v->text)))
-  return(WPE_STARTCMD_CANCEL);
- if (!(o = e_init_opt_kst(f)))
- {
-  FREE(shown);
-  return(WPE_STARTCMD_CANCEL);
- }
- width = e_startcmd_box_width();
- text_w = width - 2 * E_STARTCMD_MARGIN;
- nrows = e_startcmd_rows(shown, text_w - E_STARTCMD_INDENT, &rows);
- own_rows = e_startcmd_own_rows(v->own, text_w, &own_text);
- reason_rows = e_startcmd_reason_rows(v->reason, text_w, &reason_shown, &reason_text);
- e_startcmd_share_rows(v, nrows, own_rows, reason_rows, &share);
- nextra = share.lines;
- extra_rows = nextra ? nextra + share.gap : 0;
- room = share.command;
- shown_rows = nrows < room ? nrows : room;
- own_shown = share.own;
- reason_rows = share.reason;
- gap = share.gap;
- height = E_STARTCMD_CHROME_ROWS + E_STARTCMD_GAP_ROWS * gap + shown_rows + extra_rows +
-          reason_rows + own_shown;
+ if (!o)
+  return(WPE_ESC);
+ if (paged)
+  height += E_STARTCMD_PAGE_ROWS;
  o->xa = (MAXSCOL - width) / 2;
  o->xe = o->xa + width;
  o->ya = (MAXSLNS - height) / 2;
@@ -2512,64 +2290,109 @@ static int e_startcmd_show_rows(FENSTER *f, const e_startcmd_view *v)
  o->bgsw = 0;
  e_startcmd_title(title, sizeof title, v->source, o->xa, o->xe);
  o->name = title;
- e_startcmd_add_line(o, 1 + gap, v->head, text_w, NULL);
- c.text = v->text;
- c.source = v->source;
- y = 2 + 2 * gap;
- whole = e_startcmd_add_command(o, y, rows, nrows, room, &c, text_w);
- if (nextra < v->nextra || v->withhold_run)
-  whole = 0;
- y += shown_rows + gap;
- e_startcmd_add_extra(o, y, v, nextra, text_w);
- y += extra_rows;
- e_startcmd_add_own(o, y, reason_text, reason_rows);
- y += reason_rows;
- own_drawn = own_rows;
- if (own_shown < own_rows)
-  own_drawn = own_shown;
- e_startcmd_add_own(o, y, own_text, own_drawn);
- snprintf(line, sizeof line, E_STARTCMD_FOLDER_FMT, v->folder);
- e_startcmd_add_line(o, y + own_shown, line, text_w, v->folder);
+ e_startcmd_add_line(o, 1 + s->gap, v->head, text_w, NULL);
+ y = 2 + 2 * s->gap;
+ if (paged)
+  e_startcmd_page_draw(o, y + E_STARTCMD_PAGE_ROWS, s->parts, s->page * s->body, s->body);
+ else
+  e_startcmd_body_draw(o, y, s->parts, s->gap);
+ y = o->ye - o->ya - 3 - 2 * s->gap;      /* Folder:, the guard's row, the buttons and the frame end the box */
+ WPE_FMT_SHOWN(line, E_STARTCMD_FOLDER_FMT, v->folder);
+ e_startcmd_add_line(o, y, line, text_w, v->folder);
  o->guarded = 1;
- o->letters_off = !wpe_paint_opens_in_key_turn();   /* not at his key: nothing he types for his file starts it */
- o->guard_row = y + own_shown + 1;       /* the row under Folder: */
- e_startcmd_add_buttons(o, y + own_shown + 2 + 2 * gap, whole, v->offer_mine);
- wpe_ui_trace("startcmd ask %s %s%s", v->key, shown, whole ? "" : " (too long)");
+ o->letters_off = s->letters_off;
+ o->guard_row = y + 1;
+ e_startcmd_add_buttons(o, y + 2 + 2 * s->gap, s->offer_run, v->offer_mine);
+ if (paged)
+  e_startcmd_add_page_row(o, 2, s);
  ret = e_opt_kst_message(o);
  freeostr(o);
- e_startcmd_free_rows(rows, nrows);
- e_startcmd_free_rows(own_text, own_rows);
- e_startcmd_free_rows(reason_text, reason_rows);
- if (reason_shown)
-  FREE(reason_shown);
- FREE(shown);
- if (ret == E_STARTCMD_RUN_KEY && whole)
-  return(WPE_STARTCMD_RUN);
- if (ret == E_STARTCMD_MINE_KEY && v->offer_mine)
-  return(WPE_STARTCMD_USE_OWN);
- return(WPE_STARTCMD_CANCEL);
+ return(ret);
+}
+
+/**
+ * e_startcmd_read_pages - Ask in pages what does not fit the screen.
+ * @f: the window; @v: the view; @s: the drawing, its gap and body set here.
+ *
+ * What the user gets: a long command, a plan with many lines or a small
+ * screen is read page by page, with PgDn and PgUp or the buttons, and
+ * Run it is on the last page only, so it is never offered for something he
+ * was not shown.  The pages before it offer Next, his own setting and Cancel.
+ * Return: as e_startcmd_sheet_ask.
+ */
+static int e_startcmd_read_pages(FENSTER *f, const e_startcmd_view *v, e_startcmd_sheet *s)
+{
+ int rows = e_startcmd_body_rows(s->parts, 0), offer_run = s->offer_run, ret;
+
+ s->gap = 0;
+ s->body = MAXSLNS - E_STARTCMD_SCREEN_ROWS - E_STARTCMD_CHROME_ROWS - E_STARTCMD_PAGE_ROWS;
+ if (s->body < 1)
+  s->body = 1;                 /* the frame does not fit either: the dialog takes Esc alone */
+ s->pages = (rows + s->body - 1) / s->body;
+ for (;;)
+ {
+  s->offer_run = offer_run && s->page + 1 == s->pages;
+  wpe_ui_trace("startcmd page %d/%d%s", s->page + 1, s->pages, s->offer_run ? " run" : "");
+  ret = e_startcmd_sheet_ask(f, v, s);
+  if (ret == E_STARTCMD_NEXT_KEY && s->page + 1 < s->pages)
+   s->page++;
+  else if (ret == E_STARTCMD_BACK_KEY && s->page > 0)
+   s->page--;
+  else
+   return(ret);
+ }
+}
+
+/** e_startcmd_ask_parts - Ask, in one box when everything fits it, else in pages.  Return: as e_startcmd_sheet_ask. */
+static int e_startcmd_ask_parts(FENSTER *f, const e_startcmd_view *v, e_startcmd_sheet *s)
+{
+ int avail = MAXSLNS - E_STARTCMD_SCREEN_ROWS - E_STARTCMD_CHROME_ROWS;
+
+ s->pages = 1;
+ for (s->gap = 1; s->gap >= 0; s->gap--)     /* the blank rows go first */
+ {
+  s->body = e_startcmd_body_rows(s->parts, s->gap);
+  if (s->body + E_STARTCMD_GAP_ROWS * s->gap <= avail)
+   return(e_startcmd_sheet_ask(f, v, s));
+ }
+ return(e_startcmd_read_pages(f, v, s));
 }
 
 /**
  * e_startcmd_show - Show a folder's command, or a start plan, and ask.
  * @f: the window it was asked from; @v: what to show.
  *
- * The command is shown whole, every control byte written out, so what the
- * user approves is what runs; a plan's lines follow it, and the lines of a
- * file the tool runs at its start are wrapped like the command, never cut.
- * When the command or the lines do not fit on the screen, Run it is not
- * offered at all.
+ * The command and every line of the plan are shown whole, every control byte
+ * written out, so what the user approves is what runs.  What does not fit
+ * the screen is read in pages (e_startcmd_read_pages).  A question that
+ * names nothing to run, or that could not be made whole, offers no Run it.
  * Return: WPE_STARTCMD_RUN, WPE_STARTCMD_USE_OWN or WPE_STARTCMD_CANCEL.
  */
 static int e_startcmd_show(FENSTER *f, const e_startcmd_view *v)
 {
- e_startcmd_view w;
- int ret = WPE_STARTCMD_CANCEL;
+ e_startcmd_parts parts;
+ e_startcmd_sheet s;
+ char *shown;
+ int ret = WPE_ESC;
 
- if (e_startcmd_wrap_extra(v, e_startcmd_box_width() - 2 * E_STARTCMD_MARGIN, &w) == 0)
-  ret = e_startcmd_show_rows(f, &w);
- e_startcmd_wrap_free(&w);
- return(ret);
+ memset(&s, 0, sizeof s);
+ s.parts = &parts;
+ s.letters_off = !wpe_paint_opens_in_key_turn();   /* not at his key: nothing he types for his file starts it */
+ if (e_startcmd_parts_make(&parts, v, e_startcmd_box_width() - 2 * E_STARTCMD_MARGIN) == 0)
+ {
+  s.offer_run = !v->withhold_run && parts.command.n > 0;
+  shown = e_startcmd_shown(v->text);
+  wpe_ui_trace("startcmd ask %s %s%s", v->key, shown ? shown : "", s.offer_run ? "" : " (no run)");
+  if (shown)
+   FREE(shown);
+  ret = e_startcmd_ask_parts(f, v, &s);
+ }
+ e_startcmd_parts_free(&parts);
+ if (ret == E_STARTCMD_RUN_KEY && s.offer_run)
+  return(WPE_STARTCMD_RUN);
+ if (ret == E_STARTCMD_MINE_KEY && v->offer_mine)
+  return(WPE_STARTCMD_USE_OWN);
+ return(WPE_STARTCMD_CANCEL);
 }
 
 /**
@@ -2791,93 +2614,40 @@ void e_startcmd_typed(const char *folder, const char *key, const char *text)
 #define E_STARTPLAN_CHOSE_FMT    "Program chosen by %s: %s"
 #define E_STARTPLAN_HONEST       "This runs the folder's own program."
 #define E_STARTPLAN_HONEST_MAKE  "This runs the folder's own Makefile."
-#define E_STARTPLAN_LINES_MAX    (WPE_STARTPLAN_WORDS_MAX + 8)
 
-/* The lines a plan adds below its command, as they are collected. */
+/* The lines a plan adds below its command, as they are collected: each is
+   kept whole, however long, and the box shows it whole. */
 typedef struct {
  char **line;
- int *keep_end;        /* E_STARTPLAN_KEEP_*: how the box cuts each line        */
- char **path;          /* the path a KEEP_END line names, else NULL             */
  int n;
+ int lost;             /* a line could not be kept: Run it is then not offered  */
 } e_startplan_lines;
-
-/* How a line of the plan is cut when it is wider than the box. */
-#define E_STARTPLAN_KEEP_START E_STARTCMD_EXTRA_START
-#define E_STARTPLAN_KEEP_END   E_STARTCMD_EXTRA_END
-#define E_STARTPLAN_KEEP_WHOLE E_STARTCMD_EXTRA_WHOLE
-
-/**
- * e_startplan_line_store - Keep one line of the plan, how the box cuts it and
- * the path it names (NULL for none).
- *
- * Each line also goes to the trace whole, so a test reads a long path the
- * box had to cut.
- */
-static void e_startplan_line_store(e_startplan_lines *l, int keep_end,
-                                   const char *text, const char *path)
-{
- char **grown, **grown_path;
- int *grown_end;
-
- if (l->n >= E_STARTPLAN_LINES_MAX)
-  return;
- if (!(grown = REALLOC(l->line, (l->n + 1) * sizeof(char *))))
-  return;
- l->line = grown;
- if (!(grown_end = REALLOC(l->keep_end, (l->n + 1) * sizeof(int))))
-  return;
- l->keep_end = grown_end;
- if (!(grown_path = REALLOC(l->path, (l->n + 1) * sizeof(char *))))
-  return;
- l->path = grown_path;
- if ((l->line[l->n] = WpeStrdup(text)) == NULL)
-  return;
- l->path[l->n] = NULL;
- if (path && (l->path[l->n] = WpeStrdup(path)) == NULL)
- {
-  FREE(l->line[l->n]);
-  return;
- }
- l->keep_end[l->n] = keep_end;
- l->n++;
- wpe_ui_trace("startplan line %s", text);
-}
 
 /**
  * e_startplan_line_add - Append one line of the plan's part of the box.
- * @l: the lines; @keep_end: E_STARTPLAN_KEEP_*; @fmt: its format, and its
- * arguments.
+ * @l: the lines; @fmt: its format, and its arguments.
  *
- * Each line also goes to the trace whole, so a test reads a long path the
- * box had to cut.
+ * Each line also goes to the trace, so a test reads it without the box's rows.
  */
-static void e_startplan_line_add(e_startplan_lines *l, int keep_end, const char *fmt, ...)
-  WPE_FMT_PRINTF(3, 4);
-static void e_startplan_line_add(e_startplan_lines *l, int keep_end, const char *fmt, ...)
+static void e_startplan_line_add(e_startplan_lines *l, const char *fmt, ...) WPE_FMT_PRINTF(2, 3);
+static void e_startplan_line_add(e_startplan_lines *l, const char *fmt, ...)
 {
- char text[E_STARTCMD_LINE_MAX];
+ char *text, **grown = realloc(l->line, (size_t)(l->n + 1) * sizeof *grown);
  va_list ap;
 
  va_start(ap, fmt);
- wpe_fmt_vshown(text, sizeof text, fmt, ap);
+ text = wpe_fmt_vdup(fmt, ap);
  va_end(ap);
- e_startplan_line_store(l, keep_end, text, NULL);
-}
-
-/**
- * e_startplan_path_line_add - Append a line that names a folder or a file.
- * @l: the lines; @fmt: its format, with one %s for @path; @path: the name.
- *
- * What the user gets: when the line is wider than the box, its words stay
- * and the path gives way, keeping its own name.
- */
-static void e_startplan_path_line_add(e_startplan_lines *l, const char *fmt,
-                                      const char *path)
-{
- char text[E_STARTCMD_LINE_MAX];
-
- WPE_FMT_SHOWN(text, fmt, path);
- e_startplan_line_store(l, E_STARTPLAN_KEEP_END, text, path);
+ if (grown)
+  l->line = grown;
+ if (!grown || !text)
+ {
+  free(text);
+  l->lost = 1;
+  return;
+ }
+ l->line[l->n++] = text;
+ wpe_ui_trace("startplan line %s", text);
 }
 
 /** e_startplan_lines_free - Free the plan's lines. */
@@ -2886,21 +2656,9 @@ static void e_startplan_lines_free(e_startplan_lines *l)
  int i;
 
  for (i = 0; i < l->n; i++)
- {
-  FREE(l->line[i]);
-  if (l->path[i])
-   FREE(l->path[i]);
- }
- if (l->line)
-  FREE(l->line);
- if (l->keep_end)
-  FREE(l->keep_end);
- if (l->path)
-  FREE(l->path);
- l->line = NULL;
- l->keep_end = NULL;
- l->path = NULL;
- l->n = 0;
+  free(l->line[i]);
+ free(l->line);
+ memset(l, 0, sizeof *l);
 }
 
 /**
@@ -2915,10 +2673,10 @@ static void e_startplan_lines_values(e_startplan_lines *l, const WpeStartPlan *p
  {
   const WpeStartValue *v = &p->value[i];
   if (v->expanded)
-   e_startplan_line_add(l, E_STARTPLAN_KEEP_START, E_STARTPLAN_FROM_EXP_FMT, v->file, v->key,
+   e_startplan_line_add(l, E_STARTPLAN_FROM_EXP_FMT, v->file, v->key,
                         v->raw, v->expanded);
   else
-   e_startplan_line_add(l, E_STARTPLAN_KEEP_START, E_STARTPLAN_FROM_FMT, v->file, v->key, v->raw);
+   e_startplan_line_add(l, E_STARTPLAN_FROM_FMT, v->file, v->key, v->raw);
  }
 }
 
@@ -2939,9 +2697,9 @@ static void e_startplan_lines_outside(e_startplan_lines *l, const WpeStartPlan *
   if (s->role != role || s->from != WPE_FROM_FOLDER || s->inside)
    continue;
   if (!said)
-   e_startplan_line_add(l, E_STARTPLAN_KEEP_START, "%s", heading);
+   e_startplan_line_add(l, "%s", heading);
   said = 1;
-  e_startplan_path_line_add(l, E_STARTPLAN_PATH_FMT, s->resolved);
+  e_startplan_line_add(l, E_STARTPLAN_PATH_FMT, s->resolved);
  }
 }
 
@@ -2952,7 +2710,7 @@ static void e_startplan_lines_dropped(e_startplan_lines *l, const WpeStartPlan *
 
  for (i = 0; i < p->npath; i++)
   if (p->path[i].dropped)
-   e_startplan_path_line_add(l, E_STARTPLAN_DROPPED_FMT, p->path[i].resolved);
+   e_startplan_line_add(l, E_STARTPLAN_DROPPED_FMT, p->path[i].resolved);
 }
 
 /**
@@ -2974,28 +2732,26 @@ static int e_startplan_text_lines(const char *text)
  * every control byte written out when the box shows it.
  * @l: the lines; @text: the file's text.
  *
- * Each line must be read whole: one wider than the box (a harmless command,
- * blanks, then another one past the edge) makes the box withhold Run it.
- * The box is never wider than a line can be kept here.
+ * A line wider than the box (a harmless command, blanks, then another one
+ * past the edge) goes on in the next rows, so it is read whole.
  */
 static void e_startplan_lines_file_text(e_startplan_lines *l, const char *text)
 {
- char line[E_STARTCMD_LINE_MAX];
  const char *end;
- size_t len;
+ char *line;
 
  while (text && *text)
  {
   end = strchr(text, '\n');
-  len = end ? (size_t)(end - text) : strlen(text);
-  if (len >= sizeof line)
-   len = sizeof line - 1;
-  memcpy(line, text, len);
-  line[len] = '\0';
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_WHOLE, E_STARTPLAN_RUNS_LINE_FMT, line);
   if (!end)
-   break;
-  text = end + 1;
+   end = text + strlen(text);
+  line = wpe_fmt_dup_bytes(text, (size_t)(end - text));
+  if (line)
+   e_startplan_line_add(l, E_STARTPLAN_RUNS_LINE_FMT, line);
+  else
+   l->lost = 1;
+  free(line);
+  text = *end ? end + 1 : end;
  }
 }
 
@@ -3013,24 +2769,24 @@ static void e_startplan_runs_line(e_startplan_lines *l, int apart,
  if (n == 1)
   plural = "";
  if (s->refused && !s->embedded && apart)
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_START,
+  e_startplan_line_add(l,
                        E_STARTPLAN_WITH_RUN_REFUSED_FMT, s->path,
                        wpe_path_refused_reason(s->refused));
  else if (s->refused && !s->embedded)
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_START,
+  e_startplan_line_add(l,
                        E_STARTPLAN_RUNS_REFUSED_FMT, s->path,
                        wpe_path_refused_reason(s->refused));
  else if (s->too_long && apart)
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_START, E_STARTPLAN_WITH_RUN_LONG_FMT,
+  e_startplan_line_add(l, E_STARTPLAN_WITH_RUN_LONG_FMT,
                        s->path, s->length);
  else if (s->too_long)
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_START, E_STARTPLAN_RUNS_LONG_FMT,
+  e_startplan_line_add(l, E_STARTPLAN_RUNS_LONG_FMT,
                        s->path, s->length);
  else if (apart)
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_START, E_STARTPLAN_WITH_RUN_FMT,
+  e_startplan_line_add(l, E_STARTPLAN_WITH_RUN_FMT,
                        s->path, n, plural);
  else
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_START, E_STARTPLAN_RUNS_FMT,
+  e_startplan_line_add(l, E_STARTPLAN_RUNS_FMT,
                        s->path, n, plural);
 }
 
@@ -3054,7 +2810,7 @@ static void e_startplan_lines_runs(e_startplan_lines *l, const WpeStartPlan *p)
    continue;
   e_startplan_runs_line(l, apart, s, e_startplan_text_lines(s->content));
   if (s->note)
-   e_startplan_line_add(l, E_STARTPLAN_KEEP_START, "  %s", s->note);
+   e_startplan_line_add(l, "  %s", s->note);
   e_startplan_lines_file_text(l, s->content);
  }
 }
@@ -3070,7 +2826,7 @@ static void e_startplan_lines_input(e_startplan_lines *l, const WpeStartPlan *p)
 
  for (i = 0; i < p->ninput; i++)
   if (p->input[i].from != WPE_FROM_EDITOR)
-   e_startplan_line_add(l, E_STARTPLAN_KEEP_START, E_STARTPLAN_THEN_FMT, p->input[i].text);
+   e_startplan_line_add(l, E_STARTPLAN_THEN_FMT, p->input[i].text);
 }
 
 /**
@@ -3087,7 +2843,7 @@ static void e_startplan_lines_debugs(e_startplan_lines *l, const WpeStartPlan *p
  const char *program = wpe_startplan_program_path(p);
 
  if (program && wpe_startplan_is_apart(p))
-  e_startplan_path_line_add(l, E_STARTPLAN_DEBUGS_FMT, program);
+  e_startplan_line_add(l, E_STARTPLAN_DEBUGS_FMT, program);
 }
 
 /**
@@ -3102,7 +2858,7 @@ static void e_startplan_lines_guard(e_startplan_lines *l, const WpeStartPlan *p)
 {
  if (!wpe_startplan_guarded(p))
   return;
- e_startplan_line_add(l, E_STARTPLAN_KEEP_START, "%s", E_STARTPLAN_GUARD_LINE);
+ e_startplan_line_add(l, "%s", E_STARTPLAN_GUARD_LINE);
 }
 
 /**
@@ -3115,7 +2871,7 @@ static void e_startplan_lines_env(e_startplan_lines *l, const WpeStartPlan *p)
  int i;
 
  for (i = 0; i < wpe_startplan_env_count(p); i++)
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_START, E_STARTPLAN_ENV_FMT,
+  e_startplan_line_add(l, E_STARTPLAN_ENV_FMT,
                        wpe_startplan_env_at(p, i));
 }
 
@@ -3145,7 +2901,7 @@ static void e_startplan_line_chose(e_startplan_lines *l, const WpeStartPlan *p)
 
  if (p->file)
   file = p->file;
- e_startplan_line_add(l, E_STARTPLAN_KEEP_START, E_STARTPLAN_CHOSE_FMT, file, p->chose);
+ e_startplan_line_add(l, E_STARTPLAN_CHOSE_FMT, file, p->chose);
 }
 
 /**
@@ -3168,18 +2924,18 @@ static void e_startplan_lines_of(e_startplan_lines *l, const WpeStartPlan *p)
  e_startplan_lines_dropped(l, p);
  wpe_startplan_counts(p, &outside, &dropped, &inside);
  if (inside > 0 && p->file)
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_START, E_STARTPLAN_INSIDE_FMT, inside, p->file);
+  e_startplan_line_add(l, E_STARTPLAN_INSIDE_FMT, inside, p->file);
  e_startplan_lines_debugs(l, p);
  e_startplan_lines_env(l, p);
  e_startplan_lines_guard(l, p);
  e_startplan_lines_runs(l, p);
  e_startplan_lines_input(l, p);
  if (p->runs_code)
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_START, "%s", p->runs_code);
+  e_startplan_line_add(l, "%s", p->runs_code);
  if (p->chose)
   e_startplan_line_chose(l, p);
  if (p->honest)
-  e_startplan_line_add(l, E_STARTPLAN_KEEP_START, "%s", e_startplan_honest_line(p));
+  e_startplan_line_add(l, "%s", e_startplan_honest_line(p));
 }
 
 /**
@@ -3209,7 +2965,7 @@ static void e_startplan_cmd_of(E_STARTCMD *c, const WpeStartPlan *p,
 static int e_startplan_ask(FENSTER *f, WpeStartPlan *p, const E_STARTPLAN_SHOW *show,
                            const char *key, const char *heading)
 {
- e_startplan_lines l = { NULL, NULL, NULL, 0 };
+ e_startplan_lines l = { NULL, 0, 0 };
  e_startcmd_view v;
  char head[E_STARTCMD_LINE_MAX], reason[E_STARTCMD_LINE_MAX];
  int ret;
@@ -3233,11 +2989,9 @@ static int e_startplan_ask(FENSTER *f, WpeStartPlan *p, const E_STARTPLAN_SHOW *
  v.folder = p->folder ? p->folder : "";
  v.key = key;
  v.extra = l.line;
- v.extra_end = l.keep_end;
- v.extra_path = l.path;
  v.nextra = l.n;
  v.offer_mine = wpe_startplan_own_usable(p);
- v.withhold_run = wpe_startplan_reads_too_long(p);
+ v.withhold_run = wpe_startplan_reads_too_long(p) || l.lost;
  v.reason = reason;
  ret = e_startcmd_show(f, &v);
  e_startplan_lines_free(&l);

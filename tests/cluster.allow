@@ -23,7 +23,6 @@ C1 we_rowfind.c:wide_char_at  keeps: the pattern engine works on code points, so
 C2 we_lsp.c:lsp_screen_draws  moves: the width of a Doctor icon
 C2 we_startcmd.c:startcmd_has_no_column  moves: a width-0 character in a command to approve
 C2 we_wind.c:e_ed_rahmen  moves: the padlock glyph in the frame
-C2 we_wind.c:e_startcmd_rows  moves: a command to approve is wrapped by characters, not by cells
 
 # C3: reads of a row by code point.
 C3 we_ai_ui.c:ai_pending_ends_whole  keeps: a stream cut at a character boundary of the wire

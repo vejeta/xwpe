@@ -16,6 +16,7 @@ the folder's command without the question.
 import json
 import os
 import pathlib
+import re
 import stat
 
 import pytest
@@ -259,14 +260,26 @@ def test_startcmd_store_fails_closed(tmp_path):
 
 # @scenario SC-compile-28
 def test_startcmd_too_long(tmp_path):
-    """A 5000-character compiler cannot be shown whole: the box says how
-    long it is and where to read it, and Run it is not offered."""
+    """A 5000-character compiler does not fit the screen: the box says it is
+    one page of several, Run it is not on the first one, and the pages
+    together are every character of the command."""
+    from test_start_whole import read_to_run_it
     long_cc = "./fake-cc" + "x" * 5000
     folder = Folder(tmp_path, "[Language/C]\nCompiler : %s\n" % long_cc)
-    box, _ = _compile_and_answer(folder, ESC)
-    assert "read it in ./xwperc" in box, box
+    with folder.session() as s:
+        s.key(F9, delay=0.8)
+        assert wait_screen(s, BOX_TITLE, tmo=BOX_WAIT), _screen(s)
+        box = _screen(s)
+        read, offered = read_to_run_it(s)
+        s.key(ESC, delay=0.8)
+    assert "Page 1 of " in box, box
     assert "Run it" not in box, "Run it offered for a command the user cannot see:\n" + box
     assert "Use mine" in box, box
+    assert offered, "Run it is not offered at the command's end"
+    command_row = re.compile(r"(\./fake-cc)?x+( -g|\\)")
+    whole = "".join(r.strip().rstrip(WRAP_MARK) for r in read if command_row.fullmatch(r.strip()))
+    assert whole.startswith(long_cc + " -g"), "the pages are not the whole command"
+    assert not folder.marker.exists()
 
 
 ROW_ROOM = 67              # characters of the command on a row, at 80 columns

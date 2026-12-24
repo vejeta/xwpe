@@ -180,7 +180,6 @@ COPY|WeString.c|WpeStrdup|1|sized|the destination is allocated at its sources' l
 COPY|we_term.c|init_key|1|sized|the destination is allocated at its sources' length just before
 COPY|we_testdump.c|wpe_test_ctx_enter|1|checked|a window title cut at its array's size, not a path
 COPY|we_unix.c|e_compstr|1|sized|the destination is allocated at its sources' length just before
-COPY|we_wind.c|e_startcmd_rows|1|sized|the destination is allocated at its sources' length just before
 COPY|we_wind.c|e_ed_rahmen|3|sized|the destination is allocated at its sources' length just before
 COPY|we_wind.c|e_add_df|2|sized|the destination is allocated at its sources' length just before
 COPY|we_wind.c|e_make_win_list|1|sized|the destination is allocated at its sources' length just before
