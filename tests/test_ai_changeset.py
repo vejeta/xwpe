@@ -1194,7 +1194,7 @@ def test_an_esc_in_the_question_about_hooks_stops_the_commit_and_names_no_hook(t
         s.key("\033", delay=2.0)
         git.release()
         assert wait_trace(s, trace, "changeset not committed", 60), _trace_text(trace)
-        pane = pane_text_with_history(s, ["commit stopped", "commit hook", "private copy"])
+        pane = pane_text_with_history(s, ["commit stopped, nothing was committed", "commit hook", "private copy"])
     text = "\n".join(pane)
     assert "commit stopped, nothing was committed" in text, text
     assert "commit hook" not in text and "private copy" not in text, text
