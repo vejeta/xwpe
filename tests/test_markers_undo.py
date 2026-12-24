@@ -403,6 +403,21 @@ def test_typing_over_a_selection_that_starts_at_the_end_of_a_soft_row_goes_on(tm
 
 
 # @scenario SC-markers-follow-01
+@pytest.mark.parametrize("m,want", [((3, 2), (1, 2)), ((3, 5), (1, 5)), ((2, 4), (1, 2)), ((4, 1), (2, 1))],
+                         ids=["at-the-end", "behind-the-end", "inside", "below"])
+def test_a_block_over_rows_deleted_takes_the_marker_behind_it_up_with_its_text(tmp_path, m, want):
+    """The block from (1, 2) to (3, 2) goes: what stood behind it on its last row comes up to the first, and a marker
+    there with it, not to the start of the line below; one inside stands where the block was."""
+    after = SEED[:off(SEED, 1, 2)] + SEED[off(SEED, 3, 2):]
+    with WpeSession(str(tmp_path), SEED, filename="t.txt") as s:
+        mark(s, 1, *m)
+        block(s, 1, 2, 3, 2)
+        s.key(CTRL_K, "y", delay=0.4)
+        assert s.saved_text(F2) == after
+        assert where(s, 1, after) == off(after, *want)
+
+
+# @scenario SC-markers-follow-01
 @pytest.mark.parametrize("key", ["k", ENTER], ids=["k", "enter"])
 def test_a_selection_made_backwards_and_typed_over_keeps_the_marker(tmp_path, key):
     seed = "abcdef\n"

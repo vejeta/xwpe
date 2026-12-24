@@ -2910,9 +2910,12 @@ static int buffer_row_moved_to(const STRING *old, int n_old, const STRING *new, 
  return(found >= 0 ? found : -1);
 }
 
-/* Before rows [y, y + n_del) are replaced by @lines: where each marker on a
-   row the change keeps in place (the first @changed) will stand.  A map with
-   nothing set when memory is short or no marker is there. */
+/* Before rows [y, y + n_del) are replaced by @lines: where each marker on
+   them will stand, by its byte: one behind a deletion of many rows goes up
+   with its text.  Not in the map: a marker on a row past the first @changed
+   when nothing of the new rows stands behind it (whole rows went), which the
+   row below takes.  A map with nothing set when memory is short or no marker
+   is there. */
 static void buffer_markers_map(BUFFER *b, int y, int n_del, const STRING *lines, int n_ins,
                                int changed, BufferMarkerMap *map)
 {
@@ -2924,7 +2927,7 @@ static void buffer_markers_map(BUFFER *b, int y, int n_del, const STRING *lines,
  if (changed <= 0 || b->f == NULL || (s = e_window_screen(b->f)) == NULL)
   return;
  for (n = 0; n < BUFFER_MARKER_COUNT; n++)
-  if (s->pt[n].y >= y && s->pt[n].y < y + changed)
+  if (s->pt[n].y >= y && s->pt[n].y < y + n_del)
    break;
  if (n == BUFFER_MARKER_COUNT)
   return;
@@ -2937,7 +2940,7 @@ static void buffer_markers_map(BUFFER *b, int y, int n_del, const STRING *lines,
  if (old != NULL && new != NULL)
   for (n = 0; n < BUFFER_MARKER_COUNT; n++)
   {
-   if (s->pt[n].y < y || s->pt[n].y >= y + changed)
+   if (s->pt[n].y < y || s->pt[n].y >= y + n_del)
     continue;
    r = s->pt[n].y - y;
    off = s->pt[n].x < b->bf[y + r].len ? s->pt[n].x : b->bf[y + r].len;
@@ -2950,6 +2953,8 @@ static void buffer_markers_map(BUFFER *b, int y, int n_del, const STRING *lines,
     continue;
    }
    to = buffer_text_through(old, ol, new, nl, so[r] + off);
+   if (r >= changed && to >= nl)    /* the rows at the end went whole: the row below takes it */
+    continue;
    for (row = n_ins - 1; row > 0 && sn[row] > to; row--)
     ;
    map->set[n] = 1;
@@ -3109,8 +3114,8 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
                   nbrk_out, step == E_BUFFER_STEP_REPLAY);
  ends_taken_out = buffer_line_ends_in(b, y, n_del);
  /* A marker goes with the text of the rows replaced, also when the splice
-    says the rows are not changed in place (a line moved): only a marker on a
-    row beyond those that came back is on text that went. */
+    says the rows are not changed in place (a line moved) and when fewer rows
+    come back than went (a block over many rows deleted). */
  kept = n_del < n_ins ? n_del : n_ins;
  buffer_markers_map(b, y, n_del, lines, n_ins, kept, &marker_map);
  if (m->rec != NULL && m->rec->change == 0)    /* a change record's replay notes its own */
