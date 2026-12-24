@@ -2305,8 +2305,12 @@ static void buffer_undo_bound_keep(BUFFER *b, const Undo *rec)
 static int buffer_paste_joins(const BUFFER *b, const Undo *rec);
 static int buffer_paste_join_rec(BUFFER *b, Undo *p, Undo *r);
 
+static void buffer_paste_seal(BUFFER *b);
+static void buffer_paste_seal_before(BUFFER *b, const Undo *r);
+
 static void buffer_record_link(BUFFER *b, Undo *rec)
 {
+ buffer_paste_seal_before(b, rec);   /* a paste's record that stops growing is summed before the next stands on it */
  b->text_serial++;          /* a token handed out before is stale */
  if (b->step_depth > 0)
  {
@@ -7300,6 +7304,7 @@ static int buffer_rows_record_close(BUFFER *b, Undo *rec)
 static int buffer_paste_joins(const BUFFER *b, const Undo *rec)
 {
  const Undo *p = b->ud;
+ int i, inside;
 
  if (!b->paste_join || b->shell || b->replaying != E_BUFFER_REPLAY_NONE ||
      b->step_depth <= 0 || b->step_pushed < 1 || p == NULL)
@@ -7307,11 +7312,33 @@ static int buffer_paste_joins(const BUFFER *b, const Undo *rec)
  if (p->type != E_UNDO_LINES || rec->type != E_UNDO_LINES ||
      (p->change != 'a' && p->change != 0) || (rec->change != 'a' && rec->change != 0))
   return(0);
+ /* A record of rows (a line break) takes in the letters typed after it; the
+    letters' record does not take a line break in: a replay of a typed
+    change carries the marks by their bytes, a plain one gives back what it
+    noted, so each keeps the rule of its own kind. */
+ if (p->change == 'a' && rec->change != 'a')
+  return(0);
  if ((p->flags | rec->flags) & (E_UNDO_REDO_VIEW | E_UNDO_CURSOR_VIEW))
   return(0);
  if (p->nmk > 0 || rec->nmk > 0)      /* the markers a record notes are counted from its own span */
   return(0);
- return(rec->span >= p->span && rec->span <= p->span + p->n_new);
+ if (rec->span < p->span || rec->span > p->span + p->n_new)
+  return(0);
+ /* A breakpoint on a row the paste made (it came along from a row of the
+    text the paste found) is given back by an Undo that goes record by
+    record: the record keeps it on its own. */
+ inside = p->span + p->n_new - rec->span;
+ for (i = 0; i < rec->nbrk; i++)
+  if (rec->brk[i] < inside)
+   return(0);
+ /* A record of rows does not list the breakpoint that went along with the
+    row it split: while one stands on the rows the paste made, each record
+    keeps its own, as an Undo record by record gives it back.  Letters
+    that add no row move no breakpoint. */
+ if ((p->n_new != p->n_old || rec->n_new != rec->n_old) &&
+     brp_count_in(buffer_brp(b), p->span, rec->span + rec->n_new) > 0)
+  return(0);
+ return(1);
 }
 
 /* Room for the rows and breakpoint rows @r adds to @p. */
@@ -7370,18 +7397,49 @@ static int buffer_paste_join_rec(BUFFER *b, Undo *p, Undo *r)
   p->end_fwd = r->end_fwd;
   memcpy(p->blk_left, r->blk_left, sizeof(p->blk_left));
  }
- else
- {
-  /* a line break among the letters: the record goes back as plain rows,
-     the cursor and block it saw before the paste */
-  p->change = 0;
-  p->flags &= ~E_UNDO_BLOCK_KEPT;
- }
  p->flags |= E_UNDO_JOINED;
  p->flags &= ~E_UNDO_SUMMED;
+ b->step_pushed++;        /* the step is of several pieces: it keeps the block it found and left */
  b->text_serial++;
  e_buffer_record_free(r);
  return(1);
+}
+
+/* The sum a joined paste record owes when a record @r is about to stand on
+   it: the text has changed by @r already, so the rows the paste's record
+   left are the rows now with @r's old rows put back where @r's new ones
+   stand.  Read from a table of the row pointers, nothing copied. */
+static void buffer_paste_seal_before(BUFFER *b, const Undo *r)
+{
+ Undo *p = b->ud;
+ STRING *rows;
+ int k, at;
+
+ if (p == NULL || !(p->flags & E_UNDO_JOINED) || r == NULL || r->type != E_UNDO_LINES)
+  return;
+ p->flags &= ~E_UNDO_JOINED;
+ if (p->n_new < 0 || (rows = malloc((size_t)(p->n_new + 1) * sizeof(STRING))) == NULL)
+  return;
+ for (k = 0; k < p->n_new; k++)
+ {
+  at = p->span + k;
+  if (at >= r->span && at < r->span + r->n_old)
+   rows[k] = r->old[at - r->span];
+  else
+  {
+   if (at >= r->span + r->n_old)
+    at += r->n_new - r->n_old;
+   if (at < 0 || at >= b->mxlines)
+   {
+    free(rows);
+    return;
+   }
+   rows[k] = b->bf[at];
+  }
+ }
+ p->rows_now = buffer_sum_rows(rows, p->n_new);
+ p->flags |= E_UNDO_SUMMED;
+ free(rows);
 }
 
 /* The sum a joined paste record owes, taken once. */
@@ -8429,7 +8487,7 @@ static int buffer_replay_step(BUFFER *b, Undo *top, int *taken)
    break;
   rec = rec->next;
  }
- if (*taken > 1)
+ if (*taken > 1 || (top->flags & E_UNDO_STEP_BLOCK))
   inserted = buffer_step_inserted_span(&t, b, span);
  r = wpe_buffer_work_finish() ? E_BUFFER_STOPPED : e_buffer_txn_commit(&t);
  if (r == E_BUFFER_STOPPED)
@@ -8448,8 +8506,8 @@ static int buffer_replay_step(BUFFER *b, Undo *top, int *taken)
   buffer_step_block_after_replay(b, top, NULL);   /* the step's own block, not the text it brought */
   return(r);
  }
- if (*taken <= 1)
-  return(r);
+ if (*taken <= 1 && !(top->flags & E_UNDO_STEP_BLOCK))
+  return(r);                    /* a paste's one record is a step: it keeps its block */
  if (inserted)
   buffer_step_block_after_replay(b, top, span);
  else

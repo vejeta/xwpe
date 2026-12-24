@@ -4639,6 +4639,34 @@ static void case_an_overwrite_of_a_wide_character_may_pull_up_the_row_below(void
  fixture_free();
 }
 
+/* A key whose record cannot join the paste's (it notes a marker) stands on
+   a paste's record that grew: the sum of the rows that record left is taken
+   before that key's change is counted, so Undo finds them as it left them. */
+static void case_a_paste_sum_is_taken_before_the_next_record_stands_on_it(void)
+{
+ const char *seed[] = {"L0", "L1", "L2"};
+ const char *typed[] = {"L0ab"};
+ char before[4096];
+
+ fixture_spec(seed, 3);
+ snprintf(before, sizeof before, "%s", rows_of());
+ e_buffer_cursor_set(&buf, 0, 1);
+ e_buffer_marker_set(&buf, 3);                 /* a marker on the row the next key takes out */
+ e_buffer_step_begin(&buf);
+ e_buffer_paste_join(&buf, 1);
+ chk("38 a pasted letter", make_change(0, 2, 0, 1, 'a', 1, typed, 1), E_BUFFER_CHANGE_KEPT);
+ typed[0] = "L0abc";
+ chk("38 another one joins it", make_change(0, 3, 0, 1, 'a', 1, typed, 1), E_BUFFER_CHANGE_KEPT);
+ chk("38 one record", list_len(buf.ud), 1);
+ chk("38 a record that notes the marker", e_buffer_delete_lines(&buf, 0, 1, E_BUFFER_STEP_NEW), E_BUFFER_OK);
+ chk("38 stands beside it", list_len(buf.ud), 2);
+ e_buffer_step_end(&buf);
+ e_buffer_paste_join(&buf, 0);
+ chk("38 Undo takes both", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk_str("38 as they were", rows_of(), before);
+ fixture_free();
+}
+
 /* An Undo that would put old rows over rows its record did not leave gives
    back text that never was: it is refused, the Undo list is cut there (the
    older steps sit on the same moved rows), the Redo list stays. */
@@ -4872,6 +4900,7 @@ int main(void)
  case_an_overwrite_of_a_wide_character_may_pull_up_the_row_below();
  case_the_keys_of_a_paste_grow_one_record();
  case_a_paste_into_a_wrapped_line_keeps_the_rows_below();
+ case_a_paste_sum_is_taken_before_the_next_record_stands_on_it();
  case_a_replay_on_rows_that_moved_is_refused_and_cuts_the_list();
  case_a_change_record_carries_a_mark_by_its_bytes();
  case_the_inverse_of_a_change_record_swaps_its_bytes_and_keeps_its_sum();
