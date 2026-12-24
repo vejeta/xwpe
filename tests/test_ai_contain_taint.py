@@ -173,6 +173,12 @@ COMMAND_TRACE = "taint asks command after file notes.txt"
 QUESTION_SETTLED = ("question settled", "box approve settled")   # the pane's question, the box's: a key after it is read
 
 
+def taint_questions(trace):
+    """The trace's lines for the questions the user got after a read, "taint asks <what> after <source>".  A command
+    that no sandbox holds has one line more behind its own, which says so and is no question."""
+    return [line for line in trace.splitlines() if "taint asks " in line and " after " in line]
+
+
 def answer_questions(s, trace, expected):
     """Answer yes to each of the @expected questions of the hosted engine, once it is open and takes keys (y, then Y:
     the same key twice within a second is a held key).  A question that does not come fails here; one more than
@@ -287,7 +293,7 @@ def test_ten_turns_of_ordinary_work_ask_one_question_at_most(tmp_path, monkeypat
                  "TOOL run_command printf x > a1", "TOOL list_dir .", "TOOL run_command cat notes.txt",
                  "TOOL web_search xwpe editor", "TOOL web_search xwpe more", "TOOL run_command printf y > a2"]
         screen, trace = _agent_turns(tmp_path, monkeypatch, turns, answers=["y"], needle="taint asks", port=port)
-        assert trace.count("taint asks") <= 1, "the user was asked more than once:\n" + trace[-800:]
+        assert len(taint_questions(trace)) <= 1, "the user was asked more than once:\n" + trace[-800:]
     finally:
         srv.shutdown()
         srv.server_close()
@@ -643,7 +649,7 @@ def test_under_ask_the_hosted_engine_gets_one_question_and_one_y_answers_both(tm
     """The dial would ask for the WebFetch and so does the read: one box, one y, and the engine is allowed."""
     trace, answers = _hosted_after_a_read(tmp_path, "y", policy="ask")
     assert answers.replace(" ", "").count('"behavior":"allow"') == 2, answers
-    assert trace.count("taint asks") == 1, trace
+    assert len(taint_questions(trace)) == 1, trace
 
 
 # @scenario SC-ai-sandbox-taint-8

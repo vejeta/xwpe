@@ -10,7 +10,7 @@ import pytest
 import wpe_driver
 from build_config import requires
 from host_tools import stub_host
-from test_ai_contain_taint import OPEN_NETWORK, REAL_BIN, answer_questions
+from test_ai_contain_taint import OPEN_NETWORK, REAL_BIN, answer_questions, taint_questions
 from test_ai_host_dial_and_interrupt import _perm_env
 from wpe_driver import ALT, WpeSession, wait_screen
 
@@ -79,7 +79,7 @@ def _engine_run(tmp_path, monkeypatch, steps, report, where, questions):
         answer_questions(s, trace, questions)
         assert wait_screen(s, "ENGINE DONE", tmo=20), "the engine never finished:\n" + "\n".join(s.display())
     answers = (ws / "answers.txt").read_text().replace(" ", "") if (ws / "answers.txt").exists() else ""
-    return [l for l in trace.read_text().splitlines() if "taint asks" in l], answers
+    return taint_questions(trace.read_text()), answers
 
 
 # @scenario SC-ai-sandbox-taint-32
@@ -160,7 +160,7 @@ def _order_run(tmp_path, name):
         s.key("go"); s.key("\r", delay=0.8)
         answer_questions(s, trace, ORDERS[name][1])
         assert wait_screen(s, "ENGINE DONE", tmo=20), "the engine never finished:\n" + "\n".join(s.display())
-    asked = trace.read_text().count("taint asks")
+    asked = len(taint_questions(trace.read_text()))
     assert asked == ORDERS[name][1], "%s: %d question(s), wanted %d" % (name, asked, ORDERS[name][1])
 
 
