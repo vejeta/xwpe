@@ -217,20 +217,26 @@ SANDBOX_SESSION = 1
 TERMINAL_DEVICES = ("/dev/pts/", "/dev/tty")
 
 
-def _sandboxed_facts_ok(facts):
+def _sandboxed_facts_ok(facts, editor_sid=None):
     """What a user needs of a program the editor runs inside its sandbox (the
     post-edit hook, the git calls): it leads no session of the editor's and
-    holds no terminal.  Its session is its own or its parent's, or the
-    sandbox's own (pid 1 of the sandbox leads it); stdin is /dev/null; stdout
-    and stderr are a pipe, a file of the sandbox or /dev/null, never a
-    terminal.  For the PROCFACTS format."""
+    holds no terminal.  Its session is not the editor's: it is its own or its
+    parent's, or the sandbox's own (pid 1 of the sandbox leads it), or, with
+    no sandbox (macOS), the session the editor's helper made for the start,
+    which leads a shell that runs the hook one process further down; stdin is
+    /dev/null; stdout and stderr are a pipe, a file of the sandbox or
+    /dev/null, never a terminal.  For the PROCFACTS format.  @editor_sid is
+    the session of the editor itself, which none of them may be in."""
     d = _facts_fields(facts)
     pid_sid = next(l for l in facts.splitlines() if l.startswith("pid="))
     pid = int(pid_sid.split()[0].split("=")[1])
     sid = int(pid_sid.split()[1].split("=")[1])
     ppid = int(pid_sid.split()[2].split("=")[1])
     probs = []
-    if sid not in (pid, ppid, SANDBOX_SESSION):
+    if editor_sid is not None:
+        if sid == editor_sid:
+            probs.append("in the editor's own session: pid=%d sid=%d ppid=%d" % (pid, sid, ppid))
+    elif sid not in (pid, ppid, SANDBOX_SESSION):
         probs.append("not its own session: pid=%d sid=%d ppid=%d" % (pid, sid, ppid))
     if "tty" in d and "not a tty" not in d["tty"]:
         probs.append("has a terminal: %s" % d["tty"])
@@ -383,14 +389,15 @@ def test_hook_and_git_checkpoint_spawns_are_their_own_session(tmp_path, tmp_path
         assert _seen_within(s, REVIEW_PROMPT, 20), _screen(s)
         s.key("a", delay=1.0)
         assert _seen_within(s, FOLLOWUP_LINE, 10), _screen(s)
+        editor_sid = os.getsid(s.proc.pid)
     hf =open(hookfacts).read() if os.path.exists(hookfacts) else ""
     gf = open(gitfacts).read() if os.path.exists(gitfacts) else ""
     assert hf, "the hook never ran"
     assert gf, "git was never spawned for the checkpoint"
-    assert not _sandboxed_facts_ok(hf), _sandboxed_facts_ok(hf)
+    assert not _sandboxed_facts_ok(hf, editor_sid), _sandboxed_facts_ok(hf, editor_sid)
     # A file may hold several spawns (the editor asks git more than once).
     for one in ("\n" + gf).split("\npid=")[1:]:
-        assert not _sandboxed_facts_ok("pid=" + one), _sandboxed_facts_ok("pid=" + one)
+        assert not _sandboxed_facts_ok("pid=" + one, editor_sid), _sandboxed_facts_ok("pid=" + one, editor_sid)
 
 
 def _assert_web_denied(argv):
