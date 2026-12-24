@@ -822,7 +822,7 @@ def test_the_ps_table_names_a_child_by_its_parent(monkeypatch):
     one -o as the heading of its first column, so every row had a pid and nothing else and no tree
     was ever found there."""
     monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
-    child = subprocess.Popen(["sleep", "30"])
+    child = _sleeper()
     try:
         table = procinfo.process_table()
         assert child.pid in table, "the child is not in the table"
