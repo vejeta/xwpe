@@ -322,12 +322,12 @@ def test_a_long_look_at_the_changes_says_so_on_the_status_row(tmp_path):
     what he types meanwhile is in his file."""
     _git_repo(tmp_path)
     standin = GitStandin(tmp_path)
-    env, _ = environment(tmp_path, "DONE ok", AUTO)
+    env, _ = environment(tmp_path, "TOOL run_command true@@TURN@@DONE ok", AUTO)      # a run that could write has a look at its end
     env.update(standin.env())
     trace = reader(str(standin.trace_path))
     with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
         _start_agent(s, "TASKONE")
-        assert wait_until(s, lambda: "mock question" in trace(), 60, what="the request"), shown(s)
+        assert wait_until(s, lambda: "agent step covered by the checkpoint" in trace(), 60, what="the command"), shown(s)
         standin.hold_family(gui_owner.ROUND_BOX)
         s.key("k", delay=0.3)
         assert wait_until(s, lambda: READING in status_row(s), 30, what="the line of the look"), shown(s)
