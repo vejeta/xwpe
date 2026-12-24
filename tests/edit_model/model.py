@@ -2043,20 +2043,45 @@ def _toggle_mode(st, bit, rule):
 
 # -- moves
 
-def _wrap_starts_no_word(rows, y):
-    """Row @y goes on with the line of the row above in the middle of a word, or of the signs between two: the wrap is
-    in the window and not in the text, so no word starts there for the word keys."""
-    if y <= 0 or rows[y - 1].end != SOFT or not rows[y].data or not rows[y - 1].data:
-        return y > 0 and rows[y - 1].end == SOFT
-    return not _isalnum1(rows[y].data[0]) or _isalnum1(rows[y - 1].data[-1])
+def _glyphs(line):
+    """The bytes each glyph of @line starts at, and its end behind the last."""
+    at = [0]
+    while at[-1] < len(line):
+        at.append(at[-1] + utf8_seq_len(line, at[-1]))
+    return at
 
 
-def _word_left_over_wraps(rows, y, x):
-    """Ctrl-Left came to the start of row @y: on over the wraps while no word starts there."""
-    while x <= 0 and _wrap_starts_no_word(rows, y):
-        y -= 1
-        x = su_rblk(len(rows[y].data), rows[y].data)
-    return y, x
+def _along_the_text(rows, y, x, base):
+    """Left, Right and the word keys.  The rule: they go along the line as the user wrote it, one glyph or one word a
+    press, and from an end of the line over its break; where the window wraps the line is no place of the text.  So the
+    rows are put together first, and the row of the answer is looked for last."""
+    first = y
+    while first > 0 and rows[first - 1].end == SOFT:
+        first -= 1
+    last = y
+    while last < len(rows) - 1 and rows[last].end == SOFT:
+        last += 1
+    line = b"".join(r.data for r in rows[first:last + 1])
+    off = sum(len(r.data) for r in rows[first:y]) + x
+    back = base in ("left", "word_left")
+    if back and off == 0:
+        return (first - 1, len(rows[first - 1].data)) if first > 0 else (y, x)
+    if not back and off >= len(line):
+        return (last + 1, 0) if last < len(rows) - 1 else (y, x)
+    at = _glyphs(line)
+    if base == "right":
+        off = min(g for g in at if g > off)
+    elif base == "left":
+        off = max(g for g in at if g < off)
+    elif base == "word_right":
+        off = su_lblk(off, line)
+    else:
+        off = su_rblk(off, line)
+    row = first
+    while row < last and off >= len(rows[row].data):
+        off -= len(rows[row].data)
+        row += 1
+    return row, off
 
 
 def _move(st, name):
@@ -2069,8 +2094,6 @@ def _move(st, name):
     last = len(rows) - 1
     y, x = st.y, st.x
     data = rows[y].data
-    hard = rows[y].end == HARD
-    cstr = data + (b"\n" if hard else b"")
     cy, cx, ay, ax, ey, ex = st.view
     height = ey - ay
     if base == "up":
@@ -2087,55 +2110,10 @@ def _move(st, name):
     elif base == "page_up":
         y = max(y - ey + ay + 2, 0)
         x = byte_at_col(rows[y].data, st.clsv, tabn)
-    elif base == "left":
-        if 0 < x <= len(data):
-            x = utf8_char_before(data, x)
-        else:
-            x -= 1
-        if x < 0:
-            if y > 0:
-                y -= 1
-                x = len(rows[y].data)
-                if rows[y].end == SOFT and x > 0:       # the same place as the row's start: over the character before it
-                    x = utf8_char_before(rows[y].data, x)
-            else:
-                x = 0
-    elif base == "right":
-        if x < len(data):
-            x += utf8_seq_len(data, x)
-            if x >= len(data) and rows[y].end == SOFT and y < last:
-                y, x = y + 1, 0     # the end of a wrapped row is the start of the next: one place, one stop
-                data = rows[y].data
-        else:
-            x += 1
-        if x > len(data):
-            if y < last:
-                y += 1
-                x = 0
-            else:
-                x = len(data)
-    elif base == "word_left":
-        if x <= 0 and y > 0:
-            y -= 1
-            x = len(rows[y].data)
-            if rows[y].end == SOFT and x > 0:
-                x = su_rblk(x - 1, rows[y].data)
-                y, x = _word_left_over_wraps(rows, y, x)
-        elif x > 0:
-            y, x = _word_left_over_wraps(rows, y, su_rblk(x - 1, cstr))
-    elif base == "word_right":
-        if x >= len(data) and y < last:
-            x = 0
-            y += 1
-        elif x < len(data):
-            x = su_lblk(x, cstr)
-            while x >= len(rows[y].data) and rows[y].end == SOFT and y < last:
-                y, x = y + 1, 0
-                if not _wrap_starts_no_word(rows, y):
-                    break
-                x = su_lblk(0, rows[y].data + (b"\n" if rows[y].end == HARD else b""))
-        else:
+    elif base in ("left", "right", "word_left", "word_right"):
+        if base == "word_right" and y == last and x >= len(data):
             st.fired.append("end_of_text_stays")
+        y, x = _along_the_text(rows, y, x, base)
     elif base == "home":
         x = 0
     elif base == "end":

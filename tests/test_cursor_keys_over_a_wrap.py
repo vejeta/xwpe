@@ -83,10 +83,49 @@ def test_the_word_keys_stop_at_the_same_places_at_every_width(tmp_path):
     assert seen[120] == seen[2000]
 
 
-def test_end_goes_to_the_end_of_the_row_and_right_from_there_to_the_next(tmp_path):
+def test_a_press_from_the_end_of_a_wrapped_row_goes_over_the_first_character_below(tmp_path):
+    """End puts the cursor at the end of the row, right in front of the first character of the row below: Right goes
+    over that one, and Shift-Right takes it into the block that Shift-End marked."""
     with _session(tmp_path, 40) as s:
         _press(s, "file_start", 1)
         _press(s, "down", 1)
         w = _press(s, "end", 1)
-        assert w.lines[1][0] == "S" and w.cursor == (1, len(w.lines[1][1]))
-        assert _press(s, "right", 1).cursor == (2, 0)
+        row = w.lines[1][1]
+        over = len(LINE[len(row.decode())].encode())
+        assert w.lines[1][0] == "S" and w.cursor == (1, len(row))
+        assert _press(s, "right", 1).cursor == (2, over)
+        assert _press(s, "left", 1).cursor == (2, 0)
+        _press(s, "up", 1)
+        _press(s, "home", 1)
+        _press(s, "shift_end", 1)
+        w = _press(s, "shift_right", 1)
+        assert _bytes_before(w, w.me) - _bytes_before(w, w.mb) == len(row) + over
+
+
+def _stops_of(tmp_path, columns, text, name, times, before):
+    folder = tmp_path / ("%s-%d" % (name, columns))
+    folder.mkdir()
+    with EditSession(str(folder), text, filename="t.txt", xwperc="[General]\nMaxColumn : %d\n" % columns) as s:
+        for key in before:
+            _press(s, key, 1)
+        return _word_stops(s, name, times)
+
+
+@pytest.mark.parametrize("columns", [40, 2000])
+def test_a_wrap_behind_a_letter_with_an_accent_of_its_own_ends_no_word(tmp_path, columns):
+    """A row ends on a letter with a combining accent, whose last byte is no letter: the word goes on below, and the
+    word keys stop only at the starts of the words, at bytes 4, 186 and 190."""
+    text = "one " + "e\u0301" * 60 + "x two three\n"
+    assert _stops_of(tmp_path, columns, text, "word_right", 3, ["file_start"]) == [4, 186, 190]
+    assert _stops_of(tmp_path, columns, text, "word_left", 3, ["file_start"] + ["word_right"] * 3) == [186, 4, 0]
+
+
+def test_ctrl_right_from_the_end_of_a_wrapped_row_inside_a_word_goes_on_to_the_next_word(tmp_path):
+    text = "one " + "z" * 100 + " two\n"
+    assert _stops_of(tmp_path, 40, text, "word_right", 1, ["file_start", "down", "end"]) == [105]
+
+
+@pytest.mark.parametrize("letters", [1, 2, 3, 4])
+def test_ctrl_left_from_inside_a_word_goes_to_its_start(tmp_path, letters):
+    before = ["file_start"] + ["right"] * (6 + letters)
+    assert _stops_of(tmp_path, 120, "alpha beta gamma\n", "word_left", 2, before) == [6, 0]

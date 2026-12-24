@@ -3550,128 +3550,103 @@ static void e_cursor_down(BUFFER *b)
 }
 
 /**
- * e_cursor_off_wrap - After a step to the right: the cursor does not stop at
- * the end of a row that goes on in the row below, since that is the same place
- * of the text as the start of the row below.
+ * e_cursor_off_wrap - Put a cursor at the end of a row that goes on in the
+ * row below at the start of that row: the two are one place of the text.
  *
  * What the user gets: each press of Right goes over one character and each
- * press of Shift-Right selects one, wherever the window wraps the line.  End
- * still goes to the row's end.
+ * press of Shift-Right selects one, wherever the window wraps the line and
+ * also from the end of a row, where End puts the cursor.
  */
 static void e_cursor_off_wrap(BUFFER *b)
 {
- int y = b->b.y;
-
- if (b->b.x >= wpe_row_len(b, y) && wpe_row_is_continuation(b, y + 1))
-  e_buffer_cursor_set(b, y + 1, 0);
+ while (b->b.x >= wpe_row_len(b, b->b.y) && wpe_row_is_continuation(b, b->b.y + 1))
+  e_buffer_cursor_set(b, b->b.y + 1, 0);
 }
 
 /**
- * e_cursor_left - Left: one character left; at the start of a line, the end
- * of the line above.  From a row that goes on with the row above, over that
- * row's last character.
+ * e_cursor_left - Left: one character left, also over a wrap; at the start of
+ * a line, the end of the line above.
  */
 static void e_cursor_left(BUFFER *b)
 {
- int y = b->b.y, wrapped = wpe_row_is_continuation(b, y);
-
+ while (b->b.x == 0 && wpe_row_is_continuation(b, b->b.y))
+  e_buffer_cursor_set(b, b->b.y - 1, wpe_row_len(b, b->b.y - 1));
  if (b->b.x > 0)
   e_buffer_cursor_step(b, -1);
- else if (y > 0)
- {
-  e_buffer_cursor_set(b, y - 1, wpe_row_len(b, y - 1));
-  if (wrapped)
-   e_buffer_cursor_step(b, -1);
- }
+ else if (b->b.y > 0)
+  e_buffer_cursor_set(b, b->b.y - 1, wpe_row_len(b, b->b.y - 1));
 }
 
 /**
- * e_cursor_right - Right: one character right; at the end of a row, the
- * start of the row below.
+ * e_cursor_right - Right: one character right, also over a wrap; at the end of
+ * a line, the start of the line below.
  */
 static void e_cursor_right(BUFFER *b)
 {
- int y = b->b.y;
-
- if (b->b.x < wpe_row_len(b, y))
+ e_cursor_off_wrap(b);
+ if (b->b.x < wpe_row_len(b, b->b.y))
  {
   e_buffer_cursor_step(b, 1);
   e_cursor_off_wrap(b);
  }
- else if (y < b->mxlines - 1)
-  e_buffer_cursor_set(b, y + 1, 0);
+ else if (b->b.y < b->mxlines - 1)
+  e_buffer_cursor_set(b, b->b.y + 1, 0);
 }
 
 /**
- * e_wrap_starts_no_word - Does row @y go on with the line of the row above in
- * the middle of a word, or of the signs between two words?
+ * e_cursor_find_word - Move the cursor inside its line to where @find says.
+ * @find: e_su_lblk or e_su_rblk, which read a text and a byte of it.
+ * @first: the row the line starts on; @off: the cursor's byte of the line.
  *
- * The word keys do not stop at such a wrap: where the window wraps the line
- * starts no word.
+ * The word is looked for in the whole line and not in a row of it, so the word
+ * keys stop at the same places however wide the window is.  Without memory for
+ * the line the cursor stays.
  */
-static int e_wrap_starts_no_word(BUFFER *b, int y)
+static void e_cursor_find_word(BUFFER *b, int (*find)(int, char *), int first, int off)
 {
- int first, last;
+ int len = e_lines_len_at(b, first), y, n = 0;
+ char *text = MALLOC((size_t)len + 1);
 
- if (!wpe_row_is_continuation(b, y))
-  return(0);
- first = wpe_row_byte(b, y, 0);
- last = wpe_row_byte(b, y - 1, wpe_row_len(b, y - 1) - 1);
- return(!isalnum1(first) || isalnum1(last));
+ if (text == NULL)
+  return;
+ for (y = first; n < len; y++)
+ {
+  (void)wpe_row_copy(b, y, 0, (unsigned char *)text + n, wpe_row_len(b, y));
+  n += wpe_row_len(b, y);
+ }
+ text[len] = '\0';
+ e_buffer_cursor_from_offset(b, first, find(off, text));
+ FREE(text);
+ e_cursor_off_wrap(b);
 }
 
 /**
- * e_cursor_word_left - Ctrl-Left: to the start of the word before the
- * cursor, on whichever row of the line it is; at the start of a line, the end
- * of the line above.
+ * e_cursor_word_left - Ctrl-Left: to the start of the word the cursor is in,
+ * or of the word before it when it stands at a start; at the start of a line,
+ * the end of the line above.
  */
 static void e_cursor_word_left(BUFFER *b)
 {
- int y = b->b.y, x = b->b.x;
+ int off, first = e_buffer_line_place(b, &b->b, &off);
 
- if (x <= 0 && y > 0)
- {
-  x = wpe_row_len(b, y - 1);
-  if (!wpe_row_is_continuation(b, y))
-  {
-   e_buffer_cursor_set(b, y - 1, x);
-   return;
-  }
-  y--;
- }
- if (x > 0)
-  x = e_su_rblk(x - 1, (char *)wpe_row_bytes(b, y, NULL));
- while (x <= 0 && e_wrap_starts_no_word(b, y))
- {
-  y--;
-  x = e_su_rblk(wpe_row_len(b, y), (char *)wpe_row_bytes(b, y, NULL));
- }
- e_buffer_cursor_set(b, y, x);
+ if (off > 0)
+  e_cursor_find_word(b, e_su_rblk, first, off);
+ else if (first > 0)
+  e_buffer_cursor_set(b, first - 1, wpe_row_len(b, first - 1));
 }
 
 /**
- * e_cursor_word_right - Ctrl-Right: to the start of the next word, on
- * whichever row of the line it is; at the end of a row, the start of the row
- * below.
+ * e_cursor_word_right - Ctrl-Right: to the start of the next word of the line,
+ * or its end; at the end of a line, the start of the line below.
  */
 static void e_cursor_word_right(BUFFER *b)
 {
- int y = b->b.y;
+ int off, first = e_buffer_line_place(b, &b->b, &off), last = wpe_line_last_row(b, first);
 
- if (b->b.x >= wpe_row_len(b, y))
- {
-  if (y < b->mxlines - 1)
-   e_buffer_cursor_set(b, y + 1, 0);
-  return;
- }
- e_buffer_cursor_set(b, y, e_su_lblk(b->b.x, (char *)wpe_row_bytes(b, y, NULL)));
- e_cursor_off_wrap(b);
- while (b->b.y > y && e_wrap_starts_no_word(b, b->b.y))
- {
-  y = b->b.y;
-  e_buffer_cursor_set(b, y, e_su_lblk(0, (char *)wpe_row_bytes(b, y, NULL)));
-  e_cursor_off_wrap(b);
- }
+ if (off < e_lines_len_at(b, first))
+  e_cursor_find_word(b, e_su_lblk, first, off);
+ else if (last < b->mxlines - 1)
+  e_buffer_cursor_set(b, last + 1, 0);
 }
 
 /**
