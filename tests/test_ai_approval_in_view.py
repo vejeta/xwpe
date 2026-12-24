@@ -18,7 +18,7 @@ pytest.importorskip("pyte")
 
 import gui_owner  # noqa: E402
 from test_question_typeahead import Held  # noqa: E402
-from wpe_driver import (WpeSession, WPE_BIN, wait_screen, wait_settled_screen,  # noqa: E402
+from wpe_driver import (WpeSession, WPE_BIN, wait_screen, wait_settled_screen, wait_until,  # noqa: E402
                         read_pane)
 
 SEED = "int main(void){return 0;}\n"
@@ -30,6 +30,20 @@ LARGEST_ASKED_BYTES = 610
 # before the question that follows it is put.
 MOCK_DELAY_MS = 4000
 KEYS = "y = allow"
+# A command shown whole is asked in a box that carries its keys on its own border.
+BOX_KEYS = "y allow  n / Esc deny"
+BOX_TITLE = "Allow this command?"
+FIRST_ROWS = "printf A > seen"          # what _command's text begins with
+
+
+def _keys_shown(screen):
+    """The question's keys are on the screen: its line in the pane, or the border of its box."""
+    return KEYS in screen or BOX_KEYS in screen
+
+
+def _question_in_view(screen):
+    """The question is in view: its line in the pane, or the box that shows the command's first rows."""
+    return "APPROVE?" in screen or (BOX_TITLE in screen and FIRST_ROWS in screen)
 SENTENCE_START = "more than the question can show"
 
 
@@ -80,12 +94,12 @@ def test_keys_typed_ahead_do_not_push_the_question_out_before_y(tmp_path):
         h.start_run("go")
         h.type_ahead("zz")
         h.release()
-        h.wait(lambda: KEYS in h.screen() or SENTENCE_START in h.ai(),
+        h.wait(lambda: _keys_shown(h.screen()) or SENTENCE_START in h.ai(),
                "the question or the refusal")
         screen = h.screen()
         h.press("y")
         h.wait(lambda: "agent done" in h.ai(), "the run to end")
-    shown = "APPROVE?" in screen
+    shown = _question_in_view(screen)
     assert not (tmp_path / "seen").exists() or shown, \
         "y ran a command whose first rows were off the screen:\n" + screen
     assert not (tmp_path / "tail").exists() or shown, screen
@@ -115,12 +129,12 @@ def test_a_resize_that_pushes_the_question_out_ends_it_unanswered(tmp_path):
     with WpeSession(str(tmp_path), SEED, env_extra=_env(
             tmp_path, "TOOL run_command %s@@TURN@@DONE ok" % cmd)) as s:
         _start(s)
-        assert wait_screen(s, KEYS, tmo=TURN_S), "\n".join(s.display(drain=0))
+        assert wait_screen(s, BOX_KEYS, tmo=TURN_S), "\n".join(s.display(drain=0))
         s.resize(60, 30)
         screen = "\n".join(s.display(drain=0))
         s.key("y", delay=1.0)
         s._drain(1.5)
-    shown = "APPROVE?" in screen
+    shown = _question_in_view(screen)
     assert not (tmp_path / "seen").exists() or shown, \
         "y ran a command whose first rows were off the screen:\n" + screen
     assert not (tmp_path / "tail").exists() or shown, screen
@@ -141,11 +155,12 @@ def test_a_browsed_chat_pane_is_brought_back_to_a_question(tmp_path):
         s.key("next"); s.key("\r", delay=0.5)
         s.key("\033[5~", delay=0.4)
         s.key("\033[5~", delay=0.4)
-        assert wait_screen(s, KEYS, tmo=TURN_S + 8), "\n".join(s.display(drain=0))
+        assert wait_until(s, lambda: _keys_shown("\n".join(s.display(drain=0))), TURN_S + 8,
+                          what="the question's keys"), "\n".join(s.display(drain=0))
         screen = "\n".join(s.display(drain=0))
         s.key("y", delay=1.0)
         s._drain(2.0)
-    assert "APPROVE?" in screen, \
+    assert _question_in_view(screen), \
         "the question is not on the screen when y is taken:\n" + screen
 
 
@@ -218,7 +233,8 @@ def test_a_pane_made_narrower_and_wider_again_still_shows_the_question(tmp_path)
     with WpeSession(str(tmp_path), SEED, env_extra=_env(
             tmp_path, "TOOL run_command %s@@TURN@@DONE ok" % cmd)) as s:
         _start(s)
-        assert wait_screen(s, KEYS, tmo=TURN_S), "\n".join(s.display(drain=0))
+        assert wait_until(s, lambda: _keys_shown("\n".join(s.display(drain=0))), TURN_S,
+                          what="the question's keys"), "\n".join(s.display(drain=0))
         s.resize(60, 30)
         s.resize(80, 30)
         screen = "\n".join(s.display(drain=0))
@@ -292,6 +308,7 @@ def test_a_streamed_row_of_wide_characters_never_ends_inside_one(tmp_path):
     wide = [r for r in rows if "中" in r]
     assert wide, rows
     for row in wide:
-        # The pane's scroll bar draws one more character at the row's end.
-        assert set(row.replace("AI: ", "").replace(" ", "")) <= {"中", "a", "^", "v", "▮"}, row
+        # The pane's scroll bar draws one more character at the row's end, and a row that is not
+        # the editor's begins with the pane's mark.
+        assert set(row.replace("AI: ", "").replace(" ", "")) <= {"中", "a", "^", "v", "▮", "|"}, row
         assert "�" not in row, row
