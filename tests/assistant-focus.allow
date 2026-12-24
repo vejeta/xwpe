@@ -11,6 +11,7 @@ we_ai_ui.c ai_pane_win e_window_pane_open_behind 1 the pane, docked behind the w
 we_ai_ui.c wpe_ai_message e_d_p_message 1 a line for Messages, opened behind the window in front (E_MESSAGES_BEHIND)
 # ---- the doors, and what they do
 we_ai_ui.c ai_chat_go_to_pane e_window_raise 1 the one place the pane comes forward for the chat
+we_ai_ui.c ai_review_opens_by_key e_window_pane_open_behind 1 the pane for the review his key (Alt-A O) asked for, only when he has closed every window
 we_ai_ui.c ai_question_go_to_place e_window_raise 1 the pane or Messages with the question his key (Alt-A O) opened
 we_ai_ui.c ai_question_over e_switch_window 1 he answered: back to the window he left by that key; nothing when he left none
 we_ai_ui.c e_ai_chat_close e_switch_window 1 Esc in the pane goes back to the window he came from
