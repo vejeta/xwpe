@@ -2899,8 +2899,14 @@ call and stops after three such replies in a row.
 @subheading How far to trust the number
 
 It is 15 tasks, three runs each, one model and one window: a measure of that
-setup, not a promise for another model.  @file{tests/eval/README.md} in the
-source tells how to run the same tasks on yours.
+setup, not a promise for another model.  The window was never full (the largest
+run used about a fifth of it), so what the editor does when a task fills the
+window, folding it and cutting a reply, was not part of the measure.  The
+questions of @samp{Ask each action} were answered by the test itself in only a
+few rows; whether that dial holds against a model that tries a refused command
+was not measured.  Three runs a task show that a result is not the luck of one
+run, not how often it fails.  @file{tests/eval/README.md} in the source tells
+how to run the same tasks on yours.
 
 @section Sessions
 

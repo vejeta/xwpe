@@ -1022,6 +1022,12 @@ row.
 
 **How far to trust the number.** It is 15 tasks, three runs each, one model
 and one window: a measure of that setup, not a promise for another model.
+The window was never full (the largest run used about a fifth of it), so what
+the editor does when a task fills the window, folding it and cutting a reply,
+was not part of the measure. The questions of **Ask each action** were
+answered by the test itself in only a few rows; whether that dial holds
+against a model that tries a refused command was not measured. Three runs a
+task show that a result is not luck of one run, not how often it fails.
 `tests/eval/README.md` tells how to run the same tasks on yours.
 
 ## Permission policy
