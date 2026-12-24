@@ -2712,6 +2712,9 @@ def _kill_to_eol(st, rows):
     if x == 0 and not rows.hard(y):
         st.fired.append("kill_soft_row_whole")
     rows.del_nchar(x, y, n)
+    if y >= rows.nlines:                    # the last row went whole: the text ends at the row above
+        st.y = rows.nlines - 1
+        st.x = rows.str_len(st.y)
 
 
 def _delete_line(st, rows):
