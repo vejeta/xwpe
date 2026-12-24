@@ -13544,18 +13544,23 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
   wpe_ai_message(line, f);
   ws_ask_settle(f, &ask);
   wpe_ai_question_opens_in_messages(f);
+  wpe_ai_question_can_wait();
   for (;;) {
    int kk = ws_review_key(f, &ask);
+   if (kk == 13 || kk == '\r' || kk == '\n' || kk == ' ') {
+    wpe_ai_flash(f, "y = keep, n = revert, Esc = later");
+    continue;                       /* as in the review: they answer nothing, and are not dead */
+   }
    if (ws_review_answer_waits(kk) && !wpe_ai_question_may_answer(kk))
     continue;                       /* inside the second: "Press y again", still armed */
-   if (kk == 'Y' || kk == 13 || kk == '\r' || kk == '\n') { kept++; ws_answered_add(c[i].path); break; }
+   if (kk == 'Y') { kept++; ws_answered_add(c[i].path); break; }
    if (kk == 'N') {
     if (ws_revert_one_file(f, c[i].path, c[i].kind) != 0) bad++;
     break;
    }
    /* Esc backs out of the question the way it backs out of the review: this
       file and those not asked about wait for later, what he answered stands. */
-   if (kk == WPE_ESC) { left = ws_files_left(c, n, i, seen, ns); break; }
+   if (kk == WPE_ESC || kk == WPE_AI_KEY_ELSEWHERE) { left = ws_files_left(c, n, i, seen, ns); break; }
    wpe_ai_question_not_mine(kk);
   }
   if (left) break;

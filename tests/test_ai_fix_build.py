@@ -13,8 +13,9 @@ than once (it looped after the fix), and the flag now exists.
 import os
 import subprocess
 import pytest
+import gui_owner
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_answering_asks
+from wpe_driver import WpeSession, OwnWaySession, ALT, WPE_BIN, wait_answering_asks, wait_box_keys, wait_until
 
 MAKEFILE = ("all:\n"
             "\t@test -f ok.flag && echo BUILD OK || "
@@ -55,3 +56,36 @@ def test_fix_build_loop(tmp_path):
     assert txt.count("agent tool=run_command") >= 2, \
         "the build was not re-run after the fix (no loop):\n" + txt
     assert (tmp_path / "ok.flag").exists(), "the fix (ok.flag) was never created"
+
+
+# @scenario SC-ai-review-asked-10
+@pytest.mark.parametrize("key", ["esc", "enter", "a"])
+def test_build_and_fix_ends_and_starts_again_however_he_leaves_its_review(tmp_path, key):
+    """Build & fix is over before its review opens: Esc leaves the review for later, Enter answers nothing, a keeps
+    all, and after each the next Build & fix starts and ends.  None of them leaves a run behind that hangs."""
+    (tmp_path / "Makefile").write_text(MAKEFILE)
+    trace = tmp_path / "b.trace"
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto",
+           "XWPE_AI_MOCK_REPLY": TURNS + "@@TURN@@TOOL run_command make@@TURN@@DONE it builds", "XWPE_AI_TRACE": str(trace)}
+    said = lambda what: gui_owner.trace_text(trace).count(what)                # noqa: E731
+    with OwnWaySession(str(tmp_path), "int main(void){return 0;}\n", env_extra=env, filename="t.c") as s:
+        s._drain(0.5)
+        s.key(ALT.AI, delay=0.3)
+        s.key("b", delay=0.5)
+        assert wait_until(s, lambda: said("agent done") == 1, 30, what="the run's end"), gui_owner.trace_text(trace)[-1500:]
+        assert wait_until(s, lambda: said("question waits for the user") or said(gui_owner.REVIEW_SETTLED), 30, what="its review"), \
+            gui_owner.trace_text(trace)[-1500:]
+        if not said(gui_owner.REVIEW_SETTLED):
+            s.open_question_by_key()
+        wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)
+        if key == "enter":
+            s.key("\r", delay=0.8)
+            assert "Esc = later" in s.display()[-1], "\n".join(s.display())
+            assert not said("changeset keep all") and not said("changeset review left")
+        s.key("a" if key == "a" else "\033", delay=0.8)
+        assert wait_until(s, lambda: said("changeset keep all" if key == "a" else "changeset review left") == 1, 10, what="the key")
+        assert "working" not in "\n".join(s.display()).rsplit("done", 1)[-1], "\n".join(s.display())
+        s.key(ALT.AI, delay=0.3)
+        s.key("b", delay=0.5)
+        assert wait_until(s, lambda: said("agent done") == 2, 30, what="the second run's end"), gui_owner.trace_text(trace)[-1500:]
+        assert said("changeset put aside kept=1") == (0 if key == "a" else 1), gui_owner.trace_text(trace)[-1500:]
