@@ -817,6 +817,7 @@ def _review_two_files(tmp_path, keys):
         s.key("change two files")
         s.key("\r", delay=1.0)               # submit -> checkpoint -> run -> review
         wait_box_keys(s, trace, REVIEW_SETTLED)
+        s.goes_to_questions = False          # the review he leaves stays left: opened again, it covers what was said
         for k in keys:
             s.key(k, delay=0.8)
         ended = wait_trace(s, trace, "changeset file-by-file", 20)
