@@ -7051,6 +7051,26 @@ static int e_opt_settle_view(W_OPTSTR *o)
 }
 
 /**
+ * e_opt_unscroll - Give every widget back the place and the width its author gave it.
+ * @o: the dialog, closed or about to close.
+ *
+ * What the user gets: a dialog that was scrolled on a small screen opens at
+ * its first place when it is run again, and the code that reads its fields
+ * afterwards finds the entries as wide as it made them.
+ */
+static void e_opt_unscroll(W_OPTSTR *o)
+{
+ int i;
+
+ e_opt_shift_contents(o, o->vx, o->vy);
+ o->vx = 0;
+ o->vy = 0;
+ o->focus_sw = 0;
+ for (i = 0; i < o->wn; i++)
+  o->wstr[i]->nw = o->wstr[i]->nw_full;
+}
+
+/**
  * e_opt_box_draw - Draw the dialog where the layout owner placed it.
  * @box: the dialog's box.
  *
@@ -7122,6 +7142,20 @@ static void e_opt_refocus_first(W_OPTSTR *o, struct opt_run *r)
 }
 
 /**
+ * e_opt_only_ok - Is this a box with one button and nothing else to choose?
+ * @o: the dialog.
+ * Return: 1 for a message the user can only acknowledge, else 0.
+ *
+ * What the user gets: a message box on a screen too small to draw its Ok still
+ * closes with Enter, as the bottom row says.  There is nothing in it to say
+ * yes to.
+ */
+static int e_opt_only_ok(const W_OPTSTR *o)
+{
+ return(o->bn == 1 && o->wn == 0 && o->nn == 0 && o->sn == 0 && o->pn == 0);
+}
+
+/**
  * e_opt_answers_clipped - Does this key answer a question the screen cannot draw?
  * @o: the dialog; @c: the key.
  * Return: 1 for the letter or the code of one of the buttons of a box marked
@@ -7135,7 +7169,9 @@ static void e_opt_refocus_first(W_OPTSTR *o, struct opt_run *r)
  */
 static int e_opt_answers_clipped(const W_OPTSTR *o, int c)
 {
- if (o->ask == NULL || !o->clipped_answers)
+ if (o->ask == NULL)
+  return 0;
+ if (!o->clipped_answers && !e_opt_only_ok(o))
   return 0;
  return(c == WPE_CR || e_opt_find_button((W_OPTSTR *)o, c) >= 0);
 }
@@ -7267,7 +7303,10 @@ static int e_opt_hold_clipped(W_OPTSTR *o, WpeBox *box, struct opt_run *r)
    return(WPE_ESC);
   if (c != WPE_RESIZE)
   {
-   r->c = (c == WPE_CR) ? WPE_ESC : c;     /* answered unseen: Enter is never a yes */
+   if (c == WPE_CR && e_opt_only_ok(o))
+    r->c = o->bstr[0]->sw;                 /* the one Ok there is */
+   else
+    r->c = (c == WPE_CR) ? WPE_ESC : c;    /* answered unseen: Enter is never a yes */
    r->sw = OPT_ACTIVATE;
    if (r->c == WPE_ESC)
     e_opt_cancel(r);                       /* Cancel is the answer Esc gives */
@@ -7542,6 +7581,7 @@ static int e_opt_kst_as(W_OPTSTR *o, WpeTestCtx kind)
       refuse = e_opt_dialog_refused_by_test();
    wpe_test_ctx_enter(kind, o->name);
    ret = e_opt_kst_run(o, refuse);
+   e_opt_unscroll(o);
    wpe_test_ctx_leave();
    return(ret);
 }
