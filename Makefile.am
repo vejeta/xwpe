@@ -3708,6 +3708,7 @@ EXTRA_DIST = \
   tests/test_edit_model_covering.py \
   tests/test_edit_model_golden.py \
   tests/test_edit_model_lines.py \
+  tests/test_edit_model_wrap_keys.py \
   tests/test_edit_model_gui_keys.py \
   tests/test_edit_model_lockstep.py \
   tests/test_edit_model_machine.py \
