@@ -742,10 +742,11 @@ def test_top_of_file_on_the_first_row_goes_to_the_first_column_in_both_styles(tm
 
 
 # @scenario SC-edit-model-26
-def test_a_delete_in_a_wrapped_line_wraps_it_as_opening_the_file_would(tmp_path):
+def test_a_delete_in_a_wrapped_line_takes_up_the_words_that_fit_as_the_reader_cuts_them(tmp_path):
     """Compatibility chapter, wrapping: the one wrap rule cuts a line after the last blank or dash that fits in Max.
-    Columns, so the rows after a delete are the rows the file reader makes of the same text; a word that fits the
-    room comes up whole, one that does not stays down whole, and none is split.  Keys: Ctrl-K B, Right n times,
+    Columns, so after a delete the rows of this line are the rows the file reader makes of the same text: a word that
+    fits the room comes up whole, one that does not stays down whole.  (Words an earlier change left split, or
+    that would fit on the row above, are outside it.)  Keys: Ctrl-K B, Right n times,
     Ctrl-K K, Ctrl-K Y over the start of a line of 60 words of 5 letters with a last word 'aword'."""
     rc = "[General]\nMaxColumn : 118\n"
     line = "ab" + " ".join("wo%03d" % i for i in range(60)) + " aword"

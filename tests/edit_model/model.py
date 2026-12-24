@@ -244,8 +244,9 @@ _rule("delete_edges", SOURCE_CODE, "we_edit.c:1006-1007",
       "Delete does nothing at the end of a soft row or of the last row.",
       (F_TEXT,))
 _rule("reflow_after_delete", SOURCE_CODE, "we_edit.c e_del_nchar, e_del_pull_bytes",
-      "A row left soft pulls words up from the row below as the file reader would wrap the line: it is cut after "
-      "the last blank or dash that fits in Max. Columns, so a word that fits comes up whole and none is split.",
+      "A row left soft pulls up from the row below the words that fit the room the delete left, cut after the "
+      "last blank or dash that fits in Max. Columns as the file reader cuts, so a word that fits comes up whole; "
+      "a word an earlier change left split, or that would fit on the row above, stays as it is.",
       (F_TEXT, F_CURSOR, F_MARKS))
 _rule("ctrl_t_word", SOURCE_MANUAL, HELP + ":611",
       "Ctrl-T kills the next word after the cursor.", (F_TEXT,))

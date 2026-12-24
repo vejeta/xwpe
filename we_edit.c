@@ -5793,10 +5793,11 @@ static void e_row_remeasure(BUFFER *b, int y)
  * @kept bytes.
  * @b: the buffer; @y: the row, which goes on in the row below.
  *
- * What the user gets: after a delete the text wraps as it would had it been read from a file: the line is cut after
- * the last blank or dash that fits in Max. Columns, so a word that fits the room comes up whole and one that does not
- * stays down whole, and no word is ever split in two.
- * Return: the bytes to take from the start of row @y + 1 (0 when none fits).
+ * What the user gets: the words of the row below that fit the room the delete left come up, cut after the last blank
+ * or dash that fits in Max. Columns, as the file reader cuts, so a word that fits comes up whole and one that does
+ * not stays down whole.  Only the bytes below the delete are looked at: a word an earlier change left split over
+ * two rows, or one that would fit on the row above, stays as it is until the file is opened again.
+ * Return: the bytes to take from the start of row @y + 1 (0 when none fits, or when the cut falls before @kept).
  */
 static int e_del_pull_bytes(BUFFER *b, int y, int kept)
 {
