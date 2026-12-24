@@ -544,6 +544,36 @@ def test_a_burst_of_errors_gives_one_box_and_the_rest_go_to_messages(tmp_path):
         assert desk.text().count(BOX) == 1, desk.text()
 
 
+def test_a_burst_of_errors_and_ok_notices_gives_one_box_and_the_rest_go_to_messages(tmp_path):
+    """An error, a notice, an error and a notice told at once and a key typed:
+    one box, the one path of both kinds, closed by the key which goes into the
+    text; the other three are in Messages and the status row counts them."""
+    s, desk = editor(tmp_path, "callback-says:10@1")
+    with s:
+        desk.ask()
+        assert wait_screen(s, "said burst 1"), shown(s)
+        s.key("z")
+        assert wait_screen(s, "(and 3 more, in Messages)"), shown(s)
+        assert wait_screen(s, "zint main"), shown(s)
+        disp = "\n".join(s.display(drain=1.0))
+        assert "said burst 2" in disp and "said burst 101" in disp and "said burst 102" in disp, disp
+        assert desk.text().count(BOX) == 1, desk.text()
+
+
+def test_quitting_in_the_burst_of_a_kept_ok_notice_asks_the_save_question_at_once(tmp_path):
+    """The Alt-X typed in the same burst as an Ok notice is the user's key:
+    the save question comes first, and the notice opens when it is answered."""
+    s, desk = editor(tmp_path, "callback-says:2@1")
+    with s:
+        s.key("x")
+        desk.ask()
+        s.burst(ALT_X)
+        assert wait_screen(s, SAVE_QUESTION), shown(s)
+        s.key(ESC)
+        assert wait_screen(s, SAID), shown(s)
+        s.key(ESC)
+
+
 def test_a_burst_past_the_store_says_how_many_were_left_out(tmp_path):
     """Twelve errors told at once: the store keeps eight and says "4 more
     messages could not be kept" in a box of its own after the last of them."""

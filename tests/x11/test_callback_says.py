@@ -68,6 +68,27 @@ def test_an_error_said_by_a_callback_opens_at_the_turn(xwpe, request):
     assert xwpe.proc.poll() is None, rig.state()
 
 
+# @scenario SC-callback-says-x11-04
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [_param("callback-says:2@1")], indirect=True)
+def test_an_ok_notice_said_by_a_callback_is_the_error_notices_box_and_an_early_enter_keeps_it(xwpe, request):
+    """An Ok notice told by a callback opens at the turn as the box nobody
+    asked for, with its own words about what closes it; an Enter typed as soon
+    as it is up does not close it unread, and the editor is alive."""
+    rig = _rig_of(request)
+    rig.ask()
+    wait_for(lambda: ERROR_BOX in rig.text(), "the notice box to open", WAIT_S,
+             state_fn=rig.state)
+    trace = rig.text()
+    assert trace.index(KEPT) < trace.index(TURN_NOTICE) < trace.index(ERROR_BOX), trace
+    assert UNDER_CALLBACK not in trace, trace
+    assert BOX_WORDS in trace, "the box does not say what closes it:\n" + trace
+    xwpe.key("Return", delay=0.2)
+    wait_for(lambda: "notice box kept open for an Enter inside its second" in rig.text(),
+             "the early Enter to be kept out", WAIT_S, state_fn=rig.state)
+    assert xwpe.proc.poll() is None, rig.state()
+
+
 # @scenario SC-callback-says-x11-02
 @requires_gui()
 @pytest.mark.parametrize("xwpe", [_param("callback-says:1@3")], indirect=True)

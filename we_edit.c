@@ -2618,6 +2618,7 @@ static const char *e_test_says_text = E_TEST_SAYS_TEXT;
 #define E_TEST_SAYS_BURST     7      /* four errors at once                       */
 #define E_TEST_SAYS_BURST_MANY 8     /* more than the store of kept notices holds */
 #define E_TEST_SAYS_STREAM    9      /* one more at every round, for ever         */
+#define E_TEST_SAYS_MIXED     10     /* four notices, the second and fourth Ok boxes, the others errors */
 #define E_TEST_SAYS_BURST_COUNT      4
 #define E_TEST_SAYS_BURST_MANY_COUNT 12
 #define E_TEST_SAYS_HOSTILE_TEXT "\033]0;OWNED\007\033[31mred"
@@ -2685,6 +2686,34 @@ static void e_test_says_numbered(void)
  e_error(text, 0, WpeEditor->fb);
 }
 
+/**
+ * e_test_says_numbered_notice - Tell the next numbered notice: e_message(0, text), the Ok kind.
+ *
+ * It shares the numbers of e_test_says_numbered, so the two kinds of a mixed burst never repeat words.
+ */
+static void e_test_says_numbered_notice(void)
+{
+ static int sequence = 100;
+ char text[E_TEST_SAYS_TEXT_MAX];
+
+ sequence++;
+ WPE_FMT_SHOWN(text, E_TEST_SAYS_NUMBERED_FMT, sequence);
+ e_message(0, text, WpeEditor->f[WpeEditor->mxedt]);
+}
+
+/** e_test_says_mixed - Tell an error, a notice, an error and a notice, in one callback. */
+static void e_test_says_mixed(void)
+{
+ int i;
+
+ for (i = 0; i < E_TEST_SAYS_BURST_COUNT; i++) {
+  if (i % 2 == 0)
+   e_test_says_numbered();
+  else
+   e_test_says_numbered_notice();
+ }
+}
+
 /** e_test_says_burst - Tell @count numbered errors in one callback. */
 static void e_test_says_burst(int count)
 {
@@ -2718,6 +2747,8 @@ static void e_test_says_piece(int kind)
   e_test_says_burst(E_TEST_SAYS_BURST_MANY_COUNT);
  else if (kind == E_TEST_SAYS_STREAM)
   e_test_says_stream_tick(NULL);
+ else if (kind == E_TEST_SAYS_MIXED)
+  e_test_says_mixed();
  else if (kind == E_TEST_SAYS_ERROR || kind == E_TEST_SAYS_HOSTILE)
   e_test_says_error();
  else if (kind == E_TEST_SAYS_MESSAGE)
