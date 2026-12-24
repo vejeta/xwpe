@@ -18460,6 +18460,81 @@ static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg)
    character ends, with the owner's mark and its size ("... (5000 bytes)"). */
 #define AI_RECORD_WHOLE_MAX 4096
 
+/* The longest tag the editor puts at the head of a pane row ("[Multi-file edit]"). */
+#define AI_TAG_MAX 24
+
+static char *ai_approval_text(const char *what);
+
+/**
+ * ai_tag_len - The length of the editor's own kind of row head that starts at @p, or 0.
+ * @p: text that begins with '['.
+ *
+ * A row head is '[', a letter, letters, digits, blanks, '-' or '_', and ']' ("[agent]", "[AI edit]", "[git]").
+ * A bracket class a command spells out ("[a-z]", "[0-9]") is not one: it has no letter run of two.
+ */
+static size_t ai_tag_len(const char *p)
+{
+ size_t i = 1;
+
+ if (!isalpha((unsigned char)p[i]))
+  return 0;
+ while (i < AI_TAG_MAX && p[i] && (isalnum((unsigned char)p[i]) || strchr(" _-", p[i])))
+  i++;
+ if (p[i] != ']' || i < 3 || (i == 4 && p[2] == '-'))
+  return 0;
+ return i + 1;
+}
+
+/**
+ * ai_record_safe - A request's argument made safe to stand in a line the editor wrote, in memory of its own.
+ * @arg: the argument, as the model, a tool or a file wrote it.
+ *
+ * What the user gets: a line break, a carriage return, a form feed or any other control byte is written out as
+ * the approval question writes it (\n, \r, \f), so text of the model never starts a row of its own, and a text
+ * that looks like the head of an editor's row ("[agent] auto-approved ...") has its bracket escaped, wherever
+ * the pane wraps it, so only the editor writes a "[agent]" at the start of a row.  The command is shown as
+ * the question shows it, so the record and the question read alike.
+ * Return: the text, or NULL when memory is out (free it).
+ */
+static char *ai_record_safe(const char *arg)
+{
+ char *shown = ai_approval_text(arg);
+ char *out;
+ size_t i, o = 0;
+
+ if (!shown)
+  return NULL;
+ out = malloc(strlen(shown) * 2 + 1);
+ if (!out) {
+  free(shown);
+  return NULL;
+ }
+ for (i = 0; shown[i]; i++) {
+  if (shown[i] == '[' && ai_tag_len(shown + i))
+   out[o++] = '\\';
+  out[o++] = shown[i];
+ }
+ out[o] = '\0';
+ free(shown);
+ return out;
+}
+
+/**
+ * ai_trace_text - Write a trace line whose second text is a request's argument, as the question would show it.
+ * @fmt: a format of two strings: the first is the editor's own, the second is the argument.
+ *
+ * What the user gets: a command of two lines is one line of the trace, so the trace cannot be made to say
+ * something the editor did not.
+ */
+static void ai_trace_text(const char *fmt, const char *own, const char *arg) WPE_FMT_PRINTF(1, 0);
+static void ai_trace_text(const char *fmt, const char *own, const char *arg)
+{
+ char *shown = ai_approval_text(arg);
+
+ wpe_ai_trace(fmt, own, shown ? shown : "");
+ free(shown);
+}
+
 /**
  * ai_record_text - A request's argument as the pane and the trace record it, in memory of its own (free it).
  * @arg: the argument, as the model wrote it.
@@ -18471,18 +18546,22 @@ static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg)
  */
 static char *ai_record_text(const char *arg)
 {
- size_t n = arg ? strlen(arg) : 0;
+ char *safe = ai_record_safe(arg ? arg : "");
+ size_t n = safe ? strlen(safe) : 0;
  int keep;
  char *head, *text;
 
- if (n <= AI_RECORD_WHOLE_MAX)
-  return wpe_fmt_dup("%s", arg ? arg : "");
- keep = wpe_fmt_cut_len(arg, AI_RECORD_WHOLE_MAX - strlen(WPE_FMT_CUT_MARK));
- head = wpe_fmt_dup_bytes(arg, (size_t)keep);
- if (!head)
+ if (!safe || n <= AI_RECORD_WHOLE_MAX)
+  return safe;
+ keep = wpe_fmt_cut_len(safe, AI_RECORD_WHOLE_MAX - strlen(WPE_FMT_CUT_MARK));
+ head = wpe_fmt_dup_bytes(safe, (size_t)keep);
+ if (!head) {
+  free(safe);
   return NULL;
+ }
  text = wpe_fmt_dup("%s%s (%zu bytes)", head, WPE_FMT_CUT_MARK, n);
  free(head);
+ free(safe);
  return text;
 }
 
@@ -18544,7 +18623,7 @@ static void ai_agent_note_auto_approved(FENSTER *f, const char *what)
 {
  char *shown = ai_approval_text(what);       /* a command of two lines forges no line of the pane or the trace */
  const char *text = shown ? shown : "";
- ai_pane_record(f, AI_ROLE_MACHINERY, text, "[agent] auto-approved (%s): ", wpe_ai_policy_name(e_ai_policy));
+ ai_pane_record(f, AI_ROLE_MACHINERY, what, "[agent] auto-approved (%s): ", wpe_ai_policy_name(e_ai_policy));
  wpe_ai_trace("agent auto-approve %s", text);
  free(shown);
 }
@@ -22962,7 +23041,7 @@ static void ai_agent_show_tool(FENSTER *f, const char *tool, const char *arg)
 {
  char *shown = ai_approval_text(arg);        /* a command of two lines forges no line of the pane or the trace */
  const char *text = shown ? shown : "";
- ai_pane_record(f, AI_ROLE_MACHINERY, text, "[agent] %s ", tool);
+ ai_pane_record(f, AI_ROLE_MACHINERY, arg, "[agent] %s ", tool);
  wpe_ai_trace("agent tool=%s arg=%s", tool, text);
  free(shown);
 }
@@ -25916,7 +25995,7 @@ static void host_ev_tool(const char *tool, const char *arg, void *ud)
   host_taint_note_tool(tool, arg ? arg : "");   /* a Read it only reports counts as read too */
  memset(g_host_cur_id, 0, sizeof g_host_cur_id);
  ai_pane_record((FENSTER *)ud, AI_ROLE_MACHINERY, arg ? arg : "", "[agent] %s ", tool);
- wpe_ai_trace("host tool=%s arg=%s", tool, arg ? arg : "");
+ ai_trace_text("host tool=%s arg=%s", tool, arg ? arg : "");
 }
 
 static void host_ev_file(const char *path, void *ud)
@@ -25924,7 +26003,7 @@ static void host_ev_file(const char *path, void *ud)
  FENSTER *f = ud;
  wpe_ai_reload_open_window(f, path);         /* refresh the open buffer, one undo */
  ai_pane_record(f, AI_ROLE_MACHINERY, path ? path : "", "[agent] edited ");
- wpe_ai_trace("host edit=%s", path ? path : "");
+ ai_trace_text("%s=%s", "host edit", path ? path : "");
 }
 
 static void host_ev_notice(const char *text, void *ud)

@@ -2731,6 +2731,7 @@ EXTRA_DIST = \
   tests/test_ai_read_tools.py \
   tests/test_ai_reply_end.py \
   tests/test_ai_tool_line_shown.py \
+  tests/test_ai_record_forged.py \
   tests/check-brk-bounds.sh \
   tests/row-reads.allow \
   tests/test_rowread.c \
@@ -3345,6 +3346,7 @@ EXTRA_DIST = \
   tests/harness/ai-options-dialog/manifest.json \
   tests/harness/ai-reply-end/manifest.json \
   tests/harness/ai-tool-line-shown/manifest.json \
+  tests/harness/ai-record-forged/manifest.json \
   tests/harness/ai-web-url-long/manifest.json \
   tests/harness/ai-runtime/manifest.json \
   tests/harness/box-layout/manifest.json \
@@ -3861,6 +3863,7 @@ EXTRA_DIST = \
   tests/test_xdg.py \
   tests/wayland/test_ai_agent_write.py \
   tests/wayland/test_ai_tool_line_shown.py \
+  tests/wayland/test_ai_record_forged.py \
   tests/wayland/test_editor_end.py \
   tests/wayland/test_field_resize.py \
   tests/wayland/test_ai_host_ask_write.py \
@@ -4002,6 +4005,7 @@ EXTRA_DIST = \
   tests/x11/fontconfig-empty.conf \
   tests/x11/test_ai_agent_write.py \
   tests/x11/test_ai_tool_line_shown.py \
+  tests/x11/test_ai_record_forged.py \
   tests/x11/test_ai_host_ask_write.py \
   tests/x11/test_ai_approval_in_view.py \
   tests/x11/test_ai_capture_keys.py \

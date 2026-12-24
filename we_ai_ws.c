@@ -26,6 +26,7 @@
 #include "we_ai_budget.h"
 #include "we_ai_ownnames.h"
 #include "we_contain.h"
+#include "we_startcmd.h"
 #include "we_contain_face.h"    /* WPE_FACE_EXIT_REFUSED */
 #include "we_runmark.h"
 #include "we_runhash.h"
@@ -11650,6 +11651,33 @@ static void ws_say_run_summary(FENSTER *f, const char **marks, int n)
 }
 
 /**
+ * ws_row_name - A file's name as a review row writes it, in memory of its own (free it).
+ * @name: the file as the review names it.
+ *
+ * What the user gets: a name a run made with a line break, a carriage return or an escape in it is written out
+ * as the approval question writes a command (\n, \r, \x1b), so it is one row and cannot start a row that looks
+ * like the editor's own.  A name without such a byte is written as it is, so the row still opens its file.
+ * Return: the name, or NULL when memory ran out.
+ */
+static char *ws_row_name(const char *name)
+{
+ const unsigned char *p;
+ size_t need;
+ char *shown;
+
+ for (p = (const unsigned char *)name; *p; p++)
+  if (iscntrl(*p))
+   break;
+ if (!*p)
+  return wpe_fmt_dup("%s", name);
+ need = wpe_startcmd_printable(name, NULL, 0);
+ shown = malloc(need + 1);
+ if (shown)
+  (void)wpe_startcmd_printable(name, shown, need + 1);
+ return shown;
+}
+
+/**
  * ws_row_line - The text of one review row, with its mark when a tool of yours runs the file.
  * @c: the row; @mark: its mark, or NULL.
  *
@@ -11659,9 +11687,17 @@ static void ws_say_run_summary(FENSTER *f, const char **marks, int n)
  */
 static char *ws_row_line(const ws_change *c, const char *mark)
 {
+ char *name = ws_row_name(ws_path_under_root(c->path, ck_dir));
+ char *row;
+
+ if (!name)
+  return NULL;
  if (mark)
-  return wpe_fmt_dup("%s:%d: [%s] %s", ws_path_under_root(c->path, ck_dir), c->line, mark, c->text);
- return wpe_fmt_dup("%s:%d: %s", ws_path_under_root(c->path, ck_dir), c->line, c->text);
+  row = wpe_fmt_dup("%s:%d: [%s] %s", name, c->line, mark, c->text);
+ else
+  row = wpe_fmt_dup("%s:%d: %s", name, c->line, c->text);
+ free(name);
+ return row;
 }
 
 /**

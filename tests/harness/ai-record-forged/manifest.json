@@ -1,0 +1,13 @@
+{
+ "capability": "ai-record-forged",
+ "scenarios": [
+  {"id": "SC-ai-record-forged-01", "requirement": "A line break in a command does not start a row of the pane that reads as the editor's own", "layer": "ncurses", "test": "tests/test_ai_record_forged.py::test_f1_a_line_break_in_a_command_does_not_start_an_editor_row", "status": "new"},
+  {"id": "SC-ai-record-forged-02", "requirement": "A carriage return, a form feed or an escape in a command does not start such a row", "layer": "ncurses", "test": "tests/test_ai_record_forged.py::test_f2_a_carriage_return_or_form_feed_does_not_start_an_editor_row", "status": "new"},
+  {"id": "SC-ai-record-forged-03", "requirement": "A long command the pane wraps cannot begin a row with an editor's head", "layer": "ncurses", "test": "tests/test_ai_record_forged.py::test_f3_a_long_line_that_wraps_cannot_begin_a_row_with_an_editor_head", "status": "new"},
+  {"id": "SC-ai-record-forged-04", "requirement": "Wide letters at the wrap cannot begin a row with an editor's head", "layer": "ncurses", "test": "tests/test_ai_record_forged.py::test_f4_wide_letters_at_the_wrap_cannot_begin_a_row_with_an_editor_head", "status": "new"},
+  {"id": "SC-ai-record-forged-05", "requirement": "A file name with a line break is one row of the changeset review", "layer": "ncurses", "test": "tests/test_ai_record_forged.py::test_f5_a_file_name_with_a_line_break_is_one_review_row", "status": "new"},
+  {"id": "SC-ai-record-forged-06", "requirement": "The hosted engine's command is recorded as every record is", "layer": "ncurses", "test": "tests/test_ai_record_forged.py::test_f6_the_hosted_engines_command_does_not_start_an_editor_row", "status": "new"},
+  {"id": "SC-ai-record-forged-07", "requirement": "A wrapped command never begins a row with an editor's head under X11", "layer": "x11", "test": "tests/x11/test_ai_record_forged.py::test_a_wrapped_command_never_begins_a_row_with_an_editor_head_under_x11", "status": "new"},
+  {"id": "SC-ai-record-forged-08", "requirement": "A wrapped command never begins a row with an editor's head under Wayland", "layer": "wayland", "test": "tests/wayland/test_ai_record_forged.py::test_a_wrapped_command_never_begins_a_row_with_an_editor_head_under_x11", "status": "new"}
+ ]
+}

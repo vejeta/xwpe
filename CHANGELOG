@@ -1857,6 +1857,13 @@ Bugs fixed in 1.6.x:
   open, such as the note that keys typed before the question were ignored, now
   waits and is drawn when the box closes, so it no longer paints over the box
   you are reading.
+* The assistant's record of a command can no longer pass for the editor's own
+  words.  A command of two lines, one with a carriage return or a form feed,
+  one long enough that the pane wraps it, and a file name with a line break in
+  the changes list were shown so that part of the command read as a row the
+  editor wrote ("[agent] auto-approved (auto): ...").  The record now writes
+  the command as the approval question does, the line break as \n, and an
+  editor's row head inside it has its bracket escaped.
 * The assistant's web tools send the address they were asked for.  A search
   with a long query, a page whose address has a long path and the "sources:"
   line that ends a chat answer were cut at a fixed size, so the engine

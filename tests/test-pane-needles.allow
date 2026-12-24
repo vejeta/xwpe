@@ -32,5 +32,6 @@ tests/test_ai_agent_project_instructions.py test_dial_raised_mid_run_shows_the_n
 tests/test_ai_agent_run_visibility.py test_agent_failed_command_says_its_status_whatever_the_model_answers the needle carries each case's exit status and the asserted words are that case's own output, both from the parametrize list
 tests/test_ai_agent_run_visibility.py _failed_line the needle carries the exit status each caller passes, the one its command ends with
 tests/test_ai_contain_controls.py test_the_menu_row_prints_the_report_into_the_pane the asserted sentence names the system as its kernel does (Linux, Darwin, FreeBSD), asked of the system once at import
+tests/test_ai_record_forged.py _record the needles are the editor's own head and the command each row sends, and the row's phrase is a head it builds
 tests/test_ai_web_url_long.py _run the needles are the sentence or the address each row computes from its own sizes and its server's port
 tests/test_ai_tool_line_shown.py _run the needles are the phrases each row passes, the row's own end mark or size note
