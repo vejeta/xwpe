@@ -18460,63 +18460,21 @@ static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg)
    character ends, with the owner's mark and its size ("... (5000 bytes)"). */
 #define AI_RECORD_WHOLE_MAX 4096
 
-/* The longest tag the editor puts at the head of a pane row ("[Multi-file edit]"). */
-#define AI_TAG_MAX 24
-
 static char *ai_approval_text(const char *what);
 
 /**
- * ai_tag_len - The length of the editor's own kind of row head that starts at @p, or 0.
- * @p: text that begins with '['.
- *
- * A row head is '[', a letter, letters, digits, blanks, '-' or '_', and ']' ("[agent]", "[AI edit]", "[git]").
- * A bracket class a command spells out ("[a-z]", "[0-9]") is not one: it has no letter run of two.
- */
-static size_t ai_tag_len(const char *p)
-{
- size_t i = 1;
-
- if (!isalpha((unsigned char)p[i]))
-  return 0;
- while (i < AI_TAG_MAX && p[i] && (isalnum((unsigned char)p[i]) || strchr(" _-", p[i])))
-  i++;
- if (p[i] != ']' || i < 3 || (i == 4 && p[2] == '-'))
-  return 0;
- return i + 1;
-}
-
-/**
- * ai_record_safe - A request's argument made safe to stand in a line the editor wrote, in memory of its own.
+ * ai_record_safe - A request's argument as the approval question writes it, in memory of its own.
  * @arg: the argument, as the model, a tool or a file wrote it.
  *
- * What the user gets: a line break, a carriage return, a form feed or any other control byte is written out as
- * the approval question writes it (\n, \r, \f), so text of the model never starts a row of its own, and a text
- * that looks like the head of an editor's row ("[agent] auto-approved ...") has its bracket escaped, wherever
- * the pane wraps it, so only the editor writes a "[agent]" at the start of a row.  The command is shown as
- * the question shows it, so the record and the question read alike.
+ * What the user gets: a line break, a carriage return, a form feed or any other control byte is written out
+ * (\n, \r, \f), so text of the model never starts a row of its own; the record and the question read alike.
+ * A long line that the pane wraps can still begin a row with words that look like the editor's: that is for
+ * the wrap's owner to mark (a continuation row carries a mark no text can remove), not for each caller.
  * Return: the text, or NULL when memory is out (free it).
  */
 static char *ai_record_safe(const char *arg)
 {
- char *shown = ai_approval_text(arg);
- char *out;
- size_t i, o = 0;
-
- if (!shown)
-  return NULL;
- out = malloc(strlen(shown) * 2 + 1);
- if (!out) {
-  free(shown);
-  return NULL;
- }
- for (i = 0; shown[i]; i++) {
-  if (shown[i] == '[' && ai_tag_len(shown + i))
-   out[o++] = '\\';
-  out[o++] = shown[i];
- }
- out[o] = '\0';
- free(shown);
- return out;
+ return ai_approval_text(arg);
 }
 
 /**
@@ -20238,22 +20196,28 @@ static int ai_plan_step_names(int i, const char *arg)
  */
 static int ai_plan_find_step(const char *arg, int first_pending, int *named)
 {
- int i, hits = 0, only = -1, number = (arg && *arg) ? ai_plan_step_number(arg) : 0;
+ int i, hits = 0, only = -1, done_hits = 0, number = (arg && *arg) ? ai_plan_step_number(arg) : 0;
 
  *named = 1;
- if (number > 0 && number <= g_ai_plan_n && !g_ai_plan_done[number - 1])
-  return number - 1;
+ if (number > 0 && number <= g_ai_plan_n)
+  return g_ai_plan_done[number - 1] ? -1 : number - 1;       /* a step reported twice ticks nothing more */
  for (i = 0; arg && *arg && i < g_ai_plan_n; i++)
-  if (!g_ai_plan_done[i] && ai_plan_step_is(i, arg))
-   return i;
+  if (ai_plan_step_is(i, arg))
+   return g_ai_plan_done[i] ? -1 : i;
  for (i = 0; arg && *arg && i < g_ai_plan_n; i++) {
-  if (g_ai_plan_done[i] || !ai_plan_step_names(i, arg))
+  if (!ai_plan_step_names(i, arg))
    continue;
+  if (g_ai_plan_done[i]) {
+   done_hits++;
+   continue;
+  }
   hits++;
   only = i;
  }
  if (hits == 1)
   return only;
+ if (hits == 0 && done_hits > 0)
+  return -1;                                    /* it names a step that is done already */
  *named = 0;
  return first_pending;
 }

@@ -860,10 +860,8 @@ bytes; a longer one ends with `... (N bytes)`. A checklist step too long for its
 row ends with `...` and is still ticked by its full text or its number (never
 by its beginning, so two long steps that start alike are two), and a checklist of
 more than 32 steps ends with `(+N more steps not shown)`. A command in the
-record is written as the approval question writes it (a line break is `\n`), and
-a text in it that looks like the head of one of the editor's own rows, such as
-`[agent]`, has its bracket escaped, so nothing a command says reads as the
-editor's words.
+record is written as the approval question writes it (a line break is `\n`), so
+a command of two lines never starts a row of its own.
 
 **A reply the server did not finish.** A reply is acted on only when the server
 said it was finished. The words that say so are `stop`, `end_turn`,

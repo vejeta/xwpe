@@ -375,6 +375,17 @@ def test_two_long_steps_that_begin_alike_are_ticked_by_their_whole_text(tmp_path
 
 
 # @scenario SC-ai-agent-69
+def test_a_step_reported_twice_ticks_nothing_more(tmp_path):
+    """"1", "1" and a report that names step one's words again, on a list of three: only step one is done."""
+    reply = "@@TURN@@".join([PLAN_THREE, "TOOL step_done 1", "TOOL step_done 1", "TOOL step_done alpha step",
+                            "DONE laid out"])
+    messages, pane, txt, _scr, alive = _run_plan(tmp_path, reply, [LAID_OUT], cols=460, rows=30)
+    assert alive, "the editor died on the report"
+    ticks = [tick for tick, _text in _last_checklist(messages)[1]]
+    assert ticks == ["x", " ", " "], _evidence(messages, pane, txt)
+
+
+# @scenario SC-ai-agent-69
 def test_a_step_is_ticked_by_its_number(tmp_path):
     ticks, evidence = _ticks_after(tmp_path, "2")
     assert ticks == [" ", "x"], evidence
