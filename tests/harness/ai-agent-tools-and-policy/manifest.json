@@ -664,6 +664,20 @@
    "id": "SC-ai-agent-69",
    "requirement": "The plan checklist",
    "layer": "ncurses",
+   "test": "tests/test_ai_plan_checklist.py::test_two_long_steps_that_begin_alike_are_ticked_by_their_whole_text",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-69",
+   "requirement": "The plan checklist",
+   "layer": "ncurses",
+   "test": "tests/test_ai_plan_checklist.py::test_a_step_is_ticked_by_its_number",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-69",
+   "requirement": "The plan checklist",
+   "layer": "ncurses",
    "test": "tests/test_ai_plan_checklist.py::test_a_second_plan_replaces_the_checklist",
    "status": "new"
   },

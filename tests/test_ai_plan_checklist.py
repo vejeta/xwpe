@@ -354,6 +354,32 @@ def test_the_checklist_stops_at_thirty_two_steps(tmp_path):
     assert alive, "a long plan ended the editor"
 
 
+LONG_STEP_HEAD = "Common start of two long steps " + "a" * 230
+LONG_STEPS = "TOOL plan\n- %s tail one\n- %s tail two\n@@END" % (LONG_STEP_HEAD, LONG_STEP_HEAD)
+
+
+def _ticks_after(tmp_path, report):
+    """The ticks of the last checklist after the model reports @report done, for two steps that begin alike."""
+    reply = "@@TURN@@".join([LONG_STEPS, "TOOL step_done %s" % report, "DONE laid out"])
+    messages, pane, txt, _scr, alive = _run_plan(tmp_path, reply, [LAID_OUT], cols=460, rows=30)
+    assert alive, "the editor died on the report"
+    return [tick for tick, _text in _last_checklist(messages)[1]], _evidence(messages, pane, txt)
+
+
+# @scenario SC-ai-agent-69
+def test_two_long_steps_that_begin_alike_are_ticked_by_their_whole_text(tmp_path):
+    """Reporting the second step's whole text ticks the second step and not the first, whose first 196 bytes
+    are the same."""
+    ticks, evidence = _ticks_after(tmp_path, "%s tail two" % LONG_STEP_HEAD)
+    assert ticks == [" ", "x"], evidence
+
+
+# @scenario SC-ai-agent-69
+def test_a_step_is_ticked_by_its_number(tmp_path):
+    ticks, evidence = _ticks_after(tmp_path, "2")
+    assert ticks == [" ", "x"], evidence
+
+
 # @scenario SC-ai-agent-69
 def test_a_step_longer_than_its_room_is_cut(tmp_path):
     """A plan line of 250 bytes.

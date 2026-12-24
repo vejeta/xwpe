@@ -19853,6 +19853,7 @@ static void e_ai_cycle_policy(FENSTER *f)
 #define AI_PLAN_MAX      32
 #define AI_PLAN_TASK_MAX 200
 static char g_ai_plan[AI_PLAN_MAX][AI_PLAN_TASK_MAX];  /* the tasks the agent laid out */
+static char *g_ai_plan_full[AI_PLAN_MAX];             /* per-task: the whole text, of which the row shows a part */
 static int  g_ai_plan_done[AI_PLAN_MAX];              /* per-task: completed?         */
 static int  g_ai_plan_n;
 static int  g_ai_plan_more;                           /* steps past the checklist's room: counted, said, not kept */
@@ -20168,32 +20169,93 @@ static const char *ai_todo_strip_bullet(const char *p, int *len)
  * @p: the task's words; @len: how many bytes of them.
  *
  * What the user gets: a long step is read as long as the row holds it and ends in the owner's mark, so a step
- * that was cut says so; marking it done still finds it by the words before the mark (ai_plan_step_matches).
+ * that was cut says so; the whole text is kept, so marking it done finds it by that text (ai_plan_find_step).
  */
 static void ai_todo_add(const char *p, int len)
 {
  WPE_FMT_SHOWN(g_ai_plan[g_ai_plan_n], "%.*s", len, p);
+ g_ai_plan_full[g_ai_plan_n] = wpe_fmt_dup_bytes(p, (size_t)len);
  g_ai_plan_done[g_ai_plan_n] = 0;
  g_ai_plan_n++;
 }
 
-/**
- * ai_plan_step_matches - Does a step the model reports done name this checklist step?
- * @step: the step as the checklist holds it (it may end in the owner's mark); @arg: what the model reported.
- * Return: 1 when one holds the other, comparing only the words before the mark.
- */
-static int ai_plan_step_matches(const char *step, const char *arg)
+/** ai_plan_forget - Let go of the whole texts of the checklist's steps, before a new checklist or at the end. */
+static void ai_plan_forget(void)
 {
- size_t n = strlen(step), mark = strlen(WPE_FMT_CUT_MARK);
- char *head;
- int hit;
+ int i;
 
- if (n < mark || strcmp(step + n - mark, WPE_FMT_CUT_MARK) != 0)
-  return strstr(step, arg) != NULL || strstr(arg, step) != NULL;
- head = wpe_fmt_dup_bytes(step, n - mark);
- hit = head && *head && (strstr(head, arg) != NULL || strstr(arg, head) != NULL);
- free(head);
- return hit;
+ for (i = 0; i < g_ai_plan_n; i++) {
+  free(g_ai_plan_full[i]);
+  g_ai_plan_full[i] = NULL;
+ }
+}
+
+/**
+ * ai_plan_step_number - The step number a report names, when it is only a number ("3" or "3.").
+ * @arg: what the model reported.
+ * Return: the number counted from 1, or 0 when the report is not just a number.
+ */
+static int ai_plan_step_number(const char *arg)
+{
+ char *end;
+ long n = strtol(arg, &end, 10);
+
+ if (end == arg || n < 1 || n > AI_PLAN_MAX)
+  return 0;
+ if (*end == '.')
+  end++;
+ return *end ? 0 : (int)n;
+}
+
+/**
+ * ai_plan_step_is - Does a report give this step's whole text?
+ * @i: the step; @arg: what the model reported.
+ */
+static int ai_plan_step_is(int i, const char *arg)
+{
+ return g_ai_plan_full[i] && !strcmp(g_ai_plan_full[i], arg);
+}
+
+/**
+ * ai_plan_step_names - Does a report name this step by some of its words, either way round?
+ * @i: the step; @arg: what the model reported.
+ */
+static int ai_plan_step_names(int i, const char *arg)
+{
+ const char *whole = g_ai_plan_full[i] ? g_ai_plan_full[i] : g_ai_plan[i];
+
+ return strstr(whole, arg) != NULL || strstr(arg, whole) != NULL;
+}
+
+/**
+ * ai_plan_find_step - Which pending step does a report of a finished step mean?
+ * @arg: what the model reported; @first_pending: the earliest pending step, or -1.
+ *
+ * What the user gets: a step is ticked by its number or by its whole text, never by its beginning, so two
+ * long steps that start alike are two steps.  A report that names words of exactly one pending step ticks
+ * that one; a report that names none or several ticks the earliest pending, as an agent finishes in order.
+ * Return: the step, or -1 when none is pending.
+ */
+static int ai_plan_find_step(const char *arg, int first_pending, int *named)
+{
+ int i, hits = 0, only = -1, number = (arg && *arg) ? ai_plan_step_number(arg) : 0;
+
+ *named = 1;
+ if (number > 0 && number <= g_ai_plan_n && !g_ai_plan_done[number - 1])
+  return number - 1;
+ for (i = 0; arg && *arg && i < g_ai_plan_n; i++)
+  if (!g_ai_plan_done[i] && ai_plan_step_is(i, arg))
+   return i;
+ for (i = 0; arg && *arg && i < g_ai_plan_n; i++) {
+  if (g_ai_plan_done[i] || !ai_plan_step_names(i, arg))
+   continue;
+  hits++;
+  only = i;
+ }
+ if (hits == 1)
+  return only;
+ *named = 0;
+ return first_pending;
 }
 
 /**
@@ -20219,6 +20281,7 @@ static const char *ai_tool_body_end(const char *body)
 static void ai_todo_load(FENSTER *f, const char *body)
 {
  const char *p = body, *stop = ai_tool_body_end(body);
+ ai_plan_forget();
  g_ai_plan_n = 0;
  g_ai_plan_more = 0;
  while (p && *p && (!stop || p < stop)) {
@@ -20255,22 +20318,16 @@ static void ai_plan_progress(FENSTER *f, const char *task)
  */
 static void ai_plan_mark_done(FENSTER *f, const char *arg)
 {
- int i, first_pending = -1;
- for (i = 0; i < g_ai_plan_n; i++) {
-  if (g_ai_plan_done[i]) continue;
-  if (first_pending < 0) first_pending = i;
-  if (arg && *arg && ai_plan_step_matches(g_ai_plan[i], arg)) {
-   g_ai_plan_done[i] = 1;
-   ai_plan_show(f);                          /* update the Messages-window list */
-   ai_plan_progress(f, g_ai_plan[i]);        /* and a compact pane line         */
-   return;
-  }
- }
- if (first_pending >= 0) {
-  g_ai_plan_done[first_pending] = 1;
-  ai_plan_show(f);
-  ai_plan_progress(f, arg);
- }
+ int i, first_pending = -1, step, named;
+
+ for (i = 0; i < g_ai_plan_n && first_pending < 0; i++)
+  if (!g_ai_plan_done[i]) first_pending = i;
+ step = ai_plan_find_step(arg, first_pending, &named);
+ if (step < 0)
+  return;
+ g_ai_plan_done[step] = 1;
+ ai_plan_show(f);                            /* update the Messages-window list */
+ ai_plan_progress(f, named ? g_ai_plan[step] : arg);   /* and a compact pane line */
 }
 
 /**

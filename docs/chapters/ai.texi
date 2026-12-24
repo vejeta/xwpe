@@ -367,7 +367,8 @@ A long line of an answer, a thought before a tool call and a plain reply in
 the multi-file mode are shown whole, wrapped to the pane.  The record of a
 tool call shows a command or a path whole up to 4096 bytes; a longer one ends
 with @samp{... (N bytes)}.  A checklist step too long for its row ends with
-@samp{...} and is still ticked by its full text, and a checklist of more than
+@samp{...} and is still ticked by its full text or its number (never by its
+beginning, so two long steps that start alike are two), and a checklist of more than
 32 steps ends with @samp{(+N more steps not shown)}.  A command in the record
 is written as the approval question writes it (a line break is @samp{\n}), and
 a text in it that looks like the head of one of the editor's own rows, such as
