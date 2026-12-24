@@ -1490,6 +1490,25 @@ def test_a_line_moved_among_equal_ones_with_a_breakpoint_takes_its_breakpoint_al
 
 
 # @scenario SC-edit-model-26
+def test_redo_of_duplicate_line_over_an_unused_indent_marks_the_block_the_command_left(tmp_path):
+    """Trim on: Enter gives an indented line, one of its blanks is selected, and Duplicate Line leaves that line, so
+    its unused indent goes in the same step.  Ctrl-U and Ctrl-R give the block of before and after the command."""
+    style = keymap.STYLE_MODERN
+    rc = "[General]\nOptions2 : 2201\nKeysNotice : 1\n"
+    with EditSession(str(tmp_path), "  ab\nend\n", filename="t.c", xwperc=rc) as s:
+        _send_named(s, style, "file_start", "end")
+        s.send(["\r"])
+        before = _send_named(s, style, "shift_left")
+        assert before.mb != before.me and before.lines[1] == ("H", b"  "), (before.lines, before.mb, before.me)
+        after = _send_named(s, style, "duplicate_line")
+        assert [d for _e, d in after.lines] == [b"  ab", b"", b"  ", b"end"], after.lines
+        w = _send_named(s, style, "undo")
+        assert (w.lines, w.mb, w.me) == (before.lines, before.mb, before.me), (w.lines, w.mb, w.me)
+        w = _send_named(s, style, "redo")
+        assert (w.lines, w.mb, w.me) == (after.lines, after.mb, after.me), (w.lines, w.mb, w.me)
+
+
+# @scenario SC-edit-model-26
 def test_a_move_to_the_end_of_the_block_itself_changes_nothing(tmp_path):
     """Max. Columns 20: a block from the end of a wrapped row to the end of the next, the cursor at the block's end:
     there is nowhere to move it, so the text stays."""

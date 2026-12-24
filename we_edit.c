@@ -5387,6 +5387,14 @@ static int e_auto_indent_key_done(ECNT *e, EAutoIndentStep *step)
  return(taken);
 }
 
+/** e_block_holds_text - Is a block marked on @s that is not empty? */
+static int e_block_holds_text(const SCHIRM *s)
+{
+ if (s == NULL || s->mark_begin.y < 0 || s->mark_end.y < s->mark_begin.y)
+  return(0);
+ return(s->mark_end.y > s->mark_begin.y || s->mark_end.x > s->mark_begin.x);
+}
+
 /**
  * e_auto_indent_take_off - The key left the line auto-indent indented: the
  * indent goes, if nothing was typed on it.
@@ -5396,7 +5404,9 @@ static int e_auto_indent_key_done(ECNT *e, EAutoIndentStep *step)
  * the row keeps the indent (the user may type there); once it stands on
  * another row the row is emptied, inside the key's own step, so one Ctrl-U
  * brings the indent back with the key's move.  A last row with no line break
- * goes with its indent; the cursor stays where the key put it.
+ * goes with its indent; the cursor stays where the key put it.  When the key
+ * changed the text too (Duplicate Line), a block marked then is the step's:
+ * Ctrl-U and Ctrl-R give it back, not the run of text they bring.
  * Return: 1 when the row was emptied, else 0.
  */
 static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s)
@@ -5412,6 +5422,8 @@ static int e_auto_indent_take_off(BUFFER *b, SCHIRM *s)
  e_del_nchar(b, s, 0, y, wpe_row_len(b, y));
  if (wpe_row_has(b, cursor_y))
   e_buffer_cursor_set(b, cursor_y, cursor_x);
+ if (e_buffer_step_pieces(b) > 1 && e_block_holds_text(s))
+  e_buffer_selection_block_keep(b, e_buffer_step_pieces(b));
  return(1);
 }
 
