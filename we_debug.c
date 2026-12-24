@@ -8882,6 +8882,9 @@ static void e_d_fd_nonblocking(int fd)
 #define E_D_EXEC_USE_OWN        (-3)
 /* Returned by e_exec_deb when the debugger that would start is not on PATH. */
 #define E_D_EXEC_NOT_FOUND      (-4)
+/* Returned by e_exec_deb when the start failed and a box said why: the caller
+   adds no box of its own. */
+#define E_D_EXEC_FAILED_SAID    (-6)
 /* Returned by e_exec_deb when only the question was wanted and the user agreed,
    or had nothing to agree to: the start is made after the build. */
 #define E_D_EXEC_AGREED         (-5)
@@ -10166,7 +10169,8 @@ static int e_d_debugger_launch(FENSTER *f, WpeStartPlan *plan)
  * folder), the user sees it and chooses before anything starts.  Only the
  * debugger that will start is then looked for on PATH and chosen for
  * good (e_d_debugger_commit).
- * Return: 1 when it runs, 0 when it could not be started, E_D_EXEC_CANCELLED
+ * Return: 1 when it runs, E_D_EXEC_FAILED_SAID when it could not be started
+ * (said in a box, by whoever failed), E_D_EXEC_CANCELLED
  * when the user said no (the status row says so), E_D_EXEC_USE_OWN when
  * he chose his own debugger over the folder's, E_D_EXEC_NOT_FOUND when the
  * debugger is not on PATH (said in a box), E_D_EXEC_AGREED when only the
@@ -10223,7 +10227,7 @@ int e_exec_deb(FENSTER *f, const char *prog)
  if (ret < 0)
  {
   e_d_exec_fail();
-  return(0);
+  return(E_D_EXEC_FAILED_SAID);
  }
  return(1);
 }
@@ -15984,7 +15988,8 @@ int e_start_debug(FENSTER *f)
     screen flicker (rmcup/smcup) which is unnecessary for the gdb fork.
     The pty handles program output; no screen switching needed. */
  file = e_d_start_wanted(cn, f);
- if (file == E_D_EXEC_CANCELLED || file == E_D_EXEC_NOT_FOUND || file == E_D_EXEC_USE_OWN)
+ if (file == E_D_EXEC_CANCELLED || file == E_D_EXEC_NOT_FOUND || file == E_D_EXEC_USE_OWN ||
+     file == E_D_EXEC_FAILED_SAID)
   return(-1);
  if (file == 0)
  {
