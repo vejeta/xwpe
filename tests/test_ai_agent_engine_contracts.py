@@ -685,7 +685,8 @@ def test_hosted_session_end_at_the_prompt_reviews_then_says_so(tmp_path):
 
 # @scenario SC-ai-agent-139
 @requires("enable-ai-agent-host")
-@pytest.mark.parametrize("body, status", [("exit 3", "exit status 3"), ("kill -9 $$", "exit status 137"), ("exit 0", "exit status 0")])
+@pytest.mark.parametrize("body, status", [("exit 3", "exit status 3"), ("kill -9 $$", "exit status 137|killed by signal 9"),
+                          ("exit 0", "exit status 0")])
 def test_hosted_engine_that_ends_at_its_start_says_so_with_its_status_and_the_option_hint(tmp_path, body, status):
     """An engine that ends before it writes a word (a version that does not know an option the editor
     gives it ends so, with its complaint on the stderr the editor does not show) was told as "session
@@ -711,8 +712,10 @@ def test_hosted_engine_that_ends_at_its_start_says_so_with_its_status_and_the_op
     assert reported, "the end of the session was never reported:\n" + trace
     assert "ended at its start with no word of its own" in text, text
     assert "may not know an option the editor gives it" in text, text
-    # the status is a parameter of the row: read from the notice the pane was given
-    assert "no word of its own (%s)" % status in trace, trace
+    # the status is a parameter of the row: read from the notice the pane was given.  A program that kills
+    # itself is said as the shell of the sandbox reports it (exit status 137) where there is a sandbox, and as
+    # the system reports it where the editor starts the program itself (killed by signal 9, macOS).
+    assert any("no word of its own (%s)" % one in trace for one in status.split("|")), trace
 
 
 # @scenario SC-ai-agent-53
