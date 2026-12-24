@@ -588,6 +588,22 @@ char *wpe_read_text(const char *path, const WpeReadAsk *ask, size_t *len, WpeRea
 }
 
 /**
+ * wpe_read_text_fd - Read a whole file the caller has open into memory.
+ * @fd: a regular file, judged by the caller and at its start; it stays open.
+ * @ask: its bound; @len: receives the byte count; @o: the outcome.
+ *
+ * Lets a writer keep the old bytes of the very file it is about to write,
+ * whatever has the file's name by then.
+ * Return: the bytes, NUL-ended, to be freed; NULL with the outcome set.
+ */
+char *wpe_read_text_fd(int fd, const WpeReadAsk *ask, size_t *len, WpeReadOutcome *o)
+{
+ memset(o, 0, sizeof *o);
+ o->why = WPE_READ_DONE;
+ return read_all_bounded(fd, ask, len, o);
+}
+
+/**
  * ReadStreamHold - The bytes a memory stream gives a reader, and where it is.
  * @bytes: the copy the stream owns, freed when the caller closes the stream.
  * @len: how many bytes a reader may get.

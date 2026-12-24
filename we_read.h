@@ -228,6 +228,10 @@ int wpe_read_names_stdin(const char *path);
    count and the bytes may hold NUL.  NULL on a refusal. */
 WPE_READ_RESULT char *wpe_read_text(const char *path, const WpeReadAsk *ask, size_t *len, WpeReadOutcome *o);
 
+/* The same from a regular file the caller has open and has judged, @fd at its
+   start: no name is looked up.  Of @ask only the bound counts.  @fd stays open. */
+WPE_READ_RESULT char *wpe_read_text_fd(int fd, const WpeReadAsk *ask, size_t *len, WpeReadOutcome *o);
+
 /* The folder face: the one way to list a folder.  Opened O_DIRECTORY, judged
    on the descriptor, listed with fdopendir. */
 WPE_READ_RESULT DIR *wpe_read_folder(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o);

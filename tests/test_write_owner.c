@@ -8165,6 +8165,44 @@ static void test_a_name_swapped_before_the_write_in_place_is_not_written(int how
  wpe_write_aside_drop(&a);
 }
 
+/* A write in place that fails gives the file its bytes back as they were when the write began, read from the file
+   that is written.  @how 0: another program added a byte after the save began.  @how 1: another file takes the name
+   just as the old bytes would be read by it. */
+static void test_a_failed_write_in_place_gives_back_the_bytes_of_the_file_it_wrote(int how)
+{
+ static const char *const want[2] = {"old text of the file\nx", "old text of the file\n"};
+ WpeWriteAside a;
+ WpeWriteOutcome o;
+ char p[512], q[512], his[512], buf[64];
+
+ make_dir();
+ test_put_mode(dir, "gb", "old text of the file\n", 0644);
+ test_put_mode(dir, "his", "his own text, a longer one\n", 0644);
+ path_of(p, sizeof p, "gb");
+ path_of(q, sizeof q, "gb2");
+ path_of(his, sizeof his, "his");
+ if (how == 0 && link(p, q) != 0)   /* a second name: the commit has to go in place */
+  perror("link");
+ chk_int("made", wpe_write_aside_make(&a, p, 0, "new text\n", &o), 0);
+ if (how == 0)
+  open_append_one_byte(p);
+ else
+ {
+  if (link(p, q) != 0)              /* the file keeps a name to be read by */
+   perror("link");
+  a.in_place = 1;                   /* as after a rename the file system refused */
+  snprintf(open_swap_from, sizeof open_swap_from, "%s", his);
+  snprintf(open_swap_at, sizeof open_swap_at, "%s", p);
+ }
+ ftruncate_fails = 1;               /* the last step of the write, when the new bytes are in */
+ chk_int("the commit fails", wpe_write_aside_commit(&a, "new text\n", &o), -1);
+ ftruncate_fails = 0;
+ open_swap_at[0] = '\0';
+ chk_int("the file has its own bytes again", strcmp(read_at(q, buf, sizeof buf), want[how]), 0);
+ chk_has("the whole new text is kept", read_at(a.kept, buf, sizeof buf), "new text\n");
+ wpe_write_aside_drop(&a);
+}
+
 /* A name another editor took after the check is not replaced: the kept copy takes the next name.  The name is a
    dangling link, which access() calls free and which rename() would replace, standing for a name that appears
    between the check and the rename. */
@@ -8284,6 +8322,8 @@ int main(void)
  test_a_name_swapped_before_the_write_in_place_is_not_written(0);
  test_a_name_swapped_before_the_write_in_place_is_not_written(1);
  test_a_name_swapped_before_the_write_in_place_is_not_written(2);
+ test_a_failed_write_in_place_gives_back_the_bytes_of_the_file_it_wrote(0);
+ test_a_failed_write_in_place_gives_back_the_bytes_of_the_file_it_wrote(1);
  test_the_sweep_takes_old_side_files_beside_the_file_and_a_links_target();
  test_a_link_to_a_target_not_made_yet_creates_the_target();
  WpeMouseRestoreShape = stub_mouse_restore;

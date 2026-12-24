@@ -6277,22 +6277,42 @@ static int write_aside_resolve(WpeWriteAside *a, int flags, WpeWriteOutcome *o)
 }
 
 /**
+ * write_aside_old_fits - Can the old bytes of a file written in place be kept?
+ * @path: the file; @st: what it is.
+ * Return: 0, or the reason.
+ *
+ * Asked before the text goes anywhere, so a save that could not be taken back
+ * is refused while the file is as it was.
+ */
+static int write_aside_old_fits(const char *path, const struct stat *st)
+{
+ if (st->st_size > (off_t)WRITE_ASIDE_KEEP_MAX)
+  return(EFBIG);
+ if (access(path, R_OK) != 0)
+  return(errno);
+ return(0);
+}
+
+/**
  * write_aside_keep_old - Keep the old bytes of a file that is written in place.
- * @a: receives them; @path: the file.
+ * @a: receives them; @fd: the file, open for the write, judged and at its start.
  * Return: 0, or the reason.
  *
  * A file with another name too, or another user's, cannot be replaced by a
  * rename; it is written in place, and these bytes put it back if that fails.
+ * They are read from the descriptor that is written, just before the write: a
+ * file that took the name meanwhile never lends its bytes, and what another
+ * program wrote into this one since the save began comes back too.
  */
-static int write_aside_keep_old(WpeWriteAside *a, const char *path)
+static int write_aside_keep_old(WpeWriteAside *a, int fd)
 {
  WpeReadAsk ask = WPE_READ_ASK_NAMED_BOUNDED("file kept", WRITE_ASIDE_KEEP_MAX);
  WpeReadOutcome why;
  size_t len = 0;
- char *bytes = wpe_read_text(path, &ask, &len, &why);
+ char *bytes = wpe_read_text_fd(fd, &ask, &len, &why);
 
  if (bytes == NULL)
-  return(EFBIG);
+  return(why.why == WPE_READ_TOO_LARGE ? EFBIG : EIO);
  a->old = bytes;
  a->old_len = len;
  return(0);
@@ -6349,7 +6369,7 @@ int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags, const ch
   a->in_place = old.st_nlink > 1 || old.st_uid != geteuid() ||
                 (fchown(fd, (uid_t)-1, old.st_gid) != 0 && old.st_gid != getegid());
   if (a->in_place)
-   err = write_aside_keep_old(a, a->target);
+   err = write_aside_old_fits(a->target, &old);
  }
  if (err != 0)
  {
@@ -6403,7 +6423,7 @@ static int write_aside_put_back(int fd, const char *old, size_t old_len, off_t s
 static int write_aside_open_looked(WpeWriteAside *a, int *err)
 {
  WpeSeen now;
- int fd = open(a->target, O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+ int fd = open(a->target, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 
  if (fd < 0)
  {
@@ -6441,10 +6461,11 @@ static int write_aside_in_place(WpeWriteAside *a, const char *text)
  fd = write_aside_open_looked(a, &err);
  if (fd < 0)
   return(err);
- if (a->old == NULL && write_aside_keep_old(a, a->target) != 0)
+ err = write_aside_keep_old(a, fd);
+ if (err != 0)
  {
   (void)close(fd);
-  return(EFBIG);
+  return(err);
  }
  if (fstat(fd, &st) != 0)
  {
