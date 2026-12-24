@@ -90,6 +90,29 @@ def test_a_line_that_goes_below_an_open_last_line_stays_a_line(tmp_path, keys, w
         assert s.send(keymap.keys_for(style, "redo")).win.lines == w.lines, "one Redo"
 
 
+@pytest.mark.parametrize("n", range(1, 11))
+@pytest.mark.parametrize("point,keys", [
+    ("block-move", ["file_start", "down", "move_line_down"]), ("block-move", ["file_end", "move_line_up"]),
+    ("block-copy", ["file_end", "duplicate_line"]), ("block-copy", ["file_end", "duplicate_line_up"])],
+    ids=["down", "up", "duplicate", "duplicate-up"])
+def test_memory_refused_leaves_an_open_last_line_as_it_was(tmp_path, point, keys, n):
+    """The @n-th allocation of the command is refused.  The break the last line needs is part of the one change, so the
+    command is made whole or the text, the Undo list, the cursor and the block are as before the key."""
+    style = keymap.STYLE_MODERN
+    with EditSession(str(tmp_path), "aa\nbb\ncc dd\n", filename="t.txt", env_extra={"XWPE_TEST_FAULT": "%s:%d" % (point, n)},
+                     xwperc="[General]\nOptions2 : 2201\nKeysNotice : 1\n") as s:
+        for key in ["file_start", "down", "down"] + ["right"] * 3 + ["delete_word"] + keys[:-1]:
+            before = s.send(keymap.keys_for(style, key)).win
+        assert before.lines == [("H", b"aa"), ("H", b"bb"), ("S", b"cc ")]
+        w = s.send(keymap.keys_for(style, keys[-1])).win
+        if n == 1:
+            assert w.lines == before.lines
+        if w.lines == before.lines:
+            assert (w.ud, w.rd, w.cursor, w.mb, w.me) == (before.ud, before.rd, before.cursor, before.mb, before.me), w.ud
+        else:
+            assert w.ud == before.ud + 1 and all(end == "H" for end, _data in w.lines), w.lines
+
+
 SELECTION_RC = "[General]\nOptions2 : 1048\n"      # a typed key replaces what is selected
 
 

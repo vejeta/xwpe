@@ -3463,6 +3463,7 @@ static int buffer_splice(BUFFER *b, int y, int n_del, STRING *lines, int n_ins,
 
 static int buffer_line_from_bytes(BUFFER *b, const unsigned char *src, int n, int term,
                                   STRING *out);
+static int buffer_copy_ends_line(BUFFER *b, int y, STRING *copy);
 
 /* The rows of a part of a line as the file reader would cut them, and the
    rows of the buffer they stand for. */
@@ -3826,6 +3827,8 @@ static void buffer_markers_swapped(BUFFER *b, const POINT *was, int y, int n_fir
  * keeps its breakpoint, which a change of the text under it would leave
  * behind.  The lines are exchanged as one splice, so one Ctrl-U puts both
  * runs back and the breakpoints with them.
+ * A last line without a line break gets one in the same splice: it is a line
+ * below or above another now, and memory refused leaves it as it was.
  * Return: as e_buffer_splice; E_BUFFER_RANGE for runs that are not there.
  */
 int e_buffer_swap_runs(BUFFER *b, int y, int n_first, int n_second, WpeBufferStep step)
@@ -3848,7 +3851,7 @@ int e_buffer_swap_runs(BUFFER *b, int y, int n_first, int n_second, WpeBufferSte
  }
  swapped = buffer_array(n, sizeof(STRING));
  brk = buffer_array(n, sizeof(int));
- if (swapped == NULL || brk == NULL)
+ if (swapped == NULL || brk == NULL || buffer_copy_ends_line(b, y + n - 1, &lines[n - 1]) != E_BUFFER_OK)
  {
   free(swapped);
   free(brk);
@@ -3933,6 +3936,28 @@ static int buffer_line_from_bytes(BUFFER *b, const unsigned char *src, int n, in
 static int buffer_at_soft_end(BUFFER *b, int y, int x)
 {
  return(x == b->bf[y].len && b->bf[y].s[x] != WPE_WR);
+}
+
+/* Is row @y the last of the text, and without a line break? */
+static int buffer_last_row_open(BUFFER *b, int y)
+{
+ return(y == b->mxlines - 1 && buffer_at_soft_end(b, y, b->bf[y].len));
+}
+
+/* @copy is a copy of row @y.  When that is the last row of the text and has no
+   line break, the copy gets one: it goes where other lines are below it.
+   Return: E_BUFFER_OK, or E_BUFFER_NOMEM with the copy as it was. */
+static int buffer_copy_ends_line(BUFFER *b, int y, STRING *copy)
+{
+ STRING ended;
+
+ if (!buffer_last_row_open(b, y))
+  return(E_BUFFER_OK);
+ if (buffer_line_from_bytes(b, copy->s, copy->len, WPE_WR, &ended) != E_BUFFER_OK)
+  return(E_BUFFER_NOMEM);
+ free(copy->s);
+ *copy = ended;
+ return(E_BUFFER_OK);
 }
 
 /**
@@ -4773,6 +4798,49 @@ int e_buffer_txn_splice_parts(WpeBufferTxn *t, BUFFER *b, int y, int n_del,
  if (r != E_BUFFER_OK)
   return(r);
  return(n);
+}
+
+/* When row @y is the last of the text and has no line break, @t gives it one. */
+static int buffer_txn_end_line(WpeBufferTxn *t, BUFFER *b, int y, WpeBufferStep step)
+{
+ STRING *line;
+
+ if (t->refused != E_BUFFER_OK || !buffer_last_row_open(b, y))
+  return(t->refused);
+ if ((line = buffer_array(1, sizeof(STRING))) == NULL)
+  return(buffer_txn_refuse(t, E_BUFFER_NOMEM));
+ if (buffer_line_from_bytes(b, b->bf[y].s, b->bf[y].len, WPE_WR, line) != E_BUFFER_OK)
+ {
+  free(line);
+  return(buffer_txn_refuse(t, E_BUFFER_NOMEM));
+ }
+ return(e_buffer_txn_splice(t, b, y, 1, line, 1, step));
+}
+
+/**
+ * e_buffer_txn_repeat_lines - Add copies of the @n whole lines from row @from
+ * of @b, put in at row @y of the same text, above or below them.
+ *
+ * What Duplicate Line does.  A last line without a line break gets one, and so
+ * does its copy: two lines, not one.  All of it is one change, so memory refused
+ * leaves the text as it was.  Return: as e_buffer_txn_copy_lines.
+ */
+int e_buffer_txn_repeat_lines(WpeBufferTxn *t, BUFFER *b, int y, int from, int n, WpeBufferStep step)
+{
+ STRING *lines;
+ int k, r;
+
+ if (buffer_txn_end_line(t, b, from + n - 1, step) != E_BUFFER_OK || n <= 0)
+  return(t->refused);
+ if ((lines = e_buffer_lines_copy(b, from, n, b, &k)) == NULL)
+  return(buffer_txn_refuse(t, E_BUFFER_NOMEM));
+ if (buffer_copy_ends_line(b, from + n - 1, &lines[k - 1]) != E_BUFFER_OK)
+ {
+  e_buffer_lines_free(lines, k);
+  return(buffer_txn_refuse(t, E_BUFFER_NOMEM));
+ }
+ r = e_buffer_txn_splice(t, b, y, 0, lines, k, step);
+ return(r == E_BUFFER_OK ? k : r);
 }
 
 /**
