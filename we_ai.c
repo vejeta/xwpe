@@ -2202,16 +2202,17 @@ static char *ai_read_first_line(const char *path)
  WpeReadAsk ask = WPE_READ_ASK_CONFIG(AI_KEY_FILE_WHAT);
  WpeReadOutcome o;
  FILE *fp = wpe_read_stream_open(path, &ask, &o);
- char line[1024], *r = NULL;
+ char *line = NULL;
+ size_t room = 0;
+ ssize_t l;
  if (!fp) return NULL;
- if (fgets(line, sizeof line, fp)) {
-  size_t l = strlen(line);
-  while (l && (line[l-1] == '\n' || line[l-1] == '\r' ||
-               line[l-1] == ' '  || line[l-1] == '\t')) line[--l] = '\0';
-  if (l) r = ai_strdup(line);
- }
+ l = getline(&line, &room, fp);
  fclose(fp);
- return r;
+ while (l > 0 && (line[l-1] == '\n' || line[l-1] == '\r' ||
+                  line[l-1] == ' '  || line[l-1] == '\t')) line[--l] = '\0';
+ if (l > 0) return line;
+ free(line);
+ return NULL;
 }
 
 /* Resolve an API key by the expectable convention: the standard env var first
@@ -2267,17 +2268,13 @@ static int ai_header_value_safe(const char *v)
  */
 static int ai_add_workspace_header(char *hdrs[], int n, int max)
 {
- char b[600];
  char *w = ai_get_api_key("ANTHROPIC_WORKSPACE_ID", "anthropic-workspace-id");
  if (w && !ai_header_value_safe(w)) {
   wpe_ai_trace("workspace id ignored: it holds a control character");
   free(w);
   return n;
  }
- if (w && n < max) {
-  snprintf(b, sizeof b, "anthropic-workspace-id: %s", w);
-  hdrs[n++] = ai_strdup(b);
- }
+ if (w && n < max) hdrs[n++] = wpe_fmt_dup("anthropic-workspace-id: %s", w);
  free(w);
  return n;
 }
@@ -2349,17 +2346,12 @@ static int ai_headers(int backend, char *hdrs[], int max)
 {
  int n = 0;
  char *k = NULL;
- char b[600];
  if (n < max) hdrs[n++] = ai_strdup("Content-Type: application/json");
  if (backend == WPE_AI_OPENAI || backend == WPE_AI_CLAUDE) {
   if (!ai_key_refusal(backend, NULL, 0)) k = ai_backend_key(backend);
-  if (k && n < max) {
-   if (backend == WPE_AI_OPENAI)
-    snprintf(b, sizeof b, "Authorization: Bearer %s", k);
-   else
-    snprintf(b, sizeof b, "x-api-key: %s", k);
-   hdrs[n++] = ai_strdup(b);
-  }
+  /* A key goes whole, however long: a token of a login service can be some thousand bytes. */
+  if (k && n < max)
+   hdrs[n++] = backend == WPE_AI_OPENAI ? wpe_fmt_dup("Authorization: Bearer %s", k) : wpe_fmt_dup("x-api-key: %s", k);
   free(k);
  }
  if (backend == WPE_AI_CLAUDE) {

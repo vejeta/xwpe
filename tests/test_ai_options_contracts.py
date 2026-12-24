@@ -366,6 +366,28 @@ def test_key_field_prefilled_with_stored_key(tmp_path):
     assert secret in row, "the API key field is not pre-filled with the stored key: %r" % row
 
 
+# @scenario SC-ai-options-long-values
+def test_ok_keeps_a_long_key_address_and_list_whole(tmp_path):
+    """A token of a login service is some thousand bytes, and a list of hosts can be long.  The fields
+    open with them; Ok on both dialogs, with nothing typed, leaves each as it was."""
+    home = str(tmp_path / "home")
+    secret = "sk-" + "".join("k%04d" % i for i in range(300))
+    address = "http://127.0.0.1:1/" + "/".join("p%02d" % i for i in range(80)) + "/v1"
+    hosts = ", ".join("host%02d.example.org" % i for i in range(40))
+    write_xwperc(home, ["AIBackend : 1", "AIEndpoint : " + address, "AIPolicy : ask", "AIEgressHosts : " + hosts])
+    write_key_file(home, secret)
+    with session(tmp_path, home) as s:
+        open_dialog(s)
+        open_advanced(s)
+        press_ok(s)
+        press_ok(s)
+    saved = read_xwperc(home)
+    with open(key_file_path(home)) as fh:
+        assert fh.read().strip() == secret, "Ok cut the key in its file"
+    assert xwperc_value(saved, "AIEndpoint") == address, "Ok cut the address"
+    assert xwperc_value(saved, "AIEgressHosts") == hosts, "Ok cut the list of hosts"
+
+
 # @scenario SC-ai-options-33
 # @scenario SC-ai-runtime-11
 def test_key_file_written_with_mode_0600(tmp_path):

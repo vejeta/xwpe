@@ -18109,21 +18109,74 @@ static void ai_opt_plabel(void)
                     (e_ai_provider && *e_ai_provider) ? e_ai_provider : "(none - pick/save)");
 }
 
+/* The room a field of the settings has at least, for what is typed in it. */
+#define AI_OPT_SHORT_FIELD 255
+#define AI_OPT_LONG_FIELD  511
+#define AI_OPT_KEY_FIELD   4096      /* a login service's token is some thousand bytes */
+
+/**
+ * ai_opt_field_room - The room of a field that opens with a value.
+ * @value: the value, or NULL; @least: the room it has for typing.
+ *
+ * What the user gets: a field never holds less than what is set already.  Ok writes every field back, so a
+ * field that cut a long key or a long list of folders as it opened would save the cut one.
+ */
+static int ai_opt_field_room(const char *value, int least)
+{
+ size_t have = value ? strlen(value) : 0;
+ if (have > (size_t)least) return (int)have;
+ return least;
+}
+
+/**
+ * ai_opt_add_field - One text field of the settings dialogs, opened with the value that is set.
+ * @o: the dialog; @lx, @x, @y, @w: the label's column, the field's, the row and the cells shown; @least: the room for
+ * typing; @key: its accelerator; @label: its label; @value: the value or NULL.
+ */
+static void ai_opt_add_field(W_OPTSTR *o, int lx, int x, int y, int w, int least, int key, const char *label,
+                             const char *value)
+{
+ e_add_wrstr(lx, y, x, y, w, ai_opt_field_room(value, least), -1, key, label, (char *)(value ? value : ""), NULL, o);
+}
+
+/**
+ * ai_opt_show_field - Put another value in a field that is open.
+ * @w: the field; @value: the value or NULL.
+ *
+ * Out of memory the field is left empty, which Ok reads as "nothing typed", never with a part of the value.
+ */
+static void ai_opt_show_field(W_O_WRSTR *w, const char *value)
+{
+ int room = ai_opt_field_room(value, w->wmx);
+ char *txt = w->txt;
+ if (room > w->wmx) txt = realloc(w->txt, (size_t)room + 1);
+ if (!txt) { w->txt[0] = '\0'; return; }
+ w->txt = txt;
+ w->wmx = room;
+ snprintf(w->txt, (size_t)w->wmx + 1, "%s", value ? value : "");
+}
+
+/** ai_opt_typed - What was typed in a field, without the blanks around it (free it); NULL when there is nothing. */
+static char *ai_opt_typed(const char *text)
+{
+ const char *s = text ? text : "";
+ size_t n;
+ while (*s == ' ' || *s == '\t') s++;
+ n = strlen(s);
+ while (n && (s[n - 1] == ' ' || s[n - 1] == '\t')) n--;
+ if (n == 0) return NULL;
+ return wpe_fmt_dup_bytes(s, n);
+}
+
 /* Apply an endpoint URL typed in the settings dialog's Endpoint field (trimmed);
  * a blank field falls back to the local Ollama default so the HTTP backends
  * always have a reachable URL.  Shared by the Ok handler and the Model button so
  * Alt-M lists from a freshly typed URL. */
 static void ai_set_endpoint(const char *text)
 {
- char buf[512];
- const char *s = text ? text : "";
- size_t n;
- while (*s == ' ' || *s == '\t') s++;
- snprintf(buf, sizeof buf, "%s", s);
- n = strlen(buf);
- while (n && (buf[n - 1] == ' ' || buf[n - 1] == '\t')) buf[--n] = '\0';
+ char *typed = ai_opt_typed(text);
  free(e_ai_endpoint);
- e_ai_endpoint = strdup(buf[0] ? buf : "http://localhost:11434");
+ e_ai_endpoint = typed ? typed : strdup("http://localhost:11434");
 }
 
 /* Apply a CA file path typed in the settings dialog's CA file field (trimmed);
@@ -18139,20 +18192,13 @@ static void ai_set_cafile(const char *text)
 
 /* Adopt an API key typed in the dialog's key field (trimmed) as the session key,
  * so it is used immediately by Alt-M without waiting for Ok.  A blank field
- * leaves the current key untouched (the field is never pre-filled with the
- * secret).  Returns 1 if a new key was set. */
+ * leaves the current key untouched.  Returns 1 if a key was set. */
 static int ai_set_typed_key(const char *text)
 {
- char buf[600];
- const char *s = text ? text : "";
- size_t n;
- while (*s == ' ' || *s == '\t') s++;
- snprintf(buf, sizeof buf, "%s", s);
- n = strlen(buf);
- while (n && (buf[n - 1] == ' ' || buf[n - 1] == '\t')) buf[--n] = '\0';
- if (!buf[0]) return 0;
+ char *typed = ai_opt_typed(text);
+ if (!typed) return 0;
  free(e_ai_key);
- e_ai_key = strdup(buf);
+ e_ai_key = typed;
  return 1;
 }
 
@@ -18219,10 +18265,8 @@ static int e_ai_opt_pick_model(FENSTER *f)
   const char *fix = wpe_ai_ollama_endpoint_fixup(e_ai_endpoint);
   if (fix) {
    free(e_ai_endpoint); e_ai_endpoint = strdup(fix);
-   if (g_ai_opt_dlg && g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR) {
-    W_O_WRSTR *w = g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR];
-    snprintf(w->txt, (size_t)w->wmx + 1, "%s", fix);
-   }
+   if (g_ai_opt_dlg && g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
+    ai_opt_show_field(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], fix);
   }
  }
  e_ai_pick_model_apply(f, 0);                    /* announce=0: do not raise the pane */
@@ -18248,18 +18292,13 @@ static void ai_opt_sync_widgets(void)
  if (g_ai_opt_dlg->pn > 0)
   for (i = 0; i < 4; i++)
    if (g_ai_bk_order[i] == e_ai_backend) { g_ai_opt_dlg->pstr[0]->num = i; break; }
- if (g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR) {
-  W_O_WRSTR *w = g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR];
-  snprintf(w->txt, (size_t)w->wmx + 1, "%s", e_ai_endpoint ? e_ai_endpoint : "");
- }
- if (g_ai_opt_dlg->wn > AI_OPT_CAFILE_WSTR) {
-  W_O_WRSTR *w = g_ai_opt_dlg->wstr[AI_OPT_CAFILE_WSTR];
-  snprintf(w->txt, (size_t)w->wmx + 1, "%s", e_ai_cafile ? e_ai_cafile : "");
- }
+ if (g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
+  ai_opt_show_field(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
+ if (g_ai_opt_dlg->wn > AI_OPT_CAFILE_WSTR)
+  ai_opt_show_field(g_ai_opt_dlg->wstr[AI_OPT_CAFILE_WSTR], e_ai_cafile);
  if (g_ai_opt_dlg->wn > AI_OPT_KEY_WSTR) {       /* show the loaded provider's key */
-  W_O_WRSTR *w = g_ai_opt_dlg->wstr[AI_OPT_KEY_WSTR];
   char *k = wpe_ai_read_openai_key_file(e_ai_provider);
-  snprintf(w->txt, (size_t)w->wmx + 1, "%s", k ? k : "");
+  ai_opt_show_field(g_ai_opt_dlg->wstr[AI_OPT_KEY_WSTR], k);
   free(k);
  }
  ai_opt_mlabel();
@@ -18407,9 +18446,8 @@ static int e_ai_opt_pick_provider(FENSTER *f)
  * Returns -1 whichever way it closes: the sub-dialog's own close repaints the
  * desktop under the main dialog, so the engine must paint the main box again
  * in place (its pending edits intact), as it does after a picker. */
-/* The room the Allowed hosts field has, and which of the dialog's fields it is (after the model
-   fallback, the hook and, in a host build, the host command). */
-#define AI_OPT_HOSTS_MAX 511
+/* Which of the dialog's fields the Allowed hosts are (after the model fallback, the hook and, in a host
+   build, the host command). */
 #ifdef WPE_AI_AGENT_HOST
 # define AI_ADV_HOSTS_WSTR 3
 # define AI_ADV_HOST_READ_WSTR  4      /* the folders the host command reads (AIHostRead) */
@@ -18441,10 +18479,7 @@ static const char *ai_adv_take_text(const W_OPTSTR *o, int which)
  */
 static void ai_adv_add_folder_field(W_OPTSTR *o, int y, int key, char *header, const char *kept)
 {
- if (kept)
-  e_add_wrstr(3, y, 27, y, 38, AI_OPT_HOSTS_MAX, -1, key, header, (char *)kept, NULL, o);
- else
-  e_add_wrstr(3, y, 27, y, 38, AI_OPT_HOSTS_MAX, -1, key, header, "", NULL, o);
+ ai_opt_add_field(o, 3, 27, y, 38, AI_OPT_LONG_FIELD, key, header, kept);
 }
 
 /**
@@ -18503,16 +18538,13 @@ static int e_ai_opt_advanced(FENSTER *f)
  o->ya = (MAXSLNS - h) / 2; if (o->ya < 1) o->ya = 1; o->ye = o->ya + h;
  o->bgsw = 0; o->crsw = AltO;
  o->name = "Advanced AI settings";
- e_add_wrstr(3, 2, 27, 2, 38, 255, -1, AltM, "Model fallback (Alt-M):",
-             e_ai_model_fallback ? e_ai_model_fallback : "", NULL, o);   /* wstr[0] */
- e_add_wrstr(3, 4, 27, 4, 38, 511, -1, AltH, "Edit hook (Alt-H):",
-             e_ai_edit_hook ? e_ai_edit_hook : "", NULL, o);             /* wstr[1] */
+ ai_opt_add_field(o, 3, 27, 2, 38, AI_OPT_SHORT_FIELD, AltM, "Model fallback (Alt-M):", e_ai_model_fallback);   /* wstr[0] */
+ ai_opt_add_field(o, 3, 27, 4, 38, AI_OPT_LONG_FIELD, AltH, "Edit hook (Alt-H):", e_ai_edit_hook);              /* wstr[1] */
 #ifdef WPE_AI_AGENT_HOST
- e_add_wrstr(3, 6, 27, 6, 38, 511, -1, AltD, "Host command (Alt-D):",
-             e_ai_host_command ? e_ai_host_command : "", NULL, o);       /* wstr[2] */
+ ai_opt_add_field(o, 3, 27, 6, 38, AI_OPT_LONG_FIELD, AltD, "Host command (Alt-D):", e_ai_host_command);        /* wstr[2] */
 #endif
- e_add_wrstr(3, 8, 27, 8, 38, AI_OPT_HOSTS_MAX, -1, AltL, "Allowed hosts (Alt-L):",
-             wpe_contain_egress_hosts_file() ? wpe_contain_egress_hosts_file() : "", NULL, o);   /* wstr[AI_ADV_HOSTS_WSTR] */
+ ai_opt_add_field(o, 3, 27, 8, 38, AI_OPT_LONG_FIELD, AltL, "Allowed hosts (Alt-L):",
+                  wpe_contain_egress_hosts_file());                                                             /* wstr[AI_ADV_HOSTS_WSTR] */
 #ifdef WPE_AI_AGENT_HOST
  ai_adv_add_host_folders(o);
 #endif
@@ -18888,13 +18920,10 @@ int e_ai_options(FENSTER *f)
  e_add_txtstr(3, 10, "Connection - Ollama, OpenAI-compatible (llama.cpp, LM Studio, vLLM):", o);
  e_add_txtstr(5, 11, "Provider (Alt-V):", o);
  e_add_bttstr(22, 11, 0, AltV, g_ai_opt_plabel, e_ai_opt_pick_provider, o);
- e_add_wrstr(5, 12, 22, 12, 40, 255, -1, AltU, "Endpoint (Alt-U):",
-             e_ai_endpoint ? e_ai_endpoint : "", NULL, o);   /* wstr[0] */
- e_add_wrstr(5, 13, 22, 13, 40, 511, -1, AltC, "CA file (Alt-C):",
-             e_ai_cafile ? e_ai_cafile : "", NULL, o);        /* wstr[1] */
+ ai_opt_add_field(o, 5, 22, 12, 40, AI_OPT_SHORT_FIELD, AltU, "Endpoint (Alt-U):", e_ai_endpoint);   /* wstr[0] */
+ ai_opt_add_field(o, 5, 22, 13, 40, AI_OPT_LONG_FIELD, AltC, "CA file (Alt-C):", e_ai_cafile);       /* wstr[1] */
  { char *k = wpe_ai_read_openai_key_file(e_ai_provider);      /* show the saved key */
-   e_add_wrstr(5, 14, 22, 14, 40, 255, -1, AltK, "API key (Alt-K):",
-               k ? k : "", NULL, o);                          /* wstr[2] */
+   ai_opt_add_field(o, 5, 22, 14, 40, AI_OPT_KEY_FIELD, AltK, "API key (Alt-K):", k);                /* wstr[2] */
    free(k); }
  e_add_bttstr(5, 15, 0, AltA, "Advanced (Alt-A)...", e_ai_opt_advanced, o);
 

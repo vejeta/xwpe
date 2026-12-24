@@ -201,6 +201,10 @@ Bugs fixed in 1.6.x:
   left a breakpoint on the row that then goes on the row above, and Ctrl-R
   after Ctrl-U took it away.  The breakpoint now leaves with the join, as it
   does for the other keys that join two lines.
+* An API key longer than 588 characters (a token of a login service) was cut
+  before it was sent, and the server refused it.  Ok in Options > AI also cut a
+  saved key longer than 255 characters in its file, and a long address, CA file,
+  hook, host command or list of hosts or folders.  All of them stay whole now.
 * The assistant no longer changes the window you type in.  When a task ended
   while you wrote code, its pane or Messages came in front: your letters landed
   in the pane's input row and each Enter sent a line of your code to the model.

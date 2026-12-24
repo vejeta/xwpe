@@ -755,6 +755,20 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-options-long-values",
+   "requirement": "Ok keeps a long key, address and host list as they were",
+   "layer": "ncurses",
+   "test": "tests/test_ai_options_contracts.py::test_ok_keeps_a_long_key_address_and_list_whole",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-long-key-sent",
+   "requirement": "A long key and workspace id are sent whole, from the environment or a file",
+   "layer": "ncurses",
+   "test": "tests/test_ai_claude_workspace_header.py::test_a_long_key_and_workspace_id_are_sent_whole",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-options-69",
    "requirement": "The Containment info row says it is checking and prints its report when the probe ends",
    "layer": "ncurses",

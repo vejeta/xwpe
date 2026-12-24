@@ -69,6 +69,23 @@ def _ask_once(tmp_path, env_more):
     return srv.seen[0]
 
 
+# @scenario SC-ai-options-long-key-sent
+@pytest.mark.parametrize("kept", ["environment", "file"])
+def test_a_long_key_and_workspace_id_are_sent_whole(tmp_path, kept):
+    """A token of a login service is some thousand bytes: a cut one is refused by the server with no reason."""
+    key = "".join("k%04d" % i for i in range(600))
+    space = "wrkspc_" + "".join("w%04d" % i for i in range(300))
+    env = {"ANTHROPIC_API_KEY": key, "ANTHROPIC_WORKSPACE_ID": space}
+    if kept == "file":
+        (tmp_path / "key").write_text(key + "\n")
+        (tmp_path / "space").write_text(space + "\n")
+        env = {"ANTHROPIC_API_KEY": "", "ANTHROPIC_API_KEY_FILE": str(tmp_path / "key"),
+               "ANTHROPIC_WORKSPACE_ID_FILE": str(tmp_path / "space")}
+    seen = _ask_once(tmp_path, env)
+    assert seen.get("x-api-key") == key, "the key was cut to %d bytes" % len(seen.get("x-api-key") or "")
+    assert seen.get(HEADER) == space, "the workspace id was cut"
+
+
 def test_workspace_id_from_environment_is_sent(tmp_path):
     seen = _ask_once(tmp_path, {"ANTHROPIC_WORKSPACE_ID": "wrkspc_test_1"})
     assert seen.get(HEADER) == "wrkspc_test_1", seen
