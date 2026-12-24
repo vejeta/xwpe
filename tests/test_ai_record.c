@@ -347,8 +347,43 @@ static void walk(int *run, int at, int len)
 
 #define EV(kind, ed) ((kind) * 2 + (ed))
 
+/** The sources that do not fit are not dropped quietly: the set becomes the unknown mark, whichever way they came. */
+static void check_bounds(void)
+{
+ WpeRec a, b;
+ char src[64], at[WPE_REC_NAME_MAX], *text;
+ int i;
+ const int run[1] = { 0 };
+
+ memset(&a, 0, sizeof a);
+ memset(&b, 0, sizeof b);
+ for (i = 0; i < 40; i++) {
+  snprintf(src, sizeof src, "file a%02d", i); snprintf(at, sizeof at, "%x-0-0", 100 + i);
+  wpe_rec_note_read(&a, src, at);
+  snprintf(src, sizeof src, "file b%02d", i); snprintf(at, sizeof at, "%x-0-1", 200 + i);
+  wpe_rec_note_read(&b, src, at);
+ }
+ wpe_rec_join(&a, &b, MAXTURNS);
+ text = wpe_rec_read_text(&a);
+ if (!text || strcmp(text, WPE_AI_SESSION_READ_UNKNOWN)) say("80 sources joined are not the unknown mark", run, 0);
+ free(text);
+ wpe_rec_free(&a);
+ memset(&a, 0, sizeof a);
+ for (i = 0; i < 12; i++) {                      /* each one fits, all of them together do not fit the text */
+  snprintf(src, sizeof src, "file with a long name number %02d, longer still than a short one", i);
+  snprintf(at, sizeof at, "%x-0-0", 300 + i);
+  wpe_rec_note_read(&a, src, at);
+ }
+ text = wpe_rec_read_text(&a);
+ if (!text || strcmp(text, WPE_AI_SESSION_READ_UNKNOWN)) say("sources that do not fit the text are left out quietly", run, 0);
+ free(text);
+ wpe_rec_free(&a);
+ wpe_rec_free(&b);
+}
+
 int main(void)
 {
+ check_bounds();
  int run[MAXRUN], len, max = 5;
  const char *env = getenv("XWPE_REC_LEN");
 

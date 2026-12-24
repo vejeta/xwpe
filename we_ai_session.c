@@ -158,6 +158,25 @@ static ws_session_verdict session_take_hosted(struct json_object *top, ws_sessio
  return WS_SESSION_OK;
 }
 
+/** The most hex digits the time of a name has: far beyond any real clock, short of a time that wraps when one is added. */
+#define SESSION_NAME_TIME_DIGITS 13
+
+/**
+ * session_name_ok - Is @s the name of a turn, a clear, a source or a word as the editor makes it?
+ * A bounded text that begins with a time in hex of a believable size: a damaged or forged file that names a time too
+ * far off would make every later name look older than a clear.
+ */
+static int session_name_ok(const char *s)
+{
+ size_t digits = 0;
+
+ if (strlen(s) >= WPE_AI_SESSION_TID_MAX)
+  return 0;
+ while (isxdigit((unsigned char)s[digits]))
+  digits++;
+ return digits >= 1 && digits <= SESSION_NAME_TIME_DIGITS;
+}
+
 /**
  * session_take_stamps - Keep a set of members each with a name, as the record's rules write it: [["name","text"],...].
  * @arr: the JSON array; @out: receives it; @words: each text must be a session id (else only a bounded text).
@@ -189,7 +208,7 @@ static ws_session_verdict session_take_stamps(struct json_object *arr, ws_sessio
    return WS_SESSION_BAD_CONTENT;
   as = json_object_get_string(a);
   ks = json_object_get_string(k);
-  if (strlen(as) >= WPE_AI_SESSION_TID_MAX || !*ks || strlen(ks) >= WPE_AI_SESSION_READ_MAX)
+  if (!session_name_ok(as) || !*ks || strlen(ks) >= WPE_AI_SESSION_READ_MAX)
    return WS_SESSION_BAD_CONTENT;
   if (words && !wpe_ai_session_id_valid(ks))
    return WS_SESSION_BAD_ID;
@@ -214,7 +233,7 @@ static ws_session_verdict session_take_record(struct json_object *top, ws_sessio
   return WS_SESSION_BAD_CONTENT;
  out->has_record = 1;
  if (json_object_object_get_ex(rec, "cleared", &v)) {
-  if (!json_object_is_type(v, json_type_string) || strlen(json_object_get_string(v)) >= WPE_AI_SESSION_TID_MAX)
+  if (!json_object_is_type(v, json_type_string) || !session_name_ok(json_object_get_string(v)))
    return WS_SESSION_BAD_CONTENT;
   out->cleared = strdup(json_object_get_string(v));
   if (!out->cleared)
@@ -285,7 +304,7 @@ static ws_session_verdict session_take_turn(struct json_object *m, ws_session_in
  if (json_object_object_get_ex(m, "tid", &r))            /* the turn's name: a string of a bounded length */
  {
   if (!json_object_is_type(r, json_type_string) ||
-      strlen(json_object_get_string(r)) >= WPE_AI_SESSION_TID_MAX)
+      !session_name_ok(json_object_get_string(r)))
   {
    out->n++;                                              /* the turn is held: it is freed with the others */
    return WS_SESSION_BAD_CONTENT;

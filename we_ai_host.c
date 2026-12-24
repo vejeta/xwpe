@@ -76,6 +76,8 @@ _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WOR
 
 #define HOST_SAID_MAX       4096       /* the bytes of its non-event words kept, from the first */
 #define HOST_SAID_LINE_MAX   200       /* the bytes of the last such line kept for the pane */
+#define HOST_FRAG_MAX   (4 * 1024 * 1024)   /* the longest event that is put together from lines a word cut */
+#define HOST_FRAG_TRIES 4              /* how many lines of words may stand between the parts of an event */
 
 struct wpe_host {
  WpeChild       child;                 /* the CLI, on the children's owner   */
@@ -103,6 +105,9 @@ struct wpe_host {
  int             heard;                 /* the engine wrote anything at all on stdout */
  /* What the engine said that is not an event: its error stream, which the children's owner merges into stdout.
     The first bytes are kept for the check of what it said, its last line for the pane; the rest is read and let go. */
+ char           *frag;                  /* an event begun and not finished: a word on the error stream cut its line */
+ size_t          frag_len;
+ int             frag_tries;            /* lines tried to finish it that were words between */
  char            said_buf[HOST_SAID_MAX + 1];
  size_t          said_len;              /* bytes kept in said_buf */
  size_t          said_total;            /* bytes it said in all */
@@ -2410,7 +2415,7 @@ size_t wpe_host_said_bytes(const wpe_host *h)
 }
 
 /** The words of an engine that does not know the session it was asked to go on with. */
-static const char *const HOST_UNKNOWN_SESSION_WORDS[] = { "no conversation found", "session not found", NULL };
+static const char *const HOST_UNKNOWN_SESSION_WORDS[] = { "no conversation found", NULL };
 
 /** host_said_has - Does @text hold @words, whatever the letter case? */
 static int host_said_has(const char *text, const char *words)
@@ -2434,18 +2439,78 @@ int wpe_host_said_unknown_session(const wpe_host *h)
  return 0;
 }
 
-/** host_parse_event - The engine's line as a JSON event; a line that is none is the engine's own words (kept, bounded) and NULL. */
-static struct json_object *host_parse_event(wpe_host *h, const char *line)
+static void host_frag_drop(wpe_host *h);
+
+/**
+ * host_parse_whole_or_begun - Judge @line, or the begun event followed by @line when @continued.
+ * Return: the event when it is whole; NULL when it is not, and then h->frag holds the begun event when the text is a
+ * JSON event that is not finished yet (a line cut by a word the engine wrote on its error stream, which is merged
+ * in), and nothing is kept otherwise.
+ */
+static struct json_object *host_parse_whole_or_begun(wpe_host *h, const char *line, int continued)
 {
  struct json_tokener *tok = json_tokener_new();
- struct json_object *o = json_tokener_parse_ex(tok, line, (int)strlen(line));
+ struct json_object *o;
+ size_t had = continued ? h->frag_len : 0, n = strlen(line);
+ char *text = malloc(had + n + 1);
+ int err;
 
- if (o && json_tokener_get_error(tok) == json_tokener_success) {
-  json_tokener_free(tok);
+ if (!text) { json_tokener_free(tok); return NULL; }
+ if (had) memcpy(text, h->frag, had);
+ memcpy(text + had, line, n + 1);
+ o = json_tokener_parse_ex(tok, text, (int)(had + n));
+ err = json_tokener_get_error(tok);
+ json_tokener_free(tok);
+ if (o && err == json_tokener_success) {
+  free(text);
+  host_frag_drop(h);
   return o;
  }
  if (o) json_object_put(o);
- json_tokener_free(tok);
+ if (err == json_tokener_continue && text[0] == '{' && had + n <= HOST_FRAG_MAX) {
+  free(h->frag);
+  h->frag = text;                               /* the event so far: the next line goes on with it */
+  h->frag_len = had + n;
+  return NULL;
+ }
+ free(text);
+ if (continued && ++h->frag_tries > HOST_FRAG_TRIES)
+  host_frag_drop(h);                            /* what came between was no warning: the begun event is words */
+ return NULL;
+}
+
+/** host_frag_drop - Let go of a begun event. */
+static void host_frag_drop(wpe_host *h)
+{
+ free(h->frag);
+ h->frag = NULL;
+ h->frag_len = 0;
+ h->frag_tries = 0;
+}
+
+/** host_parse_event - The engine's line as a JSON event; a line that is none is the engine's own words (kept, bounded) and NULL. */
+static struct json_object *host_parse_event(wpe_host *h, const char *line)
+{
+ struct json_object *o;
+ const char *start;
+ char *began;
+
+ if (h->frag) {                                 /* an event begun on an earlier line: the rest of it, or words between */
+  o = host_parse_whole_or_begun(h, line, 1);
+  if (o) return o;
+ }
+ began = h->frag;
+ o = host_parse_whole_or_begun(h, line, 0);
+ if (o || (h->frag && h->frag != began)) return o;
+ start = strstr(line + 1, "{\"");                /* words with no line break before an event: the event begins there */
+ if (start && start > line) {
+  o = host_parse_whole_or_begun(h, start, 0);
+  if (o || (h->frag && h->frag != began)) {
+   char *words = strndup(line, (size_t)(start - line));
+   if (words) { host_note_said(h, words); free(words); }
+   return o;
+  }
+ }
  host_note_said(h, line);
  return NULL;
 }
@@ -2708,6 +2773,7 @@ void wpe_host_free(wpe_host *h)
  wpe_child_end_detached(&h->child, SIGTERM);
  wpe_http_stream_free(&h->hs);
  host_announced_discard(h);
+ host_frag_drop(h);
  free(h->announced);
  free(h->held);
  free(h);

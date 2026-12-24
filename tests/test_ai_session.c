@@ -156,6 +156,12 @@ static void test_the_records_own_parts_are_read_and_forged_ones_are_not(void)
  chk_int("a set that is no array", parse("{\"record\":{\"read\":\"x\"},\"messages\":[]}", &in), WS_SESSION_BAD_CONTENT);
  chk_int("a member that is no pair", parse("{\"record\":{\"read\":[\"x\"]},\"messages\":[]}", &in), WS_SESSION_BAD_CONTENT);
  chk_int("a record that is no object", parse("{\"record\":4,\"messages\":[]}", &in), WS_SESSION_BAD_CONTENT);
+ chk_int("a name with a time that wraps when one is added",
+         parse("{\"record\":{\"cleared\":\"ffffffffffffffff-1-1\"},\"messages\":[]}", &in), WS_SESSION_BAD_CONTENT);
+ chk_int("a turn with such a name",
+         parse("{\"messages\":[{\"role\":\"user\",\"content\":\"x\",\"tid\":\"ffffffffffffffff-1-1\"}]}", &in),
+         WS_SESSION_BAD_CONTENT);
+ chk_int("a name that is no time", parse("{\"record\":{\"cleared\":\"x-1\"},\"messages\":[]}", &in), WS_SESSION_BAD_CONTENT);
 }
 
 /* @scenario SC-chosen-names-32: a file kept for another place is not read; garbage is not a conversation. */

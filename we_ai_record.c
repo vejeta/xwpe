@@ -326,7 +326,10 @@ char *wpe_rec_read_text(const WpeRec *r)
  out[0] = 0;
  for (i = 0; i < n; i++) {
   size_t l = strlen(keys[i]), sep = used ? strlen(REC_SEP) : 0;
-  if (used + sep + l >= WPE_AI_SESSION_READ_MAX) continue;
+  if (used + sep + l >= WPE_AI_SESSION_READ_MAX) {       /* what does not fit is not left out quietly: it is not known what was read */
+   free(out);
+   return rec_dup(WPE_AI_SESSION_READ_UNKNOWN);
+  }
   if (sep) { memcpy(out + used, REC_SEP, sep); used += sep; }
   memcpy(out + used, keys[i], l + 1);
   used += l;
@@ -385,7 +388,8 @@ static int rec_join_sets(WpeRec *out, const WpeRec *a, const WpeRec *b)
 
  for (s = 0; s < 2; s++) {
   for (i = 0; i < src[s]->nread; i++)
-   if (set_add(out->read, out->read_at, &out->nread, WPE_REC_READ_MAX, src[s]->read[i], src[s]->read_at[i]) != 0) return -1;
+   if (!(out->cleared && wpe_rec_name_cmp(src[s]->read_at[i], out->cleared) < 0) &&     /* what a clear took does not count for the bound */
+       read_add(out, src[s]->read[i], src[s]->read_at[i]) != 0) return -1;
   for (i = 0; i < src[s]->nwords; i++)
    if (set_add(out->words, out->words_at, &out->nwords, WPE_REC_WORDS_MAX, src[s]->words[i], src[s]->words_at[i]) != 0) return -1;
   for (i = 0; i < src[s]->nrefused; i++)

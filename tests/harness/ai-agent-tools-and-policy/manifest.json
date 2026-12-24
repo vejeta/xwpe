@@ -1143,6 +1143,7 @@
   {"id": "SC-ai-agent-51", "requirement": "The hosted engine", "layer": "wayland", "test": "tests/wayland/test_ai_host_talk.py::test_a_hosted_talk_is_kept_with_its_session_word_and_not_shown_in_the_trace_under_x11", "status": "new"},
   {"id": "SC-ai-agent-51", "requirement": "The hosted engine", "layer": "wayland", "test": "tests/wayland/test_ai_host_talk.py::test_a_second_goal_of_the_same_session_is_added_to_the_same_talk_under_x11", "status": "new"},
   {"id": "SC-ai-agent-51", "requirement": "The hosted engine", "layer": "wayland", "test": "tests/wayland/test_ai_host_talk.py::test_clear_conversation_takes_the_hosted_talk_away_under_x11", "status": "new"},
+  {"id": "SC-ai-agent-51", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_talk.py::test_a_word_on_the_error_stream_inside_or_before_an_event_does_not_hang_the_turn", "status": "new"},
   {"id": "SC-ai-agent-51", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_talk.py::test_a_refused_resume_does_not_end_the_talks_that_follow", "status": "new"},
   {"id": "SC-ai-agent-51", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_talk.py::test_after_a_clear_no_word_of_the_talk_is_left_anywhere_in_the_state_folder", "status": "new"},
   {"id": "SC-ai-agent-51", "requirement": "The hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_talk.py::test_a_turn_that_cannot_be_saved_at_once_is_kept_and_saved_with_the_next_one", "status": "new"},

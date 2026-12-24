@@ -14,6 +14,8 @@ import glob
 import json
 import os
 
+import pytest
+
 from build_config import requires
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until, pane_text_with_history
 
@@ -81,7 +83,16 @@ for line in sys.stdin:
         sys.stdin.readline()
     answer = ("BIGANSWER-" + "x" * 200000) if mode == "big" else "ANSWER-%d to: %s" % (n, text)
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": answer}]}})
-    emit({"type": "result", "subtype": "success", "is_error": False, "result": "ok"})
+    result = json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "x" * 9000 if mode.startswith("warn") else "ok"})
+    if mode == "warnmid":                         # a warning of the engine's own, on its error stream, inside a long event
+        sys.stdout.write(result[:4096]); sys.stdout.flush()
+        sys.stderr.write("(node:7) Warning: something is old\n"); sys.stderr.flush()
+        sys.stdout.write(result[4096:] + "\n"); sys.stdout.flush()
+    elif mode == "warnbefore":                    # a word with no line break before an event
+        sys.stderr.write("loading..."); sys.stderr.flush()
+        sys.stdout.write(result + "\n"); sys.stdout.flush()
+    else:
+        sys.stdout.write(result + "\n"); sys.stdout.flush()
 '''
 ONE_WORD = "11111111-1111-4111-8111-111111111111"
 NEW_WORD = "33333333-3333-4333-8333-333333333333"      # what the stand-in gives in mode "newword": a session of its own
@@ -451,6 +462,20 @@ def test_a_turn_cut_off_after_a_read_leaves_the_read_in_the_record(tmp_path):
         _type_goal(s, RESUME)
         assert wait_screen(s, "has read", tmo=WAIT_S), \
             "after the cut-off turn the fetch was allowed without asking:\n" + "\n".join(s.display())
+
+
+# @scenario SC-ai-agent-51
+@pytest.mark.parametrize("mode", ["warnmid", "warnbefore"])
+def test_a_word_on_the_error_stream_inside_or_before_an_event_does_not_hang_the_turn(tmp_path, mode):
+    """The engine's error stream and its events are one stream: a warning in the middle of a long event, or before one
+    with no line break, must not make the event words: the turn ends and its answer is kept."""
+    ws = tmp_path
+    (ws / "notes.txt").write_text("ordinary notes\n")
+    _mode(ws, mode)
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, GOAL)
+        assert wait_until(s, lambda: "ANSWER-1" in json.dumps(_talk_of_the_engine(ws)), WAIT_S,
+                          what="the turn to end and its answer to be kept"), "\n".join(s.display())
 
 
 # @scenario SC-ai-agent-51
