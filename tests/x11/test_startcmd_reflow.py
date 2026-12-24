@@ -20,6 +20,7 @@ ASK_WAIT_S = 8
 SETTLE_S = 1.5
 LONG_ARGS = " ".join("-DWORD%03d=value%03d" % (i, i) for i in range(18))
 SIZES = [(700, 330), (420, 250), (700, 330), (1000, 750)]
+BOX_READ = "ask Command from ./xwperc"      # the trace line of the box's first read after it was drawn
 
 FAKE = '''#!/bin/sh
 touch "%(marker)s"
@@ -100,8 +101,12 @@ def test_startcmd_box_lives_through_the_window_changing_size(folder_long_command
         xwpe.key("Tab", delay=0.4)
     trace = str(folder_long_command / TRACE)
     for width, height in SIZES:
+        reads = _trace(folder_long_command).count(BOX_READ)
         resize_window(xwpe, width, height, trace)
         assert xwpe.proc.poll() is None, "xwpe died when the window became %dx%d" % (width, height)
+        # The box is drawn and has read again after the new size: a key sent before that is dropped, as it should be.
+        assert _wait(lambda: _trace(folder_long_command).count(BOX_READ) > reads, ASK_WAIT_S,
+                     "the box to read again after the new size"), _trace(folder_long_command)[-600:]
     xwpe.key("Escape", delay=0.4)
     assert _wait(lambda: "startcmd answer build/C cancel" in _trace(folder_long_command),
                  ASK_WAIT_S), _trace(folder_long_command)
