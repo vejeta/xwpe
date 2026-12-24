@@ -1224,7 +1224,7 @@ int e_eol_change(BUFFER *b, int eol)
   return(0);
  if (e_buffer_eol_set(b, eol, eol == E_EOL_CRLF) != E_BUFFER_OK)
  {
-  wpe_buffer_say_nomem(b, "the change of the line breaks");
+  wpe_buffer_say_nomem(b, "the new line breaks");   /* short: the sentence fits a row of 80 */
   return(0);
  }
  return(1);
