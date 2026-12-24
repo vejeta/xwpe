@@ -737,7 +737,7 @@ const WpeGitFacts *wpe_gitfacts_cache_get(const char *dir)
  */
 static int gf_note(WpeRunHashes *ids, const char *path)
 {
- char end[PATH_MAX];
+ char end[WPE_PATH_SIZE];
 
  if (wpe_runhash_note(ids, path, WPE_RUNHASH_STEERS) != 0)
   return -1;
