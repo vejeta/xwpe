@@ -556,6 +556,8 @@ def _clip_copy(st):
     y0, y1, built, _length = copy_rows(dest, st.clip_width, 0, 0, st.rows,
                                        (st.mb, st.me))
     st.clip = [(e, d) for d, e, _k in built] + [(r.end, r.data) for r in dest[y1:]]
+    if _is_last_line(st):
+        st.clip.append((HARD, b""))     # its line break goes along, as with every other line
     return True
 
 
@@ -792,7 +794,13 @@ def _block_delete(st, action):
     st.fired.append("block_delete_text")
     before = Snapshot(st)
     (kay, kax), (key, kex) = st.mb, st.me
-    if kay == key:
+    if kay > 0 and _is_last_line(st):
+        st.rows = st.rows[:kay]         # the line goes with its break: no empty line stays
+        st.y, st.x = len(st.rows) - 1, len(st.rows[-1].data)
+        st.mb = st.me = (st.y, st.x)
+        st.save = st.options.maxchg + 1
+        st.fired.extend(["block_save_count", "block_marks_after"])
+    elif kay == key:
         st.fired.append("block_in_line_delete")
         rows = Rows(st)
         rows.del_nchar(kax, kay, kex - kax)

@@ -261,6 +261,34 @@ static int e_blk_delete_in_line(BUFFER *b, SCHIRM *s)
  */
 static int e_blk_delete_as_rows(FENSTER *f, int rewrap);
 
+/**
+ * e_blk_delete_last_line - Delete the last line of the text, marked as a line
+ * (Ctrl-K L), with its line break: no empty line stays where it was, as after
+ * any other line marked that way.
+ *
+ * The cursor goes to the end of the line above.  Ctrl-U gives the line back,
+ * marked as it was, with the cursor behind it.
+ * Return: E_BLOCK_MOVED or E_BLOCK_NOMEM.
+ */
+static int e_blk_delete_last_line(BUFFER *b, SCHIRM *s)
+{
+ POINT end = s->mark_end, left;
+ int r, first = s->mark_begin.y, fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_MOVE);
+
+ e_buffer_step_begin(b);
+ r = e_buffer_delete_lines(b, first, b->mxlines - first, E_BUFFER_STEP_NEW);
+ if (r == E_BUFFER_OK)
+ {
+  e_buffer_cursor_set(b, b->mxlines - 1, wpe_row_len(b, b->mxlines - 1));
+  e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
+  left = b->b;
+  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &end, &left);
+ }
+ e_buffer_step_end(b);
+ e_buffer_test_fault_leave(fault);
+ return(r == E_BUFFER_OK ? E_BLOCK_MOVED : E_BLOCK_NOMEM);
+}
+
 static int e_blk_delete_marked(FENSTER *f)
 {
  BUFFER *b = e_window_text(f);
@@ -270,7 +298,12 @@ static int e_blk_delete_marked(FENSTER *f)
  if (e_blk_marks_empty(f))
   return(E_BLOCK_NOT_MOVED);
  in_line = (s->mark_begin.y == s->mark_end.y);
- if (in_line)
+ if (s->mark_begin.y > 0 && e_buffer_block_is_last_line(b))
+ {
+  in_line = 0;
+  r = e_blk_delete_last_line(b, s);
+ }
+ else if (in_line)
   r = e_blk_delete_in_line(b, s);
  else
   r = e_blk_delete_as_rows(f, 1);
@@ -491,7 +524,9 @@ static char *e_block_to_text(BUFFER *b, SCHIRM *s)
  * @plan: the buffer whose window marks the block.
  *
  * It keeps one empty line that ends with a line break, as it always did, so
- * the copied block lands on a line of its own.  Refused for want of memory,
+ * the copied block lands on a line of its own.  The last line of the text,
+ * marked as a line, takes its line break along as every other line does, so a
+ * Paste puts in a line.  Refused for want of memory,
  * it leaves that to the owner's count: the clipboard then has what it had.
  */
 static void e_clip_copy_pieces(BUFFER *b0, SCHIRM *s, int top, void *plan)
@@ -505,7 +540,16 @@ static void e_clip_copy_pieces(BUFFER *b0, SCHIRM *s, int top, void *plan)
  }
  e_line_make_hard_empty(b0, 0);
  if (e_blk_copy_into_empty(src, b0) == E_BLOCK_NOMEM)
+ {
   e_buffer_shell_refused(b0);
+  return;
+ }
+ if (!e_buffer_block_is_last_line(src))
+  return;
+ if (e_buffer_row_below_last(b0) != E_BUFFER_OK)
+  e_buffer_shell_refused(b0);
+ else
+  e_line_make_hard_empty(b0, b0->mxlines - 1);
 }
 
 /**

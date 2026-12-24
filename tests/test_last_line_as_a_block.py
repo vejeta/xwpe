@@ -141,6 +141,49 @@ def test_letters_marked_one_by_one_to_the_end_of_the_text_stay_letters(tmp_path)
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("command,left", [("edit_copy", b"bb\ncc\n%s\n"), ("edit_cut", b"bb\ncc\n")])
+@pytest.mark.parametrize("text", [CLOSED, OPEN, LONG], ids=["ended", "not-ended", "wrapped"])
+def test_the_last_line_through_the_clipboard_stays_a_line(tmp_path, text, command, left):
+    """Ctrl-Ins or Shift-Del, then Shift-Ins above another line: a line goes in, and a Cut leaves no empty line."""
+    line = text.split("\n")[3].encode()
+    with EditSession(str(tmp_path), text, filename="t.txt", xwperc="[General]\nMaxColumn : 20\n") as s:
+        _press(s, "file_end", "block_line", command, "file_start", "down", "home")
+        w = _press(s, "edit_paste")
+        assert _text(w) == b"aa\n" + line + b"\n" + left.replace(b"%s", line), _text(w)
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("command", ["block_delete", "edit_cut"])
+@pytest.mark.parametrize("text", [CLOSED, OPEN, LONG], ids=["ended", "not-ended", "wrapped"])
+def test_the_last_line_deleted_goes_with_its_break(tmp_path, text, command):
+    """No empty line stays, one Undo gives the line back marked as it was, with a marker and a breakpoint on it."""
+    with EditSession(str(tmp_path), text, filename="t.c", xwperc="[General]\nMaxColumn : 20\n") as s:
+        _press(s, "file_end")
+        s.send(keymap.BREAKPOINT_KEYS[STYLE])
+        s.send(keymap.keys_for(STYLE, "marker_set", 3))
+        before = _press(s, "block_line")
+        done = _press(s, command)
+        assert _text(done) == b"aa\nbb\ncc\n" and done.cursor == done.mb == done.me == (2, 2), (done.lines, done.cursor)
+        assert (done.ud, done.brp) == (before.ud + 1, []), (done.ud, done.brp)
+        undone = _press(s, "undo")
+        assert (undone.lines, undone.mb, undone.me, undone.cursor) == (before.lines, before.mb, before.me, before.me)
+        assert (undone.brp, undone.pt) == (before.brp, before.pt), (undone.brp, undone.pt)
+        redone = _press(s, "redo")
+        assert (redone.lines, redone.cursor, redone.brp) == (done.lines, done.cursor, [])
+        assert _text(_press(s, "undo", "file_start", "home", "block_copy")).startswith(text.split("\n")[3].encode() + b"\naa")
+
+
+# @scenario SC-edit-model-26
+def test_the_only_line_deleted_leaves_the_empty_line_a_text_has(tmp_path):
+    with EditSession(str(tmp_path), "dd\n", filename="t.txt") as s:
+        before = _press(s, "block_line")
+        w = _press(s, "block_delete")
+        assert [d for _e, d in w.lines] == [b""] and w.cursor == (0, 0)
+        w = _press(s, "undo")
+        assert (w.lines, w.mb, w.me) == (before.lines, before.mb, before.me)
+
+
+# @scenario SC-edit-model-26
 def test_a_breakpoint_stays_on_the_line_the_last_one_goes_above(tmp_path):
     with EditSession(str(tmp_path), CLOSED, filename="t.c") as s:
         _press(s, "file_start", "down")

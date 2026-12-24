@@ -165,6 +165,23 @@ def test_alt_delete_owns_the_wayland_selection(xwpe):
         "wl-paste should read the block, got %r" % _wl_paste(xwpe.env)
 
 
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("copy", ["ctrl+Insert", "shift+Delete"], ids=["copy", "cut"])
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": "aa\nbb\ncc\ndd\n"}], indirect=True)
+def test_the_last_line_marked_as_a_line_is_pasted_as_a_line(xwpe, copy):
+    """Ctrl-K L on the last line, Ctrl-Ins or Shift-Del, Shift-Ins above another line.  Another client gets the line
+    without its break, as of any other line."""
+    xwpe.key("ctrl+Page_Down")
+    xwpe.key("ctrl+k"); xwpe.key("l")
+    xwpe.key(copy, delay=0.6)
+    assert _wl_paste(xwpe.env) == "dd"
+    xwpe.key("ctrl+Page_Up"); xwpe.key("Home"); xwpe.key("Down")
+    xwpe.key("shift+Insert", delay=0.6)
+    xwpe.save()
+    with open(xwpe.srcfile) as fh:
+        assert fh.read() == "aa\ndd\nbb\ncc\n" + ("dd\n" if copy == "ctrl+Insert" else "")
+
+
 # @scenario SC-display-02
 def test_alt_insert_pastes_an_external_selection(xwpe):
     """Alt-Insert pastes what another client put on the selection."""

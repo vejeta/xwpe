@@ -624,8 +624,9 @@ as @key{End} goes there.
 @item Ctrl-K L on the last line
 The original marked the last line of the text without its line break, as there
 is no row below it for the block to end at, so @kbd{Ctrl-K C} or @kbd{Ctrl-K V}
-above another line made one line of the two.  It is a line now like any other
-that @kbd{Ctrl-K L} marks.
+above another line made one line of the two, and so did Copy or Cut and Paste.
+Cut and @kbd{Ctrl-K Y} left an empty line in its place.  It is a line now like
+any other that @kbd{Ctrl-K L} marks.
 
 @item Ctrl-K I and Ctrl-K U
 @cindex undo, block indent

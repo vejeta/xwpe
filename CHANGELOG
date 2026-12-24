@@ -152,7 +152,9 @@ Bugs fixed in 1.6.x:
   than before the key, and after a selection typed over at times inside it.  One
   Undo puts it back where it was before the key, for every key.
 * The last line of the text, marked with Ctrl-K L and copied or moved above
-  another line, made one line of the two.  They stay two lines.
+  another line, made one line of the two, and so did Copy or Cut and Paste.
+  They stay two lines.  Cut, and Delete Block, left an empty line where that
+  line had been; it goes whole, as any other line.
 * At the end of a row that a long line wraps at, where End puts the cursor,
   Delete did nothing and a letter typed over the text went in between.  Delete
   takes the first letter of the next row and the typed letter replaces it.

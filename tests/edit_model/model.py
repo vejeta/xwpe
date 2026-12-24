@@ -1533,7 +1533,8 @@ def apply(state, action):
     st.replay_run = None
     if _writes_block_ends(st, name):
         st.block_open = False
-        st.block_last_line = st.block_last_line and name in ("block_copy", "block_move")     # which read it first
+        st.block_last_line = st.block_last_line and name in (
+            "block_copy", "block_move", "block_delete", "edit_cut")     # which read it first
         if name not in HELP_MARK_STEPS + ("tab", "block_indent", "block_unindent"):
             st.block_sign = False           # those take the block along and mark none
     if name in MOVES or name in SHIFT_MOVES:
@@ -1565,7 +1566,7 @@ def apply(state, action):
         st.block_open = was_open        # a refused action, or an Undo with nothing to undo, wrote no block end
         st.block_sign = was_sign
         st.block_last_line = was_last_line
-    elif name in ("block_copy", "block_move"):
+    elif name in ("block_copy", "block_move", "block_delete", "edit_cut"):
         st.block_last_line = False
     if name == "tab" and _ai_pending_row(state) == state.y and st.lines() == state.lines():
         st.ai = None            # the same blanks, but now the user's own
