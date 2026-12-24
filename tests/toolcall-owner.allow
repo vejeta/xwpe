@@ -34,6 +34,16 @@ T3|we_ai_ckrec.c|wpe_ckrec_sentence|out|3|open|unclassified
 T2|we_ai_ckrec.c|wpe_ckrec_unreached|reason|1|open|unclassified
 T2|we_ai_egress.c|ollama_stage_body|buf|1|checked|a body that does not fit the way up is refused (take > room), never cut
 T2|we_ai_egress.c|egress_seam_read|seam_host|2|checked|a name as long as the room is refused (hn >= sizeof), never cut
+T2|we_ai_budget.c|wpe_ai_result_origin_set|bg_result_origin|3|checked|the label's text, never a tool line: the copy stops at the room, a place too long to show is cut in the label only
+T2|we_ai_budget.c|wpe_ai_result_head_take|bg_result_origin|1|fixed|the origin is emptied with a NUL at 0
+T3|we_ai_hostinit.c|init_shown|out|3|checked|an engine's own name for the pane's sentence: cut at INIT_NAME_SHOWN_MAX and at the room, never a model's tool line
+T3|we_ai_hostinit.c|init_first_name|out|1|fixed|the empty answer is a NUL at 0
+T3|we_ai_hostinit.c|init_end|text|1|fixed|a sentence that could not be made is a NUL at 0
+T3|we_ai_hostinit.c|init_refused_tool|out|1|fixed|no tool is a NUL at 0
+T3|we_ai_hostinit.c|wpe_host_init_gate|why|1|fixed|no sentence is a NUL at 0
+T3|we_ai_instr.c|instr_old_word|word|3|checked|the word is copied only when it fits the room (k < n), else left empty
+T3|we_ai_instr.c|instr_list_end|text|1|fixed|a list that could not be made is a NUL at 0
+T3|we_ai_instr.c|wpe_ai_instr_changed|told|1|fixed|nothing told is a NUL at 0
 T3|we_ai_egress.c|egress_split_target|host|1|checked|a refused target leaves the host empty (host[0] of a room the caller sizes), never a prefix
 T3|we_ai_host.c|wpe_host_start|err|1|open|unclassified
 T2|we_ai_http.c|ai_http_begin|host|1|open|unclassified

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <json-c/json.h>
 
+#include "linebuf.h"
 #include "../we_ai_hostinit.h"
 
 static int fails;

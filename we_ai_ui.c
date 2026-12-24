@@ -3646,6 +3646,7 @@ static void ai_result_from_command(const char *command)
 {
  char word[WPE_AI_TOOL_RESULT_ORIGIN_MAX];
  const char *p = command;
+ WpeFmtText said;
  size_t name;
  for (;;) {                                         /* past "(", spaces and NAME=value words: the program is what follows */
   p += strspn(p, " \t\n({");
@@ -3654,7 +3655,9 @@ static void ai_result_from_command(const char *command)
   p += name + 1;
   p += strcspn(p, " \t\n");
  }
- (void)WPE_FMT_SHOWN(word, "%.*s", (int)strcspn(p, " \t\n;|&)}"), p);
+ wpe_fmt_begin_shown(&said, word, sizeof word);
+ wpe_fmt_add_bytes(&said, p, strcspn(p, " \t\n;|&)}"));
+ if (wpe_fmt_end(&said, NULL) == WPE_FMT_FAILED) return;
  ai_result_from("command", word);
 }
 

@@ -12,6 +12,9 @@
 #include "../edit.h"
 #include "../we_ai_instr.h"
 #include "../we_testseam.h"
+#include "test_watchdog.h"
+
+#define WATCHDOG_S 30
 
 /* The editor's side of the write owner (we_write.c), as stubs: a record never reaches a window or a mouse. */
 void (*WpeMouseChangeShape)(WpeMouseShape s) = NULL;
@@ -102,6 +105,7 @@ int main(void)
 {
 	char tmpl[] = "/var/tmp/xwpe-instr-XXXXXX";
 
+	test_watchdog_case("test_ai_instr (the record of the instruction files): a step never finished", WATCHDOG_S);
 	if (!mkdtemp(tmpl)) {
 		printf("FAIL: mkdtemp: %s\n", strerror(errno));
 		return 1;

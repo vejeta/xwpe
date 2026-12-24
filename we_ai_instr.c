@@ -1,5 +1,4 @@
 /* we_ai_instr.c -- see we_ai_instr.h. */
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,22 +14,12 @@
 #define INSTR_HASH_CHARS    17           /* 16 hex digits and the NUL */
 #define INSTR_RECORD_MAX    4096
 #define INSTR_LINE_MAX      512
+#define INSTR_LEAF_MAX      64
 #define INSTR_NAME_SEP      ", "
-
 #define INSTR_REMOVED_LEAD  "removed: "
 #define INSTR_GROUP_SEP     "; "
 
-/** instr_name_add - Append @name to the list @list of @n bytes, after ", " when it holds one, when it fits. */
-static void instr_name_add(char *list, size_t n, const char *name)
-{
- size_t have = strlen(list);
-
- if (have + strlen(name) + strlen(INSTR_NAME_SEP) >= n)
-  return;
- (void)snprintf(list + have, n - have, "%s%s", have ? INSTR_NAME_SEP : "", name);
-}
-
-/** instr_fnv -The FNV-1a hash of @len bytes of @text, continuing from @h. */
+/** instr_fnv - The FNV-1a hash of @len bytes of @text, continuing from @h. */
 static unsigned long long instr_fnv(unsigned long long h, const char *text, size_t len)
 {
  size_t i;
@@ -43,7 +32,7 @@ static unsigned long long instr_fnv(unsigned long long h, const char *text, size
 }
 
 /** instr_file_word - What a file holds, as a word of hex digits, or "-" when it is not a readable file there. */
-static void instr_file_word(const char *folder, const char *name, char *out, size_t n)
+static void instr_file_word(const char *folder, const char *name, char *word, size_t n)
 {
  char path[WPE_PATH_SIZE];
  WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT("instructions", WPE_AI_INSTR_READ_MAX);
@@ -51,85 +40,115 @@ static void instr_file_word(const char *folder, const char *name, char *out, siz
  size_t len = 0;
  char *text;
 
- (void)snprintf(out, n, "%s", INSTR_ABSENT);
+ (void)wpe_fmt_shown(word, n, "%s", INSTR_ABSENT);
  if (wpe_path_join(path, sizeof path, folder, name) != 0)
   return;
  text = wpe_read_text(path, &ask, &len, &o);
  if (!text)
   return;
- (void)snprintf(out, n, "%016llx", instr_fnv(INSTR_FNV_BASIS, text, len));
+ (void)wpe_fmt_shown(word, n, "%016llx", instr_fnv(INSTR_FNV_BASIS, text, len));
  free(text);
 }
 
 /** instr_record_path - The record of @folder in @state_dir: "instr-<hash of the folder's name>". */
-static int instr_record_path(const char *state_dir, const char *folder, char *out, size_t n)
+static int instr_record_path(const char *state_dir, const char *folder, char *path, size_t n)
 {
- char leaf[64];
+ char leaf[INSTR_LEAF_MAX];
 
- (void)snprintf(leaf, sizeof leaf, "instr-%016llx", instr_fnv(INSTR_FNV_BASIS, folder, strlen(folder)));
- return wpe_path_join(out, n, state_dir, leaf);
+ (void)WPE_FMT_SHOWN(leaf, "instr-%016llx", instr_fnv(INSTR_FNV_BASIS, folder, strlen(folder)));
+ return wpe_path_join(path, n, state_dir, leaf);
 }
 
 /** instr_old_word - The word the record holds for @name, or "" when it names none. */
-static void instr_old_word(const char *record, const char *name, char *out, size_t n)
+static void instr_old_word(const char *record, const char *name, char *word, size_t n)
 {
  char want[INSTR_LINE_MAX];
  const char *at, *end;
+ size_t k;
 
- out[0] = '\0';
- (void)snprintf(want, sizeof want, "%s ", name);
+ word[0] = '\0';
+ (void)WPE_FMT_SHOWN(want, "%s ", name);
  for (at = record; at && *at; at = *end ? end + 1 : end) {
   end = strchr(at, '\n');
   if (!end)
    end = at + strlen(at);
-  if (strncmp(at, want, strlen(want)) == 0 && (size_t)(end - at) > strlen(want)) {
-   size_t k = (size_t)(end - at) - strlen(want);
-   if (k < n) {
-    memcpy(out, at + strlen(want), k);
-    out[k] = '\0';
-   }
-   return;
+  if (strncmp(at, want, strlen(want)) != 0 || (size_t)(end - at) <= strlen(want))
+   continue;
+  k = (size_t)(end - at) - strlen(want);
+  if (k < n) {
+   memcpy(word, at + strlen(want), k);
+   word[k] = '\0';
   }
+  return;
  }
 }
 
+/** instr_list_add - Add @name to a list builder, after ", " when it already holds one. */
+static void instr_list_add(WpeFmtText *list, const char *name)
+{
+ if (wpe_fmt_len(list) > 0)
+  wpe_fmt_add(list, INSTR_NAME_SEP);
+ wpe_fmt_add(list, "%s", name);
+}
+
+/** instr_list_end - Close a list builder; a list that could not be made is empty. */
+static void instr_list_end(WpeFmtText *list, char *text)
+{
+ if (wpe_fmt_end(list, NULL) == WPE_FMT_FAILED)
+  text[0] = '\0';
+}
+
+/** instr_record_add -Add the line "<name> <word>" of the new record to @now. */
+static void instr_record_add(WpeFmtText *now, const char *name, const char *word)
+{
+ wpe_fmt_add(now, "%s %s\n", name, word);
+}
+
 int wpe_ai_instr_changed(const char *state_dir, const char *folder, const char *const *names, size_t n,
-                         char *out, size_t outn)
+                         char *told, size_t toldn)
 {
  char path[WPE_PATH_SIZE], now[INSTR_RECORD_MAX], word[INSTR_HASH_CHARS], old[INSTR_HASH_CHARS + 1];
- char *before = NULL, gone[WPE_AI_INSTR_NAMES_MAX];
+ char changed_names[WPE_AI_INSTR_NAMES_MAX], gone_names[WPE_AI_INSTR_NAMES_MAX];
+ char *before = NULL;
  const char *why = NULL;
- size_t i, blen = 0, used = 0, changed = 0;
+ WpeFmtText record, changed, gone, said;
+ size_t i, blen = 0, rlen = 0, ndiff = 0;
  int known;
 
- gone[0] = '\0';
- if (outn)
-  out[0] = '\0';
+ if (toldn)
+  told[0] = '\0';
  if (!state_dir || !state_dir[0] || instr_record_path(state_dir, folder, path, sizeof path) != 0)
   return -1;
  known = wpe_journal_read(path, &before, &blen, &why) == 0;
- now[0] = '\0';
+ wpe_fmt_begin_shown(&record, now, sizeof now);
+ wpe_fmt_begin_shown(&changed, changed_names, sizeof changed_names);
+ wpe_fmt_begin_shown(&gone, gone_names, sizeof gone_names);
  for (i = 0; i < n; i++) {
   instr_file_word(folder, names[i], word, sizeof word);
-  used += (size_t)snprintf(now + used, sizeof now - used, "%s %s\n", names[i], word);
+  instr_record_add(&record, names[i], word);
   if (!known)
    continue;
   instr_old_word(before, names[i], old, sizeof old);
-  if (strcmp(old, word) == 0 || out == NULL)
+  if (strcmp(old, word) == 0)
    continue;
-  if (strcmp(word, INSTR_ABSENT) == 0) {
-   instr_name_add(gone, sizeof gone, names[i]);
-   changed++;
-   continue;
-  }
-  instr_name_add(out, outn, names[i]);
-  changed++;
+  ndiff++;
+  if (strcmp(word, INSTR_ABSENT) == 0)
+   instr_list_add(&gone, names[i]);
+  else
+   instr_list_add(&changed, names[i]);
  }
  free(before);
- if (gone[0] && strlen(out) + strlen(INSTR_REMOVED_LEAD) + strlen(gone) + strlen(INSTR_GROUP_SEP) < outn)
-  (void)snprintf(out + strlen(out), outn - strlen(out), "%s%s%s", out[0] ? INSTR_GROUP_SEP : "",
-                 INSTR_REMOVED_LEAD, gone);
- if (used >= sizeof now || wpe_journal_write_whole(path, now, used) != 0)
+ instr_list_end(&changed, changed_names);
+ instr_list_end(&gone, gone_names);
+ wpe_fmt_begin_shown(&said, told, toldn);
+ wpe_fmt_add(&said, "%s", changed_names);
+ if (gone_names[0] && changed_names[0])
+  wpe_fmt_add(&said, INSTR_GROUP_SEP);
+ if (gone_names[0])
+  wpe_fmt_add(&said, INSTR_REMOVED_LEAD "%s", gone_names);
+ if (toldn)
+  instr_list_end(&said, told);
+ if (wpe_fmt_end(&record, &rlen) == WPE_FMT_FAILED || wpe_journal_write_whole(path, now, rlen) != 0)
   return -1;
- return changed ? 1 : 0;
+ return ndiff ? 1 : 0;
 }

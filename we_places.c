@@ -349,7 +349,7 @@ static const char *const places_system_folders[] = {
  */
 static int places_path_is_system_folder(const char *path)
 {
- char real[PATH_MAX];
+ char real[WPE_PATH_SIZE];
  size_t k;
 
  if (!realpath(path, real))

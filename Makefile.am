@@ -1353,7 +1353,7 @@ TESTS += test_tool_say test_exparr test_rundir test_treedrop test_thumb test_pag
 check_PROGRAMS += test_journal test_procid test_ai_instr test_ai_hostinit
 TESTS += test_journal test_procid test_ai_instr test_ai_hostinit
 # What a hosted engine says of itself at its start, judged against what the editor asked (we_ai_hostinit.c).
-test_ai_hostinit_SOURCES = tests/test_ai_hostinit.c we_ai_hostinit.c
+test_ai_hostinit_SOURCES = tests/test_ai_hostinit.c we_ai_hostinit.c we_fmt.c
 test_ai_hostinit_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_ai_hostinit_LDADD = $(JSONC_LIBS)
 # Which project instruction files changed since the last session in a folder (we_ai_instr.c).
@@ -2663,6 +2663,9 @@ EXTRA_DIST = \
   tests/test_ai_shell_quote.c \
   tests/test_ai_tool_line.py \
   tests/test_ai_tool_step.py \
+  tests/test_ai_host_init.py \
+  tests/test_ai_provenance.py \
+  tests/tool_result.py \
   tests/check-line-ends.sh \
   tests/line-ends.allow \
   tests/check-syntax-row.sh \

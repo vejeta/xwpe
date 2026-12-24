@@ -1,9 +1,12 @@
 /* we_ai_hostinit.c -- see we_ai_hostinit.h. */
-#include <stdio.h>
 #include <string.h>
 #include <json-c/json.h>
 
 #include "we_ai_hostinit.h"
+#include "we_fmt.h"
+
+#define INIT_FIRST_PRINTABLE 0x20      /* below it a byte is a control byte */
+#define INIT_DEL             0x7f
 
 #define INIT_NAME_SHOWN_MAX 48     /* the bytes of an engine's own name that a sentence quotes */
 
@@ -40,20 +43,19 @@ static size_t init_count(struct json_object *v)
  */
 static void init_shown(char *out, size_t n, const char *s)
 {
-	size_t i, len = 0, back;
+	size_t i, len;
 
 	if (n == 0)
 		return;
-	for (i = 0; s[i] && len < INIT_NAME_SHOWN_MAX && len + 1 < n; i++)
-		out[len++] = ((unsigned char)s[i] < 0x20 || (unsigned char)s[i] == 0x7f) ? '?' : s[i];
-	out[len] = '\0';
-	if (s[i] && ((unsigned char)s[i] & 0xC0) == 0x80) {        /* the cut fell inside a letter: drop its start */
-		back = len;
-		while (back > 0 && ((unsigned char)out[back - 1] & 0xC0) == 0x80)
-			back--;
-		if (back > 0)
-			out[back - 1] = '\0';
+	len = (size_t)wpe_fmt_cut_len(s, INIT_NAME_SHOWN_MAX);       /* never inside a letter */
+	if (len + 1 > n)
+		len = n - 1;
+	for (i = 0; i < len; i++) {
+		out[i] = s[i];
+		if ((unsigned char)s[i] < INIT_FIRST_PRINTABLE || (unsigned char)s[i] == INIT_DEL)
+			out[i] = '?';
 	}
+	out[len] = '\0';
 }
 
 /** init_first_name -The name of the first entry of an array field (a string, or an object's "name"), in @out. */
@@ -74,23 +76,38 @@ static void init_first_name(struct json_object *v, char *out, size_t n)
 	init_shown(out, n, s);
 }
 
-/** init_say - The sentence: what the engine started with, and what to do. */
+/** init_end - Close a sentence builder; a sentence that could not be made is empty. */
+static void init_end(WpeFmtText *t, char *text)
+{
+	if (wpe_fmt_end(t, NULL) == WPE_FMT_FAILED)
+		text[0] = '\0';
+}
+
+/** init_say -The sentence: what the engine started with, and what to do. */
 static void init_say(char *why, size_t n, const char *what, const char *name)
 {
+	WpeFmtText t;
+
+	wpe_fmt_begin_shown(&t, why, n);
+	wpe_fmt_add(&t, "[agent] the engine started with %s", what);
 	if (name[0])
-		(void)snprintf(why, n, "[agent] the engine started with %s (%s) that was not asked for, so the session was ended. %s",
-		               what, name, INIT_ADVICE);
-	else
-		(void)snprintf(why, n, "[agent] the engine started with %s that was not asked for, so the session was ended. %s",
-		               what, INIT_ADVICE);
+		wpe_fmt_add(&t, " (%s)", name);
+	wpe_fmt_add(&t, " that was not asked for, so the session was ended. %s", INIT_ADVICE);
+	init_end(&t, why);
 }
 
 /** init_note - The sentence for something of the engine's own settings: what it started with, and what that means. */
 static void init_note(char *why, size_t n, const char *what, const char *name)
 {
-	(void)snprintf(why, n, "[agent] the engine started with %s%s%s%s from its own settings: what it runs is outside "
-	               "the editor's questions. Remove it from those settings to keep every action in front of you.",
-	               what, name[0] ? " (" : "", name, name[0] ? ")" : "");
+	WpeFmtText t;
+
+	wpe_fmt_begin_shown(&t, why, n);
+	wpe_fmt_add(&t, "[agent] the engine started with %s", what);
+	if (name[0])
+		wpe_fmt_add(&t, " (%s)", name);
+	wpe_fmt_add(&t, " from its own settings: what it runs is outside the editor's questions. "
+	            "Remove it from those settings to keep every action in front of you.");
+	init_end(&t, why);
 }
 
 /* The permission modes that let the engine act without asking the editor.  A mode the gate does not know is
@@ -123,7 +140,7 @@ static void init_refused_tool(struct json_object *tools, const char *const *refu
 			continue;
 		for (k = 0; refused[k]; k++)
 			if (strcmp(json_object_get_string(e), refused[k]) == 0) {
-				(void)snprintf(out, n, "%s", refused[k]);
+				(void)wpe_fmt_shown(out, n, "%s", refused[k]);
 				return;
 			}
 	}
@@ -136,22 +153,33 @@ static void init_refused_tool(struct json_object *tools, const char *const *refu
  */
 static int init_own_settings(struct json_object *o, char *why, size_t n)
 {
-	char what[2 * INIT_NAME_SHOWN_MAX + 96], mname[INIT_NAME_SHOWN_MAX + 8] = "", pname[INIT_NAME_SHOWN_MAX + 8] = "";
-	char tmp[INIT_NAME_SHOWN_MAX + 1];
+	char what[2 * INIT_NAME_SHOWN_MAX + 96], tmp[INIT_NAME_SHOWN_MAX + 1];
+	WpeFmtText t;
 	int mcp = init_count(init_get(o, "mcp_servers")) > 0, plug = init_count(init_get(o, "plugins")) > 0;
 	int hook = init_count(init_get(o, "hooks")) > 0;
 
 	if (!mcp && !plug && !hook)
 		return WPE_HOST_INIT_OK;
-	init_first_name(init_get(o, "mcp_servers"), tmp, sizeof tmp);          /* each name stands behind its own word */
-	if (mcp && tmp[0])
-		(void)snprintf(mname, sizeof mname, " (%s)", tmp);
-	init_first_name(init_get(o, "plugins"), tmp, sizeof tmp);
-	if (plug && tmp[0])
-		(void)snprintf(pname, sizeof pname, " (%s)", tmp);
-	(void)snprintf(what, sizeof what, "%s%s%s%s%s%s%s", mcp ? "an MCP server" : "", mcp ? mname : "",
-	               mcp && plug ? ", " : "", plug ? "a plug-in" : "", plug ? pname : "",
-	               (mcp || plug) && hook ? " and " : "", hook ? "a hook" : "");
+	wpe_fmt_begin_shown(&t, what, sizeof what);
+	if (mcp) {                                       /* each name stands behind its own word */
+		init_first_name(init_get(o, "mcp_servers"), tmp, sizeof tmp);
+		wpe_fmt_add(&t, "an MCP server");
+		if (tmp[0])
+			wpe_fmt_add(&t, " (%s)", tmp);
+	}
+	if (mcp && plug)
+		wpe_fmt_add(&t, ", ");
+	if (plug) {
+		init_first_name(init_get(o, "plugins"), tmp, sizeof tmp);
+		wpe_fmt_add(&t, "a plug-in");
+		if (tmp[0])
+			wpe_fmt_add(&t, " (%s)", tmp);
+	}
+	if ((mcp || plug) && hook)
+		wpe_fmt_add(&t, " and ");
+	if (hook)
+		wpe_fmt_add(&t, "a hook");
+	init_end(&t, what);
 	init_note(why, n, what, "");
 	return WPE_HOST_INIT_NOTE;
 }

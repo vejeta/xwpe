@@ -646,13 +646,14 @@ static void test_a_name_with_a_pid_namespace_is_written_and_read_by_one_owner(vo
 static void other_table_child(const char *side, pid_t host_pid)
 {
 	char name[64];
+	pid_t inner;
 
 	if (unshare(CLONE_NEWUSER | CLONE_NEWPID) != 0)
 		_exit(77);
-	if (fork() != 0) {
-		int st;
-		(void)wait(&st);
-		_exit(WIFEXITED(st) ? WEXITSTATUS(st) : 1);
+	inner = fork();
+	if (inner != 0) {
+		int st = test_wait_child(inner, CHILD_END_MS);
+		_exit(st != -1 && WIFEXITED(st) ? WEXITSTATUS(st) : 1);
 	}
 	snprintf(name, sizeof name, "t-%ld-7.d", (long)host_pid);
 	(void)side;
@@ -677,11 +678,11 @@ static void test_a_side_folder_of_an_editor_of_the_first_table_is_left_by_an_edi
 	kid = fork();
 	if (kid == 0)
 		other_table_child(name, host);
-	(void)waitpid(kid, &st, 0);
-	if (WIFEXITED(st) && WEXITSTATUS(st) == 77) {
+	st = test_wait_child(kid, CHILD_END_MS);
+	if (st != -1 && WIFEXITED(st) && WEXITSTATUS(st) == 77) {
 		printf("SKIP: a pid namespace cannot be made here\n");
 	} else {
-		chk("the side folder of a living editor of the host stays when an editor of another pid table walks", WIFEXITED(st) ? WEXITSTATUS(st) : -1, 0);
+		chk("the side folder of a living editor of the host stays when an editor of another pid table walks", st != -1 && WIFEXITED(st) ? WEXITSTATUS(st) : -1, 0);
 	}
 	rmdir(path);
 }

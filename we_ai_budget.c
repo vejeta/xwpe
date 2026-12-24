@@ -322,7 +322,7 @@ void wpe_ai_result_origin_keep(int id, long n)
   }
  bg_kept[slot].id = id;
  bg_kept[slot].n = n;
- snprintf(bg_kept[slot].origin, sizeof bg_kept[slot].origin, "%s", bg_result_origin);
+ (void)WPE_FMT_SHOWN(bg_kept[slot].origin, "%s", bg_result_origin);
  if (!same)
   bg_kept_next = (bg_kept_next + 1) % BG_KEPT_ORIGINS;
 }
@@ -339,9 +339,9 @@ const char *wpe_ai_result_origin_kept(int id, long n)
 const char *wpe_ai_result_head_take(char *out, size_t n)
 {
  if (bg_result_origin[0])
-  snprintf(out, n, "%s%s" BG_DATA_HEAD_END, WPE_AI_TOOL_RESULT_DATA_HEAD, bg_result_origin);
+  (void)wpe_fmt_shown(out, n, "%s%s" BG_DATA_HEAD_END, WPE_AI_TOOL_RESULT_DATA_HEAD, bg_result_origin);
  else
-  snprintf(out, n, "%s", WPE_AI_TOOL_RESULT_HEAD);
+  (void)wpe_fmt_shown(out, n, "%s", WPE_AI_TOOL_RESULT_HEAD);
  bg_result_origin[0] = '\0';
  return out;
 }
