@@ -27,7 +27,7 @@ def _quit_box_screen(tmp_path, cols, rows, then=None):
     with WpeSession(str(tmp_path), "int a;\n", cols=cols, rows=rows, wait=1.5) as w:
         w.key("X", delay=0.4)
         w.menu(ALT.FILE, "q", delay=0.0)
-        assert wait_until(w, lambda: "Empty waste" in _blob(w), ASK_S, what="the quit box"), _blob(w)
+        assert wait_until(w, lambda: "[ ] Empty" in _blob(w), ASK_S, what="the quit box"), _blob(w)
         if then is not None:
             w.resize(*then)
             assert wait_until(w, lambda: w.display()[0].strip() != "", ASK_S, what="the screen at the new size")
@@ -44,6 +44,20 @@ def test_the_quit_box_after_a_resize_is_the_box_a_screen_of_that_size_opens(tmp_
     fresh = _quit_box_screen(tmp_path / "b", *then)
     assert after == fresh, "the resized box is not the box of its size:\n%s\n---\n%s" % ("\n".join(after),
                                                                                      "\n".join(fresh))
+
+
+# @scenario SC-editor-end-121
+@pytest.mark.parametrize("cols", [40, 36, 33, 30])
+def test_the_check_box_of_the_quit_box_takes_its_letter_on_a_narrow_screen(tmp_path, cols):
+    """The box with its words cut still fits the screen, so it is not held: `e` ticks the wastebasket."""
+    _basket(tmp_path)
+    with WpeSession(str(tmp_path), "int a;\n", cols=cols, rows=24, wait=1.5) as w:
+        w.key("X", delay=0.4)
+        w.menu(ALT.FILE, "q", delay=0.0)
+        assert wait_until(w, lambda: "[ ] Empty" in _blob(w), ASK_S, what="the quit box"), _blob(w)
+        w.key("e", delay=0.4)
+        assert wait_until(w, lambda: "[X] Empty" in _blob(w), ASK_S, what="the box ticked"), _blob(w)
+        w.key(ESC, delay=0.4)
 
 
 # @scenario SC-editor-end-121

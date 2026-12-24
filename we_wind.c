@@ -1711,8 +1711,6 @@ static void e_message_add_buttons(W_OPTSTR *o, const E_MsgTable *t)
  }
 }
 
-/* What a message box is built from for as long as it is open: what the caller asked for (kept, so each new
-   screen size decides again from it), and the table of the layout the screen has now. */
 /* Words a box makes again for each screen size: its text and the label of its check box are cut for the width
    the screen has, so they cannot be kept as the copy that was cut at the opening. */
 typedef struct
@@ -1725,6 +1723,8 @@ typedef struct
  size_t  label_size;
 } E_MsgWords;
 
+/* What a message box is built from for as long as it is open: what the caller asked for (kept, so each new
+   screen size decides again from it), and the table of the layout the screen has now. */
 typedef struct
 {
  const E_MsgTable *given;    /* the caller's table */
@@ -4852,8 +4852,10 @@ static int e_quit_line_cells(void)
  return(cells);
 }
 
-/* The room a check box's words keep free for its mark and the frame. */
-#define E_QUIT_CHECK_ROOM 16
+/* The room a check box's words keep free for its mark, the box's margins and its frame, so the whole box
+   (the words, E_MSG_CHECK_COLS and the frame) is not wider than the screen: a box that does not fit is held
+   and takes no letter of its check box. */
+#define E_QUIT_CHECK_ROOM 21
 #define E_QUIT_CHECK_CELLS_MIN 10
 
 /**
