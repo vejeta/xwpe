@@ -1470,8 +1470,9 @@ def apply(state, action):
         saved_pt = st.pt
         st.pt = list(state.pt)
         # a line command takes the markers with their lines; every other change pushes only the markers behind it
-        # (a Change All has many places: each row's marker goes by the row's own bytes)
-        if name in lines.LINE_ACTIONS or name == "replace_all":
+        # (a Change All, the two help marks round a block and the CRs of a new line break style have many places: each
+        # row's marker goes by the row's own bytes)
+        if name in lines.LINE_ACTIONS or name in HELP_MARK_STEPS or name in ("replace_all", "eol_toggle"):
             where = BY_PLACE_NONE
         else:
             where = BY_PLACE_BEFORE_IT
@@ -1485,6 +1486,8 @@ def apply(state, action):
     else:
         removed = {}
     _after_key(st, name, pre)
+    if name in ("block_indent", "block_unindent") and st.undo and (not state.undo or st.undo[-1] is not state.undo[-1]):
+        st.undo[-1].after.mb, st.undo[-1].after.me = st.mb, st.me      # the block goes back on its rows last
     if removed and st.undo and (not state.undo or st.undo[-1] is not state.undo[-1]):
         st.undo[-1].mk_undo = _marker_notes(st, removed)       # a full list drops its oldest step
     if name not in POSITION_NEUTRAL:
@@ -2057,6 +2060,7 @@ def _replace_selection(st, rows, action, sel):
         rows.insert_blank(rows.nlines)
         st.y, st.x = rows.nlines - 1, 0
     if name == "type":
+        st.ai = None                # what the user typed is no unused indent, though it be a blank over a blank
         if not st.ins & INS_INSERT:
             st.fired.append("sel_overwrite")
         rows.ins_nchar(action.arg, st.x, st.y)
@@ -2440,6 +2444,9 @@ def _delete_word(st, rows):
     if x < len(data):
         c = su_lblk(x, rows.cstr(y))
         rows.del_nchar(x, y, c - x)
+        if y >= rows.nlines:                    # the last row went whole: the text ends at the row above
+            st.y = rows.nlines - 1
+            st.x = rows.str_len(st.y)
     elif rows.bufs[y][x] == WR:
         rows.del_nchar(x, y, 1)
     elif x >= len(data) and y < rows.nlines - 1:
@@ -2515,6 +2522,10 @@ def _marks_after_taking_out(live_rows, live_marks, new_rows, start, end):
             off -= last - first
         elif off > first:
             off = first
+        here = off - new_starts[point[0]] if point[0] < len(new_rows) else -1
+        if here > 0 and here == len(new_rows[point[0]].data) and new_rows[point[0]].end == SOFT:
+            points.append((point[0], here))     # the end of a soft row is a place of that row: a mark there stays on it
+            continue
         points.append(_offset_point(new_rows, new_starts, off))
     return tuple(points)
 
@@ -2878,11 +2889,12 @@ def _markers_of_replaced_text_to_its_start(st, step, live_rows, live_pt):
             st.pt[n] = _offset_point(st.rows, starts, a)
 
 
-def _markers_behind_an_enter_go_back(st, step, live_rows, live_pt):
-    """Ctrl-U of an Enter takes out the line break it put in, and its indent: a marker behind them stays with its
-    character and goes back by those bytes.  One at the start of the new row lands on the end of the row above, not on
-    the start of the row behind."""
-    if step.action.name != "enter" or step.undo_marks is not None or step.after.cursor <= step.before.cursor:
+def _markers_behind_text_put_in_go_back(st, step, live_rows, live_pt):
+    """Ctrl-U of an Enter takes out the line break it put in, and its indent, and that of a Copy or a Paste its text: a
+    marker behind them stays with its character and goes back by those bytes, one inside them goes to where they
+    began.  One at the start of the new row of an Enter lands on the end of the row above, not on the start of the row
+    behind."""
+    if step.action.name not in ("enter", "block_copy", "edit_paste") or step.undo_marks is not None or step.after.cursor <= step.before.cursor:
         return
     live, live_starts = _text_offsets(live_rows)
     now, _starts = _text_offsets(st.rows)
@@ -3042,7 +3054,7 @@ def _undo(st):
     _restore(st, step.before)
     removed = _follow_markers(st, live_rows, st.rows, stay=_replay_leaves_markers(step))
     _markers_of_replaced_text_to_its_start(st, step, live_rows, live_pt)
-    _markers_behind_an_enter_go_back(st, step, live_rows, live_pt)
+    _markers_behind_text_put_in_go_back(st, step, live_rows, live_pt)
     _bring_markers_back(st, standing)
     step.mk_redo = _marker_notes(st, removed)
     st.save_known = False
@@ -3056,9 +3068,12 @@ def _undo(st):
         # last: the cursor stands where the block began
         st.y, st.x = step.before.mb
         st.x = utf8_glyph_floor(st.rows[st.y].data, st.x) if 0 <= st.y < len(st.rows) else 0
+    elif step.action.name in ("block_copy", "edit_paste") and step.undo_marks is None:
+        st.fired.append("undo_cursor_behind_text")
+        st.y, st.x = step.before.cursor     # where the copy went in, wherever a diff of equal bytes would name it
     elif _brings_its_block(step):
         st.fired.append("undo_cursor_behind_text")
-        st.y, st.x = step.before.me     # behind the block, wherever a diff of equal bytes would name its end
+        st.y, st.x = step.before.me    # behind the block, wherever a diff of equal bytes would name its end
     elif _cursor_follows_returned_text(step):
         _put_cursor_behind_returned_text(st, step.after.rows, step.before.rows,
                                          _acted_at(step),
@@ -3089,7 +3104,11 @@ def _undo(st):
         st.fired.extend(["undo_marks_live"])
         st.mb, st.me = live_marks
         put_in = _record_put_in(step)
-        if put_in is not None:
+        if _is_overwrite_step(step) and live_marks == (step.after.mb, step.after.me):
+            # a character typed over another: the block still stands as the key left it, so the one it found comes
+            # back (E_UNDO_BLOCK_KEPT)
+            st.mb, st.me = step.before.mb, step.before.me
+        elif put_in is not None:
             # the bytes the change put in, where the record says: they are taken out
             st.mb, st.me = _marks_after_taking_out(live_rows, live_marks, step.before.rows,
                                                    *put_in)
@@ -3139,7 +3158,7 @@ def _view_from_line_record(st, pieces, step):
     (st.mb, st.me), (y, x) = view
     if y >= len(st.rows):       # the row the record names is gone: e_buffer_cursor_set clamps
         y = max(len(st.rows) - 1, 0)
-        x = 0
+        x = min(x, len(st.rows[y].data)) if st.rows else 0
     st.y, st.x = y, x
 
 
@@ -3186,6 +3205,9 @@ def _redo(st):
     elif step.action.name == "block_move" and _brings_its_block(step):
         st.fired.append("undo_cursor_behind_text")
         st.y, st.x = step.after.me
+    elif step.action.name in ("block_copy", "edit_paste"):
+        st.fired.append("undo_cursor_behind_text")
+        st.y, st.x = step.after.cursor      # behind the copy, wherever a diff of equal bytes would name its end
     elif _cursor_follows_returned_text(step):
         _put_cursor_behind_returned_text(st, step.before.rows, step.after.rows,
                                          _acted_at(step), last_piece=True,
@@ -3196,9 +3218,14 @@ def _redo(st):
     st.fired.extend(["undo_marks_span"])
     if _is_overwrite_step(step):
         st.mb, st.me = live_marks             # a byte written over another marks nothing
-    elif step.action.name in ROWS_RECORD_STEPS:
+        if live_marks == (step.before.mb, step.before.me):
+            st.mb, st.me = step.after.mb, step.after.me     # the block as the key found it: as the key left it, again
+    elif step.undo_marks is not None and step.action.name in SELECTION_REPLACERS:
+        st.mb, st.me = step.after.mb, step.after.me      # a selection goes again as it went: nothing stays marked
+    elif step.action.name in ROWS_RECORD_STEPS and _record_removed(step) is None:
         # these commands make rows records, which keep the block the step left: Redo gives that block back, so a
-        # paste in the Selection mode marks nothing and a delete or a cut leaves nothing marked
+        # paste in the Selection mode marks nothing and a delete or a cut leaves nothing marked (one inside a row is
+        # a character change, below)
         st.fired.append("redo_rows_record_block")
         st.mb, st.me = step.after.mb, step.after.me
     elif _replay_rule(step, redo=True) == "span" and step.action.name != "enter":
@@ -3208,6 +3235,8 @@ def _redo(st):
         else:
             _marks_on_inserted(st, step.before.rows, step.after.rows,
                                (step.after.mb, step.after.me), _acted_at(step))
+            if st.mb == st.me:      # no text came back: the block the action left
+                st.mb, st.me = step.after.mb, step.after.me
     elif (step.action.name == "enter" and step.undo_marks is None
           and (step.after.cursor[1] == 0 or _span(step.before.rows, step.after.rows) is None)):
         # a break with no indent is the text it put in, from the cursor
@@ -3279,9 +3308,19 @@ def _fold_break_cr(st):
     eol_fold_break_cr).  A CR inside a line, or at the end of a row that wraps
     into the next, is text and stays."""
     st.fired.append("eol_fold_break_cr")
+    for step in st.undo + st.redo:
+        # a row the step did not touch is the same row in both its texts: Ctrl-U gives it as it is now, folded
+        after = {r.ident: r for r in step.after.rows}
+        for row in step.before.rows:
+            other = after.get(row.ident)
+            if (other is not None and other.data == row.data and row.end == other.end == HARD
+                    and row.data.endswith(b"\r")):
+                row.data = other.data = row.data[:-1]
     for row in st.rows:
         if row.end == HARD and row.data.endswith(b"\r"):
             row.data = row.data[:-1]
+            st.mb, st.me = [(y, min(x, len(row.data))) if 0 <= y < len(st.rows) and st.rows[y] is row else (y, x)
+                            for y, x in (st.mb, st.me)]     # a mark behind the CR stays on its line
             st.save += 2 * SAVE_PER_LINE      # e_buffer_set_line counts a replaced line as two changes
 
 

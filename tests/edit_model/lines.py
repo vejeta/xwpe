@@ -158,7 +158,7 @@ def _place_restore(st, noted, sh):
         st.mb = (noted["begin"][0] + sh.run, noted["begin"][1])
         st.me = (noted["end"][0] + sh.run, noted["end"][1])
         st.block_open = False       # e_buffer_block_set writes the block's ends
-    st.y = cursor_y
+    st.y = min(cursor_y, len(st.rows) - 1)      # the block's end can go past the last row; the cursor cannot
     st.x = noted["cursor"][1]
     if 0 <= st.y < len(st.rows):
         st.x = model.utf8_glyph_floor(st.rows[st.y].data, st.x)

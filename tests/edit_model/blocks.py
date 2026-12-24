@@ -339,6 +339,8 @@ def splice_text(st, a, b, ins, first_row=None):
         new_rows = [(b"", SOFT)]
         counts = [1]
     old_ident = rows[fr].ident
+    if a == s0 and b > a and not ins and b < e0:
+        old_ident = rows[last[0]].ident     # the lines above went whole: what is left is the last one, its breakpoint with it
     first_owner = 0
     at_line_start = (a == s0 and a == b and ins.endswith(b"\n"))
     if at_line_start:

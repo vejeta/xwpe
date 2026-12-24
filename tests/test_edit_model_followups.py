@@ -839,6 +839,31 @@ def test_the_model_deletes_and_gives_back_a_whole_selection(tmp_path, row_name, 
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("row_name,seed,steps,fields", [
+    ("r003", 5, 105, ("cursor",)),("r052", 4, 88, ("cursor",)),
+    ("r064", 3, 106, ("cursor",)), ("r070", 4, 116, ("cursor",)),
+    ("r010", 4, 58, ("marks",)), ("r013", 3, 57, ("marks",)), ("r026", 4, 72, ("marks",)), ("r047", 3, 138, ("marks",)),
+    ("r057", 4, 32, ("marks",)), ("r062", 6, 119, ("marks",)), ("r075", 1, 102, ("marks",)),
+    ("r023", 8, 27, ("text",)), ("r036", 7, 72, ("text",)), ("r080", 4, 141, ("text",)),
+    ("r063", 5, 96, ("breakpoints",)),
+    ("r036", 5, 29, ("markers",)), ("r053", 3, 123, ("markers",)), ("r059", 3, 74, ("markers",)),
+    ("r075", 6, 45, ("markers",)),
+])
+def test_the_model_follows_the_editor_where_the_text_alone_names_two_places(tmp_path, row_name, seed, steps, fields):
+    """Walks where the model was wrong and the editor kept to the manual: the cursor at the end of the text after a last
+    row went, or behind what a Copy put in; the block a replay gives back; the CR that goes with a new line break
+    style, also out of what Ctrl-U gives; a blank typed over a blank, which is no unused indent any more; the
+    breakpoint of the line below a deleted one; the markers when a change has more than one place."""
+    from edit_model import covering, lockstep
+    row = next(r for r in covering.load() if r.name == row_name)
+    walked = lockstep.Walk(str(tmp_path), None, seed, steps, row=row).run()
+    assert walked.steps_run >= steps, "the walk did not run to its end: %d" % walked.steps_run
+    bad = [(d["step"], d["action"], d["field"], d["model"], d["editor"]) for d in walked.disagreements
+           if d["field"] in fields]
+    assert bad == [], bad
+
+
+# @scenario SC-edit-model-26
 def test_ctrl_u_of_a_block_delete_marks_the_block_again_as_it_was(tmp_path):
     """Editor chapter, Blocks: Ctrl-U after Block > Delete marks the text that came back as the block it was.  The
     shrunk list of a walk on row r024: the block is the line break at the end of the first line; with two equal line
