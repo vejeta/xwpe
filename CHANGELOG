@@ -3032,6 +3032,16 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* On a system that cannot make the private copy the review's hooks run in (macOS,
+  a Linux without bubblewrap, or the assistant's containment set to Off), `c` no
+  longer runs the hooks, the staging and a commit on your own files.  A commit
+  that git refused (a locked branch) used to leave the listed files staged in
+  your index, and a commit that went through was made twice.  Where the
+  repository has no commit hook, `c` makes the one commit and a refusal leaves
+  the index as it was; where it has one, the pane says the editor will not run
+  it there and to commit in your shell.
+  Rows: tests/test_ai_changeset.py.
+
 * On NetBSD with pkgsrc's libraries installed, ./configure gives an editor
   that loads one copy of libfreetype and libfontconfig.  pkgsrc's Cairo and
   Pango bring their own, beside the ones of the system's X11R7, and an editor
