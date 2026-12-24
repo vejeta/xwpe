@@ -2587,6 +2587,24 @@ int wpe_paint_box_key(WpeAsk *ask)
 }
 
 /**
+ * wpe_paint_keys_behind - How many keys were there already behind the one just read?
+ *
+ * What the user gets: "yes" and a line end that come in one piece are text and
+ * no answer, also from a terminal that does not mark a paste.  A finger gives
+ * one key at a time.  The keys stay kept for the question to drop
+ * (wpe_paint_ask_again).
+ */
+int wpe_paint_keys_behind(void)
+{
+ int before = paint_kept_n;
+
+ if (!paint_desk_known || !paint_desk.typed_take || paint_hold_depth > 0)
+  return 0;
+ paint_kept_take_display(PAINT_TAKE_ESC_IS_A_KEY);
+ return paint_kept_n - before;
+}
+
+/**
  * wpe_paint_keys_waiting_text - How many text keys wait to be read now.
  *
  * What the user gets: a question that is about to be drawn can tell a user who

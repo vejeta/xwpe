@@ -109,6 +109,27 @@ def test_two_keys_in_one_breath_say_no_yes(tmp_path, kind, keys):
         q.says(s, "yes")
 
 
+# @scenario SC-ai-two-keys-08
+@pytest.mark.parametrize("kind", QUESTIONS)
+@pytest.mark.parametrize("text", ["y\r", "yes\r", "you are to do this\rand that\r", "no, wait\r", "\r\r"],
+                         ids=["y-Enter", "yes-Enter", "a-sentence", "no-first", "Enters"])
+@pytest.mark.parametrize("his", [False, True], ids=["by-itself", "Alt-A-O"])
+def test_a_text_in_one_piece_answers_nothing(tmp_path, kind, text, his):
+    """A terminal that does not mark a paste gives it as keys, all at once.  Neither its y nor its n is an answer,
+    also not at a question he opened himself; the question stays, and a y alone after a second answers."""
+    q = Asked(tmp_path, kind, **{gui_owner.KEEP_ANSWER_SILENCE: "1"})
+    with q.ws.start() as s:
+        q.opens(s)
+        s._drain(1.5)
+        if his:
+            s.key(ALT.AI, delay=0.4)
+            s.key("o", delay=0.8)
+        s.key(text, delay=1.5)
+        assert q.answer() is None, "it answered %s:\n" % q.answer() + q.ws.trace()[-1200:]
+        s.key("y", delay=0.5)
+        q.says(s, "yes")
+
+
 # @scenario SC-ai-two-keys-02
 @pytest.mark.parametrize("kind", QUESTIONS)
 def test_alt_a_o_wakes_a_question_that_is_awake_and_answers_nothing(tmp_path, kind):

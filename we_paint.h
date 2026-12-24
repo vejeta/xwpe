@@ -369,6 +369,8 @@ int wpe_paint_ask_dropped_key(const struct WpeAsk *ask);
 /* How many text keys are waiting to be read right now (typed before a question
    is drawn); they stay queued, a question's first read drops them. */
 int wpe_paint_keys_waiting_text(void);
+/* How many keys came in one piece with the key just read? */
+int wpe_paint_keys_behind(void);
 /* Does this key answer a guarded question at once: Esc, Alt with a letter,
    a click, a new size? */
 int wpe_paint_key_answers_at_once(int c);

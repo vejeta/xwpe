@@ -14043,6 +14043,24 @@ void wpe_ai_question_settled(const WpeAsk *ask)
 }
 
 /**
+ * ai_question_drops_piece - More came in one piece with this key: it is text, and none of it answers.
+ * @ask: the question; @c: the first key of the piece.
+ *
+ * What the user gets: a text that begins with a y, pasted by a terminal that
+ * does not mark a paste, runs nothing.  The rest of it is dropped as what was
+ * typed before a question is, the second begins again, and the question says
+ * to press the key again.  Two keys that a slow line brings together have to
+ * be pressed again too.
+ */
+static void ai_question_drops_piece(WpeAsk *ask, int c)
+{
+ wpe_ai_trace("question dropped text that came in one piece");
+ g_ai_net_by_key = 0;
+ wpe_paint_ask_again(ask);
+ ai_question_say_repeat(c);
+}
+
+/**
  * wpe_ai_question_key - Read the key of a question of the assistant.
  * @ask: the question, as wpe_paint_ask_key takes it.
  *
@@ -14069,6 +14087,12 @@ int wpe_ai_question_key(WpeAsk *ask)
    }
    if (!g_ai_net_in_pane && !g_ai_net_prefix)
     return WPE_AI_QUESTION_NOTE;  /* the box draws its key row again: it is awake now, or that key did nothing */
+   continue;
+  }
+  if (g_ai_net_armed && (ai_key_is_text(c) || ai_key_is_enter(c)) && wpe_paint_keys_behind() > 0) {
+   ai_question_drops_piece(ask, c);
+   if (!g_ai_net_in_pane)
+    return WPE_AI_QUESTION_NOTE;
    continue;
   }
   if (g_ai_net_armed && !g_ai_net_enter_ok && !g_ai_net_can_wait && ai_key_is_enter(c)) {        /* a review takes no Enter at all, and says so */
