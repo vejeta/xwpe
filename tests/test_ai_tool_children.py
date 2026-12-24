@@ -31,7 +31,7 @@ import gui_owner
 import procinfo
 import program_gate
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
-                        wait_screen, wait_trace, wait_until)
+                        wait_review_answerable, wait_screen, wait_trace, wait_until)
 
 pytestmark = requires("enable-ai")
 
@@ -501,7 +501,9 @@ def test_ending_a_hosted_session_ends_an_engine_deaf_to_sigterm(tmp_path):
             answered = wait_screen(s, "turn complete", 8)
             s.key(ALT.AI); s.key("g", delay=0.8)
             s.key("\r", delay=0.8)                     # an empty task ends the session
-            s.key("a", delay=0.5)                      # the review: keep everything
+            # The review came by itself: the user opens it, then keeps everything.
+            wait_review_answerable(s, trace, he_opens_it=True)
+            s.key("a", delay=0.5)
             ended = wait_screen(s, "session ended", 4)
             gone = pid is not None and _gone_within(s, pgid, GONE_LIMIT_S)
             txt = _trace(trace)
