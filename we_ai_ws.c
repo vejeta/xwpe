@@ -6502,7 +6502,8 @@ static int ws_restore_snapshot(FENSTER *f, const char *path)
  if (ws_snapshot_path(snap, sizeof snap, image) != 0) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
  text = ws_read_before_image(snap, &len, &ro);
  if (!text) return ws_revert_failed(f, "restore", path, WS_NO_BEFORE_IMAGE);
- rc = ws_restore_before_image(f, path, text, len);
+ rc = ws_take_link_away(f, path);
+ if (rc == 0) rc = ws_restore_before_image(f, path, text, len);
  free(text);
  return rc;
 }
