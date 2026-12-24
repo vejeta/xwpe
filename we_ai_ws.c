@@ -12013,7 +12013,7 @@ static void ws_facts_take_repository(WpeGitFacts *facts, const char *dir, const 
  size_t len;
  char *buf = ws_git_answer(dir, WS_GIT_FACTS_REPO_HOOKS, 0, &len);
 
- if (!ws_hooks_answer_is_path(buf)) wpe_gitfacts_fail(facts);
+ if (!buf) wpe_gitfacts_fail(facts);
  else if (wpe_gitfacts_take_hooks(facts, buf, dir) != 0) wpe_gitfacts_fail(facts);
  free(buf);
  buf = ws_git_answer(dir, WS_GIT_FACTS_REPO_CONFIG, 0, &len);
@@ -12126,7 +12126,7 @@ static void ws_facts_take_answer(WpeGitFacts *facts, const WsFactsPlace *place, 
   ws_facts_take_repository(facts, place->dir, place->top);
   return;
  }
- if (!ws_hooks_answer_is_path(a->hooks) || wpe_gitfacts_take_hooks(facts, a->hooks, place->dir) != 0) wpe_gitfacts_fail(facts);
+ if (wpe_gitfacts_take_hooks(facts, a->hooks, place->dir) != 0) wpe_gitfacts_fail(facts);
  if (wpe_gitfacts_take_config(facts, a->config, a->len, place->top) != 0) wpe_gitfacts_fail(facts);
 }
 
