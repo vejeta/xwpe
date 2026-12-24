@@ -5825,8 +5825,8 @@ static void e_break_settle(BUFFER *b)
 int e_car_ret(BUFFER *b, SCHIRM *s)
 {
  ECarRetPlan plan;
- POINT before = b->b, after;
- int y, pieces, at_wrap = (before.x == 0 && wpe_row_is_continuation(b, before.y));
+ POINT before = b->b;
+ int y, at_wrap = (before.x == 0 && wpe_row_is_continuation(b, before.y));
 
  if (at_wrap)
   e_buffer_cursor_set(b, before.y - 1, wpe_row_len(b, before.y - 1));
@@ -5840,14 +5840,7 @@ int e_car_ret(BUFFER *b, SCHIRM *s)
  e_buffer_step_begin(b);
  if (e_edit_action_run(b, y, y, E_BUFFER_FAULT_ENTER, "a line break", e_car_ret_pieces,
                        &plan) == E_BUFFER_OK)
- {
-  pieces = e_buffer_step_pieces(b);
-  e_break_settle(b);
-  after = b->b;
-  if (at_wrap || e_buffer_step_pieces(b) > pieces)     /* rows changed that the cursor is not on */
-   e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &before, &after);
-  e_auto_indent_mark_new_line(b, plan.indent);
- }
+  e_auto_indent_mark_new_line(b, plan.indent);     /* the rows of both lines are filled as the key ends */
  else if (at_wrap)
   e_buffer_cursor_set(b, before.y, before.x);
  e_buffer_step_end(b);
@@ -6134,6 +6127,7 @@ static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *w
  {
   after = b->b;
   e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &behind, &after);
+  e_buffer_deleted_mark(b, e_buffer_step_pieces(b), &p.begin, &p.end);
  }
  else
   e_buffer_cursor_set(b, was->y, was->x);

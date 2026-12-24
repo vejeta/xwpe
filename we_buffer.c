@@ -2135,10 +2135,13 @@ static void buffer_block_set(BUFFER *b, const POINT *blk)
  *
  * So the Undo of an Enter with auto-indent, a Ctrl-K I or a Change All
  * gives the user back the block they had, and its Redo the block the
- * action left, whatever they marked in between.
+ * action left, whatever they marked in between.  A step that has named the
+ * text it took out (e_buffer_deleted_mark) keeps that.
  */
 static void buffer_step_block_keep(BUFFER *b, Undo *rec)
 {
+ if (rec->flags & E_UNDO_BLOCK_AS_STEP)
+  return;
  if (!buffer_block_get(b, rec->blk_after))
   return;
  rec->blk_before[0] = b->step_blk[0];
@@ -3866,11 +3869,11 @@ static Undo *buffer_settle_record(const BUFFER *b, const BufferSettle *w)
  Undo *rec = b->ud;
  int y, from, to;
 
- if (rec == NULL || rec->type != E_UNDO_LINES || rec->n_new <= 0)
+ if (rec == NULL || rec->type != E_UNDO_LINES)
   return(NULL);
- from = rec->span < w->y ? rec->span : w->y;
- to = rec->span + rec->n_new > w->y + w->n_del ? rec->span + rec->n_new : w->y + w->n_del;
- for (y = from; y < to - 1; y++)
+ from = rec->span < w->y ? rec->span + rec->n_new : w->y + w->n_del;
+ to = rec->span < w->y ? w->y : rec->span;
+ for (y = from; y < to; y++)
   if (wpe_row_ends_line(b, y))
    return(NULL);
  return(rec);
@@ -6330,7 +6333,22 @@ static int buffer_carry_offset(const Undo *rec, int off)
   return(off);
  if (off >= rec->at + rec->n_in)
   return(off - rec->n_in + rec->n_out);
- return(rec->at > 0 ? rec->at : 0);
+ return(rec->at);
+}
+
+/* Is @p on a row above those of record @rec, behind the place its change starts at?
+   The record leaves out a row that reads the same after the change, though its last
+   letters came up from below.  @off: receives the byte, negative as rec->at is. */
+static int buffer_carry_above(const BUFFER *b, const Undo *rec, const POINT *p, int *off)
+{
+ int y;
+
+ if (rec->at >= 0 || p->y < 0 || p->y >= rec->span)
+  return(0);
+ *off = p->x;
+ for (y = p->y; y < rec->span; y++)
+  *off -= b->bf[y].nrc;
+ return(*off > rec->at);
 }
 
 /* Before the splice: read every carried mark that stands on the rows the
@@ -6338,13 +6356,19 @@ static int buffer_carry_offset(const Undo *rec, int off)
 static void buffer_carry_take(BUFFER *b, const Undo *rec, BufferCarry *c)
 {
  POINT *m[BUFFER_MARKS_MAX];
- int i, n = buffer_marks(b, m);
+ int i, off, n = buffer_marks(b, m);
 
  c->n = 0;
  for (i = 0; i < n && c->n < BUFFER_CARRY_MAX; i++)
  {
   if (i == BUFFER_MARK_AI)
    continue;
+  if (buffer_carry_above(b, rec, m[i], &off))
+  {
+   c->slot[c->n] = i;
+   c->off[c->n++] = buffer_carry_offset(rec, off);
+   continue;
+  }
   if (m[i]->y < rec->span || m[i]->y > rec->span + rec->n_new)
    continue;
   if (m[i]->y == rec->span + rec->n_new &&    /* only a marker at the start of the row below */
@@ -10866,6 +10890,32 @@ void e_buffer_selection_block_keep(BUFFER *b, int n)
   rec->blk_after[0] = blk_after[0];
   rec->blk_after[1] = blk_after[1];
   rec->flags |= E_UNDO_STEP_BLOCK | E_UNDO_BLOCK_AS_STEP;
+ }
+}
+
+/**
+ * e_buffer_deleted_mark - Make Ctrl-U mark the text from @begin to @end, which the
+ * @n newest records took out, and Ctrl-R leave nothing marked at @begin.
+ *
+ * What the user gets: a word or the end of a line that stood on several rows comes
+ * back marked, as one that stood on a single row does.  It is the mark of an Undo
+ * and goes when the cursor leaves it, not a block of the user's.
+ */
+void e_buffer_deleted_mark(BUFFER *b, int n, const POINT *begin, const POINT *end)
+{
+ const POINT text[WPE_BLOCK_ENDS] = {*begin, *end};
+ Undo *rec;
+ int flags = E_UNDO_STEP_BLOCK | E_UNDO_BLOCK_AS_STEP;
+
+ if (!buffer_block_same(text, b->step_blk))      /* else the user had marked it, and gets the block back */
+  flags |= E_UNDO_BLOCK_SIGN;
+ for (rec = b->ud; rec != NULL && n > 0; rec = rec->next, n--)
+ {
+  rec->blk_before[0] = *begin;
+  rec->blk_before[1] = *end;
+  rec->blk_after[0] = *begin;
+  rec->blk_after[1] = *begin;
+  rec->flags |= flags;
  }
 }
 

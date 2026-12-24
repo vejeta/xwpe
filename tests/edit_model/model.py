@@ -615,6 +615,7 @@ class Step:
         self.undo_cursor = None  # where Undo leaves the cursor, when the action says
         self.redo_cursor = None  # where Redo leaves the cursor, when the action says
         self.keeps_block = False # Undo and Redo give the block of the action itself, not of the moment of the replay
+        self.marks_what_went = False # Undo marks the text the key took out of several rows, Redo leaves nothing marked
         self.trims = False       # the key also took an unused auto-indent off (_ai_take_off)
         self.marks_at_undo = None  # the block the window had when Ctrl-U took the step back
         self.marks_at_redo = None  # and when Ctrl-R put it again
@@ -1599,7 +1600,7 @@ def apply(state, action):
                                               or (name == "tab" and not _tab_replaces_a_selection(state))))
         if name == "block_move" and not carried:
             _markers_go_with_the_block(st, state)
-        if (name == "block_indent" or (name == "tab" and _tab_shifts_lines(state))) and not carried:
+        if (name in ("block_indent", "block_unindent") or (name == "tab" and _tab_shifts_lines(state))) and not carried:
             _markers_on_shifted_lines(st, state)
         if carried:
             st.pt = saved_pt
@@ -1847,18 +1848,8 @@ def _fill_the_rows(st, before, name):
     if st.undo and (not before.undo or st.undo[-1] is not before.undo[-1]):
         step = st.undo[-1]
         step.after = Snapshot(st)
-        if name == "enter" and step.undo_marks is None:
-            _step_keeps_its_places(st, before, step)
-        elif step.redo_cursor is not None:
+        if step.redo_cursor is not None:
             step.redo_cursor = (st.y, st.x)
-
-
-def _step_keeps_its_places(st, before, step):
-    """Return changed rows the cursor is not on, or was pressed at the start of a wrapped row: Undo and Redo give the
-    cursor and the block back as they stood on each side of the key."""
-    step.undo_cursor, step.redo_cursor = (before.y, before.x), (st.y, st.x)
-    step.undo_marks = (before.mb, before.me)
-    step.keeps_block = True
 
 
 def _lines_of(rows):
@@ -1891,6 +1882,11 @@ def _markers_on_shifted_lines(st, before):
             st.pt[n] = _offset_point(st.rows, new_starts, new_starts[new[at][0]] + byte + put_in)
         elif put_in >= 0:
             st.pt[n] = _offset_point(st.rows, new_starts, new_starts[new[at][0]] + byte)
+        elif before.rows[first].end == SOFT and len(old) == len(new):
+            # Ctrl-K U over a line that wraps: the last blanks go, and what stood on them stands where they were (a line
+            # on one row has gone by its row already)
+            to = min(byte, blanks + put_in) if byte < blanks else byte + put_in
+            st.pt[n] = _offset_point(st.rows, new_starts, new_starts[new[at][0]] + to)
 
 
 def _markers_go_with_the_block(st, before):
@@ -1923,6 +1919,25 @@ def _markers_go_with_the_block(st, before):
 # How _follow_markers matches a marker to the text by position: not at all (a line command takes its lines with it),
 # or a marker before the first changed byte stays and one at the place text goes in is pushed behind it.
 BY_PLACE_NONE, BY_PLACE_BEFORE_IT = 0, 1
+
+
+def _follow_markers_of_a_replay(st, step, old_rows):
+    """_follow_markers for the Undo or Redo of @step.  Where its key made one change at a place the model knows, the
+    markers go by that place: one at or before it stays, as the editor's record says (buffer_carry_offset), one behind
+    keeps its letter.  A diff would have to guess it among equal letters."""
+    old_text, old_starts = _text_offsets(old_rows)
+    new_text, new_starts = _text_offsets(st.rows)
+    at, grown = _acted_at(step), len(new_text) - len(old_text)
+    there = None
+    if at is not None and grown and not step.line_record and step.undo_marks is None and not step.trims:
+        shorter, longer = sorted((old_text, new_text), key=len)
+        if shorter[:at] == longer[:at] and shorter[at:] == longer[at + abs(grown):]:
+            there = lambda off: off if off <= at else max(at, off + grown)      # noqa: E731
+    if there is None:
+        return _follow_markers(st, old_rows, st.rows, stay=_replay_leaves_markers(step))
+    noted = {n: old_starts[y] + min(x, len(old_rows[y].data)) for n, (y, x) in enumerate(st.pt) if 0 <= y < len(old_rows)}
+    st.pt = [_offset_point(st.rows, new_starts, there(noted[n])) if n in noted else p for n, p in enumerate(st.pt)]
+    return noted
 
 
 def _follow_markers(st, old_rows, new_rows, stay=False, apply=True, by_place=BY_PLACE_NONE, place=None,
@@ -2369,7 +2384,7 @@ def _edit(st, action):
         # a Tab over several lines indents them, as Ctrl-K I does
         blocks.apply_action(st, Action("block_indent"))
         return
-    before, st_before = Snapshot(st), st.copy()
+    before = Snapshot(st)
     rows = Rows(st)
     line_record = False
     st.word_cut = None
@@ -2409,8 +2424,6 @@ def _edit(st, action):
             st.undo[-1].undo_marks = sel
             # the cursor at the end of the selection it was at; where the key left it after Redo
             st.undo[-1].undo_cursor, st.undo[-1].redo_cursor = before.cursor, (st.y, st.x)
-        elif name == "enter" and at_wrap:
-            _step_keeps_its_places(st, st_before, st.undo[-1])
         elif name == "tab" and getattr(st, "tab_erased_to", None) is not None:
             # the blanks Tab erased are its first piece, so the last one an
             # Undo puts back: the cursor stands behind them, text changed or not
@@ -2419,8 +2432,11 @@ def _edit(st, action):
             # letters of several rows: one step of several pieces, Undo behind the text it gives back
             step = st.undo[-1]
             step.undo_cursor, step.redo_cursor = st.word_cut, (st.y, st.x)
-            step.undo_marks = (before.mb, before.me)
-            step.keeps_block = True
+            text, starts = _text_offsets(before.rows)
+            end = starts[st.word_cut[0]] + st.word_cut[1]
+            gone = len(text) - len(_text_offsets(st.rows)[0])
+            step.undo_marks = (_offset_point(before.rows, starts, end - gone), st.word_cut)
+            step.keeps_block = step.marks_what_went = True
         elif name == "delete_line":
             # the manual: Ctrl-U puts the cursor back where it was, and Ctrl-R where the key left it.  Said here and
             # not read from the editor's record, which would agree with itself whatever it holds
@@ -2462,6 +2478,7 @@ def _replace_selection(st, rows, action, sel):
     st.fired.extend(["sel_typing_replaces" if name in ("type", "enter", "tab")
                      else "sel_delete_keys", "sel_one_step", "sel_undo_marks"])
     markers = list(st.pt)
+    below = rows.ids[ey] if name == "enter" and ex == 0 and ey > by and ey < rows.nlines and rows.hard(ey - 1) else None
     delete_selection_bytes(st, rows, sel)
     if by >= rows.nlines and name in ("type", "tab", "enter"):
         # the selection was the whole of a last row with no line break: what
@@ -2477,6 +2494,8 @@ def _replace_selection(st, rows, action, sel):
         rows.ins_nchar(b"\t", st.x, st.y)
     elif name == "enter":
         _enter(st, rows)
+        if below is not None and st.y > by and below not in rows.ids[:st.y]:
+            rows.ids[st.y] = below      # the line the selection ended in front of stands there as before
     # a bookmark goes with its text from the rows the key began with to the
     # rows it ended with (step: _follow_markers); the half-way row with the
     # selection gone is no place for it to be put on
@@ -3267,7 +3286,8 @@ def _replay_sign(st, step, his):
     there (@his: before the action for an Undo, as it left it for a Redo); a step that says its own places gives the
     user's.  Such a mark ends when the cursor leaves it (_block_sign_ends).  A step that began with only such a mark
     gives one back."""
-    marked = (st.replay_run is not None and st.replay_run == (st.mb, st.me) and not step.keeps_block
+    marked = (st.replay_run is not None and st.replay_run == (st.mb, st.me)
+              and (step.marks_what_went or not step.keeps_block)
               and (st.mb, st.me) != his)
     st.block_sign = (marked or step.sign) and st.mb < st.me
 
@@ -3613,7 +3633,7 @@ def _undo(st):
     _restore(st, step.before)
     if step.eol is not None:
         st.eol = step.eol[0]
-    removed = _follow_markers(st, live_rows, st.rows, stay=_replay_leaves_markers(step))
+    removed = _follow_markers_of_a_replay(st, step, live_rows)
     _markers_of_replaced_text_to_its_start(st, step, live_rows, live_pt)
     _markers_behind_text_put_in_go_back(st, step, live_rows, live_pt)
     _bring_markers_back(st, standing)
@@ -3625,6 +3645,8 @@ def _undo(st):
     if step.keeps_block and step.undo_marks is not None:
         st.fired.append("block_undo_marks")
         st.mb, st.me = step.undo_marks
+        if step.marks_what_went:
+            st.replay_run = step.undo_marks
     elif deleted is not None:
         # the Undo of a block delete moves the lines back from the shell: the
         # block marks what came back, from where the record says it was cut
@@ -3745,7 +3767,7 @@ def _redo(st):
     _restore(st, step.after)
     if step.eol is not None:
         st.eol = step.eol[1]
-    removed = _follow_markers(st, live_rows, st.rows, stay=_replay_leaves_markers(step))
+    removed = _follow_markers_of_a_replay(st, step, live_rows)
     _bring_markers_back(st, standing)
     _markers_replayed(st, step, as_left, live_pt, live_rows, undo=False)
     step.mk_undo = _marker_notes(st, removed)
@@ -3769,7 +3791,9 @@ def _redo(st):
                                          pieces_reversed=step.action.name in HELP_MARK_STEPS)
     st.save_known = False
     st.fired.extend(["undo_marks_span"])
-    if step.keeps_block:
+    if step.marks_what_went:
+        st.mb = st.me = (st.y, st.x)
+    elif step.keeps_block:
         st.mb, st.me = step.after.mb, step.after.me
     elif _is_overwrite_step(step):
         st.mb, st.me = live_marks             # a byte written over another marks nothing
@@ -3802,7 +3826,11 @@ def _redo(st):
         # before to the cursor after, wherever among equal breaks or blanks
         # the diff of the text would put it; so is a break the diff cannot
         # name as one run (blanks of a row that went with it)
-        st.mb, st.me = st.replay_run = (step.before.cursor, step.after.cursor)
+        begin = step.before.cursor
+        if not step.trims:          # the line may be on other rows now
+            begin = _offset_point(step.after.rows, _text_offsets(step.after.rows)[1],
+                                  _text_offsets(step.before.rows)[1][begin[0]] + begin[1])
+        st.mb, st.me = st.replay_run = (begin, step.after.cursor)
     elif step.action.name == "enter" and step.undo_marks is None and len(step.pieces or ()) > 1:
         # it took an unused indent away too: the one run of text that is new, or the block the action left
         _marks_on_inserted(st, step.before.rows, step.after.rows, (step.after.mb, step.after.me))
