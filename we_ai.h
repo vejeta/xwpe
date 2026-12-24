@@ -1192,6 +1192,15 @@ const char *wpe_conv_engine(const WpeConv *c);            /* "" for the built-in
 int   wpe_conv_count(const WpeConv *c);                   /* the turns it holds */
 const char *wpe_conv_engine_session(const WpeConv *c);    /* the engine's own session word, "" when none */
 void  wpe_conv_set_engine_session(WpeConv *c, const char *id);   /* only a hosted talk takes one; only an id is kept */
+const char *wpe_conv_program(const WpeConv *c);          /* the real path of the program the talk was with, "" when none */
+void  wpe_conv_set_program(WpeConv *c, const char *path);
+int   wpe_conv_ended(const WpeConv *c);                  /* 1: the engine no longer knows the session, nothing to resume */
+void  wpe_conv_set_ended(WpeConv *c, int ended);
+/* A turn of a hosted talk, cut at a whole letter with a mark when longer than the record holds. */
+void  wpe_conv_append_bounded(WpeConv *c, wpe_ai_turn_role role, const char *content);
+/* "Clear conversation" takes the talks with every hosted engine of this window's folder away too: the files and the
+   session words.  Returns how many were removed; *failed (when given) how many could not be. */
+int   wpe_conv_clear_hosted(struct FNST *f, int *failed);
 /* The tools that run from here speak for this conversation: the folders granted for reading and the long results kept for
    the model are its own, so another folder's run or chat never reads them.  Returns the one that was in use, to put back. */
 WpeConv *wpe_conv_use(WpeConv *c);

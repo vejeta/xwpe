@@ -513,9 +513,17 @@ What you say to a hosted engine and what it answers are kept for the folder or
 project in a record of their own (the engine's name, its own session word, the
 turns), in the state folder with the same mode as the built-in conversation. The
 built-in chat and agent of the folder never receive those turns, and another
-engine never reads them. The next start of that engine says a talk is kept; type
-`/resume` as the task to go on with the engine's own session, any other task
-starts a new one. With no state folder nothing is kept, and the pane says so.
+engine never reads them. The record also holds the real path of the program it
+was with and what the session had read. The next start of that engine says a talk
+is kept; type `/resume` as the task to go on with the engine's own session (what
+it had read is read again before it starts, so a fetch it asks for is asked
+about as it was), any other task starts a new one. A command of your own
+(`XWPE_AI_HOST_CMD`) gets no session word: nothing is offered and `/resume` says
+so; another program of the same name gets none either. An engine that no longer
+knows the session ends the talk and adds nothing to it. An answer longer than
+64 KiB is kept cut, with a line that says so. Clear conversation (Alt-A N) clears
+these talks too, for every engine of the folder, and its line says so. With no
+state folder nothing is kept, and the pane says so.
 `y` covers that host until the conversation ends (the chat and a
 hosted session keep it from task to task until Clear conversation or the
 session's end), `n` / Esc denies it, and an address you typed yourself (in any

@@ -38,7 +38,11 @@ typedef struct {
  wpe_ai_turn_role *role;
  char            **content;
  char             *read;                            /* what the conversation had read, or NULL */
+ char             *program;                         /* a hosted engine's talk: the program it was with, or NULL */
+ int               ended;                           /* a hosted engine's talk: its session is gone, nothing to resume */
 } ws_session_in;
+/* The longest program path a talk with a hosted engine keeps. */
+#define WPE_AI_SESSION_PROGRAM_MAX 4096
 /* The most a saved "read" holds, with its end: a source the editor writes is shorter. */
 #define WPE_AI_SESSION_READ_MAX 200
 /* A file with no "read" at all is an older editor's: what the conversation read is unknown, and unknown counts as

@@ -656,6 +656,13 @@ static WpeCkRecord *ck_rec;
    never lists them and a revert never removes them. */
 #define WS_LEAF_MAX 96
 #define WS_ENGINE_MAX 96          /* the bytes of a hosted engine's name kept in its talk's record */
+/* The most a conversation's file holds, and the most the reader takes: a save drops the oldest turns until the file
+   is within it, so what was written is always read back. */
+#define WS_SESSION_FILE_MAX 1900000
+#define WS_SESSION_READ_LIMIT 2000000
+/* The most one turn of a hosted talk keeps; a longer one is cut at a whole letter with a mark that says so. */
+#define WS_HOSTED_TURN_MAX 65536
+#define WS_HOSTED_CUT_MARK "\n[the rest of this turn is not kept: it was longer than the kept talk holds]"
 static char   ck_leaf[WS_LEAF_MAX];
 static char **ck_mode_paths; static int ck_mode_n, ck_mode_cap;
 
@@ -4982,6 +4989,10 @@ struct WpeConv {
  char   place[WPE_PATH_SIZE]; /* the project file or folder this conversation is kept for, "" for a free slot */
  char   leaf[WS_LEAF_MAX];   /* the name of its file in the state folder */
  char   engine[WS_ENGINE_MAX]; /* the hosted engine whose talk this is, "" for the built-in conversation */
+ char  *program;             /* a hosted talk: the real path of the program it was with, or NULL */
+ int    ended;               /* a hosted talk: the engine no longer knows its session, there is nothing to resume */
+ int    base_n;              /* the turns the file held when this conversation last read or wrote it: what is after
+                                them is this editor's own, which a save adds to what another editor wrote meanwhile */
  int    held;                /* holders that began in it: a chat pane, a run, a plan; one that is held is never let go */
  unsigned long used;         /* when it was last opened: the oldest one at rest is the one let go */
  int    in_use;              /* the slot holds a conversation */
@@ -15396,6 +15407,9 @@ static void conv_empty(WpeConv *c)
  for (i = 0; i < c->n; i++) free(c->content[i]);
  free(c->role); free(c->content);
  c->role = NULL; c->content = NULL; c->n = 0;
+ c->base_n = 0;
+ free(c->program); c->program = NULL;
+ c->ended = 0;
  c->unkept_told = 0;
  c->dropped = 0;
  c->project_announced = 0;
@@ -15531,16 +15545,22 @@ int wpe_ai_old_session_file_due(FENSTER *f)
  return rc == 0;
 }
 
+/** conv_drop_oldest - Let the oldest turn go: the store keeps a bounded number, and a file a bounded size. */
+static void conv_drop_oldest(WpeConv *c)
+{
+ free(c->content[0]);
+ memmove(c->role, c->role + 1, (size_t)(c->n - 1) * sizeof *c->role);
+ memmove(c->content, c->content + 1, (size_t)(c->n - 1) * sizeof *c->content);
+ c->n--;
+ c->dropped++;
+ if (c->base_n > 0) c->base_n--;               /* the file's turns are counted from the same front */
+}
+
 void wpe_conv_append(WpeConv *c, wpe_ai_turn_role role, const char *content)
 {
  if (!c) return;
- if (c->n == WS_SESS_MAX) {                     /* drop the oldest turn */
-  free(c->content[0]);
-  memmove(c->role, c->role + 1, (size_t)(c->n - 1) * sizeof *c->role);
-  memmove(c->content, c->content + 1, (size_t)(c->n - 1) * sizeof *c->content);
-  c->n--;
-  c->dropped++;
- }
+ if (c->n == WS_SESS_MAX)                       /* drop the oldest turn */
+  conv_drop_oldest(c);
  c->role = realloc(c->role, (size_t)(c->n + 1) * sizeof *c->role);
  c->content = realloc(c->content, (size_t)(c->n + 1) * sizeof *c->content);
  c->role[c->n] = role;
@@ -15708,6 +15728,10 @@ static void ws_session_take(WpeConv *c, const ws_session_in *in)
  wpe_ai_resume_id_take(&c->cli, in->id);
  for (i = 0; i < in->n; i++) wpe_conv_append(c, in->role[i], in->content[i]);
  wpe_conv_set_read(c, in->read);
+ free(c->program);
+ c->program = in->program ? ws_strdup(in->program) : NULL;
+ c->ended = in->ended;
+ c->base_n = c->n;                              /* what the file holds now: the turns after these are this editor's */
 }
 
 /* The conversation whose resume word the editor's CLI word globals (e_ai_resume_session, e_ai_last_session_id) speak for
@@ -15738,7 +15762,7 @@ static void conv_load(WpeConv *c)
  ws_session_in in;
 
  if (ws_state_file_path(WS_SESSION_SUB, c->leaf, path, sizeof path) != 0) return;
- text = ws_read_file(path, 2000000);
+ text = ws_read_file(path, WS_SESSION_READ_LIMIT);
  if (!text) return;
  v = ws_session_parse(text, c->place, &in);
  free(text);
@@ -15748,7 +15772,7 @@ static void conv_load(WpeConv *c)
  }
  ws_session_take(c, &in);
  ws_session_in_free(&in);
- wpe_ai_trace("session load %s cli=%s n=%d", path, c->cli ? c->cli : "-", c->n);
+ wpe_ai_trace("session load %s cli=%zu n=%d", path, c->cli ? strlen(c->cli) : (size_t)0, c->n);   /* the word stays out of the trace */
 }
 
 /* The places let go to make room, newest last: a conversation that comes back from one of them is told so. */
@@ -15884,9 +15908,112 @@ WpeConv *wpe_conv_open_hosted(FENSTER *f, const char *engine)
  for (i = 0; name[i]; i++)                       /* a name is one line: no control byte reaches the record */
   if ((unsigned char)name[i] < ' ') name[i] = '?';
  if (WPE_FMT_WHOLE(key, WS_HOSTED_PLACE_HEAD "%s\n%s", name, place) != WPE_FMT_OK) return NULL;
- if (WPE_FMT_WHOLE(leaf, WS_HOSTED_LEAF_PREFIX "%lu.session", wpe_place_hash(key)) != WPE_FMT_OK)
+ if (WPE_FMT_WHOLE(leaf, WS_HOSTED_LEAF_PREFIX "%lu-%lu.session", wpe_place_hash(place), wpe_place_hash(key)) != WPE_FMT_OK)
   return NULL;
  return conv_open_at(key, leaf, name);
+}
+
+/**
+ * wpe_conv_clear_hosted - Take away the talks with every hosted engine in this window's folder or project.
+ * @f: the window; @failed: receives how many records could not be removed.
+ * Return: how many talks were removed.
+ *
+ * What the user gets: "Clear conversation" clears what he said to a hosted engine of this folder too, the file and
+ * the engine's session word, whichever engine it was: nothing of his words stays on the disk for a later /resume.
+ * A talk a live session holds is emptied in memory as well.
+ */
+int wpe_conv_clear_hosted(FENSTER *f, int *failed)
+{
+ char leaf[WS_LEAF_MAX], place[WPE_PATH_SIZE], head[WS_LEAF_MAX], path[WPE_PATH_SIZE], dir[WPE_PATH_SIZE];
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(WS_READ_WHAT);
+ WpeReadOutcome o;
+ struct dirent *e;
+ DIR *d;
+ char *slash;
+ size_t hl;
+ int removed = 0, i;
+
+ if (failed) *failed = 0;
+ if (ws_session_place(f, leaf, sizeof leaf, place, sizeof place) != 0) return 0;
+ hl = strlen(place);
+ for (i = 0; i < WS_CONV_MAX; i++) {                      /* a talk in memory goes empty, its file is removed below */
+  size_t pl = strlen(ws_convs[i].place);
+  if (!ws_convs[i].in_use || !ws_convs[i].engine[0] || pl <= hl + 1) continue;
+  if (ws_convs[i].place[pl - hl - 1] != '\n' || strcmp(ws_convs[i].place + pl - hl, place) != 0) continue;
+  conv_empty(&ws_convs[i]);
+  if (ws_convs[i].held == 0) memset(&ws_convs[i], 0, sizeof ws_convs[i]);
+ }
+ if (WPE_FMT_WHOLE(head, WS_HOSTED_LEAF_PREFIX "%lu-", wpe_place_hash(place)) != WPE_FMT_OK) return 0;
+ if (WPE_FMT_WHOLE(leaf, "%s%s", head, "x") != WPE_FMT_OK) return 0;
+ if (ws_state_file_path(WS_SESSION_SUB, leaf, path, sizeof path) != 0) return 0;
+ if (wpe_path_copy(dir, sizeof dir, path) != 0 || !(slash = strrchr(dir, '/'))) return 0;
+ *slash = '\0';
+ d = wpe_read_folder(dir, &ask, &o);
+ if (!d) return 0;
+ hl = strlen(head);
+ while ((e = readdir(d)) != NULL) {
+  size_t n = strlen(e->d_name);
+  if (n <= hl || strncmp(e->d_name, head, hl) != 0 || n < 8 || strcmp(e->d_name + n - 8, ".session") != 0) continue;
+  wpe_write_own_remove(WPE_OWN_STATE, WS_SESSION_SUB, e->d_name);
+  if (ws_state_file_path(WS_SESSION_SUB, e->d_name, path, sizeof path) == 0 && access(path, F_OK) == 0) {
+   if (failed) (*failed)++;
+  } else
+   removed++;
+ }
+ closedir(d);
+ return removed;
+}
+
+/** wpe_conv_program - See we_ai.h. */
+const char *wpe_conv_program(const WpeConv *c)
+{
+ return c && c->program ? c->program : "";
+}
+
+/** wpe_conv_set_program - See we_ai.h. */
+void wpe_conv_set_program(WpeConv *c, const char *path)
+{
+ if (!c || !c->engine[0]) return;
+ free(c->program);
+ c->program = path && *path && strlen(path) < WPE_AI_SESSION_PROGRAM_MAX ? ws_strdup(path) : NULL;
+}
+
+/** wpe_conv_ended - See we_ai.h. */
+int wpe_conv_ended(const WpeConv *c)
+{
+ return c ? c->ended : 0;
+}
+
+/** wpe_conv_set_ended - See we_ai.h. */
+void wpe_conv_set_ended(WpeConv *c, int ended)
+{
+ if (c && c->engine[0]) c->ended = ended ? 1 : 0;
+}
+
+/**
+ * wpe_conv_append_bounded - Add a turn of a hosted talk, cut at a whole letter when it is longer than the record holds.
+ * @c, @role, @content: as for wpe_conv_append.
+ *
+ * What the user gets: an answer longer than the record's bound is kept up to it with a line that says the rest is
+ * not kept, so the record is always one the reader takes.
+ */
+void wpe_conv_append_bounded(WpeConv *c, wpe_ai_turn_role role, const char *content)
+{
+ size_t n = content ? strlen(content) : 0, keep;
+ char *cut;
+
+ if (n <= WS_HOSTED_TURN_MAX) {
+  wpe_conv_append(c, role, content);
+  return;
+ }
+ keep = WS_HOSTED_TURN_MAX;
+ while (keep > 0 && ((unsigned char)content[keep] & 0xC0) == 0x80) keep--;   /* not inside a letter */
+ cut = malloc(keep + sizeof WS_HOSTED_CUT_MARK);
+ if (!cut) return;
+ memcpy(cut, content, keep);
+ memcpy(cut + keep, WS_HOSTED_CUT_MARK, sizeof WS_HOSTED_CUT_MARK);
+ wpe_conv_append(c, role, cut);
+ free(cut);
 }
 
 /** wpe_conv_engine - See we_ai.h. */
@@ -15949,7 +16076,11 @@ static struct json_object *ws_session_json(const WpeConv *c)
 
  json_object_object_add(o, "cli_session", json_object_new_string(c->cli ? c->cli : ""));
  json_object_object_add(o, "place", json_object_new_string(c->place));
- if (c->engine[0]) json_object_object_add(o, "engine", json_object_new_string(c->engine));
+ if (c->engine[0]) {
+  json_object_object_add(o, "engine", json_object_new_string(c->engine));
+  json_object_object_add(o, "program", json_object_new_string(c->program ? c->program : ""));
+  json_object_object_add(o, "ended", json_object_new_boolean(c->ended));
+ }
  /* Always written: a file with no "read" is an older editor's, and what it read is unknown (counts as read). */
  json_object_object_add(o, "read", json_object_new_string(c->read ? c->read : ""));
  for (i = 0; i < c->n; i++) {
@@ -15981,6 +16112,46 @@ static void ws_session_save_failed(WpeConv *c, FENSTER *f, const WpeWriteOutcome
 }
 
 /**
+ * conv_merge_with_file - Add this editor's new turns to the turns another editor wrote meanwhile.
+ * @c: the conversation about to be saved.
+ *
+ * What the user gets: two editors on one folder do not lose each other's turns.  The file held base_n turns when
+ * this editor last read or wrote it; when it holds another number now, the turns it holds are the base and this
+ * editor's turns after base_n are put behind them.  A file that is not the editor's (not readable, another place) is
+ * not used, and the save writes what this editor holds, as before.  The one owner of the saves of every kind of
+ * conversation, the built-in one included.
+ */
+static void conv_merge_with_file(WpeConv *c)
+{
+ char path[WPE_PATH_SIZE], *text;
+ ws_session_in in;
+ wpe_ai_turn_role *role;
+ char **content;
+ int mine, i, k = 0;
+
+ if (ws_state_file_path(WS_SESSION_SUB, c->leaf, path, sizeof path) != 0) return;
+ text = ws_read_file(path, WS_SESSION_READ_LIMIT);
+ if (!text) return;
+ i = ws_session_parse(text, c->place, &in);
+ free(text);
+ if (i != WS_SESSION_OK) return;
+ if (in.n == c->base_n) { ws_session_in_free(&in); return; }
+ mine = c->n > c->base_n ? c->n - c->base_n : 0;
+ role = calloc((size_t)(in.n + mine + 1), sizeof *role);
+ content = calloc((size_t)(in.n + mine + 1), sizeof *content);
+ if (!role || !content) { free(role); free(content); ws_session_in_free(&in); return; }
+ for (i = 0; i < in.n; i++) { role[k] = in.role[i]; content[k++] = ws_strdup(in.content[i]); }
+ for (i = c->base_n; i < c->n && mine > 0; i++) { role[k] = c->role[i]; content[k++] = ws_strdup(c->content[i]); }
+ for (i = 0; i < c->n; i++) free(c->content[i]);
+ free(c->role); free(c->content);
+ c->role = role; c->content = content; c->n = k;
+ c->base_n = in.n;
+ ws_session_in_free(&in);
+ while (c->n > WS_SESS_MAX) conv_drop_oldest(c);
+ wpe_ai_trace("session merged with the turns another editor kept: n=%d", c->n);
+}
+
+/**
  * wpe_conv_save - Keep a conversation, in the file of its own place.
  * @c: the conversation; @f: the window, for saying that the save failed.
  *
@@ -15991,19 +16162,28 @@ void wpe_conv_save(WpeConv *c, FENSTER *f)
 {
  struct json_object *o;
  WpeWriteOutcome wo;
+ const char *text;
  int rc;
 
  if (!c) return;
  if (ws_cli_owner == c)
   wpe_ai_resume_id_take_last(&c->cli);
- o = ws_session_json(c);
- rc = ws_write_state_file(WS_SESSION_SUB, c->leaf, json_object_to_json_string_ext(o, JSON_C_TO_STRING_PLAIN), &wo);
+ conv_merge_with_file(c);
+ for (;;) {                                     /* a file is written only as big as the reader takes */
+  o = ws_session_json(c);
+  text = json_object_to_json_string_ext(o, JSON_C_TO_STRING_PLAIN);
+  if (strlen(text) <= WS_SESSION_FILE_MAX || c->n <= 1) break;
+  json_object_put(o);
+  conv_drop_oldest(c);
+ }
+ rc = ws_write_state_file(WS_SESSION_SUB, c->leaf, text, &wo);
  json_object_put(o);
  if (rc != 0) {
   ws_session_save_failed(c, f, &wo);
   return;
  }
- wpe_ai_trace("session save %s cli=%s n=%d", wo.path, c->cli ? c->cli : "-", c->n);
+ c->base_n = c->n;                              /* the file holds what this editor holds */
+ wpe_ai_trace("session save %s cli=%zu n=%d", wo.path, c->cli ? strlen(c->cli) : (size_t)0, c->n);   /* the word stays out of the trace */
 }
 
 /**

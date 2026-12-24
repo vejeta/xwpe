@@ -255,6 +255,8 @@ const char *wpe_contain_host_write_file(void);        /* what the file said, for
 
 /* Why an engine's program was not found when it sits in a workspace folder
    its PATH drops: 1 and the sentence in @buf, else 0. */
+/* The real path of the program the engine's start would run (malloc'd), NULL when its PATH does not find it. */
+char *wpe_contain_engine_program(const WpeContainProfile *p, const char *name, const char *workspace);
 int  wpe_contain_engine_note(const WpeContainProfile *p, const char *name,
                              const char *workspace, char *buf, size_t n);
 const char *wpe_contain_keep_names_file(void);        /* what the file said, for saving */

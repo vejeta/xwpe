@@ -1423,6 +1423,39 @@ static void contain_note_make(const char *name, const char *dir, char *buf, size
 }
 
 /**
+ * wpe_contain_engine_program - The real path of the program an engine's start would run.
+ * @p: the engine's profile; @name: its program ("claude"); @workspace: where it works, or NULL for the editor's folder.
+ * Return: the path with links resolved, malloc'd; NULL when the engine's PATH does not find it.
+ *
+ * What the user gets: a talk kept with one program is not taken for another program of the same name: the path
+ * is looked up along the same PATH the start uses, the one that leaves out the workspace's own folders.
+ */
+char *wpe_contain_engine_program(const WpeContainProfile *p, const char *name, const char *workspace)
+{
+ const char *have = getenv("PATH");
+ char here[WPE_PATH_SIZE], root[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ char *safe, *found, *out = NULL;
+
+ if (!have)
+  return NULL;
+ if (!workspace && !getcwd(here, sizeof here))
+  return NULL;
+ if (contain_real(workspace ? workspace : here, root, sizeof root) < 0)
+  return NULL;
+ safe = wpe_contain_path_make(p, have, root);
+ if (!safe)
+  return NULL;
+ found = wpe_contain_resolve(name, safe);
+ free(safe);
+ if (!found)
+  return NULL;
+ if (contain_real(found, real, sizeof real) == 0)
+  out = strdup(real);
+ free(found);
+ return out;
+}
+
+/**
  * wpe_contain_engine_note - Explain why an engine's program was not found.
  * @p: the engine's profile; @name: its program ("claude"); @workspace: where
  * it works, or NULL for the editor's folder; @buf, @n: receives the sentence.

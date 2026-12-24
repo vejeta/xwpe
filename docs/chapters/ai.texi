@@ -2501,10 +2501,20 @@ What you say to a hosted engine, and what it answers, stay with the folder or
 project, as the built-in conversation does: they are kept in a record of their
 own that holds the engine's name and its own session word, in the same state
 folder and with the same mode.  They are never turns of the built-in chat or
-agent of that folder, and never another engine's.  The next time you start that
-engine in the folder the pane says a talk is kept; type @kbd{/resume} as the
-task to go on with the engine's own session, and any other task starts a new
-one.  With no state folder (no @env{HOME}) nothing is kept and the pane says so.
+agent of that folder, and never another engine's.  The record also holds the
+real path of the program it was with and what the session had read.  The next
+time you start that engine in the folder the pane says a talk is kept; type
+@kbd{/resume} as the task to go on with the engine's own session: what it had
+read is read again before the engine starts, so a fetch it asks for is asked
+about as it was.  Any other task starts a new session.  A command of your own
+(@env{XWPE_AI_HOST_CMD}) is never given a session word, so nothing is offered
+for it and @kbd{/resume} says so; another program of the same name gets no word
+either, and the pane says which program the talk was with.  An engine that no
+longer knows the session ends the talk (marked as ended) and adds nothing to it.
+An answer longer than 64 KiB is kept cut, with a line that says so.
+@samp{Clear conversation} (@kbd{Alt-A N}) clears these talks too, for every
+engine of the folder, the file and the session word with it, and its line says
+so.  With no state folder (no @env{HOME}) nothing is kept and the pane says so.
 
 Choose the engine in @samp{Options}, @samp{AI} (the @samp{Agent engine} radio:
 @samp{Built-in} or @samp{Claude Code}).  With @samp{Claude Code} selected,

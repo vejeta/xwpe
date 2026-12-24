@@ -135,6 +135,35 @@ static ws_session_verdict session_take_read(struct json_object *top, ws_session_
 }
 
 /**
+ * session_take_hosted - Keep what a talk with a hosted engine adds: the program it was with and whether it ended.
+ * @top: the file's object; @out: receives them.
+ * Return: WS_SESSION_OK; a "program" that is no string or is too long, or an "ended" that is no boolean, is not
+ * the editor's and refuses the file like any other forged field.
+ */
+static ws_session_verdict session_take_hosted(struct json_object *top, ws_session_in *out)
+{
+ struct json_object *v;
+ const char *s;
+
+ if (json_object_object_get_ex(top, "program", &v)) {
+  if (!json_object_is_type(v, json_type_string))
+   return WS_SESSION_BAD_CONTENT;
+  s = json_object_get_string(v);
+  if (strlen(s) >= WPE_AI_SESSION_PROGRAM_MAX)
+   return WS_SESSION_BAD_CONTENT;
+  out->program = strdup(s);
+  if (out->program == NULL)
+   return WS_SESSION_NO_MEMORY;
+ }
+ if (json_object_object_get_ex(top, "ended", &v)) {
+  if (!json_object_is_type(v, json_type_boolean))
+   return WS_SESSION_BAD_CONTENT;
+  out->ended = json_object_get_boolean(v) ? 1 : 0;
+ }
+ return WS_SESSION_OK;
+}
+
+/**
  * session_check_place - Is the file kept for the place the caller is resuming?
  * @top: the file's object; @place: the caller's project file or folder.
  * Return: WS_SESSION_OK, or WS_SESSION_WRONG_PLACE.
@@ -221,6 +250,7 @@ void ws_session_in_free(ws_session_in *in)
  free(in->role);
  free(in->content);
  free(in->read);
+ free(in->program);
  memset(in, 0, sizeof *in);
 }
 
@@ -253,6 +283,8 @@ ws_session_verdict ws_session_parse(const char *json, const char *place, ws_sess
   v = session_take_read(top, out);
  if (v == WS_SESSION_OK)
   v = session_take_id(top, out);
+ if (v == WS_SESSION_OK)
+  v = session_take_hosted(top, out);
  if (v == WS_SESSION_OK)
   v = session_take_turns(top, out);
  json_object_put(top);

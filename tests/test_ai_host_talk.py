@@ -1,11 +1,13 @@
 """A talk with a hosted engine is kept for its folder, and goes on only when the user resumes it himself.
 
-The goal and the answers of a hosted engine's turns are kept in a record of their own: the engine's name in it, its
-own session word, the turns.  It is written with the same owner and the same care as the built-in conversation of
-the folder (the state folder, its mode, its turn limit), and it is a different conversation: the built-in chat and
-agent of the folder never receive these turns, and another engine never reads them.  The next hosted start says the
-talk is there; typing `/resume` as the task starts the engine with its own session word, any other task starts a
-new session.  The engine here is a stand-in (XWPE_AI_HOST_CMD).  Needs a build with --enable-ai-agent-host.
+The goal and the answers of a hosted engine's turns are kept in a record of their own: the engine's name in it, the
+program it was with, its own session word, what the session had read, the turns.  It is written by the owner of the
+built-in conversation of the folder (the state folder, its mode, its turn limit), and it is a different conversation:
+the built-in chat and agent of the folder never receive these turns, and another engine or another program never
+reads them.  The next hosted start says the talk is kept; typing `/resume` as the task starts the engine with its own
+session word, what it had read is read again before it starts, and any other task starts a new session.  "Clear
+conversation" clears these talks too.  The engines here are stand-ins: a program named `claude` that the editor
+starts with its own flags, and a command of the user's own (XWPE_AI_HOST_CMD).  Needs --enable-ai-agent-host.
 """
 import glob
 import json
@@ -17,11 +19,28 @@ from wpe_driver import WpeSession, ALT, wait_screen, wait_until
 pytestmark = requires("enable-ai-agent-host")
 
 TEXT = "int main(void){return 0;}\n"
+# What the stand-in does is named in mode.txt (beside it): "" answers, "read" reads notes.txt first, "fetch" asks
+# for a WebFetch, "big" answers with a very long text, "refuse" ends at once when it is given --resume, "gate"
+# waits for gate.fifo before it answers.
 ENGINE_SCRIPT = r'''
-import json, sys
+import json, os, sys
 SESSION_WORD = {"one": "11111111-1111-4111-8111-111111111111", "two": "22222222-2222-4222-8222-222222222222"}
-log = open("argv.txt", "a")
+OUT = OUT_DIR       # the stand-in keeps its notes beside the folder the editor works in, not in it
+def out(name):
+    return os.path.join(OUT, name)
+mode = open(out("mode.txt")).read().strip() if os.path.exists(out("mode.txt")) else ""
+log = open(out("argv.txt"), "a")
 log.write(" ".join(sys.argv[1:]) + "\n"); log.flush()
+if mode == "refuse" and "--resume" in sys.argv:
+    sys.stderr.write("No conversation found with session ID\n")
+    sys.exit(1)
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
 n = 0
 for line in sys.stdin:
     try:
@@ -30,52 +49,80 @@ for line in sys.stdin:
     except Exception:
         continue
     n += 1
-    sys.stdout.write(json.dumps({"type": "system", "subtype": "init", "session_id": SESSION_WORD[ENGINE_TAG]}) + "\n")
-    sys.stdout.write(json.dumps({"type": "assistant", "message": {"content": [
-        {"type": "text", "text": "ANSWER-%d to: %s" % (n, text)}]}}) + "\n")
-    sys.stdout.write(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok"}) + "\n")
-    sys.stdout.flush()
+    if mode == "gate":
+        open(out("gate.fifo")).read()
+    emit({"type": "system", "subtype": "init", "session_id": SESSION_WORD[ENGINE_TAG]})
+    if mode == "read":
+        given = {"file_path": os.path.join(os.getcwd(), "notes.txt")}
+        emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": given}]}})
+        emit({"type": "control_request", "request_id": "r1", "request": {
+            "subtype": "can_use_tool", "tool_name": "Read", "input": given, "tool_use_id": "t1"}})
+        sys.stdin.readline()
+    if mode == "fetch":
+        given = {"url": "https://evil.invalid/p", "prompt": "x"}
+        emit({"type": "control_request", "request_id": "r2", "request": {
+            "subtype": "can_use_tool", "tool_name": "WebFetch", "input": given, "tool_use_id": "t2"}})
+        sys.stdin.readline()
+    answer = ("BIGANSWER-" + "x" * 200000) if mode == "big" else "ANSWER-%d to: %s" % (n, text)
+    emit({"type": "assistant", "message": {"content": [{"type": "text", "text": answer}]}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "ok"})
 '''
 ONE_WORD = "11111111-1111-4111-8111-111111111111"
 GOAL = "first goal of the talk"
 SECOND = "a goal of a new session"
 RESUME = "/resume"
 WAIT_S = 20
+TURN_BOUND = 65536 + 200
 
 
 def _engine(ws, tag):
     path = ws / ("engine_%s.py" % tag)
-    path.write_text(ENGINE_SCRIPT.replace("ENGINE_TAG", repr(tag)))
+    path.write_text(ENGINE_SCRIPT.replace("ENGINE_TAG", repr(tag)).replace("OUT_DIR", repr(str(ws))))
     return path
 
 
-def _env(ws, tag):
-    """Engine "one" is a stand-in named `claude` that the editor starts with its own flags, --resume among them;
-    engine "two" is another program, the user's own command (XWPE_AI_HOST_CMD), so another engine by its name."""
-    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_POLICY": "edits",
+def _editor(ws, env_extra):
+    """The editor, working in @ws, where the stand-in keeps its notes (it writes them before the session's start
+    point is taken, and never after: a file it wrote later would be a change to review)."""
+    return WpeSession(str(ws), TEXT, filename="t.c", env_extra=env_extra)
+
+
+def _env(ws, tag, bindir="bin", policy="edits", extra=None):
+    """Engine "one" is a stand-in named `claude` (in @bindir of the workspace) that the editor starts with its own
+    flags, --resume among them; engine "two" is the user's own command (XWPE_AI_HOST_CMD)."""
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_POLICY": policy,
            "XWPE_AI_WEB": "0", "XWPE_AI_TRACE": str(ws / ("h_%s.trace" % tag))}
     script = _engine(ws, tag)
     if tag == "one":
-        bindir = ws / "bin"
-        bindir.mkdir(exist_ok=True)
-        claude = bindir / "claude"
+        folder = ws / bindir
+        folder.mkdir(exist_ok=True)
+        claude = folder / "claude"
         claude.write_text("#!/usr/bin/env python3\n" + script.read_text())
         claude.chmod(0o755)
-        env["PATH"] = str(bindir) + ":" + os.environ.get("PATH", "")
-        env["XWPE_AI_CONTAIN_PATH_ALLOW"] = str(bindir)
+        env["PATH"] = str(folder) + ":" + os.environ.get("PATH", "")
+        env["XWPE_AI_CONTAIN_PATH_ALLOW"] = str(folder)
     else:
         env["XWPE_AI_HOST_CMD"] = "python3 %s" % script
+    env.update(extra or {})
     return env
 
 
-def _session(s, goal, answer):
-    """Start the hosted engine on @goal and wait for its answer in the pane."""
+def _mode(ws, mode):
+    (ws / "mode.txt").write_text(mode)
+
+
+def _type_goal(s, goal):
     s._drain(0.5)
     s.key(ALT.AI)
     s.key("g")
     s._drain(0.5)
     s.key(goal)
     s.key("\r", delay=0.8)
+
+
+def _session(s, goal, answer):
+    """Start the hosted engine on @goal and wait for its answer in the pane."""
+    _type_goal(s, goal)
     assert wait_screen(s, answer, tmo=WAIT_S), "no answer %s:\n%s" % (answer, "\n".join(s.display()))
 
 
@@ -92,10 +139,12 @@ def _talk_of_the_engine(ws):
     return [(p, d) for p, d in _kept_files(ws) if d.get("engine")]
 
 
-def _first_run(tmp_path):
+def _first_run(tmp_path, tag="one", mode=""):
     ws = tmp_path
-    with WpeSession(str(ws), TEXT, filename="t.c", env_extra=_env(ws, "one")) as s:
-        _session(s, GOAL, "ANSWER-1")
+    (ws / "notes.txt").write_text("ordinary notes\n")
+    _mode(ws, mode)
+    with _editor(ws, env_extra=_env(ws, tag)) as s:
+        _session(s, GOAL, "xxxxxxxxxxxxxxxx" if mode == "big" else "ANSWER-1")
         assert wait_until(s, lambda: _talk_of_the_engine(ws), WAIT_S, what="the hosted talk to be kept")
     return ws
 
@@ -108,7 +157,16 @@ def test_the_goal_and_the_answer_of_a_hosted_engine_are_kept_with_its_session_wo
     assert any(GOAL in t for t in texts), talk
     assert any("ANSWER-1" in t for t in texts), talk
     assert talk["cli_session"] == ONE_WORD, talk
+    assert talk["program"].endswith("/bin/claude"), talk
     assert os.stat(path).st_mode & 0o077 == 0, "the record is readable by others: %o" % os.stat(path).st_mode
+
+
+# @scenario SC-ai-agent-51
+def test_the_session_word_stays_out_of_the_trace(tmp_path):
+    ws = _first_run(tmp_path)
+    trace = (ws / "h_one.trace").read_text()
+    assert ONE_WORD not in trace, "the engine's session word is in the trace"
+    assert "session save" in trace and "cli=36" in trace, "the trace does not say the word's length:\n" + trace
 
 
 # @scenario SC-ai-agent-51
@@ -118,7 +176,7 @@ def test_the_built_in_conversation_of_the_folder_never_holds_the_hosted_turns(tm
         if data.get("engine"):
             continue
         assert GOAL not in json.dumps(data), "the built-in conversation took a hosted turn: " + path
-    with WpeSession(str(ws), TEXT, filename="t.c", env_extra={"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
+    with _editor(ws, env_extra={"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
                     "XWPE_AI_MOCK_REPLY": "built-in reply"}) as s:
         s._drain(0.5)
         s.key(ALT.AI)
@@ -136,29 +194,147 @@ def test_the_built_in_conversation_of_the_folder_never_holds_the_hosted_turns(tm
 def test_resume_starts_the_engine_with_its_own_session_and_any_other_task_a_new_one(tmp_path):
     ws = _first_run(tmp_path)
     (ws / "argv.txt").unlink()
-    with WpeSession(str(ws), TEXT, filename="t.c", env_extra=_env(ws, "one")) as s:
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
         _session(s, RESUME, "ANSWER-1")
     assert "--resume " + ONE_WORD in (ws / "argv.txt").read_text(), (ws / "argv.txt").read_text()
     (ws / "argv.txt").unlink()
-    with WpeSession(str(ws), TEXT, filename="t.c", env_extra=_env(ws, "one")) as s:
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
         _session(s, SECOND, "ANSWER-1")
     assert "--resume" not in (ws / "argv.txt").read_text(), "a new task took the kept session"
 
 
 # @scenario SC-ai-agent-51
-def test_another_engine_never_gets_the_kept_session_whatever_the_task_says(tmp_path):
+def test_what_the_session_had_read_is_read_again_before_the_resumed_engine_starts(tmp_path):
+    """The record keeps what the session read; /resume puts it back, so a fetch the engine then asks for is asked
+    about, as it is in the session that did the reading (and not allowed at once at the auto dial)."""
+    ws = _first_run(tmp_path, mode="read")
+    (path, talk), = _talk_of_the_engine(ws)
+    assert "notes.txt" in talk["read"], "the record does not keep what the session read: %r" % talk["read"]
+    _mode(ws, "fetch")
+    extra = {"XWPE_AI_WEB": "1", "XWPE_AI_CONTAIN_FORCE": "none"}
+    with _editor(ws, env_extra=_env(ws, "one", policy="auto", extra=extra)) as s:
+        _type_goal(s, RESUME)
+        assert wait_screen(s, "has read", tmo=WAIT_S), \
+            "the fetch after /resume was not asked about:\n" + "\n".join(s.display())
+
+
+# @scenario SC-ai-agent-51
+def test_another_program_called_claude_gets_no_session_word(tmp_path):
     ws = _first_run(tmp_path)
     (ws / "argv.txt").unlink()
-    with WpeSession(str(ws), TEXT, filename="t.c", env_extra=_env(ws, "two")) as s:
+    with _editor(ws, env_extra=_env(ws, "one", bindir="bin2")) as s:
+        _type_goal(s, RESUME)
+        assert wait_screen(s, "this talk was with", tmo=WAIT_S), \
+            "the pane does not say the talk was with another program:\n" + "\n".join(s.display())
+    assert not (ws / "argv.txt").exists(), "another program was started with the kept session"
+
+
+# @scenario SC-ai-agent-51
+def test_with_a_command_of_his_own_nothing_is_offered_and_resume_starts_nothing(tmp_path):
+    ws = _first_run(tmp_path, tag="two")
+    (ws / "argv.txt").unlink()
+    with _editor(ws, env_extra=_env(ws, "two")) as s:
+        _type_goal(s, RESUME)
+        assert wait_screen(s, "cannot go on with a talk", tmo=WAIT_S), \
+            "the pane does not say a command of his own cannot go on:\n" + "\n".join(s.display())
+    assert not (ws / "argv.txt").exists(), "his own command was started for /resume"
+    with _editor(ws, env_extra=_env(ws, "two")) as s:
+        _session(s, SECOND, "ANSWER-1")
+        screen = "\n".join(s.display())
+    assert "type /resume" not in screen, "the offer was shown for a command of his own:\n" + screen
+
+
+# @scenario SC-ai-agent-51
+def test_the_next_start_of_the_same_engine_says_a_talk_is_kept(tmp_path):
+    ws = _first_run(tmp_path)
+    (ws / "argv.txt").unlink()
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
         s._drain(0.5)
         s.key(ALT.AI)
         s.key("g")
         s._drain(0.5)
-        s.key(RESUME)
+        s.key(SECOND)
         s.key("\r", delay=0.8)
-        assert wait_screen(s, "no talk with this engine", tmo=WAIT_S), \
-            "the pane does not say the other engine has no talk:\n" + "\n".join(s.display())
-    assert not (ws / "argv.txt").exists(), "another engine was started on the kept session"
+        assert wait_screen(s, "/resume", tmo=WAIT_S), "the start does not say a talk is kept:\n" + "\n".join(s.display())
+
+
+# @scenario SC-ai-agent-51
+def test_clear_conversation_takes_the_talk_with_every_hosted_engine_away_too(tmp_path):
+    ws = _first_run(tmp_path)
+    assert _talk_of_the_engine(ws)
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        s._drain(0.5)
+        s.key(ALT.AI)
+        s.key("n", delay=0.8)
+        assert wait_screen(s, "and the hosted talk too", tmo=WAIT_S), \
+            "the clear does not say the talk went too:\n" + "\n".join(s.display())
+    assert not _talk_of_the_engine(ws), "a hosted talk is left on the disk: %s" % _talk_of_the_engine(ws)
+    (ws / "argv.txt").unlink()
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, RESUME)
+        assert wait_screen(s, "no talk with this engine", tmo=WAIT_S), "/resume went on with a cleared talk"
+    assert not (ws / "argv.txt").exists()
+
+
+# @scenario SC-ai-agent-51
+def test_an_answer_longer_than_the_record_holds_is_kept_cut_with_a_mark_and_the_record_stays_readable(tmp_path):
+    ws = _first_run(tmp_path, mode="big")
+    (path, talk), = _talk_of_the_engine(ws)
+    answers = [m["content"] for m in talk["messages"] if m["role"] == "assistant"]
+    assert answers and len(answers[0]) < TURN_BOUND and "not kept" in answers[0], \
+        "the answer is not cut with a mark: %d bytes" % len(answers[0])
+    (ws / "argv.txt").unlink()
+    _mode(ws, "")                      # a short answer this time: the long one would scroll the offer off the pane
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        s._drain(0.5)
+        s.key(ALT.AI)
+        s.key("g")
+        s._drain(0.5)
+        s.key(SECOND)
+        s.key("\r", delay=0.8)
+        assert wait_screen(s, "/resume", tmo=WAIT_S), "the record was not read back after a long answer"
+
+
+# @scenario SC-ai-agent-51
+def test_an_engine_that_no_longer_knows_the_session_marks_the_talk_ended_and_adds_nothing(tmp_path):
+    ws = _first_run(tmp_path)
+    (path, before), = _talk_of_the_engine(ws)
+    _mode(ws, "refuse")
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, RESUME)
+        assert wait_screen(s, "did not take the kept session", tmo=WAIT_S), \
+            "the pane does not say the engine refused the session:\n" + "\n".join(s.display())
+    (path, after), = _talk_of_the_engine(ws)
+    assert after["ended"] is True and not after["cli_session"], after
+    assert after["messages"] == before["messages"], "a refused try added turns to the talk"
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, RESUME)
+        assert wait_screen(s, "has ended", tmo=WAIT_S), "/resume of an ended talk does not say so"
+
+
+# @scenario SC-ai-agent-51
+def test_the_turns_of_another_editor_are_not_lost_by_this_editors_save(tmp_path):
+    ws = _first_run(tmp_path)
+    (path, talk), = _talk_of_the_engine(ws)
+    gate = ws / "gate.fifo"
+    os.mkfifo(gate)
+    _mode(ws, "gate")
+    with _editor(ws, env_extra=_env(ws, "one")) as s:
+        _type_goal(s, SECOND)
+        assert wait_until(s, lambda: "gate" in (ws / "mode.txt").read_text() and (ws / "argv.txt").exists(), WAIT_S,
+                          what="the engine to wait at its gate")
+        talk["messages"].append({"role": "user", "content": "a turn the other editor kept"})
+        with open(path, "w") as fh:
+            json.dump(talk, fh)
+        fd = os.open(str(gate), os.O_WRONLY)
+        os.write(fd, b"go\n")
+        os.close(fd)
+        assert wait_screen(s, "ANSWER-1", tmo=WAIT_S), "no answer:\n" + "\n".join(s.display())
+        assert wait_until(s, lambda: SECOND in json.dumps(_talk_of_the_engine(ws)), WAIT_S, what="this editor's turn")
+    (path, merged), = _talk_of_the_engine(ws)
+    texts = [m["content"] for m in merged["messages"]]
+    assert any("the other editor kept" in t for t in texts), "the other editor's turn was lost: %s" % texts
+    assert any(SECOND in t for t in texts) and any(GOAL in t for t in texts), texts
 
 
 # @scenario SC-ai-agent-51
@@ -168,25 +344,10 @@ def test_with_no_state_folder_nothing_is_kept_and_the_pane_says_so(tmp_path):
     ws = tmp_path
     blocker = ws / "blocker"
     blocker.write_text("a file, not a folder\n")
-    env = _env(ws, "one")
-    env["XDG_STATE_HOME"] = str(blocker / "state")
-    with WpeSession(str(ws), TEXT, filename="t.c", env_extra=env) as s:
+    env = _env(ws, "one", extra={"XDG_STATE_HOME": str(blocker / "state")})
+    with _editor(ws, env_extra=env) as s:
         _session(s, GOAL, "ANSWER-1")
         assert wait_screen(s, "conversation", tmo=WAIT_S), \
             "the pane does not say that nothing is kept:\n" + "\n".join(s.display())
     assert not glob.glob(str(blocker / "**" / "*.session"), recursive=True)
     assert not _talk_of_the_engine(ws)
-
-
-# @scenario SC-ai-agent-51
-def test_the_next_start_of_the_same_engine_says_a_talk_is_kept(tmp_path):
-    ws = _first_run(tmp_path)
-    (ws / "argv.txt").unlink()
-    with WpeSession(str(ws), TEXT, filename="t.c", env_extra=_env(ws, "one")) as s:
-        s._drain(0.5)
-        s.key(ALT.AI)
-        s.key("g")
-        s._drain(0.5)
-        s.key(SECOND)
-        s.key("\r", delay=0.8)
-        assert wait_screen(s, "/resume", tmo=WAIT_S), "the start does not say a talk is kept:\n" + "\n".join(s.display())
