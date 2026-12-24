@@ -443,7 +443,10 @@ say yes. The first turn that wants the web while the switch was never answered
 shows a notice in the pane -- your query goes to the engine set by
 `AISearchURL` (named there), the pages it picks are fetched, nothing else
 leaves the machine, the model stays where it is -- and the line
-`Enter / y = enable web access      n / Esc = not now`. `y` writes
+`Enter / y = enable web access      n / Esc = not now`. A query or a page
+address is sent whole; one that makes an address longer than 4096 bytes is not
+sent, and the pane and the model read how long it is and how long the editor
+sends. `y` writes
 `AIWeb : on` to xwperc at once and the turn goes on; `n` answers without the
 web and asks again next time. The permanent off is the **Web access** box on
 the first row of Options > AI (`Alt-W`, beside *Enable AI assistant*); under it

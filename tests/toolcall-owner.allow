@@ -94,7 +94,6 @@ T2|we_ai_ui.c|ai_sr_missing|snip|2|open|unclassified
 T2|we_ai_ui.c|ai_status_text|reads|1|open|unclassified
 T3|we_ai_ui.c|ai_strip_blanks|s|2|open|unclassified
 T2|we_ai_ui.c|ai_trace_history_heads|head|2|open|unclassified
-T3|we_ai_ui.c|ai_url_encode|out|5|open|unclassified
 T3|we_ai_ui.c|ai_url_host|out|2|open|unclassified
 T2|we_ai_ui.c|ai_wait_box_body_paint|row|2|open|unclassified
 T2|we_ai_ui.c|e_ai_agent|goal|1|open|unclassified

@@ -1,0 +1,10 @@
+{
+ "capability": "ai-web-url-long",
+ "scenarios": [
+  {"id": "SC-ai-web-url-long-01", "requirement": "A search query of 600 and of 1100 bytes reaches the engine whole", "layer": "ncurses", "test": "tests/test_ai_web_url_long.py::test_w1_a_long_query_reaches_the_engine_whole", "status": "new"},
+  {"id": "SC-ai-web-url-long-02", "requirement": "A page address with a 600-byte path reaches the server whole", "layer": "ncurses", "test": "tests/test_ai_web_url_long.py::test_w2_a_long_page_path_reaches_the_server_whole", "status": "new"},
+  {"id": "SC-ai-web-url-long-03", "requirement": "An address of 4097 bytes is not sent and the answer says its length and the limit", "layer": "ncurses", "test": "tests/test_ai_web_url_long.py::test_w3_an_address_over_the_limit_is_not_sent_and_the_answer_says_both_numbers", "status": "new"},
+  {"id": "SC-ai-web-url-long-04", "requirement": "A search whose query encodes past the limit is not sent", "layer": "ncurses", "test": "tests/test_ai_web_url_long.py::test_w4_a_search_that_encodes_over_the_limit_is_not_sent", "status": "new"},
+  {"id": "SC-ai-web-url-long-05", "requirement": "The sources line of a chat answer names a long search whole", "layer": "ncurses", "test": "tests/test_ai_web_url_long.py::test_w5_the_sources_line_of_a_chat_answer_names_a_long_search_whole", "status": "new"}
+ ]
+}

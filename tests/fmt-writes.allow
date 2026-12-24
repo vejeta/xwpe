@@ -53,7 +53,6 @@ FMT|we_ai_ui.c|ai_build_command|2|move
 FMT|we_ai_ui.c|ai_chat_announce_fallback|1|move
 FMT|we_ai_ui.c|ai_chat_echo_question|1|move
 FMT|we_ai_ui.c|ai_chat_end_cut_reply|1|move
-FMT|we_ai_ui.c|ai_chat_note_source|1|move
 FMT|we_ai_ui.c|ai_chat_refuse_tool|2|move
 FMT|we_ai_ui.c|ai_chat_save_cut_reply|1|move
 FMT|we_ai_ui.c|ai_chat_show_empty_reply|1|move
@@ -111,7 +110,6 @@ FMT|we_ai_ui.c|ai_say_history_cut|1|move
 FMT|we_ai_ui.c|ai_scope_note_allowed|2|move
 FMT|we_ai_ui.c|ai_scope_refuse|1|move
 FMT|we_ai_ui.c|ai_scope_skipped_note|1|move
-FMT|we_ai_ui.c|ai_search_url_build|2|move
 FMT|we_ai_ui.c|ai_set_endpoint|1|move
 FMT|we_ai_ui.c|ai_set_typed_key|1|move
 FMT|we_ai_ui.c|ai_slash_expand|2|move

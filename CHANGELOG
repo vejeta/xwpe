@@ -1847,6 +1847,12 @@ Bugs fixed in 1.6.x:
   open, such as the note that keys typed before the question were ignored, now
   waits and is drawn when the box closes, so it no longer paints over the box
   you are reading.
+* The assistant's web tools send the address they were asked for.  A search
+  with a long query, a page whose address has a long path and the "sources:"
+  line that ends a chat answer were cut at a fixed size, so the engine
+  answered another question or the fetch said the address was malformed.
+  They are sent whole up to 4096 bytes; a longer address is not sent, and the
+  pane and the model read its length and the limit.
 * The assistant shows what it did whole.  A long line of an answer, a thought
   before a tool call and a plain reply in the multi-file mode are no longer cut
   at a fixed size; a command or a path in the record of a tool call is shown

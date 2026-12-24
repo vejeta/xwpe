@@ -3101,21 +3101,29 @@ wpe_ai_fetch *wpe_ai_web_fetch_start(const char *url, size_t maxbytes,
                                      char *errbuf, size_t errsz)
 {
  struct wpe_ai_fetch *f;
- char host[256], path[1024];
+ char host[256], *path;
  int port = 0, https = 0;
  if (errbuf && errsz) errbuf[0] = '\0';
  if (!url || !*url) { if (errbuf) snprintf(errbuf, errsz, "empty URL"); return NULL; }
- if (wpe_http_parse_url(url, host, sizeof host, &port, &https, path, sizeof path)) {
+ if (strlen(url) > WPE_TOOL_URL_MAX) {
+  if (errbuf)
+   (void) wpe_fmt_shown(errbuf, errsz, "the URL is %zu bytes long, the most the editor sends is %d",
+                        strlen(url), WPE_TOOL_URL_MAX);
+  return NULL;
+ }
+ if (wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0)) {
   if (errbuf) snprintf(errbuf, errsz, "malformed URL (use http:// or https://)");
   return NULL;
  }
  f = calloc(1, sizeof *f);
- if (!f) { if (errbuf) snprintf(errbuf, errsz, "out of memory"); return NULL; }
+ path = wpe_http_path_dup(url);
+ if (!f || !path) { free(f); free(path); if (errbuf) snprintf(errbuf, errsz, "out of memory"); return NULL; }
  f->maxbytes = maxbytes;
  f->done = done;
  f->ud = ud;
  f->get = wpe_http_get_start(url, path, NULL, WPE_AI_WEB_DEADLINE_MS, maxbytes,
                              ai_web_fetched, f, errbuf, errsz);
+ free(path);
  if (!f->get) { free(f); return NULL; }
  return f;
 }
@@ -3303,10 +3311,10 @@ static int ai_json_error_reason(const char *body, char *out, size_t sz)
  */
 static void ai_endpoint_hostport(char *out, size_t sz)
 {
- char host[256], path[512];
+ char host[256];
  int port = 0, https = 0;
  if (wpe_http_parse_url(e_ai_endpoint ? e_ai_endpoint : "", host, sizeof host,
-                        &port, &https, path, sizeof path) != 0) {
+                        &port, &https, NULL, 0) != 0) {
   snprintf(out, sz, "%s", e_ai_endpoint ? e_ai_endpoint : "?");
   return;
  }

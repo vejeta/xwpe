@@ -105,12 +105,27 @@ int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
 
  /* The fragment is for the reader of the page, never for the server: it is cut here, where the request's address is
     made, so no caller sends it (http://h/p#secret asks for /p). */
+ if (!path)
+  return 0;
  if (slash) {
   size_t plen = strcspn(slash, "#");
 
   if (wpe_fmt_whole(path, pathsz, "%.*s", (int)plen, slash) != WPE_FMT_OK) return -1;
  } else if (pathsz) path[0] = '\0';
  return 0;
+}
+
+char *wpe_http_path_dup(const char *url)
+{
+ const char *p = url;
+ size_t n;
+
+ if (!strncmp(p, "https://", 8)) p += 8;
+ else if (!strncmp(p, "http://", 7)) p += 7;
+ n = wpe_authority_length(p);
+ if (!p[n])
+  return wpe_fmt_dup("%s", "");
+ return wpe_fmt_dup("%.*s", (int)strcspn(p + n, "#"), p + n);
 }
 
 /**
@@ -859,13 +874,10 @@ static int ai_http_begin(const char *url, wpe_http_conn *c, int tls,
                          char *errbuf, size_t errsz)
 {
  int https = 0, port = 0;
- char host[256], path[512];   /* the endpoint path is not used for the connection
-                                 (only host/port are), but it must be big enough
-                                 to hold a prefixed base URL, e.g. /openai/v1,
-                                 or the parse rejects the endpoint as malformed */
+ char host[256];
  memset(c, 0, sizeof *c);
  c->fd = -1;
- if (wpe_http_parse_url(url, host, sizeof host, &port, &https, path, sizeof path)) {
+ if (wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0)) {   /* only host and port connect */
   ai_http_seterr(errbuf, errsz, "malformed endpoint URL");
   return WPE_HTTP_OPEN_FAILED;
  }

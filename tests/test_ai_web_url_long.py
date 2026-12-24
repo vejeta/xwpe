@@ -1,0 +1,135 @@
+"""The web tools send the address the model asked for, whole, or refuse it and say why.
+
+A search whose query is long, a page whose path is long and the sources line that ends the chat's answer are
+never cut to a fixed size: the request reaches the server with the whole query and the whole path.  An address
+longer than the most the editor sends (4096 bytes) is not sent at all, and the answer says how long it is and how
+long the editor sends.  The model is the mock backend and the server is a loopback one that records every request.
+"""
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from build_config import requires
+from wpe_driver import ALT, WpeSession, pane_text_with_history, wait_until
+
+pytestmark = requires("enable-ai")
+
+SEED = "int main(void){return 0;}\n"
+POLL_S = 40
+URL_MAX = 4096
+LONG_QUERY = 1100
+MID_QUERY = 600
+LONG_PATH = 600
+BLANKS = 1500                        # blanks encode to three bytes each: 4500 bytes of address
+END_MARK = "ENDQ"
+
+
+def _server():
+    hits = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            hits.append(self.path)
+            body = b"<html><body><p>PAGEWORD</p></body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, hits
+
+
+def _trace(tmp_path):
+    t = tmp_path / "ai.trace"
+    return t.read_text() if t.exists() else ""
+
+
+def _run(tmp_path, srv, reply, key="g", ends="agent end", needles=()):
+    """One run of the mock model with the web on and the search engine at the loopback server: the pane."""
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto", "XWPE_AI_WEB": "1",
+           "XWPE_AI_SEARCH_URL": "http://127.0.0.1:%d/?q=%%s" % srv.server_address[1],
+           "XWPE_AI_MOCK_REPLY": reply, "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="a.c") as s:
+        s.key(ALT.AI, delay=0.5)
+        s.key(key, delay=0.7)
+        s.key("look it up", delay=0.4)
+        s.key("\r", delay=0.8)
+        assert wait_until(s, lambda: ends in _trace(tmp_path), POLL_S, what="the run's end"), _trace(tmp_path)[-800:]
+        return "\n".join(pane_text_with_history(s, list(needles)))
+
+
+def _stop(srv):
+    srv.shutdown()
+    srv.server_close()
+
+
+# @scenario SC-ai-web-url-long-01
+@pytest.mark.parametrize("size", [MID_QUERY, LONG_QUERY])
+def test_w1_a_long_query_reaches_the_engine_whole(tmp_path, size):
+    srv, hits = _server()
+    try:
+        query = "q" * (size - len(END_MARK)) + END_MARK
+        _run(tmp_path, srv, "TOOL web_search %s@@TURN@@DONE ok" % query)
+    finally:
+        _stop(srv)
+    assert hits == ["/?q=" + query], [h[-40:] for h in hits]
+
+
+# @scenario SC-ai-web-url-long-02
+def test_w2_a_long_page_path_reaches_the_server_whole(tmp_path):
+    srv, hits = _server()
+    try:
+        path = "/" + "p" * (LONG_PATH - 1 - len(END_MARK)) + END_MARK
+        _run(tmp_path, srv, "TOOL web_fetch http://127.0.0.1:%d%s@@TURN@@DONE ok" % (srv.server_address[1], path))
+    finally:
+        _stop(srv)
+    assert hits == [path], [h[-40:] for h in hits]
+
+
+# @scenario SC-ai-web-url-long-03
+def test_w3_an_address_over_the_limit_is_not_sent_and_the_answer_says_both_numbers(tmp_path):
+    srv, hits = _server()
+    try:
+        head = "http://127.0.0.1:%d/" % srv.server_address[1]
+        url = head + "u" * (URL_MAX + 1 - len(head))
+        sentence = ("the address is %d bytes long (the request was %d), the most the editor sends is %d"
+                    % (len(url), len(url), URL_MAX))
+        pane = _run(tmp_path, srv, "TOOL web_fetch %s@@TURN@@DONE ok" % url, needles=[sentence])
+    finally:
+        _stop(srv)
+    assert len(url) == URL_MAX + 1
+    assert hits == [], hits
+    assert sentence in pane, pane[-800:]
+
+
+# @scenario SC-ai-web-url-long-05
+def test_w5_the_sources_line_of_a_chat_answer_names_a_long_search_whole(tmp_path):
+    srv, hits = _server()
+    try:
+        query = "q" * (LONG_QUERY - len(END_MARK)) + END_MARK
+        source = "http://127.0.0.1:%d/?q=%s" % (srv.server_address[1], query)
+        pane = _run(tmp_path, srv, "TOOL web_search %s@@TURN@@The answer." % query, key="a", ends="chat done",
+                    needles=[source])
+    finally:
+        _stop(srv)
+    assert hits == ["/?q=" + query], [h[-40:] for h in hits]
+    assert "sources: " + source in pane, pane[-900:]
+
+
+# @scenario SC-ai-web-url-long-04
+def test_w4_a_search_that_encodes_over_the_limit_is_not_sent(tmp_path):
+    srv, hits = _server()
+    try:
+        query = "x" + " " * BLANKS + END_MARK
+        _run(tmp_path, srv, "TOOL web_search %s@@TURN@@DONE ok" % query)
+    finally:
+        _stop(srv)
+    assert hits == [], [h[-40:] for h in hits]
+    assert "agent web too long web_search" in _trace(tmp_path), _trace(tmp_path)[-600:]

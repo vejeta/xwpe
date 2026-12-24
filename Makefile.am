@@ -3341,6 +3341,7 @@ EXTRA_DIST = \
   tests/harness/ai-options-dialog/manifest.json \
   tests/harness/ai-reply-end/manifest.json \
   tests/harness/ai-tool-line-shown/manifest.json \
+  tests/harness/ai-web-url-long/manifest.json \
   tests/harness/ai-runtime/manifest.json \
   tests/harness/box-layout/manifest.json \
   tests/harness/buffer-owner/manifest.json \
@@ -3642,6 +3643,7 @@ EXTRA_DIST = \
   tests/test_ai_tool_tty.py \
   tests/test_ai_transcript_save.py \
   tests/test_ai_web_fetch.py \
+  tests/test_ai_web_url_long.py \
   tests/test_ai_web_search.py \
   tests/test_ai_workspace_links.py \
   tests/test_ai_workspace_protected.py \

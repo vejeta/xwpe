@@ -585,7 +585,10 @@ that wants the web while the switch has never been answered shows a notice in
 the pane: your query is sent to the search engine set by @code{AISearchURL}
 (named in the notice), the pages it picks are fetched from there, nothing else
 leaves the machine and the model stays where it is; the attention line reads
-@samp{Enter / y = enable web access      n / Esc = not now}.  @kbd{y} writes
+@samp{Enter / y = enable web access      n / Esc = not now}.  A query or a
+page address is sent whole; one that makes an address longer than 4096 bytes
+is not sent, and the pane and the model read how long it is and how long the
+editor sends.  @kbd{y} writes
 @samp{AIWeb : on} to @file{xwperc} at once and the turn goes on; @kbd{n}
 answers the question without the web and asks again the next time it is
 needed.  The permanent off is Options > AI (@samp{AIWeb : off}), where turning

@@ -64,9 +64,20 @@ int wpe_http_reason_is_refused(const char *why);
  * leading path (usually "").  An IPv6 host is written in brackets,
  * "http://[::1]:11434/v1", and comes back without them; a zone id is refused.
  * Returns 0 on success, -1 on a malformed URL.
- * *is_https is set to 1 for an https URL. */
+ * *is_https is set to 1 for an https URL.  A caller that does not need the
+ * path passes NULL, and then no path is too long for it; one that needs the
+ * path of any length asks wpe_http_path_dup. */
 int wpe_http_parse_url(const char *url, char *host, size_t hostsz,
                        int *port, int *is_https, char *path, size_t pathsz);
+
+/* The longest URL a web tool sends: a query or a page address longer than this
+ * is refused with its length, never cut and never sent as another address. */
+#define WPE_TOOL_URL_MAX 4096
+
+/* The path of @url as the request line carries it (from the first '/' after the
+ * authority, without the fragment), in memory of its own (free it); "" for a URL
+ * with none.  NULL when memory was refused. */
+char *wpe_http_path_dup(const char *url);
 
 /* "host:port" as a person reads it and as the Host: header carries it: an
  * IPv6 host (the one parse_url returns, without brackets) gets its brackets

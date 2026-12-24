@@ -13222,10 +13222,10 @@ static void ai_ready_deliver(ai_async_op *op)
  */
 static void ai_ready_label(ai_ready_wait *w, const char *doing)
 {
- char host[256], path[512], at[AI_UI_PEER_MAX];
+ char host[256], at[AI_UI_PEER_MAX];
  int port = 0, https = 0;
  const char *url = e_ai_endpoint ? e_ai_endpoint : "";
- if (wpe_http_parse_url(url, host, sizeof host, &port, &https, path, sizeof path)) {
+ if (wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0)) {
   snprintf(w->label, sizeof w->label, "[AI] %s the server", doing);
   return;
  }
@@ -16299,10 +16299,10 @@ static int ai_listing_goes_online(int backend)
  */
 static void ai_listing_wait_line(char *line, size_t size)
 {
- char host[256], path[512], at[AI_UI_PEER_MAX];
+ char host[256], at[AI_UI_PEER_MAX];
  int port = 0, https = 0;
  const char *url = e_ai_endpoint ? e_ai_endpoint : "";
- if (wpe_http_parse_url(url, host, sizeof host, &port, &https, path, sizeof path)) {
+ if (wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0)) {
   snprintf(line, size, " listing models ... (Esc cancels) ");
   return;
  }
@@ -21406,17 +21406,23 @@ static int ai_url_unreserved(unsigned char c)
 
 /**
  * ai_url_encode - Percent-encode a query for a URL.
- * @s: the query as the model wrote it; @out/@outsz: receives the encoding.
+ * @s: the query as the model wrote it.
  *
  * Every byte outside the unreserved set is escaped, so a query with blanks,
  * quotes or an ampersand reaches the search engine as the query and not as
- * extra parameters.  A query too long for the room is cut at a whole escape.
+ * extra parameters.  The whole query is encoded, whatever its length: whether
+ * the address that results is too long to send is for the caller to say.
+ * Return: the encoding in memory of its own (free it), or NULL when memory was refused.
  */
-static void ai_url_encode(const char *s, char *out, size_t outsz)
+static char *ai_url_encode(const char *s)
 {
  static const char hex[] = "0123456789ABCDEF";
  size_t o = 0;
- for (; s && *s && o + AI_URL_ESCAPE_LEN + 1 < outsz; s++) {
+ char *out = malloc((s ? strlen(s) : 0) * AI_URL_ESCAPE_LEN + 1);
+
+ if (!out)
+  return NULL;
+ for (; s && *s; s++) {
   unsigned char c = (unsigned char)*s;
   if (ai_url_unreserved(c)) {
    out[o++] = (char)c;
@@ -21427,18 +21433,19 @@ static void ai_url_encode(const char *s, char *out, size_t outsz)
   out[o++] = hex[c & AI_URL_HEX_MASK];
  }
  out[o] = '\0';
+ return out;
 }
 
 /* Build the search URL from the template: the first "%s" is replaced with the
  * (already-encoded) query; a template with no "%s" gets the query appended.  The
- * template is passed as DATA (a %-arg), so a stray % in it is never a format. */
-static void ai_search_url_build(const char *tmpl, const char *q, char *out, size_t outsz)
+ * template is passed as DATA (a %-arg), so a stray % in it is never a format.
+ * Returns the URL in memory of its own (free it), or NULL when memory was refused. */
+static char *ai_search_url_build(const char *tmpl, const char *q)
 {
  const char *pct = strstr(tmpl, "%s");
  if (pct)
-  snprintf(out, outsz, "%.*s%s%s", (int)(pct - tmpl), tmpl, q, pct + 2);
- else
-  snprintf(out, outsz, "%s%s", tmpl, q);
+  return wpe_fmt_dup("%.*s%s%s", (int)(pct - tmpl), tmpl, q, pct + 2);
+ return wpe_fmt_dup("%s%s", tmpl, q);
 }
 
 /* The most of a page the web tools read before reducing it to text. */
@@ -21448,8 +21455,6 @@ static void ai_search_url_build(const char *tmpl, const char *q, char *out, size
 /* Room for the fetcher's reason, and for the encoded query and the URL
    built around it. */
 #define AI_FETCH_REASON_MAX 200
-#define AI_URL_QUERY_MAX    1024
-#define AI_URL_MAX          1400
 /* Where a search goes when AISearchURL is not set: a keyless engine. */
 #define AI_SEARCH_URL_DEFAULT "https://lite.duckduckgo.com/lite/?q=%s"
 
@@ -22081,6 +22086,7 @@ static const char *ai_search_url_template(void)
 /* The web switch's side of the two web tools, defined with the chat's below. */
 static int ai_web_is_off(void);
 static char *ai_agent_refuse_web(FENSTER *f, const char *tool, const char *arg);
+static char *ai_agent_refuse_long_url(FENSTER *f, const char *tool, const char *arg, const char *url);
 static void ai_agent_note_search_engine(FENSTER *f, const char *surl);
 static void ai_url_host(const char *url, char *out, size_t n);
 
@@ -22370,6 +22376,8 @@ static enum ai_tool_step ai_agent_tool_web_fetch(FENSTER *f, const char *arg, ch
  char *refusal, host[WPE_AI_TAINT_HOST_MAX];
  if (ai_web_is_off())
   return ai_step_result(text, ai_agent_refuse_web(f, AI_TOOL_WEB_FETCH, arg));
+ if (strlen(arg) > WPE_TOOL_URL_MAX)
+  return ai_step_result(text, ai_agent_refuse_long_url(f, AI_TOOL_WEB_FETCH, arg, arg));
  ai_url_host(arg, host, sizeof host);
  if (!ai_web_approve(f, arg, AI_NOUN_URL, arg, &refusal))
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_FETCH, arg, refusal));
@@ -22381,16 +22389,66 @@ static enum ai_tool_step ai_agent_tool_web_fetch(FENSTER *f, const char *arg, ch
 
 /**
  * ai_search_url_for_query - The URL a search for @arg goes to.
- * @arg: the query as the model wrote it; @out: the URL; @n: its room.
+ * @arg: the query as the model wrote it.
  *
  * One place encodes the query into the configured template, so the agent's
  * search and the chat's sources line name the same address.
+ * Return: the URL in memory of its own (free it), or NULL when memory was refused.
  */
-static void ai_search_url_for_query(const char *arg, char *out, size_t n)
+static char *ai_search_url_for_query(const char *arg)
 {
- char enc[AI_URL_QUERY_MAX];
- ai_url_encode(arg, enc, sizeof enc);
- ai_search_url_build(ai_search_url_template(), enc, out, n);
+ char *enc = ai_url_encode(arg);
+ char *url;
+
+ if (!enc)
+  return NULL;
+ url = ai_search_url_build(ai_search_url_template(), enc);
+ free(enc);
+ return url;
+}
+
+/**
+ * ai_agent_refuse_long_url - The result of a web request whose address is longer than the editor sends.
+ * @f: the window the pane belongs to; @tool: the web tool; @arg: what the model asked; @url: the address it makes.
+ *
+ * What the user gets: an address that is too long is not sent, cut or asked about; the pane and the model
+ * both read how long it is and how long the editor sends, instead of a page for another address.
+ * Return: the malloc'd result the model reads.
+ */
+static char *ai_agent_refuse_long_url(FENSTER *f, const char *tool, const char *arg, const char *url)
+{
+ char *reason = wpe_fmt_dup("the address is %zu bytes long (the request was %zu), the most the editor sends is %d",
+                            strlen(url), strlen(arg), WPE_TOOL_URL_MAX);
+ char *result;
+ char *line = wpe_fmt_dup("[agent] %s refused: %s", tool, reason ? reason : "the address is too long");
+
+ ai_pane(f, line ? line : AI_PANE_NO_MEMORY_LINE, line ? AI_ROLE_MACHINERY : AI_ROLE_ERROR, 0);
+ free(line);
+ wpe_ai_trace("agent web too long %s %zu", tool, strlen(url));
+ result = ai_tool_error_alloc(reason ? reason : "the address is too long");
+ free(reason);
+ return result;
+}
+
+/**
+ * ai_agent_search_url - Ask about a search's address, then fetch it.
+ * @f: the window the pane belongs to; @arg: the query; @surl: its address, within WPE_TOOL_URL_MAX.
+ * @host: room for the engine's host; @text: as ai_agent_tool_web_search.
+ * Return: AI_STEP_WAITS while the results page is read, else AI_STEP_RESULT.
+ */
+static enum ai_tool_step ai_agent_search_url(FENSTER *f, const char *arg, const char *surl, char *host,
+                                             char **text)
+{
+ char *refusal;
+
+ ai_url_host(surl, host, WPE_AI_TAINT_HOST_MAX);
+ if (!ai_web_approve(f, arg, AI_NOUN_QUERY, surl, &refusal))
+  return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_SEARCH, arg, refusal));
+ ai_taint_note_web(host);
+ ai_result_from("web", host);
+ ai_agent_note_search_engine(f, surl);
+ ai_agent_show_running(f, AI_TOOL_WEB_SEARCH);
+ return ai_agent_fetch_as_text(surl, "search failed", text);
 }
 
 /**
@@ -22407,18 +22465,20 @@ static void ai_search_url_for_query(const char *arg, char *out, size_t n)
  */
 static enum ai_tool_step ai_agent_tool_web_search(FENSTER *f, const char *arg, char **text)
 {
- char surl[AI_URL_MAX], *refusal, host[WPE_AI_TAINT_HOST_MAX];
+ char *surl, host[WPE_AI_TAINT_HOST_MAX];
+ enum ai_tool_step step;
+
  if (ai_web_is_off())
   return ai_step_result(text, ai_agent_refuse_web(f, AI_TOOL_WEB_SEARCH, arg));
- ai_search_url_for_query(arg, surl, sizeof surl);
- ai_url_host(surl, host, sizeof host);
- if (!ai_web_approve(f, arg, AI_NOUN_QUERY, surl, &refusal))
-  return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_SEARCH, arg, refusal));
- ai_taint_note_web(host);
- ai_result_from("web", host);
- ai_agent_note_search_engine(f, surl);
- ai_agent_show_running(f, AI_TOOL_WEB_SEARCH);
- return ai_agent_fetch_as_text(surl, "search failed", text);
+ surl = ai_search_url_for_query(arg);
+ if (!surl)
+  return ai_step_result(text, ai_tool_error_alloc("out of memory"));
+ if (strlen(surl) > WPE_TOOL_URL_MAX)
+  step = ai_step_result(text, ai_agent_refuse_long_url(f, AI_TOOL_WEB_SEARCH, arg, surl));
+ else
+  step = ai_agent_search_url(f, arg, surl, host, text);
+ free(surl);
+ return step;
 }
 
 /* ----- the chat's web tools, behind the web switch ------------------------
@@ -22691,13 +22751,17 @@ static void ai_chat_sources_append(ai_chat_session *s, const char *url)
 static void ai_chat_note_source(ai_chat_session *s, const char *tool, const char *arg,
                                 const char *result)
 {
- char url[AI_URL_MAX];
+ char *url;
+
  if (!ai_chat_web_result_read(result)) return;
  if (!strcmp(tool, AI_TOOL_WEB_SEARCH))
-  ai_search_url_for_query(arg, url, sizeof url);
+  url = ai_search_url_for_query(arg);
  else
-  snprintf(url, sizeof url, "%s", arg);
+  url = wpe_fmt_dup("%s", arg);
+ if (!url)
+  return;
  ai_chat_sources_append(s, url);
+ free(url);
 }
 
 /**

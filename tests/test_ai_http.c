@@ -1015,12 +1015,38 @@ static void test_the_fragment_is_never_part_of_the_request_path(void)
  }
 }
 
+/* A path of any length is read whole by wpe_http_path_dup, and a caller that does not want the path
+   (NULL) is not refused for the length of one. */
+static void test_a_long_path_is_read_whole_and_one_not_wanted_is_not_refused(void)
+{
+ enum { PATH_BYTES = 5000 };
+ static char url[PATH_BYTES + 64];
+ char host[128], *path;
+ int port = 0, https = 0;
+ size_t head;
+
+ snprintf(url, sizeof url, "http://h.example:8080/");
+ head = strlen(url);
+ memset(url + head, 'p', PATH_BYTES);
+ snprintf(url + head + PATH_BYTES, sizeof url - head - PATH_BYTES, "?q=1#frag");
+ check(wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0) == 0 &&
+       strcmp(host, "h.example") == 0 && port == 8080, "the url without its path wanted");
+ path = wpe_http_path_dup(url);
+ check(path && strlen(path) == (size_t)PATH_BYTES + 1 + strlen("?q=1") && path[0] == '/' &&
+       strcmp(path + strlen(path) - strlen("p?q=1"), "p?q=1") == 0, "a 5000-byte path whole, no fragment");
+ free(path);
+ path = wpe_http_path_dup("https://h.example");
+ check(path && !*path, "a url with no path has an empty one");
+ free(path);
+}
+
 int main(void)
 {
  char *line;
  size_t len;
  int got;
 
+ test_a_long_path_is_read_whole_and_one_not_wanted_is_not_refused();
  test_the_fragment_is_never_part_of_the_request_path();
  test_header_text_bounds();
  test_a_server_near_is_judged_by_the_hosts_own_judge();
