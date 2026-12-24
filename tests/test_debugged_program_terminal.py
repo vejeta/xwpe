@@ -19,6 +19,7 @@ from wpe_driver import WpeSession, wait_until
 CTRL_G = "\x07"
 CTRL_D = "\x04"
 ALT_F5 = "\033[15;3~"
+ALT_1 = "\0331"
 F8 = "\033[19~"
 USER_SCREEN = "press any key to return to the editor"
 START_S = 60
@@ -133,20 +134,69 @@ def test_the_three_streams_are_terminals(tmp_path, name):
         assert "TTY 1 1 1" in _text(w), _text(w)
 
 
-# @scenario SC-debug-174
-@EACH
-def test_ctrl_d_ends_the_programs_input(tmp_path, name):
-    ends = {"pdb": "import sys\nprint('ready')\nprint('read', len(sys.stdin.read()))\n",
-            "gdb": '#include <stdio.h>\nint main(void)\n{\n  int n = 0;\n  puts("ready");\n  while (getchar() != EOF) n++;\n  printf("read %d\\n", n);\n  return 0;\n}\n'}
-    filename, _, tools = DEBUGGERS[name]
+# Programs that read to the end of their input.
+ENDS = {
+    "pdb": ("p.py", "import sys\nprint('ready')\nprint('read', len(sys.stdin.read()))\n", ("python3",)),
+    "gdb": ("p.c", '#include <stdio.h>\nint main(void)\n{\n  int n = 0;\n  puts("ready");\n  while (getchar() != EOF) n++;\n  printf("read %d\\n", n);\n  return 0;\n}\n', ("gcc", "gdb")),
+    "jdb": ("P.java", 'public class P {\n  public static void main(String[] a) throws Exception {\n    int n = 0;\n    System.out.println("ready");\n    while (System.in.read() >= 0) n++;\n    System.out.println("read " + n);\n  }\n}\n', ("jdb", "javac")),
+}
+
+
+def _reads_to_its_end(tmp_path, name):
+    filename, source, tools = ENDS[name]
     require(*tools)
-    with WpeSession(str(tmp_path), ends[name], filename=filename, wait=2.0) as w:
+    return WpeSession(str(tmp_path), source, filename=filename, wait=2.0)
+
+
+# @scenario SC-debug-174
+@pytest.mark.parametrize("name", list(ENDS))
+def test_ctrl_d_in_messages_ends_the_programs_input(tmp_path, name):
+    """The row on the bottom line says where the keys go and what Ctrl-D does there."""
+    with _reads_to_its_end(tmp_path, name) as w:
         _go(w, "ready")
+        w.key(CTRL_G, "k", delay=0.5)               # a key that needs a stop
+        assert wait_until(w, lambda: "Ctrl-D ends it" in w.display()[-1], SHOW_S, what="the row"), _text(w)
+        w.key(CTRL_G, "p", delay=0.5)               # Messages on top
         w.key("ann\r", delay=0.3)
         w.key(CTRL_D, delay=0.3)
         assert _sees(w, "read 4"), _text(w)
         assert _sees(w, "Program exited"), _text(w)
-        assert w.text() == ends[name], "Ctrl-D changed the file"
+        assert w.text() == ENDS[name][1], "Ctrl-D changed the file"
+
+
+# @scenario SC-debug-174
+@pytest.mark.parametrize("where", ["his-file", "user-screen"])
+def test_ctrl_d_elsewhere_does_not_end_the_programs_input(tmp_path, where):
+    """An end sent by mistake cannot be taken back: only in Messages does the key go to the program."""
+    with _reads_to_its_end(tmp_path, "pdb") as w:
+        _go(w, "ready")
+        if where == "his-file":
+            w.key(ALT_1, delay=0.5)
+            w.key(CTRL_D, delay=0.5)
+        else:
+            w.key(ALT_F5, delay=0.5)
+            assert wait_until(w, lambda: USER_SCREEN in _text(w), SHOW_S, what="the User Screen"), _text(w)
+            w.key(CTRL_D, delay=0.5)                # any key goes back to the editor
+        assert not wait_until(w, lambda: "read" in _messages(w).replace("ready", ""), QUIET_S, what="the end"), _text(w)
+        w.key(CTRL_G, "p", delay=0.5)
+        w.key("ann\r", delay=0.3)
+        w.key(CTRL_D, delay=0.3)
+        assert _sees(w, "read 4"), "the program does not read any more:\n" + _text(w)
+
+
+# @scenario SC-debug-175
+def test_a_system_without_a_terminal_to_give_refuses_the_start_and_the_next_one_works(tmp_path):
+    env = {"XWPE_TEST_SEAMS": "1", "XWPE_TEST_FAULT": "openpty:1"}
+    with _script(tmp_path, PY["asks"], env) as w:
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: "the system gave no terminal" in _text(w), START_S, what="the box"), _text(w)
+        assert not w.running_below("python3"), "pdb was started all the same"
+        w.key("\r", delay=0.5)
+        assert "name?" not in _messages(w) and w.mark_line() is None, _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _sees(w, "name?", START_S), "the next start does not work:\n" + _text(w)
+        w.key("bob\r", delay=0.3)
+        assert _sees(w, "got bob"), _text(w)
 
 
 # Lines that look like pdb's own words, an empty one, and one longer than the editor's line, in this order.

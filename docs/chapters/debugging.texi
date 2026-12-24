@@ -896,8 +896,8 @@ pseudoterminal it uses to capture output, so the program sees a real
 terminal on stdin.  jdb works the same way: the Java program has the
 pty as its terminal, and so does pdb: a script that calls @code{input()}
 asks in Messages.  Under gdb, jdb and pdb, only text goes to the program
-(characters, @key{Enter} and @key{Backspace}) while it runs, and
-@kbd{Ctrl-D}, which ends its input; the menus,
+(characters, @key{Enter} and @key{Backspace}) while it runs, and in
+Messages @kbd{Ctrl-D}, which ends its input; the menus,
 the function keys and @kbd{Ctrl-F2} stay with the editor, so
 @samp{Debug @result{} Quit} still works while the program waits.  sdb,
 dbx and xdb leave the editor its keys in the same way while the program

@@ -391,7 +391,8 @@ we_ai_ui.c:host_turn_end_notice:* 2 AI pane text keys
 
 # ---- decoders, and what re-encodes a key for a program ---------------------
 we_edit.c:-:* 54 compose
-we_edit.c:e_key_is_program_text:* 3 compose
+we_edit.c:e_key_ends_program_input:* 1 compose
+we_edit.c:e_key_is_program_text:* 2 compose
 we_edit.c:e_pty_key_bytes:* 5 compose
 we_edit.c:e_pty_sequence_bytes:* 1 compose
 we_keymap.c:-:* 84 compose

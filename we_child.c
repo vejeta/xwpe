@@ -2764,12 +2764,16 @@ static int wpe_child_tty_name_is(const char *name, int fd)
  * Asked in the parent only, never between fork and exec.  The seam lets a
  * test show what the user sees when the system has no terminal to give a
  * program (the output still reaches Messages and the exit code is still
- * reported), on every system and without replacing a library function.
+ * reported), on every system and without replacing a library function.  It
+ * refuses the first N calls, so a test also sees that the next start works.
  */
 static int wpe_child_openpty(int *master, int *slave, char *path)
 {
- if (wpe_test_fault_count(WPE_TEST_FAULT_OPENPTY) != 0)
+ static int refused;
+
+ if (refused < wpe_test_fault_count(WPE_TEST_FAULT_OPENPTY))
  {
+  refused++;
   errno = ENOENT;
   return(-1);
  }

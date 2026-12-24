@@ -100,7 +100,7 @@
  X(GIT_UNANSWERED, "git-unanswered", 1, WPE_SEAM_ALWAYS, "a question of the editor's git, N its number in tests/git_questions.py: from its k-th start on no start is made and it ends as a git that gave neither answer does") \
  X(GIT_SANDBOX_REFUSED, "git-sandbox-refused", 1, WPE_SEAM_ALWAYS, "as git-refused, and the run remembers the refusal for its side of git as a real refusal makes it remember it") \
  X(DEAF_WAIT, "deaf-wait", 0, WPE_SEAM_ALWAYS, "the key loop's first turn waits in a loop that watches the display but never polls the end request's pipe, as a loop with a bug does: only the end's own deadline can end the editor") \
- X(OPENPTY, "openpty", 0, WPE_SEAM_ALWAYS, "the system has no terminal to give a program: the editor's one openpty is refused (we_child.c)") \
+ X(OPENPTY, "openpty", 0, WPE_SEAM_ALWAYS, "the system has no terminal to give a program: the editor's first N openpty calls are refused (we_child.c)") \
  X(CONTAIN_WRAPPER, "contain-wrapper", 0, WPE_SEAM_ALWAYS, "the sandbox's wrapper is given an overlay with no source, so bubblewrap stops before the helper (we_contain.c)") \
  X(CONTAIN_WATCH_NONE, "contain-watch-none", 0, WPE_SEAM_ALWAYS, "the editor cannot make its inotify instance, as when the system's few are used up: an overlay start is refused (we_contain_hold.c)") \
  X(CONTAIN_WATCH_OVERFLOW, "contain-watch-overflow", 0, WPE_SEAM_ALWAYS, "the watch of an overlay start has lost events, as when its queue overflowed: the start is ended (we_contain_hold.c)") \

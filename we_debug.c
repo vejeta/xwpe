@@ -13732,7 +13732,7 @@ static int e_d_start_refused(FENSTER *f)
 }
 
 #define E_D_RUNNING_LINE \
- " The program is running: type its input in Messages, or Debug > Quit"
+ " The program is running: type its input in Messages (Ctrl-D ends it), ^F2 Quit"
 /* A debugger that gave the program no terminal of its own (a68g) takes no
    input typed in the editor. */
 #define E_D_RUNNING_NO_INPUT_LINE \

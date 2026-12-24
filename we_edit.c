@@ -265,25 +265,41 @@ void e_pty_send_key(int fd, int key)
  * but the editor's own keys (Alt-letter menus, F-keys, Ctrl-F2, ...) must
  * still reach the editor, so Debug > Quit and the other menus keep working.
  * The same rule as character insertion in the edit loop: a typed character
- * is text, an editor key lies in the key space and is not.  Ctrl-D is the
- * one key more: it ends the program's input, as in a terminal, and nothing
- * else can.
+ * is text, an editor key lies in the key space and is not.
  *
  * @c: key as returned by the backend reader.
- * Return: non-zero for Enter, Backspace, Ctrl-D and typed characters.
+ * Return: non-zero for Enter, Backspace and typed characters.
  */
 static int e_key_is_program_text(int c)
 {
- if (c == WPE_CR || c == WPE_DC || c == CtrlD)
+ if (c == WPE_CR || c == WPE_DC)
   return 1;
  return wpe_code_is_text(c);
 }
 
+/**
+ * e_key_ends_program_input - Is this the key that ends the program's input?
+ *
+ * Ctrl-D does it in Messages, where the program asks, as in a terminal.  In
+ * a window with the user's file it keeps its editor meaning: an end sent by
+ * mistake cannot be taken back.
+ * @c: the key; @f: the window on top.
+ */
+static int e_key_ends_program_input(int c, FENSTER *f)
+{
+ return c == CtrlD && e_window_pane(f) == WPE_PANE_MESSAGES;
+}
+
+/**
+ * e_debug_console_input - Give the running program a key typed for it.
+ * @c: the key; @f: the window on top.
+ * Return: 1 when the program got it, 0 when it is the editor's.
+ */
 static int e_debug_console_input(int c, FENSTER *f)
 {
  if (!e_d_run_takes_typed_text())
   return 0;
- if (e_key_is_program_text(c))
+ if (e_key_is_program_text(c) || e_key_ends_program_input(c, f))
  {
   e_d_pty_type(c);
   return 1;
