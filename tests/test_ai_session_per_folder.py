@@ -18,7 +18,7 @@ from build_config import requires
 from gui_owner import REVIEW_SETTLED
 from mode_premise import folder_mode_is_obeyed
 from wpe_driver import (WpeSession, ALT, wait_trace, wait_until, wait_screen, pane_text_with_history,
-                        wait_box_keys, active_window_title)
+                        wait_box_keys, active_window_title, wait_answering_asks)
 
 pytestmark = requires("enable-ai")
 
@@ -539,7 +539,8 @@ def test_a_run_in_one_folder_reads_lists_runs_and_writes_in_that_folder(tmp_path
         with WpeSession(str(a), SEED, args=(str(b / "b.c"),), env_extra=_env(tmp_path, srv)) as s:
             s.key(F6, delay=0.6)                         # B's window: the run is asked there
             _agent(s, GOAL_A)
-            assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S), \
+            assert wait_answering_asks(s, tmp_path / "ai.trace",
+                                       lambda: "agent end reason=" in (tmp_path / "ai.trace").read_text(), POLL_S), \
                 (tmp_path / "ai.trace").read_text()
     finally:
         srv.stop()

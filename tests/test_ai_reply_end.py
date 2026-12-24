@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from build_config import requires
-from wpe_driver import ALT, WpeSession, pane_text_with_history, wait_until
+from wpe_driver import ALT, WpeSession, pane_text_with_history, wait_answering_asks, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -133,7 +133,8 @@ def _agent(tmp_path, proto, replies, needles=(), ends="agent end reason=", **mor
             s.key("g", delay=0.5)
             s.key("task")
             s.key("\r", delay=0.8)
-            assert wait_until(s, lambda: ends in _trace(tmp_path), POLL_S, what="the run's end"), _trace(tmp_path)[-800:]
+            assert wait_answering_asks(s, tmp_path / "ai.trace", lambda: ends in _trace(tmp_path), POLL_S,
+                                       what="the run's end"), _trace(tmp_path)[-800:]
             pane = "\n".join(pane_text_with_history(s, list(needles)))
         return srv, _trace(tmp_path), pane
     finally:

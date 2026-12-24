@@ -985,6 +985,28 @@ def wait_trace(session, path, needle, tmo=12, count=1):
                       what="%r in the trace" % needle)
 
 
+APPROVE_OPEN = "approve question open"
+
+
+def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
+    """wait_until(@predicate), answering @key to each question the assistant asks of the user meanwhile.
+
+    A system with no sandbox (macOS) cannot close the network of a command, so after the assistant read
+    something every command asks (the taint rule, "no sandbox"), even at the policy auto: the question is the
+    editor's rule and a row that is about something else answers it.  The trace at @path says each time a
+    question opened; one @key is sent for each.  Where a sandbox holds the command no question opens and this
+    is wait_until."""
+    answered = [0]
+
+    def ready():
+        opened = gui_owner.trace_text(path).count(APPROVE_OPEN)
+        if opened > answered[0]:
+            answered[0] = opened
+            session.key(key, delay=0.3)
+        return predicate()
+    return wait_until(session, ready, tmo, what=what)
+
+
 def wait_box_keys(session, path, line, tmo=60, count=1, he_opens_it=False):
     """Wait until the box reads keys: the trace at @path holds the settle
     @line @count times.  Raises AssertionError, with the trace's tail, when it

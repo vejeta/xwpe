@@ -14,7 +14,7 @@ import os
 import subprocess
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_answering_asks
 
 MAKEFILE = ("all:\n"
             "\t@test -f ok.flag && echo BUILD OK || "
@@ -44,7 +44,7 @@ def test_fix_build_loop(tmp_path):
             t = trace.read_text() if trace.exists() else ""
             return "conv error" in t or "agent done" in t or (tmp_path / "ok.flag").exists()
 
-        assert wait_until(s, build_fix_ended, 20, what="the fix-build turn to end"), \
+        assert wait_answering_asks(s, trace, build_fix_ended, 20, what="the fix-build turn to end"), \
             "the fix-build turn never ended:\n" + (trace.read_text() if trace.exists() else "")
         s.key("a", delay=0.4); s.key("\033", delay=0.3)   # dismiss any changeset review
         s._drain(0.5)
