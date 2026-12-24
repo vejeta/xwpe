@@ -2415,6 +2415,11 @@ static unsigned long e_paint_top_count(void)
  */
 static void e_paint_show_notice(const char *text, int kind)
 {
+ if (kind == E_NOTICE_OK_BOX)
+ {
+  (void)e_message(0, (char *)text, WpeEditor->f[WpeEditor->mxedt]);
+  return;
+ }
  e_error_notice((char *)text, kind, WpeEditor->fb);
 }
 

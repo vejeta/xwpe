@@ -1126,6 +1126,21 @@ int e_error_notice(char *text, int sw, FARBE *f)
 }
 
 /**
+ * e_notice_show_kept - Show a kept notice as the box it was said as.
+ * @text: its words; @kind: E_NOTICE_OK_BOX for an Ok box of e_message, else
+ * the @sw of the e_error that kept it.
+ */
+static void e_notice_show_kept(char *text, int kind)
+{
+ if (kind == E_NOTICE_OK_BOX)
+ {
+  (void)e_message(0, text, WpeEditor->f[WpeEditor->mxedt]);
+  return;
+ }
+ (void)e_error(text, kind, WpeEditor->fb);
+}
+
+/**
  * e_notices_show - The user is quitting: show every kept notice as its box.
  *
  * Alt-X typed in the same burst as a notice makes the turn wait for keys, so
@@ -1147,7 +1162,7 @@ void e_notices_show(void)
  {
   if (!wpe_paint_notice_take(text, sizeof text, &kind))
    break;
-  e_error(text, kind, WpeEditor->fb);
+  e_notice_show_kept(text, kind);
  }
 }
 
@@ -1628,12 +1643,55 @@ static int e_message_box(const E_MsgTable *t, const char *title, char *str,
  return(e_message_table_answer(t, ret));
 }
 
-/*   message with selection        */
+/* What the box of a notice says it is to the screen's owner. */
+#define E_MESSAGE_NOTICE_WHAT "a notice"
+
+/* A notice as its caller said it. */
+typedef struct
+{
+ char    *text;
+ FENSTER *f;
+} EMessageSay;
+
+/**
+ * e_message_notice_work - Put the Ok box of a notice up and wait for it.
+ * @data: the EMessageSay.
+ *
+ * The box reads keys, so it runs only where the screen's owner lets work that
+ * reads keys run (wpe_paint_key_work).
+ */
+static void e_message_notice_work(void *data)
+{
+ EMessageSay *say = (EMessageSay *)data;
+
+ (void)e_message_box(&e_msg_ok, NULL, say->text, say->f, AltO, E_MESSAGE_ONE_OFF, NULL);
+}
+
+/**
+ * e_message - A message box: a notice (@sw 0) or a question (@sw not 0).
+ * @sw: 0 for a notice that only says something, else a question;
+ * @str: its words; @f: the window it is shown over.
+ * Return: 'Y' for a notice, whether it was read or only kept; for a question
+ * 'Y', 'N' or Esc.
+ *
+ * A notice opens only from the user's own key or at the key loop's turn (the
+ * screen's key gate).  Told by a callback, a replay or a paint, it is kept and
+ * shown at the turn as the same box, so it never opens over what the user is
+ * typing or reading and never takes the next keys.  A question needs its
+ * answer now and is asked where it is called from.
+ */
 int e_message(int sw, char *str, FENSTER *f)
 {
+ EMessageSay say;
+
  if (sw)
   return(e_message_box(&e_msg_ask, NULL, str, f, AltY, E_MESSAGE_ONE_OFF, NULL));
- return(e_message_box(&e_msg_ok, NULL, str, f, AltO, E_MESSAGE_ONE_OFF, NULL));
+ say.text = str;
+ say.f = f;
+ if (wpe_paint_key_work(e_message_notice_work, &say, E_MESSAGE_NOTICE_WHAT) ==
+     WPE_KEY_WORK_REFUSED)
+  (void)wpe_paint_notice_keep(str, E_NOTICE_OK_BOX);
+ return('Y');
 }
 
 /**

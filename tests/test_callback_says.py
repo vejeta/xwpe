@@ -172,6 +172,47 @@ def test_an_error_said_by_a_paint_replay_opens_at_the_turn(tmp_path):
         close_box(s, desk)
 
 
+SEAM_MESSAGE = "test callback says kind=2 answer=89"       # the Ok box said from a callback answered 'Y' at once
+
+
+def close_message(s):
+    """The Ok box of e_message takes Return as soon as it has drawn."""
+    s.key(RETURN)
+
+
+def test_a_notice_said_by_a_callback_opens_at_the_turn(tmp_path):
+    """T-msg-1: e_message(0, ...) told by a timer is kept and shown at the
+    turn, as the wrapped box it is; the seam's call came back with its own
+    'Y' before the box, and no box opened inside the callback."""
+    s, desk = editor(tmp_path, "callback-says:2@1")
+    with s:
+        desk.ask()
+        assert wait_screen(s, SAID), "no box opened:\n%s" % shown(s)
+        trace = desk.text()
+        assert in_order(trace, KEPT, SEAM_MESSAGE, TURN_NOTICE), trace
+        assert UNDER_CALLBACK not in trace and UNDER_REPLAY not in trace, trace
+        close_message(s)
+        assert wait_until(s, lambda: SAID not in shown(s), 10, what="the box to close"), shown(s)
+
+
+def test_a_notice_said_under_a_dialog_waits_for_it_to_close(tmp_path):
+    """T-msg-2: no box over the Find dialog, a letter typed in its field is in
+    it, and the notice opens when the dialog is closed."""
+    s, desk = editor(tmp_path, "callback-says:2@3")
+    with s:
+        s.key(F4)
+        assert wait_screen(s, "Find"), shown(s)
+        desk.ask()
+        assert wait_trace(s, desk.trace, KEPT), desk.text()
+        assert SAID not in "\n".join(s.display(drain=1.0)), shown(s)
+        s.key("Z")
+        assert "Z" in shown(s), shown(s)
+        s.key(ESC)
+        assert wait_screen(s, SAID), "the box did not open after the dialog:\n%s" % shown(s)
+        assert UNDER_CALLBACK not in desk.text(), desk.text()
+        close_message(s)
+
+
 @pytest.mark.parametrize("answer", ["y", "n", ESC])
 def test_a_serious_error_in_a_callback_still_ends_the_editor(tmp_path, answer):
     """T-err-5: "Serious Error" opens at once, the save question of an edited

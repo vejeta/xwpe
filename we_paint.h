@@ -41,7 +41,7 @@
    not need memory itself.  A notice past the store is counted and the count
    is said, so nothing is lost silently. */
 #define WPE_PAINT_NOTICE_MAX  8
-#define WPE_PAINT_NOTICE_TEXT 256
+#define WPE_PAINT_NOTICE_TEXT 512   /* a notice of e_message may name a path or two */
 /* Milliseconds with nothing typed after which a kept notice may open its box.
    A notice is a box the user did not ask for, and a box drops what was typed
    before it and swallows every key that is not its answer, so the notice

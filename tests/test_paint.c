@@ -2076,11 +2076,12 @@ static void test_u13_a_kept_notice_is_shown_by_the_turn_in_order(void)
 	turn_clean();
 }
 
-/* A text of 300 bytes with a two-byte letter where the store's cut falls, so
-   the row holds that no character is split: 251 letters, the letter, 47 more. */
-#define NOTICE_CUT_AT      251
+/* A text longer than the store with a two-byte letter where the cut falls, so
+   the row holds that no character is split: the room less the cut mark (3
+   bytes) and the letter's first byte, the letter, then the rest. */
+#define NOTICE_CUT_AT      (WPE_PAINT_NOTICE_TEXT - 5)
 #define NOTICE_TWO_BYTES   "\xc3\xb1"
-#define NOTICE_LONG_LEN    300
+#define NOTICE_LONG_LEN    (WPE_PAINT_NOTICE_TEXT + 44)
 static char notice_names[WPE_PAINT_NOTICE_MAX][24];
 static char notice_long[NOTICE_LONG_LEN + 1];
 
