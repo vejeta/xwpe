@@ -185,6 +185,11 @@ const WpeContainProfile wpe_contain_git_hooks = {
  .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_NONE,
  .facts = WPE_CONTAIN_FACTS_NONE, .git_form = WPE_CONTAIN_FORM_HOOKS,
  .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
+const WpeContainProfile wpe_contain_git_hooks_own = {
+ .name = "git-hooks-own", .engine = WPE_CONTAIN_ENGINE_NONE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_USER, .signing = WPE_CONTAIN_SIGN_NONE,
+ .facts = WPE_CONTAIN_FACTS_NONE, .git_form = WPE_CONTAIN_FORM_HOOKS, .home_read = 1,
+ .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
 const WpeContainProfile wpe_contain_git_commit_ssh = {
  .name = "git-commit", .engine = WPE_CONTAIN_ENGINE_NONE, .keeps_ssh_agent = 1,
  .path_skips_workspace = 1,
@@ -5860,6 +5865,8 @@ static int contain_git_make(WpeContainView *v, const WpeContainProfile *p)
    return -1;
  }
  if (p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_hook_caches_show(v))
+  return -1;
+ if (p->home_read && contain_read_folder_add(v, &v->ro, v->home, CONTAIN_KEY_READ))
   return -1;
  if (contain_git_room_make(v))
   return -1;

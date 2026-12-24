@@ -91,6 +91,7 @@ typedef struct WpeContainProfile {
                                     folder, so its answer is the user's git's */
  int git_form;                   /* WPE_CONTAIN_FORM_*: how the editor's own git sees the repository */
  int endpoint;                   /* WPE_CONTAIN_ENDPOINT_*: what a network of kind ENDPOINT reaches */
+ int home_read;                  /* the user's home is shown read-only, its credential places hidden (the hooks form only) */
 } WpeContainProfile;
 
 /* What the one forwarded port of an ENDPOINT network leads to. */
@@ -120,6 +121,7 @@ extern const WpeContainProfile wpe_contain_hook;          /* the post-edit hook 
 extern const WpeContainProfile wpe_contain_git;           /* the checkpoint and the review's git reads */
 extern const WpeContainProfile wpe_contain_git_commit;    /* the review's stage and commit, with hooks off */
 extern const WpeContainProfile wpe_contain_git_hooks;     /* the user's hooks at `c`, in a private copy of the workspace and the git folder */
+extern const WpeContainProfile wpe_contain_git_hooks_own; /* the same, asked for by the user after his hooks failed: with his own network and his home to read */
 extern const WpeContainProfile wpe_contain_git_commit_ssh;/* the same, signing with ssh: the agent's socket is kept */
 extern const WpeContainProfile wpe_contain_git_commit_gpg;/* the same, signing with gpg: its folder and agent are kept */
 extern const WpeContainProfile wpe_contain_git_facts;     /* the review's question to git inside a repository */

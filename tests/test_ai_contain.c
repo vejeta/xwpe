@@ -547,11 +547,11 @@ static void test_only_a_commit_signed_with_ssh_keeps_the_agent_socket(void)
 /* Every profile the owner exports; tests/check-contain-env-names.sh fails when one is missing here. */
 static const WpeContainProfile *const every_profile[] = {
 	&wpe_contain_tool, &wpe_contain_tool_web, &wpe_contain_tool_git, &wpe_contain_tool_web_git,
-	&wpe_contain_hook, &wpe_contain_git, &wpe_contain_git_commit, &wpe_contain_git_hooks,
+	&wpe_contain_hook, &wpe_contain_git, &wpe_contain_git_commit, &wpe_contain_git_hooks, &wpe_contain_git_hooks_own,
 	&wpe_contain_git_commit_ssh, &wpe_contain_git_commit_gpg, &wpe_contain_git_facts,
 	&wpe_contain_git_facts_user, &wpe_contain_probe, &wpe_contain_cli_text,
 	&wpe_contain_host_claude, &wpe_contain_cli_text_web, &wpe_contain_host_claude_web,
-	&wpe_contain_host_command, &wpe_contain_local_model, NULL
+	&wpe_contain_host_command, &wpe_contain_host_command_own, &wpe_contain_local_model, NULL
 };
 
 /* @scenario SC-ai-contain-env-owner */
@@ -647,6 +647,13 @@ static void test_the_hooks_profiles_have_no_network_whatever_the_web_switch_says
 	for (i = 0; hooks[i]; i++)
 		chk_true(hooks[i]->name, hooks[i]->net == WPE_CONTAIN_NET_OFF);
 	chk_true("the hooks form is the hooks' form", wpe_contain_git_hooks.git_form == WPE_CONTAIN_FORM_HOOKS);
+	chk_true("closed as it comes: no network, no home",
+	         wpe_contain_git_hooks.net == WPE_CONTAIN_NET_OFF && !wpe_contain_git_hooks.home_read);
+	chk_true("the run the user asks for differs by the network and the home alone: the same copy, the same form",
+	         wpe_contain_git_hooks_own.net == WPE_CONTAIN_NET_USER && wpe_contain_git_hooks_own.home_read &&
+	         wpe_contain_git_hooks_own.git_form == wpe_contain_git_hooks.git_form &&
+	         wpe_contain_git_hooks_own.view == wpe_contain_git_hooks.view &&
+	         wpe_contain_git_hooks_own.signing == wpe_contain_git_hooks.signing);
 }
 
 /* @scenario SC-ai-contain-05 */

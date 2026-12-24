@@ -7381,13 +7381,13 @@ static int ws_hook_time_limit(void)
 /**
  * ws_hook_wait_begin - Make the run's room and start the hooks on the loop.
  * @w: the wait; @cmd: the line (ws_hook_command); @stage: the stage the hooks start from;
- * @use: the answers the run leaves.
+ * @use: the answers the run leaves; @own: with the user's own network and his home to read, as he asked.
  * Return: 0 when the hooks run, -1 when they could not be started (the room is dropped).
  *
  * The third maker of a room: the same steps as ws_git_run_with (prepare, line, give), the start made
  * on the loop and not waited for here.
  */
-static int ws_hook_wait_begin(WsHookWait *w, const char *cmd, const WsStage *stage, WsGitRoom *use)
+static int ws_hook_wait_begin(WsHookWait *w, const char *cmd, const WsStage *stage, WsGitRoom *use, int own)
 {
  const WpeContainRoom *read_only[3] = { &stage->room, NULL, NULL };
  char *line;
@@ -7403,7 +7403,7 @@ static int ws_hook_wait_begin(WsHookWait *w, const char *cmd, const WsStage *sta
  ws_hook_words(&w->words);
  wpe_ai_wait_run_init(&w->run);
  wpe_contain_start_gives(&w->room, read_only);
- w->run.cap = wpe_ai_capture_start_hooks(line, ws_hook_time_limit(), wpe_ai_wait_run_done, &w->run);
+ w->run.cap = wpe_ai_capture_start_hooks(line, ws_hook_time_limit(), own, wpe_ai_wait_run_done, &w->run);
  wpe_contain_start_gives(NULL, NULL);
  free(line);
  if (!w->run.cap) {
@@ -7484,7 +7484,7 @@ static int ws_hook_read_result(FENSTER *f, ws_change *c, int n, WsStage *stage, 
 /**
  * ws_hook_run - Run the user's hooks in the private copy, and wait for them in the box.
  * @f: any window of the editor; @c/@n: the changeset on screen; @stage: the stage, published;
- * @r: receives what happened.
+ * @own: with the user's own network and his home to read (he asked for it after a refusal); @r: receives what happened.
  * Return: 0 when the run ended by itself and what the hooks left is known, -1 otherwise
  * (@r->refused says a hook or git refused, @r->how says stopped or timed out, @r->said has what it printed).
  *
@@ -7492,7 +7492,7 @@ static int ws_hook_read_result(FENSTER *f, ws_change *c, int n, WsStage *stage, 
  * reviewed bytes, and whatever they write goes away with the copy.  Esc stops them.  A refusal still
  * yields the changed files, so the user can review fixes without taking the refused commit.
  */
-static int ws_hook_run(FENSTER *f, ws_change *c, int n, WsStage *stage, const char *typed, WsHookRun *r)
+static int ws_hook_run(FENSTER *f, ws_change *c, int n, WsStage *stage, const char *typed, int own, WsHookRun *r)
 {
  char cmd[WS_GIT_TEMPLATE_MAX + 12 * WPE_PATH_SIZE];
  WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, WS_HOOK_RESULT_MAX);
@@ -7506,7 +7506,7 @@ static int ws_hook_run(FENSTER *f, ws_change *c, int n, WsStage *stage, const ch
   return -1;
  }
  ws_hook_room_use(&use, answers, &ask, stage);
- if (ws_hook_wait_begin(&w, cmd, stage, &use) != 0) {
+ if (ws_hook_wait_begin(&w, cmd, stage, &use, own) != 0) {
   if (wpe_ai_capture_start_errno() == ECANCELED) {
    r->how = WS_HOOKS_STOPPED;                 /* Esc ended the wait for the command the user stopped: said as a stop */
    r->said = ws_strdup("");
@@ -7592,26 +7592,39 @@ static int ws_say_text_block(FENSTER *f, const char *text, int max)
  return said;
 }
 
-/** The note the box ends with: what a hook manager that must download its tools can do. */
+/** The note the box ends with: what they ran without, and the key that gives it to them once. */
 #define WS_HOOK_REPORT_NOTE \
- "Hooks run without network and with a private home. If a hook manager must download its tools, " \
- "run git commit once yourself, then press c again."
+ "They ran without network and with an empty home. If that is why they failed, g runs them again with " \
+ "your network and your home (to read), for this commit only. The project stays a copy either way."
+/** The same box after that second run: there is nothing more to give them here. */
+#define WS_HOOK_REPORT_NOTE_OWN \
+ "They ran with your network and your home. To run them as your shell does, commit there."
+#define WS_HOOK_REPORT_KEY_OWN 'G'
 
 /**
  * ws_hook_report_output - Show everything the editor kept of what the hooks printed, in the one box.
- * @f: any window of the editor; @said: the kept tail of the output; @title: the box's caption.
+ * @f: any window of the editor; @said: the kept tail of the output; @title: the box's caption;
+ * @own: this was the run with the user's own network and home.
  *
  * What the user gets: Messages shows the last lines only; here the whole kept output is reachable (Home
- * shows its first line), opened on its end, with the note that hooks run without network.  Esc closes it.
- * The box reads no key that writes anything.
+ * shows its first line), opened on its end, with the note that says what the hooks ran without.  Esc closes it;
+ * g, the one other key, runs them again with it.  g is an answer like any that acts: a key typed before the
+ * box was there is dropped, and Enter answers nothing.
+ * Return: 1 when the user asked for that second run.
  */
-static void ws_hook_report_output(FENSTER *f, const char *said, const char *title)
+static int ws_hook_report_output(FENSTER *f, const char *said, const char *title, int own)
 {
  WpeBoxRows *rows = wpe_box_rows_new();
- WpeBoxAsk ask = { "review-hook-output", " Esc closes ", NULL, "", "", 0, 1, WPE_BOX_ALL, 0 };
- int sec = rows ? wpe_box_section(rows, NULL) : -1;
+ WpeBoxAsk ask = { "review-hook-output", " g run with your network and home  Esc closes ", NULL, "G", "G", 0, 1, WPE_BOX_ALL, 1 };
+ const char *note = WS_HOOK_REPORT_NOTE;
+ int sec = rows ? wpe_box_section(rows, NULL) : -1, key = WPE_ESC;
  const char *p = said;
 
+ if (own) {
+  note = WS_HOOK_REPORT_NOTE_OWN;
+  ask.hint = " Esc closes ";
+  ask.accept = ask.free_keys = "";
+ }
  while (sec >= 0 && p && *p) {
   size_t len = strcspn(p, "\n");
 
@@ -7619,9 +7632,10 @@ static void ws_hook_report_output(FENSTER *f, const char *said, const char *titl
   p += len;
   if (*p == '\n') p++;
  }
- if (sec >= 0) sec = wpe_box_line(rows, sec, WS_HOOK_REPORT_NOTE, strlen(WS_HOOK_REPORT_NOTE), f->fb->db.fb) == 0 ? sec : -1;
- if (sec >= 0) (void)wpe_ai_box_ask(f, rows, title, &ask);
+ if (sec >= 0) sec = wpe_box_line(rows, sec, note, strlen(note), f->fb->db.fb) == 0 ? sec : -1;
+ if (sec >= 0) key = wpe_ai_box_ask(f, rows, title, &ask);
  wpe_box_rows_free(rows);
+ return !own && key == WS_HOOK_REPORT_KEY_OWN;
 }
 
 /**
@@ -7660,19 +7674,20 @@ static void ws_say_hooks_refused_words(FENSTER *f, const WsHookRun *r)
 
 /**
  * ws_say_hooks_refused - Tell the user a hook refused the commit, with what it printed.
- * @f: any window of the editor; @r: the run.
+ * @f: any window of the editor; @r: the run; @own: as ws_hook_report_output.
  *
  * What the user gets: the end of the hook's own words in Messages and its last line in the pane, the
  * whole kept output in a box, and nothing staged, committed or changed in the real repository.
+ * Return: 1 when the user asked to run them again with his own network and home.
  */
-static void ws_say_hooks_refused(FENSTER *f, const WsHookRun *r)
+static int ws_say_hooks_refused(FENSTER *f, const WsHookRun *r, int own)
 {
  char reason[600];
 
  ws_say_hooks_refused_words(f, r);
  ws_last_line(r->said, reason, sizeof reason);
  ws_say_failed(f, "commit", "the changeset", reason);
- ws_hook_report_output(f, r->said, " Your hooks refused the commit ");
+ return ws_hook_report_output(f, r->said, " Your hooks refused the commit ", own);
 }
 
 /**
@@ -7713,19 +7728,20 @@ static void ws_say_commit_failed(FENSTER *f, const WsHookRun *r)
 
 /**
  * ws_say_hooks_outcome - Say why the hooks' run gave no commit: three outcomes, three sentences, three trace lines.
- * @f: any window of the editor; @r: the run, which ended in no accepted commit.
+ * @f: any window of the editor; @r: the run, which ended in no accepted commit; @own: as ws_hook_report_output.
  *
  * What the user gets: a run they stopped, a run the limit stopped (with the option that sets a longer
  * one), and a refusal with the hook's own words are never taken for one another.
+ * Return: 1 when the user asked to run the hooks again with his own network and home.
  */
-static void ws_say_hooks_outcome(FENSTER *f, const WsHookRun *r)
+static int ws_say_hooks_outcome(FENSTER *f, const WsHookRun *r, int own)
 {
  char line[WPE_AI_REFUSAL_LINE_MAX];
 
  if (r->how == WS_HOOKS_STOPPED) {
   wpe_ai_trace("changeset hooks stopped");
   wpe_ai_message("[AI] you stopped your hooks: not committed", f);
-  return;
+  return 0;
  }
  if (r->how == WS_HOOKS_TIMED_OUT) {
   wpe_ai_trace("changeset hooks timed out");
@@ -7737,19 +7753,18 @@ static void ws_say_hooks_outcome(FENSTER *f, const WsHookRun *r)
   wpe_ai_pane_error(f, line);
   if (ws_text_lines(r->said) > 0) {
    (void)ws_say_text_block(f, r->said, WS_HOOK_SAID_LINES);
-   ws_hook_report_output(f, r->said, " Your hooks did not end in time ");
+   return ws_hook_report_output(f, r->said, " Your hooks did not end in time ", own);
   }
-  return;
+  return 0;
  }
- if (r->refused) {
-  ws_say_hooks_refused(f, r);
-  return;
- }
+ if (r->refused)
+  return ws_say_hooks_refused(f, r, own);
  if (r->commit_failed) {
   ws_say_commit_failed(f, r);
-  return;
+  return 0;
  }
  ws_say_failed(f, "check", "the commit in a copy", "your hooks' run could not be read back");
+ return 0;
 }
 
 /* ---- the hooks' question: what the hooks changed, shown whole in the one box -----------------------
@@ -10621,12 +10636,16 @@ static int ws_commit_finish_held(FENSTER *f, WsStage *stage, const WsCommitWhere
  * ws_commit_from_stage - Run the hooks, ask about their changes, and make the commit from the stage.
  * @f: any window of the editor; @c/@n: the rows; @msg: the commit message; @stage/@where: the stage and the head.
  * Return: 1 when the commit was made, 0 when it was not.
+ *
+ * What the user gets: hooks that fail for want of the network or of a file of his home do not leave him stuck.
+ * The box that shows their words offers to run them once more with both; the project is a copy in that run too,
+ * what they changed is asked about as always, and the next commit starts closed again.
  */
 static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg, WsStage *stage, const WsCommitWhere *where)
 {
  WsHookRun run;
  WsApplyPlan plan;
- int chose, ok = 0;
+ int chose, ok = 0, own, failed;
 
  ws_apply_plan_init(&plan);
  memset(&run, 0, sizeof run);
@@ -10634,13 +10653,15 @@ static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg
   ws_say_failed(f, "stage", "the commit message", "it could not be written");
   goto end;
  }
- if (ws_hook_run(f, c, n, stage, msg, &run) != 0) {
-  ws_say_hooks_outcome(f, &run);
-  goto end;
- }
- if (run.refused && (!run.changed || run.unread || run.nch == 0)) {
-  ws_say_hooks_outcome(f, &run);
-  goto end;
+ for (own = 0; ; own = 1) {
+  failed = ws_hook_run(f, c, n, stage, msg, own, &run) != 0 ||
+           (run.refused && (!run.changed || run.unread || run.nch == 0));
+  if (!failed)
+   break;
+  if (!ws_say_hooks_outcome(f, &run, own))
+   goto end;
+  wpe_ai_trace("changeset hooks again own=1");
+  ws_hook_run_free(&run);
  }
  if (ws_say_text_block(f, run.said, WS_HOOK_SAID_LINES) == 0) wpe_ai_message("[AI] your hooks ran", f);
  chose = ws_commit_decide(f, &run, c, n, where, &plan);

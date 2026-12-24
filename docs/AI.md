@@ -1594,7 +1594,12 @@ project that leads out counts as outside) and judges where a path really lands:
   writable in the copy and dropped when the hooks end, so nothing a hook writes
   reaches your repository: not the index, a ref, a reflog, a state file such as
   `MERGE_HEAD`, the stash or an object, and a process a hook leaves behind
-  dies with the copy. While they run a box shows the seconds: Esc stops them,
+  dies with the copy. They run without network and with an empty home (your
+  pre-commit cache is there). When they fail, the box with their words says so
+  and offers `g`: it runs them once more with your terminal's network and your
+  home to read (the places that keep credentials stay hidden), for this commit
+  only. The project is a copy in that run too, and the next commit starts closed
+  again. `g` typed before the box is no answer. While they run a box shows the seconds: Esc stops them,
   other keys are ignored, and they are stopped after the tool limit or 600 s,
   whichever is longer (`AIToolTimeout` sets more). An Esc typed before the box
   was shown (with the Enter of the commit message) stops them too and is not

@@ -1578,7 +1578,12 @@ review: it runs your own hooks inside the sandbox, whatever the run changed, in
 a private copy of the project folder and of the git folder, both writable in
 the copy and dropped when the hooks end, so nothing a hook writes reaches your
 repository: not the index, a ref, a reflog, a state file such as
-@file{MERGE_HEAD}, the stash or an object.  While they run a box shows the
+@file{MERGE_HEAD}, the stash or an object.  They run without network and with an
+empty home (your pre-commit cache is there).  When they fail, the box with their
+words says so and offers @kbd{g}: it runs them once more with your terminal's
+network and your home to read (the places that keep credentials stay hidden),
+for this commit only.  The project is a copy in that run too, and the next
+commit starts closed again.  @kbd{g} typed before the box is no answer.  While they run a box shows the
 seconds: @kbd{Esc} stops them, other keys are ignored, and they are stopped
 after the tool limit or 600 seconds, whichever is longer
 (@code{AIToolTimeout} sets more).  An @kbd{Esc} typed before the box was

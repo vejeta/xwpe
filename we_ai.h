@@ -400,7 +400,8 @@ void wpe_ai_wait_box_close(struct wpe_ai_wait_box *b);
  * @done gets those bytes whatever the end (a timeout keeps them too, timed_out says it).  The bytes that
  * fell out of the ring are WPE_AI_HOOK_SAID_MAX's complement, said by wpe_ai_capture_dropped() inside @done. */
 #define WPE_AI_HOOK_SAID_MAX (256 * 1024)
-wpe_ai_capture *wpe_ai_capture_start_hooks(const char *cmd, int timeout_s, wpe_ai_captured_fn done, void *ud);
+/* @own: the user asked for his own network and his home to read, for this one run. */
+wpe_ai_capture *wpe_ai_capture_start_hooks(const char *cmd, int timeout_s, int own, wpe_ai_captured_fn done, void *ud);
 /* The user's edit hook (AIEditHook) on a file, run on the loop: the editor takes keys while it runs.
  * @done gets the first bytes of its output, its status and whether the bound fired, once; NULL when it
  * could not be started.  wpe_ai_capture_cancel ends it and @done never comes. */
