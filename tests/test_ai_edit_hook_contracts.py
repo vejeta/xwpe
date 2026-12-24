@@ -187,6 +187,42 @@ def test_a_file_with_a_zero_byte_after_the_hook_is_not_cut_by_the_next_save(tmp_
             assert b"TAIL two" in fh.read(), "the lines behind the zero byte are gone"
 
 
+# A file of less than the 4,000,000 bytes a reload reads, which the agent's patch takes over them.
+NEAR_HEAD = "int first;\nint second;\n"
+NEAR_FILLER = "/* %s */\n" % ("filler " * 200)
+NEAR_BYTES = 3999900
+NEAR_LAST = "int LAST;\n"
+NEAR_PATCH = "<<<<<<< SEARCH\nint second;\n=======\nint patched;\n/* %s */\n>>>>>>> REPLACE\n" % ("p" * 300)
+
+
+def _near_the_bound():
+    """A source file just under the bound, its last line known."""
+    text = NEAR_HEAD + NEAR_FILLER * ((NEAR_BYTES - 2000) // len(NEAR_FILLER))
+    return text + "/* %s */\n" % ("e" * (NEAR_BYTES - len(text) - len(NEAR_LAST) - 7)) + NEAR_LAST
+
+
+# @scenario SC-ai-edit-48
+@pytest.mark.wpe_row_budget(120)
+def test_half_a_failed_hooks_work_is_never_shown_as_the_agents_text(tmp_path):
+    """The agent's write takes the file over what a window reads again, and the hook leaves a few bytes in it
+    and fails.  Those bytes are nobody's text: the window keeps its own, and the next Save asks."""
+    home = _home_with_hook(tmp_path, _hook_script(tmp_path, "printf 'int MANGLED;\\n' > \"$1\"; exit 3"))
+    env = _agent_env(home, "t.c", AGENT_TEXT, tmp_path / "a.trace")
+    env["XWPE_AI_MOCK_REPLY"] = "TOOL apply_patch t.c\n%s@@END@@TURN@@DONE patched it" % NEAR_PATCH
+    with WpeSession(str(tmp_path), _near_the_bound(), env_extra=env, filename="t.c") as s:
+        _run_agent_write(s, tmp_path, "a.trace")
+        assert _wait_trace(s, tmp_path, "a.trace", "edit hook ran on"), _trace(tmp_path, "a.trace")
+        s._drain(0.6)
+        shown = "\n".join(s.display())
+        assert "int first;" in shown and "MANGLED" not in shown, \
+            "half a formatter's work is shown as the file:\n" + shown
+        s.key("Z", delay=0.3)
+        s.key(F2_KEY, delay=0.8)
+        assert wait_screen(s, "since this window read it"), \
+            "Save must ask before it writes over a file the window does not show:\n" + "\n".join(s.display())
+        s.key(ESC, delay=0.6)
+
+
 # What a hook makes of the accepted text that a window cannot hold whole: a zero byte, where its text would
 # end, and more than the 4,000,000 bytes a reload reads.
 HOOK_RESULTS_NOT_HELD = {

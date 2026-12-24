@@ -1080,9 +1080,11 @@ struct FNST *wpe_ai_open_window(struct FNST *f, const char *path);
 /* The text `path` has on disk right after the agent's write, when a window
  * shows it (malloc'd), else NULL; and the same text put back into that window
  * as one undo step.  A hook that fails or is stopped leaves the window
- * showing what the agent wrote. */
+ * showing what the agent wrote; when no window can hold that whole, the
+ * window keeps its text and the next Save asks (.._unread). */
 char *wpe_ai_open_window_snapshot(struct FNST *f, const char *path);
 int   wpe_ai_open_window_put_text(struct FNST *f, const char *path, const char *text);
+void  wpe_ai_open_window_unread(struct FNST *f, const char *path);
 /* A task is running, or the edit hook of an accepted change is running on the
  * loop (its window is closed to the user's keys): what Esc can end. */
 int   wpe_ai_cancellable(void);

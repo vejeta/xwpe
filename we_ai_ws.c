@@ -5166,6 +5166,23 @@ int wpe_ai_open_window_put_text(FENSTER *f, const char *path, const char *text)
 }
 
 /**
+ * wpe_ai_open_window_unread - A window keeps its text although its file changed.
+ * @f: any window of the editor; @path: the file.
+ *
+ * For a hook that failed after a write no window can hold whole: what the
+ * hook left on the disk is not shown as the agent's text, the user is told,
+ * and the next Save asks before it writes over the file.
+ */
+void wpe_ai_open_window_unread(FENSTER *f, const char *path)
+{
+ char abs[WPE_PATH_SIZE];
+ const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
+ FENSTER *w = ws_find_window(f, full);
+
+ if (w) ws_window_file_unread(w, full);
+}
+
+/**
  * wpe_ai_window_step_token - Note the step an accept has just closed.
  * @w: the open window; @t: receives the buffer owner's token.
  *

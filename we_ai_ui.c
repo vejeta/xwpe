@@ -8230,9 +8230,13 @@ static void ai_hook_write_show(ai_hook_run *run, int formatted, const FENSTER *c
  int shown;
 
  if (!w || w == closing) return;
+ if (!formatted && !run->snapshot) {   /* the agent's text is not kept: the disk may hold half a formatter's work */
+  wpe_ai_open_window_unread(run->pane, run->path);
+  return;
+ }
  b = e_window_text(w);
  e_buffer_step_begin(b);
- if (formatted || !run->snapshot)
+ if (formatted)
   shown = wpe_ai_reload_open_window(run->pane, run->path);
  else
   shown = wpe_ai_open_window_put_text(run->pane, run->path, run->snapshot);
