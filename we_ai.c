@@ -1321,10 +1321,10 @@ int wpe_ai_capture_start_errno(void)
  return ai_last_start_errno;
 }
 
-wpe_ai_capture *wpe_ai_capture_start_hooks(const char *cmd, int timeout_s, wpe_ai_captured_fn done, void *ud)
+wpe_ai_capture *wpe_ai_capture_start_hooks(const char *cmd, int timeout_s, int own, wpe_ai_captured_fn done, void *ud)
 {
  return ai_capture_start_with(ai_capture_new_sized(timeout_s, WPE_AI_HOOK_SAID_MAX, 1), cmd, done, ud,
-                              &wpe_contain_git_hooks);
+                              own ? &wpe_contain_git_hooks_own : &wpe_contain_git_hooks);
 }
 
 wpe_ai_capture *wpe_ai_capture_start_hook(const char *cmd, int timeout_s, wpe_ai_captured_fn done, void *ud)
@@ -1336,7 +1336,7 @@ wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int wi
                                           wpe_ai_captured_fn done, void *ud)
 {
  /* the web switch opens the network of the command, behind the blackholes, unless the caller closes it */
- int web = with_net && wpe_ai_web_state() == WPE_AI_WEB_ON;
+ int web = with_net == WPE_AI_NET_THIS_COMMAND || (with_net && wpe_ai_web_state() == WPE_AI_WEB_ON);
 
  if (with_git && web)
   return ai_capture_start(cmd, timeout_s, done, ud, &wpe_contain_tool_web_git);

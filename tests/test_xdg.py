@@ -61,7 +61,7 @@ def test_legacy_config_is_migrated(tmp_path):
         s.key(ALT.AI); s._drain(0.6)
         disp = "\n".join(s.display())
     assert os.path.exists(_cfg(home)), "legacy config was not migrated to XDG"
-    assert "Permissions: auto" in disp, "migrated config value was not loaded"
+    assert "Permission policy: auto" in disp, "migrated config value was not loaded"
     # the old directory is kept as a backup, with a note pointing to the new path
     note = os.path.join(home, ".xwpe", "MOVED_TO_XDG.txt")
     assert os.path.exists(os.path.join(home, ".xwpe", "xwperc")), \

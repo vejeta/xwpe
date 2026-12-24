@@ -169,6 +169,18 @@ int wpe_state_dir(char *buf, size_t n)
 }
 
 /**
+ * wpe_home_state_dir - The state folder below the home, whatever XDG_STATE_HOME says now.
+ * @buf: receives the path; @n: its size.
+ * Return: 0, or -1 when there is no home folder or it does not fit.
+ *
+ * Conversations from before the user set that variable are still there, so whoever hides them hides both places.
+ */
+int wpe_home_state_dir(char *buf, size_t n)
+{
+ return places_below_base("", PLACES_STATE_BELOW_HOME, buf, n);
+}
+
+/**
  * wpe_config_dir - The folder for the editor's own configuration.
  * @buf: receives the path; @n: its size.
  * Return: 0, or -1 when no absolute place is known or it does not fit.

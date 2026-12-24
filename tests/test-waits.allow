@@ -88,6 +88,8 @@ tests/test_ai_chat_tool_preamble.py WS=1
 tests/test_ai_chat_turn_contracts.py WD=5 WS=1
 tests/test_ai_complete_preview.py WD=1
 tests/test_ai_contain_credentials.py WD=1
+# The name of the limit whose dialog field the row types into: the row reads the key back, no wait is made of it.
+tests/test_ai_advanced_limit.py WD=1
 # The WF sites kept in the hook rows: the case is a hook that runs for a few
 # seconds by itself.  The row proves what the editor does while a hook runs
 # and when it ends on its own (the box stays, keys are dropped, the commit is
@@ -100,6 +102,7 @@ tests/test_ai_contain_d185_box_fixes.py WF=1
 tests/test_ai_contain_d185_hooks.py WF=2
 tests/test_ai_contain_d185_hooks_more.py WF=2
 tests/test_ai_contain_d185_hooks_trust.py WF=2
+tests/test_ai_contain_hooks_own.py WF=1
 # The command that traps SIGTERM and waits on a background sleep: the row
 # proves that `wait` is cut short by the polite signal.
 tests/test_ai_contain_end_ladder.py WF=1

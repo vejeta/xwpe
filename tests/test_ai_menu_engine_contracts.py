@@ -24,7 +24,7 @@ ALT_E = "\033e"
 DROPDOWN_MARK = "Ask (chat)"
 AGENT_POPUP = "AI agent task"
 DIVIDER_MARK = "-----"
-PERMISSIONS_ROW = "Permissions:"
+PERMISSIONS_ROW = "Permission policy:"
 BUILD_ROW = "Build & fix"
 # Rows from Ask down to the divider: Ask, Edit, Complete, Multi-file, Agent,
 # Build & fix are six selectable rows, so six Down presses would land on the

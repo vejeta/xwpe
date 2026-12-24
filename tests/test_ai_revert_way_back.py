@@ -76,6 +76,29 @@ def test_r_again_brings_everything_back_and_once_more_reverts_it(tmp_path, engin
         assert _files(ws) == {"old.txt": OLD}, _files(ws)
 
 
+# @scenario SC-ai-revert-back-hook
+def test_a_hook_that_r_brought_back_is_the_assistants_again(tmp_path):
+    """While the assistant's hook waits for a commit of his, the hooks are not offered his network and home.  His
+    revert makes the hook his own; bringing it back makes it the assistant's again."""
+    ws = Ws(tmp_path, builtin="TOOL run_command mkdir -p tools && echo exit > tools/pre-commit@@TURN@@DONE ok")
+    ws.git("config", "core.hooksPath", "tools")
+    s = ws.start()
+    with s:
+        ws.ask()
+        ws.owed()
+        ws.open_it()
+        assert (ws.dir / "tools" / "pre-commit").exists()
+        _answer_and_wait(ws, s, "r", 1)
+        assert not (ws.dir / "tools" / "pre-commit").exists()
+        _open_the_way_back(ws, s)
+        _answer_and_wait(ws, s, "r", 2)
+        assert (ws.dir / "tools" / "pre-commit").exists()
+        assert "hooks of the assistant that wait for a commit: 1" in ws.trace(), ws.trace()[-1500:]
+        _open_the_way_back(ws, s)
+        _answer_and_wait(ws, s, "r", 3)
+        assert "hooks of the assistant that wait for a commit: 0" in ws.trace(), ws.trace()[-1500:]
+
+
 # @scenario SC-ai-revert-back-02
 @pytest.mark.parametrize("engine", ["built-in", "hosted"])
 def test_a_file_written_since_the_revert_is_left_and_named(tmp_path, engine):

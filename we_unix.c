@@ -1645,6 +1645,14 @@ static void e_exit_teardown(void)
  e_d_dap_end_at_exit();
  e_d_end_at_exit();
  e_lsp_ui_shutdown();
+#ifdef WPE_AI_AGENT_HOST
+ {
+  extern void wpe_ai_host_shutdown(void);
+
+  /* A hosted engine at rest reads the end of its input and writes down its conversation meanwhile. */
+  wpe_ai_host_shutdown();
+ }
+#endif
 #ifdef WPE_AI
  {
   /* A command of the assistant that is still running: its whole session

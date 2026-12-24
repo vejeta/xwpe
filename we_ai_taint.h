@@ -76,6 +76,9 @@ void wpe_ai_taint_all_commands_allow(void);
 int wpe_ai_taint_all_commands(void);
 /* The same for a conversation named, without making it the one in use (the pane's header reads it). */
 int wpe_ai_taint_all_commands_of(const WpeAiTaint *t);
+/* He turned web access off: every yes that opened the network (a host, a command, all commands) ends, in every
+   conversation, and does not come back when the switch is turned on again. */
+void wpe_ai_taint_net_yes_end(void);
 /* The answer n: that command is not asked again until the user's next message (wpe_ai_taint_typed_add). */
 void wpe_ai_taint_command_refuse(const char *command);
 int wpe_ai_taint_command_refused(const char *command);
