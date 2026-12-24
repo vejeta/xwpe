@@ -379,6 +379,9 @@ Bugs fixed in 1.6.x:
   that had already written something ended with no review.  Build & fix between
   two turns of a hosted session took the place of the session's review, and what
   the session had changed was never shown: that review opens first now.
+* A quit no longer cuts the assistant's work off without a word.  While a request,
+  a command, Build & fix or a hosted engine's turn runs, the question before the
+  end says "The assistant is at work: quitting ends it.", and Enter is Cancel.
 * Leaving the editor with a review unanswered says so, and the review is there at
   the next start in the same folder: the status row names it, Alt-A O opens it,
   and r puts your files back, with or without git.  A file you or another

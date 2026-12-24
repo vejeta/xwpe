@@ -453,6 +453,9 @@ const char *wpe_contain_word(int engine);
 /* The bytes of the line that fit the row under the Containment radio in Options > AI. */
 #define CONTAIN_PROBE_DIALOG_MAX 67
 void wpe_contain_probe_line(char *buf, size_t n);
+/* 1 while a command of the assistant that nobody stopped holds the workspace: a start that
+   needs it now is refused, and says so in what that command prints.  Only reads. */
+int  wpe_contain_command_in_workspace(void);
 /* The lines the Containment info row prints, index 0 up; returns 0 past the last. */
 int  wpe_contain_info_line(int index, char *buf, size_t n);
 /* The one sentence the pane says, in the error colour, before the first

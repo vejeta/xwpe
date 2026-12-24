@@ -14043,12 +14043,32 @@ int wpe_ai_changeset_keep(FENSTER *f, int whole)
  return rows;
 }
 
+/**
+ * ws_count_must_wait - Would a look for the count be refused now?
+ *
+ * What the user gets: a quit he takes back does the running command no harm.  A git that is started while the
+ * command holds the workspace is refused, and the refusal would stand in the command's own output, where the
+ * assistant reads that it was never started.
+ */
+static int ws_count_must_wait(void)
+{
+ return ck_look_files == WS_LOOK_NONE && wpe_contain_command_in_workspace();
+}
+
 /** wpe_ai_changeset_files - See we_ai.h. */
 int wpe_ai_changeset_files(void)
 {
- if (!wpe_ai_changeset_unseen()) return 0;
+ if (!wpe_ai_changeset_unseen() || ws_count_must_wait()) return 0;
  if (ck_look_files == WS_LOOK_NONE) (void)ws_look(NULL, WS_LOOK_ONLY);
  return ck_look_files;
+}
+
+/** wpe_ai_changeset_uncounted - See we_ai.h. */
+int wpe_ai_changeset_uncounted(void)
+{
+ if (!wpe_ai_changeset_unseen()) return 0;
+ if (ws_count_must_wait()) return 1;
+ return wpe_ai_changeset_files() == 0 && ck_look_unknown > 0;
 }
 
 /** ws_kept_list_read - Read the kept list of a folder.  Return: 0, or -1 when there is none that is whole. */

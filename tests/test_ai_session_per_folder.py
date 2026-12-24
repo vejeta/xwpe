@@ -901,6 +901,8 @@ def test_quitting_in_the_middle_of_a_run_keeps_its_goal_in_its_own_folder(tmp_pa
             _agent(s, GOAL_A)
             assert wait_until(s, srv.seen.is_set, POLL_S), "the run never asked the server"
             s.key("\033x", delay=1.0)             # Alt-X: quit the editor in the middle of the run
+            assert wait_screen(s, "The assistant is at work"), "the quit did not ask"
+            s.key("q", delay=0.5)                 # Quit
             s.ended_within(POLL_S)
     finally:
         srv.stop()

@@ -812,6 +812,9 @@ unsigned long wpe_ai_checkpoint_serial(void);
 int  wpe_ai_changeset_keep(struct FNST *f, int whole);
 /* How many files the unseen review names, from the last look when the run did not write since. */
 int  wpe_ai_changeset_files(void);
+/* 1 when nobody could count them: a command of the run holds the workspace, so git is not asked now, or
+ * the look found no file and could not see everything either. */
+int  wpe_ai_changeset_uncounted(void);
 /* The run may have written: the next question how many files looks again. */
 void wpe_ai_changeset_stale(void);
 /* At a start: take over the review an earlier editor left unanswered in this window's workspace.

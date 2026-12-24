@@ -15125,6 +15125,17 @@ static int contain_lease_free(void)
  return !contain_lease_held();
 }
 
+/** wpe_contain_command_in_workspace - See we_contain.h. */
+int wpe_contain_command_in_workspace(void)
+{
+ size_t i;
+
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++)
+  if (contain_runs[i] && contain_runs[i]->leased && !contain_runs[i]->detached)
+   return 1;
+ return 0;
+}
+
 /**
  * contain_lease_wait_over - The wait's condition: the view is free, or a command that is not let go holds it.
  *

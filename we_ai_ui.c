@@ -30784,10 +30784,49 @@ static void ai_host_drop_for_window(FENSTER *closing)
 }
 #endif
 
+/**
+ * ai_work_endwork_count - Is the assistant at work on something the editor's end would cut off?
+ * Return: 1 while a task or a hosted turn runs or waits for his answer, else 0.
+ */
+static int ai_work_endwork_count(void)
+{
+ if (ai_turn_running())
+  return 1;
+#ifdef WPE_AI_AGENT_HOST
+ if (wpe_ai_host_turn_active())
+  return 1;
+#endif
+ return 0;
+}
+
+/** ai_work_endwork_say - The quit box's line about a task that is running. */
+static void ai_work_endwork_say(char *out, size_t n, int count)
+{
+ (void)count;
+ (void)wpe_fmt_shown(out, n, "The assistant is at work: quitting ends it.");
+}
+
+/* What the review counts as when its files could not be counted. */
+#define AI_REVIEW_UNCOUNTED INT_MAX
+
+/**
+ * ai_endwork_count - How many files wait for his review.
+ * Return: their number, or AI_REVIEW_UNCOUNTED when the look could not see them: a review that could not be
+ * looked at is not a review with nothing in it.
+ */
+static int ai_endwork_count(void)
+{
+ if (wpe_ai_changeset_uncounted())
+  return AI_REVIEW_UNCOUNTED;
+ return wpe_ai_changeset_files();
+}
+
 /** ai_endwork_say - The quit box's line about a review he has not answered. */
 static void ai_endwork_say(char *out, size_t n, int count)
 {
- if (count == 1)
+ if (count == AI_REVIEW_UNCOUNTED)
+  (void)wpe_fmt_shown(out, n, "What it changed so far is kept for the next start.");
+ else if (count == 1)
   (void)wpe_fmt_shown(out, n, "1 file waits for your review: kept for the next start.");
  else
   (void)wpe_fmt_shown(out, n, "%d files wait for your review: kept for the next start.", count);
@@ -30820,17 +30859,30 @@ static void ai_endwork_keep(void)
  (void)wpe_ai_changeset_keep(e_window_top(WpeEditor), 1);
 }
 
-/** wpe_ai_endwork_register - Name the work the assistant holds at the editor's end: a review nobody answered. */
+/**
+ * wpe_ai_endwork_register - Name what the assistant holds at the editor's end: a task at work, and a review
+ * nobody answered.
+ *
+ * What the user gets: a quit never cuts a task off unasked, and Enter in the box is Cancel while one runs.
+ */
 void wpe_ai_endwork_register(void)
 {
+ static const WpeEndworkKind work = {
+  .id = "ai-work",
+  .fate = WPE_ENDWORK_ENDED,
+  .count = ai_work_endwork_count,
+  .say = ai_work_endwork_say,
+  .ended_by = "wpe_ai_window_closing"
+ };
  static const WpeEndworkKind review = {
   .id = "ai-review",
   .fate = WPE_ENDWORK_KEPT,
-  .count = wpe_ai_changeset_files,
+  .count = ai_endwork_count,
   .say = ai_endwork_say,
   .keep = ai_endwork_keep
  };
 
+ (void)wpe_endwork_register(&work);
  (void)wpe_endwork_register(&review);
 }
 
