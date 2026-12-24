@@ -27,11 +27,14 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "../edit.h"
+#include "../we_write.h"
 #include "../we_child.h"
 #include "../we_contain.h"
 #include "../we_contain_face.h"
 #include "../we_fdloop.h"
 #include "test_watchdog.h"
+#include "testdir.h"
 
 /* What the hooks do on their next call: raise one SIGTERM, once. */
 static int raise_before_output_wait;
@@ -486,6 +489,104 @@ static void test_a_stop_before_the_loops_sleep_ends_the_wait(void)
 	test_watchdog_rearm_case();
 }
 
+#define KEPT_TEXT      "kept\n"
+#define REPLACER_TEXT  "another file\n"
+#define NUL_DROPPED    2
+#define FILE_TEXT_MAX  64
+
+/** read_whole - The text of @path, or an empty text when it cannot be opened. */
+static void read_whole(const char *path, char *buf, size_t n)
+{
+	FILE *fp = fopen(path, "r");
+	size_t got = 0;
+
+	if (fp) {
+		got = fread(buf, 1, n - 1, fp);
+		fclose(fp);
+	}
+	buf[got] = '\0';
+}
+
+/** put_text - Make @path hold @text; false when it could not be made. */
+static int put_text(const char *path, const char *text)
+{
+	FILE *fp = fopen(path, "w");
+	int ok;
+
+	if (!fp)
+		return 0;
+	ok = fputs(text, fp) != EOF;
+	return fclose(fp) == 0 && ok;
+}
+
+/** window_of - A window of the owner's kind that holds the file @name of @folder, as a Save sees it. */
+static FENSTER *window_of(const char *folder, const char *name)
+{
+	FENSTER *f = calloc(1, sizeof *f);
+
+	f->ed = calloc(1, sizeof *f->ed);
+	e_window_held_forget(f);
+	e_window_hold_text(f, calloc(1, sizeof(BUFFER)), NULL);
+	f->dirct = (char *)folder;
+	f->datnam = (char *)name;
+	f->dtmd = DTMD_NORMAL;
+	f->filemode = -1;
+	f->ed->mxedt = 1;
+	f->ed->f[1] = f;
+	wpe_write_identity_of_name(folder, name, &f->file_id);
+	f->file_gen = wpe_write_window_generation(&f->file_id);
+	return f;
+}
+
+/** check_declined - A Save the lane's stand-in answered "no" wrote nothing and says declined. */
+static void check_declined(const char *name, FENSTER *f, const char *path, const char *must_stay)
+{
+	WpeWriteOutcome o;
+	char now[FILE_TEXT_MAX];
+
+	memset(&o, 0, sizeof o);
+	if (wpe_write_file(f, &o) == 0)
+		fail(name, "the save reported success after the stand-in said no");
+	read_whole(path, now, sizeof now);
+	if (o.status != WPE_WRITE_DECLINED)
+		fail(name, "the save went on after the stand-in said no");
+	if (strcmp(now, must_stay) != 0)
+		fail(name, "the file was written after the stand-in said no");
+}
+
+/**
+ * test_a_question_nobody_sees_is_answered_no - The face links the write owner, which asks a window's
+ * questions through e_message; the lane has no window, so the stand-in answers "no" and nothing is written.
+ */
+static void test_a_question_nobody_sees_is_answered_no(void)
+{
+	char folder[TEST_DIR_PATH_SIZE], path[TEST_DIR_PATH_SIZE + 8], other[TEST_DIR_PATH_SIZE + 8];
+	FENSTER *f;
+
+	if (e_message(1, "Save anyway?", NULL) != 'N')
+		fail("stand-in", "the stand-in did not answer no");
+	if (test_dir_make(folder, sizeof folder, "face") != 0) {
+		fail("folder", "no folder could be made");
+		return;
+	}
+	snprintf(path, sizeof path, "%s/t.c", folder);
+	snprintf(other, sizeof other, "%s/other", folder);
+	if (!put_text(path, KEPT_TEXT)) {
+		fail("file", "the file could not be made");
+		return;
+	}
+	f = window_of(folder, "t.c");
+	e_window_text(f)->nul_dropped = NUL_DROPPED;
+	check_declined("nul question", f, path, KEPT_TEXT);
+	e_window_drop(f);
+	f = window_of(folder, "t.c");
+	if (!put_text(other, REPLACER_TEXT) || rename(other, path) != 0)
+		fail("replacer", "the file could not be replaced");
+	check_declined("replaced question", f, path, REPLACER_TEXT);
+	e_window_drop(f);
+	test_dir_remove_tree(folder);
+}
+
 int main(void)
 {
 	test_watchdog_case("test_ai_contain_face (the lane's command line): a parse never ends", HANG_SECONDS);
@@ -502,7 +603,8 @@ int main(void)
 	face_install_signals();
 	test_a_stop_before_the_loops_sleep_ends_the_wait();
 	test_a_stop_before_the_wait_for_room_ends_the_wait();
-	if (failures)
+	test_a_question_nobody_sees_is_answered_no();
+	if (failures || test_dir_failures)
 		return 1;
 	printf("test_ai_contain_face: all cases hold\n");
 	return 0;

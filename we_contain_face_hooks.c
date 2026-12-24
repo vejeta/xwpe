@@ -13,8 +13,21 @@
 #include "edit.h"
 #include "we_fmt.h"
 
-void (*WpeMouseChangeShape)(WpeMouseShape s) = NULL;
-void (*WpeMouseRestoreShape)(void) = NULL;
+/** face_no_shape - There is no pointer to change the shape of. */
+static void face_no_shape(WpeMouseShape s)
+{
+ (void)s;
+}
+
+/** face_no_shape_restore - There is no pointer shape to give back. */
+static void face_no_shape_restore(void)
+{
+}
+
+/* The write owner changes the pointer around a question and a long write without asking whether
+   there is one: a NULL here ended the lane in a crash on the first question it could not ask. */
+void (*WpeMouseChangeShape)(WpeMouseShape s) = face_no_shape;
+void (*WpeMouseRestoreShape)(void) = face_no_shape_restore;
 
 /** e_emergency_save_running - No editor is saving: a lane has none. */
 int e_emergency_save_running(void)
