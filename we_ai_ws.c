@@ -10939,39 +10939,48 @@ static int ws_text_same(const char *a, const char *b)
 }
 
 /**
- * ws_identity_of_repository - The identity git would commit as in the repository @top.
- * @rroot: the workspace, whose user files are shown; @top: the repository; @name, @email: receive a copy
- * or NULL (free them).  Return: 0 when git answered whole, -1 when it could not be asked.
+ * ws_identity_same - Are two identities the same, value by value?
  */
-static int ws_identity_of_repository(const char *rroot, const char *top, char **name, char **email)
+static int ws_identity_same(const char *const a[WPE_GIT_IDENTITY_VALUES], const char *const b[WPE_GIT_IDENTITY_VALUES])
+{
+ int i;
+
+ for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++)
+  if (!ws_text_same(a[i], b[i]))
+   return 0;
+ return 1;
+}
+
+/**
+ * ws_identity_repository_agrees - Would git commit in the repository @top as @who?
+ * @rroot: the workspace, whose user files are shown; @top: the repository; @who: the identity.
+ * Return: 1 when it would, 0 when not or when git could not be asked.
+ */
+static int ws_identity_repository_agrees(const char *rroot, const char *top, const char *const who[WPE_GIT_IDENTITY_VALUES])
 {
  WpeGitFacts f;
- const char *n, *e;
+ const char *there[WPE_GIT_IDENTITY_VALUES];
+ int agrees;
 
  wpe_gitfacts_init(&f);
  ws_facts_take_user_files(&f, rroot);
  ws_facts_take_repository(&f, top, top);
  wpe_contain_facts_files_set(NULL, 0);
- if (f.failed) {
-  wpe_gitfacts_free(&f);
-  return -1;
- }
- wpe_gitfacts_identity(&f, &n, &e);
- *name = n ? strdup(n) : NULL;
- *email = e ? strdup(e) : NULL;
+ wpe_gitfacts_identity(&f, there);
+ agrees = !f.failed && ws_identity_same((const char *const *)there, who);
  wpe_gitfacts_free(&f);
- return 0;
+ return agrees;
 }
 
 /**
  * ws_identity_nested_agree - Does every repository below the workspace give the identity of the workspace's own?
- * @rroot: the resolved workspace; @name, @email: what the workspace's repository (or the user's files) gave.
+ * @rroot: the resolved workspace; @who: what the workspace's repository (or the user's files) gave.
  * Return: 1 when there is no nested repository or every one agrees, else 0 (also when git could not be asked).
  *
  * An exported identity beats every config file, so handing the workspace's to a project whose own config
  * names another address would commit under the wrong one: with disagreement nothing is handed.
  */
-static int ws_identity_nested_agree(const char *rroot, const char *name, const char *email)
+static int ws_identity_nested_agree(const char *rroot, const char *const who[WPE_GIT_IDENTITY_VALUES])
 {
  WpeGitScan s;
  WpeAiWaitScope scope;
@@ -10981,18 +10990,13 @@ static int ws_identity_nested_agree(const char *rroot, const char *name, const c
  if (wpe_git_scan(rroot, &s) != 0)
   return 0;
  for (i = 0; agree && i < s.n; i++) {
-  char *n = NULL, *e = NULL;
-
   if (s.v[i].kind == WPE_GIT_LINK || s.v[i].kind == WPE_GIT_BARE || !s.v[i].top[0] || strcmp(s.v[i].top, rroot) == 0)
    continue;
   if (!entered) {
    wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
    entered = 1;
   }
-  if (ws_identity_of_repository(rroot, s.v[i].top, &n, &e) != 0 || !ws_text_same(n, name) || !ws_text_same(e, email))
-   agree = 0;
-  free(n);
-  free(e);
+  agree = ws_identity_repository_agrees(rroot, s.v[i].top, who);
  }
  if (s.partial)
   agree = 0;
@@ -11009,7 +11013,8 @@ void wpe_ai_git_identity_hand(FENSTER *f)
  char rroot[WPE_PATH_SIZE];
  char *root = ws_root(f);
  const WpeGitFacts *kept;
- const char *name = NULL, *email = NULL;
+ const char *who[WPE_GIT_IDENTITY_VALUES];
+ int found;
 
  wpe_contain_git_identity_clear();
  if (!root)
@@ -11026,19 +11031,19 @@ void wpe_ai_git_identity_hand(FENSTER *f)
   wpe_ai_trace("commit identity not handed: it could not be asked");
   return;
  }
- wpe_gitfacts_identity(kept, &name, &email);
- if (!name && !email) {
+ found = wpe_gitfacts_identity(kept, who);
+ if (found == 0) {
   wpe_ai_trace("commit identity not handed: none is configured");
   return;
  }
- if (!ws_identity_nested_agree(rroot, name, email)) {
+ if (!ws_identity_nested_agree(rroot, (const char *const *)who)) {
   wpe_ai_trace("commit identity not handed: repositories below the workspace do not agree, or it could not be asked");
   return;
  }
- if (wpe_contain_git_identity_set(name, email) != 0)
+ if (wpe_contain_git_identity_set((const char *const *)who) != 0)
   wpe_ai_trace("commit identity not handed: out of memory");
  else
-  wpe_ai_trace("commit identity handed: %d of 2 values", (name != NULL) + (email != NULL));
+  wpe_ai_trace("commit identity handed: %d of %d values", found, WPE_GIT_IDENTITY_VALUES);
 }
 
 /**

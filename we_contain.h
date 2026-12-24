@@ -27,6 +27,7 @@
 #include "we_child.h"
 #include "we_contain_hold.h"
 #include "we_contain_lock.h"
+#include "we_gitfacts.h"
 #include "we_netroutes.h"
 #include "we_path.h"
 #include "we_treedrop.h"
@@ -725,12 +726,12 @@ void wpe_contain_test_swap_arm(int point, const char *place, const char *target)
 /* Lower the most places a view may have (the helper's word numbers 65536), or restore it with 0. */
 void wpe_contain_test_pins_max(size_t most);
 
-/* The identity git work is committed as: the name and address the user's own git uses in the repository,
-   handed for the start that follows (an empty or missing one is not handed).  The environment of the next
+/* The identity git work is committed as: the names and addresses the user's own git uses in the repository for
+   the author and the committer (one per WPE_GIT_AUTHOR_NAME and its kin), handed for the start that follows (an empty or missing one is not handed).  The environment of the next
    git-work start (a profile with git, not the editor's own git) carries them as GIT_AUTHOR_* and
    GIT_COMMITTER_*, each unless the user exported a non-empty value of that name; the start then forgets
    them.  They are personal data and are written nowhere.  Return: 0, or -1 out of memory. */
-int  wpe_contain_git_identity_set(const char *name, const char *email);
+int  wpe_contain_git_identity_set(const char *const who[WPE_GIT_IDENTITY_VALUES]);
 void wpe_contain_git_identity_clear(void);
 size_t wpe_contain_test_env_room(const WpeContainProfile *p);
 char **wpe_contain_test_env_make(const WpeContainProfile *p, char *const *from, const char *workspace, int in_sandbox);   /* the room the environment keeps, for the tests */

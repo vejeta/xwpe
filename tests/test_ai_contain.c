@@ -362,6 +362,7 @@ static void test_a_command_gets_a_built_environment_not_the_editors(void)
 
 #define ID_NAME  "Plant Ed Namesake"
 #define ID_EMAIL "plant.ed@identity.example"
+#define ID_COMMITTER ID_NAME " Committing"      /* holds ID_NAME, so what looks for that one finds this one too */
 
 /** env_text_has - Does any entry of @vec contain @text? */
 static int env_text_has(char **vec, const char *text)
@@ -399,11 +400,13 @@ static void test_the_identity_is_in_the_environment_of_git_work_only(void)
 		&wpe_contain_git_facts_user, &wpe_contain_cli_text, &wpe_contain_cli_text_web, &wpe_contain_host_claude,
 		&wpe_contain_host_claude_web, &wpe_contain_host_command, &wpe_contain_local_model, &wpe_contain_probe, NULL
 	};
+	static const char *const who[WPE_GIT_IDENTITY_VALUES] = { ID_NAME, ID_EMAIL, ID_COMMITTER, ID_EMAIL };
+	static const char *const empty[WPE_GIT_IDENTITY_VALUES] = { "", "", "", "" };
 	int i, named, total, from_n;
 	char line[2048];
 
 	clear_settings();
-	chk("the identity is taken", wpe_contain_git_identity_set(ID_NAME, ID_EMAIL), 0);
+	chk("the identity is taken", wpe_contain_git_identity_set(who), 0);
 	for (from_n = 0; from[from_n]; from_n++)
 		;
 	for (i = 0; work[i]; i++) {
@@ -414,7 +417,8 @@ static void test_the_identity_is_in_the_environment_of_git_work_only(void)
 			continue;
 		chk_true("the author's name is the user's, the empty export replaced", has(v, "GIT_AUTHOR_NAME") &&
 		         !strcmp(has(v, "GIT_AUTHOR_NAME"), ID_NAME));
-		chk_true("the committer's name too", has(v, "GIT_COMMITTER_NAME") && !strcmp(has(v, "GIT_COMMITTER_NAME"), ID_NAME));
+		chk_true("the committer's name is the committer's own", has(v, "GIT_COMMITTER_NAME") &&
+		         !strcmp(has(v, "GIT_COMMITTER_NAME"), ID_COMMITTER));
 		chk_true("an exported address that is not empty is kept", has(v, "GIT_AUTHOR_EMAIL") &&
 		         !strcmp(has(v, "GIT_AUTHOR_EMAIL"), "exported@id.example"));
 		chk_true("the committer's address is the user's", has(v, "GIT_COMMITTER_EMAIL") &&
@@ -437,14 +441,14 @@ static void test_the_identity_is_in_the_environment_of_git_work_only(void)
 	}
 	wpe_contain_report_line(&wpe_contain_tool_web_git, line, sizeof line);
 	chk_true("the report does not carry the identity", !strstr(line, ID_NAME) && !strstr(line, ID_EMAIL));
-	chk("an empty name is not handed", wpe_contain_git_identity_set("", ""), 0);
+	chk("an empty name is not handed", wpe_contain_git_identity_set(empty), 0);
 	{
 		char **v = wpe_contain_test_env_make(&wpe_contain_tool_git, (char *const *)from, "/nonexistent-ws", 1);
 
 		chk_true("so the exported empty one stays as it is", v && has(v, "GIT_AUTHOR_NAME") && !*has(v, "GIT_AUTHOR_NAME"));
 		wpe_contain_env_free(v);
 	}
-	chk("the identity is taken again", wpe_contain_git_identity_set(ID_NAME, ID_EMAIL), 0);
+	chk("the identity is taken again", wpe_contain_git_identity_set(who), 0);
 	{
 		char **v = wpe_contain_test_env_make(&wpe_contain_tool_git, (char *const *)from, "/nonexistent-ws", 0);
 

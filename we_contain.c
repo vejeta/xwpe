@@ -10355,16 +10355,25 @@ static int contain_plan_endpoint(WpeContainPlan *plan, const WpeContainProfile *
 /* The identity git work is committed as: handed for the start that follows (wpe_contain_git_identity_set),
    used by the environment of that start's plan and forgotten there.  Personal data: held here and in the
    child's vector, nowhere else, and never written to a trace, the pane or a report. */
-static char *contain_identity_name;
-static char *contain_identity_email;
+static char *contain_identity[WPE_GIT_IDENTITY_VALUES];
+
+/* The variable git reads each value from, and the entry that sets it. */
+static const struct { const char *name, *entry; } contain_identity_env[WPE_GIT_IDENTITY_VALUES] = {
+ [WPE_GIT_AUTHOR_NAME] = { "GIT_AUTHOR_NAME", "GIT_AUTHOR_NAME=%s" },
+ [WPE_GIT_AUTHOR_EMAIL] = { "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_EMAIL=%s" },
+ [WPE_GIT_COMMITTER_NAME] = { "GIT_COMMITTER_NAME", "GIT_COMMITTER_NAME=%s" },
+ [WPE_GIT_COMMITTER_EMAIL] = { "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_EMAIL=%s" }
+};
 
 /** contain_identity_forget - Let go of the identity: the start it was handed for has used it. */
 static void contain_identity_forget(void)
 {
- free(contain_identity_name);
- free(contain_identity_email);
- contain_identity_name = NULL;
- contain_identity_email = NULL;
+ int i;
+
+ for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++) {
+  free(contain_identity[i]);
+  contain_identity[i] = NULL;
+ }
 }
 
 /** wpe_contain_git_identity_clear - See we_contain.h. */
@@ -10374,14 +10383,19 @@ void wpe_contain_git_identity_clear(void)
 }
 
 /** wpe_contain_git_identity_set - See we_contain.h. */
-int wpe_contain_git_identity_set(const char *name, const char *email)
+int wpe_contain_git_identity_set(const char *const who[WPE_GIT_IDENTITY_VALUES])
 {
+ int i;
+
  contain_identity_forget();
- if (name && *name && !(contain_identity_name = strdup(name)))
-  return -1;
- if (email && *email && !(contain_identity_email = strdup(email))) {
-  contain_identity_forget();
-  return -1;
+ for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++) {
+  if (!who[i] || !*who[i])
+   continue;
+  contain_identity[i] = strdup(who[i]);
+  if (!contain_identity[i]) {
+   contain_identity_forget();
+   return -1;
+  }
  }
  return 0;
 }
@@ -10402,14 +10416,13 @@ static int contain_env_name_empty(char *const *vec, const char *name)
 
 /**
  * contain_env_add_identity_one - Give one of the four identity variables its value unless the user's own is there.
- * @vec, @n: the vector; @fmt: "GIT_AUTHOR_NAME=%s" and its three kin; @name: the variable; @value: what to hand, or NULL.
- * Return: 0, or -1 out of memory.
+ * @vec, @n: the vector; @which: WPE_GIT_AUTHOR_NAME or one of its kin.  Return: 0, or -1 out of memory.
  */
-static int contain_env_add_identity_one(char **vec, size_t *n, const char *fmt, const char *name, const char *value)
+static int contain_env_add_identity_one(char **vec, size_t *n, int which)
 {
- if (!value || !contain_env_name_empty(vec, name))
+ if (!contain_identity[which] || !contain_env_name_empty(vec, contain_identity_env[which].name))
   return 0;
- return contain_env_append_format(vec, n, fmt, value);
+ return contain_env_append_format(vec, n, contain_identity_env[which].entry, contain_identity[which]);
 }
 
 /**
@@ -10424,12 +10437,14 @@ static int contain_env_add_identity_one(char **vec, size_t *n, const char *fmt, 
  */
 static int contain_env_add_identity(char **vec, size_t *n, const WpeContainProfile *p, int in_sandbox)
 {
+ int i;
+
  if (!in_sandbox || !p->with_git || p->view == WPE_CONTAIN_VIEW_GIT)
   return 0;
- return contain_env_add_identity_one(vec, n, "GIT_AUTHOR_NAME=%s", "GIT_AUTHOR_NAME", contain_identity_name) ||
-        contain_env_add_identity_one(vec, n, "GIT_AUTHOR_EMAIL=%s", "GIT_AUTHOR_EMAIL", contain_identity_email) ||
-        contain_env_add_identity_one(vec, n, "GIT_COMMITTER_NAME=%s", "GIT_COMMITTER_NAME", contain_identity_name) ||
-        contain_env_add_identity_one(vec, n, "GIT_COMMITTER_EMAIL=%s", "GIT_COMMITTER_EMAIL", contain_identity_email);
+ for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++)
+  if (contain_env_add_identity_one(vec, n, i) != 0)
+   return -1;
+ return 0;
 }
 
 /** contain_list_len - The entries of a NULL-terminated list. */

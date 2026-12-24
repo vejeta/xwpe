@@ -7,12 +7,14 @@ non-empty value of that name.  Nothing else gets them: not a plain command, and 
 file of the editor holds them.
 """
 import os
+import subprocess
 
+import host_git
 from build_config import requires
 from contain_support import GIT_MARK, home_outside_emptied, run_commands
 from gui_owner import REVIEW_SETTLED
 from host_tools import needs
-from test_ai_contain_git_escapes import _git, _host, _repo
+from test_ai_contain_git_escapes import _clean_env, _git, _host, _repo
 from wpe_driver import pane_text_with_history, wait_box_keys
 
 PANE_END = "done"
@@ -78,6 +80,21 @@ def test_a_repositorys_own_address_is_the_one_a_commit_carries(tmp_path, request
                           setup=lambda w: _git(w, "config", "user.email", REPO_EMAIL))
     assert "commit=0" in outs[0], outs[0]
     assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, REPO_EMAIL, NAME, REPO_EMAIL)
+
+
+# @scenario SC-ai-contain-identity-author
+def test_a_commit_carries_the_author_and_the_committer_the_configuration_tells_apart(tmp_path, request):
+    """git lets author.* and committer.* win over user.*, each on its own; an empty one does not count.
+    What the row wants is checked against what the user's own git says of the same repository."""
+    home = user_home(tmp_path, request, CONFIGURED + "[author]\n\temail = %s\n\tname =\n[committer]\n\tname = %s\n"
+                     % (REPO_EMAIL, EXPORTED_NAME))
+    outs, trace, ws = run(tmp_path, home, [COMMIT], env=EXPORTED_EMPTY)
+    assert "commit=0" in outs[0], outs[0]
+    assert author_of(tmp_path, ws) == "%s|%s|%s|%s" % (NAME, REPO_EMAIL, EXPORTED_NAME, EMAIL)
+    for who, wants in (("AUTHOR", (NAME, REPO_EMAIL)), ("COMMITTER", (EXPORTED_NAME, EMAIL))):
+        own = host_git.run(["-C", str(ws), "var", "GIT_%s_IDENT" % who], env=_clean_env(home), timeout=30,
+                           check=True, stdout=subprocess.PIPE, text=True).stdout
+        assert own.startswith("%s <%s> " % wants), "the user's own git says another %s: %s" % (who, own)
 
 
 # @scenario SC-ai-contain-identity-3

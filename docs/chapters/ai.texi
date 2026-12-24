@@ -1631,7 +1631,8 @@ which asks you each time.  A commit that git work makes is made as you: the
 sandbox's home is empty, so the editor hands that command the name and address
 your own git uses in the project (@env{GIT_AUTHOR_NAME}, @env{GIT_AUTHOR_EMAIL},
 @env{GIT_COMMITTER_NAME}, @env{GIT_COMMITTER_EMAIL}), read from git itself with
-your config files and includes counted.  Export one of them, not empty, to
+your config files and includes counted, and with @code{author.*} and
+@code{committer.*} before @code{user.*}, as git does.  Export one of them, not empty, to
 choose another: yours wins for that name.  Nothing else gets them (not a plain
 command, a hook or an engine) and the editor writes them in no trace or report.
 The first git work in a project, and the first after a config file changed, asks

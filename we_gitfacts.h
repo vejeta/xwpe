@@ -30,20 +30,25 @@ typedef struct WpeGitPlace {
  int runs;                      /* git runs it (a hook, a script a value names); 0: git only reads it */
 } WpeGitPlace;
 
+/* The four values a commit says who made it with, in the order they are handed on. */
+enum { WPE_GIT_AUTHOR_NAME, WPE_GIT_AUTHOR_EMAIL, WPE_GIT_COMMITTER_NAME, WPE_GIT_COMMITTER_EMAIL, WPE_GIT_IDENTITY_VALUES };
+#define WPE_GIT_IDENTITY_KEYS 6         /* the config keys they come from: user.*, author.*, committer.* */
+
 typedef struct WpeGitFacts {
  WpeGitPlace *v;
  size_t n, cap;
  char **files;                  /* the config files git read, as origins named them */
  size_t nfiles, fcap;
  int failed;                    /* an answer was missing, cut or late: the facts are incomplete */
- char *user_name;               /* the last user.name the listing gave (git's own answer, includes counted), or NULL */
- char *user_email;              /* ... and the last user.email */
+ char *git_identity[WPE_GIT_IDENTITY_KEYS];  /* the last user.*, author.* and committer.* name and email the listing gave
+                                   (git's own answer, includes counted), or NULL */
 } WpeGitFacts;
 
-/* The identity git would commit as in the place the facts were asked in: the last user.name and user.email
-   of the listing.  @name, @email receive the text or NULL.  Return: how many were found (0 to 2).  The text
+/* The identity git would commit as in the place the facts were asked in, author and committer apart: the last
+   author.* or committer.* of the listing, else the last user.*, an empty one passed over as git does.  @who
+   receives the texts or NULL, one per WPE_GIT_AUTHOR_NAME and its kin.  Return: how many were found.  The text
    lives in the facts and dies with them; it is personal data: no caller prints it. */
-int wpe_gitfacts_identity(const WpeGitFacts *f, const char **name, const char **email);
+int wpe_gitfacts_identity(const WpeGitFacts *f, const char *who[WPE_GIT_IDENTITY_VALUES]);
 
 void wpe_gitfacts_init(WpeGitFacts *f);
 void wpe_gitfacts_free(WpeGitFacts *f);

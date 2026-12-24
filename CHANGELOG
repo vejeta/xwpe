@@ -3904,8 +3904,9 @@ Changes
   A command marked as git work now gets the name and address your own git
   uses in the project, read from git with your config files and includes
   counted; an address you export that is not empty is kept; a project whose
-  repositories below it disagree gets none.  No other command gets them, and
-  no trace or report holds them.
+  repositories below it disagree gets none.  Where author.* or committer.*
+  is set, that one is used, as your own git does.  No other command gets
+  them, and no trace or report holds them.
 
 * The review of your hooks' changes no longer lists the editor's own trace
   file (XWPE_AI_TRACE, XWPE_UI_TRACE, XWPE_LSP_TRACE, XWPE_WL_FRAME_TRACE)

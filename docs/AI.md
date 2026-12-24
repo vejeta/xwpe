@@ -1615,7 +1615,8 @@ project that leads out counts as outside) and judges where a path really lands:
   command the name and address your own git uses in the project
   (`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`,
   `GIT_COMMITTER_EMAIL`), read from git with your config files and includes
-  counted. Export one of them, not empty, to choose another. Nothing else gets
+  counted, and with `author.*` and `committer.*` before `user.*`, as git does.
+  Export one of them, not empty, to choose another. Nothing else gets
   them (not a plain command, a hook or an engine) and the editor writes them in
   no trace or report. The first git work in a project, and the first after a
   config file changed, asks git once; with no answer, no identity configured, or

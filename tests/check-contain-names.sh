@@ -26,9 +26,9 @@
 #     flags) and inside no entry of contain_refused_v4.
 #  6. The identity handed to git work (a name and an address, personal data)
 #     is named by no trace, pane or format call: no such call names the
-#     fields that hold it (user_name, user_email, contain_identity_name,
-#     contain_identity_email), and the one function that hands it traces
-#     only a count (a trace line in it has no %s).
+#     fields that hold it (git_identity, contain_identity), and the one
+#     function that hands it traces only a count (a trace line in it has
+#     no %s).
 #
 # Canaries: each rule's scan over a planted offender must name it, and over a
 # planted well-formed file must not; a scan that fails either is wrong and
@@ -99,7 +99,7 @@ identity_said() {
       n = split(head, parts, /[ \*]/)
       fn = parts[n]
     }
-    /(wpe_ai_trace|wpe_child_trace_note|ai_pane[a-z_]*|wpe_ai_pane_[a-z]+|WPE_FMT_SHOWN|wpe_fmt_shown|snprintf)[[:space:]]*\(.*[^A-Za-z_](user_name|user_email|contain_identity_name|contain_identity_email)([^A-Za-z_]|$)/ {
+    /(wpe_ai_trace|wpe_child_trace_note|ai_pane[a-z_]*|wpe_ai_pane_[a-z]+|WPE_FMT_SHOWN|wpe_fmt_shown|snprintf)[[:space:]]*\(.*[^A-Za-z_](git_identity|contain_identity)([^A-Za-z_]|$)/ {
       printf "%s:%d: a call names the identity: %s\n", file, NR, $0
     }
     fn == "wpe_ai_git_identity_hand" && /wpe_ai_trace[[:space:]]*\(.*%s/ {
@@ -279,18 +279,18 @@ expect_named 'a second definition of an option word' "$SECOND_DEFINE" option_cou
 expect_quiet 'the table as expected' "$WELL_FORMED" flags_exact
 expect_named 'a forward address inside a refused range' "$IN_LAN" addr_scope
 expect_named 'a forward address outside pasta'"'"'s network' "$OUT_OF_LINK" addr_scope
-IDENTITY_TRACED=$(cat_file c10.c ' wpe_ai_trace("who %s", f->user_email);')
-IDENTITY_PANED=$(cat_file c11.c ' ai_pane(f, contain_identity_name, AI_ROLE_ERROR, 1);')
+IDENTITY_TRACED=$(cat_file c10.c ' wpe_ai_trace("who %s", f->git_identity[0]);')
+IDENTITY_PANED=$(cat_file c11.c ' ai_pane(f, contain_identity[0], AI_ROLE_ERROR, 1);')
 IDENTITY_TEXT=$(cat_file c12.c 'void wpe_ai_git_identity_hand(FENSTER *f)
 {
  wpe_ai_trace("handed %s", who);
 }')
-IDENTITY_OK=$(cat_file ok2.c '/* user_name in a comment */
+IDENTITY_OK=$(cat_file ok2.c '/* git_identity in a comment */
 void wpe_ai_git_identity_hand(FENSTER *f)
 {
  wpe_ai_trace("handed: %d of 2 values", count);
 }
- f->user_name = strdup(value);')
+ f->git_identity[0] = strdup(value);')
 expect_named 'a trace that names the identity field' "$IDENTITY_TRACED" identity_said
 expect_named 'a pane line that names the identity field' "$IDENTITY_PANED" identity_said
 expect_named 'a trace with text in the identity function' "$IDENTITY_TEXT" identity_said
