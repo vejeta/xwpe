@@ -661,10 +661,68 @@ def test_f8_off_the_end_of_his_comparator_under_gdb_stands_in_his_code(tmp_path,
         assert wait_until(w, lambda: w.mark_line() in (11, 12), PAUSE_STOP_S,
                           what="his main after the sort"), _text(w)
         assert "exited" not in _text(w), _text(w)
-        was = w.mark_line()
-        w.key(F8, delay=1.0)                       # and on: never one line of libc a press
-        assert wait_until(w, lambda: w.mark_line() in (12, 13) and w.mark_line() != was,
-                          PAUSE_STOP_S, what="his next line"), _text(w)
+        seen = [w.mark_line()]
+        for _ in range(3):                         # and on: no line of his passes without a stop
+            if seen[-1] == 13:
+                break
+            was = seen[-1]
+            w.key(F8, delay=1.0)
+            assert wait_until(w, lambda: w.mark_line() not in (None, was), PAUSE_STOP_S,
+                              what="his next line"), _text(w)
+            seen.append(w.mark_line())
+        assert 12 in seen, "the line after the sort was passed without a stop: %r" % seen
+
+
+# Where his mark stands above frame 0 (Pause in a sleep, a signal in raise()), the next F8 stops on
+# the very next line of his: it never passes one without a stop.
+C_SLEEPS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(10);\n"
+            "  printf(\"one\\n\");\n  printf(\"two\\n\");\n  return 0;\n}\n")
+C_RAISES = ("#include <signal.h>\n#include <stdio.h>\n\nstatic void h(int s)\n{\n  (void)s;\n}\n\n"
+            "int main(void)\n{\n  signal(SIGUSR1, h);\n  raise(SIGUSR1);\n  printf(\"one\\n\");\n"
+            "  printf(\"two\\n\");\n  return 0;\n}\n")
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_f8_after_pause_in_a_sleep_stops_on_the_next_line_of_his(tmp_path, interface):
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_SLEEPS, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S,
+                          what="the program runs"), _text(w)
+        w._drain(1.5)                                # it is in sleep(10)
+        w.key(CTRL_G, "i", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 6, PAUSE_STOP_S,
+                          what="the mark on the sleep"), _text(w)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 7, PAUSE_START_S,   # the sleep goes on first
+                          what="the next line, which is the first printf"), _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_f8_after_a_signal_in_raise_stops_on_the_next_line_of_his(tmp_path, interface):
+    require("gcc", "gdb")
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), C_RAISES, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface, "XWPE_UI_TRACE": str(trace)}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "SIGUSR1" in _text(w), PAUSE_START_S,
+                          what="the box that names the signal"), _text(w)
+        assert wait_trace(w, str(trace), QUIET_LINE, PAUSE_START_S), "the box's second never ended"
+        w.key("\r", delay=0.6)
+        assert wait_until(w, lambda: w.mark_line() == 12, PAUSE_STOP_S,
+                          what="the mark on raise"), _text(w)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 13, PAUSE_STOP_S,
+                          what="the next line, which is the first printf"), _text(w)
 
 
 # F8 from the closing brace of main, under gdb's two interfaces: the program goes on to its end
@@ -824,6 +882,32 @@ def test_a_file_entered_with_f7_is_stepped_through_wherever_it_lies(tmp_path, la
             assert wait_until(w, lambda: w.mark_line() is not None and w.mark_line() != line,
                               PAUSE_STOP_S, what="a step inside the module"), _text(w)
             assert module in w.display()[2], "F8 left the file he entered:\n%s" % _text(w)
+
+
+# A stop that a panic made is never taken for entering a file: F7 on a line that panics stays on his
+# line, not in the runtime's own source.
+GO_PANICS = "package main\n\nfunc main() {\n\tpanic(\"no way\")\n}\n"
+
+
+# @scenario SC-debug-172
+def test_f7_on_a_line_that_panics_in_go_stays_on_his_line(tmp_path):
+    require("dlv", "go")
+    (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), GO_PANICS, filename="main.go", wait=2.0,
+                    env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the stop at the start"), _text(w)
+        if w.mark_line() != 4:
+            w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 4, PAUSE_STOP_S,
+                          what="his panic line"), _text(w)
+        w.key(F7, delay=1.0)
+        assert wait_until(w, lambda: "panic" in _text(w).lower(), PAUSE_STOP_S,
+                          what="the words of the panic"), _text(w)
+        w._drain(1.5)
+        assert w.mark_line() == 4 and "panic.go" not in _text(w), _text(w)
 
 
 # A function of his called rust_panic is no panic: a breakpoint on the runtime's entry of that name

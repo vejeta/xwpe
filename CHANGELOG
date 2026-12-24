@@ -3148,8 +3148,11 @@ Changes
   for qsort or a sort, a callback) steps out of the library to your code
   instead of running the program on, under gdb (both interfaces) and the
   debug adapters.  At the end of main the program goes on to its exit, a
-  Rust panic stops on the line that panicked, and an uncaught exception of a
-  Python script stops on your line and ends with the code Python gives.
+  Rust panic stops on your line that panicked (under lldb-dap on the line of
+  your call into the code that panicked, since lldb gives that code no line),
+  and an uncaught exception of a Python script stops on your line and ends
+  with the code Python gives.  A file you entered with F7 counts as yours
+  until the session ends, wherever it lies.
 
 * A letter typed for a running program is echoed in Messages without Messages
   being drawn as the active window beside the source: one window is active.

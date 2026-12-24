@@ -23846,8 +23846,12 @@ static void e_d_dap_note_entered(void)
 {
  const e_d_frame *fr;
 
- if (g_dap_run.kind != E_D_DAP_ON_STOP_INTO || e_d_nframes == 0)
+ if (g_dap_run.kind != E_D_DAP_ON_STOP_INTO || e_d_nframes < 2)
   return;
+ if (strcmp(g_dap_stop_reason, E_D_DAP_REASON_STEP) || e_dap_stopped_at_panic(g_dap))
+  return;                              /* a panic, a signal or a breakpoint is no entering */
+ if (!e_d_dap_frame_is_users(&e_d_frames[1]))
+  return;                              /* he went in from his own code, or it is no entry */
  fr = &e_d_frames[0];
  if (fr->user || !fr->file[0] || fr->line <= 0 || access(fr->file, R_OK) != 0)
   return;
@@ -23900,6 +23904,24 @@ static void e_d_dap_pause_leave_unmarked(void)
 }
 
 /**
+ * e_d_dap_first_his_frame - The innermost frame of his: one in his folder
+ * first, and only when there is none a file he entered by F7.
+ * Return: its index, or -1.
+ */
+static int e_d_dap_first_his_frame(void)
+{
+ int i;
+
+ for (i = 0; i < e_d_nframes; i++)
+  if (e_d_frames[i].user && e_d_dap_frame_is_users(&e_d_frames[i]))
+   return(i);
+ for (i = 0; i < e_d_nframes; i++)
+  if (e_d_dap_frame_is_users(&e_d_frames[i]))
+   return(i);
+ return(-1);
+}
+
+/**
  * e_d_dap_pause_pick - After Pause, move the stop to the user's code.
  *
  * The adapter stops the program wherever it is, often inside the language
@@ -23921,10 +23943,9 @@ static int e_d_dap_pause_pick(int by_pause)
  g_dap_pause_other_thread = 0;
  if (e_d_dap_in_user_code() && g_dap_stop_file[0])
   return(0);
- for (i = 0; i < e_d_nframes; i++)
+ i = e_d_dap_first_his_frame();
+ if (i >= 0)
  {
-  if (!e_d_dap_frame_is_users(&e_d_frames[i]))
-   continue;
   snprintf(g_dap_stop_file, sizeof g_dap_stop_file, "%s", e_d_frames[i].file);
   g_dap_stop_line = e_d_frames[i].line;
   e_dap_select_frame(g_dap, e_d_frames[i].dap_id);
@@ -33361,7 +33382,67 @@ static void e_d_gm_say_signal(void)
  * of the library call; the finish ended there: send the step itself.
  * Return: 1 when the step goes out and the run goes on.
  */
-static int e_d_gm_follow_up_after_finish(void)
+static void e_d_gdbmi_show_stop(FENSTER *f);   /* (below) */
+
+/* step: gdb says where the line the finish returned into starts */
+
+static int e_d_gm_line_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ e_d_gm_at_line_start = 0;
+ if (!e_d_gm_addr[0])
+  return(0);
+ return(wpe_fmt_whole(cmd, n, "info line *%s", e_d_gm_addr) == WPE_FMT_OK);
+}
+
+static int e_d_gm_line_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ const char *at = strstr(ans->text, "starts at address ");
+
+ (void)how; (void)ctx;
+ if (at)
+  e_d_gm_at_line_start = strtoul(at + strlen("starts at address "), NULL, 16) ==
+                         strtoul(e_d_gm_addr, NULL, 16);
+ return(E_D_STEP_NEXT);
+}
+
+static const E_D_STEP e_d_gm_line_steps[] =
+{
+ { e_d_gm_line_cmd, e_d_gm_line_answered },
+ { NULL, NULL }
+};
+
+/**
+ * e_d_gm_line_checked - gdb told whether the finish returned to the start of
+ * a line: that is already the stop to show; into the middle of one, the step
+ * the user pressed follows (the rest of the line has not run).
+ */
+static void e_d_gm_line_checked(const E_D_CHAIN_END *end, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+ FENSTER *f = e_d_ga_window();
+
+ e_d_gs_free(st);
+ if (!e_d_ga_chain_ended() || !end->ok)
+ {
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
+  return;
+ }
+ if (e_d_gm_at_line_start)
+  e_d_gdbmi_show_stop(f);
+ else
+  e_d_ga_go_on(e_d_gm_follow_cmd);
+}
+
+/**
+ * e_d_gm_follow_up_after_finish - A step pressed after Pause or inside a
+ * library first ran out of the library call: the finish ended there, so the
+ * step itself follows, unless the finish returned to the start of a line,
+ * which is the stop (a line the user has not seen must not run).
+ * @f: the window on top.
+ * Return: 1 when gdb is being asked and the stop is shown later.
+ */
+static int e_d_gm_follow_up_after_finish(FENSTER *f)
 {
  const char *cmd = e_d_pause_follow;
 
@@ -33370,7 +33451,9 @@ static int e_d_gm_follow_up_after_finish(void)
  e_d_pause_follow = NULL;
  if (!e_d_gm.finished)
   return(0);
- e_d_ga_go_on(cmd);
+ (void)WPE_FMT_SHOWN(e_d_gm_follow_cmd, "%s", cmd);
+ e_d_gs_reset(&e_d_gs, f->ed);
+ e_d_ga_chain_start(f->ed, e_d_gm_line_steps, &e_d_gs, e_d_gm_line_checked, E_D_GA_ASK);
  return(1);
 }
 
@@ -33386,11 +33469,23 @@ static void e_d_gdbmi_stopped(FENSTER *f)
  e_d_stop_signalled = 0;
  if (e_d_gdb_run_never_started(f))
   return;
- if (e_d_gm_follow_up_after_finish())
+ if (e_d_gm_follow_up_after_finish(f))
  {
   e_d_run.stop_on_loop = 1;        /* the stop the user sees comes later */
   return;
  }
+ e_d_gdbmi_show_stop(f);
+}
+
+/**
+ * e_d_gdbmi_show_stop - The stop is the one the user sees: ask gdb what it
+ * needs, on the fd loop, and draw it once it has answered.
+ * @f: the window on top.
+ */
+static void e_d_gdbmi_show_stop(FENSTER *f)
+{
+ E_D_GA_CTX *st = &e_d_gs;
+
  e_d_drain_pty_to_messages(1);
  e_d_out_show();
  e_d_switch_out(0);
