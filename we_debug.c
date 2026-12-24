@@ -27901,66 +27901,26 @@ static const char *const e_d_pdb_library_parts[E_D_PDB_LIBRARY_PARTS_N] =
  "/lib/python", "/site-packages/", "/dist-packages/"
 };
 
-/* The folders the interpreter itself names for its library and its installed
-   packages, asked of it once (sysconfig and site), and what is asked. */
-#define E_D_PDB_LIBDIRS_N        8
-#define E_D_PDB_LIBDIRS_TEXT_MAX 4096
-#define E_D_PDB_LIBDIRS_DEADLINE_MS 5000
-#define E_D_PDB_LIBDIRS_WHAT     "the Python library folders"
-#define E_D_PDB_LIBDIRS_SCRIPT \
- "import sysconfig, site\n" \
- "p = sysconfig.get_paths()\n" \
- "d = {p[k] for k in ('stdlib', 'platstdlib', 'purelib', 'platlib')}\n" \
- "d.update(site.getsitepackages())\n" \
- "print('\\n'.join(sorted(d)))\n"
-static char g_pdb_libdirs[E_D_PDB_LIBDIRS_N][WPE_PATH_SIZE];
-static int g_pdb_libdirs_n = -1;      /* -1: not asked yet, 0: could not be asked */
-
-/**
- * e_d_pdb_library_dirs_ask - Ask Python for its library folders, once.
- *
- * What the user gets: a file of his below no such folder is his, whatever
- * the interpreter's layout is on this machine (a venv, a distribution's
- * dist-packages, a framework build).
- */
-static void e_d_pdb_library_dirs_ask(void)
-{
- char *argv[] = { "python3", "-c", E_D_PDB_LIBDIRS_SCRIPT, NULL };
- char out[E_D_PDB_LIBDIRS_TEXT_MAX], *line, *save = NULL;
- int status = 0, ret;
-
- g_pdb_libdirs_n = 0;
- ret = wpe_child_probe(argv, out, sizeof out, E_D_PDB_LIBDIRS_DEADLINE_MS, &status,
-                       E_D_PDB_LIBDIRS_WHAT);
- if (!wpe_capture_succeeded(ret, status))
-  return;
- for (line = strtok_r(out, "\n", &save);
-      line && g_pdb_libdirs_n < E_D_PDB_LIBDIRS_N; line = strtok_r(NULL, "\n", &save))
-  if (line[0] == '/' && !wpe_path_copy(g_pdb_libdirs[g_pdb_libdirs_n], WPE_PATH_SIZE, line))
-   g_pdb_libdirs_n++;
-}
-
 /**
  * e_d_pdb_file_is_library - Does a file lie below the interpreter's library
- * folders?  When the folders could not be asked, the usual names stand in.
+ * folders?
  * @file: a frame's file.
  * Return: 1 for the library's file.
+ *
+ * Told by the folders' usual names (e_d_pdb_library_parts), which hold for
+ * the system's library, a distribution's dist-packages, a virtual
+ * environment's and a --user install's site-packages.  Asking the
+ * interpreter for its folders (sysconfig, site) was tried: the start gate
+ * refuses a probe that has no start plan, so it never ran, and the question
+ * would need a plan of the editor's own, `-I` and a working folder of "/"
+ * so that a sysconfig.py of the user's is never run.  Until that class
+ * exists the names stand, and a library kept in a folder of other name is
+ * taken for his.
  */
 static int e_d_pdb_file_is_library(const char *file)
 {
  int i;
- size_t len;
 
- if (g_pdb_libdirs_n < 0)
-  e_d_pdb_library_dirs_ask();
- for (i = 0; i < g_pdb_libdirs_n; i++)
- {
-  len = strlen(g_pdb_libdirs[i]);
-  if (!strncmp(file, g_pdb_libdirs[i], len) && file[len] == '/')
-   return(1);
- }
- if (g_pdb_libdirs_n > 0)
-  return(0);
  for (i = 0; i < E_D_PDB_LIBRARY_PARTS_N; i++)
   if (strstr(file, e_d_pdb_library_parts[i]))
    return(1);
