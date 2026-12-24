@@ -15,6 +15,7 @@ import pytest
 
 import gui_owner
 from build_config import requires
+from test_ai_review_kept import QUIET
 from wpe_driver import ALT, WpeSession, wait_screen, wait_trace, wait_until
 
 pytestmark = requires("enable-ai-agent-host")
@@ -57,7 +58,7 @@ def _session(tmp_path, kind):
     (ws / "engine.py").write_text(ENGINE % {"kind": kind, "side": str(side)})
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "HOME": str(tmp_path / "home"),
            "XWPE_AI_HOST_CMD": "python3 %s" % (ws / "engine.py"), "XWPE_AI_HOST_WRITE": str(side),
-           "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+           "XWPE_AI_TRACE": str(tmp_path / "ai.trace"), "XWPE_UI_TRACE": str(tmp_path / "ui.trace")}
     (tmp_path / "home").mkdir()
     return WpeSession(str(ws), "x\n", env_extra=env, filename="t.c"), side
 
@@ -214,11 +215,14 @@ def test_an_engine_that_stays_is_killed_and_the_editor_does_not_wait_long(tmp_pa
 
 # @scenario SC-ai-agent-53f
 def test_an_engine_in_a_turn_is_ended_at_once(tmp_path):
-    """Its window is closed while it works: nothing of it goes on for a moment more."""
+    """He quits while it works and says yes to the question: nothing of it goes on for a moment more."""
     session, side = _session(tmp_path, "busy")
     with session as s:
         _start(s, tmp_path / "ai.trace", side, False)
         s.key(QUIT, delay=0.2)
+        assert wait_screen(s, "quitting ends it", tmo=20), "\n".join(s.display())
+        assert wait_trace(s, tmp_path / "ui.trace", QUIET, 20)       # the question takes keys from here on
+        s.key("q", delay=0.2)
         s.ended_within(GRACE_S + LEAVE_S)
     _wait_gone(side)
     assert not (side / "saved").exists(), "an engine at work went on after the end"
