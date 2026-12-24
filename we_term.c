@@ -3589,7 +3589,7 @@ static int e_t_read_turn(int mode, WpeKeyDecEvent *ev)
   }
   e_t_show_owed();
   e_t_paste_note_due();
-  step =e_t_turn_wait(mode, ev, &slept);
+  step = e_t_turn_wait(mode, ev, &slept);
   if (step == E_T_TURN_EVENT)
    return(1);
   if (step == E_T_TURN_NONE)
