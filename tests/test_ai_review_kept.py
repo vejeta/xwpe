@@ -382,7 +382,10 @@ def test_a_review_that_waits_is_there_at_the_next_start(tmp_path, git, how):
         assert "old.txt" in shown(s) and "made1.txt" in shown(s), shown(s)
         ws.answer("r")
         ws.is_put_back("made1.txt")
-        assert wait_until(s, lambda: ws.folders() == [], 20, what="the folder to go"), ws.folders()
+        in_his_file(s)
+        s.key(ALT_X, delay=0.0)               # until then the folder holds what brings the run's work back
+        assert s.ended_within(60) == 0, shown(s)
+    assert ws.folders() == [], "a review that is over left its folder"
     with ws.start() as s:
         s._drain(1.0)
         assert AT_THE_START not in shown(s), "an answered review came back:\n" + shown(s)
