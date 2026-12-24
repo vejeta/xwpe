@@ -5621,6 +5621,14 @@ static int ws_revert_folder_open(FENSTER *f, const char *what, const char *path,
  return 1;
 }
 
+/* How a folder is opened that is only a way to a file in it: a folder the user may write in and not list is
+   one too.  Where the system has no such way, it must be one he may read. */
+#ifdef O_PATH
+# define WS_FOLDER_WAY O_PATH
+#else
+# define WS_FOLDER_WAY O_RDONLY
+#endif
+
 /**
  * ws_revert_outside_open - Open the folder of a reviewed file that is beyond the workspace.
  * @f: any window of the editor; @what: "restore" or "remove"; @path: the file as the review names it;
@@ -5639,7 +5647,7 @@ static int ws_revert_outside_open(FENSTER *f, const char *what, const char *path
  if (!slash || WPE_FMT_WHOLE(dir, "%.*s", (int)(slash - path + 1), path) != WPE_FMT_OK ||
      wpe_path_copy(leaf, n, slash + 1) != 0)
   return ws_revert_failed(f, what, path, strerror(ENAMETOOLONG));
- *dirfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+ *dirfd = open(dir, WS_FOLDER_WAY | O_DIRECTORY | O_CLOEXEC);
  if (*dirfd < 0) return ws_revert_failed(f, what, path, strerror(errno));
  wpe_ai_test_swap_at(WS_TEST_SWAP_AFTER_REVERT_CHECK);
  return 0;
