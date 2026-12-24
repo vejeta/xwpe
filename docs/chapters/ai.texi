@@ -1048,22 +1048,23 @@ inside the workspace that git, the editor or the hosted engine runs or obeys
 
 Set the dial from the @samp{AI} menu, with @kbd{Alt-A y}, or with @code{AIPolicy}
 / @env{XWPE_AI_POLICY}.  @code{edits} and @code{auto} always take a checkpoint
-first.  The dial is read live: raised with @kbd{Alt-A y} while a run waits for
-the model, it applies to the next tool, and the first write that follows takes
-the checkpoint the launch would have taken, with the same @samp{[agent]
-checkpoint taken} line, so the review at the end covers a run that started
+before the first step that can write: a command, or an edit of a file.  The
+model is asked at once, and a run that only reads takes none.  What you write
+to a file yourself between the start of the run and that step is yours:
+@kbd{r} in the review brings back that text, not the one at the start.  The
+dial is read live: raised with @kbd{Alt-A y} while a run waits for the model, it
+applies to the next tool, so the review at the end also covers a run that started
 under @code{ask}.  A checkpoint that could hold no copy of your files is not
 taken: the pane says what failed (the folder that could not be made, the copy
-that could not be saved) and then @samp{[AI] no checkpoint: this run cannot
-be reverted from the review}, so you can stop the run or lower the dial
-before anything is written.
+that could not be saved), then @samp{[AI] no checkpoint: r in the review will
+not bring anything back this time}, and the run goes on; @key{Esc} stops it.
 
 Taking the checkpoint is a wait you can stop.  When git is slow, a box says
 @samp{taking the checkpoint} with the seconds after one second, and @key{Esc}
 stops it.  In a folder with many projects below it the box says how far it is:
-@samp{looking at project 33 of 101}.  The run does not go on without its checkpoint: a launch is not
-started, a hosted session is not started, and a write asked for in the middle
-of a run is not made and the run is cancelled.  The pane says @samp{[agent]
+@samp{looking at project 33 of 101}.  The run does not go on without its checkpoint: the
+command is not run or the file is not written, and the run is cancelled; a hosted
+session, which takes its checkpoint first, is not started.  The pane says @samp{[agent]
 stopped while the checkpoint was taken} and what was not done.  A git that
 never answers is cut at the tool limit (@code{AIToolTimeout}) and the pane
 says @samp{[agent] the checkpoint was not taken: git did not answer in time}.
@@ -2698,12 +2699,13 @@ the file that gets them:
 @cindex AI, review
 @cindex AI, checkpoint
 @cindex AI, revert
-Before an @code{edits} or @code{auto} run, xwpe takes a @dfn{checkpoint}: a
+Before the first command or edit of an @code{edits} or @code{auto} run, xwpe takes
+a @dfn{checkpoint}: a
 @command{git} reference when the workspace is a git tree that tracks it, otherwise
 a private snapshot of the files under @file{$XDG_STATE_HOME/xwpe/checkpoints/} (default
 @file{~/.local/state/xwpe/checkpoints/}); the pane says @samp{[agent]
 checkpoint taken - changes are listed at the end; r restores what it holds a
-copy of}.  The snapshot copies the files open in windows when the run starts.
+copy of}.  The snapshot copies the files open in windows at that moment.
 A file a command removes or changes that was not open, and that the assistant
 did not write, is not copied: @kbd{r} says so for that file and cannot bring it
 back, so a workspace you cannot lose files in belongs under git.

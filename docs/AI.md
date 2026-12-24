@@ -1250,19 +1250,21 @@ hand from the agent's: a file you create yourself in the workspace while a
 run goes on is listed as a file the run created, and reverting the run
 deletes it.
 
-The dial is read live. Raising it with `Alt-A y` while a run waits for the
-model applies to the next tool, and the first write that follows takes the
-checkpoint the launch would have taken (the pane shows the same
-`[agent] checkpoint taken` line), so a run started under *ask* and raised to
+At *edits* and *auto* the checkpoint is taken before the first step that can
+write (a command, an edit), with the line `[agent] checkpoint taken`. The model
+is asked at once, and a run that only reads takes none. What you write to a file
+yourself until then is yours: `r` brings back that text, not the one at the
+start. The dial is read live: raising it with `Alt-A y` while a run waits for
+the model applies to the next tool, so a run started under *ask* and raised to
 *auto* still ends in the review. A checkpoint that could hold no copy of your
-files is not taken; the pane says what failed and then `[AI] no checkpoint:
-this run cannot be reverted from the review`.
+files is not taken; the pane says what failed, then `[AI] no checkpoint: r in the
+review will not bring anything back this time`, and the run goes on: Esc stops it.
 
 Taking the checkpoint is a wait you can stop. When git is slow, a box says
 `taking the checkpoint` with the seconds after one second, and Esc stops it. The
-run does not go on without its checkpoint: a launch is not started, a hosted
-session is not started, and a write asked for in the middle of a run is not made
-and the run is cancelled. The pane says `[agent] stopped while the checkpoint
+run does not go on without its checkpoint: the command is not run or the file is
+not written, and the run is cancelled; a hosted session, which takes its
+checkpoint first, is not started. The pane says `[agent] stopped while the checkpoint
 was taken` and what was not done. A git that never answers is cut at the tool
 limit (`AIToolTimeout`) and the pane says `[agent] the checkpoint was not taken:
 git did not answer in time`. What you type in the first second is kept and

@@ -257,7 +257,7 @@ def test_esc_does_not_cut_the_end_of_a_commit_under_x11(xwpe, request):
 
 def _ck_param(**kwargs):
     """The row's parameter for a launch whose run has nothing to run: the checkpoint is its first step."""
-    return {"XWPE_TEST_ENV_FOR": Rig(reply=terminal.DONE_ONLY, **kwargs), "XWPE_TEST_SOURCE": SEED,
+    return {"XWPE_TEST_ENV_FOR": Rig(reply=terminal.CHANGES_NOTHING, **kwargs), "XWPE_TEST_SOURCE": SEED,
             "XWPE_TEST_STREAMING": bool(kwargs.get("late"))}
 
 
@@ -317,21 +317,21 @@ def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while
 # @scenario SC-ai-capture-wait-4-x11
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_ck_param(late=False)], indirect=True)
-def test_esc_in_the_checkpoints_box_stops_it_and_the_task_is_not_started_under_x11(xwpe, request):
-    """Esc with the box up at the launch: the held git is gone, no later git starts, the run does not start and
-    the editor says it was stopped and that nothing was started."""
+def test_esc_in_the_checkpoints_box_stops_it_and_the_command_is_not_run_under_x11(xwpe, request):
+    """Esc with the box up before the run's first command: the held git is gone, no later git starts, the command
+    is not run and the editor says so."""
     rig = _rig_of(request)
     held_pid = _ck_held(xwpe, rig)
     wait_for(lambda: terminal.CK_OPEN in rig.ai(), "the checkpoint's box", WAIT_S, state_fn=rig.state)
     xwpe.key("Escape", delay=0.8)
     wait_for(lambda: gui_owner.process_gone(held_pid), "the held git to be stopped", GONE_S, state_fn=rig.state)
-    wait_for(lambda: terminal.LAUNCH_STOPPED in rig.ai(), "the launch to be stopped", GONE_S, state_fn=rig.state)
+    wait_for(lambda: terminal.STEP_STOPPED in rig.ai(), "the step to be stopped", GONE_S, state_fn=rig.state)
     text = rig.ai()
-    assert terminal.SENTENCE_ESC_LAUNCH in text, text[-600:]
+    assert terminal.SENTENCE_ESC_COMMAND in text, text[-600:]
     assert gui_owner.starts_after(rig.ai_path, held_pid) == [], \
         "git was started after Esc:\n" + text[-600:]
     assert terminal.CK_STOPPED_TRACE in text and "checkpoint snapshot" not in text, text[-600:]
-    assert "agent turn=" not in text, "the run started:\n" + text[-600:]
+    assert gui_owner.family_starts(rig.ai_path, gui_owner.UNSCOPED_FAMILY) == [], "the command was run:\n" + text[-600:]
     rig.standin.release()
 
 

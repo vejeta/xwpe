@@ -38,7 +38,7 @@ ESC = "\033"
 HOOKS_RUNNING = "changeset hooks run=1"     # the commit's steps began: written by the editor whether or not a box opens
 RUN_EDIT ="printf 'int x;\\n' > t.c && echo ok"
 RUN_TWO = "printf 'int x;\\n' > t.c && printf 'int u2;\\n' > u.c && echo ok"
-APPROVED = "agent auto-approve"      # the run's command is about to start; the checkpoint's gits are over
+APPROVED = "agent step covered by the checkpoint"      # the run's command is about to start; the checkpoint's gits are over
 GONE_S = 6
 END_S = 10
 LATE_REPLY_MS = 4000          # the last turn of the run comes this late, so the row can hold git before the review
@@ -706,27 +706,26 @@ CK_HOLD_LINE = gui_owner.box_hold_line(gui_owner.CHECKPOINT_BOX)
 CK_QUIET_HELD = gui_owner.box_quiet_held_line(gui_owner.CHECKPOINT_BOX)
 CK_CLOSED = gui_owner.box_closed_line(gui_owner.CHECKPOINT_BOX)
 CK_STOPPED_TRACE = "checkpoint stopped"
-LAUNCH_STOPPED = "agent launch stopped"      # the editor's line: the task that asked for the checkpoint was not started
 STEP_STOPPED = "agent step stopped"          # the editor's line: the run's step that asked for it was cancelled
 HOST_STOPPED = "host start stopped"          # the editor's line: the hosted session that asked for it was ended
 STOPPED_FIRST_HALF = "stopped while the checkpoint was taken"
-NOTHING_STARTED = "nothing was started"
-SENTENCE_ESC_LAUNCH = "[agent] %s; %s" % (STOPPED_FIRST_HALF, NOTHING_STARTED)
+NOT_RUN = "the command was not run"
+SENTENCE_ESC_COMMAND = "[agent] %s; %s" % (STOPPED_FIRST_HALF, NOT_RUN)
 SENTENCE_ESC_WRITE = "[agent] %s; the file was not written" % STOPPED_FIRST_HALF
 SENTENCE_ESC_HOST = "[agent] %s; the session was not started" % STOPPED_FIRST_HALF
-SENTENCE_LIMIT_LAUNCH = "[agent] the checkpoint was not taken: git did not answer in time; %s" % NOTHING_STARTED
+SENTENCE_LIMIT_COMMAND = "[agent] the checkpoint was not taken: git did not answer in time; %s" % NOT_RUN
 CK_LIMIT_S = 2                               # the tool limit of the row that never lets git go
 CK_LIMIT_BOUND_S = 4                         # the checkpoint is over this long after the launch at the latest
-DONE_ONLY = "DONE nothing to do"
+CHANGES_NOTHING = "TOOL run_command true@@TURN@@DONE nothing to do"     # a first step that can write, and does not
 ALT_WINDOW_1 = "\0331"                       # Alt-1: the file's window, where the kept keys went
 REVIEW_WAITS = "agent question waits for the user"   # the editor's line: keys were typed during the run, so its review does not open by itself
 REVIEW_EMPTY = "changeset empty"           # the editor's line: the run is over and the review has nothing to show; keys reach the text again
 
 
 def _ck_session_env(tmp_path, standin, more=None):
-    """The environment of a launch whose run has nothing to run: the dial is raised, so the checkpoint is the
-    launch's own first step."""
-    return _env(tmp_path, standin, RUN_EDIT, more={"XWPE_AI_MOCK_REPLY": DONE_ONLY, **(more or {})})
+    """The environment of a run whose only step is a command that changes nothing: the dial is raised, so the
+    checkpoint comes before that step."""
+    return _env(tmp_path, standin, RUN_EDIT, more={"XWPE_AI_MOCK_REPLY": CHANGES_NOTHING, **(more or {})})
 
 
 def _ck_seconds(s):
@@ -917,9 +916,9 @@ def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while
 
 
 # @scenario SC-ai-capture-wait-4
-def test_esc_in_the_checkpoints_box_stops_it_and_the_task_is_not_started(tmp_path):
-    """Esc with the box up at the launch: the held git is gone, no later git starts, the run does not start
-    ("[agent] working" is never there) and the pane says it was stopped and that nothing was started."""
+def test_esc_in_the_checkpoints_box_stops_it_and_the_command_is_not_run(tmp_path):
+    """Esc with the box up before the run's first command: the held git is gone, no later git starts, the command
+    is not run, the run ends, and the pane says it was stopped and that the command was not run."""
     ws = tmp_path / "ws"
     _repo(ws)
     standin = GitStandin(tmp_path)
@@ -932,14 +931,15 @@ def test_esc_in_the_checkpoints_box_stops_it_and_the_task_is_not_started(tmp_pat
         s.key(ESC, delay=0.8)
         assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped"), \
             "Esc did not stop the held git (pid %d)" % held_pid
-        assert wait_until(s, lambda: LAUNCH_STOPPED in _trace_text(trace), GONE_S, what="the launch to be stopped"), _trace_text(trace)[-400:]
-        _pane_says(s, SENTENCE_ESC_LAUNCH)
-        assert "[agent] working" not in " ".join(_screen(s).split()), _screen(s)
+        assert wait_until(s, lambda: STEP_STOPPED in _trace_text(trace), GONE_S, what="the step to be stopped"), _trace_text(trace)[-400:]
+        _pane_says(s, SENTENCE_ESC_COMMAND)
+        _pane_says(s, "[AI] cancelled")
         text = _trace_text(trace)
         standin.release()
     assert gui_owner.starts_after(trace, held_pid) == [], "git was started after Esc:\n" + text[-600:]
     assert CK_STOPPED_TRACE in text and "checkpoint snapshot" not in text, text[-600:]
-    assert "agent turn=" not in text, "the run started:\n" + text[-600:]
+    assert gui_owner.family_starts(trace, gui_owner.UNSCOPED_FAMILY) == [], "the command was run:\n" + text[-600:]
+    assert text.count("agent turn=") == 1, "the run went on after Esc:\n" + text[-600:]
 
 
 # @scenario SC-ai-capture-wait-5
@@ -1006,9 +1006,9 @@ def test_esc_in_the_checkpoint_of_a_hosted_sessions_start_ends_the_session_unsta
 
 
 # @scenario SC-ai-capture-wait-10
-def test_a_checkpoint_whose_git_never_ends_stops_the_launch_at_the_tool_limit(tmp_path):
-    """The launch's git never answers and the tool limit is two seconds: the pane gives the limit's sentence,
-    the run is not started, one git was started, the snapshot is not taken in its place, and the editor's own
+def test_a_checkpoint_whose_git_never_ends_stops_the_run_at_the_tool_limit(tmp_path):
+    """The checkpoint's git never answers and the tool limit is two seconds: the pane gives the limit's sentence,
+    the command is not run, one git was started, the snapshot is not taken in its place, and the editor's own
     clock says it was over inside the bound."""
     ws = tmp_path / "ws"
     _repo(ws)
@@ -1018,9 +1018,9 @@ def test_a_checkpoint_whose_git_never_ends_stops_the_launch_at_the_tool_limit(tm
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
         held_pid = _ck_first_git(trace)
-        assert wait_until(s, lambda: LAUNCH_STOPPED in _trace_text(trace), 60, what="the launch to be stopped"), _trace_text(trace)[-400:]
-        _pane_says(s, SENTENCE_LIMIT_LAUNCH)
-        assert "[agent] working" not in " ".join(_screen(s).split()), _screen(s)
+        assert wait_until(s, lambda: STEP_STOPPED in _trace_text(trace), 60, what="the step to be stopped"), _trace_text(trace)[-400:]
+        _pane_says(s, SENTENCE_LIMIT_COMMAND)
+        assert gui_owner.family_starts(trace, gui_owner.UNSCOPED_FAMILY) == [], "the command was run"
         text = _trace_text(trace)
         standin.release()
     assert gui_owner.starts_after(trace, held_pid) == [], "a git was started after the limit:\n" + text[-600:]

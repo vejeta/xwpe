@@ -507,6 +507,10 @@ Bugs fixed in 1.6.x:
   and only r reverts; Esc under f leaves the files not yet asked about, and your
   answers so far stand.  Enter, which kept all, answers nothing any more: at a key
   the review does not know the bottom row names the ones it does.
+* The assistant's run asks the model at once.  Its checkpoint is taken before
+  the first command or edit, and a run that only reads takes none.  What you
+  write yourself until then is yours, and r brings it back.  When no checkpoint
+  can be taken the pane says that r will not bring anything back this time.
 * A run in a folder with many projects below it starts much sooner: git was
   started twice for each project, now once for up to 32.  The waiting box says
   which project of how many it looks at.  The review and the first commit in

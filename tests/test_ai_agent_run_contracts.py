@@ -19,8 +19,9 @@ import time
 import pytest
 from build_config import requires
 import gui_owner
-from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        contain_word, without_own_paths, wait_screen, watch_for)
+import host_git
+from wpe_driver import (WpeSession, ALT, WPE_BIN, contain_word,
+ without_own_paths, wait_box_keys, wait_screen, wait_trace, watch_for)
 
 SEED = "int main(void){return 0;}\n"
 ESC = "\033"
@@ -29,7 +30,7 @@ FOLLOWUP_LINE = "type a follow-up"
 WRITE_BOX = " Write "
 STEP_LIMIT_LINE = "[AI] reached the step limit - Alt-A g to continue the task"
 CHECKPOINT_LINE = "[agent] checkpoint taken - changes are listed at the end; r restores what it holds a copy of"
-LIST_DIR_LINE = "[agent] list_dir ."
+HIS_OWN = "what he wrote while the model was thinking\n"
 TURN_POLL_S = 15
 LOOP_POLL_S = 60
 
@@ -40,7 +41,8 @@ LOOP_POLL_S = 60
 # measured straight off time.time(), rather than through a driver drain, must
 # be scaled by hand to stay in the same proportion to that delay.
 WAIT_SCALE = gui_owner.wait_scale()
-SPINNER_DELAY_MS = int(4500 * WAIT_SCALE)
+SLOW_REPLY_MS = 4500
+SPINNER_DELAY_MS = int(SLOW_REPLY_MS * WAIT_SCALE)
 
 
 pytestmark = requires("enable-ai")
@@ -235,28 +237,53 @@ def test_spinner_glyph_and_seconds_advance(tmp_path):
 
 
 # @scenario SC-ai-agent-03
-def test_launch_checkpoint_shown_before_the_first_tool_line_under_auto(tmp_path):
+def test_the_checkpoint_comes_before_the_first_step_that_can_write_under_auto(tmp_path):
+    """The run reads first and pays nothing for it; the checkpoint stands between the reading and the command."""
+    env = _env(tmp_path, "TOOL list_dir .@@TURN@@TOOL run_command echo ran@@TURN@@DONE done", "auto")
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _start_agent(s, "list it", delay=1.0)
+        assert _seen_within(s, FOLLOWUP_LINE, TURN_POLL_S), _screen(s)
+    trace = _trace(tmp_path)
+    at = [trace.find(line) for line in ("agent tool=list_dir", "agent tool=run_command",
+                                        "agent checkpoint before the first step that can write")]
+    assert min(at) >= 0 and at == sorted(at), trace[-2000:]
+    assert "checkpoint" not in trace[:at[1]].replace("checkpoints", ""), \
+        "a checkpoint was taken before a step that can write was asked for:\n" + trace
+
+
+# @scenario SC-ai-agent-03
+def test_a_run_that_only_reads_takes_no_checkpoint(tmp_path):
+    """However many projects are below the folder: git is not asked about one of them."""
     env = _env(tmp_path, "TOOL list_dir .@@TURN@@DONE done", "auto")
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _start_agent(s, "list it", delay=1.0)
         assert _seen_within(s, FOLLOWUP_LINE, TURN_POLL_S), _screen(s)
-        # The review's Messages window halves the pane, so the checkpoint
-        # line is above the view: read the pane's lines back with PgUp.
-        lines = pane_text_with_history(s, [CHECKPOINT_LINE, LIST_DIR_LINE])
-    # The checkpoint line and "[agent] list_dir ." are now adjacent rows,
-    # and pane_logical_lines' join rule reads them as one logical line (the
-    # checkpoint line is 70 characters and the next word would not have
-    # fitted on its row), so their row indexes are equal and cannot tell
-    # which came first. Assert the reading order of the two phrases in the
-    # pane's text instead, as test_ai_agent_project_instructions.py does for
-    # the same situation.
-    text = "\n".join(lines)
-    ck_at = text.find(CHECKPOINT_LINE)
-    tool_at = text.find(LIST_DIR_LINE)
-    assert ck_at >= 0, "no checkpoint line in the pane under auto:\n" + text
-    assert tool_at >= 0, "no tool line in the pane:\n" + text
-    assert ck_at < tool_at, \
-        "the checkpoint line did not come before the first tool line:\n" + text
+        text = _screen(s)
+    assert gui_owner.family_starts(tmp_path / "ai.trace", gui_owner.CHECKPOINT_BOX) == []
+    assert "checkpoint taken" not in text, text
+
+
+# @scenario SC-ai-agent-03
+def test_a_command_as_the_very_first_step_is_covered_whole(tmp_path):
+    """What he writes between the start and the checkpoint is his: r brings back that, not the text at the
+    start, and takes away what the command made."""
+    (tmp_path / "data.txt").write_text("at the start\n")
+    (tmp_path / "t.c").write_text(SEED)          # git knows both: it holds the text of a file it tracks
+    env = _env(tmp_path, "TOOL run_command echo run > data.txt; echo run > made.txt; echo run > t.c@@TURN@@DONE done",
+               "auto", **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", SLOW_REPLY_MS))
+    for words in (["init", "-q"], ["add", "data.txt", "t.c"], ["commit", "-q", "-m", "seed"]):
+        host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", *words], cwd=tmp_path, check=True)
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _start_agent(s, "do it", delay=0.5)
+        (tmp_path / "data.txt").write_text(HIS_OWN)          # the model has not answered yet
+        assert "agent tool=run_command" not in _trace(tmp_path)
+        wait_box_keys(s, tmp_path / "ai.trace", gui_owner.REVIEW_SETTLED, LOOP_POLL_S)
+        assert (tmp_path / "data.txt").read_text() == "run\n"
+        s.key("r", delay=1.0)
+        assert wait_trace(s, tmp_path / "ai.trace", gui_owner.REVERT_ALL_DONE, LOOP_POLL_S), _trace(tmp_path)[-1500:]
+    assert (tmp_path / "data.txt").read_text() == HIS_OWN
+    assert not (tmp_path / "made.txt").exists()
+    assert (tmp_path / "t.c").read_text() == SEED
 
 
 # @scenario SC-ai-agent-03

@@ -420,7 +420,7 @@ def test_ai_changeset_revert_reports_a_created_file_it_could_not_remove(tmp_path
     assert alive, "a delete the directory refused ended the editor"
 
 
-NO_CHECKPOINT_LINE = "[AI] no checkpoint: this run cannot be reverted from the review"
+NO_CHECKPOINT_LINE = "[AI] no checkpoint: r in the review will not bring anything back this time"
 
 
 def _run_without_a_before_image(tmp_path):
@@ -542,9 +542,8 @@ def test_a_run_without_a_checkpoint_says_it_cannot_be_reverted(tmp_path):
 
     The folder error told the user what to fix; nothing connected it to the
     consequence, that the edits this run makes cannot be undone through the
-    review.  The pane now says so in its own line, after the folder error and
-    before the first write, so the user can still stop the run or lower the
-    dial.
+    review.  The pane says so in its own line, after the folder error and
+    before the first write: r will not bring anything back this time.
     """
     pane, disp, alive, txt = _run_without_a_before_image(tmp_path)
     text = "\n".join(pane)

@@ -22836,12 +22836,12 @@ static void ai_agent_report_outside(FENSTER *f, const char *path)
  wpe_ai_trace("agent wrote outside workspace %s", path);
 }
 
-/* The pane line for a checkpoint, at launch and before a write that needs one. */
+/* The pane line for a checkpoint, before the first step that can write and at the start of a hosted session. */
 #define AI_AGENT_CHECKPOINT_LINE \
   "[agent] checkpoint taken - changes are listed at the end; r restores what it holds a copy of"
 /* The pane line when the checkpoint was refused: the cost, under the cause. */
 #define AI_AGENT_NO_CHECKPOINT_LINE \
-  "[AI] no checkpoint: this run cannot be reverted from the review"
+  "[AI] no checkpoint: r in the review will not bring anything back this time"
 
 /**
  * ai_say_checkpoint_state - Tell the user whether this run has a safety net.
@@ -22851,8 +22851,8 @@ static void ai_agent_report_outside(FENSTER *f, const char *path)
  * promises the review and the revert; when it was refused, the layer that
  * refused has already said why (a folder that could not be made, a copy that
  * could not be saved), and this adds what that costs, in the error colour: the
- * edits this run makes cannot be undone through the review.  The user can
- * still stop the run or lower the dial before the first write.  Both the
+ * edits this run makes cannot be undone through the review.  The run goes on;
+ * the user can stop it with Esc.  Both the
  * built-in loop and the hosted session say it through here, so the two read
  * the same.
  */
@@ -22867,7 +22867,7 @@ static void ai_say_checkpoint_state(FENSTER *f)
 /* What a stop of the checkpoint says, and what the task that asked for it was not allowed to do. */
 #define AI_CK_STOPPED_LINE   "[agent] stopped while the checkpoint was taken"
 #define AI_CK_LATE_LINE      "[agent] the checkpoint was not taken: git did not answer in time"
-#define AI_CK_TAIL_LAUNCH    "; nothing was started"
+#define AI_CK_TAIL_COMMAND   "; the command was not run"
 #define AI_CK_TAIL_WRITE     "; the file was not written"
 #define AI_CK_TAIL_HOST      "; the session was not started"
 #define AI_CK_TAIL_TURN      "; the message was not sent"
@@ -22875,6 +22875,8 @@ static void ai_say_checkpoint_state(FENSTER *f)
 #define AI_CK_WINDOW_GONE    (-100)   /* the checkpoint was taken (or not) and the window it belongs to closed meanwhile */
 /* What the model reads for a write that was not made because the checkpoint it needs was stopped. */
 #define AI_TOOL_CK_STOPPED_RESULT "(not written: the run was stopped while its checkpoint was taken)"
+/* The same, for a command. */
+#define AI_TOOL_CK_STOPPED_COMMAND "(not run: the run was stopped while its checkpoint was taken)"
 /* The same, for a write whose file was being checked against the checkpoint when the user pressed Esc. */
 #define AI_TOOL_DOOR_STOPPED_RESULT "(not written: the run was stopped while the file was checked against the checkpoint)"
 
@@ -22929,16 +22931,19 @@ static void ai_checkpoint_say_stop(FENSTER *f, int how, const char *sentence)
  * ai_agent_ensure_checkpoint - Take this run's checkpoint if the dial now calls for one.
  * @op: the running agent task; @tail: AI_CK_TAIL_*, what the caller does not do when it is stopped.
  * Return: 1 when the task may go on, 0 after Esc or the tool limit, or when the window closed meanwhile.
- * The sentence for a stop is said here; the caller frees nothing for it (see ai_agent_launch_stopped and
+ * The sentence for a stop is said here; the caller frees nothing for it (see
  * ai_conv_end_if_stop_asked).
  *
  * A run that may write without asking (dial at edits or auto) is covered by a
- * checkpoint, so the review at the end can show and revert what it wrote.  The
- * launch takes it when the dial is already raised; the dial is read live at
- * each approval and Alt-A y can raise it while a turn is out, so the write path
- * asks the same question again and takes the checkpoint before the first write
- * that follows.  Under ask every write is approved in its own box and nothing
- * is taken; a run never takes two.
+ * checkpoint, so the review at the end can show and revert what it wrote.  It is
+ * taken before the first step that can write (a command, an edit), after that
+ * step was approved: the model's first request goes out at once however many
+ * projects are below the folder, a run that only reads never waits for one, and
+ * what he writes himself until then is his.  The dial is read live, so one raised
+ * with Alt-A y in the middle of a run is covered the same way.  Under ask every
+ * step is approved in its own box and nothing is taken; a run never takes two.
+ * A checkpoint he stopped ends the run; one that could not be taken is said, with
+ * what it costs him (r brings nothing back), and the run goes on.
  *
  * The pane promises the revert only when the checkpoint is there to keep it,
  * read through the same wpe_ai_checkpoint_active() the review at the end is
@@ -22953,6 +22958,7 @@ static int ai_agent_ensure_checkpoint(ai_async_op *op, const char *tail)
  int how;
  if (e_ai_policy == WPE_AI_POLICY_ASK) return 1;
  if (op->checkpointed) return 1;
+ wpe_ai_trace("agent checkpoint before the first step that can write");
  how = ai_checkpoint_take(op->cn, op->f);
  if (how == AI_CK_WINDOW_GONE) {
   wpe_ai_trace("checkpoint refusal: the window is gone");
@@ -22965,6 +22971,8 @@ static int ai_agent_ensure_checkpoint(ai_async_op *op, const char *tail)
  }
  op->checkpointed = 1;              /* settled, taken or not: a run tries once */
  ai_say_checkpoint_state(op->f);
+ if (wpe_ai_checkpoint_active())
+  wpe_ai_trace("agent step covered by the checkpoint");
  return 1;
 }
 
@@ -23075,14 +23083,14 @@ static int ai_agent_write_asking(FENSTER *f, const char *path, const char *real,
 }
 
 /**
- * ai_agent_write_stopped - The result of a write whose checkpoint was stopped: nothing is written, the run ends.
- * @op: the running task; @result: what the model reads (AI_TOOL_CK_STOPPED_RESULT or AI_TOOL_DOOR_STOPPED_RESULT).
+ * ai_agent_step_stopped - The result of a step whose checkpoint was stopped: nothing is written or run, the run ends.
+ * @op: the running task; @result: what the model reads (AI_TOOL_CK_STOPPED_* or AI_TOOL_DOOR_STOPPED_RESULT).
  *
  * The task is cancelled by its driver once this step is over (ai_conv_end_if_stop_asked), never from inside
  * the step: the step's frames are still on the stack and the task's memory must not go under them.
  * Return: the malloc'd result the model would read.
  */
-static char *ai_agent_write_stopped(ai_async_op *op, const char *result)
+static char *ai_agent_step_stopped(ai_async_op *op, const char *result)
 {
  op->stop_asked = 1;
  wpe_ai_trace("agent step stopped");
@@ -23158,7 +23166,7 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
  WpeAiWindowFile window = WPE_AI_WINDOW_FILE_UNCHANGED;
  *waits = 0;
  if (!content) return strdup("(no content)");
- if (!ai_agent_ensure_checkpoint(op, AI_CK_TAIL_WRITE)) return ai_agent_write_stopped(op, AI_TOOL_CK_STOPPED_RESULT);
+ if (!ai_agent_ensure_checkpoint(op, AI_CK_TAIL_WRITE)) return ai_agent_step_stopped(op, AI_TOOL_CK_STOPPED_RESULT);
  looked = wpe_path_look_write(path, real, sizeof real, &look);
  look_err = errno;
  ai_test_swap_after_look();
@@ -23182,7 +23190,7 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
                              refused && e_ai_policy == WPE_AI_POLICY_ASK, &o);
  if (put == AI_WRITE_DECLINED) return ai_agent_deny(f, tool, path);
  if (put == AI_WRITE_CHANGED) return ai_agent_report_write_changed(f, path);
- if (put == AI_WRITE_STOPPED) return ai_agent_write_stopped(op, AI_TOOL_DOOR_STOPPED_RESULT);
+ if (put == AI_WRITE_STOPPED) return ai_agent_step_stopped(op, AI_TOOL_DOOR_STOPPED_RESULT);
  if (put != AI_WRITE_PUT) {
   if (wpe_ai_write_refused_words(real, &o, sentence, sizeof sentence) <= 0)
    ai_agent_write_failed_sentence(&o, sentence, sizeof sentence);
@@ -23804,9 +23812,11 @@ static const char *ai_git_refusal_tag(const char *line)
 
 /**
  * ai_agent_tool_run_command - Run the model's command, bounded in size and time.
- * @f: the window the pane belongs to; @arg: the command line, as the model wrote it.
+ * @op: the running task; @arg: the command line, as the model wrote it.
  *
- * The dial decides first; a refusal is recorded by ai_agent_deny.  The pane
+ * The dial decides first; a refusal is recorded by ai_agent_deny.  A command can
+ * write anywhere in the workspace, so the run's checkpoint is there before it
+ * starts and after he said yes to it.  The pane
  * says the command is running before it starts, and when it outlives
  * AIToolTimeout the command is ended (SIGTERM, then SIGKILL after the grace),
  * the pane says so and the model reads "TOOL ERROR: timed out after N s".
@@ -23816,8 +23826,9 @@ static const char *ai_git_refusal_tag(const char *line)
  * Return: AI_STEP_WAITS while it runs, or AI_STEP_RESULT with the denial or
  * the note the model reads.
  */
-static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, char **text)
+static enum ai_tool_step ai_agent_tool_run_command(ai_async_op *op, const char *arg, char **text)
 {
+ FENSTER *f = op->f;
  const char *shown = arg;      /* the command as the user is asked about it, marks included */
  enum ai_tool_step step;
  int with_git = ai_tool_git_flag(&arg);
@@ -23850,6 +23861,8 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
  free(whose);
  if (!approved)
   return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_RUN_COMMAND, shown, refusal));
+ if (!ai_agent_ensure_checkpoint(op, AI_CK_TAIL_COMMAND))
+  return ai_step_result(text, ai_agent_step_stopped(op, AI_TOOL_CK_STOPPED_COMMAND));
  net = ai_command_net(arg, with_net);   /* judged before its own output counts as read */
  ai_taint_note_command(arg);        /* whatever it prints is text read from here on */
  ai_result_from_command(arg);
@@ -25477,7 +25490,7 @@ static enum ai_tool_step ai_agent_run_tool(ai_async_op *op, const char *tool, co
  if (wpe_conv_folder_refusal(why, sizeof why)) return ai_step_result(text, strdup(why));
  if (ai_tool_is_shell_readonly(tool)) return ai_tool_run_readonly(f, AI_LEAD_AGENT, tool, arg, text);
  if (ai_tool_is_read(tool)) return ai_step_result(text, ai_tool_run_read(f, tool, arg));
- if (!strcmp(tool, AI_TOOL_RUN_COMMAND)) return ai_agent_tool_run_command(f, arg, text);
+ if (!strcmp(tool, AI_TOOL_RUN_COMMAND)) return ai_agent_tool_run_command(op, arg, text);
  if (!strcmp(tool, AI_TOOL_WEB_FETCH)) return ai_agent_tool_web_fetch(f, arg, text);
  if (!strcmp(tool, AI_TOOL_WEB_SEARCH)) return ai_agent_tool_web_search(f, arg, text);
  if (!strcmp(tool, AI_TOOL_WRITE_FILE)) return ai_agent_tool_write_file(op, arg, body, text);
@@ -26556,18 +26569,17 @@ static void ai_agent_add_prior_turns(struct ai_mlist *m, const WpeConv *c, FENST
 }
 
 /**
- * ai_agent_compose - Fill the run's message list and take its checkpoint.
+ * ai_agent_compose - Fill the run's message list.
  * @op: the task; @goal: the task's words; @extra: an optional system message
  * after the identity (the build-fix loop states its build command), NULL for none.
  *
  * The prompt's order: the tool list, who answers, the open files, then the
  * project instructions (which end by saying the tool list stands).  The pane
- * follows the same order: the task line, the project instructions, then the
- * checkpoint a raised dial calls for -- never unattended without one.
- * Return: 1 when the run may start, 0 when its checkpoint was stopped (Esc, the tool limit) or its
- * window closed meanwhile: the goal is then not recorded either, and the caller starts nothing.
+ * follows the same order: the task line, then the project instructions.  The
+ * checkpoint a raised dial calls for comes before the first step that can write
+ * (ai_agent_ensure_checkpoint), so the request goes out at once.
  */
-static int ai_agent_compose(ai_async_op *op, const char *goal, const char *extra)
+static void ai_agent_compose(ai_async_op *op, const char *goal, const char *extra)
 {
  op->native = ai_agent_wants_native();
  if (op->native) {
@@ -26578,26 +26590,11 @@ static int ai_agent_compose(ai_async_op *op, const char *goal, const char *extra
  ai_ml_add_identity(&op->ml);
  ai_ml_add_open_files(&op->ml, op->f);
  ai_ml_add_project_memory(&op->ml, op->f);
- if (!ai_agent_ensure_checkpoint(op, AI_CK_TAIL_LAUNCH)) return 0;
  if (extra && extra[0]) ai_ml_add(&op->ml, "system", extra);
  ai_ml_add_diagnostics(&op->ml);
  ai_agent_add_prior_turns(&op->ml, op->conv, op->f);
  ai_ml_add(&op->ml, "user", goal);
  wpe_conv_append(op->conv, WPE_AI_TURN_USER, goal);
- return 1;
-}
-
-/**
- * ai_agent_launch_stopped - A launch whose checkpoint was stopped starts nothing.
- * @op: the task that was composed and never started.
- *
- * The task was never started (g_ai_op is set only in ai_conv_start), so there is nothing to cancel: the
- * pane already said what happened, and the task's memory is let go.
- */
-static void ai_agent_launch_stopped(ai_async_op *op)
-{
- wpe_ai_trace("agent launch stopped");
- ai_op_free(op);
 }
 
 /**
@@ -26636,10 +26633,7 @@ static int ai_agent_launch(FENSTER *f, const char *goal, const char *extra,
   return 0;
  }
  op->conv = conv;
- if (!ai_agent_compose(op, goal, extra)) {
-  ai_agent_launch_stopped(op);
-  return 0;
- }
+ ai_agent_compose(op, goal, extra);
  ai_conv_start(op, "[agent] working");
  return 0;
 }

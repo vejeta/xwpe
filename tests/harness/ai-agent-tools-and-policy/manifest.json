@@ -33,7 +33,21 @@
    "id": "SC-ai-agent-03",
    "requirement": "Starting a run",
    "layer": "ncurses",
-   "test": "tests/test_ai_agent_run_contracts.py::test_launch_checkpoint_shown_before_the_first_tool_line_under_auto",
+   "test": "tests/test_ai_agent_run_contracts.py::test_the_checkpoint_comes_before_the_first_step_that_can_write_under_auto",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-03",
+   "requirement": "Starting a run",
+   "layer": "ncurses",
+   "test": "tests/test_ai_agent_run_contracts.py::test_a_run_that_only_reads_takes_no_checkpoint",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-03",
+   "requirement": "Starting a run",
+   "layer": "ncurses",
+   "test": "tests/test_ai_agent_run_contracts.py::test_a_command_as_the_very_first_step_is_covered_whole",
    "status": "new"
   },
   {
