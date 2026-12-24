@@ -187,6 +187,30 @@ def test_a_file_with_a_zero_byte_after_the_hook_is_not_cut_by_the_next_save(tmp_
             assert b"TAIL two" in fh.read(), "the lines behind the zero byte are gone"
 
 
+# What a hook makes of the accepted text that a window cannot hold whole: a zero byte, where its text would
+# end, and more than the 4,000,000 bytes a reload reads.
+HOOK_RESULTS_NOT_HELD = {
+    "zero-byte": 'printf "int a = 1;\\n\\000int LAST;\\n" > "$1"',
+    "too-long": '{ yes "int padding_of_one_line;" | head -c 4200000; echo "int LAST;"; } > "$1"',
+}
+
+
+# @scenario SC-ai-edit-48
+@pytest.mark.parametrize("what", sorted(HOOK_RESULTS_NOT_HELD))
+def test_a_hook_result_the_window_cannot_hold_whole_is_not_applied(tmp_path, what):
+    """The window would hold a part of the hook's text as the whole file, and the next Save would write that
+    part.  The accepted text stays, the pane says the result was not applied, and Save writes the accepted
+    text."""
+    home = _home_with_hook(tmp_path, _hook_script(tmp_path, HOOK_RESULTS_NOT_HELD[what]))
+    env = _edit_env(home, EDIT_NEW, tmp_path / "e.trace")
+    with WpeSession(str(tmp_path), EDIT_ORIG, env_extra=env, filename="t.c") as s:
+        _accept_edit(s, tmp_path, "e.trace")
+        assert _wait_trace(s, tmp_path, "e.trace", "edit hook ran on"), _trace(tmp_path, "e.trace")
+        assert _wait_trace(s, tmp_path, "e.trace", "edit hook result not applied on"), \
+            "a part of the hook's text was taken for the whole:\n" + "\n".join(s.display())
+        assert s.saved_text() == EDIT_NEW
+
+
 # @scenario SC-ai-edit-48
 def test_agent_write_pane_says_the_undo_is_buffer_only(tmp_path):
     hook = _hook_script(tmp_path, 'printf %s >> "$1"' % MARK)

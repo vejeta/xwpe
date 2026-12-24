@@ -4183,6 +4183,29 @@ static int ws_review_idents_differ(int final)
 #define WS_RELOAD_GONE_NOTE " The file was removed from disk: the window keeps its text, and Save writes it again"
 
 /**
+ * ws_read_for_window - A file's whole text, for a window that will hold it as its own.
+ * @path: the file; @len: receives the count; @o: receives the read's look at the file.
+ *
+ * What the user gets: a Save after a hook, a put-back or a reload writes every line the file had.  A text
+ * the read had to cut, and one with a zero byte, where a window's text ends, are refused here: a window that
+ * held a part of the file would write that part over the whole.
+ * Return: the malloc'd text, NULL when the window cannot hold the file.
+ */
+static char *ws_read_for_window(const char *path, size_t *len, WpeReadOutcome *o)
+{
+ char real[WPE_PATH_SIZE];
+ char *text;
+
+ if (wpe_path_resolve_for_read(path, real, sizeof real) != 0) return NULL;
+ text = wpe_path_read_judged(real, WS_RELOAD_MAX, WPE_READ_CUT, len, o);
+ if (text != NULL && (o->cut || memchr(text, '\0', *len) != NULL)) {
+  free(text);
+  text = NULL;
+ }
+ return text;
+}
+
+/**
  * ws_window_take_text - Put `text` in the window's buffer.
  * @w: an open file window; @text: the complete new content; @on_disk: 1 when
  * @text is the bytes the file holds on the disk now, 0 when it is text the
@@ -4199,20 +4222,22 @@ static int ws_review_idents_differ(int final)
  * and its next save writes the file's byte order mark only when the disk's
  * bytes have one.  The undo step is kept either way.  The caller shows the
  * window.
- * Return: 1 when the window holds the text, 0 when there was no memory for it:
- * the window keeps the text it had and stays as saved or unsaved as it was.
+ * Return: 1 when the window holds the text, 0 when the buffer refused it: the
+ * window keeps the text it had and stays as saved or unsaved as it was.
  */
 static int ws_window_take_text(FENSTER *w, const char *text, int on_disk)
 {
  BUFFER *b = e_window_text(w);
  WpeEolFileBytes kind = E_EOL_FILE_TAKEN;
+ int took;
 
  if (on_disk)
   kind = E_EOL_FILE_SAVED;
- if (e_eol_replace_with_file(b, text, E_BUFFER_STEP_NEW, E_EOL_ROWS, kind) == E_BUFFER_NOMEM) {
+ took = e_eol_replace_with_file(b, text, E_BUFFER_STEP_NEW, E_EOL_ROWS, kind);
+ if (took == E_BUFFER_NOMEM)
   wpe_buffer_say_nomem(b, "the new text");
+ if (took < E_BUFFER_OK)
   return 0;
- }
  e_buffer_cursor_set(b, b->b.y, b->b.x);
  if (on_disk) w->save = 0;
  else         w->save++;
@@ -4252,23 +4277,11 @@ static void ws_window_file_unread(FENSTER *w, const char *path)
  */
 static int ws_window_reload_undoable(FENSTER *w, const char *path, int on_disk)
 {
- char real[WPE_PATH_SIZE];
  WpeReadOutcome o;
  size_t len = 0;
- char *text;
- if (wpe_path_resolve_for_read(path, real, sizeof real) != 0) {
-  ws_window_file_unread(w, path);
-  return 0;
- }
- text = wpe_path_read_judged(real, WS_RELOAD_MAX, WPE_READ_CUT, &len, &o);
+ char *text = ws_read_for_window(path, &len, &o);
+
  if (!text) {
-  ws_window_file_unread(w, path);
-  return 0;
- }
- /* Half a file is never taken for the file: the window keeps its text.  A zero byte would end the text
-    there, and a Save of what the window shows would drop the rest of the file. */
- if (o.cut || memchr(text, '\0', len) != NULL) {
-  free(text);
   ws_window_file_unread(w, path);
   return 0;
  }
@@ -5119,16 +5132,18 @@ FENSTER *wpe_ai_open_window(FENSTER *f, const char *path)
  * Taken right after an agent's write and before its post-edit hook runs, so
  * a hook that fails or is stopped leaves the buffer showing what the agent
  * wrote, never what a half-run formatter left on the disk.
- * Return: the malloc'd text, or NULL when the file is not open or cannot be
- * read.
+ * Return: the malloc'd text, or NULL when the file is not open or a window
+ * cannot hold it whole.
  */
 char *wpe_ai_open_window_snapshot(FENSTER *f, const char *path)
 {
  char abs[WPE_PATH_SIZE];
  const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
+ WpeReadOutcome o;
+ size_t len = 0;
 
  if (!ws_find_window(f, full)) return NULL;
- return ws_read_file(full, WS_RELOAD_MAX);
+ return ws_read_for_window(full, &len, &o);
 }
 
 /**
@@ -5136,7 +5151,8 @@ char *wpe_ai_open_window_snapshot(FENSTER *f, const char *path)
  * one undo step.
  * @f: any window of the editor; @path: the file; @text: the snapshot.
  *
- * Return: 1 when a window showed it, 0 when the file is no longer open.
+ * Return: 1 when a window showed it, 0 when the file is no longer open or the
+ * window kept the text it had.
  */
 int wpe_ai_open_window_put_text(FENSTER *f, const char *path, const char *text)
 {
@@ -5144,8 +5160,7 @@ int wpe_ai_open_window_put_text(FENSTER *f, const char *path, const char *text)
  const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
 
- if (!w) return 0;
- ws_window_take_text(w, text, 0);
+ if (!w || !ws_window_take_text(w, text, 0)) return 0;
  e_window_show_replaced_text(w);
  return 1;
 }
@@ -5173,16 +5188,18 @@ void wpe_ai_window_step_token(FENSTER *w, WpeStepToken *t)
  * one Ctrl-U goes back from the hook's text to the text before the accept,
  * whatever keys were refused meanwhile.  An accept that changed nothing left
  * no step of its own, and the hook's text goes in as a step of its own: it
- * never joins the user's earlier one.  Nothing is done when the copy cannot
- * be read, or when the window's text was changed by anything but the accept
+ * never joins the user's earlier one.  Nothing is done when the window cannot
+ * hold the copy whole (ws_read_for_window), or when the window's text was changed by anything but the accept
  * meanwhile: the window keeps the accepted text.  The caller shows the window.
  * Return: WPE_AI_FOLD_JOINED, WPE_AI_FOLD_OWN_STEP or WPE_AI_FOLD_REFUSED.
  */
 int wpe_ai_window_fold_file_into_last_step(FENSTER *w, const char *path, const WpeStepToken *t)
 {
  BUFFER *b = e_window_text(w);
- char *text = ws_read_file(path, WS_RELOAD_MAX);
- int later, joined;
+ WpeReadOutcome o;
+ size_t len = 0;
+ char *text = ws_read_for_window(path, &len, &o);
+ int later, joined, took;
 
  if (!text) return WPE_AI_FOLD_REFUSED;
  later = e_buffer_step_later_begin(b, t);
@@ -5190,10 +5207,12 @@ int wpe_ai_window_fold_file_into_last_step(FENSTER *w, const char *path, const W
   free(text);
   return WPE_AI_FOLD_REFUSED;
  }
- ws_window_take_text(w, text, 0);
+ took = ws_window_take_text(w, text, 0);
  e_buffer_step_end(b);
  free(text);
- if (later == E_BUFFER_STEP_OWN)
+ if (!took)
+  joined = WPE_AI_FOLD_REFUSED;
+ else if (later == E_BUFFER_STEP_OWN)
   joined = WPE_AI_FOLD_OWN_STEP;
  else
   joined = WPE_AI_FOLD_JOINED;
