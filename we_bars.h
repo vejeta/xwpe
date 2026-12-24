@@ -53,7 +53,8 @@ typedef struct {
  *
  * What the user gets: on a screen as wide as the bar was made for the entries stand where they always stood, not
  * one cell changes.  On a narrower one the entries that do not fit go whole, never cut, and the rest are packed
- * to the left: Quit goes last, then Help, the window's own key, Close, and the others from the left.  The key of
+ * to the left: an entry that is only words (no key) goes first, Quit (the last entry that has a key) goes last,
+ * then Help, the window's own key, Close, and the others from the left.  The key of
  * an entry that went keeps working, and no click lands on it.  The drawing and the mouse both ask this, so what
  * is drawn is what a click answers.
  */

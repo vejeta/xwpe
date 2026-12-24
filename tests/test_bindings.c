@@ -1503,6 +1503,41 @@ static void test_bars_fit(void)
 	}
 }
 
+/** @scenario SC-bar-fit-08
+    A bar that ends in words with no key (what the program under it is doing) keeps its keys when the row is
+    short of room: the words go first, and Quit is the last entry that has a key. */
+static void test_a_bar_entry_with_no_key_goes_first(void)
+{
+	static char help[] = "F1 Help", pause_key[] = "^Brk Pause", quit[] = "^F2 Quit";
+	static char says[] = "Runs: its input in Messages, Ctrl-G P";
+	WOPT bar[4];
+	WpeBarView v;
+	int room;
+
+	bar[0] = (WOPT){ help, 0, 0, 0, 1 };
+	bar[1] = (WOPT){ pause_key, 9, 0, 0, 2 };
+	bar[2] = (WOPT){ quit, 21, 0, 0, 3 };
+	bar[3] = (WOPT){ says, 31, 0, 0, 0 };            /* no key */
+	for (room = 40; room >= 16; room -= 24) {
+		e_bar_view(bar, 4, room, &v);
+		if (v.n < 2 || bar[v.idx[v.n - 1]].as != 3 || bar[v.idx[0]].as != 1) {
+			printf("FAIL: at %d columns the bar keeps %d entries, first %d, last %d: Help and Quit want both\n",
+			       room, v.n, v.n ? bar[v.idx[0]].as : -1, v.n ? bar[v.idx[v.n - 1]].as : -1);
+			fails++;
+		}
+	}
+	e_bar_view(bar, 4, 40, &v);
+	if (v.n != 3) {
+		printf("FAIL: at 40 columns the bar keeps %d entries, Help, Pause and Quit want 3\n", v.n);
+		fails++;
+	}
+	for (room = 0; room < v.n; room++)
+		if (bar[v.idx[room]].as == 0) {
+			printf("FAIL: the entry with no key stands on a short row\n");
+			fails++;
+		}
+}
+
 /** A name of exactly the fewest letters kept is shown whole, never marked as
     cut: nothing of it was cut, even where the row has no room left for it. */
 static void test_short_name_has_no_cut_mark(void)
@@ -1718,6 +1753,7 @@ int main(void)
 	test_bar_labels_name_what_the_key_does();
 	test_bar_entries_do_not_overlap();
 	test_bars_fit();
+	test_a_bar_entry_with_no_key_goes_first();
 	test_short_name_has_no_cut_mark();
 	test_table_rules();
 	if (fails) {

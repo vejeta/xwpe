@@ -415,16 +415,38 @@ void e_pack_button_bar(WOPT *bar, int n, int x0, int gap)
 #define BAR_RANK_OWN_KEY 2
 #define BAR_RANK_CLOSE 3
 #define BAR_RANK_REST 4          /* and the place of the entry on, so the left ones outlast the right */
+#define BAR_RANK_NO_KEY 1000     /* an entry that is a sentence, with no key: it is no way out, and goes first */
 #define BAR_CLOSE_WORD "Close"
 
 /**
+ * e_bar_last_keyed - The last entry of a bar that has a key: Quit, or what ends the session in its place.
+ * @bar: the bar; @n: how many entries it has.
+ * Return: its place, -1 when no entry has a key.
+ *
+ * An entry that is only words (a bar names, besides the keys, what the program under it is doing) has no key
+ * and no click answer: it is the last to be missed, and it must never stand where Quit would.
+ */
+static int e_bar_last_keyed(const WOPT *bar, int n)
+{
+ int i;
+
+ for (i = n - 1; i >= 0; i--)
+  if (bar[i].as != 0)
+   return(i);
+ return(-1);
+}
+
+/**
  * e_bar_rank - How long an entry of a bar stays when the row is short of room.
- * @bar: the bar; @i: the entry; @n: how many entries the bar has.
+ * @bar: the bar; @i: the entry; @n: how many entries the bar has; @quit: the last entry that has a key.
  * Return: its rank, 0 the last to go.
  */
-static int e_bar_rank(const WOPT *bar, int i, int n)
+static int e_bar_rank(const WOPT *bar, int i, int n, int quit)
 {
- if (i == n - 1)
+ (void)n;
+ if (bar[i].as == 0)
+  return(BAR_RANK_NO_KEY);
+ if (i == quit)
   return(BAR_RANK_QUIT);
  if (i == 0)
   return(BAR_RANK_HELP);
@@ -441,7 +463,7 @@ static int e_bar_rank(const WOPT *bar, int i, int n)
 void e_bar_view(const WOPT *bar, int n, int rlim, WpeBarView *v)
 {
  int cells[E_BAR_VIEW_MAX], rank[E_BAR_VIEW_MAX], shown[E_BAR_VIEW_MAX];
- int i, x = 0;
+ int i, x = 0, quit;
 
  v->n = 0;
  if (n > E_BAR_VIEW_MAX)
@@ -458,10 +480,11 @@ void e_bar_view(const WOPT *bar, int n, int rlim, WpeBarView *v)
   }
   return;
  }
+ quit = e_bar_last_keyed(bar, n);
  for (i = 0; i < n; i++)
  {
   cells[i] = (int)strlen(bar[i].t);
-  rank[i] = e_bar_rank(bar, i, n);
+  rank[i] = e_bar_rank(bar, i, n, quit);
  }
  (void)wpe_fit_pack_by_rank(cells, rank, n, rlim, BAR_VIEW_GAP, shown);
  for (i = 0; i < n; i++)
