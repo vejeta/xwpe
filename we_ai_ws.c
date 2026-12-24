@@ -10277,15 +10277,18 @@ static WsHookCommit *ws_hook_pending;
 static void ws_hookcmt_gone(void *unused)
 {
  WsHookCommit *a = ws_hook_pending;
+ char line[WPE_AI_REFUSAL_LINE_MAX];
 
  (void)unused;
  if (!a) return;
  a->over = 1;
- wpe_ai_trace("changeset hooks output gone");
+ wpe_ai_trace("changeset hooks output gone rest_gone=%d", wpe_child_rest_gone(a->leader));
  if (wpe_child_rest_gone(a->leader))
-  wpe_child_say_note("[AI] your stopped hooks have ended; Alt-A O shows what they left");
+  snprintf(line, sizeof line, "%s", "[AI] your stopped hooks have ended; c or Alt-A O settles what they left");
  else
-  wpe_child_say_note("[AI] your stopped hooks have closed their output but a program of theirs still runs; Alt-A O looks again");
+  snprintf(line, sizeof line, "%s", "[AI] your stopped hooks closed their output but a program of theirs still runs; c or Alt-A O looks again");
+ wpe_ai_trace("changeset hooks said %s", line);
+ e_status_say_when_free(line);
 }
 
 /**
@@ -10301,6 +10304,7 @@ static void ws_hookcmt_settle_pending(FENSTER *f)
  WsHookCommit *a = ws_hook_pending;
 
  if (!a || !f) return;
+ wpe_ai_trace("changeset hooks settle pending rest_gone=%d", wpe_child_rest_gone(a->leader));
  if (!wpe_child_rest_gone(a->leader)) {
   ws_say_notice(f, "[AI] a program of your stopped hooks still runs: whether the commit was made is not known yet.");
   return;

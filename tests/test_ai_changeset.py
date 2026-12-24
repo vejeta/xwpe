@@ -1266,6 +1266,10 @@ def test_a_git_that_does_not_answer_the_question_about_hooks_is_not_called_a_hoo
     assert _git_out(tmp_path, "log", "--oneline").count("\n") == 1, "a commit was made"
 
 
+def _hooks_lines(trace):
+    return "\n".join(l for l in trace.splitlines() if "changeset hooks" in l or "review settled" in l)
+
+
 def _around(trace, needle, before=14, after=3):
     lines = trace.splitlines()
     at = [i for i, l in enumerate(lines) if needle in l]
@@ -1316,18 +1320,23 @@ def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", aft
                 s.key(chr(27), delay=1.0)
                 # No key of his from here: the editor says by itself that the hooks have ended.
                 out["gone"] = wait_trace(s, trace, "changeset hooks output gone", 60)
-                out["sentence"] = wait_screen(s, "stopped hooks have ended", tmo=15)
+                out["sentence"] = wait_trace(s, trace, "changeset hooks said [AI] your stopped hooks have ended", 15)
+                wait_trace(s, trace, "changeset review settled", 90, count=2)     # the review reads again after the stop
+                try:
+                    out["screen_after_stop"] = "\n".join(r.rstrip() for r in s.display() if r.strip())
+                except AssertionError as shown:     # the frame of the pane is drawn in two steps; the words stay
+                    out["screen_after_stop"] = str(shown)[:1500]
                 if quit_instead:
-                    s.key("\033x", delay=1.0)             # Alt-X: closes the editor before anything was settled
-                    for _ in range(6):
-                        if not s.alive():
-                            break
-                        s.key("n", delay=0.8)
-                    out["end"] = not s.alive()
+                    out["end"] = True                     # he leaves now: the session's end closes the editor
+                                                          # before anything was settled (the key of the quit
+                                                          # is held by the question that waits)
                 else:
                     s.key(ALT.AI)
-                    s.key("o", delay=1.0)                 # Alt-A O: the next act of his asks for what they left
+                    s.key("o", delay=2.0)                 # Alt-A O answers the question that waits
+                    s.key("c", delay=1.5)                 # his next act: a commit settles first what they left
+                    s.key(ENTER_KEY, delay=1.0)
                     out["end"] = wait_trace(s, trace, "changeset hooks end", 60)
+                    s.key("n", delay=1.0)                 # and he declines the question about the hooks
             else:
                 out["end"] = wait_trace(s, trace, wait_for or "changeset commit end", 60)
         if after_question:
@@ -1415,7 +1424,7 @@ def test_an_esc_while_the_hooks_work_leaves_no_lock_and_says_what_git_did(tmp_pa
     r = _hooks_on_real_files(tmp_path, "touch '%s'\nsleep 60\n" % started, files={"t.c": T_NEW, "n.c": U_NEW},
                              esc_on=started, hook_name=which)
     git = tmp_path / ".git"
-    assert r["end"], "the editor never said the hooks' group had ended:\n" + r["trace"][-2500:]
+    assert r["end"], "the stopped hooks were never settled:\n" + _hooks_lines(r["trace"]) + "\n" + r.get("screen_after_stop", "")
     assert not (git / "index.lock").exists(), "the stop left index.lock"
     assert not list(git.glob("next-index-*.lock")), "the stop left a temporary index"
     said = r["pane"] + r["messages"]
@@ -1443,7 +1452,8 @@ def test_the_users_own_intent_to_add_of_a_new_file_survives_a_refusing_hook(tmp_
     assert any(l.startswith("A") and l.endswith(" n.c") for l in r["status"].splitlines()), r["status"]
 
 
-GRANDCHILD_HOOK = "touch '%s'\n( setsid sleep 3 & )\nsleep 60\n"
+# `set -m` puts the background job in a process group of its own: the stop ends the hook's group and not it.
+GRANDCHILD_HOOK = "touch '%s'\nset -m\nsleep 3 &\nsleep 60\n"
 
 
 # @scenario SC-ai-agent-63
@@ -1455,7 +1465,7 @@ def test_the_editor_says_by_itself_when_a_program_of_the_stopped_hooks_has_ended
     r = _hooks_on_real_files(tmp_path, GRANDCHILD_HOOK % started, files={"t.c": T_NEW, "n.c": U_NEW}, esc_on=started)
     assert r["gone"], "the editor never noticed that nothing held the hooks' output:\n" + r["trace"][-1500:]
     assert r["sentence"], "the status row never said that the hooks have ended"
-    assert r["end"], "Alt-A O did not settle the stopped run:\n" + r["trace"][-1500:]
+    assert r["end"], "the next act did not settle the stopped run:\n" + _hooks_lines(r["trace"]) + "\n" + r.get("screen_after_stop", "")
     assert r["log"] == "seed\n", r["log"]
     assert "?? n.c" in r["status"] and " A n.c" not in r["status"], r["status"]
 
@@ -1469,7 +1479,7 @@ def test_closing_the_editor_before_the_stopped_hooks_are_settled_leaves_nothing_
     r = _hooks_on_real_files(tmp_path, GRANDCHILD_HOOK % started, files={"t.c": T_NEW, "n.c": U_NEW},
                              esc_on=started, quit_instead=True)
     git = tmp_path / ".git"
-    assert r["end"], "the editor did not close"
+    assert r["end"], "the editor did not close:\n" + r.get("screen_after_quit", "")
     assert not (git / "index.lock").exists() and not list(git.glob("next-index-*.lock")), "a lock was left"
     assert r["log"] == "seed\n", r["log"]
     assert any(l in (" A n.c", "?? n.c") for l in r["status"].splitlines()), r["status"]

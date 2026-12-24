@@ -32,8 +32,9 @@ we_ai_ws.c|b:ws_hookcmt_ask|2|keep|waits for one question to git about the commi
 we_ai_ws.c|e:ws_hookcmt_ask|2|keep|waits for one question to git about the commit with the user's hooks inside a level of the assistant's one wait; it walks no folder of the checkpoint
 we_ai_ws.c|a:ws_commit_with_hooks|1|keep|asks the user once, in a box, before his hooks run on his own files; the box puts back the screen it saved and removes nothing
 we_ai_ws.c|b:ws_commit_with_hooks|1|keep|asks the user once, in a box, before his hooks run on his own files; the box puts back the screen it saved and removes nothing
-we_ai_ws.c|e:ws_commit_with_hooks|2|keep|asks the user once, in a box, before his hooks run on his own files, and asks the children's owner whether the stopped hooks' group has ended; neither walks a folder of the checkpoint
-we_ai_ws.c|e:ws_hookcmt_look|1|keep|asks the children's owner whether the stopped hooks' group has ended; it walks no folder of the checkpoint
+we_ai_ws.c|e:ws_commit_with_hooks|1|keep|asks the user once, in a box, before his hooks run on his own files; the box walks no folder of the checkpoint
+we_ai_ws.c|e:ws_hookcmt_gone|1|keep|asks the children's owner whether the stopped hooks' group has ended, from the loop's descriptors, and writes one line; it walks no folder of the checkpoint
+we_ai_ws.c|e:ws_hookcmt_settle_pending|1|keep|asks the children's owner whether the stopped hooks' group has ended, before it settles the run at his next act; it walks no folder of the checkpoint
 we_ai_ws.c|e:ws_commit_from_stage|1|keep|asks the containment owner only whether the hooks' private copy can be made on this system; it walks no folder of the checkpoint
 we_ai_ws.c|a:ws_hookcmt_settle|1|keep|puts the user's index right after the commit with his hooks: `git reset -q` of the listed paths only (index entries, never a file of the work tree), so a formatter hook's staging does not stay, and takes the intent-to-add entries of new files back
 we_ai_ws.c|e:#define|1|keep|the commit with the user's hooks on his own files compares each file of the stage's own tree with the file on the disk (find and cmp, read only) before git commits it; it walks the stage's room and removes nothing
