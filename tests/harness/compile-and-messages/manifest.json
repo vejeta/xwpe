@@ -101,6 +101,7 @@
   {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "ncurses", "test": "tests/test_startcmd.py::test_startcmd_project_install_asks", "status": "new", "needs": ["gcc"]},
   {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "ncurses", "test": "tests/test_startcmd.py::test_startcmd_another_dialog_field_is_not_a_yes", "status": "new"},
   {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "ncurses", "test": "tests/test_startcmd.py::test_startcmd_a_cut_dialog_value_is_never_a_yes", "status": "new"},
+  {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "ncurses", "test": "tests/test_startcmd.py::test_startcmd_ok_on_a_folders_arguments_is_no_yes_unread", "status": "new"},
   {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "ncurses", "test": "tests/test_startcmd.py::test_startcmd_print_run_it", "status": "new"},
   {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "ncurses", "test": "tests/test_startcmd.py::test_startcmd_print_use_mine", "status": "new"},
   {"id": "SC-compile-28", "requirement": "A folder's commands run after a yes", "layer": "ncurses", "test": "tests/test_startcmd.py::test_startcmd_bsp_asks", "status": "new"},

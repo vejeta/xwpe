@@ -579,6 +579,31 @@ def test_startcmd_a_cut_dialog_value_is_never_a_yes(tmp_path, keys):
     assert not folder.marker.exists(), "the folder's compiler ran"
 
 
+# @scenario SC-compile-28
+@pytest.mark.parametrize("size,letter", [(40, ""), (129, ""), (129, "y"), (3000, ""), (3000, "y")])
+def test_startcmd_ok_on_a_folders_arguments_is_no_yes_unread(tmp_path, size, letter):
+    """Run > Arguments and Ok on the folder's Arguments, then Run: it asks, whatever their length,
+    when he changed nothing; and when they were too long to be read there, also after a letter
+    he added.  Over 128 letters Ok alone counted them as typed, and Run asked nothing."""
+    folder = Folder(tmp_path, "[Programming]\nArguments : %s\n" % ("a" * size))
+    ran = folder.ws / "ran.txt"
+    with folder.session(filename="t.sh", seed="#!/bin/sh\necho ran > %s\n" % ran) as s:
+        s.key("\033r", delay=0.6)
+        s.key("a", delay=0.8)
+        assert "Arguments" in _screen(s) and "aaaa" in _screen(s), _screen(s)
+        if letter:
+            s.key("\033[F", delay=0.3)
+            s.key(letter, delay=0.3)
+        s.key(ENTER, delay=0.8)
+        s.key("\033[20;5~", delay=1.0)        # Ctrl-F9: Run
+        asked = wait_screen(s, BOX_TITLE, tmo=BOX_WAIT)
+        screen = _screen(s)
+        s.key(ESC, delay=0.8)
+        s._drain(SETTLE)
+    assert asked, "Ok approved the folder's Arguments:\n" + screen
+    assert not ran.exists(), "the program ran after Esc"
+
+
 OWN_PRINT = '''#!/bin/sh
 touch "%(marker)s"
 '''
