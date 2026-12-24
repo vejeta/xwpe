@@ -397,6 +397,21 @@ def _review_of_edit(tmp_path, name, more, command=RUN_EDIT, prepare=None, steps=
     return _session(home, ws, command, steps or (lambda s, trace: None), more=more)
 
 
+def _review_of_edit_to_the_key(tmp_path, name, more, command=RUN_EDIT, prepare=None, steps=None):
+    """As _review_of_edit; (the Messages text, the trace as it stood when the row pressed its closing key, the
+    trace at the end).  The key stops the wait for git: the reads that follow it are refused and do not ask, and
+    the review says it is not over, so they are not the reads the review made."""
+    before = {}
+
+    def up_to_the_key(s, trace):
+        if steps:
+            steps(s, trace)
+        before["trace"] = _trace_text(trace)
+
+    shown, after = _review_of_edit(tmp_path, name, more, command, prepare, up_to_the_key)
+    return shown, before["trace"], after
+
+
 def _row_of(shown, name):
     """The squeezed Messages lines that name @name."""
     return [_squeezed(l) for l in shown.splitlines() if name in l]
@@ -429,10 +444,14 @@ TWO_EDITED = "printf 'int x;\\n' > t.c && printf 'int u2;\\n' > u.c && echo ok"
 
 def _diff_starts_and_builds(tmp_path, name, more):
     """Edit two committed files with @more armed; (the Messages text, diff starts, builds of the review's rows)."""
-    shown, trace = _review_of_edit(tmp_path, name, more, command=TWO_EDITED, prepare=_two_committed_files)
+    shown, trace, after = _review_of_edit_to_the_key(tmp_path, name, more, command=TWO_EDITED,
+                                                    prepare=_two_committed_files)
     builds = trace.count("changeset git not read")      # the review reads its rows more than once
     assert builds >= 1, trace[-800:]
-    return shown, len(_lines_naming(trace, "diff")), builds
+    starts = len(_lines_naming(trace, "diff"))
+    assert "changeset keep all" in after, after[-800:]       # his key was taken
+    assert len(_lines_naming(after, "diff")) == starts, "git was asked about a diff after his key:\n" + after[-800:]
+    return shown, starts, builds
 
 
 # @scenario SC-ai-agent-99
@@ -502,8 +521,9 @@ def test_an_untracked_list_the_sandbox_refused_after_the_run_names_the_sandbox(t
         s._drain(1.0)
         seen["screen"] = _squeezed("\n".join(r.rstrip() for r in s.display(drain=0)))
 
-    _, trace = _review_of_edit(tmp_path, "untr", refused("untracked", start=2), steps=look)
+    _, trace, after = _review_of_edit_to_the_key(tmp_path, "untr", refused("untracked", start=2), steps=look)
     text = seen["screen"]
+    assert "changeset keep all" in after, after[-800:]       # his key was taken
     assert "changeset note sandbox" in trace, trace[-800:]
     assert "changeset note tool" not in trace, trace[-800:]
     assert SANDBOX_NOTE_WORDS in text, text[-800:]
