@@ -33490,17 +33490,79 @@ static void e_lsp_say_path_too_long(FENSTER *f)
 static char *g_lsp_synced_text = NULL;
 static e_lsp_text_index *g_lsp_synced_ix = NULL;
 
+/* A place as the server counts it: a line of the file, from 0, and the units
+   from the line's start. */
+typedef struct
+{
+ int         line;
+ e_lsp_units units;
+} e_lsp_spot;
+
 /**
- * e_lsp_units_at - The units the server expects for byte column @x of row
- * @y of the window's buffer: what every request sends instead of the cursor's
- * byte.  A row the buffer does not have counts as an empty one.
+ * e_lsp_spot_at - Byte column @x of row @y of the window's buffer as the
+ * server counts it: what every request sends.
+ *
+ * The line is the file's, so a line longer than Max. Columns counts once
+ * however many rows it stands on, and the units go on through its rows.  Line
+ * and units come together, so no request can send a row.  A row the buffer
+ * does not have counts as an empty one.
  */
-static e_lsp_units e_lsp_units_at(FENSTER *f, int y, int x)
+static e_lsp_spot e_lsp_spot_at(FENSTER *f, int y, int x)
 {
  BUFFER *b = e_window_text(f);
+ int enc = e_lsp_position_encoding(g_lsp);
+ e_lsp_spot at;
+ int row, len;
 
- return(e_lsp_units_of(wpe_row_bytes(b, y, NULL), wpe_row_len(b, y), x,
-   e_lsp_position_encoding(g_lsp)));
+ at.line = e_buffer_line_of_row(b, y) - 1;
+ at.units = e_lsp_units_of(wpe_row_bytes(b, y, NULL), wpe_row_len(b, y), x, enc);
+ for (row = wpe_line_first_row(b, y); row < y; row++)
+ {
+  len = wpe_row_len(b, row);
+  at.units = e_lsp_units_sum(at.units, e_lsp_units_of(wpe_row_bytes(b, row, NULL), len, len, enc));
+ }
+ return(at);
+}
+
+
+/**
+ * e_lsp_paint_place - The line of the file and the byte of it that byte @x of
+ * row @y shows: what the painter compares with the marks, which are kept by
+ * line, so a mark stays on its text however the line wraps.
+ *
+ * The rows of a window are painted from the top down, so the walk goes on from
+ * the row of the call before and starts over only for another text.
+ */
+static WpeLinePlace e_lsp_paint_place(const BUFFER *b, int y, int x)
+{
+ static const BUFFER *of;
+ static unsigned serial;
+ static int rows, row;
+ static WpeLinePlace start;            /* the place of the first byte of @row */
+ WpeLinePlace at;
+ POINT p;
+
+ if (of != b || serial != b->text_serial || rows != b->mxlines || y < row)
+ {
+  of = b;
+  serial = b->text_serial;
+  rows = b->mxlines;
+  row = p.y = y;
+  p.x = 0;
+  e_buffer_file_place(b, &p, &start);
+ }
+ for (; row < y; row++)
+ {
+  start.byte += wpe_row_len(b, row);
+  if (wpe_row_ends_line(b, row))
+  {
+   start.line++;
+   start.byte = 0;
+  }
+ }
+ at.line = start.line;
+ at.byte = start.byte + x;
+ return(at);
 }
 
 /**
@@ -33734,7 +33796,7 @@ static int e_lsp_sem_fg(SCHIRM *s, const char *t)
    token covers it, keep the cell's background (16*(base/16)) and swap in the
    token category's foreground; otherwise return `base` unchanged.  Called per
    cell from e_lsp_decor_attr_at, AFTER diagnostics/highlight (which win). */
-static int e_lsp_sem_color_at(SCHIRM *s, int y, int x, int base)
+static int e_lsp_sem_color_at(SCHIRM *s, const WpeLinePlace *at, int base)
 {
  int i, fg, slot;
  const char *legend;
@@ -33742,8 +33804,8 @@ static int e_lsp_sem_color_at(SCHIRM *s, int y, int x, int base)
  if (!g_sem_on)
   return(base);
  for (i = 0; i < g_sem_nactive; i++)
-  if (g_sem_active[i].line == y && x >= g_sem_active[i].x0 &&
-      x < g_sem_active[i].x1)
+  if (g_sem_active[i].line == at->line && at->byte >= g_sem_active[i].x0 &&
+      at->byte < g_sem_active[i].x1)
   {
    legend = e_lsp_semantic_legend(g_lsp, g_sem_active[i].type);
    fg = e_lsp_sem_fg(s, legend);
@@ -33901,12 +33963,14 @@ int e_lsp_decor_active_for(FENSTER *f)
 /* Per-character: the colour for cell (y,x).  A diagnostic range wins (error over
    warning); else a document-highlight span paints the found-word colour; else
    the caller's base colour. */
-int e_lsp_decor_attr_at(SCHIRM *s, int y, int x, int base)
+int e_lsp_decor_attr_at(const BUFFER *b, SCHIRM *s, int y, int x, int base)
 {
+ WpeLinePlace at = e_lsp_paint_place(b, y, x);
  int i, warn = -1;
+
  for (i = 0; i < g_diag_nactive; i++)
-  if (g_diag_active[i].line == y &&
-      x >= g_diag_active[i].c0 && x < g_diag_active[i].c1)
+  if (g_diag_active[i].line == at.line &&
+      at.byte >= g_diag_active[i].c0 && at.byte < g_diag_active[i].c1)
   {
    if (g_diag_active[i].sev == 1)        /* error: take it immediately */
     return(e_lsp_diag_color(s, 1));
@@ -33916,10 +33980,10 @@ int e_lsp_decor_attr_at(SCHIRM *s, int y, int x, int base)
  if (warn >= 0)
   return(e_lsp_diag_color(s, g_diag_active[warn].sev));
  for (i = 0; i < g_hl_nactive; i++)
-  if (g_hl_active[i].line == y &&
-      x >= g_hl_active[i].c0 && x < g_hl_active[i].c1)
+  if (g_hl_active[i].line == at.line &&
+      at.byte >= g_hl_active[i].c0 && at.byte < g_hl_active[i].c1)
    return(s->fb->ek.fb);                 /* found-word colour */
- return(e_lsp_sem_color_at(s, y, x, base)); /* else the semantic overlay, or base */
+ return(e_lsp_sem_color_at(s, &at, base)); /* else the semantic overlay, or base */
 }
 
 /* Drop all decorations (server closing, or switching the open file). */
@@ -34021,9 +34085,7 @@ static void e_lsp_inlay_fetch(FENSTER *f)
 
  if (!g_lsp || !f || !e_window_text(f))
   return;
- last = e_window_text(f)->mxlines - 1;
- if (last < 0)
-  last = 0;
+ last = e_buffer_line_of_row(e_window_text(f), e_window_text(f)->mxlines - 1) - 1;
  t = e_lsp_fetch_ticket_new();
  if (!t)
   return;
@@ -34193,22 +34255,24 @@ int e_lsp_inlay_active_for(FENSTER *f)
  return(strcmp(path, g_lsp_file) == 0);
 }
 
-/* The concatenated end-of-line hint text for buffer line y, or NULL if none.
-   Returns a pointer to a reused static buffer (renderer calls this synchronously
-   per visible line). */
-const char *e_lsp_inlay_eol_text(int y)
+/* The concatenated end-of-line hint text for the line of the file that ends on
+   row y of b, or NULL if none: a line that goes on in the row below has its end
+   there.  Returns a pointer to a reused static buffer (renderer calls this
+   synchronously per visible row). */
+const char *e_lsp_inlay_eol_text(const BUFFER *b, int y)
 {
  static char buf[256];
  size_t len = 0;
- int i;
+ int i, line;
 
- if (!g_inlay_on)
+ if (!g_inlay_on || wpe_line_last_row(b, y) != y)
   return(NULL);
+ line = e_lsp_paint_place(b, y, 0).line;
  buf[0] = '\0';
  for (i = 0; i < g_inlay_nactive; i++)
  {
   size_t l;
-  if (g_inlay_active[i].line != y || !g_inlay_active[i].label)
+  if (g_inlay_active[i].line != line || !g_inlay_active[i].label)
    continue;
   l = strlen(g_inlay_active[i].label);
   if (len + l + 1 >= sizeof(buf))
@@ -34568,32 +34632,14 @@ static void e_lsp_on_show_text(const char *title, const char *body, void *ud)
   e_switch_window(home_id, home);
 }
 
-/* Serialize the editor buffer to a malloc'd NUL-terminated string (one '\n' per
-   line), so the language server sees the CURRENT text -- including unsaved edits
-   -- not the on-disk file.  Each line in b->bf[y].s ends at its in-buffer WPE_WR
-   (0x0A) terminator; gather the line pointers and delegate to the pure,
-   unit-tested e_lsp_join_lines (we_lsp.c), which copies up to that marker and
-   adds exactly one '\n'.  Doubling the delimiter would shift every position and
-   silently break cross-file hover / go-to-definition (the 1.6.x regression).
-   Caller frees.  (NB: the local is "lns", not "lines" -- <term.h> #defines the
-   latter as a terminfo capability.) */
+/**
+ * e_lsp_buffer_text - The text of the window as the server gets it: the lines
+ * a Save would write, unsaved edits included, a line that stands on several
+ * rows as one.  The caller frees it; NULL when memory ran out.
+ */
 static char *e_lsp_buffer_text(FENSTER *f)
 {
- BUFFER *b = e_window_text(f);
- const char **lns;
- char *body;
- int y, n = b->mxlines;
-
- if (n < 0)
-  n = 0;
- lns = malloc((n ? n : 1) * sizeof(*lns));
- if (!lns)
-  return(NULL);
- for (y = 0; y < n; y++)
-  lns[y] = wpe_row_cstr(b, y);    /* NULL is fine -- join treats it as empty */
- body = e_lsp_join_lines(lns, n);
- free(lns);
- return(body);
+ return(e_eol_buffer_text(e_window_text(f)));
 }
 
 static void e_lsp_synced_set(char *owned)   /* takes ownership of `owned` */
@@ -35223,11 +35269,14 @@ static FENSTER *e_lsp_window_of(const char *path)
 #define E_LSP_START_CANCELLED_LINE "Language server start cancelled."
 #define E_LSP_ASK_FAILED_LINE "Could not ask the language server."
 
-/* A selection range of an answer, in bytes of the text the request was sent
-   with, so it compares with the marks as they are. */
+/* Defined below: an action on a symbol asks about the identifier's start. */
+static int e_lsp_symbol_col(FENSTER *f);
+
+/* A selection range of an answer, in lines and bytes of the text the request
+   was sent with: the block's ends are turned into the same to compare. */
 typedef struct
 {
- int start_line, start_x;        /* 0-based line, byte column             */
+ int start_line, start_x;        /* 0-based line of the file, its byte    */
  int end_line, end_x;
 } e_lsp_ask_range;
 
@@ -35250,7 +35299,9 @@ typedef struct
  char  path[WPE_PATH_SIZE];      /* the file asked about                   */
  char *base;                     /* its text when asked                    */
  int   y, x;                     /* the cursor when asked                  */
- char  what[E_LSP_WHAT_MAX];     /* a jump: "definition", ...              */
+ e_lsp_spot cursor;              /* ... as the server counts it            */
+ e_lsp_spot symbol;              /* the start of the identifier under it   */
+ char  what[E_LSP_WHAT_MAX];    /* a jump: "definition", ...              */
  int   has_sel;                  /* a format: of the marked block          */
  int   flag;                     /* a jump: E_LSP_LOCATE_*; calls: outgoing;
                                     types: subtypes; an action: has edit   */
@@ -35676,6 +35727,8 @@ static e_lsp_ask_t *e_lsp_ask_begin(FENSTER *f, int kind)
  snprintf(a->path, sizeof a->path, "%s", g_lsp_file);
  a->y = e_window_text(f)->b.y;
  a->x = e_window_text(f)->b.x;
+ a->cursor = e_lsp_spot_at(f, a->y, a->x);
+ a->symbol = e_lsp_spot_at(f, a->y, e_lsp_symbol_col(f));
  a->n = -1;
  return(a);
 }
@@ -36711,18 +36764,6 @@ static int e_lsp_ui_diagnostics(FENSTER *f)
  return(0);
 }
 
-/* Defined below; the symbol actions snap the request to the identifier start. */
-static int e_lsp_symbol_col(FENSTER *f);
-
-/**
- * e_lsp_symbol_units - The column a symbol action sends, in the server's
- * units: the start of the identifier under the cursor, converted from its
- * byte on the cursor's row.
- */
-static e_lsp_units e_lsp_symbol_units(FENSTER *f)
-{
- return(e_lsp_units_at(f, e_window_text(f)->b.y, e_lsp_symbol_col(f)));
-}
 static int e_lsp_ui_dispatch(FENSTER *f, int c);   /* run the Alt-Q action `c` */
 void e_lsp_after_bulk_edit(FENSTER *f);            /* re-sync after a whole-buffer edit */
 
@@ -36732,7 +36773,6 @@ void e_lsp_after_bulk_edit(FENSTER *f);            /* re-sync after a whole-buff
    target for the error message.  The jump happens when the answer comes. */
 static int e_lsp_ui_jump(FENSTER *f, int which, const char *what)
 {
- BUFFER *b = e_window_text(f);
  e_lsp_ask_t *a;
 
  if (e_lsp_ensure(f) < 0)
@@ -36744,7 +36784,7 @@ static int e_lsp_ui_jump(FENSTER *f, int which, const char *what)
  snprintf(a->what, sizeof a->what, "%s", what);
  a->flag = which;
  return(e_lsp_ask_sent(f, a, e_lsp_locate_async(g_lsp, which, g_lsp_file,
-                                                b->b.y, e_lsp_symbol_units(f),
+                                                a->symbol.line, a->symbol.units,
                                                 e_lsp_jump_told, a)));
 }
 
@@ -37006,8 +37046,8 @@ static int e_lsp_ui_hover(FENSTER *f)
  a = e_lsp_ask_begin(f, E_LSP_ASK_HOVER);
  if (!a)
   return(-1);
- return(e_lsp_ask_sent(f, a, e_lsp_hover_async(g_lsp, g_lsp_file, b->b.y,
-                                               e_lsp_symbol_units(f),
+ return(e_lsp_ask_sent(f, a, e_lsp_hover_async(g_lsp, g_lsp_file, a->symbol.line,
+                                               a->symbol.units,
                                                e_lsp_text_told, a)));
 }
 
@@ -37086,7 +37126,7 @@ static int e_lsp_symbol_col(FENSTER *f)
 }
 
 /* Defined further down; used by the workspace-symbol and code-action actions. */
-static int e_lsp_replace_buffer(FENSTER *f, const char *newtext);
+static void e_lsp_replace_buffer(FENSTER *f, const char *newtext);
 static void e_lsp_word_at_cursor(FENSTER *f, char *out, size_t osz);
 
 /* Copy `src` into `dst` (capacity `sz`), clipping past `maxw` columns with an
@@ -37238,8 +37278,8 @@ static int e_lsp_ui_complete(FENSTER *f)
  a = e_lsp_ask_begin(f, E_LSP_ASK_COMPLETE);
  if (!a)
   return(-1);
- return(e_lsp_ask_sent(f, a, e_lsp_completion_async(g_lsp, g_lsp_file, b->b.y,
-                                                    e_lsp_units_at(f, b->b.y, b->b.x),
+ return(e_lsp_ask_sent(f, a, e_lsp_completion_async(g_lsp, g_lsp_file, a->cursor.line,
+                                                    a->cursor.units,
                                                     E_LSP_ASK_ITEMS_MAX,
                                                     e_lsp_complete_told, a)));
 }
@@ -37336,8 +37376,7 @@ static int e_lsp_ui_signature(FENSTER *f)
  if (!a)
   return(-1);
  return(e_lsp_ask_sent(f, a, e_lsp_signature_help_async(g_lsp, g_lsp_file,
-                                                        b->b.y,
-                                                        e_lsp_units_at(f, b->b.y, b->b.x),
+                                                        a->cursor.line, a->cursor.units,
                                                         e_lsp_text_told, a)));
 }
 
@@ -37419,11 +37458,18 @@ static int e_lsp_ui_jump_diag(FENSTER *f, int dir)
  for (;;)
  {
   const char *kind;
-  int idx = e_lsp_diag_pick(b->b.y, b->b.x, dir);
-  int c;
+  WpeLinePlace at;
+  POINT p;
+  int idx, c;
+
+  e_buffer_file_place(b, &b->b, &at);
+  idx = e_lsp_diag_pick(at.line, at.byte, dir);
   if (idx < 0)
    break;
-  e_buffer_cursor_set(b, g_diag_active[idx].line, g_diag_active[idx].c0);
+  at.line = g_diag_active[idx].line;
+  at.byte = g_diag_active[idx].c0;
+  e_buffer_row_place(b, &at, &p);
+  e_buffer_cursor_set(b, p.y, p.x);
   e_cursor(f, 0);                                /* clamp + scroll the view to it  */
   e_schirm(f, 1);
   e_refresh();
@@ -37467,8 +37513,8 @@ static int e_lsp_ui_references(FENSTER *f)
  a = e_lsp_ask_begin(f, E_LSP_ASK_REFERENCES);
  if (!a)
   return(-1);
- return(e_lsp_ask_sent(f, a, e_lsp_references_async(g_lsp, g_lsp_file, b->b.y,
-                                                    e_lsp_symbol_units(f),
+ return(e_lsp_ask_sent(f, a, e_lsp_references_async(g_lsp, g_lsp_file, a->symbol.line,
+                                                    a->symbol.units,
                                                     E_LSP_ROWS_MAX,
                                                     e_lsp_locs_told, a)));
 }
@@ -37570,8 +37616,7 @@ static int e_lsp_ui_call_hierarchy(FENSTER *f, int outgoing)
   return(-1);
  a->flag = outgoing;
  return(e_lsp_ask_sent(f, a, e_lsp_call_hierarchy_async(g_lsp, g_lsp_file,
-                                                        b->b.y,
-                                                        e_lsp_symbol_units(f),
+                                                        a->symbol.line, a->symbol.units,
                                                         outgoing,
                                                         E_LSP_ROWS_MAX,
                                                         e_lsp_syms_told, a)));
@@ -37599,8 +37644,7 @@ static int e_lsp_ui_type_hierarchy(FENSTER *f, int subtypes)
   return(-1);
  a->flag = subtypes;
  return(e_lsp_ask_sent(f, a, e_lsp_type_hierarchy_async(g_lsp, g_lsp_file,
-                                                        b->b.y,
-                                                        e_lsp_symbol_units(f),
+                                                        a->symbol.line, a->symbol.units,
                                                         subtypes,
                                                         E_LSP_ROWS_MAX,
                                                         e_lsp_syms_told, a)));
@@ -37642,8 +37686,7 @@ static int e_lsp_ui_expand_selection(FENSTER *f)
  if (!a)
   return(-1);
  return(e_lsp_ask_sent(f, a, e_lsp_selection_range_async(g_lsp, g_lsp_file,
-                                                         b->b.y,
-                                                         e_lsp_units_at(f, b->b.y, b->b.x),
+                                                         a->cursor.line, a->cursor.units,
                                                          E_LSP_RANGES_MAX,
                                                          e_lsp_ranges_told,
                                                          a)));
@@ -37664,11 +37707,16 @@ static int e_lsp_range_is(const e_lsp_ask_range *r, int sl, int sc, int el, int 
  * Return: its index in @a's rows, or -1 when the mark is already the
  * outermost range.
  */
-static int e_lsp_selection_pick(const e_lsp_ask_t *a, SCHIRM *s)
+static int e_lsp_selection_pick(const e_lsp_ask_t *a, const BUFFER *b, SCHIRM *s)
 {
- int sl = s->mark_begin.y, sc = s->mark_begin.x;
- int el = s->mark_end.y, ec = s->mark_end.x;
+ WpeLinePlace from, to;
+ int sl, sc, el, ec;
  int i;
+
+ e_buffer_file_place(b, &s->mark_begin, &from);
+ e_buffer_file_place(b, &s->mark_end, &to);
+ sl = from.line;  sc = from.byte;
+ el = to.line;  ec = to.byte;
 
  if (sl == el && sc == ec)
   return(0);
@@ -37686,8 +37734,11 @@ static int e_lsp_selection_pick(const e_lsp_ask_t *a, SCHIRM *s)
  */
 static void e_lsp_selection_show(FENSTER *f, const e_lsp_ask_t *a)
 {
+ BUFFER *b = e_window_text(f);
  SCHIRM *s = e_window_screen(f);
  const e_lsp_ask_range *r;
+ WpeLinePlace at;
+ POINT p;
  int chosen;
 
  if (a->n <= 0)
@@ -37695,15 +37746,21 @@ static void e_lsp_selection_show(FENSTER *f, const e_lsp_ask_t *a)
   e_error("No selection range at the cursor.", 0, f->fb);
   return;
  }
- chosen = e_lsp_selection_pick(a, s);
+ chosen = e_lsp_selection_pick(a, b, s);
  if (chosen < 0)
  {
   e_error("Selection already at the outermost range.", 0, f->fb);
   return;
  }
  r = &a->rows[chosen].range;
- e_buffer_mark_set(e_window_text(f), E_BUFFER_MARK_BEGIN, r->start_line, r->start_x);
- e_buffer_mark_set(e_window_text(f), E_BUFFER_MARK_END, r->end_line, r->end_x);
+ at.line = r->start_line;
+ at.byte = r->start_x;
+ e_buffer_row_place(b, &at, &p);
+ e_buffer_mark_set(b, E_BUFFER_MARK_BEGIN, p.y, p.x);
+ at.line = r->end_line;
+ at.byte = r->end_x;
+ e_buffer_row_place(b, &at, &p);
+ e_buffer_mark_set(b, E_BUFFER_MARK_END, p.y, p.x);
  e_schirm(f, 1);
  e_cursor(f, 0);
 }
@@ -37734,8 +37791,7 @@ static int e_lsp_ui_highlight(FENSTER *f)
   return(-1);
  a->wlen = strlen(word);   /* every hit is the same symbol: one length */
  return(e_lsp_ask_sent(f, a, e_lsp_document_highlight_async(g_lsp, g_lsp_file,
-                                                            b->b.y,
-                                                            e_lsp_symbol_units(f),
+                                                            a->symbol.line, a->symbol.units,
                                                             E_LSP_HL_MAX,
                                                             e_lsp_locs_told,
                                                             a)));
@@ -37989,8 +38045,7 @@ static int e_lsp_ui_code_actions(FENSTER *f)
  if (!a)
   return(-1);
  return(e_lsp_ask_sent(f, a, e_lsp_code_actions_async(g_lsp, g_lsp_file,
-                                                      e_window_text(f)->b.y,
-                                                      e_lsp_units_at(f, e_window_text(f)->b.y, e_window_text(f)->b.x),
+                                                      a->cursor.line, a->cursor.units,
                                                       E_LSP_ROWS_MAX,
                                                       e_lsp_actions_told, a)));
 }
@@ -38066,8 +38121,8 @@ static void e_lsp_edit_show(FENSTER *f, const e_lsp_ask_t *a)
   e_error("Could not apply that action.", 0, f->fb);
   return;
  }
- if (a->text && strcmp(a->text, a->base) != 0 && !e_lsp_replace_buffer(f, a->text))
-  return;
+ if (a->text && strcmp(a->text, a->base) != 0)
+  e_lsp_replace_buffer(f, a->text);
  if (a->others <= 0)
   return;
  if (rename)
@@ -38075,23 +38130,6 @@ static void e_lsp_edit_show(FENSTER *f, const e_lsp_ask_t *a)
  else
   snprintf(m, sizeof(m), E_LSP_OTHERS_ACTION_FMT, a->others);
  e_error(m, -1, f->fb);
-}
-
-#define E_LSP_WRAPPED_SAY 320
-#define E_LSP_WRAPPED_FMT \
- "Not applied: %.80s has lines longer than Max. Columns, and the change would " \
- "break them.  Raise Max. Columns (Options, Editor), save and close the file, " \
- "open it again and repeat the command."
-
-/** e_lsp_has_wrapped_line - Does a line of @b stand on more than one row? */
-static int e_lsp_has_wrapped_line(const BUFFER *b)
-{
- int y;
-
- for (y = 1; y < b->mxlines; y++)
-  if (wpe_row_is_continuation(b, y))
-   return(1);
- return(0);
 }
 
 /**
@@ -38103,31 +38141,15 @@ static int e_lsp_has_wrapped_line(const BUFFER *b)
  * colours of the lines the server left alone stay on them, and one Ctrl-U
  * takes the whole change back.  The edited spot is shown at once, not on the
  * next key.
- *
- * The server was sent a line for each row (e_lsp_buffer_text), so in a file
- * with a wrapped line its text has a line break at every wrap, and nothing
- * tells those from the file's own.  Such a change is refused, and the user is
- * told what to do.
- * Return: 1 when the change was made, 0 when it was refused.
  */
-static int e_lsp_replace_buffer(FENSTER *f, const char *newtext)
+static void e_lsp_replace_buffer(FENSTER *f, const char *newtext)
 {
- if (e_lsp_has_wrapped_line(e_window_text(f)))
- {
-  char m[E_LSP_WRAPPED_SAY];
-
-  WPE_FMT_SHOWN(m, E_LSP_WRAPPED_FMT,e_d_dap_basename(f->datnam));
-  e_lsp_ui_trace("lsp change refused: wrapped lines");
-  e_message(0, m, f);
-  return(0);
- }
  if (e_eol_replace_all(e_window_text(f), newtext, E_BUFFER_STEP_NEW, E_EOL_ROWS) == E_BUFFER_NOMEM)
   wpe_buffer_say_nomem(e_window_text(f), "the new text");
  e_window_show_replaced_text(f);
  e_lsp_after_bulk_edit(f);          /* tell the server the buffer changed, so its
                                        diagnostics re-publish for the fixed text
                                        (e.g. the error a quick-fix removed clears) */
- return(1);
 }
 
 /* The identifier under the cursor (for the rename default), or "" . */
@@ -38164,6 +38186,7 @@ static int e_lsp_ui_format(FENSTER *f)
 {
  SCHIRM *s;
  e_lsp_range r;
+ e_lsp_spot from, to;
  e_lsp_ask_t *a;
  int rc;
 
@@ -38177,10 +38200,12 @@ static int e_lsp_ui_format(FENSTER *f)
  a = e_lsp_ask_begin(f, E_LSP_ASK_FORMAT);
  if (!a)
   return(-1);
- r.start_line = s->mark_begin.y;
- r.start_char = e_lsp_units_at(f, s->mark_begin.y, s->mark_begin.x);
- r.end_line = s->mark_end.y;
- r.end_char = e_lsp_units_at(f, s->mark_end.y, s->mark_end.x);
+ from = e_lsp_spot_at(f, s->mark_begin.y, s->mark_begin.x);
+ to = e_lsp_spot_at(f, s->mark_end.y, s->mark_end.x);
+ r.start_line = from.line;
+ r.start_char = from.units;
+ r.end_line = to.line;
+ r.end_char = to.units;
  a->has_sel = (s->mark_begin.y != s->mark_end.y ||
                s->mark_begin.x != s->mark_end.x);
  if (a->has_sel)
@@ -38242,8 +38267,8 @@ static int e_lsp_ui_rename(FENSTER *f)
  a = e_lsp_ask_begin(f, E_LSP_ASK_RENAME);
  if (!a)
   return(-1);
- return(e_lsp_ask_sent(f, a, e_lsp_rename_async(g_lsp, g_lsp_file, b->b.y,
-                                                e_lsp_symbol_units(f), newname,
+ return(e_lsp_ask_sent(f, a, e_lsp_rename_async(g_lsp, g_lsp_file, a->symbol.line,
+                                                a->symbol.units, newname,
                                                 a->base, e_lsp_applied_told,
                                                 a)));
 }

@@ -204,7 +204,7 @@ typedef struct
  int line, byte;
 } WpeLinePlace;
 
-void   e_buffer_line_place(const BUFFER *b, const POINT *p, WpeLinePlace *lp);
+void   e_buffer_file_place(const BUFFER *b, const POINT *p, WpeLinePlace *lp);
 void   e_buffer_row_place(const BUFFER *b, const WpeLinePlace *lp, POINT *p);
 void   e_buffer_cursor_set(BUFFER *b, int y, int x);
 void   e_buffer_cursor_set_col(BUFFER *b, int y, int col);

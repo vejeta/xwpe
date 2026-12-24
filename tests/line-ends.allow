@@ -7,13 +7,11 @@
 # only fall.  "pass" is the pass that moves the function onto the owner's
 # e_eol_text, or:
 #   protocol   not the file: a wire format that keys its positions on rows
-#              (the language server's document), and stays
 #   keep       not a serialiser: it names rows and a '\n' for another reason
 #
 # L-a1 moved the file writer and the file reader into the owner, L-a2 the
 # assistant's four, L-b the clipboard's, the block's and the model's window
-# copy.  What is left is the language server's, which is a protocol, and the
-# buffer owner's row dump, which only its unit test calls.
+# copy; the language server's went when its positions became the file's lines.
+# What is left is the buffer owner's row dump, which only its unit test calls.
 
 we_buffer.c|e_buffer_to_text|1|keep|the buffer owner's row dump for its own unit test (one line per row); no editor path calls it
-we_lsp.c|e_lsp_join_lines|1|protocol|one server line per buffer row, the server's positions are keyed on rows, soft rows included

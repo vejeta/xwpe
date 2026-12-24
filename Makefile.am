@@ -534,7 +534,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_synrow test_syntax_counts test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_keydec test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_listorder test_helpbuf test_number_parse test_errpat test_optval test_optline test_fmt test_numtext test_winkind test_winkind_open test_symbols test_crash_say test_work
+check_PROGRAMS = test_synrow test_syntax_counts test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_keydec test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_listorder test_helpbuf test_number_parse test_errpat test_optval test_optline test_fmt test_numtext test_winkind test_winkind_open test_symbols test_crash_say test_work
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -1207,13 +1207,6 @@ test_syntax_counts_LDFLAGS =
 test_symbols_SOURCES = tests/test_symbols.c we_testseam.c we_symbols.c we_synrow.c WeSyntax.c WeExpArr.c WeString.c we_places.c we_path.c we_fmt.c we_fit.c we_read.c we_seen.c we_grid.c
 test_symbols_CFLAGS = $(TEST_CFLAGS)
 
-# LSP buffer-serialization unit test: the pure e_lsp_join_lines invariant (one
-# '\n' per editor line, WPE_WR not doubled).  Links we_lsp.c only; no server,
-# always runs (no skip).
-test_lsp_buffer_SOURCES = tests/test_lsp_buffer.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
-test_lsp_buffer_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
-test_lsp_buffer_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
-
 # LSP Doctor dedup unit test: the pure e_lsp_doc_is_new gate (re-pushed Doctor
 # rendered only when changed; reset per session shows it again).  we_lsp.c only.
 test_lsp_doctor_SOURCES = tests/test_lsp_doctor.c we_testseam.c we_places.c we_path.c we_read.c we_seen.c we_lsp.c we_sessend.c we_lsp_pos.c we_lsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c we_traceline.c
@@ -1323,7 +1316,7 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 # tests/check-window-kind.sh follows it: a window's payload is asked through
 # we_winkind.c, the compiler still refuses a payload of the wrong kind, and
 # every write to the window stack is counted by the owner.
-TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_synrow test_syntax_counts test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
+TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_synrow test_syntax_counts test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
   test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease \
   test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_keydec test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_listorder test_helpbuf test_number_parse test_errpat test_optval test_optline test_fmt test_numtext test_winkind test_winkind_open test_crash_say test_work
@@ -2357,7 +2350,7 @@ AM_TESTS_ENVIRONMENT = NM='$(NM)'; export NM; \
   KEYMAP_TEXI='$(top_builddir)/tools/keymap-texi$(EXEEXT)'; export KEYMAP_TEXI; \
   ONE_OWNER_OBJECTS='$(we_OBJECTS)'; export ONE_OWNER_OBJECTS; \
   WINDOW_CLOSED_OBJECTS='$(we_OBJECTS)'; export WINDOW_CLOSED_OBJECTS; \
-  CHILD_WAIT_OBJECTS='test_dap-we_dap_sync.$(OBJEXT) test_lsp_buffer-we_lsp_sync.$(OBJEXT) test_bsp_close-we_bsp_sync.$(OBJEXT)'; export CHILD_WAIT_OBJECTS; \
+  CHILD_WAIT_OBJECTS='test_dap-we_dap_sync.$(OBJEXT) test_lsp_doctor-we_lsp_sync.$(OBJEXT)test_bsp_close-we_bsp_sync.$(OBJEXT)'; export CHILD_WAIT_OBJECTS; \
   MAINT_CC='$(CC)'; export MAINT_CC; \
   MAINT_FLAGS='$(DEFS) $(DEFAULT_INCLUDES) -I$(srcdir) $(AM_CPPFLAGS) $(CPPFLAGS) $(AM_CFLAGS) $(CFLAGS)'; export MAINT_FLAGS; \
   MAINT_SOURCES='$(we_SOURCES)'; export MAINT_SOURCES; \
@@ -3128,7 +3121,6 @@ EXTRA_DIST = \
   tests/test_syntax_counts.c \
   tests/stub_synrow_parser.c \
   tests/test_clipboard.c \
-  tests/test_lsp_buffer.c \
   tests/test_lsp_doctor.c \
   tests/test_lsp_semantic.c \
   tests/test_lsp_truecolor.c \
@@ -3829,8 +3821,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_project_gone.py \
   tests/test_lsp_doctor_icons.py \
   tests/test_lsp_doctor_paint.py \
+  tests/test_lsp_file_lines.py \
   tests/test_lsp_late_answer.py \
-  tests/test_lsp_long_lines.py \
   tests/test_lsp_menu.py \
   tests/test_lsp_on_the_loop.py \
   tests/test_system_info_fit.py \

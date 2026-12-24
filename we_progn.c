@@ -257,7 +257,7 @@ static void e_inlay_put_cell(int sx, int sy, int *jp, int limit,
 void e_pr_inlay_eol(FENSTER *f, int y, int *jp, int frb)
 {
  extern int e_lsp_inlay_active_for(FENSTER *f);
- extern const char *e_lsp_inlay_eol_text(int y);
+ extern const char *e_lsp_inlay_eol_text(const BUFFER *b, int y);
  extern int e_lsp_inlay_color(SCHIRM *s, int base);
  SCHIRM *s = e_window_screen(f);
  const char *hint;
@@ -266,7 +266,7 @@ void e_pr_inlay_eol(FENSTER *f, int y, int *jp, int frb)
 
  if (!e_lsp_inlay_active_for(f))
   return;
- hint = e_lsp_inlay_eol_text(y);
+ hint = e_lsp_inlay_eol_text(e_window_text(f), y);
  if (!hint || !*hint)
   return;
  attr = e_lsp_inlay_color(s, frb);
@@ -304,7 +304,7 @@ void e_pr_c_line(int y, FENSTER *f)
     per-line gate keeps the per-character query (e_lsp_decor_attr_at) free of any
     path work; both are no-ops unless a language server is attached to f. */
  extern int e_lsp_decor_active_for(FENSTER *f);
- extern int e_lsp_decor_attr_at(SCHIRM *s, int y, int x, int base);
+ extern int e_lsp_decor_attr_at(const BUFFER *b, SCHIRM *s, int y, int x, int base);
  int diag_on = e_lsp_decor_active_for(f);
 #endif
 
@@ -347,7 +347,7 @@ void e_pr_c_line(int y, FENSTER *f)
    frb = s->fb->ez.fb;
 #ifdef DEBUGGER
   if (diag_on)
-   frb = e_lsp_decor_attr_at(s, y, i, frb);  /* recolor LSP problem/highlight cells */
+   frb = e_lsp_decor_attr_at(b, s, y, i, frb);  /* recolor LSP problem/highlight cells */
 #endif
   /* Only the unit at the window's left edge can be cut by it, so the count
      is taken once and the walk goes on from its own cells. */

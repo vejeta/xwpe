@@ -934,7 +934,7 @@ int e_buffer_row_of_line(const BUFFER *b, int line)
 }
 
 /**
- * e_buffer_line_place - The place @p of the text as a line of the file and a
+ * e_buffer_file_place - The place @p of the text as a line of the file and a
  * byte of that line.
  * @b: the text; @p: a row and a byte column; @lp: out.
  *
@@ -944,7 +944,7 @@ int e_buffer_row_of_line(const BUFFER *b, int line)
  * line is nobody else's business.  A place below the last row has the line
  * numbers after the last line.
  */
-void e_buffer_line_place(const BUFFER *b, const POINT *p, WpeLinePlace *lp)
+void e_buffer_file_place(const BUFFER *b, const POINT *p, WpeLinePlace *lp)
 {
  int y, line = 0, byte = 0;
 
@@ -966,7 +966,7 @@ void e_buffer_line_place(const BUFFER *b, const POINT *p, WpeLinePlace *lp)
 
 /**
  * e_buffer_row_place - The row and byte column the place @lp stands at in the
- * text as it is now: the other direction of e_buffer_line_place.
+ * text as it is now: the other direction of e_buffer_file_place.
  * @b: the text; @lp: the place; @p: out.
  *
  * A byte at the end of a row that goes on in the row below is that row's

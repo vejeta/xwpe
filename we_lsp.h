@@ -569,15 +569,6 @@ char *e_lsp_rename(e_lsp_session *s, const char *path, int line, e_lsp_units cha
  * then SIGKILL; SIGTERM first when it was never asked on its pipe). */
 void e_lsp_close(e_lsp_session *s);
 
-/* Join editor lines into the document body for the server, emitting exactly one
- * '\n' per line.  Each lines[i] ends at its first newline (the editor's WPE_WR
- * terminator) or NUL; a NULL element is an empty line.  A '\r' inside a row is
- * kept (the editor's copy is spliced into and written back); didOpen and
- * didChange send it as a space (e_lsp_wire_text).  Pure -- no session, no
- * I/O -- so the serialization invariant is unit-testable.  Returns a malloc'd
- * string (caller frees) or NULL on OOM. */
-char *e_lsp_join_lines(const char *const *lines, int n);
-
 /* Dedup gate for a pushed display document (the Metals Doctor, which the server
  * re-pushes on every build event): return 1 and adopt @body when it differs
  * from the last one shown, 0 when identical or NULL.  *last is the caller's

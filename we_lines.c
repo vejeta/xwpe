@@ -510,9 +510,9 @@ int e_unindent(FENSTER *f)
  b = e_window_text(f);
  s = e_window_screen(f);
  e_lines_place_note(f, &at);
- e_buffer_line_place(b, &at.cursor, &by_line.cursor);
- e_buffer_line_place(b, &at.begin, &by_line.begin);
- e_buffer_line_place(b, &at.end, &by_line.end);
+ e_buffer_file_place(b, &at.cursor, &by_line.cursor);
+ e_buffer_file_place(b, &at.begin, &by_line.begin);
+ e_buffer_file_place(b, &at.end, &by_line.end);
  len = e_lines_line_len(b, e_lines_first_row(b, b->b.y));
  if (at.had_block && by_line.begin.line != by_line.end.line)
  {
@@ -960,7 +960,7 @@ static void e_comment_carry_point(BUFFER *b, const EComment *plan, const POINT *
  int pre[E_COMMENT_EDITS];
  int ls, le, n, i;
 
- e_buffer_line_place(b, p, lp);
+ e_buffer_file_place(b, p, lp);
  if (p->y < plan->y0 || p->y > plan->y1 || p->y >= b->mxlines)
   return;
  ls = e_lines_first_row(b, p->y);

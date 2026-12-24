@@ -393,18 +393,13 @@ I} (implementation), @kbd{Alt-Q T} (type definition) and @kbd{Alt-Q W}
 editor window if it was not already open.  @kbd{Alt-Q R} (references) lists uses
 from every file in the Messages window.
 
-Three limitations to know about in this first release:
+Two limitations to know about in this first release:
 
 @itemize @bullet
 @item @strong{One document at a time.}  The server is attached to a single open
 file.  When you use an @kbd{Alt-Q} action in a @emph{different} file, xwpe
 transparently re-points the server at it (a brief pause).  Diagnostics and the
 inline marks track whichever file the server is currently attached to.
-@item @strong{No change in a file with lines longer than Max.@: Columns.}  The
-editor shows such a line on several rows, and a rename, a format or a code
-action would leave a line break at each of them.  The change is refused with a
-box that says so.  Raise Max.@: Columns (@samp{Options @result{} Editor}), save
-and close the file, open it again and repeat the command.
 @item @strong{Rename is applied in the current file only.}  @kbd{Alt-Q N}
 renames every occurrence in the file you are in; if the rename also touches
 @emph{other} files, xwpe reports how many but does not edit them -- open each one

@@ -301,8 +301,12 @@ through one owner, `we_lsp_pos.c`:
   says: n units in UTF-8, two in UTF-16 above the BMP, one otherwise.  A unit
   inside a pair goes back to the glyph's start; units past the row are its end.
 * **The text that is counted.**  The server counted over the text it has:
-  one server line is one buffer row (the document is the rows joined by `\n`,
-  `e_lsp_join_lines`, which keeps a CR inside a row; didOpen and didChange send
+  one server line is one line of the file, on however many rows a window shows it
+  (`e_eol_buffer_text`, the lines a Save writes; a CR inside a line is kept.  A row
+  number never goes to the server and is never kept from an answer: requests take
+  their place from `e_lsp_ask_begin`, and an answer's line and byte become a row
+  only where a cell is painted (`e_lsp_paint_place`) or the cursor or the block is
+  set (`e_buffer_row_place`); didOpen and didChange send
   the text through `e_lsp_wire_text`, CR as a space, so it cannot end a line for
   the server while the editor's copy keeps it).  The bridge (we_debug.c) converts an answer over the
   text sent with its request (`a->base`), diagnostics and the overlays over the
@@ -365,8 +369,9 @@ through one owner, `we_lsp_pos.c`:
   doubling every newline: a 17-line file reached the server as 34 lines, so every
   LSP position was off by whole lines and definition/hover returned nothing —
   and this, not Metals, was the real cause of the "hover always null" report.
-  Fix: the serializer `e_lsp_join_lines()` (we_lsp.c, unit-tested) copies each
-  line up to `WPE_WR` then appends one `\n` (mirrors `e_write`). Lesson: the
+  Since 2026-12 the text is `e_eol_buffer_text`, the walk a Save makes, so a line
+  that wraps in the window is one line for the server too
+  (tests/test_lsp_file_lines.py). Lesson: the
   didOpen/didChange text MUST be byte-identical to what `File>Save` writes —
   diff it against disk when positions look wrong.
 * Cross-file navigation works (definition/implementation/type-definition/

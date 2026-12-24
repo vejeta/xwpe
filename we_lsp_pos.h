@@ -13,9 +13,10 @@
    used as a byte column); tests/check-one-owner.sh fails the build when
    another file does.
 
-   One server line is one buffer row: the document the server has is the
-   rows joined by '\n' (e_lsp_join_lines), so a row of the buffer and a line
-   of the server's text are the same bytes.
+   One server line is one line of the file (e_eol_buffer_text), on however
+   many rows a window shows it.  The bytes counted here are the line's; a row
+   and a column of a window become a line and a byte of it, and back, through
+   e_buffer_file_place and e_buffer_row_place.
 
    What a character is comes from we_utf8.h, nothing else. */
 

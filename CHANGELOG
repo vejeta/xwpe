@@ -40,7 +40,9 @@ Bugs fixed in 1.6.x:
   was missing from its question at times; it is always there.
 * A rename, a format or a code action of a language server put a line break
   into every line of the file longer than Max. Columns, where the editor wraps
-  it.  Such a file is left as it is now, and a box says what to do.
+  it.  The server had been sent the rows of the window.  It gets the lines of
+  the file now, so its problems, colours, hints and jumps are also on the right
+  place in and below such a line.
 * On a line longer than Max. Columns, some commands took the row the cursor was
   on for the line.  Ctrl-K I put blanks into the middle of the line, Ctrl-K U
   and Shift-Tab took some out of it, Ctrl-Y (Ctrl-Shift-K in the Modern keys)

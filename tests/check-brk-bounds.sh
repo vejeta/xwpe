@@ -114,7 +114,7 @@ COPIERS="memcpy memmove strncpy"
 # reader=file|function: the one place that may keep a row past the statement.
 # The file is part of the key: a function of that name in another file is
 # another function, and keeps nothing.
-KEEPERS="wpe_row_view=we_prog.c|e_p_run_begin wpe_row_cstr=we_debug.c|e_lsp_buffer_text wpe_row_from=we_edit.c|e_ins_long_run"
+KEEPERS="wpe_row_view=we_prog.c|e_p_run_begin wpe_row_from=we_edit.c|e_ins_long_run"
 OWNER=we_buffer.c
 
 # row_aliases KIND DIR: the names the sources of DIR give a row by typedef,
@@ -795,10 +795,6 @@ plant_keepers() {
     printf ' wpe_row_view(b, y, &s, &n);\n return s[-1];\n}\n'
   } > "$1/we_prog.c"
   {
-    printf 'static const char *e_lsp_buffer_text(BUFFER *b, const char **lns, int y)\n{\n'
-    printf ' lns[y] = wpe_row_cstr(b, y);\n return lns[0];\n}\n'
-  } > "$1/we_debug.c"
-  {
     printf 'static int e_ins_long_run(BUFFER *b, int ya, int xa, WpeBufferPart *parts)\n{\n'
     printf ' parts[0].s = wpe_row_from(b, ya, 0);\n parts[2].s = wpe_row_from(b, ya, xa);\n'
     printf ' return parts[0].n;\n}\n'
@@ -917,7 +913,7 @@ selftest() {
   expect_legal "$WORK/generic.txt" planted_ok planted_next planted_part_from_reader \
     planted_strlen_result planted_strstr_test \
     planted_copy_clamped || bad=1
-  expect_legal "$WORK/keepers.txt" e_p_run_begin e_lsp_buffer_text e_ins_long_run || bad=1
+  expect_legal "$WORK/keepers.txt" e_p_run_begin e_ins_long_run || bad=1
   expect_legal "$WORK/strict.txt" planted_ok || bad=1
   expect_legal "$WORK/readers.txt" wpe_row_len || bad=1
   if [ $bad -ne 0 ]; then

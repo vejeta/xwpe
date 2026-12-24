@@ -5851,7 +5851,7 @@ void e_pr_line(int y, FENSTER *f)
     both are no-ops unless a language server is attached to f, so help/non-source
     windows are unaffected. */
  extern int e_lsp_decor_active_for(FENSTER *f);
- extern int e_lsp_decor_attr_at(SCHIRM *s, int y, int x, int base);
+ extern int e_lsp_decor_attr_at(const BUFFER *b, SCHIRM *s, int y, int x, int base);
  int diag_on = e_lsp_decor_active_for(f);
 #endif
 #ifdef WPE_AI
@@ -5899,7 +5899,7 @@ void e_pr_line(int y, FENSTER *f)
    frb = text_frb;
 #ifdef DEBUGGER
   if (diag_on)
-   frb = e_lsp_decor_attr_at(s, y, i, frb);  /* recolor LSP problem/highlight cells */
+   frb = e_lsp_decor_attr_at(b, s, y, i, frb);  /* recolor LSP problem/highlight cells */
 #endif
 
   /* Only the unit at the window's left edge can be cut by it, so the count
