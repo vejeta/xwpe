@@ -333,6 +333,7 @@ char e_d_tty[80];
 int e_d_pty_master = -1;
 int e_d_pty_slave = -1;
 char e_d_pty_slave_name[128];
+static int e_d_pty_child_fd = -1;   /* the program's side, by its number in the debugger, which inherits it */
 /* The program's side of the pty was closed by everyone who held it: the
    program and whatever it started have ended.  Set by the readers of the
    master, cleared when the pty is opened or closed. */
@@ -351,7 +352,6 @@ int e_d_prog_output_cap = 0;
    definitions) is one of the callers. */
 static int  e_d_prog_output_reserve(int extra);
 static void e_d_prog_output_append(char *data, int len);
-static void e_d_prog_output_append_line(char *data, int len);
 
 /* How many reads of the pty, or of a debugger's pipe, one wake of the fd
    loop takes: a program or debugger that prints without end must not keep
@@ -361,6 +361,9 @@ static void e_d_prog_output_append_line(char *data, int len);
 /* Read until the pty holds nothing more: at a stop the program prints no
    more, and all it printed belongs in Messages before the mark. */
 #define E_D_PTY_READS_ALL      0
+/* At a stop: far more than a pty holds, and still an end for a script whose
+   other threads go on printing while pdb waits. */
+#define E_D_PTY_READS_AT_STOP  4096
 static int  e_d_pty_take(int max_reads);
 
 /* How much of the capture Messages has been handed, and how many bytes of the
@@ -411,7 +414,8 @@ static int e_d_leave_steps;          /* the finishes sent since his code was las
 static int e_d_reached_his_code;     /* a stop in his code was shown this session */
 static int  e_d_gdb_finish_out_of_pause(FENSTER *f, int sw);
 static int  e_d_pdb_stop_parse(const char *p, char *file, size_t n, int *line);
-static void e_d_pdb_note_first_place(const char *line);
+static void e_d_pdb_start_line(const char *line);
+static int  e_d_pdb_interacts(void);         /* pdb's "interact" asks on the script's terminal */
 static void e_d_pdb_first_place_forget(void);
 /* gdb's start and every resume, asked on the fd loop too (below).  How the
    run is handed over once gdb has answered what is asked first: */
@@ -1359,8 +1363,7 @@ static int e_d_prog_output_take(const char *data, int len)
  return(0);
 }
 
-/* Append text of a writer that shows it itself or keeps it for the User
-   Screen only (pdb's output, the Ctrl-F9 run): the
+/* Append text of a writer that shows it itself (the Ctrl-F9 run): the
    program-text door has nothing more to show for it, so what it had left to
    show stays what it had. */
 static void e_d_prog_output_append(char *data, int len)
@@ -1370,15 +1373,6 @@ static void e_d_prog_output_append(char *data, int len)
  e_d_prog_output_take(data, len);
  if (all_shown)
   e_d_prog_shown = e_d_prog_output_len;
-}
-
-/* Append one line of captured program output followed by a newline.  Used by
-   the jdb/pdb step parsers, which record each emitted line for Ctrl-G P
-   replay. */
-static void e_d_prog_output_append_line(char *data, int len)
-{
- e_d_prog_output_append(data, len);
- e_d_prog_output_append("\n", 1);
 }
 
 /* Public hooks so the Ctrl-F9 run path (we_prog.c) can feed the same captured
@@ -1929,9 +1923,6 @@ static long e_d_pdb_exit_status_of(const char *word);
 /* A program killed by a signal, in gdb's words. */
 #define E_D_EXIT_SIGNAL_FMT "Program terminated with signal %s"
 #define E_D_EXIT_SIGNAL_NUM_FMT "Program terminated with signal %d"
-/* Said after the end line by a backend that keeps the program's output out
-   of Messages (pdb hands it to Ctrl-G P only). */
-#define E_D_EXIT_OUTPUT_HINT " Program output: Ctrl-G P"
 #define E_D_EXIT_LINE_MAX   96
 /* jdb's words for its end ("The application exited", which has no "exited"
    the shorter word of every other backend would match), for a stop (its
@@ -1997,38 +1988,6 @@ static int e_d_exit_code_of(const char *line, long *code)
  return(0);
 }
 
-/**
- * e_d_output_only_on_user_screen - Does this backend keep the program's
- * output out of Messages?
- *
- * pdb shares one stream with the program, and its output is kept for
- * Ctrl-G P only; gdb, jdb, a68g and the debug adapters write it to Messages
- * too.
- * Return: 1 for pdb.
- */
-static int e_d_output_only_on_user_screen(void)
-{
- return(e_deb_type == DEB_PDB);
-}
-
-/**
- * e_d_exit_line_add_hint - End the exit line with where the output is.
- * @msg, @n: the line, completed in place.
- *
- * Under pdb the program's output is not in Messages, so the end
- * line says where it is, where a box used to say it and wait for a key.
- */
-static void e_d_exit_line_add_hint(char *msg, size_t n)
-{
- WpeFmtText t;
- size_t len = strlen(msg);
-
- wpe_fmt_resume_shown(&t, msg, n);
- if (len > 0 && msg[len - 1] != '.')
-  wpe_fmt_add(&t, ".");
- wpe_fmt_add(&t, "%s", E_D_EXIT_OUTPUT_HINT);
-}
-
 #define E_D_SAY_AFTER_EXIT 0     /* the @sw of the line that says the program ended */
 
 /**
@@ -2079,8 +2038,6 @@ static void e_d_say_program_exited(const char *line, FENSTER *f)
   snprintf(msg, sizeof msg, E_D_EXIT_CODE_FMT, code);
  else
   snprintf(msg, sizeof msg, "%s", E_D_EXIT_PLAIN);
- if (e_d_output_only_on_user_screen())
-  e_d_exit_line_add_hint(msg, sizeof msg);
  e_d_say_after_output(msg, f, 0);
 }
 
@@ -2415,14 +2372,17 @@ static int e_d_run_going(void)
  * types in the editor?
  *
  * Under gdb and the legacy debuggers the program has a terminal of its own,
- * so a line typed while it runs is its input.  pdb's program shares pdb's
- * stdin and has none: there the letters belong in the file being edited.
+ * so a line typed while it runs is its input, and so has pdb's
+ * (e_d_pu_hand_cmd).  a68g's program shares a68g's stdin and has none: there
+ * the letters belong in the file being edited.
  * A debug adapter's program has a terminal of the adapter's, which the
  * editor does not write to: its letters belong in the file as well.
  * Return: 1 while a run is going and the program has its own terminal.
  */
 int e_d_run_takes_typed_text(void)
 {
+ if (e_d_pdb_interacts())
+  return(1);
  if (!e_d_run_going() && !e_d_ga_sync_runs())
   return(0);
  if (e_d_run.ops->no_input)
@@ -3698,6 +3658,7 @@ static void e_d_output_catch_up(int open_messages)
  FENSTER *mf;
  int changed;
 
+ e_d_pty_take(E_D_PTY_READS_AT_STOP);
  e_d_dap_take_output();
  changed = e_d_output_show(open_messages);
  mf = e_d_find_messages_window();
@@ -3717,7 +3678,6 @@ static void e_d_output_catch_up(int open_messages)
  */
 static void e_d_drain_pty_to_messages(int open_messages)
 {
- e_d_pty_take(E_D_PTY_READS_ALL);
  e_d_output_catch_up(open_messages);
 }
 
@@ -8259,6 +8219,7 @@ int e_make_breakpoint(FENSTER *f, int sw)
 /* The other prompt of pdb that a .pdbrc line may take: the lines of its
    commands block, until the file's own end. */
 #define E_D_CL_PDB_BLOCK "(com)"
+#define E_D_PDB_INTERACT "interact"     /* pdb's command that opens Python's own prompt */
 /* The box that ends a start the debugger cannot go on with: the words of
    how the step ended, as the request engine writes them; and the same when
    the file ends inside a block pdb is still reading. */
@@ -8454,6 +8415,44 @@ static int e_d_cl_history_needs_fix(const E_D_ANSWER *ans)
 }
 
 /**
+ * e_d_pdb_interacts - Is pdb busy with an "interact" of the user's .pdbrc?
+ *
+ * It is a program that runs and asks: Python's own prompt stands on the
+ * script's terminal, so what the user types in Messages answers it, and
+ * Ctrl-D ends it and gives pdb its prompt back.
+ * Return: 1 while it is.
+ */
+static int e_d_pdb_interacts(void)
+{
+ const char *line;
+ size_t n = strlen(E_D_PDB_INTERACT);
+
+ if (e_deb_type != DEB_PDB || e_d_cl.sent != E_D_CL_LINE || e_d_cl.last < 0 || e_d_cl.last >= e_d_cl.n)
+  return(0);
+ line = e_d_cl.line[e_d_cl.last];
+ while (*line == ' ' || *line == '\t')
+  line++;
+ return(!strncmp(line, E_D_PDB_INTERACT, n) && strspn(line + n, " \t") == strlen(line + n));
+}
+
+/** e_d_pdb_interact_watch - While "interact" asks, its text shows as it comes. */
+static void e_d_pdb_interact_watch(void)
+{
+ if (e_d_pdb_interacts() && !e_d_pty_hung)
+  e_fd_watch(e_d_pty_master, POLLIN, e_d_on_pty_readable, NULL, "the program's output");
+}
+
+/**
+ * e_d_pdb_interact_over - "interact" was answered or given up: the run
+ * controller watches the terminal again when the script runs.
+ */
+static void e_d_pdb_interact_over(void)
+{
+ if (e_d_pdb_interacts() && e_d_pty_master >= 0)
+  wpe_fd_del(e_d_pty_master);
+}
+
+/**
  * e_d_cl_cmd - The next command that contains the debugger: the plan's lines
  * in order, with gdb's history rule between the move and what is loaded.
  * @cmd, @n: the command; @ctx: unused.
@@ -8482,6 +8481,7 @@ static int e_d_cl_cmd(char *cmd, size_t n, void *ctx)
   snprintf(cmd, n, "%s", e_d_cl.line[e_d_cl.next]);
   e_d_cl.sent = E_D_CL_LINE;
   e_d_cl.last = e_d_cl.next;
+  e_d_pdb_interact_watch();
  }
  else if (e_d_cl.block)
   return(E_D_STEP_CMD_STOP);
@@ -8645,6 +8645,7 @@ static int e_d_cl_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 
  (void)how;
  (void)ctx;
+ e_d_pdb_interact_over();
  e_d_cl.block = NULL;
  if (e_d_cl.sent == E_D_CL_ASK)
   e_d_cl.history = e_d_cl_history_needs_fix(ans) ? E_D_CL_HIST_FIX : E_D_CL_HIST_DONE;
@@ -8717,6 +8718,7 @@ static int e_d_cl_failed(const E_D_STEP_END *end, void *ctx)
  E_D_STEP_END copy;
 
  (void)ctx;
+ e_d_pdb_interact_over();
  if (e_d_cl_takes_prompt(end))
  {
   e_d_cl.block = end->prompt;
@@ -9814,6 +9816,8 @@ static int e_d_debugger_side_pty(void)
  return(e_d_pty_slave);
 }
 
+#define E_D_NO_PTY_LINE "Debugger not started: the system gave no terminal for the script"
+
 /**
  * e_d_pty_open - The pty the debugged program's output is read from.
  *
@@ -9827,7 +9831,27 @@ static void e_d_pty_open(void)
  if (wpe_child_pty_make(&e_d_pty_master, &e_d_pty_slave, e_d_pty_slave_name,
                         sizeof e_d_pty_slave_name) < 0)
   e_d_pty_slave_name[0] = '\0';
+ e_d_pty_child_fd = e_d_pty_slave;
  e_d_pty_hung = 0;
+}
+
+/**
+ * e_d_pty_is_missed - Could no terminal be made for a debugger that cannot
+ * do without one?
+ * @f: the source window.
+ *
+ * gdb's program can write to the editor's terminal instead.  A script under
+ * pdb would share pdb's pipes: it could ask nothing, and its text would be
+ * taken for pdb's.  This is about the system having no pty left, never
+ * about how the editor itself was started.
+ * Return: 1 when it is missed (said in a box), else 0.
+ */
+static int e_d_pty_is_missed(FENSTER *f)
+{
+ if (e_deb_type != DEB_PDB || e_d_pty_master >= 0)
+  return(0);
+ e_error(E_D_NO_PTY_LINE, 0, f->fb);
+ return(1);
 }
 
 static void e_d_on_debugger_ended(WpeChild *c, int status, int how,
@@ -10194,7 +10218,7 @@ int e_exec_deb(FENSTER *f, const char *prog)
  e_d_prog_output_cap = 0;
  e_d_pty_open();
  e_d_debugger_pid_forget();
- ret = e_d_debugger_launch(f, plan);
+ ret = e_d_pty_is_missed(f) ? -1 : e_d_debugger_launch(f, plan);
  wpe_startplan_free(plan);
  if (ret < 0)
  {
@@ -13709,7 +13733,7 @@ static int e_d_start_refused(FENSTER *f)
 
 #define E_D_RUNNING_LINE \
  " The program is running: type its input in Messages, or Debug > Quit"
-/* A debugger that gave the program no terminal of its own (pdb, a68g) takes no
+/* A debugger that gave the program no terminal of its own (a68g) takes no
    input typed in the editor. */
 #define E_D_RUNNING_NO_INPUT_LINE \
  " The program is running: Debug > Quit ends the session"
@@ -14690,7 +14714,7 @@ static void e_d_start_on_output(int fd, void *data)
    return;
   }
   if (e_deb_type == DEB_PDB)
-   e_d_pdb_note_first_place((const char *)buf);
+   e_d_pdb_start_line((const char *)buf);
  }
  /* An adapter that is gone and no longer reported by the reader (its end
     already read) ends the start here, so the hang-up cannot wake this
@@ -16325,6 +16349,29 @@ static void e_d_pdb_note_first_place(const char *line)
 }
 
 /**
+ * e_d_pdb_start_line - Take one line pdb wrote before its first prompt.
+ * @line: the line.
+ *
+ * The user's own ~/.pdbrc can run the script before the editor's first
+ * command, so before the script has its terminal.  What comes before pdb
+ * names its first stop is shown in Messages as it came, pdb's words among
+ * it: nobody can tell the two apart there, and nothing of his is lost.
+ */
+static void e_d_pdb_start_line(const char *line)
+{
+ int len = (int)strlen(line);
+
+ if (e_d_pdb_first.line > 0)
+  return;
+ e_d_pdb_note_first_place(line);
+ if (e_d_pdb_first.line > 0 || len == 0)
+  return;
+ e_d_program_wrote(line, len);
+ if (line[len - 1] != '\n')
+  e_d_program_wrote("\n", 1);
+}
+
+/**
  * e_d_pdb_first_place_is_the_stop - Is the statement pdb stands on at its
  * start the stop the first Run shows, instead of a Continue past it?
  * @by_step: the first key was a step.
@@ -17674,89 +17721,34 @@ static int e_d_jdb_run_started(FENSTER *f, int start_brk)
  return(e_d_run_hand_over(f, e_d_jdb_run_ops(), start_brk));
 }
 
-/**
- * e_d_pdb_is_metadata - Say whether a line of pdb's answer is pdb's own (the
- * prompt, the stop and source lines, its banners), not the program's output.
- */
-static int e_d_pdb_is_metadata(const char *line)
-{
- return(line[0] == '>' || !strncmp(line, "-> ", 3) ||
-        !strncmp(line, "(Pdb)", 5) ||
-        !strncmp(line, "--Return--", 10) ||
-        !strncmp(line, "--Call--", 8) ||
-        strstr(line, "The program") != NULL);
-}
-
-/**
- * e_d_pdb_capture_output - Keep every line of pdb's answer that the program
- * printed (print() results and the like) for Ctrl-G P.
- * @text: the answer, or a part of it.
- */
-static void e_d_pdb_capture_output(const char *text, int skip_first)
-{
- char line[E_D_LINE_MAX];
- int pos = 0, len;
-
- if (skip_first)
-  e_d_text_next_line(text, &pos, line, sizeof line);
- while (text[pos])
- {
-  len = e_d_text_next_line(text, &pos, line, sizeof line);
-  if (len > 0 && !e_d_pdb_is_metadata(line))
-   e_d_prog_output_append_line(line, len);
- }
-}
-
-
 /* What the pdb step reader carries across the parts of a long answer. */
 typedef struct {
  int returned;                  /* a "--Return--" was handed on */
  int stopped;                   /* a stop line was handed on: */
  char file[E_D_STOP_PATH_MAX];  /* the file it names */
  int line;                      /* and the line */
- int open_is_pdb;               /* the part ends inside one of pdb's lines */
 } E_D_PDB_SPILL;
 
 /**
- * e_d_pdb_part_ends_in_own_line - Say whether a part of pdb's answer ends
- * inside a line of pdb's own, whose rest comes in the next part.
- * @text: the part; @starts_in_own: it starts inside such a line.
- */
-static int e_d_pdb_part_ends_in_own_line(const char *text, int starts_in_own)
-{
- const char *last = strrchr(text, '\n');
-
- if (!last)
-  return(starts_in_own);
- if (last[1] == '\0')
-  return(0);
- return(e_d_pdb_is_metadata(last + 1));
-}
-
-/**
- * e_d_pdb_spill - Keep as program output the oldest part of a pdb answer too
- * long for the buffer, and note a "--Return--" or a stop line in it.
+ * e_d_pdb_spill - Note a "--Return--" or a stop line in the oldest part of a
+ * pdb answer too long for the buffer.
  * @ctx: an E_D_PDB_SPILL.
  *
- * A step whose program prints a lot goes on to its stop, with every line the
- * program printed kept, instead of ending the session.  A stop in a function
- * whose name is longer than the buffer is still marked: its "> file(line)"
- * comes first and is handed on here, and the rest of the line is pdb's, not
- * the program's output.
+ * A stop in a function whose name is longer than the buffer is still marked:
+ * its "> file(line)" comes first and is handed on here.  All of it is pdb's
+ * own text: what the program writes comes on its terminal.
  */
 static void e_d_pdb_spill(void *ctx, char *text, int mid_line)
 {
  E_D_PDB_SPILL *sp = ctx;
- int continues_own = mid_line && sp->open_is_pdb;
  const char *stop = e_d_pdb_find_stop(text);
 
+ (void)mid_line;
  if (strstr(text, E_D_PDB_RETURN))
   sp->returned = 1;
  if (stop &&
      e_d_pdb_stop_parse(stop, sp->file, sizeof sp->file, &sp->line))
   sp->stopped = 1;
- e_d_pdb_capture_output(text, continues_own);
- sp->open_is_pdb = e_d_pdb_part_ends_in_own_line(text, continues_own);
 }
 
 /**
@@ -17827,9 +17819,8 @@ static int e_d_pdb_answer_place(const char *kept, E_D_PDB_SPILL *sp,
  " pdb stayed in Python's own code: step with F7 or F8, or run on"
 
 /* pdb's run: what its answer holds so far, and what the stops that are not
-   the user's yet still have to do.  pdb has no pty and shares its stdin and
-   stdout with the program, so the run reads one pipe and sends a command
-   only at a stop, never while the program runs. */
+   the user's yet still have to do.  pdb reads its commands only at a stop, so
+   none is sent while the program runs. */
 typedef struct {
  E_D_STEP_REPLY reply;          /* the answer to the command sent */
  E_D_PDB_SPILL spill;           /* what was handed on of a long answer */
@@ -17874,14 +17865,6 @@ static void e_d_pdb_begin(void)
 static int e_d_pdb_answer_fd(void)
 {
  return(wfildes[0]);
-}
-
-/**
- * e_d_pdb_no_output_fd - pdb gives the program no pty of its own.
- */
-static int e_d_pdb_no_output_fd(void)
-{
- return(-1);
 }
 
 /**
@@ -18329,8 +18312,6 @@ static void e_d_pdb_stopped(FENSTER *f)
  e_d_pdb_note_return(r);
  if (strstr(r->reply.buf, E_D_PDB_INTERRUPTED))
   e_d_pause_taken();
- e_d_pdb_capture_output(r->reply.buf, r->reply.mid_line &&
-                        r->spill.open_is_pdb);
  if (e_d_pdb_say_end(f, r->reply.buf))
   return;
  if (e_d_run.pause == E_D_PAUSE_TAKEN)
@@ -18384,7 +18365,8 @@ static int e_d_pdb_settle_later(ECNT *cn, int owed, int why)
 
 static int e_d_pdb_interrupt_stop(int taken);            /* (below) */
 
-/* pdb: one pipe for the debugger and the program, a prompt at each stop.  A
+/* pdb: its answers on its pipe, the program's output on the pty
+   (e_d_pu_hand_cmd), a prompt at each stop.  A
    breakpoint changed while the script runs is applied by interrupting it.
    An interrupt that reaches pdb at its prompt is answered with
    "--KeyboardInterrupt--" and one more prompt, taken back by the settle
@@ -18395,7 +18377,7 @@ static const E_D_RUN_OPS e_d_pdb_ops =
 {
  "pdb",
  e_d_pdb_answer_fd,
- e_d_pdb_no_output_fd,
+ e_d_line_output_fd,
  e_d_pdb_feed,
  e_d_pdb_stopped,
  e_d_interrupt_debugger,
@@ -19453,27 +19435,6 @@ static int e_d_pdb_interrupt_stop(int taken)
  if (taken)
   return(1);
  return(strstr(e_d_pdb_run.reply.buf, E_D_PDB_INTERRUPTED) != NULL);
-}
-
-/**
- * e_d_pdb_capture_before_interrupt - Keep for Ctrl-G P what the script
- * printed before pdb's "Program interrupted", and not pdb's own words.
- * @r: the run.
- */
-static void e_d_pdb_capture_before_interrupt(E_D_PDB_RUN *r)
-{
- char *at = strstr(r->reply.buf, E_D_PDB_INTERRUPTED);
- char held = '\0';
-
- if (at)
- {
-  held = *at;
-  *at = '\0';
- }
- e_d_pdb_capture_output(r->reply.buf, r->reply.mid_line &&
-                        r->spill.open_is_pdb);
- if (at)
-  *at = held;
 }
 
 /**
@@ -28894,8 +28855,8 @@ static void e_d_gp_sync_finished(const E_D_CHAIN_END *end, void *ctx)
 
 /**
  * e_d_pdb_sync_on_loop - The interrupt for a breakpoint change stopped the
- * program: keep what the script printed, leave pdb's own code, tell pdb on
- * the fd loop, then let it run on.
+ * program: leave pdb's own code, tell pdb on the fd loop, then let it run
+ * on.
  * @cn: the editor.
  *
  * For the user the program never stopped: the bottom row still names
@@ -28908,7 +28869,6 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  E_D_GA_CTX *st = &e_d_gs;
 
  e_d_pdb_note_return(r);
- e_d_pdb_capture_before_interrupt(r);
  e_d_gs_reset(st, cn);
  e_d_ga.pause_asked = 0;
  e_d_async_pending = 1;
@@ -28919,12 +28879,107 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
 
 /* ---- commands of the user's at a stop, the set-up and the resumes ---- */
 
-/* The editor's own lines first (the move into the program's folder, then the
+/* pdb runs the script in its own process, so the script starts on pdb's
+   pipes.  This statement, the first thing pdb is sent, gives pdb two streams
+   of its own and the script the session's terminal on 0, 1 and 2.
+   - Cmd reads its prompt from the object's own streams once use_rawinput is
+     0; it is also what makes a second hand-over do nothing.
+   - pdb.py says "The program finished" and the like with print(): the module
+     gets one that writes to pdb's stream.
+   - breakpoint() makes a new Pdb before Python 3.13: the class gets the same
+     streams as defaults.
+   - libedit, loaded by pdb while 0 was a pipe, loses the question of input()
+     and answers it with nothing: there sys.stdin stands on another descriptor
+     of the terminal, which input() reads without it.  pdb puts sys.stdin back
+     after each statement, hence postcmd.
+   - exec with a dictionary of its own leaves no name in the script's module.
+   Nothing may be sent behind it before its answer: the old sys.stdin has read
+   ahead, and that command would be lost. */
+#define E_D_PDB_HAND_FMT \
+ "!exec(\"" \
+ "import os,sys\\n" \
+ "f=sys._getframe()\\n" \
+ "while not hasattr(f.f_locals.get('self'),'cmdqueue'): f=f.f_back\\n" \
+ "d=f.f_locals['self']\\n" \
+ "m=sys.modules[type(d).__module__]\\n" \
+ "i,o=sys.__stdin__,sys.__stdout__\\n" \
+ "def tty(): return open(os.dup(0),encoding=i.encoding,errors=i.errors)\\n" \
+ "def say(*a,**k): print(*a,**dict({'file':d.stdout,'flush':True},**k))\\n" \
+ "def init(self,completekey='tab',stdin=None,stdout=None,*a,**k):" \
+ " old(self,completekey,stdin or d.stdin,stdout or d.stdout,*a,**k)\\n" \
+ "def after(stop,line):\\n" \
+ " del d.postcmd\\n" \
+ " sys.stdin=tty()\\n" \
+ " return stop\\n" \
+ "if d.use_rawinput:\\n" \
+ " d.use_rawinput=0\\n" \
+ " d.stdin=tty()\\n" \
+ " d.stdout=open(os.dup(1),'w',1,encoding=o.encoding,errors=o.errors)\\n" \
+ " for n in 0,1,2: os.dup2(%d,n)\\n" \
+ " os.close(%d)\\n" \
+ " o.reconfigure(line_buffering=True)\\n" \
+ " m.print=say\\n" \
+ " old=m.Pdb.__init__\\n" \
+ " m.Pdb.__init__=init\\n" \
+ " r=sys.modules.get('readline')\\n" \
+ " if r and (getattr(r,'backend','')=='editline' or 'libedit' in (r.__doc__ or '')): d.postcmd=after\\n" \
+ "\",{})"
+#define E_D_PDB_HAND_TRACE "pdb is asked to give the script the terminal"
+#define E_D_PDB_HAND_REFUSED_FMT "Debugger stopped: pdb did not give the script a terminal: %s"
+
+/**
+ * e_d_pu_hand_cmd - The command that gives the script under pdb the
+ * session's terminal.
+ *
+ * What the user gets: his script runs as in a terminal under the debugger.
+ * input() asks him in Messages, what it prints shows at once, and nothing of
+ * his can be taken for pdb's words.
+ * Return: E_D_STEP_CMD_SEND.
+ */
+static int e_d_pu_hand_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ if (wpe_fmt_whole(cmd, n, E_D_PDB_HAND_FMT, e_d_pty_child_fd, e_d_pty_child_fd) != WPE_FMT_OK)
+  return(E_D_STEP_CMD_NONE);
+ wpe_ui_trace(E_D_PDB_HAND_TRACE);
+ return(E_D_STEP_CMD_SEND);
+}
+
+/**
+ * e_d_pu_hand_answered - pdb answered the hand-over: a refusal ends the
+ * start with a box that says why, since the script would run without a
+ * terminal and its text among pdb's.
+ */
+static int e_d_pu_hand_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ char words[E_D_BRK_ANSWER_MAX];
+
+ (void)how;
+ (void)ctx;
+ if (!e_d_ga_refused_words(ans, words, sizeof words))
+  return(E_D_STEP_NEXT);
+ (void)WPE_FMT_SHOWN(e_d_cl.stop_words, E_D_PDB_HAND_REFUSED_FMT, words);
+ return(E_D_STEP_STOP);
+}
+
+/** e_d_pu_hand_failed - The hand-over got no answer of pdb's own prompt. */
+static int e_d_pu_hand_failed(const E_D_STEP_END *end, void *ctx)
+{
+ (void)ctx;
+ if (!e_d_cl_end_stops_start(end))
+  return(E_D_STEP_STOP);
+ e_d_cl_stop_words(end);
+ return(E_D_STEP_STOP_SAID);
+}
+
+/* The hand-over of the terminal first, then the editor's own lines (the move
+   into the program's folder, then the
    folder's .pdbrc when Run it loaded it), then every breakpoint of the
-   user's.  A set-up given up on and asked again first clears a line pdb may
+   user's. A set-up given up on and asked again first clears a line pdb may
    have set unanswered. */
 static const E_D_STEP e_d_pdb_set_up_steps[] =
 {
+ { e_d_pu_hand_cmd,   e_d_pu_hand_answered, e_d_pu_hand_failed },
  { e_d_cl_cmd,        e_d_cl_answered, e_d_cl_failed },
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gu_add_answered, e_d_gu_add_failed },

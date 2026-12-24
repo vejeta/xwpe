@@ -276,6 +276,8 @@ def test_pdb_its_own_folder_is_empty_and_gone_after_the_session(tmp_path):
 FAKE_PYTHON = """#!/bin/sh
 if [ "$1" != "-m" ] || [ "$2" != "pdb" ]; then exec %s "$@"; fi
 printf '> %%s/t.py(1)<module>()\\n-> x\\n(Pdb) ' "$PWD"
+read terminal
+printf '(Pdb) '
 read first
 printf '*** FileNotFoundError: no such folder\\n(Pdb) '
 read second

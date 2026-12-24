@@ -265,14 +265,16 @@ void e_pty_send_key(int fd, int key)
  * but the editor's own keys (Alt-letter menus, F-keys, Ctrl-F2, ...) must
  * still reach the editor, so Debug > Quit and the other menus keep working.
  * The same rule as character insertion in the edit loop: a typed character
- * is text, an editor key lies in the key space and is not.
+ * is text, an editor key lies in the key space and is not.  Ctrl-D is the
+ * one key more: it ends the program's input, as in a terminal, and nothing
+ * else can.
  *
  * @c: key as returned by the backend reader.
- * Return: non-zero for Enter, Backspace and typed characters.
+ * Return: non-zero for Enter, Backspace, Ctrl-D and typed characters.
  */
 static int e_key_is_program_text(int c)
 {
- if (c == WPE_CR || c == WPE_DC)
+ if (c == WPE_CR || c == WPE_DC || c == CtrlD)
   return 1;
  return wpe_code_is_text(c);
 }

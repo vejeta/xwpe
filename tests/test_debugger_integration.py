@@ -2244,18 +2244,17 @@ def test_pdb_keys_reach_the_editor_while_the_program_runs(tmp_path):
             "no Stack window should open:\n%s" % _screen(w)
 
 
-# pdb shares its stdin with the program, so nothing typed in the editor can
-# reach the program: the status row offers only Quit.
-PDB_RUNNING_LINE = "The program is running: Debug > Quit ends the session"
+# The editor gives an adapter's program no input, so nothing typed can reach
+# it: the status row offers only Quit.
+QUIT_ONLY_LINE = "The program is running: Debug > Quit ends the session"
 TYPED_WHILE_RUNNING = "QZQ"
 
 
 # @scenario SC-debug-35
-def test_pdb_text_typed_while_the_program_runs_goes_into_the_file(tmp_path):
-    """While the Python program runs, letters typed in the source window are
-    inserted in the file, and Ctrl-G K's status row offers only Debug > Quit:
-    the program cannot read them, so they must not vanish into a terminal
-    nobody reads."""
+def test_pdb_text_typed_while_the_program_runs_goes_to_the_program(tmp_path):
+    """While the Python program runs, letters typed in the editor are its
+    input, as under gdb, and not text for the file: its terminal echoes them
+    in Messages, and Ctrl-G K's status row says where to type."""
     _need("python3")
     spec = _staying_spec(tmp_path, "pdb")
     with WpeSession(str(tmp_path), spec["text"], filename=spec["file"],
@@ -2270,15 +2269,16 @@ def test_pdb_text_typed_while_the_program_runs_goes_into_the_file(tmp_path):
         assert spec["gate"].arrived(w, program_gate.STAY_PASS), \
             "the program should be held at its stay line before Ctrl-G K"
         w.key(CTRL_G, "k", delay=0.8)
-        assert _wait_for(w, lambda: PDB_RUNNING_LINE in _screen(w),
+        assert _wait_for(w, lambda: JDB_RUNNING_LINE in _screen(w),
                          STEP_TIMEOUT_S), \
             "Ctrl-G K should say %r under pdb:\n%s" \
-            % (PDB_RUNNING_LINE, _screen(w))
+            % (JDB_RUNNING_LINE, _screen(w))
         w.key(TYPED_WHILE_RUNNING, delay=0.8)
-        w.save()
-        assert TYPED_WHILE_RUNNING in w.text(), \
-            "the letters typed while pdb's program runs should be in the " \
-            "file:\n%s" % w.text()
+        assert _wait_for(w, lambda: any(TYPED_WHILE_RUNNING in row for row in
+                                        _messages_lines(w)), STEP_TIMEOUT_S), \
+            "the letters should be on the program's terminal:\n%s" % _screen(w)
+        assert w.text() == spec["text"], \
+            "the letters typed for the program are in the file:\n%s" % w.text()
 
 
 # A breakpoint whose gdb commands print a million-element array, about 8 MB
@@ -3306,7 +3306,7 @@ def test_keys_reach_the_editor_while_the_program_runs_under_every_adapter(
             w.key(CTRL_G, "r", delay=0.5)
             w._drain(RUNNING_SETTLE_S)
             w.key(CTRL_G, "k", delay=0.8)
-            assert _wait_for(w, lambda: PDB_RUNNING_LINE in _screen(w),
+            assert _wait_for(w, lambda: QUIT_ONLY_LINE in _screen(w),
                              STEP_TIMEOUT_S), \
                 "Ctrl-G K should be refused with the Quit-only line:\n%s" \
                 % _screen(w)
@@ -7655,7 +7655,6 @@ def test_breakpoints_changed_in_a_session_under_scala(tmp_path):
 # that frame's line, Finish function marks the caller's line, and a program
 # that ends says so in Messages.  The others must do the same.
 FINISH_OUTERMOST_LINE = "Finish function: not meaningful in the outermost frame."
-OUTPUT_HINT = " Program output: Ctrl-G P"
 MODAL_MARKS = (" OK ", "End of code", "Debugger stopped")
 FRAME_ROW = re.compile(r"#\d+  \S+(?: \S+)*")
 
@@ -8170,11 +8169,11 @@ def test_finish_function_under_scala(tmp_path):
 
 # @scenario SC-debug-13
 def test_pdb_end_is_one_line_with_the_exit_code(tmp_path):
-    """A script that runs off its end exits with 0; its output is under
-    Ctrl-G P, and the line says so."""
+    """A script that runs off its end exits with 0; its output is in
+    Messages already, so the line names no other place to look."""
     _need("python3")
     with WpeSession(str(tmp_path), GOTO_PY, filename="p.py", wait=1.5) as w:
-        _ends_with_one_line(w, 2, "Program exited with code 0." + OUTPUT_HINT,
+        _ends_with_one_line(w, 2, "Program exited with code 0",
                             lambda: not _children(w, "python3"),
                             START_TIMEOUT_S)
 
@@ -8185,7 +8184,7 @@ def test_pdb_sys_exit_is_one_line_with_its_code(tmp_path):
     with WpeSession(str(tmp_path), PY_EXIT_PROG, filename="p.py",
                     wait=1.5) as w:
         _ends_with_one_line(w, PY_EXIT_BREAK_LINE,
-                            "Program exited with code 3." + OUTPUT_HINT,
+                            "Program exited with code 3",
                             lambda: not _children(w, "python3"),
                             START_TIMEOUT_S)
 

@@ -187,8 +187,9 @@ def pdb_command_line(args):
 
 
 def main():
+    # pdb inherits the program's terminal, as it does from the editor.
     child = subprocess.Popen(pdb_command_line(sys.argv[1:]),
-                             stdin=subprocess.PIPE)
+                             stdin=subprocess.PIPE, close_fds=False)
     interrupts = Interrupts(child)
     signal.signal(signal.SIGINT, interrupts.arrived)
     signal.signal(signal.SIGTERM,

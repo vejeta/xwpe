@@ -1,0 +1,268 @@
+"""The debugged program has the editor's terminal for its three streams.
+
+Its text shows while it runs, what the user types reaches it, and Alt-F5 shows its screen.  gdb always gave its
+program that; pdb ran the script on pdb's own pipes, so a script that asked with input() could not be debugged, a
+loop looked dead, and text of the script could be taken for pdb's.  gdb's rows here are the guard.
+
+Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_debugged_program_terminal.py
+"""
+import os
+import re
+import shutil
+
+import pytest
+
+import program_gate
+from host_tools import require
+from wpe_driver import WpeSession, wait_until
+
+CTRL_G = "\x07"
+CTRL_D = "\x04"
+ALT_F5 = "\033[15;3~"
+F8 = "\033[19~"
+USER_SCREEN = "press any key to return to the editor"
+START_S = 60
+SHOW_S = 20
+QUIET_S = 3                     # long enough for a second command to follow the first
+RUN_IT = "\033r"                # the start question's Run it
+LONG = 10000                    # letters: longer than any line the editor reads from a debugger
+DRAWN_AT = (2, 9)               # row and column the programs draw at, from 0
+
+PY = {
+    "asks": "name = input('name? ')\nprint('got', name)\n",
+    "ticks": "import os, time\nfor n in range(3):\n    print('tick', n)\n" + program_gate.MARKER + "\n",
+    "draws": "print('\\033[2J\\033[3;10HDRAWN')\n",
+    "ttys": "import sys\nprint('TTY', *[int(s.isatty()) for s in (sys.stdin, sys.stdout, sys.stderr)])\n",
+}
+C = {
+    "asks": '#include <stdio.h>\nint main(void)\n{\n  char n[40];\n  printf("name? ");\n  fflush(stdout);\n  scanf("%39s", n);\n  printf("got %s\\n", n);\n  return 0;\n}\n',
+    "ticks": '#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n  int n;\n  for (n = 0; n < 3; n++) {\n    printf("tick %d\\n", n);\n' + program_gate.MARKER + '\n  }\n  return 0;\n}\n',
+    "draws": '#include <stdio.h>\nint main(void)\n{\n  printf("\\033[2J\\033[3;10HDRAWN\\n");\n  return 0;\n}\n',
+    "ttys": '#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n  printf("TTY %d %d %d\\n", isatty(0), isatty(1), isatty(2));\n  return 0;\n}\n',
+}
+DEBUGGERS = {"pdb": ("p.py", PY, ("python3",)), "gdb": ("p.c", C, ("gcc", "gdb"))}
+EACH = pytest.mark.parametrize("name", list(DEBUGGERS))
+
+
+def _text(w):
+    return "\n".join(w.display())
+
+
+def _messages(w):
+    """What stands in Messages: the program's source, on the same screen, holds the same words."""
+    rows = w.display()
+    tops = [y for y, row in enumerate(rows) if " Messages " in row]
+    return "\n".join(rows[tops[-1] + 1:]) if tops else ""
+
+
+def _sees(w, words, seconds=SHOW_S):
+    return wait_until(w, lambda: words in _messages(w), seconds, what=words)
+
+
+def _ticks(w):
+    return [int(n) for n in re.findall(r"tick (\d+)", _messages(w))]
+
+
+def _run(tmp_path, name, case):
+    filename, programs, tools = DEBUGGERS[name]
+    require(*tools)
+    return WpeSession(str(tmp_path), programs[case], filename=filename, wait=2.0)
+
+
+def _go(w, words):
+    """Run to @words: past the stop at the start of main that gdb makes, and pdb does not."""
+    w.key(CTRL_G, "r", delay=0.5)
+    assert wait_until(w, lambda: w.mark_line() is not None or words in _messages(w), START_S, what="the start"), _text(w)
+    if words not in _messages(w):
+        w.key(CTRL_G, "r", delay=0.5)
+    assert _sees(w, words), "%r never shows:\n%s" % (words, _text(w))
+
+
+def _script(tmp_path, source, env=None):
+    require("python3")
+    return WpeSession(str(tmp_path), source, filename="p.py", wait=2.0, env_extra=env or {})
+
+
+def _user_screen(w):
+    w.key(ALT_F5, delay=0.5)
+    assert wait_until(w, lambda: USER_SCREEN in _text(w), SHOW_S, what="the User Screen"), _text(w)
+    return [row.rstrip() for row in w.display()]
+
+
+# @scenario SC-debug-174
+@EACH
+def test_what_he_types_answers_the_programs_question(tmp_path, name):
+    with _run(tmp_path, name, "asks") as w:
+        _go(w, "name?")
+        w.key("bob\r", delay=0.3)
+        assert _sees(w, "got bob"), "the answer did not reach the program:\n" + _text(w)
+        assert _sees(w, "Program exited"), _text(w)
+        assert w.text() == DEBUGGERS[name][1]["asks"], "the answer went into the file"
+
+
+# @scenario SC-debug-174
+@EACH
+def test_a_loops_text_shows_while_it_runs(tmp_path, name):
+    """The program stands at a gate after each line, so what shows was shown while it ran."""
+    filename, programs, tools = DEBUGGERS[name]
+    require(*tools)
+    gate = program_gate.ProgramGate(tmp_path)
+    source = gate.fill(programs["ticks"], "py" if name == "pdb" else "c")
+    with WpeSession(str(tmp_path), source, filename=filename, wait=2.0) as w:
+        _go(w, "tick 0")
+        assert _ticks(w) == [0] and "Program exited" not in _text(w), _text(w)
+        gate.open(1)
+        assert _sees(w, "tick 1"), "nothing more shows while the program runs:\n" + _text(w)
+        assert _ticks(w) == [0, 1] and "Program exited" not in _text(w), _text(w)
+
+
+# @scenario SC-debug-174
+@EACH
+def test_the_user_screen_shows_a_drawing_in_its_place(tmp_path, name):
+    with _run(tmp_path, name, "draws") as w:
+        _go(w, "Program exited")
+        rows = _user_screen(w)
+        assert rows[DRAWN_AT[0]].find("DRAWN") == DRAWN_AT[1], "\n".join(rows)
+
+
+# @scenario SC-debug-174
+@EACH
+def test_the_three_streams_are_terminals(tmp_path, name):
+    with _run(tmp_path, name, "ttys") as w:
+        _go(w, "Program exited")
+        assert "TTY 1 1 1" in _text(w), _text(w)
+
+
+# @scenario SC-debug-174
+@EACH
+def test_ctrl_d_ends_the_programs_input(tmp_path, name):
+    ends = {"pdb": "import sys\nprint('ready')\nprint('read', len(sys.stdin.read()))\n",
+            "gdb": '#include <stdio.h>\nint main(void)\n{\n  int n = 0;\n  puts("ready");\n  while (getchar() != EOF) n++;\n  printf("read %d\\n", n);\n  return 0;\n}\n'}
+    filename, _, tools = DEBUGGERS[name]
+    require(*tools)
+    with WpeSession(str(tmp_path), ends[name], filename=filename, wait=2.0) as w:
+        _go(w, "ready")
+        w.key("ann\r", delay=0.3)
+        w.key(CTRL_D, delay=0.3)
+        assert _sees(w, "read 4"), _text(w)
+        assert _sees(w, "Program exited"), _text(w)
+        assert w.text() == ends[name], "Ctrl-D changed the file"
+
+
+# Lines that look like pdb's own words, an empty one, and one longer than the editor's line, in this order.
+ALIKE = ["first", "> a quoted line", "-> an arrow", "", "The program works", "--Return--", "(Pdb) hello", "> /etc/passwd(3)foo()", "last"]
+
+
+# @scenario SC-debug-175
+def test_a_scripts_lines_that_look_like_pdbs_are_shown(tmp_path):
+    with _script(tmp_path, "for s in %r:\n    print(s)\n" % (ALIKE,)) as w:
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _sees(w, "Program exited", START_S), _text(w)
+        rows = _user_screen(w)
+        assert rows[:len(ALIKE)] == ALIKE, "\n".join(rows)
+
+
+# @scenario SC-debug-175
+def test_nothing_of_pdbs_stands_among_the_scripts_text(tmp_path):
+    """Stepped from its first line: text without a line end before a stop, a long line, and no row of pdb's stack."""
+    source = "import sys\nn = sys.stdout.write('abc')\nn = sys.stdout.write('def\\n')\nprint('S' + 'a' * %d + 'END')\nprint('last')\n" % LONG
+    with _script(tmp_path, source) as w:
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == 1, START_S, what="the stop"), _text(w)
+        for line in (2, 3, 4, 5):
+            w.key(F8, delay=0.2)
+            assert wait_until(w, lambda: w.mark_line() == line, SHOW_S, what="line %d" % line), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _sees(w, "Program exited"), _text(w)
+        rows = "\n".join(_user_screen(w))
+        assert "aEND" in rows and "last" in rows, rows
+        w.key("\r", delay=0.3)
+        shown = _text(w)
+        for word in ("bdb.py", "<module>()", "-> ", "(Pdb)"):
+            assert word not in shown and word not in rows, "pdb's %r is among the script's text:\n%s\n%s" % (word, rows, shown)
+
+
+# @scenario SC-debug-175
+@pytest.mark.parametrize("act", ["sys.stdout.close()", "os.close(0); os.close(1)", "sys.stdout = io.StringIO()"],
+                         ids=["closes-stdout", "closes-0-and-1", "replaces-stdout"])
+def test_a_script_that_gives_its_stdout_away_does_not_take_pdb_with_it(tmp_path, act):
+    source = "import io, os, sys\n%s\nx = 1\nn = os.write(2, b'still here\\n')\nx = 2\n" % act
+    with _script(tmp_path, source) as w:
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == 1, START_S, what="the stop"), _text(w)
+        for line in (2, 3, 4, 5):
+            w.key(F8, delay=0.2)
+            assert wait_until(w, lambda: w.mark_line() == line, SHOW_S, what="line %d" % line), _text(w)
+        assert _sees(w, "still here"), _text(w)
+
+
+# @scenario SC-debug-175
+def test_a_program_the_script_starts_does_not_read_the_editors_commands(tmp_path):
+    source = "import subprocess\nr = subprocess.run(['head', '-n1'], capture_output=True)\nprint('child', r.stdout)\n"
+    with _script(tmp_path, source) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        w.key("ann\r", delay=0.3)
+        assert _sees(w, "child b'ann", START_S), _text(w)
+        assert _sees(w, "Program exited"), _text(w)
+
+
+# @scenario SC-debug-175
+def test_nothing_is_sent_to_pdb_before_it_answered_the_hand_over(tmp_path):
+    """Python has read ahead from the old stream: a command sent with the hand-over would be lost."""
+    require("python3")
+    stubs = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stubs", "pdb")
+    env = {"PATH": stubs + ":" + os.environ.get("PATH", ""), "XWPE_STUB_REAL_PYTHON": shutil.which("python3"),
+           "XWPE_STUB_STALL": "!exec", "XWPE_STUB_STALL_NTH": "1"}
+
+    def log():
+        path = tmp_path / "pdb-stub.log"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def sent():
+        return [line for line in log() if line.startswith("CMD ")]
+
+    with _script(tmp_path, "x = 1\nprint('ran')\n", env) as w:
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: any(line.startswith("STALL !exec") for line in log()), START_S, what="the hand-over"), log()
+        assert not wait_until(w, lambda: len(sent()) > 1 or "RELEASE by the next command" in log(), QUIET_S, what="another command"), log()
+        (tmp_path / "pdb-stub.release").write_text("go\n")
+        assert _sees(w, "Program exited"), _text(w)
+        assert _sees(w, "ran"), _text(w)
+
+
+# @scenario SC-debug-175
+def test_a_script_that_does_not_parse_says_so(tmp_path):
+    with _script(tmp_path, "x = 1\nprint('x'\n") as w:
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: "SyntaxError" in _text(w), START_S, what="the error"), _text(w)
+
+
+# @scenario SC-debug-175
+def test_pdbs_restart_keeps_the_scripts_terminal(tmp_path):
+    """The folder's .pdbrc says restart: the script asks and is answered in its second run too."""
+    home = tmp_path / "home"                        # or pdb reads the same file itself, as ~/.pdbrc
+    home.mkdir()
+    (tmp_path / ".pdbrc").write_text("restart\n")
+    with _script(tmp_path, PY["asks"], {"HOME": str(home)}) as w:
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: "Command from ./.pdbrc" in _text(w), START_S, what="the question"), _text(w)
+        w.key(RUN_IT, delay=0.5)
+        assert _sees(w, "name?", START_S), _text(w)
+        w.key("bob\r", delay=0.3)
+        assert _sees(w, "got bob"), _text(w)
+        assert _sees(w, "Program exited"), _text(w)
+
+
+# @scenario SC-debug-175
+def test_what_a_script_wrote_before_pdb_was_ready_is_shown(tmp_path):
+    """The user's own ~/.pdbrc runs the script to line 2 before the editor's first command."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".pdbrc").write_text("b 2\nc\n")
+    with _script(tmp_path, "print('early')\nx = 1\nprint('late')\n", {"HOME": str(home)}) as w:
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _sees(w, "Program exited", START_S), _text(w)
+        rows = "\n".join(_user_screen(w))
+        assert "early" in rows and "late" in rows, rows

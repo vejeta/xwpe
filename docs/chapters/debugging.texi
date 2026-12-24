@@ -690,9 +690,7 @@ editor reads the code from the Java VM it started: a failure code is
 named as under gdb, a VM killed by a signal gives @samp{Program
 terminated with signal SIGKILL}, and a program that ended normally gives
 @samp{Program exited.}.  a68g reports no code, and Messages says
-@samp{Program exited.}.  Under pdb
-the program's output is not in Messages, so the line says where
-it is: @samp{Program exited. Program output: Ctrl-G P}.  That one line
+@samp{Program exited.}.  That one line
 is all, with every debugger, gdb, sdb, dbx and xdb included: no box
 waits for a key, not even when the editor cannot tell where the
 debugger stopped, and the session ends: the green bar goes and the
@@ -816,7 +814,8 @@ the same way, as it prints.  When that VM cannot be started (its folder
 cannot be entered, java cannot be run), Messages says so in one row,
 @samp{cannot enter <folder>: Permission denied}; a folder longer than the
 row is shown by its last names so that the reason is always on the row.
-For pdb, output is extracted from the debugger's command pipe.
+A Python script under pdb is on such a pseudoterminal too: its text, to
+standard output and to standard error, shows as it prints.
 
 Press @kbd{Ctrl-G P} (or @samp{Debug @result{} Program output}) to
 view the Messages buffer with full scroll.  The output accumulates
@@ -895,16 +894,17 @@ type the answer directly in the Messages window and press @key{Enter}.
 xwpe forwards your keystrokes to the program through the same
 pseudoterminal it uses to capture output, so the program sees a real
 terminal on stdin.  jdb works the same way: the Java program has the
-pty as its terminal.  Under gdb and jdb, only text goes to the program
-(characters, @key{Enter} and @key{Backspace}) while it runs; the menus,
+pty as its terminal, and so does pdb: a script that calls @code{input()}
+asks in Messages.  Under gdb, jdb and pdb, only text goes to the program
+(characters, @key{Enter} and @key{Backspace}) while it runs, and
+@kbd{Ctrl-D}, which ends its input; the menus,
 the function keys and @kbd{Ctrl-F2} stay with the editor, so
 @samp{Debug @result{} Quit} still works while the program waits.  sdb,
 dbx and xdb leave the editor its keys in the same way while the program
-runs, so @samp{Debug @result{} Quit} ends their session too.  So does
-pdb, which gives the program no terminal of its own: text typed while it
-runs goes into the file you edit, and the status row offers only
-@samp{Debug @result{} Quit}.  So does a68g, which shares its input with
-the program in the same way.  A
+runs, so @samp{Debug @result{} Quit} ends their session too.  a68g shares
+its input with the program and gives it no terminal of its own: text typed
+while it runs goes into the file you edit, and the status row offers only
+@samp{Debug @result{} Quit}.  A
 program that is running cannot be stepped, continued or asked about, so
 Step, Trace, Run, Goto cursor, Finish
 and Show stack say ``The program is
@@ -915,9 +915,9 @@ changes at once and the values come at the next stop.  Setting,
 removing or removing all breakpoints is not refused: the debugger is told at once, or
 at the next stop under sdb, dbx and xdb, the line hollow until it
 confirms.  Under gdb,
-jdb, sdb, dbx and xdb, @key{Enter} is text for the program from any
-window, the Stack window included; under pdb and a68g it is text for the file
-like the other keys.  If the
+jdb, pdb, sdb, dbx and xdb, @key{Enter} is text for the program from any
+window, the Stack window included; under a68g it is text for the file
+like the other keys. If the
 program stops while a dialog, a menu, the File Manager, the Window list
 or another window that is not a source window is in front, the stop
 waits.  It is shown, marked in the source, as soon as you are back in a
@@ -1386,8 +1386,14 @@ frame.  xwpe automatically skips this frame so the cursor lands on
 your first line of code.
 
 @item
-@strong{Program output}: captured from pdb's pipe and shown via
-@kbd{Ctrl-G P} (same as gdb and jdb).
+@strong{The script's terminal}: the script has a terminal of its own, as
+under gdb and jdb.  What it prints shows in Messages at once
+(@kbd{Ctrl-G P}), the User Screen (@kbd{Alt-F5}) shows its drawing, and
+@code{input()} asks in Messages.  What your own @file{~/.pdbrc} makes the
+script print before the first stop stands there too, among pdb's words.  An
+@code{interact} in a @file{.pdbrc} opens Python's own prompt in Messages;
+@kbd{Ctrl-D} ends it.  When the system has no terminal left to give, the
+session does not start and a box says so.
 
 @item
 @strong{Breakpoints}: set with @kbd{Ctrl-G B}, before starting pdb or
@@ -1421,7 +1427,7 @@ waiting.
 
 @item
 @strong{The end of the program}: a script that runs off its end says
-@samp{Program exited with code 0. Program output: Ctrl-G P}; one that
+@samp{Program exited with code 0}; one that
 calls @code{sys.exit(3)} says code 3.
 @end itemize
 

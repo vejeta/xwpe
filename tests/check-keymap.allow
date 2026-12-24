@@ -313,7 +313,6 @@ we_fl_unix.c:WpeHandleFileManager:WPE_TAB 4 not yet in the table, context filema
 we_bars.c:-:* 33 not yet in the table, context window mnemonics (K-d1)
 
 # ---- key names written by hand in a message --------------------------------
-we_debug.c:e_d_out_keep:* 1 not yet generated from the table, K-d1
 we_debug.c:e_d_pause_report:* 1 not yet generated from the table, K-d1
 we_debug.c:e_d_pdb_answer_place:* 1 not yet generated from the table, K-d1
 we_debug.c:e_d_pty_close:* 1 not yet generated from the table, K-d1
@@ -392,7 +391,7 @@ we_ai_ui.c:host_turn_end_notice:* 2 AI pane text keys
 
 # ---- decoders, and what re-encodes a key for a program ---------------------
 we_edit.c:-:* 54 compose
-we_edit.c:e_key_is_program_text:* 2 compose
+we_edit.c:e_key_is_program_text:* 3 compose
 we_edit.c:e_pty_key_bytes:* 5 compose
 we_edit.c:e_pty_sequence_bytes:* 1 compose
 we_keymap.c:-:* 84 compose

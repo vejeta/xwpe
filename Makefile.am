@@ -3775,6 +3775,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_delete_word_over_a_wrap.py \
   tests/test_rows_filled.py \
   tests/test_debugged_output_whole.py \
+  tests/test_debugged_program_terminal.py \
   tests/test_debugger_chain_outcome.py \
   tests/test_debugger_command_length.py \
   tests/test_default_compiler.py \
@@ -4041,6 +4042,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_finish_outermost.py \
   tests/wayland/test_debug_first_stop.py \
   tests/wayland/test_debugged_output_whole.py \
+  tests/wayland/test_debugged_program_terminal.py \
   tests/wayland/test_signal_box_row.py \
   tests/wayland/test_bsp_launch.py \
   tests/wayland/test_legacy_debuggers.py \
@@ -4201,6 +4203,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_finish_outermost.py \
   tests/x11/test_debug_first_stop.py \
   tests/x11/test_debugged_output_whole.py \
+  tests/x11/test_debugged_program_terminal.py \
   tests/x11/test_signal_box_row.py \
   tests/x11/test_hold_end.py \
   tests/x11/test_hold_end_display.py \

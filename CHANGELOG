@@ -25,6 +25,14 @@ Bugs fixed in 1.6.x:
   every right edge.  Now the end of the text stands at the right edge, and typing
   and Backspace move it a letter at a time.  Rows:
   tests/test_dialog_field_long_text.py.
+* A Python script under the debugger has a terminal, as a C program under gdb
+  has.  input() asks in Messages and gets what you type there, where the session
+  stood still before; what the script prints shows at once and not at the next
+  stop; Alt-F5 shows its drawing; and lines of it that look like pdb's own are
+  no longer lost.  What you type while the script runs therefore goes to the
+  script and no longer into the file.  Ctrl-D ends the input of a program under
+  gdb, jdb or pdb.  The end line no longer says to look under Ctrl-G P, as the
+  output is in Messages.  Rows: tests/test_debugged_program_terminal.py.
 * A Python script or an Algol 68 program under the debugger can write to stderr
   as much as in a terminal.  After some 64 KB, at times after 4 KB, a write
   failed with "write could not complete without blocking", an error the script

@@ -18,8 +18,6 @@ from host_tools import require
 from wpe_driver import WpeSession, wait_until
 
 CTRL_G = "\x07"
-ALT_F5 = "\033[15;3~"
-USER_SCREEN = "press any key to return to the editor"
 START_S = 90                    # a build, a debugger and the program's first stop
 RUN_S = 60                      # a megabyte through the debugger
 NOTED = "noted.txt"
@@ -145,12 +143,7 @@ def _shown_numbers(w):
     return [int(n) for n in re.findall(r"L(\d{6}) ", _text(w))]
 
 
-def _see_the_output(w, name):
-    """Messages, or for pdb, whose program's text is not there, the User Screen."""
-    if name == "pdb":
-        w.key(ALT_F5, delay=0.8)
-        assert wait_until(w, lambda: USER_SCREEN in _text(w), RUN_S, what="the User Screen"), _text(w)
-        return
+def _see_the_output(w):
     w.key(CTRL_G, "p", delay=0.8)
 
 
@@ -167,7 +160,7 @@ def _whole(tmp_path, name, stream, lines):
         assert (tmp_path / NOTED).read_text() == "%d none" % lines, "the program was not left alone by its debugger"
         if tells_code:
             assert "Program exited with code %d" % OWN_CODE in _text(w), _text(w)
-        _see_the_output(w, name)
+        _see_the_output(w)
         shown = _shown_numbers(w)
         assert shown and shown[-1] == lines, "the end of the output is not shown: %s\n%s" % (shown, _text(w))
         assert shown == list(range(shown[0], lines + 1)), "lines are missing or out of order: %s" % shown

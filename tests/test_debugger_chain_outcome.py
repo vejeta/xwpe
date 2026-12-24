@@ -115,21 +115,27 @@ def test_pdb_a_file_that_ends_inside_a_block_stops_the_start_with_a_box(tmp_path
 
 # @scenario SC-debug-138
 @needs_pdb
-@pytest.mark.parametrize("line,prompt", [
-    ("interact", ">>>"),
-])
-def test_pdb_a_line_it_reads_from_the_terminal_stops_the_start(tmp_path, line, prompt):
-    """T3: pdb answers the line with another prompt that only the terminal
-    can answer: the start stops, the box names the line and the prompt, and
-    nothing waits for the deadline.  (T4, pdb's debug, is a unit row only:
-    the nested debugger reads ./.pdbrc again, which holds the same line, so
-    that file recurses in pdb itself and no editor row can use it.)"""
-    folder, shown, screen = _run_pdbrc(tmp_path, "break 2\n%s\n" % line,
-                                       "Debugger stopped: pdb answered")
-    text = _text(screen)
-    assert shown, "no box:\n" + screen
-    assert ("Debugger stopped: pdb answered `%s` (./.pdbrc) with its %s prompt, not its own"
-            % (line, prompt)) in text, text
+def test_pdb_interact_of_a_pdbrc_asks_the_user_and_ctrl_d_goes_on(tmp_path):
+    """T3: pdb's interact opens Python's own prompt on the script's terminal.
+    It is a program that asks: the prompt stands in Messages, what the user
+    types answers it and does not go into the file, and Ctrl-D gives pdb its
+    prompt back, so the start goes on to the first stop.  (T4, pdb's debug, is
+    a unit row only: the nested debugger reads ./.pdbrc again, which holds the
+    same line, so that file recurses in pdb itself and no editor row can use
+    it.)"""
+    folder = PdbFolder(tmp_path)
+    (folder.ws / ".pdbrc").write_text("break 2\ninteract\n")
+    with folder.session() as s:
+        before = s.text()
+        _debug_box(s, "Command from ./.pdbrc")
+        s.key(RUN_IT, delay=0.8)
+        assert wait_screen(s, ">>> ", tmo=PROMPT_S + STOP_S), _screen(s)
+        s.key("print(6 * 7)\r", delay=0.3)
+        assert wait_screen(s, "42", tmo=STOP_S), "the prompt got no answer:\n" + _screen(s)
+        assert "Debugger stopped" not in _text(_screen(s)), _screen(s)
+        s.key("\x04", delay=0.3)
+        assert _wait(s, lambda: _stopped(s), STOP_S), "Ctrl-D did not give pdb its prompt back:\n" + _screen(s)
+        assert s.text() == before, "the answer went into the file"
 
 
 # @scenario SC-debug-138
@@ -185,13 +191,14 @@ def test_pdb_a_pdbrc_of_the_home_that_reads_the_terminal_is_said_at_the_start(tm
 
 F7 = "\033[18~"
 F8 = "\033[19~"
-# f() prints what looks like pdb's own prompt and then waits at the gate's
+# f() writes another prompt where pdb writes (what the script prints goes to
+# its own terminal and is never taken for one) and then waits at the gate's
 # line, so it stays silent for as long as the row leaves it there and the
 # editor's quiet time always runs out while the watch is unanswered.
 SEED_LOOKS_LIKE_A_PROMPT = (
-    "import os, time\n"
+    "import os, pdb, time\n"
     "def f():\n"
-    "    print('>>> ', end='', flush=True)\n"
+    "    pdb.print('>>> ', end='')\n"
     "    " + program_gate.MARKER + "\n"
     "    return 7\n"
     "x = 1\n"
@@ -209,8 +216,8 @@ def _pdb_pids(s):
 # @scenario SC-debug-138
 @needs_pdb
 def test_pdb_left_at_another_prompt_at_a_stop_refuses_every_resume(tmp_path):
-    """T15: a watch whose code prints ">>> " and stays silent past the quiet
-    time leaves the engine stranded at a stop.  Every resume key then says
+    """T15: a watch that leaves ">>> " where pdb writes and stays silent past
+    the quiet time leaves the engine stranded at a stop.  Every resume key then says
     why it is refused, none reaches pdb (the mark stays), and Quit ends pdb.
     A key kept for later would never run, since the engine never answers
     again."""
