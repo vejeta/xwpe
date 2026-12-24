@@ -1414,8 +1414,8 @@ def _writes_block_ends(st, name):
     if name in SHIFT_MOVES or name in ("undo", "redo"):
         return True
     if name in blocks.BLOCK_ACTIONS:
-        # the option dialog and the marker keys write no block end either
-        return name not in ("block_goto_begin", "block_goto_end", "edit_copy", "option_set",
+        # the option dialog, the marker keys and the end-of-page mark write no block end either
+        return name not in ("block_goto_begin", "block_goto_end", "edit_copy", "option_set", "help_end",
                             "marker_set", "marker_goto")
     if name in lines.LINE_ACTIONS:
         return False            # the line commands end the open block where they set it
@@ -3068,7 +3068,8 @@ def _undo(st):
         # last: the cursor stands where the block began
         st.y, st.x = step.before.mb
         st.x = utf8_glyph_floor(st.rows[st.y].data, st.x) if 0 <= st.y < len(st.rows) else 0
-    elif step.action.name in ("block_copy", "edit_paste") and step.undo_marks is None:
+    elif step.action.name == "block_copy" or (step.action.name == "edit_paste" and (
+            not st.options.selection or step.before.mb == step.before.me)):
         st.fired.append("undo_cursor_behind_text")
         st.y, st.x = step.before.cursor     # where the copy went in, wherever a diff of equal bytes would name it
     elif _brings_its_block(step):

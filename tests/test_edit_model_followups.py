@@ -841,7 +841,8 @@ def test_the_model_deletes_and_gives_back_a_whole_selection(tmp_path, row_name, 
 # @scenario SC-edit-model-26
 @pytest.mark.parametrize("row_name,seed,steps,fields", [
     ("r003", 5, 105, ("cursor",)), ("r052", 4, 88, ("cursor",)),
-    ("r064", 3, 106, ("cursor",)), ("r070", 4, 116, ("cursor",)),
+    ("r064", 3, 106, ("cursor",)), ("r070", 4, 116, ("cursor",)), ("r040", 7, 71, ("cursor",)),
+    ("r010", 7, 99, ("marks",)),
     ("r010", 4, 58, ("marks",)), ("r013", 3, 57, ("marks",)), ("r026", 4, 72, ("marks",)), ("r047", 3, 138, ("marks",)),
     ("r057", 4, 32, ("marks",)), ("r062", 6, 119, ("marks",)), ("r075", 1, 102, ("marks",)),
     ("r023", 8, 27, ("text",)), ("r036", 7, 72, ("text",)), ("r080", 4, 141, ("text",)),
