@@ -1241,7 +1241,9 @@ for their own.
 
 With no workspace folder (none, or a path too long for the system) nothing is
 inside the workspace: every write is asked about, and the guards of the
-editor's own folders are not skipped.
+editor's own folders are not skipped. With `/` as the workspace every file is
+inside it, and a write to a git hook, a git config or the editor's own files
+is asked about there too.
 
 Esc in the review's reading of the changes ends it with `you stopped it`, in
 the pane and in the note beside the rows. It is never worded as git not

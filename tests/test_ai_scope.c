@@ -222,6 +222,15 @@ static void classify_cases(void)
  under_base(path, sizeof path, "ws/inside.txt");
  if (wpe_scope_classify("/", NULL, 0, path, WPE_SCOPE_READ, NULL, 0) != WPE_SCOPE_INSIDE)
   fail("root /", "nothing is outside /");
+ if (wpe_scope_classify("/", NULL, 0, path, WPE_SCOPE_WRITE, real, sizeof real) != WPE_SCOPE_INSIDE || strcmp(real, path) != 0)
+  fail("root /, written", "an ordinary file is inside, and the place it lands at is told");
+ under_base(path, sizeof path, "ws/hooklink/pre-commit");
+ if (wpe_scope_classify("/", NULL, 0, path, WPE_SCOPE_WRITE, NULL, 0) != WPE_SCOPE_PROTECTED)
+  fail("root /, a git hook through a link", "a workspace of / does not take the question away");
+ under_base(path, sizeof path, "ws/loopa");
+ if (wpe_scope_classify("/", NULL, 0, path, WPE_SCOPE_WRITE, NULL, 0) != WPE_SCOPE_OUTSIDE)
+  fail("root /, a link loop", "not followable, so outside");
+ under_base(path, sizeof path, "ws/inside.txt");
  if (wpe_scope_classify(NULL, NULL, 0, path, WPE_SCOPE_READ, NULL, 0) != WPE_SCOPE_OUTSIDE)
   fail("no root", "no root means nothing is inside");
  if (wpe_scope_classify(NULL, NULL, 0, path, WPE_SCOPE_WRITE, NULL, 0) != WPE_SCOPE_OUTSIDE)

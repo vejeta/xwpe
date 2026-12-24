@@ -5008,7 +5008,8 @@ int wpe_ai_scope_unplaced_too_long(const char *path)
  * the tool would still be attempted, so the safe answer is to ask.  The words
  * a box uses for it come from wpe_ai_scope_unplaced_too_long.  With no
  * root (none, or one the system cannot hold) nothing is inside: the answer is
- * outside, before any protection.  With the root "/", nothing is outside.
+ * outside, before any protection.  With the root "/", nothing is outside and
+ * the protections hold as below any other root.
  */
 int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, size_t sz)
 {

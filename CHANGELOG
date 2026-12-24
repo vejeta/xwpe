@@ -3145,7 +3145,8 @@ Changes
 * When the assistant cannot tell which folder is the workspace (none, or a
   path the system cannot hold), a write now asks instead of being taken as
   inside it. Before, such a write skipped the guards of the editor's own
-  folders and of git's and your configuration files.
+  folders and of git's and your configuration files.  The same guards now
+  hold when the workspace is / itself.
 
 * A review you stopped with Esc now says you stopped it. Before, the review
   and its notes said "git did not answer", which blamed git for your own

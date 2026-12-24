@@ -1095,7 +1095,9 @@ machines will take each other's folders for their own.
 
 When the editor cannot tell which folder is the workspace (none, or a path
 too long for the system), nothing counts as inside it: each write is asked
-about, and the guards of the editor's own folders stay on.
+about, and the guards of the editor's own folders stay on.  With @file{/} as the
+workspace every file is inside it, and a write to a git hook, a git config or
+the editor's own files is asked about there too.
 
 When you stop the review's reading of the changes with @key{Esc}, the review
 and its notes say @samp{you stopped it}, never that git did not answer.  What
