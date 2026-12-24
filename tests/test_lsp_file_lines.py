@@ -212,6 +212,10 @@ def _changes(s, name):
     if name == "rename":
         s.find("omega")
         s.ask("n", "textDocument/rename", ENTER)
+    elif name == "rename-and-type":              # the cursor is behind the word it was behind
+        s.find("omega")
+        s.ask("n", "textDocument/rename", ENTER)
+        s.w.key("Z", delay=0.3)
     elif name == "format":
         s.ask("f", "textDocument/formatting")
     elif name == "format-block":
@@ -242,7 +246,7 @@ def _changes(s, name):
 
 
 CHANGED = {
-    "rename": SEED.replace("omega", "sum"), "format": SEED.replace("omega", "formed"),
+    "rename": SEED.replace("omega", "sum"), "rename-and-type": SEED.replace("omega", "sumZ"), "format": SEED.replace("omega", "formed"),
     "format-block": SEED.replace("omega", "formed"), "action": SEED.replace("omega", "longer"),
     "completion": SEED.replace("omega", "omega2"), "definition": SEED.replace("int last", "Zint last"),
     "selection": SEED.replace("omega", ""), "problem": SEED.replace("omega", "Zomega"),

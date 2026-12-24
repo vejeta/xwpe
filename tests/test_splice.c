@@ -853,6 +853,74 @@ static void load_text(const char *text)
  hooks_reset();
 }
 
+/* The place of the '|' in @text, by line and byte, which is taken out of @out. */
+static WpeLinePlace caret_in(const char *text, char *out)
+{
+ const char *bar = strchr(text, '|');
+ WpeLinePlace at = {0, 0};
+ const char *p;
+
+ for (p = text; p < bar; p++)
+ {
+  at.byte++;
+  if (*p == '\n')
+  {
+   at.line++;
+   at.byte = 0;
+  }
+ }
+ memcpy(out, text, (size_t)(bar - text));
+ strcpy(out + (bar - text), bar + 1);
+ return at;
+}
+
+#define FILLER "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn "
+
+/* @scenario SC-buffer-01 */
+/* The caret stays at its character through a swap of the whole text, and Max. Columns is nothing to it. */
+static void case_the_caret_stays_on_its_text_when_the_whole_text_is_replaced(void)
+{
+ static const struct { const char *what, *old, *new; } rows[] = {
+  {"behind a word that got shorter", "/* " FILLER "*/ int gamma| = 2;\nend\n", "/* " FILLER "*/ int g5| = 2;\nend\n"},
+  {"behind the second of three renamed words", FILLER "alpha + alpha| + " FILLER "alpha;\n", FILLER "a + a| + " FILLER "a;\n"},
+  {"in front of a word that got longer", FILLER "|alpha;\n", FILLER "|alphabet;\n"},
+  {"in a line below a renamed one", "alpha " FILLER ";\n" FILLER "x|y\n", "b " FILLER ";\n" FILLER "x|y\n"},
+  {"below lines that were put in", "one\n" FILLER "x|y\n", "zero\nhalf " FILLER "\none\n" FILLER "x|y\n"},
+  {"in a line that was indented anew", "{\n\tfoo(" FILLER "a|);\n}\n", "{\n    foo(" FILLER "a|);\n}\n"},
+  {"inside a piece that was replaced", FILLER "old|word here\n", FILLER "new text| here\n"},
+  {"in a line with nothing changed", FILLER "\nab|c\nlast\n", FILLER "\nab|c\nLAST " FILLER "\n"},
+  {"behind letters of three bytes", FILLER "\xe6\xbc\xa2\xe5\xad\x97 alpha| \xe6\xbc\xa2\n", FILLER "\xe6\xbc\xa2\xe5\xad\x97 b| \xe6\xbc\xa2\n"},
+ };
+ static const int widths[] = {24, 60, 400};
+ char old_text[1024], new_text[1024], name[160];
+ WpeLinePlace from, want, got;
+ size_t i, w;
+ POINT p;
+
+ for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
+  for (w = 0; w < sizeof widths / sizeof widths[0]; w++)
+  {
+   fixture(1, E_BUFFER_HISTORY_FULL);
+   buf.mx.x = widths[w];
+   from = caret_in(rows[i].old, old_text);
+   want = caret_in(rows[i].new, new_text);
+   load_text(old_text);
+   e_buffer_row_place(&buf, &from, &p);
+   e_buffer_cursor_set(&buf, p.y, p.x);
+   snprintf(name, sizeof name, "11b %s, at %d columns", rows[i].what, widths[w]);
+   chk(name, e_buffer_replace_all(&buf, new_text, E_BUFFER_STEP_NEW), E_BUFFER_OK);
+   p = buf.b;
+   e_buffer_file_place(&buf, &p, &got);
+   chk(name, got.line, want.line);
+   chk(name, got.byte, want.byte);
+   e_buffer_undo(&buf, &scr);
+   p = buf.b;
+   e_buffer_file_place(&buf, &p, &got);
+   chk("11b Undo gives the caret back", got.line * 10000 + got.byte, from.line * 10000 + from.byte);
+   fixture_free();
+  }
+}
+
 /* @scenario SC-buffer-01 */
 static void case_a_format_is_cut_into_hunks(void)
 {
@@ -4938,6 +5006,7 @@ int main(void)
  case_detach_then_splice();
  case_replace_all_changes_only_the_middle();
  case_a_format_is_cut_into_hunks();
+ case_the_caret_stays_on_its_text_when_the_whole_text_is_replaced();
  case_a_refused_swap_changes_nothing();
  case_a_swap_inside_a_block_operation();
  case_a_swap_beyond_the_bound_is_one_hunk();
