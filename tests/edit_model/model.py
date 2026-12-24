@@ -2766,6 +2766,27 @@ def _record_view(pieces):
     return ((tuple(nums[12:14]), tuple(nums[14:16])), tuple(nums[16:18]))
 
 
+def _markers_of_replaced_text_to_its_start(st, step, live_rows, live_pt):
+    """Ctrl-U of text typed or pasted over a selection: a marker that stood inside the new text, or at its end, goes to
+    the start of the text that comes back (the editor's rule), whatever a diff of the two texts would make of it."""
+    if step.undo_marks is None or step.action.name not in ("type", "enter", "tab", "edit_paste"):
+        return
+    (y0, x0), (y1, x1) = step.undo_marks
+    before_text, before_starts = _text_offsets(step.before.rows)
+    live_text, live_starts = _text_offsets(live_rows)
+    if not (0 <= y0 < len(before_starts) and 0 <= y1 < len(before_starts)):
+        return
+    a = before_starts[y0] + x0
+    b = before_starts[y1] + x1
+    new_len = len(live_text) - len(before_text) + (b - a)
+    _text, starts = _text_offsets(st.rows)
+    for n, (py, px) in enumerate(live_pt):
+        if py < 0 or py >= len(live_starts):
+            continue
+        if a < live_starts[py] + px <= a + new_len:
+            st.pt[n] = _offset_point(st.rows, starts, a)
+
+
 def _replay_leaves_markers(step):
     """Does the Undo or Redo of @step leave a marker standing where text comes back?  It does for a character
     record and for Delete Line: a marker set at the start of the deleted line is still at the start of that line
@@ -2906,8 +2927,10 @@ def _undo(st):
     live_marks = (st.mb, st.me)
     step.marks_at_undo = live_marks
     standing = _markers_left_standing(st, step.mk_undo)
+    live_pt = list(st.pt)
     _restore(st, step.before)
     removed = _follow_markers(st, live_rows, st.rows, stay=_replay_leaves_markers(step))
+    _markers_of_replaced_text_to_its_start(st, step, live_rows, live_pt)
     _bring_markers_back(st, standing)
     step.mk_redo = _marker_notes(st, removed)
     st.save_known = False

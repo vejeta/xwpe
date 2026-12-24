@@ -784,7 +784,7 @@ def test_a_marker_at_the_end_of_a_selection_a_break_replaces_goes_behind_the_bre
 
 # @scenario SC-edit-model-26
 @pytest.mark.parametrize("row_name,seed,steps", [("r040", 2, 46), ("r004", 1, 43), ("r081", 1, 84), ("r077", 2, 78),
-                                                  ("r072", 2, 44), ("r075", 1, 16)])
+                                                  ("r072", 2, 44), ("r075", 1, 16), ("r066", 2, 20)])
 def test_markers_go_by_their_place_when_text_goes_in_or_out(tmp_path, row_name, seed, steps):
     """Editor chapter, Markers: text put in pushes only the markers behind the place it goes in; one before it, or at
     the place inside a line, stays, and one at the start of a line the text goes in front of is pushed down with it;
