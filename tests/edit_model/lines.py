@@ -592,14 +592,14 @@ def _unindent(st, action):
     st.fired.append("unindent_step")
     if block_marked(st) and places["begin"][0] != places["end"][0]:
         blocks.apply_action(st, model.Action("block_unindent"))
-        _unindent_cursor_keep(st, places["cursor"], length)
         _unindent_step_places(st, noted, newest)
         return
     if length == 0:
         return
+    cursor = blocks.cursor_in_line(st)
     blocks.apply_action(st, model.Action("block_line"))
     blocks.apply_action(st, model.Action("block_unindent"))
-    _unindent_cursor_keep(st, places["cursor"], length)
+    st.y, st.x = blocks.cursor_kept_in_line(st, cursor)
     if not noted["had_block"] or places["begin"][0] <= line <= places["end"][0]:
         st.mb = st.me = (st.y, st.x)
     else:
@@ -629,17 +629,6 @@ def _line_length(st, line):
         if row.end == HARD:
             seen += 1
     return n
-
-
-def _unindent_cursor_keep(st, place, length):
-    """The cursor on the character it was on: it keeps its distance to the
-    end of its line, which lost @length less what it has now."""
-    line, flat = place
-    y, x = _point_place(st, (line, max(0, flat - (length - _line_length(st, line)))))
-    if y >= len(st.rows):           # a last row with no line break went with its last blank
-        st.y, st.x = len(st.rows) - 1, len(st.rows[-1].data)
-        return
-    st.y, st.x = y, model.utf8_glyph_floor(st.rows[y].data, x)
 
 
 def apply_action(st, action):

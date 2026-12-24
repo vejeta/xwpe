@@ -330,7 +330,7 @@ typedef struct BFF {
  unsigned text_serial; /* counts every change of the text, recorded or not, and every
                           record linked or taken off: what a step token compares */
  POINT step_blk[WPE_BLOCK_ENDS]; /* the block when the open step began */
- int step_sign;        /* that block was only the mark of an Undo (SCHIRM block_sign) */
+ int step_blk_kind;    /* what that block was: E_UNDO_BLOCK_SIGN, E_UNDO_BLOCK_LAST_LINE or 0 */
  POINT step_mk[E_MARKERS];  /* the markers when the open step began */
  int step_mk_named;         /* its command named the places of its change, so the step keeps
                                the markers' places on both sides */
@@ -696,7 +696,15 @@ int e_blck_to_left(FENSTER *f);
 int e_blck_shift_left(FENSTER *f);
 int e_unindent(FENSTER *f);
 int e_lines_len_at(BUFFER *b, int y);
-void e_unindent_cursor_keep(BUFFER *b, int line, int byte, int len);
+/* The cursor on a line whose indent a command is about to change. */
+typedef struct {
+ int line;             /* the file's line */
+ int byte;             /* the cursor's place in it */
+ int len;              /* the bytes of the line */
+ int indent;           /* the blanks it begins with */
+} ECursorInLine;
+void e_cursor_in_line_note(BUFFER *b, ECursorInLine *c);
+void e_cursor_in_line_keep(BUFFER *b, const ECursorInLine *c);
 int e_delete_to_eol_command(FENSTER *f);
 int e_delete_word_left_command(FENSTER *f);
 int e_delete_word_right_command(FENSTER *f);

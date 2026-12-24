@@ -3850,6 +3850,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_input_eof.py \
   tests/test_keymap_measured.py \
   tests/test_legacy_debuggers.py \
+  tests/test_indent_keeps_the_cursor.py \
   tests/test_last_line_as_a_block.py \
   tests/test_line_commands.py \
   tests/test_line_commands_undo_places.py \

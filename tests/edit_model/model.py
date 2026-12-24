@@ -608,6 +608,7 @@ class Step:
         self.ins = ins          # the mode the action was typed in
         self.eol = None         # (before, after) a change of the line break style
         self.sign = False       # the block it began with was only the mark of an Undo
+        self.last_line = False  # that block was the last line, marked as a line
         self.undo_marks = None  # (begin, end) Undo leaves, when the action says
         self.undo_cursor = None  # where Undo leaves the cursor, when the action says
         self.rewrap = False     # Undo puts the bytes back through the wrap, so the
@@ -655,7 +656,7 @@ class State:
         self.ks = (0, 0)
         self.block_open = False   # Ctrl-K B started the block, nothing has ended it
         self.block_sign = False  # no block of the user's: the mark an Undo or Redo put on the text it brought back
-        self.sign_was = False     # as this key began
+        self.sign_was = self.last_line_was = False      # as this key began
         self.replay_run = None    # the text the replay of this key brought back and marked
         self.block_last_line = False    # Ctrl-K L marked the last line, whose line break the block means too
         self.ins = INS_INSERT
@@ -1508,7 +1509,7 @@ def apply(state, action):
     name = action.name
     pre = (st.y, st.x)
     was_open, was_sign, was_last_line = st.block_open, st.block_sign, st.block_last_line
-    st.sign_was = was_sign
+    st.sign_was, st.last_line_was = was_sign, was_last_line and blocks._is_last_line(st)
     st.replay_run = None
     if _writes_block_ends(st, name):
         st.block_open = False
@@ -2981,7 +2982,7 @@ def _push_step(st, before, action, line_record):
     st.fired.extend(["undo_bound", "undo_bound_extra", "fresh_change_clears_redo",
                      "line_identity"])
     st.undo.append(Step(before, Snapshot(st), action, line_record, st.ins))
-    st.undo[-1].sign = st.sign_was
+    st.undo[-1].sign, st.undo[-1].last_line = st.sign_was, st.last_line_was
     st.redo = []
     st.opaque_redo = 0
     _undo_list_bound(st)
@@ -3697,6 +3698,7 @@ def _undo(st):
     if step.action.name == "block_move":
         st.resync_fields.add(F_BREAKPOINTS)      # the move did not say where they went
     _replay_sign(st, step, (step.before.mb, step.before.me))
+    st.block_last_line = step.last_line
 
 
 def _view_from_line_record(st, pieces, step):

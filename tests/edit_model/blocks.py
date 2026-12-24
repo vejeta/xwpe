@@ -899,6 +899,7 @@ def _block_indent(st, action):
     n = st.options.tabn // 2
     rows = Rows(st)
     markers = list(st.pt)     # the shift works on a copy of the rows: the markers wait
+    cursor = _shift_cursor_note(st)
     tstr = b" " * n
     for i in _block_rows_as_they_go(st, rows):     # a row the indent wraps pushes the end down
         j = _first_visible_c(rows, i)
@@ -907,6 +908,7 @@ def _block_indent(st, action):
         if i == st.mb[0]:
             st.mb = (st.mb[0], 0)
     rows.commit()
+    _shift_cursor_back(st, cursor)
     st.pt = markers
     _commit(st, before, action)
     _shift_places(st, action, before)
@@ -976,7 +978,7 @@ def _block_unindent(st, action):
         st.fired.append("block_empty")
         return
     before = Snapshot(st)
-    below = _cursor_below_shift(st)
+    cursor = _shift_cursor_note(st)
     rows = Rows(st)
     markers = list(st.pt)     # the shift works on a copy of the rows: the markers wait
     for i in _block_rows_as_they_go(st, rows):
@@ -989,44 +991,73 @@ def _block_unindent(st, action):
                 _put_back_columns(st, rows, put_back, j - l, i)
             st.mb = (st.mb[0], keep)
     rows.commit()
-    if below is not None:
-        st.y, st.x = _cursor_from_text_end(st, below)
+    _shift_cursor_back(st, cursor)
     st.pt = markers
     _commit(st, before, action)
     _shift_places(st, action, before)
 
 
-def _cursor_below_shift(st):
-    """A cursor below the rows Ctrl-K U shifts stays on its character: nothing behind it changes, so its place is
-    counted from the end of the text, in rows when no part of its line is shifted and else in bytes.  None for a
-    cursor on the shifted rows or above them."""
+def _first_and_last_row(st, y):
+    """The rows of the line row @y belongs to: the first and the last."""
+    first = last = y
+    while first > 0 and st.rows[first - 1].end == SOFT:
+        first -= 1
+    while last < len(st.rows) - 1 and st.rows[last].end == SOFT:
+        last += 1
+    return first, last
+
+
+def cursor_in_line(st):
+    """The cursor before the indent of its line changes: the line's number, the byte in it, the line's bytes and the
+    blanks it begins with (its first row's)."""
+    first, last = _first_and_last_row(st, st.y)
+    line = sum(1 for r in st.rows[:first] if r.end == HARD)
+    data = st.rows[first].data
+    indent = 0
+    while indent < len(data) and _is_blank(data[indent]):
+        indent += 1
+    return (line, sum(len(r.data) for r in st.rows[first:st.y]) + st.x, sum(len(r.data) for r in st.rows[first:last + 1]),
+            indent)
+
+
+def cursor_kept_in_line(st, note):
+    """Shift-Tab, Ctrl-K I and Ctrl-K U leave the cursor on its character.  In the blanks it stays where it is, and
+    where they went it stands on the first character behind them."""
+    line, byte, length, indent = note
+    first = seen = 0
+    while first < len(st.rows) and seen < line:
+        seen += st.rows[first].end == HARD
+        first += 1
+    if first >= len(st.rows):       # a last row with no line break went with its last blank
+        return len(st.rows) - 1, len(st.rows[-1].data)
+    last = _first_and_last_row(st, first)[1]
+    more = sum(len(r.data) for r in st.rows[first:last + 1]) - length
+    left = max(0, byte + more if byte >= indent else min(byte, indent + more))
+    y = first
+    while left >= len(st.rows[y].data) and y < last:
+        left -= len(st.rows[y].data)
+        y += 1
+    return y, model.utf8_glyph_floor(st.rows[y].data, min(left, len(st.rows[y].data)))
+
+
+def _shift_cursor_note(st):
+    """The cursor before the lines of the block are shifted: ("rows", from which end, rows, column) for one on no line
+    of them, else ("line", cursor_in_line)."""
+    first = st.mb[0] + (1 if st.mb[1] > 0 else 0)
     last = st.me[0] if st.me[1] > 0 else st.me[0] - 1
-    if last < 0 or st.y <= last:
-        return None
-    line_end = last
-    while st.rows[line_end].end == SOFT and line_end + 1 < len(st.rows):
-        line_end += 1
-    if st.y > line_end:
-        return ("rows", len(st.rows) - st.y, st.x)
-    return ("bytes", sum(_row_size(r) for r in st.rows[st.y:]) - st.x, None)
+    if last < first or st.y < _first_and_last_row(st, first)[0]:
+        return ("above", st.y, st.x)
+    if st.y > _first_and_last_row(st, last)[1]:
+        return ("below", len(st.rows) - st.y, st.x)
+    return ("line", cursor_in_line(st), None)
 
 
-def _row_size(row):
-    """The bytes of @row, its line break counted."""
-    return len(row.data) + (1 if row.end == HARD else 0)
-
-
-def _cursor_from_text_end(st, place):
-    """The place _cursor_below_shift counted, in the rows as they are now."""
-    kind, n, x = place
-    if kind == "rows":
-        return (len(st.rows) - n, x)
-    for y in range(len(st.rows) - 1, -1, -1):
-        size = _row_size(st.rows[y])
-        if n <= size and (n > 0 or st.rows[y].end != HARD):
-            return (y, size - n)
-        n -= size
-    return (0, 0)
+def _shift_cursor_back(st, note):
+    kind, place, x = note
+    if kind == "line":
+        st.y, st.x = cursor_kept_in_line(st, place)
+    else:
+        st.y, st.x = (place if kind == "above" else len(st.rows) - place), x
 
 
 def _help_marker(st, action, marker):

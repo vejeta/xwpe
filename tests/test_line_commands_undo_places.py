@@ -51,17 +51,18 @@ def _keys(style, name):
 AUTO_INDENT_AND_TRIM = "[General]\nOptions2 : 2334\n"     # auto-indent always, Trim Auto-indent, the Borland block
 
 
-def test_an_indent_that_also_takes_an_unused_indent_off_gives_the_cursor_back(tmp_path):
+def test_an_indent_of_other_lines_leaves_the_unused_indent_under_the_cursor(tmp_path):
     """The block is the first line; Enter behind the second gives a line that holds only its indent, and the cursor is
-    on it.  Ctrl-K I takes the cursor to the block (Ctrl-K U leaves it), so the unused indent goes in the same step.
-    One Undo gives both back with the cursor on that line, one Redo puts it where the command had left it."""
+    on it.  Ctrl-K I leaves the cursor there, so the indent stays for what is typed next.  One Undo and one Redo leave
+    both too."""
     style = keymap.STYLE_OLD
     with EditSession(str(tmp_path), "        aa\n    bb\ncc\n", filename="t.c", xwperc=AUTO_INDENT_AND_TRIM) as s:
         for key in ("file_start", "block_line", "down", "end", "enter", "left"):
             start = s.send(keymap.keys_for(style, key)).win
         assert start.lines[2] == ("H", b"    ") and start.cursor == (2, 3), start.lines
         done = s.send(keymap.keys_for(style, "block_indent")).win
-        assert done.lines[2] == ("H", b"") and done.cursor[0] == 0, (done.lines, done.cursor)
+        assert done.lines[0] == ("H", b"            aa"), done.lines
+        assert done.lines[2] == start.lines[2] and done.cursor == start.cursor, (done.lines, done.cursor)
         undone = s.send(keymap.keys_for(style, "undo")).win
         assert (undone.lines, undone.cursor) == (start.lines, start.cursor), "Undo"
         redone = s.send(keymap.keys_for(style, "redo")).win

@@ -446,26 +446,55 @@ int e_lines_len_at(BUFFER *b, int y)
 
 /* ---- unindent ---- */
 
+/* The blanks the line that begins on row @y begins with. */
+static int e_lines_indent_at(BUFFER *b, int y)
+{
+ int n = 0;
+
+ while (n < wpe_row_len(b, y) && isspace(wpe_row_byte(b, y, n)))
+  n++;
+ return(n);
+}
+
+/** e_cursor_in_line_note - Note the cursor of @b before the indent of its line changes. */
+void e_cursor_in_line_note(BUFFER *b, ECursorInLine *c)
+{
+ WpeLinePlace at;
+
+ e_buffer_file_place(b, &b->b, &at);
+ c->line = at.line;
+ c->byte = at.byte;
+ c->len = e_lines_len_at(b, b->b.y);
+ c->indent = e_lines_indent_at(b, e_lines_first_row(b, b->b.y));
+}
+
 /**
- * e_unindent_cursor_keep - Leave the cursor on the character it was on.
- * @b: the buffer; @line, @byte: the cursor before (e_buffer_file_place);
- * @len: the length of its line before (e_lines_len_at).
+ * e_cursor_in_line_keep - Leave the cursor on the character it was on, the
+ * blanks at the front of its line now more or fewer.
+ * @c: the cursor before (e_cursor_in_line_note).
  *
- * What the user gets: after Shift-Tab or Ctrl-K U the next typed character
- * goes in front of the same character as before, however many blanks the line
- * lost, on whichever of the line's rows the character stands now, and however
- * many rows the lines above it take.
+ * What the user gets: after Shift-Tab, Ctrl-K I or Ctrl-K U the next typed
+ * character goes in front of the same character as before, on whichever of the
+ * line's rows it stands now, and however many rows the lines above it take.  A
+ * cursor in the blanks stays where it is; where they went, it stands on the
+ * first character behind them.
  */
-void e_unindent_cursor_keep(BUFFER *b, int line, int byte, int len)
+void e_cursor_in_line_keep(BUFFER *b, const ECursorInLine *c)
 {
  WpeLinePlace start, now;
  POINT p;
+ int more;
 
- start.line = line;
+ start.line = c->line;
  start.byte = 0;
  e_buffer_row_place(b, &start, &p);
- now.line = line;
- now.byte = byte - (len - e_lines_len_at(b, p.y));
+ more = e_lines_len_at(b, p.y) - c->len;
+ now.line = c->line;
+ now.byte = c->byte;
+ if (c->byte >= c->indent)
+  now.byte += more;
+ else if (c->byte > c->indent + more)
+  now.byte = c->indent + more;
  if (now.byte < 0)
   now.byte = 0;
  e_buffer_row_place(b, &now, &p);
@@ -513,7 +542,8 @@ int e_unindent(FENSTER *f)
  SCHIRM *s;
  ELinesPlace at;
  ELineCarry by_line;
- int len, r;
+ ECursorInLine cursor;
+ int r;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_UNINDENT));
  if (f == NULL)
@@ -524,23 +554,22 @@ int e_unindent(FENSTER *f)
  e_buffer_file_place(b, &at.cursor, &by_line.cursor);
  e_buffer_file_place(b, &at.begin, &by_line.begin);
  e_buffer_file_place(b, &at.end, &by_line.end);
- len = e_lines_len_at(b, b->b.y);
+ e_cursor_in_line_note(b, &cursor);
  if (at.had_block && by_line.begin.line != by_line.end.line)
  {
   e_buffer_step_begin(b);
   e_blck_to_left(f);
-  e_unindent_cursor_keep(b, by_line.cursor.line, by_line.cursor.byte, len);
   e_lines_place_keep(b, &at);
   e_buffer_step_end(b);
   return(0);
  }
- if (len == 0)
+ if (cursor.len == 0)
   return(0);
  /* the block the shift works on is not the user's: the step begins and ends with theirs */
  e_buffer_step_begin(b);
  e_buffer_block_line(b);
  r = e_blck_shift_left(f);
- e_unindent_cursor_keep(b, by_line.cursor.line, by_line.cursor.byte, len);
+ e_cursor_in_line_keep(b, &cursor);
  if (r == E_BUFFER_OK)
  {
   e_unindent_block_back(b, at.had_block, &by_line);

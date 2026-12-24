@@ -371,6 +371,10 @@ Mark word is in the Block menu with the Modern keys and in the Selection
 block mode.  A block command with nothing marked says @samp{Nothing is marked}
 on the status row.
 
+Indent and unindent leave the cursor on the character it was on, in the block or
+outside it.  In the blanks at the front of a line it stays where it is, and
+where unindent takes them away it goes to the first character behind them.
+
 Mark line marks the line with its line break, so a copy or a move puts a line
 above the line the cursor is at the start of.  That is so for the last line of
 the text too, also when it has no line break.  Letters you mark one by one up to

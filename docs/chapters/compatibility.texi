@@ -625,7 +625,9 @@ Undo kept only the last few lines.  One @kbd{Ctrl-U} now gives the whole
 block back and one @kbd{Ctrl-R} shifts it again, because one command is
 one action.  @kbd{Ctrl-U} puts the cursor and the block back where they were
 before the command and @kbd{Ctrl-R} where the command left them, as for the
-other commands on lines.
+other commands on lines.  The original left the cursor in the last line it
+shifted, wherever it had been.  It stays on its character now, in the block,
+above it or below it.
 
 @item Ctrl-O U, M and H
 @cindex undo, help file marks

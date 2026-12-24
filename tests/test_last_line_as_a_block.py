@@ -48,6 +48,18 @@ def test_the_last_line_marked_as_a_line_stays_a_line(tmp_path, text, command, to
 
 
 # @scenario SC-edit-model-26
+@pytest.mark.parametrize("command", ["block_copy", "block_move"])
+@pytest.mark.parametrize("between", [("undo",), ("undo", "redo", "undo")], ids=["undo", "undo-redo-undo"])
+def test_the_line_an_undo_gives_back_is_still_a_line(tmp_path, command, between):
+    """Copy or move it, take that back, do it again."""
+    with EditSession(str(tmp_path), CLOSED, filename="t.txt") as s:
+        first = _press(s, "file_end", "block_line", "file_start", "down", "home", command)
+        assert _press(s, *between).lines == [("H", d) for d in (b"aa", b"bb", b"cc", b"dd")]
+        again = _press(s, "file_start", "down", "home", command)
+        assert (again.lines, again.mb, again.me) == (first.lines, first.mb, first.me), again.lines
+
+
+# @scenario SC-edit-model-26
 @pytest.mark.parametrize("command,want", [("block_copy", [b"aa", b"dd ", b"bb", b"cc", b"dd "]),
                                           ("block_move", [b"aa", b"dd ", b"bb", b"cc"])])
 def test_a_last_line_whose_break_ctrl_t_took_is_a_line_too(tmp_path, command, want):
@@ -66,8 +78,8 @@ def test_a_last_line_whose_break_ctrl_t_took_is_a_line_too(tmp_path, command, wa
 def test_the_markers_go_as_with_any_other_line(tmp_path, command, to):
     """A marker on every line.  The same keys with a line "ee" below the marked one say where each marker is to be."""
     places = []
-    for n, text in enumerate((CLOSED + "ee\n", CLOSED)):
-        with EditSession(str(tmp_path / str(n)) if (tmp_path / str(n)).mkdir() is None else "", text, filename="t.txt") as s:
+    for text in (CLOSED + "ee\n", CLOSED):
+        with EditSession(str(tmp_path), text, filename="t%d.txt" % len(places)) as s:
             for line in range(4):
                 _press(s, "file_start", *(["down"] * line + ["home", "right"]))
                 s.send(keymap.keys_for(STYLE, "marker_set", line))

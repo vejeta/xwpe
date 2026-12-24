@@ -177,7 +177,13 @@ was 90) and after Ctrl-R `save=65` (it was 137).
 - `h[el]lo`: Tab replaces the two letters by a tab. Home, Shift-Down marks
   two lines (the second only at its column 0); Tab then indents the first
   line as Ctrl-K I does, in one step, and the selection stays. Nothing is
-  typed over it.
+  typed over it. The cursor stays at the end of the selection (`y=1 x=0`), so
+  the next Shift-Down goes on from there.
+
+Decided 2026-12-24, by the coordinator: the cursor stays on its character. The
+recording approved on 2026-12-22 had the cursor behind the new blanks (`y=0
+x=4`), inside the selection, because Ctrl-K I took it to the last line it
+shifted wherever it had been. Only the cursor of the last step changed.
 
 ## sel_overwrite_replaces
 

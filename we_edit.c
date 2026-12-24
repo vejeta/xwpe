@@ -1074,7 +1074,7 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
   e_error(e_msg[ERR_LOWMEM], 1, f->fb);
  if (!e_window_hold_text(f, new_text, new_screen))
   e_error(e_msg[ERR_LOWMEM], 1, f->fb);
- new_screen->block_open = new_screen->block_sign = new_screen->block_last_line = 0;
+ new_screen->block_sign = new_screen->block_last_line = new_screen->block_open = 0;
 #ifdef DEBUGGER
  e_window_screen(f)->brp = NULL;
 #endif

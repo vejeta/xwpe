@@ -1264,16 +1264,24 @@ static int buffer_block_sign(const BUFFER *b)
  return(b->f != NULL && e_window_screen(b->f) != NULL && e_window_screen(b->f)->block_sign);
 }
 
-/* The new record @rec notes the block.  When that block was only the mark of an
-   Undo as the user's action began, the record says so. */
+/* What the block is besides its two ends: the mark of an Undo, the last line
+   marked as a line, or 0. */
+static int buffer_block_kind(BUFFER *b)
+{
+ if (buffer_block_sign(b))
+  return(E_UNDO_BLOCK_SIGN);
+ return(e_buffer_block_is_last_line(b) ? E_UNDO_BLOCK_LAST_LINE : 0);
+}
+
+/* The new record @rec notes the block, and what it was as the user's action
+   began (buffer_block_kind). */
 static void buffer_rec_block_note(BUFFER *b, Undo *rec)
 {
  if (b->f == NULL || e_window_screen(b->f) == NULL)
   return;
  rec->a = e_window_screen(b->f)->mark_begin;
  rec->e = e_window_screen(b->f)->mark_end;
- if (b->step_depth > 0 ? b->step_sign : buffer_block_sign(b))
-  rec->flags |= E_UNDO_BLOCK_SIGN;
+ rec->flags |= b->step_depth > 0 ? b->step_blk_kind : buffer_block_kind(b);
 }
 
 /**
@@ -3563,7 +3571,7 @@ static int buffer_splice(BUFFER *b, int y, int n_del, STRING *lines, int n_ins,
 static int buffer_line_from_bytes(BUFFER *b, const unsigned char *src, int n, int term,
                                   STRING *out);
 static int buffer_copy_ends_line(BUFFER *b, int y, STRING *copy);
-static void buffer_block_sign_pass(const BUFFER *from, BUFFER *to);
+static void buffer_block_kind_pass(BUFFER *from, BUFFER *to);
 
 /* The rows of a part of a line as the file reader would cut them, and the
    rows of the buffer they stand for. */
@@ -6397,7 +6405,7 @@ static void buffer_txn_commit_rewrite(WpeBufferTxnSplice *sp)
  buffer_shell_lines_given(shell, sp->g_top, sp->n_ins, adopted);
  buffer_shell_records_move(shell, b, off);
  buffer_shell_marks_back(shell, b, off);
- buffer_block_sign_pass(shell, b);
+ buffer_block_kind_pass(shell, b);
  e_buffer_shell_free(shell);
  sp->shell = NULL;
  free((void *) sp->brk);
@@ -8868,7 +8876,7 @@ void e_buffer_step_begin(BUFFER *b)
   b->step_pushed = 0;
   b->step_refused = 0;
   buffer_block_get(b, b->step_blk);
-  b->step_sign = buffer_block_sign(b);
+  b->step_blk_kind = buffer_block_kind(b);
   b->step_mk_named = 0;
   buffer_markers_get(b, b->step_mk);
  }
@@ -9386,12 +9394,16 @@ static void buffer_shell_seed(BUFFER *shell, const BufferRunView *v, const POINT
   }
 }
 
-/* What the block of @from is, the user's own or only the mark of an Undo
-   (buffer_block_sign), @to's block is: an action runs on a copy of the rows. */
-static void buffer_block_sign_pass(const BUFFER *from, BUFFER *to)
+/* What the block of @from is (buffer_block_kind), @to's block is: an action runs
+   on a copy of the rows. */
+static void buffer_block_kind_pass(BUFFER *from, BUFFER *to)
 {
- if (to->f != NULL && e_window_screen(to->f) != NULL)
-  e_window_screen(to->f)->block_sign = buffer_block_sign(from);
+ int kind = buffer_block_kind(from);
+
+ if (to->f == NULL || e_window_screen(to->f) == NULL)
+  return;
+ e_window_screen(to->f)->block_sign = (kind == E_UNDO_BLOCK_SIGN);
+ e_window_screen(to->f)->block_last_line = (kind == E_UNDO_BLOCK_LAST_LINE);
 }
 
 /* The running cursor and marks once a rewrite commits: those the shell held
@@ -10158,7 +10170,7 @@ static int buffer_action_shell(WpeBufferAction *a)
  }
  buffer_run_view_start(a->b, &v);
  buffer_shell_seed(shell, &v, &v.cursor, top, n);
- buffer_block_sign_pass(a->b, shell);
+ buffer_block_kind_pass(a->b, shell);
  e_buffer_step_begin(shell);
  a->shell = shell;
  return(E_BUFFER_OK);
@@ -10771,24 +10783,22 @@ static void buffer_replay_cut(BUFFER *b, Undo **list, int replaying)
 
 /* A replay is done: is the block, when there is one, only a mark, not one of the
    user's?  It is when the replay put it on the text it brought back (@marked),
-   and when the step saw only such a mark (@was_sign), which the records the
-   replay made for the other way are told. */
-static void buffer_replay_sign(BUFFER *b, int replaying, int marked, int was_sign)
+   and when the step began with such a mark (@was, E_UNDO_BLOCK_KINDS).  The last
+   line the user marked as a line is one again when an Undo gives it back.  The
+   records the replay made for the other way are told what the block was. */
+static void buffer_replay_block_kind(BUFFER *b, int replaying, int marked, int was)
 {
  Undo *rec = (replaying == E_BUFFER_REPLAY_UNDO) ? b->rd : b->ud;
  POINT now[WPE_BLOCK_ENDS];
  int n;
 
  for (n = b->step_pushed; rec != NULL && n > 0; rec = rec->next, n--)
- {
-  rec->flags &= ~E_UNDO_BLOCK_SIGN;
-  if (was_sign)
-   rec->flags |= E_UNDO_BLOCK_SIGN;
- }
+  rec->flags = (rec->flags & ~E_UNDO_BLOCK_KINDS) | was;
  if (b->f == NULL || e_window_screen(b->f) == NULL)
   return;
- e_window_screen(b->f)->block_sign = ((marked || was_sign) && buffer_block_get(b, now) &&
+ e_window_screen(b->f)->block_sign = ((marked || (was & E_UNDO_BLOCK_SIGN)) && buffer_block_get(b, now) &&
                                       buffer_point_before(&now[0], &now[1]));
+ e_window_screen(b->f)->block_last_line = (replaying == E_BUFFER_REPLAY_UNDO && (was & E_UNDO_BLOCK_LAST_LINE));
 }
 
 /* One step back (Undo) or forward (Redo), whole or not at all.  Its
@@ -10799,7 +10809,7 @@ static void buffer_replay_sign(BUFFER *b, int replaying, int marked, int was_sig
 static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
 {
  int r, fault, taken;
- int view, cursor_view, was_sign;
+ int view, cursor_view, kind;
  POINT view_at, cursor_before, cursor_after;
  WpeMarkerView *markers, *made = NULL;
  POINT now[E_MARKERS];
@@ -10811,10 +10821,10 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  buffer_paste_seal(b);
  b->replay_moved = 0;
  b->replay_marked = 0;
- view =((*list)->flags & E_UNDO_REDO_VIEW) != 0;
+ view = ((*list)->flags & E_UNDO_REDO_VIEW) != 0;
  view_at = (*list)->redo_at;
  cursor_view = ((*list)->flags & E_UNDO_CURSOR_VIEW) != 0;
- was_sign = ((*list)->flags & E_UNDO_BLOCK_SIGN) != 0;
+ kind = (*list)->flags & E_UNDO_BLOCK_KINDS;
  cursor_before = (*list)->undo_at;
  cursor_after = (*list)->redo_at;
  markers = (*list)->mk_view;
@@ -10840,8 +10850,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
   if (cursor_view)
    buffer_replay_cursor_pass(b, replaying, &cursor_before, &cursor_after);
   buffer_replay_markers_pass(b, replaying, markers, standing, now, since);
-  buffer_replay_sign(b, replaying, b->replay_marked && !cursor_view,    /* such a step gave the block it saw */
-                     was_sign);
+  buffer_replay_block_kind(b, replaying, b->replay_marked && !cursor_view,    /* such a step gave the block it saw */
+                           kind);
  }
  else
   free(made);                /* refused: the record is as it was */
