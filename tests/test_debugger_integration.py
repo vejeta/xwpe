@@ -10790,7 +10790,10 @@ def test_the_script_under_pdb_does_not_inherit_ignored_sigint(tmp_path):
     """The script's children start with SIGINT as the shell would give it:
     not ignored."""
     _need("python3")
-    script = PY_SIGMASK_PROG.format(sigstate=procinfo.sigstate_program(tmp_path))
+    # Named from the folder the script runs in: a long path would wrap the
+    # line, and the row looks for the mark on the lines of the screen.
+    sigstate = "./" + os.path.basename(procinfo.sigstate_program(tmp_path))
+    script = PY_SIGMASK_PROG.format(sigstate=sigstate)
     with WpeSession(str(tmp_path), script, filename="p.py",
                     wait=1.5) as w:
         _go_to_line(w, PY_SIGMASK_RUN_LINE)
