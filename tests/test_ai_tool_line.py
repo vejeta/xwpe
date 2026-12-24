@@ -321,11 +321,13 @@ def test_D5_a_long_command_record_line_is_whole_or_marked(tmp_path):
         s.key("\r", delay=1.0)
         expect_until(s, lambda: "agent tool=run_command" in _trace(tmp_path), TURN_POLL_S,
                      "agent tool=run_command")
-        s._drain(SETTLE_S)
+        # The record line is drawn as the command is started; the row waits for its end to be on the
+        # screen, and reads what is there when it is not (the line is cut and not marked).
+        whole = wait_until(s, lambda: "ZQXEND" in _compact("\n".join(s.display(drain=0))), TURN_POLL_S,
+                           what="the end of the command's record line")
         screen = "\n".join(s.display(drain=0))
     assert "[agent]" in screen, "the record line is not on the screen:\n" + screen
-    compact = _compact(screen)
-    assert "ZQXEND" in compact, \
+    assert whole and "ZQXEND" in _compact(screen), \
         "finding 9: the [agent] record lines of a 700-byte command end at 640 bytes, no mark"
 
 
