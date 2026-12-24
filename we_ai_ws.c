@@ -3561,14 +3561,22 @@ static int ws_line_value(const char *out, const char *prefix, char *value, size_
    A start of the sandbox costs far more than the git in it, so a question asked of every changed
    file is asked of many in one start.  The line defines the shell function `f`, which answers for
    file number $1 with the name $2, and ends with WS_BATCH_RUN: the names come from a file, so no
-   number of them is too long for a line.  A text is in `out/<number>` only when it is whole. */
+   number of them is too long for a line.  A text is in `out/<number>` only when it is whole, after
+   one letter that says what it is (WS_BATCH_*). */
 #define WS_BATCH_FILES     32
 #define WS_BATCH_LEAF_MAX  24
 #define WS_BATCH_NAMES_LEAF "names"
 #define WS_BATCH_RUN "; . \"$" WS_ROOM_IN_VAR "/" WS_BATCH_NAMES_LEAF "\"; exit 0"
 
+/* The letter before a text. */
+#define WS_BATCH_DIFF      'd'     /* a diff, empty when git shows no difference */
+#define WS_BATCH_UNTOUCHED '='     /* no text: the file's bytes are the ones the checkpoint holds */
+#define WS_BATCH_CONVERTED 'c'     /* a file's text through its line-end conversions */
+#define WS_BATCH_STORED    'r'     /* a file's text as git stores it: a filter is named for it */
+
 /** What one start gave for its files: a text for each, malloc'd, or NULL for a file it gave none. */
 typedef struct {
+ char   what[WS_BATCH_FILES];      /* WS_BATCH_* */
  char  *text[WS_BATCH_FILES];
  size_t len[WS_BATCH_FILES];
 } WsBatchTexts;
@@ -3604,20 +3612,21 @@ static void ws_batch_free(WsBatchTexts *got)
  * ws_git_batch - Ask git one question about many files in one start.
  * @q: the question; @cmd: its line, which ends with WS_BATCH_RUN; @rel/@n: the files, relative to the
  * workspace, at most WS_BATCH_FILES; @got: receives the texts, for ws_batch_free.
- * Return: 0 when git was started and ended well, else -1 with no text.
+ * Return: YES when git was started and ended well, else REFUSED or UNANSWERED with no text.
  *
  * What the user gets: a review of fifty changed files is there about as soon as one of a single file.
  */
-static int ws_git_batch(WsGitQ q, const char *cmd, const char *const *rel, int n, WsBatchTexts *got)
+static WsGitReply ws_git_batch(WsGitQ q, const char *cmd, const char *const *rel, int n, WsBatchTexts *got)
 {
  char leaf[WS_BATCH_FILES][WS_BATCH_LEAF_MAX], *names = ws_batch_names(rel, n);
  WsRoomInput in = { WS_BATCH_NAMES_LEAF, names, names ? strlen(names) : 0 };
  WsRoomAnswer ans[WS_BATCH_FILES];
  WsGitRoom use;
+ WsGitReply reply;
  int i, status = 0;
 
  memset(got, 0, sizeof *got);
- if (!names) return -1;
+ if (!names) return WS_GIT_UNANSWERED;
  memset(ans, 0, sizeof ans);
  memset(&use, 0, sizeof use);
  for (i = 0; i < n; i++) {
@@ -3630,12 +3639,19 @@ static int ws_git_batch(WsGitQ q, const char *cmd, const char *const *rel, int n
  free(ws_git_run_with(q, cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE, &use));
  free(names);
  for (i = 0; i < n; i++) {
+  if (!ans[i].text || ans[i].len == 0) {
+   free(ans[i].text);
+   continue;
+  }
+  got->what[i] = ans[i].text[0];
   got->text[i] = ans[i].text;
-  got->len[i] = ans[i].len;
+  got->len[i] = ans[i].len - 1;
+  memmove(got->text[i], got->text[i] + 1, ans[i].len);      /* with its closing NUL */
  }
- if (ws_git_reply_of_done(status) == WS_GIT_YES) return 0;
+ reply = ws_git_reply_of_done(status);
+ if (reply == WS_GIT_YES) return reply;
  ws_batch_free(got);
- return -1;
+ return reply == WS_GIT_REFUSED ? reply : WS_GIT_UNANSWERED;
 }
 
 /* The line that hashes a file and names the checkpoint's blob for it.  The hash must be made (a git that
@@ -3801,20 +3817,31 @@ static WsGitReply ws_rows_of_changed_file(ws_change **c, int *n, int *cap, const
    at a line the run never touched. */
 #define WS_DIFF_OF WS_GIT_WORD " --literal-pathspecs diff -U0 %s --relative %s -- "
 #define WS_DIFF_LINE "cd %s && " WS_DIFF_OF "%s 2>/dev/null"
+/* The same of many files; a file with no difference whose raw bytes are the checkpoint's is said to be untouched. */
 #define WS_DIFFS_LINE \
- "cd %s || exit 3; O=\"$" WS_ROOM_OUT_VAR "\"; f() { " WS_DIFF_OF "\"$2\" >\"$O/$1.part\" 2>/dev/null && " \
- "{ cat \"$O/$1.part\" >\"$O/$1\" || exit 3; }; }" WS_BATCH_RUN
+ "cd %s || exit 3; O=\"$" WS_ROOM_OUT_VAR "\"; f() { " WS_DIFF_OF "\"$2\" >\"$O/$1.part\" 2>/dev/null || return 0; W=d; " \
+ "[ -s \"$O/$1.part\" ] || { H=$(" WS_GIT_WORD " hash-object --no-filters -- \"$2\" 2>/dev/null) && " \
+ "[ \"$H\" = \"$(" WS_GIT_WORD " rev-parse -q --verify %s:\"./$2\" 2>/dev/null)\" ] && W==; }; " \
+ "{ printf %%s \"$W\" && cat \"$O/$1.part\"; } >\"$O/$1\" || exit 3; }" WS_BATCH_RUN
+
+/** What a batch said of one file of the edit list. */
+typedef struct {
+ char *text;           /* its diff, malloc'd, or NULL: ask for it alone */
+ int   untouched;      /* 1 when only its stamps changed: it has no row */
+} WsDiffAhead;
 
 /**
  * ws_diffs_ahead - Fetch the diffs of the next files of the edit list in one start.
- * @names/@nn: the list; @from: the first file; @d: an array of @nn, whose entries receive the diffs.
+ * @names/@nn: the list; @from: the first file; @d: an array of @nn, whose entries receive the answers;
+ * @unread: set to REFUSED when the sandbox did not start, as it would not for each file alone.
  * Return: the first file after the batch.
  *
  * What the user gets: a review of many files does not start git once for each.  A file the batch gave no
  * diff for keeps NULL and is asked alone, so what is said of it does not depend on its neighbours.
  */
-static int ws_diffs_ahead(char *const *names, int nn, int from, char **d)
+static int ws_diffs_ahead(char *const *names, int nn, int from, WsDiffAhead *d, WsGitReply *unread)
 {
+ WsGitReply reply;
  char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(2)];
  const char *rel[WS_BATCH_FILES];
  int at[WS_BATCH_FILES], i, k = 0;
@@ -3825,11 +3852,14 @@ static int ws_diffs_ahead(char *const *names, int nn, int from, char **d)
   if (rel[k] && !wpe_own_path_passes(ck_dir, rel[k])) at[k++] = i;
  }
  if (k < 2 || ws_quote_whole(q, sizeof q, ck_dir) != 0 ||
-     ws_git_fmt(cmd, sizeof cmd, WS_DIFFS_LINE, q, wpe_contain_git_diff_flags(), ck_ref) != WPE_FMT_OK ||
-     ws_git_batch(WS_GITQ_DIFF, cmd, rel, k, &got) != 0)
+     ws_git_fmt(cmd, sizeof cmd, WS_DIFFS_LINE, q, wpe_contain_git_diff_flags(), ck_ref, ck_ref) != WPE_FMT_OK)
   return i;
+ reply = ws_git_batch(WS_GITQ_DIFF, cmd, rel, k, &got);
+ if (reply == WS_GIT_REFUSED) *unread = reply;
+ if (reply != WS_GIT_YES) return i;
  while (k-- > 0) {
-  d[at[k]] = got.text[k];
+  d[at[k]].untouched = got.what[k] == WS_BATCH_UNTOUCHED;
+  d[at[k]].text = got.text[k];
   got.text[k] = NULL;
  }
  ws_batch_free(&got);
@@ -3838,7 +3868,7 @@ static int ws_diffs_ahead(char *const *names, int nn, int from, char **d)
 
 static void ws_collect_git_edits(ws_change **c, int *n, int *cap)
 {
- char **diffs;
+ WsDiffAhead *diffs;
  int ahead = 0;
  char **names, q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(2)];
  int nn, i;
@@ -3860,21 +3890,22 @@ static void ws_collect_git_edits(ws_change **c, int *n, int *cap)
   char qf[WS_QUOTED_PATH_SIZE];
   const char *rel = ws_workspace_rel(names[i]);
   if (!rel || wpe_own_path_passes(ck_dir, rel)) continue;
+  if (diffs && i >= ahead && unread != WS_GIT_REFUSED) ahead = ws_diffs_ahead(names, nn, i, diffs, &unread);
   if (unread == WS_GIT_REFUSED) {      /* a sandbox that would not start is not asked again for each file */
    ws_row_of_unread_git_edit(c, n, cap, names[i], WS_CHANGED_UNREAD);
    continue;
   }
-  if (diffs && i >= ahead) ahead = ws_diffs_ahead(names, nn, i, diffs);
+  if (diffs && diffs[i].untouched) continue;
   if (ws_quote_whole(qf, sizeof qf, rel) != 0 ||
-      ws_git_fmt(cmd, sizeof cmd, WS_DIFF_LINE, q,wpe_contain_git_diff_flags(), ck_ref, qf) != WPE_FMT_OK) {
+      ws_git_fmt(cmd, sizeof cmd, WS_DIFF_LINE, q, wpe_contain_git_diff_flags(), ck_ref, qf) != WPE_FMT_OK) {
    ws_row_of_unread_git_edit(c, n, cap, names[i], WS_CHANGED_UNREAD);
    continue;
   }
-  list = ws_rows_of_changed_file(c, n, cap, names[i], rel, diffs ? diffs[i] : NULL, cmd);
-  if (diffs) diffs[i] = NULL;               /* freed with its rows */
+  list = ws_rows_of_changed_file(c, n, cap, names[i], rel, diffs ? diffs[i].text : NULL, cmd);
+  if (diffs) diffs[i].text = NULL;          /* freed with its rows */
   if (list != WS_GIT_YES && unread != WS_GIT_REFUSED) unread = list;
  }
- for (i = 0; diffs && i < nn; i++) free(diffs[i]);
+ for (i = 0; diffs && i < nn; i++) free(diffs[i].text);
  free(diffs);
  if (unread != WS_GIT_YES) ws_note_git_unread(unread);
  wpe_ai_free_list(names, nn);
@@ -4820,8 +4851,9 @@ static const WpeAiWaitWords ws_words_round = {
  "the changes", " Reading the changes ", "reading the changes", WS_WAIT_KEYS, "changeset round", "round-wait"
 };
 /* While the editor ends: the box says what is lost before he presses the key that loses it. */
+#define WS_LEAVING_KEYS " Esc leaves without it "
 static const WpeAiWaitWords ws_words_leaving = {
- "the changes", " Leaving ", "keeping your review"," Esc leaves without it ", "changeset leaving", "leaving-wait"
+ "the changes", " Leaving ", "keeping your review", WS_LEAVING_KEYS, "changeset leaving", "leaving-wait"
 };
 static const WpeAiWaitWords ws_words_revert = {
  "the revert", " Reverting ", "reverting", WS_WAIT_KEYS, "changeset revert", "revert-wait"
@@ -6085,6 +6117,93 @@ typedef struct {
  char        reason[600];
 } WsRestoredText;
 
+/* The texts `r` writes back for many tracked files, in one start with the store read-only.  For each name of the
+   list the line does what is done for one file (ws_git_restored_text, WS_SHOW_LINE_*): a link has no text, the
+   stored bytes are checked against their name, a file whose attributes name a filter comes as git stores it, and
+   any other through its conversions. */
+#define WS_OLD_TEXTS_LINE \
+ "cd %s || exit 3; R=%s; O=\"$" WS_ROOM_OUT_VAR "\"; " \
+ "f() { T=$(" WS_GIT_WORD " --literal-pathspecs ls-tree \"$R\" -- \"$2\" 2>/dev/null) || return 0; " \
+ "case \"$T\" in 100*) ;; *) return 0;; esac; " \
+ "I=$(" WS_GIT_WORD " rev-parse --verify \"$R:./$2\" 2>/dev/null) || return 0; " \
+ WS_GIT_WORD " cat-file blob \"$I\" >\"$O/$1.stored\" 2>/dev/null || return 0; " \
+ "H=$(" WS_GIT_WORD " hash-object --no-filters -t blob -- \"$O/$1.stored\") || return 0; " \
+ "[ \"$H\" = \"$I\" ] || return 0; W=r; " \
+ "V=$(" WS_GIT_WORD " --literal-pathspecs check-attr filter -- \"$2\" 2>/dev/null) || return 0; " \
+ "case \"${V##*: }\" in unspecified|unset) W=c; " \
+ WS_GIT_WORD " cat-file " WS_GIT_CAT_CONVERTED " \"$R:./$2\" >\"$O/$1.stored\" 2>/dev/null || return 0;; esac; " \
+ "{ printf %%s \"$W\" && cat \"$O/$1.stored\"; } >\"$O/$1\" || exit 3; }" WS_BATCH_RUN
+
+/**
+ * ws_git_old_texts - Fetch the texts `r` writes back for some tracked files, in one start.
+ * @rel/@n: the files, relative to the workspace, at most WS_BATCH_FILES; @got: receives them.
+ * Return: 0 when git answered, else -1; a file with no text (a link, a damaged copy, one too large) is asked alone.
+ */
+static int ws_git_old_texts(const char *const *rel, int n, WsBatchTexts *got)
+{
+ char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(2)];
+
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 ||
+     ws_git_fmt(cmd, sizeof cmd, WS_OLD_TEXTS_LINE, q, ck_ref) != WPE_FMT_OK)
+  return -1;
+ return ws_git_batch(WS_GITQ_KEPT_TEXTS, cmd, rel, n, got) == WS_GIT_YES ? 0 : -1;
+}
+
+/** The old texts fetched for the next files of a revert of all of them. */
+static struct {
+ WsBatchTexts got;
+ const char  *path[WS_BATCH_FILES];      /* the rows' own names: the revert holds the rows */
+ int          n;
+} ws_restore_ahead;
+
+/** ws_restore_ahead_drop - Free what was fetched and not used. */
+static void ws_restore_ahead_drop(void)
+{
+ ws_batch_free(&ws_restore_ahead.got);
+ ws_restore_ahead.n = 0;
+}
+
+/**
+ * ws_restore_ahead_fetch - Fetch the old texts of the next files a revert of all of them puts back.
+ * @c/@n: the rows; @from: the first of them.
+ * Return: the first row after the ones fetched.
+ *
+ * What the user gets: putting two hundred files back does not start git six hundred times.
+ */
+static int ws_restore_ahead_fetch(const ws_change *c, int n, int from)
+{
+ const char *rel[WS_BATCH_FILES];
+ int i, j, k = 0;
+
+ ws_restore_ahead_drop();
+ for (i = from; i < n && k < WS_BATCH_FILES; i++) {
+  if (c[i].kind == WPE_CK_CREATED || !(rel[k] = ws_workspace_rel(c[i].path))) continue;
+  for (j = 0; j < k; j++) if (strcmp(rel[j], rel[k]) == 0) break;
+  if (j < k) continue;                    /* one row for each hunk of a file */
+  ws_restore_ahead.path[k++] = c[i].path;
+ }
+ if (k > 1 && ws_git_old_texts(rel, k, &ws_restore_ahead.got) == 0) ws_restore_ahead.n = k;
+ return i;
+}
+
+/** ws_restore_ahead_take - Hand over the text fetched for @path.  Return: 1 when there was one. */
+static int ws_restore_ahead_take(const char *path, WsRestoredText *rt)
+{
+ int i;
+
+ for (i = 0; i < ws_restore_ahead.n; i++)
+  if (ws_restore_ahead.got.text[i] && strcmp(ws_restore_ahead.path[i], path) == 0) {
+   memset(rt, 0, sizeof *rt);
+   rt->what = WS_RTEXT_BYTES;
+   rt->stored_as_is = ws_restore_ahead.got.what[i] == WS_BATCH_STORED;
+   rt->text = ws_restore_ahead.got.text[i];
+   rt->len = ws_restore_ahead.got.len[i];
+   ws_restore_ahead.got.text[i] = NULL;
+   return 1;
+  }
+ return 0;
+}
+
 /**
  * ws_git_restored_text - The text `r` writes back for a tracked file: the one owner of that choice.
  * @path: the file; @rel: relative to the workspace; @rt: receives the answer.
@@ -6165,7 +6284,8 @@ static int ws_restore_git(FENSTER *f, const char *path, const char *rel)
 {
  WsRestoredText rt;
  int rc;
- ws_git_restored_text(path, rel, &rt);
+ if (!ws_folders_stay_in_tree(path) || !ws_restore_ahead_take(path, &rt))
+  ws_git_restored_text(path, rel, &rt);
  switch (rt.what) {
  case WS_RTEXT_REFUSED:
   return ws_revert_failed(f, "restore", path, WS_FOLDER_LINK);
@@ -6410,10 +6530,11 @@ static int ws_revert_image(FENSTER *f, const char *path)
 /** Room for the name of a copy in the folder. */
 #define WS_KEPT_LEAF_MAX 24
 /* The old texts git holds are fetched many at a time, in one start of the sandbox.  When the review begins to
-   wait, what this time allows is copied, so the review of a run that changed hundreds of files is not held up;
-   the quit copies the rest. */
-#define WS_KEPT_SOON_MS     2000
-#define WS_KEPT_NO_LIMIT    0
+   wait, this many starts are made at once, so the review of a run that changed hundreds of files is not held up;
+   the turns of the key loop after it copy the rest (ws_kept_rest_turn), and so does the quit. */
+#define WS_KEPT_SOON_STARTS 2
+/** How a look is made, and what it keeps for the next start. */
+enum { WS_LOOK_ONLY, WS_LOOK_KEEP_SOON, WS_LOOK_KEEP_ALL };
 /** Said by a revert of a file that changed after its row was shown. */
 #define WS_KEPT_NOT_AS_LEFT "it is not as the run left it"
 
@@ -6597,23 +6718,6 @@ static int ws_revert_kept(FENSTER *f, const char *path)
  return ws_restore_snapshot(f, path);
 }
 
-/* The texts `r` would write back for many tracked files, in one start with the store read-only.  For each name of
-   the list the line does what the restore of one file does (ws_git_restored_text, WS_SHOW_LINE_*): a link has no
-   text, the stored bytes are checked against their name, a file whose attributes name a filter comes as git
-   stores it, and any other through its conversions. */
-#define WS_KEPT_TEXTS_LINE \
- "cd %s || exit 3; R=%s; O=\"$" WS_ROOM_OUT_VAR "\"; " \
- "f() { T=$(" WS_GIT_WORD " --literal-pathspecs ls-tree \"$R\" -- \"$2\" 2>/dev/null) || return 0; " \
- "case \"$T\" in 100*) ;; *) return 0;; esac; " \
- "I=$(" WS_GIT_WORD " rev-parse --verify \"$R:./$2\" 2>/dev/null) || return 0; " \
- WS_GIT_WORD " cat-file blob \"$I\" >\"$O/$1.stored\" 2>/dev/null || return 0; " \
- "H=$(" WS_GIT_WORD " hash-object --no-filters -t blob -- \"$O/$1.stored\") || return 0; " \
- "[ \"$H\" = \"$I\" ] || return 0; " \
- "V=$(" WS_GIT_WORD " --literal-pathspecs check-attr filter -- \"$2\" 2>/dev/null) || return 0; " \
- "case \"${V##*: }\" in unspecified|unset) " \
- WS_GIT_WORD " cat-file " WS_GIT_CAT_CONVERTED " \"$R:./$2\" >\"$O/$1.stored\" 2>/dev/null || return 0;; esac; " \
- "cat \"$O/$1.stored\" >\"$O/$1\" || exit 3; }" WS_BATCH_RUN
-
 /** ws_kept_store_copy - Put an old text in the checkpoint's folder as the copy of @k's file. */
 static void ws_kept_store_copy(FENSTER *f, WpeKeptFile *k, const char *text, size_t len)
 {
@@ -6636,16 +6740,12 @@ static void ws_kept_store_copy(FENSTER *f, WpeKeptFile *k, const char *text, siz
  */
 static int ws_kept_fetch_batch(FENSTER *f, WpeKeptFile *const *file, int n)
 {
- char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(2)];
  const char *rel[WS_BATCH_FILES];
  WsBatchTexts got;
  int i;
 
  for (i = 0; i < n; i++) rel[i] = ws_workspace_rel(file[i]->path);
- if (ws_quote_whole(q, sizeof q, ck_dir) != 0 ||
-     ws_git_fmt(cmd, sizeof cmd, WS_KEPT_TEXTS_LINE, q, ck_ref) != WPE_FMT_OK ||
-     ws_git_batch(WS_GITQ_KEPT_TEXTS, cmd, rel, n, &got) != 0)
-  return -1;
+ if (ws_git_old_texts(rel, n, &got) != 0) return -1;
  for (i = 0; i < n; i++) {
   file[i]->pending = 0;
   if (got.text[i]) ws_kept_store_copy(f, file[i], got.text[i], got.len[i]);
@@ -6656,19 +6756,19 @@ static int ws_kept_fetch_batch(FENSTER *f, WpeKeptFile *const *file, int n)
 
 /**
  * ws_kept_fetch - Copy the old texts git still holds for the entries of @l.
- * @f: any window of the editor; @allowed_ms: no batch after the first begins later than this, or WS_KEPT_NO_LIMIT.
+ * @f: any window of the editor; @keep: WS_LOOK_KEEP_ALL for all of them, WS_LOOK_KEEP_SOON for the first ones.
  */
-static void ws_kept_fetch(FENSTER *f, WpeKeptList *l, long allowed_ms)
+static void ws_kept_fetch(FENSTER *f, WpeKeptList *l, int keep)
 {
  WpeKeptFile *some[WS_BATCH_FILES];
- long began = ws_now_ms();
- int i = 0, n, rc = 0;
+ int i = 0, n, starts = 0, rc = 0;
 
- do {
+ while (rc == 0 && i < l->n && (keep == WS_LOOK_KEEP_ALL || starts < WS_KEPT_SOON_STARTS)) {
   for (n = 0; i < l->n && n < WS_BATCH_FILES; i++)
    if (l->file[i].pending) some[n++] = &l->file[i];
   if (n > 0) rc = ws_kept_fetch_batch(f, some, n);
- } while (rc == 0 && i < l->n && (allowed_ms == WS_KEPT_NO_LIMIT || ws_now_ms() - began < allowed_ms));
+  starts++;
+ }
 }
 
 /** ws_kept_mode_now - The bits recorded for a file as the review names it, or WPE_KEPT_NO_MODE. */
@@ -6755,19 +6855,19 @@ static int ws_kept_pending(void)
 
 /**
  * ws_kept_write - Write the list into the checkpoint's folder, with the old texts that are not there yet.
- * @f: any window of the editor; @copy_ms: as ws_kept_fetch.
+ * @f: any window of the editor; @keep: as ws_kept_fetch.
  *
  * What the user gets: the review is on disk before he is told that it waits, so an editor that is
  * killed loses it no more than one he leaves.  One that cannot be written is in the pane, once for
  * each try, and the review of this session is not touched by it.
  */
-static void ws_kept_write(FENSTER *f, long copy_ms)
+static void ws_kept_write(FENSTER *f, int keep)
 {
  WpeWriteOutcome wo;
  char *text;
 
  if (ws_image_store_ready(f) != 0) return;
- ws_kept_fetch(f, &ck_kept, copy_ms);
+ ws_kept_fetch(f, &ck_kept, keep);
  text = wpe_kept_text(&ck_kept);
  if (!text) return;
  if (ws_write_state_file(ck_leaf, WPE_KEPT_LEAF, text, &wo) != 0)
@@ -6788,12 +6888,12 @@ static void ws_kept_forget(void)
 
 /**
  * ws_kept_take - Make the list from the rows of the look just made, and write it.
- * @f: any window of the editor; @c/@n: the rows; @copy_ms: as ws_kept_fetch.
+ * @f: any window of the editor; @c/@n: the rows; @keep: as ws_kept_fetch.
  *
  * What the user gets: the list says how the run left each file, and it is made once, when the run
  * has just ended: what he does to a file after that is his, however long the review waits.
  */
-static void ws_kept_take(FENSTER *f, const ws_change *c, int n, long copy_ms)
+static void ws_kept_take(FENSTER *f, const ws_change *c, int n, int keep)
 {
  WpeKeptList l;
 
@@ -6810,7 +6910,7 @@ static void ws_kept_take(FENSTER *f, const ws_change *c, int n, long copy_ms)
  wpe_kept_free(&ck_kept);
  ck_kept = l;
  ck_kept_current = 1;
- ws_kept_write(f, copy_ms);
+ ws_kept_write(f, keep);
 }
 
 /** What a revert answers for a file that the record says r leaves where the run put it. */
@@ -12816,7 +12916,7 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_r
 {
  WpeAiWaitScope scope;
  char **bad = NULL, **kept = NULL, **seen = NULL;
- int nb = 0, bc = 0, nk = 0, kc = 0, ns = 0, sc = 0, left = 0, i, pass;
+ int nb = 0, bc = 0, nk = 0, kc = 0, ns = 0, sc = 0, left = 0, i, pass, ahead = 0;
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0);
  /* Two sweeps: what the run made goes first (a file or a link it put where a folder was), so a
@@ -12830,6 +12930,7 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_r
    left = ws_files_unreached(c, n, 0, seen, ns);
    break;
   }
+  if (pass > 0 && ck_mode == WS_CK_GIT && i >= ahead) ahead = ws_restore_ahead_fetch(c, n, i);
   rc = ws_revert_path(f, c[i].path, c[i].kind);
   if (!ws_list_has(seen, ns, c[i].path)) ws_list_push(&seen, &ns, &sc, ws_strdup(c[i].path));
   if (rc == WS_REVERT_KEPT && !ws_list_has(kept, nk, c[i].path))
@@ -12837,6 +12938,7 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen, int *not_r
   else if (rc != 0 && rc != WS_REVERT_KEPT && !ws_list_has(bad, nb, c[i].path))
    ws_list_push(&bad, &nb, &bc, ws_strdup(c[i].path));
  }
+ ws_restore_ahead_drop();
  wpe_ai_wait_scope_leave(&scope);
  *not_reverted = nb + nk;                  /* a revert that failed or kept a file is no answer */
  if (left > 0) ws_say_not_reverted(f, left);
@@ -13089,9 +13191,6 @@ static void ws_review_rows_settled(ws_change **c, int *n, int *unseen, const cha
 /* The last look at the changes found nothing, and the review it stands for has not been read yet. */
 static int ws_looked_empty = 0;
 
-/* What a look does beside looking. */
-enum { WS_LOOK_ONLY, WS_LOOK_KEEP_SOON, WS_LOOK_KEEP_ALL };
-
 /** ws_count_files - How many files the rows are about: a file has a row for each hunk. */
 static int ws_count_files(const ws_change *c, int n)
 {
@@ -13126,16 +13225,16 @@ static int ws_look_cut(const WpeAiWaitScope *scope)
 
 /**
  * ws_kept_complete - The list was made when the run ended: copy the old texts that are still missing.
- * @f: any window of the editor; @keep: WS_LOOK_KEEP_SOON or WS_LOOK_KEEP_ALL; @copy_ms: as ws_kept_fetch.
+ * @f: any window of the editor; @keep: WS_LOOK_KEEP_SOON or WS_LOOK_KEEP_ALL.
  * Return: as ws_look.
  */
-static int ws_kept_complete(FENSTER *f, int keep, long copy_ms)
+static int ws_kept_complete(FENSTER *f, int keep)
 {
  WpeAiWaitScope scope;
 
  if (ws_kept_pending() > 0) {
   ws_look_enter(&scope, keep);
-  ws_kept_write(f, copy_ms);
+  ws_kept_write(f, keep);
   wpe_ai_wait_scope_leave(&scope);
  }
  return ck_kept.n > 0 || ck_look_unknown > 0;
@@ -13152,19 +13251,18 @@ static int ws_look(FENSTER *f, int keep)
  WpeAiWaitScope scope;
  ws_change *c = NULL;
  int n = 0, unseen;
- long copy_ms = keep == WS_LOOK_KEEP_SOON ? WS_KEPT_SOON_MS : WS_KEPT_NO_LIMIT;
 
  ws_looked_empty = 0;
  if (!ck_mode)
   return 0;
  if (keep != WS_LOOK_ONLY && ck_kept_current)
-  return ws_kept_complete(f, keep, copy_ms);
+  return ws_kept_complete(f, keep);
  ws_look_enter(&scope, keep);
  ws_ids_forget();
  ws_collect_changes(&c, &n);        /* built once: the review he opens reads the files until they stand still */
  unseen = wpe_ckrec_unseen(ck_rec);
  if (keep != WS_LOOK_ONLY && ck_mode != WS_CK_KEPT && !ws_look_cut(&scope))        /* a kept review is on disk already */
-  ws_kept_take(f, c, n, copy_ms);
+  ws_kept_take(f, c, n, keep);
  wpe_ai_wait_scope_leave(&scope);
  ck_look_files = ws_count_files(c, n);
  ck_look_unknown = unseen;
@@ -13180,10 +13278,38 @@ int wpe_ai_changeset_has_rows(void)
  return ws_look(NULL, WS_LOOK_ONLY);
 }
 
+static void ws_kept_rest_turn(void *data);
+
+/** ws_kept_rest_due - Old texts are still missing from the folder: a turn of the key loop copies the next ones. */
+static void ws_kept_rest_due(void)
+{
+ if (ck_kept_current && ws_kept_pending() > 0)
+  (void)wpe_paint_at_every_turn(ws_kept_rest_turn, NULL, "the old texts of the review that waits");
+}
+
+/**
+ * ws_kept_rest_turn - Copy the next old texts git still holds, and ask for another turn while some are missing.
+ *
+ * What the user gets: after a run that changed hundreds of files he works on at once, and a kill a
+ * moment later finds every old text on disk.  When git gives none the quit tries again.
+ */
+static void ws_kept_rest_turn(void *data)
+{
+ int had = ws_kept_pending();
+
+ (void)data;
+ if (!ck_kept_current || had == 0 || !WpeEditor) return;
+ (void)ws_kept_complete(e_window_top(WpeEditor), WS_LOOK_KEEP_SOON);
+ if (ws_kept_pending() < had) ws_kept_rest_due();
+}
+
 /** wpe_ai_changeset_keep - See we_ai.h. */
 int wpe_ai_changeset_keep(FENSTER *f, int whole)
 {
- return ws_look(f, whole ? WS_LOOK_KEEP_ALL : WS_LOOK_KEEP_SOON);
+ int rows = ws_look(f, whole ? WS_LOOK_KEEP_ALL : WS_LOOK_KEEP_SOON);
+
+ if (!whole) ws_kept_rest_due();
+ return rows;
 }
 
 /** wpe_ai_changeset_files - See we_ai.h. */

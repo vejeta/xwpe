@@ -366,7 +366,14 @@ def test_l_a_signal_end_with_a_hook_running_removes_the_run_folder(tmp_path):
 
 # @scenario SC-run-folder-08
 def test_l_a_quit_with_a_hook_running_removes_the_run_folder(tmp_path):
-    _no_run_folder_after(tmp_path, lambda s: s.key(QUIT_KEYS, delay=1.0))
+    """The run's review was not answered, so the quit says that it is kept, and he goes on."""
+    def quit_and_go(s):
+        s.key(QUIT_KEYS, delay=1.0)
+        expect_until(s, lambda: "your review: kept for the next start" in "\n".join(s.display(drain=0)), 30,
+                     "the quit's question")
+        s._drain(1.5)                        # a question takes no key typed before it was read
+        s.key("\r", delay=1.0)
+    _no_run_folder_after(tmp_path, quit_and_go)
 
 
 def _journal_folder(tmp_path):

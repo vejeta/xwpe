@@ -1083,9 +1083,9 @@ the run ended is listed as @samp{changed since}, and @kbd{r} leaves it alone.
 The same review is there after the editor was killed, once it had begun to wait
 for you, and after each turn of a hosted session.  A file whose old text could
 not be copied (a link, a file too large), or whose copy was damaged since, is
-listed as @samp{changed, no copy}, and @kbd{r} leaves it alone too; after a kill
-so are the last ones of a run that changed hundreds of files in a git tree,
-whose old texts git still has.  An editor started in another folder does not
+listed as @samp{changed, no copy}, and @kbd{r} leaves it alone too.  The old
+texts of a run that changed hundreds of files are copied while you work on: a
+kill in those seconds leaves the last ones to git, which still has them.  An editor started in another folder does not
 open it, but its @code{/runs} names it.
 
 The next start says once in the assistant's pane how many such runs there

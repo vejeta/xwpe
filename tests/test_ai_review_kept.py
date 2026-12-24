@@ -77,7 +77,6 @@ UNARMED = "question opens unarmed"
 QUIET = "a second of silence is over"          # the UI trace: from here a plain key answers the question
 OWED_S = 90                                  # a look at the changes is a dozen git commands
 QUIT_KIND = "ai-review"
-MANY = 40
 AT_THE_START = "wait for your review"
 
 
@@ -413,27 +412,63 @@ def test_what_he_did_to_a_file_after_the_run_is_his_however_he_leaves(tmp_path, 
 # @scenario SC-ai-review-kept-10
 @requires("enable-ai-agent-host")
 @pytest.mark.parametrize("how", ["left", "killed"])
-def test_many_files_are_all_there_at_the_next_start(tmp_path, how):
-    """A run that changed forty files: each old text is kept, whether he
-    leaves or the editor is killed as soon as the review waits."""
+@pytest.mark.parametrize("many", [40, 150])
+def test_many_files_are_all_there_at_the_next_start(tmp_path, how, many):
+    """Each old text is kept, whether he leaves or the editor is killed: forty
+    files as soon as the review waits, more in the next turns of the key loop."""
     ws = Ws(tmp_path, "many")
-    names = ["f%02d.txt" % i for i in range(MANY)]
+
+    def all_copied():
+        assert wait_trace(ws.s, ws.ai, "changeset kept files=%d pending=0" % many, 60), ws.trace()[-800:]
+    names = ["f%02d.txt" % i for i in range(many)]
     for name in names:
         (ws.dir / name).write_text("old %s\r\n" % name)
     ws.git("add", *names)
     ws.git("commit", "-q", "-m", "many")
-    _leave_with_the_review_waiting(ws, how)
+    _leave_with_the_review_waiting(ws, how, all_copied if many > 40 else None)
     starts = len(gui_owner.family_starts(ws.ai, gui_owner.ROUND_BOX))
-    assert starts < MANY / 2, "%d starts of git for %d files" % (starts, MANY)
+    assert starts < 20, "%d starts of git for %d files" % (starts, many)
     assert gui_owner.family_starts(ws.ai, gui_owner.LEAVING_BOX) == [], "the quit looked at the files again"
     assert all((ws.dir / n).read_text() == "new\n" for n in names)
     with ws.start() as s:
-        assert wait_screen(s, "%d files" % MANY, 30), shown(s)
+        assert wait_screen(s, "%d files" % many, 30), shown(s)
         ws.open_it()
         ws.answer("r")
         assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 60), ws.trace()[-800:]
     wrong = [n for n in names if (ws.dir / n).read_bytes() != b"old %s\r\n" % n.encode()]
     assert wrong == [], wrong
+
+
+# @scenario SC-ai-review-kept-14
+@requires("enable-ai-agent-host")
+def test_a_review_of_many_files_starts_git_a_few_times_and_puts_each_back(tmp_path):
+    """The diffs and the old texts come many at a time, and each file as it would alone: with its line ends
+    and its mode, past a filter that is named for it, and with no row when only its stamps changed."""
+    ws = Ws(tmp_path, "many")
+    held = {"f%02d.txt" % i: b"old %d\n" % i for i in range(70)}
+    held.update({"f it's $HOME `x`.txt": b"quoted\n", "f-crlf.txt": b"one\r\ntwo\r\n", "f-filter.txt": b"kept by a filter\n",
+                 "f-same.txt": b"new\n", "f-empty.txt": b""})
+    (ws.dir / ".gitattributes").write_text("f-crlf.txt text eol=crlf\nf-filter.txt filter=his\n")
+    for name, text in held.items():
+        (ws.dir / name).write_bytes(text)
+    (ws.dir / "f05.txt").chmod(0o755)
+    ws.git("add", "-A")
+    ws.git("commit", "-q", "-m", "many")
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        ws.open_it()
+        pane = shown(s) + ws.trace()
+        assert "f-same.txt" not in pane.rsplit("changeset jump list", 1)[1]
+        (ws.dir / "f06.txt").unlink()
+        ws.answer("r")
+        assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 60), ws.trace()[-800:]
+        rounds = len(gui_owner.family_starts(ws.ai, gui_owner.ROUND_BOX))
+        reverts = len(gui_owner.family_starts(ws.ai, gui_owner.REVERT_BOX))
+    wrong = {n: (ws.dir / n).read_bytes() for n, text in held.items() if (ws.dir / n).read_bytes() != text}
+    assert wrong == {}, wrong
+    assert os.access(ws.dir / "f05.txt", os.X_OK) and not os.access(ws.dir / "f04.txt", os.X_OK)
+    assert rounds + reverts < 60, "%d starts of git for the look and the review, %d for the revert" % (rounds, reverts)
 
 
 # @scenario SC-ai-review-kept-11

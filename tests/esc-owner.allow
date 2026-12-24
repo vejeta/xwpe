@@ -35,6 +35,7 @@ K4|loop|e_error_wait_notice|we_wind.c|E_ERROR_UNASKED_HINT|1|says what the box n
 K4|loop|ws_hook_words|we_ai_ws.c|WS_HOOK_WAIT_KEYS|1|the waiting box's key row: Esc stops the hooks
 K4|loop|ws_look_begin|we_ai_ws.c|WS_WAIT_KEYS|1|the key row of the review's families (a round, a revert, the commit's steps, a look): Esc stops the family
 K4|loop|ai_wait_open|we_ai_wait.c|AI_WAIT_KEYS_HELD|1|the waiting box's key row while a stretch holds Esc off: an Esc typed then is dropped, not read
+K4|loop|ws_look_enter|we_ai_ws.c|WS_LEAVING_KEYS|1|the key row of the box shown while the editor ends: Esc leaves without the review
 K4|loop|ws_hook_present|we_ai_ws.c|ws_hook_report_output|1|the output box's key row: Esc closes it
 K5|result|we_paint.c|paint_keys_take_all|2|takes what a long work's keys are, and tells the first Esc (Ctrl-C for a folder operation) that stops it; the presses before it go
 K5|result|we_paint.c|paint_key_is_esc|1|says whether a key a display gave is the key that stops a waiting box, folded as every box's key is; a pasted byte never is

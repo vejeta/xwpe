@@ -446,14 +446,15 @@ def test_a_refused_diff_is_asked_once_and_every_file_still_has_its_row(tmp_path)
 
 # @scenario SC-ai-agent-99
 def test_an_unanswered_diff_is_asked_for_each_file(tmp_path):
-    """git-unanswered:diff on two changed files: git may answer the second file, so it is asked for both.
+    """git-unanswered:diff on two changed files: both are asked for in one start, and when that has no answer
+    git may still answer one of them, so each is asked for alone.
 
     Red when the loop stops after any reply that is not an answer: the starts are as many as the reads.
     """
     shown, starts, builds = _diff_starts_and_builds(tmp_path, "twoun", unanswered("diff"))
     for name in ("t.c", "u.c"):
         assert any("[AI] changed" in r for r in _row_of(shown, name)), (name, shown)
-    assert starts == 2 * builds, (starts, builds)
+    assert starts == (1 + 2) * builds, (starts, builds)
 
 
 # @scenario SC-ai-agent-99

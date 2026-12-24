@@ -27769,7 +27769,7 @@ static void host_ev_result(const char *summary, int is_error, void *ud)
  host_turn_end_notice(f, summary, is_error);
  wpe_ai_trace("host result is_error=%d interrupted=%d", is_error, g_host_interrupting);
  host_turn_finish();
- (void)wpe_paint_at_turn(host_turn_look, NULL, "the look at what the agent's turn changed");
+ (void)wpe_paint_at_every_turn(host_turn_look, NULL, "the look at what the agent's turn changed");
  if (is_error)
   ai_failed_note(summary);
  ai_finished_say(is_error ? NULL : AI_FINISHED_WORDS);
@@ -27843,6 +27843,17 @@ static void host_loop_begin_turn(void)
 {
  wpe_ai_loop_init(&g_host_loop);
  g_host_loop_said = 0;
+}
+
+/**
+ * host_turn_begins - The engine works from here on: what it changes is in the next look, and its calls are counted anew.
+ */
+static void host_turn_begins(void)
+{
+ g_host_turn = 1;
+ wpe_ai_changeset_stale();
+ host_loop_begin_turn();
+ host_live_begin();
 }
 
 /**
@@ -29707,10 +29718,7 @@ int e_ai_host(FENSTER *f)
  /* The Enter that sent the request was his act (e_ai_prompt1): what he typed since, while the
     checkpoint was taken, says he went on working, so it is not counted as his act again here. */
  ai_finished_line_ends();           /* the next turn starts: the last one's line is old */
- g_host_turn = 1;
- wpe_ai_changeset_stale();
- host_loop_begin_turn();
- host_live_begin();
+ host_turn_begins();
  ai_pane(f, "[agent] working... (Esc interrupts the turn)", AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("host send");
  return 0;

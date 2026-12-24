@@ -485,6 +485,29 @@ static void e_cut_saves_say(ECNT *cn)
  }
 }
 
+#ifdef WPE_AI
+/** main_assistant_begins - Give the assistant its options, and tell the owners of the Save and of the quit about it. */
+static void main_assistant_begins(void)
+{
+ wpe_ai_config_init();  /* bake defaults + apply XWPE_AI_* env over the config */
+ wpe_write_set_user_saved_hook(wpe_ai_user_saved);   /* the review knows a Save of the user's own */
+ wpe_ai_endwork_register();
+}
+#endif
+
+/**
+ * main_files_are_open - The project and the named files are open: show the File Manager when there are none.
+ *
+ * What the user gets: the workspace is known now, so a review of it that waits since the last time is named.
+ */
+static void main_files_are_open(ECNT *cn)
+{
+ if (cn->mxedt == 0) WpeManager(cn->f[cn->mxedt]);
+#ifdef WPE_AI
+ if (WpeIsProg()) wpe_ai_review_left_say(cn);
+#endif
+}
+
 int main(int argc, char **argv)
 {
  FARBE *fb;
@@ -627,9 +650,7 @@ int main(int argc, char **argv)
  if (getenv("XWPE_UI_TRACE"))
   wpe_binding_set_trace(e_binding_trace);
 #ifdef WPE_AI
- wpe_ai_config_init();  /* bake defaults + apply XWPE_AI_* env over the config */
- wpe_write_set_user_saved_hook(wpe_ai_user_saved);   /* the review knows a Save of the user's own */
- wpe_ai_endwork_register();
+ main_assistant_begins();
 #endif
  e_window_pane_open(cn, WPE_PANE_CLIPBOARD); /* Clipboard (must first read option file) */
  if ((tp = getenv("INFOPATH")) != NULL)
@@ -675,10 +696,7 @@ int main(int argc, char **argv)
   }
   else e_open_named_arg(cn, argv[i], &as_messages);
  }
- if (cn->mxedt == 0) WpeManager(cn->f[cn->mxedt]);
-#ifdef WPE_AI
- if (WpeIsProg()) wpe_ai_review_left_say(cn);   /* the workspace is known now: the project and the files are open */
-#endif
+ main_files_are_open(cn);
  do
  {
   e_window_reap(cn);   /* nothing below holds a window that ended before this turn */

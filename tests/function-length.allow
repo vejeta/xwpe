@@ -18,7 +18,7 @@ we_ai_ui.c ai_edit_launch 87
 we_ai_ui.c ai_plan_finish 66
 we_ai_ui.c ai_plan_launch 62
 we_ai_ui.c e_ai_complete 69
-we_ai_ui.c e_ai_host 83
+we_ai_ui.c e_ai_host 82
 we_ai_ui.c e_ai_options 175
 we_ai_ui.c wpe_ai_box_ask 80
 we_block.c e_replace 79
@@ -72,7 +72,7 @@ we_lsp.c lsp_answer_request 76
 we_lsp.c lsp_client_caps 105
 we_main.c FARBE_Init 61
 we_main.c e_ini_farbe 67
-we_main.c main 211
+we_main.c main 210
 we_menue.c WpeHandleMainmenu 106
 we_menue.c WpeHandleSubmenu_run 184
 we_mouse.c WpeMngMouseInFileManager 111

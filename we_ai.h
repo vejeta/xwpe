@@ -807,7 +807,8 @@ int  wpe_ai_changeset_seen(void);      /* its review was shown and answered (0 t
 /* The number of the checkpoint that is held: another number is another checkpoint, taken by another run. */
 unsigned long wpe_ai_checkpoint_serial(void);
 /* Look at what the run changed and keep the review on disk, for the next start.  Returns as
- * wpe_ai_changeset_has_rows.  @whole: copy every old text; 0 copies what a short time allows. */
+ * wpe_ai_changeset_has_rows.  @whole: copy every old text, as the editor ends; 0 copies the
+ * first ones now and the rest at the next turns of the key loop. */
 int  wpe_ai_changeset_keep(struct FNST *f, int whole);
 /* How many files the unseen review names, from the last look when the run did not write since. */
 int  wpe_ai_changeset_files(void);
