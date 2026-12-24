@@ -2292,6 +2292,26 @@ static void e_t_showing_end(int x, int y)
  term_refresh();
 }
 
+/**
+ * e_t_cell_left_alone - Is this the cell the screen writer does not send?
+ * @i, @j: the row and column; @rows, @cols: the cells the terminal has.
+ * Return: 1 for the last cell of the last row when output is written straight to the terminal, since a plain
+ * write there scrolls it.  Curses writes that cell as the terminal allows, so with it the cell is sent: left
+ * alone, it kept what the old screen held there after a resize (a frame's edge at the end of the bottom row).
+ */
+static int e_t_cell_left_alone(int i, int j, int rows, int cols)
+{
+#ifdef NCURSES
+ (void)i;
+ (void)j;
+ (void)rows;
+ (void)cols;
+ return(0);
+#else
+ return(i == rows - 1 && j == cols - 1);
+#endif
+}
+
 int e_t_refresh()
 {
  int x = cur_x, y = cur_y, i, j, c, cell_ch;
@@ -2306,7 +2326,7 @@ int e_t_refresh()
  for(i = 0; i < ref_slns; i++)
   for(j = 0; j < ref_scol; j++)
   {
-   if (i == ref_slns-1 && j == ref_scol-1) break;
+   if (e_t_cell_left_alone(i, j, ref_slns, ref_scol)) break;
    if (schirm[i * MAXSCOL + j].ch != altschirm[i * MAXSCOL + j].ch ||
      schirm[i * MAXSCOL + j].attr != altschirm[i * MAXSCOL + j].attr)
    {
