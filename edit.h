@@ -333,6 +333,8 @@ typedef struct BFF {
  int step_mk_named;         /* its command named the places of its change, so the step keeps
                                the markers' places on both sides */
  WpeMarkerPlaces step_places;   /* those places */
+ int step_same_text;        /* the open step takes along what stands on the text (markers)
+                               though the text reads the same after it: its record stays */
  int replaying;        /* the list a replay's inverses go to (E_BUFFER_REPLAY_*) */
  Undo *pocket;         /* the outermost cover's record: rows a covered deletion removes */
  Undo *change_rec;     /* the record the open change bracket keeps; NULL when it keeps none */

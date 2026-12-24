@@ -454,6 +454,7 @@ int    e_buffer_covered(BUFFER *b);
 int    e_buffer_covered_by_change_only(BUFFER *b);
 void   e_buffer_step_begin(BUFFER *b);
 void   e_buffer_step_end(BUFFER *b);
+void   e_buffer_step_keeps_same_text(BUFFER *b);
 /* What the owner hands out when a step closes, to join a later change to it. */
 typedef struct WpeStepToken {
  int      usable;              /* the step added at least one record */

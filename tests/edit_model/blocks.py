@@ -705,22 +705,23 @@ def _block_move(st, action):
     in_its_row = before.cursor[0] == before.me[0] and (
         one_row or (before.mb[0] == before.me[0] - 1 and before.rows[before.mb[0]].end == SOFT
                     and before.mb[1] >= len(before.rows[before.mb[0]].data)))
-    carries = not in_its_row and p not in (a, b) and _something_on_the_way(st, before, min(a, p), max(b, p))
-    if in_its_row or carries or [(r.end, r.data) for r in before.rows] != st.lines():
-        st.save = st.options.maxchg + 1     # not for a block moved to another row that leaves everything as it is
+    carries = p not in (a, b) and _something_on_the_way(st, before, min(a, p), max(b, p), in_its_row)
+    if carries or [(r.end, r.data) for r in before.rows] != st.lines():
+        st.save = st.options.maxchg + 1     # not for a move that leaves everything as it is
     st.fired.append("block_save_count")
     _commit(st, before, action, always=carries)
 
 
-def _something_on_the_way(st, before, first, last):
+def _something_on_the_way(st, before, first, last, in_its_row):
     """Does a marker or a breakpoint stand on the text a move changes the
-    places of, the bytes [@first, @last)?  It goes with its line, so the move
-    is a change though the text reads the same."""
+    places of, the bytes [@first, @last)?  A marker goes with its character
+    and a breakpoint with its line (not inside one row, @in_its_row), so the
+    move is a change though the text reads the same."""
     _text, starts = model._text_offsets(before.rows)
     for y, x in st.pt:                  # the markers are carried after the action: these are the old places
         if 0 <= y < len(before.rows) and first <= starts[y] + min(x, len(before.rows[y].data)) < last:
             return True
-    return any(row.ident in st.brp and starts[y] <= last and starts[y] + len(row.data) >= first
+    return not in_its_row and any(row.ident in st.brp and starts[y] <= last and starts[y] + len(row.data) >= first
                for y, row in enumerate(before.rows))
 
 

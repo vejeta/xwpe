@@ -3217,7 +3217,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
   /* the rows this record leaves: a replay finds out whether they are still
      there, so it never puts its old rows over other text */
   if (step == E_BUFFER_STEP_NEW && (!no_changed || emptied) && !(m->rec->flags & E_UNDO_EOL) &&
-      buffer_splice_changed_nothing(b, m))
+      !b->step_same_text && buffer_splice_changed_nothing(b, m))
   {
    /* nothing for Ctrl-U to give back, so no step, and Ctrl-R keeps what it had;
       lines that trade places come with no_changed and keep theirs */
@@ -8114,6 +8114,16 @@ static int buffer_step_closed_grouped(const BUFFER *b)
 }
 
 /**
+ * e_buffer_step_keeps_same_text - The open step is a change though its text
+ * reads the same after it: a move among equal letters that takes a marker of
+ * the user's along.  Its record is kept, so Ctrl-U brings the marker back.
+ */
+void e_buffer_step_keeps_same_text(BUFFER *b)
+{
+ b->step_same_text = 1;
+}
+
+/**
  * e_buffer_step_end - Close a step.
  *
  * A step of several pieces keeps, on its newest record, the block as it
@@ -8127,6 +8137,8 @@ void e_buffer_step_end(BUFFER *b)
   b->step_depth--;
  if (buffer_step_closed_grouped(b))
   buffer_step_block_keep(b, b->ud);
+ if (b->step_depth == 0)
+  b->step_same_text = 0;
  if (b->step_depth == 0 && b->step_mk_named)
   buffer_step_markers_keep(b);
  buffer_syntax_flush(b);

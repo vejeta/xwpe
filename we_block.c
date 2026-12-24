@@ -1809,33 +1809,43 @@ static int e_blk_same_place(BUFFER *b, POINT p, POINT q)
  return(p.y == q.y && p.x == q.x);
 }
 
+/* What a move of a block changes (e_blk_move_changes). */
+#define E_BLK_MOVE_NOTHING 0   /* not the text and nothing that stands on it */
+#define E_BLK_MOVE_CARRIED 1   /* the text reads the same; a marker or a breakpoint goes along */
+#define E_BLK_MOVE_TEXT    2   /* the text */
+
 /**
  * e_blk_way_carries - Does a breakpoint or a marker stand on the text from
- * @first to @last?  It goes with its line when lines change places.
+ * @first to @last that goes with it?  A marker goes with its character, a
+ * breakpoint with its line, so inside one row only a marker does.
  */
 static int e_blk_way_carries(BUFFER *b, POINT first, POINT last)
 {
  int y;
 
- for (y = first.y; y <= last.y; y++)
+ for (y = first.y; first.y != last.y && y <= last.y; y++)
   if (e_buffer_row_has_breakpoint(b, y))
    return(1);
  return(e_buffer_markers_between(b, first.y, first.x, last.y, last.x) != 0);
 }
 
 /**
- * e_blk_move_keeps_text - Would the prepared move of a block to another
- * row leave the text as it is (blank lines moved among blank lines), with
- * no breakpoint and no marker on the way?  Then there is nothing for Ctrl-U to
- * give back.  Both go with their lines, so where one stands the move is made;
- * but a block dropped at its own end or start moves nothing at all.
- * @landed: gets the two ends of the block where the move would put it.
+ * e_blk_move_changes - What the prepared move of a block would change.
+ * @landed: gets the two ends of the block where the move would put it, for
+ * E_BLK_MOVE_NOTHING.
+ *
+ * Among equal text (blank lines moved among blank lines, a letter among the
+ * same letters) the text reads the same after it.  With nothing of the
+ * user's on the way there is then nothing for Ctrl-U to give back, and no
+ * move is made; a marker or a breakpoint goes along, so with one the move is
+ * a change.  A block dropped at its own end or start moves nothing at all.
  *
  * The block and the text it moves over change places; the text stays the
  * same when it reads the same from the place where the two meet, its first
  * part put behind its second.
+ * Return: E_BLK_MOVE_TEXT, E_BLK_MOVE_CARRIED or E_BLK_MOVE_NOTHING.
  */
-static int e_blk_move_keeps_text(const WpeBlockOp *op, POINT landed[WPE_BLOCK_ENDS])
+static int e_blk_move_changes(const WpeBlockOp *op, POINT landed[WPE_BLOCK_ENDS])
 {
  BUFFER *b = op->bv;
  POINT begin = e_set_pnt(op->k.kax, op->k.kay), end = e_set_pnt(op->k.kex, op->k.key);
@@ -1843,8 +1853,8 @@ static int e_blk_move_keeps_text(const WpeBlockOp *op, POINT landed[WPE_BLOCK_EN
  int down = e_blk_point_before(begin, drop);
  int i, n = 0, n_second = 0, block, skip = 0;
 
- if (op->bv != op->bz || (op->k.kay == op->k.key && op->y == op->k.kay))
-  return(0);                    /* inside one row there is one change, which sees by itself that it is none */
+ if (op->bv != op->bz)
+  return(E_BLK_MOVE_TEXT);
  landed[0] = begin;
  landed[1] = end;
  if (down)
@@ -1854,7 +1864,7 @@ static int e_blk_move_keeps_text(const WpeBlockOp *op, POINT landed[WPE_BLOCK_EN
   last = drop;
  }
  if (e_blk_same_place(b, first, meet) || e_blk_same_place(b, meet, last))
-  return(1);
+  return(E_BLK_MOVE_NOTHING);
  /* byte by byte up to the first that differs, so a move over a long way costs nothing here */
  for (p = first, q = meet; !e_blk_same_place(b, p, last); n++)
  {
@@ -1864,10 +1874,10 @@ static int e_blk_move_keeps_text(const WpeBlockOp *op, POINT landed[WPE_BLOCK_EN
    n_second = n;
   }
   if (e_blk_byte_step(b, &p) != e_blk_byte_step(b, &q))
-   return(0);
+   return(E_BLK_MOVE_TEXT);
  }
  if (e_blk_way_carries(b, first, last))
-  return(0);
+  return(E_BLK_MOVE_CARRIED);
  block = n_second;
  if (down)
  {
@@ -1882,7 +1892,7 @@ static int e_blk_move_keeps_text(const WpeBlockOp *op, POINT landed[WPE_BLOCK_EN
  landed[1] = p;
  if (op->k.kex == 0)
   landed[1] = e_blk_onto_byte(b, p);
- return(1);
+ return(E_BLK_MOVE_NOTHING);
 }
 
 /**
@@ -1918,11 +1928,13 @@ static int e_blk_move_as_rows(FENSTER *f)
  POINT end = e_window_screen(f)->mark_end, there, landed_at[WPE_BLOCK_ENDS];
  WpeMarkerCarry markers;
  WpeBlockOp op;
- int r, fault, prepared;
+ int r, fault, prepared, changes = E_BLK_MOVE_TEXT;
 
  fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_MOVE);
  prepared = e_move_block_prepare(&op, b->b.x, b->b.y, b, b, f, E_BLK_KIND_ROWS);
- if (prepared == E_BLOCK_MOVED && e_blk_move_keeps_text(&op, landed_at))
+ if (prepared == E_BLOCK_MOVED)
+  changes = e_blk_move_changes(&op, landed_at);
+ if (changes == E_BLK_MOVE_NOTHING)
  {
   e_buffer_txn_abort(&op.t);
   e_buffer_test_fault_leave(fault);
@@ -1931,6 +1943,8 @@ static int e_blk_move_as_rows(FENSTER *f)
  }
  there = b->b;
  e_buffer_step_begin(b);
+ if (changes == E_BLK_MOVE_CARRIED)
+  e_buffer_step_keeps_same_text(b);
  e_buffer_markers_carry_begin(b, &e_window_screen(f)->mark_begin, &end, &there,
                               E_BUFFER_MARKERS_TRAVEL, &markers);
  r = e_blk_op_make(&op, prepared);

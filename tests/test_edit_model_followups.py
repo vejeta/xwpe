@@ -1217,21 +1217,6 @@ def test_a_marker_stays_with_its_character_through_a_command_undo_and_redo(
 
 
 # @scenario SC-edit-model-28
-def test_a_block_moved_among_equal_letters_leaves_the_markers_alone(tmp_path):
-    """The move changes no text and takes no Undo step, so no Ctrl-U could bring a marker back: none of them moves."""
-    style = keymap.STYLE_OLD
-    with EditSession(str(tmp_path), "a" * 20 + "\n", filename="t.txt", xwperc=keymap.xwperc_for(style)) as s:
-        at = {1: 1, 2: 8, 3: 15}
-        _send_named(s, style, "file_start")
-        for n, col in at.items():
-            _send_named(s, style, "home", *(["right"] * col))
-            s.send([ctrl("k"), str(n)])
-        w = _send_named(s, style, "home", "block_begin", *(["right"] * 4 + ["block_end"] + ["right"] * 8 + ["block_move"]))
-    assert w.ud == 0 and w.mb != (0, 0), "the block did not move, or it took a step: %r" % ((w.ud, w.mb),)
-    assert {n: w.pt[n][0] for n in at} == at, "the markers"
-
-
-# @scenario SC-edit-model-28
 @pytest.mark.parametrize("over", [False, True], ids=["enter", "enter-over-a-selection"])
 def test_a_marker_at_the_end_of_a_text_with_no_break_stands_behind_what_goes_in(tmp_path, over):
     """The marker stands behind the last letter, where the text ends with no line break.  Enter there, and Enter over a
@@ -1501,6 +1486,33 @@ def test_blank_lines_moved_among_equal_ones_take_their_markers_along(tmp_path, b
         assert (w.lines, rows_of(w)) == (text, {1: 2, 2: 3, 3: 4}), w.pt
         w = _send_named(s, style, "redo")
         assert (w.lines, rows_of(w)) == (text, want), w.pt
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("markers,want", [((), ()), ((1, 8, 15), (9, 4, 15)), ((15,), (15,))],
+                         ids=["none", "on-the-way", "behind-it"])
+def test_a_piece_moved_among_equal_letters_takes_its_markers_along(tmp_path, markers, want):
+    """Twenty times "a".  The first four are moved to column 12: the text reads the same.  A marker on the piece goes
+    with it, and one it passes moves back by its length, in a step that Ctrl-U and Ctrl-R take back and make again.
+    With no marker on the way nothing changes, so there is no step."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "a" * 20 + "\n", filename="t.txt") as s:
+        for n, x in enumerate(markers):
+            _send_named(s, style, "home", *(["right"] * x))
+            s.send(keymap.keys_for(style, "marker_set", n))
+        _send_named(s, style, "home", "block_begin", *(["right"] * 4 + ["block_end"]))
+        before = _send_named(s, style, *(["right"] * 8))
+        assert (before.mb, before.me, before.cursor) == ((0, 0), (0, 4), (0, 12)), (before.mb, before.me)
+
+        def columns(win):
+            return tuple(p[0] for p in win.pt[:len(markers)])
+
+        w = _send_named(s, style, "block_move")
+        moved = markers != want
+        assert (w.lines, w.ud, columns(w), w.mb, w.me) == (before.lines, int(moved), want, (0, 8), (0, 12)), (w.ud, w.pt)
+        if moved:
+            assert columns(_send_named(s, style, "undo")) == markers
+            assert columns(_send_named(s, style, "redo")) == want
 
 
 # @scenario SC-edit-model-26
