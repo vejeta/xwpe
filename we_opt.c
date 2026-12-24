@@ -7219,6 +7219,12 @@ static int e_opt_ask_scrolls(const W_OPTSTR *o)
  return(0);
 }
 
+/** e_opt_row_is_blank - Is there nothing to read in this row of a box's words? */
+static int e_opt_row_is_blank(const W_O_TXTSTR *row)
+{
+ return(row->txt == NULL || row->txt[strspn(row->txt, " ")] == '\0');
+}
+
 /**
  * e_opt_unseen - Has a row of the words of this box not yet been in view?
  * @o: the dialog.
@@ -7231,7 +7237,7 @@ static int e_opt_unseen(const W_OPTSTR *o)
  if (o->tn > E_OPT_SEEN_MAX)
   return(1);                       /* more rows than the table holds: not every one can have been in view */
  for (i = 0; i < o->tn; i++)
-  if (!o->words_viewed[i])
+  if (!o->words_viewed[i] && !e_opt_row_is_blank(o->tstr[i]))
    return(1);
  return(0);
 }
@@ -7729,6 +7735,26 @@ static void e_opt_show_focus(W_OPTSTR *o, WpeBox *box, int c)
 }
 
 /**
+ * e_opt_words_at - Would there be anything to read with the words scrolled this far?
+ * @o: the question; @vy: how far.
+ * Return: 1 when a row in view has words, or no row of them fits at all.
+ */
+static int e_opt_words_at(const W_OPTSTR *o, int vy)
+{
+ int i, row, view = e_opt_words_in_view(o);
+
+ if (view < 1)
+  return(1);
+ for (i = 0; i < o->tn; i++)
+ {
+  row = o->tstr[i]->y + o->vy - vy;
+  if (row >= 1 && row <= view && !e_opt_row_is_blank(o->tstr[i]))
+   return(1);
+ }
+ return(0);
+}
+
+/**
  * e_opt_scroll_text - Scroll the words of a cut question by rows.
  * @o: the dialog; @box: its box; @dy: the rows to go on, negative to go back.
  *
@@ -7745,6 +7771,8 @@ static int e_opt_scroll_text(W_OPTSTR *o, WpeBox *box, int dy)
   want = most;
  if (want < 0)
   want = 0;
+ while (want > 0 && want < most && !e_opt_words_at(o, want))
+  want += dy < 0 ? -1 : 1;
  if (want == o->vy)
   return(0);
  e_opt_shift_words(o, o->vy - want);

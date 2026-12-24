@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* On a screen of 8 rows, an arrow in a question that is longer than its box
+  could show the buttons and no words.  A step passes over the blank row now.
 * When a hosted engine could not be started, a file that you or another program
   changed in those seconds was shown as the assistant's change to review.
   Nothing of the assistant ran, so there is nothing to review now.

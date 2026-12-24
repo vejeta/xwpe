@@ -11,6 +11,7 @@ from wpe_driver import WpeSession
 SEED = "int main(void){return 0;}\n" * 5
 CLOSE = "\x17"                      # Ctrl-W
 DOWN = "\033[B"
+UP = "\033[A"
 PAGE_DOWN = "\033[6~"
 WHEEL_DOWN = "\033[<65;5;3M"        # SGR mouse: one step of the wheel down, over the box
 ALT_Y = "\033y"
@@ -96,6 +97,21 @@ def test_with_one_row_of_words_in_view_the_line_says_which_key_shows_the_rest(tm
         _open_question(s)
         s.key(ALT_Y, delay=0.8)
         assert "PgDn" in _screen(s), "the line does not say which key shows the rest:\n" + _screen(s)
+
+
+# @scenario SC-editor-end-140
+def test_no_step_shows_the_box_without_words(tmp_path):
+    """One row of the words is in view.  Down, and Up on the way back, pass over the blank row between the two
+    sentences, and the yes comes once both were read."""
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=8) as s:
+        _open_question(s)
+        for key in (DOWN, DOWN, UP, UP, DOWN, DOWN):
+            shown = _screen(s)
+            assert "NOT saved" in shown or LAST_ROW_WORD in shown, "a box with buttons and no words:\n" + shown
+            s.key(key, delay=0.4)
+        assert LAST_ROW_WORD in _screen(s), _screen(s)
+        s.key(ALT_Y, delay=1.0)
+        assert not _asking(s), "both sentences were read and the yes was refused:\n" + _screen(s)
 
 
 def test_a_no_that_gives_the_file_up_waits_for_the_words_too(tmp_path):
