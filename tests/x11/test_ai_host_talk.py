@@ -10,7 +10,6 @@ missing.
 import glob
 import json
 import os
-import tempfile
 
 import pytest
 
@@ -22,34 +21,9 @@ POLL_S = 0.2
 TRACE_NAME = "ai.trace"            # relative: the editor runs in the row's folder
 WORD = "11111111-1111-4111-8111-111111111111"
 RESUME_FLAG = "--resume " + WORD
-# A stand-in named `claude` that the editor starts with its own flags.  It answers with the flags it was given, and
-# says it does not know the session when asked to go on with it while a file named unknown.flag lies in its folder.
-STAND_IN = r'''#!/usr/bin/env python3
-import json, os, sys
-if "--resume" in sys.argv and os.path.exists("unknown.flag"):
-    sys.stderr.write("No conversation found with session ID: 11111111\n")
-    sys.exit(1)
-
-
-def emit(obj):
-    sys.stdout.write(json.dumps(obj) + "\n")
-    sys.stdout.flush()
-
-
-for line in sys.stdin:
-    try:
-        text = json.loads(line)["message"]["content"]
-        text = text if isinstance(text, str) else text[0]["text"]
-    except Exception:
-        continue
-    emit({"type": "system", "subtype": "init", "session_id": "11111111-1111-4111-8111-111111111111"})
-    emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "ANSWER argv=%s to: %s" % (" ".join(sys.argv[1:]), text)}]}})
-    emit({"type": "result", "subtype": "success", "is_error": False, "result": "ok"})
-'''
-BIN_DIR = tempfile.mkdtemp(prefix="hosttalk_gui.")
-with open(os.path.join(BIN_DIR, "claude"), "w") as _fh:
-    _fh.write(STAND_IN)
-os.chmod(os.path.join(BIN_DIR, "claude"), 0o755)
+# A stand-in named `claude` (tests/x11/host_talk_bin/claude) that the editor starts with its own flags.
+# holds the stand-in named claude; the Wayland module runs this one from its own folder, so the path names x11
+BIN_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "x11", "host_talk_bin"))
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_POLICY": "edits", "XWPE_AI_WEB": "0",
        "XWPE_AI_TRACE": TRACE_NAME, "XDG_STATE_HOME": "", "XDG_CONFIG_HOME": "",
        "PATH": BIN_DIR + os.pathsep + os.environ.get("PATH", ""), "XWPE_AI_CONTAIN_PATH_ALLOW": BIN_DIR}

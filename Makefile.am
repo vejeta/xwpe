@@ -4187,6 +4187,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_record_forged.py \
   tests/x11/test_ai_host_ask_write.py \
   tests/x11/test_ai_host_talk.py \
+  tests/x11/host_talk_bin/claude \
   tests/x11/test_ai_approval_in_view.py \
   tests/x11/test_ai_capture_keys.py \
   tests/x11/test_ai_wait_esc_at_once.py \

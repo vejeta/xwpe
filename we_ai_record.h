@@ -2,7 +2,7 @@
 
    A folder's talk is kept in one file that several editors may hold open.  The record is made so that two copies of it
    join into one record whatever the order they are joined in, and joining twice changes nothing: every field joins as
-   a greater name or as a union (see .delegation/DESIGN-talk-record.md).  The editor keeps and saves its record
+   a greater name or as a union.  The editor keeps and saves its record
    through this file only; a unit test joins every order of every small run of events.
 
    Plain C: no editor header, so a unit test links it alone. */

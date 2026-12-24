@@ -15,6 +15,7 @@
  * Checks 2 (exactly) to 4 are held for runs without the older editor and the file gone, which lose the rules by design.
  */
 #include <stdio.h>
+#include "linebuf.h"
 #include <stdlib.h>
 #include <string.h>
 

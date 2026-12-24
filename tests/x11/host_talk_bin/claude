@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+# A stand-in named `claude` for tests/x11/test_ai_host_talk.py: the editor starts it with its own flags.  It answers
+# with the flags it was given, and says it does not know the session when asked to go on with it while a file named
+# unknown.flag lies in its folder.
+import json, os, sys
+if "--resume" in sys.argv and os.path.exists("unknown.flag"):
+    sys.stderr.write("No conversation found with session ID: 11111111\n")
+    sys.exit(1)
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+for line in sys.stdin:
+    try:
+        text = json.loads(line)["message"]["content"]
+        text = text if isinstance(text, str) else text[0]["text"]
+    except Exception:
+        continue
+    emit({"type": "system", "subtype": "init", "session_id": "11111111-1111-4111-8111-111111111111"})
+    emit({"type": "assistant", "message": {"content": [{"type": "text",
+                                                         "text": "ANSWER argv=%s to: %s" % (" ".join(sys.argv[1:]), text)}]}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "ok"})
