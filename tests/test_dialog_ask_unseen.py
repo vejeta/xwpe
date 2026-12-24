@@ -70,7 +70,16 @@ def test_pages_down_reach_the_last_row_at_every_height_and_then_the_yes_comes(tm
         assert not _asking(s), "PgDn read the words to the end and the yes was still refused:\n" + _screen(s)
 
 
-@pytest.mark.parametrize("rows", [8, 9, 10])
+def test_a_question_whose_words_just_fit_without_their_blank_row_is_answered_at_once(tmp_path):
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=10) as s:
+        _open_question(s)
+        shown = _screen(s)
+        assert "NOT saved" in shown and "Do you want to save" in shown, "words are out of view:\n" + shown
+        s.key(ALT_Y, delay=1.0)
+        assert not _asking(s), "all the words are in view and the yes was refused:\n" + _screen(s)
+
+
+@pytest.mark.parametrize("rows", [8, 9])
 def test_the_wheel_reaches_the_last_row_at_every_height_and_then_the_yes_comes(tmp_path, rows):
     with WpeSession(str(tmp_path), SEED, cols=COLS, rows=rows) as s:
         _open_question(s)
