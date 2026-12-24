@@ -11,7 +11,7 @@ tests/test_ai_contain_path_spelling.py HP 3 (the rows write /proc into a PATH en
 tests/test_ai_contain_face.py HP 1 (the row names /proc as a system place a swap may not cover; it reads nothing from /proc)
 tests/check_child_state.py HP 9 the scanner's own patterns for an existence test of /proc/<pid>
 tests/check_host_assumptions.py HP 5 the scanner's own patterns and planted offences
-tests/contain_probe.py HP 2 the probe reads /proc/self/status of the process it runs in (the restriction under test) and the start of a process it is asked to signal (in a process namespace of its own the same number is another process); it runs alone inside the sandbox, where procinfo cannot be imported
+tests/contain_probe.py HP 3 the probe reads /proc/self/status of the process it runs in (the restriction under test), the start of a process it is asked to signal (in a process namespace of its own the same number is another process) and the kinds of its own descriptors (a socket of the editor's display connection would be one); it runs alone inside the sandbox, where procinfo cannot be imported
 tests/gui_owner.py HP 1 the process owner of the graphical suites reads its own /proc folder root
 tests/harness/evidence_overlay_depth.py HP 1 evidence script of the overlay mount depth on Linux
 tests/harness/job_cut.py HP 1 the signal sets of a stuck run, which say so where /proc is missing
