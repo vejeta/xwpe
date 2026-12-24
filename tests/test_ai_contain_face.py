@@ -795,6 +795,8 @@ os.execv(sys.executable, [sys.executable, "-I", sys.argv[1], "contained"])
 
 
 # @scenario SC-ai-contain-face-probe-ours
+@pytest.mark.skipif(not sys.platform.startswith("linux"),
+                    reason="the row installs its own filter with prctl and seccomp, which only Linux has")
 def test_a_filter_that_is_not_the_helpers_does_not_read_as_held(workspace):
     """A container's own filter (here one that allows everything) plus no_new_privs is a filter, but not the
     helper's: the probe asks the one thing only the helper's filter does."""
