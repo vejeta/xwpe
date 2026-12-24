@@ -32,6 +32,9 @@ Bugs fixed in 1.6.x:
   no longer lost.  Ctrl-D in Messages ends the input of a program under gdb, jdb
   or pdb, as in a terminal.  The end line no longer says to look under Ctrl-G P,
   as the output is in Messages.  Rows: tests/test_debugged_program_terminal.py.
+* A Rust program debugged with gdb has a terminal, as a C program has: what you
+  type in Messages answers it, Ctrl-D there ends its input, and it finds a
+  terminal on its three streams.  Rows: tests/test_debugged_program_terminal.py.
 * A Go program under the debugger gets what you type in Messages, and Ctrl-D
   there ends its input.  It could ask, and nothing you typed ever reached it.
   Rows: tests/test_debugged_program_terminal.py.

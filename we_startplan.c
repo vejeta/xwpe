@@ -1386,7 +1386,7 @@ static char *startplan_build_text(const WpeStartPlan *p)
  startplan_put(&b, "kind ", wpe_startplan_kind_name(p->kind));
  startplan_put(&b, "cwd ", startplan_or_empty(startplan_base(p)));
  for (i = 0; i < p->nword; i++)
-  if (p->word[i].role != WPE_WORD_OPERAND && p->word[i].role != WPE_WORD_CARRIER)
+  if (p->word[i].role != WPE_WORD_OPERAND && p->word[i].role != WPE_WORD_CARRIER && !p->word[i].once)
    startplan_put(&b, "argv ", p->word[i].text);
  for (i = 0; i < p->npath; i++)
   if (!p->path[i].inside && p->path[i].role != WPE_PATH_REMOVE &&
@@ -5680,6 +5680,52 @@ static int startplan_guard_word(WpeStartPlan *p, const char *text)
 int wpe_startplan_word_is_guard(const WpeStartPlan *p, int index)
 {
  return p && index >= 0 && index < p->nword && p->word[index].guard;
+}
+
+/** wpe_startplan_word_is_once - Is word @index one that is another at every start? */
+int wpe_startplan_word_is_once(const WpeStartPlan *p, int index)
+{
+ return p && index >= 0 && index < p->nword && p->word[index].once;
+}
+
+/**
+ * startplan_once_word - Add one of the editor's own words that is another at
+ * every start.
+ * Return: 0, or -1 out of memory.
+ */
+static int startplan_once_word(WpeStartPlan *p, const char *text)
+{
+ if (wpe_startplan_word(p, text, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
+  return -1;
+ p->word[p->nword - 1].once = 1;
+ return 0;
+}
+
+#define STARTPLAN_GDB_TERMINAL_FMT "set inferior-tty %s"
+
+/**
+ * wpe_startplan_adapter_terminal - Give the program a debug adapter runs the
+ * terminal the editor made for it.
+ * @p: the adapter's plan; @tool: the adapter's tool; @tty: the terminal's
+ * name, "" for none.
+ *
+ * What the user gets: his program asks and is answered in Messages, as under
+ * gdb itself.  Only gdb is told in its command line.  The name differs at
+ * every start, so the words are neither shown nor remembered: an answer he
+ * gave for this start holds for the next.
+ * Return: 0, or -1 out of memory.
+ */
+int wpe_startplan_adapter_terminal(WpeStartPlan *p, const char *tool, const char *tty)
+{
+ char cmd[E_D_REQ_CMD_MAX];
+
+ if (!p || !tool || strcmp(tool, STARTPLAN_GDB_TOOL) != 0 || !tty || !tty[0])
+  return 0;
+ if (WPE_FMT_WHOLE(cmd, STARTPLAN_GDB_TERMINAL_FMT, tty) != WPE_FMT_OK)
+  return 0;                    /* no such name exists: the program goes without */
+ if (startplan_once_word(p, STARTPLAN_IEX) < 0)
+  return -1;
+ return startplan_once_word(p, cmd);
 }
 
 /**

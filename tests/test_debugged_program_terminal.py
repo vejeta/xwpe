@@ -48,15 +48,24 @@ GO = {
     "draws": 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Print("\\033[2J\\033[3;10HDRAWN\\n")\n}\n',
     "ttys": 'package main\n\nimport (\n\t"fmt"\n\t"os"\n)\n\nfunc tty(f *os.File) int {\n\ts, _ := f.Stat()\n\tif s.Mode()&os.ModeCharDevice != 0 {\n\t\treturn 1\n\t}\n\treturn 0\n}\n\nfunc main() {\n\tfmt.Println("TTY", tty(os.Stdin), tty(os.Stdout), tty(os.Stderr))\n}\n',
 }
-DEBUGGERS = {"pdb": ("p.py", PY, ("python3",)), "gdb": ("p.c", C, ("gcc", "gdb")), "dlv": ("main.go", GO, ("dlv", "go"))}
-GATE_LANG = {"pdb": "py", "gdb": "c", "dlv": "go"}
+RUST_ASK = 'use std::io::Write;\nfn ask(q: &str) -> String {\n    print!("{}", q); std::io::stdout().flush().unwrap();\n    let mut a = String::new();\n    std::io::stdin().read_line(&mut a).unwrap();\n    a.trim().to_string()\n}\n'
+RUST = {
+    "asks": RUST_ASK + 'fn main() {\n    let n = ask("name? ");\n    println!("got {}", n);\n}\n',
+    "ticks": 'fn main() {\n    for n in 0..3 {\n        println!("tick {}", n);\n' + program_gate.MARKER + '\n    }\n}\n',
+    "draws": 'fn main() {\n    println!("\\x1b[2J\\x1b[3;10HDRAWN");\n}\n',
+    "ttys": 'use std::io::IsTerminal;\nfn main() {\n    println!("TTY {} {} {}", std::io::stdin().is_terminal() as i32, std::io::stdout().is_terminal() as i32, std::io::stderr().is_terminal() as i32);\n}\n',
+}
+DEBUGGERS = {"pdb": ("p.py", PY, ("python3",)), "gdb": ("p.c", C, ("gcc", "gdb")), "dlv": ("main.go", GO, ("dlv", "go")),
+             "gdb-dap": ("main.rs", RUST, ("rustc", "gdb"))}
+GATE_LANG = {"pdb": "py", "gdb": "c", "dlv": "go", "gdb-dap": "rust"}
+ADAPTER = {"gdb-dap": {"XWPE_DAP_ADAPTER": "gdb"}}      # which of the two adapters debugs a Rust program
 EACH = pytest.mark.parametrize("name", list(DEBUGGERS))
 
 
-def _session(tmp_path, source, filename):
+def _session(tmp_path, name, source, filename):
     if filename.endswith(".go"):
         (tmp_path / "go.mod").write_text("module asks\n\ngo 1.21\n")
-    return WpeSession(str(tmp_path), source, filename=filename, wait=2.0)
+    return WpeSession(str(tmp_path), source, filename=filename, wait=2.0, env_extra=ADAPTER.get(name))
 
 
 def _text(w):
@@ -81,7 +90,7 @@ def _ticks(w):
 def _run(tmp_path, name, case):
     filename, programs, tools = DEBUGGERS[name]
     require(*tools)
-    return _session(tmp_path, programs[case], filename)
+    return _session(tmp_path, name, programs[case], filename)
 
 
 def _go(w, words):
@@ -158,7 +167,7 @@ def test_a_loops_text_shows_while_it_runs(tmp_path, name):
     require(*tools)
     gate = program_gate.ProgramGate(tmp_path)
     source = gate.fill(programs["ticks"], GATE_LANG[name])
-    with _session(tmp_path, source, filename) as w:
+    with _session(tmp_path, name, source, filename) as w:
         _go(w, "tick 0")
         assert _ticks(w) == [0] and "Program exited" not in _text(w), _text(w)
         gate.open(1)
@@ -189,13 +198,14 @@ ENDS = {
     "gdb": ("p.c", '#include <stdio.h>\nint main(void)\n{\n  int n = 0;\n  puts("ready");\n  while (getchar() != EOF) n++;\n  printf("read %d\\n", n);\n  return 0;\n}\n', ("gcc", "gdb")),
     "jdb": ("P.java", 'public class P {\n  public static void main(String[] a) throws Exception {\n    int n = 0;\n    System.out.println("ready");\n    while (System.in.read() >= 0) n++;\n    System.out.println("read " + n);\n  }\n}\n', ("jdb", "javac")),
     "dlv": ("main.go", 'package main\n\nimport (\n\t"fmt"\n\t"io"\n\t"os"\n)\n\nfunc main() {\n\tfmt.Println("ready")\n\tb, _ := io.ReadAll(os.Stdin)\n\tfmt.Println("read", len(b))\n}\n', ("dlv", "go")),
+    "gdb-dap": ("main.rs", 'use std::io::Read;\nfn main() {\n    println!("ready");\n    let mut s = String::new();\n    std::io::stdin().read_to_string(&mut s).unwrap();\n    println!("read {}", s.len());\n}\n', ("rustc", "gdb")),
 }
 
 
 def _reads_to_its_end(tmp_path, name):
     filename, source, tools = ENDS[name]
     require(*tools)
-    return _session(tmp_path, source, filename)
+    return _session(tmp_path, name, source, filename)
 
 
 # @scenario SC-debug-174
@@ -240,6 +250,7 @@ SECRETS = {
     "pdb": ("p.py", "import getpass\nword = getpass.getpass('secret? ')\nprint('got', word)\n", ("python3",)),
     "gdb": ("p.c", '#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n  char *word = getpass("secret? ");\n  printf("got %s\\n", word);\n  return 0;\n}\n', ("gcc", "gdb")),
     "dlv": ("main.go", 'package main\n\nimport (\n\t"fmt"\n\t"os"\n\t"os/exec"\n)\n\nfunc main() {\n\tvar word string\n\thide := exec.Command("stty", "-echo")\n\thide.Stdin = os.Stdin\n\tif hide.Run() == nil {\n\t\tfmt.Print("secret? ")\n\t}\n\tfmt.Scanln(&word)\n\tfmt.Println("got", word)\n}\n', ("dlv", "go")),
+    "gdb-dap": ("main.rs", RUST_ASK + 'fn main() {\n    std::process::Command::new("stty").arg("-echo").status().unwrap();\n    let word = ask("secret? ");\n    println!("got {}", word);\n}\n', ("rustc", "gdb")),
 }
 IN_HIS_FILE = "Runs: its input in Messages"
 IN_MESSAGES = "You type to the program"
@@ -260,7 +271,7 @@ def _top_window(w):
 def test_what_he_types_in_his_file_is_never_the_programs(tmp_path, name):
     filename, source, tools = SECRETS[name]
     require(*tools)
-    with _session(tmp_path, source, filename) as w:
+    with _session(tmp_path, name, source, filename) as w:
         _go(w, "secret?")
         w.key(ALT_1, delay=0.4)
         assert wait_until(w, lambda: IN_HIS_FILE in _bottom(w), SHOW_S, what="where its input goes"), _text(w)
@@ -292,6 +303,7 @@ DIALOGUES = {
     "pdb": ("p.py", "x = 0\na = input('first? ')\ny = 1\nb = input('second? ')\nz = 2\nprint('got', a, b)\n", 3, ("python3",)),
     "gdb": ("p.c", '#include <stdio.h>\nint main(void)\n{\n  char a[9], b[9];\n  printf("first? "); fflush(stdout); scanf("%8s", a);\n  a[8] = 0;\n  printf("second? "); fflush(stdout); scanf("%8s", b);\n  b[8] = 0;\n  printf("got %s %s\\n", a, b);\n  return 0;\n}\n', 6, ("gcc", "gdb")),
     "dlv": ("main.go", 'package main\n\nimport "fmt"\n\nfunc main() {\n\tvar a, b string\n\tfmt.Print("first? "); fmt.Scanln(&a)\n\tn := len(a)\n\tfmt.Print("second? "); fmt.Scanln(&b)\n\tn += len(b)\n\tfmt.Println("got", a, b, n)\n}\n', 8, ("dlv", "go")),
+    "gdb-dap": ("main.rs", RUST_ASK + 'fn main() {\n    let a = ask("first? ");\n    let n = [1, 1];\n    let b = ask("second? ");\n    let m = b.len();\n    println!("got {} {} {:?} {}", a, b, n, m);\n}\n', 10, ("rustc", "gdb")),
 }
 
 
@@ -315,7 +327,7 @@ def _stopped_after_the_first_question(w, name):
 def test_a_dialogue_in_messages_goes_on_after_a_stop(tmp_path, name):
     filename, source, _, tools = DIALOGUES[name]
     require(*tools)
-    with _session(tmp_path, source, filename) as w:
+    with _session(tmp_path, name, source, filename) as w:
         line = _stopped_after_the_first_question(w, name)
         w.key(F8, delay=0.2)                        # over in no time: he stays in the source
         assert wait_until(w, lambda: w.mark_line() == line + 1, SHOW_S, what="the step"), _text(w)
@@ -383,7 +395,7 @@ def test_a_stop_does_not_take_him_from_the_middle_of_a_line(tmp_path):
 def test_running_on_from_his_file_leaves_him_in_it(tmp_path, name):
     filename, source, line, tools = DIALOGUES[name]
     require(*tools)
-    with _session(tmp_path, source, filename) as w:
+    with _session(tmp_path, name, source, filename) as w:
         w.key(CTRL_G, "b", delay=0.4) if name == "pdb" else None
         w.key(CTRL_G, "r", delay=0.5)
         assert wait_until(w, lambda: w.mark_line() is not None or "first?" in _messages(w), START_S, what="the start"), _text(w)
@@ -400,7 +412,7 @@ def test_running_on_from_his_file_leaves_him_in_it(tmp_path, name):
 def test_a_line_added_while_the_program_runs_moves_the_mark_with_the_text(tmp_path, name):
     filename, source, line, tools = DIALOGUES[name]
     require(*tools)
-    with _session(tmp_path, source, filename) as w:
+    with _session(tmp_path, name, source, filename) as w:
         for _ in range(line - 1):
             w.key("\033OB", delay=0.05)
         w.key(CTRL_G, "b", delay=0.4)

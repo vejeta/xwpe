@@ -404,9 +404,9 @@ F1 Help  ^Brk Pause  ^F2 Quit       Runs: its input in Messages, Ctrl-G P
 
 @noindent
 What you type goes to the program in Messages only, and there the bar says
-so: @samp{You type to the program (Ctrl-D ends it)}.  Under a68g and the
-debug adapters of Rust and Scala, which take no input from the editor, the
-bar has its first three entries only.  A click on an
+so: @samp{You type to the program (Ctrl-D ends it)}.  Under a68g,
+lldb-dap and Scala's adapter, which take no input from the editor, the bar
+has its first three entries only.  A click on an
 entry sends the key it names; a click on @samp{^Brk Pause} pauses the
 program, also in a terminal that sends no Ctrl-Break.  When the session
 ends, the editing keys come back.  In the Modern key style the bar names
@@ -899,7 +899,8 @@ pseudoterminal it uses to capture output, so the program sees a real
 terminal on stdin.  jdb works the same way: the Java program has the
 pty as its terminal, and so does pdb: a script that calls @code{input()}
 asks in Messages.  A Go program reads from the terminal Delve runs on, which
-is the editor's too.  Only what you type in Messages goes to the program
+is the editor's too, and a Rust program under gdb has one as a C program
+has.  Only what you type in Messages goes to the program
 (characters, @key{Enter} and @key{Backspace}, and @kbd{Ctrl-D}, which ends
 its input).  In your file it is text for the file, also while the program
 waits: a password prompt shows nothing, and you would not see your text go
@@ -1208,10 +1209,10 @@ apart by the reason the adapter gives for the stop.
 
 Run, Step, Trace, Go to cursor and Finish function wait for the adapter
 as long as the program takes, the first one included, and mark the stop
-whenever it comes.  The editor keeps its keys meanwhile.  A Go program
-takes what you type in Messages as its input
-(@pxref{Debugging, Interactive programs}).  The editor gives a Rust or a
-Scala program no input yet: there the debugger keys say @samp{The program is
+whenever it comes.  The editor keeps its keys meanwhile.  A Go program,
+and a Rust program under gdb, takes what you type in Messages as its input
+(@pxref{Debugging, Interactive programs}).  The editor gives a Scala
+program, and a Rust program under lldb-dap, no input: there the debugger keys say @samp{The program is
 running: Debug > Quit ends the session}, and text typed goes into the file.
 @samp{Debug @result{} Quit} ends the adapter and the program,
 and the bottom row says it is waiting for them.  What the program prints

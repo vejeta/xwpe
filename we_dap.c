@@ -2815,7 +2815,7 @@ static int dap_adapter_start(e_dap_session *s, char *const argv[], const char *c
  * to be a pty, and it must be: dlv runs its program in the foreground and
  * calls tcsetpgrp() on its own stdin, which fails on a pipe.  The program
  * inherits the pty, so what it prints reaches the master the editor reads
- * (the Messages window), raw, with no carriage return added to each line.
+ * (the Messages window), and what the user types there reaches it.
  * Return: 0, or -1 when it could not be started.
  */
 static int dap_spawn(e_dap_session *s, char *const argv[], int port,

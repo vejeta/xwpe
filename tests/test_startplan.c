@@ -4126,11 +4126,36 @@ static void case_adapter_own(void)
  wpe_startplan_free(own);
 }
 
+/* The program's terminal has another name at every start: gdb is told it, and
+   the plan's text, which an answer is remembered by, does not change with it. */
+static void case_adapter_terminal(void)
+{
+ WpeStartPlan *with = wpe_startplan_new(WPE_START_DEBUG_ADAPTER, "gdb");
+ WpeStartPlan *without = wpe_startplan_new(WPE_START_DEBUG_ADAPTER, "gdb");
+ char *text;
+
+ wpe_startplan_word(with, "gdb", WPE_WORD_PROGRAM, WPE_FROM_USER, NULL);
+ wpe_startplan_word(without, "gdb", WPE_WORD_PROGRAM, WPE_FROM_USER, NULL);
+ expect_int("gdb is given the terminal", wpe_startplan_adapter_terminal(with, "gdb", "/dev/pts/7"), 0);
+ expect_int("with a switch and its command", with->nword, 3);
+ expect_str("the switch", with->word[1].text, "-iex");
+ expect_str("the command", with->word[2].text, "set inferior-tty /dev/pts/7");
+ text = strdup(wpe_startplan_text(with));
+ expect_str("an answer holds for the next start", text, wpe_startplan_text(without));
+ free(text);
+ wpe_startplan_adapter_terminal(without, "gdb", "");
+ wpe_startplan_adapter_terminal(without, "dlv", "/dev/pts/7");
+ expect_int("no terminal, or another adapter, adds nothing", without->nword, 1);
+ wpe_startplan_free(with);
+ wpe_startplan_free(without);
+}
+
 int main(void)
 {
  test_watchdog_arm("test_startplan", MAIN_GUARD_S);
  setup();
  case_adapter_own();
+ case_adapter_terminal();
  case_pdb_env();
  case_operand();
  case_folder_option();

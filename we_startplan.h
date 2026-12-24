@@ -168,6 +168,9 @@ typedef struct {
  int guard;                  /* one of the editor's own words that keeps the rest of
                                 the folder out (the pin, an admit): the box names
                                 what they do in a line and not in the command       */
+ int once;                   /* one of the editor's own words that is another at every
+                                start (the name of the program's terminal): it runs,
+                                and is neither shown nor remembered                  */
 } WpeStartWord;
 
 /* One path the start touches by the editor's hand. */
@@ -383,6 +386,8 @@ const char *wpe_startplan_last_refusal_file(void);
 const char *wpe_startplan_last_refusal_words(void);
 void wpe_startplan_last_refusal_clear(void);
 int wpe_startplan_word_is_guard(const WpeStartPlan *p, int index);
+int wpe_startplan_word_is_once(const WpeStartPlan *p, int index);
+int wpe_startplan_adapter_terminal(WpeStartPlan *p, const char *tool, const char *tty);
 /** Is @line the one that pins gdb's auto-load trust (CLI or MI)?  A gdb that refuses it is too old. */
 int wpe_startplan_is_gdb_pin(const char *line);
 int wpe_startplan_guarded(const WpeStartPlan *p);

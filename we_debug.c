@@ -542,9 +542,9 @@ static int  e_d_dap_output_fd(void);            /* (below) */
  */
 static int e_d_program_terminal(void)
 {
- if (e_deb_type == DEB_DAP)
-  return(e_d_dap_output_fd());
- return(e_d_pty_master);
+ if (e_d_pty_master >= 0)
+  return(e_d_pty_master);
+ return(e_d_dap_output_fd());
 }
 
 int e_d_pty_verase(void)
@@ -9484,7 +9484,7 @@ static WpeStartPlan *e_d_plan_own_debugger(FENSTER *f, int own)
  */
 static int e_d_plan_word_shown(const WpeStartPlan *p, int i)
 {
- if (wpe_startplan_word_is_guard(p, i))
+ if (wpe_startplan_word_is_guard(p, i) || wpe_startplan_word_is_once(p, i))
   return(0);
  return(!(wpe_startplan_is_apart(p) && p->word[i].role == WPE_WORD_OPERAND));
 }
@@ -10981,6 +10981,7 @@ static void e_d_dap_quit(FENSTER *f)
   e_d_dap_close_begin(g_dap, g_bsp);
   g_dap = NULL;
   g_bsp = NULL;
+  e_d_pty_close();         /* also after a start that opened no session */
  }
  if (g_bsp)
  {
@@ -11993,6 +11994,19 @@ static const char *e_d_dap_tool(const char *program)
  return(base);
 }
 
+/**
+ * e_d_dap_takes_terminal - Does the editor make a terminal for the program
+ * this adapter runs?
+ * @program: the adapter's program.
+ *
+ * gdb is told its name at the start (wpe_startplan_adapter_terminal).  dlv's
+ * program shares dlv's own, and Scala's runs in the build server.
+ */
+static int e_d_dap_takes_terminal(const char *program)
+{
+ return(!strcmp(e_d_dap_tool(program), E_D_DAP_GDB_NAME));
+}
+
 /* The start plan's key for every debug adapter; the adapter's own program
    tells its row apart. */
 #define E_D_DAP_ROW_KEY "dap"
@@ -12084,6 +12098,7 @@ static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd,
   wpe_startplan_tool_reads_of(p, tool, program);
   wpe_startplan_adapter_run(p, tool);
  }
+ wpe_startplan_adapter_terminal(p, tool, e_d_pty_slave_name);
  e_d_dap_plan_file(p);
  p->honest = 1;
  return(p);
@@ -12212,10 +12227,14 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
  e_d_dialogue.line = 0;               /* no line to the program of this session has begun */
  wpe_startplan_last_refusal_clear();
  e_dap_set_planner(e_d_dap_plan);
+ if (e_d_dap_takes_terminal(adapter[0]))
+  e_d_pty_open();
  if (lang->stdio)
   s = e_dap_start_stdio(adapter, program, entry_func, dir, &g_dap_host);
  else
   s = e_dap_start(adapter, program, entry_func, dir, &g_dap_host);
+ if (!s)
+  e_d_pty_close();
  if (lang->panic_func)
   e_dap_set_panic_function(s, lang->panic_func);
  e_dap_on_adapter_end(s, e_d_dap_adapter_ended, NULL);
@@ -13217,13 +13236,16 @@ static int e_d_dap_answer_fd(void)
 }
 
 /**
- * e_d_dap_output_fd - dlv's pty, where the program and the build write; -1
- * for an adapter that carries the program's output in its messages.
+ * e_d_dap_output_fd - Where the program an adapter runs writes: the pty the
+ * editor made for it (gdb), or dlv's, where the build writes too; -1 for an
+ * adapter that carries the program's output in its messages.
  */
 static int e_d_dap_output_fd(void)
 {
  if (!g_dap)
   return(-1);
+ if (e_d_pty_master >= 0)
+  return(e_d_pty_master);
  return(e_dap_output_fd(g_dap));
 }
 
@@ -13237,8 +13259,8 @@ static void e_d_dap_begin(void)
 }
 
 /**
- * e_d_dap_on_program_output - dlv's pty has output while the program runs.
- * @fd: the pty; @data: unused.
+ * e_d_dap_on_program_output - The program's pty has output while it runs.
+ * @fd: the pty, the editor's or dlv's; @data: unused.
  *
  * Read and passed on, so the program never stalls on a full pty and the
  * editor never wakes for text nobody took.  When the engine has closed the
@@ -13246,10 +13268,14 @@ static void e_d_dap_begin(void)
  */
 static void e_d_dap_on_program_output(int fd, void *data)
 {
- (void)data;
  if (!g_dap)
  {
   wpe_fd_del(fd);
+  return;
+ }
+ if (fd == e_d_pty_master)
+ {
+  e_d_on_pty_readable(fd, data);
   return;
  }
  e_dap_drain_output(g_dap);

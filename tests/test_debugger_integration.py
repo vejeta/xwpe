@@ -2245,8 +2245,8 @@ def test_pdb_keys_reach_the_editor_while_the_program_runs(tmp_path):
             "no Stack window should open:\n%s" % _screen(w)
 
 
-# The editor gives a Rust or Scala adapter's program no input, so nothing typed
-# can reach it: the status row offers only Quit.
+# The editor gives the program of lldb-dap or Scala's adapter no input, so
+# nothing typed can reach it: the status row offers only Quit.
 QUIT_ONLY_LINE = "The program is running: Debug > Quit ends the session"
 TAKES_INPUT_LINE = "The program is running: type its input in Messages"
 TYPED_WHILE_RUNNING = "QZQ"
@@ -3308,7 +3308,7 @@ def test_keys_reach_the_editor_while_the_program_runs_under_every_adapter(
     the line that says where its input is typed, or offers only Debug > Quit
     where it takes none; no Stack window opens, and the letters the user
     types in his file go into the file."""
-    refused = TAKES_INPUT_LINE if adapter == "dlv" else QUIT_ONLY_LINE
+    refused = QUIT_ONLY_LINE if adapter == "lldb-dap" else TAKES_INPUT_LINE
     run = DapRun(tmp_path, adapter, how="stay")
     try:
         with run.session as w:
