@@ -993,6 +993,9 @@ scan() {
       while (match(t, /e_prog[ \t]*\.[ \t]*project[ \t]*(\[[^]]*\][ \t]*)?=[^=]/)) { note("r14", 1); t = substr(t, RSTART + RLENGTH) }
       t = m
       while (match(t, /(strcpy|strncpy|strcat|memcpy|snprintf|sprintf|wpe_path_copy|wpe_path_join|wpe_path_cat|REALLOC|realloc|FREE|free|WpeFree)[ \t]*[(][ \t]*e_prog[ \t]*\.[ \t]*project[ \t]*[,)]/)) { note("r14", 1); t = substr(t, RSTART + RLENGTH) }
+      # its address handed to a function that sets it is a write too
+      t = m
+      while (match(t, /[(,][ \t]*&[ \t]*e_prog[ \t]*\.[ \t]*project[ \t]*[,)]/)) { note("r14", 1); t = substr(t, RSTART + RLENGTH) }
     }
     BEGIN { blank_incom = 0; fn = "-"; stmt = "" }
     {
@@ -1204,7 +1207,8 @@ int fake_project(char *p)
  e_prog.project = REALLOC(e_prog.project, 9);
  FREE(e_prog.project);
  wpe_path_copy(e_prog.project, 99, p);
- if (e_prog.project == 0)
+ e_opt_own_set(&e_prog.project, p);
+ if (p && e_prog.project == 0)
   return(1);
  p = e_prog.project;
  return(access(e_prog.project, 0));
@@ -1917,7 +1921,7 @@ EOF
               "r11 we_fake.c fake_walk 3" "r11 we_fake.c fake_entry 2" \
               "r12 we_fake.c fake_mode 1" "r16 we_fake.c fake_by_name 3" "r19 we_fake.c fake_no_identity 1" \
               "r13 we_fake.c fake_close 8" \
-              "r14 we_fake.c fake_project 7" \
+              "r14 we_fake.c fake_project 8" \
               "r17 we_fake_r17a.c fileop_job_fill_temp 1" \
               "r17 we_fake_r17b.c fileop_job_fill_temp 2" \
               "r17 we_fake_r17c.c fileop_job_fill_temp 1" \
