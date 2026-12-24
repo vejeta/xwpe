@@ -386,6 +386,20 @@ def test_a_step_reported_twice_ticks_nothing_more(tmp_path):
 
 
 # @scenario SC-ai-agent-69
+def test_a_long_step_whose_text_begins_another_is_ticked_alone_also_when_reported_twice(tmp_path):
+    """The plan's first step is its second step's text and more.  The second step's whole text, reported twice,
+    ticks the second step only: it is not taken for words of the first, not even once the second is done."""
+    short = "%s tail" % LONG_STEP_HEAD
+    plan = "TOOL plan\n- %s and more\n- %s\n@@END" % (short, short)
+    report = "TOOL step_done %s" % short
+    reply = "@@TURN@@".join([plan, report, report, "DONE laid out"])
+    messages, pane, txt, _scr, alive = _run_plan(tmp_path, reply, [LAID_OUT], cols=460, rows=30)
+    assert alive, "the editor died on the report"
+    ticks = [tick for tick, _text in _last_checklist(messages)[1]]
+    assert ticks == [" ", "x"], _evidence(messages, pane, txt)
+
+
+# @scenario SC-ai-agent-69
 def test_two_steps_with_one_text_are_ticked_one_after_the_other(tmp_path):
     """"run the tests" twice in a plan of three: the report of that text ticks the first pending step of it."""
     plan = "TOOL plan\n- run the tests\n- mend the code\n- run the tests\n@@END"

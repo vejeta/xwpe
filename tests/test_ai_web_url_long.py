@@ -236,14 +236,15 @@ def test_w12_a_move_without_an_address_says_so_and_a_304_is_not_a_move(tmp_path,
 
 
 # @scenario SC-ai-web-url-long-08
-def test_w8_a_page_that_moved_tells_the_model_where_to(tmp_path):
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_w8_a_page_that_moved_tells_the_model_where_to(tmp_path, status):
     target = "http://127.0.0.1:1/the/new/place?x=1"
-    srv = _moved_server(target)
+    srv = _moved_server(target, status)
     try:
         told = _model_reads(tmp_path, srv, "http://127.0.0.1:%d/old" % srv.server_address[1])
     finally:
         _stop(srv)
-    assert "HTTP 302" in told and target in told, told[-600:]
+    assert "HTTP %d" % status in told and target in told, told[-600:]
     assert "nothing matched" not in told, told[-600:]
 
 

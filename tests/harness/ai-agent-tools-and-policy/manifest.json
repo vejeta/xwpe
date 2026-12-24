@@ -671,6 +671,13 @@
    "id": "SC-ai-agent-69",
    "requirement": "The plan checklist",
    "layer": "ncurses",
+   "test": "tests/test_ai_plan_checklist.py::test_a_long_step_whose_text_begins_another_is_ticked_alone_also_when_reported_twice",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-69",
+   "requirement": "The plan checklist",
+   "layer": "ncurses",
    "test": "tests/test_ai_plan_checklist.py::test_a_step_is_ticked_by_its_number",
    "status": "new"
   },

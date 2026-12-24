@@ -59,6 +59,36 @@ def test_d1_a_long_answer_line_is_shown_whole(tmp_path):
     assert END_MARK in pane, pane[-600:]
 
 
+# The stand-in of a hosted engine: it answers a turn with one long line, as the engine's stream carries it.
+HOSTED_ENGINE = r'''
+import json, sys
+text = sys.argv[1]
+sys.stdin.readline()
+print(json.dumps({"type": "system", "subtype": "init", "tools": [], "mcp_servers": []}), flush=True)
+print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}), flush=True)
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "done"}), flush=True)
+sys.stdin.readline()
+'''
+
+
+# @scenario SC-ai-tool-line-shown-02
+@requires("enable-ai-agent-host")
+def test_d2_a_long_line_of_a_hosted_engine_is_shown_whole(tmp_path):
+    engine = tmp_path / "engine.py"
+    engine.write_text(HOSTED_ENGINE)
+    env = dict(_env(tmp_path, "unused"), XWPE_AI_AGENT_ENGINE="claude-code",
+               XWPE_AI_HOST_CMD="python3 %s '%s'" % (engine, _long_line("HOSTED")))
+    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        s.key(ALT.AI)
+        s.key("g", delay=0.5)
+        s.key("task")
+        s.key("\r", delay=0.8)
+        assert wait_until(s, lambda: "HOSTED" in "\n".join(s.display()) or END_MARK in "\n".join(s.display()),
+                          POLL_S, what="the engine's line"), _trace(tmp_path)[-800:]
+        pane = "\n".join(pane_text_with_history(s, [END_MARK]))
+    assert END_MARK in pane, pane[-600:]
+
+
 # @scenario SC-ai-tool-line-shown-03
 def test_d3_a_long_thought_before_a_tool_line_is_shown_whole(tmp_path):
     reply = _long_line("THOUGHT") + "\nTOOL run_command true@@TURN@@DONE ok"

@@ -2,6 +2,7 @@
  "capability": "ai-tool-line-shown",
  "scenarios": [
   {"id": "SC-ai-tool-line-shown-01", "requirement": "A line of the answer 1500 bytes long is shown whole", "layer": "ncurses", "test": "tests/test_ai_tool_line_shown.py::test_d1_a_long_answer_line_is_shown_whole", "status": "new"},
+  {"id": "SC-ai-tool-line-shown-02", "requirement": "A line of a hosted engine 1500 bytes long is shown whole", "layer": "ncurses", "test": "tests/test_ai_tool_line_shown.py::test_d2_a_long_line_of_a_hosted_engine_is_shown_whole", "status": "new"},
   {"id": "SC-ai-tool-line-shown-03", "requirement": "A thought of 1500 bytes before a tool line is shown whole", "layer": "ncurses", "test": "tests/test_ai_tool_line_shown.py::test_d3_a_long_thought_before_a_tool_line_is_shown_whole", "status": "new"},
   {"id": "SC-ai-tool-line-shown-04", "requirement": "A reply of two plain lines in the multi-file mode shows both", "layer": "ncurses", "test": "tests/test_ai_tool_line_shown.py::test_d4_a_plan_reply_of_two_plain_lines_shows_both", "status": "new"},
   {"id": "SC-ai-tool-line-shown-05", "requirement": "A command record is whole up to 4096 bytes and longer ones end with the size", "layer": "ncurses", "test": "tests/test_ai_tool_line_shown.py::test_d5_a_long_command_record_is_whole_or_says_its_size", "status": "new"},
