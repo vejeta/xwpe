@@ -61,6 +61,14 @@ GATE_LANG = {"pdb": "py", "gdb": "c", "dlv": "go", "gdb-dap": "rust", "lldb-dap"
 # Which of the two adapters debugs a Rust program.
 ADAPTER = {"gdb-dap": {"XWPE_DAP_ADAPTER": "gdb"}, "lldb-dap": {"XWPE_DAP_ADAPTER": "lldb"}}
 EACH = pytest.mark.parametrize("name", list(DEBUGGERS))
+# jdb ends a session in its own words and by its own way, so it stands in the rows about the end.
+JAVA = {
+    "asks": 'public class P {\n  public static void main(String[] a) throws Exception {\n    System.out.print("name? ");\n    String n = new java.util.Scanner(System.in).next();\n    System.out.println("got " + n);\n  }\n}\n',
+    "ticks": 'public class P {\n  public static void main(String[] a) throws Exception {\n    for (int n = 0; n < 3; n++) {\n      System.out.println("tick " + n);\n' + program_gate.MARKER + '\n    }\n  }\n}\n',
+}
+ENDING = dict(DEBUGGERS, jdb=("P.java", JAVA, ("jdb", "javac")))
+GATE_LANG["jdb"] = "java"
+EACH_END = pytest.mark.parametrize("name", list(ENDING))
 
 
 def _under_lldb_too(table):
@@ -94,7 +102,7 @@ def _ticks(w):
 
 
 def _run(tmp_path, name, case):
-    filename, programs, tools = DEBUGGERS[name]
+    filename, programs, tools = ENDING[name]
     require(*tools)
     return _session(tmp_path, name, programs[case], filename)
 
@@ -419,13 +427,13 @@ def _types_on_after_the_end(w, source, end="Program exited", key="x"):
 
 
 # @scenario SC-debug-178
-@EACH
+@EACH_END
 def test_the_programs_end_leaves_him_where_he_answers_it(tmp_path, name):
     with _run(tmp_path, name, "asks") as w:
         _go(w, "name?")
         w.key(CTRL_G, "p", delay=0.4)
         w.key("bob\r", delay=0.0)
-        _types_on_after_the_end(w, DEBUGGERS[name][1]["asks"])
+        _types_on_after_the_end(w, ENDING[name][1]["asks"])
 
 
 # @scenario SC-debug-178
@@ -440,9 +448,9 @@ def test_the_end_of_a_run_leaves_him_where_he_answers_it(tmp_path):
 
 
 # @scenario SC-debug-178
-@EACH
+@EACH_END
 def test_the_programs_end_leaves_him_in_the_middle_of_a_line(tmp_path, name):
-    filename, programs, tools = DEBUGGERS[name]
+    filename, programs, tools = ENDING[name]
     require(*tools)
     gate = program_gate.ProgramGate(tmp_path)
     source = gate.fill(programs["ticks"], GATE_LANG[name])

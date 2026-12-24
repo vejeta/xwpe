@@ -17498,8 +17498,8 @@ def test_the_stack_window_says_so_when_its_frames_are_past_the_bound(tmp_path):
                          STEP_TIMEOUT_S), \
             "the Stack window should say the answer was too long:\n%s" \
             % _screen(w)
+        assert _wait_for(w, lambda: _mark_line(w) == DEEP_STACK_BREAK, STEP_TIMEOUT_S), _screen(w)
         assert "Program exited" not in _screen(w), _screen(w)
-        assert _mark_line(w) == DEEP_STACK_BREAK, _screen(w)
 
 
 # @scenario SC-debug-68
