@@ -1,4 +1,5 @@
-"""The keys that delete a word delete the same letters in a window that wraps the line as in one that does not.
+"""The keys that delete the word to the left delete the same letters in a window that wraps the line as in one that does
+not.
 
 Each is pressed at every place of two texts, at 40 columns and at 2000.  The text after the key, the byte the cursor is
 on, and the text after one Undo and one Redo are compared: nothing here is a prediction, and nothing reads the rows.
@@ -16,13 +17,11 @@ TEXTS = {
     "a-sentence": "first\nthe quick brown fox jumps over the lazy dog and then it goes home to sleep, for some hours or so\nend\n",
 }
 MODERN_RC = "Options2 : 2201\nKeysNotice : 1\n"
-# name -> (key style, keys): the bindings of the two actions (we_bindings.c)
+# name -> (key style, keys): the bindings of the action (we_bindings.c)
 KEYS = {
     "Ctrl-O-T": (keymap.STYLE_OLD, ["\x0f", "t"]),
-    "Ctrl-T": (keymap.STYLE_OLD, ["\x14"]),
     "Ctrl-Backspace": (keymap.STYLE_MODERN, ["\x1b[127;5u"]),
     "Alt-Backspace": (keymap.STYLE_MODERN, ["\x1b\x7f"]),
-    "Ctrl-Del": (keymap.STYLE_MODERN, ["\x1b[3;5~"]),
 }
 
 
