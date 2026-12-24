@@ -8271,7 +8271,8 @@ NO_PROGRAM_GDB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 # @scenario SC-debug-17
 def test_a_launch_gdb_refuses_after_it_accepted_the_start_ends_the_session(tmp_path):
     _need("rustc", "gdb")
-    env = {"XWPE_DAP_ADAPTER": "gdb",
+    trace = tmp_path / "ui.trace"
+    env = {"XWPE_DAP_ADAPTER": "gdb", "XWPE_UI_TRACE": str(trace),
            "PATH": NO_PROGRAM_GDB_DIR + ":" + os.environ.get("PATH", "")}
     with WpeSession(str(tmp_path), RUST_ABORTS, filename="main.rs", wait=2.0,
                     env_extra=env) as w:
@@ -8280,6 +8281,8 @@ def test_a_launch_gdb_refuses_after_it_accepted_the_start_ends_the_session(tmp_p
                          RUST_START_TIMEOUT_S), \
             "gdb's words about the program that is not there should be said:\n%s" \
             % _screen(w)
+        # A box the editor raised at the turn takes its Enter only after its second.
+        assert wait_trace(w, trace, NOTICE_QUIET_LINE, START_TIMEOUT_S), ui_trace_tail(trace)
         w.key("\r", delay=0.8)
         assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
             "the session should be over:\n%s" % _screen(w)
