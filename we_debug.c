@@ -3183,9 +3183,24 @@ static void e_d_run_on_stop(void)
  e_d_run_stop_tail(cn, ops);
 }
 
+/* What the screen's owner calls the bars drawn after a run that is over. */
+#define E_D_BARS_AFTER_RUN_WHAT "the bars after a run that is over"
+
+/**
+ * e_d_bars_after_run_show - The bars of the state the editor is in, drawn when the screen is free.
+ * @data: the editor.
+ */
+static void e_d_bars_after_run_show(void *data)
+{
+ e_refresh_editor_bars((ECNT *)data);
+}
+
 /**
  * e_d_run_on_gone - The debugger went away while the program ran: the
  * session ends, and the user reads why.
+ *
+ * The bar stops naming Pause for a run that is over: at once when no box is
+ * open, else when it has closed.
  */
 static void e_d_run_on_gone(void)
 {
@@ -3193,7 +3208,7 @@ static void e_d_run_on_gone(void)
 
  e_d_run_unwatch();
  e_d_quit(e_d_run_window(cn));
- e_refresh_editor_bars(WpeEditor);       /* the bar stops naming Pause for a run that is over */
+ wpe_paint_show(e_d_bars_after_run_show, WpeEditor, E_D_BARS_AFTER_RUN_WHAT);
 }
 
 /**
