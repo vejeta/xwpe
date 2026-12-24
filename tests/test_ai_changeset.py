@@ -1329,9 +1329,15 @@ def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", aft
                 except AssertionError as shown:     # the frame of the pane is drawn in two steps; the words stay
                     out["screen_after_stop"] = str(shown)[:1500]
                 if quit_instead:
-                    s.key(ESC, delay=2.0)                 # Esc = later: the review box lets go of his keys
-                    s.key("\033x", delay=2.0)             # Alt-X: the quit's question
-                    out["screen_after_quit"] = "\n".join(r.rstrip() for r in s.display(drain=0) if r.strip())
+                    # Esc = later lets the review box go (the review reads again when it was stopped meanwhile and
+                    # may need a second Esc); Alt-X then asks the quit's question.  A key the box does not know
+                    # answers nothing, so he leaves the review first, as a user does.
+                    for _ in range(3):
+                        s.key(ESC, delay=2.0)
+                        s.key("\033x", delay=2.0)
+                        out["screen_after_quit"] = "\n".join(r.rstrip() for r in s.display(drain=0) if r.strip())
+                        if "Quit xwpe?" in out["screen_after_quit"]:
+                            break
                     s.key(ENTER_KEY, delay=1.0)           # and Enter takes the answer that loses nothing: save
                     out["end"] = wait_until(s, lambda: not s.alive(), 60, what="the editor to close")
                 else:

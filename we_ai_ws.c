@@ -10092,7 +10092,7 @@ typedef struct {
  int             leader;
  int             moved;           /* the branch is not at the review's head any more (set by ws_hookcmt_ours) */
  int             over;            /* nothing holds the stopped hooks' output any more (ws_hookcmt_gone) */
- char            dir[WPE_PATH_SIZE];   /* the folder of the review this run belongs to: it is settled only there */
+ char            review_dir[WPE_PATH_SIZE];   /* the folder of the review this run belongs to: it is settled only there */
  const char     *why;            /* "stopped" or "out of time", for the look after a stop */
 } WsHookCommit;
 
@@ -10180,34 +10180,6 @@ static int ws_hookcmt_git(const char *folder, const char *tpl, const WsRoomInput
  return status;
 }
 
-#define WS_HOOKCMT_IN(leaf) "\"$" WS_ROOM_IN_VAR "/" leaf "\""
-#define WS_HOOKCMT_OUT(leaf) "\"$" WS_ROOM_OUT_VAR "/" leaf "\""
-#define WS_HOOKCMT_TOP \
- "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && : > " WS_HOOKCMT_OUT("fix") "; "
-#define WS_HOOKCMT_RESET \
- "if [ -s " WS_HOOKCMT_OUT("fix") " ]; then GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=" \
- WS_HOOKCMT_OUT("fix") " --pathspec-file-nul 2>&1; fi"
-
-/* No commit was made: take away what the commit line did and the user did not do since.  An entry that
-   is still an intent to add shows as an added file in the work tree's own diff; one he staged since (his own
-   `git add`) does not, and stays.  A removal of a path under a new folder is taken away only while it is
-   still a staged removal.  The lists are read from files, so no length of names stops it. */
-#define WS_HOOKCMT_FIX_NOT_MADE \
- WS_HOOKCMT_TOP \
- "if [ -s " WS_HOOKCMT_IN("names") " ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only --diff-filter=A -- < " \
- WS_HOOKCMT_IN("names") " >> " WS_HOOKCMT_OUT("fix") "; fi; " \
- "if [ -s " WS_HOOKCMT_IN("gone") " ]; then xargs -0 " WS_GIT_WORD " diff-index -z --cached --name-only --diff-filter=D HEAD -- < " \
- WS_HOOKCMT_IN("gone") " >> " WS_HOOKCMT_OUT("fix") "; fi; " WS_HOOKCMT_RESET
-
-/* Our commit was made: a listed file that is changed both between the index and the work tree and between
-   HEAD and the index is the staging a formatter hook left at the bytes before it; a file he staged whole
-   since is the same in the index and the work tree, and stays staged. */
-#define WS_HOOKCMT_FIX_MADE \
- WS_HOOKCMT_TOP \
- "if [ -s " WS_HOOKCMT_IN("names") " ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only -- < " \
- WS_HOOKCMT_IN("names") " > " WS_HOOKCMT_OUT("mm") "; fi; " \
- "if [ -s " WS_HOOKCMT_OUT("mm") " ]; then GIT_LITERAL_PATHSPECS=1 xargs -0 " WS_GIT_WORD " diff-index -z --cached --name-only HEAD -- < " \
- WS_HOOKCMT_OUT("mm") " > " WS_HOOKCMT_OUT("fix") "; fi; " WS_HOOKCMT_RESET
 
 /**
  * ws_hookcmt_reset - Put the index right after the line: his own staged files stay, ours are as git left them.
@@ -10216,6 +10188,29 @@ static int ws_hookcmt_git(const char *folder, const char *tpl, const WsRoomInput
  */
 static void ws_hookcmt_reset(const WsHookCommit *a, int made)
 {
+ /* No commit was made: take away what the commit line did and the user did not do since.  An entry that
+    is still an intent to add shows as an added file in the work tree's own diff; one he staged since (his own
+    `git add`) does not, and stays.  A removal of a path under a new folder goes only while it is still a
+    staged removal.  Our commit was made: a listed file changed both between the index and the work tree and
+    between HEAD and the index is the staging a formatter hook left at the bytes before it; a file he staged
+    whole since is the same in the index and the work tree, and stays staged.  The lists are read from files,
+    so no length of names stops it. */
+ static const char not_made[] =
+  "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && : > \"$" WS_ROOM_OUT_VAR "/fix\"; "
+  "if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only --diff-filter=A -- "
+  "< \"$" WS_ROOM_IN_VAR "/names\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
+  "if [ -s \"$" WS_ROOM_IN_VAR "/gone\" ]; then xargs -0 " WS_GIT_WORD " diff-index -z --cached --name-only --diff-filter=D HEAD -- "
+  "< \"$" WS_ROOM_IN_VAR "/gone\" >> \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
+  "if [ -s \"$" WS_ROOM_OUT_VAR "/fix\" ]; then GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$"
+  WS_ROOM_OUT_VAR "/fix\" --pathspec-file-nul 2>&1; fi";
+ static const char was_made[] =
+  "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && : > \"$" WS_ROOM_OUT_VAR "/fix\"; "
+  "if [ -s \"$" WS_ROOM_IN_VAR "/names\" ]; then xargs -0 " WS_GIT_WORD " diff-files -z --name-only -- "
+  "< \"$" WS_ROOM_IN_VAR "/names\" > \"$" WS_ROOM_OUT_VAR "/mm\"; fi; "
+  "if [ -s \"$" WS_ROOM_OUT_VAR "/mm\" ]; then GIT_LITERAL_PATHSPECS=1 xargs -0 " WS_GIT_WORD " diff-index -z --cached --name-only HEAD -- "
+  "< \"$" WS_ROOM_OUT_VAR "/mm\" > \"$" WS_ROOM_OUT_VAR "/fix\"; fi; "
+  "if [ -s \"$" WS_ROOM_OUT_VAR "/fix\" ]; then GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$"
+  WS_ROOM_OUT_VAR "/fix\" --pathspec-file-nul 2>&1; fi";
  WsRoomInput in[2];
  char *names, *gone = NULL;
  size_t nlen = 0, glen = 0, nin = 0;
@@ -10229,7 +10224,7 @@ static void ws_hookcmt_reset(const WsHookCommit *a, int made)
  if (names) { in[nin].leaf = "names"; in[nin].bytes = names; in[nin].len = nlen; nin++; }
  if (gone) { in[nin].leaf = "gone"; in[nin].bytes = gone; in[nin].len = glen; nin++; }
  if (nin) {
-  rc = ws_hookcmt_git(a->dir, made ? WS_HOOKCMT_FIX_MADE : WS_HOOKCMT_FIX_NOT_MADE, in, nin);
+  rc = ws_hookcmt_git(a->review_dir, made ? was_made : not_made, in, nin);
   wpe_ai_trace("changeset hooks reset made=%d status=%d", made, rc);
  }
  free(names);
@@ -10334,7 +10329,7 @@ static int ws_hookcmt_settle_pending(FENSTER *f)
  WsHookCommit *a = ws_hook_pending;
 
  if (!a || !f) return 0;
- if (strcmp(a->dir, ck_dir) != 0) return 0;          /* the review of another folder: settled when it is the one shown */
+ if (strcmp(a->review_dir, ck_dir) != 0) return 0;         /* the review of another folder: settled when it is the one shown */
  wpe_ai_trace("changeset hooks settle pending rest_gone=%d", wpe_child_rest_gone(a->leader));
  if (!wpe_child_rest_gone(a->leader)) {
   ws_say_notice(f, "[AI] a program of your stopped hooks still runs: whether the commit was made is not known yet.");
@@ -10455,7 +10450,7 @@ static WsHookCommit *ws_hookcmt_begin(FENSTER *f, WsStage *stage, const WsCommit
  }
  a->ask = readask;
  WPE_FMT_SHOWN(a->old_head, "%s", where->head);
- WPE_FMT_SHOWN(a->dir, "%s", ck_dir);
+ WPE_FMT_SHOWN(a->review_dir, "%s", ck_dir);
  ws_hookcmt_use(a);
  wpe_contain_hooks_real_files(1);
  if (ws_hook_wait_begin(w, cmd, stage, &a->use) != 0) {
@@ -17778,7 +17773,18 @@ static void ws_review_over(void)
  ck_clear();
 }
 
+static int ws_changeset_review_rounds(FENSTER *f);
+
+/** wpe_ai_changeset_review - See we_ai.h.  Whatever way the review is left, the hooks he stopped are settled then. */
 int wpe_ai_changeset_review(FENSTER *f)
+{
+ int kept = ws_changeset_review_rounds(f);
+
+ (void)ws_hookcmt_settle_pending(f);                 /* he leaves the review: what the stopped hooks left is read now */
+ return kept;
+}
+
+static int ws_changeset_review_rounds(FENSTER *f)
 {
  int round, kept = 0;
 
