@@ -81,8 +81,10 @@ void  wpe_ai_resume_id_take_last(char **slot);
 /* How long a command run for a tool result may take, in seconds, before the
  * editor ends it and tells the model it timed out: the AIToolTimeout key,
  * overridable with XWPE_AI_TOOL_TIMEOUT.  Every command the assistant runs
- * (the agent's run_command, the read tools, the post-edit hook) shares it. */
-#define WPE_AI_TOOL_TIMEOUT_DEFAULT 60
+ * (the agent's run_command, the read tools, the post-edit hook) shares it.
+ * Ten minutes, so a cold build or a test suite is not ended half way; Esc ends
+ * a command at any time. */
+#define WPE_AI_TOOL_TIMEOUT_DEFAULT 600
 /* The largest timeout accepted, a day: a longer value is a typing slip, and a
  * day's milliseconds still fit the 32-bit arithmetic a deadline is counted in
  * on every platform (86400000), where a value past 2147483 s does not. */
@@ -290,8 +292,8 @@ const char  *wpe_ai_project_scope_name(int scope);
 
 /* How many bytes of the instructions file the prompt carries: the
  * AIProjectInstructionsMax key, overridable with
- * XWPE_AI_PROJECT_INSTRUCTIONS_MAX.  The default stays small so the file cannot
- * crowd a local model's window; the pane line that reports a cut names the
+ * XWPE_AI_PROJECT_INSTRUCTIONS_MAX.  Unnamed, the bound is an eighth of the
+ * model's window and never less than the number below; the pane line that reports a cut names the
  * key.  The buffers are allocated from the bound, so the cap only keeps a
  * mistyped value from asking for memory no instructions file needs. */
 #define WPE_AI_PROJECT_MAX_DEFAULT 4095
@@ -377,7 +379,8 @@ char *wpe_ai_shell_quote_dup(const char *src);
 typedef struct wpe_ai_capture wpe_ai_capture;
 typedef void (*wpe_ai_captured_fn)(char *result, int status, int timed_out, void *ud);
 /* @with_net: the command has the network the web switch gives (the open one with the switch on); 0 closes it, as it
-   is when the switch is off. */
+   is when the switch is off; WPE_AI_NET_THIS_COMMAND opens it for this command, whatever the switch says. */
+#define WPE_AI_NET_THIS_COMMAND 2
 wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int with_git, int with_net,
                                           wpe_ai_captured_fn done, void *ud);
 /* Esc or the task's end: the command is ended, @done never comes. */
@@ -398,7 +401,8 @@ void wpe_ai_wait_box_close(struct wpe_ai_wait_box *b);
  * @done gets those bytes whatever the end (a timeout keeps them too, timed_out says it).  The bytes that
  * fell out of the ring are WPE_AI_HOOK_SAID_MAX's complement, said by wpe_ai_capture_dropped() inside @done. */
 #define WPE_AI_HOOK_SAID_MAX (256 * 1024)
-wpe_ai_capture *wpe_ai_capture_start_hooks(const char *cmd, int timeout_s, wpe_ai_captured_fn done, void *ud);
+/* @own: the user asked for his own network and his home to read, for this one run. */
+wpe_ai_capture *wpe_ai_capture_start_hooks(const char *cmd, int timeout_s, int own, wpe_ai_captured_fn done, void *ud);
 /* The user's edit hook (AIEditHook) on a file, run on the loop: the editor takes keys while it runs.
  * @done gets the first bytes of its output, its status and whether the bound fired, once; NULL when it
  * could not be started.  wpe_ai_capture_cancel ends it and @done never comes. */
@@ -773,6 +777,7 @@ int wpe_ai_replacement_expands(const char *new_text);
 /* ----- editor entry points (we_ai_ui.c) --------------------------------- */
 struct FNST;                        /* editor window (edit.h)                 */
 int  e_ai_ui_key(struct FNST *f);   /* Alt-B: open/prompt the AI assistant    */
+int  e_ai_first_look(struct FNST *f, int c, int pasted);   /* every key of the key loop, before anything else: 1 when it was the assistant's */
 int  e_ai_menu(struct FNST *f);     /* bottom-bar "Alt-B AI" click: action menu */
 int  wpe_ai_busy(void);             /* a background AI task (async Edit) is running */
 void wpe_ai_cancel(void);           /* tear down the running background task       */
@@ -814,6 +819,9 @@ int  wpe_ai_changeset_keep(struct FNST *f, int whole);
 int  wpe_ai_changeset_files(void);
 /* The run may have written: the next question how many files looks again. */
 void wpe_ai_changeset_stale(void);
+/* The run is over and was looked at, and something may have been written after it: the next look reads the files
+   again, and names what is not as the run left it as changed since. */
+void wpe_ai_changeset_look_again(void);
 /* At a start: take over the review an earlier editor left unanswered in this window's workspace.
  * Returns how many files it names, 0 when there is none. */
 int  wpe_ai_changeset_load_kept(struct FNST *f);
@@ -954,6 +962,15 @@ int   wpe_ai_scope_grant(const char *dir);
 int   wpe_ai_scope_grant_count(void);
 const char *wpe_ai_scope_grant_at(int i);
 void  wpe_ai_scope_grant_withdraw(int i);
+/* The folders the user keeps open for reading in every session (AIReadRoots):
+ * his "always" in a read box adds one, the Read folders menu takes one back.
+ * wpe_ai_scope_can_keep is 0 for his home folder, for "/" and for a name the
+ * colon separated key cannot hold. */
+int   wpe_ai_scope_can_keep(const char *dir);
+int   wpe_ai_scope_keep(const char *dir);
+int   wpe_ai_scope_kept_count(void);
+char *wpe_ai_scope_kept_at(int i);               /* malloc'd, NULL when there is none */
+int   wpe_ai_scope_kept_remove(int i);
 /* The directories the hosted engine is told it may read (the session's
  * grants and the persistent roots), as a NULL-terminated malloc'd array of
  * malloc'd paths (free with wpe_ai_free_list(list, n)); returns the count. */

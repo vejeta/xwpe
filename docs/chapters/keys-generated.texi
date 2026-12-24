@@ -232,7 +232,7 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item Multi-file edit @tab Plan an edit over several files @tab @kbd{Alt-A F} @tab @kbd{Alt-A F} @tab
 @item Agent (tools) @tab Let the assistant use its tools @tab @kbd{Alt-A G} @tab @kbd{Alt-A G} @tab
 @item Build and fix (agent) @tab Let the assistant build and fix the errors @tab @kbd{Alt-A B} @tab @kbd{Alt-A B} @tab
-@item Permissions @tab Change what the assistant may do @tab @kbd{Alt-A Y} @tab @kbd{Alt-A Y} @tab
+@item Permission policy @tab Change what the assistant may do @tab @kbd{Alt-A Y} @tab @kbd{Alt-A Y} @tab
 @item Read folders @tab Withdraw a folder the assistant may read @tab @kbd{Alt-A R} @tab @kbd{Alt-A R} @tab
 @item Containment info @tab Show how far the assistant's commands are contained @tab @kbd{Alt-A I} @tab @kbd{Alt-A I} @tab
 @item Clear conversation @tab Start a new conversation @tab @kbd{Alt-A N} @tab @kbd{Alt-A N} @tab

@@ -139,6 +139,7 @@ typedef struct {
 struct WpeGitWatch {
  char root[WPE_PATH_SIZE], home[WPE_PATH_SIZE], held_base[WPE_PATH_SIZE], held_dir[WPE_PATH_SIZE];
  int with_git, heldfd, seq, nheld, partial;
+ int began;                                   /* it watches a command of this editor (not one read back from a journal) */
  time_t started;
  WpeGitScan scan;
  GwSnap *snaps;  size_t nsnaps;
@@ -1307,6 +1308,16 @@ static void gw_snap_one(WpeGitWatch *w, const WpeGitEntry *e)
  w->nsnaps++;
 }
 
+static unsigned gw_begun;                     /* the commands watched since the editor started */
+static unsigned gw_running;                   /* those not over yet */
+
+/** wpe_gitwatch_commands - See we_gitwatch.h. */
+unsigned wpe_gitwatch_commands(int *running)
+{
+ *running = gw_running > 0;
+ return gw_begun;
+}
+
 /** wpe_gitwatch_begin - See we_gitwatch.h. */
 WpeGitWatch *wpe_gitwatch_begin(const char *root, int with_git, const char *home, const char *held_base)
 {
@@ -1314,8 +1325,11 @@ WpeGitWatch *wpe_gitwatch_begin(const char *root, int with_git, const char *home
  char real[WPE_PATH_SIZE];
  size_t i;
 
+ gw_begun++;
  if (!w)
   return NULL;
+ w->began = 1;
+ gw_running++;
  w->heldfd = -1;
  if (!realpath(root, real) || wpe_path_copy(w->root, sizeof w->root, real) != 0 || gw_anchor_add(w, w->root) != 0) {
   wpe_gitwatch_free(w);
@@ -2446,6 +2460,8 @@ void wpe_gitwatch_free(WpeGitWatch *w)
 
  if (!w)
   return;
+ if (w->began)
+  gw_running--;
  for (i = 0; i < w->ndirs; i++)
   gw_dir_free(&w->dirs[i]);
  free(w->dirs);

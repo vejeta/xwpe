@@ -182,6 +182,15 @@ void wpe_lock_lost_text(const WpeLockProfile *p, int abi, char *out, size_t n);
 int wpe_lock_apply(const WpeLockProfile *p, WpeLockResult *r);
 
 /**
+ * Keep this process, and what it becomes, from the abstract sockets made outside it, and restrict nothing else.
+ *
+ * What the user gets: a program that has his own network (his hosted command) cannot reach his desktop's X
+ * server or a bus through a name that no folder hides, and type into his windows.
+ * Return: 0 when it is held, 1 when the kernel cannot (Landlock before version 6), -1 when it failed.
+ */
+int wpe_lock_scope_abstract(void);
+
+/**
  * Measure what the profile of the no-bwrap step holds, on a child of this
  * process, and fill @r->held, asked, missing and missing_text.  The child puts
  * the same restrictions on itself and then tries each canary (we_contain_lock.c)

@@ -129,6 +129,20 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-options-14c",
+   "requirement": "Backend selection",
+   "layer": "config-file",
+   "test": "tests/test_ai_yes_covers.py::test_with_a_command_of_his_own_the_bar_names_it",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-14b",
+   "requirement": "Backend selection",
+   "layer": "config-file",
+   "test": "tests/test_ai_options_persist.py::test_the_agent_follows_the_pick_of_the_claude_cli_and_built_in_stays_selectable",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-options-14",
    "requirement": "Backend selection",
    "layer": "config-file",
@@ -505,6 +519,13 @@
    "requirement": "Advanced sub-dialog",
    "layer": "ncurses",
    "test": "tests/test_ai_options_contracts.py::test_advanced_dialog_shows_both_explanatory_lines",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-options-42b",
+   "requirement": "Advanced sub-dialog",
+   "layer": "ncurses",
+   "test": "tests/test_ai_advanced_limit.py::test_the_command_limit_is_a_field_of_the_advanced_dialog",
    "status": "new"
   },
   {

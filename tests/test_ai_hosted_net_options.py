@@ -28,7 +28,6 @@ def known_red(finding):
 
 
 # @scenario SC-ai-hosted-net-field-label
-@known_red("USABILITY-AUDIT-AI item 1: the field is still called 'Allowed hosts', as a list that opens something")
 def test_the_hosts_field_says_it_narrows_the_network(tmp_path):
     _write_config(tmp_path, ["AIBackend : 4", "%s : files.example.test" % KEY])
     with WpeSession(str(tmp_path), SEED, env_extra=_env_for_options(tmp_path), filename="t.c") as s:

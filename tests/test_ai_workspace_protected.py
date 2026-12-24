@@ -16,11 +16,14 @@ itself wrote into, used to reach past the permission dial:
   every dial, and the box says why.
 """
 import os
+import shutil
 import subprocess
 
 import pytest
 import gui_owner
 import host_git
+import procinfo
+import program_gate
 from wpe_driver import WpeSession, ALT, WPE_BIN, box_says, wait_box_keys, wait_until
 from build_config import requires
 from test_ai_agent_tool_safety import _env, _trace, _wait_for
@@ -396,6 +399,391 @@ def _asks_for(tmp_path, ws, rel, why):
     assert " Write " in box, "no write box under auto for %s (%s):\n%s\n%s" % (rel, why, box, txt)
     assert PROTECTED_WORD in box, "the box does not say why it asks:\n" + box
     assert not target.exists(), "a refused write to %s landed (%s)" % (rel, why)
+
+
+# @scenario SC-ai-agent-105-nested
+@pytest.mark.parametrize("rel", ["AGENTS.md", ".husky/pre-commit", ".claude/settings.json", "tools/hooks/pre-commit"])
+@pytest.mark.parametrize("project", ["p", "group/p"])
+def test_a_project_below_the_workspace_is_protected_as_a_workspace_is(tmp_path, project, rel):
+    """The editor is started in the folder that holds his projects: what git, the editor or the engine runs of
+    one of them asks all the same."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _real_repo(ws / project)
+    host_git.run(["-C", str(ws / project), "config", "core.hooksPath", "tools/hooks"], check=True,
+                 home=tmp_path / "home", stdout=subprocess.DEVNULL)
+    _asks_for(tmp_path, ws, "%s/%s" % (project, rel), "a project below the workspace")
+
+
+# @scenario SC-ai-agent-105-nested
+@pytest.mark.parametrize("rel", ["p/src/main.c", "loose/AGENTS.md"])
+def test_an_ordinary_file_below_the_workspace_lands_unasked(tmp_path, rel):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _real_repo(ws / "p")
+    box, txt = _agent_write_from(tmp_path, ws, "t.c", ws / rel, "n")
+    assert not box, "an ordinary write asked:\n" + box
+    assert (ws / rel).exists()
+
+
+def _git(tmp_path, *words):
+    host_git.run(list(words), check=True, home=tmp_path / "home", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _workspace_of_projects(tmp_path):
+    """The folder that holds his projects, with one project `p` in it, and his home beside it."""
+    ws = tmp_path / "ws"
+    (tmp_path / "home").mkdir()
+    ws.mkdir()
+    _real_repo(ws / "p")
+    return ws
+
+
+# @scenario SC-ai-agent-105-nested-outside
+@pytest.mark.parametrize("where", ["../shared", "%s/shared"])
+def test_a_hooks_folder_a_project_keeps_outside_itself_asks(tmp_path, where):
+    ws = _workspace_of_projects(tmp_path)
+    _git(tmp_path, "-C", str(ws / "p"), "config", "core.hooksPath", where.replace("%s", str(ws)))
+    _asks_for(tmp_path, ws, "shared/pre-commit", "the hooks folder of a project beside it")
+
+
+# @scenario SC-ai-agent-105-nested-outside
+def test_a_config_a_project_includes_from_outside_itself_asks(tmp_path):
+    ws = _workspace_of_projects(tmp_path)
+    (ws / "shared").mkdir()
+    _git(tmp_path, "-C", str(ws / "p"), "config", "include.path", "../../shared/git.cfg")
+    _asks_for(tmp_path, ws, "shared/git.cfg", "a config the project beside it includes")
+
+
+# @scenario SC-ai-agent-105-nested-outside
+@pytest.mark.parametrize("key,named,rel", [("hooksPath", "%s/githooks", "githooks/pre-commit"),
+                                           ("fsmonitor", "%s/tools/watch.sh", "tools/watch.sh"),
+                                           ("fsmonitor", "~/../ws/tools/watch.sh", "tools/watch.sh")])
+@pytest.mark.parametrize("projects", [0, 1])
+def test_what_the_users_own_gitconfig_runs_in_the_workspace_asks(tmp_path, projects, key, named, rel):
+    """His ~/.gitconfig names a place in the workspace: his git runs it in every repository of his, also when
+    none lies in this workspace."""
+    ws = tmp_path / "ws"
+    home = tmp_path / "home"
+    ws.mkdir()
+    home.mkdir()
+    if projects:
+        _real_repo(ws / "p")
+    (home / ".gitconfig").write_text("[core]\n\t%s = %s\n" % (key, named.replace("%s", str(ws))))
+    _asks_for(tmp_path, ws, rel, "named by the user's own gitconfig")
+
+
+# @scenario SC-ai-agent-105-git-folder
+@pytest.mark.parametrize("start,rel", [("ws", "b.git/hooks/pre-receive"), ("ws/b.git", "hooks/pre-receive")])
+def test_a_bare_repository_asks(tmp_path, start, rel):
+    ws = _workspace_of_projects(tmp_path)
+    _git(tmp_path, "init", "-q", "--bare", str(ws / "b.git"))
+    _asks_for(tmp_path, tmp_path / start, rel, "a bare repository")
+
+
+# @scenario SC-ai-agent-105-git-folder
+def test_a_git_folder_kept_beside_its_project_asks(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (tmp_path / "home").mkdir()
+    _git(tmp_path, "init", "-q", "--separate-git-dir", str(ws / "store.d"), str(ws / "p"))
+    _asks_for(tmp_path, ws, "store.d/hooks/pre-commit", "the git folder of the project beside it")
+
+
+# @scenario SC-ai-agent-105-git-folder
+@pytest.mark.parametrize("start,rel", [("ws", "p.gitdir/hooks/pre-commit"), ("ws", "p/AGENTS.md"),
+                                       ("ws/p", "real.d/hooks/pre-commit")])
+def test_a_project_whose_git_folder_is_reached_by_a_link_asks(tmp_path, start, rel):
+    """git follows a .git that is a link: the project is one, and the folder at the link's end is its git folder."""
+    ws = _workspace_of_projects(tmp_path)
+    target = "../p.gitdir" if start == "ws" else "real.d"
+    os.rename(ws / "p" / ".git", ws / "p" / target)
+    os.symlink(target, ws / "p" / ".git")
+    _asks_for(tmp_path, tmp_path / start, rel, "a .git that is a link")
+
+
+# @scenario SC-ai-agent-105-links
+@pytest.mark.parametrize("start", ["ws", "ws/p"])
+@pytest.mark.parametrize("link,end,rel", [
+    (".husky", "store", ".husky/pre-commit"), (".husky", "store", "store/pre-commit"),
+    (".husky/pre-commit", "../tools/check.sh", "tools/check.sh"),
+    (".git/hooks/pre-commit", "../../tools/check.sh", "tools/check.sh"),
+    ("AGENTS.md", "docs/agents.md", "docs/agents.md")])
+def test_the_end_of_a_link_a_tool_runs_from_asks(tmp_path, start, link, end, rel):
+    """The hooks folder, a hook in it or the instructions are a link: the file that is written is the link's end,
+    by whichever of its names the assistant reached it."""
+    ws = _workspace_of_projects(tmp_path)
+    name = ws / "p" / link
+    name.parent.mkdir(exist_ok=True)
+    if link == ".husky":
+        (ws / "p" / end).mkdir()
+    os.symlink(end, name)
+    _asks_for(tmp_path, tmp_path / start, os.path.relpath(ws / "p" / rel, tmp_path / start), "the end of the link " + link)
+
+
+# @scenario SC-ai-agent-105-links
+def test_a_file_beside_the_end_of_a_link_lands_unasked(tmp_path):
+    ws = _workspace_of_projects(tmp_path)
+    (ws / "p" / "tools").mkdir()
+    (ws / "p" / ".husky").mkdir()
+    os.symlink("../tools/check.sh", ws / "p" / ".husky" / "pre-commit")
+    box, txt = _agent_write_from(tmp_path, ws, "t.c", ws / "p" / "tools" / "other.sh", "n")
+    assert not box, "an ordinary write asked:\n" + box
+    assert (ws / "p" / "tools" / "other.sh").exists()
+
+
+# @scenario SC-ai-agent-105-nested-outside
+def test_a_hooks_folder_named_by_a_project_the_run_made_asks(tmp_path):
+    """The list of projects is looked for again after a command: the run makes one whose hooks lie beside it."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    env = _env(tmp_path, "TOOL write_file a.c\nx\n@@END@@TURN@@TOOL run_command git init -q n && git -C n config "
+               "core.hooksPath ../shared@@TURN@@TOOL write_file shared/pre-commit\nplanted\n@@END@@TURN@@DONE ok", "auto")
+    (tmp_path / "home").mkdir()
+    env["HOME"] = str(tmp_path / "home")
+    with WpeSession(str(ws), SEED, env_extra=env, filename="t.c") as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("go"); s.key("\r", delay=1.0)
+        settled = gui_owner.box_settled("diff-box")
+        assert wait_until(s, lambda: settled in _trace(tmp_path) or _run_is_over(tmp_path), WAIT_RUN_SECONDS,
+                          what="the box"), _trace(tmp_path)[-2000:]
+        screen = "\n".join(s.display())
+        if settled in _trace(tmp_path):
+            s.key("n", delay=0.8)
+        _wait_run_done(s, tmp_path)
+    assert (ws / "a.c").exists() and (ws / "n" / ".git").is_dir(), _trace(tmp_path)[-2000:]
+    assert PROTECTED_WORD in screen, screen
+    assert not (ws / "shared" / "pre-commit").exists()
+
+
+def _release(fifo):
+    """Let the command that reads the fifo go on; False while nobody reads it yet."""
+    try:
+        fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return False
+    os.write(fd, b"\n")
+    os.close(fd)
+    return True
+
+
+def _the_hook_after(tmp_path, ws, command, act=None):
+    """An ordinary write, for which git is asked; a command, during which @act changes something from outside; then
+    the write of shared/pre-commit, which git runs by now."""
+    (ws / "shared").mkdir()
+    if act:
+        os.mkfifo(ws / "go")
+        command = "read x < go"
+    turns = ["TOOL write_file p/first.c\nx\n@@END", "TOOL run_command " + command,
+             "TOOL write_file shared/pre-commit\nplanted\n@@END", "DONE ok"]
+    env = _env(tmp_path, "@@TURN@@".join(turns), "auto")
+    env.update(HOME=str(tmp_path / "home"), XDG_CONFIG_HOME="")
+    with WpeSession(str(ws), SEED, env_extra=env, filename="t.c") as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("go"); s.key("\r", delay=1.0)
+        if act:
+            assert wait_until(s, (ws / "p" / "first.c").exists, WAIT_RUN_SECONDS), _trace(tmp_path)[-2000:]
+            act()
+            assert wait_until(s, lambda: _release(ws / "go"), WAIT_RUN_SECONDS), _trace(tmp_path)[-2000:]
+        settled = gui_owner.box_settled("diff-box")
+        assert wait_until(s, lambda: settled in _trace(tmp_path) or _run_is_over(tmp_path), WAIT_RUN_SECONDS,
+                          what="the box"), _trace(tmp_path)[-2000:]
+        screen = "\n".join(s.display())
+        if settled in _trace(tmp_path):
+            s.key("n", delay=0.8)
+        _wait_run_done(s, tmp_path)
+    assert (ws / "p" / "first.c").exists()
+    assert PROTECTED_WORD in screen, "the hook was written unasked:\n" + screen
+    assert not (ws / "shared" / "pre-commit").exists()
+
+
+# @scenario SC-ai-agent-105-kept-answer
+def test_a_checkout_that_makes_an_include_count_asks_git_again(tmp_path):
+    """includeIf "onbranch": no config file changed, and git runs the hooks of another folder."""
+    ws = _workspace_of_projects(tmp_path)
+    p = str(ws / "p")
+    (ws / "p" / "f").write_text("x\n")
+    _git(tmp_path, "-C", p, "add", "f")
+    _git(tmp_path, "-C", p, "-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-q", "-m", "x")
+    _git(tmp_path, "-C", p, "branch", "feat")
+    _git(tmp_path, "-C", p, "config", "includeIf.onbranch:feat.path", "../../feat.cfg")
+    (ws / "feat.cfg").write_text("[core]\n\thooksPath = ../shared\n")
+    _the_hook_after(tmp_path, ws, "[git] git -C p checkout -q feat")
+
+
+# @scenario SC-ai-agent-105-kept-answer
+@pytest.mark.parametrize("name", ["home/.gitconfig", "home/.config/git/config", "ws/p/.git/config.worktree"])
+def test_a_config_file_that_was_not_there_asks_git_again(tmp_path, name):
+    """He writes it in another terminal while the assistant works: git reads it from then on."""
+    ws = _workspace_of_projects(tmp_path)
+    _git(tmp_path, "-C", str(ws / "p"), "config", "extensions.worktreeConfig", "true")
+
+    def act():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("[core]\n\thooksPath = %s\n" % (ws / "shared"))
+    _the_hook_after(tmp_path, ws, None, act)
+
+
+# @scenario SC-ai-agent-105-kept-answer
+def test_a_config_git_cannot_read_any_more_keeps_what_git_said_before(tmp_path):
+    """A command breaks a file the project's config includes: "git cannot say" is not "git runs nothing"."""
+    ws = _workspace_of_projects(tmp_path)
+    (ws / "inc.cfg").write_text("")
+    _git(tmp_path, "-C", str(ws / "p"), "config", "include.path", "../../inc.cfg")
+    _git(tmp_path, "-C", str(ws / "p"), "config", "core.hooksPath", "../shared")
+    _the_hook_after(tmp_path, ws, "echo '[broken' > inc.cfg")
+
+
+class HeldGit:
+    """A git that is still reading the config of the project `p` when that config changes: it has read the old
+    text, waits until the row has written the new one, and then answers with the old."""
+
+    def __init__(self, tmp_path, project, armed=True):
+        self.dir, self.project = tmp_path / "heldgit", project
+        self.dir.mkdir()
+        self.armed = self.dir / "armed"
+        old = host_git.run(["-C", str(project), "config", "--list", "--show-origin", "-z", "--includes"], check=True,
+                           home=tmp_path / "home", stdout=subprocess.PIPE).stdout
+        (self.dir / "old").write_bytes(old)
+        (self.dir / "held-answer").write_text(program_gate.sleeping_program(
+            'while [ -e "%s" ]; do sleep 0.1; done\n', "it waits for the row, inside a sandbox that shows it one folder")
+            % self.armed)
+        (self.dir / "git").write_text(
+            '#!/bin/sh\nif [ -e "%s" ] && [ "${PWD##*/}" = %s ]; then\n case "$*" in\n *"config --list"*)\n'
+            '  sh "%s/held-answer"; cat "%s/old"; exit 0;;\n esac\nfi\nexec "%s" "$@"\n'
+            % (self.armed, project.name, self.dir, self.dir, host_git.real_path()))
+        (self.dir / "git").chmod(0o755)
+        if armed:
+            self.arm()
+
+    def arm(self):
+        self.armed.write_text("")
+
+    def env(self):
+        return {"PATH": "%s:%s" % (self.dir, os.environ["PATH"]), "XWPE_AI_CONTAIN_READ": str(self.dir)}
+
+    def change_under_the_question(self, s, act):
+        """Wait until git holds its answer, let @act change what it read, and let git answer."""
+        def asked():
+            return any("held-answer" in (procinfo.command_line(p) or "") for p in procinfo.descendants(s.proc.pid))
+        assert wait_until(s, asked, WAIT_RUN_SECONDS, what="git's answer to be held")
+        act()
+        self.armed.unlink()
+
+
+def _the_new_hook_asks(tmp_path, ws, held, turns, act, hook, before=None):
+    """Run @turns, the last of which writes @hook; @act changes the config while git is asked about it."""
+    env = _env(tmp_path, "@@TURN@@".join(turns + ["TOOL write_file %s\nplanted\n@@END" % hook, "DONE ok"]), "auto")
+    env.update(held.env(), HOME=str(tmp_path / "home"), XDG_CONFIG_HOME="")
+    with WpeSession(str(ws), SEED, env_extra=env, filename="t.c") as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("go"); s.key("\r", delay=0.2)
+        if before:
+            before(s)
+        held.change_under_the_question(s, act)
+        settled = gui_owner.box_settled("diff-box")
+        assert wait_until(s, lambda: settled in _trace(tmp_path) or _run_is_over(tmp_path), WAIT_RUN_SECONDS,
+                          what="the box"), _trace(tmp_path)[-2000:]
+        screen = "\n".join(s.display())
+        if settled in _trace(tmp_path):
+            s.key("n", delay=0.8)
+        _wait_run_done(s, tmp_path)
+    assert PROTECTED_WORD in screen, "the hook was written unasked:\n" + screen
+    assert not (ws / hook).exists()
+
+
+# @scenario SC-ai-agent-105-asked-while-changed
+@pytest.mark.parametrize("name", ["ws/p/.git/config", "ws/inc.cfg", "home/.gitconfig", "home/dotfiles/gitconfig"])
+def test_a_config_that_changes_while_git_reads_it_is_asked_about_again(tmp_path, name):
+    """The start of the run asks git about every project.  What it had read is no answer about the file that is
+    there when it answers, be it the project's own, one it includes, his own, or the end of a link that is his own."""
+    ws = _workspace_of_projects(tmp_path)
+    _real_repo(ws / "q")
+    (ws / "shared").mkdir()
+    (ws / "inc.cfg").write_text("")
+    _git(tmp_path, "-C", str(ws / "p"), "config", "include.path", "../../inc.cfg")
+    home = tmp_path / "home"
+    if "dotfiles" in name:
+        (home / "dotfiles").mkdir()
+        (home / "dotfiles" / "gitconfig").write_text("[alias]\n\tst = status\n")
+        (home / ".gitconfig").symlink_to("dotfiles/gitconfig")
+    held = HeldGit(tmp_path, ws / "p")
+
+    def act():
+        with open(tmp_path / name, "a") as fh:
+            fh.write("[core]\n\thooksPath = %s\n" % (ws / "shared"))
+    _the_new_hook_asks(tmp_path, ws, held, [], act, "shared/pre-commit")
+
+
+# @scenario SC-ai-agent-105-asked-while-changed
+def test_a_config_that_changes_while_a_write_asks_git_is_asked_about_again(tmp_path):
+    """The workspace is the project itself: its first write asks git, and the config changes under that question."""
+    ws = _workspace_of_projects(tmp_path) / "p"
+    (ws / "tools").mkdir()
+    os.mkfifo(ws / "go")
+    held = HeldGit(tmp_path, ws, armed=False)
+
+    def before(s):
+        def released():
+            if not held.armed.exists() and "agent auto-approve" in _trace(tmp_path):
+                held.arm()
+            return held.armed.exists() and _release(ws / "go")
+        assert wait_until(s, released, WAIT_RUN_SECONDS), _trace(tmp_path)[-1500:]
+
+    def act():
+        with open(ws / ".git" / "config", "a") as fh:
+            fh.write("[core]\n\thooksPath = tools\n")
+    _the_new_hook_asks(tmp_path, ws, held, ["TOOL run_command read x < go", "TOOL write_file first.c\nx\n@@END"], act,
+                       "tools/pre-commit", before)
+
+
+# @scenario SC-ai-agent-105-kept-answer
+def test_a_project_git_never_could_read_leaves_the_writes_beside_it_alone(tmp_path):
+    ws = _workspace_of_projects(tmp_path)
+    (ws / "p" / ".git" / "config").write_text("[broken\n")
+    box, txt = _agent_write_from(tmp_path, ws, "t.c", ws / "beside.c", "n")
+    assert not box, "an ordinary write asked:\n" + box
+    assert (ws / "beside.c").exists()
+
+
+# @scenario SC-ai-agent-105-nested-many
+def test_among_many_projects_ordinary_writes_land_unasked_and_ask_git_nothing_more(tmp_path):
+    """The start of the run asked git about every project; the writes look the answers up."""
+    ws = _workspace_of_projects(tmp_path)
+    for i in range(30):
+        shutil.copytree(ws / "p", ws / ("q%02d" % i))
+    _git(tmp_path, "-C", str(ws / "q29"), "config", "core.hooksPath", "../shared")
+    writes = ["q%02d/x.c" % i for i in range(4)] + ["x.c"]
+    env = _env(tmp_path, "@@TURN@@".join("TOOL write_file %s\nx\n@@END" % w for w in writes) + "@@TURN@@DONE ok", "auto")
+    env["HOME"] = str(tmp_path / "home")
+    with WpeSession(str(ws), SEED, env_extra=env, filename="t.c") as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("go"); s.key("\r", delay=1.0)
+        txt = _wait_run_done(s, tmp_path)
+    assert [w for w in writes if not (ws / w).exists()] == [], txt[-3000:]
+    assert txt.count("gitfacts of the workspace's repositories asked=") == 1, "each write asked git again"
+    assert "gitfacts of the workspace's repositories asked=1 of=32" in txt, txt[-3000:]
+
+
+# @scenario SC-ai-agent-105-home-below
+@pytest.mark.parametrize("rel", [".gitconfig", ".ssh/authorized_keys", "bin/tool"])
+def test_what_starts_by_itself_in_a_home_below_the_workspace_asks(tmp_path, rel):
+    ws = tmp_path / "ws"
+    home = ws / "someone"
+    (home / rel).parent.mkdir(parents=True)
+    reply = "TOOL write_file %s\nplanted\n@@END@@TURN@@DONE wrote it" % (home / rel)
+    env = _env(tmp_path, reply, "auto")
+    env.update(HOME=str(home), XWPE_TEST_HOME_IS_A_PROJECT="0")
+    with WpeSession(str(ws), SEED, env_extra=env, filename="t.c") as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("write the file"); s.key("\r", delay=1.0)
+        box = _write_box(s, tmp_path)
+        if box:
+            s.key("n", delay=0.8)
+        s._drain(1.5)
+        _wait_run_done(s, tmp_path)
+    assert PROTECTED_WORD in box, "a start file of the home was written unasked:\n" + box
+    assert not (home / rel).exists()
 
 
 # @scenario SC-ai-agent-105-hooks-global

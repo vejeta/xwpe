@@ -356,15 +356,15 @@ static int path_gitdir_of_workspace(const char *rroot, char *out, size_t sz)
 /**
  * path_git_folder - The git folder of a repository whose top is the workspace.
  * @rroot: the resolved workspace; @out/@sz: receive the resolved git folder.
- * Return: 1 when the workspace has a .git folder, or a .git file that leads
- * to one, else 0.
+ * Return: 1 when the workspace has a .git folder, a link to one, or a .git
+ * file that leads to one, else 0.
  */
 static int path_git_folder(const char *rroot, char *out, size_t sz)
 {
  char dir[WPE_PATH_RESOLVED_MAX];
  struct stat st;
  if (path_join(dir, sizeof dir, rroot, PATH_GIT_NAME) < 0) return 0;
- if (lstat(dir, &st) == 0 && S_ISDIR(st.st_mode))
+ if (stat(dir, &st) == 0 && S_ISDIR(st.st_mode))          /* a link to the folder too: git follows it */
   return wpe_path_resolve(dir, out, sz) == WPE_PATH_RESOLVED;
  return path_gitdir_of_workspace(rroot, out, sz);
 }
@@ -436,6 +436,30 @@ static int path_in_git_machinery(const char *rroot, const char *rpath)
 }
 
 /**
+ * path_protected_in_a_project_below - Does a project below the workspace protect this file?
+ * @rroot: the workspace, resolved; @rpath: the file below it, resolved.
+ *
+ * What the user gains: started in the folder that holds his projects (or in his home), the assistant asks before it
+ * changes the hooks, the instructions or the engine's settings of one of them, as it does when he starts in that
+ * project.  A project is a folder with a git repository of its own; each one on the way to the file is asked.
+ * Return: 1 when one of them protects it.
+ */
+static int path_protected_in_a_project_below(const char *rroot, const char *rpath)
+{
+ char dir[WPE_PATH_RESOLVED_MAX], gitdir[WPE_PATH_RESOLVED_MAX], *slash;
+ size_t n = strlen(rroot);
+
+ if (wpe_path_copy(dir, sizeof dir, rpath) != 0) return 1;                    /* it cannot be told: ask */
+ while ((slash = strrchr(dir, '/')) != NULL && slash != dir) {
+  *slash = '\0';
+  if (strlen(dir) <= n) return 0;                                             /* the workspace was asked already */
+  if (!path_git_folder(dir, gitdir, sizeof gitdir)) continue;
+  if (path_names_a_protected_top(rpath + strlen(dir) + 1) || path_in_git_machinery(dir, rpath)) return 1;
+ }
+ return 0;
+}
+
+/**
  * wpe_path_is_protected - Is a place under the workspace one whose content runs code?
  * @rroot: the workspace, resolved; @rpath: the file, resolved.
  *
@@ -451,8 +475,8 @@ static int path_in_git_machinery(const char *rroot, const char *rpath)
  * ".gitattributes" component at any depth, lies in the folder a top-level
  * .git file names, lies in a place git itself says it runs or reads (the
  * hooks folder core.hooksPath names, a config file, a script a value names),
- * or is any file of a repository whose git could not be asked; 0 otherwise,
- * and for a path that is not under @rroot at all.
+ * or is any file of a repository whose git could not be asked; the same for
+ * each project below the workspace that holds it; 0 otherwise, and for a path that is not under @rroot at all.
  */
 int wpe_path_is_protected(const char *rroot, const char *rpath)
 {
@@ -467,7 +491,8 @@ int wpe_path_is_protected(const char *rroot, const char *rpath)
  if (path_names_a_protected_top(rel)) return 1;
  if (path_passes_a_git_folder(rel)) return 1;
  if (path_has_component(rel, PATH_GITATTRIBUTES_NAME)) return 1;
- return path_in_git_machinery(rroot, rpath);
+ return wpe_path_protected_top_leads_to(rroot, rpath) || path_in_git_machinery(rroot, rpath) ||
+        path_protected_in_a_project_below(rroot, rpath);
 }
 
 /**
@@ -827,6 +852,57 @@ static void path_scan_dir(wpe_path_scan *sc, const char *dir, int depth)
   if (kind != 0) path_scan_entry(sc, path, kind, depth);
  }
  closedir(d);
+}
+
+/** path_link_leads_to - Is @link a symbolic link whose end is @rpath, or a folder that holds it? */
+static int path_link_leads_to(const char *link, const char *rpath)
+{
+ struct stat st;
+
+ return lstat(link, &st) == 0 && S_ISLNK(st.st_mode) && wpe_path_lies_in(link, rpath);
+}
+
+/**
+ * wpe_path_leads_to - Does a place lead to a file: by being a link, or by a link among its own entries?
+ * @place: a file or a folder git or another program runs from, absolute; @rpath: the file a write lands on, resolved.
+ *
+ * What the user gets: a hooks folder that is a link, or a hook in it that is one, asks when the write lands on the
+ * link's end, by whichever name the file was reached.
+ * Return: 1 when it does.
+ */
+int wpe_path_leads_to(const char *place, const char *rpath)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(PATH_READ_WHAT);
+ WpeReadOutcome o;
+ struct dirent *e;
+ struct stat st;
+ char entry[WPE_PATH_RESOLVED_MAX];
+ DIR *d;
+ int leads = 0;
+
+ if (path_link_leads_to(place, rpath)) return 1;
+ if (stat(place, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
+ d = wpe_read_folder(place, &ask, &o);
+ if (!d) return 0;
+ while (!leads && (e = readdir(d)) != NULL)
+  if (WPE_FMT_WHOLE(entry, "%s/%s", place, e->d_name) == WPE_FMT_OK) leads = path_link_leads_to(entry, rpath);
+ closedir(d);
+ return leads;
+}
+
+/** wpe_path_protected_top_leads_to - Does one of the protected names of the folder @top lead to the file @rpath through a link? */
+int wpe_path_protected_top_leads_to(const char *top, const char *rpath)
+{
+ char place[WPE_PATH_RESOLVED_MAX];
+ const char *name;
+ int i;
+
+ for (i = 0; i < wpe_runmark_table_size(); i++) {
+  name = wpe_runmark_table_name(i);
+  if (!wpe_runmark_edit_asks(name, strlen(name))) continue;
+  if (path_join(place, sizeof place, top, name) >= 0 && wpe_path_leads_to(place, rpath)) return 1;
+ }
+ return 0;
 }
 
 /**

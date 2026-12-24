@@ -92,14 +92,18 @@ nothing: it runs at once on the
 cursor.  Ask has no box: the question is typed in the pane's own input row
 (see the Chat section below).
 
-Then turn it on at run time in one of two ways: tick @samp{Enable AI assistant}
-under @samp{Options}, @samp{AI}, or start with @env{XWPE_AI_ENABLE=1}.  That
+Then turn it on at run time: press @key{Alt-A} and answer @kbd{y} to the
+notice, tick @samp{Enable AI assistant} under @samp{Options}, @samp{AI}, or
+start with @env{XWPE_AI_ENABLE=1}.  That
 dialog exists in both modes of the editor.  @key{Alt-A} and the bar entry
 belong to programming mode (run as @command{wpe} or @command{xwpe}): under
 @command{we} @key{Alt-A} is not bound and the bottom bar keeps its classic
-Search Again slot.  @key{Alt-G} is Go to Line in every mode.  Pressing
-@key{Alt-A} while the assistant is off writes a line in the @samp{AI} pane that
-names that dialog.  With it on
+Search Again slot.  @key{Alt-G} is Go to Line in every mode.  While the
+assistant is off @key{Alt-A} shows the notice, and @kbd{y} or @key{Enter} as the
+next key ticks the box, saves it and goes on to the menu.  Any other key leaves
+it off and goes to your file, and the status row says so.  Untick the box to
+turn the assistant off again; @key{Alt-A} then says where it is turned on and
+asks nothing.  With it on
 a clickable @samp{Alt-A AI} entry appears on the bottom status bar and
 @key{Alt-A} opens the assistant's action menu -- the same way @key{Alt-F} opens
 the @samp{File} menu.  Pick an entry with the arrow keys and @key{Enter}, or
@@ -603,8 +607,9 @@ the agent's @code{web_search} and @code{web_fetch} tools, but only behind one
 saved switch, @code{AIWeb}, which is off until you say yes.  The first turn
 that wants the web while the switch has never been answered shows a notice in
 the pane: your query is sent to the search engine set by @code{AISearchURL}
-(named in the notice), the pages it picks are fetched from there, nothing else
-leaves the machine and the model stays where it is; the attention line reads
+(named in the notice), the pages it picks are fetched, the model stays where it
+is, and the commands the assistant runs can then reach the internet too; the
+attention line reads
 @samp{Enter / y = enable web access      n / Esc = not now}.  A query or a
 page address is sent whole; one that makes an address longer than 4096 bytes
 is not sent, and the pane and the model read how long it is and how long the
@@ -682,11 +687,13 @@ ctx: <window> | policy: <dial>]} (the @samp{ctx:} field, for instance
 @samp{ctx: 32k}, names the window every request is sized for; it is shown for
 Ollama, and for another backend once @code{AIContextTokens} is set; @samp{| web} is appended while web access is on, and
 ending with @samp{| contained} while the commands run in a sandbox,
-@samp{| contained (partial)} while the engine in use is not fully held yet (its
-network is, its files are not) or the helper that ends the commands as they should is missing, and
+@samp{| contained (engine: network held)} while the engine in use sees your files
+but has only the network the editor gives it, @samp{| contained (engine: as in
+your terminal)} where it has your network too, @samp{| contained (no helper)}
+when the helper that ends the commands as they should is missing, and
 @samp{| UNCONTAINED}, in the error colour, while the commands are not held or
 @code{AIContain} is @code{off}, and @samp{| not sandboxed}, in plain colour,
-for your own hosted command on a system that cannot sandbox it,
+for a hosted engine on a system that cannot sandbox it,
 @pxref{Containment}), and
 two hint lines naming the input keys and the slash
 shortcuts; they appear the first time the chat is opened in a session, even
@@ -900,12 +907,12 @@ deletes more lines than it adds and shows that one for its own decision -- its
 key line names the tally, @samp{deletes 2 adds 0} -- so no text is removed
 unseen.  @key{PgUp} and @key{PgDn} scroll inside a hunk taller than the popup.
 
-@kbd{q} or @key{Esc} cancels the review and leaves the file exactly as it was
-before that review started: the hunks already accepted are dropped with the
-rest, and the pane says how many, @samp{[AI edit] discarded (2 accepted hunks
-dropped)}.  To stop reviewing and @emph{keep} what you have accepted, press
-@kbd{n} on the hunks that are left.  The close glyph on the popup's title row
-cancels the same way.  After @key{Esc} the popup is gone and the keyboard is the
+@kbd{q} stops the review and @emph{keeps} what you have accepted: the hunk on
+the screen and the ones after it are skipped, and the pane says how many were
+applied.  @key{Esc} drops everything and leaves the file exactly as it was
+before that review started, the hunks already accepted too, and the pane says
+how many, @samp{[AI edit] discarded (2 accepted hunks dropped)}.  The close
+glyph on the popup's title row does the same as @key{Esc}.  After @key{Esc} the popup is gone and the keyboard is the
 editor's again: a letter typed next is inserted into the file as ordinary text,
 it is not read as a review key.  Resizing the terminal while the popup is open
 lays it out again for the new size, next to the same hunk, and the keys keep
@@ -1004,11 +1011,29 @@ writes go through automatically; commands still ask.
 @item @code{auto}
 everything inside the workspace runs unattended; you review the result
 afterwards.  Reads and writes beyond the workspace still ask, and so do writes
-to the files inside it that run code (below).  The commands it runs have your
-files and the network (not your environment's keys, @pxref{Containment}): the
-workspace limits what the
-editor's own tools write, not what a command can reach.
+to the files inside it that run code (below).  The commands it runs are held in
+a sandbox where the system gives one: your project, the folders you granted, no
+credentials, and no internet unless you said so (@pxref{Containment}).  Where it
+does not, they have your files and the network, and the pane's header says
+@samp{UNCONTAINED}.
 @end table
+
+At a glance:
+
+@multitable @columnfractions .40 .20 .20 .20
+@headitem What @tab @code{ask} @tab @code{edits} @tab @code{auto}
+@item read a file of the project @tab runs @tab runs @tab runs
+@item read outside the project @tab asks @tab asks @tab asks
+@item change a file of the project @tab asks @tab runs @tab runs
+@item change @file{.git}, a hook, @file{AGENTS.md}, @file{xwperc}, or a file outside @tab asks @tab asks @tab asks
+@item run a command @tab asks @tab asks @tab runs
+@item a command that wants the internet, web access off @tab asks @tab asks @tab asks
+@end multitable
+
+What ran without asking is in the review at the end of the run: @kbd{a} keeps
+all, @kbd{r} puts all back, @kbd{f} goes file by file, @kbd{c} commits just these
+files.  @kbd{Alt-A y} changes the level at any time, and @kbd{Alt-A i} says what
+the sandbox holds here.
 
 A @kbd{y} approves only what you were shown.  The question is put when all of
 it, with its keys line, is in view in the pane, and a @kbd{y} counts only while
@@ -1264,7 +1289,14 @@ dotted and @file{-local} forms), @file{.gitmodules}, a
 @code{core.hooksPath} names (read from its config, no git run); and your
 own config folder
 (@file{~/.config/xwpe/}, @file{~/.xwpe/}) when the workspace holds it, as it
-does when you edit a file in your home folder.  A
+does when you edit a file in your home folder.  The same names ask in every
+project (a folder with a git repository) below the workspace, and so does every
+place in the workspace that git runs or reads for one of them or by your own
+@file{~/.gitconfig} (a hooks folder your projects share, a script, an included
+config), and any git folder whatever its name (a bare repository).  When one of
+these is a link, the file it leads to asks too.  Your projects are looked for
+when a run starts and after each command of it; one that you make yourself in
+between counts from the next command on.  A
 @code{write_file} or @code{apply_patch} there asks at every dial, @code{auto}
 included: the box shows the diff under @samp{! changes how git, the editor or
 the engine runs code: @var{path}}, and @kbd{n} leaves the file as it was.  The
@@ -1329,6 +1361,8 @@ read belong to one conversation, the chat's and the agent's, which share the
 session, and each folder's own; Clear conversation takes them back.  @kbd{a} ends
 the network questions for commands until Clear conversation, and the pane's
 header says @samp{commands: internet open}; a web fetch's host is still asked.
+Turning web access off ends every such yes at once, in every conversation, and
+turning it on again brings none back.
 A command counts as typed by you only when it is your whole message (blank edges
 aside) with two words or more: no reading of prose can tell @samp{run this} from
 @samp{never run this}, so the same words among others, in quotes or in code marks
@@ -1345,7 +1379,10 @@ sandbox, macOS, the BSDs), every command asks after a read, with
 @samp{xwpe cannot close the internet for a command on this system}, and
 @kbd{a} makes it one question.  A command that fails for want of the network
 tells the model in one line (@samp{this ran without network; mark it [net] if
-it needs it}).  A command you typed yourself, as a whole line, is not held,
+it needs it}).  With web access off a command marked @samp{[net]} is asked at
+every dial, also before a read: @kbd{y} opens the internet for that command and
+nothing else, so one @command{npm install} or @command{git fetch} does not mean
+turning web access on.  A command you typed yourself, as a whole line, is not held,
 unless a file it names changed since you typed it.  The engine's @code{Bash} cannot be closed command by
 command: when its session started with the open network it asks, and one
 @kbd{y} covers the same command.  The engine keeps the network it started
@@ -1373,14 +1410,17 @@ one that a project folder's @file{xwperc} sets does not, and neither does one
 you type into Options @result{} Programming while a folder's values are in
 force), below the roots you wrote into
 @file{xwperc} as @code{AIReadRoots} (colon separated, in the
-@samp{[Programming]} section; the editor keeps the line when it rewrites the
-file and never adds a root itself), and below folders you opened in this
+@samp{[Programming]} section, or added by your @kbd{a} in the box below), and
+below folders you opened in this
 session.  Anywhere else the read asks, at every dial, @code{auto} included,
 because a read followed by a @code{web_fetch} is a way to send a file out.  The
 box reads @samp{! Read outside the workspace: @var{path}}, adds the real place
 when a link is on the way, and offers @kbd{y} (this read only), @kbd{f} (this
-folder) and @kbd{n} or @key{Esc}.  @kbd{f} opens the folder, and everything
-below it, for reads until the session ends.  @kbd{n} gives the model an error
+folder), @kbd{a} (always) and @kbd{n} or @key{Esc}.  @kbd{f} opens the folder,
+and everything below it, for reads until the session ends; @kbd{a} opens it in
+every session, by adding it to @code{AIReadRoots} in your own options file, and
+neither is offered for your home folder, a folder above it, or a place that keeps
+credentials or holds one (@file{~/.ssh}, @file{~/.config}).  @kbd{n} gives the model an error
 that names the path and says it is outside the workspace.  @code{apply_patch} reads the
 file it edits, so a file outside the workspace asks with the same box before
 anything is read, and @kbd{n} gives the model the same refusal whether or not
@@ -1392,10 +1432,11 @@ dial.
 
 A grant is shown, not hidden: the pane header says @samp{reads: 1 folder}
 while one is open, and @kbd{Alt-A} then has a @samp{Read folders} row (also
-@kbd{Alt-A r}) that lists them; @key{Enter} on one takes it back.  A folder
+@kbd{Alt-A r}) that lists them, and the ones you keep for every session with
+@samp{(always)} behind the name; @key{Enter} on one takes it back.  A folder
 the screen is too narrow for is shown by its end, with @samp{...} for what is
-left out, so two folders that start alike still read differently.  Grants end
-with the conversation (@samp{Clear conversation}) and when you leave the
+left out, so two folders that start alike still read differently.  The grants
+of a session end with the conversation (@samp{Clear conversation}) and when you leave the
 editor, and a grant never allows a write.  The root folder @file{/} is never a
 grant, whether from the box, the include path or @code{AIReadRoots}: it holds
 every file, so it would switch the scope off; a read box about a path directly
@@ -1459,8 +1500,10 @@ editor, your other programs, the desktop and the session bus are not there and
 what a command leaves running ends with it.  It sees your workspace
 read-write, the folders you granted for reading read-only, and the folders of
 your @env{PATH} and the toolchain folders under your home (@file{~/.cargo},
-@file{~/.rustup}, @file{~/.local/bin}, @file{~/go}, @file{~/.pyenv}, @dots{})
-read-only; @code{AIContainRead} (colon separated folders, your own file only;
+@file{~/.rustup}, @file{~/.local/bin}, @file{~/go}, @file{~/.pyenv},
+@file{~/.m2/repository}, @dots{}) read-only, so @command{mvn test} finds what it
+downloaded before (Gradle, npm, sbt and coursier write into their caches and do
+not work from a read-only one yet); @code{AIContainRead} (colon separated folders, your own file only;
 @env{XWPE_AI_CONTAIN_READ} for one session) adds more.  Your home itself may
 be listed: it is shown read-only, whatever the workspace, with these
 places hidden (the list below), and the pane says once what stays hidden.  One
@@ -1512,9 +1555,19 @@ the shell and tool histories (@file{~/.bash_history}, @file{~/.zsh_history},
 @file{~/.mysql_history}, @file{~/.node_repl_history}), the browsers' profiles
 (@file{~/.mozilla}, @file{~/snap/firefox}, and under @file{~/.config}:
 @file{chromium}, @file{google-chrome}, @file{BraveSoftware}, @file{vivaldi}),
-the CLI logins under @file{~/.config} (@file{gh}, @file{glab-cli},
-@file{gcloud}, @file{rclone}) and the editor's own configuration and state
-folders.  A place on this list that you name yourself in @code{AIContainRead}
+the CLI logins under @file{~/.config} (@file{gh}, @file{hub}, @file{glab-cli},
+@file{gcloud}, @file{rclone}, @file{op}, @file{containers/auth.json}), the files
+of databases, build tools and the display that hold a password
+(@file{~/.pgpass}, @file{~/.my.cnf}, @file{~/.mylogin.cnf},
+@file{~/.gem/credentials}, @file{~/.m2/settings.xml},
+@file{~/.m2/settings-security.xml}, @file{~/.gradle/gradle.properties},
+@file{~/.Xauthority}), password databases (@file{*.kdbx} and @file{*.kdb} at the
+top of the home, @file{keepassxc} and @file{Bitwarden} under @file{~/.config}),
+mail (@file{~/.thunderbird}, @file{~/.claws-mail}, @file{~/.mail},
+@file{~/Mail}, @file{~/Maildir}, Evolution's folders, @file{~/.msmtprc},
+@file{~/.mbsyncrc}, @file{~/.fetchmailrc}, @file{~/.offlineimaprc}) and the
+editor's own configuration (@file{~/.xwperc} too) and state folders.  A login
+kept anywhere else in the home is not on this list.  A place on this list that you name yourself in @code{AIContainRead}
 (@file{~/.ssh}, say) stays shown, because you asked for it, and the pane says
 once, in one line, that it shows a place where credentials are kept.  It is
 never shown through a wider folder you list (your home, say): that is refused
@@ -1599,7 +1652,18 @@ review: it runs your own hooks inside the sandbox, whatever the run changed, in
 a private copy of the project folder and of the git folder, both writable in
 the copy and dropped when the hooks end, so nothing a hook writes reaches your
 repository: not the index, a ref, a reflog, a state file such as
-@file{MERGE_HEAD}, the stash or an object.  While they run a box shows the
+@file{MERGE_HEAD}, the stash or an object.  They run without network and with an
+empty home (your pre-commit cache is there).  When they fail, the box with their
+words says so and offers @kbd{g}: it runs them once more with your terminal's
+network and your home to read, for this commit only.  The places that keep your
+logins (@file{~/.ssh}, @file{~/.npmrc}, @file{~/.netrc} and the like) stay
+hidden, so a hook that needs one still fails, and the box says so: commit in
+your shell then.  The hooks run the project with the assistant's changes in it,
+as the box says.  The box names your hook files, and @kbd{g} is not there when
+the assistant changed a file your hooks run (the hooks folder, @file{.husky},
+the config that names them) since your last commit here: it names that file, for
+you to read first.  The project is a copy in that run too, and the next
+commit starts closed again.  @kbd{g} typed before the box is no answer.  While they run a box shows the
 seconds: @kbd{Esc} stops them, other keys are ignored, and they are stopped
 after the tool limit or 600 seconds, whichever is longer
 (@code{AIToolTimeout} sets more).  An @kbd{Esc} typed before the box was
@@ -1800,7 +1864,9 @@ sees only the folder of your configuration named like its program (and
 @file{~/.clang-format}, @file{~/.editorconfig}, @file{~/.prettierrc*}), not the
 rest of it; a formatter that keeps its settings elsewhere formats in its
 default style, and @code{AIContainRead} shows more.  The first command of a session
-flashes what holds it on the bar (@samp{contained: namespaces, net off}).  The
+flashes what holds it on the bar (@samp{contained: namespaces, net off}); with the
+claude engine or your own hosted command the bar is about that program, in the
+header's words (@samp{not sandboxed}, @samp{contained (files; your network)}).  The
 sandbox's first process is a small helper, @command{xwpe-contain}, found in
 the editor's libexec folder or beside the editor: it passes the editor's polite
 end to the command, reaps what it leaves, and reports how it ended.  A helper
@@ -2071,7 +2137,8 @@ switches off the assistant's own commands.  The programs under your
 home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},
 @file{~/.rustup}, @file{~/.sdkman}, @file{~/.nvm}, @file{~/.local/bin},
 @file{~/.local/share/pipx}, @file{~/.local/share/uv/tools},
-@file{~/.local/share/uv/python}, @file{~/.pyenv}, @file{~/go}), are shown read-only,
+@file{~/.local/share/uv/python}, @file{~/.pyenv}, @file{~/go}, @file{~/.local/lib}
+and Maven's @file{~/.m2/repository}), are shown read-only,
 so its tools still run.  Anything else it needs from your home, a script or a
 data folder, you list with @code{AIHostRead} (read-only) and @code{AIHostWrite}
 (it may also change them): the fields @strong{Host reads (Alt-R)} and
@@ -2118,12 +2185,19 @@ engine's own web tools need the web, so it gets the open network (the machine
 and your LAN stay refused) and no proxy.  Where pasta is missing the engine
 runs as it did before and the report says @samp{net=uncontrolled}.  This does
 not yet hide your credentials from the engine (its login files are where they
-were), so the header says @samp{contained (partial)} while one of them is in
-use, and @code{AIContain : strict} still refuses them.  Your own hosted
-command (@code{AIHostCommand}) is in the same kind of network, with a proxy of
-its own, and the editor cannot know its hosts: it reaches only the ones you
-name in @code{AIEgressHosts}, and with none named it has no network and the
-pane says @samp{[AI] no hosts named for this engine: set AIEgressHosts}.
+were), so the header says @samp{contained (engine: network held)} while one of
+them is in use, and @code{AIContain : strict} still refuses them.  Your own hosted
+command (@code{AIHostCommand}) has the network it has in your terminal: the
+internet, your LAN and this machine, so an @command{aider} that talks to a model
+server on @samp{localhost} works, with your own proxy variables.  Its files are
+held as before, and the header says @samp{contained (files; your network)}.
+What no folder hides on that network, the sockets your desktop listens on by
+name (X11's), is closed to it where the kernel can (Landlock 6, Linux 6.12).
+To narrow it, name hosts in @code{AIEgressHosts}: it then reaches only those,
+through a proxy of its own; a list with no usable host in it closes the network
+and the pane says so.  A host the list keeps an engine from is one line in the
+pane, once a session: @samp{[AI] refused api.example.com: not in AIEgressHosts
+(Options > AI > Advanced)}.
 @code{AIEgressHosts} also adds hosts to the Claude engines' list, for example
 the connectors' host @samp{mcp-proxy.anthropic.com}, which is refused until you
 list it (see the @code{AIEgressHosts} key below).  On Linux with the
@@ -2283,8 +2357,9 @@ While a command or a web tool runs, xwpe goes on taking keys, and the pane says
 what is happening: its last line reads @samp{[agent] running run_command
 @dots{} (result follows)} (or @code{web_search}, @code{web_fetch}) from before
 the run starts until its result lands.  @kbd{Esc} ends the task and the command
-with it.  A command is given @code{AIToolTimeout} seconds (default 60; also
-@env{XWPE_AI_TOOL_TIMEOUT}): when it runs longer, xwpe sends its whole process
+with it.  A command is given @code{AIToolTimeout} seconds (default 600, ten
+minutes; @samp{Command limit} in Options > AI > Advanced, or
+@env{XWPE_AI_TOOL_TIMEOUT} for one session): when it runs longer, xwpe sends its whole process
 group SIGTERM and, if it is still there two seconds later, SIGKILL; the pane
 then says @samp{run_command timed out after @var{N} s} and the model reads
 @samp{TOOL ERROR: timed out after @var{N} s}, so it can split the work or you
@@ -2444,7 +2519,9 @@ tool loop, it hosts a real coding-agent CLI -- @strong{Claude Code} first -- tha
 runs @emph{its own} tools, with xwpe as the front-end.
 
 Choose the engine in @samp{Options}, @samp{AI} (the @samp{Agent engine} radio:
-@samp{Built-in} or @samp{Claude Code}).  With @samp{Claude Code} selected,
+@samp{Built-in} or @samp{Claude Code}).  When you change the backend there to
+@samp{Claude CLI}, the agent follows and the bar says so; choose @samp{Built-in}
+again to keep the editor's own loop.  With @samp{Claude Code} selected,
 @kbd{Alt-A g} starts a persistent @command{claude} session (a bidirectional
 stream-json subprocess on the fd-loop).  Its answer text and tool activity stream
 into the pane; when one of its tools writes a file, xwpe reloads that file into
@@ -2599,7 +2676,7 @@ built-in run: the pane says @samp{[agent] interrupting ...}, the editor sends th
 engine its interrupt request on the session's channel, and when the engine ends
 the turn the pane shows @samp{[agent] turn interrupted - Alt-A g continues, Esc
 there ends} with the session still alive.  An engine that has not ended the turn
-within @code{AIToolTimeout} seconds (default 60) is stopped.  When it wrote
+within a minute (@code{AIToolTimeout} seconds when that is less) is stopped.  When it wrote
 something the review of it comes next, and it waits for you like any question of
 the assistant: if you are typing in a file, or have a dialog open, the status row
 says so and @kbd{Alt-A O} opens it, so nothing you type answers
@@ -2629,6 +2706,13 @@ offers it}.  Between two turns of a session you can still start a run of the
 editor's own agent (@kbd{Alt-A b}, say); the session's changes so far are
 reviewed first, and its next turn is covered by a new checkpoint.  While a turn
 of the session is running such a run does not start, and the pane says so.
+
+An engine at rest whose session ends, by @key{Esc} at the prompt or because you
+leave the editor, reads the end of its input and has two seconds to write down
+what it keeps; then it is killed.  The review opens when it is gone, and names a
+file it wrote in that moment as changed since; a new task you ask for meanwhile
+waits for that.  One in the middle of a turn is ended at once, so it changes no
+file after that.
 
 It is built as a generic host, so which CLI it runs, and how its output is read,
 are configurable (@code{AIHostCommand}, @code{AIHostAdapter}).  Two adapters
@@ -2668,7 +2752,7 @@ the file that gets them:
 @item @samp{[VS Code runs]} @tab @file{.vscode/tasks.json}, @file{launch.json}, @file{settings.json}
 @item @samp{[build runs]} @tab @file{CMakeLists.txt}, @file{*.cmake}, @file{configure}, @file{configure.ac}, @file{meson.build}, @file{build.rs}, @file{setup.py}, @file{tox.ini}, @file{Justfile}, @file{Taskfile.yml}, @file{Dockerfile}, @file{build.gradle*}
 @item @samp{[assistant engine runs]} @tab @file{.claude}, @file{.qwen}, @file{.mcp.json}
-@item @samp{[AI reads]} @tab @file{AGENTS.md}, @file{CLAUDE.md}, @file{QWEN.md}, @file{.xwpe-ai.md}
+@item @samp{[AI reads]} @tab @file{AGENTS.md}, @file{CLAUDE.md}, @file{QWEN.md}, @file{.cursorrules}, @file{.xwpe-ai.md}
 @item @samp{[runs]} @tab any other file that is executable or starts with @samp{#!}
 @end multitable
 
@@ -3057,7 +3141,8 @@ are asked about before they first run (@pxref{Folder commands}).
 @cindex AGENTS.md
 @cindex .xwpe-ai.md
 If the working directory (the project root) holds a @file{.xwpe-ai.md} -- or,
-when that file is absent, an @file{AGENTS.md} -- its contents are folded into
+when that file is absent, an @file{AGENTS.md}, else @file{CLAUDE.md},
+@file{QWEN.md} or @file{.cursorrules} -- its contents are folded into
 the prompt under a @samp{PROJECT INSTRUCTIONS} heading, so a repo's standing
 rules (the build command, code style, ``do not touch @file{vendor/}'') are
 followed without restating them.  The editor's own file wins, so a repository
@@ -3077,8 +3162,9 @@ folds it.  Edit and Complete never carry it: their prompts ask for file text
 only.  The pane says so: an agent run shows @samp{[agent] project instructions:
 .xwpe-ai.md (@var{N} bytes)} right after its task line, and the chat shows the
 same line once per session, on the first turn that carries the block.  The
-prompt carries at most @code{AIProjectInstructionsMax} bytes of the file
-(default 4095) so it cannot crowd out the prompt; a longer file is cut and the
+prompt carries at most an eighth of the model's window of the file (16384 bytes
+for a window of 32768 tokens, never less than 4095 bytes, 65536 for Claude), or
+@code{AIProjectInstructionsMax} bytes when you set it; a longer file is cut and the
 line says so, @samp{(@var{N} bytes, cut at @var{M}; AIProjectInstructionsMax
 raises it)}, so a rule near its end that the model never saw is not a mystery
 and the key that shows all of it is on the same line.
@@ -3121,7 +3207,7 @@ for a SearXNG instance).  Also settable with @env{XWPE_AI_SEARCH_URL}.  Empty
 means a built-in keyless default.
 @item AIToolTimeout
 Seconds a command run for a tool result may take before xwpe ends it and tells
-the model @samp{TOOL ERROR: timed out after @var{N} s}; default 60.  Also
+the model @samp{TOOL ERROR: timed out after @var{N} s}; default 600.  Also
 settable with @env{XWPE_AI_TOOL_TIMEOUT}, for one session.  Covers the agent's
 @code{run_command}, the read-only tools (@code{list_dir}, @code{grep},
 @code{glob}) in every loop, and the post-edit hook (@code{AIEditHook}).  The
@@ -3226,8 +3312,8 @@ edit, Build & fix, and the chat from the turn in which it first uses a tool),
 reads as @code{agent}.  Also settable with @env{XWPE_AI_PROJECT_INSTRUCTIONS},
 for one session; written to @file{xwperc} only when it differs from the default.
 @item AIProjectInstructionsMax
-Bytes of the project instructions file the prompt carries; default 4095, kept
-small so the file cannot crowd a local model's window.  A longer file is cut
+Bytes of the project instructions file the prompt carries; without it, an eighth
+of the model's window, never less than 4095 bytes.  A longer file is cut
 and the pane line names this key.  A value above 65536 is capped there; a
 value that is not a positive number means the default.  Also settable with
 @env{XWPE_AI_PROJECT_INSTRUCTIONS_MAX}, for one session; written to
@@ -3252,9 +3338,8 @@ The active profile's name (empty for an ad-hoc endpoint typed into the field).
 @item AIReadRoots
 Folders the assistant may read beyond the workspace, colon separated, for
 example @code{AIReadRoots : /usr/share/doc:/home/me/notes}.  Written by hand
-in the @samp{[Programming]} section; the editor keeps the line when it rewrites
-the file and never adds to it (a folder opened from a read box lasts for the
-session only).  Reads there are not asked about; writes are never widened.
+in the @samp{[Programming]} section, or by @kbd{a} in a read box; @kbd{Alt-A r}
+takes a folder out again.  Reads there are not asked about; writes are never widened.
 @item AIContain
 @code{strict}, @code{standard} (default) or @code{off}: how the assistant's
 commands are held (@pxref{Containment}).  Only your own file may set it; the
@@ -3307,13 +3392,13 @@ it; @env{XWPE_AI_HOST_WRITE} overrides it for one session.
 @item AIEgressHosts
 Host names added to what the engines' proxy tunnels to, separated by commas or
 spaces (@code{mcp-proxy.anthropic.com, api.example.com}).  For the Claude engines
-they are added to the built-in list; for the hosted command of your own
-(@code{AIHostCommand}) they are the whole list, and with none the command has no
-network.  Port 443 only, and a name that points at a private address is refused
+they are added to the built-in list; the hosted command of your own
+(@code{AIHostCommand}) has your terminal's network until you write a list, and
+then reaches only the hosts in it.  Port 443 only, and a name that points at a private address is refused
 whoever lists it.  An entry that would let through more than one host is dropped
 and the pane says which and why: a wildcard, a port, an address of your machine
 or network, anything that is not a host name.  Editable in @samp{Options},
-@samp{AI}, @samp{Advanced@dots{}}, field @samp{Allowed hosts} (@key{Alt-L}).
+@samp{AI}, @samp{Advanced@dots{}}, field @samp{Only these hosts} (@key{Alt-L}).
 Only your own file may set it; @env{XWPE_AI_EGRESS_HOSTS} overrides it for one
 session.
 @item AIModelFallback

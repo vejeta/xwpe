@@ -1,4 +1,5 @@
-"""What network a program the editor hosts gets: the internet, and not this machine or the local network.
+"""What network a program the editor hosts gets: the user's own command, that of his terminal; the built-in
+engine, the internet, and not this machine or the local network.
 
 A hosted program is an engine the editor starts inside the sandbox: the Claude
 CLI backend (Alt-A a) or the user's own command (Alt-A g).  These rows run the
@@ -51,11 +52,15 @@ def target(label, address, port=PORT):
 
 
 # @scenario SC-ai-hosted-net-command-internet
-@known_red("HOSTCMD-NO-NETWORK: the user's command with no hosts named has no network")
-def test_the_users_command_with_no_hosts_named_reaches_the_internet(tmp_path, monkeypatch):
-    net_host_for(tmp_path, monkeypatch)
-    got, _ = run_hosted(tmp_path, XWPE_STUB_NET=target("far", FAR))
+def test_the_users_command_with_no_hosts_named_has_the_network_of_his_terminal(tmp_path, monkeypatch):
+    """The internet, this machine, his local network, and the names of his own resolver."""
+    host = net_host_for(tmp_path, monkeypatch)
+    got, _ = run_hosted(tmp_path, XWPE_STUB_LOOKUP="stub.test", XWPE_STUB_NET=",".join([
+        target("far", FAR), target("lo", "127.0.0.1"), target("near", host.near)]))
     assert got.get("far") == FAR_BANNER, "the command could not reach the far peer: %s" % got
+    assert got.get("lo", "").startswith("ok "), "a server on this machine is out of reach: %s" % got
+    assert got.get("near", "").startswith("ok "), "the local network is out of reach: %s" % got
+    assert got.get("lookup") == FAR, "a name did not resolve as in his terminal: %s" % got
 
 
 # @scenario SC-ai-hosted-net-engine-internet
@@ -104,7 +109,8 @@ def test_guard_a_hosted_program_cannot_reach_this_machine_and_the_far_peer_answe
 def test_a_sandboxed_hosted_start_says_once_what_is_blocked_and_the_error_to_expect(tmp_path, monkeypatch):
     net_host_for(tmp_path, monkeypatch)
     needles = [NOTE_HEAD, NOTE_PREFIX, NOTE_ERROR]
-    _, pane = run_hosted(tmp_path, needles, XWPE_STUB_NET=target("far", FAR))
+    # The built-in engine: the user's own command has his terminal's network, so nothing is blocked for it.
+    _, pane = run_chat(tmp_path, needles, XWPE_STUB_NET=target("far", FAR))
     for phrase in needles:
         assert phrase in pane, "the pane never said %r:\n%s" % (phrase, pane)
     assert pane.count(NOTE_HEAD) == 1, "the note was said more than once:\n" + pane
@@ -125,7 +131,6 @@ def test_where_no_sandbox_can_be_made_the_program_runs_as_in_a_terminal_and_the_
 
 
 # @scenario SC-ai-hosted-net-listed
-@known_red("EGRESS-REFUSAL-SILENT: a host the proxy refuses is a trace line and an HTTP answer, never a pane line")
 def test_with_hosts_listed_the_listed_one_answers_and_another_is_refused_with_a_line(tmp_path, monkeypatch):
     write_config(tmp_path, ["%s : stub.test" % KEY])
     host = net_host_for(tmp_path, monkeypatch)
@@ -152,7 +157,6 @@ def test_a_listed_network_stays_listed_when_the_web_switch_is_on(tmp_path, monke
 
 
 # @scenario SC-ai-hosted-net-nine-hosts
-@known_red("EGRESS-REFUSAL-SILENT: no refusal line reaches the pane")
 def test_nine_refused_hosts_make_eight_lines_then_one_that_says_the_rest_are_in_the_trace(tmp_path, monkeypatch):
     write_config(tmp_path, ["%s : stub.test" % KEY])
     net_host_for(tmp_path, monkeypatch)

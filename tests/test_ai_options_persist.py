@@ -286,6 +286,27 @@ def test_backend_switch_clears_model(tmp_path):
         "the old backend's model survived the backend switch:\n" + saved
 
 
+# @scenario SC-ai-options-14b
+@requires("enable-ai-agent-host")
+def test_the_agent_follows_the_pick_of_the_claude_cli_and_built_in_stays_selectable(tmp_path):
+    """Ollama, then Claude CLI and Ok: Alt-A g runs Claude Code too, and the bar says so.  Built-in chosen
+    afterwards stays, through another Ok."""
+    home = str(tmp_path / "home")
+    write_xwperc(home, ["AIBackend : 0", "AIPolicy : ask", "AIAgentEngine : builtin"])
+    with session(tmp_path, home) as s:
+        open_dialog(s)
+        select_backend_radio(s, 0)
+        assert radio_marked(s.display(), "Claude CLI (login)"), "\n".join(s.display())
+        press_ok(s)
+        assert "Alt-A g runs Claude Code now" in s.display()[-1], s.display()[-1]
+    assert xwperc_value(read_xwperc(home), "AIAgentEngine") == "claude-code"
+    write_xwperc(home, ["AIBackend : 4", "AIPolicy : ask", "AIAgentEngine : builtin"])
+    with session(tmp_path, home) as s:
+        open_dialog(s)
+        press_ok(s)
+    assert xwperc_value(read_xwperc(home), "AIAgentEngine") == "builtin", "a chosen Built-in was changed"
+
+
 @pytest.mark.parametrize("policy,label", [
     ("edits", "Auto-accept edits"),
     ("auto", "Auto (skip asks)"),

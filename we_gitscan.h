@@ -112,4 +112,7 @@ const char *const *wpe_git_data_names(void);
  */
 int wpe_git_scan_is_git_folder(dev_t dev, ino_t ino);
 
+/* Has @dir the shape git takes for a git folder (HEAD, objects/, refs/), whatever its name is? */
+int wpe_git_has_shape(const char *dir);
+
 #endif /* WE_GITSCAN_H */

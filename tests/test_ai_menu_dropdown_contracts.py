@@ -28,7 +28,7 @@ MENU_OPEN_LINE = "menu open n=11\n"
 DROPDOWN_MARK = "Ask (chat)"
 MENU_ROW_LABELS = ("Ask (chat)", "Edit current file", "Complete at cursor",
                    "Multi-file edit", "Agent (tools)", "Build & fix", "----",
-                   "Permissions:", "Containment info", "Clear conversation",
+                   "Permission policy:", "Containment info", "Clear conversation",
                    "AI settings")
 # A frame cell is drawn as an ACS letter: "x" is the vertical line.
 FRAME_VERTICAL = "x"
@@ -182,6 +182,20 @@ def test_esc_and_alt_zero_close_the_dropdown_and_run_nothing(tmp_path):
     assert text == "hello\n", "the buffer changed: %r" % text
 
 
+# @scenario SC-ai-menu-17b
+def test_the_key_letter_of_a_row_is_lit_in_its_own_name(tmp_path):
+    """As in the bar's menus: the letter that runs a row is a coloured letter of its name, whatever the row."""
+    rows = {"Edit current file": 0, "Multi-file edit": len("Multi-"), "Agent (tools)": 1,
+            "Permission policy": len("Permission polic"), "Clear conversation": len("Clear co")}
+    with WpeSession(str(tmp_path), "hello\n", filename="t.txt", env_extra=_env(tmp_path)) as s:
+        _open_dropdown(s, delay=0.8)
+        disp = s.display()
+        for name, at in rows.items():
+            col, row = _find(disp, name)
+            letter, plain = _cell(s, row - 1, col - 1 + at), _cell(s, row - 1, col - 1 + at + 1)
+            assert letter != plain, "%r: %r is not lit" % (name, name[at])
+
+
 # @scenario SC-ai-menu-17
 def test_highlight_starts_on_ask_and_down_wraps_from_the_last_row(tmp_path):
     """The highlight is on Ask when the box opens; End reaches AI settings and
@@ -191,9 +205,9 @@ def test_highlight_starts_on_ask_and_down_wraps_from_the_last_row(tmp_path):
         disp = s.display()
         ask = _find(disp, "Ask (chat)")
         last = _find(disp, "AI settings")
-        ax, ay = ask[0] - 1, ask[1] - 1
-        lx, ly = last[0] - 1, last[1] - 1
-        lit = _cell(s, ay, ax)
+        ax, ay = ask[0], ask[1] - 1                      # the second letter: the first of "Ask" is its key letter
+        lx, ly = last[0], last[1] - 1
+        lit =_cell(s, ay, ax)
         unlit = _cell(s, ly, lx)
         s.key(END, delay=0.3)
         end_ask, end_last = _cell(s, ay, ax), _cell(s, ly, lx)
@@ -264,7 +278,7 @@ def test_a_click_on_a_row_runs_it(tmp_path):
     """Clicking the Permissions row closes the dropdown and runs that row."""
     with WpeSession(str(tmp_path), "hello\n", filename="t.txt", env_extra=_env(tmp_path)) as s:
         _open_dropdown(s)
-        col, row = _find(s.display(), "Permissions:")
+        col, row = _find(s.display(), "Permission policy:")
         _click(s, col + 3, row)
         disp = s.display()
         trace = _trace(tmp_path)
