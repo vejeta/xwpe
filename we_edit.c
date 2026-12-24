@@ -3490,6 +3490,10 @@ static int e_at_end_of_text(BUFFER *b)
  return(b->b.y >= b->mxlines - 1 && b->b.x >= wpe_row_len(b, b->b.y));
 }
 
+static void e_cursor_off_wrap(BUFFER *b);
+static void e_cursor_word_right(BUFFER *b);
+static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *was);
+
 /**
  * e_delete_word_right - Ctrl-T: delete from the cursor to the start of the
  * next word; at the end of a line, the line break, which joins the next line
@@ -3497,23 +3501,26 @@ static int e_at_end_of_text(BUFFER *b)
  * @b, @s: the buffer and its screen.
  *
  * At the end of the text there is neither, and nothing is deleted: the last
- * line keeps its line break and the cursor stays where it is.
+ * line keeps its line break and the cursor stays where it is.  The next word
+ * is the one Ctrl-Right would go to, on whichever row of the line it is.
  */
 static void e_delete_word_right(BUFFER *b, SCHIRM *s)
 {
- int next;
+ POINT was = b->b, begin, end;
 
  if (e_at_end_of_text(b))
   return;
- if (b->b.x < wpe_row_len(b, b->b.y))
+ e_cursor_off_wrap(b);
+ begin = b->b;
+ if (wpe_row_byte(b, begin.y, begin.x) == WPE_WR)
  {
-  next = e_su_lblk(b->b.x, (char *)wpe_row_bytes(b, b->b.y, NULL));
-  e_del_nchar(b, s, b->b.x, b->b.y, next - b->b.x);
+  e_del_nchar(b, s, begin.x, begin.y, 1);
+  return;
  }
- else if (wpe_row_byte(b, b->b.y, b->b.x) == WPE_WR)
-  e_del_nchar(b, s, b->b.x, b->b.y, 1);
- else
-  e_buffer_cursor_set(b, b->b.y + 1, 0);
+ e_cursor_word_right(b);
+ end = b->b;
+ e_buffer_cursor_set(b, begin.y, begin.x);
+ e_delete_from_cursor(b, s, end, &was);
 }
 
 /**
@@ -4422,20 +4429,24 @@ static void e_help_mark_block(FENSTER *f, unsigned char start, int action)
 
 /**
  * e_delete_word_left - Ctrl-O T: delete from the start of the word before the
- * cursor up to the cursor; at the start of a row, only go to the end of the
- * row above.
+ * cursor up to the cursor; at the start of a line, only go to the end of the
+ * line above.
  * @b, @s: the buffer and its screen.
  *
  * The word's start is where Ctrl-Left would stop, so the two keys agree and
- * the cursor never stands inside a character.
+ * the cursor never stands inside a character.  In a wrapped line that can be on
+ * a row above the cursor's: all that is between the two goes, on however many
+ * rows it stands.
  */
 static void e_delete_word_left(BUFFER *b, SCHIRM *s)
 {
- int from = b->b.x;
+ POINT from = b->b;
+ int in_line;
 
+ e_buffer_line_place(b, &from, &in_line);
  e_cursor_word_left(b);
- if (from > 0 && b->b.x < from)
-  e_del_nchar(b, s, b->b.x, b->b.y, from - b->b.x);
+ if (in_line > 0)
+  e_delete_from_cursor(b, s, from, &from);
 }
 
 /**
@@ -5855,6 +5866,51 @@ static void e_sel_replace_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
   e_buffer_breakpoint_hand_down(b, b->b.y);
  e_buffer_markers_put_at(b, on_first_byte, y, x);
  e_buffer_markers_put_at(b, behind, b->b.y, b->b.x);     /* what stood behind the selection stands behind the piece */
+}
+
+/**
+ * e_delete_from_cursor - Delete the text from the cursor of @b to @end, a later
+ * place of its line, on however many rows it stands.
+ * @was: where the cursor was when the key came.
+ *
+ * One Undo step, made whole or not at all: refused for memory, the text and the
+ * cursor are as before the key.  One Ctrl-U gives the text back with the
+ * cursor behind it, as after a deletion inside a row, one Ctrl-R takes it out
+ * again.
+ */
+static void e_delete_from_cursor(BUFFER *b, SCHIRM *s, POINT end, const POINT *was)
+{
+ ESelReplacePlan p;
+ WpeMarkerCarry markers;
+ POINT behind = end, after;
+
+ while (end.x == 0 && end.y > b->b.y)
+ {
+  end.y--;                        /* the start of a wrapped row is the end of the one above */
+  end.x = wpe_row_len(b, end.y);
+ }
+ if (end.y == b->b.y)
+ {
+  if (end.x > b->b.x)
+   e_del_nchar(b, s, b->b.x, b->b.y, end.x - b->b.x);
+  return;
+ }
+ memset(&p, 0, sizeof p);
+ p.begin = b->b;
+ p.end = end;
+ p.piece = E_SEL_PIECE_NONE;
+ e_buffer_step_begin(b);
+ e_buffer_markers_carry_begin(b, &p.begin, &p.end, &p.begin, E_BUFFER_MARKERS_CLOSE_UP, &markers);
+ if (e_edit_action_run(b, p.begin.y, p.end.y, E_BUFFER_FAULT_REPLACE, "the deletion of the word",
+                       e_sel_replace_pieces, &p) == E_BUFFER_OK)
+ {
+  e_buffer_markers_carry_end(b, &markers);
+  after = b->b;
+  e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &behind, &after);
+ }
+ else
+  e_buffer_cursor_set(b, was->y, was->x);
+ e_buffer_step_end(b);
 }
 
 /**
